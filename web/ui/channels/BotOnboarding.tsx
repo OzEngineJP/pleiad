@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { flushSync } from 'react-dom';
 import type { MountRoot } from '../entry';
 import { isComposingKey } from '../../keyboard.mjs';
@@ -7,11 +7,12 @@ import { Input, Textarea } from '../components/Input';
 import { Menu } from '../components/Menu';
 import { Popover } from '../components/Popover';
 
-type Draft = { step: number; name: string; color: number; persona: string; hostId: string };
+type Draft = { step: number; name: string; color: number; persona: string; hostId: string; folders?: { path: string; access: string }[]; backend?: string };
 type Host = { id: string; name: string; state: string; askable: boolean };
 type Screen = {
   draft: Draft; busy: boolean; error: string; focus: boolean;
   hosts: Host[]; hostLabel: (host: Host) => string;
+  folders?: ReactNode;
   go: (step: number) => void; create: () => void; pick: (color: number) => void; hostPick: (id: string) => void;
   icon: (slot: HTMLElement, color: number, className: string, size: number) => void;
   labels: {
@@ -80,7 +81,7 @@ function HostSelect({ draft, hosts, hostLabel, labels, hostPick }: Pick<Screen, 
   </>;
 }
 
-export function BotOnboarding({ draft, focus, busy, error, labels, icon, go, create, pick, hosts, hostLabel, hostPick }: Screen) {
+export function BotOnboarding({ draft, focus, busy, error, labels, icon, go, create, pick, hosts, hostLabel, hostPick, folders }: Screen) {
   const [name, setName] = useState(draft.name);
   const focusControl = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -108,6 +109,8 @@ export function BotOnboarding({ draft, focus, busy, error, labels, icon, go, cre
           <span className="bp-ob-l bp-ob-hostlabel">{labels.host}</span>
           <HostSelect draft={draft} hosts={hosts} hostLabel={hostLabel} labels={labels} hostPick={hostPick} />
         </>}
+        {/* 触れてよいフォルダー。初期値は脇で絞り込んだフォルダー */}
+        {folders}
       </> : draft.step === 2 ? <>
         <span className="bp-ob-l">{labels.color}</span>
         <BotColors current={draft.color} title={labels.color} colors={labels.colors}

@@ -157,7 +157,7 @@ import { createPlusWorkspacePages } from './plus/workspace-pages.mjs';
 import { WebSocket as CollabSocket } from 'ws';
 import { createWorkspaceSelection, createLastConversations } from './plus/workspace-selection.mjs';
 import { createOpsNarrow, createFixedScopeNarrow, firstOutsideSession } from './ops/workspace-scope.mjs';
-import { createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, eventForScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor } from './remote/shared-host.mjs';
+import { createSharedTurnLedger, createSharedRecheck, SHARED_RECHECK_MS, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, eventForScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor } from './remote/shared-host.mjs';
 import { createDefaultPlace } from './plus/default-place.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
@@ -1307,12 +1307,14 @@ async function sessionLastActor(sessionId) {
   lastTurnActors.set(sessionId, norm);
   return norm;
 }
-const sharedRecheckMs = Number(process.env.PLEIAD_SHARED_RECHECK_MS);
+const sharedRecheckEnv = Number(process.env.PLEIAD_SHARED_RECHECK_MS);
+// 共有先の見直しの間隔。組織の会話の送信は、この間隔より新しく確かめた共有先ならそのまま使う（requireWorkspaceHost）
+const sharedRecheckMs = Number.isFinite(sharedRecheckEnv) && sharedRecheckEnv > 0 ? sharedRecheckEnv : SHARED_RECHECK_MS;
 const sharedRecheck = createSharedRecheck({
   ledger: sharedTurns,
   hasPending: () => queuedSharedSessions.size > 0 || sharedWsConnections.size > 0,
   recheck: () => plusHost.recheck(),
-  ...(Number.isFinite(sharedRecheckMs) && sharedRecheckMs > 0 ? { intervalMs: sharedRecheckMs } : {}),
+  intervalMs: sharedRecheckMs,
 });
 const closeRemovedSharedConnections = gone => {
   remote.closeSharedWorkspaces(gone);
@@ -1345,6 +1347,21 @@ async function memberWorkspaceShared(workspace) {
   if (sharedTurns.isShared(workspace)) return true;
   await plusHost.confirmWorkspaces();
   return sharedTurns.isShared(workspace) && !sharedTurns.isRemoved(workspace);
+}
+/**
+ * 組織の会話を動かしてよいホストか。クラウドのホストはその組織のものか。PC のホストは、共有中と見直しの間隔より新しく
+ * 確かめてあればそのまま通し（Plus を待たない）、確かめていない・古いときだけ読み直す。読み直せなければ断る
+ */
+async function requireWorkspaceHost(workspaceId) {
+  if (!workspaceId) return;
+  const wanted = workspaceId.toLowerCase();
+  if (cloudRuntime.tenantId) {
+    if (cloudRuntime.tenantId.toLowerCase() === wanted) return;
+  } else {
+    if (!sharedTurns.isSharedFresh(wanted, sharedRecheckMs)) await plusHost.confirmWorkspaces();
+    if (sharedTurns.isSharedFresh(wanted, sharedRecheckMs)) return;
+  }
+  throw Object.assign(new Error(t('remote.workspaceHostRequired')), { code: 'HOST_NOT_IN_WORKSPACE' });
 }
 const plusHost = createPlusHost({
   session: plusSession, store: remote.store, appVersion: APP_VERSION,
@@ -6417,6 +6434,8 @@ const measureSessionCreation = process.env.PLEIAD_BACKENDS === 'fake' && process
 // workspaceId: 作る会話のワークスペース（個人は null）。undefined なら、デスクトップで選んでいるワークスペース
 async function createSession(args, workspaceId = undefined, actor = undefined) {
   if (workspaceId === undefined) workspaceId = await desktopWorkspaceId({ wait: true });
+  // 組織につないでいるかは、作るときでなく送るとき（prepareTurn・acceptWritableSend）に確かめる。
+  // 画面はワークスペースを開くたびに下書きを作るので、ここで断ると開くだけで失敗の通知が出る（下書きはホストで何も動かさない）
   if (!args?.requestId) return initializeSession(args, undefined, workspaceId, actor);
   const { requestId, ...input } = args;
   const fingerprint = sha256(JSON.stringify(workspaceId === null ? input : [workspaceId, input]));
@@ -7014,6 +7033,7 @@ async function acceptMessage(sessionId, messageId, args, options) { return withW
 async function acceptWritableMessage(sessionId, messageId, args, { rewind } = {}) {
   compactionScheduler.cancel(sessionId);
   if (rewind) {
+    await requireWorkspaceHost(await conversationWorkspaceId(sessionId));
     // 巻き戻しと受け付けは 1 つの操作。受け付けられない送信（同じ id の別の中身・送信待ちが満杯）は、履歴を変える前に断る。
     // 受け付け済みの再送（応答が届かず送り直した同じ messageId）は、巻き戻し直さない（もう巻き戻してある）
     if (await outbox.check(sessionId, messageId, args) === 'accepted') return outbox.accept(sessionId, messageId, args);
@@ -11536,6 +11556,8 @@ async function rebuildSuppressesIdleCompaction(meta, backendId) {
 
 async function prepareTurn(args, hooks, compactionRevision) {
   const { prompt, sessionId = null } = args ?? {};
+  // 組織の会話は、その組織につないだホストでだけ動かす（人の送信・bot・ルーティン。内部の呼び出しと圧縮は、もう在る会話の手入れなので止めない）
+  if (sessionId && !hooks.internal && !hooks.compact) await requireWorkspaceHost(await conversationWorkspaceId(sessionId));
 
   // 行き先が決まらないターンは始めない。断るのは登録する前。
   const settingsWrite = settingsWrites.get(sessionId);
@@ -13718,6 +13740,7 @@ async function withWritableSession(sessionId, fn) {
 
 async function acceptSend(sessionId, messageId, args) { return withWritableSession(sessionId, () => acceptWritableSend(sessionId, messageId, args)); }
 async function acceptWritableSend(sessionId, messageId, args) {
+  await requireWorkspaceHost(await conversationWorkspaceId(sessionId));
   if (await botSession(sessionId)) await botHost.enablement.requireEnabled();
   const resumePaused = !sessionBusy(sessionId);
   return outbox.accept(sessionId, messageId, args, { resumePaused });
@@ -14211,7 +14234,45 @@ wss.on("connection", (ws, req) => {
           if (typeof tenantId !== 'string' || !/^[0-9a-f-]{36}$/.test(tenantId) || typeof enabled !== 'boolean') {
             return reply(false, t('remote.pcWorkspacesInvalid'));
           }
-          return reply(true, await plusSession.client.request('PATCH', `${endpoint}/${tenantId}`, { body: { enabled } }));
+          const result = await plusSession.client.request('PATCH', `${endpoint}/${tenantId}`, { body: { enabled } });
+          plusHostsCache = null;
+          await plusHost.confirmWorkspaces();
+          emitGlobal({ type: 'workspaceHostsChanged', sessionId: null });
+          return reply(true, result);
+        }
+        case 'workspaceHosts': {
+          // 組織のワークスペースで使えるホスト（入力欄のホスト選択。web/workspace-hosts.mjs）。
+          // 「つないだ」は Plus がホストごとに返す workspaces（共有）で決め、この PC への接続の許可のスイッチでは決めない
+          const workspaceId = await desktopWorkspaceId({ wait: true });
+          if (!workspaceId) return reply(true, { hosts: [], localShared: false, pcNotAllowed: false });
+          const wanted = workspaceId.toLowerCase();
+          // 自分のホストの ID は Plus の台帳に載せた ID（ほかの端末からの操作を切っていると、中継の身元はまだ読まれていない）
+          const ownHostId = plusHost.host()?.hostId ?? remote.hostInfo()?.hostId ?? null;
+          const signedIn = plusSession.snapshot().signedIn;
+          const [{ hosts }, ownRows, cloudBody] = await Promise.all([
+            getPlusHosts(),
+            signedIn && ownHostId ? plusSession.client.request('GET', `/v1/hosts/${ownHostId}/workspaces`).catch(() => null) : null,
+            signedIn && /^[0-9a-f-]{36}$/.test(wanted) ? plusSession.client.request('GET', `/v1/tenants/${wanted}/cloud-host`).then(
+              body => ({ status: 200, body }), e => ({ status: e?.status ?? null, code: e?.code ?? 'unavailable', body: e?.body ?? null })) : null,
+          ]);
+          await plusHost.confirmWorkspaces();
+          const ownRow = ownRows?.workspaces?.find(w => typeof w?.id === 'string' && w.id.toLowerCase() === wanted);
+          const snap = plusSession.snapshot();
+          const cloud = cloudBody ? cloudFromApi({ ...cloudBody, signedIn: Boolean(snap.signedIn), accountStatus: snap.account?.status ?? null }) : null;
+          const rows = hosts.filter(host => host.hostId !== ownHostId && host.workspaces?.some(w => (w.shared === true || host.kind === 'cloud') && w.tenantId?.toLowerCase() === wanted))
+            .map(host => ({ id: host.hostId, name: host.name, kind: host.kind === 'cloud' ? 'cloud' : 'pc',
+              status: host.kind === 'cloud' ? host.status : host.online === false ? 'offline' : 'connecting', workspaces: host.workspaces }));
+          // 組織のクラウド。一覧に無ければ cloud-host から足し、止まっていても行は出す（ID は動いているときだけ分かる）
+          if (cloud?.visible && !rows.some(row => row.kind === 'cloud')) {
+            rows.push({ id: cloud.relayHostId ?? `cloud:${wanted}`, name: '', kind: 'cloud',
+              status: cloud.state === 'running' ? 'ready' : 'stopped', workspaces: [{ tenantId: wanted, shared: true }] });
+          }
+          return reply(true, {
+            workspaceId,
+            localShared: sharedTurns.isShared(wanted) && !sharedTurns.isRemoved(wanted),
+            pcNotAllowed: ownRow?.reason === 'pc_not_allowed',
+            hosts: rows,
+          });
         }
         case 'contextSettings':
           return await viaOp('context.settings');
@@ -14881,15 +14942,19 @@ wss.on("connection", (ws, req) => {
 
         // Allocate the host identity before the native engine has a first turn.
         case "newSession": {
-          const { includeSession, requestId, ...request } = args ?? {};
+          const { includeSession, requestId, workspaceId, ...request } = args ?? {};
+          // ブラウザー版はその窓の所、workspaceId を渡した端末はその所に作る。渡さない接続（画面・中継越しの端末の今の版）は
+          // 前と同じく関所の値（opts.workspaceId）か、無ければデスクトップで選んでいる所（個人にはしない）
+          const claimed = local ? undefined : workspaceId;
+          const target = browserScope || claimed !== undefined ? resolveStatusWorkspace({ scope: browserScope, claimed, local }) : null;
+          if (target && !target.ok) return reply(false, target.code, target.code);
           if (requestId != null && (typeof requestId !== 'string' || !/^[a-zA-Z0-9-]{8,80}$/.test(requestId))) {
             return reply(false, t('queue.idConflict'));
           }
           return await viaOp('sessions.new', request, {
-            withDeps: deps => requestId || browserScope ? {
+            withDeps: deps => target || requestId ? {
               ...deps, conversations: { ...deps.conversations,
-                // ワークスペースは関所が決めた値（ブラウザー版はその窓の、デスクトップは選んでいる所）
-                create: (input, opts) => createSession({ ...input, requestId }, browserScope ? browserWorkspaceKey(browserScope) : opts?.workspaceId) },
+                create: (input, opts) => createSession({ ...input, requestId }, target ? target.workspaceId : opts?.workspaceId) },
             } : deps,
             shape: async result => {
               if (includeSession !== true) return result;

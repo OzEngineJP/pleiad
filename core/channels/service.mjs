@@ -666,7 +666,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       }
     },
 
-    async post({ channelId, threadId = null, text, new: forceNew = false, state, presents, attachments, turn, taint, routine, mentions, hold, origin, bySession, to, clientId, failure, notice, answerTo, actorWorkspaceId }, author) {
+    async post({ channelId, threadId = null, text, new: forceNew = false, state, presents, attachments, turn, taint, routine, mentions, hold, origin, bySession, to, clientId, failure, notice, answerTo, actorWorkspaceId, status }, author) {
       await hooks.requirePost?.({ turn }, author);
       if (!isAuthor(author)) throw invalid('author is invalid');
       const channel = await need(channelId);
@@ -677,6 +677,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       // 宛先（入力欄の宛先のチップで選んだ bot。人の投稿だけ）。本文の @ が先に効き、@ が無いときの宛先になる
       if (to !== undefined && to !== null && !(author.kind === 'human' && typeof to === 'string' && to)) throw invalid('to must be a bot id on a human post');
       if (answerTo !== undefined && !(author.kind === 'human' && typeof answerTo === 'string' && answerTo)) throw invalid('answerTo must be a post id on a human post');
+      if (status !== undefined && !(author.kind === 'human' && threadId === null && typeof status === 'string' && status && channel.kind !== 'dm')) throw invalid('status must be a status name on a human post that starts a thread');
       const all = await store.snapshot(channelId);
       // 同じ clientId（入力欄が送るたびに作る id。応答が届かず送り直した・予定が送った）の人の投稿はもうある: 二重に投稿しない
       if (clientId !== undefined) {
@@ -736,6 +737,8 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const updated = await store.updateChannel(channelId, (c) => ({ ...c, lastPostAt: Math.max(c.lastPostAt ?? 0, at) })) ?? channel;
       // 返信（answerTo）の引用の材料を出来事に乗せる: 受け取った画面は、元の投稿を読み込んでいなくても引用を描ける
       emit({ type: 'channelPost', channelId, op: 'add', post: saved, ...(targetPost ? { quote: quoteInfoOf(answerTo, targetPost) } : {}) });
+      // 新しいスレッドの状態（脇の状態の絞り込みを引き継ぐ）。根の投稿ができた直後に付ける
+      if (status) emitThread(await threadStore.update(channelId, saved.id, { status: String(status) }));
       // 人が書いたら、止めていたスレッドをまた起こせるようにする
       if (author.kind === 'human' && threadId) {
         const th = await threadStore.get(channelId, threadId);

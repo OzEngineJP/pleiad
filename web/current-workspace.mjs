@@ -84,6 +84,13 @@ export function currentWorkspaceId() {
   return current;
 }
 
+/** 今のワークスペースの表示名（個人・まだ読めていないときは ''） */
+export function currentWorkspaceName() {
+  if (!current) return '';
+  const item = switcher?.getState?.()?.items?.find((x) => sameWorkspace(x?.id, current));
+  return typeof item?.name === 'string' ? item.name : '';
+}
+
 /**
  * 状態の操作（statuses.*・setStatusIcon・createStatus・renameStatus・listStatuses）に添える、どのワークスペースの表かの印。
  * scope の無い PC 同士の接続は、受け側が今選んでいるワークスペースではなく、この値に従う（core/remote/browser-workspace.mjs の resolveStatusWorkspace）。
@@ -104,6 +111,18 @@ export function currentWorkspaceReady() {
 /** この画面はワークスペースの切り替えを持たない（scope を持つ埋め込みなど）。待つ一覧が無いので、登録前でも送ってよい */
 export function declareNoWorkspaceSwitcher() {
   noSwitcher = true;
+}
+
+/** 選択が読めるまで待つ（最長 ms）。読めたら true、時間切れは false */
+export function workspaceReadyWithin(ms) {
+  if (currentWorkspaceReady()) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const off = onCurrentWorkspace(() => {
+      if (!currentWorkspaceReady()) return;
+      clearTimeout(timer); off(); resolve(true);
+    });
+    const timer = setTimeout(() => { off(); resolve(false); }, ms);
+  });
 }
 
 export function onCurrentWorkspace(listener) {

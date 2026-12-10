@@ -247,7 +247,7 @@ function loadRecentSearches() {
  * @param {(session: object, root: object) => void} [o.onJoinGroup]  そのグループへ入れる（状態も根に揃える）
  * @param {(root: object, status: string) => void} [o.onMoveGroup]  グループごと別の状態へ移す
  * @param {(x: number, y: number) => void} [o.onListContext]  一覧の空白の右クリック
- * @param {() => string} o.cwdNow  入力欄の今の作業ディレクトリ（絞っていないときの引き継ぎ元）
+ * @param {() => string} [o.defaultHost] 新規チャットの既定のホスト
  * @param {(channelId: string) => void} [o.onOpenChannel]  置き場所の木の見出しの名前を押した（流れを開く）
  * @param {() => Element[]} [o.channelExtras]  置き場所の木に差し込む節（data-sec が routines は先頭、channels は一時チャットのすぐ下。web/channels/sidebar.mjs が描く）
  */
@@ -272,7 +272,7 @@ function sameInput(snap, v) {
 }
 
 export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, onGroupContext, onFamilyContext,
-                             onSetGrouped, onJoinGroup, onMoveGroup, onListContext, onSettings, onSearch, cwdNow, visible: isVisible = () => true,
+                             onSetGrouped, onJoinGroup, onMoveGroup, onListContext, onSettings, onSearch, defaultHost, visible: isVisible = () => true,
                              onOpenChannel, onNewBot, onNavigate, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch, mountSidebarFilter, searchHosts = null, onHostsChanged, onShown, onRemoteContext, onMoreExternal, onVisible }) {
   const $ = (id) => document.getElementById(id);
   const root = $("groups");
@@ -521,7 +521,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   // ---- ホスト（U-4-3）-----------------------------------------------------
   // 複数のホストの持ち物を 1 つの一覧に混ぜて出す。絞り込みの値は端末ごとに覚える。
   // filter.host: undefined = 人がまだ選んでいない（既定はこの端末のホスト "local"。一覧に無ければすべて）・null = すべて・文字列 = そのホスト
-  const hostsNow = () => directory.hosts ?? [];
+  const hostsNow = () => (directory.hosts ?? []).filter(host => !host.workspaceBlocked ||
+    last.sessions.some(session => (session.hostId ?? 'local') === host.id));
   // hostPass は一覧の行ごとに呼ばれる（6933 行のフィクスチャーでは数万回）。hosts は setDirectory で
   // 差し替わるので、その世代と絞り込みの値が同じ間は前の答えを使う。
   let directoryGen = 0;
@@ -529,7 +530,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   function hostFilter() {
     const hosts = hostsNow();
     if (hosts.length < 2) return null;      // ホストが 1 つなら絞っても見た目が変わらない
-    const wanted = filter.host === undefined ? "local" : filter.host;
+    const wanted = filter.host === undefined ? (defaultHost ? defaultHost() : "local") : filter.host;
     const cache = hostFilterCache;
     if (cache.gen === directoryGen && cache.wanted === wanted) return cache.value;
     const value = wanted == null ? null : hosts.some((h) => h.id === wanted) ? wanted : null;   // 消えたホストは「すべて」に戻す
@@ -695,7 +696,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         add.title = t("sidebar.group.newSession");
         add.setAttribute("aria-label", add.title);
         add.append(icon(PLUS));
-        add.onclick = (e) => { e.stopPropagation(); onNew?.({ status: st, cwd: filter.dir ?? cwdNow?.() ?? "", backend: filter.backends.length === 1 ? filter.backends[0] : undefined }); };
+        add.onclick = (e) => { e.stopPropagation(); onNew?.({ status: st }); };
         head.append(add);
       }
       if (st != null) ic.dataset.status = st;
@@ -1231,17 +1232,18 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       addTo(wanted, archive.sec);
     }
 
-    const bots = [...directory.bots.values()].filter(b => !b.plain && hostPass(b.hostId));
+    const bots = [...directory.bots.values()].filter(b => !b.plain && hostPass(b.hostId)
+      && (!filter.backends.length || filter.backends.includes(b.backend))
+      && (filter.dir == null || b.folders?.some(folder => folder.path === filter.dir)));
     const allByChannel = new Map();
     for (const thread of last.threads) {
       const { channelId } = thread.thread;
       if (!allByChannel.has(channelId)) allByChannel.set(channelId, []);
       allByChannel.get(channelId).push(thread);
     }
-    // bot の行がまとめるのは、DM のスレッド（索引に入る分）と DM の会話の裏の作業（last.dmRows）。絞り込みは前者だけで見る
+    // bot の行がまとめるのは、DM のスレッドと DM の会話の裏の作業（last.dmRows）。
     const dmRowsOf = b => last.dmRows.filter(row => row.thread.channelId === b.dmChannelId);
-    const matches = bots.map(b => [b, [...(allByChannel.get(b.dmChannelId) ?? []), ...dmRowsOf(b)]])
-      .filter(([b]) => !filtered || (allByChannel.get(b.dmChannelId) ?? []).some(matchesFilter));
+    const matches = bots.map(b => [b, [...(allByChannel.get(b.dmChannelId) ?? []), ...dmRowsOf(b)]]);
     const createBot = (anchor) => onNewBot
       ? onNewBot(anchor)
       : navigate({ kind: "bot", id: "new" });
@@ -1295,11 +1297,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   /** 一覧先頭の新規チャットと Ctrl+Shift+O は絞り込みのエージェント（1 つだけのとき）・状態・作業ディレクトリを引き継ぐ */
   function newChat() {
-    onNew?.({
-      backend: filter.backends.length === 1 ? filter.backends[0] : undefined,
-      status: filter.status !== undefined ? filter.status : null,
-      cwd: filter.dir ?? cwdNow?.() ?? "",
-    });
+    onNew?.();
   }
 
   // ---- キーボード（一覧をひとつのツリーとして扱う。web/tree.mjs と同じ規則） ----------------------
@@ -2365,7 +2363,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       return item.item.key === key;
     },
     /** この状態で新しいセッション（見出しのメニューから。見出しの ＋ と同じ） */
-    newIn(status) { onNew?.({ status, cwd: filter.dir ?? cwdNow?.() ?? "", backend: filter.backends.length === 1 ? filter.backends[0] : undefined }); },
+    newIn(status) { onNew?.({ status }); },
     /** 状態の見出しのメニューからアイコン選択を開く */
     pickIcon(status) {
       const anchor = [...root.querySelectorAll(".status-head .side-disclosure")].find((b) => b.dataset.status === status);
@@ -2558,6 +2556,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
      */
     statusChoices() { return groupOrder(homeRowsOf()).filter((k) => k != null); },
     get filter() { return { ...filter }; },
+    get filteredHost() { return hostFilter(); },
     /** その行のホストが今のホストの絞り込みに入っているか（U-4-3。レールの点・検索の行を同じ絞り込みで数える） */
     hostPass,
     /** 状態を削除したとき、ほかのホストにも及ぶ影響（台数と、読めたホストごとの今の件数。U-4-3 修正 4） */

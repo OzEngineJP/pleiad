@@ -1126,7 +1126,9 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
     const split = d.worktree?.current ?? (d.worktreePending ? { origin: cwd } : null);
     const folderName = split ? baseName(split.origin) : cwd ? baseName(cwd) : t("chat.composer.cwd");
     // ホストの口を持つ欄（Chats）は「ホスト名 / フォルダー名」。持たない欄（スレッド・作業）はフォルダー名だけ
-    const placeName = d.place ? placeLabel({ hostName: d.place.host, folderName }) : folderName;
+    // 使えるホストが無い（組織につないでいない）ときは、作業場所を未選択にして「ホストを選ぶ」
+    const placeName = d.place?.unset ? t("composer.place.chooseHost")
+      : d.place ? placeLabel({ hostName: d.place.host, folderName }) : folderName;
     cwdName.textContent = placeName;
     chips.cwd.title = cwd ? (d.place ? t("composer.place.chipTitle", { place: placeName }) : t("composer.cwd.chipTitle", { cwd })) : t("chat.composer.cwd");
     if (split) chips.cwd.title = `${chips.cwd.title} · ${t("worktree.chipTitle", { origin: split.origin })}`;

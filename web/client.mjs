@@ -263,7 +263,7 @@ function onHostMessage(m) {
         isDelegated: id => app.sessionStore.isDelegated(id),
         onFirstList: listener => app.sessionList.onNextList(listener),
         refreshList: () => app.refresh({ sharePending: true, listedOnly: true }), loadThreadIndex: app.loadThreadIndex,
-        mobile: () => Boolean(app.plusBrowser) || browserEmbedded || app.inMobileShell(), lazyNew: () => Boolean(app.plusBrowser) || browserEmbedded, chatsVisible: () => app.channelsUi.tab === 'chats',
+        mobile: () => Boolean(app.plusBrowser) || browserEmbedded || app.inMobileShell(), lazyNew: async () => Boolean(app.plusBrowser) || browserEmbedded || Boolean(await app.deferDraftSettled?.()), chatsVisible: () => app.channelsUi.tab === 'chats',
         newest: app.mostRecentSession, select: app.select, startNew: app.startNew, openHostSession: app.openConversation, openNotification: app.openNotificationTarget,
         historyFailed: () => app.composerWait.mode === 'failed', disconnected: () => t('app.disconnected'),
         startFrame: options => app.frame.start(options),
