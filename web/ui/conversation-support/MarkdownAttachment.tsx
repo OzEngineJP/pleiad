@@ -36,13 +36,17 @@ function UploadBox({ upload }: { upload: Upload }) {
 /**
  * The parts of an attachment in the Markdown editor that are not the shared attachment markup: the upload box while it is being
  * sent or fetched (and when it failed), and on a sent attachment the folder hint and the remove control. Redrawing with the same
- * attachment updates the progress in place.
+ * attachment updates the progress in place. unmount takes the parts out again and releases the root (the editor calls it when the
+ * attachment's element leaves the editor).
  */
 export function mountMarkdownAttachment(root: SurfaceRoot) {
-  return (view: MarkdownAttachmentView) => flushSync(() => root.render('upload' in view
-    ? createPortal(<UploadBox upload={view.upload} />, view.div)
-    : <>
-      {view.placed.hint && view.placed.caption ? createPortal(<span className="md-att-dir">{view.placed.hint}</span>, view.placed.caption) : null}
-      {createPortal(<Actions actions={view.placed.actions} />, view.placed.frame)}
-    </>));
+  return {
+    render: (view: MarkdownAttachmentView) => flushSync(() => root.render('upload' in view
+      ? createPortal(<UploadBox upload={view.upload} />, view.div)
+      : <>
+        {view.placed.hint && view.placed.caption ? createPortal(<span className="md-att-dir">{view.placed.hint}</span>, view.placed.caption) : null}
+        {createPortal(<Actions actions={view.placed.actions} />, view.placed.frame)}
+      </>)),
+    unmount: () => root.unmount(),
+  };
 }

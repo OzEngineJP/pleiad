@@ -404,15 +404,32 @@ export function createMarkdownEditor(root, o) {
     return null;
   }
 
+  // 札ごとの React の箱は、札の div が入力欄の直下から外れたら外す（描き直し・置き換え・利用者の削除・元に戻す）。
+  // 外れたかは root の直下の出入りで知り、同じ処理の中のまとめた出入りは 1 回の点検にまとめる。入力欄を閉じるとき（destroy）は全部外す
+  const atoms = new Set();
+  function dropAtom(div) { atoms.delete(div); div._atom?.unmount(); div._atom = null; }
+  let sweepQueued = false;
+  function queueSweep() {
+    if (sweepQueued) return;
+    sweepQueued = true;
+    queueMicrotask(() => { sweepQueued = false; for (const div of atoms) if (div.parentNode !== root) dropAtom(div); });
+  }
+  const atomWatch = new MutationObserver(queueSweep);
+  atomWatch.observe(root, { childList: true });
+
   /**
    * 添付の札を描く。共有の添付の表示（attachmentHtml）の上に、外す × とフォルダーの手がかりを React で足す。
    * 送っている途中・取り込み中・失敗の札は React の箱（div._atom で描き直すと、進み具合だけが変わる）
    */
   function fillAtom(div, b) {
+    if (div._atom) dropAtom(div);
     div.replaceChildren();
     div.dataset.state = 'ok';
     const info = atomInfo(b);
-    const draw = div._atom = mountMarkdownAttachment();
+    const atom = div._atom = mountMarkdownAttachment();
+    const draw = atom.render;
+    atoms.add(div);
+    queueSweep();
     if (info) {
       div.innerHTML = attachmentHtml({ kind: info.kind === 'image' ? 'image' : 'file', path: info.path, dataUri: info.path ? undefined : info.dataUri, captionParams: { name: info.name } });
       div.querySelector('img')?.setAttribute('draggable', 'false');
@@ -1197,7 +1214,7 @@ export function createMarkdownEditor(root, o) {
       const p = opts.pending(pid);
       const same = div.dataset.state === (p?.state === 'sending' || p?.state === 'importing' ? p.state : 'failed');
       if (same && p?.state === 'sending' && div._atom) {
-        div._atom({ div, upload: uploadView(p) });
+        div._atom.render({ div, upload: uploadView(p) });
         return;
       }
       const blocks = readDoc();
@@ -1287,7 +1304,12 @@ export function createMarkdownEditor(root, o) {
       markGalleries();
     },
     /** 入力欄を外すとき。文書全体に付けた見張りを外す */
-    destroy() { document.removeEventListener('selectionchange', onSelectionChange); bar?.destroy(); },
+    destroy() {
+      document.removeEventListener('selectionchange', onSelectionChange);
+      bar?.destroy();
+      atomWatch.disconnect();
+      for (const div of [...atoms]) dropAtom(div);
+    },
   };
   root.editor = editor;
 

@@ -569,7 +569,7 @@ export function mountAuthLinks(host: HTMLElement, value: string, className: stri
 export const mountPlusApproval = mountDetached(presentPlusApproval);
 export const mountRemoteApproval = mountDetached(presentRemoteApproval);
 export const createMarkdownToolbar = mountDetached(mountMarkdownToolbar);
-/** The upload box and the controls of one attachment in the Markdown editor (a fresh root per attachment) */
+/** The upload box and the controls of one attachment in the Markdown editor (a fresh root per attachment; md-editor.mjs unmounts it when the card leaves the editor) */
 export const mountMarkdownAttachment = mountDetached(presentMarkdownAttachment);
 export const createMobileNotifyBand = (host: HTMLElement) => presentMobileNotifyBand(host, createRoot);
 export function mountTodoTabs(
