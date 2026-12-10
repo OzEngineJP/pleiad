@@ -15,7 +15,7 @@ msg-ref-card{display:contents}
 .msg-refs:not(:has(.msg-ref)){margin:0;gap:0}
 .m.user .body .msg-refs{margin-bottom:4px}
 
-.msg-ref{display:block;box-sizing:border-box;width:min(520px,100%);padding:10px 12px 11px;border-radius:var(--r-m);background:var(--surface-1);color:var(--ink);text-align:left;text-decoration:none;cursor:pointer;-webkit-touch-callout:none;touch-action:manipulation;transition:background-color var(--dur-fast),transform var(--dur-fast) var(--ease-out)}
+.msg-ref{display:block;box-sizing:border-box;width:100%;padding:10px 12px 11px;border-radius:var(--r-m);background:var(--surface-1);color:var(--ink);text-align:left;text-decoration:none;cursor:pointer;-webkit-touch-callout:none;touch-action:manipulation;transition:background-color var(--dur-fast),transform var(--dur-fast) var(--ease-out)}
 .m.user .msg-ref{background:var(--surface-paper)}
 @media (hover:hover){
   .post:hover .msg-ref,.post:focus-within .msg-ref{background:var(--surface-paper)}
