@@ -86,9 +86,56 @@
     <div id="acctAvatar" class="acct big"></div>
     <div id="acctEmail" class="sheetMail"></div>
     <div id="acctProvider" class="weak" hidden></div>
+    <!-- プロフィール画像（画像を持つ Plus だけ）。変える → 選び方のシート、削除 → 確かめのシート -->
+    <div id="acctImage" class="acts" hidden>
+      <button id="acctImageChange" class="btn" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></svg><span data-t="avatar.changeShort"></span></button>
+      <button id="acctImageDelete" class="btn danger" type="button" aria-haspopup="dialog" hidden><svg viewBox="0 0 24 24"><path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg><span data-t="avatar.delete"></span></button>
+    </div>
     <button id="acctPlus" class="btn fill" type="button" hidden>Pleiad Plus</button>
     <button id="acctManage" class="btn" type="button" data-t="plus.manage"></button>
     <button id="acctLogout" class="btn" type="button"><svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/></svg><span data-t="plus.logout"></span></button>
+  </div>
+</div>
+
+<!-- プロフィール画像: 選び方（ファイル・Google の写真）、位置合わせ、削除の確かめ。文言と動きはデスクトップ（web/ui/frame/AvatarFlow.tsx）と同じ -->
+<input id="avatarFile" type="file" accept="image/*" hidden tabindex="-1" aria-hidden="true">
+<div id="avatarPick" class="sheetWrap" hidden>
+  <div id="avatarPickBack" class="sheetBack"></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="avatarPickTitle">
+    <b id="avatarPickTitle" class="sheetTitle" data-t="avatar.changeShort"></b>
+    <button id="avatarPickFile" class="btn" type="button"><svg viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8m8 4H8m8 4H8"/></svg><span data-t="avatar.chooseFile"></span></button>
+    <button id="avatarPickGoogle" class="btn" type="button" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg><span data-t="avatar.useGoogle"></span></button>
+    <button id="avatarPickCancel" class="btn" type="button" data-t="common.cancel"></button>
+  </div>
+</div>
+<div id="avatarCrop" class="sheetWrap" hidden>
+  <div id="avatarCropBack" class="sheetBack"></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="avatarCropTitle">
+    <b id="avatarCropTitle" class="sheetTitle" data-t="avatar.cropTitle"></b>
+    <canvas id="avatarCanvas" class="cropCanvas" width="320" height="320" tabindex="0" role="img"></canvas>
+    <div class="cropZoom"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg><input id="avatarZoom" type="range" data-t-label="avatar.zoom"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></div>
+    <p id="avatarCropError" class="error" role="alert" hidden></p>
+    <div class="acts">
+      <button id="avatarCropCancel" class="btn" type="button" data-t="common.cancel"></button>
+      <button id="avatarCropSave" class="btn fill" type="button" data-t="avatar.save"></button>
+    </div>
+  </div>
+</div>
+<div id="avatarDelete" class="sheetWrap" hidden>
+  <div id="avatarDeleteBack" class="sheetBack"></div>
+  <div class="sheet" role="alertdialog" aria-modal="true" aria-labelledby="avatarDeleteTitle" aria-describedby="avatarDeleteMessage">
+    <b id="avatarDeleteTitle" class="sheetTitle" data-t="avatar.deleteTitle"></b>
+    <div class="facePair" aria-hidden="true">
+      <div id="avatarDeleteFrom" class="acct big"></div>
+      <svg viewBox="0 0 24 24"><path d="M5 12h14m-7-7 7 7-7 7"/></svg>
+      <div id="avatarDeleteTo" class="acct big"></div>
+    </div>
+    <p id="avatarDeleteMessage" class="weak" data-t="avatar.deleteMessage"></p>
+    <p id="avatarDeleteError" class="error" role="alert" hidden></p>
+    <div class="acts">
+      <button id="avatarDeleteCancel" class="btn" type="button" data-t="common.cancel"></button>
+      <button id="avatarDeleteOk" class="btn danger" type="button" data-t="avatar.delete"></button>
+    </div>
   </div>
 </div>
 
@@ -102,6 +149,7 @@
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="i18n.js"></script>
 <script src="motion.js"></script>
+<script src="avatar.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

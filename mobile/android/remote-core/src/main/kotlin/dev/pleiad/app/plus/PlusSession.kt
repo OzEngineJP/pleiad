@@ -46,17 +46,24 @@ data class SessionRecord(
     }
 }
 
+/**
+ * [avatarKnown]: this Plus tells the profile image (an older one doesn't; the page then keeps the initial).
+ * [avatarVersion]: the image's version, null when there is none. [googlePhoto]: the Google photo can be copied.
+ */
 data class PlusAccount(val email: String, val provider: String?, val status: String?, val devicesPerHost: Int?,
-    val billing: JSONObject? = null, val plan: JSONObject? = null, val limits: JSONObject? = null) {
+    val billing: JSONObject? = null, val plan: JSONObject? = null, val limits: JSONObject? = null,
+    val avatarKnown: Boolean = false, val avatarVersion: Long? = null, val googlePhoto: Boolean = false) {
     companion object {
         fun fromJson(o: JSONObject): PlusAccount {
             val limits = o.optJSONObject("limits")
+            val (avatarKnown, avatarVersion) = PlusAvatar.versionOf(o)
             return PlusAccount(
                 o.optString("email"),
                 o.optString("provider").ifEmpty { null },
                 o.optString("status").ifEmpty { null },
                 limits?.let { if (it.has("devicesPerHost")) it.optInt("devicesPerHost") else null },
                 o.optJSONObject("billing"), o.optJSONObject("plan"), limits,
+                avatarKnown, avatarVersion, o.optBoolean("googlePhoto", false),
             )
         }
     }
@@ -181,6 +188,39 @@ object PlusApi {
     fun getAuthed(client: OkHttpClient, apiBase: String, idToken: String, clientTag: String, path: String): JSONObject =
         getJson(client, "$apiBase$path", mapOf("Authorization" to "Bearer $idToken", "X-Pleiad-Client" to clientTag))
 
+    /**
+     * [method] <apiBase><path> with the ID token and a raw body (or none). The profile image calls:
+     * PUT /v1/account/avatar (the image bytes), POST /v1/account/avatar/google ({}), DELETE /v1/account/avatar.
+     * Throws PlusApiError.
+     */
+    fun sendAuthed(client: OkHttpClient, apiBase: String, idToken: String, clientTag: String, method: String, path: String,
+        bytes: ByteArray?, contentType: String = "application/octet-stream"): JSONObject {
+        val body = bytes?.toRequestBody(contentType.toMediaType())
+        val req = Request.Builder().url("$apiBase$path").method(method, body)
+            .header("Authorization", "Bearer $idToken").header("X-Pleiad-Client", clientTag)
+            .header(ADMISSION_HEADER, ADMISSION_MARK).build()
+        client.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw errorFrom(r)
+            return JSONObject(r.body?.string().orEmpty().ifEmpty { "{}" })
+        }
+    }
+
+    /** GET <apiBase><path> with the ID token for bytes (the profile image); more than [maxBytes] is a 413. Throws PlusApiError. */
+    fun getBytesAuthed(client: OkHttpClient, apiBase: String, idToken: String, clientTag: String, path: String, maxBytes: Int): ByteArray {
+        val req = Request.Builder().url("$apiBase$path")
+            .header("Authorization", "Bearer $idToken").header("X-Pleiad-Client", clientTag)
+            .header(ADMISSION_HEADER, ADMISSION_MARK).build()
+        client.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw errorFrom(r)
+            val source = r.body?.source() ?: return ByteArray(0)
+            // read one byte past the limit so a larger body is told apart without reading all of it
+            source.request(maxBytes + 1L)
+            val have = source.buffer.size
+            if (have > maxBytes) throw PlusApiError(413, "too_large")
+            return source.buffer.readByteArray()
+        }
+    }
+
     /** GET /v1/hosts with the current account token. */
     fun fetchHosts(client: OkHttpClient, apiBase: String, idToken: String, clientTag: String): List<PlusHost> {
         val o = getJson(client, "$apiBase/v1/hosts", mapOf("Authorization" to "Bearer $idToken", "X-Pleiad-Client" to clientTag))
@@ -259,6 +299,17 @@ class PlusSession(
         error = null
         failures = 0
         retryAt = 0
+    }
+
+    /**
+     * The image was changed or removed just now (the version the api gave back): the next state shows it without
+     * reading /v1/account again. Only for the signed-in [uid] (a sign-out or another account in between drops it).
+     */
+    @Synchronized
+    fun noteAvatar(uid: String, version: Long?) {
+        if (store.load()?.uid != uid) return
+        val a = account ?: return
+        account = a.copy(avatarKnown = true, avatarVersion = version)
     }
 
     fun signOut() {

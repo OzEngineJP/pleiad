@@ -1,12 +1,12 @@
 import {
   AVATAR_MAX_BYTES, AVATAR_PAN_LIMIT, AVATAR_ZOOM, AvatarError, avatarFailure, avatarVersionOf, browserAvatarActions, clampPan, clampZoom,
-  cropRect, desktopAvatarActions, previewRect,
+  cropRect, desktopAvatarActions, mobileAvatarActions, previewRect,
 } from '../../web/plus-avatar.mjs';
 import { avatarBytes, avatarType, createPlusAvatar, serveAvatar } from '../../core/plus/avatar.mjs';
 import { PlusError, createPlusClient } from '../../core/plus/client.mjs';
 
 export const name = 'plus-avatar';
-export const title = 'プロフィール画像: 切り抜きの計算・失敗の種類・デスクトップ版とブラウザー版の口・core の検査と HTTP の口';
+export const title = 'プロフィール画像: 切り抜きの計算・失敗の種類・デスクトップ版・ブラウザー版・スマホのアプリの口・core の検査と HTTP の口';
 
 const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.from([1, 0, 0, 0]), Buffer.from('WEBP'), Buffer.from('VP8 data')]);
 const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -80,6 +80,38 @@ export default async function (t) {
   const denied = await failureOf(() => deniedBrowser.set(new Blob([webp])));
   const offline = await failureOf(() => browserAvatarActions({ loadSession: async () => ({ account }) }, { fetch: async () => { throw new TypeError('offline'); }, changed() {} }).remove());
   t.ok('ブラウザー: 413 は大きすぎ、つながらないときは failed', denied?.code === 'tooLarge' && offline?.code === 'failed' && browserChanges.length === 2);
+
+  // スマホのアプリの中の口（plyRemote.account.avatar）
+  const bridgeCalls = [];
+  const mobileChanges = [];
+  const dataUrl = `data:image/webp;base64,${webp.toString('base64')}`;
+  const bridge = {
+    image: async version => { bridgeCalls.push(['image', version]); return { src: version === 3 ? dataUrl : version === 4 ? 'javascript:alert(1)' : null }; },
+    set: async image => { bridgeCalls.push(['set', image]); return { avatarVersion: 8 }; },
+    google: async () => { bridgeCalls.push(['google']); return { avatarVersion: 9 }; },
+    remove: async () => { bridgeCalls.push(['remove']); return { avatarVersion: null }; },
+  };
+  const mobile = mobileAvatarActions(bridge, v => mobileChanges.push(v));
+  t.ok('スマホ: 読むまで URL は空', mobile.url('u1', 3) === '');
+  const loaded = await mobile.load('u1', 3);
+  await mobile.load('u1', 3);
+  t.ok('スマホ: 殻から data: の URL を読み、同じ uid・版は覚えて読み直さない',
+    loaded === dataUrl && mobile.url('u1', 3) === dataUrl && mobile.url('u2', 3) === '' && bridgeCalls.filter(c => c[0] === 'image').length === 1);
+  t.ok('スマホ: 画像でない URL・無い画像は使わない', await mobile.load('u1', 4) === undefined && await mobile.load('u1', 5) === undefined && mobile.url('u1', 4) === '');
+  await mobile.set(new Blob([webp], { type: 'image/webp' }));
+  await mobile.google();
+  await mobile.remove();
+  t.ok('スマホ: 送る画像は base64、変えたら新しい版（消したら null）を表示へ知らせる',
+    Buffer.from(bridgeCalls.find(c => c[0] === 'set')[1], 'base64').equals(webp) && JSON.stringify(mobileChanges) === JSON.stringify([8, 9, null]));
+  const mobileFailure = async reply => failureOf(() => mobileAvatarActions({ ...bridge, google: reply }, v => mobileChanges.push(v)).google());
+  const [tooBig, unreachable, timedOut, thrown] = await Promise.all([
+    mobileFailure(async () => ({ status: 413 })), mobileFailure(async () => ({ status: 0 })), mobileFailure(async () => null),
+    mobileFailure(async () => { throw new Error('bridge'); }),
+  ]);
+  t.ok('スマホ: 殻の状態 413 は大きすぎ、届かない・返事が無い・殻の誤りは failed（表示は変えない）',
+    tooBig?.code === 'tooLarge' && unreachable?.code === 'failed' && timedOut?.code === 'failed' && thrown?.code === 'failed' && mobileChanges.length === 3);
+  const brokenImage = mobileAvatarActions({ ...bridge, image: async () => { throw new Error('x'); } }, () => {});
+  t.ok('スマホ: 画像を読む殻の誤りは undefined（顔は 1 字のまま）', await brokenImage.load('u1', 3) === undefined);
 
   // core の検査: 形と大きさ
   t.ok('形: WebP・JPEG は通し、SVG・短すぎる物は通さない', avatarType(webp) === 'image/webp' && avatarType(jpeg) === 'image/jpeg' && avatarType(svg) === null && avatarType(Buffer.alloc(4)) === null);

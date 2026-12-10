@@ -34,6 +34,13 @@
     openAccount: () => ask('account.open'),
     billingAction: (action) => ask('account.billingAction', { action }),
     openBilling: (index) => ask('account.openBilling', index === undefined ? {} : { index }),
+    // The Plus account's image (only on a host reached through Plus): { src } / { avatarVersion } or { status }.
+    avatar: Object.freeze({
+      image: (version) => ask('account.avatar.image', { version }),
+      set: (image) => ask('account.avatar.set', { image }),
+      google: () => ask('account.avatar.google'),
+      remove: () => ask('account.avatar.delete'),
+    }),
   });
   const api = Object.freeze({
     hostId: info.hostId, hostName: info.hostName, relay: info.relay, device: info.device, shell: 'mobile',

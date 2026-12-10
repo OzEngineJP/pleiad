@@ -1330,6 +1330,8 @@ const SUITES = [
   './unit/mobile-host-list.mjs',
   // 殻の切り替えの口（mobile/www/motion.js）: 隠す動きの間の isShown・変わるときだけ動かす・入れ替え・動きを減らす設定
   './unit/mobile-motion.mjs',
+  // 殻のプロフィール画像（mobile/www/avatar.js・app.js）: デスクトップと同じ切り抜き・顔の重ね方・変える・Google の写真・削除
+  './unit/mobile-avatar.mjs',
   './unit/ios-shell.mjs',
   // モバイルのアイコン・スプラッシュ: 置いてある PNG が SVG からの再生成と一致・テーマアイコンと暗いスプラッシュの宣言
   './unit/mobile-icons.mjs',

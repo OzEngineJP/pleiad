@@ -102,6 +102,62 @@ test('the settings controls offer file, Google photo (only when Plus says there 
   await waitFor(() => expect(avatar.google).toHaveBeenCalledTimes(1));
 });
 
+function mobileRemote(state: Record<string, unknown>, avatar?: Record<string, unknown>) {
+  const remote = {
+    shell: 'mobile',
+    account: {
+      state: vi.fn(async () => state), onState: () => () => {}, signIn: vi.fn(), signOut: vi.fn(), openAccount: vi.fn(),
+      billingAction: vi.fn(), openBilling: vi.fn(),
+      ...(avatar ? { avatar } : {}),
+    },
+  };
+  vi.stubGlobal('plyRemote', remote);
+  return remote;
+}
+const mobileIn = { plus: 'on', login: 'in', status: 'plus', uid: 'u1', email: 'test@example.invalid' };
+
+test('inside the phone app the badge and the account sheet show the image read through the shell, with the same change/delete controls', async () => {
+  const avatar = {
+    image: vi.fn(async (version: number) => ({ src: `data:image/webp;base64,V${version}` })),
+    set: vi.fn(), google: vi.fn(), remove: vi.fn(async () => ({ avatarVersion: null })),
+  };
+  mobileRemote({ ...mobileIn, avatarVersion: 3, googlePhoto: false }, avatar);
+  renderMenu({ available: true, connected: false, email: '', operator: false });
+  const badge = await screen.findByRole('button', { name: 'test@example.invalid' });
+  await waitFor(() => expect(badge.querySelector('img')?.getAttribute('src')).toBe('data:image/webp;base64,V3'));
+  expect(avatar.image).toHaveBeenCalledWith(3);
+  fireEvent.click(badge);
+  const menu = await screen.findByRole('menu');
+  expect(within(menu).getByRole('menuitem', { name: 'app.frame.avatar.change' })).toBeTruthy();
+  fireEvent.click(within(menu).getByRole('menuitem', { name: 'settings.plus.manage' }));
+  const dialog = await screen.findByRole('dialog', { name: 'app.frame.account' });
+  expect(dialog.querySelector('img')?.getAttribute('src')).toBe('data:image/webp;base64,V3');
+  expect(within(dialog).getByRole('button', { name: 'app.frame.avatar.changeShort' })).toBeTruthy();
+  fireEvent.click(dialog.querySelector('[data-fk="avatarDelete"]')!);
+  const confirm = await screen.findByRole('dialog', { name: 'app.frame.avatar.deleteTitle' });
+  fireEvent.click(within(confirm).getByRole('button', { name: 'app.frame.avatar.delete' }));
+  await waitFor(() => expect(avatar.remove).toHaveBeenCalledTimes(1));
+  // 消したら殻の知らせを待たずに 1 字へ戻す
+  await waitFor(() => expect(badge.querySelector('img')).toBeNull());
+});
+
+test('inside the phone app an older shell (no avatar bridge) or an older Plus (no avatarVersion) keeps the initial and offers nothing', async () => {
+  mobileRemote({ ...mobileIn, avatarVersion: 3 });
+  const first = renderMenu({ available: true, connected: false, email: '', operator: false });
+  const badge = await screen.findByRole('button', { name: 'test@example.invalid' });
+  expect(badge.querySelector('img')).toBeNull();
+  fireEvent.click(badge);
+  expect(within(await screen.findByRole('menu')).queryByRole('menuitem', { name: 'app.frame.avatar.change' })).toBeNull();
+  first.unmount();
+  cleanup();
+  const image = vi.fn(async () => ({ src: 'data:image/webp;base64,V1' }));
+  mobileRemote({ ...mobileIn }, { image, set: vi.fn(), google: vi.fn(), remove: vi.fn() });
+  renderMenu({ available: true, connected: false, email: '', operator: false });
+  fireEvent.click(await screen.findByRole('button', { name: 'test@example.invalid' }));
+  expect(within(await screen.findByRole('menu')).queryByRole('menuitem', { name: 'app.frame.avatar.change' })).toBeNull();
+  expect(image).not.toHaveBeenCalled();
+});
+
 test('deleting asks first, shows the before/after, deletes only on confirm, and a failure stays in the dialog with its own message', async () => {
   const remove = vi.fn().mockRejectedValueOnce(new AvatarError('busy')).mockResolvedValue(undefined);
   const avatar = actions({ remove });
