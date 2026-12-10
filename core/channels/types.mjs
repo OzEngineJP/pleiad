@@ -14,7 +14,7 @@
 import crypto from 'node:crypto';
 import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INNER_TAG, ROUTINE_PAYLOAD_TAG, splitLeadingNotes } from '../system-messages.mjs';
 
-/** @typedef {{ kind: 'human' }
+/** @typedef {{ kind: 'human', uid?: string }       // uid: 書いた人の Plus の uid（第 2 段 A3。無い = ホストのオーナー。Plus でなければ書かない）
  *          | { kind: 'bot', botId: string }
  *          | { kind: 'agent', sessionId: string }   // Chats の会話の AI が ops で書いた
  *          | { kind: 'routine', routineId: string }
@@ -29,7 +29,10 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
  *   notify?: boolean,                                     // 完了・失敗・@ の通知を出すか。無い・true = 出す。false = 出さない（承認・質問の待ちと未読の印は残す）
  *   botId?: string,                                       // dm のときだけ
  *   workspaceId?: string,                                 // 持ち主のワークスペース（無ければ個人）。dm は bot の持ち主に従い（既存の dm には書かれていない）、一時チャットは常に個人。古い版も欄を残す（{...c, ...patch} で書き戻す）ので DATA_SCHEMA は上げない
+ *   people?: ChannelPerson[],                             // 招いた人（Plus の uid。第 2 段 A3）。無い = [ホストのオーナー]（channelPeople）。workspaceId と同じく古い版も欄を残す
+ *   createdBy?: string,                                   // 作った人の uid（無い = ホストのオーナー）
  *   createdAt: number, archivedAt?: number, lastPostAt: number }} Channel */
+/** @typedef {{ uid: string, addedBy: string|null, addedAt: number }} ChannelPerson   // addedBy: 招いた人の uid（null = ホストのオーナー・分からない） */
 
 /**
  * チャンネルの持ち主のワークスペース（個人は null）。
@@ -211,7 +214,8 @@ export function isAuthor(value) {
   if (!value || typeof value !== 'object') return false;
   const str = (v) => typeof v === 'string' && v.length > 0;
   switch (value.kind) {
-    case 'human': case 'system': return true;
+    case 'human': return value.uid === undefined || str(value.uid);
+    case 'system': return true;
     case 'bot': return str(value.botId);
     case 'agent': return str(value.sessionId);
     case 'routine': return str(value.routineId);
@@ -223,6 +227,65 @@ export function authorKey(author) {
   if (!isAuthor(author)) return null;
   return author.kind === 'bot' ? `bot:${author.botId}` : author.kind === 'agent' ? `agent:${author.sessionId}`
     : author.kind === 'routine' ? `routine:${author.routineId}` : author.kind;
+}
+
+// ------------------------------------------------------------------ 人（共有ホストの下ごしらえ。第 2 段 A3）
+// 宣言（SHARED_HOST_DECLARED）が false の間は、人はホストのオーナー 1 人だけ。欄が無いデータは全部オーナーのものとして読む
+/** 人の発言者の uid（無い・人でない = null。null の人はホストのオーナー） */
+export function humanUid(author) {
+  return author?.kind === 'human' && typeof author.uid === 'string' && author.uid ? author.uid : null;
+}
+/**
+ * 人の投稿 postAuthor を、人 caller（{ kind: 'human', uid? }）が自分のものとして直せるか。
+ * caller.uid が無い・オーナーの uid と同じ = オーナー。オーナーは uid の無い投稿と自分の uid の投稿を直せる。
+ * ほかの人の uid の投稿は、メンバーが書けるとき（membersCanPost = 宣言が ON）だけ本人のものとして分ける（OFF の間はオーナー 1 人なので今までどおり全部）。
+ * メンバーは自分の uid の投稿だけ
+ */
+export function isOwnHumanPost(postAuthor, caller, { ownerUid = null, membersCanPost = false } = {}) {
+  if (postAuthor?.kind !== 'human' || caller?.kind !== 'human') return false;
+  const postUid = humanUid(postAuthor);
+  const callerUid = humanUid(caller);
+  const callerIsOwner = !callerUid || (ownerUid !== null && callerUid === ownerUid);
+  if (!callerIsOwner) return postUid === callerUid;
+  if (!postUid || (ownerUid !== null && postUid === ownerUid)) return true;
+  return !membersCanPost;
+}
+/** 招いた人の並びを確かめて整える（uid の重複は先のものを残す）。形が違えば投げる */
+export function normalizePeople(value, { max = 50 } = {}) {
+  if (!Array.isArray(value)) throw new Error('people must be an array');
+  const out = [];
+  const seen = new Set();
+  for (const p of value) {
+    if (!p || typeof p !== 'object' || typeof p.uid !== 'string' || !p.uid || p.uid.length > 128) throw new Error('people[].uid must be a non-empty string');
+    if (p.addedBy !== null && p.addedBy !== undefined && !(typeof p.addedBy === 'string' && p.addedBy && p.addedBy.length <= 128)) throw new Error('people[].addedBy must be a uid or null');
+    if (!(Number.isFinite(p.addedAt) && p.addedAt >= 0)) throw new Error('people[].addedAt must be a number');
+    if (seen.has(p.uid)) continue;
+    seen.add(p.uid);
+    out.push({ uid: p.uid, addedBy: p.addedBy ?? null, addedAt: p.addedAt });
+  }
+  if (out.length > max) throw new Error(`people must have at most ${max} entries`);
+  return out;
+}
+/**
+ * チャンネルに入っている人。欄が無い（今までのチャンネル）・空なら [ホストのオーナー]。ownerUid が分からない（Plus でない）ときは
+ * オーナーを uid: null で返す。欄に並ぶ人にオーナーが居なくても、オーナーは常に入っているものとして頭に足す
+ * @returns {{ uid: string|null, addedBy: string|null, addedAt: number }[]}
+ */
+export function channelPeople(channel, ownerUid = null) {
+  const listed = (Array.isArray(channel?.people) ? channel.people : [])
+    .filter((p) => typeof p?.uid === 'string' && p.uid)
+    .map((p) => ({ uid: p.uid, addedBy: p.addedBy ?? null, addedAt: Number.isFinite(p.addedAt) ? p.addedAt : 0 }));
+  const owner = listed.find((p) => ownerUid && p.uid === ownerUid) ?? { uid: ownerUid ?? null, addedBy: null, addedAt: channel?.createdAt ?? 0 };
+  return [owner, ...listed.filter((p) => p !== owner)];
+}
+/** チャンネルを作った人の uid（無ければホストのオーナー = ownerUid。分からなければ null） */
+export function channelCreatedBy(channel, ownerUid = null) {
+  return typeof channel?.createdBy === 'string' && channel.createdBy ? channel.createdBy : ownerUid ?? null;
+}
+/** その人の既読がどこから始まるか（招かれた時。オーナー・欄に居ない人はチャンネルを作った時）。過去の投稿を全部未読にしないため */
+export function personReadFloor(channel, uid) {
+  const p = Array.isArray(channel?.people) ? channel.people.find((x) => x?.uid === uid) : null;
+  return Number.isFinite(p?.addedAt) ? p.addedAt : channel?.createdAt ?? 0;
 }
 
 // ------------------------------------------------------------------ bot の会話へ渡す包み

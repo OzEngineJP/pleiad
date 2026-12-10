@@ -24,7 +24,9 @@
 //     markRead({ ids?, all? }): { changed }
 //     markSession(sessionId, upTo, kinds?)・markChannel(channelId, upTo, threadId?)  … 会話・投稿一覧・スレッドの既読に合わせる
 //     viewSession(sessionId, upTo)  … その会話を upTo（表示した履歴の時点）まで見た。種類を問わず既読にする
-//     settle(dedupeKey, outcome)  … あなた待ちの決着（outcome: allowed | answered | denied | cancelled）
+//     settle(dedupeKey, outcome, { answeredBy? })  … あなた待ちの決着（outcome: allowed | answered | denied | cancelled）。answeredBy は答えた人の uid
+//   人ごとの形（第 2 段 A3。行の data に置く。画面にはまだ出さない）: recipientUid … 受け手（無ければホストのオーナー。notificationRecipient）、
+//     answeredBy … 承認・質問に答えた人の uid（承認のカードの行は決着で消えるので、答えた人はあなた待ちの行に残す）
 //     settleAllWaiting(outcome, { except? })・removeSession(id)・removeChannel(id)・removeKeys(dedupeKeys)・close()
 //     standing(name, { version, at, data } | null)  … 続いている状態のあなた待ちを置く・直す・消す（null で消す）
 //   emit({ type: 'notificationsChanged', unread, waiting }) … 件数が変わったとき（画面のベルの数。リモートの端末にも届く）
@@ -57,7 +59,13 @@ export const NOTIFICATION_PAGE_MAX = 100;
 const FILTERS = { all: null, wait: ['wait'], mention: ['mention'] };
 
 const clip = (s, n) => [...String(s ?? '').replace(/\s+/g, ' ').trim()].slice(0, n).join('');
-const DATA_KEYS = ['uuid', 'threadId', 'postId', 'actor', 'ask', 'title', 'channelName', 'home', 'threadTitle', 'outcome', 'count', 'settings', 'todo', 'todoScope', 'todoTitle'];
+// recipientUid・answeredBy は人ごとの形（第 2 段 A3）。行の data の JSON に置くので、前の版は知らないキーとして読み飛ばす
+const DATA_KEYS = ['uuid', 'threadId', 'postId', 'actor', 'ask', 'title', 'channelName', 'home', 'threadTitle', 'outcome', 'count', 'settings', 'todo', 'todoScope', 'todoTitle', 'recipientUid', 'answeredBy'];
+const UID_KEYS = ['recipientUid', 'answeredBy'];
+/** 通知の受け手の uid（data.recipientUid。無ければホストのオーナー = null） */
+export function notificationRecipient(data) {
+  return typeof data?.recipientUid === 'string' && data.recipientUid ? data.recipientUid : null;
+}
 
 export function createNotifications({ dataDir, emit = () => {}, now = Date.now } = {}) {
   let handle = null, table = null;
@@ -90,6 +98,7 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
     if (kept.todo) kept.todo = clip(kept.todo, 80);
     if (kept.todoScope) kept.todoScope = { kind: clip(kept.todoScope.kind, 16), id: clip(kept.todoScope.id, 200) };
     if (kept.actor) kept.actor = { kind: kept.actor.kind, name: clip(kept.actor.name, 60), ...(kept.actor.icon ? { icon: clip(kept.actor.icon, 16) } : {}) };
+    for (const key of UID_KEYS) if (kept[key] !== undefined && !(typeof kept[key] === 'string' && kept[key].length <= 128)) delete kept[key];
     return kept;
   };
 
@@ -144,8 +153,10 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
       return n;
     },
 
-    settle(dedupeKey, outcome) {
-      if (!open().resolve(dedupeKey, now(), outcome)) return false;
+    /** answeredBy: 答えた人の uid（分かるときだけ。data に残す） */
+    settle(dedupeKey, outcome, { answeredBy = null } = {}) {
+      const extra = typeof answeredBy === 'string' && answeredBy && answeredBy.length <= 128 ? { answeredBy } : {};
+      if (!open().resolve(dedupeKey, now(), outcome, extra)) return false;
       changed();
       return true;
     },
