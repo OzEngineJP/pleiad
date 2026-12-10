@@ -425,7 +425,7 @@ export function mountClientChannels(ports) {
     watchSessions, backgroundItems, channelTaskListeners, openWork, linkDelegateCard,
     channelRoots, paintDelegateCards, setSidebar, conversationSupport, labelOf,
     commandMsg, showMenu, closeMenu, showChannelMenu, showMessageSource, historyPresent,
-    hostConnections, ownHostId, hostStateOf, desktop,
+    hostConnections, ownHostId, hostStateOf, desktop, defaultHost, blockedHost, defaultBackend,
   } = ports;
 
   let chatsRepainted = false;
@@ -442,6 +442,8 @@ export function mountClientChannels(ports) {
     plusHosts: () => plusHost?.status?.hosts ?? null,
     // ほかのホストの一覧・操作（U-4-3）。hostStateOf は既に張ってある口の状態（web/sidebar-search.mjs の searchHostList と同じ）
     hostConnections, ownHostId: () => ownHostId?.() ?? '', hostStateOf, desktop: () => Boolean(desktop?.()),
+    // 作る入口の初期値（脇の絞り込みを引き継ぐ。web/new-item-defaults.mjs）
+    defaultHost: () => defaultHost?.() ?? 'local', blockedHost: (id) => Boolean(blockedHost?.(id)), defaultBackend: () => defaultBackend?.() ?? null,
     lastBotView: () => ports.lastChannelAddress, navigate: (address) => nativeNavigation.open(address),
     // ワークスペースを切り替えた: bot の面の最後の場所の記憶を消す（web/view-address.mjs の forgetChannelViews）
     forgetViews: () => ports.forgetChannelViews?.(),

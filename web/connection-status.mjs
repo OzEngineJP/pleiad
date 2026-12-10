@@ -44,6 +44,9 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
   let reason = null;        // リモートの窓で、中継・ホストにつながらない理由（relay | host）
   let held = null;          // リモートの窓で線が止まっている状態（STOP_STATES の 1 つ | paused）。この間は開き直さない
   let hostNotice = null;    // Plus のブラウザーで、ホストにつなぐ前に止まっている・待っている理由 { id, wait, action, hint, params, run }（web/plus-host-link.mjs が決める。params は文言に差し込む値）
+  // 組織のワークスペースで、選んだホストでは送れない理由 { id, params, action, run }（web/workspace-host-notice.mjs が決める）。
+  // 線の状態とは別: 開き直しの時計を止めず、ready でも消さない。ほかの案内が出ている間はそちらを先に出す
+  let placeNotice = null;
   let result = null;       // 案内の中の確認の結果 { kind: checking | stale | unreachable, at }
   let manual = false;       // 「再確認」から戻ろうとしている
   let done = null;          // 「再確認」から戻った時刻（しばらく出して消す）
@@ -91,6 +94,13 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
     if (phase === 'down' && shown) {
       const text = lostText();
       return present({ kind: 'lost', text, side: text });
+    }
+    if (placeNotice) {
+      const { id, params, action } = placeNotice;
+      // i18n-dynamic: app.hostNotice.
+      return present({ kind: 'host', id, side: '', title: t(`app.hostNotice.${id}.title`, params), text: t(`app.hostNotice.${id}.body`, params),
+        // i18n-dynamic: app.hostNotice.
+        action: action ?? '', choices: [], actionLabel: action ? t(`app.hostNotice.${id}.action`, params) : '' });
     }
     if (done) return present({ kind: 'done', text: t('app.reconnectedAt', { time: time(done) }) });
     present({ kind: 'hidden' });
@@ -254,8 +264,27 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
       render();
       onChange();
     },
+    /**
+     * 組織のワークスペースで、選んだホストでは送れない理由（null で消す）。出ている間は送れない。
+     * @param {null | { id: string, params?: object, action?: string, run?: (action: string) => void }} next
+     */
+    setPlaceNotice(next) {
+      const was = placeNotice;
+      placeNotice = next ?? null;
+      if (!was && !placeNotice) return;
+      const changed = placeNotice?.id !== was?.id || JSON.stringify(placeNotice?.params) !== JSON.stringify(was?.params);
+      render();
+      if (changed && placeNotice && !hostNotice && !held && phase === 'online') {
+        // i18n-dynamic: app.hostNotice.
+        announce(`${t(`app.hostNotice.${placeNotice.id}.title`, placeNotice.params)} ${t(`app.hostNotice.${placeNotice.id}.body`, placeNotice.params)}`);
+      }
+      if (changed) onChange();
+    },
     /** 案内のボタン・確認のダイアログが押された（action は setHostNotice で渡したもの） */
-    hostAction(action) { try { Promise.resolve(hostNotice?.run?.(action)).catch(() => {}); } catch {} },
+    hostAction(action) {
+      const owner = hostNotice ?? placeNotice;
+      try { Promise.resolve(owner?.run?.(action)).catch(() => {}); } catch {}
+    },
     recheck,
     leave() { try { Promise.resolve(leave?.()).catch(() => {}); } catch {} },
     /**
@@ -264,6 +293,8 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
      * @param {{ wake?: boolean }} [o]
      */
     blocksSend: ({ wake = true } = {}) => phase === 'stale' || held != null || (hostNotice != null && !(wake && hostNotice.sendable)),
+    /** 組織のワークスペースの案内が出ているか（送るを押したら案内のボタンへ焦点を移す。web/workspace-host-notice.mjs） */
+    get placeBlocked() { return placeNotice != null; },
     get phase() { return phase; },
   };
 }

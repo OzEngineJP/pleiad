@@ -6,6 +6,7 @@ import zlib from 'node:zlib';
 import { createRequire } from 'node:module';
 import WebSocket from 'ws';
 import { startServer } from '../lib/server.mjs';
+import { startPlusHost, PLUS_ACCOUNT } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { createSessionList } from '../../core/session-list.mjs';
 
@@ -253,7 +254,8 @@ export default async function (t) {
     await turnIn(local, personalConv);
     await server.kill();
     markTeam(dir, teamConv, 'tenant-a');
-    server = await startServer({ env: ENV, dataDir: dir });
+    // チームの会話は、そのチームにつないだホストでだけ送れる（Plus の台帳の共有先で決まる）。Plus にログインしたホストとして起こし直す
+    server = await startPlusHost({ env: ENV, dataDir: dir });
     const restarted = await open({ port: server.port, token: server.token });
     try {
       const restored = await restarted.cmd('listSessions');
@@ -267,11 +269,20 @@ export default async function (t) {
         && restoredChild.mode === 'plan' && restoredChild.model === 'fixture-model'
         && changes.some(change => change.field === 'status' && change.to === '待機中'));
 
-      // ---- チームの会話の隔て。Plus にサインインしていないデスクトップは個人を選んでいる
+      // ---- チームの会話の隔て。デスクトップは個人を選んでいる
       t.ok('個人のデスクトップの一覧にチームの会話は出ない（個人の会話は出る。再起動のあとも分かれたまま）',
         !restored.some(row => row.id === teamConv) && restored.some(row => row.id === personalConv));
       const opRows = await restarted.cmd('invoke', { op: 'sessions.list', args: {} });
       t.ok('画面の操作（sessions.list）も個人の会話だけ', Array.isArray(opRows) && !opRows.some(row => row.id === teamConv) && opRows.some(row => row.id === personalConv));
+      const refused = await turnIn(restarted, teamConv).then(() => null, error => error);
+      t.ok('チームにつないでいないホストでは、チームの会話の送信を断る', /HOST_NOT_IN_WORKSPACE|組織のワークスペースにつながっていません/.test(String(refused?.code ?? refused?.message ?? refused)), String(refused));
+      let ownHost = null;
+      for (let i = 0; i < 100 && !ownHost; i++) {
+        ownHost = Object.values(server.plus.state.hosts).find(host => host.uid === PLUS_ACCOUNT.uid) ?? null;
+        if (!ownHost) await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      if (!ownHost) throw new Error('この PC が Plus に登録されない');
+      ownHost.workspaces = [{ tenantId: 'tenant-a', kind: 'organization', shared: true }];
       const team = await turnIn(restarted, teamConv);
       const mine = await turnIn(restarted, personalConv);
       const callOp = async (token, op, body) => (await fetch(`http://127.0.0.1:${server.port}/api/ops/${op}`, {

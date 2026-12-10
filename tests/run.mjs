@@ -1541,12 +1541,18 @@ const SUITES = [
   './unit/channels-feed-ui.mjs',
   // 入力欄を Chats に揃えた分: 送る本文と添付の印・書きかけの保存と上限・添付つきの投稿の描き方・配線。画面の打鍵は tests/browser/channels-composer.cjs
   './unit/channels-composer-ui.mjs',
+  // チャンネル・スレッドの入力欄は押した瞬間に送った字を消し、送れなければ戻す（応答は bot を起こし終えてから返るので待たない）。B1_BROWSER_TEST=1（tests/browser/channels-send-clears.mjs）
+  './unit/channels-send-clears.mjs',
   // bot の画面の「どのエージェント・モデルで動いているか」（承認済み 2026-12-01）: 読み先（会話の行→返答の記録→定義）・返答の頭・上限の切り替えの文・入力欄の読むだけの札・配線。画面は tests/browser/channels-agent-run.cjs
   './unit/channels-agent-run.mjs',
   // スレッドの入力欄の文脈メーター・自動圧縮の状態（承認済み 2026-12-05）: 複数 bot 時の選び方・状態統合・読み取り専用ビュー・配線
   './unit/channels-thread-context.mjs',
   // bot のページの決まりごと（フォルダーを限れないモードは範囲 full だけ・承認モードの選び直し・使用量・記憶の出どころの行き先）。画面の打鍵は tests/browser/bot-page.cjs
   './unit/bot-page-model.mjs',
+  // 組織につないでいない PC を使わせない・サイドバーの絞り込みを作る物の初期値に引き継ぐ（承認済み 2026-12-11）
+  './unit/org-host-filter.mjs',
+  // 組織の会話の関所が新しい共有先の確かめを使い回す・中継越しの端末の新しい会話は選んでいる所に作る
+  './unit/org-host-gate.mjs',
   // 作業場所の判定（web/work-place.mjs）: 中か外かのパス比較（Windows・UNC・`..`）・理由・core の pickCwd と web の「各 bot の動く場所」が同じ答え・既定のモードの選び方が core と同じ
   './unit/work-place.mjs',
   // 流れの入力欄の「/」候補（web/channels/feed-skills.mjs）: 宛先の bot（@ か呼べるメンバー）・動く場所ごとの取得と名前でのまとめ・見出しと行頭の顔・印の安定

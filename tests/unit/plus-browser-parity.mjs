@@ -58,7 +58,7 @@ export default async function (t) {
     t.ok('client.mjs は Plus のブラウザー（土台・PC の窓）でも最後の会話を開く側に入れる',
       /mobile: \(\) => Boolean\(app\.plusBrowser\) \|\| browserEmbedded \|\| app\.inMobileShell\(\)/.test(client));
     t.ok('client.mjs は Plus のブラウザー（土台・PC の窓）で空の未送信の会話を自動で増やさない',
-      /lazyNew: \(\) => Boolean\(app\.plusBrowser\) \|\| browserEmbedded/.test(client));
+      /lazyNew: async \(\) => Boolean\(app\.plusBrowser\) \|\| browserEmbedded/.test(client));
   }
 
   // ---- worktree の確かめ

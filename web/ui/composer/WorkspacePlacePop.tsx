@@ -263,7 +263,8 @@ function PlacePop({ state, render }: { state: PlaceState; render: () => void }) 
   const host = <HostPickerList key="hosts" hosts={place.hosts} mainHostId={place.mainHostId} childHostIds={place.childHostIds}
     mainFixed={place.mainFixed} mainLocked={place.mainLocked} childDisabled={place.childDisabled} explanation={place.explanation ?? (place.mainLocked ? t('composer.place.mainLocked') : place.mainFixed ? t('composer.place.mainFixed') : undefined)} summaryNote={place.summaryNote}
     open={state.pickerOpen} onOpenChange={open => { state.pickerOpen = open; render(); }}
-    onSelectMain={id => state.on.mainHost?.(id)} onToggleChildHost={(id, allowed) => state.on.childHost?.(id, allowed)} />;
+    onSelectMain={id => state.on.mainHost?.(id)} onToggleChildHost={(id, allowed) => state.on.childHost?.(id, allowed)}
+    onConnect={state.on.connectHost ? id => { state.hide(); state.on.connectHost(id); } : undefined} />;
   // 一覧を開いている間は、面の全部が一覧（戻る・Esc で 1 行に戻る）
   if (state.pickerOpen) return host;
   return <>
@@ -291,7 +292,8 @@ export function mountWorkspacePlace(createRoot: typeof import('react-dom/client'
     paint(target: Loose) { state.target = target; if (!pop.hidden) render(); },
     render,
     /** 面を開くたびに、ホストの一覧を閉じ、フォルダーの欄の中の状態を新しくする */
-    reset() { state.pickerOpen = false; state.epoch++; },
+    // ホストが未選択（組織につないだ使えるホストが無い）ときは、ホストの一覧を直接開く
+    reset() { state.pickerOpen = Boolean(state.target.place?.unset); state.epoch++; },
     /** 閉じたとき。確かめている途中のパスは取り消す（Esc・面の外で閉じたのに、後から確かめが通って変わらないように） */
     cancel() { state.seq++; },
     dispose() { root.unmount(); },

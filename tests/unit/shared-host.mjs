@@ -626,8 +626,8 @@ export default async function (t) {
     t.ok('中断の理由 hostRemoved は画面の理由の一覧に在り、会話の末尾に「ホストが外されたため止まりました」が残る',
       UI_INTERRUPT_REASONS.includes(HOST_REMOVED_REASON) && ja.interrupt?.line?.[HOST_REMOVED_REASON] === 'ホストが外されたため止まりました'
       && typeof ja.interrupt?.label?.[HOST_REMOVED_REASON] === 'string');
-    t.ok('B1(a): 組織への共有 ON の確認文言に「組織の仕事専用の PC だけを共有してください」がある',
-      String(ja.settings?.remote?.workspaces?.shareConfirmBody ?? '').includes('組織の仕事専用の PC だけを共有してください'));
+    t.ok('B1(a): 組織への共有 ON の確認文言に「組織の仕事専用で、個人のファイルや認証情報が入っていない PC だけを共有してください」がある',
+      String(ja.settings?.remote?.workspaces?.shareConfirmBody ?? '').includes('組織の仕事専用で、個人のファイルや認証情報が入っていない PC だけを共有してください'));
     t.ok('台帳: 外されたワークスペースを覚え、再共有（syncShared）で解除する', (() => {
       const l = createSharedTurnLedger();
       l.syncShared([TENANT]);
@@ -1105,12 +1105,14 @@ async function runServerIntegration(t) {
     t.ok('統合 G1: 外された後に持ち主のターンが終わっても、送信待ちのメンバーの項目は保留のままで走り出さない（actorUid も保つ）',
       g1Item?.status === 'paused' && g1Item?.args?.actorUid === MEMBER && g1Item?.args?.actorWorkspace === TENANT && !(await isRunning(sG1)),
       JSON.stringify({ g1Item, running: await isRunning(sG1) }));
-    await admin.cmd('sendMessage', { sessionId: sG1, messageId: 'msg-g1-own-after', prompt: 'echo:owner-after-remove' });
+    // 組織の会話は、その組織につないだホストでだけ動く。外された後は持ち主の送信も断る
+    const g1OwnerAfter = await refuses(admin.cmd('sendMessage', { sessionId: sG1, messageId: 'msg-g1-own-after', prompt: 'echo:owner-after-remove' }));
     await sleep(300);
     const g1HeldAfterOwner = (await admin.cmd('listMessages', { sessionId: sG1 })).find(m => m.id === 'msg-g1-mem-001');
-    t.ok('統合 G1 負例: 外した後に持ち主が同じ会話へ送っても、メンバー項目は actorUid を保ったまま paused',
-      g1HeldAfterOwner?.status === 'paused' && g1HeldAfterOwner?.args?.actorUid === MEMBER && g1HeldAfterOwner?.args?.actorWorkspace === TENANT,
-      JSON.stringify(g1HeldAfterOwner));
+    t.ok('統合 G1 負例: 外した後は持ち主の送信も HOST_NOT_IN_WORKSPACE で断り、メンバー項目は actorUid を保ったまま paused',
+      g1OwnerAfter === 'HOST_NOT_IN_WORKSPACE'
+      && g1HeldAfterOwner?.status === 'paused' && g1HeldAfterOwner?.args?.actorUid === MEMBER && g1HeldAfterOwner?.args?.actorWorkspace === TENANT,
+      JSON.stringify({ g1OwnerAfter, g1HeldAfterOwner }));
     const g7NewSession = await refuses(memWs.cmd('newSession', { backend: 'fake', cwd: scratch }));
     let g7RejoinRefused = false;
     try { await connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair: memKey, ticket: await makeMemberTicket(memKey, TENANT, MEMBER) }); }
