@@ -107,6 +107,7 @@ export function wirePanels() {
     // 開いて最新が見えるまでの印（web/history-open.mjs）。会話だけの窓は、ほかの印（recordWaiting）と同じく出さない
     get recordHistoryOpen() { return app.runtime?.conversationOnly || !app.slowClient ? null : (entry) => app.slowClient.recordHistoryOpen(entry); },
     get settingsConnection() { return app.settingsConnection; }, get showSidebarMenu() { return app.showSidebarMenu; },
+    get ensureListRows() { return app.ensureListRows; },
   }));
   ({ notificationInbox: app.notificationInbox } = mountClientNotificationInbox({
     uiStore: app.uiStore, conversationSupport: app.conversationSupport, openNotificationTarget: app.openNotificationTarget, $: app.$, state: app.state,

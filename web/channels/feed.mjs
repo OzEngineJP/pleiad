@@ -116,7 +116,12 @@ export function createFeed(host) {
     get bots() { return S.bots; },
     summaryOf: (id) => S.summaries[id],
     threadOf: (id) => S.threads[id],
-    sessionTitle: (id) => host.state?.sessions?.find((s) => s.id === id)?.title ?? null,
+    // 一覧を閉じて一部だけ読んでいる間は行が無いことがある: 足してもらい、届いたら名前を描き直す
+    sessionTitle: (id) => {
+      const title = host.state?.sessions?.find((s) => s.id === id)?.title ?? null;
+      if (title == null && id) void host.ensureListRows?.([id]).then((added) => { if (added && S.ready && !root.hidden) repaintAll(); });
+      return title;
+    },
     actions: {
       react: (p, emoji, on, had) => react(p, emoji, on, had),
       quick: (p, emoji) => react(p, emoji, true, false),
@@ -215,6 +220,8 @@ export function createFeed(host) {
   const syncUsage = () => {
     const bot = !root.hidden && document.body.classList.contains('channels') && S.channel?.kind === 'dm' ? S.bots.get(S.channel.botId) : null;
     const sessionId = bot ? bot.dmSessionId ?? S.threads.null?.sessions?.[bot.id] ?? null : null;
+    // DM の会話の行（一覧を閉じて一部だけ読んでいる間は無いことがある。届くと sessionsRefreshed が描き直す）
+    if (sessionId) void host.ensureListRows?.([sessionId]);
     const row = sessionId ? host.state?.sessions?.find((x) => x.id === sessionId) ?? null : null;
     const run = liveRun({ bot, row, posts: S.posts });
     if (run) vocab.want(run);
@@ -692,6 +699,8 @@ export function createFeed(host) {
     },
     onEvent(ev) { events[ev?.type]?.(ev); },
     sideTabChanged(tab) { syncUsage(); if (tab === 'channels' && S.ready) markRead(); },
+    /** 会話の一覧を読み直した（足してもらった DM の会話の行が届いた）: 使用量の札を読み直す */
+    sessionsRefreshed() { if (S.ready && !root.hidden) syncUsage(); },
     /** 接続が戻った: ToDo を読み直す（その間の変更を取りこぼさないように） */
     reconnected() { todo?.reconnected(); void composer.nextActions.load(); },
     /** 予定（schedule.json）が動いた: 入力欄の上の「送信予定」（流れへの投稿の予定）を描き直す */

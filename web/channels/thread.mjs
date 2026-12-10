@@ -580,7 +580,12 @@ export function createThread(host) {
     get bots() { return S.bots; },
     summaryOf: () => null,
     threadOf: () => null,
-    sessionTitle: (id) => host.state?.sessions?.find((s) => s.id === id)?.title ?? null,
+    // 一覧を閉じて一部だけ読んでいる間は行が無いことがある: 足してもらい、届いたら名前を描き直す
+    sessionTitle: (id) => {
+      const title = host.state?.sessions?.find((s) => s.id === id)?.title ?? null;
+      if (title == null && id) void host.ensureListRows?.([id]).then((added) => { if (added && S.ready) paintAll(); });
+      return title;
+    },
     streaming: (p) => streams.streaming(p),   // 書きかけが出ている投稿（状態の行を「書いている」にする。web/channels/post.mjs）
     actions: {
       react: (p, emoji, on, had) => react(p, emoji, on, had),
@@ -675,6 +680,8 @@ export function createThread(host) {
   const threadShown = () => Boolean(S.ready && S.threadId && pageBody.classList.contains('channels') && deck.state !== 'feed');
   function syncUsage(bot = receiver()) {
     const shown = threadShown();
+    // 札・文脈の目盛りが引く bot の会話の行（一覧を閉じて一部だけ読んでいる間は無いことがある。届くと sessionsRefreshed が描き直す）
+    if (shown) void host.ensureListRows?.(Object.values(S.thread?.sessions ?? {}));
     const run = shown ? runOf(bot) : null;
     if (run) vocab.want(run);
     const models = run ? vocab.models(run) : null;
@@ -685,6 +692,7 @@ export function createThread(host) {
     if (!threadShown()) { composer.setContext(null); return; }
     const target = pickThreadContextTarget({ thread: S.thread, posts: S.posts, bots: S.bots });
     if (!target) { composer.setContext(null); return; }
+    void host.ensureListRows?.([target.sessionId]);   // 行が届くと sessionsRefreshed がここを呼び直す
     const context = contextStore.read(target.sessionId, host.state?.sessions ?? []);
     composer.setContext({ target, context });
   }

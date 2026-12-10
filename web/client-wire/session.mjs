@@ -232,6 +232,7 @@ export function wireSession() {
     get syncRunState() { return app.syncRunState; }, get loadDraft() { return app.loadDraft; },
     get revealMessage() { return app.revealMessage; }, get narrowView() { return app.narrowView; },
     get taskById() { return app.taskById; }, get taskIndex() { return app.taskIndex; },
+    get ensureListRows() { return app.ensureListRows; },
     get backgroundItems() { return app.backgroundItems; }, get openWork() { return app.openWork; },
     get bg() { return app.bg; }, get waitDetailSettled() { return app.waitDetailSettled; },
     get historyWaitId() { return app.historyWaitId; }, set historyWaitId(value) { app.historyWaitId = value; }, get branchSnapshots() { return app.branchSnapshots; },

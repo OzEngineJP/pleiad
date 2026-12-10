@@ -181,6 +181,25 @@ export const EXTERNAL_PAGE = 20;
 export const LIST_WINDOW = 30;
 
 /**
+ * 一覧を閉じている間（小さい一覧）も、画面に出している会話（開いたスレッド・DM の会話、通知で開く会話、承認待ちの札の会話など）の行を手元に置く。
+ * ids を keep に足し（remember。次の小さい一覧からも入る）、手元にまだ行が無い id があれば一覧を頼み直す。
+ * 同じ id の頼み直しは 1 回まで（消えた会話・一覧に出ない会話で頼み直しを繰り返さない）。全部の一覧を受けているときは頼み直さない。
+ * 返す Promise は、頼み直したなら一覧が届いてから true、頼み直さなかったなら false で解ける
+ */
+export function createListRowsEnsure({ remember, partial, has, refresh }) {
+  const asked = new Set();
+  return function ensure(ids) {
+    const wanted = [...new Set(ids ?? [])].filter((id) => typeof id === 'string' && id);
+    for (const id of wanted) remember(id);
+    if (!wanted.length || !partial()) return Promise.resolve(false);
+    const missing = wanted.filter((id) => !has(id) && !asked.has(id));
+    if (!missing.length) return Promise.resolve(false);
+    for (const id of missing) asked.add(id);
+    return Promise.resolve(refresh()).then(() => true, () => false);
+  };
+}
+
+/**
  * externalPage: Pleiad の外で作った会話も一覧に頼むときの、1 回に広げる件数（0 なら頼まない。ほかのホストの一覧は 0）。
  * 頼む件数は広げるだけで戻さない（docs/specs/web.md）
  * window: 一覧を開いていない間（active() が true）だけ、小さい一覧（先頭の size 件・未読・keep の会話とその親子。core/session-list-window.mjs）

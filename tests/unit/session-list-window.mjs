@@ -1,7 +1,7 @@
 // 会話の一覧を、画面が一覧を開いていない間だけ小さく頼む（core/session-list-window.mjs・web/session-list-sync.mjs の window）。
 // 返す行の決まり（先頭・未読・keep とその親子）と、画面側の頼み方（見えている間は全部・つなぎ直したら小さく戻る・古いホストの全部の返事も同じに受ける）。見本の行はすべて作り物。
 import { windowRows, WINDOW_MAX } from '../../core/session-list-window.mjs';
-import { createSessionListSync, LIST_WINDOW } from '../../web/session-list-sync.mjs';
+import { createListRowsEnsure, createSessionListSync, LIST_WINDOW } from '../../web/session-list-sync.mjs';
 
 export const name = 'session-list-window';
 export const title = '会話の一覧の window: 先頭・未読・今の会話とその親子だけ返す・見えている間は全部頼む・つなぎ直したら小さく戻る';
@@ -87,4 +87,20 @@ export default async function (t) {
   widen.widen();
   t.ok('widen すると、見えていなくても全部を頼む（ワークスペースの切り替え）', !('window' in widen.args()) && widen.partial() === false);
   t.ok('window を渡さない一覧（ほかのホスト）は常に全部を頼む', !('window' in createSessionListSync().args()));
+
+  // ---- 画面に出ている会話の行を足す（createListRowsEnsure）: 一覧を広げず、keep に足して 1 回だけ読み直す
+  const kept2 = [], rows = new Set(['s0']);
+  let partial = true, refreshes = 0;
+  const ensure = createListRowsEnsure({
+    remember: id => kept2.push(id), partial: () => partial, has: id => rows.has(id),
+    refresh: async () => { refreshes++; rows.add('old'); },
+  });
+  t.ok('行がそろっていれば読み直さない（keep には足す）', await ensure(['s0']) === false && refreshes === 0 && kept2.join() === 's0');
+  t.ok('一部だけ読んでいる間に無い行は、keep に足して読み直し、true を返す', await ensure(['old', 'old', '', null]) === true && refreshes === 1 && kept2.join() === 's0,old');
+  rows.delete('old');
+  t.ok('同じ会話は 2 度頼まない（消えた会話で読み直しを繰り返さない）', await ensure(['old']) === false && refreshes === 1);
+  partial = false;
+  t.ok('全部を読んでいるときは読み直さない', await ensure(['other']) === false && refreshes === 1);
+  const failing = createListRowsEnsure({ remember() {}, partial: () => true, has: () => false, refresh: async () => { throw new Error('offline'); } });
+  t.ok('読み直しに失敗しても false で戻る（開く・通知は先へ進む）', await failing(['x']) === false);
 }
