@@ -62,7 +62,13 @@ export default async function (t) {
     const hidden = await c.cmd("listSessions", {});
     t.ok("externalLimit を付けなければ、外の会話は出さない", !hidden.some((row) => row.id === "ext-human"), hidden.map((row) => row.id).join());
 
-    const rows = await c.cmd("listSessions", { externalLimit: 10 });
+    // 差分の印（since）の無い頼みは、外の会話の読み足しを待たずに今ある分を返す（起動直後の一覧の初描きを遅らせない）。
+    // 読み込みが終わるまで頼み直す（画面は sessionsChanged で取り直す）
+    let rows = [];
+    for (const until = Date.now() + 15_000; Date.now() < until; await new Promise((resolve) => setTimeout(resolve, 200))) {
+      rows = await c.cmd("listSessions", { externalLimit: 10 });
+      if (rows.some((item) => item.id === "ext-human")) break;
+    }
     const row = rows.find((item) => item.id === "ext-human");
     t.ok("externalLimit を付けると、人が使った外の会話が出る", Boolean(row), rows.map((item) => item.id).join());
     t.ok("内部の会話（agent_name あり）は出さない", !rows.some((item) => item.id === "ext-internal"));

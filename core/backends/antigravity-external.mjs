@@ -52,8 +52,14 @@ function toRow(record) {
   };
 }
 
+/** 1 回に読む行の最少。Pleiad が控えた会話（isOwn）を外した後で limit 件に足りなければ、次のページを読む */
+const PAGE_MIN = 64;
+/** 1 回に読む行の最多（全部を頼まれたとき＝limit が MAX_SAFE_INTEGER でも、頁に分けて読む） */
+const PAGE_MAX = 2000;
+
 /**
  * 人が使った会話を新しい順に limit 件まで。isOwn(id) が真の会話（Pleiad が控えた会話）は外す。
+ * 全行を読まず、limit に足りるまでページで読む（一覧の 10 秒ごとの読み直しで、要約の DB の全行を並べ替えて読まない）。
  * DB が無ければ []。有るのに読めないときは、strict なら投げる（一覧の読み直しは前の行を残す）、そうでなければ []
  */
 export function listExternalAntigravity({ limit = 100, strict = false, isOwn = () => false, file = summariesDb() } = {}) {
@@ -62,13 +68,19 @@ export function listExternalAntigravity({ limit = 100, strict = false, isOwn = (
   try {
     const { DatabaseSync } = loadSqlite();
     db = new DatabaseSync(file, { readOnly: true });
-    const rows = db.prepare(`select ${COLUMNS} from conversation_summaries where ${HUMAN} order by last_modified_time desc`).all();
+    // 同じ時刻の行の並びが頁ごとに揺れないよう、id でも並べる
+    const page = db.prepare(`select ${COLUMNS} from conversation_summaries where ${HUMAN} order by last_modified_time desc, conversation_id limit ? offset ?`);
+    const size = Math.max(PAGE_MIN, Math.min(limit, PAGE_MAX));
     const out = [];
-    for (const record of rows) {
-      const row = toRow(record);
-      if (!row || isOwn(row.sessionId)) continue;
-      out.push(row);
-      if (out.length >= limit) break;
+    for (let offset = 0; out.length < limit; offset += size) {
+      const records = page.all(size, offset);
+      for (const record of records) {
+        const row = toRow(record);
+        if (!row || isOwn(row.sessionId)) continue;
+        out.push(row);
+        if (out.length >= limit) break;
+      }
+      if (records.length < size) break;
     }
     return out;
   } catch (error) {

@@ -197,17 +197,22 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
       }
     }
     // 古い会話を読み足したあと、ふだんの読み直し（浅い読み）で、その分を捨てない。
-    // 浅い読みが届く最も古い行より古い行だけを残す（それより新しい行は、浅い読みが正本）
+    // 浅い読みが届く最も古い行より古い行だけを残す（それより新しい行は、浅い読みが正本）。
+    // 時刻の読めない行は、源が新しい順の最後に並べる（agy の要約 DB の null）ので、浅い読みの外にあれば古い側として残す。
+    // 浅い読みに時刻の読める行が 1 つも無ければ、どこまで届いたか分からないので、時刻の読める行は残さない
     if (limit >= source.depth) {
       source.depth = limit;
       source.exhausted = next.length < limit;
     } else if (next.length >= limit) {
-      let floor = Infinity;
-      for (const row of incoming.values()) floor = Math.min(floor, modifiedAt(row) ?? Infinity);
+      let floor = -Infinity;
+      for (const row of incoming.values()) {
+        const at = modifiedAt(row);
+        if (at !== null && (floor === -Infinity || at < floor)) floor = at;
+      }
       for (const [id, previous] of source.rows) {
         if (incoming.has(id)) continue;
         const at = modifiedAt(previous);
-        if (at !== null && at <= floor) incoming.set(id, previous);
+        if (at === null || at <= floor) incoming.set(id, previous);
       }
     }
     for (const [id, edit] of source.edits) {

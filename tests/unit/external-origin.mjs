@@ -40,6 +40,9 @@ export default async function (t) {
   t.ok('先頭の発言の entrypoint を拾う', claudeEntrypointOf(lines({ type: 'summary' }, typed('u1', 'cli'))) === 'cli');
   t.ok('発言がまだ無い記録は null（あとで読み直す）', claudeEntrypointOf('') === null && claudeEntrypointOf(null) === null);
   t.ok('entrypoint の無い発言だけなら空（Pleiad の外）', claudeEntrypointOf(lines({ type: 'user', uuid: 'a', message: { content: 'x' } })) === '');
+  t.ok('発言の行がまだ無い書きかけ（summary・file-history-snapshot だけ）は null（決めずにあとで読み直す）',
+    claudeEntrypointOf(lines({ type: 'summary', summary: 's' }, { type: 'file-history-snapshot', messageId: 'm' })) === null);
+  t.ok('発言の 1 行目が窓より長く entrypoint が見えなくても、発言があれば空（Pleiad の外）', claudeEntrypointOf(`{"type":"user","message":{"content":"${'x'.repeat(5000)}`) === '');
   t.ok('1 行目が先頭の窓より長くても字面から拾う', claudeEntrypointOf(`{"type":"user","entrypoint":"claude-vscode","message":{"content":"${'x'.repeat(5000)}`) === 'claude-vscode');
   t.ok('壊れた行は読み飛ばす', claudeEntrypointOf(`{broken\n${JSON.stringify(typed('u1', 'cli'))}\n`) === 'cli');
   t.ok('Codex の先頭 session_meta を読む', same(codexMetaOf(lines({ type: 'session_meta', payload: { originator: 'codex_cli_rs', source: 'cli' } })), { originator: 'codex_cli_rs', source: 'cli' }));
@@ -66,10 +69,12 @@ export default async function (t) {
     await put('proj-b', 'c-own', lines(typed('u1', 'sdk-ts')));
     await put('proj-b', 'c-old', lines({ type: 'user', uuid: 'u1', message: { content: '古い記録' } }));
     await put('proj-b', 'c-empty', '');
+    await put('proj-b', 'c-summary-only', lines({ type: 'summary', summary: '書きかけ' }));
     await put('proj-b', 'c-ext-continued', lines(typed('u1', 'cli'), { type: 'assistant', uuid: 'a1', message: { content: 'はい' } }, typed('u2', 'sdk-ts', '続きです'), typed('u3', 'sdk-ts', 'もう一つ')));
 
     const claude = createClaudeOrigins({ projects: () => projects });
-    const found = await claude.lookup(['c-cli', 'c-ide', 'c-own', 'c-old', 'c-empty', 'c-missing']);
+    const found = await claude.lookup(['c-cli', 'c-ide', 'c-own', 'c-old', 'c-empty', 'c-summary-only', 'c-missing']);
+    t.ok('発言の行がまだ無い書きかけは答えない（外と決めて覚えない）', !found.has('c-summary-only'));
     t.ok('ターミナルの会話', found.get('c-cli')?.place === 'terminal');
     t.ok('VS Code の会話', found.get('c-ide')?.place === 'vscode');
     t.ok('Pleiad の会話は by: pleiad', found.get('c-own')?.by === 'pleiad');
@@ -81,6 +86,8 @@ export default async function (t) {
     t.ok('引いた会話は覚えて、もう読まない', (await claude.lookup(['c-cli'])).get('c-cli')?.place === 'terminal');
     await put('proj-b', 'c-empty', lines(typed('u1', 'claude-desktop')));
     t.ok('空だった記録は、発言が書かれたあとで引ける', (await claude.lookup(['c-empty'])).get('c-empty')?.place === 'app');
+    await fs.appendFile(path.join(projects, 'proj-b', 'c-summary-only.jsonl'), lines(typed('u1', 'sdk-ts')));
+    t.ok('書きかけだった Pleiad の会話は、発言が書かれたあとで Pleiad の会話と引ける', (await claude.lookup(['c-summary-only'])).get('c-summary-only')?.by === 'pleiad');
 
     // ---- 続きの印を差す位置
     t.ok('Pleiad で続けていない外の会話には印が無い', (await claude.handoff('c-ide')) === null);

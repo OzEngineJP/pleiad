@@ -33,7 +33,7 @@ import { MAX_RESULT_CHARS, cutText } from "./shared.mjs";
 import { COMPUTER_CALL_TIMEOUT_SEC, codexComputerConfig, codexComputerName, computerFailed, computerPrompt, computerResult, computerToolInput, mcpText } from "./computer-delivery.mjs";
 import { readTurnRejections, rolloutPathOf, rolloutSize } from "./codex-rejections.mjs";
 import { readThread, readThreadTail } from "./codex-history.mjs";
-import { listThreads } from './codex-list.mjs';
+import { listThreadsOfKinds } from './codex-list.mjs';
 import { createCodexOrigins } from '../external-origin.mjs';
 import { BROWSER_SERVER } from "../browser-bridge.mjs";
 import { CONTROL_SERVER } from "../ops/surfaces/mcp.mjs";
@@ -1113,20 +1113,11 @@ const codexCompactionsFromHistory = (thread) => historyWithCompactions(thread).c
 // 一覧に出す thread の作り手。既定は対話のもの（cli・vscode）だけ。外で走らせた codex exec などは、
 // 一覧には出さず検索と絞り込みだけで探せる会話として運ぶので、全部を頼む（subAgent の子は含めない）
 const LIST_SOURCE_KINDS = ['cli', 'vscode', 'exec', 'appServer', 'unknown'];
-let sourceKindsRejected = false;
 const codexOrigins = createCodexOrigins();
 
-/** thread/list。sourceKinds を知らない版の app-server は、拒まれたら付けずにもう一度頼む */
-async function listCodexThreads({ limit, strict }) {
-  if (!sourceKindsRejected) {
-    try {
-      return await listThreads(rpc, { limit, strict, sortDirection: "desc", sourceKinds: LIST_SOURCE_KINDS });
-    } catch (error) {
-      if (error?.code !== -32602 && !/sourceKinds/i.test(String(error?.message ?? ''))) throw error;
-      sourceKindsRejected = true;
-    }
-  }
-  return listThreads(rpc, { limit, strict, sortDirection: "desc" });
+/** thread/list。sourceKinds を知らない版の app-server は、拒まれたら付けずにもう一度頼む（core/backends/codex-list.mjs） */
+function listCodexThreads({ limit, strict }) {
+  return listThreadsOfKinds(rpc, { limit, strict, sortDirection: "desc", sourceKinds: LIST_SOURCE_KINDS });
 }
 
 /** Thread -> バックエンド共通のセッション行。時刻は秒ではなく**ミリ秒**（スキーマの int64）。 */
