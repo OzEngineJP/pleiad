@@ -317,13 +317,21 @@ final class PlusManager {
     }
 
     /// Run an authenticated Plus call, refreshing the ID token once on a 401 (as getPlus / postPlus). Blocking: call from a worker.
-    private func withToken<T>(_ call: (String) throws -> T) throws -> T {
-        guard let first = idToken() else { throw PairError("plus-signed-out") }
-        do { return try call(first) }
+    private func withToken<T>(expectedUid: String? = nil, _ call: (String) throws -> T) throws -> T {
+        func token(force: Bool) throws -> String {
+            let value: String?
+            if let expectedUid {
+                value = try session.idTokenForUid(config?.refreshUrl, uid: expectedUid, force: force)
+            } else {
+                value = force ? currentIdToken() : idToken()
+            }
+            guard let value else { throw PairError("plus-signed-out") }
+            return value
+        }
+        do { return try call(try token(force: false)) }
         catch let e as PlusApiError {
             guard e.status == 401 && e.code != "reauth_required" else { throw e }
-            guard let again = currentIdToken() else { throw PairError("plus-signed-out") }
-            return try call(again)
+            return try call(try token(force: true))
         }
     }
 
@@ -351,7 +359,7 @@ final class PlusManager {
         guard let uid, uid == currentUid() else { throw PlusApiError(401, "unauthenticated") }
         let o: JSON
         do {
-            o = try withToken { t in
+            o = try withToken(expectedUid: uid) { t in
                 try PlusApi.sendAuthed(apiBase, idToken: t, clientTag: clientTag, method: method, path: path, body: body, contentType: type)
             }
         } catch is PairError {

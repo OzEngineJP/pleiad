@@ -212,6 +212,9 @@ export default async function (t) {
     t.ok('host log has a safe enableStep summary', logs.some(line => line.includes('enableStep') && line.includes('not-trusted-or-no-id')) && !logs.some(line => line.includes('secret-token')));
     await r.clock.advance(3000);
     t.ok('読み直しの間も enable-failed は残る', r.conn.state().assist === 'enable-failed' && r.conn.state().enableReason === reason && r.conn.state().reason === 'unreachable');
+    // 読み直しは実のファイル読みとポートの確かめを挟み、終わってから次の待ちを入れる。その待ちが入る前に時計を進めると、
+    // 次の読み直しが走らないまま upgrade を待つことになる（負荷の高い CI で「timeout: upgrade」）。待ちが入ってから進める
+    await until(() => r.clock.dueWithin(1000), 5000, 'poll');
     await r.chrome.turnOn();
     await r.clock.advance(1000);
     await until(() => r.chrome.upgrades === 1, 5000, 'upgrade');
