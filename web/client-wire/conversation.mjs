@@ -39,8 +39,9 @@ export function wireConversation() {
     sessions: app.sessionAccess.sessions, currentId: app.sessionAccess.currentId, getDefaultBackend: () => app.state.backendId,
     fetchBackends: () => app.conversationRequests.backends(), beforeBrands: () => app.renameHandoffCards(),
     onBackends(backends) {
-      app.state.backendId = backends.some(b => b.id === app.state.prefs.backend)
-        ? app.state.prefs.backend : app.state.backendId ?? backends[0]?.id ?? null;
+      const available = backends.filter(b => !b.requiresPlusSignIn);
+      app.state.backendId = available.some(b => b.id === app.state.prefs.backend)
+        ? app.state.prefs.backend : available.find(b => b.id === app.state.backendId)?.id ?? available[0]?.id ?? null;
       app.state.shownBackend ??= app.state.backendId;
       app.controls.paint();
       app.inputSettings.receiveBackends(backends);
