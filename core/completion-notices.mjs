@@ -10,7 +10,7 @@ export const hasPendingChild = tasks => tasks.some(r =>
  * send は画面へ（届け先が居なければ false を返し、次に誰かがつながったとき届ける）。
  * ready は離れた端末への通知用で、画面が居るかによらず、落ち着いた時点で 1 回だけ呼ぶ。
  * info.startedAt は 30 秒未満のターンを通知から外すために ready へ渡す。info.uuid はターンの最後の発言の id で、通知の一覧の飛び先として ready へ渡す。info.bot は bot の会話の種類（sidecar の bot.kind）で、画面への completionReady に `bot` として載せる。
- * quietOf(sessionId, { outcome, channelPost, bot }) は bot の会話の完了だけに聞く（ルーティンの notify）。true なら ready・send の出来事に quiet: true を載せる
+ * quietOf(sessionId, { outcome, channelPost, bot }) は bot の会話の完了だけに聞く（チャンネルの notify・ルーティンの notify）。true なら ready・send の出来事に quiet: true を載せる
  * （受信箱・スマホ・この PC の知らせを出さない。投稿の確定とイベントのトリガは止めない）。
  * hold(sessionId) は、ターンを手放してから次の finished が来るまで（bot の返事の投稿の保存待ち）の間、会話を busy と同じに数える。
  * その間に changed が来ても、前のターンの保留中の知らせを出さない（出すと、次の finished が置き換えずに 2 つ目の知らせになる）。

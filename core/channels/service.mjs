@@ -30,7 +30,7 @@
 //   search({ query, channelId?, limit }): Promise<{ hits: { channelId, channelName, postId, threadId, author, at, snippet }[] }>
 //   create({ name, purpose?, cwd?, members? }, author): Promise<Channel>
 //   createDm({ bot }): Promise<Channel>                         … bot を作ったとき（S2 の bots.create が呼ぶ）。同じ bot の DM があればそれを返す
-//   update({ channelId, name?, purpose?, cwd?, members?, memo? }, author): Promise<Channel>
+//   update({ channelId, name?, purpose?, cwd?, members?, memo?, notify? }, author): Promise<Channel>
 //   archive({ channelId, on }, author): Promise<Channel>
 //   deleteChannel({ channelId }, author): Promise<{ channelId, deleted: true }>  … アーカイブ済みの通常チャンネルとその記録を消す
 //   post({ channelId, threadId?, text, new?, state?, presents?, attachments?, turn?, taint?, routine?, mentions?, hold?, origin?, bySession? }, author): Promise<Post>
@@ -588,7 +588,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const t = now();
       return saveChannel({ id: isId(bot.dmChannelId, 'channel') ? bot.dmChannelId : newId('channel', t), kind: 'dm', name: bot.name, purpose: '', cwd: null, members: [bot.id], memo: '', botId: bot.id, createdAt: t, lastPostAt: t });
     },
-    async update({ channelId, name, purpose, cwd, members, memo }, _author) {
+    async update({ channelId, name, purpose, cwd, members, memo, notify }, _author) {
       const channel = await need(channelId);
       if (channel.home && name !== undefined) throw invalid('the Quick chats channel cannot be renamed');
       const patch = {};
@@ -599,6 +599,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       }
       if (purpose !== undefined) { if (typeof purpose !== 'string' || purpose.length > LIMITS.purpose) throw invalid(`purpose is longer than ${LIMITS.purpose} characters`); patch.purpose = purpose; }
       if (memo !== undefined) { if (typeof memo !== 'string' || memo.length > LIMITS.memo) throw invalid(`memo is longer than ${LIMITS.memo} characters`); patch.memo = memo; }
+      if (notify !== undefined) { if (typeof notify !== 'boolean') throw invalid('notify must be a boolean'); patch.notify = notify; }
       if (cwd !== undefined) patch.cwd = checkCwd(cwd);
       if (members !== undefined) { patch.members = validateMembers(members); await checkMembers(patch.members); }
       return patchChannel(channelId, (c) => ({ ...c, ...patch }));

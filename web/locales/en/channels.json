@@ -185,6 +185,8 @@
       "noBots": "No bots yet.",
       "memo": "House rules (notes)",
       "memoHint": "Short rules that every bot working in this channel reads each time.",
+      "notifyOn": "Get notifications from this channel",
+      "notifyHint": "When off, completion, failure and @you notifications (notification list, phone, this PC) are not sent. Approval and question waits and unread marks remain.",
       "cancel": "Cancel",
       "save": "Save",
       "failed": "Couldn't save: {{error}}"

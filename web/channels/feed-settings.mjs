@@ -1,12 +1,13 @@
-// チャンネルのメモ・設定（脇のチャンネルのメニューから。channels.update）。名前・目的・作業フォルダー・メンバー・ここでの決まり。
+// チャンネルのメモ・設定（脇のチャンネルのメニューから。channels.update）。名前・目的・作業フォルダー・メンバー・ここでの決まり・通知。
 // 追加・編集のシートと同じ白い <dialog>（docs/design-system.md「追加・編集のシート」）。メンバーは「一覧に載る bot」で、起こすには投稿の @ が要る。
 import { el } from '../dom.mjs';
 import { t } from '../i18n.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { createCwdField } from './cwd-field.mjs';
+import { createCheckbox } from '../controls/checkbox.mjs';
 
-const field = (label, control, hint) => {
-  const wrap = el('label', 'cs-field');
+const field = (label, control, hint, kind = '') => {
+  const wrap = el('label', `cs-field ${kind}`.trim());
   wrap.append(el('span', 'cs-label', label), control);
   if (hint) wrap.append(el('span', 'cs-hint', hint));
   return wrap;
@@ -63,6 +64,9 @@ export function openChannelSettings({ host, channel, bots, returnTo }) {
     form.append(wrap);
   }
   form.append(field(t('channels:feed.settings.memo'), memo, t('channels:feed.settings.memoHint')));
+  // 通知: 切ると完了・失敗・@あなた の知らせ（通知の一覧・スマホ・この PC）が止まる。承認・質問の待ちと未読の印は残る。DM でも同じ
+  const notifyBox = createCheckbox({ checked: channel.notify !== false });
+  form.append(field(t('channels:feed.settings.notifyOn'), notifyBox, t('channels:feed.settings.notifyHint'), 'cs-check'));
 
   const error = el('p', 'cs-error');
   error.setAttribute('role', 'alert');
@@ -95,7 +99,7 @@ export function openChannelSettings({ host, channel, bots, returnTo }) {
   };
   form.onsubmit = (e) => {
     e.preventDefault();
-    const args = { channelId: channel.id, memo: memo.value };
+    const args = { channelId: channel.id, memo: memo.value, notify: notifyBox.checked };
     if (!isDm) {
       Object.assign(args, { name: name.value.trim() || channel.name, purpose: purpose.value, cwd: cwd.value() || null, members: [...members] });
     }
