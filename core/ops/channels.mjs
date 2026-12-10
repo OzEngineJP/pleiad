@@ -10,6 +10,7 @@
 // その会話自身の居場所（bot の会話のスレッド・DM）の外へは断る（refuseReadOnlyElsewhere）。心拍・夜の整理の隠れた会話（sidecar の bot.kind が pulse・learner）からの書き込みは、
 // 全部 HIDDEN_CONVERSATION で断る（authorOf と markRead・wake の入口。独り言が投稿に漏れない）。
 // AI が作業場所（cwd）を決める・変えるのは riskOf で guarded（フォルダーを持たない bot の作業場所になるので、bots.update のフォルダーと同じ重さ）。
+// AI が通知を止める（notify: false）のも guarded（AI 自身の完了・失敗が人に届かなくなるため）。通知を入れる向きは write。
 // post は、投稿の主体が AI（bot を含む）で、@ の宛先の bot の承認モードが主体の会話より強い（範囲・自律のどちらかが上）ときは、投稿は残すが起こさず、
 // channels.wake（guarded。「<bot> は <モード> で動きます。起こしますか」の承認カード）を出す。人の投稿・同じか弱い bot への @ は確認なし。呼び合いの回数の上限は置かない。
 // bot の会話に束縛された post は、threadId を省くとその会話のスレッド。チャンネルの流れへ書くのは threadId: null と new: true を一緒に渡したときだけ。
@@ -448,7 +449,7 @@ export const channelOps = [
   }),
   defineOp({
     id: 'channels.update', summary: D('update', 'summary'), risk: 'write',
-    riskReason: 'Edits a channel\'s name, purpose, default folder, members or house rules. Members only decide who is listed there; waking a bot still needs an explicit @ in a post. A human can do the same, so an agent is treated the same, except changing the default folder, which riskOf raises to guarded for an AI (it becomes the working place of bots that have no folders of their own)',
+    riskReason: 'Edits a channel\'s name, purpose, default folder, members, house rules or whether it notifies. Members only decide who is listed there; waking a bot still needs an explicit @ in a post. A human can do the same, so an agent is treated the same, except changing the default folder, which riskOf raises to guarded for an AI (it becomes the working place of bots that have no folders of their own), and turning notifications off, which riskOf also raises to guarded for an AI (it would hide its own completions and failures from the human)',
     input: z.object({
       channelId: channelId('update'),
       name: z.string().trim().min(1).max(LIMITS.name + 1).optional().describe(D('update', 'name')),
@@ -456,18 +457,21 @@ export const channelOps = [
       cwd: z.string().max(LIMITS.cwd).nullable().optional().describe(D('update', 'cwd')),
       members: z.array(z.string().min(1)).max(LIMITS.members).optional().describe(D('update', 'members')),
       memo: z.string().max(LIMITS.memo).optional().describe(D('update', 'memo')),
+      notify: z.boolean().optional().describe(D('update', 'notify')),
     }),
     output: z.unknown(),
     riskOf: async (ctx, args) => {
-      if (ctx.principal?.by !== 'agent' || args.cwd === undefined) return 'write';
+      if (ctx.principal?.by !== 'agent' || (args.cwd === undefined && args.notify === undefined)) return 'write';
       const channel = await run(ctx, () => ctx.channels.get({ channelId: args.channelId }));
       if (args.cwd && args.cwd !== (channel.cwd ?? null)) return 'guarded';   // 外す（null）・同じ値は広げないので write
+      if (args.notify === false && channel.notify !== false) return 'guarded';   // 通知を止めると AI の完了・失敗が人に届かなくなる。入れる向き・同じ値は write
       return 'write';
     },
     confirm: async (ctx, args) => {
       const channel = await run(ctx, () => ctx.channels.get({ channelId: args.channelId }));
       const rows = [];
       if (args.cwd !== undefined) rows.push({ path: 'cwd', before: channel.cwd ?? null, after: args.cwd || null });
+      if (args.notify !== undefined) rows.push({ path: 'notify', before: channel.notify !== false, after: args.notify });
       return { before: channel.cwd ?? null, loosens: true, rows };
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'update'], positional: ['channelId'] } },
