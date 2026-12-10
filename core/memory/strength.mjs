@@ -3,8 +3,9 @@
 //   種類 … stop（やめたこと）・promise（約束）・decision（決めたこと）・share（分担）・pref（好み・直し）・note（その他）。無い行は「種類なし」
 //   重み … 1〜3。行に w が無ければ、人が書いた行は 3、それ以外は種類の既定（種類なしは 2）
 //   半減期 … 人が書いた・直した行（by.kind === 'human'）と、やめたこと・まだの約束は薄れない。済んだ約束は 7 日
-// 薄れた記憶（強さが FADED_BELOW 未満）は消さない。核の写し（tail.mjs の pickCore）に入れないだけで、memory.search・関係する記憶では出る。
-// 後で足す（段 ③）: 思い出した時刻（recalledAt）を新しさの起点にする。今は呼び出し側が渡さない。
+// 薄れた記憶（強さが FADED_BELOW 未満）は、会話の始めの渡し（tail.mjs の pickTieredCore）から外し、検索でだけ出す。
+// 薄れてから FORGET_AFTER_DAYS 日、使われなければ夜の整理が消す（isForgettable。墓石は残さない）。
+// 思い出した時刻（recalledAt = 検索で返した・関係する記憶として渡した時刻。DB の memory.use）は新しさの起点になる（使うと戻り、数え直す）。
 const DAY = 86_400_000;
 
 export const MEMORY_KINDS = Object.freeze(['stop', 'promise', 'decision', 'share', 'pref', 'note']);
@@ -65,3 +66,21 @@ export function strengthOf(entry, now = Date.now(), { recalledAt = 0 } = {}) {
 }
 
 export const isFaded = (entry, now = Date.now(), opts) => strengthOf(entry, now, opts) < FADED_BELOW;
+
+/** 弱くなった時刻（ms）。薄れない記憶は Infinity。recalledAt は strengthOf と同じ起点 */
+export function fadedAt(entry, { recalledAt = 0 } = {}) {
+  const halfLife = halfLifeOf(entry);
+  if (!Number.isFinite(halfLife)) return Infinity;
+  const since = Math.max(Number(entry?.updatedAt) || 0, Number(entry?.at) || 0, Number(recalledAt) || 0);
+  const days = Math.max(0, halfLife * Math.log2(weightOf(entry) / FADED_BELOW));
+  return since + days * DAY;
+}
+
+/** 弱くなってから、使われないまま経ったら消す日数（1 か月） */
+export const FORGET_AFTER_DAYS = 30;
+
+/** 自動で消してよいか: 弱くなって（使った時刻を起点にした）から FORGET_AFTER_DAYS 日、使われていない */
+export const isForgettable = (entry, now = Date.now(), opts) => {
+  const at = fadedAt(entry, opts);
+  return Number.isFinite(at) && now - at >= FORGET_AFTER_DAYS * DAY;
+};

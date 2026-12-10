@@ -3581,7 +3581,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "00a83b4af01c"
+      "input": "4571cc31f56a"
     },
     {
       "id": "memory.forget",
@@ -3778,7 +3778,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "0535211dc94f"
+      "input": "406f91a5af42"
     },
     {
       "id": "notifications.count",

@@ -13,7 +13,7 @@ import { agentT } from '../i18n.mjs';
 import { MemoryError, QUOTE_MIN } from '../memory/guard.mjs';
 import { LOOP_TEXT_MAX } from '../brain/answer.mjs';
 import { slashPath } from '../git-root.mjs';
-import { MEMORY_TIERS, WORKSPACE_MAX, oneLine } from '../memory/store.mjs';
+import { MEMORY_TIERS, MEMORY_USES, MEMORY_ORGS, WORKSPACE_MAX, REF_MAX, SCENE_MAX, oneLine } from '../memory/store.mjs';
 import { MEMORY_KINDS, MEMORY_STATUSES, WEIGHT_MIN, WEIGHT_MAX } from '../memory/strength.mjs';
 import { todoScopeOf } from '../bots/todo-scope.mjs';
 
@@ -35,7 +35,11 @@ const entryOut = z.object({
   sources: z.array(z.unknown()), at: z.number(), updatedAt: z.number(), by: z.unknown(), origBy: z.unknown().optional(),
   kind: z.enum(MEMORY_KINDS).optional(), weight: z.number().int().optional(), status: z.enum([...MEMORY_STATUSES, 'expired']).optional(),
   tier: z.enum(MEMORY_TIERS).optional(), workspace: z.string().optional(),
+  // 使い道（use）・話の軸（org）・期日（expires）・置き場所（ref）・場面（scene）。どれも任意（無い記憶は今の段だけで扱う）
+  use: z.enum(MEMORY_USES).optional(), org: z.enum(MEMORY_ORGS).optional(), expires: z.string().optional(), ref: z.string().optional(), scene: z.string().optional(),
   strength: z.number().optional(), faded: z.boolean().optional(),
+  // 検索・関係する記憶として最後に使った時刻（ms。使っていなければ null）と、会話の始めに渡すか（画面が使う）
+  lastUsedAt: z.number().nullable().optional(), handedAtStart: z.boolean().optional(),
 });
 const tagInputs = (id) => ({
   kind: z.enum(MEMORY_KINDS).optional().describe(D(id, 'kind')),
@@ -43,15 +47,20 @@ const tagInputs = (id) => ({
   status: z.enum(MEMORY_STATUSES).optional().describe(D(id, 'status')),
   tier: z.enum(MEMORY_TIERS).optional().describe(D(id, 'tier')),
   workspace: z.string().max(WORKSPACE_MAX).optional().describe(D(id, 'workspace')),
+  use: z.enum(MEMORY_USES).nullable().optional().describe(D(id, 'use')),
+  org: z.enum(MEMORY_ORGS).nullable().optional().describe(D(id, 'org')),
+  expires: z.string().max(10).nullable().optional().describe(D(id, 'expires')),
+  ref: z.string().max(REF_MAX).nullable().optional().describe(D(id, 'ref')),
+  scene: z.string().max(SCENE_MAX).nullable().optional().describe(D(id, 'scene')),
 });
-const TAG_KEYS = ['kind', 'weight', 'status', 'tier', 'workspace'];
-/** 種類・重み・状態・段・作業場所のうち、今の行から変わるものがあるか（作業場所は \ と末尾の / をそろえて比べる） */
+const TAG_KEYS = ['kind', 'weight', 'status', 'tier', 'workspace', 'use', 'org', 'expires', 'ref', 'scene'];
+/** 種類・重み・状態・段・作業場所・ラベルのうち、今の行から変わるものがあるか（作業場所は \ と末尾の / をそろえて比べる。null は「外す」） */
 const changesTags = (entry, args) => TAG_KEYS.some((key) => args[key] !== undefined
-  && (key === 'workspace' ? slashPath(args[key]) : args[key]) !== entry[key]);
+  && ((key === 'workspace' ? slashPath(args[key]) : args[key]) ?? undefined) !== entry[key]);
 
 const learnStatusOut = z.object({
   at: z.string(), enabled: z.boolean(), summaryEnabled: z.boolean(), paused: z.boolean(), running: z.boolean(), lastRunAt: z.number().nullable(), nextAt: z.number().nullable(),
-  lastResult: z.object({ at: z.number(), read: z.number(), changed: z.number(), retiered: z.number().optional(), sorted: z.number().optional(), deferred: z.number().optional(), more: z.boolean().optional(), scoped: z.boolean().optional(), stopped: z.string().optional() }).nullable(),
+  lastResult: z.object({ at: z.number(), read: z.number(), changed: z.number(), retiered: z.number().optional(), sorted: z.number().optional(), forgotten: z.number().optional(), deferred: z.number().optional(), more: z.boolean().optional(), scoped: z.boolean().optional(), stopped: z.string().optional() }).nullable(),
   skip: z.object({ reason: z.string(), count: z.number(), at: z.number() }).nullable(),
   failure: z.object({ message: z.string(), count: z.number(), at: z.number(), retryAt: z.number() }).nullable(),
   halted: z.object({ message: z.string(), at: z.number() }).nullable(),
@@ -288,7 +297,7 @@ export const memoryOps = [
       return guarded(ctx, async () => {
         try {
           return await ctx.memory.write({ layer, text: args.text, why: args.why, sources, kind: args.kind, weight: args.weight, status: args.status,
-            tier: args.tier, workspace: args.workspace }, who.author, call);
+            tier: args.tier, workspace: args.workspace, use: args.use, org: args.org, expires: args.expires, ref: args.ref, scene: args.scene }, who.author, call);
         } catch (err) {
           return redirectPromise(ctx, who, err, { text: args.text, sources });
         }
@@ -335,7 +344,7 @@ export const memoryOps = [
       const sources = await scopedSources(ctx, args.sources);
       const call = await callCtx(ctx, who);
       return guarded(ctx, () => ctx.memory.edit({ id: args.id, text: args.text, why: args.why, sources, kind: args.kind, weight: args.weight, status: args.status,
-        tier: args.tier, workspace: args.workspace }, who.author, call));
+        tier: args.tier, workspace: args.workspace, use: args.use, org: args.org, expires: args.expires, ref: args.ref, scene: args.scene }, who.author, call));
     },
   }),
 
@@ -385,7 +394,7 @@ export const memoryOps = [
     risk: 'write',
     riskReason: 'Starts one memory-organization turn on the chosen backend right now and clears a stopped state. It is explicit: the automatic switch off still skips it',
     input: z.object({}),
-    output: z.object({ read: z.number().optional(), changed: z.number().optional(), retiered: z.number().optional(), sorted: z.number().optional(), deferred: z.number().optional(), more: z.boolean().optional(), skipped: z.string().optional() }),
+    output: z.object({ read: z.number().optional(), changed: z.number().optional(), retiered: z.number().optional(), sorted: z.number().optional(), forgotten: z.number().optional(), deferred: z.number().optional(), more: z.boolean().optional(), skipped: z.string().optional() }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['memory', 'learn-now'] } },
     handler: async (ctx) => ctx.memoryLearner.learnNow(),
   }),
