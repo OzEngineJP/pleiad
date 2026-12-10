@@ -47,7 +47,7 @@ export function wirePanels() {
     get channelsUi() { return app.channelsUi; }, $: app.$,
     get dialogPanelId() { return app.dialogPanelId; }, set dialogPanelId(value) { app.dialogPanelId = value; },
     get workComposer() { return app.workComposer; }, attachHostFiles: app.attachHostFiles, useGitText: app.useGitText, jumpToConversation: app.jumpToConversation,
-    showMenu: app.showMenu, runtime: app.runtime,
+    showMenu: app.showMenu, runtime: app.runtime, get plusBrowser() { return app.plusBrowser; },
     get relayoutBranchesStill() { return app.relayoutBranchesStill; }, repository: app.repository, draftReview: app.draftReview,
     claudeAccounts: app.claudeAccounts,
     get settingsConnection() { return app.settingsConnection; }, openConversation: app.openConversation,

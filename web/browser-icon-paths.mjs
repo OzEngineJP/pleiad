@@ -14,6 +14,8 @@ export const browserIconPaths = {
   new: 'M12 5v14M5 12h14', attachment: 'm9 12 6-6a3 3 0 0 1 4 4l-9 9a5 5 0 0 1-7-7l9-9',
   saved: 'M12 7v5l3.5 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z', external: 'M14 4h6v6M20 4l-9 9M19 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4',
   chevron: 'm6 9 6 6 6-6',
+  // 右パネルを別ウィンドウで開く・元のウィンドウに戻す（web/ui/side-tools/ToolIcon.tsx と同じ形）
+  popout: 'M10 5H5v14h14v-5M14 4h6v6M20 4l-9 9', dock: 'M10 5H5v14h14v-5M12 6v6h6M12 12l8-8',
 };
 export function tabFavicon(tab) {
   const value = tab.favicon;

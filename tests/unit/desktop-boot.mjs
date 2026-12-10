@@ -136,6 +136,7 @@ async function start({ env = {}, packaged = false, primaryInstance = true, choic
     './resident.cjs': { attachResident: ({ worker }) => listens(calls)(worker) },
     './window-trust.cjs': { createWindowTrust: () => ({ register: () => {}, check: () => {}, update: (_window, patch) => { calls.trusted = patch.origin; } }) },
     './remote-windows.cjs': { createRemoteWindows: () => ({ attach: () => {}, attachWorker: listens(calls), handleArgv: () => false }) },
+    './panel-windows.cjs': { createPanelWindows: () => ({ attach: () => {}, retarget: () => {}, closeAll: () => {} }) },
     './browser-partition-cleanup.cjs': { clearOldBrowserPartition: async options => { calls.partitionCleanup = options; return { state: 'done', attempts: 1 }; } },
     './computer/service.cjs': { attachComputerService: listens(calls), withPerMonitorDpi: win32 => win32 },
     './computer/win32.cjs': { loadWin32: () => { throw Object.assign(new Error('not windows'), { reason: 'platform' }); } },

@@ -9,7 +9,7 @@ import { createFilePageRouter } from './page-frame.mjs';
 import { savedVizOf } from './page-tabs.mjs';
 import { folderIcon, fileIcon, moreIcon, historyIcon, openInBrowserIcon, downloadIcon, copyIcon } from './icons.mjs';
 import { fileMenuItems, copyPathText, relativeTo, samePath, notify, download } from './file-actions.mjs';
-import { applySlots, fileSlots, customSlots, gitSlots, chromeSlots, subtitleFor } from './side-panel.mjs';
+import { applySlots, fileSlots, customSlots, gitSlots, chromeSlots, subtitleFor, withWindowButton } from './side-panel.mjs';
 import { copyText } from './code-copy.mjs';
 import { createTree } from './tree.mjs';
 import { createSpring, reducedMotion } from './motion.mjs';
@@ -80,7 +80,7 @@ export function bindGitPanelShortcut(toggle, canOpen, signal) {
  * ファイル・可視化のクリックは Pleiad のページ（画面内のタブ。configureBrowserUnify）で開く。
  * ページの口がまだ無い間（サーバーの hostCapabilities が届く前）は右パネルで開く（HTML は原文）
  */
-export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, mountPane, mountPreviewState, mountVisualization, createFileTreePresentation, osActions = () => false, createPane = null, ensureBrowser, canMountChild, loadContentViews }) {
+export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, mountPane, mountPreviewState, mountVisualization, createFileTreePresentation, osActions = () => false, createPane = null, ensureBrowser, canMountChild, loadContentViews, windowButton = () => null, onWindowButton = null, onClosed = null, redirect = null }) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
   const listen = (type, handler, capture = false) => document.addEventListener(type, handler, { signal, capture });
@@ -112,6 +112,9 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       menu(r.left, r.bottom + 4, { path:file.path, kind:file.kind === 'directory' ? 'directory' : 'file', cwd:file.cwd, current:true });
     },
     widen: () => { hostNode().classList.toggle('file-preview-wide'); layout(); },
+    // 別ウィンドウへ切り出す・元のウィンドウに戻す（web/panel-window.mjs。どちらを出すかは windowButton が決める）
+    popout: () => onWindowButton?.('popout'),
+    dock: () => onWindowButton?.('dock'),
     close: () => close(),
     view: original => { source = original; paint(); },
     location: () => {
@@ -229,7 +232,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   }
   // 枠の部品。どれを出すかはモードの設定（web/side-panel.mjs）が決め、show() だけが当てる
   const parts = { panel, actions, tools, location, footActions, content,
-    buttons: { tree:treeToggle, more, wide, close:closeButton, path:locationButton, reload, reloadGit:control('reloadGit'), reveal, save, use } };
+    buttons: { tree:treeToggle, more, wide, close:closeButton, path:locationButton, reload, reloadGit:control('reloadGit'), reveal, save, use, popout:control('popout'), dock:control('dock') } };
   document.body.append(panel);
   const main = document.querySelector('body > main'), sidebar = document.getElementById('sidebar');
   const mobile = matchMedia('(max-width:760px)');
@@ -352,9 +355,11 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   }
   /** 今のモードの設定。状態（custom・file）から毎回作り直す */
   function slots() {
-    if (custom?.key === 'chrome-window') return chromeSlots({ label:custom.label, toolbar:custom.toolbar ?? [] });
-    if (custom) return custom.footer || custom.head || custom.wide ? gitSlots({ label:custom.label, footer:custom.footer, head:custom.head, toolbar:custom.toolbar, wide:custom.wide }) : customSlots({ label:custom.label });
-    return fileSlots({ file, osActions:osActions() });
+    // 作業のダイアログの中には切り出しのボタンを出さない（会話の右パネルだけ）
+    const windowed = config => withWindowButton(config, host ? null : windowButton());
+    if (custom?.key === 'chrome-window') return windowed(chromeSlots({ label:custom.label, toolbar:custom.toolbar ?? [] }));
+    if (custom) return windowed(custom.footer || custom.head || custom.wide ? gitSlots({ label:custom.label, footer:custom.footer, head:custom.head, toolbar:custom.toolbar, wide:custom.wide }) : customSlots({ label:custom.label }));
+    return windowed(fileSlots({ file, osActions:osActions() }));
   }
   /**
    * 枠に今のモードを当てる。extra は見出し・下の行・状態などの文言（渡さなければ今のまま）。
@@ -387,6 +392,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     }
     was?.onClose?.();
     if (restore && opener?.isConnected) opener.focus({ preventScroll:true });
+    onClosed?.(was?.key ?? null);
   }
   function stateMessage(title, description) {
     renderPreview('state', mountPreviewState, { title, description });
@@ -594,6 +600,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   const failed = error => notify(fileActionErrorMessage(error));
   /** ファイルを開く入口（リンク・パスのチップ・ツリー・ファイルのカード・添付・コンテキストの「開く」）。Pleiad のページで開く（ページの口がまだ無ければ右パネル） */
   function activate(ref, element, base, sessionId) {
+    // 右パネルを別ウィンドウへ切り出している間は、そちらで開く（web/panel-window-link.mjs。作業のダイアログの中は除く）
+    if (redirect?.(ref, element, base, sessionId)) return;
     if (!unified) {
       const loading = ensureBrowser?.(element);
       if (loading) return loading.then(ready => {
@@ -901,6 +909,10 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   const observer = new MutationObserver(() => { if (!panel.hidden && document.body.classList.contains('settings')) close(false); });
   observer.observe(document.body,{attributes:true,attributeFilter:['class']});
   return { close, layout, mount, unmount, mounted: () => host, openPanel, updatePanel, panelOpen: key => !panel.hidden && custom?.key === key,
+    /** 開いている中身（'chrome-window'・'git' などの自前の中身の key、ファイルなら 'file'、閉じていれば null） */
+    openKind: () => (panel.hidden ? null : custom?.key ?? 'file'),
+    /** 切り出しのボタンの出し方が変わった（画面の幅・切り出しの状態）。開いていれば見出しの行を当て直す */
+    windowChanged: () => { if (!panel.hidden) show(); },
     dispose() {
       if (signal.aborted) return;
       lifetime.abort();
@@ -916,7 +928,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     configureBrowserUnify, tabMenu,
     /** 右パネルでファイルを開く（拡大表示の「右パネルで開く」）。
      *  リンクの要素が無い呼び出し（ToDo の成果物）は、開く会話を options.sessionId で渡す（無ければ今の画面の会話） */
-    open: (ref, element, options) => activate(ref, element, undefined, options?.sessionId),
+    open: (ref, element, options) => activate(ref, element, options?.base, options?.sessionId),
     /** ファイルの操作メニュー（拡大表示・会話の画像・ページの行の ⋯） */
     menu, reveal: (target) => osAction('revealPath', target),
     /** 元の HTML を既定のブラウザーで開く（可視化のページ・タブの外で開く印） */

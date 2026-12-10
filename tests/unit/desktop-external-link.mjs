@@ -32,7 +32,7 @@ export default async function (t) {
   t.ok('前に出さなかったわけ（隠した窓があるとき）をログに残す。URL は残さない',
     /log\(`external: did not raise a browser window \(\$\{raised\.reason\}\)`\)/.test(main));
   t.ok('画面のリンク・リモートの窓・OAuth の同意も同じ出口（external）を通る',
-    /ipcMain\.handle\('pleiad:open-external', \(event, url\) => \{\s*trusted\(event\);\s*return external\(url\);/.test(main) && /attachSecretBridge\(messages, \{ safeStorage(?:: secretStorage)?, openExternal: url => void external\(url\) \}\)/.test(main)
+    /ipcMain\.handle\('pleiad:open-external', \(event, url\) => \{\s*(?:trusted\(event\)|trust\.check\(event, \['local', 'panel'\]\));[^\n]*\s*return external\(url\);/.test(main) && /attachSecretBridge\(messages, \{ safeStorage(?:: secretStorage)?, openExternal: url => void external\(url\) \}\)/.test(main)
     && /void external\(url\)/.test(remote) && !/shell\(\)\.openExternal/.test(remote));
   t.ok('openExternal の失敗を .catch(() => {}) で捨てている箇所は残っていない',
     !/openExternal\([^)]*\)\.catch\(\(\) => \{\}\)/.test(main + remote));

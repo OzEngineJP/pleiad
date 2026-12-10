@@ -38,6 +38,7 @@ const { removeLegacyUpdaterCache } = require('./legacy-cleanup.cjs');
 // 窓ごとのオリジンの表と、ほかのホストへつなぐ端末の窓（docs/specs/remote-relay.md。desktop/remote-windows.cjs）
 const { createWindowTrust } = require('./window-trust.cjs');
 const { createRemoteWindows } = require('./remote-windows.cjs');
+const { createPanelWindows } = require('./panel-windows.cjs');
 // 前の版の内蔵ブラウザーの保存領域を 1 回だけ消す（desktop/browser-partition-cleanup.cjs）
 const { clearOldBrowserPartition } = require('./browser-partition-cleanup.cjs');
 const { prepareAgentBrowserBin } = require('./agent-browser-bin.cjs');
@@ -59,6 +60,8 @@ const { attachComputerOverlay } = require('./computer-overlay.cjs');
 let computerOverlay;
 const trust = createWindowTrust();
 let remoteWindows;
+// 右パネルの別ウィンドウ（desktop/panel-windows.cjs）。メインの窓を作ったあとで boot が作る
+let panelWindows = null;
 // messages はサーバーの message を 1 つの listener で受けて橋へ配る（desktop/worker-messages.cjs）。橋は worker でなくこれに付ける
 let worker, messages, linked = null, window, origin, updates, quitting = false, closing = false, exitInProgress = false;
 let serverRestarter = null, serverExitHandler = null, activePortFile = null, updateInProgress = false;
@@ -427,6 +430,7 @@ async function reloadWindow(next, portFile) {
   rememberPort(portFile, next.port);
   trust.update(window, { origin });
   if (next.locale) setLocale(next.locale);
+  panelWindows?.retarget({ origin, token: next.token });
   await window.loadURL(`${origin}/?token=${encodeURIComponent(next.token)}`);
 }
 
@@ -739,6 +743,10 @@ async function boot() {
     desktopLog, onLoopPrompt, onRestart: restartFromCrashLoop, isQuitting: isWindowQuitting, startedAt: processStartedAt, onCrashDumped: scheduleDumpPrune });
   remoteWindows.attach();
   remoteWindows.attachWorker(messages);
+  panelWindows = createPanelWindows({ BrowserWindow, ipcMain, screen, trust, getMainWindow: () => window,
+    target: () => ({ origin, token: serverReady?.token ?? null }), preload: path.join(__dirname, 'preload.cjs'), icon: path.join(__dirname, 'icon.png'),
+    external, log: line => desktopLog?.warn?.(line) });
+  panelWindows.attach();
   computerOverlay = attachComputerOverlay(messages, { onEscape: owner => computerService?.escape({ owner, notify: false }) });
   window.webContents.setWindowOpenHandler(({ url }) => { external(url); return { action: 'deny' }; });
   window.webContents.on('will-navigate', (event, url) => {
@@ -962,7 +970,7 @@ ipcMain.handle('pleiad:notify-completion', (event, notice) => {
 });
 // 画面のリンクを既定のブラウザーで開く（web/link-open.mjs）。http・https だけを通す確かめは external の中
 ipcMain.handle('pleiad:open-external', (event, url) => {
-  trusted(event);
+  trust.check(event, ['local', 'panel']);   // 右パネルの別ウィンドウ（desktop/panel-windows.cjs）のリンクもここを通る
   return external(url);
 });
 // 設定の「サインインしたら Pleiad を起動する」。ローカルの窓だけ。状態は毎回 OS から読む（desktop/login-item.cjs）
@@ -1023,7 +1031,7 @@ else {
   attachChildProcessCrashLogging({ app, logger: desktopLog, startedAt: processStartedAt });
   // 配布版だけプロトコルを OS に登録する。開発（electron .）は electron.exe を登録してしまい、インストール版の登録を奪うので呼ばない
   if (app.isPackaged) app.setAsDefaultProtocolClient('pleiad');
-  app.on('will-quit', () => { closeAgentWindows(); serverSwitch?.cancel(); computerOverlay?.close(); });
+  app.on('will-quit', () => { closeAgentWindows(); panelWindows?.closeAll(); serverSwitch?.cancel(); computerOverlay?.close(); });
   // macOS の pleiad://… の受け口（Windows・Linux は argv）。Plus の入口とブラウザーからの復帰を扱う。
   app.on('open-url', (event, url) => {
     event.preventDefault();

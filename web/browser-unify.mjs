@@ -67,7 +67,7 @@ const css = `
 .bu-narrow .bu-tab:not(.on):hover .bu-tab-close,.bu-narrow .bu-tab:not(.on):focus-within .bu-tab-close{opacity:1}
 .bu-narrow .bu-tab.on{min-width:120px}
 .bu-spacer{flex:none;height:1px}
-.bu-new{width:36px;height:34px;align-self:center}.bu-tabrow-gap{flex:1 0 8px}.bu-panel-close{margin-right:4px}
+.bu-new{width:36px;height:34px;align-self:center}.bu-tabrow-gap{flex:1 0 8px}.bu-panel-close,.bu-window-end{margin-right:4px}
 .bu-list svg{width:16px;height:16px}.bu-list[aria-expanded=true]{background:var(--surface-3)}
 /* All tabs (opened from the chevron). */
 .bu-alltabs{position:absolute;z-index:31;width:300px;max-width:calc(100% - 16px);display:flex;flex-direction:column;padding:6px;border-radius:12px;background:var(--surface-paper);box-shadow:0 0 0 1px var(--line),0 8px 24px var(--shadow);transform-origin:top right}
@@ -513,6 +513,8 @@ export function createBrowserUnify(deps = {}) {
   // タブの列の右端の ✖ はパネルを閉じる（開いている間は頭のアイコンを隠し、ここへ受け渡す。docs/design-system.md「会話の頭の行のアイコン」）
   const strip = createTabStrip({ presentation:deps.createBrowserTabPresentation(), label:tabLabel, onPick:pick, onClose:tab => navigate('close', { targetId:tab.targetId }).catch(failed), onNew:() => navigate('new').catch(failed),
     onPanelClose:() => { chrome()?.close(); deps.focusEntry?.(); }, shortcut:{ label:browserShortcutLabel(mac), aria:mac ? 'Meta+Shift+B' : 'Control+Shift+B' },
+    // 右パネルを別ウィンドウで開く・元のウィンドウに戻す（web/panel-window.mjs）。作業のダイアログの中の欄には出さない
+    windowButton:deps.windowButton ? { kind:() => (deps.preview?.mounted?.() ? null : deps.windowButton()), run:kind => deps.onWindowButton?.(kind) } : null,
     // タブの右クリック: 今のタブの操作、その下に再読み込み・タブを閉じる（モック v6 の「タブを右クリック」。題は付けない）
     onMenu(tab, event) {
       event.preventDefault();
@@ -904,6 +906,24 @@ export function createBrowserUnify(deps = {}) {
       root.remove();
       style?.remove();
       if (style) document.body.classList.remove('browser-unify');
+    },
+    /** 別ウィンドウのボタンの出し方が変わった（画面の幅・切り出しの状態） */
+    windowChanged() { strip.paintWindow(); strip.relayout(); },
+    /** 開いているページのタブと選んでいるタブの記述（右パネルを別ウィンドウへ切り出す・戻す。web/page-tabs.mjs の snapshot） */
+    snapshot:() => ({ pages:pages.snapshot(), active:active?.targetId && pages.list(active.sessionId).some(tab => tab.targetId === active.targetId) ? { ...active } : null }),
+    /** snapshot() の記述からタブを開き直し、選んでいたタブを選び直す。Chrome の映像のタブはサーバーの知らせで戻るので扱わない */
+    async restore(snap) {
+      // ページのタブは移った先のものに置き換える（pages.restore が閉じる）。閉じるタブの枠と、選んでいた印をここで外す
+      for (const id of pages.sessionIds()) for (const tab of pages.list(id)) {
+        if (loadTicket?.targetId === tab.targetId) clearLoading();
+        frames.get(tab.targetId)?.frame.remove(); frames.delete(tab.targetId);
+        if (active?.targetId === tab.targetId) active = null;
+      }
+      const map = await pages.restore(snap?.pages);
+      const tab = snap?.active ? map.get(snap.active.targetId) : null;
+      if (!lifetime.signal.aborted && tab && tab.sessionId === session()) await pick(tab);
+      else if (enabled) paint();
+      return map.size;
     },
     /** その会話のタブ（web/file-preview.mjs の configureBrowserUnify。同じファイルのタブを使い回す） */
     tabsOf:allTabs,

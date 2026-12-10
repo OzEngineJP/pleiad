@@ -18,6 +18,7 @@ export function mountConversationSideTools({
   createRoot, mountLinkStatus, request, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
   jump, showMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse,
   worktrees, browserOptions = {}, gitOptions, contextOptions, previewConfirmation, onBrowserState = () => {}, onPanelChange = () => {},
+  windowButton, onWindowButton, onPanelClosed, sendElsewhere = null,
 }) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
@@ -52,6 +53,13 @@ export function mountConversationSideTools({
     canMountChild: () => Boolean(child && getCapabilities()?.browserUnify?.pages),
     ensureBrowser: asyncBrowserFor,
     loadContentViews: () => import('./fileContentViews').then(({ createFileContentViews }) => createFileContentViews(createRoot)),
+    // 右パネルを別ウィンドウへ切り出す・戻す（web/panel-window.mjs）
+    windowButton, onWindowButton, onClosed: onPanelClosed,
+    redirect: (ref, element, base, explicit) => {
+      const context = getContext(element) ?? {};
+      if (context.modal) return false;
+      return elsewhere({ kind: 'file', ref, sessionId: explicit ?? context.sessionId, ...(context.at ? { at: context.at } : {}), ...(base ? { base } : {}) });
+    },
   });
   const removeLinkMenu = setupLinkMenu({ showMenu, mountStatus: mountLinkStatus });
   bindGitPanelShortcut(() => {
@@ -70,6 +78,12 @@ export function mountConversationSideTools({
   const handlePageRequest = (message, scope) => signal.aborted ? false : dispatchPageRequest(message, scope);
   const fail = error => notify(error?.message || t('tabs:address.failed'));
   const active = id => !signal.aborted && (child?.sessionId ?? currentSession()) === id;
+  /**
+   * 右パネルを別ウィンドウへ切り出している間は、メインの会話のパネルを開く頼みをそちらへ回す（web/panel-window-link.mjs）。
+   * 回したら true。作業のダイアログの子の会話は回さない（ダイアログの右の欄で開く）
+   */
+  const elsewhere = request => Boolean(sendElsewhere) && !signal.aborted && Boolean(request.sessionId)
+    && request.sessionId !== child?.sessionId && sendElsewhere(request) === true;
 
   function asyncBrowserFor(element) {
     if (!getCapabilities()?.browserUnify) return null;
@@ -123,6 +137,7 @@ export function mountConversationSideTools({
         mountBrowserPageStatus: views.mountBrowserPageStatus,
         mountBrowserOverview: views.mountBrowserOverview, mountBrowserControlBadge: views.mountBrowserControlBadge,
         mountDownloadRows: views.mountDownloadRows,
+        windowButton, onWindowButton,
       });
       const target = () => chrome.sessionId ?? currentSession();
       const control = createChromeControlView({
@@ -205,6 +220,7 @@ export function mountConversationSideTools({
   }
 
   async function openBrowser(sessionId, anchor) {
+    if (elsewhere({ kind: 'browser', sessionId })) return;
     const generation = revision;
     const loaded = await loadBrowserUnify();
     if (!loaded || generation !== revision || !active(sessionId)) return;
@@ -217,6 +233,7 @@ export function mountConversationSideTools({
   }
 
   async function toggleBrowser(sessionId, anchor) {
+    if (elsewhere({ kind: 'browser', sessionId })) return;
     if (browser?.chrome.isOpen() && browser.chrome.sessionId === sessionId) {
       browser.chrome.close();
       return;
@@ -229,6 +246,7 @@ export function mountConversationSideTools({
   }
 
   async function openBrowserScreen(sessionId, { follow = false, anchor, tabId = null } = {}) {
+    if (elsewhere({ kind: 'browserScreen', sessionId, follow, tabId })) return;
     const generation = revision;
     const loaded = await loadBrowserUnify();
     if (!loaded || generation !== revision || !sessionId) return;
@@ -288,6 +306,7 @@ export function mountConversationSideTools({
   }
 
   async function openGit(sessionId, anchor) {
+    if (elsewhere({ kind: 'git', sessionId })) return;
     const generation = revision;
     gitLoad ??= Promise.all([import('../../git-panel.mjs'), import('./gitPresentation')]).then(([{ setupGitPanel }, { createGitPanelViews }]) => {
       if (signal.aborted) return null;
@@ -395,6 +414,29 @@ export function mountConversationSideTools({
     browserWindowIds: windows.ids,
     refreshBrowserProfile: () => browser?.profile?.refresh(),
     close: preview.close, layout: preview.layout, osChanged: preview.osChanged, gitChanged: () => git?.changed(),
+    windowChanged: () => { preview.windowChanged(); browser?.unify.windowChanged(); },
+    /**
+     * 右パネルを別ウィンドウへ移す・戻すときの持ち物（web/panel-window.mjs）。開いている中身の種類とページのタブ。
+     * panel は 'browser'（ブラウザーのパネル。ファイルのタブもここ）・'git'・'context'・'file'（ブラウザーが無い構成のファイル）・null
+     */
+    snapshot() {
+      const kind = preview.openKind();
+      const panel = kind === 'chrome-window' ? 'browser' : git?.isOpen() ? 'git' : contextPanel?.isOpen() ? 'context' : kind ? 'file' : null;
+      return { panel, tabs: browser?.unify.snapshot() ?? null };
+    },
+    /** snapshot をこの画面で開き直す。開いた中身の種類を返す（開けなければ null） */
+    async restore(snap, sessionId = currentSession()) {
+      if (!snap || signal.aborted || !sessionId) return null;
+      if (snap.tabs && getCapabilities()?.browserUnify) {
+        const loaded = await loadBrowserUnify();
+        if (!loaded || signal.aborted) return null;
+        await loaded.unify.restore(snap.tabs);
+      }
+      if (snap.panel === 'browser') await openBrowser(sessionId);
+      else if (snap.panel === 'git') await openGit(sessionId);
+      else return null;
+      return snap.panel;
+    },
     capabilitiesChanged() {
       const caps = getCapabilities();
       configureIsolatedOrigin(caps?.browserUnify?.isolated && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)

@@ -105,6 +105,7 @@ async function start({ ready = true, work = { count: 0 }, argv = [], tray = fals
     './legacy-cleanup.cjs': { removeLegacyUpdaterCache: () => false },
     './window-trust.cjs': { createWindowTrust: () => ({ register: () => {} }) },
     './remote-windows.cjs': { createRemoteWindows: () => ({ attach: () => {}, attachWorker: () => {}, handleArgv: () => false }) },
+    './panel-windows.cjs': { createPanelWindows: () => ({ attach: () => {}, retarget: () => {}, closeAll: () => {} }) },
     './browser-partition-cleanup.cjs': { clearOldBrowserPartition: async () => ({ state: 'done', attempts: 1 }) },
     './computer/service.cjs': { attachComputerService: () => ({}), withPerMonitorDpi: w => w },
     './computer/win32.cjs': { loadWin32: () => { throw Object.assign(new Error('not windows'), { reason: 'platform' }); } },

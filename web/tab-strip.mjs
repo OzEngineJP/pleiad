@@ -1,5 +1,5 @@
 import { t } from './i18n.mjs';
-import { createSpring, reducedMotion } from './motion.mjs';
+import { createSpring, reducedMotion, setShown } from './motion.mjs';
 
 import { browserIconPaths as paths, tabFavicon } from './browser-icon-paths.mjs';
 
@@ -50,12 +50,13 @@ const docOff = (type, fn, opts) => { if (typeof document.removeEventListener ===
 let listSeq = 0;
 
 /**
- * タブの列（ロービングの 1 つのフォーカス）。返す items を左から並べる: タブ・＋・空き・∨（入りきらないときだけ）・✖（パネルを閉じる）。
+ * タブの列（ロービングの 1 つのフォーカス）。返す items を左から並べる: タブ・＋・空き・∨（入りきらないときだけ）・別ウィンドウ・✖（パネルを閉じる）。
+ * 別ウィンドウのボタンは windowButton.kind() が 'popout'（別ウィンドウで開く）か 'dock'（元のウィンドウに戻す。✖ の代わり）のときだけ出す（paintWindow）。
  * ＋ は最後のタブのすぐ右、列が埋まったら右端で止まる。タブは 96px（選んだタブは 120px）まで縮み、それ以上は横に流す（端をぼかす）。
  * 開く・閉じる・幅の変化は web/motion.mjs の smooth のばね、一覧（∨）だけ snappy。update は差分で描く:
  * 消えたタブは縮んで消え、1 枚だけ増えたタブは 0 から伸びる。全部入れ替わったとき（会話の切り替え）は動かさずに描き直す
  */
-export function createTabStrip({ presentation, onPick = () => {}, onClose = () => {}, onNew = () => {}, onMenu = () => {}, onPanelClose = null, shortcut = null,
+export function createTabStrip({ presentation, onPick = () => {}, onClose = () => {}, onNew = () => {}, onMenu = () => {}, onPanelClose = null, shortcut = null, windowButton = null,
   label = tab => tab.title || tab.page?.path || tab.url || t('tabs:strip.new') }) {
   const root = document.createElement('div'); root.className = 'bu-tabs'; root.setAttribute('role', 'tablist'); root.setAttribute('aria-label', t('tabs:strip.label'));
   const add = browserButton('plus', t('tabs:strip.new'), () => onNew()); add.classList.add('bu-new');
@@ -66,7 +67,25 @@ export function createTabStrip({ presentation, onPick = () => {}, onClose = () =
   const panelClose = browserButton('close', closeLabel, () => onPanelClose?.()); panelClose.classList.add('bu-panel-close');
   if (shortcut?.label) panelClose.title = `${closeLabel}（${shortcut.label}）`;
   if (shortcut?.aria) panelClose.setAttribute('aria-keyshortcuts', shortcut.aria);
-  panelClose.hidden = !onPanelClose;
+  let windowKind, windowShown, closeShown;
+  const windowSlot = browserButton('popout', '', () => { if (windowKind) windowButton?.run(windowKind); }); windowSlot.classList.add('bu-window');
+  /** 別ウィンドウのボタンを今の状態にする。dock の間は ✖ を外す（別ウィンドウは窓ごと閉じる）。出し入れは替わったときだけ動かす */
+  function paintWindow() {
+    const kind = windowButton?.kind() ?? null;
+    // 消えるときは絵を残したまま薄くする
+    if (kind && kind !== windowSlot.dataset.fileControl) {
+      windowSlot.firstElementChild?.firstElementChild?.setAttribute('d', browserIconPath(kind));   // browserIcon の svg > path
+      const label = t(kind === 'dock' ? 'filePreview.dock' : 'filePreview.popout');
+      windowSlot.title = label; windowSlot.setAttribute('aria-label', label);
+      windowSlot.dataset.fileControl = kind;
+    }
+    windowKind = kind;
+    windowSlot.classList.toggle('bu-window-end', kind === 'dock');
+    const close = Boolean(onPanelClose) && kind !== 'dock';
+    if (Boolean(kind) !== windowShown) { windowShown = Boolean(kind); void setShown(windowSlot, windowShown, { kind: 'fast' }); }
+    if (close !== closeShown) { closeShown = close; void setShown(panelClose, close, { kind: 'fast' }); }
+  }
+  paintWindow();
 
   let tabs = [], selected = null;
   const items = new Map();   // targetId → 生きているタブ
@@ -293,6 +312,7 @@ export function createTabStrip({ presentation, onPick = () => {}, onClose = () =
 
   // ---- 差分で描く ----
   function update(next = [], current = null) {
+    paintWindow();
     const active = typeof document !== 'undefined' ? document.activeElement : null;
     const focusedId = active && root.contains(active) ? active.closest?.('[data-target]')?.dataset?.target ?? null : null;
     const nextIds = next.map(tab => String(tab.targetId)), nextSet = new Set(nextIds);
@@ -454,10 +474,10 @@ export function createTabStrip({ presentation, onPick = () => {}, onClose = () =
     if (!closing) layout();
   }
   return {
-    root, add, list, panelClose,
-    /** 列に並べる順（タブ・＋・空き・∨・✖） */
-    items: [root, add, gap, list, panelClose],
-    update, relayout, reveal: (id, smooth = true) => reveal(id == null ? selected : String(id), smooth),
+    root, add, list, panelClose, windowSlot,
+    /** 列に並べる順（タブ・＋・空き・∨・別ウィンドウ・✖） */
+    items: [root, add, gap, list, windowSlot, panelClose],
+    update, paintWindow, relayout, reveal: (id, smooth = true) => reveal(id == null ? selected : String(id), smooth),
     /** 今のタブにフォーカスを置く（パネルを開いたとき） */
     focusCurrent: () => { const id = selected ?? (tabs[0] ? String(tabs[0].targetId) : null); if (id) focusPick(id); return Boolean(id && pickOf(id)); },
     closeList: () => closeList(false),

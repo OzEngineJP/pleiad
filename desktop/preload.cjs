@@ -80,6 +80,17 @@ contextBridge.exposeInMainWorld('plyDesktop', {
     ipcRenderer.on('pleiad:update-state', handler);
     return () => ipcRenderer.removeListener('pleiad:update-state', handler);
   },
-  // 画面のリンクを既定のブラウザーで開く（web/link-open.mjs）。この窓（ローカル）にだけ出す
+  // 画面のリンクを既定のブラウザーで開く（web/link-open.mjs）。ローカルの窓と右パネルの別ウィンドウ
   openExternal: url => ipcRenderer.invoke('pleiad:open-external', url),
+  // 右パネルの別ウィンドウ（desktop/panel-windows.cjs・web/panel-window-main.mjs）。開く・前に出すはメインの窓だけが通る。
+  // onClosed は窓が消えた知らせ（組の名前だけ。窓の中身とのやり取りは BroadcastChannel）
+  panelWindow: {
+    open: pairId => ipcRenderer.invoke('pleiad:panel-window-open', pairId),
+    focus: pairId => ipcRenderer.invoke('pleiad:panel-window-focus', pairId),
+    onClosed: listener => {
+      const handler = (_event, pairId) => listener(pairId);
+      ipcRenderer.on('pleiad:panel-window-closed', handler);
+      return () => ipcRenderer.removeListener('pleiad:panel-window-closed', handler);
+    },
+  },
 });

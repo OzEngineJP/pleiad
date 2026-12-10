@@ -3,6 +3,8 @@
 //   - 最上位の名前は共有の表 app（client-app.mjs）の項目。
 // 最先頭に置く: 旧名の localStorage / sessionStorage キーを 1 回だけ新名へ写す（web/legacy-storage.mjs）
 import './legacy-storage.mjs';
+// ?panelWindow なら右パネルの別ウィンドウとして立ち上げ、ここから先へ進まない（web/panel-window.mjs）
+import { PROTOCOL } from './panel-window.mjs';
 import { restoreConversationAtStartup } from './conversation-startup.mjs';
 import { notify } from './file-actions.mjs';
 import { browserEmbedded, createHostSocket } from './remote/browser-view.mjs';
@@ -26,8 +28,7 @@ import { wireSettings } from './client-wire/settings.mjs';
 import { wireStartup } from './client-wire/startup.mjs';
 import { app } from './client-app.mjs';
 
-// protocolVersion は必ず gate する。Plus のブラウザーの接続（plusHost）も同じ値で確かめる
-const PROTOCOL = 4;
+// protocolVersion は必ず gate する（PROTOCOL は web/panel-window.mjs）。Plus のブラウザーの接続（plusHost）も同じ値で確かめる
 ({ transport: app.transport, requestHost: app.requestHost, slowClient: app.slowClient, readyDiagnostics: app.readyDiagnostics, plusBrowser: app.plusBrowser, plusHost: app.plusHost } = createClientTransport({
   message: key => t(`app.${key}`), protocolVersion: PROTOCOL,
   canSend: (command, args) => app.approvals.ready || command !== 'resolvePermission'

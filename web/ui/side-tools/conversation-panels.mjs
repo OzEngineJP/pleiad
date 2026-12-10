@@ -13,6 +13,7 @@ import { createConversationSheet, conversationMenuItems, menuMeter, contextMetri
 import { chromeAgentName as resolveChromeAgentName, routeBrowserEvent } from './browser-windows.mjs';
 import { createPanelFrame } from '../data/frame-presentation.mjs';
 import { setShownOnChange } from '../shown-state.mjs';
+import { createMainPanelWindow } from '../../panel-window-main.mjs';
 
 export function createConversationPanels(dependencies) {
   const {
@@ -37,19 +38,29 @@ export function createConversationPanels(dependencies) {
   });
   let modalEntry = null, browserEntry = null, chromeLink = null;
   const paintBrowserEntries = () => { browserEntry?.paint(); modalEntry?.paint(); };
+  const useFile = (file, id, element) => {
+    if (inWorkModal(element) || dependencies.dialogPanelId === id) return dependencies.workComposer?.insert({ files: [file] });
+    if (!attachHostFiles([file])) return false;
+    $('prompt').focus();
+    return true;
+  };
+  const useText = (text, id) => dependencies.dialogPanelId === id ? dependencies.workComposer?.insert({ text }) : useGitText(text);
+  // 右パネルを別ウィンドウへ切り出す（web/panel-window-main.mjs）
+  const panelWindow = createMainPanelWindow({
+    state, runtime, plusBrowser: () => dependencies.plusBrowser, panels: () => panels,
+    // 別ウィンドウの「会話で使う」・「会話へ」はこの窓で受け、この窓を前に出す
+    useFile: (file, id) => { globalThis.focus(); useFile(file, id); },
+    useText: (text, id) => { globalThis.focus(); useText(text, id); },
+    jump: (event, id) => { globalThis.focus(); jumpToConversation(event, id); },
+    onChange: () => paintBrowserEntries(),
+  });
   const panels = mountConversationSideTools({
     createRoot, mountLinkStatus, request: requestHost,
     currentSession: () => state.current, workingDirectory: () => state.cwd,
     getContext: anchor => dependencies.channelsUi.contextForPanel(anchor) ?? workContext(anchor ?? (inWorkModal() ? $('workBody') : null))
       ?? { sessionId: state.current, at: anchor?.closest('.m')?.dataset.at },
     knownSession: id => state.sessions.some(session => session.id === id),
-    useFile: (file, id, element) => {
-      if (inWorkModal(element) || dependencies.dialogPanelId === id) return dependencies.workComposer?.insert({ files: [file] });
-      if (!attachHostFiles([file])) return false;
-      $('prompt').focus();
-      return true;
-    },
-    useText: (text, id) => dependencies.dialogPanelId === id ? dependencies.workComposer?.insert({ text }) : useGitText(text),
+    useFile, useText,
     jump: jumpToConversation, showMenu, notify,
     getCapabilities: () => runtime.hostCaps,
     onLayout: () => { requestAnimationFrame(dependencies.relayoutBranchesStill); paintBrowserEntries(); },
@@ -101,7 +112,9 @@ export function createConversationPanels(dependencies) {
       if (['chromeControl', 'chromeWindow', 'chromeProfile'].includes(event.type)) refreshTaskChromeWindows();
     },
     onPanelChange: paintBrowserEntries,
+    windowButton: panelWindow.windowButton, onWindowButton: panelWindow.onWindowButton, sendElsewhere: panelWindow.sendElsewhere,
   });
+  panelWindow.rejoin();
   const sideTools = panels.operations;
   const chromeWindows = {
     has: id => panels.browserStatus(id).window,
@@ -177,7 +190,7 @@ export function createConversationPanels(dependencies) {
 
   /** 頭の行の右の欄のボタンと「…」の点を描き直す。会話が替わったとき・読み込み記録が届いたとき */
   function paintHeaderEntries() {
-    panels.sessionChanged(state.current); paintBrowserEntries();   // 会話が替わった
+    panels.sessionChanged(state.current); panelWindow.sessionChanged(); paintBrowserEntries();   // 会話が替わった
     paintMoreEntry();
   }
 

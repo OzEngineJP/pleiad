@@ -1253,6 +1253,8 @@
     "use": "会話で使う",
     "width": "プレビューの幅",
     "besideChat": "会話と並べて表示",
+    "popout": "別ウィンドウで開く",
+    "dock": "元のウィンドウに戻す",
     "backToChat": "会話へ戻る",
     "closePreview": "プレビューを閉じる",
     "loading": "読み込み中…",

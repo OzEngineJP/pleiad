@@ -8,6 +8,8 @@ export type FilePreviewPaneActions = {
   toggleTree: () => void;
   more: () => void;
   widen: () => void;
+  popout: () => void;
+  dock: () => void;
   close: () => void;
   view: (source: boolean) => void;
   location: () => void;
@@ -115,6 +117,8 @@ export function FilePreviewPane({ actions, translate: t, layout, size, text }: {
       <PreviewIconButton icon={size?.expanded ? 'collapse' : 'expand'}
         label={size?.expanded ? t('filePreview.besideChat') : t('filePreview.expand')}
         data-file-control="wide" className="btn btn-icon btn-wide" onClick={actions.widen} />
+      <PreviewIconButton icon="popout" label={t('filePreview.popout')} data-file-control="popout" onClick={actions.popout} />
+      <PreviewIconButton icon="dock" label={t('filePreview.dock')} data-file-control="dock" onClick={actions.dock} />
       <PreviewIconButton icon={size?.narrow ? 'back' : 'close'}
         label={size?.narrow ? t('filePreview.backToChat') : size ? t('filePreview.closePreview') : t('filePreview.close')}
         data-file-control="close" onClick={actions.close} />

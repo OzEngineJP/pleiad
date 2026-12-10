@@ -123,6 +123,8 @@ const SUITES = [
   './unit/toast.mjs',
   // 右パネルの枠（web/side-panel.mjs）: モードごとの部品・渡さない部品は隠す・可視化の ⋯
   './unit/side-panel.mjs',
+  // 右パネルの別ウィンドウ（web/panel-window-link.mjs・web/panel-window-main.mjs）: 2 つの窓のやり取り・ボタンの出し分け・持ち物の受け渡し
+  './unit/panel-window.mjs',
   './unit/refresh-batch.mjs',
   './unit/command-reply.mjs',
   './unit/plus-host-transport.mjs',
@@ -935,6 +937,8 @@ const SUITES = [
   './unit/windows-forward-installer.mjs',
   // デスクトップ版の端末（リモートの窓）: 窓ごとの信頼・preload の出し分け・バッジ。Electron は起こさない
   './unit/desktop-remote.mjs',
+  // 右パネルの別ウィンドウの主プロセスの側（desktop/panel-windows.cjs）: 置き場所・口の信頼・メインの窓に付いて動く。Electron は起こさない
+  './unit/desktop-panel-windows.mjs',
   // renderer 落ちからの復帰・連続クラッシュ打ち切り・desktop.log・ローカル crashDumps の上限（Electron は起こさない）
   './unit/desktop-renderer-recovery.mjs',
   // スマホの画面（docs/specs/remote-relay.md）: UUID の代わり・長押し・「…」・狭い画面の規則
@@ -1351,6 +1355,8 @@ const SUITES = [
   './unit/chrome-downloads-ui.mjs',
   // 右の欄のタブの列と開け閉めを本物の画面で（B1_BROWSER_TEST=1。tests/browser/right-panel-tabs.mjs）
   './unit/right-panel-tabs.mjs',
+  // 右パネルを別ウィンドウへ切り出す・戻すを本物の画面で（B1_BROWSER_TEST=1。tests/browser/right-panel-popout.mjs）
+  './unit/right-panel-popout.mjs',
   // 右の欄の動きの間は幅に反応する処理を止めて止まったら 1 度だけやり直す・受け渡しは動き始めに量って書くだけ（web/panel-moving.mjs・panel-handoff.mjs）
   './unit/panel-moving.mjs',
   './unit/right-panel-motion-cost.mjs',

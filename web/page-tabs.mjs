@@ -266,6 +266,39 @@ export function createPageTabs({ pageOpen, origin, changed = () => {}, touched =
     tab.request = { ...tab.request, viz:{ hash:viz.hash ?? '', entry:viz.entry ?? '', title:viz.title ?? '', path:tab.page?.path ?? viz.path ?? '' } };
     changed(tab);
   }
-  return { list, sessionIds: () => [...sessions.keys()], open, activity, reload, refresh, catchUp, event, travel, locate, view, reissue, histGo, histPeek, isTouched, markViz, savedVizOf,
-    close(tab) { release?.(tab); sessions.set(tab.sessionId, list(tab.sessionId).filter(item => item !== tab)); changed(tab); } };
+  /**
+   * 開いているページのタブの記述（右パネルを別ウィンドウへ切り出す・戻すときに渡す。web/panel-window.mjs）。
+   * 開き方だけを持つ（URL・鍵は受け取った側の pageOpen が取り直す）。新しいタブ・パスの無い隔離の HTML は戻せないので外す
+   */
+  function snapshot() {
+    const out = {};
+    for (const [sessionId, tabs] of sessions) {
+      const items = tabs.filter(tab => tab.local && tab.page && tab.page.kind !== 'new' && (tab.page.kind !== 'html' || tab.page.path))
+        .map(tab => ({ targetId:tab.targetId, kind:tab.page.kind, path:tab.page.path,
+          ...(tab.page.vizHash ? { vizHash:tab.page.vizHash, entry:tab.page.entry } : {}),
+          ...(tab.page.title ? { title:tab.page.title } : {}),
+          ...(savedVizOf(tab) ? { viz:savedVizOf(tab) } : {}) }));
+      if (items.length) out[sessionId] = items;
+    }
+    return out;
+  }
+  /**
+   * snapshot() の記述でページのタブを置き換える（右パネルを別ウィンドウへ移す・戻すとき。移った先のタブが正）。
+   * 今あるページのタブは閉じてから開き直す。開けなかったものは飛ばす。返すのは古い targetId から新しいタブへの対応
+   */
+  async function restore(snap) {
+    for (const tabs of [...sessions.values()]) for (const tab of tabs) if (tab.local) closeTab(tab);
+    const map = new Map();
+    for (const [sessionId, items] of Object.entries(snap ?? {})) {
+      for (const item of Array.isArray(items) ? items : []) {
+        if (!item || typeof item.kind !== 'string') continue;
+        try { map.set(item.targetId, await open({ sessionId, kind:item.kind, path:item.path, vizHash:item.vizHash, entry:item.entry, title:item.title, viz:item.viz })); }
+        catch (error) { onError?.(error, null); }
+      }
+    }
+    return map;
+  }
+  function closeTab(tab) { release?.(tab); sessions.set(tab.sessionId, list(tab.sessionId).filter(item => item !== tab)); changed(tab); }
+  return { list, sessionIds: () => [...sessions.keys()], open, snapshot, restore, activity, reload, refresh, catchUp, event, travel, locate, view, reissue, histGo, histPeek, isTouched, markViz, savedVizOf,
+    close: closeTab };
 }

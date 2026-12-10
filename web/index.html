@@ -72,7 +72,10 @@
     const asked = plus ? new URLSearchParams(location.search).get('lang') : null;
     root.lang = known(asked) ? asked : String(navigator.language ?? '').toLowerCase().startsWith('ja') ? 'ja' : 'en';
   }
-  if (desk) root.classList.add('desktop', desk.platform === 'darwin' ? 'mac' : 'overlay');
+  // 右パネルの別ウィンドウ（web/panel-window.mjs）。右パネルだけを窓いっぱいに出す。デスクトップ版も OS の標準の枠の窓なので、窓の枠の印は付けない
+  const panelWindow = new URLSearchParams(location.search).has('panelWindow');
+  if (panelWindow) root.classList.add('panel-window');
+  if (desk && !panelWindow) root.classList.add('desktop', desk.platform === 'darwin' ? 'mac' : 'overlay');
   // リモートの窓（desktop/remote-preload.cjs の plyRemote）。印は脇のいちばん下の行（web/remote-badge.mjs）
   if (remote) root.classList.add('remote');
   // モバイル版の殻（docs/specs/remote-relay.md）。700px 以下はタイトルの下にホスト名、広い幅は帯にホスト名（web/remote-badge.mjs）

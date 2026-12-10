@@ -47,6 +47,25 @@ export function gitSlots({ label = '', footer = null, head = null, toolbar = nul
 }
 
 /**
+ * 右パネルを別ウィンドウへ切り出す・戻すボタンを見出しの行へ足す（docs/design-system.md「右パネルの枠」）。
+ * popout は「広げる」の左（無ければ「閉じる」の左）。dock は別ウィンドウの中で「広げる」の位置に置き、
+ * 別ウィンドウは窓ごと閉じるので「閉じる」も外す。mode が無ければ設定のまま
+ * @param {object} config *Slots の結果
+ * @param {'popout'|'dock'|null} mode
+ */
+export function withWindowButton(config, mode) {
+  if (!mode) return config;
+  const head = (config.head ?? []).filter(id => id !== 'popout' && id !== 'dock');
+  if (mode === 'dock') {
+    const kept = head.filter(id => id !== 'close');
+    const at = kept.indexOf('wide');
+    return { ...config, head: at < 0 ? [...kept, 'dock'] : kept.map(id => (id === 'wide' ? 'dock' : id)) };
+  }
+  const at = head.includes('wide') ? head.indexOf('wide') : head.includes('close') ? head.indexOf('close') : head.length;
+  return { ...config, head: [...head.slice(0, at), 'popout', ...head.slice(at)] };
+}
+
+/**
  * 見出しの下の行。作業ディレクトリの中なら相対、外ならそのまま（区切りは / にそろえる。ファイルと同じ）。
  * パスが無ければ fallback
  */

@@ -1267,6 +1267,8 @@
     "use": "Use in chat",
     "width": "Preview width",
     "besideChat": "Show beside chat",
+    "popout": "Open in separate window",
+    "dock": "Return to main window",
     "backToChat": "Back to chat",
     "closePreview": "Close preview",
     "loading": "Loading…",

@@ -231,6 +231,7 @@ function runMainForRecovery({
     './legacy-cleanup.cjs': { removeLegacyUpdaterCache: () => false },
     './window-trust.cjs': { createWindowTrust: () => ({ register: () => {}, update: () => {}, find: () => null, check: () => { throw new Error('no'); }, entries: () => [] }) },
     './remote-windows.cjs': { createRemoteWindows: () => ({ attach: () => {}, attachWorker: () => {}, handleArgv: () => false }) },
+    './panel-windows.cjs': { createPanelWindows: () => ({ attach: () => {}, retarget: () => {}, closeAll: () => {} }) },
     './browser-partition-cleanup.cjs': { clearOldBrowserPartition: () => Promise.resolve() },
     './agent-browser-bin.cjs': { prepareAgentBrowserBin: () => null },
     './shell-env.cjs': { applyLoginShellEnv: async () => false },

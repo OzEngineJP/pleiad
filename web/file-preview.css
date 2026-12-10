@@ -187,3 +187,7 @@ body.file-preview-wide .file-preview-resize:not(.side-resize){display:none}
 .browser-site-approval .card-actions .res:empty{display:none}
 .file-preview-content:has(>.preview-blocked){display:flex;flex-direction:column}
 .file-preview-content:has(>.preview-blocked)>iframe{flex:1;min-height:0;height:0}
+/* 右パネルの別ウィンドウ（web/panel-window.mjs、index.html の html.panel-window）。右パネルだけを窓いっぱいに出し、会話の面・脇・窓の帯は出さない */
+html.panel-window body > :is(#sidebar,main,.titlebar,.side-veil,#appFrameMount){display:none!important}
+html.panel-window .file-preview{position:fixed;inset:0;padding:0 16px 0 12px}
+html.panel-window .file-preview-resize{display:none}
