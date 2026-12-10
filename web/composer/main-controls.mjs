@@ -258,7 +258,8 @@ export function createMainControls(ports) {
   const connections = ports.hostConnections ?? createHostConnections({ localHostId: () => baseHost()?.id ?? '', local: ports.transport, plus: ports.plusHost ?? null });
   // 組織のワークスペースでは、その組織につないだホストだけを使える（デスクトップの手元だけで絞る。ほかはサーバーが確かめる）
   const gate = createWorkspaceHostGate({
-    request: (command, args) => ports.transport.request(command, args),
+    // transport がまだ無いときも同期で投げず、reject で返す（async）
+    request: async (command, args) => ports.transport.request(command, args),
     enabled: () => !baseHost() && !ports.runtime?.conversationOnly,
     onChange: () => { controls?.paint(); syncPlaceNotice(); },
   });

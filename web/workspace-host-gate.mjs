@@ -23,7 +23,8 @@ export function createWorkspaceHostGate({ request, enabled, onChange, target = g
       if (value !== null) { value = null; onChange(); }
       return;
     }
-    const answer = await request('workspaceHosts', {}).catch(() => null);
+    // request が同期で投げても（手元のサーバーにまだつないでいない等）、読めなかったのと同じに扱う（load の Promise を reject させない）
+    const answer = await Promise.resolve().then(() => request('workspaceHosts', {})).catch(() => null);
     if (mine !== seq) return;
     // 読めなかったとき・別のワークスペースの答えは使わない（画面では絞らず、サーバーが送るときに確かめる）
     const same = typeof answer?.workspaceId === 'string' && answer.workspaceId.toLowerCase() === workspaceId.toLowerCase();
