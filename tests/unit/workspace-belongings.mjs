@@ -568,6 +568,30 @@ export default async function (t) {
       fromMe.post.code === 'CHANNEL_NOT_FOUND' && fromMe.routine.code === 'ROUTINE_NOT_FOUND' && fromMe.memory.code === 'BOT_NOT_FOUND'
       && (await onMe('channels.post', { channelId: meRoom.result.id, text: 'ME-SCREEN-POST' })).ok
       && (await onMe('channels.post', { channelId: homeRoom.id, text: 'HOME-FROM-ME' })).ok, JSON.stringify(fromMe));
+
+    // 一時チャット（home）の一覧・索引・検索は、個人を選んでいる画面にだけ出る（組織を跨がない）
+    await onMe('channels.post', { channelId: homeRoom.id, text: 'HOMEVISIBLETOKEN' });
+    const homeListTeam = JSON.stringify(await onTeam('channels.list', {}));
+    const homeListMe = JSON.stringify(await onMe('channels.list', {}));
+    const homeThreadsTeam = JSON.stringify(await onTeam('channels.threads', { all: true }));
+    const homeThreadsMe = JSON.stringify(await onMe('channels.threads', { all: true }));
+    const homeSearchTeam = JSON.stringify(await onTeam('channels.search', { query: 'HOMEVISIBLETOKEN' }));
+    const homeSearchMe = JSON.stringify(await onMe('channels.search', { query: 'HOMEVISIBLETOKEN' }));
+    const aiHomeListTeam = JSON.stringify(await asTeam('channels.list', {}));
+    const aiHomeListMe = JSON.stringify(await asMe('channels.list', {}));
+    const aiHomeThreadsTeam = JSON.stringify(await asTeam('channels.threads', { all: true }));
+    const aiHomeThreadsMe = JSON.stringify(await asMe('channels.threads', { all: true }));
+    const aiHomeSearchTeam = JSON.stringify(await asTeam('channels.search', { query: 'HOMEVISIBLETOKEN' }));
+    const aiHomeSearchMe = JSON.stringify(await asMe('channels.search', { query: 'HOMEVISIBLETOKEN' }));
+    t.ok('人の画面も AI も: home は組織の一覧・索引・検索に出ず、個人では出る',
+      !homeListTeam.includes(homeRoom.id) && homeListMe.includes(homeRoom.id)
+      && !homeThreadsTeam.includes(homeRoom.id) && homeThreadsMe.includes(homeRoom.id)
+      && !homeSearchTeam.includes('HOMEVISIBLETOKEN') && homeSearchMe.includes('HOMEVISIBLETOKEN')
+      && !aiHomeListTeam.includes(homeRoom.id) && aiHomeListMe.includes(homeRoom.id)
+      && !aiHomeThreadsTeam.includes(homeRoom.id) && aiHomeThreadsMe.includes(homeRoom.id)
+      && !aiHomeSearchTeam.includes('HOMEVISIBLETOKEN') && aiHomeSearchMe.includes('HOMEVISIBLETOKEN'),
+      JSON.stringify({ homeListTeam, homeListMe, homeThreadsTeam, homeThreadsMe, homeSearchTeam, homeSearchMe,
+        aiHomeListTeam, aiHomeListMe, aiHomeThreadsTeam, aiHomeThreadsMe, aiHomeSearchTeam, aiHomeSearchMe }));
     // 束縛されない口（CLI・HTTP）の人も、選んでいるワークスペースで同じに断る（createOpsNarrow）
     const cliDeps = { ...deps, routines: routinesDep, narrow: createOpsNarrow({ locale: 'ja', belongings: homeAware,
       workspaceOfActor: async (actor) => (actor.by === 'human' ? TEAM : sessionOwner[actor.sessionId] ?? null),
