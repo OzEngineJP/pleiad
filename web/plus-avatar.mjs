@@ -99,12 +99,10 @@ export function cropRect(image, view) {
  * 切り抜いた画像を 256×256 にして書き出す。WebP（品質を下げながら 100 KB に収める）、書けない環境は JPEG。
  * @param {CanvasImageSource & { width: number, height: number }} image  createImageBitmap の結果など
  * @param {{ zoom: number, x: number, y: number }} view
- * @param {{ document?: Document }} [options]
  * @returns {Promise<Blob>}
  */
-export async function encodeAvatar(image, view, { document: doc = globalThis.document } = {}) {
-  const canvas = doc.createElement('canvas');
-  canvas.width = canvas.height = AVATAR_SIZE;
+export async function encodeAvatar(image, view) {
+  const canvas = new OffscreenCanvas(AVATAR_SIZE, AVATAR_SIZE);
   const context = canvas.getContext('2d');
   if (!context) throw new AvatarError('image');
   const { sx, sy, side } = cropRect(image, view);
@@ -112,7 +110,7 @@ export async function encodeAvatar(image, view, { document: doc = globalThis.doc
   context.drawImage(image, sx, sy, side, side, 0, 0, AVATAR_SIZE, AVATAR_SIZE);
   for (const type of ['image/webp', 'image/jpeg']) {
     for (const quality of [0.9, 0.8, 0.7, 0.6]) {
-      const blob = await new Promise(resolve => canvas.toBlob(resolve, type, quality));
+      const blob = await canvas.convertToBlob({ type, quality }).catch(() => null);
       // WebP を書けない環境は PNG を返すので、型を確かめて次（JPEG）へ
       if (!blob || blob.type !== type) break;
       if (blob.size <= AVATAR_MAX_BYTES) return blob;

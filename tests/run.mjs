@@ -44,6 +44,8 @@ const SUITES = [
   './unit/plus-entrance.mjs',
   // 表示名（ctx.profileChanged）: 値の検査・ワークスペースの一覧・コメントの自分の作者名（名前が無い古い Plus ではメール）
   './unit/plus-profile.mjs',
+  // プロフィール画像: 切り抜きの計算・失敗の種類・デスクトップ版とブラウザー版の口・core の検査と HTTP の口
+  './unit/plus-avatar.mjs',
   './unit/plus-verify.mjs',
   './unit/review-plus-login.mjs',
   // 券（core/plus/tickets.mjs）: 取り方・確かめ方・公開鍵の覚え・jti の一度きり

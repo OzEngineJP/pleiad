@@ -1,4 +1,5 @@
 import { useState, type CSSProperties } from 'react';
+import './avatar.css';
 
 /** 顔に出す名前の 1 字（表示名、無ければメールの先頭）。空なら ? */
 export function accountInitial(name: string | undefined) {

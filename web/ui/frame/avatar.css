@@ -1,0 +1,29 @@
+/* Plus のアカウントの顔（AccountFace）と、プロフィール画像の位置合わせ・削除の部品（AvatarFlow）。
+   大きさ・地の色・字は今の部品（side-av・rm-av）が決める。ここは画像の重ね方と新しい部品だけ。 */
+.account-face { position: relative; overflow: hidden; }
+.account-face-img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; border-radius: 50%; }
+/* 読み込み中の画像は見せない（名前の 1 字のまま。読めたら上に重ねる） */
+.account-face-img[data-pending] { opacity: 0; }
+/* 大きい顔（メニューの頭・設定の行・削除の確かめ）。side-av・rm-av の無い所でも丸になるよう、形と地の色もここで持つ */
+.account-face.avatar-lg { display: grid; place-items: center; flex: none; inline-size: 48px; block-size: 48px; border-radius: 50%;
+  background: var(--surface-2); color: var(--ink-strong); font-weight: 700; font-size: var(--fs-title); }
+/* 設定の行は、狭い幅でメールが 1 字ずつに折れないよう、ボタンを次の行へ回す */
+#plusAccountRow { flex-wrap: wrap; }
+#plusAccountRow .rm-rt { flex: 1 1 10rem; }
+
+.account-menu-head { display: flex; align-items: center; gap: var(--sp-3); min-inline-size: 0; }
+.account-menu-who { display: flex; flex-direction: column; min-inline-size: 0; }
+.account-menu-name { font-weight: 600; color: var(--ink-strong); overflow-wrap: anywhere; }
+.account-menu-mail { font-size: var(--fs-s); color: var(--ink-weak); overflow-wrap: anywhere; }
+
+.avatar-controls { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-inline-start: auto; }
+
+.avatar-crop { display: grid; gap: var(--sp-3); justify-items: center; }
+.avatar-crop-canvas { inline-size: 100%; max-inline-size: 320px; aspect-ratio: 1; border-radius: var(--r-m);
+  background: var(--surface-2); touch-action: none; cursor: grab; }
+.avatar-crop-canvas:active { cursor: grabbing; }
+.avatar-crop-zoom { display: flex; align-items: center; gap: var(--sp-2); inline-size: 100%; max-inline-size: 320px; color: var(--ink-weak); }
+.avatar-crop-range { flex: 1; min-inline-size: 0; }
+
+.avatar-delete-pair { display: flex; align-items: center; justify-content: center; gap: var(--sp-4); color: var(--ink-weak); }
+.avatar-delete-pair .account-face.avatar-lg { inline-size: 64px; block-size: 64px; font-size: var(--fs-title); }

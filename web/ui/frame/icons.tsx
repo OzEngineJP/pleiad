@@ -145,6 +145,11 @@ export function ArrowRightIcon() {
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-7-7 7 7-7 7"/></svg>;
 }
 
+/** Google の写真を使う（人の輪郭） */
+export function UserIcon() {
+  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>;
+}
+
 export function DownIcon() {
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>;
 }

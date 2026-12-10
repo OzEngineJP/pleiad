@@ -3108,6 +3108,28 @@
   },
   "app": {
     "frame": {
+      "avatar": {
+        "change": "Change profile picture",
+        "changeShort": "Change picture",
+        "chooseFile": "Choose a file…",
+        "useGoogle": "Use my Google photo",
+        "delete": "Delete",
+        "save": "Save",
+        "cropTitle": "Adjust the picture",
+        "cropHint": "Position of the picture for {{name}}. Drag or use the arrow keys to move it",
+        "zoom": "Size",
+        "deleteTitle": "Delete your profile picture?",
+        "deleteMessage": "Your initial will show instead. People in your organization see the change right away.",
+        "errorTitle": "Could not change the picture",
+        "errors": {
+          "image": "This picture can't be used. Choose another one.",
+          "tooLarge": "The picture is too large. Choose a smaller one.",
+          "noGooglePhoto": "There is no Google photo to use.",
+          "busy": "Too many changes in a short time. Wait a moment and try again.",
+          "unavailable": "The picture can't be changed right now. Try again later.",
+          "failed": "Could not change the picture. Try again."
+        }
+      },
       "navigation": "App navigation",
       "pages": "Pages",
       "account": "Account",
