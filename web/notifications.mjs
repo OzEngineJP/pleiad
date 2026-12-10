@@ -60,7 +60,7 @@ export function createCompletionNotifications({ host = window, openSession, open
       const { channelId, threadId, title } = event.channelPost ?? {};
       const botPlace = session?.bot?.channelId ? channelNoticeId({ channelId: session.bot.channelId, threadId: session.bot.threadId }) : null;
       const scope = channelNoticeId({ channelId, threadId }) ?? botPlace ?? event.sessionId;
-      // quiet = ルーティンの notify で止めた実行の知らせ（core/routines/notice.mjs）
+      // quiet = チャンネルの通知を切った・ルーティンの notify で止めた実行の知らせ（core/routines/notice.mjs）
       if (event.quiet || HIDDEN_BOT_KINDS.has(bot) || (bot && !failed && !channelId)) return;
       if (event.completedAt <= (seen.get(scope) ?? 0)) return;
       seen.set(scope, event.completedAt);

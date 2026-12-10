@@ -5,7 +5,7 @@
 //   createNotificationSources({ inbox, store, viewing, titleOf, channels, bots, hiddenKinds, mentionQuiet, log }) → Sources
 //     viewing(sessionId): いま見ている会話か（core/notify/presence.mjs）
 //     titleOf(sessionId): 会話の名前（空なら '')
-//     mentionQuiet(channelId, threadId): Promise<boolean>  そのスレッドの @あなた を載せないか（ルーティンの notify: off。core/routines/notice.mjs）
+//     mentionQuiet(channelId, threadId): Promise<boolean>  そのスレッドの @あなた を載せないか（チャンネルの notify: false・ルーティンの notify: off。core/routines/notice.mjs）
 //     channels・bots: それぞれを返す関数（() => { get({ channelId }), getPost({ channelId, postId }) } | null・() => { get({ botId }) } | null。作る前に出来ていない物を、使うときに引く）
 //   Sources:
 //     completion({ sessionId, outcome, completedAt, uuid? })   … ターンの完了・失敗（completionKind の規則で、載せないものは載せない）
