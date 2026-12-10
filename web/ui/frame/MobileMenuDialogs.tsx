@@ -4,7 +4,7 @@ import { avatarVersionOf, mobileAvatarActions } from '../../plus-avatar.mjs';
 import { Button } from '../components/Button';
 import { Dialog, DialogClose } from '../components/Dialog';
 import { SettingRow } from '../patterns/SettingRow';
-import { AccountFace } from './AccountFace';
+import { PersonFace } from '../parts/PersonFace';
 import { AvatarControls } from './AvatarFlow';
 import type { AvatarActions, Translate } from './types';
 
@@ -121,7 +121,7 @@ export function MobileAccountDialog({ state, remote, t, onOpenPlan, onClose, ava
   return <Dialog className="confirm-dialog" label={t('app.frame.account')} labelledBy={titleId} onClose={onClose}>
     <header className="hs-dialog-head"><h2 id={titleId}>{t('app.frame.account')}</h2><DialogClose onClose={onClose} /></header>
     <div className="hs-dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px', alignItems: 'center', textAlign: 'center' }}>
-      <AccountFace name={name} src={avatar?.src} className="side-av" style={{ width: '48px', height: '48px', fontSize: '20px' }} />
+      <PersonFace name={name} src={avatar?.src} className="side-av" style={{ width: '48px', height: '48px', fontSize: '20px' }} />
       <div>
         {state.displayName && <div style={{ fontWeight: 600 }}>{state.displayName}</div>}
         <div className="rm-weak">{state.email || ''}</div>

@@ -10,7 +10,7 @@ import { botIcon } from './bot-icon.mjs';
 import { restTime } from './bot-model.mjs';
 import { t, onLanguageChange } from '../i18n.mjs';
 import { savedEvent } from '../saved-text.mjs';
-import { fillPost, authorInfo, wireAttachmentZoom, whenText, vanishedTurnPost, paintActivity } from './post.mjs';
+import { fillPost, authorInfo, selfFace, wireAttachmentZoom, whenText, vanishedTurnPost, paintActivity } from './post.mjs';
 import { createThreadComposer as defaultCreateThreadComposer, withReaction } from '../generated/react.mjs';
 import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
 import { draftStore, persistDrafts } from './ch-drafts.mjs';
@@ -375,11 +375,11 @@ export function createThread(host) {
       markHost: (row) => row.querySelector('.post-head .post-name'),
       createRow: () => {
         const row = el('div', 'post mine');
-        const av = el('span', 'post-av you', youInitial());
-        av.setAttribute('aria-hidden', 'true');
+        // 確定すると自分の投稿（fillPost）に替わるので、顔と名前を同じ人の顔・名前にしておく
+        const av = selfFace('post-av you');
         const main = el('div', 'post-main');
         const hd = el('div', 'post-head');
-        hd.append(el('b', 'post-name', t('channels:feed.you')), el('time', 'post-when', whenText(Date.now())));
+        hd.append(el('b', 'post-name', authorInfo({ kind: 'human' }).name), el('time', 'post-when', whenText(Date.now())));
         const text = el('div', 'post-body');
         main.append(hd, text);
         row.append(av, main);
