@@ -3636,6 +3636,20 @@
       "loading": "Loading…",
       "failed": "Couldn't get effort options"
     },
+    "context": {
+      "label": "Context",
+      "numLabel": "Context (tokens)",
+      "defMark": " (default)",
+      "range": "Enter a whole number from {{min}} to {{max}}",
+      "clamped": "Enter a whole number from {{min}} to {{max}}. Set to {{value}}",
+      "auto": "Auto",
+      "autoRow": "Decide the context automatically",
+      "unknownDefault": "Default",
+      "managed": "Managed automatically by {{agent}}",
+      "loading": "Loading…",
+      "running": "Runs at this model's length, {{value}}",
+      "modelLength": "Model length {{value}}"
+    },
     "mode": {
       "dangerTitle": "Approval mode: no confirmation, no restrictions",
       "chipAria": "Approval mode: {{mode}}",
@@ -4868,7 +4882,6 @@
     "graphTokens": "{{used}} / {{window}} tokens",
     "short": "Context",
     "now": "Compact now",
-    "automatic": "Auto-compaction",
     "remaining": "{{tokens}} tokens until auto-compaction",
     "autoOff": "Auto-compaction is off",
     "context": "Context",
@@ -4910,7 +4923,7 @@
     "settingFailed": "Could not save auto compaction settings: {{error}}",
     "otherConversationFailed": "Could not complete compaction for “{{title}}”: {{error}}",
     "autoEnabled": "Automatically compact idle conversations",
-    "fixedValues": "The size that triggers compaction (150k tokens), the room before delegated children are compacted (100k tokens) and the wait after you leave (50 min for Claude Code, 25 min for the others) are fixed and cannot be changed",
+    "fixedValues": "The auto-compaction line (Context) can be chosen per conversation or candidate under Context in the model picker. If you have not chosen one, the current value (150k tokens) still applies. The room before delegated children are compacted (100k tokens) and the wait after you leave (50 min for Claude Code, 25 min for the others) are fixed and cannot be changed",
     "agent": "Agent",
     "enabled": "On / Off",
     "saveFailed": "Could not save auto compaction settings: {{error}}"

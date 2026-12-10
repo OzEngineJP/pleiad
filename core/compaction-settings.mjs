@@ -66,7 +66,9 @@ export function compactionForSave(raw, settings) {
 }
 
 /**
- * 閾値 threshold の委譲の子の Claude の CLI に渡す CLAUDE_CODE_AUTO_COMPACT_WINDOW の値（文字列）。付けないときは null。
+ * 閾値 threshold の委譲の子の Claude の CLI に渡す CLAUDE_CODE_AUTO_COMPACT_WINDOW の値（トークン数の整数）。付けないときは null。
+ * 数値で持つ（runArgs.autoCompactWindow は Claude が env に入れるとき String() し、Codex は閾値へ、Grok は割合へ換算する。
+ * 文字列だと Grok の Number.isFinite の守りで弾かれる）。
  * 閾値が無い（0 以下）、または利用者が process.env に同名を置いている（そちらを優先）なら付けない。
  * 閾値は 70000 以上に上げ、窓は 10 万〜100 万に丸める
  */
@@ -74,7 +76,7 @@ export function delegatedCompactWindow(threshold, env = process.env) {
   if (!Number.isInteger(threshold) || threshold <= 0) return null;
   if (env?.[AUTO_COMPACT_WINDOW_ENV] != null && String(env[AUTO_COMPACT_WINDOW_ENV]).trim() !== '') return null;
   const tokens = Math.max(threshold, DELEGATED_TOKENS_MIN);
-  return String(Math.min(Math.max(tokens + AUTO_COMPACT_WINDOW_MARGIN, AUTO_COMPACT_WINDOW_MIN), AUTO_COMPACT_WINDOW_MAX));
+  return Math.min(Math.max(tokens + AUTO_COMPACT_WINDOW_MARGIN, AUTO_COMPACT_WINDOW_MIN), AUTO_COMPACT_WINDOW_MAX);
 }
 
 /** runArgs.autoCompactWindow（Claude の窓 W）から、閾値を直接受ける CLI（Codex の model_auto_compact_token_limit）に渡すトークン数を戻す */
@@ -88,16 +90,66 @@ export function delegatedCompactThreshold(window) {
 /** bot の安全網の余白。ターン頭の組み立て直し（minTokens）を超えたまま 1 ターンの途中で伸びたときだけ、minTokens + これで CLI が圧縮する（既定で 15 万 + 5 万 = 20 万） */
 export const BOT_COMPACT_MARGIN = 50_000;
 
+// ---- 会話・候補ごとに選べる自動圧縮の線（コンテキスト） -------------------------------------
+// 選ぶのは 1 トークン刻みの整数 1 つ（選んでいなければ持たない = 今までの値）。範囲は 70k 〜 モデルの長さ。
+
+/** 選べる線の下限（トークン）。CLI の窓の下限 10 万 − 余白 3.3 万を切り上げた DELEGATED_TOKENS_MIN と同じ */
+export const CONTEXT_LIMIT_MIN = DELEGATED_TOKENS_MIN;
+/** bot の線の既定（トークン）。組み立て直しの線（15 万）+ BOT_COMPACT_MARGIN と同じ */
+export const BOT_CONTEXT_LIMIT_DEFAULT = COMPACTION_MIN_TOKENS + BOT_COMPACT_MARGIN;
+/** モデルの長さが分からないとき（Codex の最初のターンの前など）の、選べる線の上限と、走らせるときに丸める上限 */
+export const CONTEXT_LIMIT_UNKNOWN_CAP = 400_000;
+/** 保存してよい線の上限（互換の接続先のコンテキスト長の上限と同じ） */
+export const CONTEXT_LIMIT_MAX = 10_000_000;
+
+/** 保存・受け取りしてよい線か（1 トークン刻みの整数） */
+export const validContextLimit = (tokens) => Number.isInteger(tokens) && tokens >= CONTEXT_LIMIT_MIN && tokens <= CONTEXT_LIMIT_MAX;
+
+/** モデルの長さとして使える値（トークン数の正の整数）か */
+const knownModelTokens = (tokens) => Number.isInteger(tokens) && tokens > 0;
+
+/**
+ * 選んだ線（line）の、いま走らせるときの値。選んでいない・壊れている → null（今までの値のまま）。
+ * モデルの長さ以上（その長さまで圧縮しない）は、その長さに丸める。長さが分からないときは 40 万に丸める
+ */
+export function effectiveContextLimit(line, modelTokens = null) {
+  if (!validContextLimit(line)) return null;
+  return Math.min(line, knownModelTokens(modelTokens) ? modelTokens : CONTEXT_LIMIT_UNKNOWN_CAP);
+}
+
+/**
+ * 選んだ線を、Claude の CLI に渡す CLAUDE_CODE_AUTO_COMPACT_WINDOW の値（トークン数の整数）にする。付けないときは null。
+ * 線 + 33000 を窓にする（CLI の閾値は窓 − 33000）。選んでいない・利用者が process.env に同名を置いている・
+ * 線がモデルの長さ以上（CLI の既定のままで足りる）なら付けない。窓は CLI の範囲（10 万〜100 万）に丸める
+ */
+export function contextLimitWindow(line, modelTokens = null, env = process.env) {
+  const limit = effectiveContextLimit(line, modelTokens);
+  if (limit == null) return null;
+  if (knownModelTokens(modelTokens) && limit >= modelTokens) return null;
+  return delegatedCompactWindow(limit, env);
+}
+
+/** bot の線（選んでいなければ既定の 20 万） */
+export const botContextLimit = (line) => (validContextLimit(line) ? line : BOT_CONTEXT_LIMIT_DEFAULT);
+
+/** bot の組み立て直しの線。選んだ線 − 5 万（下限 7 万）。選んでいなければ設定の値（既定の 20 万なら 15 万で同じ） */
+export function botRebuildTokens(settings, line) {
+  if (!validContextLimit(line)) return settings.minTokens;
+  return Math.max(line - BOT_COMPACT_MARGIN, CONTEXT_LIMIT_MIN);
+}
+
 /**
  * bot の Claude のこのターンの自動圧縮の窓（CLAUDE_CODE_AUTO_COMPACT_WINDOW の値）。付けないときは null。
  * 閾値は固定の部分に依らず minTokens + BOT_COMPACT_MARGIN。自動圧縮が全体でオフ（enabled: false）なら付けない。
- * 組み立て直しの設定に依らず効く（OFF の人の bot も、ターンの途中で育ちすぎたら圧縮する）
+ * 組み立て直しの設定に依らず効く（OFF の人の bot も、ターンの途中で育ちすぎたら圧縮する）。
+ * 線を選んでいる bot はこの式を使わない。CLI の線は選んだ線そのもの（contextLimitWindow）で、「選んだ線 − 5 万」にするのは組み立て直しの線（botRebuildTokens）だけ
+ * （7 万の床で組み立て直しの線を持ち上げると、70k・100k を選んだときの CLI の線が 103k・133k でなく 153k になる）
  */
 export function botCompactPlan(settings, env = process.env) {
   if (!settings?.enabled || !Number.isInteger(settings.minTokens)) return null;
   const threshold = Math.max(settings.minTokens + BOT_COMPACT_MARGIN, DELEGATED_TOKENS_MIN);
   const window = delegatedCompactWindow(threshold, env);
-  return window ? { threshold: Number(window) - AUTO_COMPACT_WINDOW_MARGIN, window } : null;
+  return window ? { threshold: window - AUTO_COMPACT_WINDOW_MARGIN, window } : null;
 }
 
 /** 固定の部分として使ってよい値（最初のリクエストの文脈のトークン数） */
@@ -115,5 +167,5 @@ export function delegatedCompactPlan(settings, base, env = process.env) {
   const tokens = known ? base.tokens : DEFAULT_CONTEXT_BASE;
   const window = delegatedCompactWindow(tokens + headroom, env);
   if (!window) return null;
-  return { threshold: Number(window) - AUTO_COMPACT_WINDOW_MARGIN, base: tokens, source: known ? base.source ?? 'recent' : 'default', headroom, window };
+  return { threshold: window - AUTO_COMPACT_WINDOW_MARGIN, base: tokens, source: known ? base.source ?? 'recent' : 'default', headroom, window };
 }

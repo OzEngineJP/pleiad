@@ -4,6 +4,7 @@ import { shortTime } from './channels/bot-model.mjs';
 import { tierText, skipText, usageSummary, splitCandidate } from './delegation-routing-view.mjs';
 import { EFFORT_LEVELS, candidateEffort, tierEffort, withEffort } from './delegation-effort.mjs';
 import { effortSelect } from './effort-select.mjs';
+import { contextTarget, withContext } from './context-limit.mjs';
 import { paintWhoChip, renderModel, panel } from './composer-controls.mjs';
 import { createReorder, moveItem } from './reorder.mjs';
 import { ROLES_BY_AGENT, KIND, KIND_LABEL } from './compat-presets.mjs';
@@ -32,7 +33,7 @@ const newId = prefix => `${prefix}_${Math.random().toString(36).slice(2, 8)}`;
 
 
 export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced, save, showMenu, labelOf, modelsOf, modelName,
-  agents = () => [], reloadAgents = async () => {}, openConns = null, openAccount = () => {}, recheckEndpoint: checkEndpoint, loadEfforts, createCandidateUsage, announceOrder = () => {}, refreshUsage = async () => {},
+  agents = () => [], agentOf = () => null, reloadAgents = async () => {}, openConns = null, openAccount = () => {}, recheckEndpoint: checkEndpoint, loadEfforts, createCandidateUsage, announceOrder = () => {}, refreshUsage = async () => {},
   workingDirectory = () => '', allowDefault = false, minCandidates = 0, needsRepaint = () => false }) {
   const ui = { selLv: null, renLv: false, delLv: null, delTo: null };
   let levelMenu = null, activePicker = null, rechecking = '', orderFocus = '';
@@ -66,6 +67,10 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
 
   const saveNested = (key, value) => save({ [key]: diffFromDefaults(value, getData().defaults[key]) });
   const saveEfforts = efforts => saveNested('efforts', efforts);
+  /** 候補ごとの自動圧縮の線。bot の既定は 200k、委譲は「自動」（選んだ候補だけが入る） */
+  const contextKind = allowDefault ? 'bot' : 'delegation';
+  const contextsOf = settings => settings?.contexts ?? {};
+  const contextsPatch = contexts => diffFromDefaults(contexts, getData().defaults.contexts ?? {});
   /** レベル・作業の種類の一覧を変えたとき（追加・削除・並べ替え）。配列なので既定と違えば丸ごと送る */
   const saveLevels = (list, extra = {}) => save({ levels: diffFromDefaults(list, getData().defaults.levels), ...extra });
   const ordering = createReorder({ root: advancedBody, rowSelector: '.rt-cand-row', idOf: row => row.dataset.candidate,
@@ -422,7 +427,7 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
     const list = () => getData().settings.tiers[tier] ?? [];
     const duplicate = id => id !== picker.candidate && list().includes(id);
     const duplicateText = () => t('routing.settings.candidateDuplicate');
-    let draft = '', draftEffort, resolvedCapability, effortOptions, effortPending = false, effortFailed = false, loading = false, request = 0;
+    let draft = '', draftEffort, draftContext, resolvedCapability, effortOptions, effortPending = false, effortFailed = false, loading = false, request = 0;
     const capabilityOf = id => {
       const { backend, account, model, endpoint } = splitCandidate(id);
       if (endpoint) return resolvedCapability?.id === id ? resolvedCapability.value : undefined;
@@ -488,6 +493,7 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
       if (adding) {
         draft = backendIds()[0] ? candidateOf(backendIds()[0], '', '') : '';
         draftEffort = undefined;
+        draftContext = undefined;
       }
       render();
       // 開くたびにエージェントの一覧も読み直す。失敗・空でも、見たことのあるエージェントは消えない（knownBackends）
@@ -512,7 +518,7 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
       }
       update();
     }
-    function saveCandidate(id, effort) {
+    function saveCandidate(id, effort, context = draftContext) {
       const before = picker.candidate;
       if (!id || duplicate(id) || (!adding && !list().includes(before))) return;
       // 作ったばかりの bot の候補は、作ったときの仮の「既定に従う」だけ（getData().placeholder。人が選んでいない）。
@@ -524,11 +530,18 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
       let efforts = settings.efforts;
       if (replaced && replaced !== id) efforts = withEffort(efforts, tier, replaced, undefined);
       efforts = withEffort(efforts, tier, id, effort);
+      // 線はモデルを替えても付いていく（選んだ長さを、替えた先で実行時にモデルの長さへ丸める）
+      const before_ = contextsOf(settings);
+      const carried = adding ? context : before_[tier]?.[before];
+      let contexts = before_;
+      if (replaced && replaced !== id) contexts = withContext(contexts, tier, replaced, null);
+      contexts = withContext(contexts, tier, id, carried);
       if (adding) picker.panel.hide(false);
       else picker.candidate = id;
       const animate = before !== id;
       save({ tiers: diffFromDefaults({ ...settings.tiers, [tier]: next }, getData().defaults.tiers),
-        efforts: diffFromDefaults(efforts, getData().defaults.efforts) });
+        efforts: diffFromDefaults(efforts, getData().defaults.efforts),
+        ...(same(contexts, before_) ? {} : { contexts: contextsPatch(contexts) }) });
       if (adding) {
         root.querySelector(`[data-fk="picker|${tier}|${next.length - 1}"]`)?.focus();
         announceOrder(placeholder ? t('routing.settings.candidateChanged', { tier: levelName(tier), position: 1, candidate: candidateName(id) })
@@ -543,6 +556,13 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
       else if (getData().settings.efforts?.[tier]?.[picker.candidate] !== value) {
         saveEfforts(withEffort(getData().settings.efforts, tier, picker.candidate, value));
       }
+    }
+    /** 候補の線を選ぶ（null は「自動」・未選択）。追加の途中は確定まで持つ */
+    function selectContext(value) {
+      if (adding) { draftContext = value ?? undefined; update(); return; }
+      const current = contextsOf(getData().settings);
+      if ((current[tier]?.[picker.candidate] ?? null) === (value ?? null)) return;
+      save({ contexts: contextsPatch(withContext(current, tier, picker.candidate, value)) });
     }
     async function change(id) {
       if (!id) return;
@@ -648,6 +668,9 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
         else change(candidateOf(backend, model, a));
       };
       const catalogPending = loading && !catalogKnown(backend, account);
+      const agent = agentOf(backend);
+      const context = contextTarget({ kind: contextKind, key: `${contextKind}:${tier}:${adding ? 'new' : id}`, agent: agent ? { ...agent, label: labelOf(backend) } : null, models: current, model,
+        known: epRow?.options?.contextTokens ?? null, value: adding ? draftContext : contextsOf(getData().settings)[tier]?.[id], loading: catalogPending });
       renderModel({ pop, explicitModels: true, allowDefault, blocked, quietWait: true,
         target: { backend, backendSwitchable: true, backends: backendIds().map(b => ({ id: b, label: labelOf(b) })),
           backendUsage: b => usage(b, undefined, model), backendHasAccounts: b => Boolean(accountsOf(b)),
@@ -662,13 +685,16 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
             return { value, label: accountText(backend, value), usage: usage(backend, value, model),
               conn: ready === false || ready === undefined ? { text: t('routing.unavailable.no_token'), warn: true } : null };
           }) : null,
-          effort: effort.value ?? '', efforts: shownEfforts, effortsPending: effortPending || (catalogPending && !catalogCapability),
+          context, effort: effort.value ?? '', efforts: shownEfforts, effortsPending: effortPending || (catalogPending && !catalogCapability),
           effortDisabled: !catalogCapability && !effortOptions && !effortPending,
           ...((effortFailed || catalogError) && !catalogCapability ? { efforts: { '': { reason: t('composer.effort.failed') } } } : {}) },
         effortControl: { label: t('routing.effort.candidateSlider'), quiet: true, follow: adjustable ? { label: t('routing.effort.followConversation'), selected: effort.own === '',
           pick: () => selectEffort('') } : null },
+        // 委譲の候補だけ、未選択は「自動」の 1 行にする（bot は既定の 200k の点に戻すだけ）
+        contextControl: { follow: contextKind === 'delegation' ? { label: t('composer.context.autoRow'), selected: context.value == null,
+          pick: () => selectContext(null) } : null },
         footer: adding ? () => {
-          const b = button(t('routing.settings.candidateConfirm'), () => saveCandidate(id, draftEffort), 'prow rt-picker-confirm');
+          const b = button(t('routing.settings.candidateConfirm'), () => saveCandidate(id, draftEffort, draftContext), 'prow rt-picker-confirm');
           b.dataset.key = 'confirm';
           b.disabled = loading || !backend || (!model && !allowDefault) || duplicate(id);
           if (b.disabled) b.setAttribute('aria-disabled', 'true');
@@ -679,7 +705,7 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
           // 互換の接続先を選ぶと、そのメインのモデル（このレベルに無いもの）で候補を作る。モデルは接続先の ID をそのまま持つ
           endpoint: ep => { const next = endpointFirst(backend, ep); if (next) change(next); },
           model: m => change(endpoint ? endpointCandidate(backend, m || epRow?.roles?.main || model, endpoint) : candidateOf(backend, m, account)),
-          effort: e => selectEffort(e || undefined) },
+          effort: e => selectEffort(e || undefined), context: v => selectContext(v) },
         hide: focus => picker.panel.hide(focus), afterRender: () => picker.panel.place() });
       if (focusKey) [...pop.querySelectorAll('[data-key]')].find(node => node.dataset.key === focusKey)?.focus({ preventScroll: true });
     }

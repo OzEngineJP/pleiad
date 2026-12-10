@@ -369,6 +369,7 @@ export function createBotPage(host) {
     labelOf: id => backendLabel(id), modelsOf: (backend, account) => routingModels(backend, account),
     modelName: (backend, model, account) => S.vocab.get(JSON.stringify([backend, account ?? '', botCwd(vm()), '']))?.models?.[model]?.label,
     agents: () => backends().map(b => b.id).filter(id => id !== 'fake'),
+    agentOf: id => backends().find(b => b.id === id) ?? null,
     reloadAgents: () => host.reloadRoutingAgents?.(),
     openAccount: host.openRoutingAccount, openConns: host.openRoutingConnections,
     ...host.routing, createCandidateUsage: host.createRoutingCandidateUsage, workingDirectory: () => botCwd(vm()), announceOrder: msg => { routingStatus.textContent = msg; },
@@ -410,9 +411,9 @@ export function createBotPage(host) {
     paintRouting();
     return queue(async () => {
       try {
-        const { levels, tiers, efforts } = next;
+        const { levels, tiers, efforts, contexts } = next;
         const version = routingData?.version;
-        const result = await host.invoke('bots.setRouting', { botId, settings: { levels, tiers, efforts }, ...(version ? { version } : {}) });
+        const result = await host.invoke('bots.setRouting', { botId, settings: { levels, tiers, efforts, ...(contexts && Object.keys(contexts).length ? { contexts } : {}) }, ...(version ? { version } : {}) });
         const { routingVersion, ...bot } = result;
         if (routingVersion && S.id === botId) routingData = { ...routingData, version: routingVersion };
         if (S.id === botId) applyBot(bot);

@@ -13,6 +13,7 @@ import * as store from '../store.mjs';
 import { conversation } from '../conversations.mjs';
 import { undelivered } from './undelivered.mjs';
 import { createGrokMapper } from './grok-normalize.mjs';
+import { delegatedCompactThreshold } from '../compaction-settings.mjs';
 import { createAcpSteer, PROTOCOL_REJECT_CODES } from './acp-steer.mjs';
 import { WIRE_DETAIL } from './acp-error.mjs';
 import { createHeldAcp, heldAcpPlan } from './acp-held.mjs';
@@ -153,7 +154,9 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
   };
   function compactEnv(window, contextWindowTokens) {
     if (!Number.isFinite(window) || window <= 0 || !Number.isFinite(contextWindowTokens) || contextWindowTokens <= 0) return {};
-    const percent = Math.max(0, Math.min(100, Math.round(window * 100 / contextWindowTokens)));
+    // 窓は Claude の窓（線 + 33,000）。Grok の閾値は選んだ線そのものに合わせる（Codex と同じ戻し方。窓の範囲外の小さな値はそのまま割合にする）
+    const threshold = delegatedCompactThreshold(window) ?? window;
+    const percent = Math.max(0, Math.min(100, Math.round(threshold * 100 / contextWindowTokens)));
     let config = {};
     if (process.env.GROK_CONFIG) {
       try { config = JSON.parse(process.env.GROK_CONFIG); }

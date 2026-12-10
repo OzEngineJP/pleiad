@@ -32,6 +32,7 @@ export function createChildComposer(ports) {
     repaint: () => { workComposer?.paintControls(); ports.syncWorkUsage(); ports.syncWorkResume(); },
     fail: (error, kind) => workComposer?.say(kind === 'mode' ? t('chat.sys.modeSaveFailed', { error }) : t('chat.settingsHold.settings', { error }), true),
     empty: ports.noEfforts,
+    measured: (id) => ports.sessions.find(s => s.id === id)?.contextWindow?.windowTokens ?? null,
   });
   const workComposer = createWorkComposer({
     slot: ports.$('workComposerSlot'),

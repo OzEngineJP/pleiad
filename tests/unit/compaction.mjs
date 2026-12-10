@@ -124,21 +124,21 @@ export default async function (t) {
   t.ok('前の版の delegatedTokens が残っていても読めて、結果には残さない', !('delegatedTokens' in legacy) && legacy.delegatedHeadroom === 100000 && legacy.minTokens === 150000);
 
   t.ok('子の窓は閾値 + 33000 で、閾値は 7 万に上げ、窓は 100 万に丸める',
-    delegatedCompactWindow(150000, {}) === '183000' && delegatedCompactWindow(70000, {}) === '103000'
-    && delegatedCompactWindow(40000, {}) === '103000' && delegatedCompactWindow(5_000_000, {}) === '1000000');
+    delegatedCompactWindow(150000, {}) === 183000 && delegatedCompactWindow(70000, {}) === 103000
+    && delegatedCompactWindow(40000, {}) === 103000 && delegatedCompactWindow(5_000_000, {}) === 1000000);
   t.ok('閾値が無い（0・不正）なら子の窓を付けない', delegatedCompactWindow(0, {}) === null && delegatedCompactWindow(null, {}) === null
     && delegatedCompactWindow(1.5, {}) === null);
   t.ok('利用者が同名の環境変数を置いていたらそちらを優先する（空文字は無いものとして扱う）',
     delegatedCompactWindow(150000, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '400000' }) === null
-    && delegatedCompactWindow(150000, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '' }) === '183000');
+    && delegatedCompactWindow(150000, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '' }) === 183000);
 
   const plan = (settings, base, env = {}) => delegatedCompactPlan(normalizeCompactionSettings(settings), base, env);
   const measured = plan({}, { tokens: 71000, source: 'own' });
   t.ok('閾値は固定の部分 + 空き（7.1 万 + 10 万 → 17.1 万・窓 204000）で、内訳と出どころを返す',
-    measured?.threshold === 171000 && measured.window === '204000' && measured.base === 71000 && measured.source === 'own' && measured.headroom === 100000);
+    measured?.threshold === 171000 && measured.window === 204000 && measured.base === 71000 && measured.source === 'own' && measured.headroom === 100000);
   const unknown = plan({}, null);
   t.ok('固定の部分をまだ測っていなければ 7 万で見積もる（default）',
-    unknown?.threshold === 170000 && unknown.window === '203000' && unknown.base === 70000 && unknown.source === 'default');
+    unknown?.threshold === 170000 && unknown.window === 203000 && unknown.base === 70000 && unknown.source === 'default');
   t.ok('同じ作業場所・同じモデル（same）・直近（recent）の出どころをそのまま返し、不正な値は default にする',
     plan({}, { tokens: 80000, source: 'same' })?.source === 'same' && plan({}, { tokens: 60000, source: 'recent' })?.threshold === 160000
     && plan({}, { tokens: 0, source: 'same' })?.source === 'default' && plan({}, { tokens: 1_500_000, source: 'own' })?.base === 70000);
@@ -149,7 +149,7 @@ export default async function (t) {
 
   // bot の安全網: 固定の部分に依らず minTokens + 5 万（既定 20 万）。組み立て直しの設定に依らず付く
   const bot = (settings, env = {}) => botCompactPlan(normalizeCompactionSettings(settings), env);
-  t.ok('bot の窓は minTokens + 5 万（既定 15 万 → 閾値 20 万・窓 233000）', bot({})?.threshold === 200000 && bot({})?.window === '233000');
+  t.ok('bot の窓は minTokens + 5 万（既定 15 万 → 閾値 20 万・窓 233000）', bot({})?.threshold === 200000 && bot({})?.window === 233000);
   t.ok('bot の閾値は渡された minTokens に追従する。設定からは変えられず、送った数は無視する', botCompactPlan({ enabled: true, minTokens: 100000 }, {})?.threshold === 150000 && bot({ minTokens: 100000 })?.threshold === 200000);
   t.ok('自動圧縮が全体でオフ・利用者の環境変数があれば bot にも付けない',
     bot({ enabled: false }) === null && bot({}, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '400000' }) === null);

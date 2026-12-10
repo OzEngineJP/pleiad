@@ -1,20 +1,25 @@
 import { dismissPopup } from './dismiss-popup.mjs';
 import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
+import { meterLine } from './context-limit.mjs';
 import { closeDialog, openDialog } from './motion.mjs';
 
 /** Unknown context values never become an empty (0%) bar. */
+/**
+ * 分母は「自動圧縮が始まる線」（会話・bot ごとに選べる。web/context-limit.mjs の meterLine）。モデルの長さは window に別に持つ。
+ * 線は自動圧縮のオン・オフとは関係なく決まる（オフでも、ここまで使うと詰まる目安になる）。
+ */
 export function contextMetrics({ usage, auto, session, compact } = {}) {
   const known = Number.isFinite(usage?.usedTokens) && usage.usedTokens >= 0 && Number.isFinite(usage?.windowTokens) && usage.windowTokens > 0;
-  const threshold = auto?.minTokens;
   const automatic = Boolean(compact && auto?.enabled && !session?.autoCompactionOff);
+  const line = known ? meterLine({ limit: session?.contextLimit, windowTokens: usage.windowTokens, bot: Boolean(session?.bot) }) : null;
   return {
     used: known ? usage.usedTokens : null,
     window: known ? usage.windowTokens : null,
-    percent: known ? 100 * usage.usedTokens / usage.windowTokens : null,
+    line,
+    percent: known && line ? 100 * usage.usedTokens / line : null,
     automatic,
-    threshold: automatic && Number.isFinite(threshold) && threshold > 0 ? threshold : null,
-    remaining: known && automatic && Number.isFinite(threshold) && threshold > 0 ? Math.max(0, threshold - usage.usedTokens) : null,
+    remaining: known && line && automatic ? Math.max(0, line - usage.usedTokens) : null,
   };
 }
 

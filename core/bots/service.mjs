@@ -638,7 +638,11 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
       return host.routeBotSession?.(bot, meta, { ...options, sessionId });
     },
 
-    retargetSession: (sessionId, selection) => sessions.retarget(sessionId, selection),
+    retargetSession: async (sessionId, selection) => {
+      const meta = await host.store.get(sessionId).catch(() => null);
+      const bot = meta?.bot?.botId ? (() => { try { return getBot(meta.bot.botId); } catch { return null; } })() : null;
+      return sessions.retarget(sessionId, { ...selection, bot });
+    },
 
     async ensureDmSession({ botId, selection = undefined }) {
       if (!sessions) throw new Error('bots: ensureDmSession needs the host');
@@ -647,7 +651,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
         if (bot.dmSessionId) {
           const meta = await host.store.get(bot.dmSessionId).catch(() => null);
           if (selection?.retarget && meta?.bot?.botId === bot.id) {
-            await sessions.retarget(bot.dmSessionId, selection);
+            await sessions.retarget(bot.dmSessionId, { ...selection, bot });
             return { sessionId: bot.dmSessionId, created: false };
           }
           if ((selection?.keep || (!selection && meta?.backend === bot.backend)) && meta?.bot?.botId === bot.id) return { sessionId: bot.dmSessionId, created: false };

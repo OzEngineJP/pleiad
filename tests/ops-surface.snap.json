@@ -605,7 +605,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "d50023d1635c"
+      "input": "ec0601bbc31c"
     },
     {
       "id": "bots.update",
@@ -5203,7 +5203,7 @@
         }
       },
       "legacyCommand": "setTurnSettings",
-      "input": "f1b523672931"
+      "input": "a534906b6167"
     },
     {
       "id": "sessions.stopBackground",

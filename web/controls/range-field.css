@@ -1,0 +1,27 @@
+/* 範囲の欄（web/ui/components/RangeField.tsx）。並びと見た目はエフォートの行（.eslider/.ebars/.evalue）と同じ:
+   棒は伸びて最大 220px・最小 96px・内側 2px、右に 10px あけて幅 50px の字（.evalue と同じ字）。どの幅でも 1 行なので、縦に並べると棒の左右の端と字の左がそろう。
+   つまみは持たず、エフォートと同じく塗りの端で値を示す。地は --surface-3・塗りは --fill-primary・角は 2px・目盛りは棒の間と同じ 2px の隙間・既定は下の 4px の点。
+   右の字に地の色・枠は付けない。押せることはホバーの下線、打っている間は下線とカーソルで示す */
+.ui-range-host { display: contents; }   /* 素の JS の面が React の欄を取り付ける枠（行の並びに加わらない） */
+.ui-range { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; }
+.ui-range-track { position: relative; flex: 1 1 auto; min-width: 96px; max-width: 220px; height: var(--row); cursor: pointer; touch-action: pan-y; border-radius: var(--r-s);
+  -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+.ui-range-track:focus { outline: none; }
+.ui-range-track:focus-visible { outline: 2px solid var(--line-blue); outline-offset: 1px; }
+.ui-range-rail { position: absolute; left: 2px; right: 2px; top: 50%; height: 6px; margin-top: -3px; border-radius: 2px; background: var(--surface-3); }
+.ui-range-fill { position: absolute; left: 0; top: 0; bottom: 0; width: var(--at); border-radius: 2px; background: var(--fill-primary); color: var(--on-fill); }
+.ui-range-tick { position: absolute; top: 0; bottom: 0; left: var(--at); width: 2px; margin-left: -1px; background: var(--surface-paper); }
+.ui-range-def { position: absolute; top: calc(100% + 2px); left: var(--at); width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--fill-checkbox-off); color: var(--on-fill); }
+.ui-range.is-empty .ui-range-fill { display: none; }
+.ui-range.is-drag .ui-range-track { cursor: grabbing; }
+.ui-range-num { flex: none; width: 50px; height: 24px; box-sizing: border-box; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--ink);
+  font: inherit; font-size: var(--fs); text-overflow: ellipsis; cursor: text; text-decoration: underline; text-decoration-color: transparent; text-decoration-thickness: 1px; text-underline-offset: 4px;
+  transition: text-decoration-color var(--dur-fast) var(--ease-out); }
+.ui-range-num:hover { text-decoration-color: var(--line-strong); }
+.ui-range-num:focus { outline: none; text-decoration-color: var(--line-blue); text-decoration-thickness: 2px; }
+.ui-range-num::placeholder { color: var(--ink-weak); opacity: 1; }
+.ui-range-msg { flex: 1 1 100%; margin: 0 0 6px; font-size: var(--fs-xs); line-height: 1.5; color: var(--ink); }
+.ui-range-msg:empty { display: none; }
+.ui-range.is-disabled .ui-range-track { cursor: default; opacity: .5; }
+.ui-range.is-disabled .ui-range-num { cursor: default; }
+@media (prefers-reduced-motion: reduce) { .ui-range-num { transition: none; } }

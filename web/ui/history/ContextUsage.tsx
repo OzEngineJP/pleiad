@@ -1,4 +1,5 @@
 import { contextMetrics } from '../../conversation-usage.mjs';
+import { formatTokens } from '../../controls/tokens.mjs';
 import { Fragment, type MouseEvent } from 'react';
 import { fmt } from '../../i18n.mjs';
 import { t } from './history-text';
@@ -8,8 +9,8 @@ import { Shown } from '../components/Shown';
 
 interface ContextInfo {
   usage?: { usedTokens?: number; windowTokens?: number } | null;
-  auto?: { enabled?: boolean; minTokens?: number } | null;
-  session?: { autoCompactionOff?: boolean } | null;
+  auto?: { enabled?: boolean } | null;
+  session?: { autoCompactionOff?: boolean; contextLimit?: number | null; bot?: unknown } | null;
   compact?: boolean;
   agent?: string;
   scheduled?: string;
@@ -29,18 +30,19 @@ function UsageGraph({ label, value, maximum, note }: { label: string; value: num
   </div>;
 }
 
+/** 1 本のグラフ: 分母は自動圧縮が始まる線。モデルの長さは 1 行で添える（グラフは 2 本にしない） */
 export function ContextUsage({ info }: { info: ContextInfo }) {
   const metrics = contextMetrics(info);
-  const { used, window, remaining, threshold } = metrics;
+  const { used, window, line, remaining } = metrics;
+  const note = !info.compact ? t('compaction.agentManaged', { agent: info.agent })
+    : metrics.automatic ? null : t('compaction.autoOff');
   return <section className="conversation-context">
-    {used != null && window != null
-      ? <UsageGraph label={t('compaction.contextUsage')} value={used} maximum={window} />
+    {used != null && line != null
+      ? <UsageGraph label={t('compaction.contextUsage')} value={used} maximum={line}
+        note={remaining ? t('compaction.remaining', { tokens: number(remaining) }) : undefined} />
       : <p className="usage-note">{t('usage.unknown')}</p>}
-    {used != null && remaining != null && threshold != null
-      ? <UsageGraph label={t('compaction.automatic')} value={used} maximum={threshold}
-        note={remaining > 0 ? t('compaction.remaining', { tokens: number(remaining) }) : undefined} />
-      : <p className="usage-note">{!info.compact ? t('compaction.agentManaged', { agent: info.agent })
-        : metrics.automatic ? t('usage.unknown') : t('compaction.autoOff')}</p>}
+    {window != null && <p className="usage-note">{t('composer.context.modelLength', { value: formatTokens(window) })}</p>}
+    {note && <p className="usage-note">{note}</p>}
     {info.scheduled && <p className="usage-note">{t('compaction.scheduled', { time: info.scheduled })}</p>}
   </section>;
 }
