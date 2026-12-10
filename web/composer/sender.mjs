@@ -42,9 +42,9 @@ export function createSender(d) {
       const prompt = composeSend({ text, attachments, inDoc, attachedKey, attachmentLine, agentLang });
       return { sessionId, messageId: d.randomId(), prompt, ...(attachments.length ? { attachments } : {}), settings, revision };
     },
-    async sendCaptured(key, captured, resolveSession) {
+    async sendCaptured(key, captured, resolveSession, refreshSettings) {
       let receipt = d.receipts.get(key);
-      if (receipt && receipt.revision === undefined) {
+      if (!refreshSettings && receipt && receipt.revision === undefined) {
         const { sessionId, messageId } = receipt;
         await accept(receipt, { timeoutMs: 15_000 });
         d.receipts.delete(key);
@@ -62,9 +62,27 @@ export function createSender(d) {
         d.receipts.set(key, receipt);
         d.saveReceipts();
       }
-      const { revision, creationRequest, ...request } = receipt;
+      const { revision, creationRequest, dispatchedSettings, ...request } = receipt;
       // 失敗しても受け取りは残す。送れなかった発言は会話の中の吹き出しに残り、［再送する］は同じ発言（同じ messageId）として送り直す
-      await accept(request, { timeoutMs: 15_000 });
+      try {
+        await accept(request, { timeoutMs: 15_000, ...(refreshSettings && {
+          prepareSend: async (payload, read, waited) => {
+            // 応答を失った送信は、サーバーが同じ要求として扱えるように送出済みの設定を再利用する。
+            const settings = dispatchedSettings === undefined
+              ? await refreshSettings(payload, read, waited)
+              : dispatchedSettings ?? undefined;
+            receipt.dispatchedSettings = settings ?? null;
+            d.saveReceipts();
+            return { ...payload, settings };
+          },
+        }) });
+      } catch (error) {
+        if (error.commandRejected) {
+          delete receipt.dispatchedSettings;
+          d.saveReceipts();
+        }
+        throw error;
+      }
       d.receipts.delete(key);
       d.saveReceipts();
       return receipt;

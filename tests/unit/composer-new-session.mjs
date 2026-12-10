@@ -112,8 +112,8 @@ export default async function (t) {
     generation: 1,
     connected: true,
     subscribeStatus: () => () => {},
-    request: async (command, args) => {
-      const nextSettings = await context.cmd(command, args);
+    request: async (command, args, options) => {
+      const nextSettings = await context.cmd(command, args, options);
       if (command !== 'setTurnSettings') return nextSettings;
       const event = { sessionId: args.sessionId, nextSettings, ...(args.worktreePending === false ? { worktreePending: false } : {}) };
       context.receiveNextSettings(event);
@@ -945,6 +945,71 @@ export default async function (t) {
         savedCalls.length === 0, JSON.stringify(savedCalls));
     } finally {
       Object.assign(context, prev);
+    }
+  }
+
+  // 止まったクラウドで新しい会話に送る。モデルは既定のまま、エージェントの一覧は会話の作成より後に届く。
+  {
+    const cloud = { cloud: true, state: 'cloud-stopped', async wake() { this.state = 'ready'; } };
+    let finishBackends;
+    const backends = new Promise(resolve => { finishBackends = resolve; });
+    const hostCalls = [];
+    let sendError;
+    const router = createHostRouter({
+      hostConnections: { hostConnection: () => cloud },
+      localRequestHost: (command, args) => {
+        hostCalls.push({ command, args, state: cloud.state });
+        if (command === 'sendMessage' && sendError) return Promise.reject(sendError);
+        return command === 'backends' ? backends : cmd(command, args);
+      },
+    });
+    const previousCmd = context.cmd;
+    const previousSelection = context.composerSelection;
+    context.cmd = router.requestHost;
+    context.hostConnections = { hostConnection: () => cloud };
+    context.composerSelection = () => ({ ...previousSelection(), backend: state.sessions.find(s => s.id === state.current)?.backend ?? null });
+    try {
+      state.current = null;
+      state.draft = { cwd: state.homeDir, changes: [] };
+      prompt.value = '最初の発言';
+      const sending = run('submit()');
+      await reply('newSession', { sessionId: 's_cold', session: { backend: 'cloud-agent' } });
+      await reply('watchSession', { empty: true });
+      t.ok('起動後にエージェント一覧を待つ間は sendMessage を出さない',
+        hostCalls.some(c => c.command === 'backends' && c.state === 'ready') && !hostCalls.some(c => c.command === 'sendMessage'));
+      finishBackends([{ id: 'cloud-agent' }]);
+      await sending;
+      const sent = hostCalls.find(c => c.command === 'sendMessage')?.args;
+      t.ok('クラウドのエージェントと既定モデルで最初の発言を送る',
+        sent?.prompt === '最初の発言' && sent.settings?.backend === 'cloud-agent'
+        && sent.settings.model === '' && sent.settings.worktreePending === false, JSON.stringify(sent));
+
+      for (const backend of [null, 'removed-agent']) {
+        const messageId = `retry-${backend}`;
+        context.receipts.set('s_cold', { sessionId: 's_cold', messageId, prompt: '元の本文',
+          revision: 'retry', settings: { backend, worktreePending: null } });
+        await run('submit({ retry: true })');
+        const retried = hostCalls.filter(c => c.command === 'sendMessage').at(-1)?.args;
+        t.ok(`再送は本文と ID を保ち、古いエージェント (${backend}) を置き換える`,
+          retried?.messageId === messageId && retried.prompt === '元の本文'
+          && retried.settings?.backend === 'cloud-agent' && retried.settings.worktreePending === false, JSON.stringify(retried));
+      }
+      context.receipts.set('s_cold', { sessionId: 's_cold', messageId: 'lost-reply', prompt: '応答を失った本文',
+        revision: 'retry', settings: { backend: null, worktreePending: null } });
+      sendError = Object.assign(new Error('reply lost'), { noReply: true });
+      await run('submit({ retry: true })');
+      const beforeRetry = hostCalls.filter(c => c.command === 'backends').length;
+      const original = hostCalls.filter(c => c.command === 'sendMessage').at(-1)?.args;
+      sendError = undefined;
+      await run('submit({ retry: true })');
+      const repeated = hostCalls.filter(c => c.command === 'sendMessage').at(-1)?.args;
+      t.ok('応答を失った発言は、受け付け済みでも同じ発言と判断できるよう送出済みの設定を保つ',
+        original?.settings?.backend === 'cloud-agent' && JSON.stringify(original) === JSON.stringify(repeated)
+        && beforeRetry === hostCalls.filter(c => c.command === 'backends').length);
+    } finally {
+      context.cmd = previousCmd;
+      context.composerSelection = previousSelection;
+      delete context.hostConnections;
     }
   }
 

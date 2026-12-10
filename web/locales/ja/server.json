@@ -182,6 +182,7 @@
   },
   "turn": {
     "reservedInvalid": "予約した設定は使用できません。選び直してください",
+    "sendSettingsInvalid": "送るときの設定を決められませんでした。もう一度送ってください。",
     "settingsStopTimeout": "設定をすぐには変えられませんでした。変更予定は残っているので、少し待ってからもう一度押してください",
     "aborted": "中断しました",
     "visualizationSaveFailed": "可視化を保存できませんでした: {{error}}",
