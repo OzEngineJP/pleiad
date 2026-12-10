@@ -1393,7 +1393,7 @@ export function wrapBackend(native) {
           await save();
           await store.setSessionData(id, 'rewind', null, { durable: true });
           if (previous) await Promise.resolve(native.releaseConversation?.(previous)).catch(() => {});
-          await store.setSessionData(id, 'bot', { ...bot, snapshotDue: true, delivered: [], workNotesVersion: WORK_NOTES_VERSION }, { durable: true });
+          await store.setSessionData(id, 'bot', { ...bot, snapshotDue: true, delivered: [], ownPostsCursor: null, workNotesVersion: WORK_NOTES_VERSION }, { durable: true });
         } else {
           await store.setSessionData(id, 'bot', { ...bot, workNotesVersion: WORK_NOTES_VERSION }, { durable: true });
         }
@@ -1414,7 +1414,7 @@ export function wrapBackend(native) {
           await save();
         }
         const bot = (await store.get(id).catch(() => null))?.bot;
-        if (bot) await store.setSessionData(id, 'bot', { ...bot, snapshotDue: true, delivered: [], todoVersions: {}, botTodoVersions: {}, otherThreadsVersions: {} }, { durable: true });
+        if (bot) await store.setSessionData(id, 'bot', { ...bot, snapshotDue: true, delivered: [], todoVersions: {}, botTodoVersions: {}, otherThreadsVersions: {}, ownPostsCursor: null }, { durable: true });
       }
     }
   };

@@ -330,7 +330,8 @@ export default async function (t) {
       await fs.rename(repo, away);
       let r7;
       try { r7 = await wts.settle(f7.id, { auto: true }); } finally { await fs.rename(away, repo); }
-      t.ok('取り込み先のルートが無くなっても、作業場所は消さない（unknown）', r7.action === 'kept' && r7.kind === 'unknown' && await intact(f7), JSON.stringify(r7));
+      // 本体ごと無い（リポジトリの場所が分からない）ときは、点検の前に root-missing で残す（Issue #728。前は点検して unknown）
+      t.ok('取り込み先のルートが無くなっても、作業場所は消さない（root-missing）', r7.action === 'kept' && (r7.why === 'root-missing' || r7.kind === 'unknown') && await intact(f7), JSON.stringify(r7));
       const rr7 = await wts.settle(f7.id, { auto: true });
       t.ok('ルートが戻れば消える（対照）', rr7.action === 'removed' && !(await exists(f7.path)), JSON.stringify(rr7));
 

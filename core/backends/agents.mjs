@@ -218,7 +218,7 @@ export const REGISTERABLE_AGENT_IDS = Object.freeze(Object.keys(AGENTS).filter((
 /** Pleiad Plus の組み込みエージェントの id */
 export const PLUS_BACKEND_ID = 'pleiad-agent';
 
-/** 通常のホストで PLEIAD_BACKENDS を省略したときに登録するエージェント。 */
+/** 通常のホストで Plus のログイン状態に関係なく有効な既定のエージェント。 */
 export const DEFAULT_AGENT_IDS = Object.freeze(REGISTERABLE_AGENT_IDS.filter((id) => id !== PLUS_BACKEND_ID));
 
 /**

@@ -253,9 +253,6 @@ export const DATA_WRITES = [
     { name: 'remote/revoked.json', limit: '取り消した端末の鍵 1 つにつき 1 行。同じ鍵は 1 行にまとめる。ユーザーが取り消した数だけ', reason: '取り消した鍵の一覧。台帳やトークンが残っていても、この鍵は受けない' },
     { name: 'remote/plus-requests.json', limit: 'Plus のアカウント 1 つにつき、直近 1 時間に断った時刻（3 つまで）と止めている期限', reason: '公式の中継からの申し込みを続けて断ったときに止める数。再起動しても続ける' },
   ] },
-  { file: 'core/remote/static-cache.mjs', sites: 2, targets: [
-    { name: '(置き場の外) デスクトップ版の端末の置き場（userData の remote-hosts）の static/<hostId>.bin と書きかけの .tmp', limit: 'ホスト 1 つにつき 1 ファイル。BUNDLE_MAX_BYTES=64MiB（今の web/ で約 5 MB）', reason: 'ホストの画面の殻の束（docs/specs/remote-relay.md）。版が変わったときだけ別名に書いてから置き換える。ホストを削除すると消す' },
-  ] },
   { file: 'core/plus/config.mjs', sites: 1, targets: [
     { name: 'plus-config.json', limit: '固定（/v1/auth/config の応答の写し。秘密を含まない）', reason: 'Pleiad Plus の設定の写し。api に届かないときに使う。読めたときだけ書き直す' },
   ] },

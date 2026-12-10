@@ -50,13 +50,13 @@ export function reasonOf(error) {
 }
 
 /** 既定の gh の呼び出し。stdout を返し、失敗は error（code・stderr 付き）で投げる */
-export async function runGh(args, { env = process.env } = {}) {
+export async function runGh(args, { env = process.env, cwd } = {}) {
   const custom = env.PLEIAD_GH;
   const script = custom && /\.m?js$/i.test(custom);
   const file = script ? process.execPath : (custom || 'gh');
-  // PR の状態は画面の裏で取る（誰も止めて待たない）。止めても終わらない gh は待たずに戻る
+  // PR の状態は画面の裏で取る（誰も止めて待たない）。止めても終わらない gh は待たずに戻る。cwd はリポジトリを gh に選ばせるとき（worktree の片付け）
   const result = await runBackground(file, script ? [custom, ...args] : args, {
-    timeoutMs: GH_TIMEOUT_MS, maxOutputChars: 1024 * 1024, windowsHide: true,
+    ...(cwd ? { cwd } : {}), timeoutMs: GH_TIMEOUT_MS, maxOutputChars: 1024 * 1024, windowsHide: true,
     env: { ...env, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1', GH_PAGER: '' },
   });
   if (result.startError) throw Object.assign(new Error(result.startError), { code: result.startCode ?? 'SPAWN', stderr: '' });

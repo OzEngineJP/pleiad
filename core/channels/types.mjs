@@ -123,6 +123,7 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   todoVersions?: Record<string,string>,                 // 会話の ToDo を項目ごとに最後に渡した版（差分だけ渡す。圧縮・巻き戻しで空に）
  *   botTodoVersions?: Record<string,string>,              // bot の ToDo（全スレッド共通）を最後に渡した版（同上）
  *   otherThreadsVersions?: Record<string,string>,         // 「ほかのスレッドで進めている作業」の行を最後に渡した版（同上。core/bots/other-threads.mjs）
+ *   ownPostsCursor?: string|null,                         // 「このスレッドに書いた投稿」のリンクを最後に渡した自分の投稿の id（null・無しなら直近の数件。圧縮・組み立て直しで null に。core/bots/own-posts.mjs）
  *   delivered: string[],                                  // この写しの後に渡した記憶の id（圧縮で空に）
  *   postCursor: string|null,                              // このスレッドの投稿をどこまで渡したか
  *   memoKey?: string,                                     // チャンネルの「ここでの決まり」を最後に渡したときの全文のハッシュ（変わったときだけ渡す。決まりが空なら ''）

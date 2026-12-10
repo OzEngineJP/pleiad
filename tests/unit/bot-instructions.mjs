@@ -156,8 +156,8 @@ export default async function (t) {
   const ORIGIN = 'http://127.0.0.1:56454';
   const link = `${ORIGIN}/#pleiad/channels/channel/<channel-id>/<thread>?msg=<post>`;
   const jaLink = botInstructions(owl, 'ja', { origin: ORIGIN }), enLink = botInstructions(owl, 'en', { origin: ORIGIN });
-  const jaLine = `人に前の投稿を見てほしいとき（返事待ちの件・前に聞いたこと）は、その投稿へのリンクを付ける: \`${link}\`（id は包みの channel-id・thread・post）。`;
-  const enLine = `When you want a person to look at an earlier post (a thread awaiting their reply, something you asked before), attach a link to that post: \`${link}\` (take the ids from the wrapper's channel-id, thread and post).`;
+  const jaLine = `人に前の投稿を見てほしいとき（返事待ちの件・前に聞いたこと）は、その投稿へのリンクを付ける: \`${link}\`（id は包みの channel-id・thread・post。自分の投稿のリンクはターンの末尾の「あなたがこのスレッドに書いた投稿」にある）。`;
+  const enLine = `When you want a person to look at an earlier post (a thread awaiting their reply, something you asked before), attach a link to that post: \`${link}\` (take the ids from the wrapper's channel-id, thread and post; links to your own posts are in "Posts you wrote in this thread" at the end of the turn).`;
   ok('住所があれば、前の投稿へのリンクの案内が 1 段落入り、{{origin}} は住所で埋まる（ja・en。リアクションの段落の次）',
     jaLink.split('\n\n').length === 9 && jaLink.split('\n\n')[6] === jaLine && enLink.split('\n\n').length === 9 && enLink.split('\n\n')[6] === enLine
     && !jaLink.includes('{{') && !enLink.includes('{{') && jaLink.split('\n\n')[5].includes('reaction="👍"') && jaLink.split('\n\n')[7].includes('brain.wakeAdd'), jaLink);

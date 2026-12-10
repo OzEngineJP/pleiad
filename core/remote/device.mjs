@@ -9,7 +9,6 @@
 //   <dir>/hosts.json    { version: 1, hosts: [{ hostId, hostName, label, relayUrl, hostPublicKey, deviceId, port,
 //                         pairedAt, lastConnectedAt, revokedAt, reapproveAt? }] }（秘密は入れない。port は §7.1 のホストごとに覚えるポート。
 //                         前の版が書いた agentUse は読まない。ホストの許可だけで任せられる）
-//   <dir>/static/<hostId>.bin  そのホストの画面の殻の束（core/remote/static-bundle.mjs。docs/specs/remote-relay.md）
 //
 //   const device = createRemoteDevice({ dir, cipher, app: '0.1.0', name: os.hostname() });
 //   const host = await device.pair(payload, { onCode: code => show(code) });   // ホストで承認されたら解決
@@ -375,7 +374,7 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
   const links = new Map();
   const linkOpening = new Map();   // hostId -> Promise（同じホストへ二重に張らない）
 
-  /** ホストごとの画面の殻の束（docs/specs/remote-relay.md）。忘れたホストの分は remove で消す */
+  /** 前の版が保存したホストごとの画面の殻の束（今は保存しない）。忘れたホストの分は remove で消す */
   const staticCacheFile = hostId => path.join(dir, 'static', `${hostId}.bin`);
 
   async function list() {
@@ -407,9 +406,7 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
       const rec = via ? await store.host(hostId, via) : null;
       const entry = links.get(hostId);
       if (!entry || !rec) throw Object.assign(new Error(t('remote.device.unknownHost')), { code: 'unknown-host' });
-      // proxyOptions.staticCacheFile: null は束を持たない窓（試験で古いアプリの代わり。前の版の ...proxyOptions と同じく上書きできる）
       const px = new DeviceProxy({ link: entry.link, port: rec.port, log,
-        staticCacheFile: 'staticCacheFile' in proxyOptions ? proxyOptions.staticCacheFile : staticCacheFile(hostId),
         ...(proxyOptions.requestWaitMs ? { requestWaitMs: proxyOptions.requestWaitMs } : {}) });
       px.hostId = hostId;
       await px.start();
