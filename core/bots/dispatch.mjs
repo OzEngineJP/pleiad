@@ -71,6 +71,7 @@ import { agentT } from '../i18n.mjs';
 import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope, POSTING_BOT_KINDS, isChannelThreadConversation, isThreadOrDmConversation } from '../channels/types.mjs';
 import { todoContext, WORK_NOTES_VERSION } from '../brain/inner.mjs';
 import { collectRows, otherThreadsContext } from './other-threads.mjs';
+import { isOwnPost, ownPostsContext } from './own-posts.mjs';
 import { todoScopeOf } from './todo-scope.mjs';
 import { createInboxStore } from './inbox.mjs';
 import { strongerMode, wakeHoldReason, formatChildHosts } from './approval.mjs';
@@ -1802,6 +1803,19 @@ ${text}`;
         }
       } catch (e) { log('could not attach pending quiet reactions:', errText(e)); }
     }
+    // 前のターンまでに自分がこのスレッド（DM）に書いた投稿のリンクと書き出し（own-posts.mjs）。ターンの投稿の id は bot に返らず、
+    // 自分の投稿は包みにも来ないので、前の投稿へのリンクを貼れるようにここで渡す。前に渡した最後の投稿より後だけ（会話の始まり・圧縮や組み立て直しの後は直近の数件）。
+    // このターンの投稿はまだ作っていない（下）ので入らない
+    if (channelId && POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || rec.threadId) && !superseded) {
+      try {
+        const page = await channels.read({ channelId, ...(rec.threadId ? { threadId: rec.threadId } : {}), limit: 100 });
+        const origin = (() => { try { return host.origin?.() || null; } catch { return null; } })();
+        const { text, cursor } = ownPostsContext({ posts: page.posts, isOwn: (p) => isOwnPost(p, { sessionId, botId: bot.id }), cursor: sb.ownPostsCursor ?? null,
+          channelId, threadId: rec.threadId, origin, locale: turn.agentLocale ?? locale(), wrap: (body) => innerEnvelope({ kind: 'tail', at: stamp(now()) }, body) });
+        rec.ownPostsCursor = cursor;
+        if (text) notes = [...notes, text];
+      } catch (e) { log('could not build the own posts context:', errText(e)); }
+    }
     if (channelId && POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || rec.threadId) && !rec.deferPost && !superseded) {
       try {
         const post = await channels.post({ channelId, threadId: rec.threadId, text: PLACEHOLDER, state: 'working', taint: sb.taint, turn: { botId: bot.id, sessionId, ...rec.run }, new: true }, botAuthor(bot.id));
@@ -1924,6 +1938,7 @@ ${text}`;
       ...(rec.todoVersions ? { todoVersions: rec.compactedDuring ? {} : rec.todoVersions } : {}),
       ...(rec.botTodoVersions ? { botTodoVersions: rec.compactedDuring ? {} : rec.botTodoVersions } : {}),
       ...(rec.otherThreadsVersions ? { otherThreadsVersions: rec.compactedDuring ? {} : rec.otherThreadsVersions } : {}),
+      ...(rec.ownPostsCursor !== undefined ? { ownPostsCursor: rec.compactedDuring ? null : rec.ownPostsCursor } : {}),
     }));
     const marked = rec.itemIds.length ? inbox.mark(rec.itemIds, 'sent').catch((e) => log('could not record a delivered event:', errText(e))) : Promise.resolve();
     rec.marked = marked;
@@ -2176,7 +2191,7 @@ ${text}`;
   async function onCompacted(sessionId) {
     const rec = active.get(sessionId);
     if (rec) rec.compactedDuring = true;
-    await updateSidecar(sessionId, (sb) => ({ ...sb, snapshotDue: true, delivered: [], todoVersions: {}, botTodoVersions: {}, otherThreadsVersions: {} }));
+    await updateSidecar(sessionId, (sb) => ({ ...sb, snapshotDue: true, delivered: [], todoVersions: {}, botTodoVersions: {}, otherThreadsVersions: {}, ownPostsCursor: null }));
   }
 
   /**

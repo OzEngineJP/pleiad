@@ -304,6 +304,21 @@ try {
   await phone.addInitScript(() => { window.plyRemote = { onOpenSession(callback) { window.openFixtureNotice = callback; } }; });
   await load(phone, '#pleiad/chats');
   await triggerIs(phone, 'Personal');
+  // 手で切り替える: 開いていた個人の会話は残らず、引き出しも閉じる。通知で開く前に、スマホ幅の手動の経路を確かめる
+  const choosePhone = async name => {
+    if (!await phone.evaluate(() => document.documentElement.classList.contains('side-open'))) await phone.locator('#openSidebar').click();
+    await choose(name, phone);
+    await phone.waitForFunction(() => !document.documentElement.classList.contains('side-open'));
+  };
+  await phone.locator('#openSidebar').click();
+  await phone.locator('#groups .row').filter({ hasText: '個人: 設計の見直し' }).first().click();
+  await phone.locator('#log').getByText('個人: 設計の見直し').first().waitFor();
+  await choosePhone('Acme');
+  await phone.waitForFunction(() => {
+    const text = document.getElementById('log')?.innerText ?? '';
+    return !text.includes('個人: 設計の見直し');
+  });
+  await choosePhone('Personal');
   await phone.waitForFunction(() => typeof window.openFixtureNotice === 'function');
   await phone.evaluate(id => window.openFixtureNotice(id), `channel:${acme.channel.id}:${acme.post.id}:${acme.reply.id}`);
   await triggerIs(phone, 'Acme');
