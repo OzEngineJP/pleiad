@@ -134,7 +134,7 @@ export default function (t) {
   t.ok('読み込みの失敗: 欄を戻して「もう一度読む」（composerWait.failed → select retry）', /composerWait\.failed\(\(\) => select\(id, \{ retry: true \}\),/.test(select));
   t.ok('初めての接続まで「接続しています…」', /composerWait\.busy\("connect"\);/.test(client)
     && /reason.*update-restart/.test(client) && /composerWait\.busy\("connect"\);[\s\S]*?connect\(\);/.test(client));
-  t.ok('作成中の送信は入力欄で待たせず、吹き出しを出して作る（composerWait.queue は無い）', !/composerWait\.queue\(/.test(delivery) && /ports\.creatingSession \?\? ports\.startNew\(\)/.test(delivery));
+  t.ok('作成中の送信は入力欄で待たせず、吹き出しを出して作る（composerWait.queue は無い）', !/composerWait\.queue\(/.test(delivery) && /ports\.creatingSession \?\? ports\.startNew\(/.test(delivery));
   t.ok('設定を保存できなかった会話は送らず、理由の一行へフォーカス（composerWait.hold・point）', /composerWait\.hold\(/.test(settings) && /if \(ports\.composerWait\.held\) \{ ports\.composerWait\.point\(\); return; \}/.test(delivery));
   const hold = settings.slice(settings.indexOf('function syncSettingsHold('), settings.indexOf('function paintSettingsNotice('));
   t.ok('「再試行」: また失敗したら出し直した一行の先頭のボタンへ、通ったら入力欄へ（押したボタンが消えて body に落ちていた）',
