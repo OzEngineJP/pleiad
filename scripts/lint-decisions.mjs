@@ -13,14 +13,6 @@ const SLUG = '[a-z][a-z0-9]*(?:-[a-z0-9]+)*';
 const slug = new RegExp('^' + SLUG + '$');
 const markdown = /\.mdx?$/i;
 const SELF_EXEMPT = ['scripts/lint-decisions.mjs', 'tests/unit/decision-ledger.mjs'];
-const KNOWN_UNTRAILERED = new Set([
-  // PR #375 was merged on GitHub before its branch contained the latest main;
-  // the merge commit itself adjusted the ledger limits without the required trailers.
-  'add6972317e59129bf512890f80c9e6207b88c0b',
-  // PR #730 was merged the same way: its branch predated a main-side change to the
-  // ledger limits, so the merge commit combined both edits without the trailers.
-  '708dd48d855f4dc3828effa0580b8ee1d11b3282',
-]);
 const decisionHeadings = ['決定', '理由', '守り方'];
 const MAX_DECISION_LINES = 35;
 const MAX_DECISION_BYTES = 1600;
@@ -335,32 +327,52 @@ function expectedTrailers(delta, parent, commit, fail) {
   return expected;
 }
 
-function checkTrailers(delta, parent, commit, message, fail) {
+function checkTrailers(delta, parent, commit, message, fail, combined = new Map()) {
   const expected = expectedTrailers(delta, parent, commit, fail);
+  const allowed = new Set([...expected, ...expectedTrailers(combined, parent, commit, () => {})]);
   const trailers = git(['interpret-trailers', '--parse'], message).trim().split('\n');
   const tracked = trailers.filter(line => /^Decision:/i.test(line));
   const missing = [...expected].filter(line => !tracked.includes(line));
   if (expected.size && !trailers.some(line => /^Why: \S/.test(line) && line !== whyTemplate)) missing.push(whyTemplate);
   if (missing.length) fail('Add the missing Git trailers at the end of the commit message (write your reason in Why):\n' + missing.join('\n'));
   for (const [i, line] of tracked.entries()) {
-    if (!expected.has(line) || tracked.indexOf(line) !== i) fail('unexpected or duplicate trailer ' + line);
+    if (!allowed.has(line) || tracked.indexOf(line) !== i) fail('unexpected or duplicate trailer ' + line);
   }
+}
+
+// The tree Git itself makes when merging two parents (conflicted files keep their
+// markers, so a hand-resolved file never matches it).
+function autoMergeTree(first, other) {
+  const result = spawnSync('git', ['merge-tree', '--write-tree', first, other], { encoding: 'utf8' });
+  if (result.error) throw result.error;
+  if (result.status !== 0 && result.status !== 1) throw new Error(result.stderr.trim() || 'git merge-tree failed');
+  return result.stdout.split('\n', 1)[0];
 }
 
 function newChanges(first, otherParents, commit) {
   const delta = changes(first, commit);
   const otherChanges = otherParents.map(parent => changes(parent, commit));
   // Changes brought intact from another parent are checked where they originated.
-  for (const file of delta.keys()) {
+  // So are files that both parents edited and Git combined on its own: every line
+  // comes from a commit that carried its own trailers. Only what the merge itself
+  // wrote (a conflict resolution or an extra edit) needs trailers on the merge.
+  // Their trailers stay allowed on the merge (earlier merges had to carry them).
+  const auto = otherParents.length === 1 ? changes(autoMergeTree(first ?? 'HEAD', otherParents[0]), commit) : null;
+  const combined = new Map();
+  for (const [file, status] of delta) {
     if (otherChanges.some(diff => !diff.has(file))) delta.delete(file);
+    else if (auto && !auto.has(file)) {
+      delta.delete(file);
+      combined.set(file, status);
+    }
   }
-  return delta;
+  return { delta, combined };
 }
 
 function stagedChanges() {
   const mergeHead = git(['rev-parse', '--git-path', 'MERGE_HEAD']).trim();
   const parents = existsSync(mergeHead) ? readFileSync(mergeHead, 'utf8').trim().split(/\s+/) : [];
-  return newChanges(null, parents);
+  return newChanges(null, parents).delta;
 }
 
 function checkHistory(base, head) {
@@ -369,10 +381,10 @@ function checkHistory(base, head) {
   const commits = git(['rev-list', '--reverse', '--topo-order', '--parents', resolve(base) + '..' + resolve(head)]).trim();
   for (const line of commits ? commits.split('\n') : []) {
     const [commit, first, ...otherParents] = line.split(' ');
-    if (KNOWN_UNTRAILERED.has(commit)) continue;
     const fail = message => errors.push(commit.slice(0, 12) + ': ' + message);
     const message = git(['show', '-s', '--format=%B', commit]);
-    checkTrailers(newChanges(first, otherParents, commit), first, commit, message, fail);
+    const { delta, combined } = newChanges(first, otherParents, commit);
+    checkTrailers(delta, first, commit, message, fail, combined);
   }
   return errors;
 }
