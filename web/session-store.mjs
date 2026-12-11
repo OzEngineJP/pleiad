@@ -83,25 +83,31 @@ export function groupTaskTreeRows(ids, rows) {
 export function createSessionStore({ cmd: request, conversationOnly = false, queryClient }) {
   const restricted = typeof conversationOnly === 'function' ? conversationOnly : () => Boolean(conversationOnly);
   const candidates = createCandidateQueries(queryClient);
-  const modes = candidates('modes', backend => request('modes', { backend }));
+  // モードの鍵は手元ならエージェントの id のまま、ほかのホストなら [エージェント, ホスト]（そのホストへ問い合わせる）
+  const modesKey = (backend, hostId) => (hostId ? JSON.stringify([backend, hostId]) : backend);
+  const modes = candidates('modes', key => {
+    const [backend, hostId] = key.startsWith('[') ? JSON.parse(key) : [key];
+    return request('modes', hostId ? { backend, hostId } : { backend });
+  });
   const models = candidates('models', key => {
-    const [backend, account, cwd] = JSON.parse(key);
-    return request('models', modelsRequest({ backend, account, cwd }));
+    const [backend, account, cwd, hostId] = JSON.parse(key);
+    return request('models', modelsRequest({ backend, account, cwd, hostId }));
   }, { accept: value => Boolean(Object.keys(value ?? {}).length) });
+  const modesOfKey = key => { const [backend, , , hostId] = JSON.parse(key); return modesKey(backend, hostId); };
   const vocab = {
     peek(key) {
       const modelRows = models.peek(key);
-      return modelRows && { modes: modes.peek(JSON.parse(key)[0]) ?? {}, models: modelRows };
+      return modelRows && { modes: modes.peek(modesOfKey(key)) ?? {}, models: modelRows };
     },
+    // 見つけるのは手元の一覧から（ほかのホストの一覧は鍵の 4 つ目にホストが付き、手元の代わりにしない）
     find(backend, account, exact) {
-      const entries = models.entries().filter(([key]) => JSON.parse(key)[0] === backend);
+      const entries = models.entries().filter(([key]) => JSON.parse(key)[0] === backend && JSON.parse(key).length < 4);
       const row = entries.find(([key]) => JSON.parse(key)[1] === account) ?? (exact ? undefined : entries.at(-1));
       return row ? vocab.peek(row[0]) : null;
     },
     async get(key, opts) {
-      const [backend] = JSON.parse(key);
       const [modeRows, modelRows] = await Promise.all([
-        modes.get(backend).catch(() => null),
+        modes.get(modesOfKey(key)).catch(() => null),
         models.get(key, opts).catch(() => models.peek(key)),
       ]);
       return { modes: modeRows ?? {}, models: modelRows ?? {} };
@@ -199,8 +205,8 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
     efforts.invalidate(selection => !backend || selection.backend === backend);
   }
 
-  async function refreshVocab(backend, account, cwd) {
-    const key = vocabKey({ backend, account, cwd });
+  async function refreshVocab(backend, account, cwd, hostId) {
+    const key = vocabKey({ backend, account, cwd, hostId });
     return vocab.get(key, { refresh: true });
   }
 
