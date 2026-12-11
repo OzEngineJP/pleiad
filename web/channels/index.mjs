@@ -91,7 +91,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   host.currentView = () => tabs.tab === 'channels' && lastView ? { ...lastView } : null;
   host.isCurrentView = (view) => Boolean(view && tabs.tab === 'channels' && sameView(lastView, view));
   // スレッドを開く口。投稿の要約の行・「スレッドで返信」が呼ぶ（部品の openThread(channelId, threadId)。W3 が受ける。受ける部品が無ければ何も起きない）
-  host.openThread ??= (channelId, threadId, { postId } = {}) => host.navigate({ channelId, threadId, postId });
+  // ほかのホストのチャンネルから開くスレッドは、そのホストのもの。hostId を添えないと URL の経路を通って手元の PC で開き、手元に無いチャンネルとして失敗する
+  host.openThread ??= (channelId, threadId, { postId } = {}) => host.navigate({ channelId, threadId, postId, ...(viewHostId ? { hostId: viewHostId } : {}) });
 
   // ---- 部品の一覧。1 行 = 1 パッケージ。足すのは自分の行だけ（行の間を空けてあるのは、並列の変更が競合しないため）
 
