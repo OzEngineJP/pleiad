@@ -2766,18 +2766,15 @@
       "otherPleiad": "A message in another Pleiad",
       "elsewhere": "A message in another workspace",
       "far": "Open the message in {{place}}",
-      "openExternal": "Open in your browser",
       "link": "Link: {{place}}",
       "removePreview": "Remove preview",
-      "open": "Go to {{name}}'s message ({{place}})",
       "image": "Image",
       "thread": "Thread in {{channel}}",
       "you": "You",
       "pageDeleted": "The original page was deleted",
       "pageNoAccess": "You don't have access to this page",
       "pageOtherPleiad": "A page in another Pleiad",
-      "pageElsewhere": "A page in another workspace",
-      "openPage": "Open {{name}} ({{place}})"
+      "pageElsewhere": "A page in another workspace"
     },
     "resend": {
       "group": "Editing",

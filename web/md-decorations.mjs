@@ -15,6 +15,63 @@ export function loadHostMedia(root, scope = {}) {
 }
 
 /**
+ * ページのカードの本文の中の画像の置き場（img[data-ref-image]）に、読めた画像（data: の URL）を入れる。
+ * 読めなかった（null）置き場は消す。まだ読んでいないもの（images に無い）は置き場のまま残す
+ * @param {ParentNode} root @param {Record<string, string | null>} images 添付の id ごとの data: の URL
+ */
+export function paintPageImages(root, images) {
+  for (const img of root.querySelectorAll('img[data-ref-image]')) {
+    const id = img.dataset.refImage ?? '';
+    if (!(id in images)) continue;
+    const image = images[id];
+    if (!image) { img.closest('.ref-inimg')?.remove(); continue; }
+    if (img.getAttribute('src') !== image) img.setAttribute('src', image);
+  }
+}
+
+const px = (value) => {
+  const n = Number.parseFloat(value);
+  return Number.isFinite(n) ? n : 0;
+};
+
+/** 画像 1 枚が開いたときに取る高さ。読めた画像は中の要素の高さ、まだの画像は置き場の大きさ（aspect-ratio: 8/5・最大 220px） */
+function pageImageOpenHeight(slot) {
+  const inner = slot.querySelector('.ref-inimg-in');
+  const img = slot.querySelector('img');
+  if (!inner || !img) return 0;
+  if (img.getAttribute('src') && img.complete && img.naturalWidth > 0) return inner.scrollHeight;
+  const style = getComputedStyle(img);
+  const width = inner.clientWidth || slot.clientWidth;
+  return Math.min(width * 5 / 8, 220) + px(style.marginTop) + px(style.marginBottom);
+}
+
+/**
+ * 引用カードの畳みの測り。opened は本文の中の画像も開いたときの中身全体の高さ、limit は畳みの上限（--fold-peek）。
+ * 画像の置き場は畳んだ間 0 に詰まり、開閉の途中は途中の高さを取るので、scrollHeight から今の高さを引き、開いた高さを足し直す。
+ * こうすると畳んでいても開いていても同じ値になり、畳む ↔ 開くの往復を起こさない
+ * @param {HTMLElement} rest 畳む側（.fold-rest）
+ */
+export function refFoldMeasure(rest) {
+  let opened = rest.scrollHeight;
+  let closed = rest.scrollHeight;
+  for (const slot of rest.querySelectorAll('.ref-inimg')) {
+    const now = slot.getBoundingClientRect().height;
+    opened += pageImageOpenHeight(slot) - now;
+    closed -= now;
+  }
+  return { opened, closed, limit: px(getComputedStyle(rest).maxHeight) };
+}
+
+/**
+ * 畳みの測り直しで見る画像。画像そのものを ResizeObserver に入れるのは、畳んだ間は外側の置き場が 0 のままでも、
+ * 読み終わった画像そのものの大きさは変わるため（これを見ないと、小さな画像を置き場の大きさで数えたまま残ることがある）
+ * @param {ParentNode} root
+ */
+export function pageImageMeasureTargets(root) {
+  return [...root.querySelectorAll('.ref-inimg img')];
+}
+
+/**
  * node の中身を Markdown・添付の HTML にする。ほかのホストの会話の画像は、手元へ取りに行かせずに、そのホストから読む。
  * 手元（ホスト 1 つ・手元の会話）はこれまでどおり innerHTML に入れるだけ
  * @param {Element} node @param {string} html @param {{ hostId?: string|null, sessionId?: string|null }} [scope]

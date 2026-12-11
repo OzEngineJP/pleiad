@@ -146,6 +146,8 @@ export default async function (t) {
   const m = node("div", ["m"], null);
   const body = node("div", ["body"], m);
   const link = node("a", [], body);
+const refBody = node("div", ["ref-body"], body);
+const refText = node("span", [], refBody);
   const code = node("pre", [], body);
   const more = node("button", ["who-btn"], node("div", ["who"], m));
   const opened = [];
@@ -166,6 +168,10 @@ export default async function (t) {
     globalThis.getSelection = () => ({ toString: () => "" });
     context(body, { defaultPrevented: true });
     t.ok("ほかが処理したイベントは触らない", opened.length === 2);
+    context(refText);
+    t.ok("引用カードの本文（.ref-body）の上はブラウザーのメニューに譲る（長押しは字の選択）", opened.length === 2);
+    context(refText, { isTrusted: false });
+    t.ok("引用カードの本文の上の長押し（合成のイベント）も開かない", opened.length === 2);
     context(more, { clientX: 0, clientY: 0 });
     t.ok("⋯ の上の（座標の無い）メニューキー由来のイベントはキーボードの開き方（⋯ の位置に出す）", opened.length === 3 && opened[2].key === true);
     let keyPrevented = 0;

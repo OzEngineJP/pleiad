@@ -76,7 +76,7 @@ export function writeScript(dir, name, script) {
  * サーバー・WebSocket・ブラウザーを立てる。close() で全部片づける（自分で起こしたものだけ）。
  * @param {{tag?:string, env?:object, viewport?:{width:number,height:number}, throttle?:number, mobile?:boolean}} o
  */
-export async function startRig({ tag = 'rig', env = {}, viewport = { width: 1280, height: 800 }, throttle = 1, gates = false, executablePath = process.env.PW_CHROMIUM } = {}) {
+export async function startRig({ tag = 'rig', env = {}, viewport = { width: 1280, height: 800 }, throttle = 1, gates = false, executablePath = process.env.PW_CHROMIUM, seed = null } = {}) {
   fs.mkdirSync(path.join(ROOT, 'temporary'), { recursive: true });
   const base = fs.mkdtempSync(path.join(ROOT, 'temporary', `${tag}-`));
   const work = path.join(base, 'work');
@@ -90,6 +90,8 @@ export async function startRig({ tag = 'rig', env = {}, viewport = { width: 1280
     env = { ...env, PLEIAD_FAKE_GATE_DIR: dir };
   }
   try {
+    // seed: サーバーを起こす前に、データ置き場へ直に書く関数（置き場は 1 つのプロセスしか開けないので、起こした後は書けない）。返した値は rig.seeded
+    if (seed) { fs.mkdirSync(path.join(base, 'data'), { recursive: true }); rig.seeded = await seed(path.join(base, 'data')); }
     rig.server = await startServer({ dataDir: path.join(base, 'data'), env: withLegacyEnv({ PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', ...env }) });
     rig.url = `http://127.0.0.1:${rig.server.port}/?token=${rig.server.token}`;
     rig.client = await open({ ...rig.server });

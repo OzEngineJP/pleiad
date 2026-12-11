@@ -3,6 +3,9 @@
 // - ほかの返事・投稿: bot の返事と同じ Markdown。保存済みの可視化の参照の行は字で出さない（図は同じカードの下に描く）
 // - 発言へのリンクは行き先の名前だけ（引用カードの中に引用カードを入れ子にしない）
 import { renderAssistantMarkdown } from './render.mjs';
+import { esc } from './md-render.mjs';
+import { paintChecklist, setHostHtml } from './md-decorations.mjs';
+import { blocksToMarkdown } from './message-refs.mjs';
 import { paintRepliedBody, paintUserBody, presentOf } from './user-message.mjs';
 
 /**
@@ -18,4 +21,35 @@ export function paintQuoteBody(node, value, media = {}) {
     return;
   }
   paintRepliedBody(node, text, attachments, (source) => renderAssistantMarkdown(source, value.references, 'names'), media);
+}
+
+/**
+ * ページのカードの本文。ブロックを会話と同じ Markdown に直して同じ描き方（renderAssistantMarkdown。表・コード・✓/○ のチェックも同じ）で描く。
+ * 画像は本文の中の元の位置に .ref-inimg で挟む（畳んだ間は高さ 0。開くと右の小さな画像と入れ替わる）。
+ * 画像で区切られた前後は別々に Markdown にする（表・箇条書きは画像をまたがない）。
+ * 読めた画像の src は paintPageImages（web/md-decorations.mjs）で入れる。ここでは置き場（src の無い img）まで作る
+ * @param {HTMLElement} node 本文を入れる枠
+ * @param {{ body?: object[], imageIds?: string[] }} value message-refs.mjs が読んだページ
+ * @param {Record<string, string | null | undefined>} [images] もう分かっている画像（添付の id ごとの data: の URL）
+ */
+export function paintPageBody(node, value, images = {}) {
+  let html = '';
+  let run = [];
+  const flush = () => {
+    if (!run.length) return;
+    html += renderAssistantMarkdown(blocksToMarkdown(run), []);
+    run = [];
+  };
+  const inline = new Set(value.imageIds ?? []);
+  for (const block of value.body ?? []) {
+    const id = block?.type === 'image' ? block?.attrs?.attachmentId : null;
+    if (!id || !inline.has(id)) { run.push(block); continue; }
+    flush();
+    const image = images[id];
+    const src = image ? ` src="${esc(image)}"` : '';
+    html += `<div class="ref-inimg"><div class="ref-inimg-in"><img data-ref-image="${esc(id)}"${src} alt="${esc(block?.attrs?.alt)}"></div></div>`;
+  }
+  flush();
+  setHostHtml(node, html);
+  paintChecklist(node);
 }

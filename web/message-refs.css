@@ -15,14 +15,12 @@ msg-ref-card{display:contents}
 .msg-refs:not(:has(.msg-ref)){margin:0;gap:0}
 .m.user .body .msg-refs{margin-bottom:4px}
 
-.msg-ref{display:block;box-sizing:border-box;width:100%;padding:10px 12px 11px;border-radius:var(--r-m);background:var(--surface-1);color:var(--ink);text-align:left;text-decoration:none;cursor:pointer;-webkit-touch-callout:none;touch-action:manipulation;transition:background-color var(--dur-fast),transform var(--dur-fast) var(--ease-out)}
+/* カードは引用（押しても移らない。開くのはすぐ上の青いリンクの行）。指の形・押した縮み・カード全体が明るくなる変化は付けない */
+.msg-ref{display:block;box-sizing:border-box;width:100%;padding:10px 12px 11px;border-radius:var(--r-m);background:var(--surface-1);color:var(--ink);text-align:left;text-decoration:none;-webkit-touch-callout:none;touch-action:manipulation;transition:background-color var(--dur-fast)}
 .m.user .msg-ref{background:var(--surface-paper)}
 @media (hover:hover){
   .post:hover .msg-ref,.post:focus-within .msg-ref{background:var(--surface-paper)}
-  .msg-refs .msg-ref:is([data-link],.ext):hover:not(:has(.fold-fade:hover,.fold-row:hover,.ref-presents:hover)){background:var(--surface-sel)}
 }
-.msg-ref:is([data-link],.ext):active:not(:has(.fold-fade:active,.fold-row:active,.ref-presents:active)){transform:scale(.985)}
-.msg-ref:focus-visible{outline:2px solid var(--line-blue);outline-offset:2px}
 
 .ref-head{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;min-width:0;font-size:var(--fs-ui);line-height:1.4}
 .ref-av{width:20px;height:20px;border-radius:var(--r-pill);background:var(--surface-3);display:grid;place-items:center;flex:none;font-size:10px;font-weight:600;color:var(--ink);overflow:hidden}
@@ -41,7 +39,6 @@ svg.ci .sf-dot{fill:var(--surface-paper)}
 .m.user .msg-ref svg.ci .sf-dot{fill:var(--surface-paper)}
 @media (hover:hover){
   .post:hover .msg-ref svg.ci .sf-dot,.post:focus-within .msg-ref svg.ci .sf-dot{fill:var(--surface-paper)}
-  .msg-refs .msg-ref:is([data-link],.ext):hover svg.ci .sf-dot{fill:var(--surface-sel)}
 }
 
 /* 本文と図・画像は普段の発言と同じ描き方（.md-content・.present）で、共通の畳み（style.css の .fold）に一緒に入れる。
@@ -56,18 +53,16 @@ svg.ci .sf-dot{fill:var(--surface-paper)}
 .msg-ref .ref-presents .present-visualization.visualize-seamless{margin:0}
 .msg-ref .ref-presents .present-visualization.visualize-seamless:is(:hover,:focus-within,.point){box-shadow:none}
 :is(.col-lane,#thread .mw-body) .msg-ref .present-tools .visualize-widen{display:none}
-/* 畳みの手がかり（薄くなった所・シェブロン）を押している間は、カードの「押したら移る」面にしない。シェブロンの面はカードの面の 1 段上 */
+/* 畳みのシェブロンの面はカードの面の 1 段上 */
 .msg-ref .fold-btn:hover,.msg-ref .fold:has(>.fold-controls>.fold-fade:hover) .fold-btn{background:var(--surface-2)}
 .m.user .msg-ref .fold-btn:hover,.m.user .msg-ref .fold:has(>.fold-controls>.fold-fade:hover) .fold-btn,
 .post:hover .msg-ref .fold-btn:hover,.post:hover .msg-ref .fold:has(>.fold-controls>.fold-fade:hover) .fold-btn{background:var(--surface-1)}
 
-/* 消えた・見る権限が無い・別の Pleiad・違うワークスペース・古くて引けない: 印と弱い字の 1 行。
-   消えた・見る権限が無いは押しても移らない。別の Pleiad は外のブラウザーで開き、違うワークスペース・古くて引けないは開けば移る */
-.msg-ref.st{display:flex;align-items:center;gap:8px;color:var(--ink-weak);font-size:var(--fs-ui);cursor:default}
+/* 消えた・見る権限が無い・別の Pleiad・違うワークスペース・古くて引けない: 印と弱い字の 1 行（引用。開くのはすぐ上の青いリンクの行） */
+.msg-ref.st{display:flex;align-items:center;gap:8px;color:var(--ink-weak);font-size:var(--fs-ui)}
 .msg-ref.st svg.i{width:var(--icon);height:var(--icon)}
 .msg-ref.st .gone{font-style:italic}
 .msg-ref.st.ext .gone{font-style:normal}
-.msg-ref.st:is(.ext,.go){cursor:pointer}
 .ref-host{margin-left:auto;padding-left:8px;min-width:0;flex:0 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* 読み込み途中: 流れる棒（.cskel-row・.history-line と同じ流れ） */
@@ -105,11 +100,15 @@ svg.ci .sf-dot{fill:var(--surface-paper)}
 @media (hover:none){.md-ref-pv[data-state=ok] .md-att-acts{opacity:1}}
 
 /* ページへのリンクのカード（.msg-ref.page-ref）: 引用カードの形のまま、頭の行は種類の印・題（2 行まで）・置き場所（時刻は出さない）。
-   本文は最初の数段を 4 行まで薄くして切り（シェブロンは無い）、最初の画像は右に小さく出す。本文が空なら頭の行だけ。
-   承認したモック: 2026-12-11（Issue #786 の 1・2） */
-.page-ref{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-items:start}
-.page-ref>:not(.ref-thumb){grid-column:1}
-.page-ref .ref-head{flex-wrap:nowrap;align-items:flex-start}
+   本文はページの全文（長いときは 4,000 字まで）を会話のカードと同じ畳み（.fold）に入れ、本文の間も会話のカードと揃える。
+   画像のあるページは 2 列で右に小さな画像。開くと（・画像を開いた高さも含めた中身全体が畳みの上限に収まるときは最初から）右の画像を消し、画像を本文の中の元の位置に出す。
+   画像の無いページは 1 列（右の空きは取らない）。本文が空なら頭の行だけ。承認したモック: 2026-12-12 */
+.page-ref{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;transition:grid-template-columns var(--dur) var(--ease-out),column-gap var(--dur) var(--ease-out)}
+.page-ref.has-thumb{grid-template-columns:minmax(0,1fr) 72px;column-gap:12px}
+.page-ref.has-thumb:has(.ref-text:is(.expanded,.fold-fit)){grid-template-columns:minmax(0,1fr) 0px;column-gap:0}
+.page-ref>.ref-head{grid-column:1;grid-row:1;flex-wrap:nowrap;align-items:flex-start}
+.page-ref>.ref-text{grid-column:1;grid-row:2}
+.page-ref>.ref-thumb{grid-column:2;grid-row:1 / span 2}
 .page-ref .ref-head>*{line-height:20px}
 .ref-glyph{width:20px;height:20px;display:grid;place-items:center;flex:none;color:var(--ink-weak)}
 .ref-glyph svg.i{width:17px;height:17px}
@@ -117,19 +116,24 @@ svg.ci .sf-dot{fill:var(--surface-paper)}
 .page-ref .ref-src{flex:none}
 .ref-src svg.i{width:1.05em;height:1.05em;vertical-align:-.17em;margin-right:.25em}
 .page-ref .ref-text{margin-top:4px}
-.page-ref .ref-peek{max-height:4lh;overflow:hidden}
-.page-ref .ref-peek.over{-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 1.2lh),rgb(0 0 0/.12) 100%);mask-image:linear-gradient(to bottom,#000 calc(100% - 1.2lh),rgb(0 0 0/.12) 100%)}
-.page-ref .md-content :is(p,ul,ol,h3){margin:0}
-.page-ref .md-content h3{font-size:1em}
-.ref-thumb{grid-column:2;grid-row:1 / span 2;width:72px;height:72px;border-radius:var(--r-s);object-fit:cover;object-position:0 0;background:var(--surface-2);display:block}
+/* 小さな画像は列の幅いっぱい（開くと列が 0 に縮むので、画像も一緒に畳まれる） */
+.ref-thumb{width:100%;height:auto;aspect-ratio:1;border-radius:var(--r-s);object-fit:cover;object-position:0 0;background:var(--surface-2);display:block;transition:opacity var(--dur) var(--ease-out)}
+.page-ref:has(.ref-text:is(.expanded,.fold-fit)) .ref-thumb{opacity:0}
+/* 本文の中の画像（元の位置）。畳んだ間は高さ 0 に詰め、開くと 240ms で開く */
+.ref-inimg{display:grid;grid-template-rows:0fr;transition:grid-template-rows var(--dur) var(--ease-out)}
+.ref-inimg-in{overflow:hidden;min-height:0;opacity:0;transition:opacity var(--dur) var(--ease-out)}
+.ref-text:is(.expanded,.fold-fit) .ref-inimg{grid-template-rows:1fr}
+.ref-text:is(.expanded,.fold-fit) .ref-inimg-in{opacity:1}
+.ref-inimg img{display:block;max-width:100%;max-height:220px;border-radius:var(--r-s);margin:6px 0}
+/* 畳んだ間に隠れているのが画像だけのときは、切れていない字を薄くしない（隠れている画像は右の小さな画像と ⌄ で伝える） */
+.ref-text.fold-no-mask>.ref-rest{-webkit-mask-image:none;mask-image:none}
+.ref-inimg img:not([src]){width:min(100%,352px);aspect-ratio:8/5;max-height:220px;object-fit:cover;background:var(--surface-2);font-size:0}
 /* 読み込み途中: 出来上がりと同じ並び（印・題・場所・本文 4 行分）。場所はリンクから分かるので先に出す */
 .page-ref.ld .ref-head{align-items:center}
 .page-ref.ld .ref-bar.c{width:18px;height:18px;margin:1px;border-radius:5px}
 .page-ref.ld .ref-head .ref-bar:not(.c){width:8em}
 .page-ref .ref-lines{display:grid;grid-auto-rows:1lh;gap:0;margin-top:4px;font-size:var(--fs-body);line-height:1.6;align-items:center}
 .page-ref .ref-lines .ref-bar{height:10px}
-/* 押せないカード（リモートのホストの PC のページ。見るだけ） */
-.page-ref.view{cursor:default}
 /* 入力欄の札のページの印 */
 .ref-l1 .ref-glyph{width:16px;height:16px}
 .ref-l1 .ref-glyph svg.i{width:15px;height:15px}
@@ -138,7 +142,7 @@ svg.ci .sf-dot{fill:var(--surface-paper)}
 @media (max-width:700px){
   .ref-head .ref-src{flex-basis:100%;padding-left:26px}
   .ref-head .ref-time+.ref-src::before,.ref-head .ref-name+.ref-src::before{content:none}
-  .ref-thumb{width:56px;height:56px}
+  .page-ref.has-thumb{grid-template-columns:minmax(0,1fr) 56px}
   .page-ref .ref-head{flex-wrap:wrap}
   .page-ref .ref-name{flex:1 1 0}
 }

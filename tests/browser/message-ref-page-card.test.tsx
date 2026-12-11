@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // ページへのリンクのカード（web/ui/history/MessageRefs.tsx）と、ページの頭の「会話に戻る」（web/ui/workspace-pages/BackToChat.tsx）。
-// カードは画面に映ってから読み（覚えている中身は待たずに出す）、押すとアプリの中でページを開き、Ctrl・中ボタンは外のブラウザーで開く。
+// カードは画面に映ってから読み（覚えている中身は待たずに出す）。カードは引用（押しても開かない。開くのはすぐ上の青いリンクの行）。
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
@@ -44,9 +44,46 @@ const PAGE = {
   ],
   references: { attachments: { 'img-1': { mediaType: 'image/png', size: 100 } } },
 };
+const IMAGE_PAGE = {
+  id: 'pg-images', title: '画像のあるページ', kind: 'page',
+  blocks: [
+    { type: 'paragraph', content: [text('画像の前')] },
+    { type: 'image', attrs: { attachmentId: 'img-1' } },
+    { type: 'paragraph', content: [text('画像の間')] },
+    { type: 'image', attrs: { attachmentId: 'img-2' } },
+    { type: 'paragraph', content: [text('画像の後')] },
+    { type: 'image', attrs: { attachmentId: 'img-3' } },
+  ],
+  references: { attachments: {
+    'img-1': { mediaType: 'image/png', size: 100 },
+    'img-2': { mediaType: 'image/png', size: 100 },
+    'img-3': { mediaType: 'image/png', size: 100 },
+  } },
+};
+const CHECKS = {
+  id: 'pg-checks', title: 'やること', kind: 'page',
+  blocks: [
+    { type: 'checklistItem', attrs: { checked: true }, content: [text('済んだもの')] },
+    { type: 'checklistItem', attrs: { checked: false }, content: [text('これから')] },
+  ],
+  references: {},
+};
+const WITH_LINK = {
+  id: 'pg-link', title: 'リンクのあるページ', kind: 'page',
+  blocks: [
+    { type: 'paragraph', content: [text('頭の段')] },
+    { type: 'paragraph', content: [{ type: 'text', text: '詳細', marks: [{ type: 'link', attrs: { href: 'https://example.com' } }] }] },
+    { type: 'paragraph', content: [text('3 行目')] },
+    { type: 'paragraph', content: [text('4 行目')] },
+    { type: 'paragraph', content: [text('5 行目')] },
+    { type: 'paragraph', content: [text('6 行目')] },
+  ],
+  references: {},
+};
 const refuse = (code: string) => Object.assign(new Error(code), { code });
 
 let readPage: ReturnType<typeof vi.fn>;
+let readAttachment: ReturnType<typeof vi.fn>;
 let openPage: ReturnType<typeof vi.fn>;
 let navigate: ReturnType<typeof vi.fn>;
 const pageUrl = (id: string) => `${location.origin}/#pleiad/pages/${id}`;
@@ -54,15 +91,21 @@ const pageUrl = (id: string) => `${location.origin}/#pleiad/pages/${id}`;
 function configure(extra: Record<string, unknown> = {}) {
   readPage = vi.fn(async ({ pageId }: { pageId: string }) => {
     if (pageId === 'pg-1') return PAGE;
+    if (pageId === 'pg-images') return IMAGE_PAGE;
+    if (pageId === 'pg-checks') return CHECKS;
+    if (pageId === 'pg-link') return WITH_LINK;
     if (pageId === 'pg-deny') throw refuse('FORBIDDEN');
     if (pageId === 'pg-flaky') throw refuse('RELAY_TIMEOUT');
     throw refuse('NOT_FOUND');
   });
+  readAttachment = vi.fn(async ({ attachmentId }: { attachmentId: string }) => ({
+    mediaType: 'image/png', bytes: attachmentId === 'img-2' ? 'aW1nMg' : attachmentId === 'img-3' ? 'aW1nMw' : 'iVBOR',
+  }));
   openPage = vi.fn();
   navigate = vi.fn();
   configureMessageRefs({
     local: () => true, workspace: () => null, viewHost: () => ({ hostId: 'local', sessionId: null }), hostName: () => null,
-    readPage, readAttachment: async () => ({ mediaType: 'image/png', bytes: 'iVBOR' }), pagesWorkspace: async () => null,
+    readPage, readAttachment, pagesWorkspace: async () => null,
     openPage, navigate, viewAddress: (mark: { uuid: string | null }) => ({ sessionId: 'sess-1', uuid: mark.uuid }),
     ...extra,
   });
@@ -103,10 +146,37 @@ test('ページのカードは画面に映るまで読まず、読み込み中�
   show();
   expect(readPage).toHaveBeenCalledTimes(1);
   expect(await screen.findByText('設計メモ')).toBeTruthy();
-  expect(host.querySelector('.page-ref h3')?.textContent).toBe('目的');
-  expect(host.querySelector('.page-ref .ref-peek p')?.textContent).toBe('本文の一行目');
+  expect(host.querySelector('.page-ref .ref-body h1')?.textContent).toBe('目的');
+  expect(host.querySelector('.page-ref .ref-body p')?.textContent).toBe('本文の一行目');
   expect(host.querySelector<HTMLImageElement>('.ref-thumb')?.src).toBe('data:image/png;base64,iVBOR');
   expect(host.querySelector('.ref-time')).toBeNull();
+});
+
+test('たたんだ間は本文の画像を読まず、右の小さな画像だけを読む', async () => {
+  place('msg-ref-card', pageUrl('pg-images'));
+  show();
+  await screen.findByText('画像のあるページ');
+
+  expect(readAttachment).toHaveBeenCalledTimes(1);
+  expect(readAttachment).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: 'img-1' }));
+  expect(readAttachment).not.toHaveBeenCalledWith(expect.objectContaining({ attachmentId: 'img-2' }));
+  expect(readAttachment).not.toHaveBeenCalledWith(expect.objectContaining({ attachmentId: 'img-3' }));
+});
+
+test('開くと本文の画像を読む', async () => {
+  const host = place('msg-ref-card', pageUrl('pg-images'));
+  show();
+  await screen.findByText('画像のあるページ');
+  expect(readAttachment).not.toHaveBeenCalledWith(expect.objectContaining({ attachmentId: 'img-2' }));
+
+  readAttachment.mockClear();
+  fireEvent.click(host.querySelector<HTMLElement>('.fold-btn')!);
+  await vi.waitFor(() => expect(readAttachment).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: 'img-2' })));
+  await vi.waitFor(() => expect(readAttachment).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: 'img-3' })));
+  await vi.waitFor(() => expect(host.querySelector<HTMLImageElement>('.ref-inimg img[data-ref-image="img-2"]')?.src)
+    .toBe('data:image/png;base64,aW1nMg'));
+  await vi.waitFor(() => expect(host.querySelector<HTMLImageElement>('.ref-inimg img[data-ref-image="img-3"]')?.src)
+    .toBe('data:image/png;base64,aW1nMw'));
 });
 
 test('覚えているページは、映るのを待たずにすぐ出す', async () => {
@@ -120,31 +190,63 @@ test('覚えているページは、映るのを待たずにすぐ出す', async
   expect(readPage).toHaveBeenCalledTimes(1);
 });
 
-test('押すとアプリの中でページを開き、リンクを載せた発言を「会話に戻る」の行き先に覚える', async () => {
+test('カードは引用: 押しても Enter でも Ctrl・中ボタンでも開かず、畳んだ本文は inert にしない（字を選べる）', async () => {
   const host = place('msg-ref-card', pageUrl('pg-1'));
   show();
   await screen.findByText('設計メモ');
-  const card = host.querySelector<HTMLElement>('.page-ref[role="link"]')!;
-  expect(card.getAttribute('aria-label')).toBe('chat.refs.openPage');
+  const card = host.querySelector<HTMLElement>('.page-ref')!;
+  expect(card.getAttribute('role')).toBeNull();
+  expect(card.getAttribute('tabindex')).toBeNull();
+  expect(card.dataset.link).toBeUndefined();
 
   fireEvent.click(card);
-  expect(openPage).toHaveBeenCalledWith('pg-1', null);
-  expect(getReturn()).toEqual({ sessionId: 'sess-1', uuid: 'u-from' });
+  fireEvent.click(card, { ctrlKey: true });
+  fireEvent(card, new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
+  fireEvent.keyDown(card, { key: 'Enter' });
+  expect(openPage).not.toHaveBeenCalled();
   expect(openExternalLink).not.toHaveBeenCalled();
+  expect(getReturn()).toBeNull();
+
+  // 畳んだ本文の字は選べる（inert にしない）
+  const rest = host.querySelector<HTMLElement>('.ref-rest')!;
+  expect((rest as unknown as { inert: boolean }).inert).toBe(false);
 });
 
-test('Ctrl・⌘ を押しながら・中ボタンでは、外のブラウザーで開く', async () => {
-  const host = place('msg-ref-card', pageUrl('pg-1'));
+test('⌄ で開き、畳んだ中のリンクにフォーカスが来たら動きなしで開く', async () => {
+  const host = place('msg-ref-card', pageUrl('pg-link'));
   show();
-  await screen.findByText('設計メモ');
-  const card = host.querySelector<HTMLElement>('.page-ref[role="link"]')!;
+  await screen.findByText('リンクのあるページ');
+  const fold = host.querySelector('.ref-text')!;
+  const rest = host.querySelector('.ref-rest')!;
+  expect(fold.classList.contains('expanded')).toBe(false);
 
-  fireEvent.click(card, { ctrlKey: true });
-  fireEvent.click(card, { metaKey: true });
-  fireEvent(card, new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
-  expect(openExternalLink).toHaveBeenCalledTimes(3);
-  expect(openExternalLink).toHaveBeenCalledWith(pageUrl('pg-1'));
-  expect(openPage).not.toHaveBeenCalled();
+  // 畳んだ中のリンクに Tab が止まった（focusin）→ 動きなしで開く
+  const link = rest.querySelector('a')!;
+  expect(link).not.toBeNull();
+  fireEvent.focusIn(link);
+  expect(fold.classList.contains('expanded')).toBe(true);
+
+  // 一度畳み直して、⌄ でも開く
+  const btn = host.querySelector<HTMLElement>('.fold-btn')!;
+  expect(btn).not.toBeNull();
+  fireEvent.click(btn);   // 開いている → 閉じる
+  expect(fold.classList.contains('expanded')).toBe(false);
+  fireEvent.click(btn);   // 開く
+  expect(fold.classList.contains('expanded')).toBe(true);
+  expect(btn.getAttribute('aria-expanded')).toBe('true');
+});
+
+test('ページのチェックの項目は、会話と同じ ✓ / ○ の印（.ck）で出す', async () => {
+  const host = place('msg-ref-card', pageUrl('pg-checks'));
+  show();
+  await screen.findByText('やること');
+  const list = host.querySelector('.ref-body ul.ck')!;
+  expect(list).not.toBeNull();
+  expect(list.querySelectorAll('li.done').length).toBe(1);
+  expect(list.querySelectorAll('li.todo').length).toBe(1);
+  expect(list.querySelectorAll('.mk').length).toBe(2);
+  expect(list.textContent).toContain('済んだもの');
+  expect(list.textContent).toContain('これから');
 });
 
 test('消えたページ・見る権限の無いページは札にし、読めなかったページはカードを出さない', async () => {
@@ -171,7 +273,7 @@ test('ほかの PC の会話の中のページは、その PC から読み、見
   show();
   await screen.findByText('設計メモ');
   expect(readPage).toHaveBeenCalledWith({ pageId: 'pg-1', place: 'pc', hostId: 'host-b', sessionId: 'sess-b' });
-  const card = host.querySelector<HTMLElement>('.page-ref.view')!;
+  const card = host.querySelector<HTMLElement>('.page-ref')!;
   expect(card.getAttribute('role')).toBeNull();
   fireEvent.click(card);
   expect(openPage).not.toHaveBeenCalled();

@@ -7,17 +7,19 @@
 // カードの本文は普段の発言と同じ描き方（web/quote-body.mjs）。ただし発言へのリンクは行き先の名前だけにし、カードの中にカードを入れ子にしない。
 // @ の印・検索の当たりの印は付けない。図・画像の提示は履歴と同じ PresentContents（HistoryBodies の present と同じ枠）。
 // 入力欄の札の 2 行目は 1 行の字（同じ描き方から記号を抜いた字）。図だけの発言は棒グラフの印と図の題
-// ページへのリンクのカードは、同じ引用カードの形に、ページの印・題・置き場所・最初の数段・最初の画像を載せる。
-// ページは画面に映ってから読む（覚えている中身は待たずに出す）。押すとアプリの中でページを開き、Ctrl・中ボタンは外のブラウザー
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from 'react';
+// カードは引用（押しても Enter でも移らない。開くのはすぐ上の青いリンクの行）。字は畳んだままでも選べる（inert にしない）。
+// ページへのリンクのカードは、同じ引用カードの形に、ページの印・題・置き場所・本文（4,000 字まで）・最初の画像を載せ、
+// 会話のカードと同じ畳み（web/fold.mjs）に入れる。開くと右の小さな画像を消し、画像を本文の中の元の位置に出す。
+// ページは画面に映ってから読む（覚えている中身は待たずに出す）
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { hostOf, registerRefPreview, subscribeWaits, toggleRefDetail, waitsSnapshot } from '../composer/waits-hub.mjs';
 import type { MountRoot } from '../entry';
-import { cachedMessageRef, justOpenedMenu, knownPlace, openMessageRef, pagePlaceOf, parseMessageLink, resolveMessageRef, resolvePlace, shortAddress, whenText } from '../../message-refs.mjs';
+import { cachedMessageRef, knownPlace, pagePlaceOf, parseMessageLink, resolveMessageRef, resolvePageImage, resolvePlace, shortAddress, whenText } from '../../message-refs.mjs';
 import { markdownPlainLine } from '../../render.mjs';
-import { paintQuoteBody } from '../../quote-body.mjs';
+import { pageImageMeasureTargets, paintPageImages, refFoldMeasure } from '../../md-decorations.mjs';
+import { paintPageBody, paintQuoteBody } from '../../quote-body.mjs';
 import { mountFold } from '../../fold.mjs';
 import { botIcon as botIconNode } from '../../channels/bot-icon.mjs';
-import { openExternalLink } from '../../link-open.mjs';
 import { cloudIcon, fileIcon, imageIcon, linkIcon, monitorIcon, openInBrowserIcon, tableIcon, trashIcon, visualizeIcon } from '../../icons.mjs';
 import { Button } from '../components/Button';
 import { Glyph } from '../components/Glyph';
@@ -46,6 +48,8 @@ export type RefValue = {
   page?: boolean; kind?: 'page' | 'row' | 'database'; where?: 'pc' | 'plus';
   /** ページの最初の数段と、右に出す最初の画像（data: の URL） */
   peek?: PeekEntry[]; image?: string | null;
+  /** ページの本文のブロック（4,000 字まで）と、続きがある印。imageIds は本文に出せる画像の添付、images は読み済みの data: URL（最初は右の小さな画像だけ） */
+  body?: Loose[]; truncated?: boolean; imageId?: string | null; imageIds?: string[]; images?: Record<string, string>;
   /** ほかの PC のページ（見るだけ。押しても開かない） */
   view?: boolean;
   /** 違うワークスペースのページで、今の画面のまま知らせる（デスクトップ版。住所は出さない） */
@@ -67,6 +71,7 @@ function foldKeyOf(host: HTMLElement, href: string) {
 const botIcon = botIconNode as (bot: unknown, className: string, variant?: number | null) => Node;
 const resolveRef = resolveMessageRef as (ref: Ref) => Entry<RefValue>;
 const resolveName = resolvePlace as (ref: Ref) => Entry<string | null>;
+const resolveImage = resolvePageImage as (ref: Ref, attachmentId: string) => Entry<string | null>;
 
 const X_PATH = '<path d="M6 6l12 12M18 6L6 18"/>';
 /** ボットの顔の大きさ（web/channels/bot-icon.mjs の 20 の形） */
@@ -80,9 +85,6 @@ const NEAR_VIEW = '200px 0px';
 
 const plainHead = markdownPlainLine as (text: string, references?: string[]) => string;
 type Fold = ReturnType<typeof mountFold>;
-
-/** カードの本文・図の中の、押して使うもの（リンク・コードのコピー・図・画像の拡大・畳みの操作）。押しても元の発言へは移らない */
-const BODY_CONTROLS = '.ref-text :is(a, button, md-code-copy, .present, .msg-att-zoom, .fold-fade, .fold-row)';
 
 /**
  * 中身を引く（同じリンクは 1 回だけ。載せた部品の href は変わらない）。arrived は待ってから届いた（出てくる動きを付ける）。引けなければ failed。
@@ -245,54 +247,74 @@ function remeasure(host: HTMLElement, rest: HTMLElement, fold: Fold) {
   // 開いている間・開閉の動きの途中（高さが途中の値）は測らない
   if (fold.isOpen() || !rest.isConnected || !rest.clientHeight || rest.getAnimations().length) return;
   host.classList.remove('fold-fit');
-  const needed = rest.scrollHeight > rest.clientHeight + 1;
-  host.classList.toggle('fold-fit', !needed);
-  rest.inert = needed;
+  // 本文の中の画像を開いた高さも含めた中身全体が、畳みの上限に収まるかで決める
+  const { opened, closed, limit } = refFoldMeasure(rest);
+  host.classList.toggle('fold-fit', !(opened > limit + 1));
+  // 画像を詰めた中身が上限に収まるときは字は切れていないので、引用カードでは切れた字を薄くする mask を外す（共通の .fold は変えない）
+  host.classList.toggle('fold-no-mask', !(closed > limit + 1));
 }
 
-/** 本文と図・画像。全体を共通の畳み（web/fold.mjs）に入れる */
-function QuoteText({ value, foldKey, sessionId }: { value: RefValue; foldKey: () => string | null; sessionId?: string }) {
-  const body = useRef<HTMLDivElement>(null);
+/** 引用カードの本文を入れる共通の畳み。カードの字は畳んだままでも選べるよう、inert にしない */
+function RefFold({ foldKey, children, onRevealChange }: { foldKey: () => string | null; children: React.ReactNode; onRevealChange?: (revealed: boolean) => void }) {
   const [fold, setFold] = useState<Fold | null>(null);
   const mount = useCallback((rest: HTMLDivElement | null) => {
     const host = rest?.parentElement;
     if (!rest || !host) return;
     // 測るのは自分で（共通の測りは、畳む動きの途中の高さを「収まる」と取り違えるため。見えるようになった時・中身の高さが変わった時に測る）
-    const control = mountFold(host, rest);
+    const control = mountFold(host, rest, { inert: false });
+    const tell = () => onRevealChange?.(control.isOpen() || host.classList.contains('fold-fit'));
     const remember = control.subscribe(() => {
       const key = foldKey();
-      if (!key) return;
-      if (control.isOpen()) openFolds.set(key, true);
-      else openFolds.delete(key);
+      if (key) {
+        if (control.isOpen()) openFolds.set(key, true);
+        else openFolds.delete(key);
+      }
+      tell();
     });
     const key = foldKey();
     if (key && openFolds.has(key)) control.open(false);
     setFold(control);
     const content = rest.firstElementChild;
-    const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(() => remeasure(host, rest, control)) : null;
+    const watching = new WeakSet<Element>();
+    let watch: ResizeObserver | null = null;
+    const measure = () => {
+      if (watch) for (const img of pageImageMeasureTargets(rest)) {
+        if (!watching.has(img)) { watching.add(img); watch.observe(img); }
+      }
+      remeasure(host, rest, control);
+      tell();
+    };
+    watch = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
     watch?.observe(rest);
     if (content) watch?.observe(content);
+    measure();
     return () => { remember(); watch?.disconnect(); control.destroy(); };
-  }, [foldKey]);
-  // 本文は普段の発言と同じ載せ方（web/quote-body.mjs）。画像は引用元の会話のホストから読む（web/host-media.mjs）
-  useLayoutEffect(() => {
-    if (body.current) paintQuoteBody(body.current, value, { sessionId: sessionId ?? null });
-  }, [value, sessionId]);
-  const presents = value.presents ?? [];
+  }, [foldKey, onRevealChange]);
   return <div className="ref-text">
     <div className="ref-rest" ref={mount}>
-      <div className="ref-content">
-        <div ref={body} className="ref-body md-content" />
-        {presents.length ? <div className="ref-presents">{presents.map((event, index) => <PresentFigure key={index} event={event} />)}</div> : null}
-      </div>
+      <div className="ref-content">{children}</div>
     </div>
     {fold && <div className="fold-controls"><FoldControls fold={fold} more={t('chat.message.showMore')} less={t('chat.message.showLess')} /></div>}
   </div>;
 }
 
+/** 本文と図・画像。全体を共通の畳み（web/fold.mjs）に入れる */
+function QuoteText({ value, foldKey, sessionId }: { value: RefValue; foldKey: () => string | null; sessionId?: string }) {
+  const body = useRef<HTMLDivElement>(null);
+  // 本文は普段の発言と同じ載せ方（web/quote-body.mjs）。画像は引用元の会話のホストから読む（web/host-media.mjs）
+  useLayoutEffect(() => {
+    if (body.current) paintQuoteBody(body.current, value, { sessionId: sessionId ?? null });
+  }, [value, sessionId]);
+  const presents = value.presents ?? [];
+  return <RefFold foldKey={foldKey}>
+    <div ref={body} className="ref-body md-content" />
+    {presents.length ? <div className="ref-presents">{presents.map((event, index) => <PresentFigure key={index} event={event} />)}</div> : null}
+  </RefFold>;
+}
+
 function RefCard({ href, host }: { href: string; host: HTMLElement }) {
   const [ref] = useState(() => parseMessageLink(href) as Ref | null);
-  if (ref?.pageId) return <PageCard target={ref} host={host} />;
+  if (ref?.pageId) return <PageCard target={ref} host={host} href={href} />;
   return <MessageCard target={ref} href={href} host={host} />;
 }
 
@@ -303,12 +325,11 @@ function MessageCard({ target: ref, href, host }: { target: Ref | null; href: st
   if (!ref || failed) return null;
   if (!value) return <LoadingCard target={ref} />;
 
-  const { go, enter } = cardOpener(host, () => openMessageRef(ref));
   const arrive = arrived ? ' arrive' : '';
-  if (value.state !== 'ok') return <StatusCard target={ref} value={value} arrive={arrive} go={go} enter={enter} />;
+  if (value.state !== 'ok') return <StatusCard target={ref} value={value} arrive={arrive} />;
 
-  return <div className={`msg-ref${arrive}`} role="link" tabIndex={0} data-link={ref.href}
-    aria-label={t('chat.refs.open', { name: value.name, place: value.place })} onClick={go} onKeyDown={enter}>
+  // カードは引用。押しても Enter でも移らない（開くのはすぐ上の青いリンクの行）
+  return <div className={`msg-ref${arrive}`}>
     <div className="ref-head">
       <Avatar value={value} />
       <span className="ref-name">{value.name}</span>
@@ -319,40 +340,18 @@ function MessageCard({ target: ref, href, host }: { target: Ref | null; href: st
   </div>;
 }
 
-/**
- * カードを押したときの動き。押したら open（元の発言へ移る・ページを開く）。投稿を押したときの動きには渡さない。
- * 長押しでメニューを開いた直後と、書いている途中の欄の中では動かない。本文の中のリンク・コピーは、普段の発言と同じ動き（カードの動きにしない）
- */
-function cardOpener(host: HTMLElement, open: () => void) {
-  const go = (e: MouseEvent | KeyboardEvent) => {
-    if ((e.target as Element | null)?.closest?.(BODY_CONTROLS)) return;
-    e.stopPropagation();
-    e.preventDefault();
-    if (justOpenedMenu() || host.closest('[contenteditable="true"]')) return;
-    open();
-  };
-  const enter = (e: KeyboardEvent) => { if (e.key === 'Enter' && e.target === e.currentTarget) go(e); };
-  return { go, enter };
-}
+type StatusProps = { target: Ref; value: RefValue; arrive: string };
 
-type StatusProps = { target: Ref; value: RefValue; arrive: string; go: (e: MouseEvent | KeyboardEvent) => void; enter: (e: KeyboardEvent) => void };
-
-/** 状態の札のカード。消えた・見る権限が無いは押しても移らない。別の Pleiad は外のブラウザーで開き、違うワークスペース・古くて引けないは開けば移る */
-function StatusCard({ target: ref, value, arrive, go, enter }: StatusProps) {
+/** 状態の札のカード。引用なので押しても移らない（開くのはすぐ上の青いリンクの行。別の Pleiad なら外のブラウザーで開く） */
+function StatusCard({ target: ref, value, arrive }: StatusProps) {
   const status = statusOf(value);
   if (value.state === 'ext') {
-    return <a className={`msg-ref st ext${arrive}`} href={ref.href} target="_blank" rel="noopener noreferrer nofollow" title={t('chat.refs.openExternal')}
-      onClick={(e) => {
-        e.stopPropagation();
-        e.preventDefault();
-        if (!justOpenedMenu()) openExternalLink(ref.href);
-      }}>
+    return <div className={`msg-ref st ext${arrive}`}>
       {status.mark}<span className="gone">{status.text}</span>
       <span className="md-att-up-host ref-host">{value.host ?? ref.host}</span>
-    </a>;
+    </div>;
   }
-  if (!status.go) return <div className={`msg-ref st${status.gone ? ' gone' : ''}${arrive}`}>{status.mark}<span className="gone">{status.text}</span></div>;
-  return <div className={`msg-ref st go${arrive}`} role="link" tabIndex={0} data-link={ref.href} onClick={go} onKeyDown={enter}>
+  return <div className={`msg-ref st${status.gone ? ' gone' : ''}${status.go ? ' go' : ''}${arrive}`}>
     {status.mark}<span className="gone">{status.text}</span>
     {status.host ? <span className="md-att-up-host ref-host">{status.host}</span> : null}
   </div>;
@@ -374,72 +373,75 @@ function PageLoadingCard({ target, box }: { target: Ref; box?: (el: HTMLDivEleme
   </div>;
 }
 
-/** ページの最初の数段。普段の発言と同じ字の描き方（.md-content）で、4 行を超えた分は薄くして切る */
-function PagePeek({ peek }: { peek: PeekEntry[] }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [over, setOver] = useState(false);
+/**
+ * ページの本文。ブロックを会話と同じ Markdown に直して同じ描き方（renderAssistantMarkdown。表・コード・✓/○ のチェックも同じ）で描く。
+ * 画像は本文の中の元の位置に .ref-inimg で挟む（畳んだ間は高さ 0。開くと右の小さな画像と入れ替わる）。
+ * 読むのは開いた（・畳まずに出す）とき。読み終わるまでは同じ位置に場所を取る。
+ * 画像で区切られた前後は別々に Markdown にする（表・箇条書きは画像をまたがない）
+ */
+function PageBody({ value, foldKey, target }: { value: RefValue; foldKey: () => string | null; target: Ref }) {
+  const body = useRef<HTMLDivElement>(null);
+  const [revealedFor, setRevealedFor] = useState<RefValue | null>(null);
+  const revealed = revealedFor === value;
+  const reveal = useCallback((yes: boolean) => { if (yes) setRevealedFor(value); }, [value]);
+  const baseImages = useMemo(() => {
+    const first = value.imageId && value.image ? { [value.imageId]: value.image } : {};
+    return { ...(value.images ?? {}), ...first };
+  }, [value]);
+  const [loadedState, setLoadedState] = useState<{ value: RefValue; images: Record<string, string | null> }>({ value, images: {} });
+  const loaded = useMemo(() => (loadedState.value === value ? loadedState.images : {}), [loadedState, value]);
+  const images = useMemo(() => ({ ...baseImages, ...loaded }), [baseImages, loaded]);
+  const requested = useRef<{ value: RefValue; ids: Set<string> } | null>(null);
+
+  useEffect(() => {
+    if (!revealed) return;
+    if (requested.current?.value !== value) requested.current = { value, ids: new Set() };
+    const done = requested.current.ids;
+    let live = true;
+    for (const id of value.imageIds ?? []) {
+      if (baseImages[id] || done.has(id)) continue;
+      done.add(id);
+      void resolveImage(target, id).promise.then((url) => {
+        if (!live) return;
+        setLoadedState((state) => {
+          const current = state.value === value ? state.images : {};
+          return { value, images: { ...current, [id]: url } };
+        });
+      });
+    }
+    return () => { live = false; };
+  }, [revealed, target, value, baseImages]);
+
   useLayoutEffect(() => {
-    const el = box.current;
-    if (el) setOver(el.scrollHeight > el.clientHeight + 1);
-  }, [peek]);
-  return <div className="ref-text">
-    <div ref={box} className={`ref-peek md-content${over ? ' over' : ''}`}>
-      {peek.map((entry, index) => {
-        switch (entry.kind) {
-          case 'h': return <h3 key={index}>{entry.text}</h3>;
-          case 'ul': return <ul key={index}>{entry.items.map((item, at) => <li key={at}>{item}</li>)}</ul>;
-          case 'ol': return <ol key={index} start={entry.start}>{entry.items.map((item, at) => <li key={at}>{item}</li>)}</ol>;
-          // チェックの段は、会話の箇条書きと同じ点で出す（覗きでは済んだかどうかまでは見せない）
-          case 'check': return <ul key={index}><li>{entry.text}</li></ul>;
-          default: return <p key={index}>{entry.text}</p>;
-        }
-      })}
-    </div>
-  </div>;
+    if (body.current) paintPageBody(body.current, value, baseImages);
+  }, [value, baseImages]);
+
+  useLayoutEffect(() => {
+    if (body.current) paintPageImages(body.current, images);
+  }, [images, value]);
+
+  return <RefFold foldKey={foldKey} onRevealChange={reveal}><div ref={body} className="ref-body md-content" /></RefFold>;
 }
 
-/** ページへのリンクのカード。押すとアプリの中でページを開き、Ctrl・⌘・中ボタンは外のブラウザーで開く。ほかの PC のページは見るだけ */
-function PageCard({ target: ref, host }: { target: Ref; host: HTMLElement }) {
+/** ページへのリンクのカード。引用（押しても開かない。開くのはすぐ上の青いリンクの行）。本文は会話のカードと同じ畳みに入れる */
+function PageCard({ target: ref, host, href }: { target: Ref; host: HTMLElement; href: string }) {
+  const foldKey = useCallback(() => foldKeyOf(host, href), [host, href]);
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const { value, arrived, failed } = useSeenRef(ref, box);
   if (failed || value?.state === 'none') return null;
   if (!value) return <PageLoadingCard target={ref} box={setBox} />;
 
-  const { go, enter } = cardOpener(host, () => openMessageRef(ref, host));
   const arrive = arrived ? ' arrive' : '';
-  if (value.state !== 'ok') return <StatusCard target={ref} value={value} arrive={arrive} go={go} enter={enter} />;
+  if (value.state !== 'ok') return <StatusCard target={ref} value={value} arrive={arrive} />;
 
-  const head = <div className="ref-head">
-    <span className="ref-glyph"><Glyph markup={pageGlyph(value.kind)} /></span>
-    <span className="ref-name">{value.name}</span>
-    {value.place ? <PagePlace where={value.where} name={value.place} /> : null}
-  </div>;
-  const body = <>
-    {head}
-    {value.peek?.length ? <PagePeek peek={value.peek} /> : null}
+  return <div className={`msg-ref page-ref${value.image ? ' has-thumb' : ''}${arrive}`}>
+    <div className="ref-head">
+      <span className="ref-glyph"><Glyph markup={pageGlyph(value.kind)} /></span>
+      <span className="ref-name">{value.name}</span>
+      {value.place ? <PagePlace where={value.where} name={value.place} /> : null}
+    </div>
+    {value.body?.length ? <PageBody value={value} foldKey={foldKey} target={ref} /> : null}
     {value.image ? <img className="ref-thumb" src={value.image} alt="" /> : null}
-  </>;
-  if (value.view) return <div className={`msg-ref page-ref view${arrive}`}>{body}</div>;
-
-  // Ctrl・⌘ を押しながら・中ボタン: 外のブラウザーで開く（リンクと同じ）
-  const click = (e: MouseEvent) => {
-    if (e.button === 0 && (e.ctrlKey || e.metaKey)) {
-      e.stopPropagation();
-      e.preventDefault();
-      if (!justOpenedMenu()) openExternalLink(ref.href);
-      return;
-    }
-    go(e);
-  };
-  const middle = (e: MouseEvent) => {
-    if (e.button !== 1) return;
-    e.stopPropagation();
-    e.preventDefault();
-    openExternalLink(ref.href);
-  };
-  return <div className={`msg-ref page-ref${arrive}`} role="link" tabIndex={0} data-link={ref.href}
-    aria-label={t('chat.refs.openPage', { name: value.name, place: value.place })} onClick={click} onAuxClick={middle} onKeyDown={enter}>
-    {body}
   </div>;
 }
 
