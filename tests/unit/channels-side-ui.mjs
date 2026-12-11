@@ -7,6 +7,7 @@ import { sideChannels, botState, tabDots, channelNameRows, postRows, showDetail,
 import { createSideTabs } from '../../web/channels/side-tabs.mjs';
 import { createThreadIndex } from '../../web/channels/thread-index.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
+import { createNativeNavigation } from '../../web/view-address.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 import { setReducedMotion } from '../../web/motion.mjs';
 import { parseTerms } from '../../web/session-find.mjs';
@@ -240,6 +241,7 @@ export default async function (t) {
       });
       const actions = createChannelActions(router.requestHost);
       let channelsHost = null;
+      const navigated = [];
       const ui = setupChannels({
         ...actions,
         createDeleteConfirmation: (h) => { channelsHost = h; return {}; },
@@ -247,7 +249,7 @@ export default async function (t) {
         noteView() {},
         onOpenView() {},
         openSidebar() {},
-        navigate() {},
+        navigate(address) { navigated.push(address); },
         side: {},
         state: { sessions: [], backends: [] },
       }, { legacyEvents: false });
@@ -260,7 +262,6 @@ export default async function (t) {
       await ui.toggleArchiveChannel({ id: 'c-b', hostId: 'host-b', archivedAt: null });
       await ui.show({ kind: 'channel', id: 'c-local' });
       await channelsHost.invoke('channels.read', { channelId: 'c-local' });
-      ui.dispose();
 
       t.ok('setupChannels は viewHostId がほかのホストのとき host.invoke をルーター経由でそのホストへ送り、内側の args に外側の hostId を混ぜない',
         remoteCalls.length === 3
@@ -269,6 +270,46 @@ export default async function (t) {
         && remoteCalls[2].hostId === 'host-b' && remoteCalls[2].args.op === 'channels.archive' && remoteCalls[2].args.args.on === true
         && localCalls.length === 1 && localCalls[0].args.op === 'channels.read' && localCalls[0].args.args.channelId === 'c-local',
         JSON.stringify({ localCalls, remoteCalls }));
+
+      // ほかのホストのチャンネルの流れからスレッドを開く（要約の行・「スレッドで返信」は host.openThread を呼ぶ）。
+      // 開く先に hostId が無いと、移動は URL の経路を通り、show が hostId 無しで呼ばれてスレッドの読み込みが手元の PC へ行く（手元に無いチャンネルで失敗する）
+      navigated.length = 0;
+      await ui.show({ kind: 'channel', id: 'c-b', hostId: 'host-b' });
+      channelsHost.openThread('c-b', 't-b');
+      await ui.show({ kind: 'channel', id: 'c-local' });
+      channelsHost.openThread('c-local', 't-local');
+      t.ok('ほかのホストのチャンネルから開くスレッドは、そのホストの hostId を添えて移る。手元のチャンネルからは今までどおり hostId を添えない',
+        navigated.length === 2
+        && navigated[0].channelId === 'c-b' && navigated[0].threadId === 't-b' && navigated[0].hostId === 'host-b'
+        && navigated[1].channelId === 'c-local' && navigated[1].threadId === 't-local' && !('hostId' in navigated[1]),
+        JSON.stringify(navigated));
+
+      // 移った先: hostId のある行き先は URL の経路（hostId を持たず、show が手元の面として開く）を通らず、そのホストの面として開く
+      const routes = [];
+      const hostViews = [];
+      const nav = createNativeNavigation({
+        navigate: (route) => { routes.push(route); },
+        setTab() {}, openSession: async () => false, openChannels: async () => false,
+        openHostView: (address) => { hostViews.push(address); return true; },
+      });
+      nav.open(navigated[0]);
+      t.ok('ほかのホストのスレッドへの移動は URL の経路を通らず、そのホストの面（hostId・threadId 付き）として開く',
+        routes.length === 0 && hostViews.length === 1
+        && hostViews[0].hostId === 'host-b' && hostViews[0].channelId === 'c-b' && hostViews[0].threadId === 't-b',
+        JSON.stringify({ routes, hostViews }));
+      // そのホストの面として開いた後のスレッドの読み込み（channels.read）は、手元ではなくそのホストへ行く
+      await ui.show({ kind: 'channel', id: 'c-b', ...(hostViews[0]?.hostId ? { hostId: hostViews[0].hostId } : {}) });
+      remoteCalls.length = 0;
+      localCalls.length = 0;
+      await channelsHost.invoke('channels.read', { channelId: 'c-b', threadId: 't-b' });
+      t.ok('ほかのホストの面では、スレッドの読み込み（channels.read）は手元ではなくそのホストへ行く',
+        remoteCalls.length === 1 && remoteCalls[0].hostId === 'host-b' && remoteCalls[0].args.op === 'channels.read' && localCalls.length === 0,
+        JSON.stringify({ localCalls, remoteCalls }));
+      ui.dispose();
+      const threadSrc = read('web/channels/thread.mjs');
+      t.ok('スレッドの中から移る先（閉じる・作ったスレッド・分かれ道）は、今の面のホストを添える口（navigateHere）を通る',
+        !/host\.navigate\(\{\s*kind:\s*'channel'/.test(threadSrc) && (threadSrc.match(/navigateHere\(\{\s*kind:\s*'channel'/g) ?? []).length === 4,
+        threadSrc.match(/host\.navigate\([^)]*\)/g)?.join(' | '));
 
       let fallbackHost = null;
       const fallbackBase = [];
