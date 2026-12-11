@@ -164,7 +164,7 @@ try {
 
   // ---- 状態の削除は確かめずに動かし、元に戻せる
   await group(doing.id).locator('.bd-sec-head').hover();
-  await group(doing.id).locator('.bd-ib').click();
+  await group(doing.id).locator('.bd-ib:not(.bd-new)').click();
   await page.locator(`${menu} .li`, { hasText: 'この状態を削除' }).click();
   const toast = page.locator('.file-toast');
   await toast.locator('.file-toast-text', { hasText: '「進行中」を削除しました' }).waitFor();

@@ -52,12 +52,26 @@ export function isHostWideWriteOp(op) {
 const BOT_USE_OPS = new Set(['bots.wake', 'bots.routing']);
 
 /**
- * bot の作成・設定・削除の操作か（docs/decisions/bot-settings-org-admins.md）。共有ホストのメンバー（持ち主ではない人・その人のターンで動く AI）が
- * 呼んだら、Plus の名簿で組織の owner・admin と確かめられたときだけ通し、ほかは ORG_ADMIN_ONLY で断る。ホストのオーナーには掛けない
+ * bot の作成・設定・削除の操作か（docs/decisions/bot-settings-org-admins.md）。組織のワークスペースでは、誰が呼んでも
+ * （ホストのオーナー・メンバー・その人のターンで動く AI）Plus の名簿で組織の owner・admin と確かめられたときだけ通し、ほかは ORG_ADMIN_ONLY で断る
  */
 export function isBotManageOp(op) {
   if (!op || typeof op.id !== 'string' || !op.id.startsWith('bots.')) return false;
   return op.risk !== 'read' && !BOT_USE_OPS.has(op.id);
+}
+
+/**
+ * 組織のワークスペース（workspaceId が null でない）での bot の作成・設定・削除を、名簿の役割で確かめられなければ ORG_ADMIN_ONLY で断る。
+ * 個人のワークスペースは見ない。canManage は bot の管理の操作のときだけ呼ぶ（読む操作で名簿を読みに行かない）
+ * @param {object} op
+ * @param {string|null} workspaceId
+ * @param {() => Promise<boolean>|boolean} canManage
+ * @param {string} [locale]
+ */
+async function refuseBotManage(op, workspaceId, canManage, locale) {
+  if (workspaceId === null || workspaceId === undefined || !isBotManageOp(op)) return;
+  if (await canManage()) return;
+  throw new OpError('ORG_ADMIN_ONLY', agentT(locale, 'ops.errors.ORG_ADMIN_ONLY', { id: op.id }));
 }
 
 /** 会話を名指す、最上位の入力の欄（sessionIds・parentSessionIds は配列） */
@@ -297,20 +311,18 @@ export function narrowNotifications(inbox, visible) {
  * @param {object} [o.belongings] createBelongingsScope の belongings（渡せば ctx.workspaceScope を渡す）
  * @param {(workspaceId: string|null) => object} [o.statusesFor] そのワークスペースに狭めた ctx.statuses
  * @param {boolean} [o.nonOwner] 共有ホストのメンバー（ホストのオーナーではない人）の画面か
- * @param {string|null} [o.memberUid] nonOwner のときの、その人の Plus の uid（actorOf の actorUid）
+ * @param {string|null} [o.actorUid] 画面を操作する人の Plus の uid（メンバーはその人、オーナーはホストのアカウント）
  * @param {(workspaceId: string|null, uid: string) => Promise<boolean>} [o.canManageBots] その組織の owner・admin か（Plus の名簿）。
- *   渡さない・uid が無いときは、メンバーの bot の作成・設定・削除を断る
+ *   組織のワークスペースでは、渡さない・uid が無いときは bot の作成・設定・削除を断る
  * @param {string} [o.locale]
  */
-export function createFixedScopeNarrow({ workspaceId, delegation, access, belongings, statusesFor = null, nonOwner = false, memberUid = null, canManageBots = null, locale }) {
+export function createFixedScopeNarrow({ workspaceId, delegation, access, belongings, statusesFor = null, nonOwner = false, actorUid = null, canManageBots = null, locale }) {
   return async (actor, args, op) => {
+    await refuseBotManage(op, workspaceId, () => Boolean(actorUid && canManageBots) && canManageBots(workspaceId, actorUid), locale);
     // 共有ホストのメンバー（ホストのオーナーではない人）が、入っていないワークスペースの会話を id で名指したら、
     // 無い会話と同じ SESSION_NOT_FOUND で断る（在ることを明かさない）。オーナーは断らない（次の行へ進む）
     if (nonOwner) {
       if (isHostWideWriteOp(op)) throw new OpError('HOST_OWNER_ONLY', agentT(locale, 'ops.errors.HOST_OWNER_ONLY', { id: op.id }));
-      if (isBotManageOp(op) && !(memberUid && canManageBots && await canManageBots(workspaceId, memberUid))) {
-        throw new OpError('ORG_ADMIN_ONLY', agentT(locale, 'ops.errors.ORG_ADMIN_ONLY', { id: op.id }));
-      }
       const outside = await firstOutsideSession(args, await access(workspaceId));
       if (outside) throw new OpError('SESSION_NOT_FOUND', agentT(locale, 'ops.errors.SESSION_NOT_FOUND', { id: outside }));
     }
@@ -343,8 +355,8 @@ export function createFixedScopeNarrow({ workspaceId, delegation, access, belong
  *   個人の AI が無い会話を名指しても通ってしまう。渡せば、AI が routines.create・update の trigger.scope.sessionIds に無い会話を入れたとき、
  *   ほかの所の会話と同じ SESSION_NOT_FOUND で断る（在るか無いかが所の外から分からないように）
  * @param {(actor: object, workspaceId: string|null) => Promise<boolean>} [o.isNonOwner] 共有ホストのメンバーのターンで動く AI か
- * @param {(actor: object, workspaceId: string|null) => Promise<boolean>} [o.canManageBots] isNonOwner が真の主体が、その組織の owner・admin か（Plus の名簿）。
- *   渡さないときは、メンバーの bot の作成・設定・削除を断る
+ * @param {(actor: object, workspaceId: string|null) => Promise<boolean>} [o.canManageBots] 主体（AI はそのターンを始めた人、ほかはホストのオーナー）が、
+ *   その組織の owner・admin か（Plus の名簿）。組織のワークスペースでは、渡さないときは bot の作成・設定・削除を断る
  * @param {string} [o.locale] 断るときの文の言語
  * @returns {(actor: object, args: object, op?: object) => Promise<{ actorWorkspaceId: string|null, sessions: object, app: object, delegation?: object,
  *   sessionInWorkspace?: (id: string) => Promise<boolean> }>}
@@ -353,14 +365,10 @@ export function createOpsNarrow({ workspaceOfActor, access, sessionsFor, appFor,
   return async (actor, args, op) => {
     const workspaceId = (await workspaceOfActor(actor, op)) ?? null;
     const agent = actor?.by === 'agent';
-    const hostWide = isHostWideWriteOp(op);
-    const botManage = isBotManageOp(op);
-    if (isNonOwner && (hostWide || botManage) && await isNonOwner(actor, workspaceId)) {
-      if (hostWide) throw new OpError('HOST_OWNER_ONLY', agentT(locale, 'ops.errors.HOST_OWNER_ONLY', { id: op.id }));
-      if (!(canManageBots && await canManageBots(actor, workspaceId))) {
-        throw new OpError('ORG_ADMIN_ONLY', agentT(locale, 'ops.errors.ORG_ADMIN_ONLY', { id: op.id }));
-      }
+    if (isNonOwner && isHostWideWriteOp(op) && await isNonOwner(actor, workspaceId)) {
+      throw new OpError('HOST_OWNER_ONLY', agentT(locale, 'ops.errors.HOST_OWNER_ONLY', { id: op.id }));
     }
+    await refuseBotManage(op, workspaceId, () => Boolean(canManageBots) && canManageBots(actor, workspaceId), locale);
     let allowed;
     const allowedHere = async () => (allowed ??= await access(workspaceId));
     if (agent) {

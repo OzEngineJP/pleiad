@@ -597,8 +597,10 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
           if (!r && !th && root.author?.kind === 'system') continue;
           const lastAt = Math.max(root.at, r?.lastAt ?? 0);
           const readAt = Math.max(channelRead, th?.readAt ?? 0);
+          // autoTitle: 根の投稿の 1 行目から作る題。流れの投稿の下は、題がこれと違うときだけ題を出す（web/channels/foot-title.mjs）
+          const auto = autoTitle(root, titleBots);
           rows.push({
-            channelId: channel.id, threadId: root.id, title: th?.title || autoTitle(root, titleBots), rootAt: root.at, lastAt, count: r?.count ?? 0,
+            channelId: channel.id, threadId: root.id, title: th?.title || auto, autoTitle: auto, rootAt: root.at, lastAt, count: r?.count ?? 0,
             unread: (r?.lastAt ?? 0) > readAt || isUnreadCompletion(r?.completedAt, readAt), state: th?.state ?? 'idle', ...(th?.live ? { live: clone(th.live) } : {}),
             // 一時チャットのスレッドはチャットと同じ状態の名前（status）、チャンネルのスレッドはワークスペースの状態の組の id（statusId。'' = 状態なし）
             ...(statusful

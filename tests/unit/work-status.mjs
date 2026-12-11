@@ -1,5 +1,5 @@
 import { behindOfTasks, liveTasksOf, threadActivity, todoWaitShown, createClientWorkStatus } from '../../web/work-status.mjs';
-import { sidebarRows } from '../../web/sidebar-rows.mjs';
+import { sidebarRows, threadMarkState } from '../../web/sidebar-rows.mjs';
 export const name = 'work-status';
 export const title = '端末の待ち受けをAIの結果待ちとして表示しない・ToDo の返事待ちを「回答待ち」にする';
 export default function (t) {
@@ -32,6 +32,25 @@ export default function (t) {
     [], () => false);
   t.ok('スレッドの行: 待ちが全部回答待ちなら回答待ち、承認待ちが混ざれば承認待ち', projection.answerWaitIds.has('thread:c1:t1') && projection.waitingIds.has('thread:c1:t2')
     && !projection.answerWaitIds.has('thread:c1:t2'), JSON.stringify([...projection.answerWaitIds]));
+
+  // チャンネルの画面（投稿の足元・ボード）の印: 脇のスレッドの行と同じ状態を threadMarkState で 1 つ作る
+  const markState = { runningIds: new Set(['q1']), waitingIds: new Set(['q2', 'ap']), answerWaitIds: new Set(['q2']), bgWaiting: new Map([['q3', 2]]) };
+  const runMarks = threadMarkState({ sessions: { b1: 'q1' }, unread: true }, markState);
+  t.ok('印: 走っている会話があれば弧（未読より強い）', runMarks.kind === 'running' && runMarks.activityKind === 'running' && runMarks.unread);
+  const sat = threadMarkState({ sessions: { b1: 'q3' } }, markState);
+  t.ok('印: 応答が終わっても委譲した子が動いていれば衛星（件数つき）', sat.kind === 'behind' && sat.behind === 2);
+  const both = threadMarkState({ sessions: { b1: 'q1', b2: 'ap' } }, markState);
+  t.ok('印: 承認待ちと走っているのは両方持つ（◆ が弧を隠さない）', both.waiting && both.running && both.kind === 'waiting' && both.activityKind === 'running' && !both.answerWait);
+  t.ok('印: 中の待ちが全部回答待ちなら回答待ち', threadMarkState({ sessions: { b1: 'q2' } }, markState).answerWait === true);
+  const failedMarks = threadMarkState({ sessions: {}, state: 'failed' }, markState);
+  t.ok('印: 最後のターンの失敗は注意の印（止まったと同じ）', failedMarks.kind === 'stopped' && failedMarks.stopped.failed === true);
+  t.ok('印: 人が止めたものは止まった印', threadMarkState({ sessions: {}, stopped: { by: 'me', at: 1 } }, markState).kind === 'stopped');
+  t.ok('印: 終われば消える（古い state:waiting は見ない）',
+    threadMarkState({ sessions: { b1: 'done' }, state: 'idle' }, markState).kind === null
+    && threadMarkState({ sessions: { b1: 'done' }, state: 'waiting' }, markState).kind === null);
+  t.ok('印: ほかのホストの行は行の state・live から読む',
+    threadMarkState({ sessions: {}, live: { b: 'waiting' } }, {}, { remote: true }).kind === 'waiting'
+    && threadMarkState({ sessions: {}, state: 'working' }, {}, { remote: true }).kind === 'running');
 
   const thread = { sessions: { a: 'reply', b: 'child', c: 'child' } };
   const work = { runningIds: new Set(['reply']), waitingIds: new Set(['child']), bgWaiting: new Map([['child', 2]]) };

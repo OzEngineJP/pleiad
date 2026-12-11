@@ -523,8 +523,10 @@ export default async function (t) {
     const homeRoom = await channels.ensureHome();
     // サーバー（core/server.mjs の opsBelongings）と同じく、一時チャットは個人のものだが home の印を付ける
     const homeAware = { ...belongings, channel: async (id) => (id === homeRoom.id ? { workspaceId: null, home: true } : belongings.channel(id)) };
+    // 画面の人は組織の管理者とする（bot の管理の名簿の確認は tests/unit/shared-host.mjs が見る。ここは所の関所だけを見る）
     const humanScreen = (ws) => ({ ...deps, routines: routinesDep, actorWorkspaceId: ws,
-      narrow: createFixedScopeNarrow({ workspaceId: ws, belongings: homeAware, locale: 'ja', delegation: undefined, access: async () => () => true }) });
+      narrow: createFixedScopeNarrow({ workspaceId: ws, belongings: homeAware, locale: 'ja', delegation: undefined, access: async () => () => true,
+        actorUid: 'user-org-admin', canManageBots: async () => true }) });
     const onTeam = (id, args) => run(HUMAN, id, args, humanScreen(TEAM));
     const onMe = (id, args) => run(HUMAN, id, args, humanScreen(null));
     const writeCounts = () => JSON.stringify([writes, rw]);

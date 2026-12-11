@@ -113,11 +113,20 @@
 .ts-status.working{color:var(--ink)}
 .ts-status.waiting{color:var(--ink-mark)}
 .ts-status.failed{color:var(--ink-strong);font-weight:700}
-.ts-mark{font-size:9px;line-height:1}
+.ts-marks{display:inline-flex;align-items:center;gap:2px;flex:none}   /* 脇の行と同じ部品（◆・弧・衛星・注意の三角） */
 .ts-files{flex:none;white-space:nowrap;color:var(--ink-weak)}
+/* 題のある要約（承認済み（2026-12-11））: 上の行に題（太字・1 行で切る）、下の行に今の要約。2 行で 1 つのボタン。
+   ホバー・押したときは 2 行をまとめて面 2 で包む（角丸 14） */
+.thread-summary.titled{display:inline-grid;grid-template-columns:minmax(0,auto);justify-items:start;flex:0 1 auto;padding:4px 10px 3px 8px;border-radius:var(--r-m)}
+.thread-summary:active{background:var(--surface-2)}
+.ts-title{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:17px;font-weight:600;color:var(--ink)}
+.ts-line{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%}
 /* 投稿の足（要約の行と状態の札）。札は状態なしでは出さない（web/ui/channels/ThreadFoot.tsx） */
 .post-foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;min-width:0}
 .post-foot .thread-summary{margin-top:0}
+/* 題の付いた足では札を折り返さず（高さを増やさない）、題のほうを縮める。札は返信の行の高さに揃える */
+.post-foot:has(> .titled){flex-wrap:nowrap;align-items:flex-end}
+.post-foot:has(> .titled) > .ts-chip{flex:none;margin-bottom:2px}
 .dom-mount{display:contents}
 .ts-chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px 0 7px;border-radius:var(--r-pill);background:var(--surface-1);color:var(--ink);font-size:var(--fs-xs);cursor:pointer;white-space:nowrap;
   transition:background-color var(--dur-fast) var(--ease-out)}
@@ -130,8 +139,9 @@
 .post-body.preview.cut{max-height:var(--preview-h);overflow:hidden;cursor:pointer;
   -webkit-mask-image:linear-gradient(#000 calc(100% - 1.3em),transparent);mask-image:linear-gradient(#000 calc(100% - 1.3em),transparent)}
 
-/* ---- ホバーの道具（リアクション・スレッドで返信・⋯）。タッチは長押しのメニュー */
-.post-tools{position:absolute;top:-12px;right:10px;display:flex;gap:2px;padding:2px;background:var(--surface-paper);border-radius:var(--r-pill);box-shadow:0 4px 16px var(--shadow);
+/* ---- ホバーの道具（リアクション・スレッドで返信・⋯）。タッチは長押しのメニュー。
+   スクロールの入れ物の上端で欠ける投稿だけ、欠ける分を --tools-drop で下げる（web/channels/post-tools-fit.mjs） */
+.post-tools{position:absolute;top:calc(-12px + var(--tools-drop,0px));right:10px;display:flex;gap:2px;padding:2px;background:var(--surface-paper);border-radius:var(--r-pill);box-shadow:0 4px 16px var(--shadow);
   opacity:0;pointer-events:none;transition:opacity var(--dur-fast) var(--ease-out);z-index:3}
 .post:hover .post-tools,.post:focus-within .post-tools{opacity:1;pointer-events:auto}
 .post-tool{background:transparent;width:28px;height:28px;border-radius:var(--r-pill);display:inline-grid;place-items:center;color:var(--ink-weak);cursor:pointer;font-size:15px;line-height:1}
@@ -315,8 +325,8 @@ body.channels #cbox .recall-open{display:none}
 /* ==================== チャンネルのボード（web/ui/channels/ChannelBoard.tsx・ChannelViewSwitch.tsx。docs/design-system.md「チャンネルのボード」） ====================
    投稿の列・入力欄と同じ #chFeed の中に置き、[data-view=board] で入れ替える。列・節の面は明: 面 1・暗: 面 2、重ねている間は面 3。カードは一段明るい面 */
 /* 頭（.top）はデッキが流れの面の中へ移すことがあるので残す */
-.ch-feed[data-view=board] > :not(.bd-host,.top){display:none}
-.ch-feed:not([data-view=board]) > .bd-host{display:none}
+.ch-feed[data-view=board] > :not(.bd-host,.bd-compose,.top){display:none}
+.ch-feed:not([data-view=board]) > :is(.bd-host,.bd-compose){display:none}
 .bd-host{flex:1;min-height:0;display:flex}
 .bd-wrap{position:relative;flex:1;min-width:0;min-height:0;display:flex}
 
@@ -364,6 +374,39 @@ button.bd-col-head{cursor:pointer}
 .bd-slot:not(.open,.closing),.bd-slot.shut{margin-bottom:calc(-1 * var(--bd-gap))}
 .bd-slot.open{opacity:.55}
 
+/* ---- 新しいスレッド。頭の右端の ＋（⋮ と同じ .bd-ib の形で、いつも出す。行き先の間は押した形 = 面 3）→ ボードの下にいつもの入力欄 */
+.bd-acts{display:flex;align-items:center;gap:2px;flex:none}
+.bd-ib.bd-new{opacity:1}
+.bd-ib.bd-new[aria-expanded=true]{background-color:var(--surface-3);color:var(--ink)}
+/* 置き場。行き先の列・節の先頭に高さ 0 から開く（.bd-slot と同じ面・不透明度）。書くと不透明にして 1 行目を弱い字で出す */
+.bd-draft{flex:none;display:grid;grid-template-rows:0fr;opacity:0;margin-bottom:calc(-1 * var(--bd-gap));
+  transition:grid-template-rows var(--dur) var(--ease-out),opacity var(--dur) var(--ease-out),margin-bottom var(--dur) var(--ease-out)}
+.bd-draft.open{grid-template-rows:1fr;opacity:.55;margin-bottom:0}
+.bd-draft.open.filled,.bd-draft.done{opacity:1}
+.bd-draft-in{min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.bd-card.ghost{min-height:40px;cursor:default}
+.bd-card.ghost.row{min-height:36px;display:block}
+.bd-card.ghost .bd-t{color:var(--ink-weak)}
+.bd-card:is(.ghost,.pend){cursor:default}
+.bd-card:is(.ghost,.pend):hover{box-shadow:none}
+/* 送ったカードの時刻の場所: 150ms 待っても行が届かなければ回る印（--dur-pend-wait。待ってから一度に出す） */
+.bd-pend{--dur-pend-wait:150ms;display:inline-grid;place-items:center;opacity:0;animation:bd-pend-in 0s var(--dur-pend-wait) forwards}
+.bd-pend svg.arc{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;animation:bd-spin var(--dur-spin) linear infinite}
+@keyframes bd-pend-in{to{opacity:1}}
+@keyframes bd-spin{to{transform:rotate(360deg)}}
+/* ボードの下の入力欄（#chFeedComposer を移して入れる）。＋ で高さ 0 から開き、中身は 8px 下から。投稿の列の上に重ねる形（style.css）はやめて、ボードの下に並べる */
+.bd-compose{flex:none;display:grid;grid-template-rows:0fr;transition:grid-template-rows var(--dur) var(--ease-out)}
+.bd-compose.open{grid-template-rows:1fr}
+.bd-compose-in{min-height:0;overflow:hidden}
+.bd-compose #chFeedComposer{position:relative;background:none;pointer-events:auto;opacity:0;transform:translateY(8px);visibility:hidden;
+  transition:opacity var(--dur) var(--ease-out),transform var(--dur) var(--ease-out),visibility 0s var(--dur)}
+.bd-compose #chFeedComposer::after{content:none}
+.bd-compose.open #chFeedComposer{opacity:1;transform:none;visibility:visible;transition-delay:0s}
+/* 行き先の段: 状態の札（押すと状態の一覧）・閉じる。ボードの外では出さない */
+.bd-dest{display:flex;align-items:center;gap:6px;min-height:30px;padding:0 0 4px 8px}
+.bd-dest .btn-icon{margin-right:0}
+.ch-feed:not([data-view=board]) .bd-dest{display:none}
+
 /* ---- カード。ホバーで影、開いているものは選んだ面。掴んでいる元のカードは場所を残して消す */
 .bd-card{position:relative;flex:none;padding:10px 12px 9px;border-radius:var(--r-m);background:var(--surface-paper);cursor:pointer;
   user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation;
@@ -378,8 +421,7 @@ button.bd-col-head{cursor:pointer}
 .bd-cwd{display:inline-flex;align-items:center;gap:3px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bd-cwd svg.i{width:12px;height:12px}
 .bd-n{display:inline-flex;align-items:center;gap:3px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.bd-mk{display:inline-grid;place-items:center;min-width:12px}
-.bd-mk.waiting{color:var(--ink-mark)}
+.bd-mk{display:inline-flex;align-items:center;gap:2px;min-width:12px}   /* 脇の行と同じ部品（◆・弧・衛星・注意の三角・青い丸）を並べる */
 .bd-mk .unread-mark{width:10px;height:10px}
 .bd-when{font-variant-numeric:tabular-nums;white-space:nowrap}
 .bd-more{position:absolute;top:6px;right:6px;display:grid;place-items:center;width:28px;height:28px;border-radius:var(--r-s);background:transparent;color:var(--ink-weak);cursor:pointer;opacity:0;
@@ -446,9 +488,17 @@ button.bd-col-head{cursor:pointer}
   .bd-sec-head .bd-nm{font-size:var(--fs-ui)}
   .bd-count{font-size:var(--fs-meta)}
   .bd-ib{width:44px;height:44px;opacity:1}
+  /* ＋ は押せる範囲 44px のまま、押した形の面は 32px */
+  .bd-ib.bd-new{padding:6px;background-clip:content-box;border-radius:14px}
+  .bd-acts{gap:0}
   .bd-sec-body{--bd-gap:8px;padding:0 8px 10px}
   .bd-add{height:44px;font-size:var(--fs-ui)}
+  .bd-card.ghost,.bd-card.ghost.row{min-height:48px}
+  .bd-compose #chFeedComposer{--cpad-l:4px;--cpad-r:4px;--cpad-b:8px}
+  .bd-dest{padding:0 0 4px 10px}
+  .bd-dest .btn-icon{width:44px;height:44px}
+  .bd-dest .ts-chip{height:32px;padding:0 12px 0 10px;font-size:var(--fs-meta);gap:6px}
 }
 @media (prefers-reduced-motion:reduce){
-  .bd-slot,.bd-disc-mark > *,.top.ch-top .ch-lay-seg{transition:none}
+  .bd-slot,.bd-disc-mark > *,.top.ch-top .ch-lay-seg,.bd-compose,.bd-compose #chFeedComposer,.bd-draft,.bd-ib{transition:none}
 }

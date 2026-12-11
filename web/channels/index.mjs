@@ -300,6 +300,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     },
     /** 会話の一覧（state.sessions）が新しくなった（スレッドの文脈メーター・使用量の札を読み直す） */
     sessionsRefreshed() { each('sessionsRefreshed'); },
+    /** 走っている・待っている会話の集合が動いた（チャンネルの画面の印を、脇の行と同時に描き直す。web/channels/feed.mjs） */
+    workChanged() { each('workChanged'); },
     /** WS が戻った（スレッド・DM の ToDo を読み直す。web/channels/thread.mjs・feed.mjs） */
     reconnected() {
       each('reconnected');

@@ -2,7 +2,7 @@
 // 件数は Pleiad の会話の 100 件とは別にエージェントごとに数え、足りなければ古い方を読み足し、読み切れば止まること。
 // 自動で走った会話は数えず出さないこと。浅い読み直しが読み足した分を捨てないこと。Pleiad で続けた会話が外の印を保つこと。
 import assert from 'node:assert/strict';
-import { createSessionList, EXTERNAL_DEEPEN_GAP_MS } from '../../core/session-list.mjs';
+import { createSessionList, EXTERNAL_DEEPEN_GAP_MS, EXTERNAL_DEEPEN_RETRY_MS, searchWithExternal } from '../../core/session-list.mjs';
 
 export const name = 'external-session-list';
 export const title = '外で作った会話の一覧: 件数は別に数える・古い方を読み足す・自動で走った会話は出さない・Pleiad で続けても印が残る・数万件でも起動では読み足さず探すときだけ間を空けて読む';
@@ -209,4 +209,77 @@ export default async function (t) {
   await racing.view.ensureAll();
   t.ok('途中で読み切れば、そこで止まる（700 件: 500 → 1000 の 1 回で終わり、間は空けない）',
     raced.asked.join() === '500,1000' && racedPauses.length === 0 && racing.view.externalMore(100_000) === false, `${raced.asked.join()} / ${racedPauses.length}`);
+
+  // ---- 古い方が読めない（深い読みが投げる）: 頼み直さない。前の版は読み切っていない扱いのまま externalMore が true で、
+  // 画面が一覧の終わりで 4 秒ごとに続きを頼み、そのたびに同じ深い読みをやり直した
+  const broken = fakeAgent('codex', manyRows);
+  const shallow = broken.listNativeSessions;
+  broken.listNativeSessions = async (limit) => {
+    if (limit > 500) { broken.asked.push(limit); throw new Error('Incomplete thread list'); }
+    return shallow(limit);
+  };
+  const failing = await build(broken);
+  await failing.view.ensureExternal(1000);
+  t.ok('深い読みが投げても、ensureExternal は投げずに終わる', broken.asked.join() === '500,1000', broken.asked.join());
+  t.ok('読めない深さがあれば、続きは無いものとして画面に頼ませない', failing.view.externalMore(1000) === false);
+  await failing.view.ensureExternal(1000);
+  await failing.view.ensureAll();
+  t.ok('読めなかった深さを頼み直さない（画面の読み足し・探すときの読み込みとも）', broken.asked.join() === '500,1000', broken.asked.join());
+  await failing.view.reconcile();
+  t.ok('ふだんの読み直し（500 件）は続け、読み込んだ行も残る', broken.asked.join() === '500,1000,500'
+    && failing.view.list({ externalLimit: 10_000 }).filter(external).length === 500, broken.asked.join());
+  // ふだんの読み直しは読み切ったかを読み直した深さで決め直す。読めなかった深さの覚えまで消すと、10 秒ごとに画面がまた頼み、同じ深い読みが投げ続ける
+  await failing.view.ensureExternal(1000);
+  t.ok('ふだんの読み直しの後も、読めなかった深さは頼み直さず、続きは無いものとして出す',
+    failing.view.externalMore(1000) === false && broken.asked.join() === '500,1000,500', broken.asked.join());
+
+  // ---- 一度だけ投げた（一時的な失敗）: 読み切りとは分ける。待ちの間は頼み直さず、検索は部分結果。待ちが明ければ読み足す
+  // 前の版は、1 回の失敗で読み切ったものとして扱い、次に起動するまで古い方を読まず、検索も「全部探した」と返した
+  let clock = 1_000_000;
+  const flaky = fakeAgent('codex', manyRows);
+  const healthy = flaky.listNativeSessions;
+  let failOnce = true;
+  flaky.listNativeSessions = async (limit) => {
+    if (limit === 2000 && failOnce) { failOnce = false; flaky.asked.push(limit); throw new Error('Incomplete thread list'); }
+    return healthy(limit);
+  };
+  const searched = [];
+  const backendsOf = new Map([[flaky.id, flaky]]);
+  const once = createSessionList({
+    backends: [flaky], backendOf: id => backendsOf.get(id),
+    compose: (b, info = {}, meta, id) => ({ id, backend: b.id, title: info.title ?? null, lastModified: info.lastModified ?? null, origin: info.origin, place: null }),
+    isInternal: () => false, checkPlace: async () => true, onExternalChange: () => {}, onPlaceChange: () => {},
+    pause: () => Promise.resolve(), now: () => clock,
+  });
+  await once.initialize({}, async () => {});
+  await once.reconcile();
+  const search = (input = { query: '外' }, workspaceId) => searchWithExternal({
+    view: once, search: async () => { searched.push(input); return { total: 0, partial: false, sessions: [] }; },
+  }, input, workspaceId);
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+
+  await once.ensureAll();
+  t.ok('一度だけ投げた: 500 → 1000 → 2000（投げた）で止まる', flaky.asked.join() === '500,1000,2000', flaky.asked.join());
+  t.ok('投げた源は、待ちの間は続きを画面に頼ませない（10 秒ごとの取り直しで頼み直さない）', once.externalMore(100_000) === false);
+  t.ok('投げた源は読み切りではない（古い方の未読が残る）', once.externalUnread() === true);
+  await once.reconcile();
+  await once.ensureExternal(100_000);
+  const heldSearch = await search();
+  await settle();
+  t.ok('待ちの間は、ふだんの読み直し（500）が通った後も、画面の読み足し・探すときの読み込みで深い読みを頼み直さない',
+    flaky.asked.join() === '500,1000,2000,500' && once.externalMore(100_000) === false, flaky.asked.join());
+  t.ok('待ちの間の会話の検索は部分結果（partial）', heldSearch.partial === true && searched.length === 1);
+  t.ok('Pleiad の会話だけを探すときは、外の未読で部分結果にしない', (await search({ query: '外', filters: { origin: 'pleiad' } })).partial === false);
+  t.ok('組織のワークスペースで探すときは、外の未読で部分結果にしない', (await search({ query: '外' }, 'ws-team')).partial === false);
+  await settle();
+
+  clock += EXTERNAL_DEEPEN_RETRY_MS;
+  t.ok('待ちが明ければ、続きがあると画面に伝える', once.externalMore(100_000) === true);
+  await search();
+  await settle();
+  await once.ensureAll();
+  t.ok('待ちが明けた後は、探すときの読み込みが、投げた深さから読み切るまで読み足す',
+    flaky.asked.join() === '500,1000,2000,500,2000,4000,8000,16000,32000' && once.list({ limit: 100_000 }).length === MANY, flaky.asked.join());
+  t.ok('読み切れば、外の未読は無く、検索は部分結果にしない', once.externalUnread() === false && (await search()).partial === false
+    && once.externalMore(100_000) === false);
 }

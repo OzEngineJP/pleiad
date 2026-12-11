@@ -191,6 +191,11 @@ CREATE TABLE IF NOT EXISTS channel_thread_reads_by (
   PRIMARY KEY (uid, thread_key)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS channel_thread_reads_by_channel ON channel_thread_reads_by (channel_id);
+-- 会話の bot の脇の記録（session_fields の 'bot'）だけの索引。値まで持つので、bot とスレッドから会話を引く問い合わせ
+-- （todoTable の threadSessions・concernSession）は表を読まずに済む。表は圧縮の記録などで数百 MB になり、索引が無いと
+-- 1 回ごとに全行をなめてイベントループを数十〜数百 ms 止めていた。式の索引にしないのは、JSON の壊れた行が 1 つでも
+-- あると索引を作れず（json_extract が投げる）、ToDo の表まで開けなくなるため。既にある置き場は次に開いたときに作る（形式番号は上げない）
+CREATE INDEX IF NOT EXISTS session_fields_bot ON session_fields (session_id, value) WHERE field = 'bot';
 `;
 /**
  * 会話の ToDo。持ち主は scope_kind・scope_id（今は 'session' と会話の ID だけ。後でプロジェクト・外のツールの
@@ -786,9 +791,13 @@ export function todoTable(db) {
         }
       });
     },
-    /** 委譲（taskId）を結んだ項目のある持ち主。thread の一覧も含む（会話ごとではない） */
-    linkedScopes() {
-      return prepared(db, "SELECT DISTINCT scope_kind AS kind, scope_id AS id FROM todos WHERE json_extract(external, '$.taskId') IS NOT NULL").all();
+    /**
+     * 委譲（taskId）を結んだ項目の持ち主と external（[{ scope: { kind, id }, external }]）。thread の一覧も含む（会話ごとではない）。
+     * 委譲が動くたびに読むので、項目の全部の列や持ち主ごとの並びは読まない（core/todos.mjs の syncTasks が、写しが古い持ち主だけ読み直す）
+     */
+    linkedItems() {
+      return prepared(db, "SELECT scope_kind, scope_id, external FROM todos WHERE json_extract(external, '$.taskId') IS NOT NULL").all()
+        .map(r => ({ scope: { kind: r.scope_kind, id: r.scope_id }, external: parseJson(r.external, null) }));
     },
     rev(kind, id) { return Number(prepared(db, 'SELECT rev FROM todo_scopes WHERE scope_kind = ? AND scope_id = ?').get(kind, id)?.rev ?? 0); },
     /** 持ち主の項目をまとめて書き替え、版を 1 つ上げる（1 つのトランザクション）。新しい版を返す */

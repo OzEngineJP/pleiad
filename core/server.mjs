@@ -105,7 +105,7 @@ import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries, withoutSummaries, summaryOf } from './compaction-history.mjs';
 import { sessionListPresentation, createListDeltas } from './session-list-delta.mjs';
 import { windowRows } from './session-list-window.mjs';
-import { createSessionList, eventForDesktop, SESSION_LIST_RECONCILE_MS } from './session-list.mjs';
+import { createSessionList, eventForDesktop, searchWithExternal, SESSION_LIST_RECONCILE_MS } from './session-list.mjs';
 import { createBulkReplies } from './bulk-replies.mjs';
 import { createContextSettings } from './context-settings.mjs';
 import { CONNECTOR_TTL_MS, connectorList, createConnectorReader, readClaudePlugins } from './context-claude-extras.mjs';
@@ -1364,6 +1364,8 @@ const testSharedHost = testSharedHostAllowed({ flag: process.env.PLEIAD_TEST_SHA
  */
 async function memberWorkspaceShared(workspace) {
   if (sharedTurns.isRemoved(workspace)) return false;
+  // 組織のクラウドのホストはその組織だけのもの（GET /v1/hosts の共有先は無い）。外された人は Plus が受け入れの券を出さないことで止まる
+  if (cloudRuntime.tenantId) return cloudRuntime.tenantId.toLowerCase() === String(workspace ?? '').toLowerCase();
   if (sharedTurns.isShared(workspace)) return true;
   await plusHost.confirmWorkspaces();
   return sharedTurns.isShared(workspace) && !sharedTurns.isRemoved(workspace);
@@ -4253,7 +4255,7 @@ async function conversationTitleOf(sessionId) {
 // externalLimit・automated: 外で作った会話を何件まで出すか・自動で走った会話も出すか（画面の一覧。core/session-list.mjs の list）。
 // 画面の一覧は、足りなければ古い方を読み足してから返す（EXTERNAL_LOAD_WAIT_MS まで待ち、間に合わなければ今ある分を返して、読み足しは続ける）。
 // 検索の索引の一覧（sessionSearch の listSessions）は、読み込み済みの分だけを返す。外の会話を古い方まで読み足すのは、
-// 人が最初に外の会話を探したとき（loadExternalForSearch）だけにして、起動の 3 秒後の裏の索引づくりでは読み足さない
+// 人が最初に外の会話を探したとき（searchSessionsIn）だけにして、起動の 3 秒後の裏の索引づくりでは読み足さない
 const EXTERNAL_LOAD_WAIT_MS = 4000;
 const EXTERNAL_LIMIT_MAX = 100_000;
 // externalWait: 読み足しを待つか。画面の最初の一覧（差分の印 since を持たない頼み）は待たずに今ある分を返し、読み足した分は sessionsChanged で届ける
@@ -6305,17 +6307,16 @@ async function createStatusGroup(status, actor, workspaceId = null) {
 }
 
 /**
- * 人が探すときに、外で作った会話を古い方まで全部読み込み始める（待たない。読み足した分は次の検索から入る）。
- * 起動の 3 秒後の裏の索引づくりはこれを呼ばない（数万件の外の会話を起動直後に読み足さない）。Pleiad の会話だけを探すときは要らない
+ * 人が探すときに、外で作った会話を古い方まで全部読み込み始め、読み込めていない分が残る間は部分結果にする（core/session-list.mjs の searchWithExternal）。
+ * 起動の 3 秒後の裏の索引づくりはこれを呼ばない（数万件の外の会話を起動直後に読み足さない）。workspaceId: そのワークスペースの会話だけ（省けば全部）
  */
-function loadExternalForSearch(input) {
-  if (input?.filters?.origin === 'pleiad') return;
-  startSessionView().then(() => sessionView.ensureAll()).catch(() => {});
-}
+const searchSessionsIn = (input, workspaceId) => searchWithExternal({
+  view: sessionView, ready: startSessionView, search: () => sessionSearch.search(input, { workspaceId }),
+}, input, workspaceId);
 
 // 操作の一覧（core/ops/）の handler へ渡す、サーバーの状態への口
 const opsApp = {
-  searchSessions: (input) => { loadExternalForSearch(input); return sessionSearch.search(input); },
+  searchSessions: (input) => searchSessionsIn(input),
   // 一時チャットの流れ（sessions.roots）: bot の会話・委譲の子・未送信を除いた会話を新しい順に。頭は検索の写しから（会話の本文を読み直さない）
   // workspaceId（2 つ目）は opsAppIn が渡す（そのワークスペースの会話だけ）
   sessionRoots: async ({ before, limit = ROOTS_DEFAULT } = {}, workspaceId = undefined) => {
@@ -6365,7 +6366,7 @@ const opsApp = {
 /** そのワークスペースに狭めた opsApp（core/ops/workspace-scope.mjs の narrow が ctx.app に重ねる）。undefined は狭めない */
 const opsAppIn = (workspaceId) => workspaceId === undefined ? opsApp : {
   ...opsApp,
-  searchSessions: (input) => { loadExternalForSearch(input); return sessionSearch.search(input, { workspaceId }); },
+  searchSessions: (input) => searchSessionsIn(input, workspaceId),
   sessionRoots: (input) => opsApp.sessionRoots(input, workspaceId),
   sentMessages: (input) => opsApp.sentMessages(input, workspaceId),
   running: (input) => opsApp.running(input, workspaceId),
@@ -7213,18 +7214,24 @@ const opsActorIsNonOwner = async (actor, workspaceId) => {
   const live = runtime.turns.get(sid);
   if (live) return Boolean(live.actor);
   if (await sessionLastActor(sid)) return true;
-  return Boolean(workspaceId && (SHARED_HOST_DECLARED || testSharedHost) && (sharedTurns.isShared(workspaceId) || sharedTurns.isRemoved(workspaceId)));
+  return Boolean(workspaceId && (SHARED_HOST_DECLARED || testSharedHost) && (sharedTurns.isShared(workspaceId) || sharedTurns.isRemoved(workspaceId) ||
+    // 組織のクラウドのホストは、その組織の会話がすべて共有の対象
+    cloudRuntime.tenantId?.toLowerCase() === String(workspaceId).toLowerCase()));
 };
 // 組織の役割（Plus の名簿）。bot の作成・設定・削除を組織の owner・admin だけにする（docs/decisions/bot-settings-org-admins.md）
 const orgRoles = createOrgRoles({ request: (method, p) => plusSession.client.request(method, p) });
 plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') orgRoles.clear(); });
-// opsActorIsNonOwner が真の AI の、ターンを始めた人が組織の owner・admin か。始めた人が分からない・会話の組織と違うときは断る側
+// 操作の主体が組織の owner・admin か。メンバーのターンの AI はターンを始めた人、ほか（持ち主のターンの AI・CLI・HTTP）はホストのオーナーの役割で見る。
+// メンバーのターンで始めた人が分からない・会話の組織と違うときと、Plus にサインインしていない（名簿を読めない）ときは断る側
 const opsActorCanManageBots = async (actor, workspaceId) => {
-  const sid = actor?.sessionId;
-  if (!sid || !workspaceId) return false;
-  const who = sharedTurns.get(sid) ?? runtime.turns.get(sid)?.actor ?? await sessionLastActor(sid);
-  if (!who?.uid || String(who.workspace ?? '').toLowerCase() !== String(workspaceId).toLowerCase()) return false;
-  return orgRoles.canManageBots(workspaceId, who.uid);
+  if (!workspaceId) return false;
+  let uid = hostOwnerUid();
+  if (await opsActorIsNonOwner(actor, workspaceId)) {
+    const sid = actor.sessionId;
+    const who = sharedTurns.get(sid) ?? runtime.turns.get(sid)?.actor ?? await sessionLastActor(sid);
+    uid = who && String(who.workspace ?? '').toLowerCase() === String(workspaceId).toLowerCase() ? who.uid : null;
+  }
+  return Boolean(uid) && orgRoles.canManageBots(workspaceId, uid);
 };
 
 const opsConversations = {
@@ -9193,7 +9200,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     ...(fixed ? { actorWorkspaceId: workspaceId,
       // nonOwner: 共有ホストのメンバーは、入っていないワークスペースの会話を名指したら断る（オーナーは断らない）
       narrow: createFixedScopeNarrow({ workspaceId, delegation, access: conversationWorkspaceAccess, belongings: opsBelongings, statusesFor: opsStatusesFor, nonOwner,
-        memberUid: actor?.actorUid ?? null, canManageBots: (ws, uid) => orgRoles.canManageBots(ws, uid), locale: lng }) } : {
+        actorUid: nonOwner ? actor?.actorUid ?? null : hostOwnerUid(), canManageBots: (ws, uid) => orgRoles.canManageBots(ws, uid), locale: lng }) } : {
       narrow: createOpsNarrow({ locale: lng, access: conversationWorkspaceAccess, sessionsFor: opsSessionsFor, appFor: opsAppIn, statusesFor: opsStatusesFor,
         delegation, workspaceOfActor: opsActorWorkspace, belongings: opsBelongings, isNonOwner: opsActorIsNonOwner, canManageBots: opsActorCanManageBots,
         // conversationWorkspaceAccess は記録に無い会話を個人に数える。無い会話を名指した個人の AI も、チームの AI と同じ SESSION_NOT_FOUND で断る

@@ -452,6 +452,18 @@ export default async function (t) {
     assert.equal(posts('/v1/cloud-runtime/model-tickets').length, 2);
     t.ok('クラウドのホストは今までの券の口を使い、別のワークスペースの会話は止める', true);
 
+    // クラウド: 共有のメンバーが始めたターンは actorUid を載せる（Plus は本人の証明が入るまで非オーナーを actor_proof_required で断る）。オーナーのターンは載せない
+    reset();
+    await cloud.authorization('fixture', signal(), { tenantId: runtime.tenantId, actorUid: 'member-2' });
+    await cloud.authorization('fixture', signal(), { tenantId: runtime.tenantId });
+    await cloud.authorization('fixture', signal(), { tenantId: runtime.tenantId, actorUid: '' });
+    const cloudBodies = posts('/v1/cloud-runtime/model-tickets').map(row => row.body);
+    assert.equal(cloudBodies.length, 3);
+    assert.equal(cloudBodies[0].actorUid, 'member-2');
+    assert.ok(!Object.hasOwn(cloudBodies[1], 'actorUid') && !Object.hasOwn(cloudBodies[2], 'actorUid'));
+    assert.deepEqual(Object.keys(cloudBodies[1]).sort(), ['cloudHostId', 'generation', 'model', 'purpose', 'source', 'tenantId']);
+    t.ok('クラウドのホストでも、メンバーのターンの券に actorUid を載せ、オーナーのターン（空を含む）は今までの欄のまま', true);
+
     // 切り替え前の Plus: 新しい口が無いので、今までと同じ要求が同じ順で出る
     //   今まで = GET /v1/tenants → POST /v1/model-tickets { tenantId, model, purpose: 'conversation' }（それ以外の要求・欄は無い）
     plus.state.modelTickets = false;
