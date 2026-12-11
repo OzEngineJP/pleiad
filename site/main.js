@@ -186,40 +186,40 @@ const io = new IntersectionObserver((entries) => {
 }, { threshold: 0.3 });
 $$('[data-reveal]').forEach((el) => io.observe(el));
 
-// 任せる: 使用量の棒が伸びてから、使う先が決まる
+// 任せる: 使用量が満ちてから決まる。出現が落ち着いてから棒を伸ばし（1.2s）、伸び切ったら飛ばす・使うを決める
 const dg = $('.dg');
 if (dg) {
   dg.addEventListener('enter', async () => {
+    await wait(reduce ? 0 : 500);
+    dg.classList.add('is-fill');
     await wait(reduce ? 0 : 1400);
     dg.classList.add('is-decided');
   }, { once: true });
 }
 
-// 外から: スマホで「許可」を押すと、ブラウザーのカードも同時に畳まれる。通話の時計は見えている間だけ進む
+// 外から: 紹介の動画の「どこからでも、続きを」と同じく、1 つの機器が 別の PC → ブラウザー → スマホ と姿を変え、
+// 同じ会話と承認のカードが残る。最後にスマホで「許可」を押すと、カードが結果の 1 行に畳まれる。動きを減らす設定では最後の形
 const devs = $('.devs');
 if (devs) {
-  if (reduce) devs.classList.add('is-ok');
-  else {
+  const at = (k) => { devs.dataset.at = k; };
+  if (reduce) {
+    at('phone');
+    devs.classList.add('is-ask', 'is-ok');
+  } else {
     devs.addEventListener('enter', async () => {
-      await wait(2400);
+      await wait(700);
+      devs.classList.add('is-ask');
+      await wait(1600);
+      at('web');
+      await wait(1900);
+      at('phone');
+      await wait(1700);
       const yes = $('.ok-yes', devs);
       yes.classList.add('is-press');
-      await wait(200);
+      await wait(220);
       yes.classList.remove('is-press');
       devs.classList.add('is-ok');
     }, { once: true });
-    const t = $('.dev-call-t', devs);
-    const [m0, s0] = t.textContent.split(':').map(Number);
-    let sec = m0 * 60 + s0;
-    let timer = 0;
-    new IntersectionObserver(([e]) => {
-      clearInterval(timer);
-      if (!e.isIntersecting) return;
-      timer = setInterval(() => {
-        sec += 1;
-        t.textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
-      }, 1000);
-    }).observe(devs);
   }
 }
 
