@@ -372,7 +372,7 @@ async function pageLinks(t) {
   t.ok('ページの画面が出る前の移りでは行き先を消さない', getReturn() !== null);
   noteRoute('pages');
   t.ok('ページの画面を出しても行き先は残る', getReturn() !== null);
-  t.ok('「会話に戻る」で元の会話の発言へ移り、行き先を消す', backToChat() === true && isDeepStrictEqual(moves, [{ sessionId: 'sess-1', uuid: 'u-from' }]) && getReturn() === null);
+  t.ok('「会話に戻る」で元の会話の発言へ移り、行き先を消す', backToChat() === true && isDeepStrictEqual(moves, [{ sessionId: 'sess-1', uuid: 'u-from', restorePosition: true }]) && getReturn() === null);
   t.ok('戻った後の「会話に戻る」は何もしない', backToChat() === false && moves.length === 1);
   openMessageRef(pageRef, from);
   noteRoute('pages');
