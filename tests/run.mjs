@@ -972,6 +972,8 @@ const SUITES = [
   './unit/compat-check.mjs',
   // 実行場所の材料（afterPack）: 公式の Node の取得と SHA-256 の照合・runtime.json・manifest.json
   './unit/pack-runtime.mjs',
+  // リリースの起動の確かめで、インストールした版の実行場所が組めるかの検査（インストーラーの選び方・手元では飛ばす）
+  './unit/release-ui-smoke-install.mjs',
   './unit/node-pty-mode.mjs',
   // 実機の確認（scripts/zero-downtime/stage1-7/）の試験用のインストール版が、利用者のインストール版と重ならない
   './unit/zdtest-isolation.mjs',

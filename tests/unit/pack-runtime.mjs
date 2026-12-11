@@ -4,6 +4,7 @@
 //   - resources\runtime と resources\app\manifest.json の中身（x64・arm64・Windows 以外）
 //   - 固定の値（版・SHA-256 の形）と、afterPack の順序
 //   - 動かさない OS・CPU の node-pty の prebuild は manifest の前に外す（NSIS が別 CPU の .exe・.dll を落とす。2026-10-06）
+//   - ほかの CPU の native パッケージ（sherpa-onnx-win-arm64 など）も外し、x64 の配布物に ARM64 の .exe・.dll が残れば止める（2026-12-11）
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -22,6 +23,12 @@ export const name = 'pack-runtime';
 export const title = '配布物の実行場所の材料: 公式の Node の取得と照合・runtime.json・manifest.json・afterPack の順序';
 
 const sha = data => crypto.createHash('sha256').update(data).digest('hex');
+/** Machine だけを持つ PE の頭（assertNoForeignArm64 が読む所） */
+const fakePe = machine => {
+  const b = Buffer.alloc(256);
+  b.writeUInt16LE(0x5a4d, 0); b.writeUInt32LE(0x80, 0x3c); b.writeUInt32LE(0x4550, 0x80); b.writeUInt16LE(machine, 0x84);
+  return b;
+};
 
 export default async function (t) {
   // ---- 固定の値
@@ -75,6 +82,13 @@ export default async function (t) {
         await fsp.writeFile(path.join(dir, 'pty.node'), prebuild);
         await fsp.writeFile(path.join(dir, 'conpty', 'conpty.dll'), prebuild);
       }
+      // CPU ごとの native パッケージ（リリースは x64 の runner に arm64 の分を --force で足すので、両方が入る）
+      for (const [pkg, files] of Object.entries({ 'sherpa-onnx-win-x64': ['sherpa-onnx.node', 'onnxruntime.dll'], 'sherpa-onnx-win-arm64': ['sherpa-onnx.node', 'onnxruntime.dll'],
+        '@koromix/koffi-win32-x64': ['koffi.node'], '@koromix/koffi-win32-arm64': ['koffi.node'] })) {
+        const dir = path.join(app, 'node_modules', ...pkg.split('/'));
+        await fsp.mkdir(dir, { recursive: true });
+        for (const file of files) await fsp.writeFile(path.join(dir, file), file.endsWith('.dll') ? fakePe(pkg.endsWith('arm64') ? 0xaa64 : 0x8664) : pkg);
+      }
       if (agent) { await fsp.mkdir(path.join(out, 'resources', 'agent-browser'), { recursive: true }); await fsp.writeFile(path.join(out, 'resources', 'agent-browser', 'agent-browser.exe'), 'agent-bin'); }
       return out;
     };
@@ -89,13 +103,31 @@ export default async function (t) {
       && runtimeJson.node.size === good.length && runtimeJson.agentBrowser.sha256 === sha('agent-bin') && runtimeJson.agentBrowser.size === 9 && runtimeJson.agentBrowser.dir === 'agent-browser');
     const manifest = await manifestLib.readManifest(path.join(out, 'resources', 'app'));
     t.ok('afterPack: resources\\app\\manifest.json は読めて、全ファイルが一致する（自身を含まない・版は package.json のもの）', manifest.appVersion === '7.1.0' && packed.manifest.buildHash === manifest.buildHash
-      && Object.keys(manifest.files).join() === 'core/server.mjs,node_modules/node-pty/prebuilds/win32-x64/conpty/conpty.dll,node_modules/node-pty/prebuilds/win32-x64/pty.node,package.json,web/a.js' && (await runtime.verifyTree(path.join(out, 'resources', 'app'), manifest, { deep: true })).ok);
+      && Object.keys(manifest.files).join() === ['core/server.mjs', 'node_modules/@koromix/koffi-win32-x64/koffi.node', 'node_modules/node-pty/prebuilds/win32-x64/conpty/conpty.dll', 'node_modules/node-pty/prebuilds/win32-x64/pty.node',
+        'node_modules/sherpa-onnx-win-x64/onnxruntime.dll', 'node_modules/sherpa-onnx-win-x64/sherpa-onnx.node', 'package.json', 'web/a.js'].join() && (await runtime.verifyTree(path.join(out, 'resources', 'app'), manifest, { deep: true })).ok);
     const prebuilds = dir => fs.readdirSync(path.join(dir, 'resources', 'app', 'node_modules', 'node-pty', 'prebuilds')).sort().join();
     t.ok('afterPack（x64）: 動かさない node-pty の prebuild（win32-arm64・darwin-arm64）は manifest の前に外し、win32-x64 は残す', packed.pruned.join() === 'darwin-arm64,win32-arm64' && prebuilds(out) === 'win32-x64');
+    const cpuPackages = dir => ['sherpa-onnx-win-x64', 'sherpa-onnx-win-arm64', '@koromix/koffi-win32-x64', '@koromix/koffi-win32-arm64'].filter(pkg => fs.existsSync(path.join(dir, 'resources', 'app', 'node_modules', ...pkg.split('/')))).join();
+    t.ok('afterPack（x64）: ほかの CPU の native パッケージ（sherpa-onnx-win-arm64・@koromix/koffi-win32-arm64）は manifest の前に外す（NSIS が arm64 の .dll を落とす。2026-12-11）',
+      packed.prunedPackages.join() === '@koromix/koffi-win32-arm64,sherpa-onnx-win-arm64' && cpuPackages(out) === 'sherpa-onnx-win-x64,@koromix/koffi-win32-x64', JSON.stringify(packed.prunedPackages));
     const outArm = await makeOut('out-arm64');
-    await packRuntime.packRuntime({ electronPlatformName: 'win32', arch: 3, appOutDir: outArm }, { config: testConfig, cacheDir, download: downloader });
+    const packedArm = await packRuntime.packRuntime({ electronPlatformName: 'win32', arch: 3, appOutDir: outArm }, { config: testConfig, cacheDir, download: downloader });
     t.ok('afterPack（arm64）: arm64 の Node を入れる', fs.readFileSync(path.join(outArm, 'resources', 'runtime', 'node.exe')).equals(armBytes) && JSON.parse(fs.readFileSync(path.join(outArm, 'resources', 'runtime', 'runtime.json'), 'utf8')).node.arch === 'arm64');
-    t.ok('afterPack（arm64）: arm64 の prebuild だけを残す', prebuilds(outArm) === 'win32-arm64');
+    t.ok('afterPack（arm64）: arm64 の prebuild と native パッケージだけを残す', prebuilds(outArm) === 'win32-arm64' && cpuPackages(outArm) === 'sherpa-onnx-win-arm64,@koromix/koffi-win32-arm64'
+      && packedArm.prunedPackages.join() === '@koromix/koffi-win32-x64,sherpa-onnx-win-x64');
+    // 外す仕組みが拾わない ARM64 の .exe・.dll が x64 の配布物に残れば、manifest を作らずに止める（arm64 の配布物では止めない）
+    const outStray = await makeOut('out-stray');
+    const strayDir = path.join(outStray, 'resources', 'app', 'node_modules', 'some-native', 'bin', 'arm64');
+    await fsp.mkdir(strayDir, { recursive: true });
+    await fsp.writeFile(path.join(strayDir, 'helper.dll'), fakePe(0xaa64));
+    await fsp.writeFile(path.join(strayDir, 'helper.node'), fakePe(0xaa64));   // .node はフィルターが掛からず落ちないので見ない
+    let stray;
+    try { await packRuntime.packRuntime({ electronPlatformName: 'win32', arch: 1, appOutDir: outStray }, { config: testConfig, cacheDir, download: downloader }); } catch (e) { stray = e; }
+    t.ok('afterPack（x64）: 外せない ARM64 の .dll が残れば、その場所を挙げて止め、manifest を書かない', /ARM64 executables .*node_modules\/some-native\/bin\/arm64\/helper\.dll$/.test(stray?.message?.split('. Remove')[0] ?? '')
+      && !/helper\.node/.test(stray?.message ?? '') && !fs.existsSync(path.join(outStray, 'resources', 'app', 'manifest.json')), String(stray?.message));
+    let strayArm = null;
+    try { await packRuntime.assertNoForeignArm64(path.join(outStray, 'resources', 'app'), 'arm64'); } catch (e) { strayArm = e; }
+    t.ok('afterPack（arm64）: arm64 の配布物の ARM64 のファイルでは止めない', strayArm === null);
     const outNoAgent = await makeOut('out-noagent', { agent: false });
     await packRuntime.packRuntime({ electronPlatformName: 'win32', arch: 1, appOutDir: outNoAgent }, { config: testConfig, cacheDir, download: downloader });
     t.ok('afterPack: agent-browser が無ければ runtime.json に載せない', !('agentBrowser' in JSON.parse(fs.readFileSync(path.join(outNoAgent, 'resources', 'runtime', 'runtime.json'), 'utf8'))));
