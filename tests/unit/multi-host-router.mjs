@@ -313,6 +313,11 @@ export default async function (t) {
         localCalls.length === 0
         && ['loadSession', 'sendMessage', 'messageAction', 'abort', 'resolvePermission', 'invoke'].every(c => remoteCalls.some(r => r.command === c))
         && httpJson.from === 'host-b' && httpJson.path === '/file-preview?path=README.md');
+      // 会話の分からない添付（チャンネルの投稿の画像など）も、ホストを指して同じ口から取れる
+      const hostRes = await router.fetchForHost('host-b', '/local-file?path=a.png&sessionId=remote-s1');
+      const hostJson = await hostRes.json();
+      t.ok('fetchForHost はホストを指して、その口の HTTP を通る（手元には届かない）',
+        localCalls.length === 0 && hostJson.from === 'host-b' && hostJson.path === '/local-file?path=a.png&sessionId=remote-s1');
 
       // 同じ sessionId が 2 台のホストにある場合でも混線しない
       router.setCurrent('host-b', 'shared-sid');

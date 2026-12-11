@@ -9,6 +9,7 @@ import { t } from './i18n.mjs';
 import { formatBytes } from './folder-upload.mjs';
 import { closeIcon, fileIcon } from './icons.mjs';
 import { openDialog, closeDialog } from './motion.mjs';
+import { hostMediaTarget, resolveHostMediaSrc } from './host-media.mjs';
 
 // i18n-dynamic: chat.attachList.origin.
 const ORIGIN_MARK = { host: '⇄', device: '▯' };
@@ -26,9 +27,10 @@ let open = null;
  *   size      バイト数 | null（分かるときだけ）
  *   status    弱い字で添える一語（「送信済み」「パスで渡した」など）| null
  * actions(item) は [{ label, run(item) }]。押すと面を閉じてから run する。
+ * media は縮小を読むホスト（web/host-media.mjs。{ hostId?, sessionId? }。省けば今開いている会話のホスト）。
  * @returns {{ close(): void, dialog: HTMLDialogElement }}
  */
-export function openAttachmentList({ anchor = null, title, items = [], actions = () => [], onClose = null }) {
+export function openAttachmentList({ anchor = null, title, items = [], actions = () => [], onClose = null, media = {} }) {
   open?.close();
   const dialog = el('dialog', 'att-list');
   const titleId = `attListTitle${Math.random().toString(36).slice(2, 8)}`;
@@ -48,7 +50,7 @@ export function openAttachmentList({ anchor = null, title, items = [], actions =
   dialog.append(inner);
 
   const close = () => { if (dialog.open) closeDialog(dialog); };
-  body.replaceChildren(...items.map(item => row(item, actions(item), close)));
+  body.replaceChildren(...items.map(item => row(item, actions(item), close, media)));
 
   closeButton.onclick = close;
   // ダイアログ自身が click の対象になるのは背後の覆いを押したときだけ（中身は inner が覆う）
@@ -69,12 +71,19 @@ export function openAttachmentList({ anchor = null, title, items = [], actions =
   return { dialog, close };
 }
 
-function row(item, actions, close) {
+function row(item, actions, close, media) {
   const r = el('div', 'att-list-row');
   r.dataset.id = item.id;
   if (item.thumb) {
     const img = el('img', 'att-list-thumb');
-    img.src = item.thumb; img.alt = ''; img.loading = 'lazy';
+    img.alt = '';
+    if (hostMediaTarget(item.thumb, media)) {
+      // ほかのホストの会話の添付は、そのホストの口から読む（web/host-media.mjs）
+      img.dataset.hostSrc = item.thumb;
+      resolveHostMediaSrc(item.thumb, media).then((src) => { img.src = src; }, () => {});
+    } else {
+      img.src = item.thumb; img.loading = 'lazy';
+    }
     r.append(img);
   } else {
     const mark = el('span', 'att-list-file');

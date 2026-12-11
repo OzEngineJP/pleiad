@@ -12,6 +12,7 @@ import { el, icon } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { formatBytes } from './folder-upload.mjs';
 import { attachmentHtml } from './user-message.mjs';
+import { setHostHtml } from './md-decorations.mjs';
 import { richFromClipboard } from './html-paste.mjs';
 import { baseName } from './file-reference.mjs';
 import { createMarkdownToolbar, mountMarkdownAttachment } from './generated/react.mjs';
@@ -84,9 +85,11 @@ export function htmlToText(html) {
  * @param {(info:object, anchor:HTMLElement) => void} [o.onZoom] 画像の縮小を押した
  * @param {(info:object, anchor:HTMLElement) => void} [o.onOpenFile] ファイルの札を押した
  * @param {(action:string, key:string) => void} [o.onAtomAction] 送信中・失敗の札のボタン（cancel / retry / remove）
+ * @param {() => { hostId?: string|null, sessionId?: string|null }} [o.mediaScope] 札の画像を読むホスト（web/host-media.mjs。省けば今開いている会話のホスト）
  */
 export function createMarkdownEditor(root, o) {
-  const opts = { pending: () => null, importImages: () => [], locale: () => 'ja', isPlain: () => false, onAtoms: () => {}, onZoom: () => {}, onOpenFile: () => {}, onAtomAction: () => {}, ...o };
+  const opts = { pending: () => null, importImages: () => [], locale: () => 'ja', isPlain: () => false, onAtoms: () => {}, onZoom: () => {}, onOpenFile: () => {}, onAtomAction: () => {}, mediaScope: () => ({}), ...o };
+  const mediaScope = () => opts.mediaScope() ?? {};
   const resolve = (path) => opts.resolve(path);
   const plain = () => Boolean(opts.isPlain());
   const history = createHistory();
@@ -431,7 +434,8 @@ export function createMarkdownEditor(root, o) {
     atoms.add(div);
     queueSweep();
     if (info) {
-      div.innerHTML = attachmentHtml({ kind: info.kind === 'image' ? 'image' : 'file', path: info.path, dataUri: info.path ? undefined : info.dataUri, captionParams: { name: info.name } });
+      // ほかのホストの会話の入力欄では、パスの画像をその会話のホストから読む（web/host-media.mjs。手元はこれまでどおり innerHTML）
+      setHostHtml(div, attachmentHtml({ kind: info.kind === 'image' ? 'image' : 'file', path: info.path, dataUri: info.path ? undefined : info.dataUri, captionParams: { name: info.name } }), mediaScope());
       div.querySelector('img')?.setAttribute('draggable', 'false');
       const body = div.querySelector('.msg-att');
       body?.classList.add('md-att-body');

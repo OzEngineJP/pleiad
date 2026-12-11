@@ -26,7 +26,7 @@
 | `web/client-wire/panels.mjs` | 右パネルの取り付け先と起動時の操作を接続する。 |
 | `web/client-wire/runtime.mjs` | 起動時に静的な取り付け先と実行環境を接続する。 |
 | `web/link-open.mjs` | 外部リンクを開く端末 API への橋渡しと、iframe からの通知の接続を担う。 |
-| `web/md-decorations.mjs` | 渡された Markdown の要素にメンションとチェックリストの装飾を適用する。 |
+| `web/md-decorations.mjs` | 渡された Markdown の要素にメンションとチェックリストの装飾を適用し、ほかのホストの会話の画像をそのホストから読み込む。 |
 | `web/md-mermaid-sandbox.mjs` | 隔離した iframe 内で図の描画ライブラリを読み込み、結果を返す。 |
 | `web/md-mermaid.mjs` | 図の変換結果を SVG や HTML の文字列として返す。 |
 | `web/md-render.mjs` | Markdown を文字列に変換し、一時的な要素で安全化と装飾を適用する。 |

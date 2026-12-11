@@ -185,7 +185,7 @@ function remeasure(host: HTMLElement, rest: HTMLElement, fold: Fold) {
 }
 
 /** 本文と図・画像。全体を共通の畳み（web/fold.mjs）に入れる */
-function QuoteText({ value, foldKey }: { value: RefValue; foldKey: () => string | null }) {
+function QuoteText({ value, foldKey, sessionId }: { value: RefValue; foldKey: () => string | null; sessionId?: string }) {
   const body = useRef<HTMLDivElement>(null);
   const [fold, setFold] = useState<Fold | null>(null);
   const mount = useCallback((rest: HTMLDivElement | null) => {
@@ -208,10 +208,10 @@ function QuoteText({ value, foldKey }: { value: RefValue; foldKey: () => string 
     if (content) watch?.observe(content);
     return () => { remember(); watch?.disconnect(); control.destroy(); };
   }, [foldKey]);
-  // 本文は普段の発言と同じ載せ方（web/quote-body.mjs）
+  // 本文は普段の発言と同じ載せ方（web/quote-body.mjs）。画像は引用元の会話のホストから読む（web/host-media.mjs）
   useLayoutEffect(() => {
-    if (body.current) paintQuoteBody(body.current, value);
-  }, [value]);
+    if (body.current) paintQuoteBody(body.current, value, { sessionId: sessionId ?? null });
+  }, [value, sessionId]);
   const presents = value.presents ?? [];
   return <div className="ref-text">
     <div className="ref-rest" ref={mount}>
@@ -273,7 +273,7 @@ function RefCard({ href, host }: { href: string; host: HTMLElement }) {
       <span className="ref-time">{whenText(value.at)}</span>
       {value.place ? <Place chat={value.chat} place={value.place} /> : null}
     </div>
-    <QuoteText value={value} foldKey={foldKey} />
+    <QuoteText value={value} foldKey={foldKey} sessionId={ref.sessionId} />
   </div>;
 }
 
