@@ -156,7 +156,7 @@ try {
   // ---------------------------------------------------------------- Chats
   await page.locator('#faceChats').click();
   // 会話を開くと手元へ届く、直っていない口
-  const chatLeaks = leakGroup('ほかのホストの会話を開いても', ['agentTasks', 'markRead'], 'C20（子の木の agentTasks）・S2（既読の markRead）');
+  const chatLeaks = leakGroup('ほかのホストの会話を開いても', ['agentTasks'], 'C20（子の木の agentTasks）');
 
   await scenario('同じ id の会話は、ほかのホストの行からはそのホストの中身が出る', async () => {
     await remoteRow(fixture.sharedId).click();
@@ -218,7 +218,7 @@ try {
   }, { xfail: 'C44: 会話の頭の ToDo のボードが手元のものを読む' });
   await page.keyboard.press('Escape');
 
-  await scenario('ほかのホストの会話の worktree を退避しても、手元の worktree は触らない', async () => {
+  await scenario('ほかのホストの会話の worktree を退避しても、手元の worktree は触らない（P1・#790）', async () => {
     await remoteRow(remoteSeed.wtSession).click();
     await thread.getByText('REMOTE WORKTREE BASE', { exact: false }).first().waitFor(WAIT);
     // 右の git の面は、会話の git の状態が届くまで Ctrl+Shift+G を受けないことがある。開くまで押し直す
@@ -230,20 +230,22 @@ try {
       await tab.waitFor({ timeout: 1_500 }).catch(() => {}); // wait: 面が開くのを短く待ってから押し直す
       return tab.isVisible();
     }, 'git panel', WAIT);
-    await tab.click(WAIT_XFAIL);
+    await tab.click(WAIT);
     const row = page.locator('.wrow:not(.sk)').filter({ hasText: remoteSeed.worktree.branch });
-    await row.click(WAIT_XFAIL);
-    await page.getByRole('button', { name: '退避して消す' }).click(WAIT_XFAIL);
+    await row.click(WAIT);
+    await page.getByRole('button', { name: '退避して消す' }).click(WAIT);
     const archived = (call) => call.command === 'worktreeArchive' && call.args?.id === remoteSeed.worktree.id;
     const where = await until(() => fixture.proxy.calls.remote.some(archived) ? 'remote' : fixture.proxy.calls.local.some(archived) ? 'local' : null,
-      'worktreeArchive sent somewhere', WAIT_XFAIL);
+      'worktreeArchive sent somewhere', WAIT);
     assert.equal(where, 'remote', 'worktreeArchive は、その worktree のホストへ送る');
-  }, { xfail: 'P1: worktree の残す・しまう・捨てるが { id } だけで手元へ届き、同じ id の手元の worktree を消しうる' });
+  }, { leaks: chatLeaks });
 
   for (const group of leakGroups) {
     const label = `${group.where}、手元のサーバーへ ${group.commands.join('・')} が届かない`;
+    // 組の命令は 1 つずつ見る。届かなくなった命令は、組から外す（全部届かなくなったら組ごと外す）
+    const gone = group.commands.filter(command => !group.seen.has(command));
     if (group.seen.size) results.push(`XFAIL ${label}（${group.xfail}）: 届いた ${[...group.seen].join('・')}`);
-    else failures.push(`${label}: 既知の失敗（${group.xfail}）の印が残ったまま通った。直ったので印を外す`);
+    if (gone.length) failures.push(`${label}: ${gone.join('・')} は手元へ届かなくなった（${group.xfail}）。直ったので組から外す`);
   }
   assert.deepEqual(pageErrors, []);
 } catch (error) {
