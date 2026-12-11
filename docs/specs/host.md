@@ -193,6 +193,7 @@ Antigravity では Agent Client Protocol の初期化、作成または再開、
 - 6 人まで（7 人目は `CALL_FULL`）。画面共有は 1 人（`CALL_SHARE_BUSY`）。席は 5 秒で切れ、2 秒ごとの `call.state` で延ばす。
 - SDP は 12000 字・m 行は声 1 と映像 2 まで、候補は 2048 字まで。外れたものは `CALL_BAD_SIGNAL` で相手へ送らない。
 - 合図は部屋を持つホストの接続へ送り、今触っている PC へ流さない（`call.join` の `hostInstance` で確かめる）。
+- TURN の鍵は部屋を持つホストが Plus から取り（PC は PC の証明で `/v1/workspace-turn-credentials`、組織のクラウドのホストはホストの資格情報で `/v1/cloud-runtime/turn-credentials`）、`call.join` と `call.state` の返りの `ice`（`{ expiresAt, servers: [{ urls, user, pass }] }`）で参加者に配る（`core/plus/turn.mjs`）。鍵はチャンネルのワークスペースごとに覚え、切れる 10 分前に取り直す。`call.state` は画面が持つ鍵の期限（`iceExpiresAt`）と違う鍵があるときだけ `ice` を載せる。画面・スマホは Plus を呼ばない。Plus を使っていない・鍵が取れないときは `ice` が `null` で、直につなぐだけで続ける。
 
 ### ノートテイカーの話者を分ける
 

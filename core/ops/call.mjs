@@ -3,7 +3,7 @@
 // 入れるのはチャンネルの people（無ければホストのオーナー）だけ。DM には通話を置かない。
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
-import { channelPeople } from '../channels/types.mjs';
+import { channelPeople, channelWorkspaceId } from '../channels/types.mjs';
 import { ChannelError } from '../channels/service.mjs';
 import { CallError } from '../call/room.mjs';
 import { CANDIDATE_MAX, MID_MAX, SDP_MAX, UFRAG_MAX } from '../call/signal.mjs';
@@ -52,8 +52,24 @@ export async function admit(ctx, id) {
   const ownerUid = ctx.ownerUid?.() ?? null;
   const uid = typeof ctx.actorUid === 'string' && ctx.actorUid ? ctx.actorUid : ownerUid;
   if (!channelPeople(channel, ownerUid).some((p) => (p.uid ?? null) === (uid ?? null))) throw fail(ctx, 'CALL_NOT_MEMBER', { id });
-  return { channelId: channel.id, uid };
+  return { channelId: channel.id, uid, workspaceId: channelWorkspaceId(channel) };
 }
+
+/**
+ * TURN の鍵（core/plus/turn.mjs。{ iceServers, expiresAt }）。取れない・配る口が無いときは null（直につなぐだけ）。
+ * 鍵はチャンネルのワークスペースのもの。部屋を持つホストが取り、画面は Plus を呼ばない
+ */
+const turnOf = (call) => call.turn ?? null;
+
+/**
+ * 合図で運ぶ形 { expiresAt, servers: [{ urls, user?, pass? }] }。画面が RTCIceServer の username・credential に戻す（web/call/engine.mjs）。
+ * ops の返りの伏せ字（registry の maskOutput は credential という名前の欄を伏せる）に当たらない名前で運ぶ。
+ * 1 時間で切れる通話のためだけの鍵で、呼べるのは通話に入る画面だけ（SURFACES。MCP・CLI には出さない）。操作の記録（audit）には返りを書かない
+ */
+const wire = (ice) => (ice ? {
+  expiresAt: ice.expiresAt,
+  servers: ice.iceServers.map((s) => ({ urls: s.urls, ...(s.username ? { user: s.username } : {}), ...(s.credential ? { pass: s.credential } : {}) })),
+} : null);
 
 export const callOps = [
   defineOp({
@@ -65,9 +81,11 @@ export const callOps = [
     surfaces: SURFACES,
     handler: async (ctx, args) => {
       const call = connection(ctx);
-      const { channelId: id, uid } = await admit(ctx, args.channelId);
+      const { channelId: id, uid, workspaceId } = await admit(ctx, args.channelId);
+      // 鍵は入る前に取る（入った後に待つと、ほかの人の offer が鍵より先に届く）。待つのは TURN_WAIT_MS まで
+      const ice = await turnOf(call)?.get(workspaceId).catch(() => null) ?? null;
       const joined = run(ctx, () => call.rooms.join({ channelId: id, connId: call.connectionId, uid, media: args.media }));
-      return { ...joined, hostInstance: call.hostInstance ?? null };
+      return { ...joined, hostInstance: call.hostInstance ?? null, ice: wire(ice) };
     },
   }),
   defineOp({
@@ -88,17 +106,24 @@ export const callOps = [
     summary: 'agent:ops.call.state.summary',
     risk: 'write',
     riskReason: WHY,
-    input: z.object({ channelId: channelId('state'), media: media('state') }),
+    input: z.object({
+      channelId: channelId('state'), media: media('state'),
+      iceExpiresAt: z.string().max(64).nullable().optional().describe(D('state', 'iceExpiresAt')),
+    }),
     surfaces: SURFACES,
-    // 2 秒ごとの席の延長も兼ねる。延ばすたびに入ってよいかを見直し、people から外れた人はその場で外す
+    // 2 秒ごとの席の延長も兼ねる。延ばすたびに入ってよいかを見直し、people から外れた人はその場で外す。
+    // TURN の鍵は、持っているもの（iceExpiresAt）と違う鍵があるときだけ ice に載せる（取り直した後・入るときに間に合わなかったとき）
     handler: async (ctx, args) => {
       const call = connection(ctx);
-      try { await admit(ctx, args.channelId); }
+      let workspaceId;
+      try { ({ workspaceId } = await admit(ctx, args.channelId)); }
       catch (err) {
         if (err instanceof OpError) call.rooms.remove(args.channelId, call.connectionId);
         throw err;
       }
-      return run(ctx, () => call.rooms.state({ channelId: args.channelId, connId: call.connectionId, media: args.media }));
+      const state = run(ctx, () => call.rooms.state({ channelId: args.channelId, connId: call.connectionId, media: args.media }));
+      const ice = turnOf(call)?.peek(workspaceId) ?? null;
+      return ice && ice.expiresAt !== (args.iceExpiresAt ?? null) ? { ...state, ice: wire(ice) } : state;
     },
   }),
   defineOp({

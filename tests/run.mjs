@@ -52,6 +52,8 @@ const SUITES = [
   './unit/plus-tickets.mjs',
   // Plus のモデル一覧（core/plus/model-connection.mjs）: /v1/models が無いときの組み込みの一覧
   './unit/plus-model-connection.mjs',
+  // 通話の TURN の鍵（core/plus/turn.mjs）: 偽の Plus で取れる・期限で取り直す・失敗は直につなぐだけ・合図で画面に届く
+  './unit/plus-turn.mjs',
   // ターンの料金の宛て先（core/plus/turn-billing.mjs・料金 v2）
   './unit/plus-turn-billing.mjs',
   './unit/plus-billing-passthrough.mjs',

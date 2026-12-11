@@ -4,6 +4,8 @@
 //             m 行は声 1・カメラ 1・画面共有 1 の 3 本を初めに作り、オン・オフは replaceTrack で替える（出し直しの交渉をしない）。
 //   カメラ    640×360・24fps まで、送る速さは 0.5 Mbps まで（setParameters の maxBitrate）。
 //   切れたら  出す側が restartIce で 1 回やり直す。だめなら TURN があるときだけ TURN を通す形（relay）でもう 1 回。それでもだめなら「つながらない」。
+//   TURN      鍵はホストが Plus から取り、call.join・call.state の返りの ice で配る（画面は Plus を呼ばない）。call.state には持っている鍵の期限を
+//             iceExpiresAt で渡し、違う鍵が返ったら、今の接続にも setConfiguration で入れる（ホストは切れる 10 分前に取り直す）。来なければ直につなぐだけ。
 //   席        renewMs ごとに call.state で延ばす。延ばせなかった（CALL_NOT_JOINED・自分の left expired）なら入り直し、全員とつなぎ直す。
 //             チャンネルから外された（removed・CALL_NOT_MEMBER）なら終える。
 //   共有      デスクトップだけ（plyDesktop.callShare）。先に call.state の screen: true で席を取り、選んだ画面を getDisplayMedia で受ける。
@@ -19,6 +21,28 @@ export const SLOTS = Object.freeze(['audio', 'camera', 'screen']);
 const NO_MEDIA = Object.freeze({ audio: false, camera: false, screen: false });
 
 /**
+ * ホストが配る ice（core/ops/call.mjs の wire。{ expiresAt, servers: [{ urls, user?, pass? }] }）を RTCIceServer の並びにする。
+ * 形が悪ければ null（ホストが確かめた後でも、画面でもう一度だけ見る）
+ * @returns {{ iceServers: RTCIceServer[], expiresAt: string } | null}
+ */
+export function parseIce(got) {
+  if (!got || typeof got.expiresAt !== 'string' || !got.expiresAt || got.expiresAt.length > 64) return null;
+  const list = got.servers;
+  if (!Array.isArray(list) || list.length < 1 || list.length > 4) return null;
+  const iceServers = [];
+  for (const row of list) {
+    const urls = Array.isArray(row?.urls) ? row.urls : [];
+    if (urls.length < 1 || urls.length > 8 || !urls.every((u) => typeof u === 'string' && /^(?:turns?|stun):[!-~]{1,500}$/.test(u))) return null;
+    const server = { urls: [...urls] };
+    if (typeof row.user === 'string' && row.user) server.username = row.user;
+    if (typeof row.pass === 'string' && row.pass) server.credential = row.pass;
+    if (urls.some((u) => /^turns?:/.test(u)) && !(server.username && server.credential)) return null;
+    iceServers.push(server);
+  }
+  return { iceServers, expiresAt: got.expiresAt };
+}
+
+/**
  * @param {{
  *   link: { request: (op: string, args?: object) => Promise<any>, subscribe: (fn: (frame: any) => void) => () => void },
  *   channelId: string,
@@ -26,7 +50,7 @@ const NO_MEDIA = Object.freeze({ audio: false, camera: false, screen: false });
  *   MediaStream?: any,
  *   getUserMedia: (c: MediaStreamConstraints) => Promise<MediaStream>,
  *   getDisplayMedia?: ((c: object) => Promise<MediaStream>) | null,
- *   iceServers?: RTCIceServer[],
+ *   iceServers?: RTCIceServer[],   初めの ICE のサーバー（試験用。ふだんはホストが配る ice だけ）
  *   selfLevel?: (track: MediaStreamTrack) => (() => number) | null,
  *   onChange?: () => void,
  *   now?: () => number,
@@ -40,8 +64,10 @@ export function createCallEngine(o) {
     setInterval: every = globalThis.setInterval.bind(globalThis), clearInterval: stopEvery = globalThis.clearInterval.bind(globalThis),
   } = o;
   const Stream = o.MediaStream ?? globalThis.MediaStream;
-  const hasTurn = iceServers.some((s) => [].concat(s?.urls ?? []).some((u) => /^turns?:/.test(String(u))));
-  const config = () => ({ iceServers });
+  let ice = [...iceServers];
+  let iceExpiresAt = null;       // ホストから受け取った鍵の期限（call.state で渡し、違う鍵があるときだけ返してもらう）
+  const hasTurn = () => ice.some((s) => [].concat(s?.urls ?? []).some((u) => /^turns?:/.test(String(u))));
+  const config = () => ({ iceServers: ice });
 
   let channelId = o.channelId;
   let state = 'idle';            // idle → joining → live → ended
@@ -160,7 +186,7 @@ export function createCallEngine(o) {
       p.restarted = true;
       p.conn = 'connecting';
       if (p.offerer) pc.restartIce();
-    } else if (!p.relayed && hasTurn) {
+    } else if (!p.relayed && hasTurn()) {
       p.relayed = true;
       p.conn = 'connecting';
       try { pc.setConfiguration({ ...config(), iceTransportPolicy: 'relay' }); } catch { /* 古い実装 */ }
@@ -210,6 +236,25 @@ export function createCallEngine(o) {
   async function drainIce(p, pc) {
     const list = p.pending.splice(0);
     for (const c of list) { try { await pc.addIceCandidate(c); } catch { /* 古い候補 */ } }
+  }
+
+  /** ホストが配った TURN の鍵を使う。今の接続にも入れる（次の候補集めから効く）。形が悪ければ捨てて今のまま */
+  function applyIce(got) {
+    const next = parseIce(got);
+    if (!next) return;
+    ice = next.iceServers;
+    iceExpiresAt = next.expiresAt;
+    for (const p of peers.values()) {
+      if (!p.pc) continue;
+      try { p.pc.setConfiguration({ ...config(), iceTransportPolicy: p.relayed ? 'relay' : 'all' }); } catch { /* 古い実装・閉じた接続 */ }
+    }
+  }
+
+  /** 席を延ばす・状態を変える（call.state）。違う鍵が返ったら使う */
+  async function stateCall() {
+    const got = await request('call.state', { media: { ...media }, iceExpiresAt });
+    if (got?.ice) applyIce(got.ice);
+    return got;
   }
 
   // ---------------------------------------------------------------- 合図
@@ -266,6 +311,8 @@ export function createCallEngine(o) {
     sharing = got.sharing ?? null;
     max = got.max ?? max;
     renewMs = got.renewMs ?? renewMs;
+    // 鍵は接続を作る前に（作った後の setConfiguration を待たずに、初めから TURN の候補も集める）
+    if (got.ice) applyIce(got.ice);
     for (const p of [...peers.values()]) closePeer(p);
     for (const info of got.peers ?? []) createPc(peerRecord(info), true);
   }
@@ -302,7 +349,7 @@ export function createCallEngine(o) {
   async function renew() {
     if (state !== 'live' || rejoining) return;
     try {
-      const got = await request('call.state', { media: { ...media } });
+      const got = await stateCall();
       if (got && 'sharing' in got) sharing = got.sharing ?? null;
     } catch (err) {
       if (err?.code === 'CALL_NOT_JOINED') void rejoin();
@@ -359,7 +406,7 @@ export function createCallEngine(o) {
   function pushState() {
     for (const p of peers.values()) applyTracks(p);
     emit();
-    return request('call.state', { media: { ...media } });
+    return stateCall();
   }
 
   async function setAudio(on) {
@@ -402,7 +449,7 @@ export function createCallEngine(o) {
     if (sharing && sharing !== self) { notice = 'shareBusy'; emit(); return false; }
     media.screen = true;
     try {
-      const got = await request('call.state', { media: { ...media } });
+      const got = await stateCall();
       sharing = got?.sharing ?? self;
     } catch (err) {
       media.screen = false;

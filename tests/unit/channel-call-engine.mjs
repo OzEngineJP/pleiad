@@ -1,8 +1,8 @@
 // チャンネルの通話の中身（web/call/engine.mjs）。偽の RTCPeerConnection・偽のホストの口で、つなぎ方・席・カメラ・共有・切れたときを見る
-import { createCallEngine, CAMERA, TALK_LEVEL, SLOTS } from '../../web/call/engine.mjs';
+import { createCallEngine, parseIce, CAMERA, TALK_LEVEL, SLOTS } from '../../web/call/engine.mjs';
 
 export const name = 'channel-call-engine';
-export const title = 'チャンネルの通話は後から入った側が全員へ出し、カメラは 360p・0.5 Mbps まで、切れたら restartIce を 1 回・TURN があれば relay、共有は 1 人ずつ';
+export const title = 'チャンネルの通話は後から入った側が全員へ出し、カメラは 360p・0.5 Mbps まで、切れたら restartIce を 1 回・TURN があれば relay、TURN の鍵はホストの合図で受けて取り替え、共有は 1 人ずつ';
 
 const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
 
@@ -118,7 +118,7 @@ export default async function (t) {
     t.ok('入る: call.join に声あり・カメラなしで入る（チャンネルの id 付き）', ok && join?.args.channelId === 'c1' && join.args.media.audio === true && join.args.media.camera === false);
     t.ok('入る: マイクは反響・雑音を抑える指定で開く', w.gum[0]?.audio?.echoCancellation === true && w.gum[0]?.audio?.noiseSuppression === true);
     t.ok('mesh: 今いる 2 人それぞれに接続を作り、声・カメラ・共有の 3 本の m 行を持つ', w.pcs.length === 2 && w.pcs.every((pc) => pc.transceivers.length === SLOTS.length));
-    t.ok('mesh: STUN を足さない（iceServers は空。TURN は C3 で配る）', w.pcs.every((pc) => Array.isArray(pc.config.iceServers) && pc.config.iceServers.length === 0));
+    t.ok('mesh: ホストが鍵を配らなければ ICE のサーバーは空（直につなぐだけ。STUN も足さない）', w.pcs.every((pc) => Array.isArray(pc.config.iceServers) && pc.config.iceServers.length === 0));
     const offers = signals(w.sent, 'offer');
     t.ok('mesh: 後から入った側が全員へ offer を出す', offers.length === 2 && new Set(offers.map((o) => o.args.to)).size === 2);
     t.ok('mesh: 自分の声は 1 本目の m 行に載る', w.pcs.every((pc) => pc.transceivers[0].sender.track?.kind === 'audio'));
@@ -211,6 +211,42 @@ export default async function (t) {
     pc.fail();
     t.ok('切れた: relay でもだめなら「つながらない」', w.engine.snapshot().peers[0].conn === 'lost');
   }
+
+  // ---- TURN の鍵（ホストが call.join・call.state の返りの ice で配る）
+  {
+    const ice1 = { expiresAt: '2026-12-11T01:00:00.000Z', servers: [{ urls: ['turn:turn.example:3478?transport=udp', 'turns:turn.example:5349'], user: '1:t:h', pass: 'k1' }] };
+    const ice2 = { expiresAt: '2026-12-11T02:00:00.000Z', servers: [{ urls: ['turn:turn.example:3478?transport=udp'], user: '2:t:h', pass: 'k2' }] };
+    const w = world();
+    w.handlers.set('call.join', () => ({ ...welcome([{ id: 'a', media: {} }]), ice: ice1 }));
+    const states = [];
+    w.handlers.set('call.state', (args) => { states.push(args); return states.length === 2 ? { sharing: null, ice: ice2 } : { sharing: null }; });
+    await w.engine.join({ audio: true });
+    await flush();
+    const pc = w.pcs[0];
+    const first = pc.config.iceServers?.[0];
+    t.ok('TURN: call.join の ice の鍵で接続を作る（user・pass を username・credential に戻す）',
+      first?.username === '1:t:h' && first.credential === 'k1' && first.urls.length === 2 && pc.configs.length === 0);
+    await w.tick(2000);
+    t.ok('TURN: 席の延長に持っている鍵の期限（iceExpiresAt）を付ける', states[0]?.iceExpiresAt === ice1.expiresAt);
+    await w.tick(2000);
+    const swapped = pc.configs.at(-1);
+    t.ok('TURN: 違う鍵が返ったら、今の接続にも setConfiguration で入れる（relay にはしない）',
+      swapped?.iceServers?.[0]?.credential === 'k2' && swapped.iceTransportPolicy === 'all');
+    await w.tick(2000);
+    t.ok('TURN: 取り替えた後は新しい期限を渡す', states[2]?.iceExpiresAt === ice2.expiresAt);
+    pc.fail();
+    pc.fail();
+    t.ok('TURN: 配られた鍵があれば、2 回目の切れで relay だけにしてもう 1 回', pc.restarts === 2 && pc.configs.at(-1)?.iceTransportPolicy === 'relay' && pc.configs.at(-1)?.iceServers?.[0]?.credential === 'k2');
+    w.handlers.set('call.state', () => ({ sharing: null, ice: { expiresAt: 'x', servers: [{ urls: ['turn:evil.example'] }] } }));
+    const before = pc.configs.length;
+    await w.tick(2000);
+    t.ok('TURN: 形の悪い ice（鍵の無い turn）は使わず、今の鍵のまま', pc.configs.length === before);
+  }
+  t.ok('TURN: 画面でも形を見る（http・鍵の無い turn・多すぎる並びは断る）',
+    parseIce({ expiresAt: 'e', servers: [{ urls: ['http://x'] }] }) === null
+    && parseIce({ expiresAt: 'e', servers: [{ urls: ['turn:x'], user: 'u' }] }) === null
+    && parseIce({ expiresAt: 'e', servers: Array.from({ length: 5 }, () => ({ urls: ['stun:x'] })) }) === null
+    && parseIce({ expiresAt: 'e', servers: [{ urls: ['stun:x'] }] })?.iceServers[0].urls[0] === 'stun:x');
 
   // ---- 席
   {

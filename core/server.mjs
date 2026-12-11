@@ -163,6 +163,7 @@ import { canAnswerCard, createCardRoster } from './approval-answerers.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { createPlusAvatar, serveAvatar } from './plus/avatar.mjs';
 import { createOrgRoles, orgRosterReader } from './plus/org-roles.mjs';
+import { createTurnCredentials, turnRequester } from './plus/turn.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
 import { createIdTokenVerifier } from './plus/verify.mjs';
 import { createTicketIssuer, createTicketVerifier } from './plus/tickets.mjs';
@@ -7248,6 +7249,15 @@ const opsActorIsNonOwner = async (actor, workspaceId) => {
 // 組織のクラウドのホストはホストの資格情報で、PC はオーナーのサインインで名簿を読む（core/plus/org-roles.mjs の orgRosterReader）
 const orgRoles = createOrgRoles({ readRoster: orgRosterReader(cloudRuntime, (...args) => plusSession.client.request(...args)) });
 plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') orgRoles.clear(); });
+// チャンネルの通話の TURN の鍵（core/plus/turn.mjs）。ホストが Plus から取り、call.join・call.state の返りで参加者に配る。
+// PC はオーナーのサインインと PC の証明（モデルの券と同じ覚え）で、組織のクラウドのホストはホストの資格情報で取る。取れなければ直につなぐだけ
+const callTurn = createTurnCredentials({ request: turnRequester({
+  runtime: cloudRuntime, request: (...args) => plusSession.client.request(...args),
+  pcProof: (o) => (pleiadAgentPlus ? pleiadAgentPlus.pcProof(o) : Promise.reject(new Error('Plus is not ready'))),
+  personalTenant: () => cloudPersonalTenant(),
+  ready: () => { const snap = plusSession.snapshot(); return Boolean(snap.signedIn) && snap.account?.status === 'plus'; },
+}) });
+plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') callTurn.forget(); });
 // 操作の主体が組織の owner・admin か。メンバーのターンの AI はターンを始めた人、ほか（持ち主のターンの AI・CLI・HTTP）はホストのオーナーの役割で見る。
 // メンバーのターンで始めた人が分からない・会話の組織と違うときと、Plus にサインインしていない（名簿を読めない）ときは断る側
 const opsActorCanManageBots = async (actor, workspaceId) => {
@@ -15331,7 +15341,7 @@ wss.on("connection", (ws, req) => {
         // call: チャンネルの通話の合図（core/ops/call.mjs）。この接続に結び付くので、ここ（/ws の invoke）でだけ渡す
         case 'invoke': {
           const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, msg.args?.op, msg.args?.args, { ...opsDeps(locale.lang, await uiOpsScope(msg.args?.op)), chromeNavigate: args => browserUnifyWs.navigate(args, { by:browserUnifyWs.clientId(ws), client:ws }),
-            call: { rooms: callRooms, connectionId: callConnId, hostInstance } });
+            call: { rooms: callRooms, connectionId: callConnId, hostInstance, turn: callTurn } });
           return r.ok ? reply(true, r.result) : reply(false, r.error, r.code, r.issues ? { issues: r.issues } : undefined);
         }
 

@@ -67,7 +67,7 @@ export function createChannelCall(host, deps = {}) {
     getUserMedia: media?.getUserMedia ? (c) => media.getUserMedia(c) : null,
     getDisplayMedia: media?.getDisplayMedia ? (c) => media.getDisplayMedia(c) : null,
     desktop: globalThis.plyDesktop?.callShare ?? null,
-    iceServers: () => [],
+    iceServers: () => [],   // 初めは空。TURN の鍵は、入るとホストが call.join・call.state の返りで配る（engine.mjs の applyIce）
     now: () => Date.now(),
     setInterval: globalThis.setInterval.bind(globalThis),
     clearInterval: globalThis.clearInterval.bind(globalThis),
