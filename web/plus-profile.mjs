@@ -61,3 +61,26 @@ export function desktopProfileActions(request, changed) {
     },
   };
 }
+
+/**
+ * スマホのアプリ（Plus 経由のホストの殻）の名前の口。殻の window.plyRemote.account.profile.set が
+ * デスクトップと同じ PATCH /v1/account/profile を呼び、{ displayName } か { status }（Plus の HTTP の状態。届かなければ 0）を返す。
+ * 規則はデスクトップと同じ（空・空白だけは null を送って初期値に戻す。41 文字以上は送らない）。
+ * @param {{ set: (displayName: string | null) => Promise<{ displayName?: unknown, status?: number } | null | undefined> }} bridge
+ * @param {(displayName: string | undefined) => void} changed  変えたあと（Plus が返した今の名前）
+ */
+export function mobileProfileActions(bridge, changed) {
+  return {
+    async setName(value) {
+      const typed = typeof value === 'string' ? value.trim() : '';
+      if (typed && !validDisplayName(typed)) throw new ProfileError('tooLong');
+      let result;
+      try { result = await bridge.set(typed || null); }
+      catch { throw new ProfileError('failed'); }
+      if (!result || typeof result !== 'object' || !('displayName' in result)) {
+        throw new ProfileError(result?.status === 400 ? 'invalid' : 'failed');
+      }
+      changed(validDisplayName(result.displayName));
+    },
+  };
+}

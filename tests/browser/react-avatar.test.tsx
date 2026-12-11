@@ -102,13 +102,14 @@ test('the settings controls offer file, Google photo (only when Plus says there 
   await waitFor(() => expect(avatar.google).toHaveBeenCalledTimes(1));
 });
 
-function mobileRemote(state: Record<string, unknown>, avatar?: Record<string, unknown>) {
+function mobileRemote(state: Record<string, unknown>, avatar?: Record<string, unknown>, profile?: Record<string, unknown>) {
   const remote = {
     shell: 'mobile',
     account: {
       state: vi.fn(async () => state), onState: () => () => {}, signIn: vi.fn(), signOut: vi.fn(), openAccount: vi.fn(),
       billingAction: vi.fn(), openBilling: vi.fn(),
       ...(avatar ? { avatar } : {}),
+      ...(profile ? { profile } : {}),
     },
   };
   vi.stubGlobal('plyRemote', remote);
@@ -156,6 +157,65 @@ test('inside the phone app an older shell (no avatar bridge) or an older Plus (n
   fireEvent.click(await screen.findByRole('button', { name: 'test' }));
   expect(within(await screen.findByRole('menu')).queryByRole('menuitem', { name: 'app.frame.avatar.change' })).toBeNull();
   expect(image).not.toHaveBeenCalled();
+});
+
+test('inside the phone app the account sheet offers the same name change as the desktop row, and an empty name goes back to the default', async () => {
+  const set = vi.fn(async (name: string | null) => ({ displayName: name ?? 'Hanako Example' }));
+  const avatar = { image: vi.fn(async () => ({ src: 'data:image/webp;base64,V1' })), set: vi.fn(), google: vi.fn(), remove: vi.fn() };
+  mobileRemote({ ...mobileIn, displayNameEditable: true, avatarVersion: 1 }, avatar, { set });
+  renderMenu({ available: true, connected: false, email: '', operator: false });
+  fireEvent.click(await screen.findByRole('button', { name: 'test' }));
+  fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'settings.plus.manage' }));
+  const sheet = await screen.findByRole('dialog', { name: 'app.frame.account' });
+  // 画像の操作と同じ並び（.avatar-controls）の先頭に「名前を変える」
+  const controls = sheet.querySelector('.avatar-controls')!;
+  expect([...controls.querySelectorAll('button')].map(b => b.getAttribute('data-fk'))[0]).toBe('nameChange');
+  const field = () => within(screen.getByRole('dialog', { name: 'app.frame.name.title' })).getByRole('textbox', { name: 'app.frame.name.label' }) as HTMLInputElement;
+  fireEvent.click(within(sheet).getByRole('button', { name: 'app.frame.name.change' }));
+  let dialog = await screen.findByRole('dialog', { name: 'app.frame.name.title' });
+  fireEvent.change(field(), { target: { value: 'a'.repeat(41) } });
+  expect((within(dialog).getByRole('button', { name: 'app.frame.name.save' }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(field(), { target: { value: '  Taro Example ' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.name.save' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'app.frame.name.title' })).toBeNull());
+  expect(set).toHaveBeenLastCalledWith('Taro Example');
+  // 殻の知らせを待たずに、返った名前を出す
+  await waitFor(() => expect(within(sheet).getByText('Taro Example')).toBeTruthy());
+  fireEvent.click(within(sheet).getByRole('button', { name: 'app.frame.name.change' }));
+  dialog = await screen.findByRole('dialog', { name: 'app.frame.name.title' });
+  expect(field().value).toBe('Taro Example');
+  fireEvent.change(field(), { target: { value: '' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.name.save' }));
+  await waitFor(() => expect(set).toHaveBeenLastCalledWith(null));
+  await waitFor(() => expect(within(sheet).getByText('Hanako Example')).toBeTruthy());
+});
+
+test('inside the phone app the name change shows alone without image controls, and not at all for a Plus that cannot change names or an older shell', async () => {
+  const set = vi.fn(async () => ({ status: 400 }));
+  mobileRemote({ ...mobileIn, displayNameEditable: true }, undefined, { set });
+  const first = renderMenu({ available: true, connected: false, email: '', operator: false });
+  fireEvent.click(await screen.findByRole('button', { name: 'test' }));
+  fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'settings.plus.manage' }));
+  let sheet = await screen.findByRole('dialog', { name: 'app.frame.account' });
+  expect(sheet.querySelector('[data-fk="avatarChange"]')).toBeNull();
+  fireEvent.click(within(sheet).getByRole('button', { name: 'app.frame.name.change' }));
+  const dialog = await screen.findByRole('dialog', { name: 'app.frame.name.title' });
+  fireEvent.change(within(dialog).getByRole('textbox', { name: 'app.frame.name.label' }), { target: { value: 'Taro' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.name.save' }));
+  // Plus が断ったら閉じずに理由を出す
+  await waitFor(() => expect(within(dialog).getByText('app.frame.name.errors.invalid')).toBeTruthy());
+  first.unmount();
+  cleanup();
+  for (const [state, profile] of [[{ ...mobileIn }, { set }], [{ ...mobileIn, displayNameEditable: true }, undefined]] as const) {
+    mobileRemote(state, undefined, profile);
+    const view = renderMenu({ available: true, connected: false, email: '', operator: false });
+    fireEvent.click(await screen.findByRole('button', { name: 'test' }));
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'settings.plus.manage' }));
+    sheet = await screen.findByRole('dialog', { name: 'app.frame.account' });
+    expect(within(sheet).queryByRole('button', { name: 'app.frame.name.change' })).toBeNull();
+    view.unmount();
+    cleanup();
+  }
 });
 
 test('deleting asks first, shows the before/after, deletes only on confirm, and a failure stays in the dialog with its own message', async () => {

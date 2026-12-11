@@ -50,14 +50,18 @@ data class SessionRecord(
 /**
  * [avatarKnown]: this Plus tells the profile image (an older one doesn't; the page then keeps the initial).
  * [avatarVersion]: the image's version, null when there is none. [googlePhoto]: the Google photo can be copied.
+ * [displayName]: the name shown to people (null: an older Plus or a bad value; the page falls back to the email before
+ * the @). [displayNameEditable]: this Plus takes PATCH /v1/account/profile (an older one doesn't; no name field then).
  */
 data class PlusAccount(val email: String, val provider: String?, val status: String?, val devicesPerHost: Int?,
     val billing: JSONObject? = null, val plan: JSONObject? = null, val limits: JSONObject? = null,
-    val avatarKnown: Boolean = false, val avatarVersion: Long? = null, val googlePhoto: Boolean = false) {
+    val avatarKnown: Boolean = false, val avatarVersion: Long? = null, val googlePhoto: Boolean = false,
+    val displayName: String? = null, val displayNameEditable: Boolean = false) {
     companion object {
         fun fromJson(o: JSONObject): PlusAccount {
             val limits = o.optJSONObject("limits")
             val (avatarKnown, avatarVersion) = PlusAvatar.versionOf(o)
+            val (displayName, displayNameEditable) = PlusProfile.of(o)
             return PlusAccount(
                 o.optString("email"),
                 o.optString("provider").ifEmpty { null },
@@ -65,6 +69,7 @@ data class PlusAccount(val email: String, val provider: String?, val status: Str
                 limits?.let { if (it.has("devicesPerHost")) it.optInt("devicesPerHost") else null },
                 o.optJSONObject("billing"), o.optJSONObject("plan"), limits,
                 avatarKnown, avatarVersion, o.optBoolean("googlePhoto", false),
+                displayName, displayNameEditable,
             )
         }
     }
@@ -322,6 +327,14 @@ class PlusSession(
         if (store.load()?.uid != uid) return
         val a = account ?: return
         account = a.copy(avatarKnown = true, avatarVersion = version)
+    }
+
+    /** The name was changed just now (what the api gave back; null: none). Like [noteAvatar], only for the signed-in [uid]. */
+    @Synchronized
+    fun noteProfile(uid: String, displayName: String?) {
+        if (store.load()?.uid != uid) return
+        val a = account ?: return
+        account = a.copy(displayName = PlusProfile.valid(displayName))
     }
 
     fun signOut() {

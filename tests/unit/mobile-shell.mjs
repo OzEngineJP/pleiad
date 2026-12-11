@@ -89,8 +89,8 @@ export default async function (t) {
   const androidEn = read(`${APP}/res/values/strings.xml`);
   const androidJa = read(`${APP}/res/values-ja/strings.xml`);
   const confirmTexts = ['plus_host_logout_confirm', 'plus_host_billing_confirm', 'plus_host_open_billing_confirm'];
-  t.ok('Android: Plus を通さないホスト（route != plus）では state から uid・email・プロフィール画像を除き、ログアウト・課金・支払いの前に確認を挟む。Plus のホストは今までどおり',
-    /private fun accountState\(\): JSONObject = plus\.stateJson\(\)\.apply \{ if \(route != "plus"\) \{ remove\("uid"\); remove\("email"\); remove\("avatarVersion"\); remove\("googlePhoto"\) \} \}/.test(host)
+  t.ok('Android: Plus を通さないホスト（route != plus）では state から uid・email・プロフィール画像・表示名を除き、ログアウト・課金・支払いの前に確認を挟む。Plus のホストは今までどおり',
+    /private fun accountState\(\): JSONObject = plus\.stateJson\(\)\.apply \{ if \(route != "plus"\) \{ remove\("uid"\); remove\("email"\); remove\("avatarVersion"\); remove\("googlePhoto"\); remove\("displayName"\); remove\("displayNameEditable"\) \} \}/.test(host)
       && (host.match(/remove\("email"\)/g) || []).length === 1
       && /\.put\("email", account\?\.email/.test(read(`${APP}/kotlin/dev/pleiad/app/PlusManager.kt`))
       && /"account\.state" -> replyTo\(reqId, accountState\(\)\)/.test(host)
@@ -106,8 +106,8 @@ export default async function (t) {
       && (host.match(/intent\.getStringExtra\(EXTRA_VIA\) \?: device\.routeFor\(hostId\) \?: "own"/g) || []).length >= 2
       && !/route != "own"/.test(host));
   const iosHost = read('mobile/ios/App/App/HostViewController.swift');
-  t.ok('iOS: Plus を通さないホスト（via != plus）では state から uid・email・プロフィール画像を除き、ログアウト・課金・支払いの前に確認を挟む。Plus のホストは今までどおり',
-    /return via == "plus" \? state : state\.with\("uid", nil\)\.with\("email", nil\)\.with\("avatarVersion", nil\)\.with\("googlePhoto", nil\)/.test(iosHost)
+  t.ok('iOS: Plus を通さないホスト（via != plus）では state から uid・email・プロフィール画像・表示名を除き、ログアウト・課金・支払いの前に確認を挟む。Plus のホストは今までどおり',
+    /return via == "plus" \? state : state\.with\("uid", nil\)\.with\("email", nil\)\.with\("avatarVersion", nil\)\.with\("googlePhoto", nil\)\.with\("displayName", nil\)\.with\("displayNameEditable", nil\)/.test(iosHost)
       && (iosHost.match(/\.with\("email", nil\)/g) || []).length === 1
       && /"email": \(account\?\.email\)/.test(read('mobile/ios/App/App/PlusManager.swift'))
       && /replyTo\(reqId, accountState\(\)\)/.test(iosHost)
@@ -115,6 +115,21 @@ export default async function (t) {
       && (iosHost.match(/if via == "plus" \{ run\(\) \} else \{ confirmPlusAction/g) || []).length >= 3
       && (iosHost.match(/confirmPlusAction\(reqId, ShellTexts/g) || []).length >= 3
       && iosHost.includes('UIAlertController'));
+  // ---- 表示名を変える口（PC 版と同じ PATCH /v1/account/profile。Plus を通したホストだけ）
+  const iosScript = read('mobile/ios/App/App/plyremote.js');
+  const androidPlus = read(`${APP}/kotlin/dev/pleiad/app/PlusManager.kt`);
+  const iosPlus = read('mobile/ios/App/App/PlusManager.swift');
+  t.ok('表示名: Android・iOS の plyRemote.account.profile.set が account.profile.set を送り、null（初期値に戻す）をそのまま渡す',
+    [script, iosScript].every(s => /profile: Object\.freeze\(\{\s+set: \(displayName\) => ask\('account\.profile\.set', \{ displayName: displayName == null \? null : String\(displayName\) \}\)/.test(s)));
+  t.ok('表示名: 殻は Plus を通さないホストでは 403 で断り、Plus のホストだけ PC 版と同じ PATCH /v1/account/profile を呼ぶ',
+    /"account\.profile\.set" -> \{\s+if \(route != "plus"\) replyTo\(reqId, JSONObject\(\)\.put\("status", 403\)\)/.test(host)
+      && /case "account\.profile\.set":\s+guard via == "plus", let plus = PleiadShell\.plus else \{ return replyTo\(reqId, \["status": \.int\(403\)\]\) \}/.test(iosHost)
+      && /"PATCH", PlusProfile\.PATH/.test(androidPlus) && /method: "PATCH", path: PlusProfile\.PATH/.test(iosPlus)
+      && read('mobile/android/remote-core/src/main/kotlin/dev/pleiad/app/plus/PlusProfile.kt').includes('const val PATH = "/v1/account/profile"')
+      && read('mobile/ios/remote-core/Sources/PleiadRemote/PlusProfile.swift').includes('public static let PATH = "/v1/account/profile"'));
+  t.ok('表示名: 殻の state は displayName と displayNameEditable（変えられる Plus のときだけ true）を渡す',
+    /o\.put\("displayName", it\)/.test(androidPlus) && /o\.put\("displayNameEditable", true\)/.test(androidPlus)
+      && /state\.set\("displayName"/.test(iosPlus) && /state\.set\("displayNameEditable", JSON\.bool\(true\)\)/.test(iosPlus));
   t.ok('iOS: 経路の既定は自分の中継（own）で、"plus" 以外（未知の値）を Plus とみなさない',
     /init\(hostId: String, via: String = "own", device: RemoteDevice\)/.test(iosHost)
       && !/via != "own"/.test(iosHost));

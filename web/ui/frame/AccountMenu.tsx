@@ -6,6 +6,7 @@ import { avatarSrc, useAvatarFlow } from './AvatarFlow';
 import { AccountIcon, BellIcon, GearIcon, ImageIcon, LoginIcon, LogoutIcon, OperatorIcon, PlanIcon, SolidRailIcon } from './icons';
 import {
   getMobileRemote, hasMobilePlan, MobileAccountDialog, MobileNotifyDialog, MobilePlanDialog, type MobilePlusState, useMobileAvatar,
+  useMobileProfile,
 } from './MobileMenuDialogs';
 import { operatorUrl } from './settings/plus-page';
 import { personName } from '../../plus-profile.mjs';
@@ -66,6 +67,9 @@ export function AccountMenu({ plus, translate: t, onNavigate, onExternal, accoun
   // スマホのアプリの中は、殻が版を返したとき（画像を持つ Plus を通したホスト）だけ、殻の口で読み書きする
   const mobile = useMobileAvatar(hasMobileBridge ? remote : undefined, mobileState,
     avatarVersion => setMobileState(s => s && { ...s, avatarVersion }));
+  // 名前を変える口も同じ（名前を変えられる Plus を通したホストだけ）。変えた後は Plus が返した名前をすぐ出す
+  const mobileProfile = useMobileProfile(hasMobileBridge ? remote : undefined, mobileState,
+    displayName => setMobileState(s => s && { ...s, displayName: displayName ?? null }));
   // 画像の入口は、Plus が版を返した（画像を持つ）ときだけ
   const imageActions = hasMobileBridge
     ? (effectiveConnected ? mobile.actions : undefined)
@@ -133,7 +137,7 @@ export function AccountMenu({ plus, translate: t, onNavigate, onExternal, accoun
       items={items} anchor={{ x: 0, y: 0, beside: trigger }} opener={trigger} onClose={() => setTrigger(null)} />}
     {sheet === 'account' && remote && mobileState && (
       <MobileAccountDialog state={mobileState} remote={remote} t={t} onOpenPlan={() => setSheet('plan')} onClose={() => setSheet(null)}
-        avatar={imageActions ? { actions: imageActions, src } : undefined} />
+        avatar={imageActions ? { actions: imageActions, src } : undefined} profile={effectiveConnected ? mobileProfile : undefined} />
     )}
     {sheet === 'plan' && remote && mobileState && (
       <MobilePlanDialog state={mobileState} remote={remote} t={t} onClose={() => setSheet(null)} />

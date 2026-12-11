@@ -240,7 +240,7 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
     /// else's PC) never gets the uid or the email; the plan stays because the side menu shows it.
     private func accountState() -> JSON {
         let state = PleiadShell.plus?.stateJson() ?? .object([:])
-        return via == "plus" ? state : state.with("uid", nil).with("email", nil).with("avatarVersion", nil).with("googlePhoto", nil)
+        return via == "plus" ? state : state.with("uid", nil).with("email", nil).with("avatarVersion", nil).with("googlePhoto", nil).with("displayName", nil).with("displayNameEditable", nil)
     }
 
     /// Ask before a Plus account action from a host that is not connected via Plus: such a host may be another
@@ -358,6 +358,14 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
                     default: return try plus.avatarDelete(uid)
                     }
                 }
+                DispatchQueue.main.async { self?.replyTo(reqId, result) }
+            }
+        // The display name, only on a host reached through Plus (as the image). null / empty: back to the account's name.
+        case "account.profile.set":
+            guard via == "plus", let plus = PleiadShell.plus else { return replyTo(reqId, ["status": .int(403)]) }
+            let typed = m["displayName"] as? String
+            HostViewController.worker.async { [weak self] in
+                let result = PlusProfile.result { try plus.profileSet(plus.currentUid(), typed) }
                 DispatchQueue.main.async { self?.replyTo(reqId, result) }
             }
         case "pair.open":

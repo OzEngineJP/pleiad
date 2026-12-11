@@ -40,7 +40,8 @@ function NameDialog({ current, actions, t, onClose }: { current: string | undefi
 }
 
 /**
- * 設定 › Pleiad Plus のアカウントの行の「名前を変える」。名前を変えられる Plus（displayNameEditable）でデスクトップ版のときだけ出す。
+ * 設定 › Pleiad Plus のアカウントの行（デスクトップ版）と、スマホのアプリのアカウントの画面（Plus を通したホスト）の「名前を変える」。
+ * 名前を変えられる Plus（displayNameEditable）のときだけ出す。
  * current は本人が決めた今の名前（無ければ空の欄で開く）。
  */
 export function NameControl({ current, actions, t }: { current: string | undefined; actions: ProfileActions; t: Translate }) {
