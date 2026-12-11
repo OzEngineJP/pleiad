@@ -10,6 +10,7 @@ import { backendLogo, unreadMark } from '../side.mjs';
 import { paintUserBody, showAttachmentList, attachmentImageSrc, presentOf, attachedBodyHtml } from '../user-message.mjs';
 import { renderReactions, addReactionButton, threadFoot, personFace, getSelfPerson } from '../generated/react.mjs';
 import { clampPreview } from './preview-clamp.mjs';
+import { fitToolsOnHover } from './post-tools-fit.mjs';
 import { footTitle } from './foot-title.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist } from '../md-decorations.mjs';
@@ -495,6 +496,7 @@ export function fillPost(root, post, ctx, keep = null) {
     more.onclick = (e) => { e.stopPropagation(); const r = more.getBoundingClientRect(); ctx.actions.menu(post, r.right, r.bottom + 4, more); };
     tools.append(quick, add, copy, reply, more);
     root.append(tools);
+    fitToolsOnHover(root, tools);
   }
   return root;
 }

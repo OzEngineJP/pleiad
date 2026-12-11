@@ -139,8 +139,9 @@
 .post-body.preview.cut{max-height:var(--preview-h);overflow:hidden;cursor:pointer;
   -webkit-mask-image:linear-gradient(#000 calc(100% - 1.3em),transparent);mask-image:linear-gradient(#000 calc(100% - 1.3em),transparent)}
 
-/* ---- ホバーの道具（リアクション・スレッドで返信・⋯）。タッチは長押しのメニュー */
-.post-tools{position:absolute;top:-12px;right:10px;display:flex;gap:2px;padding:2px;background:var(--surface-paper);border-radius:var(--r-pill);box-shadow:0 4px 16px var(--shadow);
+/* ---- ホバーの道具（リアクション・スレッドで返信・⋯）。タッチは長押しのメニュー。
+   スクロールの入れ物の上端で欠ける投稿だけ、欠ける分を --tools-drop で下げる（web/channels/post-tools-fit.mjs） */
+.post-tools{position:absolute;top:calc(-12px + var(--tools-drop,0px));right:10px;display:flex;gap:2px;padding:2px;background:var(--surface-paper);border-radius:var(--r-pill);box-shadow:0 4px 16px var(--shadow);
   opacity:0;pointer-events:none;transition:opacity var(--dur-fast) var(--ease-out);z-index:3}
 .post:hover .post-tools,.post:focus-within .post-tools{opacity:1;pointer-events:auto}
 .post-tool{background:transparent;width:28px;height:28px;border-radius:var(--r-pill);display:inline-grid;place-items:center;color:var(--ink-weak);cursor:pointer;font-size:15px;line-height:1}

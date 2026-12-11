@@ -28,5 +28,5 @@ export default async function (t) {
   t.ok('その規則は省く規則の後（同じ強さなら後が勝つ）', Boolean(base && hover) && hover.at > base.at);
 
   const tools = rule(feed, '.post-tools{');
-  t.ok('帯は投稿の上端から 12px はみ出す（top:-12px）ので、描画の閉じ込めがあると切られる', Boolean(tools) && /top:\s*-12px/.test(tools.body), tools?.body);
+  t.ok('帯は投稿の上端から 12px はみ出す（top:-12px）ので、描画の閉じ込めがあると切られる', Boolean(tools) && /top:\s*(?:calc\(\s*)?-12px/.test(tools.body), tools?.body);
 }
