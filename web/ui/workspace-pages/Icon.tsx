@@ -20,6 +20,7 @@ const paths = {
   cloud: 'M7 18h10a4 4 0 0 0 .6-7.96A5.5 5.5 0 0 0 7.2 9.2 4.4 4.4 0 0 0 7 18z',
   mic: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6', stop: 'M7 7h10v10H7z',
   people:'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19a6 6 0 0 1 12 0M16 5.5a3 3 0 0 1 0 5.5M18 14a5 5 0 0 1 3 5',
+  pen: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4', arrowDown: 'M12 5v14m-6-6 6 6 6-6',
 } as const;
 
 export function Icon({ name }: { name: keyof typeof paths }) {
