@@ -7237,6 +7237,7 @@ async function markReads(reads) {
 const workspaceOperations = createWorkspaceOperations({
   session: plusSession, local: localPages ?? undefined, moves: pageMoves, onPlusWrite: pinVoicesForPlus,
   defaultPlace: pageDefaultPlace && (async () => pageDefaultPlace.get()),
+  fileAccess: fileAccessFor,
   async workspaceOf(id) {
     if (!await resolveBackendForSession(id)) return null;
     return await conversationWorkspaceId(id) ?? 'personal';

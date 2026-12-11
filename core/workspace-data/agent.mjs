@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import * as Y from 'yjs';
-import { blocksOf, insertBlock, validateNode } from './document.mjs';
+import { blocksOf, insertBlock, validateNode, withPath } from './document.mjs';
 import { writeMarkdown } from './markdown.mjs';
 import { normalizeView, projectView, rowCalculator, typeEnvironment } from '../workspace-data-core/database.mjs';
 import { isId, isObject, WorkspaceError } from '../workspace-data-core/validation.mjs';
@@ -26,6 +26,7 @@ const VALUE_LIST_LIMIT = 100;
 const appendable = {
   paragraph: [], heading: ['level'], bulletList: [], orderedList: ['start'], listItem: [], checklistItem: ['checked'],
   blockquote: [], codeBlock: ['language'], mermaid: [], horizontalRule: [], markdownTable: ['header', 'rows', 'align'],
+  pageCallout: [], pageToggle: [], toggleTitle: [],
 };
 const replaceable = new Set(['paragraph', 'heading', 'checklistItem', 'codeBlock']);
 const PAGE_CHANGED = 'The page or block changed. Run workspace.readPage before editing again.';
@@ -44,21 +45,25 @@ function checkAppend(blocks) {
   if (!Array.isArray(blocks) || blocks.length < 1 || blocks.length > APPEND_BLOCKS) throw invalid('blocks');
   let nodes = 0;
   let chars = 0;
-  const visit = (node, depth) => {
-    if (!isObject(node) || depth > APPEND_DEPTH || ++nodes > APPEND_NODES) throw invalid('blocks');
+  // 断るときは、どこが悪いか（blocks[1].content[0] など）と、型・項目の名前を添える
+  const visit = (node, depth, path) => {
+    if (!isObject(node) || depth > APPEND_DEPTH || ++nodes > APPEND_NODES) throw invalid(path);
     if (node.type === 'text') {
-      if (typeof node.text !== 'string') throw invalid('blocks');
+      if (typeof node.text !== 'string') throw invalid(path + '.text');
       chars += node.text.length;
       return;
     }
     const allowed = appendable[node.type];
-    if (!allowed) throw invalid('blockType');
-    if (Object.keys(node.attrs ?? {}).some(key => !allowed.includes(key))) throw invalid('attrs');
-    for (const child of node.content ?? []) visit(child, depth + 1);
+    if (!allowed) throw invalid(path + ' blockType ' + String(node.type));
+    const extra = Object.keys(node.attrs ?? {}).find(key => !allowed.includes(key));
+    if (extra !== undefined) throw invalid(path + '.attrs.' + extra);
+    for (const [index, child] of (node.content ?? []).entries()) visit(child, depth + 1, path + '.content[' + index + ']');
   };
-  for (const block of blocks) visit(block, 1);
+  for (const [index, block] of blocks.entries()) visit(block, 1, 'blocks[' + index + ']');
   if (chars > APPEND_CHARS) throw invalid('blocks');
-  for (const block of blocks) validateNode(block);
+  for (const [index, block] of blocks.entries()) {
+    try { validateNode(block); } catch (error) { throw withPath(error, 'blocks[' + index + ']'); }
+  }
 }
 
 function append(doc, blockId, blocks) {
@@ -109,8 +114,11 @@ export function localAgent(data, { clock = () => new Date() } = {}) {
       })), more: matches.length > limit };
     },
     readPage({ pageId }) {
+      // 子ページとデータベースは、今の題名で読めるようにする（ブロックに残る題名は作ったときのもの）
+      let titles;
+      const titleOf = id => (titles ??= new Map(data.listPages({ all: true, showInternal: true }).map(page => [page.id, page.title]))).get(id);
       return data.transfer.withDocument(pageId, (doc, entry) => ({
-        pageId, title: entry.title, version: versionOf(entry), markdown: writeMarkdown(blocksOf(doc)),
+        pageId, title: entry.title, version: versionOf(entry), markdown: writeMarkdown(blocksOf(doc), { titleOf }),
         blocks: [...elements(doc.getXmlFragment('default'))].flatMap(node => {
           const id = node.getAttribute('blockId');
           return typeof id === 'string' && uuid.test(id) ? [{ id, type: node.nodeName }] : [];
