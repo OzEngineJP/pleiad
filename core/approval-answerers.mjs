@@ -4,8 +4,10 @@
 // requesterUid の無いカードは、ホストのオーナーが呼んだもの（オーナー・owner・admin だけが答える）。
 // 決めるのはホスト（core/server.mjs の resolvePermission と、接続ごとに配るカードの answerable）。画面の出し分けは見せ方だけ。
 //
-// 組織の役割と表示名は Plus の名簿（GET /v1/tenants/{id}/directory の members[]{uid, role, displayName}）から引く。
-// 名簿はホストのオーナーのサインインで読み、組織ごとに ROSTER_TTL_MS のあいだ覚える。読めないときは役割なし（断る側）にし、
+// 組織の役割と表示名は Plus の名簿（members[]{uid, role, displayName}）から引く。読み方は bot の管理の関所と同じ
+// （core/plus/org-roles.mjs の orgRosterReader）: PC はホストのオーナーのサインインで GET /v1/tenants/{id}/directory、
+// 組織のクラウドのホストはホストの資格情報で POST /v1/cloud-runtime/directory（自分の組織だけ。表示名は返らないので名前は null）。
+// 名簿は組織ごとに ROSTER_TTL_MS のあいだ覚える。読めないときは役割なし（断る側）にし、
 // 読めなかった結果は覚えない。同じ組織を同時に引くときは 1 回の読みを分け合う。
 // 共有ホストの宣言（SHARED_HOST_DECLARED）が OFF の間は、メンバーの接続が無いので名簿は読まれない（オーナーは名簿を見ずに通す）。
 
@@ -35,11 +37,11 @@ export async function canAnswerCard(card, who, roleOf) {
 
 /**
  * @param {object} o
- * @param {(method: string, path: string) => Promise<any>} o.request Plus の API を呼ぶ（plusSession.client.request）
+ * @param {(tenantId: string) => Promise<any>} o.readRoster 組織の名簿を読む（core/plus/org-roles.mjs の orgRosterReader）。読めないときは投げる
  * @param {number} [o.ttlMs]
  * @param {() => number} [o.now]
  */
-export function createCardRoster({ request, ttlMs = ROSTER_TTL_MS, now = Date.now }) {
+export function createCardRoster({ readRoster, ttlMs = ROSTER_TTL_MS, now = Date.now }) {
   /** 組織の id（小文字）→ { at, people: Map<uid, { role, name }> } か、読んでいる途中の { pending } */
   const cache = new Map();
 
@@ -50,9 +52,9 @@ export function createCardRoster({ request, ttlMs = ROSTER_TTL_MS, now = Date.no
     if (hit?.pending) return hit.pending;
     if (hit && now() - hit.at < ttlMs) return Promise.resolve(hit.people);
     const pending = (async () => {
-      await null;   // 下の pending を読むのは、それが決まった後（request が同期で投げても）
+      await null;   // 下の pending を読むのは、それが決まった後（readRoster が同期で投げても）
       try {
-        const body = await request('GET', `/v1/tenants/${encodeURIComponent(key)}/directory`);
+        const body = await readRoster(key);
         const people = new Map();
         for (const m of Array.isArray(body?.members) ? body.members : []) {
           if (!m || typeof m.uid !== 'string' || !m.uid) continue;
