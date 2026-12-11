@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canAnswerCard, createCardRoster, CARD_ANSWER_ROLES, ROSTER_TTL_MS } from '../../core/approval-answerers.mjs';
+import { orgRosterReader } from '../../core/plus/org-roles.mjs';
 import { createHistoryApprovals } from '../../web/history-approvals.mjs';
 import { createHistoryApprovalCards } from '../../web/history-approval-cards.mjs';
 import { flushSync, historyBodies, withReactHistory } from '../lib/history-react.mjs';
@@ -54,11 +55,11 @@ export default withReactHistory(async function (t) {
     { uid: REQUESTER, role: 'member', displayName: '佐藤 美咲' }, { uid: ADMIN, role: 'admin', displayName: 'x'.repeat(300) },
     { uid: OTHER, role: 'member' }, null, { role: 'admin' },
   ] };
-  const roster = createCardRoster({ now: () => clock, request: (method, p) => {
+  const roster = createCardRoster({ now: () => clock, readRoster: orgRosterReader({}, (method, p) => {
     calls.push(`${method} ${p}`);
     if (syncThrow) throw new Error('not signed in');
     return fail ? Promise.reject(new Error('503')) : Promise.resolve(directory);
-  } });
+  }) });
   const [r1, r2, n1] = await Promise.all([roster.roleOf(TENANT, ADMIN), roster.roleOf('ORG-A', REQUESTER), roster.nameOf(TENANT, REQUESTER)]);
   t.ok('名簿: 同時に引くと 1 回だけ読み、組織の id は大小を区別しない',
     r1 === 'admin' && r2 === 'member' && n1 === '佐藤 美咲' && calls.length === 1 && calls[0] === `GET /v1/tenants/${TENANT}/directory`, JSON.stringify(calls));
@@ -77,6 +78,36 @@ export default withReactHistory(async function (t) {
   syncThrow = false;
   t.ok('名簿: 組織の id が形に合わない・uid が無いときは読まない',
     await roster.roleOf('../x', ADMIN) === null && await roster.roleOf(null, ADMIN) === null && await roster.roleOf(TENANT, '') === null && calls.length === 4);
+
+  // ---- 組織のクラウドのホストの名簿: 人のサインインが無いので、ホストの資格情報で POST /v1/cloud-runtime/directory を読む
+  {
+    const CLOUD_TENANT = '11111111-2222-4333-8444-555555555555';
+    const runtime = { tenantId: CLOUD_TENANT, cloudHostId: '66666666-7777-4888-8999-aaaaaaaaaaaa', generation: 2, token: 'runtime-token-gen2' };
+    const cloudCalls = [];
+    let reply = { tenantId: CLOUD_TENANT, members: [{ uid: ADMIN, role: 'admin' }, { uid: OTHER, role: 'member' }] };
+    const cloudRoster = createCardRoster({ readRoster: orgRosterReader(runtime, async (method, p, opts) => {
+      cloudCalls.push({ method, p, opts });
+      if (reply instanceof Error) throw reply;
+      return reply;
+    }) });
+    t.ok('クラウドの名簿: ホストの資格情報（Bearer）と { tenantId, cloudHostId, generation } で読み、admin は答えられ member は断る',
+      await canAnswerCard(card, { owner: false, uid: ADMIN, tenantId: CLOUD_TENANT }, () => cloudRoster.roleOf(CLOUD_TENANT, ADMIN))
+      && !await canAnswerCard(card, { owner: false, uid: OTHER, tenantId: CLOUD_TENANT }, () => cloudRoster.roleOf(CLOUD_TENANT, OTHER))
+      && cloudCalls.length === 1 && cloudCalls[0].method === 'POST' && cloudCalls[0].p === '/v1/cloud-runtime/directory'
+      && cloudCalls[0].opts.auth === false && cloudCalls[0].opts.headers.authorization === 'Bearer runtime-token-gen2'
+      && JSON.stringify(cloudCalls[0].opts.body) === JSON.stringify({ tenantId: CLOUD_TENANT, cloudHostId: runtime.cloudHostId, generation: 2 }),
+      JSON.stringify(cloudCalls));
+    t.ok('クラウドの名簿: 表示名は返らないので名前は null（役割は引ける）',
+      await cloudRoster.nameOf(CLOUD_TENANT, ADMIN) === null && cloudCalls.length === 1);
+    t.ok('クラウドの名簿: ほかの組織は Plus を呼ばずに役割なし',
+      await cloudRoster.roleOf(TENANT, ADMIN) === null && cloudCalls.length === 1);
+    cloudRoster.clear();
+    reply = Object.assign(new Error('unauthorized'), { status: 401 });
+    t.ok('クラウドの名簿: 401 は役割なしで断る', !await canAnswerCard(card, { owner: false, uid: ADMIN, tenantId: CLOUD_TENANT },
+      () => cloudRoster.roleOf(CLOUD_TENANT, ADMIN)) && cloudCalls.length === 2);
+    reply = { tenantId: CLOUD_TENANT, members: [{ uid: ADMIN, role: 'admin' }] };
+    t.ok('クラウドの名簿: 401 は覚えず、次で読み直す', await cloudRoster.roleOf(CLOUD_TENANT, ADMIN) === 'admin' && cloudCalls.length === 3);
+  }
 
   // ---- 画面: 答えられない人のカードと、人が答えた決着
   const thread = document.querySelector('main');
