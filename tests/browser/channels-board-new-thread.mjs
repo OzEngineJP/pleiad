@@ -13,8 +13,6 @@ const menu = '.pop.menu.shared-popover';
 const shots = process.env.SHOT_DIR;
 /** 開く動き（--dur）と面の色の移り変わりが終わってから撮る・測る */
 const SETTLE_MS = 400;
-/** 回る印（150ms 置いて出る）が出て、行が届く（目次の読み直しは 400ms 置く）前に撮る */
-const SPIN_SHOT_MS = 250;
 if (shots) mkdirSync(shots, { recursive: true });
 const rig = await startRig({ tag: 'channels-board-new-thread' });
 try {
@@ -151,8 +149,9 @@ try {
   assert.equal(await countOf(doing.id), doingBefore + 1, '送ると数が 1 増える');
   assert.equal(await value(), '', '入力欄は空になる');
   assert.ok(await prompt.isVisible(), '入力欄は開いたまま');
+  // 回る印は 150ms（--dur-pend-wait）待ってから出る。出たら、行が届く（目次の読み直しは 400ms 置く）前に撮る
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.bd-card.pend .bd-pend')).opacity === '1', null, { timeout: 2000 });
   if (shots) {
-    await page.waitForTimeout(SPIN_SHOT_MS);
     await page.screenshot({ path: join(shots, 'board-new-sending-1280-light.png') });
   }
   await openSlot(doing.id);

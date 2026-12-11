@@ -389,8 +389,8 @@ button.bd-col-head{cursor:pointer}
 .bd-card.ghost .bd-t{color:var(--ink-weak)}
 .bd-card:is(.ghost,.pend){cursor:default}
 .bd-card:is(.ghost,.pend):hover{box-shadow:none}
-/* 送ったカードの時刻の場所: 150ms 待っても行が届かなければ回る印 */
-.bd-pend{display:inline-grid;place-items:center;opacity:0;animation:bd-pend-in 1ms linear 150ms forwards}
+/* 送ったカードの時刻の場所: 150ms 待っても行が届かなければ回る印（--dur-pend-wait。待ってから一度に出す） */
+.bd-pend{--dur-pend-wait:150ms;display:inline-grid;place-items:center;opacity:0;animation:bd-pend-in 0s var(--dur-pend-wait) forwards}
 .bd-pend svg.arc{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;animation:bd-spin var(--dur-spin) linear infinite}
 @keyframes bd-pend-in{to{opacity:1}}
 @keyframes bd-spin{to{transform:rotate(360deg)}}
