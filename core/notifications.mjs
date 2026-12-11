@@ -229,6 +229,40 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
 }
 
 /**
+ * 受信箱を 1 人の受け手に結ぶ（第 2 段 B1-5。共有ホストのメンバーの画面・その人の知らせの件数）。
+ * list・counts・markRead・markChannel は、その人宛ての行だけを見る・数える・進める。ほかの口（markSession など）は元のまま。
+ * uid が分からない（空・形が違う）ときは空の受信箱（オーナーの行へ落とさない）
+ * @param {ReturnType<typeof createNotifications>} inbox
+ * @param {string} recipientUid
+ */
+export function inboxForRecipient(inbox, recipientUid) {
+  if (uidOf(recipientUid) === null) {
+    const none = { unread: 0, waiting: 0 };
+    return { ...inbox, list: () => ({ items: [], hasMore: false, ...none }), counts: () => ({ ...none }),
+      markRead: () => ({ changed: 0 }), markChannel: () => 0, markSession: () => 0, viewSession: () => 0 };
+  }
+  return {
+    ...inbox,
+    list: (opts = {}) => inbox.list({ ...opts, recipientUid }),
+    counts: () => inbox.counts(recipientUid),
+    // ids の既読は元の受信箱が受け手を見ない（markIds）ので、その人宛ての行の id だけを渡す
+    markRead: ({ ids = null, all = false } = {}) => {
+      if (all) return inbox.markRead({ all: true, recipientUid });
+      const named = new Set(Array.isArray(ids) ? ids : []);
+      const mine = [];
+      for (let before = null; ;) {
+        const page = inbox.list({ filter: 'all', before, limit: NOTIFICATION_PAGE_MAX, recipientUid });
+        for (const row of page.items) if (named.has(row.id)) mine.push(row.id);
+        before = page.items.at(-1)?.seq;
+        if (!page.hasMore || before == null) break;
+      }
+      return mine.length ? inbox.markRead({ ids: mine }) : { changed: 0 };
+    },
+    markChannel: (channelId, upTo, threadId) => inbox.markChannel(channelId, upTo, threadId, recipientUid),
+  };
+}
+
+/**
  * ターンの終わりを会話の状態から作る材料。bot の会話の完了は、スレッド・DM・ルーティンの実行で投稿が残ったとき（channelPost）だけ載せる。
  * 隠れた会話・委譲の子は載せない（今の通知の規則）。載せるなら 'done' | 'failed'、載せないなら null
  */

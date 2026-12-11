@@ -1471,6 +1471,8 @@ const SUITES = [
   // 共有ホストの人の土台（第 2 段 A3）: people・投稿の uid・人ごとの既読の表・通知の宛先・承認の呼んだ人。古い形と前の版の書き直しで壊れない
   './unit/channel-people.mjs',
   './unit/channel-people-mentions.mjs',
+  // 共有ホストのメンバーの範囲（第 2 段 B1-5）: people に居るチャンネルだけ（channels・call の op を一覧から全部）・その人宛ての知らせだけ
+  './unit/member-channel-scope.mjs',
   // 組織のチャンネルの人（第 2 段 A5）: 足す・外す・消すの権限、人と bot で 50 まで、宣言が OFF で出さない、投稿は本人だけ、@ の候補は人が先
   './unit/channel-members.mjs',
   // 承認のカードに答えられる人（第 2 段 A6）: 呼んだ人・admin・ほかの人・オーナーの 4 通り、組織の名簿、答えられない人のカード、ホストで断る

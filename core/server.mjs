@@ -71,7 +71,7 @@ import { omitFromBundle } from './static-bundle-omit.mjs';
 import { publishedWebFile } from './published-web.mjs';
 import { BUNDLE_PATH, STATIC_FILES_HEADER, STATIC_FILES_PREFIX, isStaticDocument } from './remote/static-bundle.mjs';
 import { BROWSER_SCOPE_HEADER, takeBrowserScope, browserWorkspaceKey, browserPartition,
-  browserCommandTarget, browserHttpResource, browserAccess,
+  browserCommandTarget, browserHttpResource, browserAccess, avatarUid, avatarVisible,
   STATUS_WORKSPACE_OPS, claimedWorkspace, resolveStatusWorkspace } from './remote/browser-workspace.mjs';
 import { isLocalRequest, defaultOpener, createRateLimit, OPENABLE, defaultAppAllowed } from './os-open.mjs';
 import { readPreview, listTreeFolder, resolveReference, cwdAt, inspectFile, previewFailure, PreviewError } from './file-preview.mjs';
@@ -201,7 +201,7 @@ import { AgentError, remoteOwnerId, isRemoteOwner, parseRemoteOwner, RESULT_PAGE
 import { createResidentPrefs, residentSignal, enabledRoutineCount } from './remote/resident.mjs';
 import { createPushNotifier } from './notify/notifier.mjs';
 import { createPresence } from './notify/presence.mjs';
-import { createNotifications } from './notifications.mjs';
+import { createNotifications, inboxForRecipient } from './notifications.mjs';
 import { normalizeEditingState } from '../web/md-editing-state.mjs';
 import { createDrafts } from './drafts.mjs';
 import { createTodos } from './todos.mjs';
@@ -3955,7 +3955,11 @@ handleRequest = async (req, res) => {
     return res.end(req.method === 'HEAD' ? undefined : body);
   }
   // Plus のアカウントのプロフィール画像（core/plus/avatar.mjs）。画面の <img> が、見えている顔の分だけ読む
-  if (url.pathname.startsWith('/plus-avatar/') && (!browserScope || browserRemote) && await serveAvatar(plusAvatar, req, res, url)) return;
+  // 会話の範囲の窓（共有ホストのメンバー・組織の窓）は、その組織の名簿に居る人の顔だけ（第 2 段 B1-5。ほかの組織の人の顔は無いものと同じ 404）
+  if (browserResource === 'avatar' && !(await avatarVisible(browserScope, avatarUid(url.pathname), (ws, uid) => orgRoles.roleOf(ws, uid)))) {
+    return sendStatus(req, res, 404, 'not found');
+  }
+  if (url.pathname.startsWith('/plus-avatar/') && (!browserScope || browserRemote || browserResource === 'avatar') && await serveAvatar(plusAvatar, req, res, url)) return;
 
   const versionedStatic = !browserScope && url.pathname.startsWith(STATIC_FILES_PREFIX);
   const documentWithVersion = !browserScope && isStaticDocument(url.pathname) && req.headers[STATIC_FILES_HEADER] === '1';
@@ -4810,10 +4814,12 @@ function sendTo(frame, waiting) {
     if (browserConnections.has(ws)) {
       if (event?.sessionId) {
         if (wanted(ws, event)) scoped.push(ws);
-      } else if (!waiting && isBrowserRemote(ws)) {
+      } else if (!waiting && (isBrowserRemote(ws) ||
+          (event?.type === 'notificationsChanged' && isNonOwnerScope(browserConnections.get(ws))))) {
         sent = true;
-        // 通知の件数はホスト全体の数。共有ホストのメンバーの画面へは 0 にして送る（持ち主の PC の通知を数で漏らさない）
-        const forScope = eventForScope(event, browserConnections.get(ws));
+        // 通知の件数はホスト全体の数。共有ホストのメンバーの画面へは、その人宛ての数にして送る（持ち主の PC の通知を数で漏らさない。第 2 段 B1-5）。
+        // メンバーの会話の範囲の窓へ届くホスト全体の知らせは、この件数だけ
+        const forScope = eventForScope(event, browserConnections.get(ws), { countsFor: (uid) => inbox.counts(uid) });
         ws.send(forScope === event ? text : secretMasker.json(JSON.stringify({ ...frame, event: forScope })));
       }
       continue;
@@ -9301,7 +9307,10 @@ const opsBelongings = {
     if (ws === undefined) return null;
     // 一時チャット（home）は個人のものだが、人の画面はどのワークスペースでも出す（人の書き込みの安全網は home を断らない）
     const home = ws === null && (await channels.home?.().catch(() => null))?.id === id;
-    return home ? { workspaceId: null, home: true } : { workspaceId: ws };
+    if (home) return { workspaceId: null, home: true };
+    // 種類と people は、共有ホストのメンバーの見える範囲（people に居るチャンネルだけ。第 2 段 B1-5）に使う
+    const channel = await channels.get({ channelId: id }).catch(() => null);
+    return { workspaceId: ws, kind: channel?.kind, people: channel?.people };
   },
   // ルーティンの持ち主は、動かす bot（plain なら投稿先のチャンネル）で決まる（core/routines/workspace.mjs）
   routine: async (id) => (await botHost?.opsDeps().routines.get({ routineId: id }).catch(() => null)) ?? null,
@@ -9390,7 +9399,8 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     statuses: fixed ? opsStatusesFor(workspaceId) : opsStatuses,
     worktrees: opsWorktrees,
     notify: opsNotify,
-    notifications: inbox,
+    // 共有ホストのメンバーの画面は、その人宛ての通知だけ（第 2 段 B1-5。core/notifications.mjs の inboxForRecipient）
+    notifications: nonOwner ? inboxForRecipient(inbox, actor?.actorUid) : inbox,
     // 入力欄の書きかけのサーバーの写し（drafts.*）
     drafts: {
       load: args => threadDrafts.load(args),

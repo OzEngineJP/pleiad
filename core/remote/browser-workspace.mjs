@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { BUNDLE_PATH, staticAssetPath } from '../../web/remote/browser-wire.mjs';
+import { callSignalAllowed } from '../voice/access.mjs';
 
 export const BROWSER_SCOPE_HEADER = 'x-pleiad-browser-scope';
 const pending = new Map();
@@ -63,6 +64,18 @@ const CONVERSATION_COMMANDS = new Set([
   'setTurnSettings', 'applyTurnSettingsNow', 'abort', 'resume', 'messageAction', 'attachFile', 'attachStart',
 ]);
 
+// The operations (`invoke`) a 'conversation' connection may call (docs/specs/remote-relay.md, stage 2 B1-5): the
+// channels, the person's own notifications and the call signals. Each op still narrows to that workspace and, for a
+// member, to the channels the person is in (core/ops/workspace-scope.mjs). Left out: making or changing channels,
+// a bot's raw prompts (deliveries), moving threads between channels, and anything outside these groups.
+export const CONVERSATION_INVOKE_OPS = new Set([
+  'channels.list', 'channels.get', 'channels.read', 'channels.threads', 'channels.search',
+  'channels.pending', 'channels.withdrawPending', 'channels.post', 'channels.edit', 'channels.delete', 'channels.react',
+  'channels.markRead', 'channels.stopThread', 'channels.setThreadStatus', 'channels.setThreadTitle',
+  'channels.nextActions', 'channels.wakePreview',
+  'notifications.list', 'notifications.count', 'notifications.markRead',
+]);
+
 // The optional claims of a browser admission ticket that may widen the access. Plus names the host a cloud host
 // (cloudGeneration) and, for an organization's cloud host, the member's role in it (workspaceRole).
 // null: the ticket is malformed and must be refused.
@@ -104,6 +117,12 @@ export function browserCommandTarget(command, args, access = 'conversation') {
     const id = inner?.sessionId ?? inner?.sourceSessionId;
     return typeof id === 'string' && id ? id : null;
   }
+  if (command === 'invoke') {
+    const op = args?.op;
+    if (!CONVERSATION_INVOKE_OPS.has(op) && !callSignalAllowed({ browserLevel: 'conversation', op })) return undefined;
+    const id = args?.args?.sessionId;
+    return typeof id === 'string' && id ? id : null;
+  }
   if (!CONVERSATION_COMMANDS.has(command)) return undefined;
   if (command === 'watchSession' && ![undefined, 'main', 'modal'].includes(args?.slot)) return undefined;
   if (['watchSession', 'loadSession', 'presence'].includes(command) && !args?.sessionId) return null;
@@ -115,12 +134,32 @@ export function browserHttpResource(pathname, access = 'conversation') {
   if (pathname === '/' || pathname === '/index.html' || pathname === '/auth-check' ||
       pathname === BUNDLE_PATH || /^\/bulk\/[a-f0-9]{32}$/.test(pathname)) return 'application';
   if (staticAssetPath(pathname)) return 'application';
+  // The account's profile image (core/plus/avatar.mjs serveAvatar; the version `?v=` is in the query, not the path).
+  // The owner's remote window sees any face it already knows. A conversation window gets 'avatar': the host serves
+  // only a uid on that workspace's organization roster (the same organization's people), never another org's face.
+  if (avatarUid(pathname)) return access === 'remote' ? 'application' : 'avatar';
   if (access === 'remote') {
     if (pathname === '/file-preview') return 'conversation';
     if (/^\/computer-shot\/[0-9a-f]{32}\.jpg$/.test(pathname)) return 'application';
-    // The account's profile image (core/plus/avatar.mjs serveAvatar; the version `?v=` is in the query, not the path).
-    // Only the host owner's remote window shows the owner's own Plus account, so a conversation-only window never gets it.
-    if (/^\/plus-avatar\/[A-Za-z0-9_-]{1,128}$/.test(pathname)) return 'application';
   }
   return null;
+}
+
+/** The uid of a profile image path (/plus-avatar/<uid>), or null. */
+export function avatarUid(pathname) {
+  return /^\/plus-avatar\/([A-Za-z0-9_-]{1,128})$/.exec(pathname)?.[1] ?? null;
+}
+
+/**
+ * Whether a conversation window may see the face of `uid` (docs/specs/remote-relay.md). Only a person of the window's
+ * own organization: the roster (core/plus/org-roles.mjs roleOf) of that workspace. A personal workspace has no roster.
+ * An unreadable roster refuses (roleOf returns null).
+ * @param {object} scope the browser scope
+ * @param {string} uid
+ * @param {(tenantId: string, uid: string) => Promise<string|null>} roleOf
+ */
+export async function avatarVisible(scope, uid, roleOf) {
+  const tenant = scope ? browserWorkspaceKey(scope) : null;
+  if (typeof tenant !== 'string' || !tenant || typeof uid !== 'string' || !uid) return false;
+  try { return (await roleOf(tenant, uid)) != null; } catch { return false; }
 }
