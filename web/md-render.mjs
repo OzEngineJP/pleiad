@@ -1,8 +1,8 @@
 // Chats とページ本文で共有する Markdown の表示。原文は信用せず、葉のテキストと属性を出力時にエスケープする。
 import { fileReference, looksLikePath, findWindowsPaths, baseName, dirName, WINDOWS_PATH_SOURCE } from './file-reference.mjs';
 import { URL_SOURCE, bareUrl, wholeUrl } from './url-detect.mjs';
-import { linkIcon, moreIcon } from './icons.mjs';
-import { MAX_REF_CARDS, readMessageLink } from './message-link.mjs';
+import { fileIcon, linkIcon, moreIcon } from './icons.mjs';
+import { MAX_REF_CARDS, absoluteAppLink, readMessageLink } from './message-link.mjs';
 import { parseStructure, codeRoles, listClass, markerExtra, lineIndent, nestDepth } from './md-structure.mjs';
 import { highlightMentions, paintChecklist } from './md-decorations.mjs';
 const keyLabel = (key) => key;
@@ -364,18 +364,20 @@ function refsState(refs) {
   return { list: [], seen: refs instanceof Set ? refs : new Set(), cards: refs !== 'names' };
 }
 
-/** 発言へのリンク。inner が null なら行き先の名前の札を中に置く。Pleiad の発言へのリンクでなければ null */
+/** 発言・ページへのリンク。inner が null なら行き先の名前の札を中に置く。Pleiad の発言・ページへのリンクでなければ null */
 function refAnchor(u, inner, options, nocard = false, tt = "") {
   const refs = options.refs;
-  if (!refs || !/^https?:/i.test(u)) return null;
-  const ref = readMessageLink(u);
-  if (!ref) return null;
+  if (!refs) return null;
+  // AI が書くページのリンクは今の Pleiad の中の相対の住所（#pleiad/pages/…）。今の住所で読む（リンクの href はそのまま）
+  const abs = /^https?:/i.test(u) ? u : absoluteAppLink(u, globalThis.location);
+  const ref = abs && readMessageLink(abs);
+  if (!ref || (abs !== u && !ref.pageId)) return null;
   let mark = "";
   if (refs.cards && !nocard && ref.card && !refs.seen.has(ref.key) && refs.seen.size < MAX_REF_CARDS) {
     refs.seen.add(ref.key);
-    mark = `<!--msgref:${refs.list.push(u) - 1}-->`;
+    mark = `<!--msgref:${refs.list.push(abs) - 1}-->`;
   }
-  const label = inner ?? `<msg-ref-name data-href="${esc(u)}">${linkIcon}<span class="msg-link-name ld" aria-hidden="true"></span></msg-ref-name>`;
+  const label = inner ?? `<msg-ref-name data-href="${esc(abs)}">${ref.pageId ? fileIcon : linkIcon}<span class="msg-link-name ld" aria-hidden="true"></span></msg-ref-name>`;
   return `<a class="md-link${inner === null ? " msg-link" : ""}" href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow"` +
     `${inner === null ? "" : tt}${nocard ? " data-nocard" : ""}>${label}</a>${mark}`;
 }

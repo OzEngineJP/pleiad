@@ -8,14 +8,15 @@ import { createConversationRequests } from '../generated/react.mjs';
 import { createHostStartupOperations, createWorkspaceDataTransport } from '../transport.mjs';
 import { createConversationSupportOperations } from '../generated/react.mjs';
 import { createUiStore } from '../generated/store.mjs';
-import { mountPlusEntrance, mountStorageBanner, refreshWorkspaces, registerPlusBrowserSettings, registerPlusSettingsContract, registerWorkspacePages } from '../generated/react.mjs';
+import { currentPagesWorkspace, mountPlusEntrance, mountStorageBanner, readLinkedAttachment, readLinkedPage, refreshWorkspaces, registerPlusBrowserSettings,
+  registerPlusSettingsContract, registerWorkspacePages } from '../generated/react.mjs';
 import { createPlusEntrance } from '../plus-entrance.mjs';
 import { setupFrame } from '../frame-bridge.mjs';
 import { loadPlusSettingsContract, startupSettingsEntry } from '../plus-settings-contract.mjs';
 import { t, fmt, lang } from '../i18n.mjs';
 import { createClientConnectionStatus } from '../connection-status.mjs';
 import { desktopHost, openExternalLink } from '../link-open.mjs';
-import { configureMessageRefs } from '../message-refs.mjs';
+import { configureMessageRefs, noteRoute } from '../message-refs.mjs';
 import { app } from '../client-app.mjs';
 
 const LOCAL_HOST = 'local';
@@ -71,6 +72,10 @@ export function wireFrame() {
   // Plus のブラウザーではリンクに今のワークスペース（?workspace=）を入れ、開いた側がそのワークスペースで探す
   let plusWorkspace = null;
   app.plusBrowser?.loadSession({ quiet: true }).then((session) => { plusWorkspace = session?.tenant?.id ?? null; }, () => {});
+  // 見ている会話・チャンネルのホスト（チャンネルの面はチャンネルのホスト、会話は会話のホスト）
+  const viewHostId = () => (app.uiStore?.getState().frame.route.area === 'channels' ? app.nativeAddress?.hostId : app.hostRouter?.currentHostId) ?? LOCAL_HOST;
+  // ページのリンクのカード: 手元のページはページの画面と同じ client、ほかの PC の会話の中のページはその PC の workspace.get で読む
+  const readOnHost = (at, action) => app.requestHost('invoke', { op: 'workspace.get', args: { sessionId: at.sessionId, place: 'pc', action }, hostId: at.hostId });
   configureMessageRefs({
     workspace: () => plusWorkspace,
     invoke: (op, args) => app.conversationSupport.invoke(op, args),
@@ -78,8 +83,33 @@ export function wireFrame() {
     local: (target) => (target?.sessionId ? (app.hostRouter?.currentHostId ?? LOCAL_HOST) : (app.nativeAddress?.hostId ?? LOCAL_HOST)) === LOCAL_HOST,
     sessionTitle: (id) => app.state?.sessions?.find((s) => s.id === id)?.title ?? null,
     agentName: (backend) => app.state?.backends?.find((b) => b.id === backend)?.label ?? null,
+    readPage: (at) => (at.hostId === LOCAL_HOST ? readLinkedPage(at.pageId, at.place)
+      : readOnHost(at, { operation: 'getPage', id: at.pageId })),
+    readAttachment: (at) => (at.hostId === LOCAL_HOST ? readLinkedAttachment(at.attachmentId, at.pageId, at.place)
+      : readOnHost(at, { operation: 'getAttachment', id: at.attachmentId, pageId: at.pageId })),
+    viewHost: () => {
+      const hostId = viewHostId();
+      return { hostId, sessionId: app.uiStore?.getState().frame.route.area === 'channels' ? null : app.hostRouter?.currentSessionId ?? null };
+    },
+    hostName: (hostId) => app.state?.work?.remoteHosts?.[hostId]?.name
+      ?? (app.plusHost?.status?.hosts ?? []).find((h) => h?.id === hostId)?.name ?? null,
+    pagesWorkspace: async () => plusWorkspace ?? await currentPagesWorkspace(),
+    openPage: (pageId, blockId) => { void app.frame?.navigate({ area: 'pages', path: blockId ? [pageId, blockId] : [pageId] })?.catch(console.error); },
+    openRoute: (route) => { void app.frame?.navigate(route)?.catch(console.error); },
+    viewAddress: ({ uuid, postId }) => {
+      const view = app.nativeAddress;
+      const hostId = viewHostId();
+      const host = hostId !== LOCAL_HOST ? { hostId } : {};
+      if (app.uiStore?.getState().frame.route.area !== 'channels') {
+        const sessionId = view?.sessionId ?? app.hostRouter?.currentSessionId ?? null;
+        return sessionId ? { sessionId, ...(uuid ? { uuid } : {}), ...host } : null;
+      }
+      return view?.channelId ? { channelId: view.channelId, ...(view.threadId ? { threadId: view.threadId } : {}), ...(postId ? { postId } : {}), ...host } : null;
+    },
   });
   app.uiStore = createUiStore();
+  // ページの画面を出した後に、ほかの領域へ移ったら「会話に戻る」の行き先を消す
+  app.uiStore.subscribe((state) => noteRoute(state.frame.route.area));
   app.frame = setupFrame(app.uiStore, { setSidebar: open => app.setSidebar(open), getSettings: () => app.onboarding,
     plusBrowser: app.plusBrowser, enterHost: () => app.connect(), beforeSignOut: app.plusHost ? () => app.plusHost.clearHostCaches() : undefined,
     getNativeNavigation: () => app.nativeNavigation,

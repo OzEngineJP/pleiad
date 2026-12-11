@@ -30,8 +30,22 @@ export function buildMessageLink(target, loc, workspace = null) {
   return `${loc.origin}${loc.pathname}${search}${frameHash(route)}${id ? `?msg=${encodeURIComponent(id)}` : ''}`;
 }
 
+/** 今の Pleiad の中への相対のリンク（#pleiad/… と、Plus の ?workspace=…#pleiad/…）か */
+export const isAppLink = (href) => /^(?:\?[^#]*)?#pleiad\//.test(String(href ?? ''));
+
 /**
- * 発言（か場所）へのリンクを読む。Pleiad の住所でなければ null。
+ * 今の Pleiad の中への相対のリンク（AI が書くページのリンク #pleiad/pages/…）を、今の住所で URL にする。ほかの字は null。
+ * 今の住所の ?… は足さない（?token= などを持っていることがある）
+ * @param {string} href
+ * @param {{ origin: string, pathname: string } | undefined} loc
+ */
+export function absoluteAppLink(href, loc) {
+  if (!loc?.origin || !isAppLink(href)) return null;
+  try { return new URL(href, `${loc.origin}${loc.pathname ?? '/'}`).href; } catch { return null; }
+}
+
+/**
+ * 発言（か場所）・ページへのリンクを読む。Pleiad の住所でなければ null。
  * card: 発言を指している（場所だけのリンクはカードにしない）。key: 同じ発言かを比べる鍵
  */
 export function readMessageLink(href) {
@@ -39,12 +53,17 @@ export function readMessageLink(href) {
   try { url = new URL(href); } catch { return null; }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
   const route = readFrameRoute(url.hash);
-  const view = route && nativeViewForRoute(route);
-  if (!view || view.hostId || !(view.sessionId || view.channelId)) return null;
-  const msg = frameMessageTarget(url.hash);
   const workspace = url.searchParams.get('workspace') ?? url.searchParams.get('tenant') ?? null;
   const base = { href: url.href, host: url.host, hostname: url.hostname, protocol: url.protocol, port: url.port, origin: url.origin, workspace };
   const scope = workspace ? `${workspace.toLowerCase()}|` : '';
+  // ページ（とその段落）へのリンク: 発言と同じくカードにする（中身はそのページの頭）
+  if (route?.area === 'pages' && route.path.length) {
+    const [pageId, blockId = null] = route.path;
+    return { ...base, pageId, blockId, key: `${scope}p/${pageId}`, place: `${scope}p/${pageId}`, tail: pageId, card: true };
+  }
+  const view = route && nativeViewForRoute(route);
+  if (!view || view.hostId || !(view.sessionId || view.channelId)) return null;
+  const msg = frameMessageTarget(url.hash);
   if (view.sessionId) {
     return { ...base, sessionId: view.sessionId, uuid: msg, key: `${scope}s/${view.sessionId}/${msg ?? ''}`, place: `${scope}s/${view.sessionId}`,
       tail: msg ?? view.sessionId, card: Boolean(msg) };

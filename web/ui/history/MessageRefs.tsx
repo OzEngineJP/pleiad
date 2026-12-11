@@ -7,15 +7,17 @@
 // カードの本文は普段の発言と同じ描き方（web/quote-body.mjs）。ただし発言へのリンクは行き先の名前だけにし、カードの中にカードを入れ子にしない。
 // @ の印・検索の当たりの印は付けない。図・画像の提示は履歴と同じ PresentContents（HistoryBodies の present と同じ枠）。
 // 入力欄の札の 2 行目は 1 行の字（同じ描き方から記号を抜いた字）。図だけの発言は棒グラフの印と図の題
+// ページへのリンクのカードは、同じ引用カードの形に、ページの印・題・置き場所・最初の数段・最初の画像を載せる。
+// ページは画面に映ってから読む（覚えている中身は待たずに出す）。押すとアプリの中でページを開き、Ctrl・中ボタンは外のブラウザー
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import type { MountRoot } from '../entry';
-import { justOpenedMenu, knownPlace, openMessageRef, parseMessageLink, resolveMessageRef, resolvePlace, shortAddress, whenText } from '../../message-refs.mjs';
+import { cachedMessageRef, justOpenedMenu, knownPlace, openMessageRef, pagePlaceOf, parseMessageLink, resolveMessageRef, resolvePlace, shortAddress, whenText } from '../../message-refs.mjs';
 import { markdownPlainLine } from '../../render.mjs';
 import { paintQuoteBody } from '../../quote-body.mjs';
 import { mountFold } from '../../fold.mjs';
 import { botIcon as botIconNode } from '../../channels/bot-icon.mjs';
 import { openExternalLink } from '../../link-open.mjs';
-import { imageIcon, linkIcon, openInBrowserIcon, trashIcon, visualizeIcon } from '../../icons.mjs';
+import { cloudIcon, fileIcon, imageIcon, linkIcon, monitorIcon, openInBrowserIcon, tableIcon, trashIcon, visualizeIcon } from '../../icons.mjs';
 import { Button } from '../components/Button';
 import { Glyph } from '../components/Glyph';
 import { FoldControls } from './FoldControls';
@@ -24,8 +26,11 @@ import { t } from './history-text';
 
 type Loose = Record<string, any>;
 type Ref = Loose & { href: string; key: string; host: string; here: boolean; elsewhere: boolean; sessionId?: string };
+/** ページの頭の本文の 1 段（web/message-refs.mjs の pagePeek） */
+type PeekEntry = { kind: 'h' | 'p' | 'check'; text: string; checked?: boolean } | { kind: 'ul' | 'ol'; items: string[]; start?: number };
 type RefValue = {
-  state: 'ok' | 'gone' | 'deny' | 'ext' | 'elsewhere' | 'far';
+  /** none: カードを出さない（読めない場所のページ・読むのに失敗したページ） */
+  state: 'ok' | 'gone' | 'deny' | 'ext' | 'elsewhere' | 'far' | 'none';
   name?: string; avatar?: string; bot?: Loose; at?: number; chat?: boolean; place?: string; text?: string; host?: string;
   /** 自分の発言・あなたの投稿（添付をその位置に置く描き方） */
   human?: boolean;
@@ -36,6 +41,14 @@ type RefValue = {
   references?: string[];
   /** 引くのに失敗した札（far）。覚えずに、次に引くときに読み直す */
   retry?: boolean;
+  /** ページへのリンク。kind はページ・データベース・その行、where は置き場所（pc・plus） */
+  page?: boolean; kind?: 'page' | 'row' | 'database'; where?: 'pc' | 'plus';
+  /** ページの最初の数段と、右に出す最初の画像（data: の URL） */
+  peek?: PeekEntry[]; image?: string | null;
+  /** ほかの PC のページ（見るだけ。押しても開かない） */
+  view?: boolean;
+  /** 違うワークスペースのページで、今の画面のまま知らせる（デスクトップ版。住所は出さない） */
+  stay?: boolean;
 };
 type Entry<T> = { value?: T; promise: Promise<T> };
 
@@ -59,6 +72,10 @@ const X_PATH = '<path d="M6 6l12 12M18 6L6 18"/>';
 const BOT_FACE_PX = 20;
 /** 読み込み途中のカードの棒の長さ */
 const BAR_WIDTHS = ['92%', '58%'];
+/** ページのカードの読み込み途中の棒（出来上がりの本文 4 行分） */
+const PAGE_BAR_WIDTHS = ['92%', '84%', '70%', '46%'];
+/** 画面に映る少し前から読み始める（スクロールして映ったときに、もう読めている） */
+const NEAR_VIEW = '200px 0px';
 
 const plainHead = markdownPlainLine as (text: string, references?: string[]) => string;
 type Fold = ReturnType<typeof mountFold>;
@@ -88,6 +105,31 @@ function useResolved<T>(read: () => Entry<T> | null, round = 0) {
     return () => { live = false; };
   }, [first, round]);
   return state;
+}
+
+/** 要素が画面に映った（か、映る少し前まで来た）か。一度映ったら true のまま */
+function useVisible(el: Element | null) {
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    if (!el || seen) return;
+    const watch = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
+    }, { rootMargin: NEAR_VIEW });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [el, seen]);
+  return seen;
+}
+
+/**
+ * ページのリンクの中身を、画面に映ってから引く（覚えている中身があれば、映るのを待たずにすぐ出す）。
+ * box: 映ったかを見る要素（読み込み途中のカード・本文のリンクの札）
+ */
+function useSeenRef(target: Ref | null, box: Element | null) {
+  const [eager] = useState(() => !target ||cachedMessageRef(target) !== undefined || typeof IntersectionObserver !== 'function');
+  const seen = useVisible(eager ? null : box) || eager;
+  // 映ったら引く（round を進めて読み直させる）。初めから覚えていたものは、出てくる動きを付けない
+  return useResolved<RefValue>(() => (target && seen ? resolveRef(target) : null), seen && !eager ? 1 : 0);
 }
 
 function ChatMark() {
@@ -122,19 +164,42 @@ function Avatar({ value }: { value: RefValue }) {
 
 /** 状態の札の印と字（消えた・見る権限が無い・別の Pleiad・違うワークスペース・古くて引けない） */
 function statusOf(value: RefValue) {
+  const page = Boolean(value.page);
   switch (value.state) {
-    case 'gone': return { mark: <Glyph markup={trashIcon} />, text: t('chat.refs.deleted'), gone: true };
-    case 'deny': return { mark: <LockMark />, text: t('chat.refs.noAccess') };
-    case 'ext': return { mark: <Glyph markup={openInBrowserIcon} />, text: t('chat.refs.otherPleiad'), host: value.host };
-    case 'elsewhere': return { mark: <Glyph markup={linkIcon} />, text: t('chat.refs.elsewhere'), host: value.host, go: true };
+    case 'gone': return { mark: <Glyph markup={trashIcon} />, text: page ? t('chat.refs.pageDeleted') : t('chat.refs.deleted'), gone: true };
+    case 'deny': return { mark: <LockMark />, text: page ? t('chat.refs.pageNoAccess') : t('chat.refs.noAccess') };
+    case 'ext': return { mark: <Glyph markup={openInBrowserIcon} />, text: page ? t('chat.refs.pageOtherPleiad') : t('chat.refs.otherPleiad'), host: value.host };
+    case 'elsewhere': return { mark: <Glyph markup={linkIcon} />, text: page ? t('chat.refs.pageElsewhere') : t('chat.refs.elsewhere'),
+      host: value.stay ? undefined : value.host, go: true };
     default: return { mark: <Glyph markup={linkIcon} />, text: t('chat.refs.far', { place: value.place ?? '' }), go: true };
   }
 }
 
 // ---------------------------------------------------------------- 本文のリンクの字
 
-function RefName({ href }: { href: string }) {
+/** ページの印（データベースは表の印） */
+const pageGlyph = (kind?: string) => (kind === 'database' ? tableIcon : fileIcon);
+
+/** ページへのリンクの字: ページの印と題。画面に映ってから読む（カードと同じ 1 回の読み）。読めなければ短い住所 */
+function PageName({ target, host }: { target: Ref; host: HTMLElement }) {
+  const { value, failed } = useSeenRef(target, host);
+  const waiting = value === undefined && !failed;
+  const name = value?.state === 'ok' ? value.name : null;
+  return <>
+    <Glyph markup={pageGlyph(value?.kind)} />
+    {waiting
+      ? <span className="msg-link-name ld" aria-hidden="true" />
+      : <span className="msg-link-name">{name || shortAddress(target)}</span>}
+  </>;
+}
+
+function RefName({ href, host }: { href: string; host: HTMLElement }) {
   const [ref] = useState(() => parseMessageLink(href) as Ref | null);
+  if (ref?.pageId) return <PageName target={ref} host={host} />;
+  return <MessageName target={ref} />;
+}
+
+function MessageName({ target: ref }: { target: Ref | null }) {
   const reachable = Boolean(ref?.here && !ref.elsewhere);
   const { value, failed } = useResolved<string | null>(() => {
     if (!ref || !reachable || knownPlace(ref)) return null;
@@ -226,44 +291,20 @@ function QuoteText({ value, foldKey, sessionId }: { value: RefValue; foldKey: ()
 
 function RefCard({ href, host }: { href: string; host: HTMLElement }) {
   const [ref] = useState(() => parseMessageLink(href) as Ref | null);
+  if (ref?.pageId) return <PageCard target={ref} host={host} />;
+  return <MessageCard target={ref} href={href} host={host} />;
+}
+
+function MessageCard({ target: ref, href, host }: { target: Ref | null; href: string; host: HTMLElement }) {
   const foldKey = useCallback(() => foldKeyOf(host, href), [host, href]);
   const { value, arrived, failed } = useResolved<RefValue>(() => (ref ? resolveRef(ref) : null));
 
   if (!ref || failed) return null;
   if (!value) return <LoadingCard target={ref} />;
 
-  // 押したら元の発言へ移る。投稿を押したときの動きには渡さない。長押しでメニューを開いた直後と、書いている途中の欄の中では移らない。
-  // 本文の中のリンク・コピーは、普段の発言と同じ動き（カードの動きにしない）
-  const go = (e: MouseEvent | KeyboardEvent) => {
-    if ((e.target as Element | null)?.closest?.(BODY_CONTROLS)) return;
-    e.stopPropagation();
-    e.preventDefault();
-    if (justOpenedMenu() || host.closest('[contenteditable="true"]')) return;
-    openMessageRef(ref);
-  };
-  const enter = (e: KeyboardEvent) => { if (e.key === 'Enter' && e.target === e.currentTarget) go(e); };
+  const { go, enter } = cardOpener(host, () => openMessageRef(ref));
   const arrive = arrived ? ' arrive' : '';
-
-  if (value.state === 'ext') {
-    const status = statusOf(value);
-    return <a className={`msg-ref st ext${arrive}`} href={ref.href} target="_blank" rel="noopener noreferrer nofollow" title={t('chat.refs.openExternal')}
-      onClick={(e) => {
-        e.stopPropagation();
-        e.preventDefault();
-        if (!justOpenedMenu()) openExternalLink(ref.href);
-      }}>
-      {status.mark}<span className="gone">{status.text}</span>
-      <span className="md-att-up-host ref-host">{value.host ?? ref.host}</span>
-    </a>;
-  }
-  if (value.state !== 'ok') {
-    const status = statusOf(value);
-    if (!status.go) return <div className={`msg-ref st${status.gone ? ' gone' : ''}${arrive}`}>{status.mark}<span className="gone">{status.text}</span></div>;
-    return <div className={`msg-ref st go${arrive}`} role="link" tabIndex={0} data-link={ref.href} onClick={go} onKeyDown={enter}>
-      {status.mark}<span className="gone">{status.text}</span>
-      {status.host ? <span className="md-att-up-host ref-host">{status.host}</span> : null}
-    </div>;
-  }
+  if (value.state !== 'ok') return <StatusCard target={ref} value={value} arrive={arrive} go={go} enter={enter} />;
 
   return <div className={`msg-ref${arrive}`} role="link" tabIndex={0} data-link={ref.href}
     aria-label={t('chat.refs.open', { name: value.name, place: value.place })} onClick={go} onKeyDown={enter}>
@@ -277,6 +318,130 @@ function RefCard({ href, host }: { href: string; host: HTMLElement }) {
   </div>;
 }
 
+/**
+ * カードを押したときの動き。押したら open（元の発言へ移る・ページを開く）。投稿を押したときの動きには渡さない。
+ * 長押しでメニューを開いた直後と、書いている途中の欄の中では動かない。本文の中のリンク・コピーは、普段の発言と同じ動き（カードの動きにしない）
+ */
+function cardOpener(host: HTMLElement, open: () => void) {
+  const go = (e: MouseEvent | KeyboardEvent) => {
+    if ((e.target as Element | null)?.closest?.(BODY_CONTROLS)) return;
+    e.stopPropagation();
+    e.preventDefault();
+    if (justOpenedMenu() || host.closest('[contenteditable="true"]')) return;
+    open();
+  };
+  const enter = (e: KeyboardEvent) => { if (e.key === 'Enter' && e.target === e.currentTarget) go(e); };
+  return { go, enter };
+}
+
+type StatusProps = { target: Ref; value: RefValue; arrive: string; go: (e: MouseEvent | KeyboardEvent) => void; enter: (e: KeyboardEvent) => void };
+
+/** 状態の札のカード。消えた・見る権限が無いは押しても移らない。別の Pleiad は外のブラウザーで開き、違うワークスペース・古くて引けないは開けば移る */
+function StatusCard({ target: ref, value, arrive, go, enter }: StatusProps) {
+  const status = statusOf(value);
+  if (value.state === 'ext') {
+    return <a className={`msg-ref st ext${arrive}`} href={ref.href} target="_blank" rel="noopener noreferrer nofollow" title={t('chat.refs.openExternal')}
+      onClick={(e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        if (!justOpenedMenu()) openExternalLink(ref.href);
+      }}>
+      {status.mark}<span className="gone">{status.text}</span>
+      <span className="md-att-up-host ref-host">{value.host ?? ref.host}</span>
+    </a>;
+  }
+  if (!status.go) return <div className={`msg-ref st${status.gone ? ' gone' : ''}${arrive}`}>{status.mark}<span className="gone">{status.text}</span></div>;
+  return <div className={`msg-ref st go${arrive}`} role="link" tabIndex={0} data-link={ref.href} onClick={go} onKeyDown={enter}>
+    {status.mark}<span className="gone">{status.text}</span>
+    {status.host ? <span className="md-att-up-host ref-host">{status.host}</span> : null}
+  </div>;
+}
+
+// ---------------------------------------------------------------- ページのカード
+
+/** ページの置き場所の札（この PC・ほかの PC は画面の印、Plus は雲の印） */
+function PagePlace({ where, name }: { where?: string; name: string }) {
+  return <span className="ref-src"><Glyph markup={where === 'plus' ? cloudIcon : monitorIcon} />{name}</span>;
+}
+
+/** 読み込み途中のページのカード: 出来上がりと同じ並び（印・題・場所・本文 4 行分）。場所はリンクから分かるので先に出す */
+function PageLoadingCard({ target, box }: { target: Ref; box?: (el: HTMLDivElement | null) => void }) {
+  const place = pagePlaceOf(target) as { where: string; name: string };
+  return <div ref={box} className="msg-ref page-ref ld" aria-busy="true">
+    <div className="ref-head"><span className="ref-bar c" /><span className="ref-bar" /><PagePlace where={place.where} name={place.name} /></div>
+    <div className="ref-lines">{PAGE_BAR_WIDTHS.map((width) => <span key={width} className="ref-bar" style={{ width }} />)}</div>
+  </div>;
+}
+
+/** ページの最初の数段。普段の発言と同じ字の描き方（.md-content）で、4 行を超えた分は薄くして切る */
+function PagePeek({ peek }: { peek: PeekEntry[] }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [over, setOver] = useState(false);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el) setOver(el.scrollHeight > el.clientHeight + 1);
+  }, [peek]);
+  return <div className="ref-text">
+    <div ref={box} className={`ref-peek md-content${over ? ' over' : ''}`}>
+      {peek.map((entry, index) => {
+        switch (entry.kind) {
+          case 'h': return <h3 key={index}>{entry.text}</h3>;
+          case 'ul': return <ul key={index}>{entry.items.map((item, at) => <li key={at}>{item}</li>)}</ul>;
+          case 'ol': return <ol key={index} start={entry.start}>{entry.items.map((item, at) => <li key={at}>{item}</li>)}</ol>;
+          // チェックの段は、会話の箇条書きと同じ点で出す（覗きでは済んだかどうかまでは見せない）
+          case 'check': return <ul key={index}><li>{entry.text}</li></ul>;
+          default: return <p key={index}>{entry.text}</p>;
+        }
+      })}
+    </div>
+  </div>;
+}
+
+/** ページへのリンクのカード。押すとアプリの中でページを開き、Ctrl・⌘・中ボタンは外のブラウザーで開く。ほかの PC のページは見るだけ */
+function PageCard({ target: ref, host }: { target: Ref; host: HTMLElement }) {
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const { value, arrived, failed } = useSeenRef(ref, box);
+  if (failed || value?.state === 'none') return null;
+  if (!value) return <PageLoadingCard target={ref} box={setBox} />;
+
+  const { go, enter } = cardOpener(host, () => openMessageRef(ref, host));
+  const arrive = arrived ? ' arrive' : '';
+  if (value.state !== 'ok') return <StatusCard target={ref} value={value} arrive={arrive} go={go} enter={enter} />;
+
+  const head = <div className="ref-head">
+    <span className="ref-glyph"><Glyph markup={pageGlyph(value.kind)} /></span>
+    <span className="ref-name">{value.name}</span>
+    {value.place ? <PagePlace where={value.where} name={value.place} /> : null}
+  </div>;
+  const body = <>
+    {head}
+    {value.peek?.length ? <PagePeek peek={value.peek} /> : null}
+    {value.image ? <img className="ref-thumb" src={value.image} alt="" /> : null}
+  </>;
+  if (value.view) return <div className={`msg-ref page-ref view${arrive}`}>{body}</div>;
+
+  // Ctrl・⌘ を押しながら・中ボタン: 外のブラウザーで開く（リンクと同じ）
+  const click = (e: MouseEvent) => {
+    if (e.button === 0 && (e.ctrlKey || e.metaKey)) {
+      e.stopPropagation();
+      e.preventDefault();
+      if (!justOpenedMenu()) openExternalLink(ref.href);
+      return;
+    }
+    go(e);
+  };
+  const middle = (e: MouseEvent) => {
+    if (e.button !== 1) return;
+    e.stopPropagation();
+    e.preventDefault();
+    openExternalLink(ref.href);
+  };
+  return <div className={`msg-ref page-ref${arrive}`} role="link" tabIndex={0} data-link={ref.href}
+    aria-label={t('chat.refs.openPage', { name: value.name, place: value.place })} onClick={click} onAuxClick={middle} onKeyDown={enter}>
+    {body}
+  </div>;
+}
+
 // ---------------------------------------------------------------- 入力欄の札
 
 /** onFail(keep): 引けなかった。keep は出せる札（引くのに失敗した far）があり、出したままにできる */
@@ -286,13 +451,20 @@ function RefPreview({ href, host, round, onRemove, onFail }: PreviewProps) {
   const [ref] = useState(() => parseMessageLink(href) as Ref | null);
   const { value, arrived, failed } = useResolved<RefValue>(() => (ref ? resolveRef(ref) : null), round);
   useEffect(() => { host.dataset.state = value ? 'ok' : 'loading'; }, [host, value]);
-  // 引き直す（round が進む）たびに onFail を作り直すので、知らせるのは中身が変わったときだけ
-  useEffect(() => { if (failed || value?.retry) onFail(Boolean(value)); }, [failed, value]);
-  if (!ref) return null;
+  // 引き直す（round が進む）たびに onFail を作り直すので、知らせるのは中身が変わったときだけ。
+  // 出せないページ（none）は、札を出したままにしない
+  useEffect(() => { if (failed || value?.retry) onFail(Boolean(value) && value?.state !== 'none'); }, [failed, value]);
+  if (!ref || value?.state === 'none') return null;
   const arrive = arrived ? ' arrive' : '';
 
   let mini;
-  if (!value) {
+  if (!value && ref.pageId) {
+    const place = pagePlaceOf(ref) as { where: string; name: string };
+    mini = <div className="ref-mini" aria-busy="true">
+      <div className="ref-l1"><span className="ref-bar c" /><span className="ref-bar" /><PagePlace where={place.where} name={place.name} /></div>
+      <div className="ref-l2"><span className="ref-bar" /></div>
+    </div>;
+  } else if (!value) {
     const title = knownPlace(ref);
     mini = <div className="ref-mini" aria-busy="true">
       <div className="ref-l1"><span className="ref-bar c" /><span className="ref-bar" />{ref.sessionId && title ? <Place chat place={title} /> : null}</div>
@@ -303,6 +475,18 @@ function RefPreview({ href, host, round, onRemove, onFail }: PreviewProps) {
     mini = <div className={`ref-mini st${arrive}`}>
       {status.mark}<span className={status.gone ? 'gone' : undefined}>{status.text}</span>
       {status.host ? <span className="md-att-up-host ref-host">{status.host}</span> : null}
+    </div>;
+  } else if (value.page) {
+    // ページ: 1 行目は印・題・置き場所、2 行目は最初の段の字
+    const first = value.peek?.[0];
+    const line = !first ? '' : 'text' in first ? first.text : first.items.join(' · ');
+    mini = <div className={`ref-mini${arrive}`}>
+      <div className="ref-l1">
+        <span className="ref-glyph"><Glyph markup={pageGlyph(value.kind)} /></span>
+        <span className="ref-name">{value.name}</span>
+        {value.place ? <PagePlace where={value.where} name={value.place} /> : null}
+      </div>
+      {line ? <div className="ref-l2">{line}</div> : null}
     </div>;
   } else {
     const head = plainHead(String(value.text ?? ''), value.references);
@@ -354,7 +538,7 @@ export function registerMessageRefs(makeRoot: MountRoot) {
   if (!globalThis.customElements) return;
   if (!customElements.get('msg-ref-name')) {
     customElements.define('msg-ref-name', class extends HTMLElement {
-      connectedCallback() { mountOn(this, makeRoot, (root) => root.render(<RefName href={this.dataset.href ?? ''} />)); }
+      connectedCallback() { mountOn(this, makeRoot, (root) => root.render(<RefName href={this.dataset.href ?? ''} host={this} />)); }
       disconnectedCallback() { unmountFrom(this); }
     });
   }

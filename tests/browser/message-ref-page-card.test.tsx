@@ -1,0 +1,253 @@
+// @vitest-environment jsdom
+// ページへのリンクのカード（web/ui/history/MessageRefs.tsx）と、ページの頭の「会話に戻る」（web/ui/workspace-pages/BackToChat.tsx）。
+// カードは画面に映ってから読み（覚えている中身は待たずに出す）、押すとアプリの中でページを開き、Ctrl・中ボタンは外のブラウザーで開く。
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
+import { configureMessageRefs, getReturn, setReturn } from '../../web/message-refs.mjs';
+import { openExternalLink } from '../../web/link-open.mjs';
+import { registerMessageRefs } from '../../web/ui/history/MessageRefs';
+import { BackToChat } from '../../web/ui/workspace-pages/BackToChat';
+
+vi.mock('../../web/i18n.mjs', async importOriginal => ({
+  ...await importOriginal<Record<string, unknown>>(),
+  t: (key: string) => key,
+}));
+vi.mock('../../web/link-open.mjs', async importOriginal => ({
+  ...await importOriginal<Record<string, unknown>>(),
+  openExternalLink: vi.fn(),
+}));
+
+/** 画面に映ったかを見る口。show() で、見ている要素をすべて「映った」にする */
+const watching = new Set<FakeObserver>();
+class FakeObserver {
+  targets: Element[] = [];
+  constructor(private readonly callback: IntersectionObserverCallback) { watching.add(this); }
+  observe(target: Element) { this.targets.push(target); }
+  unobserve() {}
+  disconnect() { this.targets = []; watching.delete(this); }
+  takeRecords() { return []; }
+  fire() {
+    const entries = this.targets.map((target) => ({ target, isIntersecting: true }) as unknown as IntersectionObserverEntry);
+    if (entries.length) this.callback(entries, this as unknown as IntersectionObserver);
+  }
+}
+const show = () => act(() => { for (const observer of [...watching]) observer.fire(); });
+
+const text = (s: string) => ({ type: 'text', text: s });
+const PAGE = {
+  id: 'pg-1', title: '設計メモ', kind: 'page',
+  blocks: [
+    { type: 'heading', attrs: { level: 1 }, content: [text('目的')] },
+    { type: 'paragraph', content: [text('本文の一行目')] },
+    { type: 'image', attrs: { attachmentId: 'img-1' } },
+  ],
+  references: { attachments: { 'img-1': { mediaType: 'image/png', size: 100 } } },
+};
+const refuse = (code: string) => Object.assign(new Error(code), { code });
+
+let readPage: ReturnType<typeof vi.fn>;
+let openPage: ReturnType<typeof vi.fn>;
+let navigate: ReturnType<typeof vi.fn>;
+const pageUrl = (id: string) => `${location.origin}/#pleiad/pages/${id}`;
+
+function configure(extra: Record<string, unknown> = {}) {
+  readPage = vi.fn(async ({ pageId }: { pageId: string }) => {
+    if (pageId === 'pg-1') return PAGE;
+    if (pageId === 'pg-deny') throw refuse('FORBIDDEN');
+    if (pageId === 'pg-flaky') throw refuse('RELAY_TIMEOUT');
+    throw refuse('NOT_FOUND');
+  });
+  openPage = vi.fn();
+  navigate = vi.fn();
+  configureMessageRefs({
+    local: () => true, workspace: () => null, viewHost: () => ({ hostId: 'local', sessionId: null }), hostName: () => null,
+    readPage, readAttachment: async () => ({ mediaType: 'image/png', bytes: 'iVBOR' }), pagesWorkspace: async () => null,
+    openPage, navigate, viewAddress: (mark: { uuid: string | null }) => ({ sessionId: 'sess-1', uuid: mark.uuid }),
+    ...extra,
+  });
+}
+
+/** 発言の中にカード（か本文のリンクの札）を置く */
+function place(tag: 'msg-ref-card' | 'msg-ref-name', href: string) {
+  const message = document.createElement('div');
+  message.dataset.uuid = 'u-from';
+  const host = document.createElement(tag);
+  host.dataset.href = href;
+  message.append(host);
+  act(() => { document.body.append(message); });
+  return host;
+}
+
+beforeAll(() => {
+  vi.stubGlobal('IntersectionObserver', FakeObserver);
+  registerMessageRefs(createRoot);
+});
+beforeEach(() => {
+  configure();
+  setReturn(null);
+  vi.mocked(openExternalLink).mockClear();
+});
+afterEach(async () => {
+  cleanup();
+  await act(async () => { document.body.innerHTML = ''; await Promise.resolve(); });
+  watching.clear();
+});
+
+test('ページのカードは画面に映るまで読まず、読み込み中も置き場所を先に出す', async () => {
+  const host = place('msg-ref-card', pageUrl('pg-1'));
+  expect(host.querySelector('.page-ref.ld')).not.toBeNull();
+  expect(host.textContent).toContain('workspacePages.places.pc');
+  expect(readPage).not.toHaveBeenCalled();
+
+  show();
+  expect(readPage).toHaveBeenCalledTimes(1);
+  expect(await screen.findByText('設計メモ')).toBeTruthy();
+  expect(host.querySelector('.page-ref h3')?.textContent).toBe('目的');
+  expect(host.querySelector('.page-ref .ref-peek p')?.textContent).toBe('本文の一行目');
+  expect(host.querySelector<HTMLImageElement>('.ref-thumb')?.src).toBe('data:image/png;base64,iVBOR');
+  expect(host.querySelector('.ref-time')).toBeNull();
+});
+
+test('覚えているページは、映るのを待たずにすぐ出す', async () => {
+  place('msg-ref-card', pageUrl('pg-1'));
+  show();
+  await screen.findByText('設計メモ');
+  watching.clear();
+
+  const again = place('msg-ref-card', pageUrl('pg-1'));
+  expect(again.querySelector('.page-ref .ref-name')?.textContent).toBe('設計メモ');
+  expect(readPage).toHaveBeenCalledTimes(1);
+});
+
+test('押すとアプリの中でページを開き、リンクを載せた発言を「会話に戻る」の行き先に覚える', async () => {
+  const host = place('msg-ref-card', pageUrl('pg-1'));
+  show();
+  await screen.findByText('設計メモ');
+  const card = host.querySelector<HTMLElement>('.page-ref[role="link"]')!;
+  expect(card.getAttribute('aria-label')).toBe('chat.refs.openPage');
+
+  fireEvent.click(card);
+  expect(openPage).toHaveBeenCalledWith('pg-1', null);
+  expect(getReturn()).toEqual({ sessionId: 'sess-1', uuid: 'u-from' });
+  expect(openExternalLink).not.toHaveBeenCalled();
+});
+
+test('Ctrl・⌘ を押しながら・中ボタンでは、外のブラウザーで開く', async () => {
+  const host = place('msg-ref-card', pageUrl('pg-1'));
+  show();
+  await screen.findByText('設計メモ');
+  const card = host.querySelector<HTMLElement>('.page-ref[role="link"]')!;
+
+  fireEvent.click(card, { ctrlKey: true });
+  fireEvent.click(card, { metaKey: true });
+  fireEvent(card, new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
+  expect(openExternalLink).toHaveBeenCalledTimes(3);
+  expect(openExternalLink).toHaveBeenCalledWith(pageUrl('pg-1'));
+  expect(openPage).not.toHaveBeenCalled();
+});
+
+test('消えたページ・見る権限の無いページは札にし、読めなかったページはカードを出さない', async () => {
+  const gone = place('msg-ref-card', pageUrl('pg-missing'));
+  const deny = place('msg-ref-card', pageUrl('pg-deny'));
+  const flaky = place('msg-ref-card', pageUrl('pg-flaky'));
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  onTestFinished(() => warn.mockRestore());
+  show();
+  expect(await screen.findByText('chat.refs.pageDeleted')).toBeTruthy();
+  expect(await screen.findByText('chat.refs.pageNoAccess')).toBeTruthy();
+  expect(gone.querySelector('.msg-ref.st.gone')).not.toBeNull();
+  expect(deny.querySelector('.msg-ref.st')).not.toBeNull();
+  await vi.waitFor(() => expect(flaky.childElementCount).toBe(0));
+
+  fireEvent.click(gone.querySelector('.msg-ref')!);
+  expect(openPage).not.toHaveBeenCalled();
+});
+
+test('ほかの PC の会話の中のページは、その PC から読み、見るだけ（押しても開かない）', async () => {
+  configure({ viewHost: () => ({ hostId: 'host-b', sessionId: 'sess-b' }), hostName: () => '家の PC' });
+  const host = place('msg-ref-card', pageUrl('pg-1'));
+  expect(host.textContent).toContain('家の PC');
+  show();
+  await screen.findByText('設計メモ');
+  expect(readPage).toHaveBeenCalledWith({ pageId: 'pg-1', place: 'pc', hostId: 'host-b', sessionId: 'sess-b' });
+  const card = host.querySelector<HTMLElement>('.page-ref.view')!;
+  expect(card.getAttribute('role')).toBeNull();
+  fireEvent.click(card);
+  expect(openPage).not.toHaveBeenCalled();
+});
+
+test('ページの画面が別のワークスペースを開いているときは、移らずに知らせる', async () => {
+  configure({ pagesWorkspace: async () => 'tenant-b' });
+  const host = place('msg-ref-card', `${location.origin}/?workspace=tenant-a#pleiad/pages/pg-1`);
+  show();
+  expect(await screen.findByText('chat.refs.pageElsewhere')).toBeTruthy();
+  expect(readPage).not.toHaveBeenCalled();
+  fireEvent.click(host.querySelector('.msg-ref.st.go')!);
+  expect(openPage).not.toHaveBeenCalled();
+  expect(getReturn()).toBeNull();
+});
+
+/** 発言の本文にリンクを置く */
+function bodyLink(href: string) {
+  const message = document.createElement('div');
+  message.dataset.uuid = 'u-from';
+  const link = document.createElement('a');
+  link.className = 'md-link';
+  link.setAttribute('href', href);
+  link.textContent = 'メモ';
+  message.append(link);
+  document.body.append(message);
+  return link;
+}
+
+test('本文のページのリンクは Ctrl で外のブラウザーで開き、ほかの PC の会話の中のものは外へも渡さない', () => {
+  fireEvent.click(bodyLink('#pleiad/pages/pg-1'), { ctrlKey: true });
+  expect(openExternalLink).toHaveBeenLastCalledWith(pageUrl('pg-1'));
+
+  configure({ viewHost: () => ({ hostId: 'host-b', sessionId: 'sess-b' }) });
+  const remote = bodyLink('#pleiad/pages/pg-1');
+  const ctrl = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true });
+  const middle = new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 });
+  remote.dispatchEvent(ctrl);
+  remote.dispatchEvent(middle);
+  expect(openExternalLink).toHaveBeenCalledTimes(1);
+  expect(ctrl.defaultPrevented).toBe(true);
+  expect(middle.defaultPrevented).toBe(true);
+  const plain = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+  remote.dispatchEvent(plain);
+  expect(plain.defaultPrevented).toBe(true);
+  expect(openPage).not.toHaveBeenCalled();
+});
+
+test('本文のページのリンクの札は、映ってからページの題を出す', async () => {
+  const name = place('msg-ref-name', pageUrl('pg-1'));
+  expect(name.querySelector('.msg-link-name.ld')).not.toBeNull();
+  expect(readPage).not.toHaveBeenCalled();
+  show();
+  await vi.waitFor(() => expect(name.querySelector('.msg-link-name')?.textContent).toBe('設計メモ'));
+});
+
+test('「会話に戻る」は戻る先があるときだけ出て、押す・Alt+← ・マウスの戻るで元の発言へ戻る', async () => {
+  render(<BackToChat />);
+  expect(screen.queryByText('app.backToChat')).toBeNull();
+  fireEvent.keyDown(document, { key: 'ArrowLeft', altKey: true });
+  expect(navigate).not.toHaveBeenCalled();
+
+  const address = { sessionId: 'sess-1', uuid: 'u-from' };
+  act(() => setReturn(address));
+  fireEvent.click(screen.getByText('app.backToChat'));
+  expect(navigate).toHaveBeenLastCalledWith(address);
+  expect(screen.queryByText('app.backToChat')).toBeNull();
+
+  act(() => setReturn(address));
+  fireEvent.keyDown(document, { key: 'ArrowLeft', altKey: true });
+  expect(navigate).toHaveBeenCalledTimes(2);
+
+  act(() => setReturn(address));
+  fireEvent.keyDown(document, { key: 'ArrowLeft' });
+  expect(navigate).toHaveBeenCalledTimes(2);
+  fireEvent.mouseUp(document, { button: 3 });
+  expect(navigate).toHaveBeenCalledTimes(3);
+  expect(getReturn()).toBeNull();
+});

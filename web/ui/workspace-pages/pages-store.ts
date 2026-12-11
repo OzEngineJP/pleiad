@@ -72,6 +72,9 @@ export function createPagesStore(base: WorkspaceClient) {
       let place = input.place as Place | undefined;
       if (place === undefined) {
         const ids = idKeys.map(key => input[key]).filter((value): value is string => typeof value === 'string');
+        // Opened by its address before the list was read (the app was just started on a page link): the list says where the page is
+        // kept. Without waiting, a page of this PC is asked of Plus, which refuses it
+        if (ids.length && !ids.some(id => placeById.has(id)) && !store.getState().treeReady) await loadTree();
         // A page the screen has not seen (a row just made, a link from a body) belongs to this PC while Plus cannot be asked
         place = ids.map(id => placeById.get(id)).find(Boolean) ?? (ids.length && store.getState().placeStates?.plus !== 'ready' && store.getState().placeStates ? 'pc' : undefined);
       }
