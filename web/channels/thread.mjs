@@ -1072,6 +1072,11 @@ export function createThread(host) {
     if (p.author?.kind !== 'system') return undefined;
     const row = { text: p.text ?? '', time: p.state === 'stopped' ? whenText(p.at) : undefined };
     if (p.notice?.kind === 'initialCwd') return { ...row, trace: true, time: whenText(p.at) };
+    // 通話の終わり: 自分の PC に写したページがあれば、その下に「開く」の行（自分の画面だけ。web/call/pages.mjs）
+    if (p.notice?.kind === 'callEnded') {
+      const page = p.notice.keep !== false && p.notice.call ? host.callPages?.saved(p.notice.call) : null;
+      return page ? { ...row, saved: { title: page.title, where: t('channels:call.saved.where'), openLabel: t('channels:call.saved.open'), open: page.open } } : row;
+    }
     const notice = postNoticeParts(p, ctx);
     if (!notice) return row;
     const trace = notice.kind === 'limitSwitched';
@@ -1098,6 +1103,8 @@ export function createThread(host) {
   };
   const firstPost = host.createChannelPosts(rootSlot, paintPost, describeSystem);
   const replyPosts = host.createChannelPosts(replies, paintPost, describeSystem);
+  // 通話のページを写した・消された: 開いているスレッドに通話の終わりの行があれば、「開く」の行を描き直す
+  host.callPages?.subscribe(() => { if (S.ready && S.threadId && S.posts.some((p) => p.notice?.kind === 'callEnded')) paintAll(); });
   const postElement = (id) => firstPost.nodes.get(id) ?? replyPosts.nodes.get(id);
   const postRows = (id) => firstPost.nodes.has(id) ? firstPost : replyPosts;
   function repaint(id) {

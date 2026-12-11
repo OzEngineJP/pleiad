@@ -40,6 +40,10 @@ function BotFace({ bot, className, size }: { bot: Loose; className: string; size
   return <span ref={slot} style={{ display: 'contents' }} />;
 }
 
+/** チャンネルのあるホストで op を呼ぶ（ホストを選ぶチャンネルは invokeOn。web/channels/channel-people.mjs と同じ） */
+const callOp = (host: Loose, channel: Loose, op: string, args: Loose) =>
+  (channel.hostId && host.invokeOn ? host.invokeOn(channel.hostId, op, args) : host.invoke(op, args));
+
 function ChannelSettingsDialog({ host, channel, bots, returnTo, onClose }: ChannelSettingsRequest & { onClose: () => void }) {
   const isDm = channel.kind === 'dm';
   const initialNotify = channel.notify !== false;
@@ -81,6 +85,19 @@ function ChannelSettingsDialog({ host, channel, bots, returnTo, onClose }: Chann
       setPeopleState(got);
       setPeople(got.people.map(p => p.uid));
     });
+    return () => { current = false; };
+  }, [host, channel]);
+  // 組織の「通話をページに残す」の決まり（call.pagesPolicy）。組織のチャンネルだけ。変えられるのは組織の owner・admin（canEdit）
+  const [pagesPolicy, setPagesPolicy] = useState<{ keep: boolean; canEdit: boolean } | null>(null);
+  const [keepPages, setKeepPages] = useState(true);
+  useEffect(() => {
+    if (!hasPeople(channel)) return;
+    let current = true;
+    void callOp(host, channel, 'call.pagesPolicy', { channelId: channel.id }).then((got: Loose) => {
+      if (!current || !got?.org) return;
+      setPagesPolicy({ keep: got.keep !== false, canEdit: got.canEdit === true });
+      setKeepPages(got.keep !== false);
+    }, () => {});
     return () => { current = false; };
   }, [host, channel]);
   const selfUid = getSelfPerson().uid ?? null;
@@ -182,6 +199,7 @@ function ChannelSettingsDialog({ host, channel, bots, returnTo, onClose }: Chann
         name, purpose, cwd, members, memo, notify,
         ...(peopleState ? { people, peopleBefore: peopleState.people.map(p => p.uid) } : {}),
       }));
+      if (pagesPolicy?.canEdit && keepPages !== pagesPolicy.keep) await callOp(host, channel, 'call.setPagesPolicy', { channelId: channel.id, keep: keepPages });
       onClose();
     } catch (failure: any) {
       if (alive.current) setError(t('channels:feed.settings.failed', { error: failure?.message ?? String(failure) }));
@@ -313,6 +331,12 @@ function ChannelSettingsDialog({ host, channel, bots, returnTo, onClose }: Chann
         <Checkbox checked={notify} onChange={event => setNotify(event.target.checked)} />
         <span className="cs-hint">{t('channels:feed.settings.notifyHint')}</span>
       </label>
+      {/* 組織の決まり: 切ると、この組織の通話は入った人のページに残さない（スレッドの書き起こしは残る）。owner・admin でなければ見るだけ */}
+      {pagesPolicy && <label className="cs-field cs-check">
+        <span className="cs-label">{t('channels:feed.settings.callPagesOn')}</span>
+        <Checkbox checked={keepPages} disabled={!pagesPolicy.canEdit} onChange={event => setKeepPages(event.target.checked)} />
+        <span className="cs-hint">{pagesPolicy.canEdit ? t('channels:feed.settings.callPagesHint') : t('channels:feed.settings.callPagesAdminOnly')}</span>
+      </label>}
       <p className="cs-error" role="alert">{error}</p>
       <div className="cs-actions">
         <Button className="btn btn-primary" type="submit" disabled={saving}>{t('channels:feed.settings.save')}</Button>

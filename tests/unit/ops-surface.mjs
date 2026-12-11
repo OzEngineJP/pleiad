@@ -235,7 +235,15 @@ export default async function (t) {
     statuses: { list: async () => [{ status: 'a', count: 1, firstUsedAt: 'a', lastUsedAt: 'b', icon: null, kept: false, ...secret }], renames: async () => [{ from: 'a', to: 'b', at: '2026-01-01T00:00:00.000Z', by: 'human' }] },
     voice: { status: async () => ({ hasKey: true, storage: { encrypted: true, backend: 'fake' }, today: { callSeconds: 0, sttSeconds: 0, ttsChars: 0 }, active: 0 }) },
     // チャンネルの通話（C1）: /ws の接続ごとの部屋。部屋の行に秘密の名前の欄が混じっても、返りは数と印だけ
-    call: { connectionId: 'conn-1', hostInstance: 'host-1', rooms: { max: 6, list: () => [{ channelId: 'c_000000000aaaaaa', count: 2, sharing: 'conn-2', ...secret }], roomOf: () => 'c_000000000aaaaaa' } },
+    call: { connectionId: 'conn-1', hostInstance: 'host-1', rooms: { max: 6, list: () => [{ channelId: 'c_000000000aaaaaa', count: 2, sharing: 'conn-2', ...secret }], roomOf: () => 'c_000000000aaaaaa' },
+      // 終わった通話の控え（core/call/records.mjs）。控えの行に秘密の名前の欄が混じっても、返りは決まった欄だけ
+      records: {
+        listFor: async () => [{ callId: 'call-1', channelId: 'c_000000000aaaaaa', threadId: 'p_000000000aaaaaa', noticeId: 'p_000000000bbbbbb', startedAt: 1, endedAt: 2, markers: [], keep: true, workspaceId: null, ...secret }],
+        get: async () => ({ callId: 'call-1', channelId: 'c_000000000aaaaaa', threadId: 'p_000000000aaaaaa', startedAt: 1, endedAt: 2, people: [null], markers: [], keep: true, workspaceId: null, ...secret }),
+        policy: async () => ({ keep: true, ...secret }),
+      } },
+    // この PC の通話の記録（core/call/pages.mjs）
+    callPages: { info: async (callIds) => callIds.map((callId) => ({ callId, pageId: 'page-1', title: 'general の通話', hostId: null, channelId: 'c_000000000aaaaaa', channelName: 'general', threadId: 'p_000000000aaaaaa', ...secret })) },
     ownerUid: () => null,
     // API キー。値は持たない（名前・プロバイダー・確認の結果・使っている所だけ）
     apiKeys: { list: async () => ({ migration: { state: 'done' }, storage: { encrypted: true, backend: 'fake' }, keys: [{ id: 'key-aaaaaaaaaaaa', provider: 'openrouter', label: 'OpenRouter', uses: [{ kind: 'voice' }], ...secret }], uses: { voice: 'key-aaaaaaaaaaaa', 'judge:routing': null }, guide: null }),
@@ -400,6 +408,7 @@ export default async function (t) {
     'git.commit': [{ hash: 'abc1234' }], 'git.worktree': [{ worktree: 'C:/r' }],
     'bots.get': [{ botId: 'b_1' }], 'brain.view': [{ botId: 'b_1' }], 'brain.wakeList': [{ botId: 'b_1' }],
     'routines.get': [{ routineId: 'r_000000000aaaaaa' }],
+    'call.transcript': [{ callId: 'call-1' }], 'call.pagesPolicy': [{ channelId: 'c_000000000aaaaaa' }], 'callPages.info': [{ callIds: ['call-1'] }],
     'sessions.childHosts': [{ sessionId: 's1' }],
     'sessions.messageBody': [{ sessionId: 's1', messageId: 'm1' }],
     'workspace.listWorkspaces': [{ sessionId: 's1' }],

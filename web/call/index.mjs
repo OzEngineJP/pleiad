@@ -126,9 +126,16 @@ export function createChannelCall(host, deps = {}) {
     clockTimer = env.setInterval(() => paint(), CLOCK_MS);   // wait: 経った時間の表示を進める
     paint();
     const ok = await engine.join({ audio: true, camera });
-    if (ok && active?.engine === engine) startVoice(active);
+    if (ok && active?.engine === engine) { startVoice(active); void tellKept(hostId, target.channelId, engine); }
     void pollRooms();
     return ok;
+  }
+
+  /** 入ったときの 1 行: 書き起こしがどこに残るか（組織が止めていれば、スレッドだけ。core/call/records.mjs） */
+  async function tellKept(hostId, channelId, engine) {
+    const policy = await link(hostId).request('call.pagesPolicy', { channelId }).catch(() => null);
+    if (active?.engine !== engine) return;
+    env.notify(policy && policy.keep === false ? t('channels:call.keptThreadOnly') : t('channels:call.kept'));
   }
 
   /** 自分の声をホストへ（書き起こし）・bot の声を鳴らす。手元のホストの通話で、通話の声の口があるときだけ */

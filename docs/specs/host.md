@@ -197,6 +197,16 @@ Antigravity では Agent Client Protocol の初期化、作成または再開、
 - 鍵を返す `call.join`・`call.state` は human-only（`HUMAN_ONLY` の秘密の値）で `humanSecretOutput`。鍵のまま返るのは画面（人・`/ws`）だけで、MCP・CLI には操作が無く、ほかの口では `credential` を伏せる。`call.join` は満員（`CALL_FULL`）を確かめてから鍵を取る。
 - 画面は新しい鍵が届いたら、ほかの人に届くのを待って（席の延長 2 回分）、TURN を通る接続を `restartIce` で取り直し、「つながらない」相手も新しい鍵の relay でもう 1 回つなぎ直す（`web/call/engine.mjs`）。つながり直した接続は、次に切れたときも `restartIce` からやり直す。
 
+### 終わった通話をページに残す
+
+チャンネルの通話が終わったら、書き起こし（スレッドの投稿）を、入った人それぞれの「この PC › 通話の記録」に 1 通話 1 ページ、ノートテイカーのブロックで写す（`core/call/records.mjs`・`core/call/pages.mjs`・`web/call/pages.mjs`）。
+
+- 部屋を持つホストは、終わりの行（`notice.kind: 'callEnded'`、`keep` 付き）をスレッドに置き、入った人（ホストの参加者の一覧が正）を call-records.json に控える。スレッドの無い通話・チャットの通話は控えず、入っていない人と bot には写さない。
+- 入った人の画面が、通話のホストから `call.ended`・`call.transcript`（入った人だけ読める）を読み、自分の PC の `callPages.save` で書く。閉じていた間の分は次に開いた時に写す。スマホはつないだ PC に書き、Plus のブラウザーと共有ホストのメンバー（`CALL_PAGES_UNAVAILABLE`）は書かない。
+- 行は投稿ごとに `post` を持ち、投稿の直し・消しを写す。要約・メモは残し、人が消したページは作り直さない。
+- 要約は人が「要約を作る」を押したときだけ、その PC で作る。
+- 設定 › 通話「終わった通話をページに残す」（既定は入）を切ると新しく作らない。組織の owner・admin はチャンネルの設定で残さないにでき（`call.setPagesPolicy`、部屋を持つホストに置く）、その通話はページも「開く」の行も作らない。
+
 ### ノートテイカーの話者を分ける
 
 ページのノートテイカー（`/voice-ws?mode=notes`、`core/voice/notes-session.mjs`）は、録った行を話し手ごとに分ける。主はこの PC の中で取る声の特徴で、音は外へ送らない。PC で間に合わないときだけ、人の同意を取って OpenRouter で分ける。

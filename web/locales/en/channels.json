@@ -213,6 +213,9 @@
       "memoHint": "Short rules that every bot working in this channel reads each time.",
       "notifyOn": "Get notifications from this channel",
       "notifyHint": "When off, completion, failure and @you notifications (notification list, phone, this PC) are not sent. Approval and question waits and unread marks remain.",
+      "callPagesOn": "Keep this org’s calls on the pages of the people in them",
+      "callPagesHint": "When off, call transcripts stay only in the thread and are not kept in “This PC › Call records” for the people in the call.",
+      "callPagesAdminOnly": "Only an org owner or admin can change this.",
       "save": "Save",
       "failed": "Couldn't save: {{error}}"
     }
@@ -483,6 +486,12 @@
     "pickNone": "Nothing to share",
     "cancel": "Cancel",
     "shareGo": "Share",
+    "kept": "The transcript is kept in the thread and on the pages of the people in the call",
+    "keptThreadOnly": "The transcript is kept in the thread. Your org’s rule keeps it out of pages",
+    "saved": {
+      "where": "This PC › Call records",
+      "open": "Open"
+    },
     "notice": {
       "mic": "Your microphone isn’t available, so others can’t hear you. Check the microphone permission",
       "camera": "Your camera isn’t available. Check the camera permission",

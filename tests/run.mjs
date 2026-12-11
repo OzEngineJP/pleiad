@@ -1482,6 +1482,8 @@ const SUITES = [
   './unit/approval-answerers.mjs',
   // チャンネルの通話の部屋と合図（第 2 段 C1）: 偽の接続 2〜7 本で、入る・出る・切れる・席の期限・7 人目・画面共有は 1 人・形の悪い SDP・people だけ
   './unit/call-room.mjs',
+  // 終わった通話をページに残す: ホストの控えと終わりの行・この PC のページ（作る・組織が止めると作らない・投稿の直し/消しが行に写る）・操作・画面の同期
+  './unit/call-pages.mjs',
   // --- bots (S2) ---
   // bot の定義の保存: 名前の一意・予約名・読めない bots.json は上書きしない・同時の作成の直列化
   './unit/bots-store.mjs',

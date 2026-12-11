@@ -5,6 +5,7 @@ import type { createDeviceSettings } from '../../data/device-settings.mjs';
 import { Button } from '../../components/Button';
 import { DelayedWait } from '../../components/DelayedWait';
 import { Input } from '../../components/Input';
+import { Switch } from '../../components/Switch';
 import { DatabaseSelect as Select } from '../../components/WorkspaceDatabaseControls';
 import { SettingRow } from '../../patterns/SettingRow';
 import type { Translate } from '../types';
@@ -74,6 +75,13 @@ export function VoiceSettings({ source, t }: { source: ReturnType<typeof createD
               if (entered !== settings[key]) void save({ [key]: entered || (key === 'sttFallbackModel' ? '' : null) });
             }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
         </SettingRow>)}
+      </div></section>
+      {/* 終わったチャンネルの通話を「この PC › 通話の記録」のページに残すか（web/call/pages.mjs・core/call/pages.mjs） */}
+      <section className="nf-section"><div className="nf-card">
+        <SettingRow className="nf-row" label={t('voice.settings.callPages')} description={t('voice.settings.callPagesHint')}>
+          <Switch aria-label={t('voice.settings.callPages')} checked={settings.callPages !== false}
+            onClick={() => void save({ callPages: settings.callPages === false })} />
+        </SettingRow>
       </div></section>
     </>}
     <p className="mp-state vc-status" role="status">{settings ? message : t('voice.settings.loadFailed', { error: value.error || t('app.noReply') })}</p>

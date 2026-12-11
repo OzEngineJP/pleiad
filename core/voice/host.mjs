@@ -45,7 +45,7 @@ const SWEEP_EVERY_MS = 24 * 60 * 60_000;
  * @param {() => Promise<((item: { ref: string, owner: object|null }) => Promise<boolean|null>|boolean|null)|null>} [d.voicesReferenced]
  *   整理の前に 1 回呼ぶ。声の特徴のファイルがまだブロックに指されているかを答える関数を返す（true・false・分からなければ null）
  */
-export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => null, getPrefs, uiLang, t, resolveThread, callRooms = { get: () => null }, listBots = async () => [], log = () => {}, fetch: fetchImpl, now = Date.now, env = process.env, voicesReferenced = null, clients = {} }) {
+export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => null, getPrefs, uiLang, t, resolveThread, callRooms = { get: () => null }, listBots = async () => [], onCallEnded = null, log = () => {}, fetch: fetchImpl, now = Date.now, env = process.env, voicesReferenced = null, clients = {} }) {
   const usage = createVoiceUsage({ file: path.join(dataDir, 'voice-usage.json'), now });
   const sessions = new Set();
   const sockets = new Map();  // 通話・ノートテイカー・チャンネルの通話の声 -> その接続（キーが変わったとき、通話の後始末だけでなく接続も閉じるため）
@@ -82,7 +82,7 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
 
   // チャンネルの通話の声（core/voice/call-voice.mjs）。部屋ごとに書き起こしのスレッドと bot の声を持つ
   const callVoice = createCallVoice({
-    rooms: callRooms, getEndpoint, identityOf, configOf, getPrefs, uiLang, usage, sockets, listBots, log, now, clients,
+    rooms: callRooms, getEndpoint, identityOf, configOf, getPrefs, uiLang, usage, sockets, listBots, log, now, clients, onEnded: onCallEnded,
     phrases: (lng) => ({
       code: t('voice.skip.code', { lng }), table: t('voice.skip.table', { lng }), log: t('voice.skip.log', { lng }),
       shareOn: t('voice.call.shareOn', { lng }), shareOff: t('voice.call.shareOff', { lng }),

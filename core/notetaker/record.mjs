@@ -21,7 +21,7 @@
 //   summary      { v: 1, model, at, sections: [{ kind: 'decisions' | 'todos' | 'topics', items: [{ text, done?, owner?, cites: [rowId] }] }] }
 //                  owner は話し手の鍵。cites は根拠の行かメモの id（消えた行・メモの id は画面が飛ばす）
 //   split        マイクの行も声で分けるか。'them'（相手だけ。既定）| 'all'（全員）
-//   origin       ブロックの出どころが通話のとき { kind: 'call', thread, call?, channel?, org? }（無ければこの PC で録った）。
+//   origin       ブロックの出どころが通話のとき { kind: 'call', thread, call?, channel?, org?, name? }（無ければこの PC で録った。name はチャンネルの名前）。
 //                  thread は、PC が閉じていた間に直った・消えた投稿を、次に同期したときに追うため
 //   voices       声の特徴（音ではない）の置き場所 { v: 1, model, dim, ref }。1 行 dim 個の数を、行の id ごとに、この PC のデータの場所の
 //                  notetaker-voices/<ref>.json に置く（ページの文書にも同期にも入れない。core/voice/notes-voices.mjs）。
@@ -97,7 +97,7 @@ function validSummary(value) {
 }
 
 const validOrigin = value => isObject(value) && value.kind === 'call' && isRef(value.thread)
-  && ['call', 'channel', 'org'].every(key => optional(value[key], isRef));
+  && ['call', 'channel', 'org'].every(key => optional(value[key], isRef)) && optional(value.name, v => isText(v, 200));
 
 const validVoices = value => isObject(value) && value.v === 1 && isText(value.model, 120) && Number.isSafeInteger(value.dim)
   && value.dim > 0 && value.dim <= NOTETAKER_LIMITS.voiceDim && typeof value.ref === 'string' && FILE_ID.test(value.ref);
@@ -226,7 +226,7 @@ function postRowId(postId) {
 }
 
 /**
- * 通話のスレッドの投稿を行にする（差し込み口。この版では呼ぶ所は無い）。同じ投稿がもうあれば、文と話し手を差し替える（直した投稿を追う）。
+ * 通話のスレッドの投稿を行にする（終わった通話をページに写すとき。core/call/pages.mjs）。同じ投稿がもうあれば、文と話し手を差し替える（直した投稿を追う）。
  * post = { id, at（始まりからの ms）, author: { kind: 'person' | 'bot', id, name }, text }。selfId = この PC の持ち主の id（その人の鍵を「自分」にする）
  */
 export function addPost(transcript, post, selfId) {
