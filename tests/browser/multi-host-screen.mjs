@@ -85,7 +85,7 @@ try {
   /**
    * 1 つの場面。終わった後に、場面の間に手元へ漏れた呼び出しが無いかも確かめる。
    * xfail: 報告書の番号。失敗すれば XFAIL として数え、通れば「印を外す」で失敗にする。
-   * leaks: 手元へ届くと分かっている命令（直っていない所）の組（leakGroup）。
+   * leaks: 手元へ届くと分かっている命令（直っていない所）の組（leakGroup。複数なら配列）。
    *   その命令だけは画面の動きと分けて、組ごとに「手元へ届かない」の XFAIL に数える（最後にまとめて出す）。
    *   ほかの命令が届いたら、場面は失敗のまま
    */
@@ -94,9 +94,10 @@ try {
     try {
       await fn();
       const touches = fixture.proxy.localTouches(mark, { needles, writes: LOCAL_WRITES });
-      const known = touches.filter(call => leaks?.commands.includes(call.command));
+      const groups = [leaks].flat().filter(Boolean);
+      const known = touches.filter(call => groups.some(group => group.commands.includes(call.command)));
       const unknown = touches.filter(call => !known.includes(call));
-      for (const call of known) leaks.seen.add(call.command);
+      for (const call of known) for (const group of groups) if (group.commands.includes(call.command)) group.seen.add(call.command);
       assert.deepEqual(unknown, [], `手元のサーバーへ届いた: ${JSON.stringify(unknown).slice(0, 600)}`);
       if (xfail) failures.push(`${label}: 既知の失敗（${xfail}）の印が残ったまま通った。直ったので印を外す`);
       else results.push(`PASS  ${label}`);
@@ -132,8 +133,9 @@ try {
   await page.locator('#channelsBody:not([inert])').waitFor(WAIT);
 
   // スレッドを開くと手元へ届く、直っていない口（報告書の F の束）
-  const threadLeaks = leakGroup('ほかのホストのスレッドを開いても', ['watchSession', 'presence', 'loadSession', 'agentTasks'],
-    'H5・H19・H7・H20（F: チャンネルの口は invoke だけをホストへ向けている）');
+  // （H5 の watchSession・H7 の loadSession は #798 で直った）
+  const threadLeaks = leakGroup('ほかのホストのスレッドを開いても', ['presence', 'agentTasks'],
+    'H19（在席の presence）・H20（任せた子の agentTasks）');
 
   await scenario('ほかのホストのチャンネルのスレッドを開く', async () => {
     await channelRow.click();
@@ -156,7 +158,11 @@ try {
   // ---------------------------------------------------------------- Chats
   await page.locator('#faceChats').click();
   // 会話を開くと手元へ届く、直っていない口
-  const chatLeaks = leakGroup('ほかのホストの会話を開いても', ['agentTasks'], 'C20（子の木の agentTasks）');
+  const chatLeaks = [
+    leakGroup('ほかのホストの会話を開いても', ['agentTasks'], 'C20（子の木の agentTasks）'),
+    // 報告書の後に入った漏れ。手元の一覧の頼み直しが keep に開いている会話の id を入れ、ほかのホストの会話の id が手元へ届く
+    leakGroup('ほかのホストの会話を開いていても', ['listSessions'], '報告書に番号なし（#797: 手元の listSessions の keep に、開いているほかのホストの会話の id を入れる）'),
+  ];
 
   await scenario('同じ id の会話は、ほかのホストの行からはそのホストの中身が出る', async () => {
     await remoteRow(fixture.sharedId).click();
@@ -199,16 +205,16 @@ try {
     await page.keyboard.press('Escape');
   }, { leaks: chatLeaks });
 
-  await scenario('ほかのホストの会話で、モードを替えてから送る', async () => {
+  await scenario('ほかのホストの会話で、モードを替えてから送る（C22・#798）', async () => {
     await page.locator('#modelChip').click();
-    await page.locator('#modelPop [data-key="nav:mode"]').click(WAIT_XFAIL);
-    await page.locator('#modelPop [data-key="mode:auto"]').click(WAIT_XFAIL);
+    await page.locator('#modelPop [data-key="nav:mode"]').click(WAIT);
+    await page.locator('#modelPop [data-key="mode:auto"]').click(WAIT);
     await page.keyboard.press('Escape');
-    await page.waitForFunction(() => document.querySelector('#modelChip')?.dataset.mode === 'auto', null, WAIT_XFAIL);
+    await page.waitForFunction(() => document.querySelector('#modelChip')?.dataset.mode === 'auto', null, WAIT);
     await page.locator('#prompt').fill('echo:REMOTE SEND AFTER MODE');
     await page.locator('#send').click();
-    await thread.getByText('REMOTE SEND AFTER MODE', { exact: false }).first().waitFor(WAIT_XFAIL);
-  }, { xfail: 'C22: 次のターンの設定を手元へ送り、session.notFound で送れなくなる' });
+    await thread.getByText('REMOTE SEND AFTER MODE', { exact: false }).first().waitFor(WAIT);
+  }, { leaks: chatLeaks });
 
   await scenario('ほかのホストの会話の ToDo を開く', async () => {
     await remoteRow(remoteSeed.sessionId).click();
