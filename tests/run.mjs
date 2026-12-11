@@ -1456,6 +1456,8 @@ const SUITES = [
   './unit/ops-channels.mjs',
   // 共有ホストの人の土台（第 2 段 A3）: people・投稿の uid・人ごとの既読の表・通知の宛先・承認の呼んだ人。古い形と前の版の書き直しで壊れない
   './unit/channel-people.mjs',
+  // 承認のカードに答えられる人（第 2 段 A6）: 呼んだ人・admin・ほかの人・オーナーの 4 通り、組織の名簿、答えられない人のカード、ホストで断る
+  './unit/approval-answerers.mjs',
   // --- bots (S2) ---
   // bot の定義の保存: 名前の一意・予約名・読めない bots.json は上書きしない・同時の作成の直列化
   './unit/bots-store.mjs',
