@@ -81,8 +81,8 @@ export default async function (t) {
     await stops('lookup が throw', (purpose) => conversationBilling(async () => { throw new Error('read failed'); }, 's1', { purpose }));
     await stops('lookup が found:false', (purpose) => conversationBilling(async () => ({ found: false, workspaceId: null }), 's1', { purpose }));
 
-    // (b) スレッドの通話・まだ会話が無い通話の払い先が読めない
-    const thread = { kind: 'thread', channelId: 'c1', threadId: 't1' };
+    // (b) チャンネルの通話の声・まだ会話が無い通話の払い先が読めない
+    const thread = { kind: 'call', channelId: 'c1' };
     const newChat = { kind: 'chat', sessionId: null };
     const voiceOnly = async (label, billing) => {
       const before = { proxy: proxied(), idTokens };
@@ -95,8 +95,8 @@ export default async function (t) {
     };
     const noSession = async () => { throw new Error('使わない'); };
     const throwing = createVoiceBilling({ sessionBilling: noSession, channelWorkspace: async () => { throw new Error('read failed'); } });
-    await voiceOnly('スレッド: workspaceOf が失敗', await throwing(thread));
-    await voiceOnly('スレッド: チャンネルが無い', await createVoiceBilling({ sessionBilling: noSession, channelWorkspace: async () => undefined })(thread));
+    await voiceOnly('チャンネルの通話: workspaceOf が失敗', await throwing(thread));
+    await voiceOnly('チャンネルの通話: チャンネルが無い', await createVoiceBilling({ sessionBilling: noSession, channelWorkspace: async () => undefined })(thread));
     await voiceOnly('新しいチャット: 接続の作業場所が読めない', await throwing(newChat, async () => { throw new Error('read failed'); }));
     t.ok('新しいチャット: 接続の作業場所に付ける', (await throwing(newChat, async () => ORG)).tenantId === ORG);
     const bare = await throwing(newChat);
@@ -110,7 +110,7 @@ export default async function (t) {
     t.ok('DM: bot の持ち主のワークスペース', (await channels.workspaceOf(dm.id)) === ORG);
     botsDown = true;
     const dmBilling = createVoiceBilling({ sessionBilling: noSession, channelWorkspace: (id) => channels.workspaceOf(id) });
-    await voiceOnly('DM: bot の一覧が読めない', await dmBilling({ kind: 'thread', channelId: dm.id, threadId: 't1' }));
+    await voiceOnly('DM: bot の一覧が読めない', await dmBilling({ kind: 'call', channelId: dm.id }));
 
     // 通話の口: 送り先は引き直す。ほかの接続の作業場所を使い回さず、払い先が変わったら通話を終える
     const rows = { org: ORG, own: null };

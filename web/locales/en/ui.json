@@ -4237,6 +4237,7 @@
         "named": "{{name}} wrote @you",
         "plain": "A post mentions @you"
       },
+      "call": "A call started",
       "device": {
         "named": {
           "open": "Device \"{{name}}\" is waiting to be allowed",

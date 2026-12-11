@@ -1,0 +1,155 @@
+// チャンネルの通話の声の口（C4。web/call/voice-uplink.mjs）。つなぎ・送信ゲート・mute・知らせ・bot の声・止まり方を、
+// link・capture・player を偽物に差し替えて確かめる（送信ゲートは本物）。ブラウザーもネットワークも使わない。
+import { startCallUplink } from '../../web/call/voice-uplink.mjs';
+import { VAD_THRESHOLD } from '../../web/voice/send-gate.mjs';
+import { t as tr } from '../../web/i18n.mjs';
+
+export const name = 'call-voice-uplink';
+export const title = '通話の声の口: hello の宛先・話している間だけ送る・mute・書き起こしの知らせ・上限・bot の声・終わり';
+
+const FRAME_MS = 20;
+const loud = () => ({ pcm: new ArrayBuffer(640), rms: VAD_THRESHOLD * 4, ms: FRAME_MS });
+const quiet = () => ({ pcm: new ArrayBuffer(640), rms: 0, ms: FRAME_MS });
+
+function rig({ muted = false, connectFails = false } = {}) {
+  const sent = [], audio = [], notices = [], playerCalls = [];
+  const state = { link: null, capture: null, player: null, captures: 0, closed: false, contexts: 0 };
+  let resolveConnected;
+  const connected = new Promise((r) => { resolveConnected = r; });
+  const deps = {
+    createLink: (o) => {
+      state.link = {
+        o,
+        async connect() { if (connectFails) throw new Error('refused'); },
+        send: (m) => { sent.push(m); if (m.t === 'hello') resolveConnected(); },
+        sendAudio: (b) => audio.push(b),
+        close: () => { state.closed = true; },
+      };
+      return state.link;
+    },
+    createCapture: (o) => { state.captures++; state.capture = { o, started: false, stopped: false, async start() { this.started = true; }, async stop() { this.stopped = true; } }; return state.capture; },
+    createPlayer: (o) => {
+      state.player = { o, seg: (...a) => playerCalls.push(['seg', ...a]), chunk: (...a) => playerCalls.push(['chunk', ...a]), end: (...a) => playerCalls.push(['end', ...a]), fail: (...a) => playerCalls.push(['fail', ...a]), cancel: () => playerCalls.push(['cancel']), close: () => playerCalls.push(['close']) };
+      return state.player;
+    },
+  };
+  class FakeContext { constructor() { state.contexts++; } async close() {} }
+  const track = { id: 'mic-1' };
+  let changes = 0;
+  const up = startCallUplink({ token: 'tok', channelId: 'c_call', peer: 'p_a', track, muted, notify: (s) => notices.push(s), onChange: () => { changes++; }, AudioContextImpl: FakeContext, deps });
+  return { up, sent, audio, notices, playerCalls, state, connected, track, changes: () => changes };
+}
+
+const settle = () => new Promise((r) => setImmediate(r));   // wait: 約束の続き（connect・start）を 1 巡り流す
+
+export default async function (t) {
+  // ---- つなぎ: mode=call の口へ、hello に通話の宛先（チャンネル・席）
+  {
+    const r = rig();
+    await r.connected;
+    t.ok('link は mode call でつなぐ', r.state.link.o.mode === 'call' && r.state.link.o.token === 'tok');
+    t.ok('hello の宛先は kind call・チャンネル・席', JSON.stringify(r.sent[0]) === JSON.stringify({ t: 'hello', target: { kind: 'call', channelId: 'c_call', peer: 'p_a' } }), JSON.stringify(r.sent));
+    t.ok('ready の前はマイクを開かない', r.state.captures === 0 && !r.up.ready);
+    r.state.link.o.onJson({ t: 'ready', rate: 16000 });
+    await settle();
+    t.ok('ready で「書き起こしています」を知らせ、マイクを開く', r.notices[0] === tr('channels:call.voice.transcribing') && r.state.capture?.started && r.state.capture.o.track === r.track && r.up.ready);
+
+    // 送信ゲート: 静かな間は送らない・話し始めたらプリロールと一緒に送る・話し終えて少しで止まる
+    const onFrame = r.state.capture.o.onFrame;
+    for (let i = 0; i < 50; i++) onFrame(quiet());
+    t.ok('静かな間は 1 フレームも送らない', r.audio.length === 0);
+    onFrame(loud());
+    const opened = r.audio.length;
+    t.ok('話し始めたら、その声と少し前（プリロール）の分を送る', opened > 1, `opened=${opened}`);
+    for (let i = 0; i < 10; i++) onFrame(loud());
+    t.ok('話している間は送り続ける', r.audio.length === opened + 10);
+    for (let i = 0; i < 200; i++) onFrame(quiet());
+    const afterTalk = r.audio.length;
+    for (let i = 0; i < 50; i++) onFrame(quiet());
+    t.ok('話し終えて少し（ハングオーバー）で送るのを止める', afterTalk > opened + 10 && r.audio.length === afterTalk, `afterTalk=${afterTalk}`);
+
+    // mute: ホストへ mute を送り、切っている間はフレームを送らない
+    r.up.sync({ muted: true });
+    t.ok('マイクを切ると mute on を送る', r.sent.at(-1)?.t === 'mute' && r.sent.at(-1).on === true);
+    const muted = r.audio.length;
+    for (let i = 0; i < 10; i++) onFrame(loud());
+    t.ok('切っている間は話しても送らない', r.audio.length === muted);
+    r.up.sync({ muted: false });
+    t.ok('マイクを戻すと mute off を送る', r.sent.at(-1)?.t === 'mute' && r.sent.at(-1).on === false);
+    r.up.sync({ muted: false });
+    t.ok('変わらない sync は何も送らない', r.sent.filter((m) => m.t === 'mute').length === 2);
+
+    // track の差し替え: 前の capture を止めて新しい track で開き直す
+    const first = r.state.capture;
+    const next = { id: 'mic-2' };
+    r.up.sync({ track: next });
+    await settle();
+    t.ok('track を替えると前の capture を止め、新しい track で開く', first.stopped && r.state.capture !== first && r.state.capture.o.track === next);
+
+    // bot の声: 再生のキューへ・鳴っている間は speaking（オーロラ）
+    r.state.link.o.onJson({ t: 'seg', id: 's1', text: 'はい' });
+    r.state.link.o.onAudio('s1', new Uint8Array(4));
+    r.state.link.o.onJson({ t: 'seg.end', id: 's1' });
+    t.ok('bot の声の seg・バイナリ・seg.end を再生のキューへ渡す', JSON.stringify(r.playerCalls.map((c) => c[0])) === JSON.stringify(['seg', 'chunk', 'end']) && r.state.player.o.sampleRate === 24000);
+    r.state.player.o.onEvent({ type: 'segstart' });
+    t.ok('鳴り始めたら speaking', r.up.speaking && r.changes() === 1);
+    r.state.player.o.onEvent({ type: 'idle' });
+    t.ok('鳴り終えたら speaking を下ろす', !r.up.speaking && r.changes() === 2);
+    t.ok('partial・final は画面に出さない（知らせを増やさない）', (r.state.link.o.onJson({ t: 'partial', text: 'x' }), r.state.link.o.onJson({ t: 'final', text: 'x' }), r.notices.length === 1));
+
+    // 上限: bot の声の上限は知らせるだけ（書き起こしと通話はそのまま）
+    r.state.link.o.onJson({ t: 'limit', reason: 'call' });
+    t.ok('limit call は知らせるだけで止まらない', r.notices.at(-1) === tr('channels:call.voice.limit.call') && !r.state.closed);
+    r.state.link.o.onJson({ t: 'limit', reason: 'daily' });
+    t.ok('limit daily の知らせ', r.notices.at(-1) === tr('channels:call.voice.limit.daily'));
+
+    // 終わり: end で閉じ、以後は何も送らない
+    r.state.player.o.onEvent({ type: 'segstart' });
+    r.state.link.o.onJson({ t: 'end' });
+    t.ok('end で link・capture・player を閉じ、speaking を下ろす', r.state.closed && r.state.capture.stopped && r.playerCalls.at(-1)[0] === 'close' && !r.up.speaking);
+    const n = r.sent.length;
+    r.up.sync({ muted: true });
+    t.ok('閉じた後の sync は何も送らない', r.sent.length === n);
+  }
+
+  // ---- 始めから切っている: hello の直後に mute on
+  {
+    const r = rig({ muted: true });
+    await r.connected;
+    await settle();
+    t.ok('マイクを切って入ったら hello の直後に mute on', r.sent[0].t === 'hello' && r.sent[1]?.t === 'mute' && r.sent[1].on === true, JSON.stringify(r.sent));
+  }
+
+  // ---- 受けた時点で上限に達している
+  {
+    const r = rig();
+    await r.connected;
+    r.state.link.o.onJson({ t: 'ready', rate: 16000, limited: 'daily' });
+    t.ok('ready の limited は書き起こしの知らせの後に上限を知らせる', r.notices.length === 2 && r.notices[1] === tr('channels:call.voice.limit.daily'));
+    r.up.stop();
+  }
+
+  // ---- 止まる誤り: 1 回だけ知らせて止まる
+  {
+    const r = rig();
+    await r.connected;
+    r.state.link.o.onJson({ t: 'error', code: 'no-key', fatal: true });
+    r.state.link.o.onJson({ t: 'error', code: 'no-key', fatal: true });
+    t.ok('fatal の誤りはキーの知らせを 1 回だけ出して止まる', r.notices.length === 1 && r.notices[0] === tr('channels:call.voice.noKey') && r.state.closed);
+  }
+  {
+    const r = rig();
+    await r.connected;
+    r.state.link.o.onJson({ t: 'error', code: 'stt', fatal: false });
+    t.ok('fatal でない誤りでは止まらない', !r.state.closed && r.notices.length === 0);
+    r.up.stop();
+  }
+
+  // ---- つなげない: 始められない旨を 1 回知らせる
+  {
+    const r = rig({ connectFails: true });
+    await settle();
+    await settle();
+    t.ok('つなげなければ「始められない」を 1 回知らせて閉じる', r.notices.length === 1 && r.notices[0] === tr('channels:call.voice.failed') && r.state.closed && !r.sent.length);
+  }
+}

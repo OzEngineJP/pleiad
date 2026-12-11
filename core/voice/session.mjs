@@ -2,7 +2,8 @@
 //
 // 上り（クライアント → ホスト）
 //   バイナリ        16kHz s16le モノラルの音声フレーム（クライアントの送信ゲートを通ったもの）
-//   { t: 'hello', target }        通話を始める。target = { kind: 'chat', sessionId } か { kind: 'thread', channelId, threadId }。キー・上限を確かめて ready を返す
+//   { t: 'hello', target }        通話を始める。target = { kind: 'chat', sessionId }。キー・上限を確かめて ready を返す
+//                                 （チャンネルのスレッドの通話は外した。チャンネルの通話の声は ?mode=call の call-voice.mjs）
 //   { t: 'target', target }       見ている会話・スレッドが変わった（新しい会話の最初のターンで会話の id が決まったとき）
 //   { t: 'mute', on }             マイクのミュート（いま話している分は確定させる。音声フレームは送らない）
 //   { t: 'discard' }              まとめ待ちの［取り消す］: ここまでの発話は、話している最中のものも認識を待っているものも、結果を出さずに捨てる
@@ -39,7 +40,6 @@ const WAIT_TICK_MS = 250;  // 受け取りの一言・待ちの実況の時計�
 const FATAL_UPSTREAM = new Set(['credit_exhausted', 'not_plus', 'account_disabled']);
 
 const targetOf = (raw) => {
-  if (raw?.kind === 'thread' && typeof raw.channelId === 'string' && typeof raw.threadId === 'string') return { kind: 'thread', channelId: raw.channelId, threadId: raw.threadId };
   if (raw?.kind === 'chat') return { kind: 'chat', sessionId: typeof raw.sessionId === 'string' && raw.sessionId ? raw.sessionId : null };
   return null;
 };
