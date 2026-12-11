@@ -30,6 +30,8 @@
     "archive": "Archive",
     "addStatus": "Add status",
     "groupMenu": "{{name}} menu",
+    "changeIcon": "Change icon",
+    "changeIconOf": "Change icon for {{name}}",
     "moveLeft": "Move left",
     "moveRight": "Move right",
     "moveUp": "Move up",

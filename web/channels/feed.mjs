@@ -495,7 +495,7 @@ export function createFeed(host) {
     // ボードの ＋ から書いた: 行き先の状態のスレッドにし、行が届くまで置き場に回る印のカードを出す
     const fromBoard = compose && boardOn() ? sentFromBoard(clientId ?? `b-${Date.now().toString(36)}`, firstLineOf(text)) : null;
     // 脇を状態で絞っているなら、新しいスレッドにその状態を付ける（web/new-item-defaults.mjs）。チャットの状態を持つのは一時チャットのスレッドだけ
-    // （チャンネルのスレッドの状態はワークスペースの別の組。DM のスレッドには状態が無い）
+    // （チャンネルのスレッドの状態はチャンネルごとの別の組。DM のスレッドには状態が無い）
     // （channels.post の status は状態の名前。ボードの列は id なので名前へ引く。状態なしの列は付けない）
     const { status } = fromBoard ? { status: destOf(fromBoard.group)?.name ?? '' } : dm || !S.channel?.home ? {} : creationDefaults(host.side?.filter ?? {}, {}, 'thread');
     let made;
@@ -677,6 +677,7 @@ export function createFeed(host) {
       onOpen: (threadId) => host.openThread(S.id, threadId),
       onCardMenu: cardMenu,
       onGroupMenu: groupMenu,
+      onIcon: pickStatusIcon,
       onAdd: addStatusMenu,
       onNew: (group) => openCompose(group),
       draft: compose ? { group: compose.group, text: firstLine(), seq: compose.seq } : null,
@@ -757,10 +758,15 @@ export function createFeed(host) {
         onClick: () => void deleteStatus(group) },
     ], { title: group.name });
   }
+  /** アイコンの窓（⋮ の「アイコンを変える…」と列の頭のアイコン）。見出しはチャットの状態と同じ「「〈名前〉」のアイコン」。
+   * 列の頭のアイコン（aria-haspopup=dialog）から開いたときは、開いている間それを押した形にする */
   function pickStatusIcon(group, anchor) {
-    openEmojiPicker({ anchor, title: t('session.menu.changeIcon'), current: group.icon ?? '',
+    const opener = anchor.getAttribute('aria-haspopup') === 'dialog' ? anchor : null;
+    opener?.setAttribute('aria-expanded', 'true');
+    void openEmojiPicker({ anchor, title: t('sidebar.emoji.title', { status: group.name }), current: group.icon ?? '',
       onPick: (icon) => void organizeStatus({ action: 'setStatusIcon', statusId: group.id, icon }),
-      onReset: () => void organizeStatus({ action: 'setStatusIcon', statusId: group.id, icon: '' }) });
+      onReset: () => void organizeStatus({ action: 'setStatusIcon', statusId: group.id, icon: '' }),
+      onClose: () => opener?.setAttribute('aria-expanded', 'false') });
   }
   async function deleteStatus(group) {
     const got = await organizeStatus({ action: 'deleteStatus', statusId: group.id });
