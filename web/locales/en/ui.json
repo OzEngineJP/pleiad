@@ -1546,6 +1546,12 @@
     "more_one": "{{count}} more",
     "more_other": "{{count}} more",
     "notStarted": "This conversation hasn't started yet. What Pleiad provides is recorded here on the first send.",
+    "remote": {
+      "title": "This conversation is on {{host}}",
+      "hint": "Skill choices, hooks, MCP sign-ins and plugin settings belong to {{host}} and can't be changed from this PC. To change them, open {{host}}'s screen.",
+      "open": "Open {{host}} in Settings › Remote",
+      "otherPc": "another PC"
+    },
     "guarded": {
       "title": "This conversation doesn't use the settings Pleiad provides",
       "reason": "{{backend}} can't receive the plugins Pleiad provides, so loading was left to the agent itself."

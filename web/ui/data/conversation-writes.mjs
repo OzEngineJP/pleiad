@@ -704,9 +704,11 @@ export function createMainConversationSelection(ports) {
         await ports.saveDraft().catch(() => {});
         await settingsWrites.get(source)?.catch(() => {});
         await modeWrites.get(source);
-        const { sessionId } = await conversationRequests.draftReview({ sourceSessionId: source, cwd: cwd || state.cwd || runtime.homeDir || "", draft: text });
+        // 見直しの会話は、元の会話（今開いている会話）と同じホストに作る（newSession は sessionId を持たないので、宛先を付けないと手元に作ってしまう）
+        const hostId = ports.currentHostId?.() ?? 'local';
+        const { sessionId } = await conversationRequests.draftReview({ sourceSessionId: source, cwd: cwd || state.cwd || runtime.homeDir || "", draft: text, hostId });
         await ports.refresh().catch(() => {});
-        await select(sessionId);
+        await select(sessionId, { hostId });
         // 依頼文は頭から読むので、欄の先頭を見せる（末尾に置くと下書きの終わりだけが見える）
         if (state.current === sessionId) { const p = $('prompt'); p.focus({ preventScroll: true }); p.setSelectionRange(0, 0); p.scrollTop = 0; }
         return sessionId;
