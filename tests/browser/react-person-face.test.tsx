@@ -13,6 +13,7 @@ vi.mock('../../web/generated/react.mjs', async (importOriginal) => {
   return { ...await importOriginal<Record<string, unknown>>(), personFace: entry.personFace, getSelfPerson: entry.getSelfPerson };
 });
 const { authorInfo, fillPost } = await import('../../web/channels/post.mjs');
+const { t } = await import('../../web/i18n.mjs');
 const { personFace: mountPersonFace } = await import('../../web/ui/entry');
 
 beforeEach(() => {
@@ -144,6 +145,38 @@ test('投稿: bot の顔は今の botIcon のまま（人の顔の部品を使�
   expect(row.querySelector('.post-name')!.textContent).toBe('Owl');
   expect(row.querySelector('.post-av')!.classList.contains('account-face')).toBe(false);
   expect(row.querySelector('[data-person-face]')).toBeNull();
+});
+
+test('bot のターンの投稿: 人の入る組織のチャンネルでは呼んだ人を弱い字の札（.post-kind）で出す（第 2 段 A7）', () => {
+  act(() => setSelfPerson({ uid: 'u1', name: '梅子', url }));
+  const people = { enabled: true, people: [{ uid: 'u1', name: '梅子' }, { uid: 'u2', name: '竹子' }], candidates: [], canRemove: false };
+  const c = ctx({ people: () => people, person: (uid: string) => (uid === 'u2' ? { name: '竹子' } : null) });
+  const turnPost = (turn: object, id = 'p_t') => ({ ...post({ kind: 'bot', botId: 'b_owl' }, id), state: 'done', turn: { botId: 'b_owl', sessionId: 's1', ...turn } });
+  const kinds = (row: HTMLElement) => [...row.querySelectorAll('.post-head .post-kind')].map(n => n.textContent);
+  expect(kinds(paint(turnPost({ requesterUid: 'u2' }), c))).toEqual([t('channels:feed.requestedBy', { name: '竹子' })]);
+  // requesterUid の無いターン（オーナーが呼んだ・前からの投稿）はホストのオーナー＝自分
+  expect(kinds(paint(turnPost({}), c))).toEqual([t('channels:feed.requestedByYou')]);
+  expect(kinds(paint(turnPost({ requesterUid: 'u1' }), c))).toEqual([t('channels:feed.requestedByYou')]);
+  // 名簿で名前が引けない人は「メンバーの依頼」（メールは出さない）
+  expect(kinds(paint(turnPost({ requesterUid: 'u9' }), c))).toEqual([t('channels:feed.requestedByMember')]);
+  // ルーティンの札と並ぶ
+  expect(kinds(paint({ ...turnPost({ requesterUid: 'u2' }), routine: { id: 'r1' } }, c))).toEqual([t('channels:feed.routine'), t('channels:feed.requestedBy', { name: '竹子' })]);
+});
+
+test('bot のターンの投稿: 宣言 OFF・個人のチャンネル・自分だけのチャンネル・人の投稿には呼んだ人を出さない（今の画面のまま）', () => {
+  act(() => setSelfPerson({ uid: 'u1', name: '梅子', url }));
+  const turnPost = (turn: object) => ({ ...post({ kind: 'bot', botId: 'b_owl' }), state: 'done', turn: { botId: 'b_owl', sessionId: 's1', ...turn } });
+  const kinds = (row: HTMLElement) => row.querySelectorAll('.post-head .post-kind').length;
+  const off = { enabled: false, people: [], candidates: [], canRemove: false };
+  const alone = { enabled: true, people: [{ uid: 'u1', name: '梅子' }], candidates: [], canRemove: false };
+  expect(kinds(paint(turnPost({ requesterUid: 'u2' }), ctx({ people: () => off })))).toBe(0);
+  expect(kinds(paint(turnPost({ requesterUid: 'u2' }), ctx()))).toBe(0);
+  expect(kinds(paint(turnPost({}), ctx({ people: () => alone })))).toBe(0);
+  // 自分だけでも、メンバーが呼んだターン（後で外された人など）は出す
+  expect(kinds(paint(turnPost({ requesterUid: 'u2' }), ctx({ people: () => alone })))).toBe(1);
+  const people = { enabled: true, people: [{ uid: 'u1' }, { uid: 'u2' }], candidates: [], canRemove: false };
+  expect(kinds(paint(post({ kind: 'human', uid: 'u2' }), ctx({ people: () => people })))).toBe(0);
+  expect(kinds(paint({ ...post({ kind: 'bot', botId: 'b_owl' }), text: '返事' }, ctx({ people: () => people })))).toBe(0);
 });
 
 test('投稿を描き直しても、人の顔は同じ器（読んだ画像を捨てない）', () => {

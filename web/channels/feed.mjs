@@ -154,6 +154,8 @@ export function createFeed(host) {
     get bots() { return S.bots; },
     // ほかの人の名前（組織の名簿。宣言が OFF の間は引けず「メンバー」）
     person: (uid) => S.personOf?.(uid) ?? null,
+    // チャンネルの人（bot の投稿の「〇〇さんの依頼」を出すか。post.mjs の requesterLabel）
+    people: () => S.people ?? null,
     summaryOf: (id) => S.summaries[id],
     threadOf: (id) => S.threads[id],
     // 根の投稿の先見せ（約 3 行で溶かす）と足元の札はチャンネルだけ（DM は流れが会話そのもの）

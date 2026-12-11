@@ -20,6 +20,21 @@ export const CARD_ANSWER_ROLES = Object.freeze(['owner', 'admin']);
 const TENANT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 /**
+ * カードを呼んだ人（第 2 段 A7）: カードを出した会話、その祖先（委譲の親）の順に、動いているターンを始めた人を見る。
+ * bot のターンは、呼んだメンバーの actor でターンの台帳に載る（core/bots/dispatch.mjs → runTurn の sharedTurns.start）。
+ * オーナーのターン・actor の無い古いターン・分からなければ null（= オーナーが呼んだもの）
+ * @param {Array<string | null | undefined>} sessionIds
+ * @param {(sessionId: string) => { uid?: string } | null | undefined} starterOf ターンの台帳の get
+ */
+export function cardRequesterUid(sessionIds, starterOf) {
+  for (const id of sessionIds ?? []) {
+    const uid = id ? starterOf(id)?.uid : null;
+    if (typeof uid === 'string' && uid) return uid;
+  }
+  return null;
+}
+
+/**
  * 答えられるか。who.owner はホストのオーナーの接続（画面・端末・CLI）。メンバーは who.uid と、要るときだけ roleOf() で役割を引く
  * @param {{ requesterUid?: string | null }} card
  * @param {{ owner: boolean, uid?: string | null }} who

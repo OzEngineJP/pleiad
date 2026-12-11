@@ -36,6 +36,15 @@ export function personLookup(state) {
   };
 }
 
+/**
+ * bot のターンの投稿に、呼んだ人（「〇〇さんの依頼」。第 2 段 A7）を出すか。人の入る組織のチャンネル（宣言が ON）で、
+ * 自分のほかの人が入っているとき、またはメンバーが呼んだターン（requesterUid がある）。自分だけ・個人・DM・宣言 OFF は今のまま出さない
+ */
+export function showsRequester(state, selfUid, turn) {
+  if (!state?.enabled || !turn) return false;
+  return Boolean(turn.requesterUid) || (state.people ?? []).some((p) => p?.uid && p.uid !== selfUid);
+}
+
 /** 入力欄の青い字の塊にする人（自分を除く、名前のある人） */
 export function blockPeopleOf(state, selfUid) {
   if (!state?.enabled) return [];
