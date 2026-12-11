@@ -7,7 +7,7 @@
 //     { type: 'speaking', on }                          声が 200ms に届いた / 区切った
 //     { type: 'busy', on, last }                        まだ文字が出そろっていない（話している・区切って認識を待っている）。まとめ待ちは、これが閉じるまで送らない。last = ここまでに振った発話の番号の最大
 //                                                       （まとめ待ちを取り消したとき、認識を待っていた分の確定が後から届いても、last までの番号は捨てる）
-//     { type: 'partial', utt, text }                    片をつないだ途中の文字（前の片と重なった頭を除いたもの）。確定で置き換わる
+//     { type: 'partial', utt, text, startMs }           片をつないだ途中の文字（前の片と重なった頭を除いたもの）。確定で置き換わる。startMs = 発話の頭の位置
 //     { type: 'final', utt, text, startMs, endMs, ... } 発話全体を 1 回で認識した文字（投機の再利用を含む）。区切った順に出る。startMs・endMs は入れた音声の頭からの位置（ノートテイカーの行の時刻）
 //     { type: 'drop', utt }                             声が短い・文字が空（雑音）。途中の文字があれば消す
 //     { type: 'error', utt, code, kind, status }        全体の認識が失敗（途中の文字が無いとき）
@@ -138,12 +138,13 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
       const added = removed.text.trim();
       if (!added) continue;
       l.text = l.text ? l.text + joinPiece(l.text, added, language) : added;
-      emit({ type: 'partial', utt: l.id, text: l.text });
+      emit({ type: 'partial', utt: l.id, text: l.text, startMs: l.startMs });
     }
   }
 
   function onPiece(piece) {
     if (!live || live.final || live.gaveUp) return;
+    live.startMs ??= piece.startMs;   // 途中の文字の行の時刻（確定の startMs と同じ、入れた音声の頭からの位置）
     live.jobs.push({ piece, state: 'queued', result: null, error: null });
     pump(live);
   }

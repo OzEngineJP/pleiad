@@ -156,13 +156,12 @@ try {
   await page.keyboard.press('Escape');
 
   // ---------------------------------------------------------------- Chats
+  // 会話の面の間に、手元へ頼んだ一覧（listSessions）を後で見る印
+  const chatMark = fixture.proxy.mark();
   await page.locator('#faceChats').click();
   // 会話を開くと手元へ届く、直っていない口
-  const chatLeaks = [
-    leakGroup('ほかのホストの会話を開いても', ['agentTasks'], 'C20（子の木の agentTasks）'),
-    // 報告書の後に入った漏れ。手元の一覧の頼み直しが keep に開いている会話の id を入れ、ほかのホストの会話の id が手元へ届く
-    leakGroup('ほかのホストの会話を開いていても', ['listSessions'], '報告書に番号なし（#797: 手元の listSessions の keep に、開いているほかのホストの会話の id を入れる）'),
-  ];
+  // （手元の listSessions の keep にほかのホストの会話の id が入る漏れは #801 で直った。最後の場面で確かめる）
+  const chatLeaks = leakGroup('ほかのホストの会話を開いても', ['agentTasks'], 'C20（子の木の agentTasks）');
 
   await scenario('同じ id の会話は、ほかのホストの行からはそのホストの中身が出る', async () => {
     await remoteRow(fixture.sharedId).click();
@@ -245,6 +244,14 @@ try {
       'worktreeArchive sent somewhere', WAIT);
     assert.equal(where, 'remote', 'worktreeArchive は、その worktree のホストへ送る');
   }, { leaks: chatLeaks });
+
+  await scenario('ほかのホストの会話を開いている間も、手元の一覧（listSessions）の keep にはほかのホストの会話の id を入れない（#801）', async () => {
+    // 各場面の localTouches も id の漏れを見るが、手元への一覧の頼みが 1 回も無ければ確かめたことにならないので、頼みがあることも見る
+    const asked = fixture.proxy.since(chatMark).local.filter(call => call.command === 'listSessions' && Array.isArray(call.args?.keep));
+    assert.ok(asked.length > 0, '会話の面の間に、手元へ keep 付きの listSessions を頼んでいる');
+    const leaked = asked.filter(call => call.args.keep.some(id => needles.includes(id)));
+    assert.deepEqual(leaked.map(call => call.args.keep), [], '手元の listSessions の keep に、ほかのホストの会話の id が無い');
+  });
 
   for (const group of leakGroups) {
     const label = `${group.where}、手元のサーバーへ ${group.commands.join('・')} が届かない`;

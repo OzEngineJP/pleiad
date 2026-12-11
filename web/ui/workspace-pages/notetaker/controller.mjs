@@ -15,6 +15,13 @@ const CLOUD_SPLIT_WAIT_MS = 20 * 60_000;
 const CONSENT_WAIT_MS = 9 * 60_000;
 const SPLIT_KEY = 'pleiad.notetaker.split';
 
+/**
+ * ブロックを開いたとき（置いた直後・録っている間・ページを開き直したとき）の初めのタブ。いつも文字起こし。
+ * タブの選択は画面の中（Notetaker.tsx の state）にだけあり、ページ・ブロックには覚えない。人が選んだ後はその選択が優先される
+ * （止めた直後の要約を作っている間だけ、要約のタブへ移る）
+ */
+export const INITIAL_TAB = 'transcript';
+
 /** 最後に選んだ「話者を分ける」（新しいブロックの既定。⑩）。この PC のこのブラウザーにだけ覚える */
 export function lastSplit(storage = globalThis.localStorage) {
   try { const value = storage?.getItem(SPLIT_KEY); return SPLITS.includes(value) ? value : 'them'; } catch { return 'them'; }
@@ -60,8 +67,9 @@ const QUEUE_FRAMES = 60;         // 接続の準備が整うまでに溜める�
  * @typedef {{ phase: 'idle' | 'starting' | 'recording' | 'stopping', summary: 'idle' | 'working' | 'error', summaryError: string | null,
  *   error: { code: string, kind?: string | null, status?: number | null } | null, system: 'on' | 'lost' | 'off', level: number,
  *   speaking: { mic: boolean, system: boolean }, limit: 'session' | 'daily' | null, startedAt: number | null,
- *   splitting: 'all' | 'mic' | null, consent: boolean, splitError: string | null }} NotetakerState
- *   splitting = 話者を分けている途中（all = 止めた後に全部の行、mic = ⋯ で選び直してマイクの行だけ）。consent = OpenRouter へ送って分けるかを聞いている
+ *   splitting: 'all' | 'mic' | null, consent: boolean, splitError: string | null,
+ *   partials: { source: 'mic' | 'system', utt: number, at: number, text: string }[] }} NotetakerState
+ *   partials = 話している途中の文字（出どころごとに 1 つ。確定の行が来たら置き換わる。ページには保存しない）。splitting = 話者を分けている途中（all = 止めた後に全部の行、mic = ⋯ で選び直してマイクの行だけ）。consent = OpenRouter へ送って分けるかを聞いている
  */
 
 /**
@@ -79,7 +87,7 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
   makeLink = createNotesLink, makeRecorder = createRecorder, systemAvailable = systemAudioAvailable, setTimer = setTimeout, clearTimer = clearTimeout }) {
   /** @type {NotetakerState} */
   let state = { phase: 'idle', summary: 'idle', summaryError: null, error: null, system: 'off', level: 0, speaking: { mic: false, system: false }, limit: null, startedAt: null,
-    splitting: null, consent: false, splitError: null };
+    splitting: null, consent: false, splitError: null, partials: [] };
   let link = null, recorder = null, transcript = null, baseMs = 0, startedClock = 0, language = 'ja', rowSeq = 0;
   let justRecorded = null;   // 止めた直後に書いた記録と長さ（画面の attrs が追いつくまでの間、要約はこれから作る）
   let ready = null, readyReject = null, stopped = null, summaryWait = null, queue = [], disposed = false, sessionId = 0;
@@ -106,6 +114,8 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
       case 'ready': language = msg.language ?? language; ready?.(msg); break;
       case 'speaking': if (msg.source === 'mic' || msg.source === 'system') publish({ speaking: { ...state.speaking, [msg.source]: Boolean(msg.on) } }); break;
       case 'row': addTextRow(msg); break;
+      case 'partial': onPartial(msg); break;
+      case 'drop': clearPartial(msg.source, msg.utt); break;
       case 'stopped': stopped?.(msg.voice); break;
       case 'limit': publish({ limit: msg.reason === 'daily' ? 'daily' : 'session' }); void stop(); break;
       case 'summary': summaryWait?.resolve(msg); break;
@@ -116,7 +126,27 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
     }
   }
 
-  function addTextRow({ source, startMs, endMs, text, vid }) {
+  /** 途中の文字（partial）を出す・置き換える・消す。source ごとに 1 つ（いま話している発話）。ページには保存しない */
+  function setPartial(source, patch) {
+    if (source !== 'mic' && source !== 'system') return;
+    const rest = state.partials.filter(row => row.source !== source);
+    const next = patch ? [...rest, { source, ...patch }].sort((a, b) => a.at - b.at) : rest;
+    if (next.length === state.partials.length && next.every((row, i) => row === state.partials[i])) return;
+    publish({ partials: next });
+  }
+  function onPartial({ source, utt, startMs, text }) {
+    if (state.phase !== 'recording' && state.phase !== 'stopping') return;
+    if (typeof text !== 'string' || !text.trim() || !Number.isFinite(startMs)) return;
+    setPartial(source, { utt, at: baseMs + Math.max(0, startMs), text: text.trim() });
+  }
+  /** 確定した行・捨てた発話が来たら、その発話（と、それより前の）途中の文字を消す */
+  function clearPartial(source, utt) {
+    const own = state.partials.find(row => row.source === source);
+    if (own && (!Number.isFinite(utt) || !Number.isFinite(own.utt) || own.utt <= utt)) setPartial(source, null);
+  }
+
+  function addTextRow({ source, utt, startMs, endMs, text, vid }) {
+    clearPartial(source, utt);
     if (!transcript || typeof text !== 'string' || !text.trim() || !['mic', 'system'].includes(source)) return;
     const at = baseMs + Math.max(0, startMs), end = baseMs + Math.max(startMs, endMs);
     const id = `r${now().toString(36)}-${(rowSeq++).toString(36)}`;
@@ -161,7 +191,7 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
     baseMs = current.durationMs ?? 0;
     queue = []; rowSeq = 0; unwritten = 0; clearFlush();
     vids = new Map(); oldRows = new Set(transcript.rows.map(row => row.id));
-    publish({ phase: 'starting', error: null, summaryError: null, splitError: null, limit: null, level: 0, speaking: { mic: false, system: false }, system: 'off' });
+    publish({ phase: 'starting', partials: [], error: null, summaryError: null, splitError: null, limit: null, level: 0, speaking: { mic: false, system: false }, system: 'off' });
     let connected = false;
     recorder = makeRecorder({
       onFrame: (channel, pcm) => { if (connected) link?.sendAudio(CHANNELS[channel], pcm); else if (queue.length < QUEUE_FRAMES) queue.push([channel, pcm]); },
@@ -234,7 +264,7 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
       // 画面の attrs は書いた直後にはまだ古い。止めた直後の要約は、いま書いた分から作る（summarize の終わりで捨てる）
       justRecorded = { transcript, durationMs: Math.round(duration) };
     }
-    publish({ phase: 'idle', startedAt: null });
+    publish({ phase: 'idle', startedAt: null, partials: [] });   // 確定せずに残った途中の文字は消す（保存しない）
     if (!keepLink) { justRecorded = null; link?.close(); link = null; }
     return voice;
   }

@@ -63,6 +63,7 @@ button.nt-who:hover,button.nt-who[aria-expanded="true"]{background:var(--surface
 .nt-ln>.nt-who{align-self:start;justify-self:start;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding-top:.08em}
 .nt-ts{color:var(--ink-weak);font-size:var(--fs-meta);font-variant-numeric:tabular-nums;padding-top:.22em}
 .nt-ln[data-mark]{background:var(--surface-sel)}
+.nt-ln[data-partial]>.nt-text,.nt-ln[data-partial]>.nt-who{color:var(--ink-weak)}
 .nt-band{grid-column:2 / -1;display:block;height:11px;margin-block:6px;width:12%;border-radius:var(--r-pill);background:linear-gradient(90deg,var(--surface-2) 40%,var(--surface-3) 50%,var(--surface-2) 60%) 0 0/300% 100% no-repeat;animation:title-think var(--dur-glint) var(--ease-organic) infinite}
 
 /* 要約を作っている間の帯（.wp-loading と同じ帯を、中身の位置に置く） */
