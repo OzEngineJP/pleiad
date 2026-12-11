@@ -7,6 +7,7 @@ import { Popover } from '../components/Popover';
 import type { createUiStore } from '../data/ui-store.mjs';
 import type { createNotificationInbox, InboxFilter, InboxItem } from '../data/notification-inbox.mjs';
 import { badgeState, describeNotification } from '../../notification-inbox.mjs';
+import { PHONE_PATH } from '../../voice/view.mjs';
 import './notification-surface.css';
 
 const filters: readonly InboxFilter[] = ['all', 'wait', 'mention'];
@@ -117,7 +118,8 @@ export function NotificationInbox({ store, actions, bell, narrow, anchor, t, rel
 
 function NotificationIcon({ kind }: { kind: string }) {
   const path = kind === 'done' ? 'M5 12.5 9.5 17 19 7.5'
-    : kind === 'failed' ? 'M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5' : null;
+    : kind === 'failed' ? 'M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5'
+    : kind === 'call' ? PHONE_PATH : null;
   return <span aria-hidden="true" className={`nk${kind === 'wait' ? ' ask' : kind === 'mention' ? ' at' : ''}`}>
     {path ? <svg className="i" viewBox="0 0 24 24"><path d={path} /></svg>
       : kind === 'wait' ? '◆' : kind === 'closed' ? '◇' : kind === 'mention' ? '@' : null}

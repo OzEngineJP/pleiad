@@ -6,7 +6,10 @@
 //   ホスト      合図も op も、そのチャンネルのホストの口（hostConnections.hostConnection(hostId)）だけへ送る。
 //               ほかのホストの面から開いたチャンネルの通話は、手元の PC へは届かない（docs/decisions/single-screen-multi-host.md）。
 //   共有        デスクトップだけ（plyDesktop.callShare）。自前の画面選びで選んでから席を取り、選んだ画面を getDisplayMedia で受ける。
+//   声          入れたら、手元のホストの通話だけ自分の声をホストへ送り（書き起こし）、bot の声を鳴らす（voice-uplink.mjs）。
+//               口は host.voice.callLink()（web/voice/index.mjs）。チャットの通話をしていたら、そちらを終える（マイクは 1 つの通話だけ）。
 import { createCallEngine } from './engine.mjs';
+import { startCallUplink } from './voice-uplink.mjs';
 import { createGlow } from '../voice/view.mjs';
 import { callMark, createChannelCallView } from '../generated/react.mjs';
 import { t } from '../i18n.mjs';
@@ -80,7 +83,7 @@ export function createChannelCall(host, deps = {}) {
   const meter = createLevelMeter(env.AudioContext, env.MediaStream);
 
   let viewing = null;          // 見ているチャンネル { hostId, channelId, channel }
-  let active = null;           // 入っている通話 { engine, hostId, channelId, name, notice, shareName }
+  let active = null;           // 入っている通話 { engine, hostId, channelId, name, notice, shareName, voice }
   let rooms = new Map();       // roomKey -> { count, sharing, joined }
   const skip = new Map();      // call.rooms を受けなかったホスト -> もう一度聞く時刻
   let picker = null;           // 共有の画面選び { sources, resolve }
@@ -118,12 +121,27 @@ export function createChannelCall(host, deps = {}) {
       onChange: () => changed(engine),
       now: env.now, setInterval: env.setInterval, clearInterval: env.clearInterval,
     });
-    active = { engine, hostId, channelId: target.channelId, name: target.channel?.name ?? '', notice: null, shareName: '' };
+    active = { engine, hostId, channelId: target.channelId, name: target.channel?.name ?? '', notice: null, shareName: '', voice: null };
     clockTimer = env.setInterval(() => paint(), CLOCK_MS);   // wait: 経った時間の表示を進める
     paint();
     const ok = await engine.join({ audio: true, camera });
+    if (ok && active?.engine === engine) startVoice(active);
     void pollRooms();
     return ok;
+  }
+
+  /** 自分の声をホストへ（書き起こし）・bot の声を鳴らす。手元のホストの通話で、通話の声の口があるときだけ */
+  function startVoice(call) {
+    if (call.voice || call.hostId !== 'local') return;
+    const got = host.voice?.callLink?.() ?? null;
+    if (!got?.token) return;
+    host.voice?.endCall?.();
+    const snap = call.engine.snapshot();
+    if (!snap.self) return;
+    call.voice = (deps.startCallUplink ?? startCallUplink)({
+      token: got.token, channelId: call.channelId, peer: snap.self, track: snap.local.audio ?? null, muted: !snap.media.audio,
+      notify: env.notify, onChange: () => { if (active === call) paint(); },
+    });
   }
 
   async function leave() {
@@ -139,6 +157,7 @@ export function createChannelCall(host, deps = {}) {
     clockTimer = null;
     meter.closeAll();
     cancelPicker();
+    active?.voice?.stop();
     active = null;
     paint();
   }
@@ -154,6 +173,7 @@ export function createChannelCall(host, deps = {}) {
       void pollRooms();
       return;
     }
+    active.voice?.sync({ track: snap.local.audio ?? null, muted: !snap.media.audio });
     if (snap.notice !== active.notice) {
       active.notice = snap.notice;
       // i18n-dynamic: channels:call.notice.
@@ -318,8 +338,8 @@ export function createChannelCall(host, deps = {}) {
     } : null;
     view.render({ head, row, stage, card, picker: pick });
 
-    // オーロラは入っている間だけ出し、誰か（自分か相手）が話している間だけ通話モードと同じく強める（data-vc-cs=speaking）
-    const talking = Boolean(snap && (snap.talking || snap.peers.some((p) => p.talking)));
+    // オーロラは入っている間だけ出し、誰か（自分か相手か bot の声）が話している間だけ通話モードと同じく強める（data-vc-cs=speaking）
+    const talking = Boolean(snap && (snap.talking || snap.peers.some((p) => p.talking) || active?.voice?.speaking));
     for (const root of roots.keys()) {
       root.toggleAttribute('data-vc-call', here);
       if (here && talking) root.dataset.vcCs = 'speaking';

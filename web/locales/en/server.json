@@ -186,7 +186,9 @@
     "settingsStopTimeout": "The settings could not be changed right away. The scheduled changes are kept; wait a moment and try again.",
     "aborted": "Stopped.",
     "visualizationSaveFailed": "Could not save the visualization: {{error}}",
-    "contextSaveFailed": "Could not save the context usage record."
+    "contextSaveFailed": "Could not save the context usage record.",
+    "actorProofStopped": "{{name}}'s connection ended, so this turn was stopped. Reopen the channel to continue.",
+    "actorProofStoppedUnnamed": "The connection of the person who started this turn ended, so the turn was stopped. Reopen the channel to continue."
   },
   "browserHandoff": {
     "continue": {
@@ -1620,6 +1622,10 @@
       "code": "The code is on the screen",
       "table": "The table is on the screen",
       "log": "The log is on the screen"
+    },
+    "call": {
+      "shareOn": "(Started sharing the screen)",
+      "shareOff": "(Stopped sharing the screen)"
     },
     "wait": {
       "ack": {

@@ -56,6 +56,7 @@ const SUITES = [
   './unit/plus-turn.mjs',
   // ターンの料金の宛て先（core/plus/turn-billing.mjs・料金 v2）
   './unit/plus-turn-billing.mjs',
+  './unit/actor-proof-turn.mjs',
   './unit/plus-billing-passthrough.mjs',
   // Plus のモデルの口の一時的な失敗（429・502・503）を中継がやり直す（core/backends/pleiad-agent-retry.mjs）
   './unit/pleiad-agent-retry.mjs',
@@ -1574,6 +1575,8 @@ const SUITES = [
   './unit/notification-inbox.mjs',
   './unit/notification-inbox-server.mjs',
   './unit/notification-inbox-ui.mjs',
+  // 通話の始まりの通知（C6）: 始めた人を除く 1 人 1 行・通知の 3 段・オーナーのベル・既読の元・前の版の読み方
+  './unit/notification-call.mjs',
   // 既読の元を 1 つに: 通知の既読 → 指す先・すべて既読・読むときの揃え・未読の決め方の検査（core/read-marks.mjs）
   './unit/read-marks.mjs',
   './unit/read-marks-server.mjs',
@@ -1694,6 +1697,12 @@ const SUITES = [
   './unit/voice-session.mjs',
   // サーバー越し: キーは human-only・画面へ返さない・/voice-ws の認可・偽の OpenRouter とつないで一巡・ホストの設定（settings.set の voice）・使用量
   './unit/server-voice.mjs',
+  // チャンネルの通話の声（C4）: 2 人の書き起こしを話した人の身分でスレッドへ・bot の声は 1 回だけ合成して全員へ・上限は bot の声だけ・出た・終わり・共有の印・部屋の知らせ
+  './unit/call-voice.mjs',
+  // チャンネルの通話の声の口（C4。web/call/voice-uplink.mjs）: hello の宛先・話している間だけ送る・mute・知らせ・bot の声・終わり
+  './unit/call-voice-uplink.mjs',
+  // サーバー越し: /voice-ws?mode=call の認可と席・2 つの窓の声 → 人の投稿で新しいスレッド・bot の返事・声は 1 回だけ合成して 2 つの窓へ
+  './unit/server-call-voice.mjs',
   // 画面の部品: 送信ゲート・PCM の変換・再生キュー・状態機械・吹き出しの差し替え・読む場所の探し方・差し込み口の契約（偽の AudioContext・DOM）
   './unit/voice-ui.mjs',
   './unit/voice-turns.mjs',

@@ -214,7 +214,7 @@ export function createCallEngine({ token, now = () => performance.now(), AudioCo
 
     /**
      * 通話を始める。ユーザーの操作（クリック）の中で呼ぶ（AudioContext の解錠）。
-     * @param {object} target { kind: 'chat', sessionId } | { kind: 'thread', channelId, threadId }
+     * @param {object} target { kind: 'chat', sessionId }（スレッドに通話は無い。チャンネルの通話は web/call/voice-uplink.mjs）
      * @returns {Promise<boolean>} 始まったら true。マイクが許可されない・キーが無いなどは false（理由は denied と notice）
      */
     async start(target) {

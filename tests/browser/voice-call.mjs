@@ -2,7 +2,7 @@
 //   頭の通話ボタン → 準備中 → 聞いています → 声（偽のマイク）→ 片が吹き出しに足される → まとめ待ち（残りの線・［いま送る］［取り消す］）→ 1 通で送る → 返事 → 読んでいる場所の下線が伸びる →
 //   止める（ここで止めました · 続きを読む）→ ミュート → 終える。さらに、取り消す・送信待ち（時計と［取り消す］）・差し込み待ち → AI に渡しました（承認済み 2026-10-07）。
 //   待っている間の声（受け取りの一言・待ちの実況）と、通話を終えたときのまとめ待ち（［切る］・会話を移る）。
-//   Chats の会話とチャンネルのスレッドの両方。権限なし・キーなしの一行。ライト・ダーク・1280・360。
+//   Chats の会話（スレッドに通話は無い。チャンネルの通話は、入ると書き起こし・bot の声）。権限なし・キーなしの一行。ライト・ダーク・1280・360。
 //   失敗の知らせ（承認済み 2026-10-07）: 聞き取れなかった行（会話の末尾 → 話し始めて畳む・続けて N 回・キーの拒否・通話を終えて消える）・読み上げの失敗（返事の下）・通話の状態の一行（× ・キーを入れると消える・会話を移ると消える）。
 // 実行: node tests/browser/voice-call.mjs   （playwright-core は playwright-cli 同梱のものを使う。環境変数 PW_CORE・PW_CHROMIUM で替えられる）
 //   VOICE_SHOTS=<ディレクトリ> を渡すと、場面ごとに撮る（temporary/screenshots/voice-call-<場面>.png）。
@@ -22,6 +22,7 @@ const { chromium } = require(PW);
 const SHOTS = process.env.VOICE_SHOTS || '';
 const CHAT_CALL = 'body > main > header.top .vc-call';
 const UI_JA = JSON.parse(fs.readFileSync(path.join(ROOT, 'web/locales/ja/ui.json'), 'utf8'));
+const CH_JA = JSON.parse(fs.readFileSync(path.join(ROOT, 'web/locales/ja/channels.json'), 'utf8'));
 const results = [];
 const check = (ok, label, detail) => { if (!ok) throw new Error(`${label}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); results.push(label); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -601,57 +602,43 @@ try {
     await context.close();
   }
 
-  // ===== チャンネルのスレッド =====
+  // ===== チャンネルの通話（C4・C5）: スレッドに通話は無い。チャンネルの通話に入ると、声が話した人の名前でチャンネルの新しいスレッドへ書かれ、呼ばれた bot が声で返す =====
   {
     await sleep(1500);   // 前の場面の聞き取りの返事が出尽くしてから、この場面の字を並べる
     resetTranscript();
+    const SPOKEN = 'Owl echo:了解です';   // 声では @ を言えない。チャンネルのメンバーの bot の名前に @ が付いて bot が起きる
+    sttLast = SPOKEN;
     await admin.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
     const owl = (await admin.cmd('invoke', { op: 'bots.create', args: { name: 'Owl', icon: '🦉', backend: 'fake', persona: '調べ物が得意' } }));
     const ch = await admin.cmd('invoke', { op: 'channels.create', args: { name: 'release-ci', purpose: 'リリースの CI を見張る', members: [owl.id] } });
-    const root = await admin.cmd('invoke', { op: 'channels.post', args: { channelId: ch.id, text: '@Owl echo:了解です' } });
-    for (let i = 0; i < 100; i++) {
-      const posts = (await admin.cmd('invoke', { op: 'channels.read', args: { channelId: ch.id, threadId: root.id } })).posts ?? [];
-      if (posts.some((p) => p.turn && p.state === 'done')) break;
-      await sleep(150);
-    }
+    const memo = await admin.cmd('invoke', { op: 'channels.post', args: { channelId: ch.id, text: 'リリースのメモ' } });
     const { page, context } = await newPage({ width: 1280, height: 820, scheme: 'dark' });
-    // スレッドを開く口は住所（channels:show のイベントは旧画面の入口で、今の画面では聞かない。tests/browser/channels-thread-reads.mjs と同じ）
-    await page.evaluate(([id, threadId]) => { location.hash = `#pleiad/channels/channel/${encodeURIComponent(id)}/${encodeURIComponent(threadId)}`; }, [ch.id, root.id]);
-    await page.waitForSelector('#chThread .th-top .vc-call', { timeout: 15000 });
-    const call = page.locator('#chThread .th-top .vc-call');
-    check(await call.isVisible(), 'スレッドの頭にも通話ボタン（目次の前）');
-    await call.click();
-    await until(async () => (await msOf(page, '#thComposer')) === 'listening', 'thread listening');
-    check(await page.locator('#chThread[data-vc-call]').count() === 1, 'スレッドの面に背景の印');
-    await shot(page, 'thread-listening-1280-dark');
-    await until(async () => (await page.locator('#chThread .vc-live .lw').count()) > 0, 'thread live words', 20000);
-    await sleep(350);
-    const tgeo = await page.locator('#chThread .vc-live').evaluate((n) => { const b = n.querySelector('.post-body'), h = n.querySelector('.post-head'), a = n.querySelector('.post-av'); const br = b.getBoundingClientRect(); return { left: br.left, width: br.width, headH: h.getBoundingClientRect().height, avLeft: a.getBoundingClientRect().left, otherBody: document.querySelector('#chThread .th-replies .post .post-body')?.getBoundingClientRect().left }; });
-    check(tgeo.headH < 30 && tgeo.width >= 90 && Math.abs(tgeo.avLeft - (await page.locator('#chThread .th-replies .post .post-av').first().evaluate((n) => n.getBoundingClientRect().left))) <= 2, 'スレッドの声の吹き出しも潰れず、ほかの投稿と同じ列', tgeo);
-    const tblur = await page.locator('#chThread .vc-live .lw').evaluateAll((words) => words.filter((w) => !w.classList.contains('out') && w.getAnimations().length === 0).map((w) => getComputedStyle(w).filter));
-    check(tblur.every((f) => f === 'none'), 'スレッド: 溶け込みの終わった字はくっきり');
-    await shot(page, 'thread-hearing-1280-dark');
-    await until(async () => (await page.locator('#chThread .vc-live .vc-hold').count()) === 1 && /あと [0-9.]+ 秒で送ります/.test(await page.locator('#chThread .vc-live .vc-ht').innerText().catch(() => '')), 'thread hold ui', 20000);
-    check(await page.locator('#chThread .vc-live').getByRole('button', { name: 'いま送る' }).isVisible() && await page.locator('#chThread .vc-live').getByRole('button', { name: '取り消す' }).isVisible(), 'スレッドでもまとめ待ちの吹き出しの下に［いま送る］［取り消す］');
-    await shot(page, 'thread-hold-1280-dark');
-    await until(async () => (await page.locator('#chThread .th-replies .post').filter({ hasText: QUESTION }).count()) >= 1, 'thread real post', 30000);
-    check((await page.locator('#chThread .vc-live').count()) === 0, 'スレッド: 本物の投稿が現れたら吹き出しは消える');
-    check((await page.locator('#chThread .th-replies .post .vmark').count()) >= 1, 'スレッド: 投稿にマイクの印');
-    await until(async () => (await msOf(page, '#thComposer')) === 'speaking', 'thread speaking', 40000);
-    await until(async () => (await page.locator('#chThread .vc-underlay .vc-ul').count()) > 0, 'thread underline', 20000);
-    await sleep(900);
-    await shot(page, 'thread-speaking-1280-dark');
-    await call.click();
-    // スレッドでも、聞き取れなかった行は末尾（返信の列の後）に出て、通話を終えると消える
-    await sleep(600);
-    failAll(500);
-    await call.click();
-    await until(async () => await page.locator('#chThread .vc-ghost').count(), 'thread listen fail row', 30000);
-    await sleep(350);
-    check(/聞き取れませんでした。もう一度話してください/.test(await page.locator('#chThread .vc-ghost').innerText()) && !(await page.locator('#chThread .vc-ghost .post-when').isVisible()) && (await page.locator('#thComposer .vc-note.show').count()) === 0, 'スレッド: 聞き取れなかった行が末尾に出る（入力欄の下には出ない）');
-    await shot(page, 'thread-listen-fail-1280-dark');
-    await call.click();
-    await until(async () => (await page.locator('#chThread .vc-ghost').count()) === 0, 'thread ghost gone', 3000);
+    // スレッドを開く口は住所（tests/browser/channels-thread-reads.mjs と同じ）。スレッドの頭・入力欄に通話の口は無い（C5）
+    await page.evaluate(([id, threadId]) => { location.hash = `#pleiad/channels/channel/${encodeURIComponent(id)}/${encodeURIComponent(threadId)}`; }, [ch.id, memo.id]);
+    await page.locator('#chThread .th-top').waitFor({ timeout: 15000 });
+    await page.locator('#thComposer').waitFor();
+    check(await page.locator('#chThread .vc-call').count() === 0 && await page.locator('#thComposer .vc-micwrap').count() === 0 && await page.locator('#chThread[data-vc-call]').count() === 0,
+      'スレッドに通話は無い: 頭の通話ボタン・入力欄のマイクを出さない（チャンネルの通話は頭の電話から）');
+    await page.evaluate((id) => { location.hash = `#pleiad/channels/channel/${encodeURIComponent(id)}`; }, ch.id);
+    await page.locator('#chFeed').waitFor();
+    const ttsFrom = api.records.tts.length;
+    await page.locator('.ch-top').getByRole('button', { name: CH_JA.call.start, exact: true }).click();
+    await page.locator('.chc-card').waitFor({ timeout: 15000 });
+    await until(async () => (await page.locator('.file-toast-text').allInnerTexts()).includes(CH_JA.call.voice.transcribing), 'transcribing notice', 15000);
+    check(true, '通話に入ると「書き起こしています」と知らせる');
+    await shot(page, 'channel-call-transcribing-1280-dark');
+    const readPosts = async (threadId) => (await admin.cmd('invoke', { op: 'channels.read', args: { channelId: ch.id, ...(threadId ? { threadId } : {}) } })).posts ?? [];
+    const root = await until(async () => (await readPosts()).find((p) => p.id !== memo.id && p.text.includes('echo:了解です')), 'transcript root post', 40000);
+    check(root.author?.kind === 'human' && root.text.startsWith('@Owl echo:'), '話した言葉は、話した人（人の身分）の投稿としてチャンネルの新しいスレッドの頭に書かれ、bot の名前に @ が付く', root);
+    await until(async () => (await page.locator('#chFeed').innerText()).includes('echo:了解です'), 'transcript in feed', 15000);
+    check(true, '書き起こしの投稿はチャンネルの流れに出る');
+    const reply = await until(async () => (await readPosts(root.id)).find((p) => p.author?.kind === 'bot' && p.text.includes('了解です')), 'bot reply in thread', 40000);
+    check(Boolean(reply), '呼ばれた bot は、そのスレッドに返事を書く');
+    await until(() => api.records.tts.slice(ttsFrom).some((r) => String(r.input).includes('了解です')), 'bot voice synthesized', 30000);
+    check(true, 'bot の返事を声で合成する（チャンネルの通話の全員へ流す）');
+    check(await page.locator('[data-vc-glow][data-vc-call]').count() >= 1, '通話の間、流れにオーロラ（背景の光）が出たまま');
+    await page.locator('.ch-top').getByRole('button', { name: CH_JA.call.leave, exact: true }).click();
+    await page.locator('.chc-card').waitFor({ state: 'detached' });
     resetTranscript();
     await context.close();
   }

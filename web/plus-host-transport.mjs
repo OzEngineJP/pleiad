@@ -419,7 +419,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
       // 窓の接続は、窓の中の iframe にホストの画面を出す（土台は、この画面が command の口でつなぐ）
       ...(frame && { iframe: frame, sessionId: connection.sessionId }),
       name: 'Pleiad Plus ブラウザー', interactive, // i18n-ignore: ホストへ送って端末の一覧に残る固定の呼び名（画面の言語で変えない）
-      async getTickets({ hostId, devicePub, prove }) {
+      async getTickets({ hostId, devicePub, prove, refresh = false }) {
         if (hostId !== target.id || connection.signal.aborted || connection.remote !== remote) return { error: 'host' };
         connection.devicePub = devicePub;
         try {
@@ -429,7 +429,8 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
           return await api(connection, path, { post: true, body: { challengeId: challenge.challengeId, proof } });
         } catch (error) {
           const retry = (!error.status && !error.code) || error.status === 429 || error.status >= 500;
-          if (!retry && connection.remote === remote) connection.ticketError = error;
+          // つないだままの証の取り直し（refresh）の失敗は、今の接続を止めた理由にしない
+          if (!retry && !refresh && connection.remote === remote) connection.ticketError = error;
           return { error: 'ticket', retry: !connection.signal.aborted && retry };
         }
       },

@@ -5,20 +5,24 @@
 //   使った人 = サーバー側のコードだけが args.actorUid に入れる（共有ホストの受け入れの券の uid は U-1-9）。
 //     持ち主が自分の PC で使ったときは入れない（Plus は呼んだ人と同じと読む）。委譲の子・題名・候補・要約・判定・コンピューター・音声は
 //     親のターンの使った人を引き継ぐ。Plus は券を出すとき、PC の持ち主が共有した人かを確かめるので、ここで入れた値は使うだけで信用の元にならない
+//   actorProofRef = 使った人の証の札（core/plus/actor-proofs.mjs）。投稿・送信の時点の証で、続き（子・題名・送信待ち）も引き継ぐ。
+//     使った人と一緒のときだけ運ぶ（Plus への接続が札から証を引いて付ける。札そのものは Plus へ送らない）
 //   source = 管理者の使用量の内訳（会話・bot・ルーティン・内部）。会話の名前も中身も載せない
 //   unavailable = 払う先を読めなかった（会話の記録が読めない・無い、bot の控えが読めない）。個人へ寄せず、Plus への接続が
 //     券を取る前に止める（PlusModelError workspace_unavailable）。サーバーのコードはバックエンドごとに分けず、印だけを運ぶ
+import { isActorProofRef } from './actor-proofs.mjs';
+
 const SOURCES = new Set(['conversation', 'bot', 'routine', 'internal']);
 
 /**
- * @param {{ workspaceId?: string|null, actorUid?: string|null, bot?: boolean, routine?: boolean, internal?: boolean, purpose?: string, unavailable?: boolean }} o
- * @returns {{ tenantId: string|null, actorUid?: string, purpose: string, source: string, unavailable?: true }}
+ * @param {{ workspaceId?: string|null, actorUid?: string|null, actorProofRef?: string|null, bot?: boolean, routine?: boolean, internal?: boolean, purpose?: string, unavailable?: boolean }} o
+ * @returns {{ tenantId: string|null, actorUid?: string, actorProofRef?: string, purpose: string, source: string, unavailable?: true }}
  */
-export function turnBilling({ workspaceId = null, actorUid = null, bot = false, routine = false, internal = false, purpose = 'conversation', unavailable = false } = {}) {
+export function turnBilling({ workspaceId = null, actorUid = null, actorProofRef = null, bot = false, routine = false, internal = false, purpose = 'conversation', unavailable = false } = {}) {
   const source = internal ? 'internal' : routine ? 'routine' : bot ? 'bot' : 'conversation';
   return {
     tenantId: typeof workspaceId === 'string' && workspaceId ? workspaceId : null,
-    ...(typeof actorUid === 'string' && actorUid ? { actorUid } : {}),
+    ...(typeof actorUid === 'string' && actorUid ? { actorUid, ...(isActorProofRef(actorProofRef) ? { actorProofRef } : {}) } : {}),
     purpose, source: SOURCES.has(source) ? source : 'conversation',
     ...(unavailable ? { unavailable: true } : {}),
   };

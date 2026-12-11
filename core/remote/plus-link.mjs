@@ -46,6 +46,8 @@
 //   台数（limits.devicesPerHost）と 1 時間 20 件の上限の中だけ。
 //   共有ホストのメンバーのブラウザーは、hello の plus.actorProof に「使った人の証」（aud pleiad-actor）も載せる。
 //   uid・ワークスペース・hostId が受け入れの券と合えば onActorProof へ渡す（モデルの券で使った人として数えるため。受け入れの可否は変えない）。
+//   onActorProof が返した札（ref）は、その接続の scope の actorProof.ref（列挙されない欄）に今の証として持つ。つないだまま取り直した証は
+//   refreshActorProof で同じ確かめをして札を差し替える（core/remote/actor-proof-link.mjs）。送った時点の札がターンに結び付く（shared-host.mjs の actorOf）。
 //   ID トークンと券はログにも状態にも残さない。
 import WebSocket from 'ws';
 import { Handshake, prologueFor, confirmationCode } from './noise.mjs';
@@ -94,8 +96,8 @@ export class AdmissionError extends Error {
  * @param {(tenantId: string) => boolean | Promise<boolean>} [o.checkSharedWorkspace]  外されたワークスペースのメンバーの券を断る検査（任意）
  * @param {{ tenantId: string, generation: number } | null} [o.cloud]  組織のクラウドのホストの自分の身元（PLEIAD_CLOUD_TENANT_ID・PLEIAD_CLOUD_GENERATION）。
  *        渡すとスマホの券を組織と世代で確かめ、共有ホストの宣言が ON のときはメンバーの券をクラウドの共有の券（cloudSharedTicket）だけにする
- * @param {(o: { uid: string, tenantId: string, token: string, exp: number }) => void} [o.onActorProof]
- *        メンバーのブラウザーの「使った人の証」を確かめた後に渡す（core/plus/actor-proofs.mjs に覚え、モデルの券に付ける）
+ * @param {(o: { uid: string, tenantId: string, token: string, exp: number }) => string|null} [o.onActorProof]
+ *        メンバーのブラウザーの「使った人の証」を確かめた後に渡す（core/plus/actor-proofs.mjs に覚え、札を返す）
  */
 export function createPlusLink({ session, verifier, issuer = null, ticketVerifier = null, remote, verifyAdmission = null, browserOrigin = 'https://app.pleiad.dev', onAdmitted = () => {}, onHostLost = () => {}, log = () => {},
   now = Date.now, admitLimit = 20, admitWindowMs = 60 * 60_000, sharedHost = SHARED_HOST_DECLARED, capabilities = null, checkSharedWorkspace = null, cloud = null,
@@ -161,7 +163,7 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
    * （証を出さない前の版の Plus でも今までどおりつながる。そのターンのモデルの券は Plus が actor_proof_required で断る）。
    */
   async function keepActorProof(token, { uid, tenantId, hostId }) {
-    if (!onActorProof || token === undefined) return;
+    if (!onActorProof || token === undefined) return null;
     let a = null;
     if (typeof token === 'string' && token) {
       try { a = await ticketVerifier.verify(token, { aud: 'pleiad-actor' }); } catch { a = null; }
@@ -169,9 +171,24 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
     if (!a || a.uid !== uid || typeof a.tenantId !== 'string' || typeof tenantId !== 'string' || a.tenantId.toLowerCase() !== tenantId.toLowerCase() ||
       a.hostId !== hostId || !Number.isFinite(a.exp) || a.exp <= Math.floor(now() / 1000)) {
       log('plus admit: actor proof ignored');
-      return;
+      return null;
     }
-    try { onActorProof({ uid, tenantId, token, exp: a.exp }); } catch {}
+    let ref = null;
+    try { ref = onActorProof({ uid, tenantId, token, exp: a.exp }); } catch { ref = null; }
+    return typeof ref === 'string' && ref ? ref : null;
+  }
+
+  /**
+   * つないだままのメンバーのブラウザーが取り直した証（core/remote/actor-proof-link.mjs が受ける）。hello の証と同じ確かめを、
+   * その接続の scope（uid・ワークスペース・hostId）に照らして行い、通れば接続の今の証の札を差し替える。通らなければ前の札のまま false
+   */
+  async function refreshActorProof(scope, token) {
+    const holder = scope?.actorProof;
+    if (scope?.owner !== false || !holder || typeof token !== 'string' || !token) return false;
+    const ref = await keepActorProof(token, { uid: scope.uid, tenantId: scope.tenantId, hostId: scope.hostId });
+    if (!ref) return false;
+    holder.ref = ref;
+    return true;
   }
 
   /** 既定の確かめ: 受け入れの券（前の版の api の間は ID トークン）の uid が今のアカウントと同じこと。 */
@@ -222,15 +239,18 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
       let fresh;
       try { fresh = jtis.consume(p.jti, p.exp); } catch { throw new AdmissionError('unavailable'); }
       if (!fresh) throw new AdmissionError('account');
-      if (member && browser) await keepActorProof(hello.plus.actorProof, { uid: p.uid, tenantId: p.tenantId, hostId });
-      return { uid: p.uid, scope: browser ? Object.freeze({
+      const proofRef = member && browser ? await keepActorProof(hello.plus.actorProof, { uid: p.uid, tenantId: p.tenantId, hostId }) : null;
+      const scope = browser ? {
         deviceKind: 'browser', origin: p.origin, hostId, uid: p.uid, devicePub: p.devicePub,
         tenantId: p.tenantId, workspaceKind: p.workspaceKind,
         // The host widens the access only after checking its own cloud identity (browserAccess in browser-workspace.mjs).
         ...browserTicketExtras(p),
         // メンバー（ホストのアカウントと別の uid）の接続は、常に会話の範囲（browserAccess が owner:false を見る）
         ...(member ? { owner: false } : {}),
-      }) : null, phone, cloudConfirmed: p.cloudConfirmed === true, ...(member ? { hostUid: st.uid } : {}) };
+      } : null;
+      // メンバーの接続の今の証の札（列挙しない。scope を写す所・記録へは出ない）。凍らせた scope の中で、札だけ取り直しで差し替える
+      if (scope && member) Object.defineProperty(scope, 'actorProof', { value: { ref: proofRef }, enumerable: false });
+      return { uid: p.uid, scope: scope ? Object.freeze(scope) : null, phone, cloudConfirmed: p.cloudConfirmed === true, ...(member ? { hostUid: st.uid } : {}) };
     }
     if (cleanLabel(hello.platform, 32) === 'browser') throw new AdmissionError('account');
     if (st.admission != null) throw new AdmissionError('update_required');
@@ -468,6 +488,7 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
 
   return {
     provider,
+    refreshActorProof,
     /** 張る条件と判定の材料を写す（account・accountReadAt・ログイン・plus.connect・enabled・登録・limits・relay の URL・admission） */
     update(patch) {
       Object.assign(st, patch ?? {});

@@ -45,10 +45,11 @@ export class CaptureError extends Error {
 }
 
 /**
- * @param {{ context: AudioContext, onFrame: (frame: { pcm: ArrayBuffer, rms: number, ms: number }) => void }} o
- *   context は通話の開始（クリック）で作って resume 済みのもの。再生と共有する
+ * @param {{ context: AudioContext, onFrame: (frame: { pcm: ArrayBuffer, rms: number, ms: number }) => void, track?: MediaStreamTrack, MediaStreamImpl?: typeof MediaStream }} o
+ *   context は通話の開始（クリック）で作って resume 済みのもの。再生と共有する。
+ *   track を渡すと getUserMedia を呼ばず、そのマイクの track を読む（チャンネルの通話。track は持ち主が止めるので、stop では止めない）
  */
-export function createCapture({ context, onFrame }) {
+export function createCapture({ context, onFrame, track = null, MediaStreamImpl = globalThis.MediaStream }) {
   let stream = null, node = null, source = null, sink = null, moduleUrl = null;
 
   async function open() {
@@ -66,8 +67,9 @@ export function createCapture({ context, onFrame }) {
 
   return {
     async start() {
-      if (!navigator.mediaDevices?.getUserMedia) throw new CaptureError('unavailable');
-      stream = await open();
+      if (track) stream = new MediaStreamImpl([track]);
+      else if (!navigator.mediaDevices?.getUserMedia) throw new CaptureError('unavailable');
+      else stream = await open();
       try {
         if (context.state === 'suspended') await context.resume();
         moduleUrl = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: 'text/javascript' }));
@@ -97,7 +99,7 @@ export function createCapture({ context, onFrame }) {
       if (node) { node.port.onmessage = null; node.disconnect(); node = null; }
       source?.disconnect(); source = null;
       sink?.disconnect(); sink = null;
-      for (const track of stream?.getTracks() ?? []) track.stop();
+      if (!track) for (const own of stream?.getTracks() ?? []) own.stop();
       stream = null;
       if (moduleUrl) { URL.revokeObjectURL(moduleUrl); moduleUrl = null; }
     },
