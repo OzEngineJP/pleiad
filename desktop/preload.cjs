@@ -87,4 +87,9 @@ contextBridge.exposeInMainWorld('plyDesktop', {
     supported: process.platform === 'win32' || process.platform === 'darwin',
     arm: () => ipcRenderer.invoke('pleiad:system-audio-arm'),
   },
+  // チャンネルの通話の画面共有（desktop/call-share.cjs）。sources() の一覧を自前の画面で選び、arm(id) の後の数秒の間に getDisplayMedia を呼ぶ
+  callShare: {
+    sources: () => ipcRenderer.invoke('pleiad:call-share-sources'),
+    arm: id => ipcRenderer.invoke('pleiad:call-share-arm', id),
+  },
 });

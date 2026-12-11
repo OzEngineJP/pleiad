@@ -26,6 +26,7 @@ import { ChannelBoard, type ChannelBoardProps } from './channels/ChannelBoard';
 import { BoardDest, type BoardDestProps } from './channels/BoardDest';
 import { LayoutSegment, ViewSegment, type ChannelViewSwitchProps } from './channels/ChannelViewSwitch';
 import { FoldRow, type FoldRowApi } from './channels/FoldRow';
+import { ChannelCallBlock, ChannelCallCard, ChannelCallHead, ChannelCallMark, SharePicker, type ChannelCallProps } from './channels/ChannelCall';
 import { ThreadHeader, THREAD_IDS, type ThreadCrumb, type ThreadHeaderActions, type ThreadHeaderParts, type ThreadHeaderTranslations } from './channels/ThreadHeader';
 import { createBotPage as mountBotPage } from './channels/BotPage';
 import { createDeleteConfirmation as mountDeleteConfirmation } from './channels/BotDeleteDialog';
@@ -352,6 +353,41 @@ export function createChannelViewSwitch() {
       flushSync(() => root.render(<><ViewSegment {...props} />{createPortal(<LayoutSegment {...props} />, layout)}</>));
     },
   };
+}
+
+/**
+ * チャンネルの通話（C2。web/call/index.mjs）。置き場が 4 つあるので器を返し、1 つの根から portal で描く:
+ * head（頭の電話。display:contents）・block（流れの先頭の .chc-block）・card（脇の下の札の器）・mark（脇の行の印は callMark）
+ */
+export function createChannelCallView(card: Element | null) {
+  const head = contentsHost();
+  const block = plainHost();
+  block.className = 'chc-block';
+  const root = createRoot(head);
+  return {
+    head,
+    block,
+    render(props: ChannelCallProps) {
+      // 画面選びは札の器に置く（頭は面を移ると外れるので、選んでいる間に消えない所）
+      const side = <><ChannelCallCard card={props.card} /><SharePicker picker={props.picker} /></>;
+      flushSync(() => root.render(<>
+        <ChannelCallHead head={props.head} />
+        {createPortal(<ChannelCallBlock row={props.row} stage={props.stage} />, block)}
+        {card ? createPortal(side, card) : side}
+      </>));
+    },
+  };
+}
+
+/** 脇の行の右端の通話の印（電話と人数）。reuse に前に返した器を渡すと同じ根で描き直す */
+const callMarks = new WeakMap<Element, ReturnType<typeof createRoot>>();
+export function callMark(props: { count: number; joined: boolean }, reuse?: Element | null): HTMLElement {
+  const known = reuse ? callMarks.get(reuse) : undefined;
+  const host = known ? reuse as HTMLElement : contentsHost();
+  const root = known ?? createRoot(host);
+  callMarks.set(host, root);
+  flushSync(() => root.render(<ChannelCallMark {...props} />));
+  return host;
 }
 
 /** ホバーの道具の＋。器は display:contents なので、既存の道具の列の間隔は変わらない */

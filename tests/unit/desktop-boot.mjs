@@ -28,6 +28,7 @@ const devIdentity = createRequire(import.meta.url)('../../desktop/dev-identity.c
 const paths = createRequire(import.meta.url)('../../core/paths.cjs');
 const rendererRecovery = createRequire(import.meta.url)('../../desktop/renderer-recovery.cjs');
 const bootWait = createRequire(import.meta.url)('../../desktop/boot-wait.cjs');
+const displayMedia = createRequire(import.meta.url)('../../desktop/display-media.cjs');
 const desktopLogMock = { createDesktopLog: () => ({ info() {}, warn() {}, error() {} }) };
 // 本物の橋と同じに message の受け手を 1 つ付ける偽物（受け手が worker の listener を増やさないことを見る）
 const listens = (calls, key) => worker => { worker.on('message', () => {}); if (key) calls[key] = worker; return { keepOnClose: () => false, close: () => {} }; };
@@ -144,6 +145,8 @@ async function start({ env = {}, packaged = false, primaryInstance = true, choic
     './chrome-os/index.cjs': { createChromeOs: () => ({ reconceal: () => { calls.reconceals = (calls.reconceals ?? 0) + 1; }, closeAllAgents: () => { calls.closeAlls = (calls.closeAlls ?? 0) + 1; if (calls.failCloseAll) throw new Error('boom'); return 0; } }), attachChromeOs: listens(calls) },
     './computer-overlay.cjs': { attachComputerOverlay: listens(calls) },
     './system-audio.cjs': { enableSystemAudioFeatures: () => {}, attachSystemAudio: () => ({ allowsPermission: () => false }) },
+    './display-media.cjs': { createDisplayMedia: () => ({ allowsPermission: () => false }), userMediaOnly: displayMedia.userMediaOnly },
+    './call-share.cjs': { createCallShare: () => ({ register: () => {}, allowsPermission: () => false }) },
     './agent-browser-bin.cjs': { prepareAgentBrowserBin: () => '' },
     './shell-env.cjs': { applyLoginShellEnv: options => { calls.bootSteps.push('shell-env:start'); return shellEnv({ env, options }).then(result => { calls.bootSteps.push('shell-env:done'); return result; }); } },
     './notifications.cjs': { createDesktopNotifications: () => notice => { calls.notification = notice; } },
@@ -198,11 +201,12 @@ export default async function (t) {
         { requestingUrl, isMainFrame: true, mediaTypes: ['audio'], ...details });
       return allowed;
     };
-    t.ok('デスクトップでは本体と同じオリジンのメインフレームだけがマイクを使える',
+    t.ok('デスクトップでは本体と同じオリジンのメインフレームだけがマイク・カメラを使える（画面の取り込みは開けたときだけ）',
       requestMedia({}) === true
+      && requestMedia({ mediaTypes: ['audio', 'video'] }) === true
       && requestMedia({ isMainFrame: false }) === false
       && requestMedia({ requestingUrl: 'https://example.invalid/conversation' }) === false
-      && requestMedia({ mediaTypes: ['audio', 'video'] }) === false);
+      && requestMedia({ mediaTypes: [] }) === false);
   }
   {
     let prevented = false;

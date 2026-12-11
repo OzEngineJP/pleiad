@@ -548,6 +548,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   // hostPass は一覧の行ごとに呼ばれる（6933 行のフィクスチャーでは数万回）。hosts は setDirectory で
   // 差し替わるので、その世代と絞り込みの値が同じ間は前の答えを使う。
   let directoryGen = 0;
+  let calls = { rooms: new Map(), mark: null, sig: '', nodes: new Map() };   // チャンネルの今の通話（setCalls）
   let hostFilterCache = { gen: -1, wanted: undefined, value: null };
   function hostFilter() {
     const hosts = hostsNow();
@@ -825,8 +826,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     // 中のスレッドの印をまとめる。あなた待ちの ◆ と、動きの印（弧・衛星など）を並べる（待ちが走っている印を隠さない）
     const mark = el('span', 'channel-thread-mark');
     if (!channel.archivedAt) mark.append(...groupMarkNodes(groupMarkState(rows, last, { directUnread: channel.unread })));
-    node.append(el('span', 'chsec-ic', '#'), title, mark);
-    node.setAttribute('aria-label', spoken([title, ...mark.children]));
+    // 今の通話（電話と人数。web/call/index.mjs が setCalls で渡す）は、スレッドの印の前に置く
+    const call = channel.archivedAt ? null : calls.rooms.get(ck);
+    const callNode = call && calls.mark ? calls.mark(call, calls.nodes.get(ck)) : null;
+    if (callNode) calls.nodes.set(ck, callNode);
+    node.append(el('span', 'chsec-ic', '#'), title, ...(callNode ? [callNode] : []), mark);
+    node.setAttribute('aria-label', spoken([title, ...(callNode ? [...callNode.children] : []), ...mark.children]));
     if (menu) {
       node.append(menuButton('row-more', t('session.rowMore', { title: name }), menu));
       node.oncontextmenu = (e) => { e.preventDefault(); menu(e.clientX, e.clientY); };
@@ -2224,6 +2229,18 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       render();
       noteHosts();
     },
+    /**
+     * チャンネルの今の通話（C2）。rooms は dirKey(ホスト, チャンネル) → { count, joined }、mark は印を描く口（web/ui/entry.tsx の callMark）。
+     * 中身が同じなら描き直さない
+     */
+    setCalls(rooms, mark) {
+      const sig = JSON.stringify([...rooms].sort(([a], [b]) => (a < b ? -1 : 1)));
+      if (sig === calls.sig && mark === calls.mark) return;
+      calls = { rooms, mark, sig, nodes: calls.nodes };
+      render();
+    },
+    /** 脇の下の通話の札の置き場（#callCardHost） */
+    callCardHost: () => $("callCardHost"),
     /** 脇の面（'chats' = チャット、'channels' = bot。web/channels/side-tabs.mjs が切り替えのたびに渡す） */
     setFace(next, { repaint } = {}) {
       if (next === face) return;

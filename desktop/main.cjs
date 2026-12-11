@@ -55,6 +55,8 @@ const { attachChromePill } = require('./chrome-pill.cjs');
 const { createWorkerMessages } = require('./worker-messages.cjs');
 // ノートテイカーの PC の音（desktop/system-audio.cjs）。macOS の loopback は起動の前に機能の切り替えが要る
 const { attachSystemAudio, enableSystemAudioFeatures } = require('./system-audio.cjs');
+const { createDisplayMedia, userMediaOnly } = require('./display-media.cjs');
+const { createCallShare } = require('./call-share.cjs');
 enableSystemAudioFeatures({ app, platform: process.platform });
 let computerService;
 // コンピューターの操作中のオーバーレイと Esc（docs/specs/desktop.md）。画面を撮る・入力する側（desktop/computer）はこの overlay を受け取って使う
@@ -737,7 +739,10 @@ async function boot() {
     onRestart: restartFromCrashLoop,
     onCrashDumped: scheduleDumpPrune,
   });
+  // 通話の画面共有の口（desktop/call-share.cjs）。IPC は 1 度だけ付け、窓ごとに登録する（手元の窓とリモートの窓）
+  const callShare = createCallShare({ ipcMain, desktopCapturer });
   remoteWindows = createRemoteWindows({ app, BrowserWindow, session, ipcMain, nativeImage, nativeTheme, Notification, Menu, safeStorage: secretStorage, trust,
+    desktopCapturer, callShare,
     icon: path.join(__dirname, 'icon.png'), external, workerRequest, foreground: foregroundWindow,
     desktopLog, onLoopPrompt, onRestart: restartFromCrashLoop, isQuitting: isWindowQuitting, startedAt: processStartedAt, onCrashDumped: scheduleDumpPrune });
   remoteWindows.attach();
@@ -749,15 +754,19 @@ async function boot() {
   });
   // 権限は断るのが基本。navigator.clipboard.writeText も権限要求（clipboard-sanitized-write）を通るので、
   // これだけは Pleiad 自身の画面（埋め込みの枠ではなく本体）に限って通す。断るとコピーのボタンが効かない。
-  // 通話モード（docs/specs/web.md）のマイクも同じ決まり: 本体の画面（メインフレーム・同じ origin）の音声入力（media で audio だけ。映像は断る）に限って通す。
-  // 例外はノートテイカーの PC の音（desktop/system-audio.cjs）: 画面が直前に開けた数秒の間の、画面の取り込み 1 回だけ
-  const systemAudio = attachSystemAudio({ ipcMain, desktopCapturer, contents: window.webContents, trusted, platform: process.platform, log,
-    isOwn: frame => { try { return Boolean(frame) && frame === window.webContents.mainFrame && new URL(frame.url).origin === origin; } catch { return false; } } });
+  // 通話モード（docs/specs/web.md）のマイクと、チャンネルの通話（web/call/）のマイク・カメラも同じ決まり:
+  // 本体の画面（メインフレーム・同じ origin）の入力（media で audio・video だけ）に限って通す。
+  // 画面の取り込み（media で種類が空）は、画面が直前に開けた数秒の間の 1 回だけ。口はセッションに 1 つ（desktop/display-media.cjs）で、
+  // ノートテイカーの PC の音（desktop/system-audio.cjs）と通話の画面共有（desktop/call-share.cjs）が用途で分け合う
+  const isOwnFrame = frame => { try { return Boolean(frame) && frame === window.webContents.mainFrame && new URL(frame.url).origin === origin; } catch { return false; } };
+  const displayMedia = createDisplayMedia({ session: window.webContents.session, log });
+  const systemAudio = attachSystemAudio({ ipcMain, desktopCapturer, contents: window.webContents, trusted, platform: process.platform, log, displayMedia, isOwn: isOwnFrame });
+  callShare.register(window.webContents, { trusted, isOwn: isOwnFrame, displayMedia });
   window.webContents.session.setPermissionRequestHandler((_contents, permission, callback, details) => {
     let own = false;
     try { own = details.isMainFrame && new URL(details.requestingUrl).origin === origin; } catch {}
-    const audioOnly = permission === 'media' && Array.isArray(details.mediaTypes) && details.mediaTypes.length > 0 && details.mediaTypes.every(type => type === 'audio');
-    callback(own && (permission === 'clipboard-sanitized-write' || audioOnly || systemAudio.allowsPermission(permission, details)));
+    callback(own && (permission === 'clipboard-sanitized-write' || userMediaOnly(permission, details)
+      || systemAudio.allowsPermission(permission, details) || callShare.allowsPermission(displayMedia, permission, details)));
   });
   window.on('close', event => {
     if (quitting) return;
