@@ -6,7 +6,7 @@ import { openData } from '../data-schema.mjs';
 import { workspaceAttachmentsDir } from '../paths.cjs';
 import {
   applyBlockEdit, applyPageUpdate, blockText, blocksOf, createPageDocument, diffOf, insertBlock,
-  makeRange, resolveRange, snapshotOf, stateVectorOf, validateDocument,
+  makeRange, resolveRange, snapshotOf, stateVectorOf, validateDocument, withPath,
 } from './document.mjs';
 import { convertCell, field, mergeViewSettings, normalizeProperty, normalizeView, projectView, rowCalculator, typeEnvironment, validateCells } from '../workspace-data-core/database.mjs';
 import { FORMULA_LIMITS, parseFormula } from '../workspace-data-core/formula.mjs';
@@ -675,13 +675,14 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
         conflict(ifRevision === entry.revision, 'Page changed');
         const results = [];
         doc.transact(() => {
-          for (const edit of edits) {
-            requireValue(isObject(edit), 'Invalid block edit');
+          for (const [index, edit] of edits.entries()) {
+            requireValue(isObject(edit), `edits[${index}]: Invalid block edit`);
             const affected = edit.type === 'move' ? commentsFor(id).flatMap(comment => {
               const range = resolveRange(doc, comment.range);
               return range && [range.start.blockId, range.end.blockId].includes(edit.blockId) ? [[comment, range]] : [];
             }) : [];
-            results.push(applyBlockEdit(doc, edit) ?? null);
+            // どの編集が断られたかを、送った並びの番号で添える（Plus の中継の applyPageEdits と同じ）
+            try { results.push(applyBlockEdit(doc, edit) ?? null); } catch (error) { throw withPath(error, `edits[${index}]`); }
             for (const [comment, range] of affected) {
               // A move rebuilds the XML element, so reattach ranges in the same SQLite transaction.
               try { comment.range = makeRange(doc, range); }

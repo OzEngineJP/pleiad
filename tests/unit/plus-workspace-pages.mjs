@@ -182,6 +182,25 @@ async function workspaceSwitchTests(t) {
     t.ok('The screen can read a file attached by the agent', attachment.pageId === orgPage.id &&
       (await pages.run('getAttachment', { id: attachment.id, pageId: orgPage.id })).bytes === 'dGVzdA==');
 
+    // 親のあるページを AI が作ると、画面と同じに親の本文へ子ページのブロックが入る（題は持たない。Plus は childPage の attrs.title を断る）
+    const childRequest = randomUUID();
+    const childId = randomUUID();
+    const child = await edit({ operation: 'createPage', id: childId, parentId: orgPage.id, title: '子のページ', requestId: childRequest });
+    const childBlocks = () => pages.run('getPage', { id: orgPage.id }).then(page => page.blocks.filter(block => block.type === 'childPage'));
+    const placedChild = await childBlocks();
+    t.ok('Plus: 親を指して作ったページは、親の本文の末尾に子ページのブロックとして入り、Plus のリンク（?workspace=）が返る',
+      placedChild.length === 1 && placedChild[0].attrs.pageId === child.id && !Object.hasOwn(placedChild[0].attrs, 'title')
+      && (await pages.run('getPage', { id: orgPage.id })).blocks.at(-1).attrs.pageId === child.id
+      && child.link === '?workspace=' + encodeURIComponent(acme.tenantId) + '#pleiad/pages/' + child.id);
+    await edit({ operation: 'createPage', id: childId, parentId: orgPage.id, title: '子のページ', requestId: childRequest });
+    const topChild = await edit({ operation: 'createPage', parentId: orgPage.id, title: '先頭の子', blockAt: 0, requestId: randomUUID() });
+    const afterBoth = await pages.run('getPage', { id: orgPage.id });
+    t.ok('Plus: 同じ requestId で作り直しても子ページのブロックは 1 つのまま、blockAt を渡すとその位置に入る',
+      afterBoth.blocks.filter(block => block.attrs?.pageId === child.id).length === 1 && afterBoth.blocks[0].attrs.pageId === topChild.id);
+    const readBack = await invoke('get', { workspaceId: acme.tenantId, action: { operation: 'getPage', id: child.id } });
+    t.ok('Plus: getPage にも画面で開くリンクが付く',
+      readBack.result?.link === '?workspace=' + encodeURIComponent(acme.tenantId) + '#pleiad/pages/' + child.id);
+
     const scopedWorkspace = createWorkspaceOperations({ session, workspaceOf: async () => acme.tenantId });
     const scopedList = await scopedWorkspace.list(actor.sessionId);
     t.ok('An organization-bound browser conversation stays within its organization', scopedList.items.length === 1 &&

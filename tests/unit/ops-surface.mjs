@@ -389,6 +389,7 @@ export default async function (t) {
     'sessions.subagents': [{ sessionId: 's1', toolId: 'x' }], 'sessions.subagentPage': [{ sessionIds: ['s1'] }, { sessionIds: ['s1'], offsets: { s1: 20 } }],
     'channels.get': [{ channelId: 'c_000000000aaaaaa' }], 'channels.read': [{ channelId: 'c_000000000aaaaaa' }], 'channels.search': [{ query: 'こんにちは' }],
     'channels.wakePreview': [{ channelId: 'c_000000000aaaaaa', text: '@everyone' }],
+    'channels.people': [{ channelId: 'c_000000000aaaaaa' }],
     'channels.deliveries': [{ channelId: 'c_000000000aaaaaa', postId: 'p_000000000aaaaaa' }],
     'channels.pending': [{ channelId: 'c_000000000aaaaaa', threadId: 'p_000000000aaaaaa' }],
     'drafts.load': [{ key: 'thread:c_000000000aaaaaa:p_000000000aaaaaa' }],
