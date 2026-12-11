@@ -116,9 +116,12 @@ export function mountMainSessionSettings(ports) {
   }
   function receiveNextSettings(ev) {
     if (!ev.sessionId || !Object.hasOwn(ev, "nextSettings")) return;
-    const previous = state.sessions.find(row => row.id === ev.sessionId)?.nextSettings;
+    // ほかのホストの会話は手元の一覧に無い。開いている会話なら、そのホストから読んだ行（web/open-remote-session.mjs）に重ねる
+    const listed = state.sessions.find(row => row.id === ev.sessionId);
+    const previous = (listed ?? ports.openRemote?.peek(ev.sessionId))?.nextSettings;
     const patch = nextSettingsFields(ev, previous);
     ports.applySessionListDelta({ rows: [{ id: ev.sessionId, ...patch }], existingOnly: true });
+    if (!listed) ports.openRemote?.patch(ev.sessionId, patch);
     if (ev.sessionId === state.current) {
       paintSettingsNotice();
       if (ev.applied !== true) ports.syncTopbar().catch(() => {});

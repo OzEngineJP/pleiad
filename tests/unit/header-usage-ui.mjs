@@ -298,6 +298,20 @@ export default async function(t) {
     assert.ok(chip.getAttribute('aria-label').includes(tr('usage.connection.failed')));
     t.ok('Go default resolves provider; current connection leads, others fold, states and stale chip stay distinct', true);
 
+    // ほかのホストの会話: 使用量は手元の PC のものしか読めないので、札も明細も出さない（web/composer/main-controls.mjs）
+    ui.open(); assert.equal(pop.hidden, false);
+    ui.show({ hidden: true });
+    for (let i = 0; i < 5; i++) await tick();
+    assert.equal(chip.hidden, true, 'ほかのホストの会話では札を隠す');
+    assert.equal(pop.hidden, true, '開いていた明細も閉じる');
+    assert.equal(ui.currentPercent(), null);
+    assert.equal(ui.hidden(), true);
+    ui.show({ backend: 'current', model: 'opencode-go/kimi-k2.5' });
+    for (let i = 0; i < 5; i++) await tick();
+    assert.equal(chip.hidden, false, '手元の会話に戻ると札を出す');
+    assert.equal(ui.hidden(), false);
+    t.ok('ほかのホストの会話では使用量の札と明細を隠し、手元の会話に戻ると出す', true);
+
     const view = { left: 0, top: 0, right: 1280, bottom: 900 };
     assert.deepEqual(usagePopBounds({ left: 648, top: 780 }, { left: 292, right: 806, top: 0 }, view),
       { left: 458, width: 340, bottom: 774, maxHeight: 560 });
