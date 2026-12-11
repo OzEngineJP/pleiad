@@ -4,6 +4,7 @@
 //   掴んでいる間、元のカードは場所を残したまま消え、行き先には置く場所が開く。置くと元の場所が --dur で閉じる。Esc で取りやめる。
 //   列・節の端 56px に寄せると、その向きへ流れる。
 // アーカイブはいつも畳んで始め、覚えない。縦の一覧の節の開閉は呼ぶ側が名前で覚える（fold）。
+// 頭の ＋ でその状態に新しいスレッドを書く。入力欄はボードの下（呼ぶ側）で、ここは行き先の先頭に置き場（draft）と送ったカード（pending）を出すだけ。
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { t } from '../../i18n.mjs';
 import { archiveIcon, chevRightIcon, moreIcon, plusIcon, TERMINAL_PATHS } from '../../icons.mjs';
@@ -34,13 +35,25 @@ export type ChannelBoardProps = {
   onAdd: (button: HTMLElement) => void;
   onMove: (threadId: string, statusId: string) => void;
   onFold: (name: string, folded: boolean) => void;
+  /** 頭の ＋: その状態に新しいスレッドを書く（入力欄はボードの下。呼ぶ側が開く） */
+  onNew: (group: BoardGroup, button: HTMLElement) => void;
+  /** 書いている行き先（列・節の id）と、入力欄の 1 行目。送るたびに seq が進み、次の置き場が開く。閉じていれば null */
+  draft: BoardDraft | null;
+  /** 送ってまだ行が届いていないスレッド。行き先の先頭に、時刻の代わりに回る印を付けて出す */
+  pending: BoardPending[];
+  /** 閉じたときにフォーカスを戻す ＋（列・節の id）。seq が進むたびに 1 度だけ戻す */
+  focusNew?: { group: string; seq: number } | null;
 };
+export type BoardDraft = { group: string; text: string; seq: number };
+export type BoardPending = { key: string; group: string; title: string };
 
 const LIFT_PX = 4;
 const TOUCH_SLOP_PX = 8;
 const LONG_PRESS_MS = 350;
 const EDGE_PX = 56;
 const EDGE_STEP_PX = 14;
+const REVEAL_TOP_PX = 4;
+const REVEAL_SIDE_PX = 20;
 const TERMINAL = TERMINAL_PATHS.map((d) => `<path d="${d}"/>`).join('');
 
 type Drag = { threadId: string; from: string; index: number; at: number; width: number; height: number; dx: number; dy: number; card: BoardCard };
@@ -48,6 +61,10 @@ type Closing = { group: string; index: number; height: number; key: number };
 
 const baseName = (cwd: string) => cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd;
 const groupName = (g: BoardGroup) => g.kind === 'none' ? t('session.status.none') : g.kind === 'archive' ? t('channels:board.archive') : g.name;
+
+function keep(map: Map<string, HTMLElement>, id: string, node: HTMLElement | null): void {
+  if (node) map.set(id, node); else map.delete(id);
+}
 
 function Marks({ marks }: { marks: Element[] }) {
   if (!marks?.length) return null;
@@ -93,8 +110,48 @@ function ClosingSlot({ height, onDone }: { height: number; onDone: () => void })
   return <div ref={node} className={shut ? 'bd-slot closing shut' : 'bd-slot closing'} style={{ height: shut ? 0 : height }} aria-hidden="true" />;
 }
 
+/** 書いている間の置き場。高さ 0 で描いてから次の描画で開き（開く動きを CSS の移り変わりで見せるため）、1 行目を弱い字で出す */
+function DraftSlot({ text, row }: { text: string; row: boolean }) {
+  const node = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    void node.current?.offsetHeight;   // 開く前の高さ 0 を一度確定させる
+    const frame = requestAnimationFrame(() => setOpen(true));
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return <div ref={node} className={['bd-draft', open ? 'open' : '', text ? 'filled' : ''].filter(Boolean).join(' ')} aria-hidden="true">
+    <div className="bd-draft-in"><div className={row ? 'bd-card ghost row' : 'bd-card ghost'}><div className="bd-t">{text}</div></div></div>
+  </div>;
+}
+
+/** 閉じた置き場（× ・Esc・別の行き先）。開いた形で描いてから 0 へ閉じ、閉じ終えたら消す */
+function LeavingSlot({ text, row, onDone }: { text: string; row: boolean; onDone: () => void }) {
+  const node = useRef<HTMLDivElement>(null);
+  const [shut, setShut] = useState(false);
+  useLayoutEffect(() => {
+    void node.current?.offsetHeight;
+    const frame = requestAnimationFrame(() => setShut(true));
+    const timer = setTimeout(onDone, switchTiming('dur').duration);
+    return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
+  }, []);
+  return <div ref={node} className={['bd-draft', shut ? '' : 'open', text ? 'filled' : ''].filter(Boolean).join(' ')} aria-hidden="true">
+    <div className="bd-draft-in"><div className={row ? 'bd-card ghost row' : 'bd-card ghost'}><div className="bd-t">{text}</div></div></div>
+  </div>;
+}
+
+/** 送ったスレッド。行が届くまで、時刻の場所に回る印（150ms 後に出す。すぐ届けば出ない） */
+function PendingCard({ title, row }: { title: string; row: boolean }) {
+  return <div className="bd-draft open done"><div className="bd-draft-in">
+    <div className={row ? 'bd-card pend row' : 'bd-card pend'} aria-busy="true">
+      <div className="bd-t">{title}</div>
+      <div className="bd-meta"><span className="bd-grow" /><span className="bd-pend" role="img" aria-label={t('chat.delivery.sending')}>
+        <svg className="arc" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2a6 6 0 1 1-6 6" /></svg></span></div>
+    </div>
+  </div></div>;
+}
+
 export function ChannelBoard(props: ChannelBoardProps) {
-  const { groups, layout, narrow, selected, fold, writable, when } = props;
+  const { groups, layout, narrow, selected, fold, writable, when, draft, pending } = props;
   const latest = useRef(props);
   latest.current = props;
   const wrap = useRef<HTMLDivElement>(null);
@@ -107,8 +164,39 @@ export function ChannelBoard(props: ChannelBoardProps) {
   const [over, setOver] = useState<string | null>(null);
   const [closing, setClosing] = useState<Closing | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [leaving, setLeaving] = useState<(BoardDraft & { key: number }) | null>(null);
+  const lastDraft = useRef<BoardDraft | null>(draft);
+  // 行き先の列・節とその中身（置き場を見せるときに流す先）
+  const groupEls = useRef(new Map<string, HTMLElement>());
+  const bodyEls = useRef(new Map<string, HTMLElement>());
+  const newEls = useRef(new Map<string, HTMLElement>());
 
   useEffect(() => () => stop.current?.(), []);
+  // 置き場を閉じた・別の行き先へ移した: 元の置き場を閉じる動きで消す（送った後は送ったカードが場所を継ぐので閉じない）
+  const draftGroup = draft?.group ?? null;
+  useLayoutEffect(() => {
+    const was = lastDraft.current;
+    lastDraft.current = draft;
+    if (!was || was.group === draftGroup || reducedMotion()) return;
+    setLeaving({ ...was, key: performance.now() });
+  });
+  // 行き先を見せる: 縦の一覧は節の頭を上に、列はその列の先頭へ戻し、横に隠れていれば 20px の余白を付けて見せる
+  useLayoutEffect(() => {
+    const box = pane.current;
+    const sec = draftGroup === null ? null : groupEls.current.get(draftGroup);
+    if (!box || !sec || draftGroup === null) return;
+    const behavior: ScrollBehavior = reducedMotion() ? 'auto' : 'smooth';
+    const pr = box.getBoundingClientRect(), sr = sec.getBoundingClientRect();
+    if (layout === 'list') { box.scrollTo({ top: Math.max(0, box.scrollTop + sr.top - pr.top - REVEAL_TOP_PX), behavior }); return; }
+    bodyEls.current.get(draftGroup)?.scrollTo({ top: 0, behavior });
+    if (sr.left - REVEAL_SIDE_PX < pr.left) box.scrollTo({ left: box.scrollLeft + sr.left - pr.left - REVEAL_SIDE_PX, behavior });
+    else if (sr.right + REVEAL_SIDE_PX > pr.right) box.scrollTo({ left: box.scrollLeft + sr.right - pr.right + REVEAL_SIDE_PX, behavior });
+  }, [draftGroup, draft?.seq, layout]);
+  // 閉じた（× ・Esc）: 行き先の ＋ へフォーカスを戻す
+  const focusNew = props.focusNew;
+  useLayoutEffect(() => {
+    if (focusNew) newEls.current.get(focusNew.group)?.focus({ preventScroll: true });
+  }, [focusNew?.seq]);
   // 影は畳む・置く場所を測る深さの外（.bd-wrap の中の絶対位置）。デッキが container-type を持つので fixed は使わない
   const placeGhost = () => {
     const box = wrap.current?.getBoundingClientRect();
@@ -243,27 +331,44 @@ export function ChannelBoard(props: ChannelBoardProps) {
       const at = group.cards.findIndex((c) => c.at < drag.at);
       list.splice(at < 0 ? list.length : at, 0, <OpenSlot key="slot" open={over === group.id} height={drag.height} />);
     }
-    return list;
+    // 先頭: 書いている置き場、その下に送ってまだ届いていないスレッド（新しい順）
+    const row = layout === 'list';
+    const head = pending.filter((p) => p.group === group.id).reverse()
+      .map((p) => <PendingCard key={`pend-${p.key}`} title={p.title} row={row} />);
+    if (draft?.group === group.id) head.unshift(<DraftSlot key={`draft-${draft.seq}`} text={draft.text} row={row} />);
+    if (leaving?.group === group.id) {
+      head.unshift(<LeavingSlot key={`leaving-${leaving.key}`} text={leaving.text} row={row} onDone={() => setLeaving(null)} />);
+    }
+    return [...head, ...list];
   }
 
   const menuButton = (group: BoardGroup) => writable && group.kind === 'status'
     ? <Button className="bd-ib" aria-label={t('channels:board.groupMenu', { name: group.name })} title={t('channels:board.groupMenu', { name: group.name })}
       aria-haspopup="menu" aria-expanded="false" onClick={(e) => { e.stopPropagation(); latest.current.onGroupMenu(group, e.currentTarget); }}><Glyph markup={moreIcon} /></Button>
     : null;
+  // 頭の右端の ＋（いつも出す）。行き先になっている間は押した形（aria-expanded）
+  const newButton = (group: BoardGroup) => writable && group.kind !== 'archive'
+    ? <Button ref={(n) => keep(newEls.current, group.id, n)} className="bd-ib bd-new" aria-label={t('channels:board.newThread', { name: groupName(group) })} title={t('channels:board.newThreadTitle')}
+      aria-controls="chFeedComposer" aria-expanded={draft?.group === group.id ? 'true' : 'false'}
+      onClick={(e) => { e.stopPropagation(); latest.current.onNew(group, e.currentTarget); }}><Glyph markup={plusIcon} /></Button>
+    : null;
+  const countOf = (group: BoardGroup) => group.cards.length + pending.filter((p) => p.group === group.id).length;
+  const acts = (group: BoardGroup) => writable && group.kind !== 'archive'
+    ? <span className="bd-acts">{menuButton(group)}{newButton(group)}</span> : null;
 
   function column(group: BoardGroup) {
     const folded = group.kind === 'archive' && !archiveOpen;
     const name = groupName(group);
     const cls = ['bd-col', group.kind, folded ? 'folded' : '', over === group.id ? 'over' : ''].filter(Boolean).join(' ');
-    return <section key={group.id || 'none'} className={cls} data-board-group={group.id} aria-label={name}>
+    return <section key={group.id || 'none'} ref={(n) => keep(groupEls.current, group.id, n)} className={cls} data-board-group={group.id} aria-label={name}>
       {group.kind === 'archive'
         ? <Button className="bd-col-head" aria-expanded={!folded} onClick={() => setArchiveOpen(!archiveOpen)}>
           <GroupIcon group={group} /><span className="bd-nm">{name}</span><span className="bd-count">{group.cards.length}</span></Button>
         : <div className="bd-col-head">
           <GroupIcon group={group} /><span className={group.kind === 'none' ? 'bd-nm none' : 'bd-nm'}>{name}</span>
-          <span className="bd-count">{group.cards.length}</span><span className="bd-grow" />{menuButton(group)}
+          <span className="bd-count">{countOf(group)}</span><span className="bd-grow" />{acts(group)}
         </div>}
-      {!folded && <div className="bd-col-body">{cards(group)}</div>}
+      {!folded && <div className="bd-col-body" ref={(n) => keep(bodyEls.current, group.id, n)}>{cards(group)}</div>}
     </section>;
   }
 
@@ -272,15 +377,15 @@ export function ChannelBoard(props: ChannelBoardProps) {
     const name = groupName(group);
     const toggle = () => group.kind === 'archive' ? setArchiveOpen(!archiveOpen) : latest.current.onFold(group.name, !folded);
     const cls = ['bd-sec', group.kind, over === group.id ? 'over' : ''].filter(Boolean).join(' ');
-    return <section key={group.id || 'none'} className={cls} data-board-group={group.id} aria-label={name}>
+    return <section key={group.id || 'none'} ref={(n) => keep(groupEls.current, group.id, n)} className={cls} data-board-group={group.id} aria-label={name}>
       <div className="bd-sec-head">
         <Button className="bd-disc" aria-expanded={!folded} onClick={toggle}>
           <span className="bd-disc-mark"><span className="bd-glyph"><GroupIcon group={group} /></span><Glyph markup={chevRightIcon} className="bd-chev" /></span>
           <span className={group.kind === 'status' ? 'bd-nm' : 'bd-nm none'}>{name}</span>
-          <span className="bd-count">{group.cards.length}</span>
+          <span className="bd-count">{countOf(group)}</span>
           {folded && <Marks marks={group.marks} />}
         </Button>
-        {menuButton(group)}
+        {acts(group)}
       </div>
       {!folded && <div className="bd-sec-body">{cards(group)}</div>}
     </section>;

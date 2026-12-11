@@ -23,6 +23,7 @@ import { getSelfPerson, PersonFaceView, subscribeSelfPerson, type PersonFaceProp
 import { ReactionAddButton, ReactionRow } from './channels/Reactions';
 import { ThreadFoot } from './channels/ThreadFoot';
 import { ChannelBoard, type ChannelBoardProps } from './channels/ChannelBoard';
+import { BoardDest, type BoardDestProps } from './channels/BoardDest';
 import { LayoutSegment, ViewSegment, type ChannelViewSwitchProps } from './channels/ChannelViewSwitch';
 import { FoldRow, type FoldRowApi } from './channels/FoldRow';
 import { ThreadHeader, THREAD_IDS, type ThreadCrumb, type ThreadHeaderActions, type ThreadHeaderParts, type ThreadHeaderTranslations } from './channels/ThreadHeader';
@@ -303,6 +304,30 @@ export function createChannelBoard() {
   return {
     el: host,
     render(props: ChannelBoardProps, key: string) { flushSync(() => root.render(<ChannelBoard key={key} {...props} />)); },
+  };
+}
+
+/** ボードの下の入力欄の置き場（.bd-compose。頭の ＋ で高さ 0 から開く）と、入力欄の箱の上に置く行き先の段（.bd-dest） */
+export function createBoardCompose() {
+  const wrap = plainHost();
+  wrap.className = 'bd-compose';
+  const slot = plainHost();
+  slot.className = 'bd-compose-in';
+  wrap.append(slot);
+  wrap.inert = true;
+  const dest = plainHost();
+  dest.className = 'bd-dest';
+  const root = createRoot(dest);
+  return {
+    el: wrap,
+    slot,
+    dest,
+    render(props: BoardDestProps & { open: boolean }) {
+      const { open, ...rest } = props;
+      wrap.classList.toggle('open', open);
+      wrap.inert = !open;
+      flushSync(() => root.render(<BoardDest {...rest} />));
+    },
   };
 }
 
