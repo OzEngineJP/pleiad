@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title data-i18n="meta.title">Pleiad — 全ての作業を、一か所で。</title>
-<meta name="description" content="Claude Code・Codex・Antigravity・OpenCode・Devin・Grok Build・Pleiad Agent を、ひとつの画面でどこからでも。" data-i18n-attr="content:meta.description">
+<title data-i18n="meta.title">Pleiad — 全ての作業を、一か所で進める</title>
+<meta name="description" content="Claude Code・Codex・Antigravity・OpenCode・Devin・Grok Build・Pleiad Agent を、ひとつの画面でどこからでも使える" data-i18n-attr="content:meta.description">
 <!-- i18n:head -->
 <meta name="theme-color" content="#f5f6fa">
-<meta property="og:title" content="Pleiad — 全ての作業を、一か所で。" data-i18n-attr="content:meta.title">
-<meta property="og:description" content="Claude Code・Codex・Antigravity・OpenCode・Devin・Grok Build・Pleiad Agent を、ひとつの画面でどこからでも。" data-i18n-attr="content:meta.description">
+<meta property="og:title" content="Pleiad — 全ての作業を、一か所で進める" data-i18n-attr="content:meta.title">
+<meta property="og:description" content="Claude Code・Codex・Antigravity・OpenCode・Devin・Grok Build・Pleiad Agent を、ひとつの画面でどこからでも使える" data-i18n-attr="content:meta.description">
 <meta property="og:type" content="website">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link data-only="ja" rel="preload" href="assets/fonts/noto-sans-jp.woff2" as="font" type="font/woff2" crossorigin>
@@ -74,15 +74,13 @@
   <symbol id="i-bot" viewBox="0 0 16 16"><path fill="currentColor" d="M4.4 3.5h7.2c1.7 0 3 1.3 3 3v3.4c0 1.7-1.3 3-3 3H4.4c-1.7 0-3-1.3-3-3V6.5c0-1.7 1.3-3 3-3z"/><g fill="var(--card)"><circle cx="5.6" cy="8.2" r="1.7"/><circle cx="10.4" cy="8.2" r="1.7"/></g></symbol>
   <symbol id="i-page" viewBox="0 0 16 16"><path fill="currentColor" d="M4.3 1.5h4.9l4.3 4.3v7.2c0 .8-.7 1.5-1.5 1.5H4.3c-.8 0-1.5-.7-1.5-1.5V3c0-.8.7-1.5 1.5-1.5z"/><path fill="none" stroke="var(--card)" stroke-width="1.3" stroke-linecap="round" d="M5.6 8.6h4.8M5.6 11.2h4.8"/></symbol>
   <symbol id="i-user" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.8" fill="currentColor"/><circle cx="8" cy="6.4" r="2.3" fill="var(--card)"/><path fill="var(--card)" d="M3.9 12.5c.9-1.5 2.4-2.3 4.1-2.3s3.2.8 4.1 2.3A5.6 5.6 0 0 1 8 14.1a5.6 5.6 0 0 1-4.1-1.6z"/></symbol>
-  <symbol id="i-panel" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.4" d="M3.6 2.6h8.8c.9 0 1.6.7 1.6 1.6v7.6c0 .9-.7 1.6-1.6 1.6H3.6c-.9 0-1.6-.7-1.6-1.6V4.2c0-.9.7-1.6 1.6-1.6zM6.4 2.6v10.8"/></symbol>
   <symbol id="i-todo" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" d="m2 4.2 1.4 1.4L5.8 3M2 10.2l1.4 1.4L5.8 9M8.4 4.6H14M8.4 10.6H14"/></symbol>
   <symbol id="i-plug" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" d="M5.6 1.6v3M10.4 1.6v3M3.6 4.6h8.8V7a4.4 4.4 0 0 1-8.8 0zM8 11.4v3"/></symbol>
-  <symbol id="i-branch" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="4.6" cy="3.6" r="1.7"/><circle cx="4.6" cy="12.4" r="1.7"/><circle cx="11.4" cy="5" r="1.7"/><path d="M4.6 5.3v5.4M11.4 6.7c0 3.1-6.8 1.6-6.8 4"/></g></symbol>
   <symbol id="i-hash" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" d="M6.4 2.4 5.2 13.6M11 2.4 9.8 13.6M2.8 5.8h10.8M2.4 10.2h10.8"/></symbol>
   <symbol id="i-clock" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.6V8l2.4 1.6"/></g></symbol>
   <symbol id="i-lock" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.4" d="M5 7.4V5.4a3 3 0 0 1 6 0v2"/><path fill="currentColor" d="M3.8 7h8.4c.6 0 1 .4 1 1v5c0 .6-.4 1-1 1H3.8c-.6 0-1-.4-1-1V8c0-.6.4-1 1-1z"/></symbol>
   <symbol id="i-cursor" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" d="M3.2 2.2 12.8 6.8 8.6 8.2 6.8 12.6z"/><path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" d="m8.8 8.4 3.8 4.2"/></symbol>
-  <symbol id="i-team" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="5.8" cy="5.4" r="2.3"/><circle cx="11.4" cy="6" r="1.8"/><path d="M1.6 13.4c.5-2.4 2.2-3.8 4.2-3.8s3.7 1.4 4.2 3.8M10.8 9.8c1.8 0 3.2 1.1 3.7 3"/></g></symbol>
+  <symbol id="i-monitor" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" d="M2.8 2.4h10.4c.7 0 1.2.5 1.2 1.2v6.8c0 .7-.5 1.2-1.2 1.2H2.8c-.7 0-1.2-.5-1.2-1.2V3.6c0-.7.5-1.2 1.2-1.2zM8 11.6V14M5.4 14h5.2"/></symbol>
   <symbol id="i-mobile" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" d="M5.2 1.6h5.6c.7 0 1.2.5 1.2 1.2v10.4c0 .7-.5 1.2-1.2 1.2H5.2c-.7 0-1.2-.5-1.2-1.2V2.8c0-.7.5-1.2 1.2-1.2zM7.2 12.2h1.6"/></symbol>
   <symbol id="i-mic" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" d="M8 2a2.2 2.2 0 0 1 2.2 2.2v3.6a2.2 2.2 0 0 1-4.4 0V4.2A2.2 2.2 0 0 1 8 2zM3.8 7.6a4.2 4.2 0 0 0 8.4 0M8 11.8v2.4"/></symbol>
   <symbol id="i-sound-off" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.4 6.2h2.4L8.2 3.4v9.2L4.8 9.8H2.4z"/><path d="m10.8 6.2 3.2 3.6M14 6.2l-3.2 3.6"/></g></symbol>
@@ -97,16 +95,16 @@
     <svg class="brand-word" aria-hidden="true"><use href="#i-word"/></svg>
   </a>
   <nav class="nav-links">
-    <!-- Plus は右の群の先頭に置く（ダウンロードは見えない間は幅も畳むので、Plus が中ほどに浮かない） -->
+    <!-- Plus は文字のリンクで右の群の先頭に置き、ダウンロードはその隣（見えない間は幅も畳むので、Plus が中ほどに浮かない） -->
     <a class="nav-link" href="plus/" data-i18n="nav.plus">Pleiad Plus</a>
-    <!-- i18n:lang-switch -->
-    <button class="nav-theme" type="button" aria-label="明るい・暗いを切り替える" data-i18n-attr="aria-label:nav.theme"><svg class="ic-sun" aria-hidden="true"><use href="#i-sun"/></svg><svg class="ic-moon" aria-hidden="true"><use href="#i-moon"/></svg></button>
-    <a class="nav-gh" href="https://github.com/OzEngineJP/pleiad" aria-label="GitHub"><img class="lg-l" src="assets/brand/github-invertocat-black.svg" alt="" width="20" height="20"><img class="lg-d" src="assets/brand/github-invertocat-white.svg" alt="" width="20" height="20"></a>
     <span class="nav-dlw"><span class="nav-dli">
       <a class="btn btn-s nav-dl" data-for="win" data-release="win-x64" href="https://github.com/OzEngineJP/pleiad/releases"><svg aria-hidden="true"><use href="#i-down"/></svg><span data-i18n="nav.download">ダウンロード</span></a>
       <a class="btn btn-s nav-dl" data-for="mac" data-release="mac-arm64" href="https://github.com/OzEngineJP/pleiad/releases"><svg aria-hidden="true"><use href="#i-down"/></svg><span data-i18n="nav.download">ダウンロード</span></a>
       <a class="btn btn-s nav-dl" data-for="any" href="download/"><svg aria-hidden="true"><use href="#i-down"/></svg><span data-i18n="nav.download">ダウンロード</span></a>
     </span></span>
+    <!-- i18n:lang-switch -->
+    <button class="nav-theme" type="button" aria-label="明るい・暗いを切り替える" data-i18n-attr="aria-label:nav.theme"><svg class="ic-sun" aria-hidden="true"><use href="#i-sun"/></svg><svg class="ic-moon" aria-hidden="true"><use href="#i-moon"/></svg></button>
+    <a class="nav-gh" href="https://github.com/OzEngineJP/pleiad" aria-label="GitHub"><img class="lg-l" src="assets/brand/github-invertocat-black.svg" alt="" width="20" height="20"><img class="lg-d" src="assets/brand/github-invertocat-white.svg" alt="" width="20" height="20"></a>
   </nav>
 </header>
 
@@ -116,8 +114,8 @@
     <canvas class="sky" aria-hidden="true"></canvas>
     <div class="sky-labels" aria-hidden="true"></div>
     <div class="hero-copy">
-      <h1><span class="ln"><span data-i18n="hero.h1a">全ての作業を、</span></span><span class="ln"><span data-i18n="hero.h1b">一か所で。</span></span></h1>
-      <p class="lede" data-i18n="hero.lede"><span class="nw"><img src="assets/brand/claude-spark-clay.svg" alt="" width="16" height="16">Claude Code・</span><span class="nw"><img class="lg-l is-pad" src="assets/brand/openai-blossom-black.svg" alt="" width="16" height="16"><img class="lg-d is-pad" src="assets/brand/openai-blossom-white.svg" alt="" width="16" height="16">Codex・</span><span class="nw"><img src="assets/brand/antigravity-icon-full-color.svg" alt="" width="16" height="16">Antigravity・</span><span class="nw"><img class="lg-l is-tall" src="assets/brand/opencode-logo-transparent-light.svg" alt="" width="16" height="16"><img class="lg-d is-tall" src="assets/brand/opencode-logo-transparent-dark.svg" alt="" width="16" height="16">OpenCode・</span><span class="nw"><img class="lg-l is-tall" src="assets/brand/devin-symbol.svg" alt="" width="16" height="16"><img class="lg-d is-tall" src="assets/brand/devin-symbol-light.svg" alt="" width="16" height="16">Devin・</span><span class="nw"><img class="lg-l is-wide" src="assets/brand/spacex-symbol-black.svg" alt="" width="16" height="16"><img class="lg-d is-wide" src="assets/brand/spacex-symbol-white.svg" alt="" width="16" height="16">Grok Build・</span><span class="nw"><svg class="lg-mark" aria-hidden="true"><use href="#i-mark"/></svg>Pleiad Agent を、</span><span class="nw">ひとつの画面で</span><span class="nw">どこからでも。</span></p>
+      <h1><span class="ln"><span data-i18n="hero.h1a">全ての作業を、</span></span><span class="ln"><span data-i18n="hero.h1b">一か所で進める</span></span></h1>
+      <p class="lede" data-i18n="hero.lede"><span class="nw"><img src="assets/brand/claude-spark-clay.svg" alt="" width="16" height="16">Claude Code・</span><span class="nw"><img class="lg-l is-pad" src="assets/brand/openai-blossom-black.svg" alt="" width="16" height="16"><img class="lg-d is-pad" src="assets/brand/openai-blossom-white.svg" alt="" width="16" height="16">Codex・</span><span class="nw"><img src="assets/brand/antigravity-icon-full-color.svg" alt="" width="16" height="16">Antigravity・</span><span class="nw"><img class="lg-l is-tall" src="assets/brand/opencode-logo-transparent-light.svg" alt="" width="16" height="16"><img class="lg-d is-tall" src="assets/brand/opencode-logo-transparent-dark.svg" alt="" width="16" height="16">OpenCode・</span><span class="nw"><img class="lg-l is-tall" src="assets/brand/devin-symbol.svg" alt="" width="16" height="16"><img class="lg-d is-tall" src="assets/brand/devin-symbol-light.svg" alt="" width="16" height="16">Devin・</span><span class="nw"><img class="lg-l is-wide" src="assets/brand/spacex-symbol-black.svg" alt="" width="16" height="16"><img class="lg-d is-wide" src="assets/brand/spacex-symbol-white.svg" alt="" width="16" height="16">Grok Build・</span><span class="nw"><svg class="lg-mark" aria-hidden="true"><use href="#i-mark"/></svg>Pleiad Agent を、</span><span class="nw">ひとつの画面で</span><span class="nw">どこからでも使える</span></p>
       <div class="cta">
         <a class="btn" data-for="win" data-release="win-x64" href="https://github.com/OzEngineJP/pleiad/releases"><svg aria-hidden="true"><use href="#i-down"/></svg><span data-i18n="cta.win">Windows 版をダウンロード</span></a>
         <a class="btn" data-for="mac" data-release="mac-arm64" href="https://github.com/OzEngineJP/pleiad/releases"><svg aria-hidden="true"><use href="#i-down"/></svg><span data-i18n="cta.mac">Mac 版をダウンロード</span></a>
@@ -133,7 +131,7 @@
        動きを減らす設定では流さない（再生のボタンで流せる）。テーマを替えたら、同じ位置から替えた方を流す -->
   <section class="film" aria-label="Pleiad の紹介の動画" data-i18n-attr="aria-label:film.aria">
     <div class="film-frame" data-reveal>
-      <video class="film-v" muted playsinline preload="none" width="1920" height="1080" poster="https://media.pleiad.dev/launch/v8/launch-ja-light.webp" data-i18n-attr="poster:film.poster" data-base="https://media.pleiad.dev/launch/v8/launch-"></video>
+      <video class="film-v" muted playsinline preload="none" width="1920" height="1080" poster="https://media.pleiad.dev/launch/v9/launch-ja-light.webp" data-i18n-attr="poster:film.poster" data-base="https://media.pleiad.dev/launch/v9/launch-"></video>
       <div class="film-ctl">
         <button class="film-btn film-play" type="button" aria-pressed="false" aria-label="一時停止" data-i18n-attr="aria-label:film.pause"><svg class="ic-pause" aria-hidden="true"><use href="#i-pause"/></svg><svg class="ic-play" aria-hidden="true"><use href="#i-play"/></svg></button>
         <button class="film-btn film-sound" type="button" aria-pressed="false" aria-label="音を出す" data-i18n-attr="aria-label:film.sound"><svg class="ic-off" aria-hidden="true"><use href="#i-sound-off"/></svg><svg class="ic-on" aria-hidden="true"><use href="#i-sound-on"/></svg></button>
@@ -141,13 +139,13 @@
     </div>
   </section>
 
-  <section class="screen" aria-label="ひとつの画面で" data-i18n-attr="aria-label:screen.aria">
+  <section class="screen" aria-label="ひとつの画面" data-i18n-attr="aria-label:screen.aria">
    <div class="screen-view">
     <div class="prologue">
-      <p class="leave-line" data-i="0" data-i18n="leave.0"><span class="nw">エージェントごとに、</span><span class="nw">ターミナルを開く。</span></p>
-      <p class="leave-line" data-i="1" data-i18n="leave.1"><span class="nw">できたグラフは、</span><span class="nw">ブラウザーで開き直す。</span></p>
-      <p class="leave-line" data-i="2" data-i18n="leave.2"><span class="nw">どれが承認を待っているか、</span><span class="nw">ひとつずつ覗く。</span></p>
-      <p class="leave-end" data-i18n="leave.end">もう、<span class="nw">行き来しない。</span></p>
+      <p class="leave-line" data-i="0" data-i18n="leave.0"><span class="nw">エージェントごとに、</span><span class="nw">ターミナルを開く</span></p>
+      <p class="leave-line" data-i="1" data-i18n="leave.1"><span class="nw">できたグラフは、</span><span class="nw">ブラウザーで開き直す</span></p>
+      <p class="leave-line" data-i="2" data-i18n="leave.2"><span class="nw">どれが承認を待っているか、</span><span class="nw">ひとつずつ覗く</span></p>
+      <p class="leave-end" data-i18n="leave.end">もう、<span class="nw">行き来しない</span></p>
     </div>
     <div class="stage" aria-hidden="true">
       <!-- 模型だけで使う印（アプリの画面の印を path で描き直した）。切り抜きの色は置かれた面の --cut -->
@@ -340,9 +338,8 @@
 
     <div class="steps">
       <article class="step" data-step="0">
-        <p class="f-kicker" data-i18n="step0.kicker">7 つのエージェント</p>
-        <h2 data-i18n="step0.h2">どのエージェントでも、<br>同じ場所で。</h2>
-        <p class="f-sub" data-i18n="step0.sub"><span class="nw">Claude Code・Codex・Antigravity・</span><span class="nw">OpenCode・Devin CLI・Grok Build・</span><span class="nw">Pleiad Agent を、</span><span class="nw">同じ欄から選べます。</span><span class="nw">乗り換えても、</span><span class="nw">会話はそのまま続きます。</span></p>
+        <p class="f-kicker" data-i18n="step0.kicker">切り替え</p>
+        <h2 data-i18n="step0.h2">会話の途中で、<br>エージェントを変える</h2>
         <ul class="agents-row" aria-hidden="true">
           <li><img src="assets/brand/claude-spark-clay.svg" alt=""><span>Claude Code</span></li>
           <li><img class="lg-l is-pad" src="assets/brand/openai-blossom-black.svg" alt=""><img class="lg-d is-pad" src="assets/brand/openai-blossom-white.svg" alt=""><span>Codex</span></li>
@@ -352,28 +349,27 @@
           <li><img class="lg-l is-wide" src="assets/brand/spacex-symbol-black.svg" alt=""><img class="lg-d is-wide" src="assets/brand/spacex-symbol-white.svg" alt=""><span>Grok Build</span></li>
           <li><svg class="lg-mark"><use href="#i-mark"/></svg><span>Pleiad Agent</span></li>
         </ul>
-        <p class="f-note f-compat" data-i18n="step0.compat"><span class="nw">OpenRouter・LiteLLM・Ollama など、</span><span class="nw">カスタムエンドポイントにも</span><span class="nw">接続できます。</span></p>
+        <p class="f-sub f-compat" data-i18n="step0.compat">OpenRouter・LiteLLM・Ollama <span class="nw">にもつなげる</span></p>
       </article>
       <article class="step" data-step="1">
-        <p class="f-kicker" data-i18n="step1.kicker">図と表</p>
-        <h2 data-i18n="step1.h2">成果物は、<br>会話の中に。</h2>
-        <p class="f-sub" data-i18n="step1.sub"><span class="nw">AI は、図や表、</span><span class="nw">動かせるパネルを</span><span class="nw">会話の中に描きます。</span><span class="nw">脇のパネルに開けば、</span><span class="nw">会話と並べて見られます。</span></p>
+        <p class="f-kicker" data-i18n="step1.kicker">見る</p>
+        <h2 data-i18n="step1.h2">成果物は、<br>会話の中で開く</h2>
+        <p class="f-sub" data-i18n="step1.sub"><span class="nw">図・表・HTML を、</span><span class="nw">その場で表示。</span><br><span class="nw">あなたの認知負荷を</span><span class="nw">下げます</span></p>
       </article>
       <article class="step" data-step="2">
         <p class="f-kicker" data-i18n="step2.kicker">次の一手</p>
-        <h2 data-i18n="step2.h2">次の一手が、<br>入力欄に。</h2>
-        <p class="f-sub" data-i18n="step2.sub"><span class="nw">返答の後には、</span><span class="nw">次に送るメッセージの候補が</span><span class="nw">入力欄に薄く出ます。</span><span class="nw">Tab で入れて、</span><span class="nw">直してから送れます。</span></p>
-        <p class="f-note" data-i18n="step2.note"><span class="nw">候補が自動で送られることは</span><span class="nw">ありません。</span><span class="nw">Claude Code 以外では、</span><span class="nw">Pleiad が返答の後に</span><span class="nw">候補を作ります</span><span class="nw">（使用量を少し使います）。</span></p>
+        <h2 data-i18n="step2.h2">次の一手が、<br>入力欄に浮かぶ</h2>
+        <p class="f-sub" data-i18n="step2.sub"><span class="nw">返答の後に、</span><span class="nw">次に送る候補が出ます。</span><span class="nw">Tab で入れて、</span><span class="nw">直してから送れます</span></p>
       </article>
       <article class="step" data-step="3">
-        <p class="f-kicker" data-i18n="step3.kicker">会話の状態</p>
-        <h2 data-i18n="step3.h2">待っている会話が、<br>すぐわかる。</h2>
-        <p class="f-sub" data-i18n="step3.sub"><span class="nw">カンバンのように、</span><span class="nw">会話に自由な状態を</span><span class="nw">持たせられます。</span><span class="nw">承認を待つ会話には</span><span class="nw">◆ が付きます。</span></p>
+        <p class="f-kicker" data-i18n="step3.kicker">思い出す</p>
+        <h2 data-i18n="step3.h2">待っている会話が、<br>すぐわかる</h2>
+        <p class="f-sub" data-i18n="step3.sub"><span class="nw">カンバンのように、</span><span class="nw">会話に自由な状態を</span><span class="nw">持たせられます</span></p>
       </article>
       <article class="step" data-step="4">
         <p class="f-kicker" data-i18n="step4.kicker">気楽に分岐</p>
-        <h2 data-i18n="step4.h2">分岐しても、<br>迷わない。</h2>
-        <p class="f-sub" data-i18n="step4.sub"><span class="nw">どの発言からでも分岐して、</span><span class="nw">別のやり方を試せます。</span><span class="nw">どの枝からでも、</span><span class="nw">続けられます。</span></p>
+        <h2 data-i18n="step4.h2">分岐しても、<br>迷わない</h2>
+        <p class="f-sub" data-i18n="step4.sub">どの枝からでも、続けられる</p>
       </article>
     </div>
    </div>
@@ -385,19 +381,18 @@
   </section>
 
   <!-- 任せる・外から。言い切りの出どころ:
-       任せる: core/delegation-judges.mjs・delegation-routing.mjs。判定のモデルに送るのは作業の種類と頼みの文だけ（使用量・会話の履歴は送らない）。
-       外から: docs/specs/mobile.md・remote-relay.md（中継は暗号文だけを運ぶ）。通話のリモートは releases/0.49.0-beta.18.json -->
+       任せる: core/delegation-judges.mjs・delegation-routing.mjs（難しさの見積もりは OpenRouter のキーか Plus。無いときは「中」）。
+       外から: docs/specs/mobile.md・remote-relay.md。ブラウザー（app.pleiad.dev）から開けるのは Plus だけ -->
   <section class="pair">
     <article class="tile" id="delegate">
       <div class="tile-copy">
         <p class="f-kicker" data-i18n="delegate.kicker">任せる</p>
-        <h2 data-i18n="delegate.h2">使うエージェントを、<br>使用量を見て選ぶ。</h2>
-        <p class="f-sub" data-i18n="delegate.sub">作業の種類と難しさ、各エージェントの残りの使用量から、使う先を選びます。上限に当たったら、次の候補のエージェントへ続きを回し、止まらずに進めます。</p>
-        <p class="f-note" data-i18n="delegate.note">会話ごとに「エージェントとモデルを自動で選ぶ」を入れると、送るたびに使用量を見て選び直します。委譲の難しさは、判定用のモデルが頼みの文だけを読んで見積もります。使用量や会話の履歴は送りません。</p>
-        <p class="f-req" data-i18n="delegate.req">※ 委譲の難しさの見積もりには、OpenRouter のキーが必要です（無いときは「中」として選びます）。</p>
-        <p class="f-acts"><a class="plus-line" href="plus/#delegate"><svg class="pm" aria-hidden="true"><use href="#i-mark"/></svg><span data-i18n="delegate.plusLine">Pleiad Plus なら、キーなしで</span><svg class="ar" aria-hidden="true"><use href="#i-arrow"/></svg></a></p>
+        <h2 data-i18n="delegate.h2">任せる先は、<br>自動で選ばれる</h2>
+        <p class="f-sub" data-i18n="delegate.sub">種類・難しさ・使用量から選びます。<span class="nw">上限に当たれば、次の候補に移ります</span></p>
+        <p class="f-note" data-i18n="delegate.note">※ 難しさの見積もりには、OpenRouter のキーが必要です</p>
+        <a class="plus-line" href="plus/#delegate"><svg class="pm" aria-hidden="true"><use href="#i-mark"/></svg><span data-i18n="delegate.plusLine">Pleiad Plus なら、キーは不要</span><svg class="ar" aria-hidden="true"><use href="#i-arrow"/></svg></a>
       </div>
-      <!-- 候補が上から並び、飛ばした理由・使った先・週次の使用量の棒が見える。棒は見えたら伸び、少し後に 2 番が「使った」に決まる（main.js。動きを減らす設定では最後の形） -->
+      <!-- 候補が上から並び、飛ばした理由・使った先・週次の使用量の棒が見える。棒は見えて少し後に伸び、伸び切ってから 2 番が「使った」に決まる（main.js。動きを減らす設定では最後の形） -->
       <div class="tile-visual">
         <figure class="dg" aria-hidden="true">
           <p class="dg-head"><svg class="dg-ic"><use href="#i-plug"/></svg><b data-i18n="dg.title">委譲</b><span class="dg-auto" data-i18n="dg.auto">自動</span><span class="dg-task" data-i18n="dg.task">カートの価格取得を 1 回にまとめる</span></p>
@@ -413,42 +408,28 @@
 
     <article class="tile" id="remote">
       <div class="tile-copy">
-        <p class="f-kicker" data-i18n="remote.kicker">外から</p>
-        <h2 data-i18n="remote.h2">作業の続きは、<br>どこからでも。</h2>
-        <p class="f-sub" data-i18n="remote.sub">PC で始めた会話を、スマホでもブラウザーでも、そのまま続けられます。承認を待つ会話にも、出先から答えられます。</p>
-        <p class="f-note" data-i18n="remote.call">通話も、スマホ・ほかの PC・Pleiad Plus のブラウザーからつなげます。声は家の PC の Pleiad が受け取り、API キーは PC から出ません。</p>
-        <p class="f-note" data-i18n="remote.safe">中継が運ぶのは暗号文だけで、中身を読めるのは端末と PC だけです。</p>
-        <p class="f-req" data-i18n="remote.req">※ 中継サーバーの用意が必要です。ブラウザーからは Pleiad Plus で開けます。ブラウザーからの通話は、リモートの操作まで許したときに使えます。</p>
-        <p class="f-acts"><a class="plus-line" href="plus/#remote"><svg class="pm" aria-hidden="true"><use href="#i-mark"/></svg><span data-i18n="remote.plusLine">Pleiad Plus なら、用意なしで</span><svg class="ar" aria-hidden="true"><use href="#i-arrow"/></svg></a><a class="btn btn-s btn-ghost" href="download/#mobile"><svg aria-hidden="true"><use href="#i-mobile"/></svg><span data-i18n="remote.app">スマホのアプリ</span></a></p>
+        <p class="f-kicker" data-i18n="remote.kicker">リモート</p>
+        <h2 data-i18n="remote.h2">家の PC を、<br>外から動かす</h2>
+        <p class="f-sub" data-i18n="remote.sub">どこからでも作業を継続できます</p>
+        <p class="f-note" data-i18n="remote.note">※ 中継サーバーの用意が必要です（ブラウザーからの利用は Pleiad Plus）</p>
+        <a class="plus-line" href="plus/#remote"><svg class="pm" aria-hidden="true"><use href="#i-mark"/></svg><span data-i18n="remote.plusLine">Pleiad Plus なら、用意は不要</span><svg class="ar" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        <p class="tile-cta"><a class="btn btn-s btn-ghost" href="download/#mobile"><svg aria-hidden="true"><use href="#i-mobile"/></svg><span data-i18n="remote.app">スマホのアプリ</span></a></p>
       </div>
-      <!-- 同じ会話をブラウザーとスマホで開いた図。スマホで「許可」を押すと、両方のカードが同時に結果の 1 行に畳まれる（main.js。動きを減らす設定では最後の形）。
-           機器は特定の機種・ブラウザーに見えない一般の形。塗りと影だけで、枠線は無し -->
+      <!-- 同じ家の PC の会話を、別の PC の Pleiad・ブラウザー・スマホから開く図。紹介の動画の「どこからでも、続きを」の場面と同じく、
+           1 つの機器が 別の PC → ブラウザー → スマホ と姿を変え、会話と承認のカードはそのまま残る。最後にスマホで「許可」を押すと、カードが結果の 1 行に畳まれる
+           （main.js が data-at と is-ask・is-ok を付ける。動きを減らす設定では最後の形）。機器は特定の機種・ブラウザーに見えない一般の形。塗りと影だけで、枠線は無し -->
       <div class="tile-visual">
-        <div class="devs" aria-hidden="true">
-          <figure class="dev-col is-web">
-            <div class="dev dev-web">
-              <p class="dev-bar"><span class="dev-tab"><svg><use href="#i-mark"/></svg>Pleiad</span><span class="dev-url"><svg><use href="#i-lock"/></svg>app.pleiad.dev</span></p>
-              <div class="dev-body">
+        <div class="devs" data-at="pc" aria-hidden="true">
+          <div class="rd-stage">
+            <i class="rd-stand"></i>
+            <div class="rd">
+              <div class="rd-top"><div><p class="dev-bar"><span class="dev-tab"><svg><use href="#i-mark"/></svg>Pleiad</span><span class="dev-url"><svg><use href="#i-lock"/></svg>app.pleiad.dev</span></p></div></div>
+              <div class="rd-notch"><div><i></i></div></div>
+              <div class="rd-body">
+                <div class="rd-side"><i class="is-on"></i><i></i><i></i><i></i></div>
                 <div class="dev-main">
                   <p class="dev-title" data-i18n="devs.title">返品の受付にメールを足す</p>
                   <p class="dev-line is-you"><i></i></p>
-                  <p class="dev-line"><i></i><i></i></p>
-                  <div class="ok-card">
-                    <div class="ok-q"><div><p class="ok-h"><i class="dia"></i><span data-i18n="ok.wait">承認を待っている</span></p><p class="ok-cmd"><b>Bash</b> npm test</p></div></div>
-                    <div class="ok-done"><div><p><span class="ok-mk">◇</span><span data-i18n="ok.done">スマホで許可した</span><span class="ok-t">14:05</span></p></div></div>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <figcaption class="dev-k"><svg><use href="#i-globe"/></svg><span data-i18n="devs.web">ブラウザー</span></figcaption>
-          </figure>
-          <figure class="dev-col is-phone">
-            <div class="dev dev-phone">
-              <i class="dev-notch"></i>
-              <p class="dev-call"><svg><use href="#i-mic"/></svg><span data-i18n="devs.call">通話</span><span class="dev-call-t">03:12</span></p>
-              <div class="dev-body">
-                <div class="dev-main">
-                  <p class="dev-title" data-i18n="devs.title">返品の受付にメールを足す</p>
                   <p class="dev-line"><i></i><i></i></p>
                   <div class="ok-card">
                     <div class="ok-q"><div><p class="ok-h"><i class="dia"></i><span data-i18n="ok.wait">承認を待っている</span></p><p class="ok-cmd"><b>Bash</b> npm test</p><p class="ok-btns"><span class="ok-no" data-i18n="ok.deny">拒否</span><span class="ok-yes" data-i18n="ok.allow">許可</span></p></div></div>
@@ -457,8 +438,8 @@
                 </div>
               </div>
             </div>
-            <figcaption class="dev-k"><svg><use href="#i-mobile"/></svg><span data-i18n="devs.phone">スマホ</span></figcaption>
-          </figure>
+          </div>
+          <p class="rd-k"><span data-on="pc"><svg><use href="#i-monitor"/></svg><span data-i18n="devs.pc">別の PC</span></span><span data-on="web"><svg><use href="#i-globe"/></svg><span data-i18n="devs.web">ブラウザー</span></span><span data-on="phone"><svg><use href="#i-mobile"/></svg><span data-i18n="devs.phone">スマホ</span></span></p>
         </div>
       </div>
     </article>
@@ -470,9 +451,8 @@
     <article class="tile tile-wide" id="bots">
       <div class="tile-copy">
         <p class="f-kicker" data-i18n="bots.kicker">bot とルーティン</p>
-        <h2 data-i18n="bots.h2">寝ている間も、<br>進む。</h2>
-        <p class="f-sub" data-i18n="bots.sub">bot は人と同じチャンネルに並び、ルーティンで決まった時刻に動きます。窓を閉じても、ルーティンは動き続けます。</p>
-        <p class="f-note" data-i18n="bots.note">動き出す合図は、時刻・周期・イベント・Webhook・手動から選べます。夜のあいだに、bot は会話から覚えることを整理します。</p>
+        <h2 data-i18n="bots.h2">寝ている間も、<br>進む</h2>
+        <p class="f-sub" data-i18n="bots.sub">bot が、決まった時刻に動きます。<span class="nw">窓を閉じても止まりません</span></p>
       </div>
       <div class="tile-visual">
         <div class="night" aria-hidden="true">
@@ -491,14 +471,13 @@
        大きく置く 2 つ: ページとデータベース（docs/specs/host.md 167–177。個人の分はサインインなしで PC に作れる）と、
        通話（host.md 155–159。OpenRouter のキーか Plus。リモートの通話は 0.49.0-beta.18） -->
   <section class="more-sec" id="more">
-    <h2 class="more-h" data-reveal data-i18n="more.h2">ほかにも</h2>
+    <h2 class="more-h" data-reveal data-i18n="more.h2">ほかの機能</h2>
     <div class="more-feat" data-reveal>
       <article class="mf mf-page">
         <div class="mf-copy">
           <svg class="mf-ic" aria-hidden="true"><use href="#i-page"/></svg>
           <h3 data-i18n="more.page.t">会話と同じ場所に、ページとデータベース</h3>
-          <p data-i18n="more.page.d">メモや表を、会話の隣に置けます。AI も人も、同じページを読み書きします。</p>
-          <p class="f-req" data-i18n="more.page.req">※ 個人のページは、サインインなしでこの PC に作れます。コメントと共有は、Pleiad Plus のページで使えます。</p>
+          <p data-i18n="more.page.d">AI も人も、同じページを読み書きします</p>
         </div>
         <div class="mf-vis db" aria-hidden="true">
           <p class="db-title"><svg><use href="#i-page"/></svg><span data-i18n="db.title">リリースの記録</span></p>
@@ -514,9 +493,9 @@
         <div class="mf-copy">
           <svg class="mf-ic" aria-hidden="true"><use href="#i-mic"/></svg>
           <h3 data-i18n="more.call.t">声で話せる通話</h3>
-          <p data-i18n="more.call.d">声で頼むと、聞き取った言葉が AI に届き、返事は読み上げで返ってきます。スマホやほかの PC からも話せます。</p>
-          <p class="f-req" data-i18n="more.call.req">※ OpenRouter のキーが必要です</p>
-          <p class="f-acts"><a class="plus-line" href="plus/#voice"><svg class="pm" aria-hidden="true"><use href="#i-mark"/></svg><span data-i18n="more.call.plus">Pleiad Plus なら、キーなしで</span><svg class="ar" aria-hidden="true"><use href="#i-arrow"/></svg></a></p>
+          <p data-i18n="more.call.d">声で頼めば、返事を読み上げます。スマホからも話せます</p>
+          <p class="f-note" data-i18n="more.call.note">※ OpenRouter のキーが必要です</p>
+          <a class="plus-line" href="plus/#voice"><svg class="pm" aria-hidden="true"><use href="#i-mark"/></svg><span data-i18n="more.call.plus">Pleiad Plus なら、キーは不要</span><svg class="ar" aria-hidden="true"><use href="#i-arrow"/></svg></a>
         </div>
         <div class="mf-vis vc" aria-hidden="true">
           <p class="vc-wave"><i style="--h:.22"></i><i style="--h:.4"></i><i style="--h:.7"></i><i style="--h:.5"></i><i style="--h:.9"></i><i style="--h:.62"></i><i style="--h:.34"></i><i style="--h:.78"></i><i style="--h:1"></i><i style="--h:.56"></i><i style="--h:.3"></i><i style="--h:.66"></i><i style="--h:.84"></i><i style="--h:.46"></i><i style="--h:.26"></i><i style="--h:.58"></i><i style="--h:.38"></i><i style="--h:.18"></i></p>
@@ -526,25 +505,22 @@
       </article>
     </div>
     <ul class="more-grid" data-reveal>
-      <li><svg aria-hidden="true"><use href="#i-todo"/></svg><h3 data-i18n="more.todo.t">会話ごとの ToDo</h3><p data-i18n="more.todo.d">長い頼みは、AI が手順に分けて進み具合を見せます。</p></li>
-      <li><svg aria-hidden="true"><use href="#i-cursor"/></svg><h3 data-i18n="more.pc.t">ブラウザーと PC の操作</h3><p data-i18n="more.pc.d">AI が Chrome やアプリを操作します。ログインなどは人に引き継げます。</p></li>
-      <li><svg aria-hidden="true"><use href="#i-branch"/></svg><h3 data-i18n="more.branch.t">会話の分岐</h3><p data-i18n="more.branch.d">どの発言からでも会話を分けて、別のやり方を試せます。</p></li>
-      <li><svg aria-hidden="true"><use href="#i-shield"/></svg><h3 data-i18n="more.mode.t">承認のモード</h3><p data-i18n="more.mode.d">毎回聞くか、すべて任せるかを、会話ごとに選べます。</p></li>
-      <li><svg aria-hidden="true"><use href="#i-panel"/></svg><h3 data-i18n="more.preview.t">脇のプレビュー</h3><p data-i18n="more.preview.d">ファイルや Web ページを、会話の脇に開いたまま話せます。</p></li>
-      <li><svg aria-hidden="true"><use href="#i-team"/></svg><h3 data-i18n="more.org.t">組織のワークスペース（Pleiad Plus）</h3><p data-i18n="more.org.d">会話・チャンネル・bot・ページを組織ごとに分けて、チームで使えます。</p></li>
+      <li><svg aria-hidden="true"><use href="#i-todo"/></svg><h3 data-i18n="more.todo.t">会話ごとの ToDo</h3><p data-i18n="more.todo.d">長い頼みは、手順に分けて進み具合を見せます</p></li>
+      <li><svg aria-hidden="true"><use href="#i-cursor"/></svg><h3 data-i18n="more.pc.t">ブラウザーと PC の操作</h3><p data-i18n="more.pc.d">AI が Chrome やアプリを操作します。ログインは人に渡せます</p></li>
+      <li><svg aria-hidden="true"><use href="#i-shield"/></svg><h3 data-i18n="more.mode.t">承認のモード</h3><p data-i18n="more.mode.d">毎回聞くか、任せるかを会話ごとに選べます</p></li>
     </ul>
   </section>
 
   <section class="end">
     <svg class="end-mark" aria-hidden="true"><use href="#i-mark"/></svg>
-    <h2 data-i18n="end.h2"><span class="nw">全ての作業を、</span><span class="nw">一か所で。</span></h2>
+    <h2 data-i18n="end.h2"><span class="nw">全ての作業を、</span><span class="nw">一か所で進める</span></h2>
     <div class="cta">
       <a class="btn" data-for="win" data-release="win-x64" href="https://github.com/OzEngineJP/pleiad/releases"><svg aria-hidden="true"><use href="#i-down"/></svg><span data-i18n="cta.win">Windows 版をダウンロード</span></a>
       <a class="btn" data-for="mac" data-release="mac-arm64" href="https://github.com/OzEngineJP/pleiad/releases"><svg aria-hidden="true"><use href="#i-down"/></svg><span data-i18n="cta.mac">Mac 版をダウンロード</span></a>
       <a class="btn" data-for="any" href="download/"><svg aria-hidden="true"><use href="#i-down"/></svg><span data-i18n="cta.any">ダウンロード</span></a>
       <a class="btn btn-ghost" data-for="pc" href="download/" data-i18n="cta.other">その他の OS</a>
     </div>
-    <p class="meta" data-i18n="end.meta">各エージェントの CLI とログインが必要です。</p>
+    <p class="meta" data-i18n="end.meta">各エージェントの CLI とログインが必要です</p>
   </section>
 
 </main>
@@ -554,7 +530,7 @@
   <span>Apache-2.0</span>
   <a href="https://github.com/OzEngineJP/pleiad">GitHub</a>
   <a href="privacy/" data-i18n="foot.privacy">プライバシーポリシー</a>
-  <p class="foot-tm" data-i18n="tm">各社の名前とロゴは各社の商標です。Pleiad との提携・推奨の関係はありません。</p>
+  <p class="foot-tm" data-i18n="tm">各社の名前とロゴは各社の商標です。Pleiad との提携・推奨の関係はありません</p>
 </footer>
 
 <script type="application/json" id="strings" data-i18n-json="strings">

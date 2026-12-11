@@ -116,7 +116,7 @@ h1, h2, h3, summary, .leave-sticky p, .f-sub, .lede, .faq-list p { word-break: a
 .nav-theme .ic-moon { display: none; } /* lint-motion: ok テーマの切り替えは view-transition が溶かす */
 :root[data-theme="dark"] .nav-theme .ic-sun { display: none; } /* lint-motion: ok テーマの切り替えは view-transition が溶かす */
 :root[data-theme="dark"] .nav-theme .ic-moon { display: block; } /* lint-motion: ok テーマの切り替えは view-transition が溶かす */
-/* ダウンロードは帯の右端。隠れている間は場所も取らず（列の幅 0fr）、出るときに幅を開いて、ほかの部品は左へ滑る
+/* ダウンロードは Plus のリンクの隣。隠れている間は場所も取らず（列の幅 0fr）、出るときに幅を開いて、Plus のリンクは左へ滑る
    （visibility で隠すだけだと場所が残り、Plus のリンクが帯の中ほどに浮く） */
 .nav-dlw { display: grid; grid-template-columns: 1fr; margin-left: -8px; transition: grid-template-columns .36s var(--ease); }
 .nav-dli { display: flex; min-width: 0; overflow: clip; overflow-clip-margin: 6px; }
@@ -126,9 +126,9 @@ h1, h2, h3, summary, .leave-sticky p, .f-sub, .lede, .faq-list p { word-break: a
 /* 項目を足しても崩れないよう、文字のリンクの形を先に決めておく（ブランドは縮めない） */
 .brand { flex: none; }
 .nav-links { min-width: 0; }
-/* Pleiad Plus は薄い地の付いたボタンにして、ロゴの続きに見えないようにする */
-.nav-link { display: flex; align-items: center; height: 40px; padding: 0 14px; border-radius: 999px; background-color: var(--s1); font-size: 14px; font-weight: 500; color: var(--ink); white-space: nowrap; transition: background-color .24s var(--ease); }
-.nav-link:hover { background-color: var(--s2); }
+/* Pleiad Plus は文字のリンク。地は乗せたときだけ */
+.nav-link { display: flex; align-items: center; height: 40px; padding: 0 12px; border-radius: 999px; font-size: 14px; font-weight: 500; color: var(--ink); white-space: nowrap; transition: background-color .24s var(--ease); }
+.nav-link:hover { background-color: var(--s1); }
 /* 狭い画面では GitHub を外し、ダウンロードを印だけにして、ブランドと重ねない（文字は読み上げ用に残す） */
 @media (max-width: 520px) {
   .nav:has(.nav-dlw) .nav-gh { display: none; }
@@ -274,15 +274,13 @@ h2 {
 .tile-copy .f-note { margin-top: 12px; font-size: 14px; line-height: 1.75; word-break: auto-phrase; }
 .tile-visual { margin-top: auto; padding-top: 56px; }
 
-/* 要るものの注（※）と、Pleiad Plus への 1 行・ボタン */
-.f-req { margin-top: 12px; font-size: 13px; line-height: 1.7; color: var(--ink-weak); word-break: auto-phrase; }
-.f-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 16px; }
-.plus-line { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-size: 15px; font-weight: 500; color: var(--ink-blue); }
+/* 要るものの注（※）の下に、Pleiad Plus への 1 行 */
+.plus-line { display: inline-flex; align-items: center; gap: 8px; margin-top: 20px; font-size: 15px; font-weight: 500; color: var(--ink-blue); }
 .plus-line svg { width: 16px; height: 16px; flex: none; }
 .plus-line .ar { transition: transform .24s var(--ease); }
 .plus-line:hover .ar { transform: translateX(3px); }
 
-/* 任せる: 委譲の自動の選択。候補が上から並び、飛ばした理由・使った先・週次の使用量の棒（main.js が in → is-decided を付ける） */
+/* 任せる: 委譲の自動の選択。候補が上から並び、飛ばした理由・使った先・週次の使用量の棒（main.js が is-fill → is-decided を付ける。使用量が満ちてから決まる） */
 .dg {
   padding: 20px clamp(16px, 2vw, 24px) 24px;
   border-radius: 24px; background-color: var(--surface-paper); box-shadow: var(--lift-s);
@@ -312,8 +310,8 @@ h2 {
 .dg-st { font-size: 12.5px; color: var(--ink-weak); white-space: nowrap; opacity: 0; transition: opacity var(--dur-slow) var(--ease-out), color var(--dur-slow) var(--ease-out); }
 .dg-use { grid-column: 3 / 5; display: grid; grid-template-columns: 40px minmax(0, 1fr) 40px; align-items: center; column-gap: 10px; font-size: 11.5px; color: var(--ink-weak); }
 .dg-use i { display: block; height: 6px; overflow: hidden; border-radius: 3px; background-color: var(--surface-3); }
-.dg-use em { display: block; width: 100%; height: 100%; background-color: var(--ink-weak); transform: scaleX(0); transform-origin: left; transition: transform var(--dur-branch) var(--ease-organic); }
-.dg.in .dg-use em { transform: scaleX(var(--v)); }
+.dg-use em { display: block; width: 100%; height: 100%; background-color: var(--ink-weak); transform: scaleX(0); transform-origin: left; transition: transform 1.2s var(--ease-organic); }
+.dg.is-fill .dg-use em { transform: scaleX(var(--v)); }
 .is-pick .dg-use em { background-color: var(--line-blue); }
 .dg-pct { text-align: right; font-variant-numeric: tabular-nums; }
 /* 決まった後: 理由と状態を出し、使った先だけを浮かせ、ほかを沈める */
@@ -322,38 +320,65 @@ h2 {
 .dg.is-decided .is-pick { background-color: color-mix(in srgb, var(--line-blue) 10%, var(--surface-paper)); box-shadow: var(--lift-s); }
 .dg.is-decided .is-pick .dg-st { color: var(--ink-strong); }
 
-/* 外から: 同じ会話をブラウザーとスマホで。特定の機種・ブラウザーに見えない一般の形で、塗りと影だけ */
-.devs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .82fr); gap: clamp(14px, 1.6vw, 24px); align-items: end; }
-.dev-col { display: grid; gap: 14px; min-width: 0; }
-.dev { position: relative; display: flex; flex-direction: column; overflow: hidden; background-color: var(--surface-paper); box-shadow: var(--lift-s); font-size: 13px; line-height: 1.5; }
-.dev-web { min-height: 236px; border-radius: 14px; }
-.dev-phone { min-height: 284px; padding: 8px; border-radius: 30px; }
-.dev-bar { display: flex; align-items: center; gap: 10px; flex: none; height: 34px; padding: 0 12px; background-color: var(--surface-1); font-size: 11.5px; color: var(--ink-weak); white-space: nowrap; }
+/* 外から: 同じ家の PC の会話を、別の PC の Pleiad・ブラウザー・スマホから。紹介の動画の「どこからでも、続きを」と同じく、
+   1 つの機器が姿を変え（main.js が data-at を pc → web → phone と替える）、会話と承認のカードはそのまま残る。
+   特定の機種・ブラウザーに見えない一般の形で、塗りと影だけ */
+.devs { display: grid; gap: 16px; }
+.rd-stage { position: relative; height: 340px; }
+.rd {
+  position: absolute; left: 50%; bottom: 48px; transform: translateX(-50%);
+  display: flex; flex-direction: column; overflow: hidden;
+  width: min(100%, 440px); height: 240px; border-radius: 12px;
+  background-color: var(--surface-paper); box-shadow: var(--lift-s);
+  font-size: 13px; line-height: 1.5;
+  transition: width var(--dur-branch) var(--ease-organic), height var(--dur-branch) var(--ease-organic), bottom var(--dur-branch) var(--ease-organic), border-radius var(--dur-branch) var(--ease-organic);
+}
+.devs[data-at="web"] .rd { height: 262px; bottom: 28px; border-radius: 14px; }
+.devs[data-at="phone"] .rd { width: 172px; height: 316px; bottom: 10px; border-radius: 30px; }
+/* 別の PC のときだけ、画面の台。ブラウザーに替わると下へ沈んで消える */
+.rd-stand {
+  position: absolute; left: 50%; bottom: 0; width: 140px; height: 9px; border-radius: 5px; background-color: color-mix(in srgb, var(--line) 80%, transparent);
+  transform: translateX(-50%); transition: opacity var(--dur-slow) var(--ease-out), transform var(--dur-slow) var(--ease-out);
+}
+.rd-stand::before { content: ""; position: absolute; left: 50%; bottom: 9px; width: 30px; height: 39px; margin-left: -15px; background-color: inherit; }
+.devs:not([data-at="pc"]) .rd-stand { opacity: 0; transform: translateX(-50%) translateY(14px); }
+/* ブラウザーのときだけ上の帯（タブとアドレス）、スマホのときだけ上の切り欠き。行の 0fr ↔ 1fr で出し入れする */
+.rd-top, .rd-notch { display: grid; grid-template-rows: 0fr; flex: none; transition: grid-template-rows var(--dur-branch) var(--ease-organic); }
+.rd-top > div, .rd-notch > div { min-height: 0; overflow: hidden; }
+.devs[data-at="web"] .rd-top, .devs[data-at="phone"] .rd-notch { grid-template-rows: 1fr; }
+.rd-notch i { display: block; width: 34%; height: 14px; margin: 8px auto 0; border-radius: 999px; background-color: var(--surface-2); }
+.dev-bar { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 12px; background-color: var(--surface-1); font-size: 11.5px; color: var(--ink-weak); white-space: nowrap; }
 .dev-bar svg { width: 12px; height: 12px; flex: none; }
 .dev-tab, .dev-url { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .dev-tab { align-self: end; height: 27px; padding: 0 12px; border-radius: 8px 8px 0 0; background-color: var(--surface-paper); color: var(--ink); }
 .dev-url { flex: 1; height: 22px; padding: 0 10px; border-radius: 999px; background-color: var(--surface-paper); overflow: hidden; }
-.dev-body { display: flex; flex: 1; min-height: 0; }
-.dev-main { display: flex; flex-direction: column; gap: 10px; flex: 1; min-width: 0; padding: 14px 16px 16px; }
+/* アプリの横の会話の一覧。スマホでは幅を 0 に畳む */
+.rd-body { display: grid; grid-template-columns: 26% minmax(0, 1fr); flex: 1; min-height: 0; transition: grid-template-columns var(--dur-branch) var(--ease-organic); }
+.devs[data-at="phone"] .rd-body { grid-template-columns: 0% minmax(0, 1fr); }
+.rd-side { display: grid; align-content: start; gap: 8px; min-width: 0; overflow: hidden; padding-top: 14px; background-color: var(--surface-1); transition: opacity var(--dur-slow) var(--ease-out); }
+.rd-side i { display: block; height: 14px; margin: 0 10px; border-radius: 7px; background-color: var(--surface-2); }
+.rd-side i.is-on { background-color: color-mix(in srgb, var(--line-blue) 22%, var(--surface-paper)); } /* lint-motion: ok 状態ではなく、開いている会話の印（付け外ししない） */
+.devs[data-at="phone"] .rd-side { opacity: 0; }
+.dev-main { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; padding: 14px 16px 16px; transition: padding var(--dur-branch) var(--ease-organic); }
+.devs[data-at="phone"] .dev-main { padding: 10px 10px 12px; }
 .dev-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; font-weight: 600; color: var(--ink); }
 .dev-line { display: grid; gap: 6px; }
 .dev-line i { display: block; height: 8px; border-radius: 4px; background-color: var(--surface-2); }
 .dev-line i + i { width: 62%; }
 .dev-line.is-you { justify-items: end; }
 .dev-line.is-you i { width: 48%; height: 22px; border-radius: 11px; } /* lint-motion: ok 状態ではなく、自分の発言の行の印（付け外ししない） */
-.dev-notch { display: block; flex: none; width: 34%; height: 14px; margin: 4px auto; border-radius: 999px; background-color: var(--surface-2); }
-.dev-phone .dev-main { padding: 10px 6px 4px; gap: 8px; }
-/* スマホで通話しながら承認する（0.49.0-beta.18 のリモートの通話） */
-.dev-call { display: flex; align-items: center; gap: 6px; flex: none; height: 26px; margin: 2px 4px 0; padding: 0 10px; border-radius: 999px; background-color: color-mix(in srgb, var(--line-blue) 14%, transparent); font-size: 11.5px; font-weight: 600; color: var(--ink-blue); white-space: nowrap; }
-.dev-call svg { width: 12px; height: 12px; flex: none; }
-.dev-call-t { margin-left: auto; font-weight: 500; font-variant-numeric: tabular-nums; }
-.dev-k { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12.5px; color: var(--ink-weak); }
-.dev-k svg { width: 14px; height: 14px; }
-/* 承認のカード。スマホで「許可」を押すと、両方の端末で同時に 1 行の結果に畳まれる（main.js が is-press → .devs.is-ok を付ける） */
+/* 下の札: 今の姿の名前だけを濃くする */
+.rd-k { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 22px; font-size: 12.5px; color: var(--ink-weak); }
+.rd-k > span { display: inline-flex; align-items: center; gap: 6px; opacity: .45; transition: opacity var(--dur-slow) var(--ease-out), color var(--dur-slow) var(--ease-out); }
+.rd-k svg { width: 14px; height: 14px; flex: none; }
+.devs[data-at="pc"] [data-on="pc"], .devs[data-at="web"] [data-on="web"], .devs[data-at="phone"] [data-on="phone"] { opacity: 1; color: var(--ink); }
+/* 承認のカード。会話の下に届き（is-ask）、姿が替わっても残る。スマホで「許可」を押すと、結果の 1 行に畳まれる（main.js が is-press → is-ok を付ける） */
 .ok-card {
-  display: grid; grid-template-rows: 1fr 0fr; margin-top: auto; border-radius: 14px; background-color: var(--surface-1);
-  transition: grid-template-rows var(--dur-slow) var(--ease-out);
+  display: grid; grid-template-rows: 1fr 0fr; align-self: flex-end; width: min(100%, 260px); margin-top: auto; border-radius: 14px; background-color: var(--surface-1);
+  opacity: 0; transform: translateY(10px);
+  transition: grid-template-rows var(--dur-slow) var(--ease-out), opacity var(--dur-slow) var(--ease-out), transform var(--dur-slow) var(--ease-out);
 }
+.devs.is-ask .ok-card { opacity: 1; transform: none; }
 .ok-q, .ok-done { min-height: 0; overflow: hidden; transition: opacity var(--dur-slow) var(--ease-out); }
 .ok-q > div { display: grid; gap: 3px; padding: 10px 12px 11px; }
 .ok-done > div { padding: 9px 12px; }
@@ -376,7 +401,6 @@ h2 {
 .ok-done p { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; overflow: hidden; font-size: 12px; line-height: 1.5; color: var(--ink-weak); }
 .ok-mk, .ok-t { flex: none; }
 .ok-t::before { content: "· "; }
-.dev-phone .ok-t::before { content: none; }
 
 /* bot とルーティン: 夜のチャンネルのスレッド。投稿は時計がその時刻を過ぎたときに出る（main.js が is-run・is-on を付ける） */
 .night {
@@ -400,6 +424,10 @@ h2 {
 .night .post { transition: opacity var(--dur-slow) var(--ease-out), transform var(--dur-slow) var(--ease-out); }
 .night.is-run .post { opacity: 0; transform: translateY(8px); }
 .night.is-run .post.is-on { opacity: 1; transform: none; }
+/* くり返す図（loop.js）: 最後の形で止めた後、中身を薄くし（is-rewind）、見えない間に最初の形へ戻して（is-snap の間だけ動きを切る）、また濃くする */
+.dg-cands, .rd-stage, .posts, .night-time { transition: opacity var(--dur-slow, 560ms) var(--ease-out, var(--ease)); } /* /plus/ は app-tokens.css を読まないので、既定の値を書く */
+.dg.is-rewind .dg-why, .dg.is-rewind .dg-cands, .devs.is-rewind .rd-stage, .night.is-rewind .posts, .night.is-rewind .night-time { opacity: 0; }
+.dg.is-snap *, .devs.is-snap .rd-stage, .devs.is-snap .rd-stage *, .night.is-snap * { transition: none !important; } /* lint-motion: ok 薄くして見えない間に最初の形へ戻す一瞬だけ、動きを切る */
 /* 広い画面では、字を左・スレッドを右に並べる */
 @media (min-width: 961px) {
   .tile-wide { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); column-gap: clamp(40px, 5vw, 96px); align-items: center; }
@@ -407,13 +435,14 @@ h2 {
   .tile-wide .night { width: min(640px, 100%); margin-left: auto; }
 }
 
-/* ほかにも: 柱に入れなかった機能。大きく置く 2 つ（ページとデータベース・通話）と、小さな 6 つ */
+/* ほかにも: 柱に入れなかった機能。大きく置く 2 つ（ページとデータベース・通話）と、小さな 3 つ */
 .more-sec { padding: clamp(88px, 10vw, 160px) var(--gutter) 0; }
 .more-h { margin: 0; font-size: clamp(26px, 2.6vw, 38px); line-height: 1.2; letter-spacing: -.025em; }
 .more-feat { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(12px, 1.4vw, 20px); margin-top: clamp(28px, 3vw, 44px); }
 .mf { display: grid; grid-template-rows: auto 1fr; gap: 24px; padding: clamp(22px, 2.4vw, 32px); border-radius: 24px; background-color: var(--surface-paper); box-shadow: var(--lift-s); }
 .mf-copy { display: grid; align-content: start; gap: 8px; }
-.mf-copy .f-req, .mf-copy .f-acts { margin-top: 0; }
+.mf-copy .f-note { margin-top: 0; }
+.mf-copy .plus-line { justify-self: start; margin-top: 4px; }
 .mf-ic { width: 24px; height: 24px; margin-bottom: 6px; color: var(--ink-blue); }
 .mf h3 { font-size: clamp(18px, 1.5vw, 21px); font-weight: 600; line-height: 1.45; color: var(--ink); }
 .mf-copy > p:not([class]) { font-size: 14.5px; line-height: 1.8; color: var(--ink-weak); word-break: auto-phrase; }
@@ -442,7 +471,7 @@ h2 {
 .more-grid h3 { font-size: 15.5px; font-weight: 600; line-height: 1.45; color: var(--ink); }
 .more-grid p { font-size: 13.5px; line-height: 1.75; color: var(--ink-weak); word-break: auto-phrase; }
 
-/* /plus/ の委譲の絵（.v-deleg）。トップの .dg と名前が重なるので、.v-deleg の中に閉じる */
+/* /plus/ の委譲の絵（.v-deleg）。トップの .dg と名前が重なるので、.v-deleg の中に閉じる。動きはトップと同じ（loop.js が is-fill → is-decided を付け、くり返す） */
 .v-deleg { font-size: 13px; }
 .v-deleg .dg-head { display: flex; align-items: center; gap: 8px; white-space: nowrap; padding: 0 4px; font-size: inherit; color: inherit; }
 .v-deleg .dg-head b { font-weight: 600; }
@@ -468,12 +497,15 @@ h2 {
 .c-pct { font: 11.5px/1 var(--mono); text-align: right; }
 .c-pick .c-bar i { background: var(--line-blue); }
 .c-pick .c-pct { color: var(--ink); }
-.v-deleg.in .c-bar i { transform: scaleX(1); }
+.v-deleg.is-fill .c-bar i { transform: scaleX(1); }
 .v-deleg.is-decided .c-st { opacity: 1; }
 .v-deleg .c-skip, .v-deleg .c-next, .v-deleg .c-pick { transition: background .5s var(--ease), opacity .5s var(--ease), box-shadow .5s var(--ease); }
 .v-deleg.is-decided .c-skip, .v-deleg.is-decided .c-next { opacity: .55; }
 .v-deleg.is-decided .c-pick { background: #fff; box-shadow: var(--lift-s); }
 .v-deleg.is-decided .c-pick .c-st { color: var(--ink-strong); }
+/* くり返す（loop.js。トップの .dg と同じ）: 薄くする中身と、最初の形へ戻す一瞬だけ動きを切る範囲。is-decided より後に書く */
+.v-deleg.is-rewind .dg-head img, .v-deleg.is-rewind .dg-why, .v-deleg.is-rewind .dg-cands { opacity: 0; }
+.v-deleg.is-snap * { transition: none !important; } /* lint-motion: ok 薄くして見えない間に最初の形へ戻す一瞬だけ、動きを切る */
 
 /* /plus/ のホストの一覧を載せるスマホの面 */
 .phone {
@@ -488,15 +520,13 @@ h2 {
 .ph-top b { font-size: 15px; font-weight: 600; }
 .ph-top span { font-size: 11.5px; color: var(--ink-weak); }
 
-@media (max-width: 1179px) {
-  .more-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 @media (max-width: 960px) {
   .more-feat { grid-template-columns: minmax(0, 1fr); }
   .mf { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto; align-items: center; }
 }
 @media (max-width: 720px) {
-  .film-frame { border-radius: 18px; }
+  /* 狭い画面は縦の版（main.js が -9x16-720 を選ぶ）。縦に長くなりすぎないよう、高さを画面の 8 割までに抑える */
+  .film-frame { aspect-ratio: 9 / 16; max-width: min(100%, calc(80svh * 9 / 16)); border-radius: 18px; }
   .night, .dg { padding: 16px 16px 20px; border-radius: 20px; }
   .card-head { margin-bottom: 14px; }
   .posts { gap: 14px; }
@@ -504,9 +534,7 @@ h2 {
   .post-av { width: 26px; height: 26px; }
   .post-av svg { width: 14px; height: 14px; }
   .devs { gap: 14px; }
-  .dev-web { min-height: 228px; }
-  .dev-phone { min-height: 264px; }
-  .dev-web .dev-url { padding: 0 8px; }
+  .dev-url { padding: 0 8px; }
   .dev-main { padding: 12px; }
   .ok-q > div { padding: 9px 10px 10px; }
   .ok-done > div { padding: 8px 10px; }
@@ -530,7 +558,11 @@ h2 {
   .more-grid svg { grid-row: 1 / span 2; width: 20px; height: 20px; margin: 2px 0 0; }
   .more-grid p { font-size: 13px; }
   .dev-tab { display: none; }
-  .dev-call { padding: 0 8px; }
+  .rd-stage { height: 320px; }
+  .rd { height: 226px; bottom: 44px; }
+  .devs[data-at="web"] .rd { height: 250px; bottom: 26px; }
+  .devs[data-at="phone"] .rd { height: 304px; bottom: 8px; }
+  .rd-k { gap: 6px 16px; }
   /* 状態の字を名前の下へ送る（「飛ばした · 使用量が多い」が名前を押し潰さないように） */
   .dg-st { grid-column: 3 / 5; margin-top: -6px; white-space: normal; }
   .dg-st:empty { display: none; }
@@ -538,8 +570,6 @@ h2 {
 }
 @media (max-width: 380px) {
   .night, .dg { padding: 14px 14px 18px; }
-  .devs { grid-template-columns: minmax(0, 1fr) minmax(0, .9fr); gap: 10px; }
-  .dev-phone { padding: 6px; border-radius: 26px; }
 }
 
 /* 終わり */
@@ -703,6 +733,22 @@ h2 {
 .call-end { height: 40px; padding: 0 18px; border-radius: 999px; background: var(--ink-blue); color: #f4f5ff; display: flex; align-items: center; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .quota { display: grid; grid-template-columns: auto 1fr 40px; align-items: center; gap: 12px; margin-top: 20px; padding: 0 8px; font-size: 12px; color: var(--ink-weak); }
 .quota .c-bar i { background: var(--line-blue); transform: none; transition: none; }
+
+/* 絵: Plus のページ（公開リンク・同時編集・コメント） */
+.v-page { width: 100%; max-width: 420px; }
+.pg { padding: 22px 24px 28px; border-radius: 20px; background: #fff; box-shadow: var(--lift-s); }
+.pg-hd { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pg-hd b { min-width: 0; font-size: 15px; line-height: 1.35; font-weight: 600; color: var(--ink-strong); }
+.pg-share { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: color-mix(in srgb, var(--line-blue) 14%, transparent); font-size: 12px; font-weight: 600; color: var(--ink-blue); white-space: nowrap; }
+.pg-share svg { width: 13px; height: 13px; flex: none; }
+.pg-body { display: grid; gap: 12px; margin-top: 22px; }
+.pg-body i { position: relative; display: block; width: var(--w); height: 9px; border-radius: 5px; background: #e8eaf1; }
+/* 人と AI が同じページを書いている所。行の端に、書いている人の名札を立てる */
+.pg-body .ed { margin-top: 20px; background: color-mix(in srgb, var(--line-blue) 30%, #e8eaf1); }
+.pg-cur { position: absolute; right: 0; bottom: calc(100% + 5px); display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 6px; background: var(--ink-blue); color: #f4f5ff; font-size: 11.5px; font-style: normal; font-weight: 500; white-space: nowrap; }
+.pg-cur img { width: 12px; height: 12px; flex: none; }
+.pg-cmt { position: relative; width: 84%; margin: -12px 0 0 auto; padding: 14px 16px; border-radius: 16px; background: #fff; box-shadow: var(--lift); font-size: 13.5px; color: var(--ink); }
+.pg-by { margin-bottom: 2px; font-size: 12px; color: var(--ink-weak); }
 
 /* よくある質問 */
 .faq { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: clamp(24px, 5vw, 80px); padding: clamp(80px, 10vw, 144px) var(--gutter) 0; }

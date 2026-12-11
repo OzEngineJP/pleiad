@@ -1,7 +1,7 @@
-const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+import { loopDelegate } from './loop.js';
+
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 言語の切り替え: 外を押すか Esc で閉じる（main.js と同じ）
 const langMenu = $('.lang');
@@ -14,24 +14,20 @@ if (langMenu) {
   });
 }
 
-// 出現（main.js と同じしくみ。見えたら .in を付けて enter を投げる）
+// 出現（main.js と同じしくみ。見えたら .in を付ける。1 度付けたら外さない）
 $$('.s-copy, .s-vis > *, .p-end > *').forEach((el) => el.setAttribute('data-reveal', ''));
 const io = new IntersectionObserver((entries) => {
   entries.forEach((e) => {
     if (!e.isIntersecting) return;
     e.target.classList.add('in');
     io.unobserve(e.target);
-    e.target.dispatchEvent(new CustomEvent('enter'));
   });
 }, { threshold: 0.3 });
 $$('[data-reveal]').forEach((el) => io.observe(el));
 
-// 任せる: 使用量が満ちてから決まる（トップと同じ動き）
+// 任せる: 使用量が満ちてから決まる。見えている間はくり返す（トップの任せると同じ。loop.js）
 const deleg = $('.v-deleg');
-deleg.addEventListener('enter', async () => {
-  await wait(reduce ? 0 : 1400);
-  deleg.classList.add('is-decided');
-});
+if (deleg) loopDelegate(deleg);
 
 // カルーセル。自動では送らず、矢印・下の名前・横のスワイプで送る
 function initCar(root) {

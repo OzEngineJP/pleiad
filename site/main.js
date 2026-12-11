@@ -1,10 +1,10 @@
 import './screen.js';
+import { loop, loopDelegate, FADE } from './loop.js';
 
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const root = document.documentElement;
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // 文言は index.html の <script id="strings">（言語ごとに build-site.mjs が差し替える）
 const T = JSON.parse(document.getElementById('strings').textContent);
 // 画像はこのファイルからの相対で引く（英語のページは /en/ にあり、文書からの相対では届かない）
@@ -112,7 +112,8 @@ addEventListener('scroll', onScroll, { passive: true });
 onScroll();
 
 // 紹介の動画。言語とテーマで 4 本から 1 本を選び、画面に近づいたら読み込み、見えている間だけ音を消して流す。
-// 動きを減らす設定では流さない（再生のボタンで流せる）。テーマを替えたら、同じ位置から替えた方を流す
+// 動きを減らす設定では流さない（再生のボタンで流せる）。テーマを替えたら、同じ位置から替えた方を流す。
+// 狭い画面（styles.css で枠が 9:16 になる幅）では縦の版（-9x16-720。無ければ -9x16）を流す
 const film = $('.film-v');
 if (film) {
   const frame = film.closest('.film-frame');
@@ -122,7 +123,7 @@ if (film) {
   const narrow = matchMedia('(max-width: 720px)');
   const base = () => `${film.dataset.base}${lang}-${isDark() ? 'dark' : 'light'}`;
   let fullSize = false;
-  const src = () => `${base()}${narrow.matches && !fullSize ? '-720' : ''}`;
+  const src = () => `${base()}${narrow.matches ? (fullSize ? '-9x16' : '-9x16-720') : ''}`;
   let loaded = false;
   let inView = false;
   let held = reduce; // 人が止めた（か、動きを減らす設定で初めから止めている）
@@ -174,59 +175,59 @@ if (film) {
   onTheme(redraw);
 }
 
-// 出現。見えたら .in を付け、enter を知らせる（下の図はそれを合図に動き出す）
+// 出現。見えたら .in を付ける（1 度付けたら外さない）
 $$('.tile-copy, .dg, .devs, .night, .end > *').forEach((el) => el.setAttribute('data-reveal', ''));
 const io = new IntersectionObserver((entries) => {
   entries.forEach((e) => {
     if (!e.isIntersecting) return;
     e.target.classList.add('in');
     io.unobserve(e.target);
-    e.target.dispatchEvent(new CustomEvent('enter'));
   });
 }, { threshold: 0.3 });
 $$('[data-reveal]').forEach((el) => io.observe(el));
 
-// 任せる: 使用量の棒が伸びてから、使う先が決まる
+// くり返す図（任せる・外から・bot とルーティン）。くり返し方は loop.js（/plus/ の任せると同じ）
+// 任せる: 使用量が満ちてから決まる（動きは loop.js の loopDelegate）
 const dg = $('.dg');
-if (dg) {
-  dg.addEventListener('enter', async () => {
-    await wait(reduce ? 0 : 1400);
-    dg.classList.add('is-decided');
-  }, { once: true });
-}
+if (dg) loopDelegate(dg);
 
-// 外から: スマホで「許可」を押すと、ブラウザーのカードも同時に畳まれる。通話の時計は見えている間だけ進む
+// 外から: 紹介の動画の「どこからでも、続きを」と同じく、1 つの機器が 別の PC → ブラウザー → スマホ と姿を変え、
+// 同じ会話と承認のカードが残る。最後にスマホで「許可」を押すと、カードが結果の 1 行に畳まれる
 const devs = $('.devs');
 if (devs) {
-  if (reduce) devs.classList.add('is-ok');
-  else {
-    devs.addEventListener('enter', async () => {
-      await wait(2400);
-      const yes = $('.ok-yes', devs);
+  const at = (k) => { devs.dataset.at = k; };
+  const yes = $('.ok-yes', devs);
+  loop(devs, {
+    first: () => {
+      at('pc');
+      devs.classList.remove('is-ask', 'is-ok');
+      yes.classList.remove('is-press');
+    },
+    last: () => {
+      at('phone');
+      devs.classList.add('is-ask', 'is-ok');
+    },
+    play: async (step) => {
+      await step(700);
+      devs.classList.add('is-ask');
+      await step(1600);
+      at('web');
+      await step(1900);
+      at('phone');
+      await step(1700);
       yes.classList.add('is-press');
-      await wait(200);
+      await step(220);
       yes.classList.remove('is-press');
       devs.classList.add('is-ok');
-    }, { once: true });
-    const t = $('.dev-call-t', devs);
-    const [m0, s0] = t.textContent.split(':').map(Number);
-    let sec = m0 * 60 + s0;
-    let timer = 0;
-    new IntersectionObserver(([e]) => {
-      clearInterval(timer);
-      if (!e.isIntersecting) return;
-      timer = setInterval(() => {
-        sec += 1;
-        t.textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
-      }, 1000);
-    }).observe(devs);
-  }
+      await step(FADE); // カードが畳まれるまで
+    },
+  });
 }
 
 // bot とルーティン: 時計を 23:00 から 07:00 まで進め、投稿はその時刻（data-at は 23:00 からの分）を過ぎたら出す。
-// 動きを減らす設定では、最後の形（07:00・投稿が全部）のまま
+// 動きを減らす設定では is-run を付けず、最後の形（07:00・投稿が全部）のまま
 const night = $('.night');
-if (night && !reduce) {
+if (night) {
   const clock = $('.night-time', night);
   const posts = $$('.post', night);
   const SPAN = 480; // 23:00 → 07:00
@@ -236,17 +237,27 @@ if (night && !reduce) {
     clock.textContent = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
     posts.forEach((p) => p.classList.toggle('is-on', Number(p.dataset.at) <= min));
   };
-  night.classList.add('is-run');
-  show(0);
-  posts.forEach((p) => p.classList.remove('is-on'));
-  night.addEventListener('enter', async () => {
-    await wait(400);
-    const t0 = performance.now();
-    const step = (now) => {
-      const k = Math.min(1, (now - t0) / RUN);
-      show(k * SPAN);
-      if (k < 1) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  }, { once: true });
+  if (!reduce) night.classList.add('is-run');
+  loop(night, {
+    first: () => {
+      show(0);
+      posts.forEach((p) => p.classList.remove('is-on'));
+    },
+    last: () => show(SPAN),
+    play: async (step, live) => {
+      await step(400);
+      const t0 = performance.now();
+      await new Promise((done) => {
+        const tick = (now) => {
+          if (!live()) return done(); // 古い回。次の step で捨てる
+          const k = Math.min(1, (now - t0) / RUN);
+          show(k * SPAN);
+          if (k < 1) requestAnimationFrame(tick);
+          else done();
+        };
+        requestAnimationFrame(tick);
+      });
+      await step(FADE); // 最後の投稿が出そろうまで
+    },
+  });
 }
