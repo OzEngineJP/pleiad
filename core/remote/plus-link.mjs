@@ -44,6 +44,8 @@
 //   取り消した鍵は 'revoked'、拒否してから 1 時間は 'rejected'。同じアカウントからの申し込みを 1 時間に 3 回断ると、
 //   PC の画面で「再開する」を押すか 1 時間たつまで、許可していない鍵の pair も窓を出さずに 'rejected'（鍵を作り直しても数える）。
 //   台数（limits.devicesPerHost）と 1 時間 20 件の上限の中だけ。
+//   共有ホストのメンバーのブラウザーは、hello の plus.actorProof に「使った人の証」（aud pleiad-actor）も載せる。
+//   uid・ワークスペース・hostId が受け入れの券と合えば onActorProof へ渡す（モデルの券で使った人として数えるため。受け入れの可否は変えない）。
 //   ID トークンと券はログにも状態にも残さない。
 import WebSocket from 'ws';
 import { Handshake, prologueFor, confirmationCode } from './noise.mjs';
@@ -91,9 +93,12 @@ export class AdmissionError extends Error {
  * @param {(tenantId: string) => boolean | Promise<boolean>} [o.checkSharedWorkspace]  外されたワークスペースのメンバーの券を断る検査（任意）
  * @param {{ tenantId: string, generation: number } | null} [o.cloud]  組織のクラウドのホストの自分の身元（PLEIAD_CLOUD_TENANT_ID・PLEIAD_CLOUD_GENERATION）。
  *        渡すとスマホの券を組織と世代で確かめ、共有ホストの宣言が ON のときはメンバーの券をクラウドの共有の券（cloudSharedTicket）だけにする
+ * @param {(o: { uid: string, tenantId: string, token: string, exp: number }) => void} [o.onActorProof]
+ *        メンバーのブラウザーの「使った人の証」を確かめた後に渡す（core/plus/actor-proofs.mjs に覚え、モデルの券に付ける）
  */
 export function createPlusLink({ session, verifier, issuer = null, ticketVerifier = null, remote, verifyAdmission = null, browserOrigin = 'https://app.pleiad.dev', onAdmitted = () => {}, onHostLost = () => {}, log = () => {},
-  now = Date.now, admitLimit = 20, admitWindowMs = 60 * 60_000, sharedHost = SHARED_HOST_DECLARED, capabilities = sharedHost ? SHARED_HOST_CAPABILITIES_ON : Object.freeze({}), checkSharedWorkspace = null, cloud = null } = {}) {
+  now = Date.now, admitLimit = 20, admitWindowMs = 60 * 60_000, sharedHost = SHARED_HOST_DECLARED, capabilities = sharedHost ? SHARED_HOST_CAPABILITIES_ON : Object.freeze({}), checkSharedWorkspace = null, cloud = null,
+  onActorProof = null } = {}) {
   const origin = URL.canParse(browserOrigin) ? new URL(browserOrigin) : null;
   const allowedBrowserOrigin = origin?.origin === browserOrigin && (
     origin.protocol === 'https:' || (origin.protocol === 'http:' &&
@@ -146,6 +151,25 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
     return held ? { error: accountError() } : true;
   };
 
+  /**
+   * メンバーのブラウザーが hello で渡した「使った人の証」（plus.actorProof。aud pleiad-actor）を確かめて覚える（onActorProof）。
+   * 証はモデルの券でその人を使った人として数えるためだけのもの。無い・合わない証は覚えないだけで、受け入れは断らない
+   * （証を出さない前の版の Plus でも今までどおりつながる。そのターンのモデルの券は Plus が actor_proof_required で断る）。
+   */
+  async function keepActorProof(token, { uid, tenantId, hostId }) {
+    if (!onActorProof || token === undefined) return;
+    let a = null;
+    if (typeof token === 'string' && token) {
+      try { a = await ticketVerifier.verify(token, { aud: 'pleiad-actor' }); } catch { a = null; }
+    }
+    if (!a || a.uid !== uid || typeof a.tenantId !== 'string' || typeof tenantId !== 'string' || a.tenantId.toLowerCase() !== tenantId.toLowerCase() ||
+      a.hostId !== hostId || !Number.isFinite(a.exp) || a.exp <= Math.floor(now() / 1000)) {
+      log('plus admit: actor proof ignored');
+      return;
+    }
+    try { onActorProof({ uid, tenantId, token, exp: a.exp }); } catch {}
+  }
+
   /** 既定の確かめ: 受け入れの券（前の版の api の間は ID トークン）の uid が今のアカウントと同じこと。 */
   async function verifyHello({ hello, remoteStatic, hostId }) {
     const ticket = hello.plus?.ticket;
@@ -194,6 +218,7 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
       let fresh;
       try { fresh = jtis.consume(p.jti, p.exp); } catch { throw new AdmissionError('unavailable'); }
       if (!fresh) throw new AdmissionError('account');
+      if (member && browser) await keepActorProof(hello.plus.actorProof, { uid: p.uid, tenantId: p.tenantId, hostId });
       return { uid: p.uid, scope: browser ? Object.freeze({
         deviceKind: 'browser', origin: p.origin, hostId, uid: p.uid, devicePub: p.devicePub,
         tenantId: p.tenantId, workspaceKind: p.workspaceKind,

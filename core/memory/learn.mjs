@@ -135,6 +135,7 @@ const BILLING_STOP_CODES = new Set([
   'plus_update_waiting',
   'sso_required',
   'actor_proof_required',
+  'actor_proof_invalid',
   'credit_exhausted',
   'insufficient_balance',
   'monthly_limit',
