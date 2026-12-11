@@ -100,7 +100,7 @@ import { buildSendRow, buildPostRow, decideFire, sendArgs, decorateScheduled, ad
 import { createCompactionScheduler, idleCompactionGuards } from './compaction-scheduler.mjs';
 import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, botCompactPlan, validContextBase,
   validContextLimit, contextLimitWindow, botRebuildTokens } from './compaction-settings.mjs';
-import { agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
+import { PLUS_BACKEND_ID, agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries, withoutSummaries, summaryOf } from './compaction-history.mjs';
 import { sessionListPresentation, createListDeltas } from './session-list-delta.mjs';
@@ -12204,7 +12204,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
   turn.ac.signal.addEventListener('abort', () => { turn.stops ??= captureStops(turn); touchCard(turn); }, { once: true });
   // Plus のモデルで答えるメンバーのターンで、始める時点で証が引けない（札が無い・切れた・再起動で台帳が空）ときは、止まったときに
   // スレッドへ出す名前を先に引いておく（makeEmit の turnResult は同期で書き換える。証が引けるふつうのターンでは名簿を読まない）
-  if (turn.actor && backend.id === 'pleiad-agent' && !actorProofs.resolve(turn.actor.proofRef, { tenantId: turn.actor.workspace, uid: turn.actor.uid })) {
+  if (turn.actor && backend.id === PLUS_BACKEND_ID && !actorProofs.resolve(turn.actor.proofRef, { tenantId: turn.actor.workspace, uid: turn.actor.uid })) {
     void cardRoster.nameOf(turn.actor.workspace, turn.actor.uid).then(name => { turn.actorName = name; }).catch(() => {});
   }
   if (hooks.signal?.aborted) turn.ac.abort();
