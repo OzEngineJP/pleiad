@@ -184,6 +184,10 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   const stoppedKeys = new Set();   // 止めたスレッド（canStart の同期の判定用。人が書いたら外す）
   const failedKeys = new Set();    // 最後のターンが失敗で終わったスレッド
   const followers = new Map();     // sessionId → その会話のターンが終わったら、ほかの bot に聞かせる処理（@ の無い人の投稿）
+  // `チャンネル\n投稿\nbot` → 承認待ち（channels.wake）にした bot の @ の払い手（B1-3）。承認の後に起こすターンはこの人で動かす
+  // （承認までに呼んだターンが終わっても、オーナーに付け替えない）。古いものから捨てる
+  const heldActors = new Map();
+  const HELD_ACTORS_MAX = 200;
   // 休みは bot ごと（候補の組で決まる）。ファイルにも書くので、開き直しても休みと送信待ちが残る
   const resting = createResting({ now, dir: channels?.dir ?? (host?.dataDir ? path.join(host.dataDir, 'channels') : null), onChange: (botId) => { void restingChanged(botId); } });
   const reactionWakes = new Map();   // `投稿|付けた人` → 起こした時刻（短い間の重ね押しを 1 回にまとめる）
@@ -191,7 +195,8 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   let closed = false;
 
   const rt = () => host?.runtime;
-  // ターンの払い手（B1-3。使用量と課金を頼んだ人で数えるため。権限は狭めない）。{ uid, workspace } か null（オーナー）
+  // ターンの払い手（B1-3。使用量と課金を頼んだ人で数えるためだけ）。{ uid, workspace } か null（オーナー）。
+  // できることは払い手で変えない（組織のワークスペースの bot のターンは、払い手に関係なく PC 全体の書く操作と bot の管理をしない。core/ops/workspace-scope.mjs）
   const ownerUidOf = () => { try { const v = host?.ownerUid?.(); return typeof v === 'string' && v ? v : null; } catch { return null; } };
   /** 人の投稿・リアクションの払い手: オーナーと分かっている uid と違う人が、ワークスペースのあるチャンネルで書いたときだけ。オーナー・uid の無い人・オーナーが分からないときは null */
   const humanActor = (author, channel) => {
@@ -589,6 +594,9 @@ ${text}`;
       const unique = [...new Set(targets)];
       const held = new Set(extra.hold ?? []);
       const bySession = extra.bySession ?? (kind === 'bot' ? post.turn?.sessionId ?? null : kind === 'agent' ? post.author?.sessionId ?? null : null);
+      // 承認待ちに回した bot（channels.post の hold・下の強さの確認）は、今の払い手を控えておく。承認が来るころには呼んだターンが終わっていることがある
+      const heldPayer = () => (extra.actor !== undefined ? actorFromArgs(actorArgs(extra.actor)) : liveActorOf(bySession));
+      if (kind !== 'human') for (const id of held) rememberHeldActor(channel.id, post.id, id, heldPayer());
       const returnCallers = extra.returnCallers instanceof Set ? extra.returnCallers : null;
       // 確認を通っていない bot の投稿（返事の @）は、動くモードが自分より強い bot を起こさない。起こさなかったことを知らせる
       if (ownBot && !extra.checked) {
@@ -599,6 +607,7 @@ ${text}`;
         for (const botId of unique) {
           if (held.has(botId) || !(await strongerThan(botId, ownBot))) continue;
           held.add(botId);
+          rememberHeldActor(channel.id, post.id, botId, heldPayer());
           // 今のターンの呼び出し元への返事なら、知らせを出さず returnReply に任せる
           if (returnCallers?.has(botId)) continue;
           const callerHosts = await callerHostsOf();
@@ -692,8 +701,20 @@ ${text}`;
     if (!asked) return { woken: false, reason: 'notMentioned' };
     const threadId = channel.kind === 'dm' ? (post.threadId ?? null) : (post.threadId ?? post.id);
     if (await threadStopped(channel.id, threadId)) return { woken: false, reason: 'stopped' };
-    await untilApproval(onApproval => wake({ botId, channel, threadId, post, approved: true, onApproval }));
+    // 承認待ちにしたときの払い手で起こす（控えが無ければ、投稿から決める）
+    const heldKey = heldActorKey(channel.id, post.id, botId);
+    const actor = heldActors.has(heldKey) ? heldActors.get(heldKey) : undefined;
+    heldActors.delete(heldKey);
+    await untilApproval(onApproval => wake({ botId, channel, threadId, post, approved: true, onApproval, actor }));
     return { woken: true };
+  }
+
+  function heldActorKey(channelId, postId, botId) { return `${channelId}\n${postId}\n${botId}`; }
+  function rememberHeldActor(channelId, postId, botId, payer) {
+    const key = heldActorKey(channelId, postId, botId);
+    heldActors.delete(key);
+    heldActors.set(key, payer ?? null);
+    while (heldActors.size > HELD_ACTORS_MAX) heldActors.delete(heldActors.keys().next().value);
   }
 
   /**
@@ -1188,8 +1209,9 @@ ${text}`;
    * 1 体の bot を、この投稿で起こす（届ける前の出来事を保存してから配る）。届けたら { sessionId, itemId }、配らなかったら null。
    * heard: @ の無い人の投稿を、宛先でない bot に聞こえた投稿として届ける。休憩中なら知らせずに配らない。
    * talkingTo: 聞こえた投稿が誰との話の続きか（bot の id。自分なら残さない）
-   * actor: 起きるターンの払い手（B1-3）。人の投稿では書いた人から決める（オーナーでない人なら { uid, workspace }）。
-   *   bot・AI の投稿では、呼び手が渡したもの（ターンの終わりの返事・返事の包みはそのターンの払い手）か、無ければ呼んだ会話の走っているターンの払い手を継ぐ。ルーティン・システムはオーナー
+   * actor: 起きるターンの払い手（B1-3。null はオーナー）。呼び手が渡したもの（ターンの終わりの返事・返事の包みはそのターンの払い手、
+   *   送信待ちの配り直しは積んだときの払い手、承認の後に起こす bot は承認待ちにしたときの払い手）が正。
+   *   渡されなければ、人の投稿は書いた人から決め（オーナーでない人なら { uid, workspace }）、bot・AI の投稿は呼んだ会話の走っているターンの払い手を継ぐ。ルーティン・システムはオーナー
    */
   async function wake({ botId, channel, threadId, post, bySession = null, returnCallers = null, approved = false, heard = false, talkingTo = null, nextAction = false, mode = null, kind = null, routineId = null, replyFrom = null, fromChannelId = null, onApproval, onSession = null, actor = undefined }) {
     const args = { botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, replyFrom, fromChannelId, onApproval, onSession, actor };
@@ -1202,8 +1224,8 @@ ${text}`;
     const bot = await getBot(botId);
     if (!bot) return null;
     const authorKind = post?.author?.kind;
-    const payer = authorKind === 'human' ? humanActor(post.author, channel)
-      : actor !== undefined ? actorFromArgs(actorArgs(actor))
+    const payer = actor !== undefined ? actorFromArgs(actorArgs(actor))
+      : authorKind === 'human' ? humanActor(post.author, channel)
         : authorKind === 'bot' || authorKind === 'agent' ? liveActorOf(bySession) : null;
     const paid = payer ? { actor: payer } : {};
     // 使用量の上限で休憩中なら、まず候補を見直す（使用量の読みが古いだけで解けることがある）。
@@ -1234,6 +1256,7 @@ ${text}`;
       ]);
       const hold = wakeHoldReason(false, targetHosts, callerHosts);
       if (hold) {
+        rememberHeldActor(channel.id, post.id, botId, payer);   // 承認の後（wakePost）も、この払い手で起こす
         if (!returnCallers?.has(botId)) {
           await announceHeld(channel, post, botId, authorKind === 'bot' ? post.author.botId : null, hold);
         }
@@ -1606,7 +1629,7 @@ ${text}`;
       if (!post || post.deletedAt) continue;
       const channel = await channels.get({ channelId: item.channelId }).catch(() => null);
       if (!channel || channel.archivedAt) continue;
-      // 払い手は積んだときのもの（人の投稿は wake が書いた人から決め直す。同じ結果になる）
+      // 払い手は積んだときのもの（item.actor が正。人の投稿でも、書いた人やオーナーの今の値から決め直さない）
       await wake({ botId: item.botId, channel, threadId: item.threadId, post, actor: item.actor ?? null,
         ...(item.replyFrom ? { replyFrom: item.replyFrom } : {}), ...(item.fromChannelId ? { fromChannelId: item.fromChannelId } : {}) });
     }

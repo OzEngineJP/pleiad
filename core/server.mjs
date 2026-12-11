@@ -7214,10 +7214,12 @@ const workspaceOperations = createWorkspaceOperations({
 const opsActorWorkspace = async (actor, op) => actor?.by === 'agent' && actor.sessionId
   ? await conversationWorkspaceId(actor.sessionId) : await desktopWorkspaceId({ wait: op?.id === 'sessions.new' });
 // 共有ホストのメンバーのターンで動く AI か（B1(b): PC 全体の設定を変える ops を断るため）。
-// 共有中の組織の会話で持ち主の動いているターンが確認できないときは安全側（メンバー側）に倒す
+// 共有中の組織の会話で持ち主の動いているターンが確認できないときは安全側（メンバー側）に倒す。
+// bot の会話は払い手で分けない（B1-3: 払い手は料金・使用量のためだけ。組織の bot のターンは下の opsActorIsOrgBotTurn が払い手に関係なく断る）
 const opsActorIsNonOwner = async (actor, workspaceId) => {
   if (actor?.by !== 'agent' || !actor.sessionId) return false;
   const sid = actor.sessionId;
+  if (await botSession(sid).catch(() => false)) return false;
   if (sharedTurns.get(sid)) return true;
   const live = runtime.turns.get(sid);
   if (live) return Boolean(live.actor);
@@ -7225,6 +7227,16 @@ const opsActorIsNonOwner = async (actor, workspaceId) => {
   return Boolean(workspaceId && (SHARED_HOST_DECLARED || testSharedHost) && (sharedTurns.isShared(workspaceId) || sharedTurns.isRemoved(workspaceId) ||
     // 組織のクラウドのホストは、その組織の会話がすべて共有の対象
     cloudRuntime.tenantId?.toLowerCase() === String(workspaceId).toLowerCase()));
+};
+// 組織のワークスペースの bot の会話のターンで動く AI か（B1-3: PC 全体の書く操作と bot の管理を、頼んだ人・払う人に関係なく断るため）。
+// 会話の所が分からないときは bot の持ち主のワークスペースで見る。個人のワークスペースの bot は今までどおり
+const opsActorIsOrgBotTurn = async (actor, workspaceId) => {
+  if (actor?.by !== 'agent' || !actor.sessionId || !botHost) return false;
+  const sb = await botHost.opsDeps().botOfSession(actor.sessionId).catch(() => null);
+  if (!sb) return false;
+  if (workspaceId) return true;
+  const bot = sb.botId ? await botHost.opsDeps().bots.get({ botId: sb.botId }).catch(() => null) : null;
+  return Boolean(bot?.workspaceId);
 };
 
 const opsConversations = {
@@ -9194,7 +9206,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
       // nonOwner: 共有ホストのメンバーは、入っていないワークスペースの会話を名指したら断る（オーナーは断らない）
       narrow: createFixedScopeNarrow({ workspaceId, delegation, access: conversationWorkspaceAccess, belongings: opsBelongings, statusesFor: opsStatusesFor, nonOwner, locale: lng }) } : {
       narrow: createOpsNarrow({ locale: lng, access: conversationWorkspaceAccess, sessionsFor: opsSessionsFor, appFor: opsAppIn, statusesFor: opsStatusesFor,
-        delegation, workspaceOfActor: opsActorWorkspace, belongings: opsBelongings, isNonOwner: opsActorIsNonOwner,
+        delegation, workspaceOfActor: opsActorWorkspace, belongings: opsBelongings, isNonOwner: opsActorIsNonOwner, isOrgBotTurn: opsActorIsOrgBotTurn,
         // conversationWorkspaceAccess は記録に無い会話を個人に数える。無い会話を名指した個人の AI も、チームの AI と同じ SESSION_NOT_FOUND で断る
         sessionExists: async (id) => (await conversationWorkspaceLookup(id)).found }),
     }),

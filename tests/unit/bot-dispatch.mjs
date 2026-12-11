@@ -427,8 +427,8 @@ export default async function (t) {
       {
         const MEMBER = { uid: 'u_member', workspace: 'ws_team' };
         // 本物のサーバーと同じく、始まったターンは走っているターンの表に載り（actor は runTurn のサーバーの中の引数から）、turnExtras を受け取る
-        const payerWorld = (steerKind = 'none', { owner = 'u_owner', workspace = 'WS_TEAM' } = {}) => {
-          const w = world(steerKind, { more: true });
+        const payerWorld = (steerKind = 'none', { owner = 'u_owner', workspace = 'WS_TEAM', modes = null } = {}) => {
+          const w = world(steerKind, { more: true, modes });
           w.host.ownerUid = () => owner;
           if (workspace) w.channel.workspaceId = workspace; else delete w.channel.workspaceId;
           w.lives = [];
@@ -542,6 +542,60 @@ export default async function (t) {
             same(actorOfArgs(w.started[0].args), MEMBER) && same(actorOfArgs(lynx), MEMBER) && same(item?.actor, MEMBER),
           JSON.stringify({ owl: actorOfArgs(w.started[0].args), lynx: actorOfArgs(lynx), item }));
           w.d.stop();
+        }
+
+        // メンバーが払う bot が強い bot を @ して承認待ちになった: 承認までに呼んだターンが終わっても、起きたターンはメンバーが払う
+        const ASK = { id: 'default', label: '都度確認', scope: 'workspace', autonomy: 'ask' };
+        const FULL = { id: 'bypass', label: '全部自動', scope: 'full', autonomy: 'never' };
+        for (const [n, label, extra] of [
+          [1, 'channels.post の hold（承認カード）', { hold: ['b_2'], checked: true, bySession: 's1' }],
+          [2, '強さの確認を通っていない返事の @', { bySession: 's1' }],
+        ]) {
+          const w = payerWorld('none', { modes: { b_1: ASK, b_2: FULL } });
+          w.turns.delete('s1');
+          const ask = humanPost(`p_held_${n}`, 'u_member', '@Owl Lynx に頼んで');
+          w.posts.push(ask);
+          await w.d.onPosted(ask, w.channel);
+          await until(() => w.ready === 1, { label: `メンバーの投稿で Owl が起きる（${label}）` });
+          w.threads['c_1/p_root'].sessions.b_2 = 's_b';
+          w.sessions.s_b = { bot: { botId: 'b_2', kind: 'thread', channelId: 'c_1', threadId: 'p_root', memRev: 0, snapshotDue: false, delivered: [], postCursor: 'p_root' } };
+          const call = { id: `p_held_call_${n}`, channelId: 'c_1', threadId: 'p_root', author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx 調べて', mentions: ['b_2'], at: 2600, reactions: {} };
+          w.posts.push(call);
+          await w.d.onPosted(call, w.channel, extra);
+          await tick();
+          const heldNow = !w.started.some((s) => s.args.sessionId === 's_b');
+          await w.finish(w.lives[0]);   // 承認が来る前に、呼んだ Owl のターンは終わる
+          await tick();
+          const woken = await w.d.wakePost({ channelId: 'c_1', postId: call.id, botId: 'b_2' });
+          await until(() => w.started.some((s) => s.args.sessionId === 's_b'), { label: `承認の後に Lynx が起きる（${label}）` });
+          const lynx = w.started.find((s) => s.args.sessionId === 's_b').args;
+          const item = (await w.d.inbox.list({ sessionId: 's_b' })).find((i) => i.postId === call.id);
+          t.ok(`B1-3: メンバーが払う bot の @強い bot → 承認 → 起きたターンの actorUid がメンバー（${label}）`,
+            heldNow && woken.woken === true && same(actorOfArgs(lynx), MEMBER) && same(item?.actor, MEMBER),
+          JSON.stringify({ heldNow, woken, lynx: actorOfArgs(lynx), item }));
+          w.d.stop();
+        }
+
+        // 休みの送信待ちを配り直すとき、人の投稿の払い手は積んだときの item.actor のまま（書いた人・オーナーの今の値から決め直さない）
+        {
+          const w = payerWorld('none', { owner: null });   // 積んだ後に Plus から抜けた（オーナーの uid が分からない）
+          w.turns.delete('s1');
+          const post = humanPost('p_requeue_m', 'u_member', '@Owl 休みの間の依頼');
+          w.posts.push(post);
+          await fs.mkdir(w.d.channels.dir, { recursive: true });
+          await fs.writeFile(path.join(w.d.channels.dir, 'resting.json'), JSON.stringify({ version: 1, bots: { b_1: { until: Date.now() - 1000, places: ['c_1/p_root'] } },
+            waiting: [{ id: 'rq_requeue', botId: 'b_1', channelId: 'c_1', threadId: 'p_root', postId: post.id, at: 1, actor: MEMBER }] }));
+          const first = w.d;
+          const d2 = createDispatcher({ channels: first.channels, bots: first.bots, memory: first.memory, host: first.host });
+          w.d = d2;   // payerWorld の runTurn は w.d の turnExtras を呼ぶ
+          await d2.start();
+          await until(() => w.started.length === 1, { label: '起動の見直しで送信待ちを配る（払い手）' });
+          const item = (await d2.inbox.list({ sessionId: 's1' })).find((i) => i.postId === post.id);
+          t.ok('B1-3: 送信待ちの配り直しは、積んだときの払い手（item.actor）で起こす。人の投稿でも決め直さない',
+            same(actorOfArgs(w.started[0].args), MEMBER) && same(item?.actor, MEMBER),
+          JSON.stringify({ args: actorOfArgs(w.started[0].args), item }));
+          d2.stop();
+          first.stop();
         }
       }
       // U-3-3b 後続（review 2・5・6・8・9）: 部分失敗での予約の戻し・予約の掃除が投げても止めない・モードの別名・片付けの失敗のログ・bot 同士の呼び出しの 0 台
