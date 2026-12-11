@@ -119,7 +119,8 @@ export function wireLists() {
   // 画面に出している会話の行を、一覧を閉じている間も手元に置く（スレッドの札・通知の行き先・承認待ちの題など。web/session-list-sync.mjs）
   app.ensureListRows = createListRowsEnsure({
     remember: app.rememberListKeep,
-    partial: () => app.sessionList?.partial() ?? false,
+    // 小さい一覧に加え、広い画面の一覧（脇に出ない委譲された子を外したもの）でも、無い行は keep に足して頼み直す
+    partial: () => app.sessionList?.trimmed() ?? false,
     has: id => app.state.sessions.some(row => row.id === id),
     refresh: () => app.sessionList.refresh({ listedOnly: true }),
   });

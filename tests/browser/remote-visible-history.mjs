@@ -372,7 +372,7 @@ async function run() {
     });
     expectVisibleHistory(listOpen, ids, [0]);
     expectNoArchiveContent(listOpen);
-    assert.ok(listCalls(listOpen).some(row => !('window' in (row.args ?? {}))), 'opening the list must ask for the whole list');
+    assert.ok(listCalls(listOpen).some(row => !('window' in (row.args ?? {})) && row.args?.listed === true), 'opening the list must ask for the whole listed list');
     // 大きさ（バイト数）の大小は比べない: 返事の本体は別の HTTP（/bulk/）で届き、CDP の受信量の記録がシーンの終わりに間に合うかは環境で揺れる。
     // 全体の一覧は「窓を付けずに頼む」ことと、古い会話の行が描かれること（上の waitFor）で確かめる。小さい一覧は大きな返事を要らない
     assert.ok(!initial.http.some(row => row.path === '/bulk/' && row.command === 'listSessions'), 'the small list must not need a large reply');
@@ -566,7 +566,45 @@ async function run() {
     }
     assert.deepEqual(chat.requests.filter(row => row.name === 'watchSession' && row.args?.threadId), [], 'a thread subscription was opened for the chat');
     assert.deepEqual(chat.reads.filter(row => ids.includes(row.sessionId)), [], 'host opened an unrelated transcript');
-    console.log('remote visible history: initial, list open, reconnect, foreground, list, scroll, detail, back, wide, reopened, thread and chat scenes passed');
+
+    // 広い画面（脇の一覧が初めから見える）で開き直す: 一覧は最初から全部を頼むが、脇に出ない行（親が一覧にある委譲された子・孫）は送らない
+    const widePage = await browser.newPage({ viewport: { width: 1350, height: 900 }, locale: 'en' });
+    await widePage.addInitScript(() => {
+      // 大きい返事（/bulk/）は WS の外で届くので、本文をここで控える（画面の動きは変えない）
+      const original = window.fetch.bind(window);
+      window.__bulkBodies = [];
+      window.fetch = async (...args) => {
+        const res = await original(...args);
+        const url = String(args[0]?.url ?? args[0]);
+        if (url.includes('/bulk/')) window.__bulkBodies.push({ id: url.split('/').at(-1), text: await res.clone().text() });
+        return res;
+      };
+    });
+    const wideCapture = await record(widePage, log);
+    const wideStart = await wideCapture.scope(async scene => {
+      await widePage.goto(`${proxy.url}#pleiad/chats/${ids.longChat}`);
+      await widePage.locator('#groups .row', { hasText: 'Fixture archive 0' }).first().waitFor({ state: 'visible' });
+      await waitReply(scene, 'listSessions');
+      await pause(800); // wait: let a wrongly issued second list request arrive
+    });
+    const wideLists = listCalls(wideStart);
+    // 一覧の返事だけを見る（/bulk/ に置かれた返事は、WS の返事の bulk の番号で本文と結ぶ）
+    const bulkIds = new Set(wideLists.map(row => JSON.parse(row.reply?.raw ?? '{}').bulk?.split('/').at(-1)).filter(Boolean));
+    const bulkBodies = (await widePage.evaluate(() => window.__bulkBodies)).filter(body => bulkIds.has(body.id)).map(body => body.text);
+    const sentRows = [...wideLists.map(row => row.reply?.data), ...bulkBodies.map(text => JSON.parse(text))]
+      .flatMap(data => (Array.isArray(data) ? data : data?.rows) ?? []);
+    // 大きさは比べず、記録だけ出す（直す前との比べは PR に書く）
+    console.log(`remote visible history: wide start sent ${sentRows.length} list rows (${wideLists.reduce((sum, row) => sum + (row.reply?.bytes ?? 0), 0)} bytes over WS, ${bulkBodies.reduce((sum, text) => sum + Buffer.byteLength(text), 0)} bytes over /bulk/)`);
+    assert.ok(wideLists.length >= 1 && wideLists.every(row => !('window' in (row.args ?? {}))), `the wide screen must ask for the whole list: ${JSON.stringify(wideLists.map(row => row.args))}`);
+    assert.ok(wideLists.every(row => row.args?.listed === true), `the wide screen must ask only for the listed rows: ${JSON.stringify(wideLists.map(row => row.args))}`);
+    const sentIds = new Set(sentRows.map(row => row.id));
+    assert.ok([ids[0], ids[1], ids.longChat, ...ids.archive].every(id => sentIds.has(id)), `the listed rows must all be sent (${sentIds.size} sent)`);
+    const hiddenSent = [...ids.slice(2), grand.sessionId].filter(id => sentIds.has(id));
+    assert.deepEqual(hiddenSent, [], `delegated children that the list does not show were sent (${hiddenSent.length} of ${ids.length - 1})`);
+    assert.ok(await widePage.locator('#groups .row', { hasText: 'Fixture parent' }).first().isVisible(), 'the parent row is listed');
+    assert.equal(await widePage.locator('#groups .row', { hasText: 'Fixture child 2' }).count(), 0, 'a delegated child is not listed');
+    await widePage.close();
+    console.log('remote visible history: initial, list open, reconnect, foreground, list, scroll, detail, back, wide, reopened, thread, chat and wide start scenes passed');
   } finally {
     await browser?.close();
     await device?.closeAll();
