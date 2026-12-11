@@ -3091,37 +3091,51 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .cbox[data-pill] > .composer-ghost{--pill-pl:calc(48px - 40px * var(--pill-t));padding:calc(13px - 4px * var(--pill-t)) var(--pill-pl) 3px}
   .cbox[data-pill] > .composer-ghost.touch{padding-right:48px}
 }
-/* 画面の履歴（戻る・進む・履歴）。PC は 40px の帯の、紙の左端の上。モバイルは ≡ の隣の浮く丸 */
-.fnh-bar{position:fixed;z-index:35;top:5px;left:calc(var(--side-w) + 8px);display:flex;align-items:center;gap:4px;height:30px;-webkit-app-region:no-drag}
+/* 画面の履歴（戻る・進む・履歴）。PC は 40px の帯の、紙の左端の上。モバイルは ≡ の直後（同じ頭の行）の ‹ */
+.fnh-bar{position:fixed;z-index:35;top:5px;left:calc(var(--side-w) + 8px);display:flex;align-items:center;gap:2px;height:30px;-webkit-app-region:no-drag}
 :root.side-closed .fnh-bar{left:60px}
 :root.mac.side-closed .fnh-bar{left:80px}
 .fnh-btn{width:30px;height:30px;padding:0;display:grid;place-items:center;border-radius:50%;background:transparent;color:var(--ink-weak);cursor:pointer;-webkit-app-region:no-drag;transition:background var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out),opacity var(--dur-fast) var(--ease-out)}
-.fnh-btn:hover{background:var(--surface-2);color:var(--ink)}
-.fnh-btn[aria-disabled=true]{opacity:.32;cursor:default}
+.fnh-btn:hover,.fnh-list[aria-expanded=true]{background:var(--surface-2);color:var(--ink)}
+/* 押せないときの薄さは共通のボタン（.btn:disabled）と同じ */
+.fnh-btn[aria-disabled=true]{opacity:.4;cursor:default}
 .fnh-btn[aria-disabled=true]:hover{background:transparent;color:var(--ink-weak)}
 .fnh-btn .i{width:16px;height:16px}
-.fnh-pop{position:fixed;z-index:50;padding:6px;max-height:min(600px,calc(100vh - 48px));overflow:hidden}
-.fnh-listbox{max-height:min(588px,calc(100vh - 60px));overflow-y:auto;overscroll-behavior:contain}
-.fnh-day{padding:8px 10px 4px;font-size:var(--fs-xs);line-height:1.4;color:var(--ink-weak)}
-.fnh-item{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:7px 10px;border-radius:var(--r-m);background:transparent;color:var(--ink);text-align:left;cursor:pointer}
-.fnh-item:hover,.fnh-item:focus-visible{background:var(--surface-hover)}
-.fnh-item:focus-visible{outline:none}
-.fnh-kind{width:22px;height:22px;display:grid;place-items:center;flex:none;color:var(--ink-weak)}
+/* 一覧の箱の余白・角は共通の .pop のまま。行の角は共通のメニューの行（.pop .li）と同じ --r-s */
+.fnh-pop{position:fixed;z-index:50;max-height:min(600px,calc(100vh - 48px));overflow:hidden}
+.fnh-listbox{max-height:min(584px,calc(100vh - 64px));overflow-y:auto;overscroll-behavior:contain}
+.fnh-day{padding:10px 8px 4px;font-size:var(--fs-xs);line-height:1.4;letter-spacing:.06em;color:var(--ink-weak)}
+.fnh-group:first-child .fnh-day{padding-top:4px}
+.fnh-item{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:6px 8px;border-radius:var(--r-s);background:transparent;color:var(--ink);text-align:left;cursor:pointer}
+.fnh-item:hover{background:var(--surface-hover)}
+/* キーで選んだ行は、面ではなく内側の青い輪で示す（現在の行の面と重ねても見分けられる） */
+.fnh-item:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+.fnh-kind{width:16px;height:16px;display:grid;place-items:center;flex:none;color:var(--ink-weak)}
 .fnh-kind .i{width:15px;height:15px}
 .fnh-hash{font-size:15px;font-weight:700;line-height:1}
 .fnh-text{flex:1;min-width:0;display:grid;gap:1px}
 .fnh-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs);line-height:1.35}
-.fnh-sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-xs);line-height:1.35;color:var(--ink-weak)}
+.fnh-sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-s);line-height:1.35;color:var(--ink-weak)}
 .fnh-tick{width:16px;flex:none;color:var(--ink-blue);opacity:0}
 .fnh-tick .i{width:14px;height:14px}
 .fnh-item[aria-current=page]{background:var(--surface-sel)}
 .fnh-item[aria-current=page] .fnh-tick{opacity:1}
-.fnh-mobile-back{position:fixed;z-index:32;top:calc(8px + env(safe-area-inset-top,0px));left:56px;width:44px;height:44px;padding:0;display:none;place-items:center;border-radius:50%;background:var(--surface-float);color:var(--ink);box-shadow:0 2px 10px var(--shadow);cursor:pointer;touch-action:manipulation}
-.fnh-mobile-back .i{width:20px;height:20px}
+/* 狭い画面の ‹ は ≡ の直後に入る（frame-nav-history.mjs の placeMobileButton）。大きさ・色は隣の ≡ と同じ共通の .btn.btn-icon と
+   頭の行の規則に任せ、ここでは決めない。浮いた頭（会話・スレッド）では ≡ と同じ浮く面に載せ、影は付けない */
+.fnh-mobile-back{flex:none;display:none;place-items:center;padding:0;touch-action:manipulation}
+:is(main > .top,.ch-thread .th-top) > .fnh-mobile-back{background:var(--surface-float);box-shadow:none}
+:is(main > .top,.ch-thread .th-top) > .fnh-mobile-back:hover{background:var(--surface-float-hover)}
+/* ≡ が見つからない画面だけ、左上に浮かせる（≡ の 44px の丸の右） */
+body > .fnh-mobile-back{position:fixed;z-index:32;top:calc(8px + env(safe-area-inset-top,0px));left:56px;width:44px;height:44px;border-radius:50%;background:var(--surface-float)}
+body > .fnh-mobile-back:hover{background:var(--surface-float-hover)}
+body > .fnh-mobile-back .i{width:20px;height:20px}
 .fnh-veil{position:fixed;inset:0;z-index:44;background:var(--surface-veil)}
-.fnh-sheet{position:fixed;left:0;right:0;bottom:0;z-index:45;max-height:72dvh;padding:6px 10px max(14px,env(safe-area-inset-bottom,0px));border-radius:var(--r-l) var(--r-l) 0 0;background:var(--surface-0);box-shadow:0 -8px 28px var(--shadow);animation:sheet-in var(--dur) var(--ease-out)}
-.fnh-sheet .fnh-listbox{max-height:calc(72dvh - 34px)}
-.fnh-sheet .fnh-item{min-height:56px}
+.fnh-sheet{position:fixed;left:0;right:0;bottom:0;z-index:45;display:flex;flex-direction:column;max-height:75dvh;padding:8px 10px max(14px,env(safe-area-inset-bottom,0px));border-radius:var(--r-l) var(--r-l) 0 0;background:var(--surface-0);box-shadow:0 -8px 28px var(--shadow);animation:sheet-in var(--dur) var(--ease-out)}
+.fnh-sheet .fnh-listbox{flex:1;min-height:0;max-height:none}
+.fnh-sheet .fnh-item{min-height:52px;padding:6px 10px}
+.fnh-sheet .fnh-title{font-size:var(--fs-ui)}
+.fnh-sheet :is(.fnh-sub,.fnh-day){font-size:var(--fs-meta)}
+.fnh-sheet .fnh-kind,.fnh-sheet .fnh-kind .i{width:18px;height:18px}
 @media (max-width:700px){.fnh-mobile-back:not([hidden]){display:grid}.fnh-bar{display:none}}
 @media (min-width:701px){.fnh-mobile-back,.fnh-veil,.fnh-sheet{display:none!important}}
 :root:not(.desktop) .fnh-bar{display:none}

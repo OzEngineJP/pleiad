@@ -184,10 +184,40 @@ export function createFrameNavHistory({ plusBrowser, describeRoute, navigate }) 
     document.title = title ? `${title} · Pleiad` : 'Pleiad';
   }
 
+  // 狭い画面の ‹ は、見えている ≡ の直後（同じ頭の行）に置く。浮かせて重ねると、≡ の右の題に被る。
+  // ≡ が見つからない画面だけ、body の直下で左上に浮かせる
+  const narrow = globalThis.matchMedia?.('(max-width:700px)');
+  function visibleOpener() {
+    const openers = [...document.querySelectorAll('.side-opener')]
+      .filter(node => !node.closest('#sidebar') && node.getClientRects().length > 0);
+    if (openers.length < 2) return openers[0] ?? null;
+    const hit = openers.find(node => {
+      const rect = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+    });
+    return hit ?? openers.at(-1);
+  }
+  function placeMobileButton() {
+    if (!buttonsVisible) return;
+    const opener = narrow?.matches ? visibleOpener() : null;
+    if (opener) { if (mobileButton.previousElementSibling !== opener) opener.after(mobileButton); }
+    else if (mobileButton.parentElement !== document.body) document.body.append(mobileButton);
+  }
+  let placeFrame = 0;
+  // 頭の行が描き直されて ‹ が外れたとき、浮かせた仮の位置にいるときは、次の描画で置き直す
+  const placeWatch = buttonsVisible && typeof MutationObserver === 'function' ? new MutationObserver(() => {
+    if (placeFrame || mobileButton.hidden || !narrow?.matches || (mobileButton.isConnected && mobileButton.parentElement !== document.body)) return;
+    placeFrame = requestAnimationFrame(() => { placeFrame = 0; if (!mobileButton.hidden) placeMobileButton(); });
+  }) : null;
+  placeWatch?.observe(document.body, { childList: true, subtree: true });
+  narrow?.addEventListener?.('change', () => paint());
+
   function paint() {
     if (backButton) backButton.setAttribute('aria-disabled', String(!canBack()));
     if (fwdButton) fwdButton.setAttribute('aria-disabled', String(!canForward()));
-    paintShown(mobileButton, canBack() && !sheetOpen);
+    const mobileShown = canBack() && !sheetOpen;
+    if (mobileShown) placeMobileButton();
+    paintShown(mobileButton, mobileShown);
     if (popOpen) paintPop();
     if (sheetOpen) paintSheet();
   }
@@ -394,6 +424,6 @@ export function createFrameNavHistory({ plusBrowser, describeRoute, navigate }) 
     canBack, canForward, notePopstate, writeHash, noteRoute, captureScroll, restoreScroll,
     closeOverlays: () => { closePop(false); closeSheet(false); },
     sheetOpen: () => sheetOpen,
-    dispose: () => { host.remove(); mobileButton.remove(); veil.remove(); sheet.remove(); },
+    dispose: () => { placeWatch?.disconnect(); cancelAnimationFrame(placeFrame); host.remove(); mobileButton.remove(); veil.remove(); sheet.remove(); },
   };
 }
