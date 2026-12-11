@@ -81,6 +81,8 @@ class HostActivity : ComponentActivity() {
             WebViewClient.ERROR_UNKNOWN, WebViewClient.ERROR_HOST_LOOKUP, WebViewClient.ERROR_CONNECT,
             WebViewClient.ERROR_IO, WebViewClient.ERROR_TIMEOUT,
         )
+        /** What the host's page may capture: the microphone (voice / channel call) and the camera (channel call). */
+        private val CAPTURE_RESOURCES = setOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE, PermissionRequest.RESOURCE_VIDEO_CAPTURE)
 
         private fun mimeTypeForDownload(fileName: String, reported: String?): String? {
             if (reported?.equals("application/octet-stream", ignoreCase = true) != true) return reported
@@ -120,13 +122,20 @@ class HostActivity : ComponentActivity() {
         notifyPermissionCallback?.invoke(granted)
         notifyPermissionCallback = null
     }
-    /** The page's microphone request (a voice call) waits here for the system's RECORD_AUDIO answer. */
-    private var micRequest: PermissionRequest? = null
-    private val askMicPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val req = micRequest
-        micRequest = null
-        if (granted) req?.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) else req?.deny()
+    /** The page's microphone / camera request (a voice call, a channel call) waits here for the system's answer. */
+    private var mediaRequest: PermissionRequest? = null
+    private val askMediaPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
+        val req = mediaRequest ?: return@registerForActivityResult
+        mediaRequest = null
+        // Read the answer back from the system: a dismissed prompt returns an empty map, which is not a yes.
+        if (missingMediaPermissions(req.resources).isEmpty()) req.grant(req.resources) else req.deny()
     }
+    /** The system permissions a page's capture resources need that this app does not hold yet. */
+    private fun missingMediaPermissions(resources: Array<String>): Array<String> = resources.map {
+        if (it == PermissionRequest.RESOURCE_VIDEO_CAPTURE) Manifest.permission.CAMERA else Manifest.permission.RECORD_AUDIO
+    }.distinct().filter {
+        ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+    }.toTypedArray()
     private val plus get() = (application as PleiadApp).plus
     private val statusListener: (String, LinkStatus) -> Unit = { id, s -> if (id == hostId) runOnUiThread { pushStatus(s) } }
     private val plusListener: () -> Unit = { runOnUiThread { pushAccount() } }
@@ -236,7 +245,10 @@ class HostActivity : ComponentActivity() {
             // New windows (target=_blank, window.open) come to onCreateWindow; only on a tap (isUserGesture)
             setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = false
-            mediaPlaybackRequiresUserGesture = true
+            // The channel call plays each peer's voice from an <audio autoplay> fed a MediaStream that arrives after the
+            // tap that joined. With a gesture required, Chromium keeps such an element paused (no exemption for streams),
+            // so the other side was never heard. The page is the host's own; let it play.
+            mediaPlaybackRequiresUserGesture = false
         }
         // The page never scrolls as a whole (only #log and the like inside it). With a fractional density the layout viewport
         // rounds up to whole CSS px, so the WebView's own scroll range can exceed its size by a physical px or two: the View's
@@ -318,22 +330,22 @@ class HostActivity : ComponentActivity() {
                 }
             }
 
-            // A voice call asks for the microphone. Only audio capture, only for this window's own proxy origin (the page the
-            // host served); the camera and everything else stay denied. The system's RECORD_AUDIO prompt comes first.
+            // A voice call asks for the microphone; a channel call for the microphone and the camera. Only those two, only for
+            // this window's own proxy origin (the page the host served); everything else (MIDI, protected media) stays
+            // denied, and screen sharing never reaches here. The system's RECORD_AUDIO / CAMERA prompt comes first.
             override fun onPermissionRequest(request: PermissionRequest) {
                 val own = "${request.origin.scheme}://${request.origin.authority}" == this@HostActivity.origin
-                val audioOnly = request.resources.isNotEmpty() && request.resources.all { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }
-                if (!own || !audioOnly) return request.deny()
-                if (ContextCompat.checkSelfPermission(this@HostActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    return request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
-                }
-                micRequest?.deny()
-                micRequest = request
-                askMicPermission.launch(Manifest.permission.RECORD_AUDIO)
+                val captureOnly = request.resources.isNotEmpty() && request.resources.all { it in CAPTURE_RESOURCES }
+                if (!own || !captureOnly) return request.deny()
+                val missing = missingMediaPermissions(request.resources)
+                if (missing.isEmpty()) return request.grant(request.resources)
+                mediaRequest?.deny()
+                mediaRequest = request
+                askMediaPermission.launch(missing)
             }
 
             override fun onPermissionRequestCanceled(request: PermissionRequest) {
-                if (micRequest === request) micRequest = null
+                if (mediaRequest === request) mediaRequest = null
             }
 
             override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {

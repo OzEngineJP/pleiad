@@ -1,2 +1,2 @@
-"NSCameraUsageDescription" = "Scan the pairing QR code shown on your Pleiad host.";
-"NSMicrophoneUsageDescription" = "Talk to an agent by voice in a Pleiad conversation.";
+"NSCameraUsageDescription" = "Scan the pairing QR code shown on your Pleiad host, and show your camera when you turn it on during a channel call.";
+"NSMicrophoneUsageDescription" = "Talk to an agent by voice in a Pleiad conversation, and talk in channel calls.";
