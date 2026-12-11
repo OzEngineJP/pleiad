@@ -2,7 +2,7 @@
 // 絵文字ピッカー（web/emoji-picker.mjs）を実ブラウザーで確かめる。開く口はボードの列の ⋮ →「アイコンを変える…」。
 // 見えている行と前後 1 画面分だけを描く（全部の 1363 個は描かない）／描かない行の分も高さは空けてあり、どこまでスクロールしても
 // 行が抜けず、各絵文字の位置は全部を描いたときと同じ（行の高さ 32px・節は詰めて並ぶ）／タブで飛ぶ・検索と Enter・今の印・
-// 最近使った・既定に戻す・Esc は今までどおり。
+// 最近使った・既定に戻す・Esc・Tab で 1 つずつ送る（描いた範囲の端を越えても進む）は今までどおり。
 import assert from 'node:assert/strict';
 import { startRig } from '../lib/child-modal-rig.mjs';
 
@@ -170,6 +170,40 @@ try {
   await page.waitForFunction((sel) => !document.querySelector(sel)?.textContent.trim(), `.bd-host [data-board-group="${status.id}"] .bd-col-head .ts-chip-icon`);
   await open();
   await field.press('Escape');
+  await pop.waitFor({ state: 'hidden' });
+
+  // ---- Tab で 1 つずつ順に送る。開いた直後に描いた範囲（200 個より少ない）の端を越えても次の絵文字へ進み、Shift+Tab で同じ道を戻る
+  await open();
+  const focused = () => page.evaluate(() => {
+    const b = document.activeElement;
+    const grid = b?.closest('#iconPop .egrid');
+    if (!grid) return null;
+    const r = b.getBoundingClientRect();
+    const g = grid.getBoundingClientRect();
+    return { e: b.dataset.e, cat: b.closest('.esec').dataset.cat, x: Math.round(r.left - g.left), y: Math.round(r.top - g.top) };
+  });
+  await pop.locator('.esec[data-cat="smileys"] .egrid button').first().focus();
+  const forward = [await focused()];
+  for (let i = 0; i < 200; i++) {
+    await page.keyboard.press('Tab');
+    forward.push(await focused());
+  }
+  const left = forward[0].x;
+  for (let i = 1; i < forward.length; i++) {
+    const [a, b] = [forward[i - 1], forward[i]];
+    assert.ok(b, `Tab ${i} 回目も絵文字の上`);
+    const next = a.cat === b.cat
+      ? (b.y === a.y && b.x === a.x + ROW) || (b.y === a.y + ROW && b.x === left)
+      : b.y === 2 && b.x === left;
+    assert.ok(next, `Tab ${i} 回目は次の絵文字（${JSON.stringify(a)} → ${JSON.stringify(b)}）`);
+  }
+  const back = [forward.at(-1)];
+  for (let i = 0; i < 200; i++) {
+    await page.keyboard.press('Shift+Tab');
+    back.push(await focused());
+  }
+  assert.deepEqual(back.map((s) => s?.e), forward.map((s) => s.e).reverse(), 'Shift+Tab で同じ道を戻る');
+  await page.keyboard.press('Escape');
   await pop.waitFor({ state: 'hidden' });
 
   assert.deepEqual(rig.pageErrors, [], 'ページのエラーが無い');
