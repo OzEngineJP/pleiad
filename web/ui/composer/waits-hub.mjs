@@ -26,13 +26,18 @@ export function configureWaitsHub(next) {
   Object.assign(ports, next);
   if (storeChanged) {
     unsubscribeStore?.();
-    unsubscribeStore = ports.store.subscribe(() => { if (ports.store.getState().openWaits !== lastWaits) changed(); });
+    unsubscribeStore = ports.store.subscribe(() => {
+      const s = ports.store.getState();
+      // 開いている会話が替わったら、入力欄の上に出す待ち（その場所の分だけ）を選び直す
+      if (s.openWaits !== lastWaits || s.current !== lastCurrent) changed();
+    });
   }
   changed();
 }
 /** @type {null | (() => void)} */
 let unsubscribeStore = null;
 let lastWaits = null;
+let lastCurrent = null;
 
 /**
  * @typedef {{ place: () => string | null, input: HTMLTextAreaElement, form: HTMLElement, visible: () => boolean }} WaitsHost
@@ -51,9 +56,12 @@ export function waitsSnapshot() {
   if (snapshot) return snapshot;
   const w = ports.store?.getState().openWaits ?? { items: [], waiting: 0, loaded: false };
   lastWaits = ports.store?.getState().openWaits ?? null;
+  lastCurrent = ports.store?.getState().current ?? null;
   snapshot = { items: w.items ?? [], outcomes: w.outcomes ?? {}, loaded: Boolean(w.loaded), detail };
   return snapshot;
 }
+/** 入力欄の場所が替わった（チャンネルのスレッド・投稿の入力欄が別のスレッド・チャンネルへ移った）。出す待ちを選び直す */
+export function placesChanged() { changed(); }
 
 /** 入力欄が自分の場所を名乗る。外すときは返した関数を呼ぶ */
 export function registerWaitsHost(host) {
@@ -109,11 +117,9 @@ export function textWaitOfKey(items, key) {
   return items.find((r) => r.wait?.ask === 'text' && r.wait.askedIn && plainKey(r.wait.askedIn) === k) ?? null;
 }
 
-/** 待ちを、host の場所（この会話）とほかの場所に分ける */
-export function splitByPlace(items, place) {
-  const here = [], other = [];
-  for (const r of items) (place && r.wait?.place?.id === place ? here : other).push(r);
-  return { here, other };
+/** host の場所（今開いている会話・スレッド）の待ちだけ。ほかの場所の待ちは通知の画面の「あなた待ち」で見る（入力欄の上には出さない） */
+export function waitsAt(items, place) {
+  return place ? items.filter((r) => r.wait?.place?.id === place) : [];
 }
 
 /** 入力欄にこの待ちのリンクが入っているか */

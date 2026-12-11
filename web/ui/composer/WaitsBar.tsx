@@ -1,7 +1,8 @@
 // 入力欄の上の「あなた待ち」（承認済みのモック temporary/mockups/waiting-for-you。docs/design-system.md「あなた待ち」）。
-// - 帯: 入力欄の上の段（.context-strip）の左の札「◆ あなた待ちが N 件あります ⌄」。待ちが無ければ出さない（段は足さない）
-// - 一覧: 札を押すと、@ の候補と同じ浮く層（body）・同じ面に開く。見出しは「この会話」「ほかの場所」。行は通知の画面の行と同じ題・場所・時刻
-//   行を押す … 文字の質問はその場所の入力欄へリンクを入れる（ほかの場所なら移ってから）。承認・フォームはカードへ移る
+// - 帯: 入力欄の上の段（.context-strip）の左の札「◆ あなた待ちが N 件あります ⌄」。N は今開いている会話・スレッドの待ちだけ。
+//   この場所に待ちが無ければ札ごと出さない（段は足さない）。ほかの場所の待ちは左のメニューの「通知」の ◆ と通知の画面の「あなた待ち」で見る
+// - 一覧: 札を押すと、@ の候補と同じ浮く層（body）・同じ面に開く。この場所の待ちだけで、見出しは付けない。行は通知の画面の行と同じ題・場所・時刻
+//   行を押す … 文字の質問はこの入力欄へリンクを入れる。承認・フォームはカードへ移る
 //   右の「詳細を見る」（文字の質問）／「回答する」（承認・フォーム）
 //   開いている間に決着した行は ◇ と決着の言葉を出してから畳む。@ の候補・/ の候補とは同時に開かない（モックの s06）
 // - 詳細: PC は入力欄の右上に浮く小窓、スマホは上から下りるシート。✕（か Esc）を押すまで消えない。
@@ -23,7 +24,7 @@ import { plainHost } from '../channels/ChannelComposer';
 import { useShownMotion, useShownMotionOf } from '../components/useShownMotion';
 import { RefAvatar, RefFullText, useMessageRef } from '../history/MessageRefs';
 import {
-  answer, closeDetail, dismiss, goCard, linkedIn, openDetail, registerWaitsHost, splitByPlace, subscribeWaits, titleOf, waitsSnapshot,
+  answer, closeDetail, dismiss, goCard, linkedIn, openDetail, registerWaitsHost, subscribeWaits, titleOf, waitsAt, waitsSnapshot,
 } from './waits-hub.mjs';
 import './waits.css';
 
@@ -182,34 +183,31 @@ function useLeaving(items: Row[], outcomes: Record<string, string>, open: boolea
   return leaving;
 }
 
-function WaitsList({ id, open, host, strip, items, outcomes, listRef, mains, onClose, onPick, onDetail }: {
-  id: string; open: boolean; host: Host; strip: HTMLElement; items: Row[]; outcomes: Record<string, string>;
+function WaitsList({ id, open, place, strip, items, outcomes, listRef, mains, onClose, onPick, onDetail }: {
+  id: string; open: boolean; place: string | null; strip: HTMLElement; items: Row[]; outcomes: Record<string, string>;
   listRef: RefObject<HTMLDivElement | null>; mains: Map<string, HTMLButtonElement>; onClose: (focusChip: boolean) => void; onPick: (row: Row) => void; onDetail: (row: Row) => void;
 }) {
   useShownMotion(open, { kind: 'fast', ref: listRef });
   const frame = useFrame(strip, open, (r) => ({ left: r.left, bottom: window.innerHeight - r.top + LIST_GAP, width: Math.min(LIST_MAX_W, r.width) }));
+  // 決着して消えた行は、全部の待ち（items）から消えたものだけ（場所を移って見えなくなった行は決着ではない）
   const leaving = useLeaving(items, outcomes, open);
-  const place = host.place();
   const all = [...items];
   for (const [rid, l] of leaving) if (!items.some((r) => r.id === rid)) all.push(l.row);
   all.sort((a, b) => b.at - a.at);
-  const { here, other } = splitByPlace(all, place) as { here: Row[]; other: Row[] };
+  const here = waitsAt(all, place) as Row[];
   const rows = (list: Row[]) => list.map((row) => <WaitRow key={row.id} row={row} leaving={leaving.get(row.id)}
     mainRef={(el) => { if (el) mains.set(row.id, el); else mains.delete(row.id); }}
     onAnswer={onPick} onAct={(r) => (r.wait.ask === 'text' ? onDetail(r) : (onClose(false), goCard(r.id)))} />);
   const keydown = (e: ReactKeyboardEvent) => {
-    // 見えている順（この会話 → ほかの場所）の、決着していない行
-    const buttons = [...here, ...other].filter((r) => !leaving.has(r.id)).map((r) => mains.get(r.id)).filter((b): b is HTMLButtonElement => Boolean(b));
+    // 見えている順の、決着していない行
+    const buttons = here.filter((r) => !leaving.has(r.id)).map((r) => mains.get(r.id)).filter((b): b is HTMLButtonElement => Boolean(b));
     const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
     if (e.key === 'ArrowDown') { e.preventDefault(); (buttons[i + 1] ?? buttons[0])?.focus(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); (buttons[i - 1] ?? buttons[buttons.length - 1])?.focus(); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(true); }
   };
   return <OverlayPortal><DialogPanel id={id} ref={listRef} className="wl" aria-label={String(t('inbox.waits.label'))} style={frame} onKeyDown={keydown}>
-    <div className="wl-in">
-      {here.length ? <><div className="head">{String(t('inbox.waits.here'))}</div>{rows(here)}</> : null}
-      {other.length ? <><div className="head">{String(t('inbox.waits.elsewhere'))}</div>{rows(other)}</> : null}
-    </div>
+    <div className="wl-in">{rows(here)}</div>
   </DialogPanel></OverlayPortal>;
 }
 
@@ -290,7 +288,9 @@ function WaitsBar({ slot, strip, host, idPrefix, closeSuggest, onShownChange }: 
   slot: HTMLElement; strip: HTMLElement; host: Host; idPrefix: string; closeSuggest: () => void; onShownChange: () => void;
 }) {
   const snap = useWaits();
-  const items = snap.items as Row[];
+  // 札と一覧は、今開いている会話・スレッドの待ちだけ（場所が替わると hub が描き直させる）
+  const place = host.place();
+  const items = useMemo(() => waitsAt(snap.items, place) as Row[], [snap.items, place]);
   const count = items.length;
   const [open, setOpen] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
@@ -303,7 +303,9 @@ function WaitsBar({ slot, strip, host, idPrefix, closeSuggest, onShownChange }: 
     strip.dataset.waits = shown ? '1' : '';
     onShownChange();
   }, [shown]);
+  // 待ちが無くなった・別の会話へ移ったら一覧は閉じる
   useEffect(() => { if (!shown) setOpen(false); }, [shown]);
+  useEffect(() => { setOpen(false); }, [place]);
 
   const close = (focusChip = false) => { setOpen(false); if (focusChip) chip.current?.focus(); };
   const openList = (focusFirst = false) => {
@@ -311,8 +313,7 @@ function WaitsBar({ slot, strip, host, idPrefix, closeSuggest, onShownChange }: 
     closeSuggest();
     flushSync(() => setOpen(true));
     if (focusFirst) {
-      const { here, other } = splitByPlace([...items].sort((a, b) => b.at - a.at), host.place()) as { here: Row[]; other: Row[] };
-      const first = [...here, ...other][0];
+      const first = [...items].sort((a, b) => b.at - a.at)[0];
       if (first) mains.get(first.id)?.focus({ preventScroll: true });
     }
   };
@@ -338,7 +339,7 @@ function WaitsBar({ slot, strip, host, idPrefix, closeSuggest, onShownChange }: 
 
   return <>
     <Chip count={count} open={open} listId={listId} chipRef={chip} onToggle={() => (open ? close() : openList())} onOpenFirst={() => openList(true)} />
-    <WaitsList id={listId} open={open} host={host} strip={strip} items={items} outcomes={snap.outcomes} listRef={list} mains={mains}
+    <WaitsList id={listId} open={open} place={place} strip={strip} items={snap.items as Row[]} outcomes={snap.outcomes} listRef={list} mains={mains}
       onClose={close} onPick={(row) => { close(); void answer(row.id); }} onDetail={(row) => { close(); openDetail(row.id, host); }} />
     <Detail snap={snap} host={host} strip={strip} />
   </>;
