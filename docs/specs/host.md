@@ -193,6 +193,9 @@ Antigravity では Agent Client Protocol の初期化、作成または再開、
 - 6 人まで（7 人目は `CALL_FULL`）。画面共有は 1 人（`CALL_SHARE_BUSY`）。席は 5 秒で切れ、2 秒ごとの `call.state` で延ばす。
 - SDP は 12000 字・m 行は声 1 と映像 2 まで、候補は 2048 字まで。外れたものは `CALL_BAD_SIGNAL` で相手へ送らない。
 - 合図は部屋を持つホストの接続へ送り、今触っている PC へ流さない（`call.join` の `hostInstance` で確かめる）。
+- TURN の鍵は部屋を持つホストが Plus から取り（PC は PC の証明で `/v1/workspace-turn-credentials`、組織のクラウドのホストはホストの資格情報で `/v1/cloud-runtime/turn-credentials`）、`call.join` と `call.state` の返りの `ice`（`{ expiresAt, servers: [{ urls, username, credential }] }`）で参加者に配る（`core/plus/turn.mjs`）。鍵はチャンネルのワークスペースごとに覚え、切れる 10 分前に取り直す。`call.state` は画面が持つ鍵の期限（`iceExpiresAt`）と違う鍵があるときだけ `ice` を載せる。画面・スマホは Plus を呼ばない。Plus を使っていない・鍵が取れないときは `ice` が `null` で、直につなぐだけで続ける。
+- 鍵を返す `call.join`・`call.state` は human-only（`HUMAN_ONLY` の秘密の値）で `humanSecretOutput`。鍵のまま返るのは画面（人・`/ws`）だけで、MCP・CLI には操作が無く、ほかの口では `credential` を伏せる。`call.join` は満員（`CALL_FULL`）を確かめてから鍵を取る。
+- 画面は新しい鍵が届いたら、ほかの人に届くのを待って（席の延長 2 回分）、TURN を通る接続を `restartIce` で取り直し、「つながらない」相手も新しい鍵の relay でもう 1 回つなぎ直す（`web/call/engine.mjs`）。つながり直した接続は、次に切れたときも `restartIce` からやり直す。
 
 ### ノートテイカーの話者を分ける
 

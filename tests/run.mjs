@@ -52,6 +52,8 @@ const SUITES = [
   './unit/plus-tickets.mjs',
   // Plus のモデル一覧（core/plus/model-connection.mjs）: /v1/models が無いときの組み込みの一覧
   './unit/plus-model-connection.mjs',
+  // 通話の TURN の鍵（core/plus/turn.mjs）: 偽の Plus で取れる・期限で取り直す・失敗は直につなぐだけ・合図で画面に届く
+  './unit/plus-turn.mjs',
   // ターンの料金の宛て先（core/plus/turn-billing.mjs・料金 v2）
   './unit/plus-turn-billing.mjs',
   './unit/plus-billing-passthrough.mjs',
@@ -701,6 +703,12 @@ const SUITES = [
   './unit/desktop-plus-link.mjs',
   // ノートテイカーの PC の音: 画面が開けた数秒の間の 1 回だけ主画面＋loopback で答える・ほかは断る・Linux は開けない・macOS の機能の切り替え（偽の electron）
   './unit/desktop-system-audio.mjs',
+  // 通話の画面共有: 自前の選ぶ画面で選んだ 1 つだけ・開けた数秒の 1 回だけ・音は送らない・ノートテイカーと口を分け合う（偽の electron）
+  './unit/desktop-call-share.mjs',
+  // チャンネルの通話: 入った側が全員へ offer・カメラ 360p/0.5 Mbps・restartIce 1 回→relay・席の延長と入り直し・7 人目・共有は 1 人ずつ（偽の RTCPeerConnection）
+  './unit/channel-call-engine.mjs',
+  // チャンネルの通話の組み立て: オーロラは面に 1 つだけ足し、dispose で外す（web/call/index.mjs を束ねて部品を差し替え）
+  './unit/channel-call-ui.mjs',
   // ノートテイカー: 記録の形・行の足し方・話し手の差し込み口・要約の取り込み・録る→止める→要約の流れ（偽の接続と録音）
   './unit/notetaker.mjs',
   './unit/notes-session.mjs',

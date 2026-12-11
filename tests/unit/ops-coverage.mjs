@@ -41,8 +41,9 @@ export default async function (t) {
     registry.settings.filter((x) => x.risk === 'human-only').map((x) => x.key).sort().join() === [...HUMAN_ONLY_SETTINGS].sort().join()
       && [...HUMAN_ONLY_SETTINGS].sort().join() === 'account,botEnabled,claudeAccount,mode');
   t.ok('操作一覧の human-only は、承認モード・接続先・秘密の操作の指定と一致する（検査用の probe.* を除く）',
-    registry.ops.filter((op) => op.risk === 'human-only' && !op.id.startsWith('probe.')).map((op) => op.id).sort().join() === [...HUMAN_ONLY_OPS].sort().join() && HUMAN_ONLY_OPS.size === 17 && HUMAN_ONLY.mode.ops.includes('bots.setMode') && HUMAN_ONLY.mode.ops.includes('bots.wake')
-      && ['bots.setAccount', 'bots.routing', 'bots.setRouting'].every(id => HUMAN_ONLY.accounts.ops.includes(id)));
+    registry.ops.filter((op) => op.risk === 'human-only' && !op.id.startsWith('probe.')).map((op) => op.id).sort().join() === [...HUMAN_ONLY_OPS].sort().join() && HUMAN_ONLY_OPS.size === 19 && HUMAN_ONLY.mode.ops.includes('bots.setMode') && HUMAN_ONLY.mode.ops.includes('bots.wake')
+      && ['bots.setAccount', 'bots.routing', 'bots.setRouting'].every(id => HUMAN_ONLY.accounts.ops.includes(id))
+      && ['call.join', 'call.state'].every(id => HUMAN_ONLY.secrets.ops.includes(id)));
   const moved = { worktreeSplit: ['worktrees.split', 'write'], worktreeKeep: ['worktrees.keep', 'write'], worktreeArchive: ['worktrees.archive', 'write'], worktreeRestore: ['worktrees.restore', 'write'],
     worktreeDiscard: ['worktrees.discard', 'write'], setNotifyPc: ['notify.setPc', 'write'], setNotifyDevice: ['notify.setDevice', 'write'],
     readHook: ['hooks.read', 'read'], readPlyHook: ['hooks.readPly', 'read'], compatEndpointRecheck: ['compatEndpoints.recheck', 'write'], compatEndpointDelete: ['compatEndpoints.delete', 'guarded'],

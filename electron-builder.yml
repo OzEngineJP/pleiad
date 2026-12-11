@@ -94,9 +94,11 @@ mac:
   icon: desktop/icon.icns
   category: public.app-category.productivity
   # 通話モード（docs/specs/web.md）とノートテイカー（docs/specs/workspace-pages.md）のマイク、ノートテイカーの PC の音（desktop/system-audio.cjs）。
-  # 説明文と、署名・公証した版の entitlement（audio-input）。Mac の実機では確かめていない
+  # チャンネルの通話（web/call/）のカメラ。
+  # 説明文と、署名・公証した版の entitlement（audio-input・camera）。Mac の実機では確かめていない
   extendInfo:
     NSMicrophoneUsageDescription: Pleiad uses the microphone only during a voice call or a meeting recording you start.
+    NSCameraUsageDescription: Pleiad uses the camera only when you turn it on during a channel call.
     NSAudioCaptureUsageDescription: Pleiad records your computer's audio only during a meeting recording you start, to transcribe the other participants.
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist

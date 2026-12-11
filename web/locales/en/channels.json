@@ -447,5 +447,48 @@
     "turnContext": "Passed the time and memory changes",
     "inner": "Passed the end of the activity notes and concerns",
     "wake": "Woke at a reserved time"
+  },
+  "call": {
+    "title": "Call",
+    "you": "You",
+    "lost": "{{name}} (not connected)",
+    "muted": "{{name}} (mic off)",
+    "start": "Start a call",
+    "leave": "Leave the call",
+    "leaveShort": "Leave",
+    "join": "Join the call",
+    "meta_one": "{{count}} person · {{time}}",
+    "meta_other": "{{count}} people · {{time}}",
+    "count_one": "{{count}} person in the call",
+    "count_other": "{{count}} people in the call",
+    "sharingSelf": "Sharing “{{name}}”",
+    "stopShare": "Stop sharing",
+    "sharingBy": "{{name}} is sharing their screen",
+    "micOff": "Turn mic off",
+    "micOn": "Turn mic on",
+    "cameraOff": "Turn camera off",
+    "cameraOn": "Turn camera on",
+    "share": "Share screen",
+    "shareBusy": "Someone else is sharing their screen",
+    "card": "Call in {{name}}",
+    "open": "Open the channel of this call",
+    "pickTitle": "Choose what to share",
+    "pickKind": "What to share",
+    "pickScreen": "Entire screen",
+    "pickWindow": "Window",
+    "pickNone": "Nothing to share",
+    "cancel": "Cancel",
+    "shareGo": "Share",
+    "notice": {
+      "mic": "Your microphone isn’t available, so others can’t hear you. Check the microphone permission",
+      "camera": "Your camera isn’t available. Check the camera permission",
+      "share": "Couldn’t share your screen",
+      "shareBusy": "Someone else is sharing. Only one person can share at a time"
+    },
+    "error": {
+      "full": "Calls are limited to {{max}} people. This one is full",
+      "failed": "Couldn’t join the call",
+      "removed": "You left the channel, so the call ended"
+    }
   }
 }

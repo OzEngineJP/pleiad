@@ -1327,3 +1327,45 @@ export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, de
   });
   return completions;
 }
+
+// TURN の鍵（Plus の X2。pleiad-plus の services/api/src/turn-credentials.mjs のふり）。チャンネルの通話の鍵をホストが取る口
+//   PC:         POST /v1/workspace-turn-credentials { tenantId, pcProof }（デスクトップの ID トークン）
+//   クラウド:   POST /v1/cloud-runtime/turn-credentials { tenantId, cloudHostId, generation }（ホストの資格情報）
+// 返りは 201 { iceServers: [{ urls, username: '<期限の秒>:<tenantId>:<hostId>', credential }], expiresAt }。
+// turn の欄で場面を作る: down（TURN_SECRET・TURN_URLS が無い 503）・ttlMs（鍵の長さ。既定 1 時間）・tenants（PC が入っている組織）・
+// expiredProofs（切れた証明の印）・deny（{ [tenantId]: 理由 } の 403）。issued に受けた本文（{ path, body }）を残す
+export function installFakePlusTurn(plus, { runtime, desktopToken, turn = {} }) {
+  turn.issued ??= [];
+  turn.tenants ??= [];
+  const secret = 'fixture-turn-secret';
+  const urls = ['turn:turn.example.invalid:3478?transport=udp', 'turn:turn.example.invalid:3478?transport=tcp', 'turns:turn.example.invalid:5349?transport=tcp'];
+  const reply = (res, tenantId, hostId) => {
+    if (turn.down) return err(res, 503, 'turn_unavailable', 'TURN is not configured');
+    const until = Date.now() + (turn.ttlMs ?? 3_600_000);
+    const username = `${Math.floor(until / 1000)}:${tenantId}:${hostId}`;
+    const credential = crypto.createHmac('sha1', secret).update(username).digest('base64');
+    return json(res, 201, { iceServers: [{ urls, username, credential }], expiresAt: new Date(until).toISOString() });
+  };
+  plus.route('POST', '/v1/workspace-turn-credentials', async (req, res) => {
+    const body = JSON.parse(await readBody(req));
+    if (req.headers.authorization !== 'Bearer ' + desktopToken) return err(res, 401, 'unauthenticated', 'desktop identity');
+    turn.issued.push({ path: '/v1/workspace-turn-credentials', body });
+    // 本物と同じ順: PC の証明 → その PC が組織に入っているか。403 は code forbidden・message に理由
+    const forbidden = reason => err(res, 403, 'forbidden', reason);
+    const proofRow = plus.state.tickets.find(row => row.purpose === 'model' && row.pcProof === body.pcProof);
+    if (!proofRow || plus.state.hostsRemoved[proofRow.hostId] || turn.expiredProofs?.has(body.pcProof)) return forbidden('pc_proof');
+    if (![runtime.tenantId, ...turn.tenants].includes(body.tenantId)) return forbidden('pc_not_in_workspace');
+    if (turn.deny?.[body.tenantId]) return forbidden(turn.deny[body.tenantId]);
+    return reply(res, body.tenantId, proofRow.hostId);
+  });
+  plus.route('POST', '/v1/cloud-runtime/turn-credentials', async (req, res) => {
+    const body = JSON.parse(await readBody(req));
+    turn.issued.push({ path: '/v1/cloud-runtime/turn-credentials', body, authorization: req.headers.authorization ?? null });
+    if (req.headers.authorization !== 'Bearer ' + runtime.token ||
+        body.tenantId !== runtime.tenantId || body.cloudHostId !== runtime.cloudHostId || body.generation !== runtime.generation) {
+      return err(res, 401, 'unauthenticated', 'runtime identity');
+    }
+    return reply(res, body.tenantId, runtime.cloudHostId);
+  });
+  return turn;
+}
