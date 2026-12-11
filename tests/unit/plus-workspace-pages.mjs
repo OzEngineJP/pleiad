@@ -896,6 +896,21 @@ export default async function (t) {
     const grandchild = await ok('createPage', { id: randomUUID(), parentId: id, requestId: randomUUID(), title: '' });
     const childPage = await inserted6('子ページ', { type: 'childPage', attrs: { blockId: randomUUID(), pageId: grandchild.id }, content: [] });
     t.ok('子ページのブロック（pageId）を本文に書いて読み直せる', childPage.type === 'childPage' && childPage.attrs.pageId === grandchild.id);
+    // ノートテイカー: 録るのは置いた PC。本文には記録（文字起こし・話し手・要約・メモ）の attrs だけが載り、メンバーが読める
+    const record = {
+      title: '定例', language: 'ja', format: 'team', memo: [{ text: '議題', checked: false }],
+      startedAt: '2026-12-01T01:00:00.000Z', endedAt: '2026-12-01T01:30:00.000Z', durationMs: 1_800_000,
+      transcript: { v: 1, rows: [{ id: 'r1', at: 0, end: 1200, source: 'mic', speaker: 'm1', text: 'はじめます' },
+        { id: 'r2', at: 1500, end: 3000, source: 'system', speaker: 'p1', text: 'お願いします' }], speakers: { p1: { name: '佐藤' } }, me: 'm1' },
+      summary: { v: 1, model: 'test', at: '2026-12-01T01:31:00.000Z', sections: [{ kind: 'decisions', items: [{ text: '来週も同じ時間', cites: ['r1'] }] }] },
+      split: 'them',
+    };
+    const notetaker = await inserted6('ノートテイカー', { type: 'notetaker', attrs: { blockId: randomUUID(), ...record }, content: [] });
+    t.ok('ノートテイカー（文字起こし・話し手・要約・メモ）を本文に書いて読み直せる',
+      notetaker.type === 'notetaker' && notetaker.attrs.transcript.rows[1].text === 'お願いします' && notetaker.attrs.transcript.speakers.p1.name === '佐藤'
+      && notetaker.attrs.summary.sections[0].items[0].text === '来週も同じ時間' && notetaker.attrs.memo[0].text === '議題');
+    const blank = await inserted6('置いたばかりのノートテイカー', { type: 'notetaker', attrs: { blockId: randomUUID() }, content: [] });
+    t.ok('置いたばかり（記録の無い）ノートテイカーも本文に書ける', blank.type === 'notetaker');
 
     // 取り決めの断り方: 形の誤り・持たない属性・読めない参照は 400 INVALID で断られ、本文は変わらない
     const revisionBefore = (await ok('getPage', { id })).revision;
@@ -912,7 +927,9 @@ export default async function (t) {
     await refused('行の長さが header と違う表', { type: 'markdownTable', attrs: { blockId: randomUUID(), header: ['a', 'b'], rows: [['1']], align: [null, null] } });
     await refused('無いデータベースを指すリンクしたビュー', { type: 'databaseView', attrs: { blockId: randomUUID(), databaseId: randomUUID(), viewId: randomUUID(), display: 'linked' }, content: [] }, true);
     await refused('無いビューを指すリンクしたビュー', { type: 'databaseView', attrs: { blockId: randomUUID(), databaseId, viewId: randomUUID(), display: 'linked' }, content: [] }, true);
-    await refused('無いページを指す子ページ', { type: 'childPage', attrs: { blockId: randomUUID(), pageId: randomUUID() }, content: [] }, true);
+    await refused('形の誤った文字起こしを持つノートテイカー', { type: 'notetaker', attrs: { blockId: randomUUID(), transcript: { v: 2, rows: [] } }, content: [] });
+    await refused('取り決めに無い属性を持つノートテイカー', { type: 'notetaker', attrs: { blockId: randomUUID(), audio: 'x.webm' }, content: [] });
+    await refused('無いページを指す子ページ',{ type: 'childPage', attrs: { blockId: randomUUID(), pageId: randomUUID() }, content: [] }, true);
     // sharedPage.references: 本文のブロックが指す先の名前・大きさを、中継は落とさず画面へ渡す（中身のバイトは付かない）。読めない先は null
     const withReferences = await ok('getPage', { id });
     const entries = withReferences.references;

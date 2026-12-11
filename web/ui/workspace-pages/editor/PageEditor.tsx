@@ -116,9 +116,11 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const workspace = useSyncExternalStore(switcher?.subscribe ?? noSubscription, () => switcher?.subscribe ? switcher.getState() : undefined);
   // The heading names where the page is kept; in a team's workspace (Plus only) it names the team
   const team = workspace?.items?.find(item => item.id === workspace.current && item.group === 'organization')?.name;
-  // Where a notetaker block lives: written next to its voice features so the recording PC's cleanup can check the block still points at them
-  const notetakerOwner = (block: string): NotetakerOwner | null => place === 'pc' ? { place, page: id, block }
-    : place === 'plus' ? { place, page: id, block, ...(workspace?.current ? { tenant: workspace.current } : {}) } : null;
+  // Where a notetaker block lives: written next to its voice features so the recording PC's cleanup can check the block still points at them.
+  // A team's workspace has no places and is kept on Plus only, so its pages are Plus's (the cleanup never deletes the files of a Plus page)
+  const notetakerPlace = place ?? (team ? 'plus' : undefined);
+  const notetakerOwner = (block: string): NotetakerOwner | null => notetakerPlace === 'pc' ? { place: notetakerPlace, page: id, block }
+    : notetakerPlace === 'plus' ? { place: notetakerPlace, page: id, block, ...(workspace?.current ? { tenant: workspace.current } : {}) } : null;
   // A live page tells whether this person may edit it (a page shared read-only to them receives others' edits only)
   const access = useStore(store, state => state.live[id]);
   const readOnly = client.readOnly || access === 'read';
