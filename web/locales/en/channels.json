@@ -35,6 +35,13 @@
     "moveUp": "Move up",
     "moveDown": "Move down",
     "statusDeleted": "Deleted \"{{name}}\"",
+    "newThread": "New thread in {{name}}",
+    "newThreadTitle": "New thread",
+    "dest": "Destination: {{name}}",
+    "destMenu": "Destination",
+    "closeCompose": "Close",
+    "closeComposeEsc": "Close (Esc)",
+    "sending": "Sending",
     "view": { "label": "View", "posts": "Posts", "board": "Board" },
     "layout": { "label": "Layout", "cols": "Columns", "list": "List" }
   },

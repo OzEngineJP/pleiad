@@ -315,8 +315,8 @@ body.channels #cbox .recall-open{display:none}
 /* ==================== チャンネルのボード（web/ui/channels/ChannelBoard.tsx・ChannelViewSwitch.tsx。docs/design-system.md「チャンネルのボード」） ====================
    投稿の列・入力欄と同じ #chFeed の中に置き、[data-view=board] で入れ替える。列・節の面は明: 面 1・暗: 面 2、重ねている間は面 3。カードは一段明るい面 */
 /* 頭（.top）はデッキが流れの面の中へ移すことがあるので残す */
-.ch-feed[data-view=board] > :not(.bd-host,.top){display:none}
-.ch-feed:not([data-view=board]) > .bd-host{display:none}
+.ch-feed[data-view=board] > :not(.bd-host,.bd-compose,.top){display:none}
+.ch-feed:not([data-view=board]) > :is(.bd-host,.bd-compose){display:none}
 .bd-host{flex:1;min-height:0;display:flex}
 .bd-wrap{position:relative;flex:1;min-width:0;min-height:0;display:flex}
 
@@ -363,6 +363,39 @@ button.bd-col-head{cursor:pointer}
   transition:height var(--dur) var(--ease-out),margin-bottom var(--dur) var(--ease-out),opacity var(--dur) var(--ease-out)}
 .bd-slot:not(.open,.closing),.bd-slot.shut{margin-bottom:calc(-1 * var(--bd-gap))}
 .bd-slot.open{opacity:.55}
+
+/* ---- 新しいスレッド。頭の右端の ＋（⋮ と同じ .bd-ib の形で、いつも出す。行き先の間は押した形 = 面 3）→ ボードの下にいつもの入力欄 */
+.bd-acts{display:flex;align-items:center;gap:2px;flex:none}
+.bd-ib.bd-new{opacity:1}
+.bd-ib.bd-new[aria-expanded=true]{background-color:var(--surface-3);color:var(--ink)}
+/* 置き場。行き先の列・節の先頭に高さ 0 から開く（.bd-slot と同じ面・不透明度）。書くと不透明にして 1 行目を弱い字で出す */
+.bd-draft{flex:none;display:grid;grid-template-rows:0fr;opacity:0;margin-bottom:calc(-1 * var(--bd-gap));
+  transition:grid-template-rows var(--dur) var(--ease-out),opacity var(--dur) var(--ease-out),margin-bottom var(--dur) var(--ease-out)}
+.bd-draft.open{grid-template-rows:1fr;opacity:.55;margin-bottom:0}
+.bd-draft.open.filled,.bd-draft.done{opacity:1}
+.bd-draft-in{min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.bd-card.ghost{min-height:40px;cursor:default}
+.bd-card.ghost.row{min-height:36px;display:block}
+.bd-card.ghost .bd-t{color:var(--ink-weak)}
+.bd-card:is(.ghost,.pend){cursor:default}
+.bd-card:is(.ghost,.pend):hover{box-shadow:none}
+/* 送ったカードの時刻の場所: 150ms 待っても行が届かなければ回る印 */
+.bd-pend{display:inline-grid;place-items:center;opacity:0;animation:bd-pend-in 1ms linear 150ms forwards}
+.bd-pend svg.arc{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;animation:bd-spin var(--dur-spin) linear infinite}
+@keyframes bd-pend-in{to{opacity:1}}
+@keyframes bd-spin{to{transform:rotate(360deg)}}
+/* ボードの下の入力欄（#chFeedComposer を移して入れる）。＋ で高さ 0 から開き、中身は 8px 下から。投稿の列の上に重ねる形（style.css）はやめて、ボードの下に並べる */
+.bd-compose{flex:none;display:grid;grid-template-rows:0fr;transition:grid-template-rows var(--dur) var(--ease-out)}
+.bd-compose.open{grid-template-rows:1fr}
+.bd-compose-in{min-height:0;overflow:hidden}
+.bd-compose #chFeedComposer{position:relative;background:none;pointer-events:auto;opacity:0;transform:translateY(8px);visibility:hidden;
+  transition:opacity var(--dur) var(--ease-out),transform var(--dur) var(--ease-out),visibility 0s var(--dur)}
+.bd-compose #chFeedComposer::after{content:none}
+.bd-compose.open #chFeedComposer{opacity:1;transform:none;visibility:visible;transition-delay:0s}
+/* 行き先の段: 状態の札（押すと状態の一覧）・閉じる。ボードの外では出さない */
+.bd-dest{display:flex;align-items:center;gap:6px;min-height:30px;padding:0 0 4px 8px}
+.bd-dest .btn-icon{margin-right:0}
+.ch-feed:not([data-view=board]) .bd-dest{display:none}
 
 /* ---- カード。ホバーで影、開いているものは選んだ面。掴んでいる元のカードは場所を残して消す */
 .bd-card{position:relative;flex:none;padding:10px 12px 9px;border-radius:var(--r-m);background:var(--surface-paper);cursor:pointer;
@@ -446,9 +479,17 @@ button.bd-col-head{cursor:pointer}
   .bd-sec-head .bd-nm{font-size:var(--fs-ui)}
   .bd-count{font-size:var(--fs-meta)}
   .bd-ib{width:44px;height:44px;opacity:1}
+  /* ＋ は押せる範囲 44px のまま、押した形の面は 32px */
+  .bd-ib.bd-new{padding:6px;background-clip:content-box;border-radius:14px}
+  .bd-acts{gap:0}
   .bd-sec-body{--bd-gap:8px;padding:0 8px 10px}
   .bd-add{height:44px;font-size:var(--fs-ui)}
+  .bd-card.ghost,.bd-card.ghost.row{min-height:48px}
+  .bd-compose #chFeedComposer{--cpad-l:4px;--cpad-r:4px;--cpad-b:8px}
+  .bd-dest{padding:0 0 4px 10px}
+  .bd-dest .btn-icon{width:44px;height:44px}
+  .bd-dest .ts-chip{height:32px;padding:0 12px 0 10px;font-size:var(--fs-meta);gap:6px}
 }
 @media (prefers-reduced-motion:reduce){
-  .bd-slot,.bd-disc-mark > *,.top.ch-top .ch-lay-seg{transition:none}
+  .bd-slot,.bd-disc-mark > *,.top.ch-top .ch-lay-seg,.bd-compose,.bd-compose #chFeedComposer,.bd-draft,.bd-ib{transition:none}
 }
