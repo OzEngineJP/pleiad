@@ -24,7 +24,13 @@ const CATEGORY_IDS = ["smileys", "nature", "food", "activity", "travel", "object
 const categoryLabel = (c) => (CATEGORY_IDS.includes(c.id) ? t(`sidebar.emoji.category.${c.id}`) : c.label);
 
 (globalThis.requestIdleCallback ?? ((f) => setTimeout(f, 1500)))(() => { loadEmoji().catch(() => {}); });
-const sections = new Map(); // カテゴリ id -> 一度作った格子。2 回目以降は使い回す
+
+// 格子の行の間と 1 行の高さ（style.css の .egrid: ボタン 30px + 行の間 2px）。描かない行の分はこの高さで空けておき、
+// 全部を描いたときと同じスクロールの長さ・タブで飛ぶ位置にする
+const GAP = 2;
+const ROW = 30 + GAP;
+// 開いた直後に、見えている範囲の前後を 1 コマに広げる画面の割合
+const GROW = 0.25;
 
 const loadRecent = () => {
   try {
@@ -215,40 +221,121 @@ export async function openEmojiPicker({
 
   const { CATEGORIES, EMOJI_RE } = mod;
 
-  /** 格子。触れると薄い丸、押すと確定。押した先は body で受ける（格子は使い回すので、ここでは結ばない） */
-  const grid = (items) => {
-    const g = el("div", "egrid");
-    for (const [e, en, ja] of items) {
-      const b = el("button", null, e);
-      b.type = "button";
-      b.dataset.e = e;
-      b.title = `${ja} ${en}`.trim();
-      g.append(b);
+  // 見えている行と、その前後 1 画面分の行だけを描く（全部で 1363 個のボタンを毎回組み直すと、開くたびに重い）。
+  // 節（.esec）と見出しは全部置き、描かない行の分は格子の上下の余白（--rows-before・--rows-after）で空けておく
+  let secs = []; // { grid, items, rows, top, a, b }。a〜b 行目を描いている
+  let cols = 8;
+  let reach = 1; // 見えている範囲の前後に描く画面の数（開いた直後は 0 から 1 へ広げる）
+  let later = 0; // 次に広げるコマ
+
+  const button = ([e, en, ja]) => {
+    const b = el("button", null, e);
+    b.type = "button";
+    b.dataset.e = e;
+    b.title = `${ja} ${en}`.trim();
+    if (cur && e === cur) b.classList.add("on");
+    return b;
+  };
+  const buttons = (s, from, to) => s.items.slice(from * cols, to * cols).map(button);
+
+  /** s の a〜b 行目を描く。重なる行は残し、端だけ足す・削る */
+  const fill = (s, a, b) => {
+    const none = a >= b;
+    if (none || s.b <= a || b <= s.a || s.a >= s.b) {
+      // 前と重ならない: 全部外してから描き直す
+      while (s.grid.lastElementChild) s.grid.lastElementChild.remove();
+      if (!none) s.grid.append(...buttons(s, a, b));
+    } else {
+      if (a > s.a) for (let n = (a - s.a) * cols; n > 0; n--) s.grid.firstElementChild.remove();
+      else if (a < s.a) s.grid.prepend(...buttons(s, a, s.a));
+      if (b > s.b) s.grid.append(...buttons(s, s.b, b));
+      else if (b < s.b) {
+        const keep = Math.min(b * cols, s.items.length) - a * cols;
+        while (s.grid.childElementCount > keep) s.grid.lastElementChild.remove();
+      }
     }
-    return g;
+    s.a = a;
+    s.b = b;
+    // 1 行も描かないときは、行の間（GAP）が 1 つ少ない分を引く
+    s.grid.style.setProperty("--rows-before", `${none ? 0 : a * ROW}px`);
+    s.grid.style.setProperty("--rows-after", `${none ? Math.max(0, s.rows * ROW - GAP) : (s.rows - b) * ROW}px`);
   };
 
-  const section = (id, label, items) => {
-    const s = el("div", "esec");
-    s.dataset.cat = id;
-    s.append(el("div", "head", label), grid(items));
-    return s;
+  /** 今のスクロールの位置から、描く行を決める */
+  const view = () => {
+    const h = body.clientHeight;
+    const from = body.scrollTop - reach * h;
+    const to = body.scrollTop + (1 + reach) * h;
+    for (const s of secs) {
+      const a = Math.min(s.rows, Math.max(0, Math.floor((from - s.top) / ROW)));
+      const b = Math.min(s.rows, Math.max(0, Math.ceil((to - s.top) / ROW)));
+      fill(s, a, b);
+    }
   };
 
-  // カテゴリの格子は一度作ったら使い回す（1363 個のボタンを毎回作らない）
-  const cached = (c) => {
-    if (!sections.has(c.id)) sections.set(c.id, section(c.id, categoryLabel(c), c.items));
-    return sections.get(c.id);
+  /** 列の数（狭い画面では幅で変わる）を読み、行の数と節の位置を測り直してから描く */
+  const layout = () => {
+    if (!secs.length) return;
+    // 空けた高さでスクロールの棒が出ると、狭い画面（列の数が幅で決まる）では列の数が変わる。変わったら空け直す
+    let n = cols;
+    for (let pass = 0; pass < 3; pass++) {
+      cols = n;
+      for (const s of secs) {
+        s.rows = Math.ceil(s.items.length / cols);
+        fill(s, 0, 0);
+      }
+      n = getComputedStyle(secs[0].grid).gridTemplateColumns.split(" ").filter((x) => x.endsWith("px")).length || cols;
+      if (n === cols) break;
+    }
+    for (const s of secs) s.top = s.grid.offsetTop; // .ebody の中での位置（.ebody が基準。動きの拡大縮小に左右されない）
+    // 見えている行だけを先に出し、前後は出た後に 1 コマに 1/4 画面ずつ足して 1 画面分まで広げる。初めて開くときは
+    // 絵文字の字形を組む分だけ重く（1 個 0.5ms ほど）、1 度に描く数がそのまま、そのコマの重さになる
+    reach = 0;
+    view();
+    grow();
   };
 
+  /** 描いたコマの後に、前後を少し広げる（スクロールしたら待たずに 1 画面分） */
+  const grow = () => {
+    cancelAnimationFrame(later);
+    later = requestAnimationFrame(() => setTimeout(() => {
+      if (isClosed || reach >= 1) return;
+      reach = Math.min(1, reach + GROW);
+      view();
+      grow();
+    }));
+  };
+
+  const place = (list) => {
+    secs = list.map(([id, label, items]) => {
+      const sec = el("div", "esec");
+      sec.dataset.cat = id;
+      const grid = el("div", "egrid");
+      sec.append(el("div", "head", label), grid);
+      body.append(sec);
+      return { grid, items, rows: 0, top: 0, a: 0, b: 0 };
+    });
+    layout();
+  };
+
+  /** 格子の先頭の絵文字（Enter で確定する） */
+  const first = () => secs[0]?.items[0]?.[0];
+
+  // 触れると薄い丸、押すと確定。押した先は body で受ける（行は描き直すので、ボタンには結ばない）
   body.onclick = (e) => {
     const b = e.target.closest(".egrid button");
     if (b) choose(b.dataset.e);
   };
-
-  const markCurrent = () => {
-    for (const b of body.querySelectorAll(".egrid button.on")) b.classList.remove("on");
-    if (cur) for (const b of body.querySelectorAll(`.egrid button[data-e="${CSS.escape(cur)}"]`)) b.classList.add("on");
+  body.onscroll = () => {
+    reach = 1;
+    view();
+  };
+  const onResize = () => layout();
+  window.addEventListener("resize", onResize);
+  const undismiss = dispose;
+  dispose = () => {
+    undismiss?.();
+    window.removeEventListener("resize", onResize);
   };
 
   for (const c of CATEGORIES) {
@@ -259,19 +346,21 @@ export async function openEmojiPicker({
       q.value = "";
       renderAll();
       body.querySelector(`.esec[data-cat="${c.id}"]`)?.scrollIntoView({ block: "start" });
+      view(); // スクロールの知らせ（次のコマ）を待たずに、飛んだ先の行を描く
     };
     tabs.append(tab);
   }
 
   const renderAll = () => {
     body.replaceChildren();
+    const list = [];
     const recent = loadRecent();
     if (recent.length) {
       const all = new Map(CATEGORIES.flatMap((c) => c.items).map((it) => [it[0], it]));
-      body.append(section("recent", t("sidebar.emoji.recent"), recent.map((e) => all.get(e) ?? [e, "", ""])));
+      list.push(["recent", t("sidebar.emoji.recent"), recent.map((e) => all.get(e) ?? [e, "", ""])]);
     }
-    for (const c of CATEGORIES) body.append(cached(c));
-    markCurrent();
+    for (const c of CATEGORIES) list.push([c.id, categoryLabel(c), c.items]);
+    place(list);
   };
 
   const renderSearch = (text) => {
@@ -287,8 +376,11 @@ export async function openEmojiPicker({
         })
       : [];
     const items = [...pasted.map((e) => [e, "", ""]), ...hits];
-    body.append(items.length ? section("search", t("sidebar.emoji.hits", { count: items.length }), items) : el("div", "empty", t("sidebar.noMatch")));
-    markCurrent();
+    if (items.length) place([["search", t("sidebar.emoji.hits", { count: items.length }), items]]);
+    else {
+      secs = [];
+      body.append(el("div", "empty", t("sidebar.noMatch")));
+    }
   };
 
   q.oninput = () => (q.value.trim() ? renderSearch(q.value) : renderAll());
@@ -301,7 +393,8 @@ export async function openEmojiPicker({
     // Enter は先頭の候補で確定
     if (e.key === "Enter") {
       e.preventDefault();
-      body.querySelector(".egrid button")?.click();
+      const pick = first();
+      if (pick) choose(pick);
     }
   };
 
