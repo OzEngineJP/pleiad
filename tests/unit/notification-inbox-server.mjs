@@ -234,6 +234,23 @@ export default async function (t) {
     }
     await host.cmd('presence', { slot: 'channel', sessionId: null, visible: false });
 
+    // ---- 文字の質問（ToDo の humanWaiting）: 入力欄の上の「あなた待ち」の元（notifications.waits）に載り、
+    // 人が同じ会話に送ると（リンクが無くても）消え、ToDo の返事待ちも外れる（双方向）
+    const asker = await run('echo:公開してよいですか');
+    await call('todos.add', { sessionId: asker.sessionId, items: [{ text: '公開してよいか', humanWaiting: true }] });
+    const textWait = await until(async () => (await call('notifications.waits', {})).items.find((x) => x.wait.ask === 'text' && x.target.sessionId === asker.sessionId), { label: '文字の質問' });
+    t.ok('ToDo の返事待ちは文字の質問として notifications.waits に載る（場所は会話、askedIn は止まったターンの最後の AI の発言）',
+      textWait.wait.place.id === `s/${asker.sessionId}` && /^s\/[^/]+\/[^/]+$/.test(textWait.wait.askedIn ?? '') && textWait.wait.askedIn.startsWith(`s/${asker.sessionId}/`)
+      && (await call('notifications.waits', {})).waiting === (await call('notifications.count', {})).waiting, JSON.stringify(textWait.wait));
+    from = host.mark();
+    await host.cmd('sendMessage', { sessionId: asker.sessionId, messageId: 'answer-text-0001', prompt: 'echo:はい、公開して' });
+    await host.waitFor((e) => e.type === 'turnEnd' && e.sessionId === asker.sessionId, { from, ms: 30_000 });
+    await until(async () => !(await call('notifications.waits', {})).items.some((x) => x.id === textWait.id), { label: '発言で答えた' });
+    const answeredItem = (await call('todos.list', { sessionId: asker.sessionId })).items.find((x) => x.text === '公開してよいか');
+    t.ok('同じ会話に人が送ると文字の質問は消え（回答済み）、ToDo の返事待ちも外れる', answeredItem && !answeredItem.humanWaiting, JSON.stringify(answeredItem));
+    const settledText = await call('notifications.waits', { known: [textWait.id] });
+    t.ok('notifications.waits {known}: 消えた待ちの決着は answered', settledText.settled?.find((x) => x.id === textWait.id)?.outcome === 'answered', JSON.stringify(settledText.settled));
+
     // ---- 再起動
     const ids = (await list({ limit: 100 })).items.map((x) => x.id).join();
     await server.stop();

@@ -1651,12 +1651,29 @@ const sessionTodos = createTodos({ dataDir: store.dataDir, taskOf: id => agentTa
     if (scope.kind === 'bot') emitGlobal({ type: 'todosChanged', botId: scope.id, scopeKind: 'bot', scopeId: scope.id, rev, items, changed, by });
     if (scope.kind === 'list') emitGlobal({ type: 'todoListChanged', listId: scope.id, rev });
     if (scope.kind !== 'list') scheduleTodoWaits();
+    // 後の項目（after に返事待ちの項目を持つもの）が始まったら、その文字の質問は取り消し（◇ 取り消し）。書き込みの中から書かないよう、次の回に回す
+    const started = new Set((changed ?? []).filter(c => c.action === 'started').map(c => c.id));
+    const stale = started.size ? (items ?? []).filter(t => t.humanWaiting && t.status !== 'done' && (items ?? []).some(s => started.has(s.id) && (s.after ?? []).includes(t.id))) : [];
+    if (stale.length) setImmediate(() => void inboxSources.releaseTodos(stale.map(t => ({ scope: { kind: scope.kind, id: scope.id }, id: t.id })), 'cancelled'));
   } });
+/** ToDo の項目の返事待ちを外す（文字の質問に人が答えた・外した・取り消した。core/notification-sources.mjs の clearTodoWaits） */
+function clearTodoHumanWaiting(refs, by) {
+  for (const { scope, id } of refs) {
+    try { sessionTodos.update({ kind: scope.kind, id: scope.id }, { changes: [{ id, humanWaiting: false }], by: by ?? undefined }); }
+    catch (e) { console.error(`  todo waits: ${e.message}`); }
+  }
+}
+// 会話ごとの、止まったターンの最後の AI の発言（文字の質問の askedIn。core/notification-sources.mjs）。メモリだけ（再起動の後は場所で答えを待つ）
+const lastTurnUuid = new Map();
+// 操作（notifications.*）に渡す受信箱。「答えずに外す」だけは ToDo の返事待ちも外すので、行を書く側（inboxSources.dismiss）を通す
+const inboxForOps = { ...inbox, dismiss: id => inboxSources.dismiss(id) };
 const inboxSources = createNotificationSources({
   // 最初から既読で載せるのは、その会話を描き終えて見ている画面があるときだけ（読み込みに失敗した画面には映っていない）
   inbox, store, viewing: sessionId => notifyPresence.showing(sessionId), titleOf: sessionId => conversationTitleOf(sessionId),
   channels: () => botHost?.opsDeps().channels ?? null, bots: () => botHost?.opsDeps().bots ?? null,
   hiddenKinds: HIDDEN_BOT_KINDS, log: line => console.error(`  ${line}`), ownerUid: hostOwnerUid,
+  // 起動の途中（会話の走りの表ができる前）の最初の集め直しでは、どの会話も走っていない
+  isBusy: id => { try { return sessionBusy(id); } catch { return false; } }, lastUuid: id => lastTurnUuid.get(id) ?? null, clearTodoWaits: async (refs, by) => clearTodoHumanWaiting(refs, by),
   // チャンネルの通知を切ったら @あなた も載せない。切っていなければルーティンの notify に従う
   mentionQuiet: async (channelId, threadId) => {
     if ((await botHost?.opsDeps().channels.get({ channelId }).catch(() => null))?.notify === false) return true;
@@ -9458,8 +9475,9 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     statuses: fixed ? opsStatusesFor(workspaceId) : opsStatuses,
     worktrees: opsWorktrees,
     notify: opsNotify,
-    // 共有ホストのメンバーの画面は、その人宛ての通知だけ（第 2 段 B1-5。core/notifications.mjs の inboxForRecipient）
-    notifications: nonOwner ? inboxForRecipient(inbox, actor?.actorUid) : inbox,
+    // 共有ホストのメンバーの画面は、その人宛ての通知だけ（第 2 段 B1-5。core/notifications.mjs の inboxForRecipient）。
+    // dismiss: 入力欄の上の「あなた待ち」の「答えずに外す」（ToDo の返事待ちも外すので、行を書く側を通す）
+    notifications: nonOwner ? inboxForRecipient(inboxForOps, actor?.actorUid) : inboxForOps,
     // 入力欄の書きかけのサーバーの写し（drafts.*）
     drafts: {
       load: args => threadDrafts.load(args),
@@ -13532,6 +13550,11 @@ async function endTurn(turn, emit, { record = true } = {}) {
     // 片付けるのはこのセッションの承認待ちだけ。他のターンの分は残す
     settleAll('turnEnded', turn.info.sessionId);
     broadcastRunning();
+    // 走っている間に立てた文字の質問（ToDo の返事待ち）は、止まったこの時点で載せる。askedIn はこのターンの最後の AI の発言
+    if (turn.info.sessionId && !requeued) {
+      if (turn.lastUuid) lastTurnUuid.set(turn.info.sessionId, turn.lastUuid);
+      scheduleTodoWaits();
+    }
     // worktree: このターンで取り込まれたもの・使われなくなったものを片付ける。触った作業場所だけ（全部は起動・パネル・委譲の完了で見る）
     worktreeSweepSoon({ touched: [{ sessionId: turn.info.sessionId, cwd: turn.info.cwd }] });
     const finishNotice = channelPost => completionNotices.finished(turn.info.sessionId, turn.outcome, completedAt,
@@ -13548,6 +13571,8 @@ async function endTurn(turn, emit, { record = true } = {}) {
           : undefined });
       // 投稿の保存の合図（onPostSaved）は止めた・やり直す・失敗したときには来ない。その道でも、bot の後始末が終われば印を外す
       if (awaitsPost && finishing) { noticeHandedOver = true; void Promise.resolve(finishing).then(releaseNotice, releaseNotice); }
+      // bot の会話の文字の質問の askedIn は返事の投稿。投稿を確定した後にもう一度集め直す（先に載せた行に askedIn を足す）
+      if (finishing) void Promise.resolve(finishing).then(scheduleTodoWaits, scheduleTodoWaits);
       if (botHost?.enablement.finishing(turn.info.sessionId)) await finishing;
     }
   } finally {
@@ -15022,6 +15047,8 @@ wss.on("connection", (ws, req) => {
           // 共有ホストのメンバーの接続からは、サーバーだけが actorUid・actorWorkspace を付ける（画面・WS からは渡せない）
           const args = { prompt, ...(attachments ? { attachments } : {}), ...(cwd ? { cwd } : {}), ...(mode ? { mode } : {}), ...(settings ? { settings } : {}), ...(agentTasks.isChild(sessionId) ? { byHuman: true } : {}), ...actorArgs(actorOf(browserScope)) };
           const accepted = await acceptMessage(sessionId, messageId, args, { rewind });
+          // 人の発言: 同じ会話の文字の質問と、リンクが指す質問に答えた（入力欄の上の「あなた待ち」から消す）。送った人が受け手の質問だけ（メンバーは actorUid、オーナーは null）
+          void inboxSources.humanSaid({ place: `s/${sessionId}`, text: prompt, answeredIn: `s/${sessionId}/${messageId}`, byUid: actorOf(browserScope)?.actorUid ?? null });
           return reply(true, accepted);
         }
         // 入力欄の `!`（シェルの行）。人の操作なので承認モードは掛けない。送信待ちにも送り直しの控えにも積まない

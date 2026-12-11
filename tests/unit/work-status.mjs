@@ -3,25 +3,36 @@ import { sidebarRows, threadMarkState } from '../../web/sidebar-rows.mjs';
 export const name = 'work-status';
 export const title = '端末の待ち受けをAIの結果待ちとして表示しない・ToDo の返事待ちを「回答待ち」にする';
 export default function (t) {
-  // ---- ToDo の人の返事待ち（todoWaits）: 走っていない会話だけ「回答待ち」。承認などの待ちがあればそちらが先
+  // ---- 文字の質問（サーバーの開いた待ちの一覧 openWaits の ask 'text'）: 「回答待ち」。承認などの待ちがあればそちらが先。
+  // 元は入力欄の上の「あなた待ち」と同じ 1 つの一覧。走っている会話の行はサーバーが載せない（core/notification-sources.mjs の syncTodoWaits）。
+  // todoWaits は行の項目がほかに付く会話（スレッドの持ち主など）を足すのにだけ使い、todoWaits だけでは印を出さない
+  const textRow = (id, sessionId, itemId) => ({ id, kind: 'wait', target: { sessionId },
+    wait: { ask: 'text', place: { kind: 'session', id: `s/${sessionId}` }, source: { todo: { scope: { kind: 'session', id: sessionId }, id: itemId } } } });
   const todoState = {
     runningIds: new Set(['busy']), waitingIds: new Set(), chromeWaitIds: new Set(), answerWaitIds: new Set(),
     waitingCards: new Map([['card', { sessionId: 'approval', kind: 'tool' }]]),
-    todoWaits: [{ itemId: 'a', scopeKind: 'session', scopeId: 'idle', sessionIds: ['idle'] },
+    todoWaits: [{ itemId: 'a', scopeKind: 'session', scopeId: 'idle', sessionIds: ['idle', 'owner'] },
       { itemId: 'b', scopeKind: 'session', scopeId: 'busy', sessionIds: ['busy'] },
       { itemId: 'c', scopeKind: 'session', scopeId: 'approval', sessionIds: ['approval'] }],
+    openWaits: [textRow('n1', 'idle', 'a'), textRow('n3', 'approval', 'c')],
     work: { turns: [] },
   };
-  t.ok('todoWaitShown: 返事待ちの項目があり、走っていない会話だけ', todoWaitShown(todoState, 'idle') && !todoWaitShown(todoState, 'busy')
-    && !todoWaitShown(todoState, 'none') && !todoWaitShown(todoState, null));
+  t.ok('todoWaitShown: 開いた待ちに文字の質問の行がある会話だけ（項目の付く会話も含む）', todoWaitShown(todoState, 'idle') && todoWaitShown(todoState, 'owner')
+    && !todoWaitShown(todoState, 'busy') && !todoWaitShown(todoState, 'none') && !todoWaitShown(todoState, null));
+  t.ok('todoWaits だけでは印を出さない（元は開いた待ちの一覧の 1 つ。入力欄の上の数と食い違わない）',
+    !todoWaitShown({ todoWaits: todoState.todoWaits, openWaits: [] }, 'idle'));
   const status = createClientWorkStatus({ state: todoState });
-  t.ok('syncWaitingStatus: ToDo の返事待ちの会話は待ち（回答待ち）になり、変わったことを返す', status.syncWaitingStatus() === true
+  t.ok('syncWaitingStatus: 文字の質問の会話は待ち（回答待ち）になり、変わったことを返す', status.syncWaitingStatus() === true
     && todoState.waitingIds.has('idle') && todoState.answerWaitIds.has('idle'));
-  t.ok('走っている会話には出さない', !todoState.waitingIds.has('busy'));
+  t.ok('行の無い会話（走っている会話）には出さない', !todoState.waitingIds.has('busy'));
   t.ok('承認待ちのある会話は承認の字のまま（回答待ちにしない）', todoState.waitingIds.has('approval') && !todoState.answerWaitIds.has('approval'));
   t.ok('同じ状態で呼び直しても変わらない（一覧を描き直さない）', status.syncWaitingStatus() === false);
-  todoState.todoWaits = [];
-  t.ok('返事待ちが外れると印も外れる', status.syncWaitingStatus() === true && !todoState.waitingIds.has('idle') && !todoState.answerWaitIds.has('idle'));
+  todoState.openWaits = [textRow('n3', 'approval', 'c')];
+  t.ok('待ちが閉じると印も外れる', status.syncWaitingStatus() === true && !todoState.waitingIds.has('idle') && !todoState.answerWaitIds.has('idle'));
+  const painted = [];
+  const status2 = createClientWorkStatus({ state: todoState, renderSessions: () => painted.push('sessions'), sessionTodo: { paintMark: () => painted.push('todo') } });
+  status2.applyOpenWaits([textRow('n1', 'idle', 'a')]);
+  t.ok('applyOpenWaits: 一覧が変わると脇の印と ToDo の ◆ を描き直す', todoState.answerWaitIds.has('idle') && painted.includes('sessions') && painted.includes('todo'));
 
   // スレッドの行: 中の会話の待ちが全部「回答待ち」ならスレッドも回答待ち。承認待ちが混ざれば承認待ち
   const threadIndex = { threads: [

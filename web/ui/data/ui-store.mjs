@@ -8,7 +8,7 @@ export { createSessionSettings, nextSettingsFields } from './session-settings.mj
 /** @typedef {{ hidden: boolean, expanded: boolean, label: string, unread: boolean, mark: boolean }} TodoEntry mark: 人の返事を待っている項目があり、会話が走っていない（◆） */
 /** @typedef {{ visible: boolean, text: string, failed: boolean, canResume: boolean, busy: boolean }} ResumeStrip */
 /** @typedef {{ sidebarSearch: import('../conversation-support/SearchResults').SearchResultsView, todoItems: ReturnType<ReturnType<typeof import('../../../core/todos.mjs').createTodos>['list']>['items'] }} ConversationSupport */
-/** @typedef {{ current: string | null, loadingSession: string | null, historyWait: HistoryWait | null, header: ConversationHeader, origin: string, sessions: Array<object>, more: { hidden: boolean, changed: boolean }, toc: { hidden: boolean, expanded: boolean }, todo: TodoEntry, browser: BrowserEntry, forkPending: number | null, notificationInbox: import('./notification-inbox.mjs').InboxState, resumeStrip: ResumeStrip, connectionNotice: import('../conversation-support/ConnectionNotice').ConnectionView, connectionAnnouncement: string }} ConversationUI */
+/** @typedef {{ current: string | null, loadingSession: string | null, historyWait: HistoryWait | null, header: ConversationHeader, origin: string, sessions: Array<object>, more: { hidden: boolean, changed: boolean }, toc: { hidden: boolean, expanded: boolean }, todo: TodoEntry, browser: BrowserEntry, forkPending: number | null, notificationInbox: import('./notification-inbox.mjs').InboxState, openWaits: import('./open-waits.mjs').OpenWaitsState, resumeStrip: ResumeStrip, connectionNotice: import('../conversation-support/ConnectionNotice').ConnectionView, connectionAnnouncement: string }} ConversationUI */
 
 export function createUiStore() {
   return createStore(/** @returns {ConversationUI & ConversationSupport & { frame: import('../frame/types').FrameState }} */ () => ({
@@ -23,6 +23,7 @@ export function createUiStore() {
       unread: 0, waiting: 0, items: [], hasMore: false, filter: 'all', unreadOnly: false, query: '',
       loaded: false, loading: false, loadingMore: false, failed: false, active: false,
     },
+    openWaits: { items: [], waiting: 0, loaded: false },
     resumeStrip: { visible: false, text: '', failed: false, canResume: false, busy: false },
     connectionNotice: { kind: 'hidden' },
     connectionAnnouncement: '',

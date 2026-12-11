@@ -4,6 +4,7 @@ import { setShownOnChange } from './ui/shown-state.mjs';
 import { mountContextMeterMenu, mountContextStripMeter, mountContextStripStatus } from './generated/react.mjs';
 import { t, lang } from './i18n.mjs';
 import { meterLine } from './context-limit.mjs';
+import { waitsInStrip } from './ui/composer/waits-strip.mjs';
 
 /** 12345 → 12k、1000000 → 1M、1500000 → 1.5M */
 export const compactNumber = value => (value >= 1e6 ? `${Math.round(value / 1e5) / 10}M` : `${Math.round(value / 1000)}k`);
@@ -60,7 +61,8 @@ export function createContextStrip({ state, isNarrow, canCompactHere, requestCom
   }
   function syncStripVisible() {
     const strip = $('contextStrip');
-    const hidden = (isNarrow() || !contextShown) && (isNarrow() || $('usageChip').hidden) && $('workEntry').hidden;
+    // 左のあなた待ち（web/ui/composer/WaitsBar.tsx）があれば、狭い画面でも帯を出す
+    const hidden = (isNarrow() || !contextShown) && (isNarrow() || $('usageChip').hidden) && $('workEntry').hidden && !waitsInStrip(strip);
     setShownOnChange(strip, !hidden, { kind: 'fast' });
     strip.classList.toggle('compact', stripIsNarrow());
     if (hidden) closeMeterPop();

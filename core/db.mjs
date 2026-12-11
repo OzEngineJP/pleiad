@@ -898,6 +898,12 @@ export function notificationTable(db) {
       for (const row of rows) prepared(db, 'UPDATE notifications SET resolved_at = ?, read_at = COALESCE(read_at, ?), data = ? WHERE id = ?').run(at, at, jsonOf({ ...JSON.parse(row.data), outcome }), row.id);
       return rows.length;
     },
+    /** 決着していないあなた待ちの全部（新しいものが先）。受け手の絞り込みは counts と同じ（数と中身が食い違わない） */
+    openWaits(recipientUid = null) {
+      const to = recipientClause(recipientUid);
+      return prepared(db, `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE kind = 'wait' AND resolved_at IS NULL${to.sql} ORDER BY at DESC, seq DESC`)
+        .all(...to.args).map(notificationRow);
+    },
     /** 決着していないあなた待ちのうち、dedupe_key が prefix で始まる行 */
     openWaitsByKeyPrefix(prefix) {
       return prepared(db, `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE kind = 'wait' AND resolved_at IS NULL AND substr(dedupe_key, 1, length(?)) = ? ORDER BY seq`)

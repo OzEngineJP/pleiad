@@ -5,6 +5,7 @@ import { localTime } from "./server-clock.mjs";
 // 完了通知（task_notification）が来るので `waitable: true` が付いて数える（core/backends/claude-background.mjs）。
 // 終わりの合図が無い裏のシェル・端末は、数えると印が消えなくなるので数えない。
 import { t } from './i18n.mjs';
+import { textWaitSessions } from './ui/data/open-waits.mjs';
 
 export function threadActivity(thread, { runningIds, waitingIds, bgWaiting }) {
   const ids = [...new Set(Object.values(thread.sessions ?? {}).filter(Boolean))];
@@ -42,12 +43,13 @@ export function liveTasksOf(tasks, parentSessionId) {
 }
 
 /**
- * ToDo の人の返事待ち（todoWaits イベントの items）を、会話の「回答待ち」の印として見せるか。
- * 見せるのは返事待ちの項目があり、その会話が走っていないときだけ（走っている間は AI がまだ話している）
+ * 会話に文字の質問（ToDo の人の返事待ち）の「回答待ち」の印を出すか。元はサーバーの開いた待ちの一覧（state.openWaits。web/ui/data/open-waits.mjs）の
+ * ask 'text' の行だけ。入力欄の上の「あなた待ち」と同じ元なので、数と印が食い違わない。走っている間に行を載せないのはサーバーが決める
+ * （core/notification-sources.mjs の syncTodoWaits）。todoWaits は、行の項目がほかに付く会話（スレッドの持ち主など）を足すのに使う
  */
 export function todoWaitShown(state, sessionId) {
-  if (!sessionId || state.runningIds?.has(sessionId)) return false;
-  return (state.todoWaits ?? []).some(w => w.sessionIds?.includes(sessionId));
+  if (!sessionId) return false;
+  return textWaitSessions(state.openWaits ?? [], state.todoWaits ?? []).has(sessionId);
 }
 
 export function createClientWorkStatus(dependencies) {
@@ -93,13 +95,11 @@ export function createClientWorkStatus(dependencies) {
         if (!question) answerOnly.delete(id);
       }
     }
-    // ToDo の人の返事待ち（todoWaits）。承認などの待ちがある会話はそちらの字を出す（承認が先）。走っている会話には出さない
-    for (const w of dependencies.state.todoWaits ?? []) {
-      for (const id of w.sessionIds ?? []) {
-        if (waiting.has(id) || !todoWaitShown(dependencies.state, id)) continue;
-        waiting.add(id);
-        answerOnly.add(id);
-      }
+    // 文字の質問（開いた待ちの ask 'text'）。承認などの待ちがある会話はそちらの字を出す（承認が先）
+    for (const id of textWaitSessions(dependencies.state.openWaits ?? [], dependencies.state.todoWaits ?? [])) {
+      if (waiting.has(id)) continue;
+      waiting.add(id);
+      answerOnly.add(id);
     }
     const changed = !sameSet(waiting, dependencies.state.waitingIds) || !sameSet(chromeOnly, dependencies.state.chromeWaitIds) || !sameSet(answerOnly, dependencies.state.answerWaitIds);
     dependencies.state.waitingIds = waiting;
@@ -134,14 +134,9 @@ export function createClientWorkStatus(dependencies) {
     for (const id of running) if (dependencies.resumeSettled(id)) resumed = true;
     // 4 秒ごとの放送で印が変わっていなければ一覧を描き直さない
     const runningChanged = !sameSet(running, dependencies.state.runningIds);
-    let changed = resumed || runningChanged
+    const changed = resumed || runningChanged
       || behind.size !== dependencies.state.bgWaiting.size || [...behind].some(([id, n]) => dependencies.state.bgWaiting.get(id) !== n);
     dependencies.state.runningIds = running;
-    // ToDo の返事待ちの印は、走っている間は出さない。走り始め・走り終えで付け外す
-    if (runningChanged && dependencies.state.todoWaits?.length) {
-      if (syncWaitingStatus()) changed = true;
-      dependencies.sessionTodo?.paintMark?.();
-    }
     // 中断中の印はサーバの turn.info.stopping が正。走り終えた会話の分は外す
     for (const t of dependencies.state.work.turns ?? []) if (t.stopping && t.sessionId) dependencies.state.stopping.add(t.sessionId);
     for (const id of [...dependencies.state.stopping]) if (!running.has(id)) dependencies.state.stopping.delete(id);
@@ -177,10 +172,17 @@ export function createClientWorkStatus(dependencies) {
     dependencies.sessionTodo?.paintMark?.();
   }
 
+  /** 開いた待ちの一覧（notifications.waits）が変わった。同じく脇の「回答待ち」と ToDo の ◆ を描き直す */
+  function applyOpenWaits(items) {
+    dependencies.state.openWaits = Array.isArray(items) ? items : [];
+    if (syncWaitingStatus()) dependencies.renderSessions();
+    dependencies.sessionTodo?.paintMark?.();
+  }
+
   const sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
 
   return {
-    behindHere, turnStartHere, syncWaitingStatus, applyRunning, applyTodoWaits,
+    behindHere, turnStartHere, syncWaitingStatus, applyRunning, applyTodoWaits, applyOpenWaits,
     get runningIds() { return dependencies.state.runningIds; },
     get waitingIds() { return dependencies.state.waitingIds; },
   };

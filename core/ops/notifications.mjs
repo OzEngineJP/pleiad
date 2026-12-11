@@ -41,6 +41,16 @@ const item = z.object({
   resolvedAt: z.number().optional(), outcome: z.string().optional(), target,
   actor: z.object({ kind: z.string(), name: z.string(), icon: z.string().optional() }).optional(),
   ask: z.string().optional(), title: z.string().optional(), channelName: z.string().optional(), threadTitle: z.string().optional(),
+  // あなた待ちの行だけ（core/notifications.mjs の waitInfo）。入力欄の上の一覧・脇の ◆・通知の画面の「あなた待ち」が同じ元から作る
+  wait: z.object({
+    ask: z.enum(['approval', 'form', 'text']),
+    place: z.object({ kind: z.enum(['chat', 'dm', 'thread', 'channel', 'settings']), id: z.string() }),
+    askedIn: z.string().optional(),
+    source: z.union([z.object({ card: z.string() }), z.object({ todo: z.object({ scope: z.object({ kind: z.string(), id: z.string() }).nullable(), id: z.string() }) })]),
+    resolvedAt: z.number().optional(),
+    outcome: z.enum(['answered', 'approved', 'rejected', 'dismissed', 'cancelled']).optional(),
+    answeredIn: z.string().optional(),
+  }).optional(),
 });
 const counts = { unread: z.number().int(), waiting: z.number().int() };
 
@@ -69,6 +79,44 @@ export const notificationOps = [
     output: z.object(counts),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['notifications', 'count'] } },
     handler: async (ctx) => { await reconciled(ctx); return inboxOf(ctx).counts(); },
+  }),
+
+  // 決着していないあなた待ちの全部（入力欄の上の「あなた待ち」・脇の ◆・ToDo の ◆・通知の画面の「あなた待ち」の 1 つの元）。
+  // 画面は notificationsChanged を受けたら読み直す。waiting は items の数（notifications.count の waiting と同じ数え方）
+  defineOp({
+    id: 'notifications.waits',
+    summary: 'agent:ops.notifications.waits.summary',
+    risk: 'read',
+    input: z.object({
+      known: z.array(z.string().min(1).max(64)).max(100).optional().describe(D('waits', 'known')),
+    }),
+    output: z.object({
+      items: z.array(item), waiting: z.number().int(),
+      settled: z.array(z.object({ id: z.string(), outcome: z.enum(['answered', 'approved', 'rejected', 'dismissed', 'cancelled']).optional() })).optional(),
+    }),
+    surfaces: { ui: true, mcp: 'catalog', cli: { path: ['notifications', 'waits'] } },
+    handler: async (ctx, { known } = {}) => {
+      const inbox = inboxOf(ctx);
+      const { items, waiting } = await inbox.waits();
+      if (!known?.length) return { items, waiting };
+      const open = new Set(items.map((r) => r.id));
+      const gone = known.filter((id) => !open.has(id));
+      const rows = gone.length && inbox.settled ? await inbox.settled(gone) : [];
+      return { items, waiting, settled: rows.map((r) => ({ id: r.id, ...(r.wait?.outcome ? { outcome: r.wait.outcome } : {}) })) };
+    },
+  }),
+
+  defineOp({
+    id: 'notifications.dismiss',
+    summary: 'agent:ops.notifications.dismiss.summary',
+    risk: 'write',
+    riskReason: 'Takes a text question (a to-do item waiting for your reply) off the waiting list without answering it, and clears that item\'s waiting-for-reply flag. Approval and form cards are not affected (they go away only when answered on the card). Nothing is deleted',
+    input: z.object({
+      id: z.string().min(1).max(64).describe(D('dismiss', 'id')),
+    }),
+    output: z.object({ dismissed: z.boolean() }),
+    surfaces: { ui: true, mcp: 'catalog', cli: { path: ['notifications', 'dismiss'] } },
+    handler: async (ctx, { id }) => ({ dismissed: Boolean(await inboxOf(ctx).dismiss?.(id)) }),
   }),
 
   defineOp({

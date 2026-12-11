@@ -1,0 +1,88 @@
+/* 入力欄の上の「あなた待ち」（web/ui/composer/WaitsBar.tsx。承認済みのモック temporary/mockups/waiting-for-you）
+   - 帯の札（.wbar）: 入力欄の上の段（.context-strip）の左。段の頭に入る .wbar-slot（order:-1）の中
+   - 一覧（.wl）: @ の候補（.mention-list）と同じ浮く層・同じ面。行は通知の画面の行と同じ題・場所・時刻
+   - 詳細（.wd）: PC は入力欄の右上に浮く小窓（.pop）、スマホは上から下りるシート（.top）
+   出入りの動き（出る・消える）は web/motion.mjs。ここは数の入れ替え・◆ の弾み・行を畳む動きだけ */
+
+.wbar-slot{order:-1;display:flex;flex:none;min-width:0;pointer-events:auto}
+.wbar-slot[hidden]{display:none}
+.strip-chip.wbar{padding:0 10px 0 11px;background:var(--surface-1);color:var(--ink);font-size:var(--fs-ui);transform-origin:left center}
+.strip-chip.wbar:hover{background:var(--surface-2);color:var(--ink)}
+.wbar .mk{display:inline-block;color:var(--ink-mark);font-size:.75em}
+.wbar .mk.pop{animation:entry-mark-pop var(--dur-slow) var(--ease-out)}
+.wbar .cv{width:12px;height:12px;color:var(--ink-weak);transition:transform var(--dur) var(--ease-out)}
+.wbar[aria-expanded=true]{background:var(--surface-3)}
+.wbar[aria-expanded=true] .cv{transform:rotate(180deg)}
+.wbar-t{min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* 数: 古い数を上へ送り、新しい数を下から出す */
+.wn{display:inline-grid;overflow:hidden;vertical-align:bottom;height:1.4em;line-height:1.4em}
+.wn>span{grid-area:1/1;text-align:center}
+.wn .old{animation:wait-num-out var(--dur) var(--ease-out) forwards}
+.wn .new{animation:wait-num-in var(--dur) var(--ease-out)}
+@keyframes wait-num-out{to{transform:translateY(-100%);opacity:0}}
+@keyframes wait-num-in{from{transform:translateY(100%);opacity:0}}
+
+/* 一覧（@ の候補と同じ面。置き場所と座標は WaitsBar.tsx の useFrame） */
+.wl{position:fixed;z-index:20;padding:6px;background:var(--surface-paper);border-radius:var(--r-m);box-shadow:0 8px 28px var(--shadow);transform-origin:left bottom}
+.wl[hidden]{display:none}
+.wl-in{max-height:min(320px,calc(100dvh - 200px));overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
+.wl .head{padding:6px 10px 3px;font-size:var(--fs-meta);color:var(--ink-weak);letter-spacing:.06em;cursor:default}
+.wrow{display:grid;grid-template-rows:1fr;transition:grid-template-rows var(--dur) var(--ease-organic),opacity var(--dur) var(--ease-organic)}
+.wrow.gone{grid-template-rows:0fr;opacity:0}
+.wr{min-height:0;overflow:hidden;display:flex;align-items:center;gap:2px;border-radius:var(--r-m);transition:background-color var(--dur-fast) var(--ease-out)}
+.wr:hover{background:var(--surface-hover)}
+.wmain{flex:1;min-width:0;display:flex;align-items:flex-start;gap:8px;padding:7px 4px 7px 6px;border:0;border-radius:var(--r-m);background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.wmain:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+.wl .nk{width:16px;flex:none;text-align:center;color:var(--ink-mark);font-size:var(--fs-meta);line-height:calc(var(--fs-body) * 1.45)}
+.wl .nb{min-width:0;flex:1;display:flex;flex-direction:column}
+.wl .nt{font-size:var(--fs-body);font-weight:500;line-height:1.45;color:var(--ink-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wl .nm{font-size:var(--fs-meta);color:var(--ink-weak);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 行の右の「詳細を見る」「回答する ↗」: 面の無い字のボタン */
+.wl .wact{flex:none;display:inline-flex;align-items:center;gap:4px;height:28px;margin-right:4px;padding:0 10px;border-radius:var(--r-pill);background:none;color:var(--ink-weak);font-size:var(--fs-ui);white-space:nowrap}
+.wl .wact:hover{background:var(--surface-2);color:var(--ink)}
+.wl .wact svg{width:12px;height:12px}
+.wl .ns,.wd .ns{flex:none;margin-right:12px;font-size:var(--fs-meta);color:var(--ink-weak);animation:wait-fade-in var(--dur) var(--ease-out)}
+.wrow.leaving .nk{color:var(--ink-weak)}
+.wrow.leaving .nt{color:var(--ink-weak);font-weight:400}
+.wrow.leaving .wmain{cursor:default}
+@keyframes wait-fade-in{from{opacity:0}}
+@media (max-width:480px){.wmain{min-height:var(--hit);padding:8px 4px 8px 8px}}
+
+/* 詳細 */
+.wd{position:fixed;z-index:30;display:flex;flex-direction:column;align-items:stretch;overflow:hidden;background:var(--surface-paper);box-shadow:0 12px 36px var(--shadow)}
+.wd[hidden]{display:none}
+.wd.pop{border-radius:var(--r-l);transform-origin:right bottom}
+.wd.top{border-radius:0 0 var(--r-l) var(--r-l);padding-top:env(safe-area-inset-top,0px)}
+.wd-h{flex:none;display:flex;align-items:center;gap:8px;min-width:0;padding:10px 8px 4px 16px;font-size:var(--fs-ui);color:var(--ink-weak)}
+.wd-h .ref-av{width:20px;height:20px;font-size:10px;flex:none}
+.wd-who{font-weight:600;color:var(--ink-strong);white-space:nowrap}
+.wd-src{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wd-x{flex:none}
+.wd-x svg{width:14px;height:14px}
+.wd-t{flex:none;display:flex;gap:8px;align-items:baseline;padding:0 16px;font-size:var(--fs-title);font-weight:600;color:var(--ink-strong);line-height:1.45}
+.wd-t .mk{flex:none;color:var(--ink-mark);font-size:.6em;transform:translateY(-.15em)}
+.wd.done .wd-t .mk{color:var(--ink-weak)}
+.wd-b{flex:1 1 auto;min-height:0;overflow:auto;padding:6px 16px 12px;font-size:var(--fs-body);line-height:1.75;scrollbar-width:thin;overscroll-behavior:contain}
+.wd-f{flex:none;display:flex;align-items:center;gap:6px;padding:2px 10px 10px}
+.wd-f .grow{flex:1}
+.wd-f .ns{margin:0 6px}
+.wd-f .wd-dismiss{background:none;color:var(--ink-weak)}
+.wd-f .wd-dismiss:hover{background:var(--surface-2);color:var(--ink)}
+
+/* 入力欄の札の「詳細を見る」（.md-att-acts の既存の ✕ の見た目・動きは変えない） */
+.md-att-acts .pv-more{width:auto;height:28px;padding:0 10px;font-size:var(--fs-ui);white-space:nowrap}
+.md-att-acts .btn[aria-expanded=true]{background:var(--surface-2)}
+.md-ref-pv[data-state=ok] .md-att-acts:has([aria-expanded=true]){opacity:1}
+/* もう入っているリンクの札を、入れ直さずに光らせる（web/ui/composer/waits-hub.mjs の insertWaitLink） */
+.md-ref-pv .md-att-up.flash{animation:note-flash var(--dur-flash) var(--ease-out)}
+/* 会話・スレッドの中の、文字の質問をした発言の名前の後ろの ◆／◇ 回答済み（web/ui/composer/ask-marks.mjs） */
+.ask-mark{flex:none;font-weight:400}
+.ask-mark.open{color:var(--ink-mark);font-size:.75em}
+.ask-mark.answered{color:var(--ink-weak)}
+
+@media (prefers-reduced-motion:reduce){
+  .wbar .mk.pop,.wn .old,.wn .new,.wl .ns,.wd .ns{animation:none}
+  .wn .old{opacity:0}
+  .wrow,.wbar .cv{transition:none}
+  .md-ref-pv .md-att-up.flash{animation:none;box-shadow:0 0 0 2px var(--line-blue)}
+}

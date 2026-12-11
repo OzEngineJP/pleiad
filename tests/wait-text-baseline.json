@@ -785,6 +785,10 @@
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
+    "ui:inbox.waits.askMark": {
+      "kind": "aria",
+      "reason": "読み上げとホバーにだけ使う（会話の発言の名前の横に付く ◆ の印の role=\"img\" の名前と title。画面に字は出さず、◆ だけを出す）"
+    },
     "ui:mcp.accounts.status.reading": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"

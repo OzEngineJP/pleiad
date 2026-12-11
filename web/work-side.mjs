@@ -681,8 +681,10 @@ export function createClientWorkSupport(dependencies) {
       presentEntry: patch => dependencies.updateHeaderEntry('todo', patch),
       waitMark: sessionId => todoWaitShown(dependencies.state, sessionId),
       openTask: taskId => { sessionTodo.close(); openWork(`t:${taskId}`); },
-      // ◆ 会話で答える: 項目を作った会話（無ければ今の会話）の入力欄へ
+      // ◆ 会話で答える: 項目に開いた文字の質問（あなた待ち）があれば、入力欄の上の一覧の行と同じに、質問した発言のリンクをその場所の入力欄へ入れる
+      // （web/ui/composer/waits-hub.mjs の answerTodo）。無ければ項目を作った会話（無ければ今の会話）の入力欄へ
       answer: (item) => {
+        if (dependencies.answerTodoWait?.(item.id)) return;
         const sid = item.origin?.sessionId;
         if (sid && sid !== dependencies.state.current && dependencies.state.sessions?.some(s => s.id === sid)) dependencies.select(sid);
         dependencies.$('prompt').focus({ preventScroll: true });

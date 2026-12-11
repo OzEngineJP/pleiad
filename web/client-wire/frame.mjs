@@ -51,6 +51,7 @@ export function wireFrame() {
   }));
   app.notificationEvents = createNotificationEvents({
     get state() { return app.state; }, completionNotifications: app.completionNotifications, inbox: () => app.notificationInbox,
+    openWaits: () => app.openWaits,
     mobile: () => app.mobileNotify, settings: () => app.notifySettings, applyTodoWaits: event => app.applyTodoWaits(event),
     ensureListRows: ids => app.ensureListRows?.(ids) ?? Promise.resolve(false),
   });

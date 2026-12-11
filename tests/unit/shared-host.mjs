@@ -999,7 +999,7 @@ export default async function (t) {
     t.ok('配線: メンバーの会話の窓へ届くホスト全体の知らせは、通知の件数だけ',
       /isBrowserRemote\(ws\) \|\|\s*\(event\?\.type === 'notificationsChanged' && isNonOwnerScope\(browserConnections\.get\(ws\)\)\)/.test(src));
     t.ok('配線: メンバーの ops の通知は、その人宛ての行だけ（inboxForRecipient）',
-      /notifications:\s*nonOwner\s*\?\s*inboxForRecipient\(inbox,\s*actor\?\.actorUid\)\s*:\s*inbox/.test(src));
+      /notifications:\s*nonOwner\s*\?\s*inboxForRecipient\(inboxForOps,\s*actor\?\.actorUid\)\s*:\s*inboxForOps/.test(src));
     t.ok('配線: 外されたら止める口が plusHost の onWorkspacesRemoved に結ばれる', /onWorkspacesRemoved:\s*removed\s*=>\s*\{\s*void stopSharedTurns\(removed\)/.test(src));
     t.ok('配線: 動いているターンの始めた人を prepareTurn で記録し、endTurn で消す（WS の note は無い）',
       !/sharedTurns\.note\(/.test(src) && /runtime\.turns\.set\(turn\.key,\s*turn\);\s*\r?\n[^\n]*\r?\n\s*sharedTurns\.start\(turn\.key,\s*turn\.actor\)/.test(src) && /runtime\.turns\.delete\(turn\.key\);\s*\r?\n\s*sharedTurns\.clear\(turn\.key\)/.test(src));

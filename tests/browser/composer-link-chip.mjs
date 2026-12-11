@@ -122,7 +122,8 @@ try {
   await clear();
   await paste(link);
   await settled('貼ったリンクは札とプレビューになる');
-  await page.locator(`#${promptId} msg-ref-preview button`).first().click();
+  // 札の操作には「詳細を見る」（あなた待ち）も並ぶので、✕ は名前で選ぶ
+  await page.locator(`#${promptId} msg-ref-preview`).getByRole('button', { name: 'プレビューを外す' }).click();
   await waitUntil(async () => (await previews.count()) === 0, '✕ でプレビューが消える', 5_000);
   check((await value()) === `<${link}>`, '✕ の後の字は <URL> の書き方', await value());
   await prompt.focus();

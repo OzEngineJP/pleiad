@@ -462,7 +462,8 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
       };
       return open().humanWaiting().map(fromStored).map(t => {
         const origin = t.external?.origin ?? null;
-        return { scope: t.scope, id: t.id, title: t.title, text: t.text, status: t.status, origin, updatedAt: t.updatedAt ?? null, sessionIds: sessionsOf(t.scope, origin) };
+        return { scope: t.scope, id: t.id, title: t.title, text: t.text, status: t.status, origin, updatedAt: t.updatedAt ?? null,
+          waitingAt: t.external?.humanWaitingAt ?? null, sessionIds: sessionsOf(t.scope, origin) };
       });
     },
 
