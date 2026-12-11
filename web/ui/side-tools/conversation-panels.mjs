@@ -323,7 +323,8 @@ export function createConversationPanels(dependencies) {
       plugins: Boolean(state.current) && { label: t('session.context.label'), onClick: () => panels.openContext($('sessionMore')).catch(reportPanelError) },
       git: Boolean(state.current && repository.git) && { label: repository.git.dirty > 0 ? t('git.entryChanged') : t('git.entry'), onClick: () => panels.openGit(state.current, $('sessionMore')).catch(reportPanelError) },
       browser: browserEntry?.available() && { label: chromeLink === 'connected' || chromeWindows.has(state.current) ? t('browser.unifiedEntryLabel') : (rightPane.isOpen() ? t('tabs:address.closePanel') : t('tabs:address.openPagePanel')), onClick: () => browserEntry.toggle($('sessionMore')) },
-      usage: { label: t('usage.header.title'), hint: used == null ? null : () => menuMeter(used), onClick: () => dependencies.headerUsage.open($('sessionMore')) },
+      // 使用量は手元の PC のもの。ほかのホストの会話では帯の札と同じく出さない（web/header-usage.mjs の hidden）
+      usage: !dependencies.headerUsage.hidden?.() && { label: t('usage.header.title'), hint: used == null ? null : () => menuMeter(used), onClick: () => dependencies.headerUsage.open($('sessionMore')) },
       compact: Boolean(s) && { label: t('compaction.short'), disabled: !supported,
         note: supported ? '' : t('compaction.agentManaged', { agent: labelOf(s.backend) }),
         hint: contextMetrics(conversationContext()).percent == null ? null : () => menuMeter(contextMetrics(conversationContext()).percent), onClick: openCompactionSheet },

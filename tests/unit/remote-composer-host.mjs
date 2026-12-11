@@ -140,6 +140,152 @@ export default async function (t) {
   }
 
   await mainControlsOnRemoteHost(t);
+  await openRemoteRow(t);
+  await openRemoteConversation(t);
+}
+
+/** 開いているほかのホストの会話の行（web/open-remote-session.mjs）: 開いている 1 つだけを読み、移ったら捨てる */
+async function openRemoteRow(t) {
+  const { createOpenRemoteSession } = await import('../../web/open-remote-session.mjs');
+  const asked = [], changed = [];
+  const pending = new Map();
+  const held = createOpenRemoteSession({
+    request: (command, args) => { asked.push({ command, args }); return new Promise((resolve) => pending.set(args.args.sessionId, resolve)); },
+    changed: (id) => changed.push(id),
+  });
+  t.ok('まだ読めていなければ null', held.rowOf('r1', 'host-b') === null);
+  held.rowOf('r1', 'host-b'); held.rowOf('r1', 'host-b');
+  t.ok('そのホストへ hostId を付けて sessions.get を 1 回だけ問い合わせる（描き直しのたびに重ねない）',
+    asked.length === 1 && asked[0].command === 'invoke' && asked[0].args.op === 'sessions.get' && asked[0].args.args.sessionId === 'r1' && asked[0].args.hostId === 'host-b',
+    JSON.stringify(asked));
+  pending.get('r1')({ id: 'r1', backend: 'devin', model: 'swe', nextSettings: null });
+  await settle();
+  t.ok('読めたら行を返し、描き直しを頼む', held.rowOf('r1', 'host-b')?.backend === 'devin' && changed.join() === 'r1');
+  t.ok('予約の知らせを開いている会話の行に重ねる', held.patch('r1', { nextSettings: { backend: 'codex' } }) && held.rowOf('r1', 'host-b').nextSettings.backend === 'codex'
+    && held.patch('other', { nextSettings: {} }) === false);
+
+  // 読んでいる間に別の会話へ移ったら、前の会話の応答は使わない
+  held.rowOf('r2', 'host-b');
+  held.rowOf('r3', 'host-b');
+  pending.get('r2')({ id: 'r2', backend: 'codex' });
+  await settle();
+  t.ok('移った後に届いた前の会話の応答は捨てる', held.peek('r2') === null && held.peek('r3') === null && !changed.includes('r2'));
+  t.ok('手元の会話・新しい会話の欄に移ったら持っている行を捨てる', held.rowOf('r3', '') === null && held.peek('r3') === null);
+  const before = asked.length;
+  held.rowOf('r1', 'host-b');
+  t.ok('開き直したら読み直す（古い行を出し続けない）', asked.length === before + 1);
+  pending.get('r1')(null);
+  await settle();
+  t.ok('読めない（古いホスト・会話だけの権限）ときは null のまま', held.peek('r1') === null);
+}
+
+/**
+ * ほかのホストの開いている会話の入力欄: そのホストの既定ではなく、その会話のエージェント・モデル・エフォート・モード（予約があれば次のターン）を出す。
+ * 読むのは開いている会話の分だけ。使用量の札は手元の PC のものしか出せないので隠す。手元の会話は今までどおり
+ */
+async function openRemoteConversation(t) {
+  const globals = { document: globalThis.document, window: globalThis.window };
+  const nodes = new Map();
+  const $ = (id) => { if (!nodes.has(id)) { const node = new N('div'); node.id = id; nodes.set(id, node); } return nodes.get(id); };
+  globalThis.document = { documentElement: { lang: 'en' }, createElement: tag => new N(tag), getElementById: $ };
+  globalThis.window = {};
+  try {
+    const { createMainControls } = await import('../../web/composer/main-controls.mjs');
+    const { createOpenRemoteSession } = await import('../../web/open-remote-session.mjs');
+    const vocabReads = [], sessionReads = [], usage = [];
+    const remoteRows = {
+      'remote-1': { id: 'remote-1', backend: 'devin', model: 'swe-2', effort: 'high', mode: 'plan', cwd: '/home/b/repo', nextSettings: null },
+      'remote-2': { id: 'remote-2', backend: 'codex', model: 'gpt-host', cwd: '/home/b/other', nextSettings: null },
+    };
+    const hostAgents = createHostAgents({ request: async (command) => {
+      if (command === 'backends') return [{ id: 'codex', label: 'Codex', capabilities: {} }, { id: 'devin', label: 'Devin', capabilities: {} }];
+      if (command === 'prefs') return { backend: 'codex', backends: { codex: { model: 'gpt-host' } } };
+      return { supported: true, loggedIn: true };
+    } });
+    const ready = (id, homeDir) => ({ hostId: id, state: 'ready', generation: 1, ready: { homeDir }, capabilities: {}, onState() {} });
+    const hostConnections = {
+      hasTransport: () => true, hostStateIfOpen: () => 'ready',
+      hostConnection: (id) => (id === 'host-b' ? ready('host-b', '/home/b') : ready('local', 'C:/home')),
+    };
+    const effortCmd = async () => ({ '': {}, high: {} });
+    const effortsLoader = createEffortsLoader({ cmd: effortCmd });
+    let controls;
+    const openRemote = createOpenRemoteSession({
+      request: async (command, args) => { sessionReads.push({ command, ...args }); return remoteRows[args.args.sessionId] ?? null; },
+      changed: () => { controls.syncTopbar({ list: false }).catch(() => {}); },
+    });
+    const localRow = { id: 'local-1', backend: 'claude', model: 'opus-local', mode: 'default', cwd: 'C:/work', nextSettings: null };
+    const ports = {
+      sessions: [localRow], current: null, backendId: 'claude', listLoaded: { sessions: true },
+      backends: [{ id: 'claude', label: 'Claude' }, { id: 'gemini', label: 'Gemini' }],
+      prefs: { backends: { claude: { model: 'opus-local' } } },
+      draft: { changes: [], cwd: 'C:/work', childHosts: null }, cwd: 'C:/work', drafts: new Map(),
+      runtime: createClientRuntime({ isConnected: () => true }), sessionStore: createSessionStore({ cmd: effortCmd }),
+      draftView: (changes, base) => Object.assign({}, base, ...(changes ?? [])), endpointOf,
+      vocabKey, vocabReady, defaultModelOf, effortsLoader, effortsView: createEffortsView({ loader: effortsLoader }), noEfforts: () => ({ '': {} }),
+      justCreated: () => false, activeBackendId: () => 'claude', turnSettings: createSessionSettings({}),
+      capsOf: () => ({ accounts: false, compatEndpoints: false }),
+      $, t: k => k, setRemoteOrigin() {}, rememberTitle() {}, syncTitleControls() {},
+      headerUsage: { show(next) { usage.push(next); } }, refreshGit: async () => {}, refreshWorktree: async () => {},
+      paintSettingsNotice() {}, syncResume() {}, paintContextStrip() {}, renderSessions() {},
+      selectedMode: (s, bid, modes, chosen) => chosen?.mode ?? s?.nextSettings?.mode ?? s?.mode ?? 'default',
+      loadVocab: async (backend, account, cwd, hostId = '') => { vocabReads.push({ backend, cwd, hostId }); return { modes: { default: {}, plan: {} }, models: { '': {}, 'swe-2': {}, 'gpt-host': {}, 'opus-local': {} } }; },
+      chatComposer: { useControls: () => ({ paint() {} }), useSlash: () => ({}) },
+      conversationRequests: {}, loadAccounts: async () => [], compatEndpoints: { load: async () => [] },
+      hostConnections, hostAgents, remoteHosts: [], cwdOptions: () => [], ownHostId: () => '',
+      sessionHost: (id) => (id.startsWith('remote-') ? 'host-b' : null), openRemote,
+      usageSource: { get: () => null }, accountList: () => [], repository: {}, worktreeBusyPlan: () => null, worktreeCheckState: () => null,
+      labelOf: id => id, switched: null, models: {}, modes: {},
+    };
+    controls = createMainControls(ports);
+    controls.mountControls();
+    await hostAgents.load('host-b');
+    await settle();
+
+    // 手元の会話は今までどおり（一覧の行のエージェント・モデル。ほかのホストへ問い合わせない・使用量の札を出す）
+    ports.current = 'local-1';
+    await controls.syncTopbar({ list: false });
+    await settle();
+    let choice = controls.composerSelection();
+    t.ok('手元の会話は一覧の行のエージェント・モデル', choice.backend === 'claude' && choice.model === 'opus-local' && !choice.hostId && !choice.remote, JSON.stringify(choice));
+    t.ok('手元の会話では、ほかのホストの会話の行を読まない', sessionReads.length === 0);
+    t.ok('手元の会話では使用量の札を出す', usage.length > 0 && usage.every(u => !u.hidden && u.backend === 'claude'), JSON.stringify(usage));
+
+    // ほかのホストの会話を開く
+    usage.length = 0; vocabReads.length = 0;
+    ports.current = 'remote-1';
+    await controls.syncTopbar({ list: false });
+    await settle();
+    choice = controls.composerSelection();
+    t.ok('ほかのホストの会話は、そのホストの既定（codex）ではなく、その会話のエージェント・モデル', choice.hostId === 'host-b'
+      && choice.backend === 'devin' && choice.model === 'swe-2', JSON.stringify(choice));
+    t.ok('その会話のエフォート・モード・作業場所を入力欄に出す', ports.effort === 'high' && ports.mode === 'plan' && ports.cwd === '/home/b/repo',
+      JSON.stringify({ effort: ports.effort, mode: ports.mode, cwd: ports.cwd }));
+    t.ok('モデルの一覧は、その会話のエージェント・作業場所でそのホストへ問い合わせる',
+      vocabReads.some(r => r.backend === 'devin' && r.hostId === 'host-b' && r.cwd === '/home/b/repo'), JSON.stringify(vocabReads));
+    t.ok('読むのは開いている会話の分だけ（sessions.get を 1 回、hostId 付き）',
+      sessionReads.length === 1 && sessionReads[0].op === 'sessions.get' && sessionReads[0].args.sessionId === 'remote-1' && sessionReads[0].hostId === 'host-b',
+      JSON.stringify(sessionReads));
+    t.ok('送るときは、そのホストに保存済みの設定で送る印（remote）を付ける', choice.remote === true);
+    t.ok('使用量の札は手元の PC のものしか出せないので隠す', usage.length > 0 && usage.every(u => u.hidden === true), JSON.stringify(usage));
+
+    // 予約の知らせ（そのホストから届いた nextSettings）を重ねると、次のターンの値を出す
+    openRemote.patch('remote-1', { nextSettings: { backend: 'codex', model: 'gpt-host' } });
+    choice = controls.composerSelection();
+    t.ok('予約があれば次のターンのエージェント・モデル', choice.backend === 'codex' && choice.model === 'gpt-host', JSON.stringify(choice));
+
+    // 手元の会話へ戻ると今までどおり。ほかの会話（remote-2）は開くまで読まない
+    usage.length = 0;
+    ports.current = 'local-1';
+    await controls.syncTopbar({ list: false });
+    await settle();
+    choice = controls.composerSelection();
+    t.ok('手元の会話へ戻ると、手元の行と使用量の札に戻る', choice.backend === 'claude' && !choice.hostId && usage.some(u => u.backend === 'claude' && !u.hidden));
+    t.ok('開いていないほかのホストの会話は読まない', !sessionReads.some(r => r.args.sessionId === 'remote-2'));
+  } finally {
+    globalThis.document = globals.document;
+    globalThis.window = globals.window;
+  }
 }
 
 /**

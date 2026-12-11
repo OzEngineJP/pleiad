@@ -138,9 +138,9 @@ export function createChatDelivery(ports) {
     return acceptChatMessage(request, options);
   }
 
-  function captureSendSettings({ session, draft, backend, account, endpoint, hostId = '' } = ports.composerSelection()) {
-    // 一覧より先に開いた会話は、ホストに保存済みの設定で送る。
-    if (ports.current && !session) return undefined;
+  function captureSendSettings({ session, draft, backend, account, endpoint, hostId = '', remote = false } = ports.composerSelection()) {
+    // 一覧より先に開いた会話と、ほかのホストの会話（入力欄に出すためにそのホストから読んだ行）は、ホストに保存済みの設定で送る。
+    if (ports.current && (!session || remote)) return undefined;
     // ほかのホストに作る会話は、そのホストの既定（prefs）・モデルの一覧・フォルダーで決める（main-controls の composerSelection が選んだホスト）
     const hostPrefs = hostId ? ports.hostAgents?.prefsOn(hostId) ?? {} : ports.prefs;
     const prefs = (hostPrefs.backends ? hostPrefs.backends[backend] : hostPrefs) ?? {};

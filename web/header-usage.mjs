@@ -435,7 +435,8 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
   }
   function paint() {
     if (disposed) return;
-    if (hideWithoutBackend && !shown.backend) {
+    // hidden: 手元の使用量では答えられない会話（ほかのホスト）。札も明細も出さない
+    if (!shown.backend && (hideWithoutBackend || shown.hidden)) {
       close();
       // 外の面（文脈の帯）が chip.hidden を読むので、隠し終わってからも知らせる
       if (!chipHideAsked && !chip.hidden) {
@@ -569,9 +570,15 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
 
   return {
     open, foreground, dispose,
-    currentPercent: () => usedOf(topWindow(currentRow()?.windows)),
-    /** 今の会話のエージェント・アカウント・互換の接続先・モデル。client.mjs の syncTopbar が呼ぶ */
+    currentPercent: () => (shown.hidden ? null : usedOf(topWindow(currentRow()?.windows))),
+    /** 札を隠しているか（ほかのホストの会話）。会話のメニューの「使用量」も出さない */
+    hidden: () => Boolean(shown.hidden),
+    /**
+     * 今の会話のエージェント・アカウント・互換の接続先・モデル。client.mjs の syncTopbar が呼ぶ。
+     * { hidden: true } は札を隠す（使用量は手元の PC のものだけを読むので、ほかのホストの会話には出さない）
+     */
     show(next) {
+      if (next.hidden) { shown = { backend: null, account: '', endpoint: '', model: '', hidden: true }; paint(); return; }
       shown = { backend: next.backend ?? null, account: next.account ?? '', endpoint: next.endpoint ?? '', model: next.model || next.models?.['']?.resolvesTo || '' };
       if (shown.backend && getBackends().length && !refreshedAt.has(shown.backend)) refresh([shown.backend], { reuse: true });
       else paint();
