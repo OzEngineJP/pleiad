@@ -37,6 +37,7 @@ import { memoryOps } from './memory.mjs';
 import { brainOps } from './brain.mjs';
 import { routineOps } from './routines.mjs';
 import { voiceOps } from './voice.mjs';
+import { callOps } from './call.mjs';
 import { apiKeyOps } from './api-keys.mjs';
 import { secretOps } from './secrets.mjs';
 import { notificationOps } from './notifications.mjs';
@@ -48,7 +49,7 @@ const withProbe = String(process.env.PLEIAD_BACKENDS ?? '').split(',').map((s) =
 const fullRegistry = createRegistry({
   ops: [...appOps, ...sessionOps, ...resumeOps, ...conversationOps, ...workspaceOps, ...agentOps, ...accountOps, ...statusOps, ...settingOps, ...delegationOps,
     ...worktreeOps, ...notifyOps, ...hookOps, ...compatOps, ...computerOps, ...browserOps, ...mcpOps, ...contextOps, ...remoteOps,
-    ...gitOps, ...gitPrsOps, ...shellOps, ...sessionWorkOps, ...fileOps, ...attachmentOps, ...channelOps, ...draftOps, ...todoOps, ...todoListOps, ...todoBoardOps, ...botOps, ...memoryOps, ...brainOps, ...routineOps, ...notificationOps, ...voiceOps, ...apiKeyOps, ...secretOps, ...plusOps, ...(withProbe ? probeOps : [])],
+    ...gitOps, ...gitPrsOps, ...shellOps, ...sessionWorkOps, ...fileOps, ...attachmentOps, ...channelOps, ...draftOps, ...todoOps, ...todoListOps, ...todoBoardOps, ...botOps, ...memoryOps, ...brainOps, ...routineOps, ...notificationOps, ...voiceOps, ...callOps, ...apiKeyOps, ...secretOps, ...plusOps, ...(withProbe ? probeOps : [])],
   settings: [...settings],
 });
 

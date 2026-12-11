@@ -63,6 +63,7 @@
     "ops:bots": "reference/ops",
     "ops:brain": "reference/ops",
     "ops:browser": "reference/ops",
+    "ops:call": "reference/ops",
     "ops:channels": "reference/ops",
     "ops:compatEndpoints": "reference/ops",
     "ops:computer": "reference/ops",
