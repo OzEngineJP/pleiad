@@ -137,6 +137,8 @@ const SUITES = [
   './unit/host-connection.mjs',
   // 複数ホストの口切替・デスクトップ口・解決・承認分離・HTTP 中継（web/desktop-host-transport.mjs・web/host-router.mjs）
   './unit/multi-host-router.mjs',
+  // ホスト 2 台と画面 1 つ（#427）: ほかのホストの会話・チャンネル・画像・ToDo・エージェントがそのホストへ届き、手元のサーバーに触れない。直っていない所は報告の番号付きの XFAIL。B1_BROWSER_TEST=1（tests/browser/multi-host-screen.mjs）
+  './unit/multi-host-screen.mjs',
   // 入力欄の作業場所ポップのホスト一覧・メイン変更の 3 点の連動（web/workspace-hosts.mjs）
   './unit/workspace-hosts.mjs',
   // 本物の hostCapabilities 経由の childHosts 往復・古いホスト表示・新規 0 台・会話ごとの状態分離（web/workspace-place.mjs）

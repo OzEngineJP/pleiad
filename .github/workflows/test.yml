@@ -196,6 +196,8 @@ jobs:
       - run: node tests/browser/message-ref-preview.mjs
       - run: node tests/browser/composer-link-chip.mjs
       - run: node tests/browser/remote-visible-history.mjs
+      # ホスト 2 台と画面 1 つ（#427）。手元で約 35〜50 秒
+      - run: node tests/browser/multi-host-screen.mjs
       - name: Open a conversation
         run: |
           log=$(mktemp)
