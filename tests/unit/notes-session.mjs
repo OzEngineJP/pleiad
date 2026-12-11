@@ -1,5 +1,7 @@
 // ノートテイカーのサーバー側（core/voice/notes-session.mjs・access.mjs）: hello・チャンネルの振り分け・上限（1 回・1 日・同時に 2 本）・要約と回数の上限・入口の許可
-import { CLOUD_HOLD_MS, createNotesSession, createVoiceTrack, NOTES_DAILY_MINUTES, NOTES_SESSION_MINUTES, NOTES_SUMMARY_PER_CONNECTION, NOTES_SUMMARY_PER_DAY, VOICE_PROVEN_ROWS, VOICE_QUEUE_MAX_MS } from '../../core/voice/notes-session.mjs';
+import { createTranscriber } from '../../core/voice/stt.mjs';
+import { DEFAULT_CUT } from '../../core/voice/cutter.mjs';
+import { CLOUD_HOLD_MS, createNotesSession, createVoiceTrack, NOTES_CUT, NOTES_DAILY_MINUTES, NOTES_SESSION_MINUTES, NOTES_SUMMARY_PER_CONNECTION, NOTES_SUMMARY_PER_DAY, VOICE_PROVEN_ROWS, VOICE_QUEUE_MAX_MS } from '../../core/voice/notes-session.mjs';
 import { notesAllowed, voiceAllowed } from '../../core/voice/access.mjs';
 import { toneFrame } from '../lib/fake-openrouter.mjs';
 import { CLOUD_DIM, CLOUD_KEEP_MS, CLOUD_VOICE_MODEL, cloudChunks, linkSpeakers } from '../../core/voice/notes-cloud.mjs';
@@ -172,6 +174,89 @@ export default async function (t) {
     await sleep(80);
     t.ok('1 日の上限: 1 本だけなら、残りの範囲では止めない', !solo.sent.some(m => m.t === 'limit') && solo.session.recording);
     solo.session.close();
+  }
+
+  // ---- 途中の文字（片）: 話している間に partial を出し、確定の行（同じ source・utt）が来たら置き換える。確定は片が失敗しても落ちない
+  {
+    t.ok('NOTES_CUT: 片は通話と同じ（1〜2.5 秒）。区切り（無音 900ms・投機なし）は今のまま',
+      NOTES_CUT.pieces === DEFAULT_CUT.pieces && NOTES_CUT.endSilenceMs === 900 && NOTES_CUT.speculativeSilenceMs === 0);
+    // 片 n 回目は「ここまでの全部」（前の片と重なる頭を除く規則に合う）、確定は別の文字
+    const words = ['あいう', 'えおか', 'きくけ', 'こさし'];
+    const scripted = ({ failPieces = false } = {}) => {
+      const seen = { piece: 0, final: 0 };
+      return { seen, cooling: () => false, transcribe: async (pcm, kind) => {
+        if (kind === 'piece') {
+          if (failPieces) throw Object.assign(new Error('429'), { status: 429, kind: 'transient', rateLimited: true });
+          return { text: words.slice(0, ++seen.piece).join(''), model: 'fake', tookMs: 1, audioMs: 1, route: 'primary', fallback: false };
+        }
+        seen.final++;
+        return { text: '確定の文です', model: 'fake', tookMs: 1, audioMs: 1, route: 'primary', fallback: false };
+      } };
+    };
+    const speak = async (a, channel, frames) => {
+      for (let i = 0; i < frames; i++) await a.session.onMessage(frame(channel, loud(0.2)), true);
+      for (let i = 0; i < 16; i++) await a.session.onMessage(frame(channel, Buffer.alloc(1365 * 2)), true);
+    };
+
+    const a = make({ clients: { stt: scripted() } });
+    await a.say({ t: 'hello', transcribe: true });
+    await speak(a, 0, 72);   // 約 6 秒、息継ぎなし → 2.5 秒ごとの片が 2 回
+    await a.say({ t: 'stop' });
+    const partials = a.sent.filter(m => m.t === 'partial'), row = a.sent.find(m => m.t === 'row');
+    t.ok('片: 話している間に partial（source・utt・startMs・text）が増えながら届く',
+      partials.length >= 2 && partials.every(m => m.source === 'mic' && Number.isInteger(m.utt) && Number.isInteger(m.startMs) && m.text) && partials.at(-1).text.length > partials[0].text.length, JSON.stringify(partials));
+    t.ok('片: 確定の行は同じ source・utt で、partial より後に届く（画面が置き換える）',
+      row?.text === '確定の文です' && row.utt === partials[0].utt && row.source === 'mic' && a.sent.indexOf(row) > a.sent.lastIndexOf(partials.at(-1)));
+    t.ok('片: 確定の行の時刻は今までどおり（startMs・endMs は整数）', Number.isInteger(row.startMs) && row.endMs > row.startMs);
+    a.session.close();
+
+    // 片がすべて 429 で失敗しても、確定の行は落とさない（途中の文字が出ないだけ）
+    const busy = make({ clients: { stt: scripted({ failPieces: true }) } });
+    await busy.say({ t: 'hello', transcribe: true });
+    await speak(busy, 1, 72);
+    await busy.say({ t: 'stop' });
+    t.ok('片が 429 で失敗しても、確定の行は届く（partial は出ない・エラーも出さない）',
+      busy.sent.filter(m => m.t === 'row').length === 1 && busy.sent.find(m => m.t === 'row').text === '確定の文です' && !busy.sent.some(m => m.t === 'partial' || m.t === 'error'), JSON.stringify(busy.sent.map(m => m.t)));
+    busy.session.close();
+
+    // 雑音（確定の文字が空）なら drop で、出していた途中の文字を消させる
+    const hush = make({ clients: { stt: { cooling: () => false, transcribe: async (pcm, kind) => ({ text: kind === 'piece' ? words[0] : '', model: 'fake', tookMs: 1, audioMs: 1, route: 'primary', fallback: false }) } } });
+    await hush.say({ t: 'hello', transcribe: true });
+    await speak(hush, 0, 40);
+    await hush.say({ t: 'stop' });
+    const shown = hush.sent.find(m => m.t === 'partial'), dropped = hush.sent.find(m => m.t === 'drop');
+    t.ok('片: 確定が空の発話は drop（source・utt）を返し、行は出さない', shown && dropped?.source === 'mic' && dropped.utt === shown.utt && !hush.sent.some(m => m.t === 'row'));
+    hush.session.close();
+  }
+
+  // ---- 片の分の聞き取りの秒数（sttSeconds）の増え方。話すテンポごとに、片の秒数 ÷ 確定の秒数を数える
+  {
+    const measure = async (speechFrames, breathFrames, repeats) => {
+      const sec = { piece: 0, final: 0, pieces: 0 };
+      let n = 0;   // 片が「ここまでの全部」を返す形にして、重なりの除去に失敗して片が打ち切られないようにする
+      const client = { cooling: () => false, transcribe: async (pcm, kind) => {
+        if (kind !== 'speculative') sec[kind] += pcm.length / 32000;
+        if (kind === 'piece') sec.pieces++;
+        if (kind === 'final') n = 0;
+        return { text: kind === 'piece' ? Array.from({ length: ++n }, (_, i) => `語${i}`).join('') : '確定', model: 'fake', tookMs: 1, audioMs: 1, route: 'primary', fallback: false };
+      } };
+      const transcriber = createTranscriber({ client, cut: NOTES_CUT, emit: () => {} });
+      // 1 フレームごとに結果の戻りを待つ（実際は音声が流れる間に片の結果が戻る。同期で流すと、戻る前に確定が来て片が捨てられる）
+      const push = async (frame) => { transcriber.push(frame); await new Promise((r) => setImmediate(r)); };
+      for (let r = 0; r < repeats; r++) {
+        for (let i = 0; i < speechFrames; i++) await push(loud(0.2));
+        for (let i = 0; i < breathFrames; i++) await push(Buffer.alloc(1365 * 2));
+      }
+      for (let i = 0; i < 16; i++) await push(Buffer.alloc(1365 * 2));   // 0.9 秒の無音で区切る
+      transcriber.finish();
+      await transcriber.drain();
+      return sec;
+    };
+    // 85ms × 60 = 5.1 秒の話し + 0.25 秒の息継ぎ（4 回で 1 発話。最長 30 秒の手前）
+    const slow = await measure(60, 3, 4), fast = await measure(24, 2, 10);
+    const ratio = (sec) => sec.piece / sec.final;
+    t.ok(`聞き取りの秒数: 片の分が確定の分に足される（5 秒ごとの息継ぎ: 片 ${slow.piece.toFixed(1)} 秒 / 確定 ${slow.final.toFixed(1)} 秒 = ${ratio(slow).toFixed(2)} 倍、2 秒ごと: ${ratio(fast).toFixed(2)} 倍）。聞き取りの合計は片なしの約 2.6 倍（増え分は +1.2〜+2.2 倍の範囲）`,
+      slow.final > 15 && ratio(slow) > 1.2 && ratio(slow) < 2.2 && ratio(fast) > 1.2 && ratio(fast) < 2.2, JSON.stringify({ slow, fast }));
   }
 
   // ---- 要約
