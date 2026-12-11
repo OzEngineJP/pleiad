@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createChannelService, LIMITS } from '../../core/channels/service.mjs';
 import { canRemovePeople, mergePeople } from '../../core/channels/types.mjs';
 import { registry } from '../../core/ops/index.mjs';
-import { mentionCandidates, personCandidates, personLookup, blockPeopleOf, peopleKey, PEOPLE_OFF } from '../../web/channels/channel-people.mjs';
+import { mentionCandidates, personCandidates, personLookup, blockPeopleOf, peopleKey, PEOPLE_OFF, showsRequester, viewSides, whoIs } from '../../web/channels/channel-people.mjs';
 import { channelSettingsArgs, matchPeople, peopleChanged } from '../../web/channels/channel-settings-model.mjs';
 
 export const name = 'channel-members';
@@ -55,6 +55,23 @@ export default async function (t) {
     personLookup(state)(OTHER)?.name === '鈴木' && personLookup(state)('u_noname') === null && personLookup(PEOPLE_OFF)(MEMBER) === null
       && JSON.stringify(blockPeopleOf(state, OWNER)) === JSON.stringify([{ uid: MEMBER, name: '佐藤' }]) && blockPeopleOf(PEOPLE_OFF, OWNER).length === 0
       && personCandidates(state, MEMBER).map((c) => c.uid).join() === OWNER);
+  {
+    // 画面から見た人（uid の無い投稿・requesterUid の無いターンはホストのオーナー）
+    const org = (viewerUid) => ({ ...state, ownerUid: OWNER, viewerUid });
+    const ownerSide = viewSides(org(OWNER), OWNER), memberSide = viewSides(org(MEMBER), MEMBER);
+    t.ok('viewSides・whoIs: uid の無い人はオーナー。オーナーの画面では「あなた」、メンバーの画面ではオーナー（自分は自分の uid だけ）',
+      JSON.stringify(whoIs(undefined, ownerSide)) === JSON.stringify({ uid: OWNER, you: true })
+        && JSON.stringify(whoIs(undefined, memberSide)) === JSON.stringify({ uid: OWNER, you: false })
+        && whoIs(MEMBER, memberSide).you && !whoIs(MEMBER, ownerSide).you
+        && viewSides(org(MEMBER), undefined).selfUid === MEMBER);
+    t.ok('viewSides・whoIs: 人を読まない（宣言 OFF・個人）・オーナーが分からないときは今までどおり uid の無い人が「あなた」',
+      JSON.stringify(whoIs(null, viewSides(PEOPLE_OFF, OWNER))) === JSON.stringify({ uid: null, you: true })
+        && whoIs(OWNER, viewSides(PEOPLE_OFF, OWNER)).you && !whoIs(MEMBER, viewSides(PEOPLE_OFF, OWNER)).you
+        && whoIs(null, viewSides({ ...state, ownerUid: null, viewerUid: null }, MEMBER)).you);
+    t.ok('showsRequester: 画面の人だけのチャンネルは、その人が呼んだターン（オーナーの uid を載せたもの）に札を出さない',
+      !showsRequester({ ...state, people: [{ uid: OWNER }] }, OWNER, { requesterUid: OWNER })
+        && showsRequester({ ...state, people: [{ uid: OWNER }] }, OWNER, { requesterUid: MEMBER }));
+  }
   t.ok('peopleKey: 人の顔ぶれが変われば変わる', peopleKey({ people: [{ uid: 'a' }] }) !== peopleKey({ people: [{ uid: 'a' }, { uid: 'b' }] }) && peopleKey({}) === peopleKey({ people: [] }));
   t.ok('名前で追加: 名前に含む人だけ、もう入っている人・名前の無い人は出さない',
     matchPeople([...state.candidates, ...state.people], [OWNER, MEMBER], '鈴').map((p) => p.uid).join() === OTHER && matchPeople(state.people, [], '').length === 0
@@ -112,6 +129,11 @@ export default async function (t) {
         && !JSON.stringify(listedPeople.result).includes('@'), JSON.stringify(listedPeople));
     const memberView = await run('channels.people', { channelId: cid }, on({ actorUid: MEMBER }));
     t.ok('channels.people: 作った人でない member は外せない', memberView.ok && memberView.result.canRemove === false, JSON.stringify(memberView));
+    t.ok('channels.people: ホストのオーナーと画面の人を返す（オーナーの画面はオーナー、メンバーの画面はその人。宣言 OFF は null）',
+      listedPeople.result.ownerUid === OWNER && listedPeople.result.viewerUid === OWNER
+        && memberView.result.ownerUid === OWNER && memberView.result.viewerUid === MEMBER
+        && offPeople.result.ownerUid === null && offPeople.result.viewerUid === null,
+      JSON.stringify({ owner: listedPeople.result, member: memberView.result }));
 
     // チャンネルに居ない member は足せない。居る member は足せるが、ほかの人は外せない（自分は抜けられる）
     const outsider = await run('channels.update', { channelId: cid, people: [MEMBER, OTHER] }, on({ actorUid: OTHER }));

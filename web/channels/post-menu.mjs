@@ -8,6 +8,7 @@
 import { messageMenuPlan, copyToClipboard, setupMessageMenu, reportAiContent, reactionTools, messageMenuTitle, menuAsSheet } from '../message-actions.mjs';
 import { messageLink, copyMessageLink } from '../message-refs.mjs';
 import { rememberEmoji } from '../emoji-picker.mjs';
+import { whoIs } from './channel-people.mjs';
 
 /**
  * 投稿のメニューの項目（host.showMenu に渡す形）と、ホバーの無い端末で先頭に置く時刻の行
@@ -65,18 +66,17 @@ export function postMenu({ post, t, name, time, copyButton = null, react, pick =
  * 組織のチャンネル（workspaceId）は、書いた本人の投稿だけ両方（author.uid が無い・自分の uid。第 2 段 A3 で投稿に「誰が」が載った）。
  * ほかの人の投稿・bot の投稿には置かない（サーバーも本人以外を断る。core/ops/channels.mjs の ownPost）。
  * 消えた投稿・読み取り専用・アーカイブ済みも置かない
- * @param {{ post?: object|null, channel?: { workspaceId?: string|null, archivedAt?: number|null }|null, readOnly?: boolean, selfUid?: string|null }} o
- *   selfUid: 画面の自分の uid（getSelfPerson().uid。ログインしていなければ無し）
+ * @param {{ post?: object|null, channel?: { workspaceId?: string|null, archivedAt?: number|null }|null, readOnly?: boolean, selfUid?: string|null, ownerUid?: string|null }} o
+ *   selfUid・ownerUid: 画面の人とホストのオーナー（channel-people.mjs の viewSides）。uid の無い投稿はオーナーのもの
  * @returns {{ edit: boolean, remove: boolean }}
  */
-export function postFixes({ post, channel, readOnly = false, selfUid = null }) {
+export function postFixes({ post, channel, readOnly = false, selfUid = null, ownerUid = null }) {
   const none = { edit: false, remove: false };
   if (!post || post.deletedAt || readOnly || channel?.archivedAt) return none;
   const kind = post.author?.kind;
   if (channel?.workspaceId) {
     if (kind !== 'human') return none;
-    const uid = typeof post.author.uid === 'string' && post.author.uid ? post.author.uid : null;
-    return !uid || (selfUid && uid === selfUid) ? { edit: true, remove: true } : none;
+    return whoIs(post.author.uid, { selfUid, ownerUid }).you ? { edit: true, remove: true } : none;
   }
   if (kind === 'human') return { edit: true, remove: true };
   if (kind === 'bot') return { edit: false, remove: true };
