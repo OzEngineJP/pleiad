@@ -68,7 +68,8 @@
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { agentT } from '../i18n.mjs';
-import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope, POSTING_BOT_KINDS, isChannelThreadConversation, isThreadOrDmConversation } from '../channels/types.mjs';
+import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope, POSTING_BOT_KINDS, isChannelThreadConversation, isThreadOrDmConversation, humanUid } from '../channels/types.mjs';
+import { actorArgs, actorFromArgs, sameActor } from '../remote/shared-host.mjs';
 import { todoContext, WORK_NOTES_VERSION } from '../brain/inner.mjs';
 import { collectRows, otherThreadsContext } from './other-threads.mjs';
 import { isOwnPost, ownPostsContext } from './own-posts.mjs';
@@ -190,6 +191,16 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   let closed = false;
 
   const rt = () => host?.runtime;
+  // ターンの払い手（B1-3。使用量と課金を頼んだ人で数えるため。権限は狭めない）。{ uid, workspace } か null（オーナー）
+  const ownerUidOf = () => { try { const v = host?.ownerUid?.(); return typeof v === 'string' && v ? v : null; } catch { return null; } };
+  /** 人の投稿・リアクションの払い手: オーナーと分かっている uid と違う人が、ワークスペースのあるチャンネルで書いたときだけ。オーナー・uid の無い人・オーナーが分からないときは null */
+  const humanActor = (author, channel) => {
+    const uid = humanUid(author);
+    const owner = ownerUidOf();
+    return uid && owner && uid !== owner ? actorFromArgs({ actorUid: uid, actorWorkspace: channel?.workspaceId }) : null;
+  };
+  /** 走っている（または始めている）ターンの払い手。ターンが無ければ null */
+  const liveActorOf = (sessionId) => (sessionId ? (active.get(sessionId)?.actor ?? starting.get(sessionId)?.actor ?? rt()?.turns?.get(sessionId)?.actor ?? null) : null);
   const locale = () => host?.currentLocale?.() ?? 'ja';
   const getBot = (botId) => bots.get({ botId }).catch(() => null);
   const readSidecar = async (sessionId) => (sessionId ? (await host.store.get(sessionId).catch(() => null))?.bot ?? null : null);
@@ -517,6 +528,7 @@ ${text}`;
   /**
    * @ の宛先を決めて起こす。ターンの終わりに確定した返事も、同じ規則でここを通る。
    * extra: ops の channels.post が渡す。hold = 起こさない bot（承認の channels.wake に回した）・checked = 強さの確認は済み・origin = 起こして新しくできるスレッドの元・returnCallers = 今のターンの呼び出し元（止められたら returnReply に任せる）
+   *   actor = 起こすターンの払い手（このファイルの中だけが渡す。ターンの終わりの返事は、終えたターンの払い手。ChannelService の extra には無い）
    */
   function route(post, channel, extra) {
     const woken = new Set();
@@ -605,7 +617,7 @@ ${text}`;
       for (const botId of unique) {
         if (held.has(botId)) continue;
         const nextAction = isNextActionTarget(post, channel, botId);
-        const deliver = signalApproval => wake({ botId, channel, threadId, post, bySession, returnCallers, nextAction, onApproval: signalApproval })
+        const deliver = signalApproval => wake({ botId, channel, threadId, post, bySession, returnCallers, nextAction, actor: extra.actor, onApproval: signalApproval })
           .catch((e) => { log(`${botId} could not be woken:`, errText(e)); return null; });
         const wokenItem = unique.length > 1 ? await untilApproval(deliver, onApproval) : await deliver(onApproval);
         if (wokenItem) woken.add(botId);
@@ -723,7 +735,9 @@ ${text}`;
         for (const [key, at] of reactionWakes) if (now() - at >= REACTION_WAKE_WINDOW_MS) reactionWakes.delete(key);
         reactionWakes.set(wakeKey, now());
       }
-      await inbox.add({ sessionId: target.sessionId, botId, channelId: channel.id, threadId: target.threadId, postId: post.id, reaction: { emoji, by: structuredClone(by), byKey, at: now(), ...(wakes ? {} : { quiet: true }) } });
+      // 起こすリアクションのターンは、付けた人が払う（B1-3。オーナーでない人のときだけ）。起こさないもの（quiet）は払い手を持たない
+      const payer = wakes ? humanActor(by, channel) : null;
+      await inbox.add({ sessionId: target.sessionId, botId, channelId: channel.id, threadId: target.threadId, postId: post.id, ...(payer ? { actor: payer } : {}), reaction: { emoji, by: structuredClone(by), byKey, at: now(), ...(wakes ? {} : { quiet: true }) } });
       if (!wakes) {
         // 起こさずに待たせるリアクションは、会話ごとに新しい QUIET_REACTIONS 件まで（起きない bot に溜め続けない）
         const quiet = (await inbox.list({ sessionId: target.sessionId, status: 'pending' })).filter((i) => i.reaction?.quiet);
@@ -1081,8 +1095,7 @@ ${text}`;
       const th = await channels.threads.get(channel.id, threadId);
       const known = th?.sessions?.[bot.id];
       const existing = known && (await sidecarOf(known))?.botId === bot.id ? known : null;
-      const selection = await choose(existing);
-      if (selection === null) return null;
+      const selection = await choose(existing);      if (selection === null) return null;
       if (existing && selection?.retarget) {
         await bots.retargetSession(existing, selection);
         return existing;
@@ -1174,23 +1187,30 @@ ${text}`;
    * 1 体の bot を、この投稿で起こす（届ける前の出来事を保存してから配る）。届けたら { sessionId, itemId }、配らなかったら null。
    * heard: @ の無い人の投稿を、宛先でない bot に聞こえた投稿として届ける。休憩中なら知らせずに配らない。
    * talkingTo: 聞こえた投稿が誰との話の続きか（bot の id。自分なら残さない）
+   * actor: 起きるターンの払い手（B1-3）。人の投稿では書いた人から決める（オーナーでない人なら { uid, workspace }）。
+   *   bot・AI の投稿では、呼び手が渡したもの（ターンの終わりの返事・返事の包みはそのターンの払い手）か、無ければ呼んだ会話の走っているターンの払い手を継ぐ。ルーティン・システムはオーナー
    */
-  async function wake({ botId, channel, threadId, post, bySession = null, returnCallers = null, approved = false, heard = false, talkingTo = null, nextAction = false, mode = null, kind = null, routineId = null, replyFrom = null, fromChannelId = null, onApproval, onSession = null }) {
-    const args = { botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, replyFrom, fromChannelId, onApproval, onSession };
+  async function wake({ botId, channel, threadId, post, bySession = null, returnCallers = null, approved = false, heard = false, talkingTo = null, nextAction = false, mode = null, kind = null, routineId = null, replyFrom = null, fromChannelId = null, onApproval, onSession = null, actor = undefined }) {
+    const args = { botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, replyFrom, fromChannelId, onApproval, onSession, actor };
     if (bots.withActivity) return bots.withActivity(botId, () => wakeOwned(args));
     return wakeOwned(args);
   }
 
-  async function wakeOwned({ botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, replyFrom, fromChannelId, onApproval, onSession }) {
+  async function wakeOwned({ botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, replyFrom, fromChannelId, onApproval, onSession, actor }) {
     if (closed || !await allowed() || await threadStopped(channel.id, threadId)) return null;
     const bot = await getBot(botId);
     if (!bot) return null;
+    const authorKind = post?.author?.kind;
+    const payer = authorKind === 'human' ? humanActor(post.author, channel)
+      : actor !== undefined ? actorFromArgs(actorArgs(actor))
+        : authorKind === 'bot' || authorKind === 'agent' ? liveActorOf(bySession) : null;
+    const paid = payer ? { actor: payer } : {};
     // 使用量の上限で休憩中なら、まず候補を見直す（使用量の読みが古いだけで解けることがある）。
     // 解けなければ @ は捨てずに送信待ちにする（休みが明けたら送る）。聞こえただけの投稿は知らせずに配らない
     if (resting.until(bot)) {
       if (heard) return null;
       // 見直している間に休みが明けていたら（restingWake が false）、積まずにそのまま会話へ配る（落とさない）
-      if (!await recheckRest(bot, { refresh: true }) && await restingWake(bot, channel, threadId, post)) return null;
+      if (!await recheckRest(bot, { refresh: true }) && await restingWake(bot, channel, threadId, post, paid)) return null;
     }
     const sessionBot = mode ? { ...bot, mode } : bot;
     const sessionId = await sessionFor({ bot: sessionBot, channel, threadId, post, bySession, ...(kind ? { kind } : {}), ...(routineId ? { routineId } : {}), onApproval });
@@ -1199,11 +1219,10 @@ ${text}`;
     if (!sessionId) {
       if (!heard) {
         await limitReached({ botId, channelId: channel.id, threadId });
-        await restingWake(bot, channel, threadId, post, { ...(replyFrom ? { replyFrom } : {}), ...(fromChannelId ? { fromChannelId } : {}) });
+        await restingWake(bot, channel, threadId, post, { ...(replyFrom ? { replyFrom } : {}), ...(fromChannelId ? { fromChannelId } : {}), ...paid });
       }
       return null;
     }
-    const authorKind = post?.author?.kind;
     if (!approved && (authorKind === 'bot' || authorKind === 'agent')) {
       const callerSessionId = bySession
         ?? (authorKind === 'bot' ? post.turn?.sessionId ?? null
@@ -1222,7 +1241,7 @@ ${text}`;
     }
     // 呼んだのが別の bot なら、この会話のターンが終わったときに返事を返す相手として残す（人・ルーティン・外から来た文には返さない）
     const caller = post.author?.kind === 'bot' && post.author.botId !== botId ? post.author.botId : null;
-    const item = await inbox.add({ sessionId, botId, channelId: channel.id, threadId, postId: post.id, nextAction, ...(caller ? { caller } : {}), ...(bySession ? { bySession } : {}), ...(replyFrom ? { reply: replyFrom } : {}), ...(heard ? { heard: true } : {}), ...(heard && talkingTo && talkingTo !== botId ? { heardTo: talkingTo } : {}) });
+    const item = await inbox.add({ sessionId, botId, channelId: channel.id, threadId, postId: post.id, nextAction, ...paid, ...(caller ? { caller } : {}), ...(bySession ? { bySession } : {}), ...(replyFrom ? { reply: replyFrom } : {}), ...(heard ? { heard: true } : {}), ...(heard && talkingTo && talkingTo !== botId ? { heardTo: talkingTo } : {}) });
     if (threadId) await bumpCalls(channel.id, threadId);
     await pump(sessionId);
     return { sessionId, itemId: item?.id ?? null };
@@ -1292,6 +1311,11 @@ ${text}`;
     if (!turn) return;
     const rec = active.get(sessionId);
     if (!rec) return;                                           // ターンの記録ができる前（turnExtras の前）。ターンの終わりに渡す
+    // 1 ターンの払い手は 1 人（B1-3）: 走っているターンと払い手の違う出来事は途中送信しない。pending のまま残し、ターンの終わりに別のターンで渡す。
+    // 起こさないリアクション（quiet）は払い手を持たず、どのターンにも一緒に渡す
+    const payer = turn.actor ?? rec.actor ?? null;
+    items = items.filter((i) => i.reaction?.quiet || sameActor(i.actor ?? null, payer));
+    if (!items.some((i) => !i.reaction?.quiet)) return;
     const target = await host.noticeTarget?.(sessionId);
     if (!target) return;
     // 始めの投稿が「渡った」と確かめられる前は、始めの投稿の文脈（rec.cursor）を基準にする（commit が同じ値を書く）
@@ -1323,7 +1347,7 @@ ${text}`;
         // 流した配りは rec に持ち、ターンの終わりの returnReply が、まだ空の explicitMentions で判断しないようにする（onTurnEnd）
         if (woke) {
           const routed = Promise.resolve().then(async () => {
-            const res = await route(woke, channel, { bySession: rec.sessionId, ...(rec.callers.size ? { returnCallers: new Set(rec.callers.keys()) } : {}) });
+            const res = await route(woke, channel, { bySession: rec.sessionId, actor: rec.actor ?? null, ...(rec.callers.size ? { returnCallers: new Set(rec.callers.keys()) } : {}) });
             for (const m of res?.woken ?? []) rec.explicitMentions.add(m);
           }).catch((e) => log('could not handle an @ in a reply:', errText(e)));
           (rec.pendingRoutes ??= new Set()).add(routed);
@@ -1403,6 +1427,10 @@ ${text}`;
     if (!await allowed()) return;
     items = await discardAnsweredPulseHandoffs(items);
     if (!items.some((item) => !item.reaction?.quiet)) { updateDeferred.delete(sessionId); return; }
+    // 1 ターンの払い手は 1 人（B1-3）: 先に積まれた（起こす）出来事の払い手でこのターンを始め、払い手の違う出来事は pending のまま次のターンへ回す
+    // （このターンの終わり・始められなかったときに、もう一度配る）。起こさないリアクション（quiet）は払い手を持たず、このターンに一緒に渡す
+    const payer = items.find((i) => !i.reaction?.quiet)?.actor ?? null;
+    items = items.filter((i) => i.reaction?.quiet || sameActor(i.actor ?? null, payer));
     const generation = enablement?.generation();
     const sb = await sidecarOf(sessionId);
     const channel = sb ? await channels.get({ channelId: items[0].channelId }).catch(() => null) : null;
@@ -1429,12 +1457,14 @@ ${text}`;
     if (!release) { deferForUpdate(sessionId, seen); return; }
     try {
       await inbox.mark(ids, 'delivering');
-      starting.set(sessionId, { seen, inner: built.inner, heardOnly: built.heardOnly, addressed: built.addressed, suggestionRequest: built.suggestionRequest, itemIds: ids, payloadNotes: built.payloadNotes, incomingText: built.incomingText, humanText: built.humanText, cursor: built.cursor, changesAt: built.changesAt, channelId: channel.id, threadId, botId: items[0].botId, startedAt: now(), taint: sb.taint, callers: callersOf(items) });
+      starting.set(sessionId, { seen, inner: built.inner, heardOnly: built.heardOnly, addressed: built.addressed, suggestionRequest: built.suggestionRequest, itemIds: ids, payloadNotes: built.payloadNotes, incomingText: built.incomingText, humanText: built.humanText, cursor: built.cursor, changesAt: built.changesAt, channelId: channel.id, threadId, botId: items[0].botId, startedAt: now(), taint: sb.taint, callers: callersOf(items), actor: payer });
       refreshThread(channel.id, threadId);
       const key = threadKeyOf(channel.id, threadId);
-      // 待たない（ターンが終わるまで返らない）。始められなかったときだけここで片付ける
-      Promise.resolve(host.runTurn({ sessionId, prompt: built.prompt, ...(built.attachments.length ? { attachments: built.attachments } : {}) }, () => {}, {
-        internal: true, manualBot: humanPostIn(items, built.triggers),
+      // 待たない（ターンが終わるまで返らない）。始められなかったときだけここで片付ける。
+      // 払い手はサーバーの中だけの引数（actorUid・actorWorkspace）で渡す。画面の ops からは渡せない（prepareTurn が turn.actor と sharedTurns に載せる）。
+      // actorDecided: オーナーのターンでも会話の「最後にターンを始めた人」を書き直す（前のメンバーの払い手を後の内部のターンへ引き継がない）
+      Promise.resolve(host.runTurn({ sessionId, prompt: built.prompt, ...actorArgs(payer), ...(built.attachments.length ? { attachments: built.attachments } : {}) }, () => {}, {
+        internal: true, actorDecided: true, manualBot: humanPostIn(items, built.triggers),
         canStart: () => generation === enablement?.generation() && !(key && stoppedKeys.has(key)),
       }))
         .then((result) => notStarted(sessionId, ids, result), (err) => notStarted(sessionId, ids, 'error', err));
@@ -1575,7 +1605,8 @@ ${text}`;
       if (!post || post.deletedAt) continue;
       const channel = await channels.get({ channelId: item.channelId }).catch(() => null);
       if (!channel || channel.archivedAt) continue;
-      await wake({ botId: item.botId, channel, threadId: item.threadId, post,
+      // 払い手は積んだときのもの（人の投稿は wake が書いた人から決め直す。同じ結果になる）
+      await wake({ botId: item.botId, channel, threadId: item.threadId, post, actor: item.actor ?? null,
         ...(item.replyFrom ? { replyFrom: item.replyFrom } : {}), ...(item.fromChannelId ? { fromChannelId: item.fromChannelId } : {}) });
     }
   }
@@ -1697,6 +1728,8 @@ ${text}`;
       inner: pre?.inner ?? null, pulseBot: Boolean(brain && bot.pulse?.on),
       suggestionRequest: pre?.suggestionRequest ?? null, superseded,
       seen: pre?.seen, itemIds: pre?.itemIds ?? [], piggybacked: false, cursor: pre?.cursor ?? null, changesAt: pre?.changesAt ?? null, tail: null, callers: new Map((pre?.callers ?? []).map((c) => [c.botId, c])),
+      // このターンの払い手（B1-3）。サーバーが載せた turn.actor が正。届いていなければ始めたときの払い手。返事の @・返事の包みで起こす bot のターンが継ぐ
+      actor: turn.actor ?? pre?.actor ?? null,
       // 宛先の投稿で起きたのでないターンは、見せるもの（文・提示・承認待ち）ができるまでターンの投稿（「…」）を作らない。黙って終えたら何も残らない。
       // 聞こえた投稿だけ・リアクションだけ・心拍の引き継ぎや予約した起こし（inner）で起きたターンと、
       // Pleiad が内部で始めたターン（pre の無い userInitiated: false。子の完了の知らせ・上限でモデルを切り替えた続き・設定の切り替えの続き）。
@@ -1899,6 +1932,8 @@ ${text}`;
     if (rec.committed && rec.itemIds.length) await inbox.mark(rec.itemIds, 'sent');
     rec.callers = new Map([...(card?.botCallers ?? []), ...callersOf(associatedItems)].map(caller => [caller.botId, caller]));
     rec.inner = associatedItems.find(item => item.inner)?.inner ?? null;
+    // 払い手（B1-3）: 付け直したターンの turn.actor。無ければ、そのターンで渡した起こす出来事の払い手
+    rec.actor = turn.actor ?? associatedItems.find(item => !item.reaction?.quiet)?.actor ?? null;
     if (savedSteers.length) {
       for (const saved of savedSteers) {
         const wanted = new Set(saved.ids);
@@ -2309,7 +2344,7 @@ ${text}`;
       // 次の候補の送信待ちに、人の投稿と同じ形で積む。次の候補が空き次第、pump が始める（決め打ちの回数・時間で諦めない）。
       // 積めなければ、渡らないまま消えるので、移せなかったことを残す
       if (retry && noticePrompt) {
-        try { await inbox.add({ sessionId: nextSession, botId: rec.botId, channelId: rec.channelId, threadId: rec.threadId, postId: null, notice: { prompt: noticePrompt } }); }
+        try { await inbox.add({ sessionId: nextSession, botId: rec.botId, channelId: rec.channelId, threadId: rec.threadId, postId: null, notice: { prompt: noticePrompt }, ...(rec.actor ? { actor: rec.actor } : {}) }); }
         catch (e) { log('could not hand the notice to the next candidate:', errText(e)); }
       }
       const ok = outcome === 'ok';
@@ -2380,7 +2415,8 @@ ${text}`;
     if (woke) {
       try {
         const channel = await channels.get({ channelId: rec.channelId });
-        const res = await route(woke, channel, { bySession: rec.sessionId, ...(rec.callers.size ? { returnCallers: new Set(rec.callers.keys()) } : {}) });
+        // 呼ばれた bot のターンは、このターンの払い手を継ぐ（このターンの記録は既に active から外れているので、明示して渡す）
+        const res = await route(woke, channel, { bySession: rec.sessionId, actor: rec.actor ?? null, ...(rec.callers.size ? { returnCallers: new Set(rec.callers.keys()) } : {}) });
         wokenByReply = res?.woken ?? null;
       } catch (e) { log('could not handle an @ in a reply:', errText(e)); }
     }
@@ -2503,8 +2539,10 @@ ${text}`;
       const key = threadKeyOf(target.channelId, target.threadId);
       if (key && stoppedKeys.has(key)) continue;
       // 休憩中なら、返事を送信待ちにする（休みが明けたら配る）
-      if (await restingWake(await getBot(caller.botId), { id: target.channelId }, target.threadId, reply, { fromChannelId: rec.channelId, replyFrom: rec.botId })) continue;
-      await inbox.add({ sessionId: target.sessionId, botId: caller.botId, channelId: target.channelId, threadId: target.threadId, postId: reply.id, reply: rec.botId });
+      // 返事の包みで起こす呼び手のターンは、このターンの払い手を継ぐ（B1-3）
+      const paid = rec.actor ? { actor: rec.actor } : {};
+      if (await restingWake(await getBot(caller.botId), { id: target.channelId }, target.threadId, reply, { fromChannelId: rec.channelId, replyFrom: rec.botId, ...paid })) continue;
+      await inbox.add({ sessionId: target.sessionId, botId: caller.botId, channelId: target.channelId, threadId: target.threadId, postId: reply.id, reply: rec.botId, ...paid });
       if (target.threadId) await bumpCalls(target.channelId, target.threadId);
       await pump(target.sessionId);
     }

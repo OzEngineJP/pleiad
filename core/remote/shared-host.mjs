@@ -185,6 +185,30 @@ export function sameActor(a, b) {
 }
 
 /**
+ * 裏のジョブ（pleiad_shell の start・裏に移った run）を始めたターンの払い手の控え（B1-3）。会話の id とジョブの id → { uid, workspace } か null（オーナー）。
+ * 終わりの知らせのターンは、始めたターンの払い手で動かす（その間に別の人のターンがあっても付け替えない）。
+ * remember は走っているターンがあるときだけ呼ぶ。take は取り出して消す。控えが無い（サーバーを入れ替えて引き取ったジョブなど）ときは undefined
+ * （呼び手は会話の最後の払い手に戻す。null はオーナーと分かっている印なので区別する）
+ */
+export function createJobActors() {
+  const starters = new Map();
+  const keyOf = (sessionId, jobId) => `${sessionId}\n${jobId}`;
+  return {
+    remember(sessionId, jobId, starter) {
+      if (typeof sessionId === 'string' && sessionId && typeof jobId === 'string' && jobId) starters.set(keyOf(sessionId, jobId), actorFromArgs(actorArgs(starter)));
+    },
+    take(sessionId, jobId) {
+      const key = keyOf(sessionId, jobId);
+      if (!starters.has(key)) return undefined;
+      const starter = starters.get(key);
+      starters.delete(key);
+      return starter;
+    },
+    get size() { return starters.size; },
+  };
+}
+
+/**
  * まとめて届ける完了通知の「始めた人」（G4）。
  * agent-tasks.mjs が始めた人ごとに分けて渡す前提だが、万が一混ざった場合も持ち主（null）の力にせず最初のメンバーを返す。
  * 全部が持ち主（actor なし）のときだけ null。

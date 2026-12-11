@@ -423,6 +423,127 @@ export default async function (t) {
             : calls.length === 0 && w.sessions.s2.childHosts === undefined),
         JSON.stringify({ calls, sessions: w.threads['c_1/p_root'].sessions }));
       }
+      // B1-3 ジョブの actor: bot を起こした人の払い手（料金・使用量のため。権限は狭めない）をターンへ渡す。1 ターンの払い手は 1 人
+      {
+        const MEMBER = { uid: 'u_member', workspace: 'ws_team' };
+        // 本物のサーバーと同じく、始まったターンは走っているターンの表に載り（actor は runTurn のサーバーの中の引数から）、turnExtras を受け取る
+        const payerWorld = (steerKind = 'none', { owner = 'u_owner', workspace = 'WS_TEAM' } = {}) => {
+          const w = world(steerKind, { more: true });
+          w.host.ownerUid = () => owner;
+          if (workspace) w.channel.workspaceId = workspace; else delete w.channel.workspaceId;
+          w.lives = [];
+          w.host.runTurn = async (args, _onStarted, hooks) => {
+            w.started.push({ args, hooks });
+            const live = { info: { sessionId: args.sessionId }, control: w.control, ac: { signal: { aborted: false } }, outcome: null, usage: {}, agentLocale: 'ja', stream: {},
+              actor: args.actorUid ? { uid: args.actorUid, workspace: args.actorWorkspace } : null };
+            w.lives.push(live);
+            w.turns.set(args.sessionId, live);
+            await w.d.turnExtras(live);
+            w.ready = (w.ready ?? 0) + 1;
+            return 'ok';
+          };
+          w.finish = async (live) => { w.turns.delete(live.info.sessionId); await w.d.onTurnEnd(live, { outcome: 'ok' }); };
+          return w;
+        };
+        const humanPost = (id, uid, text) => ({ id, channelId: 'c_1', threadId: 'p_root', author: uid ? { kind: 'human', uid } : { kind: 'human' }, text, mentions: ['b_1'], at: 2500, reactions: {} });
+        const pendingIds = async (w, sessionId = 's1') => (await w.d.inbox.list({ sessionId, status: 'pending' })).map((i) => i.postId);
+        const actorOfArgs = (args) => (args?.actorUid ? { uid: args.actorUid, workspace: args.actorWorkspace } : null);
+        const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+        for (const [label, uid, expect, opts] of [
+          ['メンバーの投稿で起きたターンは、その人の actor（uid・ワークスペースは小文字）をサーバーの中の引数で持ち、inbox の項目にも残る', 'u_member', MEMBER, {}],
+          ['オーナーの投稿で起きたターンは actor を持たない（オーナーが払う）', 'u_owner', null, {}],
+          ['uid の無い人の投稿で起きたターンは actor を持たない', null, null, {}],
+          ['Plus に入っていない（オーナーの uid が分からない）ときは、uid の付いた投稿でも actor を持たない', 'u_member', null, { owner: null }],
+          ['ワークスペースの無いチャンネル（個人）の投稿は actor を持たない', 'u_member', null, { workspace: null }],
+        ]) {
+          const w = payerWorld('none', opts);
+          w.turns.delete('s1');
+          const post = humanPost(`p_pay_${w.started.length}_${uid ?? 'none'}`, uid, '@Owl 見て');
+          w.posts.push(post);
+          await w.d.onPosted(post, w.channel);
+          await until(() => w.started.length === 1, { label });
+          const { args, hooks } = w.started[0];
+          const item = (await w.d.inbox.list({ sessionId: 's1' })).find((i) => i.postId === post.id);
+          t.ok(`B1-3: ${label}`, same(actorOfArgs(args), expect) && same(item?.actor, expect)
+            && (expect || (!('actorUid' in args) && !('actorWorkspace' in args))) && hooks?.actorDecided === true,
+          JSON.stringify({ args: { actorUid: args.actorUid, actorWorkspace: args.actorWorkspace }, hooks, item }));
+          w.d.stop();
+        }
+
+        // 払い手の違う出来事は別のターンに分ける（先に積まれた方から順に）
+        {
+          const w = payerWorld('none');
+          await w.d.turnExtras(w.turn);   // 途中送信できないターンが走っている間に、メンバーとオーナーの投稿がたまる
+          const a = humanPost('p_split_m', 'u_member', '@Owl メンバーの依頼');
+          const b = humanPost('p_split_o', null, '@Owl オーナーの依頼');
+          w.posts.push(a, b);
+          await w.d.onPosted(a, w.channel);
+          await w.d.onPosted(b, w.channel);
+          const waiting = await pendingIds(w);
+          await w.finish(w.turn);
+          await until(() => w.started.length === 1, { label: '払い手ごとの 1 つ目のターン' });
+          await tick();
+          const firstArgs = w.started[0].args;
+          const left = await pendingIds(w);
+          await w.finish(w.lives[0]);
+          await until(() => w.started.length === 2, { label: '払い手ごとの 2 つ目のターン' });
+          const secondArgs = w.started[1].args;
+          t.ok('B1-3: 払い手の違う出来事は 1 つのターンにまとめず、先に積まれたメンバーの分 → オーナーの分の順に別のターンで渡す',
+            waiting.join() === 'p_split_m,p_split_o' && same(actorOfArgs(firstArgs), MEMBER) && firstArgs.prompt.includes('メンバーの依頼') && !firstArgs.prompt.includes('オーナーの依頼')
+            && left.join() === 'p_split_o' && actorOfArgs(secondArgs) === null && secondArgs.prompt.includes('オーナーの依頼') && !secondArgs.prompt.includes('メンバーの依頼'),
+          JSON.stringify({ waiting, left, first: { actor: actorOfArgs(firstArgs), prompt: firstArgs.prompt?.slice(-200) }, second: { actor: actorOfArgs(secondArgs), prompt: secondArgs.prompt?.slice(-200) } }));
+          w.d.stop();
+        }
+
+        // 途中送信は、走っているターンと払い手が同じ出来事だけ渡す
+        {
+          const w = payerWorld('plain');
+          w.turn.actor = { ...MEMBER };   // メンバーのターンが走っている
+          await w.d.turnExtras(w.turn);
+          const owner = humanPost('p_steer_o', null, '@Owl オーナーの追記');
+          const member = humanPost('p_steer_m', 'u_member', '@Owl メンバーの追記');
+          w.posts.push(owner, member);
+          await w.d.onPosted(owner, w.channel);
+          await w.d.onPosted(member, w.channel);
+          await tick();
+          const steered = w.steers.map((m) => m.args.prompt);
+          // 途中送信で渡す出来事（スレッドの文脈 <pleiad-channel-thread> の後ろ）はメンバーの投稿だけ。オーナーの投稿はスレッドの流れとして見えるだけで、渡した出来事にはならない
+          const delivered = steered.map((s) => s.split('</pleiad-channel-thread>').at(-1));
+          const left = await pendingIds(w);
+          await w.finish(w.turn);
+          await until(() => w.started.length === 1, { label: '途中送信しなかった出来事の新しいターン' });
+          t.ok('B1-3: 走っているメンバーのターンへは、同じ人の投稿だけ途中送信する。オーナーの投稿は残し、ターンの終わりにオーナーのターンで渡す',
+            steered.length === 1 && delivered[0].includes('post="p_steer_m"') && !delivered[0].includes('post="p_steer_o"')
+            && left.join() === 'p_steer_o' && actorOfArgs(w.started[0].args) === null && w.started[0].args.prompt.includes('オーナーの追記'),
+          JSON.stringify({ steered, left, started: w.started.map((s) => ({ actor: actorOfArgs(s.args), prompt: s.args.prompt })) }));
+          w.d.stop();
+        }
+
+        // bot から bot への呼び出しは、呼んだターンの払い手を継ぐ
+        {
+          const w = payerWorld('none');
+          w.turns.delete('s1');
+          const ask = humanPost('p_chain_m', 'u_member', '@Owl Lynx にも聞いて');
+          w.posts.push(ask);
+          await w.d.onPosted(ask, w.channel);
+          await until(() => w.ready === 1, { label: 'メンバーの投稿で Owl が起きる' });
+          // スレッドにいる Lynx の会話（身代わりの threads.update は sessions を足し合わせず置き換えるので、Owl のターンが始まった後に足す）
+          w.threads['c_1/p_root'].sessions.b_2 = 's_b';
+          w.sessions.s_b = { bot: { botId: 'b_2', kind: 'thread', channelId: 'c_1', threadId: 'p_root', memRev: 0, snapshotDue: false, delivered: [], postCursor: 'p_root' } };
+          // Owl のターンの中で、Owl が @Lynx と書く（channels.post の投稿。呼んだ会話は s1）
+          const call = { id: 'p_chain_bot', channelId: 'c_1', threadId: 'p_root', author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx 調べて', mentions: ['b_2'], at: 2600, reactions: {} };
+          w.posts.push(call);
+          await w.d.onPosted(call, w.channel, { checked: true, bySession: 's1' });
+          await until(() => w.started.some((s) => s.args.sessionId === 's_b'), { label: 'Owl の @ で Lynx が起きる' });
+          const lynx = w.started.find((s) => s.args.sessionId === 's_b').args;
+          const item = (await w.d.inbox.list({ sessionId: 's_b' })).find((i) => i.postId === call.id);
+          t.ok('B1-3: bot が別の bot を呼んだターンは、呼んだターン（メンバーの依頼）の払い手を継ぐ',
+            same(actorOfArgs(w.started[0].args), MEMBER) && same(actorOfArgs(lynx), MEMBER) && same(item?.actor, MEMBER),
+          JSON.stringify({ owl: actorOfArgs(w.started[0].args), lynx: actorOfArgs(lynx), item }));
+          w.d.stop();
+        }
+      }
       // U-3-3b 後続（review 2・5・6・8・9）: 部分失敗での予約の戻し・予約の掃除が投げても止めない・モードの別名・片付けの失敗のログ・bot 同士の呼び出しの 0 台
       {
         const mkdir = (n) => fs.mkdir(path.join(tmp, `u33b2-${n}`), { recursive: true }).then(fs.realpath);

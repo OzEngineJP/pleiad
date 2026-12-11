@@ -34,6 +34,7 @@ import {
   SHARED_HOST_DECLARED, SHARED_HOST_CAPABILITIES, SHARED_HOST_CAPABILITIES_ON, HOST_REMOVED_REASON,
   sharedWorkspaceIds, sharedBrowserTicket, plusDeviceBelongsTo, isNonOwnerScope, eventForScope,
   createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor, testSharedHostAllowed,
+  createJobActors,
 } from '../../core/remote/shared-host.mjs';
 import { browserAccess, browserCommandTarget, browserHttpResource, browserWorkspaceKey } from '../../core/remote/browser-workspace.mjs';
 import { createFixedScopeNarrow, createOpsNarrow, firstOutsideSession, namedSessions, isHostWideWriteOp } from '../../core/ops/workspace-scope.mjs';
@@ -430,6 +431,33 @@ export default async function (t) {
     t.ok('配線: メンバーのターンは、共有先と確かめられたときだけ始める（再起動で「外された」の記憶が消えても通さない）。確かめられなければ送信待ちは hostRemoved の印を付けて保留',
       /async function memberWorkspaceShared\(workspace\)[\s\S]*?plusHost\.confirmWorkspaces\(\)/.test(src)
       && /if \(starter && !\(await memberWorkspaceShared\(starter\.workspace\)\)\) return hooks\.queued \? 'hostRemoved' : 'cancelled'/.test(src));
+
+    // B1-3: シェルのジョブの終わりで起きるターンは、ジョブを始めたターンの払い手（間に別の人のターンがあっても変わらない）
+    {
+      const jobs = createJobActors();
+      const memberA = { uid: MEMBER, workspace: TENANT.toUpperCase() };
+      jobs.remember('s1', 'job-a', memberA);            // メンバー A のターンで始めたジョブ
+      jobs.remember('s1', 'job-o', null);               // オーナーのターンで始めたジョブ
+      jobs.remember('s1', 'job-b', { uid: 'user-3', workspace: TENANT });   // 間に入った別の人のターンで始めたジョブ
+      const a = jobs.take('s1', 'job-a');
+      t.ok('B1-3 ジョブの actor: 間に別の人のターンがあっても、ジョブの終わりの払い手は始めた A（ワークスペースは小文字にそろう）',
+        a?.uid === MEMBER && a?.workspace === TENANT.toLowerCase(), JSON.stringify(a));
+      t.ok('B1-3 ジョブの actor: 一度取ったら消える（2 回目は控え無し = undefined）。知らないジョブ・別の会話も undefined',
+        jobs.take('s1', 'job-a') === undefined && jobs.take('s1', 'job-x') === undefined && jobs.take('s2', 'job-b') === undefined);
+      t.ok('B1-3 ジョブの actor: オーナーのターンで始めたジョブは null（オーナーが払う。最後にターンを始めた人へは落とさない）',
+        jobs.take('s1', 'job-o') === null && jobs.take('s1', 'job-b')?.uid === 'user-3' && jobs.size === 0);
+      t.ok('配線 B1-3: ジョブの始まりで走っているターンの払い手を控え（起動の戻しの間は控えない）、終わりで取り出して deliverJobEnd へ渡す',
+        /const live = shellJobsRestoring \? null : runtime\.turns\.get\(sessionId\);\s*\r?\n\s*if \(live\) shellJobActors\.remember\(sessionId, job\.jobId, sharedTurns\.get\(sessionId\) \?\? live\.actor \?\? null\)/.test(src)
+        && /const starter = shellJobActors\.take\(sessionId, job\.jobId\);[\s\S]{0,600}?deliverJobEnd\(sessionId, job, tail, starter\)/.test(src)
+        && /shellJobsRestoring = true;[\s\S]{0,200}?shellBridge\.restore\(heldJobs\)[\s\S]{0,80}?shellJobsRestoring = false/.test(src));
+      t.ok('配線 B1-3: deliverJobEnd は控えた払い手を使い、控えが無いとき（起動の戻し）だけ最後にターンを始めた人に落とす',
+        /const actor = starter !== undefined \? starter : await sessionLastActor\(sessionId\)/.test(src));
+      t.ok('配線 B1-3: bot の会話のターンは払い手がいても PC 全体の ops を断らない（H1: 払い手は料金・使用量のためで、権限は狭めない）',
+        /const opsActorIsNonOwner = async \(actor, workspaceId\) => \{[\s\S]{0,200}?if \(await botSession\(sid\)\.catch\(\(\) => false\)\) return false;/.test(src));
+      t.ok('配線 B1-3: 払い手を決めた内部のターン（bot の配送）は、オーナーでも「最後にターンを始めた人」を書き直す（前のメンバーを引き継がない）',
+        /actorDecided: hooks\.actorDecided === true/.test(src)
+        && (src.match(/turn\.actor \|\| turn\.userInitiated \|\| turn\.actorDecided\)+ recordSessionActor\(/g) ?? []).length === 2);
+    }
 
     // outbox の retryPaused / accept(resumePaused) / action(retry) が actorUid・actorWorkspace を再開した人に合わせる
     const memStore = new Map([['s1', { outbox: [] }]]);
