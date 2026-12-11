@@ -61,8 +61,11 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
   const removed = new Map();   // 元に戻すで札が戻ったとき、添付の実体も戻す
   let editor = null, input = null, hintSig = '', memo = null;
   const bucketOf = (u) => (bucket ? u.bucket : u.owner);
-  // 置き場の分け先が無い（新しい会話の下書き）ときは、会話を作るホストへ置く（会話はそのホストで作られ、添付をそこから読む）
-  const hostOf = (u) => (bucketOf(u) ? null : host.draftHost?.() ?? null);
+  // 置き場の分け先が無い（新しい会話の下書き）ときは、会話を作るホストへ置く（会話はそのホストで作られ、添付をそこから読む）。
+  // チャンネルは、送り始めたときに見ていた面のホスト（u.hostId）へ置く（ほかのホストのチャンネルの添付を手元の uploads に溜めない）
+  const hostOf = (u) => u.hostId ?? (bucketOf(u) ? null : host.draftHost?.() ?? null);
+  /** 送り始めたときの置き場のホスト。チャンネル（置き場の分け先がある面）だけ。会話は持ち主の会話のホストへ送るので持たない */
+  const bucketHost = () => (bucket && host.mediaHost ? host.mediaHost() ?? null : null);
 
   let button = null, fileInput = null;
   if (controls) {
@@ -192,7 +195,7 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
     const queue = [];
     for (const file of files) {
       if (file.size > ATTACH_MAX_BYTES) { say(t('chat.attach.tooLarge', { name: file.name, limit: formatBytes(ATTACH_MAX_BYTES) })); continue; }
-      const u = { id: randomId(), file, name: file.name, size: file.size, sent: 0, owner: owner() ?? null, bucket: bucket?.() ?? null, cancelled: false, failed: null, placed: false };
+      const u = { id: randomId(), file, name: file.name, size: file.size, sent: 0, owner: owner() ?? null, bucket: bucket?.() ?? null, hostId: bucketHost(), cancelled: false, failed: null, placed: false };
       uploads.set(u.id, u);
       u.placed = editor.insertAttachment({ pid: u.id }, { at }) === 'inserted';
       at = null;
@@ -256,7 +259,7 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
     operations: host.operations ?? createAttachmentOperations((name, args) => host.cmd(name, args)),
     editor: () => editor,
     entry: (base) => {
-      const u = { sent: 0, owner: owner() ?? null, bucket: bucket?.() ?? null, cancelled: false, failed: null, placed: true, ...base };
+      const u = { sent: 0, owner: owner() ?? null, bucket: bucket?.() ?? null, hostId: bucketHost(), cancelled: false, failed: null, placed: true, ...base };
       uploads.set(u.id, u);
       return u;
     },

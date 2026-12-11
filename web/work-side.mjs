@@ -677,7 +677,7 @@ export function createClientWorkSupport(dependencies) {
       mountControls: dependencies.mountTodoControls, mountRow: dependencies.mountTodoRow, createMenu: dependencies.createTodoMenu, mountCanvas: dependencies.mountTodoCanvas, mountTabs: dependencies.mountTodoTabs, mountPage: dependencies.mountTodoPage, mountEdges: dependencies.mountTodoEdges, mountMap: dependencies.mountTodoMap, mountStack: dependencies.mountTodoStack,
       items: { get: () => dependencies.uiStore.getState().todoItems, set: todoItems => dependencies.uiStore.setState({ todoItems }) },
       host: document.querySelector('body > main'), header: document.querySelector('body > main > header.top'), entry: dependencies.$('todoEntry'), narrow: dependencies.navNarrow,
-      moreButton: dependencies.$('sessionMore'), invoke: dependencies.conversationSupport.invoke, login: dependencies.conversationSupport.plusLogin, notify, labelOf: dependencies.labelOf, logo: (backend) => backendLogo(backend, ''),
+      moreButton: dependencies.$('sessionMore'), invoke: dependencies.conversationSupport.invoke, invokeFor: dependencies.conversationSupport.invokeFor, login: dependencies.conversationSupport.plusLogin, notify, labelOf: dependencies.labelOf, logo: (backend) => backendLogo(backend, ''),
       presentEntry: patch => dependencies.updateHeaderEntry('todo', patch),
       waitMark: sessionId => todoWaitShown(dependencies.state, sessionId),
       openTask: taskId => { sessionTodo.close(); openWork(`t:${taskId}`); },

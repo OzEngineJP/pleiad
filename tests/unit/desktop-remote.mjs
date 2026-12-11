@@ -457,13 +457,61 @@ ${emitSource}`, context);
       try {
         const { hosts } = await h.invokeIpc('pleiad:hosts-list', h.localWin);
         t.ok('クラウドのホストも Plus のホストの一覧に出す（1 画面から選べる）', hosts.some(row => row.hostId === hostId1) && hosts.some(row => row.hostId === hostId2), JSON.stringify(hosts));
-        t.ok('クラウド窓開く・Jump/Dock IPC は登録しない',
+        t.ok('登録済みのクラウドの行には cloud の印が残り、設定の「開く」が起こす対象を分かる', hosts.find(row => row.hostId === hostId1)?.cloud === true, JSON.stringify(hosts));
+        t.ok('クラウド専用の窓開く・Jump/Dock IPC は登録しない',
           !h.ipcHandles.has('pleiad:hosts-open-cloud') && !h.ipcHandles.has('pleiad:open-remote-hosts') && !h.ipcHandles.has('pleiad:open-remote-session'));
-        const plusDeny = await h.invokeIpc('pleiad:hosts-open', h.localWin, 'zzzzzzzzzzzzzzzzzzzzzzzzzz');
-        t.ok('Plus ホストの別窓は開けない（unsupported）。自分の中継のみ残す', plusDeny?.ok === false && plusDeny?.code === 'unsupported', JSON.stringify(plusDeny));
+        const plusOpen = await h.invokeIpc('pleiad:hosts-open', h.localWin, 'zzzzzzzzzzzzzzzzzzzzzzzzzz');
+        t.ok('Plus ホストも移行措置の別窓で開ける', plusOpen?.ok === true && h.createdWindows.length === 1
+          && h.createdWindows[0].webContents.mainFrame.url.includes('token=tok-zzzzzzzzzzzzzzzzzzzzzzzzzz'), JSON.stringify(plusOpen));
         await h.invokeIpc('pleiad:hosts-set-plus-use', h.localWin, false);
         const saved = JSON.parse(fs.readFileSync(path.join(h.dir, 'remote-hosts-dev', 'settings.json'), 'utf8'));
         t.ok('公式の中継のスイッチを変えてもクラウドのホストの id は残る', saved.cloudHostId === hostId1 && saved.plus.use === false, JSON.stringify(saved));
+      } finally { h.cleanup(); }
+    }
+
+    // 1a-0a. 自前の中継の PC では、クラウドの状態を尋ねずに別窓を開く（Plus の失敗や遅さで止めない）
+    {
+      const calls = [];
+      let releaseCloud = null;
+      const cloudRequest = new Promise(resolve => { releaseCloud = resolve; });
+      const h = setupHarness({ workerRequest: kind => {
+        calls.push(kind);
+        if (kind === 'plus-cloud') return cloudRequest;
+        return Promise.resolve(null);
+      } });
+      try {
+        let opened = null;
+        const opening = h.invokeIpc('pleiad:hosts-open', h.localWin, hostId1).then(r => { opened = r; });
+        await new Promise(resolve => setImmediate(resolve));
+        await new Promise(resolve => setImmediate(resolve));
+        t.ok('自前の中継の PC はクラウドの状態を待たずに開ける', opened?.ok === true && h.createdWindows.length === 1, JSON.stringify(opened));
+        t.ok('自前の中継の PC を開くときは plus-cloud を呼ばない', !calls.includes('plus-cloud'), JSON.stringify(calls));
+        releaseCloud({ cloud: { visible: false } });
+        await opening;
+      } finally {
+        releaseCloud({ cloud: { visible: false } });
+        h.cleanup();
+      }
+    }
+
+    // 1a-0b. 設定の「開く」は人の操作なので、止まっているクラウドは起こしてから別窓を開く
+    {
+      const calls = [];
+      const h = setupHarness({ cloudHostId: hostId1, workerRequest: async (kind, args) => {
+        calls.push([kind, args?.op]);
+        if (kind === 'plus-hosts') return { ok: true, hosts: [{ hostId: hostId1, kind: 'cloud', online: false }] };
+        if (kind === 'plus-cloud') return { cloud: args?.op === 'wake'
+          ? { visible: true, state: 'running', relayHostId: hostId1, relayHostKey: 'K'.repeat(43), relayUrl: 'https://relay.example.net' }
+          : { visible: true, state: 'stopped', reason: null } };
+        if (kind === 'plus-token') return { ok: true, idToken: 'id-token', uid: 'u-1' };
+        return null;
+      } });
+      try {
+        const opened = await h.invokeIpc('pleiad:hosts-open', h.localWin, hostId1);
+        t.ok('止まっているクラウドは、設定の「開く」で起こして許可を済ませてから別窓を開く',
+          opened?.ok === true && calls.some(([kind, op]) => kind === 'plus-cloud' && op === 'wake')
+          && h.admitted.some(input => input.hostId === hostId1) && h.createdWindows.length === 1,
+          JSON.stringify({ opened, calls, admitted: h.admitted }));
       } finally { h.cleanup(); }
     }
 

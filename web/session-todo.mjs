@@ -216,7 +216,9 @@ export function createSessionTodo(o) {
     if (!botId || wakeRequests.has(wake.id)) return;
     wakeRequests.add(wake.id);
     try {
-      await invoke('brain.wakeCancel', { botId, id: wake.id });
+      // 起こしの取り消しは会話を引数に持たないので、ボードの会話のホストを宛先にする（ほかのホストの会話で手元の bot の起こしを消さない）
+      const args = { botId, id: wake.id };
+      await (o.invokeFor ? o.invokeFor(conversationId, 'brain.wakeCancel', args) : invoke('brain.wakeCancel', args));
     } catch {
       if (S.session === scope && byId(it.id)?.followUp?.status === 'pending') o.notify?.(t('todo.failed'));
     } finally {

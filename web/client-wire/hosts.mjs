@@ -69,7 +69,15 @@ export function wireHosts({ protocolVersion }) {
 
   // 起こして待つ送りが重なったとき、最後の 1 つが終わるまで「起動しています…」を消さない
   let wakeWaiters = 0;
+  // ほかのホストを開いているのに宛先の無かった、ホストのものを書く操作（host.unrouted）。まだ記録だけで、送り先は今までどおり手元
+  const unrouted = new Map();
+  app.hostUnrouted = () => Object.fromEntries(unrouted);
   app.hostRouter = createHostRouter({
+    onUnrouted({ command, op, currentHostId }) {
+      const key = op ? `invoke:${op}` : command;
+      if (!unrouted.has(key)) console.warn('host.unrouted', key, currentHostId);
+      unrouted.set(key, (unrouted.get(key) ?? 0) + 1);
+    },
     localHostId: ownHostId,
     localRequestHost: app.localRequestHost,
     hostConnections: app.hostConnections,

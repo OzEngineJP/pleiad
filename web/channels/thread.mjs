@@ -1008,7 +1008,8 @@ export function createThread(host) {
           const built = toolNodes(item.calls, { running: running && item === lastCalls,
             projectTool: host.projectTool,
             subagentTools: host.state?.backends?.find((b) => b.id === backend)?.subagentTools,
-            link: (card, c) => host.background?.link(card, c.input, c.result, { scope, sessionId: w.sessionId, backend }) });
+            // hostId: 見ているチャンネルのホスト（カードのやり直しをそのホストへ送る。web/history/delegate-cards.mjs）
+            link: (card, c) => host.background?.link(card, c.input, c.result, { scope, sessionId: w.sessionId, backend, hostId: host.viewHostId?.() || 'local' }) });
           const group = el('div', 'th-tools');
           group.append(...built.nodes);
           box.append(group);

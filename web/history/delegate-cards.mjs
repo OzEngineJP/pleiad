@@ -423,7 +423,8 @@ export function createDelegateCards(dependencies) {
       if (!button.isConnected || !button.getClientRects().length) return;
       const choices = retryOptions(retryCandidates(data.candidates, routing, (data.settings?.levels ?? []).map(l => l.id)), routingNames, routingLogo);
       retryMenus.set(button, openRoutingRetry(button, { t, choices, running: TASK_LIVE.has(task?.status),
-        run: args => conversationSupport.retryTask(taskId, args),
+        // カードのある会話のホストで、やり直す（ほかのホストの会話のカードを手元へ送らない）
+        run: args => conversationSupport.retryTask(taskId, args, cardCtx.get(card) ?? {}),
         close: result => {
           retryMenus.delete(button);
           button.setAttribute('aria-expanded', 'false');

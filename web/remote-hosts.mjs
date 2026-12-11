@@ -58,8 +58,8 @@ export function hostLine(host, { plusState = null } = {}) {
     sub,
     canOpen: !revoked && state !== 'blocked' && state !== 'limit' && state !== 'update' && state !== 'removed',
     revoked,
-    /** 開く前に相手の PC の承認が要る（Plus のまだ許可されていない・もう一度の許可が要る PC） */
-    needsApproval: isPlus && (state === 'unpaired' || state === 'reapprove'),
+    /** 開く前に相手の PC の承認が要る（Plus のまだ許可されていない・もう一度の許可が要る PC。クラウドは開く側が自動で許可を済ませる） */
+    needsApproval: isPlus && host?.cloud !== true && (state === 'unpaired' || state === 'reapprove'),
   };
 }
 
@@ -307,10 +307,9 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
     else if (removing) out.push(removeLine(host, line.name));
     else {
       const acts = el('div', 'rm-acts');
-      const isOwn = (host.via ?? 'own') === 'own';
-      if (isOwn && line.canOpen) {
+      if (line.canOpen) {
         const opening = busy.has(host.hostId);
-        const open = button(opening ? t('settings.remote.hosts.opening') : t('settings.remote.hosts.open'), () => openHost(host.hostId, { via: host.via }), 'btn btn-primary');
+        const open = button(opening ? t('settings.remote.hosts.opening') : t('settings.remote.hosts.open'), () => openHost(host.hostId, { via: host.via, cloud: host.cloud === true }), 'btn btn-primary');
         open.dataset.fk = 'open';
         open.disabled = opening;
         acts.append(open);

@@ -66,7 +66,7 @@ export default async function (t) {
   const statusNames = async () => (await statusRows()).map((x) => x.status);
   const threadRows = async () => (await invoke('channels.threads', { all: true })).threads ?? [];
   const threadStatus = async (threadId) => (await threadRows()).find((x) => x.threadId === threadId)?.status ?? null;
-  // チャンネルのスレッドの状態（ワークスペースの状態の組の名前）
+  // チャンネルのスレッドの状態（チャンネルの状態の組の名前）
   const channelThreadStatus = async ({ channelId, threadId }) => {
     const row = (await invoke('channels.threads', { channelId, all: true })).threads.find((x) => x.threadId === threadId);
     return (await invoke('channels.get', { channelId })).threadStatuses?.find((s) => s.id === row?.statusId)?.name ?? null;

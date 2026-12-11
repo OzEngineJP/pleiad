@@ -95,3 +95,21 @@ export function createBotEnablement(invoke) {
     },
   };
 }
+
+/**
+ * ホストごとの「bot を使う」の確認（botEnabled はホストごとの設定）。手元は local をそのまま返し、ほかのホストはそのホストの口で読み書きする。
+ * ほかの PC に作る bot・ルーティンや、ほかの PC のチャンネルへの投稿で、この PC の bot を ON にしない
+ * @param {ReturnType<typeof createBotEnablement>|null|undefined} local
+ * @param {(hostId: string, op: string, args?: object) => Promise<any>} invokeOn
+ * @param {{ ownHostId?: () => string|null|undefined, create?: typeof createBotEnablement }} [options] ownHostId: この PC のホストの id（それも手元）
+ * @returns {(hostId?: string|null) => ReturnType<typeof createBotEnablement>|null}
+ */
+export function createHostBotEnablements(local, invokeOn, { ownHostId = () => null, create = createBotEnablement } = {}) {
+  const byHost = new Map();
+  return (hostId) => {
+    if (!local) return null;
+    if (!hostId || hostId === 'local' || hostId === ownHostId()) return local;
+    if (!byHost.has(hostId)) byHost.set(hostId, create((op, args) => invokeOn(hostId, op, args)));
+    return byHost.get(hostId);
+  };
+}
