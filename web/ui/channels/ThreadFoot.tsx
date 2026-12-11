@@ -8,11 +8,15 @@ import { folderIcon } from '../../icons.mjs';
 import { Button } from '../components/Button';
 import { Glyph } from '../components/Glyph';
 
+/**
+ * 状態の字と印。marks は脇のスレッドの行と同じ DOM の部品（web/side.mjs の threadMarkNodes。あなた待ちの ◆・弧・衛星・注意の三角）。
+ * 未読の点は要約の頭に別に出すので marks には入れない
+ */
 export type FootStatus =
-  | { kind: 'working'; faces: Element[]; names: string; mark: Element }
-  | { kind: 'waiting'; name: string }
-  | { kind: 'failed' }
-  | { kind: 'last'; when: string }
+  | { kind: 'working'; faces: Element[]; names: string; marks: Element[] }
+  | { kind: 'waiting'; name: string; marks: Element[] }
+  | { kind: 'failed'; marks: Element[] }
+  | { kind: 'last'; when: string; marks: Element[] }
   | null;
 
 export type ThreadFootProps = {
@@ -26,7 +30,7 @@ export type ThreadFootProps = {
 };
 
 /** ほかの面と同じ DOM の印を、そのまま差し込む */
-function Existing({ node }: { node: Element }) {
+export function Existing({ node }: { node: Element }) {
   const mount = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     mount.current?.append(node);
@@ -35,18 +39,23 @@ function Existing({ node }: { node: Element }) {
   return <span className="dom-mount" ref={mount} />;
 }
 
+function Marks({ marks }: { marks: Element[] }) {
+  if (!marks?.length) return null;
+  return <span className="ts-marks">{marks.map((node, i) => <Existing key={i} node={node} />)}</span>;
+}
+
 function StatusText({ status }: { status: FootStatus }) {
   if (!status) return null;
   switch (status.kind) {
     case 'working':
       return <span className="ts-status working">· {status.faces.map((face, i) => <Existing key={i} node={face} />)}
-        {status.names ? ` ${status.names}` : ''} {t('channels:feed.threadWorking')}<Existing node={status.mark} /></span>;
+        {status.names ? ` ${status.names}` : ''} {t('channels:feed.threadWorking')}<Marks marks={status.marks} /></span>;
     case 'waiting':
-      return <span className="ts-status waiting">· <span className="ts-mark">◆</span> {t('channels:feed.threadWaiting', { name: status.name })}</span>;
+      return <span className="ts-status waiting">· <Marks marks={status.marks} /> {t('channels:feed.threadWaiting', { name: status.name })}</span>;
     case 'failed':
-      return <span className="ts-status failed">· <span className="ts-mark">✕</span> {t('channels:feed.state.failed')}</span>;
+      return <span className="ts-status failed">· <Marks marks={status.marks} /> {t('channels:feed.state.failed')}</span>;
     default:
-      return <span className="ts-status">· {t('channels:feed.lastReply', { when: status.when })}</span>;
+      return <span className="ts-status">· {t('channels:feed.lastReply', { when: status.when })}<Marks marks={status.marks} /></span>;
   }
 }
 

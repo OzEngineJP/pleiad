@@ -88,7 +88,12 @@ try {
   capture('bot-face');
   // スレッドの行は脇に出さず、チャンネルの行に衛星をまとめる
   await wait(() => evaluate(id => !!document.querySelector(`[data-key="c:${id}"] .run.sat`), channel.id), 'channel row satellite');
-  console.log('PASS: pleiad_shell の裏のジョブだけが残る会話に、チャットの行・チャンネルの行・Bots の bot の行（DM）に衛星が出る');
+  // チャンネルの画面: 投稿の下とボードのカードにも同じ衛星
+  await wait(() => evaluate(id => !!document.querySelector(`#chFeed .post[data-post-id="${id}"] .thread-summary .run.sat`), post.id), 'post foot satellite');
+  evaluate(() => document.querySelector('#channelsView .top .ch-view-seg [data-view=board]')?.click());
+  await wait(() => evaluate(id => !!document.querySelector(`.bd-host .bd-card[data-thread="${id}"] .run.sat`), post.id), 'board card satellite');
+  evaluate(() => document.querySelector('#channelsView .top .ch-view-seg [data-view=posts]')?.click());
+  console.log('PASS: pleiad_shell の裏のジョブだけが残る会話に、チャットの行・チャンネルの行・投稿の下・ボードのカード・Bots の bot の行（DM）に衛星が出る');
 
 } finally {
   // 失敗しても裏のジョブ（作業場所を掴む node）を止めてから消す。消せなくても元のエラーを隠さない

@@ -1,6 +1,39 @@
 import { threadActivity } from './work-status.mjs';
 import { isInterrupted, interruptUnread } from './interrupt.mjs';
 import { attentionCounts, paintOpenSidebars } from './open-sidebar-mark.mjs';
+import { rowMarkState } from './sidebar-marks.mjs';
+
+const NO_IDS = new Set();
+const NO_WAITS = new Map();
+
+/** スレッドの止まり方（行の注意の三角）。人が止めた（stopped）か、最後のターンが失敗した（state: 'failed'） */
+export const threadStopped = (th) => th?.stopped ?? (th?.state === 'failed' ? { failed: true } : null);
+
+/** スレッドの中の会話の待ちが、全部「回答待ち」（質問・ToDo の返事待ち）か */
+function answerWaitOnly(th, state) {
+  const waits = Object.values(th.sessions ?? {}).filter(sid => sid && state.waitingIds?.has(sid));
+  return waits.length > 0 && waits.every(sid => state.answerWaitIds?.has(sid));
+}
+
+/**
+ * スレッド 1 つの印の状態（web/sidebar-marks.mjs の rowMarkState の形と answerWait）。脇のチャンネルの行と、チャンネルの画面の
+ * スレッドの行（投稿の足元・ボード）が同じ決め方を使う。th は channels.threads の行か ThreadState（sessions・state・live・stopped・unread）、
+ * state は client の state（runningIds・waitingIds・bgWaiting・answerWaitIds）。本文は読まない。
+ * remote: ほかのホストのスレッド。中の会話はこの PC の走り・待ちの一覧に無いので、スレッドの状態（state・live）で決める
+ */
+export function threadMarkState(th, state = {}, { remote = false } = {}) {
+  const id = 'thread';
+  const activity = threadActivity(th, remote ? { runningIds: NO_IDS, waitingIds: NO_IDS, bgWaiting: NO_WAITS }
+    : { runningIds: state.runningIds ?? NO_IDS, waitingIds: state.waitingIds ?? NO_IDS, bgWaiting: state.bgWaiting ?? NO_WAITS });
+  const waiting = activity.waiting || (remote && (th.state === 'waiting' || Object.values(th.live ?? {}).includes('waiting')));
+  const marks = rowMarkState({ id, stopped: threadStopped(th) }, {
+    runningIds: activity.running ? new Set([id]) : NO_IDS,
+    waitingIds: waiting ? new Set([id]) : NO_IDS,
+    bgWaiting: activity.behind ? new Map([[id, activity.behind]]) : NO_WAITS,
+    unreadIds: th.unread ? new Set([id]) : NO_IDS,
+  });
+  return { ...marks, answerWait: waiting && !remote && answerWaitOnly(th, state) };
+}
 
 // チャンネルのスレッドにいる bot の会話（人が立てたスレッドも、ルーティンが立てたスレッドも）。core/channels/types.mjs の
 // isChannelThreadConversation と同じ判定。web は core を読めないので写しを持ち、tests/unit/routine-thread-parity.mjs が一致を確かめる
@@ -44,12 +77,11 @@ export function sidebarRows(state, visibleRows, hasUnread) {
     else if (activity.behind) bgWaiting.set(id, activity.behind);
     if (activity.waiting) {
       waitingIds.add(id);
-      const waits = Object.values(th.sessions ?? {}).filter(sid => sid && state.waitingIds.has(sid));
-      if (waits.length && waits.every(sid => answerWaitIds.has(sid))) answerWaitIds.add(id);
+      if (answerWaitOnly(th, state)) answerWaitIds.add(id);
     }
     if (th.unread) unreadIds.add(id);
     return { id, thread: { channelId: th.channelId, threadId: th.threadId, ...(th.branchOf ? { branch: true } : {}) }, bot: { botId: th.bots?.[0] ?? null, channelId: th.channelId, threadId: th.threadId, kind: 'thread' },
-      title: th.title, status: th.status ?? '', lastModified: th.lastAt, stopped: th.stopped, ...workOf(th) };
+      title: th.title, status: th.status ?? '', lastModified: th.lastAt, stopped: threadStopped(th), ...workOf(th) };
   });
   // bot の DM の会話は索引（threadIndex）に入らないので、Bots の行がまとめる行を別に作る。
   // 持たせるのは裏の作業（衛星）だけ。走りと承認待ちは bot の状態（botState）が数えるので、二重にしない
