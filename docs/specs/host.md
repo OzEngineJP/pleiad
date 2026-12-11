@@ -163,6 +163,7 @@ Antigravity では Agent Client Protocol の初期化、作成または再開、
 - チャンネルも作ったワークスペースを持つ（`workspaceId`、個人は持たない。DM は bot に従う）。ワークスペースの会話の AI は、別のワークスペースの Channels・bot・投稿・人格・ToDo・記憶・脳を、一覧・読み・検索・書きのどれでも扱えない（名指しは「見つからない」と同じ答え。一覧は載せない）。画面（人）は識別子では断らない。データ形式は変えない（チャンネルの `workspaceId` は JSON の欄で、前の版が開き直しても保つ）。
 - 状態の見出し（器・アイコン・一覧・作成・改名・削除）はワークスペースごと。会話は会話の `workspaceId`、スレッドはチャンネルの `workspaceId` で絞り、AI は自分の会話のワークスペースだけを読み書きする。改名・削除の記録（人の操作だけ。別のファイル status-renames に行ごとの `workspaceId`・個人は null で 90 日・200 件）は `statuses.renames` で返し、届かなかった同じワークスペースのホストの旧名を画面が揃える。fanout はその組織へ共有しているホストだけへ送る。状態の操作の範囲は、scope のある接続（ブラウザー版）は scope で決め、違う `workspaceId` は `WORKSPACE_MISMATCH` で断る。scope の無い接続は送り側が `workspaceId`（個人は null）を渡して受け側が従い、渡さない古い版の端末は個人（画面だけ選択中）。スレッドの書き換えに失敗したものは移した数に入れず、失敗が残れば旧名の器を残して `failed` を返す。個人の表は前の版が読む平らな statuses のまま、組織は別のファイルに置く。`hostCapabilities.hostScoped` が無いホストは更新が必要として扱う。
 - 共有ホストの人（第 2 段 A3。`SHARED_HOST_DECLARED` が false の間は持ち主 1 人の動きのまま）: チャンネルは `people`（`{uid, addedBy, addedAt}`）と `createdBy` を欄に持ち、無ければ持ち主だけ。人の投稿者は `uid` を持て（無ければ持ち主）、自分の投稿は uid で決める。持ち主の既読は今の場所、ほかの人は後から足す表 `channel_reads_by`・`channel_thread_reads_by` で、招かれた時から読む。通知は `data.recipientUid`・`data.answeredBy`、承認のカードは `data.requesterUid` を持てる。
+- 承認のカードに答えられる人（第 2 段 A6。`core/approval-answerers.mjs`）は、呼んだ人（`requesterUid`。無ければオーナーのターン）・その組織の owner と admin・ホストのオーナー。決めるのはホストで、`resolvePermission` は見えるかの検査の後、答えを運ぶ前に `NOT_ANSWERER` で断る。接続ごとに配るカードは、答えられない人へ `answerable: false` と誰の承認待ちか（`waitingOn`。呼んだ人、呼んだ人の無いカードはオーナーの表示名）を付け、画面は答える操作を出さず「〇〇の承認待ち」だけ出す。答えた人（`answeredBy`）は決着に残し、配るときに表示名へ直して（`by: 'person'`・`peer`。uid は配らない）「〇〇が許可した」に畳む。オーナーの接続でオーナー自身が答えたものは今までどおり。役割と表示名は Plus の名簿（`/v1/tenants/{id}/directory`）をオーナーのサインインで読み、組織ごとに 60 秒覚える。読めないときは役割なし（断る側）で、覚えない。オーナーの接続は名簿を読まない。
 - bot のターンの払い手（第 2 段 B1-3）は起こした出来事から決め、受け箱の項目（`actor`）に残す。1 ターンの払い手は 1 人で、違う払い手の項目は別のターンに分ける（決め方は remote-relay の仕様）。ルーティンの作成・変更はオーナーだけ（メンバーは `HOST_OWNER_ONLY`）なので、ルーティンのターンはオーナーが払う。
 - チャンネル（一時チャット・DM を除く）のスレッドの状態はチャンネルごとの 1 組（thread-statuses.json）。変える・消す・戻すはそのチャンネルだけに効き、新しいチャンネルは空から始める。前の版のワークスペースの組は組の無いチャンネルに見せるだけ。スレッドは `statusId`（`archive` はアーカイブ。戻し先 `prevStatusId`）を持ち、組は `channels.organizeThreads` で直す（削除は同じ id で戻せる）。会話の状態はこのスレッドを数えない。前の版のフォルダー・アーカイブは、印（`threadStatusVersion`）が無ければ同じ名前の状態に読み替え（書けなければ次の起動で直す）、前の版の欄は消さない。
 
@@ -171,6 +172,16 @@ Antigravity では Agent Client Protocol の初期化、作成または再開、
 通話の接続は会話を識別して音声を送受信し、聞き取り、発言として送る区切り、返事の読み上げを扱う。聞き取りと読み上げは独立した状態を持ち、通話の停止と相手の切り替えを伝える。
 
 - 音声認識と合成はホスト経由で実行し、音声と再生はクライアントで扱う。無音の区切りと文ごとの合成順を維持する。
+
+### チャンネルの通話（部屋と合図）
+
+人の間は P2P（メッシュ・自前の TURN）でつなぎ、ホストは部屋と合図だけをメモリーに持つ（`core/call/room.mjs`・`core/call/signal.mjs`・`core/ops/call.mjs`）。`/voice-ws`・中継・電話の殻・Plus の中継は変えない。
+
+- 部屋はチャンネルに 1 つ（DM には置かない）。参加者は `/ws` の接続ごとの id で、1 つの接続は 1 つの部屋だけ。入れるのはチャンネルの people（無ければ持ち主）で、`call.state` のたびに確かめ直す。
+- 合図は `/ws` の `invoke` の `call.join`・`leave`・`state`・`signal`（`offer`・`answer`・`ice`）と `call.rooms`。画面だけの操作で、接続の無い呼び出しは `CALL_NEEDS_CONNECTION`。出来事 `call` の `joined`・`left`・`state` は部屋のほかの人へ、`offer`・`answer`・`ice` は `to` の接続だけへ送る。
+- 6 人まで（7 人目は `CALL_FULL`）。画面共有は 1 人（`CALL_SHARE_BUSY`）。席は 5 秒で切れ、2 秒ごとの `call.state` で延ばす。
+- SDP は 12000 字・m 行は声 1 と映像 2 まで、候補は 2048 字まで。外れたものは `CALL_BAD_SIGNAL` で相手へ送らない。
+- 合図は部屋を持つホストの接続へ送り、今触っている PC へ流さない（`call.join` の `hostInstance` で確かめる）。
 
 ### ノートテイカーの話者を分ける
 

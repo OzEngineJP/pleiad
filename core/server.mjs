@@ -159,8 +159,10 @@ import { createWorkspaceSelection, createLastConversations } from './plus/worksp
 import { createOpsNarrow, createFixedScopeNarrow, firstOutsideSession } from './ops/workspace-scope.mjs';
 import { createSharedTurnLedger, createSharedRecheck, SHARED_RECHECK_MS, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, eventForScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor, createJobActors } from './remote/shared-host.mjs';
 import { createDefaultPlace } from './plus/default-place.mjs';
+import { canAnswerCard, createCardRoster } from './approval-answerers.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { createPlusAvatar, serveAvatar } from './plus/avatar.mjs';
+import { createOrgRoles, orgRosterReader } from './plus/org-roles.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
 import { createIdTokenVerifier } from './plus/verify.mjs';
 import { createTicketIssuer, createTicketVerifier } from './plus/tickets.mjs';
@@ -179,6 +181,7 @@ import { stopHeldAgy, sweepIdleAtStart } from './backends/antigravity.mjs';
 import { createVoiceHost, VOICE_PATH } from './voice/host.mjs';
 import { voicesReferenceCheckOf } from './voice/notes-voices.mjs';
 import { voiceAllowed as voiceAccess, notesAllowed as notesAccess } from './voice/access.mjs';
+import { createCallRooms } from './call/room.mjs';
 import { createPlyHooks } from './pleiad-hooks.mjs';
 import { createHooksAgents } from './hooks-agents.mjs';
 import { prepareHooksTurn, unifyPreview, importCandidate } from './hooks-unify.mjs';
@@ -1012,6 +1015,16 @@ secrets.init().then(refreshSecretMask).catch(() => {});
 apiKeys.init().catch(() => {});
 // 通話モード（core/voice/、docs/specs/web.md）。使う OpenRouter のキーは設定 › API キーで選んだもの（ホストだけが持つ。画面へは返さない）。
 // 音声は /voice-ws（バイナリ）で受け渡し、読み上げは emitGlobal の text.delta から作る
+// チャンネルの通話（C1。core/call/、docs/specs/host.md「チャンネルの通話」）の部屋。合図は /ws の invoke（call.*）で受け、宛先の接続だけへ書く。
+// 接続ごとの ID（/ws の接続 1 本に 1 つ）→ その接続。今のスレッドの通話・チャットの通話（/voice-ws）とは別のもの
+const callSockets = new Map();
+const callRooms = createCallRooms({
+  send: (connId, event) => {
+    const ws = callSockets.get(connId);
+    // 中身は相手の端末が作った SDP・候補で、ホストの秘密情報は入らない。伏せる処理を通すと SDP が壊れうるので通さない
+    if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(P.eventFrame(event)));
+  },
+});
 // 通話が見ている会話・スレッドのワークスペースへ、音声認識と読み上げを付ける（core/voice/billing.mjs）。
 // スレッドはチャンネルのワークスペース（会話は会話の workspaceId。記録が読めなければ unavailable で止める）
 const voiceBilling = createVoiceBilling({
@@ -1058,6 +1071,9 @@ function hostOwnerUid() {
   const snap = plusSession.snapshot?.();
   return snap?.signedIn ? snap.account?.uid ?? null : null;
 }
+// 承認のカードに答えられる人の役割と名前（第 2 段 A6。core/approval-answerers.mjs）。名簿はオーナーのサインインで読み、サインイン・サインアウトで捨てる
+const cardRoster = createCardRoster({ request: (method, p) => plusSession.client.request(method, p) });
+plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') cardRoster.clear(); });
 // アカウントのプロフィール画像（設定・変更・削除は人だけの WS コマンド、読むのは HTTP の /plus-avatar/<uid>）
 const plusAvatar = createPlusAvatar({ session: plusSession });
 
@@ -7228,6 +7244,22 @@ const opsActorIsNonOwner = async (actor, workspaceId) => {
     // 組織のクラウドのホストは、その組織の会話がすべて共有の対象
     cloudRuntime.tenantId?.toLowerCase() === String(workspaceId).toLowerCase()));
 };
+// 組織の役割（Plus の名簿）。bot の作成・設定・削除を組織の owner・admin だけにする（docs/specs/remote-relay.md）
+// 組織のクラウドのホストはホストの資格情報で、PC はオーナーのサインインで名簿を読む（core/plus/org-roles.mjs の orgRosterReader）
+const orgRoles = createOrgRoles({ readRoster: orgRosterReader(cloudRuntime, (...args) => plusSession.client.request(...args)) });
+plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') orgRoles.clear(); });
+// 操作の主体が組織の owner・admin か。メンバーのターンの AI はターンを始めた人、ほか（持ち主のターンの AI・CLI・HTTP）はホストのオーナーの役割で見る。
+// メンバーのターンで始めた人が分からない・会話の組織と違うときと、Plus にサインインしていない（名簿を読めない）ときは断る側
+const opsActorCanManageBots = async (actor, workspaceId) => {
+  if (!workspaceId) return false;
+  let uid = hostOwnerUid();
+  if (await opsActorIsNonOwner(actor, workspaceId)) {
+    const sid = actor.sessionId;
+    const who = sharedTurns.get(sid) ?? runtime.turns.get(sid)?.actor ?? await sessionLastActor(sid);
+    uid = who && String(who.workspace ?? '').toLowerCase() === String(workspaceId).toLowerCase() ? who.uid : null;
+  }
+  return Boolean(uid) && orgRoles.canManageBots(workspaceId, uid);
+};
 // 組織のワークスペースの bot の会話のターンで動く AI か（B1-3: PC 全体の書く操作と bot の管理を、頼んだ人・払う人に関係なく断るため）。
 // 会話の所が分からないときは bot の持ち主のワークスペースで見る。個人のワークスペースの bot は今までどおり
 const opsActorIsOrgBotTurn = async (actor, workspaceId) => {
@@ -9204,9 +9236,10 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     sessions: fixed ? opsSessionsFor(workspaceId) : opsSessions,
     ...(fixed ? { actorWorkspaceId: workspaceId,
       // nonOwner: 共有ホストのメンバーは、入っていないワークスペースの会話を名指したら断る（オーナーは断らない）
-      narrow: createFixedScopeNarrow({ workspaceId, delegation, access: conversationWorkspaceAccess, belongings: opsBelongings, statusesFor: opsStatusesFor, nonOwner, locale: lng }) } : {
+      narrow: createFixedScopeNarrow({ workspaceId, delegation, access: conversationWorkspaceAccess, belongings: opsBelongings, statusesFor: opsStatusesFor, nonOwner,
+        actorUid: nonOwner ? actor?.actorUid ?? null : hostOwnerUid(), canManageBots: (ws, uid) => orgRoles.canManageBots(ws, uid), locale: lng }) } : {
       narrow: createOpsNarrow({ locale: lng, access: conversationWorkspaceAccess, sessionsFor: opsSessionsFor, appFor: opsAppIn, statusesFor: opsStatusesFor,
-        delegation, workspaceOfActor: opsActorWorkspace, belongings: opsBelongings, isNonOwner: opsActorIsNonOwner, isOrgBotTurn: opsActorIsOrgBotTurn,
+        delegation, workspaceOfActor: opsActorWorkspace, belongings: opsBelongings, isNonOwner: opsActorIsNonOwner, isOrgBotTurn: opsActorIsOrgBotTurn, canManageBots: opsActorCanManageBots,
         // conversationWorkspaceAccess は記録に無い会話を個人に数える。無い会話を名指した個人の AI も、チームの AI と同じ SESSION_NOT_FOUND で断る
         sessionExists: async (id) => (await conversationWorkspaceLookup(id)).found }),
     }),
@@ -9486,6 +9519,7 @@ function waitingSnapshot(resolutions = []) {
       canAlways, questions, editableField, browserSite, computerApp, settingChange, secretRequest,
       browserHandoff, chromeWait, remoteOrigin, ...(thread ? { thread } : {}), remote, relay: Boolean(w.relay), detached: Boolean(w.detached),
       outlivesTurn: Boolean(w.outlivesTurn), blocking: blocksTurn(w), askedAt: w.askedAt,
+      ...(w.requesterUid ? { requesterUid: w.requesterUid } : {}),
       ...(waitingInput(w) ?? { input }),
     };
   });
@@ -9500,21 +9534,50 @@ async function browserCanSeeCard(scope, card) {
     && (await Promise.all([...new Set(ids.filter(Boolean))].map(id => browserCanUseSession(scope, id)))).every(Boolean);
 }
 
+// ---- 承認のカードに答えられる人（第 2 段 A6。core/approval-answerers.mjs・docs/specs/host.md「承認のカードに答えられる人」）
+/** 接続の答える人。共有ホストのメンバーの接続だけ uid と組織を持つ。ほか（オーナーの画面・端末・ブラウザー）はオーナー */
+function cardAnswerer(scope) {
+  if (!isNonOwnerScope(scope)) return { owner: true };
+  return { owner: false, uid: typeof scope?.uid === 'string' && scope.uid ? scope.uid : null, tenantId: browserWorkspaceKey(scope) };
+}
+const canAnswer = (card, who) => canAnswerCard(card, who, () => cardRoster.roleOf(who.tenantId, who.uid));
+/** 答えられない人へ配るカード: answerable:false と、誰の承認待ちか（呼んだ人。呼んだ人の無いカードはホストのオーナー）の名前 */
+async function cardForAnswerer(card, who) {
+  if (who.owner || await canAnswer(card, who)) return card;
+  const waitingOn = await cardRoster.nameOf(who.tenantId, card.requesterUid ?? hostOwnerUid()).catch(() => null);
+  return { ...card, answerable: false, ...(waitingOn ? { waitingOn } : {}) };
+}
+/**
+ * 人が答えた決着を、見る接続の言葉（by:'person'・peer: 答えた人の名前）にする。uid は配らない。
+ * オーナーの接続でオーナー自身が答えたものは今までどおり（by 無し＝「別の場所で処理されました」）。オーナー 1 人の使い方は変わらない
+ */
+async function resolutionForViewer({ answeredBy, ...r }, scope) {
+  if (!answeredBy || r.by) return r;
+  const member = isNonOwnerScope(scope);
+  if (!member && answeredBy === hostOwnerUid()) return r;
+  const tenantId = member ? browserWorkspaceKey(scope) : await conversationWorkspaceId(r.sessionId).catch(() => null);
+  const name = tenantId ? await cardRoster.nameOf(tenantId, answeredBy).catch(() => null) : null;
+  return { ...r, by: 'person', peer: name ?? '' };
+}
+
 async function sendWaitingCards(ws, snapshot = structuredClone(waitingSnapshot())) {
   const connection = waitingConnections.get(ws);
   if (!connection || ws.readyState !== ws.OPEN) return;
   const scope = browserConnections.get(ws);
   let { cards, resolutions } = snapshot;
   if (scope) {
+    const who = cardAnswerer(scope);
     cards = (await Promise.all(cards.map(async card => {
       if (!await browserCanSeeCard(scope, card)) return null;
-      if (!card.browserHandoff?.waitingTasks) return card;
-      const { waitingTasks, ...browserHandoff } = card.browserHandoff;
-      return { ...card, browserHandoff };
+      const shown = await cardForAnswerer(card, who);
+      if (!shown.browserHandoff?.waitingTasks) return shown;
+      const { waitingTasks, ...browserHandoff } = shown.browserHandoff;
+      return { ...shown, browserHandoff };
     }))).filter(Boolean);
     // Only send display metadata for cards previously sent to this connection.
     resolutions = resolutions.filter(r => connection.visible.has(r.id)).map(({ peer, ...r }) => r);
   }
+  if (resolutions.some(r => r.answeredBy)) resolutions = await Promise.all(resolutions.map(r => resolutionForViewer(r, scope)));
   if (ws.readyState !== ws.OPEN || !runtime.sockets.has(ws) || browserConnections.get(ws) !== scope
       || snapshot.revision < connection.sent) return;
   connection.sent = snapshot.revision;
@@ -10060,6 +10123,8 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
           kind: answer.response.kind, auto: answer.response.auto === true, continued: answer.response.continued === true,
         } } : {}),
         ...(card === cards[0] && answeredByDevice ? { by: 'device', peer: remoteRoot.deviceName || '' } : {}),
+        // 答えた人（第 2 段 A6）。接続ごとに名前へ直して「〇〇が許可した」にする（sendWaitingCards の resolutionForViewer。uid は配らない）
+        ...(typeof answer?.answeredBy === 'string' && answer.answeredBy ? { answeredBy: answer.answeredBy } : {}),
       })));
       remoteRelay?.end(answer?.messageKey === 'aborted' ? 'abort' : 'host', answer?.allow === true);
       // 呼び出し側へ生の答え（messageKey 付き）を渡す。操作待ち（core/chrome/handoff.mjs）が断る・中断を見分ける
@@ -10078,7 +10143,8 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       permissionsChanged();
     };
 
-    for (const card of cards) runtime.waiting.set(card.id, { settle, payload: card.payload, askedAt: new Date().toISOString(), relay: card.relay, notified: false, detached, outlivesTurn, replayable, origin: sessionId ?? null });
+    // requesterUid: 承認を呼んだ人（メンバーのターン）。答えられる人を決める（第 2 段 A6。resolvePermission・sendWaitingCards）
+    for (const card of cards) runtime.waiting.set(card.id, { settle, payload: card.payload, askedAt: new Date().toISOString(), relay: card.relay, notified: false, detached, outlivesTurn, replayable, origin: sessionId ?? null, requesterUid });
     // 続きに要る状態（カードの中身）を DB に置く。中継の複製は元のカードから作り直せるので置かない。
     // 起動で拾えなかった行は、取り下げを会話へ届ける（core/waiting-cards.mjs・withdrawRestoredCards）
     if (!thread) waitingCards.put({
@@ -14067,6 +14133,9 @@ wss.on("connection", (ws, req) => {
   if (via) connectionDevices.set(ws, via);
   // コンテキストの探索の錠（この接続で 1 つずつ。context.scan・context.skills・context.session の突き合わせ）
   const wsScanLock = scanLockOf(ws);
+  // チャンネルの通話（core/call/）の参加者の ID。接続ごとに 1 つ（同じ人の 2 つのタブは別の参加者）
+  const callConnId = crypto.randomUUID();
+  callSockets.set(callConnId, ws);
   // 古い接続を閉じてはいけない。クライアントは切れると自動再接続するので、
   // 「新しい方に付け替える」と互いに閉じ合って永久に落ち着かなくなる。
   // タブが複数あってもよい設計にして、イベントは全部に配る（流れの出来事だけは開いている会話の分。sendTo）。
@@ -14132,6 +14201,9 @@ wss.on("connection", (ws, req) => {
     }
     // 「/」の候補を読んでいる途中なら止める（探索の錠を手放し、要らない読みを続けない）
     opsContext.abortSkills(wsScanLock);
+    // 通話に入っていたら、ほかの参加者へ「出た」を送って部屋から外す
+    callSockets.delete(callConnId);
+    callRooms.dropConnection(callConnId);
   });
 
   ws.on("message", async (raw) => {
@@ -14523,7 +14595,8 @@ wss.on("connection", (ws, req) => {
           // externalMore は返り値に足し、一覧の終わりの先にまだ外の会話があるかを画面へ知らせる（delta のときだけ）
           // window・keep は、画面が一覧を開いていない間に頼む小さい一覧の指定（core/session-list-window.mjs。delta のときだけ効く）。
           // 古い画面は付けないので全部を返す
-          const { delta, since, externalLimit, automated, window: windowSize, keep, ...input } = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+          // listed は一覧を開いている画面の頼み。脇の一覧に出ない委譲された子を、keep の家族のほかは外す（同じ所）
+          const { delta, since, externalLimit, automated, window: windowSize, keep, listed, ...input } = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
           const shown = {
             externalLimit: Number.isInteger(externalLimit) && externalLimit > 0 ? Math.min(externalLimit, EXTERNAL_LIMIT_MAX) : 0,
             automated: automated === true,
@@ -14531,10 +14604,10 @@ wss.on("connection", (ws, req) => {
           return await viaOp('sessions.list', args === undefined ? undefined : input, {
             withDeps: deps => ({ ...deps, sessions: { ...deps.sessions, rows: async () => {
               // 差分の印（since）の無い頼み = 画面の最初の一覧。外の会話の読み足しは待たない（sessionList の externalWait）
-              const listed = { ...shown, externalWait: since !== undefined };
-              const rows = browserScope ? await sessionList({ track: false, browserScope, ...listed }) : await deps.sessions.rows(listed);
+              const listArgs = { ...shown, externalWait: since !== undefined };
+              const rows = browserScope ? await sessionList({ track: false, browserScope, ...listArgs }) : await deps.sessions.rows(listArgs);
               const slim = rows.map(sessionListPresentation);
-              return delta === true ? listDeltas.reply(ws, windowRows(slim, { size: windowSize, keep }), { since }) : slim;
+              return delta === true ? listDeltas.reply(ws, windowRows(slim, { size: windowSize, keep, listed: listed === true }), { since }) : slim;
             } } }),
             shape: (result, scope) => shown.externalLimit && result && !Array.isArray(result)
               ? { ...result, externalMore: sessionView.externalMore(shown.externalLimit, { automated: shown.automated, workspaceId: scope?.workspaceId }) }
@@ -14845,6 +14918,9 @@ wss.on("connection", (ws, req) => {
                 || targetSessionId !== w.payload.targetSessionId || browserHandoff !== w.payload.browserHandoff)
               return reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
           }
+          // 答えられる人（第 2 段 A6）: 呼んだ人・組織の owner と admin・ホストのオーナー。ほかの人の画面には答える操作を出さないが、ホストでも断る
+          if (!await canAnswer({ requesterUid: w.requesterUid }, cardAnswerer(browserScope)))
+            return reply(false, t('approval.notAnswerer'), 'NOT_ANSWERER');
           if (runtime.waiting.get(id) !== w) return reply(false, t('approval.alreadyResolved'), 'ALREADY_RESOLVED');
           // ホストの子の承認の中継（この PC の会話のカード）。人の答えをホストへ運ぶ（受領証・1 回だけはホストが照合する。docs/specs/remote-relay.md）。
           // この道は画面（human）の WS のこの処理だけ。AI の道具（MCP・CLI・pleiad_task_*）からは作れない
@@ -15250,8 +15326,10 @@ wss.on("connection", (ws, req) => {
           return await viaOp('app.running', args);
 
         // 操作の一覧（core/ops/）の汎用の口。画面は新しい機能をここから呼ぶ（protocol.mjs を触らずに増やせる）
+        // call: チャンネルの通話の合図（core/ops/call.mjs）。この接続に結び付くので、ここ（/ws の invoke）でだけ渡す
         case 'invoke': {
-          const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, msg.args?.op, msg.args?.args, { ...opsDeps(locale.lang, await uiOpsScope(msg.args?.op)), chromeNavigate: args => browserUnifyWs.navigate(args, { by:browserUnifyWs.clientId(ws), client:ws }) });
+          const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, msg.args?.op, msg.args?.args, { ...opsDeps(locale.lang, await uiOpsScope(msg.args?.op)), chromeNavigate: args => browserUnifyWs.navigate(args, { by:browserUnifyWs.clientId(ws), client:ws }),
+            call: { rooms: callRooms, connectionId: callConnId, hostInstance } });
           return r.ok ? reply(true, r.result) : reply(false, r.error, r.code, r.issues ? { issues: r.issues } : undefined);
         }
 

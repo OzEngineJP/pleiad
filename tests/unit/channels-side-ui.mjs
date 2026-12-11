@@ -273,6 +273,37 @@ export default async function (t) {
         && localCalls.length === 1 && localCalls[0].args.op === 'channels.read' && localCalls[0].args.args.channelId === 'c-local',
         JSON.stringify({ localCalls, remoteCalls }));
 
+      // channelActions の口（invoke ではない WS コマンド）も、見ている面のホストへ送る。
+      // hostId を付けないと、ルーターが知らないスレッドの会話・チャンネル id を手元とみなし、手元で失敗するか手元の中身が出る
+      await ui.show({ kind: 'channel', id: 'c-b', hostId: 'host-b' });
+      localCalls.length = 0;
+      remoteCalls.length = 0;
+      await channelsHost.watchSession({ channelId: 'c-b', threadId: 't-b' });
+      await channelsHost.loadToolSession('s-b');
+      await channelsHost.suggestTitle('s-b');
+      await channelsHost.runShell({ sessionId: 's-b', runId: 'r-b', command: 'pwd' });
+      await channelsHost.loadModes('claude');
+      await channelsHost.loadModels({ backend: 'claude' });
+      await channelsHost.loadSkills('D:/work', 'claude');
+      await channelsHost.routing.loadEfforts({ backend: 'claude' });
+      await channelsHost.reportPresence(true, 's-b', 1);
+      await channelsHost.scheduleEnvironment('UTC');
+      await channelsHost.requestAttachment('attachStart', { sessionId: 'c-b', name: 'x.png', size: 1 });
+      const routedCommands = ['watchSession', 'loadSession', 'suggestTitle', 'runShell', 'modes', 'models', 'slashSkills', 'efforts', 'presence', 'remoteStatus', 'attachStart'];
+      t.ok('ほかのホストの面では channelActions の読み書き（watch・作業ログ・題・シェル・種類・スキル・在席・環境・添付の開始）をそのホストへ送り、hostId は送る内容に残さない',
+        localCalls.length === 0
+        && remoteCalls.length === routedCommands.length
+        && remoteCalls.every((c, i) => c.hostId === 'host-b' && c.command === routedCommands[i] && !('hostId' in c.args)),
+        JSON.stringify({ localCalls, remoteCalls }));
+      await ui.show({ kind: 'channel', id: 'c-local' });
+      localCalls.length = 0;
+      remoteCalls.length = 0;
+      await channelsHost.runShell({ sessionId: 's-local', runId: 'r-local', command: 'pwd' });
+      await channelsHost.requestAttachment('attachStart', { sessionId: 'c-local', name: 'x.png', size: 1 });
+      t.ok('手元の面では channelActions は今までどおり手元へ送る（hostId を付けない）',
+        remoteCalls.length === 0 && localCalls.length === 2 && localCalls.every((c) => !('hostId' in c.args)),
+        JSON.stringify({ localCalls, remoteCalls }));
+
       // ほかのホストのチャンネルの流れからスレッドを開く（要約の行・「スレッドで返信」は host.openThread を呼ぶ）。
       // 開く先に hostId が無いと、移動は URL の経路を通り、show が hostId 無しで呼ばれてスレッドの読み込みが手元の PC へ行く（手元に無いチャンネルで失敗する）
       navigated.length = 0;
@@ -547,4 +578,22 @@ export default async function (t) {
     globalThis.location = prevLoc;
     if (prevStorage === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevStorage;
   }
+
+  // ---- 本体の会話の配線（複数ホスト。client-wire は generated の入口を読むので、ここでは配線の結び方を確かめる）
+  const sessionWire = read('web/client-wire/session.mjs');
+  const listsWire = read('web/client-wire/lists.mjs');
+  const panelsWire = read('web/client-wire/panels.mjs');
+  const historyWire = read('web/client-wire/history.mjs');
+  const conversationWire = read('web/client-wire/conversation.mjs');
+  t.ok('本体の会話のうち会話を選んで送る口は、手元専用の transport ではなく hostTransport（宛先を振り分ける口）を渡す',
+    /mountMainSessionSettings\(\{\s*transport: app\.hostTransport/.test(sessionWire)
+    && /createMainConversationSelection\(\{[\s\S]*?transport: app\.hostTransport/.test(sessionWire)
+    && /createHistoryTitle\(\{[\s\S]*?transport: app\.hostTransport/.test(listsWire)
+    && /mountMainConversationDrafts\(\{[\s\S]*?transport: app\.hostTransport/.test(panelsWire)
+    && /createApprovalPresentation\(\{[\s\S]*?transport: app\.hostTransport/.test(historyWire));
+  t.ok('client-wire/conversation.mjs は hosts.mjs の readRunning（ホストごとに running を読む）を手元の running で上書きしない',
+    !/app\.readRunning\s*=\s*async/.test(conversationWire));
+  const presenceSrc = read('web/presence.mjs');
+  t.ok('チャンネルの在席の報告は、見ている面のホストへ送る',
+    /channelActions\.reportPresence\(visible, sessionId, shownAt, channelsUi\.viewHostId\?\.\(\) \?\? null\)/.test(presenceSrc));
 }

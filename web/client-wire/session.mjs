@@ -61,7 +61,7 @@ export function wireSession() {
   // 人間が入力する箇所は同時に候補も出す（docs/design-system.md §2.4）。
 
   app.mainSessionSettings = mountMainSessionSettings({
-    transport: app.transport, state: app.state, composerWait: app.composerWait, $: app.$, labelOf: app.labelOf,
+    transport: app.hostTransport, state: app.state, composerWait: app.composerWait, $: app.$, labelOf: app.labelOf,
     worktreeNextText: app.worktreeNextText, capsOf: app.capsOf, conversationRequests: app.conversationRequests,
     get syncTopbar() { return app.syncTopbar; }, get syncWorkResume() { return app.syncWorkResume; },
     get applySessionListDelta() { return app.applySessionListDelta; }, get shellComposer() { return app.shellComposer; },
@@ -224,7 +224,7 @@ export function wireSession() {
     thread: app.thread, paintPendingPerms: app.paintPendingPerms, paintComputerWait: app.paintComputerWait, paintInterruptLine: app.paintInterruptLine, acknowledgeDisplayed: app.acknowledgeDisplayed,
     noteShown: app.noteShown, activity: app.activity, behindHere: app.behindHere, syncResume: app.syncResume, atBottom: app.atBottom,
     scrollToEnd: app.scrollToEnd, resendPayload: app.resendPayload, provisionalByMessage: app.provisionalByMessage, provisionalPresent: app.provisionalPresent, log: app.log,
-    settingsFailures: app.settingsFailures, transport: app.transport, composerError: app.composerError, startForkPending: app.startForkPending,
+    settingsFailures: app.settingsFailures, transport: app.hostTransport, composerError: app.composerError, startForkPending: app.startForkPending,
     get creatingSession() { return app.creatingSession; }, set creatingSession(value) { app.creatingSession = value; }, get setDrawer() { return app.setDrawer; },
     get bootHold() { return app.bootHold; }, set bootHold(value) { app.bootHold = value; }, get saveDraft() { return app.saveDraft; },
     get watchTaskRoot() { return app.watchTaskRoot; }, get drafts() { return app.drafts; },
