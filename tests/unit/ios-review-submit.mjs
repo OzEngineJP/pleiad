@@ -96,18 +96,7 @@ function fakeAsc(initial) {
     if (req.method === 'GET' && match) {
       const wanted = url.searchParams.get('filter[state]')?.split(',');
       const include = url.searchParams.get('include');
-      const all = state.submissions.filter((s) => !wanted || wanted.includes(s.state));
-      const limit = Number(url.searchParams.get('limit') ?? 200);
-      const page = Number(url.searchParams.get('page') ?? 1);
-      const start = (page - 1) * limit;
-      const data = all.slice(start, start + limit).map((s) => submissionResource(s, include));
-      let links = {};
-      if (start + limit < all.length) {
-        const nextParams = new URLSearchParams(url.searchParams);
-        nextParams.set('page', String(page + 1));
-        links = { next: `http://${req.headers.host}${url.pathname}?${nextParams}` };
-      }
-      return send(200, { data, links });
+      return send(200, { data: state.submissions.filter((s) => !wanted || wanted.includes(s.state)).map((s) => submissionResource(s, include)) });
     }
     if (req.method === 'GET' && url.pathname === '/v1/builds') {
       let builds = state.builds.filter((b) => b.appId === url.searchParams.get('filter[app]'));
@@ -205,20 +194,6 @@ function fakeAsc(initial) {
       }
       return send(200, { data: submissionResource(sub) });
     }
-    match = url.pathname.match(/^\/v1\/reviewSubmissionItems\/([^/]+)$/);
-    if (req.method === 'PATCH' && match) {
-      for (const sub of state.submissions) {
-        const item = sub.items.find((candidate) => candidate.id === match[1]);
-        if (!item) continue;
-        if (body.data.attributes.removed) {
-          item.state = 'REMOVED';
-          const v = version(item.versionId);
-          if (v && v.state === 'PENDING_DEVELOPER_RELEASE') v.state = 'DEVELOPER_REJECTED';
-        }
-        return send(200, { data: itemResource(item) });
-      }
-      return send(404, { errors: [{ status: '404', code: 'NOT_FOUND', detail: 'No item' }] });
-    }
     return send(404, { errors: [{ status: '404', code: 'NOT_FOUND', detail: `No fake route for ${req.method} ${url.pathname}` }] });
   });
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, writes, base: `http://127.0.0.1:${server.address().port}` })));
@@ -277,9 +252,8 @@ export default async function (t) {
   t.ok('mode は status/submit の選択で既定 status', inputs.mode?.default === 'status' && inputs.mode?.type === 'choice'
     && JSON.stringify(inputs.mode.options) === JSON.stringify(['status', 'submit']), JSON.stringify(inputs.mode));
   t.ok('build と whats_new を入力に持つ', inputs.build?.type === 'string' && inputs.whats_new?.type === 'string');
-  t.ok('公開待ちの取り下げと whatsNew の上書きは明示の入力（既定 false）',
-    inputs.reject_pending_release?.type === 'boolean' && inputs.reject_pending_release?.default === false
-      && inputs.whats_new_override?.type === 'boolean' && inputs.whats_new_override?.default === false, JSON.stringify(inputs));
+  t.ok('whatsNew の上書きは明示の入力（既定 false）', inputs.whats_new_override?.type === 'boolean' && inputs.whats_new_override?.default === false, JSON.stringify(inputs));
+  t.ok('API では効かない公開待ちの取り下げの入力は持たない', !('reject_pending_release' in inputs), JSON.stringify(inputs));
   t.ok('TestFlight と同じ順番待ちに入る', WORKFLOW.concurrency?.group === 'ios-testflight' && WORKFLOW.concurrency?.['cancel-in-progress'] === false);
   t.ok('Environment release と読み取り権限だけ', WORKFLOW.jobs.review?.environment === 'release' && WORKFLOW.permissions?.contents === 'read');
   const steps = WORKFLOW.jobs.review.steps;
@@ -290,9 +264,8 @@ export default async function (t) {
   const run = steps.find((s) => s.name === 'Read or submit App Review');
   t.ok('asc-review.mjs の status/submit を呼び、whats_new はファイルにして渡す',
     /asc-review\.mjs status/.test(run?.run ?? '') && /asc-review\.mjs submit/.test(run?.run ?? '') && /--build "\$BUILD"/.test(run?.run ?? '') && /--whats-new-file "\$RUNNER_TEMP\/whats-new\.txt"/.test(run?.run ?? ''));
-  t.ok('取り下げと上書きは入力が true のときだけ args に足す',
-    run?.run.includes('--reject-pending-release') && run?.run.includes('--whats-new-override')
-      && run?.run.includes('[ "$REJECT_PENDING_RELEASE" != "true" ]') && run?.run.includes('[ "$WHATS_NEW_OVERRIDE" != "true" ]'));
+  t.ok('上書きは入力が true のときだけ args に足す',
+    run?.run.includes('--whats-new-override') && run?.run.includes('[ "$WHATS_NEW_OVERRIDE" != "true" ]') && !run?.run.includes('--reject-pending-release'));
   t.ok('run の中に ${{ }} を書かない（値は env で渡す）', !steps.filter((s) => s.run).map((s) => s.run).join('\n').includes('${{'));
 
   // ===== 偽の API =====
@@ -352,48 +325,22 @@ export default async function (t) {
         result.code === 1 && result.log.includes('Increase mobile/package.json version') && fake.writes.length === 0, JSON.stringify(result));
     }
 
-    // 承認済みで公開待ち: 出し直さず、状態を出して止まる
+    // 承認済みで公開待ち: API では取り下げられないので、画面で「リリースをキャンセル」する手順を出して止まる
     {
       const state = baseState();
       state.versions.push(targetVersion('PENDING_DEVELOPER_RELEASE', 'build-old'));
       const { result, fake } = await runCase(state, args(['--whats-new-file', notesFile]), key);
-      t.ok('承認済みで公開待ちの版は出し直さずに止まる',
-        result.code === 1 && result.log.includes('PENDING_DEVELOPER_RELEASE') && fake.writes.length === 0, JSON.stringify(result));
+      t.ok('承認済みで公開待ちの版は出し直さず、画面で取り下げてから submit をやり直すよう出して止まる',
+        result.code === 1 && result.log.includes('PENDING_DEVELOPER_RELEASE') && result.log.includes('Cancel Release')
+          && result.log.includes('run submit again') && fake.writes.length === 0, JSON.stringify(result));
     }
 
-    // 承認済みで公開待ち + 明示のフラグ: 取り下げ、whatsNew を上書きし、同じ版を出し直す（公開はしない）
-    {
-      const state = baseState();
-      state.versions.push(targetVersion('PENDING_DEVELOPER_RELEASE', 'build-old'));
-      state.reviewDetails['v-target'] = completeDetail('rd-target');
-      state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: '古い文' }];
-      state.submissions.push({ id: 'sub-approved', state: 'COMPLETE', submittedDate: '2026-12-10T00:00:00Z', items: [{ id: 'item-approved', versionId: 'v-target' }] });
-      const { result, fake } = await runCase(state, args(['--build', '6995', '--whats-new-file', notesFile, '--reject-pending-release', '--whats-new-override']), key);
-      const index = (predicate) => fake.writes.findIndex(predicate);
-      const removeAt = index((w) => w.method === 'PATCH' && w.path === '/v1/reviewSubmissionItems/item-approved' && w.body?.data?.attributes?.removed === true);
-      const locAt = index((w) => w.method === 'PATCH' && w.path === '/v1/appStoreVersionLocalizations/loc-target-ja' && w.body?.data?.attributes?.whatsNew === notes);
-      const attachAt = index((w) => w.path === '/v1/appStoreVersions/v-target/relationships/build' && w.body?.data?.id === 'build-new');
-      const submitAt = index((w) => w.method === 'PATCH' && w.path.startsWith('/v1/reviewSubmissions/sub-new-') && w.body?.data?.attributes?.submitted === true);
-      t.ok('公開待ちの版はフラグ付きで取り下げ、whatsNew を上書きし、同じ版に新しいビルドを付けて出し直す',
-        result.code === 0 && removeAt >= 0 && locAt > removeAt && attachAt > locAt && submitAt > attachAt, JSON.stringify(result));
-      t.ok('公開待ちを取り下げても公開の要求は送らない', !fake.writes.some((w) => w.path.includes('appStoreVersionReleaseRequests')));
-    }
-
-    // 公開待ちの項目が見つからない: 何も書かずに止まる
-    {
-      const state = baseState();
-      state.versions.push(targetVersion('PENDING_DEVELOPER_RELEASE', 'build-old'));
-      const { result, fake } = await runCase(state, args(['--whats-new-file', notesFile, '--reject-pending-release']), key);
-      t.ok('公開待ちの提出の項目が見つからなければ、何も書かずに止まる',
-        result.code === 1 && result.log.includes('No completed review submission item') && fake.writes.length === 0, JSON.stringify(result));
-    }
-
-    // Apple の公開待ち: フラグがあっても取り下げない
+    // Apple の公開待ち: 出し直さずに止まる
     {
       const state = baseState();
       state.versions.push(targetVersion('PENDING_APPLE_RELEASE', 'build-old'));
-      const { result, fake } = await runCase(state, args(['--whats-new-file', notesFile, '--reject-pending-release']), key);
-      t.ok('Apple の公開待ち（PENDING_APPLE_RELEASE）はフラグがあっても取り下げない',
+      const { result, fake } = await runCase(state, args(['--whats-new-file', notesFile]), key);
+      t.ok('Apple の公開待ち（PENDING_APPLE_RELEASE）は出し直さずに止まる',
         result.code === 1 && result.log.includes('PENDING_APPLE_RELEASE') && fake.writes.length === 0, JSON.stringify(result));
     }
 
@@ -486,30 +433,6 @@ export default async function (t) {
       const { result } = await runCase(state, args(['--whats-new-file', notesFile]), key);
       t.ok('API の失敗は Apple の code/detail を出して止まる',
         result.code === 1 && result.log.includes('code=ENTITY_ERROR.ATTRIBUTE') && result.log.includes('versionString is invalid'), JSON.stringify(result));
-    }
-    // 完了提出はあるが対象の版が無い: 見た提出と項目の形をログに出して止まる
-    {
-      const state = baseState();
-      state.versions.push(targetVersion('PENDING_DEVELOPER_RELEASE', 'build-old'));
-      state.submissions.push({ id: 'sub-other', state: 'COMPLETE', submittedDate: '2026-12-10T00:00:00Z', items: [{ id: 'item-other', versionId: 'v-other', state: 'READY_FOR_REVIEW' }] });
-      const { result, fake } = await runCase(state, args(['--whats-new-file', notesFile, '--reject-pending-release']), key);
-      t.ok('完了提出に見つからなければ、見た提出の件数と各項目の id・state・関係を出して止まる',
-        result.code === 1 && result.log.includes('Completed review submissions read: 1')
-          && result.log.includes('submission sub-other') && result.log.includes('item item-other')
-          && result.log.includes('appStoreVersion=v-other') && fake.writes.length === 0, JSON.stringify(result));
-    }
-
-    // 完了提出が 1 ページに収まらなくても、次のページまで探す
-    {
-      const state = baseState();
-      state.versions.push(targetVersion('PENDING_DEVELOPER_RELEASE', 'build-old'));
-      state.reviewDetails['v-target'] = completeDetail('rd-target');
-      state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: 'old notes' }];
-      for (let i = 0; i < 200; i++) state.submissions.push({ id: `sub-old-${i}`, state: 'COMPLETE', submittedDate: '2026-11-01T00:00:00Z', items: [] });
-      state.submissions.push({ id: 'sub-approved', state: 'COMPLETE', submittedDate: '2026-12-10T00:00:00Z', items: [{ id: 'item-approved', versionId: 'v-target' }] });
-      const { result, fake } = await runCase(state, args(['--build', '6995', '--whats-new-file', notesFile, '--reject-pending-release']), key);
-      t.ok('完了提出が 200 件を超えても links.next をたどって対象の項目を見つける',
-        result.code === 0 && fake.writes.some((w) => w.method === 'PATCH' && w.path === '/v1/reviewSubmissionItems/item-approved'), JSON.stringify(result));
     }
   } finally {
     fs.rmSync(notesDir, { recursive: true, force: true });
