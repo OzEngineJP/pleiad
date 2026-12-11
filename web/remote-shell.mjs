@@ -36,6 +36,17 @@ export const inMobileShell = (remote = globalThis.window?.plyRemote) => remoteIn
  */
 export const shellPassesVoice = (remote = globalThis.window?.plyRemote) => !inMobileShell(remote) || remote.voice === true;
 
+/** チャンネルの通話でカメラを許す殻の印（plyRemote.call）。HostActivity.kt・plyremote.js が付ける */
+export const SHELL_CALL_CAMERA = 2;
+
+/**
+ * この窓でチャンネルの通話のカメラを使えるか。モバイルのアプリは、殻が WebView の映像の要求に応える版（plyRemote.call >= 2）だけ。
+ * 古いアプリは映像の要求を断るので、カメラを求めずに声と見るだけにして、アプリの更新を知らせる（web/call/index.mjs）。
+ * モバイル以外は今のまま（デスクトップのリモートの窓のカメラの扱いはここでは変えない）
+ */
+export const shellAllowsCallCamera = (remote = globalThis.window?.plyRemote) =>
+  !inMobileShell(remote) || (Number.isInteger(remote.call) && remote.call >= SHELL_CALL_CAMERA);
+
 /**
  * モバイル版の殻の上端の帯と状態の文言。
  * まだ受け取っていない（無い）間は「接続しています…」を添える。知らない状態はつながっているとみなす

@@ -92,7 +92,7 @@
     "web/channels/post.mjs control button": 2,
     "web/channels/post.mjs dom createDocumentFragment": 1,
     "web/channels/post.mjs dom createTextNode": 1,
-    "web/channels/post.mjs dom el": 34,
+    "web/channels/post.mjs dom el": 33,
     "web/channels/post.mjs dom replaceChildren": 2,
     "web/channels/post.mjs dom svgEl": 4,
     "web/channels/routine-entry.mjs control button": 3,

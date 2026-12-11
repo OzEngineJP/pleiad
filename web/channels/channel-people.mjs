@@ -36,6 +36,31 @@ export function personLookup(state) {
   };
 }
 
+/**
+ * 画面から見た人の決め方。uid の無い投稿・requesterUid の無いターン（前からのデータ）はホストのオーナーの uid として読む。
+ * ownerUid: ホストのオーナー（channels.people。宣言 OFF・個人のチャンネル・Plus でないホストは null）。
+ * selfUid: この画面の人（channels.people の viewerUid。無ければログインしている自分 = loggedInUid）
+ */
+export function viewSides(state, loggedInUid) {
+  const on = Boolean(state?.enabled);
+  return { ownerUid: (on && state.ownerUid) || null, selfUid: (on && state.viewerUid) || loggedInUid || null };
+}
+
+/** その人の uid（無ければホストのオーナー。オーナーも分からなければ null）と、画面の人か。uid が決まらないのはオーナーの画面の今までの読み方で、画面の人 */
+export function whoIs(uid, sides) {
+  const who = (typeof uid === 'string' && uid) || sides.ownerUid || null;
+  return { uid: who, you: who ? who === sides.selfUid : true };
+}
+
+/**
+ * bot のターンの投稿に、呼んだ人（「〇〇さんの依頼」。第 2 段 A7）を出すか。人の入る組織のチャンネル（宣言が ON）で、
+ * 画面の人のほかの人が入っているとき、またはほかの人が呼んだターン。画面の人だけ・個人・DM・宣言 OFF は今のまま出さない
+ */
+export function showsRequester(state, selfUid, turn) {
+  if (!state?.enabled || !turn) return false;
+  return Boolean(turn.requesterUid && turn.requesterUid !== selfUid) || (state.people ?? []).some((p) => p?.uid && p.uid !== selfUid);
+}
+
 /** 入力欄の青い字の塊にする人（自分を除く、名前のある人） */
 export function blockPeopleOf(state, selfUid) {
   if (!state?.enabled) return [];

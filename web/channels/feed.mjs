@@ -31,7 +31,7 @@ import { shownBot } from './plain-bot.mjs';
 import { notify } from '../file-actions.mjs';
 import { creationDefaults } from '../new-item-defaults.mjs';
 import { postMenu, postFixes, setupPostMenu, menuPoint } from './post-menu.mjs';
-import { PEOPLE_OFF, loadChannelPeople, peopleKey, personLookup, blockPeopleOf, mentionCandidates } from './channel-people.mjs';
+import { PEOPLE_OFF, loadChannelPeople, peopleKey, personLookup, blockPeopleOf, mentionCandidates, viewSides } from './channel-people.mjs';
 import { findPostByPaging, flashPost } from './post-navigation.mjs';
 import { announce } from '../message-actions.mjs';
 import { penGlyph, saveTail } from '../resend-band.mjs';
@@ -154,6 +154,8 @@ export function createFeed(host) {
     get bots() { return S.bots; },
     // ほかの人の名前（組織の名簿。宣言が OFF の間は引けず「メンバー」）
     person: (uid) => S.personOf?.(uid) ?? null,
+    // チャンネルの人（bot の投稿の「〇〇さんの依頼」を出すか。post.mjs の requesterLabel）
+    people: () => S.people ?? null,
     summaryOf: (id) => S.summaries[id],
     threadOf: (id) => S.threads[id],
     // 根の投稿の先見せ（約 3 行で溶かす）と足元の札はチャンネルだけ（DM は流れが会話そのもの）
@@ -929,7 +931,7 @@ export function createFeed(host) {
   /** その場で直す投稿の見立て。直せない（消えた・組織のチャンネル・アーカイブ）なら null */
   function saveTarget(id) {
     const p = S.index.get(id);
-    if (!postFixes({ post: p, channel: S.channel, selfUid: getSelfPerson().uid }).edit) return null;
+    if (!postFixes({ post: p, channel: S.channel, ...viewSides(S.people, getSelfPerson().uid) }).edit) return null;
     if (told.id !== id) readTold(id);
     return { time: whenText(p.at), tail: saveTail(told.names) };
   }
@@ -1034,7 +1036,7 @@ export function createFeed(host) {
   function openMenu(p, x, y, anchor, alignRight = false) {
     const node = postEls.get(p.id);
     const had = (emoji) => (p.reactions?.[emoji] ?? []).some((a) => a.kind === 'human');
-    const fix = postFixes({ post: p, channel: S.channel, selfUid: getSelfPerson().uid });
+    const fix = postFixes({ post: p, channel: S.channel, ...viewSides(S.people, getSelfPerson().uid) });
     const { items, title, opts } = postMenu({
       post: p, t, name: authorInfo(p.author, ctx).name, time: node?.querySelector('.post-when')?.textContent ?? '',
       copyButton: node?.querySelector('.post-tool.copy') ?? null, channelId: S.id,

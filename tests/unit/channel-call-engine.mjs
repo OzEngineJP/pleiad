@@ -128,6 +128,7 @@ export default async function (t) {
     const join = w.sent.find((s) => s.op === 'call.join');
     t.ok('入る: call.join に声あり・カメラなしで入る（チャンネルの id 付き）', ok && join?.args.channelId === 'c1' && join.args.media.audio === true && join.args.media.camera === false);
     t.ok('入る: マイクは反響・雑音を抑える指定で開く', w.gum[0]?.audio?.echoCancellation === true && w.gum[0]?.audio?.noiseSuppression === true);
+    t.ok('入る: 入るときは声だけで、カメラは求めない（押したときだけ。OS のカメラの許可も入るときには出ない）', w.gum.length === 1 && !w.gum[0].video);
     t.ok('mesh: 今いる 2 人それぞれに接続を作り、声・カメラ・共有の 3 本の m 行を持つ', w.pcs.length === 2 && w.pcs.every((pc) => pc.transceivers.length === SLOTS.length));
     t.ok('mesh: ホストが鍵を配らなければ ICE のサーバーは空（直につなぐだけ。STUN も足さない）', w.pcs.every((pc) => Array.isArray(pc.config.iceServers) && pc.config.iceServers.length === 0));
     const offers = signals(w.sent, 'offer');
@@ -184,6 +185,7 @@ export default async function (t) {
     await w.engine.setCamera(true);
     const cam = w.gum.find((c) => c.video);
     t.ok('カメラ: 640×360・24fps までで開く', cam?.video.width.ideal === CAMERA.width && cam.video.height.ideal === CAMERA.height && cam.video.frameRate.max === CAMERA.frameRate);
+    t.ok('カメラ: スマホは内側のカメラ（facingMode は ideal なので、向きの無い PC のカメラでも開ける）', cam?.video.facingMode?.ideal === 'user' && !cam.audio);
     t.ok('カメラ: 2 本目の m 行に載せ（出し直しの交渉なし）、送る速さは 0.5 Mbps まで',
       pc.transceivers[1].sender.track?.kind === 'video' && pc.transceivers[1].sender.params?.encodings[0].maxBitrate === 500_000);
     t.ok('カメラ: call.state で camera: true を知らせる', w.sent.at(-1).op === 'call.state' && w.sent.at(-1).args.media.camera === true);

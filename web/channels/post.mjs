@@ -14,6 +14,7 @@ import { fitToolsOnHover } from './post-tools-fit.mjs';
 import { footTitle } from './foot-title.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { mentionedPerson } from './mention-keys.mjs';
+import { showsRequester, viewSides, whoIs } from './channel-people.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist, setHostHtml } from '../md-decorations.mjs';
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
 import { REPLY_PATH } from '../icons.mjs';
@@ -66,11 +67,11 @@ export function dayText(at, now = Date.now()) {
 export function authorInfo(author, ctx) {
   switch (author?.kind) {
     case 'human': {
-      // 人の投稿は author.uid の人。uid の無い投稿（今までの投稿）・自分の uid はホストのオーナー、つまり今の自分の名前と顔。
-      // ログインしていなければ「あなた」。ほかの人は名簿（ctx.person。無ければ「メンバー」）
+      // 人の投稿は author.uid の人。uid の無い投稿（今までの投稿）はホストのオーナー（channel-people.mjs の whoIs）。
+      // 画面の人（オーナーの画面のオーナー・メンバーの画面のその人）なら今の自分の名前と顔で、ログインしていなければ「あなた」。
+      // ほかの人（メンバーの画面のオーナーを含む）は名簿（ctx.person。無ければ「メンバー」）
       const self = getSelfPerson();
-      const uid = typeof author.uid === 'string' && author.uid ? author.uid : null;
-      const you = !uid || uid === self.uid;
+      const { uid, you } = whoIs(author.uid, viewSides(ctx?.people?.() ?? null, self.uid));
       const person = you ? null : ctx?.person?.(uid) ?? null;
       const name = you ? self.name || t('channels:feed.you') : person?.name || t('channels:feed.unknownPerson');
       return { kind: 'human', name, avatar: [...name][0] ?? '?', backend: null, you, uid, avatarVersion: person?.avatarVersion };
@@ -91,16 +92,33 @@ export function authorInfo(author, ctx) {
   }
 }
 
+/**
+ * bot のターンの投稿の頭に出す、呼んだ人（「〇〇さんの依頼」。第 2 段 A7）。出さないときは ''。
+ * 人の入る組織のチャンネル（ctx.people。channel-people.mjs の showsRequester）だけ。名前は人の投稿と同じ authorInfo で引き、
+ * requesterUid の無いターン（前からの投稿）はホストのオーナーとして読む（「あなたの依頼」はオーナーの画面だけ）
+ */
+export function requesterLabel(post, ctx) {
+  if (post?.author?.kind !== 'bot' || !post.turn || post.deletedAt) return '';
+  const people = ctx?.people?.() ?? null;
+  if (!showsRequester(people, viewSides(people, getSelfPerson().uid).selfUid, post.turn)) return '';
+  const who = authorInfo({ kind: 'human', uid: post.turn.requesterUid }, ctx);
+  if (who.you) return t('channels:feed.requestedByYou');
+  const name = ctx?.person?.(who.uid)?.name;
+  return name ? t('channels:feed.requestedBy', { name }) : t('channels:feed.requestedByMember');
+}
+
 /** 札・一覧の「誰が」に出す名前 */
 export const nameOfAuthor = (author, ctx) => authorInfo(author, ctx).name;
 
 /**
- * 投稿の mentions の印 → 本文で色を付ける名前。'you' は「あなた」、人の印（person:<uid>。第 2 段 A4）は名簿（ctx.person）の名前、
- * それ以外は bot の名前。名前が引けなければ undefined（色を付けない）。人の @ は字の色だけ（bot の顔＋名前の塊にはしない）
+ * 投稿の mentions の印 → 本文で色を付ける名前。'you'（ホストのオーナー）はオーナーの画面なら「あなた」、メンバーの画面ならオーナーの名前。
+ * 人の印（person:<uid>。第 2 段 A4）は名簿（ctx.person）の名前、それ以外は bot の名前。名前が引けなければ undefined（色を付けない）。
+ * 人の @ は字の色だけ（bot の顔＋名前の塊にはしない）
  */
 export function mentionName(ctx, key) {
-  if (key === 'you') return t('channels:feed.you');
-  const uid = mentionedPerson(key);
+  const owner = key === 'you' ? authorInfo({ kind: 'human' }, ctx) : null;
+  if (owner?.you) return t('channels:feed.you');
+  const uid = owner ? owner.uid : mentionedPerson(key);
   if (uid) return ctx?.person?.(uid)?.name || undefined;
   return ctx?.bots?.get(key)?.name;
 }
@@ -394,9 +412,10 @@ export function fillPost(root, post, ctx, keep = null) {
     head.append(backendLogo(backend, title));
     if (modelText) head.append(el('span', 'post-model', `· ${modelText}`));
   }
-  if (post.routine) head.append(el('span', 'post-kind', t('channels:feed.routine')));
-  // 分けたスレッドの根（channels.branchThread）。元のスレッドと同じ本文が並ぶので、枝だと分かる札
-  if (post.branchOf && !post.threadId) head.append(el('span', 'post-kind', t('channels:feed.branch')));
+  // 弱い字の札: ルーティン・呼んだ人（人の入る組織のチャンネルの bot のターンだけ。第 2 段 A7）・
+  // 分けたスレッドの根（channels.branchThread。元のスレッドと同じ本文が並ぶので、枝だと分かる札）
+  const kinds = [post.routine && t('channels:feed.routine'), requesterLabel(post, ctx), post.branchOf && !post.threadId && t('channels:feed.branch')];
+  for (const kind of kinds) if (kind) head.append(el('span', 'post-kind', kind));
   const when = el('time', 'post-when', whenText(post.at));
   when.dateTime = new Date(post.at).toISOString();
   when.title = fmt.dateTime(post.at);

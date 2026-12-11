@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
-import { remoteInfo, badgeView, inMobileShell, shellPassesVoice } from '../../web/remote-shell.mjs';
+import { remoteInfo, badgeView, inMobileShell, shellPassesVoice, shellAllowsCallCamera, SHELL_CALL_CAMERA } from '../../web/remote-shell.mjs';
 import { readClient } from '../lib/cut-source.mjs';
 
 export const name = 'mobile-shell';
@@ -206,6 +206,17 @@ export default async function (t) {
   t.ok('shellPassesVoice: voice の無い古いモバイルの殻だけ false。新しい殻・デスクトップの窓・plyRemote の無い画面は true',
     !shellPassesVoice({ hostId: 'h', shell: 'mobile' }) && shellPassesVoice({ hostId: 'h', shell: 'mobile', voice: true })
       && shellPassesVoice({ hostId: 'h', shell: 'desktop' }) && shellPassesVoice(undefined));
+  // チャンネルの通話のカメラ（C7、2026-12-11）: 映像の要求に応える版の殻（HostActivity.kt の onPermissionRequest・HostViewController.swift の
+  // requestMediaCapturePermissionFor）は plyRemote.call: 2 を付ける。付いていない古い殻では、web は声と見るだけにして更新を案内する
+  t.ok('Android・iOS の殻は plyRemote.call: 2（チャンネルの通話のカメラを許す版）を付ける', /\n\s*call: 2,/.test(script) && /\n\s*call: 2,/.test(iosShell)
+    && SHELL_CALL_CAMERA === 2);
+  t.ok('shellAllowsCallCamera: call が 2 未満・無い・数でない古いモバイルの殻だけ false。新しい殻・デスクトップの窓・plyRemote の無い画面は true',
+    !shellAllowsCallCamera({ hostId: 'h', shell: 'mobile', voice: true }) && !shellAllowsCallCamera({ hostId: 'h', shell: 'mobile', call: 1 })
+      && !shellAllowsCallCamera({ hostId: 'h', shell: 'mobile', call: '2' })
+      && shellAllowsCallCamera({ hostId: 'h', shell: 'mobile', call: 2 }) && shellAllowsCallCamera({ hostId: 'h', shell: 'mobile', call: 3 })
+      && shellAllowsCallCamera({ hostId: 'h', shell: 'desktop' }) && shellAllowsCallCamera(undefined));
+  t.ok('チャンネルの通話の画面は shellAllowsCallCamera で見分け、古い殻ではカメラを求めず更新を案内する（tests/unit/channel-call-ui.mjs で動きを見る）',
+    /camera: shellAllowsCallCamera\(\)/.test(read('web/call/index.mjs')) && /if \(on && !env\.camera\) \{ env\.notify\(t\('channels:call\.notice\.cameraUpdate'\)\); return; \}/.test(read('web/call/index.mjs')));
 
   // ---- 平文はループバックだけ・バックアップしない
   const nsc = read(`${APP}/res/xml/network_security_config.xml`);
