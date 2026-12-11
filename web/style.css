@@ -144,9 +144,10 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 .etabs{display:flex;gap:2px;padding:2px 4px 4px}
 .etab{flex:1;height:26px;border-radius:var(--r-s);background:transparent;cursor:pointer;font-size:15px;line-height:1;padding:0}
 .etab:hover{background:var(--surface-hover)}
-.ebody{max-height:300px;overflow-y:auto;overscroll-behavior:contain;padding:0 2px}
+.ebody{position:relative;max-height:300px;overflow-y:auto;overscroll-behavior:contain;padding:0 2px}   /* relative: 節の位置（offsetTop）を .ebody の中で測る */
 .esec .head{padding:6px 8px 2px}
-.egrid{display:grid;grid-template-columns:repeat(8,30px);gap:2px;padding:2px 4px 6px}
+/* 見えている行と前後 1 画面分だけ描き、描かない行の高さは上下の余白（--rows-before・--rows-after。emoji-picker.mjs）で空ける */
+.egrid{display:grid;grid-template-columns:repeat(8,30px);gap:2px;padding:calc(2px + var(--rows-before,0px)) 4px calc(6px + var(--rows-after,0px))}
 .egrid button{width:30px;height:30px;border-radius:50%;background:transparent;cursor:pointer;font-size:20px;line-height:1;padding:0;color:var(--ink);
   transition:background-color var(--dur-fast) var(--ease-out)}
 .egrid button:hover{background:var(--surface-hover)}   /* 触れると薄い丸 */

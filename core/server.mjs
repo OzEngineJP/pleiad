@@ -157,7 +157,7 @@ import { createPlusWorkspacePages } from './plus/workspace-pages.mjs';
 import { WebSocket as CollabSocket } from 'ws';
 import { createWorkspaceSelection, createLastConversations } from './plus/workspace-selection.mjs';
 import { createOpsNarrow, createFixedScopeNarrow, firstOutsideSession } from './ops/workspace-scope.mjs';
-import { createSharedTurnLedger, createSharedRecheck, SHARED_RECHECK_MS, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, eventForScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor } from './remote/shared-host.mjs';
+import { createSharedTurnLedger, createSharedRecheck, SHARED_RECHECK_MS, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, eventForScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor, createJobActors } from './remote/shared-host.mjs';
 import { createDefaultPlace } from './plus/default-place.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { createPlusAvatar, serveAvatar } from './plus/avatar.mjs';
@@ -3191,6 +3191,9 @@ function controlRuntimeFor(turn) {
 // 少し待っている run も、裏の一覧に出して人が 1 本だけ止められる（止めた結果は、待っているエージェントへ run の戻りとして返る。ターンは続く）。
 // 保持役があればジョブは保持役の子に載り、サーバーを入れ替えても続く（core/pleiad-shell-held.mjs）
 const shellJobHolder = createPlyShellHolder({ dataDir: store.dataDir, root: BOOT_ENV.PLEIAD_RUNTIME_ROOT, key: BOOT_ENV.PLEIAD_RUNTIME_KEY ?? '', appVersion: APP_VERSION });
+// ジョブを始めたターンの払い手（B1-3）。終わりの知らせのターンはこの人で動かす。起動で引き取ったジョブ（shellJobsRestoring の間）は控えず、会話の最後の払い手に戻す
+const shellJobActors = createJobActors();
+let shellJobsRestoring = false;
 const shellBridge = createShellBridge({
   withSessionWrite: withWritableSession,
   askPermission: request => askPermission(request),
@@ -3199,6 +3202,9 @@ const shellBridge = createShellBridge({
   holder: shellJobHolder,
   onJobStart: (sessionId, job) => {
     sessionCommands?.track(sessionId, { id: job.jobId, command: job.command, cwd: job.cwd, startedAt: job.startedAt });
+    // ジョブはエージェントの道具の呼び出しの中で始まる: その会話の走っているターンの払い手を控える（台帳の値が正。無ければ turn.actor）
+    const live = shellJobsRestoring ? null : runtime.turns.get(sessionId);
+    if (live) shellJobActors.remember(sessionId, job.jobId, sharedTurns.get(sessionId) ?? live.actor ?? null);
     shellJobsChanged(sessionId);
   },
   // 待っている run が裏の一覧に出始めた・run が待ちを過ぎて裏へ移った
@@ -3206,13 +3212,14 @@ const shellBridge = createShellBridge({
   onJobEnd: (sessionId, job, tail) => {
     sessionCommands?.untrack(sessionId, job.jobId);
     shellJobsChanged(sessionId);
+    const starter = shellJobActors.take(sessionId, job.jobId);   // 知らせを出さない終わりでも控えは消す
     if (job.kind !== 'start' || ['agent', 'session', 'turn'].includes(job.stoppedBy)) return;
     // output(waitMs) を待っている呼び出しは、ジョブの終わりで先に戻る。1 回分のイベントループを置いて、
     // 終了コードを受け取った呼び出しに「終わりの知らせ」を重ねない（受け取り済みなら deliverJobEnd もすぐ返る）
     addShellEndPending(sessionId, job.jobId);
     const timer = setTimeout(() => {
       if (shellBridge.job(sessionId, job.jobId)?.endReceived) { dropShellEndPending(sessionId, job.jobId); return; }
-      void deliverJobEnd(sessionId, job, tail).finally(() => dropShellEndPending(sessionId, job.jobId));
+      void deliverJobEnd(sessionId, job, tail, starter).finally(() => dropShellEndPending(sessionId, job.jobId));
     }, 25);
     timer.unref?.();
   },
@@ -3298,9 +3305,11 @@ function shellJobsChanged(sessionId) {
  * 渡せないときは、会話が空いた出来事（ターンの片付け・送信待ちの変化・裏の作業の変化。notifyFree）まで持ち、そのたびに渡し直す。
  * 時間では諦めない（以前は 15 秒ごとに見て 30 分で捨てた。長いターン・承認待ちで会話が塞がっていると、知らせが黙って消えた）。
  * bot の会話が使用量の上限で休んでいる間も noticeBlocked が塞ぐので、ターンを始めず待ち、休みが明けたとき（restingChanged → wakeFreeWaiters）に渡し直す（Issue #329）。
- * 諦めるのは、受け取り済み（output・stop の戻りで終わりを渡した）か、会話が消えたときだけ
+ * 諦めるのは、受け取り済み（output・stop の戻りで終わりを渡した）か、会話が消えたときだけ。
+ * starter = ジョブを始めたターンの払い手（B1-3。shellJobActors の控え。null はオーナー）。知らせはこの人のターンにだけ途中送信し、新しいターンもこの人で始める
+ * （始めてから終わるまでに別の人のターンがあっても付け替えない）。控えが無い（undefined。起動で引き取ったジョブ）ときは会話の最後の払い手
  */
-async function deliverJobEnd(sessionId, job, tail) {
+async function deliverJobEnd(sessionId, job, tail, starter = undefined) {
   const lng = await ensureAgentLocale(sessionId).catch(() => currentLocale());
   // キーは i18n の lint が見つけられるよう、リテラルで書く（三項で選ばない）
   const status = job.timedOut ? agentT(lng, 'shell.statusTimedOut')
@@ -3314,7 +3323,7 @@ async function deliverJobEnd(sessionId, job, tail) {
     try {
       // 会話が消えた（shellEndPending から外れた）・output / stop の戻りで終わりを受け取ったジョブには、届けない
       if (!shellEndPending.get(sessionId)?.has(job.jobId) || shellBridge.job(sessionId, job.jobId)?.endReceived) return;
-      const actor = await sessionLastActor(sessionId).catch(() => null);
+      const actor = starter !== undefined ? starter : await sessionLastActor(sessionId).catch(() => null);
       const live = await noticeTarget(sessionId, actor).catch(() => null);
       if (live && (await steerNotice(live, sessionId, prompt, [])) === 'ok') return;
       if (!live && !(await noticeBlocked(sessionId).catch(() => true))) {
@@ -5572,7 +5581,7 @@ function makeEmit(turn) {
       turn.key = event.sessionId;
       runtime.turns.set(turn.key, turn);
       if (turn.actor) sharedTurns.start(turn.key, turn.actor);
-      if (turn.actor || turn.userInitiated) recordSessionActor(turn.info.sessionId, turn.actor);
+      if (turn.actor || turn.userInitiated || turn.actorDecided) recordSessionActor(turn.info.sessionId, turn.actor);
       // 実際に使った承認モードとモデル、どのエージェントのものかをセッションに残す。
       // 既定から引き継いだ場合、書かないと一覧の表示と実際の挙動がずれる。
       // backend を書いておかないと、次に開いたときに誰に聞けばよいか分からない。
@@ -7205,10 +7214,12 @@ const workspaceOperations = createWorkspaceOperations({
 const opsActorWorkspace = async (actor, op) => actor?.by === 'agent' && actor.sessionId
   ? await conversationWorkspaceId(actor.sessionId) : await desktopWorkspaceId({ wait: op?.id === 'sessions.new' });
 // 共有ホストのメンバーのターンで動く AI か（B1(b): PC 全体の設定を変える ops を断るため）。
-// 共有中の組織の会話で持ち主の動いているターンが確認できないときは安全側（メンバー側）に倒す
+// 共有中の組織の会話で持ち主の動いているターンが確認できないときは安全側（メンバー側）に倒す。
+// bot の会話は払い手で分けない（B1-3: 払い手は料金・使用量のためだけ。組織の bot のターンは下の opsActorIsOrgBotTurn が払い手に関係なく断る）
 const opsActorIsNonOwner = async (actor, workspaceId) => {
   if (actor?.by !== 'agent' || !actor.sessionId) return false;
   const sid = actor.sessionId;
+  if (await botSession(sid).catch(() => false)) return false;
   if (sharedTurns.get(sid)) return true;
   const live = runtime.turns.get(sid);
   if (live) return Boolean(live.actor);
@@ -7216,6 +7227,16 @@ const opsActorIsNonOwner = async (actor, workspaceId) => {
   return Boolean(workspaceId && (SHARED_HOST_DECLARED || testSharedHost) && (sharedTurns.isShared(workspaceId) || sharedTurns.isRemoved(workspaceId) ||
     // 組織のクラウドのホストは、その組織の会話がすべて共有の対象
     cloudRuntime.tenantId?.toLowerCase() === String(workspaceId).toLowerCase()));
+};
+// 組織のワークスペースの bot の会話のターンで動く AI か（B1-3: PC 全体の書く操作と bot の管理を、頼んだ人・払う人に関係なく断るため）。
+// 会話の所が分からないときは bot の持ち主のワークスペースで見る。個人のワークスペースの bot は今までどおり
+const opsActorIsOrgBotTurn = async (actor, workspaceId) => {
+  if (actor?.by !== 'agent' || !actor.sessionId || !botHost) return false;
+  const sb = await botHost.opsDeps().botOfSession(actor.sessionId).catch(() => null);
+  if (!sb) return false;
+  if (workspaceId) return true;
+  const bot = sb.botId ? await botHost.opsDeps().bots.get({ botId: sb.botId }).catch(() => null) : null;
+  return Boolean(bot?.workspaceId);
 };
 
 const opsConversations = {
@@ -9185,7 +9206,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
       // nonOwner: 共有ホストのメンバーは、入っていないワークスペースの会話を名指したら断る（オーナーは断らない）
       narrow: createFixedScopeNarrow({ workspaceId, delegation, access: conversationWorkspaceAccess, belongings: opsBelongings, statusesFor: opsStatusesFor, nonOwner, locale: lng }) } : {
       narrow: createOpsNarrow({ locale: lng, access: conversationWorkspaceAccess, sessionsFor: opsSessionsFor, appFor: opsAppIn, statusesFor: opsStatusesFor,
-        delegation, workspaceOfActor: opsActorWorkspace, belongings: opsBelongings, isNonOwner: opsActorIsNonOwner,
+        delegation, workspaceOfActor: opsActorWorkspace, belongings: opsBelongings, isNonOwner: opsActorIsNonOwner, isOrgBotTurn: opsActorIsOrgBotTurn,
         // conversationWorkspaceAccess は記録に無い会話を個人に数える。無い会話を名指した個人の AI も、チームの AI と同じ SESSION_NOT_FOUND で断る
         sessionExists: async (id) => (await conversationWorkspaceLookup(id)).found }),
     }),
@@ -11899,6 +11920,9 @@ async function prepareTurn(args, hooks, compactionRevision) {
     compactTrigger: hooks.compact ?? null,
     compactionRevision,
     userInitiated: !hooks.internal && !hooks.compact,
+    // 呼び出し元が払い手を決めた内部のターン（bot の配送。B1-3）。オーナーのターン（actor 無し）でも「最後にターンを始めた人」を null に書き直し、
+    // 前のメンバーのターンの払い手を、後の知らせ・圧縮・ジョブの終わりのターンへ引き継がない
+    actorDecided: hooks.actorDecided === true,
     // Pleiad が人の代わりに送った定型文（Chrome を戻した続き・再開の文）のターン。人が打った本文として関連記憶の検索に使わない（bots/dispatch.mjs turnExtras）
     notTyped: args.notTyped === true,
     // Pleiad が起こした内部のターン（子の完了の知らせなど）の入力。人の発言と違い stream.user に残らないので、
@@ -11947,7 +11971,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
   runtime.turns.set(turn.key, turn);
   // 動いているターンの始めた人を台帳へ載せる（メンバーが始めたターンだけ。オーナーは載せない。終わりは endTurn で消す）
   sharedTurns.start(turn.key, turn.actor);
-  if (turn.info.sessionId && (turn.actor || turn.userInitiated)) recordSessionActor(turn.info.sessionId, turn.actor);
+  if (turn.info.sessionId && (turn.actor || turn.userInitiated || turn.actorDecided)) recordSessionActor(turn.info.sessionId, turn.actor);
   if (turn.actor) {
     if (sharedTurns.isRemoved(turn.actor.workspace)) {
       turn.abortReason = HOST_REMOVED_REASON;
@@ -13903,7 +13927,9 @@ const schedule = createSchedule({ file: path.join(store.dataDir, 'schedule.json'
       try { return await finishChild(task, signal, execution, 'ok', await adoptedWorktree(task)); } finally { release(); }
     });
   }
-  const restoredJobs = shellBridge.restore(heldJobs);
+  shellJobsRestoring = true;
+  let restoredJobs;
+  try { restoredJobs = shellBridge.restore(heldJobs); } finally { shellJobsRestoring = false; }
   if (heldJobs.length) console.log(`  pleiad_shell のジョブ ${restoredJobs} 件を復元した（保持役の記録 ${heldJobs.length} 件のうち、古い ${heldJobs.length - restoredJobs} 件は捨てた）`);
   bootStage('shell');
 }
