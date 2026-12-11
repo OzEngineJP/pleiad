@@ -277,7 +277,29 @@
       "autoCompaction": "自動圧縮",
       "browser": "ブラウザー",
       "computer": "コンピューターの操作",
-      "operationAccess": "操作の権限"
+      "operationAccess": "操作の権限",
+      "sharing": "共有"
+    },
+    "sharing": {
+      "consent": "メンバーにこの PC を使ってもらう",
+      "consentNote": "メンバーが頼んでも、あなたと同じことができます",
+      "confirmTitle": "メンバーにこの PC を使ってもらう",
+      "confirmMessage": "メンバーが頼んでも、あなたと同じことができます。組織のワークスペースの会話は、下で登録した作業フォルダーと秘密情報だけを使います。",
+      "confirm": "同意する",
+      "folders": "作業フォルダー",
+      "noFolders": "登録したフォルダーがありません。このワークスペースの会話は始められません",
+      "addFolder": "フォルダーを追加",
+      "folderPath": "フォルダーのパス",
+      "add": "追加",
+      "removeFolder": "外す",
+      "removeFolderNamed": "{{folder}} を外す",
+      "secrets": "秘密情報",
+      "noSecrets": "秘密情報がありません",
+      "useSecret": "{{name}} をこのワークスペースで使う",
+      "noWorkspaces": "この PC を共有している組織のワークスペースがありません",
+      "unnamed": "名前の分からないワークスペース",
+      "workspacesFailed": "ワークスペースの一覧を読めませんでした",
+      "saveFailed": "保存できませんでした：{{error}}"
     },
     "shell": {
       "title": "シェルの実行方法",

@@ -17,11 +17,12 @@ export const settingsNavId = (id: string, section?: string) => section ? `${id}/
 /** 左の列の項目の ID を、設定の route の path に戻す */
 export const settingsNavPath = (id: string) => id.split('/');
 
-/** 登録された項目の分類。運営者は運営者、organization はワークスペース、application は一般。Plus は契約の category と ID から振り分ける */
+/** 登録された項目の分類。運営者は運営者、organization はワークスペース、application は一般、hosts はホストと端末。Plus は契約の category と ID から振り分ける */
 export function registeredCategory(entry: SettingsEntry): SettingsCategory {
   if (entry.group === 'operator') return 'operator';
   if (entry.group === 'organization') return 'workspace';
   if (entry.group === 'application') return 'general';
+  if (entry.group === 'hosts') return 'hosts';
   if (entry.group === 'plus') return plusEntryCategory(entry);
   return 'account';
 }

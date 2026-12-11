@@ -88,8 +88,9 @@ export class AdmissionError extends Error {
  * @param {Function} [o.now]
  * @param {number} [o.admitLimit]      1 時間の申し込みの上限（既定 20）
  * @param {number} [o.admitWindowMs]   上限を数える窓（既定 1 時間）
- * @param {boolean} [o.sharedHost]  共有ホストの受け入れと宣言（既定は SHARED_HOST_DECLARED＝今は false。試験が true を渡す）
- * @param {Record<string, boolean>} [o.capabilities]  host の券に載せる共有ホストの宣言（既定は sharedHost に連動）
+ * @param {boolean | (() => boolean)} [o.sharedHost]  共有ホストの受け入れと宣言（既定は SHARED_HOST_DECLARED＝今は false。試験が true を渡す）。
+ *        関数なら毎回読む（設定 › 共有 の同意で変わる。core/remote/shared-host-policy.mjs）
+ * @param {Record<string, boolean> | (() => Record<string, boolean>)} [o.capabilities]  host の券に載せる共有ホストの宣言（既定は sharedHost に連動）
  * @param {(tenantId: string) => boolean | Promise<boolean>} [o.checkSharedWorkspace]  外されたワークスペースのメンバーの券を断る検査（任意）
  * @param {{ tenantId: string, generation: number } | null} [o.cloud]  組織のクラウドのホストの自分の身元（PLEIAD_CLOUD_TENANT_ID・PLEIAD_CLOUD_GENERATION）。
  *        渡すとスマホの券を組織と世代で確かめ、共有ホストの宣言が ON のときはメンバーの券をクラウドの共有の券（cloudSharedTicket）だけにする
@@ -97,8 +98,11 @@ export class AdmissionError extends Error {
  *        メンバーのブラウザーの「使った人の証」を確かめた後に渡す（core/plus/actor-proofs.mjs に覚え、モデルの券に付ける）
  */
 export function createPlusLink({ session, verifier, issuer = null, ticketVerifier = null, remote, verifyAdmission = null, browserOrigin = 'https://app.pleiad.dev', onAdmitted = () => {}, onHostLost = () => {}, log = () => {},
-  now = Date.now, admitLimit = 20, admitWindowMs = 60 * 60_000, sharedHost = SHARED_HOST_DECLARED, capabilities = sharedHost ? SHARED_HOST_CAPABILITIES_ON : Object.freeze({}), checkSharedWorkspace = null, cloud = null,
+  now = Date.now, admitLimit = 20, admitWindowMs = 60 * 60_000, sharedHost = SHARED_HOST_DECLARED, capabilities = null, checkSharedWorkspace = null, cloud = null,
   onActorProof = null } = {}) {
+  const sharedOn = () => Boolean(typeof sharedHost === 'function' ? sharedHost() : sharedHost);
+  const capabilitiesNow = () => (typeof capabilities === 'function' ? capabilities()
+    : capabilities ?? (sharedOn() ? SHARED_HOST_CAPABILITIES_ON : Object.freeze({})));
   const origin = URL.canParse(browserOrigin) ? new URL(browserOrigin) : null;
   const allowedBrowserOrigin = origin?.origin === browserOrigin && (
     origin.protocol === 'https:' || (origin.protocol === 'http:' &&
@@ -182,7 +186,7 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
       // PC は PC の券、組織のクラウドのホスト（cloud あり）はその組織・今の世代のクラウドの共有の券だけ（shared-host.mjs）。
       // OFF の間はホスト側でも非オーナーを account で断る（Plus の canUsePc と二重の守り）。ほかの別の uid は今までどおり断る
       const owner = Boolean(st.uid) && p.uid === st.uid;
-      const member = Boolean(sharedHost) && !owner && Boolean(st.uid) && (cloud ? cloudSharedTicket(p, cloud) : sharedBrowserTicket(p));
+      const member = sharedOn() && !owner && Boolean(st.uid) && (cloud ? cloudSharedTicket(p, cloud) : sharedBrowserTicket(p));
       // クラウドの共有の印（cloudShared）はメンバーの券だけのもの。オーナーの券・PC に来たものは断る
       if (p.hostId !== hostId || p.devicePub !== Buffer.from(remoteStatic).toString('base64url') || !(owner || member) ||
         (p.cloudShared !== undefined && !member)) {
@@ -419,7 +423,7 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
       let out = null;
       if (issuer) {
         // 共有ホストの宣言（capabilities.sharedHost）は host の券に毎回載せる。載せないと Plus は非オーナーを通さない
-        try { out = await issuer.issue({ purpose: 'host', keyPair: identity, hostId: identity.hostId, capabilities }); }
+        try { out = await issuer.issue({ purpose: 'host', keyPair: identity, hostId: identity.hostId, capabilities: capabilitiesNow() }); }
         catch (e) {
           const v = issueRefusal(e);
           if (v?.error) throw Object.assign(new Error(v.error.message), { linkError: v.error });

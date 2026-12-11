@@ -15,6 +15,7 @@ import type { MemorySettingsSource } from './settings/MemorySettings';
 import type { DelegationSettingsSource } from './settings/DelegationSettings';
 import type { SettingsScopeSource } from './settings-scope';
 import type { ChatDefaultsSource } from './settings/ChatDefaultsSettings';
+import type { SharingSettingsSource } from './settings/SharingSettings';
 
 const PlaceStatus = lazy(() => import('./settings/plugins/PlaceStatus').then(module => ({ default: module.PlaceStatus })));
 
@@ -36,6 +37,8 @@ export interface DesktopSettingsSources {
   autoCompaction?: ReturnType<typeof createAutoCompactionSettings>;
   chatDefaults?: ChatDefaultsSource;
   delegation?: DelegationSettingsSource;
+  /** 設定 › ホストと端末 › 共有（宣言した PC の同意と、組織ワークスペースごとの作業フォルダー・秘密情報） */
+  sharing?: SharingSettingsSource;
 }
 
 export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Translate): SettingsEntry[] {
@@ -176,6 +179,18 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
       loadBody: async () => {
         const { MemorySettings } = await import('./settings/MemorySettings');
         return () => <MemorySettings source={source} t={t} />;
+      },
+    });
+  }
+  if (sources.sharing) {
+    const source = sources.sharing;
+    entries.push({
+      // 宣言した PC だけ（宣言していない PC・組織のクラウドには同意も絞りも無い）。出す・出さないは読んだ中身で決まる
+      id: 'sharing', group: 'hosts', get label() { return t('settings.nav.sharing'); },
+      get visible() { return source.visible(); },
+      loadBody: async () => {
+        const { SharingSettings } = await import('./settings/SharingSettings');
+        return () => <SharingSettings source={source} t={t} />;
       },
     });
   }

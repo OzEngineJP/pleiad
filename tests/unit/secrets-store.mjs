@@ -99,6 +99,21 @@ export default async function (t) {
     t.ok('知らない API キーには選べない', (await rejects(store.setKeyUse('key-bbbbbbbbbbbb', { env: { name: 'X_KEY' } })))?.code === 'KEY_NOT_FOUND');
     t.ok('API キーと同じ名前・同じ場所の項目は重ねない', (await rejects(store.create({ kind: 'var', label: 'x', value: 'x', env: { name: 'OPENROUTER_API_KEY' } })))?.code === 'DUPLICATE_NAME');
 
+    // ---- 共有ホストのワークスペースの登録（only。core/remote/shared-host-policy.mjs）: 登録した id の項目・API キーだけを渡す
+    const onlyItem = await store.envFor(repo, { only: new Set([s.id]) });
+    const onlyKey = await store.envFor(scratch, { only: new Set(['key-aaaaaaaaaaaa']) });
+    const onlyNone = await store.envFor(repo, { only: new Set() });
+    t.ok('only を渡すと、登録した項目だけが渡る（ほかの変数・API キーは渡らない。一覧にも出ない）',
+      onlyItem.vars.STRIPE_SECRET_KEY === SECRET && !('NODE_ENV' in onlyItem.vars) && !('OPENROUTER_API_KEY' in onlyItem.vars)
+        && onlyItem.entries.every((e) => e.name === 'STRIPE_SECRET_KEY'), JSON.stringify(Object.keys(onlyItem.vars)));
+    t.ok('only の API キーは keyId で指す', onlyKey.vars.OPENROUTER_API_KEY === KEY && Object.keys(onlyKey.vars).length === 1, JSON.stringify(Object.keys(onlyKey.vars)));
+    t.ok('only が空なら何も渡らない（登録の無いワークスペース）', Object.keys(onlyNone.vars).length === 0 && onlyNone.entries.length === 0);
+    t.ok('only を渡さなければ今までどおり全部', (await store.envFor(repo)).vars.NODE_ENV === 'development' && (await store.envFor(repo)).vars.OPENROUTER_API_KEY === KEY);
+    const listOnly = await store.agentList({ only: new Set([login.id, 'key-aaaaaaaaaaaa']) });
+    t.ok('AI に見せる一覧も only の id だけ（ログイン情報と API キー）',
+      listOnly.items.map((i) => i.id).sort().join() === [login.id, 'key-aaaaaaaaaaaa'].sort().join(), JSON.stringify(listOnly.items.map((i) => i.id)));
+    t.ok('only が空なら一覧も空', (await store.agentList({ only: new Set() })).items.length === 0);
+
     // ---- 変える
     await store.update(v.id, { toSecret: true });
     const promoted = (await store.list()).items.find((i) => i.id === v.id);

@@ -49,8 +49,10 @@ export const HUMAN_ONLY = Object.freeze({
     'plusAvatarSet', 'plusAvatarGoogle', 'plusAvatarDelete', 'plusProfileSet'], settings: ['claudeAccount', 'account'], ops: ['accounts.list', 'accounts.create', 'accounts.rename', 'accounts.remove', 'accounts.login', 'accounts.cancel', 'bots.setAccount', 'bots.routing', 'bots.setRouting', 'accounts.setConnectors', 'accounts.refreshConnectors'] },
   // 新しい会話の接続先の既定（会話の送り先を、人が確かめていない先へ黙って替えない）
   endpointDefault: { commands: ['compatEndpointDefault'], settings: [] },
-  // リモートのペアリングと外に開く設定（端末の一覧を含む）
-  remotePairing: { commands: ['remotePairingStart', 'remotePairingCancel', 'remotePairingApprove', 'remotePairingDeny', 'remoteRevoke', 'remoteRevokedHide', 'remotePlusRequestsResume', 'remoteDevices', 'remotePcWorkspaces', 'setRemoteSettings', 'setRemoteDeviceAgent', 'plusHostRebind'], settings: [] },
+  // リモートのペアリングと外に開く設定（端末の一覧を含む）。
+  // 共有ホストの同意と、ワークスペースごとに使ってよい秘密情報・作業フォルダー（設定 › 共有。core/remote/shared-host-policy.mjs）も外に開く設定
+  remotePairing: { commands: ['remotePairingStart', 'remotePairingCancel', 'remotePairingApprove', 'remotePairingDeny', 'remoteRevoke', 'remoteRevokedHide', 'remotePlusRequestsResume', 'remoteDevices', 'remotePcWorkspaces', 'setRemoteSettings', 'setRemoteDeviceAgent', 'plusHostRebind',
+    'sharedHostPolicy', 'sharedHostPolicySet'], settings: [] },
 });
 /**
  * ホストの PC の画面だけでできる命令。中継越しの端末の画面から来たものは 403 host_only で断る。
@@ -60,7 +62,7 @@ export const HUMAN_ONLY = Object.freeze({
 export const HOST_ONLY_COMMANDS = new Set([
   'setRemoteSettings', 'remotePairingStart', 'remotePairingCancel', 'remotePairingApprove', 'remotePairingDeny', 'plusHostRebind',
   'plusBillingRefresh', 'plusSettingsLink', 'plusLogin', 'plusLoginCancel', 'plusLogout', 'chatGptConnection', 'remotePlusRequestsResume', 'remotePcWorkspaces',
-  'workspaceHosts',
+  'workspaceHosts', 'sharedHostPolicy', 'sharedHostPolicySet',
 ]);
 export const HUMAN_ONLY_COMMANDS = new Set(Object.values(HUMAN_ONLY).flatMap((x) => x.commands));
 export const HUMAN_ONLY_SETTINGS = new Set(Object.values(HUMAN_ONLY).flatMap((x) => x.settings));
