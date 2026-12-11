@@ -202,6 +202,8 @@ export function wireSession() {
   app.mainConversationSelection = createMainConversationSelection({
     state: app.state, uiStore: app.uiStore, runtime: app.runtime, draftView: app.draftView, activeBackendId: app.activeBackendId,
     mainHostId: () => app.mainHostId?.() ?? 'local',
+    // ほかのホストに作る会話のエージェントの一覧（web/host-agents.mjs）とホーム（READY の homeDir）
+    get hostAgents() { return app.hostAgents; }, get hostConnections() { return app.hostConnections; },
     presetDraftHost: (hostId) => app.presetDraftHost?.(hostId),
     noteSessionHost: app.noteSessionHost,
     hostOfSession: (id) => app.hostRouter?.hostOfSession(id) ?? 'local',

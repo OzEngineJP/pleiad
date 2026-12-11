@@ -18,7 +18,8 @@ export function createClientAgents({ sessions, currentId, getDefaultBackend, fet
   let backends = [];
   const brandListeners = new Set();
   const { vocab: vocabRequests, efforts: effortsLoader } = sessionStore;
-  const vocabCache = (backend, account, cwd) => vocabKey({ backend, account: account ?? '', cwd: cwd ?? '' });
+  // hostId: ほかのホストのエージェントのモデル一覧（そのホストへ問い合わせ、鍵も手元と分ける）。手元は ''
+  const vocabCache = (backend, account, cwd, hostId) => vocabKey({ backend, account: account ?? '', cwd: cwd ?? '', hostId: hostId ?? '' });
 
   /**
    * 今の会話が続けられない理由。対応を終えたエージェントのもの（core/backends/index.mjs の RETIRED）・削除された bot のもの・
@@ -95,26 +96,26 @@ export function createClientAgents({ sessions, currentId, getDefaultBackend, fet
     return () => brandListeners.delete(listener);
   }
 
-  function peekVocab(backend, account = '', cwd = '') {
-    return vocabRequests.peek(vocabCache(backend, account, cwd)) ?? null;
+  function peekVocab(backend, account = '', cwd = '', hostId = '') {
+    return vocabRequests.peek(vocabCache(backend, account, cwd, hostId)) ?? null;
   }
 
   function cachedVocabFor(backend, account = '', { exact = false } = {}) {
     return backend ? vocabRequests.find(backend, account ?? '', exact) : null;
   }
-  async function loadVocab(id, account = '', cwd = '') {
-    return id ? vocabRequests.get(vocabCache(id, account, cwd)) : { modes: {}, models: {} };
+  async function loadVocab(id, account = '', cwd = '', hostId = '') {
+    return id ? vocabRequests.get(vocabCache(id, account, cwd, hostId)) : { modes: {}, models: {} };
   }
 
   /**
    * 語彙を裏で取り直す（モデルの面を開いたとき）。codex のモデルは更新や入れ替えで変わる。
    * 届くまでは取得済みの一覧を出す。空（失敗）なら取得済みの方を残す
    */
-  function revalidateVocab(id, account = '', cwd = '') {
+  function revalidateVocab(id, account = '', cwd = '', hostId = '') {
     if (!id) return;
-    const key = vocabCache(id, account, cwd);
+    const key = vocabCache(id, account, cwd, hostId);
     const before = JSON.stringify(vocabRequests.peek(key));
-    sessionStore.refreshVocab(id, account, cwd).then((v) => {
+    sessionStore.refreshVocab(id, account, cwd, hostId).then((v) => {
       const current = JSON.stringify(vocabRequests.peek(key));
       if (before === current || current !== JSON.stringify(v)) return;
       effortsLoader.invalidate(selection => selection.backend === id);
