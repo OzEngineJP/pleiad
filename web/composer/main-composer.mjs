@@ -136,7 +136,12 @@ export function createMainComposer(ports) {
       els: composerEls(""), t, pill: true,
       attach: {
         host: { operations: ports.conversationRequests.attachments, whenOnline: (err) => ports.whenOnline(err), openImage: (src, name, path) => ports.openLightbox(src, name, path),
-          filePreview: { open: (...a) => ports.filePreview.open(...a) } },
+          filePreview: { open: (...a) => ports.filePreview.open(...a) },
+          // 新しい会話の下書きの添付は、会話を作るホストへ置く（chat-delivery.mjs の作るホストと同じ選び方）
+          draftHost: () => {
+            const request = ports.draft?.creationRequest;
+            return request ? (request.hostId ?? 'local') : (ports.mainHostId?.() ?? 'local');
+          } },
         owner: () => ports.current ?? null,
         store: { get: () => ports.attached, set: (items) => { ports.attached = items; } },
         accepts: () => composerWait.accepts(),

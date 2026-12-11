@@ -19,15 +19,17 @@ const RETRIES = 5;
  * @param {(command: string, args?: object) => Promise<any>} o.cmd
  * @param {File|Blob} o.file
  * @param {string|null} o.sessionId
+ * @param {string|null} [o.hostId] 会話がまだ無いとき（新しい会話の下書き）の送り先のホスト。会話があれば会話のホストへ送るので使わない
  * @param {(sent: number, size: number) => void} [o.onProgress]
  * @param {() => boolean} [o.cancelled] true になったら止めて置き場の途中のものを捨てる
  * @param {(error: Error) => Promise<void>} [o.online] 断片が失敗したとき。切れていればつながり直すまで待つ。
  *   つながっている（切れたのではない失敗）なら error で reject する。無ければすぐ失敗にする
  * @returns {Promise<{ path: string, bytes: number, kind: 'image'|'file' } | null>} やめたら null
  */
-export async function sendAttachment({ cmd, operations = createAttachmentOperations(cmd), file, sessionId, onProgress = () => {}, cancelled = () => false, online = null }) {
+export async function sendAttachment({ cmd, operations = createAttachmentOperations(cmd), file, sessionId, hostId = null, onProgress = () => {}, cancelled = () => false, online = null }) {
   const size = file.size;
-  const start = await operations.startAttachment({ sessionId, name: file.name ?? 'file', mime: file.type ?? '', size });
+  const draftHost = !sessionId && hostId && hostId !== 'local' ? { hostId } : {};
+  const start = await operations.startAttachment({ sessionId, name: file.name ?? 'file', mime: file.type ?? '', size, ...draftHost });
   const id = start.uploadId;
   const chunk = start.chunkBytes || 512 * 1024;
   let received = start.received ?? 0;

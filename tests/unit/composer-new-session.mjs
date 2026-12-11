@@ -228,7 +228,7 @@ export default async function (t) {
     setTimer: (fn) => { const h = { fn }; timers.push(h); return h; }, clearTimer: (h) => { timers = timers.filter(x => x !== h); } });
   // 添付（web/composer/attachments.mjs）は client.mjs と同じ引数で作る。断片の送り手は手で終わらせる
   context.chatAttach = createComposerAttachments({
-    host: { cmd }, owner: () => state.current ?? null, store: { get: () => state.attached, set: (items) => { state.attached = items; } },
+    host: { cmd, draftHost: () => 'host-b' }, owner: () => state.current ?? null, store: { get: () => state.attached, set: (items) => { state.attached = items; } },
     accepts: () => context.composerWait.accepts(), say: noop, onChange: () => { context.saveDraft().catch(() => {}); }, changeOnAtoms: false,
     onRender: () => context.syncRunState(), adopt: (owner, item) => context.adoptAttachment(owner, item),
     sendFile: (o) => new Promise((res, rej) => uploading.push({ o, res, rej })),
@@ -394,6 +394,8 @@ export default async function (t) {
   t.ok('作り始めた（state.current は null）', state.current === null);
   const attaching = context.attachFiles([{ name: 'a.png', size: 10, type: 'image/png' }]);
   t.ok('作っている間に始めた添付は、この欄の送信中として数える', context.uploadsHere().length === 1 && inserted === 1);
+  t.ok('会話の id がまだ無い添付は、会話を作るホスト（draftHost）へ置く', uploading[0]?.o.sessionId === null && uploading[0]?.o.hostId === 'host-b',
+    JSON.stringify({ sessionId: uploading[0]?.o.sessionId, hostId: uploading[0]?.o.hostId }));
   await reply('newSession', { sessionId: 'up1' });
   for (let k = 0; k < 5; k++) await new Promise(setImmediate);
   const upload = [...context.uploads.values()][0];
@@ -419,6 +421,7 @@ export default async function (t) {
   state.attached = []; state.current = 'up1'; resolved.length = 0; pendingTouched.length = 0; notices.length = 0; uploading.length = 0;
   const attaching2 = context.attachFiles([{ name: 'b.md', size: 5, type: 'text/markdown' }]);
   const upload2 = [...context.uploads.values()][0];
+  t.ok('会話がある添付は、会話のホストへ送る（作るホストを付けない）', uploading[0]?.o.sessionId === 'up1' && uploading[0]?.o.hostId === null);
   state.current = 'elsewhere';
   failSave = 'disk full';
   await new Promise(setImmediate);

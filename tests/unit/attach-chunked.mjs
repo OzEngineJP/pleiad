@@ -114,6 +114,17 @@ export default async function (t) {
     const stopped = await sendAttachment({ cmd: async (command, args) => { if (command === 'attachChunk') stop = true; if (command === 'attachCancel') cancels++; return c.cmd(command, args); },
       file: small, sessionId, cancelled: () => stop });
     t.ok('やめたら null を返し、attachCancel で途中のものを捨てる', stopped === null && cancels === 2);
+
+    // ---- 新しい会話（会話の id が無い）の添付は、作るホストを attachStart に付ける。会話があれば付けない（会話のホストへ送る）
+    const starts = [];
+    const tiny = new Blob([Buffer.alloc(4, 1)]);
+    const recorder = async (command, args) => { if (command === 'attachStart') starts.push(args); return c.cmd(command, args); };
+    await sendAttachment({ cmd: recorder, file: tiny, sessionId: null, hostId: 'host-b' });
+    await sendAttachment({ cmd: recorder, file: tiny, sessionId, hostId: 'host-b' });
+    await sendAttachment({ cmd: recorder, file: tiny, sessionId: null, hostId: 'local' });
+    t.ok('会話の無い添付だけ attachStart に作るホスト（hostId）を付ける（会話がある・手元なら付けない）',
+      starts.length === 3 && starts[0].hostId === 'host-b' && starts[0].sessionId === null
+      && !('hostId' in starts[1]) && !('hostId' in starts[2]), JSON.stringify(starts));
   } finally {
     restore();
     c.close();
