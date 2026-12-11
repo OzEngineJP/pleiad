@@ -32,10 +32,11 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
   const side = new Map();
   const managed = new Map();
   const owners = new Map();
-  // depth: 今までにバックエンドへ頼んだ件数の最大。exhausted: その件数で全部を読み切った（これより古い会話は無い）
+  // depth: 今までにバックエンドへ頼んだ件数の最大。exhausted: その件数で全部を読み切った（これより古い会話は無い。読めるのが readable 件までなら、そこで読み切り）
+  // readable: 読める件数の上限（読み足しが投げたときの深さ。次に起動するまで覚える）
   const native = new Map(backends.map(b => [b.id, {
     backend: b, rows: new Map(), recent: new Set(), current: null, edits: new Map(),
-    depth: NATIVE_LIST_LIMIT, exhausted: false, deepening: null, loadingAll: null,
+    depth: NATIVE_LIST_LIMIT, readable: Infinity, exhausted: false, deepening: null, loadingAll: null,
   }]));
   const entries = new Map();
   const ordered = [];
@@ -203,7 +204,7 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
     // 浅い読みに時刻の読める行が 1 つも無ければ、どこまで届いたか分からないので、時刻の読める行は残さない
     if (limit >= source.depth) {
       source.depth = limit;
-      source.exhausted = next.length < limit;
+      source.exhausted = next.length < limit || limit >= source.readable;
     } else if (next.length >= limit) {
       let floor = -Infinity;
       for (const row of incoming.values()) {
@@ -275,7 +276,9 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
       const before = source.depth;
       try { await deepen(source); } catch {
         // 読めなかった深さは頼み直さない。読み切ったものとして扱い、画面が続きを頼み続けない（externalMore が false になる）。
-        // 読み込み済みの行とふだんの読み直しはそのまま。次に起動したときにまた古い方を読む
+        // ふだんの読み直しが読み切りを決め直しても戻らないよう、読めた深さを覚える。読み込み済みの行とふだんの読み直しはそのまま。
+        // 次に起動したときにまた古い方を読む
+        source.readable = source.depth;
         source.exhausted = true;
         return;
       }

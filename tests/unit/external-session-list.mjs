@@ -228,4 +228,8 @@ export default async function (t) {
   await failing.view.reconcile();
   t.ok('ふだんの読み直し（500 件）は続け、読み込んだ行も残る', broken.asked.join() === '500,1000,500'
     && failing.view.list({ externalLimit: 10_000 }).filter(external).length === 500, broken.asked.join());
+  // ふだんの読み直しは読み切ったかを読み直した深さで決め直す。読めなかった深さの覚えまで消すと、10 秒ごとに画面がまた頼み、同じ深い読みが投げ続ける
+  await failing.view.ensureExternal(1000);
+  t.ok('ふだんの読み直しの後も、読めなかった深さは頼み直さず、続きは無いものとして出す',
+    failing.view.externalMore(1000) === false && broken.asked.join() === '500,1000,500', broken.asked.join());
 }
