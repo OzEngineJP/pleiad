@@ -17,6 +17,7 @@ import { resetDateText } from './plus-key-row.mjs';
 import { FILE_KEYS } from './file-keys.mjs';
 import { lineCount, changeOf } from './tool-change.mjs';
 import { isLazyInput, fetchToolInput } from './tool-input-lazy.mjs';
+import { setHostHtml } from './md-decorations.mjs';
 
 export const renderMarkdown = (source) => markdown.renderMarkdown(source, { t });
 /** refs: 発言へのリンクを行き先の名前にし、引用カードの置き場を作る（発言の本文だけ。web/md-render.mjs） */
@@ -39,7 +40,8 @@ export function renderAssistantStreamBlocks(src, cache, final) {
   return renderMarkdownStreamBlocks(withoutVisualizeReferences(src), cache, final);
 }
 
-export function mountRenderedMarkdown(node, html) { node.innerHTML = html; }
+/** ほかのホストの会話の画像（/local-file・/present-body）は、その会話のホストから読む（web/host-media.mjs）。手元はこれまでどおり innerHTML */
+export function mountRenderedMarkdown(node, html, media) { setHostHtml(node, html, media); }
 
 // 描いた HTML から字だけ取る。属性の中の < > は esc 済みなので、タグは < から > までで切れる
 const BLOCK_EDGE = /<\/?(?:p|li|pre|br|blockquote|h[1-6]|td|th)\b[^>]*>/gi;

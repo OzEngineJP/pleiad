@@ -3,6 +3,7 @@ import { frameSize, SLOW_MS } from '../../attachment-frame.mjs';
 import { t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
 import { useShownMotion } from '../components/useShownMotion';
+import { useHostMediaSrc } from '../history/useHostMedia';
 
 function ZoomButton({ ready, ...props }: { ready: boolean } & ComponentProps<typeof Button>) {
   const ref = useShownMotion<HTMLButtonElement>(ready, { kind: 'fast' });
@@ -15,9 +16,15 @@ export function PendingAttachment({ frame }: { frame: HTMLElement }) {
   const [phase, setPhase] = useState<'loading' | 'slow' | 'ready' | 'loaded' | 'failed'>('loading');
   const originalSize = frame.dataset.known === '1';
   const source = attempt ? `${src}${src.includes('?') ? '&' : '?'}r=${attempt}` : src;
+  // ほかのホストの会話の添付は、そのホストの口から読む（data-media-host は web/host-media.mjs の hostMediaHtml が書く）。手元は source のまま
+  const hosted = useHostMediaSrc(source, { hostId: frame.dataset.mediaHost ?? null });
   const zoom = t('chat.attach.enlarge', { name });
   const failure = t('chat.attach.imageFailed');
   const ready = phase === 'ready' || phase === 'loaded';
+
+  useEffect(() => {
+    if (hosted.failed) setPhase('failed');
+  }, [hosted.failed]);
 
   useLayoutEffect(() => {
     for (const state of ['slow', 'loaded', 'failed']) frame.classList.toggle(state, phase === state);
@@ -57,7 +64,7 @@ export function PendingAttachment({ frame }: { frame: HTMLElement }) {
         }}>{t('chat.attach.imageRetry')}</Button>
       </span>
       : <ZoomButton ready={ready} title={zoom} aria-label={zoom}>
-        <img key={source} src={source} alt={name} data-file-path={path || undefined}
+        <img key={source} src={hosted.src} alt={name} data-file-path={path || undefined}
           onError={() => setPhase('failed')} onLoad={({ currentTarget: image }) => {
             if (!originalSize) {
               const size = frameSize(image.naturalWidth, image.naturalHeight);

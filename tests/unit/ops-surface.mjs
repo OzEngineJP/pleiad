@@ -410,8 +410,9 @@ export default async function (t) {
     for (const args of samples[op.id] ?? [{}]) {
       const r = await registry.invoke({ by: 'human', via: 'ui', local: true }, op.id, args, deps);
       // 画面向きの形（uiHandler）は、画面が今まで読んでいた行（アカウント・接続先の id・下書きの有無・実行ファイルの場所）をそのまま持つ。
-      // 秘密の名前の欄は伏せ字になる。AI・CLI の形に出ないことは下の検査が見る
-      const raw = ['sessions.list', 'sessions.lineage', 'agents.authStatus'].includes(op.id);
+      // 秘密の名前の欄は伏せ字になる。AI・CLI の形に出ないことは下の検査が見る。
+      // sessions.get の画面向きの形は一覧の行と同じ欄（ほかのホストの開いている会話の入力欄が、その 1 行だけを読む）
+      const raw = ['sessions.list', 'sessions.get', 'sessions.lineage', 'agents.authStatus'].includes(op.id);
       t.ok(`T6 ${op.id}${args.key ? `（${args.key}）` : ''}: 返りに秘密の目印が出ない${raw ? '（画面向きの形は id・場所を含む。秘密の名前の欄だけ伏せる）' : ''}`,
         r.ok && (raw ? !JSON.stringify(r.result).replace(new RegExp(`"(claudeAccount|compatEndpoint|path)":"${MARKER}"`, 'g'), '').replace(`"text":"${MARKER}"`, '').includes(MARKER) : !JSON.stringify(r.result).includes(MARKER)), r.ok ? '' : r.error);
     }

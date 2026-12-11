@@ -338,7 +338,12 @@ export function createHostRouter({
 
   /** 会話のホストの口から HTTP を取得する（ファイルプレビュー・ページ・可視化等） */
   async function fetchForSession(sessionId, path, init = {}) {
-    const targetHost = hostOfSession(sessionId);
+    return fetchForHost(hostOfSession(sessionId), path, init);
+  }
+
+  /** ホストの口から HTTP を取得する（会話を持たない面: ほかのホストのチャンネルの投稿の添付など） */
+  async function fetchForHost(hostId, path, init = {}) {
+    const targetHost = normalizeHost(hostId);
     if (targetHost === 'local') {
       return send(path, { credentials: 'same-origin', ...init });
     }
@@ -372,6 +377,7 @@ export function createHostRouter({
     recordEvent,
     matchesCurrent,
     fetchForSession,
+    fetchForHost,
     generationFor,
     get currentHostId() { return currentHostId; },
     get currentSessionId() { return currentSessionId; },

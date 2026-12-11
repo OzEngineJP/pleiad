@@ -13,11 +13,14 @@ import { clampPreview } from './preview-clamp.mjs';
 import { fitToolsOnHover } from './post-tools-fit.mjs';
 import { footTitle } from './foot-title.mjs';
 import { botIcon } from './bot-icon.mjs';
-import { highlightMentions, paintChecklist as paintMarkdownChecklist } from '../md-decorations.mjs';
+import { highlightMentions, paintChecklist as paintMarkdownChecklist, setHostHtml } from '../md-decorations.mjs';
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
 import { REPLY_PATH } from '../icons.mjs';
 import { postRun, runVocab, runModelLabel, postModelLabel, backendLabelOf, postNoticeParts, noticeNodes } from './agent-run.mjs';
 import { wireImageZoom } from '../image-zoom.mjs';
+
+/** 本文の画像を読むホスト。見ている面のホスト（手元は 'local'。web/channels/index.mjs の viewHostId。web/host-media.mjs） */
+export const postMedia = (ctx) => ({ hostId: ctx.host?.viewHostId?.() ?? 'local' });
 
 export function paintChecklist(body, working) {
   paintMarkdownChecklist(body, working ? () => runMark(t('channels:feed.state.working')) : undefined);
@@ -406,16 +409,17 @@ export function fillPost(root, post, ctx, keep = null) {
     // あなたの投稿は Chats の自分の発言と同じ描き方（添付をその位置に・長ければ畳む。原文は dataset.raw。web/user-message.mjs）
     body.classList.add('body');
     // 流れの先見せ（3 行で切る）では、吹き出しの「続きを読む」の畳みを使わない
-    paintUserBody(body, post.text ?? '', (post.attachments ?? []).map(presentOf), { fold: !preview });
+    // ほかのホストの面の添付の画像は、そのホストの口から読む（web/host-media.mjs。手元はこれまでどおり）
+    paintUserBody(body, post.text ?? '', (post.attachments ?? []).map(presentOf), { fold: !preview, media: postMedia(ctx) });
     highlightMentions(body, (post.mentions ?? []).map((m) => (m === 'you' ? t('channels:feed.you') : ctx.bots.get(m)?.name)), (post.mentions ?? []).map((m) => ctx.bots.get(m)));
   } else {
     // 通常の会話の Markdown（style.css の .body）に揃える（承認済み 2026-11-27）。システム行（.post.sys）は小さい字のまま
     if (info.kind !== 'system') body.classList.add('body');
     // 発言へのリンクは行き先の名前と引用カード（web/ui/history/MessageRefs.tsx）。添付で分かれた本文でも、数え方は投稿 1 件で 1 つ
     const refs = info.kind !== 'system' ? new Set() : false;
-    body.innerHTML = post.attachments?.length
+    setHostHtml(body, post.attachments?.length
       ? attachedBodyHtml(post.text ?? '', post.attachments, (s) => ctx.host.renderAssistantMarkdown(s, undefined, refs))
-      : ctx.host.renderAssistantMarkdown(post.text ?? '', undefined, refs);
+      : ctx.host.renderAssistantMarkdown(post.text ?? '', undefined, refs), postMedia(ctx));
     const names = (post.mentions ?? []).map((m) => (m === 'you' ? t('channels:feed.you') : ctx.bots.get(m)?.name));
     if (post.mentions?.includes('you')) names.push('you');
     highlightMentions(body, names, (post.mentions ?? []).map((m) => ctx.bots.get(m)));
@@ -441,7 +445,7 @@ export function fillPost(root, post, ctx, keep = null) {
     };
     ctx.host.projectTool.attachmentControl(main, body, {
       attachments: presents,
-      openList: (anchor, items) => showAttachmentList(anchor, presents, items, actions),
+      openList: (anchor, items) => showAttachmentList(anchor, presents, items, { ...actions, media: postMedia(ctx) }),
     }, false);
   }
 

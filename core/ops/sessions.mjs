@@ -8,6 +8,7 @@ import { isInternalConversationMeta } from '../channels/types.mjs';
 import { isAutomatedOrigin } from '../external-origin.mjs';
 import { defineOp, OpError } from './registry.mjs';
 import { CHILD_HOSTS_MAX, normalizeChildHosts } from '../remote/agent-protocol.mjs';
+import { slimRow } from '../session-list-delta.mjs';
 
 const D = (id, key) => `agent:ops.sessions.${id}.${key}`;
 
@@ -248,6 +249,16 @@ function targetOf(ctx, given) {
 }
 const missing = (ctx, id) => new OpError('SESSION_NOT_FOUND', agentT(ctx.locale, 'ops.errors.SESSION_NOT_FOUND', { id }));
 
+async function sessionFound(ctx, { sessionId: id, includeInternal }) {
+  const found = await ctx.sessions.get(id, { includeInternal: Boolean(includeInternal) });
+  if (!found) throw missing(ctx, id);
+  return found;
+}
+function getRow({ row, children, history }) {
+  return { ...listRowOf(row), mode: row.mode ?? null, model: row.model || null, effort: row.effort || null, children,
+    changes: (history ?? []).slice(-GET_CHANGES).reverse().map(changeRow) };
+}
+
 const listItem = z.object({ id: z.string(), title: z.string(), backend: z.string(), status: z.string().nullable(), cwd: z.string().nullable(),
   parent: z.string().nullable(), delegated: z.boolean(), lastModified: z.number().nullable(), createdAt: z.union([z.string(), z.number()]).nullable() });
 
@@ -290,12 +301,12 @@ export const sessionOps = [
     output: listItem.extend({ mode: z.string().nullable(), model: z.string().nullable(), effort: z.string().nullable(), children: z.array(z.string()),
       changes: z.array(z.object({ at: z.string(), by: z.string(), via: z.string().optional(), bySession: z.string().optional(), field: z.string(), from: z.unknown(), to: z.unknown(), reason: z.string().nullable() })) }),
     surfaces: { ui: true, mcp: 'direct', cli: { path: ['sessions', 'get'], positional: ['sessionId'] } },
-    handler: async (ctx, { sessionId: id, includeInternal }) => {
-      const found = await ctx.sessions.get(id, { includeInternal: Boolean(includeInternal) });
-      if (!found) throw missing(ctx, id);
-      const { row, children, history } = found;
-      return { ...listRowOf(row), mode: row.mode ?? null, model: row.model || null, effort: row.effort || null, children,
-        changes: (history ?? []).slice(-GET_CHANGES).reverse().map(changeRow) };
+    handler: async (ctx, args) => getRow(await sessionFound(ctx, args)),
+    // 画面（人）には、一覧の行と同じ全部の欄（次のターンの予約 nextSettings・自動選択 autoPick・接続先など）も添える。
+    // ほかのホストの会話は手元の一覧に無いので、開いている会話の入力欄はこの 1 行だけをそのホストから読む
+    uiHandler: async (ctx, args) => {
+      const found = await sessionFound(ctx, args);
+      return { ...slimRow(found.row), ...getRow(found) };
     },
   }),
 

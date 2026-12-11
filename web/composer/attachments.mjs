@@ -134,6 +134,12 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
     importImages: (images) => (accepts() ? pasteImages.start(images) : []),
     locale,
     onZoom: (info) => host.openImage?.(attachedImageSrc(info), info.name, info.path),
+    // 札の画像を読むホスト（web/host-media.mjs）。チャンネルは見ている面のホスト、会話は下書きの持ち主（まだ無ければ会話を作るホスト）
+    mediaScope: () => {
+      if (host.mediaHost) return { hostId: host.mediaHost() };
+      const sessionId = bucket ? null : owner() || null;
+      return { sessionId, hostId: sessionId ? null : host.draftHost?.() ?? null };
+    },
     onOpenFile: (info, anchor) => host.filePreview?.open({ path: info.path, line: null }, anchor),
   };
 

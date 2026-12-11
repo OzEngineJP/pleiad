@@ -7,12 +7,16 @@ import { t } from '../../i18n.mjs';
 import { announce } from '../../message-actions.mjs';
 import { copyText } from '../../code-copy.mjs';
 import { fileDownloadUrl } from '../../file-reference.mjs';
+import { hostDownloadUrl, hostMediaTarget, resolveHostMediaSrc } from '../../host-media.mjs';
 import { askText } from '../../worktree-ui.mjs';
 import { randomId, el } from '../../dom.mjs';
 import { createConversationSheet, conversationMenuItems, menuMeter, contextMetrics } from '../../conversation-usage.mjs';
 import { chromeAgentName as resolveChromeAgentName, routeBrowserEvent } from './browser-windows.mjs';
 import { createPanelFrame } from '../data/frame-presentation.mjs';
 import { setShownOnChange } from '../shown-state.mjs';
+
+// ほかのホストから取って保存した blob を放すまでの時間（保存が始まるまで持っておく）
+const DOWNLOAD_RELEASE_MS = 60_000;
 
 export function createConversationPanels(dependencies) {
   const {
@@ -150,22 +154,39 @@ export function createConversationPanels(dependencies) {
     return $('workDialog')?.open && paneKind ? sessionId || null : null;
   }
 
-  function openLightbox(src, caption, path, origin) {
+  /** scope: 呼び手が知っている画像のホスト（チャンネルの面など。web/channels/index.mjs の openImage） */
+  function openLightbox(src, caption, path, origin, scope = null) {
     const target = { path, element: origin ?? null };
     const child = workContext(origin);
-    const sessionId = dependencies.channelsUi.contextForPanel(origin)?.sessionId ?? child?.sessionId ?? state.current;
+    const channel = dependencies.channelsUi.contextForPanel(origin);
+    const sessionId = channel?.sessionId ?? child?.sessionId ?? state.current;
+    // ほかのホストの会話の画像は、そのホストの口から読む・保存する（web/host-media.mjs）。
+    // 描いた <img> が blob の URL を持つときは、元の URL（data-host-src）から読み直す
+    const media = { hostId: origin?.dataset?.mediaHost ?? scope?.hostId ?? channel?.hostId ?? null, sessionId };
+    const source = origin?.dataset?.hostSrc ?? src;
     const name = (path ?? caption ?? "image").split(/[\\/]/).at(-1) || "image";
     const absolute = path && /^(?:[a-z]:[\\/]|\/)/i.test(path);
     const downloadable = absolute || /^data:image\//.test(src);
-    showImageLightbox({
-      src, caption, path, origin, translate: t,
+    const show = shown => showImageLightbox({
+      src: shown, caption, path, origin, translate: t,
       copyPath: button => copyText(button, path, t("files.menu.copyPath")),
       openPreview: () => panels.openFile({ path, line: null }, origin),
       defaultAppAllowed: () => filePreview.defaultAppAllowed(target),
       reveal: path && runtime.osActions === true ? () => filePreview.reveal(target) : undefined,
       openDefault: path && runtime.osActions === true ? () => filePreview.openDefault(target) : undefined,
-      download: downloadable ? () => download(absolute ? fileDownloadUrl(path, sessionId) : src, name) : undefined,
+      download: downloadable ? () => downloadHostMedia(absolute ? fileDownloadUrl(path, sessionId) : src, name, media) : undefined,
     });
+    if (!hostMediaTarget(source, media)) return show(src);
+    resolveHostMediaSrc(source, media).then(show, () => notify(t('chat.attach.imageFailed')));
+  }
+
+  /** 保存。手元はこれまでどおり URL のまま、ほかのホストの会話のものはその口から取って保存する */
+  function downloadHostMedia(url, name, media) {
+    if (!hostMediaTarget(url, media)) return download(url, name);
+    return hostDownloadUrl(url, media).then(
+      ({ url: blobUrl, release }) => { download(blobUrl, name); setTimeout(release, DOWNLOAD_RELEASE_MS); },
+      () => notify(t('chat.attach.imageFailed')),
+    );
   }
 
   // タイトル行の入口と、共通読み込みの会話に残る一行（docs/design-system.md §9）。
@@ -302,7 +323,8 @@ export function createConversationPanels(dependencies) {
       plugins: Boolean(state.current) && { label: t('session.context.label'), onClick: () => panels.openContext($('sessionMore')).catch(reportPanelError) },
       git: Boolean(state.current && repository.git) && { label: repository.git.dirty > 0 ? t('git.entryChanged') : t('git.entry'), onClick: () => panels.openGit(state.current, $('sessionMore')).catch(reportPanelError) },
       browser: browserEntry?.available() && { label: chromeLink === 'connected' || chromeWindows.has(state.current) ? t('browser.unifiedEntryLabel') : (rightPane.isOpen() ? t('tabs:address.closePanel') : t('tabs:address.openPagePanel')), onClick: () => browserEntry.toggle($('sessionMore')) },
-      usage: { label: t('usage.header.title'), hint: used == null ? null : () => menuMeter(used), onClick: () => dependencies.headerUsage.open($('sessionMore')) },
+      // 使用量は手元の PC のもの。ほかのホストの会話では帯の札と同じく出さない（web/header-usage.mjs の hidden）
+      usage: !dependencies.headerUsage.hidden?.() && { label: t('usage.header.title'), hint: used == null ? null : () => menuMeter(used), onClick: () => dependencies.headerUsage.open($('sessionMore')) },
       compact: Boolean(s) && { label: t('compaction.short'), disabled: !supported,
         note: supported ? '' : t('compaction.agentManaged', { agent: labelOf(s.backend) }),
         hint: contextMetrics(conversationContext()).percent == null ? null : () => menuMeter(contextMetrics(conversationContext()).percent), onClick: openCompactionSheet },

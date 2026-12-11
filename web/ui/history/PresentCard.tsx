@@ -10,19 +10,25 @@ import { Button } from '../components/Button';
 import { VisualizationFrame } from '../side-tools/VisualizationFrame';
 import { t } from './history-text';
 import { PresentWait } from './HistoryWait';
+import { useHostMediaSrc, type MediaScope } from './useHostMedia';
 
 type Bundle = { hash?: string; entry?: string; htmlOnly?: boolean };
 export type PresentEvent = {
   kind?: string; caption?: string; path?: string; content?: string; dataUri?: string;
   truncated?: boolean; error?: string; mode?: string; bundle?: Bundle;
+  lazy?: { sessionId?: string };
+  /** 画像・本文を読むホスト（ほかのホストのチャンネルの投稿など、描く面が決める。無ければ会話のホスト。web/host-media.mjs） */
+  mediaHost?: string | null;
 };
+const mediaScope = (event: PresentEvent): MediaScope => ({ hostId: event.mediaHost ?? null, sessionId: event.lazy?.sessionId ?? null });
 const heights = [['small', 240], ['medium', 440], ['large', 760]] as const;
 
 export function presentKind(event: PresentEvent) {
   return event.kind === 'image' || event.kind === 'html' || event.kind === 'file' || event.kind === 'visualization' ? event.kind : 'text';
 }
 
-function DeferredContent({ url, content, render }: { url?: string; content?: string; render: (value: string) => ReactNode }) {
+function DeferredContent({ url, content, render, scope }: { url?: string; content?: string; render: (value: string) => ReactNode; scope: MediaScope }) {
+  const { hostId = null, sessionId = null } = scope;
   const wait = useRef<HTMLDivElement>(null);
   const [body, setBody] = useState<string>();
   const [failed, setFailed] = useState(false);
@@ -34,7 +40,7 @@ function DeferredContent({ url, content, render }: { url?: string; content?: str
       if (pending || !active) return;
       pending = true;
       setFailed(false);
-      void fetchPresentBody(url).then(value => {
+      void fetchPresentBody(url, { hostId, sessionId }).then(value => {
         if (active) setBody(value);
       }, () => {
         if (active) setFailed(true);
@@ -47,7 +53,7 @@ function DeferredContent({ url, content, render }: { url?: string; content?: str
       stop?.();
       retry.current = undefined;
     };
-  }, [url]);
+  }, [url, hostId, sessionId]);
   if (!url || body !== undefined) return render(body ?? content ?? '');
   return <PresentWait pendingRef={wait} failed={failed} retry={() => retry.current?.()} />;
 }
@@ -55,10 +61,12 @@ function DeferredContent({ url, content, render }: { url?: string; content?: str
 function PresentImage({ event }: { event: PresentEvent }) {
   const lazy = isLazy(event, 'dataUri');
   const src = presentImg(lazy ? presentBodyUrl(event, 'dataUri') : event.dataUri ?? event.path);
+  // ほかのホストの会話の画像は、その会話のホストから取った blob の URL（手元は src のまま）
+  const hosted = useHostMediaSrc(src, mediaScope(event));
   const [pending, setPending] = useState(lazy);
   const [failed, setFailed] = useState(false);
-  if (src === null || failed) return <div className="present-note">{t('timeline.present.badImage')}</div>;
-  return <img className={pending ? 'present-pending' : undefined} src={src} alt={event.caption ?? ''} loading="lazy"
+  if (src === null || failed || hosted.failed) return <div className="present-note">{t('timeline.present.badImage')}</div>;
+  return <img className={pending || !hosted.src ? 'present-pending' : undefined} src={hosted.src} alt={event.caption ?? ''} loading="lazy"
     data-file-path={event.path && fileReference(event.path) ? event.path : undefined}
     onLoad={lazy ? () => setPending(false) : undefined} onError={lazy ? () => setFailed(true) : undefined} />;
 }
@@ -85,7 +93,7 @@ function VisualizationTools({ event, card, label }: { event: PresentEvent; card:
   }, [card, wide]);
   const widenLabel = wide ? t('timeline.present.narrow') : t('timeline.present.widen');
   const withContent = (use: (content: string) => void) => isLazy(event, 'content')
-    ? fetchPresentBody(presentBodyUrl(event, 'content')).then(use).catch(() => {}) : use(event.content ?? '');
+    ? fetchPresentBody(presentBodyUrl(event, 'content'), mediaScope(event)).then(use).catch(() => {}) : use(event.content ?? '');
   const icon = (html: string) => <span style={{ display: 'contents' }}
     ref={node => { if (node) mountRenderedMarkdown(node, html); }} />;
   const emit = (button: HTMLButtonElement, name: string, detail: object) => {
@@ -136,6 +144,7 @@ function PresentPath({ path }: { path: string }) {
 export function PresentContents({ event, card }: { event: PresentEvent; card: HTMLElement }) {
   const kind = presentKind(event);
   const contentUrl = isLazy(event, 'content') ? presentBodyUrl(event, 'content') : undefined;
+  const scope = mediaScope(event);
   const [height, setHeight] = useState<number>(heights[1][1]);
   // i18n-dynamic: timeline.present.kind.
   const label = kind === 'html' ? 'HTML' : t(`timeline.present.kind.${kind}`);
@@ -161,12 +170,12 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
     <div className="present-body">
       {event.truncated ? <div className="present-note">{t('timeline.present.truncated')}</div>
         : kind === 'image' ? <PresentImage event={event} />
-          : kind === 'html' ? <DeferredContent key={contentUrl} url={contentUrl} content={event.content} render={content => <iframe sandbox="" referrerPolicy="no-referrer"
+          : kind === 'html' ? <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <iframe sandbox="" referrerPolicy="no-referrer"
             loading="lazy" style={{ height }} srcDoc={withCsp(content)} />} />
             : kind === 'visualization' ? event.error ? <div className="present-note">{event.error}</div> : <>
-              <DeferredContent key={contentUrl} url={contentUrl} content={event.content} render={content => <VisualizationFrame content={content} title={event.caption} conversation bundle={event.bundle} />} />
+              <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <VisualizationFrame content={content} title={event.caption} conversation bundle={event.bundle} />} />
               {notice && <p className="present-note">{notice}</p>}
-            </> : <DeferredContent key={contentUrl} url={contentUrl} content={event.content} render={content => <div style={{ display: 'contents' }}
+            </> : <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <div style={{ display: 'contents' }}
               ref={node => { if (node) mountRenderedMarkdown(node, codeBlock(content, langFromPath(event.path))); }} />} />}
     </div>
     {visualization && <VisualizationTools card={card} event={event} label={label} />}
