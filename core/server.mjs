@@ -1060,8 +1060,19 @@ function hostOwnerUid() {
   const snap = plusSession.snapshot?.();
   return snap?.signedIn ? snap.account?.uid ?? null : null;
 }
-// 承認のカードに答えられる人の役割と名前（第 2 段 A6。core/approval-answerers.mjs）。名簿はオーナーのサインインで読み、サインイン・サインアウトで捨てる
-const cardRoster = createCardRoster({ request: (method, p) => plusSession.client.request(method, p) });
+// 組織のクラウドのホストの身元（起動時に main・クラウドの起動から受け取る。PC では空）
+const cloudRuntime = {
+  uid: BOOT_ENV.PLEIAD_CLOUD_UID,
+  tenantId: BOOT_ENV.PLEIAD_CLOUD_TENANT_ID,
+  cloudHostId: BOOT_ENV.PLEIAD_CLOUD_HOST_ID,
+  generation: Number(BOOT_ENV.PLEIAD_CLOUD_GENERATION),
+  token: BOOT_ENV.PLEIAD_CLOUD_RUNTIME_TOKEN,
+};
+// 組織の名簿の読み手。組織のクラウドのホストはホストの資格情報で、PC はオーナーのサインインで読む（core/plus/org-roles.mjs の orgRosterReader）。
+// 承認のカードに答えられる人（cardRoster）と bot の管理の関所（orgRoles）が使う
+const readOrgRoster = orgRosterReader(cloudRuntime, (...args) => plusSession.client.request(...args));
+// 承認のカードに答えられる人の役割と名前（第 2 段 A6。core/approval-answerers.mjs）。サインイン・サインアウトで捨てる
+const cardRoster = createCardRoster({ readRoster: readOrgRoster });
 plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') cardRoster.clear(); });
 // アカウントのプロフィール画像（設定・変更・削除は人だけの WS コマンド、読むのは HTTP の /plus-avatar/<uid>）
 const plusAvatar = createPlusAvatar({ session: plusSession });
@@ -1233,13 +1244,6 @@ const remoteAgentPort = createAgentPort({
 });
 // remote の状態の便りは、emitGlobal が使う定義を初期化し終えた announce() から送る。
 let remoteEmitReady = false;
-const cloudRuntime = {
-  uid: BOOT_ENV.PLEIAD_CLOUD_UID,
-  tenantId: BOOT_ENV.PLEIAD_CLOUD_TENANT_ID,
-  cloudHostId: BOOT_ENV.PLEIAD_CLOUD_HOST_ID,
-  generation: Number(BOOT_ENV.PLEIAD_CLOUD_GENERATION),
-  token: BOOT_ENV.PLEIAD_CLOUD_RUNTIME_TOKEN,
-};
 const taskLinks = createTaskLinkHandler({
   create: (args, scope) => createSession(args, browserWorkspaceKey(scope)), lookup: conversationForCreation,
   read: store.get, list: store.getAll,
@@ -7234,8 +7238,7 @@ const opsActorIsNonOwner = async (actor, workspaceId) => {
     cloudRuntime.tenantId?.toLowerCase() === String(workspaceId).toLowerCase()));
 };
 // 組織の役割（Plus の名簿）。bot の作成・設定・削除を組織の owner・admin だけにする（docs/specs/remote-relay.md）
-// 組織のクラウドのホストはホストの資格情報で、PC はオーナーのサインインで名簿を読む（core/plus/org-roles.mjs の orgRosterReader）
-const orgRoles = createOrgRoles({ readRoster: orgRosterReader(cloudRuntime, (...args) => plusSession.client.request(...args)) });
+const orgRoles = createOrgRoles({ readRoster: readOrgRoster });
 plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') orgRoles.clear(); });
 // 操作の主体が組織の owner・admin か。メンバーのターンの AI はターンを始めた人、ほか（持ち主のターンの AI・CLI・HTTP）はホストのオーナーの役割で見る。
 // メンバーのターンで始めた人が分からない・会話の組織と違うときと、Plus にサインインしていない（名簿を読めない）ときは断る側
