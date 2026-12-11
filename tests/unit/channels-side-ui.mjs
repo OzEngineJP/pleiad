@@ -330,6 +330,48 @@ export default async function (t) {
       t.ok('setupChannels に invokeOn も hostConnections も無いとき、ほかのホスト宛てを手元へ流さず throw する',
         noRemoteErr instanceof Error && fallbackBase.length === 0,
         JSON.stringify({ err: noRemoteErr?.message, fallbackBase }));
+
+      // チャンネル・スレッド・bot の面から移る口（navigateHere）。ほかのホストの面なら行き先にそのホストを添える。
+      // 添えないと移動は URL の経路を通り、移った先が手元の面として開き直されて、読み込みが手元の PC へ行く
+      let hereHost = null;
+      const hereNav = [];
+      const uiHere = setupChannels({
+        invoke: async () => ({}),
+        createDeleteConfirmation: (h) => { hereHost = h; return {}; },
+        createBotPage: () => ({}),
+        noteView() {},
+        onOpenView() {},
+        openSidebar() {},
+        navigate(address) { hereNav.push(address); },
+        side: {},
+        state: { sessions: [], backends: [] },
+      }, { legacyEvents: false });
+      const { openBotRun } = await import('../../web/channels/agent-run.mjs');
+      await uiHere.show({ kind: 'channel', id: 'c-b', hostId: 'host-b' });
+      hereHost.navigateHere?.({ kind: 'bot', id: 'b-dm' });          // DM の頭の bot 名
+      openBotRun(hereHost, 'b-run');                                  // スレッドの入力欄の札 → bot の「動かし方」
+      await uiHere.show({ kind: 'bot', id: 'b-dm', hostId: 'host-b' });
+      hereHost.navigateHere?.({ kind: 'channel', id: 'dm-b' });      // bot のページの DM ボタン・記憶の出どころ
+      hereHost.navigateHere?.({ kind: 'channel', id: 'c-x', hostId: 'host-c' });   // 行き先が自分のホストを持てばそれを使う
+      await uiHere.show({ kind: 'channel', id: 'c-local' });
+      hereHost.navigateHere?.({ kind: 'bot', id: 'b-local' });
+      openBotRun(hereHost, 'b-local-run');
+      uiHere.dispose();
+      t.ok('ほかのホストの面から移る先（bot のページ・「動かし方」・DM）は、そのホストを添える。手元の面からは今までどおり添えない',
+        hereNav.length === 6
+        && hereNav[0].kind === 'bot' && hereNav[0].id === 'b-dm' && hereNav[0].hostId === 'host-b'
+        && hereNav[1].kind === 'bot' && hereNav[1].id === 'b-run' && hereNav[1].hostId === 'host-b'
+        && hereNav[2].kind === 'channel' && hereNav[2].id === 'dm-b' && hereNav[2].hostId === 'host-b'
+        && hereNav[3].id === 'c-x' && hereNav[3].hostId === 'host-c'
+        && hereNav[4].id === 'b-local' && !('hostId' in hereNav[4])
+        && hereNav[5].id === 'b-local-run' && !('hostId' in hereNav[5]),
+        JSON.stringify(hereNav));
+      const feedSrc = read('web/channels/feed.mjs'), botPageSrc = read('web/ui/channels/BotPage.tsx');
+      t.ok('DM の頭の bot 名・bot のページの DM ボタンと記憶の出どころは、今の面のホストを添える口（navigateHere）を通る',
+        !/host\.navigate\(\{\s*kind:\s*'bot'/.test(feedSrc) && /navigateHere \?\? host\.navigate\)\(\{ kind: 'bot', id: dmBot\.id \}\)/.test(feedSrc)
+        && !/host\.navigate\(\{\s*kind:\s*'channel'/.test(botPageSrc)
+        && (botPageSrc.match(/navigateHere \?\? host\.navigate\)\(\{/g) ?? []).length === 2,
+        [feedSrc.match(/host\.navigate[^;]*/g), botPageSrc.match(/host\.navigate[^;]*/g)].flat().join(' | '));
     } finally {
       globalThis.document = prevDoc;
       if (prevLoc === undefined) delete globalThis.location; else globalThis.location = prevLoc;

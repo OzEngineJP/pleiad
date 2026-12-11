@@ -279,7 +279,7 @@ export function createFeed(host) {
       nm.type = 'button';
       nm.title = t('channels:side.openBot');
       nm.append(botIcon(dmBot, 'ch-hash'), document.createTextNode(ch.name));
-      nm.onclick = () => host.navigate({ kind: 'bot', id: dmBot.id });
+      nm.onclick = () => (host.navigateHere ?? host.navigate)({ kind: 'bot', id: dmBot.id });
       title.replaceChildren(nm);
       title.removeAttribute('title');
     } else {
