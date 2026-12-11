@@ -359,6 +359,9 @@ export const EVENTS = new Set([
   "claudeAccountsChanged", // Claude のアカウント一覧が変わった（sessionId は null）。中身は claudeAccounts コマンドで取り直す。アカウントごとのモデルの一覧が手元に入った・変わったときも送る（画面は固定の一覧を持ち続けず models も取り直す）
   "compatEndpointsChanged", // 互換の接続先の一覧・既定が変わった（sessionId は null）。中身は compatEndpoints コマンドで取り直す
   "voiceChanged",  // 通話に使うキーの選び直し・差し替え・削除（sessionId は null）。中身は invoke の voice.status で取り直す
+  // { channelId, signal: joined|left|state|offer|answer|ice, from?, peer?, media?, sharing?, sdp?, candidate?, reason? } チャンネルの通話（core/call/）の合図。
+  // 全接続へは配らない。同じ部屋の参加者の接続（offer・answer・ice は宛先の接続）だけへ送る（sessionId は null。docs/specs/host.md「チャンネルの通話」）
+  "call",
   "apiKeysChanged", // API キーの登録・差し替え・削除・割り当て・確認の結果が変わった（sessionId は null）。中身は invoke の apiKeys.list で取り直す
   "secretsChanged", // 秘密情報と変数の項目・使い道・最後の入力が変わった（sessionId は null）。中身は invoke の secrets.list で取り直す。値は載せない
   "delegationRoutingChanged", // change: settings|usage（旧送信元では省略）。sessionId は null。中身は delegationRouting コマンドで取り直す

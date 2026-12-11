@@ -109,7 +109,7 @@ export function wireHistory() {
     get paintDelegateCards() { return app.paintDelegateCards; }, paintDetailWaitingCards: (...args) => app.paintDetailWaitingCards(...args),
     get panels() { return app.panels; }, renderBackground: app.renderBackground, renderSessions: app.renderSessions,
     get reportPanelError() { return app.reportPanelError; }, get ensureListRows() { return app.ensureListRows; }, runtime: app.runtime, sessionLoads: app.sessionLoads, slowClient: app.slowClient, state: app.state, syncStopAndResume: app.syncStopAndResume,
-    syncWaitingStatus: app.syncWaitingStatus, syncWorkEntry: app.syncWorkEntry, thread: app.thread, transport: app.transport, wrap: app.wrap,
+    syncWaitingStatus: app.syncWaitingStatus, syncWorkEntry: app.syncWorkEntry, thread: app.thread, transport: app.hostTransport, wrap: app.wrap,
   }));
 
   // ---------------------------------------------------------------- イベント

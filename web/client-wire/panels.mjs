@@ -33,7 +33,7 @@ export function wirePanels() {
   app.draftRevision = randomId();
   app.openingDraft = null;
   app.mainConversationDrafts = mountMainConversationDrafts({
-    state: app.state, conversationRequests: app.conversationRequests, transport: app.transport, composerEditor: app.composerEditor, chatEdit: app.chatEdit,
+    state: app.state, conversationRequests: app.conversationRequests, transport: app.hostTransport, composerEditor: app.composerEditor, chatEdit: app.chatEdit,
     $: app.$, chatAttach: app.chatAttach, editTarget: app.editTarget,
     get draftRevision() { return app.draftRevision; }, set draftRevision(value) { app.draftRevision = value; }, get openingDraft() { return app.openingDraft; },
     get shellComposer() { return app.shellComposer; }, get fitPrompt() { return app.fitPrompt; },
