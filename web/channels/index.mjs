@@ -327,9 +327,13 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     /** 右パネルの作業場所の基準。Channels の中の要素でなければ null */
     contextForPanel(anchor) {
       if (!anchor?.closest?.('#channelsView')) return null;
-      for (const part of parts) { const ctx = part.contextForPanel?.(anchor); if (ctx) return ctx; }
-      return { sessionId: null, at: undefined };
+      // hostId: 面のホスト（手元は 'local'）。画像の拡大・保存が、そのホストの口から読む（web/host-media.mjs）
+      const hostId = viewHostId ?? 'local';
+      for (const part of parts) { const ctx = part.contextForPanel?.(anchor); if (ctx) return { ...ctx, hostId }; }
+      return { sessionId: null, at: undefined, hostId };
     },
+    /** 見ている面のホスト（手元は 'local'）。履歴の部品が画像を読むホスト（web/host-media.mjs） */
+    mediaHost: () => viewHostId ?? 'local',
     get tab() { return tabs.tab; },
     setTab(tab, { quiet = false, button } = {}) {
       quietTabChange = quiet;
@@ -446,6 +450,12 @@ export function mountClientChannels(ports) {
   // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/specs/host.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
   const channelHistory = mountChannelHistory($('channelsView'));
   addEventListener('pagehide', event => { if (!event.persisted) channelHistory.dispose(); });
+  // 図・画像・ツールの結果の画像は、見ている面のホストから読む（ほかのホストのチャンネル。web/host-media.mjs）。ほかの描き方は channelHistory のまま
+  let mediaHost = () => 'local';
+  const channelProjection = Object.assign(Object.create(channelHistory), {
+    present: (event, deferred) => channelHistory.present({ ...event, mediaHost: mediaHost() }, deferred),
+    toolImage: (target, props, deferred) => channelHistory.toolImage(target, { ...props, mediaHost: mediaHost() }, deferred),
+  });
   const channelsUi = setupChannels({
     openTocSheet, createTocRowsPresentation, renderOutbox,
     botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, createBotPage, createDeleteConfirmation, createThreadComposer, initialTab: initialNativeRoute?.area,
@@ -464,7 +474,8 @@ export function mountClientChannels(ports) {
     onOpenView: () => { if (narrowView.matches) setDrawer(false); },
     state, filePreview, side, t,
     whenOnline,              // 切れている間、つながり直すのを待つ（入力欄の添付の断片の送り手。web/attach-upload.mjs）
-    openImage: (src, caption, path, origin) => ports.openLightbox(src, caption, path, origin),   // 添付の画像を大きく見る（会話と同じライトボックス）
+    // 添付の画像を大きく見る（会話と同じライトボックス）。ほかのホストの面の画像は、そのホストの口から読む（web/host-media.mjs）
+    openImage: (src, caption, path, origin) => ports.openLightbox(src, caption, path, origin, { hostId: viewHostId ?? 'local' }),
     traceWaitingDraw: (ev, node) => traceWaitingDraw(ev, node, 'thread'),
     // スレッドを開いて最新が見えるまでの印（web/history-open.mjs）。呼ぶときに読む（会話だけの窓では null）
     recordHistoryOpen: () => ports.recordHistoryOpen,
@@ -565,8 +576,9 @@ export function mountClientChannels(ports) {
     showChannelMenu,
     showMessageSource,
     showSidebarMenu: (x, y, items, title, opts) => ports.showSidebarMenu(x, y, items, title, opts?.opener, opts?.onClose),
-    renderAssistantMarkdown, renderPresent: (event, sessionId) => historyPresent(event, false, sessionId, channelHistory), projectTool: channelHistory,
+    renderAssistantMarkdown, renderPresent: (event, sessionId) => historyPresent(event, false, sessionId, channelProjection), projectTool: channelProjection,
   }, { legacyEvents: false });
+  mediaHost = channelsUi.mediaHost ?? mediaHost;
 
   return {
     botEnablement, channelsUi,

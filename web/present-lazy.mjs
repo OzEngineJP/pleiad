@@ -4,6 +4,8 @@
 // 印を持つ提示は { …, lazy: { i: 提示の通し番号, content?: 長さ, dataUri?: 長さ, sessionId } }（sessionId は描く側が足す）。
 // 持っている提示（state.presents）は書き換えない。取った本文は、描いたカードの中だけで使う
 
+import { fetchHostMedia, hostMediaTarget } from "./host-media.mjs";
+
 /** 本文を取る URL。field は "content"（HTML・文字）か "dataUri"（画像。<img src> が直に読める） */
 export function presentBodyUrl(ev, field) {
   const query = new URLSearchParams({ sessionId: ev.lazy.sessionId, i: String(ev.lazy.i), field });
@@ -21,15 +23,18 @@ const bodies = new Map();
  * @param {string} url
  * @returns {Promise<string>}
  */
-export function fetchPresentBody(url) {
-  let hit = bodies.get(url);
-  if (hit) { bodies.delete(url); bodies.set(url, hit); return hit; }
-  hit = fetch(url, { credentials: "same-origin" }).then((res) => {
+export function fetchPresentBody(url, scope = {}) {
+  // ほかのホストの会話の提示は、その会話のホストの口から取る（web/host-media.mjs）。覚えはホストごとに分ける
+  const host = hostMediaTarget(url, scope);
+  const key = host ? `${host}\n${url}` : url;
+  let hit = bodies.get(key);
+  if (hit) { bodies.delete(key); bodies.set(key, hit); return hit; }
+  hit = (host ? fetchHostMedia(url, scope) : fetch(url, { credentials: "same-origin" })).then((res) => {
     if (!res.ok) throw new Error(String(res.status));
     return res.text();
   });
-  hit.catch(() => { if (bodies.get(url) === hit) bodies.delete(url); });
-  bodies.set(url, hit);
+  hit.catch(() => { if (bodies.get(key) === hit) bodies.delete(key); });
+  bodies.set(key, hit);
   while (bodies.size > KEEP) bodies.delete(bodies.keys().next().value);
   return hit;
 }

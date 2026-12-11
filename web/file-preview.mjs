@@ -4,6 +4,7 @@ import { setShownOnChange } from './ui/shown-state.mjs';
 import { t, fmt } from './i18n.mjs';
 import { isComposingKey } from './keyboard.mjs';
 import { fileReference, fileDownloadUrl } from './file-reference.mjs';
+import { hostDownloadUrl, hostMediaTarget } from './host-media.mjs';
 import { markdownContent, parseTable } from './file-preview-content.mjs';
 import { configureVisualizationTabs, downloadVisualization } from './visualize-frame.mjs';
 import { createFilePageRouter } from './page-frame.mjs';
@@ -28,6 +29,8 @@ function formatSize(bytes) {
 }
 /** ツリーの 1 フォルダーに一度に出す件数（core/file-preview.mjs の TREE_PAGE と同じ）。「さらに N 件」の N の上限 */
 const TREE_PAGE = 200;
+// ほかのホストから取って保存した blob を放すまでの時間（保存が始まるまで持っておく）
+const DOWNLOAD_RELEASE_MS = 60_000;
 const button = (label, action, className = 'btn') => { const b = el('button', className, label); b.type = 'button'; b.onclick = action; return b; };
 /** 枠の操作はアイコンにして、名前は title と aria-label に持たせる */
 const setIcon = (b, icon, label) => { b.innerHTML = icon; b.title = label; b.setAttribute('aria-label', label); };
@@ -155,6 +158,20 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   const treeToggle = control('tree'), more = control('more'), wide = control('wide'), closeButton = control('close');
   const rendered = control('rendered'), original = control('original'), locationButton = control('path');
   const reload = control('reload'), copyPath = control('copy'), reveal = control('reveal'), save = control('save'), use = control('use');
+  // 保存のリンクは手元のサーバーを指す。ほかのホストの会話のファイルは、そのホストの口から取って保存する（手元はこれまでどおりリンクのまま）
+  save.addEventListener('click', (event) => {
+    const href = save.getAttribute('href');
+    if (!href || !hostMediaTarget(href, { sessionId:context.sessionId })) return;
+    event.preventDefault();
+    saveFile(href, save.download || file?.name || '', context.sessionId).catch((error) => notify(error?.message || t('filePreview.error.load')));
+  }, { signal });
+  /** ファイルを保存する。手元はこれまでどおり URL のまま、ほかのホストの会話のものはその口から取った blob で保存する */
+  async function saveFile(url, name, sessionId) {
+    if (!hostMediaTarget(url, { sessionId })) return download(url, name);
+    const { url: blobUrl, release } = await hostDownloadUrl(url, { sessionId });
+    download(blobUrl, name);
+    setTimeout(release, DOWNLOAD_RELEASE_MS);
+  }
   // ツリーは畳んで始める（本文を広く読む）。開いたら今のファイルまで祖先を開いて、その行を見える位置へ送る。
   // 開閉は同じパネルの中では保ち、閉じたら畳みに戻す（docs/design-system.md「右パネル」）
   const setTreeOpen = (on) => {
@@ -657,7 +674,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       }
       const where = /^(?:[a-z]:[\\/]|\/)/i.test(target.path) ? { path:target.path } : await resolve(target);
       const name = where.path.split(/[\\/]/).at(-1);
-      if (action === 'save') return download(fileDownloadUrl(where.path, whereFrom(target).sessionId), name);
+      if (action === 'save') return saveFile(fileDownloadUrl(where.path, whereFrom(target).sessionId), name, whereFrom(target).sessionId);
       if (action === 'use') {
         if ((target.element ? getContext(target.element) : getContext())?.sessionId !== whereFrom(target).sessionId) return;
         useFile({ path:where.path, name, mime:'' }, target.element);

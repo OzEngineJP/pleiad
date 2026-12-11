@@ -10,6 +10,7 @@ import { botIcon } from './bot-icon.mjs';
 import { restTime } from './bot-model.mjs';
 import { t, onLanguageChange } from '../i18n.mjs';
 import { savedEvent } from '../saved-text.mjs';
+import { setHostHtml } from '../md-decorations.mjs';
 import { fillPost, authorInfo, selfFace, wireAttachmentZoom, whenText, vanishedTurnPost, paintActivity } from './post.mjs';
 import { createThreadComposer as defaultCreateThreadComposer, withReaction } from '../generated/react.mjs';
 import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
@@ -996,7 +997,8 @@ export function createThread(host) {
         for (const item of items) {
           if (item.kind === 'text') {
             const text = el('div', 'th-log-text');
-            text.innerHTML = host.renderAssistantMarkdown(item.text);
+            // ほかのホストの面の Markdown の画像は、そのホストの口から読む（web/host-media.mjs。手元はこれまでどおり）
+            setHostHtml(text, host.renderAssistantMarkdown(item.text), { hostId: host.viewHostId?.() ?? 'local' });
             box.append(text);
             continue;
           }

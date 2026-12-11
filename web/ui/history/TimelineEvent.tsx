@@ -6,6 +6,7 @@ import { settingsTraceHandoff, settingsTraceParts } from '../../settings-trace.m
 import { worktreeLineText } from '../../worktree-ui.mjs';
 import { Button } from '../components/Button';
 import { t } from './history-text';
+import { useHostMediaSrc } from './useHostMedia';
 
 type WorktreeNote = { id?: string; conflicts?: string[]; count?: number };
 type Download = { name?: string; state?: string; path?: string; size?: number };
@@ -119,8 +120,10 @@ export function ChromeClosedContents({ event, agent, screenshotUrl, openFile }: 
       const by = event.chromeClosed?.by;
       // i18n-dynamic: ui:chromeControl.closed.
       const label = t(`chromeControl.closed.${by === 'agent' || by === 'idle' ? by : 'human'}`, { name: agent || t('browser.agentFallback') });
+      // ほかのホストの会話の写しは、URL の sessionId の会話のホストの口から読む（手元は URL のまま。web/host-media.mjs）
+      const shot = useHostMediaSrc(screenshotUrl);
       return <><div className="cc-line"><span className="cc-line-t">{label}</span></div>
-        {event.path && screenshotUrl && <img className="cc-closed-shot" src={screenshotUrl} alt={t('chromeControl.closed.image')}
+        {event.path && screenshotUrl && <img className="cc-closed-shot" src={shot.src} alt={t('chromeControl.closed.image')}
           loading="lazy" data-file-path={event.path} onClick={() => openFile?.(event.path!)} />}
       </>;
 }
