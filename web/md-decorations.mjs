@@ -1,5 +1,27 @@
 // 本文に付けるメンションとチェックリスト。原文と表示先の状態を分けて渡す。
+// ほかのホストの会話の画像の読み込み（loadHostMedia）もここで付ける。
 import { createBotIcon, botColorVar } from './channels/bot-icon.mjs';
+import { hostMediaHtml, loadHostImage } from './host-media.mjs';
+
+/**
+ * 描いた本文（root）の中の、ほかのホストから読む画像（web/host-media.mjs の hostMediaHtml が data-host-src にしたもの）を、その会話のホストから読む。
+ * 手元の画像は src のままなので、何もしない
+ * @param {ParentNode} root @param {{ hostId?: string|null, sessionId?: string|null }} [scope]
+ */
+export function loadHostMedia(root, scope = {}) {
+  for (const img of root.querySelectorAll('img[data-host-src]:not([src])')) loadHostImage(img, scope);
+}
+
+/**
+ * node の中身を Markdown・添付の HTML にする。ほかのホストの会話の画像は、手元へ取りに行かせずに、そのホストから読む。
+ * 手元（ホスト 1 つ・手元の会話）はこれまでどおり innerHTML に入れるだけ
+ * @param {Element} node @param {string} html @param {{ hostId?: string|null, sessionId?: string|null }} [scope]
+ */
+export function setHostHtml(node, html, scope = {}) {
+  const shaped = hostMediaHtml(html, scope);
+  node.innerHTML = shaped;
+  if (shaped !== html) loadHostMedia(node, scope);
+}
 
 const foldName = (s) => String(s ?? '').normalize('NFKC').toLowerCase();
 

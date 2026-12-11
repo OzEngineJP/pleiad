@@ -35,6 +35,7 @@ import {
   SHARED_HOST_DECLARED, SHARED_HOST_CAPABILITIES, SHARED_HOST_CAPABILITIES_ON, HOST_REMOVED_REASON,
   sharedWorkspaceIds, sharedBrowserTicket, cloudSharedTicket, plusDeviceBelongsTo, isNonOwnerScope, eventForScope,
   createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor, testSharedHostAllowed,
+  createJobActors,
 } from '../../core/remote/shared-host.mjs';
 import { browserAccess, browserCommandTarget, browserHttpResource, browserWorkspaceKey, takeBrowserScope, BROWSER_SCOPE_HEADER } from '../../core/remote/browser-workspace.mjs';
 import { createFixedScopeNarrow, createOpsNarrow, firstOutsideSession, namedSessions, isHostWideWriteOp, isBotManageOp } from '../../core/ops/workspace-scope.mjs';
@@ -468,6 +469,37 @@ export default async function (t) {
       try { await agentNarrow({ by: 'agent', sessionId: 'owner-s' }, { key: 'locale', value: 'en' }, { id: 'settings.set', risk: 'write' }); } catch (e) { ownerAllowed = e; }
       t.ok('ops B1(b): createOpsNarrow はメンバー主体の AI の PC 全体設定変更を HOST_OWNER_ONLY で断り、持ち主の AI は通す',
         agentRefused?.code === 'HOST_OWNER_ONLY' && ownerAllowed === null, JSON.stringify({ agentRefused: agentRefused?.code, ownerAllowed: ownerAllowed?.code }));
+
+      // B1-3: 組織のワークスペースの bot のターンの AI は、払い手（isNonOwner）に関係なく、PC 全体の書く操作と bot の管理を BOT_TURN_NOT_ALLOWED で断る。
+      // bot を使うだけの操作・会話の操作・読む操作は通す。個人のワークスペースの bot（isOrgBotTurn が false）は今までどおり
+      const botTurns = { 'org-bot': true, 'personal-bot': false };
+      const asked = [];
+      const botNarrow = (nonOwner) => createOpsNarrow({
+        workspaceOfActor: async a => (a.sessionId === 'personal-bot' ? null : TENANT), access: accessOf, sessionsFor: () => ({}), appFor: () => ({}),
+        isNonOwner: async () => nonOwner, isOrgBotTurn: async (a) => { asked.push(a.sessionId); return botTurns[a.sessionId] ?? false; }, locale: 'ja',
+      });
+      const codeOf = async (narrow, sessionId, op, args = {}) => { try { await narrow({ by: 'agent', sessionId }, args, op); return null; } catch (e) { return e?.code ?? String(e); } };
+      const refusedOps = [{ id: 'settings.set', risk: 'write' }, { id: 'secrets.setVariable', risk: 'write' }, { id: 'routines.create', risk: 'write' },
+        { id: 'bots.create', risk: 'write' }, { id: 'bots.update', risk: 'write' }, { id: 'bots.setMode', risk: 'write' }, { id: 'bots.delete', risk: 'destructive' }];
+      const passedOps = [{ id: 'bots.wake', risk: 'guarded' }, { id: 'bots.routing', risk: 'write' }, { id: 'bots.list', risk: 'read' }, { id: 'channels.post', risk: 'write' }, { id: 'settings.get', risk: 'read' }];
+      const byPayer = {};
+      for (const nonOwner of [false, true]) {
+        byPayer[nonOwner ? 'member' : 'owner'] = {
+          refused: await Promise.all(refusedOps.map(op => codeOf(botNarrow(nonOwner), 'org-bot', op, { key: 'locale', value: 'en' }))),
+          passed: await Promise.all(passedOps.map(op => codeOf(botNarrow(nonOwner), 'org-bot', op))),
+        };
+      }
+      t.ok('ops B1-3: 組織の bot のターンの AI は、払い手がオーナーでもメンバーでも、PC 全体の書く操作と bot の作成・設定・削除を BOT_TURN_NOT_ALLOWED で断る',
+        Object.values(byPayer).every(r => r.refused.every(c => c === 'BOT_TURN_NOT_ALLOWED')), JSON.stringify(byPayer));
+      t.ok('ops B1-3: 組織の bot のターンの AI も、bot を使うだけの操作（bots.wake・bots.routing）・読む操作・チャンネルへの投稿は断らない',
+        byPayer.owner.passed.every(c => c === null), JSON.stringify(byPayer.owner.passed));
+      asked.length = 0;
+      const personal = await codeOf(botNarrow(false), 'personal-bot', { id: 'settings.set', risk: 'write' }, { key: 'locale', value: 'en' });
+      const personalBots = await codeOf(botNarrow(false), 'personal-bot', { id: 'bots.create', risk: 'write' });
+      const readAsked = asked.length;
+      await codeOf(botNarrow(false), 'org-bot', { id: 'sessions.get', risk: 'read' }, { sessionId: 'org-bot' });
+      t.ok('ops B1-3: 個人のワークスペースの bot のターンは今までどおり（断らない）。対象でない操作では bot の会話かを調べない',
+        personal === null && personalBots === null && readAsked === 2 && asked.length === 2, JSON.stringify({ personal, personalBots, asked }));
     }
 
     // (d1) B1-2: 組織のワークスペースの bot の作成・設定・削除は、ホストのオーナーを含めて組織の owner・admin だけ（Plus の名簿）。
@@ -640,6 +672,31 @@ export default async function (t) {
       /async function memberWorkspaceShared\(workspace\) \{\s*if \(sharedTurns\.isRemoved\(workspace\)\) return false;[\s\S]{0,200}?if \(cloudRuntime\.tenantId\) return cloudRuntime\.tenantId\.toLowerCase\(\) === String\(workspace \?\? ''\)\.toLowerCase\(\);\s*if \(sharedTurns\.isShared\(workspace\)\) return true;/.test(src));
     t.ok('配線: 組織のクラウドのホストでは、その組織の会話を共有の対象としてメンバー側へ倒す（宣言 ON のときだけ）',
       /\(SHARED_HOST_DECLARED \|\| testSharedHost\) && \(sharedTurns\.isShared\(workspaceId\) \|\| sharedTurns\.isRemoved\(workspaceId\) \|\|[\s\S]{0,120}?cloudRuntime\.tenantId\?\.toLowerCase\(\) === String\(workspaceId\)\.toLowerCase\(\)\)\);/.test(src));
+
+    // B1-3: シェルのジョブの終わりで起きるターンは、ジョブを始めたターンの払い手（間に別の人のターンがあっても変わらない）
+    {
+      const jobs = createJobActors();
+      const memberA = { uid: MEMBER, workspace: TENANT.toUpperCase() };
+      jobs.remember('s1', 'job-a', memberA);            // メンバー A のターンで始めたジョブ
+      jobs.remember('s1', 'job-o', null);               // オーナーのターンで始めたジョブ
+      jobs.remember('s1', 'job-b', { uid: 'user-3', workspace: TENANT });   // 間に入った別の人のターンで始めたジョブ
+      const a = jobs.take('s1', 'job-a');
+      t.ok('B1-3 ジョブの actor: 間に別の人のターンがあっても、ジョブの終わりの払い手は始めた A（ワークスペースは小文字にそろう）',
+        a?.uid === MEMBER && a?.workspace === TENANT.toLowerCase(), JSON.stringify(a));
+      t.ok('B1-3 ジョブの actor: 一度取ったら消える（2 回目は控え無し = undefined）。知らないジョブ・別の会話も undefined',
+        jobs.take('s1', 'job-a') === undefined && jobs.take('s1', 'job-x') === undefined && jobs.take('s2', 'job-b') === undefined);
+      t.ok('B1-3 ジョブの actor: オーナーのターンで始めたジョブは null（オーナーが払う。最後にターンを始めた人へは落とさない）',
+        jobs.take('s1', 'job-o') === null && jobs.take('s1', 'job-b')?.uid === 'user-3' && jobs.size === 0);
+      t.ok('配線 B1-3: ジョブの始まりで走っているターンの払い手を控え（起動の戻しの間は控えない）、終わりで取り出して deliverJobEnd へ渡す',
+        /const live = shellJobsRestoring \? null : runtime\.turns\.get\(sessionId\);\s*\r?\n\s*if \(live\) shellJobActors\.remember\(sessionId, job\.jobId, sharedTurns\.get\(sessionId\) \?\? live\.actor \?\? null\)/.test(src)
+        && /const starter = shellJobActors\.take\(sessionId, job\.jobId\);[\s\S]{0,600}?deliverJobEnd\(sessionId, job, tail, starter\)/.test(src)
+        && /shellJobsRestoring = true;[\s\S]{0,200}?shellBridge\.restore\(heldJobs\)[\s\S]{0,80}?shellJobsRestoring = false/.test(src));
+      t.ok('配線 B1-3: deliverJobEnd は控えた払い手を使い、控えが無いとき（起動の戻し）だけ最後にターンを始めた人に落とす',
+        /const actor = starter !== undefined \? starter : await sessionLastActor\(sessionId\)/.test(src));
+      t.ok('配線 B1-3: 払い手を決めた内部のターン（bot の配送）は、オーナーでも「最後にターンを始めた人」を書き直す（前のメンバーを引き継がない）',
+        /actorDecided: hooks\.actorDecided === true/.test(src)
+        && (src.match(/turn\.actor \|\| turn\.userInitiated \|\| turn\.actorDecided\)+ recordSessionActor\(/g) ?? []).length === 2);
+    }
 
     // outbox の retryPaused / accept(resumePaused) / action(retry) が actorUid・actorWorkspace を再開した人に合わせる
     const memStore = new Map([['s1', { outbox: [] }]]);
@@ -1219,6 +1276,61 @@ async function runServerIntegration(t) {
     t.ok('統合 B1-2: 同じターンでも bots.list（読むだけ）は断られない', b12List?.code !== 'ORG_ADMIN_ONLY', JSON.stringify(b12List));
     t.ok('統合 B1-2: 役割はホストのオーナーのサインインで Plus の名簿（GET /v1/tenants/{id}/directory）から引き、覚えて 1 回だけ読む',
       directoryCalls.length === 1 && directoryCalls[0].tenant === TENANT && directoryCalls[0].auth, JSON.stringify(directoryCalls));
+
+    // ---- 7.2d) B1-3: 組織のワークスペースの bot のターンの AI は、払い手に関係なく PC 全体の書く操作と bot の管理をしない
+    // （払い手は料金・使用量のためだけ。メンバーが払うターンも、オーナーが払う・払い手が空のターンも BOT_TURN_NOT_ALLOWED）
+    await admin.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
+    // 組織の bot と DM は、オーナーの画面（個人を選んでいる）からは書けないので、組織の会話の持ち主の AI に op を呼ばせる
+    let b13Turn = 0;
+    const ownerOp = async (op, args) => {
+      const messageId = `msg-b13-own-${++b13Turn}`;
+      await admin.cmd('sendMessage', { sessionId: sOrg, messageId, prompt: `control:${JSON.stringify({ name: 'call_op', arguments: { op, args } })}` });
+      // 送った印（sent）を見てからターンの終わりを待つ（同時に見ると、始まる前の「走っていない」を拾う）
+      await until(async () => (await admin.cmd('listMessages', { sessionId: sOrg })).some(m => m.id === messageId && m.status === 'sent'), 10_000, `B1-3: 持ち主の AI の ${op} を送る`);
+      await until(async () => !(await isRunning(sOrg)), 10_000, `B1-3: 持ち主の AI の ${op}`);
+      return parseLine(await lastAssistant(sOrg));
+    };
+    // 持ち主の AI の bot の作成は、7.2c で足した名簿（ホストのオーナーは owner）で通る。AI の作成は承認待ち（guarded）。設定の変更のカードは受領証を添えて許可する（autoAllow は受領証を添えない）
+    const b13Pending = await ownerOp('bots.create', { name: 'PayBot', backend: 'fake' });
+    const b13Card = await until(() => admin.events.find(e => e.type === 'permission' && e.settingChange?.requestId === b13Pending?.requestId) ?? null, 10_000, 'B1-3: bot の作成の承認カード');
+    await admin.cmd('resolvePermission', { id: b13Card.id, allow: true, receipt: b13Card.settingChange.receipt });
+    // 許可の結果は組織の会話へ届いてターンを起こす。後の op のターンと重ならないよう、届いて終わるのを待つ
+    await until(async () => (await admin.cmd('loadSession', { sessionId: sOrg })).messages.some(m => m.role === 'user' && String(m.text).includes(b13Pending.requestId)), 10_000, 'B1-3: 許可の結果が届く');
+    await until(async () => !(await isRunning(sOrg)), 10_000, 'B1-3: 許可の結果のターン');
+    // DM のチャンネルは bot の後に作られるので、id が付くまで待つ
+    const orgBot = await until(async () => (await ownerOp('bots.list', {}))?.bots?.find(b => b.name === 'PayBot' && b.dmChannelId) ?? null, 15_000, 'B1-3: 組織の bot と DM のチャンネル');
+    await ownerOp('channels.post', { channelId: orgBot.dmChannelId, text: 'hello' });
+    const botDm = await until(async () => (await admin.cmd('invoke', { op: 'bots.get', args: { botId: orgBot.id } }))?.dmSessionId ?? null, 15_000, 'B1-3: bot の DM の会話');
+    await until(async () => !(await isRunning(botDm)), 10_000, 'B1-3: オーナーが払う bot のターンの終わり');
+    const botMemAccepted = await memWs.cmd('sendMessage', {
+      sessionId: botDm, messageId: 'msg-b13-mem-set',
+      prompt: `control:${JSON.stringify([
+        { name: 'set_setting', arguments: { key: 'locale', value: 'en' } },
+        { name: 'call_op', arguments: { op: 'secrets.setVariable', args: { name: 'TEST_B13', value: 'v' } } },
+        { name: 'call_op', arguments: { op: 'bots.update', args: { botId: orgBot.id, name: 'Renamed' } } },
+      ])}`,
+    });
+    await until(async () => (await admin.cmd('listMessages', { sessionId: botDm })).some(m => m.id === 'msg-b13-mem-set' && m.status === 'sent'), 10_000, 'B1-3: メンバーが払う bot のターンを送る');
+    await until(async () => !(await isRunning(botDm)), 10_000, 'B1-3: メンバーが払う bot のターン');
+    const [b13Set, b13Secret, b13Update] = (await lastAssistant(botDm)).split('\n').map(parseLine);
+    t.ok('統合 B1-3: メンバーが払う bot のターン（組織の bot の会話・actorUid がメンバー）の AI が PC 全体の書く操作と bot の管理を呼ぶと BOT_TURN_NOT_ALLOWED で断られる',
+      orgBot?.workspaceId === TENANT && botMemAccepted?.args?.actorUid === MEMBER
+        && b13Set?.code === 'BOT_TURN_NOT_ALLOWED' && b13Secret?.code === 'BOT_TURN_NOT_ALLOWED' && b13Update?.code === 'BOT_TURN_NOT_ALLOWED',
+      JSON.stringify({ workspaceId: orgBot?.workspaceId, actorUid: botMemAccepted?.args?.actorUid, b13Set, b13Secret, b13Update }));
+    const botOwnAccepted = await admin.cmd('sendMessage', {
+      sessionId: botDm, messageId: 'msg-b13-own-set',
+      prompt: `control:${JSON.stringify([
+        { name: 'set_setting', arguments: { key: 'locale', value: 'en' } },
+        { name: 'call_op', arguments: { op: 'bots.create', args: { name: 'ChildBot', backend: 'fake' } } },
+      ])}`,
+    });
+    await until(async () => (await admin.cmd('listMessages', { sessionId: botDm })).some(m => m.id === 'msg-b13-own-set' && m.status === 'sent'), 10_000, 'B1-3: オーナーが送る bot のターンを送る');
+    await until(async () => !(await isRunning(botDm)), 10_000, 'B1-3: オーナーが送る bot のターン');
+    const [b13OwnSet, b13OwnCreate] = (await lastAssistant(botDm)).split('\n').map(parseLine);
+    t.ok('統合 B1-3: オーナーが送る（払い手が空の）組織の bot のターンも、PC 全体の書く操作と bot の作成は BOT_TURN_NOT_ALLOWED で断られる',
+      botOwnAccepted?.args?.actorUid === undefined
+        && b13OwnSet?.code === 'BOT_TURN_NOT_ALLOWED' && b13OwnCreate?.code === 'BOT_TURN_NOT_ALLOWED',
+      JSON.stringify({ actorUid: botOwnAccepted?.args?.actorUid, b13OwnSet, b13OwnCreate }));
 
     // ---- 7.3) B3: 外されたときの止め方（直接・a 送信待ち・b 委譲の子と起こされた依頼元・c 持ち主のターン保護・d 失敗送信）
 

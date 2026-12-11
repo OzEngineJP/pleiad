@@ -53,7 +53,8 @@ const BOT_USE_OPS = new Set(['bots.wake', 'bots.routing']);
 
 /**
  * bot の作成・設定・削除の操作か（docs/specs/remote-relay.md「共有ホストの受け入れと、外されたときの受け口」）。組織のワークスペースでは、誰が呼んでも
- * （ホストのオーナー・メンバー・その人のターンで動く AI）Plus の名簿で組織の owner・admin と確かめられたときだけ通し、ほかは ORG_ADMIN_ONLY で断る
+ * （ホストのオーナー・メンバー・その人のターンで動く AI）Plus の名簿で組織の owner・admin と確かめられたときだけ通し、ほかは ORG_ADMIN_ONLY で断る。
+ * 組織の bot のターンの AI は、その前に BOT_TURN_NOT_ALLOWED で断る（第 2 段 B1-3）
  */
 export function isBotManageOp(op) {
   if (!op || typeof op.id !== 'string' || !op.id.startsWith('bots.')) return false;
@@ -355,16 +356,22 @@ export function createFixedScopeNarrow({ workspaceId, delegation, access, belong
  *   個人の AI が無い会話を名指しても通ってしまう。渡せば、AI が routines.create・update の trigger.scope.sessionIds に無い会話を入れたとき、
  *   ほかの所の会話と同じ SESSION_NOT_FOUND で断る（在るか無いかが所の外から分からないように）
  * @param {(actor: object, workspaceId: string|null) => Promise<boolean>} [o.isNonOwner] 共有ホストのメンバーのターンで動く AI か
+ * @param {(actor: object, workspaceId: string|null) => Promise<boolean>} [o.isOrgBotTurn] 組織のワークスペースの bot の会話のターンで動く AI か。
+ *   渡せば、そのターンの AI の PC 全体の書く操作と bot の作成・設定・削除を、ターンを頼んだ人・払う人に関係なく BOT_TURN_NOT_ALLOWED で断る
+ *   （第 2 段 B1-3。払い手が分からないターンでも同じ。個人のワークスペースの bot は見ない）。該当する op のときだけ呼ぶ
  * @param {(actor: object, workspaceId: string|null) => Promise<boolean>} [o.canManageBots] 主体（AI はそのターンを始めた人、ほかはホストのオーナー）が、
  *   その組織の owner・admin か（Plus の名簿）。組織のワークスペースでは、渡さないときは bot の作成・設定・削除を断る
  * @param {string} [o.locale] 断るときの文の言語
  * @returns {(actor: object, args: object, op?: object) => Promise<{ actorWorkspaceId: string|null, sessions: object, app: object, delegation?: object,
  *   sessionInWorkspace?: (id: string) => Promise<boolean> }>}
  */
-export function createOpsNarrow({ workspaceOfActor, access, sessionsFor, appFor, statusesFor = null, delegation, belongings, isNonOwner = null, canManageBots = null, sessionExists = null, locale }) {
+export function createOpsNarrow({ workspaceOfActor, access, sessionsFor, appFor, statusesFor = null, delegation, belongings, isNonOwner = null, isOrgBotTurn = null, canManageBots = null, sessionExists = null, locale }) {
   return async (actor, args, op) => {
     const workspaceId = (await workspaceOfActor(actor, op)) ?? null;
     const agent = actor?.by === 'agent';
+    if (agent && isOrgBotTurn && (isHostWideWriteOp(op) || isBotManageOp(op)) && await isOrgBotTurn(actor, workspaceId)) {
+      throw new OpError('BOT_TURN_NOT_ALLOWED', agentT(locale, 'ops.errors.BOT_TURN_NOT_ALLOWED', { id: op.id }));
+    }
     if (isNonOwner && isHostWideWriteOp(op) && await isNonOwner(actor, workspaceId)) {
       throw new OpError('HOST_OWNER_ONLY', agentT(locale, 'ops.errors.HOST_OWNER_ONLY', { id: op.id }));
     }

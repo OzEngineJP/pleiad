@@ -4,6 +4,8 @@
 // 確定したブロックの DOM は触らない（書きかけの最後のブロックだけが毎コマ変わる）。
 // 結果の DOM は、全文を 1 回 innerHTML に入れたものと同じ（tests/unit/stream-paint.mjs が文面ごとに突き合わせる）。
 import { renderAssistantStreamBlocks } from "./render.mjs";
+import { hostMediaHtml } from "./host-media.mjs";
+import { loadHostMedia } from "./md-decorations.mjs";
 
 /** 本文の要素 → { entries: 入れてある { html, nodes }, cache: 確定したブロックの HTML } */
 const states = new WeakMap();
@@ -15,7 +17,7 @@ const states = new WeakMap();
  * @param {boolean} [final] 流れの終わり。最後のブロックもコピーの操作まで付けて確定させる
  * @param {(raw: string, cache: Map<string, string>, final: boolean) => string[]} [render] ブロックごとの HTML にする関数
  */
-export function paintStream(target, raw, final = false, render = renderAssistantStreamBlocks) {
+export function paintStream(target, raw, final = false, render = renderAssistantStreamBlocks, media = {}) {
   let state = states.get(target);
   if (!state) {
     state = { entries: [], cache: new Map() };
@@ -34,7 +36,11 @@ export function paintStream(target, raw, final = false, render = renderAssistant
   range.selectNodeContents(target);
   const added = [];
   for (let i = same; i < blocks.length; i++) {
-    const nodes = [...range.createContextualFragment(blocks[i]).childNodes];
+    // ほかのホストの会話の画像は、その会話のホストから読む（web/host-media.mjs）。手元の画像は HTML ごと変わらない
+    const html = hostMediaHtml(blocks[i], media);
+    const fragment = range.createContextualFragment(html);
+    if (html !== blocks[i]) loadHostMedia(fragment, media);
+    const nodes = [...fragment.childNodes];
     added.push(...nodes);
     entries.push({ html: blocks[i], nodes });
   }

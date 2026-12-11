@@ -65,6 +65,7 @@ export function wireSession() {
     worktreeNextText: app.worktreeNextText, capsOf: app.capsOf, conversationRequests: app.conversationRequests,
     get syncTopbar() { return app.syncTopbar; }, get syncWorkResume() { return app.syncWorkResume; },
     get applySessionListDelta() { return app.applySessionListDelta; }, get shellComposer() { return app.shellComposer; },
+    get openRemote() { return app.openRemote; },
     get paintWorktreeLines() { return app.paintWorktreeLines; }, get scheduleSessionPaint() { return app.scheduleSessionPaint; },
     get controls() { return app.controls; }, get belongsHere() { return app.belongsHere; },
     get isRunningHere() { return app.isRunningHere; }, get compatEndpoints() { return app.compatEndpoints; },
