@@ -488,7 +488,8 @@ export function createCallEngine(o) {
     if (state !== 'live') return;
     if (on && !local.camera) {
       try {
-        const got = await getUserMedia({ video: { width: { ideal: CAMERA.width }, height: { ideal: CAMERA.height }, frameRate: { max: CAMERA.frameRate } } });
+        // facingMode: スマホは内側（自分を映す側）のカメラ。向きの無い PC のカメラは、ideal なので外れない
+        const got = await getUserMedia({ video: { width: { ideal: CAMERA.width }, height: { ideal: CAMERA.height }, frameRate: { max: CAMERA.frameRate }, facingMode: { ideal: 'user' } } });
         local.camera = got.getVideoTracks()[0] ?? null;
       } catch {
         notice = 'camera';

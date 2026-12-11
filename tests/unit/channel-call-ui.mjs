@@ -5,23 +5,26 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 export const name = 'channel-call-ui';
-export const title = 'チャンネルの通話の組み立て: オーロラは 1 つの面に 1 つだけ足し、dispose で外す・チャットの通話を始めたらチャンネルの通話を出る';
+export const title = 'チャンネルの通話の組み立て: オーロラは 1 つの面に 1 つだけ足し、dispose で外す・チャットの通話を始めたらチャンネルの通話を出る・古いスマホのアプリはカメラの代わりに更新を案内する';
 
 // 画面の部品（React の入口・オーロラ・文言・知らせ）と声の口（ホストへの socket。tests/unit/call-voice-uplink.mjs で見る）は差し替える
 const STUBS = {
-  'generated/react.mjs': 'export const callMark = () => null; export const createChannelCallView = () => ({ head: {}, block: {}, render() {} });',
+  'generated/react.mjs': 'export const callMark = () => null; export const createChannelCallView = () => ({ head: {}, block: {}, render(v) { globalThis.__callView = v; } });',
   'voice/view.mjs': 'export const createGlow = () => ({ glow: true, removed: false, remove() { this.removed = true; } });',
   'i18n.mjs': 'export const t = (k) => k;',
   'file-actions.mjs': 'export const notify = () => {};',
+  // 殻の見分け（tests/unit/mobile-shell.mjs で見る）。ここでは deps の camera で古いアプリ・新しいアプリを作る
+  'remote-shell.mjs': 'export const shellAllowsCallCamera = () => true;',
   'voice-uplink.mjs': 'export const startCallUplink = () => ({ sync() {}, stop() {}, speaking: false, ready: false });',
   // 通話の中身（engine.mjs）: join で live になり、leave で ended になる偽物。作ったものは globalThis.__callEngines に並べる
   './engine.mjs': `export const createCallEngine = (o) => {
     const e = { state: 'idle', left: 0,
-      async join() { e.state = 'live'; o.onChange(); return true; },
+      joinedWith: null, cameras: [],
+      async join(opts) { e.joinedWith = opts; e.state = 'live'; o.onChange(); return true; },
       async leave() { e.left++; e.state = 'ended'; },
       snapshot: () => ({ state: e.state, self: 'pa', local: { audio: null, camera: null }, media: { audio: true, camera: false, screen: false },
         peers: [], talking: false, startedAt: 0, sharing: null, notice: null, error: null }),
-      async stopShare() {}, async setAudio() {}, async setCamera() {} };
+      async stopShare() {}, async setAudio() {}, async setCamera(on) { e.cameras.push(on); } };
     (globalThis.__callEngines ??= []).push(e);
     return e;
   };`,
@@ -105,5 +108,35 @@ export default async function (t) {
   t.ok('入っていないときにチャットの通話を始めても、何もしない', uplinks[0].stopped === 1 && engine.left === 1 && uplinks.length === 1);
   call2.dispose();
   t.ok('dispose: チャットの通話の始まりを聞く口を外す', chat.unsubscribed === 1 && chat.listeners.size === 0);
+
+  // ---- カメラ（C7）: 押したときだけ。古いスマホのアプリ（plyRemote.call < 2。殻が映像の要求を断る）は求めずに更新を案内する
+  const camWorld = (camera) => {
+    const notes = [];
+    const c = createChannelCall({}, {
+      RTCPeerConnection: function FakePeer() {}, getUserMedia: async () => null, camera, notify: (m) => notes.push(m),
+      link: () => ({ request: async () => ({ rooms: [] }), subscribe: () => () => {} }),
+      setInterval: () => 1, clearInterval: () => {},   // wait: 時計・脇の読み直しは動かさない
+    });
+    return { c, notes };
+  };
+  const target = { hostId: 'h1', channelId: 'c_cam', channel: { name: 'cam' } };
+  const fresh = camWorld(true);
+  await fresh.c.join(target);
+  const freshEngine = globalThis.__callEngines.at(-1);
+  t.ok('カメラ: 入るときは声だけ（engine.join に camera: false）', freshEngine.joinedWith?.audio === true && freshEngine.joinedWith.camera === false);
+  globalThis.__callView.card.onCamera();
+  t.ok('カメラ: 対応した窓では、押すとカメラを入れる（setCamera(true)）・知らせは出さない', freshEngine.cameras.join() === 'true' && fresh.notes.length === 0);
+  fresh.c.dispose();
+
+  const old = camWorld(false);
+  await old.c.join(target, { camera: true });
+  const oldEngine = globalThis.__callEngines.at(-1);
+  t.ok('古いアプリ: カメラ付きで入るよう頼まれても、声だけで入る', oldEngine.joinedWith?.camera === false);
+  globalThis.__callView.card.onCamera();
+  t.ok('古いアプリ: 押してもカメラを求めず（setCamera を呼ばない）、アプリの更新を知らせる',
+    oldEngine.cameras.length === 0 && old.notes.includes('channels:call.notice.cameraUpdate'), JSON.stringify({ cameras: oldEngine.cameras, notes: old.notes }));
+  t.ok('古いアプリ: 画面共有は出さない（スマホには plyDesktop.callShare が無い）', globalThis.__callView.card.canShare === false);
+  old.c.dispose();
+  delete globalThis.__callView;
   delete globalThis.__callEngines;
 }

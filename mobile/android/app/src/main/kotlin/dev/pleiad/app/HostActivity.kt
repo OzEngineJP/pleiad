@@ -689,6 +689,9 @@ class HostActivity : ComponentActivity() {
     // This app's proxy carries a call's audio (/voice-ws, DeviceProxy.kt). Older apps lack it, and web/remote-shell.mjs
     // shellPassesVoice() tells their users to update instead of failing the call.
     voice: true,
+    // 2: this app grants the camera to a channel call (onPermissionRequest, RESOURCE_VIDEO_CAPTURE after CAMERA). Older apps
+    // deny it, and web/remote-shell.mjs shellAllowsCallCamera() keeps them to voice and watching, with an update notice.
+    call: 2,
     // Native pixels to CSS pixels, including a changed viewport scale.
     gestureInsets: () => {
       const g = gestureInsets, scale = g && g.viewportWidth > 0 ? innerWidth / g.viewportWidth : 0;
