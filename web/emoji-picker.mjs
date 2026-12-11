@@ -241,10 +241,10 @@ export async function openEmojiPicker({
   /** s の a〜b 行目を描く。重なる行は残し、端だけ足す・削る */
   const fill = (s, a, b) => {
     const none = a >= b;
-    if (none) {
-      if (s.a < s.b) s.grid.replaceChildren();
-    } else if (s.b <= a || b <= s.a || s.a >= s.b) {
-      s.grid.replaceChildren(...buttons(s, a, b));
+    if (none || s.b <= a || b <= s.a || s.a >= s.b) {
+      // 前と重ならない: 全部外してから描き直す
+      while (s.grid.lastElementChild) s.grid.lastElementChild.remove();
+      if (!none) s.grid.append(...buttons(s, a, b));
     } else {
       if (a > s.a) for (let n = (a - s.a) * cols; n > 0; n--) s.grid.firstElementChild.remove();
       else if (a < s.a) s.grid.prepend(...buttons(s, a, s.a));
