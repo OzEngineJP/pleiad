@@ -71,6 +71,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     : invokeBase(op, args));
   // 今見ている面がほかのホストのものなら、そのホストの id（手元なら null）。部品が「手元の索引・手元の状態を読んでよいか」を決めるのに使う
   host.viewHostId = () => viewHostId;
+  // 今の面から移る口。ほかのホストの面なら、行き先にそのホストを添える（添えないと URL の経路で手元の面として開き直し、読み込みが手元へ行く）
+  host.navigateHere = (address) => host.navigate(viewHostId && !address?.hostId ? { ...address, hostId: viewHostId } : address);
   // 予定の全件（schedule.json の kind: 'send' と 'post'）。client の schedules の出来事のたびに入れ替わる。スレッドの入力欄の上の行が host.schedules() で読む
   let scheduleEntries = [];
   host.schedules = () => scheduleEntries;
