@@ -39,5 +39,12 @@ code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-siz
 .legal ul { padding-left: 1.4em; }
 .legal-meta { color: var(--ink-weak); font-size: 14px; }
 
+/* 表（委託先の一覧など）。線は引かず、見出しの行と 1 行おきの地の色で行を分ける。狭い画面では表だけ横に送る */
+.legal-table { overflow-x: auto; margin: 0 0 12px; border-radius: 8px; }
+.legal table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 14px; line-height: 1.6; }
+.legal th, .legal td { padding: 8px 12px; text-align: left; vertical-align: top; }
+.legal thead th { background: var(--surface-0); font-weight: 600; }
+.legal tbody tr:nth-child(even) td { background: var(--bg); }
+
 .legal-foot { max-width: 760px; margin: 0 auto; padding: 8px clamp(20px, 5vw, 40px) 48px; font-size: 13px; text-align: center; }
 .legal-foot a { color: var(--ink-weak); }
