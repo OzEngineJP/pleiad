@@ -28,10 +28,11 @@ export function hostOf(url) {
   try { return new URL(url).hostname; } catch { return ''; }
 }
 
-let live = null;
-/** 画面外の読み上げ（role=status）。1 か所を使い回す */
+let live = null, liveDocument = null;
+/** 画面外の読み上げ（role=status）。同じ document では 1 か所を使い回す（document が替われば、その document に作り直す） */
 function announce(text) {
-  if (!live) {
+  if (!live || liveDocument !== document) {
+    liveDocument = document;
     live = document.createElement('div');
     live.className = 'visually-hidden';
     live.setAttribute('role', 'status');
@@ -39,8 +40,9 @@ function announce(text) {
     document.body.append(live);
   }
   live.textContent = '';
-  // 同じ文が続いても読み直されるよう、一度空にしてから入れる
-  setTimeout(() => { live.textContent = text; }, 30);
+  // 同じ文が続いても読み直されるよう、一度空にしてから入れる。入れる先は今の要素（後で作り直されても、空にした要素へ入れる）
+  const region = live;
+  setTimeout(() => { region.textContent = text; }, 30);
 }
 
 /**

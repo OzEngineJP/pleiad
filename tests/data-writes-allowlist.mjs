@@ -159,6 +159,14 @@ export const DATA_WRITES = [
     { name: 'voice-models/<VOICE_MODEL.file>（取り込み中は同じ場所の .<UUID>.part）', limit: 'VOICE_MODEL の 1 ファイル（約 28MB。maxBytes=64MB を超えたら取り込みをやめる）。sha256 が合うときだけ置き、置いた後は書き換えない',
       reason: '話者を分けるモデル（CAM++）。リポジトリに入れず、初めて使うときに決まった出どころから取る。音も声の特徴も書かない' },
   ] },
+  { file: 'core/call/records.mjs', sites: 1, targets: [
+    { name: 'call-records.json', limit: 'RECORDS_MAX=500 件（書くとき古いものから捨てる）。1 件は通話の id・チャンネル・スレッド・時刻・入った人の uid（部屋は CALL_MAX=6 人）・画面共有の印の投稿 id（200 件まで）。orgs は組織ごとに 1 行で、止めた組織だけ持つ',
+      reason: '終わった通話の控え（ホスト側。docs/specs/host.md「終わった通話をページに残す」）。通話が終わったときと組織の決まりを変えたときだけ丸ごと書く。入った人の PC が数日のうちにページへ写すための控えで、件数の上限で固定の大きさに収まる' },
+  ] },
+  { file: 'core/call/pages.mjs', sites: 1, targets: [
+    { name: 'call-pages.json', limit: 'PAGES_MAX=2000 件（書くとき終わりの古いものから捨てる）。1 件は通話の id・ページの id・題・ホスト・チャンネル・スレッド・終わりの時刻の 1 行',
+      reason: 'どの通話をこの PC のどのページに写したかの対応（docs/specs/host.md「終わった通話をページに残す」）。書き起こしの本文はページ（DB の行）に置き、ここは対応だけ。通話のページを作ったときと、人が消したページに印を付けたときだけ丸ごと書く' },
+  ] },
   { file: 'core/schedule.mjs', sites: 1, targets: [
     { name: 'schedule.json', limit: '予約中の再開・送信の件数。実行すると行が消える', reason: '台帳。通常は数件。件数に上限は無い', unbounded: true },
   ] },

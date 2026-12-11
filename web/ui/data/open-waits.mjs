@@ -97,24 +97,3 @@ export function createOpenWaits({ store, invoke, onChange = () => {} }) {
 function sameItems(a, b) {
   return a.length === b.length && a.every((x, i) => x.id === b[i].id && x.wait.askedIn === b[i].wait.askedIn && x.todoTitle === b[i].todoTitle && x.title === b[i].title);
 }
-
-/**
- * 会話の文字の質問（ToDo の返事待ち）の行が付く会話の id。行の会話（target.sessionId）と、todoWaits の同じ項目の会話（スレッドの持ち主など）
- * @param {OpenWait[]} items
- * @param {Array<{ itemId: string, scopeKind: string, scopeId: string, sessionIds?: string[] }>} todoWaits
- */
-export function textWaitSessions(items, todoWaits = []) {
-  const ids = new Set();
-  for (const row of items) {
-    if (row.wait.ask !== 'text') continue;
-    if (row.target?.sessionId) ids.add(row.target.sessionId);
-    const src = 'todo' in row.wait.source ? row.wait.source.todo : null;
-    if (!src) continue;
-    for (const w of todoWaits) {
-      if (w.itemId !== src.id) continue;
-      if (src.scope && (src.scope.kind !== w.scopeKind || src.scope.id !== w.scopeId)) continue;
-      for (const id of w.sessionIds ?? []) ids.add(id);
-    }
-  }
-  return ids;
-}

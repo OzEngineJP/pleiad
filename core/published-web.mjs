@@ -12,6 +12,8 @@ export const SERVED_UI_MODULES = [
   'ui/data/client-settings.mjs',
   // conversation-panels.mjs が出し隠しの口として import する（配らないと 404 で画面が半分しか出ない）
   'ui/shown-state.mjs',
+  // web/context-strip.mjs（conversation-context.mjs が読む）が、段に「あなた待ち」の札が出ているかを読む（何も読み込まない）
+  'ui/composer/waits-strip.mjs',
   // core/plus/workspace-pages.mjs（デスクトップのページ）が、ブラウザー版と同じ読み手として直接 import する。配布物に無いとサーバーが起動前に落ちる
   'ui/data/plus-workspace.mjs',
   // web/agent-connections.mjs が ./ui/data/connections/ で直接読む、接続先の管理の状態（DOM に触らない。画面は React の束が同じ store を読む）

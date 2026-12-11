@@ -231,6 +231,8 @@ export { createChannelActions } from './data/channel-actions.mjs';
 export { createConversationDrafts } from './data/conversation-drafts.mjs';
 export { createConversationTitleSaves } from './data/conversation-title.mjs';
 export { createNotificationInbox } from './data/notification-inbox.mjs';
+// web/client-wire/panels.mjs が束から受け取る（open-waits.mjs は zod を読むので、生の web/ からは直接読まない）
+export { createOpenWaits } from './data/open-waits.mjs';
 export { createConversationSupportOperations } from './data/conversation-support.mjs';
 
 export type MountRoot = typeof createRoot;
