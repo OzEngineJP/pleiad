@@ -13,6 +13,8 @@ export function createChatAttachments(ports) {
   function applyCwd(v) {
     if (ports.current) return ports.reserveSettings({ cwd: v });
     ports.draft.cwd = ports.cwd = v;
+    // どのホストのフォルダーかを添える。新しい会話を別のホストに作るとき、ほかのホストのパスを使わない（conversation-writes の startNew）
+    ports.draft.cwdHost = ports.mainHostId?.() ?? 'local';
     ports.controls.paint();
     ports.adoptEfforts().catch(() => {});
   }

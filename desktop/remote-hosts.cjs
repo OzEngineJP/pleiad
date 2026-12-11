@@ -363,6 +363,11 @@ function createRemoteHosts(deps) {
     return readRemoteSettings(remoteDir).cloudHostId ?? knownCloudHostId;
   }
 
+  /** ネットワークへ出ずに分かる範囲で、この hostId がクラウドのホストか */
+  function isCloudHost(hostId) {
+    return cloudHostIdNow() === hostId;
+  }
+
   /** 起こして開く処理の最中のもの（hostId ごと）。同じホストへの重なった起こしは、同じ 1 回を待たせる */
   const wakeFlights = new Map();
 
@@ -435,7 +440,7 @@ function createRemoteHosts(deps) {
       const isPlus = rec.via === 'plus';
       if (isPlus && !plusUse) continue;
       seenHostIds.add(`${rec.hostId}:${rec.via ?? 'own'}`);
-      result.push(hostRow(rec, { windowOpen: isWindowOpen(rec.hostId) }));
+      result.push(hostRow({ ...rec, ...(cloudHostIdNow() === rec.hostId ? { cloud: true } : {}) }, { windowOpen: isWindowOpen(rec.hostId) }));
     }
 
     if (plusUse && plusRes?.hosts) {
@@ -677,7 +682,7 @@ function createRemoteHosts(deps) {
   }
 
   return {
-    attach, attachWorker, device, listHosts, pushHosts, getPlusMeta, setPlusUse, ensureCloudHost,
+    attach, attachWorker, device, listHosts, pushHosts, getPlusMeta, setPlusUse, ensureCloudHost, isCloudHost,
     publicStatus, hasEmbeddedOwner, closeIfUnheld, connectedAt, retryHost, fail, localWindows,
   };
 }

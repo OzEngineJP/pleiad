@@ -15,6 +15,7 @@ import { openAttachmentList } from './attachment-list.mjs';
 import { mountFold } from './fold.mjs';
 import { pendingImageHtml, hydrateFrames } from './attachment-frame.mjs';
 import { isLazy, presentBodyUrl } from './present-lazy.mjs';
+import { setHostHtml } from './md-decorations.mjs';
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ESC[c]);
@@ -175,10 +176,10 @@ export function attachedBodyHtml(text, attachments, renderMarkdown) {
 }
 
 /** 吹き出し（.body）に自分の発言を描く。原文は dataset.raw に持つ（履歴との突き合わせ・添付の突き合わせが読む） */
-export function paintUserBody(body, text, presents = [], { markdown = true, refs = true, fold = true } = {}) {
+export function paintUserBody(body, text, presents = [], { markdown = true, refs = true, fold = true, media = {} } = {}) {
   const r = userBodyHtml(text, presents, { markdown, refs, fold });
   body.fold?.destroy();
-  mountUserBody(body, r);
+  mountUserBody(body, r, media);
   body.dataset.raw = String(text ?? '');
   body.classList.toggle('md-user', markdown);
   return r;
@@ -188,16 +189,20 @@ export function paintUserBody(body, text, presents = [], { markdown = true, refs
  * 返事・投稿（人以外）の本文を、添付をその位置に置いて描く（引用カードが使う。吹き出しの畳みは使わない）。書き込みは自分の発言と同じ口
  * @param {HTMLElement} body @param {string} text @param {object[]} attachments Post.attachments
  * @param {(text: string) => string} render エスケープ済みの HTML を返す
+ * @param {{ hostId?: string|null, sessionId?: string|null }} [media] 画像を読むホスト（web/host-media.mjs。無ければ今開いている会話のホスト）
  */
-export function paintRepliedBody(body, text, attachments, render) {
+export function paintRepliedBody(body, text, attachments, render, media = {}) {
   body.fold?.destroy();
-  mountUserBody(body, { html: attachments.length ? attachedBodyHtml(text, attachments, render) : render(text), folded: false });
+  mountUserBody(body, { html: attachments.length ? attachedBodyHtml(text, attachments, render) : render(text), folded: false }, media);
   body.classList.remove('md-user');
 }
 
-/** @param {HTMLElement} body @param {{html: string, folded: boolean}} content */
-function mountUserBody(body, { html, folded }) {
-  body.innerHTML = folded ? html + '<history-fold-controls class="fold-controls"></history-fold-controls>' : html;
+/**
+ * ほかのホストの会話の添付の画像は、その会話のホストから読む（setHostHtml）。手元はこれまでどおり innerHTML
+ * @param {HTMLElement} body @param {{html: string, folded: boolean}} content @param {{ hostId?: string|null, sessionId?: string|null }} media
+ */
+function mountUserBody(body, { html, folded }, media = {}) {
+  setHostHtml(body, folded ? html + '<history-fold-controls class="fold-controls"></history-fold-controls>' : html, media);
   if (folded) {
     const controls = body.lastElementChild;
     const rest = controls.previousElementSibling;
@@ -218,9 +223,9 @@ export function attachmentListItem(p, index) {
   };
 }
 
-export function showAttachmentList(anchor, presents, items, { openItem, copyPath }) {
+export function showAttachmentList(anchor, presents, items, { openItem, copyPath, media = {} }) {
   return openAttachmentList({
-    anchor, title: t('chat.attachList.count', { count: presents.length }), items,
+    anchor, title: t('chat.attachList.count', { count: presents.length }), items, media,
     actions: item => [
       { label: t('chat.attachList.open'), run: () => openItem?.(item, presents[Number(item.id)]) },
       { label: t('chat.attachList.copyPath'), run: () => copyPath?.(item.path) },

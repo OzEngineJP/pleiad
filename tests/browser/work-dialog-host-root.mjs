@@ -65,7 +65,6 @@ try {
 
   // ホストに任せたタスクの行を、agentTasks の返事に足す
   evaluate((parentId) => {
-    window.__hostOpened = [];
     window.__hostStatus = 'running';  // 返事に足す行の状態
     const parse = JSON.parse;
     JSON.parse = function (text, reviver) {
@@ -140,15 +139,11 @@ try {
   shot('1-host-root-1280');
   console.log('PASS: a host-delegated root has no composer; only the 中断 button sits in its place');
 
-  // ---- 2. ホストで開く（移行措置の別窓の入口へ渡す）----
+  // ---- 2. ホストで開く（1 つの画面で開こうとしてモーダルを閉じる）----
   assert.ok(s1.open.includes('ホストで開く'), `the heading has ホストで開く: ${JSON.stringify(s1.open)}`);
-  evaluate(() => {
-    window.plyDesktop = { ...(window.plyDesktop ?? {}), openRemoteSession: (...args) => { window.__hostOpened.push(args); return Promise.resolve({ ok: true }); } };
-  });
   clickOn('#workDialog .bg-open', 'open on host');
-  await wait(() => evaluate(() => window.__hostOpened.length >= 1), 'openRemoteSession called');
-  assert.deepEqual(evaluate(() => window.__hostOpened[0]), ['h-fake', 'rs-fake'], 'openRemoteSession receives hostId and remoteSessionId');
-  console.log('PASS: ↗ ホストで開く hands the task to the remote-window entry');
+  await wait(() => evaluate(() => !document.getElementById('workDialog').open), 'dialog closes on openOnHost');
+  console.log('PASS: ↗ ホストで開く closes the dialog to open in single screen');
   if (!dialogOpen()) {
     // 入口を押すと閉じる作りのとき、続きのために開き直す
     clickOn('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go', 'real card again');

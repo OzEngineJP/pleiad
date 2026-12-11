@@ -8,13 +8,14 @@ import { paintRepliedBody, paintUserBody, presentOf } from './user-message.mjs';
 /**
  * @param {HTMLElement} node 本文を入れる枠
  * @param {{ text?: string, human?: boolean, attachments?: object[], references?: string[] }} value message-refs.mjs が引いた中身
+ * @param {{ hostId?: string|null, sessionId?: string|null }} [media] 画像を読むホスト（引用元の会話。web/host-media.mjs。無ければ今開いている会話のホスト）
  */
-export function paintQuoteBody(node, value) {
+export function paintQuoteBody(node, value, media = {}) {
   const text = value.text ?? '';
   const attachments = value.attachments ?? [];
   if (value.human) {
-    paintUserBody(node, text, attachments.map(presentOf), { refs: 'names', fold: false });
+    paintUserBody(node, text, attachments.map(presentOf), { refs: 'names', fold: false, media });
     return;
   }
-  paintRepliedBody(node, text, attachments, (source) => renderAssistantMarkdown(source, value.references, 'names'));
+  paintRepliedBody(node, text, attachments, (source) => renderAssistantMarkdown(source, value.references, 'names'), media);
 }

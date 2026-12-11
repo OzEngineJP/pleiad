@@ -10,6 +10,7 @@ import { botIcon } from './bot-icon.mjs';
 import { restTime } from './bot-model.mjs';
 import { t, onLanguageChange } from '../i18n.mjs';
 import { savedEvent } from '../saved-text.mjs';
+import { setHostHtml } from '../md-decorations.mjs';
 import { fillPost, authorInfo, selfFace, wireAttachmentZoom, whenText, vanishedTurnPost, paintActivity } from './post.mjs';
 import { createThreadComposer as defaultCreateThreadComposer, withReaction } from '../generated/react.mjs';
 import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
@@ -300,7 +301,13 @@ export function createThread(host) {
 
   // 題の行はチャットと同じ部品（web/ui/channels/ThreadHeader.tsx）。題・✦・ToDo・目次・ブラウザー・⋮ の状態は、この頭の store に置く。
   // 前に「≡ # チャンネル ›」、後ろに「✕」。目次・ToDo の開け閉めは押した時にここから呼ぶ（部品の側はボタンを持たない）
-  const closeThread = () => host.navigate({ kind: 'channel', id: S.channelId });
+  // スレッドの中から移る先（閉じた先のチャンネル・作ったスレッド・分かれ道）は、開いているスレッドと同じホストのもの。
+  // ほかのホストの面なら hostId を添える（添えないと URL の経路を通って手元の PC で開き、手元に無いチャンネルとして失敗する）
+  const navigateHere = (address) => {
+    const at = host.viewHostId?.();
+    return host.navigate(at ? { ...address, hostId: at } : address);
+  };
+  const closeThread = () => navigateHere({ kind: 'channel', id: S.channelId });
   const threadTitle = () => S.thread?.title || S.thread?.autoTitle || '';
   const toggleBrowser = (from) => from.dispatchEvent(new CustomEvent('pleiad-browser-toggle', { bubbles: true, detail: { sessionId: activeSession() } }));
   const head = (host.mountThreadHeader ?? defaultMountThreadHeader)({
@@ -488,7 +495,9 @@ export function createThread(host) {
     // 「会話で答える」: ToDo を閉じて、このスレッドの入力欄へ
     answer: () => composer.focus(),
     // bot の行の「スレッド名 ↗」: このスレッドのほかの bot が作った項目も、今のスレッドなので出さない
+    // ほかのホストの面は手元の一覧に行が無いので、このスレッドの bot の会話（スレッドの記録）で見る
     isHere: (sessionId) => {
+      if (host.viewHostId?.()) return Object.values(S.thread?.sessions ?? {}).includes(sessionId);
       const bot = host.state?.sessions?.find((s) => s.id === sessionId)?.bot;
       return Boolean(bot && bot.channelId === S.channelId && (bot.threadId ?? null) === (S.threadId ?? null));
     },
@@ -990,7 +999,8 @@ export function createThread(host) {
         for (const item of items) {
           if (item.kind === 'text') {
             const text = el('div', 'th-log-text');
-            text.innerHTML = host.renderAssistantMarkdown(item.text);
+            // ほかのホストの面の Markdown の画像は、そのホストの口から読む（web/host-media.mjs。手元はこれまでどおり）
+            setHostHtml(text, host.renderAssistantMarkdown(item.text), { hostId: host.viewHostId?.() ?? 'local' });
             box.append(text);
             continue;
           }
@@ -1458,7 +1468,7 @@ export function createThread(host) {
       composer.edit.end({ restore: true });
       composer.saveDraft();
       // 待つ間に利用者が別の場所へ移っていたら、その画面を動かさない
-      if (!viewAtSend || host.isCurrentView?.(viewAtSend) === true) host.navigate({ kind: 'channel', id: made.channelId, threadId: made.threadId });
+      if (!viewAtSend || host.isCurrentView?.(viewAtSend) === true) navigateHere({ kind: 'channel', id: made.channelId, threadId: made.threadId });
       return true;
     } catch (err) { composer.say(t('channels:thread.branch.failed', { error: err?.message ?? String(err) }), true); return false; }
   }
@@ -1618,7 +1628,7 @@ export function createThread(host) {
     try {
       const made = await host.invoke('channels.branchThread', { channelId: S.channelId, threadId: S.threadId, atPostId: p.id });
       // 待つ間に利用者が別の場所へ移っていたら、その画面を動かさない
-      if (!viewAtSend || host.isCurrentView?.(viewAtSend) === true) host.navigate({ kind: 'channel', id: made.channelId, threadId: made.threadId });
+      if (!viewAtSend || host.isCurrentView?.(viewAtSend) === true) navigateHere({ kind: 'channel', id: made.channelId, threadId: made.threadId });
     } catch (err) { composer.say(t('channels:thread.branch.failed', { error: err?.message ?? String(err) }), true); }
   }
   /**
@@ -1648,7 +1658,7 @@ export function createThread(host) {
     for (const { anchor, entries } of rows) {
       const node = postElement(anchor.id);
       if (!node) continue;
-      const row = makeBranchRow(`b:${anchor.id}`, entries, S.threadId, (threadId) => host.navigate({ kind: 'channel', id: S.channelId, threadId }), undefined, host.projectTool.branchRow);
+      const row = makeBranchRow(`b:${anchor.id}`, entries, S.threadId, (threadId) => navigateHere({ kind: 'channel', id: S.channelId, threadId }), undefined, host.projectTool.branchRow);
       row.classList.add('th-branch');
       node.after(row);
       row.layout();

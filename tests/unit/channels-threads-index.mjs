@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ChannelError, createChannelService, THREADS_PER_CHANNEL } from '../../core/channels/service.mjs';
 import { applyThreadPatch, emptyThread, threadTitle } from '../../core/channels/threads.mjs';
+import { footTitle } from '../../web/channels/foot-title.mjs';
 
 export const name = 'channels-threads-index';
 export const title = 'スレッドの索引: チャンネルごとの最近のスレッド・件数・未読・状態・スレッドの既読';
@@ -35,6 +36,9 @@ export default async function (t) {
     const bad = (patch) => { try { applyThreadPatch(base, patch, 2); return false; } catch { return true; } };
     return bad({ titleSource: 'human' }) && bad({ titleSource: 'auto' }) && bad({ aiTitle: '  ' }) && bad({ aiTitle: 'あ'.repeat(121) });
   })());
+  t.ok('足元の題: 1 行目と同じ（空白の違いだけ）・空・autoTitle の無い行は出さない', footTitle({ title: ' 仕事  1 ', autoTitle: '仕事 1' }) === ''
+    && footTitle({ title: '', autoTitle: '仕事 1' }) === '' && footTitle({ title: 'AI の題' }) === '' && footTitle(null) === ''
+    && footTitle({ title: 'AI の題', autoTitle: '仕事 1' }) === 'AI の題');
   t.ok('readAt は進める向きにだけ動く', applyThreadPatch({ ...base, readAt: 500 }, { readAt: 300 }, 2).readAt === 500 && applyThreadPatch(base, { readAt: 300 }, 2).readAt === 300);
 
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'channels-threads-index-'));
@@ -102,6 +106,14 @@ export default async function (t) {
     shown = (await service.read(titleArgs)).threads[0];
     t.ok('根の投稿の編集は開いているスレッドにも自動の題を配る', shown.autoTitle === '編集後の本文'
       && events.some(e => e.type === 'channelPost' && e.post.id === roots[3] && e.autoTitle === shown.autoTitle));
+    // 流れの投稿の下の題（web/channels/foot-title.mjs）は、行の title と autoTitle だけで決める（本文は読まない）
+    const rowOf = async (threadId) => (await service.threadIndex({ channelId: a, all: true })).threads.find((x) => x.threadId === threadId);
+    const untitled = await rowOf(roots[3]);
+    await service.setThreadTitle({ ...titleArgs, title: '依存の更新' }, HUMAN);
+    const retitled = await rowOf(roots[3]);
+    t.ok('索引の行は 1 行目から作る題（autoTitle）も持つ。題が無ければ title と同じ', untitled.autoTitle === '編集後の本文' && untitled.title === untitled.autoTitle
+      && retitled.autoTitle === '編集後の本文' && retitled.title === '依存の更新');
+    t.ok('足元の題は、1 行目と違う題があるときだけ', footTitle(retitled) === '依存の更新' && footTitle(untitled) === '');
 
     // ---- スレッドの既読
     const before = (await service.threadIndex({ channelId: a, all: true })).threads.find((x) => x.threadId === roots[0]);

@@ -2218,7 +2218,6 @@
       "answered": "答えた",
       "hostOffline": "ホストがオフライン",
       "viewDetail": "詳細を見る",
-      "viewChildFailed": "リモートのウィンドウを開けませんでした: {{error}}",
       "hostCanAnswer": "依頼元の会話（⇄ {{device}}）でも答えられます"
       },
       "allowedAlways": "常に許可した",

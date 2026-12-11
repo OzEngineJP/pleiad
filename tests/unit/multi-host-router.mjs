@@ -313,6 +313,11 @@ export default async function (t) {
         localCalls.length === 0
         && ['loadSession', 'sendMessage', 'messageAction', 'abort', 'resolvePermission', 'invoke'].every(c => remoteCalls.some(r => r.command === c))
         && httpJson.from === 'host-b' && httpJson.path === '/file-preview?path=README.md');
+      // 会話の分からない添付（チャンネルの投稿の画像など）も、ホストを指して同じ口から取れる
+      const hostRes = await router.fetchForHost('host-b', '/local-file?path=a.png&sessionId=remote-s1');
+      const hostJson = await hostRes.json();
+      t.ok('fetchForHost はホストを指して、その口の HTTP を通る（手元には届かない）',
+        localCalls.length === 0 && hostJson.from === 'host-b' && hostJson.path === '/local-file?path=a.png&sessionId=remote-s1');
 
       // 同じ sessionId が 2 台のホストにある場合でも混線しない
       router.setCurrent('host-b', 'shared-sid');
@@ -1146,6 +1151,124 @@ export default async function (t) {
           globalThis.addEventListener = prevAddEventListener;
         }
       }
+    }
+
+    // ---------------------------------------------------------------- 16. 添付・フォルダーの続き（id だけの送り）と画像の取り込みの取り消しは、始めを受けたホストへ
+    {
+      const localCalls = [];
+      const remoteCalls = [];
+      const importGate = {};
+      const reply = (id, command, args) => {
+        if (command === 'attachStart') return { uploadId: args.sessionId ? `att-${args.sessionId}` : `att-new-${id}`, path: `/u/${id}/x.png`, received: 0, chunkBytes: 4 };
+        if (command === 'uploadStart') return args.name === 'confirm' ? { needsConfirm: true } : { uploadId: 'fold-same', received: [0], chunkBytes: 4 };
+        if (command === 'attachFinish' && args.uploadId === 'att-s-fail') throw Object.assign(new Error('finish failed'), { commandRejected: true });
+        if (command === 'attachImport') return new Promise((resolve) => { importGate[args.importId] = () => resolve({ path: `/u/${id}/img.png` }); });
+        return { ok: true, host: id };
+      };
+      const makeConn = (id) => ({
+        hostId: id, kind: 'desktop', state: 'ready', generation: 1,
+        command: async (command, args) => { remoteCalls.push({ hostId: id, command, args }); return reply(id, command, args); },
+      });
+      const conns = { 'host-a': makeConn('host-a'), 'host-b': makeConn('host-b') };
+      const router = createHostRouter({
+        localHostId: () => 'host-local',
+        localRequestHost: async (command, args) => { localCalls.push({ command, args }); return reply('local', command, args); },
+        hostConnections: { hostConnection: (id) => conns[id] ?? { hostId: id, kind: 'none', state: 'error', generation: 0 } },
+      });
+      const reset = () => { localCalls.length = 0; remoteCalls.length = 0; };
+      const hostsOf = () => remoteCalls.map((c) => `${c.hostId}:${c.command}`).concat(localCalls.map((c) => `local:${c.command}`));
+
+      // ほかのホスト（host-b）の会話に貼った画像: 始め・断片・終わりがすべて host-b へ届く（前は断片から先が手元へ行き「送れませんでした」）
+      router.setCurrent('host-b', 's-b');
+      reset();
+      const started = await router.requestHost('attachStart', { sessionId: 's-b', name: 'x.png', mime: 'image/png', size: 4 });
+      await router.requestHost('attachChunk', { uploadId: started.uploadId, offset: 0, data: 'AAAA' });
+      await router.requestHost('attachFinish', { uploadId: started.uploadId });
+      t.ok('ほかのホストの会話の添付は、始め・断片・終わりをそのホストへ送り、手元へは送らない',
+        localCalls.length === 0 && remoteCalls.length === 3 && remoteCalls.every((c) => c.hostId === 'host-b'),
+        JSON.stringify(hostsOf()));
+
+      // 終わったら表から消える: 同じ id の続きは、ほかのホストを開いている間は送らずに失敗にする（手元へ黙って送らない）
+      reset();
+      const afterFinish = await router.requestHost('attachChunk', { uploadId: started.uploadId, offset: 0, data: '' }).then(() => null, (e) => e);
+      t.ok('終わった添付の id は表から消え、ほかのホストを開いている間は unknown-id で送らない',
+        afterFinish?.code === 'unknown-id' && localCalls.length === 0 && remoteCalls.length === 0,
+        JSON.stringify({ code: afterFinish?.code, calls: hostsOf() }));
+
+      // 終わりが失敗したら覚えたまま: 続く取り消しも同じホストへ届き、取り消しのあとは消える
+      reset();
+      const failing = await router.requestHost('attachStart', { sessionId: 's-fail', hostId: 'host-b', name: 'y.png', size: 4 });
+      const finishErr = await router.requestHost('attachFinish', { uploadId: failing.uploadId }).then(() => null, (e) => e);
+      await router.requestHost('attachCancel', { uploadId: failing.uploadId });
+      const afterCancel = await router.requestHost('attachCancel', { uploadId: failing.uploadId }).then(() => null, (e) => e);
+      t.ok('終わりが失敗した添付の取り消しも始めのホストへ届き、取り消しのあとは表から消える',
+        finishErr?.message === 'finish failed'
+        && remoteCalls.map((c) => `${c.hostId}:${c.command}`).join(',') === 'host-b:attachStart,host-b:attachFinish,host-b:attachCancel'
+        && localCalls.length === 0 && afterCancel?.code === 'unknown-id',
+        JSON.stringify({ calls: hostsOf(), afterCancel: afterCancel?.code }));
+
+      // 新しい会話（sessionId なし）の添付は、明示の hostId のホストへ置き、続きもそのホストへ
+      reset();
+      const draft = await router.requestHost('attachStart', { sessionId: null, hostId: 'host-a', name: 'z.png', size: 4 });
+      await router.requestHost('attachChunk', { uploadId: draft.uploadId, offset: 0, data: 'AAAA' });
+      await router.requestHost('attachFinish', { uploadId: draft.uploadId });
+      t.ok('新しい会話の添付は、作るホスト（hostId）へ始め・断片・終わりを送り、hostId は送る引数から外す',
+        localCalls.length === 0 && remoteCalls.length === 3 && remoteCalls.every((c) => c.hostId === 'host-a' && !('hostId' in c.args)),
+        JSON.stringify(hostsOf()));
+
+      // 手元で始めた添付は、送っている間にほかのホストへ切り替えても手元へ続ける
+      router.setCurrent('local', 's-local');
+      reset();
+      const local = await router.requestHost('attachStart', { sessionId: 's-local', name: 'l.png', size: 4 });
+      router.setCurrent('host-b', 's-b');
+      await router.requestHost('attachChunk', { uploadId: local.uploadId, offset: 0, data: 'AAAA' });
+      await router.requestHost('attachFinish', { uploadId: local.uploadId });
+      t.ok('手元で始めた添付は、ほかのホストへ切り替えた後の断片・終わりも手元へ送る',
+        remoteCalls.length === 0 && localCalls.map((c) => c.command).join(',') === 'attachStart,attachChunk,attachFinish',
+        JSON.stringify(hostsOf()));
+
+      // フォルダーも同じ: 始めを受けたホストへ続きを送る。確認待ち（uploadId なし）は覚えない
+      reset();
+      const folder = await router.requestHost('uploadStart', { hostId: 'host-a', name: 'dir', files: [] });
+      await router.requestHost('uploadChunk', { uploadId: folder.uploadId, file: 0, offset: 0, data: 'AAAA' });
+      await router.requestHost('uploadFinish', { uploadId: folder.uploadId });
+      await router.requestHost('uploadStart', { hostId: 'host-a', name: 'confirm', files: [] });
+      t.ok('フォルダーの断片・終わりは始めを受けたホストへ送る',
+        localCalls.length === 0 && remoteCalls.length === 4 && remoteCalls.every((c) => c.hostId === 'host-a'),
+        JSON.stringify(hostsOf()));
+
+      // フォルダーの uploadId は中身から決まる。同じ id を別のホストで始め直したら、最後に始めたホストへ続きを送る（どちらかに迷って止まらない）
+      reset();
+      await router.requestHost('uploadStart', { hostId: 'host-a', name: 'dir', files: [] });
+      await router.requestHost('uploadStart', { hostId: 'host-b', name: 'dir', files: [] });
+      await router.requestHost('uploadCancel', { uploadId: 'fold-same' });
+      t.ok('同じフォルダーの id を別のホストで始め直したら、取り消しは最後に始めたホストへ送る',
+        remoteCalls.map((c) => `${c.hostId}:${c.command}`).join(',') === 'host-a:uploadStart,host-b:uploadStart,host-b:uploadCancel' && localCalls.length === 0,
+        JSON.stringify(hostsOf()));
+
+      // 貼り付けた画像の取り込み: 取りに行っている途中の取り消しも、取り込みを受けたホストへ届く。済んだら表から消える
+      reset();
+      const importing = router.requestHost('attachImport', { url: 'https://example.com/a.png', sessionId: 's-b', name: 'a.png', importId: 'imp-1' });
+      await settle();
+      await router.requestHost('attachImportCancel', { importId: 'imp-1' });
+      importGate['imp-1']();
+      await importing;
+      const afterImport = await router.requestHost('attachImportCancel', { importId: 'imp-1' }).then(() => null, (e) => e);
+      t.ok('取り込みの途中の取り消しは取り込みを受けたホストへ届き、取り込みが済んだら表から消える',
+        remoteCalls.map((c) => `${c.hostId}:${c.command}`).join(',') === 'host-b:attachImport,host-b:attachImportCancel'
+        && localCalls.length === 0 && afterImport?.code === 'unknown-id',
+        JSON.stringify({ calls: hostsOf(), afterImport: afterImport?.code }));
+
+      // 新しい会話の取り込みも、作るホスト（hostId）へ
+      reset();
+      const draftImport = router.requestHost('attachImport', { url: 'https://example.com/b.png', sessionId: null, name: 'b.png', importId: 'imp-2', hostId: 'host-a' });
+      await settle();
+      await router.requestHost('attachImportCancel', { importId: 'imp-2' });
+      importGate['imp-2']();
+      await draftImport;
+      t.ok('新しい会話の画像の取り込みと取り消しは、作るホスト（hostId）へ送る',
+        remoteCalls.map((c) => `${c.hostId}:${c.command}`).join(',') === 'host-a:attachImport,host-a:attachImportCancel' && localCalls.length === 0,
+        JSON.stringify(hostsOf()));
     }
 
   } finally {

@@ -6,6 +6,11 @@ const NATIVE_LIST_LIMIT = 500;
 export const SESSION_LIST_RECONCILE_MS = 10_000;
 /** 外の会話を全部読む（検索のため）ときの、読む範囲を倍にして読み直す回と回の間。1 回ごとに主スレッドを他の処理へ譲る */
 export const EXTERNAL_DEEPEN_GAP_MS = 2000;
+/**
+ * 古い方の読み足しが投げた源を、次に頼み直すまで待つ時間（Codex の一覧の全部の読み直しの間隔と同じ 5 分）。
+ * この間は、画面の 10 秒ごとの取り直し・一覧の続きの頼み・探すときの読み込みのどれでも、投げた深い読みを頼み直さない
+ */
+export const EXTERNAL_DEEPEN_RETRY_MS = 5 * 60_000;
 const defaultPause = ms => new Promise(resolve => { setTimeout(resolve, ms).unref?.(); });
 const compare = (a, b) => (b.lastModified ?? 0) - (a.lastModified ?? 0) || a.tie - b.tie;
 const modifiedAt = row => {
@@ -25,18 +30,34 @@ export function eventForDesktop(event, { workspaceOf, desktopWorkspace }) {
   return place === desktopWorkspace ? event : { ...event, session: undefined };
 }
 
+/**
+ * 会話の検索（sessions.search）。Pleiad の会話だけを探す（filters.origin が pleiad）とき以外は、外で作った会話を古い方まで読み込み始め
+ * （待たない。読み足した分は次の検索から入る。ready: 一覧の用意を待つ）、まだ読み込めていない外の会話が残っていれば、結果を部分結果（partial）にする。
+ * 検索の partial は索引に載った会話しか見ないので、読み込めていない外の会話はここで足す
+ */
+export async function searchWithExternal({ view, ready = async () => {}, search }, input, workspaceId) {
+  if (input?.filters?.origin === 'pleiad') return search();
+  Promise.resolve().then(ready).then(() => view.ensureAll()).catch(() => {});
+  const unread = view.externalUnread({ workspaceId });
+  const result = await search();
+  return unread ? { ...result, partial: true } : result;
+}
+
 // Rebuildable view of the two saved conversation sources. An entry is replaced, never
 // mutated after publication, so the WebSocket can reuse its presentation and fingerprint.
 export function createSessionList({ backends, backendOf, compose, isInternal, checkPlace, onExternalChange, onPlaceChange,
-  deepenGapMs = EXTERNAL_DEEPEN_GAP_MS, pause = defaultPause }) {
+  deepenGapMs = EXTERNAL_DEEPEN_GAP_MS, deepenRetryMs = EXTERNAL_DEEPEN_RETRY_MS, pause = defaultPause, now = Date.now }) {
   const side = new Map();
   const managed = new Map();
   const owners = new Map();
   // depth: 今までにバックエンドへ頼んだ件数の最大。exhausted: その件数で全部を読み切った（これより古い会話は無い）
+  // retryAt: 古い方の読み足しが投げたとき、次に頼み直せる時刻。投げても読み切りにはしない（古い方が残っている）
   const native = new Map(backends.map(b => [b.id, {
     backend: b, rows: new Map(), recent: new Set(), current: null, edits: new Map(),
-    depth: NATIVE_LIST_LIMIT, exhausted: false, deepening: null, loadingAll: null,
+    depth: NATIVE_LIST_LIMIT, exhausted: false, retryAt: 0, deepening: null, loadingAll: null,
   }]));
+  // まだ古い方を読み足すか: 読み切っておらず、投げた後の待ち（deepenRetryMs）の中でもない
+  const deepenable = source => !source.exhausted && now() >= source.retryAt;
   const entries = new Map();
   const ordered = [];
   const places = new Map();
@@ -267,13 +288,20 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
   // gapMs: 2 回目からは、前の回との間を空けてから読む（人が待っていない読み足し用。待っている画面の読み足しは空けない）
   async function deepenUntil(source, enough, gapMs = 0) {
     let rounds = 0;
-    while (!source.exhausted && !enough()) {
+    while (deepenable(source) && !enough()) {
       if (rounds++ > 0 && gapMs > 0) {
         await pause(gapMs);
-        if (source.exhausted || enough()) return;
+        if (!deepenable(source) || enough()) return;
       }
       const before = source.depth;
-      try { await deepen(source); } catch { return; }
+      try { await deepen(source); } catch {
+        // 読めなかった。読み切り（exhausted）とは分け、古い方は残っているものとする（検索は部分結果になる）。
+        // deepenRetryMs の間は頼み直さない: 画面が続きを頼み続けない（externalMore が false）。ふだんの浅い読み直しが通っても待ちは解かない
+        // （深い読みだけが投げ続ける源で、10 秒ごとに深い読みを繰り返して PC が重くなった。#771）。待ちが明ければ、同じ深さから読み直す。
+        // 読み込み済みの行とふだんの読み直しはそのまま
+        source.retryAt = now() + deepenRetryMs;
+        return;
+      }
       if (source.depth === before) return;
     }
   }
@@ -407,7 +435,16 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
       // 組織のワークスペースに出る外の会話は無いので、続きは無いものとして画面に読み足させない
       if (workspaceId !== null && workspaceId !== undefined) return false;
       const counts = externalCounts({ automated, workspaceId });
-      return externalSources().some(source => !source.exhausted || (counts.get(source.backend.id) ?? 0) > externalLimit);
+      return externalSources().some(source => deepenable(source) || (counts.get(source.backend.id) ?? 0) > externalLimit);
+    },
+    /**
+     * 外で作った会話に、まだ読み込めていない古い方が残っているか（読み足しの途中・読み足しが投げた後の待ちの間も残る）。
+     * 残っていれば、会話の検索の結果は部分結果（searchWithExternal）
+     */
+    externalUnread({ workspaceId } = {}) {
+      // 組織のワークスペースに出る外の会話は無い（externalMore と同じ）ので、そこで探す結果は外の未読で欠けない
+      if (workspaceId !== null && workspaceId !== undefined) return false;
+      return externalSources().some(source => !source.exhausted);
     },
     get(id) {
       return entries.get(id)?.row;

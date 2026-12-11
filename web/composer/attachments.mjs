@@ -35,7 +35,8 @@ export async function thumbnailOf(file) {
 
 /**
  * @param {object} o
- * @param {{ cmd: Function, whenOnline?: Function, openImage?: Function, filePreview?: object }} o.host
+ * @param {{ cmd: Function, whenOnline?: Function, openImage?: Function, filePreview?: object, draftHost?: () => string|null }} o.host
+ *   draftHost は持ち主（会話）がまだ無い下書きの添付を置くホスト（新しい会話を作るホスト）
  * @param {() => string|null} o.owner いまの下書きの持ち主。送っている間に別の持ち主へ移っても、届いたものは元の持ち主へ入れる
  * @param {() => string|null} [o.bucket] 置き場の分け先（チャンネルの id）。省けば持ち主（会話の id）を置き場の分け先にする
  * @param {{ get: () => object[], set: (items: object[]) => void }} [o.store] 添付の実体の置き場（省けば中に持つ）
@@ -60,6 +61,8 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
   const removed = new Map();   // 元に戻すで札が戻ったとき、添付の実体も戻す
   let editor = null, input = null, hintSig = '', memo = null;
   const bucketOf = (u) => (bucket ? u.bucket : u.owner);
+  // 置き場の分け先が無い（新しい会話の下書き）ときは、会話を作るホストへ置く（会話はそのホストで作られ、添付をそこから読む）
+  const hostOf = (u) => (bucketOf(u) ? null : host.draftHost?.() ?? null);
 
   let button = null, fileInput = null;
   if (controls) {
@@ -131,6 +134,12 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
     importImages: (images) => (accepts() ? pasteImages.start(images) : []),
     locale,
     onZoom: (info) => host.openImage?.(attachedImageSrc(info), info.name, info.path),
+    // 札の画像を読むホスト（web/host-media.mjs）。チャンネルは見ている面のホスト、会話は下書きの持ち主（まだ無ければ会話を作るホスト）
+    mediaScope: () => {
+      if (host.mediaHost) return { hostId: host.mediaHost() };
+      const sessionId = bucket ? null : owner() || null;
+      return { sessionId, hostId: sessionId ? null : host.draftHost?.() ?? null };
+    },
     onOpenFile: (info, anchor) => host.filePreview?.open({ path: info.path, line: null }, anchor),
   };
 
@@ -202,7 +211,7 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
     try {
       const isImage = /^image\//.test(file.type);
       const [r, thumb] = await Promise.all([
-        sendFile({ operations: host.operations, cmd: host.cmd, file, sessionId: bucketOf(u), cancelled: () => u.cancelled, online: host.whenOnline,
+        sendFile({ operations: host.operations, cmd: host.cmd, file, sessionId: bucketOf(u), hostId: hostOf(u), cancelled: () => u.cancelled, online: host.whenOnline,
           onProgress: (sent) => { u.sent = sent; paint(u); } }),
         thumbnails && isImage ? thumbnailOf(file).catch(() => null) : null,
       ]);
@@ -252,6 +261,7 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
       return u;
     },
     bucketOf,
+    hostOf,
     uploadFile: (u) => runUpload(u),
     finished: async (u, r) => {
       await settleUpload(u, { name: r.name, path: r.path, kind: 'image', mime: r.mime, from: 'import', size: r.bytes });

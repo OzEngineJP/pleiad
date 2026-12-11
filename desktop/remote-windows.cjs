@@ -156,14 +156,15 @@ function createRemoteWindows(deps) {
       return;
     }
     if (opening.has(hostId)) return opening.get(hostId);
-    const run = createHostWindow(hostId, sessionId).finally(() => opening.delete(hostId));
+    const run = createHostWindow(hostId, sessionId, { cloud: opts?.cloud === true }).finally(() => opening.delete(hostId));
     opening.set(hostId, run);
     return run;
   }
 
-  async function createHostWindow(hostId, sessionId = null) {
+  async function createHostWindow(hostId, sessionId = null, { cloud = false } = {}) {
     const d = await hosts.device();
-    await hosts.ensureCloudHost(hostId, { wake: true });
+    // クラウドと分かるときだけ起こす。自前の中継や Plus の PC では Plus のクラウド状態を尋ねず、失敗や遅さで窓開きを邪魔しない
+    if (cloud || hosts.isCloudHost(hostId)) await hosts.ensureCloudHost(hostId, { wake: true });
     const proxy = await d.open(hostId);
     const via = proxy.link.via ?? 'own';
     const closeProxy = () => (hosts.hasEmbeddedOwner(hostId) ? Promise.resolve() : d.close(hostId).catch(() => {}));
@@ -256,12 +257,6 @@ function createRemoteWindows(deps) {
     // U-5-1 でホストごとの窓の入口を撤去した。以前の版が残したジャンプリストは一度空にする
     if (platform === 'win32') { try { deps.app?.setUserTasks?.([]); } catch {} }
     hosts.attach({ isWindowOpen: hostId => windows.has(hostId) });
-
-    // 承認の中継のカードの「子の会話を見る」: そのホストのリモートの窓で、ホストの子の会話を開く（移行措置）
-    ipcMain.handle('pleiad:open-remote-session', async (event, hostId, sessionId) => {
-      trust.check(event, ['local']);
-      try { await openHost(hostId, { sessionId }); return { ok: true }; } catch (e) { return hosts.fail(e); }
-    });
 
     ipcMain.on('pleiad:remote-title-bar', (event, colors) => {
       const entry = trust.find(event, ['remote']);

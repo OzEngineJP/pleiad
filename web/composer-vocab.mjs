@@ -5,12 +5,18 @@ import { createCandidateQueries } from './candidate-queries.mjs';
 
 /** モデルの一覧の問い合わせ（接続先を選んでいるときはアカウントを送らない）。
  *  作業場所を付ける —— Claude はその場所のプロジェクト設定が一覧を変える（場所が違うと別の版しか出ないことがある） */
-export const modelsRequest = ({ backend, account = '', endpoint = '', cwd = '' } = {}) => ({
-  backend, ...(endpoint ? {} : account ? { account } : {}), ...(cwd ? { cwd } : {}),
+export const modelsRequest = ({ backend, account = '', endpoint = '', cwd = '', hostId = '' } = {}) => ({
+  backend, ...(endpoint ? {} : account ? { account } : {}), ...(cwd ? { cwd } : {}), ...(remoteHost(hostId) ? { hostId } : {}),
 });
 
-/** モデルの一覧の鍵。一覧はエージェントと（公式の接続先のときの）アカウント・作業場所で決まる */
-export const vocabKey = ({ backend = '', account = '', endpoint = '', cwd = '' } = {}) => JSON.stringify([backend, endpoint ? '' : account, cwd]);
+/** 手元以外のホストか（'' と 'local' は手元。手元の鍵と問い合わせは今までと同じ形のまま） */
+export const remoteHost = (hostId) => Boolean(hostId) && hostId !== 'local';
+
+/** モデルの一覧の鍵。一覧はエージェントと（公式の接続先のときの）アカウント・作業場所で決まる。
+ *  ほかのホストの一覧は、そのホストのエージェント・モデルなので、鍵にホストを足して手元の一覧と分ける */
+export const vocabKey = ({ backend = '', account = '', endpoint = '', cwd = '', hostId = '' } = {}) => JSON.stringify(
+  remoteHost(hostId) ? [backend, endpoint ? '' : account, cwd, hostId] : [backend, endpoint ? '' : account, cwd],
+);
 
 /** 委譲の候補の選択パネルが読むモデル一覧。refresh が付く開き直しは語彙キャッシュを通さずサーバーへ読み直す */
 export function createRoutingModelsOf({ backends, cwd, loadVocab, refreshVocab }) {
@@ -25,8 +31,9 @@ export const vocabReady = (loadedKey, wantedKey) => loadedKey != null && loadedK
 export const defaultModelOf = (models) => ('' in (models ?? {}) ? '' : Object.keys(models ?? {})[0] ?? '');
 
 /** efforts の問い合わせ（接続先を選んでいるときはアカウントを送らない） */
-export const effortRequest = ({ backend, account = '', endpoint = '', model = '', cwd = '' }) => ({
+export const effortRequest = ({ backend, account = '', endpoint = '', model = '', cwd = '', hostId = '' }) => ({
   backend, account: endpoint ? '' : account, model, cwd: cwd || undefined, ...(endpoint ? { endpoint } : {}),
+  ...(remoteHost(hostId) ? { hostId } : {}),
 });
 
 /** エフォートの段の鍵。問い合わせの全キー（モデル・作業場所・接続先が違えば別の段） */

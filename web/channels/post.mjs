@@ -10,12 +10,17 @@ import { backendLogo, unreadMark } from '../side.mjs';
 import { paintUserBody, showAttachmentList, attachmentImageSrc, presentOf, attachedBodyHtml } from '../user-message.mjs';
 import { renderReactions, addReactionButton, threadFoot, personFace, getSelfPerson } from '../generated/react.mjs';
 import { clampPreview } from './preview-clamp.mjs';
+import { fitToolsOnHover } from './post-tools-fit.mjs';
+import { footTitle } from './foot-title.mjs';
 import { botIcon } from './bot-icon.mjs';
-import { highlightMentions, paintChecklist as paintMarkdownChecklist } from '../md-decorations.mjs';
+import { highlightMentions, paintChecklist as paintMarkdownChecklist, setHostHtml } from '../md-decorations.mjs';
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
 import { REPLY_PATH } from '../icons.mjs';
 import { postRun, runVocab, runModelLabel, postModelLabel, backendLabelOf, postNoticeParts, noticeNodes } from './agent-run.mjs';
 import { wireImageZoom } from '../image-zoom.mjs';
+
+/** 本文の画像を読むホスト。見ている面のホスト（手元は 'local'。web/channels/index.mjs の viewHostId。web/host-media.mjs） */
+export const postMedia = (ctx) => ({ hostId: ctx.host?.viewHostId?.() ?? 'local' });
 
 export function paintChecklist(body, working) {
   paintMarkdownChecklist(body, working ? () => runMark(t('channels:feed.state.working')) : undefined);
@@ -286,7 +291,8 @@ export function liveNamesText(names) {
 }
 
 /**
- * 根の投稿の足元（web/ui/channels/ThreadFoot.tsx）: 返信の要約（未読の点・状態の字・添付の数）と状態の札。
+ * 根の投稿の足元（web/ui/channels/ThreadFoot.tsx）: 返信の要約（題・未読の点・状態の字・添付の数）と状態の札。
+ * 題は channels.threads の行で、1 行目から作る題と違うときだけ（web/channels/foot-title.mjs）。
  * 要約は返信のあるときだけ、札はスレッドに状態（状態なし・アーカイブ以外）があるときだけ。どちらも無ければ null
  */
 export function renderSummary(post, ctx) {
@@ -299,19 +305,24 @@ export function renderSummary(post, ctx) {
   // 動いている bot は ThreadState.live から選ぶ（返信した最後の bot や最初の会話の bot ではない。いま動いているのは別の bot のことがある）
   const live = liveBotIds(th).map((id) => ctx.bots.get(id)).filter(Boolean);
   const names = liveNamesText(live.map((b) => b.name));
+  // 印は脇のスレッドの行と同じ状態と部品（呼ぶ側の marksOf。web/sidebar-rows.mjs の threadMarkState・web/side.mjs の threadMarkNodes）。
+  // 走っている・待っているは会話の集合から読む（ThreadState.state は少し遅れることがある）
+  const { state: mark, nodes: marks } = ctx.marksOf?.(post.id) ?? { state: null, nodes: [] };
+  const running = mark ? mark.running : th?.state === 'working';
+  const waiting = mark ? mark.waiting : th?.state === 'waiting';
   let status = null;
-  if (th?.state === 'working') {
+  if (waiting) {
+    status = { kind: 'waiting', name: names || th?.agentName || t('channels:feed.unknownBot'), marks };
+  } else if (running) {
     status = { kind: 'working', faces: live.slice(0, 2).map((bot) => botIcon(bot, 'ts-bot-icon')),
-      names: live.length ? names : th?.agentName ?? t('channels:feed.unknownBot'), mark: runMark(t('channels:feed.state.working')) };
-  } else if (th?.state === 'waiting') {
-    status = { kind: 'waiting', name: names || th?.agentName || t('channels:feed.unknownBot') };
-  } else if (th?.state === 'failed') {
-    status = { kind: 'failed' };
+      names: live.length ? names : th?.agentName ?? t('channels:feed.unknownBot'), marks: mark ? marks : [runMark(t('channels:feed.state.working'))] };
+  } else if (mark ? mark.activityKind === 'stopped' && mark.stopped?.failed : th?.state === 'failed') {
+    status = { kind: 'failed', marks };
   } else if (s?.lastAt) {
-    status = { kind: 'last', when: whenText(s.lastAt) };
+    status = { kind: 'last', when: whenText(s.lastAt), marks };
   }
   return threadFoot({
-    count, unread: row?.unread ? unreadMark() : null, files: row?.files ?? 0, status, chip,
+    count, title: footTitle(row), unread: row?.unread ? unreadMark() : null, files: row?.files ?? 0, status, chip,
     onOpen: () => ctx.actions.openThread(post),
     onChip: (button) => ctx.actions.chip?.(post, button),
   });
@@ -398,16 +409,17 @@ export function fillPost(root, post, ctx, keep = null) {
     // あなたの投稿は Chats の自分の発言と同じ描き方（添付をその位置に・長ければ畳む。原文は dataset.raw。web/user-message.mjs）
     body.classList.add('body');
     // 流れの先見せ（3 行で切る）では、吹き出しの「続きを読む」の畳みを使わない
-    paintUserBody(body, post.text ?? '', (post.attachments ?? []).map(presentOf), { fold: !preview });
+    // ほかのホストの面の添付の画像は、そのホストの口から読む（web/host-media.mjs。手元はこれまでどおり）
+    paintUserBody(body, post.text ?? '', (post.attachments ?? []).map(presentOf), { fold: !preview, media: postMedia(ctx) });
     highlightMentions(body, (post.mentions ?? []).map((m) => (m === 'you' ? t('channels:feed.you') : ctx.bots.get(m)?.name)), (post.mentions ?? []).map((m) => ctx.bots.get(m)));
   } else {
     // 通常の会話の Markdown（style.css の .body）に揃える（承認済み 2026-11-27）。システム行（.post.sys）は小さい字のまま
     if (info.kind !== 'system') body.classList.add('body');
     // 発言へのリンクは行き先の名前と引用カード（web/ui/history/MessageRefs.tsx）。添付で分かれた本文でも、数え方は投稿 1 件で 1 つ
     const refs = info.kind !== 'system' ? new Set() : false;
-    body.innerHTML = post.attachments?.length
+    setHostHtml(body, post.attachments?.length
       ? attachedBodyHtml(post.text ?? '', post.attachments, (s) => ctx.host.renderAssistantMarkdown(s, undefined, refs))
-      : ctx.host.renderAssistantMarkdown(post.text ?? '', undefined, refs);
+      : ctx.host.renderAssistantMarkdown(post.text ?? '', undefined, refs), postMedia(ctx));
     const names = (post.mentions ?? []).map((m) => (m === 'you' ? t('channels:feed.you') : ctx.bots.get(m)?.name));
     if (post.mentions?.includes('you')) names.push('you');
     highlightMentions(body, names, (post.mentions ?? []).map((m) => ctx.bots.get(m)));
@@ -433,7 +445,7 @@ export function fillPost(root, post, ctx, keep = null) {
     };
     ctx.host.projectTool.attachmentControl(main, body, {
       attachments: presents,
-      openList: (anchor, items) => showAttachmentList(anchor, presents, items, actions),
+      openList: (anchor, items) => showAttachmentList(anchor, presents, items, { ...actions, media: postMedia(ctx) }),
     }, false);
   }
 
@@ -488,6 +500,7 @@ export function fillPost(root, post, ctx, keep = null) {
     more.onclick = (e) => { e.stopPropagation(); const r = more.getBoundingClientRect(); ctx.actions.menu(post, r.right, r.bottom + 4, more); };
     tools.append(quick, add, copy, reply, more);
     root.append(tools);
+    fitToolsOnHover(root, tools);
   }
   return root;
 }

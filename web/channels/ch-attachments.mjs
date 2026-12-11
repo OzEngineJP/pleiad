@@ -4,9 +4,13 @@
 // 出どころを選ばせる口（ホストのファイル・フォルダー）は持たない: Chats の作業ディレクトリに結び付いているため。
 import { createComposerAttachments } from '../composer/attachments.mjs';
 
-/** @param {{ requestAttachment: Function, whenOnline?: Function, openImage?: Function, filePreview?: object }} host */
-export function channelAttachmentHost({ requestAttachment, whenOnline, openImage, filePreview }) {
-  return { cmd: requestAttachment, whenOnline, openImage, filePreview };
+/**
+ * @param {{ requestAttachment: Function, whenOnline?: Function, openImage?: Function, filePreview?: object, viewHostId?: () => string|null }} host
+ * viewHostId は見ている面のホスト（web/channels/index.mjs）。札の画像をそのホストから読む（web/host-media.mjs）
+ */
+export function channelAttachmentHost({ requestAttachment, whenOnline, openImage, filePreview, viewHostId }) {
+  return { cmd: requestAttachment, whenOnline, openImage, filePreview,
+    ...(typeof viewHostId === 'function' ? { mediaHost: () => viewHostId() ?? 'local' } : {}) };
 }
 
 /**

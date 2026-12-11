@@ -138,18 +138,20 @@ export function createChatDelivery(ports) {
     return acceptChatMessage(request, options);
   }
 
-  function captureSendSettings({ session, draft, backend, account, endpoint } = ports.composerSelection()) {
-    // 一覧より先に開いた会話は、ホストに保存済みの設定で送る。
-    if (ports.current && !session) return undefined;
-    const prefs = (ports.prefs.backends ? ports.prefs.backends[backend] : ports.prefs) ?? {};
-    const vocab = ports.peekVocab(backend, endpoint ? '' : account, ports.vocabCwd(session, draft));
+  function captureSendSettings({ session, draft, backend, account, endpoint, hostId = '', remote = false } = ports.composerSelection()) {
+    // 一覧より先に開いた会話と、ほかのホストの会話（入力欄に出すためにそのホストから読んだ行）は、ホストに保存済みの設定で送る。
+    if (ports.current && (!session || remote)) return undefined;
+    // ほかのホストに作る会話は、そのホストの既定（prefs）・モデルの一覧・フォルダーで決める（main-controls の composerSelection が選んだホスト）
+    const hostPrefs = hostId ? ports.hostAgents?.prefsOn(hostId) ?? {} : ports.prefs;
+    const prefs = (hostPrefs.backends ? hostPrefs.backends[backend] : hostPrefs) ?? {};
+    const vocab = ports.peekVocab(backend, endpoint ? '' : account, ports.vocabCwd(session, draft), hostId);
     const mode = draft?.mode ?? (draft?.reset ? undefined : session?.nextSettings?.mode)
       ?? (session?.backend === backend ? session.mode : prefs.mode);
     return {
       backend,
       account: account ?? '',
       endpoint: endpoint ?? '',
-      cwd: (draft?.cwd ?? session?.nextSettings?.cwd ?? session?.cwd ?? ports.cwd).trim(),
+      cwd: (draft?.cwd ?? session?.nextSettings?.cwd ?? session?.cwd ?? (hostId ? ports.vocabCwd(null, draft) : ports.cwd)).trim(),
       model: draft?.model ?? (draft?.reset ? '' : session?.nextSettings?.model ?? session?.model ?? (session ? '' : ports.model ?? prefs.model ?? '')),
       effort: draft?.effort ?? (draft?.reset ? '' : session?.nextSettings?.effort ?? session?.effort ?? (session ? '' : ports.effort ?? prefs.effort ?? '')),
       mode: mode ?? (vocab ? ports.selectedMode(session, backend, vocab.modes, draft) : ''),
@@ -159,6 +161,9 @@ export function createChatDelivery(ports) {
 
   async function refreshSendSettings(request, read, { retry, cold, waited, createdSession }) {
     const { sessionId, settings } = request;
+    // ほかのホストの会話: 押した時の設定がそのホストで使えるか、毎回そのホストの一覧で確かめる（手元の一覧で選んだものを送らない）
+    const host = ports.hostOfSession?.(sessionId) ?? 'local';
+    if (ports.hostAgents?.isRemote(host)) return settings?.backend ? remoteSendSettings(settings, await read('backends', {}), host) : settings;
     if (!retry && !cold && !waited && (!settings || settings.backend)) return settings;
     const backends = await read('backends', {});
     const available = (id) => Boolean(id && backends.some(backend => backend.id === id));
@@ -176,6 +181,18 @@ export function createChatDelivery(ports) {
     }
     // 画面に宛先の会話の設定がなければ、ホストに保存された設定で送る。
     return undefined;
+  }
+
+  /**
+   * ほかのホストの会話へ送る設定。エージェントがそのホストに無い（使えない）なら設定を添えず、そのホストに保存された設定で送る。
+   * モデルの一覧を読んであれば、そのホストに無いモデルは外してエージェントの既定で送る
+   */
+  function remoteSendSettings(settings, backends, hostId) {
+    if (!settings?.backend || !Array.isArray(backends)) return settings;
+    if (!backends.some(backend => backend.id === settings.backend && !backend.requiresPlusSignIn)) return undefined;
+    const vocab = settings.model ? ports.peekVocab(settings.backend, settings.endpoint ? '' : settings.account, settings.cwd, hostId) : null;
+    const models = vocab?.models;
+    return models && Object.keys(models).length && !(settings.model in models) && !settings.endpoint ? { ...settings, model: '', effort: '' } : settings;
   }
 
   /**

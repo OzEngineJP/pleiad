@@ -21,7 +21,7 @@ import { holdWorkspaceSwitch } from '../workspace-switch-gate.mjs';
 //     state                         … client の state（読むだけ。current・sessions・runningIds・waitingIds など）
 //     filePreview                   … web/file-preview.mjs の返り。open(ref, element)・openPanel・close・panelOpen
 //     permissionCard(ev, into)      … 承認のカードを入れ物へ描く（client.mjs の permissionCard。質問は質問のカード。決着は resolvePermission と同じ）
-//     openSession(id)               … Chats の会話を開く（Chats のタブへ戻す。委譲の子なら依頼元をメインに、子はモーダルで開く）
+//     openSession(id, { hostId }?)  … Chats の会話を開く（Chats のタブへ戻す。委譲の子なら依頼元をメインに、子はモーダルで開く）。ほかのホストの面で呼ぶと setupChannels がそのホストを添える
 //     openThread(channelId, threadId, { postId }?) … スレッドを開く（postId があれば着いたその投稿へ送って輪を付ける。通知の一覧の飛び先）。setupChannels が足す（部品の openThread へ配る）。呼ぶのは W2（要約の行・「スレッドで返信」）、受けるのは W3
 //     openSidebar()                 … 脇を開く（狭い画面は引き出し）
 //     showMenu(x, y, items, title)  … 右クリックのメニュー（web/ui/components/Menu.tsx と同じ見え方）
@@ -71,9 +71,25 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     : invokeBase(op, args));
   // 今見ている面がほかのホストのものなら、そのホストの id（手元なら null）。部品が「手元の索引・手元の状態を読んでよいか」を決めるのに使う
   host.viewHostId = () => viewHostId;
+  // 今の面から移る口。ほかのホストの面なら、行き先にそのホストを添える（添えないと URL の経路で手元の面として開き直し、読み込みが手元へ行く）
+  host.navigateHere = (address) => host.navigate(viewHostId && !address?.hostId ? { ...address, hostId: viewHostId } : address);
   // 予定の全件（schedule.json の kind: 'send' と 'post'）。client の schedules の出来事のたびに入れ替わる。スレッドの入力欄の上の行が host.schedules() で読む
   let scheduleEntries = [];
   host.schedules = () => scheduleEntries;
+  // ほかのホストの面の会話の行は手元の一覧に無い。行を足してもらう口（手元の一覧を読み直す）は、手元の面でだけ使う
+  const ensureListRowsBase = host.ensureListRows;
+  if (typeof ensureListRowsBase === 'function') {
+    host.ensureListRows = (ids) => (viewHostId && viewHostId !== 'local' ? Promise.resolve(false) : ensureListRowsBase(ids));
+  }
+  // ToDo（スレッド・DM の頭、bot のページ）: ほかのホストの面なら、読み書き・作った会話を開く先をそのホストにする（呼んだ時の面で決める）
+  const todoBase = host.todo;
+  if (typeof todoBase === 'function') {
+    host.todo = (o) => todoBase({
+      ...o,
+      hostId: () => (viewHostId && viewHostId !== 'local' ? viewHostId : null),
+      invokeOn: (hostId, op, args) => host.invokeOn(hostId, op, args),
+    });
+  }
   const controller = new AbortController();
   const { signal } = controller;
   const parts = [];
@@ -82,6 +98,11 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     const got = channel.kind === 'dm' ? null : await host.invokeOn(channel?.hostId, 'bots.list', {});
     return defaultOpenChannelSettings({ host, channel, bots: got?.bots ?? [], returnTo });
   };
+  // 会話を開く口。ほかのホストの面（bot のページの記憶など）から開くときは、そのホストを添える（添えないと手元の同じ id の会話を開く）
+  const openSessionBase = host.openSession;
+  if (typeof openSessionBase === 'function') {
+    host.openSession = (id, opts = {}) => openSessionBase(id, viewHostId && viewHostId !== 'local' && !opts.hostId ? { ...opts, hostId: viewHostId } : opts);
+  }
   // 見ている場所（web/view-address.mjs）。部品が host.noteView で知らせ、Channels の側へ戻ったときに知らせ直せるよう最後の 1 つを持つ
   let lastView = null;
   const noteOuter = host.noteView;
@@ -91,7 +112,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   host.currentView = () => tabs.tab === 'channels' && lastView ? { ...lastView } : null;
   host.isCurrentView = (view) => Boolean(view && tabs.tab === 'channels' && sameView(lastView, view));
   // スレッドを開く口。投稿の要約の行・「スレッドで返信」が呼ぶ（部品の openThread(channelId, threadId)。W3 が受ける。受ける部品が無ければ何も起きない）
-  host.openThread ??= (channelId, threadId, { postId } = {}) => host.navigate({ channelId, threadId, postId });
+  // ほかのホストのチャンネルから開くスレッドは、そのホストのもの。hostId を添えないと URL の経路を通って手元の PC で開き、手元に無いチャンネルとして失敗する
+  host.openThread ??= (channelId, threadId, { postId } = {}) => host.navigate({ channelId, threadId, postId, ...(viewHostId ? { hostId: viewHostId } : {}) });
 
   // ---- 部品の一覧。1 行 = 1 パッケージ。足すのは自分の行だけ（行の間を空けてあるのは、並列の変更が競合しないため）
 
@@ -300,6 +322,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     },
     /** 会話の一覧（state.sessions）が新しくなった（スレッドの文脈メーター・使用量の札を読み直す） */
     sessionsRefreshed() { each('sessionsRefreshed'); },
+    /** 走っている・待っている会話の集合が動いた（チャンネルの画面の印を、脇の行と同時に描き直す。web/channels/feed.mjs） */
+    workChanged() { each('workChanged'); },
     /** WS が戻った（スレッド・DM の ToDo を読み直す。web/channels/thread.mjs・feed.mjs） */
     reconnected() {
       each('reconnected');
@@ -317,9 +341,13 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     /** 右パネルの作業場所の基準。Channels の中の要素でなければ null */
     contextForPanel(anchor) {
       if (!anchor?.closest?.('#channelsView')) return null;
-      for (const part of parts) { const ctx = part.contextForPanel?.(anchor); if (ctx) return ctx; }
-      return { sessionId: null, at: undefined };
+      // hostId: 面のホスト（手元は 'local'）。画像の拡大・保存が、そのホストの口から読む（web/host-media.mjs）
+      const hostId = viewHostId ?? 'local';
+      for (const part of parts) { const ctx = part.contextForPanel?.(anchor); if (ctx) return { ...ctx, hostId }; }
+      return { sessionId: null, at: undefined, hostId };
     },
+    /** 見ている面のホスト（手元は 'local'）。履歴の部品が画像を読むホスト（web/host-media.mjs） */
+    mediaHost: () => viewHostId ?? 'local',
     get tab() { return tabs.tab; },
     setTab(tab, { quiet = false, button } = {}) {
       quietTabChange = quiet;
@@ -436,6 +464,12 @@ export function mountClientChannels(ports) {
   // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/specs/host.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
   const channelHistory = mountChannelHistory($('channelsView'));
   addEventListener('pagehide', event => { if (!event.persisted) channelHistory.dispose(); });
+  // 図・画像・ツールの結果の画像は、見ている面のホストから読む（ほかのホストのチャンネル。web/host-media.mjs）。ほかの描き方は channelHistory のまま
+  let mediaHost = () => 'local';
+  const channelProjection = Object.assign(Object.create(channelHistory), {
+    present: (event, deferred) => channelHistory.present({ ...event, mediaHost: mediaHost() }, deferred),
+    toolImage: (target, props, deferred) => channelHistory.toolImage(target, { ...props, mediaHost: mediaHost() }, deferred),
+  });
   const channelsUi = setupChannels({
     openTocSheet, createTocRowsPresentation, renderOutbox,
     botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, createBotPage, createDeleteConfirmation, createThreadComposer, initialTab: initialNativeRoute?.area,
@@ -454,12 +488,13 @@ export function mountClientChannels(ports) {
     onOpenView: () => { if (narrowView.matches) setDrawer(false); },
     state, filePreview, side, t,
     whenOnline,              // 切れている間、つながり直すのを待つ（入力欄の添付の断片の送り手。web/attach-upload.mjs）
-    openImage: (src, caption, path, origin) => ports.openLightbox(src, caption, path, origin),   // 添付の画像を大きく見る（会話と同じライトボックス）
+    // 添付の画像を大きく見る（会話と同じライトボックス）。ほかのホストの面の画像は、そのホストの口から読む（web/host-media.mjs）
+    openImage: (src, caption, path, origin) => ports.openLightbox(src, caption, path, origin, { hostId: viewHostId ?? 'local' }),
     traceWaitingDraw: (ev, node) => traceWaitingDraw(ev, node, 'thread'),
     // スレッドを開いて最新が見えるまでの印（web/history-open.mjs）。呼ぶときに読む（会話だけの窓では null）
     recordHistoryOpen: () => ports.recordHistoryOpen,
     permissionCard: (ev, into) => (ev.kind === 'question' ? questionCard(ev, into) : permissionCard(ev, into)),   // 質問も同じ口（bot の質問）
-    openSession: (id) => nativeNavigation.open({ sessionId: id }),
+    openSession: (id, { hostId } = {}) => nativeNavigation.open({ sessionId: id, ...(hostId && hostId !== 'local' ? { hostId } : {}) }),
     ensureListRows,
     completionPresenceChanged: () => queueMicrotask(() => ports.channelPresence.report()),
     isForeground: watchingNow,
@@ -528,20 +563,29 @@ export function mountClientChannels(ports) {
     },
     openSidebar: () => setSidebar(true),
     // ToDo（スレッド・DM の頭。web/channels/thread.mjs・feed.mjs）: Chats の会話と同じ部品を、頭・面・入口だけ替えて作る。道具は後から読む（この下の定義より先に呼ばれるので、関数で包む）
+    // o.hostId() … ほかのホストの面ならそのホストの id（手元なら null）。o.invokeOn(hostId, op, args) … そのホストへ送る口（setupChannels が足す）
     todo: (o) => {
+      const remoteHost = () => o.hostId?.() ?? null;
       const inst = createSessionTodo({
         mountControls: mountTodoControls, mountRow: mountTodoRow, createMenu: createTodoMenu, mountCanvas: mountTodoCanvas, mountTabs: mountTodoTabs, mountPage: mountTodoPage, mountEdges: mountTodoEdges, mountMap: mountTodoMap, mountStack: mountTodoStack,
         // 作った会話（ページの「作った会話」・bot の行の「スレッド名 ↗」）: bot のスレッドの会話はそのスレッドへ、それ以外は Chats の会話を開く
         // 一覧を閉じて一部だけ読んでいる間は、行が無いと bot のスレッドの会話を Chats で開いてしまうので、先に行を足してもらう
+        // ほかのホストの面では、手元の一覧（行・名前）を読まず、そのホストの会話として開く
         openSession: async (sessionId) => {
+          const at = remoteHost();
+          if (at) return nativeNavigation.open({ sessionId, hostId: at });
           if (!state.sessions?.some(s => s.id === sessionId)) await ensureListRows([sessionId]);
           const bot = state.sessions?.find(s => s.id === sessionId)?.bot;
           return nativeNavigation.open(bot?.channelId ? { channelId: bot.channelId, ...(bot.threadId ? { threadId: bot.threadId } : {}) } : { sessionId });
         },
-        sessionTitle: (sessionId) => originTitle(state, sessionId),
-        ensureRows: ensureListRows,
+        sessionTitle: (sessionId) => (remoteHost() ? '' : originTitle(state, sessionId)),
+        ensureRows: (ids) => (remoteHost() ? Promise.resolve(false) : ensureListRows(ids)),
         ...o,
-        invoke: conversationSupport.invoke, login: conversationSupport.plusLogin, notify, labelOf, logo: (backend) => backendLogo(backend, ''),
+        invoke: (op, args) => {
+          const at = remoteHost();
+          return at && o.invokeOn ? o.invokeOn(at, op, args) : conversationSupport.invoke(op, args);
+        },
+        login: conversationSupport.plusLogin, notify, labelOf, logo: (backend) => backendLogo(backend, ''),
         // 要素の無い呼び出しは Chats の今の会話に落ちるので、右クリックのメニューと同じく ToDo が開いている会話を渡す
         openLink: (link) => (link.kind === 'url' ? openExternalLink(link.url) : filePreview.open({ path: link.path, line: null }, null, { sessionId: inst.sessionId() ?? undefined })),
         linkMenu: (x, y, link, missing) => filePreview.menu(x, y, { path: link.path, kind: link.kind === 'dir' ? 'directory' : 'file', sessionId: inst.sessionId(), missing }),
@@ -555,8 +599,9 @@ export function mountClientChannels(ports) {
     showChannelMenu,
     showMessageSource,
     showSidebarMenu: (x, y, items, title, opts) => ports.showSidebarMenu(x, y, items, title, opts?.opener, opts?.onClose),
-    renderAssistantMarkdown, renderPresent: (event, sessionId) => historyPresent(event, false, sessionId, channelHistory), projectTool: channelHistory,
+    renderAssistantMarkdown, renderPresent: (event, sessionId) => historyPresent(event, false, sessionId, channelProjection), projectTool: channelProjection,
   }, { legacyEvents: false });
+  mediaHost = channelsUi.mediaHost ?? mediaHost;
 
   return {
     botEnablement, channelsUi,

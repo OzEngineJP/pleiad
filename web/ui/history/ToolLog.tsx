@@ -6,6 +6,7 @@ import { Button } from '../components/Button';
 import { RunningMark } from '../components/RunningMark';
 import { ToolElapsed } from './ToolHeading';
 import { t } from './history-text';
+import { useHostMediaSrc } from './useHostMedia';
 import { diffLines } from '../../tool-change.mjs';
 import { fmt } from '../../i18n.mjs';
 import './tool-log.css';
@@ -160,9 +161,11 @@ export function ToolResultFiles({ files }: { files: { full: string; short: strin
   </>;
 }
 
-export function ToolResultImage({ src, caption, path }: { src: string; caption?: string; path?: string }) {
+export function ToolResultImage({ src, caption, path, mediaHost }: { src: string; caption?: string; path?: string; mediaHost?: string | null }) {
   const html = path ? whereHtml(path) : '';
-  return <><img src={src} alt={caption || t('timeline.result.generatedImage')} loading="lazy" data-file-path={path} />
+  // ほかのホストの会話の /local-file の画像は、その会話のホストから読む（手元は src のまま。web/host-media.mjs）
+  const hosted = useHostMediaSrc(src, { hostId: mediaHost ?? null });
+  return <><img src={hosted.src} alt={caption || t('timeline.result.generatedImage')} loading="lazy" data-file-path={path} />
     {path && <div ref={node => { if (node) mountRenderedMarkdown(node, html); }} />}</>;
 }
 

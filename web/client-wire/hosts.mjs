@@ -4,6 +4,7 @@ import { createTransport } from '../transport.mjs';
 import { createHostConnections, resolveConversation } from '../host-connection.mjs';
 import { createDesktopHostConnection } from '../desktop-host-transport.mjs';
 import { createHostRouter } from '../host-router.mjs';
+import { installHostMedia } from '../host-media.mjs';
 import { hostStatusText } from '../workspace-hosts.mjs';
 import { t } from '../i18n.mjs';
 import { savedEvent } from '../saved-text.mjs';
@@ -53,6 +54,8 @@ export function wireHosts({ protocolVersion }) {
           const instance = connection.ready?.hostInstance;
           if (instance) app.approvals?.connectHost?.(hostId, instance);
           app.hostStartup?.hostCapabilities?.(null, hostId).catch(() => {});
+          // つなぎ直したホストのエージェントの一覧は読み直す（入れた・直したエージェントを入力欄に出す。web/host-agents.mjs）
+          app.hostAgents?.forget(hostId);
           declareMainWatch(hostId, (command, args) => connection.command(command, args));
         } else if (state !== 'ready' && prevState === 'ready') {
           app.approvals?.disconnectHost?.(hostId);
@@ -149,6 +152,8 @@ export function wireHosts({ protocolVersion }) {
     get generation() { return app.hostRouter.generationFor(); },
   };
   app.fetchHost = app.hostRouter.fetchForSession;
+  // ほかのホストの会話の画像・提示の本文（/local-file・/present-body）を、その会話のホストから読む（web/host-media.mjs）
+  installHostMedia(app.hostRouter);
   addEventListener('pagehide', event => { if (!event.persisted) app.hostConnections.closeAll(); });
 }
 

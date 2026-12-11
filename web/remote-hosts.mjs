@@ -309,7 +309,7 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
       const acts = el('div', 'rm-acts');
       if (line.canOpen) {
         const opening = busy.has(host.hostId);
-        const open = button(opening ? t('settings.remote.hosts.opening') : t('settings.remote.hosts.open'), () => openHost(host.hostId, { via: host.via }), 'btn btn-primary');
+        const open = button(opening ? t('settings.remote.hosts.opening') : t('settings.remote.hosts.open'), () => openHost(host.hostId, { via: host.via, cloud: host.cloud === true }), 'btn btn-primary');
         open.dataset.fk = 'open';
         open.disabled = opening;
         acts.append(open);

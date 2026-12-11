@@ -152,7 +152,7 @@ export function paintRunChip(chip, { bot, run, models, backendLabel }) {
 /** bot のページの「動かし方」を開く（bot のページ側が host.botFocus を 1 度だけ読む。web/ui/channels/BotPage.tsx） */
 export function openBotRun(host, botId) {
   host.botFocus = { botId, section: 'run' };
-  host.navigate({ kind: 'bot', id: botId });
+  (host.navigateHere ?? host.navigate)({ kind: 'bot', id: botId });   // ほかのホストのスレッドからは、そのホストの bot へ
 }
 
 // ---------------------------------------------------------------- 使用量の上限の知らせ（Post.notice）

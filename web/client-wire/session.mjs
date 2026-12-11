@@ -65,6 +65,7 @@ export function wireSession() {
     worktreeNextText: app.worktreeNextText, capsOf: app.capsOf, conversationRequests: app.conversationRequests,
     get syncTopbar() { return app.syncTopbar; }, get syncWorkResume() { return app.syncWorkResume; },
     get applySessionListDelta() { return app.applySessionListDelta; }, get shellComposer() { return app.shellComposer; },
+    get openRemote() { return app.openRemote; },
     get paintWorktreeLines() { return app.paintWorktreeLines; }, get scheduleSessionPaint() { return app.scheduleSessionPaint; },
     get controls() { return app.controls; }, get belongsHere() { return app.belongsHere; },
     get isRunningHere() { return app.isRunningHere; }, get compatEndpoints() { return app.compatEndpoints; },
@@ -202,6 +203,8 @@ export function wireSession() {
   app.mainConversationSelection = createMainConversationSelection({
     state: app.state, uiStore: app.uiStore, runtime: app.runtime, draftView: app.draftView, activeBackendId: app.activeBackendId,
     mainHostId: () => app.mainHostId?.() ?? 'local',
+    // ほかのホストに作る会話のエージェントの一覧（web/host-agents.mjs）とホーム（READY の homeDir）
+    get hostAgents() { return app.hostAgents; }, get hostConnections() { return app.hostConnections; },
     presetDraftHost: (hostId) => app.presetDraftHost?.(hostId),
     noteSessionHost: app.noteSessionHost,
     hostOfSession: (id) => app.hostRouter?.hostOfSession(id) ?? 'local',

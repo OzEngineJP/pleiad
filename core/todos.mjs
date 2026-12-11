@@ -135,11 +135,12 @@ function setDetails(item, input, checkTask = () => {}, at = Date.now()) {
 }
 
 const taskProblems = new Set(['failed', 'cancelled', 'interrupted']);
+/** 項目に写した委譲の状態（external の taskStatus・taskWaiting）が、今の委譲と違うか */
+const taskMoved = (details, task) => Boolean(task) && (details?.taskStatus !== task.status || Boolean(details?.taskWaiting) !== task.humanWaiting);
 function applyTask(item, task) {
-  const details = item.external;
+  if (!taskMoved(item.external, task)) return false;
   const { status, humanWaiting } = task;
-  if (details.taskStatus === status && Boolean(details.taskWaiting) === humanWaiting) return false;
-  item.external = { ...details, taskStatus: status, taskWaiting: humanWaiting };
+  item.external = { ...item.external, taskStatus: status, taskWaiting: humanWaiting };
   if (status === 'completed') item.status = 'done';
   else if (item.status !== 'done' && (status === 'running' || status === 'cancelling' || taskProblems.has(status) || humanWaiting)) item.status = 'doing';
   return true;
@@ -268,7 +269,8 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
   function syncItem(scope, item) {
     if ((scope.kind !== 'session' && scope.kind !== 'thread') || !item.external?.taskId) return false;
     const task = taskOf(item.external.taskId);
-    return ownsTask(scope, task) && applyTask(item, task);
+    // 持ち主の判定（thread は会話の bot の記録を DB から引く）は、写しが古い項目だけ。写し終えた項目は何度呼ばれても DB を読まない
+    return taskMoved(item.external, task) && ownsTask(scope, task) && applyTask(item, task);
   }
 
   /** changes を並び（写し）に順に当てて、新しい並びと changed を返す（update と、remove のつなぎ直しが共用） */
@@ -325,9 +327,16 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
     removeBot(botId) {
       open().removeBot(scopeOf({ kind: 'bot', id: botId }).id);
     },
+    /**
+     * 結んだ委譲の状態を項目へ写す（委譲が動くたびにサーバーが呼ぶ）。結んだ項目を 1 回の問い合わせで見て、
+     * 写しが古い項目のある持ち主だけを読み直して書く（ほとんどの呼び出しでは、どの持ち主も読み直さない）
+     */
     syncTasks() {
-      for (const { kind, id } of open().linkedScopes()) {
-        const scope = { kind, id };
+      const stale = new Map();
+      for (const { scope, external } of open().linkedItems()) {
+        if (taskMoved(external, taskOf(external?.taskId))) stale.set(`${scope.kind}\n${scope.id}`, scope);
+      }
+      for (const scope of stale.values()) {
         const { items } = read(scope);
         const previous = items.map(t => ({ ...t }));
         const changed = [];

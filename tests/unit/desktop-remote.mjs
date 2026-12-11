@@ -144,15 +144,14 @@ export default async function (t) {
     const local = runPreload('preload.cjs');
     const hosts = local.exposed.plyDesktop?.hosts;
     const hostConns = local.exposed.plyDesktop?.hostConnections;
-    t.ok('ローカルの窓: 同じ PC のブリッジと ほかの PC へ・ホストごとの口・移行措置の別窓入口を出し、plyRemote・旧一覧入口は出さない',
+    t.ok('ローカルの窓: 同じ PC のブリッジと ほかの PC へ・ホストごとの口を出し、plyRemote・旧窓入口は出さない',
       typeof local.exposed.plyDesktop?.chooseFolder === 'function' && typeof local.exposed.plyDesktop.update === 'function'
-      && !('openRemoteHosts' in local.exposed.plyDesktop) && typeof local.exposed.plyDesktop.openRemoteSession === 'function' && !('plyRemote' in local.exposed)
+      && !('openRemoteHosts' in local.exposed.plyDesktop) && !('openRemoteSession' in local.exposed.plyDesktop) && !('plyRemote' in local.exposed)
       && ['init', 'list', 'pair', 'cancelPair', 'open', 'rename', 'remove', 'onCode', 'onChange'].every(k => typeof hosts?.[k] === 'function')
       && !('openCloud' in (hosts ?? {})) && !('onOpen' in (hosts ?? {}))
       && ['open', 'close', 'http', 'onStatus'].every(k => typeof hostConns?.[k] === 'function'));
     hosts.pair('pleiad://pair?x');
-    local.exposed.plyDesktop.openRemoteSession(HOST_ID, 'sess-child');
-    t.ok('ペアリングと子の会話を別窓で開く口', local.invoked.map(s => s[0]).join() === 'pleiad:hosts-pair,pleiad:open-remote-session');
+    t.ok('ペアリングの口', local.invoked.map(s => s[0]).join() === 'pleiad:hosts-pair');
   }
 
   // ---------------------------------------------------------------- ほかの PC へ の一覧の行
@@ -458,8 +457,9 @@ ${emitSource}`, context);
       try {
         const { hosts } = await h.invokeIpc('pleiad:hosts-list', h.localWin);
         t.ok('クラウドのホストも Plus のホストの一覧に出す（1 画面から選べる）', hosts.some(row => row.hostId === hostId1) && hosts.some(row => row.hostId === hostId2), JSON.stringify(hosts));
-        t.ok('クラウド専用の窓開く・Jump/Dock IPC は登録せず、子の会話を別窓で開く IPC は残す',
-          !h.ipcHandles.has('pleiad:hosts-open-cloud') && !h.ipcHandles.has('pleiad:open-remote-hosts') && h.ipcHandles.has('pleiad:open-remote-session'));
+        t.ok('登録済みのクラウドの行には cloud の印が残り、設定の「開く」が起こす対象を分かる', hosts.find(row => row.hostId === hostId1)?.cloud === true, JSON.stringify(hosts));
+        t.ok('クラウド専用の窓開く・Jump/Dock IPC は登録しない',
+          !h.ipcHandles.has('pleiad:hosts-open-cloud') && !h.ipcHandles.has('pleiad:open-remote-hosts') && !h.ipcHandles.has('pleiad:open-remote-session'));
         const plusOpen = await h.invokeIpc('pleiad:hosts-open', h.localWin, 'zzzzzzzzzzzzzzzzzzzzzzzzzz');
         t.ok('Plus ホストも移行措置の別窓で開ける', plusOpen?.ok === true && h.createdWindows.length === 1
           && h.createdWindows[0].webContents.mainFrame.url.includes('token=tok-zzzzzzzzzzzzzzzzzzzzzzzzzz'), JSON.stringify(plusOpen));
@@ -469,15 +469,29 @@ ${emitSource}`, context);
       } finally { h.cleanup(); }
     }
 
-    // 1a-0. 子の会話を開く入口は、ホストの別窓を open=<sessionId> 付きで開く
+    // 1a-0a. 自前の中継の PC では、クラウドの状態を尋ねずに別窓を開く（Plus の失敗や遅さで止めない）
     {
-      const h = setupHarness();
+      const calls = [];
+      let releaseCloud = null;
+      const cloudRequest = new Promise(resolve => { releaseCloud = resolve; });
+      const h = setupHarness({ workerRequest: kind => {
+        calls.push(kind);
+        if (kind === 'plus-cloud') return cloudRequest;
+        return Promise.resolve(null);
+      } });
       try {
-        const opened = await h.invokeIpc('pleiad:open-remote-session', h.localWin, hostId1, 'sess-child');
-        t.ok('子の会話を見る入口は、そのホストの別窓を会話付きで開く',
-          opened?.ok === true && h.createdWindows.length === 1 && h.createdWindows[0].webContents.mainFrame.url.includes('&open=sess-child'),
-          JSON.stringify({ opened, url: h.createdWindows[0]?.webContents.mainFrame.url }));
-      } finally { h.cleanup(); }
+        let opened = null;
+        const opening = h.invokeIpc('pleiad:hosts-open', h.localWin, hostId1).then(r => { opened = r; });
+        await new Promise(resolve => setImmediate(resolve));
+        await new Promise(resolve => setImmediate(resolve));
+        t.ok('自前の中継の PC はクラウドの状態を待たずに開ける', opened?.ok === true && h.createdWindows.length === 1, JSON.stringify(opened));
+        t.ok('自前の中継の PC を開くときは plus-cloud を呼ばない', !calls.includes('plus-cloud'), JSON.stringify(calls));
+        releaseCloud({ cloud: { visible: false } });
+        await opening;
+      } finally {
+        releaseCloud({ cloud: { visible: false } });
+        h.cleanup();
+      }
     }
 
     // 1a-0b. 設定の「開く」は人の操作なので、止まっているクラウドは起こしてから別窓を開く

@@ -12,10 +12,16 @@ import { createMainControls } from '../composer/main-controls.mjs';
 import { createChatAttachments } from '../composer/chat-attachments.mjs';
 import { createConversationDelivery, createConversationSchedules, createConversationWrites } from '../generated/react.mjs';
 import { endpointOf } from '../agent-connections.mjs';
+import { createOpenRemoteSession } from '../open-remote-session.mjs';
 import { app } from '../client-app.mjs';
 
 export function wireComposer() {
   app.workComposer = null;   // 子の会話のモーダルの入力欄（web/composer/work-composer.mjs。下の操作の節で作る）
+  // ほかのホストで開いている会話の行（入力欄のエージェント・モデルなど）。開いている 1 つだけをそのホストから読む
+  app.openRemote = createOpenRemoteSession({
+    request: (command, args) => app.requestHost(command, args),
+    changed: (id) => { if (app.sessionAccess.currentId() === id) app.syncTopbar?.().catch(() => {}); },
+  });
   // 第2組の配線。後で初期化・更新される値は、操作が呼ばれた時点で読む。
   app.composerPorts = {
     get $() { return app.$; },
@@ -82,6 +88,8 @@ export function wireComposer() {
     get hostConnections() { return app.hostConnections; },
     get hostTransport() { return app.hostTransport; },
     get requestHost() { return app.requestHost; },
+    get hostAgents() { return app.hostAgents; },
+    get openRemote() { return app.openRemote; },
     get mainHostId() { return app.mainHostId; },
     get placeHold() { return app.placeHold; },
     ownHostId: () => app.ownHostId?.() ?? '',

@@ -191,6 +191,12 @@ CREATE TABLE IF NOT EXISTS channel_thread_reads_by (
   PRIMARY KEY (uid, thread_key)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS channel_thread_reads_by_channel ON channel_thread_reads_by (channel_id);
+-- Partial covering index over the conversations' bot records (session_fields rows with field 'bot'). It also holds the value, so the
+-- queries that find conversations by bot and thread (todoTable's threadSessions and concernSession) never read the table, which grows to
+-- hundreds of MB (compaction records and so on); without it every call scanned all rows and blocked the event loop for tens to hundreds of ms.
+-- Not an expression index: one malformed JSON row would make json_extract throw, the index could not be built and the ToDo tables would fail
+-- to open. Existing data stores get it the next time they are opened (the format number is not bumped).
+CREATE INDEX IF NOT EXISTS session_fields_bot ON session_fields (session_id, value) WHERE field = 'bot';
 `;
 /**
  * 会話の ToDo。持ち主は scope_kind・scope_id（今は 'session' と会話の ID だけ。後でプロジェクト・外のツールの
@@ -786,9 +792,13 @@ export function todoTable(db) {
         }
       });
     },
-    /** 委譲（taskId）を結んだ項目のある持ち主。thread の一覧も含む（会話ごとではない） */
-    linkedScopes() {
-      return prepared(db, "SELECT DISTINCT scope_kind AS kind, scope_id AS id FROM todos WHERE json_extract(external, '$.taskId') IS NOT NULL").all();
+    /**
+     * 委譲（taskId）を結んだ項目の持ち主と external（[{ scope: { kind, id }, external }]）。thread の一覧も含む（会話ごとではない）。
+     * 委譲が動くたびに読むので、項目の全部の列や持ち主ごとの並びは読まない（core/todos.mjs の syncTasks が、写しが古い持ち主だけ読み直す）
+     */
+    linkedItems() {
+      return prepared(db, "SELECT scope_kind, scope_id, external FROM todos WHERE json_extract(external, '$.taskId') IS NOT NULL").all()
+        .map(r => ({ scope: { kind: r.scope_kind, id: r.scope_id }, external: parseJson(r.external, null) }));
     },
     rev(kind, id) { return Number(prepared(db, 'SELECT rev FROM todo_scopes WHERE scope_kind = ? AND scope_id = ?').get(kind, id)?.rev ?? 0); },
     /** 持ち主の項目をまとめて書き替え、版を 1 つ上げる（1 つのトランザクション）。新しい版を返す */

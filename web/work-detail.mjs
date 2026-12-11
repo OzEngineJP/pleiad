@@ -728,16 +728,9 @@ export function createClientWorkDetail(dependencies) {
    * （web/stream-messages.mjs。Antigravity はターンが終わるまで履歴に何も書かない）。
    * watch は付けない（付けると、この接続がメインパネルで見ている会話が子へ書き換わる）
    */
-  /** ホストの子の会話を開く。デスクトップでは移行措置の別窓を使い、それが無い画面では 1 つの画面で開く */
+  /** ホストの子の会話を、1 つの画面でそのホストの会話として開く */
   function openOnHost(item) {
     if (window.plyRemote || !item.remoteSessionId || !item.host?.hostId) return;
-    const view = window.plyDesktop?.openRemoteSession;
-    if (view) {
-      view(item.host.hostId, item.remoteSessionId)
-        .then((r) => { if (r && r.ok === false) detailNote(t('chat.approval.relay.viewChildFailed', { error: r.message ?? '' })); })
-        .catch((e) => detailNote(t('chat.approval.relay.viewChildFailed', { error: e?.message ?? '' })));
-      return;
-    }
     if (dependencies.$('workDialog')?.open) dependencies.$('workDialog').close();
     void dependencies.openConversation?.(item.remoteSessionId, { hostId: item.host.hostId });
   }
