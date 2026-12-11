@@ -566,6 +566,8 @@ const SUITES = [
   // 夜の整理の設定は bot ごと（bot.memory）: 1 つでも ON なら ON・全部止めたら paused・時刻は最早・ON でない bot には書かない
   './unit/memory-learn-bots.mjs',
   './unit/memory-learn-slots.mjs',
+  // 夜の整理の使用量の上限は上限に当たった組だけを待たせ、上限は停止にしない・課金の停止は解かない
+  './unit/memory-learn-limit-scope.mjs',
   // 委譲の画面の 1 回の組み立てで、同じエージェントのモデル一覧は 1 回だけ引く（偽の Devin の起動回数で確かめる）
   './unit/server-delegation-models-share.mjs',
   './unit/server-delegation-effort.mjs',

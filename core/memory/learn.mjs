@@ -90,6 +90,7 @@ const SORT_NIGHT_ITEMS = SORT_NIGHT_BATCHES * SORT_BATCH_ITEMS;
 /**
  * 一時エラーとして自動再試行してよい失敗の回数の上限（halted へ。memory_state に残り、明示の「もう一度」か再有効化まで動かない）。
  * 使用量の上限（LIMITED）だけは使い切っても halted にせず、解除の時刻か次の晩まで間を空ける。
+ * 払い先×接続先の組が複数あるときは、上限に当たった組だけの待ち（limitWaits）にして、ほかの組は続ける。全部の組が上限のときだけ全体の failure に入れる。
  * learner turn の失敗は元の認証理由を持たないので、認証エラーかどうかで分けない。**確証のある一時エラーの許可リストだけ**
  * 再試行し、それ以外（分類不能な失敗）は 1 回で halted（自動再試行しない）
  */
@@ -120,14 +121,18 @@ const LIMITED = 'learner turn: limited';
 /** 上限の失敗を作る。backend の上限の印（backendLimit）の解除時刻を引き継ぐ（文は backend の生の文でなく、許可リストの形にそろえる） */
 const limitedError = (resetsAt = null) => markLimit(new Error(LIMITED), { resetsAt });
 /**
- * 上限で立った停止か。今の版は上限で止めないが、前の版は、回数を使い切った `learner turn: limited` と、
- * 1 枠だけの呼び出し（askFixed）が素通しした backend の上限の生の文（例: Codex の "You've hit your usage limit…"）で止めていた。
- * どちらも上限が戻れば走れるので、ラッチとして持ち続けない（runIfDue で解く）。自分が投げた learner の文は、上限の形だけを上限とみなす
+ * 上限の印（backendLimit）の無い backend の生の文のうち、使用量の上限と読めるもの（例: Codex の "You've hit your usage limit…"）。
+ * 払いの止まり方（insufficient_quota・"exceeded your current quota" など。待っても戻らない）と、原因の決められない 429（"Too Many Requests"・"rate limit"）は
+ * 含めない（今までどおり停止にする）。自分が投げた learner の文は見ない。
+ * 今の版は、失敗を記録する前に limitOfFailure でこの形も LIMITED にそろえるので、上限で停止（halted）は作らない。
+ * したがってこの形の停止が残っているなら、前の版が立てたもの（limitHalt。runIfDue で解く）
  */
-const LIMIT_TEXT = /\b(?:usage|rate) limit\b|\bquota\b|\btoo many requests\b/i;
+const LIMIT_TEXT = /\busage limit\b/i;
+const rawLimitText = (message) => !message.startsWith('learner') && LIMIT_TEXT.test(message);
+/** 前の版が上限で立てた停止か。前の版は、回数を使い切った `learner turn: limited` と、askFixed が素通しした上限の生の文で止めていた */
 const limitHalt = (halted) => {
   const message = String(halted?.message ?? '');
-  return message === LIMITED || (!message.startsWith('learner') && LIMIT_TEXT.test(message));
+  return message === LIMITED || rawLimitText(message);
 };
 const BILLING_STOP_CODES = new Set([
   'workspace_unavailable',
@@ -157,6 +162,17 @@ const isBillingStop = (error) => {
       || (typeof error.code === 'string' && (BILLING_STOP_CODES.has(error.code) || /^pc_[a-z0-9_]+$/.test(error.code)));
   }
   return false;
+};
+/**
+ * 失敗が使用量の上限なら { resetsAt }（解除の時刻。分からなければ null）、そうでなければ null。
+ * backend の上限の印（backendLimit）か、自分で投げた LIMITED か、印の無い上限の生の文。払い先の断り（isBillingStop）は上限に含めない
+ */
+const limitOfFailure = (error) => {
+  if (isBillingStop(error)) return null;
+  const mark = limitOf(error);
+  if (mark) return mark;
+  const message = String(error?.message ?? error ?? '');
+  return message === LIMITED || rawLimitText(message) ? { resetsAt: null } : null;
 };
 /** 断りの理由を表す短いコード（画面・状態へ出してよい形だけ。読めない形の文字列はそのまま出さず、状態コードに置き換える） */
 const refusalCodeOf = (error) => {
@@ -274,7 +290,9 @@ const timeOf = (value) => { const n = typeof value === 'number' ? value : Date.p
 // （count は予定の回の数。同じ回を毎分数えない）・失敗 failure { at, message, count, retryAt }。成功で skip と failure を消す。
 // billingSkips は、払い先が理由で飛ばしている群の記録 { '<払い先の鍵>\0<接続先 id>': { kind: 'personal'|'org', code, since } }（旧版の '<払い先の鍵>' も読む。
 // status() には鍵を出さず、種類ごとの数・断りのコード・飛ばし始めた時刻だけを billingSkipped として返す。投稿の本文・秘密は持たない）
-const emptyStatus = () => ({ lastResult: null, skip: null, failure: null, halted: null, billingSkips: null });
+// limitWaits は、使用量の上限に当たった組の待ち { '<払い先の鍵>\0<接続先 id>': { at, until } }（billingSkips と同じ組の鍵）。until まで、その組の整理・要約だけを呼ばない
+// （ほかの組は続ける）。全部の組が上限のときだけ、全体の failure に入れる。「もう一度」（learnNow）で消える
+const emptyStatus = () => ({ lastResult: null, skip: null, failure: null, halted: null, billingSkips: null, limitWaits: null });
 const emptyState = () => ({ version: 1, cursor: { sessions: {}, posts: {} }, botCursors: {}, legacyPayers: {}, lastRunAt: 0, status: emptyStatus() });
 const cleanTime = (value) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value ?? '') ? value : DEFAULT_LEARN_AT;
 const ADOPTION = /採用|その案で|その方針で|それで(?:進め|お願い)|その通り|そうしてください|それに(?:しよう|します)|\b(?:I accept|let's use that|go with that|approved|adopt that)\b/i;
@@ -554,28 +572,45 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     return [...groups.values()];
   }
 
+  /**
+   * 使用量の上限の待ちを持つ組の鍵（払い先×接続先。billingSkips と同じ鍵）。接続先を固定した bot（memory.backend）の組だけ。
+   * 候補を自動で切り替える bot は null: 上限は slot ごと（host.botSlots）に持ち、組の待ちで先に飛ばさない（同じ接続先を固定した bot の上限で、切り替えられる bot まで止めない）。
+   * host.botSlots が無いときは切り替える仕組みが無いので、接続先は固定と同じ
+   */
+  const limitKeyOf = (prefs, botId, billing) => {
+    const backend = backendOfBot(prefs, botId);
+    return backend || !host.botSlots ? refusalKey(billingKey(billing), backend || defaultBackendId(prefs)) : null;
+  };
+
   async function resolvePayers(learnBots, prefs) {
     if (!learnBots) return null;
     const cache = new Map();
     const payers = new Map();
     const groups = new Map();
     const payerBackends = new Set();
+    const limitKeys = new Set();
     const botPayer = new Map();
     const botGroup = new Map();
+    const botKey = new Map();
     for (const botId of learnBots.keys()) {
       const billing = await botBilling(botId, learnBots, cache);
       const payerKey = billingKey(billing);
       const backend = backendOfBot(prefs, botId);
       const backendId = backend || defaultBackendId(prefs);
       const key = refusalKey(payerKey, backendId);
+      // 同じ払い先×接続先でも、固定の bot と自動で切り替える bot は別の組（id）にする。断り・カーソルの鍵（key）は今までどおり
+      const limitKey = limitKeyOf(prefs, botId, billing);
+      const id = limitKey ? key : `${key}\0auto`;
       botPayer.set(botId, payerKey);
-      botGroup.set(botId, key);
+      botGroup.set(botId, id);
+      botKey.set(botId, key);
       if (!payers.has(payerKey)) payers.set(payerKey, { key: payerKey, billing });
-      if (!groups.has(key)) groups.set(key, { key, payerKey, billing, backend, backendId, botIds: [] });
-      groups.get(key).botIds.push(botId);
+      if (!groups.has(id)) groups.set(id, { id, key, payerKey, billing, backend, backendId, pinned: Boolean(limitKey), botIds: [] });
+      groups.get(id).botIds.push(botId);
       payerBackends.add(key);
+      if (limitKey) limitKeys.add(limitKey);
     }
-    return { payers, groups, payerBackends, botPayer, botGroup };
+    return { payers, groups, payerBackends, limitKeys, botPayer, botGroup, botKey };
   }
 
   async function collect(scope = null, { cursor = state.cursor, groupKey = null, groupBots = null, botGroup = null, botCursors = null, sessionsList = null, channelList = null } = {}) {
@@ -812,7 +847,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       if (e?.code === INTERNAL_UNAVAILABLE) return { unusable: INTERNAL_UNAVAILABLE };
       // 上限の印（backendLimit）は枠へ記録して次の候補へ進む。記録できない（解除時刻がもう過ぎている）ときも上限として次へ進む
       // （ふつうの失敗にすると、上限なのに停止 halted になる）
-      const limit = limitOf(e);
+      // 印の無い上限の生の文も上限として見分ける（limitOfFailure）。見分けないと、上限なのに許可リスト外で停止（halted）になる
+      const limit = limitOfFailure(e);
       if (!limit) throw e;
       return { limited: { until: host.botSlots.limited({ ...slot, resetsAt: limit.resetsAt, window: limit.window }) } };
     }
@@ -852,9 +888,9 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     try {
       out = await host.internalCall({ kind, backend, prompt, model, effort, mode, cwd, locale: locale(), ...(billing ? { billing } : {}) });
     } catch (e) {
-      // 上限の印（backendLimit）は、候補を切り替えるとき（askSlot）と同じ見分けで上限の一時エラーにそろえる。
+      // 上限（印、または印の無い上限の生の文）は、候補を切り替えるとき（askSlot）と同じ見分けで上限の一時エラーにそろえる。
       // 生の文のまま投げると許可リストに当たらず、1 回で停止（halted）になり、上限が戻っても走らなかった
-      const limit = limitOf(e);
+      const limit = limitOfFailure(e);
       if (limit) throw limitedError(limit.resetsAt);
       throw e;
     }
@@ -1076,6 +1112,9 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const human = posts.filter((p) => p.author?.kind === 'human' && !p.taint && !p.deletedAt && p.text?.trim());
     if (!human.length) return null;
     const billing = await botBilling(botId, prefs.learnBots ?? null);
+    // 夜の整理と同じ組の鍵（接続先を固定した bot だけ。候補を自動で切り替える bot は、slot の上限が持つ）。この組が使用量の上限で待っている間は、要約も呼ばない
+    const limitKey = limitKeyOf(prefs, botId, billing);
+    if (limitKey && limitWaitOf(limitKey)) return null;
     const items = human.map((p) => ({ kind: 'post', channelId, threadId, postId: p.id, text: p.text, at: p.at ?? 0 }));
     const existing = (await memory.list()).filter((e) => e.layer === botId && e.tier !== 'archive');
     const transcript = posts.filter((p) => !p.taint && !p.deletedAt && p.state !== 'working' && p.text?.trim()
@@ -1097,7 +1136,19 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       if (e?.stopped) return null;
       // 払い先が理由のときは、この bot の要約だけを飛ばす（learner と共有の halted は立てない）
       if (isBillingStop(e)) return null;
-      if (genOf(await readPrefs()) === gen) await recordFailure(e, gen);   // 夜の整理と同じ停止状態へ（許可リスト以外は即 halted）
+      if (genOf(await readPrefs()) === gen) {
+        const limit = limitOfFailure(e);
+        if (limit) {
+          // 使用量の上限は、この bot の組（払い先×接続先）だけ待たせる。全体の failure に入れると、別の組の夜の整理まで解除の時刻まで止まる。
+          // 自動で切り替える bot は待ちを持たない（切り替え先の slot が持つ。ここで持つと、同じ接続先を固定した別の bot まで止まる）
+          if (limitKey) {
+            const at = now();
+            const wait = { at, until: await limitUntil(limit.resetsAt, at) };
+            state.status = { ...state.status, limitWaits: { ...state.status.limitWaits, [limitKey]: wait } };
+            await save().catch((err) => log('could not save status:', err.message));
+          }
+        } else await recordFailure(e, gen);   // 夜の整理と同じ停止状態へ（許可リスト以外は即 halted）
+      }
       throw e;
     }
     return {
@@ -1113,6 +1164,28 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
   }
 
   const retryDelay = (count) => Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** Math.max(0, count - 1));
+
+  /** その組（払い先×接続先）が使用量の上限で待っているなら、その待ち { at, until }。待ち終えていれば null */
+  const limitWaitOf = (key) => {
+    const wait = state.status.limitWaits?.[key];
+    return wait && Number.isFinite(wait.until) && wait.until > now() ? wait : null;
+  };
+  /** 上限に当たった組の待ちの終わり。解除の時刻が分かればその時刻、分からなければ次の晩の整理の時刻（待てば戻る上限を毎回呼び直さない） */
+  async function limitUntil(resetsAt, at = now()) {
+    if (Number.isFinite(resetsAt) && resetsAt > at) return resetsAt;
+    const time = cleanTime((await readPrefs().catch(() => ({}))).memoryLearnAt);
+    return nextFireAt({ kind: 'daily', at: time }, at);
+  }
+  /** いま待っている組の待ちを残し、この実行で新しく上限に当たった組（limitedNow）を足す。使われなくなった組・待ち終えた組は外す */
+  function nextLimitWaits({ limitedNow, resolved }) {
+    const at = now();
+    const next = {};
+    for (const [key, wait] of Object.entries(state.status.limitWaits ?? {})) {
+      if (Number.isFinite(wait?.until) && wait.until > at && resolved?.limitKeys.has(key)) next[key] = wait;
+    }
+    for (const [key, wait] of limitedNow) next[key] = wait;
+    return Object.keys(next).length ? next : null;
+  }
 
   /** いまの保存値で、gen の世代の実行が書き込みを続けてよいか（OFF・停止・短時間の OFF→ON による世代替わりを拾う） */
   async function mayWrite(gen) {
@@ -1130,8 +1203,10 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
    *  使用量の上限（LIMITED）は回数を使い切っても halted にせず、解除の時刻の後か次の晩に試し直す（上限は待てば戻る）。
    *  gen は止まった実行の世代（再有効化＝今の世代との違いで見る） */
   async function recordFailure(e, gen = null) {
-    const message = String(e?.message ?? e).slice(0, ERROR_MAX);
-    const limited = message === LIMITED;
+    // 使用量の上限（印、または印の無い上限の生の文）は LIMITED にそろえる（生の文のままだと許可リストに当たらず、待てば戻る上限で停止を作る）
+    const limit = limitOfFailure(e);
+    const limited = Boolean(limit);
+    const message = limited ? LIMITED : String(e?.message ?? e).slice(0, ERROR_MAX);
     // 上限とほかの一時エラーは別に数える（上限が続いた後の 1 回の形の失敗で、すぐ止めない）
     const previous = state.status.failure;
     const count = (previous && Boolean(previous.limited) === limited ? previous.count ?? 0 : 0) + 1;
@@ -1142,14 +1217,14 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const alreadyHalted = Boolean(state.status.halted);
     let retryAt = at + retryDelay(count);
     if (limited) {
-      const resetsAt = limitOf(e)?.resetsAt;
+      const resetsAt = limit.resetsAt;
       const reset = Number.isFinite(resetsAt) && resetsAt > at ? resetsAt : null;
       // 回数のうちは間隔を空けて（解除の時刻が分かればその後に）。使い切ったら、解除の時刻か、分からなければ次の晩
       retryAt = count < MAX_FAILURES ? Math.max(retryAt, reset ?? 0)
         : reset ?? nextFireAt({ kind: 'daily', at: cleanTime((await readPrefs().catch(() => ({}))).memoryLearnAt) }, at);
     }
     state.status = { ...state.status,
-      failure: halted ? null : { at, message, count, retryAt, ...(limited ? { limited: true } : {}) },
+      failure: halted ? null : { at, message, count, retryAt, ...(limited ? { limited: true } : {}), ...(limited && Array.isArray(e?.groups) ? { groups: e.groups } : {}) },
       // 停止はラッチ。別経路で既に止まっている間に来た遅い一時エラーで halted を null に戻さない
       halted: halted ?? state.status.halted ?? null };
     await save().catch((err) => log('could not save status:', err.message));
@@ -1214,6 +1289,11 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       const deferred = new Set();
       const refused = new Map();      // この実行で払い先が断った群: 払い先×接続先の鍵 → 断りのコード
       const visited = new Set();      // この実行で実際に問い合わせて通った払い先×接続先の鍵（飛ばした記録から外す）
+      const limitedNow = new Map();   // この実行で使用量の上限に当たった、接続先を固定した組: 鍵 → { at, until }（その組だけを待たせる。ほかの組は続ける）
+      const limitedIds = new Set();   // この実行で上限に当たった組の id（自動で切り替える組も含む。待ちは持たない: slot の上限が持つ）
+      const openEnded = new Set();    // limitedNow のうち、解除の時刻が分からない組の鍵
+      const limitResets = [];         // 上限に当たった組の解除の時刻（分からなければ null）。全部の組が上限のときに、全体の失敗の retryAt に使う
+      const waiting = new Set();      // 前の回までの上限の待ちが続いていて、今回は呼ばなかった組の id
       const tierBudget = { left: NIGHTLY_TIER_CHANGES };   // 段の付け直しは 1 回の実行（束をまたいで）20 件まで
       const resolved = await resolvePayers(prefs.learnBots ?? null, prefs);
       try {
@@ -1271,7 +1351,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
           if (missingBots.length) {
             const nextBotCursors = { ...state.botCursors };
             for (const botId of missingBots) {
-              nextBotCursors[botId] = seedChannelCursor(resolved.botPayer.get(botId), resolved.botGroup.get(botId));
+              nextBotCursors[botId] = seedChannelCursor(resolved.botPayer.get(botId), resolved.botKey.get(botId));
             }
             state = { ...state, botCursors: nextBotCursors };
           }
@@ -1279,11 +1359,14 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
           while (!stopped && calls < MAX_CALLS && active.some((g) => !g.done)) {
             for (const group of active) {
               if (group.done || stopped || calls >= MAX_CALLS) continue;
+              // 上限の待ちが続いている組は、読まず・呼ばず・カーソルも進めずに飛ばす（待ち終えたら次の回に続きから読む）
+              // （接続先を固定した組だけ。自動で切り替える組の上限は、slot が持つ）
+              if (group.pinned && limitWaitOf(group.key)) { group.done = true; waiting.add(group.id); continue; }
               const sessionsList = await getSessions();
               const channelList = await getChannels();
               const batch = await collect(scope, {
                 cursor: state.cursor,
-                groupKey: group.key,
+                groupKey: group.id,
                 groupBots: group.botIds,
                 botGroup: resolved.botGroup,
                 botCursors: state.botCursors,
@@ -1355,12 +1438,26 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
                   calls++;
                   if (!batch.full) group.done = true;
                 } catch (e) {
-                  // 払い先が理由の止まり方だけ、この組を今回の実行から外し、カーソルを進めずほかの組を続ける
-                  if (e?.stopped || !isBillingStop(e)) throw e;
-                  refused.set(group.key, refusalCodeOf(e));
-                  group.done = true;
-                  read += batch.items.length;
-                  firstBillingError ??= e;
+                  // 払い先が理由の止まり方・使用量の上限だけ、この組を今回の実行から外し、カーソルを進めずほかの組を続ける
+                  if (e?.stopped) throw e;
+                  if (isBillingStop(e)) {
+                    refused.set(group.key, refusalCodeOf(e));
+                    group.done = true;
+                    read += batch.items.length;
+                    firstBillingError ??= e;
+                  } else {
+                    const limit = limitOfFailure(e);
+                    if (!limit) throw e;
+                    // 上限の待ちはこの組だけに持つ（全体の failure.retryAt に入れると、解除が何日も先でも別の接続先の組まで止まる）
+                    const at = now();
+                    if (group.pinned) {
+                      limitedNow.set(group.key, { at, until: await limitUntil(limit.resetsAt, at) });
+                      if (!(Number.isFinite(limit.resetsAt) && limit.resetsAt > at)) openEnded.add(group.key);
+                    }
+                    limitedIds.add(group.id);
+                    limitResets.push(limit.resetsAt);
+                    group.done = true;
+                  }
                 }
                 if (state.status.halted) { stopped = true; break; }
               } else {
@@ -1369,6 +1466,17 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
                 if (!batch.full) group.done = true;
               }
             }
+          }
+          // 全部の組が上限（今回当たった組と、待ちが続いている組）のときだけ、全体の失敗にする。解除の時刻が一番早い組の後に試し直す
+          // 組ごとの待ちは、この失敗を投げる前に残す（投げると最後の書き込みへ進まない）。失敗には今の組の id も持たせ、設定を替えて新しい組ができたら、
+          // 失敗の retryAt を待たずに runIfDue がその組を走らせる
+          if (!stopped && limitedIds.size && active.every((g) => limitedIds.has(g.id) || waiting.has(g.id))) {
+            // 解除の時刻が分からない組は、組の待ちにせず、失敗の間隔を空けた再試行（recordFailure）に任せる（待ちにすると、その再試行の回がどの組も呼ばずに「成功」になる）
+            const known = new Map([...limitedNow].filter(([key]) => !openEnded.has(key)));
+            state.status = { ...state.status, limitWaits: nextLimitWaits({ limitedNow: known, resolved }) };
+            await save();
+            const resets = limitResets.filter((at) => Number.isFinite(at) && at > 0);
+            throw Object.assign(limitedError(resets.length ? Math.min(...resets) : null), { groups: active.map((g) => g.id) });
           }
           const attempted = active.filter((g) => g.hadItems);
           if (firstBillingError && attempted.length > 0 && attempted.every((g) => g.billing?.unavailable === true)) {
@@ -1422,7 +1530,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       if (!scope && !stopped && await mayWrite(gen)) {
         const sortPrefs = await readPrefs();
         if (genOf(sortPrefs) === gen) {
-          sorted = await sortNight(gen, sortPrefs, runId, { refused, visited });
+          sorted = await sortNight(gen, sortPrefs, runId, { refused, visited, limited: limitedNow });
           if (await mayWrite(gen)) forgotten = await sweepForgettable(gen, sortPrefs);
         }
       }
@@ -1434,11 +1542,19 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       state.status = { lastResult: result, runId, skip: scope ? state.status.skip : null,
         failure: state.status.failure === failureAtStart ? null : state.status.failure,
         halted: state.status.halted ?? null,
-        billingSkips: nextBillingSkips({ refused, learnRefused, learnVisited, visited, resolved: latestResolved, scope, stopped, more }) };
+        billingSkips: nextBillingSkips({ refused, learnRefused, learnVisited, visited, resolved: latestResolved, scope, stopped, more }),
+        limitWaits: nextLimitWaits({ limitedNow, resolved: latestResolved }) };
       await save();
       return { read, changed, retiered, sorted, forgotten, deferred: deferred.size, ...(more ? { more: true } : {}) };
     })().finally(() => { running = null; });
     return running;
+  }
+
+  /** 上限の失敗（全部の組が上限だった回）の後に、今の設定で、その回に動いていなかった組があるか */
+  async function hasFreeGroup(failure, prefs) {
+    if (!failure.limited || !Array.isArray(failure.groups)) return false;
+    const resolved = await resolvePayers(prefs.learnBots ?? null, prefs);
+    return Boolean(resolved) && [...resolved.groups.keys()].some((id) => !failure.groups.includes(id));
   }
 
   /** 予定の回を飛ばした印。同じ回（due）の同じ理由は書き直さない（毎分の確かめで DB を書かない） */
@@ -1499,7 +1615,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     if (state.status.halted) return noteSkip(due, 'halted');
     if (running) return { skipped: 'running' };
     const failure = state.status.failure;
-    if (failure && now() < failure.retryAt) return noteSkip(due, 'failed');
+    // 全部の組が上限で止まった失敗は、そのとき動いていた組の id を持つ。設定を替えて、そこに無い組（別の接続先など）ができたなら、retryAt を待たずに走らせる
+    if (failure && now() < failure.retryAt && !(await hasFreeGroup(failure, prefs))) return noteSkip(due, 'failed');
     return runNow();
   }
 
@@ -1546,7 +1663,14 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       failure: failure ? { message: failure.message, count: failure.count, at: failure.at, retryAt: failure.retryAt } : null,
       halted: halted ? { message: halted.message, at: halted.at } : null,
       billingSkipped: billingSkippedView(at),
+      limitedWait: limitedWaitView(at),
     };
+  }
+
+  /** 使用量の上限で待っている組の見せ方（数と、いちばん早く解ける時刻。鍵は出さない）。無ければ null */
+  function limitedWaitView(at) {
+    const untils = Object.values(state.status.limitWaits ?? {}).map((wait) => wait?.until).filter((until) => Number.isFinite(until) && until > at);
+    return untils.length ? { count: untils.length, until: Math.min(...untils) } : null;
   }
 
   /**
@@ -1584,9 +1708,9 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const prefs = await readPrefs();
     if (genOf(prefs) === null) return { skipped: 'off' };   // OFF・memoryLearnPaused では状態を消さず走らない
     if (running) return { skipped: 'running' };   // 実行中の回に相乗りしない（結果を待ち合わせると、呼び出し側が別の実行の結果を受け取る）
-    if (state.status.halted || state.status.failure) {
+    if (state.status.halted || state.status.failure || state.status.limitWaits) {
       const before = state.status;
-      state.status = { ...state.status, halted: null, failure: null };
+      state.status = { ...state.status, halted: null, failure: null, limitWaits: null };
       try { await save(); } catch (e) { state.status = before; throw e; }
       if (before.halted) clearHaltNotice();
     }
@@ -1709,7 +1833,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
    * 夜の整理の最後の見直し。1 回に SORT_NIGHT_BATCHES 束まで。OFF・世代替わり・停止で次の束へ進まない。失敗してもここで握り、夜の整理の失敗にしない。
    * 返りは見直した数（reviewed）。走らなかったときは 0。記憶は持ち主の bot ごとに分け、その bot の払い先と接続先で呼ぶ
    */
-  async function sortNight(gen, prefs, runId, { refused = null, visited = null } = {}) {
+  async function sortNight(gen, prefs, runId, { refused = null, visited = null, limited = null } = {}) {
     if (sortRunning) return 0;
     const last = sortRead();
     // 取り消した後は、スイッチを入れ直す（世代が替わる）まで決め直さない
@@ -1729,6 +1853,20 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       return refusalKey(billingKey(billing), backendIdOf(currentPrefs, entry.layer));
     };
     const refusedPayers = new Set(refused?.keys() ?? []);  // この晩に Plus が断った払い先×接続先の鍵。その組の記憶は、この晩はもう送らない
+    // 使用量の上限で待っている組は、この晩はもう送らない: 前の回までの待ち（limitWaits）と、この晩の整理・振り分けで当たった組。
+    // 接続先を固定した組は待ちの鍵（limitKey）、自動で切り替える組は断りの鍵に印を付けた id（待ちは持たず、この晩だけ外す）
+    const limitedSort = new Set();
+    const groupOf = async (entry) => {
+      const billing = await botBilling(entry.layer, learnBots, billingCache);
+      const key = refusalKey(billingKey(billing), backendIdOf(currentPrefs, entry.layer));
+      const limitKey = limitKeyOf(currentPrefs, entry.layer, billing);
+      return { key, limitKey, id: limitKey ?? `${key}\0auto` };
+    };
+    const limitHeld = async (entry) => {
+      const { limitKey, id } = await groupOf(entry);
+      return limitedSort.has(id) || Boolean(limitKey && (limited?.has(limitKey) || limitWaitOf(limitKey)));
+    };
+    const heldBack = async (entry) => refusedPayers.has(await entryKey(entry)) || await limitHeld(entry);
     let streak = 0, reviewed = 0;
     try {
       await memory.archiveLegacyPromises();   // 先に既存の約束の保存段を整理する（何度行っても同じ）
@@ -1740,15 +1878,13 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
         const waiting = allWaiting.filter((entry) => !attempted.has(entry.id));
         const open = [];
         for (const entry of waiting) {
-          if (!refusedPayers.size || !refusedPayers.has(await entryKey(entry))) open.push(entry);
+          if (!(await heldBack(entry))) open.push(entry);
         }
         if (!open.length) {
-          // 断られた払い先×接続先の記憶（この晩に試した分も含む）がラベルなしのまま残っているときは、見直しきった（done）にしない。次の晩に続きから
+          // 断られた・上限で待っている払い先×接続先の記憶（この晩に試した分も含む）がラベルなしのまま残っているときは、見直しきった（done）にしない。次の晩に続きから
           let refusedLeft = false;
-          if (refusedPayers.size) {
-            for (const entry of allWaiting) {
-              if (refusedPayers.has(await entryKey(entry))) { refusedLeft = true; break; }
-            }
+          for (const entry of allWaiting) {
+            if (await heldBack(entry)) { refusedLeft = true; break; }
           }
           if (refusedLeft) {
             if (last?.status === 'done') persist({ status: 'going' });
@@ -1790,6 +1926,16 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
             refusedPayers.add(key);
             refused?.set(key, code);
             bundle--;   // 断られた束は数えない（払い先×接続先は有限で、断られた組は 1 晩に 1 回だけ呼ぶ）
+            continue;
+          }
+          const limit = limitOfFailure(e);
+          if (limit) {
+            // 使用量の上限は失敗の連続に数えず、この組の記憶だけ今夜の対象から外す（同じ接続先を何度も呼んで、ほかの組の振り分けまで打ち切らない）
+            log('sort batch skipped, the backend is limited');
+            const limitKey = limitKeyOf(currentPrefs, layer, billing);
+            limitedSort.add(limitKey ?? `${key}\0auto`);
+            if (limitKey) { const at = now(); limited?.set(limitKey, { at, until: await limitUntil(limit.resetsAt, at) }); }
+            bundle--;   // 上限の束は数えない（組は有限で、上限の組は 1 晩に 1 回だけ呼ぶ）
             continue;
           }
           log('sort batch failed:', String(e?.message ?? e).slice(0, ERROR_MAX));

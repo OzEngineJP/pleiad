@@ -224,29 +224,26 @@ export default async function (t) {
       && !status.halted && status.failure?.count === 1 && status.failure.retryAt === at + 3 * HOUR && posted().length === 0,
       JSON.stringify({ message: fixedLimit?.message, called, status, notices }));
 
-    // ---- 9. 前の版が上限の生の文で立てた停止は、普段の処理（runIfDue）で解け、間を空けて次の晩に走る
+    // ---- 9. 印の無い上限の生の文（前の版の askFixed が素通しして停止に残した形）は、今の版では停止にしない。
+    //         LIMITED の一時エラーにそろえて記録し、上限が戻れば人が触らなくても次に走る
+    //         （前の版が残した停止を runIfDue が解く試験は memory-learn-limit-scope）
     reset();
     await learner.learnNow().catch(() => {});
     reset();
     behave.codex = 'codexRaw';
     await say('覚えて: 止まったままにしないでください。', 7);
-    await learner.runNow().catch(() => {});
+    let rawLimit = null;
+    await learner.runNow().catch((e) => { rawLimit = e; });
     status = await learner.status();
-    const haltedAt = status.halted?.at;
-    t.ok('9: 印の無い上限の生の文は、前の版と同じく停止として残る（再現）', status.halted?.message === CODEX_LIMIT_TEXT && posted().length === 1, JSON.stringify({ status, notices }));
+    t.ok('9: 印の無い上限の生の文でも、停止（halted）にも通知にもしない。learner turn: limited の一時エラーにそろえる',
+      rawLimit?.message === 'learner turn: limited' && !status.halted && status.failure?.message === 'learner turn: limited' && posted().length === 0,
+      JSON.stringify({ message: rawLimit?.message, status, notices }));
     behave.codex = 'ok';
     called.length = 0;
-    at += HOUR;
-    const sameNight = await learner.runIfDue();
-    status = await learner.status();
-    t.ok('9: runIfDue が上限の停止を解き、通知を消す。止まった時刻から間を空けるので、すぐには呼ばない',
-      !status.halted && status.failure?.message === 'learner turn: limited' && status.failure.retryAt === haltedAt + 6 * HOUR
-      && ['failed', 'notDue'].includes(sameNight.skipped) && called.length === 0 && notices.at(-1) === null,
-      JSON.stringify({ sameNight, status, called, notices }));
     at += 24 * HOUR;
     const nextNight = await learner.runIfDue();
     status = await learner.status();
-    t.ok('9: 次の晩は人が触らなくても走り、記憶を書く', nextNight.read >= 1 && called.includes('codex') && !status.halted && !status.failure,
+    t.ok('9: 上限が戻れば人が触らなくても走り、記憶を書く', nextNight.read >= 1 && called.includes('codex') && !status.halted && !status.failure,
       JSON.stringify({ nextNight, called, status }));
 
     // ---- 10. 分類できない失敗は今までどおり 1 回で halted・通知 1 回・次の晩も解けない
