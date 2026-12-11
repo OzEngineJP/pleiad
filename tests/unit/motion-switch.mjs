@@ -23,7 +23,12 @@ function stage(extra = {}) {
     remove() { el.removed = true; },
     showModal() { el.open = true; el.modal = true; },
     show() { el.open = true; },
-    close(value) { el.open = false; el.returnValue = value; },
+    listeners: {},
+    addEventListener(type, listener) { (el.listeners[type] ??= []).push(listener); },
+    close(value) {
+      el.open = false; el.returnValue = value;
+      for (const listener of el.listeners.close ?? []) listener();
+    },
   };
   return { el, calls };
 }
@@ -113,6 +118,32 @@ export default async function (t) {
       assert.deepEqual(plain.calls.map(c => c.options.pseudoElement ?? null), [null], '非モーダルは背景を動かさない');
       assert.equal(await closeDialog(stage().el), false, '開いていなければ何もしない');
       t.ok('openDialog / closeDialog: 背景と本体を動かし、終わってから close(returnValue)・非モーダルは背景なし', true);
+    }
+
+    // ---- ダイアログ: close が遅れる環境では、最後の見た目を保ったまま実際に閉じるまで待つ ----
+    {
+      const { el, calls } = stage();
+      const closeNow = el.close.bind(el);
+      let releaseClose = null;
+      el.close = value => { releaseClose = () => closeNow(value); };
+      const opened = openDialog(el);
+      calls.forEach(c => c.finish()); await opened;
+      const closing = closeDialog(el, 'ok');
+      assert.equal(calls[2].options.fill, 'forwards', '背景は終わりの透明度を保つ');
+      assert.equal(calls[3].options.fill, 'forwards', '本体は終わりの透明度を保つ');
+      calls.slice(2).forEach(c => c.finish());
+      await settle();
+      let settled = false;
+      closing.then(() => { settled = true; });
+      assert.equal(typeof releaseClose, 'function', '動きの終わりで close を呼ぶ');
+      assert.equal(el.open, true, '遅れている間は開いたまま');
+      await settle();
+      assert.equal(settled, false, '実際に閉じる前には解けない');
+      releaseClose();
+      assert.equal(await closing, true);
+      assert.equal(el.open, false); assert.equal(el.returnValue, 'ok');
+      assert.equal(calls[2].cancelled, true); assert.equal(calls[3].cancelled, true);
+      t.ok('closeDialog: close が遅れても fill forwards で再表示せず、close まで待って終わりの動きを外す', true);
     }
 
     // ---- 入れ替え: 同じ部品のまま、薄くなって中身を替え、戻る ----
