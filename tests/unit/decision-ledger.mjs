@@ -113,20 +113,32 @@ export default function (t) {
       `  "host": { "decisions": 2, "specBytes": ${Buffer.byteLength(specification)} },`,
       '\nDecision: policy/limits edit\nWhy: <reason for this change>',
     ]);
+    limits.host = { decisions: 1, specBytes: Buffer.byteLength(specification) + 100 };
+    writeLimits();
+    expect('超えた項目だけ上げ、余裕のある仕様の上限は下げずに案内する', [
+      'decisions 2 exceeds the limit 1',
+      `  "host": { "decisions": 2, "specBytes": ${Buffer.byteLength(specification) + 100} },`,
+    ]);
     rmSync(join(cwd, 'docs/decisions/another.md'));
+    expect('件数も仕様も上限より少なければ通る', null);
+    updateLimits(1, specification);
     const addedPaths = Array.from({ length: 5 }, (_, i) => 'docs/decisions/new-' + i + '.md');
     for (const path of addedPaths) write(path, decision);
     expect('余白を残して決定を5件増やせない', 'decisions 6 exceeds the limit 1');
     for (const path of addedPaths) rmSync(join(cwd, path));
     rmSync(join(cwd, record));
-    expect('決定を削除したらぴったりまで上限を下げる', 'decisions 0 is below the limit 1');
+    expect('決定を削除しても上限を下げずに通る', null);
     write(record, decision);
     write(spec, specification + '長'.repeat(200));
-    expect('仕様が長くなったら落ちる', 'specBytes ' + (Buffer.byteLength(specification) + 600) + ' exceeds');
+    expect('仕様が上限を超えたら落ち、上げる先の数を示す', [
+      'specBytes ' + (Buffer.byteLength(specification) + 600) + ' exceeds the limit ' + Buffer.byteLength(specification),
+      `  "host": { "decisions": 1, "specBytes": ${Buffer.byteLength(specification) + 600} },`,
+      '\nDecision: policy/limits edit\nWhy: <reason for this change>',
+    ]);
     write(spec, specification.replace('ホストは ', ''));
-    expect('仕様が短くなったら落ちる', 'is below the limit ' + Buffer.byteLength(specification));
+    expect('仕様が上限より短くても通る', null);
     rmSync(join(cwd, spec));
-    expect('仕様を消したら上限をゼロに合わせる', 'specBytes 0 is below the limit');
+    expect('仕様を消しても上限を下げずに通る', null);
     write(spec, specification);
     write('docs/specs/host/extra.md', specification);
     expect('分野名の一ファイル以外に仕様を置くと落ちる', 'one level');

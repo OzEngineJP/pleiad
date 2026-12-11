@@ -262,21 +262,24 @@ async function checkTree(files, legacyFiles, readFile) {
   for (const folder of [...uncovered].sort()) errors.push('unassigned code folder: ' + folder);
   const limitUpdates = [];
   if (errors.length) return { errors, limitUpdates, usage, uncovered: uncovered.size };
+  // Limits are ceilings: usage at or below the limit passes, so parallel changes
+  // to one area do not all rewrite the same entry. Only an overflow fails.
   const areas = Object.keys(limits);
   for (const [i, area] of areas.entries()) {
     const used = usage.get(area);
+    const raised = {};
     let needsUpdate = false;
     for (const field of limitFields) {
       const limit = limits[area][field];
-      if (used[field] !== limit) {
+      raised[field] = Math.max(used[field], limit);
+      if (used[field] > limit) {
         needsUpdate = true;
-        const relation = used[field] > limit ? 'exceeds' : 'is below';
-        errors.push(area + ': ' + field + ' ' + used[field] + ' ' + relation + ' the limit ' + limit);
+        errors.push(area + ': ' + field + ' ' + used[field] + ' exceeds the limit ' + limit);
       }
     }
     if (needsUpdate) {
       const comma = i === areas.length - 1 ? '' : ',';
-      limitUpdates.push(`  "${area}": { "decisions": ${used.decisions}, "specBytes": ${used.specBytes} }${comma}`);
+      limitUpdates.push(`  "${area}": { "decisions": ${raised.decisions}, "specBytes": ${raised.specBytes} }${comma}`);
     }
   }
   return { errors, limitUpdates, usage, uncovered: uncovered.size };
