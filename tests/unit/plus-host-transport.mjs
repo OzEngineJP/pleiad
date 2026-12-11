@@ -736,6 +736,31 @@ scenario('with a PC the never-started cloud is still the base: stopped, and the 
   assert.equal(mounts.length, 0);
 });
 
+// ほかの人のもの（mine === false）のクラウドのホストは、一覧の先にあっても土台にしない
+const othersCloud = { ...cloud, id: 'others-cloud', name: 'Others Cloud', mine: false, origin: 'https://others.example.test' };
+
+scenario('a cloud host that is not mine is never the base: my own cloud wins even when listed later', async t => {
+  const { transport, mounts } = fixture(t, { account: { ...basicAccount, cloudEnabled: true },
+    hosts: [othersCloud, { ...cloud, mine: true }] });
+  await transport.connect();
+  assert.equal(mounts.length, 1);
+  assert.equal(mounts[0].options.hostId, cloud.id);
+  assert.equal(transport.status.host.name, cloud.name, 'the base row is my own cloud, not the other one');
+});
+
+scenario('with only a cloud host that is not mine, the base is my never-started cloud (or no host), never the other one', async t => {
+  const canStart = fixture(t, { account: { ...basicAccount, cloudEnabled: true }, hosts: [othersCloud] });
+  await canStart.transport.connect();
+  assert.equal(canStart.transport.status.state, 'cloud-stopped');
+  assert.equal(canStart.transport.status.host.id, freshCloud);
+  assert.equal(canStart.mounts.length, 0);
+  assert.equal(canStart.requests.some(request => request.path.includes(othersCloud.id)), false);
+  const cannotStart = fixture(t, { send({ path }) { if (path.startsWith('/session/hosts?')) return json({ hosts: [othersCloud] }); } });
+  await cannotStart.transport.connect();
+  assert.equal(cannotStart.transport.status.state, 'no-host');
+  assert.equal(cannotStart.mounts.length, 0);
+});
+
 // A stopped cloud with no reason: an approved online PC is the base, and opening never wakes the cloud
 scenario('a stopped cloud without a reason uses an approved online PC and does not wake it', async t => {
   const onlinePc = { ...pc, status: 'online' };
