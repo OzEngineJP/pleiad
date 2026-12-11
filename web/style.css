@@ -3130,9 +3130,9 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 :is(main > .top,.ch-thread .th-top) .fnh-mobile-back{background:var(--surface-float);box-shadow:none}
 :is(main > .top,.ch-thread .th-top) .fnh-mobile-back:hover{background:var(--surface-float-hover)}
 .fnh-veil{position:fixed;inset:0;z-index:44;background:var(--surface-veil)}
-/* 下からのシートは共通の Popover に載せ、共通のメニューのシート（.menu-sheet）と同じく画面の下に付ける */
+/* 下からのシートは共通の Popover に載せ、共通のメニューのシート（.menu-sheet）と同じく画面の下に付ける。地も .menu-sheet と同じ .pop の --surface-paper */
 .fnh-sheet.shared-popover.shared-popover{z-index:45;left:0!important;right:0!important;top:auto!important;bottom:0!important;max-inline-size:none;max-block-size:75dvh;overflow:visible}
-.fnh-sheet{position:fixed;left:0;right:0;bottom:0;z-index:45;display:flex;flex-direction:column;max-height:75dvh;padding:8px 10px max(14px,env(safe-area-inset-bottom,0px));border-radius:var(--r-l) var(--r-l) 0 0;background:var(--surface-0);box-shadow:0 -8px 28px var(--shadow);animation:sheet-in var(--dur) var(--ease-out)}
+.fnh-sheet{position:fixed;left:0;right:0;bottom:0;z-index:45;display:flex;flex-direction:column;max-height:75dvh;padding:8px 10px max(14px,env(safe-area-inset-bottom,0px));border-radius:var(--r-l) var(--r-l) 0 0;background:var(--surface-paper);box-shadow:0 -8px 28px var(--shadow);animation:sheet-in var(--dur) var(--ease-out)}
 .fnh-sheet .fnh-listbox{flex:1;min-height:0;max-height:none}
 .fnh-sheet .fnh-item{min-height:52px;padding:6px 10px}
 .fnh-sheet .fnh-title{font-size:var(--fs-ui)}

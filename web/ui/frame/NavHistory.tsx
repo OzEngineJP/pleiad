@@ -109,7 +109,8 @@ function NavBar({ nav, snap }: Ctx) {
     doc.addEventListener('pointerdown', down);
     return () => doc.removeEventListener('pointerdown', down);
   }, [nav, snap.popOpen]);
-  const place = () => setX(Math.max(8, (list.current?.getBoundingClientRect().left ?? 8) - 8));
+  // 一覧の左端を履歴のボタンの左端にそろえる（ほかのポップオーバーと同じ）。画面の左端からははみ出さない
+  const place = () => setX(Math.max(8, list.current?.getBoundingClientRect().left ?? 8));
   return <OverlayPortal><div id="frameNavHistory">
     <div ref={bar} className="fnh-bar" role="group" aria-label={t('app.nav.group')}>
       <Button className="btn btn-icon fnh-btn fnh-back" aria-label={t('app.nav.back')} aria-keyshortcuts="Alt+ArrowLeft"
