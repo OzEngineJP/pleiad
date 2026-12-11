@@ -1,4 +1,5 @@
 import { createSuggestionJobs, parseActionSuggestion } from '../prompt-suggestions.mjs';
+import { isPersonMention } from '../channels/mentions.mjs';
 
 export const NEXT_ACTION_TTL = 24 * 60 * 60 * 1000;
 const keyOf = ({ channelId, threadId }) => JSON.stringify([channelId, threadId ?? null]);
@@ -10,7 +11,7 @@ export function isNextActionTarget(post, channel, botId) {
   const mentions = post.mentions ?? [];
   if (mentions.includes('here') || mentions.includes('everyone')) return false;
   return channel.kind === 'dm' ? channel.botId === botId : mentions.includes(botId)
-    || (post.to === botId && mentions.every((name) => name === 'you'));
+    || (post.to === botId && mentions.every(isPersonMention));
 }
 
 export function nextActionRequest(items, posts, channel, botId) {
