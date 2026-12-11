@@ -31,6 +31,7 @@ import { open as openWs } from '../lib/ws-client.mjs';
 import { createFakeGates } from '../lib/fake-gate.mjs';
 import { createMessageQueue } from '../../core/message-queue.mjs';
 import { createAgentTasks } from '../../core/agent-tasks.mjs';
+import { createActorProofStore, isActorProofRef } from '../../core/plus/actor-proofs.mjs';
 import {
   SHARED_HOST_DECLARED, SHARED_HOST_CAPABILITIES, SHARED_HOST_CAPABILITIES_ON, HOST_REMOVED_REASON,
   sharedWorkspaceIds, sharedBrowserTicket, cloudSharedTicket, plusDeviceBelongsTo, isNonOwnerScope, eventForScope,
@@ -96,7 +97,11 @@ async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities,
   const plusLink = createPlusLink({ session, verifier, issuer, ticketVerifier: createTicketVerifier({ keysUrl: () => plus.ticketKeysUrl }),
     remote, browserOrigin: ORIGIN, log: () => {}, ...(onActorProof ? { onActorProof } : {}),
     ...(sharedHost !== undefined ? { sharedHost } : {}), ...(capabilities !== undefined ? { capabilities } : {}), ...(cloud !== undefined ? { cloud } : {}) });
-  remote.setPlusProvider(plusLink.provider);
+  // ブラウザーの接続に渡った scope（使った人の証の札 actorProof.ref を持つ）を覚える。中身は plusLink.provider のまま
+  const scopes = [];
+  remote.setPlusProvider({ ...plusLink.provider,
+    onIncomingAdmit: ctx => plusLink.provider.onIncomingAdmit({ ...ctx,
+      startBrowser: (device, transport, scope) => { scopes.push(scope); return ctx.startBrowser(device, transport, scope); } }) });
   const sync = async (limits = account.limits) => {
     const r = await remote.status();
     plusLink.update({ enabled: r.enabled, signedIn: true, uid: UID, accountStatus: 'plus', connect: r.plus?.connect === true,
@@ -125,7 +130,7 @@ async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities,
   };
   const member = (keyPair, patch = {}, opts) => admit(keyPair, { uid: MEMBER, workspaceKind: 'organization', ...patch }, opts);
   const rows = async () => (await remote.store.devices()).filter(d => d.via === 'plus');
-  return { plus, relay, relayUrl, remote, sync, admit, member, browserTicket, rows, identity, account,
+  return { plus, relay, relayUrl, remote, plusLink, scopes, sync, admit, member, browserTicket, rows, identity, account,
     async close() { await relay.close(); await plus.close(); } };
 }
 
@@ -183,7 +188,8 @@ export default async function (t) {
   //          合わない証は覚えないだけで、受け入れは断らない（モデルの券を Plus が actor_proof_required で断る）
   {
     const kept = [];
-    const h = await harness({ sharedHost: true, onActorProof: p => kept.push(p) });
+    const store = createActorProofStore();
+    const h = await harness({ sharedHost: true, onActorProof: p => { kept.push(p); return store.put(p); } });
     try {
       const hostId = h.identity.hostId;
       const proof = h.plus.actorProof({ uid: MEMBER, tenantId: TENANT.toUpperCase(), hostId });
@@ -193,8 +199,54 @@ export default async function (t) {
           && kept[0].token === proof && Number.isFinite(kept[0].exp) && kept[0].exp * 1000 > Date.now(),
         JSON.stringify({ ok, kept: kept.map(k => ({ ...k, token: k.token === proof })) }));
 
+      // B1-3: 証は接続のメモリ（uid ごとの最新）ではなく、その接続の scope の札（actorProof.ref）として持つ
+      const scope = h.scopes.at(-1);
+      const firstRef = scope?.actorProof?.ref;
+      t.ok('受け入れた接続の scope は onActorProof が返した札を actorProof.ref に持ち、台帳でその人の証に引ける',
+        scope?.owner === false && isActorProofRef(firstRef) && store.resolve(firstRef, { tenantId: TENANT, uid: MEMBER }) === proof,
+        JSON.stringify({ owner: scope?.owner, ref: isActorProofRef(firstRef) }));
+      t.ok('札は列挙されない欄（scope を写す所・記録へは出ない）で、scope 自体は凍ったまま',
+        Object.isFrozen(scope) && !Object.keys(scope).includes('actorProof') && !JSON.stringify(scope).includes('ap_') && { ...scope }.actorProof === undefined,
+        JSON.stringify(Object.keys(scope ?? {})));
+      t.ok('札は別の人・別の組織には引けない', store.resolve(firstRef, { tenantId: TENANT, uid: UID }) === null
+        && store.resolve(firstRef, { tenantId: OTHER_TENANT, uid: MEMBER }) === null);
+
+      // つないだままの取り直し（refreshActorProof）: 同じ確かめを通った証だけ、その接続の札を差し替える
+      const fresh = h.plus.actorProof({ uid: MEMBER, tenantId: TENANT, hostId, ttlSec: 6 * 3600 });
+      kept.length = 0;
+      const swapped = await h.plusLink.refreshActorProof(scope, fresh);
+      const freshRef = scope.actorProof.ref;
+      t.ok('取り直した証（uid・組織・ホストが合う）は接続の札を新しい札に差し替える（つなぎ直さない）',
+        swapped === true && isActorProofRef(freshRef) && freshRef !== firstRef && store.resolve(freshRef, { tenantId: TENANT, uid: MEMBER }) === fresh,
+        JSON.stringify({ swapped, changed: freshRef !== firstRef }));
+      t.ok('差し替えの前に結び付いた札（送信待ちなどの続き）は、その証の期限まで引ける',
+        store.resolve(firstRef, { tenantId: TENANT, uid: MEMBER }) === proof);
+
       kept.length = 0;
       const pcProof = h.plus.signTicket({ ...JSON.parse(Buffer.from(proof.split('.')[1], 'base64url').toString('utf8')), aud: 'pleiad-model-host' });
+      const badRefresh = [
+        ['別の uid の証', h.plus.actorProof({ uid: 'user-3', tenantId: TENANT, hostId })],
+        ['別の組織の証', h.plus.actorProof({ uid: MEMBER, tenantId: OTHER_TENANT, hostId })],
+        ['別のホストの証', h.plus.actorProof({ uid: MEMBER, tenantId: TENANT, hostId: 'other-host' })],
+        ['期限切れの証', h.plus.actorProof({ uid: MEMBER, tenantId: TENANT, hostId, ttlSec: -60 })],
+        ['aud の違う券', pcProof],
+        ['署名の壊れた証', `${fresh.slice(0, -4)}AAAA`],
+        ['文字列でない証', 42],
+        ['空の証', ''],
+      ];
+      for (const [label, token] of badRefresh) {
+        const r = await h.plusLink.refreshActorProof(scope, token);
+        t.ok(`取り直し: ${label}は false で、接続の札は前のまま`, r === false && scope.actorProof.ref === freshRef && kept.length === 0, JSON.stringify({ r, kept: kept.length }));
+      }
+      const ownerScope = Object.defineProperty({ uid: UID, tenantId: TENANT, hostId }, 'actorProof', { value: { ref: null }, enumerable: false });
+      const noHolder = Object.freeze({ uid: MEMBER, tenantId: TENANT, hostId, owner: false });
+      t.ok('取り直し: オーナーの接続・札の欄の無い scope・scope 無しは false（何も覚えない）',
+        await h.plusLink.refreshActorProof(ownerScope, h.plus.actorProof({ uid: UID, tenantId: TENANT, hostId })) === false
+          && ownerScope.actorProof.ref === null
+          && await h.plusLink.refreshActorProof(noHolder, fresh) === false
+          && await h.plusLink.refreshActorProof(null, fresh) === false && kept.length === 0);
+
+      kept.length = 0;
       const bad = [
         ['別の uid の証', h.plus.actorProof({ uid: 'user-3', tenantId: TENANT, hostId })],
         ['別の組織の証', h.plus.actorProof({ uid: MEMBER, tenantId: OTHER_TENANT, hostId })],
@@ -207,10 +259,16 @@ export default async function (t) {
       ];
       for (const [label, actorProof] of bad) {
         const r = await within(h.member(generateKeyPair(), {}, { actorProof }), 15_000, label);
-        t.ok(`${label}は覚えない（受け入れは断らない）`, Boolean(r?.deviceId) && !r.denied && kept.length === 0, JSON.stringify({ r, kept: kept.length }));
+        t.ok(`${label}は覚えない（受け入れは断らない。接続の札は空）`, Boolean(r?.deviceId) && !r.denied && kept.length === 0 && h.scopes.at(-1)?.actorProof?.ref === null,
+          JSON.stringify({ r, kept: kept.length }));
       }
       const none = await within(h.member(generateKeyPair()), 15_000, '証なしのメンバー');
-      t.ok('証の無い hello（証を出さない前の版の Plus）も今までどおり入り、何も覚えない', Boolean(none?.deviceId) && !none.denied && kept.length === 0, JSON.stringify(none));
+      const noneScope = h.scopes.at(-1);
+      t.ok('証の無い hello（証を出さない前の版の Plus）も今までどおり入り、何も覚えない（札は空）',
+        Boolean(none?.deviceId) && !none.denied && kept.length === 0 && noneScope?.actorProof?.ref === null, JSON.stringify(none));
+      t.ok('証なしで入った接続も、後から取り直した証で札を持てる',
+        await h.plusLink.refreshActorProof(noneScope, fresh) === true && isActorProofRef(noneScope.actorProof.ref));
+      kept.length = 0;
       const owner = await within(h.admit(generateKeyPair(), { uid: UID },
         { actorProof: h.plus.actorProof({ uid: UID, tenantId: TENANT, hostId }) }), 15_000, '証つきのオーナー');
       // PC のホストではオーナーの新しいブラウザーは承認の窓で止まる（denied approval は券の確かめを通った後の結果）
@@ -408,6 +466,39 @@ export default async function (t) {
       && actorFromArgs({ actorUid: MEMBER }) === null && actorFromArgs(null) === null
       && actorArgs({ uid: MEMBER, workspace: TENANT.toUpperCase() }).actorUid === MEMBER
       && Object.keys(actorArgs(null)).length === 0);
+    {
+      // B1-3: 証はターンと一緒に持つ。送った時点の接続の札を actor に結び付け、続き（args・台帳）も同じ札を運ぶ
+      const R1 = 'ap_AAAAAAAAAAAAAAAAAAAAAA';
+      const R2 = 'ap_BBBBBBBBBBBBBBBBBBBBBB';
+      const holder = { ref: R1 };
+      const scope = Object.freeze(Object.defineProperty({ owner: false, uid: MEMBER, tenantId: TENANT }, 'actorProof', { value: holder, enumerable: false }));
+      const sent = actorOf(scope);
+      holder.ref = R2;
+      const later = actorOf(scope);
+      t.ok('actorOf: 送った時点の接続の札を actorProofRef に載せ、後の取り直しは作り済みの actor を変えない（次の送信から新しい札）',
+        sent?.actorProofRef === R1 && later?.actorProofRef === R2, JSON.stringify({ sent, later }));
+      holder.ref = null;
+      const none = actorOf(scope);
+      t.ok('actorOf: 札の無い接続のメンバーは actorProofRef 無し（uid・組織はそのまま。券が取れず止まる）',
+        none?.actorUid === MEMBER && !('actorProofRef' in none));
+      t.ok('actorOf: 札の形でない値（証そのもの・空・数）は載せない',
+        ['eyJ.x.y', '', 42, 'ap_short'].every(v => { holder.ref = v; return !('actorProofRef' in actorOf(scope)); }));
+      t.ok('actorOf: オーナーの接続は札があっても null',
+        actorOf(Object.defineProperty({ uid: UID, tenantId: TENANT }, 'actorProof', { value: { ref: R1 }, enumerable: false })) === null);
+      const fromArgs = actorFromArgs({ actorUid: MEMBER, actorWorkspace: TENANT, actorProofRef: R1 });
+      t.ok('actorFromArgs / actorArgs: 札を proofRef ⇔ actorProofRef で運び、形の違う札は落とす',
+        fromArgs?.proofRef === R1 && actorArgs(fromArgs).actorProofRef === R1
+          && actorArgs({ actorUid: MEMBER, actorWorkspace: TENANT, actorProofRef: R2 }).actorProofRef === R2
+          && !('proofRef' in actorFromArgs({ actorUid: MEMBER, actorWorkspace: TENANT, actorProofRef: 'token-itself' }))
+          && !('actorProofRef' in actorArgs({ uid: MEMBER, workspace: TENANT, proofRef: 42 }))
+          && Object.keys(actorArgs({ proofRef: R1 })).length === 0,
+        JSON.stringify(fromArgs));
+      const l = createSharedTurnLedger();
+      l.start('turn-1', fromArgs);
+      l.start('turn-2', { uid: MEMBER, workspace: TENANT, proofRef: 'bad' });
+      t.ok('createSharedTurnLedger: 始めた人と一緒に札も持つ（ターンの間の券も送った時点の証で取る）',
+        l.get('turn-1')?.proofRef === R1 && l.get('turn-2') && !('proofRef' in l.get('turn-2')));
+    }
     t.ok('sameActor: オーナー同士・同じメンバー同士だけ true、オーナーとメンバー・別メンバーは false',
       sameActor(null, null) && sameActor({ uid: MEMBER, workspace: TENANT }, { actorUid: MEMBER, actorWorkspace: TENANT.toUpperCase() })
       && !sameActor(null, { uid: MEMBER, workspace: TENANT }) && !sameActor({ uid: MEMBER, workspace: TENANT }, null)
@@ -830,6 +921,49 @@ export default async function (t) {
     t.ok('outbox hostRemoved 保留: 再共有後に同じ始めた人が送れば queued に戻し、印を外す',
       releasedSame?.status === 'queued' && releasedSame?.held === undefined && releasedSame?.args?.actorUid === MEMBER,
       JSON.stringify(releasedSame));
+
+    {
+      // B1-3: 送信待ちの項目は積んだ時点の証の札を持ち、戻すときは戻した人の今の札に結び直す
+      const R1 = 'ap_AAAAAAAAAAAAAAAAAAAAAA';
+      const R2 = 'ap_BBBBBBBBBBBBBBBBBBBBBB';
+      const mem = new Map([['p', { outbox: [] }]]);
+      const q = createMessageQueue({
+        store: {
+          get: async id => mem.get(id) ?? { outbox: [] },
+          getAll: async () => Object.fromEntries(mem),
+          setSessionData: async (id, key, val) => { const cur = mem.get(id) ?? {}; cur[key] = val; mem.set(id, cur); },
+        },
+        active: async () => ({ blocked: true }),
+        start: async (args, onStarted) => { await onStarted(); return 'ok'; },
+        changed: () => {},
+        delivered: async () => {},
+      });
+      const item = async () => (await q.list('p')).find(m => m.id === 'm-ref-0001');
+      await q.accept('p', 'm-ref-0001', { prompt: 'hi', actorUid: MEMBER, actorWorkspace: TENANT, actorProofRef: R1 });
+      let dup = null;
+      try { await q.accept('p', 'm-ref-0001', { prompt: 'hi', actorUid: MEMBER, actorWorkspace: TENANT, actorProofRef: R2 }); } catch (e) { dup = e; }
+      t.ok('outbox: 積んだ項目は札を持つ。つなぎ直して札が変わった同じ送り直しは idConflict にせず、積んだ時点の札のまま',
+        dup === null && (await item())?.args?.actorProofRef === R1, String(dup?.message));
+      let conflict = null;
+      try { await q.accept('p', 'm-ref-0001', { prompt: 'changed', actorUid: MEMBER, actorWorkspace: TENANT, actorProofRef: R1 }); } catch (e) { conflict = e; }
+      t.ok('outbox: 中身の違う同じ messageId は今までどおり idConflict', conflict !== null);
+      await q.pause('p');
+      await q.retryPaused('p', { failed: true, actor: { actorUid: MEMBER, actorWorkspace: TENANT, actorProofRef: R2 } });
+      t.ok('outbox retryPaused: メンバーが戻すと、戻した時点の札に結び直す', (await item())?.args?.actorProofRef === R2, JSON.stringify((await item())?.args));
+      await q.pause('p');
+      await q.retryPaused('p', { failed: true, actor: { actorUid: MEMBER, actorWorkspace: TENANT } });
+      const noRef = await item();
+      t.ok('outbox retryPaused: 札の無い接続から戻すと、古い札を残さず外す（券が取れず止まる）',
+        noRef?.args?.actorUid === MEMBER && !('actorProofRef' in (noRef?.args ?? {})), JSON.stringify(noRef?.args));
+      await q.pause('p');
+      await q.accept('p', 'm-ref-0002', { prompt: 'next', actorUid: MEMBER, actorWorkspace: TENANT, actorProofRef: R1 }, { resumePaused: true });
+      t.ok('outbox accept(resumePaused): メンバーの新しい送信で戻すときは、その送信の札に結び直す', (await item())?.args?.actorProofRef === R1);
+      await q.pause('p');
+      await q.retryPaused('p', { failed: true, actor: null });
+      const owner = await item();
+      t.ok('outbox retryPaused: オーナーが戻すと、使った人と札の両方を外す',
+        owner?.args?.actorUid === undefined && !('actorProofRef' in (owner?.args ?? {})), JSON.stringify(owner?.args));
+    }
 
     // ターンを始める側が「外された（共有中と確かめられない）」と返した項目・再起動で保留にした項目も、始めた人のものとして保つ
     const store2 = new Map([['s2', { outbox: [] }]]);

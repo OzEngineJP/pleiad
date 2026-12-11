@@ -731,6 +731,8 @@ export const channelOps = [
         ...args, actorWorkspaceId: ctx.actorWorkspaceId, ...(files ? { attachments: files } : {}), ...(groupMentions ? { mentions: groupMentions } : {}), ...(sb?.taint ? { taint: sb.taint } : {}), ...(target !== undefined ? { threadId: target } : {}), ...(state && author.kind === 'bot' ? { state } : {}),
         ...(author.kind === 'human' ? {} : { hold: held }), ...(origin ? { origin } : {}),
         ...(author.kind === 'bot' || author.kind === 'agent' ? { bySession: ctx.actor.sessionId } : {}),
+        // 人の投稿は、書いた時点の証の札を起きる bot のターンへ渡す（投稿には残さない。入力の値は使わない）
+        actorProofRef: author.kind === 'human' && typeof ctx.actorProofRef === 'string' ? ctx.actorProofRef : undefined,
       }, author));
       // 起こす宛先に強い bot がいれば承認を出す。ターンの投稿に入った返事も同じ
       if (!wakeEntries.length) return addedMembers.length ? { ...saved, addedMembers } : saved;
@@ -864,7 +866,7 @@ export const channelOps = [
       const author = await authorOf(ctx);
       const post = await ctx.channels.getPost({ channelId: args.channelId, postId: args.postId }).catch(() => null);
       if (post) await refuseReadOnlyElsewhere(ctx, { channelId: args.channelId, threadId: post.threadId ?? post.id });   // スレッドの根は自分の id がスレッドの id
-      return ctx.channels.react({ ...args, on }, author);
+      return ctx.channels.react({ ...args, on, actorProofRef: author.kind === 'human' && typeof ctx.actorProofRef === 'string' ? ctx.actorProofRef : undefined }, author);
     }),
   }),
   defineOp({

@@ -140,7 +140,7 @@ import { sweepClaudeEnvFiles } from './claude-env-file.mjs';
 import { sweepClaudeMcpFiles } from './claude-mcp-file.mjs';
 import { createSecretFill } from './secret-fill.mjs';
 import { createPlusModelConnection, PLUS_FALLBACK_MODEL_IDS } from './plus/model-connection.mjs';
-import { createActorProofStore } from './plus/actor-proofs.mjs';
+import { createActorProofStore, ACTOR_PROOF_STOP_CODES } from './plus/actor-proofs.mjs';
 import { conversationBilling, requesterTurnBilling } from './plus/turn-billing.mjs';
 import { createVoiceBilling } from './voice/billing.mjs';
 import { createCompatEndpoints, sweepClaudeFlagSettings, isModelId, redactSecret, CheckError, delegatedEndpoint } from './compat-endpoints.mjs';
@@ -1277,6 +1277,8 @@ const taskLinks = createTaskLinkHandler({
 });
 const remote = createRemoteHost({ dataDir: store.dataDir, cipher: secretCipher, token: TOKEN, appVersion: APP_VERSION,
   taskLink: taskLinks.handle,
+  // つないだままのメンバーのブラウザーが取り直した証（plusLink は下で作る。呼ばれるのは受け入れた後）
+  actorProof: (scope, token) => plusLink.refreshActorProof(scope, token),
   reviewPlusUid: () => reviewPlusLogin?.uid() ?? null,
   agent: {
     attach: (stream, device) => remoteAgentPort.attach(stream, device),
@@ -1340,8 +1342,8 @@ const sharedWsConnections = new Set();
 const lastTurnActors = new Map();
 function recordSessionActor(sessionId, actor) {
   if (!sessionId) return;
-  const norm = actor && typeof actor.uid === 'string' && actor.uid && typeof actor.workspace === 'string' && actor.workspace
-    ? { uid: actor.uid, workspace: actor.workspace.toLowerCase() } : null;
+  // 証の札も引き継ぐ（札は乱数で証の中身を含まない。再起動後は台帳が空なので、記録に残った札では券が取れず止まる）
+  const norm = actorFromArgs(actorArgs(actor));
   lastTurnActors.set(sessionId, norm);
   void store.setSessionData(sessionId, 'lastActor', norm).catch(() => {});
 }
@@ -1351,8 +1353,7 @@ async function sessionLastActor(sessionId) {
   if (live) return live;
   if (lastTurnActors.has(sessionId)) return lastTurnActors.get(sessionId);
   const saved = (await store.get(sessionId).catch(() => null))?.lastActor ?? null;
-  const norm = saved && typeof saved.uid === 'string' && saved.uid && typeof saved.workspace === 'string' && saved.workspace
-    ? { uid: saved.uid, workspace: saved.workspace.toLowerCase() } : null;
+  const norm = actorFromArgs(actorArgs(saved));
   lastTurnActors.set(sessionId, norm);
   return norm;
 }
@@ -1452,7 +1453,8 @@ plusSync = createPlusSync({
 // 同期の状態が変わるたびに全画面へ
 plusSync.onChange(status => emitGlobal({ type: 'plusSyncStatus', status, sessionId: null }));
 let plusDevicesNow = 0;
-// 共有ホストのメンバーの「使った人の証」。つないだときに受け取り、その人のターンのモデルの券に付ける（core/plus/actor-proofs.mjs）
+// 共有ホストのメンバーの「使った人の証」。証はメモリだけに置き、札（ref）を接続とターンが持つ（core/plus/actor-proofs.mjs）。
+// 投稿・送信の時点の札がターンの使った人に結び付き、続きへ引き継ぐ。ホストを起こし直すと空になり、札の残る続きは止まる
 const actorProofs = createActorProofStore();
 plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') actorProofs.clear(); });
 const plusLink = createPlusLink({
@@ -5332,6 +5334,11 @@ function savedHookLeaks(hooksRecord, startedAtMs) {
  * ターンに属するイベントを流す。ついでにそのターンの文脈を拾う。
  * 並行して複数のターンが走るので、文脈はグローバルではなくターンごとに持つ。
  */
+/** 証が無い・切れていてメンバーのターンを止めたときの文（名前が分からなければ名前なしの文） */
+function actorProofStopText(name) {
+  return typeof name === 'string' && name ? t('turn.actorProofStopped', { name }) : t('turn.actorProofStoppedUnnamed');
+}
+
 function makeEmit(turn) {
   // replay: 付け直しの再生（印から ack まで。core/adopt.mjs）。メモリの状態とスナップショットだけを作り、記録への書き込み・
   // 途中送信の合図・画面への送信は走らせない（docs/specs/host.md）
@@ -5529,6 +5536,9 @@ function makeEmit(turn) {
       if (turn.backend.traits?.failureDiagnostics && event.backendFailure)
         turn.failureReason = { source: 'backend.afterReply', status: String(event.backendFailure.status ?? '').slice(0, 100),
           error: String(event.backendFailure.error ?? '').slice(0, 1000) };
+      // 使った人の証が無い・切れていて Plus がモデルの券を断った（持ち主にも組織にも回さず止めた）。会話とスレッドには何が起きたかの短い文を出す
+      // （中身・uid・札は出さない。記録の failureReason は上で元の文のまま）
+      if (event.outcome === 'error' && ACTOR_PROOF_STOP_CODES.has(event.code)) event = { ...event, error: actorProofStopText(turn.actorName) };
       const execution = taskExecutions.get(turn.info.sessionId);
       if (execution) { execution.outcome = event.outcome; execution.error = event.error ?? null; execution.limit = event.outcome === 'limited' ? turn.limit : null;
         // 上限で裏の作業を止めて閉じたターン（backends/claude.mjs）。切り替えた先の続きの文に添える
@@ -9256,6 +9266,8 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     locale: lng,
     // 人ごとの形（第 2 段 A3）: 画面の操作の主（メンバーなら uid。オーナー・AI は null）と、ホストのオーナーの uid（Plus でなければ null）
     actorUid: actor?.actorUid ?? null,
+    // メンバーの画面の今の証の札（投稿・リアクションの時点の証を、起きる bot のターンに結び付ける。B1-3）
+    actorProofRef: actor?.actorProofRef ?? null,
     ownerUid: hostOwnerUid,
     // 組織のチャンネルに人を入れる（第 2 段 A5）: 共有ホストの宣言と、組織の名簿（{ uid, role, name }[]。読めなければ null）
     sharedHost: SHARED_HOST_DECLARED || testSharedHost,
@@ -10273,7 +10285,7 @@ async function proxyBilling(sessionId, purpose) {
   const actor = await sessionLastActor(sessionId);
   const meta = await store.get(sessionId).catch(() => null);
   return conversationBilling(conversationWorkspaceLookup, sessionId, {
-    actorUid: actor?.uid, bot: Boolean(meta?.bot), routine: Boolean(meta?.bot?.routineId), purpose,
+    actorUid: actor?.uid, actorProofRef: actor?.proofRef, bot: Boolean(meta?.bot), routine: Boolean(meta?.bot?.routineId), purpose,
   });
 }
 
@@ -11626,7 +11638,7 @@ function makeBotHost() {
 // codex（バックグラウンド端末）が使う
 pleiadAgentPlus = createPlusModelConnection({
   apiBase: plusConfig.apiBase, client: plusSession.client, cloud: Boolean(managedBackendIds),
-  runtime: cloudRuntime, identity: () => remote.store.peekIdentity(), actorProof: actorProofs.get,
+  runtime: cloudRuntime, identity: () => remote.store.peekIdentity(), actorProof: actorProofs.resolve,
 });
 // 別のアカウントの券・ワークスペースの一覧・PC の証明を持ち越さない
 plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') pleiadAgentPlus.forget(); });
@@ -12065,6 +12077,11 @@ async function prepareTurn(args, hooks, compactionRevision) {
   // 止めた瞬間に、このターンが抱えていたもの（裏の作業・承認待ち）を控える。中断で終わったら会話の「止めたもの」に残す（endTurn）。
   // 承認待ちの却下（settleAll）より先に走るよう、ほかの abort の受け手より前に付ける
   turn.ac.signal.addEventListener('abort', () => { turn.stops ??= captureStops(turn); touchCard(turn); }, { once: true });
+  // Plus のモデルで答えるメンバーのターンで、始める時点で証が引けない（札が無い・切れた・再起動で台帳が空）ときは、止まったときに
+  // スレッドへ出す名前を先に引いておく（makeEmit の turnResult は同期で書き換える。証が引けるふつうのターンでは名簿を読まない）
+  if (turn.actor && backend.id === 'pleiad-agent' && !actorProofs.resolve(turn.actor.proofRef, { tenantId: turn.actor.workspace, uid: turn.actor.uid })) {
+    void cardRoster.nameOf(turn.actor.workspace, turn.actor.uid).then(name => { turn.actorName = name; }).catch(() => {});
+  }
   if (hooks.signal?.aborted) turn.ac.abort();
   const abortFromTask = () => turn.ac.abort();
   hooks.signal?.addEventListener('abort', abortFromTask, { once: true });
@@ -12325,7 +12342,7 @@ async function beginTurn(ctx) {
     effort,
     // AI の料金を払うワークスペース（会話の属する所）と使った人（core/plus/turn-billing.mjs）
     // 圧縮のターンは purpose compaction（Plus の使用量の内訳で会話本体と分ける）。会話の記録が読めなければ個人へ寄せず止める（unavailable）
-    billing: await conversationBilling(conversationWorkspaceLookup, sessionId, { actorUid: args.actorUid, bot: Boolean(sessionMeta?.bot), routine: Boolean(sessionMeta?.bot?.routineId),
+    billing: await conversationBilling(conversationWorkspaceLookup, sessionId, { actorUid: args.actorUid, actorProofRef: args.actorProofRef, bot: Boolean(sessionMeta?.bot), routine: Boolean(sessionMeta?.bot?.routineId),
       internal: Boolean(hooks.internal), ...(hooks.compact ? { purpose: 'compaction' } : {}) }),
     // 渡った合図（onPromptDelivered）を呼ばないバックエンド（antigravity）もある。返答の中身が届いたら渡ったとみなす
     // 試験のサーバー（PLEIAD_BACKEND_CONTRACT=strict）では、バックエンドが出したイベントを契約（core/backends/contract.mjs）に照らす
@@ -14137,7 +14154,10 @@ async function scheduleWritableSendMessage(input, by = 'human', actor = null) {
   const rows = schedule.list().filter(r => r.kind === 'send');
   const existing = rows.find(r => r.id === row.id);
   if (existing) {
-    if (JSON.stringify(existing.args) !== JSON.stringify(row.args) || existing.sessionId !== row.sessionId || existing.at !== row.at)
+    // 証の札は比べない（つなぎ直すと札が変わる。先に予約した行は予約した時点の札のまま）
+    const { actorProofRef: _er, ...existingArgs } = existing.args ?? {};
+    const { actorProofRef: _nr, ...rowArgs } = row.args ?? {};
+    if (JSON.stringify(existingArgs) !== JSON.stringify(rowArgs) || existing.sessionId !== row.sessionId || existing.at !== row.at)
       throw new Error(t('queue.idConflict'));
     return { id: existing.id, at: existing.at, messageId: existing.messageId };
   }
@@ -14836,8 +14856,8 @@ wss.on("connection", (ws, req) => {
           return await viaOp('sessions.switchBackend');
 
         case "runTurn": {
-          // actorUid・actorWorkspace はサーバーだけが付ける欄。WS からは受け取らない
-          const { actorUid: _au, actorWorkspace: _aw, ...turnArgs } = msg.args ?? {};
+          // actorUid・actorWorkspace・actorProofRef はサーバーだけが付ける欄。WS からは受け取らない
+          const { actorUid: _au, actorWorkspace: _aw, actorProofRef: _ar, ...turnArgs } = msg.args ?? {};
           await runTurn(turnArgs, () => reply(true, "started"));
           return;
         }

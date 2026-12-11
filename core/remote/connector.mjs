@@ -19,6 +19,7 @@ import { Handshake, prologueFor, derivePairing, confirmationCode } from './noise
 import { Channel } from './channel.mjs';
 import { forwardStream, checkPath } from './forward.mjs';
 import { serveTaskLink, TASK_LINK_PATH } from './task-links.mjs';
+import { serveActorProof, ACTOR_PROOF_PATH } from './actor-proof-link.mjs';
 import { RESET_CODE } from './frames.mjs';
 import { AGENT_PATH } from './agent-protocol.mjs';
 import { createRemoteStore } from './devices.mjs';
@@ -159,11 +160,12 @@ export function cloudDesktopAutoApprove(uid, kind = bootEnv('PLEIAD_KIND')) {
  * @param now         審査の招待の期限と回数の数え方に使う時計（試験で進める）
  * @param reviewLimits 審査の招待の上限 { maxDevices, perHour }（既定は 8 台・1 時間 4 台。試験で変える）
  * @param hostKind    ホストの種類（PLEIAD_KIND。試験では差し替える）
+ * @param actorProof  (scope, token) => Promise<boolean>。つないだままのメンバーのブラウザーが取り直した証（core/remote/actor-proof-link.mjs）
  */
 export function createRemoteHost({
   dataDir, cipher, target, token, appVersion = '', emit = () => {}, env = process.env,
   backoff = { minMs: 1000, maxMs: 60_000 }, log = () => {}, agent = null,
-  now = Date.now, reviewLimits = {}, onIdentity = null, taskLink = null,
+  now = Date.now, reviewLimits = {}, onIdentity = null, taskLink = null, actorProof = null,
   hostKind = bootEnv('PLEIAD_KIND'),
   reviewPlusUid = () => null,
 }) {
@@ -617,6 +619,14 @@ export function createRemoteHost({
           return s.reset(RESET_CODE.FORBIDDEN);
         }
         void serveTaskLink(s, scope, taskLink).catch(() => s.reset());
+        return;
+      }
+      // メンバーのブラウザーが取り直した証。転送せずここで受け、今の接続の札を差し替える
+      if (checkPath(s.request?.path)?.pathname === ACTOR_PROOF_PATH) {
+        if (scope?.owner !== false || !actorProof || s.kind !== 'http' || s.request.method !== 'POST') {
+          return s.reset(RESET_CODE.FORBIDDEN);
+        }
+        void serveActorProof(s, scope, actorProof).catch(() => s.reset());
         return;
       }
       // 端末の AI 用の口は接続口が自分で受ける（ローカルのサーバーへは転送しない。docs/specs/remote-relay.md）

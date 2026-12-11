@@ -56,6 +56,7 @@ const SUITES = [
   './unit/plus-turn.mjs',
   // ターンの料金の宛て先（core/plus/turn-billing.mjs・料金 v2）
   './unit/plus-turn-billing.mjs',
+  './unit/actor-proof-turn.mjs',
   './unit/plus-billing-passthrough.mjs',
   // Plus のモデルの口の一時的な失敗（429・502・503）を中継がやり直す（core/backends/pleiad-agent-retry.mjs）
   './unit/pleiad-agent-retry.mjs',
