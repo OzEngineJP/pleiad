@@ -2,6 +2,9 @@
 //   - 上限の待ちは組ごと（status.limitWaits）。1 つの接続先が何日も先まで上限でも、ほかの接続先の組は毎晩続ける
 //   - 全部の組が上限のときだけ全体の失敗（failure.retryAt は一番早い解除の時刻）。「もう一度」は組の待ちも解く
 //   - 今の版は、印の無い上限の生の文も LIMITED にそろえて記録する（上限で停止を作らない）。課金の失敗（insufficient_quota）は今までどおり停止
+//   - 全部の組が上限の回でも、組ごとの待ちは残す。接続先を替えて新しい組が増えたら、解除の時刻を待たずに走る
+//   - 待ちを持つのは接続先を固定した組だけ。候補を自動で切り替える bot の上限は slot が持つので、固定した bot の上限で止めない（要約も同じ）
+//   - 記憶の振り分けは、待っている組へ呼び直さない（上限に当たった組は 1 晩 1 回で待ちに入り、失敗の連続にも数えない）
 //   - runIfDue が解くのは前の版の上限の停止だけ（LIMITED と上限の生の文）。課金の停止・分類できない停止は解かない
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -11,6 +14,7 @@ import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
+import { createSlotLimits } from '../../core/slot-limits.mjs';
 import { openData } from '../../core/data-schema.mjs';
 import { memoryStateTable } from '../../core/db.mjs';
 
@@ -37,7 +41,7 @@ async function until(fn, ms = 3000) {
 }
 
 /** 個人の bot を、それぞれ決まった接続先（memory.backend）で整理する。接続先の違いが組（払い先×接続先）の違いになる */
-async function withEnv(rows, body) {
+async function withEnv(rows, body, { slots = false, defaultBackend = 'claude' } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-learn-limit-scope-'));
   const keepAlive = setInterval(() => {}, 1000);
   const env = { dir, at: new Date(2026, 11, 10, 3, 0).getTime(), behave: { claude: 'ok', codex: 'ok' }, resetAt: {}, calls: [], notices: [], bump: 0 };
@@ -56,7 +60,7 @@ async function withEnv(rows, body) {
     const host = {
       store: {
         getAll: async () => Object.fromEntries(side), get: async (id) => side.get(id) ?? {},
-        getPrefs: async () => ({ backend: 'claude', memoryEpisodeSummary: true }),
+        getPrefs: async () => ({ backend: defaultBackend, memoryEpisodeSummary: true }),
         setMeta: async () => {}, setMode: async () => {}, setModel: async () => {}, setSessionData: async () => {},
       },
       getBackend: (id) => backendList.find((b) => b.id === id) ?? null, listBackends: () => backendList,
@@ -71,6 +75,23 @@ async function withEnv(rows, body) {
         return { ...out, callId: `call-${env.calls.length}` };
       },
     };
+    // 候補を自動で切り替える bot の枠（host.botSlots。本物の createSlotLimits）。候補は codex → claude の順
+    if (slots) {
+      const limits = createSlotLimits({ now: () => env.at });
+      const candidates = ['codex', 'claude'].map((id) => ({ candidate: id, backend: id, model: '', account: '', endpoint: '' }));
+      const heldOf = (slot) => limits.get(slot.backend, slot.model || null, slot.account);
+      host.botSlots = {
+        next: async (_bot, { rejected = {} } = {}) => {
+          const target = candidates.find((c) => !rejected[c.candidate] && !heldOf(c));
+          if (target) return { target };
+          const untils = candidates.map((c) => heldOf(c)?.until).filter(Number.isFinite);
+          return { target: null, until: untils.length ? Math.min(...untils) : null };
+        },
+        held: (slot) => { const held = heldOf(slot); return held ? { until: held.until } : null; },
+        limited: ({ resetsAt, window, ...slot }) => limits.record({ ...slot, resetsAt, window })?.until ?? null,
+        passed: (slot) => limits.clear(slot.backend, slot.model || null, slot.account),
+      };
+    }
     const clock = { now: () => env.at, setTimer: (fn) => fn, clearTimer: () => {} };
     env.makeLearner = () => {
       const learner = createMemoryLearner({ dataDir: dir, channels, bots, memory, host, clock, now: () => env.at, notify: (row) => env.notices.push(row),
@@ -300,5 +321,84 @@ export default async function (t) {
     await learner.start();
     await pause(150);
     t.ok('9: 課金の停止は起動しても解けず、AI も呼ばない', learner.state().status.halted?.message.includes('insufficient_quota') && env.calls.length === 0, JSON.stringify({ status: learner.state().status, calls: env.calls }));
+  });
+
+  // ---- 10. 全部の組が上限だった回の後に、接続先を替えたら、失敗の再試行の時刻を待たずに新しい組が走る
+  {
+    const rows = oneBot();
+    await withEnv(rows, async (env) => {
+      const learner = env.makeLearner();
+      await env.say(FOX, '覚えて: FOX には結論を最初に書いてください。');
+      const start = env.at;
+      env.resetAt.codex = start + 5 * DAY;
+      env.behave.codex = 'limit';
+      const run = await learner.runNow().catch((e) => ({ error: e.message }));
+      let status = await learner.status();
+      t.ok('10: 全部の組が上限の回は、失敗（retryAt は解除の時刻）に加えて、組ごとの待ちも残す',
+        run.error === LIMITED && status.failure?.retryAt === start + 5 * DAY && status.limitedWait?.count === 1 && status.limitedWait.until === start + 5 * DAY,
+        JSON.stringify({ run, status }));
+      env.at = start + HOUR;
+      t.ok('10: 設定が同じなら、解除の前は呼ばない', (await learner.runIfDue()).skipped === 'failed' && env.learnerCalls('codex') === 1);
+      rows[0].memory = memoryOf({ backend: 'claude' });   // 人が使える接続先へ替える
+      const after = await learner.runIfDue();
+      status = await learner.status();
+      t.ok('10: 接続先を替えたら、解除の時刻を待たずに新しい組が走り、上限だった接続先は呼び直さない',
+        !after.skipped && after.read >= 1 && env.learnerCalls('claude') === 1 && env.learnerCalls('codex') === 1 && !status.failure && !status.limitedWait,
+        JSON.stringify({ after, status, calls: env.calls }));
+    });
+  }
+
+  // ---- 11. 接続先を固定した bot の上限は、同じ接続先を既定にして候補を自動で切り替える bot を止めない（夜の整理も要約も）
+  await withEnv([
+    { id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'codex' }) },
+    { id: BEAR, name: 'bear', plain: false, memory: memoryOf() },
+  ], async (env) => {
+    const learner = env.makeLearner();
+    await env.say(FOX, '覚えて: FOX には結論を最初に書いてください。');
+    await env.say(BEAR, '覚えて: BEAR には箇条書きで書いてください。');
+    const start = env.at;
+    env.resetAt.codex = start + 5 * DAY;
+    env.behave.codex = 'limit';
+    const night1 = await learner.runNow().catch((e) => ({ error: e.message }));
+    let status = await learner.status();
+    t.ok('11: 固定した bot の上限で、切り替える bot は止まらず、候補の次（claude）で走り切る',
+      !night1.error && env.learnerCalls('claude') === 1 && (await env.memory.list({ layer: BEAR })).length >= 1,
+      JSON.stringify({ night1, calls: env.calls }));
+    t.ok('11: 待ちを持つのは固定した組だけ（切り替える組の上限は slot が持つ）。全体の failure は無し',
+      !status.failure && !status.halted && status.limitedWait?.count === 1, JSON.stringify(status));
+
+    env.at = start + DAY;
+    await env.say(BEAR, '覚えて: BEAR にはコミットを日本語で書いてください。');
+    const night2 = await learner.runIfDue();
+    // codex の呼びは前の晩の 2 回（固定した bot の 1 回と、切り替える bot が最初に当たった 1 回）のまま増えない（上限の候補は slot が飛ばす）
+    t.ok('11: 次の晩も、固定した組は呼ばず、切り替える bot は上限の候補を飛ばして claude で走る',
+      !night2.skipped && env.learnerCalls('codex') === 2 && env.learnerCalls('claude') === 2, JSON.stringify({ night2, calls: env.calls }));
+
+    const post = (id) => ({ id, author: { kind: 'human' }, text: '話します', at: env.at });
+    await learner.summarizeEpisode({ botId: BEAR, channelId: 'c', threadId: 'th1', posts: [post('p-1')], previous: '' }).catch(() => null);
+    await learner.summarizeEpisode({ botId: FOX, channelId: 'c', threadId: 'th2', posts: [post('p-2')], previous: '' }).catch(() => null);
+    const episodes = env.calls.filter((c) => c.kind === 'episode');
+    t.ok('11: 要約も、切り替える bot は呼び（claude）、待っている固定した bot は呼ばない',
+      episodes.length === 1 && episodes[0].backend === 'claude', JSON.stringify(env.calls));
+  }, { slots: true, defaultBackend: 'codex' });
+
+  // ---- 12. 振り分けも、上限で待っている組を呼び直さない（連続失敗の打ち切りで、ほかの組の振り分けを止めない）
+  await withEnv(twoBots(), async (env) => {
+    const learner = env.makeLearner();
+    const human = { kind: 'human' };
+    for (let i = 0; i < 120; i++) await env.memory.store.add({ layer: FOX, text: `FOX の古い記憶 ${i}`, by: human });
+    for (let i = 0; i < 3; i++) await env.memory.store.add({ layer: BEAR, text: `BEAR の古い記憶 ${i}`, by: human });
+    const start = env.at;
+    env.resetAt.codex = start + 5 * DAY;
+    env.behave.codex = 'limit';
+    const sortCalls = (id) => env.calls.filter((c) => c.kind === 'sort' && c.backend === id).length;
+    await learner.runNow().catch(() => {});
+    const status = await learner.status();
+    t.ok('12: 上限の組へは、1 晩に 1 回だけ振り分けを送る（束ごとに呼び直さない）', sortCalls('codex') === 1, JSON.stringify(env.calls.filter((c) => c.kind === 'sort')));
+    t.ok('12: 上限の組があっても、ほかの組の振り分けは続く', sortCalls('claude') >= 1, JSON.stringify(env.calls.filter((c) => c.kind === 'sort')));
+    t.ok('12: 振り分けで上限に当たった組も待ちに入る', status.limitedWait?.count === 1 && status.limitedWait.until === start + 5 * DAY, JSON.stringify(status));
+    env.at = start + DAY;
+    await learner.runIfDue();
+    t.ok('12: 次の晩（解除の前）は、待っている組へ振り分けを送らない', sortCalls('codex') === 1, JSON.stringify(env.calls.filter((c) => c.kind === 'sort')));
   });
 }
