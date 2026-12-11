@@ -7,6 +7,11 @@ const packRuntime = require('./pack-runtime.cjs');
 const { fixSpawnHelperMode } = require('./node-pty-mode.cjs');
 
 module.exports = async function afterPack(context) {
+  if (context.electronPlatformName === 'win32') {
+    // 7za 24.09 は ARM64 の実行ファイルを ARM64 フィルターで固め、nsis-resources 3.4.1（7-Zip 19.00）の展開器はそれを読めずに黙って落とす。
+    // afterPack は app-*.7z を作る前の同じプロセスで走るので、両 CPU とも読める BCJ2 へ寄せる（明示された値は変えない）。
+    process.env.ELECTRON_BUILDER_7Z_FILTER ??= 'BCJ2';
+  }
   if (context.electronPlatformName === 'darwin') {
     fixSpawnHelperMode(path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, 'Contents', 'Resources', 'app', 'node_modules'), { platform: 'darwin' });
   }
