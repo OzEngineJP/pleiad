@@ -46,6 +46,8 @@ contextBridge.exposeInMainWorld('plyDesktop', {
       return () => ipcRenderer.removeListener('pleiad:hosts-changed', handler);
     },
   },
+  // ホストの子の会話を、そのホストのリモートの窓で開く（移行措置。1 画面の分離が安定したら外す）。この窓（ローカル）にだけ出す
+  openRemoteSession: (hostId, sessionId) => ipcRenderer.invoke('pleiad:open-remote-session', hostId, sessionId),
   // 1 つの画面からホストごとの口へつなぐ（U-1-0）。URL とトークンはこの信頼済みの窓にだけ返る。HTTP はオリジンが違うので main 経由で取る
   hostConnections: {
     open: (hostId, opts) => ipcRenderer.invoke('pleiad:host-connection-open', hostId, opts),

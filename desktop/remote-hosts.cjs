@@ -40,7 +40,8 @@ function hostRow(rec, { windowOpen = false } = {}) {
     via: rec.via ?? 'own',
     ...(rec.state === 'unpaired' ? { plusOnline: rec.plusOnline } : {}),
     platform: rec.platform ?? 'desktop',
-    agentAllowed: rec.agent?.allowed === true, agentState: rec.agent?.state ?? 'offline' };
+    agentAllowed: rec.agent?.allowed === true, agentState: rec.agent?.state ?? 'offline',
+    ...(rec.cloud === true ? { cloud: true } : {}) };
 }
 
 const LOOPBACK_V4 = /^127(?:\.\d{1,3}){3}$/;
@@ -454,6 +455,7 @@ function createRemoteHosts(deps) {
           pairedAt: null,
           lastConnectedAt: null,
           via: 'plus',
+          ...(ph.kind === 'cloud' ? { cloud: true } : {}),
         }, { windowOpen: false }));
       }
     }
@@ -675,7 +677,7 @@ function createRemoteHosts(deps) {
   }
 
   return {
-    attach, attachWorker, device, listHosts, pushHosts, getPlusMeta, setPlusUse,
+    attach, attachWorker, device, listHosts, pushHosts, getPlusMeta, setPlusUse, ensureCloudHost,
     publicStatus, hasEmbeddedOwner, closeIfUnheld, connectedAt, retryHost, fail, localWindows,
   };
 }

@@ -2264,6 +2264,7 @@
       "answered": "answered",
       "hostOffline": "Host offline",
       "viewDetail": "View details",
+      "viewChildFailed": "Could not open the remote window: {{error}}",
       "hostCanAnswer": "You can also answer in the requesting conversation (⇄ {{device}})"
       },
       "allowedAlways": "Always allowed",

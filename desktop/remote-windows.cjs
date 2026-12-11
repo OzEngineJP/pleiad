@@ -1,7 +1,7 @@
 // デスクトップ版の端末の窓（docs/specs/remote-relay.md）。main プロセスで動く。
 // ホスト一覧・ペアリング・埋め込みプロキシ管理は desktop/remote-hosts.cjs へ分離した。
-// U-5-1: Plus のクラウド窓・Plus の PC の別窓・ジャンプリスト・Dock メニュー・--remote-hosts 引数は撤去済み。
-// 自分の中継だけ（via: 'own'）の利用者が U-4-3 混合一覧から開けないため、その代替入口の窓（openHost）だけは当面残す。
+// U-5-1 の 1 画面化は保ちつつ、分離が安定するまでの移行措置として、設定の「開く」から Plus・自前の中継・クラウドのホストを別窓で開く。
+// Plus ブラウザーの浮遊窓・ジャンプリスト・Dock メニュー・--remote-hosts 引数は撤去したまま。
 const path = require('node:path');
 const os = require('node:os');
 const { t } = require('./i18n.cjs');
@@ -143,8 +143,8 @@ function createRemoteWindows(deps) {
   function focus(win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
 
   /**
-   * 自分の中継（via === 'own'）のホスト用のフォールバック窓を開く。
-   * Pleiad Plus / クラウドのホストの別窓は撤去済みのため、via === 'own' 以外は拒否する。
+   * ホスト用のフォールバック窓を開く（移行措置。1 画面の分離が安定したら外す）。
+   * 人が設定から開いたときなので、クラウドのホストなら起こして許可を済ませてから開く。
    */
   async function openHost(hostId, opts = {}) {
     const sessionId = typeof opts?.sessionId === 'string' && opts.sessionId && opts.sessionId.length <= 200 ? opts.sessionId : null;
@@ -163,13 +163,10 @@ function createRemoteWindows(deps) {
 
   async function createHostWindow(hostId, sessionId = null) {
     const d = await hosts.device();
+    await hosts.ensureCloudHost(hostId, { wake: true });
     const proxy = await d.open(hostId);
     const via = proxy.link.via ?? 'own';
     const closeProxy = () => (hosts.hasEmbeddedOwner(hostId) ? Promise.resolve() : d.close(hostId).catch(() => {}));
-    if (via !== 'own') {
-      await closeProxy();
-      throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unsupported' });
-    }
     let rec;
     try { rec = (await d.list()).find(h => h.hostId === hostId && (h.via ?? 'own') === via); }
     catch (e) { await closeProxy(); throw e; }
@@ -259,6 +256,12 @@ function createRemoteWindows(deps) {
     // U-5-1 でホストごとの窓の入口を撤去した。以前の版が残したジャンプリストは一度空にする
     if (platform === 'win32') { try { deps.app?.setUserTasks?.([]); } catch {} }
     hosts.attach({ isWindowOpen: hostId => windows.has(hostId) });
+
+    // 承認の中継のカードの「子の会話を見る」: そのホストのリモートの窓で、ホストの子の会話を開く（移行措置）
+    ipcMain.handle('pleiad:open-remote-session', async (event, hostId, sessionId) => {
+      trust.check(event, ['local']);
+      try { await openHost(hostId, { sessionId }); return { ok: true }; } catch (e) { return hosts.fail(e); }
+    });
 
     ipcMain.on('pleiad:remote-title-bar', (event, colors) => {
       const entry = trust.find(event, ['remote']);

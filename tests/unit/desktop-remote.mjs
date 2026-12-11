@@ -144,14 +144,15 @@ export default async function (t) {
     const local = runPreload('preload.cjs');
     const hosts = local.exposed.plyDesktop?.hosts;
     const hostConns = local.exposed.plyDesktop?.hostConnections;
-    t.ok('ローカルの窓: 同じ PC のブリッジと ほかの PC へ・ホストごとの口を出し、plyRemote・旧窓入口は出さない',
+    t.ok('ローカルの窓: 同じ PC のブリッジと ほかの PC へ・ホストごとの口・移行措置の別窓入口を出し、plyRemote・旧一覧入口は出さない',
       typeof local.exposed.plyDesktop?.chooseFolder === 'function' && typeof local.exposed.plyDesktop.update === 'function'
-      && !('openRemoteHosts' in local.exposed.plyDesktop) && !('openRemoteSession' in local.exposed.plyDesktop) && !('plyRemote' in local.exposed)
+      && !('openRemoteHosts' in local.exposed.plyDesktop) && typeof local.exposed.plyDesktop.openRemoteSession === 'function' && !('plyRemote' in local.exposed)
       && ['init', 'list', 'pair', 'cancelPair', 'open', 'rename', 'remove', 'onCode', 'onChange'].every(k => typeof hosts?.[k] === 'function')
       && !('openCloud' in (hosts ?? {})) && !('onOpen' in (hosts ?? {}))
       && ['open', 'close', 'http', 'onStatus'].every(k => typeof hostConns?.[k] === 'function'));
     hosts.pair('pleiad://pair?x');
-    t.ok('ペアリングの口', local.invoked.map(s => s[0]).join() === 'pleiad:hosts-pair');
+    local.exposed.plyDesktop.openRemoteSession(HOST_ID, 'sess-child');
+    t.ok('ペアリングと子の会話を別窓で開く口', local.invoked.map(s => s[0]).join() === 'pleiad:hosts-pair,pleiad:open-remote-session');
   }
 
   // ---------------------------------------------------------------- ほかの PC へ の一覧の行
@@ -457,13 +458,46 @@ ${emitSource}`, context);
       try {
         const { hosts } = await h.invokeIpc('pleiad:hosts-list', h.localWin);
         t.ok('クラウドのホストも Plus のホストの一覧に出す（1 画面から選べる）', hosts.some(row => row.hostId === hostId1) && hosts.some(row => row.hostId === hostId2), JSON.stringify(hosts));
-        t.ok('クラウド窓開く・Jump/Dock IPC は登録しない',
-          !h.ipcHandles.has('pleiad:hosts-open-cloud') && !h.ipcHandles.has('pleiad:open-remote-hosts') && !h.ipcHandles.has('pleiad:open-remote-session'));
-        const plusDeny = await h.invokeIpc('pleiad:hosts-open', h.localWin, 'zzzzzzzzzzzzzzzzzzzzzzzzzz');
-        t.ok('Plus ホストの別窓は開けない（unsupported）。自分の中継のみ残す', plusDeny?.ok === false && plusDeny?.code === 'unsupported', JSON.stringify(plusDeny));
+        t.ok('クラウド専用の窓開く・Jump/Dock IPC は登録せず、子の会話を別窓で開く IPC は残す',
+          !h.ipcHandles.has('pleiad:hosts-open-cloud') && !h.ipcHandles.has('pleiad:open-remote-hosts') && h.ipcHandles.has('pleiad:open-remote-session'));
+        const plusOpen = await h.invokeIpc('pleiad:hosts-open', h.localWin, 'zzzzzzzzzzzzzzzzzzzzzzzzzz');
+        t.ok('Plus ホストも移行措置の別窓で開ける', plusOpen?.ok === true && h.createdWindows.length === 1
+          && h.createdWindows[0].webContents.mainFrame.url.includes('token=tok-zzzzzzzzzzzzzzzzzzzzzzzzzz'), JSON.stringify(plusOpen));
         await h.invokeIpc('pleiad:hosts-set-plus-use', h.localWin, false);
         const saved = JSON.parse(fs.readFileSync(path.join(h.dir, 'remote-hosts-dev', 'settings.json'), 'utf8'));
         t.ok('公式の中継のスイッチを変えてもクラウドのホストの id は残る', saved.cloudHostId === hostId1 && saved.plus.use === false, JSON.stringify(saved));
+      } finally { h.cleanup(); }
+    }
+
+    // 1a-0. 子の会話を開く入口は、ホストの別窓を open=<sessionId> 付きで開く
+    {
+      const h = setupHarness();
+      try {
+        const opened = await h.invokeIpc('pleiad:open-remote-session', h.localWin, hostId1, 'sess-child');
+        t.ok('子の会話を見る入口は、そのホストの別窓を会話付きで開く',
+          opened?.ok === true && h.createdWindows.length === 1 && h.createdWindows[0].webContents.mainFrame.url.includes('&open=sess-child'),
+          JSON.stringify({ opened, url: h.createdWindows[0]?.webContents.mainFrame.url }));
+      } finally { h.cleanup(); }
+    }
+
+    // 1a-0b. 設定の「開く」は人の操作なので、止まっているクラウドは起こしてから別窓を開く
+    {
+      const calls = [];
+      const h = setupHarness({ cloudHostId: hostId1, workerRequest: async (kind, args) => {
+        calls.push([kind, args?.op]);
+        if (kind === 'plus-hosts') return { ok: true, hosts: [{ hostId: hostId1, kind: 'cloud', online: false }] };
+        if (kind === 'plus-cloud') return { cloud: args?.op === 'wake'
+          ? { visible: true, state: 'running', relayHostId: hostId1, relayHostKey: 'K'.repeat(43), relayUrl: 'https://relay.example.net' }
+          : { visible: true, state: 'stopped', reason: null } };
+        if (kind === 'plus-token') return { ok: true, idToken: 'id-token', uid: 'u-1' };
+        return null;
+      } });
+      try {
+        const opened = await h.invokeIpc('pleiad:hosts-open', h.localWin, hostId1);
+        t.ok('止まっているクラウドは、設定の「開く」で起こして許可を済ませてから別窓を開く',
+          opened?.ok === true && calls.some(([kind, op]) => kind === 'plus-cloud' && op === 'wake')
+          && h.admitted.some(input => input.hostId === hostId1) && h.createdWindows.length === 1,
+          JSON.stringify({ opened, calls, admitted: h.admitted }));
       } finally { h.cleanup(); }
     }
 
