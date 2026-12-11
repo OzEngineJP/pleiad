@@ -4,6 +4,7 @@
 //   掴んでいる間、元のカードは場所を残したまま消え、行き先には置く場所が開く。置くと元の場所が --dur で閉じる。Esc で取りやめる。
 //   列・節の端 56px に寄せると、その向きへ流れる。
 // アーカイブはいつも畳んで始め、覚えない。縦の一覧の節の開閉は呼ぶ側が名前で覚える（fold）。
+// 列の頭のアイコン（状態だけ。列で並べた広い画面だけ）を押すと、その状態のアイコンの窓（呼ぶ側）。
 // 頭の ＋ でその状態に新しいスレッドを書く。入力欄はボードの下（呼ぶ側）で、ここは行き先の先頭に置き場（draft）と送ったカード（pending）を出すだけ。
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { t } from '../../i18n.mjs';
@@ -32,6 +33,8 @@ export type ChannelBoardProps = {
   onOpen: (threadId: string) => void;
   onCardMenu: (threadId: string, button: HTMLElement) => void;
   onGroupMenu: (group: BoardGroup, button: HTMLElement) => void;
+  /** 列の頭のアイコン: その状態のアイコンの窓を開く（呼ぶ側。開いている間は button の aria-expanded を true にする） */
+  onIcon: (group: BoardGroup, button: HTMLElement) => void;
   onAdd: (button: HTMLElement) => void;
   onMove: (threadId: string, statusId: string) => void;
   onFold: (name: string, folded: boolean) => void;
@@ -356,6 +359,13 @@ export function ChannelBoard(props: ChannelBoardProps) {
   const acts = (group: BoardGroup) => writable && group.kind !== 'archive'
     ? <span className="bd-acts">{menuButton(group)}{newButton(group)}</span> : null;
 
+  // 列の頭のアイコン（状態だけ）。押すとアイコンの窓。縦の一覧と狭い画面ではアイコンが畳む印を兼ねるので押せず、⋮ から開く
+  const iconOf = (group: BoardGroup) => writable && group.kind === 'status' && !narrow
+    ? <Button className="bd-icb" aria-label={t('channels:board.changeIconOf', { name: group.name })} title={t('channels:board.changeIcon')}
+      aria-haspopup="dialog" aria-expanded="false" onClick={(e) => { e.stopPropagation(); latest.current.onIcon(group, e.currentTarget); }}>
+      <GroupIcon group={group} /></Button>
+    : <GroupIcon group={group} />;
+
   function column(group: BoardGroup) {
     const folded = group.kind === 'archive' && !archiveOpen;
     const name = groupName(group);
@@ -365,7 +375,7 @@ export function ChannelBoard(props: ChannelBoardProps) {
         ? <Button className="bd-col-head" aria-expanded={!folded} onClick={() => setArchiveOpen(!archiveOpen)}>
           <GroupIcon group={group} /><span className="bd-nm">{name}</span><span className="bd-count">{group.cards.length}</span></Button>
         : <div className="bd-col-head">
-          <GroupIcon group={group} /><span className={group.kind === 'none' ? 'bd-nm none' : 'bd-nm'}>{name}</span>
+          {iconOf(group)}<span className={group.kind === 'none' ? 'bd-nm none' : 'bd-nm'}>{name}</span>
           <span className="bd-count">{countOf(group)}</span><span className="bd-grow" />{acts(group)}
         </div>}
       {!folded && <div className="bd-col-body" ref={(n) => keep(bodyEls.current, group.id, n)}>{cards(group)}</div>}

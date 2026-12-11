@@ -1,4 +1,4 @@
-// チャンネルのスレッドの状態（チャットの状態とは別の、ワークスペースに 1 組の状態）。画面とホストで共有する形と決まり。
+// チャンネルのスレッドの状態（チャットの状態とは別の、チャンネルに 1 組の状態）。画面とホストで共有する形と決まり。
 // 組は { id, name, icon? }[] の並び（左・上から）。「状態なし」（id なし）と「アーカイブ」（ARCHIVE_STATUS）は固定で、組には入れない。
 // スレッドは ThreadState.statusId に id を持つ（無い・組に無い id = 状態なし）。
 
@@ -6,7 +6,7 @@
 export const ARCHIVE_STATUS = 'archive';
 /** 状態の名前の字数の上限（チャットの状態と同じ） */
 export const STATUS_NAME_MAX = 60;
-/** 1 つのワークスペースの状態の数の上限（固定の 2 つを除く） */
+/** 1 つのチャンネルの状態の数の上限（固定の 2 つを除く） */
 export const STATUS_COUNT_MAX = 100;
 
 const fold = (s) => String(s ?? '').normalize('NFKC').trim().toLowerCase();

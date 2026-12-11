@@ -406,7 +406,7 @@ export function createClientWorkDetail(dependencies) {
     });
     if (!plan.show) return;
     if (plan.via === 'cancelAgentTask') {
-      dependencies.conversationSupport.cancelTask(item.taskId).catch((e) => detailNote(e.message));
+      dependencies.conversationSupport.cancelTask(item.taskId, item.childId).catch((e) => detailNote(e.message));
       return;
     }
     const id = item.childId;

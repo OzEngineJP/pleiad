@@ -1,6 +1,6 @@
 // スレッドの項目（流れの根の投稿の ⋯・スレッドの面の ⋮・状態の札）。並びはモック（channel-timeline-ux）のとおり:
 //   状態を変更 ▸ ・ アーカイブ／アーカイブから戻す ・ タイトルを変更… ｜ （投稿の項目） ・ 作業ディレクトリをコピー ・ セッション ID をコピー
-// 状態の一覧は 状態なし → ワークスペースの状態 → ｜ → 新しい状態を作る…（Chats の「新しい状態を作る…」と同じ入力の段）。アーカイブは一覧に入れず、別の項目。
+// 状態の一覧は 状態なし → チャンネルの状態 → ｜ → 新しい状態を作る…（Chats の「新しい状態を作る…」と同じ入力の段）。アーカイブは一覧に入れず、別の項目。
 // 書き込みは channels.organizeThreads（core/channels/service.mjs）。アーカイブは確かめずに動かし、12 秒「元に戻す」を出す。
 import { ARCHIVE_STATUS } from './thread-statuses.mjs';
 import { copyToClipboard } from '../message-actions.mjs';
@@ -77,7 +77,7 @@ export function threadActs(writes, threadId, { notify, botName, renamed = () => 
  * 状態の一覧（状態の札・「状態を変更 ▸」の中身）
  * @param {object} o
  * @param {(key: string, params?: object) => string} o.t
- * @param {{ id: string, name: string, icon?: string }[]} o.statuses ワークスペースの状態（状態なし・アーカイブを除く）
+ * @param {{ id: string, name: string, icon?: string }[]} o.statuses チャンネルの状態（状態なし・アーカイブを除く）
  * @param {string} o.current 今の状態（'' は状態なし）
  * @param {(statusId: string) => void} o.move
  * @param {(name: string) => void} o.create 新しい状態を作って、そこへ動かす
