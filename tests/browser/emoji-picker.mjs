@@ -52,14 +52,21 @@ try {
     }),
   }));
 
-  // ---- 開いた直後: 見えている行と、その下の 1 画面分だけ
+  // ---- 開いた直後: 見えている行と、その下の 1 画面分だけ（下の 1 画面分は、出た後のコマで 1/4 画面ずつ足す）
   await open();
+  await page.waitForFunction((row) => {
+    const body = document.querySelector('#iconPop .ebody');
+    const last = [...body.querySelectorAll('.egrid button')].at(-1);
+    return last && last.getBoundingClientRect().bottom >= body.getBoundingClientRect().top + 2 * body.clientHeight - row;
+  }, ROW);
   const first = await snapshot();
   const count = (s) => s.secs.reduce((n, sec) => n + sec.buttons.length, 0);
   // 描いてよいのは 3 画面分の行（見えている 1 画面 + 前後 1 画面ずつ）と、節の境で端数を切り上げる分まで
   const most = (Math.ceil((3 * first.height) / ROW) + 4) * 8;
   assert.ok(count(first) > 50, `見えている行は描く（${count(first)} 個）`);
   assert.ok(count(first) <= most, `見えていない行を描かない（${count(first)} 個。全部は 1363 個）`);
+  const below = first.secs.flatMap((s) => s.buttons.map((b) => s.gridTop + b.y)).filter((y) => y >= first.scrollTop + first.height);
+  assert.ok(below.length >= 8, `見えている範囲の下の 1 画面分も描いておく（${below.length} 個）`);
   assert.deepEqual(first.secs.map((s) => s.cat), ['smileys', 'nature', 'food', 'activity', 'travel', 'objects', 'symbols', 'flags'], '節と見出しは全部置く');
 
   // ---- 上から下まで 1 画面より短い幅で送り、各絵文字の位置・行の抜け・描く数を見る

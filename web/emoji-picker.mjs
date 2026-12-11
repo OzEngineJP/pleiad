@@ -29,6 +29,8 @@ const categoryLabel = (c) => (CATEGORY_IDS.includes(c.id) ? t(`sidebar.emoji.cat
 // 全部を描いたときと同じスクロールの長さ・タブで飛ぶ位置にする
 const GAP = 2;
 const ROW = 30 + GAP;
+// 開いた直後に、見えている範囲の前後を 1 コマに広げる画面の割合
+const GROW = 0.25;
 
 const loadRecent = () => {
   try {
@@ -223,6 +225,8 @@ export async function openEmojiPicker({
   // 節（.esec）と見出しは全部置き、描かない行の分は格子の上下の余白（--rows-before・--rows-after）で空けておく
   let secs = []; // { grid, items, rows, top, a, b }。a〜b 行目を描いている
   let cols = 8;
+  let reach = 1; // 見えている範囲の前後に描く画面の数（開いた直後は 0 から 1 へ広げる）
+  let later = 0; // 次に広げるコマ
 
   const button = ([e, en, ja]) => {
     const b = el("button", null, e);
@@ -260,8 +264,8 @@ export async function openEmojiPicker({
   /** 今のスクロールの位置から、描く行を決める */
   const view = () => {
     const h = body.clientHeight;
-    const from = body.scrollTop - h;
-    const to = body.scrollTop + 2 * h;
+    const from = body.scrollTop - reach * h;
+    const to = body.scrollTop + (1 + reach) * h;
     for (const s of secs) {
       const a = Math.min(s.rows, Math.max(0, Math.floor((from - s.top) / ROW)));
       const b = Math.min(s.rows, Math.max(0, Math.ceil((to - s.top) / ROW)));
@@ -284,7 +288,22 @@ export async function openEmojiPicker({
       if (n === cols) break;
     }
     for (const s of secs) s.top = s.grid.offsetTop; // .ebody の中での位置（.ebody が基準。動きの拡大縮小に左右されない）
+    // 見えている行だけを先に出し、前後は出た後に 1 コマに 1/4 画面ずつ足して 1 画面分まで広げる。初めて開くときは
+    // 絵文字の字形を組む分だけ重く（1 個 0.5ms ほど）、1 度に描く数がそのまま、そのコマの重さになる
+    reach = 0;
     view();
+    grow();
+  };
+
+  /** 描いたコマの後に、前後を少し広げる（スクロールしたら待たずに 1 画面分） */
+  const grow = () => {
+    cancelAnimationFrame(later);
+    later = requestAnimationFrame(() => setTimeout(() => {
+      if (isClosed || reach >= 1) return;
+      reach = Math.min(1, reach + GROW);
+      view();
+      grow();
+    }));
   };
 
   const place = (list) => {
@@ -307,7 +326,10 @@ export async function openEmojiPicker({
     const b = e.target.closest(".egrid button");
     if (b) choose(b.dataset.e);
   };
-  body.onscroll = view;
+  body.onscroll = () => {
+    reach = 1;
+    view();
+  };
   const onResize = () => layout();
   window.addEventListener("resize", onResize);
   const undismiss = dispose;
