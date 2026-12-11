@@ -107,6 +107,12 @@ try {
   await A.page.locator('.chc-row.on').waitFor();
   check(await A.page.locator('.ch-top').getByRole('button', { name: L.leave, exact: true }).count() === 1, '1. 入ると頭の電話が「通話から出る」になる');
   check(await A.page.evaluate(() => Boolean(document.querySelector('[data-vc-glow][data-vc-call] .vc-glow, [data-vc-glow][data-vc-call] > *'))), '1. 見ている流れにオーロラが出る（data-vc-call）');
+  // オーロラの強さの印（data-vc-cs）が付いたら覚えておく（2 で、話していても付けていないかを見る）
+  await A.page.evaluate(() => {
+    window.__vcCs = [];
+    new MutationObserver((list) => { for (const m of list) if (m.target.hasAttribute('data-vc-cs')) window.__vcCs.push(m.target.getAttribute('data-vc-cs')); })
+      .observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-vc-cs'] });
+  });
   check((await card(A).innerText()).includes('# design'), '1. 脇の下の札にチャンネルの名前');
   // B は別のチャンネルを見ている。脇の design の行に電話と 1 人（ROOMS_MS ごとに読む）
   const mark = B.page.locator('.chc-mark');
@@ -130,10 +136,10 @@ try {
   check(true, '2. 3 人の札に 3 つの顔');
   await A.page.waitForFunction(() => [...document.querySelectorAll('.chc-card audio')].filter((a) => a.srcObject && a.srcObject.getAudioTracks().length).length === 2);
   check(true, '2. 相手 2 人の声が札の audio で鳴る');
-  // 偽のマイクは音を鳴らす。話している輪が出ている間も、オーロラの強さはふだんのまま（data-vc-cs を付けない。design-system「チャンネルの通話」）
-  await A.page.waitForFunction(() => document.querySelector('.chc-av.talk, .chc-tile.talk'), null, { timeout: WAIT_MS });
-  check(await A.page.evaluate(() => Boolean(document.querySelector('[data-vc-glow][data-vc-call]')) && !document.querySelector('[data-vc-call][data-vc-cs]')),
-    '2. 話していてもオーロラは強めない（話し声で data-vc-cs を付けない）');
+  // 偽のマイクは音を鳴らす（話している輪が出たり消えたりする）。入ってから一度も、オーロラの強さの印（data-vc-cs）を付けない
+  // （強さはふだんの薄さのまま。design-system「チャンネルの通話」）。1 で入れた見張りの記録を見る
+  check(await A.page.evaluate(() => Boolean(document.querySelector('[data-vc-glow][data-vc-call]')) && window.__vcCs.length === 0 && !document.querySelector('[data-vc-cs]')),
+    '2. 話していてもオーロラは強めない（入ってから data-vc-cs を一度も付けない）');
 
   // ---- 3. B がカメラをオン
   await card(B).getByRole('button', { name: L.cameraOn }).click();
