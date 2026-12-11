@@ -37,7 +37,7 @@ export interface DesktopSettingsSources {
   autoCompaction?: ReturnType<typeof createAutoCompactionSettings>;
   chatDefaults?: ChatDefaultsSource;
   delegation?: DelegationSettingsSource;
-  /** 設定 › ホストと端末 › 共有（宣言した PC の同意と、組織ワークスペースごとの作業フォルダー・秘密情報） */
+  /** 設定 › ホストと端末 › 共有（PC の同意と、組織ワークスペースごとの作業フォルダー・秘密情報） */
   sharing?: SharingSettingsSource;
 }
 
@@ -185,7 +185,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
   if (sources.sharing) {
     const source = sources.sharing;
     entries.push({
-      // 宣言した PC だけ（宣言していない PC・組織のクラウドには同意も絞りも無い）。出す・出さないは読んだ中身で決まる
+      // PC だけ（組織のクラウドには同意も絞りも無い）。出す・出さないは読んだ中身で決まる
       id: 'sharing', group: 'hosts', get label() { return t('settings.nav.sharing'); },
       get visible() { return source.visible(); },
       loadBody: async () => {

@@ -38,7 +38,7 @@ export default async function (t) {
   const m2 = parseMentions('@あなた と @owl と @花子', BOTS, { people, ownerUid: OWNER });
   t.ok('@あなた は今までどおり you・bot は botIds・人は botIds に入らない', m2.mentions.includes('you') && m2.botIds.join() === 'b_owl' && m2.mentions.includes(personMention(MEMBER)), JSON.stringify(m2));
   const m3 = parseMentions('@花子 見て', BOTS);
-  t.ok('人を渡さなければ（宣言 OFF の間）人の @ は解かない（今までと同じ）', m3.mentions.length === 0, JSON.stringify(m3));
+  t.ok('人を渡さなければ（同意の無い PC では名簿が空）人の @ は解かない（今までと同じ）', m3.mentions.length === 0, JSON.stringify(m3));
   const clash = parseMentions('@owl へ', BOTS, { people: [{ uid: 'u_owl', name: 'owl' }], ownerUid: OWNER });
   t.ok('bot と同じ名前の人は bot を先に見る（bot の呼び出しを人が奪わない）', clash.mentions.join() === 'b_owl', JSON.stringify(clash));
   t.ok('stripLeadingMentions: 人の @ も頭から外す', stripLeadingMentions('@花子 おはよう', BOTS, people).trim() === 'おはよう' && stripLeadingMentions('@花子 おはよう', BOTS).trim() === '@花子 おはよう');
@@ -102,6 +102,24 @@ export default async function (t) {
     // here の人の元
     const wrote = await svc.peopleWhoWrote({ channelId: ch.id, since: 0 });
     t.ok('peopleWhoWrote: 書いた人（オーナーは null）', wrote.includes(null) && wrote.includes(MEMBER) && wrote.length === 2, JSON.stringify(wrote));
+
+    // ---- 人の @ は、同意した PC でだけ解く（server の listPeople は sharedHostOn のときだけ名簿を返し、同意の無い PC では空）。
+    // 同意の前・外した後は、チャンネルに人が残っていても解かない
+    let consented = false;
+    const gated = createChannelService({ dir: path.join(tmp, 'gated', 'channels'), now: () => (clock += 10), ownerUid: () => OWNER, listBots: async () => BOTS,
+      listPeople: async () => (consented ? DIRECTORY : []) });
+    closers.push(() => gated.close());
+    await gated.start();
+    const gc = await gated.create({ name: 'gated' }, H());
+    await gated.update({ channelId: gc.id, people: [{ uid: MEMBER, addedBy: OWNER, addedAt: clock }] }, H());
+    const beforeConsent = await gated.post({ channelId: gc.id, text: '@花子 同意の前' }, H());
+    consented = true;
+    const afterConsent = await gated.post({ channelId: gc.id, text: '@花子 同意の後' }, H());
+    consented = false;
+    const afterWithdraw = await gated.post({ channelId: gc.id, text: '@花子 同意を外した後' }, H());
+    t.ok('人の @: 同意の前・外した後（名簿が空）は解かず、同意している間だけ person:<uid> になる',
+      !(beforeConsent.mentions ?? []).includes(personMention(MEMBER)) && afterConsent.mentions?.includes(personMention(MEMBER))
+      && !(afterWithdraw.mentions ?? []).includes(personMention(MEMBER)), JSON.stringify([beforeConsent.mentions, afterConsent.mentions, afterWithdraw.mentions]));
 
     // ---- 回帰: オーナー 1 人のチャンネル（people が無い・人を渡さない）の数え方は今までと同じ
     const solo2 = createChannelService({ dir: path.join(tmp, 'solo', 'channels'), now: () => (clock += 10), ownerUid: () => OWNER, listBots: async () => BOTS });

@@ -232,7 +232,7 @@ export function authorKey(author) {
 }
 
 // ------------------------------------------------------------------ 人（共有ホストの下ごしらえ。第 2 段 A3）
-// 宣言（SHARED_HOST_DECLARED）が false の間は、人はホストのオーナー 1 人だけ。欄が無いデータは全部オーナーのものとして読む
+// 設定 › 共有 で同意していない PC では、人はホストのオーナー 1 人だけ。欄が無いデータは全部オーナーのものとして読む
 /** 人の発言者の uid（無い・人でない = null。null の人はホストのオーナー） */
 export function humanUid(author) {
   return author?.kind === 'human' && typeof author.uid === 'string' && author.uid ? author.uid : null;
@@ -240,7 +240,7 @@ export function humanUid(author) {
 /**
  * 人の投稿 postAuthor を、人 caller（{ kind: 'human', uid? }）が自分のものとして直せるか。
  * caller.uid が無い・オーナーの uid と同じ = オーナー。オーナーは uid の無い投稿と自分の uid の投稿を直せる。
- * ほかの人の uid の投稿は、メンバーが書けるとき（membersCanPost = 宣言が ON）だけ本人のものとして分ける（OFF の間はオーナー 1 人なので今までどおり全部）。
+ * ほかの人の uid の投稿は、メンバーが書けるとき（membersCanPost = 組織のチャンネルか、同意した PC・クラウド）だけ本人のものとして分ける（それ以外はオーナー 1 人なので今までどおり全部）。
  * メンバーは自分の uid の投稿だけ
  */
 export function isOwnHumanPost(postAuthor, caller, { ownerUid = null, membersCanPost = false } = {}) {

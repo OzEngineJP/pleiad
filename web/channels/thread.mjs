@@ -89,7 +89,7 @@ export function createThread(host) {
     pending: [],   // bot へ届く前のあなたの投稿（channels.pending。送信待ちの行）
     quotes: new Map(),   // 返信の引用の材料（元の投稿の id → 写し。読み込んだ範囲の外の元も描ける。channels.read の quotes・channelPost 出来事の quote）
     branches: null,      // 分岐の行の材料（channels.read が一緒に返す。開くたびにチャンネルや兄弟のスレッドを読まない）
-    people: PEOPLE_OFF,  // チャンネルの人（channels.people。組織のチャンネルで宣言が ON のときだけ。web/channels/channel-people.mjs）
+    people: PEOPLE_OFF,  // チャンネルの人（channels.people。組織のチャンネルで、同意した PC・クラウドのときだけ。web/channels/channel-people.mjs）
     personOf: null,
   };
   // 返信先に選んでいる投稿（answerTo）と、選ぶときに押した道具（Esc でフォーカスを戻す先。承認済み 2026-12-04）
@@ -597,7 +597,7 @@ export function createThread(host) {
     liveSince: (post) => S.thread?.liveSince?.[post.turn?.botId],
     host,
     get bots() { return S.bots; },
-    // ほかの人の名前（組織の名簿。宣言が OFF の間は引けず「メンバー」）
+    // ほかの人の名前（組織の名簿。同意の無い PC では引けず「メンバー」）
     person: (uid) => S.personOf?.(uid) ?? null,
     // チャンネルの人（bot の投稿の「〇〇さんの依頼」を出すか。post.mjs の requesterLabel）
     people: () => S.people ?? null,

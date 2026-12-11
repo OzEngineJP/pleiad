@@ -4,7 +4,7 @@
 /**
  * channels.update の引数。DM は名前・目的・作業フォルダー・メンバーを持たない（メモと通知だけ）。
  * 通知は変えたときだけ送る（送らなければ今のまま）。人（第 2 段 A5。uid の並び）も、変えたときだけ送る
- * （送らなければ今のまま。宣言が OFF の間は人の欄が無いので送らない）
+ * （送らなければ今のまま。同意の無い PC では人の欄が無いので送らない）
  * @param {object} channel Channel
  * @param {{ name: string, purpose: string, cwd: string, members: Iterable<string>, memo: string, notify: boolean,
  *   people?: Iterable<string>|null, peopleBefore?: Iterable<string>|null }} form

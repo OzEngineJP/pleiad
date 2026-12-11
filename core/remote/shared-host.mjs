@@ -1,8 +1,9 @@
 // 共有ホスト（ワークスペースのメンバーがオーナーの PC を使う）の受け入れと、外されたときの受け口。
 //
 // 受け入れ（docs/specs/remote-relay.md「共有ホスト」）:
-//   ・宣言が ON のとき、ホストは登録（PUT /v1/hosts/{hostId}）と host の券（POST /v1/tickets）に capabilities.sharedHost: true を毎回載せる
-//     （SHARED_HOST_DECLARED。今は OFF）。載せない・古いホストは Plus が非オーナーを通さない（updateRequired）
+//   ・オーナーが 設定 › 共有 で同意した PC（shared-host-policy.mjs）と組織のクラウドのホストは、登録（PUT /v1/hosts/{hostId}）と
+//     host の券（POST /v1/tickets）に capabilities.sharedHost: true を毎回載せる。同意の無い PC は載せず、受け入れでもメンバーを断る。
+//     載せない・古いホストは Plus が非オーナーを通さない（updateRequired）
 //   ・非オーナーの受け入れの券は、組織ワークスペースの券（deviceKind:'browser'・workspaceKind:'organization'）で、
 //     uid がこのホストのアカウントと違うもの。Plus が会員であること・ホストが共有されていることを確かめて出す
 //   ・非オーナーの接続は常に 'conversation' の範囲（browserAccess）。そのワークスペースの会話だけを使える
@@ -23,27 +24,10 @@
 import { isActorProofRef } from '../plus/actor-proofs.mjs';
 
 /**
- * 共有ホストの宣言と受け入れのスイッチ（ここ 1 か所）。false の間、ホストは Plus へ capabilities.sharedHost を送らず、
- * plus-link.mjs の受け入れでもメンバーの券を account で断る（試験は sharedHost: true / SHARED_HOST_CAPABILITIES_ON を渡して ON で走らせる）。
- * メンバーのターンにオーナーのどこまでの権限を渡すか（B1）が決まるまで OFF のままにする（docs/specs/remote-relay.md「共有ホスト」）
+ * 同意した PC・組織のクラウドのホストが、登録と host の券に載せる中身。同意の無い PC は何も載せない（空）。
+ * 載せるかは core/server.mjs の sharedHostOn（クラウド、または 設定 › 共有 の同意）が呼ぶたびに決める
  */
-export const SHARED_HOST_DECLARED = false;
-
-/**
- * 試験専用の口: 実サーバー統合試験が共有ホストの受け入れを ON にしてよいか。
- * PLEIAD_TEST_SHARED_HOST=1 に加えて、クラウドの PC（PLEIAD_KIND が設定済み）ではなく、今有効なバックエンドが fake だけのときに限る
- * @param {{ flag?: string, kind?: string, backendIds?: string[] }} p flag: PLEIAD_TEST_SHARED_HOST・kind: 起動時の PLEIAD_KIND・backendIds: listBackends() の id
- */
-export function testSharedHostAllowed({ flag, kind, backendIds } = {}) {
-  const ids = Array.isArray(backendIds) ? backendIds : [];
-  return flag === '1' && !kind && ids.length > 0 && ids.every(id => id === 'fake');
-}
-
-/** 宣言が ON のときに載せる中身 */
 export const SHARED_HOST_CAPABILITIES_ON = Object.freeze({ sharedHost: true });
-
-/** 登録と host の券に載せる宣言。スイッチが OFF なら空（載せない） */
-export const SHARED_HOST_CAPABILITIES = SHARED_HOST_DECLARED ? SHARED_HOST_CAPABILITIES_ON : Object.freeze({});
 
 /**
  * 共有ホストで受け入れるメンバーの端末の上限（このホストの合計）。オーナー自身の台数の上限（limits.devicesPerHost）とは別に数える。

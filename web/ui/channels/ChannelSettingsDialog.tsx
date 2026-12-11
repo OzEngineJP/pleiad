@@ -73,7 +73,7 @@ function ChannelSettingsDialog({ host, channel, bots, returnTo, onClose }: Chann
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
   const places = useMemo(() => createWorkPlaces({ host }), [host]);
-  // 人（第 2 段 A5）。組織のチャンネルで宣言が ON のときだけ読んで出す。OFF・個人のチャンネル・DM は今の画面のまま
+  // 人（第 2 段 A5）。組織のチャンネルで、ホストが同意した PC・クラウドのときだけ読んで出す。同意の無い PC・個人のチャンネル・DM は今の画面のまま
   const [peopleState, setPeopleState] = useState<PeopleState | null>(null);
   const [people, setPeople] = useState<string[]>([]);
   const [query, setQuery] = useState('');

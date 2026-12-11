@@ -1,6 +1,6 @@
 // 共有ホストの受け入れと、外されたときの受け口（U-1-9。core/remote/shared-host.mjs・docs/specs/remote-relay.md「共有ホスト」）。
 // 1) 受け入れ: 実物の中継と偽の Plus の券で、メンバー（ホストのアカウントと別の uid）の端末が入る・入れない場合を確かめる
-// 2) 宣言: スイッチ（SHARED_HOST_DECLARED）が既定 OFF なら送らない・ON なら登録（PUT /v1/hosts）と host の券に capabilities.sharedHost が毎回載る・共有先（workspaces）の差分が外された通知になる
+// 2) 同意: 同意の無い PC（plus-link・plus/hosts の既定）は capabilities を送らず・メンバーを断る。同意した PC とクラウド（server の sharedHostOn）は登録（PUT /v1/hosts）と host の券に capabilities.sharedHost が毎回載り・メンバーが入る。同意を外すと次の券から載せず・断る。共有先（workspaces）の差分が外された通知になる
 // 3) 経路ごとの「非オーナー拒否・オーナー許可」: 画面の経路（WS の命令・HTTP・操作の関所）の関所の部品を、同じ入力で非オーナーとオーナーに掛ける
 // 4) 外されたとき・actorUid: 部品と実サーバー（core/server.mjs + fake + 実物の中継）で、B2（actorUid 偽装不可）と B3（送信待ち・委譲・起こされた依頼元・持ち主のターン保護・失敗送信・再開）を確かめる
 import fs from 'node:fs/promises';
@@ -33,9 +33,9 @@ import { createMessageQueue } from '../../core/message-queue.mjs';
 import { createAgentTasks } from '../../core/agent-tasks.mjs';
 import { createActorProofStore, isActorProofRef } from '../../core/plus/actor-proofs.mjs';
 import {
-  SHARED_HOST_DECLARED, SHARED_HOST_CAPABILITIES, SHARED_HOST_CAPABILITIES_ON, HOST_REMOVED_REASON,
+  SHARED_HOST_CAPABILITIES_ON, HOST_REMOVED_REASON,
   sharedWorkspaceIds, sharedBrowserTicket, cloudSharedTicket, plusDeviceBelongsTo, isNonOwnerScope, eventForScope,
-  createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor, testSharedHostAllowed,
+  createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor,
   createJobActors,
 } from '../../core/remote/shared-host.mjs';
 import { browserAccess, browserCommandTarget, browserHttpResource, browserWorkspaceKey, takeBrowserScope, BROWSER_SCOPE_HEADER } from '../../core/remote/browser-workspace.mjs';
@@ -50,7 +50,7 @@ import { createSecretFill } from '../../core/secret-fill.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export const name = 'shared-host';
-export const title = '共有ホスト: メンバーの受け入れ・capabilities の宣言・経路ごとの非オーナー拒否とオーナー許可・外されたときの停止';
+export const title = '共有ホスト: 同意の前後のメンバーの受け入れと capabilities・経路ごとの非オーナー拒否とオーナー許可・外されたときの停止';
 
 const UID = 'user-1';
 const MEMBER = 'user-2';
@@ -141,12 +141,12 @@ async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities,
 const deniedWith = (r, reason) => r?.denied === true && r?.reason === reason;
 
 export default async function (t) {
-  // ---- 1) 受け入れ（宣言 OFF の既定では断る。ON ならふつうの PC のホストでもメンバーは窓なしで入る）
+  // ---- 1) 受け入れ（同意の無い PC＝plus-link の既定 sharedHost: false では断る。同意した PC〈sharedHost: true〉ならメンバーは窓なしで入る）
   {
     const hOff = await harness();
     try {
       const refused = await hOff.member(generateKeyPair());
-      t.ok('宣言 OFF（既定）: メンバーの券をホスト側でも denied account で断り、端末を作らない',
+      t.ok('同意の無い PC（既定）: メンバーの券をホスト側でも denied account で断り、端末を作らない',
         deniedWith(refused, 'account') && (await hOff.rows()).length === 0, JSON.stringify(refused));
     } finally { await hOff.close(); }
   }
@@ -306,10 +306,10 @@ export default async function (t) {
     const hOff = await harness({ hostKind: 'cloud', cloud });
     try {
       const refused = await hOff.member(generateKeyPair(), { cloudShared: true, cloudGeneration: GEN });
-      t.ok('クラウドのホストでも宣言 OFF（既定）なら、クラウドの共有の券を denied account で断り、端末を作らない',
+      t.ok('クラウドのホストでも sharedHost が効いていなければ（plus-link の既定）、クラウドの共有の券を denied account で断り、端末を作らない',
         deniedWith(refused, 'account') && (await hOff.rows()).length === 0, JSON.stringify(refused));
       const owner = await within(hOff.admit(generateKeyPair(), { uid: UID, workspaceKind: 'organization', cloudGeneration: GEN }), 15_000, 'オーナーの受け入れ');
-      t.ok('宣言 OFF のクラウドのホストでも、オーナーの券は今までどおり入る', Boolean(owner?.deviceId) && !owner.denied, JSON.stringify(owner));
+      t.ok('sharedHost が効いていないクラウドのホストでも、オーナーの券は今までどおり入る', Boolean(owner?.deviceId) && !owner.denied, JSON.stringify(owner));
     } finally { await hOff.close(); }
 
     // 入った接続の範囲を、ローカルのサーバーの代わりに受ける口で見る（forward.mjs が渡す一回きりの handle から読む）
@@ -325,7 +325,7 @@ export default async function (t) {
       const key = generateKeyPair();
       const first = await within(h.member(key, shared()), 15_000, 'クラウドのメンバーの受け入れ');
       const row = (await h.rows()).find(d => d.id === first?.deviceId);
-      t.ok('宣言 ON・組織と世代が合うクラウドの共有の券のメンバーは、承認の窓なしで入る',
+      t.ok('sharedHost が効いている（server ではクラウドはいつも）・組織と世代が合うクラウドの共有の券のメンバーは、承認の窓なしで入る',
         Boolean(first?.deviceId) && !first.denied && (await h.remote.status()).pairing.requests.length === 0, JSON.stringify(first));
       t.ok('クラウドのメンバーの端末も shared:true・hostUid（ホストのアカウント）・plusUid（メンバー）で台帳に残る',
         row?.shared === true && row?.hostUid === UID && row?.plusUid === MEMBER, JSON.stringify(row && { shared: row.shared, hostUid: row.hostUid, plusUid: row.plusUid }));
@@ -360,29 +360,30 @@ export default async function (t) {
       t.ok('クラウドのホスト: 別の uid のスマホの券は cloudShared があっても denied account', deniedWith(phone, 'account'), JSON.stringify(phone));
       t.ok('クラウドのホスト: 断った券は端末を作らない', (await h.rows()).length === 1, JSON.stringify(await h.rows()));
       const owner = await within(h.admit(generateKeyPair(), { uid: UID, workspaceKind: 'organization', cloudGeneration: GEN }), 15_000, 'オーナーの受け入れ');
-      t.ok('宣言 ON のクラウドのホストでも、オーナーの券は今までどおり入る（owner:false を付けない）', Boolean(owner?.deviceId) && !owner.denied
+      t.ok('sharedHost が効いているクラウドのホストでも、オーナーの券は今までどおり入る（owner:false を付けない）', Boolean(owner?.deviceId) && !owner.denied
         && (await h.rows()).find(d => d.id === owner.deviceId)?.shared !== true, JSON.stringify(owner));
     } finally { await h.close(); await new Promise(resolve => local.close(resolve)); }
   }
 
-  // ---- 2) 宣言: スイッチ OFF（既定）では送らない。ON（SHARED_HOST_CAPABILITIES_ON）では host の券と登録の PUT に毎回載る
+  // ---- 2) capabilities: 同意の無い PC（既定）では送らない。同意した PC・クラウド（SHARED_HOST_CAPABILITIES_ON）では host の券と登録の PUT に毎回載る
   {
     const hOff = await harness();
     try {
       const hostTickets = hOff.plus.state.tickets.filter(x => x.purpose === 'host');
-      t.ok('宣言 OFF（既定）: host の券の申し込みに capabilities を載せない',
+      t.ok('同意の無い PC（既定）: host の券の申し込みに capabilities を載せない',
         hostTickets.length > 0 && hostTickets.every(x => x.capabilities === undefined), JSON.stringify(hostTickets.map(x => x.capabilities ?? null)));
     } finally { await hOff.close(); }
     const h = await harness({ sharedHost: true });
     try {
       const hostTickets = h.plus.state.tickets.filter(x => x.purpose === 'host');
-      t.ok('宣言 ON: host の券の申し込みに capabilities.sharedHost: true が載る（載せない古いホストは Plus が非オーナーを通さない）',
+      t.ok('同意した PC: host の券の申し込みに capabilities.sharedHost: true が載る（載せないホストは Plus が非オーナーを通さない）',
         hostTickets.length > 0 && hostTickets.every(x => x.capabilities?.sharedHost === true), JSON.stringify(hostTickets.map(x => x.capabilities ?? null)));
       const deviceTickets = h.plus.state.tickets.filter(x => x.purpose === 'device');
-      t.ok('device の券には載せない（宣言は host だけ）', deviceTickets.every(x => x.capabilities === undefined));
+      t.ok('device の券には載せない（capabilities は host の券だけ）', deviceTickets.every(x => x.capabilities === undefined));
     } finally { await h.close(); }
   }
-  // ---- 2a) B1-8: 宣言は設定 › 共有 の同意で決まる（sharedHost を関数で渡し、毎回読む）。同意の前は載せず・メンバーを断り、同意して張り直すと載る
+  // ---- 2a) B1-8: 共有ホストは設定 › 共有 の同意だけで決まる（server と同じく sharedHost を関数で渡し、毎回読む）。
+  // 同意の前は載せず・メンバーを断り、同意して張り直すと載り・入れる。同意を外して張り直すと、また載せず・断る
   {
     let consented = false;
     const h = await harness({ sharedHost: () => consented });
@@ -400,6 +401,17 @@ export default async function (t) {
         after.length > 0 && after.every(x => x.capabilities?.sharedHost === true), JSON.stringify(after.map(x => x.capabilities ?? null)));
       const joined = await within(h.member(generateKeyPair()), 15_000, '同意の後のメンバーの受け入れ');
       t.ok('B1-8: 同意の後はメンバーが入れる', Boolean(joined?.deviceId) && !joined.denied, JSON.stringify(joined));
+      consented = false;
+      const seenOff = h.plus.state.tickets.length;
+      h.remote.restartPlus();
+      await until(async () => (await h.remote.status()).links.plus.state === 'connected' && h.plus.state.tickets.length > seenOff, 10_000, '同意を外した後の張り直し');
+      const withdrawn = h.plus.state.tickets.slice(seenOff).filter(x => x.purpose === 'host');
+      t.ok('B1-8: 同意を外して張り直すと、新しい host の券に capabilities を載せない',
+        withdrawn.length > 0 && withdrawn.every(x => x.capabilities === undefined), JSON.stringify(withdrawn.map(x => x.capabilities ?? null)));
+      const rowsBefore = (await h.rows()).length;
+      const refusedAgain = await h.member(generateKeyPair());
+      t.ok('B1-8: 同意を外した後は、メンバーの新しい券を denied account で断り、端末を作らない',
+        deniedWith(refusedAgain, 'account') && (await h.rows()).length === rowsBefore, JSON.stringify(refusedAgain));
     } finally { await h.close(); }
   }
   // ---- 2b) B1-8: 同意とワークスペースごとの登録の台帳（core/remote/shared-host-policy.mjs）
@@ -557,10 +569,10 @@ export default async function (t) {
     try {
       await hostOff.maybeRegister();
       const offId = (await remoteOff.store.peekIdentity()).hostId;
-      t.ok('宣言 OFF（既定）: 登録の PUT に capabilities を載せない', plus.state.hosts[offId]?.capabilities == null, JSON.stringify(plus.state.hosts[offId]?.capabilities));
+      t.ok('同意の無い PC（既定）: 登録の PUT に capabilities を載せない', plus.state.hosts[offId]?.capabilities == null, JSON.stringify(plus.state.hosts[offId]?.capabilities));
       await host.maybeRegister();
       const id = (await remote.store.peekIdentity()).hostId;
-      t.ok('宣言 ON: 登録の PUT に capabilities.sharedHost: true を載せる', plus.state.hosts[id]?.capabilities?.sharedHost === true, JSON.stringify(plus.state.hosts[id]?.capabilities));
+      t.ok('同意した PC・クラウド: 登録の PUT に capabilities.sharedHost: true を載せる', plus.state.hosts[id]?.capabilities?.sharedHost === true, JSON.stringify(plus.state.hosts[id]?.capabilities));
       t.ok('初回に見た共有先は「外された」にしない', removed.length === 0);
       plus.state.hosts[id].workspaces = [{ tenantId: TENANT.toUpperCase(), kind: 'organization', shared: true }, { tenantId: OTHER_TENANT, kind: 'organization', shared: true }];
       await host.recheck();
@@ -609,16 +621,13 @@ export default async function (t) {
       && !plusDeviceBelongsTo({ via: 'plus', plusUid: 'm', hostUid: 'a' }, 'a')
       && !plusDeviceBelongsTo({ via: 'own', plusUid: 'a' }, 'a') && !plusDeviceBelongsTo({ via: 'plus', plusUid: 'a' }, ''));
     t.ok('isNonOwnerScope: owner:false の接続だけ', isNonOwnerScope({ owner: false }) && !isNonOwnerScope({}) && !isNonOwnerScope(null) && !isNonOwnerScope({ owner: true }));
-    t.ok('宣言スイッチ: 既定 OFF（SHARED_HOST_CAPABILITIES は空で凍結・ON の中身は sharedHost: true）',
-      SHARED_HOST_DECLARED === false && Object.keys(SHARED_HOST_CAPABILITIES).length === 0 && Object.isFrozen(SHARED_HOST_CAPABILITIES)
-      && SHARED_HOST_CAPABILITIES_ON.sharedHost === true && Object.isFrozen(SHARED_HOST_CAPABILITIES_ON));
-    t.ok('試験専用の ON: PLEIAD_KIND 未設定・有効なバックエンドが fake だけ・PLEIAD_TEST_SHARED_HOST=1 のときだけ。クラウドの PC（kind=cloud）・fake 以外が混じる・フラグ無しでは ON にならない',
-      testSharedHostAllowed({ flag: '1', kind: undefined, backendIds: ['fake'] }) === true
-      && testSharedHostAllowed({ flag: '1', kind: 'cloud', backendIds: ['fake'] }) === false
-      && testSharedHostAllowed({ flag: '1', kind: undefined, backendIds: ['fake', 'claude'] }) === false
-      && testSharedHostAllowed({ flag: '1', kind: undefined, backendIds: [] }) === false
-      && testSharedHostAllowed({ flag: undefined, kind: undefined, backendIds: ['fake'] }) === false
-      && testSharedHostAllowed({ flag: '0', kind: undefined, backendIds: ['fake'] }) === false);
+    t.ok('SHARED_HOST_CAPABILITIES_ON: 中身は sharedHost: true だけで凍結（同意した PC・クラウドが Plus へ載せる値）',
+      JSON.stringify(SHARED_HOST_CAPABILITIES_ON) === '{"sharedHost":true}' && Object.isFrozen(SHARED_HOST_CAPABILITIES_ON));
+    {
+      const mod = await import('../../core/remote/shared-host.mjs');
+      t.ok('共有ホストの部品に、同意を飛ばすスイッチ・試験の口は無い（SHARED_HOST_DECLARED・SHARED_HOST_CAPABILITIES・testSharedHostAllowed）',
+        !('SHARED_HOST_DECLARED' in mod) && !('SHARED_HOST_CAPABILITIES' in mod) && !('testSharedHostAllowed' in mod), Object.keys(mod).join());
+    }
     t.ok('actorOf / actorFromArgs / actorArgs: メンバーの接続だけ actorUid・actorWorkspace を作り、オーナーは空',
       actorOf({ owner: false, uid: MEMBER, tenantId: TENANT.toUpperCase() })?.actorUid === MEMBER
       && actorOf({ owner: false, uid: MEMBER, tenantId: TENANT.toUpperCase() })?.actorWorkspace === TENANT
@@ -1005,15 +1014,25 @@ export default async function (t) {
       !/sharedTurns\.note\(/.test(src) && /runtime\.turns\.set\(turn\.key,\s*turn\);\s*\r?\n[^\n]*\r?\n\s*sharedTurns\.start\(turn\.key,\s*turn\.actor\)/.test(src) && /runtime\.turns\.delete\(turn\.key\);\s*\r?\n\s*sharedTurns\.clear\(turn\.key\)/.test(src));
     t.ok('配線: 画面の中断コマンドからは hostRemoved を渡せない（内部の中断だけ）', /internal\s*&&\s*reason\s*===\s*HOST_REMOVED_REASON/.test(src));
     t.ok('配線: アカウントの同期で、メンバーの端末を自分のものとして外さない', /plusDeviceBelongsTo\(d,\s*uid\)/.test(src));
-    t.ok('配線: 共有ワークスペースだけを根拠にメンバーへ倒す最後の段は、宣言 ON（試験の口を含む）のときだけ効く',
-      /SHARED_HOST_DECLARED\s*\|\|\s*testSharedHost/.test(src) && /sharedTurns\.isShared\(workspaceId\)\s*\|\|\s*sharedTurns\.isRemoved\(workspaceId\)/.test(src));
+    t.ok('配線: 共有ホストが効いているか（sharedHostOn）は、PC なら 設定 › 共有 の同意・組織のクラウドならいつも。同意を飛ばすスイッチ・試験の口（環境変数）は無い',
+      /const sharedHostOn = \(\) => sharedHostCloud \|\| sharedHostPolicy\.consented\(\);/.test(src)
+      && !/SHARED_HOST_DECLARED|testSharedHost|PLEIAD_TEST_SHARED_HOST/.test(src));
+    t.ok('配線: メンバーの受け入れ（plus-link の sharedHost）・Plus へ載せる capabilities・チャンネルの人と名簿（ops の sharedHost）・人の @（listPeople）は、どれも呼ぶたびに sharedHostOn を見る',
+      /sharedHost:\s*sharedHostOn,/.test(src)
+      && /capabilities:\s*\(\)\s*=>\s*\(sharedHostOn\(\)\s*\?\s*SHARED_HOST_CAPABILITIES_ON\s*:\s*\{\}\)/.test(src)
+      && /sharedHost:\s*sharedHostOn\(\),/.test(src)
+      && /listPeople:\s*async channel => \(sharedHostOn\(\) \? channelDirectoryNames\(channel\?\.workspaceId\) : \[\]\)/.test(src));
+    t.ok('配線: 同意が変わったら、新しい host の券で中継を張り直す（capabilities とメンバーの受け入れを今の同意にそろえる）',
+      /const before = sharedHostOn\(\);[\s\S]{0,200}?await sharedHostPolicy\.setConsent\(consent\);[\s\S]{0,500}?if \(before !== sharedHostOn\(\)\) remote\.restartPlus\(\);/.test(src));
+    t.ok('配線: 共有ワークスペースだけを根拠にメンバーへ倒す最後の段は、共有ホストが効いている（同意した PC・クラウド）ときだけ効く',
+      /sharedHostOn\(\) && \(sharedTurns\.isShared\(workspaceId\)\s*\|\|\s*sharedTurns\.isRemoved\(workspaceId\)/.test(src));
     t.ok('配線: メンバーのターンは、共有先と確かめられたときだけ始める（再起動で「外された」の記憶が消えても通さない）。確かめられなければ送信待ちは hostRemoved の印を付けて保留',
       /async function memberWorkspaceShared\(workspace\)[\s\S]*?plusHost\.confirmWorkspaces\(\)/.test(src)
       && /if \(starter && !\(await memberWorkspaceShared\(starter\.workspace\)\)\) return hooks\.queued \? 'hostRemoved' : 'cancelled'/.test(src));
     t.ok('配線: 組織のクラウドのホストでは、メンバーのターンをホストの組織の会話だけで始める（GET /v1/hosts の共有先を待たない）。外された記憶が先',
       /async function memberWorkspaceShared\(workspace\) \{\s*if \(sharedTurns\.isRemoved\(workspace\)\) return false;[\s\S]{0,200}?if \(cloudRuntime\.tenantId\) return cloudRuntime\.tenantId\.toLowerCase\(\) === String\(workspace \?\? ''\)\.toLowerCase\(\);\s*if \(sharedTurns\.isShared\(workspace\)\) return true;/.test(src));
-    t.ok('配線: 組織のクラウドのホストでは、その組織の会話を共有の対象としてメンバー側へ倒す（宣言 ON のときだけ）',
-      /\(SHARED_HOST_DECLARED \|\| testSharedHost\) && \(sharedTurns\.isShared\(workspaceId\) \|\| sharedTurns\.isRemoved\(workspaceId\) \|\|[\s\S]{0,120}?cloudRuntime\.tenantId\?\.toLowerCase\(\) === String\(workspaceId\)\.toLowerCase\(\)\)\);/.test(src));
+    t.ok('配線: 組織のクラウドのホストでは、その組織の会話を共有の対象としてメンバー側へ倒す（sharedHostOn のとき。クラウドはいつも）',
+      /sharedHostOn\(\) && \(sharedTurns\.isShared\(workspaceId\) \|\| sharedTurns\.isRemoved\(workspaceId\) \|\|[\s\S]{0,120}?cloudRuntime\.tenantId\?\.toLowerCase\(\) === String\(workspaceId\)\.toLowerCase\(\)\)\);/.test(src));
 
     // B1-3: シェルのジョブの終わりで起きるターンは、ジョブを始めたターンの払い手（間に別の人のターンがあっても変わらない）
     {
@@ -1489,7 +1508,7 @@ async function runServerIntegration(t) {
   let otherConn;
   let otherWs;
   const authzCheck = { hosts: () => plus.state.hosts };
-  // B1-8: 宣言（PLEIAD_TEST_SHARED_HOST）は設定 › 共有 の同意があるときだけ効き、組織の会話のターンは登録したフォルダーの中だけで動く。
+  // B1-8: PC の共有ホストは設定 › 共有 の同意だけで効き（スイッチ・試験の口は無い）、組織の会話のターンは登録したフォルダーの中だけで動く。
   // 同意と登録を起動前に置く。TENANT は scratch だけを登録する（フォルダーの無い bot の作業場所＝ホームも scratch/home に向ける）。
   // scratch の外（outsideFolder）の TENANT の会話は断られる（下の 7.1b）
   const serverHome = path.join(scratch, 'home');
@@ -1525,7 +1544,6 @@ async function runServerIntegration(t) {
         PLEIAD_BACKENDS: 'fake',
         PLEIAD_FAKE_SLOW_STEER: '1',
         PLEIAD_PLUS_API: plus.url,
-        PLEIAD_TEST_SHARED_HOST: '1',
         PLEIAD_SHARED_RECHECK_MS: '80',
         PLUS_EXTERNAL_CAPTURE: capture,
         PLEIAD_OS_OPEN: 'dry',
@@ -1547,7 +1565,7 @@ async function runServerIntegration(t) {
     await until(async () => (await admin.cmd('remoteStatus')).links?.plus?.state === 'connected', 15_000, 'サーバーの Plus 中継接続');
     const hostId = Object.keys(plus.state.hosts)[0];
     const hostPublicKey = Buffer.from(plus.state.hosts[hostId].publicKey, 'base64url');
-    t.ok('統合 T1: PLEIAD_TEST_SHARED_HOST=1 の実起動サーバーは、登録（PUT /v1/hosts）にも capabilities.sharedHost: true を載せる',
+    t.ok('統合 T1: 同意した PC の実起動サーバーは、登録（PUT /v1/hosts）にも capabilities.sharedHost: true を載せる',
       plus.state.hosts[hostId]?.capabilities?.sharedHost === true, JSON.stringify(plus.state.hosts[hostId]?.capabilities ?? null));
 
     // 共有先 TENANT を登録し、メンバー用の券を作る helper
@@ -1653,8 +1671,8 @@ async function runServerIntegration(t) {
     t.ok('統合 B1-5: メンバーの知らせの件数・一覧は、その人宛ての行だけ（オーナーの完了・失敗の知らせを見せない）',
       memCount?.unread === 0 && memInbox?.items?.length === 0, JSON.stringify({ ownerCount, memCount, items: memInbox?.items?.length }));
     const policyView = await admin.cmd('sharedHostPolicy');
-    t.ok('統合 B1-8: 設定 › 共有 の中身（宣言・同意・ワークスペースごとの登録）をオーナーの画面が読める',
-      policyView?.declared === true && policyView?.consented === true && policyView.workspaces.some(w => w.id === TENANT && w.folders.length === 1),
+    t.ok('統合 B1-8: 設定 › 共有 の中身（同意・ワークスペースごとの登録）をオーナーの画面が読める（スイッチの有無 declared は返さない）',
+      !('declared' in (policyView ?? {})) && policyView?.cloud === false && policyView?.consented === true && policyView.workspaces.some(w => w.id === TENANT && w.folders.length === 1),
       JSON.stringify(policyView));
     t.ok('統合 B1-8: メンバーは設定 › 共有 を読めず、変えられない',
       (await refuses(memWs.cmd('sharedHostPolicy'))) !== null
@@ -1978,6 +1996,11 @@ async function runServerIntegration(t) {
     const offTickets = plus.state.tickets.slice(ticketsBefore).filter(x => x.purpose === 'host');
     t.ok('統合 B1-8: 同意を外すと張り直した host の券に capabilities を載せない',
       offView?.consented === false && offTickets.every(x => x.capabilities === undefined || x.capabilities?.sharedHost !== true), JSON.stringify(offTickets.map(x => x.capabilities ?? null)));
+    const lateKey = generateKeyPair();
+    const lateErr = await connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair: lateKey, ticket: await makeMemberTicket(lateKey) })
+      .then(c => { c.close(); return null; }, e => String(e?.message ?? e));
+    t.ok('統合 B1-8: 同意を外した後は、メンバーの新しい接続をホストが denied account で断る（券が通っても入れない）',
+      /member admit failed: .*"denied".*"account"/.test(lateErr ?? ''), lateErr);
   } finally {
     await otherWs?.close().catch(() => {});
     otherConn?.close();

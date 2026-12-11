@@ -1,4 +1,4 @@
-// 組織のチャンネルの人（第 2 段 A5）: 足す・外す・消すの権限、人と bot で 50 の上限、宣言が OFF で人を出さないこと、
+// 組織のチャンネルの人（第 2 段 A5）: 足す・外す・消すの権限、人と bot で 50 の上限、同意の無い PC で人を出さないこと、
 // 組織のチャンネルの投稿は書いた本人だけが直せる・消せること、@ の候補の並び（人が先・bot が後）。
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -10,7 +10,7 @@ import { mentionCandidates, personCandidates, personLookup, blockPeopleOf, peopl
 import { channelSettingsArgs, matchPeople, peopleChanged } from '../../web/channels/channel-settings-model.mjs';
 
 export const name = 'channel-members';
-export const title = '組織のチャンネルの人: 足す・外す・消すの権限、人と bot で 50 まで、宣言が OFF で出さない、投稿は本人だけが直す・消す、@ の候補は人が先';
+export const title = '組織のチャンネルの人: 足す・外す・消すの権限、人と bot で 50 まで、同意の無い PC で出さない、投稿は本人だけが直す・消す、@ の候補は人が先';
 
 const OWNER = 'u_owner';     // ホストのオーナー（組織では member）
 const MEMBER = 'u_member';   // チャンネルに招かれる人（member）
@@ -47,7 +47,7 @@ export default async function (t) {
     listed.map((c) => c.id).join() === `here,everyone,person:${MEMBER},b1` && listed[0].hint === 'channels:feed.mention.herePeople' && listed[2].person === true && listed[2].uid === MEMBER,
     JSON.stringify(listed));
   const before = mentionCandidates({ people: PEOPLE_OFF, selfUid: OWNER, memberBots: [{ id: 'b1', name: 'Owl' }], bots: [{ id: 'b1', name: 'Owl' }], botRow, you, t: tk });
-  t.ok('@ の候補: 宣言が OFF（PEOPLE_OFF）なら今の並び（here・everyone・bot・あなた）のまま',
+  t.ok('@ の候補: 同意の無い PC（PEOPLE_OFF）なら今の並び（here・everyone・bot・あなた）のまま',
     before.map((c) => c.id).join() === 'here,everyone,b1,you' && before[0].hint === 'channels:feed.mention.here' && !before.some((c) => c.person));
   const alone = mentionCandidates({ people: { ...state, people: [{ uid: OWNER, name: 'オーナー' }] }, selfUid: OWNER, memberBots: [], bots: [{ id: 'b1', name: 'Owl' }], botRow, you, t: tk });
   t.ok('@ の候補: 自分だけのチャンネルは今と同じ（bot が 0 体なら here・everyone は出さない）', alone.map((c) => c.id).join() === 'b1,you');
@@ -64,7 +64,7 @@ export default async function (t) {
         && JSON.stringify(whoIs(undefined, memberSide)) === JSON.stringify({ uid: OWNER, you: false })
         && whoIs(MEMBER, memberSide).you && !whoIs(MEMBER, ownerSide).you
         && viewSides(org(MEMBER), undefined).selfUid === MEMBER);
-    t.ok('viewSides・whoIs: 人を読まない（宣言 OFF・個人）・オーナーが分からないときは今までどおり uid の無い人が「あなた」',
+    t.ok('viewSides・whoIs: 人を読まない（同意の無い PC・個人）・オーナーが分からないときは今までどおり uid の無い人が「あなた」',
       JSON.stringify(whoIs(null, viewSides(PEOPLE_OFF, OWNER))) === JSON.stringify({ uid: null, you: true })
         && whoIs(OWNER, viewSides(PEOPLE_OFF, OWNER)).you && !whoIs(MEMBER, viewSides(PEOPLE_OFF, OWNER)).you
         && whoIs(null, viewSides({ ...state, ownerUid: null, viewerUid: null }, MEMBER)).you);
@@ -78,7 +78,7 @@ export default async function (t) {
       && matchPeople(state.people, [OWNER], '佐').map((p) => p.uid).join() === MEMBER);
   const base = { name: 'n', purpose: '', cwd: '', members: [], memo: '', notify: true };
   const channel = { id: 'c1', kind: 'channel', name: 'n' };
-  t.ok('設定の引数: 人は変えたときだけ送り、人の欄が無い（宣言が OFF）ときは送らない',
+  t.ok('設定の引数: 人は変えたときだけ送り、人の欄が無い（同意の無い PC）ときは送らない',
     !('people' in channelSettingsArgs(channel, base))
       && !('people' in channelSettingsArgs(channel, { ...base, people: [MEMBER, OWNER], peopleBefore: [OWNER, MEMBER] }))
       && JSON.stringify(channelSettingsArgs(channel, { ...base, people: [OWNER], peopleBefore: [OWNER, MEMBER] }).people) === JSON.stringify([OWNER])
@@ -98,21 +98,22 @@ export default async function (t) {
       ownerUid: () => OWNER, actorWorkspaceId: 'w1', directory, ...extra,
     });
     const run = (id, args, extra) => registry.invoke(HUMAN, id, args, deps(extra));
+    // 同意した PC・組織のクラウド（server.mjs の sharedHostOn）。無いときは同意の無い PC
     const on = (extra = {}) => ({ sharedHost: true, ...extra });
 
     const made = await run('channels.create', { name: 'release' });
     const cid = made.result?.id;
     t.ok('組織のチャンネルを作れる（作った人はオーナー）', made.ok && made.result.workspaceId === 'w1' && made.result.createdBy === OWNER, JSON.stringify(made));
 
-    // 宣言が OFF
+    // 同意の無い PC（ctx.sharedHost なし）
     const offPeople = await run('channels.people', { channelId: cid });
-    t.ok('宣言が OFF: channels.people は enabled: false で、名簿を読まない',
+    t.ok('同意の無い PC: channels.people は enabled: false で、名簿を読まない（招く画面・人の欄を出さない）',
       offPeople.ok && offPeople.result.enabled === false && offPeople.result.people.length === 0 && directoryCalls === 0, JSON.stringify(offPeople));
     const offUpdate = await run('channels.update', { channelId: cid, people: [MEMBER] });
-    t.ok('宣言が OFF: people を変えようとすると CHANNEL_PEOPLE_OFF（名前・メモは今までどおり変えられる）',
+    t.ok('同意の無い PC: people を変えようとすると CHANNEL_PEOPLE_OFF（名前・メモは今までどおり変えられる）',
       !offUpdate.ok && offUpdate.code === 'CHANNEL_PEOPLE_OFF' && (await run('channels.update', { channelId: cid, memo: 'm' })).ok, JSON.stringify(offUpdate));
 
-    // 宣言が ON: 作った人（オーナー）が足す
+    // 同意した PC: 作った人（オーナー）が足す
     const added = await run('channels.update', { channelId: cid, people: [MEMBER] }, on());
     const person = added.result?.people?.find((p) => p.uid === MEMBER);
     t.ok('作った人は組織の人を足せる（足した人と時刻が残る）', added.ok && person?.addedBy === OWNER && typeof person.addedAt === 'number', JSON.stringify(added));
@@ -129,11 +130,19 @@ export default async function (t) {
         && !JSON.stringify(listedPeople.result).includes('@'), JSON.stringify(listedPeople));
     const memberView = await run('channels.people', { channelId: cid }, on({ actorUid: MEMBER }));
     t.ok('channels.people: 作った人でない member は外せない', memberView.ok && memberView.result.canRemove === false, JSON.stringify(memberView));
-    t.ok('channels.people: ホストのオーナーと画面の人を返す（オーナーの画面はオーナー、メンバーの画面はその人。宣言 OFF は null）',
+    t.ok('channels.people: ホストのオーナーと画面の人を返す（オーナーの画面はオーナー、メンバーの画面はその人。同意の無い PC は null）',
       listedPeople.result.ownerUid === OWNER && listedPeople.result.viewerUid === OWNER
         && memberView.result.ownerUid === OWNER && memberView.result.viewerUid === MEMBER
         && offPeople.result.ownerUid === null && offPeople.result.viewerUid === null,
       JSON.stringify({ owner: listedPeople.result, member: memberView.result }));
+    // 同意を取り消した PC（ctx.sharedHost がまた無い）: 人が入っているチャンネルでも、招く画面・人の欄・名簿を同意の前に戻す
+    const callsBeforeWithdraw = directoryCalls;
+    const withdrawn = await run('channels.people', { channelId: cid });
+    const withdrawnUpdate = await run('channels.update', { channelId: cid, people: [MEMBER, OTHER] });
+    t.ok('同意を取り消した PC: 人が入っていても channels.people は enabled: false（名簿を読まない）、people は CHANNEL_PEOPLE_OFF',
+      withdrawn.ok && withdrawn.result.enabled === false && withdrawn.result.people.length === 0 && withdrawn.result.candidates.length === 0
+        && directoryCalls === callsBeforeWithdraw && !withdrawnUpdate.ok && withdrawnUpdate.code === 'CHANNEL_PEOPLE_OFF',
+      JSON.stringify([withdrawn, withdrawnUpdate]));
 
     // チャンネルに居ない member は足せない。居る member は足せるが、ほかの人は外せない（自分は抜けられる）
     const outsider = await run('channels.update', { channelId: cid, people: [MEMBER, OTHER] }, on({ actorUid: OTHER }));
@@ -153,13 +162,13 @@ export default async function (t) {
     const noRoster = await run('channels.update', { channelId: cid, people: [MEMBER] }, on({ directory: async () => null }));
     t.ok('名簿が読めなければ変えない', !noRoster.ok && noRoster.code === 'CHANNEL_ROSTER_UNAVAILABLE', JSON.stringify(noRoster));
 
-    // 組織のチャンネルの投稿は、書いた本人だけが直せる・消せる（宣言が OFF でも）
+    // 組織のチャンネルの投稿は、書いた本人だけが直せる・消せる（同意の無い PC でも）
     await run('channels.update', { channelId: cid, people: [MEMBER] }, on());
     const mine = await run('channels.post', { channelId: cid, text: 'オーナーの投稿' });
     const theirs = await run('channels.post', { channelId: cid, text: 'メンバーの投稿' }, { actorUid: MEMBER });
     const ownerEdits = await run('channels.edit', { channelId: cid, postId: theirs.result.id, text: 'x' });
     const ownerDeletes = await run('channels.delete', { channelId: cid, postId: theirs.result.id });
-    t.ok('組織のチャンネル: オーナーでもほかの人の投稿は直せず消せない（宣言が OFF でも）',
+    t.ok('組織のチャンネル: オーナーでもほかの人の投稿は直せず消せない（同意の無い PC でも）',
       !ownerEdits.ok && ownerEdits.code === 'NOT_YOUR_POST' && !ownerDeletes.ok && ownerDeletes.code === 'NOT_YOUR_POST', JSON.stringify([ownerEdits, ownerDeletes]));
     const memberEditsOwner = await run('channels.edit', { channelId: cid, postId: mine.result.id, text: 'x' }, { actorUid: MEMBER });
     t.ok('組織のチャンネル: メンバーはオーナーの投稿を直せない', !memberEditsOwner.ok && memberEditsOwner.code === 'NOT_YOUR_POST', JSON.stringify(memberEditsOwner));
@@ -167,11 +176,11 @@ export default async function (t) {
     const memberOwnEdit = await run('channels.edit', { channelId: cid, postId: theirs.result.id, text: '本人が直した' }, { actorUid: MEMBER });
     const ownDelete = await run('channels.delete', { channelId: cid, postId: theirs.result.id }, { actorUid: MEMBER });
     t.ok('組織のチャンネル: 書いた本人は直せて消せる', ownEdit.ok && memberOwnEdit.ok && ownDelete.ok, JSON.stringify([ownEdit, memberOwnEdit, ownDelete]));
-    // 個人のチャンネルは今のまま（宣言が OFF の間、オーナーはどの人の投稿も直せる）
+    // 個人のチャンネルは今のまま（同意の無い PC では、オーナーはどの人の投稿も直せる）
     const personal = await run('channels.create', { name: 'personal' }, { actorWorkspaceId: null });
     const pTheirs = await run('channels.post', { channelId: personal.result.id, text: 'x' }, { actorUid: MEMBER, actorWorkspaceId: null });
     const pEdit = await run('channels.edit', { channelId: personal.result.id, postId: pTheirs.result.id, text: 'y' }, { actorWorkspaceId: null });
-    t.ok('個人のチャンネルは今のまま（宣言が OFF の間はオーナーが直せる）', pEdit.ok, JSON.stringify(pEdit));
+    t.ok('個人のチャンネルは今のまま（同意の無い PC ではオーナーが直せる）', pEdit.ok, JSON.stringify(pEdit));
 
     // チャンネルを消すのは作った人と owner・admin
     await run('channels.archive', { channelId: cid, on: true });

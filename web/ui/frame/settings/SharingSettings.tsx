@@ -14,7 +14,7 @@ type Adding = { tenantId: string; path: string };
 const secretName = (row: SecretRow) => row.label || row.env?.name || row.id;
 
 /**
- * 設定 › ホストと端末 › 共有。宣言した PC で、メンバーにこの PC を使ってもらう同意と、
+ * 設定 › ホストと端末 › 共有。PC で、メンバーにこの PC を使ってもらう同意（メンバーを入れるかの唯一の関所）と、
  * 組織ワークスペースごとに使ってよい作業フォルダー・秘密情報を選ぶ（core/remote/shared-host-policy.mjs）。
  * 部品は設定の共通部品（SettingRow・Checkbox・ConfirmDialog）だけで、新しい見た目は作らない
  */

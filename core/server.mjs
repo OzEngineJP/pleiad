@@ -158,7 +158,7 @@ import { createPlusWorkspacePages } from './plus/workspace-pages.mjs';
 import { WebSocket as CollabSocket } from 'ws';
 import { createWorkspaceSelection, createLastConversations } from './plus/workspace-selection.mjs';
 import { createOpsNarrow, createFixedScopeNarrow, firstOutsideSession } from './ops/workspace-scope.mjs';
-import { createSharedTurnLedger, createSharedRecheck, SHARED_RECHECK_MS, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, eventForScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor, createJobActors } from './remote/shared-host.mjs';
+import { createSharedTurnLedger, createSharedRecheck, SHARED_RECHECK_MS, stopRemovedSharedTurns, SHARED_HOST_CAPABILITIES_ON, isNonOwnerScope, eventForScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor, createJobActors } from './remote/shared-host.mjs';
 import { createSharedHostPolicy, folderAllowedViaWorktree, SharedHostPolicyError } from './remote/shared-host-policy.mjs';
 import { createMemberChannelFeed } from './remote/member-channel-events.mjs';
 import { createDefaultPlace } from './plus/default-place.mjs';
@@ -1412,18 +1412,16 @@ const stopSharedTurns = removed => stopRemovedSharedTurns({
   pauseQueued: gone => outbox.pauseMatching(item => { const a = actorFromArgs(item.args); return Boolean(a && gone.has(a.workspace)); }),
   closeConnections: closeRemovedSharedConnections,
 }).catch(err => console.warn(`  shared host stop failed: ${String(err?.message ?? err)}`));
-// 試験専用の緩め: PLEIAD_KIND が未設定で、有効なバックエンドが fake だけのときに限り、PLEIAD_TEST_SHARED_HOST=1 で共有ホストの登録宣言と受け入れを ON にできる
-const testSharedHost = testSharedHostAllowed({ flag: process.env.PLEIAD_TEST_SHARED_HOST, kind: BOOT_ENV.PLEIAD_KIND, backendIds: listBackends().map(b => b.id) });
-// 宣言した PC の同意と、組織ワークスペースごとに使ってよい秘密情報・作業フォルダー（B1-8。core/remote/shared-host-policy.mjs・設定 › 共有）
+// PC の同意と、組織ワークスペースごとに使ってよい秘密情報・作業フォルダー（B1-8。core/remote/shared-host-policy.mjs・設定 › 共有）
 const sharedHostPolicy = createSharedHostPolicy({ dataDir: store.dataDir, log: (ev, d) => console.warn(`  ${ev} ${JSON.stringify(d ?? {})}`) });
 const sharedHostCloud = BOOT_ENV.PLEIAD_KIND === 'cloud';
 /**
- * 共有ホストの宣言が効いているか: 宣言のスイッチ（か試験の口）が ON で、PC なら設定 › 共有 で同意しているとき。
- * 組織のクラウドのホストはその組織だけのものなので同意を取らない（絞りも掛けない）
+ * 共有ホストが効いているか（メンバーを受け入れ、Plus へ capabilities.sharedHost を載せるか）: PC なら 設定 › 共有 で同意しているとき。
+ * 組織のクラウドのホストはその組織だけのものなので同意を取らない（絞りも掛けない）。呼ぶたびに読む（同意は動いている間に変わる）
  */
-const sharedHostOn = () => (SHARED_HOST_DECLARED || testSharedHost) && (sharedHostCloud || sharedHostPolicy.consented());
+const sharedHostOn = () => sharedHostCloud || sharedHostPolicy.consented();
 /**
- * この会話のターンが使ってよい秘密情報の id の集まり（絞らないなら null）。宣言が効いている PC の、組織ワークスペースの会話だけを絞る。
+ * この会話のターンが使ってよい秘密情報の id の集まり（絞らないなら null）。同意した PC の、組織ワークスペースの会話だけを絞る。
  * 誰が始めたターンかでは変えない（決めごと H1: bot のできることはホストとワークスペースで決まる）
  */
 async function sharedSecretsOnly(sessionId) {
@@ -1441,16 +1439,15 @@ async function requireSharedFolder(sessionId, cwd) {
   throw Object.assign(new Error(t('remote.workspaceFolderNotAllowed')), { code: 'WORKSPACE_FOLDER_NOT_ALLOWED' });
 }
 /**
- * 設定 › 共有 の中身: 宣言の有無・同意・この PC を共有している組織ワークスペースと、それぞれに登録した秘密情報・作業フォルダー。
+ * 設定 › 共有 の中身: クラウドか・同意・この PC を共有している組織ワークスペースと、それぞれに登録した秘密情報・作業フォルダー。
  * ワークスペースの一覧は Plus に聞く（取れなければ、登録済みの分だけを名前なしで返す）
  */
 async function sharedHostPolicyView() {
-  const declared = Boolean(SHARED_HOST_DECLARED || testSharedHost);
   const snap = sharedHostPolicy.snapshot();
   const rows = new Map();
   let workspacesError = null;
   const hostId = plusHost.host()?.hostId ?? remote.hostInfo()?.hostId ?? null;
-  if (declared && !sharedHostCloud && plusSession.snapshot().signedIn && hostId) {
+  if (!sharedHostCloud && plusSession.snapshot().signedIn && hostId) {
     try {
       const out = await plusSession.client.request('GET', `/v1/hosts/${hostId}/workspaces`);
       for (const w of Array.isArray(out?.workspaces) ? out.workspaces : []) {
@@ -1461,7 +1458,6 @@ async function sharedHostPolicyView() {
   }
   for (const id of Object.keys(snap.workspaces)) if (!rows.has(id)) rows.set(id, { id, name: '' });
   return {
-    declared,
     cloud: sharedHostCloud,
     consented: snap.consent != null,
     consentAt: snap.consent?.at ?? null,
@@ -3256,7 +3252,7 @@ function openComputerPort(entry, backend, token) {
 const browserBridge = createBrowserBridge({ handoffs: chromeHandoffs, closeWindow: async (sessionId, taskId) => chromeWindowCloser?.close(taskId ? await delegatedChromeTarget(sessionId, taskId) : sessionId),
   // 登録したログイン情報をサイトの入力欄に入れる（fill_secret。core/secret-fill.mjs）。Chrome の中継があるホストだけ
   fillSecret: chromeRelay ? createSecretFill({ relay: () => chromeRelay, secrets,
-    // 宣言した PC の組織ワークスペースの会話は、そのワークスペースに登録した項目だけ（core/remote/shared-host-policy.mjs）
+    // 同意した PC の組織ワークスペースの会話は、そのワークスペースに登録した項目だけ（core/remote/shared-host-policy.mjs）
     allowed: async (sessionId, item) => { const only = await sharedSecretsOnly(sessionId); return !only || only.has(item); },
     log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`) }) : null,
   // ブラウザーの操作が「使用しない」なら、窓を閉じるほかのツールを断る（ターンの途中で切り替えた会話にも効く）
@@ -3483,7 +3479,7 @@ async function deliverJobEnd(sessionId, job, tail, starter = undefined) {
 async function secretsRuntimeFor(cwd, lng, { browser = false, envFile = false, sessionId = null } = {}) {
   let timer;
   try {
-    // 宣言した PC の組織ワークスペースの会話は、そのワークスペースに登録した項目だけ（core/remote/shared-host-policy.mjs）
+    // 同意した PC の組織ワークスペースの会話は、そのワークスペースに登録した項目だけ（core/remote/shared-host-policy.mjs）
     const only = await sharedSecretsOnly(sessionId);
     // 値の復号は main に頼む（デスクトップ版）。main が居ない間（更新の途中など）はターンを長く止めず、上限を過ぎたら渡さずに始める
     const read = Promise.all([secrets.envFor(cwd, { only }), secrets.agentList({ only })]);
@@ -4940,7 +4936,7 @@ function sendTo(frame, waiting, { replay = false } = {}) {
 const shellHolder = createShellHolder({ dataDir: store.dataDir, root: BOOT_ENV.PLEIAD_RUNTIME_ROOT, key: BOOT_ENV.PLEIAD_RUNTIME_KEY ?? '', appVersion: APP_VERSION });
 const shellRuns = createShellRuns({ store, emit: event => emitGlobal(event), holder: shellHolder,
   // 秘密情報と変数。エージェントのシェルと同じく、その行の場所に渡すものを足す
-  // 宣言した PC の組織ワークスペースの会話は、そのワークスペースに登録した項目だけ（core/remote/shared-host-policy.mjs）
+  // 同意した PC の組織ワークスペースの会話は、そのワークスペースに登録した項目だけ（core/remote/shared-host-policy.mjs）
   envFor: async run => (await secrets.envFor(run.cwd, { only: await sharedSecretsOnly(run.sessionId) })).vars });
 // git の動き。状態・変更の一覧と差分・履歴・残った隠し ref の片付け。git が無い・git 管理外は null
 const gitActivity = createGitActivity();
@@ -7423,7 +7419,7 @@ const opsActorIsNonOwner = async (actor, workspaceId) => {
   const live = runtime.turns.get(sid);
   if (live) return Boolean(live.actor);
   if (await sessionLastActor(sid)) return true;
-  return Boolean(workspaceId && (SHARED_HOST_DECLARED || testSharedHost) && (sharedTurns.isShared(workspaceId) || sharedTurns.isRemoved(workspaceId) ||
+  return Boolean(workspaceId && sharedHostOn() && (sharedTurns.isShared(workspaceId) || sharedTurns.isRemoved(workspaceId) ||
     // 組織のクラウドのホストは、その組織の会話がすべて共有の対象
     cloudRuntime.tenantId?.toLowerCase() === String(workspaceId).toLowerCase()));
 };
@@ -9426,8 +9422,8 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     // メンバーの画面の今の証の札（投稿・リアクションの時点の証を、起きる bot のターンに結び付ける。B1-3）
     actorProofRef: actor?.actorProofRef ?? null,
     ownerUid: hostOwnerUid,
-    // 組織のチャンネルに人を入れる（第 2 段 A5）: 共有ホストの宣言と、組織の名簿（{ uid, role, name }[]。読めなければ null）
-    sharedHost: SHARED_HOST_DECLARED || testSharedHost,
+    // 組織のチャンネルに人を入れる（第 2 段 A5）: 共有ホストが効いているか（同意した PC・クラウド）と、組織の名簿（{ uid, role, name }[]。読めなければ null）
+    sharedHost: sharedHostOn(),
     directory: ws => cardRoster.list(ws),
     validateInput: managedBackendIds ? validateManagedOpInput : undefined,
     withSessionWrite: withWritableSession,
@@ -11704,8 +11700,9 @@ function makeBotHost() {
     store, dataDir: store.dataDir, usageStore, sessionSearch, runtime, outbox, todos: sessionTodos, ownerUid: hostOwnerUid,
     // オーナー以外の人の既読（第 2 段 A4）。その人宛ての通知の行だけ既読にする（channelRead はオーナーの既読なので出さない）
     personRead: read => void inboxSources.personRead(read),
-    // 組織のチャンネルの人の表示名（第 2 段 A5。Plus の名簿から。メールは使わない）。宣言が OFF の間は渡さない
-    ...(SHARED_HOST_DECLARED || testSharedHost ? { listPeople: async channel => channelDirectoryNames(channel?.workspaceId) } : {}),
+    // 組織のチャンネルの人の表示名（第 2 段 A5。Plus の名簿から。メールは使わない）。同意の無い PC では空を返す（人の @ は解かない）。
+    // 同意は動いている間に変わるので、呼ぶたびに見る
+    listPeople: async channel => (sharedHostOn() ? channelDirectoryNames(channel?.workspaceId) : []),
     createConversation, runTurn, noticeTarget, noticeBlocked: id => noticeOccupied(id), abortSessions, emitGlobal, presentSteeredAttachments,
     // その会話を止めると取り消しで止まる、終わっていない委譲の子がいるか（スレッドの [止める] を確かめている間に、止めるものが残っているかの確認）。
     // ほかのホストに任せた子（会話の id の無い行）も、取り消し（agentTasks.cancelOwner）が止めるので数える
@@ -11973,7 +11970,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
   if (settingsTrace) settingsTraces.delete(sessionId);
   const prior = settingsTrace && reserved ? { ...(await store.get(sessionId)) } : null;
   let { cwd, changedFrom } = await resolveCwd(sessionId, args?.worktreeCwd ?? reserved?.cwd ?? args?.cwd, backend);
-  // 宣言した PC の組織ワークスペースの会話は、そのワークスペースに登録した作業フォルダーの中でだけ動かす（誰が始めたかでは変えない。
+  // 同意した PC の組織ワークスペースの会話は、そのワークスペースに登録した作業フォルダーの中でだけ動かす（誰が始めたかでは変えない。
   // core/remote/shared-host-policy.mjs）。内部の呼び出しと圧縮は、もう在る会話の手入れなので止めない
   if (!hooks.internal && !hooks.compact) await requireSharedFolder(sessionId, cwd);
   // Claude のアカウント。削除済み・トークンが読めないものを選んでいる会話は、ここで止める
@@ -14661,8 +14658,9 @@ wss.on("connection", (ws, req) => {
             if (typeof consent !== 'boolean') return reply(false, t('remote.sharedHostPolicyInvalid'));
             const before = sharedHostOn();
             await sharedHostPolicy.setConsent(consent);
-            // 宣言が変わったら、新しい host の券で中継を張り直す（Plus は今の宣言で非オーナーを通す・断る。つながっていたメンバーは入り直せない）
-            // （登録済みの PC は PUT をやり直さない。宣言は中継の券の capabilities で Plus に届く）
+            // 同意が変わったら（capabilities.sharedHost を載せるかが変わる）、新しい host の券で中継を張り直す
+            // （Plus は今の capabilities で非オーナーを通す・断る。同意を外したら、つながっていたメンバーは入り直せない）
+            // （登録済みの PC は PUT をやり直さない。capabilities は中継の券で Plus に届く）
             if (before !== sharedHostOn()) remote.restartPlus();
           }
           if (tenantId !== undefined) {

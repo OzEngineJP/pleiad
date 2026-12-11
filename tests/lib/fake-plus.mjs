@@ -469,7 +469,7 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
           createdAt: existing?.createdAt ?? syncIso(),
           deviceCount: existing?.deviceCount ?? 0, uid,
           appVersion: typeof body.appVersion === 'string' && body.appVersion ? body.appVersion : (existing?.appVersion ?? null),
-          // 共有ホストの宣言（capabilities.sharedHost）と共有先（試験が workspaces を足す）。ホストが送った宣言をそのまま残す
+          // 共有ホストの capabilities.sharedHost（同意した PC・クラウドが送る）と共有先（試験が workspaces を足す）。ホストが送った値をそのまま残す
           capabilities: body.capabilities ?? null, workspaces: existing?.workspaces,
         };
         if (state.noTickets && !state.legacySync) {
