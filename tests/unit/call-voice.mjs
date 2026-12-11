@@ -38,12 +38,23 @@ export default async function (t) {
   const rooms = { get: (id) => (roomPeers.has(id) ? { peers: roomPeers.get(id) } : null) };
   const posts = [];
   let threadSeq = 0;
+  // ua はオーナー、ub はメンバー。メンバーの身分で呼べるのはチャンネル・知らせ・call.* だけ（#823）なので、ub の bots.list は断る。
+  // bot の名前はホストの bot の一覧（listBots。オーナーの権限）から引くので、メンバーの発話にも @ が付く
+  const BOTS = [{ id: 'b_owl', name: 'Owl' }, { id: 'b_kit', name: 'Kit' }, { id: 'b_far', name: '議題' }];
+  const MEMBERS = new Set(['ub']);
+  const invoked = [];
   const invokeFor = (uid) => async (op, args) => {
+    invoked.push({ uid, op });
     if (op === 'channels.post') { posts.push({ uid, ...args }); return { id: args.threadId ? `r_${posts.length}` : `th_${++threadSeq}` }; }
     if (op === 'channels.get') return { id: args.channelId, members: ['b_owl', 'b_kit'] };
-    if (op === 'bots.list') return { bots: [{ id: 'b_owl', name: 'Owl' }, { id: 'b_kit', name: 'Kit' }, { id: 'b_far', name: '議題' }] };
+    if (op === 'bots.list') {
+      if (MEMBERS.has(uid)) throw Object.assign(new Error('members cannot call bots.list'), { code: 'FORBIDDEN' });
+      return { bots: BOTS };
+    }
     throw new Error(`unexpected ${op}`);
   };
+  let listBotsCalls = 0;
+  const listBots = async () => { listBotsCalls++; return BOTS; };
   const adds = [];
   let todayCall = 0;
   const usage = { add: async (d) => { adds.push(d); }, today: async () => ({ callSeconds: todayCall, sttSeconds: 0, ttsChars: 0 }) };
@@ -53,6 +64,7 @@ export default async function (t) {
     getEndpoint: async () => ({ kind: 'openrouter', key: KEY, baseUrl: api.url }),
     identityOf: (ep) => `openrouter:${ep?.key ?? ''}`,
     configOf: (ep) => (ep ? { baseUrl: ep.baseUrl, kind: 'openrouter', apiKey: ep.key } : null),
+    listBots,
   });
   const ready = (ws) => waitFor(() => ws.json.some((m) => m.t === 'ready' || m.t === 'error'));
   const say = async (cv, ws, text) => {
@@ -120,6 +132,8 @@ export default async function (t) {
     t.ok('書き起こし: B の発言は B の身分で同じスレッドへ（話した人ごとの投稿）。名前の直後が字なら空白を挟んで @ を付ける',
       posts[1]?.uid === 'ub' && posts[1].threadId === 'th_1' && posts[1].text === '次は@Kit やって', JSON.stringify(posts[1]));
     t.ok('書き起こし: チャンネルのメンバーでない bot の名前には @ を付けない', !posts.some((p) => p.text.includes('@議題')));
+    t.ok('bot の名前: 話した人の身分では bots.list を呼ばず、ホストの bot の一覧（listBots）から引く（メンバーの身分は bots.list を断られる）',
+      !invoked.some((c) => c.op === 'bots.list') && listBotsCalls >= 2, JSON.stringify(invoked.filter((c) => c.op !== 'channels.post')));
     t.ok('書き起こし: B の確定は B の接続へだけ', b.json.some((m) => m.t === 'final') && a.json.filter((m) => m.t === 'final').length === 1);
 
     // ---- スピーカーを切った人へは流さない。合成はやはり 1 回
