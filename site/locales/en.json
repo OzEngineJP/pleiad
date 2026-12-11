@@ -8,7 +8,7 @@
   "hero.h1b": "in one place.",
   "hero.lede": "<span class=\"nw\">{claude}Claude Code,</span> <span class=\"nw\">{openai}Codex,</span> <span class=\"nw\">{antigravity}Antigravity,</span> <span class=\"nw\">{opencode}OpenCode,</span> <span class=\"nw\">{devin}Devin,</span> <span class=\"nw\">{grok}Grok Build, and</span> <span class=\"nw\">{pleiad}Pleiad Agent —</span> <span class=\"nw\">on one screen,</span> <span class=\"nw\">from anywhere.</span>",
   "film.aria": "A short film about Pleiad",
-  "film.poster": "https://media.pleiad.dev/launch/v8/launch-en-light.webp",
+  "film.poster": "https://media.pleiad.dev/launch/v9/launch-en-light.webp",
   "film.pause": "Pause",
   "film.sound": "Play sound",
   "cta.win": "Download for Windows",

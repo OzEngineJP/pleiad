@@ -112,7 +112,8 @@ addEventListener('scroll', onScroll, { passive: true });
 onScroll();
 
 // 紹介の動画。言語とテーマで 4 本から 1 本を選び、画面に近づいたら読み込み、見えている間だけ音を消して流す。
-// 動きを減らす設定では流さない（再生のボタンで流せる）。テーマを替えたら、同じ位置から替えた方を流す
+// 動きを減らす設定では流さない（再生のボタンで流せる）。テーマを替えたら、同じ位置から替えた方を流す。
+// 狭い画面（styles.css で枠が 9:16 になる幅）では縦の版（-9x16-720。無ければ -9x16）を流す
 const film = $('.film-v');
 if (film) {
   const frame = film.closest('.film-frame');
@@ -122,7 +123,7 @@ if (film) {
   const narrow = matchMedia('(max-width: 720px)');
   const base = () => `${film.dataset.base}${lang}-${isDark() ? 'dark' : 'light'}`;
   let fullSize = false;
-  const src = () => `${base()}${narrow.matches && !fullSize ? '-720' : ''}`;
+  const src = () => `${base()}${narrow.matches ? (fullSize ? '-9x16' : '-9x16-720') : ''}`;
   let loaded = false;
   let inView = false;
   let held = reduce; // 人が止めた（か、動きを減らす設定で初めから止めている）

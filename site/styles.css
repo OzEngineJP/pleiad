@@ -522,7 +522,8 @@ h2 {
   .mf { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto; align-items: center; }
 }
 @media (max-width: 720px) {
-  .film-frame { border-radius: 18px; }
+  /* 狭い画面は縦の版（main.js が -9x16-720 を選ぶ）。縦に長くなりすぎないよう、高さを画面の 8 割までに抑える */
+  .film-frame { aspect-ratio: 9 / 16; max-width: min(100%, calc(80svh * 9 / 16)); border-radius: 18px; }
   .night, .dg { padding: 16px 16px 20px; border-radius: 20px; }
   .card-head { margin-bottom: 14px; }
   .posts { gap: 14px; }
