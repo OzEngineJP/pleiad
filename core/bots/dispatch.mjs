@@ -79,6 +79,7 @@ import { createResting } from './resting.mjs';
 import { botCandidates, botRoutingSettings } from './routing.mjs';
 import { currentSessionOf, supersededByOf } from './supersede.mjs';
 import { LIMITS as CHANNEL_LIMITS } from '../channels/service.mjs';
+import { isBotMention, isPersonMention } from '../channels/mentions.mjs';
 import { isSilentReply, speakingParts, stripSilentMark } from './silence.mjs';
 import { excerpt } from './reactions.mjs';
 import { quotedPost } from './quotes.mjs';
@@ -547,7 +548,7 @@ ${text}`;
         // 自分への @ は、書いた会話のスレッドの中では数えない（呼び合いの輪にならない）。別のスレッドへ書いた自分への @ は、そのスレッドの自分の会話を起こす（別の会話なので）
         const selfElsewhere = ownBot && extra.bySession ? await writtenElsewhere(extra.bySession, ownBot, channel.id, post.threadId ?? post.id) : false;
         const groupRequested = kind === 'human' && (post.mentions ?? []).some((m) => m === 'here' || m === 'everyone');
-        const mentioned = (post.mentions ?? []).filter((m) => !['you', 'here', 'everyone'].includes(m) && (m !== ownBot || selfElsewhere));
+        const mentioned = (post.mentions ?? []).filter((m) => isBotMention(m) && (m !== ownBot || selfElsewhere));
         // 入力欄の宛先のチップで選んだ bot（人の投稿だけ）。本文の @ が先に効き、@ が無いときの宛先になる
         const chosen = kind === 'human' && typeof post.to === 'string' && post.to ? post.to : null;
         if (post.threadId === null) {
@@ -2546,7 +2547,7 @@ ${text}`;
     const deliver = (ok || state === 'failed') && !rec.stopped && !limited && hasBody;
     // 返事を何件かに分けて書いたなら、呼んだ bot へ返すのは最後の 1 件（その前の投稿は文脈として一緒に渡る）
     // bot が channels.post で入れた返事の @ は、書いたときに解いてある（onPosted の extra.filled）。ここで重ねて起こさない
-    return { woke: deliver && !rec.filled && saved?.mentions?.some((m) => m !== 'you') ? saved : null, reply: deliver && saved ? (rec.explicit ?? saved) : null, post: saved };
+    return { woke: deliver && !rec.filled && saved?.mentions?.some((m) => !isPersonMention(m)) ? saved : null, reply: deliver && saved ? (rec.explicit ?? saved) : null, post: saved };
   }
 
   // ------------------------------------------------------------ 止める

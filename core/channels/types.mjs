@@ -32,7 +32,8 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
  *   people?: ChannelPerson[],                             // 招いた人（Plus の uid。第 2 段 A3）。無い = [ホストのオーナー]（channelPeople）。workspaceId と同じく古い版も欄を残す
  *   createdBy?: string,                                   // 作った人の uid（無い = ホストのオーナー）
  *   createdAt: number, archivedAt?: number, lastPostAt: number }} Channel */
-/** @typedef {{ uid: string, addedBy: string|null, addedAt: number }} ChannelPerson   // addedBy: 招いた人の uid（null = ホストのオーナー・分からない） */
+/** @typedef {{ uid: string, addedBy: string|null, addedAt: number, notify?: PersonNotify }} ChannelPerson   // addedBy: 招いた人の uid（null = ホストのオーナー・分からない）。notify は通知の 3 段（第 2 段 A4。無い = personNotify の既定） */
+/** @typedef {'all'|'mentions'|'off'} PersonNotify   // all = ほかの人・bot の投稿すべて / mentions = @（本人・everyone・here）と、書いたスレッドへの返信だけ / off = 受け取らない */
 
 /**
  * チャンネルの持ち主のワークスペース（個人は null）。
@@ -259,9 +260,10 @@ export function normalizePeople(value, { max = 50 } = {}) {
     if (!p || typeof p !== 'object' || typeof p.uid !== 'string' || !p.uid || p.uid.length > 128) throw new Error('people[].uid must be a non-empty string');
     if (p.addedBy !== null && p.addedBy !== undefined && !(typeof p.addedBy === 'string' && p.addedBy && p.addedBy.length <= 128)) throw new Error('people[].addedBy must be a uid or null');
     if (!(Number.isFinite(p.addedAt) && p.addedAt >= 0)) throw new Error('people[].addedAt must be a number');
+    if (p.notify !== undefined && !PERSON_NOTIFY.includes(p.notify)) throw new Error(`people[].notify must be one of ${PERSON_NOTIFY.join(', ')}`);
     if (seen.has(p.uid)) continue;
     seen.add(p.uid);
-    out.push({ uid: p.uid, addedBy: p.addedBy ?? null, addedAt: p.addedAt });
+    out.push({ uid: p.uid, addedBy: p.addedBy ?? null, addedAt: p.addedAt, ...(p.notify !== undefined ? { notify: p.notify } : {}) });
   }
   if (out.length > max) throw new Error(`people must have at most ${max} entries`);
   return out;
@@ -281,6 +283,19 @@ export function channelPeople(channel, ownerUid = null) {
 /** チャンネルを作った人の uid（無ければホストのオーナー = ownerUid。分からなければ null） */
 export function channelCreatedBy(channel, ownerUid = null) {
   return typeof channel?.createdBy === 'string' && channel.createdBy ? channel.createdBy : ownerUid ?? null;
+}
+/** 人ごとの通知の 3 段（モックの 04「すべて / @ と返信だけ / 受け取らない」）。欄に保存するのは people[].notify */
+export const PERSON_NOTIFY = Object.freeze(['all', 'mentions', 'off']);
+/**
+ * その人の通知の段。people[].notify があればそれ。無ければ: オーナーはチャンネルの notify（false = off、ほかは mentions。
+ * 今の「このチャンネルの通知を受け取る」を「受け取る = @ と返信だけ」と読む）、ほかの人は mentions
+ * @returns {PersonNotify}
+ */
+export function personNotify(channel, uid, ownerUid = null) {
+  const p = uid && Array.isArray(channel?.people) ? channel.people.find((x) => x?.uid === uid) : null;
+  if (PERSON_NOTIFY.includes(p?.notify)) return p.notify;
+  const isOwner = !uid || (ownerUid !== null && uid === ownerUid);
+  return isOwner && channel?.notify === false ? 'off' : 'mentions';
 }
 /** その人の既読がどこから始まるか（招かれた時。オーナー・欄に居ない人はチャンネルを作った時）。過去の投稿を全部未読にしないため */
 export function personReadFloor(channel, uid) {

@@ -46,6 +46,7 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createChannelService } from './channels/service.mjs';
+import { isBotMention } from './channels/mentions.mjs';
 import { createBotService } from './bots/service.mjs';
 import { createBotEnablement } from './bots/enablement.mjs';
 import { createMemoryService } from './memory/service.mjs';
@@ -128,7 +129,7 @@ export function createBotHost(deps) {
     if (args.to) ids.add(args.to);
     for (const id of await channels.mentionsOf(args.text ?? '', author)) {
       if (id === 'here' || id === 'everyone') for (const bot of await bots.list()) { if (!bot.plain && (id === 'everyone' || channel.members?.includes(bot.id))) ids.add(bot.id); }
-      else if (id !== 'you') ids.add(id);
+      else if (isBotMention(id)) ids.add(id);
     }
     if (thread?.deletedBot && !ids.size && author?.kind !== 'system') throw readOnly();
     const releases = [];
@@ -144,7 +145,7 @@ export function createBotHost(deps) {
   const channels = createChannelService({
     // 組み込みの bot（plain。チャンネルのスレッドの「bot なし」）は名前で呼べない（@ の候補・一時チャットの宛先に入れない）
     dir: path.join(dataDir, 'channels'), emit, listBots: async () => (await bots.list()).filter((b) => !b.plain), ownerUid: deps.ownerUid,
-    hooks: { withPost, requireEnabled: enablement.requireEnabled, requirePost,
+    hooks: { withPost, requireEnabled: enablement.requireEnabled, requirePost, personRead: (read) => deps.personRead?.(read),
       posted: async (...args) => withPost(args[0], args[0].author, async () => {
         if (!await enablement.allowed()) return;
         noteBrain(args[0], args[1]); return dispatch.onPosted(...args);

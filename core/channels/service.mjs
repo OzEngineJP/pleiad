@@ -16,6 +16,8 @@
 //   now      … テストで時計を差し替える
 //   listBots … async () => Bot[]。@ の解析（mentions.mjs）が名前を突き合わせるのに使う。無ければ bot の @ は解かない（'you' だけ）
 //   ownerUid … () => string|null。ホストのオーナーの Plus の uid（Plus でなければ null）。人の投稿の author.uid と、作ったチャンネルの createdBy に入れる（第 2 段 A3）
+//   listPeople … async () => { uid, name }[]。人の表示名（組織の名簿。第 2 段 A4）。@<表示名> をチャンネルの人の uid に解くのに使う。
+//                無ければ人の @ は解かない（今までどおり `@あなた` だけ。宣言が OFF の間はホストが渡さない）
 //
 // 人ごとの形（第 2 段 A3。宣言が OFF の間はオーナー 1 人で、今の動きは変えない）:
 //   投稿の author: { kind: 'human', uid? }。uid の無い人の投稿は ownerUid() があれば入れて保存する（メンバーは ops が入れて渡す）
@@ -25,8 +27,10 @@
 //
 // ChannelService（author は types.mjs の Author。操作の主体から ops が決めて渡す）:
 //   start(): Promise<void>・stop(): void・close(): Promise<void>（stop と、スレッドの状態の DB の接続の解放）
-//   list(): Promise<(Channel & { unread: number, mentions: number, threadsWorking: number })[]>   … archived も含む（archivedAt で見分ける）。
-//        unread = 既読の後の、人以外の発言者の投稿。mentions = そのうち `@あなた` を含むもの。threadsWorking = state が working のスレッドの数
+//   list({ uid? }?): Promise<(Channel & { unread: number, mentions: number, threadsWorking: number })[]>   … archived も含む（archivedAt で見分ける）。
+//        unread = 既読の後の、自分以外の発言者の投稿（オーナー 1 人の間は人以外の投稿と同じ）。mentions = そのうち自分への @ を含むもの
+//        （オーナーは 'you'、ほかの人は personMention(uid)。everyone・here は投稿の時点で人の印に解いて mentions に入っている）。
+//        uid（オーナー以外の人。第 2 段 A4）を渡すと、その人の既読（reads-by.mjs。行が無ければ招かれた時から）と @ で数える。threadsWorking = state が working のスレッドの数
 //        チャンネル（一時チャット・DM を除く）には、そのワークスペースのスレッドの状態の組（threadStatuses）を添える（get・channelsChanged も同じ）
 //   get({ channelId }): Promise<Channel>
 //   getPost({ channelId, postId }): Promise<Post|null>
@@ -53,13 +57,15 @@
 //   remove({ channelId, postId }, author): Promise<void>
 //   react({ channelId, postId, emoji, on }, author): Promise<{ reactions: Post['reactions'] }>   … bot の投稿なら hooks.reacted へ渡す
 //   markRead({ channelId, threadId?, at, uid? }): Promise<{ readAt: number }> … 指定したスレッド、または投稿一覧の既読を進める。
-//        uid（オーナー以外の人）は、その人の既読の表へ書く（channelRead は出さない: 今の画面と通知の既読はオーナーのもの）
+//        uid（オーナー以外の人）は、その人の既読の表へ書く（channelRead は出さない: 今の画面と通知の既読はオーナーのもの）。
+//        代わりに hooks.personRead({ uid, channelId, threadId, readAt }) を呼ぶ（その人宛ての通知の行を既読にする。第 2 段 A4）
 //   readPosition({ channelId, threadId?, uid? }): Promise<number>   … 既読の位置。uid はオーナー以外の人（無ければ招かれた時から）
 //   stopThread({ channelId, threadId, turns? }, author): Promise<ThreadState>
 //        … stopped: { by, at } を残して channelThread を出し、hooks.stopThread へ渡す（ターンを止める・システムの投稿は S4）。
 //          turns（botId → 開始時刻 ms。確かめを開いた時に走っていたターン）を添えると、先に hooks.stopTargets で止めるものがまだあるかを確かめ、
 //          無ければ（終わった・別の応答に替わった）何も残さず今の ThreadState を返す
-//   mentionsOf(text, author?): Promise<string[]>                          … text の @ を解いた bot の id（'you' も入る）。post の mentions と同じ解き方
+//   mentionsOf(text, author?): Promise<string[]>                          … text の @ を解いた bot の id（'you'・人の印も入る）。post の mentions と同じ解き方
+//   peopleWhoWrote({ channelId, since }): Promise<(string|null)[]>       … since 以後にそのチャンネル（流れ・スレッド）へ書いた人の uid（null = オーナー）。here の人（group-mentions.mjs）
 //   threads: { get(channelId, threadId): Promise<ThreadState|null>, list(channelId?): Promise<ThreadState[]>, withChatStatus(): Promise<ThreadState[]>（一時チャット・DM のスレッド）, update(channelId, threadId, patch | fn): Promise<ThreadState> }
 //        … update は threads.mjs と同じ。channelThread を出す
 //
@@ -70,11 +76,11 @@ import { EMOJI_RE } from '../../web/emoji.mjs';
 import { replyExcerpt } from '../../web/channels/reply-excerpt.mjs';
 import { ARCHIVE_STATUS, isReservedStatusName, restoreTargetOf, sameStatusName, statusIdOf } from '../../web/channels/thread-statuses.mjs';
 import { applyStatusAction, planStatusMigration, statusSetKey, THREAD_STATUS_VERSION } from './thread-statuses.mjs';
-import { authorKey, channelWorkspaceId, humanUid, isAuthor, isId, newId, normalizePeople, personReadFloor, POST_STATES } from './types.mjs';
+import { authorKey, channelPeople, channelWorkspaceId, humanUid, isAuthor, isId, newId, normalizePeople, personReadFloor, POST_STATES } from './types.mjs';
 import { createChannelStore } from './store.mjs';
 import { createThreadStore, emptyThread, threadKey, threadTitle } from './threads.mjs';
 import { createPersonReads } from './reads-by.mjs';
-import { parseMentions } from './mentions.mjs';
+import { isBotMention, parseMentions, personMention, YOU } from './mentions.mjs';
 
 export const LIMITS = Object.freeze({ name: 60, purpose: 300, memo: 4000, cwd: 1000, text: 20000, attachments: 50, members: 50, reactionKinds: 30, readDefault: 50, readMax: 100, searchDefault: 20, searchMax: 50 });
 /** 失敗した返事の理由（Post.failure）の長さの上限。返事の場所に 1 行で出す */
@@ -160,7 +166,7 @@ function checkText(text, { allowEmpty = false } = {}) {
   return text;
 }
 
-export function createChannelService({ dir, emit = () => {}, hooks = {}, now = Date.now, listBots = null, wrapThreadStoreForTest = null, ownerUid = () => null } = {}) {
+export function createChannelService({ dir, emit = () => {}, hooks = {}, now = Date.now, listBots = null, listPeople = null, wrapThreadStoreForTest = null, ownerUid = () => null } = {}) {
   const store = createChannelStore({ dir, now });
   const deleting = new Set();
   // wrapThreadStoreForTest: 試験がスレッドの保存の失敗を混ぜる差し替え口（受け取った store を返す）
@@ -174,6 +180,39 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     if (author?.kind !== 'human' || humanUid(author)) return author;
     const uid = hostUid();
     return uid ? { ...author, uid } : author;
+  };
+  /**
+   * 「自分」の見方（第 2 段 A4）。person = オーナー以外の人の uid（null = オーナー）。
+   * mentionKey: 自分への @ の印。self(post): 自分の投稿か（オーナーは uid の無い人の投稿と自分の uid の投稿）
+   */
+  // オーナーから見て「ほかの人」の投稿は、チャンネルの people に居るオーナー以外の uid の投稿だけ（Plus から抜けた・アカウントを替えた
+  // オーナーの前の uid の投稿を、ほかの人の投稿として未読にしない。people が無い間は人の投稿は全部オーナーのもの = 今までと同じ）
+  /** 人の既読を進めた後（hooks.personRead へ。失敗しても既読は戻さない） */
+  const personMarked = (read) => {
+    try { hooks.personRead?.({ ...read }); } catch (e) { console.error('  channels: personRead の後処理に失敗:', String(e?.message ?? e)); }
+    return { readAt: read.readAt };
+  };
+  const viewerOf = (uid) => {
+    const person = otherPerson(uid);
+    const owner = hostUid();
+    return {
+      person,
+      mentionKey: person ? personMention(person) : YOU,
+      self: (post, channel) => {
+        if (post?.author?.kind !== 'human') return false;
+        const by = humanUid(post.author);
+        if (person) return by === person;
+        return !by || by === owner || !(channel?.people ?? []).some((p) => p?.uid === by);
+      },
+    };
+  };
+  /** @ の解析に渡すチャンネルの人の名前（listPeople の名簿のうち、そのチャンネルの人。名簿が無ければ空） */
+  const peopleNamesOf = async (channel) => {
+    if (!listPeople || !channel || channel.kind !== 'channel') return [];
+    let directory = [];
+    try { directory = (await listPeople()) ?? []; } catch { return []; }
+    const inChannel = new Set(channelPeople(channel, hostUid()).map((p) => p.uid).filter(Boolean));
+    return directory.filter((p) => typeof p?.uid === 'string' && inChannel.has(p.uid) && typeof p.name === 'string' && p.name.trim());
   };
   const timers = new Set();
 
@@ -230,7 +269,9 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     return i >= 0 ? seq.length - i - 1 : 0;
   }
   // bot の投稿は、bot を呼ぶのが行頭の半角の @ だけ（strict）。人は全角の ＠ も文中も数える。チャンネルの持ち主のワークスペースの bot だけを解く
-  const resolveMentions = async (text, author, channel, actorWorkspaceId) => parseMentions(text, channel ? await botsOf(channel, actorWorkspaceId) : await bots(), { strict: author?.kind === 'bot' }).mentions;
+  // 人の @（第 2 段 A4）は、そのチャンネルの人の表示名だけを解く（オーナーの名前は 'you'）
+  const resolveMentions = async (text, author, channel, actorWorkspaceId) => parseMentions(text, channel ? await botsOf(channel, actorWorkspaceId) : await bots(),
+    { strict: author?.kind === 'bot', people: await peopleNamesOf(channel), ownerUid: hostUid() }).mentions;
 
   async function need(channelId) {
     const channel = typeof channelId === 'string' ? await store.channel(channelId) : null;
@@ -433,24 +474,34 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     /** stop に加えて、スレッドの状態の DB の接続を離す（データ置き場を消す前。テストの後片付け用） */
     async close() { this.stop(); await threadStore.close(); personReads.close(); },
 
-    async list() {
-      const [channels, reads, threads] = await Promise.all([store.channels(), store.allReadStates(), threadStore.list()]);
-      const threadReads = new Map(threads.map((th) => [`${th.channelId}\n${th.threadId}`, th.readAt ?? 0]));
+    async list({ uid } = {}) {
+      const viewer = viewerOf(uid);
+      const [channels, ownerReads, threads] = await Promise.all([store.channels(), store.allReadStates(), threadStore.list()]);
+      // 既読: オーナーは index.json の reads と channel_threads.read_at、ほかの人はその人の表（行が無ければ招かれた時から）
+      const personal = viewer.person ? personReads.allOf(viewer.person) : null;
+      const threadReads = personal
+        ? new Map(Object.entries(personal.threads ?? {}).map(([key, at]) => [key, at]))
+        : new Map(threads.map((th) => [threadKey(th.channelId, th.threadId), th.readAt ?? 0]));
       const botList = await bots();
       await ensureStatuses();
       const { sets } = await store.statusSets();
       return Promise.all(channels.map(async (channel) => {
-        const read = { readAt: 0, mentionAt: 0, ...reads[channel.id] };
+        let read;
+        if (personal) {
+          const floor = personReadFloor(channel, viewer.person);
+          const own = personal.channels?.[channel.id];
+          read = { readAt: Math.max(floor, own?.readAt ?? 0), mentionAt: Math.max(floor, own?.mentionAt ?? 0), legacyThreadReadAt: floor };
+        } else read = { readAt: 0, mentionAt: 0, ...ownerReads[channel.id] };
         let unread = 0, directUnread = 0, mentions = 0;
         for (const p of await store.snapshot(channel.id)) {
-          if (p.deletedAt || p.author?.kind === 'human') continue;
-          const replyReadAt = p.threadId ? Math.max(read.legacyThreadReadAt ?? read.readAt, threadReads.get(`${channel.id}\n${p.threadId}`) ?? 0) : null;
+          if (p.deletedAt || viewer.self(p, channel)) continue;
+          const replyReadAt = p.threadId ? Math.max(read.legacyThreadReadAt ?? read.readAt, threadReads.get(threadKey(channel.id, p.threadId)) ?? 0) : null;
           const seen = replyReadAt ?? read.readAt;
           if (p.at > seen || isUnreadCompletion(p.completedAt, seen)) {
             unread++;
             if (!p.threadId) directUnread++;
           }
-          if (p.at > (replyReadAt ?? read.mentionAt) && p.mentions?.includes('you')) mentions++;
+          if (p.at > (replyReadAt ?? read.mentionAt) && p.mentions?.includes(viewer.mentionKey)) mentions++;
         }
         return { ...owned(await present(channel, sets), botList), unread, directUnread, mentions, threadsWorking: threads.filter((t) => t.channelId === channel.id && t.state === 'working').length };
       }));
@@ -459,7 +510,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const channels = await store.channels();
       if (channels.some(channel => channel.kind === 'channel' && !channel.home)) return true;
       const builtIn = new Set(builtInIds);
-      const isUserBot = (id) => id && !builtIn.has(id) && !['you', 'here', 'everyone'].includes(id);
+      const isUserBot = (id) => id && !builtIn.has(id) && isBotMention(id);
       for (const channel of channels.filter(channel => channel.home)) {
         const posts = await store.snapshot(channel.id);
         if (posts.some(post => isUserBot(post.turn?.botId) || isUserBot(post.author?.botId) ||
@@ -556,8 +607,11 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
      */
     // visible: 持ち主のワークスペースを欄にしたチャンネルを受け、見せてよいかを返す（呼び出し側のワークスペースへ狭める）。省けば全部
     // everyRoot: 返信も状態も無い根の投稿も載せる（ボードは流れの投稿をすべてカードにする。channelId と使う）
-    async threadIndex({ channelId, perChannel = THREADS_PER_CHANNEL, all = false, everyRoot = false } = {}, { visible } = {}) {
+    // uid: オーナー以外の人（第 2 段 A4）。行の unread をその人の既読で決める（無ければオーナーの既読）
+    async threadIndex({ channelId, perChannel = THREADS_PER_CHANNEL, all = false, everyRoot = false, uid } = {}, { visible } = {}) {
       if (channelId) await need(channelId);
+      const person = otherPerson(uid);
+      const personal = person ? personReads.allOf(person) : null;
       const [reads, states, titleBots] = await Promise.all([store.allReadStates(), threadStore.list(), bots()]);
       const channels = (await store.channels())
         .filter((c) => (channelId ? c.id === channelId : c.kind === 'channel' && !c.archivedAt))
@@ -586,7 +640,8 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         }
         const statusful = usesStatusSet(channel);
         const set = statusful ? sets[setKeyOf(channel)] ?? [] : [];
-        const channelRead = reads[channel.id]?.legacyThreadReadAt ?? reads[channel.id]?.readAt ?? 0;
+        const channelRead = personal ? personReadFloor(channel, person) : reads[channel.id]?.legacyThreadReadAt ?? reads[channel.id]?.readAt ?? 0;
+        const threadReadOf = (th, rootId) => (personal ? personal.threads?.[threadKey(channel.id, rootId)] ?? 0 : th?.readAt ?? 0);
         const rows = [];
         for (const root of all_) {
           if (root.threadId !== null || root.deletedAt || root.withdrawnAt) continue;
@@ -596,7 +651,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
           // システムの知らせ（Pleiad の投稿）はスレッドにしない
           if (!r && !th && root.author?.kind === 'system') continue;
           const lastAt = Math.max(root.at, r?.lastAt ?? 0);
-          const readAt = Math.max(channelRead, th?.readAt ?? 0);
+          const readAt = Math.max(channelRead, threadReadOf(th, root.id));
           // autoTitle: 根の投稿の 1 行目から作る題。流れの投稿の下は、題がこれと違うときだけ題を出す（web/channels/foot-title.mjs）
           const auto = autoTitle(root, titleBots);
           rows.push({
@@ -1022,6 +1077,17 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       return saved;
     },
 
+    async peopleWhoWrote({ channelId, since }) {
+      const channel = await need(channelId);
+      const out = new Set();
+      for (const p of await store.snapshot(channel.id)) {
+        if (p.deletedAt || p.author?.kind !== 'human' || !(p.at >= since)) continue;
+        const by = humanUid(p.author);
+        out.add(by && by !== hostUid() ? by : null);
+      }
+      return [...out];
+    },
+
     async readPosition({ channelId, threadId, uid }) {
       const person = otherPerson(uid);
       if (person) {
@@ -1043,13 +1109,14 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (threadId) {
         const root = await needPost(channelId, threadId);
         if (root.threadId !== null || root.deletedAt) throw new ChannelError('POST_NOT_FOUND', { id: String(threadId) });
-        // オーナー以外の人の既読は、その人の表だけ進める。channelRead は出さない（今の画面と通知の既読はオーナーのもの。人ごとに届けるのは後の段）
-        if (person) return { readAt: Math.max(personReadFloor(channel, person), personReads.markThread(person, channelId, threadKey(channelId, threadId), at)) };
+        // オーナー以外の人の既読は、その人の表だけ進める。channelRead は出さない（今の画面と通知の既読はオーナーのもの）。
+        // その人宛ての通知の行は hooks.personRead で既読にする（第 2 段 A4）
+        if (person) return personMarked({ uid: person, channelId, threadId, readAt: Math.max(personReadFloor(channel, person), personReads.markThread(person, channelId, threadKey(channelId, threadId), at)) });
         const thread = await threadStore.update(channelId, threadId, { readAt: at });
         emit({ type: 'channelRead', channelId, threadId, readAt: thread.readAt });
         return { readAt: thread.readAt };
       }
-      if (person) return { readAt: Math.max(personReadFloor(channel, person), personReads.markChannel(person, channelId, at, at).readAt) };
+      if (person) return personMarked({ uid: person, channelId, threadId: null, readAt: Math.max(personReadFloor(channel, person), personReads.markChannel(person, channelId, at, at).readAt) });
       const state = await store.setReadState(channelId, { readAt: at, mentionAt: at });
       emit({ type: 'channelRead', channelId, readAt: state.readAt });
       return { readAt: state.readAt };

@@ -244,6 +244,8 @@ body.channels #cbox .recall-open{display:none}
 .mb .mx{width:16px;height:16px;padding:0;margin-left:1px;border:0;border-radius:4px;background:transparent;display:grid;place-items:center;color:var(--ink-weak);cursor:pointer}
 .mb .mx:hover{background:color-mix(in srgb,var(--bot-color) 26%,transparent);color:var(--ink-strong)}
 .mb .mx svg{width:10px;height:10px}
+/* 人の宛先（第 2 段 A4。mention-blocks.mjs の .mp）は塊の面を付けず、送った投稿の .mention と同じ青い字 */
+.md-b .mp{color:var(--ink-blue);font-weight:600;user-select:all;cursor:default}
 
 /* ---- メモ・設定（見出しの ⋯。追加・編集のシートと同じ白い dialog） */
 .ch-settings{position:fixed;inset:0;margin:auto;max-height:calc(100dvh - 48px);width:min(560px,calc(100vw - 32px));padding:24px;border:0;border-radius:var(--r-l);background:var(--surface-paper);color:var(--ink);box-shadow:0 8px 28px var(--shadow);overflow:auto}

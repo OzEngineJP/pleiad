@@ -43,7 +43,7 @@ function mentionPill(doc, bot, text) {
 /**
  * bot の名前を、@ の呼びかけとして色付けする。コード（code・pre）と、すでにリンクの中は触らない。
  * 発言へのリンクの部品（引用カード・行き先の名前。React の部品が描く）の中も触らない（カードの本文は字のまま）
- * bots（宛先になった bot の定義）に当たる名前は、顔＋名前の塊にする。それ以外（@あなた など）は字の色だけ
+ * bots（宛先になった bot の定義）に当たる名前は、顔＋名前の塊にする。それ以外（@あなた・人の @<表示名>。第 2 段 A4）は字の色だけ（.mention の青）
  */
 export function highlightMentions(root, names, bots = []) {
   const doc = root.ownerDocument;
