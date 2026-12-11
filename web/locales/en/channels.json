@@ -166,9 +166,12 @@
     },
     "mention": {
       "head": "Bots and members",
+      "headPeople": "Members",
       "label": "@ suggestions",
       "here": "Bots who spoke in this thread",
       "everyone": "All bots in this channel",
+      "herePeople": "People and bots who spoke in this thread",
+      "everyonePeople": "Everyone in this channel",
       "remove": "Remove from recipients",
       "added": "Added {{names}} to the channel members"
     },
@@ -203,6 +206,9 @@
       "members": "Members",
       "membersHint": "Members are the bots listed here. To wake a bot, @ it in a post.",
       "noBots": "No bots yet.",
+      "people": "People in this channel",
+      "peopleAdd": "Add by name",
+      "peopleRemove": "Remove {{name}}",
       "memo": "House rules (notes)",
       "memoHint": "Short rules that every bot working in this channel reads each time.",
       "notifyOn": "Get notifications from this channel",

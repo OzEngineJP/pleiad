@@ -284,6 +284,35 @@ export function channelPeople(channel, ownerUid = null) {
 export function channelCreatedBy(channel, ownerUid = null) {
   return typeof channel?.createdBy === 'string' && channel.createdBy ? channel.createdBy : ownerUid ?? null;
 }
+/** 人を外す・チャンネルを消すことができる組織の役割（決まったこと 5。作った人のほか） */
+export const CHANNEL_MANAGER_ROLES = Object.freeze(['owner', 'admin']);
+/**
+ * その人がチャンネルの人を外せるか（決まったこと 5: 作った人と、組織の owner・admin）。
+ * uid は操作する人（null = ホストのオーナー）、role はその人の組織での役割（名簿から。分からなければ null）
+ */
+export function canRemovePeople(channel, { uid = null, ownerUid = null, role = null } = {}) {
+  const who = uid ?? ownerUid ?? null;
+  const creator = channelCreatedBy(channel, ownerUid);
+  if (who !== null && who === creator) return true;
+  if (who === null && creator === null) return true;   // Plus でないホストのオーナーが作ったチャンネル
+  return CHANNEL_MANAGER_ROLES.includes(role);
+}
+/**
+ * 人の並びを uid の並びで置き換える（channels.update の people）。今居る人は欄（addedBy・addedAt・notify）をそのまま残し、
+ * 新しい人は by（足した人。null = オーナー）と at で足す。ホストのオーナーは並びに書かない（channelPeople が頭に足す）
+ */
+export function mergePeople(current, uids, { by = null, at, ownerUid = null } = {}) {
+  const had = new Map((Array.isArray(current) ? current : []).filter((p) => typeof p?.uid === 'string' && p.uid).map((p) => [p.uid, p]));
+  const out = [];
+  const seen = new Set();
+  for (const uid of uids ?? []) {
+    if (typeof uid !== 'string' || !uid || seen.has(uid) || (ownerUid && uid === ownerUid)) continue;
+    seen.add(uid);
+    const old = had.get(uid);
+    out.push(old ? { ...old } : { uid, addedBy: by ?? null, addedAt: at });
+  }
+  return out;
+}
 /** 人ごとの通知の 3 段（モックの 04「すべて / @ と返信だけ / 受け取らない」）。欄に保存するのは people[].notify */
 export const PERSON_NOTIFY = Object.freeze(['all', 'mentions', 'off']);
 /**

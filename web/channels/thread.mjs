@@ -12,7 +12,7 @@ import { t, onLanguageChange } from '../i18n.mjs';
 import { savedEvent } from '../saved-text.mjs';
 import { setHostHtml } from '../md-decorations.mjs';
 import { fillPost, authorInfo, selfFace, wireAttachmentZoom, whenText, vanishedTurnPost, paintActivity } from './post.mjs';
-import { createThreadComposer as defaultCreateThreadComposer, withReaction } from '../generated/react.mjs';
+import { createThreadComposer as defaultCreateThreadComposer, withReaction, getSelfPerson } from '../generated/react.mjs';
 import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
 import { draftStore, persistDrafts } from './ch-drafts.mjs';
 import { pickerHosts } from '../workspace-hosts.mjs';
@@ -25,6 +25,7 @@ import { threadDraftKey } from './ch-attach-model.mjs';
 import { ARCHIVE_STATUS } from './thread-statuses.mjs';
 import { openEmojiPicker } from '../emoji-picker.mjs';
 import { postMenu, postFixes, setupPostMenu, menuPoint } from './post-menu.mjs';
+import { PEOPLE_OFF, loadChannelPeople, peopleKey, personLookup, blockPeopleOf, mentionCandidates } from './channel-people.mjs';
 import { announce } from '../message-actions.mjs';
 import { replyExcerpt } from './reply-excerpt.mjs';
 import { makeBranchRow } from '../branch-view.mjs';
@@ -88,6 +89,8 @@ export function createThread(host) {
     pending: [],   // bot へ届く前のあなたの投稿（channels.pending。送信待ちの行）
     quotes: new Map(),   // 返信の引用の材料（元の投稿の id → 写し。読み込んだ範囲の外の元も描ける。channels.read の quotes・channelPost 出来事の quote）
     branches: null,      // 分岐の行の材料（channels.read が一緒に返す。開くたびにチャンネルや兄弟のスレッドを読まない）
+    people: PEOPLE_OFF,  // チャンネルの人（channels.people。組織のチャンネルで宣言が ON のときだけ。web/channels/channel-people.mjs）
+    personOf: null,
   };
   // 返信先に選んでいる投稿（answerTo）と、選ぶときに押した道具（Esc でフォーカスを戻す先。承認済み 2026-12-04）
   let answerTarget = null, answerOpener = null;
@@ -159,6 +162,7 @@ export function createThread(host) {
     botOf: (id) => S.bots.get(id),
     candidates: () => candidates(),
     blockBots: () => (S.channel?.kind === 'channel' ? allBots() : []),
+    blockPeople: () => blockPeopleOf(S.people, getSelfPerson().uid ?? null),
     suggest: () => suggestion(),
     wakePreview: (text) => host.invoke('channels.wakePreview', { channelId: S.channelId, threadId: S.threadId, text }),
     backendLabel: (id) => host.state?.backends?.find((b) => b.id === id)?.label ?? id,
@@ -624,6 +628,8 @@ export function createThread(host) {
     liveSince: (post) => S.thread?.liveSince?.[post.turn?.botId],
     host,
     get bots() { return S.bots; },
+    // ほかの人の名前（組織の名簿。宣言が OFF の間は引けず「メンバー」）
+    person: (uid) => S.personOf?.(uid) ?? null,
     summaryOf: () => null,
     threadOf: () => null,
     // 一覧を閉じて一部だけ読んでいる間は行が無いことがある: 足してもらい、届いたら名前を描き直す
@@ -667,19 +673,25 @@ export function createThread(host) {
   const allBots = () => [...S.bots.values()].filter((b) => !b.plain);
   /** @ の一覧に出す bot: チャンネルのメンバー。メンバーがまだいないチャンネルは、いる bot の全員（選べば投稿のときメンバーに足される） */
   const callableBots = () => (memberBots().length || S.channel?.kind !== 'channel' ? memberBots() : allBots());
+  // 人がいれば「メンバー」の見出しで人が先・bot が後（web/channels/channel-people.mjs）。いなければ今の並び
   function candidates() {
     const live = new Set(liveBots().map((b) => b.id));
-    return [
-      // @here・@everyone は、メンバーの bot がいないとき（呼ぶ相手が 0 体）は出さない
-      ...(memberBots().length ? [
-        { id: 'here', name: 'here', icon: '@', glyph: true, hint: t('channels:feed.mention.here') },
-        { id: 'everyone', name: 'everyone', icon: '@', glyph: true, hint: t('channels:feed.mention.everyone') },
-      ] : []),
-      ...callableBots().map((b) => ({ id: b.id, name: b.name, icon: b.icon, iconImage: b.iconImage, color: b.color, backend: b.backend ?? null,
+    return mentionCandidates({
+      people: S.people, selfUid: getSelfPerson().uid ?? null, memberBots: memberBots(), bots: callableBots(), t,
+      botRow: (b) => ({ id: b.id, name: b.name, icon: b.icon, iconImage: b.iconImage, color: b.color, backend: b.backend ?? null,
         // i18n-dynamic: channels:feed.botState.
-        hint: live.has(b.id) ? t(`channels:feed.botState.${S.posts.findLast((p) => p.turn?.botId === b.id && LIVE.has(p.state))?.state ?? 'working'}`) : '' })),
-      { id: 'you', name: t('channels:feed.you'), icon: youInitial(), you: true, hint: '' },
-    ];
+        hint: live.has(b.id) ? t(`channels:feed.botState.${S.posts.findLast((p) => p.turn?.botId === b.id && LIVE.has(p.state))?.state ?? 'working'}`) : '' }),
+      you: () => ({ id: 'you', name: t('channels:feed.you'), icon: youInitial(), you: true, hint: '' }),
+    });
+  }
+  /** チャンネルの人を読み直す（読み込み・顔ぶれが変わったとき）。人の名前が替われば投稿を描き直す */
+  async function loadPeople(channel, seq = S.seq) {
+    const got = await loadChannelPeople(host, channel);
+    if (seq !== S.seq) return;
+    const before = JSON.stringify(S.people);
+    S.people = got;
+    S.personOf = personLookup(got);
+    if (S.ready && JSON.stringify(got) !== before) paintAll();
   }
   /** 誰も @ していない文に勧める bot。作業中の bot が 1 体ならその bot に届くので勧めない。それ以外はこのスレッドで最後に返事をした bot */
   function suggestion() {
@@ -1204,7 +1216,10 @@ export function createThread(host) {
         loadBots(),
       ]);
       if (seq !== S.seq) return;
+      // 別のチャンネルのスレッドへ移ったら、前のチャンネルの人は使わない。人は描いた後に読み、届いたら描き直す
+      if (S.channel?.id !== channel?.id) { S.people = PEOPLE_OFF; S.personOf = null; }
       S.channel = channel;
+      void loadPeople(channel, seq);
       // 黙って終えたターンの消えた投稿は並べない（「削除された投稿」の行を残さない。post.mjs の vanishedTurnPost）
       // 消して 6 秒の［元に戻す］を待っている投稿は、読み直しても消えたまま（maskPending）
       S.posts = maskPending((page.posts ?? []).filter((p) => p.id === threadId || !vanishedTurnPost(p)));
@@ -1375,7 +1390,7 @@ export function createThread(host) {
     const received = p.author?.kind === 'human' && (S.channel?.kind === 'dm' || Object.keys(S.thread?.sessions ?? {}).length > 0);
     const had = (emoji) => (p.reactions?.[emoji] ?? []).some((a) => a.kind === 'human');
     // 編集（その場で直す）・削除（承認済み 2026-12-11。組織のチャンネルには置かない）
-    const fix = postFixes({ post: p, channel: S.channel, readOnly: threadReadOnly() });
+    const fix = postFixes({ post: p, channel: S.channel, readOnly: threadReadOnly(), selfUid: getSelfPerson().uid });
     const { items, title, opts } = postMenu({
       post: p, t, name: authorInfo(p.author, ctx).name, time: node?.querySelector('.post-when')?.textContent ?? '',
       copyButton: postTool(node, 'copy') ?? null, channelId: S.channelId,
@@ -1491,7 +1506,7 @@ export function createThread(host) {
   /** その場で直す投稿の見立て。直せない（消えた・組織のチャンネル・読み取り専用）なら null */
   function saveTarget(id) {
     const p = S.index.get(id);
-    if (!postFixes({ post: p, channel: S.channel, readOnly: threadReadOnly() }).edit) return null;
+    if (!postFixes({ post: p, channel: S.channel, readOnly: threadReadOnly(), selfUid: getSelfPerson().uid }).edit) return null;
     if (told.id !== id) readTold(id);
     return { time: whenText(p.at), tail: saveTail(told.names) };
   }
@@ -1898,6 +1913,8 @@ export function createThread(host) {
     channelsChanged(ev) {
       if (!S.channelId) return;
       if (ev.removed === S.channelId) { close(); return; }
+      // 人が足された・外れた: 名前と @ の候補を読み直す
+      if (ev.channel?.id === S.channelId && S.ready && peopleKey(ev.channel) !== peopleKey(S.channel)) void loadPeople(ev.channel);
       if (ev.channel?.id === S.channelId) { S.channel = ev.channel; paintHead(); paintStop(); composer.setDisabled(Boolean((threadReadOnly() && !receiver()) || ev.channel.archivedAt), threadReadOnly() ? t('ui:deletedBotReadOnly') : t('channels:feed.archived')); }
     },
     botsChanged(ev) {

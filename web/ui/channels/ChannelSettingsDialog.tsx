@@ -16,10 +16,14 @@ import { isComposingKey } from '../../keyboard.mjs';
 import { folderBrowser } from '../../composer-controls.mjs';
 import { botIcon as botIconNode } from '../../channels/bot-icon.mjs';
 import { createWorkPlaces, whereRows } from '../../channels/work-places.mjs';
-import { channelSettingsArgs, saveChannelSettings } from '../../channels/channel-settings-model.mjs';
+import { channelSettingsArgs, saveChannelSettings, matchPeople } from '../../channels/channel-settings-model.mjs';
+import { loadChannelPeople, hasPeople } from '../../channels/channel-people.mjs';
+import { PersonFace, getSelfPerson } from '../parts/PersonFace';
 
 type Loose = Record<string, any>;
 type WhereRow = { bot: Loose; cwd: string; outside: boolean };
+type Person = { uid: string; name: string | null };
+type PeopleState = { enabled: boolean; people: Person[]; candidates: Person[]; canRemove: boolean };
 export type ChannelSettingsRequest = { host: Loose; channel: Loose; bots: Loose[]; returnTo?: HTMLElement | null };
 
 const botIcon = botIconNode as (bot: unknown, className: string, size?: number) => Node;
@@ -65,6 +69,28 @@ function ChannelSettingsDialog({ host, channel, bots, returnTo, onClose }: Chann
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
   const places = useMemo(() => createWorkPlaces({ host }), [host]);
+  // 人（第 2 段 A5）。組織のチャンネルで宣言が ON のときだけ読んで出す。OFF・個人のチャンネル・DM は今の画面のまま
+  const [peopleState, setPeopleState] = useState<PeopleState | null>(null);
+  const [people, setPeople] = useState<string[]>([]);
+  const [query, setQuery] = useState('');
+  useEffect(() => {
+    if (!hasPeople(channel)) return;
+    let current = true;
+    void loadChannelPeople(host, channel).then((got: PeopleState) => {
+      if (!current || !got.enabled) return;
+      setPeopleState(got);
+      setPeople(got.people.map(p => p.uid));
+    });
+    return () => { current = false; };
+  }, [host, channel]);
+  const selfUid = getSelfPerson().uid ?? null;
+  const directory = useMemo(() => new Map([...(peopleState?.people ?? []), ...(peopleState?.candidates ?? [])].map(p => [p.uid, p])), [peopleState]);
+  const matches: Person[] = peopleState ? matchPeople(peopleState.candidates.concat(peopleState.people), people, query) : [];
+  function addPerson(uid: string) {
+    setPeople(prev => (prev.includes(uid) ? prev : [...prev, uid]));
+    setQuery('');
+  }
+  const removePerson = (uid: string) => setPeople(prev => prev.filter(id => id !== uid));
 
   // 各 bot の動く場所。モードの表が取れてから描く（範囲を限れないモードは cwd をそのまま使うので、取る前に描くと違う場所を見せる）
   useEffect(() => {
@@ -152,7 +178,10 @@ function ChannelSettingsDialog({ host, channel, bots, returnTo, onClose }: Chann
     setError('');
     setSaving(true);
     try {
-      await saveChannelSettings(host, channel, channelSettingsArgs(channel, { name, purpose, cwd, members, memo, notify }));
+      await saveChannelSettings(host, channel, channelSettingsArgs(channel, {
+        name, purpose, cwd, members, memo, notify,
+        ...(peopleState ? { people, peopleBefore: peopleState.people.map(p => p.uid) } : {}),
+      }));
       onClose();
     } catch (failure: any) {
       if (alive.current) setError(t('channels:feed.settings.failed', { error: failure?.message ?? String(failure) }));
@@ -229,6 +258,38 @@ function ChannelSettingsDialog({ host, channel, bots, returnTo, onClose }: Chann
         </div>
         <div className="cs-field">
           <span className="cs-label">{t('channels:feed.settings.members')}</span>
+          {/* 人（第 2 段 A5）。外す ✕ は作った人・組織の owner・admin だけ（自分には出さない。まだ保存していない人は取り消せる） */}
+          {peopleState && <div className="cs-people">
+            <div className="cs-members" role="list" aria-label={t('channels:feed.settings.people')}>
+              {people.map(uid => {
+                const label = directory.get(uid)?.name || t('channels:feed.unknownPerson');
+                const fresh = !peopleState.people.some(p => p.uid === uid);
+                return <span key={uid} role="listitem" className={`cs-person${uid === selfUid ? ' self' : ''}`}>
+                  <PersonFace uid={uid} name={label} className="cs-person-av" />
+                  <span className="cs-member-name">{label}</span>
+                  {uid !== selfUid && (fresh || peopleState.canRemove) && <Button className="btn btn-icon cs-person-x"
+                    aria-label={t('channels:feed.settings.peopleRemove', { name: label })} title={t('channels:feed.settings.peopleRemove', { name: label })}
+                    onClick={() => removePerson(uid)}>
+                    <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+                  </Button>}
+                </span>;
+              })}
+            </div>
+            <Input className="cs-input" type="search" value={query} autoComplete="off" spellCheck={false}
+              placeholder={t('channels:feed.settings.peopleAdd')} aria-label={t('channels:feed.settings.peopleAdd')}
+              onChange={event => setQuery(event.target.value)}
+              onKeyDown={event => {
+                if (isComposingKey(event.nativeEvent) || event.key !== 'Enter') return;
+                event.preventDefault();
+                if (matches[0]) addPerson(matches[0].uid);
+              }} />
+            {matches.length > 0 && <div className="cs-people-pick" role="group" aria-label={t('channels:feed.settings.peopleAdd')}>
+              {matches.map(p => <Button key={p.uid} onClick={() => addPerson(p.uid)}>
+                <PersonFace uid={p.uid} name={p.name ?? undefined} className="cs-person-av" />
+                <span>{p.name}</span>
+              </Button>)}
+            </div>}
+          </div>}
           <div className="cs-members">
             {bots.map(bot => <label key={bot.id} className="cs-member">
               <Checkbox checked={members.has(bot.id)} onChange={event => toggleMember(bot.id, event.target.checked)} />

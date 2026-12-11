@@ -113,12 +113,18 @@ export default async function (t) {
     return called.join() === 'edit,delete';
   })());
   const me = { author: { kind: 'human' } }, bot = { author: { kind: 'bot', botId: 'b' } };
-  const fixes = (post, channel = {}, readOnly = false) => JSON.stringify(postFixes({ post, channel, readOnly }));
+  const fixes = (post, channel = {}, readOnly = false, selfUid = null) => JSON.stringify(postFixes({ post, channel, readOnly, selfUid }));
+  const both = '{"edit":true,"remove":true}', none = '{"edit":false,"remove":false}';
   t.ok("直す・消すを置くか: 自分は両方、bot は削除だけ、システムは無し",
-    fixes(me) === '{"edit":true,"remove":true}' && fixes(bot) === '{"edit":false,"remove":true}' && fixes({ author: { kind: 'system' } }) === '{"edit":false,"remove":false}');
-  t.ok("組織のチャンネル・アーカイブ済み・読み取り専用・消えた投稿には置かない",
-    [fixes(me, { workspaceId: 'w' }), fixes(bot, { workspaceId: 'w' }), fixes(me, { archivedAt: 1 }), fixes(me, {}, true), fixes({ ...me, deletedAt: 1 }), JSON.stringify(postFixes({ post: null }))]
-      .every((got) => got === '{"edit":false,"remove":false}'));
+    fixes(me) === both && fixes(bot) === '{"edit":false,"remove":true}' && fixes({ author: { kind: 'system' } }) === none);
+  t.ok("組織のチャンネル: 書いた本人の投稿（uid が自分・uid の無いオーナーの投稿）には両方を置く",
+    fixes(me, { workspaceId: 'w' }) === both && fixes({ author: { kind: 'human', uid: 'u1' } }, { workspaceId: 'w' }, false, 'u1') === both);
+  t.ok("組織のチャンネル: ほかの人の投稿・bot の投稿には置かない（自分の uid が分からなくても置かない）",
+    [fixes({ author: { kind: 'human', uid: 'u2' } }, { workspaceId: 'w' }, false, 'u1'), fixes({ author: { kind: 'human', uid: 'u2' } }, { workspaceId: 'w' }),
+      fixes(bot, { workspaceId: 'w' }, false, 'u1')].every((got) => got === none));
+  t.ok("アーカイブ済み・読み取り専用・消えた投稿には置かない",
+    [fixes(me, { archivedAt: 1 }), fixes(me, { workspaceId: 'w', archivedAt: 1 }, false, null), fixes(me, {}, true), fixes({ ...me, deletedAt: 1 }), JSON.stringify(postFixes({ post: null }))]
+      .every((got) => got === none));
   t.ok("コピーの絵は共通のコピーの絵", messageMenuPlan({ kind: 'user' })[0].icon === copyIcon);
   t.ok("コピーの印は 1.2 秒", COPIED_MS === 1200);
 
