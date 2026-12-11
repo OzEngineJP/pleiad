@@ -25,6 +25,10 @@
       "kind": "state",
       "reason": "待ちではなく、自分が今何を共有しているかの札（相手に見えていると分かる必要がある）"
     },
+    "channels:call.voice.transcribing": {
+      "kind": "state",
+      "reason": "待ちではなく、通話の声が書き起こされている（スレッドに残る）ことを入った全員へ知らせる断り（C4。録音はしない）"
+    },
     "channels:feed.botState.working": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"

@@ -862,14 +862,20 @@ export function registerDesktopSettings(sources: DesktopSettingsSources) {
     ...(plus.source.avatar && { avatar: plus.source.avatar }),
   } : undefined;
   if (store && actions) store.setState(({ frame }) => ({ frame: { ...frame, accountActions: actions } }));
+  // 共有の項目は、読んだ中身（宣言した PC か）で出す・出さないが決まる。中身が変わったら左の列を描き直す
+  const stopSharing = store && sources.sharing?.subscribe(() =>
+    store.setState(({ frame }) => ({ frame: { ...frame, settings: [...frame.settings] } })));
   // 登録したものだけを戻す（あとから別の登録が差し替えていれば、それは残す）
-  return () => store?.setState(({ frame }) => ({
-    frame: {
-      ...frame,
-      ...(actions && frame.accountActions === actions ? { accountActions: undefined } : {}),
-      ...(scope && frame.settingsScope === scope ? { settingsScope: undefined } : {}),
-    },
-  }));
+  return () => {
+    if (stopSharing) stopSharing();
+    store?.setState(({ frame }) => ({
+      frame: {
+        ...frame,
+        ...(actions && frame.accountActions === actions ? { accountActions: undefined } : {}),
+        ...(scope && frame.settingsScope === scope ? { settingsScope: undefined } : {}),
+      },
+    }));
+  };
 }
 
 /**

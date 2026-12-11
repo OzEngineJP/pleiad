@@ -1,10 +1,12 @@
 // 通知の一覧（受信箱）。通知ボタンの面に出す「あなたに向けた出来事」を、サーバーの DB（notifications 表。core/db.mjs）に残す。
 //
-// 載せる種類は 4 つだけ:
+// 載せる種類は 5 つだけ:
 //   wait    … あなた待ち（承認・質問）。決着したら resolvedAt が付き、既読になる（「承認済み」と弱く出す）
 //   failed  … ターンの失敗
 //   done    … ターンの完了
 //   mention … 人以外の投稿の @あなた
+//   call    … チャンネルの通話が始まった（C6。dedupeKey は `call:<チャンネル>:<始まった時刻>:<受け手の uid | owner>`。投稿一覧の既読で既読になる）
+//   前の版は知らない種類の行も一覧に出す（add だけが種類を確かめる）。画面は @ の行の文で出し、記号は出さない（tests/unit/notification-call.mjs）
 // チャンネルの新着・投稿を残さなかったルーティンの実行・委譲の完了は載せない（脇の印・投稿の状態で見える）。
 //
 // 規則:
@@ -53,7 +55,7 @@ import { notificationTable, STANDING_PREFIX } from './db.mjs';
 import { POSTING_BOT_KINDS } from './channels/types.mjs';
 
 const DAY = 86_400_000;
-export const NOTIFICATION_KINDS = Object.freeze(['wait', 'failed', 'done', 'mention']);
+export const NOTIFICATION_KINDS = Object.freeze(['wait', 'failed', 'done', 'mention', 'call']);
 /** 未解決の待ちを除く、残す件数の上限（超えたら古い方から。既読を先に捨てる） */
 export const NOTIFICATION_MAX = 200;
 /** 残す期間（これより古い行は捨てる） */
@@ -290,6 +292,45 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
     close() { handle?.release(); handle = null; table = null; },
   };
   return api;
+}
+
+/**
+ * 受信箱を 1 人の受け手に結ぶ（第 2 段 B1-5。共有ホストのメンバーの画面・その人の知らせの件数）。
+ * list・counts・markRead・markChannel・waits・settled・dismiss は、その人宛ての行だけを見る・数える・進める。ほかの口（markSession など）は元のまま。
+ * uid が分からない（空・形が違う）ときは空の受信箱（オーナーの行へ落とさない）
+ * @param {ReturnType<typeof createNotifications>} inbox
+ * @param {string} recipientUid
+ */
+export function inboxForRecipient(inbox, recipientUid) {
+  if (uidOf(recipientUid) === null) {
+    const none = { unread: 0, waiting: 0 };
+    return { ...inbox, list: () => ({ items: [], hasMore: false, ...none }), counts: () => ({ ...none }),
+      markRead: () => ({ changed: 0 }), markChannel: () => 0, markSession: () => 0, viewSession: () => 0,
+      waits: () => ({ items: [], waiting: 0 }), settled: () => [], dismiss: () => false };
+  }
+  return {
+    ...inbox,
+    list: (opts = {}) => inbox.list({ ...opts, recipientUid }),
+    counts: () => inbox.counts(recipientUid),
+    // ids の既読は元の受信箱が受け手を見ない（markIds）ので、その人宛ての行の id だけを渡す
+    markRead: ({ ids = null, all = false } = {}) => {
+      if (all) return inbox.markRead({ all: true, recipientUid });
+      const named = new Set(Array.isArray(ids) ? ids : []);
+      const mine = [];
+      for (let before = null; ;) {
+        const page = inbox.list({ filter: 'all', before, limit: NOTIFICATION_PAGE_MAX, recipientUid });
+        for (const row of page.items) if (named.has(row.id)) mine.push(row.id);
+        before = page.items.at(-1)?.seq;
+        if (!page.hasMore || before == null) break;
+      }
+      return mine.length ? inbox.markRead({ ids: mine }) : { changed: 0 };
+    },
+    markChannel: (channelId, upTo, threadId) => inbox.markChannel(channelId, upTo, threadId, recipientUid),
+    // あなた待ち（入力欄の上の一覧の元）もその人宛ての行だけ。「答えずに外す」はその人宛ての開いた待ちだけを外す
+    waits: () => inbox.waits({ recipientUid }),
+    settled: (ids) => inbox.settled(ids, { recipientUid }),
+    dismiss: (id) => (inbox.waits({ recipientUid }).items.some((r) => r.id === id) ? inbox.dismiss?.(id) ?? false : false),
+  };
 }
 
 /**

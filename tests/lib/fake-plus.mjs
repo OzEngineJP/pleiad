@@ -176,6 +176,20 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
       return p;
     } catch { return null; }
   }
+  /** 券（aud を問う）を本物の Plus と同じに確かめ、payload か null。期限は過ぎていたら断る（ずれの猶予なし。Plus の requireActorProof と同じ） */
+  function readTicket(token, aud) {
+    if (typeof token !== 'string' || token.length > 4096) return null;
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    try {
+      const header = JSON.parse(b64urlToBuf(parts[0]).toString('utf8'));
+      if (header.alg !== 'EdDSA' || header.typ !== TICKET_TYP || header.kid !== ticketKid) return null;
+      if (!crypto.verify(null, Buffer.from(`${parts[0]}.${parts[1]}`), ticketKey.publicKey, b64urlToBuf(parts[2]))) return null;
+      const p = JSON.parse(b64urlToBuf(parts[1]).toString('utf8'));
+      if (p.iss !== 'pleiad-tickets' || p.aud !== aud || typeof p.uid !== 'string' || !(p.exp > nowSec())) return null;
+      return p;
+    } catch { return null; }
+  }
   /** 登録・券の発行の鍵の持ち主の証明（式は同じで、最後の語が purpose） */
   function proofOk(ch, pub, hostId, purpose, proof) {
     const k = hkdfLabel(dh(ch.serverPrivateKey, pub), 'pleiad host proof v1');
@@ -1211,6 +1225,10 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     unbindHost,
     setHostCreatedAt: (hostId, iso) => { state.hosts[hostId].createdAt = iso; },
     signTicket,
+    readTicket,
+    /** 使った人の証（aud pleiad-actor。本物はブラウザーの券と一緒に出す）。hostId はリレーのホスト ID */
+    actorProof: ({ uid, tenantId, hostId, ttlSec = 12 * 3600 }) =>
+      signTicket({ ...ticketClaims('pleiad-actor', uid, { tenantId: String(tenantId).toLowerCase(), hostId }), exp: nowSec() + ttlSec }),
     /** 券の公開鍵の一覧の URL */
     ticketKeysUrl: `${origin}/.well-known/pleiad-keys`,
     /** 券の署名の鍵を替える（生きている券が ticket_invalid になる） */
@@ -1228,6 +1246,13 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
 export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, desktopToken, model = 'fixture', v2 = null }) {
   const tickets = new Map();   // ticket → { tenantId, purpose }
   const completions = [];
+  // 使った人の証の確かめ（本物の Plus の requireActorProof と同じ）。通れば null、断るなら理由
+  const actorProofRefusal = (body, hostId) => {
+    if (typeof body.actorProof !== 'string' || !body.actorProof) return 'actor_proof_required';
+    const p = plus.readTicket(body.actorProof, 'pleiad-actor');
+    return !p || p.uid !== body.actorUid || String(p.tenantId).toLowerCase() !== String(body.tenantId).toLowerCase() || !hostId || p.hostId !== hostId
+      ? 'actor_proof_invalid' : null;
+  };
   const issue = (res, body, { proxy = false } = {}) => {
     const purposes = proxy ? ['conversation', 'title', 'suggestions', 'compaction', 'judge', 'computer', 'voice'] : ['conversation'];
     if (body.model !== model || !purposes.includes(body.purpose)) return err(res, 400, 'bad_request', 'model or purpose');
@@ -1258,8 +1283,12 @@ export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, de
       if (body.model !== model || !['conversation', 'title', 'suggestions', 'compaction', 'judge', 'computer', 'voice'].includes(body.purpose)) {
         return err(res, 400, 'bad_request', 'model or purpose');
       }
-      // 呼んだ人（PC の証明の uid）と別の人を使った人にするには、その人の証明が要る（U-1-9 で送る）。v2.actorProof = 'accepted' は、証明を見ずに通す印
-      if (body.actorUid && body.actorUid !== proofRow.uid && !body.actorProof && v2.actorProof !== 'accepted') return forbidden('actor_proof_required');
+      // 呼んだ人（PC の証明の uid）と別の人を使った人にするには、その人の「使った人の証」が要る（本物の requireActorProof と同じ確かめ。
+      // 証のホストは PC の証明のホストと同じ）
+      if (body.actorUid && body.actorUid !== proofRow.uid) {
+        const refused = actorProofRefusal(body, proofRow.hostId);
+        if (refused) return forbidden(refused);
+      }
       if (body.actorUid && v2.actors && !v2.actors.includes(body.actorUid)) return forbidden('actor_not_allowed');
       const ticket = crypto.randomUUID();
       tickets.set(ticket, { tenantId: body.tenantId, purpose: body.purpose, once: false });
@@ -1284,6 +1313,12 @@ export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, de
     if (req.headers.authorization !== 'Bearer ' + runtime.token ||
         body.tenantId !== runtime.tenantId || body.cloudHostId !== runtime.cloudHostId || body.generation !== runtime.generation) {
       return err(res, 401, 'unauthenticated', 'runtime identity');
+    }
+    // 持ち主（runtime.ownerUid。書かなければ持ち主のターンは actorUid を省く）と別の人は、その人の証が要る。証のホストはクラウドのホストのリレーの ID
+    if (body.actorUid && body.actorUid !== runtime.ownerUid) {
+      const refused = actorProofRefusal(body, runtime.relayHostId);
+      if (refused) return err(res, 403, 'forbidden', refused);
+      if (v2?.actors && !v2.actors.includes(body.actorUid)) return err(res, 403, 'forbidden', 'membership');
     }
     return issue(res, body, { proxy: Boolean(v2) });
   });

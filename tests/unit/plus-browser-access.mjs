@@ -3,7 +3,9 @@
 //   - 組織のクラウドホスト × その組織のオーナー・管理者: 個人と同じ。役割は Plus の券から読み、ホストは自分のクラウドの組織と照らす
 //   - 組織の PC・組織のメンバー・他の組織の券: 今まで通りそのワークスペースの会話だけ
 import fs from 'node:fs';
-import { browserAccess, browserCommandTarget, browserHttpResource, browserTicketExtras } from '../../core/remote/browser-workspace.mjs';
+import { browserAccess, browserCommandTarget, browserHttpResource, browserTicketExtras, avatarUid, avatarVisible,
+  CONVERSATION_INVOKE_OPS } from '../../core/remote/browser-workspace.mjs';
+import { CALL_SIGNAL_OPS, callSignalAllowed, voiceAllowed } from '../../core/voice/access.mjs';
 import { createClientRuntime } from '../../web/client-runtime.mjs';
 import { createConversationRepository } from '../../web/repository-status.mjs';
 import { createSessionStore } from '../../web/session-store.mjs';
@@ -79,6 +81,20 @@ export default async function (t) {
       browserCommandTarget('gitStatus', { sessionId: 's4' }, 'remote') === 's4' &&
       browserCommandTarget('loadSession', { sessionId: 's5' }, 'remote') === 's5');
     t.ok('会話の命令は、会話だけの接続でも今まで通り', browserCommandTarget('sendMessage', { sessionId: 's1' }) === 's1');
+    // 第 2 段 B1-5: 会話の窓（メンバー・組織の窓）の invoke は、チャンネル・自分の通知・通話の合図の op だけ
+    const allowed = [...CONVERSATION_INVOKE_OPS, ...CALL_SIGNAL_OPS];
+    t.ok('会話の窓の invoke: チャンネル・通知・通話の合図の op は通す（会話を名指さなければホスト全体の扱い null）',
+      allowed.every(op => browserCommandTarget('invoke', { op, args: { channelId: 'c1' } }) === null) &&
+      ['channels.list', 'notifications.count', 'call.join'].every(op => allowed.includes(op)));
+    t.ok('会話の窓の invoke: 会話を名指す入力は、その会話を確かめる', browserCommandTarget('invoke', { op: 'channels.read', args: { channelId: 'c1', sessionId: 's9' } }) === 's9');
+    const refused = ['settings.get', 'sessions.list', 'secrets.list', 'bots.list', 'channels.create', 'channels.update', 'channels.archive',
+      'channels.deleteChannel', 'channels.deliveries', 'channels.organizeThreads', 'channels.setThreadPlace', 'channels.resend',
+      'channels.branchThread', 'channels.schedulePost', 'channels.wake', 'call.other', '', undefined];
+    t.ok('会話の窓の invoke: チャンネルを作る・変える・bot の生の依頼を読む・ほかの群の op は断る',
+      refused.every(op => browserCommandTarget('invoke', { op, args: {} }) === undefined));
+    t.ok('通話の合図: 会話の窓でも合図の op は受けるが、音声（voiceAllowed）は今まで通りリモートだけ',
+      callSignalAllowed({ browserLevel: 'conversation', op: 'call.signal' }) && !callSignalAllowed({ browserLevel: 'conversation', op: 'channels.post' }) &&
+      voiceAllowed({ browserLevel: 'conversation' }) === false && voiceAllowed({ browserLevel: 'remote' }) === true);
   }
 
   // ---- HTTP
@@ -92,8 +108,25 @@ export default async function (t) {
     const avatarPath = (uid) => new URL(`/plus-avatar/${uid}?v=1700000000000`, 'http://x').pathname;
     t.ok('リモートと同じ接続は、アカウントのプロフィール画像（/plus-avatar/<uid>。?v= の付いた形も）を通す',
       browserHttpResource(avatarPath('uid_1-A'), 'remote') === 'application' && browserHttpResource('/plus-avatar/' + 'a'.repeat(128), 'remote') === 'application');
-    t.ok('会話だけの接続は、プロフィール画像を断る',
-      browserHttpResource(avatarPath('uid_1-A')) === null && browserHttpResource(avatarPath('uid_1-A'), 'conversation') === null);
+    t.ok('会話だけの接続のプロフィール画像は avatar（ホストが同じ組織の人か確かめてから出す。第 2 段 B1-5）',
+      browserHttpResource(avatarPath('uid_1-A')) === 'avatar' && browserHttpResource(avatarPath('uid_1-A'), 'conversation') === 'avatar' &&
+      avatarUid(avatarPath('uid_1-A')) === 'uid_1-A' && avatarUid('/plus-avatar/a/b') === null);
+    {
+      // 同じ組織の名簿（roleOf）に居る uid だけ。名簿が読めない・個人のワークスペース・uid が無いときは出さない
+      const roster = { [ORG]: { u: 'member', mate: 'admin' }, [OTHER]: { stranger: 'owner' } };
+      const asked = [];
+      const roleOf = async (tenant, uid) => { asked.push(tenant); return roster[tenant]?.[uid] ?? null; };
+      const member = scope({ workspaceKind: 'organization', owner: false });
+      t.ok('会話の窓の顔: 同じ組織の人（自分も）は見える',
+        await avatarVisible(member, 'mate', roleOf) && await avatarVisible(member, 'u', roleOf));
+      t.ok('会話の窓の顔: 別の組織の人の顔は見えない（窓の組織の名簿だけを引き、券の外の組織を引かない）',
+        !(await avatarVisible(member, 'stranger', roleOf)) && asked.every(x => x === ORG));
+      t.ok('会話の窓の顔: 名簿が読めない（null・投げる）・個人のワークスペース・uid が無いときは見えない',
+        !(await avatarVisible(member, 'mate', async () => null)) &&
+        !(await avatarVisible(member, 'mate', () => { throw new Error('down'); })) &&
+        !(await avatarVisible(scope({ workspaceKind: 'personal', owner: false }), 'mate', roleOf)) &&
+        !(await avatarVisible(member, '', roleOf)) && !(await avatarVisible(null, 'mate', roleOf)));
+    }
     t.ok('プロフィール画像の口は uid の形だけ（空・長すぎる・道を抜ける文字・奥の道は通さない）',
       ['/plus-avatar/', '/plus-avatar', '/plus-avatar/' + 'a'.repeat(129), '/plus-avatar/a/b', '/plus-avatar/a%2Fb', '/plus-avatar/..', '/plus-avatar/a.b', '/plus-avatar//x']
         .every(p => browserHttpResource(p, 'remote') === null));
@@ -106,12 +139,15 @@ export default async function (t) {
     const server = fs.readFileSync(new URL('../../core/server.mjs', import.meta.url), 'utf8');
     t.ok('ホストは自分がクラウドホストのときだけ、起動の組織と照らす',
       /browserAccess\(scope, \{\s*cloudTenantId: BOOT_ENV\.PLEIAD_KIND === 'cloud' \? cloudRuntime\.tenantId/.test(server));
-    t.ok('プロフィール画像の口は、手元の接続とリモートと同じ接続だけ（会話だけの接続には届かない）',
-      /url\.pathname\.startsWith\('\/plus-avatar\/'\) && \(!browserScope \|\| browserRemote\) && await serveAvatar\(/.test(server));
+    t.ok('プロフィール画像の口は、手元の接続とリモートと同じ接続と、同じ組織の人か確かめた会話の窓だけ',
+      /url\.pathname\.startsWith\('\/plus-avatar\/'\) && \(!browserScope \|\| browserRemote \|\| browserResource === 'avatar'\) && await serveAvatar\(/.test(server) &&
+      /browserResource === 'avatar' && !\(await avatarVisible\(browserScope, avatarUid\(url\.pathname\), \(ws, uid\) => orgRoles\.roleOf\(ws, uid\)\)\)\) \{\s*return sendStatus\(req, res, 404/.test(server) &&
+      server.indexOf("browserResource === 'avatar' && !(await avatarVisible(") < server.indexOf("url.pathname.startsWith('/plus-avatar/') && (!browserScope"));
     t.ok('場所の制限は残る: ブラウザーの接続は手元の接続にしない', /const local = !browserScope && isLocalRequest\(req\);/.test(server));
     t.ok('命令の仕切りに範囲を渡す', /browserCommandTarget\(msg\.command, args, browserRemote \? 'remote' : 'conversation'\)/.test(server));
     t.ok('READY で画面に範囲を伝える', /browserAccess: browserRemote \? 'remote' : 'conversation'/.test(server));
-    t.ok('全体イベントはリモートと同じブラウザー接続にも流す', /else if \(!waiting && isBrowserRemote\(ws\)\)/.test(server));
+    t.ok('全体イベントはリモートと同じブラウザー接続にも流す（会話だけの接続には、知らせの件数の変化だけ）',
+      /else if \(!waiting && \(isBrowserRemote\(ws\) \|\|\s*\(event\?\.type === 'notificationsChanged' && isNonOwnerScope\(browserConnections\.get\(ws\)\)\)\)\)/.test(server));
     t.ok('接続時の未通知承認はリモートと同じブラウザー接続にも流す', /if \(!browserScope \|\| browserRemote\) notifyWaiting\(ws, browserScope\);/.test(server));
   }
 

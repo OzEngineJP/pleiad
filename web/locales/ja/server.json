@@ -186,7 +186,9 @@
     "settingsStopTimeout": "設定をすぐには変えられませんでした。変更予定は残っているので、少し待ってからもう一度押してください",
     "aborted": "中断しました",
     "visualizationSaveFailed": "可視化を保存できませんでした: {{error}}",
-    "contextSaveFailed": "プラグインの利用記録を保存できませんでした"
+    "contextSaveFailed": "プラグインの利用記録を保存できませんでした",
+    "actorProofStopped": "{{name}}さんの接続が切れたため、このターンを止めました。チャンネルを開き直すと続けられます。",
+    "actorProofStoppedUnnamed": "このターンを始めた人の接続が切れたため、ターンを止めました。チャンネルを開き直すと続けられます。"
   },
   "browserHandoff": {
     "continue": {
@@ -1364,7 +1366,9 @@
     },
     "hostOnly": "この操作はホストの画面でだけできます",
     "pcWorkspacesInvalid": "この PC を使うワークスペースの指定が正しくありません",
-    "workspaceHostRequired": "このホストは組織のワークスペースにつながっていません。"
+    "workspaceHostRequired": "このホストは組織のワークスペースにつながっていません。",
+    "workspaceFolderNotAllowed": "この作業フォルダーは、このワークスペースで使うフォルダーに登録されていません。ホストの 設定 › 共有 で登録してください。",
+    "sharedHostPolicyInvalid": "共有の設定の指定が正しくありません"
   },
   "upload": {
     "invalidName": "フォルダーの名前に使えない字が入っています。",
@@ -1609,6 +1613,10 @@
       "code": "コードは画面に出しました",
       "table": "表は画面に出しました",
       "log": "ログは画面に出しました"
+    },
+    "call": {
+      "shareOn": "（画面の共有を始めました）",
+      "shareOff": "（画面の共有を終えました）"
     },
     "wait": {
       "ack": {

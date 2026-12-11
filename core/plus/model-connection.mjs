@@ -3,13 +3,15 @@ import { isModelId, normalizeModels } from '../compat-endpoints.mjs';
 import { issueTicket } from './tickets.mjs';
 
 // AI の料金を払うワークスペースと、使った人を Plus へ送る（料金 v2。billing-workspace-design.md §4）。
-//   billing = { tenantId, actorUid, purpose, source }
+//   billing = { tenantId, actorUid, actorProofRef, purpose, source }
 //     tenantId  払うワークスペース（Plus の tenant の id）。無い・null は個人（今までと同じ）
 //     actorUid  使った人。持ち主が自分の PC で使ったときは省く（呼んだ人と同じ）。Plus が見せる・人ごとの上限に使うだけで、払う先は決めない。
 //               組織のクラウドのホストでも、共有のメンバーが始めたターンなら載せる（cloudTicket）
 //     purpose   券の用途（既定 conversation）。x-pleiad-model-purpose にも同じ値を載せる
 //     source    conversation | bot | routine | internal（管理者の使用量の内訳）
 //   払う先は券だけが決める。Plus は券を、PC の証明（この PC の鍵の持ち主の証）と呼んだ人のサインインから出す。
+//   actorUid を載せるときは、ターンに結び付いた証の札（actorProofRef。投稿・送信の時点の証。core/plus/actor-proofs.mjs）から証を引いて付ける。
+//   札が無い・切れた・別の人のものなら付けずに送り、Plus は actor_proof_required で断る（持ち主の分へは寄せない）。
 const PURPOSE = 'conversation';
 const SOURCES = new Set(['conversation', 'bot', 'routine', 'internal']);
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -61,11 +63,12 @@ const hostStopCode = error => error?.proofStep === true && error.hostId
  * @param {boolean} [o.cloud]
  * @param {object} [o.runtime]
  * @param {() => Promise<{ hostId: string, publicKey: Buffer, privateKey: Buffer } | null>} [o.identity]  この PC の鍵（PC の証明を取る）。無ければ個人は古い口、組織は止める
+ * @param {(ref: string, who: { tenantId: string, uid: string }) => string | null} [o.actorProof]  札から使った人の証（無ければ null）
  * @param {() => number} [o.now]
  * @param {(line: string) => void} [o.log]  止めた理由の記録（コードだけ。会話の名前も中身も ID も載せない）
  */
-export function createPlusModelConnection({ apiBase, client, cloud = false, runtime = {}, identity = async () => null, now = Date.now,
-  log = line => console.error(line) }) {
+export function createPlusModelConnection({ apiBase, client, cloud = false, runtime = {}, identity = async () => null, actorProof = () => null,
+  now = Date.now, log = line => console.error(line) }) {
   let tenants = null;                       // { at, rows: [{ id, kind }] }
   let oldPlusUntil = 0;
   let proof = null;                         // { value, expiresAt, hostId }
@@ -77,6 +80,15 @@ export function createPlusModelConnection({ apiBase, client, cloud = false, runt
   // 止めた理由を記録して返す（止める投げ方は呼び側）
   const stopped = (code, status) => { try { log(`  plus: model call stopped (${code}${status ? ` ${status}` : ''})`); } catch {} };
   const stop = (code, message) => { stopped(code); return new PlusModelError(code, message); };
+  /** ターンに結び付いた札の証（使った人のものだけ。無ければ null） */
+  const proofOf = (tenantId, actorUid, ref) => {
+    if (!actorUid || typeof ref !== 'string' || !ref) return null;
+    let token = null;
+    try { token = actorProof(ref, { tenantId, uid: actorUid }); } catch { token = null; }
+    return typeof token === 'string' && token ? token : null;
+  };
+  /** 使った人の欄（actorUid と、あればその人の証）。持ち主のターン（actorUid なし）は空 */
+  const actorFields = (actorUid, token) => (actorUid ? { actorUid, ...(token ? { actorProof: token } : {}) } : {});
 
   async function tenantRows(options, { fresh = false } = {}) {
     if (!fresh && tenants && now() - tenants.at < TENANTS_TTL_MS) return tenants.rows;
@@ -136,11 +148,12 @@ export function createPlusModelConnection({ apiBase, client, cloud = false, runt
     const purpose = billing.purpose ?? PURPOSE;
     const source = SOURCES.has(billing.source) ? billing.source : 'conversation';
     // 共有のメンバーが始めたターンは、使った人（actorUid）を載せる。オーナー・ボット・ルーティンのターンは今までどおり省く。
-    // Plus は本人の証明が入るまで非オーナーを actor_proof_required（403）で断る
+    // その人の証（actorProof）も付ける。証が無い・合わないと Plus は actor_proof_required・actor_proof_invalid（403）で断る
     const actorUid = typeof billing.actorUid === 'string' && billing.actorUid ? billing.actorUid : null;
+    const actorToken = proofOf(tenantId, actorUid, billing.actorProofRef);
     const reply = await client.request('POST', '/v1/cloud-runtime/model-tickets', {
       ...options, auth: false, headers: { authorization: 'Bearer ' + token },
-      body: { tenantId, model, purpose, source, cloudHostId, generation, ...(actorUid ? { actorUid } : {}) },
+      body: { tenantId, model, purpose, source, cloudHostId, generation, ...actorFields(actorUid, actorToken) },
     });
     if (!validTicket(reply)) throw new Error('Invalid Plus model ticket');
     return { key: reply.ticket, headers: { 'x-pleiad-tenant': tenantId, 'x-pleiad-model-purpose': purpose, 'x-request-id': randomUUID() } };
@@ -214,6 +227,7 @@ export function createPlusModelConnection({ apiBase, client, cloud = false, runt
       const purpose = billing.purpose ?? PURPOSE;
       const source = SOURCES.has(billing.source) ? billing.source : 'conversation';
       const actorUid = typeof billing.actorUid === 'string' && billing.actorUid ? billing.actorUid : null;
+      const actorToken = proofOf(tenantId, actorUid, billing.actorProofRef);
 
       const useOldDoor = async () => {
         if (!isPersonal) throw stop('plus_update_waiting', 'Waiting for the Plus update to use this workspace');
@@ -223,7 +237,8 @@ export function createPlusModelConnection({ apiBase, client, cloud = false, runt
       };
       if (now() < oldPlusUntil) return useOldDoor();
 
-      const cacheKey = `${tenantId}\n${actorUid ?? ''}\n${purpose}\n${source}\n${model}`;
+      // 証の有無も鍵に入れる（証の切れた続きが、前に証付きで取った券を使い回さない）
+      const cacheKey = `${tenantId}\n${actorUid ?? ''}\n${actorToken ? 'p' : ''}\n${purpose}\n${source}\n${model}`;
       const held = tickets.get(cacheKey);
       if (held && held.until - now() > TICKET_REFRESH_MS) {
         return { key: held.ticket, headers: headers(tenantId, purpose) };
@@ -237,7 +252,7 @@ export function createPlusModelConnection({ apiBase, client, cloud = false, runt
           try {
             reply = await client.request('POST', '/v1/workspace-model-tickets', {
               ...options,
-              body: { tenantId, model, purpose, source, pcProof: pc.value, ...(actorUid ? { actorUid } : {}) },
+              body: { tenantId, model, purpose, source, pcProof: pc.value, ...actorFields(actorUid, actorToken) },
             });
             break;
           } catch (error) {
@@ -261,7 +276,7 @@ export function createPlusModelConnection({ apiBase, client, cloud = false, runt
           return useOldDoor();
         }
         if (!(error instanceof PlusModelError)) {
-          // 券の口の 403: 理由（pc_proof・actor_proof_required・pc_not_in_workspace …）を code にして投げ、ログにも理由を残す（本物は code が forbidden）
+          // 券の口の 403: 理由（pc_proof・actor_proof_required・actor_proof_invalid・pc_not_in_workspace …）を code にして投げ、ログにも理由を残す（本物は code が forbidden）
           const reason = reasonOf(error);
           if (reason && reason !== 'forbidden') {
             stopped(reason, error.status);

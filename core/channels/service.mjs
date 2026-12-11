@@ -909,7 +909,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       }
     },
 
-    async post({ channelId, threadId = null, text, new: forceNew = false, state, presents, attachments, turn, taint, routine, mentions, hold, origin, bySession, to, clientId, failure, notice, answerTo, actorWorkspaceId, status }, author) {
+    async post({ channelId, threadId = null, text, new: forceNew = false, state, presents, attachments, turn, taint, routine, mentions, hold, origin, bySession, to, clientId, failure, notice, answerTo, actorWorkspaceId, status, actorProofRef }, author) {
       await hooks.requirePost?.({ turn }, author);
       if (!isAuthor(author)) throw invalid('author is invalid');
       author = stampAuthor(author);
@@ -992,7 +992,9 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         const th = await threadStore.get(channelId, threadId);
         if (th?.stopped) emitThread(await threadStore.update(channelId, threadId, { stopped: null }));
       }
-      const extra = { ...(Array.isArray(hold) ? { hold: [...hold], checked: true } : {}), ...(origin ? { origin: clone(origin) } : {}), ...(bySession ? { bySession } : {}) };
+      // 書いた人の証の札（人の投稿だけ。投稿には残さず、起きる bot のターンの払い手に結び付ける）
+      const extra = { ...(Array.isArray(hold) ? { hold: [...hold], checked: true } : {}), ...(origin ? { origin: clone(origin) } : {}), ...(bySession ? { bySession } : {}),
+        ...(author.kind === 'human' && typeof actorProofRef === 'string' && actorProofRef ? { actorProofRef } : {}) };
       await Promise.resolve().then(() => hooks.posted?.(clone(saved), clone(updated), extra)).catch((e) => console.error('  channels: posted の後処理に失敗:', String(e?.message ?? e)));
       return saved;
     },
@@ -1074,7 +1076,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       Promise.resolve().then(async () => hooks.removed?.(clone(saved), clone(await need(channelId)))).catch((e) => console.error('  channels: removed の後処理に失敗:', String(e?.message ?? e)));
     },
 
-    async react({ channelId, postId, emoji, on }, author) {
+    async react({ channelId, postId, emoji, on, actorProofRef }, author) {
       if (!isAuthor(author)) throw invalid('author is invalid');
       if (!isSingleEmoji(emoji)) throw invalid('emoji must be exactly one emoji');
       const post = await needPost(channelId, postId);
@@ -1084,7 +1086,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const saved = await store.append(channelId, { op: 'react', id: postId, emoji, by: clone(author), on: Boolean(on), at: now() });
       emit({ type: 'channelReaction', channelId, postId, reactions: saved.reactions });
       if (saved.author?.kind === 'bot') {
-        const change = { emoji, on: Boolean(on), by: clone(author) };
+        const change = { emoji, on: Boolean(on), by: clone(author), ...(author.kind === 'human' && typeof actorProofRef === 'string' && actorProofRef ? { proofRef: actorProofRef } : {}) };
         Promise.resolve().then(async () => hooks.reacted?.(clone(saved), clone(await need(channelId)), change)).catch((e) => console.error('  channels: reacted の後処理に失敗:', String(e?.message ?? e)));
       }
       return { reactions: saved.reactions };

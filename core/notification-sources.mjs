@@ -15,6 +15,9 @@
 //     commandStuck({ sessionId, id })・commandSettled({ sessionId, id }) … 会話が読めないまま戻らないコマンド。あなた待ちとして載せ、終わったら決着させる
 //     observe(event)                                           … channelPost（人以外・ほかの人の @あなた。ほかの人へは people[].notify の 3 段で 1 人 1 行）・channelRead・channelsChanged（アーカイブ）
 //     personRead({ uid, channelId, threadId?, readAt })        … オーナー以外の人の既読。その人宛ての行だけ既読にする（第 2 段 A4）
+//     callStarted({ channelId, uid, at })                       … チャンネルの通話が始まった（C6）。始めた人を除くチャンネルの people に 1 人 1 行（kind 'call'）。
+//                                                                people[].notify の 3 段のうち off は載せない（通話は @here と同じく、mentions でも知らせる）。
+//                                                                行は投稿一覧（threadId 無し）を指し、投稿一覧の既読（core/read-marks.mjs）で既読になる
 //   ownerUid(): ホストのオーナーの uid（Plus でなければ null）。人ごとの行の受け手からオーナーを外す
 //     todoWaits(waits)                                         … ToDo の人の返事待ち（core/todos.mjs の humanWaits の形）に、あなた待ちの行をそろえる。
 //                                                                起動時と ToDo の変更のたびに呼ぶ。呼び出しは順に 1 つずつ流す
@@ -321,6 +324,26 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
     }),
 
     // オーナー以外の人の既読（channels の hooks.personRead）。その人宛ての行だけ既読にする
+    callStarted: guard('call started', async ({ channelId, uid = null, at = Date.now() }) => {
+      if (!channelId || !Number.isFinite(at)) return [];
+      const channel = await getChannels()?.get({ channelId }).catch(() => null);
+      if (!channel || channel.archivedAt) return [];
+      const owner = ownerUid();
+      // 始めた人（席の uid。Plus でないホストは null = オーナー）を除く
+      const by = uid ?? owner;
+      const place = await placeOf(channelId, null);
+      const rows = [];
+      for (const { uid: to } of channelPeople(channel, owner)) {
+        if (to === by || personNotify(channel, to, owner) === 'off') continue;
+        const isOwner = !to || to === owner;
+        // オーナーの行は受け手を持たない（オーナーの受信箱。今までの行と同じ）
+        const row = inbox.add({ kind: 'call', dedupeKey: `call:${channelId}:${at}:${isOwner ? 'owner' : to}`, at, channelId,
+          data: { ...place, ...(isOwner ? {} : { recipientUid: to }) } });
+        if (row) rows.push(row);
+      }
+      return rows;
+    }),
+
     personRead: guard('person read', async ({ uid, channelId, threadId = null, readAt }) => (uid ? inbox.markChannel(channelId, readAt, threadId ?? undefined, uid) : 0)),
 
     sessionRemoved: guard('session removed', async (sessionId) => inbox.removeSession(sessionId)),

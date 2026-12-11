@@ -6,7 +6,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createNotifications, waitPlaceId } from '../../core/notifications.mjs';
+import { createNotifications, inboxForRecipient, waitPlaceId } from '../../core/notifications.mjs';
 import { createNotificationSources } from '../../core/notification-sources.mjs';
 import { notificationOps } from '../../core/ops/notifications.mjs';
 import { createOpenWaits, textWaitSessions } from '../../web/ui/data/open-waits.mjs';
@@ -24,6 +24,8 @@ export const title = 'あなた待ち: サーバーの開いた待ちの一覧�
 
 const ORIGIN = 'http://127.0.0.1:7777';
 const settleTick = () => new Promise((resolve) => setImmediate(resolve));
+// サーバーの ops に渡す形（core/server.mjs: 外す口を足した受信箱を、メンバーなら inboxForRecipient で包む）
+const inboxForOpsLike = (inbox, uid) => inboxForRecipient({ ...inbox, dismiss: async () => true }, uid);
 
 export default async function (t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'waiting-for-you-'));
@@ -71,6 +73,13 @@ export default async function (t) {
     t.ok('止まったら文字の質問（ask text）。askedIn は最後の AI の発言、元は ToDo の項目', text && text.wait.askedIn === 's/chat/u-ask'
       && text.wait.source.todo?.id === 'todo_a' && text.wait.source.todo.scope?.id === 'chat' && text.wait.place.id === 's/chat', JSON.stringify(text?.wait));
     t.ok('waits の waiting は items の数で、counts の waiting と同じ', inbox.waits().waiting === inbox.waits().items.length && inbox.waits().waiting === inbox.counts().waiting);
+    // 共有ホストのメンバー（inboxForRecipient）: オーナーの待ちは見えず、外せない。uid が分からなければ空
+    const member = inboxForOpsLike(inbox, 'u_member_1');
+    const nobody = inboxForOpsLike(inbox, '');
+    t.ok('メンバーの受信箱の waits・settled はその人宛ての行だけ（オーナーの待ちは出さない）', member.waits().items.length === 0 && member.waits().waiting === 0
+      && member.settled([text.id]).length === 0 && nobody.waits().items.length === 0 && inbox.waits().items.length > 0);
+    t.ok('メンバーはオーナーの待ちを「答えずに外す」できない', (await member.dismiss(text.id)) === false && (await nobody.dismiss(text.id)) === false
+      && inbox.waits().items.some((r) => r.id === text.id));
 
     // 同じ場所で人が発言 → リンクが無くても答えた。承認のカードは残る
     const n = await sources.humanSaid({ place: 's/chat', text: 'はい、進めてください', answeredIn: 's/chat/m-1' });

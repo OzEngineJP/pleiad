@@ -16,6 +16,7 @@ import { createHookRunner } from './opencode-hooks.mjs';
 import { computerResult, computerToolInput, isComputerTool, mcpText } from './computer-delivery.mjs';
 import { PlusError } from '../plus/client.mjs';
 import { PlusModelError } from '../plus/model-connection.mjs';
+import { ACTOR_PROOF_STOP_CODES as ACTOR_PROOF_STOPS } from '../plus/actor-proofs.mjs';
 import { managedFailure, managedFailureBody, managedRetryWait, waitForRetry } from './pleiad-agent-retry.mjs';
 
 const ID = 'pleiad-agent';
@@ -309,6 +310,12 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
   // the agent about bypass only once the calls it allowed have finished.
   const approvals = new Map();
   const allowed = new Map();
+  // 使った人の証が無い・切れていて Plus がモデルの券を断ったときは、ターンの結果に code を載せる（スレッドの知らせは server が出す）
+  let stopCode = null;
+  const managedStop = failure => {
+    if (ACTOR_PROOF_STOPS.has(failure?.code)) stopCode ??= failure.code;
+    onManagedError?.(failure);
+  };
   let hostMode = mode ?? 'default';
   let agentMode = hostMode;
   let deferredMode = null;
@@ -503,12 +510,12 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
       } else if (frame.type === 'model.request' && frame.turnId === id && !requests.has(frame.id)) {
         const request = new AbortController();
         requests.set(frame.id, request);
-        void relayModel(frame, config, getKey, write, request.signal, onManagedError).catch(error => {
+        void relayModel(frame, config, getKey, write, request.signal, managedStop).catch(error => {
           if (config.chatGpt && !request.signal.aborted) protocolError = error.message;
           if (config.managed && !request.signal.aborted && !signal?.aborted) {
-            if (error instanceof PlusModelError) onManagedError?.(error);
+            if (error instanceof PlusModelError) managedStop(error);
             else if (error instanceof PlusError && (error.status === 402 || error.status === 403 || error.status === 429)) {
-              onManagedError?.({ status: error.status, code: error.code });
+              managedStop({ status: error.status, code: error.code });
             }
           }
           if (!request.signal.aborted) return send({ type: 'model.error', id: frame.id });
@@ -555,7 +562,8 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
     if (signal?.aborted) outcome = 'aborted';
     else if (exit !== 0) outcome = 'error';
     emit({ type: 'turnResult', outcome, ...(nativeId ? { sessionId: nativeId } : {}),
-      ...(outcome === 'error' ? { error: protocolError ?? 'Pleiad Agent exited before completing the turn' } : {}) });
+      ...(outcome === 'error' ? { error: protocolError ?? 'Pleiad Agent exited before completing the turn' } : {}),
+      ...(outcome === 'error' && stopCode ? { code: stopCode } : {}) });
   }
 }
 

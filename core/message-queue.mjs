@@ -218,14 +218,20 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
   // 中断した会話の「再開」と、中断した会話への新しい送信でまとめて行う（core/server.mjs の resumeSession・sendMessage）。
   // failed: true なら送れなかった（failed）ものも戻す。failed はエージェントに渡っていない（undelivered）ので送り直してよい。
   // 結果不明（unknown）は戻さない（届いているかもしれない。人が確かめて選ぶ）。戻した項目の id を並びのまま返す
+  // 戻すときは、戻した人の今の証の札に結び直す（札は戻した時点の証。無ければ札を外し、券が取れずに止まる）
   const applyActor = (args, actor) => {
     const base = args && typeof args === 'object' ? args : {};
+    const { actorUid: _u, actorWorkspace: _w, actorProofRef: _r, ...rest } = base;
     if (actor && typeof actor.actorUid === 'string' && actor.actorUid && typeof actor.actorWorkspace === 'string' && actor.actorWorkspace) {
-      return { ...base, actorUid: actor.actorUid, actorWorkspace: actor.actorWorkspace };
+      return { ...rest, actorUid: actor.actorUid, actorWorkspace: actor.actorWorkspace, ...(typeof actor.actorProofRef === 'string' && actor.actorProofRef ? { actorProofRef: actor.actorProofRef } : {}) };
     }
-    if (!Object.hasOwn(base, 'actorUid') && !Object.hasOwn(base, 'actorWorkspace')) return base;
-    const { actorUid: _u, actorWorkspace: _w, ...rest } = base;
+    if (!Object.hasOwn(base, 'actorUid') && !Object.hasOwn(base, 'actorWorkspace') && !Object.hasOwn(base, 'actorProofRef')) return base;
     return rest;
+  };
+  // 同じ messageId の送り直しか。証の札は見ない（つなぎ直すと札が変わる。先に積んだ項目は積んだ時点の札のまま）
+  const sameArgs = (a, b) => {
+    const strip = (x) => { if (!x || typeof x !== 'object') return x; const { actorProofRef: _r, ...rest } = x; return rest; };
+    return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
   };
   const retryPaused = async (id, { failed = false, actor } = {}) => {
     const released = await serial(id, async () => {
@@ -332,7 +338,7 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
         const items = await list(id);
         const existing = items.find(m => m.id === messageId);
         if (existing) {
-          if (JSON.stringify(existing.args) !== JSON.stringify(args)) throw new Error(t('queue.idConflict'));
+          if (!sameArgs(existing.args, args)) throw new Error(t('queue.idConflict'));
           return 'accepted';
         }
         if (items.filter(m => !['sent', 'cancelled'].includes(m.status)).length >= 100) throw new Error(t('queue.full', { max: 100 }));
@@ -344,13 +350,13 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
         const items = await list(id);
         const existing = items.find(m => m.id === messageId);
         if (existing) {
-          if (JSON.stringify(existing.args) !== JSON.stringify(args)) throw new Error(t('queue.idConflict'));
+          if (!sameArgs(existing.args, args)) throw new Error(t('queue.idConflict'));
           return existing;
         }
         if (items.filter(m => !['sent', 'cancelled'].includes(m.status)).length >= 100) throw new Error(t('queue.full', { max: 100 }));
         if (resumePaused) {
           const incomingActor = typeof args?.actorUid === 'string' && args.actorUid && typeof args?.actorWorkspace === 'string' && args.actorWorkspace
-            ? { actorUid: args.actorUid, actorWorkspace: args.actorWorkspace } : null;
+            ? { actorUid: args.actorUid, actorWorkspace: args.actorWorkspace, ...(typeof args.actorProofRef === 'string' ? { actorProofRef: args.actorProofRef } : {}) } : null;
           for (const pending of items) {
             if (pending.status !== 'paused') continue;
             if (pending.held === 'hostRemoved' && !sameActor(incomingActor, pending.args)) continue;

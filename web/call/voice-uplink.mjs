@@ -1,0 +1,129 @@
+// チャンネルの通話（C4）の声の口。入っている間、自分のマイクの track を送信ゲート（話している間だけ）に通して
+// ホストの /voice-ws?mode=call へ送り（書き起こし。core/voice/call-voice.mjs）、呼ばれた bot の声（部屋の全員へ流れる）を鳴らす。
+//   つなぐ先      手元のホスト（このページを出しているホスト）の通話だけ。ほかのホストの面から入った通話は、声を送らない（書き起こされない）
+//   上り          16kHz s16le。送信ゲート（web/voice/send-gate.mjs）が閉じている間は送らない。マイクを切ったら mute を送る（話している分を確定させる）
+//   知らせ        受けた（ready）とき「書き起こしています」。キーが無い・残高が無い・始められないときは、その旨を 1 回（通話の声はそのまま）
+//   bot の声      seg・バイナリ・seg.end を再生のキューへ。鳴っている間は speaking（通話のオーロラを強める）
+import { createLink } from '../voice/link.mjs';
+import { createCapture } from '../voice/capture.mjs';
+import { createSendGate } from '../voice/send-gate.mjs';
+import { createPlayer } from '../voice/player.mjs';
+import { t } from '../i18n.mjs';
+
+/** bot の声（ホストの TTS）の標本化レート */
+const DOWNLINK_RATE = 24000;
+
+/** 受けられないときの知らせ（ホストの error の code → 文） */
+function errorText(code) {
+  if (code === 'no-key') return t('channels:call.voice.noKey');
+  if (code === 'credit_exhausted') return t('channels:call.voice.credit');
+  return t('channels:call.voice.failed');
+}
+
+/**
+ * @param {{ token: string, channelId: string, peer: string, track: MediaStreamTrack | null, muted?: boolean,
+ *   notify: (text: string) => void, onChange?: () => void,
+ *   AudioContextImpl?: typeof AudioContext, deps?: { createLink?: Function, createCapture?: Function, createPlayer?: Function, createSendGate?: Function } }} o
+ *   deps は試験用の差し替え
+ */
+export function startCallUplink({ token, channelId, peer, track, muted = false, notify, onChange = () => {}, AudioContextImpl = globalThis.AudioContext, deps = {} }) {
+  const makeLink = deps.createLink ?? createLink;
+  const makeCapture = deps.createCapture ?? createCapture;
+  const makePlayer = deps.createPlayer ?? createPlayer;
+  const gate = (deps.createSendGate ?? createSendGate)();
+  let context = null, capture = null, player = null, link = null;
+  let closed = false, ready = false, speaking = false, warned = false;
+  let mic = track, micMuted = muted;
+
+  const setSpeaking = (on) => { if (speaking === on) return; speaking = on; onChange(); };
+  const warn = (text) => { if (warned) return; warned = true; notify(text); };
+
+  async function openCapture() {
+    if (!mic || closed) return;
+    const mine = makeCapture({
+      context, track: mic,
+      onFrame: (frame) => { if (micMuted) return; for (const buf of gate.push(frame)) link?.sendAudio(buf); },
+    });
+    capture = mine;
+    try { await mine.start(); }
+    catch { if (capture === mine) capture = null; }
+  }
+
+  function onJson(msg) {
+    switch (msg?.t) {
+      case 'ready':
+        ready = true;
+        notify(t('channels:call.voice.transcribing'));
+        // i18n-dynamic: channels:call.voice.limit.
+        if (msg.limited) notify(t(`channels:call.voice.limit.${msg.limited === 'daily' ? 'daily' : 'call'}`));
+        void openCapture();
+        break;
+      case 'error': if (msg.fatal) { warn(errorText(msg.code)); stop(); } break;
+      // i18n-dynamic: channels:call.voice.limit.
+      case 'limit': notify(t(`channels:call.voice.limit.${msg.reason === 'daily' ? 'daily' : 'call'}`)); break;
+      case 'end': stop(); break;
+      case 'seg': player?.seg(msg.id, { text: msg.text }); break;
+      case 'seg.end': player?.end(msg.id); break;
+      case 'seg.fail': player?.fail(msg.id); break;
+      case 'cancel': player?.cancel(); break;
+      default: break;   // partial・final・turn.end は画面に出さない（書き起こしはスレッドの投稿で見える）
+    }
+  }
+
+  function stop() {
+    if (closed) return;
+    closed = true;
+    void capture?.stop();
+    capture = null;
+    try { player?.close(); } catch { /* 閉じていた */ }
+    player = null;
+    link?.close();
+    link = null;
+    context?.close?.().catch?.(() => {});
+    context = null;
+    gate.reset();
+    setSpeaking(false);
+  }
+
+  async function begin() {
+    if (typeof AudioContextImpl !== 'function') return;
+    try {
+      context = new AudioContextImpl();
+      player = makePlayer({
+        context, sampleRate: DOWNLINK_RATE,
+        onEvent: (ev) => { if (ev.type === 'segstart') setSpeaking(true); else if (ev.type === 'idle' || ev.type === 'cancel') setSpeaking(false); },
+      });
+      link = makeLink({ token, mode: 'call', onJson, onAudio: (id, bytes) => player?.chunk(id, bytes), onClose: () => stop() });
+      await link.connect();
+      if (closed) return;
+      link.send({ t: 'hello', target: { kind: 'call', channelId, peer } });
+      if (micMuted) link.send({ t: 'mute', on: true });
+    } catch {
+      if (!closed) { warn(t('channels:call.voice.failed')); stop(); }
+    }
+  }
+
+  void begin();
+
+  return {
+    /** マイクのオン・オフと track の差し替え（engine の snapshot が動くたびに呼ぶ。変わったときだけ動く） */
+    sync({ track: next = mic, muted: nextMuted = micMuted } = {}) {
+      if (closed) return;
+      if (nextMuted !== micMuted) {
+        micMuted = nextMuted;
+        gate.reset();
+        link?.send({ t: 'mute', on: micMuted });
+      }
+      if (next !== mic) {
+        mic = next;
+        void capture?.stop();
+        capture = null;
+        if (ready) void openCapture();
+      }
+    },
+    stop,
+    /** bot の声が鳴っている */
+    get speaking() { return speaking; },
+    get ready() { return ready; },
+  };
+}

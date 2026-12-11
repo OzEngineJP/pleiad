@@ -71,7 +71,7 @@ import { omitFromBundle } from './static-bundle-omit.mjs';
 import { publishedWebFile } from './published-web.mjs';
 import { BUNDLE_PATH, STATIC_FILES_HEADER, STATIC_FILES_PREFIX, isStaticDocument } from './remote/static-bundle.mjs';
 import { BROWSER_SCOPE_HEADER, takeBrowserScope, browserWorkspaceKey, browserPartition,
-  browserCommandTarget, browserHttpResource, browserAccess,
+  browserCommandTarget, browserHttpResource, browserAccess, avatarUid, avatarVisible,
   STATUS_WORKSPACE_OPS, claimedWorkspace, resolveStatusWorkspace } from './remote/browser-workspace.mjs';
 import { isLocalRequest, defaultOpener, createRateLimit, OPENABLE, defaultAppAllowed } from './os-open.mjs';
 import { readPreview, listTreeFolder, resolveReference, cwdAt, inspectFile, previewFailure, PreviewError } from './file-preview.mjs';
@@ -140,6 +140,7 @@ import { sweepClaudeEnvFiles } from './claude-env-file.mjs';
 import { sweepClaudeMcpFiles } from './claude-mcp-file.mjs';
 import { createSecretFill } from './secret-fill.mjs';
 import { createPlusModelConnection, PLUS_FALLBACK_MODEL_IDS } from './plus/model-connection.mjs';
+import { createActorProofStore, ACTOR_PROOF_STOP_CODES } from './plus/actor-proofs.mjs';
 import { conversationBilling, requesterTurnBilling } from './plus/turn-billing.mjs';
 import { createVoiceBilling } from './voice/billing.mjs';
 import { createCompatEndpoints, sweepClaudeFlagSettings, isModelId, redactSecret, CheckError, delegatedEndpoint } from './compat-endpoints.mjs';
@@ -158,6 +159,7 @@ import { WebSocket as CollabSocket } from 'ws';
 import { createWorkspaceSelection, createLastConversations } from './plus/workspace-selection.mjs';
 import { createOpsNarrow, createFixedScopeNarrow, firstOutsideSession } from './ops/workspace-scope.mjs';
 import { createSharedTurnLedger, createSharedRecheck, SHARED_RECHECK_MS, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, eventForScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor, createJobActors } from './remote/shared-host.mjs';
+import { createSharedHostPolicy, folderAllowedViaWorktree, SharedHostPolicyError } from './remote/shared-host-policy.mjs';
 import { createDefaultPlace } from './plus/default-place.mjs';
 import { canAnswerCard, createCardRoster } from './approval-answerers.mjs';
 import { createPlusSession } from './plus/session.mjs';
@@ -199,7 +201,7 @@ import { AgentError, remoteOwnerId, isRemoteOwner, parseRemoteOwner, RESULT_PAGE
 import { createResidentPrefs, residentSignal, enabledRoutineCount } from './remote/resident.mjs';
 import { createPushNotifier } from './notify/notifier.mjs';
 import { createPresence } from './notify/presence.mjs';
-import { createNotifications } from './notifications.mjs';
+import { createNotifications, inboxForRecipient } from './notifications.mjs';
 import { normalizeEditingState } from '../web/md-editing-state.mjs';
 import { createDrafts } from './drafts.mjs';
 import { createTodos } from './todos.mjs';
@@ -1026,7 +1028,16 @@ const callRooms = createCallRooms({
     // 中身は相手の端末が作った SDP・候補で、ホストの秘密情報は入らない。伏せる処理を通すと SDP が壊れうるので通さない
     if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(P.eventFrame(event)));
   },
+  // 部屋の始まり・出た・終わり・共有: 書き起こしの声（出た人の声の接続を閉じる・スレッドを区切る・共有の印）と、始まりのベル（C6）
+  onChange: (change) => {
+    voiceHost.onCallRoomChange(change);
+    if (change.type === 'start') void notifyCallStart(change).catch((e) => console.log(`  call.bell_failed ${JSON.stringify({ error: String(e?.message ?? e).slice(0, 120) })}`));
+  },
 });
+/** 通話の始まりをメンバーのベルへ（C6。始めた人を除く。チャンネルの people の通知の 3 段に従う。core/notification-sources.mjs の callStarted） */
+function notifyCallStart({ channelId, uid }) {
+  return inboxSources.callStarted({ channelId, uid: uid ?? null, at: Date.now() });
+}
 // 通話が見ている会話・スレッドのワークスペースへ、音声認識と読み上げを付ける（core/voice/billing.mjs）。
 // スレッドはチャンネルのワークスペース（会話は会話の workspaceId。記録が読めなければ unavailable で止める）
 const voiceBilling = createVoiceBilling({
@@ -1035,12 +1046,15 @@ const voiceBilling = createVoiceBilling({
 });
 const voiceHost = createVoiceHost({
   dataDir: store.dataDir, endpoint: async (target, workspace) => apiKeys.useEndpoint('voice', await voiceBilling(target, workspace)), keyStorage: () => apiKeySecrets.status(),
-  getPrefs: () => store.getPrefs(), uiLang: () => currentLocale(), t,
-  // bot の会話が属するスレッド（スレッドの通話が読み上げる会話を決める）
+  getPrefs: () => store.getPrefs(), uiLang: () => currentLocale(), t, callRooms,
+  // bot の会話が属するスレッド（チャンネルの通話の書き起こしのスレッドで、読み上げる bot の会話を決める）
   resolveThread: async (sessionId) => {
     const bot = (await store.get(sessionId).catch(() => null))?.bot;
     return isChannelThreadConversation(bot) ? { channelId: bot.channelId, threadId: bot.threadId } : null;
   },
+  // チャンネルの通話で、話した文の bot の名前に @ を付けるための bot の一覧。オーナーの権限で読む
+  // （話した人の身分では読まない。メンバーの身分は bots.list を呼べない）
+  listBots: async () => (await botHost?.opsDeps().bots.list()) ?? [],
   log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
   // ノートテイカーの声の特徴のファイルが、まだどこかのブロックに指されているか（core/voice/notes-voices.mjs の整理）。
   // この PC のページ（ゴミ箱の中も）を一度に全部読み、1 つでも読めなければこの回は何も消さない。
@@ -1276,6 +1290,8 @@ const taskLinks = createTaskLinkHandler({
 });
 const remote = createRemoteHost({ dataDir: store.dataDir, cipher: secretCipher, token: TOKEN, appVersion: APP_VERSION,
   taskLink: taskLinks.handle,
+  // つないだままのメンバーのブラウザーが取り直した証（plusLink は下で作る。呼ばれるのは受け入れた後）
+  actorProof: (scope, token) => plusLink.refreshActorProof(scope, token),
   reviewPlusUid: () => reviewPlusLogin?.uid() ?? null,
   agent: {
     attach: (stream, device) => remoteAgentPort.attach(stream, device),
@@ -1339,8 +1355,8 @@ const sharedWsConnections = new Set();
 const lastTurnActors = new Map();
 function recordSessionActor(sessionId, actor) {
   if (!sessionId) return;
-  const norm = actor && typeof actor.uid === 'string' && actor.uid && typeof actor.workspace === 'string' && actor.workspace
-    ? { uid: actor.uid, workspace: actor.workspace.toLowerCase() } : null;
+  // 証の札も引き継ぐ（札は乱数で証の中身を含まない。再起動後は台帳が空なので、記録に残った札では券が取れず止まる）
+  const norm = actorFromArgs(actorArgs(actor));
   lastTurnActors.set(sessionId, norm);
   void store.setSessionData(sessionId, 'lastActor', norm).catch(() => {});
 }
@@ -1350,8 +1366,7 @@ async function sessionLastActor(sessionId) {
   if (live) return live;
   if (lastTurnActors.has(sessionId)) return lastTurnActors.get(sessionId);
   const saved = (await store.get(sessionId).catch(() => null))?.lastActor ?? null;
-  const norm = saved && typeof saved.uid === 'string' && saved.uid && typeof saved.workspace === 'string' && saved.workspace
-    ? { uid: saved.uid, workspace: saved.workspace.toLowerCase() } : null;
+  const norm = actorFromArgs(actorArgs(saved));
   lastTurnActors.set(sessionId, norm);
   return norm;
 }
@@ -1385,6 +1400,61 @@ const stopSharedTurns = removed => stopRemovedSharedTurns({
 }).catch(err => console.warn(`  shared host stop failed: ${String(err?.message ?? err)}`));
 // 試験専用の緩め: PLEIAD_KIND が未設定で、有効なバックエンドが fake だけのときに限り、PLEIAD_TEST_SHARED_HOST=1 で共有ホストの登録宣言と受け入れを ON にできる
 const testSharedHost = testSharedHostAllowed({ flag: process.env.PLEIAD_TEST_SHARED_HOST, kind: BOOT_ENV.PLEIAD_KIND, backendIds: listBackends().map(b => b.id) });
+// 宣言した PC の同意と、組織ワークスペースごとに使ってよい秘密情報・作業フォルダー（B1-8。core/remote/shared-host-policy.mjs・設定 › 共有）
+const sharedHostPolicy = createSharedHostPolicy({ dataDir: store.dataDir, log: (ev, d) => console.warn(`  ${ev} ${JSON.stringify(d ?? {})}`) });
+const sharedHostCloud = BOOT_ENV.PLEIAD_KIND === 'cloud';
+/**
+ * 共有ホストの宣言が効いているか: 宣言のスイッチ（か試験の口）が ON で、PC なら設定 › 共有 で同意しているとき。
+ * 組織のクラウドのホストはその組織だけのものなので同意を取らない（絞りも掛けない）
+ */
+const sharedHostOn = () => (SHARED_HOST_DECLARED || testSharedHost) && (sharedHostCloud || sharedHostPolicy.consented());
+/**
+ * この会話のターンが使ってよい秘密情報の id の集まり（絞らないなら null）。宣言が効いている PC の、組織ワークスペースの会話だけを絞る。
+ * 誰が始めたターンかでは変えない（決めごと H1: bot のできることはホストとワークスペースで決まる）
+ */
+async function sharedSecretsOnly(sessionId) {
+  if (!sessionId || sharedHostCloud || !sharedHostOn()) return null;
+  const workspaceId = await conversationWorkspaceId(sessionId).catch(() => null);
+  return workspaceId ? new Set(sharedHostPolicy.workspace(workspaceId).secrets) : null;
+}
+/** 組織ワークスペースの会話のターンの作業フォルダーが、そのワークスペースに登録したフォルダーの中か。外なら断る */
+async function requireSharedFolder(sessionId, cwd) {
+  if (!sessionId || sharedHostCloud || !sharedHostOn()) return;
+  const workspaceId = await conversationWorkspaceId(sessionId).catch(() => null);
+  if (!workspaceId) return;
+  // 登録したフォルダーの中、または、そこから Pleiad が作った worktree（委譲の子の作業場所。台帳で確かめる）
+  if (await folderAllowedViaWorktree(cwd, sharedHostPolicy.workspace(workspaceId).folders, worktreeHost.worktrees)) return;
+  throw Object.assign(new Error(t('remote.workspaceFolderNotAllowed')), { code: 'WORKSPACE_FOLDER_NOT_ALLOWED' });
+}
+/**
+ * 設定 › 共有 の中身: 宣言の有無・同意・この PC を共有している組織ワークスペースと、それぞれに登録した秘密情報・作業フォルダー。
+ * ワークスペースの一覧は Plus に聞く（取れなければ、登録済みの分だけを名前なしで返す）
+ */
+async function sharedHostPolicyView() {
+  const declared = Boolean(SHARED_HOST_DECLARED || testSharedHost);
+  const snap = sharedHostPolicy.snapshot();
+  const rows = new Map();
+  let workspacesError = null;
+  const hostId = plusHost.host()?.hostId ?? remote.hostInfo()?.hostId ?? null;
+  if (declared && !sharedHostCloud && plusSession.snapshot().signedIn && hostId) {
+    try {
+      const out = await plusSession.client.request('GET', `/v1/hosts/${hostId}/workspaces`);
+      for (const w of Array.isArray(out?.workspaces) ? out.workspaces : []) {
+        if (!w || typeof w.id !== 'string' || w.kind === 'personal' || w.enabled === false) continue;
+        rows.set(w.id.toLowerCase(), { id: w.id.toLowerCase(), name: typeof w.name === 'string' ? w.name : '' });
+      }
+    } catch (e) { workspacesError = e?.code ?? 'error'; }
+  }
+  for (const id of Object.keys(snap.workspaces)) if (!rows.has(id)) rows.set(id, { id, name: '' });
+  return {
+    declared,
+    cloud: sharedHostCloud,
+    consented: snap.consent != null,
+    consentAt: snap.consent?.at ?? null,
+    workspacesError,
+    workspaces: [...rows.values()].map(r => ({ ...r, ...sharedHostPolicy.workspace(r.id) })),
+  };
+}
 /**
  * メンバーのターンを始めてよいか: そのワークスペースが今も共有先と確かめられること。
  * 「外された」の記憶（台帳）は再起動で消える（外されたのが停止中でも、台帳に残っていない）ので、共有先として覚えていないときは
@@ -1419,7 +1489,7 @@ const plusHost = createPlusHost({
   plusDevices: () => plusDevicesNow,
   onWorkspacesRemoved: removed => { void stopSharedTurns(removed); },
   onWorkspacesChanged: current => sharedTurns.syncShared(current),
-  ...(testSharedHost ? { capabilities: SHARED_HOST_CAPABILITIES_ON } : {}),
+  capabilities: () => (sharedHostOn() ? SHARED_HOST_CAPABILITIES_ON : {}),
   // 登録中・登録済みの状態変化は中継リンクの条件へ反映する。ここから再登録を始めると onHostState と循環する。
   onHostState: s => { remote.setPlusHostState(s); syncPlusLink({ registerHost: false }); },
   syncPublicKey: () => plusSync ? plusSync.publicKey() : Promise.resolve(null),
@@ -1451,11 +1521,16 @@ plusSync = createPlusSync({
 // 同期の状態が変わるたびに全画面へ
 plusSync.onChange(status => emitGlobal({ type: 'plusSyncStatus', status, sessionId: null }));
 let plusDevicesNow = 0;
+// 共有ホストのメンバーの「使った人の証」。証はメモリだけに置き、札（ref）を接続とターンが持つ（core/plus/actor-proofs.mjs）。
+// 投稿・送信の時点の札がターンの使った人に結び付き、続きへ引き継ぐ。ホストを起こし直すと空になり、札の残る続きは止まる
+const actorProofs = createActorProofStore();
+plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') actorProofs.clear(); });
 const plusLink = createPlusLink({
+  onActorProof: proof => actorProofs.put(proof),
   session: plusSession, verifier: plusVerifier, issuer: plusTickets, ticketVerifier: plusTicketVerifier, remote,
   browserOrigin: BOOT_ENV.PLEIAD_REMOTE_BROWSER_ORIGIN,
   ...(BOOT_ENV.PLEIAD_KIND === 'cloud' ? { cloud: { tenantId: cloudRuntime.tenantId ?? null, generation: cloudRuntime.generation } } : {}),
-  ...(testSharedHost ? { sharedHost: true } : {}),
+  sharedHost: sharedHostOn,
   checkSharedWorkspace: async tenantId => {
     if (!sharedTurns.isRemoved(tenantId)) return true;
     await plusHost.recheck();
@@ -3166,7 +3241,10 @@ function openComputerPort(entry, backend, token) {
 // ---- pleiad_browser（エージェントのブラウザー操作の口。core/browser-bridge.mjs） ----------------------------
 const browserBridge = createBrowserBridge({ handoffs: chromeHandoffs, closeWindow: async (sessionId, taskId) => chromeWindowCloser?.close(taskId ? await delegatedChromeTarget(sessionId, taskId) : sessionId),
   // 登録したログイン情報をサイトの入力欄に入れる（fill_secret。core/secret-fill.mjs）。Chrome の中継があるホストだけ
-  fillSecret: chromeRelay ? createSecretFill({ relay: () => chromeRelay, secrets, log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`) }) : null,
+  fillSecret: chromeRelay ? createSecretFill({ relay: () => chromeRelay, secrets,
+    // 宣言した PC の組織ワークスペースの会話は、そのワークスペースに登録した項目だけ（core/remote/shared-host-policy.mjs）
+    allowed: async (sessionId, item) => { const only = await sharedSecretsOnly(sessionId); return !only || only.has(item); },
+    log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`) }) : null,
   // ブラウザーの操作が「使用しない」なら、窓を閉じるほかのツールを断る（ターンの途中で切り替えた会話にも効く）
   blocked: browserOff });
 const delegatedChromeTarget = (sessionId, taskId) => resolveDelegatedChromeTarget(sessionId, taskId, { task: id => agentTasks?.get(id), meta: id => store.get(id) });
@@ -3388,11 +3466,13 @@ async function deliverJobEnd(sessionId, job, tail, starter = undefined) {
  * このターンに渡す秘密情報と変数。{ env: 会話のシェルへ渡す環境変数, instructions: 名前だけの一覧の文 }。どちらも無ければ null。
  * ログイン情報は、pleiad_browser を渡すターンだけ一覧に書く（fill_secret はそのターンでしか使えない）。読めないときは渡さず、ターンは止めない
  */
-async function secretsRuntimeFor(cwd, lng, { browser = false, envFile = false } = {}) {
+async function secretsRuntimeFor(cwd, lng, { browser = false, envFile = false, sessionId = null } = {}) {
   let timer;
   try {
+    // 宣言した PC の組織ワークスペースの会話は、そのワークスペースに登録した項目だけ（core/remote/shared-host-policy.mjs）
+    const only = await sharedSecretsOnly(sessionId);
     // 値の復号は main に頼む（デスクトップ版）。main が居ない間（更新の途中など）はターンを長く止めず、上限を過ぎたら渡さずに始める
-    const read = Promise.all([secrets.envFor(cwd), secrets.agentList()]);
+    const read = Promise.all([secrets.envFor(cwd, { only }), secrets.agentList({ only })]);
     const late = new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('timeout'), { code: 'SECRETS_TIMEOUT' })), SECRETS_TURN_WAIT_MS); timer.unref?.(); });
     const [{ vars, entries, unreadable }, { items }] = await Promise.race([read, late]);
     const instructions = secretsPrompt({ entries, logins: items.filter(i => i.kind === 'login'), unreadable, browser, envFile, agentT, locale: lng });
@@ -3409,7 +3489,8 @@ async function turnSecretsEnv(turn, { requireReadable = false } = {}) {
   let timer;
   try {
     const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), SECRETS_TURN_WAIT_MS); timer.unref?.(); });
-    const current = await Promise.race([secrets.envFor(turn.info.cwd), late]);
+    const only = await sharedSecretsOnly(turn.info.sessionId);
+    const current = await Promise.race([secrets.envFor(turn.info.cwd, { only }), late]);
     if (requireReadable && current.unreadable.length) throw new Error('unreadable');
     return current.vars;
   } catch (error) { if (requireReadable) throw error; return {}; }
@@ -3905,7 +3986,11 @@ handleRequest = async (req, res) => {
     return res.end(req.method === 'HEAD' ? undefined : body);
   }
   // Plus のアカウントのプロフィール画像（core/plus/avatar.mjs）。画面の <img> が、見えている顔の分だけ読む
-  if (url.pathname.startsWith('/plus-avatar/') && (!browserScope || browserRemote) && await serveAvatar(plusAvatar, req, res, url)) return;
+  // 会話の範囲の窓（共有ホストのメンバー・組織の窓）は、その組織の名簿に居る人の顔だけ（第 2 段 B1-5。ほかの組織の人の顔は無いものと同じ 404）
+  if (browserResource === 'avatar' && !(await avatarVisible(browserScope, avatarUid(url.pathname), (ws, uid) => orgRoles.roleOf(ws, uid)))) {
+    return sendStatus(req, res, 404, 'not found');
+  }
+  if (url.pathname.startsWith('/plus-avatar/') && (!browserScope || browserRemote || browserResource === 'avatar') && await serveAvatar(plusAvatar, req, res, url)) return;
 
   const versionedStatic = !browserScope && url.pathname.startsWith(STATIC_FILES_PREFIX);
   const documentWithVersion = !browserScope && isStaticDocument(url.pathname) && req.headers[STATIC_FILES_HEADER] === '1';
@@ -4101,6 +4186,19 @@ server.on("upgrade", (req, socket, head) => {
     if (url.searchParams.get("mode") === "notes") {
       if (!notesAccess({ local, via, browserLevel: browserScope ? browserLevel(browserScope) : undefined })) { socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); return socket.destroy(); }
       return voiceHost.upgrade(req, socket, head, { notes: true });
+    }
+    // チャンネルの通話の声（?mode=call。core/voice/call-voice.mjs）。話した人の身分で書き起こしをスレッドへ書く
+    // （画面の操作と同じ人: メンバーは札の actorUid、オーナーはホストのオーナー。部屋の席の uid と比べる）
+    if (url.searchParams.get("mode") === "call") {
+      const actor = actorOf(browserScope);
+      const workspace = async () => browserScope ? browserWorkspaceKey(browserScope) : desktopWorkspaceId({ wait: true });
+      const invoke = async (op, args) => {
+        const scope = { workspaceId: await workspace(), nonOwner: isNonOwnerScope(browserScope), actor };
+        const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, op, args, opsDeps(currentLocale(), scope));
+        if (!r.ok) throw Object.assign(new Error(r.error), { code: r.code });
+        return r.result;
+      };
+      return voiceHost.upgrade(req, socket, head, { call: true, uid: actor?.actorUid ?? hostOwnerUid(), invoke, workspace });
     }
     // 新しいチャット（会話がまだ無い）の通話の払い先は、この接続で会話を作ると入る作業場所（createSession と同じ決め方）
     return voiceHost.upgrade(req, socket, head, { workspace: async () => browserScope ? browserWorkspaceKey(browserScope) : desktopWorkspaceId({ wait: true }) });
@@ -4760,10 +4858,12 @@ function sendTo(frame, waiting) {
     if (browserConnections.has(ws)) {
       if (event?.sessionId) {
         if (wanted(ws, event)) scoped.push(ws);
-      } else if (!waiting && isBrowserRemote(ws)) {
+      } else if (!waiting && (isBrowserRemote(ws) ||
+          (event?.type === 'notificationsChanged' && isNonOwnerScope(browserConnections.get(ws))))) {
         sent = true;
-        // 通知の件数はホスト全体の数。共有ホストのメンバーの画面へは 0 にして送る（持ち主の PC の通知を数で漏らさない）
-        const forScope = eventForScope(event, browserConnections.get(ws));
+        // 通知の件数はホスト全体の数。共有ホストのメンバーの画面へは、その人宛ての数にして送る（持ち主の PC の通知を数で漏らさない。第 2 段 B1-5）。
+        // メンバーの会話の範囲の窓へ届くホスト全体の知らせは、この件数だけ
+        const forScope = eventForScope(event, browserConnections.get(ws), { countsFor: (uid) => inbox.counts(uid) });
         ws.send(forScope === event ? text : secretMasker.json(JSON.stringify({ ...frame, event: forScope })));
       }
       continue;
@@ -4797,7 +4897,8 @@ function sendTo(frame, waiting) {
 const shellHolder = createShellHolder({ dataDir: store.dataDir, root: BOOT_ENV.PLEIAD_RUNTIME_ROOT, key: BOOT_ENV.PLEIAD_RUNTIME_KEY ?? '', appVersion: APP_VERSION });
 const shellRuns = createShellRuns({ store, emit: event => emitGlobal(event), holder: shellHolder,
   // 秘密情報と変数。エージェントのシェルと同じく、その行の場所に渡すものを足す
-  envFor: async run => (await secrets.envFor(run.cwd)).vars });
+  // 宣言した PC の組織ワークスペースの会話は、そのワークスペースに登録した項目だけ（core/remote/shared-host-policy.mjs）
+  envFor: async run => (await secrets.envFor(run.cwd, { only: await sharedSecretsOnly(run.sessionId) })).vars });
 // git の動き。状態・変更の一覧と差分・履歴・残った隠し ref の片付け。git が無い・git 管理外は null
 const gitActivity = createGitActivity();
 // 会話が作った PR を会話に覚える（親の会話の git パネルが、委譲した子の PR も 1 つの一覧に出すため）。
@@ -5344,6 +5445,11 @@ function savedHookLeaks(hooksRecord, startedAtMs) {
  * ターンに属するイベントを流す。ついでにそのターンの文脈を拾う。
  * 並行して複数のターンが走るので、文脈はグローバルではなくターンごとに持つ。
  */
+/** 証が無い・切れていてメンバーのターンを止めたときの文（名前が分からなければ名前なしの文） */
+function actorProofStopText(name) {
+  return typeof name === 'string' && name ? t('turn.actorProofStopped', { name }) : t('turn.actorProofStoppedUnnamed');
+}
+
 function makeEmit(turn) {
   // replay: 付け直しの再生（印から ack まで。core/adopt.mjs）。メモリの状態とスナップショットだけを作り、記録への書き込み・
   // 途中送信の合図・画面への送信は走らせない（docs/specs/host.md）
@@ -5541,6 +5647,9 @@ function makeEmit(turn) {
       if (turn.backend.traits?.failureDiagnostics && event.backendFailure)
         turn.failureReason = { source: 'backend.afterReply', status: String(event.backendFailure.status ?? '').slice(0, 100),
           error: String(event.backendFailure.error ?? '').slice(0, 1000) };
+      // 使った人の証が無い・切れていて Plus がモデルの券を断った（持ち主にも組織にも回さず止めた）。会話とスレッドには何が起きたかの短い文を出す
+      // （中身・uid・札は出さない。記録の failureReason は上で元の文のまま）
+      if (event.outcome === 'error' && ACTOR_PROOF_STOP_CODES.has(event.code)) event = { ...event, error: actorProofStopText(turn.actorName) };
       const execution = taskExecutions.get(turn.info.sessionId);
       if (execution) { execution.outcome = event.outcome; execution.error = event.error ?? null; execution.limit = event.outcome === 'limited' ? turn.limit : null;
         // 上限で裏の作業を止めて閉じたターン（backends/claude.mjs）。切り替えた先の続きの文に添える
@@ -7249,6 +7358,7 @@ async function markReads(reads) {
 const workspaceOperations = createWorkspaceOperations({
   session: plusSession, local: localPages ?? undefined, moves: pageMoves, onPlusWrite: pinVoicesForPlus,
   defaultPlace: pageDefaultPlace && (async () => pageDefaultPlace.get()),
+  fileAccess: fileAccessFor,
   async workspaceOf(id) {
     if (!await resolveBackendForSession(id)) return null;
     return await conversationWorkspaceId(id) ?? 'personal';
@@ -9249,7 +9359,10 @@ const opsBelongings = {
     if (ws === undefined) return null;
     // 一時チャット（home）は個人のものだが、人の画面はどのワークスペースでも出す（人の書き込みの安全網は home を断らない）
     const home = ws === null && (await channels.home?.().catch(() => null))?.id === id;
-    return home ? { workspaceId: null, home: true } : { workspaceId: ws };
+    if (home) return { workspaceId: null, home: true };
+    // 種類と people は、共有ホストのメンバーの見える範囲（people に居るチャンネルだけ。第 2 段 B1-5）に使う
+    const channel = await channels.get({ channelId: id }).catch(() => null);
+    return { workspaceId: ws, kind: channel?.kind, people: channel?.people };
   },
   // ルーティンの持ち主は、動かす bot（plain なら投稿先のチャンネル）で決まる（core/routines/workspace.mjs）
   routine: async (id) => (await botHost?.opsDeps().routines.get({ routineId: id }).catch(() => null)) ?? null,
@@ -9267,6 +9380,8 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     locale: lng,
     // 人ごとの形（第 2 段 A3）: 画面の操作の主（メンバーなら uid。オーナー・AI は null）と、ホストのオーナーの uid（Plus でなければ null）
     actorUid: actor?.actorUid ?? null,
+    // メンバーの画面の今の証の札（投稿・リアクションの時点の証を、起きる bot のターンに結び付ける。B1-3）
+    actorProofRef: actor?.actorProofRef ?? null,
     ownerUid: hostOwnerUid,
     // 組織のチャンネルに人を入れる（第 2 段 A5）: 共有ホストの宣言と、組織の名簿（{ uid, role, name }[]。読めなければ null）
     sharedHost: SHARED_HOST_DECLARED || testSharedHost,
@@ -9332,12 +9447,15 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     apiKeys: { list: async () => ({ ...(await apiKeys.list()), plus: await plusKeyInfo() }), check: id => apiKeys.check(id) },
     // 設定 › 秘密情報と変数（core/ops/secrets.mjs）。値は返さない（変数の値だけ）
     secrets: secretsOps,
+    // 組織ワークスペースの会話のターンが一覧で見てよい秘密情報・API キーの絞り（絞らないなら null）
+    sharedSecretsOnly: (sessionId) => sharedSecretsOnly(sessionId),
     compactionSettings: () => compactionSettings,
     statuses: fixed ? opsStatusesFor(workspaceId) : opsStatuses,
     worktrees: opsWorktrees,
     notify: opsNotify,
+    // 共有ホストのメンバーの画面は、その人宛ての通知だけ（第 2 段 B1-5。core/notifications.mjs の inboxForRecipient）。
     // dismiss: 入力欄の上の「あなた待ち」の「答えずに外す」（ToDo の返事待ちも外すので、行を書く側を通す）
-    notifications: inboxForOps,
+    notifications: nonOwner ? inboxForRecipient(inboxForOps, actor?.actorUid) : inboxForOps,
     // 入力欄の書きかけのサーバーの写し（drafts.*）
     drafts: {
       load: args => threadDrafts.load(args),
@@ -10285,7 +10403,7 @@ async function proxyBilling(sessionId, purpose) {
   const actor = await sessionLastActor(sessionId);
   const meta = await store.get(sessionId).catch(() => null);
   return conversationBilling(conversationWorkspaceLookup, sessionId, {
-    actorUid: actor?.uid, bot: Boolean(meta?.bot), routine: Boolean(meta?.bot?.routineId), purpose,
+    actorUid: actor?.uid, actorProofRef: actor?.proofRef, bot: Boolean(meta?.bot), routine: Boolean(meta?.bot?.routineId), purpose,
   });
 }
 
@@ -11638,7 +11756,7 @@ function makeBotHost() {
 // codex（バックグラウンド端末）が使う
 pleiadAgentPlus = createPlusModelConnection({
   apiBase: plusConfig.apiBase, client: plusSession.client, cloud: Boolean(managedBackendIds),
-  runtime: cloudRuntime, identity: () => remote.store.peekIdentity(),
+  runtime: cloudRuntime, identity: () => remote.store.peekIdentity(), actorProof: actorProofs.resolve,
 });
 // 別のアカウントの券・ワークスペースの一覧・PC の証明を持ち越さない
 plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') pleiadAgentPlus.forget(); });
@@ -11810,6 +11928,9 @@ async function prepareTurn(args, hooks, compactionRevision) {
   if (settingsTrace) settingsTraces.delete(sessionId);
   const prior = settingsTrace && reserved ? { ...(await store.get(sessionId)) } : null;
   let { cwd, changedFrom } = await resolveCwd(sessionId, args?.worktreeCwd ?? reserved?.cwd ?? args?.cwd, backend);
+  // 宣言した PC の組織ワークスペースの会話は、そのワークスペースに登録した作業フォルダーの中でだけ動かす（誰が始めたかでは変えない。
+  // core/remote/shared-host-policy.mjs）。内部の呼び出しと圧縮は、もう在る会話の手入れなので止めない
+  if (!hooks.internal && !hooks.compact) await requireSharedFolder(sessionId, cwd);
   // Claude のアカウント。削除済み・トークンが読めないものを選んでいる会話は、ここで止める
   // （黙ってログイン中のアカウントで走らせない）。予約の切り替えより前に確かめる
   const accountBackend = (reserved && getBackend(reserved.backend)) || backend;
@@ -12077,6 +12198,11 @@ async function prepareTurn(args, hooks, compactionRevision) {
   // 止めた瞬間に、このターンが抱えていたもの（裏の作業・承認待ち）を控える。中断で終わったら会話の「止めたもの」に残す（endTurn）。
   // 承認待ちの却下（settleAll）より先に走るよう、ほかの abort の受け手より前に付ける
   turn.ac.signal.addEventListener('abort', () => { turn.stops ??= captureStops(turn); touchCard(turn); }, { once: true });
+  // Plus のモデルで答えるメンバーのターンで、始める時点で証が引けない（札が無い・切れた・再起動で台帳が空）ときは、止まったときに
+  // スレッドへ出す名前を先に引いておく（makeEmit の turnResult は同期で書き換える。証が引けるふつうのターンでは名簿を読まない）
+  if (turn.actor && backend.id === 'pleiad-agent' && !actorProofs.resolve(turn.actor.proofRef, { tenantId: turn.actor.workspace, uid: turn.actor.uid })) {
+    void cardRoster.nameOf(turn.actor.workspace, turn.actor.uid).then(name => { turn.actorName = name; }).catch(() => {});
+  }
   if (hooks.signal?.aborted) turn.ac.abort();
   const abortFromTask = () => turn.ac.abort();
   hooks.signal?.addEventListener('abort', abortFromTask, { once: true });
@@ -12337,7 +12463,7 @@ async function beginTurn(ctx) {
     effort,
     // AI の料金を払うワークスペース（会話の属する所）と使った人（core/plus/turn-billing.mjs）
     // 圧縮のターンは purpose compaction（Plus の使用量の内訳で会話本体と分ける）。会話の記録が読めなければ個人へ寄せず止める（unavailable）
-    billing: await conversationBilling(conversationWorkspaceLookup, sessionId, { actorUid: args.actorUid, bot: Boolean(sessionMeta?.bot), routine: Boolean(sessionMeta?.bot?.routineId),
+    billing: await conversationBilling(conversationWorkspaceLookup, sessionId, { actorUid: args.actorUid, actorProofRef: args.actorProofRef, bot: Boolean(sessionMeta?.bot), routine: Boolean(sessionMeta?.bot?.routineId),
       internal: Boolean(hooks.internal), ...(hooks.compact ? { purpose: 'compaction' } : {}) }),
     // 渡った合図（onPromptDelivered）を呼ばないバックエンド（antigravity）もある。返答の中身が届いたら渡ったとみなす
     // 試験のサーバー（PLEIAD_BACKEND_CONTRACT=strict）では、バックエンドが出したイベントを契約（core/backends/contract.mjs）に照らす
@@ -12401,7 +12527,7 @@ async function beginTurn(ctx) {
   turn.control.readSecretsEnv = () => readSecretsEnvIfChanged(turn);
   if (turn.secretsEnabled) {
     // env file 経由（CLAUDE_ENV_FILE）のエージェントは Bash のシェルにだけ届く。文の出し分けは性質の印から（agent-marks.mjs）
-    const secretsRuntime = await secretsRuntimeFor(cwd, agentLocale, { browser: Boolean(runArgs.browserRuntime), envFile: Boolean(backend.traits?.secretsViaEnvFile) });
+    const secretsRuntime = await secretsRuntimeFor(cwd, agentLocale, { browser: Boolean(runArgs.browserRuntime), envFile: Boolean(backend.traits?.secretsViaEnvFile), sessionId });
     if (secretsRuntime) runArgs.secretsRuntime = secretsRuntime;
   }
   // pleiad_shell のコマンドへ渡す、会話のシェルの環境変数（エージェントのシェルと同じ: ブラウザー・CLI の接続・秘密情報）
@@ -14156,7 +14282,10 @@ async function scheduleWritableSendMessage(input, by = 'human', actor = null) {
   const rows = schedule.list().filter(r => r.kind === 'send');
   const existing = rows.find(r => r.id === row.id);
   if (existing) {
-    if (JSON.stringify(existing.args) !== JSON.stringify(row.args) || existing.sessionId !== row.sessionId || existing.at !== row.at)
+    // 証の札は比べない（つなぎ直すと札が変わる。先に予約した行は予約した時点の札のまま）
+    const { actorProofRef: _er, ...existingArgs } = existing.args ?? {};
+    const { actorProofRef: _nr, ...rowArgs } = row.args ?? {};
+    if (JSON.stringify(existingArgs) !== JSON.stringify(rowArgs) || existing.sessionId !== row.sessionId || existing.at !== row.at)
       throw new Error(t('queue.idConflict'));
     return { id: existing.id, at: existing.at, messageId: existing.messageId };
   }
@@ -14477,6 +14606,28 @@ wss.on("connection", (ws, req) => {
           await plusHost.confirmWorkspaces();
           emitGlobal({ type: 'workspaceHostsChanged', sessionId: null });
           return reply(true, result);
+        }
+        // 設定 › 共有（core/remote/shared-host-policy.mjs）。ホストの画面の人だけ（HOST_ONLY_COMMANDS・HUMAN_ONLY）
+        case 'sharedHostPolicy':
+          return reply(true, await sharedHostPolicyView());
+        case 'sharedHostPolicySet': {
+          const { consent, tenantId, folders, secrets: secretIds } = args ?? {};
+          if (consent !== undefined) {
+            if (typeof consent !== 'boolean') return reply(false, t('remote.sharedHostPolicyInvalid'));
+            const before = sharedHostOn();
+            await sharedHostPolicy.setConsent(consent);
+            // 宣言が変わったら、新しい host の券で中継を張り直す（Plus は今の宣言で非オーナーを通す・断る。つながっていたメンバーは入り直せない）
+            // （登録済みの PC は PUT をやり直さない。宣言は中継の券の capabilities で Plus に届く）
+            if (before !== sharedHostOn()) remote.restartPlus();
+          }
+          if (tenantId !== undefined) {
+            if (!Array.isArray(folders) || !Array.isArray(secretIds)) return reply(false, t('remote.sharedHostPolicyInvalid'));
+            try { await sharedHostPolicy.setWorkspace(tenantId, { folders, secrets: secretIds }); }
+            catch (e) { if (e instanceof SharedHostPolicyError) return reply(false, t('remote.sharedHostPolicyInvalid')); throw e; }
+          }
+          // 動いているターンのシェルへ渡す秘密情報を入れ直す（同意・登録の変更が次のコマンドから効く）
+          void refreshRunningSecrets();
+          return reply(true, await sharedHostPolicyView());
         }
         case 'workspaceHosts': {
           // 組織のワークスペースで使えるホスト（入力欄のホスト選択。web/workspace-hosts.mjs）。
@@ -14855,8 +15006,8 @@ wss.on("connection", (ws, req) => {
           return await viaOp('sessions.switchBackend');
 
         case "runTurn": {
-          // actorUid・actorWorkspace はサーバーだけが付ける欄。WS からは受け取らない
-          const { actorUid: _au, actorWorkspace: _aw, ...turnArgs } = msg.args ?? {};
+          // actorUid・actorWorkspace・actorProofRef はサーバーだけが付ける欄。WS からは受け取らない
+          const { actorUid: _au, actorWorkspace: _aw, actorProofRef: _ar, ...turnArgs } = msg.args ?? {};
           await runTurn(turnArgs, () => reply(true, "started"));
           return;
         }

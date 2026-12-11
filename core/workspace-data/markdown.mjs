@@ -29,8 +29,53 @@ function tableCells(line) {
   return cells;
 }
 
+const detailsOpen = /^ {0,3}<details(?:\s[^>]*)?>(.*)$/i;
+const detailsClose = /^ {0,3}<\/details>\s*$/i;
+const summaryOf = /^\s*<summary(?:\s[^>]*)?>(.*?)<\/summary>(.*)$/is;
+
+/**
+ * 地の文と、行の頭から始まる <details>…</details>（トグル）とに分ける。コードの柵の中は見ない。
+ * 入れ子の <details> は外側の本文に残し、本文を読み直すときに読む
+ */
+function splitDetails(markdown) {
+  const pieces = [];
+  let plain = [];
+  let fence = null;
+  let toggle = null;
+  for (const line of markdown.split('\n')) {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+    } else if (marker && !(marker[1][0] === tick && marker[2].includes(tick))) fence = marker[1];
+    else if (toggle && detailsClose.test(line) && !--toggle.depth) {
+      pieces.push(toggle);
+      toggle = null;
+      continue;
+    } else if (detailsOpen.test(line)) {
+      if (toggle) toggle.depth++;
+      else {
+        pieces.push({ text: plain.join('\n') });
+        plain = [];
+        toggle = { depth: 1, open: line, lines: [detailsOpen.exec(line)[1]] };
+        continue;
+      }
+    }
+    (toggle ? toggle.lines : plain).push(line);
+  }
+  if (toggle) plain = [toggle.open, ...toggle.lines.slice(1)];
+  pieces.push({ text: plain.join('\n') });
+  return pieces;
+}
+
 export function parseMarkdown(markdown, resolve = () => null) {
   requireValue(isText(markdown), 'Invalid Markdown');
+  function toggle(lines) {
+    const source = lines.join('\n');
+    const summary = summaryOf.exec(source);
+    const blocks = parseMarkdown(summary ? summary[2] : source, resolve);
+    return { type: 'pageToggle', content: [{ type: 'toggleTitle', content: summary ? inline(summary[1].trim()) : [] },
+      ...(blocks.length ? blocks : [{ type: 'paragraph', content: [] }])] };
+  }
   function convert(node) {
     const nested = () => node.children.flatMap(convert);
     switch (node.t) {
@@ -53,7 +98,15 @@ export function parseMarkdown(markdown, resolve = () => null) {
         return [{ type: language === 'mermaid' ? 'mermaid' : 'codeBlock', attrs: { language },
           content: [text(node.rows.map(row => row.text).join('\n'))] }];
       }
-      case 'bq': return [{ type: 'blockquote', content: nested() }];
+      case 'bq': {
+        // GitHub の注記（> [!NOTE]）はコールアウト。印の行は落とす（コールアウトに種類は無い）
+        const first = node.children[0];
+        const marker = first?.t === 'para' && /^\[!([A-Za-z]+)\][ \t]*$/.test(first.rows[0]?.text ?? '');
+        if (!marker) return [{ type: 'blockquote', content: nested() }];
+        const rest = first.rows.slice(1);
+        const content = [...(rest.length ? convert({ ...first, rows: rest }) : []), ...node.children.slice(1).flatMap(convert)];
+        return [{ type: 'pageCallout', content: content.length ? content : [{ type: 'paragraph', content: [] }] }];
+      }
       case 'item': {
         const content = nested();
         const first = content[0];
@@ -89,7 +142,8 @@ export function parseMarkdown(markdown, resolve = () => null) {
       default: return nested();
     }
   }
-  return convert(parseStructure(markdown.replace(/^\uFEFF/, '')).root);
+  return splitDetails(markdown.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'))
+    .flatMap(piece => piece.lines ? [toggle(piece.lines)] : convert(parseStructure(piece.text).root));
 }
 
 const reverseMarks = new Map([...markNames].map(([name, type]) => [type, name]));
@@ -104,7 +158,7 @@ function inlineMarkdown(nodes) {
 }
 
 export function writeMarkdown(blocks, { pageLink = id => 'pleiad-page:' + id,
-  attachmentLink = id => 'pleiad-attachment:' + id, renderDatabase } = {}) {
+  attachmentLink = id => 'pleiad-attachment:' + id, renderDatabase, titleOf } = {}) {
   function render(node) {
     const { type, attrs = {}, content = [] } = node;
     const inline = () => inlineMarkdown(content);
@@ -123,14 +177,21 @@ export function writeMarkdown(blocks, { pageLink = id => 'pleiad-page:' + id,
         return fence + language + '\n' + body + '\n' + fence;
       }
       case 'blockquote': return nested().split('\n').map(line => '> ' + line).join('\n');
+      // 読んだ形のまま appendMarkdown へ戻せるように、読み取りでも同じ書き方にする（parseMarkdown と対）
+      case 'pageCallout': return ['[!NOTE]', ...nested().split('\n')].map(line => '> ' + line).join('\n');
+      case 'pageToggle': {
+        const [title, ...body] = content;
+        return '<details>\n<summary>' + (title?.type === 'toggleTitle' ? render(title) : '') + '</summary>\n\n'
+          + body.map(render).join('\n\n') + '\n\n</details>';
+      }
       case 'bulletList':
       case 'orderedList': return content.map((item, i) => {
         const first = type === 'bulletList' ? '- ' : (i + (attrs.start ?? 1)) + '. ';
         return render(item).split('\n').map((line, j) => (j ? ' '.repeat(first.length) : first) + line).join('\n');
       }).join('\n');
-      case 'childPage': return '[' + (attrs.title ?? attrs.pageId) + '](' + pageLink(attrs.pageId) + ')';
+      case 'childPage': return '[' + (titleOf?.(attrs.pageId) || attrs.title || attrs.pageId) + '](' + pageLink(attrs.pageId) + ')';
       case 'file':
-      case 'image': return (type === 'image' ? '!' : '') + '[' + (attrs.alt ?? attrs.name ?? '') + ']('
+      case 'image': return (type === 'image' ? '!' : '') + '[' + (attrs.alt || attrs.name || (attrs.attachmentId && titleOf?.(attrs.attachmentId)) || '') + ']('
         + (attrs.attachmentId ? attachmentLink(attrs.attachmentId) : attrs.url) + ')';
       case 'markdownTable': {
         const line = cells => '| ' + cells.map(cell => cell.replaceAll('|', '\\|').replace(/\r?\n/g, '<br>')).join(' | ') + ' |';
@@ -139,7 +200,7 @@ export function writeMarkdown(blocks, { pageLink = id => 'pleiad-page:' + id,
       }
       case 'databaseView': {
         const table = renderDatabase?.(attrs);
-        return table ? render(table) : '[Database view](pleiad-database:' + attrs.databaseId + '/' + attrs.viewId + ')';
+        return table ? render(table) : '[' + (titleOf?.(attrs.databaseId) || 'Database view') + '](pleiad-database:' + attrs.databaseId + '/' + attrs.viewId + ')';
       }
       case 'toggleTitle': return inline();
       // ノートテイカー: 見出し・要約（ToDo はチェックリスト）・メモ・文字起こし（時刻と話し手）。節の名前は言語に寄せない

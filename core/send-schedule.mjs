@@ -4,6 +4,7 @@
 // 送信予定は送信待ち（outbox）の状態にしない。送信待ちは再起動で保留になり、順番も塞ぐので、
 // 時刻が来たときに outbox.accept（ふつうの送信と同じ二重送信防止・順序）へ渡す。
 import { t } from './i18n.mjs';
+import { isActorProofRef } from './plus/actor-proofs.mjs';
 
 /** 時刻から遅れてもよい長さ。これを超えたら送らず、人に確かめさせる（スリープ・閉じていた間に過ぎた予定） */
 export const GRACE_MS = 60 * 60_000;
@@ -29,7 +30,7 @@ export function parseAt(value) {
  * 送信予定の行を作る。会話の存在・枠の数は呼び出し側が確かめる。足りない・おかしい指定は理由つきの Error
  * @returns schedule.json の行（id は送信の messageId から決まるので、同じ指定を送り直しても 1 件）
  */
-export function buildSendRow({ sessionId, messageId, prompt, attachments, cwd, mode, at, by = 'human', actorUid, actorWorkspace }, now = Date.now()) {
+export function buildSendRow({ sessionId, messageId, prompt, attachments, cwd, mode, at, by = 'human', actorUid, actorWorkspace, actorProofRef }, now = Date.now()) {
   if (typeof messageId !== 'string' || !MESSAGE_ID.test(messageId)) throw new Error(t('send.messageIdRequired'));
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error(t('send.messageRequired'));
   if (attachments !== undefined && !Array.isArray(attachments)) throw new Error(t('send.invalidAttachments'));
@@ -38,7 +39,8 @@ export function buildSendRow({ sessionId, messageId, prompt, attachments, cwd, m
   if (when < now + MIN_AHEAD_MS) throw new Error(t('schedule.past'));
   if (when - now > MAX_AHEAD_MS) throw new Error(t('schedule.tooFar'));
   const actor = typeof actorUid === 'string' && actorUid && typeof actorWorkspace === 'string' && actorWorkspace
-    ? { actorUid, actorWorkspace: actorWorkspace.toLowerCase() } : {};
+    // 予約した時点の証の札も一緒に持つ（送る時に証が切れていれば、そのターンは券が取れず止まる）
+    ? { actorUid, actorWorkspace: actorWorkspace.toLowerCase(), ...(isActorProofRef(actorProofRef) ? { actorProofRef } : {}) } : {};
   const args = { prompt, ...(attachments ? { attachments } : {}), ...(cwd ? { cwd } : {}), ...(mode ? { mode } : {}), ...actor };
   return { id: `send:${messageId}`, kind: 'send', sessionId, messageId, at: Math.round(when), createdAt: now, by, args };
 }

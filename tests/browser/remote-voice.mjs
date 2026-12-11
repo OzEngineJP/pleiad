@@ -3,7 +3,7 @@
 //   2. 古いスマホのアプリ（plyRemote に voice が無い = 殻のプロキシが /voice-ws を通さない）: 設定 › 通話に「アプリを更新」の案内と項目。
 //      ⋮ →［通話を始める］はマイクを求めず、入力欄の上に「アプリが古いため通話できません」の一行を出す
 //   3. 新しいスマホのアプリ（voice: true）: ⋮ →［通話を始める］で、リレー越しの /voice-ws につながって「聞いています」になる。⋮ →［通話を終える］で終わる
-//   4. 新しいスマホのアプリ・チャンネルのスレッド: 返信欄に通話は無く、スレッドの ⋮ →［通話を始める］で聞いています
+//   4. 新しいスマホのアプリ・チャンネル: スレッドに通話は無い（返信欄にも ⋮ にも）。チャンネルの通話に入ると、リレー越しに「書き起こしています」
 //   入力欄に通話のボタンは無い（2026-12-09）。
 // 実行: node tests/browser/remote-voice.mjs   （REMOTE_VOICE_SHOTS=<ディレクトリ> で場面ごとに撮る。PW_CORE・PW_CHROMIUM で playwright-core と Chromium を替えられる）
 // 本物のサーバー（fake バックエンド・一時のデータ置き場）・リレー・端末側のプロキシ（core/remote/device.mjs）・偽の OpenRouter を立てる。実データには触れない。
@@ -184,28 +184,34 @@ try {
     await context.close();
   }
 
-  // ===== 4. 新しいスマホのアプリ・チャンネルのスレッド（報告の画面）: 返信欄に通話は無く、スレッドの ⋮ から始める =====
+  // ===== 4. 新しいスマホのアプリ・チャンネル: スレッドに通話は無い（返信欄にも ⋮ にも）。チャンネルの頭の電話で入ると、リレー越しの
+  //          /voice-ws?mode=call につながって「書き起こしています」 =====
   {
+    const CH_JA = JSON.parse(fs.readFileSync(path.join(ROOT, 'web/locales/ja/channels.json'), 'utf8'));
     await admin.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
     const owl = await admin.cmd('invoke', { op: 'bots.create', args: { name: 'Owl', icon: '🦉', backend: 'fake', persona: '調べ物が得意' } });
     const ch = await admin.cmd('invoke', { op: 'channels.create', args: { name: 'release-ci', purpose: 'リリースの CI を見張る', members: [owl.id] } });
-    const root = await admin.cmd('invoke', { op: 'channels.post', args: { channelId: ch.id, text: '@Owl echo:了解です' } });
+    const root = await admin.cmd('invoke', { op: 'channels.post', args: { channelId: ch.id, text: 'リリースのメモ' } });
     for (const scheme of ['light', 'dark']) {
       const { page, context } = await remotePage({ shell: 'mobile', voice: true, scheme, hash: `#pleiad/channels/channel/${encodeURIComponent(ch.id)}/${encodeURIComponent(root.id)}` });
       await page.locator('#thMore').waitFor({ state: 'visible', timeout: WAIT_MS });
-      check(await page.locator('#thComposer .vc-pillcall, #thComposer .vc-call').count() === 0, `スレッド（${scheme}）: 返信欄に通話のボタンは無い`);
+      check(await page.locator('#thComposer .vc-pillcall, #thComposer .vc-call, #thComposer .vc-micwrap').count() === 0, `スレッド（${scheme}）: 返信欄に通話は無い`);
       await page.locator('#thMore').click();
-      const start = page.getByRole('menuitem', { name: UI_JA.voice.call.start });
-      check(await start.isVisible(), 'スレッド: ⋮ に［通話を始める］が出る');
+      await page.getByRole('menuitem').first().waitFor({ state: 'visible' });
+      check(await page.getByRole('menuitem', { name: UI_JA.voice.call.start }).count() === 0, 'スレッド: ⋮ に［通話を始める］は無い（スレッドの通話は外した。チャンネルの通話は頭の電話）');
       check(await noOverflow(page), 'スレッド: 360 幅で横にはみ出さない');
       await shot(page, `thread-menu-360-${scheme}`);
+      await page.keyboard.press('Escape');
       if (scheme === 'light') {
-        await start.click();
-        await page.locator('#thComposer .vc-micwrap[data-ms="listening"]').waitFor({ state: 'visible' });
-        check(await page.locator('#chThread[data-vc-call]').count() === 1, 'スレッド: ⋮ から始めた通話がリレー越しにつながり、聞いています');
-        await page.locator('#thMore').click();
-        await page.getByRole('menuitem', { name: /^通話を終える · \d+:\d\d$/ }).click();
-        await page.locator('#chThread[data-vc-call]').waitFor({ state: 'detached' });
+        await page.evaluate((id) => { location.hash = `#pleiad/channels/channel/${encodeURIComponent(id)}`; }, ch.id);
+        await page.locator('#chFeed').waitFor();
+        await page.locator('.ch-top').getByRole('button', { name: CH_JA.call.start, exact: true }).click();
+        await page.locator('.chc-card').waitFor({ state: 'attached' });   // 360 幅では札は畳まれた脇の中（見えない）
+        await page.waitForFunction((text) => [...document.querySelectorAll('.file-toast-text')].some((n) => n.textContent === text), CH_JA.call.voice.transcribing, { timeout: WAIT_MS });
+        check(true, 'チャンネルの通話: リレー越しの /voice-ws?mode=call につながり「書き起こしています」');
+        await shot(page, 'channel-call-transcribing-360-light');
+        await page.locator('.ch-top').getByRole('button', { name: CH_JA.call.leave, exact: true }).click();
+        await page.locator('.chc-card').waitFor({ state: 'detached' });
       }
       await context.close();
     }

@@ -2,6 +2,7 @@ import { Handshake, prologueFor } from './noise.mjs';
 import { Channel } from './channel.mjs';
 import { browserIdentity, confirmationCode, ticketProof } from './browser-identity.mjs';
 import { RELAY_PROTOCOL, b64url, encode, decode, sha256, unbase64 } from './browser-wire.mjs';
+import { keepActorProofFresh } from './actor-proof-refresh.mjs';
 
 const MAX_ACTIVE = 24;
 const MAX_QUEUED = 512;
@@ -98,7 +99,11 @@ function attempt(url, tickets, options, device, isInteractive, onReady) {
       try {
         if (socket.protocol !== RELAY_PROTOCOL) return socket.close();
         socket.send(await handshake.writeMessage(json({
-          name: options.name, platform: 'browser', plus: { ticket: tickets.admission, origin: self.location.origin },
+          name: options.name, platform: 'browser', plus: {
+            ticket: tickets.admission, origin: self.location.origin,
+            // Usage proof for shared hosts: the host attaches it to this person's model tickets (Plus bills them, not the owner).
+            ...(typeof tickets.actorProof === 'string' && tickets.actorProof ? { actorProof: tickets.actorProof } : {}),
+          },
         })));
       } catch { socket.close(); }
     };
@@ -228,14 +233,17 @@ self.onmessage = async ({ data: options }) => {
 
   try { device = await browserIdentity(options); }
   catch (error) { stopped = error.message; return report('stopped', { reason: stopped }); }
+  // A refresh asks for tickets too, but its failure must not stop or mark the live connection.
+  const requestTickets = (refresh = false) => new Promise(resolve => {
+    const id = ++nextId;
+    replies.set(id, resolve);
+    postMessage({ type: 'tickets', id, devicePub: b64url(device.publicKey), ...(refresh ? { refresh: true } : {}) });
+  });
   let delay = 1_000;
   while (true) {
     report('connecting');
-    const id = ++nextId;
-    const tickets = await new Promise(resolve => {
-      replies.set(id, resolve);
-      postMessage({ type: 'tickets', id, devicePub: b64url(device.publicKey) });
-    });
+    const tickets = await requestTickets();
+    let stopRefresh = () => {};
     try {
       if (tickets?.error) {
         if (!tickets.retry) stopped = tickets.error;
@@ -245,11 +253,14 @@ self.onmessage = async ({ data: options }) => {
           channel = ready;
           interactive = false;
           delay = 1_000;
+          // Shared-host members: hand the host a new usage proof before this one expires, on this same channel.
+          stopRefresh = keepActorProofFresh({ channel: ready, token: tickets.actorProof, requestTickets: () => requestTickets(true) });
           report('ready', info);
         });
         if (stopped === 'approval' && interactive && !paired) stopped = null;
       } else stopped = 'tickets unavailable';
     } catch { stopped = 'invalid relay configuration'; }
+    stopRefresh();
     channel = null;
     for (const port of waiting.keys()) reject(port, 'host disconnected');
     waiting.clear();

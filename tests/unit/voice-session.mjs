@@ -48,10 +48,14 @@ export default async function (t) {
     await d.hello();
     t.ok('hello: 今日の通話の上限（既定 120 分）に達していれば daily-limit で始めない', d.sent[0]?.code === 'daily-limit' && d.closed === 1);
     const ok = harness({ today: 30 });
-    await ok.hello({ kind: 'thread', channelId: 'c_1', threadId: 'p_1' });
+    await ok.hello({ kind: 'chat', sessionId: 's_1' });
     const ready = ok.sent[0];
     t.ok('hello: 準備ができたら ready（モデル・再生のレート 24000・上限・今日の使用）を返す。見る先を覚える', ready?.t === 'ready' && ready.rate === 24000 && ready.sttModel === 'microsoft/mai-transcribe-2' && ready.ttsModel === 'qwen/qwen3-tts-1.7b'
-      && ready.limits.callMinutes === 30 && ready.limits.dailyMinutes === 120 && ready.limits.usedTodaySeconds === 30 && ok.session.target?.kind === 'thread' && ok.session.active);
+      && ready.limits.callMinutes === 30 && ready.limits.dailyMinutes === 120 && ready.limits.usedTodaySeconds === 30 && ok.session.target?.kind === 'chat' && ok.session.target.sessionId === 's_1' && ok.session.active);
+    const old = harness();
+    await old.hello({ kind: 'thread', channelId: 'c_1', threadId: 'p_1' });
+    t.ok('hello: スレッドの見る先（外した通話）は受けない。見る先は無し（スレッドへ書かない）', old.session.target === null);
+    old.session.close();
     const before = ok.sent.length;
     ok.frames(true, 3);
     await sleep(20);

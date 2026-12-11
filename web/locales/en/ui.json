@@ -280,7 +280,29 @@
       "autoCompaction": "Auto compaction",
       "browser": "Browser",
       "computer": "Computer use",
-      "operationAccess": "Permissions"
+      "operationAccess": "Permissions",
+      "sharing": "Sharing"
+    },
+    "sharing": {
+      "consent": "Let members use this PC",
+      "consentNote": "Members can do the same things you can when they ask",
+      "confirmTitle": "Let members use this PC",
+      "confirmMessage": "Members can do the same things you can when they ask. Conversations in organization workspaces use only the working folders and secrets you register below.",
+      "confirm": "Agree",
+      "folders": "Working folders",
+      "noFolders": "No folders registered. Conversations in this workspace can't start",
+      "addFolder": "Add folder",
+      "folderPath": "Folder path",
+      "add": "Add",
+      "removeFolder": "Remove",
+      "removeFolderNamed": "Remove {{folder}}",
+      "secrets": "Secrets",
+      "noSecrets": "No secrets",
+      "useSecret": "Use {{name}} in this workspace",
+      "noWorkspaces": "No organization workspace shares this PC",
+      "unnamed": "Unnamed workspace",
+      "workspacesFailed": "Couldn't load the workspaces",
+      "saveFailed": "Couldn't save: {{error}}"
     },
     "shell": {
       "title": "How the shell runs",
@@ -4215,6 +4237,7 @@
         "named": "{{name}} wrote @you",
         "plain": "A post mentions @you"
       },
+      "call": "A call started",
       "device": {
         "named": {
           "open": "Device \"{{name}}\" is waiting to be allowed",
