@@ -19,7 +19,8 @@ const RETRIES = 5;
  * @param {(command: string, args?: object) => Promise<any>} o.cmd
  * @param {File|Blob} o.file
  * @param {string|null} o.sessionId
- * @param {string|null} [o.hostId] 会話がまだ無いとき（新しい会話の下書き）の送り先のホスト。会話があれば会話のホストへ送るので使わない
+ * @param {string|null} [o.hostId] 送り先のホスト。会話がまだ無いとき（新しい会話の下書き）と、ほかのホストのチャンネル（sessionId はチャンネルの id で、
+ *   ルーターが会話として引けない）に付ける。会話は会話のホストへ送るので付けない。手元（'local'）なら付けない（今までどおり）
  * @param {(sent: number, size: number) => void} [o.onProgress]
  * @param {() => boolean} [o.cancelled] true になったら止めて置き場の途中のものを捨てる
  * @param {(error: Error) => Promise<void>} [o.online] 断片が失敗したとき。切れていればつながり直すまで待つ。
@@ -28,8 +29,8 @@ const RETRIES = 5;
  */
 export async function sendAttachment({ cmd, operations = createAttachmentOperations(cmd), file, sessionId, hostId = null, onProgress = () => {}, cancelled = () => false, online = null }) {
   const size = file.size;
-  const draftHost = !sessionId && hostId && hostId !== 'local' ? { hostId } : {};
-  const start = await operations.startAttachment({ sessionId, name: file.name ?? 'file', mime: file.type ?? '', size, ...draftHost });
+  const target = hostId && hostId !== 'local' ? { hostId } : {};
+  const start = await operations.startAttachment({ sessionId, name: file.name ?? 'file', mime: file.type ?? '', size, ...target });
   const id = start.uploadId;
   const chunk = start.chunkBytes || 512 * 1024;
   let received = start.received ?? 0;
