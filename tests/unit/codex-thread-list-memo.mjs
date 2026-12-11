@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { listThreads, createThreadListMemo, codexSessionsStamp } from '../../core/backends/codex-list.mjs';
+import { createCodexBackend } from '../../core/backends/codex.mjs';
 
 export const name = 'codex-thread-list-memo';
 export const title = 'Codex の会話一覧: rollout が前と同じなら thread/list を頼まず、動いた会話があれば先頭のページだけ読み、消えた・期限が来たら全部読む';
@@ -16,14 +17,18 @@ const LIMIT = 500;
 const TOTAL = 250;
 const MAX_AGE_MS = 60_000;
 
-function fakeRpc(threads) {
+// key: 並べる時刻。Codex は sortKey を渡さないと作成時刻（createdAt）の順に返す（0.169・0.170 の実機で確認）
+function fakeRpc(threads, { key = 'updatedAt' } = {}) {
   const rpc = {
-    threads, asked: 0, fail: null,
+    threads, asked: 0, fail: null, params: [],
+    // createCodexBackend が作るときに付ける口（使わない）
+    onNotify: () => () => {}, onDown: () => () => {}, onStart: () => () => {},
     async request(method, params) {
       if (method !== 'thread/list') throw new Error(`unexpected ${method}`);
       rpc.asked++;
+      rpc.params.push(params);
       if (rpc.fail) throw rpc.fail;
-      const sorted = [...rpc.threads].sort((a, b) => b.updatedAt - a.updatedAt);
+      const sorted = [...rpc.threads].sort((a, b) => b[key] - a[key]);
       const start = Number(params.cursor ?? 0);
       const end = start + Math.min(params.limit, PAGE);
       return { data: sorted.slice(start, end).map(row => ({ ...row })), nextCursor: end < sorted.length ? String(end) : null };
@@ -153,6 +158,59 @@ export default async function (t) {
     const target = [...plain.threads].sort((a, b) => b.updatedAt - a.updatedAt)[PAGE + 5];
     const upTo = await listThreads(plain, { limit: LIMIT, until: row => row.id === target.id });
     t.ok('until: 合う行を含むページまで読んで止める（2 ページ）', plain.asked === 2 && upTo.length === 2 * PAGE, `${plain.asked} ${upTo.length}`);
+
+    // ---- 作成時刻の順（sortKey を渡さないときの Codex の既定）でも、動いた行を取りこぼさない
+    // 古く作られて今も動いている会話は、作成時刻の順では下のページに残る。先頭のページで止めると、題・更新時刻が古いまま残る
+    const homeC = path.join(home, 'by-created');
+    const created = Array.from({ length: TOTAL }, (_, i) => ({ id: crypto.randomUUID(), name: `作成順 ${i}`, createdAt: 1_000_000 - i, updatedAt: 1_000_000 - i }));
+    const filesC = new Map();
+    for (const [i, thread] of created.entries()) {
+      const file = rolloutOf(homeC, thread, i);
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(file, '{"type":"session_meta"}\n');
+      filesC.set(thread.id, file);
+    }
+    const rpcC = fakeRpc(created, { key: 'createdAt' });
+    const memoC = createThreadListMemo({ stamp: () => codexSessionsStamp(homeC), maxAgeMs: MAX_AGE_MS, now: () => clock });
+    const loadC = until => listThreads(rpcC, { limit: LIMIT, strict: true, until });
+    const byCreated = () => [...rpcC.threads].sort((a, b) => b.createdAt - a.createdAt).map(row => `${row.id}:${row.name}:${row.updatedAt}`).join();
+    const shape = rows => rows.map(row => `${row.id}:${row.name}:${row.updatedAt}`).join();
+    await memoC.get(LIMIT, loadC);
+    const deep = created[220];
+    deep.updatedAt = 2_000_000;
+    deep.name = '動いた古い会話';
+    await fs.appendFile(filesC.get(deep.id), '{"type":"event_msg"}\n');
+    rpcC.asked = 0;
+    const c1 = await memoC.get(LIMIT, loadC);
+    t.ok('作成時刻の順: 動いた行が 3 ページ目にあれば、そこまで読み直す（先頭のページで止めない）',
+      rpcC.asked === 3 && shape(c1) === byCreated(), String(rpcC.asked));
+    const near = created[10];
+    near.updatedAt = 2_000_001;
+    near.name = '動いた新しめの会話';
+    await fs.appendFile(filesC.get(near.id), '{"type":"event_msg"}\n');
+    rpcC.asked = 0;
+    const c2 = await memoC.get(LIMIT, loadC);
+    t.ok('作成時刻の順: 動いた行が先頭のページにあれば、1 ページで止める', rpcC.asked === 1 && shape(c2) === byCreated(), String(rpcC.asked));
+    const newer = { id: crypto.randomUUID(), name: '作成順の新しい会話', createdAt: 3_000_000, updatedAt: 3_000_000 };
+    rpcC.threads.push(newer);
+    await fs.writeFile(rolloutOf(homeC, newer, 0), '{"type":"session_meta"}\n');
+    rpcC.asked = 0;
+    const c3 = await memoC.get(LIMIT, loadC);
+    t.ok('作成時刻の順: 新しい会話は先頭のページだけで一覧に入る', rpcC.asked === 1 && shape(c3) === byCreated() && c3.length === TOTAL + 1, String(rpcC.asked));
+
+    // ---- バックエンド: 一覧は更新時刻の順を頼み、覚えの印はこのバックエンドの置き場（env の CODEX_HOME）で取る
+    const rpcB = fakeRpc(created.map(row => ({ ...row })));
+    const { backend: accountBackend } = createCodexBackend({ rpc: rpcB, env: { CODEX_HOME: homeC } });
+    const listed = await accountBackend.listSessions({ limit: LIMIT, strict: true });
+    t.ok('バックエンド: thread/list に sortKey: updated_at と sortDirection: desc を渡す',
+      listed.length === rpcB.threads.length && rpcB.params.every(p => p.sortKey === 'updated_at' && p.sortDirection === 'desc'),
+      JSON.stringify(rpcB.params[0]));
+    rpcB.asked = 0;
+    await accountBackend.listSessions({ limit: LIMIT, strict: true });
+    t.ok('バックエンド: env の CODEX_HOME の rollout が同じなら頼まない（既定の ~/.codex ではなく、この置き場を見る）', rpcB.asked === 0, String(rpcB.asked));
+    await fs.appendFile(filesC.get(created[0].id), '{"type":"event_msg"}\n');
+    await accountBackend.listSessions({ limit: LIMIT, strict: true });
+    t.ok('バックエンド: env の CODEX_HOME の rollout が動けば読み直す', rpcB.asked === 1, String(rpcB.asked));
   } finally {
     await fs.rm(home, { recursive: true, force: true });
   }

@@ -35,7 +35,7 @@ export async function listThreadsOfKinds(rpc, { sourceKinds, now = Date.now, ...
   }
 }
 
-// until(row): その行を含むページまで読んで止める（前回の一覧と同じ行に届いたら、それより古い行は読み直さない。createThreadListMemo）
+// until(row): 読んだ行ごとに呼び、true を返した行を含むページで止める（前回の一覧で読み直す要る行を読み終えたら、それより下は読み直さない。createThreadListMemo）
 export async function listThreads(rpc, { limit = 100, strict = false, until = null, ...params } = {}) {
   const rows = [];
   const seen = new Set();
@@ -122,8 +122,10 @@ export async function codexSessionsStamp(home) {
  * thread/list の結果を limit ごとに覚える。Codex は thread/list のたびに古い rollout まで開き直す（.zst は展開し直す）ので、
  * 一覧の定期の照合（core/session-list.mjs）が毎回全部を頼むと、app-server が CPU とディスクを使い続ける。
  * - stamp（codexSessionsStamp）が前と同じなら、頼まずに前の結果を返す
- * - 動いた thread があるだけ（消えた thread が無く、名前の索引も同じ）なら、前の結果の動いていない行に届いたページで止めて、上に重ねる。
- *   書き足された thread は updatedAt が新しく、動いていない行より上に並ぶので、それより下は前の結果のままでよい
+ * - 動いた thread があるだけ（消えた thread が無く、名前の索引も同じ）なら、前の結果にあって動いた行を全部読み直し、かつ動いていない行に届いた
+ *   ページで止めて、上に重ねる。新しい thread は、更新時刻の順でも作成時刻の順（sortKey を渡さないときの Codex の既定。0.169・0.170 の実機で確認）でも、
+ *   動いていない行より上に並ぶ。前の結果に無かった古い thread が動くと、更新時刻の順では上に来て、作成時刻の順では前の範囲の外のまま。
+ *   どちらの並びでも、止めた所より下は前の結果のままでよい
  * - 消えた thread がある・名前の索引が変わった・maxAgeMs 経った（戻した古い thread など、上の見方で拾えないものを拾い直す）ときは全部を読む
  * load(until) は thread/list を読む（listThreads の until を渡す。null なら全部）。読めない・stamp が取れない・stamp に無い行があるときは覚えない
  */
@@ -143,11 +145,16 @@ export function createThreadListMemo({ stamp, maxAgeMs = 5 * 60_000, maxKeys = 3
       let at = startedAt;
       if (usable) {
         const listed = new Set(hit.rows.map(row => row.id));
-        const still = (row) => listed.has(row.id) && hit.stamp.files.get(row.id) === next.files.get(row.id);
+        const moved = new Set([...listed].filter(id => hit.stamp.files.get(id) !== next.files.get(id)));
         const changed = next.files.size !== hit.stamp.files.size || [...next.files].some(([id, sig]) => hit.stamp.files.get(id) !== sig);
         if (!changed) rows = hit.rows;
         else {
-          const top = await load(still);
+          let reachedStill = false;
+          const top = await load((row) => {
+            moved.delete(row.id);
+            if (listed.has(row.id) && hit.stamp.files.get(row.id) === next.files.get(row.id)) reachedStill = true;
+            return reachedStill && moved.size === 0;
+          });
           const seen = new Set(top.map(row => row.id));
           rows = [...top, ...hit.rows.filter(row => !seen.has(row.id))].slice(0, limit);
         }

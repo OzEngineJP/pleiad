@@ -1116,11 +1116,14 @@ const LIST_SOURCE_KINDS = ['cli', 'vscode', 'exec', 'appServer', 'unknown'];
 const codexOrigins = createCodexOrigins();
 
 /** thread/list。sourceKinds を知らない版の app-server は、拒まれたら付けずにもう一度頼む（core/backends/codex-list.mjs） */
+// sortKey を渡さないと Codex は作成時刻の順に返す（0.169・0.170 の実機で確認）。一覧は更新時刻で並べ、読み足した古い行を残す境目
+// （core/session-list.mjs の floor）も「浅い読みは更新の新しい順」を前提にするので、更新時刻の順を頼む
 function listCodexThreads({ limit, strict, until = null }) {
-  return listThreadsOfKinds(rpc, { limit, strict, until, sortDirection: "desc", sourceKinds: LIST_SOURCE_KINDS });
+  return listThreadsOfKinds(rpc, { limit, strict, until, sortKey: "updated_at", sortDirection: "desc", sourceKinds: LIST_SOURCE_KINDS });
 }
-// 一覧の定期の照合が読み直さないよう、読んだ thread/list を rollout の形と一緒に覚える（core/backends/codex-list.mjs）
-const threadListMemo = createThreadListMemo({ stamp: () => codexSessionsStamp(codexDefaultHome()) });
+// 一覧の定期の照合が読み直さないよう、読んだ thread/list を rollout の形と一緒に覚える（core/backends/codex-list.mjs）。
+// 見るのはこのバックエンドの app-server が読む置き場（アカウントの env の CODEX_HOME。無ければ既定）
+const threadListMemo = createThreadListMemo({ stamp: () => codexSessionsStamp(env?.CODEX_HOME || codexDefaultHome()) });
 
 /** Thread -> バックエンド共通のセッション行。時刻は秒ではなく**ミリ秒**（スキーマの int64）。 */
 function toRow(t) {
