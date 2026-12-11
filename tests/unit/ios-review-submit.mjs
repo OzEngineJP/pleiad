@@ -44,15 +44,21 @@ function localizationResource(loc) {
   return { type: 'appStoreVersionLocalizations', id: loc.id, attributes: { locale: loc.locale, whatsNew: loc.whatsNew } };
 }
 
-function itemResource(item) {
+// 本物の API は include を付けた関係だけ data を返す（OpenAPI spec で relationships の data は必須ではない）
+function itemResource(item, include) {
+  const withVersion = (include ?? '').split(',').includes('appStoreVersion');
   return { type: 'reviewSubmissionItems', id: item.id, attributes: { state: item.state ?? 'READY_FOR_REVIEW' }, relationships: {
-    ...(item.versionId ? { appStoreVersion: { data: { type: 'appStoreVersions', id: item.versionId } } } : {}),
+    ...(item.versionId && withVersion ? { appStoreVersion: { data: { type: 'appStoreVersions', id: item.versionId } } } : {}),
   } };
 }
 
-function submissionResource(submission) {
+function submissionResource(submission, include) {
+  const withVersion = (include ?? '').split(',').includes('appStoreVersionForReview');
+  const versionId = submission.versionId ?? submission.items?.[0]?.versionId;
   return { type: 'reviewSubmissions', id: submission.id, attributes: {
     platform: 'IOS', state: submission.state, submittedDate: submission.submittedDate ?? null,
+  }, relationships: {
+    ...(versionId && withVersion ? { appStoreVersionForReview: { data: { type: 'appStoreVersions', id: versionId } } } : {}),
   } };
 }
 
@@ -89,7 +95,19 @@ function fakeAsc(initial) {
     match = url.pathname.match(/^\/v1\/apps\/([^/]+)\/reviewSubmissions$/);
     if (req.method === 'GET' && match) {
       const wanted = url.searchParams.get('filter[state]')?.split(',');
-      return send(200, { data: state.submissions.filter((s) => !wanted || wanted.includes(s.state)).map(submissionResource) });
+      const include = url.searchParams.get('include');
+      const all = state.submissions.filter((s) => !wanted || wanted.includes(s.state));
+      const limit = Number(url.searchParams.get('limit') ?? 200);
+      const page = Number(url.searchParams.get('page') ?? 1);
+      const start = (page - 1) * limit;
+      const data = all.slice(start, start + limit).map((s) => submissionResource(s, include));
+      let links = {};
+      if (start + limit < all.length) {
+        const nextParams = new URLSearchParams(url.searchParams);
+        nextParams.set('page', String(page + 1));
+        links = { next: `http://${req.headers.host}${url.pathname}?${nextParams}` };
+      }
+      return send(200, { data, links });
     }
     if (req.method === 'GET' && url.pathname === '/v1/builds') {
       let builds = state.builds.filter((b) => b.appId === url.searchParams.get('filter[app]'));
@@ -111,7 +129,7 @@ function fakeAsc(initial) {
       return detail ? send(200, { data: detailResource(detail) }) : send(404, { errors: [{ status: '404', code: 'NOT_FOUND', detail: 'No review detail' }] });
     }
     match = url.pathname.match(/^\/v1\/reviewSubmissions\/([^/]+)\/items$/);
-    if (req.method === 'GET' && match) return send(200, { data: (submission(match[1])?.items ?? []).map(itemResource) });
+    if (req.method === 'GET' && match) return send(200, { data: (submission(match[1])?.items ?? []).map((item) => itemResource(item, url.searchParams.get('include'))) });
     match = url.pathname.match(/^\/v1\/reviewSubmissions\/([^/]+)$/);
     if (req.method === 'GET' && match) return send(200, { data: submissionResource(submission(match[1])) });
 
@@ -468,6 +486,30 @@ export default async function (t) {
       const { result } = await runCase(state, args(['--whats-new-file', notesFile]), key);
       t.ok('API の失敗は Apple の code/detail を出して止まる',
         result.code === 1 && result.log.includes('code=ENTITY_ERROR.ATTRIBUTE') && result.log.includes('versionString is invalid'), JSON.stringify(result));
+    }
+    // 完了提出はあるが対象の版が無い: 見た提出と項目の形をログに出して止まる
+    {
+      const state = baseState();
+      state.versions.push(targetVersion('PENDING_DEVELOPER_RELEASE', 'build-old'));
+      state.submissions.push({ id: 'sub-other', state: 'COMPLETE', submittedDate: '2026-12-10T00:00:00Z', items: [{ id: 'item-other', versionId: 'v-other', state: 'READY_FOR_REVIEW' }] });
+      const { result, fake } = await runCase(state, args(['--whats-new-file', notesFile, '--reject-pending-release']), key);
+      t.ok('完了提出に見つからなければ、見た提出の件数と各項目の id・state・関係を出して止まる',
+        result.code === 1 && result.log.includes('Completed review submissions read: 1')
+          && result.log.includes('submission sub-other') && result.log.includes('item item-other')
+          && result.log.includes('appStoreVersion=v-other') && fake.writes.length === 0, JSON.stringify(result));
+    }
+
+    // 完了提出が 1 ページに収まらなくても、次のページまで探す
+    {
+      const state = baseState();
+      state.versions.push(targetVersion('PENDING_DEVELOPER_RELEASE', 'build-old'));
+      state.reviewDetails['v-target'] = completeDetail('rd-target');
+      state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: 'old notes' }];
+      for (let i = 0; i < 200; i++) state.submissions.push({ id: `sub-old-${i}`, state: 'COMPLETE', submittedDate: '2026-11-01T00:00:00Z', items: [] });
+      state.submissions.push({ id: 'sub-approved', state: 'COMPLETE', submittedDate: '2026-12-10T00:00:00Z', items: [{ id: 'item-approved', versionId: 'v-target' }] });
+      const { result, fake } = await runCase(state, args(['--build', '6995', '--whats-new-file', notesFile, '--reject-pending-release']), key);
+      t.ok('完了提出が 200 件を超えても links.next をたどって対象の項目を見つける',
+        result.code === 0 && fake.writes.some((w) => w.method === 'PATCH' && w.path === '/v1/reviewSubmissionItems/item-approved'), JSON.stringify(result));
     }
   } finally {
     fs.rmSync(notesDir, { recursive: true, force: true });
