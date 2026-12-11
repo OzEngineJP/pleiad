@@ -137,6 +137,8 @@ const SUITES = [
   './unit/host-connection.mjs',
   // 複数ホストの口切替・デスクトップ口・解決・承認分離・HTTP 中継（web/desktop-host-transport.mjs・web/host-router.mjs）
   './unit/multi-host-router.mjs',
+  // ほかのホストの会話の書く操作を、そのホストへ送る（手元のデータを書き換えない。web/host-router.mjs と各口）
+  './unit/remote-write-targets.mjs',
   // 入力欄の作業場所ポップのホスト一覧・メイン変更の 3 点の連動（web/workspace-hosts.mjs）
   './unit/workspace-hosts.mjs',
   // 本物の hostCapabilities 経由の childHosts 往復・古いホスト表示・新規 0 台・会話ごとの状態分離（web/workspace-place.mjs）

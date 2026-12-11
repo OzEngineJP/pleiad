@@ -60,11 +60,16 @@ export function createSideToolOperations({ request, deviceOperating }) {
       // The shared hooks settings sheet still uses the legacy request contract.
       hookRequest: (command, args) => request(command, args),
     },
+    // 残す・退避・捨てるは、一覧を読んだ会話（sessionId）を宛先に付ける。ルーターがその会話のホストへ送る
+    // （worktree の id は短いので、別のホストに同じ id があっても手元を消さない。サーバーは知らない sessionId を捨てる）。
+    // 下書きの分けは、会話が無いので下書きのホスト（hostId）を宛先にする
     worktrees: {
-      split: ({ sessionId, cwd }) => request('worktreeSplit', { ...(sessionId ? { sessionId } : {}), cwd }),
-      keep: (id, kept) => request('worktreeKeep', { id, kept }),
-      archive: (row) => request('worktreeArchive', { id: row.id }),
-      discard: (row) => request('worktreeDiscard', { id: row.id }),
+      split: ({ sessionId, cwd, hostId }) => request('worktreeSplit', {
+        ...(sessionId ? { sessionId } : {}), cwd, ...(!sessionId && hostId ? { hostId } : {}),
+      }),
+      keep: (id, kept, sessionId) => request('worktreeKeep', { id, kept, ...(sessionId ? { sessionId } : {}) }),
+      archive: (row, sessionId) => request('worktreeArchive', { id: row.id, ...(sessionId ? { sessionId } : {}) }),
+      discard: (row, sessionId) => request('worktreeDiscard', { id: row.id, ...(sessionId ? { sessionId } : {}) }),
       restore: (sessionId, ref) => request('worktreeRestore', { ...(sessionId ? { sessionId } : {}), ref }),
     },
   };
@@ -108,11 +113,12 @@ export function createPageRequestHandler({
         return here() && jump(request.event ?? {}, sessionId);
       case 'worktree': {
         const { action, id, kept, row, ask, ref } = request;
-        if (action === 'keep' && typeof id === 'string') { await worktrees.keep(id, kept === true); return true; }
+        // 残す・退避・捨てるは、頼んだページの会話のホストへ（ほかのホストの会話の頼みで手元の同じ id を触らない）
+        if (action === 'keep' && typeof id === 'string') { await worktrees.keep(id, kept === true, sessionId); return true; }
         if (action === 'ask' && row && knownSession(row.mergeSessionId)) return worktrees.ask(row);
         if (action === 'unask' && knownSession(ask?.sessionId) && typeof ask.messageId === 'string') return worktrees.unask(ask);
-        if (action === 'archive' && typeof row?.id === 'string') return worktrees.archive(row);
-        if (action === 'discard' && typeof row?.id === 'string') return worktrees.discard(row);
+        if (action === 'archive' && typeof row?.id === 'string') return worktrees.archive(row, sessionId);
+        if (action === 'discard' && typeof row?.id === 'string') return worktrees.discard(row, sessionId);
         if (action === 'restore' && row && (ref == null || typeof ref === 'string')) return worktrees.restore(row, ref, sessionId);
         throw new Error('unavailable');
       }
@@ -124,11 +130,12 @@ export function createPageRequestHandler({
 
 /** Reserve the returned directory for the conversation that started the split. */
 export async function startConversationWorktree({
-  split, sessionId, cwd, draft, currentSession, currentDraft, reserve, applyDirectory, setError, refresh,
+  split, sessionId, cwd, hostId = null, draft, currentSession, currentDraft, reserve, applyDirectory, setError, refresh,
 }) {
   const visible = () => currentSession() === sessionId && (sessionId || currentDraft() === draft);
   try {
-    const result = await split({ sessionId, cwd });
+    // hostId: 下書きの作業場所のホスト（会話が無いときだけ使う。会話があれば会話のホストへ送る）
+    const result = await split({ sessionId, cwd, ...(hostId && hostId !== 'local' ? { hostId } : {}) });
     const target = sessionId ?? draft.sessionId;
     if (target) await reserve({ cwd: result.cwd, worktreePending: false }, target);
     else {

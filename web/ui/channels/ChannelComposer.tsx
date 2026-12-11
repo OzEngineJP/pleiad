@@ -587,7 +587,9 @@ export function createThreadComposer(createRoot: MountRoot, {
     say('');
     let taken: Loose | null = null;
     try {
-      if (host.botEnablement && !await host.botEnablement.request(input)) return;
+      // 「bot を使う」の確認は、見ているチャンネルのホストの設定で（ほかのホストのチャンネルへの投稿で、この PC の bot を ON にしない）
+      const enablement = host.botEnablementOn ? host.botEnablementOn(host.viewHostId?.() ?? 'local') : host.botEnablement;
+      if (enablement && !await enablement.request(input)) return;
       if ((draftKey ?? '') !== owner) return;
       taken = takeSent(version);
       await onSend({ ...body, ...(confirmedWake ? { confirmedWake } : {}), clientId, ...(at ? { at } : {}) });

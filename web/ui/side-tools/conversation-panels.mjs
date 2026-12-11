@@ -78,6 +78,7 @@ export function createConversationPanels(dependencies) {
       refreshInfo: force => refreshContextInfo({ force }), openSettings: openContextPage, labelOf,
       isRunning: () => Boolean(state.current && state.runningIds.has(state.current)),
       askReview: draftReview, openAccount: options => claudeAccounts.open(options),
+      remoteHost: remoteContextHost, openRemote: openRemoteSettings,
     },
     previewConfirmation: { getPrefs: () => state.prefs, openSettings: () => dependencies.settingsConnection.openPreviewSettings() },
     browserOptions: {
@@ -198,9 +199,19 @@ export function createConversationPanels(dependencies) {
    * 行き先の道筋は [folder, 絶対パスの符号化]（web/ui/frame/AppFrame.tsx が帯の範囲に読む）
    */
   function openContextPage(target) {
+    // ほかの PC の会話: 設定の窓はこの PC の設定なので、向こうのフォルダーで開かない（この PC に知らないフォルダーの設定ができる）。
+    // その PC の画面を開く口（設定 › リモートの「開く」）へ案内する
+    if (remoteContextHost()) return openRemoteSettings();
     const { page = 'instructions', folder = null } = typeof target === 'string' || target === null || target === undefined ? { folder: target } : target;
     return dependencies.settingsConnection.openSettings(page, folder ? ['folder', encodeURIComponent(folder)] : []);
   }
+  /** 開いている会話がほかの PC のものなら、その PC の名前（分からなければ「ほかの PC」）。手元の会話は null */
+  function remoteContextHost() {
+    const hostId = dependencies.currentHostId?.() ?? 'local';
+    if (!hostId || hostId === 'local') return null;
+    return hostStartup?.capabilitiesFor?.(hostId)?.hostName || t('sessionContext.remote.otherPc');
+  }
+  function openRemoteSettings() { return dependencies.settingsConnection.openSettings('remote'); }
 
   /** 頭の行の右の欄のボタンと「…」の点を描き直す。会話が替わったとき・読み込み記録が届いたとき */
   function paintHeaderEntries() {
@@ -248,8 +259,11 @@ export function createConversationPanels(dependencies) {
 
   /** worktree を作り、次のターンの作業場所に予約する（下書きなら作業場所をそれにする） */
   function startWorktree() {
+    // 下書き（会話がまだ無い）の作業場所がほかのホストのフォルダーなら、そのホストで分ける（chat-attachments の applyCwd が cwdHost を添える）。
+    // 手元のフォルダーなら今までどおり手元（会話があれば、会話のホストへ送る）
+    const draftHost = !state.current && state.draft?.cwd && state.draft.cwd === state.cwd ? state.draft.cwdHost ?? 'local' : 'local';
     return panels.startWorktree({
-      sessionId: state.current, cwd: state.cwd, draft: state.draft, currentDraft: () => state.draft,
+      sessionId: state.current, cwd: state.cwd, hostId: draftHost, draft: state.draft, currentDraft: () => state.draft,
       reserve: reserveSettings, applyDirectory: applyCwd, refresh: refreshWorktree,
       setError: error => { $('settingsError').textContent = error ? t('worktree.splitFailed', { error: error.message }) : ''; },
     });

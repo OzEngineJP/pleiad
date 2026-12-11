@@ -94,7 +94,7 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   stopped: null | { by: Author, at: number },           // [止める]。人が次に書くまで新しく起こさない
  *   origin?: { channelId: string, threadId: string },     // bot が自分のスレッドからチャンネルの流れへ @ を書いて新しくできたスレッドの、起こした元。[止める] は origin で結ばれた派生のスレッドにも届く
  *   status?: string,                                      // 一時チャットのスレッドの利用者の状態（会話の status と同じ器。60 字まで）。チャンネルのスレッドでは前の版の値で、読み替えた後は読まない
- *   statusId?: string,                                    // チャンネル（一時チャット・DM を除く）のスレッドの状態。ワークスペースの状態の組の id、'archive' はアーカイブ、無い = 状態なし
+ *   statusId?: string,                                    // チャンネル（一時チャット・DM を除く）のスレッドの状態。そのチャンネルの状態の組の id、'archive' はアーカイブ、無い = 状態なし
  *   prevStatusId?: string,                                // アーカイブする前の状態（戻すときの行き先。無い = 状態なし）
  *   statusAt?: number,                                    // 状態を変えた時刻（ボードの「最後の動き」の並び）
  *   readAt?: number,                                      // このスレッドを読んだ時刻（脇の行の未読。進める向きにだけ動く）

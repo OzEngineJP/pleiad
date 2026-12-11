@@ -418,7 +418,7 @@ export const DATA_WRITES = [
   ] },
   { file: 'core/channels/store.mjs', sites: 3, targets: [
     { name: 'channels/index.json', limit: 'チャンネル・DM の定義と既読の印（channels と reads）。チャンネルを作るのは人と AI で、件数の上限はコードに無いが、通常は数個から数十', reason: '設定の台帳。投稿は入れない（投稿は下の追記ログ）' },
-    { name: 'channels/thread-statuses.json', limit: 'ワークスペースごとのスレッドの状態の組（組はユーザーが数個作る）と、読み替えの印の数 1 つ', reason: '設定の台帳。数十行以下。index.json の外に置く（前の版が index.json を書き直しても消えないように）。変更のときだけ丸ごと書く' },
+    { name: 'channels/thread-statuses.json', limit: 'チャンネルごとのスレッドの状態の組（チャンネルの数。組の中の状態は 100 個まで）と、前の版のワークスペースごとの組（読むだけ）と、読み替えの印の数 1 つ', reason: '設定の台帳。チャンネルの数に比例し、チャンネルを消すと組も消す。index.json の外に置く（前の版が index.json を書き直しても消えないように）。変更のときだけ丸ごと書く' },
     { name: 'channels/<channelId>.jsonl', limit: '投稿・編集・削除・リアクションの操作の数（1 行 1 操作）', reason: 'チャンネルの正本。追記だけで、1 投稿の保存が 1 行の追記。読むときに畳む', appendOnly: true },
   ] },
   { file: 'core/memory/store.mjs', sites: 2, targets: [

@@ -1,7 +1,7 @@
 // デスクトップ版の端末の窓（docs/specs/remote-relay.md）。main プロセスで動く。
 // ホスト一覧・ペアリング・埋め込みプロキシ管理は desktop/remote-hosts.cjs へ分離した。
-// U-5-1: Plus のクラウド窓・Plus の PC の別窓・ジャンプリスト・Dock メニュー・--remote-hosts 引数は撤去済み。
-// 自分の中継だけ（via: 'own'）の利用者が U-4-3 混合一覧から開けないため、その代替入口の窓（openHost）だけは当面残す。
+// U-5-1 の 1 画面化は保ちつつ、分離が安定するまでの移行措置として、設定の「開く」から Plus・自前の中継・クラウドのホストを別窓で開く。
+// Plus ブラウザーの浮遊窓・ジャンプリスト・Dock メニュー・--remote-hosts 引数は撤去したまま。
 const path = require('node:path');
 const os = require('node:os');
 const { t } = require('./i18n.cjs');
@@ -143,8 +143,8 @@ function createRemoteWindows(deps) {
   function focus(win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
 
   /**
-   * 自分の中継（via === 'own'）のホスト用のフォールバック窓を開く。
-   * Pleiad Plus / クラウドのホストの別窓は撤去済みのため、via === 'own' 以外は拒否する。
+   * ホスト用のフォールバック窓を開く（移行措置。1 画面の分離が安定したら外す）。
+   * 人が設定から開いたときなので、クラウドのホストなら起こして許可を済ませてから開く。
    */
   async function openHost(hostId, opts = {}) {
     const sessionId = typeof opts?.sessionId === 'string' && opts.sessionId && opts.sessionId.length <= 200 ? opts.sessionId : null;
@@ -156,20 +156,18 @@ function createRemoteWindows(deps) {
       return;
     }
     if (opening.has(hostId)) return opening.get(hostId);
-    const run = createHostWindow(hostId, sessionId).finally(() => opening.delete(hostId));
+    const run = createHostWindow(hostId, sessionId, { cloud: opts?.cloud === true }).finally(() => opening.delete(hostId));
     opening.set(hostId, run);
     return run;
   }
 
-  async function createHostWindow(hostId, sessionId = null) {
+  async function createHostWindow(hostId, sessionId = null, { cloud = false } = {}) {
     const d = await hosts.device();
+    // クラウドと分かるときだけ起こす。自前の中継や Plus の PC では Plus のクラウド状態を尋ねず、失敗や遅さで窓開きを邪魔しない
+    if (cloud || hosts.isCloudHost(hostId)) await hosts.ensureCloudHost(hostId, { wake: true });
     const proxy = await d.open(hostId);
     const via = proxy.link.via ?? 'own';
     const closeProxy = () => (hosts.hasEmbeddedOwner(hostId) ? Promise.resolve() : d.close(hostId).catch(() => {}));
-    if (via !== 'own') {
-      await closeProxy();
-      throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unsupported' });
-    }
     let rec;
     try { rec = (await d.list()).find(h => h.hostId === hostId && (h.via ?? 'own') === via); }
     catch (e) { await closeProxy(); throw e; }

@@ -1,5 +1,6 @@
 // スレッドの状態の組（core/channels/thread-statuses.mjs・web/channels/thread-statuses.mjs と service.mjs の読み替え）。
 // 前の版のフォルダー（threadFolders）・アーカイブ・スレッドの状態の名前（status）を、読み込みのときに新しい形へ読み替え、何も失わないことを確かめる。
+// 組はチャンネルごと。前の版のワークスペースに 1 組の組は、そのチャンネルで直すまで見せ、書き換えずに残すことも確かめる。
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,7 +9,7 @@ import { applyStatusAction, planStatusMigration } from '../../core/channels/thre
 import { isReservedStatusName, restoreTargetOf, statusIdOf } from '../../web/channels/thread-statuses.mjs';
 
 export const name = 'channels-thread-statuses';
-export const title = 'スレッドの状態の組: 前の版のフォルダー・アーカイブの読み替えと組の操作';
+export const title = 'スレッドの状態の組: チャンネルごとの組・前の版のフォルダー・アーカイブの読み替えと組の操作';
 
 const HUMAN = { kind: 'human' };
 const BOT = { kind: 'bot', botId: 'b_owl' };
@@ -39,36 +40,44 @@ export default async function (t) {
   t.ok('同じ id がまだある・アーカイブの id は戻せない', throwsInvalid(() => applyStatusAction(back, 'restoreStatus', del.removed))
     && throwsInvalid(() => applyStatusAction([], 'restoreStatus', { status: { id: 'archive', name: 'x' }, index: 0 })));
 
-  // ---- 読み替えの計画（純粋）
+  // ---- 読み替えの計画（純粋）。組はチャンネルごと。前の版のワークスペースの組（'' の鍵）が見えているチャンネルは、そこから同じ id で始める
+  const legacyPersonal = [{ id: 's_old', name: 'あとで' }];
+  const legacySets = { '': legacyPersonal };
   const plan = planStatusMigration({
     channels: [
       { id: 'c_b', name: 'beta', createdAt: 2, threadFolders: { folders: [{ id: 'f_b1', name: 'レビュー' }, { id: 'f_b2', name: 'アーカイブ' }],
         groups: { root: ['t_b0'], f_b1: ['t_b1'], f_b2: ['t_b2'], archive: ['t_b3', 't_b1'] }, restore: { t_b3: { folderId: 'f_b1' } } } },
-      { id: 'c_a', name: 'alpha', createdAt: 1, threadFolders: { folders: [{ id: 'f_a1', name: ' レビュー ' }, { id: 'f_a2', name: '進行中' }],
+      { id: 'c_a', name: 'alpha', createdAt: 1, threadFolders: { folders: [{ id: 'f_a1', name: ' レビュー ' }, { id: 'f_a2', name: '進行中' }, { id: 'f_a9', name: 'レビュー' }],
         groups: { root: [], f_a1: ['t_a1'], f_a2: [], archive: ['t_a3'] }, restore: { t_a3: { folderId: 'gone' } } } },
       { id: 'c_t', name: 'team', createdAt: 3, workspaceId: 'w_team', threadFolders: { folders: [{ id: 'f_a1', name: 'レビュー' }], groups: { f_a1: ['t_t1'] } } },
+      { id: 'c_z', name: 'zeta', createdAt: 4 },
     ],
     states: [
       { channelId: 'c_a', threadId: 't_a4', status: 'あとで' },
       { channelId: 'c_a', threadId: 't_a1', status: 'あとで' },
       { channelId: 'c_b', threadId: 't_b5', status: 'あとで', statusId: 'already' },
     ],
-    sets: {},
-    keyOf: (c) => c.workspaceId ?? '',
+    sets: legacySets,
+    seedOf: (c) => legacySets[c.id] ?? legacySets[c.workspaceId ?? ''] ?? [],
   });
-  const personal = plan.sets[''];
+  const alpha = plan.sets.c_a ?? [];
+  const beta = plan.sets.c_b ?? [];
   const patchOf = (threadId) => plan.patches.find((p) => p.threadId === threadId);
-  t.ok('同じワークスペースの同じ名前のフォルダーは 1 つにまとめ、名前の順で先のチャンネルの id を使う',
-    personal.map((x) => x.name).join() === 'レビュー,進行中,アーカイブ（フォルダー）,あとで' && personal[0].id === 'f_a1', JSON.stringify(personal));
-  t.ok('別のワークスペースは別の組（id がぶつかれば新しい id）', plan.sets.w_team.length === 1 && plan.sets.w_team[0].name === 'レビュー' && plan.sets.w_team[0].id !== 'f_a1'
-    && patchOf('t_t1').statusId === plan.sets.w_team[0].id);
-  t.ok('フォルダーのスレッドはその状態へ。直下は状態なしのまま', patchOf('t_a1').statusId === 'f_a1' && patchOf('t_b1').statusId === 'f_a1' && !patchOf('t_b0'));
-  t.ok('固定の名前のフォルダーは名前を添えて残す', patchOf('t_b2').statusId === personal.find((x) => x.name === 'アーカイブ（フォルダー）').id);
-  t.ok('アーカイブは archive へ。戻り先のフォルダーが分かれば覚える', patchOf('t_b3').statusId === 'archive' && patchOf('t_b3').prevStatusId === 'f_a1'
+  t.ok('フォルダーはそのチャンネルの組の状態になる（同じチャンネルの同じ名前は 1 つにまとめ、ほかのチャンネルとは混ぜない）',
+    alpha.map((x) => x.name).join() === 'あとで,レビュー,進行中' && beta.map((x) => x.name).join() === 'あとで,レビュー,アーカイブ（フォルダー）'
+    && alpha[1].id === 'f_a1' && beta[1].id === 'f_b1', JSON.stringify(plan.sets));
+  t.ok('チャンネルの組は、今見えている前の版のワークスペースの組から同じ id で始める。前の版の組は変えない',
+    alpha[0].id === 's_old' && beta[0].id === 's_old' && JSON.stringify(plan.sets['']) === JSON.stringify(legacyPersonal) && JSON.stringify(legacySets['']) === JSON.stringify(legacyPersonal));
+  t.ok('別のワークスペースのチャンネルも自分の組（id がほかの組とぶつかれば新しい id）', plan.sets.c_t?.length === 1 && plan.sets.c_t[0].name === 'レビュー' && plan.sets.c_t[0].id !== 'f_a1'
+    && patchOf('t_t1').statusId === plan.sets.c_t[0].id && !('w_team' in plan.sets));
+  t.ok('読み替えるものの無いチャンネルには組を作らない', !('c_z' in plan.sets));
+  t.ok('フォルダーのスレッドはそのチャンネルの状態へ。直下は状態なしのまま', patchOf('t_a1').statusId === 'f_a1' && patchOf('t_b1').statusId === 'f_b1' && !patchOf('t_b0'));
+  t.ok('固定の名前のフォルダーは名前を添えて残す', patchOf('t_b2').statusId === beta.find((x) => x.name === 'アーカイブ（フォルダー）')?.id);
+  t.ok('アーカイブは archive へ。戻り先のフォルダーが分かれば覚える', patchOf('t_b3').statusId === 'archive' && patchOf('t_b3').prevStatusId === 'f_b1'
     && patchOf('t_a3').statusId === 'archive' && !('prevStatusId' in patchOf('t_a3')));
-  t.ok('前の版の画面と同じく、先に載った器（フォルダー）が勝つ', patchOf('t_b1').statusId === 'f_a1');
-  t.ok('フォルダーの無いスレッドの状態の名前は、同じ名前の状態になる。フォルダーの方が強い',
-    patchOf('t_a4').statusId === personal.find((x) => x.name === 'あとで').id && patchOf('t_a1').statusId === 'f_a1');
+  t.ok('前の版の画面と同じく、先に載った器（フォルダー）が勝つ', patchOf('t_b1').statusId === 'f_b1');
+  t.ok('フォルダーの無いスレッドの状態の名前は、そのチャンネルに見えている同じ名前の状態になる。フォルダーの方が強い',
+    patchOf('t_a4').statusId === 's_old' && patchOf('t_a1').statusId === 'f_a1');
   t.ok('新しい欄を持つスレッドは書き換えない', !patchOf('t_b5'));
 
   // ---- 本物の保存で: 前の版の index.json とスレッドの状態の名前を、起動の読み込みで読み替える
@@ -114,7 +123,7 @@ export default async function (t) {
     try { await flaky.start(); } finally { console.error = quiet; }
     const half = JSON.parse(await fs.readFile(statusFile, 'utf8'));
     t.ok('1 件でも書けなければ印を書かない（組は書く）', !failOnce && half.threadStatusVersion === 0
-      && half.threadStatuses['']?.map((x) => x.name).join() === '作業中,あとで', JSON.stringify(half));
+      && half.threadStatuses[a]?.map((x) => x.name).join() === '作業中,あとで' && !('' in half.threadStatuses), JSON.stringify(half));
     await flaky.close();
 
     const second = createChannelService({ dir, now: () => ++clock, listBots: () => [] });
@@ -152,5 +161,76 @@ export default async function (t) {
     await fourth.close();
   } finally {
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
+  }
+
+  // ---- 状態の組はチャンネルごと。前の版のワークスペースに 1 組の組は、そのチャンネルで直すまでそのまま見せる（移し替えない）
+  const tmp2 = await fs.mkdtemp(path.join(os.tmpdir(), 'channels-thread-statuses-own-'));
+  const dir2 = path.join(tmp2, 'channels');
+  const statusFile2 = path.join(dir2, 'thread-statuses.json');
+  const events = [];
+  const open = async () => {
+    const s = createChannelService({ dir: dir2, now: () => ++clock, emit: (e) => events.push(e), listBots: () => [] });
+    await s.start();
+    return s;
+  };
+  try {
+    let svc = await open();
+    const p = (await svc.create({ name: 'pleiad-dev' }, HUMAN)).id;
+    const d = (await svc.create({ name: 'design' }, HUMAN)).id;
+    const madeFile = JSON.parse(await fs.readFile(statusFile2, 'utf8'));
+    t.ok('新しいチャンネルは空の組（状態なしとアーカイブだけ）から始まる', (await svc.get({ channelId: p })).threadStatuses.length === 0
+      && Array.isArray(madeFile.threadStatuses[p]) && madeFile.threadStatuses[p].length === 0, JSON.stringify(madeFile));
+    const rootIn = async (channelId, text) => {
+      const id = (await svc.post({ channelId, text }, HUMAN)).id;
+      await svc.post({ channelId, threadId: id, text: '返信' }, BOT);
+      return id;
+    };
+    const pr = await rootIn(p, 'p の根');
+    const dr = await rootIn(d, 'd の根');
+    const dr2 = await rootIn(d, 'd の根 2');
+    await svc.close();
+
+    // 前の版の形: チャンネルの組は無く、ワークスペースに 1 組（個人のワークスペースは ''）
+    const legacySet = [{ id: 's_rev', name: 'レビュー' }, { id: 's_wait', name: '保留', icon: '⏸' }];
+    await fs.writeFile(statusFile2, JSON.stringify({ version: 1, threadStatuses: { '': legacySet }, threadStatusVersion: 1 }));
+    svc = await open();
+    const setText = async (channelId) => (await svc.get({ channelId })).threadStatuses.map((s) => [s.id, s.name, s.icon ?? ''].join(':')).join();
+    const legacyText = 's_rev:レビュー:,s_wait:保留:⏸';
+    t.ok('チャンネルの組が無ければ、前の版のワークスペースの組をそのまま見せる', await setText(p) === legacyText && await setText(d) === legacyText);
+    await svc.setThreadStatus({ channelId: p, threadId: pr, statusId: 's_rev' }, HUMAN);
+    await svc.setThreadStatus({ channelId: d, threadId: dr, statusId: 's_rev' }, HUMAN);
+    await svc.setThreadStatus({ channelId: d, threadId: dr2, statusId: 's_wait' }, HUMAN);
+
+    events.length = 0;
+    await svc.organizeThreads({ channelId: d, action: 'setStatusIcon', statusId: 's_wait', icon: '🧊' });
+    t.ok('あるチャンネルで直すと、そのチャンネルの組だけが変わる（今見えている組を同じ id で写す）',
+      await setText(d) === 's_rev:レビュー:,s_wait:保留:🧊' && await setText(p) === legacyText);
+    const edited = JSON.parse(await fs.readFile(statusFile2, 'utf8'));
+    t.ok('前の版のワークスペースの組は書き換えずに残す（古い版に戻しても今までの列が出る）',
+      JSON.stringify(edited.threadStatuses['']) === JSON.stringify(legacySet) && !(p in edited.threadStatuses) && edited.threadStatuses[d]?.length === 2, JSON.stringify(edited));
+    t.ok('配り直すのは直したチャンネルだけ', events.filter((e) => e.type === 'channelsChanged').map((e) => e.channel?.id).join() === d);
+
+    const statusOf = async (channelId, threadId) => (await svc.threadIndex({ channelId, all: true })).threads.find((r) => r.threadId === threadId)?.statusId;
+    const del = await svc.organizeThreads({ channelId: d, action: 'deleteStatus', statusId: 's_rev' });
+    t.ok('消すと、そのチャンネルのスレッドだけが状態なしになる（ほかのチャンネルの組とスレッドはそのまま）',
+      !await statusOf(d, dr) && await statusOf(d, dr2) === 's_wait' && await statusOf(p, pr) === 's_rev' && await setText(p) === legacyText
+      && del.changed.removed.threads.map((x) => `${x.channelId}/${x.threadId}`).join() === `${d}/${dr}`);
+    // 元に戻す: ほかのチャンネルのスレッドを渡されても触らない
+    await svc.setThreadStatus({ channelId: p, threadId: pr, statusId: 'none' }, HUMAN);
+    await svc.organizeThreads({ channelId: d, action: 'restoreStatus', ...del.changed.removed, threads: [...del.changed.removed.threads, { channelId: p, threadId: pr }] });
+    t.ok('元に戻すと、そのチャンネルのスレッドだけが戻る', await statusOf(d, dr) === 's_rev' && !await statusOf(p, pr) && await setText(d) === 's_rev:レビュー:,s_wait:保留:🧊');
+
+    const made = await svc.setThreadStatus({ channelId: p, threadId: pr, status: '確認待ち' }, BOT);
+    t.ok('名前で付けて新しく作る状態も、そのチャンネルの組だけに入る（前の組の続きに足す）',
+      await setText(p) === `${legacyText},${made.statusId}:確認待ち:` && !(await setText(d)).includes('確認待ち') && await statusOf(p, pr) === made.statusId);
+
+    await svc.archive({ channelId: d, on: true }, HUMAN);
+    await svc.deleteChannel({ channelId: d }, HUMAN);
+    const gone = JSON.parse(await fs.readFile(statusFile2, 'utf8'));
+    t.ok('チャンネルを消すと、その組も消える（ほかのチャンネルの組と前の版の組は残す）',
+      !(d in gone.threadStatuses) && gone.threadStatuses[p]?.length === 3 && JSON.stringify(gone.threadStatuses['']) === JSON.stringify(legacySet), JSON.stringify(gone));
+    await svc.close();
+  } finally {
+    await fs.rm(tmp2, { recursive: true, force: true }).catch(() => {});
   }
 }

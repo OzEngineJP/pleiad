@@ -2,7 +2,8 @@
 // チャンネルのボード（docs/design-system.md「チャンネルのボード」・モック channel-timeline-ux）を実ブラウザーで確かめる:
 // ［投稿｜ボード］で入れ替わる／列のカードを掴んで別の列へ置くと状態が変わる（channels.organizeThreads に届く）／
 // 縦の一覧では元の場所を置くまで残し、置いた後に閉じる／Esc で取りやめる／状態の削除を元に戻せる／
-// 表示（ボード・縦・節の開閉）を再読み込みの後も覚える／360 幅は並べ方を選んでいなければ縦／脇にスレッドを出さない。
+// 表示（ボード・縦・節の開閉）を再読み込みの後も覚える／360 幅は並べ方を選んでいなければ縦／脇にスレッドを出さない／
+// 列の頭のアイコンを押すとアイコンの窓（状態だけ・列の広い画面だけ。見出しはチャットの状態と同じ）。
 // SHOT_DIR を渡すと、1280 の明暗と 360 の画面を撮る。
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -96,6 +97,61 @@ try {
     await page.emulateMedia({ colorScheme: 'light' });
   }
 
+  // ---- 列の頭のアイコン（モック channel-thread-status-per-channel の 02・04）。状態だけが押せ、押すと「「〈名前〉」のアイコン」の窓。
+  // アイコンの中心（左から 23px）と名前（40px）は押せない列と同じ。窓はアイコンの下 4px・左をそろえる。開いている間は押した形
+  {
+    const icb = group(review.id).locator('.bd-col-head .bd-icb');
+    assert.equal(await icb.getAttribute('title'), 'アイコンを変える', '列の頭のアイコンは押せる（ツールチップ「アイコンを変える」）');
+    assert.equal(await group('').locator('.bd-icb').count(), 0, '状態なしのアイコンは押せない');
+    assert.equal(await group('archive').locator('.bd-icb').count(), 0, 'アーカイブのアイコンは押せない');
+    assert.equal(await group(doing.id).locator('.bd-col-head .bd-icb .ts-chip-icon').count(), 1, 'アイコンの無い状態もフォルダーの印を押せる');
+    const at = await page.evaluate((id) => {
+      const col = document.querySelector(`.bd-host [data-board-group="${id}"]`), b = col.querySelector('.bd-icb');
+      const glyph = b.querySelector('.ts-chip-icon'), nm = col.querySelector('.bd-col-head .bd-nm');
+      const c = col.getBoundingClientRect(), r = b.getBoundingClientRect(), g = glyph.getBoundingClientRect();
+      return { w: r.width, h: r.height, center: g.left + g.width / 2 - c.left, name: nm.getBoundingClientRect().left - c.left, radius: getComputedStyle(b).borderRadius,
+        bg: getComputedStyle(b).backgroundColor };
+    }, review.id);
+    assert.deepEqual([at.w, at.h, at.radius], [28, 28, '8px'], '押せるアイコンは 28×28・角 8px');
+    assert.ok(Math.abs(at.center - 23) <= 1, `アイコンの中心は列の左から 23px（${at.center}）`);
+    assert.ok(Math.abs(at.name - 40) <= 1, `名前は列の左から 40px（${at.name}）`);
+    assert.equal(at.bg, 'rgba(0, 0, 0, 0)', 'ふだんは面なし');
+    await icb.click();
+    const pop = page.locator('#iconPop');
+    await pop.waitFor({ state: 'visible' });
+    assert.equal(await pop.locator(':scope > .head').textContent(), '「確認待ち」のアイコン', '見出しはチャットの状態と同じ形');
+    assert.equal(await icb.getAttribute('aria-expanded'), 'true', '窓が開いている間は押した形');
+    await page.waitForTimeout(SETTLE_MS);   // 出る動き（少し下から上がる）が終わってから測る
+    const place = await page.evaluate(() => {
+      const r = document.querySelector('.bd-host .bd-icb[aria-expanded=true]').getBoundingClientRect(), p = document.getElementById('iconPop').getBoundingClientRect();
+      return { dy: p.top - r.bottom, dx: p.left - r.left, bg: getComputedStyle(document.querySelector('.bd-host .bd-icb[aria-expanded=true]')).backgroundColor };
+    });
+    assert.ok(Math.abs(place.dy - 4) <= 1 && Math.abs(place.dx) <= 1, `窓はアイコンの下 4px・左をそろえる（${place.dx}, ${place.dy}）`);
+    assert.notEqual(place.bg, 'rgba(0, 0, 0, 0)', '窓が開いている間は面 3');
+    if (shots) {
+      await page.screenshot({ path: join(shots, 'board-icon-1280-light.png') });
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await page.waitForTimeout(SETTLE_MS);
+      await page.screenshot({ path: join(shots, 'board-icon-1280-dark.png') });
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
+    await pop.locator('input.field').fill('rocket');
+    await pop.locator('.egrid button[data-e="🚀"]').first().click();
+    await pop.waitFor({ state: 'hidden' });
+    assert.equal(await icb.getAttribute('aria-expanded'), 'false', '閉じると押した形を戻す');
+    await page.waitForFunction((id) => document.querySelector(`.bd-host [data-board-group="${id}"] .bd-icb`)?.textContent === '🚀', review.id);
+    assert.ok((await sentNow()).some((r) => r.name === 'channels.organizeThreads' && r.args.action === 'setStatusIcon' && r.args.statusId === review.id && r.args.icon === '🚀'),
+      '選んだアイコンをその状態に書く');
+    // ⋮ の「アイコンを変える…」も同じ見出し
+    await group(doing.id).locator('.bd-col-head').hover();
+    await group(doing.id).locator('.bd-ib:not(.bd-new)').click();
+    await page.locator(`${menu} .li`, { hasText: 'アイコンを変える' }).click();
+    await pop.waitFor({ state: 'visible' });
+    assert.equal(await pop.locator(':scope > .head').textContent(), '「進行中」のアイコン', '⋮ から開いた窓も同じ見出し');
+    await page.keyboard.press('Escape');
+    await pop.waitFor({ state: 'hidden' });
+  }
+
   // ---- 列: 掴んで確認待ちへ置く。掴んでいる間は元のカードが場所を残して消え、行き先に置く場所が開く
   await lift(card(b), group(review.id));
   await page.locator('.bd-host .bd-ghost').waitFor();
@@ -121,6 +177,7 @@ try {
   await page.locator('#channelsView .top .ch-lay-seg [data-layout=list]').click();
   await page.locator('.bd-host .bd-list').waitFor();
   assert.ok(await card(a).evaluate((n) => n.classList.contains('row')), '縦の一覧のカードは行の形');
+  assert.equal(await page.locator('.bd-host .bd-icb').count(), 0, '縦の一覧ではアイコンは畳む印を兼ねるので押せない');
   if (shots) await page.screenshot({ path: join(shots, 'board-list-1280-light.png') });
   const before = (await card(a).boundingBox()).height;
   await lift(card(a), group(''));
@@ -225,6 +282,7 @@ try {
   await page.locator('#channelsView .top .ch-lay-more').click();
   await page.locator(`${menu} .li`, { hasText: '列で並べる' }).click();
   await page.locator('.bd-host .bd-cols').waitFor();
+  assert.equal(await page.locator('.bd-host .bd-icb').count(), 0, '狭い幅では列の頭のアイコンは押せない（⋮ から開く）');
   if (shots) await page.screenshot({ path: join(shots, 'board-cols-360-light.png') });
 
   assert.deepEqual(rig.pageErrors, []);

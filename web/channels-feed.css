@@ -362,6 +362,13 @@ button.bd-col-head{cursor:pointer}
 :is(.bd-col-head,.bd-sec-head):is(:hover,:focus-within) .bd-ib,.bd-ib[aria-expanded=true]{opacity:1}
 .bd-ib:hover{background:var(--surface-3);color:var(--ink)}
 .bd-col.over .bd-ib:hover,.bd-sec.over .bd-ib:hover{background:var(--surface-2)}
+/* 列の頭のアイコン（状態だけ）。押すとアイコンの窓。左右に -5px 寄せ、アイコンの中心（左から 23px）と名前（40px）は押せない列と同じ。
+   ふだんは面なし、触れている・押している・窓が開いている間は ⋮ と同じ面 3 と字の色 */
+.bd-icb{display:grid;place-items:center;width:28px;height:28px;margin:0 -5px;padding:0;flex:none;border-radius:var(--r-s);background:transparent;color:var(--ink-weak);cursor:pointer;
+  transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
+.bd-icb:is(:hover,:active,[aria-expanded=true]){background:var(--surface-3);color:var(--ink)}
+.bd-col-head .bd-icb .ts-chip-icon{color:inherit}
+.bd-col.over .bd-icb:hover{background:var(--surface-2)}
 .bd-col-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 8px 10px;display:flex;flex-direction:column;gap:var(--bd-gap);scrollbar-width:thin;scrollbar-color:var(--surface-thumb) transparent}
 /* アーカイブはいつも畳んで始める。畳んだ列は細い帯で、名前を縦に */
 .bd-col.archive.folded{width:52px}
@@ -502,5 +509,5 @@ button.bd-col-head{cursor:pointer}
   .bd-dest .ts-chip{height:32px;padding:0 12px 0 10px;font-size:var(--fs-meta);gap:6px}
 }
 @media (prefers-reduced-motion:reduce){
-  .bd-slot,.bd-disc-mark > *,.top.ch-top .ch-lay-seg,.bd-compose,.bd-compose #chFeedComposer,.bd-draft,.bd-ib{transition:none}
+  .bd-slot,.bd-disc-mark > *,.top.ch-top .ch-lay-seg,.bd-compose,.bd-compose #chFeedComposer,.bd-draft,.bd-ib,.bd-icb{transition:none}
 }

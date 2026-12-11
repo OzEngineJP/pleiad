@@ -94,7 +94,12 @@ export function placeLine(cwd, places) {
 // i18n-dynamic: sessionContext.added.reason.
 // i18n-dynamic: sessionContext.amount.part.
 // i18n-dynamic: sessionContext.findings.scope.
-export function setupSessionContext({ operations, preview, session, info, refreshInfo, openSettings, labelOf, mountChanges, mountAmount, mountPlace, mountInstructions, isRunning = () => false, budget = () => DEFAULT_BUDGET, askReview = null, openAccount = null, signal = undefined }) {
+export function setupSessionContext({ operations, preview, session, info, refreshInfo, openSettings, labelOf, mountChanges, mountAmount, mountPlace, mountInstructions, isRunning = () => false, budget = () => DEFAULT_BUDGET, askReview = null, openAccount = null, remoteHost = () => null, openRemote = null, signal = undefined }) {
+  // ほかの PC の会話なら、その PC の名前（手元の会話は null）。この面の設定の保存・フックの編集・MCP のログイン・アカウントの入り直しは
+  // 手元の PC のものを書き換えるので閉じ、その PC の画面で開くよう案内する。設定の窓も手元の PC の設定なので、向こうのフォルダーで開かず
+  // 設定 › リモート（その PC の「開く」）へ向ける
+  const remote = () => remoteHost?.() || null;
+  const openSettingsHere = target => (remote() && openRemote ? openRemote() : openSettings(target));
   const logins = new Map();     // MCP 名 -> ログインの進み具合（ブラウザで続けてください… / ログインしました）
   const agentCache = new Map(); // cwd -> agentMcp の結果
   const backendCache = new Map(); // backends の能力。会話の担当の選択に使う
@@ -131,7 +136,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
   const backendLabel = () => labelOf(session()?.backend) || t('sessionContext.agent');
   const cwdOf = data => data?.report?.cwd ?? session()?.cwd ?? null;
   /** 設定のプラグインのその画面を、この会話のフォルダーの範囲で開く（MCP・コネクターは MCP の画面、指示は指示の画面） */
-  const openPage = (page, data) => openSettings({ page, folder: cwdOf(data) });
+  const openPage = (page, data) => openSettingsHere({ page, folder: cwdOf(data) });
   const here = () => place.view?.places?.find(p => p.current) ?? null;
 
   // 結果と取得状態を別々に保つ。再取得や失敗でも、前回届いた部分を空にしない。
@@ -212,19 +217,14 @@ export function setupSessionContext({ operations, preview, session, info, refres
     const report = data.report;
     loadPlace(cwdOf(data));
     readPart(backendCache, 'backends', operations.backends, {});
+    if (remote()) box.append(remoteNotice(remote()));
     box.append(placeFace(data));
     box.append(amountFace(data));
     if (data.changed?.differs) box.append(changedNotice(data));
     if (report.guardedBackend) {
-      const n = el('div', 'scx-notice');
-      n.append(el('p', 'cx-strong', t('sessionContext.guarded.title')), el('p', 'cx-sub', report.reason ?? t('sessionContext.guarded.reason', { backend: report.guardedBackend })));
-      box.append(n);
+      box.append(noticeBox(t('sessionContext.guarded.title'), report.reason ?? t('sessionContext.guarded.reason', { backend: report.guardedBackend })));
     }
-    if (report.status === 'failed') {
-      const n = el('div', 'scx-notice');
-      n.append(el('p', 'cx-strong', t('sessionContext.failed.title')), el('p', 'cx-sub', t('sessionContext.failed.hint')));
-      box.append(n);
-    }
+    if (report.status === 'failed') box.append(noticeBox(t('sessionContext.failed.title'), t('sessionContext.failed.hint')));
     const sections = [instructions(data)];
     if (data.added?.length) sections.push(addedInstructions(data));
     sections.push(skills(data), mcp(data));
@@ -240,6 +240,18 @@ export function setupSessionContext({ operations, preview, session, info, refres
     const toast = el('div', 'cx-toast scx-toast' + (toastOn ? ' on' : ''), savedText(toastFresh, toastPruned)); toast.setAttribute('role', 'status');
     box.append(toast);
     return box;
+  }
+  /** 見出しと補足の 2 行の知らせ（scx-notice） */
+  function noticeBox(title, hint, className = '') {
+    const n = el('div', className ? `scx-notice ${className}` : 'scx-notice');
+    n.append(el('p', 'cx-strong', title), el('p', 'cx-sub', hint));
+    return n;
+  }
+  /** ほかの PC の会話の案内。設定を変えるのはその PC の画面で（設定 › リモートのその PC の「開く」） */
+  function remoteNotice(name) {
+    const n = noticeBox(t('sessionContext.remote.title', { host: name }), t('sessionContext.remote.hint', { host: name }), 'scx-remote');
+    if (openRemote) n.append(button(t('sessionContext.remote.open', { host: name }), 'btn lnk', () => openRemote()));
+    return n;
   }
   function kindBox(label, who, ply) {
     const k = el('section', 'scx-kind');
@@ -367,7 +379,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
         : place.loading ? (known ? 'sessionContext.state.settingsRefreshing' : 'sessionContext.state.settingsLoading') : 'sessionContext.state.settingsUnknown'),
       pending: place.loading, error: place.error, retry: place.error ? () => { place.stale = true; refresh(); } : null,
     } : null;
-    const props = { cwd, summary: known ? placeLine(cwd, place.scopes) : null, status, openSettings, translate: t };
+    const props = { cwd, summary: known ? placeLine(cwd, place.scopes) : null, status, openSettings: openSettingsHere, translate: t };
     if (placeContent) placeContent.view.update(props);
     else {
       const host = el('section', 'scx-place');
@@ -487,7 +499,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
       toggle() { if (open) choiceOpen.delete(name); else choiceOpen.add(name); refresh(); focusIn(`#${CSS.escape(id)}-change`); },
       nextTurn: pick !== used ? t('sessionContext.skill.nextTurn', { place: skillPlace(pick, group) }) : '',
       options: group.map(x => ({ path: x.path, label: t(`sessionContext.findings.scope.${groupOf(x)}`), folder: shortPath(dir(dir(x.path))),
-        selected: x === pick, disabled: placeBusy || !place.view,
+        selected: x === pick, disabled: placeBusy || !place.view || Boolean(remote()),
         select: () => saveSkillPrefer(name, x.path, group, `#${CSS.escape(id)} input:checked`) })),
     };
   }
@@ -496,6 +508,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
    * 設定の画面（設定 › プラグイン › Skills）はユーザーの定義どうしを全体の設定で選ぶので、同じところへ書く
    */
   function saveSkillPrefer(name, file, group, focus) {
+    if (remote()) return Promise.resolve();   // 手元の作業場所の設定を書き換えない（ほかの PC の会話）
     const view = here();
     const target = group.some(x => groupOf(x) !== 'user') ? place.cwd : view?.kinds.skill.from ?? null;
     return placeWork(async () => {
@@ -561,7 +574,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
       if (e.choice) row.extra = t('sessionContext.mcp.choice', { n: e.choice.others + 1, source: SOURCE[e.choice.source] ?? e.choice.source ?? '',
         by: e.choice.by === 'prefer' ? t('sessionContext.mcp.byPrefer') : t('sessionContext.mcp.byFirst') });
       const fromPly = e.origins?.[0]?.source === 'ply';
-      if (e.status === 'needs-auth' && fromPly && e.auth === 'oauth' && !login?.done) row.action = { label: t('sessionContext.mcp.login'), className: primaryFree ? 'btn btn-primary' : 'btn btn-quiet', run: () => startLogin(e.name) };
+      if (e.status === 'needs-auth' && fromPly && e.auth === 'oauth' && !login?.done && !remote()) row.action = { label: t('sessionContext.mcp.login'), className: primaryFree ? 'btn btn-primary' : 'btn btn-quiet', run: () => startLogin(e.name) };
       if (e.status === 'needs-auth' && e.auth !== 'oauth') row.action = { label: t('sessionContext.mcp.openSettings'), className: 'btn', run: () => openPage('mcp', data) };
       if (unstopped && session()?.backend) row.lock = lockChip(session().backend, e.nativeLock, e.name);
       if (['needs-auth', 'failed', 'removed'].includes(raw.status) || pending) {
@@ -594,7 +607,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     if (c.status === 'stopped') {
       const key = c.blockKind === 'env' && c.blockScope === 'settings' ? 'settings' : (c.blockKind ?? 'login');
       const state = t('sessionContext.connectors.stopped', { why: t(`mcp.accounts.status.${key}`) });
-      const action = ['login', 'ownDirLogin', 'keychainAuth'].includes(key) && openAccount
+      const action = ['login', 'ownDirLogin', 'keychainAuth'].includes(key) && openAccount && !remote()
         ? { label: t('sessionContext.connectors.relogin'), className: 'btn btn-quiet', run: () => openAccount({ usageLogin: c.accountId }) }
         : toSettings(t('sessionContext.connectors.change'));
       return { title, state, action };
@@ -720,7 +733,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
         e.scope === 'skill' ? t('sessionContext.hooks.skill', { name: e.skill ?? '' }) : null, t('sessionContext.hooks.registered')].filter(Boolean);
       const name = rowName(e), inPlace = mine(e) !== 'user';
       return { name, description: bits.join(' · '), path: inPlace ? shortPath(e.path) : '',
-        edit: inPlace && e.editable ? { label: t('hooks.edit'), title: t('sessionContext.hooks.editAria', { name }),
+        edit: inPlace && e.editable && !remote() ? { label: t('hooks.edit'), title: t('sessionContext.hooks.editAria', { name }),
           run: () => openHookSheet(ctx, { entry: e }) } : undefined };
     };
     const rows = entries.map(e => ({ root: null, scope: mine(e), hook: e }));
@@ -729,7 +742,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
       groups: instructionGroups(users.slice(0, HOOKS_SHOWN), makeRow), followingGroups: instructionGroups(places, makeRow),
       fold: users.length > HOOKS_SHOWN ? { label: t('sessionContext.more', { count: users.length - HOOKS_SHOWN }), rows: users.slice(HOOKS_SHOWN).map(makeRow) } : undefined,
       note: entries.length ? '' : t('sessionContext.hooks.none', { agent: agentLabel(h.agent) }),
-      add: { label: t('sessionContext.hooks.add'), run: () => openHookSheet(ctx, { agents: [h.agent], scope: 'project', base: h.cwd }) } };
+      add: remote() ? undefined : { label: t('sessionContext.hooks.add'), run: () => openHookSheet(ctx, { agents: [h.agent], scope: 'project', base: h.cwd }) } };
   }
   /** 発火の記録。開始と応答を hook_id で組にする。応答が無いものは「開始を受信 · 完了は未確認」のまま（推定で完了にしない） */
   function hookRuns(h) {

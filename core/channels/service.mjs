@@ -31,7 +31,7 @@
 //        unread = 既読の後の、自分以外の発言者の投稿（オーナー 1 人の間は人以外の投稿と同じ）。mentions = そのうち自分への @ を含むもの
 //        （オーナーは 'you'、ほかの人は personMention(uid)。everyone・here は投稿の時点で人の印に解いて mentions に入っている）。
 //        uid（オーナー以外の人。第 2 段 A4）を渡すと、その人の既読（reads-by.mjs。行が無ければ招かれた時から）と @ で数える。threadsWorking = state が working のスレッドの数
-//        チャンネル（一時チャット・DM を除く）には、そのワークスペースのスレッドの状態の組（threadStatuses）を添える（get・channelsChanged も同じ）
+//        チャンネル（一時チャット・DM を除く）には、そのチャンネルのスレッドの状態の組（threadStatuses）を添える（get・channelsChanged も同じ）
 //   get({ channelId }): Promise<Channel>
 //   getPost({ channelId, postId }): Promise<Post|null>
 //   read({ channelId, threadId?, before?, limit }): Promise<{ posts: Post[], threads: ThreadState[], summaries, nextBefore: string|null }>
@@ -325,9 +325,13 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     return rest;
   }
 
-  // ---- スレッドの状態（ワークスペースに 1 組。一時チャット・DM のスレッドは持たない。web/channels/thread-statuses.mjs）
+  // ---- スレッドの状態（チャンネルに 1 組。一時チャット・DM のスレッドは持たない。web/channels/thread-statuses.mjs）
   const usesStatusSet = (channel) => channel?.kind === 'channel' && !channel.home;
-  const setKeyOf = (channel) => statusSetKey(workspaceOfChannel(channel, []));
+  /**
+   * そのチャンネルに見える組: チャンネルの id の組 → 無ければ前の版のワークスペースの組 → 無ければ空。
+   * 前の版の組（ワークスペースに 1 組）を読む分岐はここだけ。書くのはいつもチャンネルの id の組（移し替えはしない。古い版に戻しても今までの列が出る）
+   */
+  const setIn = (sets, channel) => sets[channel.id] ?? sets[statusSetKey(workspaceOfChannel(channel, []))] ?? [];
   /** 前の版のフォルダー・アーカイブ・スレッドの状態の名前を、状態の組とスレッドの statusId へ読み替える（1 回だけ。印は thread-statuses.json） */
   let migrating = null;
   function ensureStatuses() {
@@ -340,7 +344,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     const ids = new Set(channels.map((c) => c.id));
     const states = (await threadStore.list()).filter((th) => ids.has(th.channelId));
     const { sets } = await store.statusSets();
-    const plan = planStatusMigration({ channels, states, sets, keyOf: setKeyOf });
+    const plan = planStatusMigration({ channels, states, sets, seedOf: (c) => setIn(sets, c) });
     // スレッドを先に書き、組と印は最後に書く。1 件でも書けなければ、組だけ書いて印は書かない（次に起動したときに読み替えをやり直す。
     // 書けたスレッドは statusId を持つので飛ばし、組は同じ名前の状態を同じ id で引き継ぐので、やり直しても同じ結果になる）。
     // 失敗は投げない（チャンネルの一覧・読み込みを止めない）。この起動の間は読み替えを繰り返さない
@@ -355,21 +359,24 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (cur.version >= THREAD_STATUS_VERSION) return undefined;
       const merged = { ...plan.sets };
       // 読み替えの間に足された状態（ほかの呼び出し）も落とさない
-      for (const [key, list] of Object.entries(cur.sets)) for (const s of list) if (!(merged[key] ??= []).some((x) => x.id === s.id)) merged[key].push(s);
+      for (const [key, list] of Object.entries(cur.sets)) {
+        const into = (merged[key] ??= []);
+        for (const s of list) if (!into.some((x) => x.id === s.id)) into.push(s);
+      }
       return { sets: merged, version: failed ? cur.version : THREAD_STATUS_VERSION };
     });
     if (failed) console.error(`  channels: スレッドの状態の読み替えで ${failed} 件書けなかったため、次の起動でやり直します`);
   }
   async function statusSetOf(channel) {
     await ensureStatuses();
-    return (await store.statusSets()).sets[setKeyOf(channel)] ?? [];
+    return setIn((await store.statusSets()).sets, channel);
   }
-  /** 外へ返すチャンネルに、そのワークスペースの状態の組を添える（threadStatuses）。添えたホストは状態の組を扱える印にもなる */
+  /** 外へ返すチャンネルに、そのチャンネルの状態の組を添える（threadStatuses）。添えたホストは状態の組を扱える印にもなる */
   async function present(channel, sets) {
     const c = shown(channel);
     if (!usesStatusSet(c)) return c;
     const all = sets ?? (await ensureStatuses(), (await store.statusSets()).sets);
-    return { ...c, threadStatuses: clone(all[setKeyOf(c)] ?? []) };
+    return { ...c, threadStatuses: clone(setIn(all, c)) };
   }
   async function saveChannel(channel) {
     const saved = await present(await store.saveChannel(channel));
@@ -390,13 +397,6 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
   async function archivedIds(channel) {
     await ensureStatuses();
     return new Set((await threadStore.list(channel.id)).filter((th) => th.statusId === ARCHIVE_STATUS).map((th) => th.threadId));
-  }
-  /** 状態の組が変わった: 同じワークスペースのチャンネルを全部配り直す（どのチャンネルの画面も同じ組を描く） */
-  async function emitStatusSet(key, sets) {
-    const botList = await bots();
-    for (const c of await store.channels()) {
-      if (usesStatusSet(c) && setKeyOf(c) === key) emit({ type: 'channelsChanged', channel: owned(await present(c, sets), botList) });
-    }
   }
 
   // ---- 作業中の投稿の更新は 1 秒に 1 回まで配る（先頭は即、続きは最後の 1 件）。確定した（working でない）更新は待たずに配る
@@ -639,7 +639,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
           replies.set(p.threadId, r);
         }
         const statusful = usesStatusSet(channel);
-        const set = statusful ? sets[setKeyOf(channel)] ?? [] : [];
+        const set = statusful ? setIn(sets, channel) : [];
         const channelRead = personal ? personReadFloor(channel, person) : reads[channel.id]?.legacyThreadReadAt ?? reads[channel.id]?.readAt ?? 0;
         const threadReadOf = (th, rootId) => (personal ? personal.threads?.[threadKey(channel.id, rootId)] ?? 0 : th?.readAt ?? 0);
         const rows = [];
@@ -657,7 +657,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
           rows.push({
             channelId: channel.id, threadId: root.id, title: th?.title || auto, autoTitle: auto, rootAt: root.at, lastAt, count: r?.count ?? 0,
             unread: (r?.lastAt ?? 0) > readAt || isUnreadCompletion(r?.completedAt, readAt), state: th?.state ?? 'idle', ...(th?.live ? { live: clone(th.live) } : {}),
-            // 一時チャットのスレッドはチャットと同じ状態の名前（status）、チャンネルのスレッドはワークスペースの状態の組の id（statusId。'' = 状態なし）
+            // 一時チャットのスレッドはチャットと同じ状態の名前（status）、チャンネルのスレッドはそのチャンネルの状態の組の id（statusId。'' = 状態なし）
             ...(statusful
               ? { statusId: statusIdOf(th, set), ...(th?.statusId === ARCHIVE_STATUS ? { restoreTo: restoreTargetOf(th, set) } : {}) }
               : (th?.status ? { status: th.status } : {})),
@@ -688,7 +688,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
 
     /**
      * スレッドの状態を付ける・外す。一時チャットのスレッドはチャットと同じ状態の名前（status。空で外す）。
-     * チャンネルのスレッドはワークスペースの状態の組: statusId（組の id・'archive'・'' = 状態なし）か、status（名前。組に無ければ作る。
+     * チャンネルのスレッドはそのチャンネルの状態の組: statusId（組の id・'archive'・'' = 状態なし）か、status（名前。組に無ければ作る。
      * 「アーカイブ」「状態なし」の名前は固定の 2 つ）。アーカイブへ移すと前の状態を覚え（prevStatusId）、状態を変えた時刻（statusAt）を残す
      */
     async setThreadStatus({ channelId, threadId, status, statusId }, _author) {
@@ -732,7 +732,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     },
 
     /**
-     * スレッドの状態の組（ワークスペースに 1 組）と、スレッドの状態を変える。返り: そのチャンネル（threadStatuses 付き）と changed: { status?, removed? }。
+     * スレッドの状態の組（チャンネルに 1 組。ほかのチャンネルの組は変えない）と、スレッドの状態を変える。返り: そのチャンネル（threadStatuses 付き）と changed: { status?, removed? }。
      *   createStatus { name, icon?, beforeId? }・renameStatus { statusId, name }・setStatusIcon { statusId, icon }・moveStatus { statusId, beforeId }
      *   deleteStatus { statusId } … その状態のスレッドは状態なしへ。changed.removed: { status, index, threads }（restoreStatus へそのまま渡すと戻る）
      *   restoreStatus { status, index, threads } … 消した状態を同じ id・位置へ戻し、まだ状態なしのままのスレッドを戻す
@@ -755,42 +755,39 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         return { ...(await present(await need(channelId))), changed: {} };
       }
       await ensureStatuses();
-      const key = setKeyOf(channel);
       let outcome;
       let saved;
       try {
+        // いつもチャンネルの id の組に書く。書く前の組は、そのチャンネルに今見えている組（前の版のワークスペースの組なら同じ id のまま写す）
         saved = await store.updateStatusSets((cur) => {
-          outcome = applyStatusAction(cur.sets[key] ?? [], act, { statusId: id, name, icon, beforeId, status, index });
-          return { ...cur, sets: { ...cur.sets, [key]: outcome.set } };
+          outcome = applyStatusAction(setIn(cur.sets, channel), act, { statusId: id, name, icon, beforeId, status, index });
+          return { ...cur, sets: { ...cur.sets, [channel.id]: outcome.set } };
         });
       } catch (e) {
         if (e?.invalidDetail) throw invalid(e.invalidDetail);
         throw e;
       }
       const changed = outcome.status ? { status: outcome.status } : {};
-      const sameSet = (await store.channels()).filter((c) => usesStatusSet(c) && setKeyOf(c) === key);
       if (act === 'deleteStatus') {
-        // 消した状態のスレッドは状態なしへ（元に戻すときに戻せるよう、どのスレッドかを返す）
+        // 消した状態のこのチャンネルのスレッドは状態なしへ（元に戻すときに戻せるよう、どのスレッドかを返す）
         const moved = [];
-        for (const c of sameSet) {
-          for (const th of await threadStore.list(c.id)) {
-            if (th.statusId !== outcome.removed.status.id) continue;
-            emitThread(await threadStore.update(c.id, th.threadId, { statusId: null }));
-            moved.push({ channelId: c.id, threadId: th.threadId });
-          }
+        for (const th of await threadStore.list(channel.id)) {
+          if (th.statusId !== outcome.removed.status.id) continue;
+          emitThread(await threadStore.update(channel.id, th.threadId, { statusId: null }));
+          moved.push({ channelId: channel.id, threadId: th.threadId });
         }
         changed.removed = { ...outcome.removed, threads: moved };
       } else if (act === 'restoreStatus' && Array.isArray(threads)) {
-        const inSet = new Set(sameSet.map((c) => c.id));
         for (const t of threads) {
-          if (!inSet.has(t?.channelId) || typeof t.threadId !== 'string') continue;
-          const th = await threadStore.get(t.channelId, t.threadId);
+          if (t?.channelId !== channel.id || typeof t.threadId !== 'string') continue;
+          const th = await threadStore.get(channel.id, t.threadId);
           if (!th || th.statusId) continue;
-          emitThread(await threadStore.update(t.channelId, t.threadId, { statusId: outcome.status.id }));
+          emitThread(await threadStore.update(channel.id, t.threadId, { statusId: outcome.status.id }));
         }
       }
-      await emitStatusSet(key, saved.sets);
-      return { ...(await present(await need(channelId), saved.sets)), changed };
+      const shownChannel = await present(await need(channelId), saved.sets);
+      emit({ type: 'channelsChanged', channel: owned(shownChannel, await bots()) });
+      return { ...shownChannel, changed };
     },
 
     async search({ query, channelId, limit = LIMITS.searchDefault }, { visible } = {}) {
@@ -827,7 +824,10 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const t = now();
       // 作った人（人が作ったときだけ。uid が分からなければ書かない = オーナー）
       const createdBy = humanUid(stampAuthor(author));
-      return saveChannel({ id: newId('channel', t), kind: 'channel', name: n, purpose, cwd: checkCwd(cwd), members: ids, memo: '', ...(workspaceId ? { workspaceId } : {}), ...(createdBy ? { createdBy } : {}), createdAt: t, lastPostAt: t });
+      const id = newId('channel', t);
+      // 新しいチャンネルは空の組（状態なしとアーカイブだけ）から始める。前の版のワークスペースの組は見せない
+      await store.updateStatusSets((cur) => ({ ...cur, sets: { ...cur.sets, [id]: [] } }));
+      return saveChannel({ id, kind: 'channel', name: n, purpose, cwd: checkCwd(cwd), members: ids, memo: '', ...(workspaceId ? { workspaceId } : {}), ...(createdBy ? { createdBy } : {}), createdAt: t, lastPostAt: t });
     },
     async createDm({ bot }) {
       if (!bot?.id) throw invalid('bot is required');
@@ -881,6 +881,11 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         await threadStore.removeChannel(channelId);
         personReads.removeChannel(channelId);
         await store.removeChannel(channelId);
+        await store.updateStatusSets((cur) => {
+          if (!(channelId in cur.sets)) return undefined;
+          const { [channelId]: _gone, ...rest } = cur.sets;
+          return { ...cur, sets: rest };
+        });
         emit({ type: 'channelsChanged', removed: channelId });
         return { channelId, deleted: true };
       } finally {
@@ -961,7 +966,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       // 返信（answerTo）の引用の材料を出来事に乗せる: 受け取った画面は、元の投稿を読み込んでいなくても引用を描ける
       emit({ type: 'channelPost', channelId, op: 'add', post: saved, ...(targetPost ? { quote: quoteInfoOf(answerTo, targetPost) } : {}) });
       // 新しいスレッドの状態（脇の状態の絞り込みを引き継ぐ）。根の投稿ができた直後に付ける
-      // チャンネル（一時チャットを除く）は、ワークスペースの状態の組に同じ名前があるときだけ付ける（チャットの状態の名前から状態を作らない）
+      // チャンネル（一時チャットを除く）は、そのチャンネルの状態の組に同じ名前があるときだけ付ける（チャットの状態の名前から状態を作らない）
       if (status && !usesStatusSet(channel)) emitThread(await threadStore.update(channelId, saved.id, { status: String(status) }));
       else if (status && (await statusSetOf(channel)).some((s) => sameStatusName(s.name, status))) {
         await service.setThreadStatus({ channelId, threadId: saved.id, status: String(status) }, author).catch(() => {});
@@ -1148,7 +1153,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       get: (channelId, threadId) => threadStore.get(channelId, threadId),
       peek: (channelId, threadId) => threadStore.peek(channelId, threadId),
       list: (channelId) => threadStore.list(channelId),
-      /** 会話と同じ状態のグループ（status の名前）を使うスレッド。チャンネルのスレッドはワークスペースの状態の組を使うので含めない */
+      /** 会話と同じ状態のグループ（status の名前）を使うスレッド。チャンネルのスレッドはチャンネルの状態の組を使うので含めない */
       async withChatStatus() {
         const plain = new Set((await store.channels()).filter((c) => !usesStatusSet(c)).map((c) => c.id));
         return (await threadStore.list()).filter((th) => plain.has(th.channelId));
