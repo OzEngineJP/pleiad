@@ -160,6 +160,7 @@ import { createWorkspaceSelection, createLastConversations } from './plus/worksp
 import { createOpsNarrow, createFixedScopeNarrow, firstOutsideSession } from './ops/workspace-scope.mjs';
 import { createSharedTurnLedger, createSharedRecheck, SHARED_RECHECK_MS, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, eventForScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor, createJobActors } from './remote/shared-host.mjs';
 import { createSharedHostPolicy, folderAllowedViaWorktree, SharedHostPolicyError } from './remote/shared-host-policy.mjs';
+import { createMemberChannelFeed } from './remote/member-channel-events.mjs';
 import { createDefaultPlace } from './plus/default-place.mjs';
 import { canAnswerCard, cardRequesterUid, createCardRoster } from './approval-answerers.mjs';
 import { createPlusSession } from './plus/session.mjs';
@@ -4856,13 +4857,21 @@ function threadStreamFor(channelId, threadId) {
   return sessions.map((sessionId) => ({ sessionId, events: threadStreamSnapshot(runtime.turns.get(sessionId)?.stream?.events) })).filter((s) => s.events.length);
 }
 
-/** つながっている host 全部に送る（開いている会話を宣言した接続には、その会話の流れだけ）。1つでも届けば true。 */
-function sendTo(frame, waiting) {
+// 共有ホストのメンバーの画面へ流すチャンネルの出来事（people に居るチャンネルだけ。core/remote/member-channel-events.mjs）。
+// 引くのは命令の絞りと同じ持ち物（opsBelongings.channel。下で定義するので、呼ぶ時に読む）
+const memberChannelFeed = createMemberChannelFeed({ lookup: id => opsBelongings.channel(id),
+  log: line => console.warn(`  ${line}`) });
+/**
+ * つながっている host 全部に送る（開いている会話を宣言した接続には、その会話の流れだけ）。1つでも届けば true。
+ * replay: 溜めた出来事の送り直し（attach）。メンバーの画面へは、その時に送ったチャンネルの出来事を重ねて送らない
+ */
+function sendTo(frame, waiting, { replay = false } = {}) {
   // 秘密情報の値（エージェントがシェルで表示したものなど）は、画面・リモートへ出す前に伏せる
   const text = secretMasker.json(JSON.stringify(frame));
   const event = frame.kind === P.EVENT ? frame.event : null;
   let sent = false;
   const scoped = [];
+  const members = [];
   // デスクトップの画面は、今いるワークスペースの会話だけを一覧に足す。ほかの所の会話を作った知らせは、行（session）を外して
   // 一覧の取り直しの合図だけにする（取り直しの一覧は所で狭めてある）。ブラウザー版の窓は下の browserCanUseSession が見る
   let desktopText;
@@ -4885,6 +4894,9 @@ function sendTo(frame, waiting) {
         // メンバーの会話の範囲の窓へ届くホスト全体の知らせは、この件数だけ
         const forScope = eventForScope(event, browserConnections.get(ws), { countsFor: (uid) => inbox.counts(uid) });
         ws.send(forScope === event ? text : secretMasker.json(JSON.stringify({ ...frame, event: forScope })));
+      } else if (!waiting && !replay && isNonOwnerScope(browserConnections.get(ws)) && memberChannelFeed.handles(event)) {
+        // メンバーの画面へは、その人が people に居るチャンネルの出来事だけ（下で 1 件ずつ確かめる。第 2 段 B1-5）
+        members.push(ws);
       }
       continue;
     }
@@ -4910,6 +4922,17 @@ function sendTo(frame, waiting) {
         if (waiting) waiting.notified = true;
       }
     })).catch(error => console.error('Could not route browser conversation event:', error.message));
+  }
+  // メンバーへの分は届け先に数えない（オーナーの画面が居ない間は今までどおり溜め、送り直しではメンバーへ重ねない）
+  if (members.length) {
+    void memberChannelFeed.deliver(event, members.map(ws => {
+      const scope = browserConnections.get(ws);
+      return {
+        key: ws, scope,
+        current: () => ws.readyState === ws.OPEN && browserConnections.get(ws) === scope,
+        send: out => ws.send(out === event ? text : secretMasker.json(JSON.stringify({ ...frame, event: out }))),
+      };
+    }));
   }
   return sent || (!waiting && scoped.length > 0);
 }
@@ -9987,7 +10010,7 @@ function attach(ws) {
   clearTimeout(runtime.graceTimer);
   runtime.graceTimer = null;
 
-  for (const frame of runtime.buffer.splice(0)) sendTo(frame);
+  for (const frame of runtime.buffer.splice(0)) sendTo(frame, undefined, { replay: true });
   completionNotices.changed();
   // 今ロックを持っている・待っている会話の状態を送り直す（接続し直した画面が「止める」と待ちの表示を出せるように）
   for (const state of computerLock.snapshot()) sendTo({ kind: P.EVENT, event: { type: 'computer.state', ...state } });
@@ -15561,6 +15584,8 @@ wss.on("connection", (ws, req) => {
         case 'invoke': {
           const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, msg.args?.op, msg.args?.args, { ...opsDeps(locale.lang, await uiOpsScope(msg.args?.op)), chromeNavigate: args => browserUnifyWs.navigate(args, { by:browserUnifyWs.clientId(ws), client:ws }),
             call: { rooms: callRooms, connectionId: callConnId, hostInstance, turn: callTurn, records: callRecords } });
+          // メンバーの画面が読めたチャンネルを覚える（people から外れたら、そのチャンネルの「消えた」だけを送るため）
+          if (r.ok && isNonOwnerScope(browserScope)) memberChannelFeed.remember(ws, msg.args?.op, msg.args?.args, r.result);
           return r.ok ? reply(true, r.result) : reply(false, r.error, r.code, r.issues ? { issues: r.issues } : undefined);
         }
 

@@ -1593,6 +1593,8 @@ async function runServerIntegration(t) {
       && (await refuses(memWs.cmd('invoke', { op: 'settings.get', args: {} }))) === 'SESSION_NOT_FOUND'
       && (await refuses(memWs.cmd('invoke', { op: 'channels.create', args: { name: 'by-member' } }))) === 'SESSION_NOT_FOUND');
     // B1-5: メンバーはチャンネルの一覧・読む op を呼べるが、見えるのは自分が people に居る組織のチャンネルだけ。オーナーの個人のチャンネルは無いものと同じ
+    const memEventsFrom = memWs.events.length;
+    const ownerEventsFrom = admin.mark();
     const ownerChannel = await admin.cmd('invoke', { op: 'channels.create', args: { name: 'owner-only-b15' } });
     const memList = await memWs.cmd('invoke', { op: 'channels.list', args: {} });
     t.ok('統合 B1-5: メンバーの channels.list に、オーナーの個人のチャンネル（名前も）は出ない',
@@ -1602,6 +1604,15 @@ async function runServerIntegration(t) {
       && (await refuses(memWs.cmd('invoke', { op: 'channels.read', args: { channelId: ownerChannel.id } }))) === 'CHANNEL_NOT_FOUND'
       && (await refuses(memWs.cmd('invoke', { op: 'channels.post', args: { channelId: ownerChannel.id, text: 'hi' } }))) === 'CHANNEL_NOT_FOUND'
       && (await refuses(memWs.cmd('invoke', { op: 'call.join', args: { channelId: ownerChannel.id, media: { audio: true } } }))) === 'CHANNEL_NOT_FOUND');
+    // B1-5: チャンネルの出来事は、メンバーの接続へは people に居るチャンネルのものだけ流す（core/remote/member-channel-events.mjs）。
+    // オーナーの個人のチャンネルの作成・投稿は、オーナーの画面には今までどおり届き、メンバーの接続には名前も id も届かない
+    await admin.cmd('invoke', { op: 'channels.post', args: { channelId: ownerChannel.id, text: 'owner-secret-post-b15' } });
+    await admin.waitFor(e => e.type === 'channelPost' && e.channelId === ownerChannel.id, { ms: 10_000, from: ownerEventsFrom });
+    await memWs.cmd('invoke', { op: 'notifications.count', args: {} });   // 配る確かめ（非同期）が済むまで 1 往復待つ
+    const memLeak = memWs.events.slice(memEventsFrom).filter(e => JSON.stringify(e).includes(ownerChannel.id) || JSON.stringify(e).includes('owner-only-b15'));
+    t.ok('統合 B1-5: オーナーのチャンネルの作成・投稿の出来事は、オーナーには届き、メンバーの接続には（名前も id も）届かない',
+      admin.since(ownerEventsFrom).some(e => e.type === 'channelsChanged' && e.channel?.id === ownerChannel.id) && memLeak.length === 0,
+      JSON.stringify(memLeak));
     const httpOther = await memConn.get(`/present-body?sessionId=${encodeURIComponent(sOther)}&id=x`);
     const httpPreview = await memConn.get(`/file-preview?sessionId=${encodeURIComponent(sOrg)}&path=a`);
     t.ok('統合 関所: メンバーの HTTP（別組織の /present-body と /file-preview）は 404',
