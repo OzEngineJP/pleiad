@@ -7,12 +7,18 @@
 //     uid がこのホストのアカウントと違うもの。Plus が会員であること・ホストが共有されていることを確かめて出す
 //   ・非オーナーの接続は常に 'conversation' の範囲（browserAccess）。そのワークスペースの会話だけを使える
 //   ・非オーナーの端末は via:'plus'・shared:true・hostUid（ホストのアカウントの uid）で台帳に残る。オーナーが画面で見て取り消せる
+//   ・組織のクラウドのホスト（plus-link.mjs に cloud { tenantId, generation } を渡したもの）は、PC の券ではなく
+//     Plus がクラウドの共有として出した券（cloudSharedTicket: cloudShared:true・workspaceRole なし・その組織・今の世代）だけを受ける。
+//     PC は逆にクラウドの共有の券を受けない（sharedBrowserTicket）
 //
 // 外されたとき:
 //   ・GET /v1/hosts の workspaces（共有先）から消えたワークスペースを見つけたら、そのワークスペースのメンバーが始めた
 //     動いているターンだけを止める（中断の理由 hostRemoved。会話に「ホストが外されたため止まりました」が残る）
 //   ・始めた人はターンごとに持つ（送信待ちの項目・委譲の子・子の完了で起きる依頼元のターンへ引き継ぐ）。オーナーが始めた・分からないターンは止めない
 //   ・非オーナーが入っていないワークスペースの会話を名指したときの断りは core/ops/workspace-scope.mjs の firstOutsideSession
+//   ・クラウドのホストには GET /v1/hosts の共有先が無いので、上の見直しは走らない。外された人は、受け入れの券（60 秒）が切れたあと
+//     Plus が券を出さないこと・Plus の中継が非オーナーの接続を閉じることで入れなくなる。動いているターンはここでは止めない
+//     （モデルの券に actorUid を載せるので、止めるのは Plus がモデルの券を出すときの確かめに任せる）
 
 /**
  * 共有ホストの宣言と受け入れのスイッチ（ここ 1 か所）。false の間、ホストは Plus へ capabilities.sharedHost を送らず、
@@ -56,12 +62,30 @@ export function sharedWorkspaceIds(host) {
 }
 
 /**
- * 受け入れの券が非オーナーのブラウザーの券として読めるか。クラウドのホストの印（cloudGeneration）・役割（workspaceRole）の付いた券は、
- * 非オーナー（uid が違う）では受けない（その広げ方はホストが自分の身元を確かめたオーナー・管理者だけ）
+ * 受け入れの券が PC の非オーナーのブラウザーの券として読めるか。クラウドのホストの印（cloudGeneration・cloudShared）・役割（workspaceRole）の付いた券は、
+ * PC の非オーナー（uid が違う）では受けない（その広げ方はホストが自分の身元を確かめたオーナー・管理者だけ）
  */
 export function sharedBrowserTicket(p) {
   return Boolean(p) && p.deviceKind === 'browser' && p.workspaceKind === 'organization' &&
-    p.cloudGeneration === undefined && p.workspaceRole === undefined;
+    p.cloudGeneration === undefined && p.cloudShared === undefined && p.workspaceRole === undefined;
+}
+
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/**
+ * 受け入れの券が、組織のクラウドのホストの非オーナー（共有のメンバー）の券として読めるか。Plus がクラウドの共有として出す券の形:
+ * deviceKind:'browser'・workspaceKind:'organization'・cloudShared:true・workspaceRole なし・tenantId がホストの組織・
+ * cloudGeneration がホストの今の世代。cloud はホストが起動時に持つ自分の身元 { tenantId, generation }（無ければ受けない）。
+ * 組織は小文字で比べる。役割の付いた券（オーナー・管理者の広げ方）と別の組織・別の世代の券は受けない
+ * @param {object} p 確かめ済みの受け入れの券の中身
+ * @param {{ tenantId: string, generation: number } | null} cloud
+ */
+export function cloudSharedTicket(p, cloud) {
+  return Boolean(p && cloud) && p.deviceKind === 'browser' && p.workspaceKind === 'organization' &&
+    p.cloudShared === true && p.workspaceRole === undefined &&
+    typeof cloud.tenantId === 'string' && UUID.test(cloud.tenantId) &&
+    typeof p.tenantId === 'string' && p.tenantId.toLowerCase() === cloud.tenantId.toLowerCase() &&
+    Number.isInteger(cloud.generation) && cloud.generation >= 0 && p.cloudGeneration === cloud.generation;
 }
 
 /** この端末の記録が、今のホストのアカウント（uid）のものか。共有ホストで来たメンバーの端末は hostUid で結ぶ */
