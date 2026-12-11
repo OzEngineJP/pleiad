@@ -445,6 +445,8 @@ export function mountSessionSidebar(ports) {
       pendingRows: ports.pendingRows, pendingStatuses: ports.pendingStatuses, schedules: ports.schedules.sidebar(),
       external: ports.externalState?.() ?? null,
     });
+    // チャンネルの画面（投稿の足元・ボード）の印も、脇の行と同じ集合から同時に描き直す（起動の途中は channelsUi がまだ無い）
+    try { ports.channelsUi?.workChanged?.(); } catch { /* 起動の途中 */ }
     ports.syncResumeStrip();
     ports.syncResume();
   }

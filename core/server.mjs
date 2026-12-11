@@ -105,7 +105,7 @@ import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries, withoutSummaries, summaryOf } from './compaction-history.mjs';
 import { sessionListPresentation, createListDeltas } from './session-list-delta.mjs';
 import { windowRows } from './session-list-window.mjs';
-import { createSessionList, eventForDesktop, SESSION_LIST_RECONCILE_MS } from './session-list.mjs';
+import { createSessionList, eventForDesktop, searchWithExternal, SESSION_LIST_RECONCILE_MS } from './session-list.mjs';
 import { createBulkReplies } from './bulk-replies.mjs';
 import { createContextSettings } from './context-settings.mjs';
 import { CONNECTOR_TTL_MS, connectorList, createConnectorReader, readClaudePlugins } from './context-claude-extras.mjs';
@@ -4261,7 +4261,7 @@ async function conversationTitleOf(sessionId) {
 // externalLimit・automated: 外で作った会話を何件まで出すか・自動で走った会話も出すか（画面の一覧。core/session-list.mjs の list）。
 // 画面の一覧は、足りなければ古い方を読み足してから返す（EXTERNAL_LOAD_WAIT_MS まで待ち、間に合わなければ今ある分を返して、読み足しは続ける）。
 // 検索の索引の一覧（sessionSearch の listSessions）は、読み込み済みの分だけを返す。外の会話を古い方まで読み足すのは、
-// 人が最初に外の会話を探したとき（loadExternalForSearch）だけにして、起動の 3 秒後の裏の索引づくりでは読み足さない
+// 人が最初に外の会話を探したとき（searchSessionsIn）だけにして、起動の 3 秒後の裏の索引づくりでは読み足さない
 const EXTERNAL_LOAD_WAIT_MS = 4000;
 const EXTERNAL_LIMIT_MAX = 100_000;
 // externalWait: 読み足しを待つか。画面の最初の一覧（差分の印 since を持たない頼み）は待たずに今ある分を返し、読み足した分は sessionsChanged で届ける
@@ -6313,17 +6313,16 @@ async function createStatusGroup(status, actor, workspaceId = null) {
 }
 
 /**
- * 人が探すときに、外で作った会話を古い方まで全部読み込み始める（待たない。読み足した分は次の検索から入る）。
- * 起動の 3 秒後の裏の索引づくりはこれを呼ばない（数万件の外の会話を起動直後に読み足さない）。Pleiad の会話だけを探すときは要らない
+ * 人が探すときに、外で作った会話を古い方まで全部読み込み始め、読み込めていない分が残る間は部分結果にする（core/session-list.mjs の searchWithExternal）。
+ * 起動の 3 秒後の裏の索引づくりはこれを呼ばない（数万件の外の会話を起動直後に読み足さない）。workspaceId: そのワークスペースの会話だけ（省けば全部）
  */
-function loadExternalForSearch(input) {
-  if (input?.filters?.origin === 'pleiad') return;
-  startSessionView().then(() => sessionView.ensureAll()).catch(() => {});
-}
+const searchSessionsIn = (input, workspaceId) => searchWithExternal({
+  view: sessionView, ready: startSessionView, search: () => sessionSearch.search(input, { workspaceId }),
+}, input, workspaceId);
 
 // 操作の一覧（core/ops/）の handler へ渡す、サーバーの状態への口
 const opsApp = {
-  searchSessions: (input) => { loadExternalForSearch(input); return sessionSearch.search(input); },
+  searchSessions: (input) => searchSessionsIn(input),
   // 一時チャットの流れ（sessions.roots）: bot の会話・委譲の子・未送信を除いた会話を新しい順に。頭は検索の写しから（会話の本文を読み直さない）
   // workspaceId（2 つ目）は opsAppIn が渡す（そのワークスペースの会話だけ）
   sessionRoots: async ({ before, limit = ROOTS_DEFAULT } = {}, workspaceId = undefined) => {
@@ -6373,7 +6372,7 @@ const opsApp = {
 /** そのワークスペースに狭めた opsApp（core/ops/workspace-scope.mjs の narrow が ctx.app に重ねる）。undefined は狭めない */
 const opsAppIn = (workspaceId) => workspaceId === undefined ? opsApp : {
   ...opsApp,
-  searchSessions: (input) => { loadExternalForSearch(input); return sessionSearch.search(input, { workspaceId }); },
+  searchSessions: (input) => searchSessionsIn(input, workspaceId),
   sessionRoots: (input) => opsApp.sessionRoots(input, workspaceId),
   sentMessages: (input) => opsApp.sentMessages(input, workspaceId),
   running: (input) => opsApp.running(input, workspaceId),
