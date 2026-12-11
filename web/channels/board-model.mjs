@@ -1,5 +1,5 @@
 // チャンネルのボード（docs/design-system.md「チャンネルのボード」）の中身。DOM を持たない。
-// 並びは 状態なし → ワークスペースの状態（組の順） → アーカイブ。スレッドは channels.threads の行（本文は読まない）を状態ごとに分け、最後の動き（activeAt）の新しい順。
+// 並びは 状態なし → チャンネルの状態（組の順） → アーカイブ。スレッドは channels.threads の行（本文は読まない）を状態ごとに分け、最後の動き（activeAt）の新しい順。
 // 組に無い状態の id（消した直後・古い行）は状態なしに入れる。
 // 印は脇のスレッドの行と同じ印の状態（web/sidebar-rows.mjs の threadMarkState）。畳んだ節の見出しは脇のチャンネルの行と同じまとめ方（combineMarkStates）。
 // 列は人の決めた状態のまま。実行の状態（作業中・あなた待ち・失敗など）は印だけで出す。
@@ -14,7 +14,7 @@ const rowMarkOf = (row) => threadMarkState(row, {}, { remote: true });
  * ボードの列（縦の一覧では節）
  * @param {object} o
  * @param {Iterable<object>} o.rows channels.threads の行
- * @param {{ id: string, name: string, icon?: string }[]} o.statuses ワークスペースの状態（状態なし・アーカイブを除く）
+ * @param {{ id: string, name: string, icon?: string }[]} o.statuses チャンネルの状態（状態なし・アーカイブを除く）
  * @param {string|null} [o.channelCwd] チャンネルの作業場所（カードには、これと違うときだけ作業場所を出す）
  * @param {(row: object) => object} [o.markOf] 行の印の状態（rowMarkState の形）。呼ぶ側は走っている会話の集合を見て渡す
  * @returns {{ id: string, name: string, icon?: string, kind: 'none'|'status'|'archive', cards: object[], mark: object|null }[]}

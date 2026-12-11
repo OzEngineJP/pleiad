@@ -40,7 +40,7 @@ export function writeChannelView(patch, storage = globalThis.localStorage) {
 export const layoutOf = (pref, narrow) => pref.layout ?? (narrow ? 'list' : 'cols');
 
 /**
- * 畳んだ節の名前の一覧を、この組の分だけ書き換える（ほかのワークスペースの状態の名前は残す）
+ * 畳んだ節の名前の一覧を、この組の分だけ書き換える（ほかのチャンネルの状態の名前は残す）
  * @param {string[]} fold 今覚えている名前
  * @param {string[]} names この組の節の名前（'' は状態なし）
  * @param {string[]} folded この組で畳んでいる節の名前

@@ -69,14 +69,14 @@ export default async function (t) {
     t.ok('channelId でそのチャンネルだけ', (await service.threadIndex({ channelId: b })).threads.map((x) => x.threadId).join() === bRoot);
     t.ok('知らないチャンネルは断る', await codeOf(() => service.threadIndex({ channelId: 'c_nope' })) === 'CHANNEL_NOT_FOUND');
 
-    // ---- 状態（チャンネルのスレッドはワークスペースの状態の組。会話の状態とは別）
+    // ---- 状態（チャンネルのスレッドはチャンネルの状態の組。会話の状態とは別）
     const st = await service.setThreadStatus({ channelId: a, threadId: roots[2], status: 'レビュー' }, HUMAN);
     const statusIdOfRow = async (threadId, channelId = a) => (await service.threadIndex({ channelId, all: true })).threads.find((x) => x.threadId === threadId)?.statusId;
     t.ok('無い名前を付けると組に状態ができ、索引に id で出る・出来事 channelThread', st.status === 'レビュー' && Boolean(st.statusId)
       && (await service.get({ channelId: a })).threadStatuses.map((s) => s.name).join() === 'レビュー'
       && await statusIdOfRow(roots[2]) === st.statusId
       && events.some((e) => e.type === 'channelThread' && e.threadId === roots[2] && e.thread.statusId === st.statusId));
-    t.ok('同じワークスペースの別のチャンネルにも同じ組が配られる', (await service.get({ channelId: b })).threadStatuses.some((s) => s.id === st.statusId));
+    t.ok('同じワークスペースの別のチャンネルの組は変わらない', (await service.get({ channelId: b })).threadStatuses.length === 0);
     await service.setThreadStatus({ channelId: a, threadId: roots[2], status: '' }, HUMAN);
     t.ok('空にすると外れる', !await statusIdOfRow(roots[2]));
     t.ok('根でない投稿・知らない投稿は断る', await codeOf(() => service.setThreadStatus({ channelId: a, threadId: 'p_nope', status: 'x' }, HUMAN)) === 'POST_NOT_FOUND');
@@ -85,9 +85,10 @@ export default async function (t) {
     const later6 = await service.setThreadStatus({ channelId: a, threadId: roots[6], status: 'あとで' }, HUMAN);
     t.ok('状態を持つ根は返信が無くても索引に出る', (await service.threadIndex({ channelId: a, all: true })).threads.some((x) => x.threadId === roots[6] && x.statusId === later6.statusId && x.count === 0));
     // 人がスレッドを始める投稿に状態を付けられる。チャンネルでは組にある名前だけ（会話の状態の絞り込みから状態を作らない）
+    const bReview = (await service.organizeThreads({ channelId: b, action: 'createStatus', name: 'レビュー' })).changed.status;
     const started = (await service.post({ channelId: b, text: '状態つきの根', status: 'レビュー' }, HUMAN)).id;
     const unknown = (await service.post({ channelId: b, text: '知らない状態の根', status: '作業中' }, HUMAN)).id;
-    t.ok('人がスレッドを始める投稿の status は、組にあればそのスレッドの状態になる', await statusIdOfRow(started, b) === st.statusId);
+    t.ok('人がスレッドを始める投稿の status は、そのチャンネルの組にあればそのスレッドの状態になる', await statusIdOfRow(started, b) === bReview.id && bReview.id !== st.statusId);
     t.ok('組に無い名前では状態を作らない', !await statusIdOfRow(unknown, b) && !(await service.get({ channelId: b })).threadStatuses.some((s) => s.name === '作業中'));
     t.ok('返信・bot の投稿の status は断る', await codeOf(() => service.post({ channelId: b, threadId: started, text: 'x', status: '作業中' }, HUMAN)) === 'INVALID'
       && await codeOf(() => service.post({ channelId: b, text: 'x', status: '作業中' }, BOT)) === 'INVALID');

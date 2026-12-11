@@ -1,6 +1,6 @@
 // チャンネル・DM の定義と既読（index.json）、チャンネルごとの追記だけの操作の記録（<channelId>.jsonl）とその畳み込み（S1）。
 //   <data>/channels/index.json       { version: 1, channels: Channel[], reads: { [channelId]: { readAt, mentionAt } } }
-//   <data>/channels/thread-statuses.json { version: 1, threadStatuses: { [ワークスペースの鍵]: ThreadStatus[] }, threadStatusVersion }
+//   <data>/channels/thread-statuses.json { version: 1, threadStatuses: { [チャンネルの id か、前の版のワークスペースの鍵]: ThreadStatus[] }, threadStatusVersion }
 //                                     … index.json の外に置く（前の版が index.json を書き直しても消えない）
 //   <data>/channels/<channelId>.jsonl 1 行 1 操作（ChannelOp。post・edit・delete・react）。読むときに畳んで投稿の並びにする
 // index.json は writeAtomic で全体を置き換える（全体で 1 つの直列化キュー）。.jsonl は fs.appendFile（チャンネルごとの直列化キュー）。
@@ -133,7 +133,7 @@ export function createChannelStore({ dir, now = Date.now } = {}) {
     return (index = { version: 1, channels: data.channels, reads: data.reads && typeof data.reads === 'object' ? data.reads : {} });
   }
 
-  // スレッドの状態の組（ワークスペースごと）と、フォルダーから読み替えた印は index.json の外（thread-statuses.json）に置く。
+  // スレッドの状態の組（チャンネルごと。前の版のワークスペースごとの組も残す）と、フォルダーから読み替えた印は index.json の外（thread-statuses.json）に置く。
   // 前の版は index.json を { version, channels, reads } だけで書き直すので、同じファイルに置くと 1 回で組も印も消える
   const statusFile = path.join(dir, 'thread-statuses.json');
   let statusSetsData = null;
@@ -223,7 +223,7 @@ export function createChannelStore({ dir, now = Date.now } = {}) {
         return idx;
       });
     }),
-    /** スレッドの状態の組 { sets: { [ワークスペースの鍵]: ThreadStatus[] }, version }（version は読み替えの印。無ければ 0）。thread-statuses.json */
+    /** スレッドの状態の組 { sets: { [チャンネルの id か、前の版のワークスペースの鍵]: ThreadStatus[] }, version }（version は読み替えの印。無ければ 0）。thread-statuses.json */
     statusSets: () => serial('statuses', async () => structuredClone(await loadStatusSets())),
     /** 状態の組を読み → 変える → 保存する。fn は { sets, version } の写しを受け取り、新しい値（または undefined で保存しない）を返す */
     updateStatusSets: (fn) => serial('statuses', async () => {
