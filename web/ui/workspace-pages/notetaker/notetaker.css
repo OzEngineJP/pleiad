@@ -19,7 +19,7 @@
 .nt-dot .wp-icon{position:relative;z-index:1;width:12px;height:12px}
 .nt-tm{min-width:3.2em;font-size:var(--fs-s);font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink-strong)}
 
-.nt-body{margin-top:var(--sp-2);min-height:120px;border-radius:var(--r-m);background:var(--surface-1);padding:var(--sp-3) var(--sp-4) var(--sp-4);overflow:hidden}
+.nt-body{margin-top:var(--sp-2);min-height:120px;border-radius:var(--r-m);background:var(--surface-1);padding:var(--sp-3) var(--sp-4) var(--sp-4);overflow:clip} /* clip: 録っている間のメモの欄を画面の下に留める（hidden だと sticky が効かない） */
 .nt-body:focus-visible{outline:2px solid var(--fill-primary);outline-offset:2px}
 .nt-empty{margin:0;color:var(--ink-weak)}
 
@@ -40,9 +40,18 @@
 .nt-sum li{padding-block:1px}
 .nt-sum ul.nt-todo li{display:flex;align-items:flex-start;gap:var(--sp-2)}
 .nt-sum ul.nt-todo .nt-text{flex:1;min-width:0}
-.nt-sum .ui-checkbox,.nt-memo .ui-checkbox{flex:none;align-self:center}
+.nt-sum .ui-checkbox{flex:none;align-self:center}
+.nt-sum>section+:not(section){margin-top:var(--sp-3)}
+/* 要約の先頭の「メモ」の節（時刻を押すと文字起こしのその行へ） */
+.nt-sum ul.nt-mlist{list-style:none;padding-inline-start:0}
+.nt-sum ul.nt-mlist li{display:flex;align-items:baseline;gap:var(--sp-2)}
+.nt-mlist .nt-text{flex:1;min-width:0}
+.nt-at,button.nt-at{flex:none;min-width:3.6em;min-height:0;padding:0 var(--sp-1);margin-inline-start:calc(-1 * var(--sp-1));border-radius:var(--r-s);background:transparent;color:var(--ink-weak);font-size:var(--fs-meta);font-variant-numeric:tabular-nums;text-align:start;line-height:inherit;cursor:pointer;transition:background var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
+button.nt-at:hover{background:var(--surface-sel);color:var(--ink)}
+button.nt-at:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
 button.nt-cite{display:inline-grid;place-items:center;min-width:1.45em;min-height:0;height:1.45em;margin-inline-start:3px;padding:0 3px;border-radius:var(--r-s);background:transparent;vertical-align:.32em;font-size:var(--fs-meta);font-weight:600;line-height:1;color:var(--ink-blue);font-variant-numeric:tabular-nums;cursor:pointer} /* allow-blue: 根拠の番号（リンクの青） */
 button.nt-cite:hover{background:var(--surface-sel)}
+button.nt-cite.nt-pen .wp-icon{width:.95em;height:.95em}
 
 /* 話者のラベル（押すと名前を付ける） */
 .nt-who,button.nt-who{color:var(--ink-weak);font-size:var(--fs-ui);font-weight:600}
@@ -50,12 +59,6 @@ button.nt-who{display:inline-block;min-height:0;max-width:100%;padding:.08em var
 button.nt-who:hover,button.nt-who[aria-expanded="true"]{background:var(--surface-sel);color:var(--ink)}
 .nt-text button.nt-who{margin-inline-start:0;font-size:.94em;color:var(--ink-strong);background:var(--surface-sel)}
 .nt-text button.nt-who:hover{background:var(--surface-3)}
-
-/* メモ */
-.nt-memo-row{display:flex;align-items:baseline;gap:var(--sp-2);padding-block:2px}
-.nt-memo-row input:not(.ui-checkbox){flex:1;min-width:0;padding:2px 0;border:0;outline:none;background:transparent;font:inherit;color:inherit}
-.nt-memo-row input::placeholder{color:var(--ink-weak)}
-.nt-memo-row input:checked+input{color:var(--ink-weak);text-decoration:line-through}
 
 /* 文字起こし */
 .nt-tx{display:grid;gap:2px}
@@ -65,6 +68,41 @@ button.nt-who:hover,button.nt-who[aria-expanded="true"]{background:var(--surface
 .nt-ln[data-mark]{background:var(--surface-sel)}
 .nt-ln[data-partial]>.nt-text,.nt-ln[data-partial]>.nt-who{color:var(--ink-weak)}
 .nt-band{grid-column:2 / -1;display:block;height:11px;margin-block:6px;width:12%;border-radius:var(--r-pill);background:linear-gradient(90deg,var(--surface-2) 40%,var(--surface-3) 50%,var(--surface-2) 60%) 0 0/300% 100% no-repeat;animation:title-think var(--dur-glint) var(--ease-organic) infinite}
+
+/* メモの行（ペンと「メモ」を話者の列に、字を太く。その場で直せる） */
+.nt-ln.nt-mm{grid-template-columns:3.2em 4.4em minmax(0,1fr) auto;position:relative;transition:background var(--dur-fast) var(--ease-out)}
+.nt-mw{display:inline-flex;align-items:center;gap:4px;align-self:start;white-space:nowrap;color:var(--ink-weak);font-size:var(--fs-ui);font-weight:600;padding-top:.08em}
+.nt-mw .wp-icon{width:var(--icon-s);height:var(--icon-s)}
+.nt-mm .ui-checkbox{flex:none;margin-block:calc((1lh - var(--hit)) / 2);margin-inline:calc((var(--sp-4) - var(--hit)) / 2)}
+.nt-mm>.nt-text{color:var(--ink-strong);font-weight:600;white-space:pre-wrap}
+textarea.nt-mt{display:block;width:100%;min-width:0;margin:0;padding:0;border:0;border-radius:0;outline:none;background:transparent;font:inherit;line-height:inherit;resize:none;overflow:hidden;field-sizing:content;cursor:text}
+.nt-mm:hover{background:var(--surface-sel)}
+.nt-mm:focus-within{background:var(--surface-paper);outline:2px solid var(--line-blue);outline-offset:-1px}
+.nt-mm[data-done]>.nt-text{color:var(--ink-weak);text-decoration:line-through}
+.nt-mm[data-hit]{animation:nt-hit var(--dur-flash) var(--ease-out)}
+@keyframes nt-hit{0%,35%{background:var(--surface-sel)}100%{background:transparent}}
+button.nt-del,button.nt-latest{display:grid;place-items:center;width:24px;height:24px;min-height:0;padding:0;border-radius:var(--r-s);background:transparent;color:var(--ink-weak);cursor:pointer;transition:background var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out),opacity var(--dur-fast) var(--ease-out)}
+button.nt-del{align-self:start;margin-block:-1px;opacity:0}
+.nt-del .wp-icon{width:var(--icon-s);height:var(--icon-s)}
+.nt-latest .wp-icon{width:var(--icon);height:var(--icon)}
+.nt-mm:is(:hover,:focus-within) .nt-del,button.nt-del:focus-visible{opacity:1}
+button.nt-del:hover{background:var(--surface-3);color:var(--ink)}
+button.nt-latest:hover{background:var(--surface-sel);color:var(--ink)}
+button.nt-del:focus-visible,button.nt-latest:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+@media (hover:none){.nt-mm:hover:not(:focus-within){background:transparent}.nt-mm:hover:not(:focus-within) .nt-del{opacity:0}}
+@media (pointer:coarse){button.nt-del,button.nt-latest{width:36px;height:36px}}
+
+/* メモの欄（本文の最後。録っている間は画面の下に留まる） */
+.nt-cmp{position:relative;margin:var(--sp-2) calc(-1 * var(--sp-4)) calc(-1 * var(--sp-4));padding:var(--sp-2) var(--sp-4) var(--sp-3);background:var(--surface-1);border-radius:0 0 var(--r-m) var(--r-m)}
+.nt-skel+.nt-cmp,.nt-empty+.nt-cmp{margin-top:var(--sp-3)}
+.wp-notetaker[data-phase="recording"] .nt-cmp{position:sticky;bottom:0;z-index:1}
+.nt-cmp[data-stuck]::before{content:"";position:absolute;inset-inline:0;bottom:100%;height:var(--sp-4);background:linear-gradient(to bottom,transparent,var(--surface-1));pointer-events:none}
+.nt-field{display:grid;grid-template-columns:3.2em 4.4em minmax(0,1fr) auto;align-items:center;gap:var(--sp-3);min-height:calc(var(--hit) + var(--sp-2));padding:var(--sp-1) var(--sp-2);margin-inline:calc(-1 * var(--sp-2));border-radius:var(--r-s);background:var(--surface-paper);cursor:text}
+.nt-field:focus-within{outline:2px solid var(--line-blue);outline-offset:-1px}
+.nt-field>.nt-ts{padding-top:0}
+.nt-field>.nt-mw{align-self:center;padding-top:0}
+input.nt-in{display:block;width:100%;min-width:0;padding:0;border:0;outline:none;background:transparent;font:inherit;color:var(--ink-strong);font-weight:600;text-overflow:ellipsis}
+input.nt-in::placeholder{color:var(--ink-weak);font-weight:400}
 
 /* 要約を作っている間の帯（.wp-loading と同じ帯を、中身の位置に置く） */
 .nt-skel{display:block}
@@ -84,8 +122,18 @@ button.nt-who:hover,button.nt-who[aria-expanded="true"]{background:var(--surface
   button.nt-who{max-width:12em}
   .nt-ln>.nt-text{display:block}
   .nt-band{width:30%}
+  .nt-ln>.nt-mw{display:inline-flex;vertical-align:-.12em;margin-inline-end:var(--sp-2);padding:0}
+  .nt-mm button.nt-del{position:absolute;top:2px;right:2px}
+  .nt-mm:focus-within{padding-inline-end:44px}
+  .nt-field{display:flex;gap:var(--sp-2)}
+  .nt-field>.nt-mw{order:0}
+  .nt-field .nt-lb{display:none}
+  .nt-field>.nt-ts{order:1}
+  .nt-field>.nt-ts:empty{display:none}
+  .nt-field>.nt-in{order:2;flex:1}
+  .nt-field>.nt-latest{order:3}
 }
 @media (prefers-reduced-motion:reduce){
-  .nt-spin,.nt-band,.nt-skel span{animation:none}
-  .nt-tab,.nt-dot .nt-fill,button.nt-who{transition:none}
+  .nt-spin,.nt-band,.nt-skel span,.nt-mm[data-hit]{animation:none}
+  .nt-tab,.nt-dot .nt-fill,button.nt-who,.nt-mm,button.nt-del,button.nt-latest,button.nt-at{transition:none}
 }

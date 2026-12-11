@@ -424,7 +424,8 @@ function sanitize(input) {
       ? [{ id: row.id.slice(0, 40), at: Math.max(0, row.at), speaker: text(row.speaker, 32), text: text(row.text) }] : []);
   const names = Object.fromEntries(Object.entries(input.names && typeof input.names === 'object' ? input.names : {}).slice(0, 32)
     .map(([key, name]) => [key.slice(0, 32), text(name, 60)]));
-  const memo = (Array.isArray(input.memo) ? input.memo : []).slice(0, 500).flatMap(row => typeof row?.text === 'string' ? [{ text: text(row.text) }] : []);
+  const memo = (Array.isArray(input.memo) ? input.memo : []).slice(0, 500).flatMap(row => typeof row?.text === 'string' ? [{ text: text(row.text),
+    ...(typeof row.id === 'string' ? { id: row.id.slice(0, 40) } : {}), ...(Number.isFinite(row.at) ? { at: Math.max(0, row.at) } : {}) }] : []);
   return {
     rows, names, memo,
     language: /^[a-z]{2,3}$/.test(input.language) ? input.language : 'ja',

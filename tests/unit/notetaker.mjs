@@ -107,7 +107,16 @@ export default async function (t) {
 
   // --- 要約の依頼と取り込み
   const request = summaryRequest({ rows: [{ id: 'r1', at: 0, speaker: 'm1', text: '始めます' }, { id: 'r2', at: 4000, speaker: 'p1', text: '資料を送ります' }], names: { m1: '自分', p1: '田中' }, memo: [{ text: '宿題' }], language: 'ja' });
-  t.ok('依頼は番号つきの行・名前・メモを持ち、番号から行の id へ戻せる', request.body.messages[1].content.includes('[r2 00:04] 田中: 資料を送ります') && request.refs.get('r2') === 'r2' && request.body.messages[1].content.includes('- 宿題'));
+  t.ok('依頼は番号つきの行・名前・メモを持ち、番号から行の id へ戻せる', request.body.messages[1].content.includes('[r2 00:04] 田中: 資料を送ります') && request.refs.get('r2') === 'r2' && request.body.messages[1].content.includes('[m1] memo: 宿題'));
+  const timed = summaryRequest({ rows: [{ id: 'r1', at: 0, speaker: 'm1', text: '始めます' }, { id: 'r2', at: 4000, speaker: 'p1', text: '資料を送ります' }], names: { m1: '自分', p1: '田中' },
+    memo: [{ id: 'n1', at: 2000, text: '資料は金曜' }, { text: '録る前のメモ' }], language: 'ja' }).body.messages[1].content;
+  t.ok('時刻つきのメモは発言と時刻の順に混ぜ、時刻の無いメモは先頭に置く', timed.indexOf('[m2] memo: 録る前のメモ') < timed.indexOf('[r1 00:00]')
+    && timed.indexOf('[r1 00:00]') < timed.indexOf('[m1 00:02] memo: 資料は金曜') && timed.indexOf('[m1 00:02]') < timed.indexOf('[r2 00:04]'));
+  const memoRefs = summaryRequest({ rows: [{ id: 'r1', at: 0, speaker: 'm1', text: '始めます' }], names: { m1: '自分' }, memo: [{ id: 'n1', at: 2000, text: '資料は金曜' }], language: 'ja' }).refs;
+  const fromMemo = parseSummary(JSON.stringify({ decisions: [{ text: '資料は金曜', cites: ['m1'] }], todos: [], topics: [] }), memoRefs, { m1: '自分' }, { at: '2026-01-01T00:00:00.000Z' });
+  t.ok('メモだけから書いた項目は、メモの id を根拠に持つ', fromMemo.sections[0].items[0].cites.join() === 'n1' && isNotetakerAttrs({ summary: fromMemo }));
+  t.ok('メモの id と時刻は記録の検証を通り、形の違う id は通らない', isNotetakerAttrs({ memo: [{ id: 'n1', at: 2000, text: 'a' }, { text: 'b', checked: true }] })
+    && !isNotetakerAttrs({ memo: [{ id: 'bad id!', text: 'a' }] }) && !isNotetakerAttrs({ memo: [{ text: 'a', at: -1 }] }));
   const parsed = parseSummary(JSON.stringify({ decisions: [], todos: [{ text: '資料を送る', owner: '@田中', cites: ['r2', 'r99'] }], topics: [{ text: '資料', cites: [] }] }),
     request.refs, { m1: '自分', p1: '田中' }, { at: '2026-01-01T00:00:00.000Z' });
   t.ok('要約は、担当を話し手の鍵へ戻し、知らない番号の根拠は落とす', parsed.sections[1].items[0].owner === 'p1' && parsed.sections[1].items[0].cites.join() === 'r2' && parsed.sections[1].items[0].done === false);

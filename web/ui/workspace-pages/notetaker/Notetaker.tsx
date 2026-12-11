@@ -1,7 +1,9 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { lang, languageName, t } from '../../../i18n.mjs';
+import { isComposingKey, isMac } from '../../../keyboard.mjs';
+import { reducedMotion } from '../../../motion.mjs';
 import { Checkbox } from '../../components/Checkbox';
-import { Button, Input } from '../../components/Controls';
+import { Button, Input, TextArea } from '../../components/Controls';
 import { Menu, type MenuItem } from '../../components/Menu';
 import type { OverlayAnchor } from '../../components/Popover';
 import { TabPanel, Tabs } from '../../components/Tabs';
@@ -18,8 +20,10 @@ type Row = { id: string; at: number; end: number; source: string; speaker: strin
 type Transcript = { rows: Row[]; speakers?: Record<string, { name?: string }>; me?: string };
 type Item = { text: string; done?: boolean; owner?: string; cites: string[] };
 type Summary = { sections: { kind: 'decisions' | 'todos' | 'topics'; items: Item[] }[] };
-type Memo = { text: string; checked?: boolean }[];
-type Tab = 'summary' | 'memo' | 'transcript';
+/** メモの 1 行。id は要約の根拠が指す名前、at は録り始めからの時刻（書き始めた時。録る前のメモには無い）。checked は前の「[ ] 」の行 */
+type MemoRow = { id?: string; at?: number; text: string; checked?: boolean };
+type Memo = MemoRow[];
+type Tab = 'summary' | 'transcript';
 type Panel = { phase: 'idle' | 'starting' | 'recording' | 'stopping'; summary: 'idle' | 'working' | 'error'; summaryError: string | null;
   error: { code: string } | null; system: 'on' | 'lost' | 'off'; level: number; speaking: { mic: boolean; system: boolean }; limit: 'session' | 'daily' | null; startedAt: number | null;
   splitting: 'all' | 'mic' | null; consent: boolean; splitError: string | null; partials: { source: 'mic' | 'system'; utt: number; at: number; text: string }[] };
@@ -50,6 +54,29 @@ function useDraft<T>(value: T) {
   return [draft ?? value, setDraft] as const;
 }
 
+/** メモの行の名前（前のメモには id が無いので、並びの番号で呼ぶ。根拠には指されない） */
+const memoKey = (row: MemoRow, index: number) => row.id ?? `memo-${index}`;
+const newMemoId = () => `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+/** 時刻の無いメモ（録る前に書いたもの）を先に、ほかは発言と時刻の順に混ぜる（同じ時刻なら発言が先） */
+function mergedRows(rows: Row[], memo: Memo) {
+  const memos = memo.map((row, index) => ({ kind: 'memo' as const, row, index, key: memoKey(row, index) }));
+  const timed = [...rows.map(row => ({ kind: 'row' as const, row, at: row.at })),
+    ...memos.filter(entry => Number.isFinite(entry.row.at)).map(entry => ({ ...entry, at: entry.row.at as number }))]
+    .sort((a, b) => a.at - b.at || Number(a.kind === 'memo') - Number(b.kind === 'memo'));
+  return [...memos.filter(entry => !Number.isFinite(entry.row.at)), ...timed];
+}
+
+/** ページを巻き取っている箱（ブロックの外。見つからなければ文書そのもの） */
+function scrollerOf(node: HTMLElement) {
+  for (let el = node.parentElement; el; el = el.parentElement) {
+    const { overflowY } = getComputedStyle(el);
+    if (overflowY === 'auto' || overflowY === 'scroll') return el;
+  }
+  return document.scrollingElement as HTMLElement;
+}
+const viewBottom = (scroller: HTMLElement) => scroller === document.scrollingElement ? innerHeight : scroller.getBoundingClientRect().bottom;
+
 /** ブロックの場所（声の特徴のファイルに書き添え、録った PC の整理が「まだ指されているか」を確かめる先。controller.mjs） */
 export type NotetakerOwner = { place: 'pc' | 'plus'; page: string; block: string; tenant?: string };
 
@@ -69,10 +96,25 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
   const [title, setTitle] = useDraft(a.title ?? '');
   const [memo, setMemo] = useDraft<Memo>(a.memo ?? []);
   const panelId = useId();
-  const memoRows = useRef(new Map<number, HTMLInputElement>());
-  const [memoFocus, setMemoFocus] = useState<number>();
   const lines = useRef(new Map<string, HTMLElement>());
   const [jump, setJump] = useState<string>();
+  // メモの欄: 書いている字と、最初の 1 字を書いた時刻（Enter でその時刻の所に置く）
+  const [draft, setDraft] = useState('');
+  const [pin, setPin] = useState<number | null>(null);
+  const [flash, setFlash] = useState<string>();
+  const [composerFocus, setComposerFocus] = useState(false);
+  const [wantComposer, setWantComposer] = useState(false);
+  const [following, setFollowing] = useState(true);
+  const [stuck, setStuck] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const txRef = useRef<HTMLDivElement>(null);
+  const cmpRef = useRef<HTMLDivElement>(null);
+  const composer = useRef<HTMLInputElement>(null);
+  const returnTo = useRef<HTMLElement | null>(null);
+  const follow = useRef(true);
+  const writing = useRef(false);
+  writing.current = composerFocus || draft !== '';
   useEffect(() => {
     if (jump === undefined || tab !== 'transcript') return;
     lines.current.get(jump)?.scrollIntoView({ block: 'center' });
@@ -98,12 +140,8 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
     return () => clearInterval(timer);
   }, [panel.phase]);
   const summarizing = panel.summary === 'working' || panel.splitting === 'all' || panel.consent;
-  useEffect(() => { if (summarizing) setTab('summary'); }, [summarizing]);
-  useEffect(() => {
-    if (memoFocus === undefined) return;
-    memoRows.current.get(memoFocus)?.focus();
-    setMemoFocus(undefined);
-  }, [memoFocus]);
+  // 止めて要約を作り始めても、メモを書いている途中なら文字起こしのまま（書いている欄を消さない）
+  useEffect(() => { if (summarizing && !writing.current) setTab('summary'); }, [summarizing]);
 
   const transcript = a.transcript;
   const rows = transcript?.rows ?? [];
@@ -114,11 +152,74 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
   const elapsed = (a.durationMs ?? 0) + (recording && panel.startedAt ? Math.max(0, now - panel.startedAt) : 0);
   const reason = systemAudioReason();
   const base = 'workspacePages.notetaker.';
+  const showComposer = !readOnly && tab === 'transcript';
 
   function writeMemo(next: Memo) { setMemo(next); write?.({ memo: next }, 'notetaker:memo'); }
   function editSummary(change: (summary: Summary) => Summary) {
     if (a.summary) write?.({ summary: change(a.summary) }, 'notetaker:summary-edit');
   }
+
+  /** 今の時刻（録り始めから）。録っていない間は録り終えた所。何も録っていなければ時刻は付けない */
+  function memoTime() {
+    const at = (a.durationMs ?? 0) + (recording && panel.startedAt ? Math.max(0, Date.now() - panel.startedAt) : 0);
+    return recording || rows.length ? at : null;
+  }
+
+  /** 新しい行が届く前に、いちばん新しい行が見えていたか（見えていれば届いた行まで送る）と、欄が画面の下に留まっているか */
+  function measure() {
+    const tx = txRef.current;
+    const cmp = cmpRef.current;
+    if (!tx || !root.current) return;
+    const scroller = scrollerOf(root.current);
+    const last = tx.lastElementChild;
+    const limit = Math.min(viewBottom(scroller), cmp ? cmp.getBoundingClientRect().top : Infinity);
+    const next = !last || last.getBoundingClientRect().bottom <= limit + 2;
+    follow.current = next;
+    setFollowing(next);
+    setStuck(Boolean(cmp && body.current && body.current.getBoundingClientRect().bottom - cmp.getBoundingClientRect().bottom > 1));
+  }
+  /** いちばん新しい行が欄の上に見えるまで送る */
+  function toLatest(behavior: ScrollBehavior) {
+    const last = txRef.current?.lastElementChild;
+    if (!last || !root.current) return;
+    const scroller = scrollerOf(root.current);
+    const limit = Math.min(viewBottom(scroller), cmpRef.current ? cmpRef.current.getBoundingClientRect().top : Infinity);
+    const delta = last.getBoundingClientRect().bottom - limit;
+    if (delta > 0) scroller.scrollBy({ top: delta, behavior });
+  }
+  useEffect(() => {
+    if (tab !== 'transcript') return;
+    const onScroll = () => measure();
+    document.addEventListener('scroll', onScroll, true);
+    addEventListener('resize', onScroll);
+    measure();
+    return () => { document.removeEventListener('scroll', onScroll, true); removeEventListener('resize', onScroll); };
+  });
+  const partialText = panel.partials.map(row => row.text).join('\n');
+  // 新しい行が届いたら、いちばん新しい行を見ていたときだけ送る（上を読んでいる間は動かさない。欄と書いている字は動かない）
+  useLayoutEffect(() => {
+    if (tab === 'transcript' && recording && follow.current) toLatest('auto');
+  }, [rows.length, partialText, memo.length, tab, recording]);
+
+  // Alt+M（Mac は ⌥M）でメモの欄へ。録っている間はページのどこからでも、ほかはこのブロックの中にいるときだけ
+  useEffect(() => {
+    if (readOnly) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.code !== 'KeyM' || isComposingKey(event)) return;
+      if (!recording && !root.current?.contains(document.activeElement)) return;
+      event.preventDefault();
+      setTab('transcript');
+      setWantComposer(true);
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, [readOnly, recording]);
+  useEffect(() => {
+    if (!wantComposer || !composer.current) return;
+    composer.current.focus();
+    cmpRef.current?.scrollIntoView({ block: 'nearest' });
+    setWantComposer(false);
+  }, [wantComposer, tab]);
 
   function problem() {
     const code = panel.error?.code;
@@ -182,13 +283,34 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
         onClick={event => setRename({ key, anchor: below(event.currentTarget), opener: event.currentTarget })}>{text}</Button>;
   };
 
+  const showLine = (key: string) => { setTab('transcript'); setMark(key); setJump(key); };
+
   function citeButtons(item: Item) {
-    const known = item.cites.map(id => ({ id, n: rows.findIndex(row => row.id === id) + 1 })).filter(cite => cite.n > 0);
-    return known.map(({ id, n }) => <Button key={id} className="nt-cite" aria-label={t(`${base}cite`, { n })}
-      onClick={() => { setTab('transcript'); setMark(id); setJump(id); }}>{n}</Button>);
+    // 発言は番号、メモはペンの印で指す（メモだけから書いた項目もある）
+    return item.cites.flatMap(id => {
+      const n = rows.findIndex(row => row.id === id) + 1;
+      if (n > 0) return [<Button key={id} className="nt-cite" aria-label={t(`${base}cite`, { n })} onClick={() => showLine(id)}>{n}</Button>];
+      if (!memo.some(row => row.id === id)) return [];
+      return [<Button key={id} className="nt-cite nt-pen" aria-label={t(`${base}citeMemo`)} title={t(`${base}citeMemo`)} onClick={() => showLine(id)}><Icon name="pen" /></Button>];
+    });
   }
 
-  function summaryPane() {
+  /** 要約のタブの先頭の「メモ」の節（時刻を押すと文字起こしのその行へ） */
+  function memoSection() {
+    const list = mergedRows([], memo).flatMap(entry => entry.kind === 'memo' && entry.row.text.trim() ? [entry] : []);
+    if (!list.length) return null;
+    return <section className="nt-msec">
+      <h4>{t(`${base}memo`)}</h4>
+      <ul className="nt-mlist">{list.map(entry => <li key={entry.key}>
+        {Number.isFinite(entry.row.at)
+          ? <Button className="nt-at" onClick={() => showLine(entry.key)}>{clock(entry.row.at as number)}</Button>
+          : <span className="nt-at" />}
+        <span className="nt-text">{entry.row.text}</span>
+      </li>)}</ul>
+    </section>;
+  }
+
+  function summaryBody() {
     // 要約は話者を分けるのを待たずに作る。できたら、分けている・送るかを聞いている間も出す（担当は分け終わった後に付け替わる）
     if (panel.summary === 'working' || (summarizing && !a.summary)) return <div className="nt-skel" role="status" aria-label={t(`${base}summaryWorking`)}>{[40, 90, 75, 60, 85].map((w, i) => <span key={i} style={{ width: `${w}%` }} />)}</div>;
     if (panel.summary === 'error') {
@@ -199,7 +321,7 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
     }
     if (!a.summary) return <p className="nt-empty">{recording || panel.phase === 'stopping' ? t(`${base}summaryAfter`) : t(`${base}summaryEmpty`)}</p>;
     const names = { decisions: t(`${base}decisions`), todos: t(`${base}todos`), topics: t(`${base}topics`) };
-    return <div className="nt-sum">{a.summary.sections.filter(section => section.items.length).map(section => <section key={section.kind}>
+    return a.summary.sections.filter(section => section.items.length).map(section => <section key={section.kind}>
       <h4>{names[section.kind]}</h4>
       <ul className={section.kind === 'todos' ? 'nt-todo' : undefined}>{section.items.map((item, index) => <li key={index}>
         {section.kind === 'todos' && <Checkbox checked={!!item.done} disabled={readOnly} aria-label={item.text}
@@ -207,72 +329,122 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
             ? { ...other, items: other.items.map(entry => entry === item ? { ...entry, done: event.target.checked } : entry) } : other) }))} />}
         <span className="nt-text">{item.owner && transcript && <>{speakerButton(item.owner)}{' '}</>}{item.text}{citeButtons(item)}</span>
       </li>)}</ul>
-    </section>)}</div>;
+    </section>);
   }
 
-  function memoPane() {
-    const list = memo.length ? memo : readOnly ? [] : [{ text: '' }];
-    if (readOnly && !list.length) return <p className="nt-empty">{t(`${base}memoEmpty`)}</p>;
-    return <div className="nt-memo">{list.map((row, index) => <div className="nt-memo-row" key={index}>
-      {row.checked !== undefined && <Checkbox checked={row.checked} disabled={readOnly} aria-label={t(`${base}memoDone`)}
-        onChange={event => writeMemo(list.map((other, i) => i === index ? { ...other, checked: event.target.checked } : other))} />}
-      <Input value={row.text} readOnly={readOnly} placeholder={index === 0 ? t(`${base}memoPlaceholder`) : undefined} aria-label={t(`${base}memoRow`, { n: index + 1 })}
-        ref={node => { if (node) memoRows.current.set(index, node); else memoRows.current.delete(index); }}
-        onChange={event => {
-          const text = event.target.value;
-          const check = row.checked === undefined && /^\[ ?\] /.test(text);
-          writeMemo(list.map((other, i) => i === index ? check ? { text: text.replace(/^\[ ?\] /, ''), checked: false } : { ...other, text } : other));
-        }}
-        onKeyDown={event => {
-          if (event.nativeEvent.isComposing) return;
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            writeMemo([...list.slice(0, index + 1), row.checked === undefined ? { text: '' } : { text: '', checked: false }, ...list.slice(index + 1)]);
-            setMemoFocus(index + 1);
-          } else if (event.key === 'Backspace' && !row.text && list.length > 1) {
-            event.preventDefault();
-            writeMemo(list.filter((_, i) => i !== index));
-            setMemoFocus(Math.max(0, index - 1));
-          }
-        }} />
-    </div>)}</div>;
+  function summaryPane() {
+    return <div className="nt-sum">{memoSection()}{summaryBody()}</div>;
+  }
+
+  function editMemo(index: number, change: (row: MemoRow) => MemoRow | null) {
+    writeMemo(memo.flatMap((row, i) => i !== index ? [row] : (next => next ? [next] : [])(change(row))));
+  }
+
+  function memoLine(row: MemoRow, index: number, key: string) {
+    return <div className="nt-ln nt-mm" key={key} data-mark={mark === key || undefined} data-hit={flash === key || undefined} data-done={row.checked || undefined}
+      ref={node => { if (node) lines.current.set(key, node); else lines.current.delete(key); }}
+      onAnimationEnd={() => { if (flash === key) setFlash(undefined); }}>
+      <span className="nt-ts">{Number.isFinite(row.at) ? clock(row.at as number) : ''}</span>
+      <span className="nt-mw">{row.checked !== undefined
+        ? <Checkbox checked={row.checked} disabled={readOnly} aria-label={t(`${base}memoDone`)} onChange={event => editMemo(index, other => ({ ...other, checked: event.target.checked }))} />
+        : <Icon name="pen" />}<span className="nt-lb">{t(`${base}memo`)}</span></span>
+      {readOnly ? <span className="nt-text">{row.text}</span>
+        : <TextArea className="nt-text nt-mt" rows={1} value={row.text} spellCheck={false} aria-label={t(`${base}memo`)}
+          onChange={event => editMemo(index, other => ({ ...other, text: event.target.value }))}
+          onKeyDown={event => {
+            if (isComposingKey(event.nativeEvent)) return;
+            if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.blur(); }
+            else if (event.key === 'Backspace' && !row.text) { event.preventDefault(); editMemo(index, () => null); composer.current?.focus(); }
+          }}
+          onBlur={event => { if (!event.currentTarget.value.trim()) editMemo(index, () => null); }} />}
+      {!readOnly && <Button className="nt-del" aria-label={t(`${base}memoDelete`)} title={t(`${base}memoDelete`)}
+        onClick={() => editMemo(index, () => null)}><Icon name="close" /></Button>}
+    </div>;
+  }
+
+  function placeMemo() {
+    const text = draft.trim();
+    if (!text) return;
+    const id = newMemoId();
+    writeMemo([...memo, { id, ...(pin !== null ? { at: pin } : {}), text }]);
+    setDraft('');
+    setPin(null);
+    setFlash(id);
+  }
+
+  function composerRow() {
+    const key = isMac() ? '⌥M' : 'Alt+M';
+    return <div className="nt-cmp" ref={cmpRef} data-stuck={(recording && stuck) || undefined}>
+      <div className="nt-field" onClick={event => { if (event.target === event.currentTarget) composer.current?.focus(); }}>
+        <span className="nt-ts">{pin !== null ? clock(pin) : ''}</span>
+        <span className="nt-mw"><Icon name="pen" /><span className="nt-lb">{t(`${base}memo`)}</span></span>
+        <Input ref={composer} className="nt-in" value={draft} placeholder={t(`${base}memoPlaceholder`)} aria-label={t(`${base}memoPlaceholder`)}
+          title={t(`${base}memoShortcut`, { key })} aria-keyshortcuts="Alt+M" spellCheck={false}
+          onFocus={event => { setComposerFocus(true); if (event.relatedTarget instanceof HTMLElement && !event.relatedTarget.closest('.nt-cmp')) returnTo.current = event.relatedTarget; }}
+          onBlur={() => setComposerFocus(false)}
+          onChange={event => {
+            const text = event.target.value;
+            setDraft(text);
+            if (!text) setPin(null);
+            else if (pin === null) setPin(memoTime());
+          }}
+          onKeyDown={event => {
+            if (isComposingKey(event.nativeEvent)) return;
+            if (event.key === 'Enter') { event.preventDefault(); placeMemo(); }
+            else if (event.key === 'Escape') {
+              event.preventDefault();
+              event.currentTarget.blur();
+              if (returnTo.current?.isConnected) returnTo.current.focus();
+            }
+          }} />
+        {recording && !following && <Button className="nt-latest" aria-label={t(`${base}latest`)} title={t(`${base}latest`)}
+          onClick={() => { follow.current = true; setFollowing(true); toLatest(reducedMotion() ? 'auto' : 'smooth'); }}><Icon name="arrowDown" /></Button>}
+      </div>
+    </div>;
   }
 
   function transcriptPane() {
     // 聞き取りの待ち（まだ 1 行も届いていない間）は字を出さず、場所取りの明暗で表す。言葉は読み上げにだけ残す（design-system §2.8）
     const partials = panel.partials;
-    if ((!transcript || !rows.length) && !partials.length) return recording || panel.phase === 'stopping'
-      ? <div className="nt-skel nt-skel-flat" role="status" aria-label={t(`${base}listening`)}>{[70, 90, 55].map((w, i) => <span key={i} style={{ width: `${w}%` }} />)}</div>
-      : <p className="nt-empty">{t(`${base}transcriptEmpty`)}</p>;
     const record = transcript ?? { rows: [] };
+    const items = mergedRows(rows, memo);
+    let lead = null;
+    if (!rows.length && !partials.length) lead = recording || panel.phase === 'stopping'
+      ? <div className="nt-skel nt-skel-flat" role="status" aria-label={t(`${base}listening`)}>{[70, 90, 55].map((w, i) => <span key={i} style={{ width: `${w}%` }} />)}</div>
+      : memo.length ? null : <p className="nt-empty">{t(`${base}transcriptEmpty`)}</p>;
     const speakers = speakerKeys(record);
     // マイクの行を分け直している間は、その行の話し手を場所取りの明暗にする（字は出さない。design-system §2.8）
     const resplitting = panel.splitting === 'mic';
-    return <div className="nt-tx" data-who={speakers.length > 0 || undefined}>{rows.map(row => <div className="nt-ln" key={row.id}
-      ref={node => { if (node) lines.current.set(row.id, node); else lines.current.delete(row.id); }} data-mark={mark === row.id || undefined}>
-      <span className="nt-ts">{clock(row.at)}</span>
-      {resplitting && row.source === 'mic' ? <span className="nt-who nt-skel nt-skel-flat nt-who-skel" aria-hidden="true"><span /></span> : speakerButton(row.speaker)}
-      <span className="nt-text">{row.text}</span>
-    </div>)}
-      {/* 話している途中の文字。確定の行と同じ並び・形で薄く出し、確定の行が来たらその場で置き換わる（ページには保存しない） */}
-      {partials.map(row => <div className="nt-ln" key={`partial-${row.source}`} data-partial="" aria-live="off">
-        <span className="nt-ts">{clock(row.at)}</span>
-        <span className="nt-who">{speakerText(record, defaultSpeaker(row.source))}</span>
-        <span className="nt-text">{row.text}</span>
-      </div>)}
-      {recording && !partials.length && (panel.speaking.mic || panel.speaking.system) && <div className="nt-ln" aria-hidden="true"><span className="nt-ts" /><span className="nt-band" /></div>}
-    </div>;
+    return <>
+      {lead}
+      {items.length + partials.length > 0 && <div className="nt-tx" ref={txRef} data-who={speakers.length > 0 || undefined}>{items.map(entry => entry.kind === 'memo'
+        ? memoLine(entry.row, entry.index, entry.key)
+        : <div className="nt-ln" key={entry.row.id}
+          ref={node => { if (node) lines.current.set(entry.row.id, node); else lines.current.delete(entry.row.id); }} data-mark={mark === entry.row.id || undefined}>
+          <span className="nt-ts">{clock(entry.row.at)}</span>
+          {resplitting && entry.row.source === 'mic' ? <span className="nt-who nt-skel nt-skel-flat nt-who-skel" aria-hidden="true"><span /></span> : speakerButton(entry.row.speaker)}
+          <span className="nt-text">{entry.row.text}</span>
+        </div>)}
+        {/* 話している途中の文字。確定の行と同じ並び・形で薄く出し、確定の行が来たらその場で置き換わる（ページには保存しない） */}
+        {partials.map(row => <div className="nt-ln" key={`partial-${row.source}`} data-partial="" aria-live="off">
+          <span className="nt-ts">{clock(row.at)}</span>
+          <span className="nt-who">{speakerText(record, defaultSpeaker(row.source))}</span>
+          <span className="nt-text">{row.text}</span>
+        </div>)}
+        {recording && !partials.length && (panel.speaking.mic || panel.speaking.system) && <div className="nt-ln" aria-hidden="true"><span className="nt-ts" /><span className="nt-band" /></div>}
+      </div>}
+      {showComposer && composerRow()}
+    </>;
   }
 
   const spin = <svg className="nt-spin" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 1-9 9" /></svg>;
   const tabs = [
-    { id: 'summary', label: <>{summarizing && spin}{t(`${base}tabs.summary`)}</> },
-    { id: 'memo', label: t(`${base}tabs.memo`) },
     { id: 'transcript', label: <>{panel.splitting === 'mic' && <svg className="nt-spin" viewBox="0 0 24 24" role="status" aria-label={t(`${base}splitting`)}><path d="M12 3a9 9 0 1 1-9 9" /></svg>}{t(`${base}tabs.transcript`)}</> },
+    { id: 'summary', label: <>{summarizing && spin}{t(`${base}tabs.summary`)}</> },
   ];
   const when = a.startedAt ? new Date(a.startedAt).toLocaleString(uiLanguage(), { dateStyle: 'medium', timeStyle: 'short' }) : '';
 
-  return <div className="wp-notetaker" data-phase={panel.phase}>
+  return <div className="wp-notetaker" data-phase={panel.phase} ref={root}>
     <div className="nt-head">
       <Input className="nt-title" value={title} readOnly={readOnly} placeholder={t(`${base}titlePlaceholder`)} aria-label={t(`${base}titleLabel`)}
         onChange={event => { setTitle(event.target.value); write?.({ title: event.target.value }, 'notetaker:title'); }} />
@@ -302,8 +474,8 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
       <Button className="btn btn-primary" onClick={() => controller.current?.answerConsent(true)}>{t(`${base}consent.yes`)}</Button>
     </div>}
     {note && <div className="nt-alert" role={panel.error ? 'alert' : 'status'}><div className="nt-msg"><b>{note.title}</b>{note.detail && <span>{note.detail}</span>}</div></div>}
-    <TabPanel id={panelId} className="nt-body" aria-label={t(`${base}tabs.${tab}`)} tabIndex={0}>
-      {tab === 'summary' ? summaryPane() : tab === 'memo' ? memoPane() : transcriptPane()}
+    <TabPanel id={panelId} className="nt-body" aria-label={t(`${base}tabs.${tab}`)} tabIndex={0} ref={body}>
+      {tab === 'summary' ? summaryPane() : transcriptPane()}
     </TabPanel>
     {menu && <Menu label={t(`${base}menu`)} anchor={menu.anchor} opener={menu.opener} onClose={() => setMenu(null)} items={menuItems()} />}
     {rename && transcript && <Menu label={t(`${base}renameSpeaker`, { name: speakerText(transcript, rename.key) })} anchor={rename.anchor} opener={rename.opener}

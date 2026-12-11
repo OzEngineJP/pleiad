@@ -1,5 +1,5 @@
 {
-  "host": { "decisions": 42, "specBytes": 66066 },
+  "host": { "decisions": 42, "specBytes": 67666 },
   "web": { "decisions": 12, "specBytes": 17451 },
   "desktop": { "decisions": 1, "specBytes": 4462 },
   "mobile": { "decisions": 0, "specBytes": 1983 },
