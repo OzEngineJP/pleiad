@@ -279,6 +279,7 @@ export function createHistoryApprovalCards({
   }
 
   function questionCard(ev, into = null, { suppressDetails = false } = {}) {
+    if (ev.answerable === false) return othersCard(ev, into);
     const questions = Array.isArray(ev.questions) ? ev.questions : [];
     if (!questions.length) return null;
 
@@ -552,6 +553,7 @@ export function createHistoryApprovalCards({
 
   function permissionCard(ev, into = null, { suppressDetails = false } = {}) {
     if (ev.remote?.hostOnly) return hostOnlyCard(ev, into, { suppressDetails });
+    if (ev.answerable === false) return othersCard(ev, into?.matches?.(".tc") ? null : into);
     if (ev.secretRequest?.requestId) return secretRequestCard(ev, into);
     const settingChange = ev.settingChange ? approvalChange(ev.settingChange) : null;
     if (settingChange) return settingChangeApproval(ev, settingChange, into);
@@ -648,14 +650,28 @@ export function createHistoryApprovalCards({
 
   /** ホストの画面でしか答えられない承認の知らせ（答えるボタンは無い。「詳細を見る」は作業の窓のそのタスクの詳細を開く） */
   function hostOnlyCard(ev, into = null, { suppressDetails = false } = {}) {
+    return noticeCard(ev, into, historyBodies.hostApproval, { title: ev.title ?? "", host: ev.remote.hostName, desktop: !window.plyRemote,
+      openDetail: suppressDetails ? undefined : () => openTask(ev.remote.taskId) });
+  }
+
+  /**
+   * 組織のチャンネルで、この人が答えられない承認の知らせ（ホストが ev.answerable === false を付けて送る）。
+   * 答えるボタンは無く、誰の承認待ちかだけを出す。答えられたら「〇〇が許可した」の 1 行に畳む（docs/specs/host.md）。
+   */
+  function othersCard(ev, into = null) {
+    return noticeCard(ev, into, historyBodies.othersApproval,
+      { title: ev.title ?? ev.toolName ?? "", waitingOn: typeof ev.waitingOn === "string" && ev.waitingOn ? ev.waitingOn : undefined },
+      ev.kind === "question");
+  }
+
+  /** 答えるボタンの無い知らせのカード（ホストだけ・ほかの人）。片付いたら決着の 1 行を足して描き直す */
+  function noticeCard(ev, into, body, props, question = false) {
     const m = el("div", "m card");
-    const project = historyBodies.hostApproval(m);
-    const props = { title: ev.title ?? "", host: ev.remote.hostName, desktop: !window.plyRemote,
-      openDetail: suppressDetails ? undefined : () => openTask(ev.remote.taskId) };
+    const project = body(m);
     placeCard(m, ev, into);
     project(props);
     let settled = false;
-    registerRelayCard(ev, { m, isDone: () => settled, drawFold: line => {
+    registerRelayCard(ev, { m, question, isDone: () => settled, drawFold: line => {
       settled = true;
       project({ ...props, settled: line });
     } });
@@ -722,7 +738,9 @@ export function createHistoryApprovalCards({
       const own = doneLine && by !== "elsewhere" && by !== "handoff" ? doneLine({ by, allow, peer }) : null;
       // この端末（の別の窓）で答えた決着は、ふつうの承認と同じ「許可した · 時刻」。ホストで先に答えられたら「ホスト名で…」、ホストの子のカードは「端末名で…」。
       // 別の場所（別の窓・子の会話の側・ターンの終わりや中断）で片付いたものは、どう答えたかを問わず「別の場所で処理されました · 時刻」
+      // 組織のチャンネルでほかの人が答えたもの（by: 'person'、peer はその人の名前）は「〇〇が許可した · 時刻」
       const line = by === "handoff" && settled ? `${settled(settledEv)} · ${hhmm(new Date())}` : by === "elsewhere" ? `${t("chat.approval.elsewhere")} · ${hhmm(new Date())}`
+        : by === "person" ? (peer ? t("chat.approval.answeredByPerson", { person: peer, what, time: hhmm(new Date()) }) : `${t("chat.approval.answeredBySomeone", { what })} · ${hhmm(new Date())}`)
         : ev.remote ? (by === "device" ? `${what} · ${hhmm(new Date())}` : t("chat.approval.relay.answeredByHost", { host: peer || ev.remote.hostName, what, time: hhmm(new Date()) }))
         : t("chat.approval.relay.answeredByDevice", { device: peer || ev.remoteOrigin?.deviceName || "", what, time: hhmm(new Date()) });
       m.classList.add("done");
@@ -743,6 +761,8 @@ export function createHistoryApprovalCards({
     if (thread.querySelector(`.mw[data-key="perm:${CSS.escape(ev.id)}"], [data-perm-id="${CSS.escape(ev.id)}"]`)) return;
     // ホストの画面でしか答えられない承認（設定の変更など。ホストの子の承認の中継）は、答えるボタンの無い知らせのカード
     if (ev.remote?.hostOnly) { closeTurnEl(); activity.show(t("activity.waitingApproval")); return hostOnlyCard(ev); }
+    // 組織のチャンネルで、ほかの人（呼んだ人・owner・admin）が答える承認は、誰の承認待ちかだけの知らせ
+    if (ev.answerable === false) { closeTurnEl(); activity.show(t("activity.waitingApproval")); return othersCard(ev); }
     // 設定の変更の承認（pleiad_control の guarded）。読めなければ（形が違う）ふつうの承認として出す
     // 秘密情報の入力のカード（secrets.request）
     if (ev.secretRequest?.requestId) {
@@ -795,6 +815,7 @@ export function createHistoryApprovalCards({
   function renderDetailApproval(event, into) {
     const options = { suppressDetails: true };
     if (event.remote?.hostOnly) return hostOnlyCard(event, into, options);
+    if (event.answerable === false) return othersCard(event, into);
     if (event.kind === 'question') return questionCard(event, into, options);
     return permissionCard(event, into, options);
   }
