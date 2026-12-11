@@ -87,6 +87,9 @@ export default function (t) {
   t.ok('書きかけは持ち主（チャンネル・スレッド）ごと。開くと切り替わり、閉じると残して空に戻す', /setDraftKey\(feedDraftKey\(view\.id\)\)/.test(feed) && /setDraftKey\(threadDraftKey\(channelId, threadId\)\)/.test(thread) && /composer\.setDraftKey\(null\)/.test(thread));
   t.ok('流れもスレッドも、板にファイルを落とせる（落とした先がその入力欄）', /composer\.bindDropZone\(root\)/.test(feed) && /composer\.bindDropZone\(root\)/.test(thread));
   t.ok('Channels と添付の配線: host に whenOnline・openImage を渡す。Chats の受け口は Channels の画面に落としたファイルを取らない', /whenOnline,/.test(channelsIndex) && /openImage: \(src, caption, path, origin\) => (?:ports\.)?openLightbox/.test(channelsIndex) && /closest\?\.\("#channelsView"\)/.test(read('web/composer/chat-attachments.mjs')));
+  const openImageLine = channelsIndex.match(/openImage: \(src, caption, path, origin\)[^\n]*/)?.[0] ?? '';
+  t.ok('openImage は mountClientChannels から見えない setupChannels 内の viewHostId を参照せず、画像のホストを channelsUi.mediaHost から読む（参照すれば手元でも ReferenceError）',
+    /channelsUi\.mediaHost\(\)/.test(openImageLine) && !/viewHostId/.test(openImageLine), openImageLine);
   const chatAttach = read('web/composer/chat-attachments.mjs'), post = read('web/channels/post.mjs'), css = read('web/style.css');
   t.ok('画像を拡大する判定とクリックの受け口は Chats と Channels で共有する', /from '\.\.\/image-zoom\.mjs'/.test(chatAttach) && /from '\.\.\/image-zoom\.mjs'/.test(post) && /wireImageZoom\(ports\.log, openImage\)/.test(chatAttach) && /wireImageZoom\(ports\.\$\("workBody"\), openImage\)/.test(chatAttach) && /wireImageZoom\(log/.test(post));
   t.ok('拡大できる本文画像には zoom-in、リンクの中の画像にはリンクのカーソル', /:is\(#log,#workBody,\.ch-log,\.th-log\) \.md-img\{cursor:zoom-in\}/.test(css) && /:is\(#log,#workBody,\.ch-log,\.th-log\) a \.md-img\{cursor:pointer\}/.test(css));

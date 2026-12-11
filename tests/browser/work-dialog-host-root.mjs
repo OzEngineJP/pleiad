@@ -60,10 +60,10 @@ try {
   ab('open', pageUrl);
   await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session]')), 'session list');
   evaluate(() => document.getElementById('onboardingDialog')?.close());
-  evaluate(id => document.querySelector(`#groups .row[data-session="${id}"]`).click(), parent);
-  await wait(() => evaluate(() => !!document.querySelector('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go')), 'delegate card');
 
-  // ホストに任せたタスクの行を、agentTasks の返事に足す
+  // ホストに任せたタスクの行を、agentTasks の返事に足す。
+  //   画面は会話の子の木を控えに持ち、タスクの知らせが来るまで読み直さない（web/session-store.mjs の createTreeReader）。
+  //   この行には知らせが来ないので、親の会話を開いて木を初めて読む前に仕掛ける
   evaluate((parentId) => {
     window.__hostStatus = 'running';  // 返事に足す行の状態
     const parse = JSON.parse;
@@ -84,6 +84,8 @@ try {
       return m;
     };
   }, parent);
+  evaluate(id => document.querySelector(`#groups .row[data-session="${id}"]`).click(), parent);
+  await wait(() => evaluate(() => !!document.querySelector('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go')), 'delegate card');
   evaluate(() => {
     const log = window.__cmds = [];
     const send = WebSocket.prototype.send;
@@ -101,7 +103,7 @@ try {
   const dialogOpen = () => evaluate(() => document.getElementById('workDialog').open);
   const hostRow = '#workList [data-key="t:fake-host-task"]';
 
-  // ダイアログを開く（本物の子のカード）。開くとサーバーから読み直すので、足した行が一覧に出る
+  // ダイアログを開く（本物の子のカード）。会話を開いたときに読んだ木に足した行があるので、一覧に出る
   for (let tries = 0; !dialogOpen(); tries++) {
     assert.ok(tries < 4, 'the dialog opens from the card');
     await sleep(700);
