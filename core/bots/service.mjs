@@ -26,7 +26,8 @@
 //                                                   接続先が変わるとモデルとエフォートは既定（''）に戻す（公式のモデル名を互換の先へ送らない）。既存の会話も揃える。
 //                                                   update で backend を替えると account・endpoint とも '' に戻る（接続先はエージェントごと）
 //   remove({ botId }, author): Promise<void>      … DM は archive。会話は閲覧用として Chats に残す。専用情報の片付け後に本体を消す
-//   overview({ botId? }): Promise<(Bot & { state })[]>      … bots.list / get の返り。state は 'working' | 'waiting' | 'idle'
+//   overview({ botId? }): Promise<(Bot & { state, rowState })[]> … bots.list / get の返り。どちらも 'working' | 'waiting' | 'idle'。
+//                                                   state は bot 全体、rowState は脇の Bots の行（あなた待ちは DM の会話だけ。web/channels/side-model.mjs の botRowState）
 //   --- S4（dispatch）・host が使う口
 //   ensureDm({ botId }): Promise<Bot>             … DM のチャンネルが無ければ作る
 //   ensurePlain(): Promise<Bot>                   … 組み込みの bot（plain: true。チャンネルのスレッドの「bot なし」）。無ければ Chats の既定の backend で作る。
@@ -53,6 +54,7 @@ import { createBotSessions, defaultMode, modeFor, botTurnSetup, botInstructions 
 import { looserThanDefault } from './approval.mjs';
 import { inheritChildHosts } from '../remote/agent-protocol.mjs';
 import { agentT } from '../i18n.mjs';
+import { botRowState } from '../../web/channels/side-model.mjs';
 
 const DEFAULT_ICON = '';
 const ICON_INPUT_MAX = 1024 * 1024;
@@ -225,15 +227,27 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
   }
 
   // ---- 状態
-  async function stateByBot() {
-    const out = new Map();
-    const mark = async (sessionId, state) => {
-      const botId = (await host.store.get(sessionId).catch(() => null))?.bot?.botId;
-      if (botId && (state === 'waiting' || !out.has(botId))) out.set(botId, state);
+  // state: bot 全体（どの会話でも。bot のページの頭・@ の候補）。rowState: 脇の Bots の行（あなた待ちは DM の会話だけ。web/channels/side-model.mjs の botRowState）
+  async function stateByBot(bots) {
+    const running = new Set(), waiting = new Set();
+    const byBot = new Map();   // botId → Map<会話, { id, bot }>
+    const note = async (sessionId, set) => {
+      set.add(sessionId);
+      const sb = (await host.store.get(sessionId).catch(() => null))?.bot;
+      if (!sb?.botId) return;
+      if (!byBot.has(sb.botId)) byBot.set(sb.botId, new Map());
+      byBot.get(sb.botId).set(sessionId, { id: sessionId, bot: sb });
     };
     const runtime = host?.runtime;
-    for (const turn of runtime?.turns?.values?.() ?? []) { const id = turn?.info?.sessionId; if (id) await mark(id, 'working'); }
-    for (const w of runtime?.waiting?.values?.() ?? []) { const id = w?.payload?.sessionId; if (id) await mark(id, 'waiting'); }
+    for (const turn of runtime?.turns?.values?.() ?? []) { const id = turn?.info?.sessionId; if (id) await note(id, running); }
+    for (const w of runtime?.waiting?.values?.() ?? []) { const id = w?.payload?.sessionId; if (id) await note(id, waiting); }
+    const out = new Map();
+    for (const bot of bots) {
+      const list = [...(byBot.get(bot.id)?.values() ?? [])];
+      const marks = { isRunning: (id) => running.has(id), isWaiting: (id) => waiting.has(id) };
+      out.set(bot.id, { state: list.some((s) => waiting.has(s.id)) ? 'waiting' : list.some((s) => running.has(s.id)) ? 'working' : 'idle',
+        rowState: botRowState(bot, list, marks) });
+    }
     return out;
   }
 
@@ -611,9 +625,10 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
 
     async overview({ botId } = {}) {
       const bots = botId ? [getBot(botId)] : store.list();
-      const states = host?.runtime ? await stateByBot() : new Map();
+      const states = host?.runtime ? await stateByBot(bots) : new Map();
       // restingUntil: 使用量の上限で休憩中なら解除の時刻（ms）。画面は作業中・あなた待ちを優先し、それ以外を「休憩中」と出す
-      return Promise.all(bots.map(async (bot) => ({ ...bot, state: states.get(bot.id) ?? 'idle', restingUntil: host?.restingUntil?.(bot) ?? null,
+      return Promise.all(bots.map(async (bot) => ({ ...bot, state: states.get(bot.id)?.state ?? 'idle', rowState: states.get(bot.id)?.rowState ?? 'idle',
+        restingUntil: host?.restingUntil?.(bot) ?? null,
         ...(botId ? { deletion: await service.deletionInfo({ botId }) } : {}) })));
     },
 

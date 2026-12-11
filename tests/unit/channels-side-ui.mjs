@@ -1,7 +1,10 @@
 // 脇の Channels 側（web/channels/side-model.mjs・sidebar.mjs、web/side.mjs の bot の会話の行と検索の横断）の、画面を持たない判定と配線。
 // 描画・キー操作は tests/browser/session-list-keys.cjs（Chats の一覧）と目視（temporary/screenshots/bots-w1-side-*）。
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createBotService } from '../../core/bots/service.mjs';
 import { build } from 'esbuild';
 import { sideChannels, botState, tabDots, channelNameRows, postRows, showDetail, selectedRow } from '../../web/channels/side-model.mjs';
 import { createSideTabs } from '../../web/channels/side-tabs.mjs';
@@ -66,13 +69,25 @@ export default async function (t) {
   t.ok('DM は出さない・名前順（大小を区別せず、数は数として）・アーカイブは後ろ', names === 'Checkout-perf,checkout9,checkout10,daily,mobile-release', names);
   t.ok('入力を変えない・空でも落ちない', channels[0].name === 'mobile-release' && sideChannels(undefined).length === 0);
 
-  // ---- bot の状態（一覧の会話の印から。会話が無ければ bots.list の state）
-  const owl = { id: 'b_owl', state: 'idle' }, lynx = { id: 'b_lynx', state: 'waiting' }, kit = { id: 'b_kit', state: 'working' };
-  const sessions = [{ id: 's1', bot: { botId: 'b_owl' } }, { id: 's2', bot: { botId: 'b_owl' } }, { id: 's3', bot: { botId: 'b_lynx' } }, { id: 's4' }];
+  // ---- bot の状態（一覧の会話の印から。会話が無ければ bots.list の rowState）
+  const owl = { id: 'b_owl', state: 'idle', dmChannelId: 'c_dm_owl' }, lynx = { id: 'b_lynx', state: 'waiting' }, kit = { id: 'b_kit', state: 'working' };
+  const sessions = [{ id: 's1', bot: { botId: 'b_owl', channelId: 'c_1', threadId: 'p_1', kind: 'thread' } }, { id: 's2', bot: { botId: 'b_owl', channelId: 'c_dm_owl', kind: 'dm' } },
+    { id: 's3', bot: { botId: 'b_lynx' } }, { id: 's4' }];
   t.ok('走っている会話があれば作業中', botState(owl, { sessions, runningIds: new Set(['s1']) }) === 'working');
-  t.ok('あなたを待っている会話があれば、走っていてもあなた待ちが先', botState(owl, { sessions, runningIds: new Set(['s1']), waitingIds: new Set(['s2']) }) === 'waiting');
+  t.ok('DM の会話があなたを待っていれば、走っていてもあなた待ちが先', botState(owl, { sessions, runningIds: new Set(['s1']), waitingIds: new Set(['s2']) }) === 'waiting');
   t.ok('会話が一覧にあって動いていなければ待機（bots.list の古い state を使わない）', botState(lynx, { sessions }) === 'idle');
-  t.ok('会話が一覧に 1 つも無ければ bots.list の state', botState(kit, { sessions }) === 'working' && botState({ id: 'b_x' }, {}) === 'idle');
+  t.ok('会話が一覧に 1 つも無ければ bots.list の rowState（無い古いホストは state）', botState(kit, { sessions }) === 'working' && botState({ id: 'b_x' }, {}) === 'idle'
+    && botState({ ...kit, state: 'waiting', rowState: 'idle' }, { sessions }) === 'idle' && botState({ ...kit, state: 'waiting' }, { sessions }) === 'waiting');
+  // あなた待ちの ◆ は、行を押すと開く DM に答えるものがあるときだけ。チャンネルのスレッド・ToDo の返事待ち（waitingIds に入る）は、そのスレッドの行が出す
+  t.ok('チャンネルのスレッドの会話だけが待っていれば（DM は空）、bot の行はあなた待ちにしない', botState(owl, { sessions, waitingIds: new Set(['s1']) }) === 'idle'
+    && botState(owl, { sessions, runningIds: new Set(['s1']), waitingIds: new Set(['s1']) }) === 'working');
+  t.ok('DM の無い bot・スレッドの無いルーティンの会話の待ちも bot の行に出さない',
+    botState({ id: 'b_owl' }, { sessions, waitingIds: new Set(['s2']) }) === 'idle'
+    && botState(owl, { sessions: [{ id: 'r1', bot: { botId: 'b_owl', channelId: 'c_1', kind: 'routine' } }], waitingIds: new Set(['r1']) }) === 'idle');
+  const emptyDmBots = [owl, { id: 'b_mgr', dmChannelId: 'c_dm_mgr' }];
+  const threadWaits = [{ id: 'm1', bot: { botId: 'b_mgr', channelId: 'c_2', threadId: 'p_2', kind: 'thread' } }, ...sessions];
+  t.ok('空の DM の bot が並んでも、ほかのスレッドの待ちで左のアイコン列の点を bot から立てない（スレッドの待ちは channelThreadsWaiting が立てる）',
+    tabDots({ botStates: emptyDmBots.map((b) => botState(b, { sessions: threadWaits, waitingIds: new Set(['s1', 'm1']) })) }).channels === null);
   t.ok('使用量の上限で休んでいれば休憩中。作業中・あなた待ちが先、解除の時刻を過ぎたら待機', botState({ ...lynx, restingUntil: 2000 }, { sessions, now: 1000 }) === 'resting'
     && botState({ ...owl, restingUntil: 2000 }, { sessions, runningIds: new Set(['s1']), now: 1000 }) === 'working' && botState({ ...lynx, restingUntil: 2000 }, { sessions, now: 3000 }) === 'idle');
 
@@ -111,6 +126,36 @@ export default async function (t) {
     && !dm.runningIds.has(dm.dmRows[0].id) && !dm.waitingIds.has(dm.dmRows[0].id));
   const dmMark = groupMarkState(dm.dmRows, { bgWaiting: dm.bgWaiting });
   t.ok('その行を groupMarkState に通すと衛星（数は 2）。あなた待ちは足さない', dmMark.kind === 'behind' && dmMark.behind === 2 && dmMark.waitingCount === 0);
+
+  // ---- サーバーの bots.list の rowState（ほかのホストの bot の行・会話が一覧に無い bot の行の元）も、DM の承認待ちだけをあなた待ちにする
+  {
+    const scratch = mkdtempSync(path.join(os.tmpdir(), 'bot-row-state-'));
+    try {
+      const metas = {};
+      const backend = { id: 'fake', modes: () => ({ default: { scope: 'workspace', autonomy: 'ask' } }) };
+      const runtime = { turns: new Map(), waiting: new Map() };
+      const host = {
+        listBackends: () => [backend], getBackend: () => backend, currentLocale: () => 'ja', resolveModel: async () => '', resolveEffort: async () => '',
+        createConversation: async () => 'unused', runtime,
+        store: { getAll: async () => metas, get: async (id) => metas[id] ?? {}, setMeta: async () => {}, setMode: async () => {}, setModel: async () => {}, setSessionData: async () => {} },
+      };
+      const svc = createBotService({ dataDir: scratch, host, channels: { createDm: async ({ bot }) => ({ id: `dm_${bot.id}`, kind: 'dm' }) } });
+      await svc.start();
+      const made = await svc.create({ name: 'Manager', backend: 'fake' }, { kind: 'human' });
+      metas.th = { bot: { botId: made.id, channelId: 'c_1', threadId: 'p_1', kind: 'thread' } };
+      metas.dm = { bot: { botId: made.id, channelId: made.dmChannelId, kind: 'dm' } };
+      const row = async () => (await svc.overview({}))[0];
+      runtime.waiting.set('w1', { payload: { sessionId: 'th' } });
+      const threadOnly = await row();
+      t.ok('スレッドの承認待ちだけなら、bot 全体の state はあなた待ち・行の rowState は待機', threadOnly.state === 'waiting' && threadOnly.rowState === 'idle'
+        && botState({ ...threadOnly }, {}) === 'idle', JSON.stringify([threadOnly.state, threadOnly.rowState]));
+      runtime.turns.set('t1', { info: { sessionId: 'th' } });
+      t.ok('スレッドが走っていれば行は作業中', (await row()).rowState === 'working');
+      runtime.waiting.set('w2', { payload: { sessionId: 'dm' } });
+      t.ok('DM の承認待ちがあれば行もあなた待ち', (await row()).rowState === 'waiting');
+      svc.stop?.();
+    } finally { rmSync(scratch, { recursive: true, force: true }); }
+  }
 
   // ---- タブの点（05-2: 作業中 ◌ は出さない。05-3: あなた待ちの点は見ている側でも片付くまで残す）
   const dots = (o) => tabDots({ channels: [], botStates: [], chats: {}, ...o });
