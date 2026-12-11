@@ -53,11 +53,20 @@ import { createRoutineSheet } from './routine-sheet.mjs';
 
 export function setupChannels(services, { legacyEvents = true } = {}) {
   const host = { ...services };
+  let viewHostId = null;
+  // invoke ではない口（watch・シェル・モデル・添付など）も、見ている面のホストへ向ける。
+  // 束縛しないと、ルーターが知らないスレッドの会話・チャンネル id を手元とみなす
+  if (typeof host.forHost === 'function') {
+    const bound = host.forHost(() => viewHostId);
+    const { invoke: _invoke, invokeOn: _invokeOn, forHost: _forHost, scheduleEnvironment: _scheduleEnvironment, ...routedActions } = bound;
+    Object.assign(host, routedActions);
+    const scheduleEnvironmentBase = host.scheduleEnvironment;
+    if (typeof scheduleEnvironmentBase === 'function') host.scheduleEnvironment = (hostZone) => scheduleEnvironmentBase(hostZone, viewHostId);
+  }
   // 見ている面がほかのホストのチャンネル・bot・ルーティンなら、部品の操作（invoke）はそのホストの口へ送る（U-4-3）。
   // 脇の一覧の読み込みはホストごとに分けるので、元の invoke を host.invokeBase に残す（web/channels/sidebar.mjs）
   const invokeBase = host.invoke;
   const invokeOnBase = typeof host.invokeOn === 'function' ? host.invokeOn : null;
-  let viewHostId = null;
   host.invokeBase = invokeBase;
   // extra: 送り先の接続に渡す外側の欄（状態の操作の workspaceId）。host の口が受けない形（hostConnections の request）には載せない
   host.invokeOn = (hostId, op, args = {}, extra = {}) => {
@@ -489,7 +498,7 @@ export function mountClientChannels(ports) {
     state, filePreview, side, t,
     whenOnline,              // 切れている間、つながり直すのを待つ（入力欄の添付の断片の送り手。web/attach-upload.mjs）
     // 添付の画像を大きく見る（会話と同じライトボックス）。ほかのホストの面の画像は、そのホストの口から読む（web/host-media.mjs）
-    openImage: (src, caption, path, origin) => ports.openLightbox(src, caption, path, origin, { hostId: viewHostId ?? 'local' }),
+    openImage: (src, caption, path, origin) => ports.openLightbox(src, caption, path, origin, { hostId: channelsUi.mediaHost() }),
     traceWaitingDraw: (ev, node) => traceWaitingDraw(ev, node, 'thread'),
     // スレッドを開いて最新が見えるまでの印（web/history-open.mjs）。呼ぶときに読む（会話だけの窓では null）
     recordHistoryOpen: () => ports.recordHistoryOpen,
@@ -524,7 +533,7 @@ export function mountClientChannels(ports) {
         createHostMemoryPageOperations(() => hostConnections.hostConnection(hostId), createBotEnablement));
       return hostMemoryOps.get(hostId);
     },
-    scheduleEnvironment: () => channelActions.scheduleEnvironment(runtime.hostTimeZone),
+    scheduleEnvironment: (hostZone = runtime.hostTimeZone, hostId = null) => channelActions.scheduleEnvironment(hostZone, hostId),
     // bot のページの接続先の行（入力欄と同じ部品。登録が変わったら connChanged で知らせる）
     conn: connChoices,
     openRoutingAccount: (backend, account) => capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account })

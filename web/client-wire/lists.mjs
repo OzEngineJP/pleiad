@@ -82,7 +82,7 @@ export function wireLists() {
     activeBackendId: app.activeBackendId, get bootHold() { return app.bootHold; }, set bootHold(value) { app.bootHold = value; },
     canCompactHere: app.canCompactHere, capsOf: app.capsOf, composerError: app.composerError, contextMenu: app.contextMenu, labelOf: app.labelOf, narrowView: app.narrowView, openConversationMenu: app.openConversationMenu,
     paintHeaderEntries: app.paintHeaderEntries, rowMenu: app.rowMenu, selectedBackend: app.selectedBackend, get sessionTodo() { return app.sessionTodo; }, sideNote: app.sideNote, state: app.state,
-    transport: app.transport, uiStore: app.uiStore, updateHeaderEntry: app.updateHeaderEntry,
+    transport: app.hostTransport, uiStore: app.uiStore, updateHeaderEntry: app.updateHeaderEntry,
   }));
   app.bootHold = null; app.rememberedTitle = "";
   ({ inMobileShell: app.inMobileShell, rememberTitle: app.rememberTitle, readBootTitle: app.readBootTitle } = createConversationBootTitle({
