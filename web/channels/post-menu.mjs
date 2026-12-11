@@ -2,7 +2,7 @@
 // 頭に絵文字の列（よく使う 5 つ ＋ ほかの絵文字）、続いて 返信・リンクをコピー・コピー（bot の返事は返答をコピー）・（ここから分岐）・｜・
 // 編集・編集して再送信・再送信・（エージェントに渡した原文を見る）／bot の返事は報告、最後に削除（赤）。タッチと狭い画面は下からのシート（menuAsSheet）。
 // ここから分岐はスレッドの中だけ（channels.branchThread）。編集して再送信・再送信はスレッドのあなたの返信だけ（channels.resend）。
-// 編集（channels.edit）・削除（channels.delete）はあなたの投稿と個人のチャンネルの bot の投稿（bot の投稿は削除だけ）。組織のチャンネルは置かない。
+// 編集（channels.edit）・削除（channels.delete）はあなたの投稿と個人のチャンネルの bot の投稿（bot の投稿は削除だけ）。組織のチャンネルは書いた本人の投稿だけ。
 // bot の会話はスレッドそのものなので「会話を開く」は置かない（会話は脇・目次・原文から辿る）。
 // 右クリック・長押し・Shift+F10・メニューキーは setupMessageMenu（Chats と同じ口）で受ける。
 import { messageMenuPlan, copyToClipboard, setupMessageMenu, reportAiContent, reactionTools, messageMenuTitle, menuAsSheet } from '../message-actions.mjs';
@@ -61,15 +61,23 @@ export function postMenu({ post, t, name, time, copyButton = null, react, pick =
 }
 
 /**
- * 編集・削除を置くか（承認済み 2026-12-11）。あなたの投稿は両方、bot の投稿は削除だけ（直せない）。
- * 組織のチャンネル（workspaceId）は、投稿に「誰が書いたか」が載るまで置かない。消えた投稿・読み取り専用・アーカイブ済みも置かない
- * @param {{ post?: object|null, channel?: { workspaceId?: string|null, archivedAt?: number|null }|null, readOnly?: boolean }} o
+ * 編集・削除を置くか（承認済み 2026-12-11）。個人のチャンネルは、あなたの投稿は両方、bot の投稿は削除だけ（直せない）。
+ * 組織のチャンネル（workspaceId）は、書いた本人の投稿だけ両方（author.uid が無い・自分の uid。第 2 段 A3 で投稿に「誰が」が載った）。
+ * ほかの人の投稿・bot の投稿には置かない（サーバーも本人以外を断る。core/ops/channels.mjs の ownPost）。
+ * 消えた投稿・読み取り専用・アーカイブ済みも置かない
+ * @param {{ post?: object|null, channel?: { workspaceId?: string|null, archivedAt?: number|null }|null, readOnly?: boolean, selfUid?: string|null }} o
+ *   selfUid: 画面の自分の uid（getSelfPerson().uid。ログインしていなければ無し）
  * @returns {{ edit: boolean, remove: boolean }}
  */
-export function postFixes({ post, channel, readOnly = false }) {
+export function postFixes({ post, channel, readOnly = false, selfUid = null }) {
   const none = { edit: false, remove: false };
-  if (!post || post.deletedAt || readOnly || channel?.archivedAt || channel?.workspaceId) return none;
+  if (!post || post.deletedAt || readOnly || channel?.archivedAt) return none;
   const kind = post.author?.kind;
+  if (channel?.workspaceId) {
+    if (kind !== 'human') return none;
+    const uid = typeof post.author.uid === 'string' && post.author.uid ? post.author.uid : null;
+    return !uid || (selfUid && uid === selfUid) ? { edit: true, remove: true } : none;
+  }
   if (kind === 'human') return { edit: true, remove: true };
   if (kind === 'bot') return { edit: false, remove: true };
   return none;

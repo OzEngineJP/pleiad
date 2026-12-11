@@ -145,6 +145,8 @@ export type ThreadComposerOptions = {
   bucket?: () => string | null;
   candidates: () => Loose[];
   blockBots?: () => Loose[];
+  /** 入力欄の `@名前` を青い字の塊にする人（組織のチャンネルの人。第 2 段 A5）。無ければ人の @ は字のまま */
+  blockPeople?: () => { uid: string; name: string }[];
   suggest?: () => Loose | null;
   backendLabel?: (backend: string) => string;
   wakePreview?: (text: string) => Promise<{ required: boolean; botIds: string[] }>;
@@ -192,7 +194,7 @@ export type ThreadComposerOptions = {
 };
 
 export function createThreadComposer(createRoot: MountRoot, {
-  host, bucket = () => null, candidates, blockBots = () => [], suggest = () => null, backendLabel, wakePreview,
+  host, bucket = () => null, candidates, blockBots = () => [], blockPeople = () => [], suggest = () => null, backendLabel, wakePreview,
   replyTo = () => null, onSend, receiver = () => null, session = () => null, sessionOf = null, skills = null, onStop = () => {},
   stopMark = () => ({}), readStopMark = () => null, liveChildren = () => 0, watchChildren, schedules = () => [], compact = null, pending = () => [], withdrawPending = async () => {}, sendPending = async () => {},
   edit: editHost = {}, nextActionScope, botOf, place: placeHandlers, placeState: placeSource, kit,
@@ -430,7 +432,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   });
   const att = c.attach;
   const mention = attachMention({ input, candidates: candidates as never, idPrefix: `${PREFIX}-mention`, backendLabel, onChange: () => paintHint() });
-  const blocks = setupMentionBlocks({ input, bots: blockBots as never });
+  const blocks = setupMentionBlocks({ input, bots: blockBots as never, people: blockPeople as never });
   c.useSchedule({
     context: () => ({ available: Boolean(input.value.trim() || att.items.length) && !disabled }),
     environment: async () => (await host.scheduleEnvironment?.().catch(() => null)) ?? { persistent: true, hostZone: null },

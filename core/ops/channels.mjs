@@ -19,7 +19,7 @@
 // bot が自分のスレッドへ書いた返事は、そのターンの最初の 1 件がターンの投稿に入り、2 件目からは新しい投稿（決めるのは dispatch.claimPost）。
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
-import { authorKey, HIDDEN_BOT_KINDS, isOwnHumanPost } from '../channels/types.mjs';
+import { authorKey, HIDDEN_BOT_KINDS, isOwnHumanPost, canRemovePeople, mergePeople, channelPeople } from '../channels/types.mjs';
 import { SHARED_HOST_DECLARED } from '../remote/shared-host.mjs';
 import { ChannelError, HOME_ALIAS, LIMITS, THREADS_PER_CHANNEL_MAX } from '../channels/service.mjs';
 import { THREAD_STATUS_MAX, THREAD_TITLE_MAX } from '../channels/threads.mjs';
@@ -145,6 +145,7 @@ async function describeFiles(ctx, list) {
 /**
  * 自分の投稿だけ直せる・消せる（人はその人の投稿、bot はその bot の投稿、AI はその会話の投稿）。
  * 人の投稿は author.uid で本人を確かめる（isOwnHumanPost。uid の無い投稿はホストのオーナーのもの。宣言が OFF の間はオーナー 1 人なので、人の投稿は今までどおり全部直せる）。
+ * 組織のチャンネルでは、宣言が OFF でもほかの uid の投稿を断る（membersCanPost を立てる）。
  * botPostByHuman: 人は bot の投稿も消せる（直せない）。組織のチャンネルでは断る（bot の投稿を消せる人を役割で決めるのは後の段）
  */
 async function ownPost(ctx, args, { botPostByHuman = false } = {}) {
@@ -152,7 +153,10 @@ async function ownPost(ctx, args, { botPostByHuman = false } = {}) {
   const post = await run(ctx, () => ctx.channels.getPost({ channelId: args.channelId, postId: args.postId }));
   if (!post || post.deletedAt) throw new OpError('POST_NOT_FOUND', agentT(ctx.locale, 'ops.errors.POST_NOT_FOUND', { id: args.postId }));
   if (author.kind === 'human' && post.author?.kind === 'human') {
-    if (isOwnHumanPost(post.author, author, { ownerUid: ctx.ownerUid?.() ?? null, membersCanPost: ctx.membersCanPost ?? SHARED_HOST_DECLARED })) return { author, post };
+    // 組織のチャンネルは宣言の ON・OFF によらず本人の投稿だけ（画面も本人の投稿にだけ編集・削除を出す。web/channels/post-menu.mjs）
+    const org = ((await run(ctx, async () => ctx.channels.workspaceOf?.(args.channelId))) ?? null) !== null;
+    const membersCanPost = org || (ctx.membersCanPost ?? SHARED_HOST_DECLARED);
+    if (isOwnHumanPost(post.author, author, { ownerUid: ctx.ownerUid?.() ?? null, membersCanPost })) return { author, post };
     throw new OpError('NOT_YOUR_POST', agentT(ctx.locale, 'ops.errors.NOT_YOUR_POST', { id: args.postId }));
   }
   if (authorKey(post.author) === authorKey(author)) return { author, post };
@@ -166,6 +170,52 @@ async function ownPost(ctx, args, { botPostByHuman = false } = {}) {
 const botMentions = (ids) => [...new Set(ids ?? [])].filter(isBotMention);
 /** 画面を見ている人の uid（メンバーの画面の人だけ。オーナー・bot は undefined = オーナーの既読と @） */
 export const viewerUid = (ctx) => (ctx.actor?.by === 'human' && typeof ctx.actorUid === 'string' && ctx.actorUid ? ctx.actorUid : undefined);
+/**
+ * 組織のチャンネルの人（第 2 段 A5）。宣言が OFF・組織のチャンネルでない・人の画面でない間は null（人の部分を出さない・変えさせない）。
+ * 返す: { channel, ws, roster: Map<uid, { role, name }>, me: 操作する人の uid（オーナーは ownerUid。Plus でなければ null）, role }
+ */
+async function channelPeopleScope(ctx, channelId) {
+  if (!ctx.sharedHost) return null;
+  const channel = await run(ctx, () => ctx.channels.get({ channelId }));
+  const ws = await run(ctx, async () => ctx.channels.workspaceOf?.(channelId));
+  if (!ws || channel?.kind !== 'channel' || channel.home) return null;
+  const ownerUid = ctx.ownerUid?.() ?? null;
+  const me = viewerUid(ctx) ?? ownerUid;
+  const list = await ctx.directory?.(ws);
+  if (!list) throw new OpError('CHANNEL_ROSTER_UNAVAILABLE', agentT(ctx.locale, 'ops.errors.CHANNEL_ROSTER_UNAVAILABLE'));
+  const roster = new Map(list.map((p) => [p.uid, { role: p.role ?? null, name: p.name ?? null }]));
+  return { channel, ws, roster, me, role: me ? roster.get(me)?.role ?? null : null, ownerUid };
+}
+
+/**
+ * channels.update の people（uid の並び。オーナーを除く）を、権限を確かめてチャンネルの people に組む。
+ * 入れる: そのチャンネルに居る人（オーナー・作った人を含む）か組織の owner・admin が、組織の名簿に居る人だけ。
+ * 外す: 作った人・組織の owner・admin（canRemovePeople）。自分が抜けるのは誰でもできる
+ */
+async function peoplePatch(ctx, channelId, uids) {
+  const scope = await channelPeopleScope(ctx, channelId);
+  if (!scope) throw new OpError('CHANNEL_PEOPLE_OFF', agentT(ctx.locale, 'ops.errors.CHANNEL_PEOPLE_OFF', { id: channelId }));
+  const { channel, roster, me, role, ownerUid } = scope;
+  const wanted = [...new Set(uids)].filter((uid) => uid !== ownerUid);
+  const current = (channel.people ?? []).filter((p) => p?.uid && p.uid !== ownerUid);
+  const added = wanted.filter((uid) => !current.some((p) => p.uid === uid));
+  const removed = current.filter((p) => !wanted.includes(p.uid)).map((p) => p.uid);
+  if (added.length) {
+    const inChannel = channelPeople(channel, ownerUid).some((p) => p.uid === me);
+    const manager = role === 'owner' || role === 'admin';
+    if (!inChannel && !manager) throw new OpError('CHANNEL_PEOPLE_DENIED', agentT(ctx.locale, 'ops.errors.CHANNEL_PEOPLE_DENIED', { id: channelId }));
+    const stranger = added.find((uid) => !roster.has(uid));
+    if (stranger) throw new OpError('CHANNEL_PEOPLE_NOT_IN_ORG', agentT(ctx.locale, 'ops.errors.CHANNEL_PEOPLE_NOT_IN_ORG', { id: stranger }));
+  }
+  const others = removed.filter((uid) => uid !== me);
+  if (others.length && !canRemovePeople(channel, { uid: me, ownerUid, role })) {
+    throw new OpError('CHANNEL_PEOPLE_REMOVE_DENIED', agentT(ctx.locale, 'ops.errors.CHANNEL_PEOPLE_REMOVE_DENIED', { id: channelId }));
+  }
+  // オーナーの欄（人ごとの通知の段など）はそのまま残す
+  const ownerRows = ownerUid ? (channel.people ?? []).filter((p) => p?.uid === ownerUid) : [];
+  return [...ownerRows, ...mergePeople(current, wanted, { by: me, at: Date.now(), ownerUid })];
+}
+
 /** 集団宛ての人の見方（第 2 段 A4）。書いた人を除き、オーナーを 'you' にする */
 const groupOpts = (ctx, author) => ({ ownerUid: ctx.ownerUid?.() ?? null, author });
 
@@ -494,6 +544,7 @@ export const channelOps = [
       members: z.array(z.string().min(1)).max(LIMITS.members).optional().describe(D('update', 'members')),
       memo: z.string().max(LIMITS.memo).optional().describe(D('update', 'memo')),
       notify: z.boolean().optional().describe(D('update', 'notify')),
+      people: z.array(z.string().min(1).max(128)).max(LIMITS.members).optional().describe(D('update', 'people')),
     }),
     output: z.unknown(),
     riskOf: async (ctx, args) => {
@@ -511,7 +562,37 @@ export const channelOps = [
       return { before: channel.cwd ?? null, loosens: true, rows };
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'update'], positional: ['channelId'] } },
-    handler: async (ctx, args) => run(ctx, async () => ctx.channels.update(args, await authorOf(ctx))),
+    // people（第 2 段 A5）は人の画面からだけ。宣言・組織のチャンネル・名簿・権限を確かめて、欄の形に組んでから渡す
+    handler: async (ctx, args) => run(ctx, async () => {
+      const author = await authorOf(ctx);
+      if (args.people === undefined) return ctx.channels.update(args, author);
+      if (author.kind !== 'human') throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI', { id: ctx.op?.id ?? 'channels.update' }));
+      return ctx.channels.update({ ...args, people: await peoplePatch(ctx, args.channelId, args.people) }, author);
+    }),
+  }),
+  defineOp({
+    id: 'channels.people', summary: D('people', 'summary'), risk: 'read',
+    input: z.object({ channelId: channelId('people') }),
+    output: z.object({
+      enabled: z.boolean(),
+      people: z.array(z.object({ uid: z.string(), name: z.string().nullable(), addedBy: z.string().nullable(), addedAt: z.number() })),
+      candidates: z.array(z.object({ uid: z.string(), name: z.string().nullable() })),
+      canRemove: z.boolean(),
+    }),
+    surfaces: { ui: true, mcp: false, cli: false },
+    // 組織のチャンネルの人と、招ける人（組織の名簿。名前だけでメールは出さない）。宣言が OFF・個人のチャンネルは enabled: false で名簿を読まない
+    handler: async (ctx, args) => run(ctx, async () => {
+      const off = { enabled: false, people: [], candidates: [], canRemove: false };
+      const scope = await channelPeopleScope(ctx, args.channelId);
+      if (!scope) return off;
+      const { channel, roster, me, role, ownerUid } = scope;
+      const people = channelPeople(channel, ownerUid)
+        .filter((p) => p.uid)
+        .map((p) => ({ uid: p.uid, name: roster.get(p.uid)?.name ?? null, addedBy: p.addedBy ?? null, addedAt: p.addedAt ?? 0 }));
+      const inside = new Set(people.map((p) => p.uid));
+      const candidates = [...roster].filter(([uid]) => !inside.has(uid)).map(([uid, p]) => ({ uid, name: p.name ?? null }));
+      return { enabled: true, people, candidates, canRemove: canRemovePeople(channel, { uid: me, ownerUid, role }) };
+    }),
   }),
   defineOp({
     id: 'channels.archive', summary: D('archive', 'summary'), risk: 'write',
@@ -532,7 +613,19 @@ export const channelOps = [
       return { before: channel ? { id: channel.id, name: channel.name } : null, loosens: false, rows: [{ path: 'channel', before: channel ? `#${channel.name}` : args.channelId, after: null }] };
     },
     surfaces: { ui: true, mcp: false, cli: false },
-    handler: async (ctx, args) => run(ctx, async () => ctx.channels.deleteChannel(args, await authorOf(ctx))),
+    handler: async (ctx, args) => run(ctx, async () => {
+      // 組織のチャンネルを消すのは、作った人と組織の owner・admin（決まったこと 5。宣言が ON のときだけ。OFF の間はオーナーだけが使う）
+      const scope = ctx.sharedHost ? await channelPeopleScope(ctx, args.channelId).catch((e) => (e?.code === 'CHANNEL_ROSTER_UNAVAILABLE' ? { unknownRole: true } : Promise.reject(e))) : null;
+      if (scope) {
+        const channel = scope.channel ?? await ctx.channels.get({ channelId: args.channelId });
+        const ownerUid = ctx.ownerUid?.() ?? null;
+        const me = scope.me ?? viewerUid(ctx) ?? ownerUid;
+        if (!canRemovePeople(channel, { uid: me, ownerUid, role: scope.role ?? null })) {
+          throw new OpError('CHANNEL_DELETE_DENIED', agentT(ctx.locale, 'ops.errors.CHANNEL_DELETE_DENIED', { id: args.channelId }));
+        }
+      }
+      return ctx.channels.deleteChannel(args, await authorOf(ctx));
+    }),
   }),
 
   defineOp({

@@ -58,19 +58,23 @@ const readAction = z.discriminatedUnion('operation', [
   action('parseFormula', { databaseId: id, source: z.string() }),
   action('pageSharing', { pageId: id.optional(), action: z.enum(['settings', 'grants', 'policy']) }),
 ]);
+// blockAt: 親のページの本文のどこに置くか（getPage の blocks の番号。省くと末尾）。画面で作るときと同じに、親の本文へ置く
+const placed = { blockAt: position.optional() };
 const writeAction = z.discriminatedUnion('operation', [
-  action('createPage', newPage),
+  action('createPage', { ...newPage, ...placed }),
   action('updatePage', { id, title: z.string().optional(), parentId: id.nullable().optional(), position: position.optional(), ifRevision: revision }),
   action('deletePage', { id, ifRevision: revision }), action('restorePage', { deletionId: id }),
   action('editBlocks', { id, ifRevision: revision.optional(), edits: z.array(edit).min(1) }),
-  action('createDatabase', { ...newPage, inline: z.boolean().optional(), views: z.array(jsonObject).optional() }),
+  action('createDatabase', { ...newPage, ...placed, inline: z.boolean().optional(), views: z.array(jsonObject).optional() }),
   action('saveDatabase', { id, ifRevision: revision, properties: z.array(jsonObject), views: z.array(jsonObject), requestId: id }),
   action('createRow', { ...row, databaseId: id }),
   action('updateRow', { ...row, id, databaseId: id.optional(), ifVersion: revision }),
   action('addComment', { pageId: id, threadId: id.optional(), blockId: z.string().optional(),
     range: z.strictObject({ start: point, end: point }).optional(), body: z.string().min(1), requestId: id }),
   action('resolveComment', { pageId: id, id, resolved: z.boolean() }),
-  action('addAttachment', { id: id.optional(), pageId: id, name: z.string(), mediaType: z.string().optional(), bytes: z.base64(), requestId: id }),
+  // 中身は bytes（base64）か、この PC のファイルの path のどちらか 1 つ。path なら name と mediaType は省ける
+  action('addAttachment', { id: id.optional(), pageId: id, name: z.string().optional(), mediaType: z.string().optional(),
+    bytes: z.base64().optional(), path: z.string().min(1).max(4096).optional(), requestId: id }),
   action('deleteAttachment', { pageId: id, id }),
   action('restoreAttachment', { ids: z.array(id).min(1).max(100) }),
   action('pageSharing', { ...sharing, action: z.enum(['publish', 'reissue', 'stop', 'candidates', 'invite', 'guest', 'revoke', 'grant', 'inherit', 'setPolicy']) }),
@@ -98,13 +102,14 @@ function operationInput(ctx, args, name) {
   return request;
 }
 
-// What an agent may write with appendMarkdown. Images, files, page links and database views need references the agent does not hold.
+// What an agent may write with appendMarkdown. Images, files, page links and database views need references the agent does not hold
+// (add them with workspace.edit: addAttachment, then an insert edit). Callouts are "> [!NOTE]" quotes; toggles are <details> blocks.
 const writableBlocks = new Set(['paragraph', 'heading', 'bulletList', 'orderedList', 'listItem', 'checklistItem', 'blockquote',
-  'codeBlock', 'mermaid', 'horizontalRule', 'markdownTable']);
+  'codeBlock', 'mermaid', 'horizontalRule', 'markdownTable', 'pageCallout', 'pageToggle', 'toggleTitle']);
 
 function fitBlock(block) {
   if (block.type === 'text') return block;
-  if (!writableBlocks.has(block.type)) throw new OpError('INVALID', `Markdown ${block.type} blocks cannot be written here. Use text, headings, lists, quotes, code and tables.`);
+  if (!writableBlocks.has(block.type)) throw new OpError('INVALID', `Markdown ${block.type} blocks cannot be written here. Use text, headings, lists, quotes, callouts, toggles, code and tables; add images and files with workspace.edit.`);
   return {
     ...block,
     // Pages hold headings 1-3 only.
@@ -118,11 +123,20 @@ function wireInput(name, input) {
   if (name !== 'writePage' || input.change.kind !== 'appendMarkdown') return input;
   let blocks;
   try {
-    blocks = parseMarkdown(input.change.markdown).map(fitBlock);
-    for (const block of blocks) validateNode(block);
+    blocks = parseMarkdown(input.change.markdown);
   } catch (error) {
-    throw error instanceof OpError ? error : new OpError('INVALID', error?.message ?? 'Invalid Markdown');
+    throw new OpError('INVALID', error?.message ?? 'Invalid Markdown');
   }
+  // 断るときは、どのブロック（Markdown から作った並びの何番目）が悪いかを添える
+  blocks = blocks.map((block, index) => {
+    try {
+      const fitted = fitBlock(block);
+      validateNode(fitted);
+      return fitted;
+    } catch (error) {
+      throw new OpError('INVALID', `blocks[${index}] (${block.type}): ${error?.message ?? 'Invalid block'}`);
+    }
+  });
   if (!blocks.length) throw new OpError('INVALID', 'The Markdown has no content to write.');
   return { ...input, change: { kind: 'appendBlocks', blocks } };
 }
@@ -160,7 +174,7 @@ function workspaceOp(name, shape, output, write = false, screen = false) {
       const grant = prepared.get(ctx) ?? await prepare(ctx, sessionId, sent, workspaceId, place);
       if (screen) {
         const { operation, ...args } = input.action;
-        return ctx.workspace.runScreen(operation, args, grant);
+        return ctx.workspace.runScreen(operation, args, grant, { sessionId });
       }
       return ctx.workspace.execute(name, sent, grant);
     },

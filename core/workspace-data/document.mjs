@@ -44,6 +44,15 @@ function validateAttrs(type, attrs) {
   if (type === 'notetaker') requireValue(isNotetakerAttrs(attrs), 'Invalid notetaker');
 }
 
+/**
+ * 断った理由に、どこが悪いかを前に添える（edits[2]: content[0]: Invalid block text）。誤りの種類（code）は変えない。
+ * 読む人（AI と画面）が、送った並びのどれを直せばよいか分かるように
+ */
+export function withPath(error, path) {
+  if (error && typeof error === 'object' && typeof error.message === 'string') error.message = path + ': ' + error.message;
+  return error;
+}
+
 export function validateNode(node, depth = 0) {
   requireValue(depth < 100 && isObject(node), 'Invalid block nesting');
   const { type, attrs = {}, content = [] } = node;
@@ -68,7 +77,9 @@ export function validateNode(node, depth = 0) {
   } else if (containers.has(type)) {
     requireValue(content.every(topLevel), 'Expected nested blocks');
   }
-  for (const child of content) validateNode(child, depth + 1);
+  for (const [index, child] of content.entries()) {
+    try { validateNode(child, depth + 1); } catch (error) { throw withPath(error, `content[${index}]`); }
+  }
 }
 
 function xmlNode({ type, attrs = {}, content = [] }) {
@@ -146,13 +157,14 @@ export function validateDocument(doc) {
 function findBlock(doc, id) {
   const fragment = doc.getXmlFragment('default');
   const index = fragment.toArray().findIndex(node => node instanceof Y.XmlElement && node.getAttribute('blockId') === id);
-  requireValue(index >= 0, 'Block does not exist', 'NOT_FOUND');
+  requireValue(index >= 0, 'Block does not exist: ' + id, 'NOT_FOUND');
   return { fragment, index, element: fragment.get(index) };
 }
 
 export function insertBlock(doc, block, index = doc.getXmlFragment('default').length) {
   const fragment = doc.getXmlFragment('default');
-  requireValue(topLevel(block) && isIndex(index) && index <= fragment.length, 'Invalid block or position');
+  requireValue(topLevel(block), 'Invalid block: ' + (isObject(block) ? String(block.type) + ' cannot be a top-level block' : 'not an object'));
+  requireValue(isIndex(index) && index <= fragment.length, `Invalid position ${index}: the page has ${fragment.length} blocks (use 0-${fragment.length})`);
   const blockId = block.attrs?.blockId ?? globalThis.crypto.randomUUID();
   requireValue(!fragment.toArray().some(node => node.getAttribute('blockId') === blockId), 'Duplicate block ID');
   const value = { ...block, attrs: { ...block.attrs, blockId } };
@@ -168,7 +180,7 @@ export function deleteBlock(doc, id) {
 
 export function moveBlock(doc, id, at) {
   const { fragment, index, element } = findBlock(doc, id);
-  requireValue(isIndex(at) && at < fragment.length, 'Invalid block position');
+  requireValue(isIndex(at) && at < fragment.length, `Invalid position ${at}: the page has ${fragment.length} blocks (use 0-${fragment.length - 1})`);
   if (at === index) return;
   const copy = element.clone();
   doc.transact(() => {

@@ -1473,6 +1473,8 @@ const SUITES = [
   './unit/channel-people-mentions.mjs',
   // 共有ホストのメンバーの範囲（第 2 段 B1-5）: people に居るチャンネルだけ（channels・call の op を一覧から全部）・その人宛ての知らせだけ
   './unit/member-channel-scope.mjs',
+  // 組織のチャンネルの人（第 2 段 A5）: 足す・外す・消すの権限、人と bot で 50 まで、宣言が OFF で出さない、投稿は本人だけ、@ の候補は人が先
+  './unit/channel-members.mjs',
   // 承認のカードに答えられる人（第 2 段 A6）: 呼んだ人・admin・ほかの人・オーナーの 4 通り、組織の名簿、答えられない人のカード、ホストで断る
   './unit/approval-answerers.mjs',
   // チャンネルの通話の部屋と合図（第 2 段 C1）: 偽の接続 2〜7 本で、入る・出る・切れる・席の期限・7 人目・画面共有は 1 人・形の悪い SDP・people だけ
@@ -1555,6 +1557,8 @@ const SUITES = [
   './unit/workspace-data.mjs',
   // この PC のページ: サインインなしの個人のワークスペース・AI の読み書き・組織の会話での拒否・Plus との移動（途中の失敗・やり直し・読むだけ）
   './unit/workspace-local-pages.mjs',
+  // AI がページを作る: 読むときと書くときのブロックの番号・断る理由の場所・注意書きと折りたたみ・子ページ・リンク・ファイルの添付
+  './unit/workspace-agent-pages.mjs',
   // 新しいページの置き場所の既定: ホストが覚える・画面と AI が同じ値を見る・別の端末からも同じ
   './unit/default-place.mjs',
   // デスクトップ版のページ・データベース: ホストの中継で Plus を読み書きする（作成・編集・削除と元に戻す・DB の行・誤りの形・ログアウト）

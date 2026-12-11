@@ -7,7 +7,8 @@
 //   app.attachmentRequest(pageId, body, opts)    -> 今の範囲の、ページごとの共有の添付の口へ POST
 //   app.sharingRequest(method, path, body, opts) -> Plus の /tenants/{t}/… の口（添付の削除・ごみ箱からの復元もここから）
 // デスクトップ版の口は Plus のログイン（Bearer）、ブラウザー版の口は同じオリジンの /session/…（セッション + CSRF）。
-import { applyBlockEdit, blocksOf, createPageDocument, ensureBlockIds, isKnownBlock, makeRange, resolveRange } from '../workspace-data/document.mjs';
+import { applyBlockEdit, blocksOf, createPageDocument, ensureBlockIds, insertBlock, isKnownBlock, makeRange, moveBlock, resolveRange, withPath }
+  from '../workspace-data/document.mjs';
 import { pageSync } from '../workspace-data/sync.mjs';
 import { isObject, requireValue, WorkspaceError } from '../workspace-data-core/validation.mjs';
 import { propertyKinds } from '../workspace-data-core/database.mjs';
@@ -208,13 +209,32 @@ export function pageBlocks(doc, databaseViews) {
 }
 
 /**
+ * 本文の外（Plus の page_database_views）にあるデータベースのビューを、読み手が見ている位置（pageBlocks と同じ）のまま本文へ移す。
+ * 読み手は差し込んだ番号でブロックを数えるので、移しておけば書くときの番号（at）が読むときと同じになり、ビューも動かせる。
+ * 同じ blockId のブロックが本文にあれば、Plus も読み手もそちらを使う（pageBlocks は本文の方を残す）
+ * @param {import('yjs').Doc} doc
+ * @param {Parameters<typeof pageBlocks>[1]} databaseViews
+ */
+function placeDatabaseViews(doc, databaseViews) {
+  const fragment = doc.getXmlFragment('default');
+  const present = new Set(blocksOf(doc).map(block => block.attrs?.blockId));
+  for (const { blockId, databaseId, viewId, position, inline, fullPage } of databaseViews ?? []) {
+    if (fullPage || present.has(blockId)) continue;
+    insertBlock(doc, { type: 'databaseView', attrs: { blockId, databaseId, viewId, display: inline ? 'inline' : 'linked' } },
+      Math.min(Math.max(0, Number(position) || 0), fragment.length));
+    present.add(blockId);
+  }
+}
+
+/**
  * 画面の編集を、開いている本文（Yjs）へ 1 つの変更として入れる。返すのは編集ごとの結果。
  * skipMissing: 指すブロックがもう無い編集（ほかの人が先に消した）を飛ばす（共同編集の本文。消した方が勝つ）
+ * databaseViews: 読み手が本文に差し込んで見せたビュー（getPage の databaseViews）。編集の前に本文へ移す（placeDatabaseViews）
  * @param {import('yjs').Doc} doc
  * @param {object[]} edits
- * @param {{ skipMissing?: boolean, origin?: unknown }} [options]
+ * @param {{ skipMissing?: boolean, origin?: unknown, databaseViews?: Parameters<typeof pageBlocks>[1] }} [options]
  */
-export function applyPageEdits(doc, edits, { skipMissing = false, origin } = {}) {
+export function applyPageEdits(doc, edits, { skipMissing = false, origin, databaseViews } = {}) {
   requireValue(Array.isArray(edits), 'Block edits must be a list');
   const results = [];
   // blockId の無いブロックは、読み手が「legacy-<番号>」と呼んでいる。書くときに本物の id を付けて、同じ番号のブロックへ寄せる
@@ -228,14 +248,16 @@ export function applyPageEdits(doc, edits, { skipMissing = false, origin } = {})
   // 中身は読み手がそのまま画面へ渡し、書くときも触らない（blockId も足さない）。そのブロックを指す編集だけを断り、ほかのブロックの編集は通す
   const newer = new Set(blocks.flatMap((block, index) => isKnownBlock(block.type) ? [] : [block.attrs?.blockId ?? 'legacy-' + index]));
   doc.transact(() => {
-    for (const edit of edits) {
-      requireValue(isObject(edit), 'Invalid block edit');
-      const target = resolve(edit);
-      requireValue(!newer.has(target.blockId), 'This block comes from a newer version and cannot be edited here');
+    if (databaseViews?.length) placeDatabaseViews(doc, databaseViews);
+    for (const [index, edit] of edits.entries()) {
       try {
+        requireValue(isObject(edit), 'Invalid block edit');
+        const target = resolve(edit);
+        requireValue(!newer.has(target.blockId), 'This block comes from a newer version and cannot be edited here');
         results.push(applyBlockEdit(doc, target) ?? null);
       } catch (error) {
-        if (!skipMissing || error?.code !== 'NOT_FOUND') throw error;
+        // どの編集が断られたかを、送った並びの番号で添える（edits[2]: …）
+        if (!skipMissing || error?.code !== 'NOT_FOUND') throw withPath(error, `edits[${index}]`);
         results.push(null);
       }
     }
@@ -333,11 +355,35 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     return pageOf(id);
   }
 
-  async function createDatabase({ id, parentId = null, title = '', inline = false, views, requestId }, context) {
+  // ページの中のデータベース（inline）は、Plus が本文の外の先頭（page_database_views の position 0）に置く。
+  // 手元のストアと同じく、頼まれた位置（blockAt。無ければ末尾）の本文のブロックにして返す（blockId はそのブロック）。
+  // 置けなくてもデータベースは作ってあるので、置き場は Plus の既定（先頭）のまま返す
+  async function createDatabase({ id, parentId = null, title = '', inline = false, views, blockAt, requestId }, context) {
     const created = await context.send('createDatabase', { id, parentId, title, inline: Boolean(inline),
       initialView: views?.[0]?.kind === 'board' ? 'board' : 'table', requestId });
     await sameId(context, created, id);
-    return { page: { ...await context.pageOf(created.id), inline: Boolean(inline) } };
+    const placed = inline && parentId ? await placeInlineDatabase(parentId, created.id, blockAt, context) : undefined;
+    return { page: { ...await context.pageOf(created.id), inline: Boolean(inline) }, ...(placed && { blockId: placed }) };
+  }
+
+  async function placeInlineDatabase(parentId, databaseId, blockAt, { options, send }) {
+    const meta = await send('getPage', { id: parentId });
+    const view = meta.databaseViews?.find(item => item.databaseId === databaseId && !item.fullPage);
+    if (!view) return undefined;
+    const { doc, sync, close } = await openPageDocument(app, meta, options);
+    try {
+      const present = blocksOf(doc).some(block => block.attrs?.blockId === view.blockId);
+      // 再送（同じ requestId）で、もう本文にあるなら動かさない
+      if (present) return view.blockId;
+      // blockAt は、作る前の本文（読み手が見ている並び）での位置。移したビューを一度外した並びへ、その位置で入れ直す
+      doc.transact(() => {
+        placeDatabaseViews(doc, meta.databaseViews);
+        const last = doc.getXmlFragment('default').length - 1;
+        moveBlock(doc, view.blockId, Number.isSafeInteger(blockAt) && blockAt >= 0 ? Math.min(blockAt, last) : last);
+      });
+      await sync.sync();
+      return view.blockId;
+    } catch { return undefined; } finally { close(); }
   }
 
   async function editBlocks({ id, ifRevision, edits }, { options, send, pageOf }) {
@@ -346,7 +392,7 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     if (ifRevision !== undefined && meta.revision !== ifRevision) throw new WorkspaceRelayError('CONFLICT', 'Page changed');
     const { doc, sync, close } = await openPageDocument(app, meta, options);
     try {
-      const results = applyPageEdits(doc, edits);
+      const results = applyPageEdits(doc, edits, { databaseViews: meta.databaseViews });
       await sync.sync();
       return { page: await pageOf(id), results };
     } finally { close(); }

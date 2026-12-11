@@ -16,12 +16,12 @@
 //   now      … テストで時計を差し替える
 //   listBots … async () => Bot[]。@ の解析（mentions.mjs）が名前を突き合わせるのに使う。無ければ bot の @ は解かない（'you' だけ）
 //   ownerUid … () => string|null。ホストのオーナーの Plus の uid（Plus でなければ null）。人の投稿の author.uid と、作ったチャンネルの createdBy に入れる（第 2 段 A3）
-//   listPeople … async () => { uid, name }[]。人の表示名（組織の名簿。第 2 段 A4）。@<表示名> をチャンネルの人の uid に解くのに使う。
-//                無ければ人の @ は解かない（今までどおり `@あなた` だけ。宣言が OFF の間はホストが渡さない）
+//   listPeople … async (channel) => { uid, name }[]。人の表示名（そのチャンネルの組織の名簿。第 2 段 A4）。@<表示名> をチャンネルの人の uid に解くのに使う。
+//                無ければ人の @ は解かない（今までどおり `@あなた` だけ。宣言が OFF の間はホストが渡さない）。オーナーのほかに人がいないチャンネルでは呼ばない
 //
 // 人ごとの形（第 2 段 A3。宣言が OFF の間はオーナー 1 人で、今の動きは変えない）:
 //   投稿の author: { kind: 'human', uid? }。uid の無い人の投稿は ownerUid() があれば入れて保存する（メンバーは ops が入れて渡す）
-//   チャンネルの people・createdBy は欄に置く（古い版も {...c, ...patch} で残す）。update は people を受ける（画面・ops にはまだ出さない）
+//   チャンネルの people・createdBy は欄に置く（古い版も {...c, ...patch} で残す）。update は people を受ける（ops の channels.update が uid の並びから組み、権限を確かめて渡す。第 2 段 A5）
 //   既読: オーナーは今までどおり index.json の reads と channel_threads.read_at。ほかの人（readPosition・markRead の uid）は
 //         SQLite の後から足す表 channel_reads_by・channel_thread_reads_by（reads-by.mjs）。招かれた時より前は既読として読む
 //
@@ -221,9 +221,11 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
   /** @ の解析に渡すチャンネルの人の名前（listPeople の名簿のうち、そのチャンネルの人。名簿が無ければ空） */
   const peopleNamesOf = async (channel) => {
     if (!listPeople || !channel || channel.kind !== 'channel') return [];
-    let directory = [];
-    try { directory = (await listPeople()) ?? []; } catch { return []; }
     const inChannel = new Set(channelPeople(channel, hostUid()).map((p) => p.uid).filter(Boolean));
+    // オーナーのほかに人がいなければ名簿は読まない（@あなた は名簿なしで解ける。宣言が OFF の間は Plus を呼ばない）
+    if (![...inChannel].some((uid) => uid !== hostUid())) return [];
+    let directory = [];
+    try { directory = (await listPeople(channel)) ?? []; } catch { return []; }
     return directory.filter((p) => typeof p?.uid === 'string' && inChannel.has(p.uid) && typeof p.name === 'string' && p.name.trim());
   };
   const timers = new Set();
@@ -860,7 +862,14 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (members !== undefined) { patch.members = validateMembers(members); await checkMembers(patch.members, workspaceOfChannel(channel, await bots())); }
       if (people !== undefined) {
         if (channel.kind !== 'channel' || channel.home) throw invalid('people can be set only on a channel');
-        try { patch.people = normalizePeople(people, { max: LIMITS.members }); } catch (e) { throw invalid(e.message); }
+        try { patch.people = normalizePeople(people, { max: LIMITS.members + 1 }); } catch (e) { throw invalid(e.message); }
+      }
+      // 人と bot で合わせて LIMITS.members まで（ホストのオーナーは数えない。人を招いていないチャンネルは今までどおり bot だけで数える）
+      if (people !== undefined || members !== undefined) {
+        const owner = hostUid();
+        const guests = (patch.people ?? channel.people ?? []).filter((p) => p?.uid && p.uid !== owner).length;
+        const botCount = (patch.members ?? channel.members ?? []).length;
+        if (guests + botCount > LIMITS.members) throw invalid(`people and bots together must be at most ${LIMITS.members}`);
       }
       return patchChannel(channelId, (c) => ({ ...c, ...patch }));
     },

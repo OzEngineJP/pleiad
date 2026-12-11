@@ -14,7 +14,7 @@ import { botIcon } from './bot-icon.mjs';
 import { t } from '../i18n.mjs';
 import { fillPost, dayText, whenText, authorInfo, selfFace, wireAttachmentZoom, vanishedTurnPost, paintActivity } from './post.mjs';
 import { retrySource, retryFailed } from './retry.mjs';
-import { createThreadComposer as defaultCreateThreadComposer, withReaction, createChannelBoard, createChannelViewSwitch, createBoardCompose } from '../generated/react.mjs';
+import { createThreadComposer as defaultCreateThreadComposer, withReaction, createChannelBoard, createChannelViewSwitch, createBoardCompose, getSelfPerson } from '../generated/react.mjs';
 import { boardGroups, moveTarget } from './board-model.mjs';
 import { threadMarkState } from '../sidebar-rows.mjs';
 import { threadMarkNodes, groupMarkNodes } from '../side.mjs';
@@ -31,6 +31,7 @@ import { shownBot } from './plain-bot.mjs';
 import { notify } from '../file-actions.mjs';
 import { creationDefaults } from '../new-item-defaults.mjs';
 import { postMenu, postFixes, setupPostMenu, menuPoint } from './post-menu.mjs';
+import { PEOPLE_OFF, loadChannelPeople, peopleKey, personLookup, blockPeopleOf, mentionCandidates } from './channel-people.mjs';
 import { findPostByPaging, flashPost } from './post-navigation.mjs';
 import { announce } from '../message-actions.mjs';
 import { penGlyph, saveTail } from '../resend-band.mjs';
@@ -56,6 +57,7 @@ export function createFeed(host) {
     postsRead: false,   // 投稿の本文（channels.read）を読んだか。ボードを見ている間は読まない（カードは rows の要約から）
     rows: new Map(),   // スレッドの目次（channels.threads の行。本文は持たない）: 未読・状態・作業場所。チャンネルだけ
     queue: [],   // 読み込んでいる間に届いた出来事。読み終えてから順に当てる（読んだ写しが古くても取りこぼさない）
+    people: PEOPLE_OFF,   // チャンネルの人（channels.people。組織のチャンネルで宣言が ON のときだけ。web/channels/channel-people.mjs）
   };
   const titleI18n = title.getAttribute('data-i18n');
 
@@ -94,6 +96,7 @@ export function createFeed(host) {
     botOf: (id) => S.bots.get(id),
     candidates: () => candidates(),
     blockBots: () => (S.channel?.kind === 'channel' ? allBots() : []),
+    blockPeople: () => blockPeopleOf(S.people, getSelfPerson().uid ?? null),
     suggest: () => suggestion(),
     skills: feedSkills,
     wakePreview: (text) => host.invoke('channels.wakePreview', { channelId: S.id, text }),
@@ -147,6 +150,8 @@ export function createFeed(host) {
     host,
     liveSince: (post) => S.threads.null?.liveSince?.[post.turn?.botId],
     get bots() { return S.bots; },
+    // ほかの人の名前（組織の名簿。宣言が OFF の間は引けず「メンバー」）
+    person: (uid) => S.personOf?.(uid) ?? null,
     summaryOf: (id) => S.summaries[id],
     threadOf: (id) => S.threads[id],
     // 根の投稿の先見せ（約 3 行で溶かす）と足元の札はチャンネルだけ（DM は流れが会話そのもの）
@@ -189,18 +194,23 @@ export function createFeed(host) {
   const allBots = () => [...S.bots.values()].filter((b) => !b.plain);
   /** @ の一覧に出す bot: チャンネルのメンバー。メンバーがまだいないチャンネルは、いる bot の全員（選べば投稿のときメンバーに足される） */
   const callableBots = () => (memberBots().length ? memberBots() : allBots());
+  // 人がいれば「メンバー」の見出しで人が先・bot が後（web/channels/channel-people.mjs）。いなければ今の並び
   function candidates() {
     if (!S.channel || S.channel.kind !== 'channel') return [];
-    const bots = callableBots();
-    return [
-      // @here・@everyone は、呼べる bot が 1 体もいないとき（0 体で 0 人宛てになる）は出さない
-      ...(memberBots().length ? [
-        { id: 'here', name: 'here', icon: '@', glyph: true, hint: t('channels:feed.mention.here') },
-        { id: 'everyone', name: 'everyone', icon: '@', glyph: true, hint: t('channels:feed.mention.everyone') },
-      ] : []),
-      ...bots.map((b) => ({ id: b.id, name: b.name, icon: b.icon, iconImage: b.iconImage, color: b.color, backend: b.backend ?? null, hint: stateHint(b) })),
-      { id: 'you', name: t('channels:feed.you'), icon: youInitial(), you: true, hint: '' },
-    ];
+    return mentionCandidates({
+      people: S.people, selfUid: getSelfPerson().uid ?? null, memberBots: memberBots(), bots: callableBots(), t,
+      botRow: (b) => ({ id: b.id, name: b.name, icon: b.icon, iconImage: b.iconImage, color: b.color, backend: b.backend ?? null, hint: stateHint(b) }),
+      you: () => ({ id: 'you', name: t('channels:feed.you'), icon: youInitial(), you: true, hint: '' }),
+    });
+  }
+  /** チャンネルの人を読み直す（読み込み・顔ぶれが変わったとき）。人の名前が替われば投稿を描き直す */
+  async function loadPeople(channel, seq = S.seq) {
+    const got = await loadChannelPeople(host, channel);
+    if (seq !== S.seq) return;
+    const before = JSON.stringify(S.people);
+    S.people = got;
+    S.personOf = personLookup(got);
+    if (S.ready && JSON.stringify(got) !== before) repaintAll();
   }
   /** 誰も呼ばれていない文に勧める bot。この流れで最後に返事をした bot、無ければ先頭のメンバー（メンバーがいなければ先頭の bot） */
   function suggestion() {
@@ -377,13 +387,19 @@ export function createFeed(host) {
     S.ready = false;
     S.postsRead = false;
     S.queue = [];
+    S.people = PEOPLE_OFF;
+    S.personOf = null;
     posts.show({ loading: t('channels:feed.loading') });
     try {
       const [channel] = await Promise.all([host.invoke('channels.get', { channelId: id }), loadBots()]);
       if (seq !== S.seq) return;
       // ボードを見ているなら投稿の本文は読まない。カードは目次（channels.threads）の要約から描き、投稿へ戻したときに読む
       const board = channel?.kind === 'channel' && Array.isArray(channel.threadStatuses) && viewPref.view === 'board';
-      const page = board ? null : await host.invoke('channels.read', { channelId: id, limit: PAGE, channelFeed: true });
+      // チャンネルの人（名前・@ の候補）は投稿と並べて読む。人を読まないチャンネルはすぐ PEOPLE_OFF
+      const [page] = await Promise.all([
+        board ? null : host.invoke('channels.read', { channelId: id, limit: PAGE, channelFeed: true }),
+        loadPeople(channel, seq),
+      ]);
       if (seq !== S.seq) return;
       S.channel = channel;
       if (page) takeFeed(page);
@@ -911,7 +927,7 @@ export function createFeed(host) {
   /** その場で直す投稿の見立て。直せない（消えた・組織のチャンネル・アーカイブ）なら null */
   function saveTarget(id) {
     const p = S.index.get(id);
-    if (!postFixes({ post: p, channel: S.channel }).edit) return null;
+    if (!postFixes({ post: p, channel: S.channel, selfUid: getSelfPerson().uid }).edit) return null;
     if (told.id !== id) readTold(id);
     return { time: whenText(p.at), tail: saveTail(told.names) };
   }
@@ -1016,7 +1032,7 @@ export function createFeed(host) {
   function openMenu(p, x, y, anchor, alignRight = false) {
     const node = postEls.get(p.id);
     const had = (emoji) => (p.reactions?.[emoji] ?? []).some((a) => a.kind === 'human');
-    const fix = postFixes({ post: p, channel: S.channel });
+    const fix = postFixes({ post: p, channel: S.channel, selfUid: getSelfPerson().uid });
     const { items, title, opts } = postMenu({
       post: p, t, name: authorInfo(p.author, ctx).name, time: node?.querySelector('.post-when')?.textContent ?? '',
       copyButton: node?.querySelector('.post-tool.copy') ?? null, channelId: S.id,
@@ -1169,8 +1185,11 @@ export function createFeed(host) {
     if (ev.channel?.id !== S.id) return;
     if (!S.ready) { S.queue.push(ev); return; }
     const statusesBefore = JSON.stringify(S.channel?.threadStatuses ?? null);
+    const peopleBefore = peopleKey(S.channel);
     S.channel = ev.channel;
     paintHead();
+    // 人が足された・外れた: 名前と @ の候補を読み直す
+    if (peopleKey(ev.channel) !== peopleBefore) void loadPeople(ev.channel);
     // 状態の名前・印が変わった・消えた: 札を描き直し、目次も読み直す（消した状態のスレッドは状態なしへ）
     if (JSON.stringify(ev.channel.threadStatuses ?? null) !== statusesBefore) { repaintAll(); reloadRows(); }
   }
