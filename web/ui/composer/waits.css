@@ -14,8 +14,8 @@
 .wbar[aria-expanded=true]{background:var(--surface-3)}
 .wbar[aria-expanded=true] .cv{transform:rotate(180deg)}
 .wbar-t{min-width:0;overflow:hidden;text-overflow:ellipsis}
-/* 数: 古い数を上へ送り、新しい数を下から出す */
-.wn{display:inline-grid;overflow:hidden;vertical-align:bottom;height:1.4em;line-height:1.4em}
+/* 数: 古い数を上へ送り、新しい数を下から出す。箱の高さは前後の文字と同じ行の高さ（継ぐ）にして上で揃え、数字を同じ高さに置く */
+.wn{display:inline-grid;overflow:hidden;vertical-align:top}
 .wn>span{grid-area:1/1;text-align:center}
 .wn .old{animation:wait-num-out var(--dur) var(--ease-out) forwards}
 .wn .new{animation:wait-num-in var(--dur) var(--ease-out)}
