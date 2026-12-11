@@ -164,9 +164,12 @@
     },
     "mention": {
       "head": "bot とメンバー",
+      "headPeople": "メンバー",
       "label": "@ の候補",
       "here": "このスレッドで話した bot",
       "everyone": "チャンネルの bot 全員",
+      "herePeople": "このスレッドで話した人と bot",
+      "everyonePeople": "チャンネルの全員",
       "remove": "宛先から外す",
       "added": "{{names}}をメンバーに足しました"
     },
@@ -201,6 +204,9 @@
       "members": "メンバー",
       "membersHint": "メンバーは一覧に載る bot です。bot を起こすには、投稿で @ を付けます。",
       "noBots": "bot はまだありません。",
+      "people": "チャンネルの人",
+      "peopleAdd": "名前で追加",
+      "peopleRemove": "{{name}} を外す",
       "memo": "ここでの決まり（メモ）",
       "memoHint": "このチャンネルで動く bot が毎回読む、短い決まり事を書けます。",
       "notifyOn": "このチャンネルの通知を受け取る",

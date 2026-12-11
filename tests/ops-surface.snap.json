@@ -1447,6 +1447,21 @@
       "input": "fe0290b8eca3"
     },
     {
+      "id": "channels.people",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "4db6418fba33"
+    },
+    {
       "id": "channels.post",
       "risk": "write",
       "riskOf": false,
@@ -1711,7 +1726,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "a72856f9dce0"
+      "input": "4e4cac605f9f"
     },
     {
       "id": "channels.wake",
@@ -6003,7 +6018,7 @@
         "mcp": "catalog"
       },
       "legacyCommand": null,
-      "input": "f455ec3051b4"
+      "input": "317beec2dece"
     },
     {
       "id": "workspace.get",

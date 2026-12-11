@@ -73,7 +73,7 @@ function within(p, ms, label) {
   ]);
 }
 
-async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities, cloud, target = () => ({ host: '127.0.0.1', port: 1 }) } = {}) {
+async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities, cloud, onActorProof, target = () => ({ host: '127.0.0.1', port: 1 }) } = {}) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-shared-host-')));
   const dataDir = path.join(scratch, 'data');
   const plus = await startFakePlus();
@@ -96,7 +96,7 @@ async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities,
   const session = { snapshot: () => ({ signedIn: true, account }), getIdToken: async () => plus.issueIdToken(UID), client, setHost: () => {}, onChange: () => {} };
   const issuer = createTicketIssuer({ request: (method, p, body) => client.request(method, p, { body }), admission: () => 2 });
   const plusLink = createPlusLink({ session, verifier, issuer, ticketVerifier: createTicketVerifier({ keysUrl: () => plus.ticketKeysUrl }),
-    remote, browserOrigin: ORIGIN, log: () => {},
+    remote, browserOrigin: ORIGIN, log: () => {}, ...(onActorProof ? { onActorProof } : {}),
     ...(sharedHost !== undefined ? { sharedHost } : {}), ...(capabilities !== undefined ? { capabilities } : {}), ...(cloud !== undefined ? { cloud } : {}) });
   remote.setPlusProvider(plusLink.provider);
   const sync = async (limits = account.limits) => {
@@ -120,10 +120,10 @@ async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities,
       admission: forged(base.admission, { deviceKind, origin: ORIGIN, tenantId: TENANT, workspaceKind: 'personal', exp: p.iat + 60, ...patch }) };
   };
   /** uid・workspaceKind を指定して作るブラウザーの券で入る（メンバーは uid が別・組織） */
-  const admit = async (keyPair, patch = {}, { mode = 'admit', deviceKind = 'browser', platform = 'browser' } = {}) => {
+  const admit = async (keyPair, patch = {}, { mode = 'admit', deviceKind = 'browser', platform = 'browser', actorProof } = {}) => {
     const ticket = await browserTicket(keyPair, patch, deviceKind);
     return admitDevice({ relayUrl, hostId: identity.hostId, hostPublicKey: identity.publicKey, keyPair, ticket,
-      plusHello: { ticket: ticket.admission, origin: ORIGIN }, platform, name: 'Plus Browser', mode });
+      plusHello: { ticket: ticket.admission, origin: ORIGIN, ...(actorProof !== undefined ? { actorProof } : {}) }, platform, name: 'Plus Browser', mode });
   };
   const member = (keyPair, patch = {}, opts) => admit(keyPair, { uid: MEMBER, workspaceKind: 'organization', ...patch }, opts);
   const rows = async () => (await remote.store.devices()).filter(d => d.via === 'plus');
@@ -178,6 +178,46 @@ export default async function (t) {
       const plain = await h.member(generateKeyPair(), { deviceKind: undefined }, { deviceKind: undefined, platform: 'win32' });
       t.ok('別の uid で deviceKind の無い券は denied account', deniedWith(plain, 'account'), JSON.stringify(plain));
       t.ok('断った券は端末を作らない', (await h.rows()).length === 1);
+    } finally { await h.close(); }
+  }
+
+  // ---- 1a) 使った人の証（plus.actorProof）: メンバーのブラウザーの hello で受け取り、uid・組織・ホストが合う生きた証だけ onActorProof へ渡す。
+  //          合わない証は覚えないだけで、受け入れは断らない（モデルの券を Plus が actor_proof_required で断る）
+  {
+    const kept = [];
+    const h = await harness({ sharedHost: true, onActorProof: p => kept.push(p) });
+    try {
+      const hostId = h.identity.hostId;
+      const proof = h.plus.actorProof({ uid: MEMBER, tenantId: TENANT.toUpperCase(), hostId });
+      const ok = await within(h.member(generateKeyPair(), {}, { actorProof: proof }), 15_000, '証つきのメンバーの受け入れ');
+      t.ok('メンバーのブラウザーの hello の plus.actorProof（uid・組織・ホストが合う）は onActorProof に uid・tenantId・token・exp で渡る',
+        Boolean(ok?.deviceId) && !ok.denied && kept.length === 1 && kept[0].uid === MEMBER && kept[0].tenantId === TENANT
+          && kept[0].token === proof && Number.isFinite(kept[0].exp) && kept[0].exp * 1000 > Date.now(),
+        JSON.stringify({ ok, kept: kept.map(k => ({ ...k, token: k.token === proof })) }));
+
+      kept.length = 0;
+      const pcProof = h.plus.signTicket({ ...JSON.parse(Buffer.from(proof.split('.')[1], 'base64url').toString('utf8')), aud: 'pleiad-model-host' });
+      const bad = [
+        ['別の uid の証', h.plus.actorProof({ uid: 'user-3', tenantId: TENANT, hostId })],
+        ['別の組織の証', h.plus.actorProof({ uid: MEMBER, tenantId: OTHER_TENANT, hostId })],
+        ['別のホストの証', h.plus.actorProof({ uid: MEMBER, tenantId: TENANT, hostId: 'other-host' })],
+        ['期限切れの証', h.plus.actorProof({ uid: MEMBER, tenantId: TENANT, hostId, ttlSec: -60 })],
+        ['aud の違う券', pcProof],
+        ['署名の壊れた証', `${proof.slice(0, -4)}AAAA`],
+        ['文字列でない証', 42],
+        ['空の証', ''],
+      ];
+      for (const [label, actorProof] of bad) {
+        const r = await within(h.member(generateKeyPair(), {}, { actorProof }), 15_000, label);
+        t.ok(`${label}は覚えない（受け入れは断らない）`, Boolean(r?.deviceId) && !r.denied && kept.length === 0, JSON.stringify({ r, kept: kept.length }));
+      }
+      const none = await within(h.member(generateKeyPair()), 15_000, '証なしのメンバー');
+      t.ok('証の無い hello（証を出さない前の版の Plus）も今までどおり入り、何も覚えない', Boolean(none?.deviceId) && !none.denied && kept.length === 0, JSON.stringify(none));
+      const owner = await within(h.admit(generateKeyPair(), { uid: UID },
+        { actorProof: h.plus.actorProof({ uid: UID, tenantId: TENANT, hostId }) }), 15_000, '証つきのオーナー');
+      // PC のホストではオーナーの新しいブラウザーは承認の窓で止まる（denied approval は券の確かめを通った後の結果）
+      t.ok('オーナーの接続の証は覚えない（持ち主は使った人の証が要らない）',
+        (Boolean(owner?.deviceId) || deniedWith(owner, 'approval')) && kept.length === 0, JSON.stringify(owner));
     } finally { await h.close(); }
   }
 

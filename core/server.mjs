@@ -140,6 +140,7 @@ import { sweepClaudeEnvFiles } from './claude-env-file.mjs';
 import { sweepClaudeMcpFiles } from './claude-mcp-file.mjs';
 import { createSecretFill } from './secret-fill.mjs';
 import { createPlusModelConnection, PLUS_FALLBACK_MODEL_IDS } from './plus/model-connection.mjs';
+import { createActorProofStore } from './plus/actor-proofs.mjs';
 import { conversationBilling, requesterTurnBilling } from './plus/turn-billing.mjs';
 import { createVoiceBilling } from './voice/billing.mjs';
 import { createCompatEndpoints, sweepClaudeFlagSettings, isModelId, redactSecret, CheckError, delegatedEndpoint } from './compat-endpoints.mjs';
@@ -1088,6 +1089,12 @@ const readOrgRoster = orgRosterReader(cloudRuntime, (...args) => plusSession.cli
 // 承認のカードに答えられる人の役割と名前（第 2 段 A6。core/approval-answerers.mjs）。サインイン・サインアウトで捨てる
 const cardRoster = createCardRoster({ readRoster: readOrgRoster });
 plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') cardRoster.clear(); });
+/** 組織のチャンネルの人の名前（第 2 段 A5。bot に渡す @ の解決用）。名前の無い人は載せない。読めなければ空 */
+async function channelDirectoryNames(workspaceId) {
+  if (!workspaceId) return [];
+  const people = await cardRoster.list(workspaceId).catch(() => null);
+  return (people ?? []).filter(p => p.name).map(p => ({ uid: p.uid, name: p.name }));
+}
 // アカウントのプロフィール画像（設定・変更・削除は人だけの WS コマンド、読むのは HTTP の /plus-avatar/<uid>）
 const plusAvatar = createPlusAvatar({ session: plusSession });
 const plusProfile = createPlusProfile({ session: plusSession });
@@ -1500,7 +1507,11 @@ plusSync = createPlusSync({
 // 同期の状態が変わるたびに全画面へ
 plusSync.onChange(status => emitGlobal({ type: 'plusSyncStatus', status, sessionId: null }));
 let plusDevicesNow = 0;
+// 共有ホストのメンバーの「使った人の証」。つないだときに受け取り、その人のターンのモデルの券に付ける（core/plus/actor-proofs.mjs）
+const actorProofs = createActorProofStore();
+plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') actorProofs.clear(); });
 const plusLink = createPlusLink({
+  onActorProof: proof => actorProofs.put(proof),
   session: plusSession, verifier: plusVerifier, issuer: plusTickets, ticketVerifier: plusTicketVerifier, remote,
   browserOrigin: BOOT_ENV.PLEIAD_REMOTE_BROWSER_ORIGIN,
   ...(BOOT_ENV.PLEIAD_KIND === 'cloud' ? { cloud: { tenantId: cloudRuntime.tenantId ?? null, generation: cloudRuntime.generation } } : {}),
@@ -7288,6 +7299,7 @@ async function markReads(reads) {
 const workspaceOperations = createWorkspaceOperations({
   session: plusSession, local: localPages ?? undefined, moves: pageMoves, onPlusWrite: pinVoicesForPlus,
   defaultPlace: pageDefaultPlace && (async () => pageDefaultPlace.get()),
+  fileAccess: fileAccessFor,
   async workspaceOf(id) {
     if (!await resolveBackendForSession(id)) return null;
     return await conversationWorkspaceId(id) ?? 'personal';
@@ -9307,6 +9319,9 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     // 人ごとの形（第 2 段 A3）: 画面の操作の主（メンバーなら uid。オーナー・AI は null）と、ホストのオーナーの uid（Plus でなければ null）
     actorUid: actor?.actorUid ?? null,
     ownerUid: hostOwnerUid,
+    // 組織のチャンネルに人を入れる（第 2 段 A5）: 共有ホストの宣言と、組織の名簿（{ uid, role, name }[]。読めなければ null）
+    sharedHost: SHARED_HOST_DECLARED || testSharedHost,
+    directory: ws => cardRoster.list(ws),
     validateInput: managedBackendIds ? validateManagedOpInput : undefined,
     withSessionWrite: withWritableSession,
     app: fixed ? opsAppIn(workspaceId) : opsApp,
@@ -11576,6 +11591,8 @@ function makeBotHost() {
     store, dataDir: store.dataDir, usageStore, sessionSearch, runtime, outbox, todos: sessionTodos, ownerUid: hostOwnerUid,
     // オーナー以外の人の既読（第 2 段 A4）。その人宛ての通知の行だけ既読にする（channelRead はオーナーの既読なので出さない）
     personRead: read => void inboxSources.personRead(read),
+    // 組織のチャンネルの人の表示名（第 2 段 A5。Plus の名簿から。メールは使わない）。宣言が OFF の間は渡さない
+    ...(SHARED_HOST_DECLARED || testSharedHost ? { listPeople: async channel => channelDirectoryNames(channel?.workspaceId) } : {}),
     createConversation, runTurn, noticeTarget, noticeBlocked: id => noticeOccupied(id), abortSessions, emitGlobal, presentSteeredAttachments,
     // その会話を止めると取り消しで止まる、終わっていない委譲の子がいるか（スレッドの [止める] を確かめている間に、止めるものが残っているかの確認）。
     // ほかのホストに任せた子（会話の id の無い行）も、取り消し（agentTasks.cancelOwner）が止めるので数える
@@ -11671,7 +11688,7 @@ function makeBotHost() {
 // codex（バックグラウンド端末）が使う
 pleiadAgentPlus = createPlusModelConnection({
   apiBase: plusConfig.apiBase, client: plusSession.client, cloud: Boolean(managedBackendIds),
-  runtime: cloudRuntime, identity: () => remote.store.peekIdentity(),
+  runtime: cloudRuntime, identity: () => remote.store.peekIdentity(), actorProof: actorProofs.get,
 });
 // 別のアカウントの券・ワークスペースの一覧・PC の証明を持ち越さない
 plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') pleiadAgentPlus.forget(); });

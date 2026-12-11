@@ -473,7 +473,8 @@ export function createPageMover({ local, remote, clock = () => new Date(), runni
       // Plus places an inline database in its page itself
       blocks = blocks.filter(block => !(block.type === 'databaseView' && block.attrs?.display === 'inline' && inline.has(block.attrs.databaseId)));
       if (!blocks.length) continue;
-      await send('editBlocks', { id: newId(page.id), edits: blocks.map((block, at) => ({ type: 'insert', block: remap(block), at })) });
+      // 末尾へ足していく（Plus が置いたビューは本文の先頭に移ってから足されるので、番号で置くとビューの前に入る）
+      await send('editBlocks', { id: newId(page.id), edits: blocks.map(block => ({ type: 'insert', block: remap(block) })) });
     }
     return { pageIds: Object.fromEntries([...[...ids].filter(([id]) => !rows.has(id)), ...rowIds]) };
   }
