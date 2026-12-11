@@ -16,7 +16,7 @@ import { hostOf, registerRefPreview, subscribeWaits, toggleRefDetail, waitsSnaps
 import type { MountRoot } from '../entry';
 import { cachedMessageRef, knownPlace, pagePlaceOf, parseMessageLink, resolveMessageRef, resolvePageImage, resolvePlace, shortAddress, whenText } from '../../message-refs.mjs';
 import { markdownPlainLine } from '../../render.mjs';
-import { paintPageImages } from '../../md-decorations.mjs';
+import { pageImagesHeight, paintPageImages } from '../../md-decorations.mjs';
 import { paintPageBody, paintQuoteBody } from '../../quote-body.mjs';
 import { mountFold } from '../../fold.mjs';
 import { botIcon as botIconNode } from '../../channels/bot-icon.mjs';
@@ -247,7 +247,8 @@ function remeasure(host: HTMLElement, rest: HTMLElement, fold: Fold) {
   // 開いている間・開閉の動きの途中（高さが途中の値）は測らない
   if (fold.isOpen() || !rest.isConnected || !rest.clientHeight || rest.getAnimations().length) return;
   host.classList.remove('fold-fit');
-  const needed = rest.scrollHeight > rest.clientHeight + 1;
+  // 本文の中の画像は、畳まないと開くので、その分を除いて測る（除かないと、画像が出た高さで「収まらない」と取り違えて畳み直す往復になる）
+  const needed = rest.scrollHeight - pageImagesHeight(rest) > rest.clientHeight + 1;
   host.classList.toggle('fold-fit', !needed);
 }
 

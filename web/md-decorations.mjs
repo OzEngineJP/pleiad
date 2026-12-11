@@ -30,6 +30,17 @@ export function paintPageImages(root, images) {
 }
 
 /**
+ * ページのカードの本文の中の画像の置き場（.ref-inimg）が、今取っている高さの合計。
+ * 「畳まなくても収まるか」の測りから、開いている画像の分を除くために使う（画像が出ると高さが増え、収まらないと取り違えて畳み直す往復になるため）
+ * @param {ParentNode} root
+ */
+export function pageImagesHeight(root) {
+  let sum = 0;
+  for (const slot of root.querySelectorAll('.ref-inimg')) sum += slot.getBoundingClientRect().height;
+  return sum;
+}
+
+/**
  * node の中身を Markdown・添付の HTML にする。ほかのホストの会話の画像は、手元へ取りに行かせずに、そのホストから読む。
  * 手元（ホスト 1 つ・手元の会話）はこれまでどおり innerHTML に入れるだけ
  * @param {Element} node @param {string} html @param {{ hostId?: string|null, sessionId?: string|null }} [scope]
