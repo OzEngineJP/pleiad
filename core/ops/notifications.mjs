@@ -50,7 +50,9 @@ export const notificationOps = [
     summary: 'agent:ops.notifications.list.summary',
     risk: 'read',
     input: z.object({
-      filter: z.enum(['all', 'wait', 'mention']).optional().describe(D('list', 'filter')),
+      filter: z.enum(['all', 'wait', 'mention', 'done']).optional().describe(D('list', 'filter')),
+      unread: z.boolean().optional().describe(D('list', 'unread')),
+      q: z.string().max(120).optional().describe(D('list', 'q')),
       before: z.number().int().positive().optional().describe(D('list', 'before')),
       limit: z.number().int().min(1).max(100).optional().describe(D('list', 'limit')),
     }),

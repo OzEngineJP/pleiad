@@ -1,6 +1,6 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 枠の見た目・ドロワー・下書き・右パネル・音声・Channels・通知の受信箱。
 // 元の client.mjs（分ける前）の L1374–1478 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
-import { createNotificationInbox, createTocRowsPresentation, createTodoMenu, mountNotificationInbox, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoPage, mountTodoRow, mountTodoStack, mountTodoTabs, openTocSheet, renderOutbox } from '../generated/react.mjs';
+import { createNotificationInbox, createTocRowsPresentation, createTodoMenu, registerNotificationArea, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoPage, mountTodoRow, mountTodoStack, mountTodoTabs, openTocSheet, renderOutbox } from '../generated/react.mjs';
 import { createPresenceReporter } from '../presence.mjs';
 import { readLegacyBotView, toShowDetail } from '../view-address.mjs';
 import { mountClientSidebarDrawer } from '../sidebar-drawer.mjs';
@@ -116,8 +116,8 @@ export function wirePanels() {
     openPage: (pageId) => app.frame?.navigate?.({ area: 'pages', path: [pageId] }), plusBrowser: Boolean(app.plusBrowser),
   }));
   ({ notificationInbox: app.notificationInbox } = mountClientNotificationInbox({
-    uiStore: app.uiStore, conversationSupport: app.conversationSupport, openNotificationTarget: app.openNotificationTarget, $: app.$, state: app.state,
-    narrowView: app.narrowView, createNotificationInbox, mountNotificationInbox,
+    uiStore: app.uiStore, conversationSupport: app.conversationSupport, openNotificationTarget: app.openNotificationTarget, state: app.state,
+    narrowView: app.narrowView, createNotificationInbox, registerNotificationArea,
   }));
   // 通話モードの差し込み口（Chats の会話）。契約は web/voice/index.mjs の冒頭。入力欄・頭・メインの面へは、ここの 1 か所だけで繋ぐ
   app.chatVoice.mountVoice();

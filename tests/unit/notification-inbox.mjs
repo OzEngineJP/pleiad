@@ -4,7 +4,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createNotifications, completionKind, permissionOutcome, NOTIFICATION_MAX, NOTIFICATION_KEEP_MS } from '../../core/notifications.mjs';
+import { createNotifications, completionKind, permissionOutcome, NOTIFICATION_MAX, NOTIFICATION_KEEP_MS, matchesSearch, searchTerms } from '../../core/notifications.mjs';
 import { createNotificationSources } from '../../core/notification-sources.mjs';
 import { HIDDEN_BOT_KINDS } from '../../core/channels/types.mjs';
 import { createTodos, TODO_WAIT_ADOPT_MS } from '../../core/todos.mjs';
@@ -43,6 +43,18 @@ export default async function (t) {
     t.ok('載せた順の逆（新しいものが先）で返る', all.items.length === 4 && all.items.every((x, i) => i === 0 || all.items[i - 1].seq > x.seq) && all.items[0].kind === 'mention');
     t.ok('飛び先（チャンネル・スレッド・投稿）と名前の控えが載る', all.items[0].target.channelId === 'c1' && all.items[0].target.threadId === 't1' && all.items[0].target.postId === 'p1' && all.items[0].channelName === 'release-ci' && all.items[0].threadTitle === 'CI が落ちています');
     t.ok('絞り込み: あなた待ち・@あなた', inbox.list({ filter: 'wait' }).items.map((x) => x.kind).join() === 'wait' && inbox.list({ filter: 'mention' }).items.map((x) => x.kind).join() === 'mention');
+    // 通知の画面の入力: 完了・失敗（done）・未読だけ（unread）・検索語（q。画面に出る文字列だけ・空白で分けた語が全部入る行）
+    t.ok('絞り込み: 完了・失敗（done）は完了と失敗の両方、あなた待ち・@あなたは含まない', inbox.list({ filter: 'done' }).items.map((x) => x.kind).sort().join() === 'done,failed');
+    t.ok('未読だけ（unread）: 既読の行は出ない。種類の絞り込みと重ねられる', inbox.list({ unread: true }).items.every((x) => x.unread) && inbox.list({ unread: true }).items.length === 2
+      && inbox.list({ unread: true, filter: 'done' }).items.map((x) => x.kind).join() === 'done');
+    t.ok('検索（q）: 題・チャンネル名・スレッド名・相手の名前を見る。大文字小文字は区別しない',
+      inbox.list({ q: 'バグ調査' }).items.length === 1 && inbox.list({ q: 'RELEASE' }).items.length === 1 && inbox.list({ q: 'ci が' }).items.length === 1 && inbox.list({ q: 'owl' }).items.map((x) => x.kind).join() === 'wait');
+    t.ok('検索（q）: 空白で分けた語が全部入る行だけ。1 つでも入らなければ出ない。空白だけは絞らない',
+      inbox.list({ q: 'release 落ちて' }).items.length === 1 && inbox.list({ q: 'release バグ' }).items.length === 0 && inbox.list({ q: '   ' }).items.length === 4);
+    t.ok('検索（q）: % と _ は文字として探す。種類・未読・ページと重ねられる',
+      inbox.list({ q: '%' }).items.length === 0 && inbox.list({ q: '_' }).items.length === 0 && inbox.list({ q: 'release', unread: true, filter: 'mention' }).items.length === 1 && inbox.list({ q: 'release', filter: 'wait' }).items.length === 0);
+    t.ok('検索（q）: 関所の絞り込み（JS の matchesSearch）と DB の絞り込みは同じ答え',
+      ['バグ調査', 'release', 'ci が', 'owl', 'release 落ちて', 'release バグ', '%', 'lynx', 'zzz', ''].every((q) => inbox.list({ q }).items.map((x) => x.id).join() === inbox.list().items.filter((x) => matchesSearch(x, searchTerms(q))).map((x) => x.id).join()));
     const page1 = inbox.list({ limit: 2 });
     const page2 = inbox.list({ limit: 2, before: page1.items.at(-1).seq });
     t.ok('ページ: limit で区切り、before（seq）で続きを取る。hasMore で続きがあるか分かる', page1.items.length === 2 && page1.hasMore === true && page2.items.length === 2 && page2.hasMore === false

@@ -93,7 +93,7 @@ try {
     await page.waitForTimeout(500);
     assert.equal(await page.locator('#facePages').count(), 1);
     assert.deepEqual(await page.locator('#sideFace [role=tab]').evaluateAll(tabs => tabs.map(tab => tab.dataset.area)),
-      ['chats', 'channels', 'pages', 'settings']);
+      ['chats', 'channels', 'notifications', 'pages', 'settings']);
     await page.locator('#facePages').click();
     await page.locator('#pagesList').waitFor();
     assert.equal(await selected(page), 'pages');
@@ -118,7 +118,7 @@ try {
     const chatTab = page.locator('#faceChats');
     const activeChatIcon = await railIconAppearance(chatTab);
     assert.equal(await page.locator('#sideFace .side-face-plate').evaluate(el => getComputedStyle(el).transitionDuration), '0.24s');
-    for (const selector of ['#sideMark', '#closeSidebar', '#notifBell', '#q', '.filter-mount .notion-filter-trigger', '#newSession', '#groups', '#settings', '#logFrame', '#composer', '#attach', '#send']) {
+    for (const selector of ['#sideMark', '#closeSidebar', '#faceNotifications', '#q', '.filter-mount .notion-filter-trigger', '#newSession', '#groups', '#settings', '#logFrame', '#composer', '#attach', '#send']) {
       assert.equal(await page.locator(selector).isVisible(), true, selector);
     }
     // アイコンの列とリストの間は、承認済みのモックと同じ余白（検索欄は列の右の端から 4px、行は 8px、見出しの字は 12px）。
@@ -132,9 +132,11 @@ try {
       assert.equal(await page.locator('#groups').evaluate(el => getComputedStyle(el).paddingLeft), '8px');
       assert.equal(await page.locator('#sidebar header').evaluate(el => getComputedStyle(el).paddingLeft), '12px');
     }
-    await page.locator('#notifBell').click();
-    await page.locator('#notifPanel').waitFor({ state: 'visible' });
-    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#notifBell').count(), 0, '通知のベルは無い（通知はレールの画面）');
+    await page.locator('#faceNotifications').click();
+    await page.locator('.nlist').waitFor({ state: 'visible' });
+    await page.locator('#faceChats').click();
+    await page.locator('#groups').waitFor({ state: 'visible' });
     await page.locator('.filter-mount .notion-filter-trigger').click();
     await page.locator('.notion-filter-pop').waitFor({ state: 'visible' });
     await page.locator('.filter-mount .notion-filter-trigger').click();

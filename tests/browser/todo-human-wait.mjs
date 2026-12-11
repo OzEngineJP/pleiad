@@ -88,10 +88,10 @@ try {
     await capture(page, 'light-1280-sidebar');
 
     // ベル: あなた待ちに項目の題の行。押すとその会話の ToDo を開いて項目を光らせる
-    await page.locator('#notifBell').click();
-    const row = page.locator('#notifPanel .nrow', { hasText: waitTitle });
+    await openNotifications(page);
+    const row = page.locator('.nlist .row[data-n]', { hasText: waitTitle });
     await row.waitFor();
-    await page.locator('#notifPanel .nseg button', { hasText: 'あなた待ち' }).click();
+    await page.locator('.nseg button', { hasText: 'あなた待ち' }).click();
     await row.waitFor();
     assert.match(await row.textContent(), /チャット/, '行の場所は Chats の会話');
     await capture(page, 'light-1280-bell');
@@ -108,8 +108,8 @@ try {
     await page.locator('#todoEntry .entry-mark').waitFor({ state: 'detached' });
     await waitRowText(page, waitSession, false);
     await page.keyboard.press('Escape');
-    await page.locator('#notifBell').click();
-    await page.locator('#notifPanel .nrow', { hasText: waitTitle }).filter({ hasText: '回答済み' }).waitFor();
+    await openNotifications(page);
+    await page.locator('.nlist .row[data-n]', { hasText: waitTitle }).filter({ hasText: '回答済み' }).waitFor();
     console.log('ToDo の返事待ちを外す: 脇の字と ◆ が消え、通知の行は回答済み');
     await context.close();
   }
@@ -125,8 +125,8 @@ try {
       else await page.locator('#todoEntry .entry-mark').waitFor();
       await waitRowText(page, waitSession, true);
       await capture(page, `${colorScheme}-${width}-sidebar`);
-      await page.locator('#notifBell').click();
-      await page.locator('#notifPanel .nrow', { hasText: waitTitle }).first().waitFor();
+      await openNotifications(page);
+      await page.locator('.nlist .row[data-n]', { hasText: waitTitle }).first().waitFor();
       await capture(page, `${colorScheme}-${width}-bell`);
       await context.close();
     }
@@ -201,4 +201,11 @@ try {
   await host?.stop();
   await fs.rm(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   await cleanupTestData();
+}
+
+// 通知の画面（レールの 🔔）を開く。すでに開いていれば何もしない（レールの同じタブを押し直さない）
+async function openNotifications(page) {
+  if (await page.locator('.nlist').count()) return;
+  await page.locator('#faceNotifications').click();
+  await page.locator('.nlist').waitFor();
 }

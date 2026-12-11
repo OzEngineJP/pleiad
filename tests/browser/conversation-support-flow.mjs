@@ -35,9 +35,10 @@ try {
   const { items } = await invoke('notifications.list', {});
   const notice = items.find(item => item.target?.sessionId === notificationSession && item.unread);
   assert.ok(notice, 'new completion notice is unread');
-  const bell = page.locator('#notifBell');
+  assert.equal(await page.locator('#notifBell').count(), 0, 'there is no bell (notifications are a rail screen)');
+  const bell = page.locator('#faceNotifications');
   await bell.click();
-  await page.locator(`#notifPanel [data-n="${notice.id}"].unread`).click();
+  await page.locator(`.nlist [data-n="${notice.id}"].unread`).click();
   await page.locator('#thread .m.ai .body').filter({ hasText: notificationText }).waitFor();
   const afterward = await invoke('notifications.list', {});
   assert.equal(afterward.items.find(item => item.id === notice.id)?.unread, false);
@@ -47,22 +48,17 @@ try {
   await page.waitForTimeout(350);
   if (!(await bell.isVisible())) await page.locator('#openSidebar').click();
   await bell.click();
-  const sheet = page.locator('#notifPanel.sheet');
-  await sheet.waitFor();
+  const list = page.locator('#sidebar .nlist');
+  await list.waitFor();
   await page.waitForFunction(() => {
-    const box = document.querySelector('#notifPanel')?.getBoundingClientRect();
-    return box && Math.abs(box.x) < 1 && Math.abs(box.width - 360) < 1 && Math.abs(box.bottom - 780) < 2;
+    const box = document.querySelector('#sidebar')?.getBoundingClientRect();
+    return box && box.x > -1 && box.right <= 361;
   });
-  const button = sheet.getByRole('button', { name: 'すべて', exact: true });
+  const button = page.locator('#sidebar .nseg').getByRole('button', { name: 'すべて', exact: true });
   assert.equal(await button.isVisible(), true);
-  await page.keyboard.press('Escape');
-  await sheet.waitFor({ state: 'hidden' });
-  assert.equal(await page.evaluate(() => document.activeElement?.id), 'notifBell');
-  await bell.click();
-  await sheet.waitFor();
-  await page.mouse.click(180, 30);
-  await sheet.waitFor({ state: 'hidden' });
-  console.log('PASS At 360px the sheet fits, filters are visible, and Escape and backdrop close it');
+  await page.locator('#faceChats').click();
+  await list.waitFor({ state: 'hidden' });
+  console.log('PASS At 360px the notifications screen fits the drawer, filters are visible, and the chats tab leaves it');
 
   const threadSearch = page.locator('dialog.toc-sheet-dialog[open]');
   const shortcut = await page.evaluate(() => /Mac/.test(navigator.platform)) ? 'Meta+f' : 'Control+f';

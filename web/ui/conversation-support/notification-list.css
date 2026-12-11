@@ -1,0 +1,90 @@
+/* ==================== 通知の画面の左の一覧（NotificationList.tsx。docs/design-system.md「通知の一覧」） ====================
+   左の列は、チャット・チャンネルの一覧と同じ並び: 検索 → 絞り込み → 道具 → 日ごとのまとまり。
+   行は、チャットの行（.row）と同じ丈・同じ字・同じ余白。種類の記号は 1 行目の頭、未読の青い丸は行の左。
+   狭い幅（pointer:coarse か 700px 以下）は、指で押せる高さ（44px 以上）にする。 */
+
+/* ---- 検索 ---- */
+.nsearch{margin:4px 4px 0;height:34px;display:flex;align-items:center;flex:none;background:var(--surface-paper);border-radius:var(--r-pill)}
+.nsearch input{flex:1;min-width:0;height:100%;padding:6px 12px;border:0;background:transparent;color:var(--ink);font:inherit;font-size:var(--fs);outline:none;-webkit-appearance:none;appearance:none}
+.nsearch input::placeholder{color:var(--ink-weak)}
+.nsearch input::-webkit-search-cancel-button{display:none}
+.nsearch .tail{flex:none;width:30px;height:30px;margin-right:2px;display:grid;place-items:center;border-radius:50%;color:var(--ink-weak);background:transparent;cursor:pointer}
+.nsearch .tail:hover{background:var(--surface-2)}
+.nsearch .tail .i{width:14px;height:14px}
+
+/* ---- 絞り込み（4 つの切り替え） ---- */
+.nseg{margin:8px 8px 0;display:flex;gap:2px;padding:2px;flex:none;background:var(--surface-2);border-radius:var(--r-pill)}
+.nseg button{flex:1;min-width:0;height:26px;padding:0 4px;border-radius:var(--r-pill);background:transparent;color:var(--ink-weak);font-size:12px;white-space:nowrap;cursor:pointer}
+.nseg button[aria-pressed=true]{background:var(--surface-paper);color:var(--ink-strong);font-weight:600;box-shadow:0 1px 4px var(--shadow)}
+
+/* ---- 道具（未読のみ・すべて既読） ---- */
+.ntools{display:flex;align-items:center;gap:8px;padding:6px 8px 2px 16px;flex:none}
+.ntools .grow{flex:1}
+.ntools .uo{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-weak);cursor:pointer}
+
+/* ---- 一覧 ---- */
+.nlist{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 8px 16px;position:relative;outline:none;scrollbar-width:thin;scrollbar-color:var(--surface-thumb) transparent}
+.nlist .dhead{height:30px;display:flex;align-items:flex-end;padding:0 0 5px 34px;font-size:12px;color:var(--ink-weak)}
+.nlist .rows{display:flex;flex-direction:column;gap:2px;padding-left:0}
+.nlist .row{position:relative;display:block;width:100%;height:46px;padding:4px 38px 4px 34px;border-radius:var(--r-m);cursor:pointer}
+.nlist .row:hover{background:var(--surface-hover)}
+.nlist .row.sel{background:var(--surface-paper);cursor:pointer}
+.nlist .row.kbd,.nlist:focus-visible .row.kbd{outline:2px solid var(--line-blue);outline-offset:-2px}
+.nlist .udot{position:absolute;left:14px;top:13px;width:8px;height:8px;border-radius:50%;color:var(--ink-unread);background:currentColor}
+.nlist .rt{display:flex;align-items:center;gap:5px;height:19.6px;min-width:0;font-size:var(--fs-target)}
+.nlist .tt{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nlist .row.unread .tt{font-weight:600;color:var(--ink-strong)}
+.nlist .rk{flex:none;width:14px;height:14px;display:grid;place-items:center;color:var(--ink-weak);font-size:11px;line-height:1}
+.nlist .rk .i{width:14px;height:14px}
+.nlist .rk.ask{color:var(--ink-mark)}
+.nlist .rk.at{color:var(--ink-blue);font-weight:700;font-size:13px}
+.nlist .rm{display:flex;align-items:center;gap:6px;height:16.8px;margin-top:2px;min-width:0;font-size:var(--fs-meta);color:var(--ink-weak)}
+.nlist .pl{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nlist .tm{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
+.nlist .rtg{position:absolute;right:8px;top:12px;width:22px;height:22px;display:none;place-items:center;border-radius:var(--r-pill);color:var(--ink-weak);background:transparent;cursor:pointer}
+.nlist .rtg .i{width:14px;height:14px}
+.nlist .row:hover .rtg,.nlist .row:focus-within .rtg,.nlist .row.sel .rtg,.nlist .row.kbd .rtg{display:grid}
+.nlist .rtg:hover{background:var(--surface-2)}
+.nlist .searchhit{background:transparent;color:inherit;font-weight:700;text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:3px}
+.nlist .ntail{height:1px}
+
+/* ---- 空・失敗 ---- */
+.nempty{padding:36px 16px;text-align:center;color:var(--ink-weak);font-size:14px}
+.nempty .btn{margin-top:12px}
+.nlist .nempty .btn-quiet{background:var(--surface-paper)}
+.nlist .nempty .btn-quiet:hover{background:var(--surface-hover)}
+
+/* ---- 読み込み中の骨組み（読み込み後の行と同じ位置・同じ形） ---- */
+.nlist .row.skel{cursor:default}
+.nlist .row.skel:hover{background:transparent}
+.nlist .sk1{display:flex;align-items:center;gap:5px;height:19.6px}
+.nlist .sk2{display:flex;align-items:center;justify-content:space-between;gap:6px;height:16.8px;margin-top:2px}
+.nlist .dhead .history-line{margin-bottom:3px}
+
+/* ---- レールの 🔔: 開いている間は塗る（モックどおり。チャット・ボットの顔の選択と同じ作法） ---- */
+#faceNotifications[aria-selected="true"] svg.i{fill:currentColor}
+
+/* ---- ≡ の上の印（狭い画面） ---- */
+.side-opener .menu-dot{position:absolute;top:9px;right:9px;width:8px;height:8px;border-radius:50%;color:var(--ink-unread);background:currentColor;box-shadow:0 0 0 2px var(--surface-paper);pointer-events:none}
+.side-opener .menu-dot.wait{color:var(--ink-mark)}
+
+/* ---- 狭い幅: 指で押せる高さ ---- */
+@media (pointer:coarse),(max-width:700px){
+  .nsearch{height:42px;margin-top:6px}
+  .nsearch input{font-size:16px}
+  .nsearch .tail{width:40px;height:40px}
+  .nseg{margin-top:10px}
+  .nseg button{height:38px;font-size:13px}
+  .ntools{padding:4px 4px 0 16px;min-height:48px}
+  .ntools .uo{font-size:13px;min-height:44px}
+  .nlist .dhead{font-size:13px}
+  .nlist .row{height:auto;min-height:44px;padding:9px 48px 9px 34px}
+  .nlist .udot{top:16px}
+  .nlist .rt{height:22.4px}
+  .nlist .rm{height:18.2px}
+  .nlist .rk{width:16px;height:16px;font-size:12px}
+  .nlist .rk .i{width:16px;height:16px}
+  .nlist .rtg{display:grid;right:4px;top:50%;margin-top:-20px;width:40px;height:40px}
+  .nlist .sk1{height:22.4px}
+  .nlist .sk2{height:18.2px}
+}

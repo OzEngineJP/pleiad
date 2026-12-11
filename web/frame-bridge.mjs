@@ -98,10 +98,12 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     const { route, areas, nativeLists } = frame();
     const extension = areas.find(area => area.id === route.area);
     const settingsOpen = settingsArea(route.area);
-    const custom = !settingsOpen && (!nativeArea(route.area) || Boolean(extension?.Body));
+    // 通知（nativeBody）は、左が一覧で右は会話・チャンネルの本物の画面。右を覆わず、会話・チャンネルの面は今の面のまま見せる
+    const custom = !settingsOpen && ((!nativeArea(route.area) && !extension?.nativeBody) || Boolean(extension?.Body));
     body.classList.toggle('app-area-open', custom);
     body.classList.toggle('frame-custom-area', custom && !nativeArea(route.area));
-    body.classList.toggle('frame-list-replaced', Boolean(extension?.List || nativeLists?.[route.area]));
+    body.classList.toggle('frame-hosted-area', Boolean(extension?.nativeBody) && !settingsOpen);
+    body.classList.toggle('frame-list-replaced',Boolean(extension?.List || nativeLists?.[route.area]));
     for (const node of covered) {
       const isChannels = node.id === 'channelsView';
       node.inert = custom || settingsOpen || (nativeTab() === 'channels') !== isChannels;
@@ -178,12 +180,45 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     return true;
   }
 
+  // 通知のように、会話・チャンネルの本物の画面を右に出す領域（nativeBody）。住所は #pleiad/<領域>/<chats|channels>/… で、
+  // 2 つ目以降が右の画面の住所。右の画面が変わっても領域は離れない（左の列の一覧と印が動かない）
+  const hostedArea = id => frame().areas.some(area => area.id === id && area.nativeBody);
+  const hostRoute = (host, native) => ({ area: host, path: [native.area, ...native.path] });
+  const embeddedRoute = route => nativeArea(route.path[0]) ? { area: route.path[0], path: route.path.slice(1) } : null;
+
+  async function applyHosted(route, target, { replace = false } = {}, revision) {
+    if (!closeSettings()) return false;
+    const embedded = embeddedRoute(route);
+    // 一覧だけ（右は今の画面のまま）
+    if (!embedded) {
+      commit({ area: route.area, path: [] }, { replace });
+      if (!narrow.matches && !listOpen()) setSidebar(true);
+      return true;
+    }
+    if (plusBrowser) enterHost?.();
+    const navigation = getNativeNavigation?.();
+    if (!navigation || (embedded.path.length && !nativeViewForRoute(embedded))) return false;
+    selectedNative = nativeRoutes[embedded.area] = embedded;
+    commit(route, { replace });
+    const shown = await navigation.applyRoute(embedded, target);
+    if (!shown || revision !== routeRevision) return false;
+    if (frameHash(shown) !== frameHash(embedded)) {
+      selectedNative = nativeRoutes[shown.area] = shown;
+      commit(hostRoute(route.area, shown), { replace: true });
+    }
+    return true;
+  }
+
   async function apply(requested, target, { replace = false } = {}) {
     // 古い呼び出しが渡す account の住所は、設定の Pleiad Plus のページへ読み替える
-    const route = requested?.area === 'account' || requested?.area === 'settings' ? currentFrameRoute(requested) : requested;
+    let route = requested?.area === 'account' || requested?.area === 'settings' ? currentFrameRoute(requested) : requested;
     if (!route) return false;
+    // 通知の画面の中で開いた会話・チャンネル（通知の行・探す・戻る）は、領域を離れず右の画面として出す。左の列の会話・チャンネルのタブを押したときだけ離れる
+    const host = frame().route.area;
+    if (nativeArea(route.area) && hostedArea(host) && !target?.tabButton) route = hostRoute(host, route);
     const revision = ++routeRevision;
     const navigation = getNativeNavigation?.();
+    if (hostedArea(route.area)) return applyHosted(route, target, { replace }, revision);
     if (!nativeArea(route.area)) navigation?.invalidate();
     if (settingsArea(route.area)) {
       // 契約があるとき、固定の「Pleiad Plus」の行（plus）は無い。アカウントのメニューの「設定」・古い住所は、契約の Plus の先頭の項目へ読み替える
@@ -251,6 +286,12 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     if (address?.hostId && address.hostId !== 'local') return;
     const tab = nativeTab();
     selectedNative = nativeRoutes[tab] = routeForNativeView(address, tab);
+    const host = frame().route.area;
+    // 通知の画面にいるあいだは、右の画面が変わっても通知の領域の住所のまま（領域を離れない）
+    if (hostedArea(host)) {
+      if (!changingNative && !body.classList.contains('settings')) commit(hostRoute(host, selectedNative), { replace: !nativeReady });
+      return;
+    }
     if (!changingNative && !body.classList.contains('settings') && (nativeReady || nativeArea(frame().route.area))) {
       commit(selectedNative, { replace: !nativeReady });
     }
@@ -416,7 +457,12 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
         mark.querySelector('.side-mark')?.remove();
       }
     },
-    attention(next) { counts = next; },
+    attention(next) {
+      counts = next;
+      // 通知の画面の「すべて既読」は、一覧に出ない会話・チャンネルの未読の点だけが残るときも押せる
+      const unread = (next?.unread ?? 0) > 0;
+      if (Boolean(frame().attentionUnread) !== unread) update({ attentionUnread: unread });
+    },
     plus(status, settings) {
       const available = Boolean(status && status.available !== false);
       const connected = available && Boolean(status.signedIn);

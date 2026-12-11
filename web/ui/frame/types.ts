@@ -28,6 +28,11 @@ export interface FrameArea {
   activate?: () => void;
   /** Pleiad Plus にログインしていないときは、左のアイコンの列に出さない（ページとデータベースは Plus に置く） */
   requiresPlus?: boolean;
+  /**
+   * 右の面を自分では持たず、会話・チャンネルの本物の画面をそのまま出す領域（通知）。住所は `#pleiad/<id>/<chats|channels>/…` で、
+   * 左は List、右は path の 2 つ目以降が指す会話・チャンネル。Body は持たない。
+   */
+  nativeBody?: boolean;
 }
 
 /**
@@ -136,6 +141,10 @@ export interface FrameState {
   accountActions?: AccountActions;
   /** 登録されていれば、範囲を持つ設定の項目が、帯で選んだ範囲の値を読み書きする口（settings.get・settings.set・settings.reset）。 */
   settingsScope?: SettingsScopeSource;
+  /** 左のアイコン（と狭い画面の ≡）に付ける通知の印。wait は「あなた待ち」（◆）、unread は未読（青い点）。無ければ印なし */
+  notificationMark?: 'wait' | 'unread' | null;
+  /** 会話・チャンネルの未読の点が残っているか（通知の一覧に出ないものも含む）。「すべて既読」を押せるかの判断に使う */
+  attentionUnread?: boolean;
   listOpen: boolean;
   narrow: boolean;
 }
