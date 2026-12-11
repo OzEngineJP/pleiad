@@ -15,8 +15,8 @@ import { reducedMotion } from '../motion.mjs';
 const RETRY_MS = 30_000;
 /** 出ていく動きの長さ（web/style.css の .md-b.md-att.leave と同じ） */
 const LEAVE_MS = 160;
-/** 札の中を読まない所: コード・リンクの印（別に読む）・bot の宛先の塊 */
-const SKIP = 'code, a, .mb';
+/** 札の中を読まない所: コード・リンクの印（別に読む）・bot と人の宛先の塊 */
+const SKIP = 'code, a, .mb, .mp';
 const TAG = 'msg-ref-preview';
 
 const isAngle = (url) => url.startsWith('<') && url.endsWith('>');
