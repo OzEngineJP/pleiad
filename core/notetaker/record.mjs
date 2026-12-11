@@ -5,7 +5,9 @@
 //   title        見出し
 //   language     'auto' か言語の符号（'ja'・'en' など）。auto は設定 › 聞き取りの言語
 //   format       要約の形 'auto' | 'team' | 'standup' | 'sales' | 'custom'。formatNote = custom のときの指示
-//   memo         [{ text, checked? }]  checked（真偽）があればチェックリストの行
+//   memo         [{ id?, at?, text, checked? }]  会議の中で書いたメモ。画面は文字起こしの at の位置に混ぜて出す（at が無いメモは先頭）。
+//                  id = 要約の根拠（cites）が指す名前。at = 1 字目を打った時の、録り始めからの ms（録る前に書いたものには無い）。
+//                  checked（真偽）があれば済みの印付きの行（前の作りの「[ ] 」の書き方。新しくは作らない）
 //   startedAt / endedAt  ISO の日時。durationMs = 録った長さの合計（続けて録ると足す）
 //   transcript   { v: 1, rows: [{ id, at, end, source, speaker, text, post? }], speakers: { [key]: { name?, kind?, ref? } }, me? }
 //                  at・end は始まりからの ms。source は行の出どころ（mic = この PC のマイク、system = PC の音、file = 音声ファイル、call = 通話のスレッドの投稿）。
@@ -17,7 +19,7 @@
 //                  名前（speakers[key].name）が無い鍵は、画面が既定の名前（自分・相手・相手 n・同席 n）を出す（speakerLabel）
 //                  post は通話の行の元の投稿の id。投稿が直った・消えたら addPost・removePost で行を追う
 //   summary      { v: 1, model, at, sections: [{ kind: 'decisions' | 'todos' | 'topics', items: [{ text, done?, owner?, cites: [rowId] }] }] }
-//                  owner は話し手の鍵。cites は根拠の行の id（消えた行の id は画面が飛ばす）
+//                  owner は話し手の鍵。cites は根拠の行かメモの id（消えた行・メモの id は画面が飛ばす）
 //   split        マイクの行も声で分けるか。'them'（相手だけ。既定）| 'all'（全員）
 //   origin       ブロックの出どころが通話のとき { kind: 'call', thread, call?, channel?, org? }（無ければこの PC で録った）。
 //                  thread は、PC が閉じていた間に直った・消えた投稿を、次に同期したときに追うため
@@ -109,7 +111,8 @@ export function isNotetakerAttrs(attrs) {
   if (format !== undefined && !FORMATS.includes(format)) return false;
   if (formatNote !== undefined && !isText(formatNote, NOTETAKER_LIMITS.formatNote)) return false;
   if (memo !== undefined && !(Array.isArray(memo) && memo.length <= NOTETAKER_LIMITS.memoRows
-    && memo.every(row => isObject(row) && isText(row.text) && (row.checked === undefined || typeof row.checked === 'boolean')))) return false;
+    && memo.every(row => isObject(row) && isText(row.text) && (row.checked === undefined || typeof row.checked === 'boolean')
+      && optional(row.id, value => typeof value === 'string' && ROW_ID.test(value)) && optional(row.at, isMs)))) return false;
   if (startedAt !== undefined && !isDate(startedAt)) return false;
   if (endedAt !== undefined && !isDate(endedAt)) return false;
   if (durationMs !== undefined && !isMs(durationMs)) return false;

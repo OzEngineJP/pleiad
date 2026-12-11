@@ -265,12 +265,12 @@ export default async function (t) {
     const clients = { stt: fakeStt(), summarize: async (config, input) => { calls.push(input); return { v: 1, model: 'fake', at: 1, sections: [] }; } };
     const a = make({ clients });
     await a.say({ t: 'hello', transcribe: false });
-    await a.say({ t: 'summarize', id: 's1', input: { rows: [{ id: 'r1', at: 0, speaker: 'me', text: 'こんにちは', extra: 'x'.repeat(10) }, { nope: 1 }], names: { me: '私' }, memo: [{ text: 'メモ' }, 3],
+    await a.say({ t: 'summarize', id: 's1', input: { rows: [{ id: 'r1', at: 0, speaker: 'me', text: 'こんにちは', extra: 'x'.repeat(10) }, { nope: 1 }], names: { me: '私' }, memo: [{ text: 'メモ' }, 3, { id: 'n1', at: 2000, text: '時刻つき', extra: 1 }],
       language: 'zz-bad', format: 'weird', durationMs: 90_000, secret: 'x' } });
     const reply = a.sent.find(m => m.t === 'summary');
     t.ok('要約: 結果を id 付きで返す', reply?.id === 's1' && reply.summary.v === 1);
     t.ok('要約: 画面から来た材料は決まった形に整えて渡す（知らない項目・形の違う行は捨て、形式・言語は既定に戻す）',
-      calls[0].rows.length === 1 && !('extra' in calls[0].rows[0]) && !('secret' in calls[0]) && calls[0].memo.length === 1 && calls[0].format === 'auto' && calls[0].language === 'ja' && calls[0].durationMs === 90_000);
+      calls[0].rows.length === 1 && !('extra' in calls[0].rows[0]) && !('secret' in calls[0]) && calls[0].memo.length === 2 && calls[0].memo[1].id === 'n1' && calls[0].memo[1].at === 2000 && !('extra' in calls[0].memo[1]) && calls[0].format === 'auto' && calls[0].language === 'ja' && calls[0].durationMs === 90_000);
     t.ok('要約: 台帳に回数を足す', a.usage.row.summaries === 1);
     await a.say({ t: 'summarize', id: 'x'.repeat(65), input: {} });
     await a.say({ t: 'summarize', id: 's2', input: null });
