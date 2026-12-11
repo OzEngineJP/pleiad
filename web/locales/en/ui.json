@@ -4172,21 +4172,33 @@
     }
   },
   "inbox": {
-    "bell": "Notifications",
-    "bellWaiting": "Notifications ({{w}} waiting for you)",
-    "bellUnread": "Notifications ({{n}} unread)",
-    "bellWait": "Notifications ({{w}} waiting for you, {{n}} unread)",
     "panel": "Notifications",
     "list": "Notification list",
     "empty": "No new notifications",
     "readAll": "Mark all read",
-    "more": "Show more",
     "unreadMark": "Unread",
+    "markOne": "Mark as read",
+    "search": "Search notifications",
+    "clearSearch": "Clear search",
+    "unreadOnly": "Unread only",
+    "emptySearch": "No matching notifications",
+    "emptyUnread": "No unread notifications",
+    "emptyFiltered": "No notifications match this filter",
+    "clearFilters": "Clear filters",
+    "loadFailed": "Couldn't load notifications",
+    "retry": "Retry",
+    "railWait": "waiting for you",
+    "railUnread": "unread",
+    "day": {
+      "today": "Today",
+      "yesterday": "Yesterday"
+    },
     "filter": {
       "label": "Filter",
       "all": "All",
       "wait": "Needs you",
-      "mention": "@you"
+      "mention": "@you",
+      "done": "Done / failed"
     },
     "line": {
       "approval": {
@@ -5729,6 +5741,8 @@
       "appUpdate": "This phone's Pleiad app is an older version that can't make calls. Update Pleiad to the latest version from the store to start calls from this phone (nothing needs to change on the PC).",
       "saved": "Saved",
       "failed": "Could not save: {{error}}",
+      "callPages": "Keep ended calls as pages",
+      "callPagesHint": "When a channel call ends, its transcript is kept as a page in “This PC › Call records”",
       "key": {
         "title": "Key used for calls"
       },
@@ -6304,6 +6318,13 @@
       "recording": "Recording",
       "menu": "Notetaker actions",
       "regenerate": "Make the summary again",
+      "call": {
+        "summarize": "Make a summary",
+        "openThread": "Open the thread",
+        "thread": "Open the {{name}} thread",
+        "made": "Made after the call",
+        "summaryEmpty": "Press “Make a summary” and the summary appears here."
+      },
       "format": "Summary style",
       "formats": { "auto": "Automatic", "team": "Team meeting", "standup": "Stand-up", "sales": "Sales call", "custom": "Write my own" },
       "formatNote": "How to write it up",

@@ -20,9 +20,9 @@
 </header>
 <main class="legal">
 <h1>Privacy policy</h1>
-<p class="legal-meta">Applies to: the Android app “Pleiad” (package name <code>dev.pleiad.android</code>) and the iOS app “Pleiad” (bundle ID <code>dev.pleiad.app</code>)<br>Effective: October 6, 2026<br>Updated: November 13, 2026</p>
+<p class="legal-meta">This policy applies to the Pleiad Android app (package name <code>dev.pleiad.android</code>), the Pleiad iOS app (bundle ID <code>dev.pleiad.app</code>), and the Pleiad Plus browser version, cloud hosts and integrations.<br>The policy was established on October 6, 2026 and last revised on November 13, 2026.<br>Version 2.0 was revised and takes effect on December 11, 2026.</p>
 
-<p>The Pleiad apps for Android and iOS (“the app”) let you use Pleiad running on your own PC (“the host”) from your phone, through a relay server (“the relay”). You can choose a relay you run yourself or the official relay of Pleiad Plus (“Plus”), run by the developer. This policy explains what information the app handles and where it goes.</p>
+<p>This policy explains what information the Pleiad apps and the Pleiad Plus browser version, cloud hosts and integrations (the Service) handle and where it goes. When using an app to connect to your own PC, you can use a relay server you run or the official Pleiad Plus relay server operated by Oz Engine Inc. (we or us).</p>
 
 <h2>1. Where the app sends information</h2>
 <p>The app sends information off your device to the following places (when you are signed in to Plus, the app also sends the information in section 2 to the developer’s servers).</p>
@@ -38,12 +38,13 @@
 <p>Links on the host’s screen open in another app, such as your browser. When something shown on the host’s screen loads images or scripts from another website, your device connects to that site directly, and the site sees connection information such as your IP address. Those sites handle data under their own policies.</p>
 
 <h2>2. When you sign in to Pleiad Plus</h2>
-<p>Signing in to Plus is optional. You sign in with a Google or Apple account; sign-in uses Google’s Firebase Authentication, and sign-in information is sent to Google as well. While signed in, the developer’s servers receive:</p>
+<p>This section applies when users sign in to Pleiad Plus in the Service. Sign-in uses Google Firebase Authentication, and sign-in information is also sent to Google. If we offer single sign-on for an organization, its designated identity provider also processes sign-in information. A browser sign-in expires 14 days after it was last used (each use extends it) and no later than 30 days after signing in. A sign-in through an organization’s single sign-on also ends no later than that sign-on expires. We store sign-in records as an irreversible hash of the cookie value and keep up to 20 per person, removing the least recently used first.</p>
+<p>While signed in, the developer’s servers receive:</p>
 <ul>
   <li>Your email address, user ID and sign-in method</li>
   <li>Connection information: host and device identifiers, IP addresses, when you connect, and how much data is sent</li>
 </ul>
-<p>This information is used to provide the sign-in, relay and sync features. Conversation content between your device and your host is encrypted end to end and cannot be read by the developer.</p>
+<p>This information is used to provide the sign-in, relay and sync features. For traffic with your own PC, conversation content between your device and your host is encrypted end to end and cannot be read by the developer. Refer to sections 7 and 8 for cloud hosts and workspaces.</p>
 <p>When you use Plus in Pleiad on your PC, the developer’s servers likewise receive the information above, and each feature sends the following:</p>
 <ul>
   <li>Host registration: to connect to the official relay, your PC’s identifier, name, OS type and Pleiad version are registered to your account.</li>
@@ -52,17 +53,66 @@
 </ul>
 
 <h2>3. How data is protected</h2>
-<p>Traffic between your device and your host is end-to-end encrypted, and traffic to relays and the Pleiad Plus servers is encrypted as well.</p>
+<p>Conversation traffic between devices and hosts is encrypted end to end, and connections to relays and Pleiad Plus servers are also encrypted. Refer to section 7 for data on cloud hosts and section 8 for workspaces.</p>
 
 <h2>4. Retention and deletion</h2>
-<p>Once you sign in to Plus, the developer keeps the information in section 2 until you leave Pleiad Plus. You can leave Pleiad Plus from the page opened by “Manage account” in the app. Leaving deletes your account (your email address and user ID), your connected PCs, synced content and usage records. Records of leaving and of account operations, and connection records, are kept for a period after you leave. Information stored on your device (paired hosts, keys and settings) is deleted when you remove a host from the list or uninstall the app. The records of a relay you run yourself and the host’s conversation history are kept by the users who run them, and they can delete them.</p>
+<p>We keep the account-linked information in section 2 until the user leaves and delete it as described in section 14. Information stored on your device (paired hosts, keys and settings) is deleted when you remove a host from the list or uninstall the app. The records of a relay you run yourself and the host’s conversation history are kept by the users who run them, and they can delete them.</p>
 
 <h2>5. AI services used by the host</h2>
-<p>The host uses AI services that you signed in to with your own accounts (such as Claude Code, Codex and Antigravity) from your PC. Instructions and conversations you send from the app may be passed to those services through the host. Those services handle data under their own policies.</p>
+<p>The host uses AI services that you signed in to with your own accounts (such as Claude Code, Codex and Antigravity) from your PC. Instructions and conversations you send from the app may be passed to those services through the host. Those services handle data under their own policies. Use of AI services with the user’s own key is governed by that provider’s policy. Refer to section 11 for data we send to models through the Service.</p>
 
 <h2>6. Operator and contact</h2>
 <p>Pleiad Plus is operated by Oz Engine Inc.</p>
 <p>Contact: <a href="mailto:pleiad-info@ozengine.jp">pleiad-info@ozengine.jp</a></p>
+
+<h2>7. Cloud host data</h2>
+<p>Cloud hosts store working files, AI conversations and settings on KAGOYA virtual private servers in Japan. During an incident, we may temporarily move this data to the Google Cloud Tokyo region. We take a snapshot of working data every 15 minutes and send the changes, encrypted, to Cloudflare R2. Regular backups keep the last four snapshots and daily copies for the past 30 days. Separately, to guard against mistakes and attacks, we create a protected copy once a day that no one can delete for 30 days after it is created. We exclude items that can be recreated, such as dependency packages. See section 14 for retention and recovery of deleted data.</p>
+<p>Each user has 1 GB (1,000,000,000 bytes) of storage, counting workspace page attachments and cloud host data together. Storage purchased as an addition is added to this amount (for an organization, the number of seats × 1 GB plus the added storage is counted as one total). The browser shows when usage reaches 80%, 95% and 100%, and we refuse saves beyond the limit. Existing data over the limit is kept, not deleted. A host stops after 5 minutes without use. Fourteen days after it stops, we remove it from the server and keep it in a form that can be restored from backup. We may delete a host 90 days after it stops, and we email the owner before we do (section 14).</p>
+<p>Conversation traffic is encrypted end to end between the device and the host. As the operator of the cloud host, we can access files stored on it. We read their contents only when necessary to troubleshoot an incident.</p>
+
+<h2>8. Workspaces and public sharing</h2>
+<p>Workspaces handle page content, database rows, attachments such as images, and information about who edited them and when. Data is encrypted at rest in a database on virtual private servers in Japan. Backups are stored in Cloudflare R2. We process workspace data in a form our servers can read to support collaboration and public sharing. Conversation traffic between devices and hosts uses end-to-end encryption. A deleted page is kept for seven days and can be restored during that time. After seven days, we permanently delete it together with its child pages, comments and attachments. Attachments of a deleted page count toward storage until it is permanently deleted. A file deleted on its own stays in the trash for seven days, can be restored during that time, and does not count toward storage. If the files in the trash add up to more than the storage limit, we permanently delete the oldest files first.</p>
+<p>Anyone with a <code>pub.pleiad.dev</code> link can view a public page without signing in. The link contains a 256-bit random value, which we store as an irreversible hash. The publisher can choose an expiry. A link stops working when it expires, when publishing is stopped or the link is regenerated, and when the publisher leaves the organization or loses permission to share. We ask search engines not to index public pages by default and allow indexing only for pages the publisher has opted in. Public pages do not use cookies. If organization owners or administrators turn off public sharing, all of the organization’s public links stop working. Anyone can use “Report” on a public page to send a reason (up to 1,000 characters) without signing in. We email the reason and an identifier of the publication to our operators. We do not ask for the reporter’s name or contact details, and we use the connecting IP address temporarily to limit the number of reports. Claims of infringement and similar requests can also be sent to the contact address in section 6.</p>
+<p>You can invite people outside the organization to a page as guests. Our servers do not send the invitation email. Instead, your email app opens a draft with the recipient and the link. We store the recipient’s email address as an irreversible hash and in partly masked form. The guest signs in with a verified email address that matches the invitation and can accept it once within seven days. Guests can use the invited page and, if specified, its child pages. A personal workspace can have up to 3 guests and an organization’s workspace up to 30. If organization owners or administrators turn off guest invitations, invitations not yet accepted stop working.</p>
+
+<h2>9. What organization owners and administrators can see</h2>
+<p>Organization owners and administrators can see members and roles, the number of seats, invitations, the organization’s credit usage, audit logs and organization pages they have permission to view. Their administrative access excludes members’ personal workspaces and end-to-end encrypted AI conversations.</p>
+<p>Audit logs include who took an action, when, what they did, the values before and after a settings change, and a truncated IP address. Audit logs exclude page content, invitation secrets and authentication information. We keep audit logs for 365 days and make them available for export in CSV format. When authorized staff read an organization page to troubleshoot an incident, we record the reason in the audit log.</p>
+
+<h2>10. Slack and Discord integrations</h2>
+<p>When you connect Slack or Discord, we process messages that mention @pleiad (up to 6,000 characters), the sender’s identifier, workspace or server, channel and thread identifiers, and timestamps. We use this data to deliver requests to the cloud host and post replies in the original thread. We do not receive attachments or read messages without an @pleiad mention. If the sender’s account is unlinked, we keep the encrypted message for up to ten minutes and discard it if the sender does not link the account within that time. We delete processing records other than message text after seven days. See section 11 for requests sent to AI models.</p>
+<p>To remove integration data, disconnect Slack or Discord in your Pleiad Plus account. We remove the account link and discard undelivered messages. Delivered messages remain in the cloud host’s conversation. Delete the conversation on the host to remove that copy. Replies already sent remain in the Slack or Discord thread. To remove them, use the deletion features and permissions of that service or ask the workspace or server administrator. You can request deletion of integration data we handle using the contact address in section 6.</p>
+
+<h2>11. Sending data to AI model providers</h2>
+<p>Pleiad Plus AI features send your request and the context needed to process it, such as conversation history, excerpts of files read by the model and tool results, from our servers through OpenRouter (United States) to model providers. With every request, we instruct OpenRouter to use only providers that do not collect user data (that is, do not use it for training or retain it), and we do not send the request if no such provider is available. To calculate credit usage, we record the model, token count, cost and time. Our model usage logs and usage ledger exclude the text of requests and responses. Section 7 describes conversation history on the host.</p>
+
+<h2>12. Payments</h2>
+<p>Stripe processes payments for Individual Plus, organization fees, credit top-ups and additional storage. Stripe collects card numbers and other payment method details; we do not. With auto top-up, Stripe charges the card on file as you set it up. To manage subscriptions and allocations, we process the Stripe customer ID, email address, user ID, subscription and payment status, and auto top-up settings (the balance threshold, the amount to buy and the limit per billing period). For organization payments, we also process the organization ID. To treat an Individual Plus subscription as the same entitlement as an in-app purchase, we send the user ID and subscription ID to RevenueCat. We keep billing records (subscription, payment and refund records) for 7 years from the end of the fiscal year of the transaction (10 years for years whose losses are carried forward), as required by the Corporation Tax Act and other laws of Japan.</p>
+
+<h2>13. Processing by providers outside Japan</h2>
+<p>Depending on the features used, we send or entrust information to the following providers. Cloud host and workspace data is stored mainly on virtual private servers in a KAGOYA (Kagoya Japan) data center in Japan (in the Keihanna Science City, Kyoto Prefecture), which is not one of the providers in the table below.</p>
+<div class="legal-table">
+<table>
+  <thead>
+    <tr><th>Provider</th><th>Information and purpose</th><th>Location</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Cloudflare</td><td>Storage of encrypted backups, DNS and monitoring</td><td>US provider. Backups are stored in the Asia-Pacific (APAC) region (the region is a best-effort placement and the country is not guaranteed)</td></tr>
+    <tr><td>Google</td><td>Firebase Authentication sign-in data and cloud host data during incident recovery</td><td>US provider. Recovery servers are in Tokyo</td></tr>
+    <tr><td>OpenRouter and model providers</td><td>Requests and context described in section 11</td><td>United States and other countries</td></tr>
+    <tr><td>Stripe</td><td>Payment and subscription information described in section 12</td><td>Our Stripe account is a Japanese account and the contracting entity is Stripe Japan, Inc. Data may be transferred to the United States and India</td></tr>
+    <tr><td>RevenueCat</td><td>User ID and subscription ID described in section 12</td><td>United States</td></tr>
+    <tr><td>Resend</td><td>Recipients and content of notification email, such as credit usage, organization deletion and stopped host deletion notices, and the content of public page reports</td><td>United States</td></tr>
+    <tr><td>Slack and Discord</td><td>Replies sent to the original thread as described in section 10</td><td>United States</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2>14. Deletion after leaving or cancelling</h2>
+<p>When an individual leaves, we delete their account and the individual usage data we manage, including PC registrations, synced settings, usage records, personal workspaces and public links, personal cloud hosts and their stored data, and Slack and Discord account links. You can leave from the account page in the browser or from Manage account in the app. Organization pages stay with the organization. Audit logs are retained for up to 365 days. Records of deletion (when and what was deleted; for deletion by the user, the user ID is kept only in an irreversible form) are retained for 2 years, and billing records for the period in section 12.</p>
+<p>When Individual Plus is cancelled, for 30 days after the end of that billing period the personal workspace is limited to viewing, exporting and deleting pages, and after that it cannot be used until you subscribe again. If payment remains outstanding, the same applies 3 days after the payment fails. We do not delete personal data until you leave. When an organization owner or administrator cancels, the organization can keep using the Service until the end of that billing period. When the period ends, the organization’s workspaces become view and export only and its cloud hosts can no longer be used. If payment remains outstanding, the same applies 3 days after the payment fails. A cancellation can be withdrawn until the end of the period, and once this has begun, the organization is restored if payment is made before deletion. We email owners and administrators 7 days and 1 day before deletion. Thirty days after this begins, we delete its workspaces, including pages, databases and attachments, public links, cloud hosts and their stored data. We keep billing records for the period in section 12. The last owner can leave after transferring ownership or completing cancellation of the organization.</p>
+<p>We may delete a cloud host 90 days after it stops. If we do, we email the host owner’s account address 30 days, 7 days and 1 day before the deletion (if our systems were down and the notices are late, we may skip the 7-day notice). We do not delete a host until 30 days after the first notice. If you start a host during that period, the 90 days are counted again from the next time it stops. What remains in backups after deletion is described in the next paragraph.</p>
+<p>Data deleted from active storage, including when you leave or cancel or when we delete a stopped host, remains in our backups for a while. Regular backups are replaced over time. Protected copies, kept against mistakes and attacks, cannot be deleted by anyone for 30 days after they are created, so deleted data remains for up to 35 days after deletion and is then removed. We may be able to restore it on request during this period, subject to availability.</p>
 </main>
 <footer class="legal-foot"><a href="../">Pleiad</a></footer>
 </body>

@@ -1,19 +1,17 @@
 import { t } from './i18n.mjs';
 import { relTime } from './dom.mjs';
 import { requestTodoReveal } from './todo-reveal.mjs';
-// 通知ボタンと通知の一覧（承認済み 2026-10-06。docs/design-system.md「通知の一覧」）。
-// 脇の頭（ロゴの右）のベル → 浮く面（広い幅はポップ、700px 以下は下からのシート）。サーバーの notifications.*（core/ops/notifications.mjs）を読む。
+// 通知の画面（承認済み 2026-10-06 の一覧を、左のアイコンの列の 1 画面へ昇格。docs/design-system.md「通知の一覧」）。
+// 左の列のアイコン「通知」→ 左に一覧（検索・絞り込み・未読のみ・すべて既読）、右に通知先（会話・スレッド・承認）の 2 面。
+// サーバーの notifications.*（core/ops/notifications.mjs）を読む。未読の元は core/read-marks.mjs の 1 つで、この画面は未読を数えない。
 //
-//   ベル … 未読があれば右上に件数。あなた待ちが（未読で）あれば ◆ を前に付ける。件数はベルの名前（aria-label）にも入れる
-//   面   … 絞り込み（すべて | あなた待ち | @あなた）と［すべて既読］。行 = 左に未読の青い丸・種類の記号（◆ あなた待ち・✕ 失敗・✓ 完了・@ メンション・電話 通話の始まり）・
-//          1 行目に何が起きたか・2 行目に場所と時刻。決着したあなた待ちは ◇ と「承認済み」などを弱く出す。空は「新しい通知はありません」
-//   行を押す／Enter … 面を閉じ、通知先（会話とその発言、またはチャンネル・スレッド・投稿）を開く（open(target)。着いた発言・投稿の強調は開く側）
-//   キー … ベルで Enter → 面（一覧に焦点）、↑↓ で行、Home / End、Enter で飛ぶ、Esc で閉じてベルへ戻る。面の外を押しても閉じる
+//   行 … 左に未読の青い丸・1 行目の頭に種類の記号（◆ あなた待ち・✕ 失敗・✓ 完了・@ メンション・電話 通話の始まり）・1 行目に何が起きたか・
+//        2 行目に場所と「決着 · 時刻」。決着したあなた待ちは ◇ と「承認済み」などを弱く出す
+//   行を押す／Enter … 既読にして、通知先を右の面に開く（open(target)）。左の一覧は残る。狭い幅は一覧を閉じて通知先を見せる
+//   印 … 左のアイコンの列と、狭い幅の ≡ に、あなた待ち（◆）か未読（青い丸）。件数は出さない
 //
-// 件数は notificationsChanged（{ unread, waiting }）で動かす。一覧は開いたときと、開いている間の変化で読み直す（件数だけのときは読まない）。
-// 文の組み立て（describeNotification）と件数の印（badgeState）は DOM を持たない関数で、tests/unit/notification-inbox-ui.mjs が見る。
-
-const COUNT_CAP = 99;
+// 件数は notificationsChanged（{ unread, waiting }）で動かす。一覧は画面が出ている間だけ読む（web/ui/data/notification-inbox.mjs）。
+// 文の組み立て（describeNotification）は DOM を持たない関数で、tests/unit/notification-inbox-ui.mjs が見る。
 
 // i18n-dynamic: inbox.line.
 // i18n-dynamic: inbox.outcome.
@@ -84,20 +82,6 @@ export function describeNotification(n, t, titleOf = () => '') {
 }
 
 /**
- * ベルの印。waiting は開いているあなた待ちの数（サーバーの開いた待ちの一覧。入力欄の上の数と同じ元）。
- * 待ちがあれば ◆ とその数、無ければ未読の数（docs/design-system.md「あなた待ちの一覧」。モックの 08）
- */
-export function badgeState({ unread = 0, waiting = 0 } = {}, t) {
-  const n = Math.max(0, unread | 0);
-  const w = Math.max(0, waiting | 0);
-  const wait = w > 0;
-  const shown = wait ? w : n;
-  const text = shown > COUNT_CAP ? `${COUNT_CAP}+` : shown ? String(shown) : '';
-  const label = wait ? (n ? t('inbox.bellWait', { n, w }) : t('inbox.bellWaiting', { w })) : !n ? t('inbox.bell') : t('inbox.bellUnread', { n });
-  return { text, wait, label, show: Boolean(n || wait) };
-}
-
-/**
  * 行を押したときに開く先。同期の通知は設定 › 設定同期の面。
  * bot の完了・失敗は、返事のあるスレッド・DM（channelId・threadId・postId）を開く。
  */
@@ -111,13 +95,13 @@ export function notificationTarget(n) {
 }
 
 export function mountClientNotificationInbox({
-  uiStore, conversationSupport, openNotificationTarget, $, state, narrowView,
-  createNotificationInbox, mountNotificationInbox,
+  uiStore, conversationSupport, openNotificationTarget, state, narrowView,
+  createNotificationInbox, registerNotificationArea,
 }) {
-  // 通知ボタンと通知の一覧（承認済み 2026-10-06。web/notification-inbox.mjs）。件数は notificationsChanged、一覧は notifications.list
+  // 通知の画面（web/ui/data/notification-inbox.mjs が件数と一覧、web/ui/conversation-support/NotificationList.tsx が左の一覧）
   // ToDo の返事待ちの行は、会話・スレッドを開き終えたら、開いた先の ToDo にその項目を見せてもらう（web/todo-reveal.mjs）
-  const openTarget = (target, notice) => {
-    const opened = openNotificationTarget(target);
+  const openTarget = (target, notice, options) => {
+    const opened = openNotificationTarget(target, options);
     const todo = notice?.ask === 'todo' ? notice.todo : null;
     if (todo?.id) void Promise.resolve(opened).then(ok => {
       if (ok) requestTodoReveal({ itemId: todo.id, scope: todo.scope ?? null, sessionId: target?.sessionId ?? null });
@@ -125,11 +109,10 @@ export function mountClientNotificationInbox({
     return opened;
   };
   const notificationInbox = createNotificationInbox({ store: uiStore,
-    invoke: conversationSupport.invoke, openTarget });
-  mountNotificationInbox({
-    store: uiStore, actions: notificationInbox, bell: $('notifBell'), t, relTime,
+    invoke: conversationSupport.invoke, openTarget, narrow: () => narrowView.matches });
+  registerNotificationArea({
+    store: uiStore, actions: notificationInbox, t, relTime,
     titleOf: id => { const title = state.sessions.find(s => s.id === id)?.title; return title && title !== '(no title)' ? title : ''; },
-    narrow: narrowView, anchor: () => $('sidebar'),
   });
 
   return {

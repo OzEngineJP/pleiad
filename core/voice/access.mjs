@@ -11,8 +11,11 @@ export function voiceAllowed({ local = false, via = null, browserLevel } = {}) {
   return Boolean(local || via);
 }
 
-/** チャンネルの通話の合図（core/ops/call.mjs）。音声そのものではなく、入る・出る・状態・合図の受け渡しだけ */
-export const CALL_SIGNAL_OPS = new Set(['call.join', 'call.leave', 'call.state', 'call.signal', 'call.rooms']);
+/**
+ * チャンネルの通話の合図（core/ops/call.mjs）。音声そのものではなく、入る・出る・状態・合図の受け渡しと、
+ * 終わった通話の控え（自分が入った通話。PC のページへ写す）・組織の「ページに残す」の決まりだけ
+ */
+export const CALL_SIGNAL_OPS = new Set(['call.join', 'call.leave', 'call.state', 'call.signal', 'call.rooms', 'call.ended', 'call.transcript', 'call.pagesPolicy', 'call.setPagesPolicy']);
 
 /**
  * チャンネルの通話の合図の op を受ける接続か（第 2 段 B1-5）。ブラウザーの接続は、会話の範囲（conversation。

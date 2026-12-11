@@ -2,15 +2,19 @@
 // 画面（人）が /ws の invoke で呼ぶだけ。合図は呼んだ接続に結び付くので、MCP・CLI には出さない（ctx.call が無い呼び出しは CALL_NEEDS_CONNECTION）。
 // TURN の鍵を返す call.join・call.state は human-only（core/ops/policy.mjs の HUMAN_ONLY の「秘密の値」）。
 // 入れるのはチャンネルの people（無ければホストのオーナー）だけ。DM には通話を置かない。
+// callPages.* は通話のホストではなく、入った人の PC の側（終わった通話をページに残す。core/call/pages.mjs）。
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
-import { channelPeople, channelWorkspaceId } from '../channels/types.mjs';
+import { CHANNEL_MANAGER_ROLES, channelPeople, channelWorkspaceId } from '../channels/types.mjs';
 import { ChannelError } from '../channels/service.mjs';
 import { CallError } from '../call/room.mjs';
+import { OWNER, transcriptPosts } from '../call/records.mjs';
 import { CANDIDATE_MAX, MID_MAX, SDP_MAX, UFRAG_MAX } from '../call/signal.mjs';
 import { defineOp, OpError } from './registry.mjs';
+import { channelPeopleScope } from './channels.mjs';
 
 const D = (id, key) => `agent:ops.call.${id}.${key}`;
+const D2 = (id, key) => `agent:ops.callPages.${id}.${key}`;
 const channelId = (id) => z.string().min(1).max(200).describe(D(id, 'channelId'));
 const media = (id) => z.object({
   audio: z.boolean().optional(),
@@ -176,6 +180,164 @@ export const callOps = [
         rooms.push({ channelId: r.channelId, count: r.count, sharing: r.sharing !== null, joined: call.rooms.roomOf(call.connectionId) === r.channelId });
       }
       return { rooms, self: call.connectionId, max: call.rooms.max };
+    },
+  }),
+  defineOp({
+    id: 'call.ended',
+    summary: 'agent:ops.call.ended.summary',
+    risk: 'read',
+    input: z.object({ since: z.number().int().min(0).optional().describe(D('ended', 'since')) }),
+    output: z.object({
+      calls: z.array(z.object({
+        callId: z.string(), channelId: z.string(), channelName: z.string().nullable(), threadId: z.string(), noticeId: z.string(),
+        startedAt: z.number(), endedAt: z.number(), markers: z.array(z.string()), keep: z.boolean(), workspaceId: z.string().nullable(),
+      })),
+    }),
+    surfaces: SURFACES,
+    // 呼んだ人が入った通話だけ（部屋に入った人の一覧はホストのものを正とする）。入った後にチャンネルから外れた人にも返す
+    // （ページを作るかは PC が決め、スレッドが読めなければ写せない）。チャンネルの名前は今読めるときだけ
+    handler: async (ctx, args) => {
+      const records = ctx.call?.records;
+      if (!records) throw fail(ctx, 'CALL_NEEDS_CONNECTION', { id: 'call.ended' });
+      const uid = typeof ctx.actorUid === 'string' && ctx.actorUid ? ctx.actorUid : (ctx.ownerUid?.() ?? null);
+      const calls = [];
+      for (const c of await records.listFor(uid, { since: args.since ?? 0 })) {
+        const channel = await ctx.channels.get({ channelId: c.channelId }).catch(() => null);
+        calls.push({ ...c, channelName: typeof channel?.name === 'string' ? channel.name : null });
+      }
+      return { calls };
+    },
+  }),
+  defineOp({
+    id: 'call.transcript',
+    summary: 'agent:ops.call.transcript.summary',
+    risk: 'read',
+    input: z.object({ callId: z.string().min(1).max(200).describe(D('transcript', 'callId')) }),
+    output: z.object({
+      callId: z.string(),
+      selfId: z.string(),
+      posts: z.array(z.object({
+        id: z.string(), at: z.number(), text: z.string(),
+        author: z.object({ kind: z.enum(['person', 'bot']), id: z.string(), name: z.string().nullable() }),
+      })),
+    }),
+    surfaces: SURFACES,
+    // 入った人だけが、その通話のスレッドの「話した文」を読む（ページへ写す材料。web/call/pages.mjs）
+    handler: async (ctx, args) => {
+      const records = ctx.call?.records;
+      if (!records) throw fail(ctx, 'CALL_NEEDS_CONNECTION', { id: 'call.transcript' });
+      const uid = typeof ctx.actorUid === 'string' && ctx.actorUid ? ctx.actorUid : (ctx.ownerUid?.() ?? null);
+      const record = await records.get(args.callId);
+      if (!record || !record.people.includes(uid)) throw fail(ctx, 'CALL_NOT_MEMBER', { id: args.callId });
+      const raw = [];
+      let before;
+      for (let i = 0; i < 200; i++) {
+        let page;
+        try { page = await ctx.channels.read({ channelId: record.channelId, threadId: record.threadId, before, limit: 100 }); }
+        catch (err) {
+          if (err instanceof ChannelError) throw fail(ctx, err.code, err.params);
+          throw err;
+        }
+        raw.unshift(...page.posts);
+        if (!page.nextBefore) break;
+        before = page.nextBefore;
+      }
+      const ownerUid = ctx.ownerUid?.() ?? null;
+      const roster = record.workspaceId ? await Promise.resolve(ctx.directory?.(record.workspaceId)).catch(() => null) : null;
+      const names = new Map((roster ?? []).map((p) => [p.uid, typeof p.name === 'string' ? p.name : null]));
+      const bots = new Map();
+      const posts = transcriptPosts(raw, record);
+      for (const p of posts) {
+        if (p.author.kind === 'bot') {
+          if (!bots.has(p.author.id)) bots.set(p.author.id, await Promise.resolve(ctx.bots?.get?.({ botId: p.author.id })).catch(() => null));
+          p.author.name = typeof bots.get(p.author.id)?.name === 'string' ? bots.get(p.author.id).name : null;
+        } else {
+          const id = p.author.id === OWNER ? ownerUid : p.author.id;
+          if (p.author.id === OWNER) p.author.id = ownerUid ?? OWNER;
+          p.author.name = (id && names.get(id)) ?? null;
+        }
+      }
+      return { callId: record.callId, selfId: uid ?? OWNER, posts };
+    },
+  }),
+  defineOp({
+    id: 'call.pagesPolicy',
+    summary: 'agent:ops.call.pagesPolicy.summary',
+    risk: 'read',
+    input: z.object({ channelId: channelId('pagesPolicy') }),
+    output: z.object({ org: z.boolean(), keep: z.boolean(), canEdit: z.boolean() }),
+    surfaces: SURFACES,
+    // 組織のチャンネルでなければ org: false（決まりは無く、いつも残す）
+    handler: async (ctx, args) => {
+      const records = ctx.call?.records;
+      if (!records) throw fail(ctx, 'CALL_NEEDS_CONNECTION', { id: 'call.pagesPolicy' });
+      const scope = await channelPeopleScope(ctx, args.channelId);
+      if (!scope) return { org: false, keep: true, canEdit: false };
+      const { keep } = await records.policy(scope.ws);
+      return { org: true, keep, canEdit: CHANNEL_MANAGER_ROLES.includes(scope.role) };
+    },
+  }),
+  defineOp({
+    id: 'call.setPagesPolicy',
+    summary: 'agent:ops.call.setPagesPolicy.summary',
+    // 組織の全員のページに関わる決まり。画面（ui）だけに出し、変えられるのは組織の owner・admin だけ
+    risk: 'write',
+    riskReason: 'An org owner or admin decides, from the channel settings screen, whether calls in the org are copied to the pages of the people in them. It only changes the org rule stored on this host (call-records.json); it never deletes a thread or a page',
+    input: z.object({ channelId: channelId('setPagesPolicy'), keep: z.boolean().describe(D('setPagesPolicy', 'keep')) }),
+    output: z.object({ keep: z.boolean() }),
+    surfaces: SURFACES,
+    handler: async (ctx, args) => {
+      const records = ctx.call?.records;
+      if (!records) throw fail(ctx, 'CALL_NEEDS_CONNECTION', { id: 'call.setPagesPolicy' });
+      const scope = await channelPeopleScope(ctx, args.channelId);
+      if (!scope || !CHANNEL_MANAGER_ROLES.includes(scope.role)) throw fail(ctx, 'CALL_PAGES_POLICY_DENIED', { id: args.channelId });
+      return records.setPolicy(scope.ws, args.keep, scope.me, Date.now());
+    },
+  }),
+  // ---- この PC の側（core/call/pages.mjs）。入った人の画面が、通話のホストから読んだ控えと投稿を、自分の PC のページへ写す
+  defineOp({
+    id: 'callPages.save',
+    summary: 'agent:ops.callPages.save.summary',
+    risk: 'write',
+    riskReason: 'The screen of a person who was in a channel call copies the call transcript it read from the call host into one page under "This PC > Call records" on this PC. It only creates or updates that page; it never deletes a page and never writes to the channel',
+    input: z.object({
+      hostId: z.string().min(1).max(200).nullable().optional().describe(D2('save', 'hostId')),
+      call: z.object({
+        callId: z.string().min(1).max(200), channelId: z.string().min(1).max(200), channelName: z.string().max(200).nullable().optional(),
+        threadId: z.string().min(1).max(200), startedAt: z.number(), endedAt: z.number(), workspaceId: z.string().max(200).nullable().optional(),
+        keep: z.boolean(),
+      }).describe(D2('save', 'call')),
+      selfId: z.string().min(1).max(200).describe(D2('save', 'selfId')),
+      selfName: z.string().max(200).nullable().optional().describe(D2('save', 'selfName')),
+      posts: z.array(z.object({
+        id: z.string().min(1).max(200), at: z.number().min(0), text: z.string().max(20_000),
+        author: z.object({ kind: z.enum(['person', 'bot']), id: z.string().min(1).max(200), name: z.string().max(200).nullable() }),
+      })).max(8000).describe(D2('save', 'posts')),
+    }),
+    output: z.object({ pageId: z.string().nullable(), title: z.string().optional(), created: z.boolean().optional(), updated: z.boolean().optional(), reason: z.string().optional() }),
+    surfaces: SURFACES,
+    // 共有ホストのメンバーの画面からは書かない（その人の PC のページではない。info と同じ）
+    handler: (ctx, args) => {
+      if (!ctx.callPages || (typeof ctx.actorUid === 'string' && ctx.actorUid)) throw fail(ctx, 'CALL_PAGES_UNAVAILABLE');
+      return ctx.callPages.save(args);
+    },
+  }),
+  defineOp({
+    id: 'callPages.info',
+    summary: 'agent:ops.callPages.info.summary',
+    risk: 'read',
+    input: z.object({ callIds: z.array(z.string().min(1).max(200)).max(200).describe(D2('info', 'callIds')) }),
+    output: z.object({
+      pages: z.array(z.object({
+        callId: z.string(), pageId: z.string().nullable(), title: z.string(), hostId: z.string().nullable(),
+        channelId: z.string(), channelName: z.string().nullable(), threadId: z.string(),
+      })),
+    }),
+    surfaces: SURFACES,
+    // ページの無い PC（クラウド）・共有ホストのメンバーの画面には何も返さない（その人の PC のページではない）
+    handler: async (ctx, args) => {
+      if (!ctx.callPages || (typeof ctx.actorUid === 'string' && ctx.actorUid)) return { pages: [] };
+      return { pages: await ctx.callPages.info(args.callIds) };
     },
   }),
 ];

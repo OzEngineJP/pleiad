@@ -41,7 +41,7 @@ const item = z.object({
   resolvedAt: z.number().optional(), outcome: z.string().optional(), target,
   actor: z.object({ kind: z.string(), name: z.string(), icon: z.string().optional() }).optional(),
   ask: z.string().optional(), title: z.string().optional(), channelName: z.string().optional(), threadTitle: z.string().optional(),
-  // あなた待ちの行だけ（core/notifications.mjs の waitInfo）。入力欄の上の一覧・脇の ◆・ベルの「あなた待ち」が同じ元から作る
+  // あなた待ちの行だけ（core/notifications.mjs の waitInfo）。入力欄の上の一覧・脇の ◆・通知の画面の「あなた待ち」が同じ元から作る
   wait: z.object({
     ask: z.enum(['approval', 'form', 'text']),
     place: z.object({ kind: z.enum(['chat', 'dm', 'thread', 'channel', 'settings']), id: z.string() }),
@@ -60,7 +60,9 @@ export const notificationOps = [
     summary: 'agent:ops.notifications.list.summary',
     risk: 'read',
     input: z.object({
-      filter: z.enum(['all', 'wait', 'mention']).optional().describe(D('list', 'filter')),
+      filter: z.enum(['all', 'wait', 'mention', 'done']).optional().describe(D('list', 'filter')),
+      unread: z.boolean().optional().describe(D('list', 'unread')),
+      q: z.string().max(120).optional().describe(D('list', 'q')),
       before: z.number().int().positive().optional().describe(D('list', 'before')),
       limit: z.number().int().min(1).max(100).optional().describe(D('list', 'limit')),
     }),
@@ -79,7 +81,7 @@ export const notificationOps = [
     handler: async (ctx) => { await reconciled(ctx); return inboxOf(ctx).counts(); },
   }),
 
-  // 決着していないあなた待ちの全部（入力欄の上の「あなた待ち」・脇の ◆・ToDo の ◆・ベルの「あなた待ち」の 1 つの元）。
+  // 決着していないあなた待ちの全部（入力欄の上の「あなた待ち」・脇の ◆・ToDo の ◆・通知の画面の「あなた待ち」の 1 つの元）。
   // 画面は notificationsChanged を受けたら読み直す。waiting は items の数（notifications.count の waiting と同じ数え方）
   defineOp({
     id: 'notifications.waits',

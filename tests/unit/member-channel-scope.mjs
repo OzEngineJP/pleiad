@@ -127,6 +127,22 @@ export default async function (t) {
     t.ok('知らせ: uid が分からないメンバーは空の受信箱（オーナーの行へ落とさない）',
       nobody.list({}).items.length === 0 && nobody.counts().unread === 0 && nobody.markRead({ all: true }).changed === 0
       && inboxForRecipient(inbox, null).list({}).items.length === 0 && inbox.counts().unread === ownerRows.length);
+    // 通知の画面（左のアイコン列）が使う list の引数（絞り込み done・未読のみ・検索 q）も、メンバーには自分宛ての行だけ。call も同じ
+    inbox.add({ kind: 'call', dedupeKey: 'c:mem', channelId: 'c-in', data: { title: 'call for mem', channelName: 'room', recipientUid: MEM } });
+    inbox.add({ kind: 'call', dedupeKey: 'c:other', channelId: 'c-in', data: { title: 'call for other', channelName: 'room', recipientUid: 'u_other' } });
+    inbox.add({ kind: 'done', dedupeKey: 'd:mem', sessionId: 's2', data: { title: 'done for mem', recipientUid: MEM } });
+    inbox.add({ kind: 'failed', dedupeKey: 'f:other', sessionId: 's3', data: { title: 'failed for other', recipientUid: 'u_other' } });
+    const titles = (o) => mine.list(o).items.map((r) => r.title).sort().join('|');
+    t.ok('知らせ(画面): 全部・未読のみ・完了と失敗・検索の どれでも、メンバーは自分宛ての行だけ（ほかの人の call・failed は出ない）',
+      titles({}) === 'call for mem|done for mem|to mem' && titles({ unread: true }) === 'call for mem|done for mem' && titles({ filter: 'done' }) === 'done for mem'
+      && titles({ q: 'for' }) === 'call for mem|done for mem' && titles({ q: 'other' }) === '' && titles({ q: 'owner' }) === '', titles({}));
+    t.ok('知らせ(画面): 件数はその人宛てだけ。オーナーには call は出ない', mine.counts().unread === 2 && mine.counts().waiting === 0 && inbox.list({}).items.every((r) => r.kind !== 'call'));
+    const mineCall = mine.list({}).items.find((r) => r.kind === 'call');
+    const otherCall = inbox.list({ recipientUid: 'u_other' }).items.find((r) => r.kind === 'call');
+    const otherUnreadBefore = inbox.counts('u_other').unread;
+    t.ok('知らせ(画面): 行を押す既読（ids）はその人の行だけ。ほかの人の call を名指しても既読にならず、自分の call は既読になる',
+      mine.markRead({ ids: [otherCall.id] }).changed === 0 && inbox.counts('u_other').unread === otherUnreadBefore
+      && mine.markRead({ ids: [mineCall.id] }).changed === 1 && inbox.counts('u_other').unread === otherUnreadBefore);
   } finally {
     inbox.close();
     await fs.rm(tmp, { recursive: true, force: true });

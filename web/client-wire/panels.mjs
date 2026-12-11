@@ -1,6 +1,6 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 枠の見た目・ドロワー・下書き・右パネル・音声・Channels・通知の受信箱。
 // 元の client.mjs（分ける前）の L1374–1478 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
-import { configureWaitsHub, createWaitsBar, mountAskMarks, createNotificationInbox, createTocRowsPresentation, createTodoMenu, mountNotificationInbox, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoPage, mountTodoRow, mountTodoStack, mountTodoTabs, openTocSheet, renderOutbox } from '../generated/react.mjs';
+import { configureWaitsHub, createWaitsBar, mountAskMarks, createNotificationInbox, createTocRowsPresentation, createTodoMenu, registerNotificationArea, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoPage, mountTodoRow, mountTodoStack, mountTodoTabs, openTocSheet, renderOutbox } from '../generated/react.mjs';
 import { createPresenceReporter } from '../presence.mjs';
 import { readLegacyBotView, toShowDetail } from '../view-address.mjs';
 import { mountClientSidebarDrawer } from '../sidebar-drawer.mjs';
@@ -113,10 +113,12 @@ export function wirePanels() {
     get recordHistoryOpen() { return app.runtime?.conversationOnly || !app.slowClient ? null : (entry) => app.slowClient.recordHistoryOpen(entry); },
     get settingsConnection() { return app.settingsConnection; }, get showSidebarMenu() { return app.showSidebarMenu; },
     get ensureListRows() { return app.ensureListRows; },
+    // 終わった通話のページ（web/call/pages.mjs）: スレッドの「開く」の行が開く先と、写さない画面（Plus のブラウザー）
+    openPage: (pageId) => app.frame?.navigate?.({ area: 'pages', path: [pageId] }), plusBrowser: Boolean(app.plusBrowser),
   }));
   ({ notificationInbox: app.notificationInbox } = mountClientNotificationInbox({
-    uiStore: app.uiStore, conversationSupport: app.conversationSupport, openNotificationTarget: app.openNotificationTarget, $: app.$, state: app.state,
-    narrowView: app.narrowView, createNotificationInbox, mountNotificationInbox,
+    uiStore: app.uiStore, conversationSupport: app.conversationSupport, openNotificationTarget: app.openNotificationTarget, state: app.state,
+    narrowView: app.narrowView, createNotificationInbox, registerNotificationArea,
   }));
   // 開いたあなた待ちの 1 つの元（入力欄の上の「あなた待ち」・脇の ◆・ToDo の ◆。web/ui/data/open-waits.mjs）
   app.openWaits = createOpenWaits({ store: app.uiStore, invoke: app.conversationSupport.invoke,

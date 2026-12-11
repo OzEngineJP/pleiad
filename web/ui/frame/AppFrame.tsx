@@ -42,7 +42,7 @@ const nativeTabs = {
   channels: { id: 'faceChannels', wrap: 'faceChannelsWrap', panel: 'channelsView' },
 };
 
-function Rail({ areas, route, plus, plusSections, settings, accountActions, translate: t, onNavigate, onExternal, listOpen, onListChange, nativeRailTabs, workspaces, notify }: AppFrameProps) {
+function Rail({ areas, route, plus, plusSections, settings, accountActions, translate: t, onNavigate, onExternal, listOpen, onListChange, nativeRailTabs, workspaces, notify, notificationMark }: AppFrameProps) {
   const tablist = useRef<HTMLDivElement>(null);
   const plate = useRef<HTMLSpanElement>(null);
   const tabs = useRef(new Map<string, HTMLButtonElement>());
@@ -97,6 +97,17 @@ function Rail({ areas, route, plus, plusSections, settings, accountActions, tran
       <span className="side-face-plate" ref={plate} aria-hidden="true" />
       {areas.map(area => {
         const native = Object.hasOwn(nativeTabs, area.id) ? nativeTabs[area.id as keyof typeof nativeTabs] : undefined;
+        // 通知: 待ちがあれば ◆、なければ未読の丸。名前（aria-label）に状態を足す
+        if (area.id === 'notifications') {
+          const status = notificationMark ? (notificationMark === 'wait' ? t('inbox.railWait') : t('inbox.railUnread')) : '';
+          return tab(area, {
+            id: 'faceNotifications', 'aria-controls': 'sidebar', title: area.label,
+            'aria-label': status ? `${area.label} · ${status}` : area.label,
+            children: <>
+              <span className={`side-face-ico-wrap${notificationMark === 'wait' ? ' has-wait' : ''}`}>{area.icon}{notificationMark === 'unread' && <svg className="unread-mark" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="currentColor" /></svg>}</span>
+            </>,
+          });
+        }
         return tab(area, native ? {
           id: native.id, 'data-face': area.id, 'aria-controls': area.Body ? 'appAreaView' : native.panel,
           children: <span className="side-face-ico-wrap" id={native.wrap}>{area.icon}</span>,
@@ -123,7 +134,6 @@ function Rail({ areas, route, plus, plusSections, settings, accountActions, tran
 function ListHeader({ label, translate: t, onListChange }: { label: string } & AppFrameProps) {
   return <header>
     <h2 id="sideAreaTitle">{label}</h2>
-    <Button className="btn btn-icon" id="notifBell" aria-controls="notifPanel"><BellIcon /></Button>
     <Button className="btn btn-icon side-toggle" id="closeSidebar" data-shortcut="B"
       aria-label={t('app.closeSidebar')} title={t('app.closeSidebarTitle', { key: shortcutLabel('B') })} aria-controls="sidebar"
       aria-keyshortcuts={shortcutAria('B')} onClick={() => onListChange(false)}>
@@ -132,10 +142,16 @@ function ListHeader({ label, translate: t, onListChange }: { label: string } & A
   </header>;
 }
 
-function Opener({ id, listOpen, translate: t, onListChange }: { id: string } & AppFrameProps) {
+/** 通知の印（待ちは差し色、未読は青い丸）。狭い画面の ≡ の上に重ねる。名前は付けず、読み上げは呼ぶ側の aria-label が受け持つ */
+function NotificationDot({ mark, className }: { mark: 'wait' | 'unread'; className: string }) {
+  return <span className={`${className} ${mark}`} aria-hidden="true" />;
+}
+
+function Opener({ id, listOpen, translate: t, onListChange, narrow, notificationMark }: { id: string } & AppFrameProps) {
+  const mark = narrow && notificationMark ? notificationMark : null;
   return <Button className="btn btn-icon side-toggle side-opener" id={id} title={t('app.openSidebarTitle', { key: shortcutLabel('B') })}
     aria-controls="sidebar" aria-expanded={listOpen} aria-label={t('app.openSidebar')} aria-keyshortcuts={shortcutAria('B')}
-    onClick={() => onListChange(true)}><MenuIcon /></Button>;
+    onClick={() => onListChange(true)}><MenuIcon />{mark && <NotificationDot mark={mark} className="menu-dot" />}</Button>;
 }
 
 /** 左の列の 2 段目の行で移る先。n は同じ項目を押し直したときにも移り直すための通し番号 */
@@ -368,12 +384,15 @@ export function AppFrame(props: AppFrameProps) {
   // 設定の左の列の下の段の見出し。個人は「個人」（アカウントの名前は上の段の「アカウント」と紛れる）。ページの上の帯は workspaceName のまま
   const navWorkspaceName = currentWorkspace?.kind === 'personal' ? props.translate('settings.remote.workspaces.personal') : workspaceName;
   const { route, translate: t, outlets, onNavigate, onListChange, narrow } = props;
+  // 通知はチャンネルとページの間。登録（props.areas）があるときだけ出す
+  const notified = props.areas.some(entry => entry.id === 'notifications');
   const areas = [
     { id: 'chats', label: t('channels:side.face.chats'), icon: <ChatIcon /> },
     { id: 'channels', label: t('channels:side.face.channels'), icon: <BotIcon /> },
+    ...(notified ? [{ id: 'notifications', label: t('inbox.panel'), icon: <BellIcon /> }] : []),
     { id: 'pages', label: t('app.frame.pages'), icon: <SolidRailIcon name="pages" />, requiresPlus: true },
   ].map<FrameArea>(area => ({ ...area, ...props.areas.find(entry => entry.id === area.id) }))
-    .concat(props.areas.filter(entry => !['chats', 'channels', 'pages'].includes(entry.id)));
+    .concat(props.areas.filter(entry => !['chats', 'channels', 'notifications', 'pages'].includes(entry.id)));
   const area = areas.find(item => item.id === route.area);
   const label = area?.label ?? t('app.settings');
   const settingId = route.path[0] === 'computer' ? 'browser' : route.path[0];
@@ -411,7 +430,8 @@ export function AppFrame(props: AppFrameProps) {
     closeList: () => { if (narrow) onListChange(false); },
   };
   const opener = <Opener {...props} id="appAreaOpener" />;
-  const pageArea = area && !Object.hasOwn(nativeTabs, area.id);
+  // 通知のように右が会話・チャンネルの本物の画面（nativeBody）の領域は、右の面（#appAreaView）を使わない
+  const pageArea = area && !Object.hasOwn(nativeTabs, area.id) && !area.nativeBody;
   const List = area?.List ?? (route.area === 'chats' || route.area === 'channels' ? props.nativeLists?.[route.area] : undefined);
   const Body = area?.Body;
   const empty = t('app.frame.emptyPages');

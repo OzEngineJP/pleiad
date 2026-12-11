@@ -174,7 +174,7 @@ export const viewerUid = (ctx) => (ctx.actor?.by === 'human' && typeof ctx.actor
  * 組織のチャンネルの人（第 2 段 A5）。宣言が OFF・組織のチャンネルでない・人の画面でない間は null（人の部分を出さない・変えさせない）。
  * 返す: { channel, ws, roster: Map<uid, { role, name }>, me: 操作する人の uid（オーナーは ownerUid。Plus でなければ null）, role }
  */
-async function channelPeopleScope(ctx, channelId) {
+export async function channelPeopleScope(ctx, channelId) {
   if (!ctx.sharedHost) return null;
   const channel = await run(ctx, () => ctx.channels.get({ channelId }));
   const ws = await run(ctx, async () => ctx.channels.workspaceOf?.(channelId));

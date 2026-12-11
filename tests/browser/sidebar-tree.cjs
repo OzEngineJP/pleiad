@@ -121,17 +121,16 @@ async (page, { url = page.url() } = {}) => {
   await inProgress.locator('.grp-name').click();
   check(await inProgress.locator(':scope > .grp-head .wait').count() === 1, 'collapsed status shows waiting diamond');
   await inProgress.locator('.grp-name').click();
-  await page.locator('#notifBell').click();
-  await page.locator('#notifPanel .nrow', { hasText: '承認を待っています' }).click();
-  check(await page.locator('#notifBell .bell-badge .mark').count() === 1, 'opening a waiting notification preserves the bell diamond');
-  await page.locator('#notifBell').click();
-  await page.locator('#notifPanel .nrow.unread', { hasText: '会話が完了しました' }).waitFor();
-  await page.locator('#notifPanel .nhead .btn').click();
-  await waitFor(() => document.querySelector('#notifBell .bell-badge')?.textContent === '◆');
-  check(true, 'read all removes the unread count but preserves unresolved waiting');
-  await page.locator('#notifBell').click();
+  await page.locator('#faceNotifications').click();
+  await page.locator('.nlist .row[data-n]', { hasText: '承認を待っています' }).click();
+  check(await page.locator('#faceNotifications .has-wait').count() === 1, 'opening a waiting notification preserves the rail diamond');
+  check(await page.locator('#notifBell').count() === 0, 'there is no bell; the rail tab is the only entry');
+  await page.locator('.nlist .row.unread', { hasText: '会話が完了しました' }).waitFor();
+  await page.locator('.ntools .btn').click();
+  await waitFor(() => document.querySelector('#faceNotifications .has-wait') && !document.querySelector('#faceNotifications .unread-mark'));
+  check(true, 'read all removes the unread mark but preserves unresolved waiting');
   await page.evaluate(async id => { await window.__sidebarCmd('resolvePermission', { id, allow: false }); await window.__sidebarAsk; }, permission.id);
-  await waitFor(() => !document.querySelector('#notifBell .bell-badge .mark'));
+  await waitFor(() => !document.querySelector('#faceNotifications .has-wait'));
   check(true, 'answering the approval removes the waiting diamond');
   // The bot face: routines → channels by name → Bots, with a create row at the end of each list.
   await page.locator('#faceChannels').click();

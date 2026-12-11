@@ -223,12 +223,13 @@ try {
   // 通知の一覧（窓を閉じて見る。同じ申し込みのままなら次の描き直しで開き直す）
   await desk.page.evaluate(() => document.getElementById('plusSyncApproval')?.close());
   await desk.page.locator('#backToChat').click();
-  await desk.page.locator('#notifBell').click();
-  const notifTx = await desk.waitText('#notifPanel', 'LAPTOP-7 が同期の許可を待っています', 15_000);
+  await openNotifications(desk.page);
+  const notifTx = await desk.waitText('.nlist', 'LAPTOP-7 が同期の許可を待っています', 15_000);
   ok('通知: あなた待ちに 1 行・場所は「設定 › 設定同期」', notifTx.includes('設定 › 設定同期'), notifTx.slice(0, 300));
   await desk.shots('approval-notice', { only1280: true });
-  await desk.page.locator('#notifPanel .nrow', { hasText: '同期の許可を待っています' }).first().click();
+  await desk.page.locator('.nlist .row[data-n]', { hasText: '同期の許可を待っています' }).first().click();
   await desk.page.waitForSelector('#syncPanel:not([hidden])', { timeout: 10_000 });
+  await desk.page.waitForSelector('#plusSyncApproval[open]', { timeout: 3_000 }).catch(() => {});
   if (!(await desk.page.locator('#plusSyncApproval[open]').count())) {
     await desk.page.locator('#plusSyncSection [data-fk="syncNow"]').click();
     await desk.page.waitForSelector('#plusSyncApproval[open]', { timeout: 30_000 });
@@ -278,11 +279,11 @@ try {
     tx.includes('心当たりがなければ止めてください') && removedTx.includes('この PC を登録し直す') && !tx.includes('鍵') && !removedTx.includes('鍵'), `${tx} / ${removedTx}`);
   await desk.shots('05-recovery-alert');
   await desk.page.locator('#backToChat').click();
-  await desk.page.locator('#notifBell').click();
-  const recTx = await desk.waitText('#notifPanel', 'NEW-PC が同期を始め直そうとしています');
+  await openNotifications(desk.page);
+  const recTx = await desk.waitText('.nlist', 'NEW-PC が同期を始め直そうとしています');
   ok('05: 通知から設定に戻れる', recTx.includes('設定 › 設定同期'), recTx);
   await desk.shots('05-recovery-notice');
-  await desk.page.locator('#notifPanel .nrow', { hasText: '同期を始め直そうとしています' }).first().click();
+  await desk.page.locator('.nlist .row[data-n]', { hasText: '同期を始め直そうとしています' }).first().click();
   await desk.page.waitForSelector('#syncPanel:not([hidden])', { timeout: 10_000 });
   await desk.click('#plusSyncSection [data-fk="syncRecoveryStop"]');
   await desk.waitText('#plusSyncSection', '止めました');
@@ -325,3 +326,10 @@ try {
 }
 if (failures) { console.error(`\n失敗 ${failures} 件`); process.exit(1); }
 console.log(`\n全て通過 ${checks} 件`);
+
+// 通知の画面（レールの 🔔）を開く。すでに開いていれば何もしない（レールの同じタブを押し直さない）
+async function openNotifications(page) {
+  if (await page.locator('.nlist').count()) return;
+  await page.locator('#faceNotifications').click();
+  await page.locator('.nlist').waitFor();
+}

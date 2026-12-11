@@ -22,6 +22,7 @@
 //     人は、親もタスクも名指さない一覧（バックグラウンドの一覧）だけを狭める（会話の委譲カード・通知から開く詳細は今までどおり）
 import { agentT } from '../i18n.mjs';
 import { OpError } from './registry.mjs';
+import { matchesSearch, searchTerms } from '../notifications.mjs';
 
 /**
  * 共有ホストのメンバー（持ち主ではない人・その人のターンで動く AI）に許す書く操作の領域。
@@ -289,7 +290,7 @@ export function createBelongingsScope({ workspaceId, enforce, belongings, sessio
 export function narrowNotifications(inbox, visible) {
   const PAGE = 100;
   // 元の受信箱の絞り込み（core/notifications.mjs の FILTERS）と同じ: 知らない値は all。試験が、元の受信箱の list と同じ答えかを確かめる
-  const KIND_OF_FILTER = { wait: 'wait', mention: 'mention' };
+  const KINDS_OF_FILTER = { wait: ['wait'], mention: ['mention'], done: ['done', 'failed'] };
   /** 見える行を、新しい順（seq の降順）に全部集める */
   async function visibleRows() {
     const rows = [];
@@ -303,12 +304,13 @@ export function narrowNotifications(inbox, visible) {
   }
   const countsOf = (rows) => ({ unread: rows.filter((r) => r.unread).length, waiting: rows.filter((r) => r.kind === 'wait' && r.resolvedAt === undefined).length });
   return {
-    async list({ filter = 'all', before = null, limit = 50 } = {}) {
+    async list({ filter = 'all', before = null, limit = 50, unread = false, q = null } = {}) {
       const size = Math.min(Math.max(Math.trunc(limit) || 50, 1), PAGE);
       const rows = await visibleRows();
-      const kind = Object.hasOwn(KIND_OF_FILTER, filter) ? KIND_OF_FILTER[filter] : null;
+      const kinds = Object.hasOwn(KINDS_OF_FILTER, filter) ? KINDS_OF_FILTER[filter] : null;
+      const terms = searchTerms(q);
       const cursor = Number.isFinite(before) && before ? before : null;   // 元の受信箱も、0 は「指さない」と同じに読む
-      const matching = rows.filter((r) => (kind === null || r.kind === kind) && (cursor === null || r.seq < cursor));
+      const matching = rows.filter((r) => (kinds === null || kinds.includes(r.kind)) && (unread !== true || r.unread) && matchesSearch(r, terms) && (cursor === null || r.seq < cursor));
       return { items: matching.slice(0, size), hasMore: matching.length > size, ...countsOf(rows) };
     },
     async counts() { return countsOf(await visibleRows()); },

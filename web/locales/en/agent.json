@@ -741,7 +741,7 @@
       "files": "Files", "attachments": "Attachments", "drafts": "Drafts", "todoLists": "ToDo lists", "todoBoards": "ToDo boards",
       "browser": "Browser", "computer": "Computer use", "shell": "Shell", "context": "Plugins", "mcp": "MCP", "hooks": "Hooks",
       "endpoints": "Connections", "compatEndpoints": "Compatible connections", "apiKeys": "API keys", "secrets": "Secrets and variables",
-      "notifications": "Inbox", "notify": "Notifications", "remote": "Remote", "plus": "Pleiad Plus", "voice": "Calls", "call": "Channel calls", "probe": "Probe"
+      "notifications": "Inbox", "notify": "Notifications", "remote": "Remote", "plus": "Pleiad Plus", "voice": "Calls", "call": "Channel calls", "callPages": "Call records", "probe": "Probe"
     },
     "todoLists": {
       "catalog": {"summary": "List standalone to-do lists"},
@@ -1214,6 +1214,8 @@
       "CALL_PEER_GONE": "Participant {{id}} is not in this call.",
       "CALL_SHARE_BUSY": "Someone else is sharing the screen. One person shares the screen at a time.",
       "CALL_BAD_SIGNAL": "The call signal is malformed ({{reason}}).",
+      "CALL_PAGES_POLICY_DENIED": "Only org owners and admins can change whether calls in channel {{id}} are kept as pages (org channels only).",
+      "CALL_PAGES_UNAVAILABLE": "This host has no This PC pages, so calls cannot be kept as pages.",
       "HIDDEN_CONVERSATION": "This conversation (a hidden heartbeat or memory-organizer conversation) cannot write to channels.",
       "THREAD_SUPERSEDED": "The conversation for this thread has changed to the current conversation ({{current}}). Statements to this thread are made by the current conversation, so this conversation cannot write to it. You can still write to other channels and threads.",
       "CHANNEL_NAME_TAKEN": "The channel name {{name}} is already in use (archived channels do not count).",
@@ -1542,6 +1544,37 @@
       },
       "rooms": {
         "summary": "Return how many people are in the current call and whether someone is sharing the screen, for the channels you can join."
+      },
+      "ended": {
+        "summary": "Return the records of ended calls you were in (channel, transcript thread, start and end, whether to keep a page), newest first.",
+        "since": "Only calls that ended after this time (milliseconds)"
+      },
+      "pagesPolicy": {
+        "summary": "Return whether ended calls in this org channel are kept as pages for the people in them (the org rule), and whether you can change it.",
+        "channelId": "ID of the org channel"
+      },
+      "setPagesPolicy": {
+        "summary": "Decide whether the org's ended calls are kept as pages for the people in them (org owners and admins only).",
+        "channelId": "ID of the org channel",
+        "keep": "true to keep, false to not keep"
+      },
+      "transcript": {
+        "summary": "Return the transcript posts (speaker, time from the call start, text) of an ended call you joined. System lines, screen-share markers and deleted posts are left out.",
+        "callId": "The call id (calls[].callId from call.ended)"
+      }
+    },
+    "callPages": {
+      "save": {
+        "summary": "Copy an ended call's transcript to a page under This PC › Call records (one page per call; if it already exists, only the rows are matched to the posts). Nothing is created for calls the org stopped, or while the setting is off.",
+        "hostId": "The call's host (where the thread opens)",
+        "call": "The call record (calls[] from call.ended, plus the channel name)",
+        "selfId": "Your id (selfId from call.transcript)",
+        "selfName": "Your name (the speaker name on your rows)",
+        "posts": "The transcript posts (posts from call.transcript)"
+      },
+      "info": {
+        "summary": "Return the pages on this PC that calls were copied to (page id, title, channel, thread).",
+        "callIds": "The call ids"
       }
     },
     "settings": {
@@ -1647,9 +1680,9 @@
       "status": { "summary": "The notification state (on or off per kind on this PC, the relay connection, how many paired phones there are and how many are muted). The device list is not returned." }
     },
     "notifications": {
-      "list": { "summary": "The notification list (needs you, failed, done, @you; newest first), the same as the bell panel. Also returns the counts (unread and needs-you).", "filter": "Filter: all, wait (needs you) or mention (@you).", "before": "Only entries before this seq (the next page; the seq of an item).", "limit": "How many to return (default 50, at most 100)." },
+      "list": { "summary": "The notification list (needs you, failed, done, @you; newest first), the same as the bell panel. Also returns the counts (unread and needs-you).", "filter": "Filter: all, wait (needs you), mention (@you) or done (done and failed).", "unread": "When true, only unread entries.", "q": "Search words. Only entries that contain every word (split on spaces) in the title, channel name, thread name or the other party's name; post bodies are not searched.", "before": "Only entries before this seq (the next page; the seq of an item).", "limit": "How many to return (default 50, at most 100)." },
       "count": { "summary": "The number of unread notifications and of unread needs-you notifications (the numbers on the bell button)." },
-      "waits": { "summary": "Everything still waiting for you (newest first). The same source as “waiting for you” above the message box, the ◆ in the sidebar and on to-dos, and the bell’s “waiting for you”. Each item’s wait holds how to answer (approval, form or text), the place, the message that asked (askedIn) and where it came from (a card or a to-do item). waiting is the count.", "known": "The ids of items you received before (the ones that have since been settled come back in settled, with their outcome, so the list can show how they ended)." },
+      "waits": { "summary": "Everything still waiting for you (newest first). The same source as “waiting for you” above the message box, the ◆ in the sidebar and on to-dos, and “waiting for you” on the Notifications screen. Each item’s wait holds how to answer (approval, form or text), the place, the message that asked (askedIn) and where it came from (a card or a to-do item). waiting is the count.", "known": "The ids of items you received before (the ones that have since been settled come back in settled, with their outcome, so the list can show how they ended)." },
       "dismiss": { "summary": "Take a text question (a to-do item waiting for your reply) off the waiting list without answering it. The item stops waiting for a reply. Approvals and card questions cannot be taken off (they go away only when answered on the card).", "id": "The id of the waiting notification (an id from notifications.waits items)." },
       "markRead": { "summary": "Mark notifications as read (give ids, or all). The conversation, channel or thread a notification points to is marked read up to that notification too. Notifications are not deleted.", "ids": "The ids of the notifications to mark (at most 200).", "all": "Whether to mark all of them. Every conversation, channel and thread you can see is marked read, including unread ones without a notification." }
     },
@@ -2416,7 +2449,13 @@
     },
     "personaUpdated": "Your persona instructions have been updated. From now on, follow the instructions below in place of the persona and usage instructions given at the start of this conversation:\n{{persona}}",
     "childHostsFailed": "Could not set allowed child hosts for {{bot}}, so no reply was started: {{error}}",
-    "turn": { "failed": "Failed: {{error}}" }
+    "turn": { "failed": "Failed: {{error}}" },
+    "call": { "ended": "Call ended · {{minutes}} min", "endedNotKept": "Call ended · {{minutes}} min · Not kept in pages (org rule)" }
+  },
+  "callPages": {
+    "parent": "Call records",
+    "title": "{{channel}} call {{date}} {{time}}",
+    "channel": "Channel"
   },
   "brain": {
     "turn": { "own": "bot's turn", "human": "waiting for a human", "task": "waiting for delegated work", "time": "waiting for a time" },

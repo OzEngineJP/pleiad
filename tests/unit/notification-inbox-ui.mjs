@@ -1,47 +1,78 @@
-// 通知の一覧の画面（web/notification-inbox.mjs）の、DOM を持たない部分: 通知 1 件の文（種類・名前・題・場所・決着）とベルの印・名前。
+// 通知の一覧の画面（web/notification-inbox.mjs・web/ui/data/notification-inbox.mjs）の、DOM を持たない部分: 通知 1 件の文（種類・名前・題・場所・決着）と、画面のデータ（絞り込み・検索・続きの読み込み・既読・左の印）。
 // 描画・キー・飛ぶ・強調は tests/browser/notification-inbox.cjs。辞書は日本語と英語の両方で、組み立てたキーがどれも訳されていることを見る。
 import { t, setLanguage } from '../../web/i18n.mjs';
-import { describeNotification, badgeState, notificationTarget } from '../../web/notification-inbox.mjs';
-import { createNotificationInbox } from '../../web/ui/data/notification-inbox.mjs';
+import { describeNotification, notificationTarget } from '../../web/notification-inbox.mjs';
+import { createNotificationInbox, searchTerms, railMark, PAGE_SIZE } from '../../web/ui/data/notification-inbox.mjs';
 import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 
 export const name = 'notification-inbox-ui';
-export const title = '通知の一覧の画面: 通知の文（あなた待ち・失敗・完了・@あなた）・場所・決着・ベルの印と名前（日本語・英語）';
+export const title = '通知の一覧の画面: 通知の文（あなた待ち・失敗・完了・@あなた・着信）・場所・決着、絞り込み・検索・続きの読み込み・既読・左の印（日本語・英語）';
+
+const settle = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
 
 export default async function (tt) {
+  tt.ok('検索語は空白で分けた各語（全角の空白も）で、空なら無い', searchTerms('  ヘッダー　余白 ').join('|') === 'ヘッダー|余白' && searchTerms('   ').length === 0 && searchTerms(undefined).length === 0);
+  tt.ok('左の印: あなた待ちが先・無ければ未読・どちらも無ければ無い',
+    railMark({ unread: 3, waiting: 1 }) === 'wait' && railMark({ unread: 3, waiting: 0 }) === 'unread' && railMark({ unread: 0, waiting: 0 }) === null && railMark() === null);
+
   const store = createUiStore();
   const calls = [];
-  const items = [
-    { id: 'n2', seq: 2, kind: 'mention', unread: true, at: 2, target: { channelId: 'c1', threadId: 't1', postId: 'p1' } },
-    { id: 'n1', seq: 1, kind: 'done', unread: true, at: 1, target: { sessionId: 's1', uuid: 'm1' } },
-  ];
-  let visited, visitedNotice;
-  const actions = createNotificationInbox({ store, openTarget: (target, notice) => { visited = target; visitedNotice = notice; },
+  const all = Array.from({ length: PAGE_SIZE + 5 }, (_, i) => ({ id: `n${PAGE_SIZE + 5 - i}`, seq: PAGE_SIZE + 5 - i, kind: 'mention', unread: true, at: i, target: { channelId: 'c1', threadId: 't1', postId: `p${i}` } }));
+  let visited, visitedNotice, visitedOptions, scopedCount = { unread: 0, waiting: 0 };
+  const actions = createNotificationInbox({ store, openTarget: (target, notice, options) => { visited = target; visitedNotice = notice; visitedOptions = options; },
     invoke: async (op, args) => {
       calls.push({ op, args });
-      if (op === 'notifications.list') return { items, unread: 2, waiting: 0, hasMore: false };
+      if (op === 'notifications.list') {
+        const rows = all.filter(row => !args.before || row.seq < args.before).slice(0, args.limit);
+        return { items: rows, unread: all.length, waiting: 0, hasMore: all.filter(row => !args.before || row.seq < args.before).length > rows.length };
+      }
       if (op === 'notifications.count') return scopedCount;
       return { unread: 1, waiting: 0, changed: 1 };
     },
   });
-  let scopedCount = { unread: 0, waiting: 0 };
-  actions.show();
-  await Promise.resolve();
   const current = () => store.getState().notificationInbox;
-  tt.ok('一覧の応答を共有ストアへ読み込む', current().open && current().unread === 2 && current().items.length === 2);
-  if (current().items[0]) actions.visit(current().items[0]);
-  tt.ok('通知を開くと一覧が閉じ、未読が 1 件下がり、元の投稿を指定する',
-    !current().open && current().unread === 1 && current().items[0]?.unread === false
-    && visited?.postId === 'p1' && visited.threadId === 't1'
-    && calls.some(call => call.op === 'notifications.markRead' && call.args.ids?.[0] === 'n2'));
-  tt.ok('開く先といっしょに通知そのものも渡す（ToDo の返事待ちは開いた後にその項目を見せる）', visitedNotice?.id === 'n2');
-  // 出来事の数はホスト全体の数。ベルには使わず、この画面の所の数（notifications.count）で取り直す
+  const lists = () => calls.filter(call => call.op === 'notifications.list');
+  tt.ok('画面が出ていない間は一覧を読まない', !current().active && lists().length === 0);
+  actions.setActive(true);
+  await settle();
+  tt.ok('画面を出すと 1 ページ分を共有ストアへ読み込み、続きがある印も付く',
+    current().active && current().loaded && current().items.length === PAGE_SIZE && current().hasMore && lists()[0].args.limit === PAGE_SIZE && lists()[0].args.filter === 'all');
+  await actions.loadMore();
+  tt.ok('末尾が見えたら続きを読み、重ならずに足す（さらに表示のボタンは無い）',
+    current().items.length === PAGE_SIZE + 5 && !current().hasMore && lists().at(-1).args.before === all[PAGE_SIZE - 1].seq
+    && new Set(current().items.map(row => row.id)).size === current().items.length);
+
+  actions.visit(current().items[0]);
+  await settle();
+  tt.ok('行を押すと既読にし、この画面のまま右の面へ行き先を開く（一覧は閉じない）',
+    current().active && current().unread === all.length - 1 && current().items[0].unread === false
+    && visited?.postId === all[0].target.postId && visited.threadId === 't1' && visitedNotice?.id === all[0].id && visitedOptions?.keepDrawer === true
+    && calls.some(call => call.op === 'notifications.markRead' && call.args.ids?.[0] === all[0].id)
+    && store.getState().frame.notificationMark === 'unread');
+
+  actions.selectFilter('wait');
+  tt.ok('タブを切り替えると読み直す（種類をサーバーへ渡す）', lists().at(-1).args.filter === 'wait' && current().filter === 'wait' && current().items.length === 0 && !current().loaded);
+  await settle();
+  actions.setUnreadOnly(true);
+  tt.ok('「未読のみ」はサーバーへ unread を渡す', lists().at(-1).args.unread === true);
+  await settle();
+  actions.setQuery(' ヘッダー　余白 ');
+  const beforeSearch = lists().length;
+  await settle(400);
+  tt.ok('検索は打ち終えてから 1 回だけ、語を空白で整えて q に渡す', lists().length === beforeSearch + 1 && lists().at(-1).args.q === 'ヘッダー 余白');
+  actions.clearFilters();
+  await settle();
+  tt.ok('絞り込みを解除すると、タブ・未読のみ・検索がそろって元に戻る',
+    current().filter === 'all' && !current().unreadOnly && current().query === '' && lists().at(-1).args.q === undefined && lists().at(-1).args.unread === undefined);
+
+  // 出来事の数はホスト全体の数。印には使わず、この画面の所の数（notifications.count）で取り直す
+  actions.setActive(false);
   scopedCount = { unread: 2, waiting: 1 };
   actions.onEvent({ unread: 4, waiting: 3 });
-  tt.ok('出来事の数（ホスト全体）をベルに入れない', current().unread === 1 && current().waiting === 0);
-  await new Promise(resolve => setTimeout(resolve, 20));
-  tt.ok('閉じている間も通知の出来事で、この所の数を取り直して未読と待機件数が変わる',
-    current().unread === 2 && current().waiting === 1 && calls.filter(call => call.op === 'notifications.count').length === 1);
+  await settle();
+  tt.ok('出来事の数（ホスト全体）をそのまま使わず、閉じている間もこの所の数を取り直して左の印を保つ',
+    current().unread === 2 && current().waiting === 1 && store.getState().frame.notificationMark === 'wait');
+  actions.dispose();
 
   const before = (await import('../../web/i18n.mjs')).lang;
   try {
@@ -73,6 +104,9 @@ export default async function (tt) {
     tt.ok('題が無い会話は「会話が完了しました」・場所は無題の名前', d.line === '会話が完了しました' && d.place === 'チャット › 新しいセッション');
     d = describeNotification({ id: 'n5', kind: 'mention', actor: { kind: 'bot', name: 'Lynx' }, at: 1, unread: true, target: { channelId: 'c1', threadId: 't1', postId: 'p1' }, channelName: 'release-ci' }, t);
     tt.ok('@あなた は「Lynx が @あなた と書きました」・@・スレッドの題が無ければ #チャンネルだけ', d.line === 'Lynx が @あなた と書きました' && d.icon === 'mention' && d.place === '#release-ci');
+    d = describeNotification({ id: 'n5c', kind: 'call', actor: { kind: 'bot', name: 'Lynx' }, at: 1, unread: true, target: { channelId: 'c1', threadId: 't1' }, channelName: 'release-ci' }, t);
+    tt.ok('通話の始まりは「通話が始まりました」（名前は付けない・main の定義）', d.line === '通話が始まりました' && d.icon === 'call'
+      && describeNotification({ id: 'n5d', kind: 'call', at: 1, unread: true, target: { channelId: 'c1' } }, t).line === '通話が始まりました');
     tt.ok('書いた人の名前が無い @あなた は「@あなた 宛ての投稿があります」', describeNotification({ id: 'n6', kind: 'mention', at: 1, unread: true, target: { channelId: 'c1' } }, t).line === '@あなた 宛ての投稿があります');
 
     // ToDo の人の返事待ち: 1 行目は項目の題。場所は会話・スレッド。返事待ちが外れたら「回答済み」
@@ -134,22 +168,9 @@ export default async function (tt) {
       && JSON.stringify(notificationTarget({ kind: 'done', target: { sessionId: 's9', channelId: 'c_dm', postId: 'p9' } })) === JSON.stringify(failedDm)
       && notificationTarget({ kind: 'done', target: { sessionId: 's1', channelId: 'home' } }).sessionId === 's1');
 
-    let b = badgeState({ unread: 0, waiting: 0 }, t);
-    tt.ok('未読が無ければ印なし・名前は「通知」', b.show === false && b.label === '通知' && b.text === '');
-    b = badgeState({ unread: 0, waiting: 1 }, t);
-    tt.ok('既読でも解決まで ◆ と待ちの数・読み上げ名が残る', b.show && b.wait && b.text === '1' && b.label === '通知（あなた待ち 1 件）');
-    b = badgeState({ unread: 3, waiting: 0 }, t);
-    tt.ok('未読があれば件数・名前に件数', b.show && b.text === '3' && b.wait === false && b.label === '通知（未読 3 件）');
-    b = badgeState({ unread: 4, waiting: 2 }, t);
-    // 数は開いた待ちの数（入力欄の上の数と同じ元）。未読の数を出していた頃は、ここが 4 になり入力欄の上の 2 と食い違った
-    tt.ok('あなた待ちがあれば ◆ と待ちの数（未読の数ではない）、名前に両方', b.wait === true && b.text === '2' && b.label === '通知（あなた待ち 2 件・未読 4 件）');
-    tt.ok('待ちの数も 99+ で頭打ち', badgeState({ unread: 0, waiting: 120 }, t).text === '99+');
-    tt.ok('件数は 99+ で頭打ち', badgeState({ unread: 250, waiting: 0 }, t).text === '99+');
-
     await setLanguage('en');
     d = describeNotification(wait, t);
-    tt.ok('英語: あなた待ち・決着・ベルの名前', d.line === 'Owl is waiting for your approval' && describeNotification({ ...wait, resolvedAt: 5, outcome: 'allowed' }, t).outcome === 'Approved'
-      && badgeState({ unread: 2, waiting: 1 }, t).label === 'Notifications (1 waiting for you, 2 unread)');
+    tt.ok('英語: あなた待ち・決着', d.line === 'Owl is waiting for your approval' && describeNotification({ ...wait, resolvedAt: 5, outcome: 'allowed' }, t).outcome === 'Approved');
     tt.ok('英語: 失敗・完了・@you', describeNotification({ id: 'x', kind: 'failed', actor: { name: 'Kit' }, at: 1, unread: true, target: {} }, t).line === "Kit's reply failed"
       && describeNotification({ id: 'x', kind: 'done', at: 1, unread: true, target: { sessionId: 's' }, title: 'Fix login' }, t).line === 'Fix login finished'
       && describeNotification({ id: 'x', kind: 'mention', actor: { name: 'Lynx' }, at: 1, unread: true, target: { channelId: 'c' } }, t).line === 'Lynx wrote @you');

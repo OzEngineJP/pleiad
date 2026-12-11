@@ -186,6 +186,9 @@ import { createVoiceHost, VOICE_PATH } from './voice/host.mjs';
 import { voicesReferenceCheckOf } from './voice/notes-voices.mjs';
 import { voiceAllowed as voiceAccess, notesAllowed as notesAccess } from './voice/access.mjs';
 import { createCallRooms } from './call/room.mjs';
+import { createCallRecords } from './call/records.mjs';
+import { createCallPages } from './call/pages.mjs';
+import { normalizeVoiceSettings } from './voice/settings.mjs';
 import { createPlyHooks } from './pleiad-hooks.mjs';
 import { createHooksAgents } from './hooks-agents.mjs';
 import { prepareHooksTurn, unifyPreview, importCandidate } from './hooks-unify.mjs';
@@ -1044,7 +1047,17 @@ const voiceBilling = createVoiceBilling({
   sessionBilling: sessionId => proxyBilling(sessionId, 'voice'),
   channelWorkspace: async channelId => botHost?.opsDeps().channels.workspaceOf(channelId),
 });
+// 終わった通話の控え（docs/specs/host.md「終わった通話をページに残す」）。書き起こしのスレッドに終わりの行を書き、
+// 入った人の PC が call.ended で引いて自分の「この PC › 通話の記録」へ写す。組織の owner・admin が止められる
+const callRecords = createCallRecords({
+  file: path.join(store.dataDir, 'call-records.json'),
+  postNotice: ({ channelId, threadId, text, notice }) => botHost.opsDeps().channels.post({ channelId, threadId, text, notice }, { kind: 'system' }),
+  workspaceOf: async (channelId) => (await botHost?.opsDeps().channels.workspaceOf(channelId)) ?? null,
+  t: (lng, key, params) => agentT(lng, key, params),
+  log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
+});
 const voiceHost = createVoiceHost({
+  onCallEnded: (info) => callRecords.ended(info),
   dataDir: store.dataDir, endpoint: async (target, workspace) => apiKeys.useEndpoint('voice', await voiceBilling(target, workspace)), keyStorage: () => apiKeySecrets.status(),
   getPrefs: () => store.getPrefs(), uiLang: () => currentLocale(), t, callRooms,
   // bot の会話が属するスレッド（チャンネルの通話の書き起こしのスレッドで、読み上げる bot の会話を決める）
@@ -3800,6 +3813,13 @@ const localPages = BOOT_ENV.PLEIAD_KIND === 'cloud' ? null : () => openWorkspace
 // ページを Plus へ移す・Plus のページへブロックを書く（画面・AI）のどれも、この 3 つの中継を通る
 const pinVoicesForPlus = (_operation, input) => { voiceHost.pinVoicesIn(input); };
 const pageMoves = localPages ? createPageMoves({ session: plusSession, openLocal: localPages, onPlusWrite: pinVoicesForPlus }) : undefined;
+// 終わった通話を「この PC › 通話の記録」のページに残す（docs/specs/host.md「終わった通話をページに残す」）。この PC のページなのでクラウドには無い
+const callPages = localPages ? createCallPages({
+  file: path.join(store.dataDir, 'call-pages.json'), openLocal: localPages,
+  enabled: async () => normalizeVoiceSettings((await store.getPrefs())?.voice).callPages !== false,
+  t: (key, params) => agentT(currentLocale(), key, params),
+  log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
+}) : null;
 // デスクトップで選んでいるワークスペース（plus-workspace.json）と、ワークスペースごとの前に開いていた会話（workspace-last.json）。
 // 選びはページだけでなく、この PC で作る会話・bot と、一覧・検索の範囲にも効く
 const workspaceSelection = createWorkspaceSelection({ file: path.join(store.dataDir, 'plus-workspace.json') });
@@ -9443,6 +9463,8 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     },
     prefs: () => store.getPrefs(),
     voice: { status: async () => ({ ...(await voiceHost.status()), ...(await keyChoiceInfo('voice')) }) },
+    // 終わった通話を「この PC › 通話の記録」のページへ写す（core/call/pages.mjs。クラウドでは null）
+    callPages,
     // 設定 › API キー（core/ops/api-keys.mjs）。キーの値は持たない。入れる・消す・割り当てるのは human-only の WS コマンド
     apiKeys: { list: async () => ({ ...(await apiKeys.list()), plus: await plusKeyInfo() }), check: id => apiKeys.check(id) },
     // 設定 › 秘密情報と変数（core/ops/secrets.mjs）。値は返さない（変数の値だけ）
@@ -15538,7 +15560,7 @@ wss.on("connection", (ws, req) => {
         // call: チャンネルの通話の合図（core/ops/call.mjs）。この接続に結び付くので、ここ（/ws の invoke）でだけ渡す
         case 'invoke': {
           const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, msg.args?.op, msg.args?.args, { ...opsDeps(locale.lang, await uiOpsScope(msg.args?.op)), chromeNavigate: args => browserUnifyWs.navigate(args, { by:browserUnifyWs.clientId(ws), client:ws }),
-            call: { rooms: callRooms, connectionId: callConnId, hostInstance, turn: callTurn } });
+            call: { rooms: callRooms, connectionId: callConnId, hostInstance, turn: callTurn, records: callRecords } });
           return r.ok ? reply(true, r.result) : reply(false, r.error, r.code, r.issues ? { issues: r.issues } : undefined);
         }
 

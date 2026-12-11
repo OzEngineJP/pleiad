@@ -1126,6 +1126,21 @@
       "input": "7c2b278271bc"
     },
     {
+      "id": "call.ended",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "613e341f9d2d"
+    },
+    {
       "id": "call.join",
       "risk": "human-only",
       "riskOf": false,
@@ -1156,6 +1171,21 @@
       "input": "e170dba3d760"
     },
     {
+      "id": "call.pagesPolicy",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "f0341711c9ad"
+    },
+    {
       "id": "call.rooms",
       "risk": "read",
       "riskOf": false,
@@ -1169,6 +1199,21 @@
       },
       "legacyCommand": null,
       "input": "25c7d85c859a"
+    },
+    {
+      "id": "call.setPagesPolicy",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "0a0d4a04e582"
     },
     {
       "id": "call.signal",
@@ -1199,6 +1244,51 @@
       },
       "legacyCommand": null,
       "input": "9afb529d1300"
+    },
+    {
+      "id": "call.transcript",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "371d9c838813"
+    },
+    {
+      "id": "callPages.info",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "80e9d9ab5fe6"
+    },
+    {
+      "id": "callPages.save",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "273bfe474413"
     },
     {
       "id": "channels.archive",
@@ -3928,7 +4018,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "2ca572395bf8"
+      "input": "8ff46a649481"
     },
     {
       "id": "notifications.markRead",

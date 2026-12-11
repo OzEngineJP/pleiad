@@ -20,6 +20,7 @@
 // bot の声: そのスレッドの bot の会話の出来事（host.mjs が resolveThread で振り分ける）を、部屋に 1 つの reader・speaker で合成する。
 //   上限（1 回 30 分・1 日 120 分）と使った時間（voice-usage.json の callSeconds）は、bot が話した音の長さだけで数える。
 // 画面共有の始まり・終わりは、共有した人の身分で印の投稿にする（スレッドがあるときだけ。録画はしない）。
+// 部屋が終わると、スレッドがあれば onEnded（core/call/records.mjs）で終わりの行と控えを残す（入った人の PC のページの元）。
 import { createSttClient, createTranscriber } from './stt.mjs';
 import { createReplyReader } from './reply-reader.mjs';
 import { createSpeaker } from './speaker.mjs';
@@ -77,7 +78,7 @@ export function tagBotNames(text, names) {
  * @param {Map<object, object>} d.sockets  host.mjs の接続の表（キーの変更で切るため。member を入れる）
  * @param {() => Promise<{ id: string, name: string }[]>} d.listBots  ホストの bot の一覧（オーナーの権限。話した人の身分を通さない）
  */
-export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getPrefs, uiLang, phrases, usage, sockets, listBots, log = () => {}, now = Date.now, clients = {} }) {
+export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getPrefs, uiLang, phrases, usage, sockets, listBots, onEnded = null, log = () => {}, now = Date.now, clients = {} }) {
   /** channelId → 部屋の声 */
   const voices = new Map();
 
@@ -88,7 +89,7 @@ export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getP
     let v = voices.get(channelId);
     if (v) return v;
     v = {
-      channelId, members: new Set(), threadId: null, chain: Promise.resolve(), env: null,
+      channelId, members: new Set(), threadId: null, chain: Promise.resolve(), env: null, markers: [],
       speaker: null, reader: null, rate: TTS_SAMPLE_RATE, botMs: 0, todayAtStart: 0, limited: null, bytes: new Map(),
       /** host.mjs の振り分けが見る先（このスレッドの bot の会話の出来事を受ける） */
       get target() { return this.threadId ? { kind: 'thread', channelId, threadId: this.threadId } : null; },
@@ -161,7 +162,7 @@ export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getP
   }
 
   /** スレッドへ書く（部屋の中で 1 本ずつ。最初の投稿がスレッドを作る） */
-  function post(v, member, text) {
+  function post(v, member, text, { marker = false } = {}) {
     v.chain = v.chain.then(async () => {
       if (!member.invoke) return;
       const body = String(text).trim().slice(0, MAX_POST_CHARS);
@@ -169,6 +170,8 @@ export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getP
       const input = v.threadId ? { channelId: v.channelId, threadId: v.threadId, text: body } : { channelId: v.channelId, text: body };
       const saved = await member.invoke('channels.post', input);
       if (!v.threadId && typeof saved?.id === 'string') v.threadId = saved.id;
+      // 共有の印は、ページへ写すときに飛ばす（話した文ではない）
+      if (marker && typeof saved?.id === 'string') v.markers.push(saved.id);
     }).catch((e) => log('voice.call_post_failed', { code: e?.code ?? null, error: String(e?.message ?? e).slice(0, 120) }));
     return v.chain;
   }
@@ -306,10 +309,17 @@ export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getP
       } else if (change.type === 'end') {
         for (const m of [...v.members]) { sendJson(m.ws, { t: 'end' }); m.close(); close(m.ws); }
         forget(v);
+        // 書き起こしのスレッドがあれば、書きかけの投稿の後に終わりの行と控え（core/call/records.mjs）。スレッドが無い（誰も話さなかった）通話は残さない
+        if (onEnded) {
+          v.chain = v.chain.then(() => (v.threadId
+            ? onEnded({ channelId: v.channelId, threadId: v.threadId, callId: change.callId, startedAt: change.startedAt, endedAt: change.endedAt,
+              people: change.people ?? [], markers: [...v.markers], lng: v.env?.lng ?? uiLang() })
+            : null)).catch((e) => log('voice.call_end_failed', { error: String(e?.message ?? e).slice(0, 120) }));
+        }
       } else if (change.type === 'share') {
         const who = [...v.members].find((m) => m.peer === change.connId);
         const p = phrases(v.env?.lng ?? uiLang());
-        if (who && v.threadId) void post(v, who, change.on ? p.shareOn : p.shareOff);
+        if (who && v.threadId) void post(v, who, change.on ? p.shareOn : p.shareOff, { marker: true });
       }
     },
 

@@ -1,11 +1,12 @@
 // 会話が何千件・合計で数 GB ある置き場でも、内部サーバーが起動後のヒープの上限で落ちないことを確かめる（Issue #225 の回帰）。
 //
-//   node tests/perf/server-heap.mjs [--conversations 3000] [--mb 1] [--cap-mb 512] [--watch 150] [--keep]
+//   node tests/perf/server-heap.mjs [--conversations 3000] [--mb 1] [--cap-mb 512] [--watch 150] [--search-deadline 240] [--keep]
 //
 // 偽の置き場（会話の本文・presents・viz-blobs。本物のデータは使わない）を一時フォルダーに作り、
 // 旧式の保存先を読む fake バックエンドだけで core/server.mjs を起こす（エージェントの CLI は起こさない）。
 // node のヒープの上限を --cap-mb に絞って（NODE_OPTIONS=--max-old-space-size）--watch 秒の間見張り、
-// 落ちる（OOM は終了コード 134）か、最後に応答しなければ失敗にする。
+// --watch の後は --search-deadline 秒の期限まで検索を繰り返す（索引づくりは数千件では --watch 秒では終わらない）。
+// 落ちる（OOM は終了コード 134）か、期限までにヒットが返らなければ失敗にする。
 //   - 3 秒後: 検索の索引づくり（core/session-search.mjs が会話を 1 件ずつ読み、ディスクの索引 search-index.db へ書く）
 //   - 60 秒後: viz-blobs の片付け（core/viz-bundle.mjs の sweepVizBlobs）
 // 直す前（0.43.0-beta.15 より前）は、どちらも置き場の大きさに比例してヒープを使い、上限で落ちた。
@@ -27,6 +28,7 @@ const CONVERSATIONS = arg('conversations', 3000);
 const MB = arg('mb', 1);
 const CAP_MB = arg('cap-mb', 512);
 const WATCH_SEC = arg('watch', 150);
+const SEARCH_DEADLINE_SEC = arg('search-deadline', 240);
 const KEEP = process.argv.includes('--keep');
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -85,22 +87,42 @@ try {
   console.log(`seeded ${CONVERSATIONS} conversations (${(bytes / 1024 ** 3).toFixed(2)} GiB) in ${((Date.now() - t0) / 1000).toFixed(1)} s: ${dataDir}`);
 
   server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', NODE_OPTIONS: `--max-old-space-size=${CAP_MB}` }, dataDir, timeoutMs: 60_000 });
-  console.log(`server up (heap cap ${CAP_MB} MB); watching ${WATCH_SEC} s`);
+  console.log(`server up (heap cap ${CAP_MB} MB); watching ${WATCH_SEC} s, searching until ${SEARCH_DEADLINE_SEC} s`);
   const started = Date.now();
+  const elapsed = () => Math.round((Date.now() - started) / 1000);
+  const exited = () => server.child.exitCode !== null || server.child.signalCode !== null;
   while (Date.now() - started < WATCH_SEC * 1000) {
-    if (server.child.exitCode !== null || server.child.signalCode !== null) {
-      failure = `server exited after ${Math.round((Date.now() - started) / 1000)} s (exit ${server.child.exitCode ?? server.child.signalCode})\n${server.tail(30)}`;
+    if (exited()) {
+      failure = `server exited after ${elapsed()} s (exit ${server.child.exitCode ?? server.child.signalCode})\n${server.tail(30)}`;
       break;
     }
     await sleep(1000);
   }
   if (!failure) {
     const client = await open({ port: server.port, token: server.token });
+    let found = null;
     try {
-      const found = await client.cmd('invoke', { op: 'sessions.search', args: { query: 'heap test conversation 7' } });
-      if (!(found.total > 0)) failure = `sessions.search returned no hit (total ${found.total})`;
-      else console.log(`sessions.search ok (${found.total} hits, partial ${found.partial})`);
+      // 索引づくりは起動と並行に進む（3 秒後に始まる）。数千件では --watch 秒では終わらないので、固定の 1 回勝負をやめ、期限まで繰り返す
+      while (Date.now() - started < SEARCH_DEADLINE_SEC * 1000) {
+        if (exited()) {
+          failure = `server exited after ${elapsed()} s (exit ${server.child.exitCode ?? server.child.signalCode})\n${server.tail(30)}`;
+          break;
+        }
+        found = await client.cmd('invoke', { op: 'sessions.search', args: { query: 'heap test conversation 7' } });
+        if (found.total > 0) break;
+        await sleep(5000);
+      }
     } catch (error) { failure = `sessions.search failed: ${error.message}`; }
+    if (!failure && !(found?.total > 0)) {
+      // 期限切れのとき、索引が止まったのか極端に遅いだけなのかを次に読めるよう、partial・索引の手がかり（本文に必ずある ref）・サーバーの末尾のログを出す
+      let indexHint = 'index hint unavailable';
+      try {
+        const ref = await client.cmd('invoke', { op: 'sessions.search', args: { query: 'ref' } });
+        indexHint = `ref search: ${ref.total} hits, partial ${ref.partial}`;
+      } catch (error) { indexHint = `ref search failed: ${error.message}`; }
+      failure = `sessions.search returned no hit by ${SEARCH_DEADLINE_SEC} s (last total ${found?.total ?? 'none'}, partial ${found?.partial ?? 'none'}; ${indexHint})\n${server.tail(60)}`;
+    }
+    if (!failure) console.log(`sessions.search ok (${found.total} hits, partial ${found.partial}) after ${elapsed()} s`);
     client.close();
   }
 } catch (error) {

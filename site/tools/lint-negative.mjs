@@ -1,4 +1,4 @@
-// lint-border・lint-motion・lint-words が、違反を本当に拾い、正しい書き方を通すことを、fixtures/ の小さな見本で確かめる（lint-negative.sh の置き換え）。
+// lint-border・lint-motion・lint-words・lint-ending が、違反を本当に拾い、正しい書き方を通すことを、fixtures/ の小さな見本で確かめる（lint-negative.sh の置き換え）。
 //   bad:  終了コード 1 で、決めた規則の id が全部出ること
 //   good: 終了コード 0 で、違反が 0 件のこと
 // 規則を足したら、ここの CASES に bad の見本と期待する id を足す。
@@ -23,11 +23,16 @@ const CASES = [
   ["words", [fx("words/bad.html")], ["ja-buzz", "ja-phrase", "ja-only", "ja-waiting", "fig", "en-buzz", "en-only", "jev", "rival", "escape-reason"]],
   ["words", [fx("words/bad.json")], ["en-buzz", "en-only", "rival"]],
   ["words", [fx("words/good.html"), fx("words/good.json")], []],
+  ["ending", [fx("ending/bad.html")], ["ja-maru", "ja-particle", "escape-reason"]],
+  ["ending", [fx("ending/good.html")], []],
 ];
 // 属性の中の文言（title）も拾うこと、など個別の確認
 const EXTRA = [
   ["words", [fx("words/bad.html")], /words\/bad\.html:8\s+\[ja-buzz\]/, "属性（title）の中の語を拾わない"],
   ["motion", [fx("motion/bad/styles.css"), fx("motion/bad/app.js")], /bad\/styles\.css:\d+\s+\[no-transition\] \.tile\.lit/, "JS が付け外しする class（.lit）を状態として見ていない"],
+  ["ending", [fx("ending/bad.html")], /ending\/bad\.html:6\s+\[ja-maru\]/, "属性（content）の中の文を見ない"],
+  ["ending", [fx("ending/bad.html")], /ending\/bad\.html:10\s+\[ja-particle\] [^\n]*「まで」/, "<br> で割った見出しをつなげて読まないか、長い助詞（まで）から当てない"],
+  ["ending", [fx("ending/bad.html")], /ending\/bad\.html:13\s+\[ja-maru\]/, "span の中の最後の「。」を、塊の終わりとして見ない"],
 ];
 
 const run = (lint, files) => spawnSync(process.execPath, [path.join(TOOLS, `lint-${lint}.mjs`), ...files], { encoding: "utf8" });

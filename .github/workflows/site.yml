@@ -1,4 +1,4 @@
-# 公開サイト（pleiad.dev。site/）の確かめ。英語の辞書の突き合わせ・組み立て・デザインの決まり（枠線・動き・文言）の lint。
+# 公開サイト（pleiad.dev。site/）の確かめ。英語の辞書の突き合わせ・組み立て・デザインの決まり（枠線・動き・文言・文の終わり）の lint。
 # lint の中身は site/tools/lint-*.mjs。lint-negative.mjs は、lint が違反を本当に拾うことを見本（site/tools/fixtures/）で確かめる。
 # リリースの ci-gate（scripts/release-ci-gate.mjs）が見るのは test.yml だけなので、このワークフローはリリースを待たせない。
 name: site
@@ -45,5 +45,7 @@ jobs:
         run: node site/tools/lint-motion.mjs
       - name: 文言の決まり
         run: node site/tools/lint-words.mjs
+      - name: 文の終わりの決まり
+        run: node site/tools/lint-ending.mjs
       - name: lint が違反を拾うことの確かめ
         run: node site/tools/lint-negative.mjs

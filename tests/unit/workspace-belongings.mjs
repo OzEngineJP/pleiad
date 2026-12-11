@@ -458,16 +458,18 @@ export default async function (t) {
     const everyone = narrowNotifications(freshInbox, async () => true);
     const midSeq = freshInbox.list({ limit: 100 }).items[60].seq;
     const sameAsRaw = [];
-    for (const filter of [undefined, 'all', 'wait', 'mention', 'bogus']) {
+    for (const filter of [undefined, 'all', 'wait', 'mention', 'done', 'bogus']) {
       for (const limit of [undefined, 1, 7, 50, 100, 500, 0]) {
         for (const before of [undefined, midSeq, 1, 999999]) {
-          const args = { ...(filter !== undefined ? { filter } : {}), ...(limit !== undefined ? { limit } : {}), ...(before !== undefined ? { before } : {}) };
+         for (const unread of [undefined, true]) {
+          const args = { ...(filter !== undefined ? { filter } : {}), ...(limit !== undefined ? { limit } : {}), ...(before !== undefined ? { before } : {}), ...(unread ? { unread } : {}) };
           const a = JSON.stringify(await everyone.list(args)), b = JSON.stringify(freshInbox.list(args));
           if (a !== b) sameAsRaw.push(`${JSON.stringify(args)}\n  ${a.slice(0, 200)}\n  ${b.slice(0, 200)}`);
+         }
         }
       }
     }
-    t.ok('narrowNotifications.list: 全部見える判定なら、元の受信箱の list と同じ答え（filter・limit・before の組み合わせ 140 通り。items・hasMore・unread・waiting）', sameAsRaw.length === 0, sameAsRaw.slice(0, 2).join('\n'));
+    t.ok('narrowNotifications.list: 全部見える判定なら、元の受信箱の list と同じ答え（filter・limit・before・unread の組み合わせ 336 通り。items・hasMore・unread・waiting）', sameAsRaw.length === 0, sameAsRaw.slice(0, 2).join('\n'));
     t.ok('narrowNotifications.counts: 全部見える判定なら、元の受信箱の件数と同じ', JSON.stringify(await everyone.counts()) === JSON.stringify(freshInbox.counts()));
 
     // 一部だけ見える判定: 見える行だけが新しい順に過不足なく並び、件数は見える行から数える（頁・種類の絞り込みの外の行も数に入る）

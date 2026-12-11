@@ -740,7 +740,7 @@
       "files": "ファイル", "attachments": "添付", "drafts": "下書き", "todoLists": "ToDo リスト", "todoBoards": "ToDo ボード",
       "browser": "ブラウザー", "computer": "コンピューターの操作", "shell": "シェル", "context": "プラグイン", "mcp": "MCP", "hooks": "Hooks",
       "endpoints": "接続先", "compatEndpoints": "互換の接続先", "apiKeys": "API キー", "secrets": "秘密情報と変数",
-      "notifications": "受信トレイ", "notify": "通知", "remote": "リモート", "plus": "Pleiad Plus", "voice": "通話", "call": "チャンネルの通話", "probe": "検査"
+      "notifications": "受信トレイ", "notify": "通知", "remote": "リモート", "plus": "Pleiad Plus", "voice": "通話", "call": "チャンネルの通話", "callPages": "通話の記録", "probe": "検査"
     },
     "todoLists": {
       "catalog": {"summary": "独立した ToDo リストの一覧を表示"},
@@ -1213,6 +1213,8 @@
       "CALL_PEER_GONE": "相手「{{id}}」は、この通話にいません。",
       "CALL_SHARE_BUSY": "ほかの人が画面を共有しています。画面共有は 1 度に 1 人です。",
       "CALL_BAD_SIGNAL": "通話の合図の形が正しくありません（{{reason}}）。",
+      "CALL_PAGES_POLICY_DENIED": "チャンネル「{{id}}」の組織の通話をページに残すかは、組織の owner・admin だけが変えられます（組織のチャンネルだけ）。",
+      "CALL_PAGES_UNAVAILABLE": "このホストには「この PC」のページが無いため、通話をページに残せません。",
       "HIDDEN_CONVERSATION": "この会話（心拍・記憶の整理の隠れた会話）からは、チャンネルへ書けません。",
       "THREAD_SUPERSEDED": "このスレッドの会話は、今の会話（{{current}}）に替わりました。このスレッドへの発言は今の会話が行うので、この会話からは書けません。ほかのチャンネル・スレッドへは書けます。",
       "CHANNEL_NAME_TAKEN": "チャンネル名「{{name}}」はすでに使われています（アーカイブしたものを除く）。",
@@ -1541,6 +1543,37 @@
       },
       "rooms": {
         "summary": "入れるチャンネルの、今の通話の人数と画面共有の有無を返す。"
+      },
+      "ended": {
+        "summary": "自分が入った、終わった通話の控え（チャンネル・書き起こしのスレッド・始まりと終わり・ページに残すか）を新しい順に返す。",
+        "since": "この時刻（ミリ秒）より後に終わった通話だけ"
+      },
+      "pagesPolicy": {
+        "summary": "組織のチャンネルの、終わった通話を入った人のページに残すか（組織の決まり）と、自分が変えられるかを返す。",
+        "channelId": "組織のチャンネルの id"
+      },
+      "setPagesPolicy": {
+        "summary": "組織の終わった通話を、入った人のページに残すかを決める（組織の owner・admin だけ）。",
+        "channelId": "組織のチャンネルの id",
+        "keep": "残すなら true、残さないなら false"
+      },
+      "transcript": {
+        "summary": "自分が入った、終わった通話の書き起こしの投稿（話した人・通話の始まりからの時間・文）を返す。システムの行・画面共有の印・消した投稿は除く。",
+        "callId": "通話の id（call.ended の calls[].callId）"
+      }
+    },
+    "callPages": {
+      "save": {
+        "summary": "終わった通話の書き起こしを、この PC の「通話の記録」のページに写す（1 つの通話に 1 ページ。既にあれば行だけを投稿に合わせ直す）。組織が止めた通話・設定で OFF の間は作らない。",
+        "hostId": "通話のホスト（スレッドを開く先）",
+        "call": "通話の控え（call.ended の calls[] とチャンネルの名前）",
+        "selfId": "自分の id（call.transcript の selfId）",
+        "selfName": "自分の名前（自分の行の話し手の名前）",
+        "posts": "書き起こしの投稿（call.transcript の posts）"
+      },
+      "info": {
+        "summary": "通話を写したこの PC のページ（ページの id・見出し・チャンネル・スレッド）を返す。",
+        "callIds": "通話の id の一覧"
       }
     },
     "settings": {
@@ -1646,9 +1679,9 @@
       "status": { "summary": "通知の状態（この PC の種類ごとのオン・オフ、中継への接続、ペアリング済みのスマホの数と止めている数）。端末の一覧は返さない。" }
     },
     "notifications": {
-      "list": { "summary": "通知の一覧（あなた待ち・失敗・完了・@あなた。新しい順）。通知ボタンの面と同じ。件数（未読・あなた待ち）も返す。", "filter": "絞り込み。all（すべて）・wait（あなた待ち）・mention（@あなた）。", "before": "この seq より前の分（次のページ。items の seq）。", "limit": "返す件数（既定 50、最大 100）。" },
+      "list": { "summary": "通知の一覧（あなた待ち・失敗・完了・@あなた。新しい順）。通知ボタンの面と同じ。件数（未読・あなた待ち）も返す。", "filter": "絞り込み。all（すべて）・wait（あなた待ち）・mention（@あなた）・done（完了と失敗）。", "unread": "true なら未読の行だけ。", "q": "検索語。空白で分けた語が全部入る行だけ（題・チャンネル名・スレッド名・相手の名前。投稿の本文は見ない）。", "before": "この seq より前の分（次のページ。items の seq）。", "limit": "返す件数（既定 50、最大 100）。" },
       "count": { "summary": "通知の未読の件数と、未読のあなた待ちの件数（ベルのボタンの数）。" },
-      "waits": { "summary": "決着していないあなた待ちの全部（新しい順）。入力欄の上の「あなた待ち」・脇の ◆・ToDo の ◆・ベルの「あなた待ち」と同じ元。行の wait に、答え方（approval・form・text）・場所・質問した発言（askedIn）・元（カードか ToDo の項目）を持つ。waiting は件数。", "known": "前に受け取った items の id（決着した分を settled に、決着の言葉と一緒に返す。決着の印を一覧に出すため）。" },
+      "waits": { "summary": "決着していないあなた待ちの全部（新しい順）。入力欄の上の「あなた待ち」・脇の ◆・ToDo の ◆・通知の画面の「あなた待ち」と同じ元。行の wait に、答え方（approval・form・text）・場所・質問した発言（askedIn）・元（カードか ToDo の項目）を持つ。waiting は件数。", "known": "前に受け取った items の id（決着した分を settled に、決着の言葉と一緒に返す。決着の印を一覧に出すため）。" },
       "dismiss": { "summary": "文字の質問（人の返事を待つ ToDo の項目）を、答えずにあなた待ちから外す。その項目の返事待ちも外れる。承認・カードの質問は外せない（カードで答えたときだけ消える）。", "id": "あなた待ちの通知の id（notifications.waits の items の id）。" },
       "markRead": { "summary": "通知を既読にする（id を渡すか、all で全部）。通知が指す会話・チャンネル・スレッドの既読も、その通知の時刻まで進む。通知は消えない。", "ids": "既読にする通知の id（最大 200 件）。", "all": "全部を既読にするか。通知の無い未読も含め、見える会話・チャンネル・スレッドをすべて既読にする。" }
     },
@@ -2415,7 +2448,13 @@
     },
     "personaUpdated": "あなたの人格の指示が更新されました。この会話の始めに渡した人格・使い方の指示に代わって、これ以降は次の指示に従う:\n{{persona}}",
     "childHostsFailed": "{{bot}} の「子にも許可」を設定できなかったため、応答を始めませんでした: {{error}}",
-    "turn": { "failed": "失敗しました: {{error}}" }
+    "turn": { "failed": "失敗しました: {{error}}" },
+    "call": { "ended": "通話が終わりました · {{minutes}} 分", "endedNotKept": "通話が終わりました · {{minutes}} 分 · 組織の決まりでページには残さない" }
+  },
+  "callPages": {
+    "parent": "通話の記録",
+    "title": "{{channel}}の通話 {{date}} {{time}}",
+    "channel": "チャンネル"
   },
   "brain": {
     "turn": { "own": "自分の番", "human": "人の返事待ち", "task": "子の作業待ち", "time": "時刻待ち" },

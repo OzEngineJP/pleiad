@@ -12,6 +12,7 @@ export const DEFAULTS = Object.freeze({
   ttsModel: 'qwen/qwen3-tts-1.7b',                      // 読み上げ。日本語の声（ono_anna）があり ZDR の提供元（Together）がある。PCM 24kHz、最初の音まで約 1.3 秒
   ttsVoice: 'ono_anna',
   language: 'auto',                                     // auto は画面の言語（ja・en）。聞き取りの言語の指定
+  callPages: true,                                      // 終わった通話をページに残す（この PC › 通話の記録。core/call/pages.mjs）
 });
 
 /** 区切り（まとめ待ち）の長さ（ms）。最後の声から数える。標準は考えながら話す人が 1 通にまとまる長さ（docs/specs/web.md「まとめ待ち」） */
@@ -70,6 +71,9 @@ export function normalizeVoiceSettings(raw, { strict = false } = {}) {
   }
   if (Object.hasOwn(src, 'language') && src.language !== undefined) {
     if (src.language === 'auto' || (typeof src.language === 'string' && LANG.test(src.language))) out.language = src.language; else bad('language', 'format');
+  }
+  if (Object.hasOwn(src, 'callPages') && src.callPages !== undefined) {
+    if (typeof src.callPages === 'boolean') out.callPages = src.callPages; else bad('callPages', 'format');
   }
   return out;
 }

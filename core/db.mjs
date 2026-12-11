@@ -824,6 +824,14 @@ export function notificationTable(db) {
   ensureLateTables(db);
   /** kinds が空なら全部。['a','b'] → "AND kind IN (?,?)" */
   const kindClause = (kinds) => (kinds?.length ? ` AND kind IN (${kinds.map(() => '?').join(',')})` : '');
+  // 検索語（空白で分けた各語）。画面に出る文字列（題・チャンネル名・スレッド名・相手の名前）のどれかに、全部の語が入る行だけ。投稿の本文は読まない
+  const SEARCH_FIELDS = ['title', 'channelName', 'threadTitle', 'actor.name'];
+  const likeEscape = (s) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+  const textClause = (terms) => {
+    if (!terms?.length) return { sql: '', args: [] };
+    const one = `(${SEARCH_FIELDS.map((f) => `COALESCE(json_extract(data, '$.${f}'), '') LIKE ? ESCAPE '\\'`).join(' OR ')})`;
+    return { sql: terms.map(() => ` AND ${one}`).join(''), args: terms.flatMap((t) => SEARCH_FIELDS.map(() => `%${likeEscape(t)}%`)) };
+  };
   // 受け手（第 2 段 A4）。null = ホストのオーナー: ほかの人宛ての @ の行・通話の始まりの行（kind 'mention'・'call' で data.recipientUid がある行）を除く。
   // uid = その人宛ての行だけ。オーナーの行の並び・数・既読は、人宛ての行が無い間は今までと同じ
   const recipientClause = (uid) => (uid
@@ -837,10 +845,11 @@ export function notificationTable(db) {
       return Number(r.changes) > 0;
     },
     /** 載せた順の逆（新しいものが先）。before は seq（それより前だけ）。kinds で種類を絞る */
-    list({ kinds = null, before = null, limit = 50, recipientUid = null } = {}) {
+    list({ kinds = null, before = null, limit = 50, recipientUid = null, unread = false, terms = null } = {}) {
       const to = recipientClause(recipientUid);
-      const sql = `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE 1 = 1${kindClause(kinds)}${to.sql}${before ? ' AND seq < ?' : ''} ORDER BY seq DESC LIMIT ?`;
-      return db.prepare(sql).all(...(kinds ?? []), ...to.args, ...(before ? [before] : []), limit).map(notificationRow);
+      const text = textClause(terms);
+      const sql = `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE 1 = 1${kindClause(kinds)}${to.sql}${unread ? ' AND read_at IS NULL' : ''}${text.sql}${before ? ' AND seq < ?' : ''} ORDER BY seq DESC LIMIT ?`;
+      return db.prepare(sql).all(...(kinds ?? []), ...to.args, ...text.args, ...(before ? [before] : []), limit).map(notificationRow);
     },
     get(id) { const r = prepared(db, `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE id = ?`).get(id); return r ? notificationRow(r) : null; },
     byDedupeKey(key) { const r = prepared(db, `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE dedupe_key = ?`).get(key); return r ? notificationRow(r) : null; },

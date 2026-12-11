@@ -366,7 +366,7 @@ test('a list row can pass the destination host to the route change, and omits it
   expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'chats', path: ['s_plain'] });
 });
 
-// 見出しのアイコンのボタン（ベル・一覧を閉じる）は、印の svg をボタンの直下に置く。span で包むと字の行の下の線に乗り、
+// 見出しのアイコンのボタン（一覧を閉じる。通知のベルは無く、通知はレールの画面）は、印の svg をボタンの直下に置く。span で包むと字の行の下の線に乗り、
 // 題の字より 2〜3px 上に見える（React へ移したときに一度戻った。12-02 のオーナーの報告）
 test('the list header icon buttons hold their icons directly, so they line up with the title', () => {
   const { props, update } = renderFrame({ plus: signedIn });
@@ -374,7 +374,7 @@ test('the list header icon buttons hold their icons directly, so they line up wi
     update({ plus: signedIn, route: { area, path: area === 'settings' ? ['setup'] : [] } });
     const header = props.outlets.header.querySelector('header')!;
     const buttons = [...header.querySelectorAll('.btn-icon')];
-    expect(buttons.map(button => button.id)).toEqual(['notifBell', 'closeSidebar']);
+    expect(buttons.map(button => button.id)).toEqual(['closeSidebar']);
     for (const button of buttons) {
       const icons = [...button.querySelectorAll('svg')];
       expect(icons.length).toBeGreaterThan(0);

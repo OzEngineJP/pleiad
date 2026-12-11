@@ -21,7 +21,7 @@
 //
 //   createNotifications({ dataDir, emit, now }) → Notifications
 //     add({ kind, dedupeKey, at, sessionId?, channelId?, viewing?, data }): 行 | null     … null は重複・上限外。新しく載せたら notificationsChanged を出す
-//     list({ filter?, before?, limit? }): { items, unread, waiting, hasMore }
+//     list({ filter?, before?, limit?, unread?, q? }): { items, unread, waiting, hasMore }（unread: 未読だけ。q: 空白で分けた語が全部入る行だけ）
 //     counts(): { unread, waiting }
 //     markRead({ ids?, all? }): { changed }
 //     markSession(sessionId, upTo, kinds?)・markChannel(channelId, upTo, threadId?)  … 会話・投稿一覧・スレッドの既読に合わせる
@@ -62,8 +62,20 @@ export const NOTIFICATION_MAX = 200;
 export const NOTIFICATION_KEEP_MS = 30 * DAY;
 export const NOTIFICATION_PAGE = 50;
 export const NOTIFICATION_PAGE_MAX = 100;
-/** 絞り込み → 種類 */
-const FILTERS = { all: null, wait: ['wait'], mention: ['mention'] };
+/** 絞り込み → 種類。「あなた待ち」（wait）の判定は、ここ（絞り込み）と counts().waiting（core/db.mjs の notifications.counts）の 2 点だけで、
+ *  画面（通知の絞り込みと ◆）は notifications.list / count だけを読み、自前で判定しない。入力欄の上の「あなた待ち」の一覧（開いた待ちの 1 つの元）が
+ *  main に入ったら、この 2 点をその元の読み出しに置き換える（画面側は変えない） */
+const FILTERS = { all: null, wait: ['wait'], mention: ['mention'], done: ['done', 'failed'] };
+/** 検索語の上限（空白で分けた語の数・1 語の字数・全体の字数）。通知の一覧の検索は、画面に出る文字列だけを見る */
+const SEARCH_TERMS_MAX = 8;
+const SEARCH_LENGTH_MAX = 120;
+export const searchTerms = (q) => (typeof q === 'string' ? q.slice(0, SEARCH_LENGTH_MAX).split(/\s+/).filter(Boolean).slice(0, SEARCH_TERMS_MAX) : []);
+/** 公開の行が、検索語の全部を画面に出る文字列（題・チャンネル名・スレッド名・相手の名前）のどこかに含むか（大文字小文字は区別しない。DB の絞り込みと同じ答え） */
+export function matchesSearch(row, terms) {
+  if (!terms?.length) return true;
+  const text = [row.title, row.channelName, row.threadTitle, row.actor?.name].filter((s) => typeof s === 'string').join('\n').toLowerCase();
+  return terms.every((t) => text.includes(t.toLowerCase()));
+}
 
 const clip = (s, n) => [...String(s ?? '').replace(/\s+/g, ' ').trim()].slice(0, n).join('');
 // recipientUid・answeredBy は人ごとの形（第 2 段 A3）。行の data の JSON に置くので、前の版は知らないキーとして読み飛ばす
@@ -162,16 +174,16 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
     },
 
     /** recipientUid: 受け手（第 2 段 A4。省けばホストのオーナー。ほかの人宛ての @ の行は出さない） */
-    list({ filter = 'all', before = null, limit = NOTIFICATION_PAGE, recipientUid = null } = {}) {
+    list({ filter = 'all', before = null, limit = NOTIFICATION_PAGE, recipientUid = null, unread = false, q = null } = {}) {
       const kinds = Object.hasOwn(FILTERS, filter) ? FILTERS[filter] : null;
       const size = Math.min(Math.max(Math.trunc(limit) || NOTIFICATION_PAGE, 1), NOTIFICATION_PAGE_MAX);
       const uid = uidOf(recipientUid);
-      const rows = open().list({ kinds, before: Number.isFinite(before) ? before : null, limit: size + 1, recipientUid: uid });
+      const rows = open().list({ kinds, before: Number.isFinite(before) ? before : null, limit: size + 1, recipientUid: uid, unread: unread === true, terms: searchTerms(q) });
       return { items: rows.slice(0, size).map(publicRow), hasMore: rows.length > size, ...counts(uid) };
     },
     counts,
     /**
-     * 決着していないあなた待ちの全部（入力欄の上の一覧・脇の ◆・ToDo の ◆・ベルの「あなた待ち」の 1 つの元）。新しいものが先。
+     * 決着していないあなた待ちの全部（入力欄の上の一覧・脇の ◆・ToDo の ◆・通知の画面の「あなた待ち」の 1 つの元）。新しいものが先。
      * waiting は items の数（counts().waiting と同じ数え方）
      */
     waits({ recipientUid = null } = {}) {

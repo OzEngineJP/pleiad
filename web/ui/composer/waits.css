@@ -1,6 +1,6 @@
 /* 入力欄の上の「あなた待ち」（web/ui/composer/WaitsBar.tsx。承認済みのモック temporary/mockups/waiting-for-you）
    - 帯の札（.wbar）: 入力欄の上の段（.context-strip）の左。段の頭に入る .wbar-slot（order:-1）の中
-   - 一覧（.wl）: @ の候補（.mention-list）と同じ浮く層・同じ面。行はベルの行と同じ題・場所・時刻
+   - 一覧（.wl）: @ の候補（.mention-list）と同じ浮く層・同じ面。行は通知の画面の行と同じ題・場所・時刻
    - 詳細（.wd）: PC は入力欄の右上に浮く小窓（.pop）、スマホは上から下りるシート（.top）
    出入りの動き（出る・消える）は web/motion.mjs。ここは数の入れ替え・◆ の弾み・行を畳む動きだけ */
 

@@ -11,7 +11,9 @@ type PaintPost<P> = (node: HTMLDivElement, post: P) => QuotePlacement | HTMLElem
 // parts: 使用量の上限の知らせの文（地の文と、ロゴつきの値）。logo はエージェントのロゴの要素を作る関数（web/side.mjs の agentLogo）。
 // trace: チャットの設定の跡と同じ小さい行（時刻は右端）
 type SystemPart = string | { logo?: string; value: string };
-type SystemPost = { text: string; time?: string; parts?: SystemPart[]; logo?: (id: string) => HTMLElement; trace?: boolean };
+// saved: 通話の終わりの行の下の「開く」の行（自分の PC に写したページ。web/call/pages.mjs）
+type SavedPage = { title: string; where: string; openLabel: string; open: () => void };
+type SystemPost = { text: string; time?: string; parts?: SystemPart[]; logo?: (id: string) => HTMLElement; trace?: boolean; saved?: SavedPage };
 type Rows<P extends Post> = {
   posts?: P[];
   older?: string;
@@ -32,6 +34,14 @@ function SystemText({ system }: { system: SystemPost }) {
   if (!system.parts) return <span className={system.trace ? 'th-sys-text' : undefined}>{system.text}</span>;
   return <span className="th-sys-text">{system.parts.map((part, i) => typeof part === 'string' ? part
     : <b key={`${i}:${part.logo ?? ''}`} className="st-v">{part.logo && system.logo && <Logo id={part.logo} make={system.logo} />}{part.value}</b>)}</span>;
+}
+
+function SavedRow({ saved }: { saved: SavedPage }) {
+  return <div className="th-saved">
+    <span className="th-saved-pg"><svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h10l6 6v10H4zM14 4v6h6" /></svg></span>
+    <span className="th-saved-t"><b>{saved.title}</b><span>{saved.where}</span></span>
+    <Button className="btn btn-primary" onClick={saved.open}>{saved.openLabel}</Button>
+  </div>;
 }
 
 function PostBody<P extends Post>({ post, nodes, paint, repaints, unpainted, system }: {
@@ -62,11 +72,16 @@ function PostBody<P extends Post>({ post, nodes, paint, repaints, unpainted, sys
     <SystemText system={system} />
     {system.time && <span className="th-sys-when">{system.time}</span>}
   </div>;
-  if (system) return <div ref={ref} className="th-sys" data-post-id={post.id}>
-    {system.time ? <span className="th-sys-sq" /> : <span className="th-sys-mark">–</span>}
-    <SystemText system={system} />
-    {system.time && <span className="th-sys-when">· {system.time}</span>}
+  const line = <>
+    {system?.time ? <span className="th-sys-sq" /> : <span className="th-sys-mark">–</span>}
+    {system && <SystemText system={system} />}
+    {system?.time && <span className="th-sys-when">· {system.time}</span>}
+  </>;
+  if (system?.saved) return <div ref={ref} className="th-sys-call" data-post-id={post.id}>
+    <div className="th-sys">{line}</div>
+    <SavedRow saved={system.saved} />
   </div>;
+  if (system) return <div ref={ref} className="th-sys" data-post-id={post.id}>{line}</div>;
   // Plus B owns the contents of this row, including the inline message controls.
   return <div ref={ref} tabIndex={-1}>
     {placement && createPortal(<ThreadReplyQuote {...placement} />, placement.before.parentElement!)}

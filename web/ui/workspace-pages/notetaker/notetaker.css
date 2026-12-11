@@ -4,6 +4,12 @@
 .nt-title{flex:0 1 auto;min-width:0;width:auto;field-sizing:content;max-width:100%;padding:0;border:0;outline:none;background:transparent;font:inherit;font-weight:600;font-size:var(--fs-title);line-height:1.35;color:var(--ink-strong);text-overflow:ellipsis}
 .nt-title::placeholder{color:var(--ink-weak);font-weight:400}
 .nt-when{color:var(--ink-weak);font-size:var(--fs-ui);font-variant-numeric:tabular-nums;white-space:nowrap}
+/* 通話から写したブロック（モックの 11）: 頭のチャンネルの印（押すとスレッド）と、bot の話し手の顔 */
+.nt-sub{display:inline-flex;align-items:center;gap:var(--sp-1);min-width:0}
+.nt-src{min-height:calc(var(--hit) - 6px);padding:0 var(--sp-2) 0 6px;font-size:var(--fs-ui);color:var(--ink-weak)}
+.nt-src:hover{color:var(--ink)}
+.nt-src .wp-icon{width:var(--icon-s);height:var(--icon-s)}
+.nt-who .nt-bot{display:inline-flex;vertical-align:-3px;margin-inline-end:3px}
 .nt-bar{display:flex;align-items:center;gap:var(--sp-1) var(--sp-2);flex-wrap:wrap;margin-top:var(--sp-1)}
 .nt-tabs{display:flex;align-items:center;gap:var(--sp-1);min-width:0}
 .nt-tab{display:inline-flex;align-items:center;flex:none;min-height:var(--hit);padding-inline:var(--sp-2);border-radius:var(--r-pill);background:transparent;font-size:var(--fs-ui);color:var(--ink);white-space:nowrap;cursor:pointer;transition:background var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
@@ -117,6 +123,8 @@ input.nt-in::placeholder{color:var(--ink-weak);font-weight:400}
   .nt-head{flex-wrap:wrap}
   .nt-title{flex:1 1 0}
   .nt-when{order:3;flex-basis:100%;margin-top:-2px}
+  .nt-sub{order:3;flex-basis:100%;margin-top:-2px}
+  .nt-sub .nt-when{order:0;flex-basis:auto;margin-top:0}
   .nt-ln{display:block;padding-block:4px}
   .nt-ln>.nt-ts,.nt-ln>.nt-who{display:inline-block;vertical-align:baseline;margin-inline-end:var(--sp-2);padding:0}
   button.nt-who{max-width:12em}

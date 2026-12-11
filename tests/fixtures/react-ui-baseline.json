@@ -588,7 +588,7 @@
     "web/ui/data/session-settings.mjs dom innerHTML": 2,
     "web/ui/data/session-settings.mjs dom querySelector": 2,
     "web/ui/data/session-settings.mjs dom replaceChildren": 6,
-    "web/ui/entry.tsx dom createDocumentFragment": 13,
+    "web/ui/entry.tsx dom createDocumentFragment": 12,
     "web/ui/entry.tsx dom querySelectorAll": 1,
     "web/ui/frame/PlusEntrance.tsx dom createElement": 1,
     "web/ui/frame/PlusEntrance.tsx dom document.body": 1,

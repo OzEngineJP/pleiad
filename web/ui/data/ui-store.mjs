@@ -19,7 +19,10 @@ export function createUiStore() {
     header: { id: null, title: '', titleStatus: null, busy: false, suggest: true, unsent: false },
     origin: '',
     forkPending: null,
-    notificationInbox: { unread: 0, waiting: 0, open: false, items: [], hasMore: false, filter: 'all' },
+    notificationInbox: {
+      unread: 0, waiting: 0, items: [], hasMore: false, filter: 'all', unreadOnly: false, query: '',
+      loaded: false, loading: false, loadingMore: false, failed: false, active: false,
+    },
     openWaits: { items: [], waiting: 0, loaded: false },
     resumeStrip: { visible: false, text: '', failed: false, canResume: false, busy: false },
     connectionNotice: { kind: 'hidden' },
