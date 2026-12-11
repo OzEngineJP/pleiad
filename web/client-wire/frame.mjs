@@ -61,7 +61,11 @@ export function wireFrame() {
   }));
   app.settingsOperations = createSettingsOperations(app.requestHost);
   app.hostStartup = createHostStartupOperations({ request: app.localRequestHost, transport: app.transport, hostConnections: app.hostConnections });
-  app.conversationSupport = createConversationSupportOperations(app.requestHost);
+  // 書く操作（子の止め・取り消し・やり直し・既読）は会話のホストを宛先に付ける（ほかのホストの会話の操作を手元へ送らない）
+  app.conversationSupport = createConversationSupportOperations(app.requestHost, {
+    knownHostOf: (sessionId) => app.hostRouter?.knownHostOfSession(sessionId) ?? null,
+    currentHostId: () => app.hostRouter?.currentHostId ?? 'local',
+  });
   // 発言へのリンクと引用カード（web/message-refs.mjs）。中身はこの PC のサーバーから読み、押すとアプリの中で移る。
   // ほかの PC の会話・チャンネルを見ている間はリンクにしない（住所がこの PC の id を指してしまう）。
   // Plus のブラウザーではリンクに今のワークスペース（?workspace=）を入れ、開いた側がそのワークスペースで探す

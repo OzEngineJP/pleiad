@@ -13,7 +13,7 @@ import { ConnectorsFailure, type ConnectorsFailureProps } from './ConnectorsFail
 import { SecretRequestContents } from './SecretRequestCard';
 import { TimelineEvent, type TimelineEventData } from './TimelineEvent';
 import { QuestionCardContents } from './QuestionCard';
-import { ActionApprovalContents, ComputerApprovalBody, HostApprovalNotice, InlinePermissionContents, PermissionCardContents, SettingApprovalBody } from './PermissionCard';
+import { ActionApprovalContents, ComputerApprovalBody, HostApprovalNotice, InlinePermissionContents, OthersApprovalNotice, PermissionCardContents, SettingApprovalBody } from './PermissionCard';
 import { BrowserHandoffContents, ChromeWaitContents } from './BrowserHandoffCard';
 import { ComputerWait, ToolComputerActions, ToolInput, ToolInputDetails, ToolInputJson, ToolLoadNote, ToolResultContents,
   ToolResultFiles, ToolResultImage, ToolResultReason } from './ToolLog';
@@ -455,6 +455,10 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
     hostApproval(target: HTMLElement) {
       const paint = projector(target);
       return (props: ComponentProps<typeof HostApprovalNotice>) => paint(<HostApprovalNotice {...props} />);
+    },
+    othersApproval(target: HTMLElement) {
+      const paint = projector(target);
+      return (props: ComponentProps<typeof OthersApprovalNotice>) => paint(<OthersApprovalNotice {...props} />);
     },
     actionApproval(target: HTMLElement) {
       const paint = projector(target);

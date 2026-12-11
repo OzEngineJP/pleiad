@@ -49,7 +49,8 @@ function announce(text) {
  * @param {() => object} h.editor 入力欄の編集欄（createMarkdownEditor の戻り）
  * @param {(base: object) => object} h.entry 1 件を、ホストの送信中の一覧（uploads）に入れて返す。base は { id, name, size, file?, import?: { url, host } }
  * @param {(u: object) => string|null} h.bucketOf 置き場の分け先（会話の id・チャンネルの id）
- * @param {(u: object) => string|null} [h.hostOf] 置き場の分け先が無いとき（新しい会話の下書き）に取り込むホスト
+ * @param {(u: object) => string|null} [h.hostOf] 置き場の分け先が無いとき（新しい会話の下書き）に取り込むホスト。
+ *   1 件が自分の置き場のホスト（u.hostId。ほかのホストのチャンネルで h.entry が付ける）を持てば、そちらを使う
  * @param {(u: object) => Promise<boolean>} h.uploadFile data: の画像を、ファイルの添付として送る（ホストの runUpload。届いたら true）
  * @param {(u: object, r: object) => Promise<void>} h.finished 取れた（r は { path, bytes, kind, mime, name }）。添付に加えて札をパスの札に替える
  * @param {(u: object) => void} h.dropped 札が外れた。一覧から外して描き直す
@@ -94,7 +95,8 @@ export function createPasteImages(h) {
     let r = null;
     try {
       const sessionId = h.bucketOf(u) ?? null;
-      const hostId = sessionId ? null : h.hostOf?.(u) ?? null;
+      // 宛先のホスト: ほかのホストのチャンネルはそのホスト（u.hostId）、新しい会話の下書きは会話を作るホスト（会話は会話のホストへ送るので null）
+      const hostId = u.hostId ?? (sessionId ? null : h.hostOf?.(u) ?? null);
       r = await operations.importImage({ url: u.import.url, sessionId, name: u.name, importId: u.id, ...(hostId && hostId !== 'local' ? { hostId } : {}) });
     } catch { /* 取れなかった。理由は出さない */ }
     if (u.cancelled || u.gone) return settle(batch, false);

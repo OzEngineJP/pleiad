@@ -112,6 +112,8 @@ export function createRoutineSheet(host, { onClose }) {
 
 function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, channelId, botId, done }) {
   let isNew = !routine;
+  // 「bot を使う」の確認は、ルーティンを置くホストの設定で（ほかのホストのルーティンで、この PC の bot を ON にしない）
+  const enablement = () => (host.botEnablementOn ? host.botEnablementOn(hostId) : host.botEnablement);
   const botOf = (id) => bots.find((b) => b.id === id) ?? null;
   const channelOptions = () => {
     const live = sideChannels(channels).filter((c) => !c.archivedAt);
@@ -551,7 +553,7 @@ function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, 
 
   async function save() {
     if (busy || !valid()) return;
-    if (!D.id && host.botEnablement && !await host.botEnablement.request(saveBtn)) return;
+    if (!D.id && enablement() && !await enablement().request(saveBtn)) return;
     setBusy(true);
     try {
       const wasTrial = tempCreated;
@@ -577,7 +579,7 @@ function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, 
 
   async function tryRun() {
     if (busy || !valid()) return;
-    if (host.botEnablement && !await host.botEnablement.request(document.activeElement)) return;
+    if (enablement() && !await enablement().request(document.activeElement)) return;
     setBusy(true);
     tried = true;
     res.replaceChildren(runMark(t('channels:feed.state.working')), document.createTextNode(t('channels:routines.try.running')));
