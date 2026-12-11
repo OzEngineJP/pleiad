@@ -124,6 +124,19 @@ export default async function (t) {
     await sources.observe({ type: 'channelPost', op: 'edit', post: { id: 'p_h0', channelId: 'c_dev', threadId: 'p_root', author: { kind: 'human' }, text: '直し' } });
     await flush();
     t.ok('投稿の直しは発言ではない（消えない）', Boolean(rowOf((r) => r.id === textT.id)));
+    // 答えた人は受け手本人だけ: 組織のチャンネルのメンバー（uid のある人）の発言では、オーナー宛ての文字の質問は消えず、ToDo の返事待ちも外さない
+    await sources.todoWaits([w('todo_t', 'bot', { scope: { kind: 'bot', id: 'b_kit' } }), w('todo_m', 'other', { waitingAt: 4 })]);
+    const textM = rowOf((r) => r.wait.source.todo?.id === 'todo_m');
+    cleared.length = 0;
+    await sources.observe({ type: 'channelPost', op: 'add', post: { id: 'p_m1', channelId: 'c_dev', threadId: 'p_root', author: { kind: 'human', uid: 'u_member_1' }, text: '見ました' } });
+    await flush();
+    await sources.humanSaid({ place: 's/other', text: 'メンバーの発言', answeredIn: 's/other/m-m1', byUid: 'u_member_1' });
+    await sources.humanSaid({ place: 's/third', text: `これ ${ORIGIN}/#pleiad/chats/other?msg=u-other`, answeredIn: 's/third/m-m2', byUid: 'u_member_1' });
+    t.ok('メンバーが同じスレッド・同じ会話に発言しても、リンクで指しても、オーナー宛ての文字の質問は残る', Boolean(rowOf((r) => r.id === textT.id)) && Boolean(rowOf((r) => r.id === textM?.id))
+      && inbox.settled([textT.id, textM?.id]).length === 0, JSON.stringify(inbox.settled([textT.id, textM?.id]).map((r) => r.wait)));
+    t.ok('メンバーの発言では ToDo の返事待ち（humanWaiting）も外さない', !cleared.includes('todo_t') && !cleared.includes('todo_m'), JSON.stringify(cleared));
+    await sources.humanSaid({ place: 's/other', text: '了解', answeredIn: 's/other/m-o1' });
+    t.ok('オーナーが同じ会話で発言すれば消える', inbox.settled([textM.id])[0]?.wait.outcome === 'answered' && cleared.includes('todo_m'));
     await sources.observe({ type: 'channelPost', op: 'add', post: { id: 'p_h1', channelId: 'c_dev', threadId: 'p_root', author: { kind: 'human' }, text: 'OK です' } });
     await flush();
     t.ok('同じスレッドに人が投稿すると回答済み（answeredIn は投稿）', inbox.settled([textT.id])[0]?.wait.outcome === 'answered' && inbox.settled([textT.id])[0].wait.answeredIn === 'c/c_dev/p_root/p_h1');

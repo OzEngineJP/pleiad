@@ -22,15 +22,16 @@
 //     todoWaits(waits)                                         … ToDo の人の返事待ち（core/todos.mjs の humanWaits の形）に、あなた待ちの行をそろえる。
 //                                                                起動時と ToDo の変更のたびに呼ぶ。呼び出しは順に 1 つずつ流す
 //     adoptTodoWaits(adopt)                                    … 前の版が起動時に古い返事待ちへ載せた行を消す（最初の todoWaits の前に 1 回。同期）
-//     humanSaid({ place, text, answeredIn })                   … 人が会話へ送った（サーバーの sendMessage）・投稿した（observe の人の投稿）。同じ場所と、
-//                                                                発言のリンクが指す（askedIn）文字の質問を 'answered' で決着させ、ToDo の返事待ちを外す
+//     humanSaid({ place, text, answeredIn, byUid })            … 人が会話へ送った（サーバーの sendMessage）・投稿した（observe の人の投稿）。同じ場所と、
+//                                                                発言のリンクが指す（askedIn）文字の質問を 'answered' で決着させ、ToDo の返事待ちを外す。
+//                                                                決着させるのは、発言した人（byUid。オーナーは null）が受け手の行だけ
 //     dismiss(id)                                              … 「答えずに外す」（文字の質問だけ。'dismissed'）
 //     releaseTodos(refs, outcome)                              … 後の項目（after にその項目を持つもの）が始まった。'cancelled' で決着させ、返事待ちを外す
 //   文字の質問（ask 'todo'）の決まり: 会話が走っている間（isBusy(sessionId)）は載せない（AI が止まった時点で出す）。
 //   askedIn は止まったターンの最後の AI の発言（lastUuid(sessionId)）か、bot の会話はその流れの最後の投稿。
 //   clearTodoWaits(refs, by) は ToDo の項目の humanWaiting を false にする（サーバーが core/todos.mjs の update で書く。双方向の連動）
 //     sessionRemoved(sessionId)
-import { completionKind, permissionOutcome, waitPlaceId } from './notifications.mjs';
+import { completionKind, notificationRecipient, permissionOutcome, waitPlaceId } from './notifications.mjs';
 import { channelPeople, humanUid, personNotify } from './channels/types.mjs';
 import { personMention } from './channels/mentions.mjs';
 import { TODO_WAIT_PREFIX } from './db.mjs';
@@ -159,16 +160,20 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
   /**
    * 人が発言した（会話へ送った・チャンネルに投稿した）。同じ場所の文字の質問と、発言の中のリンクが指す質問（askedIn）を 'answered' で決着させる。
    * place: waitPlaceId の形（'s/<会話>' か 'c/<チャンネル>/<スレッド>'）。answeredIn: 送った発言の鍵。承認・カードの質問は消さない（カードで答えたときだけ）
+   * byUid: 発言した人の uid（オーナーは null。オーナーの uid も null と同じ）。受け手（data.recipientUid。無ければオーナー）が一致する行だけを決着させる
+   * （組織のチャンネルでメンバーが投稿しても、オーナー宛ての質問は答えたことにしない。逆も同じ）
    */
-  async function humanSaid({ place, text = '', answeredIn = null }) {
+  async function humanSaid({ place, text = '', answeredIn = null, byUid = null }) {
+    const owner = ownerUid();
+    const by = typeof byUid === 'string' && byUid && byUid !== owner ? byUid : null;
     const linked = new Set();
     for (const href of String(text ?? '').match(/https?:\/\/[^\s<>()"'`]+/g) ?? []) {
       const ref = readMessageLink(href.replace(/[.,;:!?、。）」』]+$/u, ''));
       if (ref?.card) linked.add(ref.key.replace(/^[^|/]*\|/, ''));
     }
-    const rows = inbox.openWaits(TODO_WAIT_PREFIX).filter((row) =>
+    const rows = inbox.openWaits(TODO_WAIT_PREFIX).filter((row) => notificationRecipient(row.data) === by && (
       (place && waitPlaceId({ sessionId: row.sessionId, channelId: row.channelId, threadId: row.data?.threadId ?? null }) === place)
-      || (row.data?.askedIn && linked.has(row.data.askedIn)));
+      || (row.data?.askedIn && linked.has(row.data.askedIn))));
     return rows.length ? releaseRows(rows, 'answered', { answeredIn, by: { kind: 'user' } }) : 0;
   }
   /**
@@ -275,7 +280,7 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
         // 人の投稿（足しただけ。直しは発言でない）は、同じ場所・リンクの指す文字の質問に答えたことにする
         if (event.op === 'add' && post.author?.kind === 'human' && post.channelId) {
           const at = { channelId: post.channelId, threadId: post.threadId ?? null };
-          void humanSaidChained({ place: waitPlaceId(at), text: post.text, answeredIn: `c/${at.channelId}/${at.threadId ?? ''}/${post.id}` });
+          void humanSaidChained({ place: waitPlaceId(at), text: post.text, answeredIn: `c/${at.channelId}/${at.threadId ?? ''}/${post.id}`, byUid: humanUid(post.author) });
         }
         const threadId = post.threadId ?? post.id;
         // ほかの人（チャンネルの people のオーナー以外）へは、その人の 3 段の設定（people[].notify）に従って 1 人 1 行
