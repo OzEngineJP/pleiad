@@ -173,6 +173,16 @@ Antigravity では Agent Client Protocol の初期化、作成または再開、
 
 - 音声認識と合成はホスト経由で実行し、音声と再生はクライアントで扱う。無音の区切りと文ごとの合成順を維持する。
 
+### チャンネルの通話（部屋と合図）
+
+人の間は P2P（メッシュ・自前の TURN）でつなぎ、ホストは部屋と合図だけをメモリーに持つ（`core/call/room.mjs`・`core/call/signal.mjs`・`core/ops/call.mjs`）。`/voice-ws`・中継・電話の殻・Plus の中継は変えない。
+
+- 部屋はチャンネルに 1 つ（DM には置かない）。参加者は `/ws` の接続ごとの id で、1 つの接続は 1 つの部屋だけ。入れるのはチャンネルの people（無ければ持ち主）で、`call.state` のたびに確かめ直す。
+- 合図は `/ws` の `invoke` の `call.join`・`leave`・`state`・`signal`（`offer`・`answer`・`ice`）と `call.rooms`。画面だけの操作で、接続の無い呼び出しは `CALL_NEEDS_CONNECTION`。出来事 `call` の `joined`・`left`・`state` は部屋のほかの人へ、`offer`・`answer`・`ice` は `to` の接続だけへ送る。
+- 6 人まで（7 人目は `CALL_FULL`）。画面共有は 1 人（`CALL_SHARE_BUSY`）。席は 5 秒で切れ、2 秒ごとの `call.state` で延ばす。
+- SDP は 12000 字・m 行は声 1 と映像 2 まで、候補は 2048 字まで。外れたものは `CALL_BAD_SIGNAL` で相手へ送らない。
+- 合図は部屋を持つホストの接続へ送り、今触っている PC へ流さない（`call.join` の `hostInstance` で確かめる）。
+
 ### ノートテイカーの話者を分ける
 
 ページのノートテイカー（`/voice-ws?mode=notes`、`core/voice/notes-session.mjs`）は、録った行を話し手ごとに分ける。主はこの PC の中で取る声の特徴で、音は外へ送らない。PC で間に合わないときだけ、人の同意を取って OpenRouter で分ける。

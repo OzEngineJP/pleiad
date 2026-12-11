@@ -50,16 +50,38 @@ export default async function (t) {
     s10: { delegation: { parentSessionId: 's90' } },
     s11: { delegation: { parentSessionId: 's10' } },
     s12: { delegation: { parentSessionId: 's90' } },
+    s9: { parent: { sessionId: 's90' } },
     s90: { parent: { sessionId: 's180' } },
   });
   const small3 = windowRows(tree, { size: 11 });
-  t.ok('先頭に入った子（s10）には、親 s90 と、その親 s180 が付く（親が無い子は一覧で根に見えてしまう）', ['s10', 's90', 's180'].every(id => ids(small3).includes(id)), ids(small3).join());
+  t.ok('先頭に入った枝（s9）には、親 s90 と、その親 s180 が付く（親が無い行は一覧で根に見えてしまう）', ['s9', 's90', 's180'].every(id => ids(small3).includes(id)), ids(small3).join());
+  t.ok('先頭に入っても、親が一覧にある委譲された子（s10）は入れない', !ids(small3).includes('s10'), ids(small3).join());
   const keepChild = ids(windowRows(tree, { size: 3, keep: ['s11'] }));
   t.ok('keep が子なら、親の鎖と、根の下の子すべて（きょうだい・孫）が入る',
     ['s11', 's10', 's90', 's180', 's12'].every(id => keepChild.includes(id)), keepChild.join());
   const cyclic = make(10, { s5: { delegation: { parentSessionId: 's6' } }, s6: { delegation: { parentSessionId: 's5' } } });
   t.ok('親が輪になっていても止まる', Array.isArray(windowRows(cyclic, { size: 2, keep: ['s5'] })));
   t.ok('元の行を書き換えない', windowRows(all, { size: 3 })[0] === all[0]);
+
+  // ---- listed（一覧を開いている・広い画面）: 脇に出る行は全部、脇に出ない子は keep の家族だけ
+  const family = make(200, {
+    s3: { delegation: { parentSessionId: 's50' }, completedAt: 10 },
+    s4: { delegation: { parentSessionId: 's3' } },
+    s5: { delegation: { parentSessionId: 'gone' } },
+    s6: { delegation: { parentSessionId: 's50', remote: { deviceName: 'phone' } } },
+    s7: { delegation: { parentSessionId: 's60' }, interrupted: true },
+    s8: { parent: { sessionId: 's3' } },
+  });
+  const listedIds = ids(windowRows(family, { listed: true }));
+  t.ok('listed: 親が一覧にある委譲された子（孫も・未読・中断でも）を外し、ほかは全部・元の並びで返す',
+    JSON.stringify(listedIds) === JSON.stringify(ids(family).filter(id => !['s4', 's7'].includes(id))), listedIds.join());
+  t.ok('listed: 脇に出る枝（s8）の親の鎖は、委譲された子（s3）でも付ける', listedIds.includes('s8') && listedIds.includes('s3'), listedIds.join());
+  t.ok('listed: 親が無い子・端末の AI から任された子は外さない', ['s5', 's6'].every(id => listedIds.includes(id)));
+  const keptFamily = ids(windowRows(family, { listed: true, keep: ['s50'] }));
+  t.ok('listed: keep の会話の木の子・孫は返す（ほかの親の子は外したまま）', ['s3', 's4'].every(id => keptFamily.includes(id)) && !keptFamily.includes('s7'), keptFamily.join());
+  const noKids = make(50);
+  t.ok('listed: 外す行が無ければ、そのまま返す', windowRows(noKids, { listed: true }) === noKids);
+  t.ok('listed が true でなければ全部返す', windowRows(family, { listed: 'yes' }) === family);
 
   // ---- 画面側の頼み方
   let hidden = true;
@@ -72,21 +94,26 @@ export default async function (t) {
   t.ok('差分の返事でも partial のまま', sync.partial() === true);
   hidden = false;
   const open = sync.args();
-  t.ok('一覧が見えたら window を付けずに全部を頼む（差分の since は続ける）', !('window' in open) && !('keep' in open) && open.since === 'a.2', JSON.stringify(open));
+  t.ok('一覧が見えたら window を付けずに、脇に出る行（listed）と keep を頼む（差分の since は続ける）',
+    !('window' in open) && open.listed === true && JSON.stringify(open.keep) === '["s9"]' && open.since === 'a.2', JSON.stringify(open));
   t.ok('頼んだ時点で partial は外れる（全部の返事が来るまで骨組みを出し続けるのは画面側の widen の仕事）', sync.partial() === false);
+  sync.apply({ seq: 'a.3', full: false, rows: [], removed: [] });
+  t.ok('listed の返事は partial ではないが、外した行がある（trimmed）', sync.partial() === false && sync.trimmed() === true);
   hidden = true;
   t.ok('一度全部を頼んだら、見えなくなっても小さくは戻さない', !('window' in sync.args()));
   sync.reconnected();
   t.ok('つなぎ直したら、見えていなければ小さく頼み直す', sync.args().window === LIST_WINDOW);
   sync.apply([{ id: 'old-host' }]);
-  t.ok('古いホストの全部の返事（配列）は partial ではない', sync.partial() === false);
+  t.ok('古いホストの全部の返事（配列）は partial でも trimmed でもない', sync.partial() === false && sync.trimmed() === false);
 
   const widen = createSessionListSync({ window: { active: () => true, keep: () => [] } });
   widen.args();
   widen.apply({ seq: 'b.1', full: true, rows: [{ id: 'a' }] });
   widen.widen();
   t.ok('widen すると、見えていなくても全部を頼む（ワークスペースの切り替え）', !('window' in widen.args()) && widen.partial() === false);
-  t.ok('window を渡さない一覧（ほかのホスト）は常に全部を頼む', !('window' in createSessionListSync().args()));
+  t.ok('window を渡さない一覧は window を付けない', !('window' in createSessionListSync().args()) && !('listed' in createSessionListSync().args()));
+  const other = createSessionListSync({ listed: true }).args();
+  t.ok('ほかのホストの一覧は、脇に出る行（listed）を keep なしで頼む', other.listed === true && !('keep' in other) && !('window' in other), JSON.stringify(other));
 
   // ---- 画面に出ている会話の行を足す（createListRowsEnsure）: 一覧を広げず、keep に足して 1 回だけ読み直す
   const kept2 = [], rows = new Set(['s0']);

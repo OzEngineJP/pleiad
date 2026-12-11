@@ -181,6 +181,7 @@ import { stopHeldAgy, sweepIdleAtStart } from './backends/antigravity.mjs';
 import { createVoiceHost, VOICE_PATH } from './voice/host.mjs';
 import { voicesReferenceCheckOf } from './voice/notes-voices.mjs';
 import { voiceAllowed as voiceAccess, notesAllowed as notesAccess } from './voice/access.mjs';
+import { createCallRooms } from './call/room.mjs';
 import { createPlyHooks } from './pleiad-hooks.mjs';
 import { createHooksAgents } from './hooks-agents.mjs';
 import { prepareHooksTurn, unifyPreview, importCandidate } from './hooks-unify.mjs';
@@ -1014,6 +1015,16 @@ secrets.init().then(refreshSecretMask).catch(() => {});
 apiKeys.init().catch(() => {});
 // 通話モード（core/voice/、docs/specs/web.md）。使う OpenRouter のキーは設定 › API キーで選んだもの（ホストだけが持つ。画面へは返さない）。
 // 音声は /voice-ws（バイナリ）で受け渡し、読み上げは emitGlobal の text.delta から作る
+// チャンネルの通話（C1。core/call/、docs/specs/host.md「チャンネルの通話」）の部屋。合図は /ws の invoke（call.*）で受け、宛先の接続だけへ書く。
+// 接続ごとの ID（/ws の接続 1 本に 1 つ）→ その接続。今のスレッドの通話・チャットの通話（/voice-ws）とは別のもの
+const callSockets = new Map();
+const callRooms = createCallRooms({
+  send: (connId, event) => {
+    const ws = callSockets.get(connId);
+    // 中身は相手の端末が作った SDP・候補で、ホストの秘密情報は入らない。伏せる処理を通すと SDP が壊れうるので通さない
+    if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(P.eventFrame(event)));
+  },
+});
 // 通話が見ている会話・スレッドのワークスペースへ、音声認識と読み上げを付ける（core/voice/billing.mjs）。
 // スレッドはチャンネルのワークスペース（会話は会話の workspaceId。記録が読めなければ unavailable で止める）
 const voiceBilling = createVoiceBilling({
@@ -14125,6 +14136,9 @@ wss.on("connection", (ws, req) => {
   if (via) connectionDevices.set(ws, via);
   // コンテキストの探索の錠（この接続で 1 つずつ。context.scan・context.skills・context.session の突き合わせ）
   const wsScanLock = scanLockOf(ws);
+  // チャンネルの通話（core/call/）の参加者の ID。接続ごとに 1 つ（同じ人の 2 つのタブは別の参加者）
+  const callConnId = crypto.randomUUID();
+  callSockets.set(callConnId, ws);
   // 古い接続を閉じてはいけない。クライアントは切れると自動再接続するので、
   // 「新しい方に付け替える」と互いに閉じ合って永久に落ち着かなくなる。
   // タブが複数あってもよい設計にして、イベントは全部に配る（流れの出来事だけは開いている会話の分。sendTo）。
@@ -14190,6 +14204,9 @@ wss.on("connection", (ws, req) => {
     }
     // 「/」の候補を読んでいる途中なら止める（探索の錠を手放し、要らない読みを続けない）
     opsContext.abortSkills(wsScanLock);
+    // 通話に入っていたら、ほかの参加者へ「出た」を送って部屋から外す
+    callSockets.delete(callConnId);
+    callRooms.dropConnection(callConnId);
   });
 
   ws.on("message", async (raw) => {
@@ -14581,7 +14598,8 @@ wss.on("connection", (ws, req) => {
           // externalMore は返り値に足し、一覧の終わりの先にまだ外の会話があるかを画面へ知らせる（delta のときだけ）
           // window・keep は、画面が一覧を開いていない間に頼む小さい一覧の指定（core/session-list-window.mjs。delta のときだけ効く）。
           // 古い画面は付けないので全部を返す
-          const { delta, since, externalLimit, automated, window: windowSize, keep, ...input } = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+          // listed は一覧を開いている画面の頼み。脇の一覧に出ない委譲された子を、keep の家族のほかは外す（同じ所）
+          const { delta, since, externalLimit, automated, window: windowSize, keep, listed, ...input } = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
           const shown = {
             externalLimit: Number.isInteger(externalLimit) && externalLimit > 0 ? Math.min(externalLimit, EXTERNAL_LIMIT_MAX) : 0,
             automated: automated === true,
@@ -14589,10 +14607,10 @@ wss.on("connection", (ws, req) => {
           return await viaOp('sessions.list', args === undefined ? undefined : input, {
             withDeps: deps => ({ ...deps, sessions: { ...deps.sessions, rows: async () => {
               // 差分の印（since）の無い頼み = 画面の最初の一覧。外の会話の読み足しは待たない（sessionList の externalWait）
-              const listed = { ...shown, externalWait: since !== undefined };
-              const rows = browserScope ? await sessionList({ track: false, browserScope, ...listed }) : await deps.sessions.rows(listed);
+              const listArgs = { ...shown, externalWait: since !== undefined };
+              const rows = browserScope ? await sessionList({ track: false, browserScope, ...listArgs }) : await deps.sessions.rows(listArgs);
               const slim = rows.map(sessionListPresentation);
-              return delta === true ? listDeltas.reply(ws, windowRows(slim, { size: windowSize, keep }), { since }) : slim;
+              return delta === true ? listDeltas.reply(ws, windowRows(slim, { size: windowSize, keep, listed: listed === true }), { since }) : slim;
             } } }),
             shape: (result, scope) => shown.externalLimit && result && !Array.isArray(result)
               ? { ...result, externalMore: sessionView.externalMore(shown.externalLimit, { automated: shown.automated, workspaceId: scope?.workspaceId }) }
@@ -15311,8 +15329,10 @@ wss.on("connection", (ws, req) => {
           return await viaOp('app.running', args);
 
         // 操作の一覧（core/ops/）の汎用の口。画面は新しい機能をここから呼ぶ（protocol.mjs を触らずに増やせる）
+        // call: チャンネルの通話の合図（core/ops/call.mjs）。この接続に結び付くので、ここ（/ws の invoke）でだけ渡す
         case 'invoke': {
-          const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, msg.args?.op, msg.args?.args, { ...opsDeps(locale.lang, await uiOpsScope(msg.args?.op)), chromeNavigate: args => browserUnifyWs.navigate(args, { by:browserUnifyWs.clientId(ws), client:ws }) });
+          const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, msg.args?.op, msg.args?.args, { ...opsDeps(locale.lang, await uiOpsScope(msg.args?.op)), chromeNavigate: args => browserUnifyWs.navigate(args, { by:browserUnifyWs.clientId(ws), client:ws }),
+            call: { rooms: callRooms, connectionId: callConnId, hostInstance } });
           return r.ok ? reply(true, r.result) : reply(false, r.error, r.code, r.issues ? { issues: r.issues } : undefined);
         }
 
