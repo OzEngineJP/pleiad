@@ -318,10 +318,11 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
    * 土台のホスト = クラウドのホスト。Plus は、一度も起動していない（行の無い）クラウドのホストを一覧に載せない。
    * 起動できるアカウントには、止まっているクラウドのホストとして見せる（起動して作る。Pleiad Agent はクラウドのホストに入っている）。
    * 起動できないアカウントで、一覧にも無ければ undefined（PC があれば PC の窓へ、無ければ「使えるホストがありません」）
+   * ほかの人のもの（`mine === false`）のクラウドのホストは、土台に選ばない（共有の一覧に載っていても、自分のクラウドではない）
    */
   async function catalog(connection) {
     const listed = await listHosts(connection);
-    const cloud = listed.hosts.find(host => host.kind === 'cloud');
+    const cloud = listed.hosts.filter(host => host.mine !== false).find(host => host.kind === 'cloud');
     if (cloud) return cloud;
     if (!connection.cloudEnabled) return undefined;
     const fresh = { ...NEW_CLOUD };

@@ -1,4 +1,4 @@
-// チャンネルのスレッドの状態の組（ワークスペースごと）の操作と、前の版のフォルダー・アーカイブからの読み替え。保存はしない（service.mjs が store へ書く）。
+// チャンネルのスレッドの状態の組（チャンネルごと）の操作と、前の版のフォルダー・アーカイブからの読み替え。保存はしない（service.mjs が store へ書く）。
 // 共有の形と決まりは web/channels/thread-statuses.mjs。
 import { randomUUID } from 'node:crypto';
 import { ARCHIVE_STATUS, STATUS_COUNT_MAX, STATUS_NAME_MAX, isReservedStatusName, sameStatusName } from '../../web/channels/thread-statuses.mjs';
@@ -13,7 +13,7 @@ const FOLDER_SUFFIX = '（フォルダー）';
 
 const invalid = (detail) => Object.assign(new Error(`INVALID ${detail}`), { invalidDetail: detail });
 
-/** 状態の組の鍵（個人のワークスペースは ''） */
+/** 前の版の状態の組の鍵（ワークスペースに 1 組だった。個人のワークスペースは ''）。今の組はチャンネルの id を鍵にし、この鍵は読むだけ */
 export const statusSetKey = (workspaceId) => (typeof workspaceId === 'string' && workspaceId ? workspaceId : '');
 
 /** 状態の名前の整え方: 前後の空白を除き、空・改行入り・長すぎる・固定の名前と同じものは断る */
@@ -33,17 +33,18 @@ function normalizeIcon(icon) {
 
 /**
  * 前の版の threadFolders を読み替える。channels はチャンネルの定義（一時チャット・DM を除く。アーカイブしたチャンネルも含む）、
- * states は ThreadState の全部、sets は今の組（{ [鍵]: ThreadStatus[] }）。
- * 同じワークスペースの同じ名前のフォルダーは 1 つの状態にまとめる（チャンネルの名前の順・フォルダーの順に先のもの）。
+ * states は ThreadState の全部、sets は今の組（{ [チャンネルの id か前の版の鍵]: ThreadStatus[] }）、
+ * seedOf(channel) はそのチャンネルに今見えている組（チャンネルの組が無いときは、そこから同じ id で始める）。
+ * フォルダーはそのチャンネルの組の状態にする（同じチャンネルの同じ名前のフォルダーは 1 つにまとめる）。id はすべての組をまたいで重ねない。
  * スレッドの行き先は アーカイブ > フォルダー > 前の版の状態の名前（同じ名前の状態を作る）の順に強い。
  * 返り: { sets, patches: { channelId, threadId, statusId, prevStatusId? }[] }
  */
-export function planStatusMigration({ channels, states, sets, keyOf }) {
+export function planStatusMigration({ channels, states, sets, seedOf }) {
   const next = structuredClone(sets ?? {});
   const used = new Set(Object.values(next).flat().map((s) => s.id));
   const assigned = new Map(); // channelId\nthreadId → patch
-  const ensure = (key, name, preferredId) => {
-    const set = (next[key] ??= []);
+  const ensure = (channel, name, preferredId) => {
+    const set = (next[channel.id] ??= structuredClone(seedOf?.(channel) ?? []));
     const safe = isReservedStatusName(name) ? `${name}${FOLDER_SUFFIX}` : name;
     const known = set.find((s) => sameStatusName(s.name, safe));
     if (known) return known.id;
@@ -54,13 +55,12 @@ export function planStatusMigration({ channels, states, sets, keyOf }) {
   };
   const ordered = [...channels].sort((a, b) => String(a.name).localeCompare(String(b.name)) || (a.createdAt ?? 0) - (b.createdAt ?? 0));
   for (const channel of ordered) {
-    const key = keyOf(channel);
     const layout = channel.threadFolders;
     if (!layout || typeof layout !== 'object') continue;
     const folderStatus = new Map();
     for (const folder of Array.isArray(layout.folders) ? layout.folders : []) {
       const name = String(folder?.name ?? '').replace(/\s+/g, ' ').trim();
-      if (folder?.id && name) folderStatus.set(folder.id, ensure(key, name, folder.id));
+      if (folder?.id && name) folderStatus.set(folder.id, ensure(channel, name, folder.id));
     }
     // 前の版の画面（threadGroups）と同じく、直下 → フォルダーの順 → アーカイブ の先に載った器を、そのスレッドの居場所とする
     const order = [ROOT_FOLDER, ...(layout.folders ?? []).map((f) => f?.id), ARCHIVE_STATUS];
@@ -84,7 +84,7 @@ export function planStatusMigration({ channels, states, sets, keyOf }) {
     const channel = byId.get(th.channelId);
     const slot = `${th.channelId}\n${th.threadId}`;
     if (!channel || th.statusId || assigned.has(slot) || typeof th.status !== 'string' || !th.status.trim()) continue;
-    assigned.set(slot, { channelId: th.channelId, threadId: th.threadId, statusId: ensure(keyOf(channel), th.status.trim()) });
+    assigned.set(slot, { channelId: th.channelId, threadId: th.threadId, statusId: ensure(channel, th.status.trim()) });
   }
   // 読み替える前に新しい欄を持っているスレッド（新しい版で付けた）は上書きしない
   const has = new Set(states.filter((th) => th.statusId).map((th) => `${th.channelId}\n${th.threadId}`));

@@ -157,8 +157,9 @@ import { createPlusWorkspacePages } from './plus/workspace-pages.mjs';
 import { WebSocket as CollabSocket } from 'ws';
 import { createWorkspaceSelection, createLastConversations } from './plus/workspace-selection.mjs';
 import { createOpsNarrow, createFixedScopeNarrow, firstOutsideSession } from './ops/workspace-scope.mjs';
-import { createSharedTurnLedger, createSharedRecheck, SHARED_RECHECK_MS, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, eventForScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor } from './remote/shared-host.mjs';
+import { createSharedTurnLedger, createSharedRecheck, SHARED_RECHECK_MS, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, eventForScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor, createJobActors } from './remote/shared-host.mjs';
 import { createDefaultPlace } from './plus/default-place.mjs';
+import { canAnswerCard, createCardRoster } from './approval-answerers.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { createPlusAvatar, serveAvatar } from './plus/avatar.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
@@ -1058,6 +1059,9 @@ function hostOwnerUid() {
   const snap = plusSession.snapshot?.();
   return snap?.signedIn ? snap.account?.uid ?? null : null;
 }
+// 承認のカードに答えられる人の役割と名前（第 2 段 A6。core/approval-answerers.mjs）。名簿はオーナーのサインインで読み、サインイン・サインアウトで捨てる
+const cardRoster = createCardRoster({ request: (method, p) => plusSession.client.request(method, p) });
+plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') cardRoster.clear(); });
 // アカウントのプロフィール画像（設定・変更・削除は人だけの WS コマンド、読むのは HTTP の /plus-avatar/<uid>）
 const plusAvatar = createPlusAvatar({ session: plusSession });
 
@@ -3191,6 +3195,9 @@ function controlRuntimeFor(turn) {
 // 少し待っている run も、裏の一覧に出して人が 1 本だけ止められる（止めた結果は、待っているエージェントへ run の戻りとして返る。ターンは続く）。
 // 保持役があればジョブは保持役の子に載り、サーバーを入れ替えても続く（core/pleiad-shell-held.mjs）
 const shellJobHolder = createPlyShellHolder({ dataDir: store.dataDir, root: BOOT_ENV.PLEIAD_RUNTIME_ROOT, key: BOOT_ENV.PLEIAD_RUNTIME_KEY ?? '', appVersion: APP_VERSION });
+// ジョブを始めたターンの払い手（B1-3）。終わりの知らせのターンはこの人で動かす。起動で引き取ったジョブ（shellJobsRestoring の間）は控えず、会話の最後の払い手に戻す
+const shellJobActors = createJobActors();
+let shellJobsRestoring = false;
 const shellBridge = createShellBridge({
   withSessionWrite: withWritableSession,
   askPermission: request => askPermission(request),
@@ -3199,6 +3206,9 @@ const shellBridge = createShellBridge({
   holder: shellJobHolder,
   onJobStart: (sessionId, job) => {
     sessionCommands?.track(sessionId, { id: job.jobId, command: job.command, cwd: job.cwd, startedAt: job.startedAt });
+    // ジョブはエージェントの道具の呼び出しの中で始まる: その会話の走っているターンの払い手を控える（台帳の値が正。無ければ turn.actor）
+    const live = shellJobsRestoring ? null : runtime.turns.get(sessionId);
+    if (live) shellJobActors.remember(sessionId, job.jobId, sharedTurns.get(sessionId) ?? live.actor ?? null);
     shellJobsChanged(sessionId);
   },
   // 待っている run が裏の一覧に出始めた・run が待ちを過ぎて裏へ移った
@@ -3206,13 +3216,14 @@ const shellBridge = createShellBridge({
   onJobEnd: (sessionId, job, tail) => {
     sessionCommands?.untrack(sessionId, job.jobId);
     shellJobsChanged(sessionId);
+    const starter = shellJobActors.take(sessionId, job.jobId);   // 知らせを出さない終わりでも控えは消す
     if (job.kind !== 'start' || ['agent', 'session', 'turn'].includes(job.stoppedBy)) return;
     // output(waitMs) を待っている呼び出しは、ジョブの終わりで先に戻る。1 回分のイベントループを置いて、
     // 終了コードを受け取った呼び出しに「終わりの知らせ」を重ねない（受け取り済みなら deliverJobEnd もすぐ返る）
     addShellEndPending(sessionId, job.jobId);
     const timer = setTimeout(() => {
       if (shellBridge.job(sessionId, job.jobId)?.endReceived) { dropShellEndPending(sessionId, job.jobId); return; }
-      void deliverJobEnd(sessionId, job, tail).finally(() => dropShellEndPending(sessionId, job.jobId));
+      void deliverJobEnd(sessionId, job, tail, starter).finally(() => dropShellEndPending(sessionId, job.jobId));
     }, 25);
     timer.unref?.();
   },
@@ -3298,9 +3309,11 @@ function shellJobsChanged(sessionId) {
  * 渡せないときは、会話が空いた出来事（ターンの片付け・送信待ちの変化・裏の作業の変化。notifyFree）まで持ち、そのたびに渡し直す。
  * 時間では諦めない（以前は 15 秒ごとに見て 30 分で捨てた。長いターン・承認待ちで会話が塞がっていると、知らせが黙って消えた）。
  * bot の会話が使用量の上限で休んでいる間も noticeBlocked が塞ぐので、ターンを始めず待ち、休みが明けたとき（restingChanged → wakeFreeWaiters）に渡し直す（Issue #329）。
- * 諦めるのは、受け取り済み（output・stop の戻りで終わりを渡した）か、会話が消えたときだけ
+ * 諦めるのは、受け取り済み（output・stop の戻りで終わりを渡した）か、会話が消えたときだけ。
+ * starter = ジョブを始めたターンの払い手（B1-3。shellJobActors の控え。null はオーナー）。知らせはこの人のターンにだけ途中送信し、新しいターンもこの人で始める
+ * （始めてから終わるまでに別の人のターンがあっても付け替えない）。控えが無い（undefined。起動で引き取ったジョブ）ときは会話の最後の払い手
  */
-async function deliverJobEnd(sessionId, job, tail) {
+async function deliverJobEnd(sessionId, job, tail, starter = undefined) {
   const lng = await ensureAgentLocale(sessionId).catch(() => currentLocale());
   // キーは i18n の lint が見つけられるよう、リテラルで書く（三項で選ばない）
   const status = job.timedOut ? agentT(lng, 'shell.statusTimedOut')
@@ -3314,7 +3327,7 @@ async function deliverJobEnd(sessionId, job, tail) {
     try {
       // 会話が消えた（shellEndPending から外れた）・output / stop の戻りで終わりを受け取ったジョブには、届けない
       if (!shellEndPending.get(sessionId)?.has(job.jobId) || shellBridge.job(sessionId, job.jobId)?.endReceived) return;
-      const actor = await sessionLastActor(sessionId).catch(() => null);
+      const actor = starter !== undefined ? starter : await sessionLastActor(sessionId).catch(() => null);
       const live = await noticeTarget(sessionId, actor).catch(() => null);
       if (live && (await steerNotice(live, sessionId, prompt, [])) === 'ok') return;
       if (!live && !(await noticeBlocked(sessionId).catch(() => true))) {
@@ -5572,7 +5585,7 @@ function makeEmit(turn) {
       turn.key = event.sessionId;
       runtime.turns.set(turn.key, turn);
       if (turn.actor) sharedTurns.start(turn.key, turn.actor);
-      if (turn.actor || turn.userInitiated) recordSessionActor(turn.info.sessionId, turn.actor);
+      if (turn.actor || turn.userInitiated || turn.actorDecided) recordSessionActor(turn.info.sessionId, turn.actor);
       // 実際に使った承認モードとモデル、どのエージェントのものかをセッションに残す。
       // 既定から引き継いだ場合、書かないと一覧の表示と実際の挙動がずれる。
       // backend を書いておかないと、次に開いたときに誰に聞けばよいか分からない。
@@ -7034,7 +7047,7 @@ async function renameStatusGroup(args, actor, workspaceId = null) {
   // 件数で切らない（500 件より古い会話の状態も外す・移す）。sidecar の行は sessionList が全部足し、tag の側は everyTag で全部読む
   const hit = (await sessionList({ limit: 500, track: false, everyTag: true, workspaceId })).filter((x) => (x.status ?? "") === from);
   const channels = botHost?.opsDeps().channels;
-  // 一時チャットのスレッドだけ（チャンネルのスレッドの状態はワークスペースの別の組で、会話の状態とは混ぜない）
+  // 一時チャットのスレッドだけ（チャンネルのスレッドの状態はチャンネルごとの別の組で、会話の状態とは混ぜない）
   const threadRows = (await (channels?.threads.withChatStatus ?? channels?.threads.list)?.().catch(() => [])) ?? [];
   const threadWorkspace = new Map();
   const workspaceOfChannel = async (channelId) => {
@@ -7205,10 +7218,12 @@ const workspaceOperations = createWorkspaceOperations({
 const opsActorWorkspace = async (actor, op) => actor?.by === 'agent' && actor.sessionId
   ? await conversationWorkspaceId(actor.sessionId) : await desktopWorkspaceId({ wait: op?.id === 'sessions.new' });
 // 共有ホストのメンバーのターンで動く AI か（B1(b): PC 全体の設定を変える ops を断るため）。
-// 共有中の組織の会話で持ち主の動いているターンが確認できないときは安全側（メンバー側）に倒す
+// 共有中の組織の会話で持ち主の動いているターンが確認できないときは安全側（メンバー側）に倒す。
+// bot の会話は払い手で分けない（B1-3: 払い手は料金・使用量のためだけ。組織の bot のターンは下の opsActorIsOrgBotTurn が払い手に関係なく断る）
 const opsActorIsNonOwner = async (actor, workspaceId) => {
   if (actor?.by !== 'agent' || !actor.sessionId) return false;
   const sid = actor.sessionId;
+  if (await botSession(sid).catch(() => false)) return false;
   if (sharedTurns.get(sid)) return true;
   const live = runtime.turns.get(sid);
   if (live) return Boolean(live.actor);
@@ -7216,6 +7231,16 @@ const opsActorIsNonOwner = async (actor, workspaceId) => {
   return Boolean(workspaceId && (SHARED_HOST_DECLARED || testSharedHost) && (sharedTurns.isShared(workspaceId) || sharedTurns.isRemoved(workspaceId) ||
     // 組織のクラウドのホストは、その組織の会話がすべて共有の対象
     cloudRuntime.tenantId?.toLowerCase() === String(workspaceId).toLowerCase()));
+};
+// 組織のワークスペースの bot の会話のターンで動く AI か（B1-3: PC 全体の書く操作と bot の管理を、頼んだ人・払う人に関係なく断るため）。
+// 会話の所が分からないときは bot の持ち主のワークスペースで見る。個人のワークスペースの bot は今までどおり
+const opsActorIsOrgBotTurn = async (actor, workspaceId) => {
+  if (actor?.by !== 'agent' || !actor.sessionId || !botHost) return false;
+  const sb = await botHost.opsDeps().botOfSession(actor.sessionId).catch(() => null);
+  if (!sb) return false;
+  if (workspaceId) return true;
+  const bot = sb.botId ? await botHost.opsDeps().bots.get({ botId: sb.botId }).catch(() => null) : null;
+  return Boolean(bot?.workspaceId);
 };
 
 const opsConversations = {
@@ -9185,7 +9210,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
       // nonOwner: 共有ホストのメンバーは、入っていないワークスペースの会話を名指したら断る（オーナーは断らない）
       narrow: createFixedScopeNarrow({ workspaceId, delegation, access: conversationWorkspaceAccess, belongings: opsBelongings, statusesFor: opsStatusesFor, nonOwner, locale: lng }) } : {
       narrow: createOpsNarrow({ locale: lng, access: conversationWorkspaceAccess, sessionsFor: opsSessionsFor, appFor: opsAppIn, statusesFor: opsStatusesFor,
-        delegation, workspaceOfActor: opsActorWorkspace, belongings: opsBelongings, isNonOwner: opsActorIsNonOwner,
+        delegation, workspaceOfActor: opsActorWorkspace, belongings: opsBelongings, isNonOwner: opsActorIsNonOwner, isOrgBotTurn: opsActorIsOrgBotTurn,
         // conversationWorkspaceAccess は記録に無い会話を個人に数える。無い会話を名指した個人の AI も、チームの AI と同じ SESSION_NOT_FOUND で断る
         sessionExists: async (id) => (await conversationWorkspaceLookup(id)).found }),
     }),
@@ -9465,6 +9490,7 @@ function waitingSnapshot(resolutions = []) {
       canAlways, questions, editableField, browserSite, computerApp, settingChange, secretRequest,
       browserHandoff, chromeWait, remoteOrigin, ...(thread ? { thread } : {}), remote, relay: Boolean(w.relay), detached: Boolean(w.detached),
       outlivesTurn: Boolean(w.outlivesTurn), blocking: blocksTurn(w), askedAt: w.askedAt,
+      ...(w.requesterUid ? { requesterUid: w.requesterUid } : {}),
       ...(waitingInput(w) ?? { input }),
     };
   });
@@ -9479,21 +9505,50 @@ async function browserCanSeeCard(scope, card) {
     && (await Promise.all([...new Set(ids.filter(Boolean))].map(id => browserCanUseSession(scope, id)))).every(Boolean);
 }
 
+// ---- 承認のカードに答えられる人（第 2 段 A6。core/approval-answerers.mjs・docs/specs/host.md「承認のカードに答えられる人」）
+/** 接続の答える人。共有ホストのメンバーの接続だけ uid と組織を持つ。ほか（オーナーの画面・端末・ブラウザー）はオーナー */
+function cardAnswerer(scope) {
+  if (!isNonOwnerScope(scope)) return { owner: true };
+  return { owner: false, uid: typeof scope?.uid === 'string' && scope.uid ? scope.uid : null, tenantId: browserWorkspaceKey(scope) };
+}
+const canAnswer = (card, who) => canAnswerCard(card, who, () => cardRoster.roleOf(who.tenantId, who.uid));
+/** 答えられない人へ配るカード: answerable:false と、誰の承認待ちか（呼んだ人。呼んだ人の無いカードはホストのオーナー）の名前 */
+async function cardForAnswerer(card, who) {
+  if (who.owner || await canAnswer(card, who)) return card;
+  const waitingOn = await cardRoster.nameOf(who.tenantId, card.requesterUid ?? hostOwnerUid()).catch(() => null);
+  return { ...card, answerable: false, ...(waitingOn ? { waitingOn } : {}) };
+}
+/**
+ * 人が答えた決着を、見る接続の言葉（by:'person'・peer: 答えた人の名前）にする。uid は配らない。
+ * オーナーの接続でオーナー自身が答えたものは今までどおり（by 無し＝「別の場所で処理されました」）。オーナー 1 人の使い方は変わらない
+ */
+async function resolutionForViewer({ answeredBy, ...r }, scope) {
+  if (!answeredBy || r.by) return r;
+  const member = isNonOwnerScope(scope);
+  if (!member && answeredBy === hostOwnerUid()) return r;
+  const tenantId = member ? browserWorkspaceKey(scope) : await conversationWorkspaceId(r.sessionId).catch(() => null);
+  const name = tenantId ? await cardRoster.nameOf(tenantId, answeredBy).catch(() => null) : null;
+  return { ...r, by: 'person', peer: name ?? '' };
+}
+
 async function sendWaitingCards(ws, snapshot = structuredClone(waitingSnapshot())) {
   const connection = waitingConnections.get(ws);
   if (!connection || ws.readyState !== ws.OPEN) return;
   const scope = browserConnections.get(ws);
   let { cards, resolutions } = snapshot;
   if (scope) {
+    const who = cardAnswerer(scope);
     cards = (await Promise.all(cards.map(async card => {
       if (!await browserCanSeeCard(scope, card)) return null;
-      if (!card.browserHandoff?.waitingTasks) return card;
-      const { waitingTasks, ...browserHandoff } = card.browserHandoff;
-      return { ...card, browserHandoff };
+      const shown = await cardForAnswerer(card, who);
+      if (!shown.browserHandoff?.waitingTasks) return shown;
+      const { waitingTasks, ...browserHandoff } = shown.browserHandoff;
+      return { ...shown, browserHandoff };
     }))).filter(Boolean);
     // Only send display metadata for cards previously sent to this connection.
     resolutions = resolutions.filter(r => connection.visible.has(r.id)).map(({ peer, ...r }) => r);
   }
+  if (resolutions.some(r => r.answeredBy)) resolutions = await Promise.all(resolutions.map(r => resolutionForViewer(r, scope)));
   if (ws.readyState !== ws.OPEN || !runtime.sockets.has(ws) || browserConnections.get(ws) !== scope
       || snapshot.revision < connection.sent) return;
   connection.sent = snapshot.revision;
@@ -10039,6 +10094,8 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
           kind: answer.response.kind, auto: answer.response.auto === true, continued: answer.response.continued === true,
         } } : {}),
         ...(card === cards[0] && answeredByDevice ? { by: 'device', peer: remoteRoot.deviceName || '' } : {}),
+        // 答えた人（第 2 段 A6）。接続ごとに名前へ直して「〇〇が許可した」にする（sendWaitingCards の resolutionForViewer。uid は配らない）
+        ...(typeof answer?.answeredBy === 'string' && answer.answeredBy ? { answeredBy: answer.answeredBy } : {}),
       })));
       remoteRelay?.end(answer?.messageKey === 'aborted' ? 'abort' : 'host', answer?.allow === true);
       // 呼び出し側へ生の答え（messageKey 付き）を渡す。操作待ち（core/chrome/handoff.mjs）が断る・中断を見分ける
@@ -10057,7 +10114,8 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       permissionsChanged();
     };
 
-    for (const card of cards) runtime.waiting.set(card.id, { settle, payload: card.payload, askedAt: new Date().toISOString(), relay: card.relay, notified: false, detached, outlivesTurn, replayable, origin: sessionId ?? null });
+    // requesterUid: 承認を呼んだ人（メンバーのターン）。答えられる人を決める（第 2 段 A6。resolvePermission・sendWaitingCards）
+    for (const card of cards) runtime.waiting.set(card.id, { settle, payload: card.payload, askedAt: new Date().toISOString(), relay: card.relay, notified: false, detached, outlivesTurn, replayable, origin: sessionId ?? null, requesterUid });
     // 続きに要る状態（カードの中身）を DB に置く。中継の複製は元のカードから作り直せるので置かない。
     // 起動で拾えなかった行は、取り下げを会話へ届ける（core/waiting-cards.mjs・withdrawRestoredCards）
     if (!thread) waitingCards.put({
@@ -11899,6 +11957,9 @@ async function prepareTurn(args, hooks, compactionRevision) {
     compactTrigger: hooks.compact ?? null,
     compactionRevision,
     userInitiated: !hooks.internal && !hooks.compact,
+    // 呼び出し元が払い手を決めた内部のターン（bot の配送。B1-3）。オーナーのターン（actor 無し）でも「最後にターンを始めた人」を null に書き直し、
+    // 前のメンバーのターンの払い手を、後の知らせ・圧縮・ジョブの終わりのターンへ引き継がない
+    actorDecided: hooks.actorDecided === true,
     // Pleiad が人の代わりに送った定型文（Chrome を戻した続き・再開の文）のターン。人が打った本文として関連記憶の検索に使わない（bots/dispatch.mjs turnExtras）
     notTyped: args.notTyped === true,
     // Pleiad が起こした内部のターン（子の完了の知らせなど）の入力。人の発言と違い stream.user に残らないので、
@@ -11947,7 +12008,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
   runtime.turns.set(turn.key, turn);
   // 動いているターンの始めた人を台帳へ載せる（メンバーが始めたターンだけ。オーナーは載せない。終わりは endTurn で消す）
   sharedTurns.start(turn.key, turn.actor);
-  if (turn.info.sessionId && (turn.actor || turn.userInitiated)) recordSessionActor(turn.info.sessionId, turn.actor);
+  if (turn.info.sessionId && (turn.actor || turn.userInitiated || turn.actorDecided)) recordSessionActor(turn.info.sessionId, turn.actor);
   if (turn.actor) {
     if (sharedTurns.isRemoved(turn.actor.workspace)) {
       turn.abortReason = HOST_REMOVED_REASON;
@@ -13903,7 +13964,9 @@ const schedule = createSchedule({ file: path.join(store.dataDir, 'schedule.json'
       try { return await finishChild(task, signal, execution, 'ok', await adoptedWorktree(task)); } finally { release(); }
     });
   }
-  const restoredJobs = shellBridge.restore(heldJobs);
+  shellJobsRestoring = true;
+  let restoredJobs;
+  try { restoredJobs = shellBridge.restore(heldJobs); } finally { shellJobsRestoring = false; }
   if (heldJobs.length) console.log(`  pleiad_shell のジョブ ${restoredJobs} 件を復元した（保持役の記録 ${heldJobs.length} 件のうち、古い ${heldJobs.length - restoredJobs} 件は捨てた）`);
   bootStage('shell');
 }
@@ -14819,6 +14882,9 @@ wss.on("connection", (ws, req) => {
                 || targetSessionId !== w.payload.targetSessionId || browserHandoff !== w.payload.browserHandoff)
               return reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
           }
+          // 答えられる人（第 2 段 A6）: 呼んだ人・組織の owner と admin・ホストのオーナー。ほかの人の画面には答える操作を出さないが、ホストでも断る
+          if (!await canAnswer({ requesterUid: w.requesterUid }, cardAnswerer(browserScope)))
+            return reply(false, t('approval.notAnswerer'), 'NOT_ANSWERER');
           if (runtime.waiting.get(id) !== w) return reply(false, t('approval.alreadyResolved'), 'ALREADY_RESOLVED');
           // ホストの子の承認の中継（この PC の会話のカード）。人の答えをホストへ運ぶ（受領証・1 回だけはホストが照合する。docs/specs/remote-relay.md）。
           // この道は画面（human）の WS のこの処理だけ。AI の道具（MCP・CLI・pleiad_task_*）からは作れない

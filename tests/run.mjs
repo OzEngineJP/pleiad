@@ -139,6 +139,8 @@ const SUITES = [
   './unit/multi-host-router.mjs',
   // ホスト 2 台と画面 1 つ（#427）: ほかのホストの会話・チャンネル・画像・ToDo・エージェントがそのホストへ届き、手元のサーバーに触れない。直っていない所は報告の番号付きの XFAIL。B1_BROWSER_TEST=1（tests/browser/multi-host-screen.mjs）
   './unit/multi-host-screen.mjs',
+  // ほかのホストの会話の書く操作を、そのホストへ送る（手元のデータを書き換えない。web/host-router.mjs と各口）
+  './unit/remote-write-targets.mjs',
   // 入力欄の作業場所ポップのホスト一覧・メイン変更の 3 点の連動（web/workspace-hosts.mjs）
   './unit/workspace-hosts.mjs',
   // 本物の hostCapabilities 経由の childHosts 往復・古いホスト表示・新規 0 台・会話ごとの状態分離（web/workspace-place.mjs）
@@ -1456,6 +1458,8 @@ const SUITES = [
   './unit/ops-channels.mjs',
   // 共有ホストの人の土台（第 2 段 A3）: people・投稿の uid・人ごとの既読の表・通知の宛先・承認の呼んだ人。古い形と前の版の書き直しで壊れない
   './unit/channel-people.mjs',
+  // 承認のカードに答えられる人（第 2 段 A6）: 呼んだ人・admin・ほかの人・オーナーの 4 通り、組織の名簿、答えられない人のカード、ホストで断る
+  './unit/approval-answerers.mjs',
   // --- bots (S2) ---
   // bot の定義の保存: 名前の一意・予約名・読めない bots.json は上書きしない・同時の作成の直列化
   './unit/bots-store.mjs',

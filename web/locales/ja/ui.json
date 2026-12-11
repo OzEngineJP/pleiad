@@ -1525,6 +1525,12 @@
     "native": "エージェント任せ",
     "more_other": "ほか {{count}} 件",
     "notStarted": "この会話はまだ始まっていません。最初の送信で、何を渡したかをここに記録します。",
+    "remote": {
+      "title": "{{host}} の会話です",
+      "hint": "スキルの選び方・フック・MCP のログイン・プラグインの設定は {{host}} のもので、この PC からは変えられません。変えるときは {{host}} の画面を開いてください。",
+      "open": "設定 › リモートで {{host}} を開く",
+      "otherPc": "ほかの PC"
+    },
     "guarded": {
       "title": "この会話では Pleiad がそろえる設定を使っていません",
       "reason": "{{backend}} は Pleiad がそろえるプラグインを受け取れないため、エージェント自身の読み込みに任せました"
@@ -2224,6 +2230,11 @@
       "allowed": "許可した",
       "denied": "拒否した",
       "elsewhere": "別の場所で処理されました",
+      "waitingOn": "{{person}} の承認待ち。",
+      "waitingOnSomeone": "ほかのメンバーの承認待ち。",
+      "answerersNote": "答えられるのは、呼んだ人と組織の owner・admin です。",
+      "answeredByPerson": "{{person}} が{{what}} · {{time}}",
+      "answeredBySomeone": "ほかのメンバーが{{what}}",
       "sending": "{{action}}を送っています…",
       "sendFailedInline": "{{action}}を送れませんでした · {{error}}"
     },

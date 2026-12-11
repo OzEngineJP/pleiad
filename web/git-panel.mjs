@@ -58,8 +58,12 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
     const timer = setTimeout(() => reject(new Error('timeout')), 30_000);
     readPage(command, args).then(resolve, reject).finally(() => clearTimeout(timer));
   }));
+  // 一覧は sid() の会話で読む（gitWorktrees）。書く操作も同じ会話を宛先にし、その会話のホストへ送る（手元の同じ id を触らない）
   const leftovers = createLeftovers({
     ...worktrees,
+    keep: (id, kept) => worktrees.keep(id, kept, sid()),
+    archive: (row) => worktrees.archive(row, sid()),
+    ...(worktrees?.discard ? { discard: (row) => worktrees.discard(row, sid()) } : {}),
     restore: (row, ref) => worktrees.restore(row, ref, sid()),
     changed: () => { if (st.tab === 'worktrees') refreshWorktreeActions(); },
   });

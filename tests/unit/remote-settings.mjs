@@ -87,6 +87,8 @@ export default async function (t) {
     && hostLine({ hostId: 'h1' }).name === 'h1');
   t.ok('Plus のホストの行: 中継が更新を求めたら「Pleiad を更新してください」で開けない',
     (h => !h.canOpen && h.sub === 'この版の Pleiad では公式の中継を使えません。Pleiad を更新してください')(hostLine({ hostId: 'h1', name: 'desk', via: 'plus', state: 'update' })));
+  t.ok('クラウドの行は未許可に見えても承認待ちにせず、詳しい画面から開ける',
+    (h => h.canOpen && !h.needsApproval)(hostLine({ hostId: 'h1', name: 'cloud', via: 'plus', state: 'unpaired', cloud: true })));
   t.ok('AI から任せる: オフなら何も出さず、ホストが古ければ更新を促す',
     agentLine({ agentState: 'ready', agentAllowed: true }) === '' && agentLine({ agentState: 'offline', agentAllowed: false }) === ''
     && agentLine({ agentState: 'ready', agentAllowed: false, name: 'desk' }) === 'desk の Pleiad を更新すると使えます'
@@ -166,11 +168,16 @@ export default async function (t) {
       calls.length = 0;
       row('h-connected').onclick();
       await settle();
-      t.ok('つながる Plus の行は別窓を開かず詳しい画面を開く',
-        calls.length === 0 && Boolean(find(panel.build(), n => n?.dataset?.fk === 'rename')) && !find(panel.build(), n => n?.dataset?.fk === 'open'),
+      const plusOpen = find(panel.build(), n => n?.dataset?.fk === 'open');
+      t.ok('つながる Plus の行は詳しい画面に「開く」を出す（移行の間の別窓）',
+        calls.length === 0 && Boolean(plusOpen) && Boolean(find(panel.build(), n => n?.dataset?.fk === 'rename')),
         calls.join(','));
+      plusOpen.onclick();
+      await settle();
+      t.ok('Plus の行の「開く」で窓の口を呼ぶ', calls.join(',') === 'open:h-connected', calls.join(','));
       find(panel.build(), n => n?.dataset?.fk === 'back').onclick();
       await settle();
+      calls.length = 0;
       const ownHost = { hostId: 'h-own', name: 'own-desk', via: 'own', state: 'closed', pairedAt: '2026-01-01T00:00:00.000Z', relay: 'relay.example.com' };
       const ownAll = [...all, ownHost];
       globalThis.window.plyDesktop.hosts.init = async () => ({ ok: true, hosts: ownAll, encrypted: true, plus: plusState });
@@ -179,7 +186,7 @@ export default async function (t) {
       row('h-own').onclick();
       await settle();
       const ownOpen = find(panel.build(), n => n?.dataset?.fk === 'open');
-      t.ok('自分の中継（via: own）の行だけは、代替の窓を開く入口を残す', Boolean(ownOpen));
+      t.ok('自分の中継（via: own）の行にも、代替の窓を開く入口を残す', Boolean(ownOpen));
       ownOpen.onclick();
       await settle();
       t.ok('自分の中継の行の「開く」で窓の口を呼ぶ', calls.join(',') === 'open:h-own', calls.join(','));

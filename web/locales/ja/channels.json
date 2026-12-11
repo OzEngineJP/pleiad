@@ -30,6 +30,8 @@
     "archive": "アーカイブ",
     "addStatus": "状態を足す",
     "groupMenu": "{{name}} のメニュー",
+    "changeIcon": "アイコンを変える",
+    "changeIconOf": "{{name}} のアイコンを変える",
     "moveLeft": "左へ移動",
     "moveRight": "右へ移動",
     "moveUp": "上へ移動",
