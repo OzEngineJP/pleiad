@@ -1095,7 +1095,8 @@ ${text}`;
       const th = await channels.threads.get(channel.id, threadId);
       const known = th?.sessions?.[bot.id];
       const existing = known && (await sidecarOf(known))?.botId === bot.id ? known : null;
-      const selection = await choose(existing);      if (selection === null) return null;
+      const selection = await choose(existing);
+      if (selection === null) return null;
       if (existing && selection?.retarget) {
         await bots.retargetSession(existing, selection);
         return existing;

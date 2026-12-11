@@ -7213,12 +7213,10 @@ const workspaceOperations = createWorkspaceOperations({
 const opsActorWorkspace = async (actor, op) => actor?.by === 'agent' && actor.sessionId
   ? await conversationWorkspaceId(actor.sessionId) : await desktopWorkspaceId({ wait: op?.id === 'sessions.new' });
 // 共有ホストのメンバーのターンで動く AI か（B1(b): PC 全体の設定を変える ops を断るため）。
-// 共有中の組織の会話で持ち主の動いているターンが確認できないときは安全側（メンバー側）に倒す。
-// bot の会話は除く（H1: 誰が頼んでも bot ができることは同じ。bot のターンの払い手（B1-3）は料金・使用量のためで、権限は狭めない）
+// 共有中の組織の会話で持ち主の動いているターンが確認できないときは安全側（メンバー側）に倒す
 const opsActorIsNonOwner = async (actor, workspaceId) => {
   if (actor?.by !== 'agent' || !actor.sessionId) return false;
   const sid = actor.sessionId;
-  if (await botSession(sid).catch(() => false)) return false;
   if (sharedTurns.get(sid)) return true;
   const live = runtime.turns.get(sid);
   if (live) return Boolean(live.actor);

@@ -452,8 +452,6 @@ export default async function (t) {
         && /shellJobsRestoring = true;[\s\S]{0,200}?shellBridge\.restore\(heldJobs\)[\s\S]{0,80}?shellJobsRestoring = false/.test(src));
       t.ok('配線 B1-3: deliverJobEnd は控えた払い手を使い、控えが無いとき（起動の戻し）だけ最後にターンを始めた人に落とす',
         /const actor = starter !== undefined \? starter : await sessionLastActor\(sessionId\)/.test(src));
-      t.ok('配線 B1-3: bot の会話のターンは払い手がいても PC 全体の ops を断らない（H1: 払い手は料金・使用量のためで、権限は狭めない）',
-        /const opsActorIsNonOwner = async \(actor, workspaceId\) => \{[\s\S]{0,200}?if \(await botSession\(sid\)\.catch\(\(\) => false\)\) return false;/.test(src));
       t.ok('配線 B1-3: 払い手を決めた内部のターン（bot の配送）は、オーナーでも「最後にターンを始めた人」を書き直す（前のメンバーを引き継がない）',
         /actorDecided: hooks\.actorDecided === true/.test(src)
         && (src.match(/turn\.actor \|\| turn\.userInitiated \|\| turn\.actorDecided\)+ recordSessionActor\(/g) ?? []).length === 2);
@@ -1014,6 +1012,46 @@ async function runServerIntegration(t) {
     t.ok('統合 B1(b): 同じ組織の会話でも、持ち主の AI は HOST_OWNER_ONLY で断られない',
       b1bOwnSet?.code !== 'HOST_OWNER_ONLY' && (b1bOwnSet?.key === 'locale' || b1bOwnSet?.value === 'en'),
       JSON.stringify(b1bOwnSet));
+
+    // ---- 7.2c) B1-3: メンバーが払う bot のターンの AI も、PC 全体の書く操作は HOST_OWNER_ONLY で断る
+    // （H1 で揃えるのは bot がする仕事だけ。払い手は料金・使用量のためで、PC 全体の設定と bot の管理は揃えない）
+    await admin.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
+    // 組織の bot と DM は、オーナーの画面（個人を選んでいる）からは書けないので、組織の会話の持ち主の AI に op を呼ばせる
+    let b13Turn = 0;
+    const ownerOp = async (op, args) => {
+      const messageId = `msg-b13-own-${++b13Turn}`;
+      await admin.cmd('sendMessage', { sessionId: sOrg, messageId, prompt: `control:${JSON.stringify({ name: 'call_op', arguments: { op, args } })}` });
+      // 送った印（sent）を見てからターンの終わりを待つ（同時に見ると、始まる前の「走っていない」を拾う）
+      await until(async () => (await admin.cmd('listMessages', { sessionId: sOrg })).some(m => m.id === messageId && m.status === 'sent'), 10_000, `B1-3: 持ち主の AI の ${op} を送る`);
+      await until(async () => !(await isRunning(sOrg)), 10_000, `B1-3: 持ち主の AI の ${op}`);
+      return parseLine(await lastAssistant(sOrg));
+    };
+    // AI の作成は承認待ち（guarded）。設定の変更のカードは受領証を添えて許可する（autoAllow は受領証を添えない）
+    const b13Pending = await ownerOp('bots.create', { name: 'PayBot', backend: 'fake' });
+    const b13Card = await until(() => admin.events.find(e => e.type === 'permission' && e.settingChange?.requestId === b13Pending?.requestId) ?? null, 10_000, 'B1-3: bot の作成の承認カード');
+    await admin.cmd('resolvePermission', { id: b13Card.id, allow: true, receipt: b13Card.settingChange.receipt });
+    // 許可の結果は組織の会話へ届いてターンを起こす。後の op のターンと重ならないよう、届いて終わるのを待つ
+    await until(async () => (await admin.cmd('loadSession', { sessionId: sOrg })).messages.some(m => m.role === 'user' && String(m.text).includes(b13Pending.requestId)), 10_000, 'B1-3: 許可の結果が届く');
+    await until(async () => !(await isRunning(sOrg)), 10_000, 'B1-3: 許可の結果のターン');
+    // DM のチャンネルは bot の後に作られるので、id が付くまで待つ
+    const orgBot = await until(async () => (await ownerOp('bots.list', {}))?.bots?.find(b => b.name === 'PayBot' && b.dmChannelId) ?? null, 15_000, 'B1-3: 組織の bot と DM のチャンネル');
+    await ownerOp('channels.post', { channelId: orgBot.dmChannelId, text: 'hello' });
+    const botDm = await until(async () => (await admin.cmd('invoke', { op: 'bots.get', args: { botId: orgBot.id } }))?.dmSessionId ?? null, 15_000, 'B1-3: bot の DM の会話');
+    await until(async () => !(await isRunning(botDm)), 10_000, 'B1-3: オーナーが払う bot のターンの終わり');
+    const botMemAccepted = await memWs.cmd('sendMessage', {
+      sessionId: botDm, messageId: 'msg-b13-mem-set',
+      prompt: `control:${JSON.stringify([
+        { name: 'set_setting', arguments: { key: 'locale', value: 'en' } },
+        { name: 'call_op', arguments: { op: 'secrets.setVariable', args: { name: 'TEST_B13', value: 'v' } } },
+      ])}`,
+    });
+    await until(async () => (await admin.cmd('listMessages', { sessionId: botDm })).some(m => m.id === 'msg-b13-mem-set' && m.status === 'sent'), 10_000, 'B1-3: メンバーが払う bot のターンを送る');
+    await until(async () => !(await isRunning(botDm)), 10_000, 'B1-3: メンバーが払う bot のターン');
+    const [b13Set, b13Secret] = (await lastAssistant(botDm)).split('\n').map(parseLine);
+    t.ok('統合 B1-3: メンバーが払う bot のターン（組織の bot の会話・actorUid がメンバー）の AI が PC 全体の書く操作を呼ぶと HOST_OWNER_ONLY で断られる',
+      orgBot?.workspaceId === TENANT && botMemAccepted?.args?.actorUid === MEMBER
+        && b13Set?.code === 'HOST_OWNER_ONLY' && b13Secret?.code === 'HOST_OWNER_ONLY',
+      JSON.stringify({ workspaceId: orgBot?.workspaceId, actorUid: botMemAccepted?.args?.actorUid, b13Set, b13Secret }));
 
     // ---- 7.3) B3: 外されたときの止め方（直接・a 送信待ち・b 委譲の子と起こされた依頼元・c 持ち主のターン保護・d 失敗送信）
 
