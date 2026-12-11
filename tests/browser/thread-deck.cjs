@@ -342,7 +342,7 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   await page.keyboard.press('Control+A');
   await page.keyboard.press('Backspace');
   await page.keyboard.type('お願い@');
-  const list = page.locator('#thComposer .mention-list');
+  const list = page.locator('#thMentions');
   await list.waitFor({ state: 'visible' });
   const mentions = await list.locator('li[role=option] .lbl').allTextContents();
   // here / everyone（呼び出しの宛先）が加わった。メンバー（bot とあなた）が全部並ぶことを見る
