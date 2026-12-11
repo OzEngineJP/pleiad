@@ -3,12 +3,34 @@
 // 画面・AI・CLI が同じ本体を通る。書くのは既読の印だけ（通知そのものは出来事から core が作る）。
 import { z } from 'zod';
 import { defineOp } from './registry.mjs';
+import { createReadMarks } from '../read-marks.mjs';
+import { channelFilter, viewerUid } from './channels.mjs';
 
 const D = (id, key) => `agent:ops.notifications.${id}.${key}`;
 
 // 受信箱は、主体のワークスペースの通知だけを見る・既読にする（人にも AI にも。チャンネルを指す行はチャンネルの持ち主、会話だけを指す行は会話の持ち主、
 // どちらも指さない行＝同期・リモートの端末の待ちは host の行なのでどこでも）。関所の部品が無い呼び出し（試験の最小の ctx）は絞らない
 const inboxOf = (ctx) => (ctx.workspaceScope?.notifications ? ctx.workspaceScope.notifications(ctx.notifications) : ctx.notifications);
+
+/**
+ * 既読の入口（core/read-marks.mjs）を、呼び出し元に見えるものへ狭めて作る。通知の行・脇の印・チャットの一覧の未読は、指す先の既読の位置ひとつで決まる。
+ * 会話の既読はホストに 1 つ（sessions.markRead と同じ）、チャンネルの既読は画面を見ている人（メンバーならその人の表。channels.markRead と同じ）
+ */
+const readMarksOf = (ctx) => createReadMarks({
+  inbox: ctx.notifications,
+  visibleInbox: inboxOf(ctx),
+  sessions: ctx.sessions?.list ? ctx.sessions : null,
+  markSessionRead: ctx.conversations?.markRead ? (id, at) => ctx.conversations.markRead(id, at) : null,
+  channels: ctx.channels ?? null,
+  channelVisible: channelFilter(ctx),
+  uid: viewerUid(ctx),
+});
+
+/** 読む前に、未読の行を指す先の既読の位置に揃える（前の版の食い違いも読むときに直す）。揃えに失敗しても一覧は返す */
+async function reconciled(ctx) {
+  if (typeof ctx.notifications?.markChannel !== 'function') return;
+  try { await readMarksOf(ctx).reconcile(); } catch (e) { console.error('  notifications: reconciling read marks failed:', String(e?.message ?? e)); }
+}
 
 const target = z.object({
   sessionId: z.string().optional(), uuid: z.string().optional(),
@@ -34,7 +56,7 @@ export const notificationOps = [
     }),
     output: z.object({ items: z.array(item), hasMore: z.boolean(), ...counts }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['notifications', 'list'] } },
-    handler: (ctx, args) => inboxOf(ctx).list(args),
+    handler: async (ctx, args) => { await reconciled(ctx); return inboxOf(ctx).list(args); },
   }),
 
   defineOp({
@@ -44,14 +66,14 @@ export const notificationOps = [
     input: z.object({}),
     output: z.object(counts),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['notifications', 'count'] } },
-    handler: (ctx) => inboxOf(ctx).counts(),
+    handler: async (ctx) => { await reconciled(ctx); return inboxOf(ctx).counts(); },
   }),
 
   defineOp({
     id: 'notifications.markRead',
     summary: 'agent:ops.notifications.markRead.summary',
     risk: 'write',
-    riskReason: 'Marks notifications as read (by id, or all of them). It only changes the bell badge and the unread dots of the list; it neither deletes a notification nor touches the conversation or channel it points to',
+    riskReason: 'Marks notifications as read (by id, or all of them), together with the read position of what they point to (the conversation, channel feed or thread), so the bell, the sidebar dots and the chat list agree. With all, every unread conversation, channel and thread you can see is marked read. It never deletes a notification, a post or a conversation, and read marks never go back',
     input: z.object({
       ids: z.array(z.string().min(1)).max(200).optional().describe(D('markRead', 'ids')),
       all: z.boolean().optional().describe(D('markRead', 'all')),
@@ -59,9 +81,8 @@ export const notificationOps = [
     output: z.object({ changed: z.number().int(), ...counts }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['notifications', 'mark-read'] } },
     handler: async (ctx, args) => {
-      const inbox = inboxOf(ctx);
-      const { changed } = await inbox.markRead(args);
-      return { changed, ...(await inbox.counts()) };
+      const { changed } = await readMarksOf(ctx).markNotifications(args);
+      return { changed, ...(await inboxOf(ctx).counts()) };
     },
   }),
 ];

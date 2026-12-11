@@ -1556,6 +1556,9 @@ const SUITES = [
   './unit/notification-inbox.mjs',
   './unit/notification-inbox-server.mjs',
   './unit/notification-inbox-ui.mjs',
+  // 既読の元を 1 つに: 通知の既読 → 指す先・すべて既読・読むときの揃え・未読の決め方の検査（core/read-marks.mjs）
+  './unit/read-marks.mjs',
+  './unit/read-marks-server.mjs',
   // --- channels-ui: 脇・流れ・スレッド・bot のページ (W1・W2・W3・W4) ---
   // 脇 (W1): Channels の並べ方・bot の状態・タブの点・検索の横断の行と開く先・Chats の木の bot の会話の行の配線（描画は目視と session-list-keys.cjs）
   './unit/channels-side-ui.mjs',
