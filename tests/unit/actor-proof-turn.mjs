@@ -175,7 +175,7 @@ export default async function (t) {
     t.ok('止まった訳には中身・ID を載せない（名前だけ）', /function actorProofStopText\(name\)/.test(server));
     t.ok('端末から来た札は捨てる（サーバーだけが結び付ける）', /actorProofRef: _ar, \.\.\.turnArgs/.test(server));
     t.ok('接続口に取り直しの受け口を渡す', /actorProof: \(scope, token\) => plusLink\.refreshActorProof\(scope, token\)/.test(server));
-    t.ok('ターンの始めに証が引けないときだけ名前を先に読む', /turn\.actor && backend\.id === 'pleiad-agent' && !actorProofs\.resolve\(turn\.actor\.proofRef/.test(server));
+    t.ok('ターンの始めに証が引けないときだけ名前を先に読む', /turn\.actor && backend\.id === PLUS_BACKEND_ID && !actorProofs\.resolve\(turn\.actor\.proofRef/.test(server));
     t.ok('pleiad-agent は止まった訳の印を返す', /code: stopCode/.test(read('core/backends/pleiad-agent.mjs')));
     const connector = read('core/remote/connector.mjs');
     t.ok('接続口は取り直しの道を転送せず受ける', /pathname === ACTOR_PROOF_PATH\)/.test(connector) && /serveActorProof\(s, scope, actorProof\)/.test(connector));
