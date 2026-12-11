@@ -599,6 +599,8 @@ export function createThread(host) {
     get bots() { return S.bots; },
     // ほかの人の名前（組織の名簿。宣言が OFF の間は引けず「メンバー」）
     person: (uid) => S.personOf?.(uid) ?? null,
+    // チャンネルの人（bot の投稿の「〇〇さんの依頼」を出すか。post.mjs の requesterLabel）
+    people: () => S.people ?? null,
     summaryOf: () => null,
     threadOf: () => null,
     // 一覧を閉じて一部だけ読んでいる間は行が無いことがある: 足してもらい、届いたら名前を描き直す

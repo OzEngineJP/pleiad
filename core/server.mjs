@@ -161,7 +161,7 @@ import { createOpsNarrow, createFixedScopeNarrow, firstOutsideSession } from './
 import { createSharedTurnLedger, createSharedRecheck, SHARED_RECHECK_MS, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, eventForScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor, createJobActors } from './remote/shared-host.mjs';
 import { createSharedHostPolicy, folderAllowedViaWorktree, SharedHostPolicyError } from './remote/shared-host-policy.mjs';
 import { createDefaultPlace } from './plus/default-place.mjs';
-import { canAnswerCard, createCardRoster } from './approval-answerers.mjs';
+import { canAnswerCard, cardRequesterUid, createCardRoster } from './approval-answerers.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { createPlusAvatar, serveAvatar } from './plus/avatar.mjs';
 import { createPlusProfile } from './plus/profile.mjs';
@@ -10189,8 +10189,8 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
   if (loginAsk && selectedProfile && loginOrigin) chromeLoginGroups.remember(sessionId, { profile: selectedProfile, origin: loginOrigin });
   const groupKey = chromeLoginGroups.key({ parent: directParent, profile: selectedProfile, origin: loginOrigin, reason: browserHandoff?.reason });
   const askingMeta = sessionId ? await store.get(sessionId).catch(() => null) : null;
-  // 承認を呼んだ人（第 2 段 A3）: メンバーが始めたターン（委譲の子は祖先のターン）なら、その uid。オーナー・分からなければ null（= オーナー）
-  const requesterUid = [sessionId, ...ancestors].map(id => (id ? sharedTurns.get(id)?.uid : null)).find(Boolean) ?? null;
+  // 承認を呼んだ人（第 2 段 A3・A7）: メンバーが始めた・呼んだ bot のターン（委譲の子は祖先のターン）なら、その uid。オーナー・分からなければ null（= オーナー）
+  const requesterUid = cardRequesterUid([sessionId, ...ancestors], id => sharedTurns.get(id));
   const conversationTitle = askingMeta?.title ?? '';
   // 拒否・中断の理由はエージェントに返るので、承認を求めた会話の言語で訳す（settle には messageKey で来る）
   const lng = agentLocaleOf(locale) ?? await agentLocaleFor(sessionId);

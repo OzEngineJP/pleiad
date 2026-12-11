@@ -1,12 +1,14 @@
 // 承認のカードに答えられる人（第 2 段 A6。docs/specs/host.md「承認のカードに答えられる人」・core/approval-answerers.mjs）。
 //   - 答えられるのは 呼んだ人・組織の owner と admin・ホストのオーナー。ほかの人は断る（4 通り）
+//   - カードを呼んだ人（A7）: メンバーが呼んだ bot のターンはそのメンバー、オーナーが呼べば今と同じ null
 //   - 組織の名簿（Plus の directory）: 覚える・期限で読み直す・読めないときは役割なし（覚えない）・同時の読みは 1 回
 //   - 画面: answerable:false のカードは答えるボタンを出さず「〇〇の承認待ち」。人が答えた決着（by:'person'）は「〇〇が許可した」
 //   - ホスト: resolvePermission が答える前に断る（NOT_ANSWERER）。オーナーの接続は名簿を読まない
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canAnswerCard, createCardRoster, CARD_ANSWER_ROLES, ROSTER_TTL_MS } from '../../core/approval-answerers.mjs';
+import { canAnswerCard, cardRequesterUid, createCardRoster, CARD_ANSWER_ROLES, ROSTER_TTL_MS } from '../../core/approval-answerers.mjs';
+import { actorFromArgs, createSharedTurnLedger } from '../../core/remote/shared-host.mjs';
 import { orgRosterReader } from '../../core/plus/org-roles.mjs';
 import { createHistoryApprovals } from '../../web/history-approvals.mjs';
 import { createHistoryApprovalCards } from '../../web/history-approval-cards.mjs';
@@ -45,6 +47,28 @@ export default withReactHistory(async function (t) {
     && !await canAnswerCard(card, member(ADMIN), async () => { throw new Error('offline'); })
     && !await canAnswerCard(card, member(ADMIN), async () => null) && !await canAnswerCard(card, member(ADMIN)));
   t.ok('答えられる役割は owner と admin だけ', CARD_ANSWER_ROLES.length === 2 && CARD_ANSWER_ROLES.includes('owner') && CARD_ANSWER_ROLES.includes('admin'));
+
+  // ---- カードを呼んだ人（第 2 段 A7）: bot のターンは呼んだ人の actor（dispatch が runTurn へ渡す actorUid・actorWorkspace）でターンの台帳に載る
+  {
+    const ledger = createSharedTurnLedger();
+    const starterOf = id => ledger.get(id);
+    const botActor = actorFromArgs({ actorUid: REQUESTER, actorWorkspace: 'WS_TEAM' });
+    ledger.start('s_bot', botActor);
+    ledger.start('s_child', null);   // bot が任せた子のターンは actor を持たない（祖先のターンで決まる）
+    t.ok('A7: メンバーが呼んだ bot のターンのカードの requesterUid はそのメンバー。委譲の子のカードも祖先のターンの人',
+      cardRequesterUid(['s_bot'], starterOf) === REQUESTER && cardRequesterUid(['s_child', 's_bot'], starterOf) === REQUESTER
+      && await canAnswerCard({ requesterUid: cardRequesterUid(['s_bot'], starterOf) }, member(REQUESTER), roleOf(REQUESTER)));
+    ledger.start('s_bot', null);   // 同じ会話の次のターンはオーナーが呼んだ
+    t.ok('A7: オーナーが呼べば今と同じ null（同じ会話でもターンごとに呼んだ人が替わる）',
+      cardRequesterUid(['s_bot'], starterOf) === null && cardRequesterUid(['s_child', 's_bot'], starterOf) === null);
+    ledger.start('s_bot', botActor);
+    ledger.clear('s_bot');
+    t.ok('A7: 終わったターン・台帳に無い会話・空の id は null（オーナー）',
+      cardRequesterUid(['s_bot', 's_none', null, ''], starterOf) === null && cardRequesterUid([], starterOf) === null && cardRequesterUid(undefined, starterOf) === null);
+    const server = await fs.readFile(path.join(ROOT, 'core/server.mjs'), 'utf8');
+    t.ok('A7: askPermission はターンの台帳から cardRequesterUid でカードの requesterUid を決める',
+      /const requesterUid = cardRequesterUid\(\[sessionId, \.\.\.ancestors\], id => sharedTurns\.get\(id\)\);/.test(server));
+  }
 
   // ---- 組織の名簿
   let clock = 1_000;

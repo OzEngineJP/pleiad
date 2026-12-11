@@ -468,6 +468,11 @@ export default async function (t) {
           t.ok(`B1-3: ${label}`, same(actorOfArgs(args), expect) && same(item?.actor, expect)
             && (expect || (!('actorUid' in args) && !('actorWorkspace' in args))) && hooks?.actorDecided === true,
           JSON.stringify({ args: { actorUid: args.actorUid, actorWorkspace: args.actorWorkspace }, hooks, item }));
+          // A7: ターンの投稿に呼んだ人を載せる。払い手の無いターン（オーナー・前からの形）は載せない＝オーナーが呼んだもの
+          await until(() => w.posts.some((p) => p.turn?.sessionId === 's1'), { label: `${label}（ターンの投稿）` });
+          const turnPost = w.posts.findLast((p) => p.turn?.sessionId === 's1');
+          t.ok(`A7: ${label} → ターンの投稿の requesterUid は ${expect ? 'その人' : '無し'}`,
+            expect ? turnPost.turn.requesterUid === expect.uid : !('requesterUid' in turnPost.turn), JSON.stringify(turnPost.turn));
           w.d.stop();
         }
 

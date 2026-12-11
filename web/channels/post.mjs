@@ -14,6 +14,7 @@ import { fitToolsOnHover } from './post-tools-fit.mjs';
 import { footTitle } from './foot-title.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { mentionedPerson } from './mention-keys.mjs';
+import { showsRequester } from './channel-people.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist, setHostHtml } from '../md-decorations.mjs';
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
 import { REPLY_PATH } from '../icons.mjs';
@@ -89,6 +90,21 @@ export function authorInfo(author, ctx) {
     default:
       return { kind: 'system', name: t('channels:feed.system'), avatar: '·', backend: null, you: false };
   }
+}
+
+/**
+ * bot のターンの投稿の頭に出す、呼んだ人（「〇〇さんの依頼」。第 2 段 A7）。出さないときは ''。
+ * 人の入る組織のチャンネル（ctx.people。channel-people.mjs の showsRequester）だけ。名前は人の投稿と同じ authorInfo で引き、
+ * requesterUid の無いターン（オーナーが呼んだ・前からの投稿）はホストのオーナー（自分）として読む
+ */
+export function requesterLabel(post, ctx) {
+  if (post?.author?.kind !== 'bot' || !post.turn || post.deletedAt) return '';
+  const self = getSelfPerson();
+  if (!showsRequester(ctx?.people?.() ?? null, self.uid ?? null, post.turn)) return '';
+  const who = authorInfo({ kind: 'human', uid: post.turn.requesterUid }, ctx);
+  if (who.you) return t('channels:feed.requestedByYou');
+  const name = ctx?.person?.(who.uid)?.name;
+  return name ? t('channels:feed.requestedBy', { name }) : t('channels:feed.requestedByMember');
 }
 
 /** 札・一覧の「誰が」に出す名前 */
@@ -394,9 +410,10 @@ export function fillPost(root, post, ctx, keep = null) {
     head.append(backendLogo(backend, title));
     if (modelText) head.append(el('span', 'post-model', `· ${modelText}`));
   }
-  if (post.routine) head.append(el('span', 'post-kind', t('channels:feed.routine')));
-  // 分けたスレッドの根（channels.branchThread）。元のスレッドと同じ本文が並ぶので、枝だと分かる札
-  if (post.branchOf && !post.threadId) head.append(el('span', 'post-kind', t('channels:feed.branch')));
+  // 弱い字の札: ルーティン・呼んだ人（人の入る組織のチャンネルの bot のターンだけ。第 2 段 A7）・
+  // 分けたスレッドの根（channels.branchThread。元のスレッドと同じ本文が並ぶので、枝だと分かる札）
+  const kinds = [post.routine && t('channels:feed.routine'), requesterLabel(post, ctx), post.branchOf && !post.threadId && t('channels:feed.branch')];
+  for (const kind of kinds) if (kind) head.append(el('span', 'post-kind', kind));
   const when = el('time', 'post-when', whenText(post.at));
   when.dateTime = new Date(post.at).toISOString();
   when.title = fmt.dateTime(post.at);

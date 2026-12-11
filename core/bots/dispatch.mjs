@@ -208,6 +208,8 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   };
   /** 走っている（または始めている）ターンの払い手。ターンが無ければ null */
   const liveActorOf = (sessionId) => (sessionId ? (active.get(sessionId)?.actor ?? starting.get(sessionId)?.actor ?? rt()?.turns?.get(sessionId)?.actor ?? null) : null);
+  /** ターンの投稿の `turn`。メンバーが呼んだターン（払い手がいる）は requesterUid にその人を載せる。払い手の無いターン（オーナー・古いデータ）は載せず、オーナーが呼んだものとして読む（A7） */
+  const turnOf = (botId, sessionId, run, actor) => ({ botId, sessionId, ...run, ...(actor?.uid ? { requesterUid: actor.uid } : {}) });
   const locale = () => host?.currentLocale?.() ?? 'ja';
   const getBot = (botId) => bots.get({ botId }).catch(() => null);
   const readSidecar = async (sessionId) => (sessionId ? (await host.store.get(sessionId).catch(() => null))?.bot ?? null : null);
@@ -1529,7 +1531,7 @@ ${text}`;
         if (failedKey) failedKeys.add(failedKey);
         // 始められなかった失敗も、返事の場所に出す（ターンの投稿の「✕ 失敗」。理由は failure）
         const failed = await channels.post({ channelId: pre.channelId, threadId: pre.threadId, text: agentT(locale(), 'channel.turn.failed', { error: reason }), state: 'failed', taint: pre.taint,
-          turn: { botId: pre.botId, sessionId, ...(await runOf(sessionId)) }, failure: oneLine(reason, 300), mentions: [], new: true }, botAuthor(pre.botId)).catch((e) => { log('could not write the failed reply:', errText(e)); return null; });
+          turn: turnOf(pre.botId, sessionId, await runOf(sessionId), pre.actor), failure: oneLine(reason, 300), mentions: [], new: true }, botAuthor(pre.botId)).catch((e) => { log('could not write the failed reply:', errText(e)); return null; });
         if (!failed) await systemPost(pre.channelId, pre.threadId, agentT(locale(), 'channel.turn.failed', { error: reason }), undefined, pre.taint);
       }
       // 始められない間にたまった出来事（途中送信できず pending のまま）を取り残さない。始められなかった出来事は結果不明（unknown）にして送り直さないので、
@@ -1898,7 +1900,7 @@ ${text}`;
     }
     if (channelId && POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || rec.threadId) && !rec.deferPost && !superseded) {
       try {
-        const post = await channels.post({ channelId, threadId: rec.threadId, text: PLACEHOLDER, state: 'working', taint: sb.taint, turn: { botId: bot.id, sessionId, ...rec.run }, new: true }, botAuthor(bot.id));
+        const post = await channels.post({ channelId, threadId: rec.threadId, text: PLACEHOLDER, state: 'working', taint: sb.taint, turn: turnOf(bot.id, sessionId, rec.run, rec.actor), new: true }, botAuthor(bot.id));
         rec.postId = post.id;
         rec.postReady = Promise.resolve(post.id);
       } catch (e) { log('could not create the turn post:', errText(e)); }
@@ -2180,7 +2182,7 @@ ${text}`;
     const ready = rec.chain.then(async () => {
       if (rec.ended || rec.abandoned) return null;
       const post = await channels.post({ channelId: rec.channelId, threadId: rec.threadId, text: PLACEHOLDER, state: 'working', taint: rec.taint,
-        turn: { botId: rec.botId, sessionId: rec.sessionId, ...rec.run }, new: true }, botAuthor(rec.botId));
+        turn: turnOf(rec.botId, rec.sessionId, rec.run, rec.actor), new: true }, botAuthor(rec.botId));
       rec.postId = post.id;
       progress(rec, { immediate: true });
       return post.id;
@@ -2391,7 +2393,7 @@ ${text}`;
       if (!retry && rec.deferPost && !rec.postId && ((!rec.spoke && !isSilentReply(speakingParts(writtenParts([...rec.parts, rec.cur], { limited, limitError: rec.limitError })).join('\n\n'))) || rec.presents.length || state === 'failed')) {
         rec.deferPost = false;
         const post = await channels.post({ channelId: rec.channelId, threadId: rec.threadId, text: PLACEHOLDER, state: 'working', taint: rec.taint,
-          turn: { botId: rec.botId, sessionId: rec.sessionId, ...rec.run }, new: true }, botAuthor(rec.botId)).catch((e) => { log('could not create the turn post:', errText(e)); return null; });
+          turn: turnOf(rec.botId, rec.sessionId, rec.run, rec.actor), new: true }, botAuthor(rec.botId)).catch((e) => { log('could not create the turn post:', errText(e)); return null; });
         rec.postId = post?.id ?? null;
       }
       // 置き換えられた会話の出力は投稿しない（#261）。捨てたことを残す（#523）
