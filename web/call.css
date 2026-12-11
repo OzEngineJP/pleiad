@@ -91,6 +91,10 @@ button.chc-row:hover{background:var(--surface-3)}
 .chc-src:hover{background:var(--surface-2)}
 .chc-src.on{background:var(--surface-sel);box-shadow:inset 0 0 0 2px var(--line-blue)}
 .chc-src img,.chc-src-blank{display:block;width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:var(--r-s);background:var(--surface-3)}
+.chc-pick-list>[role=status]{grid-column:1/-1;display:grid;grid-template-columns:inherit;gap:inherit}
+.chc-src-sk{display:flex;flex-direction:column;gap:6px;padding:6px}
+.chc-src-sk .history-line:first-child{height:auto;aspect-ratio:16/10;border-radius:var(--r-s)}
+.chc-src-sk .history-line:last-child{width:60%;height:9px}
 .chc-src-nm{font-size:var(--fs-xs);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .chc-pick-ft{display:flex;justify-content:flex-end;gap:8px}
 

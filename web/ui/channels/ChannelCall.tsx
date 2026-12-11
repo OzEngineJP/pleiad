@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
+import { DelayedWait } from '../components/DelayedWait';
 import { Dialog, DialogClose } from '../components/Dialog';
 import { CallButton } from '../conversation-support/VoiceControls';
 import { PersonFace, getSelfPerson, subscribeSelfPerson } from '../parts/PersonFace';
@@ -196,7 +197,10 @@ export function SharePicker({ picker }: { picker: CallPicker | null }) {
       {tab('screen', t('channels:call.pickScreen'))}{tab('window', t('channels:call.pickWindow'))}
     </div>
     <div className="chc-pick-list">
-      {picker.sources === null ? <p className="chc-pick-empty">{t('channels:call.pickLoading')}</p>
+      {/* 一覧が届くまでは文字を出さず、届く縮小画像と同じ位置・形の骨組み（読み上げ名だけ残す） */}
+      {picker.sources === null ? <DelayedWait label={t('pending.loading')}>
+        {['a', 'b'].map(k => <span key={k} className="chc-src-sk" aria-hidden="true"><span className="history-line" /><span className="history-line" /></span>)}
+      </DelayedWait>
         : list.length === 0 ? <p className="chc-pick-empty">{t('channels:call.pickNone')}</p>
           : list.map(s => <Button key={s.id} className={`chc-src${chosen === s.id ? ' on' : ''}`} aria-pressed={chosen === s.id}
             onClick={() => setChosen(s.id)} onDoubleClick={() => { setChosen(null); picker.onPick(s); }}>
