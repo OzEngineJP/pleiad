@@ -27,7 +27,7 @@ const messageTarget = (route, hash) => {
   return route.area === 'chats' ? { uuid: id } : { postId: id };
 };
 
-export function setupFrame(store, { setSidebar, getSettings, getNativeView, getNativeNavigation, plusBrowser, enterHost, beforeSignOut, loadPlusNavigation, describeRoute = null }) {
+export function setupFrame(store, { setSidebar, getSettings, getNativeView, getNativeNavigation, plusBrowser, enterHost, beforeSignOut, loadPlusNavigation, describeRoute = null, scrollers }) {
   const root = document.documentElement;
   const body = document.body;
   const narrow = matchMedia('(max-width:700px)');
@@ -43,6 +43,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     rail: byId('appFrameRailMount'), header: byId('appFrameHeaderMount'), list: byId('appFrameListMount'),
     body: byId('appFrameBodyMount'), settingsNav: byId('appFrameSettingsNavMount'),
     settingsHeader: byId('appFrameSettingsHeaderMount'), settingsBody: byId('appFrameSettingsBodyMount'),
+    // 素の HTML の頭の行（会話・チャンネル）で、≡ の隣に狭い画面の ‹ を描く場所
+    chatBack: byId('appFrameChatBackMount'), channelBack: byId('appFrameChannelBackMount'),
   };
   const content = document.querySelector('body > main');
   const covered = [...content.children].filter(node => node.matches('.top, #logFrame, .composer, #channelsView'));
@@ -82,10 +84,14 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     return row ? !byId(row[1]).hidden : Boolean(entry);
   };
 
+  // 戻る・進む・履歴の記録。‹ › と履歴の一覧は画面枠（mountAppFrame）が React で描く。読み位置の動く部分は scrollers が渡す
   const navHistory = createFrameNavHistory({
     plusBrowser,
     describeRoute,
     navigate: (route, target) => navigate(route, target),
+    desktop: root.classList.contains('desktop'),
+    lang: () => root.lang,
+    scrollers,
   });
 
   function record(route, replace = false) {
@@ -339,7 +345,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   mountAppFrame(byId('appFrameMount'), store, {
     outlets, translate: t, subscribeLanguage: onLanguageChange, nativeRailTabs: true, onListChange: setSidebar,
     onNavigate: (route, target) => { void navigate(route, target).catch(console.error); },
-    onExternal: openLink,
+    onExternal: openLink, navHistory,
   });
   applyDom(outlets.header);
   applyDom(outlets.settingsHeader);

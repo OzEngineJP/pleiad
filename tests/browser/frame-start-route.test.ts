@@ -83,6 +83,8 @@ test('back from settings restores the page scroll position captured before setti
   const frame = setupFrame(store, {
     setSidebar: vi.fn(), getSettings: () => settings,
     plusBrowser: null, loadPlusNavigation: vi.fn(async () => undefined),
+    // 読み位置を覚える動く部分は、呼び出し側（client-wire/frame.mjs）が渡す
+    scrollers: () => ({ page }),
   } as never);
   frame.startLocal();
   await frame.navigate({ area: 'pages', path: ['p_public'] } as never);

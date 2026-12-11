@@ -116,6 +116,15 @@ export function wireFrame() {
   app.frame = setupFrame(app.uiStore, { setSidebar: open => app.setSidebar(open), getSettings: () => app.onboarding,
     plusBrowser: app.plusBrowser, enterHost: () => app.connect(), beforeSignOut: app.plusHost ? () => app.plusHost.clearHostCaches() : undefined,
     getNativeNavigation: () => app.nativeNavigation,
+    // 戻る・進むで読んでいた位置を覚えて戻す、動く部分（会話・チャンネル・スレッド・ページ・設定・領域の本文）
+    scrollers: () => ({
+      chat: document.getElementById('log'),
+      feed: document.querySelector('#chFeed .ch-log'),
+      thread: document.querySelector('#chThread .th-log'),
+      page: document.querySelector('#appAreaView .wp-scroll'),
+      settings: document.querySelector('.settings-view .settings-content'),
+      area: document.getElementById('appAreaBodies'),
+    }),
     describeRoute: (route) => {
       if (route.area === 'chats') {
         const session = route.path[0] ? app.state?.sessions?.find((row) => row.id === route.path[0]) : null;

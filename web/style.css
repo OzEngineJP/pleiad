@@ -3101,8 +3101,10 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .fnh-btn[aria-disabled=true]{opacity:.4;cursor:default}
 .fnh-btn[aria-disabled=true]:hover{background:transparent;color:var(--ink-weak)}
 .fnh-btn .i{width:16px;height:16px}
-/* 一覧の箱の余白・角は共通の .pop のまま。行の角は共通のメニューの行（.pop .li）と同じ --r-s */
-.fnh-pop{position:fixed;z-index:50;max-height:min(600px,calc(100vh - 48px));overflow:hidden}
+/* 一覧の箱の余白・角は共通の .pop のまま。行の角は共通のメニューの行（.pop .li）と同じ --r-s。
+   箱は共通の Popover（.shared-popover）。高さとはみ出しは、中の .fnh-listbox が動くように上書きする */
+.fnh-pop{width:min(320px,calc(100vw - 16px))}
+.fnh-pop.shared-popover.shared-popover{max-block-size:min(600px,calc(100vh - 48px));overflow:hidden}
 .fnh-listbox{max-height:min(584px,calc(100vh - 64px));overflow-y:auto;overscroll-behavior:contain}
 .fnh-day{padding:10px 8px 4px;font-size:var(--fs-xs);line-height:1.4;letter-spacing:.06em;color:var(--ink-weak)}
 .fnh-group:first-child .fnh-day{padding-top:4px}
@@ -3120,16 +3122,16 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .fnh-tick .i{width:14px;height:14px}
 .fnh-item[aria-current=page]{background:var(--surface-sel)}
 .fnh-item[aria-current=page] .fnh-tick{opacity:1}
-/* 狭い画面の ‹ は ≡ の直後に入る（frame-nav-history.mjs の placeMobileButton）。大きさ・色は隣の ≡ と同じ共通の .btn.btn-icon と
-   頭の行の規則に任せ、ここでは決めない。浮いた頭（会話・スレッド）では ≡ と同じ浮く面に載せ、影は付けない */
+/* 狭い画面の ‹ は、それぞれの頭の行の ≡ の直後に React で置く（web/ui/frame/NavHistory.tsx の MobileBack）。大きさ・色は隣の ≡ と
+   同じ共通の .btn.btn-icon と頭の行の規則に任せ、ここでは決めない。浮いた頭（会話・スレッド）では ≡ と同じ浮く面に載せ、影は付けない。
+   素の HTML の頭（会話・チャンネル）では、置き場所の .fnh-mount が箱を作らず、‹ が ≡ の隣の子として並ぶ */
+.fnh-mount{display:contents}
 .fnh-mobile-back{flex:none;display:none;place-items:center;padding:0;touch-action:manipulation}
-:is(main > .top,.ch-thread .th-top) > .fnh-mobile-back{background:var(--surface-float);box-shadow:none}
-:is(main > .top,.ch-thread .th-top) > .fnh-mobile-back:hover{background:var(--surface-float-hover)}
-/* ≡ が見つからない画面だけ、左上に浮かせる（≡ の 44px の丸の右） */
-body > .fnh-mobile-back{position:fixed;z-index:32;top:calc(8px + env(safe-area-inset-top,0px));left:56px;width:44px;height:44px;border-radius:50%;background:var(--surface-float)}
-body > .fnh-mobile-back:hover{background:var(--surface-float-hover)}
-body > .fnh-mobile-back .i{width:20px;height:20px}
+:is(main > .top,.ch-thread .th-top) .fnh-mobile-back{background:var(--surface-float);box-shadow:none}
+:is(main > .top,.ch-thread .th-top) .fnh-mobile-back:hover{background:var(--surface-float-hover)}
 .fnh-veil{position:fixed;inset:0;z-index:44;background:var(--surface-veil)}
+/* 下からのシートは共通の Popover に載せ、共通のメニューのシート（.menu-sheet）と同じく画面の下に付ける */
+.fnh-sheet.shared-popover.shared-popover{z-index:45;left:0!important;right:0!important;top:auto!important;bottom:0!important;max-inline-size:none;max-block-size:75dvh;overflow:visible}
 .fnh-sheet{position:fixed;left:0;right:0;bottom:0;z-index:45;display:flex;flex-direction:column;max-height:75dvh;padding:8px 10px max(14px,env(safe-area-inset-bottom,0px));border-radius:var(--r-l) var(--r-l) 0 0;background:var(--surface-0);box-shadow:0 -8px 28px var(--shadow);animation:sheet-in var(--dur) var(--ease-out)}
 .fnh-sheet .fnh-listbox{flex:1;min-height:0;max-height:none}
 .fnh-sheet .fnh-item{min-height:52px;padding:6px 10px}
@@ -3137,6 +3139,14 @@ body > .fnh-mobile-back .i{width:20px;height:20px}
 .fnh-sheet :is(.fnh-sub,.fnh-day){font-size:var(--fs-meta)}
 .fnh-sheet .fnh-kind,.fnh-sheet .fnh-kind .i{width:18px;height:18px}
 @media (max-width:700px){.fnh-mobile-back:not([hidden]){display:grid}.fnh-bar{display:none}}
+/* 置き場所の span 越しでも、頭の行の直下のボタン（.top > .btn-icon）と同じ大きさにする。
+   スレッドの ‹ は、そのスレッドの ≡（.th-side）が出るとき（狭い画面で 1 列）だけ出す */
+@media (max-width:700px){
+  .top > .fnh-mount > .btn-icon{width:var(--hit);height:var(--hit);min-width:var(--hit);min-height:var(--hit)}
+  .top > .fnh-mount > .btn-icon > svg.i{width:var(--icon);height:var(--icon)}
+  .th-top .fnh-mobile-back{display:none}
+  .deck[data-deck=solo] .th-top .fnh-mobile-back:not([hidden]){display:grid}
+}
 @media (min-width:701px){.fnh-mobile-back,.fnh-veil,.fnh-sheet{display:none!important}}
 :root:not(.desktop) .fnh-bar{display:none}
 @media (prefers-reduced-motion:reduce){.fnh-sheet{animation:none}}

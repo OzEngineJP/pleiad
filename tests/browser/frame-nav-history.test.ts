@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 import { setupFrame } from '../../web/frame-bridge.mjs';
+import { mountAppFrame } from '../../web/generated/react.mjs';
+import type { NavHistoryStore } from '../../web/ui/frame/nav-history-hub';
 
 vi.hoisted(() => {
   Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true,
@@ -34,13 +36,12 @@ test('desktop navigation buttons follow the hash history and stay usable with th
   } as never);
   frame.start({ nativeAlreadyRestored: true });
   await frame.navigate({ area: 'pages', path: ['p_public'] } as never);
-  const back = document.querySelector<HTMLButtonElement>('.fnh-back')!;
-  const forward = document.querySelector<HTMLButtonElement>('.fnh-fwd')!;
-  expect(back).toBeTruthy();
-  expect(back.getAttribute('aria-disabled')).toBe('false');
+  // ‹ › は画面枠（mountAppFrame）が記録の状態から描く。描き方は frame-nav-history-ui.test.tsx で確かめる
+  const nav = (vi.mocked(mountAppFrame).mock.calls.at(-1)![2] as { navHistory: NavHistoryStore }).navHistory;
+  expect(nav.getSnapshot()).toMatchObject({ desktop: true, canBack: true, canForward: false });
   history.back();
   await vi.waitFor(() => expect(location.hash).toBe('#pleiad/chats'));
-  expect(forward.getAttribute('aria-disabled')).toBe('false');
+  expect(nav.getSnapshot()).toMatchObject({ canBack: false, canForward: true });
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true, cancelable: true }));
   await vi.waitFor(() => expect(location.hash).toBe('#pleiad/pages/p_public'));
   expect(document.title).toBe('公開準備 · Pleiad');
@@ -75,6 +76,7 @@ test('a message link to a channel keeps the row target instead of restoring the 
     setSidebar: vi.fn(), getSettings: () => ({ isOpen: () => false, open: () => true, close() {} }),
     getNativeNavigation: () => ({ applyRoute, invalidate() {} }),
     plusBrowser: null, loadPlusNavigation: vi.fn(async () => undefined),
+    scrollers: () => ({ feed }),
   } as never);
   frame.start({ nativeAlreadyRestored: true });
   const channel = { area: 'channels', path: ['channel', 'c_1'] } as never;
