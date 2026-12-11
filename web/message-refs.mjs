@@ -6,9 +6,14 @@
 // - カードの中身はサーバーの読む操作（sessions.read・channels.read）から引く。消えた・見る権限が無い・別の Pleiad はそれぞれの札。
 //   スレッドを遡っても見つからない古い返信は「消えた」とは言わず、開けば移れる札にする（id で 1 件を引く口が無いため）。
 //   引くのに失敗した（通信・知らない答え）ときも、カードを消さずに同じ札にする
+// - ページへのリンク（AI が書く #pleiad/pages/…）も同じカードにする。中身はページの頭（題・置き場所・最初の数段・最初の画像）。
+//   読むのは画面に映ったカードだけ（描く側が待つ）で、60 秒覚える。押すとアプリの中でページを開き、ページの頭の「会話に戻る」で元の発言へ戻る。
+//   ほかの PC の会話の中のこの PC のページ（ほかの PC のページ）は、その PC から読んで見せるだけにする（開くのはまだできない）
 import { t, fmt } from './i18n.mjs';
 import { announce, writeClipboard } from './message-actions.mjs';
-import { MAX_REF_CARDS, buildMessageLink, linkOrigin, readMessageLink, shortAddress } from './message-link.mjs';
+import { MAX_REF_CARDS, absoluteAppLink, buildMessageLink, isAppLink, linkOrigin, readMessageLink, shortAddress } from './message-link.mjs';
+import { readFrameRoute } from './frame-routes.mjs';
+import { openExternalLink } from './link-open.mjs';
 import { codeFenceMask } from './render.mjs';
 import { ATTACHMENT_LINE } from './timeline.mjs';
 
@@ -30,6 +35,24 @@ const MENU_CLICK_GUARD_MS = 600;
 const DENY = new Set(['CHANNEL_NOT_FOUND', 'FORBIDDEN', 'NOT_ALLOWED', 'NEEDS_UI']);
 const GONE = new Set(['POST_NOT_FOUND', 'MESSAGE_NOT_FOUND', 'SESSION_NOT_FOUND', 'NOT_FOUND']);
 
+/** この PC（画面を配ったホスト）の id */
+const LOCAL_HOST = 'local';
+/** ページのカードに持つ本文の段の数（カードは 4 行で切る。それより先は読んでも見えない） */
+const PEEK_BLOCKS = 6;
+/** 1 段に持つ字数 */
+const PEEK_CHARS = 280;
+/** カードの右の小さな画像に読む添付の大きさの上限（バイト）。大きな写真は読まず、画像の無いカードにする */
+const THUMB_MAX_BYTES = 1_500_000;
+/** base64 の字数とバイト数の比（4 字で 3 バイト） */
+const BASE64_PER_BYTE = 4 / 3;
+const PAGE_DENY = new Set(['FORBIDDEN', 'WORKSPACE_FORBIDDEN', 'UNAUTHORIZED', 'NOT_ALLOWED']);
+const PAGE_GONE = new Set(['NOT_FOUND', 'PAGE_NOT_FOUND']);
+/** 字を持つ段（図の mermaid は字にしない） */
+const PEEK_TEXT = new Set(['paragraph', 'heading', 'checklistItem', 'codeBlock', 'toggleTitle']);
+const PEEK_LISTS = new Set(['bulletList', 'orderedList']);
+/** 中の段を読む入れ物（引用・開閉・囲み） */
+const PEEK_BOXES = new Set(['listItem', 'blockquote', 'pageToggle', 'pageCallout']);
+
 const ports = {
   /** @type {null | ((op: string, args?: object) => Promise<any>)} */ invoke: null,
   /** @type {null | ((address: object) => void)} */ navigate: null,
@@ -37,6 +60,20 @@ const ports = {
   /** @type {(sessionId: string) => string | null} */ sessionTitle: () => null,
   /** @type {(backend: string) => string | null} */ agentName: () => null,
   /** @type {() => string | null} 今の Plus のワークスペースの id（Plus でなければ null） */ workspace: () => null,
+  /** @type {null | ((at: { pageId: string, place: 'pc' | 'plus', hostId: string, sessionId: string | null }) => Promise<any>)} ページ 1 つ（本文つき） */
+  readPage: null,
+  /** @type {null | ((at: { pageId: string, attachmentId: string, place: 'pc' | 'plus', hostId: string, sessionId: string | null }) => Promise<{ bytes?: string, mediaType?: string }>)} */
+  readAttachment: null,
+  /** @type {() => { hostId: string, sessionId: string | null }} 見ている会話・チャンネルのホストと、会話の id */
+  viewHost: () => ({ hostId: LOCAL_HOST, sessionId: null }),
+  /** @type {(hostId: string) => string | null} ほかの PC の名前 */ hostName: () => null,
+  /** @type {() => Promise<string | null>} ページの画面が今開いているワークスペースの id（分からなければ null） */
+  pagesWorkspace: async () => null,
+  /** @type {null | ((pageId: string, blockId: string | null) => void)} アプリの中でページを開く */ openPage: null,
+  /** @type {null | ((route: { area: string, path: string[] }) => void)} アプリの中で今の Pleiad の場所を開く（ページ・発言以外のリンク） */
+  openRoute: null,
+  /** @type {(mark: { uuid: string | null, postId: string | null }) => object | null} 「会話に戻る」の行き先（今見ている会話・チャンネルと、その発言） */
+  viewAddress: () => null,
 };
 
 /** 画面の口をつなぐ（web/client-wire/frame.mjs） */
@@ -84,12 +121,28 @@ export function parseMessageLink(href, origin = globalThis.location?.origin) {
   const elsewhere = Boolean(how && ref.workspace && current && ref.workspace.toLowerCase() !== current.toLowerCase());
   // 別の Pleiad・番号の違うループバックは、同じ id でも手元の発言と取り違えないよう、鍵に住所を足す
   const scope = !how ? `${ref.origin}|` : loose ? `${ref.host}|` : '';
-  return { ...ref, key: scope + ref.key, place: scope + ref.place, here: Boolean(how), loose, elsewhere };
+  const parsed = { ...ref, key: scope + ref.key, place: scope + ref.place, here: Boolean(how), loose, elsewhere };
+  // ほかの PC の会話・チャンネルの中の「この PC のページ」（ワークスペースの無いページのリンク）は、その PC のページ。
+  // その PC から読み（via）、同じ id のこの PC のページと取り違えないよう、鍵にホストを足す
+  if (parsed.pageId && parsed.here && !parsed.workspace) {
+    const view = ports.viewHost();
+    if (view?.hostId && view.hostId !== LOCAL_HOST) {
+      return { ...parsed, via: { hostId: view.hostId, sessionId: view.sessionId ?? null },
+        key: `${view.hostId}|${parsed.key}`, place: `${view.hostId}|${parsed.place}` };
+    }
+  }
+  return parsed;
 }
 
-/** アプリの中でその発言へ移る（元の発言が光る）。違うワークスペースは、そのワークスペースのページを開き直す。移れなければ false */
-export function openMessageRef(ref) {
+/**
+ * アプリの中でその発言へ移る（元の発言が光る）。違うワークスペースは、そのワークスペースのページを開き直す。移れなければ false。
+ * ページは、アプリの中でページを開く（from: リンクかカードの要素。載っている発言を「会話に戻る」の行き先にする）
+ * @param {object | null} ref
+ * @param {Element | null} [from]
+ */
+export function openMessageRef(ref, from = null) {
   if (!ref?.here) return false;
+  if (ref.pageId) return openPageRef(ref, from);
   if (ref.elsewhere) {
     globalThis.location?.assign(ref.href);
     return true;
@@ -97,6 +150,67 @@ export function openMessageRef(ref) {
   if (!ports.navigate) return false;
   if (ref.sessionId) ports.navigate({ sessionId: ref.sessionId, ...(ref.uuid ? { uuid: ref.uuid } : {}) });
   else ports.navigate({ channelId: ref.channelId, ...(ref.threadId ? { threadId: ref.threadId } : {}), ...(ref.postId ? { postId: ref.postId } : {}) });
+  return true;
+}
+
+/** リンク（かカード）が載っている発言と、今見ている会話・チャンネル。「会話に戻る」でそこへ移り、その発言が光る */
+function returnPoint(from) {
+  const holder = from?.closest?.('[data-uuid],[data-post-id]');
+  return ports.viewAddress({ uuid: holder?.dataset?.uuid ?? null, postId: holder?.dataset?.postId ?? null });
+}
+
+function openPageRef(ref, from) {
+  // Plus のブラウザーで、今と違うワークスペースのページ: そのワークスペースで開き直す
+  if (ref.elsewhere) {
+    globalThis.location?.assign(ref.href);
+    return true;
+  }
+  // ほかの PC のページは、見るだけ（開く口はまだ無い）
+  if (ref.via || !ports.openPage) return false;
+  // デスクトップ版で、ページの画面が今開いていないワークスペースのページ: 移らずに知らせる
+  if (cache.get(ref.key)?.value?.state === 'elsewhere') {
+    announce(t('chat.refs.pageElsewhere'));
+    return true;
+  }
+  setReturn(returnPoint(from));
+  ports.openPage(ref.pageId, ref.blockId ?? null);
+  return true;
+}
+
+// ---------------------------------------------------------------- 会話に戻る
+
+/** ページを開いた元（「会話に戻る」の行き先）。shown: ページの画面を一度出した。その後にページの画面の外へ移ったら消す */
+let back = null;
+const backListeners = new Set();
+const tellBack = () => { for (const listener of [...backListeners]) listener(); };
+
+/** 「会話に戻る」の行き先（無ければ null。ページの頭の「‹ 会話に戻る」はこの間だけ出る） */
+export const getReturn = () => back?.address ?? null;
+
+export function subscribeReturn(listener) {
+  backListeners.add(listener);
+  return () => { backListeners.delete(listener); };
+}
+
+/** ページを開く前に、戻る先を覚える（null で消す） */
+export function setReturn(address) {
+  back = address ? { address, shown: false } : null;
+  tellBack();
+}
+
+/** 画面の領域が変わった（web/client-wire/frame.mjs が知らせる）。ページの画面を出した後に、ほかの領域へ移ったら戻る先を消す */
+export function noteRoute(area) {
+  if (!back) return;
+  if (area === 'pages') back.shown = true;
+  else if (back.shown) setReturn(null);
+}
+
+/** 元の会話へ戻り、元の発言を光らせる。戻る先が無ければ false */
+export function backToChat() {
+  const address = back?.address;
+  if (!address || !ports.navigate) return false;
+  setReturn(null);
+  ports.navigate(address);
   return true;
 }
 
@@ -207,6 +321,129 @@ async function readPost(ref) {
   };
 }
 
+// ---------------------------------------------------------------- ページの頭
+
+/** 段の中の字（改行は空白にし、続く空白を 1 つにして、長ければ切る） */
+function inlineText(nodes) {
+  const text = (nodes ?? []).map((node) => (node?.type === 'text' ? String(node.text ?? '') : node?.type === 'hardBreak' ? ' ' : '')).join('');
+  const flat = text.replace(/\s+/g, ' ').trim();
+  return flat.length > PEEK_CHARS ? `${flat.slice(0, PEEK_CHARS)}…` : flat;
+}
+
+/** 箇条の 1 項目の字（項目の中の最初の字を持つ段） */
+function itemText(item) {
+  for (const block of item?.content ?? []) {
+    if (PEEK_TEXT.has(block?.type)) return inlineText(block.content);
+  }
+  return '';
+}
+
+/** カードの右に出せる画像の添付か（読めない・画像でない・大きすぎるものは出さない） */
+function usableImage(block, attachments) {
+  const id = block?.attrs?.attachmentId;
+  if (block?.type !== 'image' || !id) return false;
+  const info = attachments?.[id];
+  if (info === null) return false;
+  if (info?.mediaType && !String(info.mediaType).startsWith('image/')) return false;
+  return !(Number(info?.size) > THUMB_MAX_BYTES);
+}
+
+function firstImage(blocks, attachments) {
+  for (const block of blocks ?? []) {
+    if (usableImage(block, attachments)) return block.attrs.attachmentId;
+    const inner = Array.isArray(block?.content) ? firstImage(block.content.filter((b) => b?.type !== 'text'), attachments) : null;
+    if (inner) return inner;
+  }
+  return null;
+}
+
+/**
+ * ページの頭に出す本文（最初の数段）と、右に出す最初の画像の添付の id。
+ * peek: { kind: 'h' | 'p' | 'check', text, checked? } と { kind: 'ul' | 'ol', items, start? } の並び（空の段は飛ばす）
+ */
+export function pagePeek(doc) {
+  const peek = [];
+  const walk = (blocks) => {
+    for (const block of blocks ?? []) {
+      if (peek.length >= PEEK_BLOCKS) return;
+      const type = block?.type;
+      if (PEEK_LISTS.has(type)) {
+        const items = (block.content ?? []).map(itemText).filter(Boolean);
+        if (items.length) peek.push({ kind: type === 'orderedList' ? 'ol' : 'ul', items, ...(type === 'orderedList' && Number(block.attrs?.start) > 1 ? { start: Number(block.attrs.start) } : {}) });
+      } else if (PEEK_TEXT.has(type)) {
+        const text = inlineText(block.content);
+        if (!text) continue;
+        if (type === 'heading') peek.push({ kind: 'h', text });
+        else if (type === 'checklistItem') peek.push({ kind: 'check', text, checked: Boolean(block.attrs?.checked) });
+        else peek.push({ kind: 'p', text });
+      } else if (PEEK_BOXES.has(type)) {
+        walk(block.content);
+      }
+    }
+  };
+  walk(doc?.blocks);
+  return { peek, imageId: firstImage(doc?.blocks, doc?.references?.attachments) };
+}
+
+/** カードの右の小さな画像（data: の URL）。読めない・画像でない・大きすぎるときは null（画像の無いカードにする） */
+async function readThumb(at, attachmentId) {
+  if (!attachmentId || !ports.readAttachment) return null;
+  try {
+    const got = await ports.readAttachment({ ...at, attachmentId });
+    const type = String(got?.mediaType ?? '');
+    const bytes = typeof got?.bytes === 'string' ? got.bytes : '';
+    if (!/^image\/[\w.+-]+$/.test(type) || !bytes || bytes.length > THUMB_MAX_BYTES * BASE64_PER_BYTE) return null;
+    return `data:${type};base64,${bytes}`;
+  } catch {
+    return null;
+  }
+}
+
+/** ページの置き場所の名前（ほかの PC のページはその PC の名前） */
+const pagePlaceName = (where, via) => (via ? ports.hostName(via.hostId) || t('workspacePages.places.pc') : t(`workspacePages.places.${where}`));
+
+/** ページのリンクの置き場所（読む前にリンクから分かる。読み込み中のカードにも先に出す）。where: pc・plus */
+export function pagePlaceOf(ref) {
+  const where = ref?.workspace ? 'plus' : 'pc';
+  return { where, name: pagePlaceName(where, ref?.via), remote: Boolean(ref?.via) };
+}
+
+async function readPageRef(ref) {
+  if (!ref.here) return { state: 'ext', page: true, host: ref.host };
+  if (ref.elsewhere) return { state: 'elsewhere', page: true, host: ref.host };
+  if (ref.workspace) {
+    // デスクトップ版: ページの画面が今開いているのと違うワークスペースのページ（そのまま開くと別のページを探す）
+    const current = await ports.pagesWorkspace().catch(() => null);
+    if (current && current.toLowerCase() !== ref.workspace.toLowerCase()) return { state: 'elsewhere', page: true, host: ref.host, stay: true };
+  }
+  // ほかの PC の会話の外（会話の id が分からない）では、その PC へ読みに行けない: カードを出さない
+  if (ref.via && !ref.via.sessionId) return { state: 'none' };
+  if (!ports.readPage) return { state: 'none', retry: true };
+  const { where, name: place } = pagePlaceOf(ref);
+  const at = { pageId: ref.pageId, place: where, hostId: ref.via?.hostId ?? LOCAL_HOST, sessionId: ref.via?.sessionId ?? null };
+  try {
+    const doc = await ports.readPage(at);
+    if (!doc?.id) return { state: 'gone', page: true };
+    const kind = doc.kind === 'database' || doc.kind === 'row' ? doc.kind : 'page';
+    // データベースは頭の行だけ（本文は表で、カードの数行には収まらない）
+    const { peek, imageId } = kind === 'database' ? { peek: [], imageId: null } : pagePeek(doc);
+    const name = String(doc.title ?? '').trim()
+      || t(kind === 'database' ? 'workspacePages.database.untitled' : 'workspacePages.actions.untitled');
+    return {
+      state: 'ok', page: true, kind, name, place, where,
+      peek, image: await readThumb(at, imageId), view: Boolean(ref.via),
+    };
+  } catch (error) {
+    const code = errorCode(error);
+    if (ref.loose && (PAGE_GONE.has(code) || PAGE_DENY.has(code))) return { state: 'ext', page: true, host: ref.host };
+    if (PAGE_DENY.has(code)) return { state: 'deny', page: true };
+    if (PAGE_GONE.has(code)) return { state: 'gone', page: true };
+    // 通信の失敗・この画面では読めない場所（NOT_HERE）: カードを出さない（覚えずに、次に描くときに引き直す）
+    console.warn('[message-refs] could not read the linked page', code ?? error?.message ?? error);
+    return { state: 'none', retry: true };
+  }
+}
+
 /** 見つからない・見られないの答えを札にする。番号の違うループバックは別の Pleiad かもしれないので、消えたとは言わない */
 function failedState(ref, error) {
   const code = errorCode(error);
@@ -217,6 +454,7 @@ function failedState(ref, error) {
 }
 
 async function readRef(ref) {
+  if (ref.pageId) return readPageRef(ref);
   if (!ref.here) return { state: 'ext', host: ref.host };
   if (ref.elsewhere) return { state: 'elsewhere', host: ref.host };
   if (!ports.invoke) throw new Error('message refs are not configured');
@@ -251,8 +489,21 @@ export function resolveMessageRef(ref) {
   return remember(cache, ref.key, () => readRef(ref));
 }
 
+/** 引いて覚えている中身（まだ引いていない・引いている途中・古いときは undefined）。覚えているカードは、画面に映るのを待たずに出す */
+export function cachedMessageRef(ref) {
+  const hit = ref ? cache.get(ref.key) : null;
+  return hit?.value !== undefined && Date.now() - hit.at < CACHE_MS ? hit.value : undefined;
+}
+
 async function readPlace(ref) {
-  if (!ref.here || ref.elsewhere || !ports.invoke) return null;
+  if (!ref.here || ref.elsewhere) return null;
+  // ページ: カードと同じ 1 回の読みから、ページの題。読むのに失敗したら、題が無いとは覚えない（次に描くときに引き直す）
+  if (ref.pageId) {
+    const value = await resolveMessageRef(ref).promise;
+    if (value?.retry) throw new Error('the linked page could not be read');
+    return value?.state === 'ok' ? value.name : null;
+  }
+  if (!ports.invoke) return null;
   try {
     if (ref.sessionId) {
       const known = ports.sessionTitle(ref.sessionId);
@@ -271,6 +522,10 @@ async function readPlace(ref) {
 /** 本文のリンクに出す行き先の名前が、引く前に分かれば返す（会話の題は手元にある） */
 export function knownPlace(ref) {
   if (!ref?.here || ref.elsewhere) return null;
+  if (ref.pageId) {
+    const value = cache.get(ref.key)?.value;
+    return value?.state === 'ok' ? value.name : null;
+  }
   const hit = places.get(ref.place);
   if (hit?.value) return hit.value;
   return ref.sessionId ? ports.sessionTitle(ref.sessionId) : null;
@@ -297,16 +552,59 @@ export const justOpenedMenu = () => Date.now() - menuAt < MENU_CLICK_GUARD_MS;
 
 const plainClick = (e) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 
-/** 文の中の発言へのリンクを押したら、アプリの中で移る（投稿を押したときの動きより先に受ける） */
-function onClick(e) {
-  if (e.defaultPrevented || !plainClick(e) || !(e.target instanceof Element)) return;
+/** 本文の中のリンク（入力欄の中は除く） */
+function bodyLink(e) {
+  if (!(e.target instanceof Element)) return null;
   const link = e.target.closest('a.md-link[href]');
-  if (!link || link.closest('[contenteditable="true"]')) return;
-  const ref = parseMessageLink(link.getAttribute('href'));
-  if (ref?.here && openMessageRef(ref)) e.preventDefault();
+  return link && !link.closest('[contenteditable="true"]') ? link : null;
+}
+
+/**
+ * 文の中の発言・ページ・今の Pleiad の場所へのリンクを押したら、アプリの中で移る（投稿を押したときの動きより先に受ける）。
+ * 相対のリンク（#pleiad/…）は、受けなければ住所の # が変わって、今の画面の外の場所が開いてしまうので、ページは必ず受ける
+ */
+function onClick(e) {
+  if (e.defaultPrevented || !plainClick(e)) return;
+  const link = bodyLink(e);
+  if (!link) return;
+  const href = link.getAttribute('href');
+  const abs = absoluteAppLink(href, globalThis.location) ?? href;
+  const ref = parseMessageLink(abs);
+  if (ref?.pageId && ref.here) {
+    e.preventDefault();
+    openMessageRef(ref, link);
+    return;
+  }
+  if (ref?.here && openMessageRef(ref, link)) {
+    e.preventDefault();
+    return;
+  }
+  if (!isAppLink(href) || !ports.openRoute) return;
+  let route = null;
+  try { route = readFrameRoute(new URL(abs).hash); } catch { route = null; }
+  if (!route) return;
+  e.preventDefault();
+  ports.openRoute(route);
+}
+
+/** 今の Pleiad の中への相対のリンクを Ctrl・中ボタンで押したら、外のブラウザーで開く（今の住所の ?… は付けない） */
+function onOutsideClick(e) {
+  const outside = e.type === 'auxclick' ? e.button === 1 : e.button === 0 && (e.ctrlKey || e.metaKey);
+  if (e.defaultPrevented || !outside) return;
+  const link = bodyLink(e);
+  const href = link?.getAttribute('href');
+  if (!isAppLink(href)) return;
+  const abs = absoluteAppLink(href, globalThis.location);
+  if (!abs) return;
+  e.preventDefault();
+  // ほかの PC の会話の中のページは見るだけ（この画面の住所で開くと、この PC の別のページになる）
+  if (parseMessageLink(abs)?.via) return;
+  openExternalLink(abs);
 }
 
 if (typeof document !== 'undefined' && document.addEventListener) {
   document.addEventListener('click', onClick, true);
+  document.addEventListener('click', onOutsideClick, true);
+  document.addEventListener('auxclick', onOutsideClick, true);
   document.addEventListener('contextmenu', () => { menuAt = Date.now(); }, true);
 }

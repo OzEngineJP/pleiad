@@ -2772,7 +2772,12 @@
       "open": "Go to {{name}}'s message ({{place}})",
       "image": "Image",
       "thread": "Thread in {{channel}}",
-      "you": "You"
+      "you": "You",
+      "pageDeleted": "The original page was deleted",
+      "pageNoAccess": "You don't have access to this page",
+      "pageOtherPleiad": "A page in another Pleiad",
+      "pageElsewhere": "A page in another workspace",
+      "openPage": "Open {{name}} ({{place}})"
     },
     "resend": {
       "group": "Editing",

@@ -10,6 +10,7 @@ import { retryable, type PagesStore } from '../pages-store';
 import type { WorkspaceClient } from '../workspace-client';
 import { CommentPopover, CommentsPanel, type CommentTarget } from '../comments/Comments';
 import { PageTitleField } from '../PageTitleField';
+import { BackToChat } from '../BackToChat';
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
 import { MoveDialog, moveTargetOf } from '../MoveDialog';
 import { placeIcon, placeName } from '../tree/PlaceDialogs';
@@ -524,6 +525,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     {!row && <header className="wp-top">
       {listOpener}
       <strong>{pageName(doc)}</strong>
+      <BackToChat />
       {expiredMove && moveTo === 'pc' && <Button type="button" className="btn" onClick={() => setMoving(true)}>{t('workspacePages.move.toPc')}</Button>}
       {!expiredMove && onShare && <Button type="button" className="btn" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
       {(onDelete || onShare || moveTo) && <Button type="button" className="wp-icon-button" aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}

@@ -104,10 +104,43 @@ svg.ci .sf-dot{fill:var(--surface-paper)}
 .md-ref-pv[data-state=ok]:is(:hover,:focus-within) .md-att-acts{opacity:1}
 @media (hover:none){.md-ref-pv[data-state=ok] .md-att-acts{opacity:1}}
 
+/* ページへのリンクのカード（.msg-ref.page-ref）: 引用カードの形のまま、頭の行は種類の印・題（2 行まで）・置き場所（時刻は出さない）。
+   本文は最初の数段を 4 行まで薄くして切り（シェブロンは無い）、最初の画像は右に小さく出す。本文が空なら頭の行だけ。
+   承認したモック: 2026-12-11（Issue #786 の 1・2） */
+.page-ref{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-items:start}
+.page-ref>:not(.ref-thumb){grid-column:1}
+.page-ref .ref-head{flex-wrap:nowrap;align-items:flex-start}
+.page-ref .ref-head>*{line-height:20px}
+.ref-glyph{width:20px;height:20px;display:grid;place-items:center;flex:none;color:var(--ink-weak)}
+.ref-glyph svg.i{width:17px;height:17px}
+.page-ref .ref-name{min-width:0;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.page-ref .ref-src{flex:none}
+.ref-src svg.i{width:1.05em;height:1.05em;vertical-align:-.17em;margin-right:.25em}
+.page-ref .ref-text{margin-top:4px}
+.page-ref .ref-peek{max-height:4lh;overflow:hidden}
+.page-ref .ref-peek.over{-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 1.2lh),rgb(0 0 0/.12) 100%);mask-image:linear-gradient(to bottom,#000 calc(100% - 1.2lh),rgb(0 0 0/.12) 100%)}
+.page-ref .md-content :is(p,ul,ol,h3){margin:0}
+.page-ref .md-content h3{font-size:1em}
+.ref-thumb{grid-column:2;grid-row:1 / span 2;width:72px;height:72px;border-radius:var(--r-s);object-fit:cover;object-position:0 0;background:var(--surface-2);display:block}
+/* 読み込み途中: 出来上がりと同じ並び（印・題・場所・本文 4 行分）。場所はリンクから分かるので先に出す */
+.page-ref.ld .ref-head{align-items:center}
+.page-ref.ld .ref-bar.c{width:18px;height:18px;margin:1px;border-radius:5px}
+.page-ref.ld .ref-head .ref-bar:not(.c){width:8em}
+.page-ref .ref-lines{display:grid;grid-auto-rows:1lh;gap:0;margin-top:4px;font-size:var(--fs-body);line-height:1.6;align-items:center}
+.page-ref .ref-lines .ref-bar{height:10px}
+/* 押せないカード（リモートのホストの PC のページ。見るだけ） */
+.page-ref.view{cursor:default}
+/* 入力欄の札のページの印 */
+.ref-l1 .ref-glyph{width:16px;height:16px}
+.ref-l1 .ref-glyph svg.i{width:15px;height:15px}
+
 /* スマホ: 場所は名前の下の行へ */
 @media (max-width:700px){
   .ref-head .ref-src{flex-basis:100%;padding-left:26px}
   .ref-head .ref-time+.ref-src::before,.ref-head .ref-name+.ref-src::before{content:none}
+  .ref-thumb{width:56px;height:56px}
+  .page-ref .ref-head{flex-wrap:wrap}
+  .page-ref .ref-name{flex:1 1 0}
 }
 @media (prefers-reduced-motion:reduce){
   .msg-ref.arrive>*,.ref-mini.arrive,.ref-bar,.msg-link-name.ld,.md-ref-pv.enter,.md-ref-pv.leave{animation:none}
