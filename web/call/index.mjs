@@ -6,6 +6,10 @@
 //   ホスト      合図も op も、そのチャンネルのホストの口（hostConnections.hostConnection(hostId)）だけへ送る。
 //               ほかのホストの面から開いたチャンネルの通話は、手元の PC へは届かない（docs/decisions/single-screen-multi-host.md）。
 //   共有        デスクトップだけ（plyDesktop.callShare）。自前の画面選びで選んでから席を取り、選んだ画面を getDisplayMedia で受ける。
+//               スマホのアプリには callShare が無いので出ない。
+//   カメラ      入るときは声だけ。カメラはボタンを押したときだけ（engine.mjs の setCamera。360p・0.5 Mbps まで）。
+//               スマホのアプリは、殻が映像の要求に応える版（plyRemote.call >= 2）だけ。古いアプリは声と見るだけにして、
+//               押したらカメラを求めずにアプリの更新を知らせる（web/remote-shell.mjs の shellAllowsCallCamera）。
 //   声          入れたら、手元のホストの通話だけ自分の声をホストへ送り（書き起こし）、bot の声を鳴らす（voice-uplink.mjs）。
 //               口は host.voice.callLink()（web/voice/index.mjs）。チャットの通話をしていたら、そちらを終える（マイクは 1 つの通話だけ）。
 //               逆に、入っている間にチャットの通話を始めたら（host.voice.onStart）、このチャンネルの通話を出る（声の口も閉じる）。
@@ -15,6 +19,7 @@ import { createGlow } from '../voice/view.mjs';
 import { callMark, createChannelCallView } from '../generated/react.mjs';
 import { t } from '../i18n.mjs';
 import { notify } from '../file-actions.mjs';
+import { shellAllowsCallCamera } from '../remote-shell.mjs';
 
 /** 脇の印（今の通話の人数）を読み直す間隔 */
 export const ROOMS_MS = 5000;
@@ -71,6 +76,8 @@ export function createChannelCall(host, deps = {}) {
     getUserMedia: media?.getUserMedia ? (c) => media.getUserMedia(c) : null,
     getDisplayMedia: media?.getDisplayMedia ? (c) => media.getDisplayMedia(c) : null,
     desktop: globalThis.plyDesktop?.callShare ?? null,
+    /** この窓でカメラを求めてよいか（古いスマホのアプリは false） */
+    camera: shellAllowsCallCamera(),
     iceServers: () => [],   // 初めは空。TURN の鍵は、入るとホストが call.join・call.state の返りで配る（engine.mjs の applyIce）
     now: () => Date.now(),
     setInterval: globalThis.setInterval.bind(globalThis),
@@ -125,7 +132,7 @@ export function createChannelCall(host, deps = {}) {
     active = { engine, hostId, channelId: target.channelId, name: target.channel?.name ?? '', notice: null, shareName: '', voice: null };
     clockTimer = env.setInterval(() => paint(), CLOCK_MS);   // wait: 経った時間の表示を進める
     paint();
-    const ok = await engine.join({ audio: true, camera });
+    const ok = await engine.join({ audio: true, camera: camera && env.camera });
     if (ok && active?.engine === engine) { startVoice(active); void tellKept(hostId, target.channelId, engine); }
     void pollRooms();
     return ok;
@@ -238,6 +245,16 @@ export function createChannelCall(host, deps = {}) {
     await call.engine.startShare(() => env.desktop.arm(pick.id));
   }
 
+  // ---------------------------------------------------------------- カメラ
+  /** カメラを押した。古いスマホのアプリでは、オンにする代わりにアプリの更新を知らせる（オフにするのはいつでも通す） */
+  function toggleCamera() {
+    const call = active;
+    if (!call) return;
+    const on = !call.engine.snapshot().media.camera;
+    if (on && !env.camera) { env.notify(t('channels:call.notice.cameraUpdate')); return; }
+    void call.engine.setCamera(on);
+  }
+
   // ---------------------------------------------------------------- 脇の印
   async function pollRooms() {
     if (polling || disposed) return;
@@ -334,7 +351,7 @@ export function createChannelCall(host, deps = {}) {
       mic: snap.media.audio, camera: snap.media.camera, screen: snap.media.screen,
       canShare, shareBusy: Boolean(snap.sharing && snap.sharing !== snap.self),
       onMic: () => void active?.engine.setAudio(!active.engine.snapshot().media.audio),
-      onCamera: () => void active?.engine.setCamera(!active.engine.snapshot().media.camera),
+      onCamera: () => toggleCamera(),
       onShare: () => void toggleShare(),
       onLeave: () => void leave(),
       onOpen: () => openChannel(),

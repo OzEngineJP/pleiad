@@ -47,6 +47,9 @@
     // This app's proxy carries a call's audio (/voice-ws, DeviceProxy.swift). Older apps lack it, and web/remote-shell.mjs
     // shellPassesVoice() tells their users to update instead of failing the call.
     voice: true,
+    // 2: this app grants the camera to a channel call (requestMediaCapturePermissionFor, .camera). Older apps deny it, and
+    // web/remote-shell.mjs shellAllowsCallCamera() keeps them to voice and watching, with an update notice.
+    call: 2,
     status: () => Promise.resolve(last),
     onStatus: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
     retry: () => { post('retry'); return Promise.resolve(); },

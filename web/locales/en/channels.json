@@ -495,6 +495,7 @@
     "notice": {
       "mic": "Your microphone isn’t available, so others can’t hear you. Check the microphone permission",
       "camera": "Your camera isn’t available. Check the camera permission",
+      "cameraUpdate": "This phone’s Pleiad app is too old to use the camera in calls. Update Pleiad from the store (you can keep talking and watching others meanwhile)",
       "share": "Couldn’t share your screen",
       "shareBusy": "Someone else is sharing. Only one person can share at a time"
     },
