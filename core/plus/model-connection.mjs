@@ -5,7 +5,8 @@ import { issueTicket } from './tickets.mjs';
 // AI の料金を払うワークスペースと、使った人を Plus へ送る（料金 v2。billing-workspace-design.md §4）。
 //   billing = { tenantId, actorUid, purpose, source }
 //     tenantId  払うワークスペース（Plus の tenant の id）。無い・null は個人（今までと同じ）
-//     actorUid  使った人。持ち主が自分の PC で使ったときは省く（呼んだ人と同じ）。Plus が見せる・人ごとの上限に使うだけで、払う先は決めない
+//     actorUid  使った人。持ち主が自分の PC で使ったときは省く（呼んだ人と同じ）。Plus が見せる・人ごとの上限に使うだけで、払う先は決めない。
+//               組織のクラウドのホストでも、共有のメンバーが始めたターンなら載せる（cloudTicket）
 //     purpose   券の用途（既定 conversation）。x-pleiad-model-purpose にも同じ値を載せる
 //     source    conversation | bot | routine | internal（管理者の使用量の内訳）
 //   払う先は券だけが決める。Plus は券を、PC の証明（この PC の鍵の持ち主の証）と呼んだ人のサインインから出す。
@@ -134,9 +135,12 @@ export function createPlusModelConnection({ apiBase, client, cloud = false, runt
         !/^[A-Za-z0-9_-]{43}$/.test(token ?? '')) throw new Error('Missing Plus cloud runtime configuration');
     const purpose = billing.purpose ?? PURPOSE;
     const source = SOURCES.has(billing.source) ? billing.source : 'conversation';
+    // 共有のメンバーが始めたターンは、使った人（actorUid）を載せる。オーナー・ボット・ルーティンのターンは今までどおり省く。
+    // Plus は本人の証明が入るまで非オーナーを actor_proof_required（403）で断る
+    const actorUid = typeof billing.actorUid === 'string' && billing.actorUid ? billing.actorUid : null;
     const reply = await client.request('POST', '/v1/cloud-runtime/model-tickets', {
       ...options, auth: false, headers: { authorization: 'Bearer ' + token },
-      body: { tenantId, model, purpose, source, cloudHostId, generation },
+      body: { tenantId, model, purpose, source, cloudHostId, generation, ...(actorUid ? { actorUid } : {}) },
     });
     if (!validTicket(reply)) throw new Error('Invalid Plus model ticket');
     return { key: reply.ticket, headers: { 'x-pleiad-tenant': tenantId, 'x-pleiad-model-purpose': purpose, 'x-request-id': randomUUID() } };

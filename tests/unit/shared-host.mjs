@@ -5,6 +5,7 @@
 // 4) 外されたとき・actorUid: 部品と実サーバー（core/server.mjs + fake + 実物の中継）で、B2（actorUid 偽装不可）と B3（送信待ち・委譲・起こされた依頼元・持ち主のターン保護・失敗送信・再開）を確かめる
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -32,10 +33,10 @@ import { createMessageQueue } from '../../core/message-queue.mjs';
 import { createAgentTasks } from '../../core/agent-tasks.mjs';
 import {
   SHARED_HOST_DECLARED, SHARED_HOST_CAPABILITIES, SHARED_HOST_CAPABILITIES_ON, HOST_REMOVED_REASON,
-  sharedWorkspaceIds, sharedBrowserTicket, plusDeviceBelongsTo, isNonOwnerScope, eventForScope,
+  sharedWorkspaceIds, sharedBrowserTicket, cloudSharedTicket, plusDeviceBelongsTo, isNonOwnerScope, eventForScope,
   createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor, testSharedHostAllowed,
 } from '../../core/remote/shared-host.mjs';
-import { browserAccess, browserCommandTarget, browserHttpResource, browserWorkspaceKey } from '../../core/remote/browser-workspace.mjs';
+import { browserAccess, browserCommandTarget, browserHttpResource, browserWorkspaceKey, takeBrowserScope, BROWSER_SCOPE_HEADER } from '../../core/remote/browser-workspace.mjs';
 import { createFixedScopeNarrow, createOpsNarrow, firstOutsideSession, namedSessions, isHostWideWriteOp } from '../../core/ops/workspace-scope.mjs';
 import { REASONS as UI_INTERRUPT_REASONS } from '../../web/interrupt.mjs';
 
@@ -68,7 +69,7 @@ function within(p, ms, label) {
   ]);
 }
 
-async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities } = {}) {
+async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities, cloud, target = () => ({ host: '127.0.0.1', port: 1 }) } = {}) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-shared-host-')));
   const dataDir = path.join(scratch, 'data');
   const plus = await startFakePlus();
@@ -80,7 +81,7 @@ async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities 
   const relay = createRelay({ enrollSecret: crypto.randomBytes(32).toString('base64url'), trustProxy: false, logger: () => {}, authz, admitPerMinute: 100 });
   const relayAddr = await relay.listen(0, '127.0.0.1');
   const relayUrl = `http://127.0.0.1:${relayAddr.port}`;
-  const remote = createRemoteHost({ dataDir, cipher: plainCipher, target: () => ({ host: '127.0.0.1', port: 1 }), token: 'tok',
+  const remote = createRemoteHost({ dataDir, cipher: plainCipher, target, token: 'tok',
     env: {}, backoff: { minMs: 60, maxMs: 200 }, log: () => {}, hostKind });
   await remote.setSettings({ enabled: true, hostName: 'shared-host', plusConnect: true });
   const identity = await remote.store.identity();
@@ -92,7 +93,7 @@ async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities 
   const issuer = createTicketIssuer({ request: (method, p, body) => client.request(method, p, { body }), admission: () => 2 });
   const plusLink = createPlusLink({ session, verifier, issuer, ticketVerifier: createTicketVerifier({ keysUrl: () => plus.ticketKeysUrl }),
     remote, browserOrigin: ORIGIN, log: () => {},
-    ...(sharedHost !== undefined ? { sharedHost } : {}), ...(capabilities !== undefined ? { capabilities } : {}) });
+    ...(sharedHost !== undefined ? { sharedHost } : {}), ...(capabilities !== undefined ? { capabilities } : {}), ...(cloud !== undefined ? { cloud } : {}) });
   remote.setPlusProvider(plusLink.provider);
   const sync = async (limits = account.limits) => {
     const r = await remote.status();
@@ -107,18 +108,22 @@ async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities 
     const p = JSON.parse(Buffer.from(ticket.split('.')[1], 'base64url').toString('utf8'));
     return plus.signTicket({ ...p, jti: b64url(crypto.randomBytes(16)), ...patch });
   };
-  /** uid・workspaceKind を指定して作るブラウザーの券（メンバーは uid が別・組織） */
-  const admit = async (keyPair, patch = {}, { mode = 'admit', deviceKind = 'browser', platform = 'browser' } = {}) => {
+  /** uid・workspaceKind を指定して作るブラウザーの券（中継の券 relay と受け入れの券 admission） */
+  const browserTicket = async (keyPair, patch = {}, deviceKind = 'browser') => {
     const base = await deviceTicket(keyPair);
     const p = JSON.parse(Buffer.from(base.admission.split('.')[1], 'base64url').toString('utf8'));
-    const ticket = { relay: base.relay,
+    return { relay: base.relay,
       admission: forged(base.admission, { deviceKind, origin: ORIGIN, tenantId: TENANT, workspaceKind: 'personal', exp: p.iat + 60, ...patch }) };
+  };
+  /** uid・workspaceKind を指定して作るブラウザーの券で入る（メンバーは uid が別・組織） */
+  const admit = async (keyPair, patch = {}, { mode = 'admit', deviceKind = 'browser', platform = 'browser' } = {}) => {
+    const ticket = await browserTicket(keyPair, patch, deviceKind);
     return admitDevice({ relayUrl, hostId: identity.hostId, hostPublicKey: identity.publicKey, keyPair, ticket,
       plusHello: { ticket: ticket.admission, origin: ORIGIN }, platform, name: 'Plus Browser', mode });
   };
   const member = (keyPair, patch = {}, opts) => admit(keyPair, { uid: MEMBER, workspaceKind: 'organization', ...patch }, opts);
   const rows = async () => (await remote.store.devices()).filter(d => d.via === 'plus');
-  return { plus, relay, remote, sync, admit, member, rows, identity, account,
+  return { plus, relay, relayUrl, remote, sync, admit, member, browserTicket, rows, identity, account,
     async close() { await relay.close(); await plus.close(); } };
 }
 
@@ -156,6 +161,12 @@ export default async function (t) {
       t.ok('別の uid でも、個人のワークスペースの券は denied account（共有できるのは組織だけ）', deniedWith(personal, 'account'), JSON.stringify(personal));
       const cloud = await h.member(generateKeyPair(), { cloudGeneration: 1 });
       t.ok('別の uid の券に cloudGeneration（クラウドのホストの印）が付いていたら denied account', deniedWith(cloud, 'account'), JSON.stringify(cloud));
+      const cloudShared = await h.member(generateKeyPair(), { cloudShared: true, cloudGeneration: 1 });
+      const cloudSharedOnly = await h.member(generateKeyPair(), { cloudShared: true });
+      t.ok('クラウドのホストでない PC（cloud なし）は、クラウドの共有の券（cloudShared）を denied account で断る',
+        deniedWith(cloudShared, 'account') && deniedWith(cloudSharedOnly, 'account'), JSON.stringify({ cloudShared, cloudSharedOnly }));
+      const ownerShared = await h.admit(generateKeyPair(), { uid: UID, workspaceKind: 'organization', cloudShared: true });
+      t.ok('オーナーの券に cloudShared が付いていても denied account（メンバーの券だけの印）', deniedWith(ownerShared, 'account'), JSON.stringify(ownerShared));
       const roled = await h.member(generateKeyPair(), { workspaceRole: 'admin' });
       t.ok('別の uid の券に workspaceRole（オーナー・管理者の広げ方）が付いていたら denied account', deniedWith(roled, 'account'), JSON.stringify(roled));
       const phone = await h.member(generateKeyPair(), { cloudConfirmed: true }, { deviceKind: 'phone', platform: 'android' });
@@ -181,6 +192,73 @@ export default async function (t) {
       const status = await h.remote.status();
       t.ok('オーナーの台数 1 のまま・メンバーは 2', status.plus?.devices === 1 && status.plus?.sharedDevices === 2, JSON.stringify(status.plus));
     } finally { await h.close(); }
+  }
+
+  // ---- 1c) 組織のクラウドのホスト: Plus のクラウドの共有の券（cloudShared:true・workspaceRole なし・その組織・今の世代）のメンバーだけ入る
+  {
+    const GEN = 3;
+    // ホストの身元の組織は大文字で持たせ、券（小文字）と小文字で比べることも確かめる
+    const cloud = { tenantId: TENANT.toUpperCase(), generation: GEN };
+    const hOff = await harness({ hostKind: 'cloud', cloud });
+    try {
+      const refused = await hOff.member(generateKeyPair(), { cloudShared: true, cloudGeneration: GEN });
+      t.ok('クラウドのホストでも宣言 OFF（既定）なら、クラウドの共有の券を denied account で断り、端末を作らない',
+        deniedWith(refused, 'account') && (await hOff.rows()).length === 0, JSON.stringify(refused));
+      const owner = await within(hOff.admit(generateKeyPair(), { uid: UID, workspaceKind: 'organization', cloudGeneration: GEN }), 15_000, 'オーナーの受け入れ');
+      t.ok('宣言 OFF のクラウドのホストでも、オーナーの券は今までどおり入る', Boolean(owner?.deviceId) && !owner.denied, JSON.stringify(owner));
+    } finally { await hOff.close(); }
+
+    // 入った接続の範囲を、ローカルのサーバーの代わりに受ける口で見る（forward.mjs が渡す一回きりの handle から読む）
+    const scopes = [];
+    const local = http.createServer((req, res) => {
+      scopes.push(takeBrowserScope(req.headers[BROWSER_SCOPE_HEADER]) ?? null);
+      res.end('ok');
+    });
+    await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
+    const h = await harness({ hostKind: 'cloud', sharedHost: true, cloud, target: () => ({ host: '127.0.0.1', port: local.address().port }) });
+    try {
+      const shared = (patch = {}) => ({ uid: MEMBER, workspaceKind: 'organization', cloudShared: true, cloudGeneration: GEN, ...patch });
+      const key = generateKeyPair();
+      const first = await within(h.member(key, shared()), 15_000, 'クラウドのメンバーの受け入れ');
+      const row = (await h.rows()).find(d => d.id === first?.deviceId);
+      t.ok('宣言 ON・組織と世代が合うクラウドの共有の券のメンバーは、承認の窓なしで入る',
+        Boolean(first?.deviceId) && !first.denied && (await h.remote.status()).pairing.requests.length === 0, JSON.stringify(first));
+      t.ok('クラウドのメンバーの端末も shared:true・hostUid（ホストのアカウント）・plusUid（メンバー）で台帳に残る',
+        row?.shared === true && row?.hostUid === UID && row?.plusUid === MEMBER, JSON.stringify(row && { shared: row.shared, hostUid: row.hostUid, plusUid: row.plusUid }));
+
+      const conn = await within(connectBrowserViaRelay({ relayUrl: h.relayUrl, hostId: h.identity.hostId, hostPublicKey: h.identity.publicKey,
+        keyPair: key, ticket: await h.browserTicket(key, shared()) }), 15_000, 'クラウドのメンバーの接続');
+      try {
+        const got = await conn.get('/');
+        const scope = scopes.at(-1);
+        t.ok('入ったクラウドのメンバーの接続は owner:false（uid はメンバー・その組織）で、ローカルのサーバーへ渡る',
+          got.status === 200 && scope?.owner === false && scope?.uid === MEMBER && scope?.tenantId === TENANT && scope?.hostKind === 'cloud',
+          JSON.stringify({ status: got.status, scope }));
+        t.ok('入ったクラウドのメンバーの範囲は conversation（ホストの組織と同じでも remote に広げない）',
+          browserAccess(scope, { cloudTenantId: TENANT }) === 'conversation', JSON.stringify(scope));
+      } finally { conn.close(); }
+
+      const cases = [
+        ['別の組織（tenantId がホストの組織と違う）', shared({ tenantId: OTHER_TENANT })],
+        ['別の世代（cloudGeneration がホストの今の世代と違う）', shared({ cloudGeneration: GEN - 1 })],
+        ['世代の無い券', shared({ cloudGeneration: undefined })],
+        ['cloudShared の無い券（cloudGeneration だけ）', shared({ cloudShared: undefined })],
+        ['cloudShared が true でない券', shared({ cloudShared: 'true' })],
+        ['workspaceRole の付いた券', shared({ workspaceRole: 'member' })],
+        ['PC のメンバーの券（クラウドの印なし）', shared({ cloudShared: undefined, cloudGeneration: undefined })],
+        ['個人のワークスペースの券', shared({ workspaceKind: 'personal' })],
+      ];
+      for (const [label, patch] of cases) {
+        const r = await h.admit(generateKeyPair(), patch);
+        t.ok(`クラウドのホスト: ${label}は denied account`, deniedWith(r, 'account'), JSON.stringify(r));
+      }
+      const phone = await h.member(generateKeyPair(), shared({ cloudConfirmed: true }), { deviceKind: 'phone', platform: 'android' });
+      t.ok('クラウドのホスト: 別の uid のスマホの券は cloudShared があっても denied account', deniedWith(phone, 'account'), JSON.stringify(phone));
+      t.ok('クラウドのホスト: 断った券は端末を作らない', (await h.rows()).length === 1, JSON.stringify(await h.rows()));
+      const owner = await within(h.admit(generateKeyPair(), { uid: UID, workspaceKind: 'organization', cloudGeneration: GEN }), 15_000, 'オーナーの受け入れ');
+      t.ok('宣言 ON のクラウドのホストでも、オーナーの券は今までどおり入る（owner:false を付けない）', Boolean(owner?.deviceId) && !owner.denied
+        && (await h.rows()).find(d => d.id === owner.deviceId)?.shared !== true, JSON.stringify(owner));
+    } finally { await h.close(); await new Promise(resolve => local.close(resolve)); }
   }
 
   // ---- 2) 宣言: スイッチ OFF（既定）では送らない。ON（SHARED_HOST_CAPABILITIES_ON）では host の券と登録の PUT に毎回載る
@@ -247,7 +325,22 @@ export default async function (t) {
     const ok = { deviceKind: 'browser', workspaceKind: 'organization' };
     t.ok('sharedBrowserTicket: 組織のブラウザーの券だけ',
       sharedBrowserTicket(ok) && !sharedBrowserTicket({ ...ok, workspaceKind: 'personal' }) && !sharedBrowserTicket({ ...ok, deviceKind: 'phone' })
-      && !sharedBrowserTicket({ ...ok, cloudGeneration: 0 }) && !sharedBrowserTicket({ ...ok, workspaceRole: 'member' }) && !sharedBrowserTicket(null));
+      && !sharedBrowserTicket({ ...ok, cloudGeneration: 0 }) && !sharedBrowserTicket({ ...ok, workspaceRole: 'member' }) && !sharedBrowserTicket(null)
+      && !sharedBrowserTicket({ ...ok, cloudShared: true }) && !sharedBrowserTicket({ ...ok, cloudShared: false }));
+    {
+      const host = { tenantId: TENANT.toUpperCase(), generation: 2 };
+      const cs = { ...ok, cloudShared: true, tenantId: TENANT, cloudGeneration: 2 };
+      t.ok('cloudSharedTicket: その組織（小文字で比べる）・今の世代・cloudShared:true・workspaceRole なしの組織のブラウザーの券だけ',
+        cloudSharedTicket(cs, host) && cloudSharedTicket({ ...cs, tenantId: TENANT }, { tenantId: TENANT, generation: 2 })
+        && !cloudSharedTicket(cs, null) && !cloudSharedTicket(null, host)
+        && !cloudSharedTicket({ ...cs, tenantId: OTHER_TENANT }, host) && !cloudSharedTicket({ ...cs, cloudGeneration: 1 }, host)
+        && !cloudSharedTicket({ ...cs, cloudGeneration: undefined }, host) && !cloudSharedTicket({ ...cs, cloudGeneration: '2' }, host)
+        && !cloudSharedTicket({ ...cs, cloudShared: undefined }, host) && !cloudSharedTicket({ ...cs, cloudShared: 'true' }, host)
+        && !cloudSharedTicket({ ...cs, workspaceRole: 'member' }, host) && !cloudSharedTicket({ ...cs, workspaceKind: 'personal' }, host)
+        && !cloudSharedTicket({ ...cs, deviceKind: 'phone' }, host) && !cloudSharedTicket({ ...cs, tenantId: undefined }, host)
+        && !cloudSharedTicket(cs, { tenantId: null, generation: 2 }) && !cloudSharedTicket(cs, { tenantId: 'not-a-uuid', generation: 2 })
+        && !cloudSharedTicket({ ...cs, cloudGeneration: NaN }, { tenantId: TENANT, generation: NaN }) && !cloudSharedTicket(cs, { tenantId: TENANT, generation: -1 }));
+    }
     t.ok('plusDeviceBelongsTo: 自分の端末・自分のホストで来たメンバーの端末は自分のもの、別のアカウントのものと via の違うものは違う',
       plusDeviceBelongsTo({ via: 'plus', plusUid: 'a' }, 'a')
       && plusDeviceBelongsTo({ via: 'plus', plusUid: 'm', shared: true, hostUid: 'a' }, 'a')
@@ -430,6 +523,10 @@ export default async function (t) {
     t.ok('配線: メンバーのターンは、共有先と確かめられたときだけ始める（再起動で「外された」の記憶が消えても通さない）。確かめられなければ送信待ちは hostRemoved の印を付けて保留',
       /async function memberWorkspaceShared\(workspace\)[\s\S]*?plusHost\.confirmWorkspaces\(\)/.test(src)
       && /if \(starter && !\(await memberWorkspaceShared\(starter\.workspace\)\)\) return hooks\.queued \? 'hostRemoved' : 'cancelled'/.test(src));
+    t.ok('配線: 組織のクラウドのホストでは、メンバーのターンをホストの組織の会話だけで始める（GET /v1/hosts の共有先を待たない）。外された記憶が先',
+      /async function memberWorkspaceShared\(workspace\) \{\s*if \(sharedTurns\.isRemoved\(workspace\)\) return false;[\s\S]{0,200}?if \(cloudRuntime\.tenantId\) return cloudRuntime\.tenantId\.toLowerCase\(\) === String\(workspace \?\? ''\)\.toLowerCase\(\);\s*if \(sharedTurns\.isShared\(workspace\)\) return true;/.test(src));
+    t.ok('配線: 組織のクラウドのホストでは、その組織の会話を共有の対象としてメンバー側へ倒す（宣言 ON のときだけ）',
+      /\(SHARED_HOST_DECLARED \|\| testSharedHost\) && \(sharedTurns\.isShared\(workspaceId\) \|\| sharedTurns\.isRemoved\(workspaceId\) \|\|[\s\S]{0,120}?cloudRuntime\.tenantId\?\.toLowerCase\(\) === String\(workspaceId\)\.toLowerCase\(\)\)\);/.test(src));
 
     // outbox の retryPaused / accept(resumePaused) / action(retry) が actorUid・actorWorkspace を再開した人に合わせる
     const memStore = new Map([['s1', { outbox: [] }]]);
