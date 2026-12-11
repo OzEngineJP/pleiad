@@ -2,7 +2,7 @@
 //   - 既定は OFF。明示の「今すぐ」も OFF をすり抜けない（runNow・learnNow とも skipped: 'off'）
 //   - AI の応答を待っている間の OFF（・短時間の OFF→ON＝世代の入れ替わり）では、その世代の結果を書かない
 //   - 分類不能な失敗は 1 回で halted（認証エラーなど、元の理由を askBackend が失う失敗を繰り返さない）。
-//     許可リストの一時エラー（learner turn: limited など）だけ有限再試行。halted は明示の「もう一度」（learnNow）
+//     許可リストの一時エラーだけ有限再試行（使用量の上限 learner turn: limited は使い切っても止めず、次の晩に試し直す）。halted は明示の「もう一度」（learnNow）
 //     か再有効化（memoryLearnFrom が halt より新しい）でだけ解除され、無関係の成功では消えない（ラッチ）
 //   - エピソード（静かなスレッドの要約）は learner と同じ halted を共有し、OFF/halted では AI を呼ばず書き込まない。
 //     commit が世代違いで中止（null）なら古い要約も保存しない
@@ -279,23 +279,49 @@ export default async function (t) {
     assert.equal(status.failure, null, '失敗も記録しない');
     t.ok('旧世代の遅い失敗は結果も失敗も無効（新世代を止めない）', true);
 
-    // ---- 許可リストの一時エラー（learner turn: limited）は有限再試行。上限を越えると halted
+    // ---- 使用量の上限（learner turn: limited）は回数を使い切っても halted にしない。解除の時刻の後か、次の晩に試し直す
     await learner.learnNow();   // 直前の一時エラーを明示操作で消す（次の区間は失敗を重ねる）
     at += DAY;
     await chat('覚えて: 一時エラーの発言です');
-    failWith = new Error('learner turn: limited');
+    failWith = Object.assign(new Error('learner turn: limited'), { backendLimit: { resetsAt: at + 3 * 3_600_000, window: null } });
     await assert.rejects(learner.runIfDue(), /limited/);
     status = await learner.status();
-    assert.ok(status.failure?.count === 1 && status.failure.retryAt > at && status.halted === null, '一時エラーは再試行の予定を残す');
+    assert.ok(status.failure?.count === 1 && status.failure.retryAt === at + 3 * 3_600_000 && status.halted === null,
+      '上限は再試行の予定を残し、解除の時刻が分かればその後に試す');
     for (let n = 2; n <= 5; n++) {
       at += DAY;
       failWith = new Error('learner turn: limited');
       await assert.rejects(learner.runIfDue(), /limited/);
     }
     status = await learner.status();
-    assert.ok(status.halted?.message === 'learner turn: limited' && status.failure === null, '一時エラーも上限（5 回）で halted');
+    const nextNight = new Date(at);
+    nextNight.setDate(nextNight.getDate() + 1);
+    nextNight.setHours(2, 0, 0, 0);
+    assert.ok(status.halted === null && !learner.isHalted() && status.failure?.count === 5 && status.failure.retryAt === nextNight.getTime(),
+      `上限は 5 回でも halted にせず、次の晩（${nextNight.toISOString()}）に試し直す: ${JSON.stringify(status)}`);
+    const asksAtLimit = asks;
+    at += 3_600_000;
+    assert.equal((await learner.runIfDue()).skipped, 'failed', '次の晩までは試さない');
+    assert.equal(asks, asksAtLimit, '待つ間は AI を呼ばない');
+    at += DAY - 3_600_000;
+    const recovered = await learner.runIfDue();
+    status = await learner.status();
+    assert.ok(recovered.read >= 1 && status.failure === null && status.halted === null, `次の晩に自動で走り、上限の記録は消える: ${JSON.stringify({ recovered, status })}`);
+    t.ok('使用量の上限は halted にせず、解除の時刻の後か次の晩に自動で試し直す', true);
+
+    // ---- 上限以外の許可リストの一時エラー（自分の返答の形の失敗）は有限再試行。上限を越えると halted
+    await chat('覚えて: 形の一時エラーの発言です');
+    for (let n = 1; n <= 5; n++) {
+      at += DAY;
+      failWith = 'bad-json';
+      await assert.rejects(learner.runIfDue(), /malformed JSON/);
+    }
+    status = await learner.status();
+    assert.ok(status.halted?.message === 'learner returned malformed JSON' && status.failure === null, '上限以外の一時エラーは 5 回で halted');
     assert.ok(learner.isHalted());
-    t.ok('許可リストの一時エラーは有限再試行、上限で halted', true);
+    at += DAY;
+    assert.equal((await learner.runIfDue()).skipped, 'halted', '上限以外の停止は次の晩も解けない（ラッチ）');
+    t.ok('上限以外の許可リストの一時エラーは有限再試行、使い切ると halted', true);
 
     // ---- halted はエピソードにも効く（要約は AI を呼ばず書き込まない）
     const episode = await learner.summarizeEpisode({ botId: 'b_x', channelId: 'c', threadId: 'th',
