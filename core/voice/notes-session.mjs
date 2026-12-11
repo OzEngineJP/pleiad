@@ -1,7 +1,8 @@
 // ノートテイカーの 1 接続（/voice-ws?mode=notes）。ページのノートテイカー。
 // 通話（session.mjs）と同じ聞き取り（設定 › 聞き取りのモデル・予備）を、マイクと PC の音の 2 本で別々に回し、確定した行を画面へ返す。
-// 読み上げ・エージェントの出来事は無い。投機は使わない。片（途中の文字）は通話と同じ 1〜2.5 秒で送り、話している間の文字を partial で出す
+// 読み上げ・エージェントの出来事は無い。投機は使わない。片（途中の文字）は通話より短い 0.7〜1.2 秒（頭に直前 1 秒を付ける）で送り、話している間の文字を partial で出す
 // （確定の行が出るまでの遅れを縮めるため。片の分だけ聞き取りの秒数が増える。片が 429 などで失敗しても、確定は別に 1 回送るので行は落ちない）。
+// 頭の重なりが字に出ない片があっても、partial をそこで止めない（確定の行は全文の認識で置き換わる）。
 //
 // 上り（画面 → ホスト）
 //   { t: 'hello', language, transcribe, split? }   language = 'auto' か言語の符号。transcribe: false は要約だけ使う接続（録らない）。
@@ -51,9 +52,12 @@ export const NOTES_SUMMARY_PER_DAY = 60;
 export const CHANNELS = Object.freeze(['mic', 'system']);
 /**
  * 会議の区切り: 息継ぎで行が割れないよう無音を長めに待ち、投機は使わない。
- * 片は通話と同じ（1〜2.5 秒）。話している間の途中の文字（partial）を出し、確定の行が来るまでの遅れを縮める（確定の区切り・話者の分け・要約は変えない）
+ * 片は通話より短い（0.7〜1.2 秒・頭の重ね 1 秒）。話している間の途中の文字（partial）を出し、確定の行が来るまでの遅れを縮める（確定の区切り・話者の分け・要約は変えない）。
+ * 頭の重なりが字に出ない片があっても途中表示を止めない（pieceOverlap: 'best-effort'。確定の行は全文の認識で置き換わる）
  */
-export const NOTES_CUT = Object.freeze({ ...DEFAULT_CUT, endSilenceMs: 900, speculativeSilenceMs: 0 });
+export const NOTES_CUT = Object.freeze({ ...DEFAULT_CUT, endSilenceMs: 900, speculativeSilenceMs: 0,
+  // 通話より短い片。ノートテイカーは応答の音声を待たず画面へ字を出すだけなので、最初の partial が話し始めから数秒を越えないことを優先する
+  pieces: Object.freeze({ minMs: 700, silenceMs: 120, maxMs: 1200, contextMs: 1000 }) });
 const TICK_MS = 5000;
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const FATAL_UPSTREAM = new Set(['credit_exhausted', 'not_plus', 'account_disabled']);
@@ -246,7 +250,7 @@ export function createNotesSession({ send, close, hello, log = () => {}, now = D
       // 2 本は別々に区切る（話し手の境目で行が割れる）。モデルの混み具合（429 の冷まし）は 1 本の送り手で分け合う
       const client = clients.stt ?? createSttClient({ config: ctx.config, model: settings.sttModel, fallbackModel: settings.sttFallbackModel, language, now, log,
         onSeconds: (sttSeconds) => { usage.add({ sttSeconds }).catch(() => {}); } });
-      for (const source of CHANNELS) transcribers.set(source, createTranscriber({ client, language, cut: NOTES_CUT, keepPcm: Boolean(track), now, log, emit: onStt(source) }));
+      for (const source of CHANNELS) transcribers.set(source, createTranscriber({ client, language, cut: NOTES_CUT, keepPcm: Boolean(track), pieceOverlap: 'best-effort', now, log, emit: onStt(source) }));
       recording = true;
       lastTick = now();
       timer = setInterval(() => { tick().catch(() => {}); }, tickMs);

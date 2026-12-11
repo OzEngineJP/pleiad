@@ -1,6 +1,5 @@
 // ノートテイカーのサーバー側（core/voice/notes-session.mjs・access.mjs）: hello・チャンネルの振り分け・上限（1 回・1 日・同時に 2 本）・要約と回数の上限・入口の許可
 import { createTranscriber } from '../../core/voice/stt.mjs';
-import { DEFAULT_CUT } from '../../core/voice/cutter.mjs';
 import { CLOUD_HOLD_MS, createNotesSession, createVoiceTrack, NOTES_CUT, NOTES_DAILY_MINUTES, NOTES_SESSION_MINUTES, NOTES_SUMMARY_PER_CONNECTION, NOTES_SUMMARY_PER_DAY, VOICE_PROVEN_ROWS, VOICE_QUEUE_MAX_MS } from '../../core/voice/notes-session.mjs';
 import { notesAllowed, voiceAllowed } from '../../core/voice/access.mjs';
 import { toneFrame } from '../lib/fake-openrouter.mjs';
@@ -178,8 +177,8 @@ export default async function (t) {
 
   // ---- 途中の文字（片）: 話している間に partial を出し、確定の行（同じ source・utt）が来たら置き換える。確定は片が失敗しても落ちない
   {
-    t.ok('NOTES_CUT: 片は通話と同じ（1〜2.5 秒）。区切り（無音 900ms・投機なし）は今のまま',
-      NOTES_CUT.pieces === DEFAULT_CUT.pieces && NOTES_CUT.endSilenceMs === 900 && NOTES_CUT.speculativeSilenceMs === 0);
+    t.ok('NOTES_CUT: 片は通話より短い（0.7〜1.2 秒・頭の重ね 1 秒）。区切り（無音 900ms・投機なし）は今のまま',
+      NOTES_CUT.pieces.minMs === 700 && NOTES_CUT.pieces.maxMs === 1200 && NOTES_CUT.pieces.contextMs === 1000 && NOTES_CUT.endSilenceMs === 900 && NOTES_CUT.speculativeSilenceMs === 0);
     // 片 n 回目は「ここまでの全部」（前の片と重なる頭を除く規則に合う）、確定は別の文字
     const words = ['あいう', 'えおか', 'きくけ', 'こさし'];
     const scripted = ({ failPieces = false } = {}) => {
@@ -209,6 +208,20 @@ export default async function (t) {
       row?.text === '確定の文です' && row.utt === partials[0].utt && row.source === 'mic' && a.sent.indexOf(row) > a.sent.lastIndexOf(partials.at(-1)));
     t.ok('片: 確定の行の時刻は今までどおり（startMs・endMs は整数）', Number.isInteger(row.startMs) && row.endMs > row.startMs);
     a.session.close();
+
+    // 上流が頭の重なりを字へ起こさない片が来ても、途中の文字をそこで止めない（確定は全文の認識で置き換わる）
+    {
+      let pieces = 0;
+      const disjoint = make({ clients: { stt: { cooling: () => false, transcribe: async (pcm, kind) => ({ text: kind === 'piece' ? (++pieces === 1 ? '前の文です' : '重なりの無い文です') : '確定の文です', model: 'fake', tookMs: 1, audioMs: 1, route: 'primary', fallback: false }) } } });
+      await disjoint.say({ t: 'hello', transcribe: true });
+      await speak(disjoint, 0, 72);
+      await disjoint.say({ t: 'stop' });
+      const partials = disjoint.sent.filter(m => m.t === 'partial');
+      t.ok('片: 頭の重なりが字に出なくても partial を続ける（取りこぼした片を捨てて以降全部を止めない）',
+        partials.length >= 2 && partials.at(-1).text.includes('前の文です') && partials.at(-1).text.includes('重なりの無い文です') && disjoint.logs.some(l => l.event === 'voice.stt.pieces_overlap_missed') && !disjoint.logs.some(l => l.event === 'voice.stt.pieces_gave_up' && l.why === 'overlap'),
+        JSON.stringify({ partials, logs: disjoint.logs }));
+      disjoint.session.close();
+    }
 
     // 片がすべて 429 で失敗しても、確定の行は落とさない（途中の文字が出ないだけ）
     const busy = make({ clients: { stt: scripted({ failPieces: true }) } });

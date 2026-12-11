@@ -84,9 +84,10 @@ export function createSttClient({ config, model, fallbackModel = '', language = 
 }
 
 /**
- * @param {{ client: { transcribe: Function }, emit: (event: object) => void, language?: string, cut?: object, now?: () => number, log?: Function }} deps
+ * @param {{ client: { transcribe: Function }, emit: (event: object) => void, language?: string, cut?: object, keepPcm?: boolean, pieceOverlap?: 'strict'|'best-effort', now?: () => number, log?: Function }} deps
+ *   pieceOverlap: 'best-effort' は重なりが見つからない片を捨てずに足す（ノートテイカー。途中の文字がそこで止まる方が害なので。確定の行は全文の認識で置き換わる）
  */
-export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut = DEFAULT_CUT, keepPcm = false, now = Date.now, log = () => {} }) {
+export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut = DEFAULT_CUT, keepPcm = false, pieceOverlap = 'strict', now = Date.now, log = () => {} }) {
   // keepPcm: 確定に、その発話の音（16kHz s16le）を付ける。ノートテイカーが声の特徴を取るため（音そのものは残さない）
   const pcmOf = (utt) => (keepPcm ? { pcm: utt.pcm } : {});
   let discardedUpTo = 0;           // discard() の時点までに振った発話の番号。この番号までの partial・final・drop・error は出さない
@@ -134,8 +135,12 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
       if (job.error || !job.result) { l.gaveUp = true; log('voice.stt.pieces_gave_up', { utt: l.id, why: 'request', status: job.error?.status ?? null }); return; }
       const text = cleanPieceText(job.result.text);
       const removed = removeOverlap(l.text, text, job.piece.contextMs, language);
-      if (!removed.ok) { l.gaveUp = true; log('voice.stt.pieces_gave_up', { utt: l.id, why: 'overlap' }); return; }
-      const added = removed.text.trim();
+      if (!removed.ok) {
+        if (pieceOverlap !== 'best-effort') { l.gaveUp = true; log('voice.stt.pieces_gave_up', { utt: l.id, why: 'overlap' }); return; }
+        // 上流が頭の音声を字へ起こさなかった片。途中表示は確定で置き換わるので、止めずに返った文を足す
+        log('voice.stt.pieces_overlap_missed', { utt: l.id });
+      }
+      const added = (removed.ok ? removed.text : text).trim();
       if (!added) continue;
       l.text = l.text ? l.text + joinPiece(l.text, added, language) : added;
       emit({ type: 'partial', utt: l.id, text: l.text, startMs: l.startMs });
