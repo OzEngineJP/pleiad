@@ -137,7 +137,8 @@ function markNode(state, { waiting = "approval", waitingLabel, runningLabel, sto
   }
   if (state.kind === "running") return runMark(runningLabel ?? t("activity.turnRunning"));
   if (state.kind === "behind") return satMark(state.behind ?? state.n ?? 1, t("activity.behindCount", { count: state.behind ?? state.n ?? 1 }));
-  if (state.kind === "stopped") return warnMark(stoppedLabel ?? (state.stopped && Object.keys(state.stopped).length ? interruptLabel(state.stopped) : interruptLabel(null)), { read: stoppedRead ?? state.stopped?.unread === false });
+  if (state.kind === "stopped") return warnMark(state.stopped?.failed ? t("channels:feed.state.failed")
+    : stoppedLabel ?? (state.stopped && Object.keys(state.stopped).length ? interruptLabel(state.stopped) : interruptLabel(null)), { read: stoppedRead ?? state.stopped?.unread === false });
   if (state.kind === "missed") return warnMark(t("schedule.sideMissed"));
   if (state.kind === "scheduled") return scheduleMark(t("schedule.sideSend", { time: timeText(state.sendAt) }));
   if (state.kind === "unread") return unreadMark();
@@ -147,6 +148,30 @@ function markNode(state, { waiting = "approval", waitingLabel, runningLabel, sto
 /** 行に出す動きの印（あなた待ちの有無とは別）。 */
 function activityMarkNode(state, options) {
   return markNode({ ...state, kind: state?.activityKind ?? null }, options);
+}
+
+/**
+ * スレッド 1 つの行の印（web/sidebar-rows.mjs の threadMarkState から）。脇のスレッドの行が出していたものと同じ:
+ * あなた待ちの ◆（回答待ちなら字もそう読む）と、動きの印（弧・衛星・注意の三角・青い丸）。チャンネルの画面の投稿の足元・ボードが使う。
+ * unread: false なら青い丸を出さない（未読の点を別に出す所）
+ */
+export function threadMarkNodes(state, { unread = true } = {}) {
+  const nodes = [];
+  if (state?.waiting) nodes.push(markNode(state, { waiting: "dot", waitingLabel: state.answerWait ? t("sidebar.waitingAnswer") : t("sidebar.waiting") }));
+  if (state?.activityKind && (unread || state.activityKind !== "unread")) nodes.push(activityMarkNode(state));
+  return nodes;
+}
+
+/**
+ * 行の集まり（チャンネル・畳んだ節）の印（groupMarkState・combineMarkStates から）。中にあなた待ちがあれば ◆、
+ * それと並べて、あなた待ちを除いた一番強い動きの印（弧 → 衛星 → 注意の三角 → 青い丸）。スレッドの行と同じく、待ちが動きを隠さない
+ */
+export function groupMarkNodes(state) {
+  const nodes = [];
+  if (state?.waitingCount) nodes.push(approvalMark(1));
+  const activity = activityMarkNode(state, { runningLabel: t("sidebar.somethingRunning"), stoppedLabel: interruptLabel(null) });
+  if (activity) nodes.push(activity);
+  return nodes;
 }
 
 /** 保存待ちの語（移動中・削除中・作成中）。回る弧は「動いている会話」の印なので置かず、語の上を光が通る（design-system.md §4.6） */
@@ -797,9 +822,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       title.dataset.host = host;
       title.setAttribute('aria-label', `${name}, ${host}`);
     }
+    // 中のスレッドの印をまとめる。あなた待ちの ◆ と、動きの印（弧・衛星など）を並べる（待ちが走っている印を隠さない）
     const mark = el('span', 'channel-thread-mark');
-    const status = channel.archivedAt ? null : threadGroupMark(rows, channel.unread);
-    if (status) mark.append(status);
+    if (!channel.archivedAt) mark.append(...groupMarkNodes(groupMarkState(rows, last, { directUnread: channel.unread })));
     node.append(el('span', 'chsec-ic', '#'), title, mark);
     node.setAttribute('aria-label', spoken([title, ...mark.children]));
     if (menu) {

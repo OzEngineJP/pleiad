@@ -18,6 +18,7 @@ export const title = '夜の整理の AI は bot の候補の順で切り替え�
 
 const OWL = 'b_owl12345';
 const HOUR = 3_600_000;
+const CODEX_LIMIT_TEXT = 'You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro) or try again at 4:39 PM.';
 
 export default async function (t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-learn-slots-'));
@@ -72,6 +73,10 @@ export default async function (t) {
         const how = behave[backend.id];
         if (how === 'unavailable') throw Object.assign(new Error('Antigravity cannot run internal calls separately from conversations'), { code: 'INTERNAL_UNAVAILABLE' });
         if (how === 'limited') throw Object.assign(new Error('Individual quota reached'), { backendLimit: { resetsAt: at + 3 * HOUR } });
+        // Codex の上限（印つき。実機 0.49.1-beta.5 で止まった文）と、印の無い生の文（前の版の askFixed が素通しして停止に残った形）
+        if (how === 'codexLimit') throw Object.assign(new Error(CODEX_LIMIT_TEXT), { backendLimit: { resetsAt: at + 3 * HOUR, window: null } });
+        if (how === 'codexRaw') throw new Error(CODEX_LIMIT_TEXT);
+        if (how === 'broken') throw new Error('backend crashed: unexpected EOF');
         if (how === 'aborted') return { aborted: true, reason: 'stopped', callId: 'c' };
         if (prompt.startsWith('<pleiad-memory-review>')) {
           const line = prompt.split('\n').find((part) => part.startsWith('Memories: '));
@@ -197,6 +202,67 @@ export default async function (t) {
     status = await learner.status();
     t.ok('7: 中止（aborted）は失敗にも halted にも数えず、通知も置かない', !abortedRun.error && !status.failure && !status.halted && posted().length === 0,
       JSON.stringify({ abortedRun, status, notices }));
+
+    // ---- 8. 1 枠だけの呼び出し（askFixed。memory.backend を決めた bot）でも、上限は上限の一時エラー（halted にも通知にもしない）
+    //         以前は backend の生の文のまま投げ、許可リストに当たらず 1 回で halted になり、上限が戻っても走らなかった
+    const say = async (text, bump) => {
+      await fake.runTurn({ sessionId: chat, prompt: text, cwd: dir, mode: 'default', model: '',
+        emit: () => {}, onPromptDelivered: () => {}, askPermission: async () => ({ allow: true }) });
+      side.set(chat, { backend: 'fake', lastModified: Date.now() + bump, bot: { botId: OWL, kind: 'dm' } });
+    };
+    reset();
+    await learner.learnNow().catch(() => {});
+    reset();
+    rows[0] = { ...rows[0], memory: memoryOf({ backend: 'codex' }) };
+    behave.codex = 'codexLimit';
+    await say('覚えて: 上限で止めないでください。', 6);
+    let fixedLimit = null;
+    await learner.runNow().catch((e) => { fixedLimit = e; });
+    status = await learner.status();
+    t.ok('8: askFixed の上限は learner turn: limited（halted・通知なし。解除の時刻の後に試し直す）',
+      fixedLimit?.message === 'learner turn: limited' && called.join(',') === 'codex' && nextCalls === 0
+      && !status.halted && status.failure?.count === 1 && status.failure.retryAt === at + 3 * HOUR && posted().length === 0,
+      JSON.stringify({ message: fixedLimit?.message, called, status, notices }));
+
+    // ---- 9. 前の版が上限の生の文で立てた停止は、普段の処理（runIfDue）で解け、間を空けて次の晩に走る
+    reset();
+    await learner.learnNow().catch(() => {});
+    reset();
+    behave.codex = 'codexRaw';
+    await say('覚えて: 止まったままにしないでください。', 7);
+    await learner.runNow().catch(() => {});
+    status = await learner.status();
+    const haltedAt = status.halted?.at;
+    t.ok('9: 印の無い上限の生の文は、前の版と同じく停止として残る（再現）', status.halted?.message === CODEX_LIMIT_TEXT && posted().length === 1, JSON.stringify({ status, notices }));
+    behave.codex = 'ok';
+    called.length = 0;
+    at += HOUR;
+    const sameNight = await learner.runIfDue();
+    status = await learner.status();
+    t.ok('9: runIfDue が上限の停止を解き、通知を消す。止まった時刻から間を空けるので、すぐには呼ばない',
+      !status.halted && status.failure?.message === 'learner turn: limited' && status.failure.retryAt === haltedAt + 6 * HOUR
+      && ['failed', 'notDue'].includes(sameNight.skipped) && called.length === 0 && notices.at(-1) === null,
+      JSON.stringify({ sameNight, status, called, notices }));
+    at += 24 * HOUR;
+    const nextNight = await learner.runIfDue();
+    status = await learner.status();
+    t.ok('9: 次の晩は人が触らなくても走り、記憶を書く', nextNight.read >= 1 && called.includes('codex') && !status.halted && !status.failure,
+      JSON.stringify({ nextNight, called, status }));
+
+    // ---- 10. 分類できない失敗は今までどおり 1 回で halted・通知 1 回・次の晩も解けない
+    reset();
+    behave.codex = 'broken';
+    await say('覚えて: 壊れたら止めてください。', 8);
+    let brokenError = null;
+    await learner.runNow().catch((e) => { brokenError = e; });
+    status = await learner.status();
+    t.ok('10: 分類できない失敗は 1 回で halted と通知', status.halted?.message === brokenError?.message && !status.failure && posted().length === 1,
+      JSON.stringify({ message: brokenError?.message, status, notices }));
+    called.length = 0;
+    at += 24 * HOUR;
+    const latched = await learner.runIfDue();
+    t.ok('10: 分類できない停止は次の晩も解けない（ラッチ。解除は もう一度・再有効化）', latched.skipped === 'halted' && called.length === 0,
+      JSON.stringify({ latched, called }));
   } finally {
     clearInterval(keepAlive);
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});

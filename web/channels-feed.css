@@ -113,11 +113,20 @@
 .ts-status.working{color:var(--ink)}
 .ts-status.waiting{color:var(--ink-mark)}
 .ts-status.failed{color:var(--ink-strong);font-weight:700}
-.ts-mark{font-size:9px;line-height:1}
+.ts-marks{display:inline-flex;align-items:center;gap:2px;flex:none}   /* 脇の行と同じ部品（◆・弧・衛星・注意の三角） */
 .ts-files{flex:none;white-space:nowrap;color:var(--ink-weak)}
+/* 題のある要約（承認済み（2026-12-11））: 上の行に題（太字・1 行で切る）、下の行に今の要約。2 行で 1 つのボタン。
+   ホバー・押したときは 2 行をまとめて面 2 で包む（角丸 14） */
+.thread-summary.titled{display:inline-grid;grid-template-columns:minmax(0,auto);justify-items:start;flex:0 1 auto;padding:4px 10px 3px 8px;border-radius:var(--r-m)}
+.thread-summary:active{background:var(--surface-2)}
+.ts-title{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:17px;font-weight:600;color:var(--ink)}
+.ts-line{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%}
 /* 投稿の足（要約の行と状態の札）。札は状態なしでは出さない（web/ui/channels/ThreadFoot.tsx） */
 .post-foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;min-width:0}
 .post-foot .thread-summary{margin-top:0}
+/* 題の付いた足では札を折り返さず（高さを増やさない）、題のほうを縮める。札は返信の行の高さに揃える */
+.post-foot:has(> .titled){flex-wrap:nowrap;align-items:flex-end}
+.post-foot:has(> .titled) > .ts-chip{flex:none;margin-bottom:2px}
 .dom-mount{display:contents}
 .ts-chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px 0 7px;border-radius:var(--r-pill);background:var(--surface-1);color:var(--ink);font-size:var(--fs-xs);cursor:pointer;white-space:nowrap;
   transition:background-color var(--dur-fast) var(--ease-out)}
@@ -378,8 +387,7 @@ button.bd-col-head{cursor:pointer}
 .bd-cwd{display:inline-flex;align-items:center;gap:3px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bd-cwd svg.i{width:12px;height:12px}
 .bd-n{display:inline-flex;align-items:center;gap:3px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.bd-mk{display:inline-grid;place-items:center;min-width:12px}
-.bd-mk.waiting{color:var(--ink-mark)}
+.bd-mk{display:inline-flex;align-items:center;gap:2px;min-width:12px}   /* 脇の行と同じ部品（◆・弧・衛星・注意の三角・青い丸）を並べる */
 .bd-mk .unread-mark{width:10px;height:10px}
 .bd-when{font-variant-numeric:tabular-nums;white-space:nowrap}
 .bd-more{position:absolute;top:6px;right:6px;display:grid;place-items:center;width:28px;height:28px;border-radius:var(--r-s);background:transparent;color:var(--ink-weak);cursor:pointer;opacity:0;

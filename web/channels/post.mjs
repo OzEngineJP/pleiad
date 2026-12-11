@@ -10,6 +10,7 @@ import { backendLogo, unreadMark } from '../side.mjs';
 import { paintUserBody, showAttachmentList, attachmentImageSrc, presentOf, attachedBodyHtml } from '../user-message.mjs';
 import { renderReactions, addReactionButton, threadFoot, personFace, getSelfPerson } from '../generated/react.mjs';
 import { clampPreview } from './preview-clamp.mjs';
+import { footTitle } from './foot-title.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist } from '../md-decorations.mjs';
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
@@ -286,7 +287,8 @@ export function liveNamesText(names) {
 }
 
 /**
- * 根の投稿の足元（web/ui/channels/ThreadFoot.tsx）: 返信の要約（未読の点・状態の字・添付の数）と状態の札。
+ * 根の投稿の足元（web/ui/channels/ThreadFoot.tsx）: 返信の要約（題・未読の点・状態の字・添付の数）と状態の札。
+ * 題は channels.threads の行で、1 行目から作る題と違うときだけ（web/channels/foot-title.mjs）。
  * 要約は返信のあるときだけ、札はスレッドに状態（状態なし・アーカイブ以外）があるときだけ。どちらも無ければ null
  */
 export function renderSummary(post, ctx) {
@@ -299,19 +301,24 @@ export function renderSummary(post, ctx) {
   // 動いている bot は ThreadState.live から選ぶ（返信した最後の bot や最初の会話の bot ではない。いま動いているのは別の bot のことがある）
   const live = liveBotIds(th).map((id) => ctx.bots.get(id)).filter(Boolean);
   const names = liveNamesText(live.map((b) => b.name));
+  // 印は脇のスレッドの行と同じ状態と部品（呼ぶ側の marksOf。web/sidebar-rows.mjs の threadMarkState・web/side.mjs の threadMarkNodes）。
+  // 走っている・待っているは会話の集合から読む（ThreadState.state は少し遅れることがある）
+  const { state: mark, nodes: marks } = ctx.marksOf?.(post.id) ?? { state: null, nodes: [] };
+  const running = mark ? mark.running : th?.state === 'working';
+  const waiting = mark ? mark.waiting : th?.state === 'waiting';
   let status = null;
-  if (th?.state === 'working') {
+  if (waiting) {
+    status = { kind: 'waiting', name: names || th?.agentName || t('channels:feed.unknownBot'), marks };
+  } else if (running) {
     status = { kind: 'working', faces: live.slice(0, 2).map((bot) => botIcon(bot, 'ts-bot-icon')),
-      names: live.length ? names : th?.agentName ?? t('channels:feed.unknownBot'), mark: runMark(t('channels:feed.state.working')) };
-  } else if (th?.state === 'waiting') {
-    status = { kind: 'waiting', name: names || th?.agentName || t('channels:feed.unknownBot') };
-  } else if (th?.state === 'failed') {
-    status = { kind: 'failed' };
+      names: live.length ? names : th?.agentName ?? t('channels:feed.unknownBot'), marks: mark ? marks : [runMark(t('channels:feed.state.working'))] };
+  } else if (mark ? mark.activityKind === 'stopped' && mark.stopped?.failed : th?.state === 'failed') {
+    status = { kind: 'failed', marks };
   } else if (s?.lastAt) {
-    status = { kind: 'last', when: whenText(s.lastAt) };
+    status = { kind: 'last', when: whenText(s.lastAt), marks };
   }
   return threadFoot({
-    count, unread: row?.unread ? unreadMark() : null, files: row?.files ?? 0, status, chip,
+    count, title: footTitle(row), unread: row?.unread ? unreadMark() : null, files: row?.files ?? 0, status, chip,
     onOpen: () => ctx.actions.openThread(post),
     onChip: (button) => ctx.actions.chip?.(post, button),
   });
