@@ -2270,6 +2270,11 @@
       "allowed": "Allowed",
       "denied": "Denied",
       "elsewhere": "Handled elsewhere",
+      "waitingOn": "Waiting for {{person}} to answer.",
+      "waitingOnSomeone": "Waiting for another member to answer.",
+      "answerersNote": "Only the person who asked and the organization's owners and admins can answer.",
+      "answeredByPerson": "{{what}} by {{person}} · {{time}}",
+      "answeredBySomeone": "{{what}} by another member",
       "sending": "Sending “{{action}}”…",
       "sendFailedInline": "Couldn't send “{{action}}” · {{error}}"
     },

@@ -161,6 +161,21 @@ export function HostApprovalNotice({ title, host, desktop, settled, openDetail }
   </div>;
 }
 
+/** 組織のチャンネルで、ほかの人が答える承認の知らせ（答えるボタンは無い。docs/specs/host.md「承認のカードに答えられる人」） */
+export function OthersApprovalNotice({ title, waitingOn, settled }: { title: string; waitingOn?: string; settled?: string }) {
+  return <div className={settled ? 'card done' : 'card'}>
+    <div className="card-head">
+      {settled ? <span className="card-kind">{t('chat.approval.done')}</span> : <ApprovalHeading />}
+      <span className="desc">{title}</span>
+      {settled && <span className="res">{settled}</span>}
+    </div>
+    {!settled && <p className="relay-note strong">
+      {waitingOn ? t('chat.approval.waitingOn', { person: waitingOn }) : t('chat.approval.waitingOnSomeone')}
+      {' '}{t('chat.approval.answerersNote')}
+    </p>}
+  </div>;
+}
+
 export function PermissionCard(props: Parameters<typeof PermissionCardContents>[0]) {
   return <div className={props.settled === undefined ? 'm card' : 'm card done'}><PermissionCardContents {...props} /></div>;
 }

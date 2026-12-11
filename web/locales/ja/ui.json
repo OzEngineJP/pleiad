@@ -2224,6 +2224,11 @@
       "allowed": "許可した",
       "denied": "拒否した",
       "elsewhere": "別の場所で処理されました",
+      "waitingOn": "{{person}} の承認待ち。",
+      "waitingOnSomeone": "ほかのメンバーの承認待ち。",
+      "answerersNote": "答えられるのは、呼んだ人と組織の owner・admin です。",
+      "answeredByPerson": "{{person}} が{{what}} · {{time}}",
+      "answeredBySomeone": "ほかのメンバーが{{what}}",
       "sending": "{{action}}を送っています…",
       "sendFailedInline": "{{action}}を送れませんでした · {{error}}"
     },
