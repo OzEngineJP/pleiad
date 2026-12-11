@@ -624,13 +624,8 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       for (const channel of channels) {
         const all_ = await store.snapshot(channel.id);
         const replies = new Map();
-        const files = new Map();
         for (const p of all_) {
           if (p.deletedAt) continue;
-          if (p.attachments?.length) {
-            const key = p.threadId ?? p.id;
-            files.set(key, (files.get(key) ?? 0) + p.attachments.length);
-          }
           if (!p.threadId) continue;
           const r = replies.get(p.threadId) ?? { count: 0, lastAt: 0, mentions: 0 };
           r.count++;
@@ -661,8 +656,8 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
             ...(statusful
               ? { statusId: statusIdOf(th, set), ...(th?.statusId === ARCHIVE_STATUS ? { restoreTo: restoreTargetOf(th, set) } : {}) }
               : (th?.status ? { status: th.status } : {})),
-            // ボードの並び（最後の動き = 返信・完了・状態を変えた時刻の新しい方）・添付の数・最初の作業場所
-            activeAt: Math.max(lastAt, r?.completedAt ?? 0, th?.statusAt ?? 0), files: files.get(root.id) ?? 0,
+            // ボードの並び（最後の動き = 返信・完了・状態を変えた時刻の新しい方）・最初の作業場所
+            activeAt: Math.max(lastAt, r?.completedAt ?? 0, th?.statusAt ?? 0),
             ...(typeof th?.initialCwd === 'string' && th.initialCwd ? { cwd: th.initialCwd } : {}),
             bots: Object.keys(th?.sessions ?? {}), ...(th?.origin ? { origin: clone(th.origin) } : {}),
             ...(th?.stopped ? { stopped: true } : {}),

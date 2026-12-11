@@ -54,7 +54,7 @@ export default async function (t) {
     const roots = [];
     for (let i = 0; i < 7; i++) roots.push(await post(a, `@Owl 仕事 ${i}`));
     for (let i = 0; i < 6; i++) await post(a, `返信 ${i}`, roots[i], BOT);
-    await post(a, '最後の返信', roots[2], BOT);
+    await service.post({ channelId: a, threadId: roots[2], text: '最後の返信', attachments: [{ path: 'D:/work/report.png' }] }, BOT);
     // beta: 返信 1 本
     const bRoot = await post(b, 'ベータの根');
     await post(b, 'ベータの返信', bRoot, BOT);
@@ -64,7 +64,7 @@ export default async function (t) {
     t.ok('返信のある根だけがスレッド（返信の無い根は入れない）', idx.totals[a] === 6 && idx.totals[b] === 1, JSON.stringify(idx.totals));
     t.ok(`チャンネルごとに既定 ${THREADS_PER_CHANNEL} 件・最後の動きの新しい順`, alpha.length === THREADS_PER_CHANNEL && alpha[0].threadId === roots[2]
       && alpha.every((x, i) => i === 0 || alpha[i - 1].lastAt >= x.lastAt), JSON.stringify(alpha.map((x) => x.title)));
-    t.ok('行の形: 題（@ を外す）・返信の数・未読・状態', alpha[0].title === '仕事 2' && alpha[0].count === 2 && alpha[0].unread === true && alpha[0].state === 'idle' && Array.isArray(alpha[0].bots));
+    t.ok('行の形: 題（@ を外す）・返信の数・未読・状態。添付の合計は読まない', alpha[0].title === '仕事 2' && alpha[0].count === 2 && alpha[0].unread === true && alpha[0].state === 'idle' && Array.isArray(alpha[0].bots) && !('files' in alpha[0]));
     t.ok('all で全部', (await service.threadIndex({ all: true })).threads.filter((x) => x.channelId === a).length === 6);
     t.ok('channelId でそのチャンネルだけ', (await service.threadIndex({ channelId: b })).threads.map((x) => x.threadId).join() === bRoot);
     t.ok('知らないチャンネルは断る', await codeOf(() => service.threadIndex({ channelId: 'c_nope' })) === 'CHANNEL_NOT_FOUND');

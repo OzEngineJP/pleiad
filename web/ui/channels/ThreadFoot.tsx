@@ -1,5 +1,5 @@
 // 流れの根の投稿の足元（docs/design-system.md「チャンネルの流れ」）。
-//   ［（未読の点 | 💬）N 件の返信 · 状態の字 · 📎 n］［状態の札］
+//   ［（未読の点 | 💬）N 件の返信 · 状態の字］［状態の札］
 //   題があれば要約を 2 行にする: ［題（太字・1 行で切る） / （未読の点 | 💬）N 件の返信 · …］［状態の札］
 // 要約を押すとスレッドを開き、札を押すと状態の一覧（メニューは呼ぶ側の host.showChannelMenu）。札は状態なし・アーカイブでは出さない。
 // 作業中の印・bot の顔・未読の点は、ほかの面と同じ DOM の部品を呼ぶ側が作って渡す（形を揃えるため）
@@ -25,7 +25,6 @@ export type ThreadFootProps = {
   /** 要約の上の行に出す題（1 行目と同じ・題なしは ''。web/channels/foot-title.mjs） */
   title?: string;
   unread: Element | null;
-  files: number;
   status: FootStatus;
   chip: { name: string; icon?: string } | null;
   onOpen: () => void;
@@ -67,7 +66,7 @@ export function StatusIcon({ icon }: { icon?: string }) {
   return icon ? <span className="ts-chip-icon" aria-hidden="true">{icon}</span> : <Glyph markup={folderIcon} className="ts-chip-icon" />;
 }
 
-export function ThreadFoot({ count, title = '', unread, files, status, chip, onOpen, onChip }: ThreadFootProps) {
+export function ThreadFoot({ count, title = '', unread, status, chip, onOpen, onChip }: ThreadFootProps) {
   const openChip = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     onChip(event.currentTarget);
@@ -75,7 +74,6 @@ export function ThreadFoot({ count, title = '', unread, files, status, chip, onO
   const line = <>
     <span className="ts-count">{unread ? <Existing node={unread} /> : '💬 '}{t('channels:feed.replies', { count })}</span>
     <StatusText status={status} />
-    {files > 0 && <span className="ts-files" title={t('channels:feed.files', { count: files })}>· 📎 {files}</span>}
   </>;
   return <>
     {count > 0 && (title

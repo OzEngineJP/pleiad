@@ -14,7 +14,7 @@ const memory = (init = {}) => {
 export default function (t) {
   const statuses = [{ id: 's1', name: '進行中', icon: '🔥' }, { id: 's2', name: '完了' }];
   const rows = [
-    { threadId: 'a', title: 'A', statusId: 's1', activeAt: 10, count: 2, files: 1, unread: true, cwd: 'D:/x' },
+    { threadId: 'a', title: 'A', statusId: 's1', activeAt: 10, count: 2, unread: true, cwd: 'D:/x' },
     { threadId: 'b', title: 'B', statusId: 's1', activeAt: 30, state: 'working' },
     { threadId: 'c', title: 'C', statusId: '', activeAt: 5, live: { bot1: 'waiting' } },
     { threadId: 'd', title: 'D', statusId: 'gone', activeAt: 50 },

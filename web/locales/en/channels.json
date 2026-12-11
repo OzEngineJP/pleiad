@@ -127,8 +127,6 @@
     "liveMore": "{{first}} +{{count}} more",
     "threadWaiting": "{{name}} is waiting for you",
     "lastReply": "last reply {{when}}",
-    "files_one": "{{count}} attachment",
-    "files_other": "{{count}} attachments",
     "statusChip": "Status: {{name}}",
     "statusFailed": "Couldn't change the status: {{error}}",
     "archiveThread": "Archive",

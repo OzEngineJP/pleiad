@@ -33,7 +33,6 @@ export function boardGroups({ rows, statuses, channelCwd = null, markOf = rowMar
       title: r.title ?? '',
       cwd: r.cwd && r.cwd !== channelCwd ? r.cwd : '',
       count: r.count ?? 0,
-      files: r.files ?? 0,
       unread: Boolean(r.unread),
       mark: markOf(r),
       at: r.activeAt ?? r.lastAt ?? r.rootAt ?? 0,
