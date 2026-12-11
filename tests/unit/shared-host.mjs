@@ -41,7 +41,9 @@ import { browserAccess, browserCommandTarget, browserHttpResource, browserWorksp
 import { createFixedScopeNarrow, createOpsNarrow, firstOutsideSession, namedSessions, isHostWideWriteOp, isBotManageOp } from '../../core/ops/workspace-scope.mjs';
 import { createOrgRoles, orgRosterReader, ORG_ROLE_TTL_MS } from '../../core/plus/org-roles.mjs';
 import { REASONS as UI_INTERRUPT_REASONS } from '../../web/interrupt.mjs';
-import { createSharedHostPolicy, folderAllowed, normalizeWorkspacePolicy, SharedHostPolicyError, MAX_POLICY_FOLDERS, MAX_POLICY_SECRETS, POLICY_FILE } from '../../core/remote/shared-host-policy.mjs';
+import { apiKeyOps, narrowApiKeyList } from '../../core/ops/api-keys.mjs';
+import { secretOps } from '../../core/ops/secrets.mjs';
+import { createSharedHostPolicy, folderAllowed, folderAllowedViaWorktree, normalizeWorkspacePolicy, SharedHostPolicyError, MAX_POLICY_FOLDERS, MAX_POLICY_SECRETS, POLICY_FILE } from '../../core/remote/shared-host-policy.mjs';
 import { createSecretFill } from '../../core/secret-fill.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -392,6 +394,92 @@ export default async function (t) {
       refused.ok === false && refused.text === unknown.text.replace('nope', known.id), JSON.stringify({ refused, unknown }));
     t.ok('B1-8 fill_secret: 登録した項目は先へ進む（ここでは中継が無いので別の理由で止まる）',
       passed.text !== refused.text && asked.some(([s, i]) => s === 'allowed-session' && i === known.id), JSON.stringify(passed));
+  }
+  // ---- 2d) 委譲の子の worktree: 登録したフォルダーのリポジトリから Pleiad が作ったものだけ、登録の中とみなす（台帳で確かめる）
+  {
+    const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-shared-wt-')));
+    const repo = path.join(scratch, 'pleiad');
+    const pleiadDir = `${repo}.pleiad`;
+    const mk = async (id, sub = '') => { const p = path.join(pleiadDir, id); await fs.mkdir(path.join(p, sub), { recursive: true }); return p; };
+    const slash = p => p.replace(/\\/g, '/');
+    const wtA = await mk('ply-aaaa');
+    const wtNested = await mk('ply-bbbb');
+    const wtSub = await mk('ply-cccc', 'app');
+    const wtOther = await mk('ply-dddd');
+    const wtForeign = await mk('ply-eeee');
+    const wtBroken = await mk('ply-ffff');
+    const wtBusy = await mk('ply-gggg');
+    const stray = path.join(pleiadDir, 'ply-zzzz');
+    await fs.mkdir(path.join(repo, 'app'), { recursive: true });
+    await fs.mkdir(stray, { recursive: true });
+    const otherRepo = path.join(scratch, 'secret-repo');
+    await fs.mkdir(otherRepo, { recursive: true });
+    const entry = (id, p, over = {}) => ({ id, state: 'ready', repoDir: slash(repo), origin: slash(repo), sub: '', path: slash(p), branch: `pleiad/${id}`, ...over });
+    const entries = [
+      entry('ply-aaaa', wtA),
+      entry('ply-bbbb', wtNested, { origin: slash(wtA) }),
+      entry('ply-cccc', wtSub, { origin: slash(path.join(repo, 'app')), sub: 'app' }),
+      entry('ply-dddd', wtOther, { origin: slash(otherRepo), repoDir: slash(otherRepo) }),
+      entry('ply-eeee', wtForeign, { branch: 'feature/x' }),
+      entry('ply-ffff', wtBroken, { state: 'removing' }),
+      entry('ply-gggg', wtBusy, { state: 'creating' }),
+    ];
+    const ledger = {
+      byPath: async p => entries.find(e => p.replace(/\\/g, '/').toLowerCase().startsWith(e.path.toLowerCase())) ?? null,
+      owned: e => e.branch === `pleiad/${e.id}`,
+      cwdOf: e => (e.sub ? `${e.path}/${e.sub}` : e.path),
+    };
+    const folders = [repo];
+    t.ok('worktree: 登録したフォルダーそのものは今までどおり通る', await folderAllowedViaWorktree(repo, folders, ledger));
+    t.ok('worktree: 登録のリポジトリから Pleiad が作った worktree（と中）は通る', await folderAllowedViaWorktree(wtA, folders, ledger) && await folderAllowedViaWorktree(path.join(wtA, 'x'), folders, ledger).then(v => v === true));
+    t.ok('worktree: 入れ子（worktree の worktree）も、元をさかのぼって登録に着けば通る', await folderAllowedViaWorktree(wtNested, folders, ledger));
+    t.ok('worktree: 台帳に無い隣のフォルダー（勝手な ply-xxxx）は通さない', !await folderAllowedViaWorktree(stray, folders, ledger));
+    t.ok('worktree: 台帳が無ければ今までどおり（隣は通さない）', !await folderAllowedViaWorktree(wtA, folders, null));
+    t.ok('worktree: 登録外のリポジトリから作った worktree は通さない', !await folderAllowedViaWorktree(wtOther, folders, ledger));
+    t.ok('worktree: Pleiad の形（ブランチ）から外れた項目は通さない', !await folderAllowedViaWorktree(wtForeign, folders, ledger));
+    t.ok('worktree: 片付け中・作成の途中は通さない', !await folderAllowedViaWorktree(wtBroken, folders, ledger) && !await folderAllowedViaWorktree(wtBusy, folders, ledger));
+    t.ok('worktree: 登録が repo の下のサブフォルダーだけなら、サブフォルダーから作った worktree のサブフォルダーだけ通す',
+      await folderAllowedViaWorktree(path.join(wtSub, 'app'), [path.join(repo, 'app')], ledger)
+        && !await folderAllowedViaWorktree(wtSub, [path.join(repo, 'app')], ledger)
+        && !await folderAllowedViaWorktree(wtA, [path.join(repo, 'app')], ledger));
+    t.ok('worktree: 何も登録していなければ通さない', !await folderAllowedViaWorktree(wtA, [], ledger));
+    // 輪になった台帳でも止まる（最大の段数で打ち切る）
+    const loopA = entry('ply-hhhh', path.join(pleiadDir, 'ply-hhhh'), { origin: slash(path.join(pleiadDir, 'ply-iiii')) });
+    const loopB = entry('ply-iiii', path.join(pleiadDir, 'ply-iiii'), { origin: slash(path.join(pleiadDir, 'ply-hhhh')) });
+    await fs.mkdir(loopA.path, { recursive: true }); await fs.mkdir(loopB.path, { recursive: true });
+    const loopLedger = { ...ledger, byPath: async p => [loopA, loopB].find(e => p.replace(/\\/g, '/').toLowerCase().startsWith(e.path.toLowerCase())) ?? null };
+    t.ok('worktree: 元が輪になった台帳でも止まって断る', !await folderAllowedViaWorktree(loopA.path, folders, loopLedger));
+  }
+  // ---- 2e) 秘密情報の一覧の別の口（secrets.list・apiKeys.list）も、登録した項目だけ
+  {
+    const list = {
+      migration: {}, storage: null,
+      keys: [{ id: 'key-aaaaaaaaaaaa', provider: 'openrouter', label: 'A', uses: [] }, { id: 'key-bbbbbbbbbbbb', provider: 'openai', label: 'B', uses: [{ kind: 'voice' }] }],
+      uses: { voice: 'key-bbbbbbbbbbbb', 'judge:routing': 'key-aaaaaaaaaaaa', 'computer:decider': null },
+      guide: { provider: 'openai', keyIds: ['key-bbbbbbbbbbbb'] }, virtual: [{ id: 'plus' }], plus: { signedIn: true },
+    };
+    t.ok('apiKeys.list: 絞らなければそのまま', narrowApiKeyList(list, null) === list);
+    const narrowed = narrowApiKeyList(list, new Set(['key-aaaaaaaaaaaa']));
+    t.ok('apiKeys.list: 登録した項目のキーだけ残す（登録外の名前・割り当て・案内・Plus は返さない）',
+      narrowed.keys.map(k => k.id).join() === 'key-aaaaaaaaaaaa' && narrowed.uses.voice === null && narrowed.uses['judge:routing'] === 'key-aaaaaaaaaaaa'
+        && narrowed.guide === null && narrowed.virtual.length === 0 && narrowed.plus === undefined, JSON.stringify(narrowed));
+    t.ok('apiKeys.list: 何も登録していなければ空', narrowApiKeyList(list, new Set()).keys.length === 0);
+    const seen = [];
+    const ctxFor = (by, only) => ({ principal: { by }, actor: { sessionId: 's1' },
+      sharedSecretsOnly: async sid => { seen.push(sid); return only; },
+      apiKeys: { list: async () => list, check: async id => ({ id, ok: true }) },
+      secrets: { store: { agentList: async arg => ({ only: arg.only ? [...arg.only] : null }) } } });
+    const op = id => [...apiKeyOps, ...secretOps].find(o => o.id === id);
+    const only = new Set(['key-aaaaaaaaaaaa']);
+    const orgList = await op('apiKeys.list').handler(ctxFor('agent', only));
+    t.ok('apiKeys.list: 組織の会話のエージェントの呼び出しは絞る', orgList.keys.length === 1 && seen.at(-1) === 's1');
+    const uiList = await op('apiKeys.list').handler(ctxFor('human', only));
+    t.ok('apiKeys.list: 画面（人）の呼び出しは絞らない', uiList.keys.length === 2);
+    t.ok('apiKeys.check: 登録外のキーは「無い」と同じに断る', await op('apiKeys.check').handler(ctxFor('agent', only), { id: 'key-bbbbbbbbbbbb' }).then(() => false, e => e?.code === 'NOT_FOUND'));
+    t.ok('apiKeys.check: 登録したキーは確かめられる', (await op('apiKeys.check').handler(ctxFor('agent', only), { id: 'key-aaaaaaaaaaaa' })).ok === true);
+    const secList = await op('secrets.list').handler(ctxFor('agent', only));
+    t.ok('secrets.list: 組織の会話のエージェントの呼び出しは only で絞る', JSON.stringify(secList.only) === '["key-aaaaaaaaaaaa"]', JSON.stringify(secList));
+    t.ok('secrets.list: 画面（人）の呼び出しは絞らない', (await op('secrets.list').handler(ctxFor('human', only))).only === null);
   }
   {
     const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-shared-host-reg-')));

@@ -60,6 +60,33 @@ export function folderAllowed(cwd, folders, platform = process.platform) {
   });
 }
 
+const MAX_WORKTREE_HOPS = 5;
+
+/**
+ * folderAllowed に、「Pleiad が作った worktree」を足したもの。
+ * 組織ワークスペースの会話から委譲した子は、リポジトリの隣（<repo>.pleiad/ply-xxxx）の worktree で走るので、登録が <repo> だと外になってしまう。
+ * 台帳（core/worktrees.mjs。byPath・owned・cwdOf）に載った ready の worktree で、cwd がその作業場所（cwdOf）の中、かつ作った元（origin）が登録したフォルダーの中
+ * （origin 自体が別の worktree なら、その元をさかのぼる。最大 MAX_WORKTREE_HOPS 段）のときだけ通す。台帳に無い隣のフォルダー・形の外れた項目・登録外のリポジトリの worktree は通さない。
+ * @param {string} cwd
+ * @param {string[]} folders
+ * @param {{ byPath: (p: string) => Promise<object|null>, owned: (e: object) => boolean, cwdOf: (e: object) => string } | null} ledger
+ */
+export async function folderAllowedViaWorktree(cwd, folders, ledger, platform = process.platform) {
+  if (folderAllowed(cwd, folders, platform)) return true;
+  if (!ledger) return false;
+  let current = cwd;
+  for (let hop = 0; hop < MAX_WORKTREE_HOPS; hop++) {
+    const entry = await ledger.byPath(current).catch(() => null);
+    if (!entry || entry.state !== 'ready' || !ledger.owned(entry) || !entry.origin) return false;
+    const dir = normalizeFolder(real(current));
+    const base = normalizeFolder(real(ledger.cwdOf(entry)));
+    if (!dir || !base || !inFolder(dir, base, platform)) return false;
+    if (folderAllowed(entry.origin, folders, platform)) return true;
+    current = entry.origin;
+  }
+  return false;
+}
+
 /**
  * @param {{ dataDir: string, now?: () => number, onChange?: (state: object) => void, log?: (ev: string, d?: object) => void }} o
  */

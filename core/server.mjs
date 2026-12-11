@@ -159,7 +159,7 @@ import { WebSocket as CollabSocket } from 'ws';
 import { createWorkspaceSelection, createLastConversations } from './plus/workspace-selection.mjs';
 import { createOpsNarrow, createFixedScopeNarrow, firstOutsideSession } from './ops/workspace-scope.mjs';
 import { createSharedTurnLedger, createSharedRecheck, SHARED_RECHECK_MS, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, eventForScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor, createJobActors } from './remote/shared-host.mjs';
-import { createSharedHostPolicy, folderAllowed, SharedHostPolicyError } from './remote/shared-host-policy.mjs';
+import { createSharedHostPolicy, folderAllowedViaWorktree, SharedHostPolicyError } from './remote/shared-host-policy.mjs';
 import { createDefaultPlace } from './plus/default-place.mjs';
 import { canAnswerCard, createCardRoster } from './approval-answerers.mjs';
 import { createPlusSession } from './plus/session.mjs';
@@ -1409,7 +1409,8 @@ async function requireSharedFolder(sessionId, cwd) {
   if (!sessionId || sharedHostCloud || !sharedHostOn()) return;
   const workspaceId = await conversationWorkspaceId(sessionId).catch(() => null);
   if (!workspaceId) return;
-  if (folderAllowed(cwd, sharedHostPolicy.workspace(workspaceId).folders)) return;
+  // 登録したフォルダーの中、または、そこから Pleiad が作った worktree（委譲の子の作業場所。台帳で確かめる）
+  if (await folderAllowedViaWorktree(cwd, sharedHostPolicy.workspace(workspaceId).folders, worktreeHost.worktrees)) return;
   throw Object.assign(new Error(t('remote.workspaceFolderNotAllowed')), { code: 'WORKSPACE_FOLDER_NOT_ALLOWED' });
 }
 /**
@@ -9383,6 +9384,8 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     apiKeys: { list: async () => ({ ...(await apiKeys.list()), plus: await plusKeyInfo() }), check: id => apiKeys.check(id) },
     // 設定 › 秘密情報と変数（core/ops/secrets.mjs）。値は返さない（変数の値だけ）
     secrets: secretsOps,
+    // 組織ワークスペースの会話のターンが一覧で見てよい秘密情報・API キーの絞り（絞らないなら null）
+    sharedSecretsOnly: (sessionId) => sharedSecretsOnly(sessionId),
     compactionSettings: () => compactionSettings,
     statuses: fixed ? opsStatusesFor(workspaceId) : opsStatuses,
     worktrees: opsWorktrees,
