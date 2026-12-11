@@ -12,7 +12,7 @@ import { createSidebarThreads, threadOfRow } from '../../web/sidebar-threads.mjs
 import { threadFolderItems } from '../../web/sidebar-thread-menu.mjs';
 import { sessionTitle } from '../../core/bots/sessions.mjs';
 import { t as tr } from '../../web/i18n.mjs';
-import { wiredDescribeRoute } from '../lib/cut-source.mjs';
+import { createDescribeRoute } from '../../web/frame-describe-route.mjs';
 
 export const name = 'side-thread-status';
 export const title = '脇の木: 会話のドラッグ・スレッドのメニュー・畳み・待ち・フィルター';
@@ -214,7 +214,7 @@ export default async function (t) {
     openHostDom.restore();
   }
 
-  // ---- 戻る・進むの履歴に出す会話の名前は、脇の行の名前と同じ（web/client-wire/frame.mjs の describeRoute が side.sessionName を使う）。
+  // ---- 戻る・進むの履歴に出す会話の名前は、脇の行の名前と同じ（web/frame-describe-route.mjs の describeRoute が side.sessionName を使う）。
   //      題の無い会話（"(no title)"）は英語の印のまま出さず、脇と同じ「新しいセッション」
   const nameDom = installDom();
   try {
@@ -225,7 +225,8 @@ export default async function (t) {
     ];
     side.render(chats, { statuses: [{ status: 'A' }] });
     const root = nameDom.els.get('groups');
-    const describeRoute = wiredDescribeRoute({ app: { state: { sessions: chats }, side }, frameHash: () => '', settingsPages: [], t: tr });
+    // 会話の題は画面の要素を読まない（screen は渡さない）
+    const describeRoute = createDescribeRoute({ app: { state: { sessions: chats }, side }, settingsPages: [], t: tr });
     for (const chat of chats) {
       const sideName = rowOf(root, chat.id)?.getAttribute('aria-label')?.split(', ')[0];
       const shown = describeRoute({ area: 'chats', path: [chat.id] });

@@ -12,7 +12,7 @@ import { currentPagesWorkspace, mountPlusEntrance, mountStorageBanner, readLinke
   registerPlusSettingsContract, registerWorkspacePages } from '../generated/react.mjs';
 import { createPlusEntrance } from '../plus-entrance.mjs';
 import { setupFrame } from '../frame-bridge.mjs';
-import { frameHash } from '../frame-routes.mjs';
+import { createDescribeRoute } from '../frame-describe-route.mjs';
 import { loadPlusSettingsContract, startupSettingsEntry } from '../plus-settings-contract.mjs';
 import { t, fmt, lang } from '../i18n.mjs';
 import { createClientConnectionStatus } from '../connection-status.mjs';
@@ -126,35 +126,12 @@ export function wireFrame() {
       settings: document.querySelector('.settings-view .settings-content'),
       area: document.getElementById('appAreaBodies'),
     }),
-    // 題がまだ読めない（描かれていない・前の場所の見出しが残っている）ときは title を返さない。履歴は前に覚えた題か種類の名前を出す
-    describeRoute: (route) => {
-      if (route.area === 'chats') {
-        // 名前は脇の会話の一覧と同じ（題の無い会話・bot の会話の扱いも脇のもの）
-        const id = route.path.at(-1);
-        const session = id ? app.state?.sessions?.find((row) => row.id === id) : null;
-        return { kind: 'chat', title: session ? app.side?.sessionName?.(session) : undefined };
-      }
-      if (route.area === 'channels') {
-        const kind = route.path[2] ? 'thread' : 'channel';
-        // 見出しは描いたチャンネルの id を持つ。別のチャンネルへ移った直後は、読み終わるまで前のチャンネルの名前が残っている
-        const head = document.getElementById('channelsPageTitle');
-        const title = route.path[0] === 'channel' && head?.dataset.channel === route.path[1] ? head.textContent?.trim() : '';
-        return { kind, title: title || undefined };
-      }
-      if (route.area === 'settings') {
-        const entry = app.uiStore.getState().frame.settings.find((row) => row.id === route.path[0]);
-        const fixed = settingsPages.find((row) => row[0] === route.path[0]);
-        return { kind: 'settings', title: entry?.label || (fixed ? t(fixed[3]) : t('app.nav.kind.settings')) };
-      }
-      if (route.area === 'pages') {
-        // 本文の枠は描いた場所の住所を持つ。移った直後（まだ描いていない間）は前のページの見出しが残っている
-        const body = document.getElementById('appAreaBodies');
-        const title = body?.dataset.route === frameHash(route) ? body.querySelector('.wp-top strong')?.textContent?.trim() : '';
-        return { kind: 'page', title: title || undefined };
-      }
-      const area = app.uiStore.getState().frame.areas.find((row) => row.id === route.area);
-      return { kind: 'area', title: area?.label || undefined };
-    },
+    // 履歴に出す場所の題と種類（web/frame-describe-route.mjs）。題を読む画面の要素（チャンネルの見出し・ページの本文の枠と見出し）はここで探す
+    describeRoute: createDescribeRoute({ app, t, settingsPages, screen: {
+      channelHeading: () => document.getElementById('channelsPageTitle'),
+      pageBody: () => document.getElementById('appAreaBodies'),
+      pageHeading: (body) => body.querySelector('.wp-top strong'),
+    } }),
     loadPlusNavigation: desktopHost() ? () => app.requestHost('plusSettingsLink', { section: 'navigation' }) : undefined });
   registerWorkspacePages(app.uiStore, t, app.plusBrowser ? async () => {
     const { createPlusWorkspaceReader, deletionScheduled } = await import('../generated/workspace.mjs');

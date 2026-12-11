@@ -7,7 +7,7 @@ import { frameHash } from '../../web/frame-routes.mjs';
 import { settingsPages } from '../../web/frame-settings.mjs';
 import { t } from '../../web/i18n.mjs';
 import type { NavHistoryStore } from '../../web/ui/frame/nav-history-hub';
-import { wiredDescribeRoute } from '../lib/cut-source.mjs';
+import { createDescribeRoute } from '../../web/frame-describe-route.mjs';
 
 vi.hoisted(() => {
   Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true,
@@ -69,8 +69,12 @@ test('a place whose title is drawn late gets its real title on leaving and on op
     setSidebar: vi.fn(), getSettings: () => ({ isOpen: () => false, open: () => true, close() {} }),
     getNativeNavigation: () => ({ applyRoute: async (next: unknown) => next, invalidate() {} }),
     plusBrowser: null, loadPlusNavigation: vi.fn(async () => undefined),
-    // 題の読み方は配線（web/client-wire/frame.mjs）のものをそのまま使う
-    describeRoute: wiredDescribeRoute({ app: { state: { sessions: [] }, uiStore: store }, frameHash, settingsPages, t }),
+    // 題の決め方は配線と同じ関数（web/frame-describe-route.mjs）を使い、画面の要素は配線（web/client-wire/frame.mjs）と同じ所を渡す
+    describeRoute: createDescribeRoute({ app: { state: { sessions: [] }, uiStore: store }, settingsPages, t, screen: {
+      channelHeading: () => document.getElementById('channelsPageTitle'),
+      pageBody: () => document.getElementById('appAreaBodies'),
+      pageHeading: body => body.querySelector('.wp-top strong'),
+    } }),
   } as never);
   frame.start({ nativeAlreadyRestored: true });
   const nav = (vi.mocked(mountAppFrame).mock.calls.at(-1)![2] as { navHistory: NavHistoryStore }).navHistory;
