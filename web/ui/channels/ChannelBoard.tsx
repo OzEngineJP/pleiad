@@ -144,7 +144,7 @@ function PendingCard({ title, row }: { title: string; row: boolean }) {
   return <div className="bd-draft open done"><div className="bd-draft-in">
     <div className={row ? 'bd-card pend row' : 'bd-card pend'} aria-busy="true">
       <div className="bd-t">{title}</div>
-      <div className="bd-meta"><span className="bd-grow" /><span className="bd-pend" role="img" aria-label={t('channels:board.sending')}>
+      <div className="bd-meta"><span className="bd-grow" /><span className="bd-pend" role="img" aria-label={t('chat.delivery.sending')}>
         <svg className="arc" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2a6 6 0 1 1-6 6" /></svg></span></div>
     </div>
   </div></div>;

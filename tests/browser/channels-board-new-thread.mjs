@@ -151,6 +151,7 @@ try {
   assert.ok(await prompt.isVisible(), '入力欄は開いたまま');
   // 回る印は 150ms（--dur-pend-wait）待ってから出る。出たら、行が届く（目次の読み直しは 400ms 置く）前に撮る
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.bd-card.pend .bd-pend')).opacity === '1', null, { timeout: 2000 });
+  assert.equal(await pend.locator('.bd-pend').getAttribute('aria-label'), '送信中', '回る印の読み上げは発言の送信中と同じ文言（画面には字を出さない）');
   if (shots) {
     await page.screenshot({ path: join(shots, 'board-new-sending-1280-light.png') });
   }

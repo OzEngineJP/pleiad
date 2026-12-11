@@ -41,7 +41,6 @@
     "destMenu": "行き先",
     "closeCompose": "閉じる",
     "closeComposeEsc": "閉じる（Esc）",
-    "sending": "送っています",
     "view": { "label": "表示", "posts": "投稿", "board": "ボード" },
     "layout": { "label": "並べ方", "cols": "列で並べる", "list": "縦に並べる" }
   },

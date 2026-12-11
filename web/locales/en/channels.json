@@ -41,7 +41,6 @@
     "destMenu": "Destination",
     "closeCompose": "Close",
     "closeComposeEsc": "Close (Esc)",
-    "sending": "Sending",
     "view": { "label": "View", "posts": "Posts", "board": "Board" },
     "layout": { "label": "Layout", "cols": "Columns", "list": "List" }
   },
