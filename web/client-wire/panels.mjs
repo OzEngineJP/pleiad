@@ -1,6 +1,6 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 枠の見た目・ドロワー・下書き・右パネル・音声・Channels・通知の受信箱。
 // 元の client.mjs（分ける前）の L1374–1478 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
-import { configureWaitsHub, createWaitsBar, mountAskMarks, createNotificationInbox, createTocRowsPresentation, createTodoMenu, registerNotificationArea, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoPage, mountTodoRow, mountTodoStack, mountTodoTabs, openTocSheet, renderOutbox } from '../generated/react.mjs';
+import { configureWaitsHub, createWaitsBar, mountAskMarks, createNotificationInbox, createOpenWaits,createTocRowsPresentation, createTodoMenu, registerNotificationArea, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoPage, mountTodoRow, mountTodoStack, mountTodoTabs, openTocSheet, renderOutbox } from '../generated/react.mjs';
 import { createPresenceReporter } from '../presence.mjs';
 import { readLegacyBotView, toShowDetail } from '../view-address.mjs';
 import { mountClientSidebarDrawer } from '../sidebar-drawer.mjs';
@@ -12,7 +12,6 @@ import { createBotFolders, createBotIdentity, createBotOnboarding, createBotPage
 import { randomId } from '../dom.mjs';
 import { createClientFramePresentation } from '../ui/data/frame-presentation.mjs';
 import { createConversationPanels } from '../ui/side-tools/conversation-panels.mjs';
-import { createOpenWaits } from '../ui/data/open-waits.mjs';
 import { app } from '../client-app.mjs';
 
 // 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）

@@ -5,7 +5,6 @@ import { localTime } from "./server-clock.mjs";
 // 完了通知（task_notification）が来るので `waitable: true` が付いて数える（core/backends/claude-background.mjs）。
 // 終わりの合図が無い裏のシェル・端末は、数えると印が消えなくなるので数えない。
 import { t } from './i18n.mjs';
-import { textWaitSessions } from './ui/data/open-waits.mjs';
 
 export function threadActivity(thread, { runningIds, waitingIds, bgWaiting }) {
   const ids = [...new Set(Object.values(thread.sessions ?? {}).filter(Boolean))];
@@ -40,6 +39,28 @@ export function liveTasksOf(tasks, parentSessionId) {
   if (!parentSessionId) return [];
   return (tasks ?? []).filter(x => x.parentSessionId === parentSessionId && LIVE_TASK.has(x.status))
     .map(x => ({ kind: 'task', waitable: true, taskId: x.taskId }));
+}
+
+/**
+ * 会話の文字の質問（ToDo の返事待ち）の行が付く会話の id。行の会話（target.sessionId）と、todoWaits の同じ項目の会話（スレッドの持ち主など）。
+ * 生のまま配るこのファイルに置く（web/ui/data/open-waits.mjs は zod を読み、束の中でだけ使う）
+ * @param {import('./ui/data/open-waits.mjs').OpenWait[]} items
+ * @param {Array<{ itemId: string, scopeKind: string, scopeId: string, sessionIds?: string[] }>} todoWaits
+ */
+export function textWaitSessions(items, todoWaits = []) {
+  const ids = new Set();
+  for (const row of items) {
+    if (row.wait.ask !== 'text') continue;
+    if (row.target?.sessionId) ids.add(row.target.sessionId);
+    const src = 'todo' in row.wait.source ? row.wait.source.todo : null;
+    if (!src) continue;
+    for (const w of todoWaits) {
+      if (w.itemId !== src.id) continue;
+      if (src.scope && (src.scope.kind !== w.scopeKind || src.scope.id !== w.scopeId)) continue;
+      for (const id of w.sessionIds ?? []) ids.add(id);
+    }
+  }
+  return ids;
 }
 
 /**

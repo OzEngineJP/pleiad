@@ -9,7 +9,8 @@ import path from 'node:path';
 import { createNotifications, inboxForRecipient, waitPlaceId } from '../../core/notifications.mjs';
 import { createNotificationSources } from '../../core/notification-sources.mjs';
 import { notificationOps } from '../../core/ops/notifications.mjs';
-import { createOpenWaits, textWaitSessions } from '../../web/ui/data/open-waits.mjs';
+import { createOpenWaits } from '../../web/ui/data/open-waits.mjs';
+import { textWaitSessions } from '../../web/work-status.mjs';
 import { configureMessageRefs, messageLink } from '../../web/message-refs.mjs';
 import {
   configureWaitsHub, waitsSnapshot, registerWaitsHost, splitByPlace, plainKey, askedTarget, placeTarget, linkKeysIn, textWaitOfKey,
