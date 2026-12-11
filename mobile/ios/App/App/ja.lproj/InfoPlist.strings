@@ -1,2 +1,2 @@
-"NSCameraUsageDescription" = "Pleiad のホストに表示されたペアリング用の QR コードを読み取ります。";
-"NSMicrophoneUsageDescription" = "Pleiad の会話で、エージェントと音声で話します。";
+"NSCameraUsageDescription" = "Pleiad のホストに表示されたペアリング用の QR コードを読み取ります。チャンネルの通話でカメラをオンにしたときは、相手に映像を送ります。";
+"NSMicrophoneUsageDescription" = "Pleiad の会話でエージェントと音声で話し、チャンネルの通話で相手と話します。";

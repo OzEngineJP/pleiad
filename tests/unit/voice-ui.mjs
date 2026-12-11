@@ -436,20 +436,37 @@ export default async function (t) {
       && /permission === 'media' && Array\.isArray\(details\?\.mediaTypes\)[^\n]*\n[^\n]*every\(type => type === 'audio' \|\| type === 'video'\)/.test(media) && /details\.isMainFrame && new URL\(details\.requestingUrl\)\.origin === origin/.test(main));
     t.ok('macOS: NSMicrophoneUsageDescription と audio-input の entitlement（electron-builder の既定の entitlement を含めて）', /NSMicrophoneUsageDescription/.test(read('electron-builder.yml')) && /entitlements: build\/entitlements\.mac\.plist/.test(read('electron-builder.yml'))
       && /com\.apple\.security\.device\.audio-input/.test(read('build/entitlements.mac.plist')) && /allow-jit/.test(read('build/entitlements.mac.plist')));
-    t.ok('Android: RECORD_AUDIO', /android\.permission\.RECORD_AUDIO/.test(read('mobile/android/app/src/main/AndroidManifest.xml')));
+    const manifest = read('mobile/android/app/src/main/AndroidManifest.xml');
+    t.ok('Android: RECORD_AUDIO・CAMERA（チャンネルの通話のカメラ）', /android\.permission\.RECORD_AUDIO/.test(manifest) && /android\.permission\.CAMERA"/.test(manifest));
+    // 無いと WebView の getUserMedia の音声が通話用の入力の機器を選べず（Chromium の AudioManagerAndroid.setCommunicationDevice）、
+    // マイクの許可があっても NotReadableError になり「ほかのアプリが使用中」と出る（2026-12 にエミュレーターで確かめた）
+    t.ok('Android: MODIFY_AUDIO_SETTINGS（WebView のマイクの入力を開くのに要る）', /<uses-permission android:name="android\.permission\.MODIFY_AUDIO_SETTINGS" \/>/.test(manifest));
     // リモートの画面（スマホのアプリ・Electron のリモートの窓・Plus のブラウザー）でも通話のマイクが使える。実機の確認は人が行う
     const remoteWin = read('desktop/remote-windows.cjs');
     // チャンネルの通話のカメラ・画面共有は手元の窓だけ。リモートの窓は前と同じマイクだけ（tests/unit/desktop-remote.mjs）
     t.ok('Electron のリモートの窓: 自分の本体の画面の音声入力（audio だけ）だけを許可する（カメラ・画面共有は許可しない）', /audioOnly = permission === 'media' && Array\.isArray\(details\.mediaTypes\)[^\n]*every\(type => type === 'audio'\)/.test(remoteWin) && /own && \(permission === 'clipboard-sanitized-write' \|\| audioOnly\)/.test(remoteWin)
       && !/callShare|userMediaOnly|displayMedia/.test(remoteWin));
     const kt = read('mobile/android/app/src/main/kotlin/dev/pleiad/app/HostActivity.kt');
-    t.ok('Android（スマホのアプリ）: WebView のマイクの要求は、自分のプロキシの origin の音声入力（RESOURCE_AUDIO_CAPTURE）だけに応え、先に RECORD_AUDIO を尋ねる。映像は断る',
-      /override fun onPermissionRequest\(request: PermissionRequest\)/.test(kt) && /request\.resources\.all \{ it == PermissionRequest\.RESOURCE_AUDIO_CAPTURE \}/.test(kt)
-      && /if \(!own \|\| !audioOnly\) return request\.deny\(\)/.test(kt) && /askMicPermission\.launch\(Manifest\.permission\.RECORD_AUDIO\)/.test(kt));
+    // スマホのアプリには手元の画面が無いので、チャンネルの通話のカメラもリモートの画面で許す（画面共有は出ない。docs/design-system.md）
+    t.ok('Android（スマホのアプリ）: WebView の要求は、自分のプロキシの origin の音声・映像の入力（RESOURCE_AUDIO_CAPTURE・RESOURCE_VIDEO_CAPTURE）だけに応え、先に RECORD_AUDIO・CAMERA のうち無いものを尋ねる',
+      /override fun onPermissionRequest\(request: PermissionRequest\)/.test(kt)
+      && /CAPTURE_RESOURCES = setOf\(PermissionRequest\.RESOURCE_AUDIO_CAPTURE, PermissionRequest\.RESOURCE_VIDEO_CAPTURE\)/.test(kt)
+      && /request\.resources\.all \{ it in CAPTURE_RESOURCES \}/.test(kt) && /if \(!own \|\| !captureOnly\) return request\.deny\(\)/.test(kt)
+      && /RESOURCE_VIDEO_CAPTURE\) Manifest\.permission\.CAMERA else Manifest\.permission\.RECORD_AUDIO/.test(kt)
+      && /askMediaPermission\.launch\(missing\)/.test(kt) && /RequestMultiplePermissions\(\)/.test(kt)
+      && /if \(missingMediaPermissions\(req\.resources\)\.isEmpty\(\)\) req\.grant\(req\.resources\) else req\.deny\(\)/.test(kt));
+    // チャンネルの通話の相手の声は、参加のタップの後に届く MediaStream を <audio autoplay> で鳴らす。手の操作を求める設定では
+    // Chromium が止めたままにする（2026-12 にエミュレーターで確かめた）
+    t.ok('Android（スマホのアプリ）: 再生に手の操作を求めない（チャンネルの通話の相手の声が鳴る）',
+      /mediaPlaybackRequiresUserGesture = false/.test(kt) && !/mediaPlaybackRequiresUserGesture = true/.test(kt));
     const swift = read('mobile/ios/App/App/HostViewController.swift');
-    t.ok('iOS（スマホのアプリ）: マイクだけ・メインフレームだけ・自分のプロキシの origin だけを許可し、利用目的の文言（NSMicrophoneUsageDescription。英・日）を持つ',
-      /requestMediaCapturePermissionFor origin: WKSecurityOrigin/.test(swift) && /own && frame\.isMainFrame && type == \.microphone \? \.grant : \.deny/.test(swift)
-      && /NSMicrophoneUsageDescription/.test(read('mobile/ios/App/App/Info.plist')) && /NSMicrophoneUsageDescription/.test(read('mobile/ios/App/App/en.lproj/InfoPlist.strings')) && /NSMicrophoneUsageDescription/.test(read('mobile/ios/App/App/ja.lproj/InfoPlist.strings')));
+    const plists = ['mobile/ios/App/App/Info.plist', 'mobile/ios/App/App/en.lproj/InfoPlist.strings', 'mobile/ios/App/App/ja.lproj/InfoPlist.strings'].map(read);
+    t.ok('iOS（スマホのアプリ）: マイク・カメラを、メインフレームの自分のプロキシの origin だけに許可し、利用目的の文言（マイク・カメラ。英・日）を持つ',
+      /requestMediaCapturePermissionFor origin: WKSecurityOrigin/.test(swift)
+      && /captureTypes: \[WKMediaCaptureType\] = \[\.microphone, \.camera, \.cameraAndMicrophone\]/.test(swift)
+      && /own && frame\.isMainFrame && Self\.captureTypes\.contains\(type\) \? \.grant : \.deny/.test(swift)
+      && plists.every(p => /NSMicrophoneUsageDescription/.test(p) && /NSCameraUsageDescription/.test(p))
+      && /channel call/.test(plists[0]) && /channel call/.test(plists[1]) && /チャンネルの通話/.test(plists[2]));
     t.ok('ブラウザー（Plus）: ホストの画面を出す枠（shell の iframe と loader の view）にマイクを委ねる（microphone だけ）',
       /export const MICROPHONE_ALLOW = 'microphone'/.test(read('web/remote/browser-wire.mjs')) && /frame\.allow = MICROPHONE_ALLOW/.test(read('web/remote/browser-shell.mjs')) && /view\.allow = MICROPHONE_ALLOW/.test(read('web/remote/browser-loader.mjs')));
     t.ok('通話の接続は画面の /ws と同じ作り（createHostSocket）。クラウドの土台（画面の /ws を専用の bus で運ぶ形）では通話を出さない',

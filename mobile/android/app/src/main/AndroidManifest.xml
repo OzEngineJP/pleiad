@@ -128,9 +128,15 @@
     </application>
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- ペアリングの QR の読み取りと、チャンネルの通話のカメラ（HostActivity.onPermissionRequest が先に OS に聞く） -->
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- 通話モード（docs/specs/web.md）のマイク。いまは中継越しの画面には通話を出さない（ホストが対応を伝えない）ので、実機の確認はしていない -->
+    <!-- 通話モード（docs/specs/web.md）とチャンネルの通話のマイク -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- WebView の getUserMedia の音声は、Chromium が開く前に通話用の入力の機器を選ぶ（AudioManager.setCommunicationDevice）。
+         この権限が無いと選べずに入力が開かれず、マイクの許可があっても NotReadableError（Could not start audio source）で
+         「ほかのアプリが使用中」と出る（media/audio/android/audio_manager_android.cc の MakeLowLatencyInputStream）。
+         インストール時の権限なので、利用者に聞く画面は出ない -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
