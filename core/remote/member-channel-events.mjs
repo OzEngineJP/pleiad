@@ -13,10 +13,12 @@ import { browserWorkspaceKey } from './browser-workspace.mjs';
 
 /** メンバーへ、名指したチャンネルが見えるときだけ流す出来事 */
 export const MEMBER_CHANNEL_EVENTS = Object.freeze(['channelPost', 'channelThread', 'channelReaction', 'channelsChanged', 'botNextActionsChanged']);
-/** メンバーへ流さないチャンネルの出来事（理由） */
+/** メンバーへ流さないチャンネルの出来事（キーだけを使う。理由は各行のコメント） */
 export const MEMBER_WITHHELD_CHANNEL_EVENTS = Object.freeze({
-  channelRead: 'オーナーの既読。メンバーの既読はその人の表で進み、出来事を出さない',
-  channelEvent: '会話（sessionId）の出来事。会話の範囲の確かめ（browserCanUseSession）で配る',
+  // オーナーの既読。メンバーの既読はその人の表で進み、出来事を出さない
+  channelRead: true,
+  // 会話（sessionId）の出来事。会話の範囲の確かめ（browserCanUseSession）で配る
+  channelEvent: true,
 });
 const DELIVERED = new Set(MEMBER_CHANNEL_EVENTS);
 /** メンバーの画面が読み直しに使う、チャンネルを名指さない命令の結果から覚える（removed を送れるように） */
