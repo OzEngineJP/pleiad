@@ -68,8 +68,10 @@ const QUEUE_FRAMES = 60;         // 接続の準備が整うまでに溜める�
  *   error: { code: string, kind?: string | null, status?: number | null } | null, system: 'on' | 'lost' | 'off', level: number,
  *   speaking: { mic: boolean, system: boolean }, limit: 'session' | 'daily' | null, startedAt: number | null,
  *   splitting: 'all' | 'mic' | null, consent: boolean, splitError: string | null,
- *   partials: { source: 'mic' | 'system', utt: number, at: number, text: string }[] }} NotetakerState
- *   partials = 話している途中の文字（出どころごとに 1 つ。確定の行が来たら置き換わる。ページには保存しない）。splitting = 話者を分けている途中（all = 止めた後に全部の行、mic = ⋯ で選び直してマイクの行だけ）。consent = OpenRouter へ送って分けるかを聞いている
+ *   partials: { source: 'mic' | 'system', utt: number, at: number, text: string }[], live: object[] }} NotetakerState
+ *   partials = 話している途中の文字（出どころごとに 1 つ。確定の行が来たら置き換わる。ページには保存しない）。
+ *   live = この録音で届いた確定の行のうち、まだ画面の attrs に載っていないもの（ページへの書き込みは 15 秒・20 行ごとにまとめるので、それまでの間も
+ *   画面には届いたその場で出す。attrs に載ったものは settle で外す）。splitting = 話者を分けている途中（all = 止めた後に全部の行、mic = ⋯ で選び直してマイクの行だけ）。consent = OpenRouter へ送って分けるかを聞いている
  */
 
 /**
@@ -87,7 +89,8 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
   makeLink = createNotesLink, makeRecorder = createRecorder, systemAvailable = systemAudioAvailable, setTimer = setTimeout, clearTimer = clearTimeout }) {
   /** @type {NotetakerState} */
   let state = { phase: 'idle', summary: 'idle', summaryError: null, error: null, system: 'off', level: 0, speaking: { mic: false, system: false }, limit: null, startedAt: null,
-    splitting: null, consent: false, splitError: null, partials: [] };
+    splitting: null, consent: false, splitError: null, partials: [], live: [] };
+  let inPage = new Set();    // この録音の行のうち、画面の attrs に載ったのを見た id（live から外したもの）
   let link = null, recorder = null, transcript = null, baseMs = 0, startedClock = 0, language = 'ja', rowSeq = 0;
   let justRecorded = null;   // 止めた直後に書いた記録と長さ（画面の attrs が追いつくまでの間、要約はこれから作る）
   let ready = null, readyReject = null, stopped = null, summaryWait = null, queue = [], disposed = false, sessionId = 0;
@@ -153,6 +156,18 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
     transcript = addRow(transcript, { id, at, end, source, speaker: defaultSpeaker(source), text: text.trim() });
     if (typeof vid === 'string') vids.set(id, vid);
     patchRecording();
+    // ページへ書くのはまとめてだが、画面には届いたその場で出す（途中の文字が消えた所に、確定の行がすぐ入る）
+    publish({ live: transcript.rows.filter(row => !oldRows.has(row.id) && !inPage.has(row.id)) });
+  }
+
+  /** 画面の attrs に載った行を live から外す（attrs が追いついたら呼ぶ。載るまでは live が画面に出す） */
+  function settle() {
+    if (!state.live.length) return;
+    const shown = new Set((attrs().transcript?.rows ?? []).map(row => row.id));
+    const next = state.live.filter(row => !shown.has(row.id));
+    if (next.length === state.live.length) return;
+    for (const row of state.live) if (shown.has(row.id)) inPage.add(row.id);
+    publish({ live: next });
   }
 
   function onError(msg) {
@@ -190,8 +205,8 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
     transcript = current.transcript ?? emptyTranscript();
     baseMs = current.durationMs ?? 0;
     queue = []; rowSeq = 0; unwritten = 0; clearFlush();
-    vids = new Map(); oldRows = new Set(transcript.rows.map(row => row.id));
-    publish({ phase: 'starting', partials: [], error: null, summaryError: null, splitError: null, limit: null, level: 0, speaking: { mic: false, system: false }, system: 'off' });
+    vids = new Map(); oldRows = new Set(transcript.rows.map(row => row.id)); inPage = new Set();
+    publish({ phase: 'starting', partials: [], live: [], error: null, summaryError: null, splitError: null, limit: null, level: 0, speaking: { mic: false, system: false }, system: 'off' });
     let connected = false;
     recorder = makeRecorder({
       onFrame: (channel, pcm) => { if (connected) link?.sendAudio(CHANNELS[channel], pcm); else if (queue.length < QUEUE_FRAMES) queue.push([channel, pcm]); },
@@ -420,5 +435,5 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
     link?.close(); link = null;
   }
 
-  return { start, stop, summarize, resplit, answerConsent, dispose, get state() { return state; }, MIN_SUMMARY_MS };
+  return { start, stop, summarize, resplit, answerConsent, settle, dispose, get state() { return state; }, MIN_SUMMARY_MS };
 }

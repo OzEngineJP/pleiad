@@ -27,14 +27,15 @@ type Memo = MemoRow[];
 type Tab = 'summary' | 'transcript';
 type Panel = { phase: 'idle' | 'starting' | 'recording' | 'stopping'; summary: 'idle' | 'working' | 'error'; summaryError: string | null;
   error: { code: string } | null; system: 'on' | 'lost' | 'off'; level: number; speaking: { mic: boolean; system: boolean }; limit: 'session' | 'daily' | null; startedAt: number | null;
-  splitting: 'all' | 'mic' | null; consent: boolean; splitError: string | null; partials: { source: 'mic' | 'system'; utt: number; at: number; text: string }[] };
+  splitting: 'all' | 'mic' | null; consent: boolean; splitError: string | null; partials: { source: 'mic' | 'system'; utt: number; at: number; text: string }[];
+  live: Row[] };
 
 // i18n-dynamic: ui:workspacePages.notetaker.
 const FORMATS = ['auto', 'team', 'standup', 'sales', 'custom'] as const;
 const LANGUAGES = ['ja', 'en', 'zh', 'ko', 'es', 'fr', 'de'] as const;
 const SPLIT_CHOICES = ['them', 'all'] as const;
 const NO_PANEL: Panel = { phase: 'idle', summary: 'idle', summaryError: null, error: null, system: 'off', level: 0, speaking: { mic: false, system: false }, limit: null, startedAt: null,
-  splitting: null, consent: false, splitError: null, partials: [] };
+  splitting: null, consent: false, splitError: null, partials: [], live: [] };
 
 const token = () => new URL(location.href).searchParams.get('token') ?? '';
 const uiLanguage = () => lang;
@@ -66,6 +67,14 @@ function mergedRows(rows: Row[], memo: Memo) {
     ...memos.filter(entry => Number.isFinite(entry.row.at)).map(entry => ({ ...entry, at: entry.row.at as number }))]
     .sort((a, b) => a.at - b.at || Number(a.kind === 'memo') - Number(b.kind === 'memo'));
   return [...memos.filter(entry => !Number.isFinite(entry.row.at)), ...timed];
+}
+
+/** ページの行に、まだページへ書いていない届いたての行（live）を時刻の順に足す。同じ id は attrs の方を残す */
+function withLive(rows: Row[], live: Row[]) {
+  if (!live.length) return rows;
+  const have = new Set(rows.map(row => row.id));
+  const extra = live.filter(row => !have.has(row.id));
+  return extra.length ? [...rows, ...extra].sort((x, y) => x.at - y.at) : rows;
 }
 
 /** ページを巻き取っている箱（ブロックの外。見つからなければ文書そのもの） */
@@ -149,6 +158,11 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
 
   const transcript = a.transcript;
   const rows = transcript?.rows ?? [];
+  // 届いた確定の行は、ページへ書く（15 秒・20 行ごと）のを待たずに出す。同じ id が attrs にあれば attrs の方（名前の付け直しなど）を使う
+  const shown = withLive(rows, panel.live);
+  const shownRecord = shown === rows ? transcript : { ...(transcript ?? {}), rows: shown };
+  // attrs に載った行は controller の live から外す（attrs が追いついた後。長い会議で live が伸び続けない）
+  useEffect(() => { controller.current?.settle(); }, [transcript]);
   const split = splitOf(a) as (typeof SPLIT_CHOICES)[number];
   const recording = panel.phase === 'recording';
   // 止めた直後に分けている間（summarizing）は、要約もまだ（要約の場所取りを出す）
@@ -209,7 +223,7 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
   // 新しい行が届いたら、いちばん新しい行を見ていたときだけ送る（上を読んでいる間は動かさない。欄と書いている字は動かない）
   useLayoutEffect(() => {
     if (tab === 'transcript' && recording && follow.current) toLatest('auto');
-  }, [rows.length, partialText, memo.length, tab, recording]);
+  }, [shown.length, partialText, memo.length, tab, recording]);
 
   // Alt+M（Mac は ⌥M）でメモの欄へ。録っている間はページのどこからでも、ほかはこのブロックの中にいるときだけ
   useEffect(() => {
@@ -299,7 +313,7 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
   }
 
   const speakerButton = (key: string) => {
-    const text = speakerText(transcript!, key);
+    const text = speakerText((shownRecord ?? { rows: [] }) as Transcript, key);
     // 通話の行の話し手は投稿した人（付け直さない）。bot は顔と名前
     if (call) return <span className="nt-who">{transcript?.speakers?.[key]?.kind === 'bot' && <BotFace bot={null} className="nt-bot" variant={16} decorative />}{text}</span>;
     return readOnly ? <span className="nt-who">{text}</span>
@@ -431,10 +445,10 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
   function transcriptPane() {
     // 聞き取りの待ち（まだ 1 行も届いていない間）は字を出さず、場所取りの明暗で表す。言葉は読み上げにだけ残す（design-system §2.8）
     const partials = panel.partials;
-    const record = transcript ?? { rows: [] };
-    const items = mergedRows(rows, memo);
+    const record = shownRecord ?? { rows: [] };
+    const items = mergedRows(shown, memo);
     let lead = null;
-    if (!rows.length && !partials.length) lead = recording || panel.phase === 'stopping'
+    if (!shown.length && !partials.length) lead = recording || panel.phase === 'stopping'
       ? <div className="nt-skel nt-skel-flat" role="status" aria-label={t(`${base}listening`)}>{[70, 90, 55].map((w, i) => <span key={i} style={{ width: `${w}%` }} />)}</div>
       : memo.length ? null : <p className="nt-empty">{t(`${base}transcriptEmpty`)}</p>;
     const speakers = speakerKeys(record);
