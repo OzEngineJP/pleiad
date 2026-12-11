@@ -48,23 +48,25 @@ export function findMentionBlocks(text, bots, { caret = null, people = [] } = {}
   return out;
 }
 
+/** 塊の外側（bot の .mb・人の .mp で共通）。key は data-bot か data-person、text を渡せば字をそのまま中に持つ */
+function blockShell(cls, key, id, name, text) {
+  const b = el('span', cls, text);
+  b.contentEditable = 'false';
+  b.dataset[key] = id;
+  b.dataset.name = name;
+  return b;
+}
+
 /** 人の宛先（第 2 段 A4）。顔も × も付けない青い字（送った投稿の .mention と同じ色）。塊ごと消える（Backspace / Delete） */
 export function personBlock(person, text) {
-  const b = el('span', 'mp', text);
-  b.contentEditable = 'false';
-  b.dataset.person = person.uid;
-  b.dataset.name = person.name;
-  return b;
+  return blockShell('mp', 'person', person.uid, person.name, text);
 }
 
 const X_PATH = 'M7 7l10 10M17 7L7 17';
 
 /** 塊の要素。text は文書の字（`@名前`）。そのまま中に持つ */
 export function mentionBlock(bot, text) {
-  const b = el('span', 'mb');
-  b.contentEditable = 'false';
-  b.dataset.bot = bot.id;
-  b.dataset.name = bot.name;
+  const b = blockShell('mb', 'bot', bot.id, bot.name);
   b.style.setProperty('--bot-color', botColorVar(bot));
   const face = botIcon(bot, 'mention-av mb-face');
   face.setAttribute('aria-hidden', 'true');
@@ -91,17 +93,12 @@ export function setupMentionBlocks({ input, bots, people = () => [] }) {
 
   /** 名前が変わった・消えた bot・人の塊を字に戻す */
   function unwrapStale(list, folks) {
-    for (const mb of input.querySelectorAll('.mb')) {
-      const bot = list.find((b) => b.id === mb.dataset.bot);
-      const text = mb.textContent;
-      if (bot && fold(text.slice(1)) === fold(bot.name)) continue;
-      mb.replaceWith(document.createTextNode(text));
-    }
-    for (const mp of input.querySelectorAll('.mp')) {
-      const person = folks.find((p) => p.uid === mp.dataset.person);
-      const text = mp.textContent;
-      if (person && fold(text.slice(1)) === fold(person.name)) continue;
-      mp.replaceWith(document.createTextNode(text));
+    for (const block of input.querySelectorAll('.mb, .mp')) {
+      const { bot: botId, person: uid } = block.dataset;
+      const who = botId ? list.find((b) => b.id === botId) : folks.find((p) => p.uid === uid);
+      const text = block.textContent;
+      if (who && fold(text.slice(1)) === fold(who.name)) continue;
+      block.replaceWith(document.createTextNode(text));
     }
   }
 
