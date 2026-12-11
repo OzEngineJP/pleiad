@@ -120,6 +120,7 @@
     "replies_one": "{{count}} reply",
     "replies_other": "{{count}} replies",
     "openThread": "Open thread ({{count}} replies)",
+    "openThreadTitled": "Open thread ({{title}}, {{count}} replies)",
     "threadWorking": "working",
     "liveJoin": "{{a}}, {{b}}",
     "liveMore": "{{first}} +{{count}} more",

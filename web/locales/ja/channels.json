@@ -118,6 +118,7 @@
     "more": "その他",
     "replies_other": "{{count}} 件の返信",
     "openThread": "スレッドを開く（{{count}} 件の返信）",
+    "openThreadTitled": "スレッドを開く（{{title}}・{{count}} 件の返信）",
     "threadWorking": "作業中",
     "liveJoin": "{{a}}・{{b}}",
     "liveMore": "{{first}} ほか {{count}}",

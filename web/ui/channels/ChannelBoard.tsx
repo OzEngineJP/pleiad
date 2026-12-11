@@ -11,12 +11,14 @@ import { archiveIcon, chevRightIcon, moreIcon, plusIcon, TERMINAL_PATHS } from '
 import { reducedMotion, switchTiming } from '../../motion.mjs';
 import { Button } from '../components/Button';
 import { Glyph } from '../components/Glyph';
-import { RunningMark } from '../components/RunningMark';
-import { StatusIcon } from './ThreadFoot';
+import { Existing, StatusIcon } from './ThreadFoot';
 
-export type BoardMark = '' | 'unread' | 'working' | 'waiting';
-export type BoardCard = { threadId: string; title: string; cwd: string; count: number; files: number; unread: boolean; mark: BoardMark; at: number };
-export type BoardGroup = { id: string; name: string; icon?: string; kind: 'none' | 'status' | 'archive'; cards: BoardCard[]; mark: BoardMark };
+/**
+ * カード・畳んだ節の見出しの印。脇のスレッドの行・チャンネルの行と同じ DOM の部品（web/side.mjs の threadMarkNodes・groupMarkNodes）を
+ * 呼ぶ側が作って渡す（あなた待ちの ◆・弧・衛星・注意の三角・青い丸）。同じ状態の間は同じ節を渡す（弧の動きを描き直しで始め直さない）
+ */
+export type BoardCard = { threadId: string; title: string; cwd: string; count: number; files: number; unread: boolean; marks: Element[]; at: number };
+export type BoardGroup = { id: string; name: string; icon?: string; kind: 'none' | 'status' | 'archive'; cards: BoardCard[]; marks: Element[] };
 export type ChannelBoardProps = {
   groups: BoardGroup[];
   layout: 'cols' | 'list';
@@ -64,12 +66,9 @@ function keep(map: Map<string, HTMLElement>, id: string, node: HTMLElement | nul
   if (node) map.set(id, node); else map.delete(id);
 }
 
-function Mark({ mark }: { mark: BoardMark }) {
-  if (mark === 'waiting') return <span className="bd-mk waiting" title={t('channels:feed.state.waiting')}>◆</span>;
-  if (mark === 'working') return <span className="bd-mk"><RunningMark title={t('channels:feed.state.working')} /></span>;
-  if (mark === 'unread') return <span className="bd-mk"><svg viewBox="0 0 14 14" className="unread-mark" role="img" aria-label={t('sidebar.unread')}>
-    <title>{t('sidebar.unread')}</title><circle cx="7" cy="7" r="4.5" fill="currentColor" /></svg></span>;
-  return null;
+function Marks({ marks }: { marks: Element[] }) {
+  if (!marks?.length) return null;
+  return <span className="bd-mk">{marks.map((node, i) => <Existing key={i} node={node} />)}</span>;
 }
 
 function GroupIcon({ group }: { group: BoardGroup }) {
@@ -78,7 +77,8 @@ function GroupIcon({ group }: { group: BoardGroup }) {
   return <StatusIcon icon={group.icon} />;
 }
 
-function CardBody({ card, when }: { card: BoardCard; when: (at: number) => string }) {
+/** ghost: 掴んで動かしている写し。印の節はカードの側に 1 つしか無いので出さない */
+function CardBody({ card, when, ghost = false }: { card: BoardCard; when: (at: number) => string; ghost?: boolean }) {
   return <>
     <div className="bd-t">{card.title}</div>
     <div className="bd-meta">
@@ -86,7 +86,7 @@ function CardBody({ card, when }: { card: BoardCard; when: (at: number) => strin
       <span className="bd-grow" />
       {card.count > 0 && <span className="bd-n" title={t('channels:feed.replies', { count: card.count })}>💬 {card.count}</span>}
       {card.files > 0 && <span className="bd-n" title={t('channels:feed.files', { count: card.files })}>📎 {card.files}</span>}
-      <Mark mark={card.mark} />
+      {!ghost && <Marks marks={card.marks} />}
       <span className="bd-when">{when(card.at)}</span>
     </div>
   </>;
@@ -383,7 +383,7 @@ export function ChannelBoard(props: ChannelBoardProps) {
           <span className="bd-disc-mark"><span className="bd-glyph"><GroupIcon group={group} /></span><Glyph markup={chevRightIcon} className="bd-chev" /></span>
           <span className={group.kind === 'status' ? 'bd-nm' : 'bd-nm none'}>{name}</span>
           <span className="bd-count">{countOf(group)}</span>
-          {folded && <Mark mark={group.mark} />}
+          {folded && <Marks marks={group.marks} />}
         </Button>
         {acts(group)}
       </div>
@@ -401,7 +401,7 @@ export function ChannelBoard(props: ChannelBoardProps) {
           onClick={(e) => latest.current.onAdd(e.currentTarget)}><Glyph markup={plusIcon} /></Button></div>)}
     </div>
     {drag && <div ref={ghost} className={layout === 'list' && !narrow ? 'bd-card bd-ghost row' : 'bd-card bd-ghost'} style={{ width: drag.width }} aria-hidden="true">
-      <CardBody card={drag.card} when={when} />
+      <CardBody card={drag.card} when={when} ghost />
     </div>}
   </div>;
 }

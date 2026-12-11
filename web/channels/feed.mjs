@@ -16,6 +16,8 @@ import { fillPost, dayText, whenText, authorInfo, selfFace, wireAttachmentZoom, 
 import { retrySource, retryFailed } from './retry.mjs';
 import { createThreadComposer as defaultCreateThreadComposer, withReaction, createChannelBoard, createChannelViewSwitch, createBoardCompose } from '../generated/react.mjs';
 import { boardGroups, moveTarget } from './board-model.mjs';
+import { threadMarkState } from '../sidebar-rows.mjs';
+import { threadMarkNodes, groupMarkNodes } from '../side.mjs';
 import { readChannelView, writeChannelView, layoutOf, nextFold } from './channel-view-prefs.mjs';
 import { colsLayoutIcon, rowsLayoutIcon } from '../icons.mjs';
 import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
@@ -150,6 +152,7 @@ export function createFeed(host) {
     preview: () => S.channel?.kind === 'channel',
     rowOf: (id) => (S.channel?.kind === 'channel' ? S.rows.get(id) ?? null : null),
     chipOf: (id) => chipOf(id),
+    marksOf: (id) => threadMarks('post', id),
     // 一覧を閉じて一部だけ読んでいる間は行が無いことがある: 足してもらい、届いたら名前を描き直す
     sessionTitle: (id) => {
       const title = host.state?.sessions?.find((s) => s.id === id)?.title ?? null;
@@ -552,7 +555,7 @@ export function createFeed(host) {
   // 目次は本文を読まない（channels.threads の行だけ）。動いたら少し待って 1 回だけ読み直す
   let rowsSeq = 0;
   let rowsTimer = null;
-  const rowSig = (r) => (r ? [r.unread, r.files, r.statusId, r.title, r.cwd].join('\n') : '');
+  const rowSig = (r) => (r ? [r.unread, r.files, r.statusId, r.title, r.autoTitle, r.cwd].join('\n') : '');
   async function loadRows() {
     clearTimeout(rowsTimer);
     if (S.channel?.kind !== 'channel') { S.rows = new Map(); return; }
@@ -568,6 +571,45 @@ export function createFeed(host) {
     } catch { /* 目次が読めなくても投稿は読める。札・未読の点・添付の数を出さないだけ */ }
   }
   const reloadRows = () => { clearTimeout(rowsTimer); rowsTimer = setTimeout(() => void loadRows(), 400); };
+
+  // ---------------------------------------------------------------- スレッドの実行の印（投稿の足元・ボード）
+  // 脇のスレッドの行と同じ状態（web/sidebar-rows.mjs の threadMarkState）と同じ部品（web/side.mjs の threadMarkNodes）。
+  // 走っている・待っているは会話の集合（host.state）から読み、本文は読まない。ほかのホストの行は行の state・live から読む。
+  // 同じ状態の間は同じ節を返す（描き直すたびに弧の動きを始め直さない）。投稿とボードは別の節を持つ（1 つの節は 1 か所にしか置けない）
+  const markCache = { post: new Map(), board: new Map(), group: new Map() };
+  const markSig = (m) => (m ? [m.kind, m.activityKind, m.waiting, m.answerWait, m.waitingCount, m.behind, m.stopped?.failed, m.stopped?.unread, m.unread].join('|') : '');
+  function markStateOf(id) {
+    const row = S.channel?.kind === 'channel' ? S.rows.get(id) : null;
+    const th = S.threads[id];
+    if (!row && !th) return null;
+    return threadMarkState({ ...row, ...th, unread: row?.unread ?? false }, host.state ?? {}, { remote: Boolean(S.hostId) });
+  }
+  function cachedNodes(scope, id, state, make) {
+    const sig = markSig(state);
+    const hit = markCache[scope].get(id);
+    if (hit?.sig === sig) return hit.nodes;
+    const nodes = state?.kind ? make(state) : [];
+    markCache[scope].set(id, { sig, nodes });
+    return nodes;
+  }
+  /** 投稿の足元の印（未読の点は要約の頭に別に出す）。スレッドの無い投稿は null */
+  function threadMarks(scope, id) {
+    const state = markStateOf(id);
+    if (!state) return null;
+    return { state, nodes: cachedNodes(scope, id, state, (s) => threadMarkNodes(s, { unread: scope !== 'post' })) };
+  }
+  const clearMarks = () => { for (const m of Object.values(markCache)) m.clear(); lastBoardSig = null; };
+  let lastBoardSig = null;
+  const boardSig = () => [...S.rows.keys()].map((id) => `${id}:${markSig(markStateOf(id))}`).join('\n');
+  /** 走っている・待っている会話の集合が動いた（web/session-list-sync.mjs の renderSessions）: 印の変わった投稿とボードだけ描き直す */
+  function workChanged() {
+    if (!S.ready || root.hidden) return;
+    for (const id of postEls.keys()) {
+      const hit = markCache.post.get(id);
+      if (hit && hit.sig !== markSig(markStateOf(id))) repaint(id);
+    }
+    if (boardOn() && boardSig() !== lastBoardSig) paintBoard();
+  }
 
   const statusSet = () => S.channel?.threadStatuses ?? [];
   const statusIdOfRoot = (id) => S.rows.get(id)?.statusId ?? S.threads[id]?.statusId ?? '';
@@ -618,10 +660,18 @@ export function createFeed(host) {
   /** ボードを描き直す。投稿を見ている間は描かない（目次が動くたびに組み直さない） */
   function paintBoard() {
     if (!boardOn()) return;
+    lastBoardSig = boardSig();
+    // ボードから送って行がまだ行き先の状態で届いていないスレッドは、行を隠して回る印のカードだけ出す
     const waiting = pendingThreads.filter((p) => !landed(p));
     const hide = new Set(waiting.map((p) => p.id).filter(Boolean));
+    const groups = boardGroups({ rows: hide.size ? [...S.rows.values()].filter((r) => !hide.has(r.threadId)) : S.rows.values(),
+      statuses: statusSet(), channelCwd: S.channel.cwd ?? null, markOf: (r) => markStateOf(r.threadId) ?? {} });
+    for (const g of groups) {
+      for (const c of g.cards) c.marks = cachedNodes('board', c.threadId, c.mark, threadMarkNodes);
+      g.marks = cachedNodes('group', g.id, g.mark, groupMarkNodes);
+    }
     board.render({
-      groups: boardGroups({ rows: hide.size ? [...S.rows.values()].filter((r) => !hide.has(r.threadId)) : S.rows.values(), statuses: statusSet(), channelCwd: S.channel.cwd ?? null }),
+      groups,
       layout: layoutNow(), narrow: narrow(), selected: S.viewThread ?? null, fold: viewPref.fold, writable: organizable(),
       when: (at) => whenText(at),
       onOpen: (threadId) => host.openThread(S.id, threadId),
@@ -1213,7 +1263,7 @@ export function createFeed(host) {
       if (!same) {
         closeCompose({ refocus: false });
         pendingThreads = [];
-        S.channel = null; S.posts = []; S.index = new Map(); S.threads = {}; S.summaries = {}; S.rows = new Map(); S.readSent = 0; paintHead();
+        S.channel = null; S.posts = []; S.index = new Map(); S.threads = {}; S.summaries = {}; S.rows = new Map(); S.readSent = 0; clearMarks(); paintHead();
       }
       else paintHead();   // 別の面（bot のページなど）へ移ると hide() が見出しを戻すので、同じチャンネルへ戻ったときも描き直す
       // ほかの窓でボードから投稿へ替えていたら、読んでいない投稿をここで読む
@@ -1232,6 +1282,8 @@ export function createFeed(host) {
     sideTabChanged(tab) { syncUsage(); if (tab === 'channels' && S.ready) markRead(); },
     /** 会話の一覧を読み直した（足してもらった DM の会話の行が届いた）: 使用量の札を読み直す */
     sessionsRefreshed() { if (S.ready && !root.hidden) syncUsage(); },
+    /** 走っている・待っている会話の集合が動いた: 投稿の足元とボードの印を描き直す（変わったものだけ） */
+    workChanged,
     /** 接続が戻った: ToDo を読み直す（その間の変更を取りこぼさないように） */
     reconnected() { todo?.reconnected(); void composer.nextActions.load(); },
     /** 予定（schedule.json）が動いた: 入力欄の上の「送信予定」（流れへの投稿の予定）を描き直す */
