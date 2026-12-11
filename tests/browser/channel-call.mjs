@@ -130,6 +130,10 @@ try {
   check(true, '2. 3 人の札に 3 つの顔');
   await A.page.waitForFunction(() => [...document.querySelectorAll('.chc-card audio')].filter((a) => a.srcObject && a.srcObject.getAudioTracks().length).length === 2);
   check(true, '2. 相手 2 人の声が札の audio で鳴る');
+  // 偽のマイクは音を鳴らす。話している輪が出ている間も、オーロラの強さはふだんのまま（data-vc-cs を付けない。design-system「チャンネルの通話」）
+  await A.page.waitForFunction(() => document.querySelector('.chc-av.talk, .chc-tile.talk'), null, { timeout: WAIT_MS });
+  check(await A.page.evaluate(() => Boolean(document.querySelector('[data-vc-glow][data-vc-call]')) && !document.querySelector('[data-vc-call][data-vc-cs]')),
+    '2. 話していてもオーロラは強めない（話し声で data-vc-cs を付けない）');
 
   // ---- 3. B がカメラをオン
   await card(B).getByRole('button', { name: L.cameraOn }).click();

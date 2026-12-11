@@ -21,7 +21,7 @@ export const SLOTS = Object.freeze(['audio', 'camera', 'screen']);
 const NO_MEDIA = Object.freeze({ audio: false, camera: false, screen: false });
 
 /**
- * ホストが配る ice（core/ops/call.mjs の wire。{ expiresAt, servers: [{ urls, user?, pass? }] }）を RTCIceServer の並びにする。
+ * ホストが配る ice（core/ops/call.mjs の wire。{ expiresAt, servers: [{ urls, username?, credential? }] }）を RTCIceServer の並びにする。
  * 形が悪ければ null（ホストが確かめた後でも、画面でもう一度だけ見る）
  * @returns {{ iceServers: RTCIceServer[], expiresAt: string } | null}
  */
@@ -34,8 +34,8 @@ export function parseIce(got) {
     const urls = Array.isArray(row?.urls) ? row.urls : [];
     if (urls.length < 1 || urls.length > 8 || !urls.every((u) => typeof u === 'string' && /^(?:turns?|stun):[!-~]{1,500}$/.test(u))) return null;
     const server = { urls: [...urls] };
-    if (typeof row.user === 'string' && row.user) server.username = row.user;
-    if (typeof row.pass === 'string' && row.pass) server.credential = row.pass;
+    if (typeof row.username === 'string' && row.username) server.username = row.username;
+    if (typeof row.credential === 'string' && row.credential) server.credential = row.credential;
     if (urls.some((u) => /^turns?:/.test(u)) && !(server.username && server.credential)) return null;
     iceServers.push(server);
   }
@@ -66,6 +66,7 @@ export function createCallEngine(o) {
   const Stream = o.MediaStream ?? globalThis.MediaStream;
   let ice = [...iceServers];
   let iceExpiresAt = null;       // ホストから受け取った鍵の期限（call.state で渡し、違う鍵があるときだけ返してもらう）
+  let iceRenewAt = 0;            // 新しい鍵で、TURN を通る接続と「つながらない」相手をやり直す時刻（0 = 予定なし）
   const hasTurn = () => ice.some((s) => [].concat(s?.urls ?? []).some((u) => /^turns?:/.test(String(u))));
   const config = () => ({ iceServers: ice });
 
@@ -99,7 +100,8 @@ export function createCallEngine(o) {
     let p = peers.get(info.id);
     if (!p) {
       p = { id: info.id, uid: info.uid ?? null, media: { ...NO_MEDIA, ...info.media }, pc: null, offerer: false,
-        pending: [], restarted: false, relayed: false, conn: 'new', talking: false,
+        // restarted・relayed は今の切れでどこまでやり直したか（つながったら戻す）。policy は接続に入れた ICE の縛り（relay にしたら戻さない）
+        pending: [], restarted: false, relayed: false, policy: 'all', conn: 'new', talking: false,
         streams: { audio: null, camera: null, screen: null } };
       peers.set(info.id, p);
     } else {
@@ -179,7 +181,15 @@ export function createCallEngine(o) {
   function onConnection(p, pc) {
     if (p.pc !== pc) return;
     const s = pc.connectionState;
-    if (s === 'connected') { p.conn = 'connected'; capCamera(pc); emit(); return; }
+    if (s === 'connected') {
+      // つながった。次に切れたときも、restartIce → relay の順でやり直せるように戻す
+      p.conn = 'connected';
+      p.restarted = false;
+      p.relayed = false;
+      capCamera(pc);
+      emit();
+      return;
+    }
     if (s !== 'failed') { if (s === 'connecting' || s === 'new') { p.conn = 'connecting'; emit(); } return; }
     // つながらない。やり直すのは出す側だけ（両方が出すとぶつかる）。受ける側は出す側のやり直しを待つ
     if (!p.restarted) {
@@ -187,10 +197,7 @@ export function createCallEngine(o) {
       p.conn = 'connecting';
       if (p.offerer) pc.restartIce();
     } else if (!p.relayed && hasTurn()) {
-      p.relayed = true;
-      p.conn = 'connecting';
-      try { pc.setConfiguration({ ...config(), iceTransportPolicy: 'relay' }); } catch { /* 古い実装 */ }
-      if (p.offerer) pc.restartIce();
+      relayOnly(p, pc);
     } else {
       p.conn = 'lost';
     }
@@ -238,16 +245,60 @@ export function createCallEngine(o) {
     for (const c of list) { try { await pc.addIceCandidate(c); } catch { /* 古い候補 */ } }
   }
 
+  /** TURN だけを通す縛りにして、もう 1 回やり直す（出す側だけが restartIce） */
+  function relayOnly(p, pc) {
+    p.restarted = true;
+    p.relayed = true;
+    p.policy = 'relay';
+    p.conn = 'connecting';
+    try { pc.setConfiguration({ ...config(), iceTransportPolicy: 'relay' }); } catch { /* 古い実装 */ }
+    if (p.offerer) pc.restartIce();
+  }
+
+  /** 今つながっている道が TURN を通っているか（選ばれた候補の組の、手元の候補が relay）。測れなければ false */
+  async function usesRelay(pc) {
+    try {
+      const stats = await pc.getStats();
+      const byId = new Map();
+      let pairId = null;
+      stats.forEach((s) => { byId.set(s.id, s); if (s.type === 'transport' && s.selectedCandidatePairId) pairId = s.selectedCandidatePairId; });
+      let pair = pairId ? byId.get(pairId) : null;
+      if (!pair) stats.forEach((s) => { if (!pair && s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') pair = s; });
+      return byId.get(pair?.localCandidateId)?.candidateType === 'relay';
+    } catch { return false; }
+  }
+
   /** ホストが配った TURN の鍵を使う。今の接続にも入れる（次の候補集めから効く）。形が悪ければ捨てて今のまま */
   function applyIce(got) {
     const next = parseIce(got);
     if (!next) return;
+    const renewed = next.expiresAt !== iceExpiresAt;
     ice = next.iceServers;
     iceExpiresAt = next.expiresAt;
     for (const p of peers.values()) {
       if (!p.pc) continue;
-      try { p.pc.setConfiguration({ ...config(), iceTransportPolicy: p.relayed ? 'relay' : 'all' }); } catch { /* 古い実装・閉じた接続 */ }
+      try { p.pc.setConfiguration({ ...config(), iceTransportPolicy: p.policy }); } catch { /* 古い実装・閉じた接続 */ }
     }
+    // setConfiguration だけでは、今の TURN の割り当て（古い鍵。期限で切れる）は替わらない。
+    // ほかの人にも新しい鍵が届く（席の延長 2 回分）のを待ってから、TURN を通る接続と「つながらない」相手をやり直す（renew）
+    if (renewed) iceRenewAt = now() + 2 * renewMs;
+  }
+
+  /** 新しい鍵でやり直す。TURN を通る接続は restartIce（出す側だけ）、「つながらない」相手は relay でもう 1 回 */
+  async function renewRelays() {
+    for (const p of [...peers.values()]) {
+      const pc = p.pc;
+      if (!pc) continue;
+      if (p.conn === 'lost') {
+        if (hasTurn()) relayOnly(p, pc);
+        continue;
+      }
+      if (!p.offerer) continue;
+      if (p.policy === 'relay' || await usesRelay(pc)) {
+        if (p.pc === pc && state === 'live') pc.restartIce();
+      }
+    }
+    emit();
   }
 
   /** 席を延ばす・状態を変える（call.state）。違う鍵が返ったら使う */
@@ -293,16 +344,26 @@ export function createCallEngine(o) {
   }
 
   // ---------------------------------------------------------------- 入る・出る
-  async function openMic() {
+  /**
+   * マイクを開く。want は開き終えたときにまだ居るはずの状態（join は joining、setAudio は live）。
+   * 待つ間に出た・閉じた（state が違う）か、ほかの呼び出しが先に開いていたら、取れたマイクはすぐ止め、声の大きさも測らない
+   */
+  async function openMic(want) {
+    let got;
     try {
-      const got = await getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-      local.audio = got.getAudioTracks()[0] ?? null;
-      level = local.audio && selfLevel ? selfLevel(local.audio) : null;
-      return Boolean(local.audio);
+      got = await getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     } catch {
       notice = 'mic';
       return false;
     }
+    const track = got.getAudioTracks()[0] ?? null;
+    if (state !== want || local.audio) {
+      for (const tr of got.getTracks?.() ?? [track]) { try { tr?.stop(); } catch { /* 止め済み */ } }
+      return state === want && Boolean(local.audio);
+    }
+    local.audio = track;
+    level = track && selfLevel ? selfLevel(track) : null;
+    return Boolean(track);
   }
 
   function welcome(got) {
@@ -315,6 +376,7 @@ export function createCallEngine(o) {
     if (got.ice) applyIce(got.ice);
     for (const p of [...peers.values()]) closePeer(p);
     for (const info of got.peers ?? []) createPc(peerRecord(info), true);
+    iceRenewAt = 0;   // 接続は今の鍵で作り直した
   }
 
   async function join({ audio = true, camera = false } = {}) {
@@ -324,7 +386,7 @@ export function createCallEngine(o) {
     notice = null;
     emit();
     unsubscribe = link.subscribe(onFrame);
-    const mic = audio ? await openMic() : false;
+    const mic = audio ? await openMic('joining') : false;
     if (local.audio) local.audio.enabled = mic;
     media.audio = mic;
     if (state !== 'joining') return false;   // 待つ間に閉じた
@@ -354,6 +416,10 @@ export function createCallEngine(o) {
     } catch (err) {
       if (err?.code === 'CALL_NOT_JOINED') void rejoin();
       else if (err?.code === 'CALL_NOT_MEMBER') end('CALL_NOT_MEMBER');
+    }
+    if (iceRenewAt && now() >= iceRenewAt && state === 'live' && !rejoining) {
+      iceRenewAt = 0;
+      await renewRelays();
     }
   }
 
@@ -411,7 +477,7 @@ export function createCallEngine(o) {
 
   async function setAudio(on) {
     if (state !== 'live') return;
-    if (on && !local.audio && !(await openMic())) { emit(); return; }
+    if (on && !local.audio && !(await openMic('live'))) { emit(); return; }
     if (local.audio) local.audio.enabled = on;
     media.audio = Boolean(on && local.audio);
     if (media.audio) notice = notice === 'mic' ? null : notice;

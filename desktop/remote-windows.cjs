@@ -8,7 +8,6 @@ const { t } = require('./i18n.cjs');
 const { createDesktopNotifications } = require('./notifications.cjs');
 const { watchWindowFront } = require('./window-front.cjs');
 const { originOf } = require('./window-trust.cjs');
-const { createDisplayMedia, userMediaOnly } = require('./display-media.cjs');
 const { attachWindowHealth, createLoopPrompter } = require('./renderer-recovery.cjs');
 const { createRemoteHosts, HOST_ID, displayName, relayLabel, formatCode, publicStatus, hostRow, isLoopbackHost } = require('./remote-hosts.cjs');
 
@@ -77,7 +76,7 @@ function drawOverlayBitmap(size = 32) {
 function createRemoteWindows(deps) {
   const { BrowserWindow, session, ipcMain, nativeImage, nativeTheme, Notification, trust, icon, external,
     desktopLog = null, onLoopPrompt = null, onRestart = null, isQuitting = () => false, startedAt = Date.now(), onCrashDumped = null,
-    foreground = null, callShare = null } = deps;
+    foreground = null } = deps;
   const loopPrompt = onLoopPrompt || (deps.dialog ? createLoopPrompter({ dialog: deps.dialog, t }) : null);
   const platform = deps.platform ?? process.platform;
   const windows = new Map(); // hostId -> { win, name, origin, notify, state, via }
@@ -176,15 +175,12 @@ function createRemoteWindows(deps) {
     const name = displayName(rec);
     const origin = `http://127.0.0.1:${proxy.port}`;
     const ses = session.fromPartition(partitionFor(hostId));
-    // 権限は断るのが基本。コピーのボタン（clipboard-sanitized-write）と通話のマイク・カメラ（media で audio・video だけ）に限り、
-    // このホストの画面の本体にだけ通す（main.cjs と同じ）。画面の取り込みは通話の画面共有（desktop/call-share.cjs）で開けた数秒の 1 回だけ。
-    // ノートテイカーの PC の音はリモートの窓では開けない（今までどおり）
-    const displayMedia = callShare ? createDisplayMedia({ session: ses, log: line => desktopLog?.warn?.(line) }) : null;
+    // 権限は断るのが基本。コピーのボタン（clipboard-sanitized-write）と通話のマイク（media で audio だけ。映像は断る）に限り、このホストの画面の本体にだけ通す（main.cjs と同じ）
     ses.setPermissionRequestHandler((contents, permission, callback, details) => {
       let own = false;
       try { own = details.isMainFrame && contents === windows.get(hostId)?.win.webContents && originOf(details.requestingUrl) === windows.get(hostId)?.origin; } catch {}
-      callback(own && (permission === 'clipboard-sanitized-write' || userMediaOnly(permission, details)
-        || Boolean(displayMedia && callShare.allowsPermission(displayMedia, permission, details))));
+      const audioOnly = permission === 'media' && Array.isArray(details.mediaTypes) && details.mediaTypes.length > 0 && details.mediaTypes.every(type => type === 'audio');
+      callback(own && (permission === 'clipboard-sanitized-write' || audioOnly));
     });
     const win = new BrowserWindow({
       width: 1200, height: 850, minWidth: 640, minHeight: 480, title: t('remote.windowTitle', { host: name }), icon, show: false,
@@ -197,16 +193,6 @@ function createRemoteWindows(deps) {
     });
     win.removeMenu();
     trust.register(win, { kind: 'remote', origin, hostId });
-    if (displayMedia) {
-      callShare.register(win.webContents, {
-        trusted: event => {
-          const at = trust.check(event, ['remote']);
-          if (at.hostId !== hostId) throw new Error('Invalid sender');
-        },
-        isOwn: frame => { try { return Boolean(frame) && frame === win.webContents.mainFrame && originOf(frame.url) === windows.get(hostId)?.origin; } catch { return false; } },
-        displayMedia,
-      });
-    }
     const entry = { win, name, origin, state: proxy.status?.state, closing: false,
       notify: createDesktopNotifications({ Notification, getWindow: () => win, icon }), via,
       front: watchWindowFront(win, { foreground }) };

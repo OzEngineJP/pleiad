@@ -130,6 +130,8 @@ export default async function (t) {
     t.ok('リモートの窓: plyRemote にホストの名前（引数の読み方は decodeRemoteArg と同じ）', pr?.hostId === HOST_ID && pr.hostName === 'desk' && pr.relay === 'relay.example.net' && pr.shell === 'desktop');
     t.ok('リモートの窓: 同じ PC のブリッジ（chooseFolder・update・onUpdate・openRemoteHosts・hosts・hostConnections）を出さない',
       pd && !('chooseFolder' in pd) && !('update' in pd) && !('onUpdate' in pd) && !('openRemoteHosts' in pd) && !('hosts' in pd) && !('hostConnections' in pd));
+    t.ok('リモートの窓: 通話の画面共有の口（callShare）を出さない（ホストが配るコードに、この PC の画面の一覧と取り込みを渡さない）',
+      !('callShare' in pd) && !('callShare' in pr));
     t.ok('リモートの窓: 窓の枠・帯の色・完了通知は出す', pd.platform === 'win32' && typeof pd.setTitleBar === 'function' && typeof pd.notifyCompletion === 'function' && typeof pd.onNotificationClick === 'function');
     pd.setTitleBar({ color: '#3a499e', symbolColor: '#f4f5ff' });
     pd.notifyCompletion({ sessionId: 's' });
@@ -492,6 +494,34 @@ ${emitSource}`, context);
         releaseCloud({ cloud: { visible: false } });
         h.cleanup();
       }
+    }
+
+    // 1a-0c. リモートの窓の権限はマイクだけ。カメラと画面の取り込みは、本体の画面からでも許さない（ホストが配るコードが動くため）
+    {
+      const permissionHandlers = [];
+      const displayHandlers = [];
+      const h = setupHarness({ extraDeps: {
+        session: { fromPartition: () => ({
+          setPermissionRequestHandler: fn => permissionHandlers.push(fn),
+          setDisplayMediaRequestHandler: fn => displayHandlers.push(fn),
+        }) },
+      } });
+      try {
+        const opened = await h.invokeIpc('pleiad:hosts-open', h.localWin, hostId1);
+        const win = h.createdWindows[0];
+        const handler = permissionHandlers[0];
+        const ask = (permission, mediaTypes) => new Promise(resolve => handler(win.webContents, permission, resolve, {
+          isMainFrame: true, requestingUrl: win.webContents.mainFrame.url, mediaTypes,
+        }));
+        t.ok('リモートの窓: 本体の画面のマイクは許す', opened?.ok === true && typeof handler === 'function' && await ask('media', ['audio']) === true, JSON.stringify(opened));
+        t.ok('リモートの窓: カメラは許さない（カメラだけでも、マイクと一緒でも）', await ask('media', ['video']) === false && await ask('media', ['audio', 'video']) === false);
+        t.ok('リモートの窓: 画面の取り込み（media で種類が空）は許さない', await ask('media', []) === false);
+        t.ok('リモートの窓: 画面の取り込みの口（setDisplayMediaRequestHandler）を付けない', displayHandlers.length === 0);
+      } finally { h.cleanup(); }
+      const mainSource = fs.readFileSync(path.join(ROOT, 'desktop', 'main.cjs'), 'utf8');
+      const remoteCall = mainSource.match(/createRemoteWindows\(\{[\s\S]*?\}\);/)?.[0] ?? '';
+      t.ok('main.cjs はリモートの窓に通話の画面共有の口（callShare）と desktopCapturer を渡さない',
+        remoteCall.length > 0 && !/\bcallShare\b/.test(remoteCall) && !/\bdesktopCapturer\b/.test(remoteCall));
     }
 
     // 1a-0b. 設定の「開く」は人の操作なので、止まっているクラウドは起こしてから別窓を開く

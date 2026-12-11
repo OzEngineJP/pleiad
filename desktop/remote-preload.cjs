@@ -1,6 +1,6 @@
 // リモートの窓の preload（docs/specs/remote-relay.md）。ホストが配る画面に渡すのは次の 2 つだけ。
 //   plyRemote:  リモートの窓であることとホストの名前。画面は有無で html に .remote を付け、帯のバッジを描く
-//   plyDesktop: 窓の枠・帯の色・完了通知・通話の画面共有だけ。chooseFolder（手元の OS のダイアログ）と update（手元のアプリの更新）は出さない。
+//   plyDesktop: 窓の枠・帯の色・完了通知だけ。chooseFolder（手元の OS のダイアログ）と update（手元のアプリの更新）は出さない。
 //               画面はブリッジの有無で分けているので、フォルダーはホストのフォルダーを辿る面、更新は「ホストで行います」になる
 // sandbox の preload は別のファイルを require できないので、引数の読み方は desktop/remote-windows.cjs の decodeRemoteArg と同じものをここに書く。
 const { contextBridge, ipcRenderer } = require('electron');
@@ -52,11 +52,6 @@ if (info) {
       const handler = (_event, sessionId) => listener(sessionId);
       ipcRenderer.on('pleiad:notification-click', handler);
       return () => ipcRenderer.removeListener('pleiad:notification-click', handler);
-    },
-    // チャンネルの通話の画面共有（desktop/call-share.cjs）。手元の窓と同じ形
-    callShare: {
-      sources: () => ipcRenderer.invoke('pleiad:call-share-sources'),
-      arm: id => ipcRenderer.invoke('pleiad:call-share-arm', id),
     },
   });
 }

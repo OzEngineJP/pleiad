@@ -1,5 +1,6 @@
 // call.*: チャンネルの通話（C1）の部屋と合図（core/call/、docs/specs/host.md「チャンネルの通話」）。
 // 画面（人）が /ws の invoke で呼ぶだけ。合図は呼んだ接続に結び付くので、MCP・CLI には出さない（ctx.call が無い呼び出しは CALL_NEEDS_CONNECTION）。
+// TURN の鍵を返す call.join・call.state は human-only（core/ops/policy.mjs の HUMAN_ONLY の「秘密の値」）。
 // 入れるのはチャンネルの people（無ければホストのオーナー）だけ。DM には通話を置かない。
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
@@ -62,26 +63,30 @@ export async function admit(ctx, id) {
 const turnOf = (call) => call.turn ?? null;
 
 /**
- * 合図で運ぶ形 { expiresAt, servers: [{ urls, user?, pass? }] }。画面が RTCIceServer の username・credential に戻す（web/call/engine.mjs）。
- * ops の返りの伏せ字（registry の maskOutput は credential という名前の欄を伏せる）に当たらない名前で運ぶ。
- * 1 時間で切れる通話のためだけの鍵で、呼べるのは通話に入る画面だけ（SURFACES。MCP・CLI には出さない）。操作の記録（audit）には返りを書かない
+ * 合図で運ぶ形 { expiresAt, servers: [{ urls, username?, credential? }] }（RTCIceServer と同じ名前）。
+ * 鍵を返す call.join・call.state は human-only（HUMAN_ONLY の「秘密の値」）で humanSecretOutput。画面（人・/ws）にだけ鍵のまま返り、
+ * それ以外の口では registry の maskOutput が credential を伏せる。MCP・CLI には操作そのものが無い。操作の記録（audit）には返りを書かない
  */
 const wire = (ice) => (ice ? {
   expiresAt: ice.expiresAt,
-  servers: ice.iceServers.map((s) => ({ urls: s.urls, ...(s.username ? { user: s.username } : {}), ...(s.credential ? { pass: s.credential } : {}) })),
+  servers: ice.iceServers.map((s) => ({ urls: s.urls, ...(s.username ? { username: s.username } : {}), ...(s.credential ? { credential: s.credential } : {}) })),
 } : null);
 
 export const callOps = [
   defineOp({
     id: 'call.join',
     summary: 'agent:ops.call.join.summary',
-    risk: 'write',
+    // 返りに TURN の鍵（秘密の値）を載せる。画面（人）だけが呼べる
+    risk: 'human-only',
     riskReason: WHY,
+    humanSecretOutput: true,
     input: z.object({ channelId: channelId('join'), media: media('join') }),
     surfaces: SURFACES,
     handler: async (ctx, args) => {
       const call = connection(ctx);
       const { channelId: id, uid, workspaceId } = await admit(ctx, args.channelId);
+      // 席が空いているかを先に見る（満員で断る人には鍵を取らない）
+      run(ctx, () => call.rooms.checkJoin({ channelId: id, connId: call.connectionId }));
       // 鍵は入る前に取る（入った後に待つと、ほかの人の offer が鍵より先に届く）。待つのは TURN_WAIT_MS まで
       const ice = await turnOf(call)?.get(workspaceId).catch(() => null) ?? null;
       const joined = run(ctx, () => call.rooms.join({ channelId: id, connId: call.connectionId, uid, media: args.media }));
@@ -104,8 +109,10 @@ export const callOps = [
   defineOp({
     id: 'call.state',
     summary: 'agent:ops.call.state.summary',
-    risk: 'write',
+    // 返りに TURN の鍵（秘密の値）を載せることがある。画面（人）だけが呼べる
+    risk: 'human-only',
     riskReason: WHY,
+    humanSecretOutput: true,
     input: z.object({
       channelId: channelId('state'), media: media('state'),
       iceExpiresAt: z.string().max(64).nullable().optional().describe(D('state', 'iceExpiresAt')),

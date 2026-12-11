@@ -112,6 +112,8 @@ async function start({ ready = true, work = { count: 0 }, argv = [], tray = fals
     './chrome-os/index.cjs': { createChromeOs: () => ({}), attachChromeOs: () => {} },
     './computer-overlay.cjs': { attachComputerOverlay: () => ({ close: () => {} }) },
     './system-audio.cjs': { enableSystemAudioFeatures: () => {}, attachSystemAudio: () => ({ allowsPermission: () => false }) },
+    './display-media.cjs': { createDisplayMedia: () => ({ allowsPermission: () => false }), userMediaOnly: () => false },
+    './call-share.cjs': { createCallShare: () => ({ register: () => {}, allowsPermission: () => false }) },
     './chrome-pill.cjs': { attachChromePill: () => ({ close: () => {} }) },
     './agent-browser-bin.cjs': { prepareAgentBrowserBin: () => '' },
     './shell-env.cjs': { applyLoginShellEnv: async () => false },

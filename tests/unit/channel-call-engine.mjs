@@ -89,10 +89,21 @@ function world({ turn = false } = {}) {
   const gum = [];
   const display = [];
   const timers = [];
+  const made = [];     // getUserMedia が作った track
+  const levels = [];   // 声の大きさを測り始めた track（selfLevel）
+  const hold = world.holdMic;   // マイクを開き終えるのを待たせる（{ promise }）
   let clock = 1_000;
   const engine = createCallEngine({
     link, channelId: 'c1', RTCPeerConnection: FakePC, MediaStream: FakeStream,
-    getUserMedia: async (c) => { gum.push(c); if (world.denyMic && c.audio) throw new Error('denied'); return new FakeStream([fakeTrack(c.audio ? 'audio' : 'video')]); },
+    getUserMedia: async (c) => {
+      gum.push(c);
+      if (world.denyMic && c.audio) throw new Error('denied');
+      if (hold && c.audio) await hold.promise;
+      const track = fakeTrack(c.audio ? 'audio' : 'video');
+      made.push(track);
+      return new FakeStream([track]);
+    },
+    selfLevel: (track) => { levels.push(track); return () => 0; },
     getDisplayMedia: async (c) => { display.push(c); return new FakeStream([fakeTrack('video')]); },
     iceServers: turn ? [{ urls: 'turn:turn.example:3478', username: 'u', credential: 'p' }] : [],
     now: () => clock,
@@ -101,7 +112,7 @@ function world({ turn = false } = {}) {
   });
   const frame = (event) => link.listener?.({ kind: 'event', event: { type: 'call', channelId: 'c1', ...event } });
   const tick = async (ms) => { for (const t of timers) if (t.on && t.ms === ms) t.fn(); await flush(); };
-  return { engine, pcs, sent, handlers, link, gum, display, timers, frame, tick, setClock: (v) => { clock = v; } };
+  return { engine, pcs, sent, handlers, link, gum, display, timers, made, levels, frame, tick, setClock: (v) => { clock = v; } };
 }
 
 const welcome = (peers = []) => ({ channelId: 'c1', self: 'me', peers, sharing: null, max: 6, seatMs: 5000, renewMs: 2000 });
@@ -214,8 +225,8 @@ export default async function (t) {
 
   // ---- TURN の鍵（ホストが call.join・call.state の返りの ice で配る）
   {
-    const ice1 = { expiresAt: '2026-12-11T01:00:00.000Z', servers: [{ urls: ['turn:turn.example:3478?transport=udp', 'turns:turn.example:5349'], user: '1:t:h', pass: 'k1' }] };
-    const ice2 = { expiresAt: '2026-12-11T02:00:00.000Z', servers: [{ urls: ['turn:turn.example:3478?transport=udp'], user: '2:t:h', pass: 'k2' }] };
+    const ice1 = { expiresAt: '2026-12-11T01:00:00.000Z', servers: [{ urls: ['turn:turn.example:3478?transport=udp', 'turns:turn.example:5349'], username: '1:t:h', credential: 'k1' }] };
+    const ice2 = { expiresAt: '2026-12-11T02:00:00.000Z', servers: [{ urls: ['turn:turn.example:3478?transport=udp'], username: '2:t:h', credential: 'k2' }] };
     const w = world();
     w.handlers.set('call.join', () => ({ ...welcome([{ id: 'a', media: {} }]), ice: ice1 }));
     const states = [];
@@ -224,7 +235,7 @@ export default async function (t) {
     await flush();
     const pc = w.pcs[0];
     const first = pc.config.iceServers?.[0];
-    t.ok('TURN: call.join の ice の鍵で接続を作る（user・pass を username・credential に戻す）',
+    t.ok('TURN: call.join の ice の鍵（username・credential）で接続を作る',
       first?.username === '1:t:h' && first.credential === 'k1' && first.urls.length === 2 && pc.configs.length === 0);
     await w.tick(2000);
     t.ok('TURN: 席の延長に持っている鍵の期限（iceExpiresAt）を付ける', states[0]?.iceExpiresAt === ice1.expiresAt);
@@ -242,9 +253,52 @@ export default async function (t) {
     await w.tick(2000);
     t.ok('TURN: 形の悪い ice（鍵の無い turn）は使わず、今の鍵のまま', pc.configs.length === before);
   }
+  // ---- 鍵の取り替え（1 時間で切れる）: TURN を通る接続と「つながらない」相手を、新しい鍵でやり直す
+  {
+    const ice1 = { expiresAt: '2026-12-11T01:00:00.000Z', servers: [{ urls: ['turn:turn.example:3478'], username: '1:t:h', credential: 'k1' }] };
+    const ice2 = { expiresAt: '2026-12-11T02:00:00.000Z', servers: [{ urls: ['turn:turn.example:3478'], username: '2:t:h', credential: 'k2' }] };
+    const w = world();
+    w.handlers.set('call.join', () => ({ ...welcome([{ id: 'a', media: {} }, { id: 'b', media: {} }, { id: 'c', media: {} }]), ice: ice1 }));
+    let give = null;
+    w.handlers.set('call.state', () => (give ? { sharing: null, ice: give } : { sharing: null }));
+    await w.engine.join({ audio: true });
+    await flush();
+    const [pa, pb, pc] = w.pcs;
+    // a: relay でつながり直した後、また切れる
+    pa.fail(); pa.fail();
+    pa.fail('connected');
+    pa.fail();
+    t.ok('切れた: つながり直したら restarted・relayed を戻し、次の切れも restartIce からやり直す',
+      pa.restarts === 3 && w.engine.snapshot().peers.find((p) => p.id === 'a').conn === 'connecting');
+    pa.fail('connected');
+    // b: relay でもだめで「つながらない」
+    pb.fail(); pb.fail(); pb.fail();
+    // c: 直につながっている（TURN を通らない）
+    pc.fail('connected');
+    const before = { a: pa.restarts, b: pb.restarts, c: pc.restarts };
+    give = ice2;
+    await w.tick(2000);
+    await flush();
+    t.ok('鍵: 新しい鍵が届いてすぐにはやり直さない（ほかの人に鍵が届くのを待つ）',
+      pa.restarts === before.a && pb.restarts === before.b && pa.configs.at(-1)?.iceServers?.[0]?.credential === 'k2' && pa.configs.at(-1).iceTransportPolicy === 'relay');
+    give = null;
+    w.setClock(1_000 + 4_000);
+    await w.tick(2000);
+    await flush(); await flush();
+    const snap = w.engine.snapshot();
+    t.ok('鍵: 席の延長 2 回分の後、relay の接続は新しい鍵で restartIce（割り当てを取り直す）', pa.restarts === before.a + 1);
+    t.ok('鍵: 「つながらない」相手も、新しい鍵の relay でもう 1 回つなぎ直す',
+      pb.restarts === before.b + 1 && pb.configs.at(-1)?.iceTransportPolicy === 'relay' && pb.configs.at(-1)?.iceServers?.[0]?.credential === 'k2'
+      && snap.peers.find((p) => p.id === 'b').conn === 'connecting');
+    t.ok('鍵: TURN を通らない接続はやり直さない', pc.restarts === before.c);
+    await w.tick(2000);
+    await flush(); await flush();
+    t.ok('鍵: やり直しは鍵 1 つにつき 1 回', pa.restarts === before.a + 1 && pb.restarts === before.b + 1);
+  }
+
   t.ok('TURN: 画面でも形を見る（http・鍵の無い turn・多すぎる並びは断る）',
     parseIce({ expiresAt: 'e', servers: [{ urls: ['http://x'] }] }) === null
-    && parseIce({ expiresAt: 'e', servers: [{ urls: ['turn:x'], user: 'u' }] }) === null
+    && parseIce({ expiresAt: 'e', servers: [{ urls: ['turn:x'], username: 'u' }] }) === null
     && parseIce({ expiresAt: 'e', servers: Array.from({ length: 5 }, () => ({ urls: ['stun:x'] })) }) === null
     && parseIce({ expiresAt: 'e', servers: [{ urls: ['stun:x'] }] })?.iceServers[0].urls[0] === 'stun:x');
 
@@ -277,6 +331,41 @@ export default async function (t) {
     world.denyMic = false;
     const join = w.sent.find((s) => s.op === 'call.join');
     t.ok('マイクが無い: 聞くだけで入り（audio: false）、知らせる', ok && join.args.media.audio === false && w.engine.snapshot().notice === 'mic');
+  }
+
+  // ---- マイクを開いている間に出た（許可の確認で待つ間など）
+  {
+    const gate = Promise.withResolvers();
+    world.holdMic = gate;
+    const w = world();
+    world.holdMic = null;
+    w.handlers.set('call.join', () => welcome([]));
+    const joining = w.engine.join({ audio: true });
+    await flush();
+    await w.engine.leave();
+    gate.resolve();
+    const ok = await joining;
+    await flush();
+    const track = w.made.at(-1);
+    t.ok('入る途中で出た: 後から開いたマイクはすぐ止め、声の大きさも測らず、席も取らない',
+      !ok && track?.stopped === true && w.levels.length === 0 && w.engine.snapshot().local.audio === null && !w.sent.some((s) => s.op === 'call.join'));
+  }
+  {
+    const gate = Promise.withResolvers();
+    world.holdMic = gate;
+    const w = world();
+    world.holdMic = null;
+    w.handlers.set('call.join', () => welcome([]));
+    await w.engine.join({ audio: false });
+    const turning = w.engine.setAudio(true);
+    await flush();
+    await w.engine.leave();
+    gate.resolve();
+    await turning;
+    await flush();
+    const track = w.made.at(-1);
+    t.ok('マイクを入れる途中で出た: 後から開いたマイクはすぐ止め、声の大きさも測らない',
+      track?.stopped === true && w.levels.length === 0 && w.engine.snapshot().local.audio === null && w.engine.state === 'ended');
   }
 
   // ---- 画面共有

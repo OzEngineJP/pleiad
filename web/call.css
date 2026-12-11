@@ -21,9 +21,9 @@ button.chc-row:hover{background:var(--surface-3)}
 .chc-faces .chc-av + .chc-av{margin-left:-6px}
 
 /* ---- 顔（人の顔の部品 AccountFace の大きさと地だけ決める） ---- */
-.chc-av{width:24px;height:24px;border-radius:50%;display:inline-grid;place-items:center;flex:none;background:var(--surface-3);color:var(--ink);font-size:11px;font-weight:600;line-height:1;box-shadow:0 0 0 2px var(--surface-paper)}
-.chc-av.chc-more{background:var(--surface-1);color:var(--ink-weak);font-weight:500;font-size:10px}
-.chc-av.big{width:52px;height:52px;font-size:20px;box-shadow:none}
+.chc-av{width:24px;height:24px;border-radius:50%;display:inline-grid;place-items:center;flex:none;background:var(--surface-3);color:var(--ink);font-size:var(--fs-xs);font-weight:600;line-height:1;box-shadow:0 0 0 2px var(--surface-paper)}
+.chc-av.chc-more{background:var(--surface-1);color:var(--ink-weak);font-weight:500;font-size:var(--fs-xs)}
+.chc-av.big{width:52px;height:52px;font-size:var(--fs-xl);box-shadow:none}
 /* 話している人は顔に輪（色は印の青。動きは付けない） */
 .chc-av.talk,.chc-tile.talk:not(.cam) .chc-av,.chc-tile.cam.talk{box-shadow:0 0 0 2px var(--surface-paper),0 0 0 4px var(--line-blue)}
 
@@ -43,7 +43,7 @@ button.chc-row:hover{background:var(--surface-3)}
 .chc-who{position:absolute;left:8px;top:8px;padding:2px 9px;border-radius:var(--r-pill);font-size:var(--fs-xs);color:var(--ink);background:color-mix(in srgb,var(--surface-paper) 85%,transparent)}
 .chc-strip{display:flex;gap:6px;overflow-x:auto}
 .chc-tile.small{flex:none;width:96px;aspect-ratio:16/10}
-.chc-tile.small .chc-av.big{width:34px;height:34px;font-size:14px}
+.chc-tile.small .chc-av.big{width:34px;height:34px;font-size:var(--fs)}
 .chc-sharing{display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:var(--r-l);background:var(--surface-2);font-size:var(--fs-s);color:var(--ink)}
 .chc-sharing > span{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .chc-stop{flex:none;padding:3px 10px;border-radius:var(--r-pill);color:var(--ink-danger);font-size:var(--fs-xs);font-weight:600}
@@ -60,7 +60,7 @@ button.chc-row:hover{background:var(--surface-3)}
 .chc-card-hd:hover .chc-card-ch{color:var(--ink)}
 .chc-card-faces{display:flex;flex-wrap:wrap;gap:6px}
 .chc-card-face{position:relative;display:inline-grid}
-.chc-card-face .chc-av{width:28px;height:28px;font-size:12px}
+.chc-card-face .chc-av{width:28px;height:28px;font-size:var(--fs-s)}
 .chc-mute{position:absolute;right:-3px;bottom:-3px;display:grid;place-items:center;width:14px;height:14px;border-radius:50%;background:var(--surface-paper);color:var(--ink-weak)}
 .chc-mute .i{width:10px;height:10px}
 .chc-card-ops{display:flex;align-items:center;gap:4px}

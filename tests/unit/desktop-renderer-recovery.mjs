@@ -252,6 +252,8 @@ function runMainForRecovery({
     './chrome-pill.cjs': { createChromePill: () => ({ attach: () => {}, close: () => {}, state: () => ({}), setHost: () => {} }), attachChromePill: () => ({ close: () => {} }) },
     './computer-overlay.cjs': { attachComputerOverlay: () => ({ close: () => {} }) },
     './system-audio.cjs': { enableSystemAudioFeatures: () => {}, attachSystemAudio: () => ({ allowsPermission: () => false }) },
+    './display-media.cjs': { createDisplayMedia: () => ({ allowsPermission: () => false }), userMediaOnly: () => false },
+    './call-share.cjs': { createCallShare: () => ({ register: () => {}, allowsPermission: () => false }) },
     '../package.json': { version: '1.2.3' },
     './server-boot.cjs': {
       chooseServer: async () => (handover === 'on'

@@ -88,7 +88,7 @@ export function createChannelCall(host, deps = {}) {
   let clockTimer = null;
   let polling = false;
   let disposed = false;
-  const roots = new Set();     // オーロラを出す面（流れの root）
+  const roots = new Map();     // オーロラを出す面（流れの root）→ 足したオーロラの要素（dispose で外す）
   const streams = new WeakMap();   // 自分のカメラの track -> MediaStream（描くたびに作ると映像が止まる）
 
   // ---------------------------------------------------------------- ホストの口
@@ -318,12 +318,8 @@ export function createChannelCall(host, deps = {}) {
     } : null;
     view.render({ head, row, stage, card, picker: pick });
 
-    const talking = Boolean(snap && (snap.talking || snap.peers.some((p) => p.talking)));
-    for (const root of roots) {
-      root.toggleAttribute('data-vc-call', here);
-      if (here && talking) root.dataset.vcCs = 'speaking';
-      else delete root.dataset.vcCs;
-    }
+    // オーロラは入っている間だけ出す。強さはふだんの薄さのまま（data-vc-cs は付けない。話し声で強めない）
+    for (const root of roots.keys()) root.toggleAttribute('data-vc-call', here);
     paintSide();
   }
 
@@ -348,9 +344,12 @@ export function createChannelCall(host, deps = {}) {
     /** 流れの面に差し込む。今の通話の行と舞台は投稿の列の前、オーロラは面の背景 */
     attach(root, log) {
       log.before(view.block);
-      root.setAttribute('data-vc-glow', '');
-      root.prepend(createGlow());
-      roots.add(root);
+      if (!roots.has(root)) {
+        root.setAttribute('data-vc-glow', '');
+        const glow = createGlow();
+        root.prepend(glow);
+        roots.set(root, glow);
+      }
       paint();
     },
     /** 見ているチャンネル（{ hostId, channelId, channel }。チャンネルでなければ null） */
@@ -373,6 +372,13 @@ export function createChannelCall(host, deps = {}) {
       roomsTimer = null;
       void leave();
       disposed = true;
+      // 足したオーロラと印を外す（面が残っても、通話の背景を置き去りにしない）
+      for (const [root, glow] of roots) {
+        glow.remove();
+        root.removeAttribute('data-vc-glow');
+        root.removeAttribute('data-vc-call');
+      }
+      roots.clear();
     },
   };
 }

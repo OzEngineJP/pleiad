@@ -1127,7 +1127,7 @@
     },
     {
       "id": "call.join",
-      "risk": "write",
+      "risk": "human-only",
       "riskOf": false,
       "scope": "global",
       "modeGate": true,
@@ -1187,7 +1187,7 @@
     },
     {
       "id": "call.state",
-      "risk": "write",
+      "risk": "human-only",
       "riskOf": false,
       "scope": "global",
       "modeGate": true,
@@ -1198,7 +1198,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "6bf4614ad8c3"
+      "input": "9afb529d1300"
     },
     {
       "id": "channels.archive",

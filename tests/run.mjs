@@ -707,6 +707,8 @@ const SUITES = [
   './unit/desktop-call-share.mjs',
   // チャンネルの通話: 入った側が全員へ offer・カメラ 360p/0.5 Mbps・restartIce 1 回→relay・席の延長と入り直し・7 人目・共有は 1 人ずつ（偽の RTCPeerConnection）
   './unit/channel-call-engine.mjs',
+  // チャンネルの通話の組み立て: オーロラは面に 1 つだけ足し、dispose で外す（web/call/index.mjs を束ねて部品を差し替え）
+  './unit/channel-call-ui.mjs',
   // ノートテイカー: 記録の形・行の足し方・話し手の差し込み口・要約の取り込み・録る→止める→要約の流れ（偽の接続と録音）
   './unit/notetaker.mjs',
   './unit/notes-session.mjs',

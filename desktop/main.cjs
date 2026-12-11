@@ -739,10 +739,10 @@ async function boot() {
     onRestart: restartFromCrashLoop,
     onCrashDumped: scheduleDumpPrune,
   });
-  // 通話の画面共有の口（desktop/call-share.cjs）。IPC は 1 度だけ付け、窓ごとに登録する（手元の窓とリモートの窓）
+  // 通話の画面共有の口（desktop/call-share.cjs）。手元の窓だけに登録する。リモートの窓（ホストが配るコードが動く）には渡さない:
+  // 渡すと、ホストの画面がこの PC の画面の一覧を読み、選ぶ画面を出さずに取り込める。リモートの窓はマイクだけ（remote-windows.cjs）
   const callShare = createCallShare({ ipcMain, desktopCapturer });
   remoteWindows = createRemoteWindows({ app, BrowserWindow, session, ipcMain, nativeImage, nativeTheme, Notification, Menu, safeStorage: secretStorage, trust,
-    desktopCapturer, callShare,
     icon: path.join(__dirname, 'icon.png'), external, workerRequest, foreground: foregroundWindow,
     desktopLog, onLoopPrompt, onRestart: restartFromCrashLoop, isQuitting: isWindowQuitting, startedAt: processStartedAt, onCrashDumped: scheduleDumpPrune });
   remoteWindows.attach();

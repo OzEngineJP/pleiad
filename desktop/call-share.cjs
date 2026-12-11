@@ -4,7 +4,9 @@
 //   2. 人が選ぶと、pleiad:call-share-arm(id) で、その窓に数秒だけ「この画面か窓 1 つだけ」の許しを開ける
 //   3. 画面が getDisplayMedia({ video: true, audio: false }) を呼ぶ。口（desktop/display-media.cjs）は選んだものを一覧から引き直して答える
 // 共有の音は送らない（音を求める要求は断る）。開けていない要求・ほかの枠からの要求も断る。
-// 口は窓（webContents）ごとに登録する。手元の窓とリモートの窓（desktop/remote-windows.cjs）で、送り元の確かめ方を分ける。
+// 口は窓（webContents）ごとに登録する。登録するのは手元の窓（desktop/main.cjs）だけ。リモートの窓（desktop/remote-windows.cjs）は
+// ホストが配るコードが動くので、この PC の画面の一覧も取り込みも渡さない（マイクだけ）。ほかのホストとの通話は、手元の画面から
+// ホストを切り替える形（手元のコードが動く）で使う。
 const ARM_MS = 5000;
 const THUMB = { width: 320, height: 180 };
 const MAX_ID = 200;

@@ -110,6 +110,13 @@ export function createCallRooms({ send, max = CALL_MAX, seatMs = SEAT_MS, renewM
       return snapshot(room, connId);
     },
 
+    /** 入れるか（席が空いているか・もう入っているか）。入れなければ join と同じ CALL_FULL。部屋は変えない（ops が鍵を取る前に見る） */
+    checkJoin({ channelId, connId }) {
+      const room = rooms.get(channelId);
+      if (room && !room.peers.has(connId) && room.peers.size >= max) throw new CallError('CALL_FULL', { max });
+      return true;
+    },
+
     /** 出る（入っていなければ何もしない） */
     leave({ channelId, connId }) {
       return { left: remove(channelId, connId, 'leave') };

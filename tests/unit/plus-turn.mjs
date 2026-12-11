@@ -154,7 +154,7 @@ export default async function (t) {
       && !ok([{ urls: ['turn:a'], username: 'u', credential: 'c' }], new Date(Date.now() - 1).toISOString())
       && !ok(Array.from({ length: 5 }, () => ({ urls: ['stun:a'] }))) && !ok([]));
 
-    // ---- 合図: call.join・call.state の返りで画面に届く（伏せ字にしない）
+    // ---- 合図: call.join・call.state の返りで画面（人・/ws）にだけ鍵のまま届く（human-only・humanSecretOutput）
     const sentTo = [];
     const rooms = createCallRooms({ send: (connId, event) => sentTo.push({ connId, event }), setTimer: () => 0, clearTimer: () => {} });
     const CHANNELS = {
@@ -167,9 +167,19 @@ export default async function (t) {
       call: { rooms, connectionId: connId, hostInstance: 'host-1', ...(turnOf ? { turn: turnOf } : {}) } });
     const joined = await registry.invoke(HUMAN, 'call.join', { channelId: 'c_org' }, deps('A'));
     const ice = joined.result?.ice;
-    t.ok('合図: call.join の返りの ice に、そのチャンネルのワークスペースの鍵（user・pass。伏せ字にしない）',
-      joined.ok && ice?.servers[0].user.includes(`:${ORG}:`) && typeof ice.servers[0].pass === 'string' && ice.servers[0].pass.length > 8
-      && !/\*/.test(ice.servers[0].pass) && ice.servers[0].urls.length === 3 && typeof ice.expiresAt === 'string');
+    t.ok('合図: call.join の返りの ice に、そのチャンネルのワークスペースの鍵（username・credential。画面には伏せ字にしない）',
+      joined.ok && ice?.servers[0].username.includes(`:${ORG}:`) && typeof ice.servers[0].credential === 'string' && ice.servers[0].credential.length > 8
+      && !/\*/.test(ice.servers[0].credential) && ice.servers[0].urls.length === 3 && typeof ice.expiresAt === 'string');
+    t.ok('合図: 鍵を返す call.join・call.state は human-only・humanSecretOutput（policy の HUMAN_ONLY の「秘密の値」）',
+      ['call.join', 'call.state'].every((id) => { const op = registry.get(id); return op?.risk === 'human-only' && op.humanSecretOutput === true && op.surfaces.mcp === false && op.surfaces.cli === false; }));
+    // MCP・CLI（agent）からは、在ることも見えない（NOT_FOUND）。画面以外の人の口（via が ui でない）には鍵を伏せて返す
+    const agentCalls = await Promise.all(['mcp', 'cli', 'mcp-stdio'].flatMap((via) => ['call.join', 'call.state'].map((id) =>
+      registry.invoke({ by: 'agent', via, sessionId: null }, id, { channelId: 'c_org' }, deps('A')))));
+    const listed = ['mcp', 'cli'].flatMap((via) => registry.list({ by: 'agent', via }).map((op) => op.id));
+    t.ok('合図: MCP・CLI からは call.join・call.state を呼べず、一覧にも出ない（鍵は AI に届かない）',
+      agentCalls.every((r) => !r.ok && r.code === 'NOT_FOUND') && !listed.includes('call.join') && !listed.includes('call.state'));
+    const notUi = await registry.invoke({ by: 'human' }, 'call.state', { channelId: 'c_org', iceExpiresAt: null }, deps('A'));
+    t.ok('合図: 画面（via: ui）でない人の口には、鍵（credential）を伏せて返す', notUi.ok && notUi.result.ice?.servers[0].credential !== ice.servers[0].credential);
     const same = await registry.invoke(HUMAN, 'call.state', { channelId: 'c_org', iceExpiresAt: ice.expiresAt }, deps('A'));
     const fresh = await registry.invoke(HUMAN, 'call.state', { channelId: 'c_org', iceExpiresAt: null }, deps('A'));
     t.ok('合図: call.state は持っている鍵と同じなら ice を載せず、違えば載せる', same.ok && !('ice' in same.result) && fresh.ok && fresh.result.ice?.expiresAt === ice.expiresAt);
@@ -188,6 +198,13 @@ export default async function (t) {
     const noTurn = await registry.invoke(HUMAN, 'call.join', { channelId: 'c_me' }, deps('C', null));
     t.ok('合図: 鍵が取れない・配る口が無いホストでも入れる（ice は null。直につなぐだけ）', plain.ok && plain.result.ice === null && noTurn.ok && noTurn.result.ice === null);
     turn.down = false;
+    // 満員（CALL_FULL）で断る人には、鍵を取りに行かない
+    let gets = 0;
+    const counting = { get: async () => { gets++; return null; }, peek: () => null };
+    for (const id of ['D', 'E', 'F', 'G']) await registry.invoke(HUMAN, 'call.join', { channelId: 'c_me' }, deps(id, counting));
+    const seated = gets;
+    const full = await registry.invoke(HUMAN, 'call.join', { channelId: 'c_me' }, deps('H', counting));
+    t.ok('合図: 満員（CALL_FULL）で断る人には鍵を取らない', seated === 4 && !full.ok && full.code === 'CALL_FULL' && gets === seated);
     rooms.close();
   } finally {
     await plus.close();

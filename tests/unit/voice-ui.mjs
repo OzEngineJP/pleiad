@@ -439,7 +439,9 @@ export default async function (t) {
     t.ok('Android: RECORD_AUDIO', /android\.permission\.RECORD_AUDIO/.test(read('mobile/android/app/src/main/AndroidManifest.xml')));
     // リモートの画面（スマホのアプリ・Electron のリモートの窓・Plus のブラウザー）でも通話のマイクが使える。実機の確認は人が行う
     const remoteWin = read('desktop/remote-windows.cjs');
-    t.ok('Electron のリモートの窓: 自分の本体の画面の入力（audio・video だけ）と、開けた間の通話の画面共有だけを許可する', /own && \(permission === 'clipboard-sanitized-write' \|\| userMediaOnly\(permission, details\)/.test(remoteWin) && /callShare\.allowsPermission\(displayMedia, permission, details\)/.test(remoteWin));
+    // チャンネルの通話のカメラ・画面共有は手元の窓だけ。リモートの窓は前と同じマイクだけ（tests/unit/desktop-remote.mjs）
+    t.ok('Electron のリモートの窓: 自分の本体の画面の音声入力（audio だけ）だけを許可する（カメラ・画面共有は許可しない）', /audioOnly = permission === 'media' && Array\.isArray\(details\.mediaTypes\)[^\n]*every\(type => type === 'audio'\)/.test(remoteWin) && /own && \(permission === 'clipboard-sanitized-write' \|\| audioOnly\)/.test(remoteWin)
+      && !/callShare|userMediaOnly|displayMedia/.test(remoteWin));
     const kt = read('mobile/android/app/src/main/kotlin/dev/pleiad/app/HostActivity.kt');
     t.ok('Android（スマホのアプリ）: WebView のマイクの要求は、自分のプロキシの origin の音声入力（RESOURCE_AUDIO_CAPTURE）だけに応え、先に RECORD_AUDIO を尋ねる。映像は断る',
       /override fun onPermissionRequest\(request: PermissionRequest\)/.test(kt) && /request\.resources\.all \{ it == PermissionRequest\.RESOURCE_AUDIO_CAPTURE \}/.test(kt)
