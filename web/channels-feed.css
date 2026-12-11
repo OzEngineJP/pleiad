@@ -114,7 +114,6 @@
 .ts-status.waiting{color:var(--ink-mark)}
 .ts-status.failed{color:var(--ink-strong);font-weight:700}
 .ts-marks{display:inline-flex;align-items:center;gap:2px;flex:none}   /* 脇の行と同じ部品（◆・弧・衛星・注意の三角） */
-.ts-files{flex:none;white-space:nowrap;color:var(--ink-weak)}
 /* 題のある要約（承認済み（2026-12-11））: 上の行に題（太字・1 行で切る）、下の行に今の要約。2 行で 1 つのボタン。
    ホバー・押したときは 2 行をまとめて面 2 で包む（角丸 14） */
 .thread-summary.titled{display:inline-grid;grid-template-columns:minmax(0,auto);justify-items:start;flex:0 1 auto;padding:4px 10px 3px 8px;border-radius:var(--r-m)}

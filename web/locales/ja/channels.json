@@ -125,7 +125,6 @@
     "liveMore": "{{first}} ほか {{count}}",
     "threadWaiting": "{{name}} があなたを待っている",
     "lastReply": "最後の返信 {{when}}",
-    "files_other": "添付 {{count}} 件",
     "statusChip": "状態: {{name}}",
     "statusFailed": "状態を変えられませんでした: {{error}}",
     "archiveThread": "アーカイブ",

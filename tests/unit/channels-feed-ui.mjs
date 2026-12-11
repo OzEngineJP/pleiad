@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { mentionToken, filterCandidates } from '../../web/ui/channels/mention-model.mjs';
 import { pillsOf, withReaction, isMine } from '../../web/ui/channels/reaction-model.mjs';
-import { whenText, dayText, unrepresentedActivity } from '../../web/channels/post.mjs';
+import { whenText, dayText, unrepresentedActivity, liveBotIds } from '../../web/channels/post.mjs';
 import { findMentionBlocks } from '../../web/channels/mention-blocks.mjs';
 import { findPostByPaging } from '../../web/channels/post-navigation.mjs';
 
@@ -88,6 +88,15 @@ export default async function (t) {
   t.ok('流れの受ける出来事', ['channelPost', 'channelReaction', 'channelThread', 'channelRead', 'channelsChanged', 'botsChanged'].every((e) => feed.includes(e)));
   t.ok('web/client.mjs・core/server.mjs には依存を足していない', !/client\.mjs|server\.mjs/.test(feed + read('web/channels/post.mjs') + read('web/ui/channels/reaction-model.mjs')));
 
+  // ---- スレッドの要約に出す bot（あなた待ちはターンが終わった後の ToDo の返事待ちでもある）
+  const waitingThread = { state: 'idle', sessions: { b_owl: 's_owl', b_lynx: 's_lynx' }, live: {} };
+  t.ok('あなた待ちの bot は待っている会話から引く（ThreadState.live が空でも名前が出る）',
+    liveBotIds(waitingThread, { waitingIds: new Set(['s_owl']) }, 'waiting').join() === 'b_owl');
+  t.ok('会話の集合に無ければ ThreadState.live に戻る',
+    liveBotIds({ ...waitingThread, live: { b_lynx: 'waiting' } }, { waitingIds: new Set() }, 'waiting').join() === 'b_lynx');
+  t.ok('作業中の bot は走っている会話から引く',
+    liveBotIds(waitingThread, { runningIds: new Set(['s_lynx']) }, 'working').join() === 'b_lynx');
+
   // ---- スマホのスレッド・投稿の見た目（承認済み 2026-11-27）
   const postJs = read('web/channels/post.mjs');
   const activity = unrepresentedActivity({ live: { owl: 'waiting', lynx: 'working' }, liveSince: { owl: 1200, lynx: 1400 } }, [
@@ -97,6 +106,10 @@ export default async function (t) {
   t.ok('A finished reply leaves room for the next turn, and an active reply represents its own bot',
     activity.length === 1 && activity[0].botId === 'owl' && activity[0].state === 'waiting' && activity[0].since === 1200);
   const feedCss = read('web/channels-feed.css');
+  const footTsx = read('web/ui/channels/ThreadFoot.tsx');
+  const boardTsx = read('web/ui/channels/ChannelBoard.tsx');
+  t.ok('スレッドの一覧（投稿の足元・ボード）に添付の合計は出さない',
+    !footTsx.includes('📎') && !footTsx.includes('ts-files') && !boardTsx.includes('📎') && !boardTsx.includes('channels:feed.files') && !feedCss.includes('ts-files'));
   const threadCss = read('web/channels-thread.css');
   const styleCss = read('web/style.css');
   t.ok('post.mjs が bot/人の本文に .body を付け、system 投稿（.post.sys）には付けない',

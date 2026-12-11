@@ -54,7 +54,7 @@ export function createFeed(host) {
     id: null, hostId: null, channel: null, posts: [], index: new Map(), summaries: {}, threads: {}, nextBefore: null,
     bots: new Map(), loadingOlder: null, seq: 0, readSent: 0, ready: false,
     postsRead: false,   // 投稿の本文（channels.read）を読んだか。ボードを見ている間は読まない（カードは rows の要約から）
-    rows: new Map(),   // スレッドの目次（channels.threads の行。本文は持たない）: 未読・添付の数・状態・作業場所。チャンネルだけ
+    rows: new Map(),   // スレッドの目次（channels.threads の行。本文は持たない）: 未読・状態・作業場所。チャンネルだけ
     queue: [],   // 読み込んでいる間に届いた出来事。読み終えてから順に当てる（読んだ写しが古くても取りこぼさない）
   };
   const titleI18n = title.getAttribute('data-i18n');
@@ -555,7 +555,7 @@ export function createFeed(host) {
   // 目次は本文を読まない（channels.threads の行だけ）。動いたら少し待って 1 回だけ読み直す
   let rowsSeq = 0;
   let rowsTimer = null;
-  const rowSig = (r) => (r ? [r.unread, r.files, r.statusId, r.title, r.autoTitle, r.cwd].join('\n') : '');
+  const rowSig = (r) => (r ? [r.unread, r.statusId, r.title, r.autoTitle, r.cwd].join('\n') : '');
   async function loadRows() {
     clearTimeout(rowsTimer);
     if (S.channel?.kind !== 'channel') { S.rows = new Map(); return; }
@@ -568,7 +568,7 @@ export function createFeed(host) {
       pendingThreads = pendingThreads.filter((p) => !landed(p));
       for (const [id, r] of S.rows) if (rowSig(prev.get(id)) !== rowSig(r) && postEls.has(id)) repaint(id);
       paintBoard();
-    } catch { /* 目次が読めなくても投稿は読める。札・未読の点・添付の数を出さないだけ */ }
+    } catch { /* 目次が読めなくても投稿は読める。札・未読の点を出さないだけ */ }
   }
   const reloadRows = () => { clearTimeout(rowsTimer); rowsTimer = setTimeout(() => void loadRows(), 400); };
 

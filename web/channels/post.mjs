@@ -286,13 +286,15 @@ function stateLine(post, ctx) {
 
 /** スレッドの要約の行。「💬 3 件の返信 · 🦉 Owl 作業中」。返信が無ければ null */
 /**
- * スレッドで実際に動いている bot。状態（ThreadState.state）はスレッド全体の集計なので、名前は bot ごとの印（ThreadState.live）から選ぶ。
- * あなた待ち（waiting）のときは待っている bot、作業中のときは作業している bot。印が無ければ空（名前を出さない）
- * @returns {string[]} botId の並び（印の並び）
+ * スレッドで実際に動いている bot。あなた待ちはターンの外（ToDo の返事待ち）にも付くので、まず会話の集合（runningIds・waitingIds）から引き、
+ * 引けないとき（ほかのホスト・一覧を読む前）は ThreadState.live に戻す。state はスレッド全体の集計で、待ちの種類では迷子になるので kind をもらう。
+ * @returns {string[]} botId の並び（重複なし）
  */
-export function liveBotIds(th) {
-  const want = th?.state === 'waiting' ? 'waiting' : 'working';
-  return Object.entries(th?.live ?? {}).filter(([, state]) => state === want).map(([botId]) => botId);
+export function liveBotIds(th, state = {}, kind = th?.state === 'waiting' ? 'waiting' : 'working') {
+  const ids = kind === 'waiting' ? state?.waitingIds : state?.runningIds;
+  const fromSessions = Object.entries(th?.sessions ?? {}).filter(([, sessionId]) => ids?.has(sessionId)).map(([botId]) => botId);
+  if (fromSessions.length) return [...new Set(fromSessions)];
+  return Object.entries(th?.live ?? {}).filter(([, live]) => live === kind).map(([botId]) => botId);
 }
 
 /** 動いている bot の名前の並び: 1 体は名前、2 体は「A・B」、3 体以上は「A ほか n」 */
@@ -314,27 +316,29 @@ export function renderSummary(post, ctx) {
   const row = ctx.rowOf?.(post.id) ?? null;
   const chip = ctx.chipOf?.(post.id) ?? null;
   const count = s?.count ?? 0;
-  // 動いている bot は ThreadState.live から選ぶ（返信した最後の bot や最初の会話の bot ではない。いま動いているのは別の bot のことがある）
-  const live = liveBotIds(th).map((id) => ctx.bots.get(id)).filter(Boolean);
-  const names = liveNamesText(live.map((b) => b.name));
   // 印は脇のスレッドの行と同じ状態と部品（呼ぶ側の marksOf。web/sidebar-rows.mjs の threadMarkState・web/side.mjs の threadMarkNodes）。
   // 走っている・待っているは会話の集合から読む（ThreadState.state は少し遅れることがある）
   const { state: mark, nodes: marks } = ctx.marksOf?.(post.id) ?? { state: null, nodes: [] };
   const running = mark ? mark.running : th?.state === 'working';
   const waiting = mark ? mark.waiting : th?.state === 'waiting';
+  // 動いている bot は会話の集合から選ぶ（返信した最後の bot や最初の会話の bot ではない。いま動いているのは別の bot のことがある）
+  const live = liveBotIds(th, ctx.host?.state ?? {}, waiting ? 'waiting' : 'working')
+    .map((id) => ctx.bots.get(id) ?? (th?.deletedBot?.id === id ? { id, name: th.deletedBot.name, icon: '' } : null)).filter(Boolean);
+  const names = liveNamesText(live.map((b) => b.name));
+  const fallbackName = th?.deletedBot?.name || t('channels:feed.unknownBot');
   let status = null;
   if (waiting) {
-    status = { kind: 'waiting', name: names || th?.agentName || t('channels:feed.unknownBot'), marks };
+    status = { kind: 'waiting', name: names || fallbackName, marks };
   } else if (running) {
     status = { kind: 'working', faces: live.slice(0, 2).map((bot) => botIcon(bot, 'ts-bot-icon')),
-      names: live.length ? names : th?.agentName ?? t('channels:feed.unknownBot'), marks: mark ? marks : [runMark(t('channels:feed.state.working'))] };
+      names: live.length ? names : fallbackName, marks: mark ? marks : [runMark(t('channels:feed.state.working'))] };
   } else if (mark ? mark.activityKind === 'stopped' && mark.stopped?.failed : th?.state === 'failed') {
     status = { kind: 'failed', marks };
   } else if (s?.lastAt) {
     status = { kind: 'last', when: whenText(s.lastAt), marks };
   }
   return threadFoot({
-    count, title: footTitle(row), unread: row?.unread ? unreadMark() : null, files: row?.files ?? 0, status, chip,
+    count, title: footTitle(row), unread: row?.unread ? unreadMark() : null, status, chip,
     onOpen: () => ctx.actions.openThread(post),
     onChip: (button) => ctx.actions.chip?.(post, button),
   });

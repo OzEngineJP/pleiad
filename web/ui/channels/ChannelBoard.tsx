@@ -18,7 +18,7 @@ import { Existing, StatusIcon } from './ThreadFoot';
  * カード・畳んだ節の見出しの印。脇のスレッドの行・チャンネルの行と同じ DOM の部品（web/side.mjs の threadMarkNodes・groupMarkNodes）を
  * 呼ぶ側が作って渡す（あなた待ちの ◆・弧・衛星・注意の三角・青い丸）。同じ状態の間は同じ節を渡す（弧の動きを描き直しで始め直さない）
  */
-export type BoardCard = { threadId: string; title: string; cwd: string; count: number; files: number; unread: boolean; marks: Element[]; at: number };
+export type BoardCard = { threadId: string; title: string; cwd: string; count: number; unread: boolean; marks: Element[]; at: number };
 export type BoardGroup = { id: string; name: string; icon?: string; kind: 'none' | 'status' | 'archive'; cards: BoardCard[]; marks: Element[] };
 export type ChannelBoardProps = {
   groups: BoardGroup[];
@@ -88,7 +88,6 @@ function CardBody({ card, when, ghost = false }: { card: BoardCard; when: (at: n
       {card.cwd && <span className="bd-cwd" title={card.cwd}><Glyph markup={TERMINAL} />{baseName(card.cwd)}</span>}
       <span className="bd-grow" />
       {card.count > 0 && <span className="bd-n" title={t('channels:feed.replies', { count: card.count })}>💬 {card.count}</span>}
-      {card.files > 0 && <span className="bd-n" title={t('channels:feed.files', { count: card.files })}>📎 {card.files}</span>}
       {!ghost && <Marks marks={card.marks} />}
       <span className="bd-when">{when(card.at)}</span>
     </div>
