@@ -13,7 +13,7 @@ node site/tools/lint-site.mjs                  # デザインの決まりの lin
 
 `site/` を直接配ると日本語だけが見える（言語の切り替えと英語は生成物にだけある）。公開は Cloudflare Workers の静的アセット（https://pleiad.dev/）。main への push で、Cloudflare がリポジトリの根でビルドコマンド `node site/tools/check-i18n.mjs && node site/tools/build-site.mjs` を走らせ（検査が落ちたら公開しない）、デプロイコマンド `npx wrangler deploy --config site/wrangler.jsonc` で `_site` を配る。
 
-- `index.html`・`styles.css`・`main.js`: トップのページ。`screen.css`・`screen.js`: スクロールで場面を切り替えるアプリ画面の再現。`plus/index.html`・`plus.js`: Pleiad Plus のページと、機能のカルーセル。
+- `index.html`・`styles.css`・`main.js`: トップのページ。`screen.css`・`screen.js`: スクロールで場面を切り替えるアプリ画面の再現。`plus/index.html`・`plus.js`: Pleiad Plus のページと、機能のカルーセル。`loop.js`: 両方のページの図を、見えている間くり返す（最後の形で止めて薄くし、最初の形に戻す。動きを減らす設定では最後の形のまま）。
 - 訳す要素には `data-i18n="キー"`（中身を置き換える。`<br>` や `<span class="nw">` を含めてよい）か、`data-i18n-attr="属性:キー;属性:キー"` を付け、英語を `locales/en.json` に書く。値の `{claude}` `{openai}` `{antigravity}` は各ロゴの `<img>` になる。
 - JS が使う文言（星図の状態・状態の印・スマホの「許可した」など）は `index.html` の `<script id="strings">` に置く。英語は `en.json` の `strings`。分岐の札の文言は `<template>` の `data-i18n`。JS の中に文言を書かない（check が落とす）。
 - ダウンロードのリンクはビルドのときに GitHub の Releases（API）から焼き込む。`data-release="キー"` の要素の href を置き換える（`version` だけは中身を「v0.31.1 · 日付」にする）。キーは `win-x64`・`win-arm64`・`mac-arm64`・`mac-x64`・`android`・`notes`・`all`。デスクトップは先行版を除いた最新の `vX.Y.Z`、Android は最新の `android-v*` の `.apk`。取れないとき（API の失敗・ファイルが無い・`--offline`）は Releases の一覧に向ける。環境変数 `GITHUB_TOKEN` があれば使う（無くても公開の API で足りる）。main への push のビルドはリリースの公開より先に走るので、Evaluation release の `publish` が通った後に、別のジョブ `site-rebuild`（権限も checkout も持たない）が Cloudflare のデプロイフック（`release` 環境のシークレット `CF_SITE_DEPLOY_HOOK`）を呼んで組み直す。呼べなかったときはジョブに警告が出て、次の main への push までリンクが前の版のまま。

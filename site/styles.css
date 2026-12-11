@@ -424,8 +424,8 @@ h2 {
 .night .post { transition: opacity var(--dur-slow) var(--ease-out), transform var(--dur-slow) var(--ease-out); }
 .night.is-run .post { opacity: 0; transform: translateY(8px); }
 .night.is-run .post.is-on { opacity: 1; transform: none; }
-/* くり返す図（main.js の loop）: 最後の形で止めた後、中身を薄くし（is-rewind）、見えない間に最初の形へ戻して（is-snap の間だけ動きを切る）、また濃くする */
-.dg-cands, .rd-stage, .posts, .night-time { transition: opacity var(--dur-slow) var(--ease-out); }
+/* くり返す図（loop.js）: 最後の形で止めた後、中身を薄くし（is-rewind）、見えない間に最初の形へ戻して（is-snap の間だけ動きを切る）、また濃くする */
+.dg-cands, .rd-stage, .posts, .night-time { transition: opacity var(--dur-slow, 560ms) var(--ease-out, var(--ease)); } /* /plus/ は app-tokens.css を読まないので、既定の値を書く */
 .dg.is-rewind .dg-why, .dg.is-rewind .dg-cands, .devs.is-rewind .rd-stage, .night.is-rewind .posts, .night.is-rewind .night-time { opacity: 0; }
 .dg.is-snap *, .devs.is-snap .rd-stage, .devs.is-snap .rd-stage *, .night.is-snap * { transition: none !important; } /* lint-motion: ok 薄くして見えない間に最初の形へ戻す一瞬だけ、動きを切る */
 /* 広い画面では、字を左・スレッドを右に並べる */
@@ -471,7 +471,7 @@ h2 {
 .more-grid h3 { font-size: 15.5px; font-weight: 600; line-height: 1.45; color: var(--ink); }
 .more-grid p { font-size: 13.5px; line-height: 1.75; color: var(--ink-weak); word-break: auto-phrase; }
 
-/* /plus/ の委譲の絵（.v-deleg）。トップの .dg と名前が重なるので、.v-deleg の中に閉じる */
+/* /plus/ の委譲の絵（.v-deleg）。トップの .dg と名前が重なるので、.v-deleg の中に閉じる。動きはトップと同じ（loop.js が is-fill → is-decided を付け、くり返す） */
 .v-deleg { font-size: 13px; }
 .v-deleg .dg-head { display: flex; align-items: center; gap: 8px; white-space: nowrap; padding: 0 4px; font-size: inherit; color: inherit; }
 .v-deleg .dg-head b { font-weight: 600; }
@@ -497,12 +497,15 @@ h2 {
 .c-pct { font: 11.5px/1 var(--mono); text-align: right; }
 .c-pick .c-bar i { background: var(--line-blue); }
 .c-pick .c-pct { color: var(--ink); }
-.v-deleg.in .c-bar i { transform: scaleX(1); }
+.v-deleg.is-fill .c-bar i { transform: scaleX(1); }
 .v-deleg.is-decided .c-st { opacity: 1; }
 .v-deleg .c-skip, .v-deleg .c-next, .v-deleg .c-pick { transition: background .5s var(--ease), opacity .5s var(--ease), box-shadow .5s var(--ease); }
 .v-deleg.is-decided .c-skip, .v-deleg.is-decided .c-next { opacity: .55; }
 .v-deleg.is-decided .c-pick { background: #fff; box-shadow: var(--lift-s); }
 .v-deleg.is-decided .c-pick .c-st { color: var(--ink-strong); }
+/* くり返す（loop.js。トップの .dg と同じ）: 薄くする中身と、最初の形へ戻す一瞬だけ動きを切る範囲。is-decided より後に書く */
+.v-deleg.is-rewind .dg-head img, .v-deleg.is-rewind .dg-why, .v-deleg.is-rewind .dg-cands { opacity: 0; }
+.v-deleg.is-snap * { transition: none !important; } /* lint-motion: ok 薄くして見えない間に最初の形へ戻す一瞬だけ、動きを切る */
 
 /* /plus/ のホストの一覧を載せるスマホの面 */
 .phone {
