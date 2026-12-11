@@ -17,7 +17,10 @@ const forever = 'shell:' + JSON.stringify({ name: 'start', arguments: { command:
 
 const rig = await startRig({ tag: 'channels-work-marks', gates: true });
 try {
-  const { client, page } = rig;
+  const { client } = rig;
+  // 撮るときは 2 倍で描く（衛星は 1 倍だと小さくて読めない）
+  const page = shots ? await (await rig.browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, locale: 'ja-JP' })).newPage() : rig.page;
+  if (shots) page.on('pageerror', (e) => rig.pageErrors.push(e.message));
   const invoke = (op, args) => client.cmd('invoke', { op, args });
   const until = async (fn, label) => {
     const end = Date.now() + 30_000;
@@ -79,8 +82,6 @@ try {
     assert.equal(await has(`${scope(run.id)} .run.sat`), false, `${label}: 実行中だけのスレッドに衛星は出さない`);
   };
 
-  // 撮るときは 2 倍で描く（衛星は 1 倍だと小さくて読めない）
-  if (shots) await rig.cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 2, mobile: false });
   await page.goto(rig.url + '#pleiad/channels/channel/' + encodeURIComponent(channel.id));
   await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
   await page.locator('#chFeed .post').first().waitFor();
