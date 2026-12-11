@@ -16,6 +16,7 @@ import { readFrameRoute } from './frame-routes.mjs';
 import { openExternalLink } from './link-open.mjs';
 import { codeFenceMask } from './render.mjs';
 import { ATTACHMENT_LINE } from './timeline.mjs';
+import { PEOPLE_OFF, loadChannelPeople, personLookup, viewSides, whoIs } from './channels/channel-people.mjs';
 
 export { shortAddress };
 
@@ -59,6 +60,8 @@ const ports = {
   /** @type {(target: object) => boolean} 発言が手元の Pleiad のものか（ほかの PC の会話・チャンネルはリンクにしない） */ local: () => true,
   /** @type {(sessionId: string) => string | null} */ sessionTitle: () => null,
   /** @type {(backend: string) => string | null} */ agentName: () => null,
+  /** @type {() => string | null} ログインしている Plus の uid（チャンネルの人を読まないときの「あなた」。web/channels/post.mjs の getSelfPerson().uid と同じ） */
+  selfUid: () => null,
   /** @type {() => string | null} 今の Plus のワークスペースの id（Plus でなければ null） */ workspace: () => null,
   /** @type {null | ((at: { pageId: string, place: 'pc' | 'plus', hostId: string, sessionId: string | null }) => Promise<any>)} ページ 1 つ（本文つき） */
   readPage: null,
@@ -252,10 +255,17 @@ const referencesOf = (presents) => presents.map((p) => p?.reference).filter((r) 
 
 const initial = (name) => [...String(name ?? '').trim()][0] ?? '?';
 
-/** 投稿の書き手の名前と頭の字（web/channels/post.mjs の authorInfo と同じ言い方。読み込みの輪を作らないよう、ここに持つ） */
-function postAuthor(author, directory) {
+/**
+ * 投稿の書き手の名前と頭の字（web/channels/post.mjs の authorInfo と同じ言い方。読み込みの輪を作らないよう、ここに持つ）。
+ * 人は authorInfo と同じ決め方（channel-people.mjs の whoIs）: uid の無い投稿はホストのオーナー、「あなた」は画面の人だけ。名前は名簿の表示名
+ */
+function postAuthor(author, directory, people) {
   switch (author?.kind) {
-    case 'human': { const name = t('chat.refs.you'); return { name, avatar: initial(name) }; }
+    case 'human': {
+      const { uid, you } = whoIs(author.uid, viewSides(people, ports.selfUid()));
+      const name = you ? t('chat.refs.you') : personLookup(people)(uid)?.name || t('channels:feed.unknownPerson');
+      return { name, avatar: initial(name) };
+    }
     case 'bot': {
       const bot = directory.get(author.botId);
       const name = bot?.name ?? t('channels:feed.unknownBot');
@@ -314,8 +324,10 @@ async function readPost(ref) {
   if (!post) return { state: 'far', place: postPlace(channel, ref.threadId && ref.postId && ref.postId !== ref.threadId ? ref.threadId : null) };
   if (post.deletedAt) return { state: 'gone' };
   const presents = (post.presents ?? []).map((p) => withSession(p, post.turn?.sessionId));
+  // 人の投稿だけ、チャンネルの人（オーナー・画面の人・名簿の名前）を読む。人を読まないチャンネル・読めないときは PEOPLE_OFF（今の読み方）
+  const people = post.author?.kind === 'human' ? await loadChannelPeople({ invoke: ports.invoke }, channel) : PEOPLE_OFF;
   return {
-    state: 'ok', ...postAuthor(post.author, directory), at: post.at, chat: false, human: post.author?.kind === 'human',
+    state: 'ok', ...postAuthor(post.author, directory, people), at: post.at, chat: false, human: post.author?.kind === 'human',
     place: postPlace(channel, post.threadId),
     text: String(post.text ?? ''), attachments: post.attachments ?? [], presents, references: referencesOf(presents),
   };
