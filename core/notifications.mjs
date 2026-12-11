@@ -1,10 +1,12 @@
 // 通知の一覧（受信箱）。通知ボタンの面に出す「あなたに向けた出来事」を、サーバーの DB（notifications 表。core/db.mjs）に残す。
 //
-// 載せる種類は 4 つだけ:
+// 載せる種類は 5 つだけ:
 //   wait    … あなた待ち（承認・質問）。決着したら resolvedAt が付き、既読になる（「承認済み」と弱く出す）
 //   failed  … ターンの失敗
 //   done    … ターンの完了
 //   mention … 人以外の投稿の @あなた
+//   call    … チャンネルの通話が始まった（C6。dedupeKey は `call:<チャンネル>:<始まった時刻>:<受け手の uid | owner>`。投稿一覧の既読で既読になる）
+//   前の版は知らない種類の行も一覧に出す（add だけが種類を確かめる）。画面は @ の行の文で出し、記号は出さない（tests/unit/notification-call.mjs）
 // チャンネルの新着・投稿を残さなかったルーティンの実行・委譲の完了は載せない（脇の印・投稿の状態で見える）。
 //
 // 規則:
@@ -50,7 +52,7 @@ import { notificationTable, STANDING_PREFIX } from './db.mjs';
 import { POSTING_BOT_KINDS } from './channels/types.mjs';
 
 const DAY = 86_400_000;
-export const NOTIFICATION_KINDS = Object.freeze(['wait', 'failed', 'done', 'mention']);
+export const NOTIFICATION_KINDS = Object.freeze(['wait', 'failed', 'done', 'mention', 'call']);
 /** 未解決の待ちを除く、残す件数の上限（超えたら古い方から。既読を先に捨てる） */
 export const NOTIFICATION_MAX = 200;
 /** 残す期間（これより古い行は捨てる） */

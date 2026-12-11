@@ -1566,6 +1566,8 @@ const SUITES = [
   './unit/notification-inbox.mjs',
   './unit/notification-inbox-server.mjs',
   './unit/notification-inbox-ui.mjs',
+  // 通話の始まりの通知（C6）: 始めた人を除く 1 人 1 行・通知の 3 段・オーナーのベル・既読の元・前の版の読み方
+  './unit/notification-call.mjs',
   // 既読の元を 1 つに: 通知の既読 → 指す先・すべて既読・読むときの揃え・未読の決め方の検査（core/read-marks.mjs）
   './unit/read-marks.mjs',
   './unit/read-marks-server.mjs',

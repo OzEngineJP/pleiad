@@ -5,7 +5,7 @@ import { requestTodoReveal } from './todo-reveal.mjs';
 // 脇の頭（ロゴの右）のベル → 浮く面（広い幅はポップ、700px 以下は下からのシート）。サーバーの notifications.*（core/ops/notifications.mjs）を読む。
 //
 //   ベル … 未読があれば右上に件数。あなた待ちが（未読で）あれば ◆ を前に付ける。件数はベルの名前（aria-label）にも入れる
-//   面   … 絞り込み（すべて | あなた待ち | @あなた）と［すべて既読］。行 = 左に未読の青い丸・種類の記号（◆ あなた待ち・✕ 失敗・✓ 完了・@ メンション）・
+//   面   … 絞り込み（すべて | あなた待ち | @あなた）と［すべて既読］。行 = 左に未読の青い丸・種類の記号（◆ あなた待ち・✕ 失敗・✓ 完了・@ メンション・電話 通話の始まり）・
 //          1 行目に何が起きたか・2 行目に場所と時刻。決着したあなた待ちは ◇ と「承認済み」などを弱く出す。空は「新しい通知はありません」
 //   行を押す／Enter … 面を閉じ、通知先（会話とその発言、またはチャンネル・スレッド・投稿）を開く（open(target)。着いた発言・投稿の強調は開く側）
 //   キー … ベルで Enter → 面（一覧に焦点）、↑↓ で行、Home / End、Enter で飛ぶ、Esc で閉じてベルへ戻る。面の外を押しても閉じる
@@ -59,6 +59,9 @@ export function describeNotification(n, t, titleOf = () => '') {
     line = t(`inbox.line.${what}.${who ? 'named' : 'plain'}.${open ? 'open' : 'closed'}`, { name: who });
   } else if (n.kind === 'failed') {
     line = name ? t('inbox.line.failed.named', { name }) : title ? t('inbox.line.failed.titled', { title }) : t('inbox.line.failed.plain');
+  } else if (n.kind === 'call') {
+    // チャンネルの通話が始まった（C6）。押すとそのチャンネルを開く（頭の電話から入れる）
+    line = t('inbox.line.call');
   } else if (n.kind === 'done') {
     if (n.target?.channelId && n.target.channelId !== 'home') line = t('notify.completed');
     else line = title ? t('inbox.line.done.titled', { title }) : t('inbox.line.done.plain');

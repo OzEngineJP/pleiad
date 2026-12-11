@@ -1026,11 +1026,16 @@ const callRooms = createCallRooms({
     // 中身は相手の端末が作った SDP・候補で、ホストの秘密情報は入らない。伏せる処理を通すと SDP が壊れうるので通さない
     if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(P.eventFrame(event)));
   },
-  // 部屋の始まり・出た・終わり・共有: 書き起こしの声（出た人の声の接続を閉じる・スレッドを区切る・共有の印）
+  // 部屋の始まり・出た・終わり・共有: 書き起こしの声（出た人の声の接続を閉じる・スレッドを区切る・共有の印）と、始まりのベル（C6）
   onChange: (change) => {
     voiceHost.onCallRoomChange(change);
+    if (change.type === 'start') void notifyCallStart(change).catch((e) => console.log(`  call.bell_failed ${JSON.stringify({ error: String(e?.message ?? e).slice(0, 120) })}`));
   },
 });
+/** 通話の始まりをメンバーのベルへ（C6。始めた人を除く。チャンネルの people の通知の 3 段に従う。core/notification-sources.mjs の callStarted） */
+function notifyCallStart({ channelId, uid }) {
+  return inboxSources.callStarted({ channelId, uid: uid ?? null, at: Date.now() });
+}
 // 通話が見ている会話・スレッドのワークスペースへ、音声認識と読み上げを付ける（core/voice/billing.mjs）。
 // スレッドはチャンネルのワークスペース（会話は会話の workspaceId。記録が読めなければ unavailable で止める）
 const voiceBilling = createVoiceBilling({

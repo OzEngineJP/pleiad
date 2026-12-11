@@ -824,11 +824,11 @@ export function notificationTable(db) {
   ensureLateTables(db);
   /** kinds が空なら全部。['a','b'] → "AND kind IN (?,?)" */
   const kindClause = (kinds) => (kinds?.length ? ` AND kind IN (${kinds.map(() => '?').join(',')})` : '');
-  // 受け手（第 2 段 A4）。null = ホストのオーナー: ほかの人宛ての @ の行（kind 'mention' で data.recipientUid がある行）を除く。
+  // 受け手（第 2 段 A4）。null = ホストのオーナー: ほかの人宛ての @ の行・通話の始まりの行（kind 'mention'・'call' で data.recipientUid がある行）を除く。
   // uid = その人宛ての行だけ。オーナーの行の並び・数・既読は、人宛ての行が無い間は今までと同じ
   const recipientClause = (uid) => (uid
     ? { sql: " AND json_extract(data, '$.recipientUid') = ?", args: [uid] }
-    : { sql: " AND NOT (kind = 'mention' AND json_extract(data, '$.recipientUid') IS NOT NULL)", args: [] });
+    : { sql: " AND NOT (kind IN ('mention', 'call') AND json_extract(data, '$.recipientUid') IS NOT NULL)", args: [] });
   return {
     /** 入れる。dedupe_key が既にあれば入れずに false（同じ出来事を二重に載せない） */
     insert({ id, dedupeKey, kind, at, sessionId = null, channelId = null, readAt = null, data }) {
