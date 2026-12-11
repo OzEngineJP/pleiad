@@ -113,7 +113,7 @@
 .ts-status.working{color:var(--ink)}
 .ts-status.waiting{color:var(--ink-mark)}
 .ts-status.failed{color:var(--ink-strong);font-weight:700}
-.ts-mark{font-size:9px;line-height:1}
+.ts-marks{display:inline-flex;align-items:center;gap:2px;flex:none}   /* 脇の行と同じ部品（◆・弧・衛星・注意の三角） */
 .ts-files{flex:none;white-space:nowrap;color:var(--ink-weak)}
 /* 投稿の足（要約の行と状態の札）。札は状態なしでは出さない（web/ui/channels/ThreadFoot.tsx） */
 .post-foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;min-width:0}
@@ -378,8 +378,7 @@ button.bd-col-head{cursor:pointer}
 .bd-cwd{display:inline-flex;align-items:center;gap:3px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bd-cwd svg.i{width:12px;height:12px}
 .bd-n{display:inline-flex;align-items:center;gap:3px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.bd-mk{display:inline-grid;place-items:center;min-width:12px}
-.bd-mk.waiting{color:var(--ink-mark)}
+.bd-mk{display:inline-flex;align-items:center;gap:2px;min-width:12px}   /* 脇の行と同じ部品（◆・弧・衛星・注意の三角・青い丸）を並べる */
 .bd-mk .unread-mark{width:10px;height:10px}
 .bd-when{font-variant-numeric:tabular-nums;white-space:nowrap}
 .bd-more{position:absolute;top:6px;right:6px;display:grid;place-items:center;width:28px;height:28px;border-radius:var(--r-s);background:transparent;color:var(--ink-weak);cursor:pointer;opacity:0;

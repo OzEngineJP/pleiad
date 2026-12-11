@@ -11,6 +11,7 @@ import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 import { createSidebarThreads, threadOfRow } from '../../web/sidebar-threads.mjs';
 import { threadFolderItems } from '../../web/sidebar-thread-menu.mjs';
 import { sessionTitle } from '../../core/bots/sessions.mjs';
+import { t as tr } from '../../web/i18n.mjs';
 
 export const name = 'side-thread-status';
 export const title = '脇の木: 会話のドラッグ・スレッドのメニュー・畳み・待ち・フィルター';
@@ -337,13 +338,20 @@ export default async function (t) {
     const head = () => find(root, n => n.dataset.sideKey === 'chsec:c1')?.children[0];
     t.ok('チャンネルの行にスレッド・フォルダー・アーカイブの行を置かない',
       !rowOf(root, row.id) && !rowOf(root, other.id) && !find(root, n => n.classList.contains('channel-archive-head') || n.classList.contains('channel-folder')));
+    // あなた待ちの ◆ と、待ちを除いた一番強い動きの印を並べる（待ちが弧・衛星を隠さない）。
     // 走っている行が 1 つでも裏を待たないなら弧だけ。全部が裏を待つときに衛星（web/sidebar-marks.mjs）
-    for (const [removed, expected] of [[null, 'wait only'], ['waitingIds', 'run'], ['runningIds', 'run sat'], ['bgWaiting', 'unread-mark']]) {
+    for (const [removed, expected] of [[null, 'wait only,run'], ['waitingIds', 'run'], ['runningIds', 'run sat'], ['bgWaiting', 'unread-mark']]) {
       if (removed) watch[removed] = undefined;
       side.render([], watch);
       const marks = find(head(), n => n.classList.contains('channel-thread-mark')).children;
-      t.ok(`チャンネルの行に最優先の印を 1 つ出す (${expected})`, marks.length === 1 && marks[0].getAttribute('class') === expected, marks.map(m => m.getAttribute('class')).join());
+      const got = marks.map(m => m.getAttribute('class')).join();
+      t.ok(`チャンネルの行に ◆ と一番強い動きの印を出す (${expected})`, got === expected, got);
     }
+    side.render([], { threads: [{ ...row, stopped: { failed: true } }] });
+    const failed = find(head(), n => n.classList.contains('channel-thread-mark')).children;
+    t.ok('最後のターンが失敗したスレッドは、止まったと同じ注意の三角で、失敗と読む',
+      failed.length === 1 && failed[0].getAttribute('class') === 'warn-mark' && failed[0].getAttribute('aria-label') === tr('channels:feed.state.failed'),
+      failed.map(m => `${m.getAttribute('class')}:${m.getAttribute('aria-label')}`).join());
     head().onclick({ target: { closest: () => null } });
     t.ok('行のどこを押してもチャンネルを開く', opened.length === 1 && opened[0][0] === 'c1', JSON.stringify(opened));
     head().oncontextmenu({ preventDefault() {}, clientX: 0, clientY: 0 });
