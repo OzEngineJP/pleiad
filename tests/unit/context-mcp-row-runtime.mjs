@@ -176,6 +176,7 @@ export default async function (t) {
     const gBack = await press('shared', true), pBack2 = await pressAt('shared', true, placePath);
     t.ok('全体と place をそれぞれ戻すと、どちらも外す前の組へ戻る', gBack.source === 'was' && pBack2.source === 'was' && onIds(await sameAsScreen('全体と place を戻した後', 'shared')) === onIds(start), JSON.stringify([gBack.source, pBack2.source]));
   } finally {
+    setMcpOffLinker(null);
     await fs.rm(tmp, { recursive: true, force: true });
   }
 }

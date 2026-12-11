@@ -263,6 +263,9 @@ export const DATA_WRITES = [
     { name: 'remote/revoked.json', limit: '取り消した端末の鍵 1 つにつき 1 行。同じ鍵は 1 行にまとめる。ユーザーが取り消した数だけ', reason: '取り消した鍵の一覧。台帳やトークンが残っていても、この鍵は受けない' },
     { name: 'remote/plus-requests.json', limit: 'Plus のアカウント 1 つにつき、直近 1 時間に断った時刻（3 つまで）と止めている期限', reason: '公式の中継からの申し込みを続けて断ったときに止める数。再起動しても続ける' },
   ] },
+  { file: 'core/remote/shared-host-policy.mjs', sites: 1, targets: [
+    { name: 'shared-host.json（保存中は同じ場所の .<uuid>.tmp）', limit: '同意 1 件と、ワークスペースごとに作業フォルダー MAX_POLICY_FOLDERS=50・秘密情報 MAX_POLICY_SECRETS=200（どちらも id だけ）。ワークスペースは設定画面に出る Plus の組織の数で、通常は数個', reason: '設定の台帳。共有の同意と、組織に使わせるフォルダー・秘密情報の id。秘密の値は持たない' },
+  ] },
   { file: 'core/plus/config.mjs', sites: 1, targets: [
     { name: 'plus-config.json', limit: '固定（/v1/auth/config の応答の写し。秘密を含まない）', reason: 'Pleiad Plus の設定の写し。api に届かないときに使う。読めたときだけ書き直す' },
   ] },
