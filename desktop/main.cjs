@@ -706,8 +706,11 @@ async function boot() {
   }
   window.removeMenu();
   window.on('app-command', (event, command) => {
-    if (command === 'browser-backward') window.webContents.navigationHistory.goBack();
-    else if (command === 'browser-forward') window.webContents.navigationHistory.goForward();
+    const direction = command === 'browser-backward' ? 'back' : command === 'browser-forward' ? 'forward' : null;
+    if (!direction) return;
+    // 画面側の canBack/canForward（この起動で積んだ分だけ）を通す。webContents.navigationHistory だと読み直し前まで戻れる
+    const script = `window.dispatchEvent(new CustomEvent('pleiad:frame-nav', { detail: ${JSON.stringify(direction)} }))`;
+    void window.webContents.executeJavaScript(script).catch(() => {});
   });
   trust.register(window, { kind: 'local', origin });
   // 窓が OS の前面にあるかを画面へ知らせる（通知の「見ている」と在席の報告の基準。windowInFront と同じ）

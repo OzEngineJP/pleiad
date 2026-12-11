@@ -76,7 +76,7 @@ test('back from settings returns to the page route that was visible before setti
   const settings = {
     isOpen: () => settingsOpen,
     open: vi.fn(() => { settingsOpen = true; return true; }),
-    close: vi.fn(() => { settingsOpen = false; }),
+    close: vi.fn(() => { settingsOpen = false; throw new Error('sidebar redraw failed'); }),
   };
   const frame = setupFrame(store, {
     setSidebar: vi.fn(), getSettings: () => settings,

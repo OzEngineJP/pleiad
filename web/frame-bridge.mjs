@@ -125,8 +125,14 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     const settings = getSettings();
     if (!settings.isOpen()) return true;
     changing = true;
-    try { settings.close(); } finally { changing = false; }
-    return !settings.isOpen();
+    let redrawError = null;
+    try { settings.close(); } catch (error) { redrawError = error; } finally { changing = false; }
+    if (settings.isOpen()) {
+      if (redrawError) throw redrawError;
+      return false;
+    }
+    if (redrawError) console.error(redrawError);
+    return true;
   }
 
   function settingsChanged(id) {
@@ -197,7 +203,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   const hostRoute = (host, native) => ({ area: host, path: [native.area, ...native.path] });
   const embeddedRoute = route => nativeArea(route.path[0]) ? { area: route.path[0], path: route.path.slice(1) } : null;
 
-  async function applyHosted(route, target, { replace = false } = {}, revision) {
+  async function applyHosted(route, target, { replace = false, restorePosition = false } = {}, revision) {
     if (!closeSettings()) return false;
     const embedded = embeddedRoute(route);
     // 一覧だけ（右は今の画面のまま）
@@ -217,11 +223,11 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       selectedNative = nativeRoutes[shown.area] = shown;
       commit(hostRoute(route.area, shown), { replace: true });
     }
-    navHistory.restoreScroll(shown);
+    if (restorePosition) navHistory.restoreScroll(shown);
     return true;
   }
 
-  async function apply(requested, target, { replace = false } = {}) {
+  async function apply(requested, target, { replace = false, restorePosition: askedRestore = false } = {}) {
     // 古い呼び出しが渡す account の住所は、設定の Pleiad Plus のページへ読み替える
     let route = requested?.area === 'account' || requested?.area === 'settings' ? currentFrameRoute(requested) : requested;
     if (!route) return false;
@@ -230,7 +236,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     if (nativeArea(route.area) && hostedArea(host) && !target?.tabButton) route = hostRoute(host, route);
     const revision = ++routeRevision;
     const navigation = getNativeNavigation?.();
-    if (hostedArea(route.area)) return applyHosted(route, target, { replace }, revision);
+    const restorePosition = askedRestore || target?.restorePosition === true || target?.navHistory === true || Boolean(target?.tabButton);
+    if (hostedArea(route.area)) return applyHosted(route, target, { replace, restorePosition }, revision);
     if (!nativeArea(route.area)) navigation?.invalidate();
     if (settingsArea(route.area)) {
       // 契約があるとき、固定の「Pleiad Plus」の行（plus）は無い。アカウントのメニューの「設定」・古い住所は、契約の Plus の先頭の項目へ読み替える
@@ -242,7 +249,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       if (route.area === 'pages' && pagesClosed()) return false;
       if (!closeSettings()) return false;
       commit(route);
-      navHistory.restoreScroll(route);
+      if (restorePosition) navHistory.restoreScroll(route);
       return true;
     }
     // Plus のブラウザーは、会話・Channels に入るときにホストへつなぐ（画面は同じ入口の中で出す）
@@ -258,7 +265,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
         selectedNative = nativeRoutes[route.area] = shown;
         commit(shown, { replace: true });
       }
-      navHistory.restoreScroll(shown);
+      if (restorePosition) navHistory.restoreScroll(shown);
       return true;
     }
     const native = getNativeView();
@@ -275,7 +282,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     const revision = ++restoreRevision;
     restoring = true;
     try {
-      if (!await apply(route, target, options) && revision === restoreRevision) record(frame().route, true);
+      if (!await apply(route, target, { ...options, restorePosition: options?.restorePosition === true }) && revision === restoreRevision) record(frame().route, true);
     } finally {
       if (revision === restoreRevision) restoring = false;
     }
@@ -412,11 +419,20 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     if (!started) return;
     navHistory.notePopstate();
     const route = readFrameRoute(location.hash);
-    void restore(route, undefined, messageTarget(route, location.hash)).catch(console.error);
+    const target = messageTarget(route, location.hash);
+    void restore(route, { restorePosition: !target }, target).catch(console.error);
+  });
+  const goBack = () => { if (navHistory.canBack()) { history.back(); return true; } return false; };
+  const goForward = () => { if (navHistory.canForward()) { history.forward(); return true; } return false; };
+  window.addEventListener('pleiad:frame-nav', event => {
+    if (event?.detail === 'back') goBack();
+    else if (event?.detail === 'forward') goForward();
   });
 
   const frameApi = {
-    settingsChanged, ownsSettingBody, noteNative, listOpen, navigate, canGoBack: () => navHistory.canBack(), goBack: () => { if (navHistory.canBack()) { history.back(); return true; } return false; },
+    settingsChanged, ownsSettingBody, noteNative, listOpen, navigate,
+    canGoBack: () => navHistory.canBack(), goBack,
+    canGoForward: () => navHistory.canForward(), goForward,
     async openPlusBrowserSettings(section, kind, tenantId) {
       // 契約があり、その項目が開けるときは、別の画面へ移らず枠の中で開く。無い・開けないときは今までどおり。
       // 請求・組織の項目は、画面を読み込んだときに Plus が決めた組織に結び付き、ここから組織を替えられない。組織を名指しされたとき

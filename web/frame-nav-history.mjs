@@ -26,7 +26,11 @@ const ICONS = {
 
 const esc = value => String(value ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const routeKey = route => frameHash(route);
-const stateWithIndex = index => ({ ...(history.state && typeof history.state === 'object' ? history.state : {}), pleiadNavIndex: index });
+const stateWithIndex = (index, generation) => ({
+  ...(history.state && typeof history.state === 'object' ? history.state : {}),
+  pleiadNavIndex: index,
+  pleiadNavGeneration: generation,
+});
 
 function readStored() {
   try {
@@ -89,8 +93,10 @@ function paintShown(node, on) {
  * describeRoute(route) は { title, kind } を返す。kind は chat/channel/thread/page/settings/area。
  */
 export function createFrameNavHistory({ plusBrowser, describeRoute, navigate }) {
+  const mobileShell = globalThis.window?.plyRemote?.shell === 'mobile';
   const desktop = !plusBrowser && document.documentElement.classList.contains('desktop');
-  const buttonsVisible = !plusBrowser;
+  // Plus のブラウザーには画面内のボタンを出さない。モバイル版の殻はホストの画面なので、Plus の契約が乗っても ‹ を出す
+  const buttonsVisible = !plusBrowser || mobileShell;
   let entries = readStored();
   // 戻る・進むの列は起動ごとに空にする。読み直しで残ったブラウザーの履歴ではなく、この起動で積んだ場所だけを数える
   let index = 0;
@@ -101,9 +107,10 @@ export function createFrameNavHistory({ plusBrowser, describeRoute, navigate }) 
   let longPress = 0;
   const scrollMemory = new Map();
   let routePaintRevision = 0;
+  const navGeneration = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   const timeOf = () => Date.now();
 
-  try { history.replaceState(stateWithIndex(0), '', location.href); } catch { /* file:// などでは触らない */ }
+  try { history.replaceState(stateWithIndex(0, navGeneration), '', location.href); } catch { /* file:// などでは触らない */ }
 
   const host = document.createElement('div');
   host.id = 'frameNavHistory';
@@ -281,20 +288,26 @@ export function createFrameNavHistory({ plusBrowser, describeRoute, navigate }) 
   }
 
   function notePopstate() {
-    const got = Number.isInteger(history.state?.pleiadNavIndex) ? history.state.pleiadNavIndex : 0;
-    index = got;
-    max = Math.max(max, index);
+    const own = history.state?.pleiadNavGeneration === navGeneration && Number.isInteger(history.state?.pleiadNavIndex);
+    if (own) {
+      index = history.state.pleiadNavIndex;
+      max = Math.max(max, index);
+    } else {
+      // 読み直し前の履歴には、この起動の印が無い。そこへブラウザーの戻るで入っても、この起動の列をつなげない
+      index = 0;
+      max = 0;
+    }
     paint();
   }
 
   function writeHash(hash, replace = false) {
     if (location.hash === hash) return;
     try {
-      if (replace) history.replaceState(stateWithIndex(index), '', hash);
+      if (replace) history.replaceState(stateWithIndex(index, navGeneration), '', hash);
       else {
         index += 1;
         max = index;
-        history.pushState(stateWithIndex(index), '', hash);
+        history.pushState(stateWithIndex(index, navGeneration), '', hash);
       }
     } catch { /* history を触れない環境では画面だけ進める */ }
     paint();
