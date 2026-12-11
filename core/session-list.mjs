@@ -273,7 +273,12 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
         if (source.exhausted || enough()) return;
       }
       const before = source.depth;
-      try { await deepen(source); } catch { return; }
+      try { await deepen(source); } catch {
+        // 読めなかった深さは頼み直さない。読み切ったものとして扱い、画面が続きを頼み続けない（externalMore が false になる）。
+        // 読み込み済みの行とふだんの読み直しはそのまま。次に起動したときにまた古い方を読む
+        source.exhausted = true;
+        return;
+      }
       if (source.depth === before) return;
     }
   }

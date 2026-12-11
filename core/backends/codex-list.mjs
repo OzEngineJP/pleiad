@@ -1,6 +1,8 @@
 // thread/list includes previews that can approach 1 MB per row. Keep each
 // response below the holder's line limit, and retry the same cursor with fewer
 // rows if it still overflows. Never wait indefinitely for a discarded response.
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { LINE_OVERFLOW, HISTORY_TIMEOUT_MS } from './codex-history.mjs';
 
 // Remember an observed safe count per connection. The first request uses the
@@ -33,7 +35,8 @@ export async function listThreadsOfKinds(rpc, { sourceKinds, now = Date.now, ...
   }
 }
 
-export async function listThreads(rpc, { limit = 100, strict = false, ...params } = {}) {
+// until(row): その行を含むページまで読んで止める（前回の一覧と同じ行に届いたら、それより古い行は読み直さない。createThreadListMemo）
+export async function listThreads(rpc, { limit = 100, strict = false, until = null, ...params } = {}) {
   const rows = [];
   const seen = new Set();
   const cursors = new Set();
@@ -50,6 +53,7 @@ export async function listThreads(rpc, { limit = 100, strict = false, ...params 
       continue;
     }
     const before = rows.length;
+    let reached = false;
     if (strict && !Array.isArray(result?.data)) throw new Error('Invalid Codex thread list');
     for (const row of result?.data ?? []) {
       if (!row?.id || seen.has(row.id)) {
@@ -58,10 +62,11 @@ export async function listThreads(rpc, { limit = 100, strict = false, ...params 
       }
       seen.add(row.id);
       rows.push(row);
+      if (until?.(row)) reached = true;
       if (rows.length === limit) break;
     }
     cursor = result?.nextCursor ?? null;
-    if (!cursor || rows.length === limit) break;
+    if (!cursor || rows.length === limit || reached) break;
     if (cursors.has(cursor) || rows.length === before) {
       if (strict) throw new Error('Incomplete Codex thread list');
       break;
@@ -69,4 +74,90 @@ export async function listThreads(rpc, { limit = 100, strict = false, ...params 
     cursors.add(cursor);
   }
   return rows;
+}
+
+const ROLLOUT_ID = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$/i;
+
+async function signatureOf(file) {
+  try {
+    const st = await fs.stat(file);
+    return `${st.mtimeMs}:${st.size}`;
+  } catch (error) {
+    if (error?.code === 'ENOENT') return 'none';
+    throw error;
+  }
+}
+
+async function dirsOf(dir) {
+  try {
+    return (await fs.readdir(dir, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => path.join(dir, entry.name));
+  } catch (error) {
+    if (error?.code === 'ENOENT') return [];
+    throw error;
+  }
+}
+
+/**
+ * thread/list が読む rollout の今の形。files: thread の id -> ファイルの名前・更新時刻・大きさ、index: session_index.jsonl（会話の名前）の更新時刻・大きさ。
+ * rollout は home/sessions/年/月/日/rollout-…-<id>.jsonl[.zst]。読めなければ投げる（createThreadListMemo は覚えずに読む）
+ */
+export async function codexSessionsStamp(home) {
+  const files = new Map();
+  const days = [];
+  for (const year of await dirsOf(path.join(home, 'sessions'))) {
+    for (const month of await dirsOf(year)) days.push(...await dirsOf(month));
+  }
+  await Promise.all(days.map(async (day) => {
+    for (const name of await fs.readdir(day)) {
+      const id = ROLLOUT_ID.exec(name)?.[1];
+      if (!id) continue;
+      const sig = `${name}:${await signatureOf(path.join(day, name))}`;
+      files.set(id, files.has(id) ? `${files.get(id)}|${sig}` : sig);
+    }
+  }));
+  return { index: await signatureOf(path.join(home, 'session_index.jsonl')), files };
+}
+
+/**
+ * thread/list の結果を limit ごとに覚える。Codex は thread/list のたびに古い rollout まで開き直す（.zst は展開し直す）ので、
+ * 一覧の定期の照合（core/session-list.mjs）が毎回全部を頼むと、app-server が CPU とディスクを使い続ける。
+ * - stamp（codexSessionsStamp）が前と同じなら、頼まずに前の結果を返す
+ * - 動いた thread があるだけ（消えた thread が無く、名前の索引も同じ）なら、前の結果の動いていない行に届いたページで止めて、上に重ねる。
+ *   書き足された thread は updatedAt が新しく、動いていない行より上に並ぶので、それより下は前の結果のままでよい
+ * - 消えた thread がある・名前の索引が変わった・maxAgeMs 経った（戻した古い thread など、上の見方で拾えないものを拾い直す）ときは全部を読む
+ * load(until) は thread/list を読む（listThreads の until を渡す。null なら全部）。読めない・stamp が取れない・stamp に無い行があるときは覚えない
+ */
+export function createThreadListMemo({ stamp, maxAgeMs = 5 * 60_000, maxKeys = 3, now = Date.now } = {}) {
+  const entries = new Map();
+  return {
+    async get(limit, load) {
+      let next = null;
+      try { next = await stamp(); } catch { next = null; }
+      const startedAt = now();
+      const hit = entries.get(limit);
+      entries.delete(limit);
+      if (next === null) return load(null);
+      const usable = hit && startedAt - hit.at < maxAgeMs && hit.stamp.index === next.index
+        && [...hit.stamp.files.keys()].every(id => next.files.has(id));
+      let rows = null;
+      let at = startedAt;
+      if (usable) {
+        const listed = new Set(hit.rows.map(row => row.id));
+        const still = (row) => listed.has(row.id) && hit.stamp.files.get(row.id) === next.files.get(row.id);
+        const changed = next.files.size !== hit.stamp.files.size || [...next.files].some(([id, sig]) => hit.stamp.files.get(id) !== sig);
+        if (!changed) rows = hit.rows;
+        else {
+          const top = await load(still);
+          const seen = new Set(top.map(row => row.id));
+          rows = [...top, ...hit.rows.filter(row => !seen.has(row.id))].slice(0, limit);
+        }
+        at = hit.at;
+      } else rows = await load(null);
+      // stamp が見ていない行（rollout が別の場所にある・消えた）は、動いても気づけないので覚えない
+      if (rows.every(row => next.files.has(row.id))) entries.set(limit, { stamp: next, at, rows });
+      while (entries.size > maxKeys) entries.delete(entries.keys().next().value);
+      return rows;
+    },
+    clear() { entries.clear(); },
+  };
 }

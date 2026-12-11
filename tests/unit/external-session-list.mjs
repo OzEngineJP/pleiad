@@ -209,4 +209,23 @@ export default async function (t) {
   await racing.view.ensureAll();
   t.ok('途中で読み切れば、そこで止まる（700 件: 500 → 1000 の 1 回で終わり、間は空けない）',
     raced.asked.join() === '500,1000' && racedPauses.length === 0 && racing.view.externalMore(100_000) === false, `${raced.asked.join()} / ${racedPauses.length}`);
+
+  // ---- 古い方が読めない（深い読みが投げる）: 頼み直さない。前の版は読み切っていない扱いのまま externalMore が true で、
+  // 画面が一覧の終わりで 4 秒ごとに続きを頼み、そのたびに同じ深い読みをやり直した
+  const broken = fakeAgent('codex', manyRows);
+  const shallow = broken.listNativeSessions;
+  broken.listNativeSessions = async (limit) => {
+    if (limit > 500) { broken.asked.push(limit); throw new Error('Incomplete thread list'); }
+    return shallow(limit);
+  };
+  const failing = await build(broken);
+  await failing.view.ensureExternal(1000);
+  t.ok('深い読みが投げても、ensureExternal は投げずに終わる', broken.asked.join() === '500,1000', broken.asked.join());
+  t.ok('読めない深さがあれば、続きは無いものとして画面に頼ませない', failing.view.externalMore(1000) === false);
+  await failing.view.ensureExternal(1000);
+  await failing.view.ensureAll();
+  t.ok('読めなかった深さを頼み直さない（画面の読み足し・探すときの読み込みとも）', broken.asked.join() === '500,1000', broken.asked.join());
+  await failing.view.reconcile();
+  t.ok('ふだんの読み直し（500 件）は続け、読み込んだ行も残る', broken.asked.join() === '500,1000,500'
+    && failing.view.list({ externalLimit: 10_000 }).filter(external).length === 500, broken.asked.join());
 }

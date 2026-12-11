@@ -22,7 +22,7 @@ import { codexContextRpc } from './context-options.mjs';
 import { promptTitle } from '../prompt-title.mjs';
 import { CodexRpc as BaseCodexRpc } from './codex-rpc.mjs';
 import { configureCodexHeld, heldAppServer as heldForAccount, acquireHeldAppServer, acquireHeldTurnAppServer } from './codex-held.mjs';
-import { codexAccountKey, prepareCodexAccount, readCodexCredential, validateCodexAccount, codexAccountLoggedOut, markCodexLoggedOut } from './codex-accounts.mjs';
+import { codexAccountKey, codexDefaultHome, prepareCodexAccount, readCodexCredential, validateCodexAccount, codexAccountLoggedOut, markCodexLoggedOut } from './codex-accounts.mjs';
 import { ADOPT_TURN_MARK } from '../adopt.mjs';
 import { codexHooksState, codexListProblem } from '../hooks-plan.mjs';
 import { maskText } from '../hooks-config.mjs';
@@ -33,7 +33,7 @@ import { MAX_RESULT_CHARS, cutText } from "./shared.mjs";
 import { COMPUTER_CALL_TIMEOUT_SEC, codexComputerConfig, codexComputerName, computerFailed, computerPrompt, computerResult, computerToolInput, mcpText } from "./computer-delivery.mjs";
 import { readTurnRejections, rolloutPathOf, rolloutSize } from "./codex-rejections.mjs";
 import { readThread, readThreadTail } from "./codex-history.mjs";
-import { listThreadsOfKinds } from './codex-list.mjs';
+import { listThreadsOfKinds, createThreadListMemo, codexSessionsStamp } from './codex-list.mjs';
 import { createCodexOrigins } from '../external-origin.mjs';
 import { BROWSER_SERVER } from "../browser-bridge.mjs";
 import { CONTROL_SERVER } from "../ops/surfaces/mcp.mjs";
@@ -1116,9 +1116,11 @@ const LIST_SOURCE_KINDS = ['cli', 'vscode', 'exec', 'appServer', 'unknown'];
 const codexOrigins = createCodexOrigins();
 
 /** thread/list。sourceKinds を知らない版の app-server は、拒まれたら付けずにもう一度頼む（core/backends/codex-list.mjs） */
-function listCodexThreads({ limit, strict }) {
-  return listThreadsOfKinds(rpc, { limit, strict, sortDirection: "desc", sourceKinds: LIST_SOURCE_KINDS });
+function listCodexThreads({ limit, strict, until = null }) {
+  return listThreadsOfKinds(rpc, { limit, strict, until, sortDirection: "desc", sourceKinds: LIST_SOURCE_KINDS });
 }
+// 一覧の定期の照合が読み直さないよう、読んだ thread/list を rollout の形と一緒に覚える（core/backends/codex-list.mjs）
+const threadListMemo = createThreadListMemo({ stamp: () => codexSessionsStamp(codexDefaultHome()) });
 
 /** Thread -> バックエンド共通のセッション行。時刻は秒ではなく**ミリ秒**（スキーマの int64）。 */
 function toRow(t) {
@@ -2347,7 +2349,9 @@ const backend = {
   // Pleiad の外で作った会話を、一覧の読み込みの範囲を広げて読み足せる（core/session-list.mjs）
   listsExternal: true,
   async listSessions({ limit = 100, strict = false } = {}) {
-    const threads = await listCodexThreads({ limit, strict });
+    const threads = strict
+      ? await threadListMemo.get(limit, (until) => listCodexThreads({ limit, strict, until }))
+      : await listCodexThreads({ limit, strict });
     const rows = threads.map(toRow);
     // 作成元（外で作った・人が打たずに走った会話にだけ origin を付ける。Pleiad が作った会話は付けない）。読めなければ付けずに返す
     if (strict && threads.length) {
