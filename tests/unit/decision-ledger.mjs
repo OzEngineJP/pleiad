@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -283,12 +283,22 @@ export default function (t) {
       untraileredResult.stderr.includes('Decision: spec/host edit') &&
       untraileredResult.stderr.includes('Decision: policy/limits edit'),
       untraileredResult.stderr || untraileredResult.stdout);
-    const fixtureLint = join(cwd, 'scripts/lint-decisions.mjs');
-    write('scripts/lint-decisions.mjs', readFileSync(lint, 'utf8').replace(
-      'add6972317e59129bf512890f80c9e6207b88c0b', untraileredMerge));
-    const exemptResult = runLint(untraileredRange, fixtureLint);
-    t.ok('例外一覧にある merge commit は trailer の検査を飛ばす', exemptResult.status === 0, exemptResult.stderr || exemptResult.stdout);
-    copyFileSync(lint, fixtureLint);
+
+    // 両方の親が同じ仕様を別の所で変え、Git が自分で合わせた merge commit（GitHub の自動マージ）
+    limits.host.specBytes = 10000;
+    writeLimits();
+    const beforeCleanMerge = commit('Leave room for the spec\n\nDecision: policy/limits edit\nWhy: Both branches extend the spec.');
+    git('checkout', '-b', 'clean-side');
+    write(spec, mergedSpecification + '\n枝で現在の動きを補足する。\n');
+    commit('Extend spec on the branch\n\nDecision: spec/host edit\nWhy: The branch adds a behavior.');
+    git('checkout', 'main');
+    write(spec, mergedSpecification.replace('title: ホストの仕様', 'title: ホストの動きの仕様'));
+    commit('Retitle spec on main\n\nDecision: spec/host edit\nWhy: The title names the behavior.');
+    const cleanMerge = spawnSync('git', ['merge', '--no-ff', 'clean-side', '-m', 'Merge branch clean-side'], { cwd, encoding: 'utf8' });
+    t.ok('Git が自分で合わせただけの merge commit は、フックも trailer を要求しない', cleanMerge.status === 0, cleanMerge.stderr || cleanMerge.stdout);
+    expect('Git が自分で合わせただけの merge commit は、範囲の検査も親のコミットの trailer で足りる', null, '--range', beforeCleanMerge, 'HEAD');
+    git('commit', '--amend', '--no-verify', '-m', 'Merge branch clean-side\n\nDecision: spec/host edit\nWhy: Both edits are kept.');
+    expect('Git が自分で合わせた merge commit に、合わせたファイルの trailer を書いてもよい', null, '--range', beforeCleanMerge, 'HEAD');
 
     policy.allowedMarkdown.push('docs/notes.md');
     writePolicy();
