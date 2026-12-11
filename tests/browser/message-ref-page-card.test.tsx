@@ -44,6 +44,22 @@ const PAGE = {
   ],
   references: { attachments: { 'img-1': { mediaType: 'image/png', size: 100 } } },
 };
+const IMAGE_PAGE = {
+  id: 'pg-images', title: '画像のあるページ', kind: 'page',
+  blocks: [
+    { type: 'paragraph', content: [text('画像の前')] },
+    { type: 'image', attrs: { attachmentId: 'img-1' } },
+    { type: 'paragraph', content: [text('画像の間')] },
+    { type: 'image', attrs: { attachmentId: 'img-2' } },
+    { type: 'paragraph', content: [text('画像の後')] },
+    { type: 'image', attrs: { attachmentId: 'img-3' } },
+  ],
+  references: { attachments: {
+    'img-1': { mediaType: 'image/png', size: 100 },
+    'img-2': { mediaType: 'image/png', size: 100 },
+    'img-3': { mediaType: 'image/png', size: 100 },
+  } },
+};
 const CHECKS = {
   id: 'pg-checks', title: 'やること', kind: 'page',
   blocks: [
@@ -67,6 +83,7 @@ const WITH_LINK = {
 const refuse = (code: string) => Object.assign(new Error(code), { code });
 
 let readPage: ReturnType<typeof vi.fn>;
+let readAttachment: ReturnType<typeof vi.fn>;
 let openPage: ReturnType<typeof vi.fn>;
 let navigate: ReturnType<typeof vi.fn>;
 const pageUrl = (id: string) => `${location.origin}/#pleiad/pages/${id}`;
@@ -74,17 +91,21 @@ const pageUrl = (id: string) => `${location.origin}/#pleiad/pages/${id}`;
 function configure(extra: Record<string, unknown> = {}) {
   readPage = vi.fn(async ({ pageId }: { pageId: string }) => {
     if (pageId === 'pg-1') return PAGE;
+    if (pageId === 'pg-images') return IMAGE_PAGE;
     if (pageId === 'pg-checks') return CHECKS;
     if (pageId === 'pg-link') return WITH_LINK;
     if (pageId === 'pg-deny') throw refuse('FORBIDDEN');
     if (pageId === 'pg-flaky') throw refuse('RELAY_TIMEOUT');
     throw refuse('NOT_FOUND');
   });
+  readAttachment = vi.fn(async ({ attachmentId }: { attachmentId: string }) => ({
+    mediaType: 'image/png', bytes: attachmentId === 'img-2' ? 'aW1nMg' : attachmentId === 'img-3' ? 'aW1nMw' : 'iVBOR',
+  }));
   openPage = vi.fn();
   navigate = vi.fn();
   configureMessageRefs({
     local: () => true, workspace: () => null, viewHost: () => ({ hostId: 'local', sessionId: null }), hostName: () => null,
-    readPage, readAttachment: async () => ({ mediaType: 'image/png', bytes: 'iVBOR' }), pagesWorkspace: async () => null,
+    readPage, readAttachment, pagesWorkspace: async () => null,
     openPage, navigate, viewAddress: (mark: { uuid: string | null }) => ({ sessionId: 'sess-1', uuid: mark.uuid }),
     ...extra,
   });
@@ -128,8 +149,34 @@ test('ページのカードは画面に映るまで読まず、読み込み中�
   expect(host.querySelector('.page-ref .ref-body h1')?.textContent).toBe('目的');
   expect(host.querySelector('.page-ref .ref-body p')?.textContent).toBe('本文の一行目');
   expect(host.querySelector<HTMLImageElement>('.ref-thumb')?.src).toBe('data:image/png;base64,iVBOR');
-  expect(host.querySelector<HTMLImageElement>('.ref-inimg img')?.src).toBe('data:image/png;base64,iVBOR');
   expect(host.querySelector('.ref-time')).toBeNull();
+});
+
+test('たたんだ間は本文の画像を読まず、右の小さな画像だけを読む', async () => {
+  place('msg-ref-card', pageUrl('pg-images'));
+  show();
+  await screen.findByText('画像のあるページ');
+
+  expect(readAttachment).toHaveBeenCalledTimes(1);
+  expect(readAttachment).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: 'img-1' }));
+  expect(readAttachment).not.toHaveBeenCalledWith(expect.objectContaining({ attachmentId: 'img-2' }));
+  expect(readAttachment).not.toHaveBeenCalledWith(expect.objectContaining({ attachmentId: 'img-3' }));
+});
+
+test('開くと本文の画像を読む', async () => {
+  const host = place('msg-ref-card', pageUrl('pg-images'));
+  show();
+  await screen.findByText('画像のあるページ');
+  expect(readAttachment).not.toHaveBeenCalledWith(expect.objectContaining({ attachmentId: 'img-2' }));
+
+  readAttachment.mockClear();
+  fireEvent.click(host.querySelector<HTMLElement>('.fold-btn')!);
+  await vi.waitFor(() => expect(readAttachment).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: 'img-2' })));
+  await vi.waitFor(() => expect(readAttachment).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: 'img-3' })));
+  await vi.waitFor(() => expect(host.querySelector<HTMLImageElement>('.ref-inimg img[data-ref-image="img-2"]')?.src)
+    .toBe('data:image/png;base64,aW1nMg'));
+  await vi.waitFor(() => expect(host.querySelector<HTMLImageElement>('.ref-inimg img[data-ref-image="img-3"]')?.src)
+    .toBe('data:image/png;base64,aW1nMw'));
 });
 
 test('覚えているページは、映るのを待たずにすぐ出す', async () => {

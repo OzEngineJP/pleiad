@@ -86,6 +86,7 @@ export function configureMessageRefs(next) {
   Object.assign(ports, next);
   cache.clear();
   places.clear();
+  pageImages.clear();
   bots = null;
 }
 
@@ -223,6 +224,8 @@ export function backToChat() {
 
 /** @type {Map<string, { at: number, value?: object, promise: Promise<object> }>} */
 const cache = new Map();
+/** @type {Map<string, { at: number, value?: string | null, promise: Promise<string | null> }>} */
+const pageImages = new Map();
 /** @type {Map<string, { at: number, value?: string, promise: Promise<string> }>} */
 const places = new Map();
 /** @type {Promise<Map<string, object>> | null} */
@@ -589,7 +592,7 @@ export function pagePeek(doc) {
   return { peek, imageId: firstImage(doc?.blocks, doc?.references?.attachments) };
 }
 
-/** カードの右の小さな画像（data: の URL）。読めない・画像でない・大きすぎるときは null（画像の無いカードにする） */
+/** ページの画像（data: の URL）。読めない・画像でない・大きすぎるときは null（画像の無い置き場にする） */
 async function readThumb(at, attachmentId) {
   if (!attachmentId || !ports.readAttachment) return null;
   try {
@@ -612,6 +615,16 @@ export function pagePlaceOf(ref) {
   return { where, name: pagePlaceName(where, ref?.via), remote: Boolean(ref?.via) };
 }
 
+/** ページとその添付を読む宛先（ほかの PC の会話の中のページは、その PC 経由） */
+function pageReadTarget(ref) {
+  return {
+    pageId: ref.pageId,
+    place: ref.workspace ? 'plus' : 'pc',
+    hostId: ref.via?.hostId ?? LOCAL_HOST,
+    sessionId: ref.via?.sessionId ?? null,
+  };
+}
+
 async function readPageRef(ref) {
   if (!ref.here) return { state: 'ext', page: true, host: ref.host };
   if (ref.elsewhere) return { state: 'elsewhere', page: true, host: ref.host };
@@ -624,7 +637,7 @@ async function readPageRef(ref) {
   if (ref.via && !ref.via.sessionId) return { state: 'none' };
   if (!ports.readPage) return { state: 'none', retry: true };
   const { where, name: place } = pagePlaceOf(ref);
-  const at = { pageId: ref.pageId, place: where, hostId: ref.via?.hostId ?? LOCAL_HOST, sessionId: ref.via?.sessionId ?? null };
+  const at = pageReadTarget(ref);
   try {
     const doc = await ports.readPage(at);
     if (!doc?.id) return { state: 'gone', page: true };
@@ -634,13 +647,13 @@ async function readPageRef(ref) {
     const body = kind === 'database' ? { blocks: [], truncated: false } : pageBody(doc);
     const name = String(doc.title ?? '').trim()
       || t(kind === 'database' ? 'workspacePages.database.untitled' : 'workspacePages.actions.untitled');
-    const ids = [...new Set([imageId, ...imageIdsIn(body.blocks, doc?.references?.attachments)].filter(Boolean))];
-    const loaded = new Map(await Promise.all(ids.map(async (id) => [id, await readThumb(at, id)])));
-    const images = Object.fromEntries([...loaded].filter(([, url]) => Boolean(url)));
+    const imageIds = kind === 'database' ? [] : imageIdsIn(body.blocks, doc?.references?.attachments);
+    const image = imageId ? await readThumb(at, imageId) : null;
+    const images = imageId && image ? { [imageId]: image } : {};
     return {
       state: 'ok', page: true, kind, name, place, where,
-      peek, body: body.blocks, truncated: body.truncated, imageId,
-      image: imageId ? loaded.get(imageId) ?? null : null, images, view: Boolean(ref.via),
+      peek, body: body.blocks, truncated: body.truncated, imageId, imageIds,
+      image, images, view: Boolean(ref.via),
     };
   } catch (error) {
     const code = errorCode(error);
@@ -651,6 +664,11 @@ async function readPageRef(ref) {
     console.warn('[message-refs] could not read the linked page', code ?? error?.message ?? error);
     return { state: 'none', retry: true };
   }
+}
+
+/** ページの本文の画像 1 枚（同じページの同じ添付は 1 回だけ読み、カードと同じ 60 秒覚える） */
+export function resolvePageImage(ref, attachmentId) {
+  return remember(pageImages, `${ref.key}\nimage\n${attachmentId}`, () => readThumb(pageReadTarget(ref), attachmentId));
 }
 
 /** 見つからない・見られないの答えを札にする。番号の違うループバックは別の Pleiad かもしれないので、消えたとは言わない */

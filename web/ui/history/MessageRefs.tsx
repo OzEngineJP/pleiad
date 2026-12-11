@@ -11,10 +11,10 @@
 // ページへのリンクのカードは、同じ引用カードの形に、ページの印・題・置き場所・本文（4,000 字まで）・最初の画像を載せ、
 // 会話のカードと同じ畳み（web/fold.mjs）に入れる。開くと右の小さな画像を消し、画像を本文の中の元の位置に出す。
 // ページは画面に映ってから読む（覚えている中身は待たずに出す）
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { hostOf, registerRefPreview, subscribeWaits, toggleRefDetail, waitsSnapshot } from '../composer/waits-hub.mjs';
 import type { MountRoot } from '../entry';
-import { blocksToMarkdown, cachedMessageRef, knownPlace, pagePlaceOf, parseMessageLink, resolveMessageRef, resolvePlace, shortAddress, whenText } from '../../message-refs.mjs';
+import { blocksToMarkdown, cachedMessageRef, knownPlace, pagePlaceOf, parseMessageLink, resolveMessageRef, resolvePageImage, resolvePlace, shortAddress, whenText } from '../../message-refs.mjs';
 import { markdownPlainLine, renderAssistantMarkdown } from '../../render.mjs';
 import { paintChecklist } from '../../md-decorations.mjs';
 import { paintQuoteBody } from '../../quote-body.mjs';
@@ -48,8 +48,8 @@ export type RefValue = {
   page?: boolean; kind?: 'page' | 'row' | 'database'; where?: 'pc' | 'plus';
   /** ページの最初の数段と、右に出す最初の画像（data: の URL） */
   peek?: PeekEntry[]; image?: string | null;
-  /** ページの本文のブロック（4,000 字まで）と、続きがある印。images は本文の画像の data: URL（添付の id ごと） */
-  body?: Loose[]; truncated?: boolean; imageId?: string | null; images?: Record<string, string>;
+  /** ページの本文のブロック（4,000 字まで）と、続きがある印。imageIds は本文に出せる画像の添付、images は読み済みの data: URL（最初は右の小さな画像だけ） */
+  body?: Loose[]; truncated?: boolean; imageId?: string | null; imageIds?: string[]; images?: Record<string, string>;
   /** ほかの PC のページ（見るだけ。押しても開かない） */
   view?: boolean;
   /** 違うワークスペースのページで、今の画面のまま知らせる（デスクトップ版。住所は出さない） */
@@ -71,6 +71,7 @@ function foldKeyOf(host: HTMLElement, href: string) {
 const botIcon = botIconNode as (bot: unknown, className: string, variant?: number | null) => Node;
 const resolveRef = resolveMessageRef as (ref: Ref) => Entry<RefValue>;
 const resolveName = resolvePlace as (ref: Ref) => Entry<string | null>;
+const resolveImage = resolvePageImage as (ref: Ref, attachmentId: string) => Entry<string | null>;
 
 const X_PATH = '<path d="M6 6l12 12M18 6L6 18"/>';
 /** ボットの顔の大きさ（web/channels/bot-icon.mjs の 20 の形） */
@@ -251,28 +252,33 @@ function remeasure(host: HTMLElement, rest: HTMLElement, fold: Fold) {
 }
 
 /** 引用カードの本文を入れる共通の畳み。カードの字は畳んだままでも選べるよう、inert にしない */
-function RefFold({ foldKey, children }: { foldKey: () => string | null; children: React.ReactNode }) {
+function RefFold({ foldKey, children, onRevealChange }: { foldKey: () => string | null; children: React.ReactNode; onRevealChange?: (revealed: boolean) => void }) {
   const [fold, setFold] = useState<Fold | null>(null);
   const mount = useCallback((rest: HTMLDivElement | null) => {
     const host = rest?.parentElement;
     if (!rest || !host) return;
     // 測るのは自分で（共通の測りは、畳む動きの途中の高さを「収まる」と取り違えるため。見えるようになった時・中身の高さが変わった時に測る）
     const control = mountFold(host, rest, { inert: false });
+    const tell = () => onRevealChange?.(control.isOpen() || host.classList.contains('fold-fit'));
     const remember = control.subscribe(() => {
       const key = foldKey();
-      if (!key) return;
-      if (control.isOpen()) openFolds.set(key, true);
-      else openFolds.delete(key);
+      if (key) {
+        if (control.isOpen()) openFolds.set(key, true);
+        else openFolds.delete(key);
+      }
+      tell();
     });
     const key = foldKey();
     if (key && openFolds.has(key)) control.open(false);
     setFold(control);
+    const measure = () => { remeasure(host, rest, control); tell(); };
     const content = rest.firstElementChild;
-    const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(() => remeasure(host, rest, control)) : null;
+    const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
     watch?.observe(rest);
     if (content) watch?.observe(content);
+    measure();
     return () => { remember(); watch?.disconnect(); control.destroy(); };
-  }, [foldKey]);
+  }, [foldKey, onRevealChange]);
   return <div className="ref-text">
     <div className="ref-rest" ref={mount}>
       <div className="ref-content">{children}</div>
@@ -362,10 +368,42 @@ const escapeAttr = (text: unknown) => String(text ?? '').replace(/[&<>"']/g, (c)
 /**
  * ページの本文。ブロックを会話と同じ Markdown に直して同じ描き方（renderAssistantMarkdown。表・コード・✓/○ のチェックも同じ）で描く。
  * 画像は本文の中の元の位置に .ref-inimg で挟む（畳んだ間は高さ 0。開くと右の小さな画像と入れ替わる）。
+ * 読むのは開いた（・畳まずに出す）とき。読み終わるまでは同じ位置に場所を取る。
  * 画像で区切られた前後は別々に Markdown にする（表・箇条書きは画像をまたがない）
  */
-function PageBody({ value, foldKey }: { value: RefValue; foldKey: () => string | null }) {
+function PageBody({ value, foldKey, target }: { value: RefValue; foldKey: () => string | null; target: Ref }) {
   const body = useRef<HTMLDivElement>(null);
+  const [revealedFor, setRevealedFor] = useState<RefValue | null>(null);
+  const revealed = revealedFor === value;
+  const reveal = useCallback((yes: boolean) => { if (yes) setRevealedFor(value); }, [value]);
+  const baseImages = useMemo(() => {
+    const first = value.imageId && value.image ? { [value.imageId]: value.image } : {};
+    return { ...(value.images ?? {}), ...first };
+  }, [value]);
+  const [loadedState, setLoadedState] = useState<{ value: RefValue; images: Record<string, string | null> }>({ value, images: {} });
+  const loaded = useMemo(() => (loadedState.value === value ? loadedState.images : {}), [loadedState, value]);
+  const images = useMemo(() => ({ ...baseImages, ...loaded }), [baseImages, loaded]);
+  const requested = useRef<{ value: RefValue; ids: Set<string> } | null>(null);
+
+  useEffect(() => {
+    if (!revealed) return;
+    if (requested.current?.value !== value) requested.current = { value, ids: new Set() };
+    const done = requested.current.ids;
+    let live = true;
+    for (const id of value.imageIds ?? []) {
+      if (baseImages[id] || done.has(id)) continue;
+      done.add(id);
+      void resolveImage(target, id).promise.then((url) => {
+        if (!live) return;
+        setLoadedState((state) => {
+          const current = state.value === value ? state.images : {};
+          return { value, images: { ...current, [id]: url } };
+        });
+      });
+    }
+    return () => { live = false; };
+  }, [revealed, target, value, baseImages]);
+
   useLayoutEffect(() => {
     const node = body.current;
     if (!node) return;
@@ -376,17 +414,33 @@ function PageBody({ value, foldKey }: { value: RefValue; foldKey: () => string |
       html += renderAssistantMarkdown(blocksToMarkdown(run), []);
       run = [];
     };
+    const inlineIds = new Set(value.imageIds ?? []);
     for (const block of value.body ?? []) {
-      const image = block?.type === 'image' ? value.images?.[block?.attrs?.attachmentId] : null;
-      if (!image) { run.push(block); continue; }
+      const id = block?.type === 'image' ? block?.attrs?.attachmentId : null;
+      if (!id || !inlineIds.has(id)) { run.push(block); continue; }
       flush();
-      html += `<div class="ref-inimg"><div class="ref-inimg-in"><img src="${image}" alt="${escapeAttr(block?.attrs?.alt)}"></div></div>`;
+      const image = baseImages[id];
+      const src = image ? ` src="${escapeAttr(image)}"` : '';
+      html += `<div class="ref-inimg"><div class="ref-inimg-in"><img data-ref-image="${escapeAttr(id)}"${src} alt="${escapeAttr(block?.attrs?.alt)}"></div></div>`;
     }
     flush();
     node.innerHTML = html;
     paintChecklist(node);
-  }, [value]);
-  return <RefFold foldKey={foldKey}><div ref={body} className="ref-body md-content" /></RefFold>;
+  }, [value, baseImages]);
+
+  useLayoutEffect(() => {
+    const node = body.current;
+    if (!node) return;
+    for (const img of node.querySelectorAll<HTMLImageElement>('img[data-ref-image]')) {
+      const id = img.dataset.refImage ?? '';
+      if (!(id in images)) continue;
+      const image = images[id];
+      if (!image) { img.closest('.ref-inimg')?.remove(); continue; }
+      if (img.getAttribute('src') !== image) img.setAttribute('src', image);
+    }
+  }, [images, value]);
+
+  return <RefFold foldKey={foldKey} onRevealChange={reveal}><div ref={body} className="ref-body md-content" /></RefFold>;
 }
 
 /** ページへのリンクのカード。引用（押しても開かない。開くのはすぐ上の青いリンクの行）。本文は会話のカードと同じ畳みに入れる */
@@ -406,7 +460,7 @@ function PageCard({ target: ref, host, href }: { target: Ref; host: HTMLElement;
       <span className="ref-name">{value.name}</span>
       {value.place ? <PagePlace where={value.where} name={value.place} /> : null}
     </div>
-    {value.body?.length ? <PageBody value={value} foldKey={foldKey} /> : null}
+    {value.body?.length ? <PageBody value={value} foldKey={foldKey} target={ref} /> : null}
     {value.image ? <img className="ref-thumb" src={value.image} alt="" /> : null}
   </div>;
 }
