@@ -10,6 +10,7 @@ import { backendLogo, unreadMark } from '../side.mjs';
 import { paintUserBody, showAttachmentList, attachmentImageSrc, presentOf, attachedBodyHtml } from '../user-message.mjs';
 import { renderReactions, addReactionButton, threadFoot, personFace, getSelfPerson } from '../generated/react.mjs';
 import { clampPreview } from './preview-clamp.mjs';
+import { footTitle } from './foot-title.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist } from '../md-decorations.mjs';
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
@@ -286,7 +287,8 @@ export function liveNamesText(names) {
 }
 
 /**
- * 根の投稿の足元（web/ui/channels/ThreadFoot.tsx）: 返信の要約（未読の点・状態の字・添付の数）と状態の札。
+ * 根の投稿の足元（web/ui/channels/ThreadFoot.tsx）: 返信の要約（題・未読の点・状態の字・添付の数）と状態の札。
+ * 題は channels.threads の行で、1 行目から作る題と違うときだけ（web/channels/foot-title.mjs）。
  * 要約は返信のあるときだけ、札はスレッドに状態（状態なし・アーカイブ以外）があるときだけ。どちらも無ければ null
  */
 export function renderSummary(post, ctx) {
@@ -316,7 +318,7 @@ export function renderSummary(post, ctx) {
     status = { kind: 'last', when: whenText(s.lastAt), marks };
   }
   return threadFoot({
-    count, unread: row?.unread ? unreadMark() : null, files: row?.files ?? 0, status, chip,
+    count, title: footTitle(row), unread: row?.unread ? unreadMark() : null, files: row?.files ?? 0, status, chip,
     onOpen: () => ctx.actions.openThread(post),
     onChip: (button) => ctx.actions.chip?.(post, button),
   });
