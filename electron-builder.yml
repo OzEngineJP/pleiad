@@ -64,7 +64,8 @@ files:
   # 手元の npm install が置く build/Release/conpty（ビルド機のアーキテクチャの ConPTY DLL）も使わない。読むのは prebuilds だけ
   - "!node_modules/node-pty/build/**"
   # koffi（computer use の Win32 呼び出し）のネイティブ本体は node_modules/@koromix/koffi-<os>-<arch>/ にある。
-  # ビルド機の OS・CPU の分だけが npm ci で入るので、ほかの構成の分は元から入らない
+  # リリースの CI は Windows の両 CPU の分（koffi・sherpa-onnx）を足して入れるので、ほかの CPU の分は afterPack（scripts/pack-runtime.cjs）が消す
+  # （x64 のインストーラーに ARM64 の .dll を入れると NSIS が黙って落とし、無停止の更新の実行場所が組めなくなる）
   # koffi のビルド用の C++ のソース・ヘッダー・文書は実行に要らない。src/koffi/src は実行時に読む JS（static.cjs）なので残す
   - "!node_modules/koffi/{doc,vendor,lib}/**"
 win:

@@ -65,6 +65,55 @@ export async function smoke(root) {
   }
 }
 
+/** この runner の CPU のインストーラー（Pleiad-<版>-win-<cpu>.exe。無ければ両 CPU 入りの Pleiad-<版>-win.exe） */
+export async function windowsInstaller(directory, arch = process.arch) {
+  const names = (await fs.readdir(directory)).filter(name => /^Pleiad-.+\.exe$/.test(name));
+  const pick = names.find(name => name.endsWith(`-win-${arch}.exe`)) ?? names.find(name => name.endsWith('-win.exe'));
+  if (!pick) throw new Error(`No Windows installer for ${arch} in ${directory}`);
+  return path.join(directory, pick);
+}
+
+/**
+ * 無停止の更新（desktop/server-boot.cjs が実行場所から起こすサーバー）が、インストールした版で使えることを確かめる。
+ * win-unpacked は NSIS を通らないので、NSIS が黙って落とすファイル（新しい 7-Zip の ARM64 フィルターで固めた .dll など。scripts/pack-runtime.cjs）があっても見えない。
+ * 本物のインストーラーを黙って入れ（今の利用者として・一時のフォルダーへ）、起動のときと同じ desktop/runtime.cjs の install で実行場所を組み、
+ * その pleiad-node.exe が動くことまで見る。組めなければ（source-missing など）失敗する。
+ * 本物の appId で入れる（同じ PC の Pleiad の登録を書き換え、古い版を片付ける）ので、CI（GITHUB_ACTIONS）か PLEIAD_SMOKE_INSTALL=1 のときだけ走る
+ */
+export async function installedRuntimeSmoke(directory, { env = process.env } = {}) {
+  if (env.GITHUB_ACTIONS !== 'true' && env.PLEIAD_SMOKE_INSTALL !== '1') {
+    console.log('installed runtime: skipped (it installs Pleiad under the real app id; runs on CI, or set PLEIAD_SMOKE_INSTALL=1 on a disposable machine)');
+    return null;
+  }
+  const installer = await windowsInstaller(directory);
+  const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-installed-'));
+  let passed = false;
+  try {
+    const target = path.join(scratch, 'app');
+    // NSIS の /D= は最後に、引用符なしで渡す（空白があると読めない）
+    if (/\s/.test(target)) throw new Error(`installed runtime: the scratch path has a space: ${target}`);
+    await new Promise((resolve, reject) => {
+      const child = spawn(installer, ['/S', '/currentuser', `/D=${target}`], { windowsHide: true, windowsVerbatimArguments: true, stdio: 'ignore' });
+      const timer = setTimeout(() => { child.kill(); reject(new Error('installed runtime: the installer did not finish in 4 minutes')); }, 240000);
+      child.on('error', error => { clearTimeout(timer); reject(error); });
+      child.on('exit', code => { clearTimeout(timer); if (code === 0) resolve(); else reject(new Error(`installed runtime: ${path.basename(installer)} exited with ${code}`)); });
+    });
+    const resourcesDir = path.join(target, 'resources');
+    await fs.access(path.join(resourcesDir, 'app', 'manifest.json'));
+    const runtime = createRequire(import.meta.url)('../desktop/runtime.cjs');
+    let installed;
+    try { installed = await runtime.install({ root: path.join(scratch, 'runtime'), resourcesDir }); }
+    catch (error) { throw new Error(`installed runtime: the runtime location could not be prepared from ${path.basename(installer)} (the zero-downtime update would fall back to the utility process): ${error.code ?? ''} ${error.message}`); }
+    const version = execFileSync(installed.nodeExe, ['--version'], { encoding: 'utf8', windowsHide: true }).trim();
+    console.log(`installed runtime: ${path.basename(installer)} → ${installed.key} prepared (${installed.stats.files} files, ${installed.stats.ms} ms, node ${version})`);
+    passed = true;
+    return installed;
+  } finally {
+    if (passed) await fs.rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+    else console.error(`Installed runtime diagnostics retained in ${scratch}`);
+  }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [directory = 'dist-desktop'] = process.argv.slice(2);
   if (directory === '--source') {
@@ -72,4 +121,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   const roots = directory === '--source' ? [ROOT] : await packagedRoots(path.resolve(directory));
   for (const root of roots) await smoke(root);
+  if (directory !== '--source' && process.platform === 'win32') await installedRuntimeSmoke(path.resolve(directory));
 }
