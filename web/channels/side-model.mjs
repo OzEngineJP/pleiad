@@ -10,18 +10,34 @@ export function sideChannels(channels) {
 }
 
 /**
- * bot の今の状態。一覧の会話（state.sessions の `bot.botId`）と、走っている・あなたを待っている会話の印から決める
- * （bots.list の state は読んだ時点の写しで、ターンの始まり・終わりでは botsChanged が来ないため）。
- * その bot の会話が一覧に 1 つも無ければ、bots.list の state を使う。
+ * 脇の Bots の行（と左のアイコン列の点）に出す bot の状態の決め方の正本。画面の botState と、サーバーの bots.list の rowState
+ * （core/bots/service.mjs）が同じ決め方を使う。
+ * あなた待ちは、行を押すと開く DM の会話（DM のスレッドを含む）の待ちだけ。チャンネルのスレッド・ルーティンの会話の待ちは、
+ * そのチャンネル・スレッドの行が ◆ を出すので、bot の行に重ねない（開いても答えるものが無い行に ◆ を出さない）。DM の無い bot は待ちを出さない。
+ * 作業中は、渡した会話のどれかが走っていれば。
+ * @param {{ dmChannelId?: string|null }} bot
+ * @param {{ id: string, bot?: { channelId?: string|null } }[]} sessions その bot の会話
+ * @param {{ isRunning: (id: string) => boolean, isWaiting: (id: string) => boolean }} marks
+ * @returns {'idle'|'working'|'waiting'}
+ */
+export function botRowState(bot, sessions, { isRunning, isWaiting }) {
+  const dm = bot?.dmChannelId;
+  if (dm && sessions.some((s) => s?.bot?.channelId === dm && isWaiting(s.id))) return 'waiting';
+  return sessions.some((s) => isRunning(s.id)) ? 'working' : 'idle';
+}
+
+/**
+ * bot の行の今の状態。一覧の会話（state.sessions の `bot.botId`）と、走っている・あなたを待っている会話の印から botRowState で決める
+ * （bots.list の値は読んだ時点の写しで、ターンの始まり・終わりでは botsChanged が来ないため）。
+ * その bot の会話が一覧に 1 つも無ければ（ほかのホストの bot も）、bots.list の rowState（無い古いホストは state）を使う。
  * 作業中・あなた待ちでなく、使用量の上限で休んでいる（bots.list の restingUntil が先）なら 'resting'
  * @returns {'idle'|'working'|'waiting'|'resting'}
  */
 export function botState(bot, { sessions = [], runningIds = new Set(), waitingIds = new Set(), now = Date.now(), homeChannels = new Set() } = {}) {
   const all = sessions.filter((s) => s?.bot?.botId === bot.id);
   const mine = all.filter(s => !homeChannels.has(s.bot.channelId));
-  const state = !all.length ? (bot.state ?? 'idle')
-    : mine.some((s) => waitingIds.has(s.id)) ? 'waiting'
-    : mine.some((s) => runningIds.has(s.id)) ? 'working' : 'idle';
+  const state = !all.length ? (bot.rowState ?? bot.state ?? 'idle')
+    : botRowState(bot, mine, { isRunning: (id) => runningIds.has(id), isWaiting: (id) => waitingIds.has(id) });
   return state === 'idle' && Number(bot.restingUntil) > now ? 'resting' : state;
 }
 

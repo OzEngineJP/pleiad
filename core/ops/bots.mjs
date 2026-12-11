@@ -50,6 +50,8 @@ const botShape = {
 const botRow = z.object({
   ...botShape,
   state: z.enum(['idle', 'working', 'waiting']),
+  // 脇の Bots の行の状態（あなた待ちは DM の会話だけ。web/channels/side-model.mjs の botRowState）
+  rowState: z.enum(['idle', 'working', 'waiting']).optional(),
   deletion: z.object({ conversations: z.number(), routines: z.number(), blockedReason: z.string().nullable() }).optional(),
 });
 
