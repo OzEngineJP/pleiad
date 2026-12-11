@@ -3,6 +3,7 @@ import { messageMenuPlan, setupMessageMenu, COPIED_MS, aiReportUrl, CHILD_MENU }
 import { frameSize, pendingImageHtml, SLOW_MS } from "../../web/attachment-frame.mjs";
 import { revealFold } from "../../web/fold.mjs";
 import { postMenu, postFixes } from "../../web/channels/post-menu.mjs";
+import { viewSides } from "../../web/channels/channel-people.mjs";
 import { copyIcon, replyIcon, reactIcon, REPLY_PATH, REACT_PATHS, editIcon, editTextIcon } from "../../web/icons.mjs";
 import { PRESS_HINT, PRESS_HINT_END } from "../../web/long-press.mjs";
 
@@ -122,6 +123,16 @@ export default async function (t) {
   t.ok("組織のチャンネル: ほかの人の投稿・bot の投稿には置かない（自分の uid が分からなくても置かない）",
     [fixes({ author: { kind: 'human', uid: 'u2' } }, { workspaceId: 'w' }, false, 'u1'), fixes({ author: { kind: 'human', uid: 'u2' } }, { workspaceId: 'w' }),
       fixes(bot, { workspaceId: 'w' }, false, 'u1')].every((got) => got === none));
+  {
+    // uid の無い投稿はホストのオーナー（ownerUid）のもの: オーナーの画面は置き、メンバーの画面は置かない
+    const sides = viewSides;
+    const people = (viewerUid) => ({ enabled: true, people: [], candidates: [], canRemove: false, ownerUid: 'u1', viewerUid });
+    const fixOn = (post, s) => JSON.stringify(postFixes({ post, channel: { workspaceId: 'w' }, ...s }));
+    t.ok("組織のチャンネル: uid の無い投稿は、オーナーの画面だけ両方を置き、メンバーの画面には置かない",
+      fixOn(me, sides(people('u1'), 'u1')) === both && fixOn(me, sides(people('u2'), 'u2')) === none
+        && fixOn({ author: { kind: 'human', uid: 'u2' } }, sides(people('u2'), 'u2')) === both
+        && fixOn(me, sides({ enabled: false }, 'u1')) === both);
+  }
   t.ok("アーカイブ済み・読み取り専用・消えた投稿には置かない",
     [fixes(me, { archivedAt: 1 }), fixes(me, { workspaceId: 'w', archivedAt: 1 }, false, null), fixes(me, {}, true), fixes({ ...me, deletedAt: 1 }), JSON.stringify(postFixes({ post: null }))]
       .every((got) => got === none));

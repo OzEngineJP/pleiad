@@ -208,8 +208,14 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   };
   /** 走っている（または始めている）ターンの払い手。ターンが無ければ null */
   const liveActorOf = (sessionId) => (sessionId ? (active.get(sessionId)?.actor ?? starting.get(sessionId)?.actor ?? rt()?.turns?.get(sessionId)?.actor ?? null) : null);
-  /** ターンの投稿の `turn`。メンバーが呼んだターン（払い手がいる）は requesterUid にその人を載せる。払い手の無いターン（オーナー・古いデータ）は載せず、オーナーが呼んだものとして読む（A7） */
-  const turnOf = (botId, sessionId, run, actor) => ({ botId, sessionId, ...run, ...(actor?.uid ? { requesterUid: actor.uid } : {}) });
+  /**
+   * ターンの投稿の `turn`。requesterUid は呼んだ人（A7）: メンバーが呼んだターン（払い手がいる）はその人、ほかはホストのオーナー。
+   * オーナーが分からない（Plus でない）ときは載せない。requesterUid の無い投稿（古いデータ）は、画面がオーナーが呼んだものとして読む
+   */
+  const turnOf = (botId, sessionId, run, actor) => {
+    const requesterUid = actor?.uid ?? ownerUidOf();
+    return { botId, sessionId, ...run, ...(requesterUid ? { requesterUid } : {}) };
+  };
   const locale = () => host?.currentLocale?.() ?? 'ja';
   const getBot = (botId) => bots.get({ botId }).catch(() => null);
   const readSidecar = async (sessionId) => (sessionId ? (await host.store.get(sessionId).catch(() => null))?.bot ?? null : null);

@@ -12,7 +12,7 @@ vi.mock('../../web/generated/react.mjs', async (importOriginal) => {
   const entry = await import('../../web/ui/entry');
   return { ...await importOriginal<Record<string, unknown>>(), personFace: entry.personFace, getSelfPerson: entry.getSelfPerson };
 });
-const { authorInfo, fillPost } = await import('../../web/channels/post.mjs');
+const { authorInfo, fillPost, requesterLabel, mentionName } = await import('../../web/channels/post.mjs');
 const { t } = await import('../../web/i18n.mjs');
 const { personFace: mountPersonFace } = await import('../../web/ui/entry');
 
@@ -177,6 +177,48 @@ test('bot のターンの投稿: 宣言 OFF・個人のチャンネル・自分�
   const people = { enabled: true, people: [{ uid: 'u1' }, { uid: 'u2' }], candidates: [], canRemove: false };
   expect(kinds(paint(post({ kind: 'human', uid: 'u2' }), ctx({ people: () => people })))).toBe(0);
   expect(kinds(paint({ ...post({ kind: 'bot', botId: 'b_owl' }), text: '返事' }, ctx({ people: () => people })))).toBe(0);
+});
+
+// ホストのオーナー u1（梅子）とメンバー u2（竹子）の組織のチャンネル。viewerUid はサーバー（channels.people）が決めたこの画面の人
+const orgPeople = (viewerUid: string) => ({ enabled: true, people: [{ uid: 'u1', name: '梅子' }, { uid: 'u2', name: '竹子' }], candidates: [], canRemove: false, ownerUid: 'u1', viewerUid });
+const orgCtx = (viewerUid: string) => {
+  const people = orgPeople(viewerUid);
+  return ctx({ people: () => people, person: (uid: string) => people.people.find(p => p.uid === uid) ?? null });
+};
+const ownerTurn = (turn: object) => ({ ...post({ kind: 'bot', botId: 'b_owl' }, 'p_t'), state: 'done', turn: { botId: 'b_owl', sessionId: 's1', ...turn } });
+
+test('オーナーの画面: uid の無い投稿・オーナーの uid は「あなた」、メンバーは名簿の名前。requesterUid の無いターンは「あなたの依頼」', () => {
+  act(() => setSelfPerson({ uid: 'u1', name: '梅子', url }));
+  const c = orgCtx('u1');
+  for (const author of [{ kind: 'human' }, { kind: 'human', uid: 'u1' }]) expect(authorInfo(author, c)).toMatchObject({ name: '梅子', you: true, uid: 'u1' });
+  expect(authorInfo({ kind: 'human', uid: 'u2' }, c)).toMatchObject({ name: '竹子', you: false, uid: 'u2' });
+  expect(requesterLabel(ownerTurn({}), c)).toBe(t('channels:feed.requestedByYou'));
+  expect(requesterLabel(ownerTurn({ requesterUid: 'u1' }), c)).toBe(t('channels:feed.requestedByYou'));
+  expect(requesterLabel(ownerTurn({ requesterUid: 'u2' }), c)).toBe(t('channels:feed.requestedBy', { name: '竹子' }));
+  expect(mentionName(c, 'you')).toBe(t('channels:feed.you'));
+  expect(paint(post({ kind: 'human' }), c).classList.contains('mine')).toBe(true);
+  // オーナーだけのチャンネル: オーナーの uid を載せたターンにも札を出さない（今の画面のまま）
+  const alone = { ...orgPeople('u1'), people: [{ uid: 'u1', name: '梅子' }] };
+  expect(requesterLabel(ownerTurn({ requesterUid: 'u1' }), ctx({ people: () => alone }))).toBe('');
+});
+
+test('メンバーの画面: uid の無い投稿・requesterUid の無いターンはホストのオーナーの名前。「あなた」は自分の uid だけ', () => {
+  act(() => setSelfPerson({ uid: 'u2', name: '竹子', url }));
+  const c = orgCtx('u2');
+  for (const author of [{ kind: 'human' }, { kind: 'human', uid: 'u1' }]) expect(authorInfo(author, c)).toMatchObject({ name: '梅子', you: false, uid: 'u1' });
+  expect(authorInfo({ kind: 'human', uid: 'u2' }, c)).toMatchObject({ name: '竹子', you: true });
+  expect(requesterLabel(ownerTurn({}), c)).toBe(t('channels:feed.requestedBy', { name: '梅子' }));
+  expect(requesterLabel(ownerTurn({ requesterUid: 'u1' }), c)).toBe(t('channels:feed.requestedBy', { name: '梅子' }));
+  expect(requesterLabel(ownerTurn({ requesterUid: 'u2' }), c)).toBe(t('channels:feed.requestedByYou'));
+  // @ のオーナーの印（'you'）は、本文に書かれたオーナーの名前に色を付ける
+  expect(mentionName(c, 'you')).toBe('梅子');
+  const row = paint(post({ kind: 'human' }), c);
+  expect(row.querySelector('.post-name')!.textContent).toBe('梅子');
+  expect(row.classList.contains('mine')).toBe(false);
+  // この画面でログインしていなくても、サーバーが決めた画面の人（viewerUid）で読む
+  act(() => setSelfPerson({}));
+  expect(authorInfo({ kind: 'human' }, c)).toMatchObject({ name: '梅子', you: false });
+  expect(requesterLabel(ownerTurn({}), c)).toBe(t('channels:feed.requestedBy', { name: '梅子' }));
 });
 
 test('投稿を描き直しても、人の顔は同じ器（読んだ画像を捨てない）', () => {

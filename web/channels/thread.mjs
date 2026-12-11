@@ -25,7 +25,7 @@ import { threadDraftKey } from './ch-attach-model.mjs';
 import { ARCHIVE_STATUS } from './thread-statuses.mjs';
 import { openEmojiPicker } from '../emoji-picker.mjs';
 import { postMenu, postFixes, setupPostMenu, menuPoint } from './post-menu.mjs';
-import { PEOPLE_OFF, loadChannelPeople, peopleKey, personLookup, blockPeopleOf, mentionCandidates } from './channel-people.mjs';
+import { PEOPLE_OFF, loadChannelPeople, peopleKey, personLookup, blockPeopleOf, mentionCandidates, viewSides } from './channel-people.mjs';
 import { announce } from '../message-actions.mjs';
 import { replyExcerpt } from './reply-excerpt.mjs';
 import { makeBranchRow } from '../branch-view.mjs';
@@ -1367,7 +1367,7 @@ export function createThread(host) {
     const received = p.author?.kind === 'human' && (S.channel?.kind === 'dm' || Object.keys(S.thread?.sessions ?? {}).length > 0);
     const had = (emoji) => (p.reactions?.[emoji] ?? []).some((a) => a.kind === 'human');
     // 編集（その場で直す）・削除（承認済み 2026-12-11。組織のチャンネルには置かない）
-    const fix = postFixes({ post: p, channel: S.channel, readOnly: threadReadOnly(), selfUid: getSelfPerson().uid });
+    const fix = postFixes({ post: p, channel: S.channel, readOnly: threadReadOnly(), ...viewSides(S.people, getSelfPerson().uid) });
     const { items, title, opts } = postMenu({
       post: p, t, name: authorInfo(p.author, ctx).name, time: node?.querySelector('.post-when')?.textContent ?? '',
       copyButton: postTool(node, 'copy') ?? null, channelId: S.channelId,
@@ -1483,7 +1483,7 @@ export function createThread(host) {
   /** その場で直す投稿の見立て。直せない（消えた・組織のチャンネル・読み取り専用）なら null */
   function saveTarget(id) {
     const p = S.index.get(id);
-    if (!postFixes({ post: p, channel: S.channel, readOnly: threadReadOnly(), selfUid: getSelfPerson().uid }).edit) return null;
+    if (!postFixes({ post: p, channel: S.channel, readOnly: threadReadOnly(), ...viewSides(S.people, getSelfPerson().uid) }).edit) return null;
     if (told.id !== id) readTold(id);
     return { time: whenText(p.at), tail: saveTail(told.names) };
   }

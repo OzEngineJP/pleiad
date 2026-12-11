@@ -578,11 +578,14 @@ export const channelOps = [
       people: z.array(z.object({ uid: z.string(), name: z.string().nullable(), addedBy: z.string().nullable(), addedAt: z.number() })),
       candidates: z.array(z.object({ uid: z.string(), name: z.string().nullable() })),
       canRemove: z.boolean(),
+      // ホストのオーナー（uid の無い投稿・requesterUid の無いターンの人）と、この画面の人（メンバーはその人、オーナーはオーナー）。Plus でなければ null
+      ownerUid: z.string().nullable(),
+      viewerUid: z.string().nullable(),
     }),
     surfaces: { ui: true, mcp: false, cli: false },
     // 組織のチャンネルの人と、招ける人（組織の名簿。名前だけでメールは出さない）。宣言が OFF・個人のチャンネルは enabled: false で名簿を読まない
     handler: async (ctx, args) => run(ctx, async () => {
-      const off = { enabled: false, people: [], candidates: [], canRemove: false };
+      const off = { enabled: false, people: [], candidates: [], canRemove: false, ownerUid: null, viewerUid: null };
       const scope = await channelPeopleScope(ctx, args.channelId);
       if (!scope) return off;
       const { channel, roster, me, role, ownerUid } = scope;
@@ -591,7 +594,7 @@ export const channelOps = [
         .map((p) => ({ uid: p.uid, name: roster.get(p.uid)?.name ?? null, addedBy: p.addedBy ?? null, addedAt: p.addedAt ?? 0 }));
       const inside = new Set(people.map((p) => p.uid));
       const candidates = [...roster].filter(([uid]) => !inside.has(uid)).map(([uid, p]) => ({ uid, name: p.name ?? null }));
-      return { enabled: true, people, candidates, canRemove: canRemovePeople(channel, { uid: me, ownerUid, role }) };
+      return { enabled: true, people, candidates, canRemove: canRemovePeople(channel, { uid: me, ownerUid, role }), ownerUid, viewerUid: me ?? null };
     }),
   }),
   defineOp({
