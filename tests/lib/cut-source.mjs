@@ -3,8 +3,6 @@
 // 筋への置き方などは web/conversation-view.mjs の createConversationView の中にある（-3・6-4・6-5）。字下げされているので、閉じの `}` は関数の行と同じ字下げで探す。
 // 字下げが無い関数（client.mjs の最上位）では今までと同じ切り方になる。
 import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
 /** web/ の相対パスのソースを、改行を LF にして読む */
@@ -40,22 +38,6 @@ export function readClient() {
     return file.slice(start + open.length, end).replace(/^ {2}/gm, "");
   });
   return `${merged}\n${functions.join("\n")}`;
-}
-
-/**
- * 画面の枠の配線（web/client-wire/frame.mjs）が戻る・進むの履歴へ渡す describeRoute（場所の題と種類を今の画面から読む関数）を切り出して作る。
- * 配線は generated の入口を読むので丸ごとは読み込めない。中で使う名前（app・frameHash・settingsPages・t）は呼ぶ側が渡し、document はその場のものを読む
- */
-export function wiredDescribeRoute(scope) {
-  // vitest（Vite）は new URL(`…${変数}`, import.meta.url) を書き換えるので、ここは場所を自分で組む
-  const file = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web/client-wire/frame.mjs");
-  const source = fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n");
-  const head = "describeRoute: (route) => {";
-  const start = source.indexOf(head);
-  const end = source.indexOf("\n    },\n", start);
-  if (start < 0 || end < 0) throw new Error("web/client-wire/frame.mjs に describeRoute が無い");
-  const names = Object.keys(scope);
-  return new Function(...names, `return ${source.slice(start + "describeRoute: ".length, end + "\n    }".length)};`)(...names.map(name => scope[name]));
 }
 
 /** web/live-turn.mjs（進行中のターンの描画）のソース */
