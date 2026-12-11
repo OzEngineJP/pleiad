@@ -208,6 +208,60 @@
     <p class="sr" aria-live="polite"></p>
   </section>
 
+  <!-- 料金。#pricing は利用規約と特定商取引法の表記から飛んでくる。数字は有料の利用条件の表（月額・クレジット・保存容量）と合わせる -->
+  <section class="price" aria-labelledby="pricing">
+    <div class="price-head">
+      <p class="f-kicker" data-i18n="pl.priceKicker">料金</p>
+      <h2 id="pricing" data-i18n="pl.priceH">月額とクレジット</h2>
+      <p class="f-sub" data-i18n="pl.priceSub">料金は米ドルです。AI を使った分は、クレジットの残高から引かれます</p>
+    </div>
+    <ul class="price-plans">
+      <li>
+        <h3 data-i18n="pl.pPersonal">個人の Plus</h3>
+        <p class="price-amt"><b>$7</b><span data-i18n="pl.perMonth">／月</span></p>
+        <p class="price-tax" data-i18n="pl.taxShort">税抜。日本は消費税なし</p>
+        <p class="price-get" data-i18n="pl.pPersonalGet">毎月 7&nbsp;クレジット付き</p>
+      </li>
+      <li>
+        <h3 data-i18n="pl.pSeat">組織の席</h3>
+        <p class="price-amt"><b>$7</b><span data-i18n="pl.perSeat">／席・月</span></p>
+        <p class="price-tax" data-i18n="pl.taxShort">税抜。日本は消費税なし</p>
+        <p class="price-get" data-i18n="pl.pSeatGet">席ごとに毎月 7&nbsp;クレジット付き</p>
+        <p class="price-cond" data-i18n="pl.pSeatCond">1〜20&nbsp;席</p>
+      </li>
+      <li>
+        <h3 data-i18n="pl.pOrg">組織の月額</h3>
+        <p class="price-amt"><b>$20</b><span data-i18n="pl.perMonth">／月</span></p>
+        <p class="price-tax" data-i18n="pl.taxShort">税抜。日本は消費税なし</p>
+        <p class="price-get" data-i18n="pl.pOrgGet">毎月 20&nbsp;クレジット付き</p>
+        <p class="price-cond" data-i18n="pl.pOrgCond">席の料金（$7&nbsp;×&nbsp;人数）と合わせて払う</p>
+      </li>
+    </ul>
+    <p class="price-note" data-i18n="pl.priceNote">毎月付くクレジットは、その請求期間の終わりに失効し、次の期間へ繰り越しません</p>
+    <dl class="price-rules">
+      <div>
+        <dt data-i18n="pl.rCreditT">クレジット</dt>
+        <dd data-i18n="pl.rCredit">1&nbsp;クレジットは US$1 です。AI のモデルを使った分（会話、任せる先の判断、通話の声など）は、そのモデルの API の費用（米ドル）の 2&nbsp;倍を、クレジットで引きます</dd>
+      </div>
+      <div>
+        <dt data-i18n="pl.rTopupT">買い足し</dt>
+        <dd data-i18n="pl.rTopup">1&nbsp;クレジット $1 で、5&nbsp;クレジット（$5）から 1&nbsp;クレジット単位で買えます。買った日から 6&nbsp;か月で失効します。毎月付く分を先に使い、買い足した分は期限の近いものから使います</dd>
+      </div>
+      <div>
+        <dt data-i18n="pl.rAutoT">自動の買い足し</dt>
+        <dd data-i18n="pl.rAuto">残高が決めた額を下回ったら、決めた額のクレジットを、登録したカードで自動で買い足します。請求期間ごとの上限も決められます</dd>
+      </div>
+      <div>
+        <dt data-i18n="pl.rStorageT">保存容量</dt>
+        <dd data-i18n="pl.rStorage">ページの添付とクラウドのホストの保存データを合わせて、1&nbsp;人 1&nbsp;GB（10&nbsp;億バイト）です。10&nbsp;GB ごとに $2／月で足せます（クレジットは使いません）。足せるのは 1&nbsp;人 50&nbsp;GB まで、組織は席の数&nbsp;×&nbsp;50&nbsp;GB までです</dd>
+      </div>
+      <div>
+        <dt data-i18n="pl.rTaxT">税と通貨</dt>
+        <dd data-i18n="pl.rTax">料金は米ドルで表示し、米ドルで請求します。当社は適格請求書発行事業者の登録をしていないため、適格請求書は発行しません。日本からの購入にも消費税を加算せず、表示の金額をそのまま請求します。日本以外の国・地域からの購入にも当社は税を加算しません。その国・地域の法令で購入者が自ら納める税がある場合は、購入者が負担します。米ドル以外の通貨のカードで支払うときの換算と手数料は、カード会社の定めによります</dd>
+      </div>
+    </dl>
+  </section>
+
   <section class="faq">
     <div>
       <p class="f-kicker" data-i18n="pl.faqKicker">よくある質問</p>
