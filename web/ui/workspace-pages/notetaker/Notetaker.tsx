@@ -187,14 +187,20 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
     const delta = last.getBoundingClientRect().bottom - limit;
     if (delta > 0) scroller.scrollBy({ top: delta, behavior });
   }
+  // listener は付けたままにして、呼ぶたびに今の描画の measure を使う（毎秒の描画で付け外ししない）
+  const measureRef = useRef(measure);
+  measureRef.current = measure;
   useEffect(() => {
     if (tab !== 'transcript') return;
-    const onScroll = () => measure();
-    document.addEventListener('scroll', onScroll, true);
-    addEventListener('resize', onScroll);
-    measure();
-    return () => { document.removeEventListener('scroll', onScroll, true); removeEventListener('resize', onScroll); };
-  });
+    const onChange = () => measureRef.current();
+    document.addEventListener('scroll', onChange, true);
+    addEventListener('resize', onChange);
+    // 行が増える・欄の高さが変わるなど、送らずに形だけ変わったときも測り直す
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(onChange) : null;
+    if (body.current) observer?.observe(body.current);
+    onChange();
+    return () => { document.removeEventListener('scroll', onChange, true); removeEventListener('resize', onChange); observer?.disconnect(); };
+  }, [tab, recording]);
   const partialText = panel.partials.map(row => row.text).join('\n');
   // 新しい行が届いたら、いちばん新しい行を見ていたときだけ送る（上を読んでいる間は動かさない。欄と書いている字は動かない）
   useLayoutEffect(() => {
