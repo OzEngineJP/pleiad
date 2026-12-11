@@ -13,6 +13,7 @@ import { avatarVersionOf, browserAvatarActions } from './plus-avatar.mjs';
 import { validDisplayName } from './plus-profile.mjs';
 import { settingsPages } from './frame-settings.mjs';
 import { createFirstScreen } from './plus-first-screen.mjs';
+import { createFrameNavHistory } from './frame-nav-history.mjs';
 
 const byId = id => document.getElementById(id);
 const settingsArea = area => area === 'settings';
@@ -26,7 +27,7 @@ const messageTarget = (route, hash) => {
   return route.area === 'chats' ? { uuid: id } : { postId: id };
 };
 
-export function setupFrame(store, { setSidebar, getSettings, getNativeView, getNativeNavigation, plusBrowser, enterHost, beforeSignOut, loadPlusNavigation }) {
+export function setupFrame(store, { setSidebar, getSettings, getNativeView, getNativeNavigation, plusBrowser, enterHost, beforeSignOut, loadPlusNavigation, describeRoute = null }) {
   const root = document.documentElement;
   const body = document.body;
   const narrow = matchMedia('(max-width:700px)');
@@ -81,17 +82,27 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     return row ? !byId(row[1]).hidden : Boolean(entry);
   };
 
+  const navHistory = createFrameNavHistory({
+    plusBrowser,
+    describeRoute,
+    navigate: (route, target) => navigate(route, target),
+  });
+
   function record(route, replace = false) {
     if (!started || (!replace && restoring) || (location.hash && !readFrameRoute(location.hash))) return;
-    const hash = frameHash(route);
-    if (location.hash !== hash) history[replace ? 'replaceState' : 'pushState'](history.state, '', hash);
+    navHistory.writeHash(frameHash(route), replace);
   }
 
   function commit(route, { replace = false } = {}) {
     if (plusBrowser) firstScreen.remember(route);
-    if (frameHash(route) !== frameHash(frame().route)) update({ route });
+    const leaving = frame().route;
+    if (frameHash(route) !== frameHash(leaving)) {
+      navHistory.captureScroll(leaving);
+      update({ route });
+    }
     paintOutlets();
     record(route, replace);
+    navHistory.noteRoute(route);
   }
 
   function paintOutlets() {
@@ -206,6 +217,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       selectedNative = nativeRoutes[shown.area] = shown;
       commit(hostRoute(route.area, shown), { replace: true });
     }
+    navHistory.restoreScroll(shown);
     return true;
   }
 
@@ -230,6 +242,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       if (route.area === 'pages' && pagesClosed()) return false;
       if (!closeSettings()) return false;
       commit(route);
+      navHistory.restoreScroll(route);
       return true;
     }
     // Plus のブラウザーは、会話・Channels に入るときにホストへつなぐ（画面は同じ入口の中で出す）
@@ -245,6 +258,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
         selectedNative = nativeRoutes[route.area] = shown;
         commit(shown, { replace: true });
       }
+      navHistory.restoreScroll(shown);
       return true;
     }
     const native = getNativeView();
@@ -396,12 +410,13 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   });
   window.addEventListener('popstate', () => {
     if (!started) return;
+    navHistory.notePopstate();
     const route = readFrameRoute(location.hash);
     void restore(route, undefined, messageTarget(route, location.hash)).catch(console.error);
   });
 
   const frameApi = {
-    settingsChanged, ownsSettingBody, noteNative, listOpen, navigate,
+    settingsChanged, ownsSettingBody, noteNative, listOpen, navigate, canGoBack: () => navHistory.canBack(), goBack: () => { if (navHistory.canBack()) { history.back(); return true; } return false; },
     async openPlusBrowserSettings(section, kind, tenantId) {
       // 契約があり、その項目が開けるときは、別の画面へ移らず枠の中で開く。無い・開けないときは今までどおり。
       // 請求・組織の項目は、画面を読み込んだときに Plus が決めた組織に結び付き、ここから組織を替えられない。組織を名指しされたとき

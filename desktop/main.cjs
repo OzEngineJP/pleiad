@@ -705,6 +705,10 @@ async function boot() {
       relaunchCommand: `"${process.execPath}"`, relaunchDisplayName: 'Pleiad' });
   }
   window.removeMenu();
+  window.on('app-command', (event, command) => {
+    if (command === 'browser-backward') window.webContents.navigationHistory.goBack();
+    else if (command === 'browser-forward') window.webContents.navigationHistory.goForward();
+  });
   trust.register(window, { kind: 'local', origin });
   // 窓が OS の前面にあるかを画面へ知らせる（通知の「見ている」と在席の報告の基準。windowInFront と同じ）
   windowFrontWatch = watchWindowFront(window, { foreground: foregroundWindow });

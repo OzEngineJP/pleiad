@@ -68,3 +68,27 @@ test('a settings address that arrives while settings are open moves to the new r
   window.dispatchEvent(new PopStateEvent('popstate'));
   await vi.waitFor(() => expect(route(store)).toEqual({ area: 'settings', path: ['remote'] }));
 });
+
+test('back from settings returns to the page route that was visible before settings', async () => {
+  const store = createUiStore();
+  store.setState(({ frame }) => ({ frame: { ...frame, areas: [{ id: 'pages', label: 'Pages', icon: null }] as never, pagesReady: true } }));
+  let settingsOpen = false;
+  const settings = {
+    isOpen: () => settingsOpen,
+    open: vi.fn(() => { settingsOpen = true; return true; }),
+    close: vi.fn(() => { settingsOpen = false; }),
+  };
+  const frame = setupFrame(store, {
+    setSidebar: vi.fn(), getSettings: () => settings,
+    plusBrowser: null, loadPlusNavigation: vi.fn(async () => undefined),
+  } as never);
+  frame.startLocal();
+  await frame.navigate({ area: 'pages', path: ['p_public'] } as never);
+  await frame.navigate({ area: 'settings', path: ['remote'] } as never);
+  await vi.waitFor(() => expect(route(store)).toEqual({ area: 'settings', path: ['remote'] }));
+  expect(location.hash).toBe('#pleiad/settings/remote');
+  history.replaceState(null, '', '#pleiad/pages/p_public');
+  window.dispatchEvent(new PopStateEvent('popstate'));
+  await vi.waitFor(() => expect(route(store)).toEqual({ area: 'pages', path: ['p_public'] }));
+  expect(settings.close).toHaveBeenCalled();
+});

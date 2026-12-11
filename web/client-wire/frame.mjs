@@ -17,6 +17,7 @@ import { t, fmt, lang } from '../i18n.mjs';
 import { createClientConnectionStatus } from '../connection-status.mjs';
 import { desktopHost, openExternalLink } from '../link-open.mjs';
 import { configureMessageRefs, noteRoute } from '../message-refs.mjs';
+import { settingsPages } from '../frame-settings.mjs';
 import { app } from '../client-app.mjs';
 
 const LOCAL_HOST = 'local';
@@ -115,6 +116,26 @@ export function wireFrame() {
   app.frame = setupFrame(app.uiStore, { setSidebar: open => app.setSidebar(open), getSettings: () => app.onboarding,
     plusBrowser: app.plusBrowser, enterHost: () => app.connect(), beforeSignOut: app.plusHost ? () => app.plusHost.clearHostCaches() : undefined,
     getNativeNavigation: () => app.nativeNavigation,
+    describeRoute: (route) => {
+      if (route.area === 'chats') {
+        const session = route.path[0] ? app.state?.sessions?.find((row) => row.id === route.path[0]) : null;
+        return { kind: 'chat', title: session?.title || t('app.nav.kind.chat') };
+      }
+      if (route.area === 'channels') {
+        const kind = route.path[2] ? 'thread' : 'channel';
+        const title = document.getElementById('channelsPageTitle')?.textContent?.trim();
+        // i18n-dynamic: app.nav.kind.
+        return { kind, title: title && title !== t('channels:side.tabs.channels') ? title : t(`app.nav.kind.${kind}`) };
+      }
+      if (route.area === 'settings') {
+        const entry = app.uiStore.getState().frame.settings.find((row) => row.id === route.path[0]);
+        const fixed = settingsPages.find((row) => row[0] === route.path[0]);
+        return { kind: 'settings', title: entry?.label || (fixed ? t(fixed[3]) : t('app.nav.kind.settings')) };
+      }
+      if (route.area === 'pages') return { kind: 'page', title: document.querySelector('#appAreaView .wp-top strong')?.textContent?.trim() || t('app.nav.kind.page') };
+      const area = app.uiStore.getState().frame.areas.find((row) => row.id === route.area);
+      return { kind: 'area', title: area?.label || t('app.nav.kind.area') };
+    },
     loadPlusNavigation: desktopHost() ? () => app.requestHost('plusSettingsLink', { section: 'navigation' }) : undefined });
   registerWorkspacePages(app.uiStore, t, app.plusBrowser ? async () => {
     const { createPlusWorkspaceReader, deletionScheduled } = await import('../generated/workspace.mjs');
