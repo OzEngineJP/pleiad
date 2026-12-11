@@ -4,6 +4,12 @@ import { OverlayContainer, useOverlay, type OverlayOpener } from './useOverlay';
 import './overlays.css';
 
 export type OverlayAnchor = { x: number; y: number; alignRight?: boolean; beside?: HTMLElement };
+
+export function OverlayPortal({ container, children }: { container?: HTMLElement | null; children: ReactNode }) {
+  const inherited = useContext(OverlayContainer);
+  return createPortal(children, container ?? inherited ?? document.body);
+}
+
 type Props = {
   ref?: RefObject<HTMLDivElement | null>;
   id?: string;
@@ -27,7 +33,6 @@ type Props = {
 
 export function Popover({ ref: forwardedRef, id, label, anchor, onClose, opener, container, within, initialFocus,
   dismissOutside, focusOnOpen, className = 'pop', role = 'region', onKeyDown, onPointerEnter, onPointerLeave, onFocus, children }: Props) {
-  const inherited = useContext(OverlayContainer);
   const ref = useRef<HTMLDivElement>(null);
   useImperativeHandle(forwardedRef, () => ref.current!, []);
   useOverlay(ref, onClose, opener, initialFocus, dismissOutside, focusOnOpen);
@@ -67,7 +72,7 @@ export function Popover({ ref: forwardedRef, id, label, anchor, onClose, opener,
     if (within?.trackFor) animation = requestAnimationFrame(follow);
     return () => { observer?.disconnect(); window.removeEventListener('resize', position); if (animation) cancelAnimationFrame(animation); };
   }, [anchor.x, anchor.y, anchor.alignRight, anchor.beside, within]);
-  return createPortal(<div ref={ref} id={id} className={`${className} shared-popover`} tabIndex={-1}
+  return <OverlayPortal container={container}><div ref={ref} id={id} className={`${className} shared-popover`} tabIndex={-1}
     role={role} aria-label={label} onKeyDown={onKeyDown} onFocus={onFocus}
-    onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}>{children}</div>, container ?? inherited ?? document.body);
+    onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}>{children}</div></OverlayPortal>;
 }

@@ -195,7 +195,7 @@ async page => {
   // ---- @ の補完
   await input.click();
   await page.keyboard.type('お願い@');
-  const list = page.locator('#chFeedComposer .mention-list');
+  const list = page.locator('#chFeedMentions');
   await list.waitFor({ state: 'visible' });
   let labels = await list.locator('li[role=option] .lbl').allTextContents();
   check(labels.join(',') === 'here,everyone,Owl,Lynx,Kit,あなた', 'typing @ lists here, everyone, the member bots and you');

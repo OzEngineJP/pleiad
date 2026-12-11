@@ -1,8 +1,8 @@
 // 入力欄の「@」の補完（bot とメンバー）。web/slash-skills.mjs の「/」の補完と同じ判定・同じキー・同じ面で作る。
 // キー: ↑↓ で選び、Enter / Tab / クリックで確定、Esc で閉じる。Ctrl+Enter は送信のまま（keydown が false を返す）。
 // 確定すると `@名前 ` まで入り、続けて本文を打てる。判定は mention-model.mjs。
-// 一覧（ul.mention-list）は入力欄の箱の中の左端のすぐ上に出る（位置は web/channels-feed.css。PR #710）。ul は早くから置き、入力欄の配線は attach で後から足す。
-import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+// 一覧（ul.mention-list）は入力欄の箱の左端のすぐ上に出る。履歴や丸い入力欄の重なり・切り取りに入らないよう、浮く層（body）に置いて箱に合わせる。ul は早くから置き、入力欄の配線は attach で後から足す。
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties, RefObject } from 'react';
 import type { MountRoot } from '../entry';
 import { botColorVar as colorVar } from '../../channels/bot-icon.mjs';
@@ -10,6 +10,7 @@ import { flushSync } from 'react-dom';
 import { isComposingKey } from '../../keyboard.mjs';
 import { t } from '../../i18n.mjs';
 import { BackendMark } from '../composer/AgentCard';
+import { OverlayPortal } from '../components/Popover';
 import { BotFace } from './BotFace';
 import { filterCandidates as filter, mentionToken as token } from './mention-model.mjs';
 
@@ -29,7 +30,37 @@ type State = {
   idPrefix: string;
   backendLabel: (backend: string) => string;
   pick: (index: number) => void;
+  anchor: HTMLElement | null;
 };
+
+function frameOf(anchor: HTMLElement): CSSProperties {
+  const r = anchor.getBoundingClientRect();
+  const narrow = window.matchMedia?.('(max-width:700px)').matches;
+  const width = Math.min(r.width, window.innerWidth - r.left);
+  return { left: r.left, bottom: window.innerHeight - r.top + 6, maxWidth: width, ...(narrow ? { width, minWidth: 0 } : { minWidth: Math.min(260, width) }) };
+}
+
+function useFrame(anchor: HTMLElement | null, open: boolean, paints: number) {
+  const [frame, setFrame] = useState<CSSProperties>({});
+  useLayoutEffect(() => {
+    if (!open || !anchor) return;
+    const update = () => setFrame((prev) => {
+      const next = frameOf(anchor);
+      return prev.left === next.left && prev.bottom === next.bottom && prev.width === next.width && prev.minWidth === next.minWidth && prev.maxWidth === next.maxWidth ? prev : next;
+    });
+    update();
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null;
+    observer?.observe(anchor);
+    window.addEventListener('resize', update);
+    document.addEventListener('scroll', update, true);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', update);
+      document.removeEventListener('scroll', update, true);
+    };
+  }, [anchor, open, paints]);
+  return frame;
+}
 
 function Item({ c, index, state, activeRef }: { c: Candidate; index: number; state: State; activeRef: RefObject<HTMLLIElement | null> }) {
   const on = index === state.active;
@@ -50,15 +81,16 @@ function Item({ c, index, state, activeRef }: { c: Candidate; index: number; sta
 function MentionUl({ id, label, store, listRef }: { id: string; label: string; store: Store; listRef: (node: HTMLUListElement | null) => void }) {
   const state = useSyncExternalStore(store.subscribe, store.get);
   const active = useRef<HTMLLIElement | null>(null);
+  const frame = useFrame(state.anchor, state.open, state.paints);
   useLayoutEffect(() => {
     if (state.open) active.current?.scrollIntoView?.({ block: 'nearest' });
   }, [state.open, state.paints]);
-  return <ul id={id} ref={listRef} className="mention-list" role="listbox" aria-label={label} hidden={!state.open}>
+  return <OverlayPortal><ul id={id} ref={listRef} className="mention-list" role="listbox" aria-label={label} hidden={!state.open} style={frame}>
     {state.open && <>
       <li className="head" role="presentation">{t('channels:feed.mention.head')}</li>
       {state.items.map((c, i) => <Item key={c.id} c={c} index={i} state={state} activeRef={active} />)}
     </>}
-  </ul>;
+  </ul></OverlayPortal>;
 }
 
 type Store = { get: () => State; subscribe: (fn: () => void) => () => void };
@@ -83,7 +115,7 @@ export type MentionAttach = {
 
 /** 候補の ul を root に描く。ul（list）はすぐ使える。入力欄との配線は attach で足す */
 export function mountMentionList(root: ReturnType<MountRoot>, { id, label }: MentionListOptions) {
-  let state: State = { open: false, items: [], active: 0, paints: 0, idPrefix: 'mention', backendLabel: (b) => b, pick: () => {} };
+  let state: State = { open: false, items: [], active: 0, paints: 0, idPrefix: 'mention', backendLabel: (b) => b, pick: () => {}, anchor: null };
   const listeners = new Set<() => void>();
   const store: Store = { get: () => state, subscribe: (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; } };
   let list!: HTMLUListElement;
@@ -106,7 +138,7 @@ export function mountMentionList(root: ReturnType<MountRoot>, { id, label }: Men
     };
 
     const paint = () => {
-      set({ open: true, items, active, paints: state.paints + 1, idPrefix, backendLabel, pick: commit });
+      set({ open: true, items, active, paints: state.paints + 1, idPrefix, backendLabel, pick: commit, anchor: (input.closest('.cbox') ?? input) as HTMLElement });
       input.setAttribute('aria-activedescendant', `${idPrefix}-option-${active}`);
     };
 

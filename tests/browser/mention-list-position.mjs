@@ -1,5 +1,5 @@
-// 入力欄の「@」の候補（.mention-list）が、入力欄の箱（.cbox）の左端のすぐ上に出ることを本物の Chrome で測る。
-// 直した不具合: 候補が入力欄の form の左端（広い画面では箱から数百 px 離れた画面の端）に出ていた（web/channels-feed.css・web/ui/channels/ChannelComposer.tsx）。
+// 入力欄の「@」の候補（.mention-list）が、入力欄の箱（.cbox）の左端のすぐ上に隠れずに出て、マウスとキーで選べることを本物の Chrome で確かめる。
+// 直した不具合: 候補が箱から離れていた位置ずれ、箱の重なり・切り取りで隠れること、マウスで選べないこと（web/channels-feed.css・web/ui/channels/MentionList.tsx）。
 // 流れの入力欄（#chFeed…）・スレッドの入力欄（#th…）を、1800・1280・360 幅で、添付（入力欄の中の札）がある時とない時に測る。
 // 実行: node tests/browser/mention-list-position.mjs（先に npm run build:web。PW_CORE・PW_CHROMIUM は child-modal-rig.mjs に従う）
 //   SHOTS=<フォルダー> を付けると、場面ごとの画面を撮る
@@ -46,9 +46,49 @@ for (const viewport of [{ width: 1800, height: 900 }, { width: 1280, height: 800
       assert.ok(l.right <= c.right + 1, `${label}: 候補は入力欄の箱の右端を越えない（候補 ${l.right} / 箱 ${c.right}）`);
       assert.ok(l.bottom <= c.top && c.top - l.bottom <= 8, `${label}: 候補は入力欄の箱のすぐ上（箱の上端 ${c.top} / 候補の下端 ${l.bottom}）`);
       assert.ok(l.left >= 0 && l.top >= 0 && l.right <= box.width, `${label}: 候補は画面の中に収まる`);
+      const hits = await page.evaluate((prefix) => {
+        const list = document.getElementById(`${prefix}Mentions`);
+        const r = list.getBoundingClientRect();
+        return [[r.left + 8, r.top + 2], [r.left + 30, (r.top + r.bottom) / 2], [r.right - 8, r.bottom - 2]]
+          .map(([x, y]) => list.contains(document.elementFromPoint(x, y)));
+      }, prefix);
+      assert.ok(hits.every(Boolean), `${label}: 候補の上端・真ん中・下端がほかの部品に隠れない`);
       if (shots) await page.screenshot({ path: path.join(shots, `mention-${prefix}-${scene}-${viewport.width}.png`) });
-      await page.keyboard.press('Escape');
-      await list.waitFor({ state: 'hidden' });
+      if (viewport.width !== 1280) {
+        await page.keyboard.press('Escape');
+        await list.waitFor({ state: 'hidden' });
+        results.push(label);
+        return;
+      }
+
+      const reopen = async () => {
+        await prompt.focus();
+        await page.keyboard.press('Control+A');
+        await page.keyboard.press('Delete');
+        await page.keyboard.insertText('@');
+        await list.waitFor({ state: 'visible' });
+      };
+      const value = () => prompt.evaluate((node) => String(node.value ?? node.textContent ?? ''));
+      const chosen = async (name) => {
+        const text = await value();
+        assert.ok(text.includes(`@${name}`), `${label}: @${name} が入る（${JSON.stringify(text)}）`);
+        await list.waitFor({ state: 'hidden' });
+      };
+
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');
+      await chosen('Owl');
+      await reopen();
+      await page.keyboard.press('ArrowUp');
+      await page.keyboard.press('Tab');
+      await chosen('あなた');
+
+      for (const name of ['here', 'everyone', 'Owl', 'あなた']) {
+        await reopen();
+        await list.locator('li.it', { hasText: name }).first().click();
+        await chosen(name);
+      }
       results.push(label);
     };
 
