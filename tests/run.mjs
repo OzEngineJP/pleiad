@@ -978,6 +978,8 @@ const SUITES = [
   './unit/pack-runtime.mjs',
   // リリースの起動の確かめで、インストールした版の実行場所が組めるかの検査（インストーラーの選び方・手元では飛ばす）
   './unit/release-ui-smoke-install.mjs',
+  // NSIS のインストーラーが内側の app-*.7z を全部出せるかの検査（一覧の読み取り・突き合わせ）
+  './unit/nsis-extraction-verify.mjs',
   './unit/node-pty-mode.mjs',
   // 実機の確認（scripts/zero-downtime/stage1-7/）の試験用のインストール版が、利用者のインストール版と重ならない
   './unit/zdtest-isolation.mjs',

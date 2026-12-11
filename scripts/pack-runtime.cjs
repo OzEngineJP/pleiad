@@ -59,9 +59,7 @@ async function ensureNodeExe(entry, { version, arch, cacheDir = defaultCacheDir(
 }
 
 /**
- * node-pty の prebuilds は全 OS・CPU の分が入る。NSIS のインストーラーは、別 CPU（x64 の配布物の中の win32-arm64）の .exe・.dll を
- * 新しい 7-Zip の ARM64 フィルターで固め、インストーラーの古い展開器がそれを読めずに黙って落とす（インストール版にだけ無い。2026-10-06 の実機の確認で、
- * manifest と合わず実行場所を組めなかった）。この配布物で動かす win32-<arch> 以外の分は、動かさないので外す
+ * node-pty の prebuilds は全 OS・CPU の分が入る。この配布物で動かす win32-<arch> 以外の分は、読まないうえに大きいので外す
  */
 async function pruneOtherPrebuilds(appDir, arch) {
   const dir = path.join(appDir, 'node_modules', 'node-pty', 'prebuilds');
@@ -77,8 +75,7 @@ const WIN_CPU_PACKAGE = /-win(?:32)?-(x64|arm64|ia32)(?:-msvc|-gnu)?$/;
 
 /**
  * リリースの CI は x64 と arm64 の両方の配布物を同じ node_modules から作るので、ほかの CPU の native パッケージ（npm install --force で足した
- * @koromix/koffi-win32-arm64・sherpa-onnx-win-arm64）も入る。その CPU では読まないうえ、別 CPU の .dll は上の prebuild と同じ理由で NSIS が黙って落とし、
- * manifest と合わなくなる（2026-12-11。0.49.1-beta.7 から sherpa-onnx-win-arm64 の onnxruntime.dll など 3 つが無く、実行場所を組めなかった）。
+ * @koromix/koffi-win32-arm64・sherpa-onnx-win-arm64）も入る。その CPU では読まないうえに大きいので外す。
  * node_modules の直下と @scope の直下で、名前が別の Windows の CPU を指すものを外す。戻り値は外したパッケージ名
  */
 async function pruneOtherCpuPackages(appDir, arch) {
@@ -112,8 +109,7 @@ async function peMachine(file) {
 const PE_ARM64 = new Set([0xaa64, 0xa641]);   // ARM64・ARM64EC
 
 /**
- * x64 の配布物に ARM64 の .exe・.dll が残っていれば止める。新しい 7-Zip はそれを ARM64 フィルターで固め、インストーラーの展開器（7-Zip 16 系の nsis7z）が
- * 読めずに黙って落とすので、manifest と合わず無停止の更新が使えなくなる（.node は拡張子で外れてフィルターが掛からず、落ちない）。
+ * x64 の配布物に ARM64 の .exe・.dll が残っていれば止める。その CPU では読まないうえに大きい。
  * 外す仕組み（上の 2 つ）が拾わない新しい依存を、ビルドの時点で見つけるため。arm64 の配布物は自分の CPU のファイルなので見ない
  */
 async function assertNoForeignArm64(appDir, arch) {
@@ -127,7 +123,7 @@ async function assertNoForeignArm64(appDir, arch) {
     }
   };
   await walk(appDir);
-  if (found.length) throw new Error(`the x64 package contains ARM64 executables that the NSIS installer silently drops (the zero-downtime update would not be usable): ${found.sort().join(', ')}. Remove them before the manifest (scripts/pack-runtime.cjs)`);
+  if (found.length) throw new Error(`the x64 package contains unused ARM64 executables that needlessly enlarge the installer: ${found.sort().join(', ')}. Remove them before the manifest (scripts/pack-runtime.cjs)`);
 }
 
 /** resources\runtime と resources\app\manifest.json を作る。context は electron-builder の afterPack の引数（appOutDir・arch・electronPlatformName） */
