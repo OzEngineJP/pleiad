@@ -1,4 +1,5 @@
 // 入力欄の bot の宛先の塊。本文の `@名前` のうち、今の bot の名前に当たるものを、顔＋名前の 1 つの塊（span.mb）に見せる。
+// 人の宛先（第 2 段 A4。people を渡したときだけ）は、顔も × も無い青い字の塊（span.mp）。消し方は bot の塊と同じ。
 // 文書（Markdown）は `@名前` のまま変えない。塊は contenteditable=false の span で、中の字（隠した `@` と名前）は
 // web/md-editor.mjs の読みではただの字として数える（span・button は書式の印ではないので透ける。walk・Range.toString）。
 // 塊の中にキャレットは置かない（md-editor の posToDom が手前か後ろへ寄せる）。
@@ -17,24 +18,29 @@ const isBoundaryAfter = (ch) => ch === undefined || (!/[_-]/.test(ch) && /[\s\p{
 const SPACE = /^[  ]/;
 
 /**
- * 字の中の `@名前`（bot の名前に当たるもの）の位置。長い名前を先に見る。
+ * 字の中の `@名前`（bot の名前・人の表示名に当たるもの）の位置。長い名前を先に見る（同じ長さなら bot が先。core/channels/mentions.mjs と同じ）。
  * @param {string} text
  * @param {{ id: string, name: string }[]} bots
- * @param {{ caret?: number|null }} [o] caret … この位置で終わる名前は塊にしない（打っている途中）
- * @returns {{ start: number, end: number, bot: object }[]}
+ * @param {{ caret?: number|null, people?: { uid: string, name: string }[] }} [o] caret … この位置で終わる名前は塊にしない（打っている途中）。
+ *   people … 人（第 2 段 A4）。当たれば { person } を返す（bot と同じ名前の人は bot を先に見る）
+ * @returns {({ start: number, end: number, bot: object } | { start: number, end: number, person: object })[]}
  */
-export function findMentionBlocks(text, bots, { caret = null } = {}) {
+export function findMentionBlocks(text, bots, { caret = null, people = [] } = {}) {
   const s = String(text ?? '');
-  const list = (bots ?? []).filter((b) => b?.id && String(b.name ?? '').trim()).sort((a, b) => b.name.length - a.name.length);
+  const named = (x) => String(x?.name ?? '').trim();
+  const list = [
+    ...(bots ?? []).filter((b) => b?.id && named(b)).map((bot) => ({ name: bot.name, hit: { bot } })),
+    ...(people ?? []).filter((p) => p?.uid && named(p)).map((person) => ({ name: person.name, hit: { person } })),
+  ].sort((a, b) => b.name.length - a.name.length);
   const out = [];
   if (!list.length) return out;
   for (let i = s.indexOf('@'); i >= 0; i = s.indexOf('@', i + 1)) {
     if (i > 0 && !BEFORE.test(s[i - 1])) continue;
-    for (const bot of list) {
-      const end = i + 1 + bot.name.length;
-      if (end > s.length || fold(s.slice(i + 1, end)) !== fold(bot.name)) continue;
+    for (const { name, hit } of list) {
+      const end = i + 1 + name.length;
+      if (end > s.length || fold(s.slice(i + 1, end)) !== fold(name)) continue;
       if (!isBoundaryAfter(s[end]) || end === caret) continue;
-      out.push({ start: i, end, bot });
+      out.push({ start: i, end, ...hit });
       i = end - 1;
       break;
     }
@@ -42,14 +48,25 @@ export function findMentionBlocks(text, bots, { caret = null } = {}) {
   return out;
 }
 
+/** 塊の外側（bot の .mb・人の .mp で共通）。key は data-bot か data-person、text を渡せば字をそのまま中に持つ */
+function blockShell(cls, key, id, name, text) {
+  const b = el('span', cls, text);
+  b.contentEditable = 'false';
+  b.dataset[key] = id;
+  b.dataset.name = name;
+  return b;
+}
+
+/** 人の宛先（第 2 段 A4）。顔も × も付けない青い字（送った投稿の .mention と同じ色）。塊ごと消える（Backspace / Delete） */
+export function personBlock(person, text) {
+  return blockShell('mp', 'person', person.uid, person.name, text);
+}
+
 const X_PATH = 'M7 7l10 10M17 7L7 17';
 
 /** 塊の要素。text は文書の字（`@名前`）。そのまま中に持つ */
 export function mentionBlock(bot, text) {
-  const b = el('span', 'mb');
-  b.contentEditable = 'false';
-  b.dataset.bot = bot.id;
-  b.dataset.name = bot.name;
+  const b = blockShell('mb', 'bot', bot.id, bot.name);
   b.style.setProperty('--bot-color', botColorVar(bot));
   const face = botIcon(bot, 'mention-av mb-face');
   face.setAttribute('aria-hidden', 'true');
@@ -67,27 +84,30 @@ export function mentionBlock(bot, text) {
  * @param {object} o
  * @param {HTMLElement} o.input 編集欄（web/md-editor.mjs。value・selectionStart / End・setSelectionRange を持つ）
  * @param {() => { id: string, name: string, color?: number }[]} o.bots 塊にする bot（毎回呼ぶ）
+ * @param {() => { uid: string, name: string }[]} [o.people] 青い字にする人（第 2 段 A4。毎回呼ぶ。無ければ人の @ は字のまま）
  * @returns {{ decorate: () => void, keydown: (e: KeyboardEvent) => boolean }}
  */
-export function setupMentionBlocks({ input, bots }) {
+export function setupMentionBlocks({ input, bots, people = () => [] }) {
   let composing = false;
   const focused = () => document.activeElement === input;
 
-  /** 名前が変わった・消えた bot の塊を字に戻す */
-  function unwrapStale(list) {
-    for (const mb of input.querySelectorAll('.mb')) {
-      const bot = list.find((b) => b.id === mb.dataset.bot);
-      const text = mb.textContent;
-      if (bot && fold(text.slice(1)) === fold(bot.name)) continue;
-      mb.replaceWith(document.createTextNode(text));
+  /** 名前が変わった・消えた bot・人の塊を字に戻す */
+  function unwrapStale(list, folks) {
+    for (const block of input.querySelectorAll('.mb, .mp')) {
+      const { bot: botId, person: uid } = block.dataset;
+      const who = botId ? list.find((b) => b.id === botId) : folks.find((p) => p.uid === uid);
+      const text = block.textContent;
+      if (who && fold(text.slice(1)) === fold(who.name)) continue;
+      block.replaceWith(document.createTextNode(text));
     }
   }
 
   function decorate() {
     if (composing) return;
     const list = (bots() ?? []).filter((b) => b?.id && b?.name);
-    unwrapStale(list);
-    if (!list.length) return;
+    const folks = (people() ?? []).filter((p) => p?.uid && p?.name);
+    unwrapStale(list, folks);
+    if (!list.length && !folks.length) return;
     const sel = getSelection();
     let saved = null;
     for (const row of input.querySelectorAll(':scope > .md-b')) {
@@ -96,16 +116,16 @@ export function setupMentionBlocks({ input, bots }) {
       const nodes = [];
       while (walker.nextNode()) nodes.push(walker.currentNode);
       for (const n of nodes) {
-        if (!n.nodeValue.includes('@') || n.parentElement?.closest('code, a, .mb')) continue;
+        if (!n.nodeValue.includes('@') || n.parentElement?.closest('code, a, .mb, .mp')) continue;
         const caret = sel?.isCollapsed && sel.anchorNode === n ? sel.anchorOffset : null;
-        const found = findMentionBlocks(n.nodeValue, list, { caret });
+        const found = findMentionBlocks(n.nodeValue, list, { caret, people: folks });
         if (!found.length) continue;
         // 文書は変わらないので、Markdown の位置で選択を覚えておき、描き直した後に戻す
         saved ??= focused() ? [input.selectionStart, input.selectionEnd] : null;
         for (const m of found.reverse()) {
           n.splitText(m.end);
           const mid = n.splitText(m.start);
-          mid.replaceWith(mentionBlock(m.bot, mid.nodeValue));
+          mid.replaceWith(m.bot ? mentionBlock(m.bot, mid.nodeValue) : personBlock(m.person, mid.nodeValue));
         }
       }
     }
@@ -125,11 +145,11 @@ export function setupMentionBlocks({ input, bots }) {
     input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
   }
 
-  const isBlock = (n) => n?.nodeType === 1 && n.classList.contains('mb');
+  const isBlock = (n) => n?.nodeType === 1 && (n.classList.contains('mb') || n.classList.contains('mp'));
 
   /** キャレットの隣の塊（dir: -1 は手前、1 は後ろ）。手前は、間に空白 1 つを挟んでもよい（`@名前 ` の直後の Backspace） */
   function adjacent(node, off, dir) {
-    const inside = (node.nodeType === 1 ? node : node.parentElement)?.closest('.mb');
+    const inside = (node.nodeType === 1 ? node : node.parentElement)?.closest('.mb, .mp');
     if (inside && input.contains(inside)) return inside;
     if (node.nodeType === 3) {
       const v = node.nodeValue;

@@ -824,6 +824,11 @@ export function notificationTable(db) {
   ensureLateTables(db);
   /** kinds が空なら全部。['a','b'] → "AND kind IN (?,?)" */
   const kindClause = (kinds) => (kinds?.length ? ` AND kind IN (${kinds.map(() => '?').join(',')})` : '');
+  // 受け手（第 2 段 A4）。null = ホストのオーナー: ほかの人宛ての @ の行（kind 'mention' で data.recipientUid がある行）を除く。
+  // uid = その人宛ての行だけ。オーナーの行の並び・数・既読は、人宛ての行が無い間は今までと同じ
+  const recipientClause = (uid) => (uid
+    ? { sql: " AND json_extract(data, '$.recipientUid') = ?", args: [uid] }
+    : { sql: " AND NOT (kind = 'mention' AND json_extract(data, '$.recipientUid') IS NOT NULL)", args: [] });
   return {
     /** 入れる。dedupe_key が既にあれば入れずに false（同じ出来事を二重に載せない） */
     insert({ id, dedupeKey, kind, at, sessionId = null, channelId = null, readAt = null, data }) {
@@ -832,15 +837,17 @@ export function notificationTable(db) {
       return Number(r.changes) > 0;
     },
     /** 載せた順の逆（新しいものが先）。before は seq（それより前だけ）。kinds で種類を絞る */
-    list({ kinds = null, before = null, limit = 50 } = {}) {
-      const sql = `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE 1 = 1${kindClause(kinds)}${before ? ' AND seq < ?' : ''} ORDER BY seq DESC LIMIT ?`;
-      return db.prepare(sql).all(...(kinds ?? []), ...(before ? [before] : []), limit).map(notificationRow);
+    list({ kinds = null, before = null, limit = 50, recipientUid = null } = {}) {
+      const to = recipientClause(recipientUid);
+      const sql = `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE 1 = 1${kindClause(kinds)}${to.sql}${before ? ' AND seq < ?' : ''} ORDER BY seq DESC LIMIT ?`;
+      return db.prepare(sql).all(...(kinds ?? []), ...to.args, ...(before ? [before] : []), limit).map(notificationRow);
     },
     get(id) { const r = prepared(db, `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE id = ?`).get(id); return r ? notificationRow(r) : null; },
     byDedupeKey(key) { const r = prepared(db, `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE dedupe_key = ?`).get(key); return r ? notificationRow(r) : null; },
     /** { total, unread, waiting }。waiting は既読かどうかに関係なく、まだ決着していないあなた待ち */
-    counts() {
-      const r = prepared(db, "SELECT COUNT(*) AS total, SUM(CASE WHEN read_at IS NULL THEN 1 ELSE 0 END) AS unread, SUM(CASE WHEN kind = 'wait' AND resolved_at IS NULL THEN 1 ELSE 0 END) AS waiting FROM notifications").get();
+    counts(recipientUid = null) {
+      const to = recipientClause(recipientUid);
+      const r = prepared(db, `SELECT COUNT(*) AS total, SUM(CASE WHEN read_at IS NULL THEN 1 ELSE 0 END) AS unread, SUM(CASE WHEN kind = 'wait' AND resolved_at IS NULL THEN 1 ELSE 0 END) AS waiting FROM notifications WHERE 1 = 1${to.sql}`).get(...to.args);
       return { total: Number(r.total ?? 0), unread: Number(r.unread ?? 0), waiting: Number(r.waiting ?? 0) };
     },
     /** 既読にする。変えた件数を返す（巻き戻さない: 既に既読の行は触らない） */
@@ -849,17 +856,21 @@ export function notificationTable(db) {
       for (const id of ids) n += Number(prepared(db, 'UPDATE notifications SET read_at = ? WHERE id = ? AND read_at IS NULL').run(at, id).changes);
       return n;
     },
-    markAll(at) { return Number(prepared(db, 'UPDATE notifications SET read_at = ? WHERE read_at IS NULL').run(at).changes); },
+    markAll(at, recipientUid = null) {
+      const to = recipientClause(recipientUid);
+      return Number(prepared(db, `UPDATE notifications SET read_at = ? WHERE read_at IS NULL${to.sql}`).run(at, ...to.args).changes);
+    },
     /** 会話の通知を、upTo までの分だけ既読にする（会話の既読 readAt と同じ向き） */
     markSession(sessionId, upTo, at, kinds = null) {
       return Number(db.prepare(`UPDATE notifications SET read_at = ? WHERE session_id = ? AND read_at IS NULL AND at <= ?${kindClause(kinds)}`).run(at, sessionId, upTo, ...(kinds ?? [])).changes);
     },
-    markChannel(channelId, upTo, at, threadId) {
+    markChannel(channelId, upTo, at, threadId, recipientUid = null) {
       const scope = threadId
         ? "json_extract(data, '$.threadId') = ?"
         : "(json_extract(data, '$.threadId') IS NULL OR (kind = 'mention' AND json_extract(data, '$.postId') = json_extract(data, '$.threadId')))";
-      return Number(prepared(db, `UPDATE notifications SET read_at = ? WHERE channel_id = ? AND read_at IS NULL AND at <= ? AND ${scope}`)
-        .run(at, channelId, upTo, ...(threadId ? [threadId] : [])).changes);
+      const to = recipientClause(recipientUid);
+      return Number(prepared(db, `UPDATE notifications SET read_at = ? WHERE channel_id = ? AND read_at IS NULL AND at <= ? AND ${scope}${to.sql}`)
+        .run(at, channelId, upTo, ...(threadId ? [threadId] : []), ...to.args).changes);
     },
     /** あなた待ちを決着させる（決着した行は既読にもする）。変えたら true */
     resolve(dedupeKey, at, outcome, extra = {}) {

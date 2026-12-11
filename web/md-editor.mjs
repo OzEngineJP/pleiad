@@ -601,7 +601,7 @@ export function createMarkdownEditor(root, o) {
       const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
       const nodes = [];
       let n;
-      while ((n = walker.nextNode())) if (!n.parentElement?.closest('code, a, .mb, .md-ref-link')) nodes.push(n);
+      while ((n = walker.nextNode())) if (!n.parentElement?.closest('code, a, .mb, .mp, .md-ref-link')) nodes.push(n);
       for (const node of nodes) {
         let hits = messageLinkHits(node.nodeValue);
         // カーソルが URL の中・すぐ後ろにある間は、まだ打っている途中として字のまま置く（文書の位置で見る。DOM のノードは描き直しで替わる）
