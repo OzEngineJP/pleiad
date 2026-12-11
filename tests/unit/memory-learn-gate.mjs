@@ -156,14 +156,15 @@ export default async function (t) {
     holdGate = new Promise((r) => { release = r; });
     failWith = 'hold';
     const inFlight = learner.runNow();
-    episodeFail = new Error('learner turn: limited');
+    // 使用量の上限（learner turn: limited）は組ごとの待ちにするので、全体の failure に入れる自分の返答の形の失敗で確かめる
+    episodeFail = new Error('learner returned no episode summary');
     await assert.rejects(learner.summarizeEpisode({ botId: 'b_x', channelId: 'c', threadId: 'th',
-      posts: [{ id: 'p-par', author: { kind: 'human' }, text: '話します', at }], previous: '' }), /learner turn: limited/);
+      posts: [{ id: 'p-par', author: { kind: 'human' }, text: '話します', at }], previous: '' }), /no episode summary/);
     release();
     const done = await inFlight;
     assert.ok(done.changed >= 1, '実行自体は成功する');
     status = await learner.status();
-    assert.equal(status.failure?.message, 'learner turn: limited', '実行中に別経路が記録した失敗は成功で消さない');
+    assert.equal(status.failure?.message, 'learner returned no episode summary', '実行中に別経路が記録した失敗は成功で消さない');
     assert.equal(status.failure.count, 1, '失敗の回数も残る');
     assert.ok(status.failure.retryAt > at, '再試行の予定も残る');
     t.ok('実行中に別経路が記録した一時エラーは成功で消さない', true);
