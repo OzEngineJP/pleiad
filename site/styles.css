@@ -116,7 +116,7 @@ h1, h2, h3, summary, .leave-sticky p, .f-sub, .lede, .faq-list p { word-break: a
 .nav-theme .ic-moon { display: none; } /* lint-motion: ok テーマの切り替えは view-transition が溶かす */
 :root[data-theme="dark"] .nav-theme .ic-sun { display: none; } /* lint-motion: ok テーマの切り替えは view-transition が溶かす */
 :root[data-theme="dark"] .nav-theme .ic-moon { display: block; } /* lint-motion: ok テーマの切り替えは view-transition が溶かす */
-/* ダウンロードは帯の右端。隠れている間は場所も取らず（列の幅 0fr）、出るときに幅を開いて、ほかの部品は左へ滑る
+/* ダウンロードは Plus のリンクの隣。隠れている間は場所も取らず（列の幅 0fr）、出るときに幅を開いて、Plus のリンクは左へ滑る
    （visibility で隠すだけだと場所が残り、Plus のリンクが帯の中ほどに浮く） */
 .nav-dlw { display: grid; grid-template-columns: 1fr; margin-left: -8px; transition: grid-template-columns .36s var(--ease); }
 .nav-dli { display: flex; min-width: 0; overflow: clip; overflow-clip-margin: 6px; }
@@ -126,9 +126,9 @@ h1, h2, h3, summary, .leave-sticky p, .f-sub, .lede, .faq-list p { word-break: a
 /* 項目を足しても崩れないよう、文字のリンクの形を先に決めておく（ブランドは縮めない） */
 .brand { flex: none; }
 .nav-links { min-width: 0; }
-/* Pleiad Plus は薄い地の付いたボタンにして、ロゴの続きに見えないようにする */
-.nav-link { display: flex; align-items: center; height: 40px; padding: 0 14px; border-radius: 999px; background-color: var(--s1); font-size: 14px; font-weight: 500; color: var(--ink); white-space: nowrap; transition: background-color .24s var(--ease); }
-.nav-link:hover { background-color: var(--s2); }
+/* Pleiad Plus は文字のリンク。地は乗せたときだけ */
+.nav-link { display: flex; align-items: center; height: 40px; padding: 0 12px; border-radius: 999px; font-size: 14px; font-weight: 500; color: var(--ink); white-space: nowrap; transition: background-color .24s var(--ease); }
+.nav-link:hover { background-color: var(--s1); }
 /* 狭い画面では GitHub を外し、ダウンロードを印だけにして、ブランドと重ねない（文字は読み上げ用に残す） */
 @media (max-width: 520px) {
   .nav:has(.nav-dlw) .nav-gh { display: none; }
@@ -274,10 +274,8 @@ h2 {
 .tile-copy .f-note { margin-top: 12px; font-size: 14px; line-height: 1.75; word-break: auto-phrase; }
 .tile-visual { margin-top: auto; padding-top: 56px; }
 
-/* 要るものの注（※）と、Pleiad Plus への 1 行・ボタン */
-.f-req { margin-top: 12px; font-size: 13px; line-height: 1.7; color: var(--ink-weak); word-break: auto-phrase; }
-.f-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 16px; }
-.plus-line { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-size: 15px; font-weight: 500; color: var(--ink-blue); }
+/* 要るものの注（※）の下に、Pleiad Plus への 1 行 */
+.plus-line { display: inline-flex; align-items: center; gap: 8px; margin-top: 20px; font-size: 15px; font-weight: 500; color: var(--ink-blue); }
 .plus-line svg { width: 16px; height: 16px; flex: none; }
 .plus-line .ar { transition: transform .24s var(--ease); }
 .plus-line:hover .ar { transform: translateX(3px); }
@@ -407,13 +405,14 @@ h2 {
   .tile-wide .night { width: min(640px, 100%); margin-left: auto; }
 }
 
-/* ほかにも: 柱に入れなかった機能。大きく置く 2 つ（ページとデータベース・通話）と、小さな 6 つ */
+/* ほかにも: 柱に入れなかった機能。大きく置く 2 つ（ページとデータベース・通話）と、小さな 3 つ */
 .more-sec { padding: clamp(88px, 10vw, 160px) var(--gutter) 0; }
 .more-h { margin: 0; font-size: clamp(26px, 2.6vw, 38px); line-height: 1.2; letter-spacing: -.025em; }
 .more-feat { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(12px, 1.4vw, 20px); margin-top: clamp(28px, 3vw, 44px); }
 .mf { display: grid; grid-template-rows: auto 1fr; gap: 24px; padding: clamp(22px, 2.4vw, 32px); border-radius: 24px; background-color: var(--surface-paper); box-shadow: var(--lift-s); }
 .mf-copy { display: grid; align-content: start; gap: 8px; }
-.mf-copy .f-req, .mf-copy .f-acts { margin-top: 0; }
+.mf-copy .f-note { margin-top: 0; }
+.mf-copy .plus-line { justify-self: start; margin-top: 4px; }
 .mf-ic { width: 24px; height: 24px; margin-bottom: 6px; color: var(--ink-blue); }
 .mf h3 { font-size: clamp(18px, 1.5vw, 21px); font-weight: 600; line-height: 1.45; color: var(--ink); }
 .mf-copy > p:not([class]) { font-size: 14.5px; line-height: 1.8; color: var(--ink-weak); word-break: auto-phrase; }
@@ -488,9 +487,6 @@ h2 {
 .ph-top b { font-size: 15px; font-weight: 600; }
 .ph-top span { font-size: 11.5px; color: var(--ink-weak); }
 
-@media (max-width: 1179px) {
-  .more-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 @media (max-width: 960px) {
   .more-feat { grid-template-columns: minmax(0, 1fr); }
   .mf { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto; align-items: center; }
@@ -703,6 +699,22 @@ h2 {
 .call-end { height: 40px; padding: 0 18px; border-radius: 999px; background: var(--ink-blue); color: #f4f5ff; display: flex; align-items: center; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .quota { display: grid; grid-template-columns: auto 1fr 40px; align-items: center; gap: 12px; margin-top: 20px; padding: 0 8px; font-size: 12px; color: var(--ink-weak); }
 .quota .c-bar i { background: var(--line-blue); transform: none; transition: none; }
+
+/* 絵: Plus のページ（公開リンク・同時編集・コメント） */
+.v-page { width: 100%; max-width: 420px; }
+.pg { padding: 22px 24px 28px; border-radius: 20px; background: #fff; box-shadow: var(--lift-s); }
+.pg-hd { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pg-hd b { min-width: 0; font-size: 15px; line-height: 1.35; font-weight: 600; color: var(--ink-strong); }
+.pg-share { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: color-mix(in srgb, var(--line-blue) 14%, transparent); font-size: 12px; font-weight: 600; color: var(--ink-blue); white-space: nowrap; }
+.pg-share svg { width: 13px; height: 13px; flex: none; }
+.pg-body { display: grid; gap: 12px; margin-top: 22px; }
+.pg-body i { position: relative; display: block; width: var(--w); height: 9px; border-radius: 5px; background: #e8eaf1; }
+/* 人と AI が同じページを書いている所。行の端に、書いている人の名札を立てる */
+.pg-body .ed { margin-top: 20px; background: color-mix(in srgb, var(--line-blue) 30%, #e8eaf1); }
+.pg-cur { position: absolute; right: 0; bottom: calc(100% + 5px); display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 6px; background: var(--ink-blue); color: #f4f5ff; font-size: 11.5px; font-style: normal; font-weight: 500; white-space: nowrap; }
+.pg-cur img { width: 12px; height: 12px; flex: none; }
+.pg-cmt { position: relative; width: 84%; margin: -12px 0 0 auto; padding: 14px 16px; border-radius: 16px; background: #fff; box-shadow: var(--lift); font-size: 13.5px; color: var(--ink); }
+.pg-by { margin-bottom: 2px; font-size: 12px; color: var(--ink-weak); }
 
 /* よくある質問 */
 .faq { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: clamp(24px, 5vw, 80px); padding: clamp(80px, 10vw, 144px) var(--gutter) 0; }
