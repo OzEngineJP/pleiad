@@ -536,7 +536,7 @@ export function createFeed(host) {
   // 目次は本文を読まない（channels.threads の行だけ）。動いたら少し待って 1 回だけ読み直す
   let rowsSeq = 0;
   let rowsTimer = null;
-  const rowSig = (r) => (r ? [r.unread, r.files, r.statusId, r.title, r.cwd].join('\n') : '');
+  const rowSig = (r) => (r ? [r.unread, r.files, r.statusId, r.title, r.autoTitle, r.cwd].join('\n') : '');
   async function loadRows() {
     clearTimeout(rowsTimer);
     if (S.channel?.kind !== 'channel') { S.rows = new Map(); return; }
