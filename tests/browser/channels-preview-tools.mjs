@@ -2,7 +2,8 @@
 // チャンネルの流れの根の先見せ（web/channels/preview-clamp.mjs）と、投稿のホバーの帯（web/channels/post-tools-fit.mjs）を実ブラウザーで確かめる:
 // 溶けた下端を押すとスレッドが開く／押している間に根が描き直されても開く（返事が続くスレッド。2026-12-11 の不具合）／
 // 字をなぞって選んだとき・中のリンクを押したときは開かない／
-// 一番上の投稿の帯が、流れ（.ch-log）とスレッド（.th-log）の入れ物の上端で欠けない／欠けない投稿の帯は今の位置（上端から 12px 上）のまま。
+// 一番上の投稿の帯が、流れ（.ch-log）とスレッド（.th-log）の入れ物の上端で欠けない／欠けない投稿の帯は今の位置（上端から 12px 上）のまま／
+// 上端が入れ物より上に隠れた投稿の帯は、見えている上端まで追って下げない（本文や表示の道具に重ねない）。
 // SHOT_DIR を渡すと、一番上の投稿にホバーした流れとスレッドを明暗で撮る。
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -14,6 +15,10 @@ const shots = process.env.SHOT_DIR;
 const SETTLE_MS = 400;
 /** 帯が投稿の上端からはみ出す量（web/channels-feed.css の .post-tools の top） */
 const TOOLS_RISE = 12;
+/** 欠ける帯を下げたときの、入れ物の上端と帯の間（web/channels/post-tools-fit.mjs の GAP） */
+const TOOLS_GAP = 2;
+/** 上端を入れ物より上に隠す量（px。投稿の高さより小さく） */
+const HIDDEN_TOP = 40;
 /** 溶けた下端の中で押す所（本文の下端からの距離 px） */
 const FADE_AT = 6;
 const LONG = (head) => [head, 'second line of the preview', 'third line fades out here', 'fourth line is hidden', 'fifth line is hidden', 'sixth line is hidden'].join('\n');
@@ -162,6 +167,24 @@ try {
     const n = await hoverTools('.ch-log', second);
     assert.ok(n.tools - n.edge > 0, '2 番目の投稿は入れ物の上端から離れている');
     assert.ok(Math.abs(n.post - n.tools - TOOLS_RISE) < 1, '欠けない投稿の帯は上端から 12px 上のまま');
+  }
+
+  // ---- ③ 上端が入れ物より上に隠れた投稿: 帯を見えている上端まで追って下げない（本文や表示の右上の道具に重ねない。2026-12-11）
+  {
+    await page.mouse.move(0, 0);
+    const offset = await pinTop(d);
+    assert.ok(Math.abs(offset) < 1, '投稿を入れ物の上端に付けられる');
+    const post = page.locator(`#chFeed .post[data-post-id="${d}"]`);
+    await post.evaluate((node, by) => { node.closest('.ch-log').scrollTop += by; }, HIDDEN_TOP);
+    const box = await post.boundingBox();
+    // hover() は投稿を画面に入れ直すので、見えている所へ直に指を置く
+    await page.mouse.move(box.x + box.width / 2, box.y + HIDDEN_TOP + TOOLS_RISE * 2);
+    await page.waitForTimeout(SETTLE_MS);
+    const m = await post.evaluate((node) => ({
+      post: node.getBoundingClientRect().top,
+      tools: node.querySelector(':scope > .post-tools').getBoundingClientRect().top,
+    }));
+    assert.ok(m.tools - m.post <= TOOLS_GAP + 0.5, `隠れた上端の投稿の帯は投稿の上端の内側より下へ動かない（帯 ${m.tools} / 投稿 ${m.post}）`);
   }
 
   // ---- ③ スレッド: 根（一番上の投稿）の帯がスレッドの入れ物の上端で欠けない

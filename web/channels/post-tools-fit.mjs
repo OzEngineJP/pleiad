@@ -15,11 +15,16 @@ function fit(root) {
   if (!tools?.isConnected || !scroller) return;
   root.style.removeProperty('--tools-drop');
   const edge = scroller.getBoundingClientRect().top + scroller.clientTop;
-  const over = edge - tools.getBoundingClientRect().top;
+  const top = tools.getBoundingClientRect().top;
+  const over = edge - top;
   if (over <= 0) return;
+  const frame = root.getBoundingClientRect();
+  // 下げるのは、はみ出した分（投稿の上端の上）を投稿の上端の内側に入れるまで。上端が入れ物より上に隠れた投稿で、見えている上端まで
+  // 追って下げると、帯が本文や表示（可視化の［広げる］など右上の道具）に重なって押せなくなる（2026-12-11）。そうした投稿の帯は隠れたまま
+  const rise = Math.max(0, frame.top - top);
   // 下げても投稿の中に収める（低い投稿で帯が下へ抜けない）
-  const room = Math.max(0, root.getBoundingClientRect().bottom - tools.getBoundingClientRect().bottom);
-  root.style.setProperty('--tools-drop', `${Math.round(Math.min(over + GAP, room))}px`);
+  const room = Math.max(0, frame.bottom - tools.getBoundingClientRect().bottom);
+  root.style.setProperty('--tools-drop', `${Math.round(Math.min(over + GAP, rise + GAP, room))}px`);
 }
 
 /**
