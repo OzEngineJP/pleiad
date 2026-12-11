@@ -25,7 +25,7 @@ try {
   const pop = page.locator('#iconPop');
   const open = async () => {
     await column.locator('.bd-col-head').hover();
-    await column.locator('.bd-ib').click();
+    await column.locator('.bd-ib[aria-haspopup="menu"]').click();
     await page.locator(`${menu} .li`, { hasText: 'アイコンを変える' }).click();
     await pop.locator('.egrid button').first().waitFor();
     // 開くときの拡大の動きが終わるまで待つ（位置を測るので）
