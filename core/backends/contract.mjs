@@ -170,7 +170,8 @@ export const BACKEND_EVENTS = {
   activity: { state: oneOf('thinking', 'writing', 'compacting', 'waiting', 'running', 'idle', 'preparing', 'retrying'),
     retry: optional((v) => typeof v === 'object' && optional(num)(v.next) && optional(num)(v.attempt)) },
   // resetsAt は limited の解ける時刻（epoch ms の数。文字列は server が読めず捨てる）
-  turnResult: { outcome: oneOf('ok', 'error', 'aborted', 'limited'), resetsAt: optional(num) },
+  // code は止めた理由の型（actor_proof_required など。server がスレッドの知らせに使う）
+  turnResult: { outcome: oneOf('ok', 'error', 'aborted', 'limited'), resetsAt: optional(num), code: optional(str) },
   usage: {},
   contextWindow: { usedTokens: num, windowTokens: num },
   contextBase: { tokens: num },

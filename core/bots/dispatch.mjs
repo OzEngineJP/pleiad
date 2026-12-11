@@ -200,10 +200,11 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   // できることは払い手で変えない（組織のワークスペースの bot のターンは、払い手に関係なく PC 全体の書く操作と bot の管理をしない。core/ops/workspace-scope.mjs）
   const ownerUidOf = () => { try { const v = host?.ownerUid?.(); return typeof v === 'string' && v ? v : null; } catch { return null; } };
   /** 人の投稿・リアクションの払い手: オーナーと分かっている uid と違う人が、ワークスペースのあるチャンネルで書いたときだけ。オーナー・uid の無い人・オーナーが分からないときは null */
-  const humanActor = (author, channel) => {
+  // proofRef = 書いた・付けた時点のその人の証の札（ops が渡す。B1-3）。無ければ札の無い払い手で、券が取れずにターンが止まる
+  const humanActor = (author, channel, proofRef = null) => {
     const uid = humanUid(author);
     const owner = ownerUidOf();
-    return uid && owner && uid !== owner ? actorFromArgs({ actorUid: uid, actorWorkspace: channel?.workspaceId }) : null;
+    return uid && owner && uid !== owner ? actorFromArgs({ actorUid: uid, actorWorkspace: channel?.workspaceId, actorProofRef: proofRef }) : null;
   };
   /** 走っている（または始めている）ターンの払い手。ターンが無ければ null */
   const liveActorOf = (sessionId) => (sessionId ? (active.get(sessionId)?.actor ?? starting.get(sessionId)?.actor ?? rt()?.turns?.get(sessionId)?.actor ?? null) : null);
@@ -444,7 +445,11 @@ ${text}`;
       && (r.threadId ?? null) === (post.threadId ?? null) && (!extra?.bySession || r.sessionId === extra.bySession)
       && (!post.turn?.sessionId || r.sessionId === post.turn.sessionId)) : null;
     if (rec && !post.turn) rec.explicit = post;
-    const routedExtra = rec?.callers.size ? { ...extra, returnCallers: new Set(rec.callers.keys()) } : extra;
+    let routedExtra = rec?.callers.size ? { ...extra, returnCallers: new Set(rec.callers.keys()) } : extra;
+    // 人の投稿は、書いた時点の証の札で払い手を決める（宛先の bot・聞こえた bot・承認の後の bot も同じ払い手）
+    if (post?.author?.kind === 'human' && routedExtra?.actor === undefined && routedExtra?.actorProofRef) {
+      routedExtra = { ...routedExtra, actor: humanActor(post.author, channel, routedExtra.actorProofRef) };
+    }
     return route(post, channel, routedExtra).then((res) => {
       // 実際に @ で起きた相手だけを explicitMentions に残す（止められた呼び出し元へは returnReply が返事の包みで 1 回だけ届ける）
       if (rec) for (const m of res?.woken ?? []) rec.explicitMentions.add(m);
@@ -535,6 +540,7 @@ ${text}`;
    * @ の宛先を決めて起こす。ターンの終わりに確定した返事も、同じ規則でここを通る。
    * extra: ops の channels.post が渡す。hold = 起こさない bot（承認の channels.wake に回した）・checked = 強さの確認は済み・origin = 起こして新しくできるスレッドの元・returnCallers = 今のターンの呼び出し元（止められたら returnReply に任せる）
    *   actor = 起こすターンの払い手（このファイルの中だけが渡す。ターンの終わりの返事は、終えたターンの払い手。ChannelService の extra には無い）
+   *   actorProofRef = 人の投稿の書いた時点の証の札（ChannelService が渡す。onPosted が actor に直す）
    */
   function route(post, channel, extra) {
     const woken = new Set();
@@ -633,7 +639,7 @@ ${text}`;
         if (wokenItem) woken.add(botId);
         if (heard.length) addressed = wokenItem;
       }
-      if (heard.length) await overhear({ addressed, heard, channel, threadId, post, talkingTo: heardNow ? null : targets[0] ?? null, immediate: heardNow });
+      if (heard.length) await overhear({ addressed, heard, channel, threadId, post, talkingTo: heardNow ? null : targets[0] ?? null, immediate: heardNow, actor: kind === 'human' ? extra.actor : undefined });
       return { woken };
     } catch (e) { log('failed to handle a post:', errText(e)); return { woken }; }
   }
@@ -650,9 +656,9 @@ ${text}`;
    * 宛先が無い・作業中で途中送信した・起こせなかったときは、すぐ届ける。talkingTo = 誰との話の続きか（包みの to。受け取る bot 自身には付けない）。
    * immediate = 宛先のターンを待たずにすぐ届ける（@ のある投稿を引用された bot）
    */
-  async function overhear({ addressed, heard, channel, threadId, post, talkingTo = null, immediate = false }) {
+  async function overhear({ addressed, heard, channel, threadId, post, talkingTo = null, immediate = false, actor = undefined }) {
     const deliver = async () => {
-      for (const botId of heard) await wake({ botId, channel, threadId, post, heard: true, talkingTo }).catch((e) => log(`${botId} could not hear a post:`, errText(e)));
+      for (const botId of heard) await wake({ botId, channel, threadId, post, heard: true, talkingTo, actor }).catch((e) => log(`${botId} could not hear a post:`, errText(e)));
     };
     const sid = addressed?.sessionId;
     const fresh = sid && addressed.itemId && [starting.get(sid), active.get(sid)].some((r) => r?.itemIds?.includes(addressed.itemId) && !r.ended);
@@ -731,7 +737,7 @@ ${text}`;
     reactionChain = run.then(() => {}, () => {});
     return run;
   }
-  async function reacted(post, channel, { emoji, on, by } = {}) {
+  async function reacted(post, channel, { emoji, on, by, proofRef = null } = {}) {
     if (!await allowed()) return;
     try {
       if (closed || !post || post.deletedAt || !channel || post.author?.kind !== 'bot' || !emoji || !by) return;
@@ -758,7 +764,7 @@ ${text}`;
         reactionWakes.set(wakeKey, now());
       }
       // 起こすリアクションのターンは、付けた人が払う（B1-3。オーナーでない人のときだけ）。起こさないもの（quiet）は払い手を持たない
-      const payer = wakes ? humanActor(by, channel) : null;
+      const payer = wakes ? humanActor(by, channel, proofRef) : null;
       await inbox.add({ sessionId: target.sessionId, botId, channelId: channel.id, threadId: target.threadId, postId: post.id, ...(payer ? { actor: payer } : {}), reaction: { emoji, by: structuredClone(by), byKey, at: now(), ...(wakes ? {} : { quiet: true }) } });
       if (!wakes) {
         // 起こさずに待たせるリアクションは、会話ごとに新しい QUIET_REACTIONS 件まで（起きない bot に溜め続けない）

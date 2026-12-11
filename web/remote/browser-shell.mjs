@@ -40,11 +40,11 @@ export function mountBrowserHost({ iframe, hostOrigin, account, hostId, hostKey,
     } else if (data.type === 'proof') {
       proofs.get(data.proofId)?.(data);
     } else if (data.type === 'tickets') {
-      const { id, devicePub } = data;
+      const { id, devicePub, refresh = false } = data;
       const outstanding = new Set();
       let tickets;
       try {
-        tickets = await getTickets({ hostId, devicePub, origin: location.origin,
+        tickets = await getTickets({ hostId, devicePub, origin: location.origin, refresh: refresh === true,
           prove(challenge) {
             if (closed) return Promise.reject(new Error('host closed'));
             const request = ++proofId;

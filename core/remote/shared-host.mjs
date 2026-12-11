@@ -20,6 +20,8 @@
 //     Plus が券を出さないこと・Plus の中継が非オーナーの接続を閉じることで入れなくなる。動いているターンはここでは止めない
 //     （モデルの券に actorUid を載せるので、止めるのは Plus がモデルの券を出すときの確かめに任せる）
 
+import { isActorProofRef } from '../plus/actor-proofs.mjs';
+
 /**
  * 共有ホストの宣言と受け入れのスイッチ（ここ 1 か所）。false の間、ホストは Plus へ capabilities.sharedHost を送らず、
  * plus-link.mjs の受け入れでもメンバーの券を account で断る（試験は sharedHost: true / SHARED_HOST_CAPABILITIES_ON を渡して ON で走らせる）。
@@ -129,7 +131,8 @@ export function createSharedTurnLedger({ now = Date.now } = {}) {
       if (typeof turnKey !== 'string' || !turnKey) return;
       const uid = typeof starter?.uid === 'string' ? starter.uid : '';
       const workspace = norm(starter?.workspace);
-      if (uid && workspace) starters.set(turnKey, { uid, workspace });
+      // 証の札も持つ（judge・音声など、ターンの間の券も始めた人の送った時点の証で取る）
+      if (uid && workspace) starters.set(turnKey, { uid, workspace, ...(isActorProofRef(starter?.proofRef) ? { proofRef: starter.proofRef } : {}) });
       else starters.delete(turnKey);
     },
     clear(turnKey) { starters.delete(turnKey); },
@@ -185,23 +188,30 @@ export function createSharedTurnLedger({ now = Date.now } = {}) {
 export function actorOf(scope) {
   if (!isNonOwnerScope(scope) || typeof scope?.uid !== 'string' || !scope.uid) return null;
   const ws = typeof scope.tenantId === 'string' ? scope.tenantId.toLowerCase() : '';
-  return ws ? { actorUid: scope.uid, actorWorkspace: ws } : null;
+  if (!ws) return null;
+  // その接続の今の証の札（plus-link が hello・取り直しで入れる）。送った時点の札をターンに結び付ける（B1-3）
+  const ref = scope.actorProof?.ref;
+  return { actorUid: scope.uid, actorWorkspace: ws, ...(isActorProofRef(ref) ? { actorProofRef: ref } : {}) };
 }
 
-/** args から始めた人を読む（無ければ null） */
+/** args から始めた人を読む（無ければ null）。結び付いた証の札があれば proofRef に */
 export function actorFromArgs(args) {
   const uid = args?.actorUid;
   const workspace = args?.actorWorkspace;
   return typeof uid === 'string' && uid && typeof workspace === 'string' && workspace
-    ? { uid, workspace: workspace.toLowerCase() } : null;
+    ? { uid, workspace: workspace.toLowerCase(), ...(isActorProofRef(args.actorProofRef) ? { proofRef: args.actorProofRef } : {}) } : null;
 }
 
-/** 始めた人（{ uid, workspace } または { actorUid, actorWorkspace }）をターンの args に載せる形へ。オーナー（null 等）は空 */
+/**
+ * 始めた人（{ uid, workspace, proofRef? } または { actorUid, actorWorkspace, actorProofRef? }）をターンの args に載せる形へ。オーナー（null 等）は空。
+ * 証の札も一緒に運ぶ（続きのターンが、始めた人の送った時点の証で券を取る。札の無いメンバーのターンは券が取れず止まる）
+ */
 export function actorArgs(starter) {
   const uid = typeof starter?.uid === 'string' ? starter.uid : typeof starter?.actorUid === 'string' ? starter.actorUid : '';
   const workspace = typeof starter?.workspace === 'string' ? starter.workspace.toLowerCase()
     : typeof starter?.actorWorkspace === 'string' ? starter.actorWorkspace.toLowerCase() : '';
-  return uid && workspace ? { actorUid: uid, actorWorkspace: workspace } : {};
+  const ref = isActorProofRef(starter?.proofRef) ? starter.proofRef : isActorProofRef(starter?.actorProofRef) ? starter.actorProofRef : null;
+  return uid && workspace ? { actorUid: uid, actorWorkspace: workspace, ...(ref ? { actorProofRef: ref } : {}) } : {};
 }
 
 /** 2 つの「始めた人」が同じか（両方オーナー（null）なら true。メンバーは uid と workspace が一致するときだけ true） */
