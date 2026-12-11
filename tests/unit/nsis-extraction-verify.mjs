@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { parse7zListSlt, compareExtractedFiles, extractorNsiSource, verifyNsisExtraction } from '../../scripts/verify-nsis-extraction.mjs';
+import { parse7zListSlt, compareExtractedFiles, extractorNsiSource, verifyNsisExtraction, resolveInstaller7z } from '../../scripts/verify-nsis-extraction.mjs';
 
 export const name = 'nsis-extraction-verify';
 export const title = 'NSIS の展開検査: 7z の一覧と nsis7z.dll の展開結果を名前と大きさで突き合わせ、両 CPU を要求する';
@@ -39,6 +39,12 @@ export default async function (t) {
     await assert.rejects(verifyNsisExtraction(installers, { requireArch: ['x64', 'arm64'] }), /Missing Windows installer architecture: arm64/);
     t.ok('両 CPU の要求: arm64 のインストーラーが無ければ検査を始める前に落ちる', true);
     await fsp.rm(installers, { recursive: true, force: true });
+
+    const fake7z = path.join(scratch, '7z.exe');
+    await fsp.writeFile(fake7z, '');
+    assert.equal(await resolveInstaller7z({ env: { PLEIAD_7Z_PATH: fake7z }, candidates: [] }), fake7z);
+    await assert.rejects(resolveInstaller7z({ env: {}, candidates: [path.join(scratch, 'missing-7z.exe')] }), /7z\.exe is required to read NSIS installers/);
+    t.ok('7z の選び方: NSIS を開くのはフル版の 7z.exe。無ければ 7za では読めないと分かる失敗にする', true);
 
     const source = extractorNsiSource();
     t.ok('展開器: インストーラーと同じく SetOutPath で選んだ先へ nsis7z.dll の Extract を呼ぶ', source.includes('SetOutPath "$EXEDIR\\extracted"') && source.includes('Push "$EXEDIR\\app.7z"') && source.includes('CallInstDLL "$EXEDIR\\nsis7z.dll" Extract'));

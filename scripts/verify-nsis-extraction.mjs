@@ -9,19 +9,18 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const here = path.dirname(fileURLToPath(import.meta.url));
-const root = path.resolve(here, '..');
 const MAX_OUTPUT = 64 * 1024;
+const MAX_7Z_LISTING_OUTPUT = 16 * 1024 * 1024;
 
 const normalize = name => name.split(path.sep).join('/');
-const capOutput = text => text.length > MAX_OUTPUT ? `${text.slice(0, MAX_OUTPUT)}\n… (output truncated)` : text;
+const capOutput = (text, limit) => text.length > limit ? `${text.slice(0, limit)}\n… (output truncated)` : text;
 
-function run(file, args, { cwd, env } = {}) {
+function run(file, args, { cwd, env, maxOutput = MAX_OUTPUT } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(file, args, { cwd, env: { ...process.env, ...env }, windowsHide: true });
     let stdout = '', stderr = '';
-    child.stdout?.on('data', chunk => { stdout = capOutput(stdout + chunk); });
-    child.stderr?.on('data', chunk => { stderr = capOutput(stderr + chunk); });
+    child.stdout?.on('data', chunk => { stdout = capOutput(stdout + chunk, maxOutput); });
+    child.stderr?.on('data', chunk => { stderr = capOutput(stderr + chunk, MAX_OUTPUT); });
     child.on('error', reject);
     child.on('close', code => {
       if (code === 0) resolve({ stdout, stderr });
@@ -111,6 +110,19 @@ async function resolve7za() {
   return builderRequire('./out/toolsets/7zip.js').getPath7za();
 }
 
+const WINDOWS_7Z_CANDIDATES = ['C:/Program Files/7-Zip/7z.exe', 'C:/Program Files (x86)/7-Zip/7z.exe'];
+
+/** NSIS 形式を開くフル版の 7z.exe。7za.exe は 7z・zip などだけで NSIS を開けない */
+export async function resolveInstaller7z({ env = process.env, candidates = WINDOWS_7Z_CANDIDATES } = {}) {
+  if (env.PLEIAD_7Z_PATH) {
+    if (await firstExisting([env.PLEIAD_7Z_PATH])) return env.PLEIAD_7Z_PATH;
+    throw new Error(`PLEIAD_7Z_PATH does not exist: ${env.PLEIAD_7Z_PATH}`);
+  }
+  const found = await firstExisting(candidates);
+  if (found) return found;
+  throw new Error('7z.exe is required to read NSIS installers (7za.exe cannot read the NSIS format). Install 7-Zip or set PLEIAD_7Z_PATH.');
+}
+
 async function resolveMakensis() {
   const dirs = [];
   if (process.env.ELECTRON_BUILDER_NSIS_DIR) dirs.push(process.env.ELECTRON_BUILDER_NSIS_DIR);
@@ -146,16 +158,35 @@ async function installersOf(input) {
   return installers;
 }
 
+/** app-*.7z 1 つを、インストーラーに入っていた nsis7z.dll で展開し、7z l -slt の一覧と突き合わせる */
+export async function verifyArchiveWithNsis7z(archivePath, dllPath, { workDir, sevenZip, makensis, label = path.basename(archivePath) }) {
+  await fs.mkdir(workDir, { recursive: true });
+  const archive = path.join(workDir, 'app.7z');
+  try { await fs.link(archivePath, archive); } catch { await fs.copyFile(archivePath, archive); }
+  await fs.copyFile(dllPath, path.join(workDir, 'nsis7z.dll'));
+  const listing = await run(sevenZip, ['l', '-slt', archive], { maxOutput: MAX_7Z_LISTING_OUTPUT });
+  const expected = parse7zListSlt(listing.stdout);
+  if (!expected.size) throw new Error(`${label}: 7z l -slt listed no files`);
+  await fs.writeFile(path.join(workDir, 'extractor.nsi'), extractorNsiSource());
+  await run(makensis.path, ['-V2', 'extractor.nsi'], { cwd: workDir, env: makensis.env });
+  await run(path.join(workDir, 'extractor.exe'), [], { cwd: workDir });
+  const comparison = await compareExtractedFiles(expected, path.join(workDir, 'extracted'));
+  const failure = compareFailure(label, comparison);
+  if (failure) throw new Error(failure);
+  return { archive: path.basename(archivePath), files: expected.size, bytes: [...expected.values()].reduce((a, b) => a + b, 0) };
+}
+
 /** インストーラー 1 本を検査する。返り値は検査した内側の app-*.7z ごとの件数 */
-export async function verifyInstaller(installer, { workRoot = os.tmpdir(), sevenZip, makensis } = {}) {
+export async function verifyInstaller(installer, { workRoot = os.tmpdir(), sevenZip, installer7z, makensis } = {}) {
   if (process.platform !== 'win32') throw new Error('verify-nsis-extraction must run on Windows (nsis7z.dll is an x86 Windows plugin)');
   sevenZip ??= await resolve7za();
+  installer7z ??= await resolveInstaller7z();
   makensis ??= await resolveMakensis();
   const work = await fs.mkdtemp(path.join(workRoot, 'pleiad-nsis-verify-'));
   let keep = false;
   try {
     const unpackedInstaller = path.join(work, 'installer-files');
-    await run(sevenZip, ['x', installer, `-o${unpackedInstaller}`, '-y']);
+    await run(installer7z, ['x', installer, `-o${unpackedInstaller}`, '-y']);
     const files = await walkFiles(unpackedInstaller);
     const archives = files.filter(file => /^app-.*\.7z$/i.test(path.basename(file))).sort();
     const dll = files.find(file => path.basename(file).toLowerCase() === 'nsis7z.dll');
@@ -165,20 +196,7 @@ export async function verifyInstaller(installer, { workRoot = os.tmpdir(), seven
     for (const embeddedArchive of archives) {
       const archiveName = path.basename(embeddedArchive);
       const dir = path.join(work, `case-${archiveName.replace(/[^a-z0-9_.-]/gi, '_')}`);
-      await fs.mkdir(dir, { recursive: true });
-      const archive = path.join(dir, 'app.7z');
-      await fs.copyFile(embeddedArchive, archive);
-      await fs.copyFile(dll, path.join(dir, 'nsis7z.dll'));
-      const listing = await run(sevenZip, ['l', '-slt', archive]);
-      const expected = parse7zListSlt(listing.stdout);
-      if (!expected.size) throw new Error(`${path.basename(installer)}: 7z l -slt listed no files in ${archiveName}`);
-      await fs.writeFile(path.join(dir, 'extractor.nsi'), extractorNsiSource());
-      await run(makensis.path, ['-V2', 'extractor.nsi'], { cwd: dir, env: makensis.env });
-      await run(path.join(dir, 'extractor.exe'), [], { cwd: dir });
-      const comparison = await compareExtractedFiles(expected, path.join(dir, 'extracted'));
-      const failure = compareFailure(archiveName, comparison);
-      if (failure) throw new Error(`${path.basename(installer)}: ${failure}`);
-      results.push({ archive: archiveName, files: expected.size, bytes: [...expected.values()].reduce((a, b) => a + b, 0) });
+      results.push(await verifyArchiveWithNsis7z(embeddedArchive, dll, { workDir: dir, sevenZip, makensis, label: `${path.basename(installer)}: ${archiveName}` }));
     }
     return { installer, archives: results };
   } catch (error) {
