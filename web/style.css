@@ -1473,7 +1473,7 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt).recall-swap.down{animation-name:recall-in-down}
 @keyframes recall-in{from{opacity:.2;transform:translateY(-5px)}}
 @keyframes recall-in-down{from{opacity:.2;transform:translateY(5px)}}
-/* 空の欄の、次のメッセージの候補（web/composer/suggestion.mjs）。案内と同じ位置と弱い字で、折り返す。案内は隠し、末尾に Tab の印。
+/* 空の欄の、次のメッセージの候補（web/composer/suggestion.mjs）。案内と同じ位置と弱い字で、折り返す（700px 以下は 1 行。下の @media）。案内は隠し、末尾に Tab の印。
    240ms で薄く出る。タッチの画面は Tab の代わりに右の丸いボタン（候補を入れる） */
 .composer-ghost{position:absolute;padding:9px 12px 3px;line-height:1.6;color:var(--ink-weak);white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;
   pointer-events:none;opacity:0;transition:opacity var(--dur) var(--ease-out)}
@@ -3083,4 +3083,11 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .cbox[data-pill] > .crow > .send{opacity:var(--pill-t);transform:scale(calc(.6 + .4 * var(--pill-t)))}
   .cbox[data-pill] .recall-open{opacity:var(--pill-t)}
   .cbox[data-pill=closed]:not(.pill-moving) > .crow > :is(.chip,.draft-saved,.send,.send-more),.cbox[data-pill=closed]:not(.pill-moving) .recall-open{visibility:hidden}
+  /* 次のメッセージの候補（web/composer/suggestion.mjs）は 1 行。収まらない分は本文の末尾を … で切り、Tab の印は切らずに末尾に残す。
+     欄は伸ばさない（丸の高さは 52px のまま）。丸の間は字の欄と同じ余白に置き、左の ＋ と重ねない */
+  .composer-ghost{display:flex;align-items:baseline}
+  .cg-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cg-key{flex:none}
+  .cbox[data-pill] > .composer-ghost{--pill-pl:calc(48px - 40px * var(--pill-t));padding:calc(13px - 4px * var(--pill-t)) var(--pill-pl) 3px}
+  .cbox[data-pill] > .composer-ghost.touch{padding-right:48px}
 }
