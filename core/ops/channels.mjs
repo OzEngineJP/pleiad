@@ -176,7 +176,8 @@ const groupOpts = (ctx, author) => ({ ownerUid: ctx.ownerUid?.() ?? null, author
 async function homeArgs(ctx, args, { make = false } = {}) {
   if (args.channelId !== HOME_ALIAS) return args;
   // 一時チャットは個人のもの。個人でないワークスペースの AI は、名指しても無いものと同じに断る
-  if (ctx.workspaceScope?.enforce && ctx.workspaceScope.workspaceId !== null) throw notFound(ctx, args.channelId);
+  // 共有ホストのメンバーの画面（workspaceScope.member）にも、ホストのオーナーの一時チャットは無いものと同じ（第 2 段 B1-5）
+  if (ctx.workspaceScope?.enforce && (ctx.workspaceScope.workspaceId !== null || ctx.workspaceScope.member)) throw notFound(ctx, args.channelId);
   const home = make ? await ctx.channels.ensureHome() : await ctx.channels.home?.();
   return home ? { ...args, channelId: home.id } : null;
 }
@@ -188,7 +189,7 @@ const notFound = (ctx, id) => new OpError('CHANNEL_NOT_FOUND', agentT(ctx.locale
 export const channelFilter = (ctx) => {
   const scope = ctx.workspaceScope;
   if (!scope) return undefined;
-  return (channel) => (channel.home ? scope.workspaceId === null : scope.channelVisible(channel));
+  return (channel) => (channel.home ? scope.workspaceId === null && !scope.member : scope.channelVisible(channel));
 };
 /** 組み込みの bot の呼び名（to・botId の 'plain'。チャンネルのスレッドの「bot なし」）。人だけが選べ、無ければ作る */
 const PLAIN = 'plain';

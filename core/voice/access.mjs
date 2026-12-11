@@ -11,6 +11,19 @@ export function voiceAllowed({ local = false, via = null, browserLevel } = {}) {
   return Boolean(local || via);
 }
 
+/** チャンネルの通話の合図（core/ops/call.mjs）。音声そのものではなく、入る・出る・状態・合図の受け渡しだけ */
+export const CALL_SIGNAL_OPS = new Set(['call.join', 'call.leave', 'call.state', 'call.signal', 'call.rooms']);
+
+/**
+ * チャンネルの通話の合図の op を受ける接続か（第 2 段 B1-5）。ブラウザーの接続は、会話の範囲（conversation。
+ * 共有ホストのメンバー・組織の窓）でも受ける。どの通話に入れるかは op がチャンネルの people で確かめる（call.mjs の admit）。
+ * 音声（/voice-ws）は voiceAllowed のまま変えない
+ */
+export function callSignalAllowed({ browserLevel, op } = {}) {
+  if (!CALL_SIGNAL_OPS.has(op)) return false;
+  return browserLevel === undefined || browserLevel === 'remote' || browserLevel === 'conversation';
+}
+
 /**
  * ノートテイカー（/voice-ws?mode=notes）を受ける接続か。この PC のページだけで使い、払い先はいつも個人なので、
  * ブラウザーの接続（browserLevel があるもの。組織のクラウドの PC に入った owner・admin も含む）は断る。

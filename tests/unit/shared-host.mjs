@@ -745,12 +745,19 @@ export default async function (t) {
       const hostRow = { target: {} };
       t.ok('通知の行（host の行）: オーナーの画面には見え、共有ホストのメンバーの画面には見えない',
         (await o.notificationVisible(hostRow)) === true && (await m.notificationVisible(hostRow)) === false);
-      // 通知の件数（ホスト全体の数）は、メンバーの接続へは 0 にして送る
+      // 通知の件数（ホスト全体の数）は、メンバーの接続へはその人宛ての数にして送る（第 2 段 B1-5）
       const counts = { type: 'notificationsChanged', unread: 3, waiting: 2 };
-      const toMember = eventForScope(counts, { owner: false });
-      t.ok('通知の件数: メンバーの接続へは 0（欄は残す）。オーナー・印の無い接続・ほかの知らせはそのまま',
-        toMember.unread === 0 && toMember.waiting === 0 && toMember.type === 'notificationsChanged'
-        && eventForScope(counts, { owner: true }) === counts && eventForScope(counts, {}) === counts && eventForScope(counts, undefined) === counts
+      const perUid = { mem: { unread: 1, waiting: 0 } };
+      const countsFor = (uid) => perUid[uid] ?? { unread: 0, waiting: 0 };
+      const toMember = eventForScope(counts, { owner: false, uid: 'mem' }, { countsFor });
+      t.ok('通知の件数: メンバーの接続へはその人宛ての数（ホスト全体の 3・2 ではない）',
+        toMember.unread === 1 && toMember.waiting === 0 && toMember.type === 'notificationsChanged');
+      const zero = (e) => e.unread === 0 && e.waiting === 0 && e.type === 'notificationsChanged';
+      t.ok('通知の件数: 数え方が無い・uid が無い・数えるのが投げるときは 0（欄は残す）',
+        zero(eventForScope(counts, { owner: false, uid: 'mem' })) && zero(eventForScope(counts, { owner: false }, { countsFor }))
+        && zero(eventForScope(counts, { owner: false, uid: 'mem' }, { countsFor: () => { throw new Error('db'); } })));
+      t.ok('通知の件数: オーナー・印の無い接続・ほかの知らせはそのまま',
+        eventForScope(counts, { owner: true }, { countsFor }) === counts && eventForScope(counts, {}) === counts && eventForScope(counts, undefined) === counts
         && eventForScope({ type: 'sessionsChanged' }, { owner: false }).type === 'sessionsChanged');
     }
 
@@ -768,7 +775,12 @@ export default async function (t) {
     const src = await fs.readFile(new URL('../../core/server.mjs', import.meta.url), 'utf8');
     t.ok('配線: WS の関所がメンバーに限り名指された全会話を検査する', /isNonOwnerScope\(browserScope\)\s*&&\s*await firstOutsideSession\(args,/.test(src));
     t.ok('配線: 人の操作（ops）の関所へメンバーの印と actor を渡す', /nonOwner:\s*isNonOwnerScope\(browserScope\)/.test(src) && /actor:\s*actorOf\(browserScope\)/.test(src) && /createFixedScopeNarrow\(\{[^}]*nonOwner/.test(src));
-    t.ok('配線: ブラウザーの接続へ送る知らせは eventForScope を通す（通知の件数をメンバーへ漏らさない）', /eventForScope\(event,\s*browserConnections\.get\(ws\)\)/.test(src));
+    t.ok('配線: ブラウザーの接続へ送る知らせは eventForScope を通し、メンバーへはその人宛ての数（inbox.counts(uid)）にする',
+      /eventForScope\(event,\s*browserConnections\.get\(ws\),\s*\{\s*countsFor:\s*\(uid\)\s*=>\s*inbox\.counts\(uid\)\s*\}\)/.test(src));
+    t.ok('配線: メンバーの会話の窓へ届くホスト全体の知らせは、通知の件数だけ',
+      /isBrowserRemote\(ws\) \|\|\s*\(event\?\.type === 'notificationsChanged' && isNonOwnerScope\(browserConnections\.get\(ws\)\)\)/.test(src));
+    t.ok('配線: メンバーの ops の通知は、その人宛ての行だけ（inboxForRecipient）',
+      /notifications:\s*nonOwner\s*\?\s*inboxForRecipient\(inbox,\s*actor\?\.actorUid\)\s*:\s*inbox/.test(src));
     t.ok('配線: 外されたら止める口が plusHost の onWorkspacesRemoved に結ばれる', /onWorkspacesRemoved:\s*removed\s*=>\s*\{\s*void stopSharedTurns\(removed\)/.test(src));
     t.ok('配線: 動いているターンの始めた人を prepareTurn で記録し、endTurn で消す（WS の note は無い）',
       !/sharedTurns\.note\(/.test(src) && /runtime\.turns\.set\(turn\.key,\s*turn\);\s*\r?\n[^\n]*\r?\n\s*sharedTurns\.start\(turn\.key,\s*turn\.actor\)/.test(src) && /runtime\.turns\.delete\(turn\.key\);\s*\r?\n\s*sharedTurns\.clear\(turn\.key\)/.test(src));
@@ -1225,6 +1237,8 @@ async function runServerIntegration(t) {
   const outsideFolder = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-shared-outside-')));
   await fs.writeFile(path.join(dataDir, POLICY_FILE), JSON.stringify({ v: 1, consent: { at: new Date().toISOString() },
     workspaces: { [TENANT]: { folders: [scratch], secrets: [] } } }));
+  // B1-5: オーナーのチャンネルを作る（channels.create は bot がオンのときだけ）
+  await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ botEnablement: { enabled: true, since: 0 } }));
   // 先に relay のポートを決め、その URL で偽 Plus とサーバーを起こす
   let plusRef = null;
   const verifier = createIdTokenVerifier({ jwksUrl: () => plusRef.jwksUrl, projectId: () => 'test-project' });
@@ -1311,10 +1325,21 @@ async function runServerIntegration(t) {
       && (await refuses(memWs.cmd('loadSession', { sessionId: sPersonal }))) === 'SESSION_NOT_FOUND');
     t.ok('統合 関所: メンバーが別組織の会話へ sendMessage すると SESSION_NOT_FOUND',
       (await refuses(memWs.cmd('sendMessage', { sessionId: sOther, messageId: 'msg-other-1234', prompt: 'echo:no' }))) === 'SESSION_NOT_FOUND');
-    t.ok('統合 関所: メンバーが invoke（channels.list / bots.get / todos.list）を呼ぶと SESSION_NOT_FOUND',
-      (await refuses(memWs.cmd('invoke', { op: 'channels.list', args: {} }))) === 'SESSION_NOT_FOUND'
-      && (await refuses(memWs.cmd('invoke', { op: 'bots.get', args: { id: 'b1' } }))) === 'SESSION_NOT_FOUND'
-      && (await refuses(memWs.cmd('invoke', { op: 'todos.list', args: {} }))) === 'SESSION_NOT_FOUND');
+    t.ok('統合 関所: メンバーが invoke（チャンネル・知らせ・通話の合図の外: bots.get / todos.list / settings.get / channels.create）を呼ぶと SESSION_NOT_FOUND',
+      (await refuses(memWs.cmd('invoke', { op: 'bots.get', args: { id: 'b1' } }))) === 'SESSION_NOT_FOUND'
+      && (await refuses(memWs.cmd('invoke', { op: 'todos.list', args: {} }))) === 'SESSION_NOT_FOUND'
+      && (await refuses(memWs.cmd('invoke', { op: 'settings.get', args: {} }))) === 'SESSION_NOT_FOUND'
+      && (await refuses(memWs.cmd('invoke', { op: 'channels.create', args: { name: 'by-member' } }))) === 'SESSION_NOT_FOUND');
+    // B1-5: メンバーはチャンネルの一覧・読む op を呼べるが、見えるのは自分が people に居る組織のチャンネルだけ。オーナーの個人のチャンネルは無いものと同じ
+    const ownerChannel = await admin.cmd('invoke', { op: 'channels.create', args: { name: 'owner-only-b15' } });
+    const memList = await memWs.cmd('invoke', { op: 'channels.list', args: {} });
+    t.ok('統合 B1-5: メンバーの channels.list に、オーナーの個人のチャンネル（名前も）は出ない',
+      Array.isArray(memList?.channels) && !JSON.stringify(memList).includes('owner-only-b15'), JSON.stringify(memList));
+    t.ok('統合 B1-5: メンバーがオーナーのチャンネルを読む・書く・通話に入ると CHANNEL_NOT_FOUND',
+      Boolean(ownerChannel?.id)
+      && (await refuses(memWs.cmd('invoke', { op: 'channels.read', args: { channelId: ownerChannel.id } }))) === 'CHANNEL_NOT_FOUND'
+      && (await refuses(memWs.cmd('invoke', { op: 'channels.post', args: { channelId: ownerChannel.id, text: 'hi' } }))) === 'CHANNEL_NOT_FOUND'
+      && (await refuses(memWs.cmd('invoke', { op: 'call.join', args: { channelId: ownerChannel.id, media: { audio: true } } }))) === 'CHANNEL_NOT_FOUND');
     const httpOther = await memConn.get(`/present-body?sessionId=${encodeURIComponent(sOther)}&id=x`);
     const httpPreview = await memConn.get(`/file-preview?sessionId=${encodeURIComponent(sOrg)}&path=a`);
     t.ok('統合 関所: メンバーの HTTP（別組織の /present-body と /file-preview）は 404',
@@ -1345,6 +1370,15 @@ async function runServerIntegration(t) {
     const sPersonalOut = (await admin.cmd('newSession', { backend: 'fake', cwd: outsideFolder })).sessionId;
     await admin.cmd('sendMessage', { sessionId: sPersonalOut, messageId: 'msg-b18-per-01', prompt: 'echo:personal' });
     t.ok('統合 B1-8: 個人の会話はどのフォルダーでも絞らない', (await settled(sPersonalOut, 'msg-b18-per-01')).status === 'sent');
+    // B1-5: オーナーの会話の完了・失敗の知らせはオーナーの受信箱に載るが、メンバーの件数・一覧には出ない（その人宛ての行だけ）
+    const ownerCount = await until(async () => {
+      const c = await admin.cmd('invoke', { op: 'notifications.count', args: {} });
+      return c?.unread > 0 ? c : null;
+    }, 10_000, 'オーナーの知らせ');
+    const memCount = await memWs.cmd('invoke', { op: 'notifications.count', args: {} });
+    const memInbox = await memWs.cmd('invoke', { op: 'notifications.list', args: {} });
+    t.ok('統合 B1-5: メンバーの知らせの件数・一覧は、その人宛ての行だけ（オーナーの完了・失敗の知らせを見せない）',
+      memCount?.unread === 0 && memInbox?.items?.length === 0, JSON.stringify({ ownerCount, memCount, items: memInbox?.items?.length }));
     const policyView = await admin.cmd('sharedHostPolicy');
     t.ok('統合 B1-8: 設定 › 共有 の中身（宣言・同意・ワークスペースごとの登録）をオーナーの画面が読める',
       policyView?.declared === true && policyView?.consented === true && policyView.workspaces.some(w => w.id === TENANT && w.folders.length === 1),

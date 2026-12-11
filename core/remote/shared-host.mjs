@@ -99,11 +99,17 @@ export const isNonOwnerScope = (scope) => scope?.owner === false;
 
 /**
  * 接続へ送る前の知らせの中身。通知の件数（notificationsChanged の unread・waiting）はホスト全体の数で、持ち主の PC の話なので、
- * 非オーナー（共有ホストのメンバー）の画面へは 0 にして送る（画面は件数の欄を必須とするので、欄は残す）。ほかの知らせ・オーナーはそのまま
+ * 非オーナー（共有ホストのメンバー）の画面へは、その人宛て（recipientUid）の数に差し替える（第 2 段 B1-5）。
+ * countsFor(uid) が無い・読めない・uid が無いときは 0（画面は件数の欄を必須とするので、欄は残す）。ほかの知らせ・オーナーはそのまま
  */
-export function eventForScope(event, scope) {
+export function eventForScope(event, scope, { countsFor } = {}) {
   if (event?.type !== 'notificationsChanged' || !isNonOwnerScope(scope)) return event;
-  return { ...event, unread: 0, waiting: 0 };
+  let own = null;
+  if (typeof scope.uid === 'string' && scope.uid && typeof countsFor === 'function') {
+    try { own = countsFor(scope.uid); } catch { own = null; }
+  }
+  const n = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
+  return { ...event, unread: n(own?.unread), waiting: n(own?.waiting) };
 }
 
 /**

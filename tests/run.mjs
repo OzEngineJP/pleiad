@@ -1471,6 +1471,8 @@ const SUITES = [
   // 共有ホストの人の土台（第 2 段 A3）: people・投稿の uid・人ごとの既読の表・通知の宛先・承認の呼んだ人。古い形と前の版の書き直しで壊れない
   './unit/channel-people.mjs',
   './unit/channel-people-mentions.mjs',
+  // 共有ホストのメンバーの範囲（第 2 段 B1-5）: people に居るチャンネルだけ（channels・call の op を一覧から全部）・その人宛ての知らせだけ
+  './unit/member-channel-scope.mjs',
   // 承認のカードに答えられる人（第 2 段 A6）: 呼んだ人・admin・ほかの人・オーナーの 4 通り、組織の名簿、答えられない人のカード、ホストで断る
   './unit/approval-answerers.mjs',
   // チャンネルの通話の部屋と合図（第 2 段 C1）: 偽の接続 2〜7 本で、入る・出る・切れる・席の期限・7 人目・画面共有は 1 人・形の悪い SDP・people だけ
