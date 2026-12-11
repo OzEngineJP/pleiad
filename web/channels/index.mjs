@@ -21,7 +21,7 @@ import { holdWorkspaceSwitch } from '../workspace-switch-gate.mjs';
 //     state                         … client の state（読むだけ。current・sessions・runningIds・waitingIds など）
 //     filePreview                   … web/file-preview.mjs の返り。open(ref, element)・openPanel・close・panelOpen
 //     permissionCard(ev, into)      … 承認のカードを入れ物へ描く（client.mjs の permissionCard。質問は質問のカード。決着は resolvePermission と同じ）
-//     openSession(id)               … Chats の会話を開く（Chats のタブへ戻す。委譲の子なら依頼元をメインに、子はモーダルで開く）
+//     openSession(id, { hostId }?)  … Chats の会話を開く（Chats のタブへ戻す。委譲の子なら依頼元をメインに、子はモーダルで開く）。ほかのホストの面で呼ぶと setupChannels がそのホストを添える
 //     openThread(channelId, threadId, { postId }?) … スレッドを開く（postId があれば着いたその投稿へ送って輪を付ける。通知の一覧の飛び先）。setupChannels が足す（部品の openThread へ配る）。呼ぶのは W2（要約の行・「スレッドで返信」）、受けるのは W3
 //     openSidebar()                 … 脇を開く（狭い画面は引き出し）
 //     showMenu(x, y, items, title)  … 右クリックのメニュー（web/ui/components/Menu.tsx と同じ見え方）
@@ -84,6 +84,11 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     const got = channel.kind === 'dm' ? null : await host.invokeOn(channel?.hostId, 'bots.list', {});
     return defaultOpenChannelSettings({ host, channel, bots: got?.bots ?? [], returnTo });
   };
+  // 会話を開く口。ほかのホストの面（bot のページの記憶など）から開くときは、そのホストを添える（添えないと手元の同じ id の会話を開く）
+  const openSessionBase = host.openSession;
+  if (typeof openSessionBase === 'function') {
+    host.openSession = (id, opts = {}) => openSessionBase(id, viewHostId && viewHostId !== 'local' && !opts.hostId ? { ...opts, hostId: viewHostId } : opts);
+  }
   // 見ている場所（web/view-address.mjs）。部品が host.noteView で知らせ、Channels の側へ戻ったときに知らせ直せるよう最後の 1 つを持つ
   let lastView = null;
   const noteOuter = host.noteView;
@@ -464,7 +469,7 @@ export function mountClientChannels(ports) {
     // スレッドを開いて最新が見えるまでの印（web/history-open.mjs）。呼ぶときに読む（会話だけの窓では null）
     recordHistoryOpen: () => ports.recordHistoryOpen,
     permissionCard: (ev, into) => (ev.kind === 'question' ? questionCard(ev, into) : permissionCard(ev, into)),   // 質問も同じ口（bot の質問）
-    openSession: (id) => nativeNavigation.open({ sessionId: id }),
+    openSession: (id, { hostId } = {}) => nativeNavigation.open({ sessionId: id, ...(hostId && hostId !== 'local' ? { hostId } : {}) }),
     ensureListRows,
     completionPresenceChanged: () => queueMicrotask(() => ports.channelPresence.report()),
     isForeground: watchingNow,

@@ -242,6 +242,7 @@ export default async function (t) {
       const actions = createChannelActions(router.requestHost);
       let channelsHost = null;
       const navigated = [];
+      const sessionsOpened = [];
       const ui = setupChannels({
         ...actions,
         createDeleteConfirmation: (h) => { channelsHost = h; return {}; },
@@ -250,6 +251,7 @@ export default async function (t) {
         onOpenView() {},
         openSidebar() {},
         navigate(address) { navigated.push(address); },
+        openSession(id, opts) { sessionsOpened.push({ id, opts }); },
         side: {},
         state: { sessions: [], backends: [] },
       }, { legacyEvents: false });
@@ -305,6 +307,17 @@ export default async function (t) {
       t.ok('ほかのホストの面では、スレッドの読み込み（channels.read）は手元ではなくそのホストへ行く',
         remoteCalls.length === 1 && remoteCalls[0].hostId === 'host-b' && remoteCalls[0].args.op === 'channels.read' && localCalls.length === 0,
         JSON.stringify({ localCalls, remoteCalls }));
+      // ほかのホストの bot のページの記憶から、記憶の元の会話を開く（BotPage の host.openSession(id)）。ホストを添えないと手元の同じ id の会話を開く
+      sessionsOpened.length = 0;
+      await ui.show({ kind: 'bot', id: 'b-b', hostId: 'host-b' });
+      channelsHost.openSession('s-b');
+      await ui.show({ kind: 'bot', id: 'b-local' });
+      channelsHost.openSession('s-local');
+      t.ok('ほかのホストの面から開く会話は、そのホストの hostId を添える。手元の面からは今までどおり添えない',
+        sessionsOpened.length === 2
+        && sessionsOpened[0].id === 's-b' && sessionsOpened[0].opts?.hostId === 'host-b'
+        && sessionsOpened[1].id === 's-local' && !sessionsOpened[1].opts?.hostId,
+        JSON.stringify(sessionsOpened));
       ui.dispose();
       const threadSrc = read('web/channels/thread.mjs');
       t.ok('スレッドの中から移る先（閉じる・作ったスレッド・分かれ道）は、今の面のホストを添える口（navigateHere）を通る',
