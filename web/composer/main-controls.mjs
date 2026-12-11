@@ -73,8 +73,21 @@ export function createMainControls(ports) {
   const prefsOn = (host) => (host ? ports.hostAgents.prefsOn(host) : ports.prefs);
   const prefsOfBackend = (prefs, bid) => (prefs.backends ? prefs.backends[bid] : prefs) ?? {};
 
+  /**
+   * 開いている会話の行。手元の一覧に無いほかのホストの会話は、開いている 1 つだけをそのホストから読んだ行
+   * （web/open-remote-session.mjs。読めるまでは undefined で、入力欄はそのホストの既定を出す）
+   */
+  function currentSession() {
+    const listed = ports.sessions.find(s => s.id === ports.current);
+    // 手元の会話・新しい会話の欄に移ったら、持っていた行を捨てる（ホストを空で渡す）。開き直したら読み直す
+    const host = !listed && ports.current ? composerHost() : '';
+    const remote = ports.openRemote?.rowOf(ports.current, host) ?? undefined;
+    return listed ?? remote;
+  }
+
   function composerSelection() {
-    const session = ports.sessions.find(s => s.id === ports.current);
+    const session = currentSession();
+    const remote = Boolean(session) && !ports.sessions.some(s => s.id === session.id);
     const pending = ports.current ? pendingChoice(session ?? { id: ports.current }) : null;
     const host = composerHost();
     const hostList = host ? ports.hostAgents.listOn(host) : null;
@@ -82,12 +95,15 @@ export function createMainControls(ports) {
     let draft = !session || ports.justCreated() ? ports.draftView(fitChangesToHost(ports.draft.changes, hostList), ports.draft.base) : pending;
     if (pending?.cwd !== undefined) draft.cwd = pending.cwd;
     if (hostList && draft) draft = fitChoiceToHost(draft, hostList);
-    const backend = draft?.backend ?? (host ? ports.hostAgents.defaultOn(host) ?? '' : session?.nextSettings?.backend ?? ports.activeBackendId());
+    // ほかのホストの会話は、その会話の設定（予約があれば次のターン）。会話が無い・まだ読めていなければそのホストの既定
+    const backend = draft?.backend ?? (host ? (session ? session.nextSettings?.backend ?? session.backend : null) ?? ports.hostAgents.defaultOn(host) ?? ''
+      : session?.nextSettings?.backend ?? ports.activeBackendId());
     const account = composerAccount({ backend, session, draft, prefs: prefsOn(host), kind: capsOn(host, backend).accounts });
     const endpoint = draft?.endpoint ?? (draft?.reset ? '' : ports.endpointOf(session));
     const model = draft?.model ?? (draft?.reset ? '' : session?.nextSettings?.model ?? session?.model) ?? '';
     const autoPick = draft?.autoPick !== undefined ? { on: Boolean(draft.autoPick) } : session?.autoPick ?? null;
-    return { session, draft, backend, account, endpoint, model, autoPick, hasAccounts: Boolean(capsOn(host, backend).accounts), hostId: host };
+    return { session, draft, backend, account, endpoint, model, autoPick, hasAccounts: Boolean(capsOn(host, backend).accounts), hostId: host,
+      ...(remote ? { remote: true } : {}) };
   }
 
   function selectedBackend() { return composerSelection().backend; }
@@ -167,9 +183,8 @@ export function createMainControls(ports) {
 
   /** いま入力欄で選んでいるものの、エフォートの段の問い合わせ（モデル・作業場所・接続先・ホストまで。表示の鍵と取得の鍵は同じ） */
   function effortSelection() {
-    const s = ports.sessions.find(x => x.id === ports.current);
     const choice = composerSelection();
-    return { backend: ports.shownBackend ?? ports.activeBackendId(), account: choice.account, endpoint: choice.endpoint, model: ports.model, cwd: vocabCwd(s, choice.draft),
+    return { backend: ports.shownBackend ?? ports.activeBackendId(), account: choice.account, endpoint: choice.endpoint, model: ports.model, cwd: vocabCwd(choice.session, choice.draft),
       ...(choice.hostId ? { hostId: choice.hostId } : {}) };
   }
 
@@ -197,8 +212,7 @@ export function createMainControls(ports) {
    * syncTopbar が描き直すので、取得をそれまで待たせない（同じ鍵の取得は相乗りする）。選び直されたら結果は使われない（鍵が違う）
    */
   function warmAgentChoices(backend) {
-    const s = ports.sessions.find(x => x.id === ports.current);
-    const { backend: curBackend, endpoint: curEndpoint, hostId } = composerSelection();
+    const { session: s, backend: curBackend, endpoint: curEndpoint, hostId } = composerSelection();
     const draft = s ? ports.drafts.get(s.id) : ports.draft;
     const sameDraft = draft && (!draft.backend || draft.backend === backend);
     const account = curBackend === backend && curEndpoint ? '' : composerAccount({
@@ -212,26 +226,29 @@ export function createMainControls(ports) {
   }
 
   async function syncTopbar({ list = true } = {}) {
-    const s = ports.sessions.find((x) => x.id === ports.current);
-    ports.setRemoteOrigin(s?.delegation?.remote, ports.modes?.[s?.mode]?.label);
-    if (s?.title && s.title !== "(no title)") ports.rememberTitle(s.id, s.title);
+    const listed = ports.sessions.find((x) => x.id === ports.current);
+    ports.setRemoteOrigin(listed?.delegation?.remote, ports.modes?.[listed?.mode]?.label);
+    if (listed?.title && listed.title !== "(no title)") ports.rememberTitle(listed.id, listed.title);
     const id = ports.current;
     syncPlaceNotice();
     ports.$("cwdChip").classList.toggle("saving", ports.turnSettings.operations(id)
       .some(item => item.status === 'saving' && Object.hasOwn(item.patch, 'cwd')));
     // 新しい会話の欄（まだ会話が無い）と、作ったばかりの会話（startNew が予約を流し終えるまで）は、そこで選んだ設定を見せる。
     // 流している途中に来た一覧の読み直しは書く前の予約を持つことがあり、そのまま見せるとチップが一瞬戻る（chooseSettings）
-    const { draft: chosen, backend: bid, account: selectedAccount, endpoint: selectedEndpoint, model: selectedModel, hostId } = composerSelection();
+    // s は入力欄に出す会話の行（ほかのホストの会話は、そのホストから読んだ開いている会話の行）
+    const { session: s, draft: chosen, backend: bid, account: selectedAccount, endpoint: selectedEndpoint, model: selectedModel, hostId } = composerSelection();
     ports.syncResume();
     ports.paintContextStrip();
-    ports.syncTitleControls(s);
+    ports.syncTitleControls(listed);
 
     // 復元 ID で履歴を開く間は、別のエージェントの候補を先に取りに行かない。
-    if (id && !s && !ports.listLoaded.sessions) return;
-    // ほかのホストのエージェントの一覧が読めるまでは、手元のエージェントの候補を取りに行かない（読めたら host-agents が描き直す）
-    if (hostId && !bid) { controls?.paint(); return; }
+    if (id && !listed && !ports.listLoaded.sessions) return;
+    // ほかのホストのエージェントの一覧が読めるまでは、手元のエージェントの候補を取りに行かない（読めたら host-agents が描き直す）。
+    // 使用量の札は手元の PC の枠しか出せないので、ほかのホストでは隠す（web/header-usage.mjs の hidden）
+    if (hostId && !bid) { ports.headerUsage?.show({ hidden: true }); controls?.paint(); return; }
     const prefs = prefsOfBackend(prefsOn(hostId), bid);
-    const cwd = chosen?.cwd ?? (s ? s.nextSettings?.cwd ?? s.cwd ?? ports.runtime.homeDir ?? ''
+    const home = hostId ? connections.hostConnection(hostId)?.ready?.homeDir ?? '' : ports.runtime.homeDir ?? '';
+    const cwd = chosen?.cwd ?? (s ? s.nextSettings?.cwd ?? s.cwd ?? home
       : hostId ? draftCwd(hostId) : ports.draft.cwd || ports.runtime.homeDir || ports.cwd);
     const workingDirectory = vocabCwd(s, chosen);
     const key = JSON.stringify([id, bid, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, s?.cwd,
@@ -246,8 +263,10 @@ export function createMainControls(ports) {
   async function paintComposerHeader({ s, bid, chosen, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, current, list, hostId = '' }) {
     if (bid) ports.shownBackend = bid;
     ports.account = selectedAccount;
-    // 帯の使用量の札は、この会話（予約があれば次のターン）のエージェントとアカウントの枠を出す
-    ports.headerUsage.show({ backend: bid, account: selectedEndpoint ? '' : selectedAccount, endpoint: selectedEndpoint, model: selectedModel });
+    // 帯の使用量の札は、この会話（予約があれば次のターン）のエージェントとアカウントの枠を出す。
+    // 札は手元の PC の使用量だけを読む（web/header-usage.mjs）ので、ほかのホストの会話・新しい会話の欄では隠す
+    ports.headerUsage.show(hostId ? { hidden: true }
+      : { backend: bid, account: selectedEndpoint ? '' : selectedAccount, endpoint: selectedEndpoint, model: selectedModel });
 
     ports.cwd = cwd;
     controls.paint();
@@ -284,7 +303,8 @@ export function createMainControls(ports) {
     if (!current()) return;
     controls.paint();
     // 確定したモデルで使用量の札をもう一度絞り直す（先の呼び出し時点ではモデルが未確定のことがある）
-    ports.headerUsage.show({ backend: bid, account: selectedEndpoint ? '' : selectedAccount, endpoint: selectedEndpoint, model: (ports.switched?.sessionId === ports.current ? ports.switched.model : '') || ports.model, models: ports.models });
+    ports.headerUsage.show(hostId ? { hidden: true }
+      : { backend: bid, account: selectedEndpoint ? '' : selectedAccount, endpoint: selectedEndpoint, model: (ports.switched?.sessionId === ports.current ? ports.switched.model : '') || ports.model, models: ports.models });
     ports.paintSettingsNotice();
     if (list) ports.renderSessions();
   }
@@ -468,7 +488,7 @@ export function createMainControls(ports) {
         worktreeBack: () => ports.backFromWorktree(),
         backend: (v) => { ports.shownBackend = v; controls.paint(); warmAgentChoices(v); ports.chooseSettings({ backend: v, model: "" }); },
         autoPick: (v) => toggleAutoPick({
-          session: ports.sessions.find(s => s.id === ports.current), value: v,
+          session: currentSession(), value: v,
           choose: (patch) => ports.chooseSettings(patch), paint: () => controls.paint(),
         }),
         model: (v) => chooseModel(v),
@@ -496,7 +516,7 @@ export function createMainControls(ports) {
           if (!ports.current) { ports.chooseSettings({ mode: v, rememberMode: true }); return; }
           if (ports.justCreated()) ports.noteDraftChange({ mode: v, rememberMode: true });
           const sessionId = ports.current, backend = ports.activeBackendId();
-          const s = ports.sessions.find(s => s.id === sessionId);
+          const s = currentSession();
           if (s?.nextSettings?.backend && s.nextSettings.backend !== backend) {
             ports.reserveSettings({ mode: v, rememberMode: true });
             return;
@@ -506,8 +526,8 @@ export function createMainControls(ports) {
         },
         // モデルの面を開いた。候補を裏で取り直し、変わっていたら描き直す
         openModel: () => {
-          const { backend, account, endpoint, hostId } = composerSelection();
-          ports.revalidateVocab(backend, endpoint ? '' : account, vocabCwd(ports.sessions.find(x => x.id === ports.current)), hostId);
+          const { session, backend, account, endpoint, hostId } = composerSelection();
+          ports.revalidateVocab(backend, endpoint ? '' : account, vocabCwd(session), hostId);
           // 使用量・アカウントの登録は手元のもの（ほかのホストでは出さないので取りに行かない）
           if (hostId) return;
           ports.usageSource.load(backend).catch(() => {});

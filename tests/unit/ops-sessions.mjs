@@ -117,6 +117,15 @@ export default async function (t) {
   const got = await run(agent('me'), 'sessions.get', { sessionId: 'a' });
   t.ok('sessions.get はメタ・子・最近の変更（新しい方から 10 件）を返し、変えた主体と口と会話を残す', got.ok && got.result.children.join() === 'c' && got.result.changes.length === 10
     && got.result.changes[0].by === 'agent' && got.result.changes[0].via === 'mcp' && got.result.changes[0].bySession === 'me' && got.result.mode === 'default', JSON.stringify(got.result?.changes?.[0]));
+  // 画面（人）には一覧の行と同じ欄（次のターンの予約・自動選択）も添える。ほかのホストの開いている会話の入力欄は、この 1 行だけをそのホストから読む
+  const withNext = { nextSettings: { backend: 'codex', model: 'gpt' }, autoPick: { on: true } };
+  const getDeps = { ...deps, sessions: { ...sessionsDep, get: async (id) => (id === 'a' ? { row: row(id, { mode: 'plan', model: 'smart', effort: 'high', ...withNext }), children: [], history: [] } : null) } };
+  const uiGot = await registry.invoke(human, 'sessions.get', { sessionId: 'a' }, getDeps);
+  t.ok('画面（人）の sessions.get は、その会話の設定（予約・自動選択・モード・モデル・エフォート）も返す', uiGot.ok && uiGot.result.nextSettings?.backend === 'codex'
+    && uiGot.result.autoPick?.on === true && uiGot.result.mode === 'plan' && uiGot.result.model === 'smart' && uiGot.result.effort === 'high' && uiGot.result.backend === 'claude', JSON.stringify(uiGot.result));
+  const aiGot = await registry.invoke(agent('me'), 'sessions.get', { sessionId: 'a' }, getDeps);
+  t.ok('AI の sessions.get の形は今までどおり（予約・接続先などを出さない）', aiGot.ok && !('nextSettings' in aiGot.result) && !('autoPick' in aiGot.result) && !('claudeAccount' in aiGot.result)
+    && Object.keys(aiGot.result).join() === 'id,title,backend,status,cwd,parent,delegated,lastModified,createdAt,mode,model,effort,children,changes', Object.keys(aiGot.result).join());
   const miss = await run(human, 'sessions.get', { sessionId: 'nope' });
   t.ok('無い会話は SESSION_NOT_FOUND', !miss.ok && miss.code === 'SESSION_NOT_FOUND' && miss.error.includes('nope'));
   const read = await run(human, 'sessions.read', { sessionId: 'a', messageId: 'm5', before: 1, after: 1 });
