@@ -1,0 +1,398 @@
+// App Store の審査に出す道具（mobile/scripts/asc-review.mjs）と手動ワークフロー（.github/workflows/ios-review.yml）。
+// 偽の App Store Connect API で、版なし・公開済み・古いビルドの審査待ち・whatsNew 空・reviewDetail の複写・API の失敗を確かめる。Apple は呼ばない。
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
+
+export const name = 'ios-review-submit';
+export const title = 'App Store の審査に出す道具は状態を読み、版を作り、古い提出を取り下げて新しいビルドを出し直す';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+const WORKFLOW = parse(read('.github/workflows/ios-review.yml'));
+const SCRIPT = path.join(ROOT, 'mobile/scripts/asc-review.mjs');
+const PACKAGE_VERSION = JSON.parse(read('mobile/package.json')).version;
+const DEMO_PASSWORD = 'fake-demo-password';
+
+function buildResource(build) {
+  return { type: 'builds', id: build.id, attributes: {
+    version: build.version, uploadedDate: build.uploadedDate, processingState: build.processingState, expired: build.expired === true,
+  } };
+}
+
+function versionResource(version) {
+  return { type: 'appStoreVersions', id: version.id, attributes: {
+    platform: 'IOS', versionString: version.versionString, appVersionState: version.state, appStoreState: version.legacyState,
+    releaseType: version.releaseType ?? 'MANUAL', createdDate: version.createdDate,
+  } };
+}
+
+function detailResource(detail) {
+  return { type: 'appStoreReviewDetails', id: detail.id, attributes: {
+    contactFirstName: detail.contactFirstName, contactLastName: detail.contactLastName, contactPhone: detail.contactPhone,
+    contactEmail: detail.contactEmail, demoAccountRequired: detail.demoAccountRequired,
+    demoAccountName: detail.demoAccountName, demoAccountPassword: detail.demoAccountPassword, notes: detail.notes,
+  } };
+}
+
+function localizationResource(loc) {
+  return { type: 'appStoreVersionLocalizations', id: loc.id, attributes: { locale: loc.locale, whatsNew: loc.whatsNew } };
+}
+
+function itemResource(item) {
+  return { type: 'reviewSubmissionItems', id: item.id, attributes: { state: item.state ?? 'READY_FOR_REVIEW' }, relationships: {
+    ...(item.versionId ? { appStoreVersion: { data: { type: 'appStoreVersions', id: item.versionId } } } : {}),
+  } };
+}
+
+function submissionResource(submission) {
+  return { type: 'reviewSubmissions', id: submission.id, attributes: {
+    platform: 'IOS', state: submission.state, submittedDate: submission.submittedDate ?? null,
+  } };
+}
+
+/** 状態を持つ App Store Connect API の偽物。写した操作は writes に残す */
+function fakeAsc(initial) {
+  const state = JSON.parse(JSON.stringify(initial));
+  const writes = [];
+  const counters = { version: 0, detail: 0, submission: 0, item: 0, localization: 0 };
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://x');
+    let raw = '';
+    for await (const part of req) raw += part;
+    const body = raw ? JSON.parse(raw) : null;
+    if (req.method !== 'GET') writes.push({ method: req.method, path: url.pathname, body });
+    const send = (status, value) => {
+      if (status === 204) { res.writeHead(status); res.end(); return; }
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(value));
+    };
+    const failure = state.failures?.[`${req.method} ${url.pathname}`];
+    if (failure) return send(failure.status, failure.body);
+    const version = (id) => state.versions.find((v) => v.id === id);
+    const build = (id) => state.builds.find((b) => b.id === id);
+    const submission = (id) => state.submissions.find((s) => s.id === id);
+
+    if (req.method === 'GET' && url.pathname === '/v1/apps') {
+      const prefix = url.searchParams.get('filter[bundleId]');
+      return send(200, { data: state.apps.filter((a) => a.bundleId.startsWith(prefix)).map((a) => ({ type: 'apps', id: a.id, attributes: { bundleId: a.bundleId } })) });
+    }
+    let match = url.pathname.match(/^\/v1\/apps\/([^/]+)\/appStoreVersions$/);
+    if (req.method === 'GET' && match) {
+      return send(200, { data: state.versions.filter((v) => url.searchParams.get('filter[platform]') !== 'IOS' || v.platform !== 'MAC_OS').map(versionResource) });
+    }
+    match = url.pathname.match(/^\/v1\/apps\/([^/]+)\/reviewSubmissions$/);
+    if (req.method === 'GET' && match) {
+      const wanted = url.searchParams.get('filter[state]')?.split(',');
+      return send(200, { data: state.submissions.filter((s) => !wanted || wanted.includes(s.state)).map(submissionResource) });
+    }
+    if (req.method === 'GET' && url.pathname === '/v1/builds') {
+      let builds = state.builds.filter((b) => b.appId === url.searchParams.get('filter[app]'));
+      if (url.searchParams.get('filter[version]')) builds = builds.filter((b) => b.version === url.searchParams.get('filter[version]'));
+      if (url.searchParams.get('filter[processingState]')) builds = builds.filter((b) => b.processingState === url.searchParams.get('filter[processingState]'));
+      builds = builds.slice().sort((a, b) => Date.parse(b.uploadedDate) - Date.parse(a.uploadedDate)).slice(0, Number(url.searchParams.get('limit') ?? 50));
+      return send(200, { data: builds.map(buildResource) });
+    }
+    match = url.pathname.match(/^\/v1\/appStoreVersions\/([^/]+)\/build$/);
+    if (req.method === 'GET' && match) {
+      const found = build(version(match[1])?.buildId);
+      return send(200, { data: found ? buildResource(found) : null });
+    }
+    match = url.pathname.match(/^\/v1\/appStoreVersions\/([^/]+)\/appStoreVersionLocalizations$/);
+    if (req.method === 'GET' && match) return send(200, { data: (state.localizations[match[1]] ?? []).map(localizationResource) });
+    match = url.pathname.match(/^\/v1\/appStoreVersions\/([^/]+)\/appStoreReviewDetail$/);
+    if (req.method === 'GET' && match) {
+      const detail = state.reviewDetails[match[1]];
+      return detail ? send(200, { data: detailResource(detail) }) : send(404, { errors: [{ status: '404', code: 'NOT_FOUND', detail: 'No review detail' }] });
+    }
+    match = url.pathname.match(/^\/v1\/reviewSubmissions\/([^/]+)\/items$/);
+    if (req.method === 'GET' && match) return send(200, { data: (submission(match[1])?.items ?? []).map(itemResource) });
+    match = url.pathname.match(/^\/v1\/reviewSubmissions\/([^/]+)$/);
+    if (req.method === 'GET' && match) return send(200, { data: submissionResource(submission(match[1])) });
+
+    if (req.method === 'POST' && url.pathname === '/v1/appStoreVersions') {
+      const attrs = body.data.attributes;
+      const id = `v-new-${++counters.version}`;
+      const created = { id, platform: attrs.platform, versionString: attrs.versionString, state: 'PREPARE_FOR_SUBMISSION', releaseType: attrs.releaseType, createdDate: '2026-12-11T01:00:00Z', buildId: null };
+      state.versions.unshift(created);
+      state.localizations[id] = [{ id: `loc-${id}-ja`, locale: 'ja', whatsNew: '' }];
+      return send(201, { data: versionResource(created) });
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/appStoreReviewDetails') {
+      const versionId = body.data.relationships.appStoreVersion.data.id;
+      const id = `rd-new-${++counters.detail}`;
+      state.reviewDetails[versionId] = { id, ...body.data.attributes };
+      return send(201, { data: detailResource(state.reviewDetails[versionId]) });
+    }
+    match = url.pathname.match(/^\/v1\/appStoreReviewDetails\/([^/]+)$/);
+    if (req.method === 'PATCH' && match) {
+      for (const versionId of Object.keys(state.reviewDetails)) {
+        if (state.reviewDetails[versionId].id === match[1]) Object.assign(state.reviewDetails[versionId], body.data.attributes);
+      }
+      return send(200, { data: detailResource({ id: match[1], ...body.data.attributes }) });
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/appStoreVersionLocalizations') {
+      const versionId = body.data.relationships.appStoreVersion.data.id;
+      const id = `loc-new-${++counters.localization}`;
+      const created = { id, locale: body.data.attributes.locale, whatsNew: body.data.attributes.whatsNew };
+      state.localizations[versionId] = [...(state.localizations[versionId] ?? []), created];
+      return send(201, { data: localizationResource(created) });
+    }
+    match = url.pathname.match(/^\/v1\/appStoreVersionLocalizations\/([^/]+)$/);
+    if (req.method === 'PATCH' && match) {
+      for (const list of Object.values(state.localizations)) {
+        const loc = list.find((candidate) => candidate.id === match[1]);
+        if (loc) Object.assign(loc, body.data.attributes);
+      }
+      return send(200, { data: localizationResource({ id: match[1], ...body.data.attributes }) });
+    }
+    match = url.pathname.match(/^\/v1\/appStoreVersions\/([^/]+)\/relationships\/build$/);
+    if (req.method === 'PATCH' && match) {
+      version(match[1]).buildId = body.data.id;
+      return send(204);
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/reviewSubmissions') {
+      const id = `sub-new-${++counters.submission}`;
+      state.submissions.push({ id, state: 'READY_FOR_REVIEW', submittedDate: null, items: [] });
+      return send(201, { data: submissionResource(submission(id)) });
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/reviewSubmissionItems') {
+      const sub = submission(body.data.relationships.reviewSubmission.data.id);
+      const item = { id: `item-new-${++counters.item}`, versionId: body.data.relationships.appStoreVersion.data.id };
+      sub.items.push(item);
+      return send(201, { data: itemResource(item) });
+    }
+    match = url.pathname.match(/^\/v1\/reviewSubmissions\/([^/]+)$/);
+    if (req.method === 'PATCH' && match) {
+      const sub = submission(match[1]);
+      if (body.data.attributes.canceled) {
+        sub.state = 'COMPLETE';
+        for (const item of sub.items) {
+          const v = version(item.versionId);
+          if (v) v.state = 'DEVELOPER_REJECTED';
+        }
+      }
+      if (body.data.attributes.submitted) {
+        sub.state = 'WAITING_FOR_REVIEW';
+        sub.submittedDate = '2026-12-11T02:00:00Z';
+        for (const item of sub.items) {
+          const v = version(item.versionId);
+          if (v) v.state = 'WAITING_FOR_REVIEW';
+        }
+      }
+      return send(200, { data: submissionResource(sub) });
+    }
+    return send(404, { errors: [{ status: '404', code: 'NOT_FOUND', detail: `No fake route for ${req.method} ${url.pathname}` }] });
+  });
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, writes, base: `http://127.0.0.1:${server.address().port}` })));
+}
+
+function runReview(args, env) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [SCRIPT, ...args], { env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT ?? '', ...env }, windowsHide: true });
+    let log = '';
+    child.stdout.on('data', (d) => { log += d; });
+    child.stderr.on('data', (d) => { log += d; });
+    child.on('close', (code) => resolve({ code, log }));
+  });
+}
+
+function completeDetail(id) {
+  return {
+    id, contactFirstName: 'Review', contactLastName: 'Contact', contactPhone: '+810000000000', contactEmail: 'review@example.com',
+    demoAccountRequired: true, demoAccountName: 'review@example.com', demoAccountPassword: DEMO_PASSWORD, notes: '審査用',
+  };
+}
+
+function targetVersion(state = 'PREPARE_FOR_SUBMISSION', buildId = null) {
+  return { id: 'v-target', platform: 'IOS', versionString: PACKAGE_VERSION, state, createdDate: '2026-12-10T00:00:00Z', buildId };
+}
+
+function baseState() {
+  return {
+    failures: {},
+    apps: [{ id: 'app-1', bundleId: 'dev.pleiad.app' }],
+    builds: [
+      { id: 'build-new', appId: 'app-1', version: '6995', processingState: 'VALID', expired: false, uploadedDate: '2026-12-11T00:00:00Z' },
+      { id: 'build-old', appId: 'app-1', version: '6900', processingState: 'VALID', expired: false, uploadedDate: '2026-12-01T00:00:00Z' },
+    ],
+    versions: [
+      { id: 'v-prev', platform: 'IOS', versionString: '0.2.0', state: 'READY_FOR_DISTRIBUTION', createdDate: '2026-11-01T00:00:00Z', buildId: 'build-old' },
+    ],
+    reviewDetails: { 'v-prev': completeDetail('rd-prev') },
+    localizations: { 'v-prev': [{ id: 'loc-prev-ja', locale: 'ja', whatsNew: '前の版' }] },
+    submissions: [],
+  };
+}
+
+async function runCase(state, args, key) {
+  const fake = await fakeAsc(state);
+  const env = { ASC_KEY_ID: key.keyId, ASC_ISSUER_ID: key.issuerId, ASC_PRIVATE_KEY_BASE64: key.privateKeyBase64, ASC_API_BASE: fake.base };
+  const result = await runReview(args, env);
+  fake.server.close();
+  return { result, fake };
+}
+
+export default async function (t) {
+  // ===== ワークフローの形 =====
+  const inputs = WORKFLOW.on.workflow_dispatch.inputs;
+  t.ok('起動は workflow_dispatch だけ', Object.keys(WORKFLOW.on).join(',') === 'workflow_dispatch');
+  t.ok('mode は status/submit の選択で既定 status', inputs.mode?.default === 'status' && inputs.mode?.type === 'choice'
+    && JSON.stringify(inputs.mode.options) === JSON.stringify(['status', 'submit']), JSON.stringify(inputs.mode));
+  t.ok('build と whats_new を入力に持つ', inputs.build?.type === 'string' && inputs.whats_new?.type === 'string');
+  t.ok('TestFlight と同じ順番待ちに入る', WORKFLOW.concurrency?.group === 'ios-testflight' && WORKFLOW.concurrency?.['cancel-in-progress'] === false);
+  t.ok('Environment release と読み取り権限だけ', WORKFLOW.jobs.review?.environment === 'release' && WORKFLOW.permissions?.contents === 'read');
+  const steps = WORKFLOW.jobs.review.steps;
+  const loose = steps.filter((s) => s.uses && !/@[0-9a-f]{40}$/.test(s.uses)).map((s) => s.uses);
+  t.ok('アクションは commit の SHA で固定', loose.length === 0, JSON.stringify(loose));
+  const check = steps.find((s) => s.name === 'Check inputs and secrets');
+  t.ok('API キー 3 つの有無を名前だけで確かめる', ['ASC_KEY_ID', 'ASC_ISSUER_ID', 'ASC_PRIVATE_KEY_BASE64'].every((k) => check?.env?.[k] === `\${{ secrets.${k} }}` && check.run.includes(k)));
+  const run = steps.find((s) => s.name === 'Read or submit App Review');
+  t.ok('asc-review.mjs の status/submit を呼び、whats_new はファイルにして渡す',
+    /asc-review\.mjs status/.test(run?.run ?? '') && /asc-review\.mjs submit/.test(run?.run ?? '') && /--build "\$BUILD"/.test(run?.run ?? '') && /--whats-new-file "\$RUNNER_TEMP\/whats-new\.txt"/.test(run?.run ?? ''));
+  t.ok('run の中に ${{ }} を書かない（値は env で渡す）', !steps.filter((s) => s.run).map((s) => s.run).join('\n').includes('${{'));
+
+  // ===== 偽の API =====
+  const { privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const key = {
+    keyId: 'ABCDE12345', issuerId: '00000000-0000-0000-0000-000000000000',
+    privateKeyBase64: Buffer.from(privateKey.export({ type: 'pkcs8', format: 'pem' })).toString('base64'),
+  };
+  const notesDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-review-notes-'));
+  const notesFile = path.join(notesDir, 'whats-new.txt');
+  const notes = '・チャンネルと通話を直しました\n・ノートテイカーを入れました';
+  fs.writeFileSync(notesFile, notes);
+  const args = (extra = []) => ['submit', '--bundle-id', 'dev.pleiad.app', ...extra];
+  const statusArgs = ['status', '--bundle-id', 'dev.pleiad.app'];
+  const write = (fake, method, pathPart, predicate = () => true) => fake.writes.find((w) => w.method === method && w.path.includes(pathPart) && predicate(w));
+  try {
+    // status: 読むだけで、状態と有無を出し、デモアカウントの値は出さない
+    {
+      const state = baseState();
+      state.versions.push(targetVersion('PREPARE_FOR_SUBMISSION', 'build-new'));
+      state.reviewDetails['v-target'] = completeDetail('rd-target');
+      state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: '' }];
+      const { result, fake } = await runCase(state, statusArgs, key);
+      t.ok('status は版・ビルド・whatsNew・reviewDetail の有無を読むだけで出す',
+        result.code === 0 && result.log.includes(`package.json version: ${PACKAGE_VERSION}`) && result.log.includes('whatsNew ja: empty')
+          && result.log.includes('reviewDetail: complete') && result.log.includes('demo account: required yes; configured yes')
+          && fake.writes.length === 0, JSON.stringify(result));
+      t.ok('status はデモアカウントの値を出さない', !result.log.includes(DEMO_PASSWORD) && !result.log.includes('review@example.com'));
+    }
+
+    // 版が無い: 作り、reviewDetail を写し、whatsNew を入れ、ビルドを付けて出す
+    {
+      const { result, fake } = await runCase(baseState(), args(['--whats-new-file', notesFile]), key);
+      const create = write(fake, 'POST', '/v1/appStoreVersions', (w) => w.path === '/v1/appStoreVersions');
+      const detail = write(fake, 'POST', '/v1/appStoreReviewDetails');
+      const locPatch = write(fake, 'PATCH', '/v1/appStoreVersionLocalizations/loc-v-new-1-ja');
+      const attach = write(fake, 'PATCH', '/relationships/build');
+      const submission = write(fake, 'POST', '/v1/reviewSubmissions', (w) => w.path === '/v1/reviewSubmissions');
+      const item = write(fake, 'POST', '/v1/reviewSubmissionItems');
+      const submitPatch = fake.writes.find((w) => w.method === 'PATCH' && w.path.startsWith('/v1/reviewSubmissions/sub-new-') && w.body?.data?.attributes?.submitted === true);
+      t.ok('版がなければ手動公開で作り、審査に出す',
+        result.code === 0 && create?.body?.data?.attributes?.versionString === PACKAGE_VERSION && create?.body?.data?.attributes?.releaseType === 'MANUAL'
+          && submission && item && submitPatch, JSON.stringify(result));
+      t.ok('前の版の reviewDetail を写す（デモアカウント込み。値はログに出さない）',
+        detail?.body?.data?.attributes?.demoAccountRequired === true && detail?.body?.data?.attributes?.demoAccountPassword === DEMO_PASSWORD
+          && !result.log.includes(DEMO_PASSWORD));
+      t.ok('空の ja の whatsNew に入力の文を入れる', locPatch?.body?.data?.attributes?.whatsNew === notes);
+      t.ok('既定では処理済みの最新ビルドを付ける', attach?.body?.data?.id === 'build-new');
+    }
+
+    // 公開済み: 版上げが要ると出し、何も書かない
+    {
+      const state = baseState();
+      state.versions.push(targetVersion('READY_FOR_DISTRIBUTION', 'build-new'));
+      const { result, fake } = await runCase(state, args(['--whats-new-file', notesFile]), key);
+      t.ok('公開済みの版は package.json の version を上げるよう出して止まる',
+        result.code === 1 && result.log.includes('Increase mobile/package.json version') && fake.writes.length === 0, JSON.stringify(result));
+    }
+
+    // 承認済みで公開待ち: 出し直さず、状態を出して止まる
+    {
+      const state = baseState();
+      state.versions.push(targetVersion('PENDING_DEVELOPER_RELEASE', 'build-old'));
+      const { result, fake } = await runCase(state, args(['--whats-new-file', notesFile]), key);
+      t.ok('承認済みで公開待ちの版は出し直さずに止まる',
+        result.code === 1 && result.log.includes('PENDING_DEVELOPER_RELEASE') && fake.writes.length === 0, JSON.stringify(result));
+    }
+
+    // 古いビルドで審査待ち: 取り下げてから新しいビルドに付け替えて出し直す
+    {
+      const state = baseState();
+      state.versions.push(targetVersion('WAITING_FOR_REVIEW', 'build-old'));
+      state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: '' }];
+      state.submissions.push({ id: 'sub-old', state: 'WAITING_FOR_REVIEW', submittedDate: '2026-12-10T01:00:00Z', items: [{ id: 'item-old', versionId: 'v-target' }] });
+      const { result, fake } = await runCase(state, args(['--build', '6995', '--whats-new-file', notesFile]), key);
+      const index = (predicate) => fake.writes.findIndex(predicate);
+      const cancelAt = index((w) => w.path === '/v1/reviewSubmissions/sub-old' && w.body?.data?.attributes?.canceled === true);
+      const attachAt = index((w) => w.path === '/v1/appStoreVersions/v-target/relationships/build' && w.body?.data?.id === 'build-new');
+      const submitAt = index((w) => w.method === 'PATCH' && w.path.startsWith('/v1/reviewSubmissions/sub-new-') && w.body?.data?.attributes?.submitted === true);
+      t.ok('古いビルドの審査待ちは取り下げ、新しいビルドに付け替えて出し直す',
+        result.code === 0 && cancelAt >= 0 && attachAt > cancelAt && submitAt > attachAt, JSON.stringify(result));
+    }
+
+    // 審査待ちで出し直しに要る whatsNew が無い: 取り下げる前に止まる
+    {
+      const state = baseState();
+      state.versions.push(targetVersion('WAITING_FOR_REVIEW', 'build-old'));
+      state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: '' }];
+      state.submissions.push({ id: 'sub-old', state: 'WAITING_FOR_REVIEW', submittedDate: '2026-12-10T01:00:00Z', items: [{ id: 'item-old', versionId: 'v-target' }] });
+      const { result, fake } = await runCase(state, args(['--build', '6995']), key);
+      t.ok('出し直しに要るものが足りなければ、審査待ちの提出を取り下げずに止まる',
+        result.code === 1 && result.log.includes('whatsNew is empty or missing for ja') && fake.writes.length === 0, JSON.stringify(result));
+    }
+
+    // whatsNew が空で入力も無い: 止まり、書かない
+    {
+      const state = baseState();
+      state.versions.push(targetVersion('PREPARE_FOR_SUBMISSION', null));
+      state.reviewDetails['v-target'] = completeDetail('rd-target');
+      state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: '' }];
+      const { result, fake } = await runCase(state, args(), key);
+      t.ok('whatsNew が空で入力も無ければ止まる',
+        result.code === 1 && result.log.includes('whatsNew is empty or missing for ja') && fake.writes.length === 0, JSON.stringify(result));
+    }
+
+    // reviewDetail が欠けている: 足りない項目だけ前の版から写す
+    {
+      const state = baseState();
+      state.versions.push(targetVersion('PREPARE_FOR_SUBMISSION', null));
+      state.reviewDetails['v-target'] = { ...completeDetail('rd-target'), demoAccountName: '', demoAccountPassword: '' };
+      state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: 'もうある' }];
+      const { result, fake } = await runCase(state, args(), key);
+      const patch = write(fake, 'PATCH', '/v1/appStoreReviewDetails/rd-target');
+      t.ok('欠けている reviewDetail は前の版から足りない項目だけ写す',
+        result.code === 0 && patch?.body?.data?.attributes?.demoAccountName === 'review@example.com'
+          && patch?.body?.data?.attributes?.demoAccountPassword === DEMO_PASSWORD && patch?.body?.data?.attributes?.contactFirstName === undefined
+          && !result.log.includes(DEMO_PASSWORD), JSON.stringify(result));
+    }
+
+    // reviewDetail を写せない: 足りない項目を出して止まり、作らない
+    {
+      const state = baseState();
+      state.reviewDetails['v-prev'] = { ...completeDetail('rd-prev'), demoAccountPassword: '' };
+      const { result, fake } = await runCase(state, args(['--whats-new-file', notesFile]), key);
+      t.ok('写せる reviewDetail が無ければ足りない項目を出して止まる',
+        result.code === 1 && result.log.includes('no previous version has complete review detail') && result.log.includes('contactEmail')
+          && fake.writes.length === 0, JSON.stringify(result));
+    }
+
+    // API の失敗: Apple の errors の code/detail を出す
+    {
+      const state = baseState();
+      state.failures['POST /v1/appStoreVersions'] = { status: 422, body: { errors: [{ status: '422', code: 'ENTITY_ERROR.ATTRIBUTE', detail: 'versionString is invalid' }] } };
+      const { result } = await runCase(state, args(['--whats-new-file', notesFile]), key);
+      t.ok('API の失敗は Apple の code/detail を出して止まる',
+        result.code === 1 && result.log.includes('code=ENTITY_ERROR.ATTRIBUTE') && result.log.includes('versionString is invalid'), JSON.stringify(result));
+    }
+  } finally {
+    fs.rmSync(notesDir, { recursive: true, force: true });
+  }
+}

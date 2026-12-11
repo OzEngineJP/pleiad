@@ -63,6 +63,12 @@ node tests/run.mjs mobile-web
 
 Secrets は Environment `release` に置く。秘密ファイルはリポジトリに置かない。
 
+### App Store の審査
+
+Actions の **iOS App Review**（`.github/workflows/ios-review.yml`）を `main` から手動で起動する。TestFlight のワークフローと同じ順番待ちに入る。`mode=status` は読むだけで、`mobile/package.json` の版の状態・審査の提出・最近のビルド・審査用の連絡先とデモアカウントの有無・ja の「新機能」の有無を出す（パスワードの値は出さない）。`mode=submit` は、処理済みの最新ビルド（`build` を入れたときはその番号）を選び、その版を審査に出す。
+
+`submit` は、その版が無ければ手動公開で作り、審査用の連絡先とデモアカウントが欠けていれば前の版から写す。ja（あれば en も）の「新機能」が空なら `whats_new` を入れるので、空のときは `whats_new` が要る。古いビルドで審査待ち・審査中なら提出を取り下げ、新しいビルドに付け替えて出し直す。公開済みの版では止まるので、`mobile/package.json` の `version` を上げてからやり直す。承認済みで公開待ちの版も出し直さず止まる。手元から同じことをするときは、Environment `release` と同じ名前の環境変数を付けて `node mobile/scripts/asc-review.mjs status --bundle-id dev.pleiad.app`（または `submit`）を実行する。
+
 ### 作り直すとき
 
 1. CSR を作る: `openssl genrsa -out dist.key 2048` と `openssl req -new -key dist.key -out dist.csr -subj "/emailAddress=<メール>/CN=<名前>/C=JP"`。Apple Developer の Certificates で「Apple Distribution」を選んで CSR を上げ、`.cer` を落とす。

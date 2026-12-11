@@ -13,10 +13,8 @@
 // 終了コード: 0 = 確かめられた（exists の値を見る）、1 = アプリが無い・認証できない・入力の誤り。秘密はログに出さない。
 // --whats-new のときだけ、ノートの失敗でリリースを止めないよう、API の失敗・ビルドが見えない・本文が空でも
 // ::warning:: を出して終了コード 0 にする（ビルド自体はもう上がっている）。引数の誤りは変わらず 1。
-import crypto from 'node:crypto';
 import fs from 'node:fs';
-
-const DEFAULT_BASE = 'https://api.appstoreconnect.apple.com';
+import { DEFAULT_BASE, ascToken, readAscCredentials, sendAsc as send, validateAscApiBase } from './asc-api.mjs';
 
 function fail(message) {
   console.log(`::error::${message} (docs/ios.md)`);
@@ -36,39 +34,7 @@ function arg(name) {
 
 function apiBase() {
   const raw = process.env.ASC_API_BASE || DEFAULT_BASE;
-  let url;
-  try { url = new URL(raw); } catch { fail('ASC_API_BASE is not a URL'); }
-  const loopback = ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) fail('ASC_API_BASE must be https (or loopback http for tests)');
-  return url.origin;
-}
-
-const b64url = (buf) => Buffer.from(buf).toString('base64url');
-
-/** App Store Connect API の JWT（ES256・20 分まで） */
-function ascToken({ keyId, issuerId, privateKey, now = Math.floor(Date.now() / 1000) }) {
-  const header = b64url(JSON.stringify({ alg: 'ES256', kid: keyId, typ: 'JWT' }));
-  const payload = b64url(JSON.stringify({ iss: issuerId, iat: now, exp: now + 15 * 60, aud: 'appstoreconnect-v1' }));
-  const signature = crypto.sign('sha256', Buffer.from(`${header}.${payload}`), { key: privateKey, dsaEncoding: 'ieee-p1363' });
-  return `${header}.${payload}.${b64url(signature)}`;
-}
-
-/** API へ送る。届かないときは { unreachable }、HTTP の応答は { status, json }。ここでは止めない */
-async function send(method, base, token, pathAndQuery, body) {
-  let res;
-  try {
-    res = await fetch(`${base}${pathAndQuery}`, {
-      method,
-      headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(30_000),
-    });
-  } catch (err) {
-    return { unreachable: true, error: err };
-  }
-  let json = null;
-  try { json = await res.json(); } catch { /* 応答の無い 204 など */ }
-  return { status: res.status, ok: res.ok, json };
+  try { return validateAscApiBase(raw); } catch (err) { fail(err.message); }
 }
 
 async function get(base, token, pathAndQuery) {
@@ -150,17 +116,13 @@ async function main() {
   if (whatsNew && !/^[A-Za-z-]+$/.test(locale)) fail('--locale must be a language code like ja or en-US');
   if (whatsNew && (!Number.isFinite(waitSec) || waitSec < 0)) fail('--wait must be seconds (0 to check only once)');
 
-  const keyId = process.env.ASC_KEY_ID ?? '';
-  const issuerId = process.env.ASC_ISSUER_ID ?? '';
-  const missing = ['ASC_KEY_ID', 'ASC_ISSUER_ID', 'ASC_PRIVATE_KEY_BASE64'].filter((k) => !process.env[k]);
-  if (missing.length) fail(`App Store Connect API key is not configured. Empty: ${missing.map((k) => `secrets.${k}`).join(' ')}`);
-  let privateKey;
+  let credentials;
   try {
-    privateKey = crypto.createPrivateKey(Buffer.from(process.env.ASC_PRIVATE_KEY_BASE64, 'base64').toString('utf8'));
-  } catch {
-    fail('secrets.ASC_PRIVATE_KEY_BASE64 is not a Base64 of the .p8 private key');
+    credentials = readAscCredentials(process.env);
+  } catch (err) {
+    fail(err.message);
   }
-  if (privateKey.asymmetricKeyType !== 'ec') fail('secrets.ASC_PRIVATE_KEY_BASE64 is not an App Store Connect API key (EC P-256)');
+  const { keyId, issuerId, privateKey } = credentials;
 
   const base = apiBase();
   const token = ascToken({ keyId, issuerId, privateKey });

@@ -39,6 +39,7 @@ export const RELEASE_PATHS = {
     'mobile/package-lock.json',
     'mobile/scripts/ios-testflight.sh',
     'mobile/scripts/asc-build.mjs',
+    'mobile/scripts/asc-api.mjs',
     '.github/workflows/ios-testflight.yml',
     '!mobile/ios/App/AppTests/**',
     '!mobile/ios/remote-core/Tests/**',

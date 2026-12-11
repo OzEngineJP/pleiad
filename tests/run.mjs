@@ -1689,6 +1689,8 @@ const SUITES = [
   './unit/android-play-workflow.mjs',
   // TestFlight へ上げるワークフロー: main の iOS の変更と手動で動き、試験の後に Android と同じ版の決め方で上げる（docs/ios.md「TestFlight への自動の配布」）
   './unit/ios-testflight-workflow.mjs',
+  // App Store の審査に出す道具: 版・ビルド・whatsNew・審査用の連絡先を整え、古い提出を取り下げて出し直す（偽の App Store Connect API）
+  './unit/ios-review-submit.mjs',
   // モバイルのリリースノート（scripts/mobile-release-notes.mjs）: 前の <os>-v* のタグからのその OS の変更の題を、3 つの出し先の形にする（偽の git リポジトリ）
   './unit/mobile-release-notes.mjs',
   // --- 通話モード (core/voice/、web/voice/。docs/specs/web.md) ---
