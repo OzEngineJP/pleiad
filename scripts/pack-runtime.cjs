@@ -4,7 +4,9 @@
 //   - resources\runtime\runtime.json    その Node と agent-browser の SHA-256・大きさ（main が実行場所へ写すときに突き合わせる）
 //   - resources\app\manifest.json       resources\app のファイルごとの SHA-256・大きさ（desktop/runtime-manifest.cjs）
 // Windows だけ。manifest は resources\app が出来上がった後（署名・Electron の fuse は resources\app のファイルを変えない）に作る。
-// manifest は「インストールした後の木」と一致していなければならないので、動かさない OS・CPU の node-pty の prebuild は先に外す（pruneOtherPrebuilds）。
+// manifest は「インストールした後の木」と一致していなければならないので、動かさない OS・CPU の node-pty の prebuild と
+// ほかの CPU の native パッケージ（sherpa-onnx-win-arm64 など）は先に外し（pruneOtherPrebuilds・pruneOtherCpuPackages）、
+// それでも x64 の配布物に ARM64 の .exe・.dll が残っていれば止める（assertNoForeignArm64）。
 const fs = require('node:fs');
 const fsp = fs.promises;
 const os = require('node:os');
@@ -70,6 +72,64 @@ async function pruneOtherPrebuilds(appDir, arch) {
   return removed;
 }
 
+/** Windows の CPU ごとの native パッケージの名前（koffi の @koromix/koffi-win32-arm64・sherpa-onnx-win-x64・@napi-rs/canvas-win32-x64-msvc など） */
+const WIN_CPU_PACKAGE = /-win(?:32)?-(x64|arm64|ia32)(?:-msvc|-gnu)?$/;
+
+/**
+ * リリースの CI は x64 と arm64 の両方の配布物を同じ node_modules から作るので、ほかの CPU の native パッケージ（npm install --force で足した
+ * @koromix/koffi-win32-arm64・sherpa-onnx-win-arm64）も入る。その CPU では読まないうえ、別 CPU の .dll は上の prebuild と同じ理由で NSIS が黙って落とし、
+ * manifest と合わなくなる（2026-12-11。0.49.1-beta.7 から sherpa-onnx-win-arm64 の onnxruntime.dll など 3 つが無く、実行場所を組めなかった）。
+ * node_modules の直下と @scope の直下で、名前が別の Windows の CPU を指すものを外す。戻り値は外したパッケージ名
+ */
+async function pruneOtherCpuPackages(appDir, arch) {
+  const root = path.join(appDir, 'node_modules');
+  const candidates = [];
+  let names;
+  try { names = await fsp.readdir(root, { withFileTypes: true }); } catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  for (const entry of names) {
+    if (!entry.isDirectory()) continue;
+    if (!entry.name.startsWith('@')) { candidates.push(entry.name); continue; }
+    for (const inner of await fsp.readdir(path.join(root, entry.name), { withFileTypes: true })) if (inner.isDirectory()) candidates.push(`${entry.name}/${inner.name}`);
+  }
+  const removed = candidates.filter(name => { const m = WIN_CPU_PACKAGE.exec(name); return m && m[1] !== arch; }).sort();
+  for (const name of removed) await fsp.rm(path.join(root, ...name.split('/')), { recursive: true, force: true });
+  return removed;
+}
+
+/** PE の Machine（.exe・.dll の頭）。PE でなければ null */
+async function peMachine(file) {
+  const handle = await fsp.open(file, 'r');
+  try {
+    const head = Buffer.alloc(4096);
+    const { bytesRead } = await handle.read(head, 0, head.length, 0);
+    if (bytesRead < 64 || head.readUInt16LE(0) !== 0x5a4d) return null;
+    const at = head.readUInt32LE(0x3c);
+    if (at + 6 > bytesRead || head.readUInt32LE(at) !== 0x4550) return null;
+    return head.readUInt16LE(at + 4);
+  } finally { await handle.close(); }
+}
+
+const PE_ARM64 = new Set([0xaa64, 0xa641]);   // ARM64・ARM64EC
+
+/**
+ * x64 の配布物に ARM64 の .exe・.dll が残っていれば止める。新しい 7-Zip はそれを ARM64 フィルターで固め、インストーラーの展開器（7-Zip 16 系の nsis7z）が
+ * 読めずに黙って落とすので、manifest と合わず無停止の更新が使えなくなる（.node は拡張子で外れてフィルターが掛からず、落ちない）。
+ * 外す仕組み（上の 2 つ）が拾わない新しい依存を、ビルドの時点で見つけるため。arm64 の配布物は自分の CPU のファイルなので見ない
+ */
+async function assertNoForeignArm64(appDir, arch) {
+  if (arch !== 'x64') return;
+  const found = [];
+  const walk = async dir => {
+    for (const entry of await fsp.readdir(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) await walk(full);
+      else if (entry.isFile() && /\.(exe|dll)$/i.test(entry.name) && PE_ARM64.has(await peMachine(full))) found.push(path.relative(appDir, full).split(path.sep).join('/'));
+    }
+  };
+  await walk(appDir);
+  if (found.length) throw new Error(`the x64 package contains ARM64 executables that the NSIS installer silently drops (the zero-downtime update would not be usable): ${found.sort().join(', ')}. Remove them before the manifest (scripts/pack-runtime.cjs)`);
+}
+
 /** resources\runtime と resources\app\manifest.json を作る。context は electron-builder の afterPack の引数（appOutDir・arch・electronPlatformName） */
 async function packRuntime(context, { config = JSON.parse(fs.readFileSync(CONFIG, 'utf8')), ...options } = {}) {
   if (context.electronPlatformName !== 'win32') return null;
@@ -89,14 +149,19 @@ async function packRuntime(context, { config = JSON.parse(fs.readFileSync(CONFIG
   await fsp.writeFile(path.join(runtimeDir, 'runtime.json'), `${JSON.stringify(runtime, null, 2)}\n`);
   const appVersion = JSON.parse(await fsp.readFile(path.join(appDir, 'package.json'), 'utf8')).version;
   const pruned = await pruneOtherPrebuilds(appDir, arch);
+  const prunedPackages = await pruneOtherCpuPackages(appDir, arch);
+  if (prunedPackages.length) console.log(`  • pack-runtime: removed packages for other CPUs from the ${arch} package: ${prunedPackages.join(', ')}`);
+  await assertNoForeignArm64(appDir, arch);
   const manifest = await buildManifest(appDir, { appVersion });
   await fsp.writeFile(path.join(appDir, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`);
-  return { runtime, pruned, manifest: { appVersion, buildHash: manifest.buildHash, files: Object.keys(manifest.files).length } };
+  return { runtime, pruned, prunedPackages, manifest: { appVersion, buildHash: manifest.buildHash, files: Object.keys(manifest.files).length } };
 }
 
 module.exports = packRuntime;
 module.exports.packRuntime = packRuntime;
 module.exports.ensureNodeExe = ensureNodeExe;
 module.exports.pruneOtherPrebuilds = pruneOtherPrebuilds;
+module.exports.pruneOtherCpuPackages = pruneOtherCpuPackages;
+module.exports.assertNoForeignArm64 = assertNoForeignArm64;
 module.exports.hashFile = hashFile;
 module.exports.RUNTIME_SCHEMA = RUNTIME_SCHEMA;
