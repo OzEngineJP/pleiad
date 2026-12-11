@@ -228,15 +228,21 @@ public struct PlusAccount {
     public var avatarVersion: Int64? = nil
     /// The Google photo can be copied.
     public var googlePhoto: Bool = false
+    /// The name shown for this person (chosen, or the account's name); nil when there is none.
+    public var displayName: String? = nil
+    /// This Plus lets the name be changed.
+    public var displayNameEditable: Bool = false
 
     public static func from(_ o: JSON) -> PlusAccount {
         let avatar = PlusAvatar.versionOf(o)
+        let profile = PlusProfile.of(o)
         return PlusAccount(email: o["email"]?.string ?? "",
                            provider: (o["provider"]?.string).flatMap { $0.isEmpty ? nil : $0 },
                            status: (o["status"]?.string).flatMap { $0.isEmpty ? nil : $0 },
                            devicesPerHost: o["limits"]?["devicesPerHost"].flatMap { $0.int.map(Int.init) },
                            billing: o["billing"], plan: o["plan"], limits: o["limits"],
-                           avatarKnown: avatar.known, avatarVersion: avatar.version, googlePhoto: o["googlePhoto"]?.bool ?? false)
+                           avatarKnown: avatar.known, avatarVersion: avatar.version, googlePhoto: o["googlePhoto"]?.bool ?? false,
+                           displayName: profile.name, displayNameEditable: profile.editable)
     }
 }
 
@@ -599,6 +605,15 @@ public final class PlusSession {
         guard store.load()?.uid == uid, var a = accountValue else { return }
         a.avatarKnown = true
         a.avatarVersion = version
+        accountValue = a
+    }
+
+    /// The name was changed or reset just now (the name the api gave back): the next state shows it without
+    /// reading /v1/account again. Only for the signed-in uid.
+    public func noteProfile(uid: String, displayName: String?) {
+        lock.lock(); defer { lock.unlock() }
+        guard store.load()?.uid == uid, var a = accountValue else { return }
+        a.displayName = PlusProfile.valid(displayName.map(JSON.string))
         accountValue = a
     }
 
