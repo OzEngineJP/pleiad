@@ -1,6 +1,6 @@
 // 組織ワークスペースでの人の役割（Plus の名簿 GET /v1/tenants/{id}/directory の role）を引く。
 // bot の作成・設定・削除を組織の owner・admin だけにする関所（core/ops/workspace-scope.mjs の isBotManageOp）が使う
-// （docs/decisions/bot-settings-org-admins.md）。名簿はホストのオーナーのサインインで読む（Plus はホストの読み取りとして通す）。
+// （docs/specs/remote-relay.md「共有ホストの受け入れと、外されたときの受け口」）。名簿はホストのオーナーのサインインで読む（Plus はホストの読み取りとして通す）。
 //
 // 名簿は組織ごとに ORG_ROLE_TTL_MS のあいだ覚える（役割を上げ下げした後、長くても 1 分で効く）。
 // 読めない（サインアウト・ネットの失敗・404 などの Plus の断り）ときは null（役割が分からない）を返し、呼ぶ側が断る（安全側）。

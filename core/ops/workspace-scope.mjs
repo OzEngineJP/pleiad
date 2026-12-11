@@ -52,7 +52,7 @@ export function isHostWideWriteOp(op) {
 const BOT_USE_OPS = new Set(['bots.wake', 'bots.routing']);
 
 /**
- * bot の作成・設定・削除の操作か（docs/decisions/bot-settings-org-admins.md）。組織のワークスペースでは、誰が呼んでも
+ * bot の作成・設定・削除の操作か（docs/specs/remote-relay.md「共有ホストの受け入れと、外されたときの受け口」）。組織のワークスペースでは、誰が呼んでも
  * （ホストのオーナー・メンバー・その人のターンで動く AI）Plus の名簿で組織の owner・admin と確かめられたときだけ通し、ほかは ORG_ADMIN_ONLY で断る
  */
 export function isBotManageOp(op) {
