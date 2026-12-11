@@ -1,6 +1,7 @@
 // ノートテイカーの 1 接続（/voice-ws?mode=notes）。ページのノートテイカー。
 // 通話（session.mjs）と同じ聞き取り（設定 › 聞き取りのモデル・予備）を、マイクと PC の音の 2 本で別々に回し、確定した行を画面へ返す。
-// 読み上げ・エージェントの出来事は無い。片（途中の文字）と投機は送らない（会議は長く、聞き取りの費用が倍になるため。行は区切るたびに確定で出る）。
+// 読み上げ・エージェントの出来事は無い。投機は使わない。片（途中の文字）は通話と同じ 1〜2.5 秒で送り、話している間の文字を partial で出す
+// （確定の行が出るまでの遅れを縮めるため。片の分だけ聞き取りの秒数が増える。片が 429 などで失敗しても、確定は別に 1 回送るので行は落ちない）。
 //
 // 上り（画面 → ホスト）
 //   { t: 'hello', language, transcribe, split? }   language = 'auto' か言語の符号。transcribe: false は要約だけ使う接続（録らない）。
@@ -12,7 +13,8 @@
 //   { t: 'cloud-decline' }                 OpenRouter へ送らないと人が答えた。送るための音をすぐ捨てる
 // 下り（ホスト → 画面）
 //   ready { limits: { sessionMinutes, dailyMinutes, usedTodaySeconds }, transcribe }
-//   speaking { source, on } / row { source, startMs, endMs, text, vid? } / stopped { voice } / limit { reason: 'session'|'daily' }
+//   speaking { source, on } / row { source, utt, startMs, endMs, text, vid? } / stopped { voice } / limit { reason: 'session'|'daily' }
+//   partial { source, utt, startMs, text }（話している途中の文字。同じ source・utt の row か drop が来たら置き換わる／消える。保存しない）/ drop { source, utt }
 //   summary { id, summary } / summary-error { id, code: 'short'|'empty'|'plus'|'upstream'|'parse' }
 //   diarized { id, plan: { assign, me, resetMic }, voices: { v, model, dim, ref } | null }
 //   diarize-error { id, code: 'busy'|'cloud'|'empty'|'credit_exhausted'|'elsewhere'|'failed' }（elsewhere = 特徴は録った PC にだけある）
@@ -47,8 +49,11 @@ export const NOTES_SUMMARY_PER_CONNECTION = 10;
 export const NOTES_SUMMARY_PARALLEL = 1;
 export const NOTES_SUMMARY_PER_DAY = 60;
 export const CHANNELS = Object.freeze(['mic', 'system']);
-/** 会議の区切り: 息継ぎで行が割れないよう無音を長めに待ち、片と投機は使わない */
-export const NOTES_CUT = Object.freeze({ ...DEFAULT_CUT, endSilenceMs: 900, speculativeSilenceMs: 0, pieces: null });
+/**
+ * 会議の区切り: 息継ぎで行が割れないよう無音を長めに待ち、投機は使わない。
+ * 片は通話と同じ（1〜2.5 秒）。話している間の途中の文字（partial）を出し、確定の行が来るまでの遅れを縮める（確定の区切り・話者の分け・要約は変えない）
+ */
+export const NOTES_CUT = Object.freeze({ ...DEFAULT_CUT, endSilenceMs: 900, speculativeSilenceMs: 0 });
 const TICK_MS = 5000;
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const FATAL_UPSTREAM = new Set(['credit_exhausted', 'not_plus', 'account_disabled']);
@@ -206,10 +211,17 @@ export function createNotesSession({ send, close, hello, log = () => {}, now = D
       case 'final': {
         if (!Number.isFinite(ev.startMs) || !Number.isFinite(ev.endMs)) break;
         const vid = track && ev.pcm?.length ? track.take(source, ev) : null;
-        send({ t: 'row', source, startMs: Math.round(ev.startMs), endMs: Math.round(ev.endMs), text: ev.text, ...(vid ? { vid } : {}) });
+        send({ t: 'row', source, utt: ev.utt, startMs: Math.round(ev.startMs), endMs: Math.round(ev.endMs), text: ev.text, ...(vid ? { vid } : {}) });
         break;
       }
+      // 話している間の途中の文字。確定の行（同じ source・utt）が来たら画面が置き換える。ページには保存しない
+      case 'partial':
+        if (Number.isFinite(ev.startMs) && typeof ev.text === 'string') send({ t: 'partial', source, utt: ev.utt, startMs: Math.round(ev.startMs), text: ev.text });
+        break;
+      // 声が短い・文字が空（雑音）で確定が無い発話。出していた途中の文字を消す
+      case 'drop': send({ t: 'drop', source, utt: ev.utt }); break;
       case 'error':
+        if (ev.utt !== undefined) send({ t: 'drop', source, utt: ev.utt });   // 確定せずに失敗した発話の途中の文字も消す
         if (ev.upstream && FATAL_UPSTREAM.has(ev.upstream)) { send({ t: 'error', code: ev.upstream, ...(ev.resetAt ? { resetAt: ev.resetAt } : {}), fatal: true }); end(); close(); }
         else send({ t: 'error', code: ev.rateLimited ? 'stt-busy' : 'stt', kind: ev.kind ?? null, status: Number.isInteger(ev.status) ? ev.status : null });
         break;
@@ -412,7 +424,8 @@ function sanitize(input) {
       ? [{ id: row.id.slice(0, 40), at: Math.max(0, row.at), speaker: text(row.speaker, 32), text: text(row.text) }] : []);
   const names = Object.fromEntries(Object.entries(input.names && typeof input.names === 'object' ? input.names : {}).slice(0, 32)
     .map(([key, name]) => [key.slice(0, 32), text(name, 60)]));
-  const memo = (Array.isArray(input.memo) ? input.memo : []).slice(0, 500).flatMap(row => typeof row?.text === 'string' ? [{ text: text(row.text) }] : []);
+  const memo = (Array.isArray(input.memo) ? input.memo : []).slice(0, 500).flatMap(row => typeof row?.text === 'string' ? [{ text: text(row.text),
+    ...(typeof row.id === 'string' ? { id: row.id.slice(0, 40) } : {}), ...(Number.isFinite(row.at) ? { at: Math.max(0, row.at) } : {}) }] : []);
   return {
     rows, names, memo,
     language: /^[a-z]{2,3}$/.test(input.language) ? input.language : 'ja',

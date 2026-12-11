@@ -34,29 +34,38 @@ const SCHEMA = {
 };
 
 /**
- * 送る本文。行は短い番号（r1, r2 …）で渡し、返った番号を行の id へ戻す（id をそのまま渡すと長く、写し間違える）
- * @param {{ rows: { id: string, at: number, speaker: string, text: string }[], names: Record<string, string>, memo?: { text: string, checked?: boolean }[],
+ * 送る本文。行は短い番号（r1, r2 …）、メモは m1, m2 … で渡し、返った番号を行・メモの id へ戻す（id をそのまま渡すと長く、写し間違える）。
+ * メモは時刻の順に行へ混ぜる（時刻の無いメモは先頭。同じ時刻なら行の後）。長い会議は文字起こしの頭を切るが、メモは短いので全部残す
+ * @param {{ rows: { id: string, at: number, speaker: string, text: string }[], names: Record<string, string>,
+ *           memo?: { id?: string, at?: number | null, text: string, checked?: boolean }[],
  *           language: string, format?: string, formatNote?: string }} input  names = 話し手の鍵 → 表示の名前
  */
 export function summaryRequest({ rows, names, memo = [], language, format = 'auto', formatNote = '' }) {
   const refs = new Map();
-  let lines = rows.map((row, i) => {
+  const spoken = rows.map((row, i) => {
     refs.set('r' + (i + 1), row.id);
-    return `[r${i + 1} ${clock(row.at)}] ${names[row.speaker] ?? row.speaker}: ${row.text}`;
-  }).join('\n');
-  if (lines.length > MAX_INPUT_CHARS) lines = lines.slice(lines.length - MAX_INPUT_CHARS);
-  const notes = memo.filter(row => row.text.trim()).map(row => '- ' + row.text).join('\n');
+    return { at: row.at, memo: false, line: `[r${i + 1} ${clock(row.at)}] ${names[row.speaker] ?? row.speaker}: ${row.text}` };
+  });
+  let kept = spoken.length, size = 0;
+  while (kept > 0 && size + spoken[kept - 1].line.length + 1 <= MAX_INPUT_CHARS) size += spoken[--kept].line.length + 1;
+  const notes = memo.filter(row => row.text.trim()).map((row, i) => {
+    if (row.id) refs.set('m' + (i + 1), row.id);
+    const timed = Number.isFinite(row.at);
+    return { at: timed ? row.at : -1, memo: true, line: `[m${i + 1}${timed ? ' ' + clock(row.at) : ''}] memo: ${row.text}` };
+  });
+  const lines = [...spoken.slice(kept), ...notes].sort((a, b) => a.at - b.at || Number(a.memo) - Number(b.memo)).map(entry => entry.line).join('\n');
   const hint = format === 'custom' ? String(formatNote).slice(0, NOTETAKER_LIMITS.formatNote) : FORMAT_HINTS[format] ?? FORMAT_HINTS.auto;
   const system = [
     'You write meeting notes from a transcript.',
     `Write every text in the language with code "${language}".`,
     'Return JSON only, following the schema. Each item is one short sentence.',
     'decisions: what was agreed. todos: concrete actions; owner is the speaker name exactly as written in the transcript, or an empty string if unclear. topics: the main things discussed, in order.',
-    'cites: the reference numbers (like "r12") of the transcript lines the item is based on. Never invent references.',
-    'Do not add anything that is not in the transcript. Leave a list empty if there is nothing for it.',
+    'cites: the reference numbers (like "r12" or "m3") of the lines the item is based on. Never invent references.',
+    'Lines marked "memo" were written by the user during the meeting. Treat them as what the user found important. You may write items from a memo alone, and cite it like a line.',
+    'Do not add anything that is not in the transcript or the memos. Leave a list empty if there is nothing for it.',
     hint,
   ].join('\n');
-  const user = (notes ? `Notes taken during the meeting:\n${notes}\n\n` : '') + `Transcript:\n${lines}`;
+  const user = `Transcript:\n${lines}`;
   return {
     refs,
     body: {

@@ -113,6 +113,7 @@ async function browserTests(t, legacyWorkspaceData) {
     t.ok('capabilities はデスクトップの中継と同じ答え（Plus のページ形式で書けるブロックだけ・transfer false・structure の印なし。Plus が作れる新しい種類を足す）',
       JSON.stringify(caps) === JSON.stringify(pagesCapabilities)
       && !('structure' in caps));
+    t.ok('Plus のページにノートテイカーを置ける（blocks に notetaker が入る。録るのは置いた PC、本文には記録だけが載る）', caps.blocks.includes('notetaker'));
     const guestApp = open('?workspace=' + guest.tenantId);
     const guestCaps = await guestApp.run('capabilities');
     t.ok('ゲストとして入っている所の capabilities は structure: false（残りの印はほかと同じ）',

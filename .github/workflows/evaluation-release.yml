@@ -567,8 +567,9 @@ jobs:
         run: ./scripts/publish-evaluation.ps1 -Tag $env:RELEASE_TAG -BuildOnly
       - name: Verify Windows executable architectures
         run: node release-prep/scripts/verify-windows-architectures.mjs dist-desktop
+      # 展開済みの画面の起動に続けて、インストーラーを入れて無停止の更新の実行場所が組めることを確かめる（release-ui-smoke.mjs）
       - name: Packaged UI startup smoke
-        timeout-minutes: 5
+        timeout-minutes: 12
         run: |
           node scripts/release-ui-smoke.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Packaged UI startup failed' }

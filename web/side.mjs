@@ -797,7 +797,20 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     return svg;
   }
 
-  /** チャンネルの 1 行（# 名前・中のスレッドをまとめた印・⋮）。スレッドは脇に出さず、チャンネルの画面（投稿・ボード）で見る。行のどこを押しても開く */
+  /**
+   * チャンネルの行の右端に出す通話の印（電話と人数。部屋は web/call/index.mjs が setCalls で渡す）。出すものが無ければ null
+   * @param {object} channel
+   * @param {string} ck 脇の鍵（dirKey）
+   * @returns {HTMLElement|null}
+   */
+  function channelCallMark(channel, ck) {
+    const room = channel.archivedAt ? null : calls.rooms.get(ck);
+    const node = room && calls.mark ? calls.mark(room, calls.nodes.get(ck)) : null;
+    if (node) calls.nodes.set(ck, node);
+    return node;
+  }
+
+  /** チャンネルの 1 行（# 名前・中のスレッドをまとめた印・〔通話の印〕・⋮）。スレッドは脇に出さず、チャンネルの画面（投稿・ボード）で見る。行のどこを押しても開く */
   function channelSection(channel, rows, level) {
     const { id: key, name } = channel;
     const ck = dirKey(channel.hostId, key);   // ほかのホストのチャンネルとは id が重なりうるので、鍵はホストで分ける
@@ -826,12 +839,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     // 中のスレッドの印をまとめる。あなた待ちの ◆ と、動きの印（弧・衛星など）を並べる（待ちが走っている印を隠さない）
     const mark = el('span', 'channel-thread-mark');
     if (!channel.archivedAt) mark.append(...groupMarkNodes(groupMarkState(rows, last, { directUnread: channel.unread })));
-    // 今の通話（電話と人数。web/call/index.mjs が setCalls で渡す）は、スレッドの印の前に置く
-    const call = channel.archivedAt ? null : calls.rooms.get(ck);
-    const callNode = call && calls.mark ? calls.mark(call, calls.nodes.get(ck)) : null;
-    if (callNode) calls.nodes.set(ck, callNode);
-    node.append(el('span', 'chsec-ic', '#'), title, ...(callNode ? [callNode] : []), mark);
-    node.setAttribute('aria-label', spoken([title, ...(callNode ? [...callNode.children] : []), ...mark.children]));
+    node.append(el('span', 'chsec-ic', '#'), title, mark);
+    // 通話の印（電話と人数。右端・⋮ の手前。web/call/index.mjs が setCalls で渡す）
+    const call = channelCallMark(channel, ck);
+    if (call) node.append(call);
+    node.setAttribute('aria-label', spoken([title, ...mark.children, ...(call ? [...call.children] : [])]));
     if (menu) {
       node.append(menuButton('row-more', t('session.rowMore', { title: name }), menu));
       node.oncontextmenu = (e) => { e.preventDefault(); menu(e.clientX, e.clientY); };

@@ -1,0 +1,272 @@
+// 「ホストのサーバー 2 台と画面 1 つ」の画面試験（docs/decisions/single-screen-multi-host.md の漏れを止める物差し）。
+// 土台は tests/lib/multi-host-screen.mjs。手元（local）とほかのホストのサーバーを立て、1 つの画面からほかのホストの面を開いて操作する。
+// どの場面でも、手元のサーバーへ「ほかのホストの id を含む呼び出し」や「手元へ書く命令」が届いたら失敗にする（localTouches）。
+//
+// 既知の失敗（xfail）: 今の main でまだ直っていない所。期待する動きで書き、印に #427 の総点検の報告書
+// （remote-audit の report.md。C・H・S・P の番号）の番号を付ける。直しの PR が入って通るようになったら、この試験が
+// 「印が残ったまま通った」で落ちるので、その PR で印を外す。
+import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { chromium } from 'playwright-core';
+import { startMultiHostScreenFixture, multiHostInitScript } from '../lib/multi-host-screen.mjs';
+
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const WAIT = { timeout: 20_000 }; // wait: 2 台のサーバーと画面の起動をまたぐ上限
+const WAIT_XFAIL = { timeout: 8_000 }; // wait: 既知の失敗の場面は、届かないのを長く待たない
+// 手元へ書く命令。ほかのホストの面の操作で、手元へ届いてはいけない
+const LOCAL_WRITES = ['send', 'runTurn', 'sendMessage', 'setTurnSettings', 'setTitle', 'deleteUnsentSession',
+  'worktreeSplit', 'worktreeKeep', 'worktreeArchive', 'worktreeDiscard', 'worktreeRestore'];
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function until(read, label, { timeout = 20_000 } = {}) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const value = await read();
+    if (value) return value;
+    await sleep(150); // wait: サーバー側の bot の起動・ターンの終わりを待つ短い間隔
+  }
+  throw new Error(`timeout: ${label}`);
+}
+
+async function seedRemote(remote) {
+  const c = remote.client;
+  const invoke = (op, args) => c.cmd('invoke', { op, args });
+  // 会話: 履歴・画像・会話の ToDo
+  const { sessionId } = await c.runTurn({ backend: 'fake', cwd: remote.cwd, prompt: 'echo:REMOTE UNIQUE HISTORY' });
+  const upload = await c.cmd('attachFile', { sessionId, name: 'remote-image.png', mime: 'image/png', data: PNG });
+  await c.runTurn({ sessionId, prompt: 'echo:REMOTE IMAGE', attachments: [{ path: upload.path, name: 'remote-image.png', mime: 'image/png' }] });
+  await invoke('todos.add', { sessionId, items: [{ text: 'remote chat todo' }] });
+  // worktree: 分けて変更を残したまま元の場所へ戻す（右の面の「残っている worktree」に出る）
+  const wtSession = (await c.runTurn({ backend: 'fake', cwd: remote.cwd, prompt: 'echo:REMOTE WORKTREE BASE' })).sessionId;
+  const worktree = (await c.cmd('worktreeSplit', { sessionId: wtSession, cwd: remote.cwd })).worktree;
+  await c.cmd('setTurnSettings', { sessionId: wtSession, cwd: worktree.path });
+  await c.runTurn({ sessionId: wtSession, prompt: 'echo:in worktree' });
+  await writeFile(`${worktree.path}/remote-note.txt`, 'remote wip\n');
+  await c.cmd('setTurnSettings', { sessionId: wtSession, cwd: remote.cwd });
+  await c.runTurn({ sessionId: wtSession, prompt: 'echo:back' });
+  // チャンネル: bot を呼んだ根の投稿（スレッドの bot の会話ができる）と返信。スレッドの会話に ToDo を置く
+  const bot = await invoke('bots.create', { name: 'RemoteOwl', icon: '🦉', backend: 'fake', persona: 'remote fixture' });
+  const channel = await invoke('channels.create', { name: 'remote-host-channel', purpose: 'multi-host fixture', members: [bot.id] });
+  const root = await invoke('channels.post', { channelId: channel.id, text: '@RemoteOwl echo:remote channel root' });
+  const thread = { channelId: channel.id, threadId: root.id };
+  const threadSession = await until(async () => (await invoke('channels.read', thread)).threads[0]?.sessions?.[bot.id], 'remote thread session');
+  await invoke('channels.post', { ...thread, text: 'remote channel reply' });
+  await invoke('todos.add', { sessionId: threadSession, items: [{ text: 'remote thread todo' }] });
+  return { sessionId, wtSession, worktree, bot, channel, root, threadSession };
+}
+
+async function seedLocal(local) {
+  const invoke = (op, args) => local.client.cmd('invoke', { op, args });
+  await local.client.runTurn({ backend: 'fake', cwd: local.cwd, prompt: 'echo:LOCAL ONLY HISTORY' });
+  const channel = await invoke('channels.create', { name: 'local-host-channel', purpose: 'local fixture', members: [] });
+  await invoke('channels.post', { channelId: channel.id, text: 'local channel root' });
+}
+
+const fixture = await startMultiHostScreenFixture();
+let browser;
+const failures = [];
+const results = [];
+try {
+  const remoteSeed = await seedRemote(fixture.remote);
+  await seedLocal(fixture.local);
+  const hostId = fixture.remote.hostId;
+  // 手元に届いてはいけない id（ほかのホストの会話・チャンネル・worktree・同じ id の会話）
+  const needles = [remoteSeed.sessionId, remoteSeed.wtSession, remoteSeed.threadSession, remoteSeed.worktree.id,
+    remoteSeed.channel.id, remoteSeed.root.id, fixture.sharedId];
+
+  const leakGroups = [];
+  /** 手元へ届くと分かっている命令の組。where は「〜しても」の場面、xfail は報告書の番号 */
+  function leakGroup(where, commands, xfail) {
+    const group = { where, commands, xfail, seen: new Set() };
+    leakGroups.push(group);
+    return group;
+  }
+
+  /**
+   * 1 つの場面。終わった後に、場面の間に手元へ漏れた呼び出しが無いかも確かめる。
+   * xfail: 報告書の番号。失敗すれば XFAIL として数え、通れば「印を外す」で失敗にする。
+   * leaks: 手元へ届くと分かっている命令（直っていない所）の組（leakGroup。複数なら配列）。
+   *   その命令だけは画面の動きと分けて、組ごとに「手元へ届かない」の XFAIL に数える（最後にまとめて出す）。
+   *   ほかの命令が届いたら、場面は失敗のまま
+   */
+  async function scenario(label, fn, { xfail = null, leaks = null } = {}) {
+    const mark = fixture.proxy.mark();
+    try {
+      await fn();
+      const touches = fixture.proxy.localTouches(mark, { needles, writes: LOCAL_WRITES });
+      const groups = [leaks].flat().filter(Boolean);
+      const known = touches.filter(call => groups.some(group => group.commands.includes(call.command)));
+      const unknown = touches.filter(call => !known.includes(call));
+      for (const call of known) for (const group of groups) if (group.commands.includes(call.command)) group.seen.add(call.command);
+      assert.deepEqual(unknown, [], `手元のサーバーへ届いた: ${JSON.stringify(unknown).slice(0, 600)}`);
+      if (xfail) failures.push(`${label}: 既知の失敗（${xfail}）の印が残ったまま通った。直ったので印を外す`);
+      else results.push(`PASS  ${label}`);
+    } catch (error) {
+      // 落ちた所（Playwright なら待っていた locator）と、その間に手元へ届いた命令を添える
+      const lines = String(error?.message ?? error).split('\n');
+      const waited = lines.find(line => /waiting for /.test(line))?.replace(/\x1b\[\d+m/g, '').trim();
+      const local = [...new Set(fixture.proxy.localTouches(mark, { needles, writes: LOCAL_WRITES }).map(call => call.command))];
+      const message = [lines[0], waited, local.length ? `手元へ届いた ${local.join('・')}` : ''].filter(Boolean).join(' / ');
+      if (xfail) results.push(`XFAIL ${label}（${xfail}）: ${message}`);
+      else failures.push(`${label}: ${error?.stack ?? error}`);
+    }
+  }
+
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
+  const page = await browser.newPage({ viewport: { width: 1360, height: 860 } });
+  const pageErrors = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await page.addInitScript(multiHostInitScript(fixture));
+  await page.goto(fixture.url);
+  await page.locator('html[data-agent-gate="off"]').waitFor(WAIT);
+  const later = page.getByRole('button', { name: 'あとで', exact: true });
+  if (await later.isVisible()) await later.click();
+  const thread = page.locator('#thread');
+  const remoteRow = (sessionId) => page.locator(`[data-remote-session="${sessionId}"][data-host="${hostId}"]`);
+  // ほかのホストの行は、手元のサーバーの running が運ぶホストの一覧（fixture が足す hostId）から出る
+  await remoteRow(remoteSeed.sessionId).waitFor(WAIT);
+
+  // ---------------------------------------------------------------- Channels
+  // 脇の行の鍵は `c:<hostId>\0<channelId>`（区切りは NUL。CSS の属性値には書けないので前後で合わせる）
+  const channelRow = page.locator(`[data-key^="c:${hostId}"][data-key$="${remoteSeed.channel.id}"]`);
+  await page.locator('#faceChannels').click();
+  await page.locator('#channelsBody:not([inert])').waitFor(WAIT);
+
+  // スレッドを開くと手元へ届く、直っていない口（報告書の F の束）
+  // （H5 の watchSession・H7 の loadSession は #798 で直った）
+  const threadLeaks = leakGroup('ほかのホストのスレッドを開いても', ['presence', 'agentTasks'],
+    'H19（在席の presence）・H20（任せた子の agentTasks）');
+
+  await scenario('ほかのホストのチャンネルのスレッドを開く', async () => {
+    await channelRow.click();
+    const rootPost = page.locator(`#chFeed .post[data-post-id="${remoteSeed.root.id}"]`);
+    await rootPost.waitFor(WAIT);
+    assert.equal(await page.locator('#chFeed').getByText('local channel root', { exact: false }).count(), 0);
+    await rootPost.locator('.thread-summary').click();
+    await page.locator('#chThread').getByText('remote channel reply', { exact: false }).first().waitFor(WAIT);
+  }, { leaks: threadLeaks });
+
+  await scenario('ほかのホストのスレッドの ToDo を開く（#783）', async () => {
+    await page.locator('#chThread #thTodoEntry').click();
+    const pop = page.locator('#chThread > .todo-pop');
+    await pop.waitFor(WAIT);
+    await until(async () => (await pop.locator('.td-canvas > .td-item .td-title').allTextContents())
+      .some(text => text.trim() === 'remote thread todo'), 'remote thread todo in the thread ToDo');
+  }, { leaks: threadLeaks });
+  await page.keyboard.press('Escape');
+
+  // ---------------------------------------------------------------- Chats
+  // 会話の面の間に、手元へ頼んだ一覧（listSessions）を後で見る印
+  const chatMark = fixture.proxy.mark();
+  await page.locator('#faceChats').click();
+  // 会話を開くと手元へ届く、直っていない口
+  // （手元の listSessions の keep にほかのホストの会話の id が入る漏れは #801 で直った。最後の場面で確かめる）
+  const chatLeaks = leakGroup('ほかのホストの会話を開いても', ['agentTasks'], 'C20（子の木の agentTasks）');
+
+  await scenario('同じ id の会話は、ほかのホストの行からはそのホストの中身が出る', async () => {
+    await remoteRow(fixture.sharedId).click();
+    await thread.getByText('remote-1 shared conversation', { exact: false }).first().waitFor(WAIT);
+    assert.equal(await thread.getByText('local shared conversation', { exact: false }).count(), 0);
+  }, { leaks: chatLeaks });
+
+  await scenario('ほかのホストの会話を開くと履歴が出る', async () => {
+    await remoteRow(remoteSeed.sessionId).click();
+    await thread.getByText('REMOTE UNIQUE HISTORY', { exact: false }).first().waitFor(WAIT);
+    assert.equal(await thread.getByText('LOCAL ONLY HISTORY', { exact: false }).count(), 0);
+  }, { leaks: chatLeaks });
+
+  await scenario('ほかのホストの画像を出す', async () => {
+    const image = thread.locator('img').first();
+    await image.waitFor(WAIT);
+    await image.evaluate(img => img.decode());
+    assert.ok((await image.evaluate(img => img.naturalWidth)) > 0);
+  }, { leaks: chatLeaks });
+
+  await scenario('ほかのホストの会話へ送る', async () => {
+    await page.locator('#prompt').fill('echo:REMOTE SCREEN SEND');
+    await page.locator('#send').click();
+    await thread.getByText('REMOTE SCREEN SEND', { exact: false }).first().waitFor(WAIT);
+    await page.waitForFunction(() => !document.querySelector('#send')?.disabled, null, WAIT);
+  }, { leaks: chatLeaks });
+
+  await scenario('ほかのホストのエージェントの選択肢を出す（開いている会話の行をそのホストから読む）', async () => {
+    // 入力欄のエージェント・モデルは、開いている会話の 1 件をそのホストの sessions.get で読んだ行から出す
+    await until(() => fixture.proxy.calls.remote.some(call => {
+      const text = JSON.stringify(call);
+      return text.includes('sessions.get') && text.includes(remoteSeed.sessionId);
+    }), 'sessions.get to the remote host');
+    await page.locator('#modelChip').click();
+    await page.locator('#modelPop [data-key="nav:agent"]').waitFor(WAIT);
+    await page.waitForFunction(() => {
+      const row = document.querySelector('#modelPop [data-key="nav:model"]');
+      return row && !row.textContent.includes('…');
+    }, null, WAIT);
+    await page.keyboard.press('Escape');
+  }, { leaks: chatLeaks });
+
+  await scenario('ほかのホストの会話で、モードを替えてから送る（C22・#798）', async () => {
+    await page.locator('#modelChip').click();
+    await page.locator('#modelPop [data-key="nav:mode"]').click(WAIT);
+    await page.locator('#modelPop [data-key="mode:auto"]').click(WAIT);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.querySelector('#modelChip')?.dataset.mode === 'auto', null, WAIT);
+    await page.locator('#prompt').fill('echo:REMOTE SEND AFTER MODE');
+    await page.locator('#send').click();
+    await thread.getByText('REMOTE SEND AFTER MODE', { exact: false }).first().waitFor(WAIT);
+  }, { leaks: chatLeaks });
+
+  await scenario('ほかのホストの会話の ToDo を開く', async () => {
+    await remoteRow(remoteSeed.sessionId).click();
+    await thread.getByText('REMOTE UNIQUE HISTORY', { exact: false }).first().waitFor(WAIT);
+    await page.locator('#todoEntry:not([hidden])').click(WAIT_XFAIL);
+    await page.getByText('remote chat todo', { exact: true }).first().waitFor(WAIT_XFAIL);
+  }, { xfail: 'C44: 会話の頭の ToDo のボードが手元のものを読む' });
+  await page.keyboard.press('Escape');
+
+  await scenario('ほかのホストの会話の worktree を退避しても、手元の worktree は触らない（P1・#790）', async () => {
+    await remoteRow(remoteSeed.wtSession).click();
+    await thread.getByText('REMOTE WORKTREE BASE', { exact: false }).first().waitFor(WAIT);
+    // 右の git の面は、会話の git の状態が届くまで Ctrl+Shift+G を受けないことがある。開くまで押し直す
+    const tab = page.locator('.gp-tab[data-t="worktrees"]');
+    await until(async () => {
+      if (await tab.isVisible()) return true;
+      await page.locator('#prompt').click();
+      await page.keyboard.press('Control+Shift+G');
+      await tab.waitFor({ timeout: 1_500 }).catch(() => {}); // wait: 面が開くのを短く待ってから押し直す
+      return tab.isVisible();
+    }, 'git panel', WAIT);
+    await tab.click(WAIT);
+    const row = page.locator('.wrow:not(.sk)').filter({ hasText: remoteSeed.worktree.branch });
+    await row.click(WAIT);
+    await page.getByRole('button', { name: '退避して消す' }).click(WAIT);
+    const archived = (call) => call.command === 'worktreeArchive' && call.args?.id === remoteSeed.worktree.id;
+    const where = await until(() => fixture.proxy.calls.remote.some(archived) ? 'remote' : fixture.proxy.calls.local.some(archived) ? 'local' : null,
+      'worktreeArchive sent somewhere', WAIT);
+    assert.equal(where, 'remote', 'worktreeArchive は、その worktree のホストへ送る');
+  }, { leaks: chatLeaks });
+
+  await scenario('ほかのホストの会話を開いている間も、手元の一覧（listSessions）の keep にはほかのホストの会話の id を入れない（#801）', async () => {
+    // 各場面の localTouches も id の漏れを見るが、手元への一覧の頼みが 1 回も無ければ確かめたことにならないので、頼みがあることも見る
+    const asked = fixture.proxy.since(chatMark).local.filter(call => call.command === 'listSessions' && Array.isArray(call.args?.keep));
+    assert.ok(asked.length > 0, '会話の面の間に、手元へ keep 付きの listSessions を頼んでいる');
+    const leaked = asked.filter(call => call.args.keep.some(id => needles.includes(id)));
+    assert.deepEqual(leaked.map(call => call.args.keep), [], '手元の listSessions の keep に、ほかのホストの会話の id が無い');
+  });
+
+  for (const group of leakGroups) {
+    const label = `${group.where}、手元のサーバーへ ${group.commands.join('・')} が届かない`;
+    // 組の命令は 1 つずつ見る。届かなくなった命令は、組から外す（全部届かなくなったら組ごと外す）
+    const gone = group.commands.filter(command => !group.seen.has(command));
+    if (group.seen.size) results.push(`XFAIL ${label}（${group.xfail}）: 届いた ${[...group.seen].join('・')}`);
+    if (gone.length) failures.push(`${label}: ${gone.join('・')} は手元へ届かなくなった（${group.xfail}）。直ったので組から外す`);
+  }
+  assert.deepEqual(pageErrors, []);
+} catch (error) {
+  failures.push(`fixture: ${error?.stack ?? error}`);
+} finally {
+  await browser?.close().catch(() => {});
+  await fixture.close();
+}
+for (const line of results) console.log(line);
+if (failures.length) throw new Error(`multi-host screen failures:\n${failures.join('\n')}`);
+console.log('multi-host screen passed');

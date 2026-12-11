@@ -4,7 +4,7 @@ import { addPost, addRow, applySpeakers, clearedRecording, clock, defaultSpeaker
 import { parseSummary, summaryRequest } from '../../core/notetaker/summary.mjs';
 import { createPageDocument, insertBlock, setBlockAttributes } from '../../core/workspace-data/document.mjs';
 import { applyPlan, clusterVoices, planSpeakers, unit } from '../../core/notetaker/diarize.mjs';
-import { createNotetaker, lastSplit, remapSummaryOwners, rememberSplit, splitOf } from '../../web/ui/workspace-pages/notetaker/controller.mjs';
+import { INITIAL_TAB, createNotetaker, lastSplit, remapSummaryOwners, rememberSplit, splitOf } from '../../web/ui/workspace-pages/notetaker/controller.mjs';
 
 export const name = 'notetaker';
 export const title = 'ノートテイカー: 記録の形・話し手の差し込み口・要約の取り込み・録る→止める→要約の流れ';
@@ -107,7 +107,16 @@ export default async function (t) {
 
   // --- 要約の依頼と取り込み
   const request = summaryRequest({ rows: [{ id: 'r1', at: 0, speaker: 'm1', text: '始めます' }, { id: 'r2', at: 4000, speaker: 'p1', text: '資料を送ります' }], names: { m1: '自分', p1: '田中' }, memo: [{ text: '宿題' }], language: 'ja' });
-  t.ok('依頼は番号つきの行・名前・メモを持ち、番号から行の id へ戻せる', request.body.messages[1].content.includes('[r2 00:04] 田中: 資料を送ります') && request.refs.get('r2') === 'r2' && request.body.messages[1].content.includes('- 宿題'));
+  t.ok('依頼は番号つきの行・名前・メモを持ち、番号から行の id へ戻せる', request.body.messages[1].content.includes('[r2 00:04] 田中: 資料を送ります') && request.refs.get('r2') === 'r2' && request.body.messages[1].content.includes('[m1] memo: 宿題'));
+  const timed = summaryRequest({ rows: [{ id: 'r1', at: 0, speaker: 'm1', text: '始めます' }, { id: 'r2', at: 4000, speaker: 'p1', text: '資料を送ります' }], names: { m1: '自分', p1: '田中' },
+    memo: [{ id: 'n1', at: 2000, text: '資料は金曜' }, { text: '録る前のメモ' }], language: 'ja' }).body.messages[1].content;
+  t.ok('時刻つきのメモは発言と時刻の順に混ぜ、時刻の無いメモは先頭に置く', timed.indexOf('[m2] memo: 録る前のメモ') < timed.indexOf('[r1 00:00]')
+    && timed.indexOf('[r1 00:00]') < timed.indexOf('[m1 00:02] memo: 資料は金曜') && timed.indexOf('[m1 00:02]') < timed.indexOf('[r2 00:04]'));
+  const memoRefs = summaryRequest({ rows: [{ id: 'r1', at: 0, speaker: 'm1', text: '始めます' }], names: { m1: '自分' }, memo: [{ id: 'n1', at: 2000, text: '資料は金曜' }], language: 'ja' }).refs;
+  const fromMemo = parseSummary(JSON.stringify({ decisions: [{ text: '資料は金曜', cites: ['m1'] }], todos: [], topics: [] }), memoRefs, { m1: '自分' }, { at: '2026-01-01T00:00:00.000Z' });
+  t.ok('メモだけから書いた項目は、メモの id を根拠に持つ', fromMemo.sections[0].items[0].cites.join() === 'n1' && isNotetakerAttrs({ summary: fromMemo }));
+  t.ok('メモの id と時刻は記録の検証を通り、形の違う id は通らない', isNotetakerAttrs({ memo: [{ id: 'n1', at: 2000, text: 'a' }, { text: 'b', checked: true }] })
+    && !isNotetakerAttrs({ memo: [{ id: 'bad id!', text: 'a' }] }) && !isNotetakerAttrs({ memo: [{ text: 'a', at: -1 }] }));
   const parsed = parseSummary(JSON.stringify({ decisions: [], todos: [{ text: '資料を送る', owner: '@田中', cites: ['r2', 'r99'] }], topics: [{ text: '資料', cites: [] }] }),
     request.refs, { m1: '自分', p1: '田中' }, { at: '2026-01-01T00:00:00.000Z' });
   t.ok('要約は、担当を話し手の鍵へ戻し、知らない番号の根拠は落とす', parsed.sections[1].items[0].owner === 'p1' && parsed.sections[1].items[0].cites.join() === 'r2' && parsed.sections[1].items[0].done === false);
@@ -197,6 +206,41 @@ export default async function (t) {
     h.emit({ t: 'error', code: 'credit_exhausted', fatal: true });
     await new Promise(resolve => setTimeout(resolve, 20));
     t.ok('致命的な失敗で終えるときも、届いた分は残る', h.current.transcript.rows.length === 1);
+  }
+
+  // --- 途中の文字（partial）: 画面の状態だけで持ち、確定の行が来たら置き換わる。ページへは書かない
+  {
+    t.ok('初めのタブは文字起こし（置いた直後・録っている間・開き直したとき。選んだタブは画面の中だけで覚える）', INITIAL_TAB === 'transcript');
+    const h = harness();
+    await h.note.start();
+    h.emit({ t: 'partial', source: 'mic', utt: 3, startMs: 500, text: ' こんにち ' });
+    t.ok('途中の文字は話し手ごとに 1 行、画面の状態へ出る（時刻は録り始めからの位置）', h.note.state.partials.length === 1 && h.note.state.partials[0].source === 'mic' && h.note.state.partials[0].text === 'こんにち' && h.note.state.partials[0].at === 500 && h.note.state.partials[0].utt === 3);
+    h.emit({ t: 'partial', source: 'mic', utt: 3, startMs: 500, text: ' こんにちは、今日は ' });
+    h.emit({ t: 'partial', source: 'system', utt: 1, startMs: 200, text: 'もしもし' });
+    t.ok('同じ話し手の途中の文字は伸びて置き換わり、別の話し手は別の行（時刻の順）', h.note.state.partials.length === 2 && h.note.state.partials[0].source === 'system' && h.note.state.partials[1].text === 'こんにちは、今日は');
+    h.emit({ t: 'partial', source: 'mic', utt: 4, startMs: 9000, text: '   ' });
+    h.emit({ t: 'partial', source: 'other', utt: 5, startMs: 9000, text: '知らない出どころ' });
+    t.ok('空の文字・知らない出どころは無視する', h.note.state.partials.length === 2);
+    h.flushTimers();
+    t.ok('途中の文字はページへ書かない（記録の行にも書き込みにも入らない）', (h.current.transcript?.rows.length ?? 0) === 0 && !JSON.stringify(h.writes).includes('こんにち') && !JSON.stringify(h.writes).includes('もしもし'));
+
+    h.emit({ t: 'row', source: 'mic', utt: 3, startMs: 500, endMs: 2500, text: 'こんにちは、今日は晴れです' });
+    h.flushTimers();
+    t.ok('同じ話し手・同じ発話の確定の行が来たら、その話し手の途中の文字を消して行へ置き換える（別の話し手の分は残す）',
+      h.note.state.partials.length === 1 && h.note.state.partials[0].source === 'system' && h.current.transcript.rows.length === 1 && h.current.transcript.rows[0].text === 'こんにちは、今日は晴れです');
+
+    h.emit({ t: 'drop', source: 'system', utt: 1 });
+    t.ok('drop（確定が空だった発話）は途中の文字を消す', h.note.state.partials.length === 0);
+
+    h.emit({ t: 'partial', source: 'mic', utt: 8, startMs: 6000, text: '次の発話' });
+    h.emit({ t: 'row', source: 'mic', utt: 7, startMs: 3000, endMs: 4000, text: '前の発話の遅れた確定' });
+    t.ok('前の発話の確定の行（utt が小さい）は、いま話している次の発話の途中の文字を消さない', h.note.state.partials.length === 1 && h.note.state.partials[0].utt === 8);
+
+    h.advance(90_000);
+    await h.note.stop();
+    t.ok('止めたら途中の文字は残さない', h.note.state.partials.length === 0);
+    h.emit({ t: 'partial', source: 'mic', utt: 9, startMs: 100, text: '止めた後に遅れて届いた' });
+    t.ok('録っていないときに届いた途中の文字は出さない', h.note.state.partials.length === 0);
   }
   {
     const h = harness({ startError: Object.assign(new Error('denied'), { reason: 'denied' }) });
