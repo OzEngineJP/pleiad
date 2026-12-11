@@ -12,6 +12,7 @@ import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import * as Y from 'yjs';
 import { collabDocumentName, databaseDocumentName, encodeAwarenessFrame, encodeFrame, frameReader, readAwareness } from '../../core/plus/collab-feed.mjs';
+import { isNotetakerAttrs } from '../../core/notetaker/record.mjs';
 import { createPageDocument, resolveRange } from '../../core/workspace-data/document.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 import { fromBase64, toBase64, WorkspaceError } from '../../core/workspace-data-core/validation.mjs';
@@ -50,15 +51,17 @@ const peopleCatalog = [
 const meta = page => ({ id: page.id, parentId: page.parentId, position: page.position, title: page.title,
   kind: page.kind, generation: page.generation, revision: page.revision, access: 'edit' });
 // 本物の Plus の collab のページ形式（services/collab/page-format.mjs。Plus の docs/ops/workspace-page-sync.md の取り決め）が本文に持てるブロック。
-// 画像・ファイル・Mermaid・Markdown の表・リンクしたビュー（databaseView）・子ページを含む。それ以外は 400（unsupported_block）、
+// 画像・ファイル・Mermaid・Markdown の表・リンクしたビュー（databaseView）・子ページ・ノートテイカーを含む。それ以外は 400（unsupported_block）、
 // 持たない属性は unsupported_attr、形の誤りは invalid_attr、新しく書いた参照が読めない所を指すと invalid_reference
 // （本物はどれも 400 bad_request で、理由は線に出ない。この偽は理由を WorkspaceError の message に残す）
 const plusTextBlocks = new Set(['paragraph', 'heading', 'codeBlock', 'checklistItem', 'toggleTitle', 'mermaid']);
 const plusContainers = new Set(['blockquote', 'bulletList', 'orderedList', 'listItem', 'pageToggle', 'pageCallout']);
-const plusLeaves = new Set(['horizontalRule', 'hardBreak', 'image', 'file', 'markdownTable', 'databaseView', 'childPage']);
+const plusLeaves = new Set(['horizontalRule', 'hardBreak', 'image', 'file', 'markdownTable', 'databaseView', 'childPage', 'notetaker']);
 const plusLeafAttributes = {
   image: ['blockId', 'attachmentId', 'url', 'name', 'alt'], file: ['blockId', 'attachmentId', 'url', 'name', 'alt'],
   markdownTable: ['blockId', 'header', 'rows', 'align'], databaseView: ['blockId', 'databaseId', 'viewId', 'display'], childPage: ['blockId', 'pageId'],
+  // ノートテイカー（記録は attrs の JSON。本物は形と大きさを確かめる。この偽は attrs の名前と、記録の形に合うかだけを見る）
+  notetaker: ['blockId', 'title', 'language', 'format', 'formatNote', 'memo', 'startedAt', 'endedAt', 'durationMs', 'transcript', 'summary', 'split', 'origin', 'voices'],
 };
 const plusId = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
 const plusText = value => typeof value === 'string' && !value.includes('\0');
@@ -80,6 +83,9 @@ function plusLeafShape(name, node) {
       || !Array.isArray(align) || align.length !== header.length || !align.every(value => value === null || ['left', 'center', 'right'].includes(value))) throw invalidAttr();
   } else if (name === 'databaseView') {
     if (!plusId(attrs.databaseId) || !plusId(attrs.viewId) || (attrs.display !== undefined && !['inline', 'full', 'linked'].includes(attrs.display))) throw invalidAttr();
+  } else if (name === 'notetaker') {
+    const { blockId: _blockId, ...record } = attrs;
+    if (!isNotetakerAttrs(record)) throw invalidAttr();
   } else if (!plusId(attrs.pageId)) throw invalidAttr();
   return attrs;
 }

@@ -25,6 +25,16 @@ const decisionHeadings = ['決定', '理由', '守り方'];
 const MAX_DECISION_LINES = 35;
 const MAX_DECISION_BYTES = 1600;
 const limitFields = ['decisions', 'specBytes'];
+// A raised limit keeps a little room so the next small change to the same area
+// does not rewrite the entry again: +2 decisions, and 2.5% of the spec bytes
+// rounded up to a multiple of 100.
+const DECISION_HEADROOM = 2;
+const SPEC_HEADROOM_PER_MILLE = 25;
+const SPEC_ROUNDING_BYTES = 100;
+const raisedLimit = {
+  decisions: used => used + DECISION_HEADROOM,
+  specBytes: used => Math.ceil(used * (1000 + SPEC_HEADROOM_PER_MILLE) / (1000 * SPEC_ROUNDING_BYTES)) * SPEC_ROUNDING_BYTES,
+};
 const limitsTrailer = 'Decision: policy/limits edit';
 const magicTrailer = 'Decision: policy/magic-number-limits raise';
 const whyTemplate = 'Why: <reason for this change>';
@@ -262,21 +272,24 @@ async function checkTree(files, legacyFiles, readFile) {
   for (const folder of [...uncovered].sort()) errors.push('unassigned code folder: ' + folder);
   const limitUpdates = [];
   if (errors.length) return { errors, limitUpdates, usage, uncovered: uncovered.size };
+  // Limits are ceilings: usage at or below the limit passes, so parallel changes
+  // to one area do not all rewrite the same entry. Only an overflow fails.
   const areas = Object.keys(limits);
   for (const [i, area] of areas.entries()) {
     const used = usage.get(area);
+    const raised = {};
     let needsUpdate = false;
     for (const field of limitFields) {
       const limit = limits[area][field];
-      if (used[field] !== limit) {
+      raised[field] = used[field] > limit ? raisedLimit[field](used[field]) : limit;
+      if (used[field] > limit) {
         needsUpdate = true;
-        const relation = used[field] > limit ? 'exceeds' : 'is below';
-        errors.push(area + ': ' + field + ' ' + used[field] + ' ' + relation + ' the limit ' + limit);
+        errors.push(area + ': ' + field + ' ' + used[field] + ' exceeds the limit ' + limit);
       }
     }
     if (needsUpdate) {
       const comma = i === areas.length - 1 ? '' : ',';
-      limitUpdates.push(`  "${area}": { "decisions": ${used.decisions}, "specBytes": ${used.specBytes} }${comma}`);
+      limitUpdates.push(`  "${area}": { "decisions": ${raised.decisions}, "specBytes": ${raised.specBytes} }${comma}`);
     }
   }
   return { errors, limitUpdates, usage, uncovered: uncovered.size };

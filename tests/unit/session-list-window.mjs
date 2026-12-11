@@ -1,7 +1,8 @@
 // 会話の一覧を、画面が一覧を開いていない間だけ小さく頼む（core/session-list-window.mjs・web/session-list-sync.mjs の window）。
 // 返す行の決まり（先頭・未読・keep とその親子）と、画面側の頼み方（見えている間は全部・つなぎ直したら小さく戻る・古いホストの全部の返事も同じに受ける）。見本の行はすべて作り物。
 import { windowRows, WINDOW_MAX } from '../../core/session-list-window.mjs';
-import { createListRowsEnsure, createSessionListSync, LIST_WINDOW } from '../../web/session-list-sync.mjs';
+import { createListRowsEnsure, createSessionListSync, LIST_WINDOW, localListKeep } from '../../web/session-list-sync.mjs';
+import { createHostRouter } from '../../web/host-router.mjs';
 
 export const name = 'session-list-window';
 export const title = '会話の一覧の window: 先頭・未読・今の会話とその親子だけ返す・見えている間は全部頼む・つなぎ直したら小さく戻る';
@@ -130,4 +131,20 @@ export default async function (t) {
   t.ok('全部を読んでいるときは読み直さない', await ensure(['other']) === false && refreshes === 1);
   const failing = createListRowsEnsure({ remember() {}, partial: () => true, has: () => false, refresh: async () => { throw new Error('offline'); } });
   t.ok('読み直しに失敗しても false で戻る（開く・通知は先へ進む）', await failing(['x']) === false);
+
+  // ---- 手元の一覧に添える keep（localListKeep。web/client-wire/lists.mjs）: ほかのホストの会話の id は手元へ送らない
+  const router = createHostRouter({ localHostId: () => 'pc-own', localRequestHost: async () => ({}), hostConnections: {} });
+  router.setCurrent('pc-other', 'remote-current');
+  router.noteSessionHost('remote-row', 'pc-other');
+  router.noteSessionHost('own-row', 'local');
+  router.noteSessionHost('twice', 'local');
+  router.noteSessionHost('twice', 'pc-other');
+  const remoteOpen = localListKeep([
+    'remote-current', { id: 'boot-remote', hostId: 'pc-other' }, { id: 'boot-own', hostId: 'pc-own' },
+    'remote-row', 'own-row', 'unknown-row', { id: 'notified', hostId: 'local' }, 'twice', 'own-row', '', null, { id: undefined },
+  ], router);
+  t.ok('ほかのホストの会話を開いている間は、その会話・ほかのホストの行・宛先がほかのホストの行き先を keep に入れない', remoteOpen.join() === 'boot-own,own-row,unknown-row,notified', remoteOpen.join());
+  router.setCurrent('local', 'local-current');
+  const localOpen = localListKeep(['local-current', { id: 'boot-remote', hostId: 'pc-other' }, 'remote-row'], router);
+  t.ok('手元の会話を開いている間は、その会話を keep に入れる（ほかのホストの行は入れない）', localOpen.join() === 'local-current', localOpen.join());
 }

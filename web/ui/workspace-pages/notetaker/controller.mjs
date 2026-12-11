@@ -374,7 +374,7 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
     return { input: {
       rows: rows.map(({ id, at, speaker, text }) => ({ id, at, speaker, text })),
       names: Object.fromEntries(speakerKeys(record).map((key) => [key, nameOf(record, key)])),
-      memo: (current.memo ?? []).map(({ text }) => ({ text })),
+      memo: (current.memo ?? []).map(({ id, at, text }) => ({ text, ...(id ? { id } : {}), ...(Number.isFinite(at) ? { at } : {}) })),
       language: lang.split('-')[0], format: current.format ?? 'auto', formatNote: current.formatNote ?? '', durationMs,
     } };
   }
