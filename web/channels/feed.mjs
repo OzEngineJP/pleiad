@@ -287,6 +287,8 @@ export function createFeed(host) {
     syncUsage();
     if (!ch) { paintView(); return; }
     title.removeAttribute('data-i18n');
+    // 見出しがどのチャンネルの名前かの印（戻る・進むの履歴が、移った直後に前のチャンネルの名前を読まないため）
+    title.dataset.channel = S.id;
     const dmBot = ch.kind === 'dm' ? S.bots.get(ch.botId) : null;
     if (dmBot) {
       // DM の頭の名前は bot のページへの入口（bot のページは、作った後は DM から開く）
@@ -331,6 +333,7 @@ export function createFeed(host) {
     top.classList.remove('ch-top');
     for (const n of top.querySelectorAll('.ch-head-x')) n.remove();
     todo?.load(null);
+    delete title.dataset.channel;
     if (titleI18n) { title.setAttribute('data-i18n', titleI18n); title.textContent = t(titleI18n); title.removeAttribute('title'); }
   }
 

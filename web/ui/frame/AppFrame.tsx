@@ -17,6 +17,7 @@ import { TabList, TabPanel } from '../components/Tabs';
 import { useShownMotion } from '../components/useShownMotion';
 import { BackIcon, BellIcon, BotIcon, BrandIcon, ChatIcon, CloseIcon, ListIcon, MenuIcon, RoutineIcon, SearchIcon, SettingsIcon, SolidRailIcon } from './icons';
 import { settingsGroups, settingsPages } from '../../frame-settings.mjs';
+import { frameHash } from '../../frame-routes.mjs';
 import './settings-frame.css';
 import type { AppRoute, FrameArea, FrameSectionProps, FrameState, SettingsEntry, Translate } from './types';
 import type { WorkspaceItem, WorkspaceSwitcher, WorkspaceSwitcherState } from '../workspace-pages/workspaces';
@@ -448,7 +449,8 @@ export function AppFrame(props: AppFrameProps) {
     </section>, outlets.list)}
     {createPortal(<TabPanel as="section" id="appAreaView" aria-label={label} ref={areaView}>
       {!area?.providesHeader && <div className="settings-top">{opener}<h2>{label}</h2></div>}
-      <div id="appAreaBodies" className="frame-body">
+      {/* data-route: 描いた場所の住所（戻る・進むの履歴が、移った直後に前の場所の見出しを読まないため） */}
+      <div id="appAreaBodies" className="frame-body" data-route={frameHash(route)}>
         {Body ? <Body {...section} listOpener={area?.providesHeader ? opener : undefined} />
           : pageArea && <p className="ch-empty" id="pagesBody">{empty}</p>}
       </div>

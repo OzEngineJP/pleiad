@@ -99,40 +99,49 @@ export function createFrameNavHistory({ plusBrowser, describeRoute, navigate, de
   const canBack = () => index > 0;
   const canForward = () => index < max;
 
+  // i18n-dynamic: app.nav.kind.
+  const kindTitle = kind => t(`app.nav.kind.${kind}`);
+
+  /** 場所の題と種類。題がまだ読めない（描かれていない・前の場所の見出しが残っている）間は title が空 */
   function describe(route) {
     const got = describeRoute?.(route) ?? null;
     const kind = got?.kind ?? (route.area === 'settings' ? 'settings' : route.area === 'pages' ? 'page' : route.area === 'channels' ? 'channel' : 'chat');
-    const title = got?.title || t(`app.nav.kind.${kind}`);
-    return { title, kind };
-  }
-
-  function entryFor(route) {
-    const hash = routeKey(route);
-    const old = entries.find(row => row.hash === hash);
-    const description = describe(route);
-    return { hash, title: description.title, kind: description.kind, at: timeOf(), oldAt: old?.at };
+    return { title: got?.title || '', kind };
   }
 
   function remember(route) {
-    const entry = entryFor(route);
-    entries = [{ hash: entry.hash, title: entry.title, kind: entry.kind, at: entry.at }, ...entries.filter(row => row.hash !== entry.hash)].slice(0, MAX_ENTRIES);
+    const hash = routeKey(route);
+    const old = entries.find(row => row.hash === hash);
+    const { title, kind } = describe(route);
+    // 題が読めなければ、前に覚えた題を残す（無ければ種類の名前）。描き終わった後の読み直しで本当の題にする
+    const entry = { hash, title: title || old?.title || kindTitle(kind), kind, at: timeOf() };
+    entries = [entry, ...entries.filter(row => row.hash !== hash)].slice(0, MAX_ENTRIES);
     writeStored(entries);
   }
 
+  /** 覚えた場所の題を今の画面から読み直す。読めないときは今の記録のまま。変えたら true */
   function refreshRemembered(route) {
     const hash = routeKey(route);
     const row = entries.find(item => item.hash === hash);
-    if (!row) return;
+    if (!row) return false;
     const next = describe(route);
-    if (row.title === next.title && row.kind === next.kind) return;
+    if (!next.title || (row.title === next.title && row.kind === next.kind)) return false;
     row.title = next.title;
     row.kind = next.kind;
     writeStored(entries);
+    return true;
+  }
+
+  /** 今の場所（URL の場所）の題を読み直す。一覧・シートを開くとき */
+  function refreshCurrent() {
+    const route = readFrameRoute(location.hash);
+    if (route) refreshRemembered(route);
   }
 
   function updateDocumentTitle(route) {
-    const { title } = describe(route);
-    document.title = title ? `${title} · Pleiad` : 'Pleiad';
+    const { title, kind } = describe(route);
+    const shown = title || entries.find(row => row.hash === routeKey(route))?.title || kindTitle(kind);
+    document.title = shown ? `${shown} · Pleiad` : 'Pleiad';
   }
 
   /** 一覧に出す行。日ごとにまとめ、今の場所に印を付ける */
@@ -143,8 +152,7 @@ export function createFrameNavHistory({ plusBrowser, describeRoute, navigate, de
       const label = dayLabel(row.at, now, lang());
       let group = groups.at(-1);
       if (!group || group.label !== label) groups.push(group = { label, rows: [] });
-      // i18n-dynamic: app.nav.kind.
-      const kindLabel = t(`app.nav.kind.${row.kind}`);
+      const kindLabel = kindTitle(row.kind);
       group.rows.push({ hash: row.hash, title: row.title, kind: row.kind, kindLabel, age: ageLabel(row.at, now), current: row.hash === currentHash });
     }
     return groups;
@@ -164,6 +172,7 @@ export function createFrameNavHistory({ plusBrowser, describeRoute, navigate, de
 
   function openPop(focus = false) {
     if (!desktop || popOpen) return;
+    refreshCurrent();
     popOpen = true;
     popFocus = Boolean(focus);
     paint();
@@ -184,6 +193,7 @@ export function createFrameNavHistory({ plusBrowser, describeRoute, navigate, de
 
   function openSheet(opener = null) {
     if (!buttonsVisible || sheetOpen) return;
+    refreshCurrent();
     sheetOpen = true;
     sheetOpener = opener;
     paint();
@@ -244,8 +254,10 @@ export function createFrameNavHistory({ plusBrowser, describeRoute, navigate, de
     }));
   }
 
+  /** 離れる場所の読み位置を覚え、その場所の題も読み直す（開いた直後には描かれていなかった題を、離れる前に拾う） */
   function captureScroll(route) {
     scrollMemory.set(routeKey(route), captureScrollPositions(scrollers()));
+    if (refreshRemembered(route)) paint();
   }
 
   function restoreScroll(route) {

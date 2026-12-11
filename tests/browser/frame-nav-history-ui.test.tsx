@@ -14,11 +14,10 @@ vi.mock('../../web/i18n.mjs', async importOriginal => ({
 
 let nav: (NavHistoryStore & { dispose(): void; writeHash(hash: string): void; noteRoute(route: unknown): void }) | null = null;
 
-function start(desktop: boolean) {
-  nav = createFrameNavHistory({
-    plusBrowser: null, desktop, navigate: vi.fn(async () => undefined),
-    describeRoute: (route: { area: string; path: string[] }) => ({ kind: 'chat', title: route.path[0] ?? 'home' }),
-  }) as never;
+type Describe = (route: { area: string; path: string[] }) => { kind: string; title?: string };
+
+function start(desktop: boolean, describeRoute: Describe = route => ({ kind: 'chat', title: route.path[0] ?? 'home' })) {
+  nav = createFrameNavHistory({ plusBrowser: null, desktop, navigate: vi.fn(async () => undefined), describeRoute }) as never;
   provideNavHistory(nav);
   for (const id of ['s1', 's2']) {
     act(() => {
@@ -80,4 +79,18 @@ test('the narrow back button opens the history sheet on a long press and takes t
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
   expect(screen.queryByRole('menu')).toBeNull();
   expect(document.activeElement).toBe(back);
+});
+
+test('the sheet reads the title of the current place again when it was drawn after the place opened', async () => {
+  // 題は描き終わるまで読めない（ページの読み込みが遅い）
+  const drawn = new Map<string, string>();
+  start(false, route => ({ kind: 'page', title: drawn.get(route.path[0]) }));
+  await act(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  render(<><NavHistoryOverlays /><header className="top"><MobileBack /></header></>);
+  drawn.set('s2', '遅れて出た題');
+  fireEvent.contextMenu(screen.getByRole('button', { name: 'app.nav.back' }));
+  const titles = nav!.getSnapshot().groups.flatMap(group => group.rows).map(row => [row.hash, row.title]);
+  // 今の場所（s2）は開いた時の読み直しで本当の題に、まだ描かれていない場所は種類の名前のまま
+  expect(titles).toEqual([['#pleiad/chats/s2', '遅れて出た題'], ['#pleiad/chats/s1', 'app.nav.kind.page']]);
+  expect(screen.getAllByRole('menuitem')[0].textContent).toContain('遅れて出た題');
 });
