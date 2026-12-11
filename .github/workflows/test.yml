@@ -186,6 +186,7 @@ jobs:
       - run: node tests/browser/channels-send-clears.mjs
       - run: node tests/browser/channels-preview-tools.mjs
       - run: node tests/browser/channels-edit-delete.mjs
+      - run: node tests/browser/emoji-picker.mjs
       - run: node tests/browser/thread-open-latest.mjs
       - run: node tests/browser/thread-visualize-widen.mjs
       - run: node tests/browser/visualize-keep-state.mjs
