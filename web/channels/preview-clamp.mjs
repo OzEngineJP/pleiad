@@ -49,6 +49,36 @@ const observer = typeof ResizeObserver === 'function' ? new ResizeObserver((entr
   }
 }) : null;
 
+const INTERACTIVE = 'a, button, img, video, iframe, input, summary, .present';
+
+/**
+ * 本文で押し、同じ投稿の枠の中で離したら開く（click ではなく離した時で決める）。
+ * 返事が届くと根の投稿は描き直され、押している間に本文の要素が入れ替わる。押した要素が外れると Chromium は click を出さないので、
+ * click で待つと取りこぼす（2026-12-11 の不具合: 返事が続くスレッドの根で、溶けた所を押しても開かない）。
+ * @param {HTMLElement} body
+ * @param {PointerEvent} event
+ * @param {() => void} open
+ */
+function arm(body, event, open) {
+  if (event.button !== 0 || !body.classList.contains('cut')) return;
+  if (event.target.closest?.(INTERACTIVE)) return;
+  const frame = body.closest('.post');
+  if (!frame) return;
+  const release = (e) => {
+    disarm();
+    if (!frame.contains(e.target) || e.target.closest?.(INTERACTIVE)) return;
+    // 字を選んだ（なぞった）ときは開かない
+    if (String(window.getSelection?.() ?? '')) return;
+    open();
+  };
+  const disarm = () => {
+    window.removeEventListener('pointerup', release, true);
+    window.removeEventListener('pointercancel', disarm, true);
+  };
+  window.addEventListener('pointerup', release, true);
+  window.addEventListener('pointercancel', disarm, true);
+}
+
 /**
  * 本文を先見せにする。open は切った本文を押したときに呼ぶ（リンク・画像・ボタン・選んだ字の上は除く）
  * @param {HTMLElement} body .post-body
@@ -56,12 +86,7 @@ const observer = typeof ResizeObserver === 'function' ? new ResizeObserver((entr
  */
 export function clampPreview(body, open) {
   body.classList.add('preview');
-  body.addEventListener('click', (event) => {
-    if (!body.classList.contains('cut')) return;
-    if (event.target.closest?.('a, button, img, video, iframe, input, summary, .present')) return;
-    if (String(window.getSelection?.() ?? '')) return;
-    open();
-  });
+  body.addEventListener('pointerdown', (event) => arm(body, event, open));
   if (observer) observer.observe(body);
   else requestAnimationFrame(() => measure(body));
 }
