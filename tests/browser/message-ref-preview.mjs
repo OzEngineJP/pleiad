@@ -298,6 +298,8 @@ try {
       const paragraphs = [...root.querySelectorAll('.ref-body p')].map(box);
       const foldBtn = box(root.querySelector('.fold-btn'));
       const cs = getComputedStyle(root);
+      const rest = root.querySelector('.ref-rest');
+      const restStyle = rest ? getComputedStyle(rest) : null;
       return {
         thumb: thumb ? { ...box(thumb), opacity: getComputedStyle(thumb).opacity } : null,
         slots, paragraphs, tracks: cs.gridTemplateColumns.split(' ').length, columns: cs.gridTemplateColumns,
@@ -305,6 +307,8 @@ try {
         foldFit: root.querySelector('.ref-text')?.classList.contains('fold-fit') ?? false,
         expanded: root.querySelector('.ref-text')?.classList.contains('expanded') ?? false,
         foldButton: Boolean(foldBtn && foldBtn.w > 1 && foldBtn.h > 1),
+        restMask: restStyle?.maskImage ?? null,
+        restWebkitMask: restStyle?.getPropertyValue('-webkit-mask-image') ?? null,
       };
     });
     const showing = (b) => b && b.w > 1 && b.h > 1;
@@ -318,6 +322,8 @@ try {
     '長いページ（畳んだ）: 右の小さな画像が大きさを持って画面に映っている', folded);
     check(folded.slots.length === 2 && folded.slots.every((x) => x.slot.h < 1 && Number(x.opacity) === 0),
       '長いページ（畳んだ）: 本文の中の画像は高さ 0 で見えない', folded.slots);
+    check(folded.restMask && folded.restMask !== 'none' && folded.restWebkitMask !== 'none',
+      '長いページ（畳んだ）: 字が上限を超えるので、切れた所は今までどおり薄くなる', { mask: folded.restMask, webkitMask: folded.restWebkitMask });
     check(!folded.slots[1].src, '長いページ（畳んだ）: 右の小さな画像でない本文の画像は、まだ読んでいない', folded.slots);
     await long.locator('.fold-btn').click();
     await waitUntil(async () => {
@@ -361,6 +367,8 @@ try {
       '画像が大きい短いページ（畳んだ）: 右の小さな画像と ⌄ が出る', largeFolded);
     check(largeFolded.slots[0].slot.h < 1 && Number(largeFolded.slots[0].opacity) === 0,
       '画像が大きい短いページ（畳んだ）: 本文の中の画像は高さ 0 で見えない', largeFolded.slots);
+    check(largeFolded.restMask === 'none' && largeFolded.restWebkitMask === 'none',
+      '画像が大きい短いページ（畳んだ）: 字は切れていないので薄くならない（mask が無い）', { mask: largeFolded.restMask, webkitMask: largeFolded.restWebkitMask });
     await large.locator('.fold-btn').click();
     await waitUntil(async () => {
       const m = await measure(large);

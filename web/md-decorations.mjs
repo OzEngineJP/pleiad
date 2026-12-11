@@ -53,10 +53,13 @@ function pageImageOpenHeight(slot) {
  */
 export function refFoldMeasure(rest) {
   let opened = rest.scrollHeight;
+  let closed = rest.scrollHeight;
   for (const slot of rest.querySelectorAll('.ref-inimg')) {
-    opened += pageImageOpenHeight(slot) - slot.getBoundingClientRect().height;
+    const now = slot.getBoundingClientRect().height;
+    opened += pageImageOpenHeight(slot) - now;
+    closed -= now;
   }
-  return { opened, limit: px(getComputedStyle(rest).maxHeight) };
+  return { opened, closed, limit: px(getComputedStyle(rest).maxHeight) };
 }
 
 /**

@@ -248,8 +248,10 @@ function remeasure(host: HTMLElement, rest: HTMLElement, fold: Fold) {
   if (fold.isOpen() || !rest.isConnected || !rest.clientHeight || rest.getAnimations().length) return;
   host.classList.remove('fold-fit');
   // 本文の中の画像を開いた高さも含めた中身全体が、畳みの上限に収まるかで決める
-  const { opened, limit } = refFoldMeasure(rest);
+  const { opened, closed, limit } = refFoldMeasure(rest);
   host.classList.toggle('fold-fit', !(opened > limit + 1));
+  // 画像を詰めた中身が上限に収まるときは字は切れていないので、引用カードでは切れた字を薄くする mask を外す（共通の .fold は変えない）
+  host.classList.toggle('fold-no-mask', !(closed > limit + 1));
 }
 
 /** 引用カードの本文を入れる共通の畳み。カードの字は畳んだままでも選べるよう、inert にしない */

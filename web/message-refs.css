@@ -125,6 +125,8 @@ svg.ci .sf-dot{fill:var(--surface-paper)}
 .ref-text:is(.expanded,.fold-fit) .ref-inimg{grid-template-rows:1fr}
 .ref-text:is(.expanded,.fold-fit) .ref-inimg-in{opacity:1}
 .ref-inimg img{display:block;max-width:100%;max-height:220px;border-radius:var(--r-s);margin:6px 0}
+/* 畳んだ間に隠れているのが画像だけのときは、切れていない字を薄くしない（隠れている画像は右の小さな画像と ⌄ で伝える） */
+.ref-text.fold-no-mask>.ref-rest{-webkit-mask-image:none;mask-image:none}
 .ref-inimg img:not([src]){width:min(100%,352px);aspect-ratio:8/5;max-height:220px;object-fit:cover;background:var(--surface-2);font-size:0}
 /* 読み込み途中: 出来上がりと同じ並び（印・題・場所・本文 4 行分）。場所はリンクから分かるので先に出す */
 .page-ref.ld .ref-head{align-items:center}
