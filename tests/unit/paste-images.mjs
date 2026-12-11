@@ -93,4 +93,26 @@ async function body(t, spoken) {
     t.ok('3 枚が取れて finished・同時に取りに行ったのは 3 枚まで', r.finished.length === 3 && r.peak() <= IMPORT_CONCURRENCY && r.uploads.size === 0);
     t.ok('読み上げは始まり（4 件）と終わり（取れた 3 件）の 2 回だけ', spoken.length === 2 && /4/.test(spoken[0]) && /3/.test(spoken[1]), spoken.join('|'));
   }
+
+  // ---- 新しい会話（置き場の分け先が無い）の取り込みは、作るホスト（hostOf）を付ける。会話があれば付けない
+  {
+    const sent = [];
+    const editor = { forgetPending: async () => {} };
+    const pasted = createPasteImages({
+      cmd: async (command, args) => { sent.push({ command, args }); return { path: 'C:\\up\\a.png', bytes: 1, kind: 'image', mime: 'image/png', name: 'a.png' }; },
+      editor: () => editor,
+      entry: (base) => ({ sent: 0, sessionId: base.name === 'draft' ? null : 's', cancelled: false, failed: null, placed: true, ...base }),
+      bucketOf: (u) => u.sessionId,
+      hostOf: () => 'host-b',
+      uploadFile: async () => true,
+      finished: async () => {},
+      dropped: () => {},
+    });
+    pasted.start([{ src: 'https://cdn.example.com/d.png', alt: 'draft', kind: 'https' }, { src: 'https://cdn.example.com/s.png', alt: 'session', kind: 'https' }]);
+    await tick(20);
+    const imports = sent.filter((c) => c.command === 'attachImport').map((c) => c.args);
+    t.ok('会話の無い取り込みだけ作るホスト（hostId）を付ける',
+      imports.length === 2 && imports.some((a) => a.sessionId === null && a.hostId === 'host-b') && imports.some((a) => a.sessionId === 's' && !('hostId' in a)),
+      JSON.stringify(imports));
+  }
 }

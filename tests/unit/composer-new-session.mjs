@@ -9,6 +9,7 @@
 // 見た目（150ms 後の弧・待機文言）は tests/unit/composer-wait.mjs、送った発言の吹き出しは tests/unit/send-display.mjs、ブラウザーでは tests/browser/composer-loading.cjs。
 import { createClosedQuestions } from '../../web/history-closed-questions.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
+import { createHostAgents } from '../../web/host-agents.mjs';
 import vm from 'node:vm';
 import { setShownOnChange } from '../../web/ui/shown-state.mjs';
 import { N } from '../lib/dom-stub.mjs';
@@ -228,7 +229,7 @@ export default async function (t) {
     setTimer: (fn) => { const h = { fn }; timers.push(h); return h; }, clearTimer: (h) => { timers = timers.filter(x => x !== h); } });
   // 添付（web/composer/attachments.mjs）は client.mjs と同じ引数で作る。断片の送り手は手で終わらせる
   context.chatAttach = createComposerAttachments({
-    host: { cmd }, owner: () => state.current ?? null, store: { get: () => state.attached, set: (items) => { state.attached = items; } },
+    host: { cmd, draftHost: () => 'host-b' }, owner: () => state.current ?? null, store: { get: () => state.attached, set: (items) => { state.attached = items; } },
     accepts: () => context.composerWait.accepts(), say: noop, onChange: () => { context.saveDraft().catch(() => {}); }, changeOnAtoms: false,
     onRender: () => context.syncRunState(), adopt: (owner, item) => context.adoptAttachment(owner, item),
     sendFile: (o) => new Promise((res, rej) => uploading.push({ o, res, rej })),
@@ -394,6 +395,8 @@ export default async function (t) {
   t.ok('作り始めた（state.current は null）', state.current === null);
   const attaching = context.attachFiles([{ name: 'a.png', size: 10, type: 'image/png' }]);
   t.ok('作っている間に始めた添付は、この欄の送信中として数える', context.uploadsHere().length === 1 && inserted === 1);
+  t.ok('会話の id がまだ無い添付は、会話を作るホスト（draftHost）へ置く', uploading[0]?.o.sessionId === null && uploading[0]?.o.hostId === 'host-b',
+    JSON.stringify({ sessionId: uploading[0]?.o.sessionId, hostId: uploading[0]?.o.hostId }));
   await reply('newSession', { sessionId: 'up1' });
   for (let k = 0; k < 5; k++) await new Promise(setImmediate);
   const upload = [...context.uploads.values()][0];
@@ -419,6 +422,7 @@ export default async function (t) {
   state.attached = []; state.current = 'up1'; resolved.length = 0; pendingTouched.length = 0; notices.length = 0; uploading.length = 0;
   const attaching2 = context.attachFiles([{ name: 'b.md', size: 5, type: 'text/markdown' }]);
   const upload2 = [...context.uploads.values()][0];
+  t.ok('会話がある添付は、会話のホストへ送る（作るホストを付けない）', uploading[0]?.o.sessionId === 'up1' && uploading[0]?.o.hostId === null);
   state.current = 'elsewhere';
   failSave = 'disk full';
   await new Promise(setImmediate);
@@ -945,6 +949,91 @@ export default async function (t) {
         savedCalls.length === 0, JSON.stringify(savedCalls));
     } finally {
       Object.assign(context, prev);
+    }
+  }
+
+  // 7. ほかのホスト（host-b）に新しい会話を作る（別の PC から、このホストの Pleiad を使う）。
+  //   手元（操作している PC）で選んだエージェント・フォルダーではなく、そのホストのエージェント・ホームで作り、
+  //   最初の送信の設定はそのホストのエージェントの一覧で確かめる（本物の createHostRouter と web/host-agents.mjs）
+  {
+    const prev = {
+      cmd: context.cmd, mainHostId: context.mainHostId, sessionHost: context.sessionHost, hostOfSession: context.hostOfSession,
+      noteSessionHost: context.noteSessionHost, applyNewChildHosts: context.applyNewChildHosts, hostAgents: context.hostAgents,
+      hostConnections: context.hostConnections,
+    };
+    const hostCalls = [];
+    const ready = (id, homeDir) => ({ hostId: id, kind: 'desktop', state: 'ready', generation: 1, ready: { homeDir } });
+    const hostB = { ...ready('host-b', '/home/b'), command: async (command, args) => {
+      hostCalls.push({ command, args });
+      if (command === 'backends') return [{ id: 'codex', label: 'Codex' }];
+      if (command === 'prefs') return { backend: 'codex' };
+      if (command === 'authStatus') return { supported: true, loggedIn: true };
+      return cmd(command, args);
+    } };
+    const hostConnections = { hostConnection: (id) => (id === 'host-b' ? hostB : ready(id, state.homeDir)) };
+    const router = createHostRouter({ localHostId: () => 'host-local', localRequestHost: (command, args) => cmd(command, args), hostConnections });
+    context.cmd = router.requestHost;
+    context.hostConnections = hostConnections;
+    context.mainHostId = () => 'host-b';
+    context.sessionHost = (sid) => router.hostOfSession(sid);
+    context.hostOfSession = (sid) => router.hostOfSession(sid);
+    context.noteSessionHost = (sid, hostId) => router.noteSessionHost(sid, hostId);
+    context.applyNewChildHosts = () => Promise.resolve();
+    context.hostAgents = createHostAgents({ request: (command, args) => router.requestHost(command, args) });
+    try {
+      await context.hostAgents.load('host-b');
+      const fresh = (draft) => {
+        state.current = null;
+        state.cwd = draft.cwd;
+        state.draft = { status: null, childHosts: null, base: null, created: null, ...draft };
+        drafts.discard('');
+        context.receipts.delete('');
+        hostCalls.length = 0;
+      };
+
+      // 7-1. 手元で選んだエージェント（host-b に無い claude）と手元のフォルダーは持ち込まない
+      fresh({ cwd: 'C:/work/local', changes: [{ backend: 'claude', model: 'opus' }] });
+      prompt.value = 'ほかのホストへ';
+      const sending = run('submit()');
+      await reply('newSession', { sessionId: 's_remote_new' });
+      await reply('watchSession', { empty: true });
+      await sending;
+      const created = hostCalls.find(c => c.command === 'newSession')?.args;
+      t.ok('ほかのホストに作る会話は、そのホストのホームで作り、手元のフォルダーを送らない',
+        created?.cwd === '/home/b', JSON.stringify(created));
+      t.ok('そのホストに無いエージェント（手元で選んだもの）とモデルで作らない（そのホストの既定で作る）',
+        created && created.backend === undefined && created.model === undefined, JSON.stringify(created));
+      t.ok('持ち越す変更からも、そのホストに無いエージェントを外す',
+        !state.draft.changes.some(patch => patch.backend === 'claude'), JSON.stringify(state.draft.changes));
+      const sent = hostCalls.find(c => c.command === 'sendMessage')?.args;
+      t.ok('最初の送信は、そのホストのエージェントの一覧に無いエージェント（手元の fake）を添えない（そのホストの設定で送る）',
+        sent?.prompt === 'ほかのホストへ' && sent.settings?.backend !== 'fake'
+        && hostCalls.some(c => c.command === 'backends'), JSON.stringify(sent));
+
+      // 7-2. そのホストで選んだフォルダーとエージェントは、そのまま使う
+      fresh({ cwd: '/home/b/repo', cwdHost: 'host-b', changes: [{ backend: 'codex', model: 'gpt-5' }] });
+      const making = run('startNew()');
+      await reply('newSession', { sessionId: 's_remote_kept' });
+      await reply('watchSession', { empty: true });
+      await making;
+      const kept = hostCalls.find(c => c.command === 'newSession')?.args;
+      t.ok('そのホストで選んだフォルダー・エージェント・モデルで作る',
+        kept?.cwd === '/home/b/repo' && kept.backend === 'codex' && kept.model === 'gpt-5', JSON.stringify(kept));
+
+      // 7-3. 手元に作るとき（mainHostId が local）は、今までどおり入力欄のフォルダーと選んだエージェントで作る
+      context.mainHostId = () => 'local';
+      calls.length = 0;
+      fresh({ cwd: 'C:/work/local', changes: [{ backend: 'claude', model: 'opus' }] });
+      const local = run('startNew()');
+      await reply('newSession', { sessionId: 's_local_new' });
+      await reply('watchSession', { empty: true });
+      await local;
+      const localArgs = calls.find(c => c.command === 'newSession')?.args;
+      t.ok('手元に作るときは、入力欄のフォルダーと選んだエージェントのまま（host-agents があっても変えない）',
+        localArgs?.cwd === 'C:/work/local' && localArgs.backend === 'claude' && localArgs.model === 'opus' && !hostCalls.length, JSON.stringify(localArgs));
+    } finally {
+      Object.assign(context, prev);
+      state.cwd = '';
     }
   }
 

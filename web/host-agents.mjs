@@ -1,0 +1,141 @@
+// ほかのホスト（別の PC・クラウド）のエージェントの一覧・既定のエージェント・ログインの状態を、ホストごとに持つ（DOM を触らない。
+// tests/unit/remote-composer-host.mjs から直接呼ぶ）。
+// 入力欄はメインのホスト（開いている会話のホスト・新しい会話の欄で選んだホスト）のエージェントとモデルを出す。手元の一覧（app.state.backends）は
+// 手元のホストのもので、ほかのホストには入っていないエージェントもある（そのまま出すと、そのホストに無いエージェントで会話を作ってしまう）。
+import { createRowKit } from './agent-row-core.mjs';
+
+/** 読めなかったホストを読み直すまでの間（描き直しのたびに問い合わせを重ねない） */
+const HOST_AGENTS_RETRY_MS = 30_000;
+
+/** 使えるエージェント（Plus のサインインが要るものは除く）から、既定を選ぶ。prefs の既定があればそれ、無ければ先頭。無ければ null */
+export function pickHostBackend(list, preferred) {
+  const available = (Array.isArray(list) ? list : []).filter(b => b && !b.requiresPlusSignIn);
+  return available.some(b => b.id === preferred) ? preferred : available[0]?.id ?? null;
+}
+
+/**
+ * 新しい会話の欄で選んだ設定を、作るホストに合わせる。選んだエージェントがそのホストに無ければ、エージェントとそれに付く
+ * モデル・エフォート・モード・接続先を外す（ホストの既定で作る）。一覧がまだ読めていない（list が null）なら何も外さない
+ */
+export function fitChoiceToHost(choice, list) {
+  if (!choice?.backend || !Array.isArray(list)) return choice;
+  if (onHost(list, choice.backend)) return choice;
+  return withoutAgent(choice);
+}
+
+const onHost = (list, id) => list.some(b => b.id === id && !b.requiresPlusSignIn);
+const withoutAgent = ({ backend: _b, model: _m, effort: _e, mode: _mo, endpoint: _ep, account: _a, ...rest }) => rest;
+
+/**
+ * 新しい会話の欄で集めた変更（選んだ順。web/ui/data/session-settings.mjs の draftView が畳む）を、作るホストに合わせる。
+ * そのホストに無いエージェントを選んだ変更からは、エージェントとそれに付く値を外す（空になった変更は捨てる）。
+ * その後に選んだモデルなどは、ホストの既定のエージェントを見ながら選んだものなので残す。一覧が読めていなければそのまま
+ */
+export function fitChangesToHost(changes, list) {
+  if (!Array.isArray(list) || !Array.isArray(changes)) return changes;
+  return changes
+    .map(patch => ('backend' in patch && !onHost(list, patch.backend) ? withoutAgent(patch) : patch))
+    .filter(patch => Object.keys(patch).length > 0);
+}
+
+/**
+ * 新しい会話の作業ディレクトリ。手元に作るときは今までどおり（渡された cwd・入力欄の cwd・手元のホーム）。
+ * ほかのホストに作るときは、入力欄の cwd がそのホストで選んだものならそれ、違えばそのホストのホーム（読めていなければ '' で、
+ * サーバーがそのホストのホームにする）。手元のパスを、ほかのホストに無いフォルダーとして送らない
+ */
+export function newConversationCwd({ cwd = '', composerCwd = '', cwdHost = 'local', localHome = '', host = 'local', hostHome = '' }) {
+  if (cwd) return cwd;
+  if (!host || host === 'local') return composerCwd || localHome || '';
+  return (composerCwd && cwdHost === host ? composerCwd : hostHome) || '';
+}
+
+/**
+ * @param {{ request: (command: string, args: object) => Promise<any>, normalizeHost?: (hostId: string) => string,
+ *   onChange?: (hostId: string) => void, now?: () => number }} options
+ *   request は hostId を付けた問い合わせをそのホストへ送る口（web/host-router.mjs の requestHost）
+ */
+export function createHostAgents({ request, normalizeHost = h => (!h || h === 'local' ? 'local' : h), onChange = () => {}, now = () => Date.now() }) {
+  /** hostId -> { backends, preferred, prefs, auth: Map, failedAt } */
+  const entries = new Map();
+  const loads = new Map();
+  const rowKits = new Map();
+  const remoteOf = (hostId) => { const host = normalizeHost(hostId); return host === 'local' ? null : host; };
+
+  async function readAuth(host, backends) {
+    const auth = new Map();
+    await Promise.all(backends.filter(b => !b.requiresPlusSignIn).map(async (b) => {
+      const st = await request('authStatus', { backend: b.id, hostId: host }).catch(e => ({ supported: false, error: e?.message ?? String(e) }));
+      auth.set(b.id, st ?? { supported: false });
+    }));
+    return auth;
+  }
+
+  /** そのホストのエージェントの一覧・既定・ログインの状態を読む。読んでいる間の呼び出しは同じ約束を返す */
+  function load(hostId) {
+    const host = remoteOf(hostId);
+    if (!host) return Promise.resolve(null);
+    if (loads.has(host)) return loads.get(host);
+    const promise = (async () => {
+      const [list, prefs] = await Promise.all([
+        request('backends', { hostId: host }),
+        request('prefs', { hostId: host }).catch(() => null),
+      ]);
+      if (!Array.isArray(list)) throw new Error('backends');
+      const before = entries.get(host);
+      const entry = { backends: list, prefs: prefs ?? {}, preferred: typeof prefs?.backend === 'string' ? prefs.backend : null,
+        auth: before?.auth ?? new Map(), failedAt: null };
+      entries.set(host, entry);
+      onChange(host);
+      // ログインの状態は一覧を出した後に揃える（CLI を確かめる分だけ遅い。届くまでは「確認中」）
+      entry.auth = await readAuth(host, list);
+      if (entries.get(host) === entry) onChange(host);
+      return entry;
+    })().catch(() => {
+      const before = entries.get(host);
+      entries.set(host, before ? { ...before, failedAt: now() } : { backends: null, prefs: {}, preferred: null, auth: new Map(), failedAt: now() });
+      onChange(host);
+      return entries.get(host);
+    }).finally(() => loads.delete(host));
+    loads.set(host, promise);
+    return promise;
+  }
+
+  /** 読んでいなければ読み始める（読めなかったホストは間を置いてから） */
+  function ensure(host) {
+    const entry = entries.get(host);
+    if (!loads.has(host) && (!entry || (entry.failedAt != null && now() - entry.failedAt >= HOST_AGENTS_RETRY_MS))) void load(host);
+    return entries.get(host) ?? null;
+  }
+
+  /** そのホストのエージェントの一覧。手元は null（呼ぶ側が手元の一覧を使う）。ほかのホストでまだ読めていなければ null */
+  function listOn(hostId) {
+    const host = remoteOf(hostId);
+    return host ? ensure(host)?.backends ?? null : null;
+  }
+
+  return {
+    load, listOn,
+    /** 手元以外のホストか */
+    isRemote: (hostId) => remoteOf(hostId) !== null,
+    /** そのホストの既定のエージェント（そのホストの prefs の既定。無い・使えなければ先頭）。読めていなければ null */
+    defaultOn: (hostId) => { const list = listOn(hostId); return list ? pickHostBackend(list, entries.get(remoteOf(hostId))?.preferred) : null; },
+    /** そのホストの prefs（モデル・モードの既定を引く）。読めていなければ {} */
+    prefsOn: (hostId) => { const host = remoteOf(hostId); return (host && ensure(host)?.prefs) || {}; },
+    capsOn: (hostId, id) => listOn(hostId)?.find(b => b.id === id)?.capabilities ?? {},
+    authOn: (hostId, id) => { const host = remoteOf(hostId); return host ? entries.get(host)?.auth.get(id) : undefined; },
+    /** そのホストのエージェントの行の部品。ログインはそのホストの PC でする（行に押し先を出さない） */
+    rowsOn(hostId) {
+      const host = remoteOf(hostId);
+      if (!host) return null;
+      if (!rowKits.has(host)) {
+        rowKits.set(host, createRowKit({ getAuth: id => entries.get(host)?.auth.get(id), getEndpoints: () => null, isRemote: () => true, actions: {}, onChange: () => onChange(host) }));
+      }
+      return rowKits.get(host);
+    },
+    /** つなぎ直した・ホストの設定が変わった。次に使うときに読み直す */
+    forget(hostId) {
+      const host = remoteOf(hostId);
+      if (host) entries.delete(host); else entries.clear();
+    },
+  };
+}

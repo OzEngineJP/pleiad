@@ -8,6 +8,7 @@ import { createClientWorkStatus } from '../work-status.mjs';
 import { createClientInterrupt } from '../interrupt.mjs';
 import { createSessionAccess, createSessionStore } from '../session-store.mjs';
 import { createClientAgents } from '../client-agents.mjs';
+import { createHostAgents } from '../host-agents.mjs';
 import { createConversationRepository } from '../repository-status.mjs';
 import { createConversationCompaction } from '../ui/side-tools/conversation-context.mjs';
 import { app } from '../client-app.mjs';
@@ -52,6 +53,12 @@ export function wireConversation() {
   });
   ({ retiredHere: app.retiredHere, activeBackendId: app.activeBackendId, capsOf: app.capsOf, subagentToolsOf: app.subagentToolsOf, labelOf: app.labelOf, backendLabels: app.backendLabels, loadBackends: app.loadBackends, reloadBackends: app.reloadBackends,
     cachedVocabFor: app.cachedVocabFor, peekVocab: app.peekVocab, loadVocab: app.loadVocab, revalidateVocab: app.revalidateVocab, forgetVocab: app.forgetVocab, subscribeBrands: app.subscribeBrands, cwdOptions: app.cwdOptions } = app.agents);
+  // ほかのホストのエージェントの一覧（入力欄はメインのホストのエージェント・モデルを出す。web/host-agents.mjs）
+  app.hostAgents = createHostAgents({
+    request: (command, args) => app.requestHost(command, args),
+    normalizeHost: (hostId) => app.hostRouter?.normalizeHost(hostId) ?? (!hostId || hostId === 'local' ? 'local' : hostId),
+    onChange: () => { app.sessionStore.invalidateHeader(); app.syncTopbar?.().catch(() => {}); app.controls?.paint?.(); },
+  });
   app.state = {
     // 安全装置で別のモデルに切り替わった印（承認済み 2026-11-13。docs/design-system.md「モデルの切り替え」）。{ sessionId, model, from, turnLive }。
     // 入力欄のモデルの札の「⇄ X」と使用量の行き先に使い、切り替わらずに終わったターンの後か、人がモデルを替えたときに消える

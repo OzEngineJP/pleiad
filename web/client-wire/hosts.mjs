@@ -53,6 +53,8 @@ export function wireHosts({ protocolVersion }) {
           const instance = connection.ready?.hostInstance;
           if (instance) app.approvals?.connectHost?.(hostId, instance);
           app.hostStartup?.hostCapabilities?.(null, hostId).catch(() => {});
+          // つなぎ直したホストのエージェントの一覧は読み直す（入れた・直したエージェントを入力欄に出す。web/host-agents.mjs）
+          app.hostAgents?.forget(hostId);
           declareMainWatch(hostId, (command, args) => connection.command(command, args));
         } else if (state !== 'ready' && prevState === 'ready') {
           app.approvals?.disconnectHost?.(hostId);

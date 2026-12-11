@@ -18,6 +18,7 @@ import { childRoute } from '../../child-route.mjs';
 import { startHistoryOpen } from '../../history-open.mjs';
 import { t } from '../../i18n.mjs';
 import { keepsSourceSession } from '../../workspace-hosts.mjs';
+import { fitChangesToHost, fitChoiceToHost, newConversationCwd } from '../../host-agents.mjs';
 import { streamSkills } from './skill-stream.mjs';
 
 const timeout = { timeoutMs: 15_000 };
@@ -570,24 +571,24 @@ export function createMainConversationSelection(ports) {
     ports.bootHold = null; uiStore.setState({ historyWait: null });
     ports.saveDraft().catch(() => {});
     const source = state.current;
-    const requestedCwd = cwd || state.cwd || runtime.homeDir || '';
+    // 入力欄の作業ディレクトリと、それがどのホストのフォルダーか（chat-attachments の applyCwd が添える。元の会話が手元にあれば手元）
+    const composerCwd = state.cwd;
+    // （入力欄の値が下書きの値と違えば、どのホストのものか分からない: ほかのホストにはそのホストのホームで作る）
+    const composerCwdHost = source ? (state.sessions.some((s) => s.id === source) ? 'local' : null)
+      : state.draft.cwd === composerCwd ? state.draft.cwdHost ?? 'local' : null;
     // もう新しい会話の欄にいる（作成に失敗してやり直す・最初の送信）なら、そこで選んだ設定（chooseSettings）を持ち越す。
     // 別の会話から作るときは、その会話の設定をサーバーが引き継ぐ（newSession の sourceSessionId）
-    const carried = changes ?? (source ? [] : state.draft.changes ?? []);
+    const draftChanges = changes ?? (source ? [] : state.draft.changes ?? []);
     // 新しい会話で人が明示的に選んだ「子にも許可」（未選択は null。元の会話があればサーバーの引き継ぎを使い、無ければ [] で始める）
     const carriedChildHosts = Array.isArray(childHosts) ? [...childHosts]
       : source ? null
         : Array.isArray(state.draft.childHosts) ? [...state.draft.childHosts] : null;
-    const chosen = draftView(carried);
     // 別の会話から作るときは、作る前に見えていた選択を表示の元に残す（サーバーも同じ作業場所の会話からは同じ値を引き継ぐ。
     // 持ち越した変更とは別: 作成の引数には載せず、「選んだ」印（selectedSettings）も付けない）
     // サーバーが引き継ぐのは、同じリポジトリで、元の会話のエージェントのまま作るとき。ここで確実に言えるのは、同じ作業場所（同じリポジトリの
     // 別の場所はサーバーの判定が要るので、作る前の選択は残さず、できた会話の値に合わせる）と、別のエージェントを明示していないとき
     const sourceRow = source && !changes ? state.sessions.find((s) => s.id === source) : null;
     const shownBackend = state.shownBackend ?? ports.activeBackendId();
-    const base = sourceRow && requestedCwd === (sourceRow.nextSettings?.cwd ?? sourceRow.cwd) && (!backend || backend === shownBackend)
-      ? { backend: shownBackend, model: state.model ?? '', effort: state.effort ?? '', mode: state.mode, endpoint: state.endpoint ?? '', account: state.account ?? '' }
-      : null;
     state.current = null;
     ports.watchTaskRoot(null);
     // hostId: 脇の絞り込みから引き継ぐメインのホスト（web/new-item-defaults.mjs）。渡されたときだけ下書きの選択を置き換える
@@ -595,12 +596,23 @@ export function createMainConversationSelection(ports) {
     // changes: 作っている間も集め続ける。created: できた会話の id（できた後の選び直しはその場で流す）
     const previousRequest = !source ? ports.drafts.get('')?.creationRequest : null;
     const creationHost = ports.mainHostId?.() ?? 'local';
-    const creationRequest = retryRequest ?? previousRequest ?? { requestId: randomId(), includeSession: true, sourceSessionId: source,
+    const remoteCreation = Boolean(ports.hostAgents?.isRemote(creationHost));
+    // ほかのホストに作るときは、そのホストのエージェント・フォルダーで作る（手元で選んだものがそのホストに無いことがある）
+    const hostList = remoteCreation ? ports.hostAgents.listOn(creationHost) : null;
+    const requestedCwd = newConversationCwd({ cwd, composerCwd, cwdHost: composerCwdHost, localHome: runtime.homeDir, host: remoteCreation ? creationHost : 'local',
+      hostHome: remoteCreation ? ports.hostConnections?.hostConnection(creationHost)?.ready?.homeDir ?? '' : '' });
+    const carried = fitChangesToHost(draftChanges, hostList);
+    const chosen = draftView(carried);
+    const base = sourceRow && requestedCwd === (sourceRow.nextSettings?.cwd ?? sourceRow.cwd) && (!backend || backend === shownBackend)
+      ? { backend: shownBackend, model: state.model ?? '', effort: state.effort ?? '', mode: state.mode, endpoint: state.endpoint ?? '', account: state.account ?? '' }
+      : null;
+    const creationRequest = retryRequest ?? previousRequest ?? fitChoiceToHost({ requestId: randomId(), includeSession: true, sourceSessionId: source,
       hostId: creationHost === 'local' ? undefined : creationHost,
       backend: backend ?? chosen.backend, cwd: requestedCwd, status,
-      ...Object.fromEntries(['model', 'effort', 'mode', 'endpoint'].filter(k => chosen[k] !== undefined).map(k => [k, chosen[k]])) };
+      ...Object.fromEntries(['model', 'effort', 'mode', 'endpoint'].filter(k => chosen[k] !== undefined).map(k => [k, chosen[k]])) }, hostList);
     // lazy の欄は作成の約束（requestId）をまだ持たない。送信の時に startNew が作り、その約束で受け取りと作成が揃う
-    const draft = { status, cwd: requestedCwd, changes: [...carried], childHosts: carriedChildHosts ? [...carriedChildHosts] : null, base, created: null, ...(lazy ? {} : { creationRequest }) };
+    const draft = { status, cwd: requestedCwd, cwdHost: remoteCreation && requestedCwd ? creationHost : 'local', changes: [...carried],
+      childHosts: carriedChildHosts ? [...carriedChildHosts] : null, base, created: null, ...(lazy ? {} : { creationRequest }) };
     state.draft = draft;
     const firstSend = !source && receipts.get('');
     if (!lazy && firstSend && !firstSend.sessionId && !firstSend.creationRequest) {

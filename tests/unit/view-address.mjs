@@ -180,6 +180,25 @@ export default async function (t) {
       && frameNavigated.length === 0 && frameNoted.length === 1
       && ports.lastChannelAddress?.id === 'c_local',
       j({ shownChannels, frameNavigated, frameNoted, lastChannelAddress: ports.lastChannelAddress }));
+    // ほかのホストの会話（bot のページの記憶・通知の発言）。URL の経路はホストを持たないので、脇の一覧のほかのホストの行と同じ口（openFromSearch）へホストを添えて開く
+    const searched = [];
+    const tabs = [];
+    ports.openFromSearch = (id, jump, hostId) => { searched.push({ id, jump, hostId }); };
+    ports.channelsUi.setTab = (tab) => tabs.push(tab);
+    routes.nativeNavigation.open({ sessionId: 's_remote', hostId: 'studio' });
+    routes.nativeNavigation.open({ sessionId: 's_remote', uuid: 'u_1', hostId: 'studio' });
+    t.ok('ほかのホストの会話は URL を通さず、Chats の面へ移してホストを添えて開く（発言の位置も渡す）',
+      frameNavigated.length === 0 && tabs.join(',') === 'chats,chats'
+      && searched.length === 2 && searched.every(s => s.id === 's_remote' && s.hostId === 'studio')
+      && searched[0].jump === null && searched[1].jump?.uuid === 'u_1',
+      j({ frameNavigated, tabs, searched }));
+    routes.nativeNavigation.open({ sessionId: 's_local', uuid: 'u_2' });
+    routes.nativeNavigation.open({ sessionId: 's_own', hostId: 'local' });
+    t.ok('手元の会話は今までどおり URL の経路で開く（ホストの口を使わない）',
+      searched.length === 2 && frameNavigated.length === 2
+      && frameNavigated[0].r.area === 'chats' && frameNavigated[0].r.path.join('/') === 's_local' && frameNavigated[0].d.uuid === 'u_2'
+      && frameNavigated[1].r.path.join('/') === 's_own',
+      j({ frameNavigated, searched }));
   } finally {
     if (prevLoc === undefined) delete globalThis.location; else globalThis.location = prevLoc;
     if (prevLs === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevLs;

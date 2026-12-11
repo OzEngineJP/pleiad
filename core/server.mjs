@@ -1363,6 +1363,8 @@ const testSharedHost = testSharedHostAllowed({ flag: process.env.PLEIAD_TEST_SHA
  */
 async function memberWorkspaceShared(workspace) {
   if (sharedTurns.isRemoved(workspace)) return false;
+  // 組織のクラウドのホストはその組織だけのもの（GET /v1/hosts の共有先は無い）。外された人は Plus が受け入れの券を出さないことで止まる
+  if (cloudRuntime.tenantId) return cloudRuntime.tenantId.toLowerCase() === String(workspace ?? '').toLowerCase();
   if (sharedTurns.isShared(workspace)) return true;
   await plusHost.confirmWorkspaces();
   return sharedTurns.isShared(workspace) && !sharedTurns.isRemoved(workspace);
@@ -7220,7 +7222,9 @@ const opsActorIsNonOwner = async (actor, workspaceId) => {
   const live = runtime.turns.get(sid);
   if (live) return Boolean(live.actor);
   if (await sessionLastActor(sid)) return true;
-  return Boolean(workspaceId && (SHARED_HOST_DECLARED || testSharedHost) && (sharedTurns.isShared(workspaceId) || sharedTurns.isRemoved(workspaceId)));
+  return Boolean(workspaceId && (SHARED_HOST_DECLARED || testSharedHost) && (sharedTurns.isShared(workspaceId) || sharedTurns.isRemoved(workspaceId) ||
+    // 組織のクラウドのホストは、その組織の会話がすべて共有の対象
+    cloudRuntime.tenantId?.toLowerCase() === String(workspaceId).toLowerCase()));
 };
 
 const opsConversations = {

@@ -21,7 +21,7 @@ import { holdWorkspaceSwitch } from '../workspace-switch-gate.mjs';
 //     state                         … client の state（読むだけ。current・sessions・runningIds・waitingIds など）
 //     filePreview                   … web/file-preview.mjs の返り。open(ref, element)・openPanel・close・panelOpen
 //     permissionCard(ev, into)      … 承認のカードを入れ物へ描く（client.mjs の permissionCard。質問は質問のカード。決着は resolvePermission と同じ）
-//     openSession(id)               … Chats の会話を開く（Chats のタブへ戻す。委譲の子なら依頼元をメインに、子はモーダルで開く）
+//     openSession(id, { hostId }?)  … Chats の会話を開く（Chats のタブへ戻す。委譲の子なら依頼元をメインに、子はモーダルで開く）。ほかのホストの面で呼ぶと setupChannels がそのホストを添える
 //     openThread(channelId, threadId, { postId }?) … スレッドを開く（postId があれば着いたその投稿へ送って輪を付ける。通知の一覧の飛び先）。setupChannels が足す（部品の openThread へ配る）。呼ぶのは W2（要約の行・「スレッドで返信」）、受けるのは W3
 //     openSidebar()                 … 脇を開く（狭い画面は引き出し）
 //     showMenu(x, y, items, title)  … 右クリックのメニュー（web/ui/components/Menu.tsx と同じ見え方）
@@ -71,6 +71,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     : invokeBase(op, args));
   // 今見ている面がほかのホストのものなら、そのホストの id（手元なら null）。部品が「手元の索引・手元の状態を読んでよいか」を決めるのに使う
   host.viewHostId = () => viewHostId;
+  // 今の面から移る口。ほかのホストの面なら、行き先にそのホストを添える（添えないと URL の経路で手元の面として開き直し、読み込みが手元へ行く）
+  host.navigateHere = (address) => host.navigate(viewHostId && !address?.hostId ? { ...address, hostId: viewHostId } : address);
   // 予定の全件（schedule.json の kind: 'send' と 'post'）。client の schedules の出来事のたびに入れ替わる。スレッドの入力欄の上の行が host.schedules() で読む
   let scheduleEntries = [];
   host.schedules = () => scheduleEntries;
@@ -82,6 +84,11 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     const got = channel.kind === 'dm' ? null : await host.invokeOn(channel?.hostId, 'bots.list', {});
     return defaultOpenChannelSettings({ host, channel, bots: got?.bots ?? [], returnTo });
   };
+  // 会話を開く口。ほかのホストの面（bot のページの記憶など）から開くときは、そのホストを添える（添えないと手元の同じ id の会話を開く）
+  const openSessionBase = host.openSession;
+  if (typeof openSessionBase === 'function') {
+    host.openSession = (id, opts = {}) => openSessionBase(id, viewHostId && viewHostId !== 'local' && !opts.hostId ? { ...opts, hostId: viewHostId } : opts);
+  }
   // 見ている場所（web/view-address.mjs）。部品が host.noteView で知らせ、Channels の側へ戻ったときに知らせ直せるよう最後の 1 つを持つ
   let lastView = null;
   const noteOuter = host.noteView;
@@ -91,7 +98,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   host.currentView = () => tabs.tab === 'channels' && lastView ? { ...lastView } : null;
   host.isCurrentView = (view) => Boolean(view && tabs.tab === 'channels' && sameView(lastView, view));
   // スレッドを開く口。投稿の要約の行・「スレッドで返信」が呼ぶ（部品の openThread(channelId, threadId)。W3 が受ける。受ける部品が無ければ何も起きない）
-  host.openThread ??= (channelId, threadId, { postId } = {}) => host.navigate({ channelId, threadId, postId });
+  // ほかのホストのチャンネルから開くスレッドは、そのホストのもの。hostId を添えないと URL の経路を通って手元の PC で開き、手元に無いチャンネルとして失敗する
+  host.openThread ??= (channelId, threadId, { postId } = {}) => host.navigate({ channelId, threadId, postId, ...(viewHostId ? { hostId: viewHostId } : {}) });
 
   // ---- 部品の一覧。1 行 = 1 パッケージ。足すのは自分の行だけ（行の間を空けてあるのは、並列の変更が競合しないため）
 
@@ -461,7 +469,7 @@ export function mountClientChannels(ports) {
     // スレッドを開いて最新が見えるまでの印（web/history-open.mjs）。呼ぶときに読む（会話だけの窓では null）
     recordHistoryOpen: () => ports.recordHistoryOpen,
     permissionCard: (ev, into) => (ev.kind === 'question' ? questionCard(ev, into) : permissionCard(ev, into)),   // 質問も同じ口（bot の質問）
-    openSession: (id) => nativeNavigation.open({ sessionId: id }),
+    openSession: (id, { hostId } = {}) => nativeNavigation.open({ sessionId: id, ...(hostId && hostId !== 'local' ? { hostId } : {}) }),
     ensureListRows,
     completionPresenceChanged: () => queueMicrotask(() => ports.channelPresence.report()),
     isForeground: watchingNow,

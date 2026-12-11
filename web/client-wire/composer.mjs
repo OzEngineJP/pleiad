@@ -82,6 +82,7 @@ export function wireComposer() {
     get hostConnections() { return app.hostConnections; },
     get hostTransport() { return app.hostTransport; },
     get requestHost() { return app.requestHost; },
+    get hostAgents() { return app.hostAgents; },
     get mainHostId() { return app.mainHostId; },
     get placeHold() { return app.placeHold; },
     ownHostId: () => app.ownHostId?.() ?? '',

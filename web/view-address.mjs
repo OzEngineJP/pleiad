@@ -120,7 +120,7 @@ export function readLegacyBotView(storage) {
 }
 
 /** Translate navigation intentions and apply routes selected by the frame. */
-export function createNativeNavigation({ navigate, setTab, openSession, openChannels, onDisplayed, openHostView }) {
+export function createNativeNavigation({ navigate, setTab, openSession, openChannels, onDisplayed, openHostView, openHostSession }) {
   let revision = 0;
   let disposed = false;
   return {
@@ -129,9 +129,11 @@ export function createNativeNavigation({ navigate, setTab, openSession, openChan
       const address = toAddress(input);
       if (!address) return;
       // ほかのホストの場所は URL の経路に載せない（再読み込みは今のホストで開く）。URL を通さず、ホストを添えて直接開く
-      if (openHostView && address.hostId && address.hostId !== 'local') {
-        const opened = openHostView(address);
+      if (address.hostId && address.hostId !== 'local') {
+        const opened = openHostView?.(address);
         if (opened !== undefined) return opened;
+        // ほかのホストの会話も URL を通さない（URL の経路はホストを持たず、手元の同じ id の会話を開いてしまう）
+        if (address.sessionId && openHostSession) return openHostSession(address);
       }
       const tab = address.sessionId || address.channelId === HOME ? 'chats' : 'channels';
       return navigate(routeForNativeView(address, tab), { uuid: address.uuid, postId: address.postId });
@@ -241,8 +243,13 @@ export function createClientNativeRoutes(ports) {
     // ほかのホストのチャンネル・bot・ルーティン（U-4-3）。そのホストの口へ開く（web/channels/index.mjs の viewHostId）
     openHostView: (address) => {
       const detail = toShowDetail(address);
-      if (!detail) return undefined;   // 会話は今のホストの一覧のものとして開く（ほかのホストの会話の行はまだ混ぜていない）
+      if (!detail) return undefined;   // 会話は openHostSession が開く
       return ports.channelsUi?.show?.({ ...detail, hostId: address.hostId });
+    },
+    // ほかのホストの会話（bot のページの記憶・通知の発言など）。脇の一覧のほかのホストの行と同じ道（Chats の面へ移し、openFromSearch にホストを渡す）
+    openHostSession: ({ sessionId, uuid, hostId }) => {
+      ports.channelsUi?.setTab?.('chats');
+      return ports.openFromSearch(sessionId, uuid ? { uuid, role: 'assistant', query: '', speaker: 'assistant' } : null, hostId);
     },
     onDisplayed: noteNativeAddress,
   });
