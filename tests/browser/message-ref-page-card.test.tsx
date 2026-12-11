@@ -228,7 +228,7 @@ test('本文のページのリンクの札は、映ってからページの題�
   await vi.waitFor(() => expect(name.querySelector('.msg-link-name')?.textContent).toBe('設計メモ'));
 });
 
-test('「会話に戻る」は戻る先があるときだけ出て、押す・Alt+← ・マウスの戻るで元の発言へ戻る', async () => {
+test('「会話に戻る」は戻る先があるときだけ出て、押すと元の発言へ読み位置ごと戻る。Alt+← ・マウスの戻るは画面全体の戻るに任せる', async () => {
   render(<BackToChat />);
   expect(screen.queryByText('app.backToChat')).toBeNull();
   fireEvent.keyDown(document, { key: 'ArrowLeft', altKey: true });
@@ -237,17 +237,13 @@ test('「会話に戻る」は戻る先があるときだけ出て、押す・Al
   const address = { sessionId: 'sess-1', uuid: 'u-from' };
   act(() => setReturn(address));
   fireEvent.click(screen.getByText('app.backToChat'));
-  expect(navigate).toHaveBeenLastCalledWith(address);
+  expect(navigate).toHaveBeenLastCalledWith({ ...address, restorePosition: true });
   expect(screen.queryByText('app.backToChat')).toBeNull();
 
+  // Alt+← とマウスの戻るは画面全体の戻る（web/frame-nav-history.mjs）が履歴を 1 つ戻す。ここでも受けると 2 回戻る
   act(() => setReturn(address));
   fireEvent.keyDown(document, { key: 'ArrowLeft', altKey: true });
-  expect(navigate).toHaveBeenCalledTimes(2);
-
-  act(() => setReturn(address));
-  fireEvent.keyDown(document, { key: 'ArrowLeft' });
-  expect(navigate).toHaveBeenCalledTimes(2);
   fireEvent.mouseUp(document, { button: 3 });
-  expect(navigate).toHaveBeenCalledTimes(3);
-  expect(getReturn()).toBeNull();
+  expect(navigate).toHaveBeenCalledTimes(1);
+  expect(getReturn()).toEqual(address);
 });
