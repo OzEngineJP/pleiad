@@ -64,7 +64,7 @@ export function mountConversationPresence(ports) {
   const presenceReporter = createPresenceReporter({ send: (visible, sessionId, shownAt) => conversationSupport.presence(visible, sessionId, shownAt),
     current: viewingChat, visible: watchingNow, shown: displayed.shownUpTo });
   const channelPresence = createPresenceReporter({
-    send: channelActions.reportPresence,
+    send: (visible, sessionId, shownAt) => channelActions.reportPresence(visible, sessionId, shownAt, channelsUi.viewHostId?.() ?? null),
     current: () => channelNoticeId(channelsUi.completionScope() ?? undefined), visible: watchingNow,
     shown: () => channelsUi.completionScope()?.shownAt ?? null,
   });

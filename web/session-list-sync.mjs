@@ -147,6 +147,7 @@ export function createSessionListRefresh({
     refresh,
     widen,
     partial: () => list.partial?.() ?? false,
+    trimmed: () => list.trimmed?.() ?? list.partial?.() ?? false,
     reconnected: () => list.reconnected?.(),
     patch: list.patch,
     loadMoreExternal,
@@ -184,7 +185,9 @@ export const LIST_WINDOW = 30;
 /**
  * 一覧を閉じている間（小さい一覧）も、画面に出している会話（開いたスレッド・DM の会話、通知で開く会話、承認待ちの札の会話など）の行を手元に置く。
  * ids を keep に足し（remember。次の小さい一覧からも入る）、手元にまだ行が無い id があれば一覧を頼み直す。
+ * 広い画面の一覧（脇に出ない委譲された子を外した一覧）も同じ（子のモーダル・通知・承認待ちで子の行が要るとき）。
  * 同じ id の頼み直しは 1 回まで（消えた会話・一覧に出ない会話で頼み直しを繰り返さない）。全部の一覧を受けているときは頼み直さない。
+ * partial: 今の行にホストが外した行があるか（呼ぶ側は sessionList.trimmed を渡す）
  * 返す Promise は、頼み直したなら一覧が届いてから true、頼み直さなかったなら false で解ける
  */
 export function createListRowsEnsure({ remember, partial, has, refresh }) {
@@ -206,11 +209,14 @@ export function createListRowsEnsure({ remember, partial, has, refresh }) {
  * window: 一覧を開いていない間（active() が true）だけ、小さい一覧（先頭の size 件・未読・keep の会話とその親子。core/session-list-window.mjs）
  * を頼む。一覧を開いた（active() が false で頼んだ）あとは、つなぎ直すまで全部を頼む（広げるだけで戻さない）。
  * 古いホストは window を知らず全部を返す。返事の形は同じなので、画面は区別せずに受ける
+ * listed: 全部を頼むときも、脇の一覧に出ない行（親が一覧にある委譲された子）は外して頼む（listed: true。window があるときは
+ * keep も添え、開いている会話の木の子は外さない）。window を渡した一覧は常にこう頼む。外した行は createListRowsEnsure が要るときに読む
  */
-export function createSessionListSync({ externalPage = 0, window: windowing = null } = {}) {
+export function createSessionListSync({ externalPage = 0, window: windowing = null, listed = Boolean(windowing) } = {}) {
   let since = null;
   let widened = false;
   let partial = false;   // 今の写しが小さい一覧（window）の返事か
+  let trimmed = false;   // 今の写しに、ホストが外した行（小さい一覧の外・脇に出ない子）があるか
   let askedWindow = false;
   let base = new Map();
   let order = [];
@@ -245,11 +251,14 @@ export function createSessionListSync({ externalPage = 0, window: windowing = nu
       if (windowing && !askedWindow) widened = true;
       return {
         delta: true, ...(since ? { since } : {}), ...(externalLimit ? { externalLimit } : {}),
-        ...(askedWindow ? { window: windowing.size ?? LIST_WINDOW, keep: windowing.keep() } : {}),
+        ...(askedWindow ? { window: windowing.size ?? LIST_WINDOW, keep: windowing.keep() }
+          : listed ? { listed: true, ...(windowing ? { keep: windowing.keep() } : {}) } : {}),
       };
     },
     /** 今の行が小さい一覧か（画面は一覧を開くときに、全部を頼み直すまで骨組みを出す） */
     partial: () => partial && !widened,
+    /** 今の行に、ホストが外した行があるか（小さい一覧か、脇に出ない子を外した一覧。無い行は keep に足して頼み直せば届く） */
+    trimmed: () => trimmed,
     /** 次の頼みから全部を頼む（一覧を開いた・ワークスペースを切り替えた） */
     widen() { widened = true; },
     /** つなぎ直した。次はまた、一覧を開いていなければ小さい一覧から */
@@ -269,6 +278,7 @@ export function createSessionListSync({ externalPage = 0, window: windowing = nu
           base = new Map(reply.map((row) => [row.id, row]));
           order = reply.map((row) => row.id);
           partial = false;
+          trimmed = false;
           return view();
         }
         if (!reply || typeof reply !== 'object' || !Array.isArray(reply.rows)) throw new Error('session list: bad reply');
@@ -293,6 +303,7 @@ export function createSessionListSync({ externalPage = 0, window: windowing = nu
         const rows = view();
         since = reply.seq ?? null;
         partial = askedWindow;
+        trimmed = askedWindow || listed;
         return rows;
       } catch (e) {
         reset();
@@ -342,7 +353,8 @@ export function mountSessionSidebar(ports) {
   const remoteLists = createRemoteSessionLists({
     view: () => side.listView(),
     connectionOf: hostId => ports.remoteConnection(hostId),
-    createSync: createSessionListSync,
+    // 脇に出す行だけを頼む（親が一覧にある委譲された子は remoteRowsOf が外すので、送らせない）
+    createSync: () => createSessionListSync({ listed: true }),
     publish: (hostId, rows) => side.setRemoteRows(hostId, rows),
   });
   /** ほかのホストの行の右クリック（読み取り系だけ。開く・作業場所と ID のコピー） */

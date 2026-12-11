@@ -14560,7 +14560,8 @@ wss.on("connection", (ws, req) => {
           // externalMore は返り値に足し、一覧の終わりの先にまだ外の会話があるかを画面へ知らせる（delta のときだけ）
           // window・keep は、画面が一覧を開いていない間に頼む小さい一覧の指定（core/session-list-window.mjs。delta のときだけ効く）。
           // 古い画面は付けないので全部を返す
-          const { delta, since, externalLimit, automated, window: windowSize, keep, ...input } = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+          // listed は一覧を開いている画面の頼み。脇の一覧に出ない委譲された子を、keep の家族のほかは外す（同じ所）
+          const { delta, since, externalLimit, automated, window: windowSize, keep, listed, ...input } = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
           const shown = {
             externalLimit: Number.isInteger(externalLimit) && externalLimit > 0 ? Math.min(externalLimit, EXTERNAL_LIMIT_MAX) : 0,
             automated: automated === true,
@@ -14568,10 +14569,10 @@ wss.on("connection", (ws, req) => {
           return await viaOp('sessions.list', args === undefined ? undefined : input, {
             withDeps: deps => ({ ...deps, sessions: { ...deps.sessions, rows: async () => {
               // 差分の印（since）の無い頼み = 画面の最初の一覧。外の会話の読み足しは待たない（sessionList の externalWait）
-              const listed = { ...shown, externalWait: since !== undefined };
-              const rows = browserScope ? await sessionList({ track: false, browserScope, ...listed }) : await deps.sessions.rows(listed);
+              const listArgs = { ...shown, externalWait: since !== undefined };
+              const rows = browserScope ? await sessionList({ track: false, browserScope, ...listArgs }) : await deps.sessions.rows(listArgs);
               const slim = rows.map(sessionListPresentation);
-              return delta === true ? listDeltas.reply(ws, windowRows(slim, { size: windowSize, keep }), { since }) : slim;
+              return delta === true ? listDeltas.reply(ws, windowRows(slim, { size: windowSize, keep, listed: listed === true }), { since }) : slim;
             } } }),
             shape: (result, scope) => shown.externalLimit && result && !Array.isArray(result)
               ? { ...result, externalMore: sessionView.externalMore(shown.externalLimit, { automated: shown.automated, workspaceId: scope?.workspaceId }) }
