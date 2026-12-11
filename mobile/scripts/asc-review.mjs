@@ -4,8 +4,7 @@
 //
 //   node mobile/scripts/asc-review.mjs status --bundle-id dev.pleiad.app
 //   node mobile/scripts/asc-review.mjs submit --bundle-id dev.pleiad.app [--build 6995] [--whats-new-file <本文のファイル>]
-//     [--reject-pending-release] [--whats-new-override]
-//   --reject-pending-release: 公開待ち（PENDING_DEVELOPER_RELEASE）の版をデベロッパリジェクトし、同じ版を出し直す（公開はしない）。
+//     [--whats-new-override]
 //   --whats-new-override: ja の「新機能」を --whats-new-file の文で上書きする（今までは空のときだけ入れた）。
 //
 // 環境変数: ASC_KEY_ID・ASC_ISSUER_ID・ASC_PRIVATE_KEY_BASE64（.p8 の Base64）。ASC_API_BASE は試験の偽物用。
@@ -28,8 +27,6 @@ const MOBILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WHATS_NEW_LIMIT = 4000;
 const CANCEL_POLL_MS = 2_000;
 const CANCEL_TIMEOUT_MS = 120_000;
-const REJECT_POLL_MS = 2_000;
-const REJECT_TIMEOUT_MS = 120_000;
 const CONTACT_FIELDS = ['contactFirstName', 'contactLastName', 'contactPhone', 'contactEmail'];
 const DEMO_FIELDS = ['demoAccountName', 'demoAccountPassword'];
 const LIVE_STATES = new Set(['READY_FOR_DISTRIBUTION', 'READY_FOR_SALE', 'PREORDER_READY_FOR_SALE', 'REPLACED_WITH_NEW_VERSION', 'REMOVED_FROM_SALE', 'DEVELOPER_REMOVED_FROM_SALE']);
@@ -172,21 +169,6 @@ const ACTIVE_SUBMISSION_STATES = ['READY_FOR_REVIEW', 'WAITING_FOR_REVIEW', 'IN_
 async function readSubmissionItems(ctx, submissionId) {
   const json = await call(ctx, 'GET', `/v1/reviewSubmissions/${encodeURIComponent(submissionId)}/items${query({ limit: 200, include: 'appStoreVersion' })}`);
   return json?.data ?? [];
-}
-
-/** links.next をたどって全ページを読む（next は絶対 URL） */
-async function readPages(ctx, pathAndQuery, maxPages = 10) {
-  let json = await call(ctx, 'GET', pathAndQuery);
-  const data = [...(json?.data ?? [])];
-  let next = json?.links?.next;
-  for (let page = 1; next && page < maxPages; page++) {
-    const url = new URL(next, ctx.base);
-    json = await call(ctx, 'GET', `${url.pathname}${url.search}`);
-    data.push(...(json?.data ?? []));
-    next = json?.links?.next;
-  }
-  if (next) console.log(`Stopped after ${maxPages} pages of results; more exist.`);
-  return data;
 }
 
 async function readSubmissions(ctx, appId) {
@@ -416,8 +398,8 @@ async function whatsNewTargets(ctx, target, text, { override = false } = {}) {
 }
 
 /** 審査中の提出を取り下げる前に、出し直しに要る新機能と審査用の情報が揃うかを確かめる */
-async function preflight(ctx, versions, target, text, options = {}) {
-  await whatsNewTargets(ctx, target, text, options);
+async function preflight(ctx, versions, target, text) {
+  await whatsNewTargets(ctx, target, text);
   const missing = missingDetailFields(await readReviewDetail(ctx, target.id));
   if (missing.length && !await findReviewDetailSource(ctx, versions, target.id)) {
     fail(`appStoreReviewDetail of ${target.attributes?.versionString ?? target.id} is missing or incomplete (missing: ${missing.join(', ')}), and no previous version has complete review detail to copy. Not canceling the current submission`);
@@ -450,13 +432,16 @@ async function ensureWhatsNew(ctx, target, text, options = {}) {
   console.log(`Set whatsNew for ${[...new Set(changed)].join(', ')}.`);
 }
 
-function checkTargetState(target, packageVersion, { rejectPendingRelease = false } = {}) {
+function checkTargetState(target, packageVersion) {
   const state = stateOf(target);
   if (LIVE_STATES.has(state)) {
     fail(`Version ${packageVersion} is already ${state}. Increase mobile/package.json version before submitting another build`);
   }
+  // 公開待ちの版は API では取り下げられない（reviewSubmissionItems の removed は 404）。画面で取り下げてもらう
+  if (state === 'PENDING_DEVELOPER_RELEASE') {
+    fail(`Version ${packageVersion} is approved and waiting for developer release (${state}). The API cannot withdraw it. In App Store Connect, open this version's page (Apps > Distribution > iOS App), click "Cancel Release" in the blue notice and confirm, so it becomes DEVELOPER_REJECTED. Then run submit again`);
+  }
   if (APPROVED_STATES.has(state)) {
-    if (rejectPendingRelease && state === 'PENDING_DEVELOPER_RELEASE') return;
     fail(`Version ${packageVersion} is already approved or being released (${state}). Not submitting again`);
   }
   if (!EDITABLE_STATES.has(state)) {
@@ -486,61 +471,6 @@ async function cancelSubmission(ctx, submission) {
     }
     if (Date.now() >= deadline) fail(`Cancellation of review submission ${submission.id} is still ${state}. Wait and run status again`);
     await sleep(CANCEL_POLL_MS);
-  }
-}
-
-/** 完了した提出の中から、その版の項目を新しい順に探す */
-function relationshipShape(resource) {
-  const entries = Object.entries(resource?.relationships ?? {});
-  if (!entries.length) return 'none';
-  return entries.map(([name, rel]) => `${name}=${rel?.data?.id ?? 'no data'}`).join(', ');
-}
-
-async function findCompletedSubmissionItem(ctx, appId, versionId) {
-  const submissions = await readPages(ctx, `/v1/apps/${encodeURIComponent(appId)}/reviewSubmissions${query({ 'filter[platform]': 'IOS', 'filter[state]': 'COMPLETE', limit: 200, include: 'appStoreVersionForReview' })}`);
-  const byDate = (a, b) => (Date.parse(b.attributes?.submittedDate ?? '') || 0) - (Date.parse(a.attributes?.submittedDate ?? '') || 0);
-  const ordered = submissions.slice().sort((a, b) => (submissionVersionId(b) === versionId ? 1 : 0) - (submissionVersionId(a) === versionId ? 1 : 0) || byDate(a, b));
-  const seen = [];
-  for (const submission of ordered) {
-    const items = await readSubmissionItems(ctx, submission.id);
-    seen.push({ submission, items });
-    const item = items.find((candidate) => itemVersionId(candidate) === versionId && candidate.attributes?.state !== 'REMOVED');
-    if (item) return { submission, item };
-  }
-  console.log(`Completed review submissions read: ${seen.length}; version ${versionId} was not found in them.`);
-  for (const { submission, items } of seen.slice(0, 20)) {
-    console.log(`  submission ${submission.id}: state=${submissionState(submission)} submittedDate=${submission.attributes?.submittedDate ?? 'none'} appStoreVersionForReview=${submissionVersionId(submission) ?? 'none'}`);
-    for (const item of items) console.log(`    item ${item.id}: state=${item.attributes?.state ?? 'UNKNOWN'} relationships: ${relationshipShape(item)}`);
-  }
-  return null;
-}
-
-/**
- * 公開待ち（PENDING_DEVELOPER_RELEASE）の版をデベロッパリジェクトし、編集できる（DEVELOPER_REJECTED）まで待つ。
- * 提出の項目を review から外すだけで、公開の要求（appStoreVersionReleaseRequests）は決して送らない。
- */
-async function rejectPendingReleaseSubmission(ctx, appId, target) {
-  const versionName = target.attributes?.versionString ?? target.id;
-  const found = await findCompletedSubmissionItem(ctx, appId, target.id);
-  if (!found) fail(`No completed review submission item for version ${versionName} was found, so this tool cannot remove it from review by API. Remove the submission in App Store Connect`);
-  await call(ctx, 'PATCH', `/v1/reviewSubmissionItems/${encodeURIComponent(found.item.id)}`, {
-    data: { type: 'reviewSubmissionItems', id: found.item.id, attributes: { removed: true } },
-  });
-  console.log(`Removed version ${versionName} from review submission ${found.submission.id} (Developer Rejected); waiting for App Store Connect. The version is not released.`);
-  const deadline = Date.now() + REJECT_TIMEOUT_MS;
-  for (;;) {
-    const versions = await readVersions(ctx, appId);
-    const current = versions.find((version) => version.id === target.id);
-    const state = stateOf(current);
-    if (state === 'DEVELOPER_REJECTED') {
-      console.log(`Version ${versionName} is ${state}.`);
-      return current;
-    }
-    if (state !== 'PENDING_DEVELOPER_RELEASE') {
-      fail(`Version ${versionName} is ${state} after removing the submission item, not DEVELOPER_REJECTED. Check App Store Connect before retrying`);
-    }
-    if (Date.now() >= deadline) fail(`Version ${versionName} is still ${state}. Wait and run status again`);
-    await sleep(REJECT_POLL_MS);
   }
 }
 
@@ -576,13 +506,13 @@ async function createAndSubmit(ctx, app, target, reusableSubmission, build) {
   console.log(`Submitted version ${target.attributes?.versionString ?? target.id} with build ${build.attributes?.version ?? build.id} for App Review (${state}).`);
 }
 
-async function submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFile, { rejectPendingRelease = false, whatsNewOverride = false } = {}) {
+async function submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFile, { whatsNewOverride = false } = {}) {
   const whatsNew = readWhatsNew(whatsNewFile);
   if (whatsNewOverride && !whatsNew) fail('--whats-new-override needs --whats-new-file with the release notes');
   const app = await readApp(ctx, bundleId);
   const versions = await readVersions(ctx, app.id);
   let target = versions.find((version) => version.attributes?.versionString === packageVersion) ?? null;
-  if (target) checkTargetState(target, packageVersion, { rejectPendingRelease });
+  if (target) checkTargetState(target, packageVersion);
   const build = await selectBuild(ctx, app.id, requestedBuild);
 
   let submissions = await readSubmissions(ctx, app.id);
@@ -617,12 +547,6 @@ async function submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFil
     if (active.length) fail(`A review submission is still active after cancellation (${active[0].id}: ${submissionState(active[0])}). Run status again before submitting`);
   }
 
-  if (target && rejectPendingRelease && stateOf(target) === 'PENDING_DEVELOPER_RELEASE') {
-    await preflight(ctx, versions, target, whatsNew, { override: whatsNewOverride });
-    target = await rejectPendingReleaseSubmission(ctx, app.id, target);
-    attached = await readAttachedBuild(ctx, target.id);
-  }
-
   if (!target) {
     // 新しい版の審査用の情報は前の版から写すしかないので、写せないなら版を作る前に止まる
     if (!await findReviewDetailSource(ctx, versions, null)) {
@@ -653,12 +577,11 @@ async function main() {
   const bundleId = arg('--bundle-id');
   const requestedBuild = arg('--build');
   const whatsNewFile = arg('--whats-new-file');
-  const rejectPendingRelease = process.argv.includes('--reject-pending-release');
   const whatsNewOverride = process.argv.includes('--whats-new-override');
-  if (!['status', 'submit'].includes(mode)) fail('usage: node mobile/scripts/asc-review.mjs <status|submit> --bundle-id <id> [--build n] [--whats-new-file file] [--reject-pending-release] [--whats-new-override]');
+  if (!['status', 'submit'].includes(mode)) fail('usage: node mobile/scripts/asc-review.mjs <status|submit> --bundle-id <id> [--build n] [--whats-new-file file] [--whats-new-override]');
   if (!/^[A-Za-z0-9.-]+$/.test(bundleId)) fail('--bundle-id is missing or invalid');
   if (requestedBuild && !/^[0-9]+$/.test(requestedBuild)) fail('--build must be a build number like 6995');
-  if (mode === 'status' && (requestedBuild || whatsNewFile || rejectPendingRelease || whatsNewOverride)) fail('--build, --whats-new-file, --reject-pending-release and --whats-new-override are only for submit');
+  if (mode === 'status' && (requestedBuild || whatsNewFile || whatsNewOverride)) fail('--build, --whats-new-file and --whats-new-override are only for submit');
 
   let credentials;
   try {
@@ -675,7 +598,7 @@ async function main() {
   const ctx = { base, token: ascToken(credentials) };
   const packageVersion = readPackageVersion();
   if (mode === 'status') await status(ctx, bundleId, packageVersion);
-  else await submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFile, { rejectPendingRelease, whatsNewOverride });
+  else await submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFile, { whatsNewOverride });
 }
 
 await main();
