@@ -101,7 +101,7 @@ svg.ci .sf-dot{fill:var(--surface-paper)}
 
 /* ページへのリンクのカード（.msg-ref.page-ref）: 引用カードの形のまま、頭の行は種類の印・題（2 行まで）・置き場所（時刻は出さない）。
    本文はページの全文（長いときは 4,000 字まで）を会話のカードと同じ畳み（.fold）に入れ、本文の間も会話のカードと揃える。
-   画像のあるページは 2 列で右に小さな画像。開くと（・畳まなくても収まるときは最初から）右の画像を消し、画像を本文の中の元の位置に出す。
+   画像のあるページは 2 列で右に小さな画像。開くと（・画像を開いた高さも含めた中身全体が畳みの上限に収まるときは最初から）右の画像を消し、画像を本文の中の元の位置に出す。
    画像の無いページは 1 列（右の空きは取らない）。本文が空なら頭の行だけ。承認したモック: 2026-12-12 */
 .page-ref{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;transition:grid-template-columns var(--dur) var(--ease-out),column-gap var(--dur) var(--ease-out)}
 .page-ref.has-thumb{grid-template-columns:minmax(0,1fr) 72px;column-gap:12px}

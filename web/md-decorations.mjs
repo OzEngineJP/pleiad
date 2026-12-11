@@ -29,15 +29,43 @@ export function paintPageImages(root, images) {
   }
 }
 
+const px = (value) => {
+  const n = Number.parseFloat(value);
+  return Number.isFinite(n) ? n : 0;
+};
+
+/** 画像 1 枚が開いたときに取る高さ。読めた画像は中の要素の高さ、まだの画像は置き場の大きさ（aspect-ratio: 8/5・最大 220px） */
+function pageImageOpenHeight(slot) {
+  const inner = slot.querySelector('.ref-inimg-in');
+  const img = slot.querySelector('img');
+  if (!inner || !img) return 0;
+  if (img.getAttribute('src') && img.complete && img.naturalWidth > 0) return inner.scrollHeight;
+  const style = getComputedStyle(img);
+  const width = inner.clientWidth || slot.clientWidth;
+  return Math.min(width * 5 / 8, 220) + px(style.marginTop) + px(style.marginBottom);
+}
+
 /**
- * ページのカードの本文の中の画像の置き場（.ref-inimg）が、今取っている高さの合計。
- * 「畳まなくても収まるか」の測りから、開いている画像の分を除くために使う（画像が出ると高さが増え、収まらないと取り違えて畳み直す往復になるため）
+ * 引用カードの畳みの測り。opened は本文の中の画像も開いたときの中身全体の高さ、limit は畳みの上限（--fold-peek）。
+ * 画像の置き場は畳んだ間 0 に詰まり、開閉の途中は途中の高さを取るので、scrollHeight から今の高さを引き、開いた高さを足し直す。
+ * こうすると畳んでいても開いていても同じ値になり、畳む ↔ 開くの往復を起こさない
+ * @param {HTMLElement} rest 畳む側（.fold-rest）
+ */
+export function refFoldMeasure(rest) {
+  let opened = rest.scrollHeight;
+  for (const slot of rest.querySelectorAll('.ref-inimg')) {
+    opened += pageImageOpenHeight(slot) - slot.getBoundingClientRect().height;
+  }
+  return { opened, limit: px(getComputedStyle(rest).maxHeight) };
+}
+
+/**
+ * 畳みの測り直しで見る画像。画像そのものを ResizeObserver に入れるのは、畳んだ間は外側の置き場が 0 のままでも、
+ * 読み終わった画像そのものの大きさは変わるため（これを見ないと、小さな画像を置き場の大きさで数えたまま残ることがある）
  * @param {ParentNode} root
  */
-export function pageImagesHeight(root) {
-  let sum = 0;
-  for (const slot of root.querySelectorAll('.ref-inimg')) sum += slot.getBoundingClientRect().height;
-  return sum;
+export function pageImageMeasureTargets(root) {
+  return [...root.querySelectorAll('.ref-inimg img')];
 }
 
 /**

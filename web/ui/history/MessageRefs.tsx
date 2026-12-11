@@ -16,7 +16,7 @@ import { hostOf, registerRefPreview, subscribeWaits, toggleRefDetail, waitsSnaps
 import type { MountRoot } from '../entry';
 import { cachedMessageRef, knownPlace, pagePlaceOf, parseMessageLink, resolveMessageRef, resolvePageImage, resolvePlace, shortAddress, whenText } from '../../message-refs.mjs';
 import { markdownPlainLine } from '../../render.mjs';
-import { pageImagesHeight, paintPageImages } from '../../md-decorations.mjs';
+import { pageImageMeasureTargets, paintPageImages, refFoldMeasure } from '../../md-decorations.mjs';
 import { paintPageBody, paintQuoteBody } from '../../quote-body.mjs';
 import { mountFold } from '../../fold.mjs';
 import { botIcon as botIconNode } from '../../channels/bot-icon.mjs';
@@ -247,9 +247,9 @@ function remeasure(host: HTMLElement, rest: HTMLElement, fold: Fold) {
   // 開いている間・開閉の動きの途中（高さが途中の値）は測らない
   if (fold.isOpen() || !rest.isConnected || !rest.clientHeight || rest.getAnimations().length) return;
   host.classList.remove('fold-fit');
-  // 本文の中の画像は、畳まないと開くので、その分を除いて測る（除かないと、画像が出た高さで「収まらない」と取り違えて畳み直す往復になる）
-  const needed = rest.scrollHeight - pageImagesHeight(rest) > rest.clientHeight + 1;
-  host.classList.toggle('fold-fit', !needed);
+  // 本文の中の画像を開いた高さも含めた中身全体が、畳みの上限に収まるかで決める
+  const { opened, limit } = refFoldMeasure(rest);
+  host.classList.toggle('fold-fit', !(opened > limit + 1));
 }
 
 /** 引用カードの本文を入れる共通の畳み。カードの字は畳んだままでも選べるよう、inert にしない */
@@ -272,9 +272,17 @@ function RefFold({ foldKey, children, onRevealChange }: { foldKey: () => string 
     const key = foldKey();
     if (key && openFolds.has(key)) control.open(false);
     setFold(control);
-    const measure = () => { remeasure(host, rest, control); tell(); };
     const content = rest.firstElementChild;
-    const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    const watching = new WeakSet<Element>();
+    let watch: ResizeObserver | null = null;
+    const measure = () => {
+      if (watch) for (const img of pageImageMeasureTargets(rest)) {
+        if (!watching.has(img)) { watching.add(img); watch.observe(img); }
+      }
+      remeasure(host, rest, control);
+      tell();
+    };
+    watch = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
     watch?.observe(rest);
     if (content) watch?.observe(content);
     measure();

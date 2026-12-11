@@ -6,7 +6,7 @@
 //   - 送った後のカードの本文は Markdown として描く（太字・コード・箇条書きが要素になる）。共通の畳みで 4 行ぶんの高さに畳まれ、字の無い矢印で開く。
 //     本文の中の発言へのリンクは行き先の名前だけで、カードの中にカードを入れ子にしない
 // 実行: node tests/browser/message-ref-preview.mjs（先に npm run build:web。PW_CORE・PW_CHROMIUM は child-modal-rig.mjs に従う）
-//   - ページへのリンクのカード（画像）: 長いページは畳んだ間は右の小さな画像だけ、開くと本文の中の画像が元の位置に出る。短いページは最初から本文の中の画像。画像の無いページは 1 列
+//   - ページへのリンクのカード（画像）: 長いページは畳んだ間は右の小さな画像だけ、開くと本文の中の画像が元の位置に出る。字が短くても画像が大きいページは畳み、字も画像も小さいページは最初から本文の中の画像。画像の無いページは 1 列
 //   SHOTS=<フォルダー> を付けると、1280・360・ダークの画面を撮る
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,7 +38,10 @@ function seedPages(dataDir) {
   const para = (text) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
   const seedPage = (title, images, blocks) => {
     const created = store.createPage({ title });
-    const ids = images.map((name) => store.addAttachment({ pageId: created.id, name, mediaType: 'image/png', bytes: solidPng(400, 250).toString('base64'), requestId: crypto.randomUUID() }).id);
+    const ids = images.map((image) => {
+      const { name, width, height } = typeof image === 'string' ? { name: image, width: 400, height: 250 } : image;
+      return store.addAttachment({ pageId: created.id, name, mediaType: 'image/png', bytes: solidPng(width, height).toString('base64'), requestId: crypto.randomUUID() }).id;
+    });
     const fresh = store.getPage({ id: created.id });
     store.editBlocks({ id: created.id, ifRevision: fresh.revision, edits: blocks(ids).map((block) => ({ type: 'insert', block })) });
     return created.id;
@@ -51,7 +54,8 @@ function seedPages(dataDir) {
         para(filler(2)), para(filler(3)), { type: 'image', attrs: { attachmentId: b } },
         para(filler(4)), para(filler(5)), para(filler(6)),
       ]),
-      shortId: seedPage('短い画像つきのページ', ['two.png'], ([a]) => [para('一行だけの本文です。'), { type: 'image', attrs: { attachmentId: a } }]),
+      largeId: seedPage('字は短いが画像が大きいページ', ['large.png'], ([a]) => [para('一行だけの本文です。'), { type: 'image', attrs: { attachmentId: a } }]),
+      tinyId: seedPage('字も画像も小さいページ', [{ name: 'tiny.png', width: 40, height: 24 }], ([a]) => [para('一行だけの本文です。'), { type: 'image', attrs: { attachmentId: a } }]),
       plainId: seedPage('画像の無いページ', [], () => [para(filler(1)), para(filler(2)), para(filler(3))]),
     };
   } finally { store.close(); }
@@ -265,9 +269,9 @@ try {
     } finally { await retryPage.close(); }
   }
 
-  // ---- ページへのリンクのカード（画像）: 要素の大きさ・計算済みの style・画面の中の位置で確かめる（class が付いたかでは判定しない）
+  // ---- ページへのリンクのカード（画像）: 要素の大きさ・計算済みの style・画面の中の位置で確かめる（往復だけは class も読む）
   {
-    const { longId, shortId, plainId } = rig.seeded;
+    const { longId, largeId, tinyId, plainId } = rig.seeded;
     const pageLink = (id) => `${origin}/#pleiad/pages/${id}`;
     const cardOf = async (id, label) => {
       const post = await invoke('channels.post', { channelId: channel.id, text: `${label}\n${pageLink(id)}` });
@@ -292,11 +296,15 @@ try {
           img: box(img), loaded: Boolean(img?.complete && img.naturalWidth > 0), src: Boolean(img?.getAttribute('src')) };
       });
       const paragraphs = [...root.querySelectorAll('.ref-body p')].map(box);
+      const foldBtn = box(root.querySelector('.fold-btn'));
       const cs = getComputedStyle(root);
       return {
         thumb: thumb ? { ...box(thumb), opacity: getComputedStyle(thumb).opacity } : null,
         slots, paragraphs, tracks: cs.gridTemplateColumns.split(' ').length, columns: cs.gridTemplateColumns,
         card: box(root), text: box(root.querySelector('.ref-text')), viewport: window.innerHeight,
+        foldFit: root.querySelector('.ref-text')?.classList.contains('fold-fit') ?? false,
+        expanded: root.querySelector('.ref-text')?.classList.contains('expanded') ?? false,
+        foldButton: Boolean(foldBtn && foldBtn.w > 1 && foldBtn.h > 1),
       };
     });
     const showing = (b) => b && b.w > 1 && b.h > 1;
@@ -317,7 +325,7 @@ try {
       return Number(m.thumb.opacity) === 0 && m.thumb.w < 1 && m.slots.every((x) => x.slot.h > 40 && Number(x.opacity) === 1 && x.loaded);
     }, '長いページを開くと、小さな画像が消え、本文の中の画像（2 枚）が読まれて出る', 8_000)
       .catch(async (error) => { throw new Error(`${error.message} ${JSON.stringify(await measure(long))}`); });
-    await long.locator('.ref-inimg img').first().scrollIntoViewIfNeeded();
+    await long.locator('.ref-inimg img').first().evaluate((n) => n.scrollIntoView({ block: 'center', inline: 'nearest' }));
     const opened = await measure(long);
     const inline = opened.slots[0].img;
     check(inline.w > 40 && inline.h > 40 && inline.top >= 0 && inline.bottom <= opened.viewport,
@@ -329,21 +337,61 @@ try {
       '長いページ（開いた）: 2 枚目の画像も元の位置（3 段目と 4 段目の間）にある', opened);
     check(!showing(opened.thumb) || Number(opened.thumb.opacity) === 0, '長いページ（開いた）: 右の小さな画像は消えている', opened.thumb);
 
-    // 2. 畳まなくても収まる短いページ: 最初から右の小さな画像が無く、本文の中の画像が見えている
-    const short = await cardOf(shortId, '短いページ');
-    await waitUntil(async () => {
-      const m = await measure(short);
-      return m.slots.length === 1 && m.slots[0].loaded && m.slots[0].slot.h > 40 && Number(m.slots[0].opacity) === 1 && (!m.thumb || Number(m.thumb.opacity) === 0);
-    }, '短いページは畳まずに、本文の中の画像が出て（動きの後）右の小さな画像が消える', 8_000)
-      .catch(async (error) => { throw new Error(`${error.message} ${JSON.stringify(await measure(short))}`); });
-    await short.locator('.ref-inimg img').scrollIntoViewIfNeeded();
-    const fit = await measure(short);
-    check(Number(fit.slots[0].opacity) === 1 && fit.slots[0].img.w > 40 && fit.slots[0].img.top >= 0 && fit.slots[0].img.bottom <= fit.viewport,
-      '短いページ: 本文の中の画像が最初から大きさを持って画面に映っている', fit);
-    check(!showing(fit.thumb) || Number(fit.thumb.opacity) === 0, '短いページ: 右の小さな画像は最初から無い', fit.thumb);
-    check(fit.slots[0].img.top >= fit.paragraphs[0].bottom - 1, '短いページ: 画像は本文の下（元の位置）にある', fit);
+    // 開いた後・最初から開くときに、畳みの状態が往復しないことを 1 秒見る
+    const steady = async (target, label) => {
+      const states = [];
+      for (let i = 0; i < 5; i += 1) {
+        const m = await measure(target);
+        states.push({ foldFit: m.foldFit, expanded: m.expanded, foldButton: m.foldButton });
+        if (i < 4) await sleep(250);
+      }
+      check(states.every((x) => x.foldFit === states[0].foldFit && x.expanded === states[0].expanded && x.foldButton === states[0].foldButton),
+        `${label}: fold-fit・expanded・ボタンが往復しない`, states);
+    };
 
-    // 3. 画像の無いページ: 右の空きを取らない（1 列）
+    // 2. 字は短いが画像が大きいページ: 画像を開いた高さも含めると畳みの上限を超えるので、畳まれ、⌄ と右の小さな画像が出る
+    const large = await cardOf(largeId, '字は短いが画像が大きいページ');
+    await waitUntil(async () => {
+      const m = await measure(large);
+      return m.thumb && m.foldButton && m.slots.length === 1;
+    }, '字は短いが画像が大きいページは畳まれ、⌄ と右の小さな画像が出る', 8_000)
+      .catch(async (error) => { throw new Error(`${error.message} ${JSON.stringify(await measure(large))}`); });
+    const largeFolded = await measure(large);
+    check(showing(largeFolded.thumb) && Number(largeFolded.thumb.opacity) === 1 && largeFolded.foldButton && !largeFolded.foldFit,
+      '画像が大きい短いページ（畳んだ）: 右の小さな画像と ⌄ が出る', largeFolded);
+    check(largeFolded.slots[0].slot.h < 1 && Number(largeFolded.slots[0].opacity) === 0,
+      '画像が大きい短いページ（畳んだ）: 本文の中の画像は高さ 0 で見えない', largeFolded.slots);
+    await large.locator('.fold-btn').click();
+    await waitUntil(async () => {
+      const m = await measure(large);
+      return m.slots[0].loaded && m.slots[0].slot.h > 40 && Number(m.slots[0].opacity) === 1 && Number(m.thumb.opacity) === 0;
+    }, '画像が大きい短いページを開くと、右の小さな画像が消えて本文の中の画像が出る', 8_000)
+      .catch(async (error) => { throw new Error(`${error.message} ${JSON.stringify(await measure(large))}`); });
+    await large.locator('.ref-inimg img').scrollIntoViewIfNeeded();
+    const largeOpen = await measure(large);
+    check(largeOpen.slots[0].img.w > 40 && largeOpen.slots[0].img.h > 40 && largeOpen.slots[0].img.top >= largeOpen.paragraphs[0].bottom - 1,
+      '画像が大きい短いページ（開いた）: 画像は本文の下の元の位置にある', largeOpen);
+    await steady(large, '画像が大きい短いページ（開いた後）');
+
+    // 3. 字も画像も小さく、画像を開いた高さも含めて畳みの上限に収まるページ: 最初から ⌄ も右の小さな画像も無く、本文の中の画像が見えている
+    const tiny = await cardOf(tinyId, '字も画像も小さいページ');
+    await waitUntil(async () => {
+      const m = await measure(tiny);
+      return m.slots.length === 1 && m.slots[0].loaded && m.slots[0].slot.h > 10 && Number(m.slots[0].opacity) === 1
+        && !m.foldButton && (!m.thumb || Number(m.thumb.opacity) === 0);
+    }, '字も画像も小さいページは畳まずに、本文の中の画像が出て右の小さな画像は最初から無い', 8_000)
+      .catch(async (error) => { throw new Error(`${error.message} ${JSON.stringify(await measure(tiny))}`); });
+    await tiny.locator('.ref-inimg img').scrollIntoViewIfNeeded();
+    const fit = await measure(tiny);
+    check(Number(fit.slots[0].opacity) === 1 && fit.slots[0].img.w > 1 && fit.slots[0].img.w <= 60 && fit.slots[0].img.h > 1 && fit.slots[0].img.h <= 40
+      && fit.slots[0].img.top >= 0 && fit.slots[0].img.bottom <= fit.viewport,
+      '字も画像も小さいページ: 小さな画像が最初から画面に映っている', fit);
+    check(!fit.foldButton && (!showing(fit.thumb) || Number(fit.thumb.opacity) === 0),
+      '字も画像も小さいページ: ⌄ と右の小さな画像は最初から無い', { thumb: fit.thumb, foldButton: fit.foldButton });
+    check(fit.slots[0].img.top >= fit.paragraphs[0].bottom - 1, '字も画像も小さいページ: 画像は本文の下（元の位置）にある', fit);
+    await steady(tiny, '字も画像も小さいページ');
+
+    // 4. 画像の無いページ: 右の空きを取らない（1 列）
     const plain = await cardOf(plainId, '画像の無いページ');
     await waitUntil(async () => (await measure(plain)).text, '画像の無いページの本文が出る', 10_000);
     const one = await measure(plain);
