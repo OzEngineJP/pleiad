@@ -8,6 +8,8 @@
 // 呼び出しは共通の内部呼出し（host.internalCall。Issue #180。会話・接続先の履歴を作らない。過去に作った隠れた会話は消さず残す）。
 // 呼ぶ枠は心拍の安いモデルと同じ候補の順・同じ上限の記録（host.botSlots。askBackend）。使用量の上限・この呼び出しに使えない枠（INTERNAL_UNAVAILABLE 等）は次の候補へ進み、
 // 全部だめなときだけ失敗・停止（halted）にする。停止したら通知（host.memoryHaltNotice）へ 1 回だけ置く。bot の memory.backend があれば、その 1 枠だけ（切り替えない）。
+// 使用量の上限は、どの経路（候補の切り替え・1 枠だけ）でも上限の一時エラー（learner turn: limited）にそろえ、停止にしない。
+// 解除の時刻の後か、回数を使い切ったら次の晩に自動で試し直す（上限は待てば戻る。止めると人が気づくまで走らなかった）。
 // 走った・飛ばした・失敗したことは DB の memory_state の meta 'status' の 1 行に残し、memory.learnStatus（bot のページの記憶の見出し）で見せる。
 //
 // runNow({ scope? }) … scope は { sessionIds?, channelIds? }。渡すとその会話・チャンネルだけを読む（スレッドが静かになった後の整理のため。
@@ -41,7 +43,7 @@ import { nextFireAt } from '../routines/schedule.mjs';
 import { narrowestMode } from '../modes.mjs';
 import { capabilityValue } from '../backends/capability-marks.mjs';
 import { INTERNAL_UNAVAILABLE } from '../internal-call.mjs';
-import { limitOf } from '../backends/limit-error.mjs';
+import { limitOf, markLimit } from '../backends/limit-error.mjs';
 import { prepareMessages } from '../history.mjs';
 import { agentT } from '../i18n.mjs';
 import { canonicalWorkspace } from '../git-root.mjs';
@@ -87,6 +89,7 @@ const SORT_NIGHT_BATCHES = 10;
 const SORT_NIGHT_ITEMS = SORT_NIGHT_BATCHES * SORT_BATCH_ITEMS;
 /**
  * 一時エラーとして自動再試行してよい失敗の回数の上限（halted へ。memory_state に残り、明示の「もう一度」か再有効化まで動かない）。
+ * 使用量の上限（LIMITED）だけは使い切っても halted にせず、解除の時刻か次の晩まで間を空ける。
  * learner turn の失敗は元の認証理由を持たないので、認証エラーかどうかで分けない。**確証のある一時エラーの許可リストだけ**
  * 再試行し、それ以外（分類不能な失敗）は 1 回で halted（自動再試行しない）
  */
@@ -109,6 +112,23 @@ export const episodeSummaryAllowedAt = (p, latestAt = null) => episodeSummaryAll
  * （取り直せばよい）。backend などから来た『JSON』を含む未知の失敗を取り違えないよう、自分が投げた形だけを名指しする
  */
 const TRANSIENT = /^learner turn: limited$|^learner returned (no memories array|no episode summary|malformed JSON)$/;
+/**
+ * 使用量の上限の失敗の文。上限は待てば必ず戻るので、回数を使い切っても止め（halted）にしない。
+ * 解除の時刻が分かれば、その後に（分からず回数を使い切ったら、次の晩に）自動で試し直す（recordFailure）
+ */
+const LIMITED = 'learner turn: limited';
+/** 上限の失敗を作る。backend の上限の印（backendLimit）の解除時刻を引き継ぐ（文は backend の生の文でなく、許可リストの形にそろえる） */
+const limitedError = (resetsAt = null) => markLimit(new Error(LIMITED), { resetsAt });
+/**
+ * 上限で立った停止か。今の版は上限で止めないが、前の版は、回数を使い切った `learner turn: limited` と、
+ * 1 枠だけの呼び出し（askFixed）が素通しした backend の上限の生の文（例: Codex の "You've hit your usage limit…"）で止めていた。
+ * どちらも上限が戻れば走れるので、ラッチとして持ち続けない（runIfDue で解く）。自分が投げた learner の文は、上限の形だけを上限とみなす
+ */
+const LIMIT_TEXT = /\b(?:usage|rate) limit\b|\bquota\b|\btoo many requests\b/i;
+const limitHalt = (halted) => {
+  const message = String(halted?.message ?? '');
+  return message === LIMITED || (!message.startsWith('learner') && LIMIT_TEXT.test(message));
+};
 const BILLING_STOP_CODES = new Set([
   'workspace_unavailable',
   'workspace_mismatch',
@@ -726,7 +746,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
    * 夜の整理・会話の要約・振り分けの AI 呼び出し。呼ぶ枠は、心拍の安いモデル（core/brain/pulse.mjs の askBackend）と同じ決め方:
    * bot（owner）の候補の順に 1 つずつ試し、使用量の上限で止まった枠・この呼び出しに使えない枠は飛ばして次の候補へ進む（1 つの候補で全体を止めない）。
    * 枠を設定で決めているとき（owner の memory.backend・全体の memoryLearnBackend）・owner が無いとき・host.botSlots が無いときは、切り替えずにその 1 枠だけを呼ぶ（従来どおり）。
-   * 全部の候補が止まっていれば、上限で止まった候補があるとき `learner turn: limited`（許可リストの一時エラー。有限再試行）、
+   * 全部の候補が止まっていれば、上限で止まった候補があるとき `learner turn: limited`（許可リストの一時エラー。停止にせず試し直す）、
    * 全部使えない枠なら `learner: no usable candidate (…)`（許可リスト外。halted → 通知）を投げる
    */
   async function askBackend(prompt, prefs, guard = null, kind = 'learner', billing = null, bot = null) {
@@ -738,7 +758,10 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     for (;;) {
       const next = await slots.next(bot, { rejected });
       if (!next.target) {
-        if (holds.length || Number.isFinite(next.until) || next.unknown) throw new Error('learner turn: limited');
+        if (holds.length || Number.isFinite(next.until) || next.unknown) {
+          const untils = [...holds, next.until].filter(Number.isFinite);
+          throw limitedError(untils.length ? Math.min(...untils) : null);   // 一番早く解ける候補の時刻の後に試し直す
+        }
         throw new Error(`learner: no usable candidate${unusable.length ? ` (${unusable.join('; ')})` : ''}`.slice(0, ERROR_MAX));
       }
       const answer = await askSlot(bot, prompt, prefs, guard, kind, next.target, billing);
@@ -787,11 +810,11 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       out = await host.internalCall({ kind, backend: base, prompt, model, effort, mode, cwd, locale: locale(), botId: bot.id, accountId, ...(endpoint ? { endpoint } : {}), ...(billing ? { billing } : {}) });
     } catch (e) {
       if (e?.code === INTERNAL_UNAVAILABLE) return { unusable: INTERNAL_UNAVAILABLE };
-      // 上限の印（backendLimit）は枠へ記録して次の候補へ進む。記録できない（解除時刻がもう過ぎている）ときは、ふつうの失敗
+      // 上限の印（backendLimit）は枠へ記録して次の候補へ進む。記録できない（解除時刻がもう過ぎている）ときも上限として次へ進む
+      // （ふつうの失敗にすると、上限なのに停止 halted になる）
       const limit = limitOf(e);
-      const until = limit ? host.botSlots.limited({ ...slot, resetsAt: limit.resetsAt, window: limit.window }) : null;
-      if (until != null) return { limited: { until } };
-      throw e;
+      if (!limit) throw e;
+      return { limited: { until: host.botSlots.limited({ ...slot, resetsAt: limit.resetsAt, window: limit.window }) } };
     }
     const result = finishCall(out);
     host.botSlots.passed(slot);
@@ -809,7 +832,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     return { text: out.text, sessionId: `internal:${out.callId}` };
   }
 
-  /** 枠を 1 つに決めた呼び出し（設定の接続先・owner が無いとき・host.botSlots が無いとき）。切り替えない */
+  /** 枠を 1 つに決めた呼び出し（設定の接続先・owner が無いとき・host.botSlots が無いとき）。切り替えない。上限は `learner turn: limited` にそろえる */
   async function askFixed(prompt, prefs, guard = null, kind = 'learner', billing = null) {
     const backendId = prefs.memoryLearnBackend || prefs.backend || host.listBackends()[0]?.id;
     const backend = host.getBackend(backendId);
@@ -825,7 +848,17 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     // 解決の await 中に OFF・停止・世代替わりがあり得る。呼ぶ直前に確かめ、止まっていたら新しい AI 呼び出しへは進まない（中止は失敗・halt にしない）
     if (guard && !(await guard())) throw stopped();
     // 内部呼出し（Issue #180。会話も接続先の履歴も作らない。分離できない backend では INTERNAL_UNAVAILABLE が飛ぶ → 理由付きで停止）
-    return finishCall(await host.internalCall({ kind, backend, prompt, model, effort, mode, cwd, locale: locale(), ...(billing ? { billing } : {}) }));
+    let out;
+    try {
+      out = await host.internalCall({ kind, backend, prompt, model, effort, mode, cwd, locale: locale(), ...(billing ? { billing } : {}) });
+    } catch (e) {
+      // 上限の印（backendLimit）は、候補を切り替えるとき（askSlot）と同じ見分けで上限の一時エラーにそろえる。
+      // 生の文のまま投げると許可リストに当たらず、1 回で停止（halted）になり、上限が戻っても走らなかった
+      const limit = limitOf(e);
+      if (limit) throw limitedError(limit.resetsAt);
+      throw e;
+    }
+    return finishCall(out);
   }
 
   // mayWrite: 各書き込みの直前に確かめる（OFF→ON が短時間にあっても、OFF 前の世代の AI 結果を書かない）
@@ -1094,17 +1127,29 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
   }
 
   /** 失敗の記録（learner・エピソード共通の停止状態）。許可リストの一時エラーだけ有限再試行、それ以外は 1 回で halted。
+   *  使用量の上限（LIMITED）は回数を使い切っても halted にせず、解除の時刻の後か次の晩に試し直す（上限は待てば戻る）。
    *  gen は止まった実行の世代（再有効化＝今の世代との違いで見る） */
   async function recordFailure(e, gen = null) {
     const message = String(e?.message ?? e).slice(0, ERROR_MAX);
-    const count = (state.status.failure?.count ?? 0) + 1;
+    const limited = message === LIMITED;
+    // 上限とほかの一時エラーは別に数える（上限が続いた後の 1 回の形の失敗で、すぐ止めない）
+    const previous = state.status.failure;
+    const count = (previous && Boolean(previous.limited) === limited ? previous.count ?? 0 : 0) + 1;
     const at = now();
     // 停止は、止まった実行の世代（gen）ごと持つ。時刻でなく世代で見るので、同じ瞬間の ON→失敗（from > halted.at）を
     // 「再有効化」と誤認して勝手に解除することも、時計の後戻りでラッチが外れることもない
-    const halted = !TRANSIENT.test(message) || count >= MAX_FAILURES ? { at, message, gen } : null;
+    const halted = !TRANSIENT.test(message) || (!limited && count >= MAX_FAILURES) ? { at, message, gen } : null;
     const alreadyHalted = Boolean(state.status.halted);
+    let retryAt = at + retryDelay(count);
+    if (limited) {
+      const resetsAt = limitOf(e)?.resetsAt;
+      const reset = Number.isFinite(resetsAt) && resetsAt > at ? resetsAt : null;
+      // 回数のうちは間隔を空けて（解除の時刻が分かればその後に）。使い切ったら、解除の時刻か、分からなければ次の晩
+      retryAt = count < MAX_FAILURES ? Math.max(retryAt, reset ?? 0)
+        : reset ?? nextFireAt({ kind: 'daily', at: cleanTime((await readPrefs().catch(() => ({}))).memoryLearnAt) }, at);
+    }
     state.status = { ...state.status,
-      failure: halted ? null : { at, message, count, retryAt: at + retryDelay(count) },
+      failure: halted ? null : { at, message, count, retryAt, ...(limited ? { limited: true } : {}) },
       // 停止はラッチ。別経路で既に止まっている間に来た遅い一時エラーで halted を null に戻さない
       halted: halted ?? state.status.halted ?? null };
     await save().catch((err) => log('could not save status:', err.message));
@@ -1161,7 +1206,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       const prefs = await readPrefs();
       const gen = genOf(prefs);
       if (gen === null) return { skipped: 'off' };   // 明示の「今すぐ」も OFF をすり抜けない
-      if (state.status.halted) return { skipped: 'halted' };   // scoped・エピソードの自動経路もここを通るので、停止ラッチはここでも止める（解除は learnNow・再有効化だけ）
+      if (state.status.halted) return { skipped: 'halted' };   // scoped・エピソードの自動経路もここを通るので、停止ラッチはここでも止める（解除は learnNow・再有効化と、runIfDue が解く前の版の上限の停止だけ）
       // 予定の回の lastRunAt は始めた時刻（走っている間に更新された会話・後へ回した会話を、次の回で読み落とさない）
       const startedAt = now();
       const runId = crypto.randomUUID();
@@ -1431,10 +1476,16 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const prefs = await readPrefs();
     // 再有効化（OFF→ON）で stopped を解除する（今の世代が止まった実行の世代と違う＝止まった後に ON にし直した）。
     // 時刻ではなく世代で見るので、同じ瞬間の ON→失敗を再有効化と誤認しない。halted.gen の無い古い保存は、
-    // 何かの世代で有効なら解除と同じ扱い（従来どおり再有効化で戻す）。保存に失敗したら実行には進まない。メモリ上の状態も戻す
-    if (state.status.halted && autoLearnAllowed(prefs) && genOf(prefs) !== state.status.halted.gen) {
+    // 何かの世代で有効なら解除と同じ扱い（従来どおり再有効化で戻す）。保存に失敗したら実行には進まない。メモリ上の状態も戻す。
+    // 使用量の上限で立った停止（limitHalt。前の版のもの）も、ここで解く。止まった時刻から RETRY_MAX_MS 空けた上限の一時エラーに
+    // 置き換え、その後に普段どおり走る（止まってすぐ解いて呼び直し、上限の間に何度も呼ばない）。まだ上限なら上限の一時エラーとして試し直す
+    const halt = state.status.halted;
+    if (halt && autoLearnAllowed(prefs) && (genOf(prefs) !== halt.gen || limitHalt(halt))) {
       const before = state.status;
-      state.status = { ...state.status, halted: null, failure: null };
+      const haltAt = Number.isFinite(halt.at) ? halt.at : now();
+      const failure = genOf(prefs) === halt.gen
+        ? { at: haltAt, message: LIMITED, count: 1, retryAt: haltAt + RETRY_MAX_MS, limited: true } : null;
+      state.status = { ...state.status, halted: null, failure };
       try { await save(); } catch (e) { state.status = before; throw e; }
       clearHaltNotice();
     }

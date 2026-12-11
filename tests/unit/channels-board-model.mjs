@@ -1,6 +1,6 @@
 // チャンネルのボードの、画面を持たない判定: 列の並び・スレッドの振り分けと順・印・状態の並べ替えの行き先・表示の記憶。
 // 描画・掴んで動かす・縦の一覧・記憶の読み直しは tests/browser/channels-board.mjs（実ブラウザー）。
-import { boardGroups, rowMark, strongestMark, moveTarget } from '../../web/channels/board-model.mjs';
+import { boardGroups, moveTarget } from '../../web/channels/board-model.mjs';
 import { readChannelView, writeChannelView, layoutOf, nextFold, CHANNEL_VIEW_KEY } from '../../web/channels/channel-view-prefs.mjs';
 
 export const name = 'channels-board-model';
@@ -25,9 +25,15 @@ export default function (t) {
   t.ok('組に無い状態の id は状態なしへ。列の中は最後の動きの新しい順', g[0].cards.map((c) => c.threadId).join() === 'd,c' && g[1].cards.map((c) => c.threadId).join() === 'b,a');
   t.ok('作業場所はチャンネルと違うときだけ出す', g[1].cards[1].cwd === 'D:/x' && g[3].cards[0].cwd === '');
   t.ok('状態の絵文字を列に持つ', g[1].icon === '🔥' && !('icon' in g[2]));
-  t.ok('印: あなた待ち > 作業中 > 未読（live の待ちも待ち）', rowMark(rows[2]) === 'waiting' && rowMark(rows[1]) === 'working' && rowMark(rows[0]) === 'unread' && rowMark(rows[3]) === '');
-  t.ok('列の印は一番強いもの。アーカイブは出さない', g[0].mark === 'waiting' && g[1].mark === 'working' && g[2].mark === '' && g[3].mark === '');
-  t.ok('strongestMark は空なら空', strongestMark([]) === '' && strongestMark(['unread', '']) === 'unread');
+  const kindOf = (id) => g.flatMap((x) => x.cards).find((c) => c.threadId === id).mark;
+  t.ok('印は脇の行と同じ状態: あなた待ち > 作業中 > 未読（live の待ちも待ち）',
+    kindOf('c').kind === 'waiting' && kindOf('b').kind === 'running' && kindOf('a').kind === 'unread' && kindOf('d').kind === null);
+  t.ok('列の印は脇のチャンネルの行と同じまとめ方（待ちの数と、待ちが隠さない動き）。アーカイブは出さない',
+    g[0].mark.waitingCount === 1 && g[1].mark.activityKind === 'running' && g[1].mark.unread && g[2].mark.kind === null && g[3].mark === null);
+  const failed = boardGroups({ rows: [{ threadId: 'f', statusId: '', state: 'failed' }], statuses: [] })[0];
+  t.ok('最後のターンの失敗は注意の印（止まったと同じ形）', failed.cards[0].mark.kind === 'stopped' && failed.cards[0].mark.stopped.failed && failed.mark.stopped.failed);
+  const marked = boardGroups({ rows, statuses, markOf: (r) => ({ kind: r.threadId === 'a' ? 'behind' : null }) });
+  t.ok('印の状態は呼ぶ側が渡せる（走っている会話の集合を見る）', marked[1].cards[1].mark.kind === 'behind' && marked[1].cards[0].mark.kind === null);
 
   const order = [{ id: 'x' }, { id: 'y' }, { id: 'z' }];
   t.ok('左へ: 1 つ前の状態の前に置く', moveTarget(order, 'y', -1) === 'x' && moveTarget(order, 'z', -1) === 'y');
