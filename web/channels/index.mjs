@@ -76,6 +76,20 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   // 予定の全件（schedule.json の kind: 'send' と 'post'）。client の schedules の出来事のたびに入れ替わる。スレッドの入力欄の上の行が host.schedules() で読む
   let scheduleEntries = [];
   host.schedules = () => scheduleEntries;
+  // ほかのホストの面の会話の行は手元の一覧に無い。行を足してもらう口（手元の一覧を読み直す）は、手元の面でだけ使う
+  const ensureListRowsBase = host.ensureListRows;
+  if (typeof ensureListRowsBase === 'function') {
+    host.ensureListRows = (ids) => (viewHostId && viewHostId !== 'local' ? Promise.resolve(false) : ensureListRowsBase(ids));
+  }
+  // ToDo（スレッド・DM の頭、bot のページ）: ほかのホストの面なら、読み書き・作った会話を開く先をそのホストにする（呼んだ時の面で決める）
+  const todoBase = host.todo;
+  if (typeof todoBase === 'function') {
+    host.todo = (o) => todoBase({
+      ...o,
+      hostId: () => (viewHostId && viewHostId !== 'local' ? viewHostId : null),
+      invokeOn: (hostId, op, args) => host.invokeOn(hostId, op, args),
+    });
+  }
   const controller = new AbortController();
   const { signal } = controller;
   const parts = [];
@@ -533,20 +547,29 @@ export function mountClientChannels(ports) {
     },
     openSidebar: () => setSidebar(true),
     // ToDo（スレッド・DM の頭。web/channels/thread.mjs・feed.mjs）: Chats の会話と同じ部品を、頭・面・入口だけ替えて作る。道具は後から読む（この下の定義より先に呼ばれるので、関数で包む）
+    // o.hostId() … ほかのホストの面ならそのホストの id（手元なら null）。o.invokeOn(hostId, op, args) … そのホストへ送る口（setupChannels が足す）
     todo: (o) => {
+      const remoteHost = () => o.hostId?.() ?? null;
       const inst = createSessionTodo({
         mountControls: mountTodoControls, mountRow: mountTodoRow, createMenu: createTodoMenu, mountCanvas: mountTodoCanvas, mountTabs: mountTodoTabs, mountPage: mountTodoPage, mountEdges: mountTodoEdges, mountMap: mountTodoMap, mountStack: mountTodoStack,
         // 作った会話（ページの「作った会話」・bot の行の「スレッド名 ↗」）: bot のスレッドの会話はそのスレッドへ、それ以外は Chats の会話を開く
         // 一覧を閉じて一部だけ読んでいる間は、行が無いと bot のスレッドの会話を Chats で開いてしまうので、先に行を足してもらう
+        // ほかのホストの面では、手元の一覧（行・名前）を読まず、そのホストの会話として開く
         openSession: async (sessionId) => {
+          const at = remoteHost();
+          if (at) return nativeNavigation.open({ sessionId, hostId: at });
           if (!state.sessions?.some(s => s.id === sessionId)) await ensureListRows([sessionId]);
           const bot = state.sessions?.find(s => s.id === sessionId)?.bot;
           return nativeNavigation.open(bot?.channelId ? { channelId: bot.channelId, ...(bot.threadId ? { threadId: bot.threadId } : {}) } : { sessionId });
         },
-        sessionTitle: (sessionId) => originTitle(state, sessionId),
-        ensureRows: ensureListRows,
+        sessionTitle: (sessionId) => (remoteHost() ? '' : originTitle(state, sessionId)),
+        ensureRows: (ids) => (remoteHost() ? Promise.resolve(false) : ensureListRows(ids)),
         ...o,
-        invoke: conversationSupport.invoke, login: conversationSupport.plusLogin, notify, labelOf, logo: (backend) => backendLogo(backend, ''),
+        invoke: (op, args) => {
+          const at = remoteHost();
+          return at && o.invokeOn ? o.invokeOn(at, op, args) : conversationSupport.invoke(op, args);
+        },
+        login: conversationSupport.plusLogin, notify, labelOf, logo: (backend) => backendLogo(backend, ''),
         // 要素の無い呼び出しは Chats の今の会話に落ちるので、右クリックのメニューと同じく ToDo が開いている会話を渡す
         openLink: (link) => (link.kind === 'url' ? openExternalLink(link.url) : filePreview.open({ path: link.path, line: null }, null, { sessionId: inst.sessionId() ?? undefined })),
         linkMenu: (x, y, link, missing) => filePreview.menu(x, y, { path: link.path, kind: link.kind === 'dir' ? 'directory' : 'file', sessionId: inst.sessionId(), missing }),

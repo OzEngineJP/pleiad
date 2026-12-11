@@ -372,6 +372,60 @@ export default async function (t) {
         && !/host\.navigate\(\{\s*kind:\s*'channel'/.test(botPageSrc)
         && (botPageSrc.match(/navigateHere \?\? host\.navigate\)\(\{/g) ?? []).length === 2,
         [feedSrc.match(/host\.navigate[^;]*/g), botPageSrc.match(/host\.navigate[^;]*/g)].flat().join(' | '));
+
+      // ToDo（スレッド・DM の頭、bot のページ）。ほかのホストの面なら、一覧・更新はそのホストへ送り、手元の一覧（行）を読み直さない。
+      // 送り先を添えないと、手元の PC の同じ会話の id の ToDo（無いか別物）が出る
+      let todoHost = null;
+      const todoOpts = [];
+      const todoLocal = [], todoRemote = [], todoEnsured = [];
+      const uiTodo = setupChannels({
+        invoke: async (op, args) => { todoLocal.push({ op, args }); return {}; },
+        invokeOn: async (hostId, op, args) => { todoRemote.push({ hostId, op, args }); return {}; },
+        ensureListRows: (ids) => { todoEnsured.push(ids); return Promise.resolve(true); },
+        todo: (o) => { todoOpts.push(o); return { load() {}, onEvent() {} }; },
+        createDeleteConfirmation: (h) => { todoHost = h; return {}; },
+        createBotPage: () => ({}),
+        noteView() {},
+        onOpenView() {},
+        openSidebar() {},
+        navigate() {},
+        side: {},
+        state: { sessions: [], backends: [] },
+      }, { legacyEvents: false });
+      todoLocal.length = 0;
+      todoHost.todo({ sessionId: () => 's-1' });
+      const todoO = todoOpts[0];
+      await uiTodo.show({ kind: 'channel', id: 'c-b', hostId: 'host-b' });
+      const remoteAt = todoO?.hostId?.();
+      if (remoteAt) await todoO.invokeOn(remoteAt, 'todos.list', { sessionId: 's-b' });
+      const remoteEnsure = await todoHost.ensureListRows(['s-b']);
+      await uiTodo.show({ kind: 'channel', id: 'c-local' });
+      const localAt = todoO?.hostId?.();
+      const localEnsure = await todoHost.ensureListRows(['s-local']);
+      uiTodo.dispose();
+      t.ok('ほかのホストの面の ToDo は、そのホストを知って読み書きをそのホストへ送り、手元の一覧を読み直さない。手元の面は今までどおり',
+        remoteAt === 'host-b' && localAt === null
+        && todoRemote.length === 1 && todoRemote[0].hostId === 'host-b' && todoRemote[0].op === 'todos.list'
+        && !todoLocal.some((c) => c.op === 'todos.list')
+        && remoteEnsure === false && localEnsure === true
+        && todoEnsured.length === 1 && todoEnsured[0][0] === 's-local',
+        JSON.stringify({ remoteAt, localAt, todoRemote, todoLocal, todoEnsured, remoteEnsure, localEnsure }));
+      // ToDo の部品を作る所（mountClientChannels の todo）: ほかのホストの面なら invokeOn で送り、作った会話もそのホストの会話として開く。
+      // 手元の一覧の名前・行は読まない
+      const indexSrc = read('web/channels/index.mjs');
+      const todoSvc = indexSrc.slice(indexSrc.indexOf('    todo: (o) => {'), indexSrc.indexOf('return inst;', indexSrc.indexOf('    todo: (o) => {')));
+      t.ok('ToDo の部品は、ほかのホストの面では invokeOn でそのホストへ送り、作った会話をそのホストの会話として開き、手元の一覧の名前・行を読まない',
+        /invoke: \(op, args\) => \{[^}]*o\.invokeOn\(at, op, args\)/.test(todoSvc)
+        && /if \(at\) return nativeNavigation\.open\(\{ sessionId, hostId: at \}\)/.test(todoSvc)
+        && /sessionTitle: \(sessionId\) => \(remoteHost\(\) \? '' :/.test(todoSvc)
+        && /ensureRows: \(ids\) => \(remoteHost\(\) \? Promise\.resolve\(false\) :/.test(todoSvc)
+        // invoke は ...o の後に置く（o の invoke で上書きされない）
+        && todoSvc.indexOf('...o,') < todoSvc.indexOf('invoke: (op, args)'),
+        todoSvc.slice(0, 400));
+      const threadTodoSrc = read('web/channels/thread.mjs');
+      t.ok('スレッドの頭の ToDo の「この会話か」は、ほかのホストの面では手元の一覧ではなくスレッドの記録の会話で見る',
+        /isHere: \(sessionId\) => \{\s*(?:\/\/[^\n]*\n\s*)?if \(host\.viewHostId\?\.\(\)\) return Object\.values\(S\.thread\?\.sessions \?\? \{\}\)\.includes\(sessionId\)/.test(threadTodoSrc),
+        threadTodoSrc.match(/isHere: [^\n]*\n[^\n]*\n[^\n]*/)?.[0]);
     } finally {
       globalThis.document = prevDoc;
       if (prevLoc === undefined) delete globalThis.location; else globalThis.location = prevLoc;
