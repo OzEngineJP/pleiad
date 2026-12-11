@@ -2720,7 +2720,12 @@
       "open": "{{name}} の発言へ移る（{{place}}）",
       "image": "画像",
       "thread": "{{channel}} のスレッド",
-      "you": "あなた"
+      "you": "あなた",
+      "pageDeleted": "元のページは削除されました",
+      "pageNoAccess": "見る権限が無いページです",
+      "pageOtherPleiad": "別の Pleiad のページ",
+      "pageElsewhere": "別のワークスペースのページ",
+      "openPage": "{{name}} を開く（{{place}}）"
     },
     "resend": {
       "group": "編集中",

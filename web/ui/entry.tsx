@@ -994,6 +994,36 @@ export function mountStorageBanner(host: HTMLElement, store: Store) {
   createRoot(host).render(<ChatStorageBanner store={store} />);
 }
 
+/**
+ * 会話の中のページのリンクのカード（web/message-refs.mjs）が、ページの画面と同じ client でページ 1 つを読む。
+ * place: この PC（'pc'）か Plus（'plus'）。この PC のページを持たない画面（Plus のブラウザー版）では NOT_HERE で断る
+ */
+async function linkedClient(place: 'pc' | 'plus') {
+  if (!loadWorkspaceClient) throw Object.assign(new Error('The pages are not registered'), { code: 'NOT_READY' });
+  const client = await loadWorkspaceClient();
+  if (place === 'pc' && !client.places) throw Object.assign(new Error('This screen has no pages of this PC'), { code: 'NOT_HERE' });
+  return client;
+}
+
+export async function readLinkedPage(id: string, place: 'pc' | 'plus') {
+  const client = await linkedClient(place);
+  return client.request('getPage', client.places ? { id, place } : { id });
+}
+
+export async function readLinkedAttachment(id: string, pageId: string, place: 'pc' | 'plus') {
+  const client = await linkedClient(place);
+  return client.request('getAttachment', client.places ? { id, pageId, place } : { id, pageId });
+}
+
+/** ページの画面が今開いている Plus のワークスペースの id（分からない・Plus の一覧でない（この PC だけの一覧）ときは null） */
+export async function currentPagesWorkspace(): Promise<string | null> {
+  if (!loadWorkspaceClient) return null;
+  const client = await loadWorkspaceClient();
+  await client.workspaces?.ready();
+  const state = client.workspaces?.getState();
+  return state?.status === 'ready' && !state.local ? state.current ?? null : null;
+}
+
 /** Plus の設定でワークスペースの名前や削除予定が変わったとき、左の列と設定の見出しのワークスペース一覧を読み直す */
 export function refreshWorkspaces() {
   void loadWorkspaceClient?.().then(client => client.workspaces?.refresh(), () => {});

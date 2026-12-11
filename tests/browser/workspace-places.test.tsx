@@ -306,6 +306,34 @@ test('with write access the ⋯ menu offers delete (and share on a Plus page), s
   expect(screen.queryByRole('menuitem', { name: 'workspacePages.sharing.title' })).toBeNull();
 });
 
+test('a page of this PC opened by its address before the list was read waits for the list and is asked of this PC, not refused by Plus', async () => {
+  let listed!: () => void;
+  const listing = new Promise<void>(resolve => { listed = resolve; });
+  const request = vi.fn(async (operation: string, input: Record<string, unknown> = {}) => {
+    if (operation === 'capabilities' || operation === 'listComments') return [];
+    if (operation === 'defaultPlace') return { value: null };
+    if (operation === 'listPages') {
+      // The app was just started on the page's link: the list answers after the page was asked for
+      await listing;
+      return input.place === 'pc' ? [page('pc-1', 'メモ（この PC）')] : [page('plus-1', 'Plus のページ')];
+    }
+    if (operation === 'getPage') {
+      // Without a place the host asks Plus, which does not have this PC's page
+      if (input.place !== 'pc' || input.id !== 'pc-1') throw refuse('FORBIDDEN');
+      return { ...page('pc-1', 'メモ（この PC）'), blocks: [{ type: 'paragraph', attrs: { blockId: 'b1' }, content: [{ type: 'text', text: '本文' }] }] };
+    }
+    throw new Error(`unexpected ${operation}`);
+  });
+  const store = createPagesStore({ request, places: true } as unknown as WorkspaceClient);
+  const opened = store.openPage('pc-1');
+  void store.loadTree();
+  listed();
+  await opened;
+  expect(store.getState().errors['pc-1']).toBeUndefined();
+  expect(store.getState().docs['pc-1']?.title).toBe('メモ（この PC）');
+  expect(request.mock.calls.filter(([operation]) => operation === 'getPage').map(([, input]) => input?.place)).toEqual(['pc']);
+});
+
 test('signed out, the new page goes to this PC without asking', async () => {
   const { request } = await mount('loggedOut');
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'workspacePages.pages.create' })); });

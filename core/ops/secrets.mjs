@@ -24,6 +24,15 @@ const sites = z.array(z.string().min(1).max(300)).max(MAX_SITES);
 const agentOf = (ctx) => ctx.principal?.by === 'agent';
 const byOf = (ctx) => (agentOf(ctx) ? 'ai' : 'human');
 const target = (ctx, id) => (id.startsWith('key-') ? ctx.secrets.keyUse(id) : ctx.secrets.store.known(id));
+/**
+ * 宣言した PC の組織ワークスペースの会話の AI は、そのワークスペースに登録した項目（id）だけを扱える（一覧・ターンの環境変数・fill_secret と同じ絞り）。
+ * 登録外の id は、有るかどうかを漏らさないよう「無い」と同じ NOT_FOUND で断る（承認カードを出す前にも、実行の直前にも呼ぶ）。画面（人）の呼び出しは絞らない
+ */
+const refuseUnregistered = async (ctx, id) => {
+  if (!agentOf(ctx) || !id) return;
+  const only = (await ctx.sharedSecretsOnly?.(ctx.actor?.sessionId)) ?? null;
+  if (only && !only.has(id)) throw new SecretsError('NOT_FOUND');
+};
 /** AI がアカウントの層の項目に触れるのを、承認カードを出す前に断る（本体も by: 'ai' で断る。二重の歯止め） */
 const refuseAccount = (ctx, id) => {
   if (agentOf(ctx) && id && !id.startsWith('key-') && ctx.secrets.store.known(id)?.layer === 'account') throw new SecretsError('ACCOUNT_ITEM');
@@ -135,6 +144,7 @@ export const secretOps = [
     }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['secrets', 'set-variable'] } },
     handler: (ctx, { id, name, value, scope: s, note }) => mapped(async () => {
+      await refuseUnregistered(ctx, id);
       refuseAccount(ctx, id);
       const envValue = { name, scope: s ?? 'all' };
       if (!id) {
@@ -164,6 +174,7 @@ export const secretOps = [
     }),
     riskOf: async (ctx, args) => {
       await mapped(async () => {
+        await refuseUnregistered(ctx, args.id);
         refuseAccount(ctx, args.id);
         // 名前がほかの層の項目を隠す変更は、承認しても本体が断るので、カードを出す前に断る
         if (agentOf(ctx) && args.env) await ctx.secrets.store.checkAiEnv(args.env, { id: args.id });
@@ -181,6 +192,7 @@ export const secretOps = [
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['secrets', 'set-uses'] } },
     handler: (ctx, { id, env: nextEnv, sites: nextSites, note }) => mapped(async () => {
+      await refuseUnregistered(ctx, id);
       if (id.startsWith('key-')) {
         const r = await ctx.secrets.store.setKeyUse(id, { ...(nextEnv !== undefined ? { env: nextEnv } : {}), ...(note !== undefined ? { note } : {}) }, { by: byOf(ctx) });
         return { id, env: r.use?.env ?? null };
@@ -197,6 +209,7 @@ export const secretOps = [
     riskReason: 'Deleting a variable (a non-secret value shown on screen) can be undone by setting it again. Deleting a secret, a password or a login cannot be undone without a person entering the value again, so riskOf raises it to guarded',
     input: z.object({ id: z.string().min(1).max(40).describe(D('delete', 'id')), reason: z.string().max(500).optional().describe(D('delete', 'reason')) }),
     riskOf: (ctx, { id }) => mapped(async () => {
+      await refuseUnregistered(ctx, id);
       refuseAccount(ctx, id);
       return agentOf(ctx) && ctx.secrets.store.known(id)?.kind !== 'var' ? 'guarded' : 'write';
     }),
@@ -205,7 +218,7 @@ export const secretOps = [
       return { before: item ? { id: item.id, updatedAt: item.updatedAt } : null, rows: [{ path: 'item', before: item?.label ?? id, after: null }] };
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['secrets', 'delete'], positional: ['id'] } },
-    handler: (ctx, { id }) => mapped(async () => { await ctx.secrets.store.remove(id, { by: byOf(ctx) }); return { id, deleted: true }; }),
+    handler: (ctx, { id }) => mapped(async () => { await refuseUnregistered(ctx, id); await ctx.secrets.store.remove(id, { by: byOf(ctx) }); return { id, deleted: true }; }),
   }),
 
   // AI が自分で作った値（サービスに作ったアカウントのパスワードなど）。人の項目の値は替えられない
@@ -226,6 +239,7 @@ export const secretOps = [
       reason: z.string().max(500).optional().describe(D('create', 'reason')),
     }),
     riskOf: (ctx, { id, env: e }) => mapped(async () => {
+      await refuseUnregistered(ctx, id);
       refuseAccount(ctx, id);
       // 新しく作る値の名前が、アカウントの層の同じ名前を隠すなら、カードを出さずに断る（承認しても作れない）
       if (agentOf(ctx) && !id && e) await ctx.secrets.store.checkAiEnv(e);
@@ -244,6 +258,7 @@ export const secretOps = [
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['secrets', 'create'] } },
     handler: (ctx, { id, kind, label, value, username, password, sites: s, env: e, note }) => mapped(async () => {
       if (id) {
+        await refuseUnregistered(ctx, id);
         const item = ctx.secrets.store.known(id);
         if (!item) throw new SecretsError('NOT_FOUND');
         if (item.by !== 'ai') throw new SecretsError('HUMAN_ITEM');

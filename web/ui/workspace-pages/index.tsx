@@ -9,6 +9,7 @@ import { deleteWithUndo, type Notice } from './delete-page';
 import { structureAllowed, usePagesCapabilities } from './database/capabilities';
 import { PageEditor, type EditorOptions, type RowPage } from './editor/PageEditor';
 import { PageLoading } from './PageLoading';
+import { BackToChat } from './BackToChat';
 import { createPagesStore, retryable, type PagesStore, type SyncState } from './pages-store';
 import { StorageBanner } from '../storage/StorageBanner';
 import { PageTree } from './tree/PageTree';
@@ -64,7 +65,7 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   const readOnlyUntil = expiredPersonal && !withoutContract
     ? fmt.dateTime(currentWorkspace?.deleteAt ?? '', { month: 'long', day: 'numeric' }) : undefined;
   if (!doc) return error
-    ? <>{listOpener && <header className="wp-top">{listOpener}</header>}<div className="wp-empty" role="alert">{error} {canRetry && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</div></>
+    ? <>{listOpener && <header className="wp-top">{listOpener}<BackToChat /></header>}<div className="wp-empty" role="alert">{error} {canRetry && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</div></>
     : <PageLoading listOpener={listOpener} title={listed ? pageName(listed) : undefined} storage={options.storage} />;
   // Everyone who can open the page can open the dialog: with full access it changes the sharing, otherwise it shows their own permission
   const onShare = sharing && !onPc && !expiredPersonal && (doc.access ?? 0) >= 1 ? () => setShare(true) : undefined;

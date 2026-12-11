@@ -1,8 +1,9 @@
 // 発言へのリンク（web/message-link.mjs・web/message-refs.mjs・web/frame-routes.mjs）: 作り方・読み方・短い住所・カードにするかの判定・
 // 同じ PC のループバック・Plus のワークスペース・引けない古い返信の札。
 import { isDeepStrictEqual } from 'node:util';
-import { configureMessageRefs, messageLink, parseMessageLink, shortAddress, MAX_CARDS, resolveMessageRef, resolvePlace } from '../../web/message-refs.mjs';
-import { isLoopback } from '../../web/message-link.mjs';
+import { configureMessageRefs, messageLink, parseMessageLink, shortAddress, MAX_CARDS, resolveMessageRef, resolvePlace,
+  pagePeek, cachedMessageRef, openMessageRef, getReturn, setReturn, noteRoute, backToChat } from '../../web/message-refs.mjs';
+import { absoluteAppLink, isAppLink, isLoopback } from '../../web/message-link.mjs';
 import { frameMessageTarget, readFrameRoute } from '../../web/frame-routes.mjs';
 import { renderMarkdown } from '../../web/md-render.mjs';
 
@@ -43,8 +44,10 @@ export default async function (t) {
   t.ok('チャンネルだけのリンクはカードにしない・スレッドならカードにする',
     parseMessageLink(ORIGIN + '/#pleiad/channels/channel/ch-1', ORIGIN)?.card === false
     && parseMessageLink(ORIGIN + '/#pleiad/channels/channel/ch-1/th-1', ORIGIN)?.card === true);
-  t.ok('Pleiad の住所でないものは読まない', ['https://example.com/', 'https://example.com/#pleiad/pages/x', 'mailto:a@example.com', 'not a url']
+  t.ok('Pleiad の住所でないものは読まない', ['https://example.com/', 'https://example.com/#pleiad/nope', 'mailto:a@example.com', 'not a url']
     .every((href) => parseMessageLink(href, ORIGIN) === null));
+  const farPage = parseMessageLink('https://example.com/#pleiad/pages/x', ORIGIN);
+  t.ok('別の origin のページのリンクは「別の Pleiad のページ」として読む（here: false）', farPage?.pageId === 'x' && farPage.here === false, JSON.stringify(farPage));
   t.ok('カードは 1 つの発言に 3 つまで', MAX_CARDS === 3);
 
   // ---- 同じ PC のループバック（localhost・127.x・::1）どうしは同じ Pleiad
@@ -158,4 +161,190 @@ export default async function (t) {
     inCard.includes('<strong>原因</strong>') && /<code[^>]*>x<\/code>/.test(inCard) && (inCard.match(/<li>/g) ?? []).length === 2, inCard);
   t.ok('カードの本文の発言へのリンクは行き先の名前の札にする', inCard.includes(`<msg-ref-name data-href="${thread}"`), inCard);
   t.ok('カードの本文にはカードの置き場を作らない（入れ子にしない）', !inCard.includes('<msg-ref-card') && !inCard.includes('<!--msgref'), inCard);
+
+  await pageLinks(t);
+}
+
+const text = (s) => ({ type: 'text', text: s });
+const para = (s) => ({ type: 'paragraph', content: [text(s)] });
+const item = (s) => ({ type: 'listItem', content: [para(s)] });
+const LOCAL_VIEW = () => ({ hostId: 'local', sessionId: null });
+
+/** ページへのリンク（#pleiad/pages/<id>）: カードにし、画面に映ったらページの頭を読み、押すとアプリの中で開く */
+async function pageLinks(t) {
+  configureMessageRefs({ local: () => true, workspace: () => null, viewHost: LOCAL_VIEW });
+
+  // ---- 読み方
+  const pageRef = parseMessageLink(ORIGIN + '/#pleiad/pages/pg-1', ORIGIN);
+  t.ok('ページのリンクはカードにする（ページの id・この Pleiad・ほかの PC 経由でない）',
+    pageRef?.pageId === 'pg-1' && pageRef.blockId === null && pageRef.card === true && pageRef.here === true && !pageRef.via, JSON.stringify(pageRef));
+  t.ok('段落へのリンクは段落の id も読む', parseMessageLink(ORIGIN + '/#pleiad/pages/pg-1/blk-9', ORIGIN)?.blockId === 'blk-9');
+  const plusPage = parseMessageLink('https://plus.example/app/?workspace=tenant-a#pleiad/pages/pg-1', 'https://plus.example');
+  t.ok('Plus のページのリンクはワークスペースを持ち、鍵がこの PC の同じ id のページと違う', plusPage?.workspace === 'tenant-a' && plusPage.key !== pageRef.key);
+
+  // ---- AI が書く相対のリンク（#pleiad/…）
+  t.ok('今の Pleiad の中への相対のリンクを見分ける', ['#pleiad/pages/x', '?workspace=w#pleiad/pages/x', '#pleiad/chats/s'].every(isAppLink)
+    && !['https://a.example/#pleiad/pages/x', '#other', 'pages/x', ''].some(isAppLink));
+  const tokenLoc = { origin: ORIGIN, pathname: '/app/', search: '?token=secret' };
+  t.ok('相対のリンクを今の住所で URL にし、今の ?token= は写さない', absoluteAppLink('#pleiad/pages/x', tokenLoc) === ORIGIN + '/app/#pleiad/pages/x',
+    String(absoluteAppLink('#pleiad/pages/x', tokenLoc)));
+  t.ok('リンクの ?workspace= は残す', absoluteAppLink('?workspace=w#pleiad/pages/x', tokenLoc) === ORIGIN + '/app/?workspace=w#pleiad/pages/x');
+  t.ok('アプリの中へのリンクでなければ URL にしない', absoluteAppLink('https://example.com/', tokenLoc) === null && absoluteAppLink('#pleiad/pages/x', undefined) === null);
+
+  const hadLocation = Object.prototype.hasOwnProperty.call(globalThis, 'location');
+  const savedLocation = globalThis.location;
+  globalThis.location = tokenLoc;
+  try {
+    const named = renderMarkdown('資料: [設計メモ](#pleiad/pages/pg-1)', { refs: true });
+    t.ok('相対のページのリンクにカードを付け、カードは今の住所の URL で引く（?token= は写さない）',
+      named.includes(`<msg-ref-card data-href="${ORIGIN}/app/#pleiad/pages/pg-1"`) && !named.includes('token='), named);
+    t.ok('リンクの href は書かれたまま（相対）', named.includes('href="#pleiad/pages/pg-1"'), named);
+    const bare = renderMarkdown('[#pleiad/pages/pg-2](#pleiad/pages/pg-2)', { refs: true });
+    t.ok('名前の無いページのリンクは、ページの名前の札にする', bare.includes(`<msg-ref-name data-href="${ORIGIN}/app/#pleiad/pages/pg-2"`), bare);
+    const chatRel = renderMarkdown('[会話](#pleiad/chats/sess-1?msg=u)', { refs: true });
+    t.ok('相対の会話のリンクはカードにしない（アプリの中で開く普通のリンク）', !chatRel.includes('<msg-ref-card') && chatRel.includes('href="#pleiad/chats/sess-1?msg=u"'), chatRel);
+    const many = renderMarkdown(['a', 'b', 'c', 'd'].map((id) => `[${id}](#pleiad/pages/${id})`).join('\n'), { refs: true });
+    t.ok('ページのカードも 1 つの発言に 3 つまで', (many.match(/<msg-ref-card/g) ?? []).length === 3, many);
+  } finally {
+    if (hadLocation) globalThis.location = savedLocation;
+    else delete globalThis.location;
+  }
+
+  // ---- ページの頭（最初の数段と最初の画像）
+  const long = 'あ'.repeat(400);
+  const doc = {
+    id: 'pg-1', title: '設計メモ', kind: 'page',
+    blocks: [
+      { type: 'heading', attrs: { level: 1 }, content: [text('目的')] },
+      { type: 'paragraph', content: [] },
+      { type: 'paragraph', content: [text('一行目'), { type: 'hardBreak' }, text('二行目')] },
+      { type: 'image', attrs: { attachmentId: 'big' } },
+      { type: 'bulletList', content: [item('A'), item('B')] },
+      { type: 'orderedList', attrs: { start: 3 }, content: [item('C')] },
+      { type: 'checklistItem', attrs: { checked: true }, content: [text('済み')] },
+      { type: 'blockquote', content: [para(long)] },
+      para('7 段目は出さない'),
+      { type: 'image', attrs: { attachmentId: 'ok' } },
+    ],
+    references: { attachments: { big: { mediaType: 'image/png', size: 2_000_000 }, ok: { mediaType: 'image/png', size: 1000 } } },
+  };
+  const { peek, imageId } = pagePeek(doc);
+  t.ok('頭の数段: 見出し・段落（改行は空白）・箇条・番号（始まりの番号）・チェック・引用の中の段。空の段は飛ばし、6 段まで',
+    isDeepStrictEqual(peek.slice(0, 5), [
+      { kind: 'h', text: '目的' }, { kind: 'p', text: '一行目 二行目' }, { kind: 'ul', items: ['A', 'B'] },
+      { kind: 'ol', items: ['C'], start: 3 }, { kind: 'check', text: '済み', checked: true },
+    ]) && peek.length === 6 && peek[5].kind === 'p', JSON.stringify(peek));
+  t.ok('長い段は切る', peek[5].text.length === 281 && peek[5].text.endsWith('…'), String(peek[5]?.text?.length));
+  t.ok('右の画像は最初の使える 1 枚（大きすぎる画像は飛ばす）', imageId === 'ok', String(imageId));
+  t.ok('消えた添付・画像でない添付は右に出さない', pagePeek({ blocks: [{ type: 'image', attrs: { attachmentId: 'gone' } }, { type: 'image', attrs: { attachmentId: 'pdf' } }],
+    references: { attachments: { gone: null, pdf: { mediaType: 'application/pdf' } } } }).imageId === null);
+
+  // ---- 中身を引く（画面に映ったカードだけ。60 秒覚える）
+  const pageReads = [];
+  const thumbReads = [];
+  let flaky = true;
+  const docs = {
+    'pg-1': doc,
+    'db-1': { id: 'db-1', title: ' ', kind: 'database', blocks: [{ type: 'image', attrs: { attachmentId: 'ok' } }], references: doc.references },
+    'pg-flaky': { id: 'pg-flaky', title: 'たまに読めない', blocks: [] },
+    'pg-huge': { id: 'pg-huge', title: '大きな画像', blocks: [{ type: 'image', attrs: { attachmentId: 'huge' } }] },
+    'pg-html': { id: 'pg-html', title: '画像でない', blocks: [{ type: 'image', attrs: { attachmentId: 'html' } }] },
+  };
+  const readPage = async (at) => {
+    pageReads.push(at);
+    if (at.pageId === 'pg-deny') throw Object.assign(new Error('no'), { code: 'FORBIDDEN' });
+    if (at.pageId === 'pg-flaky' && flaky) throw Object.assign(new Error('relay'), { code: 'RELAY_TIMEOUT' });
+    const found = docs[at.pageId];
+    if (!found) throw Object.assign(new Error('nf'), { code: 'NOT_FOUND' });
+    return found;
+  };
+  const readAttachment = async (at) => {
+    thumbReads.push(at);
+    if (at.attachmentId === 'huge') return { mediaType: 'image/png', bytes: 'A'.repeat(2_000_004) };
+    if (at.attachmentId === 'html') return { mediaType: 'text/html', bytes: 'PGh0bWw+' };
+    return { mediaType: 'image/png', bytes: 'iVBOR' };
+  };
+  configureMessageRefs({ local: () => true, workspace: () => null, viewHost: LOCAL_VIEW, readPage, readAttachment, pagesWorkspace: async () => null });
+  const at = (id) => parseMessageLink(`${ORIGIN}/#pleiad/pages/${id}`, ORIGIN);
+  t.ok('引く前は覚えていない（カードは画面に映るまで待つ）', cachedMessageRef(pageRef) === undefined && pageReads.length === 0);
+  const card = await resolveMessageRef(pageRef).promise;
+  t.ok('ページのカード: 題・置き場所（この PC）・頭の数段・右の画像', card.state === 'ok' && card.page === true && card.kind === 'page' && card.name === '設計メモ'
+    && card.where === 'pc' && card.peek?.length === 6 && card.image === 'data:image/png;base64,iVBOR' && card.view === false, JSON.stringify(card));
+  t.ok('この PC から読み、画像は使える最初の 1 枚だけ読む', isDeepStrictEqual(pageReads[0], { pageId: 'pg-1', place: 'pc', hostId: 'local', sessionId: null })
+    && thumbReads.length === 1 && thumbReads[0].attachmentId === 'ok', JSON.stringify({ pageReads, thumbReads }));
+  t.ok('読んだ中身は覚え、次のカードは映るのを待たずに出す', cachedMessageRef(pageRef)?.name === '設計メモ');
+  await resolveMessageRef(at('pg-1')).promise;
+  t.ok('60 秒の間は読み直さない', pageReads.length === 1, String(pageReads.length));
+  const realNow = Date.now;
+  Date.now = () => realNow() + 61_000;
+  try {
+    t.ok('60 秒を過ぎたら覚えた中身を使わない', cachedMessageRef(pageRef) === undefined);
+    await resolveMessageRef(pageRef).promise;
+    t.ok('60 秒を過ぎたら読み直す', pageReads.length === 2, String(pageReads.length));
+  } finally {
+    Date.now = realNow;
+  }
+
+  const db = await resolveMessageRef(at('db-1')).promise;
+  t.ok('データベースは頭の行だけ（本文・画像を読まず、題が無ければ無題の名前）', db.state === 'ok' && db.kind === 'database' && db.peek.length === 0 && db.image === null
+    && db.name.trim() !== '' && thumbReads.length === 2, JSON.stringify(db));
+  t.ok('消えたページは「削除されました」の札', (await resolveMessageRef(at('pg-missing')).promise).state === 'gone');
+  t.ok('見る権限の無いページは「権限が無い」の札', (await resolveMessageRef(at('pg-deny')).promise).state === 'deny');
+  const failedPage = await resolveMessageRef(at('pg-flaky')).promise;
+  t.ok('読むのに失敗したらカードを出さず、覚えない', failedPage.state === 'none' && failedPage.retry === true && cachedMessageRef(at('pg-flaky')) === undefined, JSON.stringify(failedPage));
+  flaky = false;
+  t.ok('次に描くときに読み直す', (await resolveMessageRef(at('pg-flaky')).promise).state === 'ok');
+  const loosePage = parseMessageLink(ORIGIN.replace(':7777', ':8888') + '/#pleiad/pages/pg-missing', ORIGIN);
+  t.ok('番号の違うループバックで見つからないページは、消えたと言わず別の Pleiad の札', (await resolveMessageRef(loosePage).promise).state === 'ext');
+  t.ok('別の Pleiad のページは読みに行かない', (await resolveMessageRef(parseMessageLink('https://other.example/#pleiad/pages/pg-1', ORIGIN)).promise).state === 'ext'
+    && !pageReads.some((read) => read.pageId === 'pg-1' && read.hostId !== 'local'));
+  t.ok('大きすぎる画像・画像でない添付は右に出さない', (await resolveMessageRef(at('pg-huge')).promise).image === null
+    && (await resolveMessageRef(at('pg-html')).promise).image === null);
+
+  // ---- ワークスペース（デスクトップ版で、ページの画面が今開いているのと違うワークスペースのページ）
+  configureMessageRefs({ readPage, readAttachment, pagesWorkspace: async () => 'tenant-b' });
+  const awayPage = await resolveMessageRef(parseMessageLink(`${ORIGIN}/?workspace=tenant-a#pleiad/pages/pg-1`, ORIGIN)).promise;
+  t.ok('ページの画面のワークスペースと違えば「別のワークスペースのページ」の札（読まない）', awayPage.state === 'elsewhere' && awayPage.stay === true, JSON.stringify(awayPage));
+  const before = pageReads.length;
+  configureMessageRefs({ pagesWorkspace: async () => 'TENANT-A' });
+  const plusCard = await resolveMessageRef(parseMessageLink(`${ORIGIN}/?workspace=tenant-a#pleiad/pages/pg-1`, ORIGIN)).promise;
+  t.ok('同じワークスペースなら Plus のページとして読む', plusCard.state === 'ok' && plusCard.where === 'plus' && pageReads.length === before + 1
+    && pageReads.at(-1).place === 'plus', JSON.stringify(plusCard));
+
+  // ---- ほかの PC の会話の中のページのリンク（その PC から読み、見るだけ）
+  const opened = [];
+  configureMessageRefs({ pagesWorkspace: async () => null, viewHost: () => ({ hostId: 'host-b', sessionId: 'sess-b' }),
+    hostName: (id) => (id === 'host-b' ? '家の PC' : null), openPage: (id, block) => opened.push([id, block]) });
+  const remote = parseMessageLink(`${ORIGIN}/#pleiad/pages/pg-1`, ORIGIN);
+  t.ok('ほかの PC の会話の中のページのリンクは、その PC のページ（この PC の同じ id と鍵を分ける）',
+    remote?.via?.hostId === 'host-b' && remote.via.sessionId === 'sess-b' && remote.key !== pageRef.key, JSON.stringify(remote));
+  const remoteCard = await resolveMessageRef(remote).promise;
+  t.ok('その PC からその会話を通して読み、見るだけのカードにする（置き場所はその PC の名前）', remoteCard.state === 'ok' && remoteCard.view === true
+    && remoteCard.place === '家の PC' && pageReads.at(-1).hostId === 'host-b' && pageReads.at(-1).sessionId === 'sess-b', JSON.stringify(remoteCard));
+  t.ok('ほかの PC のページは押しても開かない', openMessageRef(remote, null) === false && opened.length === 0);
+  configureMessageRefs({ viewHost: () => ({ hostId: 'host-b', sessionId: null }) });
+  t.ok('その PC の会話の外では読みに行けない（カードを出さない）', (await resolveMessageRef(parseMessageLink(`${ORIGIN}/#pleiad/pages/pg-1`, ORIGIN)).promise).state === 'none');
+
+  // ---- 押すとアプリの中で開き、「会話に戻る」で元の発言へ戻る
+  const moves = [];
+  configureMessageRefs({ viewHost: LOCAL_VIEW, navigate: (address) => moves.push(address), viewAddress: (mark) => ({ sessionId: 'sess-1', uuid: mark.uuid }) });
+  const holder = { dataset: { uuid: 'u-from' } };
+  const from = { closest: (selector) => (selector.includes('data-uuid') ? holder : null) };
+  setReturn(null);
+  t.ok('ページのリンクを押すと、アプリの中でそのページ（と段落）を開く', openMessageRef(parseMessageLink(`${ORIGIN}/#pleiad/pages/pg-1/blk-2`, ORIGIN), from) === true
+    && isDeepStrictEqual(opened, [['pg-1', 'blk-2']]), JSON.stringify(opened));
+  t.ok('開く前に、リンクを載せた発言を「会話に戻る」の行き先に覚える', isDeepStrictEqual(getReturn(), { sessionId: 'sess-1', uuid: 'u-from' }), JSON.stringify(getReturn()));
+  noteRoute('chats');
+  t.ok('ページの画面が出る前の移りでは行き先を消さない', getReturn() !== null);
+  noteRoute('pages');
+  t.ok('ページの画面を出しても行き先は残る', getReturn() !== null);
+  t.ok('「会話に戻る」で元の会話の発言へ移り、行き先を消す', backToChat() === true && isDeepStrictEqual(moves, [{ sessionId: 'sess-1', uuid: 'u-from' }]) && getReturn() === null);
+  t.ok('戻った後の「会話に戻る」は何もしない', backToChat() === false && moves.length === 1);
+  openMessageRef(pageRef, from);
+  noteRoute('pages');
+  noteRoute('settings');
+  t.ok('ページの画面からほかの場所へ移ったら行き先を消す', getReturn() === null);
+
+  configureMessageRefs({ readPage: null, readAttachment: null, openPage: null, navigate: null, viewHost: LOCAL_VIEW, hostName: () => null,
+    pagesWorkspace: async () => null, viewAddress: () => null });
 }
