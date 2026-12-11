@@ -15,6 +15,8 @@
 //   通話の最初の投稿でチャンネルに新しいスレッドを作り（流れへ書く）、部屋が終わるまでそのスレッドへ書く。次の通話は新しいスレッド。
 //   投稿は話した人の身分で channels.post を呼ぶ（invoke。人の投稿なので、本文の @bot が普通の道で bot を起こす）。
 //   話した文にチャンネルのメンバーの bot の名前があれば、最初に出た所へ @ を付ける（声では @ を言えない）。
+//   bot の名前はホストの bot の一覧（listBots。オーナーの権限で読む）から引き、話した人の身分では読まない
+//   （メンバーの身分では bots.list が断られ、名前が付かずに bot が起きない）。チャンネルの members は話した人の身分で読む。
 // bot の声: そのスレッドの bot の会話の出来事（host.mjs が resolveThread で振り分ける）を、部屋に 1 つの reader・speaker で合成する。
 //   上限（1 回 30 分・1 日 120 分）と使った時間（voice-usage.json の callSeconds）は、bot が話した音の長さだけで数える。
 // 画面共有の始まり・終わりは、共有した人の身分で印の投稿にする（スレッドがあるときだけ。録画はしない）。
@@ -73,8 +75,9 @@ export function tagBotNames(text, names) {
  * @param {(lng: string) => { code: string, table: string, log: string, shareOn: string, shareOff: string }} d.phrases
  * @param {object} d.usage  core/voice/usage.mjs
  * @param {Map<object, object>} d.sockets  host.mjs の接続の表（キーの変更で切るため。member を入れる）
+ * @param {() => Promise<{ id: string, name: string }[]>} d.listBots  ホストの bot の一覧（オーナーの権限。話した人の身分を通さない）
  */
-export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getPrefs, uiLang, phrases, usage, sockets, log = () => {}, now = Date.now, clients = {} }) {
+export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getPrefs, uiLang, phrases, usage, sockets, listBots, log = () => {}, now = Date.now, clients = {} }) {
   /** channelId → 部屋の声 */
   const voices = new Map();
 
@@ -170,13 +173,18 @@ export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getP
     return v.chain;
   }
 
+  /** このチャンネルのメンバーの bot の名前。読めなければ [] にして、ログに残す（書き起こしは名前なしで続ける） */
   async function botNames(member, channelId) {
     try {
       const channel = await member.invoke('channels.get', { channelId });
       const members = new Set(channel?.members ?? []);
-      const { bots = [] } = await member.invoke('bots.list', {}) ?? {};
-      return bots.filter((b) => members.has(b.id)).map((b) => b.name);
-    } catch { return []; }
+      if (!members.size) return [];
+      const bots = await listBots() ?? [];
+      return bots.filter((b) => members.has(b.id) && typeof b.name === 'string').map((b) => b.name);
+    } catch (e) {
+      log('voice.call_bots_failed', { code: e?.code ?? null, error: String(e?.message ?? e).slice(0, 120) });
+      return [];
+    }
   }
 
   async function onFinal(member, text) {
