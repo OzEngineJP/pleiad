@@ -60,6 +60,23 @@ function initScript() {
     setInterval(draw, 200);
     return canvas.captureStream(5);
   };
+  // マイクは、ページの中で作る鳴り続ける音にする。偽のマイク（--use-fake-device-for-media-stream）の短いビープは
+  // 声の大きさの見張り（LEVEL_MS ごと）でほとんど拾えず、同じ音を流し合う 3 人ではエコー消しに削られて話す印に届かない
+  const gum = md.getUserMedia.bind(md);
+  md.getUserMedia = async (c = {}) => {
+    if (!c.audio) return gum(c);
+    const stream = c.video ? await gum({ video: c.video }) : new MediaStream();
+    const ac = new AudioContext();
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
+    const out = ac.createMediaStreamDestination();
+    osc.frequency.value = 330;
+    gain.gain.value = 0.5;
+    osc.connect(gain).connect(out);
+    osc.start();
+    stream.addTrack(out.stream.getAudioTracks()[0]);
+    return stream;
+  };
 }
 
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-channel-call-')));
@@ -107,11 +124,16 @@ try {
   await A.page.locator('.chc-row.on').waitFor();
   check(await A.page.locator('.ch-top').getByRole('button', { name: L.leave, exact: true }).count() === 1, '1. 入ると頭の電話が「通話から出る」になる');
   check(await A.page.evaluate(() => Boolean(document.querySelector('[data-vc-glow][data-vc-call] .vc-glow, [data-vc-glow][data-vc-call] > *'))), '1. 見ている流れにオーロラが出る（data-vc-call）');
-  // オーロラの強さの印（data-vc-cs）が付いたら覚えておく（2 で、話していても付けていないかを見る）
+  // オーロラの強さの印（data-vc-cs）の付け外しを覚えておく（2 で、話している間だけ付いて強まるかを見る）。
+  // 付いた時点の --vc-bgk（web/voice.css の強めの規則）も残す。外れたら null
   await A.page.evaluate(() => {
     window.__vcCs = [];
-    new MutationObserver((list) => { for (const m of list) if (m.target.hasAttribute('data-vc-cs')) window.__vcCs.push(m.target.getAttribute('data-vc-cs')); })
-      .observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-vc-cs'] });
+    new MutationObserver((list) => {
+      for (const m of list) {
+        const on = m.target.getAttribute('data-vc-cs');
+        window.__vcCs.push(on === null ? null : { on, bgk: getComputedStyle(m.target).getPropertyValue('--vc-bgk').trim() });
+      }
+    }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-vc-cs'] });
   });
   check((await card(A).innerText()).includes('# design'), '1. 脇の下の札にチャンネルの名前');
   // B は別のチャンネルを見ている。脇の design の行に電話と 1 人（ROOMS_MS ごとに読む）
@@ -136,10 +158,18 @@ try {
   check(true, '2. 3 人の札に 3 つの顔');
   await A.page.waitForFunction(() => [...document.querySelectorAll('.chc-card audio')].filter((a) => a.srcObject && a.srcObject.getAudioTracks().length).length === 2);
   check(true, '2. 相手 2 人の声が札の audio で鳴る');
-  // 偽のマイクは音を鳴らす（話している輪が出たり消えたりする）。入ってから一度も、オーロラの強さの印（data-vc-cs）を付けない
-  // （強さはふだんの薄さのまま。design-system「チャンネルの通話」）。1 で入れた見張りの記録を見る
-  check(await A.page.evaluate(() => Boolean(document.querySelector('[data-vc-glow][data-vc-call]')) && window.__vcCs.length === 0 && !document.querySelector('[data-vc-cs]')),
-    '2. 話していてもオーロラは強めない（入ってから data-vc-cs を一度も付けない）');
+  // マイクは鳴り続ける（initScript）。誰かが話している間だけ、通話モードと同じくオーロラを強める
+  // （data-vc-cs=speaking → --vc-bgk .5。design-system「チャンネルの通話」）。1 で入れた見張りの記録を見る（raf の待ちは裏の窓で止まるので間隔で読む）
+  await A.page.waitForFunction(() => window.__vcCs.some((r) => r?.on === 'speaking'), null, { timeout: WAIT_MS, polling: 200 });
+  const spoke = await A.page.evaluate(() => window.__vcCs.find((r) => r?.on === 'speaking'));
+  check(Number(spoke.bgk) === 0.5, '2. 誰かが話している間は、流れのオーロラを強める（data-vc-cs=speaking・--vc-bgk .5）', spoke);
+  // 3 人ともマイクを切ると、誰も話していないので印が外れる（ふだんの薄さに戻る）。そのあとマイクを戻す
+  const micBtn = (p, name) => card(p).getByRole('button', { name, exact: true });
+  for (const p of [A, B, C]) { await micBtn(p, L.micOff).click(); await micBtn(p, L.micOn).waitFor(); }
+  await A.page.waitForFunction(() => !document.querySelector('[data-vc-cs]'), null, { timeout: WAIT_MS, polling: 200 });
+  check(await A.page.evaluate(() => Boolean(document.querySelector('[data-vc-glow][data-vc-call]')) && window.__vcCs.at(-1) === null),
+    '2. 黙ると強めの印が外れ、オーロラはふだんの薄さに戻る（オーロラは出たまま）');
+  for (const p of [A, B, C]) { await micBtn(p, L.micOn).click(); await micBtn(p, L.micOff).waitFor(); }
 
   // ---- 3. B がカメラをオン
   await card(B).getByRole('button', { name: L.cameraOn }).click();

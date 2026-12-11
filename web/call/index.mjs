@@ -318,8 +318,13 @@ export function createChannelCall(host, deps = {}) {
     } : null;
     view.render({ head, row, stage, card, picker: pick });
 
-    // オーロラは入っている間だけ出す。強さはふだんの薄さのまま（data-vc-cs は付けない。話し声で強めない）
-    for (const root of roots.keys()) root.toggleAttribute('data-vc-call', here);
+    // オーロラは入っている間だけ出し、誰か（自分か相手）が話している間だけ通話モードと同じく強める（data-vc-cs=speaking）
+    const talking = Boolean(snap && (snap.talking || snap.peers.some((p) => p.talking)));
+    for (const root of roots.keys()) {
+      root.toggleAttribute('data-vc-call', here);
+      if (here && talking) root.dataset.vcCs = 'speaking';
+      else delete root.dataset.vcCs;
+    }
     paintSide();
   }
 
@@ -377,6 +382,7 @@ export function createChannelCall(host, deps = {}) {
         glow.remove();
         root.removeAttribute('data-vc-glow');
         root.removeAttribute('data-vc-call');
+        delete root.dataset.vcCs;
       }
       roots.clear();
     },

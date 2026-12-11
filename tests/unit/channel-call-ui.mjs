@@ -1,5 +1,5 @@
 // チャンネルの通話の組み立て（web/call/index.mjs）のうち、ブラウザー無しで見られるところ: オーロラの付け外し。
-// 入る・話す・共有の画面は tests/browser/channel-call.mjs（実ブラウザー。話していてもオーロラを強めないことも見る）。
+// 入る・話す・共有の画面は tests/browser/channel-call.mjs（実ブラウザー。話している間だけオーロラを強め、黙ると戻すことも見る）。
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
@@ -16,8 +16,15 @@ const STUBS = {
 
 function fakeRoot() {
   const attrs = new Map();
+  // dataset は data-* の属性に写す（vcCs → data-vc-cs）
+  const key = (k) => `data-${String(k).replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
+  const dataset = new Proxy({}, {
+    get: (_, k) => attrs.get(key(k)),
+    set: (_, k, v) => { attrs.set(key(k), String(v)); return true; },
+    deleteProperty: (_, k) => { attrs.delete(key(k)); return true; },
+  });
   return {
-    attrs, children: [],
+    attrs, dataset, children: [],
     setAttribute(k, v) { attrs.set(k, String(v)); },
     removeAttribute(k) { attrs.delete(k); },
     toggleAttribute(k, on) { if (on) attrs.set(k, ''); else attrs.delete(k); return on; },
@@ -52,6 +59,8 @@ export default async function (t) {
   t.ok('オーロラ: 入っていない間は data-vc-call を付けず、強さの印（data-vc-cs）も付けない',
     !root.attrs.has('data-vc-call') && !root.attrs.has('data-vc-cs'));
   root.setAttribute('data-vc-call', '');
+  root.dataset.vcCs = 'speaking';
   call.dispose();
-  t.ok('dispose: 足したオーロラを外し、data-vc-glow・data-vc-call も外す', glow.removed === true && !root.attrs.has('data-vc-glow') && !root.attrs.has('data-vc-call'));
+  t.ok('dispose: 足したオーロラを外し、data-vc-glow・data-vc-call・強めの印（data-vc-cs）も外す',
+    glow.removed === true && !root.attrs.has('data-vc-glow') && !root.attrs.has('data-vc-call') && !root.attrs.has('data-vc-cs'));
 }
