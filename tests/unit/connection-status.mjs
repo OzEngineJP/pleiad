@@ -216,8 +216,8 @@ export default async function (t) {
     t.ok('アカウントの入口はレールの丸の 1 つだけ（下端の行 .side-foot・#sidePlus は無い）。丸は AccountMenu が描く',
       !/side-foot|id="sidePlus/.test(html) && /<AccountMenu\b/.test(appFrame)
         && /id="sideAvatar"/.test(await fs.readFile(new URL('../../web/ui/frame/AccountMenu.tsx', import.meta.url), 'utf8')));
-    t.ok('閉じるボタンは通知の右（#notifBell の次が #closeSidebar）。引き出しは ✕（ic-x）',
-      /id="notifBell"[\s\S]{0,600}id="closeSidebar"/.test(appFrame) && /ic-side/.test(appFrame) && /<CloseIcon/.test(appFrame)
+    t.ok('閉じるボタンは引き出しの ✕（ic-x）。通知のベル #notifBell は無い（通知はレールの画面）',
+      !/notifBell/.test(appFrame) && /id="closeSidebar"/.test(appFrame) && /ic-side/.test(appFrame) && /<CloseIcon/.test(appFrame)
         && /#closeSidebar \.ic-x\{display:none\}/.test(css) && /#closeSidebar \.ic-x\{display:block\}/.test(css));
     // 脇の開閉・Plus の丸・ログインの点は web/sidebar-drawer.mjs に切り出してある（client.mjs には呼び出しだけ残る）
     const drawer = await fs.readFile(new URL('../../web/sidebar-drawer.mjs', import.meta.url), 'utf8');

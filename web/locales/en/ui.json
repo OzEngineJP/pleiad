@@ -4167,21 +4167,33 @@
     }
   },
   "inbox": {
-    "bell": "Notifications",
-    "bellWaiting": "Notifications (waiting for you)",
-    "bellUnread": "Notifications ({{n}} unread)",
-    "bellWait": "Notifications ({{n}} unread, waiting for you)",
     "panel": "Notifications",
     "list": "Notification list",
     "empty": "No new notifications",
     "readAll": "Mark all read",
-    "more": "Show more",
     "unreadMark": "Unread",
+    "markOne": "Mark as read",
+    "search": "Search notifications",
+    "clearSearch": "Clear search",
+    "unreadOnly": "Unread only",
+    "emptySearch": "No matching notifications",
+    "emptyUnread": "No unread notifications",
+    "emptyFiltered": "No notifications match this filter",
+    "clearFilters": "Clear filters",
+    "loadFailed": "Couldn't load notifications",
+    "retry": "Retry",
+    "railWait": "waiting for you",
+    "railUnread": "unread",
+    "day": {
+      "today": "Today",
+      "yesterday": "Yesterday"
+    },
     "filter": {
       "label": "Filter",
       "all": "All",
       "wait": "Needs you",
-      "mention": "@you"
+      "mention": "@you",
+      "done": "Done / failed"
     },
     "line": {
       "approval": {

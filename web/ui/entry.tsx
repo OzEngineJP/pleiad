@@ -39,7 +39,7 @@ import { openChannelSettings as mountChannelSettings } from './channels/ChannelS
 import { createRoutingCandidateUsage as mountUsage } from './channels/RoutingCandidateUsage';
 import { createMessageOverlays as configureMessageOverlays, createMenuPresentation as configureMenuPresentation } from './components/MessageOverlays';
 import type { MenuLabels } from './components/Menu';
-import { NotificationInbox, type NotificationInboxProps } from './conversation-support/NotificationInbox';
+import { NotificationList, type NotificationListProps } from './conversation-support/NotificationList';
 import { createMobileNotifyBand as presentMobileNotifyBand } from './conversation-support/MobileNotifyBand';
 import { ChangeLog, type ChangeLogProps } from './conversation-support/ChangeLog';
 import { NoAgent, type NoAgentView } from './conversation-support/NoAgent';
@@ -118,7 +118,7 @@ import type { FrameArea, FrameState, SettingsEntry, Translate } from './frame/ty
 import { mountPlusEntrance as mountEntrance } from './frame/PlusEntrance';
 import { plusSettingsEntries, type PlusSettingsContract, type PlusSettingsHandlers } from './frame/PlusSettingsEntry';
 import { frameId } from '../frame-routes.mjs';
-import { SolidRailIcon } from './frame/icons';
+import { BellIcon, SolidRailIcon } from './frame/icons';
 import { createWorkspaceDataTransport } from '../transport.mjs';
 import { notify } from '../file-actions.mjs';
 import type { WorkspaceTransport } from './data/workspace-http';
@@ -500,10 +500,12 @@ export function createMenuPresentation(labels?: MenuLabels) {
     () => [...document.querySelectorAll<HTMLElement>('dialog[open]')].at(-1), labels);
 }
 
-export function mountNotificationInbox(props: NotificationInboxProps) {
-  const root = createRoot(document.createDocumentFragment());
-  flushSync(() => root.render(<NotificationInbox {...props} />));
-  return () => root.unmount();
+/** 通知の画面を、左のアイコンの列（チャンネルとページの間）に登録する。右の面は持たず、会話・チャンネルの本物の画面を出す（nativeBody） */
+export function registerNotificationArea(props: NotificationListProps) {
+  return registerAppArea({
+    id: 'notifications', get label() { return props.t('inbox.panel'); }, icon: <BellIcon />, nativeBody: true, requiresPlus: false,
+    List: () => <NotificationList {...props} />,
+  });
 }
 
 export async function mountReadOnlyPage(container: HTMLElement) {

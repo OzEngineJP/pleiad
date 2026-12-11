@@ -4063,21 +4063,33 @@
     }
   },
   "inbox": {
-    "bell": "通知",
-    "bellWaiting": "通知（あなた待ちあり）",
-    "bellUnread": "通知（未読 {{n}} 件）",
-    "bellWait": "通知（未読 {{n}} 件・あなた待ちあり）",
     "panel": "通知",
     "list": "通知の一覧",
     "empty": "新しい通知はありません",
     "readAll": "すべて既読",
-    "more": "さらに表示",
     "unreadMark": "未読",
+    "markOne": "既読にする",
+    "search": "通知を検索",
+    "clearSearch": "検索語を消す",
+    "unreadOnly": "未読のみ",
+    "emptySearch": "一致する通知がありません",
+    "emptyUnread": "未読の通知はありません",
+    "emptyFiltered": "この絞り込みに当てはまる通知はありません",
+    "clearFilters": "絞り込みを解除",
+    "loadFailed": "通知を読み込めませんでした",
+    "retry": "再読み込み",
+    "railWait": "あなた待ちがあります",
+    "railUnread": "未読があります",
+    "day": {
+      "today": "今日",
+      "yesterday": "昨日"
+    },
     "filter": {
       "label": "絞り込み",
       "all": "すべて",
       "wait": "あなた待ち",
-      "mention": "@あなた"
+      "mention": "@あなた",
+      "done": "完了・失敗"
     },
     "line": {
       "approval": {

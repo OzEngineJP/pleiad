@@ -258,14 +258,14 @@ try {
   assert.ok(!/Cannot set properties of null|TypeError/.test(openErrors), 'no page error (bg.view null) when opening another root\'s child over an open child: ' + openErrors.slice(0, 300));
   console.log('PASS: opening another root\'s child over (or right after) a child modal shows it, with no page error');
 
-  // ---- 9. ベル: あなた待ちの子・孫
-  const bellRows = () => evaluate(() => [...document.querySelectorAll('#notifPanel .nrow')].map((n) => n.textContent.replace(/\s+/g, ' ').trim()));
+  // ---- 9. 通知の画面（レールの 🔔）: あなた待ちの子・孫
+  const bellRows = () => evaluate(() => [...document.querySelectorAll('.nlist .row[data-n]')].map((n) => n.textContent.replace(/\s+/g, ' ').trim()));
   const openBell = async () => {
     if ((await modal()).open) { ab('press', 'Escape'); await wait(async () => !(await modal()).open, 'close modal before the bell'); }
-    evaluate(() => { const b = document.getElementById('notifBell'); const p = document.getElementById('notifPanel'); if (!p || p.hidden) b.click(); });
-    await wait(async () => (await bellRows()).length > 0, 'the bell lists notifications');
+    evaluate(() => { if (!document.querySelector('.nlist')) document.getElementById('faceNotifications').click(); });
+    await wait(async () => (await bellRows()).length > 0, 'the notifications screen lists notifications');
   };
-  const pressApprovalRow = (index) => evaluate((i) => { const rows = [...document.querySelectorAll('#notifPanel .nrow')].filter((n) => n.textContent.includes('承認を待っています')); rows[i]?.click(); return rows.length; }, index);
+  const pressApprovalRow = (index) => evaluate((i) => { const rows = [...document.querySelectorAll('.nlist .row[data-n]')].filter((n) => n.textContent.includes('承認を待っています')); rows[i]?.click(); return rows.length; }, index);
   await goThird();
   // 承認待ちの行（根・子・孫それぞれが「あなた待ち」の宛先）をすべて押す。根は根がメインのまま、子・孫は根がメイン・子（孫）がモーダルで開く
   // 通知は「依頼を出した会話」が宛先: 承認待ちの子 → 根、承認待ちの孫 → 子、承認待ちのひ孫 → 孫
