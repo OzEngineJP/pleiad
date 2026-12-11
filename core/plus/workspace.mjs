@@ -1,10 +1,14 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
+import path from 'node:path';
+import { inspectFile, readBounded } from '../file-preview.mjs';
 import { OpError, stableStringify } from '../ops/registry.mjs';
 import { PlusError } from './client.mjs';
 import { createPlusWorkspacePages, listWorkspaceTenants, relayErrorOf } from './workspace-pages.mjs';
 import { scheduledForDeletion, workspaceItem } from './workspace-operations.mjs';
 import { localAgent, localScreen, PLUS_ONLY_SCREEN } from '../workspace-data/agent.mjs';
+import { isKnownBlock } from '../workspace-data/document.mjs';
+import { writeMarkdown } from '../workspace-data/markdown.mjs';
 import { REUSED } from '../workspace-data/move.mjs';
 
 const TEAM_ONLY = 'This conversation is restricted to its organization.';
@@ -14,6 +18,11 @@ const PLUS_ONLY = 'Comments, sharing, people and storage are on Pleiad Plus only
 const READ_ONLY = 'This workspace can only be read: its Pleiad Plus contract ended. Move its pages to this PC to keep editing them.';
 // The screen operations that list a whole workspace: with no place given, they list both places
 const LISTS = new Set(['listPages', 'listDatabases']);
+// addAttachment の path で読むファイルの上限（会話への添付と同じ 100 MB）と、拡張子から決める種類
+const ATTACHMENT_FILE_LIMIT = 100 * 1024 * 1024;
+const MEDIA_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
+  '.avif': 'image/avif', '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.txt': 'text/plain', '.md': 'text/markdown',
+  '.csv': 'text/csv', '.json': 'application/json', '.zip': 'application/zip', '.mp4': 'video/mp4', '.mp3': 'audio/mpeg' };
 
 /** Plus's and this PC's errors in the names the AI's workspace operations use */
 const agentError = error => {
@@ -45,8 +54,9 @@ function pcUserName() {
  * defaultPlace — async () => 'pc' | 'plus' | undefined: where a Plus member's new top-level pages go (Plus when unset)
  * onPlusWrite  — (operation, input) => called before each operation goes to Plus (the host pins the notetaker voice files
  *                whose refs it carries: core/voice/notes-voices.mjs). Throwing stops the write
+ * fileAccess   — sessionId => the host's file access policy (core/file-preview.mjs inspectFile), for addAttachment's path
  */
-export function createWorkspaceOperations({ session, workspaceOf, local, moves, defaultPlace, onPlusWrite, clock = () => new Date() }) {
+export function createWorkspaceOperations({ session, workspaceOf, local, moves, defaultPlace, onPlusWrite, fileAccess, clock = () => new Date() }) {
   const relays = new Map();
   const pcGrant = { place: 'pc', tenantId: 'personal', uid: null };
 
@@ -195,6 +205,93 @@ export function createWorkspaceOperations({ session, workspaceOf, local, moves, 
     }
   }
 
+  // 作ったページ・読んだページを画面で開くリンク（Plus はワークスペースも添える。画面の住所と同じ形）
+  function withLink(page, grant) {
+    if (!page?.id) return page;
+    const hash = '#pleiad/pages/' + page.id;
+    return { ...page, link: grant.place === 'pc' ? hash : '?workspace=' + encodeURIComponent(grant.tenantId) + hash };
+  }
+
+  // 親のあるページを作ったら、画面で作るときと同じに、親の本文の blockAt（省くと末尾）へ子ページのブロックを置く。
+  // 同じ requestId でやり直したときは、もう置いてあれば置かない。間に親が変わったら 1 度だけ読み直す
+  async function placeChildPage(one, parentId, pageId, blockAt) {
+    for (let attempt = 0; ; attempt++) {
+      const parent = await one('getPage', { id: parentId });
+      const blocks = parent?.blocks ?? [];
+      if (blocks.some(block => block?.type === 'childPage' && block.attrs?.pageId === pageId)) return;
+      const at = Number.isSafeInteger(blockAt) ? Math.min(blockAt, blocks.length) : blocks.length;
+      try {
+        await one('editBlocks', { id: parentId, ifRevision: parent.revision, edits: [{ type: 'insert', at,
+          block: { type: 'childPage', attrs: { blockId: randomUUID(), pageId } } }] });
+        return;
+      } catch (error) {
+        if (attempt || !/CONFLICT/.test(error?.code ?? '')) throw error;
+      }
+    }
+  }
+
+  // 添付の中身は bytes（base64）か、この PC のファイルの path。path は画面で開けるファイルと同じ決まり（データ置き場は読まない）で読む
+  async function attachmentInput({ path: requested, ...input }, sessionId) {
+    if ((requested === undefined) === (input.bytes === undefined)) {
+      throw new OpError('INVALID', 'addAttachment: give either bytes (base64) or path (a file on this PC).');
+    }
+    if (requested === undefined) {
+      if (!input.name) throw new OpError('INVALID', 'addAttachment: name is required with bytes.');
+      return input;
+    }
+    if (!fileAccess) throw new OpError('WORKSPACE_UNAVAILABLE', 'addAttachment: this host cannot read files. Send bytes instead.');
+    let body;
+    let file;
+    try {
+      const checked = await inspectFile(requested, fileAccess(sessionId));
+      file = checked.file;
+      if (!checked.stat.isFile()) throw new Error('not a file');
+      if (checked.stat.size > ATTACHMENT_FILE_LIMIT) throw new Error('larger than ' + ATTACHMENT_FILE_LIMIT + ' bytes');
+      body = await readBounded(file, ATTACHMENT_FILE_LIMIT);
+    } catch (error) {
+      throw new OpError('INVALID', 'addAttachment: path cannot be read: ' + (error?.message ?? 'unknown error'));
+    }
+    return { ...input, name: input.name || path.basename(file),
+      mediaType: input.mediaType ?? MEDIA_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
+      bytes: body.toString('base64') };
+  }
+
+  /**
+   * Plus の readPage の Markdown は、画像・データベースのビュー・子ページを「表示できない項目」にし、コードの言語も落とす。
+   * 画面と同じ読み方（中継の getPage）で本文を読み、この PC のページと同じ書き方（writeMarkdown）で書き直す。
+   * 版（version）とブロックの一覧は Plus の答えのまま。後から読んだ本文が新しくても、その版で書けば Plus が CONFLICT で断る。
+   * 読めないとき・この版の知らない種類のブロックがあるときは Plus の Markdown のまま
+   */
+  async function plusMarkdown(grant, result) {
+    try {
+      const relay = relayOf(grant);
+      const page = await relay.run('getPage', { id: result.pageId });
+      const blocks = page?.blocks;
+      if (!Array.isArray(blocks) || !blocks.every(function known(block) {
+        return isKnownBlock(block?.type) && (block.content ?? []).every(child => child?.type === 'text' || known(child));
+      })) return result.markdown;
+      const { pages = {}, databases = {}, attachments = {} } = page.references ?? {};
+      let listed;
+      const titles = new Map();
+      const walk = async list => {
+        for (const block of list) {
+          const id = block.attrs?.pageId ?? block.attrs?.databaseId;
+          if (id && !titles.has(id)) {
+            const known = pages[id]?.title ?? databases[id]?.title;
+            if (known === undefined && !listed) listed = new Map((await relay.run('listPages', {}).catch(() => []))
+              .map(item => [item.id, item.title]));
+            titles.set(id, known ?? listed.get(id));
+          }
+          await walk(block.content ?? []);
+        }
+      };
+      await walk(blocks);
+      return writeMarkdown(blocks, { titleOf: id => titles.get(id) ?? attachments[id]?.name });
+    } catch {
+      return result.markdown;
+    }
+  }
+
   function relayOf(fixed) {
     const key = JSON.stringify([fixed.uid, fixed.tenantId]);
     if (!relays.has(key)) {
@@ -247,16 +344,26 @@ export function createWorkspaceOperations({ session, workspaceOf, local, moves, 
       }
       return orThisPc(where, () => plusScreen(sessionId, selectedWorkspace));
     },
-    async runScreen(operation, input, grant) {
-      if (grant.place === 'pc') {
-        const result = withLocal(data => localScreen(data, operation, input));
-        return LISTS.has(operation) ? tagged(result, 'pc') : result;
+    async runScreen(operation, input, grant, { sessionId } = {}) {
+      const one = async (name, args) => {
+        if (grant.place === 'pc') return withLocal(data => localScreen(data, name, args));
+        try { return await relayOf(grant).run(name, args); } catch (error) { throw agentError(error); }
+      };
+      if (operation === 'addAttachment') return one(operation, await attachmentInput(input, sessionId));
+      if (operation === 'createPage') {
+        const { blockAt, ...page } = input;
+        const created = await one(operation, page);
+        if (page.parentId) await placeChildPage(one, page.parentId, created.id, blockAt);
+        return withLink(created, grant);
       }
-      let result;
-      try { result = await relayOf(grant).run(operation, input); }
-      catch (error) { throw agentError(error); }
+      if (operation === 'createDatabase') {
+        const created = await one(operation, input);
+        return created?.page ? { ...created, page: withLink(created.page, grant) } : created;
+      }
+      if (operation === 'getPage') return withLink(await one(operation, input), grant);
+      const result = await one(operation, input);
       if (!LISTS.has(operation)) return result;
-      if (grant.place !== 'both') return tagged(result, 'plus');
+      if (grant.place !== 'both') return tagged(result, grant.place === 'pc' ? 'pc' : 'plus');
       return [...tagged(withLocal(data => localScreen(data, operation, input)), 'pc'), ...tagged(result, 'plus')];
     },
     async prepare(sessionId, op, input, selectedWorkspace, place) {
@@ -273,6 +380,7 @@ export function createWorkspaceOperations({ session, workspaceOf, local, moves, 
       }
       const result = await request('/v1/tenants/' + encodeURIComponent(grant.tenantId) + '/workspace-agent/' + op,
         input, grant.uid, { 'x-pleiad-workspace-grant': grant.ticket });
+      if (op === 'readPage') return { ...result, markdown: await plusMarkdown(grant, result) };
       if (op !== 'search') return result;
       if (grant.place !== 'both') return { ...result, pages: tagged(result.pages, 'plus') };
       const pc = onPc();
