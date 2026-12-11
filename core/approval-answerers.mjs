@@ -83,6 +83,14 @@ export function createCardRoster({ readRoster, ttlMs = ROSTER_TTL_MS, now = Date
       if (typeof uid !== 'string' || !uid) return null;
       return (await roster(tenantId))?.get(uid)?.name ?? null;
     },
+    /**
+     * その組織の名簿の全員（{ uid, role, name }。名前の無い人は null。メールは名簿に無いので出ない）。読めないときは null。
+     * チャンネルの人の設定と @ の候補が使う（第 2 段 A5）
+     */
+    async list(tenantId) {
+      const people = await roster(tenantId);
+      return people ? [...people].map(([uid, p]) => ({ uid, role: p.role, name: p.name })) : null;
+    },
     /** 覚えた名簿を捨てる（サインイン・サインアウト） */
     clear() { cache.clear(); },
   };

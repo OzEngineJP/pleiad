@@ -12,9 +12,11 @@ import { t } from '../../i18n.mjs';
 import { BackendMark } from '../composer/AgentCard';
 import { OverlayPortal } from '../components/Popover';
 import { BotFace } from './BotFace';
+import { PersonFace } from '../parts/PersonFace';
 import { filterCandidates as filter, mentionToken as token } from './mention-model.mjs';
 
-type Candidate = { id: string; name: string; icon: string; backend?: string | null; you?: boolean; glyph?: boolean; hint?: string; color?: number };
+// person: 組織のチャンネルの人（第 2 段 A5）。顔は PersonFace（画像か名前の 1 字）。uid はその人
+type Candidate = { id: string; name: string; icon: string; backend?: string | null; you?: boolean; glyph?: boolean; person?: boolean; uid?: string; hint?: string; color?: number };
 type Token = { query: string; start: number; end: number };
 const mentionToken = token as unknown as (value: string, caret?: number, end?: number) => Token | null;
 const filterCandidates = filter as unknown as (candidates: Candidate[], query: string) => Candidate[];
@@ -31,6 +33,8 @@ type State = {
   backendLabel: (backend: string) => string;
   pick: (index: number) => void;
   anchor: HTMLElement | null;
+  /** 候補に人がいる（組織のチャンネル。第 2 段 A5）。見出しを「メンバー」にする。絞り込みで人が隠れても替えない */
+  people: boolean;
 };
 
 function frameOf(anchor: HTMLElement): CSSProperties {
@@ -64,14 +68,16 @@ function useFrame(anchor: HTMLElement | null, open: boolean, paints: number) {
 
 function Item({ c, index, state, activeRef }: { c: Candidate; index: number; state: State; activeRef: RefObject<HTMLLIElement | null> }) {
   const on = index === state.active;
-  // あなた・@here・@everyone は bot ではない。色の顔にせず、灰色の丸に字（頭文字・@）を置く
-  const isBot = !c.you && !c.glyph;
+  // あなた・@here・@everyone・人は bot ではない。色の顔にせず、灰色の丸に字（頭文字・@）を置く。人は画像があれば画像（PersonFace）
+  const isBot = !c.you && !c.glyph && !c.person;
   // click だと blur が先に走る。mousedown で取る（slash-skills と同じ）
   return <li ref={on ? activeRef : undefined} className={`it${on ? ' on' : ''}`} id={`${state.idPrefix}-option-${index}`} role="option" aria-selected={on} data-id={c.id}
     data-bot={isBot ? '1' : undefined}
     style={isBot ? ({ '--bot-color': botColorVar(c) } as CSSProperties) : undefined}
     onMouseDown={(event) => { event.preventDefault(); state.pick(index); }}>
-    {isBot ? <BotFace bot={c} className="mention-av" decorative /> : <span className="mention-av you" aria-hidden="true">{c.icon}</span>}
+    {isBot ? <BotFace bot={c} className="mention-av" decorative />
+      : c.person ? <PersonFace uid={c.uid} name={c.name} className="mention-av you" />
+        : <span className="mention-av you" aria-hidden="true">{c.icon}</span>}
     <span className="lbl">{c.name}</span>
     {c.backend && <BackendMark id={c.backend} label={state.backendLabel(c.backend)} />}
     {c.hint && <span className="hint">{c.hint}</span>}
@@ -87,7 +93,7 @@ function MentionUl({ id, label, store, listRef }: { id: string; label: string; s
   }, [state.open, state.paints]);
   return <OverlayPortal><ul id={id} ref={listRef} className="mention-list" role="listbox" aria-label={label} hidden={!state.open} style={frame}>
     {state.open && <>
-      <li className="head" role="presentation">{t('channels:feed.mention.head')}</li>
+      <li className="head" role="presentation">{state.people ? t('channels:feed.mention.headPeople') : t('channels:feed.mention.head')}</li>
       {state.items.map((c, i) => <Item key={c.id} c={c} index={i} state={state} activeRef={active} />)}
     </>}
   </ul></OverlayPortal>;
@@ -115,7 +121,7 @@ export type MentionAttach = {
 
 /** 候補の ul を root に描く。ul（list）はすぐ使える。入力欄との配線は attach で足す */
 export function mountMentionList(root: ReturnType<MountRoot>, { id, label }: MentionListOptions) {
-  let state: State = { open: false, items: [], active: 0, paints: 0, idPrefix: 'mention', backendLabel: (b) => b, pick: () => {}, anchor: null };
+  let state: State = { open: false, items: [], active: 0, paints: 0, idPrefix: 'mention', backendLabel: (b) => b, pick: () => {}, anchor: null, people: false };
   const listeners = new Set<() => void>();
   const store: Store = { get: () => state, subscribe: (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; } };
   let list!: HTMLUListElement;
@@ -126,7 +132,7 @@ export function mountMentionList(root: ReturnType<MountRoot>, { id, label }: Men
   flushSync(() => root.render(<MentionUl id={id} label={label} store={store} listRef={(node) => { if (node) list = node; }} />));
 
   function attach({ input, candidates, idPrefix = 'mention', backendLabel = (b) => b, onChange = () => {} }: MentionAttach) {
-    let items: Candidate[] = [], active = 0;
+    let items: Candidate[] = [], active = 0, people = false;
     const at = () => mentionToken(input.value, input.selectionStart ?? undefined, input.selectionEnd ?? undefined);
     const isOpen = () => state.open;
 
@@ -138,14 +144,16 @@ export function mountMentionList(root: ReturnType<MountRoot>, { id, label }: Men
     };
 
     const paint = () => {
-      set({ open: true, items, active, paints: state.paints + 1, idPrefix, backendLabel, pick: commit, anchor: (input.closest('.cbox') ?? input) as HTMLElement });
+      set({ open: true, items, active, paints: state.paints + 1, idPrefix, backendLabel, pick: commit, anchor: (input.closest('.cbox') ?? input) as HTMLElement, people });
       input.setAttribute('aria-activedescendant', `${idPrefix}-option-${active}`);
     };
 
     const sync = () => {
       const found = at();
       if (!found) return close();
-      const next = filterCandidates(candidates(), found.query);
+      const all = candidates();
+      people = all.some((c) => c.person);
+      const next = filterCandidates(all, found.query);
       if (!next.length) return close();
       if (next.length !== items.length || next.some((c, i) => c.id !== items[i]?.id)) active = 0;
       items = next;

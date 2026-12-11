@@ -21,8 +21,8 @@ export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'ops-channels-'));
   try {
     // ---- 定義
-    t.ok('操作はスレッドの整理と次の行動の提案とチャンネルの削除を含めて 28 個', IDS.every((id) => registry.get(id))
-      && registry.ops.filter((o) => o.id.startsWith('channels.')).length === 28 && !registry.get('channels.threadBudget'));
+    t.ok('操作はスレッドの整理と次の行動の提案とチャンネルの削除と人の一覧を含めて 29 個', IDS.every((id) => registry.get(id))
+      && registry.ops.filter((o) => o.id.startsWith('channels.')).length === 29 && !registry.get('channels.threadBudget'));
     const deletion = registry.get('channels.deleteChannel');
     t.ok('完全な削除は guarded で画面からだけ使える', deletion.risk === 'guarded'
       && deletion.surfaces.ui && !deletion.surfaces.mcp && !deletion.surfaces.cli);
@@ -50,6 +50,8 @@ export default async function (t) {
     t.ok('write の理由（riskReason）を持つ', IDS.filter((id) => risk(id) === 'write').every((id) => registry.get(id).riskReason.length > 20));
     t.ok('CLI のコマンド: channels list / get / read / search / create / update / archive / post / edit / delete / react / mark-read 相当（位置引数は post が channelId と text）', registry.get('channels.post').surfaces.cli.positional.join() === 'channelId,text'
       && registry.get('channels.get').surfaces.cli.path.join(' ') === 'channels get');
+    const people = registry.get('channels.people');
+    t.ok('チャンネルの人の一覧（組織の名簿の名前）は画面からだけ読める。AI の口（MCP・CLI）には出さない', people?.risk === 'read' && people.surfaces.ui === true && people.surfaces.mcp === false && people.surfaces.cli === false);
     const aiSees = registry.describe({ by: 'agent', via: 'cli' }, 'ja').map((o) => o.id);
     t.ok('AI（CLI）の一覧にチャンネルの操作が全部出る。直のツールは 0', IDS.every((id) => aiSees.includes(id)) && registry.describe({ by: 'agent', via: 'mcp' }, 'ja').filter((o) => o.id.startsWith('channels.')).every((o) => o.tool === null));
     t.ok('集団宛てのプレビューは読み取り操作で画面から使える', registry.get('channels.wakePreview').risk === 'read' && registry.get('channels.wakePreview').surfaces.ui);
