@@ -154,8 +154,9 @@ jobs:
             count=$((count + 1))
           done < <(find dist-desktop -maxdepth 2 -name '*.app' -print0)
           test "$count" -ge 2
+      # Windows は続けて、インストーラーを入れて無停止の更新の実行場所が組めることを確かめる（release-ui-smoke.mjs）
       - name: Packaged UI startup smoke
-        timeout-minutes: 5
+        timeout-minutes: 12
         shell: bash
         run: node scripts/release-ui-smoke.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -13,6 +13,7 @@ import { clampPreview } from './preview-clamp.mjs';
 import { fitToolsOnHover } from './post-tools-fit.mjs';
 import { footTitle } from './foot-title.mjs';
 import { botIcon } from './bot-icon.mjs';
+import { mentionedPerson } from './mention-keys.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist, setHostHtml } from '../md-decorations.mjs';
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
 import { REPLY_PATH } from '../icons.mjs';
@@ -92,6 +93,17 @@ export function authorInfo(author, ctx) {
 
 /** 札・一覧の「誰が」に出す名前 */
 export const nameOfAuthor = (author, ctx) => authorInfo(author, ctx).name;
+
+/**
+ * 投稿の mentions の印 → 本文で色を付ける名前。'you' は「あなた」、人の印（person:<uid>。第 2 段 A4）は名簿（ctx.person）の名前、
+ * それ以外は bot の名前。名前が引けなければ undefined（色を付けない）。人の @ は字の色だけ（bot の顔＋名前の塊にはしない）
+ */
+export function mentionName(ctx, key) {
+  if (key === 'you') return t('channels:feed.you');
+  const uid = mentionedPerson(key);
+  if (uid) return ctx?.person?.(uid)?.name || undefined;
+  return ctx?.bots?.get(key)?.name;
+}
 
 /** 自分（ホストのオーナー）の顔。投稿の顔と同じ人の顔の部品で、チャンネルの頭のメンバー・声の仮の行が使う */
 export function selfFace(className) {
@@ -411,7 +423,7 @@ export function fillPost(root, post, ctx, keep = null) {
     // 流れの先見せ（3 行で切る）では、吹き出しの「続きを読む」の畳みを使わない
     // ほかのホストの面の添付の画像は、そのホストの口から読む（web/host-media.mjs。手元はこれまでどおり）
     paintUserBody(body, post.text ?? '', (post.attachments ?? []).map(presentOf), { fold: !preview, media: postMedia(ctx) });
-    highlightMentions(body, (post.mentions ?? []).map((m) => (m === 'you' ? t('channels:feed.you') : ctx.bots.get(m)?.name)), (post.mentions ?? []).map((m) => ctx.bots.get(m)));
+    highlightMentions(body, (post.mentions ?? []).map((m) => mentionName(ctx, m)), (post.mentions ?? []).map((m) => ctx.bots.get(m)));
   } else {
     // 通常の会話の Markdown（style.css の .body）に揃える（承認済み 2026-11-27）。システム行（.post.sys）は小さい字のまま
     if (info.kind !== 'system') body.classList.add('body');
@@ -420,7 +432,7 @@ export function fillPost(root, post, ctx, keep = null) {
     setHostHtml(body, post.attachments?.length
       ? attachedBodyHtml(post.text ?? '', post.attachments, (s) => ctx.host.renderAssistantMarkdown(s, undefined, refs))
       : ctx.host.renderAssistantMarkdown(post.text ?? '', undefined, refs), postMedia(ctx));
-    const names = (post.mentions ?? []).map((m) => (m === 'you' ? t('channels:feed.you') : ctx.bots.get(m)?.name));
+    const names = (post.mentions ?? []).map((m) => mentionName(ctx, m));
     if (post.mentions?.includes('you')) names.push('you');
     highlightMentions(body, names, (post.mentions ?? []).map((m) => ctx.bots.get(m)));
     if (post.turn) paintChecklist(body, post.state === 'working');

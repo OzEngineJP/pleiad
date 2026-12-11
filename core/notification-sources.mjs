@@ -13,19 +13,23 @@
 //                                                                recipientUid は承認を呼んだ人（メンバー。無ければオーナー）
 //     permissionSettled({ id, answer, kind, answeredBy? })     … 決着。answeredBy は答えた人の uid
 //     commandStuck({ sessionId, id })・commandSettled({ sessionId, id }) … 会話が読めないまま戻らないコマンド。あなた待ちとして載せ、終わったら決着させる
-//     observe(event)                                           … channelPost（人以外の @あなた）・channelRead・channelsChanged（アーカイブ）
+//     observe(event)                                           … channelPost（人以外・ほかの人の @あなた。ほかの人へは people[].notify の 3 段で 1 人 1 行）・channelRead・channelsChanged（アーカイブ）
+//     personRead({ uid, channelId, threadId?, readAt })        … オーナー以外の人の既読。その人宛ての行だけ既読にする（第 2 段 A4）
+//   ownerUid(): ホストのオーナーの uid（Plus でなければ null）。人ごとの行の受け手からオーナーを外す
 //     todoWaits(waits)                                         … ToDo の人の返事待ち（core/todos.mjs の humanWaits の形）に、あなた待ちの行をそろえる。
 //                                                                起動時と ToDo の変更のたびに呼ぶ。呼び出しは順に 1 つずつ流す
 //     adoptTodoWaits(adopt)                                    … 前の版が起動時に古い返事待ちへ載せた行を消す（最初の todoWaits の前に 1 回。同期）
 //     sessionRemoved(sessionId)
 import { completionKind, permissionOutcome } from './notifications.mjs';
+import { channelPeople, humanUid, personNotify } from './channels/types.mjs';
+import { personMention } from './channels/mentions.mjs';
 import { TODO_WAIT_PREFIX } from './db.mjs';
 import { channelNoticeId } from '../web/view-address.mjs';
 import { todoTitle } from '../web/todo-title.mjs';
 
 const firstLine = (s) => String(s ?? '').split('\n').map((l) => l.trim()).find(Boolean) ?? '';
 
-export function createNotificationSources({ inbox, store, viewing = () => false, titleOf = async () => '', channels: getChannels = () => null, bots: getBots = () => null, hiddenKinds = new Set(), mentionQuiet = async () => false, log = () => {} }) {
+export function createNotificationSources({ inbox, store, viewing = () => false, titleOf = async () => '', channels: getChannels = () => null, bots: getBots = () => null, hiddenKinds = new Set(), mentionQuiet = async () => false, ownerUid = () => null, log = () => {} }) {
   const guard = (what, fn) => async (...args) => {
     try { return await fn(...args); } catch (e) { log(`notification inbox: ${what} failed: ${String(e?.message ?? e)}`); return null; }
   };
@@ -101,6 +105,38 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
       .map((row) => row.dedupeKey);
     return stale.length ? inbox.removeKeys(stale) : 0;
   }
+  /**
+   * オーナーへの @ を載せる投稿か。人以外（bot・エージェント）の投稿と、チャンネルの people に居るオーナー以外の人の投稿（第 2 段 A4）。
+   * uid の無い人の投稿とオーナーの uid の投稿はオーナーのもの（今までどおり載せない）
+   */
+  const fromOtherThanOwner = (post, channel) => {
+    if (post.author?.kind !== 'human') return true;
+    const by = humanUid(post.author);
+    return Boolean(by && by !== ownerUid() && (channel?.people ?? []).some((p) => p?.uid === by));
+  };
+  /**
+   * ほかの人宛ての行（第 2 段 A4）。受け手 = チャンネルの people のうちオーナーと書いた人を除く人。dedupeKey は `mention:<投稿>:<uid>`、data.recipientUid に受け手。
+   * 3 段（types.mjs の personNotify）: off は載せない・mentions はその人への @（everyone・here で解いた分を含む）だけ・all は人の投稿の足し（op 'add'）も載せる。
+   * people の無いチャンネル（今のオーナー 1 人のチャンネル）は何もしない
+   */
+  async function personRows(post, threadId, op, channel) {
+    if (!channel || !Array.isArray(channel.people) || !channel.people.length) return [];
+    const owner = ownerUid();
+    const by = humanUid(post.author);
+    const rows = [];
+    let shared = null;
+    for (const { uid } of channelPeople(channel, owner)) {
+      if (!uid || uid === owner || uid === by) continue;
+      const level = personNotify(channel, uid, owner);
+      const mentioned = Boolean(post.mentions?.includes(personMention(uid)));
+      if (level === 'off' || !(mentioned || (level === 'all' && op === 'add'))) continue;
+      shared ??= { actor: post.author?.kind === 'bot' ? await botActor(post.author.botId) : null, place: await placeOf(post.channelId, threadId) };
+      const row = inbox.add({ kind: 'mention', dedupeKey: `mention:${post.id}:${uid}`, at: post.at, channelId: post.channelId,
+        data: { threadId, postId: post.id, actor: shared.actor, ...shared.place, recipientUid: uid } });
+      if (row) rows.push(row);
+    }
+    return rows;
+  }
   // 載せた時刻（dedupeKey の末尾）。外れてすぐ同じ ms に返事待ちへ戻っても、前の行と同じ鍵にならないよう、前より必ず進める
   let lastWaitStamp = 0;
   const waitStamp = () => (lastWaitStamp = Math.max(Date.now(), lastWaitStamp + 1));
@@ -156,14 +192,19 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
     observe: guard('event', async (event) => {
       if (event?.type === 'channelPost' && (event.op === 'add' || event.op === 'edit')) {
         const post = event.post;
-        if (!post || post.deletedAt || !post.mentions?.includes('you') || post.author?.kind === 'human') return null;
+        if (!post || post.deletedAt) return null;
         const threadId = post.threadId ?? post.id;
-        if (await mentionQuiet(post.channelId, threadId)) return null;
+        // ほかの人（チャンネルの people のオーナー以外）へは、その人の 3 段の設定（people[].notify）に従って 1 人 1 行
+        // チャンネルが引けなくても、bot の投稿の @あなた は今までどおり載せる（ほかの人の行と、人の投稿からの @あなた だけが people を見る）
+        const channel = post.channelId ? await getChannels()?.get({ channelId: post.channelId }).catch(() => null) : null;
+        const others = await personRows(post, threadId, event.op, channel);
+        if (!post.mentions?.includes('you') || !fromOtherThanOwner(post, channel)) return others[0] ?? null;
+        if (await mentionQuiet(post.channelId, threadId)) return others[0] ?? null;
         const [actor, place] = [post.author?.kind === 'bot' ? await botActor(post.author.botId) : null, await placeOf(post.channelId, threadId)];
         return inbox.add({ kind: 'mention', dedupeKey: `mention:${post.id}`, at: post.at, channelId: post.channelId, data: { threadId, postId: post.id, actor, ...place } });
       }
-      // 消した投稿（人が消した bot の投稿など）の「@あなた」の知らせは、開いても行き先が無いので下げる
-      if (event?.type === 'channelPost' && event.op === 'delete' && event.post?.id) return inbox.removeKeys([`mention:${event.post.id}`]);
+      // 消した投稿（人が消した bot の投稿など）の「@あなた」の知らせは、開いても行き先が無いので下げる（人ごとの行 `mention:<投稿>:<uid>` も）
+      if (event?.type === 'channelPost' && event.op === 'delete' && event.post?.id) return inbox.removeKeys([`mention:${event.post.id}`]) + (inbox.removeKeyPrefix?.(`mention:${event.post.id}:`) ?? 0);
       if (event?.type === 'channelRead') return inbox.markChannel(event.channelId, event.readAt, event.threadId);
       if (event?.type === 'channelsChanged' && (event.removed || (event.channel?.archivedAt && event.channel.id))) return inbox.removeChannel(event.removed ?? event.channel.id);
       return null;
@@ -173,6 +214,9 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
     todoWaits: (waits) => { todoChain = todoChain.then(() => todoWaitsGuarded(waits)); return todoChain; },
     // 同期で返す（最初の集め直しの前に済ませる）。投げる（呼び出し元が記録して集め直しへ進む）
     adoptTodoWaits,
+
+    // オーナー以外の人の既読（channels の hooks.personRead）。その人宛ての行だけ既読にする
+    personRead: guard('person read', async ({ uid, channelId, threadId = null, readAt }) => (uid ? inbox.markChannel(channelId, readAt, threadId ?? undefined, uid) : 0)),
 
     sessionRemoved: guard('session removed', async (sessionId) => inbox.removeSession(sessionId)),
   };
