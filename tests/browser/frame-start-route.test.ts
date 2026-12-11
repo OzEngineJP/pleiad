@@ -68,3 +68,32 @@ test('a settings address that arrives while settings are open moves to the new r
   window.dispatchEvent(new PopStateEvent('popstate'));
   await vi.waitFor(() => expect(route(store)).toEqual({ area: 'settings', path: ['remote'] }));
 });
+
+test('back from settings restores the page scroll position captured before settings opened', async () => {
+  document.body.insertAdjacentHTML('beforeend', '<div id="appAreaView"><div class="wp-scroll"></div></div>');
+  const page = document.querySelector<HTMLElement>('#appAreaView .wp-scroll')!;
+  const store = createUiStore();
+  store.setState(({ frame }) => ({ frame: { ...frame, areas: [{ id: 'pages', label: 'Pages', icon: null }] as never, pagesReady: true } }));
+  let settingsOpen = false;
+  const settings = {
+    isOpen: () => settingsOpen,
+    open: vi.fn(() => { settingsOpen = true; page.scrollTop = 0; return true; }),
+    close: vi.fn(() => { settingsOpen = false; }),
+  };
+  const frame = setupFrame(store, {
+    setSidebar: vi.fn(), getSettings: () => settings,
+    plusBrowser: null, loadPlusNavigation: vi.fn(async () => undefined),
+    // 読み位置を覚える動く部分は、呼び出し側（client-wire/frame.mjs）が渡す
+    scrollers: () => ({ page }),
+  } as never);
+  frame.startLocal();
+  await frame.navigate({ area: 'pages', path: ['p_public'] } as never);
+  page.scrollTop = 94;
+  await frame.navigate({ area: 'settings', path: ['remote'] } as never);
+  expect(page.scrollTop).toBe(0);
+  history.replaceState(null, '', '#pleiad/pages/p_public');
+  window.dispatchEvent(new PopStateEvent('popstate'));
+  await vi.waitFor(() => expect(route(store)).toEqual({ area: 'pages', path: ['p_public'] }));
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  expect(page.scrollTop).toBe(94);
+});

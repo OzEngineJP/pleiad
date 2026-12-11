@@ -136,7 +136,8 @@ export function createNativeNavigation({ navigate, setTab, openSession, openChan
         if (address.sessionId && openHostSession) return openHostSession(address);
       }
       const tab = address.sessionId || address.channelId === HOME ? 'chats' : 'channels';
-      return navigate(routeForNativeView(address, tab), { uuid: address.uuid, postId: address.postId });
+      const restorePosition = input?.restorePosition === true;
+      return navigate(routeForNativeView(address, tab), { uuid: address.uuid, postId: address.postId, ...(restorePosition ? { restorePosition: true } : {}) });
     },
     async applyRoute(route, { uuid, postId, tabButton, hostId } = {}) {
       if (disposed || (route.area !== 'chats' && route.area !== 'channels')) return false;

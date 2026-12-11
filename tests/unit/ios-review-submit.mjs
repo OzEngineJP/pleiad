@@ -44,15 +44,21 @@ function localizationResource(loc) {
   return { type: 'appStoreVersionLocalizations', id: loc.id, attributes: { locale: loc.locale, whatsNew: loc.whatsNew } };
 }
 
-function itemResource(item) {
+// 本物の API は include を付けた関係だけ data を返す（OpenAPI spec で relationships の data は必須ではない）
+function itemResource(item, include) {
+  const withVersion = (include ?? '').split(',').includes('appStoreVersion');
   return { type: 'reviewSubmissionItems', id: item.id, attributes: { state: item.state ?? 'READY_FOR_REVIEW' }, relationships: {
-    ...(item.versionId ? { appStoreVersion: { data: { type: 'appStoreVersions', id: item.versionId } } } : {}),
+    ...(item.versionId && withVersion ? { appStoreVersion: { data: { type: 'appStoreVersions', id: item.versionId } } } : {}),
   } };
 }
 
-function submissionResource(submission) {
+function submissionResource(submission, include) {
+  const withVersion = (include ?? '').split(',').includes('appStoreVersionForReview');
+  const versionId = submission.versionId ?? submission.items?.[0]?.versionId;
   return { type: 'reviewSubmissions', id: submission.id, attributes: {
     platform: 'IOS', state: submission.state, submittedDate: submission.submittedDate ?? null,
+  }, relationships: {
+    ...(versionId && withVersion ? { appStoreVersionForReview: { data: { type: 'appStoreVersions', id: versionId } } } : {}),
   } };
 }
 
@@ -89,7 +95,8 @@ function fakeAsc(initial) {
     match = url.pathname.match(/^\/v1\/apps\/([^/]+)\/reviewSubmissions$/);
     if (req.method === 'GET' && match) {
       const wanted = url.searchParams.get('filter[state]')?.split(',');
-      return send(200, { data: state.submissions.filter((s) => !wanted || wanted.includes(s.state)).map(submissionResource) });
+      const include = url.searchParams.get('include');
+      return send(200, { data: state.submissions.filter((s) => !wanted || wanted.includes(s.state)).map((s) => submissionResource(s, include)) });
     }
     if (req.method === 'GET' && url.pathname === '/v1/builds') {
       let builds = state.builds.filter((b) => b.appId === url.searchParams.get('filter[app]'));
@@ -111,7 +118,7 @@ function fakeAsc(initial) {
       return detail ? send(200, { data: detailResource(detail) }) : send(404, { errors: [{ status: '404', code: 'NOT_FOUND', detail: 'No review detail' }] });
     }
     match = url.pathname.match(/^\/v1\/reviewSubmissions\/([^/]+)\/items$/);
-    if (req.method === 'GET' && match) return send(200, { data: (submission(match[1])?.items ?? []).map(itemResource) });
+    if (req.method === 'GET' && match) return send(200, { data: (submission(match[1])?.items ?? []).map((item) => itemResource(item, url.searchParams.get('include'))) });
     match = url.pathname.match(/^\/v1\/reviewSubmissions\/([^/]+)$/);
     if (req.method === 'GET' && match) return send(200, { data: submissionResource(submission(match[1])) });
 
@@ -245,6 +252,8 @@ export default async function (t) {
   t.ok('mode は status/submit の選択で既定 status', inputs.mode?.default === 'status' && inputs.mode?.type === 'choice'
     && JSON.stringify(inputs.mode.options) === JSON.stringify(['status', 'submit']), JSON.stringify(inputs.mode));
   t.ok('build と whats_new を入力に持つ', inputs.build?.type === 'string' && inputs.whats_new?.type === 'string');
+  t.ok('whatsNew の上書きは明示の入力（既定 false）', inputs.whats_new_override?.type === 'boolean' && inputs.whats_new_override?.default === false, JSON.stringify(inputs));
+  t.ok('API では効かない公開待ちの取り下げの入力は持たない', !('reject_pending_release' in inputs), JSON.stringify(inputs));
   t.ok('TestFlight と同じ順番待ちに入る', WORKFLOW.concurrency?.group === 'ios-testflight' && WORKFLOW.concurrency?.['cancel-in-progress'] === false);
   t.ok('Environment release と読み取り権限だけ', WORKFLOW.jobs.review?.environment === 'release' && WORKFLOW.permissions?.contents === 'read');
   const steps = WORKFLOW.jobs.review.steps;
@@ -255,6 +264,8 @@ export default async function (t) {
   const run = steps.find((s) => s.name === 'Read or submit App Review');
   t.ok('asc-review.mjs の status/submit を呼び、whats_new はファイルにして渡す',
     /asc-review\.mjs status/.test(run?.run ?? '') && /asc-review\.mjs submit/.test(run?.run ?? '') && /--build "\$BUILD"/.test(run?.run ?? '') && /--whats-new-file "\$RUNNER_TEMP\/whats-new\.txt"/.test(run?.run ?? ''));
+  t.ok('上書きは入力が true のときだけ args に足す',
+    run?.run.includes('--whats-new-override') && run?.run.includes('[ "$WHATS_NEW_OVERRIDE" != "true" ]') && !run?.run.includes('--reject-pending-release'));
   t.ok('run の中に ${{ }} を書かない（値は env で渡す）', !steps.filter((s) => s.run).map((s) => s.run).join('\n').includes('${{'));
 
   // ===== 偽の API =====
@@ -314,13 +325,44 @@ export default async function (t) {
         result.code === 1 && result.log.includes('Increase mobile/package.json version') && fake.writes.length === 0, JSON.stringify(result));
     }
 
-    // 承認済みで公開待ち: 出し直さず、状態を出して止まる
+    // 承認済みで公開待ち: API では取り下げられないので、画面で「リリースをキャンセル」する手順を出して止まる
     {
       const state = baseState();
       state.versions.push(targetVersion('PENDING_DEVELOPER_RELEASE', 'build-old'));
       const { result, fake } = await runCase(state, args(['--whats-new-file', notesFile]), key);
-      t.ok('承認済みで公開待ちの版は出し直さずに止まる',
-        result.code === 1 && result.log.includes('PENDING_DEVELOPER_RELEASE') && fake.writes.length === 0, JSON.stringify(result));
+      t.ok('承認済みで公開待ちの版は出し直さず、画面で取り下げてから submit をやり直すよう出して止まる',
+        result.code === 1 && result.log.includes('PENDING_DEVELOPER_RELEASE') && result.log.includes('Cancel Release')
+          && result.log.includes('run submit again') && fake.writes.length === 0, JSON.stringify(result));
+    }
+
+    // Apple の公開待ち: 出し直さずに止まる
+    {
+      const state = baseState();
+      state.versions.push(targetVersion('PENDING_APPLE_RELEASE', 'build-old'));
+      const { result, fake } = await runCase(state, args(['--whats-new-file', notesFile]), key);
+      t.ok('Apple の公開待ち（PENDING_APPLE_RELEASE）は出し直さずに止まる',
+        result.code === 1 && result.log.includes('PENDING_APPLE_RELEASE') && fake.writes.length === 0, JSON.stringify(result));
+    }
+
+    // whatsNew の上書き: 既にある ja も入力の文にする
+    {
+      const state = baseState();
+      state.versions.push(targetVersion('PREPARE_FOR_SUBMISSION', 'build-new'));
+      state.reviewDetails['v-target'] = completeDetail('rd-target');
+      state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: '古い文' }];
+      const { result, fake } = await runCase(state, args(['--whats-new-file', notesFile, '--whats-new-override']), key);
+      const locPatch = write(fake, 'PATCH', '/v1/appStoreVersionLocalizations/loc-target-ja');
+      t.ok('whats_new_override は既にある ja の whatsNew も上書きする',
+        result.code === 0 && locPatch?.body?.data?.attributes?.whatsNew === notes, JSON.stringify(result));
+    }
+
+    // whatsNew の上書きに入力の文が無い: 止まる
+    {
+      const state = baseState();
+      state.versions.push(targetVersion('PREPARE_FOR_SUBMISSION', 'build-new'));
+      const { result, fake } = await runCase(state, args(['--whats-new-override']), key);
+      t.ok('whats_new_override に入力の文が無ければ止まる',
+        result.code === 1 && result.log.includes('--whats-new-override needs --whats-new-file') && fake.writes.length === 0, JSON.stringify(result));
     }
 
     // 古いビルドで審査待ち: 取り下げてから新しいビルドに付け替えて出し直す

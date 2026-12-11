@@ -17,9 +17,14 @@ on:
         required: false
         type: string
       whats_new:
-        description: 'App Store の「新機能」（空の ja/en にだけ入る。submit で必要）'
+        description: 'App Store の「新機能」（既定では空の ja/en にだけ入る。submit で必要）'
         required: false
         type: string
+      whats_new_override:
+        description: '既にある ja の「新機能」も whats_new の文で上書きする'
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 concurrency:
@@ -37,6 +42,8 @@ jobs:
           REF: ${{ github.ref }}
           MODE: ${{ inputs.mode }}
           BUILD: ${{ inputs.build }}
+          WHATS_NEW: ${{ inputs.whats_new }}
+          WHATS_NEW_OVERRIDE: ${{ inputs.whats_new_override }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
@@ -45,6 +52,7 @@ jobs:
           [ "$REF" = "refs/heads/main" ] || fail "Run this workflow on main (got $REF)"
           [ "$MODE" = "status" ] || [ "$MODE" = "submit" ] || fail "mode must be status or submit"
           [ -z "$BUILD" ] || [[ "$BUILD" =~ ^[0-9]+$ ]] || fail "build must be a build number like 6995"
+          [ "$WHATS_NEW_OVERRIDE" != "true" ] || [ -n "$WHATS_NEW" ] || fail "whats_new_override needs whats_new"
           missing=""
           for name in ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY_BASE64; do
             [ -n "${!name}" ] || missing="$missing secrets.$name"
@@ -59,6 +67,7 @@ jobs:
           MODE: ${{ inputs.mode }}
           BUILD: ${{ inputs.build }}
           WHATS_NEW: ${{ inputs.whats_new }}
+          WHATS_NEW_OVERRIDE: ${{ inputs.whats_new_override }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
@@ -69,6 +78,7 @@ jobs:
           else
             args=(node mobile/scripts/asc-review.mjs submit --bundle-id "$bundle")
             [ -z "$BUILD" ] || args+=(--build "$BUILD")
+            [ "$WHATS_NEW_OVERRIDE" != "true" ] || args+=(--whats-new-override)
             if [ -n "$WHATS_NEW" ]; then
               printf '%s' "$WHATS_NEW" > "$RUNNER_TEMP/whats-new.txt"
               args+=(--whats-new-file "$RUNNER_TEMP/whats-new.txt")

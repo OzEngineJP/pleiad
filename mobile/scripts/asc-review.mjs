@@ -4,6 +4,8 @@
 //
 //   node mobile/scripts/asc-review.mjs status --bundle-id dev.pleiad.app
 //   node mobile/scripts/asc-review.mjs submit --bundle-id dev.pleiad.app [--build 6995] [--whats-new-file <本文のファイル>]
+//     [--whats-new-override]
+//   --whats-new-override: ja の「新機能」を --whats-new-file の文で上書きする（今までは空のときだけ入れた）。
 //
 // 環境変数: ASC_KEY_ID・ASC_ISSUER_ID・ASC_PRIVATE_KEY_BASE64（.p8 の Base64）。ASC_API_BASE は試験の偽物用。
 // 終了コード: 0 = 読めた・出せた、1 = 状態が進められない・認証できない・入力の誤り。submit は審査に出すだけで公開はしない。
@@ -160,20 +162,32 @@ function itemNames(item, versionsById) {
 // 完了（COMPLETE）の提出は並べ替えられず増え続けるので、進行中の状態だけを API で絞って読む
 const ACTIVE_SUBMISSION_STATES = ['READY_FOR_REVIEW', 'WAITING_FOR_REVIEW', 'IN_REVIEW', 'UNRESOLVED_ISSUES', 'CANCELING', 'COMPLETING'];
 
+/**
+ * 提出の項目を読む。include=appStoreVersion を付けないと、本物の API は
+ * item.relationships.appStoreVersion.data を返さない（OpenAPI spec で data は必須ではない）。
+ */
+async function readSubmissionItems(ctx, submissionId) {
+  const json = await call(ctx, 'GET', `/v1/reviewSubmissions/${encodeURIComponent(submissionId)}/items${query({ limit: 200, include: 'appStoreVersion' })}`);
+  return json?.data ?? [];
+}
+
 async function readSubmissions(ctx, appId) {
-  const json = await call(ctx, 'GET', `/v1/apps/${encodeURIComponent(appId)}/reviewSubmissions${query({ 'filter[platform]': 'IOS', 'filter[state]': ACTIVE_SUBMISSION_STATES.join(','), limit: 200 })}`);
+  const json = await call(ctx, 'GET', `/v1/apps/${encodeURIComponent(appId)}/reviewSubmissions${query({ 'filter[platform]': 'IOS', 'filter[state]': ACTIVE_SUBMISSION_STATES.join(','), limit: 200, include: 'appStoreVersionForReview' })}`);
   const submissions = json?.data ?? [];
   const result = [];
   for (const submission of submissions) {
-    const items = await call(ctx, 'GET', `/v1/reviewSubmissions/${encodeURIComponent(submission.id)}/items${query({ limit: 200 })}`);
-    result.push({ ...submission, items: items?.data ?? [] });
+    result.push({ ...submission, items: await readSubmissionItems(ctx, submission.id) });
   }
   return result;
 }
 
+function submissionVersionId(submission) {
+  return submission?.relationships?.appStoreVersionForReview?.data?.id ?? null;
+}
+
 function submissionVersionIds(submission) {
   const ids = new Set((submission.items ?? []).map(itemVersionId).filter(Boolean));
-  const direct = submission.relationships?.appStoreVersionForReview?.data?.id;
+  const direct = submissionVersionId(submission);
   if (direct) ids.add(direct);
   return ids;
 }
@@ -365,14 +379,15 @@ async function ensureReviewDetail(ctx, versions, target) {
   console.log(`Filled appStoreReviewDetail from version ${sourceVersion} (${Object.keys(attributes).join(', ')}).`);
 }
 
-/** 新機能を入れる先（ja が無ければ作る。ja と en の空のもの） */
-async function whatsNewTargets(ctx, target, text) {
+/** 新機能を入れる先（ja が無ければ作る。ja と en の空のもの。override なら ja は既にあっても上書きする） */
+async function whatsNewTargets(ctx, target, text, { override = false } = {}) {
   const localizations = await readLocalizations(ctx, target.id);
   const empty = (loc) => !nonEmpty(loc?.attributes?.whatsNew);
   const ja = localizations.filter((loc) => loc.attributes?.locale === 'ja');
   const english = localizations.filter((loc) => /^en(?:-|$)/.test(loc.attributes?.locale ?? ''));
   const needed = [];
   if (!ja.length) needed.push({ locale: 'ja', create: true });
+  else if (override) needed.push(...ja.map((loc) => ({ locale: loc.attributes.locale, localization: loc })));
   else needed.push(...ja.filter(empty).map((loc) => ({ locale: loc.attributes.locale, localization: loc })));
   needed.push(...english.filter(empty).map((loc) => ({ locale: loc.attributes.locale, localization: loc })));
   if (needed.length && !text) {
@@ -391,8 +406,8 @@ async function preflight(ctx, versions, target, text) {
   }
 }
 
-async function ensureWhatsNew(ctx, target, text) {
-  const needed = await whatsNewTargets(ctx, target, text);
+async function ensureWhatsNew(ctx, target, text, options = {}) {
+  const needed = await whatsNewTargets(ctx, target, text, options);
   if (!needed.length) {
     console.log('whatsNew is already present.');
     return;
@@ -421,6 +436,10 @@ function checkTargetState(target, packageVersion) {
   const state = stateOf(target);
   if (LIVE_STATES.has(state)) {
     fail(`Version ${packageVersion} is already ${state}. Increase mobile/package.json version before submitting another build`);
+  }
+  // 公開待ちの版は API では取り下げられない（reviewSubmissionItems の removed は 404）。画面で取り下げてもらう
+  if (state === 'PENDING_DEVELOPER_RELEASE') {
+    fail(`Version ${packageVersion} is approved and waiting for developer release (${state}). The API cannot withdraw it. In App Store Connect, open this version's page (Apps > Distribution > iOS App), click "Cancel Release" in the blue notice and confirm, so it becomes DEVELOPER_REJECTED. Then run submit again`);
   }
   if (APPROVED_STATES.has(state)) {
     fail(`Version ${packageVersion} is already approved or being released (${state}). Not submitting again`);
@@ -487,8 +506,9 @@ async function createAndSubmit(ctx, app, target, reusableSubmission, build) {
   console.log(`Submitted version ${target.attributes?.versionString ?? target.id} with build ${build.attributes?.version ?? build.id} for App Review (${state}).`);
 }
 
-async function submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFile) {
+async function submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFile, { whatsNewOverride = false } = {}) {
   const whatsNew = readWhatsNew(whatsNewFile);
+  if (whatsNewOverride && !whatsNew) fail('--whats-new-override needs --whats-new-file with the release notes');
   const app = await readApp(ctx, bundleId);
   const versions = await readVersions(ctx, app.id);
   let target = versions.find((version) => version.attributes?.versionString === packageVersion) ?? null;
@@ -538,7 +558,7 @@ async function submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFil
   }
 
   await ensureReviewDetail(ctx, versions, target);
-  await ensureWhatsNew(ctx, target, whatsNew);
+  await ensureWhatsNew(ctx, target, whatsNew, { override: whatsNewOverride });
 
   if (attached?.id !== build.id) {
     await call(ctx, 'PATCH', `/v1/appStoreVersions/${encodeURIComponent(target.id)}/relationships/build`, {
@@ -557,10 +577,11 @@ async function main() {
   const bundleId = arg('--bundle-id');
   const requestedBuild = arg('--build');
   const whatsNewFile = arg('--whats-new-file');
-  if (!['status', 'submit'].includes(mode)) fail('usage: node mobile/scripts/asc-review.mjs <status|submit> --bundle-id <id> [--build n] [--whats-new-file file]');
+  const whatsNewOverride = process.argv.includes('--whats-new-override');
+  if (!['status', 'submit'].includes(mode)) fail('usage: node mobile/scripts/asc-review.mjs <status|submit> --bundle-id <id> [--build n] [--whats-new-file file] [--whats-new-override]');
   if (!/^[A-Za-z0-9.-]+$/.test(bundleId)) fail('--bundle-id is missing or invalid');
   if (requestedBuild && !/^[0-9]+$/.test(requestedBuild)) fail('--build must be a build number like 6995');
-  if (mode === 'status' && (requestedBuild || whatsNewFile)) fail('--build and --whats-new-file are only for submit');
+  if (mode === 'status' && (requestedBuild || whatsNewFile || whatsNewOverride)) fail('--build, --whats-new-file and --whats-new-override are only for submit');
 
   let credentials;
   try {
@@ -577,7 +598,7 @@ async function main() {
   const ctx = { base, token: ascToken(credentials) };
   const packageVersion = readPackageVersion();
   if (mode === 'status') await status(ctx, bundleId, packageVersion);
-  else await submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFile);
+  else await submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFile, { whatsNewOverride });
 }
 
 await main();

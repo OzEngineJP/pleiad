@@ -177,6 +177,8 @@
       <!-- 700px 以下の引き出しを開くハンバーガー（広い画面の開閉は P の印 #sideMark が持つ）。名前（aria-label）は件数を入れて
            client.mjs が書く（web/open-sidebar-mark.mjs）。data-i18n-aria-label は置かない（訳し直しで件数の無い名前に戻るため） -->
       <button type="button" class="btn btn-icon side-toggle side-opener" id="openSidebar" data-shortcut="B" data-i18n-title="app.openSidebarTitle" aria-controls="sidebar" aria-keyshortcuts="Control+B"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      <!-- 700px 以下で ≡ の隣に出る「‹ 戻る」の置き場所。中身は画面枠の React（web/ui/frame/NavHistory.tsx）が描く。箱は作らない（display:contents） -->
+      <span class="fnh-mount" id="appFrameChatBackMount"></span>
       <!-- タイトルの列（docs/design-system.md「会話の頭（狭い画面）」）。題と、所属・出どころの行（#titleSub）。
            700px 以下は 2 行で、題の下に「⇄ ホスト名」（モバイル版の殻・リモートの窓の狭い幅。web/remote-shell.mjs）・
            「↖ 依頼元の会話」・「⇄ 端末の AI から」を弱い字で並べる -->
@@ -282,6 +284,7 @@
     <section class="channels-view" id="channelsView" aria-labelledby="channelsPageTitle" inert>
       <header class="top">
         <button type="button" class="btn btn-icon side-toggle side-opener" id="chOpenSidebar" data-shortcut="B" data-i18n-title="app.openSidebarTitle" aria-controls="sidebar" aria-keyshortcuts="Control+B"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+        <span class="fnh-mount" id="appFrameChannelBackMount"></span>
         <h2 id="channelsPageTitle" data-i18n="channels:side.tabs.channels"></h2><i class="history-line ws-sw-title-line" aria-hidden="true"></i>
       </header>
       <!-- チャンネルの流れ・スレッド・bot のページ・ルーティンの編集は、各パッケージがこの中に作る -->

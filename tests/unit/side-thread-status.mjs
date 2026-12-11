@@ -12,6 +12,7 @@ import { createSidebarThreads, threadOfRow } from '../../web/sidebar-threads.mjs
 import { threadFolderItems } from '../../web/sidebar-thread-menu.mjs';
 import { sessionTitle } from '../../core/bots/sessions.mjs';
 import { t as tr } from '../../web/i18n.mjs';
+import { wiredDescribeRoute } from '../lib/cut-source.mjs';
 
 export const name = 'side-thread-status';
 export const title = '脇の木: 会話のドラッグ・スレッドのメニュー・畳み・待ち・フィルター';
@@ -212,6 +213,27 @@ export default async function (t) {
   } finally {
     openHostDom.restore();
   }
+
+  // ---- 戻る・進むの履歴に出す会話の名前は、脇の行の名前と同じ（web/client-wire/frame.mjs の describeRoute が side.sessionName を使う）。
+  //      題の無い会話（"(no title)"）は英語の印のまま出さず、脇と同じ「新しいセッション」
+  const nameDom = installDom();
+  try {
+    const side = createSide({});
+    const chats = [
+      { id: 's_untitled', title: '(no title)', status: 'A', lastModified: 2000 },
+      { id: 's_named', title: '名前のある会話', status: 'A', lastModified: 1000 },
+    ];
+    side.render(chats, { statuses: [{ status: 'A' }] });
+    const root = nameDom.els.get('groups');
+    const describeRoute = wiredDescribeRoute({ app: { state: { sessions: chats }, side }, frameHash: () => '', settingsPages: [], t: tr });
+    for (const chat of chats) {
+      const sideName = rowOf(root, chat.id)?.getAttribute('aria-label')?.split(', ')[0];
+      const shown = describeRoute({ area: 'chats', path: [chat.id] });
+      t.ok(`履歴の会話の名前は脇の行と同じ（${chat.title}）`, shown.kind === 'chat' && Boolean(sideName) && shown.title === sideName, j2({ shown, sideName }));
+    }
+    const untitled = describeRoute({ area: 'chats', path: ['s_untitled'] }).title;
+    t.ok('題の無い会話は「新しいセッション」で、"(no title)" を出さない', untitled === tr('session.untitled') && untitled !== '(no title)', untitled);
+  } finally { nameDom.restore(); }
 
   // ---- 走っている行の印は、チャットの行とチャンネルのスレッドの行で同じ弧（衛星は裏の作業を待つときだけ）
   const runningMarkDom = installDom();

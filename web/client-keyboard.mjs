@@ -28,9 +28,9 @@ export function watchConversationSearch({ getWorkDialog, hasWorkThread, getCurre
  * ダイアログ → メニュー・浮く面 → ファイルのプレビュー・設定 → 引き出し。どれも Esc と同じ閉じ方にする。
  * 閉じるものが無ければ取り消さず、殻がアプリを背面へ回す（ホスト一覧へは戻らない。戻るのはタイトルの下のホスト名から）
  * @param {{ isPreviewOpen: () => boolean, isSettingsOpen: () => boolean, isDrawerOpen: () => boolean,
- *   closeDrawer: () => void }} options
+ *   closeDrawer: () => void, goBack?: () => boolean }} options
  */
-export function watchShellBack({ isPreviewOpen, isSettingsOpen, isDrawerOpen, closeDrawer }) {
+export function watchShellBack({ isPreviewOpen, isSettingsOpen, isDrawerOpen, closeDrawer, goBack }) {
   const escape = target => target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
   function onBack(e) {
     const dialog = [...document.querySelectorAll("dialog[open]")].at(-1);
@@ -48,7 +48,8 @@ export function watchShellBack({ isPreviewOpen, isSettingsOpen, isDrawerOpen, cl
       if (!pop.isConnected || pop.hidden) return e.preventDefault();
     }
     if (isPreviewOpen() || isSettingsOpen()) { e.preventDefault(); escape(document); return; }
-    if (isDrawerOpen()) { e.preventDefault(); closeDrawer(); }
+    if (isDrawerOpen()) { e.preventDefault(); closeDrawer(); return; }
+    if (goBack?.()) e.preventDefault();
   }
   addEventListener("plyremote:back", onBack);
   return () => removeEventListener("plyremote:back", onBack);

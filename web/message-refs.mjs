@@ -216,7 +216,7 @@ export function backToChat() {
   const address = back?.address;
   if (!address || !ports.navigate) return false;
   setReturn(null);
-  ports.navigate(address);
+  ports.navigate({ ...address, restorePosition: true });
   return true;
 }
 
