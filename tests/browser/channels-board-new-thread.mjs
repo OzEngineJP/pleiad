@@ -149,13 +149,14 @@ try {
   assert.equal(await countOf(doing.id), doingBefore + 1, '送ると数が 1 増える');
   assert.equal(await value(), '', '入力欄は空になる');
   assert.ok(await prompt.isVisible(), '入力欄は開いたまま');
+  assert.equal(await slot(doing.id).count(), 0, '送信直後の空の置き場は出さない');
+  assert.equal(await group(doing.id).locator('.bd-card.ghost').count(), 0, '送信直後に空のカードを出さない');
   // 回る印は 150ms（--dur-pend-wait）待ってから出る。出たら、行が届く（目次の読み直しは 400ms 置く）前に撮る
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.bd-card.pend .bd-pend')).opacity === '1', null, { timeout: 2000 });
   assert.equal(await pend.locator('.bd-pend').getAttribute('aria-label'), '送信中', '回る印の読み上げは発言の送信中と同じ文言（画面には字を出さない）');
   if (shots) {
     await page.screenshot({ path: join(shots, 'board-new-sending-1280-light.png') });
   }
-  await openSlot(doing.id);
   // 応答より先に行が届いても（channels.post はサーバーで状態を付けてから応答する）、同じスレッドを 2 枚にしない
   {
     let made = null;
@@ -164,6 +165,7 @@ try {
     await group(doing.id).locator(`.bd-card[data-thread="${made.id}"]`).waitFor();
     await pend.waitFor({ state: 'detached' });
     assert.equal(await group(doing.id).locator('.bd-card:not(.ghost)', { hasText: 'ボードから始める' }).count(), 1, '応答の前に行が届いても 1 枚');
+    assert.equal(await group(doing.id).locator('.bd-card.ghost').count(), 0, '行が届いた後も空のカードを残さない');
     assert.equal(await countOf(doing.id), doingBefore + 1, '応答の前に行が届いても数は 1 つだけ増える');
   }
   await page.evaluate(() => window.__releasePost());
@@ -182,6 +184,7 @@ try {
 
   // ---- Esc で閉じる。置き場は閉じ、下書きは残り、フォーカスは ＋ へ戻る
   await type('しかけの下書き');
+  await page.waitForFunction((id) => document.querySelector(`.bd-host [data-board-group="${id}"] .bd-draft.filled .bd-t`)?.textContent === 'しかけの下書き', doing.id);
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('#chFeed .bd-compose.open'));
   await slot(doing.id).waitFor({ state: 'detached' });
@@ -231,6 +234,9 @@ try {
   await openSlot(review.id);
   assert.ok(await group(review.id).locator('.bd-draft .bd-card.ghost.row').count(), '縦の一覧の置き場は行の形');
   await page.keyboard.press('Control+Enter');
+  await page.waitForFunction(() => document.getElementById('chFeedPrompt')?.value === '');
+  assert.equal(await slot(review.id).count(), 0, '縦の一覧でも送信直後の空の置き場は出さない');
+  assert.equal(await group(review.id).locator('.bd-card.ghost').count(), 0, '縦の一覧でも送信直後に空のカードを出さない');
   {
     let made = null;
     for (let i = 0; i < 40 && !made; i++) { made = await rootByText('しかけの下書き'); if (!made) await page.waitForTimeout(100); }

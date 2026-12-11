@@ -877,7 +877,7 @@ export function createFeed(host) {
   });
   // 書くたびに置き場の 1 行目を描き直す
   composer.el.addEventListener('input', () => { if (compose) paintBoard(); });
-  /** 送った: 置き場はカードになり（行が届くまで回る印）、空の入力欄のまま次の置き場を開く */
+  /** 送った: 置き場はカードになる（行が届くまで回る印）。入力欄は空で開いたままにするが、空の置き場は出さない */
   function sentFromBoard(key, title) {
     if (!compose) return null;
     const item = { key, id: null, group: compose.group, title };
