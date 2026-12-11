@@ -140,6 +140,7 @@ import { sweepClaudeEnvFiles } from './claude-env-file.mjs';
 import { sweepClaudeMcpFiles } from './claude-mcp-file.mjs';
 import { createSecretFill } from './secret-fill.mjs';
 import { createPlusModelConnection, PLUS_FALLBACK_MODEL_IDS } from './plus/model-connection.mjs';
+import { createActorProofStore } from './plus/actor-proofs.mjs';
 import { conversationBilling, requesterTurnBilling } from './plus/turn-billing.mjs';
 import { createVoiceBilling } from './voice/billing.mjs';
 import { createCompatEndpoints, sweepClaudeFlagSettings, isModelId, redactSecret, CheckError, delegatedEndpoint } from './compat-endpoints.mjs';
@@ -1445,7 +1446,11 @@ plusSync = createPlusSync({
 // 同期の状態が変わるたびに全画面へ
 plusSync.onChange(status => emitGlobal({ type: 'plusSyncStatus', status, sessionId: null }));
 let plusDevicesNow = 0;
+// 共有ホストのメンバーの「使った人の証」。つないだときに受け取り、その人のターンのモデルの券に付ける（core/plus/actor-proofs.mjs）
+const actorProofs = createActorProofStore();
+plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') actorProofs.clear(); });
 const plusLink = createPlusLink({
+  onActorProof: proof => actorProofs.put(proof),
   session: plusSession, verifier: plusVerifier, issuer: plusTickets, ticketVerifier: plusTicketVerifier, remote,
   browserOrigin: BOOT_ENV.PLEIAD_REMOTE_BROWSER_ORIGIN,
   ...(BOOT_ENV.PLEIAD_KIND === 'cloud' ? { cloud: { tenantId: cloudRuntime.tenantId ?? null, generation: cloudRuntime.generation } } : {}),
@@ -11609,7 +11614,7 @@ function makeBotHost() {
 // codex（バックグラウンド端末）が使う
 pleiadAgentPlus = createPlusModelConnection({
   apiBase: plusConfig.apiBase, client: plusSession.client, cloud: Boolean(managedBackendIds),
-  runtime: cloudRuntime, identity: () => remote.store.peekIdentity(),
+  runtime: cloudRuntime, identity: () => remote.store.peekIdentity(), actorProof: actorProofs.get,
 });
 // 別のアカウントの券・ワークスペースの一覧・PC の証明を持ち越さない
 plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') pleiadAgentPlus.forget(); });

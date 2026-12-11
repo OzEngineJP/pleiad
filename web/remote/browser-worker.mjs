@@ -98,7 +98,11 @@ function attempt(url, tickets, options, device, isInteractive, onReady) {
       try {
         if (socket.protocol !== RELAY_PROTOCOL) return socket.close();
         socket.send(await handshake.writeMessage(json({
-          name: options.name, platform: 'browser', plus: { ticket: tickets.admission, origin: self.location.origin },
+          name: options.name, platform: 'browser', plus: {
+            ticket: tickets.admission, origin: self.location.origin,
+            // Usage proof for shared hosts: the host attaches it to this person's model tickets (Plus bills them, not the owner).
+            ...(typeof tickets.actorProof === 'string' && tickets.actorProof ? { actorProof: tickets.actorProof } : {}),
+          },
         })));
       } catch { socket.close(); }
     };

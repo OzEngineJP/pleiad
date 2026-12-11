@@ -7,6 +7,7 @@ import { createPlusModelConnection, PlusModelError } from '../../core/plus/model
 import { createPlusClient } from '../../core/plus/client.mjs';
 import { startFakePlus, installFakePlusModels } from '../lib/fake-plus.mjs';
 import { generateKeyPair, hostIdFor } from '../../core/remote/noise.mjs';
+import { createActorProofStore } from '../../core/plus/actor-proofs.mjs';
 
 export const name = 'plus-model-connection';
 export const title = 'Plus のモデル接続: 一覧（無ければ組み込み）、券に払うワークスペースと使った人・PC の証明を付ける、切り替え前の Plus には今までと同じ要求';
@@ -66,14 +67,20 @@ export default async function (t) {
   const plus = await startFakePlus();
   try {
     plus.state.accounts[UID] = { uid: UID, status: 'plus', plan: 'plus', limits: { hosts: 3, devicesPerHost: 5 }, usage: null, sync: null };
-    const runtime = { tenantId: '11111111-1111-4111-8111-111111111111', cloudHostId: '22222222-2222-4222-8222-222222222222', generation: 2, token: 'r'.repeat(43) };
+    // relayHostId はクラウドのホストのリレーの ID（使った人の証のホスト。偽の Plus だけが読む）
+    const runtime = { tenantId: '11111111-1111-4111-8111-111111111111', cloudHostId: '22222222-2222-4222-8222-222222222222', generation: 2, token: 'r'.repeat(43),
+      relayHostId: 'cloud-relay-host' };
     const desktopToken = plus.issueIdToken(UID);
     const pc = generateKeyPair();
     const hostId = hostIdFor(pc.publicKey);
     plus.state.hosts[hostId] = { hostId, publicKey: b64url(pc.publicKey), name: 'desk', platform: 'win32', online: true, lastSeenAt: null,
       syncPublicKey: null, createdAt: new Date().toISOString(), deviceCount: 0, uid: UID };
-    // actorProof: 'accepted' = 使った人の証明（U-1-9）を見ずに通す Plus。既定の Plus は別の人の使用に証明を求める（下で確かめる）
-    const v2 = { tenants: [{ id: ORG, kind: 'organization' }], actors: ['member-2'], actorProof: 'accepted' };
+    // 偽の Plus は本物と同じに、別の人の使用に「使った人の証」を求める（下で確かめる）
+    const v2 = { tenants: [{ id: ORG, kind: 'organization' }], actors: ['member-2'] };
+    // 使った人の証（本物は、そのメンバーがつないだときに hello で届き、core/plus/actor-proofs.mjs に覚える）。
+    // 既定は、この PC・ORG の member-2 の本物の証だけを返す
+    const memberProof = plus.actorProof({ uid: 'member-2', tenantId: ORG, hostId });
+    const proofs = { fn: (tenantId, uid) => tenantId === ORG && uid === 'member-2' ? memberProof : null };
     installFakePlusModels(plus, { upstream: plus.url + '/unused', upstreamKey: 'unused', runtime, desktopToken, v2 });
     plus.state.modelTickets = true;
     const PERSONAL = runtime.tenantId;
@@ -91,7 +98,7 @@ export default async function (t) {
     } };
     const clock = { off: 0 };
     const make = (extra = {}) => createPlusModelConnection({ apiBase: plus.url, client, now: () => Date.now() + clock.off, log: () => {},
-      identity: async () => ({ hostId, publicKey: pc.publicKey, privateKey: pc.privateKey }), ...extra });
+      identity: async () => ({ hostId, publicKey: pc.publicKey, privateKey: pc.privateKey }), actorProof: (tenantId, uid) => proofs.fn(tenantId, uid), ...extra });
     const signal = () => new AbortController().signal;
     const posts = path => seen.filter(row => row.method === 'POST' && row.path === path);
     const reset = () => { seen.length = 0; v2.issued.length = 0; };
@@ -133,12 +140,14 @@ export default async function (t) {
     reset();
     await conn.authorization('fixture', signal(), { tenantId: ORG, actorUid: 'member-2', purpose: 'conversation', source: 'conversation' });
     assert.equal(v2.issued.at(-1).actorUid, 'member-2');
+    assert.equal(v2.issued.at(-1).actorProof, memberProof, '使った人の証も付ける');
     for (const bad of [null, '', 7, {}]) {
       reset();
       await make().authorization('fixture', signal(), { tenantId: ORG, actorUid: bad, purpose: 'title', source: 'internal' });
       assert.ok(!('actorUid' in v2.issued.at(-1)));
+      assert.ok(!('actorProof' in v2.issued.at(-1)));
     }
-    t.ok('使った人は文字列のときだけ送る（空・数・オブジェクトは送らない）', true);
+    t.ok('使った人は文字列のときだけ、その人の証と一緒に送る（空・数・オブジェクトは送らない）', true);
 
     // 用途と出どころ
     reset();
@@ -328,19 +337,45 @@ export default async function (t) {
     }
     t.ok('払う先を読めなかったターンは workspace_unavailable で、券の要求を出さずに止める（クラウドも）', true);
 
-    // 別の人の使用には証明が要る Plus（U-1-9 の前）: そのまま止め、古い口・個人へは落とさない
+    // 使った人の証が無い（その人がまだつないでいない・覚えが切れた）: 証を付けずに送り、Plus の actor_proof_required で止める。古い口・個人へは落とさない
     {
-      v2.actorProof = undefined;
+      const keep = proofs.fn;
       try {
+        proofs.fn = () => null;
         conn = make();
         reset();
         await assert.rejects(conn.authorization('fixture', signal(), { tenantId: ORG, actorUid: 'member-2' }), error => error.code === 'actor_proof_required');
+        assert.ok(!('actorProof' in v2.issued.at(-1)));
         assert.equal(posts('/v1/model-tickets').length, 0);
         assert.equal(conn.oldPlus(), false);
         assert.ok((await conn.authorization('fixture', signal(), { tenantId: ORG })).key, '呼んだ人本人の呼びは通る');
-      } finally { v2.actorProof = 'accepted'; }
+        // 覚えを読む関数が投げても、証なしとして送る
+        proofs.fn = () => { throw new Error('store broken'); };
+        await assert.rejects(make().authorization('fixture', signal(), { tenantId: ORG, actorUid: 'member-2' }), error => error.code === 'actor_proof_required');
+        // 合わない証（ほかの人・ほかのホスト・ほかのワークスペース・期限切れ・別の種類の券）は Plus が actor_proof_invalid で断る
+        const pcToken = v2.issued.find(row => row.pcProof)?.pcProof;
+        assert.ok(pcToken);
+        const wrong = [
+          plus.actorProof({ uid: 'someone-else', tenantId: ORG, hostId }),
+          plus.actorProof({ uid: 'member-2', tenantId: ORG, hostId: 'another-host' }),
+          plus.actorProof({ uid: 'member-2', tenantId: OTHER, hostId }),
+          plus.actorProof({ uid: 'member-2', tenantId: ORG, hostId, ttlSec: -10 }),
+          pcToken,
+        ];
+        for (const token of wrong) {
+          proofs.fn = () => token;
+          conn = make();
+          await assert.rejects(conn.authorization('fixture', signal(), { tenantId: ORG, actorUid: 'member-2' }),
+            error => error instanceof PlusModelError && error.code === 'actor_proof_invalid');
+          assert.equal(conn.oldPlus(), false);
+        }
+        // 本物の証で通る（合わない証の後も、古い Plus とは覚えていない）
+        proofs.fn = () => memberProof;
+        conn = make();
+        assert.ok((await conn.authorization('fixture', signal(), { tenantId: ORG, actorUid: 'member-2' })).key);
+      } finally { proofs.fn = keep; }
     }
-    t.ok('別の人を使った人にする呼びに証明が要る Plus では actor_proof_required のまま止まる（個人へ落とさない）', true);
+    t.ok('使った人の証が無ければ actor_proof_required、合わなければ actor_proof_invalid で止まる（個人へ落とさない）', true);
 
     // PC の時計に頼らない使い回し: Plus の expiresAt が遠くても、受け取ってから 50 秒（40 秒で取り直し）
     {
@@ -452,17 +487,33 @@ export default async function (t) {
     assert.equal(posts('/v1/cloud-runtime/model-tickets').length, 2);
     t.ok('クラウドのホストは今までの券の口を使い、別のワークスペースの会話は止める', true);
 
-    // クラウド: 共有のメンバーが始めたターンは actorUid を載せる（Plus は本人の証明が入るまで非オーナーを actor_proof_required で断る）。オーナーのターンは載せない
-    reset();
-    await cloud.authorization('fixture', signal(), { tenantId: runtime.tenantId, actorUid: 'member-2' });
-    await cloud.authorization('fixture', signal(), { tenantId: runtime.tenantId });
-    await cloud.authorization('fixture', signal(), { tenantId: runtime.tenantId, actorUid: '' });
-    const cloudBodies = posts('/v1/cloud-runtime/model-tickets').map(row => row.body);
-    assert.equal(cloudBodies.length, 3);
-    assert.equal(cloudBodies[0].actorUid, 'member-2');
-    assert.ok(!Object.hasOwn(cloudBodies[1], 'actorUid') && !Object.hasOwn(cloudBodies[2], 'actorUid'));
-    assert.deepEqual(Object.keys(cloudBodies[1]).sort(), ['cloudHostId', 'generation', 'model', 'purpose', 'source', 'tenantId']);
-    t.ok('クラウドのホストでも、メンバーのターンの券に actorUid を載せ、オーナーのターン（空を含む）は今までの欄のまま', true);
+    // クラウド: 共有のメンバーが始めたターンは actorUid とその人の証（ホストはクラウドのホストのリレーの ID）を載せる。オーナーのターンは載せない
+    {
+      const cloudProof = plus.actorProof({ uid: 'member-2', tenantId: runtime.tenantId, hostId: runtime.relayHostId });
+      const cloudProofs = { fn: (tenantId, uid) => tenantId === runtime.tenantId && uid === 'member-2' ? cloudProof : null };
+      const shared = createPlusModelConnection({ apiBase: plus.url, client, cloud: true, runtime, log: () => {},
+        actorProof: (tenantId, uid) => cloudProofs.fn(tenantId, uid) });
+      reset();
+      await shared.authorization('fixture', signal(), { tenantId: runtime.tenantId, actorUid: 'member-2' });
+      await shared.authorization('fixture', signal(), { tenantId: runtime.tenantId });
+      await shared.authorization('fixture', signal(), { tenantId: runtime.tenantId, actorUid: '' });
+      const cloudBodies = posts('/v1/cloud-runtime/model-tickets').map(row => row.body);
+      assert.equal(cloudBodies.length, 3);
+      assert.equal(cloudBodies[0].actorUid, 'member-2');
+      assert.equal(cloudBodies[0].actorProof, cloudProof);
+      assert.ok(!Object.hasOwn(cloudBodies[1], 'actorUid') && !Object.hasOwn(cloudBodies[2], 'actorUid'));
+      assert.ok(!Object.hasOwn(cloudBodies[1], 'actorProof') && !Object.hasOwn(cloudBodies[2], 'actorProof'));
+      assert.deepEqual(Object.keys(cloudBodies[1]).sort(), ['cloudHostId', 'generation', 'model', 'purpose', 'source', 'tenantId']);
+      // 証が無い・PC の証（ほかのホスト）のときは Plus が断る（持ち主の分へは寄せない）
+      const refused = reason => error => error?.status === 403 && error.message === reason;
+      cloudProofs.fn = () => null;
+      await assert.rejects(shared.authorization('fixture', signal(), { tenantId: runtime.tenantId, actorUid: 'member-2' }), refused('actor_proof_required'));
+      cloudProofs.fn = () => plus.actorProof({ uid: 'member-2', tenantId: runtime.tenantId, hostId });
+      await assert.rejects(shared.authorization('fixture', signal(), { tenantId: runtime.tenantId, actorUid: 'member-2' }), refused('actor_proof_invalid'));
+      // 既定（actorProof を渡さない）は証なし
+      await assert.rejects(cloud.authorization('fixture', signal(), { tenantId: runtime.tenantId, actorUid: 'member-2' }), refused('actor_proof_required'));
+    }
+    t.ok('クラウドのホストでも、メンバーのターンの券に actorUid とその人の証を載せ、オーナーのターン（空を含む）は今までの欄のまま', true);
 
     // 切り替え前の Plus: 新しい口が無いので、今までと同じ要求が同じ順で出る
     //   今まで = GET /v1/tenants → POST /v1/model-tickets { tenantId, model, purpose: 'conversation' }（それ以外の要求・欄は無い）
@@ -483,5 +534,35 @@ export default async function (t) {
     t.ok('切り替え前の Plus には、払う先・用途・出どころを付けても今までと同じ要求（個人の券の口・同じ本文・同じヘッダー）で付き、払う人は変わらない', true);
   } finally {
     await plus.close();
+  }
+
+  // 使った人の証の覚え（core/plus/actor-proofs.mjs）: 組織は大文字小文字を区別しない・期限の 1 分前から使わない・遅い期限を残す・上限・clear
+  {
+    let nowMs = 1_000_000_000_000;
+    const store = createActorProofStore({ now: () => nowMs, max: 2 });
+    const sec = ms => Math.floor(ms / 1000);
+    store.put({ tenantId: ORG.toUpperCase(), uid: 'm1', token: 'a', exp: sec(nowMs) + 3600 });
+    assert.equal(store.get(ORG, 'm1'), 'a');
+    assert.equal(store.get(ORG, 'm2'), null);
+    assert.equal(store.get(OTHER, 'm1'), null);
+    store.put({ tenantId: ORG, uid: 'm1', token: 'older', exp: sec(nowMs) + 60 });
+    assert.equal(store.get(ORG, 'm1'), 'a', '期限の早い証で上書きしない');
+    store.put({ tenantId: ORG, uid: 'm1', token: 'b', exp: sec(nowMs) + 7200 });
+    assert.equal(store.get(ORG, 'm1'), 'b');
+    for (const bad of [{ tenantId: '', uid: 'x', token: 't', exp: 1e10 }, { tenantId: ORG, uid: 'x', token: 42, exp: 1e10 }, { tenantId: ORG, uid: 'x', token: 't', exp: NaN }]) store.put(bad);
+    assert.equal(store.size(), 1);
+    nowMs += (7200 - 60) * 1000;
+    assert.equal(store.get(ORG, 'm1'), null, '期限まで 1 分を切った証は使わない');
+    assert.equal(store.size(), 0);
+    store.put({ tenantId: ORG, uid: 'm1', token: 'c', exp: sec(nowMs) + 600 });
+    store.put({ tenantId: ORG, uid: 'm2', token: 'd', exp: sec(nowMs) + 300 });
+    store.put({ tenantId: ORG, uid: 'm3', token: 'e', exp: sec(nowMs) + 900 });
+    assert.equal(store.size(), 2);
+    assert.equal(store.get(ORG, 'm2'), null, '上限を越えたら期限の近いものから捨てる');
+    assert.equal(store.get(ORG, 'm1'), 'c');
+    assert.equal(store.get(ORG, 'm3'), 'e');
+    store.clear();
+    assert.equal(store.get(ORG, 'm1'), null);
+    t.ok('使った人の証の覚え: 組織は大文字小文字を区別せず、期限の遅い証を残し、期限の 1 分前から使わず、上限を越えたら期限の近いものから捨て、clear で全部捨てる', true);
   }
 }
