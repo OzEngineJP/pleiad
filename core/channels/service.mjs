@@ -59,6 +59,8 @@
 //   markRead({ channelId, threadId?, at, uid? }): Promise<{ readAt: number }> … 指定したスレッド、または投稿一覧の既読を進める。
 //        uid（オーナー以外の人）は、その人の既読の表へ書く（channelRead は出さない: 今の画面と通知の既読はオーナーのもの）。
 //        代わりに hooks.personRead({ uid, channelId, threadId, readAt }) を呼ぶ（その人宛ての通知の行を既読にする。第 2 段 A4）
+//   markAllRead({ at, uid?, visible? }): Promise<{ marked: number }> … 見えるチャンネル（visible。省けば全部）の投稿一覧とスレッドのうち、
+//        list・threadIndex が未読と数える所だけを markRead で at まで進める（通知の「すべて既読」。core/read-marks.mjs が呼ぶ）
 //   readPosition({ channelId, threadId?, uid? }): Promise<number>   … 既読の位置。uid はオーナー以外の人（無ければ招かれた時から）
 //   stopThread({ channelId, threadId, turns? }, author): Promise<ThreadState>
 //        … stopped: { by, at } を残して channelThread を出し、hooks.stopThread へ渡す（ターンを止める・システムの投稿は S4）。
@@ -191,6 +193,16 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
   const personMarked = (read) => {
     try { hooks.personRead?.({ ...read }); } catch (e) { console.error('  channels: personRead の後処理に失敗:', String(e?.message ?? e)); }
     return { readAt: read.readAt };
+  };
+  /**
+   * スレッドの既読を at まで進める（markRead・markAllRead）。person（オーナー以外の人）の既読は、その人の表だけ進める。
+   * channelRead は出さない（今の画面と通知の既読はオーナーのもの）。その人宛ての通知の行は hooks.personRead で既読にする（第 2 段 A4）
+   */
+  const markThreadRead = async (channel, threadId, at, person) => {
+    if (person) return personMarked({ uid: person, channelId: channel.id, threadId, readAt: Math.max(personReadFloor(channel, person), personReads.markThread(person, channel.id, threadKey(channel.id, threadId), at)) });
+    const thread = await threadStore.update(channel.id, threadId, { readAt: at });
+    emit({ type: 'channelRead', channelId: channel.id, threadId, readAt: thread.readAt });
+    return { readAt: thread.readAt };
   };
   const viewerOf = (uid) => {
     const person = otherPerson(uid);
@@ -1109,17 +1121,44 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (threadId) {
         const root = await needPost(channelId, threadId);
         if (root.threadId !== null || root.deletedAt) throw new ChannelError('POST_NOT_FOUND', { id: String(threadId) });
-        // オーナー以外の人の既読は、その人の表だけ進める。channelRead は出さない（今の画面と通知の既読はオーナーのもの）。
-        // その人宛ての通知の行は hooks.personRead で既読にする（第 2 段 A4）
-        if (person) return personMarked({ uid: person, channelId, threadId, readAt: Math.max(personReadFloor(channel, person), personReads.markThread(person, channelId, threadKey(channelId, threadId), at)) });
-        const thread = await threadStore.update(channelId, threadId, { readAt: at });
-        emit({ type: 'channelRead', channelId, threadId, readAt: thread.readAt });
-        return { readAt: thread.readAt };
+        return markThreadRead(channel, threadId, at, person);
       }
       if (person) return personMarked({ uid: person, channelId, threadId: null, readAt: Math.max(personReadFloor(channel, person), personReads.markChannel(person, channelId, at, at).readAt) });
       const state = await store.setReadState(channelId, { readAt: at, mentionAt: at });
       emit({ type: 'channelRead', channelId, readAt: state.readAt });
       return { readAt: state.readAt };
+    },
+
+    /**
+     * 通知の「すべて既読」の、チャンネルの側（core/read-marks.mjs）。見えるチャンネル（visible は threadIndex と同じ形を受ける）ごとに、
+     * 投稿一覧に未読（list の unread・mentions の決まり）があれば投稿一覧を、返信に未読（threadIndex の unread の決まり）があればそのスレッドを、
+     * markRead と同じ書き方で at まで進める（オーナーは channelRead、ほかの人は personRead が出て、通知の行もそこで揃う）。
+     * 投稿一覧の既読は前の版のスレッドの既読の位置（legacyThreadReadAt）を固めるので、スレッドは 1 つずつ進める
+     */
+    async markAllRead({ at, uid, visible } = {}) {
+      if (!Number.isFinite(at)) throw invalid('at must be a number');
+      const viewer = viewerOf(uid);
+      const titleBots = await bots();
+      let marked = 0;
+      for (const channel of await store.channels()) {
+        if (visible && !visible(owned(shown(channel), titleBots))) continue;
+        const posts = (await store.snapshot(channel.id)).filter((p) => !p.deletedAt);
+        const unreadAfter = (p, seen) => p.at > seen || isUnreadCompletion(p.completedAt, seen);
+        const feedRead = await service.readPosition({ channelId: channel.id, uid });
+        const mentionRead = viewer.person ? feedRead : (await store.readState(channel.id)).mentionAt ?? 0;
+        const feedUnread = posts.some((p) => !p.threadId && !viewer.self(p, channel)
+          && (unreadAfter(p, feedRead) || (p.at > mentionRead && p.mentions?.includes(viewer.mentionKey))));
+        if (feedUnread) { await service.markRead({ channelId: channel.id, at, uid }); marked++; }
+        const threadIds = new Set(posts.filter((p) => p.threadId).map((p) => p.threadId));
+        for (const threadId of threadIds) {
+          const seen = await service.readPosition({ channelId: channel.id, threadId, uid });
+          if (!posts.some((p) => p.threadId === threadId && unreadAfter(p, seen))) continue;
+          // 根を消したスレッドの返信も一覧の unread に数えるので、根の有無を問わず進める（markRead は消えた根を断る）
+          await markThreadRead(channel, threadId, at, viewer.person);
+          marked++;
+        }
+      }
+      return { marked };
     },
 
     async stopThread({ channelId, threadId, turns }, author) {

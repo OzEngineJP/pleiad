@@ -165,7 +165,7 @@ async function ownPost(ctx, args, { botPostByHuman = false } = {}) {
 /** 本文の @ のうち、bot を指すもの（自分・人・みんな・ここにいる bot は除く） */
 const botMentions = (ids) => [...new Set(ids ?? [])].filter(isBotMention);
 /** 画面を見ている人の uid（メンバーの画面の人だけ。オーナー・bot は undefined = オーナーの既読と @） */
-const viewerUid = (ctx) => (ctx.actor?.by === 'human' && typeof ctx.actorUid === 'string' && ctx.actorUid ? ctx.actorUid : undefined);
+export const viewerUid = (ctx) => (ctx.actor?.by === 'human' && typeof ctx.actorUid === 'string' && ctx.actorUid ? ctx.actorUid : undefined);
 /** 集団宛ての人の見方（第 2 段 A4）。書いた人を除き、オーナーを 'you' にする */
 const groupOpts = (ctx, author) => ({ ownerUid: ctx.ownerUid?.() ?? null, author });
 
@@ -185,7 +185,7 @@ const notFound = (ctx, id) => new OpError('CHANNEL_NOT_FOUND', agentT(ctx.locale
  * 一覧・索引・検索で見せてよいチャンネルか（持ち主のワークスペースを欄にしたチャンネルを受ける）。主体のワークスペースのものだけ。
  * 一時チャット（home）も、選んでいるワークスペースが個人のときだけ。人の画面も AI の呼び出しも同じ
  */
-const channelFilter = (ctx) => {
+export const channelFilter = (ctx) => {
   const scope = ctx.workspaceScope;
   if (!scope) return undefined;
   return (channel) => (channel.home ? scope.workspaceId === null : scope.channelVisible(channel));
