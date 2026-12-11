@@ -1186,6 +1186,7 @@
       "NOT_FOUND": "No such operation: {{id}}.",
       "HOST_SCREEN_ONLY": "This operation can only be done from the screen of the PC where Pleiad is running.",
       "HOST_OWNER_ONLY": "Members on a shared host cannot change PC-wide settings ({{id}}). Ask the PC owner.",
+      "ORG_ADMIN_ONLY": "Only the organization's owners and admins can create, change or delete bots ({{id}}). Ask an owner or admin.",
       "REVIEW_MODE": "This Pleiad is running in review mode, so this operation ({{id}}) is not available.",
       "INVALID": "Invalid arguments: {{detail}}",
       "READ_ONLY_MODE": "This conversation is in a read-only or plan mode, so it cannot change Pleiad's state ({{id}}).",

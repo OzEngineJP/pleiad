@@ -161,6 +161,7 @@ import { createSharedTurnLedger, createSharedRecheck, SHARED_RECHECK_MS, stopRem
 import { createDefaultPlace } from './plus/default-place.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { createPlusAvatar, serveAvatar } from './plus/avatar.mjs';
+import { createOrgRoles } from './plus/org-roles.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
 import { createIdTokenVerifier } from './plus/verify.mjs';
 import { createTicketIssuer, createTicketVerifier } from './plus/tickets.mjs';
@@ -7214,6 +7215,17 @@ const opsActorIsNonOwner = async (actor, workspaceId) => {
   if (await sessionLastActor(sid)) return true;
   return Boolean(workspaceId && (SHARED_HOST_DECLARED || testSharedHost) && (sharedTurns.isShared(workspaceId) || sharedTurns.isRemoved(workspaceId)));
 };
+// 組織の役割（Plus の名簿）。bot の作成・設定・削除を組織の owner・admin だけにする（docs/decisions/bot-settings-org-admins.md）
+const orgRoles = createOrgRoles({ request: (method, p) => plusSession.client.request(method, p) });
+plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') orgRoles.clear(); });
+// opsActorIsNonOwner が真の AI の、ターンを始めた人が組織の owner・admin か。始めた人が分からない・会話の組織と違うときは断る側
+const opsActorCanManageBots = async (actor, workspaceId) => {
+  const sid = actor?.sessionId;
+  if (!sid || !workspaceId) return false;
+  const who = sharedTurns.get(sid) ?? runtime.turns.get(sid)?.actor ?? await sessionLastActor(sid);
+  if (!who?.uid || String(who.workspace ?? '').toLowerCase() !== String(workspaceId).toLowerCase()) return false;
+  return orgRoles.canManageBots(workspaceId, who.uid);
+};
 
 const opsConversations = {
   // workspaceId は関所が決めた主体のワークスペース（ctx.actorWorkspaceId）。無ければデスクトップで選んでいるワークスペース
@@ -9180,9 +9192,10 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     sessions: fixed ? opsSessionsFor(workspaceId) : opsSessions,
     ...(fixed ? { actorWorkspaceId: workspaceId,
       // nonOwner: 共有ホストのメンバーは、入っていないワークスペースの会話を名指したら断る（オーナーは断らない）
-      narrow: createFixedScopeNarrow({ workspaceId, delegation, access: conversationWorkspaceAccess, belongings: opsBelongings, statusesFor: opsStatusesFor, nonOwner, locale: lng }) } : {
+      narrow: createFixedScopeNarrow({ workspaceId, delegation, access: conversationWorkspaceAccess, belongings: opsBelongings, statusesFor: opsStatusesFor, nonOwner,
+        memberUid: actor?.actorUid ?? null, canManageBots: (ws, uid) => orgRoles.canManageBots(ws, uid), locale: lng }) } : {
       narrow: createOpsNarrow({ locale: lng, access: conversationWorkspaceAccess, sessionsFor: opsSessionsFor, appFor: opsAppIn, statusesFor: opsStatusesFor,
-        delegation, workspaceOfActor: opsActorWorkspace, belongings: opsBelongings, isNonOwner: opsActorIsNonOwner,
+        delegation, workspaceOfActor: opsActorWorkspace, belongings: opsBelongings, isNonOwner: opsActorIsNonOwner, canManageBots: opsActorCanManageBots,
         // conversationWorkspaceAccess は記録に無い会話を個人に数える。無い会話を名指した個人の AI も、チームの AI と同じ SESSION_NOT_FOUND で断る
         sessionExists: async (id) => (await conversationWorkspaceLookup(id)).found }),
     }),

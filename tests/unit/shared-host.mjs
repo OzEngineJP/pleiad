@@ -36,7 +36,8 @@ import {
   createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor, testSharedHostAllowed,
 } from '../../core/remote/shared-host.mjs';
 import { browserAccess, browserCommandTarget, browserHttpResource, browserWorkspaceKey } from '../../core/remote/browser-workspace.mjs';
-import { createFixedScopeNarrow, createOpsNarrow, firstOutsideSession, namedSessions, isHostWideWriteOp } from '../../core/ops/workspace-scope.mjs';
+import { createFixedScopeNarrow, createOpsNarrow, firstOutsideSession, namedSessions, isHostWideWriteOp, isBotManageOp } from '../../core/ops/workspace-scope.mjs';
+import { createOrgRoles, ORG_ROLE_TTL_MS } from '../../core/plus/org-roles.mjs';
 import { REASONS as UI_INTERRUPT_REASONS } from '../../web/interrupt.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -374,6 +375,94 @@ export default async function (t) {
       try { await agentNarrow({ by: 'agent', sessionId: 'owner-s' }, { key: 'locale', value: 'en' }, { id: 'settings.set', risk: 'write' }); } catch (e) { ownerAllowed = e; }
       t.ok('ops B1(b): createOpsNarrow はメンバー主体の AI の PC 全体設定変更を HOST_OWNER_ONLY で断り、持ち主の AI は通す',
         agentRefused?.code === 'HOST_OWNER_ONLY' && ownerAllowed === null, JSON.stringify({ agentRefused: agentRefused?.code, ownerAllowed: ownerAllowed?.code }));
+    }
+
+    // (d1) B1-2: bot の作成・設定・削除は組織の owner・admin だけ（Plus の名簿）。メンバーでも bot を使う操作と読み取りは通る。ホストのオーナーには掛けない
+    {
+      t.ok('B1-2 isBotManageOp: bots の作成・更新・削除・承認モード・接続先・候補の設定は管理の操作。読み取り・起こす・候補を見るは違う。bots の外も違う',
+        ['bots.create:write', 'bots.update:write', 'bots.delete:guarded', 'bots.setMode:human-only', 'bots.setAccount:human-only', 'bots.setRouting:human-only', 'bots.someNewWrite:write']
+          .every(s => { const [id, risk] = s.split(':'); return isBotManageOp({ id, risk }); })
+        && !['bots.list:read', 'bots.get:read', 'bots.wake:human-only', 'bots.routing:human-only', 'channels.create:write', 'settings.set:write']
+          .some(s => { const [id, risk] = s.split(':'); return isBotManageOp({ id, risk }); }));
+      const roles = { [MEMBER]: 'member', 'user-admin': 'admin', 'user-org-owner': 'owner' };
+      const canManage = async (ws, uid) => ws === TENANT && ['owner', 'admin'].includes(roles[uid]);
+      const fixedFor = (uid, extra = {}) => createFixedScopeNarrow({ workspaceId: TENANT, delegation, access: accessOf, nonOwner: true, memberUid: uid, canManageBots: canManage, locale: 'ja', ...extra });
+      const refusalOf = async (fn) => { try { await fn(); return null; } catch (e) { return e.code ?? String(e); } };
+      const create = { id: 'bots.create', risk: 'write' };
+      t.ok('B1-2 画面: 組織の member の bot の作成・削除・承認モードの変更は ORG_ADMIN_ONLY',
+        (await refusalOf(() => fixedFor(MEMBER)({ by: 'human', via: 'ui' }, { name: 'b' }, create))) === 'ORG_ADMIN_ONLY'
+        && (await refusalOf(() => fixedFor(MEMBER)({ by: 'human', via: 'ui' }, { botId: 'x' }, { id: 'bots.delete', risk: 'guarded' }))) === 'ORG_ADMIN_ONLY'
+        && (await refusalOf(() => fixedFor(MEMBER)({ by: 'human', via: 'ui' }, { botId: 'x', mode: 'm' }, { id: 'bots.setMode', risk: 'human-only' }))) === 'ORG_ADMIN_ONLY');
+      t.ok('B1-2 画面: 組織の admin・owner は bot を作れる',
+        (await refusalOf(() => fixedFor('user-admin')({ by: 'human', via: 'ui' }, { name: 'b' }, create))) === null
+        && (await refusalOf(() => fixedFor('user-org-owner')({ by: 'human', via: 'ui' }, { name: 'b' }, create))) === null);
+      t.ok('B1-2 画面: member でも bot の一覧・起こすは通る',
+        (await refusalOf(() => fixedFor(MEMBER)({ by: 'human', via: 'ui' }, {}, { id: 'bots.list', risk: 'read' }))) === null
+        && (await refusalOf(() => fixedFor(MEMBER)({ by: 'human', via: 'ui' }, { botId: 'x' }, { id: 'bots.wake', risk: 'human-only' }))) === null);
+      t.ok('B1-2 画面: uid が無い・名簿を引く口が無いメンバーは断る（安全側）',
+        (await refusalOf(() => fixedFor(null)({ by: 'human', via: 'ui' }, { name: 'b' }, create))) === 'ORG_ADMIN_ONLY'
+        && (await refusalOf(() => fixedFor('user-admin', { canManageBots: null })({ by: 'human', via: 'ui' }, { name: 'b' }, create))) === 'ORG_ADMIN_ONLY');
+      t.ok('B1-2 画面: ホストのオーナー（nonOwner でない）には掛けない',
+        (await refusalOf(() => createFixedScopeNarrow({ workspaceId: TENANT, delegation, access: accessOf, nonOwner: false, locale: 'ja' })({ by: 'human', via: 'ui' }, { name: 'b' }, create))) === null);
+      const starters = { 'in-member': MEMBER, 'in-admin': 'user-admin' };
+      const aiNarrow = (extra = {}) => createOpsNarrow({
+        workspaceOfActor: async () => TENANT, access: async () => () => true, sessionsFor: () => ({}), appFor: () => ({}),
+        isNonOwner: async a => Object.hasOwn(starters, a.sessionId) || a.sessionId === 'in-unknown',
+        canManageBots: async (a, ws) => Boolean(starters[a.sessionId]) && canManage(ws, starters[a.sessionId]), locale: 'ja', ...extra,
+      });
+      t.ok('B1-2 AI: member が始めたターンの AI の bots.create・bots.update は ORG_ADMIN_ONLY、始めた人が分からないターンも断る',
+        (await refusalOf(() => aiNarrow()({ by: 'agent', sessionId: 'in-member' }, { name: 'b' }, create))) === 'ORG_ADMIN_ONLY'
+        && (await refusalOf(() => aiNarrow()({ by: 'agent', sessionId: 'in-member' }, { botId: 'x' }, { id: 'bots.update', risk: 'write' }))) === 'ORG_ADMIN_ONLY'
+        && (await refusalOf(() => aiNarrow()({ by: 'agent', sessionId: 'in-unknown' }, { name: 'b' }, create))) === 'ORG_ADMIN_ONLY');
+      t.ok('B1-2 AI: admin が始めたターンの AI・持ち主のターンの AI は通る。member のターンでも bots.list は通る',
+        (await refusalOf(() => aiNarrow()({ by: 'agent', sessionId: 'in-admin' }, { name: 'b' }, create))) === null
+        && (await refusalOf(() => aiNarrow()({ by: 'agent', sessionId: 'owner-s' }, { name: 'b' }, create))) === null
+        && (await refusalOf(() => aiNarrow()({ by: 'agent', sessionId: 'in-member' }, {}, { id: 'bots.list', risk: 'read' }))) === null);
+      t.ok('B1-2 AI: 名簿を引く口を渡さなければ、メンバーのターンの bot の作成は断る（安全側）',
+        (await refusalOf(() => aiNarrow({ canManageBots: null })({ by: 'agent', sessionId: 'in-admin' }, { name: 'b' }, create))) === 'ORG_ADMIN_ONLY');
+      let nonOwnerAsked = 0;
+      const counting = aiNarrow({ isNonOwner: async () => { nonOwnerAsked += 1; return true; } });
+      await counting({ by: 'agent', sessionId: 'in-member' }, {}, { id: 'sessions.get', risk: 'read' });
+      t.ok('B1-2 AI: 読む操作では、メンバーのターンかを確かめに行かない', nonOwnerAsked === 0, String(nonOwnerAsked));
+      const refusalMessage = async (fn) => { try { await fn(); return ''; } catch (e) { return String(e.message ?? ''); } };
+      const jaMessage = await refusalMessage(() => fixedFor(MEMBER)({ by: 'human', via: 'ui' }, { name: 'b' }, create));
+      const enMessage = await refusalMessage(() => fixedFor(MEMBER, { locale: 'en' })({ by: 'human', via: 'ui' }, { name: 'b' }, create));
+      t.ok('B1-2 ORG_ADMIN_ONLY の文は日本語と英語の両方にある（{{id}} を埋める）',
+        jaMessage.includes('bots.create') && jaMessage.includes('管理者') && enMessage.includes('bots.create') && enMessage.includes('admins'),
+        JSON.stringify({ jaMessage, enMessage }));
+    }
+
+    // (d1b) B1-2: 組織の役割の引き当て（core/plus/org-roles.mjs）。名簿を覚え、読めなければ null（断る側）
+    {
+      let clock = 1_000;
+      const calls = [];
+      let body = { members: [{ uid: MEMBER, role: 'member' }, { uid: 'user-admin', role: 'admin' }, { uid: 'user-org-owner', role: 'owner' }] };
+      let fail = null;
+      const orgRoles = createOrgRoles({ now: () => clock, request: async (method, p) => {
+        calls.push(`${method} ${p}`);
+        if (fail) throw fail;
+        return body;
+      } });
+      t.ok('B1-2 名簿: owner・admin は bot を管理でき、member・名簿に居ない人はできない',
+        await orgRoles.canManageBots(TENANT, 'user-admin') && await orgRoles.canManageBots(TENANT, 'user-org-owner')
+        && !(await orgRoles.canManageBots(TENANT, MEMBER)) && !(await orgRoles.canManageBots(TENANT, 'user-stranger')));
+      t.ok('B1-2 名簿: 1 分のあいだは 1 回だけ読む（GET /v1/tenants/{id}/directory）',
+        calls.length === 1 && calls[0] === `GET /v1/tenants/${TENANT}/directory`, JSON.stringify(calls));
+      body = { members: [{ uid: MEMBER, role: 'admin' }] };
+      clock += ORG_ROLE_TTL_MS + 1;
+      t.ok('B1-2 名簿: 1 分を過ぎたら読み直し、役割の変更が効く', await orgRoles.canManageBots(TENANT, MEMBER) && calls.length === 2);
+      fail = Object.assign(new Error('offline'), { status: 503 });
+      clock += ORG_ROLE_TTL_MS + 1;
+      t.ok('B1-2 名簿: 読めなければ役割は null（admin だった人も断る側）', (await orgRoles.roleOf(TENANT, MEMBER)) === null);
+      fail = null;
+      t.ok('B1-2 名簿: 読めなかった結果は覚えず、次で読み直す', (await orgRoles.roleOf(TENANT, MEMBER)) === 'admin' && calls.length === 4, String(calls.length));
+      const before = calls.length;
+      orgRoles.clear();
+      const [a, b] = await Promise.all([orgRoles.roleOf(TENANT, MEMBER), orgRoles.roleOf(TENANT, MEMBER)]);
+      t.ok('B1-2 名簿: 捨てた後の同時の引き当ては 1 回の読みを分け合う', a === 'admin' && b === 'admin' && calls.length === before + 1, String(calls.length - before));
+      t.ok('B1-2 名簿: 組織の id・uid の形が違えば読まずに null',
+        (await orgRoles.roleOf('../x', MEMBER)) === null && (await orgRoles.roleOf(TENANT, '')) === null && (await orgRoles.roleOf(null, MEMBER)) === null
+        && calls.length === before + 1);
     }
 
     // (d2) 持ち物の関所（U-1-14 と混ぜた形）: メンバーの画面の一覧は選んでいる所だけ・オーナーは自分の PC の持ち物を断らない
@@ -986,6 +1075,29 @@ async function runServerIntegration(t) {
     t.ok('統合 B1(b): 同じ組織の会話でも、持ち主の AI は HOST_OWNER_ONLY で断られない',
       b1bOwnSet?.code !== 'HOST_OWNER_ONLY' && (b1bOwnSet?.key === 'locale' || b1bOwnSet?.value === 'en'),
       JSON.stringify(b1bOwnSet));
+
+    // ---- 7.2c) B1-2: 組織の member が始めたターンの AI は、bot の作成・設定・削除を ORG_ADMIN_ONLY で断られる（役割は Plus の名簿）
+    const directoryCalls = [];
+    plus.route('GET', /^\/v1\/tenants\/([^/]+)\/directory$/, (req, res, url, m) => {
+      directoryCalls.push({ tenant: m[1], auth: Boolean(req.headers.authorization) });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ members: [{ uid: UID, role: 'owner' }, { uid: MEMBER, role: 'member' }] }));
+    });
+    await memWs.cmd('sendMessage', {
+      sessionId: sOrg, messageId: 'msg-b12-mem',
+      prompt: `control:${JSON.stringify([
+        { name: 'call_op', arguments: { op: 'bots.create', args: { name: 'member-bot' } } },
+        { name: 'call_op', arguments: { op: 'bots.delete', args: { botId: 'bot-x' } } },
+        { name: 'call_op', arguments: { op: 'bots.list', args: {} } },
+      ])}`,
+    });
+    await until(async () => !(await isRunning(sOrg)) && (await admin.cmd('listMessages', { sessionId: sOrg })).some(m => m.id === 'msg-b12-mem' && m.status === 'sent'), 10_000, 'B1-2: メンバー AI 完了');
+    const [b12Create, b12Delete, b12List] = (await lastAssistant(sOrg)).split('\n').map(parseLine);
+    t.ok('統合 B1-2: 組織の member が始めたターンの AI の bots.create・bots.delete は ORG_ADMIN_ONLY（承認カードの前に断る）',
+      b12Create?.code === 'ORG_ADMIN_ONLY' && b12Delete?.code === 'ORG_ADMIN_ONLY', JSON.stringify({ b12Create, b12Delete }));
+    t.ok('統合 B1-2: 同じターンでも bots.list（読むだけ）は断られない', b12List?.code !== 'ORG_ADMIN_ONLY', JSON.stringify(b12List));
+    t.ok('統合 B1-2: 役割はホストのオーナーのサインインで Plus の名簿（GET /v1/tenants/{id}/directory）から引き、覚えて 1 回だけ読む',
+      directoryCalls.length === 1 && directoryCalls[0].tenant === TENANT && directoryCalls[0].auth, JSON.stringify(directoryCalls));
 
     // ---- 7.3) B3: 外されたときの止め方（直接・a 送信待ち・b 委譲の子と起こされた依頼元・c 持ち主のターン保護・d 失敗送信）
 
