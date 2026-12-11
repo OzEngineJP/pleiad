@@ -499,7 +499,7 @@
     "web/send-menu.mjs dom querySelector": 2,
     "web/send-menu.mjs dom replaceChildren": 1,
     "web/session-context.mjs control button": 1,
-    "web/session-context.mjs dom el": 23,
+    "web/session-context.mjs dom el": 20,
     "web/session-context.mjs dom querySelector": 4,
     "web/session-list-sync.mjs dom document.body": 1,
     "web/session-list-sync.mjs dom document.documentElement": 1,

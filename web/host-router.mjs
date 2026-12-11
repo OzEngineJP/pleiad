@@ -30,6 +30,14 @@ const STARTING_STATES = new Set(['connecting', 'cloud-stopped']);
 const SENDING = new Set(['newSession', 'sendMessage']);
 // connecting の間に待つのはクラウドの口だけ（PC の口は今までどおり、待たずに失敗させる）
 const CONNECTING_WAIT = new Set(['connecting']);
+// ホストのものを書く操作のうち、引数に会話（sessionId）を持たないことがあるもの。ほかのホストを開いているのに宛先（hostId・sessionId）が
+// 無いと、最後の手元への落ちで「今触っている PC」のものを書き換えてしまう（worktree を捨てる・子の取り消し・既読・添付の置き場など）。
+// 手元のものも書く操作（設定の画面の saveHooks・settings.set など）は、宛先が無いのが正しいことがあるので入れない
+const HOST_SCOPED_COMMANDS = new Set([
+  'worktreeKeep', 'worktreeArchive', 'worktreeDiscard', 'worktreeRestore', 'worktreeSplit',
+  'cancelAgentTask', 'retryAgentTask', 'markRead', 'attachStart', 'uploadStart', 'attachImport',
+]);
+const HOST_SCOPED_OPS = new Set(['brain.wakeCancel']);
 
 /** 口が ready になる（または起動の途中をやめる）まで、上限つきで待つ。先に今の状態を見る */
 function awaitReady(connection, limitMs, { setTimer = setTimeout, clearTimer = clearTimeout, waiting = STARTING_STATES } = {}) {
@@ -93,6 +101,9 @@ function unknownId(kind) {
  * @param {(phase: 'starting'|'ready') => void} [o.onWake] 起こして待つ間の表示（起動しています…）を切り替える
  * @param {typeof setTimeout} [o.setTimer]
  * @param {typeof clearTimeout} [o.clearTimer]
+ * @param {((info: { command: string, op: string|null, currentHostId: string }) => void)|null} [o.onUnrouted]
+ *   ほかのホストを開いているのに、ホストのものを書く操作に宛先が無いとき（host.unrouted）。本番は記録だけして今までどおり手元へ送る。
+ *   渡さなければ（試験）失敗にする
  */
 export function createHostRouter({
   localHostId = () => '',
@@ -105,6 +116,7 @@ export function createHostRouter({
   onWake = () => {},
   setTimer = setTimeout,
   clearTimer = clearTimeout,
+  onUnrouted = null,
 }) {
   let currentHostId = 'local';
   let currentSessionId = null;
@@ -185,7 +197,18 @@ export function createHostRouter({
     const inner = command === 'invoke' ? args?.args : null;
     const sid = args?.sessionId ?? inner?.sessionId;
     if (typeof sid === 'string' && sid) return hostOfSession(sid);
+    checkRouted(command, args);
     return 'local';
+  }
+
+  /** 宛先の無い、ホストのものを書く操作を、ほかのホストを開いている間に見つけたら知らせる（host.unrouted） */
+  function checkRouted(command, args) {
+    if (currentHostId === 'local') return;
+    const op = command === 'invoke' && typeof args?.op === 'string' ? args.op : null;
+    if (!(op ? HOST_SCOPED_OPS.has(op) : HOST_SCOPED_COMMANDS.has(command))) return;
+    const info = { command, op, currentHostId };
+    if (onUnrouted) { onUnrouted(info); return; }
+    throw Object.assign(new Error(`host.unrouted: ${op ?? command}`), { code: 'host-unrouted', ...info });
   }
 
   /**

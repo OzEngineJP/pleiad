@@ -728,9 +728,11 @@ function BotPageInner({ host, mountPoints, bind }: {
     setCreateError('');
     setCreateBusy(true);
     try {
-      if (host.botEnablement && !await host.botEnablement.request()) return;
       // 作るホスト（U-4-3）。ほかのホストならその口へ（ホストをまたいで操作しない）
       const at = d.hostId ?? 'local';
+      // 「bot を使う」の確認も作るホストの設定で（ほかのホストに作るとき、この PC の bot を ON にしない）
+      const enablement = host.botEnablementOn ? host.botEnablementOn(at) : host.botEnablement;
+      if (enablement && !await enablement.request()) return;
       // エージェントは脇で絞り込んだもの（無ければ既定）
       const backend = backends().find(b => b.id === d.backend)?.id ?? backends().find(b => b.id === host.state?.backendId)?.id ?? backends()[0]?.id;
       const call = (op: string, args: Loose) => (at === 'local' ? host.invoke(op, args) : host.invokeOn(at, op, args));

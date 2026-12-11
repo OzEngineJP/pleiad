@@ -115,16 +115,20 @@ export default async function (t) {
       file: small, sessionId, cancelled: () => stop });
     t.ok('やめたら null を返し、attachCancel で途中のものを捨てる', stopped === null && cancels === 2);
 
-    // ---- 新しい会話（会話の id が無い）の添付は、作るホストを attachStart に付ける。会話があれば付けない（会話のホストへ送る）
+    // ---- 宛先のホスト（hostId）が手元でなければ attachStart に付ける。新しい会話（会話の id が無い）と、
+    // ほかの PC のチャンネル（sessionId はチャンネルの id で、ルーターが会話として知らない）の両方で要る。
+    // 会話の添付は呼ぶ側が hostId: null を渡し、会話の id から会話のホストへ送る
     const starts = [];
     const tiny = new Blob([Buffer.alloc(4, 1)]);
     const recorder = async (command, args) => { if (command === 'attachStart') starts.push(args); return c.cmd(command, args); };
     await sendAttachment({ cmd: recorder, file: tiny, sessionId: null, hostId: 'host-b' });
     await sendAttachment({ cmd: recorder, file: tiny, sessionId, hostId: 'host-b' });
     await sendAttachment({ cmd: recorder, file: tiny, sessionId: null, hostId: 'local' });
-    t.ok('会話の無い添付だけ attachStart に作るホスト（hostId）を付ける（会話がある・手元なら付けない）',
-      starts.length === 3 && starts[0].hostId === 'host-b' && starts[0].sessionId === null
-      && !('hostId' in starts[1]) && !('hostId' in starts[2]), JSON.stringify(starts));
+    await sendAttachment({ cmd: recorder, file: tiny, sessionId, hostId: null });
+    t.ok('宛先が手元でなければ attachStart に hostId を付ける（手元・宛先なしなら付けない）',
+      starts.length === 4 && starts[0].hostId === 'host-b' && starts[0].sessionId === null
+      && starts[1].hostId === 'host-b' && starts[1].sessionId === sessionId
+      && !('hostId' in starts[2]) && !('hostId' in starts[3]), JSON.stringify(starts));
   } finally {
     restore();
     c.close();
