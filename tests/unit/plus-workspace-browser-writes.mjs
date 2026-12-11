@@ -292,14 +292,15 @@ async function browserTests(t, legacyWorkspaceData) {
       comments.length === 3 && JSON.stringify(rangedRow.selection) === JSON.stringify(selection) && comments.every(comment => comment.author === fake.state.commentAuthorName)
       && comments.find(comment => comment.id === whole.id).selection === null && comments.find(comment => comment.id === reply.id).threadId === ranged.id);
     // ほかの人のコメントは Plus の authorName で出る（デスクトップの中継と同じ共有の部品）。authorName の無い前の版の Plus の行は、
-    // 自分の uid ならセッションのメールアドレス、ほかの人は uid のまま
+    // 自分の uid ならセッションのメールの @ より前（personName。メールアドレスそのものは出さない）、ほかの人は uid のまま
     const { authorName: _own, ...withoutName } = fake.state.comments[0];
     fake.state.comments.push({ ...fake.state.comments[0], id: randomUUID(), author: 'someone-else', authorName: 'hanako.yamada', createdAt: new Date(Date.now() + 1000).toISOString() },
       { ...withoutName, id: randomUUID(), author: 'older-plus-member', createdAt: new Date(Date.now() + 2000).toISOString() },
       { ...withoutName, id: randomUUID(), createdAt: new Date(Date.now() + 3000).toISOString() });
     const withOther = await personal.run('listComments', { pageId: id });
     t.ok('ほかの人のコメントの投稿者は Plus の authorName（無ければ uid）', withOther.at(-3).author === 'hanako.yamada' && withOther.at(-2).author === 'older-plus-member');
-    t.ok('authorName の無い前の版の Plus の行は、自分のものだけセッションのメールアドレスで出る', withOther.at(-1).author === session.email);
+    t.ok('authorName の無い前の版の Plus の行は、自分のものだけセッションのメールの @ より前で出る（メール全体は出さない）',
+      withOther.at(-1).author === 'person' && !JSON.stringify(withOther).includes('@'));
     const resolved = await personal.run('resolveComment', { pageId: id, id: ranged.id, resolved: true });
     t.ok('コメントの解決が Plus に届く', typeof resolved.resolvedAt === 'string' && (await personal.run('listComments', { pageId: id }))
       .find(comment => comment.id === ranged.id).resolvedAt === resolved.resolvedAt);
