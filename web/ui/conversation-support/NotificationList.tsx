@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { Button } from '../components/Button';
+import { Input } from '../components/Input';
 import { Switch } from '../components/Switch';
 import type { createUiStore } from '../data/ui-store.mjs';
 import type { createNotificationInbox, InboxFilter, InboxItem } from '../data/notification-inbox.mjs';
@@ -82,6 +83,7 @@ export function NotificationList({ store, actions, t, relTime, titleOf }: Notifi
   const attentionUnread = useStore(store, value => value.frame.attentionUnread === true);
   const list = useRef<HTMLDivElement>(null);
   const tail = useRef<HTMLDivElement>(null);
+  const rowEls = useRef(new Map<string, HTMLElement>());
   const [selected, setSelected] = useState<string | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const terms = useMemo(() => searchTerms(state.query), [state.query]);
@@ -132,7 +134,7 @@ export function NotificationList({ store, actions, t, relTime, titleOf }: Notifi
     if (!next) return;
     event.preventDefault();
     setCursor(next.id);
-    list.current?.querySelector(`[data-n="${CSS.escape(next.id)}"]`)?.scrollIntoView({ block: 'nearest' });
+    rowEls.current.get(next.id)?.scrollIntoView({ block: 'nearest' });
   }
 
   const filtered = state.filter !== 'all' || state.unreadOnly;
@@ -163,7 +165,8 @@ export function NotificationList({ store, actions, t, relTime, titleOf }: Notifi
             const meta = [description.outcome, time].filter(Boolean).join(' · ');
             const label = [notice.unread ? t('inbox.unreadMark') : '', description.line, description.place, time, description.outcome].filter(Boolean).join(' · ');
             const classes = ['row', notice.unread && 'unread', selected === notice.id && 'sel', items[cursorIndex]?.id === notice.id && cursor && 'kbd'];
-            return <div key={notice.id} id={rowId(notice)} data-n={notice.id} role="option" aria-label={label} aria-selected={selected === notice.id}
+            return <div key={notice.id} id={rowId(notice)} data-n={notice.id} role="option"
+              ref={el => { if (el) rowEls.current.set(notice.id, el); else rowEls.current.delete(notice.id); }} aria-label={label} aria-selected={selected === notice.id}
               className={classes.filter(Boolean).join(' ')} onClick={() => visit(notice)}>
               {notice.unread && <span className="udot" aria-hidden="true" />}
               <div className="rt"><NotificationGlyph kind={description.icon} />
@@ -182,7 +185,7 @@ export function NotificationList({ store, actions, t, relTime, titleOf }: Notifi
 
   return <>
     <div className="nsearch" role="search">
-      <input type="search" value={state.query} placeholder={t('inbox.search')} aria-label={t('inbox.search')} enterKeyHint="search"
+      <Input type="search" value={state.query} placeholder={t('inbox.search')} aria-label={t('inbox.search')} enterKeyHint="search"
         autoComplete="off" onChange={event => actions.setQuery(event.target.value)}
         onKeyDown={event => { if (event.key === 'Escape' && state.query) { event.preventDefault(); actions.setQuery(''); } }} />
       {state.query && <Button className="tail" title={t('inbox.clearSearch')} aria-label={t('inbox.clearSearch')} onClick={() => actions.setQuery('')}>
