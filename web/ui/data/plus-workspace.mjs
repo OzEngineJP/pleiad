@@ -141,7 +141,8 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
 
   /**
    * The comment author the screen shows as "me": the name the person chose (account.displayName), else Plus's own `authorName` on the row,
-   * else (an older Plus sends neither; the comment rows carry the uid) the account's email address. loadAccount() hands back the session
+   * else (an older Plus sends neither; the comment rows carry the uid) the part of the account's email before the @, never the whole
+   * address (personName in web/plus-profile.mjs). loadAccount() hands back the session
    * object each time, so a name saved in the settings (ctx.profileChanged writes it there) is picked up by the next read without asking
    * /session again.
    */

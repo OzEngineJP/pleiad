@@ -162,6 +162,7 @@ import { createDefaultPlace } from './plus/default-place.mjs';
 import { canAnswerCard, createCardRoster } from './approval-answerers.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { createPlusAvatar, serveAvatar } from './plus/avatar.mjs';
+import { createPlusProfile } from './plus/profile.mjs';
 import { createOrgRoles, orgRosterReader } from './plus/org-roles.mjs';
 import { createTurnCredentials, turnRequester } from './plus/turn.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
@@ -1088,6 +1089,7 @@ const cardRoster = createCardRoster({ readRoster: readOrgRoster });
 plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') cardRoster.clear(); });
 // アカウントのプロフィール画像（設定・変更・削除は人だけの WS コマンド、読むのは HTTP の /plus-avatar/<uid>）
 const plusAvatar = createPlusAvatar({ session: plusSession });
+const plusProfile = createPlusProfile({ session: plusSession });
 
 /** pleiad://plus/enable|disable からの印を、この PC だけの prefs.plus.entrance に書き、状態を送り直す */
 async function setPlusEntrance(on) {
@@ -14418,6 +14420,9 @@ wss.on("connection", (ws, req) => {
           return reply(true, await plusAvatar.google());
         case 'plusAvatarDelete':
           return reply(true, await plusAvatar.remove());
+        // 表示名。null か空なら初期値（Google のアカウント名、無ければメールの @ より前）に戻す。人だけ
+        case 'plusProfileSet':
+          return reply(true, await plusProfile.setName({ displayName: msg.args?.displayName }));
         case 'remotePcWorkspaces': {
           const { pcHostId, hostId: legacyHostId, tenantId, enabled } = args ?? {};
           // 新しい画面はルーターの宛先 hostId と重ならない pcHostId で送る（ルーターは args.hostId を宛先として外すので、hostId では PC の ID が届かない）。

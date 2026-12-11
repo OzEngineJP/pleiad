@@ -718,7 +718,8 @@ export default async function (t) {
       comments.length === 3 && JSON.stringify(rangedRow.selection) === JSON.stringify(selection) && comments.every(comment => comment.author === fake.state.commentAuthorName)
       && comments.find(comment => comment.id === whole.id).selection === null && comments.find(comment => comment.id === reply.id).threadId === ranged.id);
     // ほかの人のコメントは Plus の authorName で出る（uid もメールアドレスも出さない）。authorName の無い前の版の Plus の行は、
-    // 自分の uid ならメールアドレス、ほかの人は uid のまま
+    // 自分の uid ならメールの @ より前（personName。メールアドレスそのものは出さない）、ほかの人は uid のまま。
+    // ここでは uid とメールの @ より前がどちらも user-1 で見分けられないので、置き換えたことは plus-workspace-browser-writes（person）で見る
     const { authorName: _own, ...withoutName } = fake.state.comments[0];
     fake.state.comments.push({ ...fake.state.comments[0], id: randomUUID(), author: 'someone-else', authorName: 'hanako.yamada', createdAt: new Date(Date.now() + 1000).toISOString() },
       { ...withoutName, id: randomUUID(), author: 'older-plus-member', createdAt: new Date(Date.now() + 2000).toISOString() },
@@ -726,7 +727,8 @@ export default async function (t) {
     const withOther = await ok('listComments', { pageId: id });
     t.ok('ほかの人のコメントの投稿者は Plus の authorName（無ければ uid）', withOther.at(-3).author === 'hanako.yamada' && withOther.at(-2).author === 'older-plus-member'
       && !JSON.stringify(withOther.slice(-3, -1)).includes('someone-else'));
-    t.ok('authorName の無い前の版の Plus の行は、自分のものだけメールアドレスで出る', withOther.at(-1).author === 'user-1@example.com');
+    t.ok('authorName の無い前の版の Plus の行は、自分のものだけメールの @ より前で出る（メール全体は出さない）',
+      withOther.at(-1).author === 'user-1' && !JSON.stringify(withOther).includes('@'));
     // 名前を変えた後の読み出しは、過去のコメントも新しい名前で出る（書いたときの名前を固めない）
     fake.state.commentAuthorName = 'Hana';
     for (const row of fake.state.comments.filter(comment => comment.authorName === 'Hanako Yamada')) row.authorName = 'Hana';

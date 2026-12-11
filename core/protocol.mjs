@@ -88,6 +88,7 @@ export const COMMANDS = new Set([
   'plusAvatarSet',        // { image: base64（256×256 の WebP か JPEG、100 KB まで） } -> { avatarVersion }。プロフィール画像を置く・替える。人だけ
   'plusAvatarGoogle',     // {} -> { avatarVersion }。Google の写真を 1 回だけ写して置く（無ければ conflict）。人だけ
   'plusAvatarDelete',     // {} -> { avatarVersion: null }。プロフィール画像を消す。人だけ
+  'plusProfileSet',       // { displayName: string | null } -> { displayName }。表示名を変える（null・空で初期値に戻す）。人だけ
   'remotePcWorkspaces',   // { pcHostId, tenantId?, enabled? } -> { workspaces } (互換: hostId)
   'workspaceHosts',       // {} -> { workspaceId, localShared, pcNotAllowed, hosts }（組織のワークスペースで使えるホスト。ホストの画面だけ）
   'presence',             // { visible, sessionId } -> 'ok'。見ている会話を知らせる（変わるたびと 1 分ごと）

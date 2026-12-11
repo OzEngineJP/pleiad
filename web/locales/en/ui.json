@@ -3141,6 +3141,18 @@
           "failed": "Could not change the picture. Try again."
         }
       },
+      "name": {
+        "change": "Change name",
+        "title": "Change display name",
+        "label": "Display name",
+        "hint": "The name people in your organization see in channels and pages. Leave it empty to go back to the default (your Google account name, or the part of your email before the @).",
+        "save": "Save",
+        "errors": {
+          "tooLong": "Use {{max}} characters or fewer.",
+          "invalid": "This name can't be used. Remove line breaks and other control characters.",
+          "failed": "Could not change the name. Try again."
+        }
+      },
       "navigation": "App navigation",
       "pages": "Pages",
       "account": "Account",

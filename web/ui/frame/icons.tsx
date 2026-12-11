@@ -145,6 +145,11 @@ export function ArrowRightIcon() {
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-7-7 7 7-7 7"/></svg>;
 }
 
+/** 表示名を変える（鉛筆） */
+export function PenIcon() {
+  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.8 2.8 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5z"/><path d="m15 5 4 4"/></svg>;
+}
+
 /** Google の写真を使う（人の輪郭） */
 export function UserIcon() {
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>;

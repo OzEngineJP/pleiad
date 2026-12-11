@@ -11,6 +11,7 @@ import { applyBlockEdit, blocksOf, createPageDocument, ensureBlockIds, isKnownBl
 import { pageSync } from '../workspace-data/sync.mjs';
 import { isObject, requireValue, WorkspaceError } from '../workspace-data-core/validation.mjs';
 import { propertyKinds } from '../workspace-data-core/database.mjs';
+import { personName } from '../../web/plus-profile.mjs';
 
 const statusOf = new Map([['INVALID', 400], ['UNAUTHORIZED', 401], ['FORBIDDEN', 403], ['NOT_FOUND', 404], ['CONFLICT', 409],
   ['GENERATION', 409], ['SCOPE', 409], ['READ_ONLY', 409], ['CAPACITY', 413], ['QUOTA_EXCEEDED', 413], ['UPDATE_REQUIRED', 426], ['UNSUPPORTED', 501], ['UNAVAILABLE', 503]]);
@@ -394,8 +395,8 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
   // - selection: 範囲を今の本文の {blockId, leaf, offset} に直したもの（消えた文字は null）
   // - author: 自分の uid は、画面が自分の名前に使う表示名（本人が決めた名前。ctx.profileChanged が session に書くので、名前を変えた直後の
   //   読み出しから新しい名前）。決めていなければ Plus が読むときに付ける authorName（その人の今の表示名。無ければメールの @ より前）。
-  //   authorName の無い（前の版の）Plus の行は、自分のものだけメールアドレス。ほかの人は authorName（退会した人は「退会したユーザー」）、
-  //   無ければ uid のまま。メールアドレスそのものは、前の版の Plus の自分の行のほか出さない。自分の行は読むたびに今の名前で出すだけで、
+  //   authorName の無い（前の版の）Plus の行は、自分のものだけメールの @ より前（personName。メールアドレスそのものは出さない）。
+  //   ほかの人は authorName（退会した人は「退会したユーザー」）、無ければ uid のまま。自分の行は読むたびに今の名前で出すだけで、
   //   保存された行（Plus 側の authorName）は書き換えない
   async function listComments(input, { options, send }) {
     const [comments, mine] = await Promise.all([send('listComments', input), identity()]);
@@ -407,7 +408,7 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
         ({ doc, close } = opened);
       }
       return comments.map(comment => ({ ...comment,
-        author: mine && comment.author === mine.uid ? mine.displayName || comment.authorName || mine.email : comment.authorName || comment.author,
+        author: mine && comment.author === mine.uid ? mine.displayName || comment.authorName || personName({ email: mine.email }) : comment.authorName || comment.author,
         selection: doc && comment.range ? resolveRange(doc, comment.range) : null }));
     } finally { close(); }
   }

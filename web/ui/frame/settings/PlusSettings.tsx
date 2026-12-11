@@ -15,7 +15,7 @@ import type { Translate } from '../types';
 type Source = ReturnType<typeof createPlusSettings>;
 type Billing = Parameters<typeof billingContracts>[0];
 type Account = {
-  email?: string; displayName?: string; provider?: string; avatarVersion?: number | null; googlePhoto?: boolean; status?: string; plan?: { id?: string; name?: string }; billing?: Billing;
+  email?: string; displayName?: string; displayNameEditable?: boolean; provider?: string; avatarVersion?: number | null; googlePhoto?: boolean; status?: string; plan?: { id?: string; name?: string }; billing?: Billing;
   usage?: { credits?: number; resetAt?: string }; limits?: { creditsPerMonth?: number };
 };
 type Status = {
@@ -26,11 +26,12 @@ type Status = {
 
 export type PlusSettingsOptions = { source: Source; openExternal: (url: string) => void };
 
-function AccountRow({ account, uid, avatar, t }: { account: Account; uid?: string; avatar?: Source['avatar']; t: Translate }) {
-  // 画像の口は、Plus が版を返した（画像を持つ）ときだけ
+function AccountRow({ account, uid, avatar, profile, t }: { account: Account; uid?: string; avatar?: Source['avatar']; profile?: Source['profile']; t: Translate }) {
+  // 画像の口は、Plus が版を返した（画像を持つ）ときだけ。名前の口は、Plus が名前を変えられると返したときだけ
   const image = avatar && uid && account.avatarVersion !== undefined
     ? { actions: avatar, uid, version: account.avatarVersion, googlePhoto: account.googlePhoto === true } : undefined;
-  return <PlusAccountRow displayName={account.displayName} email={account.email} provider={account.provider} avatar={image} t={t} />;
+  return <PlusAccountRow displayName={account.displayName} email={account.email} provider={account.provider} avatar={image}
+    profile={account.displayNameEditable === true ? profile : undefined} t={t} />;
 }
 
 /** 設定 › アカウント。プロフィール・ログイン状態・ログアウト・この PC の接続だけを出す（使用量・ストレージはワークスペースへ移した）。 */
@@ -59,7 +60,7 @@ function AccountSettings({ source, t, openExternal, state }: PlusSettingsOptions
   const mobile = inMobileShell();
   const manageUrl = mobile ? status.urls?.profile : status.urls?.account;
   const summary = <section id="plusAccount">{warning}{heading}
-    {(account || status.email) && <AccountRow account={account ?? { email: status.email }} uid={status.uid} avatar={source.avatar} t={t} />}
+    {(account || status.email) && <AccountRow account={account ?? { email: status.email }} uid={status.uid} avatar={source.avatar} profile={source.profile} t={t} />}
   </section>;
   if (account?.status === 'disabled') return <>{summary}
     <p className="rm-warn">{t('settings.plus.disabled')}</p><div className="rm-acts">{signOut}</div><PlusOperatorRow t={t} /></>;

@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { fmt } from '../../i18n.mjs';
 import { avatarVersionOf, mobileAvatarActions } from '../../plus-avatar.mjs';
+import { personName } from '../../plus-profile.mjs';
 import { Button } from '../components/Button';
 import { Dialog, DialogClose } from '../components/Dialog';
 import { SettingRow } from '../patterns/SettingRow';
@@ -114,7 +115,8 @@ export function MobileAccountDialog({ state, remote, t, onOpenPlan, onClose, ava
   avatar?: { actions?: AvatarActions; src?: string };
 }) {
   const titleId = useId();
-  const name = state.displayName || state.email || '';
+  // 名前は personName の決まり（表示名、無ければメールの @ より前）。メールは下の行にだけ出す
+  const name = personName({ displayName: state.displayName, email: state.email });
   const providerLabel = state.provider === 'google.com'
     ? t('settings.plus.providerGoogle')
     : state.provider === 'apple.com' ? t('settings.plus.providerApple') : '';
@@ -123,7 +125,7 @@ export function MobileAccountDialog({ state, remote, t, onOpenPlan, onClose, ava
     <div className="hs-dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px', alignItems: 'center', textAlign: 'center' }}>
       <PersonFace name={name} src={avatar?.src} className="side-av" style={{ width: '48px', height: '48px', fontSize: '20px' }} />
       <div>
-        {state.displayName && <div style={{ fontWeight: 600 }}>{state.displayName}</div>}
+        {name && name !== state.email && <div style={{ fontWeight: 600 }}>{name}</div>}
         <div className="rm-weak">{state.email || ''}</div>
         {providerLabel && <div className="rm-weak">{providerLabel}</div>}
       </div>
