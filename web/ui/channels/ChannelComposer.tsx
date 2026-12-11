@@ -9,6 +9,8 @@ import { mountWorkspacePlace } from '../composer/WorkspacePlacePop';
 import { panel as panelRaw } from '../../composer-controls.mjs';
 import { buildThreadContextView } from '../../channels/thread-context.mjs';
 import { mountMentionList } from './MentionList';
+import { mountWaitsBar } from '../composer/WaitsBar';
+import { waitsInStrip } from '../composer/waits-strip.mjs';
 import { setupMentionBlocks } from '../../channels/mention-blocks.mjs';
 import { channelAttachmentHost } from '../../channels/ch-attachments.mjs';
 import { createNextActions } from './NextActions';
@@ -191,6 +193,8 @@ export type ThreadComposerOptions = {
     onOpen?: () => void;
     onWake?: () => void;
   };
+  /** この入力欄の「あなた待ち」の場所（`c/<チャンネル>/<スレッド>`・投稿は `c/<チャンネル>/`）。無ければ段の左に「あなた待ち」を出さない */
+  waitPlace?: () => string | null;
 };
 
 export function createThreadComposer(createRoot: MountRoot, {
@@ -198,7 +202,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   replyTo = () => null, onSend, receiver = () => null, session = () => null, sessionOf = null, skills = null, onStop = () => {},
   stopMark = () => ({}), readStopMark = () => null, liveChildren = () => 0, watchChildren, schedules = () => [], compact = null, pending = () => [], withdrawPending = async () => {}, sendPending = async () => {},
   edit: editHost = {}, nextActionScope, botOf, place: placeHandlers, placeState: placeSource, kit,
-  prefix: PREFIX = 'th', shell: useShell = true, recall: recallItems, labels,
+  prefix: PREFIX = 'th', shell: useShell = true, recall: recallItems, labels, waitPlace,
 }: ThreadComposerOptions) {
   const t = i18nT;
   const { buildComposer, composerEls, createComposer, draftStore, persistDrafts } = kit;
@@ -701,7 +705,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   function syncStripVisible() {
     if (!els.contextStrip) return;
     const prev = els.contextStrip.hidden;
-    els.contextStrip.hidden = els.workEntry.hidden && els.usageChip.hidden && !contextShown;
+    els.contextStrip.hidden = els.workEntry.hidden && els.usageChip.hidden && !contextShown && !waitsInStrip(els.contextStrip);
     els.contextStrip.classList.toggle('compact', stripIsNarrow());
     if (prev && !els.contextStrip.hidden) fitStripSoon();
   }
@@ -782,6 +786,14 @@ export function createThreadComposer(createRoot: MountRoot, {
   }
   const onStripPhoneChange = () => { paintContextNow(); fitStrip(); };
   stripPhone.addEventListener('change', onStripPhoneChange);
+  // 段の左の「あなた待ち」（web/ui/composer/WaitsBar.tsx）。一覧を開くときは @・/ の候補を閉じる
+  const waitsBar = waitPlace && els.contextStrip
+    ? mountWaitsBar(createRoot, {
+      strip: els.contextStrip, form, input: input as unknown as HTMLTextAreaElement, place: waitPlace, idPrefix: PREFIX,
+      closeSuggest: () => { mention.close(); c.slash?.close(); },
+      onShownChange: () => { syncStripVisible(); fitStripSoon(); },
+    })
+    : null;
 
   return {
     dismissWake,
@@ -868,6 +880,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     destroy() {
       leave();
       abortConfirm.dispose();
+      waitsBar?.destroy();
       placePanel?.hide(false);
       placePopView?.dispose();
       placeChipRoot?.unmount();

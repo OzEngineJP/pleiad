@@ -7,7 +7,8 @@
 // カードの本文は普段の発言と同じ描き方（web/quote-body.mjs）。ただし発言へのリンクは行き先の名前だけにし、カードの中にカードを入れ子にしない。
 // @ の印・検索の当たりの印は付けない。図・画像の提示は履歴と同じ PresentContents（HistoryBodies の present と同じ枠）。
 // 入力欄の札の 2 行目は 1 行の字（同じ描き方から記号を抜いた字）。図だけの発言は棒グラフの印と図の題
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from 'react';
+import { hostOf, registerRefPreview, subscribeWaits, toggleRefDetail, waitsSnapshot } from '../composer/waits-hub.mjs';
 import type { MountRoot } from '../entry';
 import { justOpenedMenu, knownPlace, openMessageRef, parseMessageLink, resolveMessageRef, resolvePlace, shortAddress, whenText } from '../../message-refs.mjs';
 import { markdownPlainLine } from '../../render.mjs';
@@ -24,7 +25,7 @@ import { t } from './history-text';
 
 type Loose = Record<string, any>;
 type Ref = Loose & { href: string; key: string; host: string; here: boolean; elsewhere: boolean; sessionId?: string };
-type RefValue = {
+export type RefValue = {
   state: 'ok' | 'gone' | 'deny' | 'ext' | 'elsewhere' | 'far';
   name?: string; avatar?: string; bot?: Loose; at?: number; chat?: boolean; place?: string; text?: string; host?: string;
   /** 自分の発言・あなたの投稿（添付をその位置に置く描き方） */
@@ -288,6 +289,9 @@ function RefPreview({ href, host, round, onRemove, onFail }: PreviewProps) {
   useEffect(() => { host.dataset.state = value ? 'ok' : 'loading'; }, [host, value]);
   // 引き直す（round が進む）たびに onFail を作り直すので、知らせるのは中身が変わったときだけ
   useEffect(() => { if (failed || value?.retry) onFail(Boolean(value)); }, [failed, value]);
+  // 札の面を名乗る（同じリンクをもう一度入れようとしたとき、あなた待ちの操作がこの面を光らせる）
+  const face = useRef<HTMLDivElement>(null);
+  useEffect(() => (face.current ? registerRefPreview(face.current, href) : undefined), [href, Boolean(ref)]);
   if (!ref) return null;
   const arrive = arrived ? ' arrive' : '';
 
@@ -320,14 +324,55 @@ function RefPreview({ href, host, round, onRemove, onFail }: PreviewProps) {
         : attached ? <><Glyph markup={imageIcon} />{t('chat.refs.image')}</> : null)}</div>
     </div>;
   }
-  return <div className="md-att-up">
+  return <div ref={face} className="md-att-up">
     {mini}
     <span className="md-att-acts">
+      {value?.state === 'ok' ? <MoreButton href={href} host={host} /> : null}
       <Button className="btn btn-icon md-att-act" tabIndex={-1} title={t('chat.refs.removePreview')} aria-label={t('chat.refs.removePreview')} onClick={onRemove}>
         <Glyph markup={X_PATH} />
       </Button>
     </span>
   </div>;
+}
+
+/**
+ * 札の「詳細を見る」（あなた待ちの改修。docs/design-system.md「あなた待ち」）。押すと、この発言の全文を詳細の小窓（スマホは上から下りるシート）に出す。
+ * 開いた文字の質問のリンクなら、その待ちの詳細（「答えずに外す」付き）。出すのは、待ちを出す 4 つの入力欄（registerWaitsHost）の中の札だけ。
+ * 見た目と出し方は ✕ と同じ（ポインターを載せると出る。詳細を開いている間は出したまま）
+ */
+function MoreButton({ href, host }: { href: string; host: HTMLElement }) {
+  const snap = useSyncExternalStore(subscribeWaits, waitsSnapshot);
+  const composer = hostOf(host);
+  if (!composer) return null;
+  const open = Boolean(snap.detail && snap.detail.href === href && snap.detail.host === composer);
+  return <Button className="btn md-att-act pv-more" tabIndex={-1} aria-expanded={open} onClick={() => toggleRefDetail(href, composer)}>
+    {t('inbox.waits.details')}
+  </Button>;
+}
+
+// ---------------------------------------------------------------- あなた待ちの詳細（web/ui/composer/WaitsBar.tsx）
+
+/** 発言の中身（同じリンクは 1 回だけ引く）。href が変わるときは呼ぶ側が key で作り直す */
+export function useMessageRef(href: string | null) {
+  const [ref] = useState(() => (href ? parseMessageLink(href) as Ref | null : null));
+  const { value, failed } = useResolved<RefValue>(() => (ref ? resolveRef(ref) : null));
+  return { ref, value: value?.state === 'ok' ? value : null, failed: failed || Boolean(value && value.state !== 'ok') };
+}
+
+/** 送った人の頭（札・引用カードと同じ顔） */
+export function RefAvatar({ value }: { value: RefValue }) { return <Avatar value={value} />; }
+
+/** 発言の全文（畳まない。普段の発言と同じ描き方） */
+export function RefFullText({ value, sessionId }: { value: RefValue; sessionId?: string }) {
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (body.current) paintQuoteBody(body.current, value, { sessionId: sessionId ?? null });
+  }, [value, sessionId]);
+  const presents = value.presents ?? [];
+  return <>
+    <div ref={body} className="ref-body md-content" />
+    {presents.length ? <div className="ref-presents">{presents.map((event, index) => <PresentFigure key={index} event={event} />)}</div> : null}
+  </>;
 }
 
 // ---------------------------------------------------------------- 本文・入力欄に載せる

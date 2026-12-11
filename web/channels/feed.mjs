@@ -91,6 +91,8 @@ export function createFeed(host) {
     // i18n-dynamic: channels:feed.composer.send
     labels: { input: 'channels:feed.composer.label', send: 'channels:feed.composer.send' },
     bucket: () => S.id,
+    // 入力欄の上の「あなた待ち」の、この入力欄の場所（スレッドに入らない投稿。サーバーの待ちの place.id と同じ形）
+    waitPlace: () => (S.id ? `c/${S.id}/` : null),
     nextActionScope: () => S.ready && !root.hidden && S.channel?.kind === 'dm' && !S.channel.archivedAt
       ? { channelId: S.id } : null,
     botOf: (id) => S.bots.get(id),

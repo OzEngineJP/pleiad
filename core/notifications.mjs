@@ -24,7 +24,9 @@
 //     markRead({ ids?, all? }): { changed }
 //     markSession(sessionId, upTo, kinds?)・markChannel(channelId, upTo, threadId?)  … 会話・投稿一覧・スレッドの既読に合わせる
 //     viewSession(sessionId, upTo)  … その会話を upTo（表示した履歴の時点）まで見た。種類を問わず既読にする
-//     settle(dedupeKey, outcome, { answeredBy? })  … あなた待ちの決着（outcome: allowed | answered | denied | cancelled）。answeredBy は答えた人の uid
+//     settle(dedupeKey, outcome, { answeredBy?, answeredIn? })  … あなた待ちの決着（outcome: allowed | answered | denied | dismissed | cancelled）。answeredBy は答えた人の uid
+//     waits({ recipientUid? }): { items, waiting }  … 決着していないあなた待ちの全部（入力欄の上の一覧などの 1 つの元。行の wait に waitInfo の形）
+//     settled(ids, { recipientUid? })  … ids のうち決着したあなた待ちの行（画面が前に見ていた待ちの「◇ 回答済み」を出す）
 //   受け手（第 2 段 A4）: list・counts・markRead({ all })・markChannel は recipientUid（省けばオーナー）を受ける。
 //     オーナーにはほかの人宛ての @ の行（kind 'mention' で recipientUid がある行）を出さない・数えない。emit の件数はオーナーの分。removeKeyPrefix(prefix) で人ごとの行を消す
 //   人ごとの形（第 2 段 A3。行の data に置く。画面にはまだ出さない）: recipientUid … 受け手（無ければホストのオーナー。notificationRecipient）、
@@ -36,7 +38,8 @@
 //                actor?: { kind: 'bot' | 'agent', name, icon? },
 //                ask?: 'approval' | 'question' | 'device' | 'syncApproval' | 'syncRecovery' | 'syncRestarted' | 'memoryHalt', count?, title?,
 //                channelName?, home?: true（一時チャット）, threadTitle?,
-//                todo?: { id, scope: { kind, id } }, todoTitle? }
+//                todo?: { id, scope: { kind, id } }, todoTitle?,
+//                wait?: { ask, place: { kind, id }, askedIn?, source, resolvedAt?, outcome?, answeredIn? } }（kind 'wait' の行だけ。waitInfo）
 //     target.settings: 開く設定の面（'sync' / 'remote' / 'memory'）
 //   ask: 'todo' は ToDo の項目が人の返事を待っている（external.humanWaiting。返事待ちにした時刻 humanWaitingAt を持つ項目だけ）。dedupeKey は `todo:<持ち主の種類>:<持ち主の id>:<項目の id>:<載せた時刻>`。
 //   ToDo の表が正本なので起動時の決着から外し、返事待ちが外れたら 'answered' で決着させる（core/notification-sources.mjs の todoWaits）。
@@ -62,7 +65,39 @@ const FILTERS = { all: null, wait: ['wait'], mention: ['mention'] };
 
 const clip = (s, n) => [...String(s ?? '').replace(/\s+/g, ' ').trim()].slice(0, n).join('');
 // recipientUid・answeredBy は人ごとの形（第 2 段 A3）。行の data の JSON に置くので、前の版は知らないキーとして読み飛ばす
-const DATA_KEYS = ['uuid', 'threadId', 'postId', 'actor', 'ask', 'title', 'channelName', 'home', 'threadTitle', 'outcome', 'count', 'settings', 'todo', 'todoScope', 'todoTitle', 'recipientUid', 'answeredBy'];
+// askedIn・answeredIn・placeKind は入力欄の上の「あなた待ち」の形（waitInfo）
+const DATA_KEYS = ['uuid', 'threadId', 'postId', 'actor', 'ask', 'title', 'channelName', 'home', 'threadTitle', 'outcome', 'count', 'settings', 'todo', 'todoScope', 'todoTitle', 'recipientUid', 'answeredBy',
+  'askedIn', 'answeredIn', 'placeKind'];
+/** 待ちの場所の種類（placeKind）。会話・bot の DM・チャンネルのスレッド・チャンネルの投稿一覧・設定の面 */
+export const WAIT_PLACE_KINDS = Object.freeze(['chat', 'dm', 'thread', 'channel', 'settings']);
+/** 待ちの答え方。approval … 許可のカード、form … カードで答える（質問・Chrome・端末・同期など）、text … 文字の質問（ToDo の humanWaiting） */
+export const WAIT_ASKS = Object.freeze(['approval', 'form', 'text']);
+/** 決着の言葉（行の outcome）→ 待ちの決着（waitInfo の outcome） */
+const WAIT_OUTCOMES = { allowed: 'approved', denied: 'rejected', answered: 'answered', dismissed: 'dismissed', cancelled: 'cancelled' };
+/** 場所の鍵（web/message-link.mjs の readMessageLink の place と同じ形。ワークスペースの頭は付けない） */
+export const waitPlaceId = ({ sessionId = null, channelId = null, threadId = null } = {}) =>
+  channelId ? `c/${channelId}/${threadId ?? ''}` : sessionId ? `s/${sessionId}` : null;
+/**
+ * あなた待ちの行の、入力欄の上の一覧が使う形（kind 'wait' の行だけ）。
+ * { ask: 'approval'|'form'|'text', place: { kind, id }, askedIn?, source: { card } | { todo: { scope, id } }, resolvedAt?, outcome?, answeredIn? }
+ * place.id は waitPlaceId（設定の面は 'settings/<面>'）。askedIn・answeredIn は発言の鍵（readMessageLink の key の形）
+ */
+function waitInfo(r) {
+  const d = r.data;
+  const ask = d.ask === 'approval' ? 'approval' : d.ask === 'todo' ? 'text' : 'form';
+  const place = d.settings ? { kind: 'settings', id: `settings/${d.settings}` }
+    : r.channelId ? { kind: WAIT_PLACE_KINDS.includes(d.placeKind) ? d.placeKind : d.threadId ? 'thread' : 'channel', id: waitPlaceId({ channelId: r.channelId, threadId: d.threadId }) }
+      : { kind: 'chat', id: waitPlaceId({ sessionId: r.sessionId }) };
+  // 承認・質問のカードは承認の id（`wait:<id>` の id）。ほかのカード（コマンド・端末・同期）は行の鍵
+  const key = String(r.dedupeKey ?? '');
+  const source = d.todo ? { todo: { scope: d.todoScope ?? null, id: d.todo } } : { card: key.startsWith('wait:') ? key.slice('wait:'.length) : key };
+  return {
+    ask, place, ...(d.askedIn ? { askedIn: d.askedIn } : {}), source,
+    ...(r.resolvedAt != null ? { resolvedAt: r.resolvedAt } : {}),
+    ...(d.outcome && WAIT_OUTCOMES[d.outcome] ? { outcome: WAIT_OUTCOMES[d.outcome] } : {}),
+    ...(d.answeredIn ? { answeredIn: d.answeredIn } : {}),
+  };
+}
 const UID_KEYS = ['recipientUid', 'answeredBy'];
 /** 通知の受け手の uid（data.recipientUid。無ければホストのオーナー = null） */
 export function notificationRecipient(data) {
@@ -91,6 +126,7 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
     ...(r.data.actor ? { actor: r.data.actor } : {}), ...(r.data.ask ? { ask: r.data.ask } : {}), ...(Number.isFinite(r.data.count) ? { count: r.data.count } : {}),
     ...(r.data.title ? { title: r.data.title } : {}), ...(r.data.channelName ? { channelName: r.data.channelName } : {}), ...(r.data.home ? { home: true } : {}), ...(r.data.threadTitle ? { threadTitle: r.data.threadTitle } : {}),
     ...(r.data.todo ? { todo: { id: r.data.todo, ...(r.data.todoScope ? { scope: r.data.todoScope } : {}) } } : {}), ...(r.data.todoTitle ? { todoTitle: r.data.todoTitle } : {}),
+    ...(r.kind === 'wait' ? { wait: waitInfo(r) } : {}),
   });
 
   const keptData = (data) => {
@@ -100,6 +136,8 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
     // ToDo の題は字数の上限が無い。通知の行に写すのは 1 行に出す分だけ（項目の題は変えない）
     if (kept.todoTitle) kept.todoTitle = clip(kept.todoTitle, 200);
     if (kept.todo) kept.todo = clip(kept.todo, 80);
+    for (const key of ['askedIn', 'answeredIn']) if (kept[key] !== undefined) { if (typeof kept[key] === 'string' && kept[key].length <= 400) continue; delete kept[key]; }
+    if (kept.placeKind !== undefined && !WAIT_PLACE_KINDS.includes(kept.placeKind)) delete kept.placeKind;
     if (kept.todoScope) kept.todoScope = { kind: clip(kept.todoScope.kind, 16), id: clip(kept.todoScope.id, 200) };
     if (kept.actor) kept.actor = { kind: kept.actor.kind, name: clip(kept.actor.name, 60), ...(kept.actor.icon ? { icon: clip(kept.actor.icon, 16) } : {}) };
     for (const key of UID_KEYS) if (kept[key] !== undefined && !(typeof kept[key] === 'string' && kept[key].length <= 128)) delete kept[key];
@@ -130,6 +168,29 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
       return { items: rows.slice(0, size).map(publicRow), hasMore: rows.length > size, ...counts(uid) };
     },
     counts,
+    /**
+     * 決着していないあなた待ちの全部（入力欄の上の一覧・脇の ◆・ToDo の ◆・ベルの「あなた待ち」の 1 つの元）。新しいものが先。
+     * waiting は items の数（counts().waiting と同じ数え方）
+     */
+    waits({ recipientUid = null } = {}) {
+      const items = open().openWaits(uidOf(recipientUid)).map(publicRow);
+      return { items, waiting: items.length };
+    },
+    /**
+     * ids のうち、決着したあなた待ちの行（公開の形。wait.outcome を持つ）。画面が前に見ていた待ちの決着（「◇ 回答済み」）を出すために使う。
+     * 受け手が違う行・待ちでない行・まだ開いている行は返さない
+     */
+    settled(ids, { recipientUid = null } = {}) {
+      const uid = uidOf(recipientUid);
+      const out = [];
+      for (const id of Array.isArray(ids) ? ids.slice(0, 100) : []) {
+        const r = typeof id === 'string' && id ? open().get(id) : null;
+        if (r && r.kind === 'wait' && r.resolvedAt != null && notificationRecipient(r.data) === uid) out.push(publicRow(r));
+      }
+      return out;
+    },
+    /** id の行（内部の形）。無ければ null */
+    row(id) { return typeof id === 'string' && id ? open().get(id) : null; },
 
     markRead({ ids = null, all = false, recipientUid = null } = {}) {
       const t = now();
@@ -159,9 +220,12 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
       return n;
     },
 
-    /** answeredBy: 答えた人の uid（分かるときだけ。data に残す） */
-    settle(dedupeKey, outcome, { answeredBy = null } = {}) {
-      const extra = typeof answeredBy === 'string' && answeredBy && answeredBy.length <= 128 ? { answeredBy } : {};
+    /** answeredBy: 答えた人の uid（分かるときだけ。data に残す）。answeredIn: 答えた発言の鍵（文字の質問を発言で答えたとき） */
+    settle(dedupeKey, outcome, { answeredBy = null, answeredIn = null } = {}) {
+      const extra = {
+        ...(typeof answeredBy === 'string' && answeredBy && answeredBy.length <= 128 ? { answeredBy } : {}),
+        ...(typeof answeredIn === 'string' && answeredIn && answeredIn.length <= 400 ? { answeredIn } : {}),
+      };
       if (!open().resolve(dedupeKey, now(), outcome, extra)) return false;
       changed();
       return true;

@@ -1,7 +1,9 @@
 // 本文に付けるメンションとチェックリスト。原文と表示先の状態を分けて渡す。
 // ほかのホストの会話の画像の読み込み（loadHostMedia）もここで付ける。
+// 文字の質問をした発言の名前の行の「あなた待ち」の印（paintAskMarks。どれに付けるかは web/ui/composer/ask-marks.mjs）もここで付ける。
 import { createBotIcon, botColorVar } from './channels/bot-icon.mjs';
 import { hostMediaHtml, loadHostImage } from './host-media.mjs';
+import { t } from './i18n.mjs';
 
 /**
  * 描いた本文（root）の中の、ほかのホストから読む画像（web/host-media.mjs の hostMediaHtml が data-host-src にしたもの）を、その会話のホストから読む。
@@ -127,4 +129,58 @@ export function paintChecklist(body, workingMark) {
       li.classList.add(done[i] ? 'done' : i === current ? 'cur' : 'todo');
     });
   }
+}
+
+// ---------------------------------------------------------------- あなた待ちの印（承認済みのモック temporary/mockups/waiting-for-you の 02・03）
+// 待ちが開いている間は発言者の名前の後ろに ◆、この画面で答えて決着したら「◇ 回答済み」。どれに付けるかは web/ui/composer/ask-marks.mjs
+
+/** 属性の値に入れる文字の囲み（id は英数字と - だけだが、念のため " と \ を外す） */
+const attrValue = (s) => String(s).replace(/["\\]/g, '\\$&');
+
+/** 発言の鍵 → 名前の行（会話の発言は .m[data-uuid] > .who、チャンネルの投稿は .post[data-post-id] .post-head） */
+function askHeadOf(root, key, targetOf) {
+  const target = targetOf(key);
+  if (target?.uuid) return root.querySelector(`.m[data-uuid="${attrValue(target.uuid)}"] > .who`);
+  if (target?.postId) return root.querySelector(`.post[data-post-id="${attrValue(target.postId)}"] .post-head`);
+  return null;
+}
+
+/** 印の要素（.ask-mark。data-ask-key に鍵、data-mark に種類 open / answered） */
+function askMarkEl(doc, key, kind) {
+  const span = doc.createElement('span');
+  span.className = `ask-mark ${kind}`;
+  span.dataset.askKey = key;
+  span.dataset.mark = kind;
+  if (kind === 'open') {
+    span.textContent = '◆';
+    const label = String(t('inbox.waits.askMark'));
+    span.title = label;
+    span.setAttribute('role', 'img');
+    span.setAttribute('aria-label', label);
+  } else {
+    span.textContent = `◇ ${String(t('inbox.waits.outcome.answered'))}`;
+  }
+  return span;
+}
+
+/**
+ * root の中の印を marks（発言の鍵 → 'open' | 'answered'）に合わせる。同じなら触らない。付いている印の数を返す
+ * targetOf は発言の鍵 → { uuid } か { postId }（web/ui/composer/waits-hub.mjs の askedTarget）
+ * @param {ParentNode & Node} root @param {Map<string, string>} marks @param {(key: string) => any} targetOf
+ */
+export function paintAskMarks(root, marks, targetOf) {
+  for (const old of root.querySelectorAll('.ask-mark')) {
+    const key = old.dataset.askKey ?? '';
+    if (marks.get(key) !== old.dataset.mark || askHeadOf(root, key, targetOf) !== old.parentElement) old.remove();
+  }
+  for (const [key, kind] of marks) {
+    const head = askHeadOf(root, key, targetOf);
+    if (!head || head.querySelector(':scope > .ask-mark')) continue;
+    // 名前（会話はロゴ .row-be の後の class の無い span、投稿は .post-name）の直後に置く
+    const name = head.querySelector(':scope > .post-name') ?? head.querySelector(':scope > span:not([class])');
+    const mark = askMarkEl(root.ownerDocument ?? root, key, kind);
+    if (name) name.after(mark);
+    else head.prepend(mark);
+  }
+  return root.querySelectorAll('.ask-mark').length;
 }

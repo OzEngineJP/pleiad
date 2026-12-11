@@ -137,17 +137,19 @@ export default async function (tt) {
     let b = badgeState({ unread: 0, waiting: 0 }, t);
     tt.ok('未読が無ければ印なし・名前は「通知」', b.show === false && b.label === '通知' && b.text === '');
     b = badgeState({ unread: 0, waiting: 1 }, t);
-    tt.ok('既読でも解決まで ◆ と読み上げ名が残る', b.show && b.wait && b.text === '' && b.label === '通知（あなた待ちあり）');
+    tt.ok('既読でも解決まで ◆ と待ちの数・読み上げ名が残る', b.show && b.wait && b.text === '1' && b.label === '通知（あなた待ち 1 件）');
     b = badgeState({ unread: 3, waiting: 0 }, t);
     tt.ok('未読があれば件数・名前に件数', b.show && b.text === '3' && b.wait === false && b.label === '通知（未読 3 件）');
     b = badgeState({ unread: 4, waiting: 2 }, t);
-    tt.ok('未読のあなた待ちがあれば ◆ を優先し、名前にも「あなた待ちあり」', b.wait === true && b.text === '4' && b.label === '通知（未読 4 件・あなた待ちあり）');
+    // 数は開いた待ちの数（入力欄の上の数と同じ元）。未読の数を出していた頃は、ここが 4 になり入力欄の上の 2 と食い違った
+    tt.ok('あなた待ちがあれば ◆ と待ちの数（未読の数ではない）、名前に両方', b.wait === true && b.text === '2' && b.label === '通知（あなた待ち 2 件・未読 4 件）');
+    tt.ok('待ちの数も 99+ で頭打ち', badgeState({ unread: 0, waiting: 120 }, t).text === '99+');
     tt.ok('件数は 99+ で頭打ち', badgeState({ unread: 250, waiting: 0 }, t).text === '99+');
 
     await setLanguage('en');
     d = describeNotification(wait, t);
     tt.ok('英語: あなた待ち・決着・ベルの名前', d.line === 'Owl is waiting for your approval' && describeNotification({ ...wait, resolvedAt: 5, outcome: 'allowed' }, t).outcome === 'Approved'
-      && badgeState({ unread: 2, waiting: 1 }, t).label === 'Notifications (2 unread, waiting for you)');
+      && badgeState({ unread: 2, waiting: 1 }, t).label === 'Notifications (1 waiting for you, 2 unread)');
     tt.ok('英語: 失敗・完了・@you', describeNotification({ id: 'x', kind: 'failed', actor: { name: 'Kit' }, at: 1, unread: true, target: {} }, t).line === "Kit's reply failed"
       && describeNotification({ id: 'x', kind: 'done', at: 1, unread: true, target: { sessionId: 's' }, title: 'Fix login' }, t).line === 'Fix login finished'
       && describeNotification({ id: 'x', kind: 'mention', actor: { name: 'Lynx' }, at: 1, unread: true, target: { channelId: 'c' } }, t).line === 'Lynx wrote @you');

@@ -204,6 +204,8 @@ export function createNotificationEvents(ports) {
       if (event.type === 'todoWaits') { ports.applyTodoWaits(event); return true; }
       if (event.type !== 'notificationsChanged') return false;
       inbox().onEvent(event);
+      // 開いた待ちの一覧（入力欄の上の「あなた待ち」・脇の ◆ の元）も読み直す
+      ports.openWaits?.()?.onEvent();
       return true;
     },
     completion(event, replay) {
@@ -222,6 +224,7 @@ export function createNotificationEvents(ports) {
     reconnected() {
       settings().refresh();
       inbox().reconnected();
+      void ports.openWaits?.()?.reconnected();
     },
   };
 }

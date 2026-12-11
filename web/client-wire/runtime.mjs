@@ -3,7 +3,7 @@
 import { createHistoryElements } from '../conversation-presentation.mjs';
 import { notify } from '../file-actions.mjs';
 import { browserEmbedded, installHostDownloads } from '../remote/browser-view.mjs';
-import { createTodoMenu, createWorkDetailHeadPresentation, createWorkListPresentation, mountContextMeterMenu, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoPage, mountTodoRow, mountTodoStack, mountTodoTabs, mountWorkDialog } from '../generated/react.mjs';
+import { answerTodoWait, createTodoMenu, createWorkDetailHeadPresentation, createWorkListPresentation, mountContextMeterMenu, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoPage, mountTodoRow, mountTodoStack, mountTodoTabs, mountWorkDialog } from '../generated/react.mjs';
 import { createClientWorkSupport } from '../work-side.mjs';
 import { createConversationReadState } from '../unread.mjs';
 import { initializeSidebarButtons } from '../sidebar-drawer.mjs';
@@ -39,6 +39,7 @@ export function wireRuntime() {
     get TASK_STATUS() { return app.TASK_STATUS; },
     get activeBackendId() { return app.activeBackendId; },
     adoptAttachment: app.adoptAttachment,
+    answerTodoWait,
     get allTasks() { return app.allTasks; },
     get attachedKey() { return app.attachedKey; },
     get belongsHere() { return app.belongsHere; },

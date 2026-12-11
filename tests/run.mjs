@@ -1043,6 +1043,8 @@ const SUITES = [
   './unit/stream-paint.mjs',
   './unit/work-attribution.mjs',
   './unit/work-status.mjs',
+  // 入力欄の上の「あなた待ち」: サーバーの開いた待ちの一覧が 1 つの元・文字の質問の決着（発言・リンク・外す・後の項目）・一覧の操作
+  './unit/waiting-for-you.mjs',
   './unit/background-labels.mjs',
   './unit/ask-answers.mjs',
   './unit/title-clean.mjs',

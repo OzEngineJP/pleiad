@@ -4042,9 +4042,9 @@
   },
   "inbox": {
     "bell": "通知",
-    "bellWaiting": "通知（あなた待ちあり）",
+    "bellWaiting": "通知（あなた待ち {{w}} 件）",
     "bellUnread": "通知（未読 {{n}} 件）",
-    "bellWait": "通知（未読 {{n}} 件・あなた待ちあり）",
+    "bellWait": "通知（あなた待ち {{w}} 件・未読 {{n}} 件）",
     "panel": "通知",
     "list": "通知の一覧",
     "empty": "新しい通知はありません",
@@ -4154,6 +4154,26 @@
       "answered": "回答済み",
       "denied": "却下",
       "cancelled": "取り消し"
+    },
+    "waits": {
+      "chip_other": "あなた待ちが {{count}} 件あります",
+      "label": "あなた待ち",
+      "here": "この会話",
+      "elsewhere": "ほかの場所",
+      "details": "詳細を見る",
+      "answer": "回答する",
+      "dismiss": "答えずに外す",
+      "reply": "会話で答える",
+      "close": "閉じる",
+      "closeEsc": "閉じる（Esc）",
+      "askMark": "この発言はあなたの答えを待っています",
+      "outcome": {
+        "answered": "回答済み",
+        "approved": "承認済み",
+        "rejected": "却下",
+        "dismissed": "取り消し",
+        "cancelled": "取り消し"
+      }
     }
   },
   "notify": {

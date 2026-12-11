@@ -1,6 +1,6 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 枠の見た目・ドロワー・下書き・右パネル・音声・Channels・通知の受信箱。
 // 元の client.mjs（分ける前）の L1374–1478 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
-import { createNotificationInbox, createTocRowsPresentation, createTodoMenu, mountNotificationInbox, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoPage, mountTodoRow, mountTodoStack, mountTodoTabs, openTocSheet, renderOutbox } from '../generated/react.mjs';
+import { configureWaitsHub, createWaitsBar, mountAskMarks, createNotificationInbox, createTocRowsPresentation, createTodoMenu, mountNotificationInbox, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoPage, mountTodoRow, mountTodoStack, mountTodoTabs, openTocSheet, renderOutbox } from '../generated/react.mjs';
 import { createPresenceReporter } from '../presence.mjs';
 import { readLegacyBotView, toShowDetail } from '../view-address.mjs';
 import { mountClientSidebarDrawer } from '../sidebar-drawer.mjs';
@@ -12,6 +12,7 @@ import { createBotFolders, createBotIdentity, createBotOnboarding, createBotPage
 import { randomId } from '../dom.mjs';
 import { createClientFramePresentation } from '../ui/data/frame-presentation.mjs';
 import { createConversationPanels } from '../ui/side-tools/conversation-panels.mjs';
+import { createOpenWaits } from '../ui/data/open-waits.mjs';
 import { app } from '../client-app.mjs';
 
 // 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）
@@ -117,6 +118,28 @@ export function wirePanels() {
     uiStore: app.uiStore, conversationSupport: app.conversationSupport, openNotificationTarget: app.openNotificationTarget, $: app.$, state: app.state,
     narrowView: app.narrowView, createNotificationInbox, mountNotificationInbox,
   }));
+  // 開いたあなた待ちの 1 つの元（入力欄の上の「あなた待ち」・脇の ◆・ToDo の ◆。web/ui/data/open-waits.mjs）
+  app.openWaits = createOpenWaits({ store: app.uiStore, invoke: app.conversationSupport.invoke,
+    onChange: () => app.applyOpenWaits(app.uiStore.getState().openWaits.items) });
+  configureWaitsHub({
+    store: app.uiStore, invoke: app.conversationSupport.invoke,
+    open: (target) => app.openNotificationTarget(target),
+    drop: (id, outcome) => app.openWaits.drop(id, outcome),
+    titleOf: (id) => { const title = app.state.sessions.find((s) => s.id === id)?.title; return title && title !== '(no title)' ? title : ''; },
+  });
+  void app.openWaits.load();
+  // 会話・スレッドの中の質問した発言の ◆／◇ 回答済み（web/ui/composer/ask-marks.mjs）
+  mountAskMarks(document.body);
+  // 会話・bot の DM の入力欄の上の「あなた待ち」（段 #contextStrip の左）。チャンネルのスレッド・投稿の入力欄は web/ui/channels/ChannelComposer.tsx
+  const strip = app.$('contextStrip'), form = app.$('composer'), prompt = app.$('prompt');
+  if (strip && form && prompt) {
+    app.waitsBar = createWaitsBar({
+      strip, form, input: prompt, idPrefix: 'main',
+      place: () => (app.state.current ? `s/${app.state.current}` : null),
+      closeSuggest: () => app.slashSkills?.close?.(),
+      onShownChange: () => app.syncStripVisible?.(),
+    });
+  }
   // 通話モードの差し込み口（Chats の会話）。契約は web/voice/index.mjs の冒頭。入力欄・頭・メインの面へは、ここの 1 か所だけで繋ぐ
   app.chatVoice.mountVoice();
   app.mainComposer.watchDraft();

@@ -12,7 +12,7 @@ import { t, onLanguageChange } from '../i18n.mjs';
 import { savedEvent } from '../saved-text.mjs';
 import { setHostHtml } from '../md-decorations.mjs';
 import { fillPost, authorInfo, selfFace, wireAttachmentZoom, whenText, vanishedTurnPost, paintActivity } from './post.mjs';
-import { createThreadComposer as defaultCreateThreadComposer, withReaction, getSelfPerson } from '../generated/react.mjs';
+import { createThreadComposer as defaultCreateThreadComposer, withReaction, getSelfPerson, answerTodoWait } from '../generated/react.mjs';
 import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
 import { draftStore, persistDrafts } from './ch-drafts.mjs';
 import { pickerHosts } from '../workspace-hosts.mjs';
@@ -156,6 +156,8 @@ export function createThread(host) {
       },
     },
     placeState: () => placeState(),
+    // 入力欄の上の「あなた待ち」の、この入力欄の場所（サーバーの待ちの place.id と同じ形）
+    waitPlace: () => (S.channelId && S.threadId ? `c/${S.channelId}/${S.threadId}` : null),
     bucket: () => S.channelId,
     nextActionScope: () => S.ready && S.threadId && watching() && !S.channel?.archivedAt
       ? { channelId: S.channelId, threadId: S.threadId, dm: S.channel?.kind === 'dm' } : null,
@@ -496,8 +498,9 @@ export function createThread(host) {
     presentEntry: (view) => setEntry('todo', view), onChange: () => paintMore(),
     openTask: (taskId) => { todo.close(); host.background?.open(scope, `t:${taskId}`); },
     botForSession: (sessionId) => botOfSession(sessionId),
-    // 「会話で答える」: ToDo を閉じて、このスレッドの入力欄へ
-    answer: () => composer.focus(),
+    // 「会話で答える」: 項目に開いた文字の質問（あなた待ち）があれば、質問した発言のリンクをその場所の入力欄へ入れる（web/ui/composer/waits-hub.mjs）。
+    // 無ければ ToDo を閉じて、このスレッドの入力欄へ
+    answer: (item) => { if (!(item?.id && answerTodoWait(item.id))) composer.focus(); },
     // bot の行の「スレッド名 ↗」: このスレッドのほかの bot が作った項目も、今のスレッドなので出さない
     // ほかのホストの面は手元の一覧に行が無いので、このスレッドの bot の会話（スレッドの記録）で見る
     isHere: (sessionId) => {

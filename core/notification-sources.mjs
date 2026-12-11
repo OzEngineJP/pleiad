@@ -19,17 +19,31 @@
 //     todoWaits(waits)                                         … ToDo の人の返事待ち（core/todos.mjs の humanWaits の形）に、あなた待ちの行をそろえる。
 //                                                                起動時と ToDo の変更のたびに呼ぶ。呼び出しは順に 1 つずつ流す
 //     adoptTodoWaits(adopt)                                    … 前の版が起動時に古い返事待ちへ載せた行を消す（最初の todoWaits の前に 1 回。同期）
+//     humanSaid({ place, text, answeredIn })                   … 人が会話へ送った（サーバーの sendMessage）・投稿した（observe の人の投稿）。同じ場所と、
+//                                                                発言のリンクが指す（askedIn）文字の質問を 'answered' で決着させ、ToDo の返事待ちを外す
+//     dismiss(id)                                              … 「答えずに外す」（文字の質問だけ。'dismissed'）
+//     releaseTodos(refs, outcome)                              … 後の項目（after にその項目を持つもの）が始まった。'cancelled' で決着させ、返事待ちを外す
+//   文字の質問（ask 'todo'）の決まり: 会話が走っている間（isBusy(sessionId)）は載せない（AI が止まった時点で出す）。
+//   askedIn は止まったターンの最後の AI の発言（lastUuid(sessionId)）か、bot の会話はその流れの最後の投稿。
+//   clearTodoWaits(refs, by) は ToDo の項目の humanWaiting を false にする（サーバーが core/todos.mjs の update で書く。双方向の連動）
 //     sessionRemoved(sessionId)
-import { completionKind, permissionOutcome } from './notifications.mjs';
+import { completionKind, permissionOutcome, waitPlaceId } from './notifications.mjs';
 import { channelPeople, humanUid, personNotify } from './channels/types.mjs';
 import { personMention } from './channels/mentions.mjs';
 import { TODO_WAIT_PREFIX } from './db.mjs';
 import { channelNoticeId } from '../web/view-address.mjs';
+import { readMessageLink } from '../web/message-link.mjs';
 import { todoTitle } from '../web/todo-title.mjs';
 
 const firstLine = (s) => String(s ?? '').split('\n').map((l) => l.trim()).find(Boolean) ?? '';
+/** ToDo の返事待ちの行の鍵から、載せた時刻を除いた頭（`todo:<持ち主の種類>:<持ち主の id>:<項目の id>`。項目の id に ':' は入らない） */
+const todoBaseOf = (key) => key.slice(0, key.lastIndexOf(':'));
 
-export function createNotificationSources({ inbox, store, viewing = () => false, titleOf = async () => '', channels: getChannels = () => null, bots: getBots = () => null, hiddenKinds = new Set(), mentionQuiet = async () => false, ownerUid = () => null, log = () => {} }) {
+export function createNotificationSources({ inbox, store, viewing = () => false, titleOf = async () => '', channels: getChannels = () => null, bots: getBots = () => null, hiddenKinds = new Set(), mentionQuiet = async () => false, ownerUid = () => null, log = () => {},
+  isBusy = () => false, lastUuid = () => null, clearTodoWaits = async () => {} }) {
+  // 人が答えた・外した項目の頭 → そのときの返事待ちの時刻（syncTodoWaits が載せ直さない間）。waitingAtOf は最後の集め直しで見た時刻
+  const answered = new Map();
+  const waitingAtOf = new Map();
   const guard = (what, fn) => async (...args) => {
     try { return await fn(...args); } catch (e) { log(`notification inbox: ${what} failed: ${String(e?.message ?? e)}`); return null; }
   };
@@ -38,16 +52,17 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
     const bot = botId ? await getBots()?.get({ botId }).catch(() => null) : null;
     return bot ? { kind: 'bot', name: bot.name ?? '', ...(bot.icon ? { icon: bot.icon } : {}) } : null;
   };
-  /** チャンネル・スレッドの名前（スレッドの題は根の投稿の最初の行） */
-  const placeOf = async (channelId, threadId) => {
-    if (!channelId) return {};
+  /** チャンネル・スレッドの名前（スレッドの題は根の投稿の最初の行）と、待ちの場所の種類（kind。DM・スレッド・投稿一覧） */
+  const placeDetail = async (channelId, threadId) => {
+    if (!channelId) return { named: {}, kind: 'chat' };
     const channels = getChannels();
     const channel = await channels?.get({ channelId }).catch(() => null);
     const root = threadId ? await channels?.getPost({ channelId, postId: threadId }).catch(() => null) : null;
     // 一時チャット（home: true）は名前でなく印を持たせる（画面が「一時チャット › 題」と書く）
     const named = channel?.kind === 'channel' && channel.name ? (channel.home ? { home: true } : { channelName: channel.name }) : {};
-    return { ...named, ...(root ? { threadTitle: firstLine(root.text) } : {}) };
+    return { named: { ...named, ...(root ? { threadTitle: firstLine(root.text) } : {}) }, kind: channel?.kind === 'dm' ? 'dm' : threadId ? 'thread' : 'channel' };
   };
+  const placeOf = async (channelId, threadId) => (await placeDetail(channelId, threadId)).named;
 
   /** 失敗した返事の投稿（そのスレッド・DM の流れの中で、この会話の最後のターンの投稿）。通知を押したとき、その位置まで送って強調するため。引けなければ null */
   const failedPostOf = async (channelId, threadId, sessionId) => {
@@ -63,8 +78,24 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
     const actor = sb?.botId ? await botActor(sb.botId) : null;
     const channelId = sb?.channelId ?? null;
     const threadId = sb?.threadId ?? null;
-    return { sb, meta, actor, channelId, threadId, title: await titleOf(sessionId), ...(await placeOf(channelId, threadId)) };
+    const detail = await placeDetail(channelId, threadId);
+    return { sb, meta, actor, channelId, threadId, title: await titleOf(sessionId), ...detail.named, placeKind: detail.kind };
   }
+  /** あなた待ちの行に載せる場所（data に足す分） */
+  const waitPlaceData = (place) => ({ threadId: place.threadId, actor: place.actor, title: place.title, channelName: place.channelName, home: place.home, threadTitle: place.threadTitle, placeKind: place.placeKind });
+
+  /**
+   * 文字の質問をした発言（askedIn。readMessageLink の key の形）。会話はそのターンの最後の AI の発言（lastUuid）、
+   * bot の会話はそのスレッド・DM の流れの中の、この会話の最後の投稿。引けなければ null（場所だけで答えを待つ）
+   */
+  const askedInOf = async (sessionId, place) => {
+    if (place.channelId) {
+      const postId = await failedPostOf(place.channelId, place.threadId, sessionId).catch(() => null);
+      return postId ? `c/${place.channelId}/${place.threadId ?? ''}/${postId}` : null;
+    }
+    const uuid = lastUuid(sessionId);
+    return uuid ? `s/${sessionId}/${uuid}` : null;
+  };
 
   /**
    * ToDo の返事待ちの行をそろえる。1 項目に 1 行（dedupeKey は `todo:<持ち主の種類>:<持ち主の id>:<項目の id>:<載せた時刻>`。
@@ -73,27 +104,69 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
    * 載せる会話は sessionIds の最初（thread はどの会話を開いても同じ一覧）。会話の無い項目（list・足した会話の無い bot）と、隠れた bot の会話は載せない
    */
   async function syncTodoWaits(waits) {
-    const baseOf = (key) => key.slice(0, key.lastIndexOf(':'));
-    const open = new Map(inbox.openWaits(TODO_WAIT_PREFIX).map((row) => [baseOf(row.dedupeKey), row]));
+    const open = new Map(inbox.openWaits(TODO_WAIT_PREFIX).map((row) => [todoBaseOf(row.dedupeKey), row]));
     const want = new Map();
     for (const w of Array.isArray(waits) ? waits : []) {
       const sessionId = w?.sessionIds?.[0];
       if (!sessionId || !w.scope?.kind || !w.scope?.id || !w.id) continue;
       want.set(`${TODO_WAIT_PREFIX}${w.scope.kind}:${w.scope.id}:${w.id}`, { ...w, sessionId });
     }
+    // 人が答えた・外した項目は、ToDo の返事待ちが外れる（または付け直されて時刻が変わる）までは載せ直さない
+    for (const [base, at] of answered) if (!want.has(base) || (want.get(base).waitingAt ?? null) !== at) answered.delete(base);
     for (const [base, row] of open) if (!want.has(base)) inbox.settle(row.dedupeKey, 'answered');
     for (const [base, w] of want) {
+      waitingAtOf.set(base, w.waitingAt ?? null);
+      if (answered.has(base)) continue;
       const title = todoTitle(w);
       const row = open.get(base);
-      if (row) { inbox.updateData(row.dedupeKey, { ...row.data, todoTitle: title }); continue; }
+      // 文字の質問は AI が止まった時点で出す（走っている間に立てた返事待ちは、ターンが終わってから載せる）
+      const busy = (w.sessionIds ?? []).some((id) => isBusy(id));
+      if (row) {
+        const askedIn = row.data.askedIn || busy ? row.data.askedIn : await askedInOf(row.sessionId, { channelId: row.channelId, threadId: row.data.threadId ?? null });
+        inbox.updateData(row.dedupeKey, { ...row.data, todoTitle: title, ...(askedIn ? { askedIn } : {}) });
+        continue;
+      }
+      if (busy) continue;
       const place = await sessionPlace(w.sessionId);
       if (place.sb && hiddenKinds.has(place.sb.kind)) continue;
+      const askedIn = await askedInOf(w.sessionId, place);
       inbox.add({
         kind: 'wait', dedupeKey: `${base}:${waitStamp()}`, sessionId: w.sessionId, channelId: place.channelId, viewing: viewing(w.sessionId),
-        data: { ask: 'todo', todo: w.id, todoScope: { kind: w.scope.kind, id: w.scope.id }, todoTitle: title,
-          threadId: place.threadId, actor: place.actor, title: place.title, channelName: place.channelName, home: place.home, threadTitle: place.threadTitle },
+        data: { ask: 'todo', todo: w.id, todoScope: { kind: w.scope.kind, id: w.scope.id }, todoTitle: title, ...waitPlaceData(place), ...(askedIn ? { askedIn } : {}) },
       });
     }
+  }
+
+  /**
+   * 文字の質問の行を決着させ、ToDo の返事待ちを外す（clearTodoWaits）。rows は openWaits の行。
+   * 決着の後、ToDo の返事待ちが外れるまでの集め直しで載せ直さないよう、項目を answered に控える
+   */
+  async function releaseRows(rows, outcome, { answeredIn = null, by = null } = {}) {
+    const refs = [];
+    for (const row of rows) {
+      const base = todoBaseOf(row.dedupeKey);
+      answered.set(base, waitingAtOf.get(base) ?? null);
+      inbox.settle(row.dedupeKey, outcome, { answeredIn });
+      if (row.data?.todoScope && row.data?.todo) refs.push({ scope: row.data.todoScope, id: row.data.todo });
+    }
+    if (refs.length) await clearTodoWaits(refs, by);
+    return rows.length;
+  }
+
+  /**
+   * 人が発言した（会話へ送った・チャンネルに投稿した）。同じ場所の文字の質問と、発言の中のリンクが指す質問（askedIn）を 'answered' で決着させる。
+   * place: waitPlaceId の形（'s/<会話>' か 'c/<チャンネル>/<スレッド>'）。answeredIn: 送った発言の鍵。承認・カードの質問は消さない（カードで答えたときだけ）
+   */
+  async function humanSaid({ place, text = '', answeredIn = null }) {
+    const linked = new Set();
+    for (const href of String(text ?? '').match(/https?:\/\/[^\s<>()"'`]+/g) ?? []) {
+      const ref = readMessageLink(href.replace(/[.,;:!?、。）」』]+$/u, ''));
+      if (ref?.card) linked.add(ref.key.replace(/^[^|/]*\|/, ''));
+    }
+    const rows = inbox.openWaits(TODO_WAIT_PREFIX).filter((row) =>
+      (place && waitPlaceId({ sessionId: row.sessionId, channelId: row.channelId, threadId: row.data?.threadId ?? null }) === place)
+      || (row.data?.askedIn && linked.has(row.data.askedIn)));
+    return rows.length ? releaseRows(rows, 'answered', { answeredIn, by: { kind: 'user' } }) : 0;
   }
   /**
    * 前の版（0.49.1-alpha.7・8）が起動時に、いつのものか分からない古い返事待ちへ未読で載せた行を消す。起動して最初の集め直しの前に 1 回。何度呼んでも同じ。
@@ -142,6 +215,9 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
   const waitStamp = () => (lastWaitStamp = Math.max(Date.now(), lastWaitStamp + 1));
   let todoChain = Promise.resolve();
   const todoWaitsGuarded = guard('todo waits', syncTodoWaits);
+  // 文字の質問の行を触る呼び出しは、集め直しと同じ列に並べる（集め直しの途中で決着させて、行を二重に載せない）
+  const chained = (what, fn) => { const run = guard(what, fn); return (...args) => { const next = todoChain.then(() => run(...args)); todoChain = next; return next; }; };
+  const humanSaidChained = chained('human said', humanSaid);
 
   return {
     completion: guard('completion', async ({ sessionId, outcome, completedAt, uuid = null, channelPost = null }) => {
@@ -172,7 +248,7 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
       if (place.sb && hiddenKinds.has(place.sb.kind)) return null;
       return inbox.add({
         kind: 'wait', dedupeKey: `wait:${id}`, sessionId: target, channelId: place.channelId, viewing: viewing(target),
-        data: { ask: chrome ? 'chrome' : kind === 'question' ? 'question' : 'approval', threadId: place.threadId, actor: place.actor, title: place.title, channelName: place.channelName, home: place.home, threadTitle: place.threadTitle,
+        data: { ask: chrome ? 'chrome' : kind === 'question' ? 'question' : 'approval', ...waitPlaceData(place),
           ...(recipientUid ? { recipientUid } : {}) },
       });
     }),
@@ -184,7 +260,7 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
       if (place.sb && hiddenKinds.has(place.sb.kind)) return null;
       return inbox.add({
         kind: 'wait', dedupeKey: `command:${sessionId}:${id}`, sessionId, channelId: place.channelId, viewing: viewing(sessionId),
-        data: { ask: 'command', threadId: place.threadId, actor: place.actor, title: place.title, channelName: place.channelName, home: place.home, threadTitle: place.threadTitle },
+        data: { ask: 'command', ...waitPlaceData(place) },
       });
     }),
     commandSettled: guard('command settled', async ({ sessionId, id }) => inbox.settle(`command:${sessionId}:${id}`, 'cancelled')),
@@ -193,6 +269,11 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
       if (event?.type === 'channelPost' && (event.op === 'add' || event.op === 'edit')) {
         const post = event.post;
         if (!post || post.deletedAt) return null;
+        // 人の投稿（足しただけ。直しは発言でない）は、同じ場所・リンクの指す文字の質問に答えたことにする
+        if (event.op === 'add' && post.author?.kind === 'human' && post.channelId) {
+          const at = { channelId: post.channelId, threadId: post.threadId ?? null };
+          void humanSaidChained({ place: waitPlaceId(at), text: post.text, answeredIn: `c/${at.channelId}/${at.threadId ?? ''}/${post.id}` });
+        }
         const threadId = post.threadId ?? post.id;
         // ほかの人（チャンネルの people のオーナー以外）へは、その人の 3 段の設定（people[].notify）に従って 1 人 1 行
         // チャンネルが引けなくても、bot の投稿の @あなた は今までどおり載せる（ほかの人の行と、人の投稿からの @あなた だけが people を見る）
@@ -214,6 +295,30 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
     todoWaits: (waits) => { todoChain = todoChain.then(() => todoWaitsGuarded(waits)); return todoChain; },
     // 同期で返す（最初の集め直しの前に済ませる）。投げる（呼び出し元が記録して集め直しへ進む）
     adoptTodoWaits,
+    /** 人が会話へ送った・チャンネルに投稿した（humanSaid）。決着させた行の数 */
+    humanSaid: humanSaidChained,
+    /**
+     * 詳細の「答えずに外す」。文字の質問（ToDo の返事待ち）の行だけ 'dismissed' で決着させ、返事待ちを外す。
+     * 外せたら true。無い・決着済み・カードで答える待ちなら false
+     */
+    dismiss: chained('dismiss', async (id) => {
+      const row = inbox.row(id);
+      if (!row || row.kind !== 'wait' || row.resolvedAt != null || row.data?.ask !== 'todo') return false;
+      return (await releaseRows([row], 'dismissed', { by: { kind: 'user' } })) > 0;
+    }),
+    /**
+     * ToDo の項目（refs: [{ scope: { kind, id }, id }]）の文字の質問を outcome で決着させ、返事待ちを外す（後の項目が始まった: 'cancelled'）。
+     * 行の無い項目（走っている間に立てて、まだ載せていない）も返事待ちを外す
+     */
+    releaseTodos: chained('release todos', async (refs, outcome = 'cancelled') => {
+      const bases = new Set(refs.map((r) => `${TODO_WAIT_PREFIX}${r.scope.kind}:${r.scope.id}:${r.id}`));
+      const rows = inbox.openWaits(TODO_WAIT_PREFIX).filter((row) => bases.has(todoBaseOf(row.dedupeKey)));
+      await releaseRows(rows, outcome);
+      const done = new Set(rows.map((row) => todoBaseOf(row.dedupeKey)));
+      const rest = refs.filter((r) => !done.has(`${TODO_WAIT_PREFIX}${r.scope.kind}:${r.scope.id}:${r.id}`));
+      if (rest.length) await clearTodoWaits(rest, null);
+      return rows.length;
+    }),
 
     // オーナー以外の人の既読（channels の hooks.personRead）。その人宛ての行だけ既読にする
     personRead: guard('person read', async ({ uid, channelId, threadId = null, readAt }) => (uid ? inbox.markChannel(channelId, readAt, threadId ?? undefined, uid) : 0)),

@@ -4146,9 +4146,9 @@
   },
   "inbox": {
     "bell": "Notifications",
-    "bellWaiting": "Notifications (waiting for you)",
+    "bellWaiting": "Notifications ({{w}} waiting for you)",
     "bellUnread": "Notifications ({{n}} unread)",
-    "bellWait": "Notifications ({{n}} unread, waiting for you)",
+    "bellWait": "Notifications ({{w}} waiting for you, {{n}} unread)",
     "panel": "Notifications",
     "list": "Notification list",
     "empty": "No new notifications",
@@ -4259,6 +4259,27 @@
       "answered": "Answered",
       "denied": "Denied",
       "cancelled": "Withdrawn"
+    },
+    "waits": {
+      "chip_one": "{{count}} thing waiting for you",
+      "chip_other": "{{count}} things waiting for you",
+      "label": "Waiting for you",
+      "here": "This conversation",
+      "elsewhere": "Elsewhere",
+      "details": "View details",
+      "answer": "Answer",
+      "dismiss": "Dismiss without answering",
+      "reply": "Answer in the conversation",
+      "close": "Close",
+      "closeEsc": "Close (Esc)",
+      "askMark": "This message is waiting for your answer",
+      "outcome": {
+        "answered": "Answered",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "dismissed": "Dismissed",
+        "cancelled": "Withdrawn"
+      }
     }
   },
   "notify": {

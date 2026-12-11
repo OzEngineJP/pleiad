@@ -293,6 +293,23 @@ export function narrowNotifications(inbox, visible) {
       return { items: matching.slice(0, size), hasMore: matching.length > size, ...countsOf(rows) };
     },
     async counts() { return countsOf(await visibleRows()); },
+    /** 決着していないあなた待ち（元の waits と同じ形）。見える行だけ */
+    async waits() {
+      const items = [];
+      for (const row of inbox.waits().items) if (await visible(row)) items.push(row);
+      return { items, waiting: items.length };
+    },
+    /** ids のうち決着したあなた待ち（元の settled と同じ形）。見える行だけ */
+    async settled(ids) {
+      const rows = [];
+      for (const row of inbox.settled(ids)) if (await visible(row)) rows.push(row);
+      return rows;
+    },
+    /** 「答えずに外す」。見えない行は無いものと同じ（false） */
+    async dismiss(id) {
+      const row = (await inbox.waits()).items.find((r) => r.id === id);
+      return row && (await visible(row)) ? inbox.dismiss(id) : false;
+    },
     async markRead({ ids = null, all = false } = {}) {
       const rows = await visibleRows();
       const named = new Set(Array.isArray(ids) ? ids : []);

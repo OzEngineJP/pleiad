@@ -80,12 +80,17 @@ export function describeNotification(n, t, titleOf = () => '') {
   return { icon, line, place, outcome, open };
 }
 
-/** ベルの印。waiting は未解決のあなた待ち。text は未読件数（空でも wait なら ◆ を出す）。 */
+/**
+ * ベルの印。waiting は開いているあなた待ちの数（サーバーの開いた待ちの一覧。入力欄の上の数と同じ元）。
+ * 待ちがあれば ◆ とその数、無ければ未読の数（docs/design-system.md「あなた待ちの一覧」。モックの 08）
+ */
 export function badgeState({ unread = 0, waiting = 0 } = {}, t) {
   const n = Math.max(0, unread | 0);
-  const text = n > COUNT_CAP ? `${COUNT_CAP}+` : n ? String(n) : '';
-  const wait = waiting > 0;
-  const label = wait ? (n ? t('inbox.bellWait', { n }) : t('inbox.bellWaiting')) : !n ? t('inbox.bell') : t('inbox.bellUnread', { n });
+  const w = Math.max(0, waiting | 0);
+  const wait = w > 0;
+  const shown = wait ? w : n;
+  const text = shown > COUNT_CAP ? `${COUNT_CAP}+` : shown ? String(shown) : '';
+  const label = wait ? (n ? t('inbox.bellWait', { n, w }) : t('inbox.bellWaiting', { w })) : !n ? t('inbox.bell') : t('inbox.bellUnread', { n });
   return { text, wait, label, show: Boolean(n || wait) };
 }
 

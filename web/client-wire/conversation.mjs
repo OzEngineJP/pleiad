@@ -100,7 +100,8 @@ export function wireConversation() {
     bgWaiting: new Map(),    // 裏を待っているセッション -> 待っている本数（running のターン行の phase と background が正）
     waitingIds: new Set(),   // 承認・回答を待っているセッション
     chromeWaitIds: new Set(),
-    todoWaits: [],           // ToDo の人の返事待ち（todoWaits イベント。[{ itemId, scopeKind, scopeId, sessionIds, botId? }]）。走っていない会話は「回答待ち」
+    todoWaits: [],           // ToDo の人の返事待ち（todoWaits イベント。[{ itemId, scopeKind, scopeId, sessionIds, botId? }]）。開いた待ちの行が付く会話を足すのに使う
+    openWaits: [],           // 開いたあなた待ちの行（notifications.waits。web/ui/data/open-waits.mjs）。ask 'text' の行の会話が「回答待ち」
     answerWaitIds: new Set(),   // waitingIds のうち、待っているものが質問への回答だけのセッション（一覧は「回答待ち」と言う。Issue #231）   // waitingIds のうち、待っているものが Chrome の操作だけのセッション（一覧は「Chrome の操作待ち」と言う）
     // 未解決の承認: id -> permission イベントの中身。会話を開き直すたびに描き直す材料。
     // running が載せるのは id と道具名だけなので、カードを組み立てられるのはこちらだけ
@@ -195,7 +196,7 @@ export function wireConversation() {
   });
   ({
     behindHere: app.behindHere, turnStartHere: app.turnStartHere, syncWaitingStatus: app.syncWaitingStatus, applyRunning: app.applyRunning,
-    applyTodoWaits: app.applyTodoWaits,
+    applyTodoWaits: app.applyTodoWaits, applyOpenWaits: app.applyOpenWaits,
   } = app.status);
 
   ({ voiceDelivery: app.voiceDelivery } = app.chatVoice.initVoiceDelivery());
