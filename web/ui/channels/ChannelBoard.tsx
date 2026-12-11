@@ -40,7 +40,7 @@ export type ChannelBoardProps = {
   onFold: (name: string, folded: boolean) => void;
   /** 頭の ＋: その状態に新しいスレッドを書く（入力欄はボードの下。呼ぶ側が開く） */
   onNew: (group: BoardGroup, button: HTMLElement) => void;
-  /** 書いている行き先（列・節の id）と、入力欄の 1 行目。送るたびに seq が進み、次の置き場が開く。閉じていれば null */
+  /** 書いている行き先（列・節の id）と、入力欄の 1 行目。送るたびに seq が進む。送った後の空の置き場は出さず、書き始めると開く。閉じていれば null */
   draft: BoardDraft | null;
   /** 送ってまだ行が届いていないスレッド。行き先の先頭に、時刻の代わりに回る印を付けて出す */
   pending: BoardPending[];
@@ -337,7 +337,8 @@ export function ChannelBoard(props: ChannelBoardProps) {
     const row = layout === 'list';
     const head = pending.filter((p) => p.group === group.id).reverse()
       .map((p) => <PendingCard key={`pend-${p.key}`} title={p.title} row={row} />);
-    if (draft?.group === group.id) head.unshift(<DraftSlot key={`draft-${draft.seq}`} text={draft.text} row={row} />);
+    const draftHere = draft && draft.group === group.id && (draft.text || draft.seq === 0) ? draft : null;
+    if (draftHere) head.unshift(<DraftSlot key={`draft-${draftHere.seq}`} text={draftHere.text} row={row} />);
     if (leaving?.group === group.id) {
       head.unshift(<LeavingSlot key={`leaving-${leaving.key}`} text={leaving.text} row={row} onDone={() => setLeaving(null)} />);
     }
