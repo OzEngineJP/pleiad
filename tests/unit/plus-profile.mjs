@@ -1,5 +1,5 @@
 import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs';
-import { DISPLAY_NAME_MAX, ProfileError, desktopProfileActions, emailLocalPart, personName, validDisplayName } from '../../web/plus-profile.mjs';
+import { DISPLAY_NAME_MAX, ProfileError, desktopProfileActions, emailLocalPart, mobileProfileActions, personName, validDisplayName } from '../../web/plus-profile.mjs';
 import { workspaceList } from '../../core/plus/workspace-operations.mjs';
 import { createPlusProfile } from '../../core/plus/profile.mjs';
 import { PlusError } from '../../core/plus/client.mjs';
@@ -79,6 +79,29 @@ export default async function (t) {
   const rejected = await failureOf(() => desktopProfileActions(async () => { throw Object.assign(new Error('x'), { code: 'bad_request' }); }, () => {}).setName('Taro'));
   const broken = await failureOf(() => desktopProfileActions(async () => { throw new Error('offline'); }, () => {}).setName('Taro'));
   t.ok('Plus が値を断ったら invalid、そのほかの失敗は failed', rejected?.code === 'invalid' && broken?.code === 'failed');
+
+  // スマホのアプリの名前の口: 殻の plyRemote.account.profile.set へ同じ規則で送る（空は null）。殻は { displayName } か { status } を返す
+  const bridgeSent = [];
+  const mobileShown = [];
+  const mobile = mobileProfileActions({ set: async name => { bridgeSent.push(name); return { displayName: name ?? 'Hanako Example' }; } },
+    name => mobileShown.push(name));
+  await mobile.setName('  Taro Example ');
+  await mobile.setName('');
+  t.ok('スマホ: 名前は trim して殻へ送り、空は null（初期値へ戻す）を送る',
+    JSON.stringify(bridgeSent) === JSON.stringify(['Taro Example', null]));
+  t.ok('スマホ: 変えたあと、殻（Plus）が返した今の名前で表示を変える', JSON.stringify(mobileShown) === JSON.stringify(['Taro Example', 'Hanako Example']));
+  const mobileTooLong = await failureOf(() => mobile.setName('😀'.repeat(DISPLAY_NAME_MAX + 1)));
+  t.ok('スマホ: 41 文字（サロゲートペアは 1 字）は殻へ送らずに tooLong', mobileTooLong?.code === 'tooLong' && bridgeSent.length === 2);
+  const okFortyEmoji = await failureOf(() => mobile.setName('😀'.repeat(DISPLAY_NAME_MAX)));
+  t.ok('スマホ: 40 字の絵文字は送れる', okFortyEmoji === null && bridgeSent.length === 3);
+  const statusOf = async result => (await failureOf(() => mobileProfileActions({ set: async () => result }, () => {}).setName('Taro')))?.code;
+  const thrown = await failureOf(() => mobileProfileActions({ set: async () => { throw new Error('gone'); } }, () => {}).setName('Taro'));
+  t.ok('スマホ: 殻が 400 を返したら invalid、そのほかの状態・空の返事・投げたら failed',
+    await statusOf({ status: 400 }) === 'invalid' && await statusOf({ status: 401 }) === 'failed' && await statusOf({ status: 0 }) === 'failed'
+      && await statusOf(null) === 'failed' && thrown?.code === 'failed');
+  const resetShown = [];
+  await mobileProfileActions({ set: async () => ({ displayName: null }) }, name => resetShown.push(name)).setName('');
+  t.ok('スマホ: Plus が名前を返さない（null）ときは undefined を渡す（表示はメールの @ より前へ戻る）', resetShown.length === 1 && resetShown[0] === undefined);
 
   // core の口（plusProfileSet）: Plus の PATCH /v1/account/profile へ本人の uid を付けて送り、返った名前を session に覚えさせる
   const patches = [];

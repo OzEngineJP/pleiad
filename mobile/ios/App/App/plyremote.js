@@ -41,6 +41,10 @@
       google: () => ask('account.avatar.google'),
       remove: () => ask('account.avatar.delete'),
     }),
+    // The display name (only on a host reached through Plus): { displayName } or { status }. null: the account's name.
+    profile: Object.freeze({
+      set: (displayName) => ask('account.profile.set', { displayName: displayName == null ? null : String(displayName) }),
+    }),
   });
   const api = Object.freeze({
     hostId: info.hostId, hostName: info.hostName, relay: info.relay, device: info.device, shell: 'mobile',

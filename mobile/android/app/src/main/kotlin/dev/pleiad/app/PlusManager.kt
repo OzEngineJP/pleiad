@@ -12,6 +12,7 @@ import dev.pleiad.app.plus.PlusApiError
 import dev.pleiad.app.plus.PlusAuth
 import dev.pleiad.app.plus.PlusAvatar
 import dev.pleiad.app.plus.PlusConfig
+import dev.pleiad.app.plus.PlusProfile
 import dev.pleiad.app.plus.PlusSession
 import dev.pleiad.app.plus.PlusStorePending
 import dev.pleiad.app.plus.PlusTicket
@@ -359,6 +360,26 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
         return version
     }
 
+    // ── the display name: the same Plus call as the desktop (core/plus/profile.mjs) ──
+
+    /**
+     * Make [typed] (trimmed) [uid]'s display name; blank or null goes back to the default. Returns the name Plus now
+     * shows. Throws PlusApiError (400 for a name over 40 characters, which is never sent).
+     */
+    fun profileSet(uid: String?, typed: String?): String? {
+        if (uid == null || uid != currentUid()) throw PlusApiError(401, "unauthenticated")
+        val body = PlusProfile.body(typed).toString().toByteArray(Charsets.UTF_8)
+        val o = try {
+            withToken(uid) { t -> PlusApi.sendAuthed(Http.client, apiBase, t, clientTag, "PATCH", PlusProfile.PATH, body, "application/json; charset=utf-8") }
+        } catch (_: PairError) {
+            throw PlusApiError(401, "unauthenticated")
+        }
+        val name = PlusProfile.valid(o.opt("displayName"))
+        session.noteProfile(uid, name)
+        emit()
+        return name
+    }
+
     /**
      * The signed-in [uid]'s image at [version] as a data: URL (the last one read is kept), or null when it can't be
      * shown (none, signed out, another account, the network) — the page keeps the initial then.
@@ -515,6 +536,9 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
         if (account?.avatarKnown == true) {
             o.put("avatarVersion", account.avatarVersion ?: JSONObject.NULL).put("googlePhoto", account.googlePhoto)
         }
+        // The display name and whether it can be changed: only when this Plus tells them (else the page uses the email before the @)
+        account?.displayName?.let { o.put("displayName", it) }
+        if (account?.displayNameEditable == true) o.put("displayNameEditable", true)
         return o
     }
 

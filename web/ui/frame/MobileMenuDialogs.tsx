@@ -1,13 +1,14 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { fmt } from '../../i18n.mjs';
 import { avatarVersionOf, mobileAvatarActions } from '../../plus-avatar.mjs';
-import { personName } from '../../plus-profile.mjs';
+import { mobileProfileActions, personName, validDisplayName } from '../../plus-profile.mjs';
 import { Button } from '../components/Button';
 import { Dialog, DialogClose } from '../components/Dialog';
 import { SettingRow } from '../patterns/SettingRow';
 import { PersonFace } from '../parts/PersonFace';
 import { AvatarControls } from './AvatarFlow';
-import type { AvatarActions, Translate } from './types';
+import { NameControl } from './NameControl';
+import type { AvatarActions, ProfileActions, Translate } from './types';
 
 export interface MobilePlusState {
   plus?: string;
@@ -29,6 +30,13 @@ export interface MobilePlusState {
   avatarVersion?: number | null;
   /** ログインの Google の写真を写せる */
   googlePhoto?: boolean;
+  /** この Plus は表示名を変えられる（Plus を通したホストで、名前を変えられる Plus のときだけ true） */
+  displayNameEditable?: boolean;
+}
+
+/** 殻の表示名の口（Android の HostActivity・iOS の plyremote.js）。null は初期値（アカウントの名前）に戻す。古い殻には無い */
+export interface MobileProfileBridge {
+  set: (displayName: string | null) => Promise<{ displayName?: string | null; status?: number } | null>;
 }
 
 /** 殻のプロフィール画像の口（Android の HostActivity・iOS の plyremote.js）。古い殻には無い */
@@ -56,6 +64,7 @@ export interface MobileRemoteBridge {
     billingAction: (action: 'purchase' | 'restore' | 'refresh') => Promise<{ result?: string } | null>;
     openBilling: (index?: number) => Promise<unknown>;
     avatar?: MobileAvatarBridge;
+    profile?: MobileProfileBridge;
   };
   notify?: {
     state: () => Promise<MobileNotifyState | null>;
@@ -93,6 +102,19 @@ export function useMobileAvatar(remote: MobileRemoteBridge | undefined, state: M
   };
 }
 
+/**
+ * スマホのアプリの中の「名前を変える」の口。殻が口を持ち、ログインしていて、名前を変えられる Plus（displayNameEditable）を
+ * 通したホストのときだけ返す（デスクトップの設定の行と同じ条件）。changed は Plus が返した今の名前（殻の知らせを待たない）。
+ */
+export function useMobileProfile(remote: MobileRemoteBridge | undefined, state: MobilePlusState | null,
+  changed: (displayName: string | undefined) => void): ProfileActions | undefined {
+  const bridge = remote?.account?.profile;
+  const changedRef = useRef(changed);
+  changedRef.current = changed;
+  const actions = useMemo(() => bridge ? mobileProfileActions(bridge, (name: string | undefined) => changedRef.current(name)) : undefined, [bridge]);
+  return actions && state?.login === 'in' && state.displayNameEditable === true ? actions : undefined;
+}
+
 export function getMobileRemote(): MobileRemoteBridge | undefined {
   const remote = typeof window !== 'undefined' ? (window as Window & { plyRemote?: MobileRemoteBridge }).plyRemote : undefined;
   return remote?.shell === 'mobile' ? remote : undefined;
@@ -105,7 +127,7 @@ export function hasMobilePlan(s?: MobilePlusState | null): boolean {
 const CONTRACT_STATES = new Set(['active', 'canceling', 'past_due']);
 const DATE_KEYS: Record<string, string> = { active: 'renewsAt', canceling: 'endsAt', past_due: 'graceEndsAt' };
 
-export function MobileAccountDialog({ state, remote, t, onOpenPlan, onClose, avatar }: {
+export function MobileAccountDialog({ state, remote, t, onOpenPlan, onClose, avatar, profile }: {
   state: MobilePlusState;
   remote: MobileRemoteBridge;
   t: Translate;
@@ -113,10 +135,13 @@ export function MobileAccountDialog({ state, remote, t, onOpenPlan, onClose, ava
   onClose: () => void;
   /** プロフィール画像の口と、読めた画像（useMobileAvatar）。口が無ければ名前の 1 字だけで、操作も出さない */
   avatar?: { actions?: AvatarActions; src?: string };
+  /** 表示名を変える口（useMobileProfile。名前を変えられる Plus を通したホストだけ）。無ければ「名前を変える」を出さない */
+  profile?: ProfileActions;
 }) {
   const titleId = useId();
   // 名前は personName の決まり（表示名、無ければメールの @ より前）。メールは下の行にだけ出す
   const name = personName({ displayName: state.displayName, email: state.email });
+  const nameControl = profile && <NameControl current={validDisplayName(state.displayName)} actions={profile} t={t} />;
   const providerLabel = state.provider === 'google.com'
     ? t('settings.plus.providerGoogle')
     : state.provider === 'apple.com' ? t('settings.plus.providerApple') : '';
@@ -129,10 +154,12 @@ export function MobileAccountDialog({ state, remote, t, onOpenPlan, onClose, ava
         <div className="rm-weak">{state.email || ''}</div>
         {providerLabel && <div className="rm-weak">{providerLabel}</div>}
       </div>
-      {/* 中身の幅の箱に入れて、画像の操作（設定の行の右へ寄せる部品）を真ん中に置く */}
-      {avatar?.actions && <div style={{ display: 'flex' }}>
-        <AvatarControls actions={avatar.actions} hasImage={state.avatarVersion !== null} googlePhoto={state.googlePhoto === true}
-          name={name} src={avatar.src} t={t} />
+      {/* 中身の幅の箱に入れて、名前・画像の操作（設定の行の右へ寄せる部品）を真ん中に置く。並べ方はデスクトップの行と同じ */}
+      {(avatar?.actions || nameControl) && <div style={{ display: 'flex' }}>
+        {avatar?.actions
+          ? <AvatarControls actions={avatar.actions} hasImage={state.avatarVersion !== null} googlePhoto={state.googlePhoto === true}
+            name={name} src={avatar.src} lead={nameControl} t={t} />
+          : <span className="avatar-controls">{nameControl}</span>}
       </div>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%' }}>
         {onOpenPlan && hasMobilePlan(state) && <Button className="btn btn-primary" onClick={() => { onClose(); onOpenPlan(); }}>Pleiad Plus</Button>}

@@ -371,6 +371,28 @@ final class PlusManager {
         return version
     }
 
+    // ── the display name: the same Plus call as the desktop (plusProfileSet → PATCH /v1/account/profile) ──
+
+    /// Set uid's display name to what the person typed; empty goes back to the account's name. Returns the name Plus
+    /// shows now. Throws PlusApiError.
+    func profileSet(_ uid: String?, _ typed: String?) throws -> String? {
+        guard let uid, uid == currentUid() else { throw PlusApiError(401, "unauthenticated") }
+        let body = Data(try PlusProfile.body(typed).serialized.utf8)
+        let o: JSON
+        do {
+            o = try withToken(expectedUid: uid) { t in
+                try PlusApi.sendAuthed(apiBase, idToken: t, clientTag: clientTag, method: "PATCH", path: PlusProfile.PATH,
+                                       body: body, contentType: "application/json; charset=utf-8")
+            }
+        } catch is PairError {
+            throw PlusApiError(401, "unauthenticated")
+        }
+        let name = PlusProfile.valid(o["displayName"])
+        session.noteProfile(uid: uid, displayName: name)
+        emit()
+        return name
+    }
+
     /// The signed-in uid's image at version as a data: URL (the last one read is kept), or nil when it can't be
     /// shown (none, signed out, another account, the network) — the page keeps the initial then.
     func avatarImage(_ uid: String?, _ version: Int64) -> String? {
@@ -536,7 +558,7 @@ final class PlusManager {
         else if session.signedIn() { login = "in" }
         else { login = "out" }
         let account = session.account
-        let state: JSON = [
+        var state: JSON = [
             "plus": .string(plus),
             "login": .string(login),
             "uid": session.record().map { .string($0.uid) } ?? .null,
@@ -552,6 +574,9 @@ final class PlusManager {
             "provider": (account?.provider).map { .string($0) } ?? .null,
             "error": (flowError ?? session.error).map { .string($0) } ?? .null,
         ]
+        // The name only when Plus tells it; "editable" only when this Plus lets it be changed (the page offers the change then).
+        state.set("displayName", (account?.displayName).map { JSON.string($0) })
+        if account?.displayNameEditable == true { state.set("displayNameEditable", JSON.bool(true)) }
         // The image only when this Plus tells it (an older one doesn't: the page keeps the initial and offers nothing).
         guard let account, account.avatarKnown else { return state }
         // JSON.null, not nil: nil would drop the key ("no image" must still say null)

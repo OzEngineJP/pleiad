@@ -41,6 +41,7 @@ import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import dev.pleiad.app.plus.PlusAvatar
+import dev.pleiad.app.plus.PlusProfile
 import dev.pleiad.app.remote.DeviceProxy
 import dev.pleiad.app.remote.DownloadFileName
 import dev.pleiad.app.remote.LinkPolicy
@@ -593,6 +594,15 @@ class HostActivity : ComponentActivity() {
                         })
                     }
                 }
+                // The display name (MobileAccountDialog), on the same terms as the image: only a host connected via Plus.
+                // A null or blank name goes back to the default.
+                "account.profile.set" -> {
+                    if (route != "plus") replyTo(reqId, JSONObject().put("status", 403))
+                    else worker.execute {
+                        val typed = if (msg == null || msg.isNull("displayName")) null else msg.optString("displayName")
+                        replyTo(reqId, PlusProfile.result { plus.profileSet(plus.currentUid(), typed) })
+                    }
+                }
                 "pair.open" -> runOnUiThread {
                     startActivity(
                         Intent(this, MainActivity::class.java)
@@ -614,7 +624,7 @@ class HostActivity : ComponentActivity() {
      * The Plus state the page may see. A host that is not connected via Plus (an own relay, which may be someone
      * else's PC) never gets the uid or the email; the plan stays because the side menu shows it.
      */
-    private fun accountState(): JSONObject = plus.stateJson().apply { if (route != "plus") { remove("uid"); remove("email"); remove("avatarVersion"); remove("googlePhoto") } }
+    private fun accountState(): JSONObject = plus.stateJson().apply { if (route != "plus") { remove("uid"); remove("email"); remove("avatarVersion"); remove("googlePhoto"); remove("displayName"); remove("displayNameEditable") } }
 
     /**
      * Ask before a Plus account action from a host that is not connected via Plus: such a host may be another
@@ -682,6 +692,10 @@ class HostActivity : ComponentActivity() {
       set: (image) => ask('account.avatar.set', { image }),
       google: () => ask('account.avatar.google'),
       remove: () => ask('account.avatar.delete'),
+    }),
+    // The display name: set(name) → { displayName } (null or blank: back to the default) or { status }
+    profile: Object.freeze({
+      set: (displayName) => ask('account.profile.set', { displayName: displayName == null ? null : String(displayName) }),
     }),
   });
   const api = Object.freeze({
