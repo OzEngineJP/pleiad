@@ -25,6 +25,8 @@
 //     markSession(sessionId, upTo, kinds?)・markChannel(channelId, upTo, threadId?)  … 会話・投稿一覧・スレッドの既読に合わせる
 //     viewSession(sessionId, upTo)  … その会話を upTo（表示した履歴の時点）まで見た。種類を問わず既読にする
 //     settle(dedupeKey, outcome, { answeredBy? })  … あなた待ちの決着（outcome: allowed | answered | denied | cancelled）。answeredBy は答えた人の uid
+//   受け手（第 2 段 A4）: list・counts・markRead({ all })・markChannel は recipientUid（省けばオーナー）を受ける。
+//     オーナーにはほかの人宛ての @ の行（kind 'mention' で recipientUid がある行）を出さない・数えない。emit の件数はオーナーの分。removeKeyPrefix(prefix) で人ごとの行を消す
 //   人ごとの形（第 2 段 A3。行の data に置く。画面にはまだ出さない）: recipientUid … 受け手（無ければホストのオーナー。notificationRecipient）、
 //     answeredBy … 承認・質問に答えた人の uid（承認のカードの行は決着で消えるので、答えた人はあなた待ちの行に残す）
 //     settleAllWaiting(outcome, { except? })・removeSession(id)・removeChannel(id)・removeKeys(dedupeKeys)・close()
@@ -66,6 +68,7 @@ const UID_KEYS = ['recipientUid', 'answeredBy'];
 export function notificationRecipient(data) {
   return typeof data?.recipientUid === 'string' && data.recipientUid ? data.recipientUid : null;
 }
+const uidOf = (uid) => (typeof uid === 'string' && uid && uid.length <= 128 ? uid : null);
 
 export function createNotifications({ dataDir, emit = () => {}, now = Date.now } = {}) {
   let handle = null, table = null;
@@ -73,7 +76,8 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
   const changed = () => {
     try { emit({ type: 'notificationsChanged', ...counts() }); } catch { /* 画面への知らせの失敗で保存を戻さない */ }
   };
-  function counts() { const { unread, waiting } = open().counts(); return { unread, waiting }; }
+  // 受け手を渡さなければホストのオーナー（ほかの人宛ての @ の行は数えない。画面のベルの数は今までと同じ）
+  function counts(recipientUid = null) { const { unread, waiting } = open().counts(uidOf(recipientUid)); return { unread, waiting }; }
 
   const publicRow = (r) => ({
     id: r.id, seq: r.seq, kind: r.kind, at: r.at, unread: r.readAt == null,
@@ -117,17 +121,19 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
       return publicRow({ ...row, seq: 0, resolvedAt: null });
     },
 
-    list({ filter = 'all', before = null, limit = NOTIFICATION_PAGE } = {}) {
+    /** recipientUid: 受け手（第 2 段 A4。省けばホストのオーナー。ほかの人宛ての @ の行は出さない） */
+    list({ filter = 'all', before = null, limit = NOTIFICATION_PAGE, recipientUid = null } = {}) {
       const kinds = Object.hasOwn(FILTERS, filter) ? FILTERS[filter] : null;
       const size = Math.min(Math.max(Math.trunc(limit) || NOTIFICATION_PAGE, 1), NOTIFICATION_PAGE_MAX);
-      const rows = open().list({ kinds, before: Number.isFinite(before) ? before : null, limit: size + 1 });
-      return { items: rows.slice(0, size).map(publicRow), hasMore: rows.length > size, ...counts() };
+      const uid = uidOf(recipientUid);
+      const rows = open().list({ kinds, before: Number.isFinite(before) ? before : null, limit: size + 1, recipientUid: uid });
+      return { items: rows.slice(0, size).map(publicRow), hasMore: rows.length > size, ...counts(uid) };
     },
     counts,
 
-    markRead({ ids = null, all = false } = {}) {
+    markRead({ ids = null, all = false, recipientUid = null } = {}) {
       const t = now();
-      const n = all ? open().markAll(t) : open().markIds(Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : [], t);
+      const n = all ? open().markAll(t, uidOf(recipientUid)) : open().markIds(Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : [], t);
       if (n) changed();
       return { changed: n };
     },
@@ -145,10 +151,10 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
       if (n) changed();
       return n;
     },
-    /** 指定したスレッド、または投稿一覧の通知を upTo まで既読にする */
-    markChannel(channelId, upTo, threadId) {
+    /** 指定したスレッド、または投稿一覧の通知を upTo まで既読にする。recipientUid: 読んだ人（省けばオーナー。その人宛ての行だけ進める） */
+    markChannel(channelId, upTo, threadId, recipientUid = null) {
       if (typeof channelId !== 'string' || !Number.isFinite(upTo)) return 0;
-      const n = open().markChannel(channelId, upTo, now(), threadId);
+      const n = open().markChannel(channelId, upTo, now(), threadId, uidOf(recipientUid));
       if (n) changed();
       return n;
     },
@@ -205,6 +211,13 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
     removeKeys(keys) {
       let n = 0;
       for (const key of keys) n += open().removeKey(key);
+      if (n) changed();
+      return n;
+    },
+    /** dedupeKey が prefix で始まる行を消す（投稿を消したときの、人ごとの @ の行 `mention:<投稿>:<uid>`）。消した件数を返す */
+    removeKeyPrefix(prefix) {
+      if (typeof prefix !== 'string' || !prefix) return 0;
+      const n = open().removeByKeyPrefix(prefix);
       if (n) changed();
       return n;
     },

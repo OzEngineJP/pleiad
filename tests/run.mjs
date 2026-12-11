@@ -137,6 +137,8 @@ const SUITES = [
   './unit/host-connection.mjs',
   // 複数ホストの口切替・デスクトップ口・解決・承認分離・HTTP 中継（web/desktop-host-transport.mjs・web/host-router.mjs）
   './unit/multi-host-router.mjs',
+  // ホスト 2 台と画面 1 つ（#427）: ほかのホストの会話・チャンネル・画像・ToDo・エージェントがそのホストへ届き、手元のサーバーに触れない。直っていない所は報告の番号付きの XFAIL。B1_BROWSER_TEST=1（tests/browser/multi-host-screen.mjs）
+  './unit/multi-host-screen.mjs',
   // ほかのホストの会話の書く操作を、そのホストへ送る（手元のデータを書き換えない。web/host-router.mjs と各口）
   './unit/remote-write-targets.mjs',
   // 入力欄の作業場所ポップのホスト一覧・メイン変更の 3 点の連動（web/workspace-hosts.mjs）
@@ -974,6 +976,8 @@ const SUITES = [
   './unit/compat-check.mjs',
   // 実行場所の材料（afterPack）: 公式の Node の取得と SHA-256 の照合・runtime.json・manifest.json
   './unit/pack-runtime.mjs',
+  // リリースの起動の確かめで、インストールした版の実行場所が組めるかの検査（インストーラーの選び方・手元では飛ばす）
+  './unit/release-ui-smoke-install.mjs',
   './unit/node-pty-mode.mjs',
   // 実機の確認（scripts/zero-downtime/stage1-7/）の試験用のインストール版が、利用者のインストール版と重ならない
   './unit/zdtest-isolation.mjs',
@@ -1456,6 +1460,7 @@ const SUITES = [
   './unit/ops-channels.mjs',
   // 共有ホストの人の土台（第 2 段 A3）: people・投稿の uid・人ごとの既読の表・通知の宛先・承認の呼んだ人。古い形と前の版の書き直しで壊れない
   './unit/channel-people.mjs',
+  './unit/channel-people-mentions.mjs',
   // 承認のカードに答えられる人（第 2 段 A6）: 呼んだ人・admin・ほかの人・オーナーの 4 通り、組織の名簿、答えられない人のカード、ホストで断る
   './unit/approval-answerers.mjs',
   // チャンネルの通話の部屋と合図（第 2 段 C1）: 偽の接続 2〜7 本で、入る・出る・切れる・席の期限・7 人目・画面共有は 1 人・形の悪い SDP・people だけ
