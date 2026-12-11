@@ -183,6 +183,15 @@ Antigravity では Agent Client Protocol の初期化、作成または再開、
 - SDP は 12000 字・m 行は声 1 と映像 2 まで、候補は 2048 字まで。外れたものは `CALL_BAD_SIGNAL` で相手へ送らない。
 - 合図は部屋を持つホストの接続へ送り、今触っている PC へ流さない（`call.join` の `hostInstance` で確かめる）。
 
+### ノートテイカーの文字起こしと途中の文字
+
+ノートテイカー（`/voice-ws?mode=notes`、`core/voice/notes-session.mjs`）は通話と同じ片（`pieces`）で聞き取り、話している間の途中の文字を `partial { source, utt, startMs, text }` で送る。区切り（`NOTES_CUT`: 無音 900ms・投機なし）は変えない。
+
+- 確定の行は同じ `source`・`utt` の `row` で、`partial` の後に届く。確定が空・聞き取りが失敗した発話は `drop { source, utt }`。片が失敗（429 の待ちを含む）しても確定の行は別の 1 回の認識で出る。話し手の分けと要約は確定の音声・行だけを使う。
+- 画面は途中の文字を、話し手ごとに 1 行、確定の行と同じ位置・形で薄く出し、確定の行で置き換える。画面の状態にだけ持ち、ページへは書かず、止めたら捨てる。
+- 片は頭に直前 2 秒を付けて送るので、`sttSeconds` は声が続く話し方で確定の約 1.6〜1.7 倍増える（合計約 2.6 倍。`tests/unit/notes-session.mjs`）。`notesSeconds` の上限は録った時間で数えるので変わらない。
+- 初めのタブは文字起こし（`INITIAL_TAB`）。選んだタブは画面の中だけで持つ。
+
 ### ノートテイカーの話者を分ける
 
 ページのノートテイカー（`/voice-ws?mode=notes`、`core/voice/notes-session.mjs`）は、録った行を話し手ごとに分ける。主はこの PC の中で取る声の特徴で、音は外へ送らない。PC で間に合わないときだけ、人の同意を取って OpenRouter で分ける。

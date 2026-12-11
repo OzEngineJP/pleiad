@@ -5,11 +5,11 @@ import { Button, Input } from '../../components/Controls';
 import { Menu, type MenuItem } from '../../components/Menu';
 import type { OverlayAnchor } from '../../components/Popover';
 import { TabPanel, Tabs } from '../../components/Tabs';
-import { clearedRecording, clock, renameSpeaker, selfKey, setSelf, speakerKeys, speakerLabel } from '../../../../core/notetaker/record.mjs';
+import { clearedRecording, clock, defaultSpeaker, renameSpeaker, selfKey, setSelf, speakerKeys, speakerLabel } from '../../../../core/notetaker/record.mjs';
 import { Icon } from '../Icon';
 import type { Block } from '../model';
 import { below } from '../tree/PageMenu';
-import { createNotetaker, splitOf } from './controller.mjs';
+import { createNotetaker, INITIAL_TAB, splitOf } from './controller.mjs';
 import { systemAudioReason } from './recorder.mjs';
 import './notetaker.css';
 
@@ -22,14 +22,14 @@ type Memo = { text: string; checked?: boolean }[];
 type Tab = 'summary' | 'memo' | 'transcript';
 type Panel = { phase: 'idle' | 'starting' | 'recording' | 'stopping'; summary: 'idle' | 'working' | 'error'; summaryError: string | null;
   error: { code: string } | null; system: 'on' | 'lost' | 'off'; level: number; speaking: { mic: boolean; system: boolean }; limit: 'session' | 'daily' | null; startedAt: number | null;
-  splitting: 'all' | 'mic' | null; consent: boolean; splitError: string | null };
+  splitting: 'all' | 'mic' | null; consent: boolean; splitError: string | null; partials: { source: 'mic' | 'system'; utt: number; at: number; text: string }[] };
 
 // i18n-dynamic: ui:workspacePages.notetaker.
 const FORMATS = ['auto', 'team', 'standup', 'sales', 'custom'] as const;
 const LANGUAGES = ['ja', 'en', 'zh', 'ko', 'es', 'fr', 'de'] as const;
 const SPLIT_CHOICES = ['them', 'all'] as const;
 const NO_PANEL: Panel = { phase: 'idle', summary: 'idle', summaryError: null, error: null, system: 'off', level: 0, speaking: { mic: false, system: false }, limit: null, startedAt: null,
-  splitting: null, consent: false, splitError: null };
+  splitting: null, consent: false, splitError: null, partials: [] };
 
 const token = () => new URL(location.href).searchParams.get('token') ?? '';
 const uiLanguage = () => lang;
@@ -61,7 +61,7 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
   latest.current = { attrs: a, write, owner };
   const [panel, setPanel] = useState<Panel>(NO_PANEL);
   const controller = useRef<ReturnType<typeof createNotetaker> | null>(null);
-  const [tab, setTab] = useState<Tab>(a.summary ? 'summary' : 'memo');
+  const [tab, setTab] = useState<Tab>(INITIAL_TAB);
   const [menu, setMenu] = useState<{ anchor: OverlayAnchor; opener: HTMLElement } | null>(null);
   const [rename, setRename] = useState<{ key: string; anchor: OverlayAnchor; opener: HTMLElement } | null>(null);
   const [mark, setMark] = useState<string>();
@@ -240,10 +240,12 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
 
   function transcriptPane() {
     // 聞き取りの待ち（まだ 1 行も届いていない間）は字を出さず、場所取りの明暗で表す。言葉は読み上げにだけ残す（design-system §2.8）
-    if (!transcript || !rows.length) return recording || panel.phase === 'stopping'
+    const partials = panel.partials;
+    if ((!transcript || !rows.length) && !partials.length) return recording || panel.phase === 'stopping'
       ? <div className="nt-skel nt-skel-flat" role="status" aria-label={t(`${base}listening`)}>{[70, 90, 55].map((w, i) => <span key={i} style={{ width: `${w}%` }} />)}</div>
       : <p className="nt-empty">{t(`${base}transcriptEmpty`)}</p>;
-    const speakers = speakerKeys(transcript);
+    const record = transcript ?? { rows: [] };
+    const speakers = speakerKeys(record);
     // マイクの行を分け直している間は、その行の話し手を場所取りの明暗にする（字は出さない。design-system §2.8）
     const resplitting = panel.splitting === 'mic';
     return <div className="nt-tx" data-who={speakers.length > 0 || undefined}>{rows.map(row => <div className="nt-ln" key={row.id}
@@ -252,7 +254,13 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
       {resplitting && row.source === 'mic' ? <span className="nt-who nt-skel nt-skel-flat nt-who-skel" aria-hidden="true"><span /></span> : speakerButton(row.speaker)}
       <span className="nt-text">{row.text}</span>
     </div>)}
-      {recording && (panel.speaking.mic || panel.speaking.system) && <div className="nt-ln" aria-hidden="true"><span className="nt-ts" /><span className="nt-band" /></div>}
+      {/* 話している途中の文字。確定の行と同じ並び・形で薄く出し、確定の行が来たらその場で置き換わる（ページには保存しない） */}
+      {partials.map(row => <div className="nt-ln" key={`partial-${row.source}`} data-partial="" aria-live="off">
+        <span className="nt-ts">{clock(row.at)}</span>
+        <span className="nt-who">{speakerText(record, defaultSpeaker(row.source))}</span>
+        <span className="nt-text">{row.text}</span>
+      </div>)}
+      {recording && !partials.length && (panel.speaking.mic || panel.speaking.system) && <div className="nt-ln" aria-hidden="true"><span className="nt-ts" /><span className="nt-band" /></div>}
     </div>;
   }
 
