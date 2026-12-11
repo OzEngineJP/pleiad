@@ -1512,7 +1512,7 @@
     },
     "call": {
       "join": {
-        "summary": "Join the call of a channel (the screen only; one participant per /ws connection). Returns your id, the other participants, who is sharing, the limit and the seat length. The one who joins sends an offer to everyone already there.",
+        "summary": "Join the call of a channel (the screen only; one participant per /ws connection). Returns your id, the other participants, who is sharing, the limit and the seat length. The one who joins sends an offer to everyone already there. Also returns ice (the expiry and the relay servers) when TURN keys are available; null means connect directly only.",
         "channelId": "Channel id",
         "media": "Whether to use voice, camera and screen sharing (audio, camera, screen; start screen sharing with call.state after joining)"
       },
@@ -1523,7 +1523,8 @@
       "state": {
         "summary": "Extend your seat in the call (every 2 seconds) and change the voice, camera and screen sharing state. One person shares the screen at a time.",
         "channelId": "Channel id",
-        "media": "The state to change (audio, camera, screen; omitted fields stay)"
+        "media": "The state to change (audio, camera, screen; omitted fields stay)",
+        "iceExpiresAt": "The expiry of the TURN keys you hold (the reply carries ice only when there are different keys)"
       },
       "signal": {
         "summary": "Pass an offer, answer or ICE candidate to a participant of the same call. Malformed SDP and candidates are refused.",

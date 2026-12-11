@@ -154,6 +154,10 @@ jobs:
             count=$((count + 1))
           done < <(find dist-desktop -maxdepth 2 -name '*.app' -print0)
           test "$count" -ge 2
+      # 内側の app-*.7z を、インストーラーに入っている nsis7z.dll そのもので展開し、一覧と名前・大きさを突き合わせる
+      - name: Verify NSIS installer payloads extract completely
+        if: runner.os == 'Windows'
+        run: node scripts/verify-nsis-extraction.mjs dist-desktop --require-arch=x64,arm64
       # Windows は続けて、インストーラーを入れて無停止の更新の実行場所が組めることを確かめる（release-ui-smoke.mjs）
       - name: Packaged UI startup smoke
         timeout-minutes: 12

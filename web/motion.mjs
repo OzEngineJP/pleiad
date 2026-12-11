@@ -117,19 +117,32 @@ export function switchTiming(kind = 'dur') {
   return { duration, easing: rootToken('--ease-out') || SWITCH_DEFAULTS.ease };
 }
 
-const playing = new WeakMap(); // 部品 → 今動いている切り替えの Animation
+const playing = new WeakMap(); // 部品 → 今動いている切り替えの Animation の集まり（本体と ::backdrop）
+const held = new WeakMap(); // 部品 → 終わりの見た目を保っている Animation の集まり（閉じ切るか逆向きにするまで残す）
 // まだ文書に付いていない部品（作った直後）は動かさない（見えていないので、その場で状態を決めるだけ）
 const canAnimate = (el) => !reducedMotion() && typeof el?.animate === 'function' && el.isConnected !== false;
 const currentOpacity = (el) => {
   try { const value = parseFloat(getComputedStyle(el).opacity); return Number.isFinite(value) ? value : null; } catch { return null; }
 };
+function cancelAll(el, animations) {
+  for (const animation of animations ?? []) {
+    try { animation.cancel(); } catch { /* 外せなくても次の動きで置き換わる */ }
+  }
+}
+function releaseHeld(el) {
+  cancelAll(el, held.get(el));
+  held.delete(el);
+}
 /** el の動いている切り替えを外す。外す直前の opacity を返す（途中から逆向きにするため）。 */
 function interrupt(el) {
   const running = playing.get(el);
-  if (!running) return null;
+  const keeping = held.get(el);
+  if (!running?.size && !keeping?.size) return null;
   const opacity = currentOpacity(el);
   playing.delete(el);
-  try { running.cancel(); } catch { /* 外せなくても次の動きで置き換わる */ }
+  held.delete(el);
+  cancelAll(el, running);
+  cancelAll(el, keeping);
   return opacity;
 }
 /** frames を 1 本流す。終わったら done() を呼ぶ（別の切り替えに替わったときは呼ばない）。Promise は終わり・替わりで解ける。 */
@@ -137,9 +150,23 @@ function play(el, frames, timing, done, options = {}) {
   let animation;
   try { animation = el.animate(frames, { ...timing, fill: 'none', ...options }); } catch { animation = null; }
   if (!animation) { done?.(); return Promise.resolve(false); }
-  if (!options.pseudoElement) playing.set(el, animation);
+  let set = playing.get(el);
+  if (!set) playing.set(el, set = new Set());
+  set.add(animation);
+  if (options.fill === 'forwards') {
+    let keeping = held.get(el);
+    if (!keeping) held.set(el, keeping = new Set());
+    keeping.add(animation);
+  }
   return Promise.resolve(animation.finished).then(
-    () => { if (options.pseudoElement || playing.get(el) === animation) { if (!options.pseudoElement) playing.delete(el); done?.(); } return true; },
+    () => {
+      const current = playing.get(el);
+      if (!current?.has(animation)) return true;
+      current.delete(animation);
+      if (!current.size) playing.delete(el);
+      done?.();
+      return true;
+    },
     () => false);
 }
 const rise = (from) => [{ opacity: from, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }];
@@ -187,7 +214,7 @@ export function openDialog(dialog, { modal = true } = {}) {
   if (modal) play(dialog, [{ opacity: 0 }, { opacity: 1 }], timing, null, { pseudoElement: '::backdrop' });
   return play(dialog, [{ opacity: from ?? 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], timing);
 }
-/** ダイアログを閉じる。薄くなって、終わってから close(returnValue)。 */
+/** ダイアログを閉じる。薄くなって、終わってから close(returnValue)。close が遅れる環境では、実際に閉じるまで待つ。 */
 export function closeDialog(dialog, returnValue) {
   if (!dialog) return Promise.resolve(false);
   const finish = () => { if (dialog.open) dialog.close(returnValue); };
@@ -195,8 +222,13 @@ export function closeDialog(dialog, returnValue) {
   const from = interrupt(dialog);
   if (!canAnimate(dialog)) { finish(); return Promise.resolve(false); }
   const timing = switchTiming('dur');
-  play(dialog, [{ opacity: 1 }, { opacity: 0 }], timing, null, { pseudoElement: '::backdrop' });
-  return play(dialog, [{ opacity: from ?? 1, transform: 'none' }, { opacity: 0, transform: 'translateY(8px)' }], timing, finish);
+  play(dialog, [{ opacity: 1 }, { opacity: 0 }], timing, null, { pseudoElement: '::backdrop', fill: 'forwards' });
+  const closed = play(dialog, [{ opacity: from ?? 1, transform: 'none' }, { opacity: 0, transform: 'translateY(8px)' }], timing, finish, { fill: 'forwards' });
+  return closed.then(done => {
+    if (!done) return false;
+    if (!dialog.open || typeof dialog.addEventListener !== 'function') { releaseHeld(dialog); return true; }
+    return new Promise(resolve => dialog.addEventListener('close', () => { releaseHeld(dialog); resolve(true); }, { once: true }));
+  });
 }
 
 /** 中身を入れ替える。同じ部品のまま、薄くなって update() で中身を替え、戻る（付け外ししない）。update が Promise なら待つ。 */

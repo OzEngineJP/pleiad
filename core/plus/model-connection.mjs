@@ -172,6 +172,14 @@ export function createPlusModelConnection({ apiBase, client, cloud = false, runt
         return [id, { ...info[id], label: info[id]?.name ?? id, efforts }];
       }));
     },
+    /**
+     * この PC の証明（券と同じ覚えを使う）。通話の TURN の鍵（core/plus/turn.mjs）が使う。force は Plus が pc_proof で断った後の取り直し
+     * @returns {Promise<string>}
+     */
+    async pcProof({ signal, force = false } = {}) {
+      if (force) proof = null;
+      return (await getProof({ signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(10_000)]), redirect: 'error' })).value;
+    },
     /** 古い Plus と覚えている間か（試験・表示用） */
     oldPlus: () => now() < oldPlusUntil,
     /** 覚えを捨てる（アカウントが変わったとき） */

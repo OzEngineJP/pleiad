@@ -26,7 +26,8 @@ function Icon({ children, className = 'i' }: { children: ReactNode; className?: 
   return <svg className={className} viewBox="0 0 24 24" aria-hidden="true">{children}</svg>;
 }
 
-function CallButton({ hidden, on, time, label, onClick }: { hidden: boolean; on: boolean; time: string; label: string; onClick: () => void }) {
+/** 頭の電話のボタン（チャットの通話とチャンネルの通話で同じ部品） */
+export function CallButton({ hidden = false, on, time, label, onClick }: { hidden?: boolean; on: boolean; time: string; label: string; onClick: () => void }) {
   return <ShownButton className={`btn vc-call${on ? ' on' : ''}`} shown={!hidden} title={label} aria-label={label} onClick={onClick}>
     <span className="vc-ci"><Icon><path d={PHONE_PATH} /></Icon></span>
     <span className="vc-tm">{on ? time : ''}</span>

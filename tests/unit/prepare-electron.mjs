@@ -119,6 +119,8 @@ export default async function (t) {
   const archCheck = winSteps.findIndex(step => step.name === 'Verify Windows executable architectures');
   assert.equal(winSteps[archCheck].run, 'node release-prep/scripts/verify-windows-architectures.mjs dist-desktop');
   assert.ok(archCheck > winSteps.findIndex(step => step.name === 'Verify and build unsigned'));
-  assert.ok(archCheck < winSteps.findIndex(step => step.name === 'Packaged UI startup smoke'));
-  t.ok('Windows実行ファイルのCPU検証をビルドの後、配布物の起動と公開の前に行う', true);
+  const nsisCheck = winSteps.findIndex(step => step.name === 'Verify NSIS installer payloads extract completely');
+  assert.equal(winSteps[nsisCheck].run, 'node release-prep/scripts/verify-nsis-extraction.mjs dist-desktop --require-arch=x64,arm64');
+  assert.ok(nsisCheck > archCheck && nsisCheck < winSteps.findIndex(step => step.name === 'Packaged UI startup smoke'));
+  t.ok('Windows実行ファイルのCPU検証とNSISの展開検査をビルドの後、配布物の起動と公開の前に行う', true);
 }

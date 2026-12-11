@@ -179,9 +179,10 @@ export default async function (t) {
   const deps = (connId, actorUid = null) => ({ locale: 'ja', channels, ownerUid: () => OWNER, actorUid, call: { rooms: rooms2, connectionId: connId, hostInstance: 'host-1' } });
   const inv = (id, args, d) => registry.invoke(HUMAN, id, args, d);
 
-  t.ok('call.* は画面だけ（MCP・CLI に出さない）・書き込みは write・rooms は読み取り',
+  t.ok('call.* は画面だけ（MCP・CLI に出さない）・TURN の鍵を返す join・state は human-only・leave・signal は write・rooms は読み取り',
     ['join', 'leave', 'state', 'signal', 'rooms'].every((v) => { const op = registry.get(`call.${v}`); return op && op.surfaces.ui === true && op.surfaces.mcp === false && op.surfaces.cli === false; })
-    && registry.get('call.rooms').risk === 'read' && ['join', 'leave', 'state', 'signal'].every((v) => registry.get(`call.${v}`).risk === 'write'));
+    && registry.get('call.rooms').risk === 'read' && ['leave', 'signal'].every((v) => registry.get(`call.${v}`).risk === 'write')
+    && ['join', 'state'].every((v) => registry.get(`call.${v}`).risk === 'human-only'));
   const own = await inv('call.join', { channelId: 'c_team' }, deps('O'));
   t.ok('オーナー（メンバーの印の無い画面）は入れ、hostInstance が返る', own.ok && own.result.self === 'O' && own.result.hostInstance === 'host-1');
   const mem = await inv('call.join', { channelId: 'c_team', media: { audio: true, camera: true } }, deps('M', MEMBER));

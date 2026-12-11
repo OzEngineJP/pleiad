@@ -3,8 +3,8 @@
 //   - 公式の Node の取得: キャッシュ・SHA-256 と大きさの照合（合わなければ置かない・壊れたキャッシュは取り直す）
 //   - resources\runtime と resources\app\manifest.json の中身（x64・arm64・Windows 以外）
 //   - 固定の値（版・SHA-256 の形）と、afterPack の順序
-//   - 動かさない OS・CPU の node-pty の prebuild は manifest の前に外す（NSIS が別 CPU の .exe・.dll を落とす。2026-10-06）
-//   - ほかの CPU の native パッケージ（sherpa-onnx-win-arm64 など）も外し、x64 の配布物に ARM64 の .exe・.dll が残れば止める（2026-12-11）
+//   - 動かさない OS・CPU の node-pty の prebuild は manifest の前に外す（読まないうえに大きい）
+//   - ほかの CPU の native パッケージ（sherpa-onnx-win-arm64 など）も外し、x64 の配布物に ARM64 の .exe・.dll が残れば止める（読まないうえに大きい）
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -40,6 +40,14 @@ export default async function (t) {
   t.ok('electron-builder.yml: afterPack は scripts/after-pack.cjs', /^afterPack:\s*\.\/scripts\/after-pack\.cjs\s*$/m.test(yml));
   const after = fs.readFileSync(path.join(ROOT, 'scripts', 'after-pack.cjs'), 'utf8');
   t.ok('after-pack.cjs: agent-browser を置いた後で実行場所の材料を作る（agent-browser の SHA-256 を控えるため）', after.indexOf('await packAgentBrowser(context)') > 0 && after.indexOf('await packAgentBrowser(context)') < after.indexOf('await packRuntime(context)'));
+  t.ok('after-pack.cjs: Windows の 7z は ARM64 フィルターで固めず、明示された値は変えない', /process\.env\.ELECTRON_BUILDER_7Z_FILTER \?\?= 'BCJ2'/.test(after) && after.indexOf("ELECTRON_BUILDER_7Z_FILTER ??= 'BCJ2'") < after.indexOf('await packRuntime(context)'));
+  const builderRequire = createRequire(require.resolve('app-builder-lib/package.json'));
+  const platformPackager = fs.readFileSync(builderRequire.resolve('./out/platformPackager.js'), 'utf8');
+  const archive = fs.readFileSync(builderRequire.resolve('./out/targets/archive.js'), 'utf8');
+  t.ok('electron-builder: afterPack は配布形式へ固める前に同じプロセスで走り、7z の引数はその env を読む',
+    platformPackager.indexOf('await this.info.emitAfterPack(packContext)') > 0
+    && platformPackager.indexOf('await this.doPack({') < platformPackager.indexOf('this.packageInDistributableFormat(appOutDir, arch, targets, taskManager)')
+    && archive.indexOf('process.env.ELECTRON_BUILDER_7Z_FILTER') > 0 && archive.indexOf('process.env.ELECTRON_BUILDER_7Z_FILTER') < archive.indexOf('args.push(`-mf=${sevenZFilter}`)'));
 
   const scratch = await fsp.mkdtemp(path.join(os.tmpdir(), 'agent-host-pack-runtime-'));
   try {
@@ -108,7 +116,7 @@ export default async function (t) {
     const prebuilds = dir => fs.readdirSync(path.join(dir, 'resources', 'app', 'node_modules', 'node-pty', 'prebuilds')).sort().join();
     t.ok('afterPack（x64）: 動かさない node-pty の prebuild（win32-arm64・darwin-arm64）は manifest の前に外し、win32-x64 は残す', packed.pruned.join() === 'darwin-arm64,win32-arm64' && prebuilds(out) === 'win32-x64');
     const cpuPackages = dir => ['sherpa-onnx-win-x64', 'sherpa-onnx-win-arm64', '@koromix/koffi-win32-x64', '@koromix/koffi-win32-arm64'].filter(pkg => fs.existsSync(path.join(dir, 'resources', 'app', 'node_modules', ...pkg.split('/')))).join();
-    t.ok('afterPack（x64）: ほかの CPU の native パッケージ（sherpa-onnx-win-arm64・@koromix/koffi-win32-arm64）は manifest の前に外す（NSIS が arm64 の .dll を落とす。2026-12-11）',
+    t.ok('afterPack（x64）: ほかの CPU の native パッケージ（sherpa-onnx-win-arm64・@koromix/koffi-win32-arm64）は manifest の前に外す（その CPU では読まないうえに大きい）',
       packed.prunedPackages.join() === '@koromix/koffi-win32-arm64,sherpa-onnx-win-arm64' && cpuPackages(out) === 'sherpa-onnx-win-x64,@koromix/koffi-win32-x64', JSON.stringify(packed.prunedPackages));
     const outArm = await makeOut('out-arm64');
     const packedArm = await packRuntime.packRuntime({ electronPlatformName: 'win32', arch: 3, appOutDir: outArm }, { config: testConfig, cacheDir, download: downloader });

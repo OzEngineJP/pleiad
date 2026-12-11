@@ -176,11 +176,11 @@ Antigravity では Agent Client Protocol の初期化、作成または再開、
 
 ### ノートテイカーの文字起こしと途中の文字
 
-ノートテイカー（`/voice-ws?mode=notes`、`core/voice/notes-session.mjs`）は通話より短い片（`NOTES_CUT.pieces`: 声の頭から 0.7 秒後、無音 120ms または最長 1.2 秒）で聞き取り、話している間の途中の文字を `partial { source, utt, startMs, text }` で送る。発話の区切り（無音 900ms・投機なし）は変えない。
+ノートテイカー（`/voice-ws?mode=notes`、`core/voice/notes-session.mjs`）は短い片（0.7〜1.2 秒。頭に直前 1 秒）で聞き取り、話している間の途中の文字を `partial { source, utt, startMs, text }` で送る。発話の区切り（無音 900ms・投機なし）は変えない。
 
-- 確定の行は同じ `source`・`utt` の `row` で、`partial` の後に届く。確定が空・聞き取りが失敗した発話は `drop { source, utt }`。片が失敗（429 の待ちを含む）しても確定の行は別の 1 回の認識で出る。頭の重なりが字に出ない片があっても `partial` をそこで止めず、返った文を足す（確定の行は全文の認識で置き換わる）。話し手の分けと要約は確定の音声・行だけを使う。
-- 画面は途中の文字を、話し手ごとに 1 行、確定の行と同じ位置・形で薄く出し、確定の行で置き換える。画面の状態にだけ持ち、ページへは書かず、止めたら捨てる。
-- 片は頭に直前 1 秒を付けて送るので、`sttSeconds` は声が続く話し方で確定の約 1.6〜1.7 倍増える（合計約 2.6 倍。`tests/unit/notes-session.mjs`）。`notesSeconds` の上限は録った時間で数えるので変わらない。
+- 確定の行は同じ `source`・`utt` の `row` で、`partial` の後に届く。確定が空・失敗した発話は `drop { source, utt }`。片が失敗しても確定は別の 1 回で出る。重なりが字に出ない片では返った文を足し、`partial` を止めない。話し手の分けと要約は確定だけを使う。
+- 画面は途中の文字を話し手ごとに確定の行と同じ位置・形で薄く出し、確定で置き換える。画面の状態にだけ持ち、ページへは書かず、止めたら捨てる。
+- 重なりの分、`sttSeconds` は声が続く話し方で確定の約 1.6〜1.7 倍増える（合計約 2.6 倍）。`notesSeconds` の上限は録った時間で数える。
 - 初めのタブは文字起こし（`INITIAL_TAB`）。選んだタブは画面の中だけで持つ。
 - メモは文字起こしの中に書く（タブは文字起こしと要約だけ）。行は `{ id?, at?, text, checked? }` で、`at` は書き始めた時刻。要約へは発言と時刻の順に混ぜて `m1`… で渡し、メモだけから書いた項目の根拠はメモの `id` を指す。
 
@@ -193,6 +193,9 @@ Antigravity では Agent Client Protocol の初期化、作成または再開、
 - 6 人まで（7 人目は `CALL_FULL`）。画面共有は 1 人（`CALL_SHARE_BUSY`）。席は 5 秒で切れ、2 秒ごとの `call.state` で延ばす。
 - SDP は 12000 字・m 行は声 1 と映像 2 まで、候補は 2048 字まで。外れたものは `CALL_BAD_SIGNAL` で相手へ送らない。
 - 合図は部屋を持つホストの接続へ送り、今触っている PC へ流さない（`call.join` の `hostInstance` で確かめる）。
+- TURN の鍵は部屋を持つホストが Plus から取り（PC は PC の証明で `/v1/workspace-turn-credentials`、組織のクラウドのホストはホストの資格情報で `/v1/cloud-runtime/turn-credentials`）、`call.join` と `call.state` の返りの `ice`（`{ expiresAt, servers: [{ urls, username, credential }] }`）で参加者に配る（`core/plus/turn.mjs`）。鍵はチャンネルのワークスペースごとに覚え、切れる 10 分前に取り直す。`call.state` は画面が持つ鍵の期限（`iceExpiresAt`）と違う鍵があるときだけ `ice` を載せる。画面・スマホは Plus を呼ばない。Plus を使っていない・鍵が取れないときは `ice` が `null` で、直につなぐだけで続ける。
+- 鍵を返す `call.join`・`call.state` は human-only（`HUMAN_ONLY` の秘密の値）で `humanSecretOutput`。鍵のまま返るのは画面（人・`/ws`）だけで、MCP・CLI には操作が無く、ほかの口では `credential` を伏せる。`call.join` は満員（`CALL_FULL`）を確かめてから鍵を取る。
+- 画面は新しい鍵が届いたら、ほかの人に届くのを待って（席の延長 2 回分）、TURN を通る接続を `restartIce` で取り直し、「つながらない」相手も新しい鍵の relay でもう 1 回つなぎ直す（`web/call/engine.mjs`）。つながり直した接続は、次に切れたときも `restartIce` からやり直す。
 
 ### ノートテイカーの話者を分ける
 
