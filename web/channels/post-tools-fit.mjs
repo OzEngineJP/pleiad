@@ -5,13 +5,14 @@
 
 const SCROLLER = '.ch-log, .th-log';
 const GAP = 2;   // 入れ物の上端と帯の間（px）
-const wired = new WeakSet();
+/** 投稿の枠 → 今の帯（描き直すたびに帯は作り直されるので、最後に渡されたもの） */
+const toolsOf = new WeakMap();
 
 /** 帯が欠ける分を測って下げる。欠けなければ外す */
 function fit(root) {
-  const tools = root.querySelector(':scope > .post-tools');
+  const tools = toolsOf.get(root);
   const scroller = root.closest(SCROLLER);
-  if (!tools || !scroller) return;
+  if (!tools?.isConnected || !scroller) return;
   root.style.removeProperty('--tools-drop');
   const edge = scroller.getBoundingClientRect().top + scroller.clientTop;
   const over = edge - tools.getBoundingClientRect().top;
@@ -22,12 +23,14 @@ function fit(root) {
 }
 
 /**
- * 投稿の枠に、帯を収める測りを付ける（1 つの枠に 1 回）
+ * 投稿の枠に、帯を収める測りを付ける（受け口は 1 つの枠に 1 回。帯は描き直すたびに差し替える）
  * @param {HTMLElement} root .post
+ * @param {HTMLElement} tools root の中の .post-tools
  */
-export function fitToolsOnHover(root) {
-  if (wired.has(root)) return;
-  wired.add(root);
+export function fitToolsOnHover(root, tools) {
+  const wired = toolsOf.has(root);
+  toolsOf.set(root, tools);
+  if (wired) return;
   root.addEventListener('pointerenter', () => fit(root));
   root.addEventListener('focusin', () => fit(root));
 }

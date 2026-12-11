@@ -494,7 +494,7 @@ export function fillPost(root, post, ctx, keep = null) {
     more.onclick = (e) => { e.stopPropagation(); const r = more.getBoundingClientRect(); ctx.actions.menu(post, r.right, r.bottom + 4, more); };
     tools.append(quick, add, copy, reply, more);
     root.append(tools);
-    fitToolsOnHover(root);
+    fitToolsOnHover(root, tools);
   }
   return root;
 }
