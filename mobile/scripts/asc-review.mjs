@@ -165,20 +165,47 @@ function itemNames(item, versionsById) {
 // 完了（COMPLETE）の提出は並べ替えられず増え続けるので、進行中の状態だけを API で絞って読む
 const ACTIVE_SUBMISSION_STATES = ['READY_FOR_REVIEW', 'WAITING_FOR_REVIEW', 'IN_REVIEW', 'UNRESOLVED_ISSUES', 'CANCELING', 'COMPLETING'];
 
+/**
+ * 提出の項目を読む。include=appStoreVersion を付けないと、本物の API は
+ * item.relationships.appStoreVersion.data を返さない（OpenAPI spec で data は必須ではない）。
+ */
+async function readSubmissionItems(ctx, submissionId) {
+  const json = await call(ctx, 'GET', `/v1/reviewSubmissions/${encodeURIComponent(submissionId)}/items${query({ limit: 200, include: 'appStoreVersion' })}`);
+  return json?.data ?? [];
+}
+
+/** links.next をたどって全ページを読む（next は絶対 URL） */
+async function readPages(ctx, pathAndQuery, maxPages = 10) {
+  let json = await call(ctx, 'GET', pathAndQuery);
+  const data = [...(json?.data ?? [])];
+  let next = json?.links?.next;
+  for (let page = 1; next && page < maxPages; page++) {
+    const url = new URL(next, ctx.base);
+    json = await call(ctx, 'GET', `${url.pathname}${url.search}`);
+    data.push(...(json?.data ?? []));
+    next = json?.links?.next;
+  }
+  if (next) console.log(`Stopped after ${maxPages} pages of results; more exist.`);
+  return data;
+}
+
 async function readSubmissions(ctx, appId) {
-  const json = await call(ctx, 'GET', `/v1/apps/${encodeURIComponent(appId)}/reviewSubmissions${query({ 'filter[platform]': 'IOS', 'filter[state]': ACTIVE_SUBMISSION_STATES.join(','), limit: 200 })}`);
+  const json = await call(ctx, 'GET', `/v1/apps/${encodeURIComponent(appId)}/reviewSubmissions${query({ 'filter[platform]': 'IOS', 'filter[state]': ACTIVE_SUBMISSION_STATES.join(','), limit: 200, include: 'appStoreVersionForReview' })}`);
   const submissions = json?.data ?? [];
   const result = [];
   for (const submission of submissions) {
-    const items = await call(ctx, 'GET', `/v1/reviewSubmissions/${encodeURIComponent(submission.id)}/items${query({ limit: 200 })}`);
-    result.push({ ...submission, items: items?.data ?? [] });
+    result.push({ ...submission, items: await readSubmissionItems(ctx, submission.id) });
   }
   return result;
 }
 
+function submissionVersionId(submission) {
+  return submission?.relationships?.appStoreVersionForReview?.data?.id ?? null;
+}
+
 function submissionVersionIds(submission) {
   const ids = new Set((submission.items ?? []).map(itemVersionId).filter(Boolean));
-  const direct = submission.relationships?.appStoreVersionForReview?.data?.id;
+  const direct = submissionVersionId(submission);
   if (direct) ids.add(direct);
   return ids;
 }
@@ -463,13 +490,27 @@ async function cancelSubmission(ctx, submission) {
 }
 
 /** 完了した提出の中から、その版の項目を新しい順に探す */
+function relationshipShape(resource) {
+  const entries = Object.entries(resource?.relationships ?? {});
+  if (!entries.length) return 'none';
+  return entries.map(([name, rel]) => `${name}=${rel?.data?.id ?? 'no data'}`).join(', ');
+}
+
 async function findCompletedSubmissionItem(ctx, appId, versionId) {
-  const json = await call(ctx, 'GET', `/v1/apps/${encodeURIComponent(appId)}/reviewSubmissions${query({ 'filter[platform]': 'IOS', 'filter[state]': 'COMPLETE', limit: 200 })}`);
-  const submissions = (json?.data ?? []).slice().sort((a, b) => (Date.parse(b.attributes?.submittedDate ?? '') || 0) - (Date.parse(a.attributes?.submittedDate ?? '') || 0));
-  for (const submission of submissions) {
-    const items = await call(ctx, 'GET', `/v1/reviewSubmissions/${encodeURIComponent(submission.id)}/items${query({ limit: 200 })}`);
-    const item = (items?.data ?? []).find((candidate) => itemVersionId(candidate) === versionId && candidate.attributes?.state !== 'REMOVED');
+  const submissions = await readPages(ctx, `/v1/apps/${encodeURIComponent(appId)}/reviewSubmissions${query({ 'filter[platform]': 'IOS', 'filter[state]': 'COMPLETE', limit: 200, include: 'appStoreVersionForReview' })}`);
+  const byDate = (a, b) => (Date.parse(b.attributes?.submittedDate ?? '') || 0) - (Date.parse(a.attributes?.submittedDate ?? '') || 0);
+  const ordered = submissions.slice().sort((a, b) => (submissionVersionId(b) === versionId ? 1 : 0) - (submissionVersionId(a) === versionId ? 1 : 0) || byDate(a, b));
+  const seen = [];
+  for (const submission of ordered) {
+    const items = await readSubmissionItems(ctx, submission.id);
+    seen.push({ submission, items });
+    const item = items.find((candidate) => itemVersionId(candidate) === versionId && candidate.attributes?.state !== 'REMOVED');
     if (item) return { submission, item };
+  }
+  console.log(`Completed review submissions read: ${seen.length}; version ${versionId} was not found in them.`);
+  for (const { submission, items } of seen.slice(0, 20)) {
+    console.log(`  submission ${submission.id}: state=${submissionState(submission)} submittedDate=${submission.attributes?.submittedDate ?? 'none'} appStoreVersionForReview=${submissionVersionId(submission) ?? 'none'}`);
+    for (const item of items) console.log(`    item ${item.id}: state=${item.attributes?.state ?? 'UNKNOWN'} relationships: ${relationshipShape(item)}`);
   }
   return null;
 }
