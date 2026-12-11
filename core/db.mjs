@@ -191,10 +191,11 @@ CREATE TABLE IF NOT EXISTS channel_thread_reads_by (
   PRIMARY KEY (uid, thread_key)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS channel_thread_reads_by_channel ON channel_thread_reads_by (channel_id);
--- 会話の bot の脇の記録（session_fields の 'bot'）だけの索引。値まで持つので、bot とスレッドから会話を引く問い合わせ
--- （todoTable の threadSessions・concernSession）は表を読まずに済む。表は圧縮の記録などで数百 MB になり、索引が無いと
--- 1 回ごとに全行をなめてイベントループを数十〜数百 ms 止めていた。式の索引にしないのは、JSON の壊れた行が 1 つでも
--- あると索引を作れず（json_extract が投げる）、ToDo の表まで開けなくなるため。既にある置き場は次に開いたときに作る（形式番号は上げない）
+-- Partial covering index over the conversations' bot records (session_fields rows with field 'bot'). It also holds the value, so the
+-- queries that find conversations by bot and thread (todoTable's threadSessions and concernSession) never read the table, which grows to
+-- hundreds of MB (compaction records and so on); without it every call scanned all rows and blocked the event loop for tens to hundreds of ms.
+-- Not an expression index: one malformed JSON row would make json_extract throw, the index could not be built and the ToDo tables would fail
+-- to open. Existing data stores get it the next time they are opened (the format number is not bumped).
 CREATE INDEX IF NOT EXISTS session_fields_bot ON session_fields (session_id, value) WHERE field = 'bot';
 `;
 /**

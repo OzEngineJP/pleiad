@@ -813,6 +813,8 @@ const SUITES = [
   './unit/side-scroll-restore.mjs',
   // 入力欄のモデル・エフォートの一覧（web/composer-vocab.mjs）: 切り替えた直後は前の一覧を出さない・同じ鍵の取得は 1 本・古い取得は混ざらない
   './unit/composer-vocab.mjs',
+  // 別の PC から使うホストの入力欄（web/host-agents.mjs・main-controls）: エージェント・モデル・既定・フォルダーを、手元ではなく会話のホストから取る
+  './unit/remote-composer-host.mjs',
   // 入力欄の下の帯（git のブランチ・書き込み中）の補足情報（web/composer-aux.mjs）: 確認中・失敗を安全と扱わない・作業場所が同じなら id の変更で消さない
   './unit/composer-aux.mjs',
   // 設定の楽観的表示と一覧の差分適用。古い一覧や保存の失敗で別の変更が消えないことを確かめる。

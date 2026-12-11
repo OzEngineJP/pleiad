@@ -200,7 +200,7 @@ function BotPageInner({ host, mountPoints, bind }: {
       lookup: () => ({ channels: stateRef.current.channels, bots: stateRef.current.bots, sessions: sessionsMap() }),
       openSource: (target: Loose) => {
         if (target.sessionId) host.openSession?.(target.sessionId);
-        else host.navigate({
+        else (host.navigateHere ?? host.navigate)({   // ほかのホストの bot の記憶なら、そのホストのチャンネルへ
           kind: 'channel', id: target.channelId,
           ...(target.threadId ? { threadId: target.threadId } : {}),
           ...(target.postId ? { postId: target.postId } : {}),
@@ -908,7 +908,7 @@ function BotPageInner({ host, mountPoints, bind }: {
           <Glyph paths={PLAY} />{t('channels:bot.wake')}
         </Button>}
         <Button type="button" className="btn bp-dm" disabled={!bot?.dmChannelId}
-          onClick={() => { if (bot?.dmChannelId) host.navigate({ kind: 'channel', id: bot.dmChannelId }); }}>
+          onClick={() => { if (bot?.dmChannelId) (host.navigateHere ?? host.navigate)({ kind: 'channel', id: bot.dmChannelId }); }}>
           <Glyph paths={REPLY} />{t('channels:bot.openDm')}
         </Button>
       </div>
