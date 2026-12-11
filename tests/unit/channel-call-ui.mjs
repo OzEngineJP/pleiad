@@ -6,12 +6,13 @@ import { build } from 'esbuild';
 export const name = 'channel-call-ui';
 export const title = 'チャンネルの通話の組み立て: オーロラは 1 つの面に 1 つだけ足し、dispose で外す';
 
-// 画面の部品（React の入口・オーロラ・文言・知らせ）は差し替える
+// 画面の部品（React の入口・オーロラ・文言・知らせ）と声の口（ホストへの socket。tests/unit/call-voice-uplink.mjs で見る）は差し替える
 const STUBS = {
   'generated/react.mjs': 'export const callMark = () => null; export const createChannelCallView = () => ({ head: {}, block: {}, render() {} });',
   'voice/view.mjs': 'export const createGlow = () => ({ glow: true, removed: false, remove() { this.removed = true; } });',
   'i18n.mjs': 'export const t = (k) => k;',
   'file-actions.mjs': 'export const notify = () => {};',
+  'voice-uplink.mjs': 'export const startCallUplink = () => ({ sync() {}, stop() {}, speaking: false, ready: false });',
 };
 
 function fakeRoot() {

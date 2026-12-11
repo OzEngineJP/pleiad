@@ -1,8 +1,9 @@
 // 通話モードのホスト側の口（core/server.mjs が 1 つ作る）。docs/specs/web.md「構成」。
 //
-//   upgrade(req, socket, head)  /voice-ws への接続（トークンは呼び出し側が確かめ済み）。?mode=notes はノートテイカー（notes-session.mjs。払う先は個人）。音声はバイナリ、制御は JSON。/ws とは別の口（音声の高頻度のバイナリを、
+//   upgrade(req, socket, head)  /voice-ws への接続（トークンは呼び出し側が確かめ済み）。?mode=notes はノートテイカー（notes-session.mjs。払う先は個人）。
+//                               ?mode=call はチャンネルの通話の声（call-voice.mjs。書き起こしと bot の声。払う先はチャンネルの作業場所）。音声はバイナリ、制御は JSON。/ws とは別の口（音声の高頻度のバイナリを、
 //                               大きなイベントの JSON と同じ口に混ぜない）。受ける接続は呼び出し側（core/server.mjs の voiceAllowed）が決める。鍵はこのホストが持ったまま
-//   onEvent(event)              server.mjs の emitGlobal から全部の出来事を受け、通話が見ている会話（chat = 会話の id、thread = そのスレッドの bot の会話）の
+//   onEvent(event)              server.mjs の emitGlobal から全部の出来事を受け、通話が見ている会話（chat = 会話の id、チャンネルの通話 = その書き起こしのスレッドの bot の会話）の
 //                               text.delta・text.end・tool.start・userMessage・turnEnd だけを通話へ渡す（tool.start は名前だけ。引数・コマンド・ファイル名は通話へ渡さない。待ちの実況の種類を決めるため）。まだ見ていない会話の直近 3 秒は覚えておき、見始めたら渡す
 //                               （新しい会話は最初のターンで id が決まるため、見る先の更新が数 ms 遅れても最初の文を落とさない）
 //   status() / checkKey / keysChanged   設定 › 通話。使う送り先は設定 › API キー（core/api-keys.mjs）で選んだもの（endpoint が返す { kind, baseUrl, authorization }。仮想のキー plus は送るたびに ID トークンを取る）で、画面へも返さない
@@ -10,6 +11,7 @@ import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import { createVoiceSession } from './session.mjs';
 import { createNotesSession } from './notes-session.mjs';
+import { createCallVoice } from './call-voice.mjs';
 import { createVoiceprint } from './voiceprint.mjs';
 import { createVoicesStore, voicesRefsIn } from './notes-voices.mjs';
 import { createVoiceUsage } from './usage.mjs';
@@ -36,13 +38,16 @@ const SWEEP_EVERY_MS = 24 * 60 * 60_000;
  * @param {() => Promise<object>} d.getPrefs
  * @param {() => string} d.uiLang
  * @param {(key: string, params?: object) => string} d.t
- * @param {(sessionId: string) => Promise<{ channelId: string, threadId: string }|null>} d.resolveThread  bot の会話が属するスレッド
+ * @param {(sessionId: string) => Promise<{ channelId: string, threadId: string }|null>} d.resolveThread  bot の会話が属するスレッド（チャンネルの通話の書き起こしのスレッドの bot の声）
+ * @param {{ get: (channelId: string) => object|null }} [d.callRooms]  チャンネルの通話の部屋（core/call/room.mjs。?mode=call の接続が席を確かめる）
  * @param {(line: string, fields?: object) => void} [d.log]
  * @param {() => Promise<((item: { ref: string, owner: object|null }) => Promise<boolean|null>|boolean|null)|null>} [d.voicesReferenced]
  *   整理の前に 1 回呼ぶ。声の特徴のファイルがまだブロックに指されているかを答える関数を返す（true・false・分からなければ null）
  */
-export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => null, getPrefs, uiLang, t, resolveThread, log = () => {}, fetch: fetchImpl, now = Date.now, env = process.env, voicesReferenced = null }) {
+export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => null, getPrefs, uiLang, t, resolveThread, callRooms = { get: () => null }, log = () => {}, fetch: fetchImpl, now = Date.now, env = process.env, voicesReferenced = null, clients = {} }) {
   const usage = createVoiceUsage({ file: path.join(dataDir, 'voice-usage.json'), now });
+  const sessions = new Set();
+  const sockets = new Map();  // 通話・ノートテイカー・チャンネルの通話の声 -> その接続（キーが変わったとき、通話の後始末だけでなく接続も閉じるため）
   const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
   // ノートテイカーは要約の材料（文字起こしの全文。3 時間で数百 KB）を 1 通で送るので、上限を大きくした別の口
   const notesWss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
@@ -65,8 +70,6 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
     sweepTimer.unref?.();
   };
   scheduleSweep(SWEEP_FIRST_MS);
-  const sessions = new Set();
-  const sockets = new Map();  // 通話・ノートテイカー -> その接続（キーが変わったとき、通話の後始末だけでなく接続も閉じるため）
 
   // 送り先は呼ぶたびに引き直す（覚えると、読めなかった一回や会話の移った先が残る）。呼ぶのは通話の開始・見る先の変更・キーの変更・設定の状態だけ。
   // workspace は、その接続で新しい会話を作ると入る作業場所（会話がまだ無い通話の払い先）
@@ -76,23 +79,35 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
   const configOf = (ep) => ep ? { baseUrl: ep.baseUrl, kind: ep.kind ?? 'openrouter', authorization: ep.authorization, apiKey: ep.key ?? null,
     headers: ep.headers, creditBlocked: ep.creditBlocked, credit: ep.credit, noteCredit: ep.noteCredit, refreshAccount: ep.refreshAccount, fetch: fetchImpl } : null;
 
+  // チャンネルの通話の声（core/voice/call-voice.mjs）。部屋ごとに書き起こしのスレッドと bot の声を持つ
+  const callVoice = createCallVoice({
+    rooms: callRooms, getEndpoint, identityOf, configOf, getPrefs, uiLang, usage, sockets, log, now, clients,
+    phrases: (lng) => ({
+      code: t('voice.skip.code', { lng }), table: t('voice.skip.table', { lng }), log: t('voice.skip.log', { lng }),
+      shareOn: t('voice.call.shareOn', { lng }), shareOff: t('voice.call.shareOff', { lng }),
+    }),
+  });
+
   // ---- 出来事の振り分け
   const threadOf = new Map();    // sessionId -> { channelId, threadId } | null
   const resolving = new Map();   // sessionId -> 出来事の列（解決を待っている間の分）
   const recent = new Map();      // sessionId -> { at, events }（どの通話も見ていない会話の直近）
 
   const deliver = (session, ev) => { try { session.onAgentEvent(ev); } catch (e) { log('voice.event_failed', { error: String(e?.message ?? e).slice(0, 200) }); } };
+  // 見る先: chat はその会話。thread はチャンネルの通話の書き起こしのスレッド（その bot の会話の出来事）
   const watches = (session, sessionId) => {
     const target = session.target;
     if (!target) return false;
     if (target.kind === 'chat') return target.sessionId === sessionId;
+    if (target.kind !== 'thread') return false;
     const home = threadOf.get(sessionId);
     return Boolean(home) && home.channelId === target.channelId && home.threadId === target.threadId;
   };
+  const listeners = () => [...sessions, ...callVoice.watchers()];
 
   function dispatch(ev) {
     let seen = false;
-    for (const s of sessions) if (watches(s, ev.sessionId)) { deliver(s, ev); seen = true; }
+    for (const s of listeners()) if (watches(s, ev.sessionId)) { deliver(s, ev); seen = true; }
     return seen;
   }
 
@@ -126,11 +141,13 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
   }
 
   function onEvent(ev) {
-    if (!sessions.size || !ev?.sessionId || !AGENT_EVENTS.has(ev.type)) return;
+    if (!ev?.sessionId || !AGENT_EVENTS.has(ev.type)) return;
+    const all = listeners();
+    if (!all.length) return;
     if (ev.type === 'tool.start') ev = { type: ev.type, sessionId: ev.sessionId, name: String(ev.name ?? '').slice(0, 80) };
     const waiting = resolving.get(ev.sessionId);
     if (waiting) { waiting.push(ev); return; }
-    if (!threadOf.has(ev.sessionId) && [...sessions].some((s) => s.target?.kind === 'thread')) {
+    if (!threadOf.has(ev.sessionId) && all.some((s) => s.target?.kind === 'thread')) {
       const events = [ev];
       resolving.set(ev.sessionId, events);
       settleThread(ev.sessionId, events);
@@ -222,9 +239,12 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
     /** server.on('upgrade') から。トークンと「この接続に通話を許すか」（この PC の画面・ペアリング済み端末・ブラウザー範囲 remote）は呼び出し側が確かめ済み */
     upgrade(req, socket, head, connection) {
       if (connection?.notes) notesWss.handleUpgrade(req, socket, head, (ws) => connectNotes(ws));
+      else if (connection?.call) wss.handleUpgrade(req, socket, head, (ws) => callVoice.connect(ws, connection));
       else wss.handleUpgrade(req, socket, head, (ws) => connect(ws, connection));
     },
     onEvent,
+    /** チャンネルの通話の部屋の出来事（core/call/room.mjs の onChange）。出た人の声の接続を閉じ、部屋の終わりでスレッドを区切る */
+    onCallRoomChange: (change) => callVoice.onRoomChange(change),
     /** 設定 › 通話に出す状態。キーそのものは返さない */
     async status() {
       const [hasKey, storage, today] = await Promise.all([getEndpoint().then(Boolean), keyStorage().catch(() => null), usage.today()]);
@@ -269,6 +289,7 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
       sweepTimer = null;
       for (const s of sockets.keys()) s.close();
       for (const s of sessions) s.close();
+      callVoice.close();
       voiceprint?.close();
       await usage.flush().catch(() => {});
       wss.close();
@@ -287,5 +308,6 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
     },
     /** テスト用 */
     get sessionCount() { return sessions.size; },
+    callVoice,
   };
 }

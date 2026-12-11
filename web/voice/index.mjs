@@ -1,13 +1,13 @@
 // 通話モードの画面側の入口（承認済み 2026-10-06。docs/design-system.md「通話モード」、docs/specs/web.md）。
 //
-// 通話の機能はこのディレクトリ（web/voice/）と core/voice/ に閉じている。入力欄・会話（スレッド）の頭・メインの面へは、
+// 通話の機能はこのディレクトリ（web/voice/）と core/voice/ に閉じている。入力欄・会話の頭・メインの面へは、
 // 「部品を差し込む口」1 か所ずつの小さな配線だけで繋ぐ。口の契約は mount(slot) の slot（下）。入力欄や頭を作り直したら、この slot を作る所だけを付け替える。
 //
 //   const voice = setupVoice({ token, invoke, openSettings, available })   … 1 つだけ作る（client.mjs）
-//   const handle = voice.mount(slot)                                      … Chats の会話・チャンネルのスレッドのそれぞれで 1 回
+//   const handle = voice.mount(slot)                                      … Chats の会話で 1 回（スレッドに通話は無い。チャンネルの通話は web/call/ が声の口 callLink だけ借りる）
 //
-// slot（差し込む口。Chats の会話は client.mjs、スレッドは web/channels/thread.mjs が作って渡す）:
-//   id            'chat' | 'thread'（通話はどちらか 1 つの slot の中でだけ動く。別の slot の部品は通話していない姿のまま）
+// slot（差し込む口。Chats の会話は web/composer/chat-voice.mjs が作って渡す）:
+//   id            'chat'
 //   header        通話ボタンを足す入口の行（目次・git・内蔵ブラウザーの並び）。headerBefore があればその前、無ければ先頭に足す
 //   composer      { root, row, before, below, refit? }  root = 入力欄の form（通話中に vc-in-call を付ける）、row = マイクとスピーカーを足す行、
 //                 before = その行の中で、足す位置の直後の要素（送信ボタン）、below = 失敗の一行をその直後に置く要素（入力の箱）、
@@ -21,14 +21,14 @@
 //                 isRow = rows の子が発言の行か、markHost = その行のマイクの印を足す所、createRow = 声の吹き出しの行 { el, body }、
 //                 persistMarks = 行が描き直される場所（印を付け直す。rowKey = 行の識別子。画面を開いている間だけ覚える）。
 //                 createRow・place・markHost は、聞き取れなかった行（view.mjs の createListenFail。吹き出しではなく面を塗らない 1 行）も使う（見た目は voice.css の .vc-ghost）
-//   target()      見ている先 { kind: 'chat', sessionId } | { kind: 'thread', channelId, threadId } | null
+//   target()      見ている先 { kind: 'chat', sessionId } | null
 //   canStart?()   false なら通話を始めず、実行中の通話も送信待ちの言葉を捨てて終える（閲覧用など）
 //   send(text, target)  まとめ待ちを終えた 1 通を、target（発言を確定した時の target()。順番を待つ間に画面が移っても変えない）へ
-//                 （会話へは sendMessage で会話の行に置く、スレッドへは channels.post）。失敗したら投げる。
+//                 （会話へは sendMessage で会話の行に置く）。失敗したら投げる。
 //                 index.mjs が直列に呼ぶ（前の送信が済むまで次を呼ばない）。入力欄は通さない。会話の id を返す口（{ sessionId, messageId }）なら、
-//                 messageId が「AI に渡しました」になったとき（delivery.mjs の pleiad:voice-delivered）に受け取りの一言の時計を始める。何も返さない口（スレッド）は、送れた時点で渡ったとする
+//                 messageId が「AI に渡しました」になったとき（delivery.mjs の pleiad:voice-delivered）に受け取りの一言の時計を始める。何も返さない口は、送れた時点で渡ったとする
 //   sendTo?(target, text)  通話を終えたとき、話していた会話から別の会話へ移っていた場合の送り先指定の送信（まとめ待ちの残りを、話していた会話へ）。
-//                 無ければ、スレッドは channels.post、会話は送れない扱い
+//                 無ければ送れない扱い
 //   follow()      足したあと、末尾にいるなら下へ追従させる
 //
 // 通話は 1 度に 1 本。別の slot で始めると前の通話は終わる。見ている会話・スレッドが別のものに変わったら通話は終わる（新しい会話の id が決まっただけなら続ける）。
@@ -51,7 +51,7 @@ function listenText({ kind, count }) {
   return count >= 2 ? { text: t('voice.note.sttRepeat', { n: count }), sub: t('voice.note.sttRepeatHint'), settings: true } : { text: t('voice.note.stt') };
 }
 const reducedMotion = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
-const keyOf = (target) => (target ? (target.kind === 'thread' ? `thread:${target.channelId}:${target.threadId}` : `chat:${target.sessionId ?? ''}`) : '');
+const keyOf = (target) => (target ? `chat:${target.sessionId ?? ''}` : '');
 
 export function setupVoice({ token, invoke, openSettings, available = () => true, engine: injected = null, now = () => Date.now(), passesVoice = shellPassesVoice }) {
   const engine = injected ?? createCallEngine({ token });
@@ -350,7 +350,6 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
   }
   function sendTo(rec, target, text) {
     if (rec.slot.sendTo) return rec.slot.sendTo(target, text);
-    if (target.kind === 'thread') return invoke('channels.post', { channelId: target.channelId, threadId: target.threadId, text });
     return Promise.reject(new Error(t('voice.note.notSent')));
   }
 
@@ -470,5 +469,9 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
     sync() { watchTarget(); paintAll(); },
     /** 通話中か */
     get active() { return engine.active; },
+    /** チャンネルの通話の声（web/call/voice-uplink.mjs）が /voice-ws?mode=call へつなぐ口。つなげない画面（通話の無いホスト・古いアプリ）では null */
+    callLink: () => (usable() && passesVoice() ? { token } : null),
+    /** チャットの通話を終える（チャンネルの通話に入った。マイクは 1 つの通話だけが使う） */
+    endCall: () => { if (engine.active) engine.end('switch'); },
   };
 }

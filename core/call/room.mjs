@@ -6,6 +6,8 @@
 //   共有   画面共有は 1 度に 1 人。ほかの人が共有している間の screen: true は CALL_SHARE_BUSY で断る。
 //   合図   offer・answer・ice は同じ部屋の宛先の接続だけへ送る。入った・出た・状態は同じ部屋のほかの全員へ。
 // 送る口 send(connId, event) は server.mjs が渡す（その接続の WS へ { kind: 'event', event } を書く）。
+// 知らせ onChange(change) は、部屋の始まり（start。最初の 1 人が入った）・出た（leave）・終わり（end。最後の 1 人が出た）・
+//   画面共有の始まり・終わり（share { on }）を渡す。通話の始まりのベル（C6）と、書き起こしのスレッドの区切り・共有の印（C4）が使う。
 import { checkCandidate, checkSdp, SignalError } from './signal.mjs';
 
 export const CALL_MAX = 6;
@@ -35,16 +37,19 @@ function mergeMedia(prev, next) {
  *   send: (connId: string, event: object) => void,
  *   max?: number, seatMs?: number, renewMs?: number,
  *   setTimer?: (fn: () => void, ms: number) => any, clearTimer?: (t: any) => void,
+ *   onChange?: (change: { type: 'start'|'leave'|'end'|'share', channelId: string, connId?: string, uid?: string|null, on?: boolean }) => void,
  * }} o
  */
 export function createCallRooms({ send, max = CALL_MAX, seatMs = SEAT_MS, renewMs = RENEW_MS,
-  setTimer = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, clearTimer = (t) => clearTimeout(t) } = {}) {
+  setTimer = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, clearTimer = (t) => clearTimeout(t), onChange = () => {} } = {}) {
   /** channelId → { channelId, peers: Map<connId, Peer>, sharing: connId|null } */
   const rooms = new Map();
   /** connId → channelId（1 つの接続は 1 つの部屋） */
   const byConn = new Map();
 
   const deliver = (connId, event) => { try { send(connId, { type: 'call', sessionId: null, ...event }); } catch { /* 切れかけの接続 */ } };
+  // 知らせる側の失敗で部屋の操作を止めない
+  const notify = (change) => { try { onChange(change); } catch { /* 受け側の失敗 */ } };
   const view = (p) => ({ id: p.id, uid: p.uid, media: { ...p.media } });
   const others = (room, connId, event) => { for (const id of room.peers.keys()) if (id !== connId) deliver(id, event); };
 
@@ -61,11 +66,17 @@ export function createCallRooms({ send, max = CALL_MAX, seatMs = SEAT_MS, renewM
     if (peer.timer) clearTimer(peer.timer);
     room.peers.delete(connId);
     byConn.delete(connId);
-    if (room.sharing === connId) room.sharing = null;
+    const wasSharing = room.sharing === connId;
+    if (wasSharing) room.sharing = null;
     const event = { channelId, signal: 'left', from: connId, reason, sharing: room.sharing };
     others(room, connId, event);
     if (reason !== 'leave' && reason !== 'closed') deliver(connId, event);
-    if (room.peers.size === 0) rooms.delete(channelId);
+    if (wasSharing) notify({ type: 'share', channelId, connId, uid: peer.uid, on: false });
+    notify({ type: 'leave', channelId, connId, uid: peer.uid });
+    if (room.peers.size === 0) {
+      rooms.delete(channelId);
+      notify({ type: 'end', channelId });
+    }
     return true;
   }
 
@@ -100,6 +111,7 @@ export function createCallRooms({ send, max = CALL_MAX, seatMs = SEAT_MS, renewM
         return snapshot(room, connId);
       }
       if (room && room.peers.size >= max) throw new CallError('CALL_FULL', { max });
+      const fresh = !room;
       if (!room) { room = { channelId, peers: new Map(), sharing: null }; rooms.set(channelId, room); }
       // 画面共有は入った後の state で始める（入るときに席を取り合わない）
       const peer = { id: connId, uid: typeof uid === 'string' && uid ? uid : null, media: { ...mergeMedia({ ...NO_MEDIA, audio: true }, media), screen: false }, timer: null };
@@ -107,6 +119,7 @@ export function createCallRooms({ send, max = CALL_MAX, seatMs = SEAT_MS, renewM
       byConn.set(connId, channelId);
       seat(room, peer);
       others(room, connId, { channelId, signal: 'joined', peer: view(peer) });
+      if (fresh) notify({ type: 'start', channelId, connId, uid: peer.uid });
       return snapshot(room, connId);
     },
 
@@ -129,10 +142,12 @@ export function createCallRooms({ send, max = CALL_MAX, seatMs = SEAT_MS, renewM
       const next = mergeMedia(peer.media, media);
       if (next.screen && !peer.media.screen && room.sharing && room.sharing !== connId) throw new CallError('CALL_SHARE_BUSY', { id: room.sharing });
       const changed = ['audio', 'camera', 'screen'].some((k) => next[k] !== peer.media[k]);
+      const prevScreen = peer.media.screen;
       peer.media = next;
       if (next.screen) room.sharing = connId;
       else if (room.sharing === connId) room.sharing = null;
       if (changed) others(room, connId, { channelId, signal: 'state', from: connId, media: { ...next }, sharing: room.sharing });
+      if (next.screen !== prevScreen) notify({ type: 'share', channelId, connId, uid: peer.uid, on: next.screen });
       return { channelId, self: connId, media: { ...next }, sharing: room.sharing, seatMs, renewMs };
     },
 

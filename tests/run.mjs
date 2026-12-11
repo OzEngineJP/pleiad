@@ -1686,6 +1686,12 @@ const SUITES = [
   './unit/voice-session.mjs',
   // サーバー越し: キーは human-only・画面へ返さない・/voice-ws の認可・偽の OpenRouter とつないで一巡・ホストの設定（settings.set の voice）・使用量
   './unit/server-voice.mjs',
+  // チャンネルの通話の声（C4）: 2 人の書き起こしを話した人の身分でスレッドへ・bot の声は 1 回だけ合成して全員へ・上限は bot の声だけ・出た・終わり・共有の印・部屋の知らせ
+  './unit/call-voice.mjs',
+  // チャンネルの通話の声の口（C4。web/call/voice-uplink.mjs）: hello の宛先・話している間だけ送る・mute・知らせ・bot の声・終わり
+  './unit/call-voice-uplink.mjs',
+  // サーバー越し: /voice-ws?mode=call の認可と席・2 つの窓の声 → 人の投稿で新しいスレッド・bot の返事・声は 1 回だけ合成して 2 つの窓へ
+  './unit/server-call-voice.mjs',
   // 画面の部品: 送信ゲート・PCM の変換・再生キュー・状態機械・吹き出しの差し替え・読む場所の探し方・差し込み口の契約（偽の AudioContext・DOM）
   './unit/voice-ui.mjs',
   './unit/voice-turns.mjs',

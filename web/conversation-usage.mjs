@@ -63,7 +63,7 @@ export function menuMeter(percent) {
  * On phones (phone is true) the header has no search or browser buttons, so both come first in the menu
  * (approved 2026-12-09, temporary/mockups/composer-header-unify.html).
  * The call (phones only; the header's call button is hidden there and the composer has none since 2026-12-09)
- * follows ToDo, as in the thread's ⋮ (web/channels/thread.mjs). Its icon is the header button's phone (PHONE_PATH).
+ * follows ToDo. Its icon is the header button's phone (PHONE_PATH). Channel threads have no call (the channel call is entered from the channel's header).
  * A new chat that is not in the list yet has no search, so the phone order does not depend on search.
  */
 export function conversationMenuItems({ phone = false, search = null, todo, call = null, plugins, git, browser, usage, compact, copy }) {

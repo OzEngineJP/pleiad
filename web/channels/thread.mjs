@@ -11,7 +11,7 @@ import { restTime } from './bot-model.mjs';
 import { t, onLanguageChange } from '../i18n.mjs';
 import { savedEvent } from '../saved-text.mjs';
 import { setHostHtml } from '../md-decorations.mjs';
-import { fillPost, authorInfo, selfFace, wireAttachmentZoom, whenText, vanishedTurnPost, paintActivity } from './post.mjs';
+import { fillPost, authorInfo, wireAttachmentZoom, whenText, vanishedTurnPost, paintActivity } from './post.mjs';
 import { createThreadComposer as defaultCreateThreadComposer, withReaction } from '../generated/react.mjs';
 import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
 import { draftStore, persistDrafts } from './ch-drafts.mjs';
@@ -111,17 +111,15 @@ export function createThread(host) {
   const rootSlot = el('div', 'th-root col-lane');
   const rdiv = el('div', 'th-rdiv col-lane');
   const replies = el('div', 'th-replies col-lane');
-  const voiceTail = el('div', 'col-lane');
   const activity = el('div', 'col-lane');
   const perms = el('div', 'th-perms bg-thread col-lane');   // 承認のカード（Chats の .mw.card をそのまま入れる。--gut は CSS で投稿の本文の位置に合わせる）
-  log.append(older, rootSlot, rdiv, replies, voiceTail, activity, perms);
+  log.append(older, rootSlot, rdiv, replies, activity, perms);
   // 会話の移動（最新へ・地図・目次と検索・Alt+↑↓・End）の部品が重なる、投稿の列の入れ物（Chats の #logFrame と同じ役）
   const frame = el('div', 'log-frame th-frame');
   frame.append(log);
   // サブエージェントの入口（入力欄のすぐ上の右端。Chats の「バックグラウンド」と同じチップ。bot が委譲した子がいなければ出さない）。
   // 押すと bot ごとに子を並べる一覧が開く（Chats と同じ部品。docs/design-system.md「バックグラウンド」）
   // 入力欄は Chats の会話と同じ部品（web/ui/channels/ChannelComposer.tsx）。宛先は本文の @ だけ
-  let voiceView = null;
   // 「/」のスキル候補: 本文で @ した bot（居なければ受ける bot）の動く場所のスキル。場所は会話を持つ bot なら会話の作業場所（web/channels/feed-skills.mjs）
   const threadSkills = createFeedSkills({
     host,
@@ -369,37 +367,7 @@ export function createThread(host) {
   composer.bindDropZone(root);
   wireAttachmentZoom(log, host);
   const deck = createDeck({ view, body, feed: feedRoot, thread: root, top });
-  // 通話モードの差し込み口（スレッド。承認済み 2026-10-06）。契約は web/voice/index.mjs の冒頭。入力欄・見出し・面へは、ここの 1 か所だけで繋ぐ
-  voiceView = host.voice?.mount({
-    id: 'thread',
-    canStart: () => Boolean(S.threadId && !S.channel?.archivedAt && (!threadReadOnly() || receiver())),
-    header: head.entries, headerBefore: head.todoButton,
-    composer: composer.voiceSlot(),
-    main: root, log, overlay: root, replyScope: () => log,
-    tail: {
-      place: (node) => voiceTail.append(node), rows: replies, persistMarks: true,
-      isRow: (node) => node.classList.contains('post'), rowKey: (node) => node.dataset.postId ?? null,
-      markHost: (row) => row.querySelector('.post-head .post-name'),
-      createRow: () => {
-        const row = el('div', 'post mine');
-        // 確定すると自分の投稿（fillPost）に替わるので、顔と名前を同じ人の顔・名前にしておく
-        const av = selfFace('post-av you');
-        const main = el('div', 'post-main');
-        const hd = el('div', 'post-head');
-        hd.append(el('b', 'post-name', authorInfo({ kind: 'human' }).name), el('time', 'post-when', whenText(Date.now())));
-        const text = el('div', 'post-body');
-        main.append(hd, text);
-        row.append(av, main);
-        return { el: row, body: text };
-      },
-    },
-    target: () => (S.threadId ? { kind: 'thread', channelId: S.channelId, threadId: S.threadId } : null),
-    // 送り先は発言を確定した時のスレッド（target）。キューを待つ間に別のスレッドへ移っていたら、話していたスレッドへ直に投稿する
-    send: (text, target) => (!target || (target.channelId === S.channelId && target.threadId === S.threadId)
-      ? send({ text, attachments: [] })
-      : host.invoke('channels.post', { channelId: target.channelId, threadId: target.threadId, text })),
-    follow: () => { if (nearBottom()) log.scrollTop = log.scrollHeight; },
-  });
+  // スレッドに通話は無い（C5）。通話はチャンネルの頭の電話から入る、チャンネルの通話だけ（web/call/。話した言葉は通話ごとの新しいスレッドに書かれる）
 
   const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < NEAR_BOTTOM;
   // 末尾へ送るのは、Chats と共通の追従部品（web/scroll-follow.mjs）。投稿は仮の高さ（content-visibility）で並び、
@@ -505,13 +473,12 @@ export function createThread(host) {
   const syncTodo = () => todo?.load(S.threadId && S.ready ? activeSession() : null);
 
   // 狭い画面だけの ⋮（広い画面は CSS が隠す）。頭に「# チャンネル」と題（押すと変えられる・✦）、
-  // 項目は検索・ブラウザー（使えるとき）・ToDo・通話（使えるとき）。700px 以下は頭の行にこれらの入口が無い
+  // 項目は検索・ブラウザー（使えるとき）・ToDo。700px 以下は頭の行にこれらの入口が無い（スレッドに通話は無い）
   function paintMore() { setEntry('more', { hidden: false, changed: Boolean(todo?.hasUnseen()) }); }
   paintMore();
   const paneWrites = threadWrites({ invoke: (op, args) => host.invoke(op, args), channelId: () => S.channelId, t, notify,
     statusOf: (id) => (id === S.threadId ? S.thread?.statusId ?? '' : '') });
   function openThreadMenu(button) {
-    const call = head.entries.querySelector('.vc-call');
     const browser = head.store.getState().browser;
     // 項目の並びと絵は Chats の狭い画面の「⋮」と同じ部品（web/conversation-usage.mjs の conversationMenuItems）。
     // 使用量・コンテキストは、スマホで入力欄の上の帯に出さない分（web/style.css）をここで見せる
@@ -522,7 +489,6 @@ export function createThread(host) {
       search: { label: t('nav.toc.search'), onClick: () => toc.open(button) },
       browser: !browser.hidden && { label: browser.label, onClick: () => toggleBrowser(button) },
       todo: Boolean(todo?.sessionId()) && { label: todo.label(), hint: todo.hasUnseen() ? () => el('span', 'hint todo-menu-dot') : null, onClick: () => todo.open() },
-      call: Boolean(call && !call.hidden) && { label: call.getAttribute('aria-label') ?? '', onClick: () => call.click() },
       usage: usageRunShown && { label: t('usage.header.title'), hint: percent == null ? null : () => menuMeter(percent), onClick: () => usage.open(button) },
       compact: Boolean(info) && { label: t('compaction.short'), hint: contextMetrics(info).percent == null ? null : () => menuMeter(contextMetrics(info).percent), onClick: () => openContextSheet(button) },
     });
@@ -688,7 +654,6 @@ export function createThread(host) {
     return (last && S.bots.get(last.author.botId)) || callableBots()[0] || null;
   }
   function paintPlaceholder() {
-    voiceView?.refresh();
     const to = receiver();
     syncUsage(to);
     // 狭い画面は短く「スレッドに返信」だけ

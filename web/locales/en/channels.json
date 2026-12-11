@@ -487,6 +487,16 @@
       "full": "Calls are limited to {{max}} people. This one is full",
       "failed": "Couldn’t join the call",
       "removed": "You left the channel, so the call ended"
+    },
+    "voice": {
+      "transcribing": "Transcribing",
+      "noKey": "Transcription isn't set up. Add an OpenRouter key in Settings › Voice, or sign in to Plus",
+      "credit": "No transcription credit left. Check your OpenRouter balance or your Plus allowance",
+      "failed": "Couldn't start transcription. Voices still reach the call",
+      "limit": {
+        "call": "The bot reached its speaking limit for this call. Transcription continues",
+        "daily": "The bot reached today's speaking limit. Transcription continues"
+      }
     }
   }
 }

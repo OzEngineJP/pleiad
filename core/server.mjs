@@ -1026,6 +1026,10 @@ const callRooms = createCallRooms({
     // 中身は相手の端末が作った SDP・候補で、ホストの秘密情報は入らない。伏せる処理を通すと SDP が壊れうるので通さない
     if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(P.eventFrame(event)));
   },
+  // 部屋の始まり・出た・終わり・共有: 書き起こしの声（出た人の声の接続を閉じる・スレッドを区切る・共有の印）
+  onChange: (change) => {
+    voiceHost.onCallRoomChange(change);
+  },
 });
 // 通話が見ている会話・スレッドのワークスペースへ、音声認識と読み上げを付ける（core/voice/billing.mjs）。
 // スレッドはチャンネルのワークスペース（会話は会話の workspaceId。記録が読めなければ unavailable で止める）
@@ -1035,8 +1039,8 @@ const voiceBilling = createVoiceBilling({
 });
 const voiceHost = createVoiceHost({
   dataDir: store.dataDir, endpoint: async (target, workspace) => apiKeys.useEndpoint('voice', await voiceBilling(target, workspace)), keyStorage: () => apiKeySecrets.status(),
-  getPrefs: () => store.getPrefs(), uiLang: () => currentLocale(), t,
-  // bot の会話が属するスレッド（スレッドの通話が読み上げる会話を決める）
+  getPrefs: () => store.getPrefs(), uiLang: () => currentLocale(), t, callRooms,
+  // bot の会話が属するスレッド（チャンネルの通話の書き起こしのスレッドで、読み上げる bot の会話を決める）
   resolveThread: async (sessionId) => {
     const bot = (await store.get(sessionId).catch(() => null))?.bot;
     return isChannelThreadConversation(bot) ? { channelId: bot.channelId, threadId: bot.threadId } : null;
@@ -4078,6 +4082,19 @@ server.on("upgrade", (req, socket, head) => {
     if (url.searchParams.get("mode") === "notes") {
       if (!notesAccess({ local, via, browserLevel: browserScope ? browserLevel(browserScope) : undefined })) { socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); return socket.destroy(); }
       return voiceHost.upgrade(req, socket, head, { notes: true });
+    }
+    // チャンネルの通話の声（?mode=call。core/voice/call-voice.mjs）。話した人の身分で書き起こしをスレッドへ書く
+    // （画面の操作と同じ人: メンバーは札の actorUid、オーナーはホストのオーナー。部屋の席の uid と比べる）
+    if (url.searchParams.get("mode") === "call") {
+      const actor = actorOf(browserScope);
+      const workspace = async () => browserScope ? browserWorkspaceKey(browserScope) : desktopWorkspaceId({ wait: true });
+      const invoke = async (op, args) => {
+        const scope = { workspaceId: await workspace(), nonOwner: isNonOwnerScope(browserScope), actor };
+        const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, op, args, opsDeps(currentLocale(), scope));
+        if (!r.ok) throw Object.assign(new Error(r.error), { code: r.code });
+        return r.result;
+      };
+      return voiceHost.upgrade(req, socket, head, { call: true, uid: actor?.actorUid ?? hostOwnerUid(), invoke, workspace });
     }
     // 新しいチャット（会話がまだ無い）の通話の払い先は、この接続で会話を作ると入る作業場所（createSession と同じ決め方）
     return voiceHost.upgrade(req, socket, head, { workspace: async () => browserScope ? browserWorkspaceKey(browserScope) : desktopWorkspaceId({ wait: true }) });
