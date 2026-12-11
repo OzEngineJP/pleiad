@@ -92,8 +92,13 @@ const NOTICE_KINDS = ['limitSwitched', 'limitStopped'];
 const runOfNotice = (run) => (typeof run?.backend === 'string' && run.backend
   ? { backend: run.backend, ...(typeof run.model === 'string' && run.model ? { model: run.model } : {}), ...(typeof run.account === 'string' && run.account ? { account: run.account } : {}) }
   : null);
+/** 通話が終わった知らせ（core/call/records.mjs）。通話の id・始まりと終わり（ms）・ページに残すか（keep。組織が止めると false） */
+const callEndedOf = (n) => (typeof n.call === 'string' && n.call && n.call.length <= 120
+  && Number.isFinite(n.startedAt) && Number.isFinite(n.endedAt) && n.endedAt >= n.startedAt && typeof n.keep === 'boolean'
+  ? { kind: 'callEnded', call: n.call, startedAt: n.startedAt, endedAt: n.endedAt, keep: n.keep } : null);
 function noticeOf(notice) {
   if (notice?.kind === 'initialCwd') return { kind: 'initialCwd' };
+  if (notice?.kind === 'callEnded') return callEndedOf(notice);
   const from = runOfNotice(notice?.from), to = runOfNotice(notice?.to);
   return NOTICE_KINDS.includes(notice?.kind) && from && to
     ? { kind: notice.kind, ...(typeof notice.botId === 'string' && notice.botId ? { botId: notice.botId } : {}), from, to } : null;

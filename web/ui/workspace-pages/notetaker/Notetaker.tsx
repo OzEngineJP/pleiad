@@ -8,6 +8,7 @@ import { Menu, type MenuItem } from '../../components/Menu';
 import type { OverlayAnchor } from '../../components/Popover';
 import { TabPanel, Tabs } from '../../components/Tabs';
 import { clearedRecording, clock, defaultSpeaker, renameSpeaker, selfKey, setSelf, speakerKeys, speakerLabel } from '../../../../core/notetaker/record.mjs';
+import { BotFace } from '../../channels/BotFace';
 import { Icon } from '../Icon';
 import type { Block } from '../model';
 import { below } from '../tree/PageMenu';
@@ -17,7 +18,7 @@ import './notetaker.css';
 
 type Attrs = NonNullable<Block['attrs']>;
 type Row = { id: string; at: number; end: number; source: string; speaker: string; text: string };
-type Transcript = { rows: Row[]; speakers?: Record<string, { name?: string }>; me?: string };
+type Transcript = { rows: Row[]; speakers?: Record<string, { name?: string; kind?: 'person' | 'bot'; ref?: string }>; me?: string };
 type Item = { text: string; done?: boolean; owner?: string; cites: string[] };
 type Summary = { sections: { kind: 'decisions' | 'todos' | 'topics'; items: Item[] }[] };
 /** メモの 1 行。id は要約の根拠が指す名前、at は録り始めからの時刻（書き始めた時。録る前のメモには無い）。checked は前の「[ ] 」の行 */
@@ -82,8 +83,11 @@ export type NotetakerOwner = { place: 'pc' | 'plus'; page: string; block: string
 
 export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patch: Record<string, unknown>, key?: string) => void; owner?: NotetakerOwner | null }) {
   const a = attrs as Attrs & { title?: string; memo?: Memo; transcript?: Transcript; summary?: Summary; format?: string; formatNote?: string;
-    startedAt?: string; durationMs?: number; language?: string; split?: string; voices?: { ref?: string } | null };
+    startedAt?: string; durationMs?: number; language?: string; split?: string; voices?: { ref?: string } | null;
+    origin?: { kind: 'call'; thread: string; call?: string; channel?: string; name?: string } };
   const readOnly = !write;
+  // 終わったチャンネルの通話から写したブロック（core/call/pages.mjs）。録らず、「要約を作る」とスレッドへの道だけ出す。話し手は投稿した人で、名前は付け直さない
+  const call = a.origin?.kind === 'call' ? a.origin : null;
   const latest = useRef({ attrs: a, write, owner });
   latest.current = { attrs: a, write, owner };
   const [panel, setPanel] = useState<Panel>(NO_PANEL);
@@ -236,7 +240,7 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
       const which = panel.splitError === 'credit_exhausted' ? 'credit' : panel.splitError === 'elsewhere' ? 'elsewhere' : 'detail';
       return { title: t(`${base}splitError.title`), detail: t(`${base}splitError.${which}`) };
     }
-    if (!readOnly && !busy && reason && !rows.length) return { title: t(`${base}micOnly`), detail: t(`${base}micOnlyWhy.${reason}`) };
+    if (!call && !readOnly && !busy && reason && !rows.length) return { title: t(`${base}micOnly`), detail: t(`${base}micOnlyWhy.${reason}`) };
     return null;
   }
   const note = problem();
@@ -247,12 +251,19 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
     const lang = uiLanguage();
     const picks = <T extends string>(key: 'format' | 'language', values: readonly T[], current: string, label: (value: T) => string): MenuItem[] =>
       values.map(value => ({ label: label(value), radio: true, checked: value === current, onClick: () => write?.({ [key]: value === 'auto' ? null : value }, `notetaker:${key}`) }));
+    const formatItem: MenuItem = { label: t(`${base}format`), hint: t(`${base}formats.${format}`), sub: (): MenuItem[] => [
+      ...picks('format', FORMATS, format, value => t(`${base}formats.${value}`)),
+      ...(format === 'custom' ? [{ input: { placeholder: t(`${base}formatNote`), value: a.formatNote ?? '', onCommit: (value: string) => write?.({ formatNote: value }, 'notetaker:format-note') } }] : []),
+    ] };
+    // 通話から写したブロック: 言語・話者の分け方・消す は出さない（行はスレッドの投稿に合わせ直されるので、消しても戻る）
+    if (call) return [
+      ...(rows.length && !busy ? [{ label: a.summary ? t(`${base}regenerate`) : t(`${base}call.summarize`), onClick: () => void controller.current?.summarize() }] : []),
+      formatItem,
+      { label: t(`${base}call.openThread`), onClick: openThread },
+    ];
     return [
       ...(rows.length && !busy ? [{ label: t(`${base}regenerate`), onClick: () => void controller.current?.summarize() }] : []),
-      { label: t(`${base}format`), hint: t(`${base}formats.${format}`), sub: (): MenuItem[] => [
-        ...picks('format', FORMATS, format, value => t(`${base}formats.${value}`)),
-        ...(format === 'custom' ? [{ input: { placeholder: t(`${base}formatNote`), value: a.formatNote ?? '', onCommit: (value: string) => write?.({ formatNote: value }, 'notetaker:format-note') } }] : []),
-      ] },
+      formatItem,
       { label: t(`${base}language`), hint: language === 'auto' ? t(`${base}languageAuto`) : languageName(language, lang),
         sub: (): MenuItem[] => picks('language', ['auto', ...LANGUAGES] as const, language, value => value === 'auto' ? t(`${base}languageAuto`) : languageName(value, lang)) },
       ...(!busy ? [{ label: t(`${base}split`), hint: t(`${base}splits.${split}`), sub: (): MenuItem[] => SPLIT_CHOICES.map(value => ({
@@ -282,8 +293,15 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
     ];
   }
 
+  /** 通話のスレッドを開く（チャンネルの画面が受ける。web/call/pages.mjs の OPEN_THREAD_EVENT） */
+  function openThread() {
+    if (call) dispatchEvent(new CustomEvent('pleiad:open-call-thread', { detail: { call: call.call, channel: call.channel, thread: call.thread } }));
+  }
+
   const speakerButton = (key: string) => {
     const text = speakerText(transcript!, key);
+    // 通話の行の話し手は投稿した人（付け直さない）。bot は顔と名前
+    if (call) return <span className="nt-who">{transcript?.speakers?.[key]?.kind === 'bot' && <BotFace bot={null} className="nt-bot" variant={16} decorative />}{text}</span>;
     return readOnly ? <span className="nt-who">{text}</span>
       : <Button className="nt-who" aria-haspopup="menu" aria-label={t(`${base}renameSpeaker`, { name: text })}
         onClick={event => setRename({ key, anchor: below(event.currentTarget), opener: event.currentTarget })}>{text}</Button>;
@@ -325,6 +343,7 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
       return <div className="nt-pane-note"><b>{t(`${base}summaryError.${known}.title`)}</b><span>{t(`${base}summaryError.${known}.detail`)}</span>
         {!readOnly && !['short', 'empty', 'plus', 'limit'].includes(known) && <Button className="btn btn-quiet" onClick={() => void controller.current?.summarize()}>{t(`${base}retry`)}</Button>}</div>;
     }
+    if (!a.summary && call) return <p className="nt-empty">{t(`${base}call.summaryEmpty`)}</p>;
     if (!a.summary) return <p className="nt-empty">{recording || panel.phase === 'stopping' ? t(`${base}summaryAfter`) : t(`${base}summaryEmpty`)}</p>;
     const names = { decisions: t(`${base}decisions`), todos: t(`${base}todos`), topics: t(`${base}topics`) };
     return a.summary.sections.filter(section => section.items.length).map(section => <section key={section.kind}>
@@ -454,12 +473,18 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
     <div className="nt-head">
       <Input className="nt-title" value={title} readOnly={readOnly} placeholder={t(`${base}titlePlaceholder`)} aria-label={t(`${base}titleLabel`)}
         onChange={event => { setTitle(event.target.value); write?.({ title: event.target.value }, 'notetaker:title'); }} />
-      {when && <span className="nt-when">{when}{!recording && elapsed > 0 ? ` · ${clock(elapsed)}` : ''}</span>}
+      {call ? <span className="nt-sub">
+        <Button className="btn nt-src" aria-label={t(`${base}call.thread`, { name: `# ${call.name ?? ''}` })} title={t(`${base}call.openThread`)}
+          onClick={openThread}><Icon name="phone" />{`# ${call.name ?? ''}`}</Button>
+        {when && <span className="nt-when">{when}{elapsed > 0 ? ` · ${clock(elapsed)}` : ''} · {t(`${base}call.made`)}</span>}
+      </span> : when && <span className="nt-when">{when}{!recording && elapsed > 0 ? ` · ${clock(elapsed)}` : ''}</span>}
     </div>
     <div className="nt-bar">
       <Tabs label={t(`${base}tabsLabel`)} items={tabs} selected={tab} onSelect={id => setTab(id as Tab)} panelId={panelId} className="nt-tabs" tabClassName="nt-tab" />
       {!readOnly && <div className="nt-ctl">
-        {recording ? <>
+        {call ? !a.summary && <Button className="btn btn-primary nt-start" disabled={busy || !rows.length} onClick={() => void controller.current?.summarize()}>
+          {summarizing ? spin : <Icon name="list" />}{t(`${base}call.summarize`)}
+        </Button> : recording ? <>
           <span className="nt-rec" role="status" aria-label={t(`${base}recording`)}
             style={{ '--lvl': panel.level } as React.CSSProperties}><span className="nt-dot" aria-hidden="true"><span className="nt-fill" /><Icon name="mic" /></span><span className="nt-tm">{clock(elapsed)}</span></span>
           <Button className="btn btn-quiet nt-stop" onClick={() => void controller.current?.stop()}><Icon name="stop" />{t(`${base}stop`)}</Button>

@@ -291,3 +291,5 @@
 | リセットを待っています / リセットできます | Waiting to reset / Ready to reset |
 | 取り下げる（自分が頼んだリセットをやめる） | Cancel reset |
 | リセットを止める（鍵を持つ PC がほかの PC の頼みを止める） | Stop reset |
+| 通話の記録（この PC のページ。終わったチャンネルの通話を写したページの親） | Call records |
+| 終わった通話をページに残す（設定 › 通話） | Keep ended calls as pages |

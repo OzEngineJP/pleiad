@@ -40,6 +40,7 @@ import { holdWorkspaceSwitch } from '../workspace-switch-gate.mjs';
 import { createSideTabs } from './side-tabs.mjs';
 import { createFeed } from './feed.mjs';
 import { createChannelCall } from '../call/index.mjs';
+import { createCallPagesSync } from '../call/pages.mjs';
 import { createSidebar } from './sidebar.mjs';
 import { createThread } from './thread.mjs';
 import { remoteHostDisplay, remoteInfo } from '../remote-shell.mjs';
@@ -137,6 +138,10 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   // C2 チャンネルの通話（頭の電話・流れの先頭の行・脇の印と札。流れが host.channelCall を差し込むので、流れの前に作る）
   host.channelCall = createChannelCall(host);
   parts.push(host.channelCall);
+
+  // C3 終わった通話をページに残す（スレッドの「開く」の行が host.callPages を読むので、スレッドの前に作る）
+  host.callPages = createCallPagesSync(host);
+  parts.push(host.callPages);
 
   // W2 チャンネルの流れ
   const feed = createFeed(host);
@@ -498,6 +503,8 @@ export function mountClientChannels(ports) {
     // 作る入口の初期値（脇の絞り込みを引き継ぐ。web/new-item-defaults.mjs）
     defaultHost: () => defaultHost?.() ?? 'local', blockedHost: (id) => Boolean(blockedHost?.(id)), defaultBackend: () => defaultBackend?.() ?? null,
     lastBotView: () => ports.lastChannelAddress, navigate: (address) => nativeNavigation.open(address),
+    // 終わった通話のページ（web/call/pages.mjs）。「開く」の行がこの PC のページを開く。Plus のブラウザーでは写さない
+    openPage: (pageId) => ports.openPage?.(pageId), plusBrowser: () => Boolean(ports.plusBrowser),
     // ワークスペースを切り替えた: bot の面の最後の場所の記憶を消す（web/view-address.mjs の forgetChannelViews）
     forgetViews: () => ports.forgetChannelViews?.(),
     voice: voiceUi,

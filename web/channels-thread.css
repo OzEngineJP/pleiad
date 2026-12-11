@@ -133,6 +133,14 @@
 .th-sys-mark{flex:none;width:14px;text-align:center}
 .th-sys-sq{align-self:center;margin:0 2px}
 .th-sys-when{font-family:var(--font);font-size:11px}
+/* 通話の終わりの行の下の「開く」の行（自分の PC に写した通話の記録。自分の画面だけ。web/call/pages.mjs） */
+.th-saved{display:flex;align-items:center;gap:var(--sp-3);width:min(calc(100% - 62px),380px);margin:var(--sp-1) 10px var(--sp-2) 52px;
+  padding:var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3);border-radius:var(--r-m);background:var(--surface-1)}
+.th-saved-pg{display:grid;place-items:center;width:32px;height:32px;border-radius:var(--r-s);background:var(--surface-paper);color:var(--ink-blue);flex:none}
+.th-saved-t{flex:1;min-width:0}
+.th-saved-t b{display:block;color:var(--ink-strong);font-size:var(--fs-ui);line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.th-saved-t span{display:block;color:var(--ink-weak);font-size:var(--fs-meta)}
+.th-saved .btn{flex:none}
 /* 使用量の上限の知らせ（Post.notice。承認済み 2026-12-01）: 値（エージェント・モデル）はロゴつきの太字（チャットの設定の跡 web/settings-trace.css と同じ）。
    切り替えた知らせ（.th-sys-trace）は設定の跡と同じ小さい行で、時刻は右端（「· 」なし） */
 .th-sys .st-v{font-weight:600;color:var(--ink)}
@@ -196,7 +204,8 @@
   .th-rdiv{margin:0 0 10px}
   .th-worklog{margin-top:8px}
   .post-tail{font-size:var(--fs-body);line-height:1.7}
-  .th-sys,.th-shell-where,.th-branch-from{margin-left:0}
+  .th-sys,.th-saved,.th-shell-where,.th-branch-from{margin-left:0}
+  .th-saved{width:min(100% - 10px,380px)}
   .th-perms{--gut:24px;margin-left:-24px}
   .deck[data-deck=solo] .th-side{display:inline-flex}   /* 形・位置・印は全部の ≡ で同じ（style.css の .side-opener） */
 }

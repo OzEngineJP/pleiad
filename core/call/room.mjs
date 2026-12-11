@@ -8,6 +8,9 @@
 // 送る口 send(connId, event) は server.mjs が渡す（その接続の WS へ { kind: 'event', event } を書く）。
 // 知らせ onChange(change) は、部屋の始まり（start。最初の 1 人が入った）・出た（leave）・終わり（end。最後の 1 人が出た）・
 //   画面共有の始まり・終わり（share { on }）を渡す。通話の始まりのベル（C6）と、書き起こしのスレッドの区切り・共有の印（C4）が使う。
+//   終わり（end）には、通話の id・始まりと終わりの時刻・途中で入って出た人も含めた全員の uid（people）を載せる
+//   （終わった通話をページに残す。core/call/records.mjs。docs/specs/host.md「終わった通話をページに残す」）。
+import { randomUUID } from 'node:crypto';
 import { checkCandidate, checkSdp, SignalError } from './signal.mjs';
 
 export const CALL_MAX = 6;
@@ -37,12 +40,15 @@ function mergeMedia(prev, next) {
  *   send: (connId: string, event: object) => void,
  *   max?: number, seatMs?: number, renewMs?: number,
  *   setTimer?: (fn: () => void, ms: number) => any, clearTimer?: (t: any) => void,
- *   onChange?: (change: { type: 'start'|'leave'|'end'|'share', channelId: string, connId?: string, uid?: string|null, on?: boolean }) => void,
+ *   onChange?: (change: { type: 'start'|'leave'|'end'|'share', channelId: string, connId?: string, uid?: string|null, on?: boolean,
+ *     callId?: string, startedAt?: number, endedAt?: number, people?: (string|null)[] }) => void,
+ *   now?: () => number, newId?: () => string,
  * }} o
  */
 export function createCallRooms({ send, max = CALL_MAX, seatMs = SEAT_MS, renewMs = RENEW_MS,
-  setTimer = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, clearTimer = (t) => clearTimeout(t), onChange = () => {} } = {}) {
-  /** channelId → { channelId, peers: Map<connId, Peer>, sharing: connId|null } */
+  setTimer = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, clearTimer = (t) => clearTimeout(t), onChange = () => {},
+  now = Date.now, newId = () => `call_${randomUUID()}` } = {}) {
+  /** channelId → { channelId, callId, startedAt, people: Set<uid|null>（入った全員）, peers: Map<connId, Peer>, sharing: connId|null } */
   const rooms = new Map();
   /** connId → channelId（1 つの接続は 1 つの部屋） */
   const byConn = new Map();
@@ -75,7 +81,7 @@ export function createCallRooms({ send, max = CALL_MAX, seatMs = SEAT_MS, renewM
     notify({ type: 'leave', channelId, connId, uid: peer.uid });
     if (room.peers.size === 0) {
       rooms.delete(channelId);
-      notify({ type: 'end', channelId });
+      notify({ type: 'end', channelId, callId: room.callId, startedAt: room.startedAt, endedAt: now(), people: [...room.people] });
     }
     return true;
   }
@@ -89,6 +95,7 @@ export function createCallRooms({ send, max = CALL_MAX, seatMs = SEAT_MS, renewM
 
   const snapshot = (room, self) => ({
     channelId: room.channelId,
+    callId: room.callId,
     self,
     peers: [...room.peers.values()].filter((p) => p.id !== self).map(view),
     sharing: room.sharing,
@@ -112,10 +119,11 @@ export function createCallRooms({ send, max = CALL_MAX, seatMs = SEAT_MS, renewM
       }
       if (room && room.peers.size >= max) throw new CallError('CALL_FULL', { max });
       const fresh = !room;
-      if (!room) { room = { channelId, peers: new Map(), sharing: null }; rooms.set(channelId, room); }
+      if (!room) { room = { channelId, callId: newId(), startedAt: now(), people: new Set(), peers: new Map(), sharing: null }; rooms.set(channelId, room); }
       // 画面共有は入った後の state で始める（入るときに席を取り合わない）
       const peer = { id: connId, uid: typeof uid === 'string' && uid ? uid : null, media: { ...mergeMedia({ ...NO_MEDIA, audio: true }, media), screen: false }, timer: null };
       room.peers.set(connId, peer);
+      room.people.add(peer.uid);
       byConn.set(connId, channelId);
       seat(room, peer);
       others(room, connId, { channelId, signal: 'joined', peer: view(peer) });
