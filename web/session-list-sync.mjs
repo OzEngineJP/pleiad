@@ -204,6 +204,25 @@ export function createListRowsEnsure({ remember, partial, has, refresh }) {
 }
 
 /**
+ * 手元の一覧（listSessions）に添える keep を、手元のホストの会話だけにする。ほかのホストの会話の id は手元へ送らない
+ * （docs/decisions/single-screen-multi-host.md）。ほかのホストの一覧（remoteLists）は keep を添えないので、そちらへ回す id も無い。
+ * entries: 会話の id か { id, hostId }（hostId は通知・起動の行き先が持つ宛先）。
+ * hostOfSession / normalizeHost: web/host-router.mjs の同じ名前のもの。宛先が決まらない会話（hostOfSession が投げる）は外す。
+ * 同じ id は 1 度だけ、先に来た順で返す（サーバーは keep を先頭から受ける）
+ */
+export function localListKeep(entries, { hostOfSession, normalizeHost }) {
+  const ids = [];
+  for (const entry of entries) {
+    const { id, hostId = null } = typeof entry === 'string' ? { id: entry } : (entry ?? {});
+    if (typeof id !== 'string' || !id || ids.includes(id)) continue;
+    let host;
+    try { host = hostId ? normalizeHost(hostId) : hostOfSession(id); } catch { continue; }
+    if (host === 'local') ids.push(id);
+  }
+  return ids;
+}
+
+/**
  * externalPage: Pleiad の外で作った会話も一覧に頼むときの、1 回に広げる件数（0 なら頼まない。ほかのホストの一覧は 0）。
  * 頼む件数は広げるだけで戻さない（docs/specs/web.md）
  * window: 一覧を開いていない間（active() が true）だけ、小さい一覧（先頭の size 件・未読・keep の会話とその親子。core/session-list-window.mjs）
