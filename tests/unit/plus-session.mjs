@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createPlusConfig, parseAuthConfig } from '../../core/plus/config.mjs';
 import { createPlusSession, PlusError } from '../../core/plus/session.mjs';
+import { createPlusProfile } from '../../core/plus/profile.mjs';
 import { createSecretStore, plainCipher } from '../../core/secret-store.mjs';
 import { fakeClock } from '../lib/fake-clock.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
@@ -208,6 +209,65 @@ export default async function (t) {
     t.ok('読み直して plus と分かると accountReadAt が進む', s3.account?.status === 'plus' && s3.accountReadAt > read1,
       `${s3.account?.status} ${s3.accountReadAt}`);
     await plus.close();
+  }
+
+  // ---- 6b2. 表示名: account に名前と「変えられる」が載り、plusProfileSet（createPlusProfile）で変えると読み直さずに知らせる ----
+  {
+    const ctx = await setup();
+    await ctx.session.init();
+    ctx.plus.state.accounts['user-1'] = { uid: 'user-1', email: 'user@example.com', status: 'plus', displayName: ' Hanako Example ', displayNameEditable: true };
+    ctx.plus.state.googleNames = { 'user-1': 'Hanako Example' };
+    ctx.plus.state.nextLogin = { uid: 'user-1', email: 'user@example.com' };
+    await ctx.session.login();
+    await browse(ctx.opened);
+    await tick(20);
+    const first = ctx.session.snapshot().account;
+    t.ok('account に Plus の表示名（trim したもの）と displayNameEditable が載る',
+      first?.displayName === 'Hanako Example' && first?.displayNameEditable === true, JSON.stringify(first));
+
+    const profile = createPlusProfile({ session: ctx.session });
+    const before = ctx.events.length;
+    const changed = await profile.setName({ displayName: '  Taro Example ' });
+    const afterChange = ctx.session.snapshot().account;
+    t.ok('名前を変えると Plus に保存し、account の名前を読み直さずに変えて account を知らせる',
+      changed.displayName === 'Taro Example' && ctx.plus.state.accounts['user-1'].displayName === 'Taro Example'
+      && afterChange.displayName === 'Taro Example' && ctx.events.slice(before).some(event => event.type === 'account'
+        && event.status.account?.displayName === 'Taro Example'), JSON.stringify(afterChange));
+    const reset = await profile.setName({ displayName: '   ' });
+    t.ok('空白だけは初期値（Google のアカウント名）へ戻す', reset.displayName === 'Hanako Example' && ctx.session.snapshot().account.displayName === 'Hanako Example');
+    const tooLong = await profile.setName({ displayName: 'a'.repeat(41) }).catch(error => error);
+    t.ok('41 文字は Plus へ送らず bad_request', tooLong instanceof PlusError && tooLong.code === 'bad_request' && ctx.plus.state.accounts['user-1'].displayName === 'Hanako Example');
+    ctx.session.noteProfile('someone-else', 'Other');
+    t.ok('ほかの uid の知らせは無視する', ctx.session.snapshot().account.displayName === 'Hanako Example');
+
+    // Google の名前も決めた名前も無い人: Plus はメールの @ より前を返す。画面にメールアドレスそのものは届かない
+    ctx.plus.state.googleNames = {};
+    const local = await profile.setName({ displayName: null });
+    t.ok('初期値の名前が無ければ、Plus が返すメールの @ より前を名前にする（メールアドレスそのものは載せない）',
+      local.displayName === 'user' && ctx.session.snapshot().account.displayName === 'user'
+      && !JSON.stringify(ctx.session.snapshot().account.displayName).includes('@'));
+    await ctx.plus.close();
+  }
+
+  // ---- 6b3. 前の版の Plus: displayName・displayNameEditable を返さない。名前を変える口は 404（画面は名前の編集を出さない） ----
+  {
+    const ctx = await setup();
+    await ctx.session.init();
+    ctx.plus.state.accounts['user-1'] = { uid: 'user-1', email: 'user@example.com', status: 'plus', displayName: 'a'.repeat(41) };
+    ctx.plus.state.nextLogin = { uid: 'user-1', email: 'user@example.com' };
+    await ctx.session.login();
+    await browse(ctx.opened);
+    await tick(20);
+    const account = ctx.session.snapshot().account;
+    t.ok('不正な表示名と displayNameEditable の無い応答は、どちらも account に載せない',
+      account?.status === 'plus' && !('displayName' in account) && !('displayNameEditable' in account), JSON.stringify(account));
+    const old = await createPlusProfile({ session: ctx.session }).setName({ displayName: 'Taro Example' }).catch(error => error);
+    t.ok('前の版の Plus では変えられない（404 をそのまま返し、account は変えない）',
+      old instanceof PlusError && old.status === 404 && !('displayName' in ctx.session.snapshot().account));
+    await ctx.session.logout();
+    const signedOut = await createPlusProfile({ session: ctx.session }).setName({ displayName: 'Taro Example' }).catch(error => error);
+    t.ok('ログアウト中は 401', signedOut instanceof PlusError && signedOut.status === 401);
+    await ctx.plus.close();
   }
 
   // ---- 6c. account をまだ一度も読めていないときの status({ refresh }) は間隔を待たずに読み、読み終わるまで待つ（設定の「再試行」） ----

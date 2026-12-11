@@ -8,6 +8,7 @@ import {
   getMobileRemote, hasMobilePlan, MobileAccountDialog, MobileNotifyDialog, MobilePlanDialog, type MobilePlusState, useMobileAvatar,
 } from './MobileMenuDialogs';
 import { operatorUrl } from './settings/plus-page';
+import { personName } from '../../plus-profile.mjs';
 import type { AppRoute, AvatarActions, FrameState, Translate } from './types';
 
 interface Props {
@@ -59,8 +60,9 @@ export function AccountMenu({ plus, translate: t, onNavigate, onExternal, accoun
   const mobileCanSignIn = Boolean(hasMobileBridge && remote?.account && (!mobileState || mobileState.plus !== 'off'));
   const mobileBlocked = mobileState?.plus === 'maintenance' || mobileState?.plus === 'update';
 
-  // 名前を出す所（丸の頭文字と名前）は、本人が決めた表示名があればそれ、無ければ（古い Plus）メール。メールそのものを見せるメニューの見出しは、そのまま
-  const shown = effectiveConnected ? (effectiveDisplayName || effectiveEmail) : '';
+  // 名前を出す所（丸の頭文字・名前・投稿の自分の名前）は personName の決まり: 本人が決めた表示名、無ければ（古い Plus）メールの @ より前。
+  // メールそのものは名前にしない（見せるのはメニューの見出しのメールの行だけ）
+  const shown = effectiveConnected ? personName({ displayName: effectiveDisplayName, email: effectiveEmail }) : '';
   // スマホのアプリの中は、殻が版を返したとき（画像を持つ Plus を通したホスト）だけ、殻の口で読み書きする
   const mobile = useMobileAvatar(hasMobileBridge ? remote : undefined, mobileState,
     avatarVersion => setMobileState(s => s && { ...s, avatarVersion }));
@@ -126,7 +128,7 @@ export function AccountMenu({ plus, translate: t, onNavigate, onExternal, accoun
     {flow.element}
     {trigger && <Menu label={t('app.frame.account')} title={!effectiveConnected ? undefined : imageActions
       ? <span className="account-menu-head"><PersonFace name={shown} src={src} className="avatar-lg" />
-        <span className="account-menu-who"><span className="account-menu-name">{shown}</span>{effectiveDisplayName && <span className="account-menu-mail">{effectiveEmail}</span>}</span></span>
+        <span className="account-menu-who"><span className="account-menu-name">{shown}</span>{effectiveEmail && effectiveEmail !== shown && <span className="account-menu-mail">{effectiveEmail}</span>}</span></span>
       : { text: effectiveEmail, wrap: true }}
       items={items} anchor={{ x: 0, y: 0, beside: trigger }} opener={trigger} onClose={() => setTrigger(null)} />}
     {sheet === 'account' && remote && mobileState && (

@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import { t } from '../i18n.mjs';
 import { oauthSuccessHtml, oauthErrorHtml } from '../auth/oauth-page.mjs';
 import { PlusError, createPlusClient } from './client.mjs';
+import { validDisplayName } from '../../web/plus-profile.mjs';
 
 export { PlusError };
 
@@ -30,9 +31,14 @@ const page = (res, status, html) => { res.writeHead(status, { 'content-type': 't
 function pickAccount(body) {
   if (!body || typeof body !== 'object' || typeof body.uid !== 'string') return null;
   const pick = (v, keys) => (v && typeof v === 'object' ? Object.fromEntries(keys.map(k => [k, v[k]])) : null);
+  const displayName = validDisplayName(body.displayName);
   return {
     uid: body.uid,
     email: typeof body.email === 'string' ? body.email : null,
+    // 人に見せる名前（本人が決めた名前。初期値は Google のアカウント名）。無い・不正なら欄ごと持たない（画面は personName でメールの @ より前に戻す）
+    ...(displayName && { displayName }),
+    // デスクトップから名前を変えられる api か（PATCH /v1/account/profile）。古い api は返さず、名前を変える入口を出さない
+    ...(body.displayNameEditable === true && { displayNameEditable: true }),
     provider: typeof body.provider === 'string' ? body.provider : null,
     status: ['plus', 'free', 'disabled'].includes(body.status) ? body.status : 'free',
     plan: pick(body.plan, ['id', 'name']),
@@ -485,6 +491,17 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     noteAvatar(uid, avatarVersion) {
       if (!account || account.uid !== uid || stored?.uid !== uid || !Object.hasOwn(account, 'avatarVersion')) return;
       account = { ...account, avatarVersion };
+      emit('account');
+    },
+    /**
+     * 表示名を変えた・初期値に戻したあと（core/plus/profile.mjs）。account を読み直さずに名前だけ変えて知らせる。
+     * Plus が返す名前は決めた名前か、無ければメールの @ より前（どちらも無効なら欄ごと消し、画面は personName で決める）
+     */
+    noteProfile(uid, displayName) {
+      if (!account || account.uid !== uid || stored?.uid !== uid) return;
+      const { displayName: _before, ...rest } = account;
+      const name = validDisplayName(displayName);
+      account = { ...rest, ...(name && { displayName: name }) };
       emit('account');
     },
     /** B4 が呼ぶ。status.host を差し替えて知らせる */

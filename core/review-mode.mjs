@@ -97,7 +97,7 @@ export const COMMAND_REFUSE = [
   'setAutoCompaction', 'setConversationAutoCompaction', 'runShell', 'stopShell', 'skipShell', 'switchBackend', 'setMode',
   'revealPath', 'openPath', 'openDefault', 'authLogin', 'authLogout', 'authSubmit', 'authCancel', 'chatGptConnection',
   'plusStatus', 'plusBillingRefresh', 'plusSettingsLink', 'plusLogin','plusLoginCancel', 'plusLogout',
-  'plusAvatarSet', 'plusAvatarGoogle', 'plusAvatarDelete',
+  'plusAvatarSet', 'plusAvatarGoogle', 'plusAvatarDelete', 'plusProfileSet',
   'attachFile', 'attachStart', 'attachChunk', 'attachFinish', 'attachCancel', 'attachImport', 'attachImportCancel',
   'uploadCheck', 'uploadStart', 'uploadChunk', 'uploadFinish', 'uploadCancel',
   'browserScreencast', 'browserScreencastStop', 'browserScreencastAck', 'browserScreencastInput', 'computerStop',

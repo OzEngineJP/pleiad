@@ -506,6 +506,61 @@ test('the desktop Plus pages separate account (without usage or storage) from wo
   expect(wsPage.querySelector('[data-plus-entry="storage"]')).not.toBeNull();
 });
 
+test('the desktop account row names the person without the email, and changes or resets the name only when Plus can', async () => {
+  const account = { email: 'person@example.invalid', status: 'free', displayNameEditable: true };
+  let status: Record<string, unknown> = { signedIn: true, account, host: { state: 'ok' } };
+  const saved: unknown[] = [];
+  const request = vi.fn(async (command: string, args?: { displayName: string | null }) => {
+    if (command === 'plusStatus') return status;
+    if (command === 'plusProfileSet') { saved.push(args?.displayName); return { displayName: args?.displayName ?? 'Hanako Example' }; }
+    return null;
+  });
+  const source = createPlusSettings({ request });
+  const { props } = renderFrame({
+    route: { area: 'settings', path: ['plus'] }, plus: { ...signedIn, email: 'person@example.invalid' },
+    desktopSettings: { plus: { source, openExternal: vi.fn() } },
+  });
+  const row = await waitFor(() => {
+    const node = props.outlets.settingsBody.querySelector('#plusAccountRow') as HTMLElement | null;
+    if (!node) throw new Error('account row not mounted');
+    return node;
+  }, { timeout: 5000 });
+  // 名前の無い人: 名前はメールの @ より前。メールは下の行に識別として出すだけで、名前の欄には出さない
+  expect(row.querySelector('.rm-nm')?.textContent).toBe('person');
+  expect(row.querySelector('.rm-sub')?.textContent).toBe('person@example.invalid');
+
+  fireEvent.click(within(row).getByRole('button', { name: 'app.frame.name.change' }));
+  let dialog = await screen.findByRole('dialog', { name: 'app.frame.name.title' });
+  const field = () => within(screen.getByRole('dialog', { name: 'app.frame.name.title' })).getByRole('textbox', { name: 'app.frame.name.label' }) as HTMLInputElement;
+  expect(field().value).toBe('');
+  // 41 文字は保存できず、理由を出す（Plus へ送らない）
+  fireEvent.change(field(), { target: { value: 'a'.repeat(41) } });
+  expect(within(dialog).getByText('app.frame.name.errors.tooLong')).toBeDefined();
+  expect((within(dialog).getByRole('button', { name: 'app.frame.name.save' }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(field(), { target: { value: '  Taro Example ' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.name.save' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'app.frame.name.title' })).toBeNull());
+  expect(saved).toEqual(['Taro Example']);
+  // 状態の出来事を待たずに、返った名前で行を変える
+  await waitFor(() => expect(row.querySelector('.rm-nm')?.textContent).toBe('Taro Example'));
+
+  // 空にして保存すると初期値（Plus が返した Google のアカウント名）に戻る
+  fireEvent.click(within(row).getByRole('button', { name: 'app.frame.name.change' }));
+  dialog = await screen.findByRole('dialog', { name: 'app.frame.name.title' });
+  expect(field().value).toBe('Taro Example');
+  fireEvent.change(field(), { target: { value: '   ' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.name.save' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'app.frame.name.title' })).toBeNull());
+  expect(saved).toEqual(['Taro Example', null]);
+  await waitFor(() => expect(row.querySelector('.rm-nm')?.textContent).toBe('Hanako Example'));
+
+  // 名前を変える口の無い Plus（displayNameEditable が無い）には、ボタンを出さない
+  status = { signedIn: true, account: { email: 'person@example.invalid', status: 'free' }, host: { state: 'ok' } };
+  await act(async () => { await source.refresh?.(); });
+  await waitFor(() => expect(within(row).queryByRole('button', { name: 'app.frame.name.change' })).toBeNull());
+  expect(row.querySelector('.rm-nm')?.textContent).not.toContain('@');
+});
+
 test('the account menu is one avatar under the settings gear and carries login, settings and logout', async () => {
   // ログイン・ログアウトは、デスクトップ版が store に登録する（設定の Pleiad Plus のボタンと同じ操作）
   const accountActions = { signIn: vi.fn(), signOut: vi.fn() };
@@ -528,9 +583,10 @@ test('the account menu is one avatar under the settings gear and carries login, 
   expect(accountActions.signIn).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('menu')).toBeNull();
 
-  // ログインしていれば頭文字の丸。名前（＝メール）と、設定・ログアウトが入る。運営者のときは運営者の画面が先頭
+  // ログインしていれば頭文字の丸。丸の名前はメールの @ より前（名前の無い古い Plus。メールアドレスそのものは名前にしない）。
+  // 画像の口が無いメニューの見出しはアカウントの識別としてメール。設定・ログアウトが入る。運営者のときは運営者の画面が先頭
   update({ plus: { ...signedIn, operator: true } });
-  const avatar = within(rail as HTMLElement).getByRole('button', { name: 'test@example.invalid' });
+  const avatar = within(rail as HTMLElement).getByRole('button', { name: 'test' });
   expect(avatar.querySelector('.side-av')?.textContent).toBe('T');
   fireEvent.click(avatar);
   const open = await screen.findByRole('menu', { name: 'app.frame.account' });
@@ -554,7 +610,7 @@ test('the account menu stays out of the way when Plus is unavailable or the page
   expect(props.outlets.rail.querySelector('#sideAvatar')).toBeNull();
   // ログイン・ログアウトの操作が登録されていなければ、ログイン後は「設定」だけ
   update({ plus: signedIn });
-  fireEvent.click(within(props.outlets.rail).getByRole('button', { name: 'test@example.invalid' }));
+  fireEvent.click(within(props.outlets.rail).getByRole('button', { name: 'test' }));
   expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['app.settings']);
   // 未ログインでログインの入口も無ければ、入れるものが無いので出さない
   update({ plus: { available: true, connected: false, email: '', operator: false } });
@@ -564,7 +620,7 @@ test('the account menu stays out of the way when Plus is unavailable or the page
 test('the browser form registers only a logout, so the signed-in menu has settings and logout and no login', async () => {
   const signOut = vi.fn();
   const { props, update } = renderFrame({ plus: signedIn, accountActions: { signOut } });
-  fireEvent.click(within(props.outlets.rail).getByRole('button', { name: 'test@example.invalid' }));
+  fireEvent.click(within(props.outlets.rail).getByRole('button', { name: 'test' }));
   const menu = await screen.findByRole('menu');
   expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['app.settings', 'settings.plus.signOut']);
   fireEvent.click(within(menu).getByRole('menuitem', { name: 'settings.plus.signOut' }));
@@ -616,7 +672,7 @@ test('in mobile shell, AccountMenu renders phone login/logout, plan, account she
       status: 'plus', billing: { state: 'none', canPurchase: { store: true } }, storeConfigured: true,
     };
     pushState?.(current);
-    const avatar = await within(rail as HTMLElement).findByRole('button', { name: 'phone@example.invalid' });
+    const avatar = await within(rail as HTMLElement).findByRole('button', { name: 'phone' });
     fireEvent.click(avatar);
     const inMenu = await screen.findByRole('menu', { name: 'app.frame.account' });
     expect(within(inMenu).getAllByRole('menuitem').map(i => i.textContent)).toEqual([
@@ -1049,7 +1105,7 @@ test('a late cleanup from an async mount is called when the entry was left befor
 test('the account menu opens the contract account and operator entries in the frame when the contract has them', async () => {
   const { settings } = contractSettings();
   const { props } = renderFrame({ settings, plus: { ...signedIn, operator: true } });
-  const avatar = within(props.outlets.rail).getByRole('button', { name: 'test@example.invalid' });
+  const avatar = within(props.outlets.rail).getByRole('button', { name: 'test' });
   fireEvent.click(avatar);
   fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'app.frame.operator' }));
   expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['operator-accounts'] });
@@ -1088,13 +1144,13 @@ test('a host that does not take profileChanged ignores the call instead of faili
   expect(mount).toHaveBeenCalledTimes(1);
 });
 
-test('the account circle and its name use the chosen display name, and the email when there is none', async () => {
+test('the account circle and its name use the chosen display name, and the part of the email before @ when there is none', async () => {
   // ログインの操作があるとき、ログアウト後も丸（人のアイコン）は残る
   const { props, update } = renderFrame({ plus: signedIn, accountActions: { signIn: vi.fn(), signOut: vi.fn() } });
   const avatar = () => props.outlets.rail.querySelector('#sideAvatar') as HTMLElement;
-  // 名前の無い（古い Plus の）応答: 今までどおりメール
-  expect(avatar().getAttribute('aria-label')).toBe('test@example.invalid');
-  expect(avatar().getAttribute('title')).toBe('test@example.invalid');
+  // 名前の無い（古い Plus の）応答: メールの @ より前（personName）。メールアドレスそのものは丸の名前に出さない
+  expect(avatar().getAttribute('aria-label')).toBe('test');
+  expect(avatar().getAttribute('title')).toBe('test');
   expect(avatar().textContent).toBe('T');
   update({ plus: { ...signedIn, displayName: 'hanako' } });
   expect(avatar().getAttribute('aria-label')).toBe('hanako');
@@ -1102,7 +1158,7 @@ test('the account circle and its name use the chosen display name, and the email
   expect(avatar().textContent).toBe('H');
   update({ plus: { ...signedIn, displayName: '花子' } });
   expect(avatar().textContent).toBe('花');
-  // メニューの見出しは、名前を持っていてもメールのまま
+  // メニューの見出しは、アカウントの識別としてメール（名前の欄ではない）
   fireEvent.click(avatar());
   expect(within(await screen.findByRole('menu')).getByText('test@example.invalid').className).toContain('head');
   // ログアウトしたら名前は出さない
@@ -1113,7 +1169,7 @@ test('the account circle and its name use the chosen display name, and the email
 test('the account menu operator row still leaves for the operator page without an operator entry', async () => {
   const { settings } = contractSettings({}, false);
   const { props } = renderFrame({ settings, plus: { ...signedIn, operator: true } });
-  fireEvent.click(within(props.outlets.rail).getByRole('button', { name: 'test@example.invalid' }));
+  fireEvent.click(within(props.outlets.rail).getByRole('button', { name: 'test' }));
   fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'app.frame.operator' }));
   expect(props.onExternal).toHaveBeenLastCalledWith('https://account.pleiad.dev/admin/tenant-billing');
   expect(props.onNavigate).not.toHaveBeenCalled();

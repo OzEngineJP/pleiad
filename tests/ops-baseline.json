@@ -67,6 +67,7 @@
     "plusAvatarSet": "human-only",
     "plusAvatarGoogle": "human-only",
     "plusAvatarDelete": "human-only",
+    "plusProfileSet": "human-only",
     "prefs": "ui-internal",
     "attachFile": "stream",
     "attachStart": "stream",

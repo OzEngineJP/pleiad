@@ -5,9 +5,11 @@ import { Button } from '../../components/Button';
 import { Dialog, DialogClose } from '../../components/Dialog';
 import { PersonFace } from '../../parts/PersonFace';
 import { AvatarControls } from '../AvatarFlow';
+import { NameControl } from '../NameControl';
+import { personName, validDisplayName } from '../../../plus-profile.mjs';
 import { SettingRow } from '../../patterns/SettingRow';
 import type { WorkspaceItem } from '../../workspace-pages/workspaces';
-import type { AvatarActions, FrameState, Translate } from '../types';
+import type { AvatarActions, FrameState, ProfileActions, Translate } from '../types';
 
 /** 運営者の画面（Plus の運営者だけ）。ブラウザー版もデスクトップ版も外のブラウザーで開く。 */
 export const operatorUrl = 'https://account.pleiad.dev/admin/tenant-billing';
@@ -39,23 +41,30 @@ function ChevronMark() {
   return <svg className="i" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5" /></svg>;
 }
 
-/** アカウントの行。表示名があれば名前を先頭に出し、メールとログイン方法を添える。 */
+/** アカウントの行。名前（personName: 表示名、無ければメールの @ より前）を先頭に出し、メールとログイン方法を添える。 */
 /** avatar: プロフィール画像の口と今の版・uid（Plus が画像を持つときだけ。無ければ名前の 1 字のまま、操作も出さない） */
 export interface PlusAvatar { actions: AvatarActions; uid: string; version: number | null; googlePhoto: boolean }
 
-export function PlusAccountRow({ displayName, email, provider, avatar, t }: { displayName?: string; email?: string; provider?: string; avatar?: PlusAvatar; t: Translate }) {
-  const shown = displayName?.trim() || email?.trim() || '';
-  const showEmailBelow = Boolean(displayName?.trim() && email?.trim() && displayName.trim() !== email.trim());
-  return <div className={avatar ? 'rm-row avatar-row' : 'rm-row'} id="plusAccountRow">
+/** profile: 表示名を変える口（名前を変えられる Plus のデスクトップ版だけ。無ければ「名前を変える」を出さない） */
+export function PlusAccountRow({ displayName, email, provider, avatar, profile, t }: {
+  displayName?: string; email?: string; provider?: string; avatar?: PlusAvatar; profile?: ProfileActions; t: Translate;
+}) {
+  const shown = personName({ displayName, email });
+  const mail = email?.trim();
+  const showEmailBelow = Boolean(mail && mail !== shown);
+  const nameControl = profile && <NameControl current={validDisplayName(displayName)} actions={profile} t={t} />;
+  return <div className={avatar || profile ? 'rm-row avatar-row' : 'rm-row'} id="plusAccountRow">
     <PersonFace name={shown} className={avatar ? 'rm-av avatar-lg' : 'rm-av'}
       src={avatar && avatar.version !== null ? avatar.actions.url(avatar.uid, avatar.version) : undefined} />
     <span className="rm-rt">
       <span className="rm-nm rm-strong">{shown}</span>
-      {showEmailBelow && <span className="rm-sub">{email}</span>}
+      {showEmailBelow && <span className="rm-sub">{mail}</span>}
       {provider === 'google.com' && <span className="rm-sub">{t('settings.plus.providerGoogle')}</span>}
     </span>
-    {avatar && <AvatarControls actions={avatar.actions} hasImage={avatar.version !== null} googlePhoto={avatar.googlePhoto} name={shown} t={t}
-      src={avatar.version !== null ? avatar.actions.url(avatar.uid, avatar.version) : undefined} />}
+    {avatar
+      ? <AvatarControls actions={avatar.actions} hasImage={avatar.version !== null} googlePhoto={avatar.googlePhoto} name={shown} t={t}
+        src={avatar.version !== null ? avatar.actions.url(avatar.uid, avatar.version) : undefined} lead={nameControl} />
+      : nameControl && <span className="avatar-controls">{nameControl}</span>}
   </div>;
 }
 
@@ -136,7 +145,7 @@ export function PlusWorkspacePage({ t, usageLead, showRemoteLink = false }: {
     ? (window as Window & { plyRemote?: { openPair?: () => void } }).plyRemote?.openPair : undefined;
   const { personal, manages, groups } = workspaceGroupsFor(workspace, plus);
   const tenantId = workspace?.id;
-  const workspaceName = workspace?.name || (personal ? (plus.displayName || plus.email) : plus.settings?.organizationName) || '';
+  const workspaceName = workspace?.name || (personal ? personName({ displayName: plus.displayName, email: plus.email }) : plus.settings?.organizationName) || '';
   const openOrg = () => plusSections
     ? plusSections('organization', 'organization', tenantId)
     : onExternal(sectionUrls.organization);

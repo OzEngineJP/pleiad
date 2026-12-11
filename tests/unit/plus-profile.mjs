@@ -1,9 +1,11 @@
 import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs';
-import { DISPLAY_NAME_MAX, validDisplayName } from '../../web/plus-profile.mjs';
+import { DISPLAY_NAME_MAX, ProfileError, desktopProfileActions, emailLocalPart, personName, validDisplayName } from '../../web/plus-profile.mjs';
 import { workspaceList } from '../../core/plus/workspace-operations.mjs';
+import { createPlusProfile } from '../../core/plus/profile.mjs';
+import { PlusError } from '../../core/plus/client.mjs';
 
 export const name = 'plus-profile';
-export const title = '表示名（profileChanged）: 値の検査・ワークスペースの一覧・コメントの自分の作者名（決めた名前 → Plus の authorName → 前の版の Plus ではメール）';
+export const title = '表示名: 値の検査・人に見せる名前の決まり（メールアドレスを出さない）・名前を変える口・ワークスペースの一覧・コメントの自分の作者名（決めた名前 → Plus の authorName → メールの @ より前）';
 
 const UID = 'account-1';
 const EMAIL = 'person@example.invalid';
@@ -43,13 +45,71 @@ export default async function (t) {
   t.ok('空・空白だけは捨てる', validDisplayName('') === undefined && validDisplayName('   \n\t ') === undefined);
   t.ok('文字列でない値は捨てる', [undefined, null, 0, 12, true, {}, [], ['a'], { displayName: 'a' }, () => 'a'].every(value => validDisplayName(value) === undefined));
 
+  // 人に見せる名前の決まり（personName）: 決めた名前 → メールの @ より前 → ''。メールアドレスそのものは返さない
+  t.ok('名前があれば名前（trim したもの）', personName({ displayName: '  Hanako Yamada ', email: EMAIL }) === 'Hanako Yamada');
+  t.ok('名前が無い・不正ならメールの @ より前',
+    [undefined, null, '', '   ', 'a'.repeat(41), 42].every(displayName => personName({ displayName, email: EMAIL }) === 'person'));
+  t.ok('どちらも無ければ空', personName({}) === '' && personName() === '' && personName({ email: '@example.com' }) === '' && personName({ email: 42 }) === '');
+  t.ok('@ より前は Plus と同じく先頭の 64 文字まで（サロゲートペアは 1 文字）',
+    emailLocalPart('b'.repeat(70) + '@example.com') === 'b'.repeat(64) && emailLocalPart('😀'.repeat(65) + '@example.com') === '😀'.repeat(64)
+    && emailLocalPart('  taro.example@example.test ') === 'taro.example' && emailLocalPart('no-at-sign') === 'no-at-sign');
+  const emails = ['person@example.invalid', 'Taro.Example+tag@example.com', ' spaced@example.test ', 'a@b', 'x@example.com@example.com', 'first.last@sub.example.com'];
+  t.ok('どんなメールアドレスでも、名前にアドレスそのもの・ドメインは出ない（メールの表示に戻すと落ちる）',
+    emails.every(email => {
+      const shown = personName({ email });
+      const domain = email.trim().split('@').slice(1).join('@');
+      return shown && !shown.includes('@') && shown !== email.trim() && !shown.includes(domain);
+    }));
+
+  // デスクトップ版の名前の口: core の plusProfileSet へ送り、空は null（初期値へ戻す）。失敗は画面の言葉の種類にする
+  const sent = [];
+  const shownNames = [];
+  const actions = desktopProfileActions(async (command, args) => {
+    sent.push([command, args]);
+    return { displayName: args.displayName ?? 'Hanako Example' };
+  }, name => shownNames.push(name));
+  await actions.setName('  Taro Example ');
+  await actions.setName('   ');
+  t.ok('名前は trim して送り、空白だけは null（初期値へ戻す）を送る',
+    JSON.stringify(sent) === JSON.stringify([['plusProfileSet', { displayName: 'Taro Example' }], ['plusProfileSet', { displayName: null }]]));
+  t.ok('変えたあと、Plus が返した今の名前で表示を変える', JSON.stringify(shownNames) === JSON.stringify(['Taro Example', 'Hanako Example']));
+  const failureOf = async run => { try { await run(); } catch (error) { return error; } return null; };
+  const tooLong = await failureOf(() => actions.setName('a'.repeat(DISPLAY_NAME_MAX + 1)));
+  t.ok('41 文字は送らずに tooLong', tooLong instanceof ProfileError && tooLong.code === 'tooLong' && sent.length === 2);
+  const rejected = await failureOf(() => desktopProfileActions(async () => { throw Object.assign(new Error('x'), { code: 'bad_request' }); }, () => {}).setName('Taro'));
+  const broken = await failureOf(() => desktopProfileActions(async () => { throw new Error('offline'); }, () => {}).setName('Taro'));
+  t.ok('Plus が値を断ったら invalid、そのほかの失敗は failed', rejected?.code === 'invalid' && broken?.code === 'failed');
+
+  // core の口（plusProfileSet）: Plus の PATCH /v1/account/profile へ本人の uid を付けて送り、返った名前を session に覚えさせる
+  const patches = [];
+  const noted = [];
+  let signed = { signedIn: true, uid: 'u1' };
+  const session = {
+    snapshot: () => signed,
+    noteProfile: (uid, displayName) => noted.push([uid, displayName]),
+    client: { request: async (method, path, options) => { patches.push([method, path, options]); return { displayName: options.body.displayName ?? 'Google Name' }; } },
+  };
+  const core = createPlusProfile({ session });
+  t.ok('名前は trim して PATCH /v1/account/profile へ本人の uid 付きで送る',
+    (await core.setName({ displayName: ' Taro ' })).displayName === 'Taro' && patches[0][0] === 'PATCH' && patches[0][1] === '/v1/account/profile'
+    && JSON.stringify(patches[0][2].body) === JSON.stringify({ displayName: 'Taro' }) && patches[0][2].expectedUid === 'u1'
+    && JSON.stringify(noted[0]) === JSON.stringify(['u1', 'Taro']));
+  t.ok('null・空白だけは null を送り、Plus が返した初期値を覚える',
+    (await core.setName({ displayName: null })).displayName === 'Google Name' && (await core.setName({ displayName: '  ' })).displayName === 'Google Name'
+    && patches.slice(1).every(([, , options]) => options.body.displayName === null));
+  const coreBad = await Promise.all([core.setName({ displayName: 'a'.repeat(41) }), core.setName({ displayName: 42 }), core.setName({})].map(p => p.catch(error => error)));
+  t.ok('41 文字・文字列でない値・値なしは Plus へ送らず 400', coreBad.every(error => error instanceof PlusError && error.status === 400) && patches.length === 3);
+  signed = { signedIn: false };
+  const coreOut = await core.setName({ displayName: 'Taro' }).catch(error => error);
+  t.ok('ログアウト中は 401', coreOut instanceof PlusError && coreOut.status === 401 && patches.length === 3);
+
   // ワークスペースの一覧（切り替えの個人の頭文字）。displayName は付いたときだけ載せる
   const base = { uid: UID, email: EMAIL, tenants: [tenant], current: tenant.id };
   t.ok('一覧は displayName を付けたときだけ載せる（古い Plus の応答は email だけ）',
     workspaceList({ ...base, displayName: '花子' }).displayName === '花子'
     && !('displayName' in workspaceList(base)) && workspaceList(base).email === EMAIL);
 
-  // コメントの自分の作者名: 名前があれば名前、無ければメール。ほかの人の行と保存済みの行は触らない
+  // コメントの自分の作者名: 名前があれば名前、無ければメールの @ より前。ほかの人の行と保存済みの行は触らない
   const named = reader({ displayName: '花子' }, rows);
   t.ok('自分のコメントの作者は、表示名があればその名前（ほかの人は Plus の authorName、authorName の無い行は uid のまま）',
     JSON.stringify(await named.authors()) === JSON.stringify(['花子', 'hanako.yamada', 'older-plus-member']));
@@ -58,15 +118,17 @@ export default async function (t) {
   const old = reader({}, rows);
   t.ok('displayName が無ければ、自分の作者名は Plus の authorName（ほかの人と同じ決まり）',
     JSON.stringify(await old.authors()) === JSON.stringify(['person', 'hanako.yamada', 'older-plus-member']));
-  // authorName を付けない前の版の Plus の行だけ、今までどおり自分のメール
+  // authorName を付けない前の版の Plus の行も、自分のものはメールの @ より前（メールアドレスそのものは出さない）
   const legacyRows = [{ id: 'c1', author: UID, body: 'mine' }, ...rows.slice(1)];
-  t.ok('authorName の無い前の版の Plus の行は、自分のものだけメール',
-    JSON.stringify(await reader({}, legacyRows).authors()) === JSON.stringify([EMAIL, 'hanako.yamada', 'older-plus-member']));
+  t.ok('authorName の無い前の版の Plus の行は、自分のものだけメールの @ より前',
+    JSON.stringify(await reader({}, legacyRows).authors()) === JSON.stringify(['person', 'hanako.yamada', 'older-plus-member']));
 
   for (const [label, bad] of [['空白だけ', '   '], ['41 文字', 'a'.repeat(41)], ['文字列でない値', 42], ['null', null]]) {
-    t.ok(`表示名が不正（${label}）なら Plus の authorName（無ければメール）のまま`,
-      (await reader({ displayName: bad }, rows).authors())[0] === 'person' && (await reader({ displayName: bad }, legacyRows).authors())[0] === EMAIL);
+    t.ok(`表示名が不正（${label}）なら Plus の authorName（無ければメールの @ より前）のまま`,
+      (await reader({ displayName: bad }, rows).authors())[0] === 'person' && (await reader({ displayName: bad }, legacyRows).authors())[0] === 'person');
   }
+  t.ok('どの行の作者にもメールアドレスは出ない',
+    [...await reader({}, legacyRows).authors(), ...await reader({ displayName: '   ' }, rows).authors()].every(author => !String(author).includes('@')));
   t.ok('前後の空白は落として使う', (await reader({ displayName: '  花子 ' }, rows).authors())[0] === '花子');
 
   // profileChanged は session.account.displayName を書き換える。GET /session を読み直さなくても、次に読むときから新しい名前になる

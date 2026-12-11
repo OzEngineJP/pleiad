@@ -307,6 +307,20 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
         return json(res, 200, state.accounts[uid]);
       }
     }
+    // 表示名（PATCH /v1/account/profile）。accounts[uid].displayNameEditable を持つ account だけが対象（無ければ前の版の api と同じく 404）。
+    // null は初期値（state.googleNames[uid]、無ければ持たない）へ戻す。返す名前は Plus と同じく、無ければメールの @ より前
+    if (url.pathname === '/v1/account/profile' && req.method === 'PATCH') {
+      const uid = uidOf(req);
+      if (!uid) return json(res, 401, { error: { code: 'unauthenticated', message: 'no token' } });
+      const account = state.accounts[uid];
+      if (!account?.displayNameEditable) return err(res, 404, 'not_found', 'not found');
+      const body = JSON.parse((await readBody(req)) || '{}');
+      const typed = typeof body?.displayName === 'string' ? body.displayName.trim() : null;
+      if (body?.displayName !== null && (!typed || Array.from(typed).length > 40)) return err(res, 400, 'bad_request', 'displayName');
+      const name = typed ?? state.googleNames?.[uid] ?? null;
+      if (name) account.displayName = name; else delete account.displayName;
+      return json(res, 200, { displayName: name || (account.email ?? '').split('@')[0] || null });
+    }
     // プロフィール画像（PUT・DELETE /v1/account/avatar、POST /v1/account/avatar/google、GET /v1/avatars/{uid}）。accounts[uid].avatarVersion を持つ account だけが対象
     // state.avatars[uid] = { bytes, type }。Google の写真は state.googlePhoto（Buffer）があるときだけ写せる
     if (url.pathname.startsWith('/v1/account/avatar') || url.pathname.startsWith('/v1/avatars/')) {

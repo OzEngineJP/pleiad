@@ -35,7 +35,7 @@ function renderMenu(plus: FrameState['plus'], avatar?: AvatarActions) {
 test('the rail badge puts the image over the initial once Plus has one, and the menu gets a change-image row', async () => {
   const avatar = actions();
   renderMenu(withImage, avatar);
-  const badge = screen.getByRole('button', { name: 'test@example.invalid' });
+  const badge = screen.getByRole('button', { name: 'test' });
   // 1 字はいつも描き、画像はその上（読めるまで見せない）
   expect(badge.querySelector('.side-av')?.textContent).toContain('T');
   const img = badge.querySelector('img.account-face-img')!;
@@ -50,18 +50,18 @@ test('an older Plus (no avatarVersion) or no image actions shows neither the row
   const avatar = actions();
   const old = renderMenu(signedIn, avatar);
   expect(old.container.querySelector('img')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'test@example.invalid' }));
+  fireEvent.click(screen.getByRole('button', { name: 'test' }));
   expect(within(await screen.findByRole('menu')).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['app.settings', 'settings.plus.signOut']);
   cleanup();
   renderMenu(withImage, undefined);
   expect(document.querySelector('img')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'test@example.invalid' }));
+  fireEvent.click(screen.getByRole('button', { name: 'test' }));
   expect(within(await screen.findByRole('menu')).queryByRole('menuitem', { name: 'app.frame.avatar.change' })).toBeNull();
 });
 
 test('no image yet (version null) keeps the initial and still offers the row', async () => {
   renderMenu({ ...signedIn, uid: 'u1', avatarVersion: null }, actions());
-  const badge = screen.getByRole('button', { name: 'test@example.invalid' });
+  const badge = screen.getByRole('button', { name: 'test' });
   expect(badge.querySelector('img')).toBeNull();
   fireEvent.click(badge);
   expect(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'app.frame.avatar.change' })).toBeTruthy();
@@ -123,7 +123,7 @@ test('inside the phone app the badge and the account sheet show the image read t
   };
   mobileRemote({ ...mobileIn, avatarVersion: 3, googlePhoto: false }, avatar);
   renderMenu({ available: true, connected: false, email: '', operator: false });
-  const badge = await screen.findByRole('button', { name: 'test@example.invalid' });
+  const badge = await screen.findByRole('button', { name: 'test' });
   await waitFor(() => expect(badge.querySelector('img')?.getAttribute('src')).toBe('data:image/webp;base64,V3'));
   expect(avatar.image).toHaveBeenCalledWith(3);
   fireEvent.click(badge);
@@ -144,7 +144,7 @@ test('inside the phone app the badge and the account sheet show the image read t
 test('inside the phone app an older shell (no avatar bridge) or an older Plus (no avatarVersion) keeps the initial and offers nothing', async () => {
   mobileRemote({ ...mobileIn, avatarVersion: 3 });
   const first = renderMenu({ available: true, connected: false, email: '', operator: false });
-  const badge = await screen.findByRole('button', { name: 'test@example.invalid' });
+  const badge = await screen.findByRole('button', { name: 'test' });
   expect(badge.querySelector('img')).toBeNull();
   fireEvent.click(badge);
   expect(within(await screen.findByRole('menu')).queryByRole('menuitem', { name: 'app.frame.avatar.change' })).toBeNull();
@@ -153,7 +153,7 @@ test('inside the phone app an older shell (no avatar bridge) or an older Plus (n
   const image = vi.fn(async () => ({ src: 'data:image/webp;base64,V1' }));
   mobileRemote({ ...mobileIn }, { image, set: vi.fn(), google: vi.fn(), remove: vi.fn() });
   renderMenu({ available: true, connected: false, email: '', operator: false });
-  fireEvent.click(await screen.findByRole('button', { name: 'test@example.invalid' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'test' }));
   expect(within(await screen.findByRole('menu')).queryByRole('menuitem', { name: 'app.frame.avatar.change' })).toBeNull();
   expect(image).not.toHaveBeenCalled();
 });

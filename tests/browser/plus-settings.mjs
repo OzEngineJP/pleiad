@@ -77,6 +77,7 @@ try {
     await page.emulateMedia({ colorScheme: 'dark' });
     await shot(page, `${name}-dark-1280`);
     await page.setViewportSize({ width: 360, height: 1000 });
+    await page.emulateMedia({ colorScheme: 'light' });
     await shot(page, `${name}-light-360`);
     await page.emulateMedia({ colorScheme: 'dark' });
     await shot(page, `${name}-dark-360`);
@@ -213,6 +214,45 @@ try {
     (await workspaceText(page)).includes('今月の利用')
     && await page.locator('#plusWorkspaceMembers, #plusWorkspaceAdmin').count() === 0, await workspaceText(page));
   await shots(page, 'workspace-personal');
+
+  // ---- 5b. 表示名: 名前を変えられる Plus なら、画像の隣に「名前を変える」。名前はメールにせず、空にすると初期値（Google のアカウント名）に戻る ----
+  await openPlus();
+  await signOut();
+  plus.state.googleNames = { 'user-1': '山田 花子' };
+  await signInAs({ ...PLUS_ACCOUNT, displayName: '山田 花子', displayNameEditable: true, avatarVersion: null });
+  {
+    const row = page.locator('#plusAccountRow');
+    const change = row.getByRole('button', { name: '名前を変える' });
+    await change.waitFor();
+    const rowName = () => row.locator('.rm-nm').innerText();
+    ok('表示名: 行の名前は Google のアカウント名で、メールは下の行（識別として）', await rowName() === '山田 花子' && (await row.innerText()).includes('user@example.com'));
+    ok('表示名: 列の丸の名前もメールでなく名前', await page.locator('#sideAvatar').getAttribute('aria-label') === '山田 花子');
+    await shots(page, 'name');
+    const dialog = page.getByRole('dialog', { name: '表示名を変える' });
+    const field = dialog.getByRole('textbox', { name: '表示名' });
+    const save = dialog.getByRole('button', { name: '保存' });
+    await change.click();
+    await dialog.waitFor();
+    ok('表示名: 今の名前を入れて開く', await field.inputValue() === '山田 花子');
+    await field.fill('はなこ');
+    await shots(page, 'name-dialog');
+    await save.click();
+    await dialog.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.querySelector('#plusAccountRow .rm-nm')?.textContent === 'はなこ');
+    await page.waitForFunction(() => document.querySelector('#sideAvatar')?.getAttribute('aria-label') === 'はなこ');
+    ok('表示名: 保存すると Plus に残り、行と列の丸の名前が変わる', plus.state.accounts['user-1'].displayName === 'はなこ');
+    await change.click();
+    await dialog.waitFor();
+    await field.fill('あ'.repeat(41));
+    await dialog.getByText('40 文字', { exact: false }).waitFor();
+    ok('表示名: 41 文字は理由を出し、保存できない', await save.isDisabled());
+    await shots(page, 'name-too-long');
+    await field.fill('');
+    await save.click();
+    await dialog.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.querySelector('#plusAccountRow .rm-nm')?.textContent === '山田 花子');
+    ok('表示名: 空にして保存すると初期値（Google のアカウント名）に戻る', plus.state.accounts['user-1'].displayName === '山田 花子');
+  }
 
   // ---- 6. 上限に達した ----
   await openPlus();

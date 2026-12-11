@@ -421,7 +421,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       const available = Boolean(status && status.available !== false);
       const connected = available && Boolean(status.signedIn);
       const email = connected ? status.account?.email ?? status.email ?? '' : '';
-      // 表示名（GET /session の displayName）。無い・不正な値（古い Plus の応答）は持たず、表示はメールのまま
+      // 表示名（GET /session・GET /v1/account の displayName）。無い・不正な値（古い Plus の応答）は持たず、表示はメールの @ より前（personName）
       const displayName = connected ? validDisplayName(status.account?.displayName) : undefined;
       const operator = connected && (status.account?.operator === true || status.operator === true);
       const account = connected ? status.uid ?? email : null;

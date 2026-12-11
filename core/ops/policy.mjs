@@ -45,8 +45,8 @@ export const HUMAN_ONLY = Object.freeze({
     'claudeSdkInstall',
     // Pleiad Plus のログイン（外のブラウザー + ループバック + PKCE）とログアウト。アカウントの契約主体なので人だけ
     'plusBillingRefresh', 'plusSettingsLink', 'plusLogin', 'plusLoginCancel', 'plusLogout', 'chatGptConnection',
-    // Plus のアカウントのプロフィール画像（同じ組織の人に見える顔）。本人の見た目なので人だけ。リモートの窓（ペアリング済みの端末）からも変えられる
-    'plusAvatarSet', 'plusAvatarGoogle', 'plusAvatarDelete'], settings: ['claudeAccount', 'account'], ops: ['accounts.list', 'accounts.create', 'accounts.rename', 'accounts.remove', 'accounts.login', 'accounts.cancel', 'bots.setAccount', 'bots.routing', 'bots.setRouting', 'accounts.setConnectors', 'accounts.refreshConnectors'] },
+    // Plus のアカウントのプロフィール画像と表示名（同じ組織の人に見える顔と名前）。本人の見た目なので人だけ。リモートの窓（ペアリング済みの端末）からも変えられる
+    'plusAvatarSet', 'plusAvatarGoogle', 'plusAvatarDelete', 'plusProfileSet'], settings: ['claudeAccount', 'account'], ops: ['accounts.list', 'accounts.create', 'accounts.rename', 'accounts.remove', 'accounts.login', 'accounts.cancel', 'bots.setAccount', 'bots.routing', 'bots.setRouting', 'accounts.setConnectors', 'accounts.refreshConnectors'] },
   // 新しい会話の接続先の既定（会話の送り先を、人が確かめていない先へ黙って替えない）
   endpointDefault: { commands: ['compatEndpointDefault'], settings: [] },
   // リモートのペアリングと外に開く設定（端末の一覧を含む）

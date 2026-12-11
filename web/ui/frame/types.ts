@@ -106,13 +106,23 @@ export interface AvatarActions {
   remove: () => Promise<void>;
 }
 
+/**
+ * Plus のアカウントの表示名の口（web/plus-profile.mjs の desktopProfileActions）。デスクトップ版だけ（core の WS の plusProfileSet）。
+ * 失敗は ProfileError（code）で投げる。
+ */
+export interface ProfileActions {
+  /** 名前を変える。空・空白だけなら初期値（Google のアカウント名、無ければメールの @ より前）に戻す */
+  setName: (value: string) => Promise<void>;
+}
+
 export interface FrameState {
   nativeLists?: NativeLists;
   route: AppRoute;
   areas: readonly FrameArea[];
   settings: readonly SettingsEntry[];
   /**
-   * displayName: the name the person chose (or Plus's default). Absent for an older Plus; then the email is what the frame shows.
+   * displayName: the name the person chose (or Plus's default). Absent for an older Plus; then the frame shows the email's part
+   * before the @ (personName in web/plus-profile.mjs), never the whole address.
    * avatarVersion: the profile image's version (null: none). Absent when this Plus has no profile images; then no image entry shows.
    * googlePhoto: the sign-in carries a Google photo that can be copied.
    */

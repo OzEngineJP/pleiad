@@ -20,7 +20,7 @@ export type WorkspaceSwitcherState = {
   status: 'loading' | 'ready' | 'unavailable';
   current?: string;
   email?: string;
-  /** The name the person chose for the account, when the host knows it. The mark of the personal workspace uses it before the email. */
+  /** The name the person chose for the account, when the host knows it. The mark of the personal workspace uses it before the email's part before the @ (personName). */
   displayName?: string;
   items: WorkspaceItem[];
   /** The last switch did not go through. */

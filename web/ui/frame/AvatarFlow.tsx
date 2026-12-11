@@ -197,16 +197,17 @@ export function useAvatarFlow({ actions, name, src, t }: { actions: AvatarAction
 
 /**
  * 設定 › Pleiad Plus のアカウントの行の「画像を変える」（ファイル・Google の写真）と「削除」（画像があるときだけ）。
- * 画像の口が無い Plus・ログインしていないときは何も出さない。
+ * 画像の口が無い Plus・ログインしていないときは何も出さない。lead は同じ並びの先頭に置くもの（設定の行の「名前を変える」）。
  */
-export function AvatarControls({ actions, hasImage, googlePhoto, name, src, t }: {
-  actions: AvatarActions; hasImage: boolean; googlePhoto: boolean; name: string | undefined; src?: string; t: Translate;
+export function AvatarControls({ actions, hasImage, googlePhoto, name, src, lead, t }: {
+  actions: AvatarActions; hasImage: boolean; googlePhoto: boolean; name: string | undefined; src?: string; lead?: ReactNode; t: Translate;
 }) {
   const [trigger, setTrigger] = useState<HTMLElement | null>(null);
   const flow = useAvatarFlow({ actions, name, src, t });
   const items: MenuItem[] = [{ label: t('app.frame.avatar.chooseFile'), icon: <FileIcon />, onClick: flow.pickFile }];
   if (googlePhoto) items.push({ label: t('app.frame.avatar.useGoogle'), icon: <UserIcon />, disabled: flow.busy, onClick: flow.useGoogle });
   return <span className="avatar-controls">
+    {lead}
     <Button className="btn" data-fk="avatarChange" aria-haspopup="menu" aria-expanded={trigger !== null} onClick={event => setTrigger(event.currentTarget)}>
       <ImageIcon />{t('app.frame.avatar.changeShort')}<DownIcon />
     </Button>

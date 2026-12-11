@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent } from 'react';
 import { isComposingKey } from '../../keyboard.mjs';
+import { personName } from '../../plus-profile.mjs';
 import { onWorkspaceSwitch, workspaceSwitchSnapshot } from '../../workspace-switch-gate.mjs';
 import { Button } from '../components/Button';
 import { Popover } from '../components/Popover';
@@ -19,7 +20,7 @@ const retryDelays = [3_000, 10_000, 30_000];
 
 /** Plus が付けた名前（個人のものは「〈表示名〉's workspace」）。名前が空なら、個人のものだけアカウントの名前で埋める */
 const nameOf = (item: WorkspaceItem, account: string) => item.name || (item.kind === 'personal' ? account : '');
-/** 角丸の四角の頭文字。個人のものはアカウント（表示名、無ければメール）の、ほかはワークスペースの名前の 1 文字目 */
+/** 角丸の四角の頭文字。個人のものはアカウント（personName: 表示名、無ければメールの @ より前）の、ほかはワークスペースの名前の 1 文字目 */
 const initialOf = (item: WorkspaceItem, account: string) =>
   (Array.from(((item.kind === 'personal' ? account : '') || nameOf(item, account)).trim())[0] ?? '').toLocaleUpperCase();
 
@@ -93,7 +94,7 @@ function Switcher({ switcher, translate: t, notify, plusSections, onExternal }: 
   const sw = useSyncExternalStore(onWorkspaceSwitch, workspaceSwitchSnapshot);
   const current = state.items.find(item => item.id === state.current);
   if (state.status !== 'ready' || !current) return null;
-  const account = state.displayName || state.email || '';
+  const account = personName({ displayName: state.displayName, email: state.email });
   const going = sw.phase === 'asking' || sw.phase === 'loading' ? state.items.find(item => item.id === sw.to) : undefined;
   const mark = going ?? current;
   const shown = nameOf(current, account);

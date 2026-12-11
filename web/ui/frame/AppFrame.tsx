@@ -10,6 +10,7 @@ import { SettingsSectionJumpContext } from './PlusSettingsEntry';
 import { ScopedSection, ScopeRun, useScopeFolders, useScopePages } from './settings-scope';
 import { categoryOf, hasContract, registeredCategory, rowHidden, settingsNavPath } from './settings-categories';
 import { shortcutAria, shortcutLabel } from '../../keyboard.mjs';
+import { personName } from '../../plus-profile.mjs';
 import { Button } from '../components/Button';
 import { TabList, TabPanel } from '../components/Tabs';
 import { useShownMotion } from '../components/useShownMotion';
@@ -362,7 +363,7 @@ export function AppFrame(props: AppFrameProps) {
   const settings = [...props.settings, ...desktopEntries.filter(entry => !props.settings.some(setting => setting.id === entry.id))];
   const workspaceEntrySub = settings.find(entry => entry.id === 'plus-workspace' && entry.contract)?.sub;
   const workspaceName = currentWorkspace
-    ? (currentWorkspace.name || (currentWorkspace.kind === 'personal' ? (workspaceState.displayName || workspaceState.email || '') : ''))
+    ? (currentWorkspace.name || (currentWorkspace.kind === 'personal' ? personName({ displayName: workspaceState.displayName, email: workspaceState.email }) : ''))
     : workspaceEntrySub;
   // 設定の左の列の下の段の見出し。個人は「個人」（アカウントの名前は上の段の「アカウント」と紛れる）。ページの上の帯は workspaceName のまま
   const navWorkspaceName = currentWorkspace?.kind === 'personal' ? props.translate('settings.remote.workspaces.personal') : workspaceName;
