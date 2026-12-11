@@ -139,8 +139,9 @@ export function reactionTools({ pick, more }) {
 
 // ---------------------------------------------------------------- 右クリック・キーボード
 
-// 今までのメニュー（ブラウザーの、リンク・ファイル・コードなどの）を優先する場所
-const OWN_MENU = 'a, [data-file-path], [data-file-menu], pre, code, .code-block, img, input, textarea, select, summary, .tc-details, .table-wrap';
+// 今までのメニュー（ブラウザーの、リンク・ファイル・コードなどの）を優先する場所。引用カードの本文（.ref-body）は字を選べるので、
+// 長押し・右クリックはブラウザーのメニュー（投稿のメニューは、本文の外と ⋮ から出す）
+const OWN_MENU = 'a, [data-file-path], [data-file-menu], pre, code, .code-block, img, input, textarea, select, summary, .tc-details, .table-wrap, .ref-body';
 // 押しても縮めない所（道具・リアクション・発言のカード。押せば別のことが起きる）
 const PRESS_SKIP = 'button, .more-btn, .msg-ref, .reactions, [contenteditable="true"]';
 

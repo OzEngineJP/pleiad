@@ -26,9 +26,10 @@
   .post,.m[data-role]{transition:transform var(--dur) var(--ease-out),background-color var(--dur-fast) var(--ease-out),box-shadow var(--dur-fast) var(--ease-out)}
   .post.pressing,.m[data-role].pressing{background:var(--surface-sel);transform:scale(.98);transition-duration:350ms,var(--dur-fast),var(--dur-fast)}
   .m[data-role].pressing{border-radius:var(--r-s);box-shadow:0 0 0 6px var(--surface-sel)}
-  /* 長押しはメニュー。文字の選択と OS の吹き出しを出さない（コード・入力欄は今のまま選べる） */
+  /* 長押しはメニュー。文字の選択と OS の吹き出しを出さない（コード・入力欄は今のまま選べる。引用カードの本文 .ref-body は長押しで字を選べる。
+     投稿のメニューは、本文の外と ⋮ から出す） */
   .post,.m[data-role]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
-  :is(.post,.m[data-role]) :is(pre,code,input,textarea,[contenteditable="true"]){-webkit-touch-callout:default;-webkit-user-select:text;user-select:text}
+  :is(.post,.m[data-role]) :is(pre,code,input,textarea,[contenteditable="true"],.ref-body){-webkit-touch-callout:default;-webkit-user-select:text;user-select:text}
 }
 @media (hover:none),(max-width:700px){
   .post.menu-open,.m[data-role].menu-open{background:var(--surface-sel)}

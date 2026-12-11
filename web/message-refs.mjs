@@ -42,6 +42,8 @@ const LOCAL_HOST = 'local';
 const PEEK_BLOCKS = 6;
 /** 1 段に持つ字数 */
 const PEEK_CHARS = 280;
+/** ページのカードに持つ本文の字数（続きは上のリンクでページを開く） */
+const PAGE_BODY_CHARS = 4_000;
 /** カードの右の小さな画像に読む添付の大きさの上限（バイト）。大きな写真は読まず、画像の無いカードにする */
 const THUMB_MAX_BYTES = 1_500_000;
 /** base64 の字数とバイト数の比（4 字で 3 バイト） */
@@ -369,6 +371,196 @@ function firstImage(blocks, attachments) {
   return null;
 }
 
+/** blocks の中の、カードの本文に出せる画像の添付の id（出現順・重複なし） */
+function imageIdsIn(blocks, attachments) {
+  const ids = [];
+  const walk = (items) => {
+    for (const block of items ?? []) {
+      if (usableImage(block, attachments) && !ids.includes(block.attrs.attachmentId)) ids.push(block.attrs.attachmentId);
+      if (Array.isArray(block?.content)) walk(block.content.filter((b) => b?.type !== 'text'));
+    }
+  };
+  walk(blocks);
+  return ids;
+}
+
+const INLINE_BLOCKS = new Set(['paragraph', 'heading', 'checklistItem', 'codeBlock', 'mermaid', 'toggleTitle']);
+const ATOMIC_BLOCKS = new Set(['horizontalRule', 'childPage', 'databaseView', 'image', 'file', 'notetaker']);
+
+/**
+ * ページの本文を、カードに持てる 4,000 字までのブロックの写しにする。字は block の構造のまま（描く側が会話と同じ .md-content に寄せる）。
+ * 途中で切ったときは truncated。構造の写しなので、元のページを変えてもこちらは勝手に変わらない
+ */
+export function pageBody(doc, maxChars = PAGE_BODY_CHARS) {
+  let left = Math.max(0, Math.trunc(maxChars) || 0);
+  let truncated = false;
+  const inline = (nodes) => {
+    const out = [];
+    for (const node of nodes ?? []) {
+      if (truncated) break;
+      if (node?.type === 'hardBreak') {
+        if (left <= 0) { truncated = true; break; }
+        left -= 1;
+        out.push({ type: 'hardBreak' });
+        continue;
+      }
+      if (node?.type !== 'text') continue;
+      const value = String(node.text ?? '');
+      if (!value) continue;
+      if (value.length > left) {
+        if (left > 0) out.push({ ...node, text: `${value.slice(0, Math.max(0, left - 1))}…` });
+        left = 0;
+        truncated = true;
+        break;
+      }
+      left -= value.length;
+      out.push({ ...node, text: value });
+    }
+    return out;
+  };
+  const copy = (block) => {
+    if (!block || truncated) return null;
+    const type = block.type;
+    const attrs = { ...(block.attrs ?? {}) };
+    if (INLINE_BLOCKS.has(type)) {
+      const content = inline(block.content);
+      if (!content.length && type !== 'codeBlock' && type !== 'mermaid') return null;
+      return { ...block, attrs, content };
+    }
+    if (type === 'markdownTable') {
+      const cost = (attrs.header ?? []).join('').length + (attrs.rows ?? []).flat().join('').length;
+      if (cost > left) { truncated = true; return null; }
+      left -= cost;
+      return { ...block, attrs, content: [] };
+    }
+    if (ATOMIC_BLOCKS.has(type)) {
+      if (left <= 0) { truncated = true; return null; }
+      left -= 1;
+      return { ...block, attrs, content: [] };
+    }
+    if (Array.isArray(block.content)) {
+      const content = [];
+      for (const child of block.content) {
+        const item = copy(child);
+        if (item) content.push(item);
+        if (truncated) break;
+      }
+      return content.length ? { ...block, attrs, content } : null;
+    }
+    if (left <= 0) { truncated = true; return null; }
+    left -= 1;
+    return { ...block, attrs, content: [] };
+  };
+  const blocks = [];
+  for (const block of doc?.blocks ?? []) {
+    const item = copy(block);
+    if (item) blocks.push(item);
+    if (truncated) break;
+  }
+  return { blocks, truncated };
+}
+
+// ---------------------------------------------------------------- 本文を Markdown に（カードは会話の本文と同じ描き方で出す）
+
+const escapeMd = (text) => String(text ?? '').replace(/[\\`*_[\]]/g, '\\$&');
+
+/** 字の断片を Markdown の行内の書き方に。リンクは [字](住所)、太字・斜体・取消し・コードは記号。下線・メンションは記号の無い字のまま */
+function inlineMarkdown(nodes) {
+  let out = '';
+  for (const node of nodes ?? []) {
+    if (node?.type === 'hardBreak') { out += '  \n'; continue; }
+    if (node?.type !== 'text') continue;
+    let text = escapeMd(node.text);
+    if (!text) continue;
+    const marks = node.marks ?? [];
+    if (marks.some((m) => m.type === 'code')) text = `\`${text}\``;
+    if (marks.some((m) => m.type === 'bold' || m.type === 'strong')) text = `**${text}**`;
+    if (marks.some((m) => m.type === 'italic' || m.type === 'em')) text = `*${text}*`;
+    if (marks.some((m) => m.type === 'strike')) text = `~~${text}~~`;
+    const link = marks.find((m) => m.type === 'link' && m.attrs?.href);
+    if (link) {
+      const href = String(link.attrs.href);
+      text = `[${text}](${/[\s()]/.test(href) ? `<${href}>` : href})`;
+    }
+    out += text;
+  }
+  return out;
+}
+
+function listMarkdown(block, ordered, depth) {
+  const pad = '  '.repeat(depth);
+  const lines = [];
+  let n = Number(block.attrs?.start) || 1;
+  for (const item of block.content ?? []) {
+    if (item?.type !== 'listItem') continue;
+    let first = true;
+    for (const child of item.content ?? []) {
+      if (child?.type === 'bulletList') lines.push(listMarkdown(child, false, depth + 1));
+      else if (child?.type === 'orderedList') lines.push(listMarkdown(child, true, depth + 1));
+      else {
+        const text = inlineMarkdown(child?.content);
+        if (first) { lines.push(`${pad}${ordered ? `${n++}.` : '-'} ${text}`); first = false; }
+        else if (text) lines.push(`${pad}  ${text}`);
+      }
+    }
+    if (first) lines.push(`${pad}${ordered ? `${n++}.` : '-'}`);
+  }
+  return lines.join('\n');
+}
+
+const tableCell = (text) => String(text ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
+
+/** ブロック 1 つを Markdown に。表はパイプの表、コードはフェンス（mermaid は言語 mermaid。会話の本文と同じ描き方になる） */
+function blockMarkdown(block) {
+  const type = block?.type;
+  const attrs = block?.attrs ?? {};
+  if (type === 'paragraph') return inlineMarkdown(block.content);
+  if (type === 'heading') return `${'#'.repeat(Math.min(6, Math.max(1, Number(attrs.level) || 1)))} ${inlineMarkdown(block.content)}`;
+  if (type === 'checklistItem') return `- [${attrs.checked ? 'x' : ' '}] ${inlineMarkdown(block.content)}`;
+  if (type === 'bulletList') return listMarkdown(block, false, 0);
+  if (type === 'orderedList') return listMarkdown(block, true, 0);
+  if (type === 'blockquote') {
+    const inner = (block.content ?? []).map(blockMarkdown).filter(Boolean).join('\n\n');
+    return inner.split('\n').map((line) => `> ${line}`).join('\n');
+  }
+  if (type === 'toggleTitle') return `**${inlineMarkdown(block.content)}**`;
+  if (type === 'pageToggle' || type === 'pageCallout') {
+    return (block.content ?? []).map(blockMarkdown).filter(Boolean).join('\n\n');
+  }
+  if (type === 'codeBlock') return `\`\`\`${attrs.language ?? ''}\n${plainOf(block.content)}\n\`\`\``;
+  if (type === 'mermaid') return `\`\`\`mermaid\n${plainOf(block.content)}\n\`\`\``;
+  if (type === 'horizontalRule') return '---';
+  if (type === 'markdownTable') {
+    const head = (attrs.header ?? []).map(tableCell);
+    const rows = (attrs.rows ?? []).map((row) => `| ${row.map(tableCell).join(' | ')} |`);
+    return [`| ${head.join(' | ')} |`, `| ${head.map(() => '---').join(' | ')} |`, ...rows].join('\n');
+  }
+  // image は描く側が元の位置に挟む。file・childPage・databaseView・notetaker はカードでは出さない（続きはページで見る）
+  return '';
+}
+
+function plainOf(nodes) {
+  return (nodes ?? []).map((node) => (node?.type === 'text' ? String(node.text ?? '') : node?.type === 'hardBreak' ? '\n' : '')).join('');
+}
+
+/**
+ * ページの本文（pageBody の写し）を、会話の本文と同じ Markdown 1 本に。連続するチェックの項目は 1 つの箇条書きに並べる
+ *（描く側で ✓ / ○ の印になる）。カードの描きは、この Markdown を renderAssistantMarkdown に通す（会話と同じ描き方）
+ */
+export function blocksToMarkdown(blocks) {
+  const chunks = [];
+  let checks = [];
+  const flush = () => { if (checks.length) { chunks.push(checks.join('\n')); checks = []; } };
+  for (const block of blocks ?? []) {
+    if (block?.type === 'checklistItem') { checks.push(blockMarkdown(block)); continue; }
+    flush();
+    const md = blockMarkdown(block);
+    if (md) chunks.push(md);
+  }
+  flush();
+  return chunks.join('\n\n');
+}
+
 /**
  * ページの頭に出す本文（最初の数段）と、右に出す最初の画像の添付の id。
  * peek: { kind: 'h' | 'p' | 'check', text, checked? } と { kind: 'ul' | 'ol', items, start? } の並び（空の段は飛ばす）
@@ -439,11 +631,16 @@ async function readPageRef(ref) {
     const kind = doc.kind === 'database' || doc.kind === 'row' ? doc.kind : 'page';
     // データベースは頭の行だけ（本文は表で、カードの数行には収まらない）
     const { peek, imageId } = kind === 'database' ? { peek: [], imageId: null } : pagePeek(doc);
+    const body = kind === 'database' ? { blocks: [], truncated: false } : pageBody(doc);
     const name = String(doc.title ?? '').trim()
       || t(kind === 'database' ? 'workspacePages.database.untitled' : 'workspacePages.actions.untitled');
+    const ids = [...new Set([imageId, ...imageIdsIn(body.blocks, doc?.references?.attachments)].filter(Boolean))];
+    const loaded = new Map(await Promise.all(ids.map(async (id) => [id, await readThumb(at, id)])));
+    const images = Object.fromEntries([...loaded].filter(([, url]) => Boolean(url)));
     return {
       state: 'ok', page: true, kind, name, place, where,
-      peek, image: await readThumb(at, imageId), view: Boolean(ref.via),
+      peek, body: body.blocks, truncated: body.truncated, imageId,
+      image: imageId ? loaded.get(imageId) ?? null : null, images, view: Boolean(ref.via),
     };
   } catch (error) {
     const code = errorCode(error);

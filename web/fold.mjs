@@ -2,7 +2,7 @@
 //
 // 畳んだ間は、畳む側（rest）の頭だけを覗かせ、その字そのものを下へ薄くする（CSS の mask。.fold-fade は色を持たない押せる面）。
 // シェブロンは本文の下の自分の行に置き（字は出さない）、開くと rest が伸び（240ms）、同じ行のまま上向きになる。閉じた側の高さは
-// CSS（.fold-rest の max-height と --fold-peek）が持つので、ここで測るのは開閉の間だけ。畳んだ部分は inert。
+// CSS（.fold-rest の max-height と --fold-peek）が持つので、ここで測るのは開閉の間だけ。畳んだ部分は既定で inert（選べる引用カードは inert: false）。
 import { reducedMotion as reduced } from './motion.mjs';
 let seq = 0;
 
@@ -15,11 +15,11 @@ const scrollerOf = (node) => {
 };
 
 /** Attach the fold geometry to the existing text, before history restores its view state. */
-export function mountFold(host, rest, { measure = false } = {}) {
+export function mountFold(host, rest, { measure = false, inert = true } = {}) {
   host.classList.add('fold');
   rest.classList.add('fold-rest');
   rest.id ||= `fold-${++seq}`;
-  rest.inert = true;
+  rest.inert = inert;
 
   let button, opened = false, done = null, observer, frame;
   const listeners = new Set();
@@ -54,7 +54,7 @@ export function mountFold(host, rest, { measure = false } = {}) {
       done = (e) => { if (e.propertyName === 'max-height') { rest.removeEventListener('transitionend', done); settle(); } };
       rest.addEventListener('transitionend', done);
     } else {
-      rest.inert = true;
+      rest.inert = inert;
       if (still) { rest.style.maxHeight = ''; return; }
       rest.style.maxHeight = `${rest.scrollHeight}px`;
       void rest.offsetHeight;   // 今の高さから閉じた高さへ動かすための基準
@@ -62,6 +62,10 @@ export function mountFold(host, rest, { measure = false } = {}) {
       rest.style.maxHeight = '';
     }
   };
+  // inert にしない畳み（引用カード）では、隠れた中のリンクに Tab で来たとき、動かさず開いて見せる
+  const reveal = () => { if (!opened) apply(true, false); };
+  rest.addEventListener('focusin', reveal);
+
   const control = {
     open: (animate = true) => apply(true, animate),
     close: () => apply(false, true),
@@ -77,6 +81,7 @@ export function mountFold(host, rest, { measure = false } = {}) {
       if (frame != null) cancelAnimationFrame(frame);
       listeners.clear();
       observer?.disconnect();
+      rest.removeEventListener('focusin', reveal);
       if (done) rest.removeEventListener('transitionend', done);
       rest.style.maxHeight = '';
       rest.inert = false;
@@ -92,7 +97,7 @@ export function mountFold(host, rest, { measure = false } = {}) {
       if (opened || !rest.isConnected || !rest.clientHeight) return;
       const needed = rest.scrollHeight > rest.clientHeight + 1;
       host.classList.toggle('fold-fit', !needed);
-      rest.inert = needed;
+      rest.inert = needed && inert;
     };
     observer = new ResizeObserver(fits);
     observer.observe(rest);
