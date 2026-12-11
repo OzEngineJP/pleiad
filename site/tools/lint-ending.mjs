@@ -22,8 +22,8 @@ const JA = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/;
 const MARU = /。[」』）)]*$/;
 // 長いものから当てる（「まで」を「で」と報告しない）
 const PARTICLES = ["から", "まで", "より", "で", "に", "を", "へ", "と", "も", "は", "が", "の", "や"];
-// 助詞と同じ字で終わるが、助詞ではない語（名詞の「こと」「もの」、副詞の「もっと」「ずっと」など）
-const NOT_PARTICLE = /(?:こと|もの|あと|もと|ひと|そと|っと)$/;
+// 助詞と同じ字で終わるが、助詞ではない語（名詞の「こと」「困りごと」「もの」、副詞の「もっと」「ずっと」など）
+const NOT_PARTICLE = /(?:こと|ごと|もの|あと|もと|ひと|そと|っと)$/;
 const TEXT_ATTRS = ["content", "alt", "aria-label", "title", "placeholder"];
 // 塊の切れ目になる箱。ここに無い要素（span・a・b・code・br・img・svg など）は、親の塊の中の字としてつなげる
 const BLOCK = new Set(("address article aside blockquote body button caption dd details dialog div dl dt fieldset figcaption figure footer form " +
