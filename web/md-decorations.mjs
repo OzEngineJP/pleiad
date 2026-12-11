@@ -15,6 +15,21 @@ export function loadHostMedia(root, scope = {}) {
 }
 
 /**
+ * ページのカードの本文の中の画像の置き場（img[data-ref-image]）に、読めた画像（data: の URL）を入れる。
+ * 読めなかった（null）置き場は消す。まだ読んでいないもの（images に無い）は置き場のまま残す
+ * @param {ParentNode} root @param {Record<string, string | null>} images 添付の id ごとの data: の URL
+ */
+export function paintPageImages(root, images) {
+  for (const img of root.querySelectorAll('img[data-ref-image]')) {
+    const id = img.dataset.refImage ?? '';
+    if (!(id in images)) continue;
+    const image = images[id];
+    if (!image) { img.closest('.ref-inimg')?.remove(); continue; }
+    if (img.getAttribute('src') !== image) img.setAttribute('src', image);
+  }
+}
+
+/**
  * node の中身を Markdown・添付の HTML にする。ほかのホストの会話の画像は、手元へ取りに行かせずに、そのホストから読む。
  * 手元（ホスト 1 つ・手元の会話）はこれまでどおり innerHTML に入れるだけ
  * @param {Element} node @param {string} html @param {{ hostId?: string|null, sessionId?: string|null }} [scope]

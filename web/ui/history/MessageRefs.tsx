@@ -14,10 +14,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { hostOf, registerRefPreview, subscribeWaits, toggleRefDetail, waitsSnapshot } from '../composer/waits-hub.mjs';
 import type { MountRoot } from '../entry';
-import { blocksToMarkdown, cachedMessageRef, knownPlace, pagePlaceOf, parseMessageLink, resolveMessageRef, resolvePageImage, resolvePlace, shortAddress, whenText } from '../../message-refs.mjs';
-import { markdownPlainLine, renderAssistantMarkdown } from '../../render.mjs';
-import { paintChecklist } from '../../md-decorations.mjs';
-import { paintQuoteBody } from '../../quote-body.mjs';
+import { cachedMessageRef, knownPlace, pagePlaceOf, parseMessageLink, resolveMessageRef, resolvePageImage, resolvePlace, shortAddress, whenText } from '../../message-refs.mjs';
+import { markdownPlainLine } from '../../render.mjs';
+import { paintPageImages } from '../../md-decorations.mjs';
+import { paintPageBody, paintQuoteBody } from '../../quote-body.mjs';
 import { mountFold } from '../../fold.mjs';
 import { botIcon as botIconNode } from '../../channels/bot-icon.mjs';
 import { cloudIcon, fileIcon, imageIcon, linkIcon, monitorIcon, openInBrowserIcon, tableIcon, trashIcon, visualizeIcon } from '../../icons.mjs';
@@ -362,9 +362,6 @@ function PageLoadingCard({ target, box }: { target: Ref; box?: (el: HTMLDivEleme
   </div>;
 }
 
-const HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-const escapeAttr = (text: unknown) => String(text ?? '').replace(/[&<>"']/g, (c) => HTML_ESCAPES[c] ?? c);
-
 /**
  * ページの本文。ブロックを会話と同じ Markdown に直して同じ描き方（renderAssistantMarkdown。表・コード・✓/○ のチェックも同じ）で描く。
  * 画像は本文の中の元の位置に .ref-inimg で挟む（畳んだ間は高さ 0。開くと右の小さな画像と入れ替わる）。
@@ -405,39 +402,11 @@ function PageBody({ value, foldKey, target }: { value: RefValue; foldKey: () => 
   }, [revealed, target, value, baseImages]);
 
   useLayoutEffect(() => {
-    const node = body.current;
-    if (!node) return;
-    let html = '';
-    let run: Loose[] = [];
-    const flush = () => {
-      if (!run.length) return;
-      html += renderAssistantMarkdown(blocksToMarkdown(run), []);
-      run = [];
-    };
-    const inlineIds = new Set(value.imageIds ?? []);
-    for (const block of value.body ?? []) {
-      const id = block?.type === 'image' ? block?.attrs?.attachmentId : null;
-      if (!id || !inlineIds.has(id)) { run.push(block); continue; }
-      flush();
-      const image = baseImages[id];
-      const src = image ? ` src="${escapeAttr(image)}"` : '';
-      html += `<div class="ref-inimg"><div class="ref-inimg-in"><img data-ref-image="${escapeAttr(id)}"${src} alt="${escapeAttr(block?.attrs?.alt)}"></div></div>`;
-    }
-    flush();
-    node.innerHTML = html;
-    paintChecklist(node);
+    if (body.current) paintPageBody(body.current, value, baseImages);
   }, [value, baseImages]);
 
   useLayoutEffect(() => {
-    const node = body.current;
-    if (!node) return;
-    for (const img of node.querySelectorAll<HTMLImageElement>('img[data-ref-image]')) {
-      const id = img.dataset.refImage ?? '';
-      if (!(id in images)) continue;
-      const image = images[id];
-      if (!image) { img.closest('.ref-inimg')?.remove(); continue; }
-      if (img.getAttribute('src') !== image) img.setAttribute('src', image);
-    }
+    if (body.current) paintPageImages(body.current, images);
   }, [images, value]);
 
   return <RefFold foldKey={foldKey} onRevealChange={reveal}><div ref={body} className="ref-body md-content" /></RefFold>;
