@@ -71,12 +71,15 @@ function arm(body, event, open) {
     if (String(window.getSelection?.() ?? '')) return;
     open();
   };
+  // 長押し（web/long-press.mjs・Android の OS の長押し）で contextmenu が来たら、投稿のメニューが開くので、離しても開かない
   const disarm = () => {
     window.removeEventListener('pointerup', release, true);
     window.removeEventListener('pointercancel', disarm, true);
+    window.removeEventListener('contextmenu', disarm, true);
   };
   window.addEventListener('pointerup', release, true);
   window.addEventListener('pointercancel', disarm, true);
+  window.addEventListener('contextmenu', disarm, true);
 }
 
 /**

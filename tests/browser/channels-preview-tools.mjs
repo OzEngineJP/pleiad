@@ -84,6 +84,23 @@ try {
     await backToFeed();
   }
 
+  // ---- ① 押している間に contextmenu が来たら（指の長押しで投稿のメニューが開く）、離しても開かない
+  {
+    const p = await fadePoint(a);
+    await page.evaluate(() => {
+      window.__menus = 0;
+      window.addEventListener('contextmenu', () => { window.__menus += 1; }, { once: true });
+    });
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: p.x, y: p.y }] });
+    await page.waitForFunction(() => window.__menus > 0);   // web/long-press.mjs が contextmenu を起こす
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(SETTLE_MS);
+    assert.equal(await hash(), feedHash, '長押しで contextmenu が来たら、離してもスレッドを開かない');
+    await page.keyboard.press('Escape');
+    await cdp.detach();
+  }
+
   // ---- ① 字をなぞって選んだときは開かない
   {
     await body(a).scrollIntoViewIfNeeded();
