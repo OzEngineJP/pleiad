@@ -162,7 +162,7 @@ import { createDefaultPlace } from './plus/default-place.mjs';
 import { canAnswerCard, createCardRoster } from './approval-answerers.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { createPlusAvatar, serveAvatar } from './plus/avatar.mjs';
-import { createOrgRoles } from './plus/org-roles.mjs';
+import { createOrgRoles, orgRosterReader } from './plus/org-roles.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
 import { createIdTokenVerifier } from './plus/verify.mjs';
 import { createTicketIssuer, createTicketVerifier } from './plus/tickets.mjs';
@@ -7234,7 +7234,8 @@ const opsActorIsNonOwner = async (actor, workspaceId) => {
     cloudRuntime.tenantId?.toLowerCase() === String(workspaceId).toLowerCase()));
 };
 // 組織の役割（Plus の名簿）。bot の作成・設定・削除を組織の owner・admin だけにする（docs/specs/remote-relay.md）
-const orgRoles = createOrgRoles({ request: (method, p) => plusSession.client.request(method, p) });
+// 組織のクラウドのホストはホストの資格情報で、PC はオーナーのサインインで名簿を読む（core/plus/org-roles.mjs の orgRosterReader）
+const orgRoles = createOrgRoles({ readRoster: orgRosterReader(cloudRuntime, (...args) => plusSession.client.request(...args)) });
 plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') orgRoles.clear(); });
 // 操作の主体が組織の owner・admin か。メンバーのターンの AI はターンを始めた人、ほか（持ち主のターンの AI・CLI・HTTP）はホストのオーナーの役割で見る。
 // メンバーのターンで始めた人が分からない・会話の組織と違うときと、Plus にサインインしていない（名簿を読めない）ときは断る側

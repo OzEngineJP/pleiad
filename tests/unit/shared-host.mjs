@@ -39,7 +39,7 @@ import {
 } from '../../core/remote/shared-host.mjs';
 import { browserAccess, browserCommandTarget, browserHttpResource, browserWorkspaceKey, takeBrowserScope, BROWSER_SCOPE_HEADER } from '../../core/remote/browser-workspace.mjs';
 import { createFixedScopeNarrow, createOpsNarrow, firstOutsideSession, namedSessions, isHostWideWriteOp, isBotManageOp } from '../../core/ops/workspace-scope.mjs';
-import { createOrgRoles, ORG_ROLE_TTL_MS } from '../../core/plus/org-roles.mjs';
+import { createOrgRoles, orgRosterReader, ORG_ROLE_TTL_MS } from '../../core/plus/org-roles.mjs';
 import { REASONS as UI_INTERRUPT_REASONS } from '../../web/interrupt.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -587,11 +587,11 @@ export default async function (t) {
       const calls = [];
       let body = { members: [{ uid: MEMBER, role: 'member' }, { uid: 'user-admin', role: 'admin' }, { uid: 'user-org-owner', role: 'owner' }] };
       let fail = null;
-      const orgRoles = createOrgRoles({ now: () => clock, request: async (method, p) => {
+      const orgRoles = createOrgRoles({ now: () => clock, readRoster: orgRosterReader({}, async (method, p) => {
         calls.push(`${method} ${p}`);
         if (fail) throw fail;
         return body;
-      } });
+      }) });
       t.ok('B1-2 名簿: owner・admin は bot を管理でき、member・名簿に居ない人はできない',
         await orgRoles.canManageBots(TENANT, 'user-admin') && await orgRoles.canManageBots(TENANT, 'user-org-owner')
         && !(await orgRoles.canManageBots(TENANT, MEMBER)) && !(await orgRoles.canManageBots(TENANT, 'user-stranger')));
@@ -612,6 +612,44 @@ export default async function (t) {
       t.ok('B1-2 名簿: 組織の id・uid の形が違えば読まずに null',
         (await orgRoles.roleOf('../x', MEMBER)) === null && (await orgRoles.roleOf(TENANT, '')) === null && (await orgRoles.roleOf(null, MEMBER)) === null
         && calls.length === before + 1);
+    }
+
+    // (d1c) 組織のクラウドのホストの名簿: 人のサインインではなく、ホストの資格情報で POST /v1/cloud-runtime/directory を読む
+    {
+      const CLOUD_TENANT = '11111111-2222-4333-8444-555555555555';
+      const runtime = { tenantId: CLOUD_TENANT, cloudHostId: '66666666-7777-4888-8999-aaaaaaaaaaaa', generation: 3, token: 'runtime-token-gen3' };
+      const calls = [];
+      let reply = { tenantId: CLOUD_TENANT, members: [{ uid: 'user-admin', role: 'admin' }, { uid: MEMBER, role: 'member' }] };
+      const orgRoles = createOrgRoles({ readRoster: orgRosterReader(runtime, async (method, p, opts) => {
+        calls.push({ method, p, opts });
+        if (reply instanceof Error) throw reply;
+        return reply;
+      }) });
+      t.ok('クラウドの名簿: ホストの資格情報（Bearer）と { tenantId, cloudHostId, generation } で読み、人のサインインを付けない',
+        await orgRoles.canManageBots(CLOUD_TENANT, 'user-admin') && !(await orgRoles.canManageBots(CLOUD_TENANT, MEMBER))
+        && calls.length === 1 && calls[0].method === 'POST' && calls[0].p === '/v1/cloud-runtime/directory'
+        && calls[0].opts.auth === false && calls[0].opts.headers.authorization === 'Bearer runtime-token-gen3'
+        && JSON.stringify(calls[0].opts.body) === JSON.stringify({ tenantId: CLOUD_TENANT, cloudHostId: runtime.cloudHostId, generation: 3 }),
+        JSON.stringify(calls));
+      t.ok('クラウドの名簿: ほかの組織は Plus を呼ばずに null',
+        (await orgRoles.roleOf(TENANT, 'user-admin')) === null && calls.length === 1, String(calls.length));
+      orgRoles.clear();
+      reply = Object.assign(new Error('unauthorized'), { status: 401 });
+      t.ok('クラウドの名簿: 401（失効・世代違い）は null', (await orgRoles.roleOf(CLOUD_TENANT, 'user-admin')) === null && calls.length === 2);
+      // 世代が替わったら、次の読みから新しい資格情報で呼ぶ（401 の結果は覚えていない）
+      Object.assign(runtime, { generation: 4, token: 'runtime-token-gen4' });
+      reply = { tenantId: CLOUD_TENANT, members: [{ uid: 'user-admin', role: 'owner' }] };
+      t.ok('クラウドの名簿: 401 は覚えず、世代が替わった後は新しい資格情報で読み直す',
+        (await orgRoles.roleOf(CLOUD_TENANT, 'user-admin')) === 'owner' && calls.length === 3
+        && calls[2].opts.headers.authorization === 'Bearer runtime-token-gen4' && calls[2].opts.body.generation === 4,
+        JSON.stringify(calls.at(-1)));
+      orgRoles.clear();
+      reply = Object.assign(new Error('forbidden'), { status: 403 });
+      t.ok('クラウドの名簿: 403 も null で覚えない', (await orgRoles.roleOf(CLOUD_TENANT, 'user-admin')) === null
+        && (await orgRoles.roleOf(CLOUD_TENANT, 'user-admin')) === null && calls.length === 5);
+      orgRoles.clear();
+      reply = { tenantId: TENANT, members: [{ uid: 'user-admin', role: 'owner' }] };
+      t.ok('クラウドの名簿: 返った名簿がほかの組織のものなら使わない', (await orgRoles.roleOf(CLOUD_TENANT, 'user-admin')) === null);
     }
 
     // (d2) 持ち物の関所（U-1-14 と混ぜた形）: メンバーの画面の一覧は選んでいる所だけ・オーナーは自分の PC の持ち物を断らない
