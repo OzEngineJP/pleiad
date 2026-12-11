@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { pagesCapabilities } from '../../core/plus/workspace-operations.mjs';
 import { knownBlockTypes as sharedKnownBlockTypes } from '../../core/workspace-data/document.mjs';
+import { restricted } from '../../web/ui/workspace-pages/database/capabilities';
 import { PageEditor, type EditorOptions } from '../../web/ui/workspace-pages/editor/PageEditor';
 import { hiddenReference, isKnownBlock, knownBlockTypes, type Block, type PageDocument, type References } from '../../web/ui/workspace-pages/model';
 import { createPagesStore } from '../../web/ui/workspace-pages/pages-store';
@@ -27,12 +29,14 @@ const page = { id: 'p1', parentId: null, position: 0, title: 'Page', kind: 'page
   createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' };
 
 /** A host that serves one page with the given body, and records what the screen asks it to write. */
-function mount(blocks: Block[], { readOnly = false, references, options = {} }: { readOnly?: boolean; references?: References; options?: EditorOptions } = {}) {
+function mount(blocks: Block[], { readOnly = false, references, options = {}, capabilities = async () => ({}) }: {
+  readOnly?: boolean; references?: References; options?: EditorOptions; capabilities?: () => Promise<unknown>;
+} = {}) {
   const doc = { ...page, blocks, ...(references && { references }) } as unknown as PageDocument;
   const open = vi.fn();
   const writes: Record<string, unknown>[][] = [];
   const request = vi.fn(async (operation: string, input: Record<string, unknown> = {}) => {
-    if (operation === 'capabilities') return {};
+    if (operation === 'capabilities') return capabilities();
     if (operation === 'getPage') return doc;
     if (operation === 'listPages') return [page];
     if (operation === 'listComments') return [];
@@ -216,4 +220,36 @@ test('a hidden card inside a container is drawn there, and a read-only page show
   const readOnly = mount([paragraph('a', 'first'), childPage('c', 'gone')], { readOnly: true, references });
   expect(within(blockOf(readOnly.container, 'c')).getByText(hiddenLabels.page)).toBeTruthy();
   expect(handles(readOnly.container)).toHaveLength(0);
+});
+
+// The notetaker entry of the "/" menu follows the host's capabilities.blocks like every other block
+const notetakerLabel = 'workspacePages.notetaker.title';
+async function openBlockMenu(view: ReturnType<typeof mount>) {
+  fireEvent.click(view.getByLabelText('workspacePages.editor.addBlock'));
+  return within(await view.findByRole('listbox'));
+}
+
+test('a page of this PC (capabilities without blocks) offers the notetaker in the block menu', async () => {
+  const menu = await openBlockMenu(mount([paragraph('a', 'first')]));
+  expect(await menu.findByText(notetakerLabel)).toBeTruthy();
+});
+
+test('a Plus page offers the notetaker once the relay lists it in blocks (the answer the desktop relay and the browser give)', async () => {
+  expect(pagesCapabilities.blocks).toContain('notetaker');
+  const menu = await openBlockMenu(mount([paragraph('a', 'first')], { capabilities: async () => pagesCapabilities }));
+  expect(await menu.findByText(notetakerLabel)).toBeTruthy();
+});
+
+test('a host whose blocks do not list the notetaker, and the restricted set shown before the host answers, leave it out', async () => {
+  const older = { ...pagesCapabilities, blocks: pagesCapabilities.blocks.filter(block => block !== 'notetaker') };
+  const view = mount([paragraph('a', 'first')], { capabilities: async () => older });
+  const menu = await openBlockMenu(view);
+  // image is in that answer but not in the restricted set, so seeing it means the host's answer is applied
+  await menu.findByText('workspacePages.editor.image');
+  expect(menu.queryByText(notetakerLabel)).toBeNull();
+  cleanup();
+  expect(restricted.blocks).not.toContain('notetaker');
+  const waiting = await openBlockMenu(mount([paragraph('a', 'first')], { capabilities: () => new Promise(() => {}) }));
+  await waiting.findByText('workspacePages.editor.heading');
+  expect(waiting.queryByText(notetakerLabel)).toBeNull();
 });

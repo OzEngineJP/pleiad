@@ -122,7 +122,8 @@ const fail = (code, message) => { throw new WorkspaceRelayError(code, message); 
  *   ほかの印と逆に true のときだけ出す（無い = 出さない）
  * - blocks: 「/」のメニューに出すブロック。Plus のページ形式（collab の page-format。Plus の docs/ops/workspace-page-sync.md の取り決め）が
  *   本文に持てるもの。画像・ファイル（addAttachment で上げた添付の id）・Mermaid・表（Markdown）・子ページ・リンクしたビュー（'linked'。
- *   本文の databaseView ブロック、display が linked）を含む。それより古い Plus は新しい種類を 400（unsupported_block）で断るので、
+ *   本文の databaseView ブロック、display が linked）・ノートテイカー（'notetaker'。録るのはブロックを置いた PC で、本文には記録の attrs だけが入る。
+ *   docs/specs/host.md「ノートテイカーの声の特徴」）を含む。それより古い Plus は新しい種類を 400（unsupported_block）で断るので、
  *   この表は Plus がその取り決めを配ってから出す。データベース（'databaseView'）はページとして作るので、本文のブロックを書かない
  */
 export const pagesCapabilities = Object.freeze({
@@ -139,7 +140,7 @@ export const pagesCapabilities = Object.freeze({
   sharing: true,
   attachmentTrash: true,
   blocks: ['paragraph', 'heading', 'childPage', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'image', 'file', 'codeBlock',
-    'mermaid', 'markdownTable', 'databaseView', 'linked'],
+    'mermaid', 'markdownTable', 'databaseView', 'linked', 'notetaker'],
 });
 
 /**
