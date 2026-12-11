@@ -1131,6 +1131,8 @@ const SUITES = [
   './unit/codex-pick-newest.mjs',
   // Codex の履歴の読み出し: 画像の base64 を運ばないページ読み・上限超えと時間切れで待ち続けない・保持役の overflow で依頼を失敗にする
   './unit/codex-history.mjs',
+  // Codex の会話一覧（10 秒ごとの引き直し）: rollout が前と同じなら thread/list を頼まず、動いた会話があれば先頭のページだけ読む
+  './unit/codex-thread-list-memo.mjs',
   // 画像の多い Codex の会話（22 MB）を本物の保持役に載せて通す: 開ける・追加の指示と完了の返答が届く・読めない古い会話は待ち続けない
   './unit/server-codex-large-history.mjs',
   // 長い Codex の会話（1,800 件・6 MB）: 開くたび・ターンの終わりの読みは記録に写した返答から後ろだけで、履歴の長さによらず頭打ちになり、行が重複・欠落しない
