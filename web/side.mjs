@@ -796,7 +796,16 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     return svg;
   }
 
-  /** チャンネルの 1 行（# 名前・中のスレッドをまとめた印・⋮）。スレッドは脇に出さず、チャンネルの画面（投稿・ボード）で見る。行のどこを押しても開く */
+  /**
+   * チャンネルの行の右端に出す通話の印（第 2 段 A4 で枠だけ置く。誰が通話中かは C2 が入れる）。出すものが無ければ null
+   * @param {object} _channel
+   * @returns {HTMLElement|null}
+   */
+  function channelCallMark(_channel) {
+    return null;
+  }
+
+  /** チャンネルの 1 行（# 名前・中のスレッドをまとめた印・〔通話の印〕・⋮）。スレッドは脇に出さず、チャンネルの画面（投稿・ボード）で見る。行のどこを押しても開く */
   function channelSection(channel, rows, level) {
     const { id: key, name } = channel;
     const ck = dirKey(channel.hostId, key);   // ほかのホストのチャンネルとは id が重なりうるので、鍵はホストで分ける
@@ -826,7 +835,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const mark = el('span', 'channel-thread-mark');
     if (!channel.archivedAt) mark.append(...groupMarkNodes(groupMarkState(rows, last, { directUnread: channel.unread })));
     node.append(el('span', 'chsec-ic', '#'), title, mark);
-    node.setAttribute('aria-label', spoken([title, ...mark.children]));
+    // 通話の印（右端。⋮ の手前）の枠。中身は第 2 段 C2 が入れる。今は何も足さない（行の見た目は今までと同じ）
+    const call = channelCallMark(channel);
+    if (call) node.append(call);
+    node.setAttribute('aria-label', spoken([title, ...mark.children, ...(call ? [call] : [])]));
     if (menu) {
       node.append(menuButton('row-more', t('session.rowMore', { title: name }), menu));
       node.oncontextmenu = (e) => { e.preventDefault(); menu(e.clientX, e.clientY); };

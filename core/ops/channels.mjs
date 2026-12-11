@@ -24,6 +24,7 @@ import { SHARED_HOST_DECLARED } from '../remote/shared-host.mjs';
 import { ChannelError, HOME_ALIAS, LIMITS, THREADS_PER_CHANNEL_MAX } from '../channels/service.mjs';
 import { THREAD_STATUS_MAX, THREAD_TITLE_MAX } from '../channels/threads.mjs';
 import { groupTargets, expandGroups } from '../channels/group-mentions.mjs';
+import { isBotMention, isPersonMention } from '../channels/mentions.mjs';
 import { OpError, defineOp } from './registry.mjs';
 import { humanOnlyFields } from './host.mjs';
 import { strongerMode, wakeHoldReason, formatChildHosts } from '../bots/approval.mjs';
@@ -112,7 +113,7 @@ async function strongTargets(ctx, channelId, text, author, threadId) {
   if (!channel || channel.archivedAt) return [];
   const ids = channel.kind === 'dm'
     ? (author.kind === 'bot' || !channel.botId ? [] : [channel.botId])
-    : (await ctx.channels.mentionsOf(text, author, { channelId, actorWorkspaceId: ctx.actorWorkspaceId })).filter((m) => m !== 'you' && m !== author.botId);
+    : (await ctx.channels.mentionsOf(text, author, { channelId, actorWorkspaceId: ctx.actorWorkspaceId })).filter((m) => !isPersonMention(m) && m !== author.botId);
   const subject = await ctx.modeOf?.(ctx.actor.sessionId);
   const callerHosts = typeof ctx.effectiveChildHostsOf === 'function' && (author.kind === 'bot' || author.kind === 'agent')
     ? await ctx.effectiveChildHostsOf(ctx.actor.sessionId)
@@ -161,8 +162,12 @@ async function ownPost(ctx, args, { botPostByHuman = false } = {}) {
   return { author, post };
 }
 
-/** 本文の @ のうち、bot を指すもの（自分・みんな・ここにいる bot は除く） */
-const botMentions = (ids) => [...new Set(ids ?? [])].filter((id) => !['you', 'here', 'everyone'].includes(id));
+/** 本文の @ のうち、bot を指すもの（自分・人・みんな・ここにいる bot は除く） */
+const botMentions = (ids) => [...new Set(ids ?? [])].filter(isBotMention);
+/** 画面を見ている人の uid（メンバーの画面の人だけ。オーナー・bot は undefined = オーナーの既読と @） */
+const viewerUid = (ctx) => (ctx.actor?.by === 'human' && typeof ctx.actorUid === 'string' && ctx.actorUid ? ctx.actorUid : undefined);
+/** 集団宛ての人の見方（第 2 段 A4）。書いた人を除き、オーナーを 'you' にする */
+const groupOpts = (ctx, author) => ({ ownerUid: ctx.ownerUid?.() ?? null, author });
 
 /**
  * 一時チャットの呼び名（channelId: 'home'）を実体の id へ解く。make: 無ければ作る（人の投稿。最初に bot へ話しかけたとき）。
@@ -198,9 +203,11 @@ export const channelOps = [
     id: 'channels.list', summary: D('list', 'summary'), risk: 'read', input: z.object({}),
     output: z.object({ channels: z.array(z.unknown()) }),
     surfaces: { ui: true, mcp: 'catalog', cli: true },
+    // メンバーの画面（ctx.actorUid）は、その人の既読と @ で未読を数える（第 2 段 A4。オーナーは今までどおり）
     handler: async (ctx) => {
       const visible = channelFilter(ctx);
-      const channels = await ctx.channels.list();
+      const uid = viewerUid(ctx);
+      const channels = await ctx.channels.list(uid ? { uid } : {});
       return { channels: visible ? channels.filter(visible) : channels };
     },
   }),
@@ -244,7 +251,10 @@ export const channelOps = [
     }),
     output: z.object({ threads: z.array(z.unknown()), totals: z.record(z.string(), z.number().int()) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'threads'] } },
-    handler: (ctx, args) => run(ctx, () => ctx.channels.threadIndex(args, { visible: channelFilter(ctx) })),
+    handler: (ctx, args) => run(ctx, () => {
+      const uid = viewerUid(ctx);
+      return ctx.channels.threadIndex(uid ? { ...args, uid } : args, { visible: channelFilter(ctx) });
+    }),
   }),
   defineOp({
     id: 'channels.organizeThreads', summary: D('organizeThreads', 'summary'), risk: 'write',
@@ -532,8 +542,8 @@ export const channelOps = [
     handler: async (ctx, args) => run(ctx, async () => {
       const channel = await ctx.channels.get({ channelId: args.channelId });
       const mentions = await ctx.channels.mentionsOf(args.text, { kind: 'human' }, { channelId: args.channelId, actorWorkspaceId: ctx.actorWorkspaceId });
-      const group = await groupTargets(ctx.channels, channel, args.threadId, mentions);
-      const botIds = group.groups ? expandGroups(mentions, group.botIds).filter((id) => !['you', 'here', 'everyone'].includes(id)) : [];
+      const group = await groupTargets(ctx.channels, channel, args.threadId, mentions, groupOpts(ctx, await authorOf(ctx)));
+      const botIds = group.groups ? botMentions(expandGroups(mentions, group.botIds)) : [];
       // 起こす bot が 0 人なら確認は要らない（確認の画面は出さない）。投稿のほうも、0 人なら confirmedWake を求めない
       return { required: group.groups && botIds.length > 0, botIds };
     }),
@@ -581,15 +591,16 @@ export const channelOps = [
       if (author.kind === 'human') {
         const channel = await run(ctx, () => ctx.channels.get({ channelId: args.channelId }));
         const mentions = await ctx.channels.mentionsOf(args.text, author, { channelId: args.channelId, actorWorkspaceId: ctx.actorWorkspaceId });
-        const group = await groupTargets(ctx.channels, channel, threadId, mentions);
+        const group = await groupTargets(ctx.channels, channel, threadId, mentions, groupOpts(ctx, author));
         if (group.groups) {
-          const targets = expandGroups(mentions, group.botIds).filter((id) => !['you', 'here', 'everyone'].includes(id));
+          const targets = botMentions(expandGroups(mentions, group.botIds));
           if (targets.length && JSON.stringify(confirmedWake) !== JSON.stringify(targets)) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'wake targets changed; confirm again' }));
-          groupMentions = expandGroups(mentions, group.botIds);
+          // 人の印（everyone・here で解いた人。第 2 段 A4）も mentions に残す（未読の @ と通知が人ごとに数える）
+          groupMentions = expandGroups(mentions, group.botIds, group.people);
         }
         // @ の一覧で選んだ（本文に @名前 と書いた）bot がチャンネルのメンバーでなければ、投稿の前にメンバーへ足す。DM・一時チャットには無い
         if (channel.kind === 'channel' && !channel.home) {
-          const outside = [...new Set(mentions)].filter((id) => !['you', 'here', 'everyone'].includes(id) && !(channel.members ?? []).includes(id));
+          const outside = botMentions(mentions).filter((id) => !(channel.members ?? []).includes(id));
           if (outside.length) {
             await ctx.botEnablement?.requireEnabled();
             // メンバーの上限などで足せなくても、投稿は通す（@ の宛先はメンバーでなくても解ける）
@@ -774,7 +785,7 @@ export const channelOps = [
     // メンバーの画面（ctx.actorUid）の既読は、その人の表へ（オーナーの既読・通知は動かさない。第 2 段 A3）
     handler: (ctx, { channelId: id, threadId, at }) => run(ctx, async () => {
       await refuseHidden(ctx);
-      const uid = ctx.actor?.by === 'human' && typeof ctx.actorUid === 'string' && ctx.actorUid ? ctx.actorUid : undefined;
+      const uid = viewerUid(ctx);
       return ctx.channels.markRead({ channelId: id, threadId, at: Math.min(at ?? Date.now(), Date.now()), ...(uid ? { uid } : {}) });
     }),
   }),

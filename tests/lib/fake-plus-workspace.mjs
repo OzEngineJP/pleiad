@@ -373,6 +373,14 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     ? send(res, 200, { tenants: [...workspaces.values()].map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, plan: 'plus',
       role: item.role, generation: 1, ...(item.deleteAt && { deleteAt: item.deleteAt }) })) })
     : send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } }));
+  // 組織の名簿（本物の Plus の GET /v1/tenants/{id}/directory）。ホストが bot の管理の関所（core/plus/org-roles.mjs）で読む。
+  // 偽のアカウント（session.uid）だけが、足したときの role で並ぶ。本物と同じく、ゲスト・所属の無い組織は 404
+  plus.route('GET', new RegExp('^/v1/tenants/[^/]+/directory$'), (req, res, url) => {
+    if (!bearer(req)) return send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } });
+    const found = workspaces.get(decodeURIComponent(url.pathname.split('/')[3]));
+    if (!found || found.role === 'guest') return send(res, 404, { error: { code: 'not_found', message: 'tenant' } });
+    return send(res, 200, { members: [{ uid: state.session.uid, role: found.role }] });
+  });
   // ワークスペースを作る（デスクトップは POST /v1/tenants、ブラウザー版は POST /session/workspaces。どちらも { name }）。作った人が owner の組織になる。
   // 本物の Plus と同じく、デスクトップには作ったもの、ブラウザー版には所属の一覧を 201 で返す。createFail に { status, body } を入れると次の 1 回がその誤り
   plus.route('POST', /^\/(?:v1\/tenants|session\/workspaces)$/, async (req, res) => {
