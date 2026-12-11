@@ -1319,6 +1319,8 @@ const SUITES = [
   './unit/remote-cloud-browser.mjs',
   // 共有ホスト: メンバーの受け入れ・capabilities の宣言・経路ごとの非オーナー拒否とオーナー許可・外されたときの停止
   './unit/shared-host.mjs',
+  // 共有ホストの秘密情報の口: secrets.*・apiKeys.* の id を受ける口を ops の一覧から全部拾い、登録外の id は NOT_FOUND で断る（増えた口も自動で対象）
+  './unit/shared-host-secret-ops.mjs',
   // 審査の招待: 同じコードで複数台・台数と 1 時間の上限・期限・取り消しと作り直しで端末が切れる・審査モードでしか作れない。中継とホストをこのプロセスで立てて往復する
   './unit/remote-review-invite.mjs',
   // 端末の AI からの委譲の口 /agent（ホスト側。core/remote/agent-port.mjs）: 許可・防火壁・委譲と状態・承認モードの継承と引き上げ・上限・承認の中継と人の答え・取り消し
