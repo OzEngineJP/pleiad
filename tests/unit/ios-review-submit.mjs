@@ -314,6 +314,15 @@ export default async function (t) {
         result.code === 1 && result.log.includes('Increase mobile/package.json version') && fake.writes.length === 0, JSON.stringify(result));
     }
 
+    // 承認済みで公開待ち: 出し直さず、状態を出して止まる
+    {
+      const state = baseState();
+      state.versions.push(targetVersion('PENDING_DEVELOPER_RELEASE', 'build-old'));
+      const { result, fake } = await runCase(state, args(['--whats-new-file', notesFile]), key);
+      t.ok('承認済みで公開待ちの版は出し直さずに止まる',
+        result.code === 1 && result.log.includes('PENDING_DEVELOPER_RELEASE') && fake.writes.length === 0, JSON.stringify(result));
+    }
+
     // 古いビルドで審査待ち: 取り下げてから新しいビルドに付け替えて出し直す
     {
       const state = baseState();
@@ -327,6 +336,17 @@ export default async function (t) {
       const submitAt = index((w) => w.method === 'PATCH' && w.path.startsWith('/v1/reviewSubmissions/sub-new-') && w.body?.data?.attributes?.submitted === true);
       t.ok('古いビルドの審査待ちは取り下げ、新しいビルドに付け替えて出し直す',
         result.code === 0 && cancelAt >= 0 && attachAt > cancelAt && submitAt > attachAt, JSON.stringify(result));
+    }
+
+    // 審査待ちで出し直しに要る whatsNew が無い: 取り下げる前に止まる
+    {
+      const state = baseState();
+      state.versions.push(targetVersion('WAITING_FOR_REVIEW', 'build-old'));
+      state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: '' }];
+      state.submissions.push({ id: 'sub-old', state: 'WAITING_FOR_REVIEW', submittedDate: '2026-12-10T01:00:00Z', items: [{ id: 'item-old', versionId: 'v-target' }] });
+      const { result, fake } = await runCase(state, args(['--build', '6995']), key);
+      t.ok('出し直しに要るものが足りなければ、審査待ちの提出を取り下げずに止まる',
+        result.code === 1 && result.log.includes('whatsNew is empty or missing for ja') && fake.writes.length === 0, JSON.stringify(result));
     }
 
     // whatsNew が空で入力も無い: 止まり、書かない
@@ -352,6 +372,16 @@ export default async function (t) {
         result.code === 0 && patch?.body?.data?.attributes?.demoAccountName === 'review@example.com'
           && patch?.body?.data?.attributes?.demoAccountPassword === DEMO_PASSWORD && patch?.body?.data?.attributes?.contactFirstName === undefined
           && !result.log.includes(DEMO_PASSWORD), JSON.stringify(result));
+    }
+
+    // reviewDetail を写せない: 足りない項目を出して止まり、作らない
+    {
+      const state = baseState();
+      state.reviewDetails['v-prev'] = { ...completeDetail('rd-prev'), demoAccountPassword: '' };
+      const { result, fake } = await runCase(state, args(['--whats-new-file', notesFile]), key);
+      t.ok('写せる reviewDetail が無ければ足りない項目を出して止まる',
+        result.code === 1 && result.log.includes('no previous version has complete review detail') && result.log.includes('contactEmail')
+          && fake.writes.length === 0, JSON.stringify(result));
     }
 
     // API の失敗: Apple の errors の code/detail を出す

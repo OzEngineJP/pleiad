@@ -365,7 +365,8 @@ async function ensureReviewDetail(ctx, versions, target) {
   console.log(`Filled appStoreReviewDetail from version ${sourceVersion} (${Object.keys(attributes).join(', ')}).`);
 }
 
-async function ensureWhatsNew(ctx, target, text) {
+/** 新機能を入れる先（ja が無ければ作る。ja と en の空のもの） */
+async function whatsNewTargets(ctx, target, text) {
   const localizations = await readLocalizations(ctx, target.id);
   const empty = (loc) => !nonEmpty(loc?.attributes?.whatsNew);
   const ja = localizations.filter((loc) => loc.attributes?.locale === 'ja');
@@ -374,13 +375,27 @@ async function ensureWhatsNew(ctx, target, text) {
   if (!ja.length) needed.push({ locale: 'ja', create: true });
   else needed.push(...ja.filter(empty).map((loc) => ({ locale: loc.attributes.locale, localization: loc })));
   needed.push(...english.filter(empty).map((loc) => ({ locale: loc.attributes.locale, localization: loc })));
+  if (needed.length && !text) {
+    const names = [...new Set(needed.map((item) => item.locale))].join(', ');
+    fail(`whatsNew is empty or missing for ${names}. Pass --whats-new-file with the release notes`);
+  }
+  return needed;
+}
+
+/** 審査中の提出を取り下げる前に、出し直しに要る新機能と審査用の情報が揃うかを確かめる */
+async function preflight(ctx, versions, target, text) {
+  await whatsNewTargets(ctx, target, text);
+  const missing = missingDetailFields(await readReviewDetail(ctx, target.id));
+  if (missing.length && !await findReviewDetailSource(ctx, versions, target.id)) {
+    fail(`appStoreReviewDetail of ${target.attributes?.versionString ?? target.id} is missing or incomplete (missing: ${missing.join(', ')}), and no previous version has complete review detail to copy. Not canceling the current submission`);
+  }
+}
+
+async function ensureWhatsNew(ctx, target, text) {
+  const needed = await whatsNewTargets(ctx, target, text);
   if (!needed.length) {
     console.log('whatsNew is already present.');
     return;
-  }
-  if (!text) {
-    const names = [...new Set(needed.map((item) => item.locale))].join(', ');
-    fail(`whatsNew is empty or missing for ${names}. Pass --whats-new-file with the release notes`);
   }
   const changed = [];
   for (const item of needed) {
@@ -473,6 +488,7 @@ async function createAndSubmit(ctx, app, target, reusableSubmission, build) {
 }
 
 async function submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFile) {
+  const whatsNew = readWhatsNew(whatsNewFile);
   const app = await readApp(ctx, bundleId);
   const versions = await readVersions(ctx, app.id);
   let target = versions.find((version) => version.attributes?.versionString === packageVersion) ?? null;
@@ -503,6 +519,7 @@ async function submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFil
       console.log(`Version ${packageVersion} is already ${submissionState(activeSubmission)} with build ${build.attributes?.version ?? build.id}; nothing to submit.`);
       return;
     }
+    await preflight(ctx, versions, target, whatsNew);
     await cancelSubmission(ctx, activeSubmission);
     activeSubmission = null;
     submissions = await readSubmissions(ctx, app.id);
@@ -511,13 +528,17 @@ async function submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFil
   }
 
   if (!target) {
+    // 新しい版の審査用の情報は前の版から写すしかないので、写せないなら版を作る前に止まる
+    if (!await findReviewDetailSource(ctx, versions, null)) {
+      fail(`Version ${packageVersion} does not exist, and no previous version has complete review detail to copy (needs: ${missingDetailFields(null).join(', ')}). Fill App Review Information in App Store Connect first`);
+    }
     target = await createVersion(ctx, app, packageVersion);
     versions.unshift(target);
     attached = null;
   }
 
   await ensureReviewDetail(ctx, versions, target);
-  await ensureWhatsNew(ctx, target, readWhatsNew(whatsNewFile));
+  await ensureWhatsNew(ctx, target, whatsNew);
 
   if (attached?.id !== build.id) {
     await call(ctx, 'PATCH', `/v1/appStoreVersions/${encodeURIComponent(target.id)}/relationships/build`, {
