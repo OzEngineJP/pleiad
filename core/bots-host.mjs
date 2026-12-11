@@ -145,7 +145,7 @@ export function createBotHost(deps) {
   const channels = createChannelService({
     // 組み込みの bot（plain。チャンネルのスレッドの「bot なし」）は名前で呼べない（@ の候補・一時チャットの宛先に入れない）
     dir: path.join(dataDir, 'channels'), emit, listBots: async () => (await bots.list()).filter((b) => !b.plain), ownerUid: deps.ownerUid,
-    // 人の表示名（組織の名簿）。宣言が OFF の間はホストが渡さない（人の @ は解かない）
+    // 人の表示名（組織の名簿）。同意の無い PC ではホストが空を返す（人の @ は解かない）
     listPeople: deps.listPeople ?? null,
     hooks: { withPost, requireEnabled: enablement.requireEnabled, requirePost, personRead: (read) => deps.personRead?.(read),
       posted: async (...args) => withPost(args[0], args[0].author, async () => {

@@ -163,7 +163,7 @@ test('bot のターンの投稿: 人の入る組織のチャンネルでは呼�
   expect(kinds(paint({ ...turnPost({ requesterUid: 'u2' }), routine: { id: 'r1' } }, c))).toEqual([t('channels:feed.routine'), t('channels:feed.requestedBy', { name: '竹子' })]);
 });
 
-test('bot のターンの投稿: 宣言 OFF・個人のチャンネル・自分だけのチャンネル・人の投稿には呼んだ人を出さない（今の画面のまま）', () => {
+test('bot のターンの投稿: 同意の無い PC（channels.people が enabled: false）・個人のチャンネル・自分だけのチャンネル・人の投稿には呼んだ人を出さない（今の画面のまま）', () => {
   act(() => setSelfPerson({ uid: 'u1', name: '梅子', url }));
   const turnPost = (turn: object) => ({ ...post({ kind: 'bot', botId: 'b_owl' }), state: 'done', turn: { botId: 'b_owl', sessionId: 's1', ...turn } });
   const kinds = (row: HTMLElement) => row.querySelectorAll('.post-head .post-kind').length;

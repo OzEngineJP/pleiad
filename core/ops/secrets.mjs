@@ -25,7 +25,7 @@ const agentOf = (ctx) => ctx.principal?.by === 'agent';
 const byOf = (ctx) => (agentOf(ctx) ? 'ai' : 'human');
 const target = (ctx, id) => (id.startsWith('key-') ? ctx.secrets.keyUse(id) : ctx.secrets.store.known(id));
 /**
- * 宣言した PC の組織ワークスペースの会話の AI は、そのワークスペースに登録した項目（id）だけを扱える（一覧・ターンの環境変数・fill_secret と同じ絞り）。
+ * 同意した PC の組織ワークスペースの会話の AI は、そのワークスペースに登録した項目（id）だけを扱える（一覧・ターンの環境変数・fill_secret と同じ絞り）。
  * 登録外の id は、有るかどうかを漏らさないよう「無い」と同じ NOT_FOUND で断る（承認カードを出す前にも、実行の直前にも呼ぶ）。画面（人）の呼び出しは絞らない
  */
 const refuseUnregistered = async (ctx, id) => {
@@ -74,7 +74,7 @@ export const secretOps = [
     output: z.object({ items: z.array(loose) }).passthrough(),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['secrets', 'list'] } },
     // AI・CLI は値の無い一覧（変数の値だけ）。画面は台帳そのもの（変数の値・API キーの使い道・暗号化の状態）
-    // 宣言した PC の組織ワークスペースの会話から呼ぶ AI には、そのワークスペースに登録した項目だけ（ターンの環境変数・pleiad_shell と同じ絞り）
+    // 同意した PC の組織ワークスペースの会話から呼ぶ AI には、そのワークスペースに登録した項目だけ（ターンの環境変数・pleiad_shell と同じ絞り）
     handler: (ctx) => mapped(async () => ctx.secrets.store.agentList({ only: ctx.principal?.by === 'agent' ? (await ctx.sharedSecretsOnly?.(ctx.actor?.sessionId)) ?? null : null })),
     uiHandler: (ctx) => mapped(() => ctx.secrets.store.list()),
   }),

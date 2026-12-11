@@ -20,7 +20,6 @@
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
 import { authorKey, HIDDEN_BOT_KINDS, isOwnHumanPost, canRemovePeople, mergePeople, channelPeople } from '../channels/types.mjs';
-import { SHARED_HOST_DECLARED } from '../remote/shared-host.mjs';
 import { ChannelError, HOME_ALIAS, LIMITS, THREADS_PER_CHANNEL_MAX } from '../channels/service.mjs';
 import { THREAD_STATUS_MAX, THREAD_TITLE_MAX } from '../channels/threads.mjs';
 import { groupTargets, expandGroups } from '../channels/group-mentions.mjs';
@@ -144,8 +143,8 @@ async function describeFiles(ctx, list) {
 
 /**
  * 自分の投稿だけ直せる・消せる（人はその人の投稿、bot はその bot の投稿、AI はその会話の投稿）。
- * 人の投稿は author.uid で本人を確かめる（isOwnHumanPost。uid の無い投稿はホストのオーナーのもの。宣言が OFF の間はオーナー 1 人なので、人の投稿は今までどおり全部直せる）。
- * 組織のチャンネルでは、宣言が OFF でもほかの uid の投稿を断る（membersCanPost を立てる）。
+ * 人の投稿は author.uid で本人を確かめる（isOwnHumanPost。uid の無い投稿はホストのオーナーのもの。同意の無い PC はオーナー 1 人なので、人の投稿は今までどおり全部直せる）。
+ * 組織のチャンネルでは、同意が無くてもほかの uid の投稿を断る（membersCanPost を立てる）。
  * botPostByHuman: 人は bot の投稿も消せる（直せない）。組織のチャンネルでは断る（bot の投稿を消せる人を役割で決めるのは後の段）
  */
 async function ownPost(ctx, args, { botPostByHuman = false } = {}) {
@@ -153,9 +152,10 @@ async function ownPost(ctx, args, { botPostByHuman = false } = {}) {
   const post = await run(ctx, () => ctx.channels.getPost({ channelId: args.channelId, postId: args.postId }));
   if (!post || post.deletedAt) throw new OpError('POST_NOT_FOUND', agentT(ctx.locale, 'ops.errors.POST_NOT_FOUND', { id: args.postId }));
   if (author.kind === 'human' && post.author?.kind === 'human') {
-    // 組織のチャンネルは宣言の ON・OFF によらず本人の投稿だけ（画面も本人の投稿にだけ編集・削除を出す。web/channels/post-menu.mjs）
+    // 組織のチャンネルは同意の有無によらず本人の投稿だけ（画面も本人の投稿にだけ編集・削除を出す。web/channels/post-menu.mjs）。
+    // ほかのチャンネルも、共有ホストが効いている（同意した PC・クラウド。ctx.sharedHost）間はメンバーが書けるので本人の投稿だけ
     const org = ((await run(ctx, async () => ctx.channels.workspaceOf?.(args.channelId))) ?? null) !== null;
-    const membersCanPost = org || (ctx.membersCanPost ?? SHARED_HOST_DECLARED);
+    const membersCanPost = org || Boolean(ctx.sharedHost);
     if (isOwnHumanPost(post.author, author, { ownerUid: ctx.ownerUid?.() ?? null, membersCanPost })) return { author, post };
     throw new OpError('NOT_YOUR_POST', agentT(ctx.locale, 'ops.errors.NOT_YOUR_POST', { id: args.postId }));
   }
@@ -171,7 +171,7 @@ const botMentions = (ids) => [...new Set(ids ?? [])].filter(isBotMention);
 /** 画面を見ている人の uid（メンバーの画面の人だけ。オーナー・bot は undefined = オーナーの既読と @） */
 export const viewerUid = (ctx) => (ctx.actor?.by === 'human' && typeof ctx.actorUid === 'string' && ctx.actorUid ? ctx.actorUid : undefined);
 /**
- * 組織のチャンネルの人（第 2 段 A5）。宣言が OFF・組織のチャンネルでない・人の画面でない間は null（人の部分を出さない・変えさせない）。
+ * 組織のチャンネルの人（第 2 段 A5）。同意が無い（クラウドでもない）・組織のチャンネルでない・人の画面でない間は null（人の部分を出さない・変えさせない）。
  * 返す: { channel, ws, roster: Map<uid, { role, name }>, me: 操作する人の uid（オーナーは ownerUid。Plus でなければ null）, role }
  */
 export async function channelPeopleScope(ctx, channelId) {
@@ -562,7 +562,7 @@ export const channelOps = [
       return { before: channel.cwd ?? null, loosens: true, rows };
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'update'], positional: ['channelId'] } },
-    // people（第 2 段 A5）は人の画面からだけ。宣言・組織のチャンネル・名簿・権限を確かめて、欄の形に組んでから渡す
+    // people（第 2 段 A5）は人の画面からだけ。同意（かクラウド）・組織のチャンネル・名簿・権限を確かめて、欄の形に組んでから渡す
     handler: async (ctx, args) => run(ctx, async () => {
       const author = await authorOf(ctx);
       if (args.people === undefined) return ctx.channels.update(args, author);
@@ -583,7 +583,7 @@ export const channelOps = [
       viewerUid: z.string().nullable(),
     }),
     surfaces: { ui: true, mcp: false, cli: false },
-    // 組織のチャンネルの人と、招ける人（組織の名簿。名前だけでメールは出さない）。宣言が OFF・個人のチャンネルは enabled: false で名簿を読まない
+    // 組織のチャンネルの人と、招ける人（組織の名簿。名前だけでメールは出さない）。同意の無い PC・個人のチャンネルは enabled: false で名簿を読まない
     handler: async (ctx, args) => run(ctx, async () => {
       const off = { enabled: false, people: [], candidates: [], canRemove: false, ownerUid: null, viewerUid: null };
       const scope = await channelPeopleScope(ctx, args.channelId);
@@ -617,7 +617,7 @@ export const channelOps = [
     },
     surfaces: { ui: true, mcp: false, cli: false },
     handler: async (ctx, args) => run(ctx, async () => {
-      // 組織のチャンネルを消すのは、作った人と組織の owner・admin（決まったこと 5。宣言が ON のときだけ。OFF の間はオーナーだけが使う）
+      // 組織のチャンネルを消すのは、作った人と組織の owner・admin（決まったこと 5。同意した PC・クラウドのときだけ。同意の無い PC はオーナーだけが使う）
       const scope = ctx.sharedHost ? await channelPeopleScope(ctx, args.channelId).catch((e) => (e?.code === 'CHANNEL_ROSTER_UNAVAILABLE' ? { unknownRole: true } : Promise.reject(e))) : null;
       if (scope) {
         const channel = scope.channel ?? await ctx.channels.get({ channelId: args.channelId });

@@ -1,5 +1,6 @@
 // チャンネルの人（第 2 段 A5）。組織のチャンネルに入っている人と、足せる人（組織の名簿）を channels.people で読む。
-// 宣言（SHARED_HOST_DECLARED）が OFF の間・個人のチャンネル・DM は enabled: false で、人は出さない（今の画面のまま）。
+// ホストが 設定 › 共有 で同意していない PC（組織のクラウドは同意なしで出す）・個人のチャンネル・DM は enabled: false で、人は出さない（今の画面のまま）。
+// 出すかはホストが決める（core/ops/channels.mjs の channels.people。画面は enabled を見るだけ）
 // 名前は名簿の表示名だけ（メールは出さない）。名前の無い人は @ の候補に出さない（字で打てない）
 
 /** 人を出さないときの形 */
@@ -38,7 +39,7 @@ export function personLookup(state) {
 
 /**
  * 画面から見た人の決め方。uid の無い投稿・requesterUid の無いターン（前からのデータ）はホストのオーナーの uid として読む。
- * ownerUid: ホストのオーナー（channels.people。宣言 OFF・個人のチャンネル・Plus でないホストは null）。
+ * ownerUid: ホストのオーナー（channels.people。同意の無い PC・個人のチャンネル・Plus でないホストは null）。
  * selfUid: この画面の人（channels.people の viewerUid。無ければログインしている自分 = loggedInUid）
  */
 export function viewSides(state, loggedInUid) {
@@ -53,8 +54,8 @@ export function whoIs(uid, sides) {
 }
 
 /**
- * bot のターンの投稿に、呼んだ人（「〇〇さんの依頼」。第 2 段 A7）を出すか。人の入る組織のチャンネル（宣言が ON）で、
- * 画面の人のほかの人が入っているとき、またはほかの人が呼んだターン。画面の人だけ・個人・DM・宣言 OFF は今のまま出さない
+ * bot のターンの投稿に、呼んだ人（「〇〇さんの依頼」。第 2 段 A7）を出すか。人の入る組織のチャンネル（同意した PC・クラウド）で、
+ * 画面の人のほかの人が入っているとき、またはほかの人が呼んだターン。画面の人だけ・個人・DM・同意の無い PC は今のまま出さない
  */
 export function showsRequester(state, selfUid, turn) {
   if (!state?.enabled || !turn) return false;

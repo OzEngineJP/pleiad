@@ -57,7 +57,7 @@ export function createFeed(host) {
     postsRead: false,   // 投稿の本文（channels.read）を読んだか。ボードを見ている間は読まない（カードは rows の要約から）
     rows: new Map(),   // スレッドの目次（channels.threads の行。本文は持たない）: 未読・状態・作業場所。チャンネルだけ
     queue: [],   // 読み込んでいる間に届いた出来事。読み終えてから順に当てる（読んだ写しが古くても取りこぼさない）
-    people: PEOPLE_OFF,   // チャンネルの人（channels.people。組織のチャンネルで宣言が ON のときだけ。web/channels/channel-people.mjs）
+    people: PEOPLE_OFF,   // チャンネルの人（channels.people。組織のチャンネルで、同意した PC・クラウドのときだけ。web/channels/channel-people.mjs）
   };
   const titleI18n = title.getAttribute('data-i18n');
 
@@ -152,7 +152,7 @@ export function createFeed(host) {
     host,
     liveSince: (post) => S.threads.null?.liveSince?.[post.turn?.botId],
     get bots() { return S.bots; },
-    // ほかの人の名前（組織の名簿。宣言が OFF の間は引けず「メンバー」）
+    // ほかの人の名前（組織の名簿。同意の無い PC では引けず「メンバー」）
     person: (uid) => S.personOf?.(uid) ?? null,
     // チャンネルの人（bot の投稿の「〇〇さんの依頼」を出すか。post.mjs の requesterLabel）
     people: () => S.people ?? null,

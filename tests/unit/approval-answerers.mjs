@@ -171,7 +171,7 @@ export default withReactHistory(async function (t) {
   t.ok('オーナーの画面でもメンバーが答えた決着は「〇〇が拒否した」', mine.settled?.startsWith('田中 蓮 が拒否した · 14:13'), String(mine.settled));
   t.ok('答えられないカードからは何も送らない', decided.length === 0);
 
-  // ---- ホスト: 答える前に断る（共有ホストの宣言が OFF の間はメンバーの接続が無いので、実の接続では通らない。並びを読む）
+  // ---- ホスト: 答える前に断る（メンバーの接続は Plus の券と 設定 › 共有 の同意が要り、ここでは作らないので、並びを読む）
   const src = await fs.readFile(path.join(ROOT, 'core/server.mjs'), 'utf8');
   const resolve = src.slice(src.indexOf('case "resolvePermission": {'));
   const refuse = resolve.indexOf("'NOT_ANSWERER'");

@@ -261,7 +261,7 @@ export function createClientSettings(dependencies) {
         const chosen = typeof picked === 'string' ? picked : picked?.path ?? picked?.[0];
         return typeof chosen === 'string' && chosen ? chosen : null;
       } : undefined };
-    // 設定 › ホストと端末 › 共有（宣言した PC だけ出る）。フォルダーの候補と選び方は API キーの画面と同じ
+    // 設定 › ホストと端末 › 共有（PC だけ出る。組織のクラウドには出ない）。フォルダーの候補と選び方は API キーの画面と同じ
     sharingSettings = createSharingSettings({ request: requestHost,
       recentFolders: apiKeysSettings.recentFolders, chooseFolder: apiKeysSettings.chooseFolder });
     contextSettings = {

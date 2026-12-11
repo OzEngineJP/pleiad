@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 設定 › ホストと端末 › 共有（B1-8）: 宣言した PC だけ出る・同意は確かめてから送る・ワークスペースごとの作業フォルダーと秘密情報
+// 設定 › ホストと端末 › 共有（B1-8）: PC だけ出る（組織のクラウドには出さない）・同意は確かめてから送る・ワークスペースごとの作業フォルダーと秘密情報
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { desktopSettingsEntries } from '../../web/ui/frame/desktopSettings';
@@ -13,7 +13,7 @@ const section = { active: true, path: [], navigate: vi.fn(), closeList: vi.fn() 
 const plus = { available: true, connected: true } as never;
 
 function host(initial: Record<string, any>) {
-  let view = { declared: true, cloud: false, consented: false, consentAt: null, workspacesError: null, workspaces: [], ...initial };
+  let view = { cloud: false, consented: false, consentAt: null, workspacesError: null, workspaces: [], ...initial };
   const request = vi.fn(async (command: string, args: Record<string, any> = {}) => {
     if (command === 'sharedHostPolicy') return view;
     if (command === 'sharedHostPolicySet') {
@@ -29,12 +29,12 @@ function host(initial: Record<string, any>) {
   return { request };
 }
 
-test('the sharing page shows only on a declared PC (not on undeclared PCs or an organization cloud), under hosts', async () => {
-  for (const [view, shown] of [[{ declared: false }, false], [{ declared: true, cloud: true }, false], [{ declared: true }, true]] as const) {
+test('the sharing page shows on every PC, before and after consent (not on an organization cloud), under hosts', async () => {
+  for (const [view, shown] of [[{ cloud: true }, false], [{}, true], [{ consented: true }, true]] as const) {
     const { request } = host(view);
     const source = createSharingSettings({ request });
     const entry = desktopSettingsEntries({ sharing: source }, t).find(item => item.id === 'sharing')!;
-    // 読む前は出さない（宣言していない PC に一瞬でも出さない）
+    // 読む前は出さない（組織のクラウドに一瞬でも出さない）
     expect(entry.visible).toBe(false);
     await source.refresh();
     expect(entry.visible).toBe(shown);
@@ -42,6 +42,14 @@ test('the sharing page shows only on a declared PC (not on undeclared PCs or an 
     expect(hosts.registered.map(item => item.id)).toEqual(shown ? ['sharing'] : []);
     expect(categoryEntries('general', [entry], plus).registered).toEqual([]);
   }
+});
+
+test('the sharing page stays hidden when the host cannot be read (no view)', async () => {
+  const source = createSharingSettings({ request: vi.fn(async () => { throw new Error('offline'); }) });
+  const entry = desktopSettingsEntries({ sharing: source }, t).find(item => item.id === 'sharing')!;
+  await source.refresh();
+  expect(entry.visible).toBe(false);
+  expect(source.getSnapshot().error).toBe('offline');
 });
 
 test('consent is sent only after confirming the dialog, and turning it off sends at once', async () => {

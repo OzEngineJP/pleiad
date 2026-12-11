@@ -28,9 +28,9 @@ export default async function (t) {
   const off = { ownerUid: OWNER, membersCanPost: false };
   const on = { ownerUid: OWNER, membersCanPost: true };
   const H = (uid) => (uid ? { kind: 'human', uid } : { kind: 'human' });
-  t.ok('isOwnHumanPost: 宣言が OFF の間、オーナーは uid の無い投稿・自分の投稿・ほかの uid の投稿を全部直せる（今の動き）',
+  t.ok('isOwnHumanPost: メンバーが書けない（membersCanPost が false。同意の無い PC の個人のチャンネル）間、オーナーは uid の無い投稿・自分の投稿・ほかの uid の投稿を全部直せる（今の動き）',
     isOwnHumanPost(H(), H(), off) && isOwnHumanPost(H(OWNER), H(), off) && isOwnHumanPost(H(MEMBER), H(), off) && isOwnHumanPost(H(), H(OWNER), off));
-  t.ok('isOwnHumanPost: 宣言が ON なら、オーナーはメンバーの投稿を直せず、メンバーは自分の uid の投稿だけ',
+  t.ok('isOwnHumanPost: メンバーが書ける（membersCanPost が true）なら、オーナーはメンバーの投稿を直せず、メンバーは自分の uid の投稿だけ',
     !isOwnHumanPost(H(MEMBER), H(OWNER), on) && isOwnHumanPost(H(OWNER), H(OWNER), on) && isOwnHumanPost(H(), H(), on)
     && isOwnHumanPost(H(MEMBER), H(MEMBER), on) && !isOwnHumanPost(H(), H(MEMBER), on) && !isOwnHumanPost(H(OWNER), H(MEMBER), on));
   t.ok('isOwnHumanPost: Plus でない（ownerUid が null）ときは uid の無い人がオーナー', isOwnHumanPost(H(), H(), { ownerUid: null }) && !isOwnHumanPost(H(), H(MEMBER), { ownerUid: null }));
@@ -174,11 +174,11 @@ export default async function (t) {
     const theirs = await run('channels.post', { channelId: cid, text: 'メンバー' }, { actorUid: MEMBER });
     t.ok('ops: メンバーの画面（actorUid）からの投稿はその uid、オーナーはオーナーの uid', mine.result.author.uid === OWNER && theirs.result.author.uid === MEMBER, JSON.stringify([mine, theirs]));
     const ownerEdits = await run('channels.edit', { channelId: cid, postId: theirs.result.id, text: 'オーナーが直した' });
-    t.ok('ops: 宣言が OFF の間はオーナーがメンバーの投稿も直せる（今の動き）', ownerEdits.ok, JSON.stringify(ownerEdits));
-    const declared = await run('channels.edit', { channelId: cid, postId: theirs.result.id, text: 'x' }, { membersCanPost: true });
-    t.ok('ops: 宣言が ON なら、オーナーはメンバーの投稿を直せない', !declared.ok && declared.code === 'NOT_YOUR_POST', JSON.stringify(declared));
-    const memberOwn = await run('channels.edit', { channelId: cid, postId: theirs.result.id, text: '本人が直した' }, { actorUid: MEMBER, membersCanPost: true });
-    const memberOther = await run('channels.edit', { channelId: cid, postId: mine.result.id, text: 'x' }, { actorUid: MEMBER, membersCanPost: true });
+    t.ok('ops: 同意の無い PC（ctx.sharedHost なし）の個人のチャンネルは、オーナーがメンバーの投稿も直せる（今の動き）', ownerEdits.ok, JSON.stringify(ownerEdits));
+    const consented = await run('channels.edit', { channelId: cid, postId: theirs.result.id, text: 'x' }, { sharedHost: true });
+    t.ok('ops: 同意した PC・クラウド（ctx.sharedHost）なら、オーナーはメンバーの投稿を直せない', !consented.ok && consented.code === 'NOT_YOUR_POST', JSON.stringify(consented));
+    const memberOwn = await run('channels.edit', { channelId: cid, postId: theirs.result.id, text: '本人が直した' }, { actorUid: MEMBER, sharedHost: true });
+    const memberOther = await run('channels.edit', { channelId: cid, postId: mine.result.id, text: 'x' }, { actorUid: MEMBER, sharedHost: true });
     t.ok('ops: メンバーは自分の投稿だけ直せる', memberOwn.ok && !memberOther.ok && memberOther.code === 'NOT_YOUR_POST', JSON.stringify([memberOwn, memberOther]));
     const opsRead = await run('channels.markRead', { channelId: cid, at: clock + 1 }, { actorUid: MEMBER });
     const ownerPos = await opsService.readPosition({ channelId: cid });

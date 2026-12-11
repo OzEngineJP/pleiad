@@ -54,7 +54,7 @@ import { Handshake, prologueFor, confirmationCode } from './noise.mjs';
 import { relayWsUrl, cleanLabel } from './pairing.mjs';
 import { createJtiStore, TicketError } from '../plus/tickets.mjs';
 import { browserTicketExtras } from './browser-workspace.mjs';
-import { SHARED_DEVICES_PER_HOST, SHARED_HOST_DECLARED, SHARED_HOST_CAPABILITIES_ON, sharedBrowserTicket, cloudSharedTicket, plusDeviceBelongsTo } from './shared-host.mjs';
+import { SHARED_DEVICES_PER_HOST, SHARED_HOST_CAPABILITIES_ON, sharedBrowserTicket, cloudSharedTicket, plusDeviceBelongsTo } from './shared-host.mjs';
 import { t } from '../i18n.mjs';
 
 const HOST_CLOSE = { BAD_REQUEST: 4400, UNAUTHORIZED: 4401 };
@@ -90,17 +90,17 @@ export class AdmissionError extends Error {
  * @param {Function} [o.now]
  * @param {number} [o.admitLimit]      1 時間の申し込みの上限（既定 20）
  * @param {number} [o.admitWindowMs]   上限を数える窓（既定 1 時間）
- * @param {boolean | (() => boolean)} [o.sharedHost]  共有ホストの受け入れと宣言（既定は SHARED_HOST_DECLARED＝今は false。試験が true を渡す）。
- *        関数なら毎回読む（設定 › 共有 の同意で変わる。core/remote/shared-host-policy.mjs）
+ * @param {boolean | (() => boolean)} [o.sharedHost]  共有ホストの受け入れと宣言（既定は false＝メンバーを入れない）。
+ *        サーバーは同意（設定 › 共有。core/remote/shared-host-policy.mjs）かクラウドかを返す関数を渡す。関数なら毎回読む
  * @param {Record<string, boolean> | (() => Record<string, boolean>)} [o.capabilities]  host の券に載せる共有ホストの宣言（既定は sharedHost に連動）
  * @param {(tenantId: string) => boolean | Promise<boolean>} [o.checkSharedWorkspace]  外されたワークスペースのメンバーの券を断る検査（任意）
  * @param {{ tenantId: string, generation: number } | null} [o.cloud]  組織のクラウドのホストの自分の身元（PLEIAD_CLOUD_TENANT_ID・PLEIAD_CLOUD_GENERATION）。
- *        渡すとスマホの券を組織と世代で確かめ、共有ホストの宣言が ON のときはメンバーの券をクラウドの共有の券（cloudSharedTicket）だけにする
+ *        渡すとスマホの券を組織と世代で確かめ、sharedHost が効いているときはメンバーの券をクラウドの共有の券（cloudSharedTicket）だけにする
  * @param {(o: { uid: string, tenantId: string, token: string, exp: number }) => string|null} [o.onActorProof]
  *        メンバーのブラウザーの「使った人の証」を確かめた後に渡す（core/plus/actor-proofs.mjs に覚え、札を返す）
  */
 export function createPlusLink({ session, verifier, issuer = null, ticketVerifier = null, remote, verifyAdmission = null, browserOrigin = 'https://app.pleiad.dev', onAdmitted = () => {}, onHostLost = () => {}, log = () => {},
-  now = Date.now, admitLimit = 20, admitWindowMs = 60 * 60_000, sharedHost = SHARED_HOST_DECLARED, capabilities = null, checkSharedWorkspace = null, cloud = null,
+  now = Date.now, admitLimit = 20, admitWindowMs = 60 * 60_000, sharedHost = false, capabilities = null, checkSharedWorkspace = null, cloud = null,
   onActorProof = null } = {}) {
   const sharedOn = () => Boolean(typeof sharedHost === 'function' ? sharedHost() : sharedHost);
   const capabilitiesNow = () => (typeof capabilities === 'function' ? capabilities()
@@ -199,9 +199,9 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
       let p;
       try { p = await ticketVerifier.verify(ticket, { aud: 'pleiad-host' }); }
       catch (e) { throw new AdmissionError(e instanceof TicketError && e.reason === 'unavailable' ? 'unavailable' : 'account'); }
-      // 別の uid の券は、共有ホストの宣言が ON のときに限り、メンバーの券（組織ワークスペースのブラウザーの券）だけ通す。
+      // 別の uid の券は、共有ホストが効いている（同意した PC・クラウド）ときに限り、メンバーの券（組織ワークスペースのブラウザーの券）だけ通す。
       // PC は PC の券、組織のクラウドのホスト（cloud あり）はその組織・今の世代のクラウドの共有の券だけ（shared-host.mjs）。
-      // OFF の間はホスト側でも非オーナーを account で断る（Plus の canUsePc と二重の守り）。ほかの別の uid は今までどおり断る
+      // 同意の無い PC はホスト側でも非オーナーを account で断る（Plus の canUsePc と二重の守り）。ほかの別の uid は今までどおり断る
       const owner = Boolean(st.uid) && p.uid === st.uid;
       const member = sharedOn() && !owner && Boolean(st.uid) && (cloud ? cloudSharedTicket(p, cloud) : sharedBrowserTicket(p));
       // クラウドの共有の印（cloudShared）はメンバーの券だけのもの。オーナーの券・PC に来たものは断る
