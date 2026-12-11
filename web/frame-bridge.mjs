@@ -93,11 +93,11 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     navHistory.writeHash(frameHash(route), replace);
   }
 
-  function commit(route, { replace = false } = {}) {
+  function commit(route, { replace = false, captureLeaving = true } = {}) {
     if (plusBrowser) firstScreen.remember(route);
     const leaving = frame().route;
     if (frameHash(route) !== frameHash(leaving)) {
-      navHistory.captureScroll(leaving);
+      if (captureLeaving) navHistory.captureScroll(leaving);
       update({ route });
     }
     paintOutlets();
@@ -125,14 +125,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     const settings = getSettings();
     if (!settings.isOpen()) return true;
     changing = true;
-    let redrawError = null;
-    try { settings.close(); } catch (error) { redrawError = error; } finally { changing = false; }
-    if (settings.isOpen()) {
-      if (redrawError) throw redrawError;
-      return false;
-    }
-    if (redrawError) console.error(redrawError);
-    return true;
+    try { settings.close(); } finally { changing = false; }
+    return !settings.isOpen();
   }
 
   function settingsChanged(id) {
@@ -183,6 +177,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     if (keepSettingsParent) keepSettingsParent = false;
     else if (!settingsArea(frame().route.area) && !(plusBrowser && !started && nativeArea(frame().route.area))) settingsParent = frame().route;
     const lazyBody = ownsSettingBody(id);
+    navHistory.captureScroll(frame().route);
     changing = true;
     try {
       if (!settings.open(row ? id : 'setup')) return false;
@@ -193,7 +188,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     }
     if (narrow.matches) setSidebar(false);
     else if (!listOpen()) setSidebar(true);
-    commit({ ...route, path: [id, ...route.path.slice(1)] });
+    commit({ ...route, path: [id, ...route.path.slice(1)] }, { captureLeaving: false });
     return true;
   }
 
