@@ -5,7 +5,7 @@ import { createHistoryTitle } from '../history/title.mjs';
 import { createHistoryBranches } from '../history/branches.mjs';
 import { openChangeLog } from '../generated/react.mjs';
 import { mountNotificationNavigation } from '../notifications.mjs';
-import { createClientSessionList, createListRowsEnsure } from '../session-list-sync.mjs';
+import { createClientSessionList, createListRowsEnsure, localListKeep } from '../session-list-sync.mjs';
 import { mountSidebarWrites } from '../sidebar-writes.mjs';
 import { createRowConnectionMenu } from '../sidebar-menus.mjs';
 import { createConversationBootTitle } from '../conversation-startup.mjs';
@@ -92,17 +92,27 @@ export function wireLists() {
 
 
   // 一覧が見えていない間（スマホの引き出しを閉じている）は、小さい一覧だけを頼む。今の会話・起動で開く会話・通知で開く会話は必ず含める
-  const listKeep = new Set();
-  app.rememberListKeep = id => {
+  // （id -> 宛先のホスト。分かっている行き先だけ持つ。手元へ頼むときに、ほかのホストの会話を外す）
+  const listKeep = new Map();
+  app.rememberListKeep = (id, hostId = null) => {
     if (typeof id !== 'string' || !id) return;
     listKeep.delete(id);
-    listKeep.add(id);
-    if (listKeep.size > LIST_KEEP_MAX) listKeep.delete(listKeep.values().next().value);
+    listKeep.set(id, typeof hostId === 'string' && hostId ? hostId : null);
+    if (listKeep.size > LIST_KEEP_MAX) listKeep.delete(listKeep.keys().next().value);
+  };
+  // 今の会話の宛先は、開いたときにルーターが覚える（web/host-router.mjs の setCurrent）。ルーターが無い（1 つのホストだけの）画面は全部が手元
+  const hostRoutes = {
+    hostOfSession: id => app.hostRouter?.hostOfSession(id) ?? 'local',
+    normalizeHost: hostId => app.hostRouter?.normalizeHost(hostId) ?? (hostId || 'local'),
   };
   app.clientSessionList = createClientSessionList({
     listWindow: {
       active: () => !app.listVisible?.(),
-      keep: () => [app.state.current, app.initialNativeAddress?.sessionId, ...listKeep].filter(Boolean),
+      keep: () => localListKeep([
+        app.state.current,
+        { id: app.initialNativeAddress?.sessionId, hostId: app.initialNativeAddress?.hostId ?? null },
+        ...[...listKeep].map(([id, hostId]) => ({ id, hostId })),
+      ], hostRoutes),
     },
     sidebarActions: app.sidebarActions, state: app.state, titleSaves: app.titleSaves, sidebarWrites: app.sidebarWrites, turnSettings: app.turnSettings,
     renameHandoffCards: app.renameHandoffCards, syncSettingsHold: app.syncSettingsHold, readCompletions: app.readCompletions, composerWait: app.composerWait, $: app.$,
@@ -128,7 +138,7 @@ export function wireLists() {
   app.reconnectListWindow = () => {
     app.sessionList.reconnected();
     const wanted = app.mobileNotify.takeOpenTarget();
-    app.rememberListKeep(typeof wanted === 'string' ? wanted : wanted?.sessionId);
+    app.rememberListKeep(typeof wanted === 'string' ? wanted : wanted?.sessionId, typeof wanted === 'string' ? null : wanted?.hostId);
     return wanted;
   };
 
