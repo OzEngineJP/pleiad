@@ -1,12 +1,12 @@
 {
-  "host": { "decisions": 42, "specBytes": 68948 },
-  "web": { "decisions": 12, "specBytes": 17451 },
-  "desktop": { "decisions": 1, "specBytes": 4462 },
-  "mobile": { "decisions": 0, "specBytes": 1983 },
-  "remote-relay": { "decisions": 5, "specBytes": 16740 },
-  "command-line": { "decisions": 0, "specBytes": 500 },
-  "design-tokens": { "decisions": 0, "specBytes": 1181 },
-  "public-site": { "decisions": 0, "specBytes": 497 },
-  "delivery": { "decisions": 11, "specBytes": 1787 },
-  "repository": { "decisions": 10, "specBytes": 1491 }
+  "host": { "decisions": 44, "specBytes": 72100 },
+  "web": { "decisions": 14, "specBytes": 17900 },
+  "desktop": { "decisions": 3, "specBytes": 4600 },
+  "mobile": { "decisions": 2, "specBytes": 2100 },
+  "remote-relay": { "decisions": 7, "specBytes": 17200 },
+  "command-line": { "decisions": 2, "specBytes": 600 },
+  "design-tokens": { "decisions": 2, "specBytes": 1300 },
+  "public-site": { "decisions": 2, "specBytes": 600 },
+  "delivery": { "decisions": 13, "specBytes": 1900 },
+  "repository": { "decisions": 12, "specBytes": 1800 }
 }
