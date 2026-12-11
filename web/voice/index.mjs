@@ -82,6 +82,7 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
   let said = 'off';
   let lastRec = null;           // 直近に通話していた rec（終わったあとに届く知らせを出す先）
   let noteWatch = null, micWatched = false;
+  const startListeners = new Set();   // チャットの通話を始める直前に呼ぶ（チャンネルの通話を出る。マイクは 1 つの通話だけ）
   const live = document.createElement('span');
   live.className = 'vc-sr';
   live.setAttribute('role', 'status');
@@ -189,6 +190,7 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
       return;
     }
     if (active && active !== rec) engine.end('switch');
+    for (const fn of startListeners) { try { fn(); } catch { /* 聞き手の失敗で通話を止めない */ } }
     active = rec;
     deniedRec = null; deniedReason = null;
     for (const r of recs) { r.board.callStarted(); r.controls.hideNote(); }   // 次の通話を始めたら、通話の状態の一行・聞き取れなかった行は消える
@@ -473,5 +475,7 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
     callLink: () => (usable() && passesVoice() ? { token } : null),
     /** チャットの通話を終える（チャンネルの通話に入った。マイクは 1 つの通話だけが使う） */
     endCall: () => { if (engine.active) engine.end('switch'); },
+    /** チャットの通話を始める直前に fn を呼ぶ（チャンネルの通話を出るため）。外す関数を返す */
+    onStart: (fn) => { startListeners.add(fn); return () => { startListeners.delete(fn); }; },
   };
 }

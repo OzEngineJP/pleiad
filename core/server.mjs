@@ -1052,6 +1052,9 @@ const voiceHost = createVoiceHost({
     const bot = (await store.get(sessionId).catch(() => null))?.bot;
     return isChannelThreadConversation(bot) ? { channelId: bot.channelId, threadId: bot.threadId } : null;
   },
+  // チャンネルの通話で、話した文の bot の名前に @ を付けるための bot の一覧。オーナーの権限で読む
+  // （話した人の身分では読まない。メンバーの身分は bots.list を呼べない）
+  listBots: async () => (await botHost?.opsDeps().bots.list()) ?? [],
   log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
   // ノートテイカーの声の特徴のファイルが、まだどこかのブロックに指されているか（core/voice/notes-voices.mjs の整理）。
   // この PC のページ（ゴミ箱の中も）を一度に全部読み、1 つでも読めなければこの回は何も消さない。

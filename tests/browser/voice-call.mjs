@@ -640,6 +640,21 @@ try {
     await page.locator('.ch-top').getByRole('button', { name: CH_JA.call.leave, exact: true }).click();
     await page.locator('.chc-card').waitFor({ state: 'detached' });
     resetTranscript();
+    // 通話の中でチャットの通話を始めると、チャンネルの通話を出る（マイクと声の口を 2 つの通話で持たない。書き起こしの送信も止まる）
+    await page.evaluate((id) => { location.hash = `#pleiad/channels/channel/${encodeURIComponent(id)}`; }, ch.id);
+    await page.locator('.ch-top').getByRole('button', { name: CH_JA.call.start, exact: true }).click();
+    await page.locator('.chc-card').waitFor({ timeout: 15000 });
+    const { sessionId: chatId } = await admin.cmd('newSession', { backend: 'fake', cwd: scratch });
+    await page.evaluate((id) => { location.hash = `#pleiad/chats/${id}`; }, chatId);
+    await page.locator(CHAT_CALL).waitFor({ state: 'visible' });
+    check(await page.locator('.chc-card').count() === 1, '会話へ移っても、チャンネルの通話は脇の札のまま続く');
+    await page.locator(CHAT_CALL).click();
+    await until(async () => (await msOf(page, '#composer')) === 'listening', 'chat call over channel call');
+    await page.locator('.chc-card').waitFor({ state: 'detached', timeout: 10000 });
+    check(true, 'チャンネルの通話の中でチャットの通話を始めると、チャンネルの通話を出る（脇の札が消える）');
+    await page.locator(CHAT_CALL).click();
+    await until(async () => !(await page.locator(CHAT_CALL).evaluate((n) => n.classList.contains('on'))), 'chat call ended', 6000);
+    resetTranscript();
     await context.close();
   }
 

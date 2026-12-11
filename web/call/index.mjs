@@ -8,6 +8,7 @@
 //   共有        デスクトップだけ（plyDesktop.callShare）。自前の画面選びで選んでから席を取り、選んだ画面を getDisplayMedia で受ける。
 //   声          入れたら、手元のホストの通話だけ自分の声をホストへ送り（書き起こし）、bot の声を鳴らす（voice-uplink.mjs）。
 //               口は host.voice.callLink()（web/voice/index.mjs）。チャットの通話をしていたら、そちらを終える（マイクは 1 つの通話だけ）。
+//               逆に、入っている間にチャットの通話を始めたら（host.voice.onStart）、このチャンネルの通話を出る（声の口も閉じる）。
 import { createCallEngine } from './engine.mjs';
 import { startCallUplink } from './voice-uplink.mjs';
 import { createGlow } from '../voice/view.mjs';
@@ -362,6 +363,8 @@ export function createChannelCall(host, deps = {}) {
   }
 
   startPolling();
+  // チャットの通話を始めた: このチャンネルの通話を出る（入るときにチャットの通話を終えるのと対。マイクと声の口を 2 つの通話で持たない）
+  const offChatStart = host.voice?.onStart?.(() => { if (active) void leave(); }) ?? null;
 
   return {
     /** 頭の電話の器（display:contents。feed.mjs の paintHead が頭に足す） */
@@ -395,6 +398,7 @@ export function createChannelCall(host, deps = {}) {
     dispose() {
       if (roomsTimer) env.clearInterval(roomsTimer);
       roomsTimer = null;
+      offChatStart?.();
       void leave();
       disposed = true;
       // 足したオーロラと印を外す（面が残っても、通話の背景を置き去りにしない）
