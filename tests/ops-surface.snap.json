@@ -3891,6 +3891,26 @@
       "input": "25c7d85c859a"
     },
     {
+      "id": "notifications.dismiss",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": "catalog",
+        "cli": {
+          "path": [
+            "notifications",
+            "dismiss"
+          ]
+        }
+      },
+      "legacyCommand": null,
+      "input": "43b0566ec059"
+    },
+    {
       "id": "notifications.list",
       "risk": "read",
       "riskOf": false,
@@ -3929,6 +3949,26 @@
       },
       "legacyCommand": null,
       "input": "c7f9055022f3"
+    },
+    {
+      "id": "notifications.waits",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": "catalog",
+        "cli": {
+          "path": [
+            "notifications",
+            "waits"
+          ]
+        }
+      },
+      "legacyCommand": null,
+      "input": "cb8f056697c1"
     },
     {
       "id": "notify.setDevice",
@@ -7816,6 +7856,11 @@
       "positional": []
     },
     {
+      "id": "notifications.dismiss",
+      "path": "notifications dismiss",
+      "positional": []
+    },
+    {
       "id": "notifications.list",
       "path": "notifications list",
       "positional": []
@@ -7823,6 +7868,11 @@
     {
       "id": "notifications.markRead",
       "path": "notifications mark-read",
+      "positional": []
+    },
+    {
+      "id": "notifications.waits",
+      "path": "notifications waits",
       "positional": []
     },
     {

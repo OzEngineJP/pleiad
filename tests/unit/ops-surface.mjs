@@ -361,6 +361,8 @@ export default async function (t) {
     notifications: {
       list: () => ({ items: [{ id: 'n_1', seq: 1, kind: 'done', at: 1, unread: true, target: { sessionId: 's1' }, title: 'こんにちは', ...secret }], hasMore: false, unread: 1, waiting: 0 }),
       counts: () => ({ unread: 1, waiting: 0 }), markRead: () => ({ changed: 0 }),
+      waits: () => ({ items: [{ id: 'n_2', seq: 2, kind: 'wait', at: 2, unread: true, target: { sessionId: 's1' }, title: '承認', ...secret,
+        wait: { ask: 'approval', place: { kind: 'chat', id: 's/s1' }, source: { card: 'card-1' } } }], waiting: 1 }),
     },
   };
   // 人の画面には返すが agent には伏せるもの（引数の秘密・承認の URL・ペアリングの番号・URL のクエリ）は tests/unit/ops-mcp-hooks.mjs
