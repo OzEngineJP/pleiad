@@ -242,6 +242,33 @@ export default async function (t) {
     h.emit({ t: 'partial', source: 'mic', utt: 9, startMs: 100, text: '止めた後に遅れて届いた' });
     t.ok('録っていないときに届いた途中の文字は出さない', h.note.state.partials.length === 0);
   }
+  // --- 確定の行は、ページへのまとめ書き（15 秒・20 行）を待たずに画面の状態（live）へ出る。途中の文字が消えたその場で、行が入る
+  {
+    const h = harness();
+    await h.note.start();
+    await new Promise(resolve => setTimeout(resolve, 5));   // 録り始めの書き込みに attrs が追いつく
+    h.emit({ t: 'partial', source: 'mic', utt: 1, startMs: 500, text: 'こんにち' });
+    h.emit({ t: 'row', source: 'mic', utt: 1, startMs: 500, endMs: 2000, text: ' こんにちは ' });
+    const transcriptWrites = () => h.writes.filter(([, key]) => key === 'notetaker:transcript').length;
+    t.ok('確定の行は届いたその場で live に入り、途中の文字と入れ替わる（ページへはまだ書かない）',
+      h.note.state.partials.length === 0 && h.note.state.live.length === 1 && h.note.state.live[0].text === 'こんにちは' && h.note.state.live[0].at === 500
+      && h.note.state.live[0].speaker === 'm1' && transcriptWrites() === 0);
+    h.note.settle();
+    t.ok('attrs に載る前は、settle しても live に残る', h.note.state.live.length === 1);
+    h.emit({ t: 'row', source: 'system', utt: 1, startMs: 2500, endMs: 3000, text: 'はい' });
+    t.ok('次の行も足される（時刻の順）', h.note.state.live.map(r => r.text).join() === 'こんにちは,はい');
+    h.flushTimers();
+    await new Promise(resolve => setTimeout(resolve, 5));   // まとめ書きに attrs が追いつく
+    h.note.settle();
+    t.ok('ページへ書いて attrs に載ったら、live から外す', transcriptWrites() === 1 && h.note.state.live.length === 0);
+    h.emit({ t: 'row', source: 'mic', utt: 2, startMs: 4000, endMs: 5000, text: '続き' });
+    t.ok('外した行は戻らず、新しい行だけが live に入る', h.note.state.live.map(r => r.text).join() === '続き');
+    h.advance(90_000);
+    await h.note.stop();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    h.note.settle();
+    t.ok('止めた書き込みが attrs に載ったら live は空（後で記録を消しても、行が画面に戻らない）', h.note.state.live.length === 0);
+  }
   {
     const h = harness({ startError: Object.assign(new Error('denied'), { reason: 'denied' }) });
     await h.note.start();
