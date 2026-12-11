@@ -145,6 +145,40 @@ export default async function (t) {
   t.ok('チャンネルの投稿の図は、その返答の会話の id を足して受け取る', postCard.state === 'ok' && postCard.presents?.[0]?.lazy?.sessionId === 'turn-sess'
     && postCard.human === false && postCard.text === '結果です', JSON.stringify(postCard));
 
+  // ---- 人の投稿の書き手: 投稿の画面（authorInfo）と同じ決め方。uid の無い投稿はホストのオーナー、「あなた」は画面の人だけ。名前は名簿の表示名
+  const orgPosts = { 'p-none': {}, 'p-owner': { uid: 'u1' }, 'p-member': { uid: 'u2' } };
+  const quoteAuthors = async (viewerUid, { org = true } = {}) => {
+    const peopleCalls = [];
+    configureMessageRefs({ local: () => true, workspace: () => null, selfUid: () => viewerUid, invoke: async (op, args) => {
+      if (op === 'channels.get') return { id: args.channelId, name: '開発', kind: 'channel', ...(org ? { workspaceId: 'w1' } : {}) };
+      if (op === 'bots.list') return { bots: [] };
+      if (op === 'channels.people') {
+        peopleCalls.push(args.channelId);
+        return { enabled: true, ownerUid: 'u1', viewerUid, canRemove: false, candidates: [],
+          people: [{ uid: 'u1', name: '梅子' }, { uid: 'u2', name: '竹子' }] };
+      }
+      if (op === 'channels.read') return { posts: [{ id: args.threadId, at: 1, author: { kind: 'human', ...orgPosts[args.threadId] }, text: '本文' }], nextBefore: null };
+      throw new Error(`unexpected ${op}`);
+    } });
+    const names = {};
+    // 開く人・チャンネルの組ごとに、覚えたカードを使わないよう別のチャンネルの id にする
+    const cid = `ch-${viewerUid}-${org}`;
+    for (const id of Object.keys(orgPosts)) {
+      const card = await resolveMessageRef(parseMessageLink(`${ORIGIN}/#pleiad/channels/channel/${cid}/${id}?msg=${id}`, ORIGIN)).promise;
+      names[id] = card.name;
+    }
+    return { names, peopleCalls };
+  };
+  const ownerQuote = await quoteAuthors('u1');
+  t.ok('引用のカード（オーナーの画面）: uid の無い投稿と自分の投稿は「あなた」、メンバーの投稿は名簿の表示名',
+    isDeepStrictEqual(ownerQuote.names, { 'p-none': 'あなた', 'p-owner': 'あなた', 'p-member': '竹子' }), JSON.stringify(ownerQuote.names));
+  const memberQuote = await quoteAuthors('u2');
+  t.ok('引用のカード（メンバーの画面）: uid の無い投稿とオーナーの投稿はオーナーの表示名、自分の投稿だけ「あなた」',
+    isDeepStrictEqual(memberQuote.names, { 'p-none': '梅子', 'p-owner': '梅子', 'p-member': 'あなた' }), JSON.stringify(memberQuote.names));
+  const personalQuote = await quoteAuthors('u1', { org: false });
+  t.ok('引用のカード（人を読まないチャンネル）: channels.people を読まず、uid の無い投稿と自分の投稿は今までどおり「あなた」',
+    personalQuote.peopleCalls.length === 0 && personalQuote.names['p-none'] === 'あなた' && personalQuote.names['p-owner'] === 'あなた', JSON.stringify(personalQuote));
+
   // ---- 本文のリンクの名前（住所の代わりに行き先の名前）
   configureMessageRefs({ local: () => true, workspace: () => null, sessionTitle: (id) => (id === 'sess-1' ? '週次の振り返り' : null),
     invoke: fake(() => ({ posts: [] })) });

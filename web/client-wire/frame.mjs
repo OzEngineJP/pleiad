@@ -1,7 +1,7 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 接続の表示・通知・承認・枠（frame）を作り、ページと設定を登録する。
 // 元の client.mjs（分ける前）の L499–548 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
 import { createMountedApprovals } from '../conversation-presentation.mjs';
-import { mountConnectionNotice } from '../generated/react.mjs';
+import { getSelfPerson, mountConnectionNotice } from '../generated/react.mjs';
 import { createSettingsOperations } from '../settings-operations.mjs';
 import { createClientCompletionNotifications, createNotificationEvents } from '../notifications.mjs';
 import { createConversationRequests } from '../generated/react.mjs';
@@ -84,6 +84,7 @@ export function wireFrame() {
     local: (target) => (target?.sessionId ? (app.hostRouter?.currentHostId ?? LOCAL_HOST) : (app.nativeAddress?.hostId ?? LOCAL_HOST)) === LOCAL_HOST,
     sessionTitle: (id) => app.state?.sessions?.find((s) => s.id === id)?.title ?? null,
     agentName: (backend) => app.state?.backends?.find((b) => b.id === backend)?.label ?? null,
+    selfUid: () => getSelfPerson().uid ?? null,
     readPage: (at) => (at.hostId === LOCAL_HOST ? readLinkedPage(at.pageId, at.place)
       : readOnHost(at, { operation: 'getPage', id: at.pageId })),
     readAttachment: (at) => (at.hostId === LOCAL_HOST ? readLinkedAttachment(at.attachmentId, at.pageId, at.place)
