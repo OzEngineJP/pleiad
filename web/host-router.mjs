@@ -55,8 +55,23 @@ function createHolders() {
       holders.add(hostId);
     },
     of(id) { return byId.has(id) ? [...byId.get(id)] : []; },
+    /** 持ち主を 1 つに置き換える（画面が始めた送りの id。最後に始めたホストが持ち主） */
+    replace(id, hostId) { byId.set(id, new Set([hostId])); },
+    remove(id, hostId) {
+      const holders = byId.get(id);
+      if (!holders) return;
+      holders.delete(hostId);
+      if (holders.size === 0) byId.delete(id);
+    },
   };
 }
+
+// 始めの命令だけが会話（sessionId）か送り先（hostId）を持ち、続きは id だけを持つ送り。続きは始めを受けたホストへ送る
+// （web/attach-upload.mjs・web/folder-upload.mjs・web/paste-images.mjs）。id はホストが返す（uploadId）か、画面が付ける（importId）
+const UPLOAD_FOLLOW_UPS = {
+  attachChunk: 'attach', attachFinish: 'attach', attachCancel: 'attach',
+  uploadChunk: 'folder', uploadFinish: 'folder', uploadCancel: 'folder',
+};
 
 function ambiguousId(kind, hosts) {
   return Object.assign(new Error(`${kind} id is held by more than one host`), { code: 'ambiguous-id', hosts });
@@ -97,6 +112,9 @@ export function createHostRouter({
   const approvalHosts = createHolders();      // approval/permission id -> (hostId)
   const secretRequestHosts = createHolders(); // secrets.answerRequest の requestId -> (hostId)
   const shellRunHosts = createHolders();      // shell runId -> (hostId)
+  // 送りかけの添付・フォルダー（uploadId）と、取りに行っている貼り付けた画像（importId）-> (hostId)。終わり・取り消しで消す
+  const uploadHosts = { attach: createHolders(), folder: createHolders() };
+  const imageImportHosts = createHolders();
 
   // localHostId は関数でも文字列でも受ける（host-connection.mjs と同じ形）
   const localIdNow = () => (typeof localHostId === 'function' ? localHostId() : localHostId) || '';
@@ -158,6 +176,11 @@ export function createHostRouter({
       return hostOfId(secretRequestHosts, args?.args?.requestId, 'secret request', { explicitHost });
     }
     if (command === 'stopShell') return hostOfId(shellRunHosts, args?.runId, 'shell run', { preferCurrent: true, explicitHost, allowUnknownRemote: true });
+    // 添付・フォルダーの断片・終わり・取り消しと、画像の取り込みの取り消しは、始めを受けたホストへ（id しか持たないので、会話からは引けない）
+    if (Object.hasOwn(UPLOAD_FOLLOW_UPS, command)) {
+      return hostOfId(uploadHosts[UPLOAD_FOLLOW_UPS[command]], args?.uploadId, 'upload', { explicitHost });
+    }
+    if (command === 'attachImportCancel') return hostOfId(imageImportHosts, args?.importId, 'image import', { explicitHost });
     if (explicitHost) return explicitHost;
     const inner = command === 'invoke' ? args?.args : null;
     const sid = args?.sessionId ?? inner?.sessionId;
@@ -165,8 +188,42 @@ export function createHostRouter({
     return 'local';
   }
 
-  async function requestHost(command, args = {}, { prepareSend, ...options } = {}) {
+  /**
+   * 送りの始めを受けたホストを覚え、終わり・取り消しで忘れる。フォルダーの uploadId は中身から決まる（core/folder-uploads.mjs の uploadKey）ので、
+   * 同じフォルダーを別のホストへ送り直したら、最後に始めたホストを持ち主にする
+   */
+  function noteUpload(command, targetHost, result) {
+    if (command === 'attachStart' || command === 'uploadStart') {
+      const id = result?.uploadId;
+      if (typeof id === 'string' && id) uploadHosts[command === 'attachStart' ? 'attach' : 'folder'].replace(id, targetHost);
+    }
+  }
+
+  function forgetUpload(command, args, targetHost, result) {
+    const kind = UPLOAD_FOLLOW_UPS[command];
+    if (!kind || command.endsWith('Chunk')) return;
+    // 終わりが失敗した・確認待ち（needsConfirm）のものは、続く取り消し・やり直しのために覚えておく
+    if (command.endsWith('Finish') && (!result || result.needsConfirm)) return;
+    uploadHosts[kind].remove(args?.uploadId, targetHost);
+  }
+
+  async function requestHost(command, args = {}, options = {}) {
     const targetHost = hostForRequest(command, args);
+    // 取り込みの取り消しは取り込みの返事より先に来る（取りに行っている途中で札を外す）ので、送る前に覚える
+    const importId = command === 'attachImport' && typeof args?.importId === 'string' && args.importId ? args.importId : null;
+    if (importId) imageImportHosts.replace(importId, targetHost);
+    let result = null;
+    try {
+      result = await dispatch(command, args, targetHost, options);
+      noteUpload(command, targetHost, result);
+      return result;
+    } finally {
+      if (importId) imageImportHosts.remove(importId, targetHost);
+      forgetUpload(command, args, targetHost, result);
+    }
+  }
+
+  async function dispatch(command, args, targetHost, { prepareSend, ...options } = {}) {
     const hasHostField = args && Object.hasOwn(args, 'hostId');
     const clean = hasHostField ? (() => { const copy = { ...args }; delete copy.hostId; return copy; })() : args;
     // 別のホストで作る新しい会話には、元ホストの sourceSessionId を引き継ぎ元として渡さない
