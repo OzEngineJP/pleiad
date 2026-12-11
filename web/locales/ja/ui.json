@@ -4197,9 +4197,7 @@
     },
     "waits": {
       "chip_other": "あなた待ちが {{count}} 件あります",
-      "label": "あなた待ち",
-      "here": "この会話",
-      "elsewhere": "ほかの場所",
+      "label": "この会話のあなた待ち",
       "details": "詳細を見る",
       "answer": "回答する",
       "dismiss": "答えずに外す",

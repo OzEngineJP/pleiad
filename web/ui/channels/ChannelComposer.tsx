@@ -11,6 +11,7 @@ import { buildThreadContextView } from '../../channels/thread-context.mjs';
 import { mountMentionList } from './MentionList';
 import { mountWaitsBar } from '../composer/WaitsBar';
 import { waitsInStrip } from '../composer/waits-strip.mjs';
+import { placesChanged } from '../composer/waits-hub.mjs';
 import { setupMentionBlocks } from '../../channels/mention-blocks.mjs';
 import { channelAttachmentHost } from '../../channels/ch-attachments.mjs';
 import { createNextActions } from './NextActions';
@@ -859,6 +860,8 @@ export function createThreadComposer(createRoot: MountRoot, {
       recall?.reset();
       syncSend();
       paintHint();
+      // 書きかけの鍵はスレッド・チャンネルごと。替わったら入力欄の上の「あなた待ち」をこの場所の分に選び直す
+      if (waitsBar) placesChanged();
     },
     saveDraft,
     edit,

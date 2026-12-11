@@ -13,7 +13,7 @@ import { createOpenWaits } from '../../web/ui/data/open-waits.mjs';
 import { textWaitSessions } from '../../web/work-status.mjs';
 import { configureMessageRefs, messageLink } from '../../web/message-refs.mjs';
 import {
-  configureWaitsHub, waitsSnapshot, registerWaitsHost, splitByPlace, plainKey, askedTarget, placeTarget, linkKeysIn, textWaitOfKey,
+  configureWaitsHub, waitsSnapshot, subscribeWaits, placesChanged, registerWaitsHost, waitsAt, plainKey, askedTarget, placeTarget, linkKeysIn, textWaitOfKey,
   answer, answerTodo, dismiss, openDetail, closeDetail, openRefDetail,
 } from '../../web/ui/composer/waits-hub.mjs';
 import { askMarks } from '../../web/ui/composer/ask-marks.mjs';
@@ -202,9 +202,9 @@ export default async function (t) {
   t.ok('linkKeysIn: 文の中の手元の Pleiad のリンクの鍵（別の Pleiad のリンクは入れない）', linkKeysIn(`見て ${askLink} と https://example.com/#pleiad/chats/zz?msg=q`).has('s/chat/u-1')
     && linkKeysIn(`https://other.example/#pleiad/chats/chat?msg=u-1`).size === 0);
   const items = [row('n1'), row('n2', { wait: { ask: 'approval', place: { kind: 'chat', id: 's/other' }, source: { card: 'c9' } }, target: { sessionId: 'other' } })];
-  const split = splitByPlace(items, 's/chat');
-  t.ok('splitByPlace: この会話の待ちを先頭（この会話・ほかの場所）', split.here.map((r) => r.id).join() === 'n1' && split.other.map((r) => r.id).join() === 'n2'
-    && splitByPlace(items, null).here.length === 0);
+  t.ok('waitsAt: 入力欄の上には今開いている場所の待ちだけ（ほかの場所の待ちは出さない。場所が無ければ何も出さない）',
+    waitsAt(items, 's/chat').map((r) => r.id).join() === 'n1' && waitsAt(items, 's/other').map((r) => r.id).join() === 'n2'
+    && waitsAt(items, 's/none').length === 0 && waitsAt(items, null).length === 0);
   t.ok('textWaitOfKey: 札のリンクの発言が開いた文字の質問なら、その待ち', textWaitOfKey(items, 'w|s/chat/u-1')?.id === 'n1' && textWaitOfKey(items, 's/chat/u-2') === null);
 
   state = { openWaits: { items, waiting: 2, loaded: true } };
@@ -212,6 +212,22 @@ export default async function (t) {
   const dropped = [];
   configureWaitsHub({ store, invoke, open: (target) => { opened.push(target); return true; }, drop: (id, outcome) => dropped.push([id, outcome]), titleOf: () => '' });
   t.ok('waitsSnapshot: 写しの行を読む', waitsSnapshot().items.length === 2 && waitsSnapshot().loaded);
+  // 場所が替わったら、入力欄の上の札が選び直せるように知らせる（会話は uiStore.current、スレッド・投稿の入力欄は placesChanged）
+  {
+    let woke = 0;
+    const offWake = subscribeWaits(() => { woke += 1; });
+    const snapBefore = waitsSnapshot();
+    state = { ...state, current: 'other' };
+    for (const s of [...subs]) s();
+    const byCurrent = woke;
+    waitsSnapshot();
+    state = { ...state };
+    for (const s of [...subs]) s();
+    const noChange = woke;
+    placesChanged();
+    t.ok('開いている会話が替わる・placesChanged で描き直させる（ほかの変化では起こさない）', byCurrent === 1 && noChange === 1 && woke === 2 && waitsSnapshot() !== snapBefore);
+    offWake();
+  }
   t.ok('承認・フォームの「回答する」はそのカードへ移る', (await answer('n2')) === true && opened.at(-1)?.sessionId === 'other');
 
   // 文字の質問: この場所の入力欄があれば、そこへ質問した発言のリンクを入れる
