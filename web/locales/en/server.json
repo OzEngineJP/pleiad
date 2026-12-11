@@ -1368,7 +1368,9 @@
     },
     "hostOnly": "This can only be done on the host's own screen",
     "pcWorkspacesInvalid": "Invalid PC workspace selection",
-    "workspaceHostRequired": "This host is not connected to the organization workspace."
+    "workspaceHostRequired": "This host is not connected to the organization workspace.",
+    "workspaceFolderNotAllowed": "This working folder isn't registered for this workspace. Register it in Settings › Sharing on the host.",
+    "sharedHostPolicyInvalid": "Invalid sharing settings"
   },
   "upload": {
     "invalidName": "The folder name contains characters that can't be used.",

@@ -1301,6 +1301,17 @@ export function createRemoteHost({
     /** plus の link の張る条件を今の値で見直す（ログイン・アカウント・plus.connect・この PC の登録が変わったとき）。 */
     refreshPlus,
 
+    /**
+     * plus の link を張り直す（host の券に載せる共有ホストの宣言が変わったとき＝設定 › 共有 の同意。core/remote/shared-host-policy.mjs）。
+     * 新しい券で張り直すので、Plus は今の宣言で非オーナーを通す・断る。今つながっている端末はつなぎ直す
+     */
+    restartPlus() {
+      const l = links.plus;
+      disconnectLink(l);
+      setLinkPhase(l, 'disabled');
+      refreshPlus();
+    },
+
     /** この PC の Pleiad Plus への登録の状態（status.plus.host に出す）。{ state, hostId, error } */
     setPlusHostState(next) { plusHostState = next ?? null; queueStatus(); },
 

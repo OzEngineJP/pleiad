@@ -506,16 +506,21 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
         account: { broken: L.account.broken, otherOwner: otherOwner() },
       };
     },
-    /** AI に見せる一覧（値を持たない。変数の値は持つ）。両方の層と、環境変数かメモのある API キー */
-    async agentList() {
+    /**
+     * AI に見せる一覧（値を持たない。変数の値は持つ）。両方の層と、環境変数かメモのある API キー。
+     * only（id の集まり）を渡すと、その id の項目・API キーだけにする（共有ホストのワークスペースの登録。core/remote/shared-host-policy.mjs）
+     */
+    async agentList({ only = null } = {}) {
       await ensure();
+      const ok = id => !only || only.has(id);
       // API キーの一覧は、使い道を選んだキーがあるときだけ引く（引くと暗号化の状態を確かめ、main が居ない間は待つため。ターンを始めるたびに呼ばれる）
-      const keyMap = Object.keys(L.host.state.keyUses).length ? await apiKeyMap() : new Map();
+      const keyMap = Object.keys(L.host.state.keyUses).some(ok) ? await apiKeyMap() : new Map();
       const shown = (i, layer) => ({ id: i.id, kind: i.kind, layer, label: i.label, ...(i.note ? { note: i.note } : {}),
         ...(i.kind === 'login' ? { username: i.username, sites: i.sites } : {}), ...(i.kind === 'var' ? { value: i.value } : {}),
         env: i.env, by: i.by, ...(i.lastUse ? { lastUse: { at: i.lastUse.at, site: i.lastUse.site } } : {}) });
-      const items = [...L.host.state.items.map(i => shown(i, 'host')), ...L.account.state.items.map(i => shown(i, 'account'))];
+      const items = [...L.host.state.items.filter(i => ok(i.id)).map(i => shown(i, 'host')), ...L.account.state.items.filter(i => ok(i.id)).map(i => shown(i, 'account'))];
       for (const [id, use] of Object.entries(L.host.state.keyUses)) {
+        if (!ok(id)) continue;
         const k = keyMap.get(id);
         if (k) items.push({ id, kind: 'apiKey', layer: 'host', label: k.label || k.provider, ...(use.note ? { note: use.note } : {}), env: use.env, by: 'human' });
       }
@@ -710,9 +715,10 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
      * cwd の会話のシェルへ渡す環境変数。渡す場所が cwd に合うものだけを候補にし、同じ名前なら
      * 小さい範囲の層（この PC > アカウント）→ 深いフォルダー（フォルダー > すべて）の順で勝つ。
      * アカウントの層の同じ強さの重なり（ほかの PC と同時に足したもの）は、新しく変えた方 → id の大きい方。
-     * 読めない値（暗号化を読めない起動）は渡さず、unreadable に名前を残す。entries は AI に見せる一覧（値は持たない。変数の値だけ）
+     * 読めない値（暗号化を読めない起動）は渡さず、unreadable に名前を残す。entries は AI に見せる一覧（値は持たない。変数の値だけ）。
+     * only（id の集まり）を渡すと、その id の項目・API キーだけを候補にする（共有ホストのワークスペースの登録）
      */
-    async envFor(cwd) {
+    async envFor(cwd, { only = null } = {}) {
       await ensure();
       const places = await placesOf(cwd);
       const chosen = new Map();   // 大文字の名前 -> 候補
@@ -721,6 +727,7 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
         : a.rank === RANK.account && (a.tie > b.tie || (a.tie === b.tie && a.id > b.id)));
       const consider = (env, source, rank, tie = 0, id = '') => {
         if (!env) return;
+        if (only && !only.has(source.item?.id ?? source.keyId)) return;
         const s = strength(env.scope, places);
         if (s < 0) return;
         const key = env.name.toUpperCase();

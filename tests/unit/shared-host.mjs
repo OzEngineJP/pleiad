@@ -41,6 +41,8 @@ import { browserAccess, browserCommandTarget, browserHttpResource, browserWorksp
 import { createFixedScopeNarrow, createOpsNarrow, firstOutsideSession, namedSessions, isHostWideWriteOp, isBotManageOp } from '../../core/ops/workspace-scope.mjs';
 import { createOrgRoles, orgRosterReader, ORG_ROLE_TTL_MS } from '../../core/plus/org-roles.mjs';
 import { REASONS as UI_INTERRUPT_REASONS } from '../../web/interrupt.mjs';
+import { createSharedHostPolicy, folderAllowed, normalizeWorkspacePolicy, SharedHostPolicyError, MAX_POLICY_FOLDERS, MAX_POLICY_SECRETS, POLICY_FILE } from '../../core/remote/shared-host-policy.mjs';
+import { createSecretFill } from '../../core/secret-fill.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -279,6 +281,77 @@ export default async function (t) {
       const deviceTickets = h.plus.state.tickets.filter(x => x.purpose === 'device');
       t.ok('device の券には載せない（宣言は host だけ）', deviceTickets.every(x => x.capabilities === undefined));
     } finally { await h.close(); }
+  }
+  // ---- 2a) B1-8: 宣言は設定 › 共有 の同意で決まる（sharedHost を関数で渡し、毎回読む）。同意の前は載せず・メンバーを断り、同意して張り直すと載る
+  {
+    let consented = false;
+    const h = await harness({ sharedHost: () => consented });
+    try {
+      const before = h.plus.state.tickets.filter(x => x.purpose === 'host');
+      t.ok('B1-8: 同意の前は host の券に capabilities を載せない', before.length > 0 && before.every(x => x.capabilities === undefined),
+        JSON.stringify(before.map(x => x.capabilities ?? null)));
+      t.ok('B1-8: 同意の前はメンバーの券を denied account で断る', deniedWith(await h.member(generateKeyPair()), 'account'));
+      consented = true;
+      const seen = h.plus.state.tickets.length;
+      h.remote.restartPlus();
+      await until(async () => (await h.remote.status()).links.plus.state === 'connected' && h.plus.state.tickets.length > seen, 10_000, '同意の後の張り直し');
+      const after = h.plus.state.tickets.slice(seen).filter(x => x.purpose === 'host');
+      t.ok('B1-8: 同意して張り直すと、新しい host の券に capabilities.sharedHost: true が載る',
+        after.length > 0 && after.every(x => x.capabilities?.sharedHost === true), JSON.stringify(after.map(x => x.capabilities ?? null)));
+      const joined = await within(h.member(generateKeyPair()), 15_000, '同意の後のメンバーの受け入れ');
+      t.ok('B1-8: 同意の後はメンバーが入れる', Boolean(joined?.deviceId) && !joined.denied, JSON.stringify(joined));
+    } finally { await h.close(); }
+  }
+  // ---- 2b) B1-8: 同意とワークスペースごとの登録の台帳（core/remote/shared-host-policy.mjs）
+  {
+    const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-shared-policy-')));
+    const dataDir = path.join(scratch, 'data');
+    const inside = path.join(scratch, 'work', 'app');
+    const outside = path.join(scratch, 'other');
+    await fs.mkdir(inside, { recursive: true });
+    await fs.mkdir(outside, { recursive: true });
+    const changes = [];
+    const policy = createSharedHostPolicy({ dataDir, now: () => Date.parse('2026-12-11T00:00:00Z'), onChange: s => changes.push(s) });
+    t.ok('B1-8 台帳: 置き場が無ければ同意なし・どのワークスペースも空（何も使えない）',
+      policy.consented() === false && JSON.stringify(policy.workspace(TENANT)) === '{"folders":[],"secrets":[]}');
+    await policy.setConsent(true);
+    await policy.setWorkspace(TENANT.toUpperCase(), { folders: [path.join(scratch, 'work'), path.join(scratch, 'work'), 'relative/x', 42], secrets: ['item-1', 'bad id!', 'item-1', 'key-aaaaaaaaaaaa'] });
+    const ws = policy.workspace(TENANT);
+    t.ok('B1-8 台帳: 組織は小文字にそろえ、フォルダーは絶対パスだけ・秘密情報は id の形だけ・重ねない',
+      ws.folders.length === 1 && ws.secrets.join() === 'item-1,key-aaaaaaaaaaaa', JSON.stringify(ws));
+    t.ok('B1-8 台帳: 組織でない id は INVALID_WORKSPACE', (await policy.setWorkspace('personal', { folders: [], secrets: [] }).then(() => null, e => e)) instanceof SharedHostPolicyError);
+    const reread = createSharedHostPolicy({ dataDir });
+    t.ok('B1-8 台帳: <dataDir>/shared-host.json に残り、起動し直しても同じ（値は持たない）',
+      reread.consented() && reread.snapshot().consent.at === '2026-12-11T00:00:00.000Z' && reread.workspace(TENANT).secrets.length === 2
+        && fsSync.existsSync(path.join(dataDir, POLICY_FILE)), JSON.stringify(reread.snapshot()));
+    t.ok('B1-8 台帳: 変えるたびに onChange', changes.length === 2 && changes[1].workspaces[TENANT]?.secrets.length === 2);
+    await policy.setConsent(false);
+    t.ok('B1-8 台帳: 同意を外せる（登録は残す）', policy.consented() === false && policy.workspace(TENANT).folders.length === 1);
+    t.ok('B1-8 台帳: 別の組織の登録は混ざらない', policy.workspace(OTHER_TENANT).folders.length === 0);
+    t.ok('B1-8 folderAllowed: 登録したフォルダーそのものと中は通り、外・空の登録・相対パスは通さない',
+      folderAllowed(path.join(scratch, 'work'), ws.folders) && folderAllowed(inside, ws.folders)
+        && !folderAllowed(outside, ws.folders) && !folderAllowed(scratch, ws.folders) && !folderAllowed(inside, []) && !folderAllowed('work/app', ws.folders));
+    // リンクで外へ出る作業場所は、実体の場所で比べて断る（Windows はジャンクション）
+    const link = path.join(scratch, 'work', 'escape');
+    const linked = await fs.symlink(outside, link, process.platform === 'win32' ? 'junction' : 'dir').then(() => true, () => false);
+    if (linked) t.ok('B1-8 folderAllowed: 登録したフォルダーの中のリンクが外を指すなら断る', !folderAllowed(link, ws.folders));
+    const big = normalizeWorkspacePolicy({ folders: Array.from({ length: MAX_POLICY_FOLDERS + 5 }, (_, i) => path.join(scratch, `f${i}`)),
+      secrets: Array.from({ length: MAX_POLICY_SECRETS + 5 }, (_, i) => `s${i}`) });
+    t.ok('B1-8 台帳: 数の上限で切る', big.folders.length === MAX_POLICY_FOLDERS && big.secrets.length === MAX_POLICY_SECRETS);
+  }
+  // ---- 2c) B1-8: fill_secret は会話のワークスペースに登録していない項目を「無い」と同じに断る
+  {
+    const known = { id: 'item-login', kind: 'login', label: 'GitHub' };
+    const asked = [];
+    const fill = createSecretFill({ relay: () => null, secrets: { known: id => (id === known.id ? known : null) },
+      allowed: async (sessionId, item) => { asked.push([sessionId, item]); return sessionId === 'allowed-session'; } });
+    const refused = await fill('org-session', { item: known.id, field: 'password' }, 'ja');
+    const unknown = await fill('org-session', { item: 'nope', field: 'password' }, 'ja');
+    const passed = await fill('allowed-session', { item: known.id, field: 'password' }, 'ja');
+    t.ok('B1-8 fill_secret: 登録していない項目は、無い項目と同じ答えで断る（有るかどうかを漏らさない）',
+      refused.ok === false && refused.text === unknown.text.replace('nope', known.id), JSON.stringify({ refused, unknown }));
+    t.ok('B1-8 fill_secret: 登録した項目は先へ進む（ここでは中継が無いので別の理由で止まる）',
+      passed.text !== refused.text && asked.some(([s, i]) => s === 'allowed-session' && i === known.id), JSON.stringify(passed));
   }
   {
     const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-shared-host-reg-')));
@@ -1142,6 +1215,16 @@ async function runServerIntegration(t) {
   let otherConn;
   let otherWs;
   const authzCheck = { hosts: () => plus.state.hosts };
+  // B1-8: 宣言（PLEIAD_TEST_SHARED_HOST）は設定 › 共有 の同意があるときだけ効き、組織の会話のターンは登録したフォルダーの中だけで動く。
+  // 同意と登録を起動前に置く。TENANT は scratch だけを登録する（フォルダーの無い bot の作業場所＝ホームも scratch/home に向ける）。
+  // scratch の外（outsideFolder）の TENANT の会話は断られる（下の 7.1b）
+  const serverHome = path.join(scratch, 'home');
+  const insideFolder = path.join(scratch, 'inside');
+  await fs.mkdir(serverHome, { recursive: true });
+  await fs.mkdir(insideFolder, { recursive: true });
+  const outsideFolder = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-shared-outside-')));
+  await fs.writeFile(path.join(dataDir, POLICY_FILE), JSON.stringify({ v: 1, consent: { at: new Date().toISOString() },
+    workspaces: { [TENANT]: { folders: [scratch], secrets: [] } } }));
   // 先に relay のポートを決め、その URL で偽 Plus とサーバーを起こす
   let plusRef = null;
   const verifier = createIdTokenVerifier({ jwksUrl: () => plusRef.jwksUrl, projectId: () => 'test-project' });
@@ -1170,6 +1253,8 @@ async function runServerIntegration(t) {
         PLEIAD_SHARED_RECHECK_MS: '80',
         PLUS_EXTERNAL_CAPTURE: capture,
         PLEIAD_OS_OPEN: 'dry',
+        USERPROFILE: serverHome,
+        HOME: serverHome,
         ...gates.env,
       },
     });
@@ -1238,6 +1323,36 @@ async function runServerIntegration(t) {
       Boolean(await admin.cmd('loadSession', { sessionId: sPersonal }))
       && Boolean(await admin.cmd('loadSession', { sessionId: sOrg }))
       && Boolean(await admin.cmd('loadSession', { sessionId: sOther })));
+
+    // ---- 7.1b) B1-8: 組織の会話のターンは、そのワークスペースに登録した作業フォルダーの中だけ（オーナーが始めても同じ。個人の会話は絞らない）
+    const folderRefusals = new Set(['ja', 'en'].map(l => JSON.parse(fsSync.readFileSync(path.join(ROOT, 'web', 'locales', l, 'server.json'), 'utf8')).remote.workspaceFolderNotAllowed));
+    const settled = async (sessionId, messageId) => until(async () => {
+      const m = (await admin.cmd('listMessages', { sessionId })).find(x => x.id === messageId);
+      return m && ['sent', 'failed', 'unknown'].includes(m.status) && !(await isRunningEarly(sessionId)) ? m : null;
+    }, 10_000, `B1-8: ${messageId}`);
+    const isRunningEarly = async id => Boolean((await admin.cmd('loadSession', { sessionId: id, live: true })).stream);
+    const sOrgOut = (await memWs.cmd('newSession', { backend: 'fake', cwd: outsideFolder })).sessionId;
+    await admin.cmd('sendMessage', { sessionId: sOrgOut, messageId: 'msg-b18-out-01', prompt: 'echo:outside' });
+    const outMsg = await settled(sOrgOut, 'msg-b18-out-01');
+    const outReplies = (await admin.cmd('loadSession', { sessionId: sOrgOut })).messages.filter(m => m.role === 'assistant');
+    t.ok('統合 B1-8: 登録していないフォルダーの組織の会話は、オーナーが送ってもターンを始めず、理由（設定 › 共有 で登録）を残す',
+      outMsg.status === 'failed' && folderRefusals.has(outMsg.error) && outReplies.length === 0, JSON.stringify({ status: outMsg.status, error: outMsg.error, replies: outReplies.length }));
+    const sOrgIn = (await memWs.cmd('newSession', { backend: 'fake', cwd: insideFolder })).sessionId;
+    await admin.cmd('sendMessage', { sessionId: sOrgIn, messageId: 'msg-b18-in-001', prompt: 'echo:inside' });
+    const inMsg = await settled(sOrgIn, 'msg-b18-in-001');
+    t.ok('統合 B1-8: 登録したフォルダーの中の組織の会話は動く', inMsg.status === 'sent'
+      && (await admin.cmd('loadSession', { sessionId: sOrgIn })).messages.some(m => m.role === 'assistant' && String(m.text).includes('inside')), JSON.stringify(inMsg));
+    const sPersonalOut = (await admin.cmd('newSession', { backend: 'fake', cwd: outsideFolder })).sessionId;
+    await admin.cmd('sendMessage', { sessionId: sPersonalOut, messageId: 'msg-b18-per-01', prompt: 'echo:personal' });
+    t.ok('統合 B1-8: 個人の会話はどのフォルダーでも絞らない', (await settled(sPersonalOut, 'msg-b18-per-01')).status === 'sent');
+    const policyView = await admin.cmd('sharedHostPolicy');
+    t.ok('統合 B1-8: 設定 › 共有 の中身（宣言・同意・ワークスペースごとの登録）をオーナーの画面が読める',
+      policyView?.declared === true && policyView?.consented === true && policyView.workspaces.some(w => w.id === TENANT && w.folders.length === 1),
+      JSON.stringify(policyView));
+    t.ok('統合 B1-8: メンバーは設定 › 共有 を読めず、変えられない',
+      (await refuses(memWs.cmd('sharedHostPolicy'))) !== null
+        && (await refuses(memWs.cmd('sharedHostPolicySet', { tenantId: TENANT, folders: [outsideFolder], secrets: [] }))) !== null
+        && (await admin.cmd('sharedHostPolicy')).workspaces.find(w => w.id === TENANT)?.folders.length === 1);
 
     // ---- 7.2) B2: actorUid の付与と偽装不可
     const isRunning = async id => Boolean((await admin.cmd('loadSession', { sessionId: id, live: true })).stream);
@@ -1547,6 +1662,15 @@ async function runServerIntegration(t) {
     await admin.cmd('abort', {});
     await gates.open('wake-parent');
     await gates.open('g3-shell');
+
+    // ---- 7.5) B1-8: 同意を外すと、中継を張り直し、新しい host の券に capabilities を載せない（Plus はメンバーを通さなくなる）
+    const ticketsBefore = plus.state.tickets.length;
+    const offView = await admin.cmd('sharedHostPolicySet', { consent: false });
+    await until(async () => plus.state.tickets.slice(ticketsBefore).some(x => x.purpose === 'host')
+      && (await admin.cmd('remoteStatus')).links?.plus?.state === 'connected', 15_000, 'B1-8: 同意を外した後の張り直し');
+    const offTickets = plus.state.tickets.slice(ticketsBefore).filter(x => x.purpose === 'host');
+    t.ok('統合 B1-8: 同意を外すと張り直した host の券に capabilities を載せない',
+      offView?.consented === false && offTickets.every(x => x.capabilities === undefined || x.capabilities?.sharedHost !== true), JSON.stringify(offTickets.map(x => x.capabilities ?? null)));
   } finally {
     await otherWs?.close().catch(() => {});
     otherConn?.close();

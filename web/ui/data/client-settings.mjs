@@ -7,6 +7,7 @@ import { listKind } from '../../agent-usable.mjs';
 import { createRecheck } from '../../agent-recheck.mjs';
 import { setupHeaderUsage } from '../../header-usage.mjs';
 import { createRemoteSettings } from '../../remote-settings-source.mjs';
+import { createSharingSettings } from '../../sharing-settings-source.mjs';
 import { createPlusSettings } from '../../plus-settings-source.mjs';
 import { mountHeaderUsage, mountOnboardingAgents, mountOnboardingAuth, mountOnboardingCwd, mountPlusApproval, mountRemoteApproval } from '../../generated/react.mjs';
 import { openExternalLink, desktopHost } from '../../link-open.mjs';
@@ -56,7 +57,7 @@ export function createClientSettings(dependencies) {
   } = dependencies;
   let settingsTransport, settingsConnection, deviceSettings, autoCompactionSettings, memorySettings,
     headerUsage, usageSettings, remoteSettings, plusSettings, browserSettings, inputSettings,
-    notifySettings, apiKeysSettings,
+    notifySettings, apiKeysSettings, sharingSettings,
     contextSettings, codexCliSettings;
 
   const onboarding = setupOnboarding({ request: requestHost,
@@ -164,6 +165,7 @@ export function createClientSettings(dependencies) {
     if (state.backends.some(b => b.automaticDelegation === false)) void reloadBackends();
     // 開く前から承認待ちがあれば、ここでダイアログに出す
     if (!plusBrowser) remoteSettings.refresh();
+    if (!plusBrowser) void sharingSettings?.refresh();
     // 設定 › Pleiad Plus の項目の出し入れと開いているページ。WS が開くまでは取れないので、つなぐたびに取り直す
     void plusSettings.reconnected({ refreshSync: onboarding.isOpen() && frame.ownsSettingBody('plus') && $('plusTab').getAttribute('aria-pressed') === 'true' }).then(status => {
       if (status) sessionTodo.onEvent({ type: 'plusStatus', status });
@@ -259,6 +261,9 @@ export function createClientSettings(dependencies) {
         const chosen = typeof picked === 'string' ? picked : picked?.path ?? picked?.[0];
         return typeof chosen === 'string' && chosen ? chosen : null;
       } : undefined };
+    // 設定 › ホストと端末 › 共有（宣言した PC だけ出る）。フォルダーの候補と選び方は API キーの画面と同じ
+    sharingSettings = createSharingSettings({ request: requestHost,
+      recentFolders: apiKeysSettings.recentFolders, chooseFolder: apiKeysSettings.chooseFolder });
     contextSettings = {
       request: requestHost, subscribe: settingsConnection.subscribe,
       openDelegation: () => settingsConnection.openSettings('delegation'),
@@ -348,6 +353,7 @@ export function createClientSettings(dependencies) {
       apiKeys: apiKeysSettings, context: contextSettings,
       // ブラウザー版（Plus が配る画面）には、この PC の Plus の設定（plusSettings）が無い。枠が組み立てるページを出す
       plus: plusBrowser ? undefined : { source: plusSettings, openExternal: openExternalLink }, remote: plusBrowser ? undefined : remoteSettings,
+      sharing: plusBrowser ? undefined : sharingSettings,
       browser: { available: desktopHost(), source: browserSettings, getAgentLabel: labelOf },
       // 範囲を切り替える帯: 範囲つきの読み書き（settings.get・settings.set・settings.reset）と、フォルダーの候補（最近の会話の場所）
       scope: {

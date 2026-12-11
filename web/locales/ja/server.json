@@ -1364,7 +1364,9 @@
     },
     "hostOnly": "この操作はホストの画面でだけできます",
     "pcWorkspacesInvalid": "この PC を使うワークスペースの指定が正しくありません",
-    "workspaceHostRequired": "このホストは組織のワークスペースにつながっていません。"
+    "workspaceHostRequired": "このホストは組織のワークスペースにつながっていません。",
+    "workspaceFolderNotAllowed": "この作業フォルダーは、このワークスペースで使うフォルダーに登録されていません。ホストの 設定 › 共有 で登録してください。",
+    "sharedHostPolicyInvalid": "共有の設定の指定が正しくありません"
   },
   "upload": {
     "invalidName": "フォルダーの名前に使えない字が入っています。",

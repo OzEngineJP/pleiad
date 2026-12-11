@@ -23,6 +23,7 @@ paths:
 
 ホストは宣言スイッチ（`SHARED_HOST_DECLARED`）が ON のときだけ Plus へ `capabilities: { sharedHost: true }` を登録とホスト用の券の請求のたびに送り、非オーナーの券を受け入れる。宣言を ON にする判断までスイッチは OFF で、Plus（`canUsePc`）とホストの双方で非オーナーを断る。
 
+- 宣言した PC は 設定 › 共有 の同意まで `sharedHost` を載せず、組織のターンは登録したフォルダー・秘密情報だけ使う（`docs/decisions/shared-host-consent.md`）。
 - 共有ホストは組織の仕事専用の PC を共有する使い方とし、組織ワークスペースへの共有を ON にするときは確認ダイアログで組織専用の PC であることを確かめる。
 - 同じ組織のブラウザー券で uid がホストのアカウントと違うものを、非オーナー（`owner: false`、会話の範囲の権限）として入れる。端末は別の上限で自動承認し、`shared: true` を付けて保存する。
 - 組織のクラウドのホスト（`createPlusLink` の `cloud: { tenantId, generation }`）は、Plus のクラウド共有の券（`cloudShared: true`・`workspaceRole` なし・ホストの組織・今の世代）だけを非オーナーとして入れ、メンバーのターンはその組織の会話でだけ始める。PC は `cloudShared` の付いた券をオーナーの券でも断る。本番のクラウドの土台が `cloud` を渡し、ホスト用の券の請求で `capabilities` を Plus へ届けるまでメンバーは入らない。

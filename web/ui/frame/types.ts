@@ -32,11 +32,11 @@ export interface FrameArea {
 
 /**
  * 登録された項目の出どころ。左の列の分類（SettingsCategory）は、固定の行（web/frame-settings.mjs）に無い項目だけこれで決める:
- * 運営者は運営者、organization はワークスペース、application は一般、ほか（plus・profile・account）はアカウント
+ * 運営者は運営者、organization はワークスペース、application は一般、hosts はホストと端末、ほか（plus・profile・account）はアカウント
  * （web/ui/frame/settings-categories.ts）。Plus 側が古い名前（profile・account・organization）で登録した項目も、型は受け付ける。
  */
 export type LegacySettingsGroup = 'profile' | 'account' | 'organization';
-export type SettingsGroup = 'plus' | 'operator' | 'application' | LegacySettingsGroup;
+export type SettingsGroup = 'plus' | 'operator' | 'application' | 'hosts' | LegacySettingsGroup;
 /** 設定の左の列の 1 段目。運営者は、Plus の設定の契約が運営者の項目を返したときだけ出る */
 export type SettingsCategory = 'general' | 'agents' | 'plugins' | 'secrets' | 'hosts' | 'account' | 'workspace' | 'operator';
 export type Translate = (key: string, values?: Record<string, string | number>) => string;

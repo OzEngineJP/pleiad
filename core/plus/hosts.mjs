@@ -60,7 +60,8 @@ const PLATFORM = { win32: 'win32', darwin: 'darwin', linux: 'linux' };
  * @param {(tenantIds: string[]) => void} [o.onWorkspacesChanged] 今の共有先の組織の一覧を読むたび（再共有で「外された」印を消すため）
  * @param {() => Promise<string|null>} [o.syncPublicKey] 同期の公開鍵（raw 32 バイトの base64url）。無ければ送らない
  * @param {() => Promise<1|2|null>} [o.apiAdmission] api の受け入れの版（/v1/auth/config の admission。null = 前の版の api）
- * @param {Record<string, boolean>} [o.capabilities]  共有ホストの宣言（既定は shared-host.mjs の SHARED_HOST_CAPABILITIES。試験が ON を渡す）
+ * @param {Record<string, boolean> | (() => Record<string, boolean>)} [o.capabilities]  共有ホストの宣言（既定は shared-host.mjs の SHARED_HOST_CAPABILITIES。試験が ON を渡す）。
+ *        関数なら PUT のたびに読む（設定 › 共有 の同意で変わる）
  * @param {(line: string) => void} [o.log]
  * @param {number} [o.retryMs]  ネットの誤り・5xx のやり直しの間隔（既定 1 分）
  * @param {number} [o.recheckMs]  登録が外れていないかの見直しの間隔（既定 30 分。0 で見直さない）
@@ -169,6 +170,7 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
     }
     if (!mine && tombstoned === hostId && !force) return removedForGood(hostId);
     const wasLost = !mine && (Boolean(removed) || registered?.hostId === hostId);   // つなぎ直し（hostId が替わる）は外れではない
+    const capsNow = typeof capabilities === 'function' ? capabilities() : capabilities;
     // 2-4. challenge → proof → PUT
     const challenge = await session.client.request('POST', '/v1/hosts/challenge', { body: { hostId, publicKey } });
     const put = {
@@ -177,7 +179,7 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
       publicKey,
       ...body,
       // 共有ホストの宣言。宣言が ON の間は PUT のたびに送る（載せなければ「何もできない」扱い）。OFF（SHARED_HOST_DECLARED）なら載せない
-      ...(capabilities && Object.keys(capabilities).length ? { capabilities } : {}),
+      ...(capsNow && Object.keys(capsNow).length ? { capabilities: capsNow } : {}),
       ...(syncPub ? { syncPublicKey: syncPub } : {}),
     };
     const out = await sendHost('PUT', `/v1/hosts/${hostId}`, put);

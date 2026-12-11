@@ -36,13 +36,15 @@ const evaluate = async (tab, expression) => (await tab.send('Runtime.evaluate', 
  * @param {object} o
  * @param {() => object|null} o.relay  core/chrome/relay.mjs の中継（無ければ null）
  * @param {ReturnType<import('./secrets.mjs').createSecrets>} o.secrets
+ * @param {(sessionId: string, item: string) => boolean | Promise<boolean>} [o.allowed] この会話で使ってよい項目か
+ *   （共有ホストのワークスペースの登録。偽なら無い項目と同じに断る）
  */
-export function createSecretFill({ relay, secrets, log = () => {} }) {
+export function createSecretFill({ relay, secrets, allowed = () => true, log = () => {} }) {
   return async function fillSecret(sessionId, { item, field, selector = null }, locale) {
     // i18n-dynamic: agent:browserBridge.fillSecret.
     const say = (ok, key, params) => ({ ok, text: agentT(locale, `browserBridge.fillSecret.${key}`, params) });
     const known = secrets.known(item);
-    if (!known) return say(false, 'notFound', { item });
+    if (!known || !(await allowed(sessionId, item))) return say(false, 'notFound', { item });
     if (known.kind !== 'login') return say(false, 'notLogin', { label: known.label });
     const r = relay?.();
     const targetId = r?.view?.shown(sessionId);
