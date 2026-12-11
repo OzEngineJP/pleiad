@@ -136,7 +136,7 @@
 /* 通話の終わりの行の下の「開く」の行（自分の PC に写した通話の記録。自分の画面だけ。web/call/pages.mjs） */
 .th-saved{display:flex;align-items:center;gap:var(--sp-3);width:min(calc(100% - 62px),380px);margin:var(--sp-1) 10px var(--sp-2) 52px;
   padding:var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3);border-radius:var(--r-m);background:var(--surface-1)}
-.th-saved-pg{display:grid;place-items:center;width:32px;height:32px;border-radius:var(--r-s);background:var(--surface-paper);color:var(--ink-blue);flex:none}
+.th-saved-pg{display:grid;place-items:center;width:32px;height:32px;border-radius:var(--r-s);background:var(--surface-paper);color:var(--ink);flex:none}
 .th-saved-t{flex:1;min-width:0}
 .th-saved-t b{display:block;color:var(--ink-strong);font-size:var(--fs-ui);line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .th-saved-t span{display:block;color:var(--ink-weak);font-size:var(--fs-meta)}
