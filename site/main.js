@@ -174,59 +174,118 @@ if (film) {
   onTheme(redraw);
 }
 
-// 出現。見えたら .in を付け、enter を知らせる（下の図はそれを合図に動き出す）
+// 出現。見えたら .in を付ける（1 度付けたら外さない）
 $$('.tile-copy, .dg, .devs, .night, .end > *').forEach((el) => el.setAttribute('data-reveal', ''));
 const io = new IntersectionObserver((entries) => {
   entries.forEach((e) => {
     if (!e.isIntersecting) return;
     e.target.classList.add('in');
     io.unobserve(e.target);
-    e.target.dispatchEvent(new CustomEvent('enter'));
   });
 }, { threshold: 0.3 });
 $$('[data-reveal]').forEach((el) => io.observe(el));
 
+// くり返す図（任せる・外から・bot とルーティン）。3 割見えたら動かし、最後の形で HOLD 止めてから中身を薄くし（is-rewind）、
+// 見えない間に最初の形へ戻して（is-snap の間だけ動きを切る）、濃くしてもう一度。画面の外に出たら止めて最初の形に戻し、戻ったら最初から。
+// 回ごとに番号を持ち、古い回の待ちの続きは捨てる（外に出た後に続きが走って形が崩れない）。動きを減らす設定では最後の形のまま止める
+const HOLD = 3500;
+const FADE = 560; // 薄くする・濃くする長さ。styles.css の is-rewind（--dur-slow）と同じ
+const STALE = Symbol('stale');
+const loop = (el, { first, last, play }) => {
+  if (reduce) { last(); return; }
+  let run = 0;
+  let on = false;
+  // 動きを切って最初の形に置く。faded なら薄いまま（濃くするのは呼んだ側）
+  const reset = (faded) => {
+    el.classList.add('is-snap');
+    if (!faded) el.classList.remove('is-rewind');
+    first();
+    void el.offsetWidth; // 動きを切ったまま、最初の形を描かせる
+    el.classList.remove('is-snap');
+  };
+  const go = async (n) => {
+    const live = () => n === run;
+    const step = async (ms) => { await wait(ms); if (!live()) throw STALE; };
+    try {
+      for (;;) {
+        await play(step, live);
+        await step(HOLD);
+        el.classList.add('is-rewind');
+        await step(FADE);
+        reset(true);
+        el.classList.remove('is-rewind');
+        await step(FADE);
+      }
+    } catch (err) {
+      if (err !== STALE) throw err;
+    }
+  };
+  reset(false);
+  new IntersectionObserver(([e]) => {
+    if (e.intersectionRatio >= 0.3 && !on) {
+      on = true;
+      go(++run);
+    } else if (!e.isIntersecting && on) {
+      on = false;
+      run++;
+      reset(false);
+    }
+  }, { threshold: [0, 0.3] }).observe(el);
+};
+
 // 任せる: 使用量が満ちてから決まる。出現が落ち着いてから棒を伸ばし（1.2s）、伸び切ったら飛ばす・使うを決める
 const dg = $('.dg');
 if (dg) {
-  dg.addEventListener('enter', async () => {
-    await wait(reduce ? 0 : 500);
-    dg.classList.add('is-fill');
-    await wait(reduce ? 0 : 1400);
-    dg.classList.add('is-decided');
-  }, { once: true });
+  loop(dg, {
+    first: () => dg.classList.remove('is-fill', 'is-decided'),
+    last: () => dg.classList.add('is-fill', 'is-decided'),
+    play: async (step) => {
+      await step(500);
+      dg.classList.add('is-fill');
+      await step(1400);
+      dg.classList.add('is-decided');
+      await step(FADE); // 決まった形が出そろうまで
+    },
+  });
 }
 
 // 外から: 紹介の動画の「どこからでも、続きを」と同じく、1 つの機器が 別の PC → ブラウザー → スマホ と姿を変え、
-// 同じ会話と承認のカードが残る。最後にスマホで「許可」を押すと、カードが結果の 1 行に畳まれる。動きを減らす設定では最後の形
+// 同じ会話と承認のカードが残る。最後にスマホで「許可」を押すと、カードが結果の 1 行に畳まれる
 const devs = $('.devs');
 if (devs) {
   const at = (k) => { devs.dataset.at = k; };
-  if (reduce) {
-    at('phone');
-    devs.classList.add('is-ask', 'is-ok');
-  } else {
-    devs.addEventListener('enter', async () => {
-      await wait(700);
-      devs.classList.add('is-ask');
-      await wait(1600);
-      at('web');
-      await wait(1900);
+  const yes = $('.ok-yes', devs);
+  loop(devs, {
+    first: () => {
+      at('pc');
+      devs.classList.remove('is-ask', 'is-ok');
+      yes.classList.remove('is-press');
+    },
+    last: () => {
       at('phone');
-      await wait(1700);
-      const yes = $('.ok-yes', devs);
+      devs.classList.add('is-ask', 'is-ok');
+    },
+    play: async (step) => {
+      await step(700);
+      devs.classList.add('is-ask');
+      await step(1600);
+      at('web');
+      await step(1900);
+      at('phone');
+      await step(1700);
       yes.classList.add('is-press');
-      await wait(220);
+      await step(220);
       yes.classList.remove('is-press');
       devs.classList.add('is-ok');
-    }, { once: true });
-  }
+      await step(FADE); // カードが畳まれるまで
+    },
+  });
 }
 
 // bot とルーティン: 時計を 23:00 から 07:00 まで進め、投稿はその時刻（data-at は 23:00 からの分）を過ぎたら出す。
-// 動きを減らす設定では、最後の形（07:00・投稿が全部）のまま
+// 動きを減らす設定では is-run を付けず、最後の形（07:00・投稿が全部）のまま
 const night = $('.night');
-if (night && !reduce) {
+if (night) {
   const clock = $('.night-time', night);
   const posts = $$('.post', night);
   const SPAN = 480; // 23:00 → 07:00
@@ -236,17 +295,27 @@ if (night && !reduce) {
     clock.textContent = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
     posts.forEach((p) => p.classList.toggle('is-on', Number(p.dataset.at) <= min));
   };
-  night.classList.add('is-run');
-  show(0);
-  posts.forEach((p) => p.classList.remove('is-on'));
-  night.addEventListener('enter', async () => {
-    await wait(400);
-    const t0 = performance.now();
-    const step = (now) => {
-      const k = Math.min(1, (now - t0) / RUN);
-      show(k * SPAN);
-      if (k < 1) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  }, { once: true });
+  if (!reduce) night.classList.add('is-run');
+  loop(night, {
+    first: () => {
+      show(0);
+      posts.forEach((p) => p.classList.remove('is-on'));
+    },
+    last: () => show(SPAN),
+    play: async (step, live) => {
+      await step(400);
+      const t0 = performance.now();
+      await new Promise((done) => {
+        const tick = (now) => {
+          if (!live()) return done(); // 古い回。次の step で捨てる
+          const k = Math.min(1, (now - t0) / RUN);
+          show(k * SPAN);
+          if (k < 1) requestAnimationFrame(tick);
+          else done();
+        };
+        requestAnimationFrame(tick);
+      });
+      await step(FADE); // 最後の投稿が出そろうまで
+    },
+  });
 }
