@@ -190,6 +190,7 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
         w.scrollView.showsVerticalScrollIndicator = false
         w.scrollView.showsHorizontalScrollIndicator = false
         w.scrollView.bounces = false
+        w.allowsBackForwardNavigationGestures = true
         w.translatesAutoresizingMaskIntoConstraints = false
         content.insertSubview(w, at: 0)
         NSLayoutConstraint.activate([

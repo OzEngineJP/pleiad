@@ -2395,6 +2395,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       undoTimer = setTimeout(() => { hideEl(box); }, UNDO_MS);
     },
     closePops,
+    /** 脇の行に出る会話の名前（題が無ければ「新しいセッション」）。履歴の一覧も同じ名前で出す */
+    sessionName: (s) => titleOf(s) || t("session.untitled"),
     dispose() {
       listeners.abort();
       offCurrentWorkspace();

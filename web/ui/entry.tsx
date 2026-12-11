@@ -114,6 +114,7 @@ import { BrowserControlBadge, type BrowserControlBadgeProps } from './side-tools
 import { FileTreeRow, type FileTreeRowProps } from './side-tools/FileTreeRow';
 import { createSidebarViewport as configureSidebarViewport } from './SidebarViewport';
 import { AppFrame, type AppFrameProps } from './frame/AppFrame';
+import { provideNavHistory, type NavHistoryStore } from './frame/nav-history-hub';
 import { desktopSettingsEntries, type DesktopSettingsSources } from './frame/desktopSettings';
 import type { FrameArea, FrameState, SettingsEntry, Translate } from './frame/types';
 import { mountPlusEntrance as mountEntrance } from './frame/PlusEntrance';
@@ -811,8 +812,10 @@ function ConnectedFrame({ store, subscribeLanguage, ...wiring }: FrameWiring & {
   return <AppFrame {...snapshot} {...wiring} workspaces={workspaces} notify={notify} />;
 }
 
-export function mountAppFrame(element: HTMLElement, store: Store, wiring: FrameWiring) {
+export function mountAppFrame(element: HTMLElement, store: Store, { navHistory, ...wiring }: FrameWiring & { navHistory?: NavHistoryStore | null }) {
   applicationStore = store;
+  // 戻る・進む・履歴の記録（web/frame-nav-history.mjs）。画面枠の ‹ › と履歴の一覧が、この状態から描く
+  provideNavHistory(navHistory ?? null);
   const root = createRoot(element);
   // Existing controllers attach to the generated buttons once during client startup.
   flushSync(() => root.render(<ConnectedFrame store={store} {...wiring} />));

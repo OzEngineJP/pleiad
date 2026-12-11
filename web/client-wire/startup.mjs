@@ -34,7 +34,7 @@ export function wireStartup() {
   app.watchShellTheme();
   watchShellBack({
     isPreviewOpen: () => !app.$('filePreview').hidden, isSettingsOpen: () => app.onboarding.isOpen(),
-    isDrawerOpen: app.drawerOpen, closeDrawer: () => app.setDrawer(false),
+    isDrawerOpen: app.drawerOpen, closeDrawer: () => app.setDrawer(false), goBack: () => app.frame?.goBack?.() ?? false,
   });
   app.wireDropZone();
   app.fitPrompt();
