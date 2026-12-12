@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createTransport } from '../../web/transport.mjs';
-import { withServer } from '../lib/group-5/server.mjs';
+import { withServer } from '../lib/server-harness/server.mjs';
 import { createSessionListRefresh, REFRESH_REPLY_TIMEOUT_MS } from '../../web/session-list-sync.mjs';
 import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
 

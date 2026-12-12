@@ -8,7 +8,7 @@ import path from 'node:path';
 import http from 'node:http';
 import assert from 'node:assert/strict';
 import { CodexRpc } from '../../core/backends/codex-rpc.mjs';
-import { claudeServers } from '../lib/group-5/claude.mjs';
+import { claudeServers } from '../lib/server-harness/claude.mjs';
 import { createCodexBackend } from '../../core/backends/codex.mjs';
 import { AGY_WAIT_SLICE_MS } from '../../core/backends/computer-delivery.mjs';
 import { spawn } from 'node:child_process';

@@ -1,4 +1,4 @@
-import { claudeServers } from '../lib/group-5/claude.mjs';
+import { claudeServers } from '../lib/server-harness/claude.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';

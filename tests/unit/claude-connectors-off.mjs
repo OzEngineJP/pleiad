@@ -1,5 +1,5 @@
 // 登録済み Claude アカウントのコネクター設定と、再起動時の読み込みを確かめる。
-import { withServer } from '../lib/group-5/server.mjs';
+import { withServer } from '../lib/server-harness/server.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';

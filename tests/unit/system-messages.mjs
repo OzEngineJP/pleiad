@@ -6,7 +6,7 @@ import { interruptionNote } from "../../core/interrupt-stops.mjs";
 import { transcriptSystemMarks, transcriptToMessages } from "../../core/backends/claude-normalize.mjs";
 import { attachCompactSummaries } from "../../core/compaction-history.mjs";
 import { backend, setClaudeSdkForTest } from '../../core/backends/claude.mjs';
-import { withServer } from '../lib/group-5/server.mjs';
+import { withServer } from '../lib/server-harness/server.mjs';
 
 export const name = "system-messages";
 export const title = "システム側のメッセージを見分けて、発言の吹き出しにしない";

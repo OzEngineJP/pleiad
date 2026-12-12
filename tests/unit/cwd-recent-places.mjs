@@ -102,8 +102,10 @@ export default async function (t) {
   };
   await fs.writeFile(path.join(dataDir, "sessions.json"), JSON.stringify(seedSessions, null, 2), "utf8");
 
+  const native = path.join(dataDir, "native.json");
+  await fs.writeFile(native, JSON.stringify([{ sessionId: "sess-seeded-native-only", cwd: existingDirB }]));
   const server = await startServer({
-    env: { PLEIAD_BACKENDS: "fake" },
+    env: { PLEIAD_BACKENDS: "fake", PLEIAD_FAKE_NATIVE_SESSIONS: native },
     dataDir,
     timeoutMs: 30_000,
   });
@@ -119,6 +121,7 @@ export default async function (t) {
 
     let list = await c.cmd("listSessions");
     const place = kind => list.find(row => row.id === kind)?.place;
+    t.ok("隠れた会話の作業場所は保持する", ["learner", "pulse"].every(kind => list.find(row => row.id === kind)?.cwd === existingDirB));
     t.ok("隠れた会話は候補に出さず、スレッドは残す", place("learner") === null && place("pulse") === null && place("thread") === existingDirB);
     const rowA = list.find((s) => s.id === sessA.sessionId);
     t.ok("実在するフォルダーの会話は place にそのパスが入る", rowA?.place === existingDirA, `place=${rowA?.place}`);
@@ -140,6 +143,8 @@ export default async function (t) {
     const rowNativeOnly = list.find((s) => s.id === "sess-seeded-native-only");
     t.ok("sidecar に cwd が無い会話は place が null になる",
       rowNativeOnly?.place === null, `place=${rowNativeOnly?.place}`);
+
+    t.ok("外部の会話はネイティブ一覧の作業場所を保持する", rowNativeOnly?.cwd === existingDirB);
 
     // 3-5. 実際の pleiad_delegate フローによる委譲の子セッションの検証
     await c.runTurn({
