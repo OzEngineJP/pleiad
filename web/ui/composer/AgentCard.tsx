@@ -1,5 +1,5 @@
 import { flushSync } from 'react-dom';
-import type { ReactNode } from 'react';
+import { createContext, useCallback, useContext, type ReactNode } from 'react';
 import { Switch } from '../components/Switch';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
@@ -70,17 +70,29 @@ function WeekMeta({ usage }: { usage?: Loose | null }) {
   </span>;
 }
 
+// 面ごとに、段を移るときの焦点の行き先だけを保持する。
+const FocusButtons = createContext<Map<string, HTMLButtonElement> | null>(null);
+
+function useButtonRef(key: string) {
+  const buttons = useContext(FocusButtons);
+  return useCallback((button: HTMLButtonElement | null) => {
+    if (button) buttons?.set(key, button);
+    else buttons?.delete(key);
+  }, [buttons, key]);
+}
+
 function NavRow({ k, icon, label, value, note, two, warn, meta, danger, onClick, title }: {
   k: string; icon?: ReactNode; label: string; value: ReactNode; note?: ReactNode; two?: boolean; warn?: boolean; meta?: ReactNode; danger?: boolean;
   onClick?: (() => void) | null; title?: string;
 }) {
+  const buttonRef = useButtonRef(k);
   const body = <>
     <Icon>{icon}</Icon><span className="lb">{label}</span>
     <span className={`val${two ? ' two' : ''}`}><span className="nm">{value}</span>{note && <span className={`nt${warn ? ' warn' : ''}`}>{note}</span>}</span>
     {meta}<EndMark kind={onClick ? 'go' : undefined} />
   </>;
   if (!onClick) return <div className={`prow${danger ? ' danger' : ''}`} data-key={k} aria-disabled="true" title={title}>{body}</div>;
-  return <Button type="button" className={`prow${danger ? ' danger' : ''}`} data-key={k} title={title} onClick={onClick}>{body}</Button>;
+  return <Button ref={buttonRef} type="button" className={`prow${danger ? ' danger' : ''}`} data-key={k} title={title} onClick={onClick}>{body}</Button>;
 }
 
 function OptRow({ k, sel, icon, name, note, two, warn, tag, meta, badge, danger, title, aria, onPick, disabledReason }: {
@@ -231,7 +243,8 @@ function TopView({ state, render }: { state: CardState; render: () => void }) {
 }
 
 function BackHead({ title, back }: { title: string; back: () => void }) {
-  return <Button type="button" className="prow backhead" data-key="back" onClick={back}><Icon><Glyph paths={[BACK]} /></Icon><span className="val">{title}</span><EndMark /></Button>;
+  const buttonRef = useButtonRef('back');
+  return <Button ref={buttonRef} type="button" className="prow backhead" data-key="back" onClick={back}><Icon><Glyph paths={[BACK]} /></Icon><span className="val">{title}</span><EndMark /></Button>;
 }
 
 
@@ -378,15 +391,18 @@ function AgentCardChip({ target: d }: { target: Loose }) {
 
 export function mountAgentCard(createRoot: typeof import('react-dom/client').createRoot, chip: HTMLElement, pop: HTMLElement, initial: Loose) {
   const chipRoot = createRoot(chip), popRoot = createRoot(pop);
+  const buttons = new Map<string, HTMLButtonElement>();
   const state: CardState = { target: initial.target ?? {}, on: initial.on ?? {}, hide: initial.hide ?? (() => {}), view: 'top', q: '' };
   let renderedView: View = 'top';
   const reset = () => { state.view = 'top'; state.q = ''; };
   const renderPop = () => {
     if (state.view !== 'top' && !navigation(state).canOpen[state.view]) reset();
-    flushSync(() => popRoot.render(<AgentCardPop state={state} render={renderPop} />));
+    flushSync(() => popRoot.render(<FocusButtons.Provider value={buttons}>
+      <AgentCardPop state={state} render={renderPop} />
+    </FocusButtons.Provider>));
     if (renderedView !== state.view && state.view !== 'top') {
       initial.focusView?.(pop);
-      if (!pop.contains(document.activeElement)) pop.querySelector<HTMLElement>('[data-key="back"]')?.focus();
+      if (!pop.contains(document.activeElement)) buttons.get('back')?.focus();
     }
     renderedView = state.view;
   };
@@ -401,7 +417,7 @@ export function mountAgentCard(createRoot: typeof import('react-dom/client').cre
       const view = state.view;
       reset();
       renderPop();
-      pop.querySelector<HTMLElement>(`[data-key="nav:${view}"]`)?.focus({ preventScroll: true });
+      buttons.get(`nav:${view}`)?.focus({ preventScroll: true });
       return true;
     },
     dispose() { chipRoot.unmount(); popRoot.unmount(); },
