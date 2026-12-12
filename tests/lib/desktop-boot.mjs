@@ -7,8 +7,8 @@ import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
-const source = fs.readFileSync(new URL('../../../desktop/main.cjs', import.meta.url), 'utf8');
-const desktop = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../desktop');
+const source = fs.readFileSync(new URL('../../desktop/main.cjs', import.meta.url), 'utf8');
+const desktop = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../desktop');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const load = createRequire(path.join(desktop, 'main.cjs'));
 const workerMessages = load('./worker-messages.cjs');

@@ -1,4 +1,4 @@
-import { bootDesktop } from '../lib/group-6/desktop.mjs';
+import { bootDesktop } from '../lib/desktop-boot.mjs';
 // main がサーバーを起こす前に safeStorage の鍵を一度取り出す（desktop/secret-bridge.cjs の warmSecretStorage・desktop/main.cjs の boot）。
 // macOS のキーチェーンの確認で main が止まっても、サーバーの起動の待ち（60 秒）が走っていないようにする。Electron は起動しない
 import { createRequire } from 'node:module';

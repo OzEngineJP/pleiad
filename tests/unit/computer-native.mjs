@@ -1,4 +1,4 @@
-import { bootDesktop } from '../lib/group-6/desktop.mjs';
+import { bootDesktop } from '../lib/desktop-boot.mjs';
 // computer use の main 側の土台（desktop/computer/*、docs/specs/desktop.md「core と main」）を、偽の Win32 の表で確かめる。
 // 本物の入力は一切送らない（koffi の関数の代わりに偽の表を差し込み、SendInput に渡るはずの INPUT の中身を記録して比べる）。
 //   - キー名の解釈（xdotool の形・Windows キーの拒否）・SendInput の絶対座標の往復

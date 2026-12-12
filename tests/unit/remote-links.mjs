@@ -1,4 +1,4 @@
-import { androidStrings } from '../lib/group-6/config.mjs';
+import { androidStrings } from '../lib/platform-xml.mjs';
 // リモート（スマホ・デスクトップ版の自分の中継の窓）でリンクを押したときの行き先（docs/specs/remote-relay.md）。
 //   - desktop/remote-windows.cjs の linkTarget: Web（既定のブラウザー）・localhost（知らせだけ）・それ以外（プロキシのページも開かない）
 //   - Android・iOS の殻（HostActivity・HostViewController・LinkPolicy）: 新しい窓を殻が受けて振り分ける取り決めを文字列で。規則そのものは

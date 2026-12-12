@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { bootDesktop } from '../lib/group-6/desktop.mjs';
+import { bootDesktop } from '../lib/desktop-boot.mjs';
 // デスクトップ版の本体の窓が外へ出す URL（desktop/main.cjs の external）: http も https も既定のブラウザーで開く。
 // 会話のリンク（md-link）は web/link-open.mjs が先に受けるが、設定・認証・PR の target=_blank の素のリンクは main の窓の開き口へ来る
 // 既定のブラウザーで開く全部の経路（本体の窓・画面のリンク（pleiad:open-external）・リモートの窓・OAuth の同意・HTML のファイル）は
