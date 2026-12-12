@@ -1552,7 +1552,11 @@ async function runServerIntegration(t) {
         ...gates.env,
       },
     });
-    admin = await openWs({ port: server.port, token: server.token, autoAllow: true });
+    let approvalSession;
+    admin = await openWs({ port: server.port, token: server.token, onEvent(event, client) {
+      if (event.type === 'permission' && event.sessionId !== approvalSession && !event.settingChange)
+        return client.cmd('resolvePermission', { id: event.id, allow: true });
+    } });
     // Plus へログインし、公式の中継をつなぐ
     await admin.cmd('plusLogin');
     const loginUrl = await until(() => {
@@ -1754,6 +1758,34 @@ async function runServerIntegration(t) {
     t.ok('統合 B1-2: 同じターンでも bots.list（読むだけ）は断られない', b12List?.code !== 'ORG_ADMIN_ONLY', JSON.stringify(b12List));
     t.ok('統合 B1-2: 役割はホストのオーナーのサインインで Plus の名簿（GET /v1/tenants/{id}/directory）から引き、覚えて 1 回だけ読む',
       directoryCalls.length === 1 && directoryCalls[0].tenant === TENANT && directoryCalls[0].auth, JSON.stringify(directoryCalls));
+
+    // 同じ組織でも、承認を求めた人によって答えられる接続が変わる。
+    approvalSession = await newOrgSession();
+    for (const sender of [admin, memWs]) {
+      const from = memWs.events.length;
+      const own = sender === admin;
+      await sender.cmd('sendMessage', { sessionId: approvalSession, messageId: own ? 'msg-owner-ask' : 'msg-member-ask', prompt: 'ask' });
+      const observation = (ws, start, key, match) => until(() => ws.events.slice(start)
+        .filter(e => e.type === 'waitingCards').flatMap(e => e[key] ?? []).find(match), 10000, key);
+      const card = await observation(memWs, from, 'cards', c => c.sessionId === approvalSession);
+      const answer = { id: card.id, allow: true };
+      if (own) {
+        t.ok('オーナーの承認はメンバーには閲覧のみで、別組織には存在を明かさない',
+          card.answerable === false && await refuses(otherWs.cmd('resolvePermission', answer)) === 'SESSION_NOT_FOUND');
+        t.ok('メンバーが直接回答しても拒否され、承認待ちが残る',
+          await refuses(memWs.cmd('resolvePermission', answer)) === 'NOT_ANSWERER'
+          && admin.waitingCards.some(c => c.id === card.id));
+      } else {
+        t.ok('依頼したメンバー自身は回答できる', card.answerable !== false);
+      }
+      await sender.cmd('resolvePermission', answer);
+      const resolved = ws => observation(ws, 0, 'resolutions', r => r.id === card.id);
+      const host = await resolved(admin), member = await resolved(memWs);
+      t.ok('回答者の識別子を配らず、オーナー自身の回答だけオーナーに人名を出さない',
+        !('answeredBy' in host) && !('answeredBy' in member) && member.by === 'person'
+        && (own ? !host.by : host.by === 'person'));
+      await until(async () => !(await isRunning(approvalSession)), 10000, '回答後の終了');
+    }
 
     // ---- 7.2d) B1-3: 組織のワークスペースの bot のターンの AI は、払い手に関係なく PC 全体の書く操作と bot の管理をしない
     // （払い手は料金・使用量のためだけ。メンバーが払うターンも、オーナーが払う・払い手が空のターンも BOT_TURN_NOT_ALLOWED）
