@@ -24,7 +24,8 @@ async function download(url) {
 }
 
 function extract(input, member) {
-  return execFileSync('tar', ['-xOf', '-', member], { input, maxBuffer: 64 * 1024 * 1024 });
+  const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
+  return execFileSync(tar, ['-xOf', '-', member], { input, maxBuffer: 64 * 1024 * 1024 });
 }
 
 async function packSpeech({ electronPlatformName, arch, appOutDir, packager }, options = {}) {
