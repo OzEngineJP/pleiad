@@ -171,11 +171,10 @@ const botMentions = (ids) => [...new Set(ids ?? [])].filter(isBotMention);
 /** 画面を見ている人の uid（メンバーの画面の人だけ。オーナー・bot は undefined = オーナーの既読と @） */
 export const viewerUid = (ctx) => (ctx.actor?.by === 'human' && typeof ctx.actorUid === 'string' && ctx.actorUid ? ctx.actorUid : undefined);
 /**
- * 組織のチャンネルの人（第 2 段 A5）。同意が無い（クラウドでもない）・組織のチャンネルでない・人の画面でない間は null（人の部分を出さない・変えさせない）。
+ * 組織のチャンネルの人（第 2 段 A5）。組織のチャンネルでない間は null（人の部分を出さない・変えさせない）。同意の有無では消さない。
  * 返す: { channel, ws, roster: Map<uid, { role, name }>, me: 操作する人の uid（オーナーは ownerUid。Plus でなければ null）, role }
  */
 export async function channelPeopleScope(ctx, channelId) {
-  if (!ctx.sharedHost) return null;
   const channel = await run(ctx, () => ctx.channels.get({ channelId }));
   const ws = await run(ctx, async () => ctx.channels.workspaceOf?.(channelId));
   if (!ws || channel?.kind !== 'channel' || channel.home) return null;
@@ -562,12 +561,20 @@ export const channelOps = [
       return { before: channel.cwd ?? null, loosens: true, rows };
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'update'], positional: ['channelId'] } },
-    // people（第 2 段 A5）は人の画面からだけ。同意（かクラウド）・組織のチャンネル・名簿・権限を確かめて、欄の形に組んでから渡す
+    // people（第 2 段 A5）は組織のチャンネル・名簿・権限を確かめて、欄の形に組んでから渡す。同意の有無では消さない
     handler: async (ctx, args) => run(ctx, async () => {
       const author = await authorOf(ctx);
       if (args.people === undefined) return ctx.channels.update(args, author);
-      if (author.kind !== 'human') throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI', { id: ctx.op?.id ?? 'channels.update' }));
-      return ctx.channels.update({ ...args, people: await peoplePatch(ctx, args.channelId, args.people) }, author);
+      const people = await peoplePatch(ctx, args.channelId, args.people);
+      // AI は人を足せるが、人を外す方向は人の画面に限る（外すと、その人はチャンネルを読めなくなる）
+      if (author.kind !== 'human') {
+        const before = new Set((await ctx.channels.get({ channelId: args.channelId })).people?.map((p) => p?.uid).filter(Boolean) ?? []);
+        const after = new Set(people.map((p) => p?.uid).filter(Boolean));
+        if ([...before].some((uid) => !after.has(uid))) {
+          throw new OpError('CHANNEL_PEOPLE_REMOVE_DENIED', agentT(ctx.locale, 'ops.errors.CHANNEL_PEOPLE_REMOVE_DENIED', { id: args.channelId }));
+        }
+      }
+      return ctx.channels.update({ ...args, people }, author);
     }),
   }),
   defineOp({
@@ -583,7 +590,7 @@ export const channelOps = [
       viewerUid: z.string().nullable(),
     }),
     surfaces: { ui: true, mcp: false, cli: false },
-    // 組織のチャンネルの人と、招ける人（組織の名簿。名前だけでメールは出さない）。同意の無い PC・個人のチャンネルは enabled: false で名簿を読まない
+    // 組織のチャンネルの人と、招ける人（組織の名簿。名前だけでメールは出さない）。個人のチャンネルは enabled: false で名簿を読まない
     handler: async (ctx, args) => run(ctx, async () => {
       const off = { enabled: false, people: [], candidates: [], canRemove: false, ownerUid: null, viewerUid: null };
       const scope = await channelPeopleScope(ctx, args.channelId);

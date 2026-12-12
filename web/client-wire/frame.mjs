@@ -8,7 +8,7 @@ import { createConversationRequests } from '../generated/react.mjs';
 import { createHostStartupOperations, createWorkspaceDataTransport } from '../transport.mjs';
 import { createConversationSupportOperations } from '../generated/react.mjs';
 import { createUiStore } from '../generated/store.mjs';
-import { currentPagesWorkspace, mountPlusEntrance, mountStorageBanner, readLinkedAttachment, readLinkedPage, refreshWorkspaces, registerPlusBrowserSettings,
+import { currentPagesWorkspace, mountPlusEntrance, mountPcAppHandoffView, mountStorageBanner, readLinkedAttachment, readLinkedPage, refreshWorkspaces, registerPlusBrowserSettings,
   registerPlusSettingsContract, registerWorkspacePages } from '../generated/react.mjs';
 import { createPlusEntrance } from '../plus-entrance.mjs';
 import { setupFrame } from '../frame-bridge.mjs';
@@ -20,6 +20,8 @@ import { desktopHost, openExternalLink } from '../link-open.mjs';
 import { configureMessageRefs, noteRoute } from '../message-refs.mjs';
 import { settingsPages } from '../frame-settings.mjs';
 import { app } from '../client-app.mjs';
+import { currentWorkspaceId } from '../current-workspace.mjs';
+import { mountPcAppHandoff } from '../pc-app-handoff.mjs';
 
 const LOCAL_HOST = 'local';
 
@@ -79,8 +81,15 @@ export function wireFrame() {
   const viewHostId = () => (app.uiStore?.getState().frame.route.area === 'channels' ? app.nativeAddress?.hostId : app.hostRouter?.currentHostId) ?? LOCAL_HOST;
   // ページのリンクのカード: 手元のページはページの画面と同じ client、ほかの PC の会話の中のページはその PC の workspace.get で読む
   const readOnHost = (at, action) => app.requestHost('invoke', { op: 'workspace.get', args: { sessionId: at.sessionId, place: 'pc', action }, hostId: at.hostId });
+  // 組織のリンクに載せる持ち主のホストの実 ID（手元のホストは ownHostId。ほかのホストを見ている間はそのホストの id）
+  const linkHost = (target) => {
+    const id = (target?.sessionId ? app.hostRouter?.currentHostId : app.nativeAddress?.hostId) ?? LOCAL_HOST;
+    return id !== LOCAL_HOST ? id : (app.ownHostId?.() || null);
+  };
   configureMessageRefs({
-    workspace: () => plusWorkspace,
+    // Plus のブラウザーは Plus のワークスペース、デスクトップは選んでいるワークスペース（個人は null）
+    workspace: () => plusWorkspace ?? currentWorkspaceId(),
+    linkHost,
     invoke: (op, args) => app.conversationSupport.invoke(op, args),
     navigate: (address) => app.nativeNavigation?.open(address),
     local: (target) => (target?.sessionId ? (app.hostRouter?.currentHostId ?? LOCAL_HOST) : (app.nativeAddress?.hostId ?? LOCAL_HOST)) === LOCAL_HOST,
@@ -146,6 +155,8 @@ export function wireFrame() {
     }) : null;
   mountConnectionNotice({ store: app.uiStore, noteHost: app.$('connNoteHost'), sideHost: app.$('connLostHost'), liveHost: app.$('connLiveHost'),
     recheck: app.connStatus.recheck, leave: app.connStatus.leave, act: app.connStatus.hostAction });
+  // 組織のリンクをブラウザーで開いたとき、PC 版が入っていれば PC 版へ渡す（web/pc-app-handoff.mjs）
+  if (app.plusBrowser) mountPcAppHandoff({ location, document, show: (browser) => mountPcAppHandoffView(app.$('pcHandoffHost'), browser), storage: globalThis.sessionStorage, userAgent: navigator.userAgent, desktop: desktopHost() });
 }
 
 /**

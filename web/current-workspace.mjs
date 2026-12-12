@@ -130,10 +130,11 @@ export function onCurrentWorkspace(listener) {
   return () => listeners.delete(listener);
 }
 
-/** Plus のホストの行が、そのワークスペースで使えるか。組織では、その組織へ共有している行だけ（分からない行は送らない）。個人は自分のホストの一覧なので全部残す */
+/** Plus のホストの行が、そのワークスペースで使えるか。組織では、その組織へ共有している行だけ（workspaces の無い行は分からないので送らない。古い Plus 向けの分岐は持たない）。個人は自分のホストの一覧なので全部残す */
 export function hostInWorkspace(target, workspaceId) {
   if (!workspaceId) return true;
   if (!Array.isArray(target?.workspaces)) return false;
   const wanted = workspaceId.toLowerCase();
-  return target.workspaces.some((w) => typeof w?.tenantId === 'string' && w.tenantId.toLowerCase() === wanted);
+  return target.workspaces.some((w) => typeof w?.tenantId === 'string' && w.tenantId.toLowerCase() === wanted
+    && (w.shared === true || target?.kind === 'cloud'));
 }

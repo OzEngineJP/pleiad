@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnChild, runSync } from './process.mjs';
+import { systemTool } from './win-system.mjs';
 import { parseCommand } from './command-line.mjs';
 import { t } from './i18n.mjs';
 import { AGENTS, agentOf } from './backends/agents.mjs';
@@ -143,14 +144,15 @@ function parseCodexStoreRoot(output) {
 }
 
 function queryCodexStorePackageRoots() {
-  const parent = runSync('reg.exe', ['query', CODEX_STORE_REGISTRY_PARENT], { timeoutMs: CODEX_STORE_QUERY_TIMEOUT_MS, maxOutputChars: CODEX_STORE_OUTPUT_CHARS });
+  const reg = systemTool('reg');
+  const parent = runSync(reg, ['query', CODEX_STORE_REGISTRY_PARENT], { timeoutMs: CODEX_STORE_QUERY_TIMEOUT_MS, maxOutputChars: CODEX_STORE_OUTPUT_CHARS });
   if (parent.exitCode !== 0) return [];
   const keys = [...new Set(String(parent.stdout ?? '').split(/\r?\n/)
     .map((line) => /^HKEY_CURRENT_USER\\.+\\Packages\\OpenAI\.Codex_[^\r\n]+$/i.exec(line)?.[0] ?? null)
     .filter(Boolean))];
   const roots = [];
   for (const key of keys) {
-    const row = runSync('reg.exe', ['query', key, '/v', 'PackageRootFolder'], { timeoutMs: CODEX_STORE_QUERY_TIMEOUT_MS, maxOutputChars: CODEX_STORE_OUTPUT_CHARS });
+    const row = runSync(reg, ['query', key, '/v', 'PackageRootFolder'], { timeoutMs: CODEX_STORE_QUERY_TIMEOUT_MS, maxOutputChars: CODEX_STORE_OUTPUT_CHARS });
     const root = row.exitCode === 0 ? parseCodexStoreRoot(row.stdout) : null;
     if (root) roots.push(root);
   }

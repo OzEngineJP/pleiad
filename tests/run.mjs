@@ -702,6 +702,8 @@ const SUITES = [
   './unit/desktop-exit-dialog.mjs',
   // pleiad://plus/enable|disable リンクの解析（desktop/plus-link.cjs。desktop-exit-dialog が argv と second-instance の通しを見る）
   './unit/desktop-plus-link.mjs',
+  // 組織のリンクを PC 版へ渡す（web/pc-app-handoff.mjs）
+  './unit/pc-app-handoff.mjs',
   // ノートテイカーの PC の音: 画面が開けた数秒の間の 1 回だけ主画面＋loopback で答える・ほかは断る・Linux は開けない・macOS の機能の切り替え（偽の electron）
   './unit/desktop-system-audio.mjs',
   // 通話の画面共有: 自前の選ぶ画面で選んだ 1 つだけ・開けた数秒の 1 回だけ・音は送らない・ノートテイカーと口を分け合う（偽の electron）

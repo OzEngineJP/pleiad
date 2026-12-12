@@ -10,7 +10,7 @@ import { mentionCandidates, personCandidates, personLookup, blockPeopleOf, peopl
 import { channelSettingsArgs, matchPeople, peopleChanged } from '../../web/channels/channel-settings-model.mjs';
 
 export const name = 'channel-members';
-export const title = '組織のチャンネルの人: 足す・外す・消すの権限、人と bot で 50 まで、同意の無い PC で出さない、投稿は本人だけが直す・消す、@ の候補は人が先';
+export const title = '組織のチャンネルの人: 足す・外す・消すの権限、人と bot で 50 まで、同意の無い PC でも出す、投稿は本人だけが直す・消す、@ の候補は人が先';
 
 const OWNER = 'u_owner';     // ホストのオーナー（組織では member）
 const MEMBER = 'u_member';   // チャンネルに招かれる人（member）
@@ -76,6 +76,8 @@ export default async function (t) {
   t.ok('名前で追加: 名前に含む人だけ、もう入っている人・名前の無い人は出さない',
     matchPeople([...state.candidates, ...state.people], [OWNER, MEMBER], '鈴').map((p) => p.uid).join() === OTHER && matchPeople(state.people, [], '').length === 0
       && matchPeople(state.people, [OWNER], '佐').map((p) => p.uid).join() === MEMBER);
+  t.ok('名前の無い人（name が null）も落とさず、id で探せる（検索で例外にしない）',
+    matchPeople(state.people, [], 'noname').map((p) => p.uid).join() === 'u_noname' && matchPeople(state.people, [], '佐').every((p) => p.uid !== 'u_noname'));
   const base = { name: 'n', purpose: '', cwd: '', members: [], memo: '', notify: true };
   const channel = { id: 'c1', kind: 'channel', name: 'n' };
   t.ok('設定の引数: 人は変えたときだけ送り、人の欄が無い（同意の無い PC）ときは送らない',
@@ -105,13 +107,15 @@ export default async function (t) {
     const cid = made.result?.id;
     t.ok('組織のチャンネルを作れる（作った人はオーナー）', made.ok && made.result.workspaceId === 'w1' && made.result.createdBy === OWNER, JSON.stringify(made));
 
-    // 同意の無い PC（ctx.sharedHost なし）
+    // 同意の無い PC（ctx.sharedHost なし）でも、組織のチャンネルでは人を名前で探して足せる（同意の有無で欄を消さない）
     const offPeople = await run('channels.people', { channelId: cid });
-    t.ok('同意の無い PC: channels.people は enabled: false で、名簿を読まない（招く画面・人の欄を出さない）',
-      offPeople.ok && offPeople.result.enabled === false && offPeople.result.people.length === 0 && directoryCalls === 0, JSON.stringify(offPeople));
+    t.ok('同意の無い PC でも: channels.people は enabled: true で名簿を読む（人の欄を出す）',
+      offPeople.ok && offPeople.result.enabled === true && directoryCalls > 0 && offPeople.result.candidates.length > 0, JSON.stringify(offPeople));
     const offUpdate = await run('channels.update', { channelId: cid, people: [MEMBER] });
-    t.ok('同意の無い PC: people を変えようとすると CHANNEL_PEOPLE_OFF（名前・メモは今までどおり変えられる）',
-      !offUpdate.ok && offUpdate.code === 'CHANNEL_PEOPLE_OFF' && (await run('channels.update', { channelId: cid, memo: 'm' })).ok, JSON.stringify(offUpdate));
+    t.ok('同意の無い PC でも: people を足せる（CHANNEL_PEOPLE_OFF にしない）',
+      offUpdate.ok && offUpdate.result.people.some((p) => p.uid === MEMBER), JSON.stringify(offUpdate));
+    const reset = await run('channels.update', { channelId: cid, people: [] });
+    t.ok('同意の無い PC でも: 外せる', reset.ok && !reset.result.people.some((p) => p.uid === MEMBER), JSON.stringify(reset));
 
     // 同意した PC: 作った人（オーナー）が足す
     const added = await run('channels.update', { channelId: cid, people: [MEMBER] }, on());
@@ -120,7 +124,12 @@ export default async function (t) {
     const stranger = await run('channels.update', { channelId: cid, people: [MEMBER, 'u_outside'] }, on());
     t.ok('組織の名簿に居ない人は足せない', !stranger.ok && stranger.code === 'CHANNEL_PEOPLE_NOT_IN_ORG', JSON.stringify(stranger));
     const asAgent = await registry.invoke({ by: 'agent', via: 'mcp', sessionId: 's1' }, 'channels.update', { channelId: cid, people: [MEMBER, OTHER] }, deps(on()));
-    t.ok('AI からは人を変えられない', !asAgent.ok, JSON.stringify(asAgent));
+    t.ok('AI も人を足せる（同じ名簿・同じ権限の確かめを通る）', asAgent.ok && asAgent.result.people.some((p) => p.uid === OTHER), JSON.stringify(asAgent));
+    const agentRemoves = await registry.invoke({ by: 'agent', via: 'mcp', sessionId: 's1' }, 'channels.update', { channelId: cid, people: [MEMBER] }, deps(on()));
+    t.ok('AI は人を外せない（外す方向は人の画面だけ）', !agentRemoves.ok && agentRemoves.code === 'CHANNEL_PEOPLE_REMOVE_DENIED', JSON.stringify(agentRemoves));
+    const agentStranger = await registry.invoke({ by: 'agent', via: 'mcp', sessionId: 's1' }, 'channels.update', { channelId: cid, people: [MEMBER, OTHER, 'u_outside'] }, deps(on()));
+    t.ok('AI も組織の名簿に居ない人は足せない', !agentStranger.ok && agentStranger.code === 'CHANNEL_PEOPLE_NOT_IN_ORG', JSON.stringify(agentStranger));
+    await run('channels.update', { channelId: cid, people: [MEMBER] }, on());
 
     // channels.people（名前だけ。メールは返さない）
     const listedPeople = await run('channels.people', { channelId: cid }, on());
@@ -130,19 +139,14 @@ export default async function (t) {
         && !JSON.stringify(listedPeople.result).includes('@'), JSON.stringify(listedPeople));
     const memberView = await run('channels.people', { channelId: cid }, on({ actorUid: MEMBER }));
     t.ok('channels.people: 作った人でない member は外せない', memberView.ok && memberView.result.canRemove === false, JSON.stringify(memberView));
-    t.ok('channels.people: ホストのオーナーと画面の人を返す（オーナーの画面はオーナー、メンバーの画面はその人。同意の無い PC は null）',
+    t.ok('channels.people: ホストのオーナーと画面の人を返す（オーナーの画面はオーナー、メンバーの画面はその人）',
       listedPeople.result.ownerUid === OWNER && listedPeople.result.viewerUid === OWNER
-        && memberView.result.ownerUid === OWNER && memberView.result.viewerUid === MEMBER
-        && offPeople.result.ownerUid === null && offPeople.result.viewerUid === null,
+        && memberView.result.ownerUid === OWNER && memberView.result.viewerUid === MEMBER,
       JSON.stringify({ owner: listedPeople.result, member: memberView.result }));
-    // 同意を取り消した PC（ctx.sharedHost がまた無い）: 人が入っているチャンネルでも、招く画面・人の欄・名簿を同意の前に戻す
-    const callsBeforeWithdraw = directoryCalls;
+    // 同意の無い PC に戻っても、人が入っているチャンネルの人の欄・名簿は消えない
     const withdrawn = await run('channels.people', { channelId: cid });
-    const withdrawnUpdate = await run('channels.update', { channelId: cid, people: [MEMBER, OTHER] });
-    t.ok('同意を取り消した PC: 人が入っていても channels.people は enabled: false（名簿を読まない）、people は CHANNEL_PEOPLE_OFF',
-      withdrawn.ok && withdrawn.result.enabled === false && withdrawn.result.people.length === 0 && withdrawn.result.candidates.length === 0
-        && directoryCalls === callsBeforeWithdraw && !withdrawnUpdate.ok && withdrawnUpdate.code === 'CHANNEL_PEOPLE_OFF',
-      JSON.stringify([withdrawn, withdrawnUpdate]));
+    t.ok('同意の無い PC に戻っても: 人が入っていれば channels.people は enabled: true で、人と候補を返す',
+      withdrawn.ok && withdrawn.result.enabled === true && withdrawn.result.people.some((p) => p.uid === MEMBER) && withdrawn.result.candidates.length > 0, JSON.stringify(withdrawn));
 
     // チャンネルに居ない member は足せない。居る member は足せるが、ほかの人は外せない（自分は抜けられる）
     const outsider = await run('channels.update', { channelId: cid, people: [MEMBER, OTHER] }, on({ actorUid: OTHER }));

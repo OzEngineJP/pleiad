@@ -1003,6 +1003,21 @@ export function mountStorageBanner(host: HTMLElement, store: Store) {
   createRoot(host).render(<ChatStorageBanner store={store} />);
 }
 
+/** 組織のリンクを PC 版へ渡したタブの、「PC 版で開きました」（web/pc-app-handoff.mjs が出し引きを決める） */
+function PcAppHandoff({ browser }: { browser: () => void }) {
+  return <div className="pc-handoff" role="status">
+    <div className="pc-handoff-title">{t('app.pcHandoff.title')}</div>
+    <Button type="button" className="btn" onClick={browser}>{t('app.pcHandoff.browser')}</Button>
+  </div>;
+}
+
+/** 引き渡しの画面を host に出す。返す関数で消す */
+export function mountPcAppHandoffView(host: HTMLElement, browser: () => void) {
+  const root = createRoot(host);
+  flushSync(() => root.render(<PcAppHandoff browser={browser} />));
+  return () => root.unmount();
+}
+
 /**
  * 会話の中のページのリンクのカード（web/message-refs.mjs）が、ページの画面と同じ client でページ 1 つを読む。
  * place: この PC（'pc'）か Plus（'plus'）。この PC のページを持たない画面（Plus のブラウザー版）では NOT_HERE で断る

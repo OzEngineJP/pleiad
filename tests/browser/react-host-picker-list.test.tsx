@@ -93,3 +93,17 @@ test('twelve hosts stay in one scrollable group with a child control for every n
   expect(screen.getAllByRole('checkbox')).toHaveLength(11);
   expect(container.querySelector('.host-picker-scroll')).not.toBeNull();
 });
+
+test('an organisation host shows its owner name in the sub-line', () => {
+  render(picker({
+    defaultOpen: true,
+    hosts: [
+      { id: 'cloud', name: '組織のクラウド', status: 'オンライン', ownerName: '山田 太郎' },
+      { id: 'pc', name: '佐藤の PC', status: 'オンライン', ownerName: '佐藤 花子' },
+    ],
+    mainHostId: 'cloud',
+    childHostIds: [],
+  }));
+  expect(screen.getByText('山田 太郎')).toBeTruthy();
+  expect(screen.getByText('佐藤 花子')).toBeTruthy();
+});
