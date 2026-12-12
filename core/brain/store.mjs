@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import { openData } from '../data-schema.mjs';
 import { brainTable, memoryStateTable } from '../db.mjs';
 import { followUpTable } from './follow-ups.mjs';
+import { LOOP_TEXT_MAX } from './answer.mjs';
 import { WORK_NOTES_VERSION } from './inner.mjs';
 
 export const STREAM_KINDS = Object.freeze(['think', 'quiet', 'act', 'result', 'loop', 'dream', 'summary']);
@@ -27,6 +28,14 @@ const DAY_MS = 86_400_000;
 
 const clip = (value, max) => [...String(value ?? '').replace(/\s+/g, ' ').trim()].slice(0, max).join('');
 const taintOf = (v) => (v === 'webhook' || v === 'web' ? v : null);
+
+function appendLoopText(previous, text, locale) {
+  if (previous.includes(text)) return previous;
+  if (text.includes(previous)) return text;
+  const separator = locale === 'en' ? ' / ' : '／';
+  const room = LOOP_TEXT_MAX - [...text].length - separator.length;
+  return room > 0 ? [...previous].slice(-room).join('') + separator + text : text;
+}
 
 export const emptyState = () => ({
   cursorAt: null, nextAt: null, lastBeatAt: null,
@@ -79,7 +88,7 @@ export function createBrainStore({ dataDir, todos, now = Date.now, emit = () => 
     /**
      * 気がかりの足す・直す・手放す。add の id が既にあれば直す。外部由来の印は引き継ぐ。
      */
-    applyLoops(botId, ops, { activity, taint = null, sources = [], sessionId = null, author, runId, workNotesVersion = WORK_NOTES_VERSION } = {}) {
+    applyLoops(botId, ops, { activity, locale = 'ja', taint = null, sources = [], sessionId = null, author, runId, workNotesVersion = WORK_NOTES_VERSION } = {}) {
       open();
       const t = followUps;
       const applied = [];
@@ -92,7 +101,7 @@ export function createBrainStore({ dataDir, todos, now = Date.now, emit = () => 
             (op.taskId && loop.taskId === op.taskId) || (postId && loop.sources?.some(s => s.postId === postId)));
           const current = duplicate || (op.id ? t.loop(botId, op.id) : null);
           const text = op.text === undefined ? undefined : String(op.text ?? '').replace(/\s+/g, ' ').trim();
-          if ((text !== undefined && (!text || [...text].length > 200)) || (op.op === 'add' && text === undefined)) {
+          if ((text !== undefined && (!text || [...text].length > LOOP_TEXT_MAX)) || (op.op === 'add' && text === undefined)) {
             rejected++;
             continue;
           }
@@ -110,8 +119,12 @@ export function createBrainStore({ dataDir, todos, now = Date.now, emit = () => 
             t.putLoop(botId, target.id, op.op === 'resolve' ? 'resolved' : 'dropped', at, target, runId);
             applied.push({ op: op.op, id: target.id, text: target.text });
           } else {   // update（と、開いている id への add）
-            if (activity && (!op.taskId || op.taskId === target.taskId) && activity(target) <= target.updatedAt) continue;
-            const next = { ...target, taskId: op.taskId ?? target.taskId, text: text ?? target.text, ...(op.wakeOn !== undefined ? { wakeOn: op.wakeOn } : {}), ...(op.due !== undefined ? { due: op.due } : {}),
+            // 同じ心拍の中で一件に寄せた追加は、前の操作の更新時刻で止めない。
+            const sameBeat = duplicate && applied.some(item => item.id === target.id);
+            if (activity && !sameBeat && (!op.taskId || op.taskId === target.taskId) && activity(target) <= target.updatedAt) continue;
+            const next = { ...target, taskId: op.taskId ?? target.taskId,
+              text: duplicate ? appendLoopText(target.text, text, locale) : text ?? target.text,
+              ...(op.wakeOn !== undefined ? { wakeOn: op.wakeOn } : {}), ...(op.due !== undefined ? { due: op.due } : {}),
               sources: target.sources?.length ? target.sources : op.sources ?? sources,
               taint: target.taint ?? taintOf(taint), workNotesVersion: op.text ? workNotesVersion : target.workNotesVersion ?? null };
             if (op.due !== undefined && op.due !== target.due) delete next.expiryUndone;

@@ -477,7 +477,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
       }
       const activity = loop => Math.max(latest.get(concernThread(loop)) ?? 0, woken.some(w => w.id === loop.id) ? at : 0,
         ...evidence.results.filter(row => row.meta?.threadId === concernThread(loop)).map(row => row.at));
-      ({ applied } = brain.applyLoops(bot.id, loopOps, { taint, activity, workNotesVersion: WORK_NOTES_VERSION }));
+      ({ applied } = brain.applyLoops(bot.id, loopOps, { taint, activity, locale: locale(), workNotesVersion: WORK_NOTES_VERSION }));
     }
     const nextAt = parsed.do === 'sleep' ? at + Math.min(PULSE_CEIL_MS, Math.max(every * 3, 30 * 60_000)) : at + every;
     brain.setState(bot.id, { ...common, shownAt, cursorAt: cursorTo, nextAt, failures: 0 });

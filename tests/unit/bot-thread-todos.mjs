@@ -124,8 +124,24 @@ export default async function (t) {
       add('first');
       add('second', TASK_1);
       add('third', TASK_1, 'p_reply');
-      t.ok('心拍の同じ投稿・同じ委譲への追加は一件の更新になる', brain.loops('b1').length === 1
-        && brain.loops('b1')[0].text === 'third' && brain.loops('b1')[0].taskId === TASK_1);
+      t.ok('心拍の同じ投稿・同じ委譲への追加は一件に書き足す', brain.loops('b1').length === 1
+        && brain.loops('b1')[0].text === 'first／second／third' && brain.loops('b1')[0].taskId === TASK_1);
+      const update = text => brain.applyLoops('b1', [{ op: 'update', id: 'first', text }]);
+      update('前の用件');
+      t.ok('明示した更新は本文を置き換える', brain.loops('b1')[0].text === '前の用件');
+      const append = text => ({ op: 'add', sourcePostId: 'p_root', text });
+      brain.applyLoops('b1', [append('前の用件の続き'), append('続き')]);
+      t.ok('片方がもう片方を含むときは重ねない', brain.loops('b1')[0].text === '前の用件の続き');
+      const pair = ['A', 'B'].map(text => ({ ...append(text), sourcePostId: 'p_pair' }));
+      brain.applyLoops('b1', pair, { locale: 'en', activity: () => now });
+      const combined = brain.loops('b1').find(loop => loop.id !== 'first');
+      t.ok('英語の区切りで同じ心拍の追加も残す', combined?.text === 'A / B');
+      brain.applyLoops('b1', [{ op: 'drop', id: combined.id }]);
+      const fresh = '新'.repeat(196) + '完';
+      update('削る部分🌱末');
+      const overflow = brain.applyLoops('b1', [append(fresh)]);
+      t.ok('200字を超えたら前の本文の頭だけ削り、新しい本文は全部残す',
+        overflow.rejected === 0 && brain.loops('b1')[0].text === '🌱末／' + fresh);
       t.ok('心拍でも別のスレッドの委譲を断る', add('foreign', TASK_FAR, 'p_other').rejected === 1 && brain.loops('b1').length === 1);
       tasks[TASK_1].status = 'completed';
       todos.syncTasks();
