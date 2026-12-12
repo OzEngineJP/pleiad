@@ -573,7 +573,7 @@ export function createBrowserUnify(deps = {}) {
     if (!phone()) {
       items.push({ sep:true });
       const side = deps.sideWindow;
-      if (side?.available()) items.push({ label:t(side.detached() ? 'tabs:address.returnWindow' : 'tabs:address.moveWindow'), icon:icon('panel'), onClick:side.move });
+      if (side?.available()) items.push({ label:t(side.detached() ? 'tabs:address.returnWindow' : 'tabs:address.moveWindow'), icon:icon(side.detached() ? 'returnWindow' : 'moveWindow'), onClick:side.move });
       items.push({ label:t('tabs:address.closePanel'), icon:icon('panel'), onClick:side?.detached() ? side.close : close });
     }
     const box = anchor.getBoundingClientRect(); showMenu(box.left, box.bottom + 4, items);

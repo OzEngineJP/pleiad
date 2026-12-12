@@ -123,6 +123,15 @@ export default async function rightPanelTabs({ browser, check }) {
     await side.setViewportSize({ width: 490, height: 640 });
     await side.locator('#filePreview .bu-tabrow').waitFor({ timeout: 6000 });
     check('the panel lives in one window', !(await page.locator('#filePreview').count()) && await page.locator('#browserEntry').isVisible() && !await side.locator('.bu-panel-close').isVisible());
+    const selected = await side.locator('.bu-tab.on').elementHandle();
+    await page.locator('#tocEntry').click({ timeout: 5000 });
+    const toc = page.locator('#filePreview[data-panel="conversation-toc"]');
+    await toc.waitFor({ timeout: 5000 });
+    check('the main window shows the table of contents while detached', await toc.isVisible());
+    await page.keyboard.press('Escape');
+    await toc.waitFor({ state: 'hidden', timeout: 5000 });
+    check('closing the table of contents leaves the detached tab in place',
+      await side.locator('#filePreview').isVisible() && await selected.evaluate(tab => tab.isConnected && tab.classList.contains('on')));
     await side.locator('.bu-more').click();
     await side.getByText('メインのウィンドウに戻す', { exact: true }).click({ timeout: 4000 });
     await settle(page);
