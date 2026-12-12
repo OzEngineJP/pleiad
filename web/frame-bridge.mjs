@@ -427,14 +427,19 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   const goBack = () => { if (navHistory.canBack()) { history.back(); return true; } return false; };
   const goForward = () => { if (navHistory.canForward()) { history.forward(); return true; } return false; };
   // PC 版へ渡された組織のリンク（pleiad://open?workspace=…&hash=…）。組織へ切り替えてから、その画面を開く
-  window.addEventListener('pleiad:open-link', event => {
-    const { workspace, hash } = event?.detail ?? {};
-    if (typeof hash !== 'string' || !readFrameRoute(hash)) return;
-    void (async () => {
-      if (workspace) await enterWorkspace(workspace);
-      await navigate(readFrameRoute(hash));
-    })().catch(console.error);
-  });
+  // PC 版は押されたリンクを window.__pleiadOpenLinks へ積み、イベントで知らせる（desktop/main.cjs の dispatchOpenLink）。
+  // 画面の準備より先に届いたものも、ここを組んだ時に取り出す（待つ時間の見込みを置かない）
+  const openQueuedLinks = () => {
+    for (const { workspace, hash } of window.__pleiadOpenLinks?.splice(0) ?? []) {
+      if (typeof hash !== 'string' || !readFrameRoute(hash)) continue;
+      void (async () => {
+        if (workspace) await enterWorkspace(workspace);
+        await navigate(readFrameRoute(hash));
+      })().catch(console.error);
+    }
+  };
+  window.addEventListener('pleiad:open-link', openQueuedLinks);
+  openQueuedLinks();
   window.addEventListener('pleiad:frame-nav', event => {
     if (event?.detail === 'back') goBack();
     else if (event?.detail === 'forward') goForward();
