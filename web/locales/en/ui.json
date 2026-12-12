@@ -5699,6 +5699,7 @@
       "sttMissing": "Part of that could not be heard · please say it again",
       "sttRepeat": "Could not hear that {{n}} times in a row",
       "sttRepeatHint": "Check the microphone's direction and volume, and your connection.",
+      "cloudVoiceCredit": "Your organization has insufficient credits. Read-aloud has stopped for this call. You can still read replies on screen.",
       "ttsDownloading": "Downloading the speech model · {{percent}}% (first time only)",
       "sttDownloading": "Downloading the listening model · {{percent}}% (first time only)",
       "sttUnavailable": "The listening model is unavailable",

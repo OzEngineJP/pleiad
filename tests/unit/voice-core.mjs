@@ -1,6 +1,8 @@
 // 通話モードの中核（core/voice/）の純粋な部分: PCM の道具・ローカル聞き取りの読み直し・設定の検査・使用量の台帳。
 import { browserAccess, browserChatVisible, browserCommandTarget, forwardBrowserScope, takeBrowserScope } from '../../core/remote/browser-workspace.mjs';
 import { cloudChatAllowed, notesAllowed, voiceAllowed } from '../../core/voice/access.mjs';
+import { CLOUD_MODELS, CLOUD_VOICE_MARKER, CLOUD_VOICE_VERSION, cloudVoiceReady } from '../../core/voice/cloud-models.mjs';
+import { ensureModelFiles } from '../../core/voice/model-download.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -207,6 +209,30 @@ export default async function (t) {
   {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-voice-core-'));
     try {
+      const [model] = CLOUD_MODELS;
+      const dir = path.join(root, model.dirName);
+      const ready = () => cloudVoiceReady(root, () => {});
+      await fs.mkdir(dir);
+      t.ok('クラウドには聞き取りだけを同梱する', CLOUD_MODELS.length === 1 && model.dirName === 'cohere-transcribe-2-nano-int4-v2');
+      const marker = path.join(root, CLOUD_VOICE_MARKER);
+      await fs.writeFile(marker, CLOUD_VOICE_VERSION);
+      t.ok('有効化の印だけでは使えない', !ready());
+      for (const { file, bytes } of model.files) {
+        const name = path.join(dir, file);
+        await fs.writeFile(name, '');
+        await fs.truncate(name, bytes);
+      }
+      t.ok('全ファイルとライブラリが必要', ready() && !cloudVoiceReady(root, () => { throw new Error(); }));
+      await fs.writeFile(marker, 'old');
+      t.ok('違う版では無効', !ready());
+      await fs.unlink(marker);
+      t.ok('印のないイメージでは無効', !ready());
+      const broken = path.join(dir, model.files[0].file);
+      await fs.writeFile(broken, 'broken');
+      let downloads = 0;
+      const failed = await ensureModelFiles({ dir, files: model.files, download: false, fetch: () => { downloads++; } }).catch(() => true);
+      t.ok('破損しても取り直さず、削除もしない', failed === true && !downloads && await fs.readFile(broken, 'utf8') === 'broken');
+
       const file = path.join(root, 'usage.json');
       const at = Date.UTC(2026, 0, 3, 12);
       const usage = createVoiceUsage({ file, now: () => at, delayMs: 10_000 });

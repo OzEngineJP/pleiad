@@ -183,6 +183,7 @@ import { preserveHeldProcessesForRestart as preserveClaudeProcessesForRestart, c
 import { stopHeldOpencode, sweepOpencodeEnvFiles } from './backends/opencode-held.mjs';
 import { stopHeldAgy, sweepIdleAtStart } from './backends/antigravity.mjs';
 import { summaryResetAt } from './notetaker/summary.mjs';
+import { cloudVoiceReady } from './voice/cloud-models.mjs';
 import { createVoiceHost, VOICE_PATH } from './voice/host.mjs';
 import { voicesReferenceCheckOf } from './voice/notes-voices.mjs';
 import { cloudChatAllowed, voiceAllowed as voiceAccess, notesAllowed as notesAccess } from './voice/access.mjs';
@@ -1059,7 +1060,9 @@ const callRecords = createCallRecords({
   t: (lng, key, params) => agentT(lng, key, params),
   log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
 });
+const sharedHostCloud = BOOT_ENV.PLEIAD_KIND === 'cloud';
 const voiceHost = createVoiceHost({
+  cloud: sharedHostCloud ? () => pleiadAgentPlus : null,
   callTranscript: { open: (...args) => calls.transcript.open(...args) },
   summaryHost: {
     get botSlots() { return botSlots; },
@@ -1422,7 +1425,6 @@ const stopSharedTurns = removed => stopRemovedSharedTurns({
 }).catch(err => console.warn(`  shared host stop failed: ${String(err?.message ?? err)}`));
 // PC の同意と、組織ワークスペースごとに使ってよい秘密情報・作業フォルダー（B1-8。core/remote/shared-host-policy.mjs・設定 › 共有）
 const sharedHostPolicy = createSharedHostPolicy({ dataDir: store.dataDir, log: (ev, d) => console.warn(`  ${ev} ${JSON.stringify(d ?? {})}`) });
-const sharedHostCloud = BOOT_ENV.PLEIAD_KIND === 'cloud';
 /**
  * 共有ホストが効いているか（メンバーを受け入れ、Plus へ capabilities.sharedHost を載せるか）: PC なら 設定 › 共有 で同意しているとき。
  * 組織のクラウドのホストはその組織だけのものなので同意を取らない（絞りも掛けない）。呼ぶたびに読む（同意は動いている間に変わる）
@@ -3987,7 +3989,9 @@ async function browserCanUseSession(scope, id) {
 }
 
 const voiceScreens = createVoiceScreens();
-const cloudVoiceAvailable = scope => cloudChatAllowed(scope, sharedHostCloud ? cloudRuntime : null, isReviewMode());
+// イメージは読み取り専用。音声の各断片を送るたびにファイルを調べない。
+const voiceImageReady = sharedHostCloud && cloudVoiceReady();
+const cloudVoiceAvailable = scope => cloudChatAllowed(scope, cloudRuntime, isReviewMode(), () => voiceImageReady);
 
 async function checkVoiceChat(scope, id) {
   if (!cloudVoiceAvailable(scope) || await orgRoles.roleOf(scope.tenantId, scope.uid) !== scope.workspaceRole) return false;
@@ -4281,7 +4285,10 @@ server.on("upgrade", (req, socket, head) => {
     const cloudChat = !modes.length && sharedHostCloud && (cloudRuntime.tenantId || browserScope?.workspaceKind === 'organization');
     const screen = cloudChat ? voiceScreens.get(browserScope) : null;
     if (screen?.live() && cloudVoiceAvailable(browserScope)) {
-      return voiceHost.upgrade(req, socket, head, { screen, check: id => checkVoiceChat(browserScope, id) });
+      return voiceHost.upgrade(req, socket, head, {
+        screen, check: id => checkVoiceChat(browserScope, id),
+        actor: actorOf(browserScope) ?? { actorUid: browserScope.uid },
+      });
     }
     const allowed = !cloudChat && modes.length <= 1 && (!modes.length || ['call', 'notes'].includes(modes[0])) &&
       (handle === undefined || browserScope) && voiceAllowed({ local, via, browserScope });

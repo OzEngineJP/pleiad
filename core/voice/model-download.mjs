@@ -8,6 +8,13 @@ import { createHash, randomUUID } from 'node:crypto';
 const PROGRESS_EVERY_MS = 1000;   // 進み具合を知らせる間隔の下限（1 秒に 1 回まで）
 const STALL_LIMIT_MS = 60_000;   // 取得の全体の上限は置かない（遅い回線でも進んでいれば続ける）。データがこの間届かなければ止める
 
+export function modelFilesPresent(dir, files) {
+  return files.every(file => {
+    const stat = fs.statSync(path.join(dir, file.file), { throwIfNoEntry: false });
+    return stat?.isFile() && stat.size === file.bytes;
+  });
+}
+
 /** ファイルの sha256（16 進） */
 export async function fileDigest(file) {
   const hash = createHash('sha256');
@@ -55,10 +62,14 @@ async function downloadOne({ dir, file, fetchImpl, stallMs, onBytes }) {
  * 複数ファイルのモデルを 1 つずつ取り、全部の sha256 が合ったときだけ置く。
  * onProgress({ percent, receivedBytes, totalBytes }) は、取り込みが要るときだけ呼ぶ（置いてあるファイルをそろえるだけなら 1 回も呼ばない）。
  * 最初の 1 回（0%）のあとは、整数の % が進み、かつ前から progressEveryMs 以上たったときだけ呼ぶ（1 秒に 1 回・1% ごとまで）。
- * @param {{ dir: string, files: { file: string, url: string, sha256: string, bytes: number }[], fetch?: typeof fetch, log?: Function, stallMs?: number, onProgress?: Function, progressEveryMs?: number }} d
+ * @param {{ dir: string, download?: boolean, files: { file: string, url: string, sha256: string, bytes: number }[], fetch?: typeof fetch, log?: Function, stallMs?: number, onProgress?: Function, progressEveryMs?: number }} d
  * @returns {Promise<string>} モデルのディレクトリ
  */
-export async function ensureModelFiles({ dir, files, fetch: fetchImpl = globalThis.fetch, log = () => {}, stallMs = STALL_LIMIT_MS, onProgress = null, progressEveryMs = PROGRESS_EVERY_MS }) {
+export async function ensureModelFiles({ dir, files, download = true, fetch: fetchImpl = globalThis.fetch, log = () => {}, stallMs = STALL_LIMIT_MS, onProgress = null, progressEveryMs = PROGRESS_EVERY_MS }) {
+  if (!download) {
+    if (!modelFilesPresent(dir, files)) throw new Error('Missing bundled voice model');
+    return dir;
+  }
   const started = Date.now();
   const totalBytes = files.reduce((sum, file) => sum + file.bytes, 0);
   let bytes = 0, downloaded = 0, doneBytes = 0, shownPercent = -1, shownAt = 0;

@@ -9,6 +9,8 @@
 //   status()  設定 › 通話の状態
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
+import { CLOUD_MODEL_DIR } from './cloud-models.mjs';
+import { CLOUD_TTS_MODEL, createCloudTts } from './cloud-tts.mjs';
 import { createCloudVoice } from './cloud.mjs';
 import { createVoiceSession } from './session.mjs';
 import { createNotesSession } from './notes-session.mjs';
@@ -47,7 +49,7 @@ const SWEEP_EVERY_MS = 24 * 60 * 60_000;
  * @param {() => Promise<((item: { ref: string, owner: object|null }) => Promise<boolean|null>|boolean|null)|null>} [d.voicesReferenced]
  *   整理の前に 1 回呼ぶ。声の特徴のファイルがまだブロックに指されているかを答える関数を返す（true・false・分からなければ null）
  */
-export function createVoiceHost({ dataDir, summaryHost, getPrefs, uiLang, t, resolveThread, callTranscript = null, callRooms = { get: () => null }, listBots = async () => [], onCallEnded = null, log = () => {}, fetch: fetchImpl, now = Date.now, env = process.env, voicesReferenced = null, clients = {} }) {
+export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, uiLang, t, resolveThread, callTranscript = null, callRooms = { get: () => null }, listBots = async () => [], onCallEnded = null, log = () => {}, fetch: fetchImpl, now = Date.now, env = process.env, voicesReferenced = null, clients = {} }) {
   const usage = createVoiceUsage({ file: path.join(dataDir, 'voice-usage.json'), now });
   const sessions = new Set();
   const sockets = new Map();  // 通話・ノートテイカー・チャンネルの通話の声 -> その接続（終了時に閉じる）
@@ -59,12 +61,15 @@ export function createVoiceHost({ dataDir, summaryHost, getPrefs, uiLang, t, res
   const voiceprint = env.PLEIAD_VOICE_MODEL === 'off' ? null : createVoiceprint({ dir: path.join(dataDir, 'voice-models'), log, now });
   // 聞き取りは PC の中の 1 つの Nano を分け合う。通話・チャンネルの通話・ノートテイカーの 2 本が重なっても、推論はこの中で直列
   // PLEIAD_STT_RUNNER は試験用: モデルを取らず、決まった文字を返す子（tests/lib/fake-stt-runner.mjs）で読む
-  const localStt = clients.stt ?? createLocalStt({ dir: path.join(dataDir, 'voice-models'), fetch: fetchImpl, log, now,
-    ...(env.PLEIAD_STT_RUNNER ? { runner: env.PLEIAD_STT_RUNNER, model: { ...STT_MODEL, files: [] } } : {}) });
-  const generate = env.PLEIAD_TTS_RUNNER
+  const localStt = clients.stt ?? createLocalStt({ dir: cloud ? CLOUD_MODEL_DIR : path.join(dataDir, 'voice-models'), download: !cloud, fetch: fetchImpl, log, now,
+    ...(!cloud && env.PLEIAD_STT_RUNNER ? { runner: env.PLEIAD_STT_RUNNER, model: { ...STT_MODEL, files: [] } } : {}) });
+  const generate = cloud ? null : env.PLEIAD_TTS_RUNNER
     ? async (...args) => (await import(pathToFileURL(env.PLEIAD_TTS_RUNNER).href)).generate(...args)
     : createLocalTts({ dir: path.join(dataDir, 'voice-models'), fetch: fetchImpl, log });
   const voiceClients = { generate, ...clients, stt: localStt };
+  const chatClients = cloud
+    ? actor => ({ ...voiceClients, ttsModel: CLOUD_TTS_MODEL, generate: createCloudTts({ connection: cloud, actor, fetch: fetchImpl }) })
+    : () => voiceClients;
   const voices = createVoicesStore({ dir: path.join(dataDir, 'notetaker-voices'), log, now });
   // 特徴のファイルの整理（どのブロックにも指されていないものを消す。notes-voices.mjs）。起動の少し後と、その後は毎日。
   // voicesReferenced が無ければ整理しない（どれが指されているか分からないまま消さない）
@@ -196,7 +201,7 @@ export function createVoiceHost({ dataDir, summaryHost, getPrefs, uiLang, t, res
       close: () => { try { ws.close(1000); } catch { /* 閉じていた */ } },
       log,
       now,
-      clients: voiceClients,
+      clients: chatClients(connection?.actor),
       onTarget: () => replayFor(session),
       hello: async () => {
         const settings = normalizeVoiceSettings((await getPrefs()).voice);
