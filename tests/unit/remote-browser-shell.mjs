@@ -18,7 +18,7 @@ export default async function (t) {
     Object.defineProperty(globalThis, name, { configurable: true, value });
   }
   const hostId = 'a'.repeat(26);
-  const origin = `https://${hostId}.hosts.pleiad.dev`;
+  const origin = `https://${hostId}.pleiad.dev`;
   const options = { hostId, hostOrigin: origin, relayUrl: 'wss://relay.pleiad.dev/v1/device' };
   const replies = [];
   const frame = () => ({ contentWindow: { postMessage: (...args) => replies.push(args) } });
@@ -30,9 +30,10 @@ export default async function (t) {
   let remote;
   try {
     const first = frame();
-    const wrongHost = { ...options, hostId: 'b'.repeat(26) };
-    assert.throws(() => mountBrowserHost(wrongHost), /unexpected host origin/);
-    assert.throws(() => clearBrowserHostCache(wrongHost), /unexpected host origin/);
+    for (const hostOrigin of [`https://${'b'.repeat(26)}.pleiad.dev`, `https://${hostId}.hosts.pleiad.dev`]) {
+      assert.throws(() => mountBrowserHost({ ...options, hostOrigin }), /unexpected host origin/);
+      assert.throws(() => clearBrowserHostCache({ ...options, hostOrigin }), /unexpected host origin/);
+    }
     assert.throws(() => mountBrowserHost({ ...options, hostId: 'a.b' }), /invalid host ID/);
     assert.throws(() => mountBrowserHost({ ...options, relayUrl: options.relayUrl + '/other' }), /unexpected relay URL/);
     t.ok('本番でホストや中継先が一致しない場合は接続を始めない', workers.length === 0);

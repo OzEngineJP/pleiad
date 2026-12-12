@@ -6,7 +6,7 @@ const DEVICE_RELAY = 'wss://relay.pleiad.dev/v1/device';
 function checkedHostOrigin(hostId, hostOrigin) {
   if (location.origin !== APP_ORIGIN) return exactOrigin(hostOrigin);
   if (typeof hostId !== 'string' || !/^[a-z2-7]{26}$/.test(hostId)) throw new TypeError('invalid host ID');
-  const origin = `https://${hostId}.hosts.pleiad.dev`;
+  const origin = `https://${hostId}.pleiad.dev`;
   if (hostOrigin !== origin) throw new TypeError('unexpected host origin');
   return origin;
 }
