@@ -9612,7 +9612,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
       refreshConnectors: ({ id, cwd }) => refreshClaudeAccountConnectors(id, { cwd }),
     },
     prefs: () => store.getPrefs(),
-    voice: { status: () => voiceHost.status() },
+    voice: { status: refresh => voiceHost.status(refresh), retry: () => voiceHost.retry() },
     // 終わった通話を「この PC › 通話の記録」のページへ写す（core/call/pages.mjs。クラウドでは null）
     callPages,
     // 設定 › API キー（core/ops/api-keys.mjs）。キーの値は持たない。入れる・消す・割り当てるのは human-only の WS コマンド

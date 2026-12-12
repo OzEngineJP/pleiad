@@ -6,9 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
+import { findBash } from '../lib/find-bash.mjs';
 
 export const name = 'ios-testflight-workflow';
 export const title = 'TestFlight へ上げるワークフローは main の iOS の変更と手動で動き、試験の後に Android と同じ版の決め方で上げ、同じビルド番号は二度上げない';
@@ -22,16 +23,6 @@ const steps = FLIGHT.jobs.upload.steps;
 const step = (n) => steps.find((s) => s.name === n);
 const ASC_SCRIPT = path.join(ROOT, 'mobile/scripts/asc-build.mjs');
 const SECRETS = ['IOS_TEAM_ID', 'IOS_DISTRIBUTION_P12_BASE64', 'IOS_DISTRIBUTION_P12_PASSWORD', 'IOS_PROVISION_PROFILE_BASE64', 'ASC_KEY_ID', 'ASC_ISSUER_ID', 'ASC_PRIVATE_KEY_BASE64'];
-
-/** Git for Windows の bash（Windows の PATH の bash は WSL のことがある）。無ければ null */
-function findBash() {
-  if (process.platform !== 'win32') return 'bash';
-  try {
-    const exec = execFileSync('git', ['--exec-path'], { encoding: 'utf8', windowsHide: true }).trim();
-    const bash = path.resolve(exec, '../../../bin/bash.exe');
-    return fs.existsSync(bash) ? bash : null;
-  } catch { return null; }
-}
 
 /** App Store Connect API の偽物。JWT を検証し、apps・builds・betaBuildLocalizations に答える */
 function fakeAsc({ publicKey, keyId, issuerId, apps, builds, localizations = {} }) {

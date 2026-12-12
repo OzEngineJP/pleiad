@@ -35,7 +35,7 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
       const { command, args } = msg;
       if (msg.kind === 'command') sent.push(msg);
       const group = command === 'invoke' && args.op === 'channels.threads' && args.args.all ? 'threadIndex'
-        : command === 'invoke' && args.op === 'settings.get' && args.args.key === 'botEnabled' ? 'botSetting'
+        : command === 'invoke' && args.op === 'bots.enabled' ? 'botSetting'
         : command === 'listSessions' ? 'list' : command === 'agentTasks' && args.tree ? 'cards'
         : command === 'lineage' ? 'lineage' : command === 'setTitle' ? 'title'
         : candidateCommands.has(command) ? 'header'

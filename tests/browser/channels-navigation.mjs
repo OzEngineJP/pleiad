@@ -57,7 +57,7 @@ async function checkNavigation(rig) {
       const pending = [];
       WebSocket.prototype.send = function (payload) {
         const message = typeof payload === 'string' ? JSON.parse(payload) : null;
-        if (message?.args?.op === 'settings.get' && message.args.args?.key === 'botEnabled') {
+        if (message?.args?.op === 'bots.enabled') {
           pending.push(() => send.call(this, payload));
           return;
         }
@@ -203,7 +203,7 @@ async function checkBotAccess(rig) {
       window.failBotSettings = false;
       WebSocket.prototype.send = function (payload) {
         const message = typeof payload === 'string' ? JSON.parse(payload) : null;
-        if (window.failBotSettings && message?.args?.op === 'settings.get' && message.args.args?.key === 'botEnabled') {
+        if (window.failBotSettings && message?.args?.op === 'bots.enabled') {
           queueMicrotask(() => this.onmessage({ data: JSON.stringify({ kind: 'response', id: message.id, ok: false, error: 'fixture failure' }) }));
           return;
         }

@@ -27,7 +27,7 @@ import { createSpeaker } from './speaker.mjs';
 import { createTtsClient, TTS_SAMPLE_RATE } from './tts.mjs';
 import { createPhraseCache } from './phrase-cache.mjs';
 import { createWaitVoice } from './wait-voice.mjs';
-import { ACK_PHRASE, BARGE_IN, CALL_LIMIT_MINUTES, DAILY_LIMIT_MINUTES, NARRATION, TURN_HOLD_MS, languageOf } from './settings.mjs';
+import { LOCAL_QWEN, ACK_PHRASE, BARGE_IN, CALL_LIMIT_MINUTES, DAILY_LIMIT_MINUTES, NARRATION, TURN_HOLD_MS, languageOf } from './settings.mjs';
 
 export const BINARY_AUDIO = 1;
 const IDLE_END_MS = 10 * 60_000;   // 聞き取った言葉も読み上げも無いまま、つけっぱなしで放っておかれた通話はこの時間で終える
@@ -145,7 +145,7 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
     const waitPhrases = phrases?.wait;
     const ackOn = ACK_PHRASE, narrateOn = NARRATION;
     const hasWait = Boolean(waitPhrases?.ack?.length && waitPhrases.tool) && (ackOn || narrateOn);
-    const speakTts = hasWait ? createPhraseCache(ttsClient, [...waitPhrases.ack, ...Object.values(waitPhrases.tool)]) : ttsClient;
+    const speakTts = hasWait && settings.ttsModel !== LOCAL_QWEN ? createPhraseCache(ttsClient, [...waitPhrases.ack, ...Object.values(waitPhrases.tool)]) : ttsClient;
     speaker = createSpeaker({
       tts: speakTts, log,
       send: {
