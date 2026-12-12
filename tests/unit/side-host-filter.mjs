@@ -1,5 +1,6 @@
 // 脇の木の「ホストで絞る」（U-4-3）。既定（どの端末もこの端末のホスト = local）・端末ごとの保存・
 // 行に添えるホスト名・絞っているときの届かないホストの 1 行を、web/side.mjs を dom-stub で描いて確かめる。
+import { readFileSync } from 'node:fs';
 import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
 import { threadFolderItems } from '../../web/sidebar-thread-menu.mjs';
@@ -753,6 +754,64 @@ export default async function (t) {
   } finally {
     lateEnv.restore();
   }
+
+  // ---- Plus のブラウザー: 起動の後に一覧が届いたら、plusHost.subscribeHosts の通知で脇を読み直す
+  const plusEnv = installDom({}, { desktop: false });
+  try {
+    const seen = {};
+    const side = createSide({ mountSidebarFilter: mountFilter(seen) });
+    const panel = new N('div');
+    const secCh = new N('div');
+    const secRt = new N('div');
+    panel.querySelector = (sel) => (sel.includes('channels') ? secCh : sel.includes('routines') ? secRt : null);
+    plusEnv.els.set('channelsSide', panel);
+    const prevNavigator = globalThis.navigator;
+    if (!globalThis.navigator) Object.defineProperty(globalThis, 'navigator', { value: { language: 'ja' }, configurable: true });
+    const listeners = new Set();
+    const plusHost = {
+      status: { hosts: [] },
+      subscribeHosts(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    };
+    const sidebarHost = {
+      side,
+      navigate() {}, openRoutine() {}, showMenu() {},
+      localHost: () => ({ id: 'local', name: 'Cloud box' }),
+      remoteHosts: () => null,
+      plusHost,
+      plusHosts: () => plusHost.status.hosts,
+      ownHostId: () => 'own-pc',
+      blockedHost: () => false,
+      hostStateOf: () => 'ready',
+      invokeBase: async () => ({}), invokeOn: async () => ({}), invoke: async () => ({}),
+      hostConnections: { hostConnection: () => ({ request: async () => ({}) }) },
+      t: translate,
+    };
+    const chSide = createChannelsSidebar(sidebarHost, () => ({ tab: 'channels', setDot() {} }));
+    const waitFor = async (pass) => {
+      for (let i = 0; i < 40; i++) {
+        if (pass()) return true;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      return pass();
+    };
+    const hostFilterShown = () => Boolean(seen.value?.kinds.some((k) => k.id === 'host'));
+    await waitFor(() => seen.value?.kinds);
+    t.ok('（準備）Plus の一覧が空の間は、絞り込みにホストを出さない', !hostFilterShown() && listeners.size === 1);
+    plusHost.status.hosts = [{ id: 'mac', name: 'MacBook', status: 'online' }];
+    for (const listener of listeners) listener();
+    t.ok('最初の読み込みの後に Plus のホストが届いても、絞り込みにホストが出る', await waitFor(hostFilterShown));
+    plusHost.status.hosts = [];
+    for (const listener of listeners) listener();
+    t.ok('Plus のホストが消えたら、絞り込みからも消える', await waitFor(() => !hostFilterShown()));
+    chSide.dispose();
+    t.ok('片付けで Plus の通知の購読を外す', listeners.size === 0);
+    if (!prevNavigator) delete globalThis.navigator;
+  } finally {
+    plusEnv.restore();
+  }
+  // 配線: setupChannels の services に plusHost を渡す（sidebar は host.plusHost から購読する。渡さないと上の読み直しはつながらない）
+  const channelsIndex = readFileSync(new URL('../../web/channels/index.mjs', import.meta.url), 'utf8');
+  t.ok('配線: setupChannels の services に plusHost を渡している', /setupChannels\(\{[\s\S]*?\s+plusHost,\s+plusHosts:/.test(channelsIndex));
 
   // ---- チャンネルを作るときのホスト選択: local も名前で出す
   const createEnv = installDom();
