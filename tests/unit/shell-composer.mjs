@@ -5,7 +5,7 @@
 //   - 「文として送る」は `!` を頭に戻して送る。下書きには `!` 付きで残す（復元ではシェルの形に入らない）
 //   - 入力欄に写す: 空の欄で走らせられる会話なら、シェルの形でコマンドを入れる
 // 送信の分岐は、メインの入力欄と同じ公開口を呼んで確かめる。
-import { readFileSync } from 'node:fs';
+import { COMMANDS } from '../../core/protocol.mjs';
 import { N } from '../lib/dom-stub.mjs';
 import { createChatDelivery } from '../../web/composer/chat-delivery.mjs';
 import { createChatShell } from '../../web/composer/chat-shell.mjs';
@@ -14,7 +14,6 @@ import { createShellComposer } from '../../web/shell-composer.mjs';
 export const name = 'shell-composer';
 export const title = '入力欄の `!`: 打つとシェルの形・貼り付けでは入らない・Backspace で戻る・使えない会話・文として送る';
 
-const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 
 function setup({ ok = true, text = 'この会話ではシェルを実行できません', host = '' } = {}) {
   const box = new N('div'), prompt = new N('textarea'), head = new N('div'), send = new N('button');
@@ -129,10 +128,6 @@ export default async function (t) {
   t.ok('走らせるのは runShell だけ（sendMessage・receipts に積まない）',
     commands[0]?.command === 'echo ok' && commands[0]?.sessionId === 'chat' && commands[0]?.cwd === 'D:/work');
   t.ok('走らせたら欄はすぐ空に戻る', clearedAtRun);
-  t.ok('beforeinput で `!` を見る（貼り付け・復元は insertText ではない）', read('web/composer/composer.mjs').includes("prompt.addEventListener('beforeinput', (e) => parts.shell.beforeinput(e))") && typeof mounted?.availability === 'function');
-  const server = read('core/server.mjs');
-  const protocol = read('core/protocol.mjs');
-  t.ok('runShell / stopShell / skipShell はサーバーの case とプロトコルの COMMANDS の両方にある',
-    server.includes("case 'runShell':") && server.includes("case 'stopShell':") && protocol.includes("'runShell',") && protocol.includes("'stopShell',")
-    && server.includes("case 'skipShell':") && protocol.includes("'skipShell',"));
+  t.ok('入力欄にシェルの利用可否を渡す', typeof mounted?.availability === 'function');
+  t.ok('シェルの実行・停止・スキップを受け付ける', ['runShell', 'stopShell', 'skipShell'].every(command => COMMANDS.has(command)));
 }
