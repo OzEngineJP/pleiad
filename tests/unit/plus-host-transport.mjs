@@ -205,6 +205,50 @@ scenario('ready gates commands, correlates replies, forwards events and reads bu
   unsubscribe();
 });
 
+scenario('cloud chat streams audio independently and cancels opening on screen disconnect', async t => {
+  const { transport, mounts } = fixture(t);
+  await transport.connect();
+  const screen = await open(mounts[0]);
+  assert.throws(() => transport.openChatVoiceSocket());
+  screen.frame({ ...hostReady, cloudChatVoice: 1 });
+  await waitForStatus(transport, 'ready');
+  const pending = mounts[0].stream();
+  const voice = transport.openChatVoiceSocket();
+  const audio = await pending;
+  assert.deepEqual(audio.head, { path: '/voice-ws' });
+  const opened = new Promise(resolve => { voice.onopen = resolve; });
+  audio.raw({ type: 'open' });
+  await opened;
+  const reply = new Promise(resolve => { voice.onmessage = resolve; });
+  const credit = audio.receive('credit');
+  const bytes = new Uint8Array([1, 2, 0, 0, 0, 4, 0]);
+  audio.raw({ type: 'data', index: 9, data: bytes });
+  assert.deepEqual((await reply).data, bytes);
+  assert.equal((await credit).index, 9);
+  const upstream = once(audio.port, 'message');
+  voice.send(bytes.buffer);
+  assert.deepEqual((await upstream)[0].data, bytes.buffer);
+  const command = screen.receive('send');
+  const result = transport.request('listSessions');
+  screen.frame({ kind: 'response', id: (await command).id, ok: true, result: [] });
+  await result;
+  const closed = new Promise(resolve => { voice.onclose = resolve; });
+  audio.raw({ type: 'reset' });
+  assert.equal((await closed).code, 1006);
+  assert.ok(transport.connected);
+  const opening = mounts[0].stream();
+  const next = transport.openChatVoiceSocket();
+  const cancel = (await opening).receive('cancel');
+  mounts[0].report({ state: 'disconnected' });
+  await cancel;
+  assert.equal(next.readyState, WebSocket.CLOSED);
+  screen.frame({ ...hostReady, cloudChatVoice: 1 });
+  const second = await open(mounts[0]);
+  second.frame({ ...hostReady, voice: 1 });
+  await waitForStatus(transport, 'ready');
+  assert.throws(() => transport.openChatVoiceSocket());
+});
+
 scenario('reconnect advances the generation and cancels pending requests and bulk from the prior connection', async t => {
   const { transport, mounts } = fixture(t);
   const frames = [];

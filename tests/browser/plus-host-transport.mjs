@@ -209,6 +209,11 @@ test('a Plus fixed release exchanges chat commands with a real OSS PC', {
   await pc.cmd('remotePairingApprove', { id: pairing.id });
   await waitForState('ready');
 
+  assert.equal(await page.evaluate(() => {
+    const { plusHost } = window.fixture;
+    try { plusHost.openChatVoiceSocket(); return false; } catch { return !plusHost.chatVoiceSignal; }
+  }), true, 'PC fallback does not grant cloud voice');
+
   const command = (name, args, options) => page.evaluate(({ name, args, options }) =>
     window.fixture.requestHost(name, args, { timeoutMs: 20_000, ...options }), { name, args, options });
   const listed = await command('listSessions', {});

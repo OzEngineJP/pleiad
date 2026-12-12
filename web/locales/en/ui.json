@@ -5718,6 +5718,8 @@
       "notSent": "It could not be sent right now",
       "sentOnLeave": "When the call ended, the words still waiting to be sent went to the conversation you were speaking in",
       "start": "Could not start the call ·",
+      "capacity": "Another call is in progress on this host. Try again after it ends.",
+      "cloudStart": "Could not prepare the call on the cloud host. Please try again.",
       "startTimeout": "The call did not get ready in time",
       "appUpdate": "This phone's Pleiad app is too old to make calls ·"
     },

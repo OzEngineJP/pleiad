@@ -5,12 +5,8 @@ export function readLocalStorage() {
   try { return globalThis.localStorage; } catch { return undefined; }
 }
 
-/**
- * @param {{ isConnected: () => boolean, browserScoped?: boolean, voiceLinked?: boolean }} options
- *   voiceLinked: この画面が通話の音声の口（/voice-ws）を持てるか。Plus のページ自身がホストの画面になる形（クラウドの土台。画面の /ws を専用の bus で運ぶ）は、
- *   音声の口を運ぶ道がまだ無いので false（ready.voice が 1 でも通話を出さない）。ほかの画面は同じ経路（web/voice/link.mjs）
- */
-export function createClientRuntime({ isConnected, browserScoped = false, voiceLinked = true }) {
+// Plus reads the current screen connection directly. A late ready message cannot restore an old grant.
+export function createClientRuntime({ isConnected, browserScoped = false, plusHost = null }) {
   let homeDir = '';
   let serverStartedAt = null;
   let hostCaps;
@@ -34,13 +30,17 @@ export function createClientRuntime({ isConnected, browserScoped = false, voiceL
     get hostCaps() { return hostCaps; },
     get osActions() { return osActions; },
     get hostTimeZone() { return hostTimeZone; },
-    get voice() { return voice; },
+    get voice() {
+      if (!plusHost) return voice;
+      const signal = plusHost.chatVoiceSignal;
+      return isConnected() && Boolean(signal && !signal.aborted);
+    },
     /** Plus のブラウザーの接続で、ホストが許す範囲（'remote' | 'conversation'）。古いホスト・ほかの接続は null */
     get browserAccess() { return browserAccess; },
     /** ホストが会話の操作だけ許すブラウザー接続（組織のワークスペースや古いホスト）か */
     get conversationOnly() { return browserAccess === 'conversation' || (browserScoped && browserAccess !== 'remote'); },
 
-    receiveVoice(ready) { voice = ready.voice === 1 && voiceLinked; },
+    receiveVoice(ready) { if (!plusHost) voice = ready.voice === 1; },
     receiveClock(ready) {
       if (ready.homeDir) homeDir = ready.homeDir;
       // 接続ごとの READY の値なので、ここで一緒に受ける（client.mjs の行を増やさない）

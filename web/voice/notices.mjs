@@ -19,6 +19,8 @@ export const STATUS_NOTES = {
   'limit-daily': { key: 'dailyLimit', settings: true, tone: 'state', clears: ['fixed-settings'] },
   'limit-call': { key: 'callLimit', settings: true, tone: 'ended', clears: ['moved'] },
   'limit-idle': { key: 'idle', settings: false, tone: 'ended', clears: ['moved'] },
+  'voice-capacity': { key: 'capacity', settings: false, tone: 'ended', clears: ['moved'] },
+  'cloud-start': { key: 'cloudStart', settings: false, tone: 'state', clears: [] },
   link: { key: 'link', settings: false, tone: 'ended', clears: ['moved'] },
   start: { key: 'start', settings: true, tone: 'state', clears: [] },
   'start-timeout': { key: 'startTimeout', settings: false, tone: 'state', clears: [] },
