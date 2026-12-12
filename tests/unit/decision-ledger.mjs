@@ -430,8 +430,21 @@ export default function (t) {
     const lower = commit('Lower the page limit');
     expect('ページの上限を下げる理由は不要', null, '--range', start, lower);
     write(legalLimits, read(legalLimits));
+    const relax = 'Decision: policy/legal-limits raise';
     const raise = commit('Raise the page limit');
-    expect('ページの上限を上げる印と理由が必要', ['Decision: policy/legal-limits raise', 'Why:'], '--range', start, raise);
+    expect('ページの上限を上げる印と理由が必要', [relax, 'Why:'], '--range', start, raise);
+
+    const withoutName = JSON.parse(read(legalLimits));
+    withoutName.forbidden = withoutName.forbidden.filter(name => name !== 'KAGOYA');
+    write(legalLimits, JSON.stringify(withoutName));
+    git('add', legalLimits);
+    write(msg, 'Remove a name');
+    expect('禁止語を外すには印と理由が必要', [relax, 'Why:'], '--commit-msg', msg);
+    const removed = commit('Remove a name\n\n' + relax + '\nWhy: The name is now part of the required disclosure.');
+    expect('印と理由があれば禁止語を外せる', null, '--range', raise, removed);
+    write(legalLimits, read(legalLimits));
+    const restored = commit('Add a name');
+    expect('禁止語の追加に印と理由は不要', null, '--range', removed, restored);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

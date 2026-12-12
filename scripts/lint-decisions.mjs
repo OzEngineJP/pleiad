@@ -331,11 +331,12 @@ function expectedTrailers(delta, parent, commit, fail) {
     [legalLimits, 'bytes', 'Decision: policy/legal-limits raise'],
   ]) {
     if (!delta.has(path) || delta.get(path) === 'D') continue;
-    // 上限の新設と引き上げにだけ理由を求める。
-    const values = source => { try { return JSON.parse(source)[field] ?? {}; } catch { return {}; } };
-    const before = parent && delta.get(path) !== 'A' ? values(git(['show', parent + ':' + path])) : {};
-    const after = values(git(['show', (commit ?? '') + ':' + path]));
-    if (Object.entries(after).some(([file, count]) => !(count <= (before[file] ?? 0)))) expected.add(trailer);
+    const values = source => { try { return JSON.parse(source) ?? {}; } catch { return {}; } };
+    const before = parent && delta.get(path) !== 'A' ? values(readAt(parent)(path)) : {};
+    const after = values(readAt(commit)(path));
+    const raised = Object.entries(after[field] ?? {}).some(([key, count]) => !(count <= (before[field]?.[key] ?? 0)));
+    const removed = path === legalLimits && before.forbidden?.some(name => !after.forbidden?.includes(name));
+    if (raised || removed) expected.add(trailer);
   }
   if (delta.has(AREAS) && delta.get(AREAS) !== 'D') {
     const before = parent && delta.get(AREAS) !== 'A' ? readJson(file => git(['show', parent + ':' + file]), AREAS) : null;
