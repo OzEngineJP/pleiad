@@ -84,8 +84,11 @@ export default async function(t) {
     {
       const runtime = { url: 'http://127.0.0.1:1/context', headers: {}, owners: { instruction: 'native', skill: 'native', mcp: 'ply' } };
       const args = { cwd, contextRuntime: runtime, agentRuntime: { url: 'http://127.0.0.1:1/agents', headers: {} } };
-      const { checked, servers } = await claudeServers(args);
-      t.ok('Claude は SDK と HTTP に渡した接続先を許可する', checked && passed.every(name => Object.hasOwn(servers, name)));
+      const { checked, sdk, http } = await claudeServers(args);
+      t.ok('Claude は SDK と HTTP に渡した接続先を許可する', checked && Object.hasOwn(sdk, 'host'));
+      t.ok('Claude の HTTP 接続先は設定ファイルだけで渡す',
+        http.pleiad_context?.url === runtime.url && http.pleiad_agents?.url === args.agentRuntime.url
+        && !Object.hasOwn(sdk, 'pleiad_context') && !Object.hasOwn(sdk, 'pleiad_agents'));
       const unknown = await claudeServers({ ...args, extra: ['unexpected-fixture'] }).then(() => null, e => e);
       t.ok('Claude は宣言外の接続先を拒否する', unknown?.message?.includes('unexpected-fixture'), unknown?.message);
     }

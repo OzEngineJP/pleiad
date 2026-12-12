@@ -237,7 +237,7 @@ export default async function (t) {
   // ===== hand_to_user の待ちの長さ: バックエンドごとの MCP の上限 =====
   {
     const browserRuntime = { url: 'http://127.0.0.1:1/browser', headers: {} };
-    const { servers } = await claudeServers({ browserRuntime });
+    const { http, sdk } = await claudeServers({ browserRuntime });
     let config, handlers;
     const attach = (_, h) => { handlers = h; return () => {}; };
     const { backend } = createCodexBackend({ rpc: Object.assign(new CodexRpc(), {
@@ -255,7 +255,8 @@ export default async function (t) {
     }) });
     await backend.runTurn({ prompt: 'fixture', cwd: process.cwd(), mode: 'default', locale: 'ja', emit() {}, browserRuntime });
     t.ok('待ちの 1 回分（600 秒）は MCP の上限（660 秒）より短い', BROWSER_WAIT_SLICE_MS === 600_000 && COMPUTER_CALL_TIMEOUT_SEC === 660 && BROWSER_WAIT_SLICE_MS < COMPUTER_CALL_TIMEOUT_SEC * 1000);
-    t.ok('Claude はブラウザーの上限をミリ秒で渡す', servers[BROWSER_SERVER]?.timeout === 660_000);
+    t.ok('Claude はブラウザーの上限をミリ秒で渡す', http[BROWSER_SERVER]?.url === browserRuntime.url
+      && !Object.hasOwn(sdk, BROWSER_SERVER) && http[BROWSER_SERVER]?.timeout === 660_000);
     t.ok('Codex はブラウザーの上限を秒で渡す', config['mcp_servers.' + BROWSER_SERVER]?.tool_timeout_sec === 660);
     t.ok('Antigravity は 150 秒ごとに返す', AGY_WAIT_SLICE_MS === 150_000);
   }

@@ -156,16 +156,6 @@ export default async function (t) {
     r.handoffs.close(); d.handoffs.close();
   }
 
-  {
-    const r = rig({ connection: 'connected' });
-    r.handoffs.ask('s1', { reason: 'login', message: 'login' });
-    r.handoffs.forget('s1');
-    await Promise.resolve();
-    t.ok('会話を削除すると操作待ちを中断してカードを閉じる',
-      r.cards[0].answer?.messageKey === 'aborted' && r.handoffs.current('s1') === null);
-    r.handoffs.close();
-  }
-
   // ---- ask
   {
     const r = rig({ connection: 'connected' });
@@ -423,11 +413,17 @@ export default async function (t) {
 
   await withServer(async (client, run) => {
     const { sessionId } = await client.cmd('newSession', { backend: 'fake', cwd: process.cwd() });
+    const { sessionId: other } = await client.cmd('newSession', { backend: 'fake', cwd: process.cwd() });
     const { id, wait } = await run('open', sessionId);
     await client.waitFor(e => e.type === 'notificationsChanged', { ms: 5000 });
     const { items } = await client.cmd('invoke', { op: 'notifications.list', args: { filter: 'wait' } });
     t.ok('受信箱で Chrome の操作待ちとして開く', items.some(row => row.target.sessionId === sessionId && row.ask === 'chrome'));
     t.ok('端末への中継でも案内の全文を保持する', wait.message === 'x'.repeat(500));
+    const received = await run('receive', other);
+    await client.waitFor(e => e.type === 'waitingCards' && e.cards.some(c => c.id === received));
+    const remote = client.waitingCards.find(c => c.id === received);
+    t.ok('受信側で Chrome の操作待ちとして全文を表示できる', remote.sessionId === other
+      && remote.chromeWait?.reason === 'login' && remote.chromeWait.message === wait.message);
     t.ok('変更を端末にも中継する', (await run('update')).state === 'permission');
     t.ok('端末の通常の許可も受けない', await run('allow') === 'HANDOFF_ONLY');
     const failed = await client.cmd('resolvePermission', { id, allow: true }).catch(e => e);
@@ -435,5 +431,13 @@ export default async function (t) {
       && client.waitingCards.some(c => c.id === id && c.browserHandoff?.state === 'permission'));
     const answer = await run('answer');
     t.ok('断ると Chrome を使わずに続ける', !answer.allow && answer.message === agentT('ja', 'approval.chromeSkipped'));
+  });
+  await withServer(async (client, run) => {
+    const { sessionId } = await client.cmd('newSession', { backend: 'fake', cwd: process.cwd() });
+    await run('handoff', sessionId);
+    await client.waitFor(e => e.type === 'waitingCards' && e.cards.some(c => c.sessionId === sessionId && c.browserHandoff));
+    await client.cmd('deleteSession', { sessionId });
+    t.ok('会話を削除すると Chrome の操作待ちとカードが消える',
+      await run('current', sessionId) === null && !client.waitingCards.some(c => c.sessionId === sessionId));
   });
 }
