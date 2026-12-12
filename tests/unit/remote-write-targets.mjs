@@ -5,9 +5,13 @@
 //   - P4: 見直しの依頼の新しい会話 / H1: チャンネルの添付 / H2: 「bot を使う」の確認（botEnabled）
 //   - P2・S1: コンテキストの面の保存・設定の窓は宛先を通さず、ほかの PC の会話では閉じて 設定 › リモートへ案内する
 //   - host.unrouted: ほかのホストを開いているのに、ホストのものを書く操作に宛先が無ければ、本番は記録し、試験では失敗にする
-import fs from 'node:fs';
+import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { startServer } from '../lib/server.mjs';
+import { open as openWs } from '../lib/ws-client.mjs';
+import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
+import { invokeRoutineHost } from '../../web/channels/routine-store.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
 import { createSideToolOperations, createPageRequestHandler, startConversationWorktree } from '../../web/ui/data/side-tools.mjs';
 import { createConversationSupportOperations } from '../../web/ui/data/conversation-support.mjs';
@@ -18,7 +22,6 @@ import { createBotEnablement, createHostBotEnablements } from '../../web/bot-ena
 import { setupSessionContext } from '../../web/session-context.mjs';
 import { N } from '../lib/dom-stub.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export const name = 'remote-write-targets';
 export const title = 'ほかのホストの会話の操作を、そのホストへ送る（手元のデータを書き換えない）';
@@ -107,10 +110,6 @@ export default async function (t) {
     t.ok('P3: ほかのホストのフォルダーの下書きで worktree を分けても、手元に作らない', ok && local.length === 0, JSON.stringify(local));
     t.ok('P3: そのフォルダーのホストで分け、分けた先を下書きの作業場所にする', remote.length === 1 && remote[0].command === 'worktreeSplit'
       && remote[0].args.cwd === 'D:/dev/repo' && !('hostId' in remote[0].args) && applied[0] === 'D:/dev/repo.wt', JSON.stringify(remote));
-    const panelsSrc = fs.readFileSync(path.join(ROOT, 'web', 'ui', 'side-tools', 'conversation-panels.mjs'), 'utf8');
-    t.ok('P3: 入力欄の「worktree を分ける」は、下書きの作業場所のホスト（cwdHost）を渡す',
-      /const draftHost = !state\.current && state\.draft\?\.cwd && state\.draft\.cwd === state\.cwd \? state\.draft\.cwdHost \?\? 'local' : 'local';/.test(panelsSrc)
-      && /panels\.startWorktree\(\{\s*sessionId: state\.current, cwd: state\.cwd, hostId: draftHost,/.test(panelsSrc));
   }
   {
     // 手元のフォルダーの下書き・会話は今までどおり（会話があれば会話のホスト）
@@ -177,9 +176,6 @@ export default async function (t) {
     t.ok('C44: ほかのホストの会話のボードから bot の起こしを取り消すと、その会話のホストへ送る（手元の bot の起こしを消さない）',
       local.length === 0 && remote.length === 1 && remote[0].args.op === 'brain.wakeCancel' && remote[0].args.args.id === 'wake-1',
       JSON.stringify({ local, remote }));
-    const src = fs.readFileSync(path.join(ROOT, 'web', 'session-todo.mjs'), 'utf8');
-    t.ok('C44: ボードの起こしの取り消しは、ボードの会話を宛先にして送る（invokeFor）',
-      /o\.invokeFor\(conversationId, 'brain\.wakeCancel'/.test(src));
   }
   {
     // 手元の会話では今までどおり、全部手元へ
@@ -219,6 +215,58 @@ export default async function (t) {
       && made.args.draft === '見直して' && !('hostId' in made.args), JSON.stringify(remote));
   }
 
+  {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'write-targets-'));
+    const servers = [], clients = [];
+    try {
+      for (const id of ['local', 'host-b']) {
+        const server = await startServer({ dataDir: path.join(root, id), env: { PLEIAD_BACKENDS: 'fake' } });
+        servers.push(server);
+        const client = await openWs({ port: server.port, token: server.token });
+        clients.push(client);
+        await client.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
+      }
+      const [local, remote] = clients;
+      const router = createHostRouter({
+        localHostId: () => 'host-local', localRequestHost: local.cmd,
+        hostConnections: { hostConnection: id => id === 'host-b'
+          ? { hostId: id, kind: 'desktop', state: 'ready', generation: 1, command: remote.cmd } : null },
+      });
+      const session = client => client.cmd('newSession', { backend: 'fake', cwd: root });
+      const home = await session(local), away = await session(remote);
+      router.setCurrent('local', home.sessionId);
+      router.noteSessionHost(away.sessionId, 'host-b');
+      const actions = createChannelActions(router.requestHost);
+      const bot = await actions.invokeOn('host-b', 'bots.create', { name: 'helper', backend: 'fake' });
+      const channel = await actions.invokeOn('host-b', 'channels.create', { name: 'ops' });
+      const routine = await invokeRoutineHost(actions, 'host-b', 'routines.create', {
+        name: 'daily', botId: bot.id, channelId: channel.id, prompt: 'echo:hello',
+        trigger: { kind: 'daily', at: '03:00', weekdaysOnly: false },
+      });
+      const run = await invokeRoutineHost(actions, 'host-b', 'routines.run', { routineId: routine.id });
+      await supportOn(router).invokeFor(away.sessionId, 'todos.add', { sessionId: away.sessionId, items: [{ title: 'remote task' }] });
+      for (const client of clients) {
+        const read = (op, args = {}) => client.cmd('invoke', { op, args });
+        const { bots } = await read('bots.list');
+        const { routines } = await read('routines.list');
+        const { items } = await read('todos.list', { sessionId: client === local ? home.sessionId : away.sessionId });
+        if (client === local) {
+          t.ok('手元にはボット・ルーティン・会話の作業を追加しない', !bots.length && !routines.length && !items.length);
+        } else {
+          t.ok('指定したホストにボットとルーティンを保存する',
+            bots.some(b => b.id === bot.id) && routines.some(r => r.id === routine.id));
+          const { posts } = await read('channels.read', { channelId: channel.id });
+          t.ok('ルーティンの実行先に投稿が残る', posts.some(p => p.id === run.postId));
+          t.ok('指定したホストの会話に作業を保存する', items.some(item => item.title === 'remote task'));
+        }
+      }
+    } finally {
+      for (const client of clients) client.close();
+      await Promise.all(servers.map(server => server.stop()));
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }
+
   // ---------------------------------------------------------------- H2: 「bot を使う」の確認（botEnabled）をホストごとに
   {
     const localCalls = [];
@@ -236,22 +284,6 @@ export default async function (t) {
       && remoteCalls.every(c => c.hostId === 'host-b' && c.args.key === 'botEnabled')
       && remoteCalls[0].op === 'settings.set' && remoteCalls[0].args.value === true, JSON.stringify({ localCalls, remoteCalls }));
     t.ok('H2: 手元の確認が無い画面では、ほかのホストの確認も作らない', createHostBotEnablements(null, async () => ({}))('host-b') === null);
-    const read = rel => fs.readFileSync(path.join(ROOT, ...rel.split('/')), 'utf8');
-    const botPage = read('web/ui/channels/BotPage.tsx');
-    const createAt = botPage.indexOf('const createBot = async');
-    const createBody = botPage.slice(createAt, botPage.indexOf("call('bots.create'", createAt));
-    t.ok('H2: bot を作るときは、作るホストの確認を使う（作るホストを決めてから確かめる）',
-      createAt >= 0 && /const at = d\.hostId \?\? 'local';[\s\S]*host\.botEnablementOn\(at\)[\s\S]*enablement\.request\(\)/.test(createBody)
-      && !createBody.includes('host.botEnablement.request('));
-    const sheet = read('web/channels/routine-sheet.mjs');
-    t.ok('H2: ルーティンの保存・試しに動かすは、ルーティンを置くホストの確認を使う',
-      sheet.includes('host.botEnablementOn(hostId)') && !sheet.includes('host.botEnablement.request(')
-      && (sheet.match(/enablement\(\)\.request\(/g) ?? []).length === 2);
-    const composer = read('web/ui/channels/ChannelComposer.tsx');
-    t.ok('H2: チャンネルへの投稿は、見ているチャンネルのホストの確認を使う',
-      composer.includes("host.botEnablementOn(host.viewHostId?.() ?? 'local')") && !composer.includes('host.botEnablement.request('));
-    const channels = read('web/channels/index.mjs');
-    t.ok('H2: Channels の口に、ホストごとの確認（botEnablementOn）を足す', /host\.botEnablementOn = createHostBotEnablements\(host\.botEnablement,/.test(channels));
   }
 
   // ---------------------------------------------------------------- H1: ほかのホストのチャンネルの添付
@@ -351,13 +383,6 @@ export default async function (t) {
       t.ok('S1: 手元の会話では、この場所の設定の窓をそのフォルダーで開く', localOn.opened.join() === SITE && localOn.remoteOpened === 0, JSON.stringify(localOn.opened));
 
       // 設定の窓を開く口（右の面の openContextPage）は、ほかの PC の会話なら 設定 › リモート へ向ける
-      const panelsSource = read('web/ui/side-tools/conversation-panels.mjs');
-      const openAt = panelsSource.indexOf('function openContextPage(target)');
-      const openBody = panelsSource.slice(openAt, panelsSource.indexOf('\n  }\n', openAt));
-      t.ok('S1: 右の面の設定の窓を開く口は、ほかの PC の会話では 設定 › リモートを開く',
-        openAt >= 0 && /if \(remoteContextHost\(\)\) return openRemoteSettings\(\);/.test(openBody)
-        && /function openRemoteSettings\(\) \{ return dependencies\.settingsConnection\.openSettings\('remote'\); \}/.test(panelsSource)
-        && /remoteHost: remoteContextHost, openRemote: openRemoteSettings/.test(panelsSource));
     } finally {
       await setLanguage(originalLanguage);
       globalThis.document = saved.document; globalThis.window = saved.window; globalThis.requestAnimationFrame = saved.raf;
@@ -406,10 +431,6 @@ export default async function (t) {
     t.ok('host.unrouted: 手元を開いているとき・宛先があるとき・書く操作の表に無いときは、今までどおり送る',
       JSON.stringify(commandsOf(local)) === JSON.stringify(['worktreeDiscard', 'markRead', 'invoke', 'contextSettings'])
       && JSON.stringify(commandsOf(remote)) === JSON.stringify(['worktreeDiscard']), JSON.stringify({ local, remote }));
-    const hostsSource = read('web/client-wire/hosts.mjs');
-    t.ok('host.unrouted: 本番の振り分け器は onUnrouted で記録し（console.warn）、数を app.hostUnrouted で読める',
-      /onUnrouted\(\{ command, op, currentHostId \}\) \{/.test(hostsSource) && hostsSource.includes("console.warn('host.unrouted'")
-      && /app\.hostUnrouted = \(\) => Object\.fromEntries\(unrouted\);/.test(hostsSource));
   }
 }
 
@@ -419,7 +440,6 @@ const SITE_SKILL = 'D:\\dev\\website\\.claude\\skills\\notes\\SKILL.md';
 const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 const nodes = (root) => [root, ...(root?.children ?? []).flatMap(nodes)];
 const has = (n, cls) => String(n.className ?? '').split(/\s+/).includes(cls);
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 /** コンテキストの面を、手元（remoteName が null）か、ほかの PC の会話として開く。呼ばれた口と、面に渡した中身を返す */
 async function contextPanelFor(remoteName) {

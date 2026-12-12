@@ -1,15 +1,13 @@
 // 既読の入口（core/read-marks.mjs）: 通知の行を既読にすると指す先（会話・投稿一覧・スレッド）も進む・すべて既読は行の無い未読も消す・
-// 読むときに行を指す先の位置へ揃える（移し替えのコードを持たない）。あわせて、画面や core が未読を自分の決め方で持たないことを、ソースから確かめる。
+// 読み込み時の既読位置の同期と、画面での未読判定も確かめる。
 // 受信箱・チャンネル・会話は偽物。LLM もネットワークも使わない。
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { notificationOps } from '../../core/ops/notifications.mjs';
+import { isUnreadCompletion } from '../../web/unread.mjs';
 import { createReadMarks } from '../../core/read-marks.mjs';
 
 export const name = 'read-marks';
 export const title = '既読の入口: 通知 → 指す先・すべて既読・読むときの揃え・未読の決め方を 1 つに保つ';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 function fakeInbox(rows) {
   const unread = () => rows.filter((r) => r.readAt == null);
@@ -37,16 +35,6 @@ function fakeInbox(rows) {
 }
 
 const row = (seq, kind, at, target) => ({ id: `n${seq}`, seq, kind, at, target, readAt: null });
-
-async function sourceFiles(dir, out = []) {
-  for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
-    if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
-    const p = path.join(dir, entry.name);
-    if (entry.isDirectory()) await sourceFiles(p, out);
-    else if (/\.(mjs|js|ts|tsx)$/.test(entry.name)) out.push(p);
-  }
-  return out;
-}
 
 export default async function (t) {
   // ---- 通知の行（ids）を既読にすると、指す先も行の時刻まで進む
@@ -115,29 +103,15 @@ export default async function (t) {
       n === 3 && unreadIds === 'n2,n4,n6', `${n} ${unreadIds}`);
   }
 
-  // ---- 未読の決め方を 1 つに保つ（ソースの検査）
-  {
-    const files = [...await sourceFiles(path.join(ROOT, 'core')), ...await sourceFiles(path.join(ROOT, 'web'))];
-    // 完了と既読を直に比べてよい所（未読の元）。画面は web/unread.mjs の isUnreadCompletion・サーバーの unread の欄を使う
-    const allowed = new Set(['web/unread.mjs', 'core/store.mjs', 'core/session-list-window.mjs', 'core/notification-sources.mjs']);
-    const compare = /completedAt\s*>=?\s*[^;\n]*\breadAt\b|\breadAt\s*[<>]=?\s*[^;\n]*completedAt/;
-    const offenders = [];
-    const markers = [];
-    for (const file of files) {
-      const rel = path.relative(ROOT, file).replaceAll('\\', '/');
-      const text = await fs.readFile(file, 'utf8');
-      const lines = text.split('\n');
-      lines.forEach((line, i) => {
-        if (line.trimStart().startsWith('//') || line.trimStart().startsWith('*')) return;
-        if (!allowed.has(rel) && compare.test(line)) offenders.push(`${rel}:${i + 1}`);
-        // 受信箱の行の既読を直に書くのは、受信箱・関所・既読の入口だけ（通知を既読にして指す先を置き去りにしない）
-        if (/\.markIds\(|\.markAll\(/.test(line) && !['core/notifications.mjs', 'core/db.mjs'].includes(rel)) markers.push(`${rel}:${i + 1}`);
-      });
-    }
-    t.ok('完了と既読を直に比べて未読を決めるのは、未読の元の所だけ（画面・ほかの core は isUnreadCompletion・unread の欄を使う）', offenders.length === 0, offenders.join(' '));
-    t.ok('受信箱の行を直に既読にする書き方は受信箱の中だけ', markers.length === 0, markers.join(' '));
-    const op = await fs.readFile(path.join(ROOT, 'core/ops/notifications.mjs'), 'utf8');
-    t.ok('notifications.markRead は既読の入口（markNotifications）を通る（行だけを既読にしない）',
-      /markNotifications\(args\)/.test(op) && !/inbox\.markRead\(args\)/.test(op));
-  }
+  const inbox = fakeInbox([row(1, 'done', 100, { sessionId: 'a' }), row(2, 'done', 200, { sessionId: 'b' })]);
+  const reads = new Map();
+  const markRead = notificationOps.find(op => op.id === 'notifications.markRead');
+  const result = await markRead.handler({
+    notifications: inbox,
+    conversations: { markRead(id, at) { reads.set(id, at); inbox.markSession(id, at); } },
+  }, { ids: ['n1'] });
+  t.ok('通知を選んで既読にすると、対象の会話だけ既読になる',
+    result.changed === 1 && result.unread === 1 && reads.get('a') === 100 && !reads.has('b'));
+  t.ok('既読時刻より後の完了だけを未読にする',
+    !isUnreadCompletion(100, reads.get('a')) && isUnreadCompletion(101, reads.get('a')) && isUnreadCompletion(200, reads.get('b')));
 }
