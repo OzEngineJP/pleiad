@@ -2,6 +2,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { ConversationTitle, type TitleActions, type TitleIds, type TitleTranslations } from './history/ConversationTitle';
 import { Button } from './components/Button';
 import { createRoot } from 'react-dom/client';
+import { presentCallWindow } from './call-window';
 import { lazy, Suspense, useReducer, useEffect, useMemo, useState } from 'react';
 import { useStore } from 'zustand';
 import { createUiStore } from './data/ui-store.mjs';
@@ -731,6 +732,7 @@ function mountAt<Args extends unknown[], Result>(present: (root: ReturnType<type
   return (host: Parameters<typeof createRoot>[0], ...args: Args) => present(createRoot(host), ...args);
 }
 
+export const mountCallWindow = mountAt(presentCallWindow);
 export const mountLatestButton = mountDetached(presentLatestButton);
 export const mountResendBand = mountDetached(presentResendBand);
 export const mountMermaid = mountDetached(presentMermaid);

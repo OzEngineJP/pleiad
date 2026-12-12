@@ -41,6 +41,15 @@ if (info) {
     for (const listener of [...frontListeners]) { try { listener(windowFront); } catch { /* 1 つの失敗で止めない */ } }
   });
   contextBridge.exposeInMainWorld('plyDesktop', {
+    callWindow: {
+      open: request => ipcRenderer.invoke('callWindow.open', request),
+      send: (ref, type, data) => ipcRenderer.send('callWindow.owner', ref, type, data),
+      listen: listener => {
+        const handler = (_, ref, type, data) => listener(ref, type, data);
+        ipcRenderer.on('callWindow.event', handler);
+        return () => ipcRenderer.removeListener('callWindow.event', handler);
+      },
+    },
     windowFront: {
       get: () => windowFront,
       onChange: listener => { frontListeners.add(listener); return () => frontListeners.delete(listener); },

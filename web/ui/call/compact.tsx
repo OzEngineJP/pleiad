@@ -35,13 +35,13 @@ function LastLine({ view, className }: { view: View; className: string }) {
  * 小窓（最小化した通話。ほかのアプリの上に浮かぶ）。
  * 狭い画面では、話している人の小さい枠だけにする（押すと窓に戻る。マイクと退出は頭の下の帯で操作する）
  */
-export function MiniWindow({ view, dispatch, now: fixed, stream }: Props & { stream?: StreamSource }) {
+export function MiniWindow({ view, dispatch, now: fixed, stream, frame }: Props & { stream?: StreamSource; frame?: 'os' | 'page' }) {
   const now = useNow(fixed);
   const narrow = useNarrow();
   const tile = speakerTile(view);
   const title = callTitle(view.label);
   const restore = t('channels:call.v2.control.restore');
-  if (narrow) {
+  if (narrow && frame !== 'os') {
     return <div className="cv-root cv-mtile" role="region" aria-label={callName(view.label)}>
       {tile && <PersonTile view={view} tile={tile} stream={stream} />}
       <span className="cv-mt-tm"><Icon name="phone" /><Elapsed view={view} now={now} /></span>
