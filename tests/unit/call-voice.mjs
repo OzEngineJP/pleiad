@@ -151,7 +151,7 @@ async function testTranscript(t) {
     && sent.filter(s => s.event.callId === next.callId && s.event.signal === 'transcript').length === 1);
   rooms.removeUser(room.channelId, owner.uid);
   const empty = calls('publishRow').at(-1).row;
-  t.ok('確定しなかった文字を消す', !transcript.live(next.callId).rows.length && empty.phase === 'partial' && !empty.text);
+  t.ok('確定しなかった文字を消す', !transcript.live(next.callId).rows.length && empty.phase === 'final' && !empty.text);
   await transcript.flush(next.callId);
   t.ok('除名で切断し、未確定文を捨てる', failed.readyState === 3 && gaps.length === 2);
 

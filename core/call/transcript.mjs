@@ -99,10 +99,10 @@ export function createCallTranscript({
       announce(c);
     }
 
-    // 配信済みの途中の文字も、同じ行の空の途中表示に戻す。確定行にはしない。
+    // 空の確定行は取り消しの通知だけに使い、保存や bot への入力には回さない。
     function discard(row) {
       c.rows.delete(row.id);
-      publishRow({ callId, row: { ...row, text: '', rev: row.rev + 1 } });
+      publishRow({ callId, row: Row.parse({ ...row, phase: 'final', text: '', rev: row.rev + 1 }) });
     }
 
     function valid() {
