@@ -343,7 +343,11 @@ function checkTrailers(delta, parent, commit, message, fail, combined = new Map(
   const missing = [...expected].filter(line => !tracked.includes(line));
   if (expected.size && !trailers.some(line => /^Why: \S/.test(line) && line !== whyTemplate)) missing.push(whyTemplate);
   if (missing.length) fail('Add the missing Git trailers at the end of the commit message (write your reason in Why):\n' + missing.join('\n'));
-  if (missing.length && expected.has(legalTrailer)) fail(rules(git(['show', (commit ?? '') + ':' + legalSpec])));
+  if (expected.has(legalTrailer) && (!commit || missing.length)) {
+    const guidance = rules(git(['show', (commit ?? '') + ':' + legalSpec]));
+    if (missing.length) fail(guidance);
+    else console.log(guidance);
+  }
   for (const [i, line] of tracked.entries()) {
     if (!allowed.has(line) || tracked.indexOf(line) !== i) fail('unexpected or duplicate trailer ' + line);
   }

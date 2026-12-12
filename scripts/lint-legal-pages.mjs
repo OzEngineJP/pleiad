@@ -47,20 +47,8 @@ function parse(html, lang) {
   return { text, headings, version, established, revised };
 }
 
-// 第 2.1 版で保存先の国が確約されないことを説明した英文だけ、1 回分を除く。
-const existingRegion = 'Backups are stored in the Asia-Pacific (APAC) region (the region is a best-effort placement and the country is not guaranteed)';
-const segmenter = new Intl.Segmenter('ja', { granularity: 'word' });
-
 function containsName(text, name) {
-  const literal = name.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
-  if (/^[\w ]+$/.test(name)) return new RegExp('\\b' + literal + '\\b', 'iu').test(text);
-  if (!text.includes(name)) return false;
-  const words = segmenter.segment(text);
-  for (const { index } of text.matchAll(new RegExp(literal, 'gu'))) {
-    const end = index + name.length;
-    if (words.containing(index).index === index && (end === text.length || words.containing(end).index === end)) return true;
-  }
-  return false;
+  return /^[a-z0-9 ]+$/i.test(name) ? new RegExp('\\b' + name + '\\b', 'i').test(text) : text.includes(name);
 }
 
 export function checkPages(config, read, before) {
@@ -72,9 +60,8 @@ export function checkPages(config, read, before) {
     const bytes = Buffer.byteLength(text);
     const limit = config.bytes[lang];
     if (!Number.isSafeInteger(limit) || bytes > limit) errors.push(file + ': ' + bytes + ' bytes / 上限 ' + limit);
-    const checked = lang === 'en' ? text.replace(existingRegion, ' ') : text;
     for (const name of config.forbidden) {
-      if (containsName(checked, name)) errors.push(file + ': 本文に書かない名前 ' + name);
+      if (containsName(text, name)) errors.push(file + ': 本文に書かない名前 ' + name);
     }
     if (headings.at(-1)?.replace(/^\d+\.\s*/, '') !== contact[lang]) errors.push(file + ': 最後の h2 は ' + contact[lang]);
     if (before) {

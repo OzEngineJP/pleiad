@@ -330,7 +330,7 @@ export default function (t) {
     const check = (japanese, english, before) =>
       checkPages(config, file => file === pages.ja ? japanese : english, before).join('\n');
     const add = (html, text) => html.replace('</main>', '<p>' + text + '</p></main>');
-    const safe = add(ja, '東京都 R20 regional Google Play 開発者サービス <span hidden>R2</span>');
+    const safe = add(ja, 'R20 Google Play 開発者サービス <span hidden>R2</span>');
     t.ok('別の単語の一部・非表示の名前は通る', !check(safe, en));
     for (const html of [ja, en]) {
       const large = add(html, 'あ'.repeat(6000));
@@ -340,6 +340,8 @@ export default function (t) {
       t.ok('本文で禁止する名前 ' + name, check(ja, add(en, name)).includes('書かない名前 ' + name));
     }
     t.ok('タグをまたぐ単語も検査する', check(add(ja, 'Fire<b>base</b>'), en).includes('Firebase'));
+    t.ok('英字の大小を区別しない', check(add(ja, 'kagoya'), en).includes('KAGOYA'));
+    t.ok('日本語は語の途中でも検査する', check(add(ja, 'けいはんな地区'), en).includes('けいはんな'));
     const mismatch = [
       ['<h2>', '<h2>Extra</h2><h2>', ' h2 の数'],
       ['Version 2.1', 'Version 2.2', '版'],
@@ -367,17 +369,22 @@ export default function (t) {
     const edit = 'Decision: policy/legal-pages edit';
     const message = 'Revise the policy\n\n' + edit + '\nWhy: Clarify the scope.';
     const revised = changed.replace('2.1 版', '2.2 版').replace('12 月 12 日', '12 月 13 日');
-    write(pages.ja, revised);
+    write(pages.ja, add(revised, 'KAGOYA'));
     write(pages.en, en.replace('Version 2.1', 'Version 2.2').replace('December 12,', 'December 13,'));
     git('add', '-A');
+    expect('版と改定日を更新しても禁止した名前があれば落ちる', '本文に書かない名前 KAGOYA', '--staged');
+    write(pages.ja, revised);
+    git('add', pages.ja);
     const msg = '.git/COMMIT_EDITMSG';
     write(msg, 'Revise the policy');
     expect('印と理由がなければ決まりの全文を表示する', [edit, 'Why:', rules(read(legalSpec))], '--commit-msg', msg);
     write(msg, 'Revise the policy\n\n' + edit);
     expect('理由だけが欠けても全文を表示する', ['Why:', rules(read(legalSpec))], '--commit-msg', msg);
-    write(msg, message);
-    expect('印と理由があれば受理する', null, '--commit-msg', msg);
-    const first = commit(message);
+    const result = spawnSync('git', ['-c', 'core.hooksPath=.git/hooks', 'commit', '-m', message], { cwd, encoding: 'utf8' });
+    const output = result.stdout + result.stderr;
+    t.ok('印と理由がそろっていてもフックで決まりの全文を表示してコミットできる',
+      result.status === 0 && output.includes(rules(read(legalSpec))), output);
+    const first = git('rev-parse', 'HEAD');
     write(pages.ja, add(revised, '補足'));
     git('add', '-A');
     expect('ステージの版の比較元は直前のコミットではなく main', null, '--staged');
