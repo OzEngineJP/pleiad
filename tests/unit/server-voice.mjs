@@ -42,10 +42,12 @@ export default async function (t) {
     // ---- ホストが対応していることと、キー
     t.ok('ready: この PC の画面には voice: 1（通話に対応）を伝える', c.ready.voice === 1);
     const s0 = await c.cmd('invoke', { op: 'voice.status' });
-    t.ok('voice.status: キー・料金の欄なし・今日の使用は 0・設定は既定（キーそのものの欄は無い）', Object.keys(s0).sort().join() === 'active,settings,today' && s0.today.callSeconds === 0 && s0.settings.ttsVoice === 'M2' && s0.active === 0 && !JSON.stringify(s0).includes('key"'));
+    t.ok('voice.status: キー・料金の欄なし・今日の使用は 0・設定は既定（キーそのものの欄は無い）', Object.keys(s0).sort().join() === 'active,settings,today,tts' && !s0.tts.supported && s0.tts.activeModel === s0.settings.ttsModel && s0.today.callSeconds === 0 && s0.settings.ttsVoice === 'M2' && s0.active === 0 && !JSON.stringify(s0).includes('key"'));
 
 
     // ---- 設定（settings.set の voice）
+    const denied = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ttsModel: 'local/qwen3-tts-1.7b-q8_0' } } }).catch(e => e);
+    t.ok('非対応ホストでは Qwen の新規選択を拒否する', denied.code === 'INVALID');
     const set1 = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ttsVoice: 'F1' } } });
     t.ok('settings.set voice: 渡した欄だけ重ねて保存する（人は承認なし）', set1.changed === true && set1.value.ttsVoice === 'F1' && !('sttModel' in set1.value) && !('maxCallMinutes' in set1.value));
     const invalid = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { maxCallMinutes: 0 } } }).catch((e) => e);

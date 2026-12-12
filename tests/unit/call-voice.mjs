@@ -62,8 +62,9 @@ export default async function (t) {
   // 聞き取りの身代わり: spoken をそのまま返す（試験用の合成器 は読み上げだけ受ける）
   let sttCalls = 0;
   const stt = { model: 'cohere-transcribe-2-nano-int4', transcribe: async () => { sttCalls++; return { text: spoken, model: 'cohere-transcribe-2-nano-int4', tookMs: 1 }; } };
+  let voice;
   const make = (clients = {}) => createCallVoice({
-    rooms, clients: { stt, generate: (...args) => generate(...args, api.url), ...clients }, usage, phrases, sockets: new Map(), uiLang: () => 'ja', getPrefs: async () => ({}),
+    rooms, clients: { stt, generate: (...args) => generate(...args, api.url), ...clients }, usage, phrases, sockets: new Map(), uiLang: () => 'ja', getPrefs: async () => ({ voice }),
     listBots,
   });
   const ready = (ws) => waitFor(() => ws.json.some((m) => m.t === 'ready' || m.t === 'error'));
@@ -85,7 +86,10 @@ export default async function (t) {
     let prepared = 0;
     const run = (...args) => generate(...args, api.url);
     run.prepare = async () => { prepared++; throw new Error('offline'); };
-    const cv = make({ generate: run });
+    const speakers = [];
+    const qwen = { warmup: async () => {}, status: () => ({ phase: 'ready' }),
+      synthesize: async (_, { voice, onChunk }) => { speakers.push(voice); onChunk(Buffer.alloc(480)); } };
+    const cv = make({ generate: run, qwen });
     const a = fakeWs(), b = fakeWs(), intruder = fakeWs(), lost = fakeWs();
     cv.connect(a, { uid: 'ua', invoke: invokeFor('ua') });
     cv.connect(b, { uid: 'ub', invoke: invokeFor('ub') });
@@ -168,12 +172,17 @@ export default async function (t) {
     cv.onRoomChange({ type: 'end', channelId: CH });
     t.ok('終わり: 残りの接続に end を送って閉じ、スレッドを忘れる', a.json.at(-1)?.t === 'end' && a.readyState === 3 && cv.threadOf(CH) === null && [...cv.watchers()].length === 0);
     roomPeers.set(CH, [{ id: 'pa2', uid: 'ua' }]);
+    voice = { ttsModel: 'local/qwen3-tts-1.7b-q8_0', ttsVoice: 'aiden' };
     const a2 = fakeWs();
     cv.connect(a2, { uid: 'ua', invoke: invokeFor('ua') });
     a2.hello({ kind: 'call', channelId: CH, peer: 'pa2' });
     await ready(a2);
     await say(cv, a2, '二回目の通話です');
     t.ok('次の通話: 最初の投稿は新しいスレッド（threadId を付けずに流れへ）', !('threadId' in posts.at(-1)) && posts.at(-1).text === '二回目の通話です' && cv.threadOf(CH) === 'th_2');
+    botTurn([...cv.watchers()][0], '確認しました。');
+    await waitFor(() => a2.audio.length);
+    t.ok('チャンネル通話で選んだ Qwen の声を送る', speakers.join() === 'aiden' && pcmOf(a2) > 0);
+    voice = undefined;
     cv.close();
     roomPeers.set(CH, [{ id: 'pa', uid: 'ua' }, { id: 'pb', uid: 'ub' }]);
 
