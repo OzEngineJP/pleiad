@@ -1,5 +1,9 @@
-import { readFileSync } from 'node:fs';
-import { readWeb, readClient } from '../lib/cut-source.mjs';
+import { lang, setLanguage, t as tr } from '../../web/i18n.mjs';
+import { createClientAgents } from '../../web/client-agents.mjs';
+import { createClientSessionList } from '../../web/session-list-sync.mjs';
+import { createHistoryApprovals } from '../../web/history-approvals.mjs';
+import { createHistoryApprovalCards } from '../../web/history-approval-cards.mjs';
+import { flushSync, historyBodies, withReactHistory } from '../lib/history-react.mjs';
 import { chromeAgentName } from '../../web/ui/side-tools/browser-windows.mjs';
 import { handoffSummary } from '../../web/browser-handoff-card.mjs';
 import { browserHandoffView } from '../lib/legacy-browser-handoff-card.mjs';
@@ -91,15 +95,15 @@ export default async function (t_) {
   t_.ok('<script> は字として出て実行されない・javascript: のリンクは作られない', !/<script/i.test(badHtml) && badHtml.includes('&lt;script&gt;') && !/href="javascript:/i.test(badHtml) && /href="https:\/\/example\.com\/"/.test(badHtml), badHtml);
 
   // 見出しの「…からの依頼」は、頼んだエージェントの表示名（辞書に Claude を直書きしない。右の欄の映像の行と同じ名前の引き方）
-  const dict = lang => JSON.parse(readFileSync(new URL(`../../web/locales/${lang}/ui.json`, import.meta.url), 'utf8')).chat.browserHandoff;
-  for (const lang of ['ja', 'en']) {
-    const lead = dict(lang).askedLead;
-    t_.ok(`${lang}: askedLead は {{agent}} を取り、Claude を直書きしない`, lead.includes('{{agent}}') && !lead.includes('Claude'), lead);
-  }
-  const ja = dict('ja');
-  const FALLBACK = JSON.parse(readFileSync(new URL('../../web/locales/ja/ui.json', import.meta.url), 'utf8')).browser.agentFallback;
-  const tr = (key, params = {}) => (key === 'chat.browserHandoff.askedLead' ? ja.askedLead : key === 'chat.browserHandoff.reason.login' ? 'ログイン' : key === 'browser.agentFallback' ? FALLBACK : key)
-    .replace(/\{\{(\w+)\}\}/g, (_, k) => params[k]);
+  const previous = lang;
+  try {
+    for (const language of ['ja', 'en']) {
+      await setLanguage(language);
+      const lead = tr('chat.browserHandoff.askedLead', { agent: 'Fake' });
+      t_.ok(language + ' の見出しは指定した名前を使う', lead.includes('Fake') && !lead.includes('Claude'), lead);
+      t_.ok(language + ' の既定名は AI', tr('browser.agentFallback') === 'AI');
+    }
+  } finally { await setLanguage(previous); }
   const asked = (names, id = 'fake-session', extra = {}) => browserHandoffView({ id: 'c', sessionId: 'parent', ...extra, browserHandoff: { reason: 'login', state: 'asked', message: null } },
     { el, t: tr, request: async () => {}, agentName: names });
   const looked = [];
@@ -110,8 +114,7 @@ export default async function (t_) {
   const byChild = asked(sid => `name-of-${sid}`, null, { targetSessionId: 'child' });
   t_.ok('子の会話が頼んだときは、子の会話の id で名前を引く', byChild.summary() === 'name-of-child からの依頼 · ログイン', byChild.summary());
   t_.ok('名前が分からないときは映像の行と同じ「AI」', asked(() => '').summary() === 'AI からの依頼 · ログイン' && asked(null).summary() === 'AI からの依頼 · ログイン');
-  t_.ok('handoffSummary は connect のときは名前を使わない', handoffSummary(tr, { reason: 'connect' }, 'Fake') === 'chat.browserHandoff.connect.lead');
-  t_.ok('既定名は辞書の 1 つのキー（browser.agentFallback）から引く（ja・en とも）', ['ja', 'en'].every(lang => typeof JSON.parse(readFileSync(new URL(`../../web/locales/${lang}/ui.json`, import.meta.url), 'utf8')).browser.agentFallback === 'string'));
+  t_.ok('handoffSummary は connect のときは名前を使わない', handoffSummary(tr, { reason: 'connect' }, 'Fake') === tr('chat.browserHandoff.connect.lead'));
 
   // サーバーが依頼に載せた表示名（h.agent）が先。子の会話が一覧に無くても、親のエージェントの名前に化けない
   const carried = browserHandoffView({ id: 'c', sessionId: 'parent', targetSessionId: 'child', browserHandoff: { reason: 'login', state: 'asked', message: null, agent: 'Codex' } },
@@ -119,8 +122,6 @@ export default async function (t_) {
   t_.ok('依頼に載った表示名（h.agent）を先に使う', carried.summary() === 'Codex からの依頼 · ログイン', carried.summary());
 
   // 一覧が子を含まず、エージェントの一覧が後から届く状態で表示名を引く
-  const clientSrc = readClient();
-  const approvalSrc = readWeb('history-approval-cards.mjs');
   const agents = { currentId: 'parent', activeBackendId: () => 'claude', backends: [], sessions: [{ id: 'parent', backend: 'claude' }, { id: 'listed', backend: 'codex' }] };
   const real = id => chromeAgentName(id, agents);
   t_.ok('エージェントの一覧が未着のうちは、id（claude）を字にしない', real('parent') === '' && real('listed') === '', JSON.stringify([real('parent'), real('listed')]));
@@ -136,10 +137,35 @@ export default async function (t_) {
   t_.ok('一覧に無い子のカードは既定名のまま（親の名前にならない）', early.summary() === 'AI からの依頼 · ログイン');
   const late = asked(real, null, { targetSessionId: 'listed' });
   t_.ok('子が一覧に載れば、見出しがその子のエージェントになる', late.summary() === 'Codex からの依頼 · ログイン', late.summary());
-  // 引き直しの結線: エージェントの一覧と会話の一覧が届いた所で、カードの名前を引き直す
-  // 会話の一覧が届く所（publishRows）は web/session-list-sync.mjs に移った
-  const listSrc = readWeb('session-list-sync.mjs');
-  t_.ok('エージェントの一覧・会話の一覧が届いた所で表示を更新する', /beforeBrands: \(\) => app\.renameHandoffCards\(\)/.test(clientSrc)
-    && /renameHandoffCards\(\);/.test(listSrc) && /agent: handoff\.agent \|\| chromeAgentName\(target\(\)\)/.test(approvalSrc)
-    && /handoffCards\.add\(\(\) => \{[\s\S]*?if \(!busy\) paint\(\)/.test(approvalSrc));
+  await withReactHistory(async () => {
+    const noop = () => {};
+    const approvals = createHistoryApprovals();
+    const state = { sessions: [{ id: 's', backend: 'claude' }], get backends() { return client.backends(); } };
+    const cards = createHistoryApprovalCards({
+      approvals, historyBodies: historyBodies(), wrap: node => node, hhmm: () => '',
+      chromeAgentName: id => chromeAgentName(id, state),
+    });
+    const renameHandoffCards = () => flushSync(() => cards.renameHandoffCards());
+    const client = createClientAgents({ sessionStore: {}, beforeBrands: renameHandoffCards, onBackends: noop });
+    const ev = { id: 'c', sessionId: 's', browserHandoff: { reason: 'login', state: 'asked', message: null } };
+    approvals.cards.set(ev.id, ev);
+    let row;
+    flushSync(() => { row = cards.permissionCard(ev, document.querySelector('main')); });
+    t_.ok('一覧の到着前は AI と表示', row.textContent.includes('AI からの依頼'), row.textContent);
+    await client.loadBackends(agents.backends);
+    t_.ok('エージェントの到着で同じカードを更新', row.textContent.includes('Claude からの依頼'), row.textContent);
+    const prefs = { receivePrefs: noop };
+    const list = createClientSessionList({
+      state, renameHandoffCards, sidebarActions: {
+        listSessions: async () => [{ id: 's', backend: 'codex' }], listStatuses: async () => [],
+        loadRunning: async () => null, loadPrefs: async () => ({}),
+      },
+      titleSaves: { beforeSnapshot: noop, receiveSnapshot: noop }, sidebarWrites: { beforeSnapshot: noop, reconcile: noop },
+      turnSettings: { unknownSnapshot: noop, reconcile: noop }, syncSettingsHold: noop, readCompletions: { fromSessions: noop },
+      listLoaded: {}, renderSessions: noop, syncTopbar: async () => {}, panels: { refreshPreviewConfirmation: noop },
+      inputSettings: prefs, autoCompactionSettings: prefs, browserSettings: prefs, deviceSettings: prefs,
+    });
+    await list.refresh();
+    t_.ok('会話一覧の更新でも同じカードを更新', row.textContent.includes('Codex からの依頼'), row.textContent);
+  })();
 }

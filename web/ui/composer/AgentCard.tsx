@@ -396,11 +396,13 @@ export function mountAgentCard(createRoot: typeof import('react-dom/client').cre
   let renderedView: View = 'top';
   const reset = () => { state.view = 'top'; state.q = ''; };
   const renderPop = () => {
-    if (state.view !== 'top' && !navigation(state).canOpen[state.view]) reset();
+    const forcedTop = state.view !== 'top' && !navigation(state).canOpen[state.view];
+    if (forcedTop) reset();
     flushSync(() => popRoot.render(<FocusButtons.Provider value={buttons}>
       <AgentCardPop state={state} render={renderPop} />
     </FocusButtons.Provider>));
-    if (renderedView !== state.view && state.view !== 'top') {
+    // 自動選択に戻ると一覧ごと焦点が消える。Esc を引き続き面で受け取る。
+    if (forcedTop || (renderedView !== state.view && state.view !== 'top')) {
       initial.focusView?.(pop);
       if (!pop.contains(document.activeElement)) buttons.get('back')?.focus();
     }

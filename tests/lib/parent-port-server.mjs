@@ -12,6 +12,9 @@ const reply = message => queueMicrotask(() => { for (const fn of listeners) fn({
 process.parentPort = {
   postMessage(message) {
     const type = message?.type ?? '';
+    if (type === 'resident' && process.env.FAKE_RESIDENT_LOG) {
+      fs.appendFileSync(process.env.FAKE_RESIDENT_LOG, `${JSON.stringify(message.state)}\n`);
+    }
     if (type === 'chrome-os-ready-request') {
       reply({ type: 'chrome-os-ready', supported: chromeOsSupported, ...(chromeOsSupported ? {} : { reason: 'platform' }),
         features: { dialog: chromeOsSupported, raise: chromeOsSupported, launch: false, watch: false, bounds: false } });

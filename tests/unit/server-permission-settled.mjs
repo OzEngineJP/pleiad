@@ -4,7 +4,8 @@
 //   - 片付いた承認への resolvePermission は ALREADY_RESOLVED（画面は失敗にせず畳む）。知らない id も同じ
 //   - 画面の配線（client.mjs）: 受ける・突き合わせる・ALREADY_RESOLVED を畳む・辞書
 import fs from 'node:fs/promises';
-import { createTaskIndex } from '../../web/task-cards.mjs';
+import { clientEvents } from '../lib/client-events.mjs';
+import { createClientTaskCards } from '../../web/task-cards.mjs';
 import { createHistoryApprovals } from '../../web/history-approvals.mjs';
 import { readFileSync } from 'node:fs';
 import os from 'node:os';
@@ -94,17 +95,34 @@ export default async function (t) {
     t.ok('中断で片付いた複製に、遅れて押しても ALREADY_RESOLVED', lateAbort?.code === 'ALREADY_RESOLVED');
   } finally { other.close(); c.close(); await server.stop(); await fs.rm(scratch, { recursive: true, force: true }); }
 
+  const noop = () => {};
   const fetched = [];
-  const index = createTaskIndex({ tasks: async ids => {
-    fetched.push(...ids);
-    return [{ taskId: 't', status: 'completed', updatedAt: 1 }];
-  } });
-  index.watch(['conversation', 'channel'], undefined, { load: false });
-  index.add('channel', [{ taskId: 't', status: 'completed', updatedAt: 2 }]);
-  await index.fetch(['t'], { known: true });
-  t.ok('画面: 委譲カードの取得結果は更新時刻で比べ、古い行で新しい行を上書きしない', index.get('t')?.updatedAt === 2);
-  t.ok('チャンネルの写しだけにあるカードも取り直す', fetched.join(',') === 't');
-  index.dispose();
+  const cards = createClientTaskCards({
+    sessionStore: { invalidateTaskTrees: noop, async tasks(ids) {
+      fetched.push(...ids);
+      return [{ taskId: 't', status: 'completed', updatedAt: fetched.length === 1 ? 3 : 1 }];
+    } },
+    paintDelegateCards: noop, syncWorkEntry: noop, activity: { sync: noop }, restoreChildSubagents: noop, $: () => ({}),
+  });
+  const previous = globalThis.addEventListener;
+  globalThis.addEventListener = noop;
+  let index;
+  try { index = cards.mountTaskIndex().taskIndex; }
+  finally {
+    if (previous) globalThis.addEventListener = previous;
+    else delete globalThis.addEventListener;
+  }
+  try {
+    index.watch(['conversation', 'channel'], undefined, { load: false });
+    index.add('channel', [{ taskId: 't', status: 'completed', updatedAt: 2 }]);
+    const deliver = await clientEvents({ cards, sessionLoads: { capture: () => false } });
+    deliver({ type: 'agentTaskChanged', taskId: 't' });
+    await new Promise(resolve => setImmediate(resolve));
+    t.ok('更新通知でチャンネルだけにある完了済みカードを取り直す', fetched.join(',') === 't' && index.get('t')?.updatedAt === 3);
+    deliver({ type: 'agentTaskChanged', taskId: 't' });
+    await new Promise(resolve => setImmediate(resolve));
+    t.ok('古い取得結果で新しい行を上書きしない', fetched.length === 2 && index.get('t')?.updatedAt === 3);
+  } finally { index.dispose(); }
   for (const lng of ['ja', 'en']) {
     const ui = JSON.parse(readFileSync(new URL(`../../web/locales/${lng}/ui.json`, import.meta.url), 'utf8'));
     t.ok(`辞書（${lng}）: 別の場所で処理された`, typeof ui.chat?.approval?.elsewhere === 'string' && ui.chat.approval.elsewhere.length > 0);

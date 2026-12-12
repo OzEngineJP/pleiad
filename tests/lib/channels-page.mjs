@@ -19,7 +19,7 @@ export async function withPage(run) {
   window.CSS = { escape: id => id };
   const keys = 'window document location localStorage sessionStorage HTMLElement Element Node Event CustomEvent MutationObserver ResizeObserver getComputedStyle requestAnimationFrame cancelAnimationFrame matchMedia CSS NodeFilter DocumentFragment innerWidth innerHeight getSelection addEventListener removeEventListener'.split(' ');
   window.IntersectionObserver = window.ResizeObserver;
-  keys.push('IntersectionObserver', 'AbortController', 'AbortSignal');
+  keys.push('IntersectionObserver', 'AbortController', 'AbortSignal', 'HTMLButtonElement');
   const previous = keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   try {
     for (const key of keys) {

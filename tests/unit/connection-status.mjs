@@ -10,7 +10,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { N } from '../lib/dom-stub.mjs';
 import { startServer } from '../lib/server.mjs';
-import { createConnectionStatus, watchRemoteReason } from '../../web/connection-status.mjs';
+import { clientEvents } from '../lib/client-events.mjs';
+import { createConnectionStatus } from '../../web/connection-status.mjs';
 import { attentionCounts, paintOpenSidebar } from '../../web/open-sidebar-mark.mjs';
 
 export const name = 'connection-status';
@@ -165,15 +166,16 @@ export default async function (t) {
     t.ok('ページの接続が戻れば消え、「再接続しました」を読む', s.view.kind === 'hidden' && !s.view.side && s.said.at(-1) === '[app.reconnected]');
   }
   {
-    const states = [];
+    const s = setup();
     let notify;
-    watchRemoteReason({
+    await clientEvents({ connStatus: s.c, remote: {
       hostId: 'host', status: async () => ({ state: 'paused' }),
       onStatus(fn) { notify = fn; },
-    }, state => states.push(state));
-    await Promise.resolve();
+    } });
+    t.ok('リモート窓の起動時に初期状態を表示する', s.view.kind === 'paused');
     notify({ state: 'revoked' });
-    t.ok('リモートの初期状態と変更通知を順に渡す', states.join(',') === 'paused,revoked');
+    t.ok('接続の取り消しを受けると停止理由と次の操作を表示する', s.view.kind === 'stop'
+      && s.view.title === '[app.remoteStop.revoked.title]' && s.view.text === '[app.remoteStop.revoked.body]' && s.c.blocksSend());
   }
   // ---- サイドバーを開くボタンの印
   {

@@ -2,6 +2,8 @@
 // 取り直しの時刻（期限の半分・最短 1 分・失敗は 5 分後）、ブラウザーから今の接続のまま渡す口（POST /_remote/actor-proof）、
 // 送信予定と投稿に認証情報の参照を渡すこと、停止理由の翻訳（ja・en）。
 import os from 'node:os';
+import { startFakePlus } from '../lib/fake-plus.mjs';
+import { BROWSER_SCOPE_HEADER } from '../../core/remote/browser-workspace.mjs';
 import { startServer } from '../lib/server.mjs';
 import { open as openWs } from '../lib/ws-client.mjs';
 import { channelOps } from '../../core/ops/channels.mjs';
@@ -197,19 +199,37 @@ export default async function (t) {
   }
 
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'actor-proof-'));
-  let server, client;
+  const plus = await startFakePlus();
+  const handleFile = path.join(dataDir, 'browser-handle');
+  let server, client, ticket;
+  plus.route('POST', '/v1/cloud-runtime/model-tickets', async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    ticket = JSON.parse(body);
+    res.writeHead(403, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { code: 'forbidden', message: 'actor_proof_required' } }));
+  });
   try {
-    server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake' },
-      entry: path.join(ROOT, 'tests/lib/actor-proof-server.mjs') });
-    client = await openWs({ port: server.port, token: server.token });
-    const { sessionId } = await client.cmd('newSession', { backend: 'fake', cwd: dataDir });
+    server = await startServer({ dataDir, env: {
+      PLEIAD_BACKENDS: 'pleiad-agent', PLEIAD_KIND: 'cloud', PLEIAD_PLUS_API: plus.url,
+      PLEIAD_CLOUD_RUNTIME_TOKEN: 'r'.repeat(43), PLEIAD_CLOUD_GENERATION: '2',
+      PLEIAD_CLOUD_TENANT_ID: '11111111-1111-4111-8111-111111111111',
+      PLEIAD_CLOUD_HOST_ID: '22222222-2222-4222-8222-222222222222',
+      TEST_BROWSER_HANDLE: handleFile,
+    }, entry: path.join(ROOT, 'tests/lib/cloud-browser-server.mjs') });
+    client = await openWs({ port: server.port, token: server.token,
+      headers: { [BROWSER_SCOPE_HEADER]: fs.readFileSync(handleFile, 'utf8') } });
+    t.ok('組織クラウドに管理者が接続するとホストはリモート操作を許す', client.ready.browserAccess === 'remote');
+    const { sessionId } = await client.cmd('newSession', { backend: 'pleiad-agent', cwd: dataDir });
     const result = await client.runTurn({ sessionId, prompt: 'hello', actorUid: 'spoof', actorProofRef: REF }, { ms: 15000 });
+    t.ok('モデルの利用券に画面から指定された他人の情報を使わない', ticket && !ticket.actorUid && !ticket.actorProof);
     const reason = result.events.find(e => e.type === 'turnResult' && e.sessionId === sessionId)?.error;
     const messages = ['ja', 'en'].map(lang => JSON.parse(read(`web/locales/${lang}/server.json`)).turn.actorProofStoppedUnnamed);
     t.ok('認証切れでターンを停止し、再接続の案内を会話に返す', result.outcome === 'error' && messages.includes(reason), reason);
   } finally {
     client?.close();
     await server?.stop();
+    await plus.close();
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 }

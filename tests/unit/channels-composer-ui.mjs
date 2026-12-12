@@ -3,6 +3,8 @@ import { withChannel } from '../lib/channels-page.mjs';
 // 送る本文（文中の添付の印・文末に付く添付・順番）・書きかけの保存の形と上限・添付つきの投稿の本文の描き方・配線。
 // 画面の打鍵（貼り付け・ドロップ・一覧・下書きの復元・スレッド）は tests/browser/channels-composer.cjs（実ブラウザー）。
 import { JSDOM } from 'jsdom';
+import { renderOutbox } from '../../web/generated/react.mjs';
+import { t as tr } from '../../web/i18n.mjs';
 import { attachedKey, orderAttachments, composeBody, parseDrafts, pruneDrafts, serializeDrafts, DRAFT_LIMIT, feedDraftKey, threadDraftKey } from '../../web/channels/ch-attach-model.mjs';
 import { attachedBodyHtml, wireAttachmentZoom } from '../../web/channels/post.mjs';
 
@@ -109,7 +111,6 @@ export default async function (t) {
   });
 
   const schedule = { kind: 'post', channelId: 'c1', id: 'planned', threadId: 'P', at: Date.now() + 60000, args: { prompt: '予約した返信' } };
-  const outboxes = [];
   await withChannel(async ({ composers, calls, pane }) => {
     for (const [index, { options }] of composers.entries()) {
       await options.onSend({ text: '予約', at: schedule.at });
@@ -118,18 +119,22 @@ export default async function (t) {
         && sent.threadId === (index ? 'P' : undefined) && sent.at === schedule.at && options.bucket() === 'c1');
       t.ok('履歴から呼び戻すのは人の投稿だけ', options.recall().map(p => p.id).join() === 'P');
     }
-    pane.schedulesChanged();
-    const { rows, actions } = outboxes.at(-1);
-    t.ok('このスレッドの予約だけを表示する', rows.length === 1 && rows[0].id === 'planned');
-    await actions.now(schedule);
-    await actions.cancel(schedule);
-    await actions.edit(schedule);
-    t.ok('予約の即時送信・取消・編集は選んだ予約に作用し、編集で本文が戻る',
-      calls.filter(c => c.args?.id === 'planned').map(c => c.op).join() === 'sessions.sendScheduledNow,sessions.cancelSchedule,sessions.cancelSchedule'
-      && composers[1].view.input.value.includes(schedule.args.prompt));
+    for (const key of ['sendNow', 'rowCancel', 'rowEdit']) {
+      schedule.id = key;
+      pane.schedulesChanged();
+      const rows = composers[1].view.el.querySelectorAll('[data-schedule-id]');
+      t.ok('このスレッドの予約だけを表示する', rows.length === 1 && rows[0].dataset.scheduleId === key);
+      const button = [...rows[0].querySelectorAll('button')].find(b => b.textContent === tr('ui:schedule.' + key));
+      button.click();
+      await new Promise(resolve => setImmediate(resolve));
+      const op = key === 'sendNow' ? 'sessions.sendScheduledNow' : 'sessions.cancelSchedule';
+      t.ok(button.textContent + 'は選んだ予約に作用する', calls.at(-1)?.op === op && calls.at(-1).args.id === key);
+      if (key === 'rowCancel') t.ok('取消では本文を入力欄に戻さない', !composers[1].view.input.value);
+    }
+    t.ok('編集で本文が戻る', composers[1].view.input.value.includes(schedule.args.prompt));
   }, { services: {
     schedules: () => [schedule, { ...schedule, id: 'other', threadId: 'Q' }],
-    renderOutbox: (_el, rows, actions) => outboxes.push({ rows, actions }),
+    renderOutbox,
   }, posts: [{ id: 'P', channelId: 'c1', author: { kind: 'human' }, text: '本文', at: 1 },
     { id: 'b', threadId: 'P', channelId: 'c1', author: { kind: 'bot', id: 'owl' }, text: '返答', at: 2 }] });
 

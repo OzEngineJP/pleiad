@@ -447,6 +447,6 @@ export function createDelegateCards(dependencies) {
 
   return {
     isDelegateTool, clockIcon, goButton, watchValueWidth, linkDelegateCard, routingNames, routingLogo,
-    paintDelegateCards, paintDelegateStates, cardNote,
+    pinnedFacts, paintDelegateCards, paintDelegateStates, cardNote,
   };
 }

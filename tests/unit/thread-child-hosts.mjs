@@ -109,7 +109,7 @@ export default async function (t) {
     t.ok('ホストが 1 台だけなら触れない', childHostsView({ cache: w.cache, session, hosts: [hosts[0]], hasThread: true }).childDisabled === true);
   }
 
-  await withChannel(async ({ calls, composers, pane }) => {
+  await withChannel(async ({ calls, composers, pane, host }) => {
     const { options, view } = composers[1];
     const reads = () => calls.filter(c => c.op === 'sessions.childHosts').map(c => c.args.sessionId);
     t.ok('開いた時に受信先の会話を読む', reads().join() === 's1');
@@ -117,9 +117,16 @@ export default async function (t) {
     t.ok('描き直しでは読み直さない', reads().length === 1);
     const changed = placeChoice => pane.onEvent({ type: 'channelThread', channelId: 'c1', threadId: 'P',
       thread: { threadId: 'P', sessions: { owl: 's1' }, placeChoice } });
+    const invoke = host.invoke;
+    host.invoke = async (op, args) => {
+      const result = await invoke(op, args);
+      return op === 'sessions.childHosts' ? { hosts: ['h2'] } : result;
+    };
     changed(null);
-    changed({ hostId: 'other' });
+    changed({ owl: { cwd: 'D:/other' } });
+    await tick();
     t.ok('同じ会話は場所が変わった時だけ再取得する', reads().join() === 's1,s1');
+    t.ok('開き直す前に「子にも許可」に新しい一覧が反映される', options.placeState().place.childHostIds.join() === 'h2');
     options.place.onOpen();
     t.ok('場所の選択を開くと取り直す', reads().join() === 's1,s1,s1');
   });

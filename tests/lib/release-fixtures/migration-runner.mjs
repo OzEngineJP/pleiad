@@ -15,6 +15,11 @@ assert.throws(() => runner.assertTestPath(target + '.other'));
 
 const signals = [];
 const reports = new Map();
+const supportDir = path.join(os.homedir(), 'Library', 'Application Support', MIGTEST.supportName);
+const legacyApp = path.join(supportDir, 'legacy-app', MIGTEST.appName);
+const legacyPlist = path.join(legacyApp, 'Contents', 'Info.plist');
+const executableOf = app => path.join(app, 'Contents', 'MacOS', MIGTEST.executable);
+const homeExecutable = executableOf(path.join(os.homedir(), 'Applications', MIGTEST.appName));
 let swapped = false;
 let secretFile;
 fs.lstatSync = () => { throw new Error('absent'); };
@@ -33,7 +38,7 @@ childProcess.spawnSync = (cmd, args) => {
   if (cmd.endsWith('/pkill')) signals.push(args[0]);
   if (cmd.endsWith('/security')) throw new Error('cleanup fixture');
   if (cmd.endsWith('/PlistBuddy')) {
-    const variant = swapped && !args[2].includes('legacy-app') ? VARIANTS.new200 : VARIANTS.old101;
+    const variant = swapped && args[2] !== legacyPlist ? VARIANTS.new200 : VARIANTS.old101;
     return ok(args[1].endsWith('Identifier') ? variant.bundleId : variant.version);
   }
   if (args[0]?.startsWith('--migtest-write-secret=')) {
@@ -47,7 +52,7 @@ childProcess.spawnSync = (cmd, args) => {
   // 最初の読み出しだけ失敗させ、後の 2 件もそれぞれ結果が残ることを見る。
   if (args[3]?.endsWith('e-positive.json')) reports.set(args[3], { ok: false, value: 'sample-plain' });
   if (args[0] === '--pleiad-legacy-secrets') return ok('{"error":"forbidden"}');
-  if (args[3]?.endsWith('e-outside.json')) reports.set(args[3], { ok: false, childError: 'forbidden' });
+  if (args[3]?.endsWith('e-outside.json') && args[1] === homeExecutable) reports.set(args[3], { ok: false, childError: 'forbidden' });
   return ok('');
 };
 syncBuiltinESMExports();

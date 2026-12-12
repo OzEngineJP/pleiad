@@ -8,6 +8,7 @@ import { conversationView } from '../lib/conversation-page.mjs';
 import { withReactHistory } from '../lib/history-react.mjs';
 import os from "node:os";
 import path from "node:path";
+import { clientEvents } from '../lib/client-events.mjs';
 import { createMainSessionRouting, createSessionLoads } from "../../web/session-stream.mjs";
 import { createMainConversationSelection } from '../../web/ui/data/conversation-writes.mjs';
 import { createSessionStore } from "../../web/session-store.mjs";
@@ -137,14 +138,9 @@ async function selectionTest(t) {
     trackSwitch: noop, mainView: context.mainView, onChatGptError: noop,
   }));
   const event = (text, streamSeq) => ({ type: "text.delta", sessionId: "target", text, streamSeq });
-  const deliver = (ev, replay = false) => {
-    if (context.notificationEvents.completion(ev, replay)) return;
-    context.sessionRouting.turnEnd(ev, replay);
-    if (!replay && loads.capture(ev, state.current)) return;
-    if (!context.sessionRouting.isMine(ev)) return;
-    if (ev.type === 'turnEnd') mainView.apply(ev, replay);
-    else context.applyHistoryEvent(ev, replay);
-  };
+  const deliver = await clientEvents({ state, sessionLoads: loads, sessionRouting: context.sessionRouting,
+    completion: context.notificationEvents.completion, isMine: context.sessionRouting.isMine,
+    mainView, applyHistoryEvent: context.applyHistoryEvent });
   const waiting = (revision, cards, hostInstance = 'host') =>
     context.applyWaitingCards({ type: 'waitingCards', hostInstance, revision, cards });
   const css = globalThis.CSS;
@@ -345,7 +341,8 @@ export default async function (t) {
     t.ok("実行中の履歴は開始前の履歴と今回の入力だけ", snapshot.messages.length === 3 && snapshot.messages[1].text === "前の発言" && snapshot.messages[2].text === `echo:${text}`);
     t.ok("後から接続しても既受信の先頭を取得できる", snapshot.stream?.events.some(e => e.type === "text.delta" && e.text.startsWith("先頭")));
     await viewer.waitFor(e => e.type === "turnEnd" && e.sessionId === id, { ms: 10000 });
-    for (const event of viewer.turnResult(0).events) loads.capture(event, id);
+    const deliver = await clientEvents({ state: { current: id }, sessionLoads: loads });
+    for (const event of viewer.turnResult(0).events) if (event.sessionId === id) deliver(event);
     await loads.replay(load, snapshot, { apply: event => received.push(event) });
     const full = received.filter(e => e.type === "text.delta").map(e => e.text).join("");
     t.ok("スナップショット境界の重複を除いて全文を復元できる", full === text);
