@@ -1,5 +1,5 @@
 {
-  "_comment": "利用者に見える機能と、載せるページの対応表（site/tools/docs-features.mjs がコードから作る一覧と、tests/unit/docs-coverage.mjs が突き合わせる）。機能を足したら cover にページを書くか、except に理由を書く。無いと試験が落ちる。generated は scripts/generate.mjs が組む約束のページ（slug）。except は載せない決定と理由",
+  "_comment": "利用者に見える機能と、載せるページの対応表（site/tools/docs-features.mjs がコードから作る一覧と、tests/unit/docs-coverage.mjs が突き合わせる）。機能を足したら cover にページを書くか、except に理由を書く。無いと試験が落ちる。generated は scripts/generate.mjs が組む約束のページ（slug）。except は載せない決定と理由。コードから作る一覧に含まれない右パネルの別ウィンドウへの移動は getting-started に掲載。",
   "generated": {
     "agents": "エージェントの一覧（生成済み）",
     "agents/<id>": "エージェントごとのページ（生成）。agents/<id>/_connect.md・en/agents/<id>/_connect.md の手書きの断片を本文の先頭に差し込む",
