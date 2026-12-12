@@ -10,18 +10,18 @@ import { createConversationRepository } from '../../web/repository-status.mjs';
 export const name = 'plus-browser-parity';
 export const title = 'Plus のブラウザー版: 起動で新しい会話を作らず最後の会話を開く・確かめられない worktree の警告を出さない';
 
-async function boot({ openNewest, rows, initialAddress = null, current = null, hostId = 'local', listed = false, channels = false }) {
+async function boot({ openNewest, rows, initialAddress = null, current = null, hostId = 'local', listed = false, channels = false, deleted = null }) {
   const calls = { select: [], startNew: 0 };
   await restoreConversationAtStartup({
     wanted: null, initialRoute: initialAddress ? { area: 'chats' } : null, initialAddress,
     currentId: () => current, currentHostId: () => hostId, sessions: () => rows, listReady: () => listed,
     openGate: { checkpoint: () => ({ stale: () => false }) },
-    isDelegated: async () => false, onFirstList: () => {}, refreshList: async () => {}, loadThreadIndex: () => {},
+    isDelegated: async () => false, onFirstList: () => {}, refreshList: async () => { rows = rows.filter(row => row.id !== deleted); }, loadThreadIndex: () => {},
     mobile: () => openNewest, chatsVisible: () => !channels,
     newest: (listed = rows) => listed[0] ?? null,
     select: async (id, options) => { calls.select.push(id); calls.options = options; current = id; },
     startNew: async () => { calls.startNew++; current = 'new'; },
-    openNotification: async () => {}, historyFailed: () => false, disconnected: () => 'disconnected', startFrame: () => {},
+    openNotification: async () => {}, historyFailed: () => current === deleted, disconnected: () => 'disconnected', startFrame: () => {},
   });
   return calls;
 }
@@ -60,6 +60,9 @@ export default async function (t) {
       t.ok(`${label}でも再接続は今の会話だけを読み直す`,
         result.select.join() === 'reading' && result.options.reload && result.options.hostId === (changes.hostId ?? 'local') && !result.startNew);
     }
+    const removed = await boot({ openNewest: true, rows, current: 'older', listed: true, deleted: 'older' });
+    t.ok('切断中に今の会話が削除され、履歴が読めず新しい一覧にも無ければ最近の会話を開く',
+      removed.select.join() === 'older,recent' && !removed.startNew);
     for (const openNewest of [true, false]) {
       for (const address of [null, initialAddress]) {
         const draft = await boot({ openNewest, rows, initialAddress: address, listed: true });

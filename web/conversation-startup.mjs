@@ -9,19 +9,15 @@ export function restoreConversationAtStartup({
   openHostSession = null, openNotification, historyFailed, disconnected, startFrame,
 }) {
   const current = currentId();
-  // 一覧を受け取った後の未選択は新しい会話の欄。起動時の自動選択・作成は行わない。
-  // Channels の裏でも Chats の会話とホストを使い、切断中に届いた履歴だけを取り直す。
-  if (!wanted && (current || listReady())) {
-    const opened = current && select(current, { hostId: currentHostId(), reload: true, keepDrawer: true, restoreAccess: true });
-    onFirstList(null);
-    loadThreadIndex();
-    return Promise.all([opened, refreshList()]).then(() => startFrame({ nativeAlreadyRestored: true }));
-  }
-  if (!wanted && initialRoute?.area === 'channels') startFrame();
-  const restore = initialRoute?.area === 'channels' ? null : initialAddress?.sessionId;
-  const restoreHost = initialRoute?.area === 'channels' ? null
-    : (initialAddress?.hostId && initialAddress.hostId !== 'local' ? initialAddress.hostId : null);
-  const restored = restore && (restoreHost ? restore : restoredSession(restore, sessions()));
+  // 一覧を受け取った後の未選択は新しい会話の欄。初回の自動選択・作成は行わない。
+  const startup = !current && !listReady();
+  const channels = startup && initialRoute?.area === 'channels';
+  if (!wanted && channels) startFrame();
+  const address = startup && !channels ? initialAddress : null;
+  const restore = current ?? address?.sessionId;
+  const restoreHost = current ? currentHostId() : address?.hostId;
+  const remote = restoreHost && restoreHost !== 'local';
+  const restored = restore && (remote ? restore : restoredSession(restore, sessions()));
   const notification = openGate.checkpoint();
   const wantedRemote = typeof wanted === 'object' && wanted !== null && Boolean(wanted.hostId && wanted.hostId !== 'local');
   const channelNotice = typeof wanted === 'string' && channelNoticeAddress(wanted);
@@ -40,14 +36,13 @@ export function restoreConversationAtStartup({
     await openNotification(wanted, { keepDrawer: true });
   }
 
+  const open = remote && startup ? openHostSession ?? select : select;
   let opened = wanted ? openWanted()
-    : restored ? (restoreHost
-      ? (openHostSession ?? select)(restored, { hostId: restoreHost, keepDrawer: true, restoreAccess: true })
-      : select(restored, { keepDrawer: true, restoreAccess: true })) : null;
+    : restored ? open(restored, { hostId: restoreHost, reload: restored === current, keepDrawer: true, restoreAccess: true }) : null;
   opened?.catch(() => {});
   const bootSelection = currentId();
   const ticket = channelNotice ? null : openGate.checkpoint();
-  onFirstList(!opened && !wanted && chatsVisible() && mobile() ? listed => {
+  onFirstList(startup && !opened && !wanted && chatsVisible() && mobile() ? listed => {
     if (ticket?.stale() || currentId()) return;
     const recent = newest(listed);
     if (!recent) return;
@@ -69,16 +64,16 @@ export function restoreConversationAtStartup({
     if (opened) {
       // The first list can reveal the parent of the conversation we just restored.
       const mayReroute = () => ticket && !ticket.stale() && currentId() === bootSelection;
-      const child = !wanted && !restoreHost && mayReroute() && childRoute(restore, sessions());
+      const child = !wanted && !remote && mayReroute() && childRoute(restore, sessions());
       if (child && bootSelection !== child.root) {
         await select(child.root, { keepDrawer: true });
       } else {
         await opened;
-        if (!restoreHost && mayReroute() && !wanted && historyFailed() && !sessions().some(row => row.id === restored)) {
+        if (!remote && mayReroute() && !wanted && historyFailed() && !sessions().some(row => row.id === restored)) {
           await openFallback();
         }
       }
-    } else if (!wanted && chatsVisible() && !ticket?.stale() && !currentId()) {
+    } else if (startup && !wanted && chatsVisible() && !ticket?.stale() && !currentId()) {
       await openFallback();
     }
     startFrame({ nativeAlreadyRestored: true });
