@@ -102,6 +102,16 @@ export function createSidebar(host, getTabs) {
     }).filter((h) => h.id === 'local' || hostInWorkspace(h, workspaceId));
   };
   const hostName = (hostId) => (hostId === 'local' ? localHostName() : S.hosts.find((h) => h.id === hostId)?.name ?? hostId);
+  const hostIdsOf = (rows) => (rows ?? []).map((h) => h.id).sort();
+  const sameHostIds = (a, b) => a.length === b.length && a.every((id, i) => id === b[i]);
+  let loadingHostIds = null;
+  // running の放送・Plus の一覧の後に呼ぶ。id の集まりが変わったときだけ読み直す（running は作業中 1 秒に 1 回届く）
+  function hostsChanged() {
+    const now = hostIdsOf(hostList());
+    if (sameHostIds(now, hostIdsOf(S.hosts)) || sameHostIds(now, loadingHostIds ?? [])) return;
+    reloadSoon();
+  }
+  const offPlusHosts = host.plusHost?.subscribeHosts?.(() => hostsChanged()) ?? null;
   // ワークスペースを切り替えている間（web/workspace-switch-gate.mjs）は、遅いホストを短い待ちで切り上げて、先に出す。切り上げたホストの行は、
   // 覆いが外れた後の読み直し（cutShort）で後から足す
   let cutShort = false;
@@ -222,6 +232,7 @@ export function createSidebar(host, getTabs) {
     loading = (async () => {
       try {
         const hosts = hostList();
+        loadingHostIds = hostIdsOf(hosts);
         const answers = await Promise.all(hosts.map(fetchHost));
         if (disposed) return;
         // 組織につないでいないホストに印を付ける（脇の絞り込みの候補は、前の会話があるときだけ残す。web/side.mjs の hostsNow）
@@ -247,7 +258,10 @@ export function createSidebar(host, getTabs) {
         S.stale = true;
         if (!disposed && !S.loaded) paint();
       } finally {
+        const hostIdsDrifted = loadingHostIds && !sameHostIds(hostIdsOf(hostList()), loadingHostIds);
+        loadingHostIds = null;
         loading = null;
+        if (hostIdsDrifted) reloadSoon();
         if (cutShort) {
           cutShort = false;
           reloadSoon();
@@ -697,12 +711,13 @@ export function createSidebar(host, getTabs) {
       }
       return disposed ? null : inWorkspace(view);
     },
-    load, loadFresh,
+    load, loadFresh, hostsChanged,
     /** ルーティンの見出しを開く（閉じたレールの時計から。中身は次の描き直しで出る） */
     openRoutines() { setRoutinesOpen(true); },
     dispose() {
       disposed = true;
       offWorkspaceReady();
+      offPlusHosts?.();
       clearTimeout(reloadTimer);
       offRoutineStore?.();
       offRoutineStore = null;

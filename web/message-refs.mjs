@@ -94,14 +94,16 @@ export function configureMessageRefs(next) {
 // ---------------------------------------------------------------- リンク
 
 /**
- * 発言へのリンク。手元の Pleiad でなければ null（ほかの PC の会話・Plus の中継の先）。
- * @param {{ sessionId: string, uuid?: string|null } | { channelId: string, threadId?: string|null, postId?: string|null }} target
+ * 発言へのリンク。手元の Pleiad でなければ null（ほかの PC の会話・Plus の中継の先）。hostId を持つ先は、そのホストを示すリンクを作る。
+ * @param {{ sessionId: string, uuid?: string|null, hostId?: string|null } | { channelId: string, threadId?: string|null, postId?: string|null, hostId?: string|null }} target
  */
 export function messageLink(target, loc = globalThis.location) {
   const workspace = ports.workspace();
-  if (!loc || (!ports.local(target) && !workspace)) return null;
-  const hostId = workspace ? ports.linkHost(target) : null;
-  if (workspace && !hostId) return null;
+  if (!loc) return null;
+  // ホストが分かる先（target.hostId）は、そのホストを示すリンクを作る。組織は持ち主のホストを口（linkHost）から取る
+  const addressed = typeof target?.hostId === 'string' && Boolean(target.hostId);
+  const hostId = addressed ? target.hostId : workspace ? ports.linkHost(target) : null;
+  if (workspace ? !hostId : (!addressed && !ports.local(target))) return null;
   return buildMessageLink(target, loc, workspace, { hostId });
 }
 

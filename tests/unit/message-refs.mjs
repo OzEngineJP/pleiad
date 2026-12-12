@@ -67,10 +67,10 @@ export default async function (t) {
   const plusLoc = { origin: 'https://plus.example', pathname: '/app/' };
   const pcLoc = { origin: 'http://127.0.0.1:7777', pathname: '/' };
   const plus = messageLink({ channelId: 'ch-1', threadId: 'th-1', postId: 'p-1' }, plusLoc);
-  t.ok('組織のリンクは app.pleiad.dev + ?workspace= + ホストを持つ（開いている場所の住所は使わない）',
-    plus === APP + '/?workspace=tenant-a#pleiad/channels/host/cloud-1/channel/ch-1/th-1?msg=p-1', plus);
+  t.ok('組織のリンクは app.pleiad.dev + ?workspace= + ?host= を持つ（開いている場所の住所は使わない）',
+    plus === APP + '/?workspace=tenant-a&host=cloud-1#pleiad/channels/channel/ch-1/th-1?msg=p-1', plus);
   t.ok('PC 版（127.0.0.1）でも同じ形（その PC でしか開けない住所を写さない）',
-    messageLink({ sessionId: 's-1', uuid: 'u-1' }, pcLoc) === APP + '/?workspace=tenant-a#pleiad/chats/cloud-1/s-1?msg=u-1',
+    messageLink({ sessionId: 's-1', uuid: 'u-1' }, pcLoc) === APP + '/?workspace=tenant-a&host=cloud-1#pleiad/chats/s-1?msg=u-1',
     messageLink({ sessionId: 's-1', uuid: 'u-1' }, pcLoc));
   configureMessageRefs({ local: () => true, workspace: () => 'tenant-a', linkHost: () => null });
   t.ok('持ち主のホストが分からなければリンクにしない（開けないリンクを渡さない）', messageLink({ sessionId: 's-1', uuid: 'u-1' }, pcLoc) === null);
