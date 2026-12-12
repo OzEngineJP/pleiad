@@ -1,14 +1,16 @@
 import { createHash } from 'node:crypto';
 import { brainTable, memoryStateTable, todoTable, transaction, wakeTable } from '../db.mjs';
-import { todoScopeOf } from '../bots/todo-scope.mjs';
+import { threadTodoScopeId, todoScopeOf } from '../bots/todo-scope.mjs';
 
 /** Compatibility views for the heartbeat and reservation scheduler over the ToDo rows. */
 export function followUpTable(db, now) {
   const todos = todoTable(db);
   const states = memoryStateTable(db);
   const scopeOf = value => {
+    const threadId = value.sources?.find(source => source.threadId)?.threadId;
+    if (threadId) return { kind: 'thread', id: threadTodoScopeId(value.botId, threadId) };
     const source = value.sources?.find(source => source.sessionId || source.channelId);
-    const sessionId = value.sessionId ?? source?.sessionId ?? (source?.channelId ? todos.concernSession(value.botId, source) : null);
+    const sessionId = value.sessionId ?? source?.sessionId ?? (source?.channelId ? todos.concernSession(value.botId, source.channelId) : null);
     // スレッドの会話から生まれた気がかりは、会話ではなく「bot とスレッド」の一覧へ（Issue #462）
     return sessionId ? todoScopeOf(sessionId, todos.botOf(sessionId)) : { kind: 'bot', id: value.botId };
   };
@@ -28,11 +30,14 @@ export function followUpTable(db, now) {
     return { item, value: { ...data, id, todoId: item.id, status: status === 'expired' ? status : item.status === 'done' ? (status === active ? (type === 'concern' ? 'resolved' : 'cancelled') : status) : active,
       [type === 'concern' ? 'text' : 'note']: item.text, createdAt: item.createdAt, updatedAt: item.updatedAt, turn: turnOf(item, data) } };
   });
-  const put = (type, value, updatedAt, existing) => {
-    const scope = existing?.scope ?? scopeOf(value);
+  const put = (type, value, updatedAt, existing) => transaction(db, () => {
+    const scope = scopeOf(value);
+    const previous = existing?.scope;
+    const moving = previous && (previous.kind !== scope.kind || previous.id !== scope.id);
+    if (moving) todos.replace(previous.kind, previous.id, [], [existing.id]);
     const { text, note, createdAt = updatedAt, updatedAt: _oldTime, todoId: _todoId, turn: _turn, ...data } = value;
     const id = existing?.id ?? 'todo_' + createHash('sha256').update(JSON.stringify([type, value.botId, value.id])).digest('hex').slice(0, 24);
-    const order = existing?.order ?? (todos.list(scope.kind, scope.id).at(-1)?.order ?? 0) + 1;
+    const order = existing && !moving ? existing.order : (todos.list(scope.kind, scope.id).at(-1)?.order ?? 0) + 1;
     todos.replace(scope.kind, scope.id, [{
       ...existing, id, order, text: text ?? note ?? '', createdAt, updatedAt,
       status: ['open', 'pending', 'expired'].includes(value.status) ? existing?.status === 'doing' ? 'doing' : 'todo' : 'done',
@@ -40,7 +45,7 @@ export function followUpTable(db, now) {
       by: existing?.by ?? value.author ?? { kind: 'agent', botId: value.botId },
       updatedBy: { kind: 'agent', botId: value.botId },
     }]);
-  };
+  });
   if (states.get('todo.followUpMigration', 'v1') == null) transaction(db, () => {
     if (states.get('todo.followUpMigration', 'v1') != null) return;
     const migratedAt = now();
@@ -97,10 +102,10 @@ export function followUpTable(db, now) {
       return transaction(db, () => {
         const change = states.get(changeKind(runId), id);
         if (!change || change.scopeRev !== rev || !undoable(change)) return null;
-        const { before } = change;
+        const { before, after } = change;
         const followUp = change.after.external.followUp.status === 'expired'
           ? { ...before.external.followUp, expiryUndone: true } : before.external.followUp;
-        todos.replace(before.scope.kind, before.scope.id, [{ ...before, external: { ...before.external, followUp },
+        todos.replace(after.scope.kind, after.scope.id, [{ ...before, order: after.order, external: { ...before.external, followUp },
           updatedAt: now(), updatedBy: { kind: 'human' } }]);
         states.save([[changeKind(runId), id, { ...change, undone: true }]]);
         return before.external.followUp.botId;
