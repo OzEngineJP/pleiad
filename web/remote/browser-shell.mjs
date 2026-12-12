@@ -1,12 +1,24 @@
 import { exactOrigin, LOADER_PATH, MICROPHONE_ALLOW } from './browser-wire.mjs';
 
+const APP_ORIGIN = 'https://app.pleiad.dev';
+const DEVICE_RELAY = 'wss://relay.pleiad.dev/v1/device';
+
+function checkedHostOrigin(hostId, hostOrigin) {
+  if (location.origin !== APP_ORIGIN) return exactOrigin(hostOrigin);
+  if (typeof hostId !== 'string' || !/^[a-z2-7]{26}$/.test(hostId)) throw new TypeError('invalid host ID');
+  const origin = `https://${hostId}.pleiad.dev`;
+  if (hostOrigin !== origin) throw new TypeError('unexpected host origin');
+  return origin;
+}
+
 /**
  * Attach one host to a shell-owned iframe. getTickets runs on the shell origin.
  * The host origin only receives stream ports.
  */
 export function mountBrowserHost({ iframe, hostOrigin, account, hostId, hostKey, relayUrl, name,
   interactive = true, getTickets, onStatus = () => {}, requests: commandPort, sessionId }) {
-  const origin = exactOrigin(hostOrigin);
+  const origin = checkedHostOrigin(hostId, hostOrigin);
+  if (location.origin === APP_ORIGIN && relayUrl !== DEVICE_RELAY) throw new TypeError('unexpected relay URL');
   const relay = new URL(relayUrl);
   if (origin === location.origin || relay.username || relay.password || relay.search || relay.hash ||
     (relay.protocol !== 'wss:' && !(relay.protocol === 'ws:' && ['localhost', '127.0.0.1', '[::1]'].includes(relay.hostname)))) {
@@ -183,7 +195,7 @@ export function mountBrowserHost({ iframe, hostOrigin, account, hostId, hostKey,
 // Pleiad Plus calls this for the affected host origin even when no host view
 // is mounted. The loader is the bridge into that origin's Cache Storage.
 export function clearBrowserHostCache({ hostOrigin, account, hostId, workspace }) {
-  const origin = exactOrigin(hostOrigin);
+  const origin = checkedHostOrigin(hostId, hostOrigin);
   if (origin === location.origin) throw new TypeError('expected separate host origin');
   const host = JSON.stringify([account, hostId]);
   return new Promise((resolve, reject) => {

@@ -272,13 +272,9 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
   }
 
   // 共同編集: 開いたページの本文を手元の複製で持ち、collab の知らせで他の画面の変更を受け取る（core/plus/live-page.mjs）。
-  // 購読は同じオリジンの /collab（app.pleiad.dev の Traefik が collab へ渡す）。読むだけの人も受け取る（書く入口は出ない）
+  // ページとデータベースの購読は、配信元を経由せず既存の接続券で共同編集サーバーに直接つなぐ。
   // 削除予定の組織（readOnly）は全部の書き込みを Plus が断るので、複製（collab 経由の書き込み口）も開かず、読む口だけにする
-  const connect = () => {
-    const url = new URL('/collab', location.href);
-    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    return new Socket(url.href);
-  };
+  const connect = () => new Socket('wss://collab.pleiad.dev/collab');
   const live = Socket && location?.href && !readOnly ? createLivePages({
     loadScope: () => app.loadScope(),
     request: (action, body) => app.syncRequest(action, body),
