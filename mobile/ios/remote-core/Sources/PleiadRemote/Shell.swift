@@ -61,4 +61,42 @@ public enum ShellBridge {
         let name = JSON.string(receiver).serialized
         return "(() => { const f = window[\(name)]; if (typeof f === 'function') f(\(JSON.string(message.serialized).serialized)); })()"
     }
+
+    /// 読み直しの前にページから読み出した、最後に開いていた会話。
+    public struct HostOpenTarget: Equatable {
+        public let sessionId: String
+        public let hostId: String?
+        public init(sessionId: String, hostId: String? = nil) {
+            self.sessionId = sessionId
+            self.hostId = hostId
+        }
+    }
+
+    /// 中継のポートが変わるときの URL。会話は既存の ?open=/host を使い、なければページの #pleiad/… を引き継ぐ。
+    public static func hostPageUrl(_ base: String, current: URL?, open: HostOpenTarget? = nil) -> URL? {
+        guard var c = URLComponents(string: base) else { return nil }
+        if let open, !open.sessionId.isEmpty {
+            var query = c.queryItems ?? []
+            query.append(URLQueryItem(name: "open", value: open.sessionId))
+            if let host = open.hostId, !host.isEmpty, host != "local" {
+                query.append(URLQueryItem(name: "host", value: host))
+            }
+            c.queryItems = query
+            return c.url
+        }
+        guard let current, let fragment = URLComponents(url: current, resolvingAgainstBaseURL: false)?.percentEncodedFragment,
+              fragment.hasPrefix("pleiad/") else { return c.url }
+        c.percentEncodedFragment = fragment
+        return c.url
+    }
+
+    /// ページの localStorage を読む小さな JS が返す JSON（{ sessionId, hostId }）を読む。
+    public static func savedOpenTarget(_ text: String?) -> HostOpenTarget? {
+        guard let text, let data = text.data(using: .utf8),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let session = o["sessionId"] as? String, !session.isEmpty else { return nil }
+        var host: String? = nil
+        if let h = o["hostId"] as? String, !h.isEmpty { host = h }
+        return HostOpenTarget(sessionId: session, hostId: host)
+    }
 }
