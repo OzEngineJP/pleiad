@@ -448,6 +448,19 @@ export default function (t) {
     write(legalLimits, read(legalLimits));
     const restored = commit('Add a name');
     expect('禁止語の追加に印と理由は不要', null, '--range', removed, restored);
+
+    const msgFile = '.git/COMMIT_EDITMSG';
+    write(msgFile, 'A plain change\n');
+    expect('文書を変えない普段のコミットは --commit-msg で通る', null, '--commit-msg', msgFile);
+    write(msgFile, 'A plain change\n\nDecision: 何か自由な文\n');
+    expect('文書を変えないコミットの自由な Decision は --commit-msg で落ちる',
+      'unexpected or duplicate trailer Decision: 何か自由な文', '--commit-msg', msgFile);
+    write('docs/decisions/commit-msg.md', decision);
+    git('add', 'docs/decisions/commit-msg.md');
+    write(msgFile, 'Add a decision\n\nDecision: commit-msg add\nWhy: The hook checks the trailer.\n');
+    expect('決まった文書を変えて決まった形の Decision を書けば --commit-msg で通る', null, '--commit-msg', msgFile);
+    git('rm', '-q', '-f', '--cached', 'docs/decisions/commit-msg.md');
+    rmSync(join(cwd, 'docs/decisions/commit-msg.md'));
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

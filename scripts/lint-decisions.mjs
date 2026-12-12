@@ -349,8 +349,8 @@ function expectedTrailers(delta, parent, commit, fail) {
 function checkTrailers(delta, parent, commit, message, fail, combined = new Map()) {
   const expected = expectedTrailers(delta, parent, commit, fail);
   const allowed = new Set([...expected, ...expectedTrailers(combined, parent, commit, () => {})]);
-  const trailers = git(['interpret-trailers', '--parse'], message).trim().split('\n');
-  const tracked = trailers.filter(line => /^Decision:/i.test(line));
+  const trailers = parsedTrailers(message);
+  const tracked = trailers.filter(line => decisionTrailer.test(line));
   const missing = [...expected].filter(line => !tracked.includes(line));
   if (expected.size && !trailers.some(line => /^Why: \S/.test(line) && line !== whyTemplate)) missing.push(whyTemplate);
   if (missing.length) fail('Add the missing Git trailers at the end of the commit message (write your reason in Why):\n' + missing.join('\n'));
@@ -362,6 +362,12 @@ function checkTrailers(delta, parent, commit, message, fail, combined = new Map(
   for (const [i, line] of tracked.entries()) {
     if (!allowed.has(line) || tracked.indexOf(line) !== i) fail('unexpected or duplicate trailer ' + line);
   }
+}
+
+const decisionTrailer = /^Decision:/i;
+
+function parsedTrailers(message) {
+  return git(['interpret-trailers', '--parse'], message).trim().split('\n');
 }
 
 // The tree Git itself makes when merging two parents (conflicted files keep their
@@ -418,7 +424,10 @@ async function main(args) {
     const message = readFileSync(args[1], 'utf8');
     const delta = stagedChanges();
     const policies = [AREAS, LIMITS, MAGIC, legalLimits, ...legalFiles];
-    if (![...delta.keys()].some(file => managedPath(file) || policies.includes(file) || file.startsWith(LEGACY))) return 0;
+    const touchesDocuments = [...delta.keys()].some(file => managedPath(file) || policies.includes(file) || file.startsWith(LEGACY));
+    // A Decision trailer in the message is checked even when no document changed,
+    // so a free-form line fails here as it would in CI instead of passing locally.
+    if (!touchesDocuments && !parsedTrailers(message).some(line => decisionTrailer.test(line))) return 0;
     const errors = [];
     checkTrailers(delta, 'HEAD', null, message, error => errors.push(error));
     for (const error of errors) console.error(error);
