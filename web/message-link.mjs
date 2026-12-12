@@ -1,6 +1,7 @@
 // 発言へのリンクの形（住所を作る・読む）。DOM にも画面の状態にも触らない（web/md-render.mjs と web/message-refs.mjs が使う）。
 // - リンクはアプリの URL そのもの: 今の住所 + #pleiad/… + ?msg=<発言の id>（web/frame-routes.mjs）
 // - Plus は ?workspace=<ワークスペースの id> を住所に足す（開いたページがそのワークスペースで探す。web/transport.mjs の loadSession）
+// - ほかのホストの発言は ?host=<ホストの id> を足す（会話だけでなくチャンネル・スレッドでも同じ形）
 import { frameHash, frameMessageTarget, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
 
 /** 短い住所に残す、発言の id の末尾の字数 */
@@ -26,7 +27,10 @@ export function buildMessageLink(target, loc, workspace = null) {
     : target?.channelId ? routeForNativeView({ channelId: target.channelId, threadId: target.threadId ?? null }, 'channels') : null;
   if (!route?.path.length) return null;
   const id = target.uuid ?? target.postId ?? null;
-  const search = workspace ? `?workspace=${encodeURIComponent(workspace)}` : '';
+  const params = new URLSearchParams();
+  if (workspace) params.set('workspace', workspace);
+  if (target.hostId && target.hostId !== 'local') params.set('host', target.hostId);
+  const search = params.toString() ? `?${params.toString()}` : '';
   return `${loc.origin}${loc.pathname}${search}${frameHash(route)}${id ? `?msg=${encodeURIComponent(id)}` : ''}`;
 }
 
@@ -54,22 +58,32 @@ export function readMessageLink(href) {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
   const route = readFrameRoute(url.hash);
   const workspace = url.searchParams.get('workspace') ?? url.searchParams.get('tenant') ?? null;
+  const hostParam = url.searchParams.get('host') ?? url.searchParams.get('hostId') ?? null;
   const base = { href: url.href, host: url.host, hostname: url.hostname, protocol: url.protocol, port: url.port, origin: url.origin, workspace };
-  const scope = workspace ? `${workspace.toLowerCase()}|` : '';
+  const scopeOf = (hostId) => {
+    const parts = [];
+    if (workspace) parts.push(workspace.toLowerCase());
+    if (hostId) parts.push(hostId);
+    return parts.length ? `${parts.join('+')}|` : '';
+  };
   // ページ（とその段落）へのリンク: 発言と同じくカードにする（中身はそのページの頭）
   if (route?.area === 'pages' && route.path.length) {
     const [pageId, blockId = null] = route.path;
+    const scope = scopeOf(null);
     return { ...base, pageId, blockId, key: `${scope}p/${pageId}`, place: `${scope}p/${pageId}`, tail: pageId, card: true };
   }
   const view = route && nativeViewForRoute(route);
-  if (!view || view.hostId || !(view.sessionId || view.channelId)) return null;
+  if (!view || !(view.sessionId || view.channelId)) return null;
+  const hostId = (hostParam ?? view.hostId ?? null) !== 'local' ? (hostParam ?? view.hostId ?? null) : null;
+  const scope = scopeOf(hostId);
+  const hostPart = hostId ? { hostId } : {};
   const msg = frameMessageTarget(url.hash);
   if (view.sessionId) {
-    return { ...base, sessionId: view.sessionId, uuid: msg, key: `${scope}s/${view.sessionId}/${msg ?? ''}`, place: `${scope}s/${view.sessionId}`,
+    return { ...base, ...hostPart, sessionId: view.sessionId, uuid: msg, key: `${scope}s/${view.sessionId}/${msg ?? ''}`, place: `${scope}s/${view.sessionId}`,
       tail: msg ?? view.sessionId, card: Boolean(msg) };
   }
   const threadId = view.threadId ?? null;
-  return { ...base, channelId: view.channelId, threadId, postId: msg, key: `${scope}c/${view.channelId}/${threadId ?? ''}/${msg ?? ''}`,
+  return { ...base, ...hostPart, channelId: view.channelId, threadId, postId: msg, key: `${scope}c/${view.channelId}/${threadId ?? ''}/${msg ?? ''}`,
     place: `${scope}c/${view.channelId}/${threadId ?? ''}`, tail: msg ?? threadId ?? view.channelId, card: Boolean(msg || threadId) };
 }
 

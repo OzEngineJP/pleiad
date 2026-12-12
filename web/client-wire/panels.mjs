@@ -127,6 +127,8 @@ export function wirePanels() {
     open: (target) => app.openNotificationTarget(target),
     drop: (id, outcome) => app.openWaits.drop(id, outcome),
     titleOf: (id) => { const title = app.state.sessions.find((s) => s.id === id)?.title; return title && title !== '(no title)' ? title : ''; },
+    // 見ている会話・チャンネルのホスト（チャンネルの面はチャンネルのホスト、会話は会話のホスト）。ほかの PC なら質問した発言のリンクにそのホストを載せる
+    hostId: () => (app.uiStore.getState().frame.route.area === 'channels' ? app.nativeAddress?.hostId : app.hostRouter?.currentHostId) ?? 'local',
   });
   void app.openWaits.load();
   // 会話・スレッドの中の質問した発言の ◆／◇ 回答済み（web/ui/composer/ask-marks.mjs）

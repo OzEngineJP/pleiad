@@ -18,6 +18,7 @@ const ports = {
   /** @type {(target: object) => (boolean | Promise<boolean>)} */ open: () => false,
   /** @type {(id: string, outcome?: string | null) => void} */ drop: () => {},
   /** @type {(sessionId: string) => string} */ titleOf: () => '',
+  /** @type {() => string} 今見ている会話・スレッドのホスト（手元は 'local'。ほかの PC は、リンクにそのホストを載せる） */ hostId: () => 'local',
 };
 
 /** 画面の口をつなぐ（web/client-wire/panels.mjs） */
@@ -167,10 +168,17 @@ function placeCaretEnd(input) {
   input.setSelectionRange?.(end, end);
 }
 
+/** 質問した発言へのリンクの先（ほかの PC の会話・スレッドを見ているときは、そのホストを載せる） */
+function askedTargetOf(row) {
+  const target = row.wait?.askedIn ? askedTarget(row.wait.askedIn) : null;
+  const hostId = ports.hostId?.() ?? 'local';
+  return target && hostId && hostId !== 'local' ? { ...target, hostId } : target;
+}
+
 /** 質問した発言のリンクを入力欄に入れる。焦点があればカーソルの位置、無ければ頭に。もう入っていれば札を光らせる */
 export function insertWaitLink(host, row) {
   const input = host.input;
-  const target = row.wait?.askedIn ? askedTarget(row.wait.askedIn) : null;
+  const target = askedTargetOf(row);
   const link = target ? messageLink(target) : null;
   if (!link) { placeCaretEnd(input); return false; }
   if (linkedIn(input, row)) {
@@ -245,7 +253,7 @@ export async function dismiss(id) {
 export function openDetail(id, host) {
   const row = findRow(id);
   if (!row || !host) return;
-  const target = row.wait?.askedIn ? askedTarget(row.wait.askedIn) : null;
+  const target = askedTargetOf(row);
   detail = { id, host, row, href: target ? messageLink(target) : null };
   changed();
 }
