@@ -70,7 +70,7 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
   async function check(bot, c) {
     const target = await resolveTarget(host, bot).catch(() => null);
     if (!target) return { reason: 'botUnavailable' };
-    const reason = await voice.botReason(c.channelId, c.callId).catch(() => 'tts');
+    const reason = await voice.botReason(c.channelId, c.callId, c.dm).catch(() => 'tts');
     return { target, reason };
   }
 
@@ -90,7 +90,7 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
     const { callId, room, channelId } = input;
     const seat = await rooms.voiceSeat(actor, { ...input, peer: actor.connId });
     if (!seat || calls.has(callId)) return;
-    const c = { callId, channelId, workspaceId: actor.workspaceId, startedAt: seat.startedAt,
+    const c = { callId, channelId, dm: room.kind === 'dm', workspaceId: actor.workspaceId, startedAt: seat.startedAt,
       members: new Map(), generations: new Map(), seen: new Set(), requests: new Set(), tail: Promise.resolve(), turn: 0 };
     calls.set(callId, c);
     if (room.kind !== 'dm') return;

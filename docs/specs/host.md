@@ -177,9 +177,9 @@ Antigravity では Agent Client Protocol の初期化、作成または再開、
 
 ## 通話
 
-通話の接続は会話を識別して音声を送受信し、聞き取り、発言として送る区切り、返事の読み上げを扱う。聞き取りと読み上げは独立した状態を持ち、通話の停止と相手の切り替えを伝える。
+接続ごとに会話を識別し、聞き取りと読み上げを独立に管理する。通話の停止と相手の切り替えを伝える。
 
-- 聞き取りはホストの PC の中で動かす（Cohere Transcribe 2 Nano の int4。`core/voice/stt-local.mjs`・`core/voice/stt-worker.mjs`）。読み上げ用の Supertonic 3 は参加時に同じ PC で準備し、失敗しても通話は続く。音声と再生はクライアントで扱い、無音の区切りと文ごとの合成順を維持する。
+- PC の聞き取り（Cohere Transcribe 2 Nano の int4。`core/voice/stt-local.mjs`・`core/voice/stt-worker.mjs`）。参加時に Supertonic 3 を準備し、失敗しても通話を続ける。端末で録音・再生し、無音の区切りと合成順を保つ。
 
 ### 聞き取り（PC の中）
 
@@ -195,7 +195,7 @@ Antigravity では Agent Client Protocol の初期化、作成または再開、
 
 ### 組織のブラウザー版からの AI チャット通話
 
-本人のクラウドホストは所有者・管理者・一般メンバーに対応時だけ `ready.cloudChatVoice: 1` を返す（既定は無効）。`/voice-ws` は閲覧・送信できるチャットに限る。使用中の次の通話には `{"t":"error","code":"voice-capacity","fatal":true}` を送って閉じる。
+本人のクラウドホストは対応時のみ所有者・管理者・一般メンバーに `ready.cloudChatVoice: 1` を返す。閲覧・送信できるチャットと bot の DM（`/voice-ws?mode=call`）で同時に 1 本。次は `voice-capacity` で閉じる。DM は開始者だけが在席中に限り、Plus が本人の券で読む。残高不足は画面に知らせ、読み上げだけを止める。
 
 ### ノートテイカーの文字起こしと途中の文字
 

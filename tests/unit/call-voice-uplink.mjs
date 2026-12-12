@@ -52,6 +52,8 @@ export default async function (t) {
     r.state.link.o.onJson({ t: 'ready' });
     r.state.link.o.onJson({ t: 'ready' });
     t.ok('新しい宛先を送り、ready が重なってもマイクを一本だけ使う', r.sent[0].target === target && r.state.captures === 1);
+    r.state.link.o.onJson({ t: 'error', code: 'cloud-voice-credit' });
+    t.ok('残高不足は理由を出してマイクを残す', r.notices.includes(tr('voice.note.cloudVoiceCredit')) && !r.state.closed);
     r.up.stop();
   }
   // ---- つなぎ: mode=call の口へ、hello に通話の宛先（チャンネル・席）

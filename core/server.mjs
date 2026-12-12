@@ -186,7 +186,7 @@ import { summaryResetAt } from './notetaker/summary.mjs';
 import { cloudVoiceReady } from './voice/cloud-models.mjs';
 import { createVoiceHost, VOICE_PATH } from './voice/host.mjs';
 import { voicesReferenceCheckOf } from './voice/notes-voices.mjs';
-import { cloudChatAllowed, voiceAllowed as voiceAccess, notesAllowed as notesAccess } from './voice/access.mjs';
+import { cloudDmSession, cloudChatAllowed, voiceAllowed as voiceAccess, notesAllowed as notesAccess } from './voice/access.mjs';
 import { createCallHost } from './call/host.mjs';
 import { createCallRecords } from './call/records.mjs';
 import { createCallPages } from './call/pages.mjs';
@@ -3969,14 +3969,14 @@ const voiceScreens = createVoiceScreens();
 const voiceImageReady = sharedHostCloud && cloudVoiceReady();
 const cloudVoiceAvailable = scope => cloudChatAllowed(scope, cloudRuntime, isReviewMode(), () => voiceImageReady);
 
-async function checkVoiceChat(scope, id) {
+async function checkVoiceChat(scope, id, ownerUid = hostOwnerUid()) {
   if (!cloudVoiceAvailable(scope) || await orgRoles.roleOf(scope.tenantId, scope.uid) !== scope.workspaceRole) return false;
   if (id === null) return true;
   for (const command of ['watchSession', 'sendMessage']) {
     if (browserCommandTarget(command, { sessionId: id }, browserLevel(scope)) !== id) return false;
   }
   if (!await conversationBackend(id) || !await browserCanUseSession(scope, id) || !await resolveBackendForSession(id)) return false;
-  if (!await browserChatVisible(scope, await store.get(id), botHost?.opsDeps().channels, hostOwnerUid())) return false;
+  if (!await browserChatVisible(scope, await store.get(id), botHost?.opsDeps().channels, ownerUid)) return false;
   return withWritableSession(id, async () => {
     await requireWorkspaceHost(scope.tenantId);
     if (await botSession(id)) await botHost.enablement.requireEnabled();
@@ -4264,6 +4264,21 @@ server.on("upgrade", (req, socket, head) => {
       return voiceHost.upgrade(req, socket, head, {
         screen, check: id => checkVoiceChat(browserScope, id),
         actor: actorOf(browserScope) ?? { actorUid: browserScope.uid },
+      });
+    }
+    // 組織クラウドの通話は画面の署名と世代を照合し、管理者も通常の音声許可へ戻さない。
+    if (sharedHostCloud && (cloudRuntime.tenantId || browserScope?.workspaceKind === 'organization') &&
+        modes.length === 1 && modes[0] === 'call') {
+      const caller = voiceScreens.get(browserScope);
+      if (!caller?.live() || !cloudVoiceAvailable(browserScope)) {
+        socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); return socket.destroy();
+      }
+      return voiceHost.upgrade(req, socket, head, {
+        call: true, ...callActor(browserScope, caller.connId, browserWorkspaceKey(browserScope), caller.live),
+        // PC のサインインがないホストでは、照合済みの起動者が DM の所有者。
+        screen: caller, check: id => checkVoiceChat(browserScope, id, hostOwnerUid() ?? cloudRuntime.uid),
+        actor: actorOf(browserScope) ?? { actorUid: browserScope.uid },
+        dmSession: target => cloudDmSession(target, botHost.opsDeps()),
       });
     }
     const allowed = !cloudChat && modes.length <= 1 && (!modes.length || ['call', 'notes'].includes(modes[0])) &&
@@ -14523,6 +14538,7 @@ wss.on("connection", (ws, req) => {
   const wsScanLock = scanLockOf(ws);
   // チャンネルの通話（core/call/）の参加者の ID。接続ごとに 1 つ（同じ人の 2 つのタブは別の参加者）
   const callConnId = crypto.randomUUID();
+  if (voiceScreen) voiceScreen.connId = callConnId;
   callSockets.set(callConnId, ws);
   const screenActor = (workspaceId = browserScope ? browserWorkspaceKey(browserScope) : desktopWorkspaceNow()) =>
     callActor(browserScope, callConnId, workspaceId, () => ws.readyState === ws.OPEN);

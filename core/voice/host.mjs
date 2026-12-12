@@ -11,7 +11,7 @@ import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import { CLOUD_MODEL_DIR } from './cloud-models.mjs';
 import { CLOUD_TTS_MODEL, createCloudTts } from './cloud-tts.mjs';
-import { createCloudVoice } from './cloud.mjs';
+import { createCloudVoice, createVoiceSlot } from './cloud.mjs';
 import { createVoiceSession } from './session.mjs';
 import { createNotesSession } from './notes-session.mjs';
 import { createCallVoice } from './call-voice.mjs';
@@ -87,7 +87,9 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
   scheduleSweep(SWEEP_FIRST_MS);
 
   // チャンネルの通話の声（core/voice/call-voice.mjs）。部屋ごとに書き起こしのスレッドと bot の声を持つ
+  const reserve = createVoiceSlot();
   const callVoice = createCallVoice({
+    reserve, cloudClients: cloud ? chatClients : null,
     transcript: callTranscript,
     getPrefs, uiLang, usage, sockets, log, now, clients: voiceClients,
     phrases: (lng) => ({
@@ -189,7 +191,7 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
   }
 
   // ---- 接続
-  const connectCloud = createCloudVoice();
+  const connectCloud = createCloudVoice({ reserve });
   function connect(ws, connection) {
     const send = (o) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(o)); };
     const start = connection?.screen ? connectCloud : createVoiceSession;

@@ -205,6 +205,23 @@ scenario('ready gates commands, correlates replies, forwards events and reads bu
   unsubscribe();
 });
 
+scenario('bot DM audio opens on the live cloud screen only', async t => {
+  const { transport, mounts } = fixture(t);
+  await transport.connect();
+  const screen = await open(mounts[0]);
+  assert.throws(() => transport.openChatVoiceSocket('call'));
+  screen.frame({ ...hostReady, cloudChatVoice: 1 });
+  await waitForStatus(transport, 'ready');
+  const pending = mounts[0].stream();
+  const voice = transport.openChatVoiceSocket('call');
+  const audio = await pending;
+  assert.deepEqual(audio.head, { path: '/voice-ws?mode=call' });
+  const cancel = audio.receive('cancel');
+  mounts[0].report({ state: 'disconnected' });
+  await cancel;
+  assert.equal(voice.readyState, WebSocket.CLOSED);
+});
+
 scenario('reconnect advances the generation and cancels pending requests and bulk from the prior connection', async t => {
   const { transport, mounts } = fixture(t);
   const frames = [];

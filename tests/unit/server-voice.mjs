@@ -2,7 +2,12 @@
 import http from 'node:http';
 import { EventEmitter } from 'node:events';
 import { createVoiceHost } from '../../core/voice/host.mjs';
-import { cloudChatAllowed } from '../../core/voice/access.mjs';
+import { createCallBots } from '../../core/bots/call-turn.mjs';
+import { createCallRoomsV2 } from '../../core/call/room.mjs';
+import { createCallAdmission } from '../../core/call/admission.mjs';
+import { createCallTranscript } from '../../core/call/transcript.mjs';
+import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
+import { cloudDmSession, cloudChatAllowed } from '../../core/voice/access.mjs';
 import { createVoiceScreens } from '../../core/remote/browser-workspace.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -34,10 +39,21 @@ async function voiceSocket({ port, token, headers = {}, query = '' }) {
 }
 
 async function cloudCalls(t, dataDir, creditTest = false) {
-  let requests = 0;
+  let requests = 0, speech = false;
+  const tickets = [], rows = [];
+  const room = { kind: 'dm', channelId: 'dm' };
+  const actor = { uid: 'u', workspaceId: 'org', authenticated: true, connId: 'screen', name: 'Member' };
+  const channels = { get: async ({ channelId }) => ({ id: channelId, kind: 'dm', workspaceId: 'org', botId: 'bot' }) };
+  const bot = { id: 'bot', name: 'Bot', workspaceId: 'org', dmChannelId: 'dm', dmSessionId: 'chat' };
+  const bots = { get: async () => bot, list: async () => [bot] };
+  const fakes = createCallFakes();
+  const rooms = createCallRoomsV2({ ...fakes, canRead: createCallAdmission({ channels, ownerUid: () => 'u' }),
+    onSeats: (...args) => transcript.onSeats(...args) });
+  const transcript = createCallTranscript({ ...fakes, voiceSeat: rooms.voiceSeat, publishTranscription: rooms.publishTranscription,
+    onHumanFinal: event => { rows.push(event.row); return turns.onHumanFinal(event); } });
   const plus = {
     cloud: true, tenantId: 'org', url: new URL('https://plus.invalid'),
-    authorization: async () => ({ key: 'fixture', headers: {} }),
+    authorization: async (_, __, who) => { tickets.push(who); return { key: 'fixture', headers: {} }; },
   };
   let prepared = 0, generated = 0, allowed = true, hold;
   const generate = async () => {
@@ -47,13 +63,19 @@ async function cloudCalls(t, dataDir, creditTest = false) {
   };
   generate.prepare = async () => { prepared++; };
   const host = createVoiceHost({ dataDir, env: { PLEIAD_VOICE_MODEL: 'off' },
-    cloud: creditTest ? () => plus : null,
+    callTranscript: transcript, cloud: creditTest ? () => plus : null,
     fetch: async () => {
       requests++;
+      if (speech) return new Response(new Uint8Array(4800).fill(12), { headers: { 'content-type': 'audio/pcm' } });
       return Response.json({ error: { code: 'credit_exhausted' } }, { status: 429 });
     }, getPrefs: async () => ({}),
     uiLang: () => 'ja', t: key => key, resolveThread: async () => null,
-    clients: { generate, stt: { begin: ({ onStatus }) => onStatus({ status: 'ready' }) } } });
+    clients: { generate, stt: { transcribe: async () => ({ text: 'hello' }), begin: ({ onStatus }) => onStatus({ status: 'ready' }) } } });
+  const turns = createCallBots({ rooms, transcript, channels, bots, voice: host.callVoice, host: {
+    botEnablement: { allowed: () => true },
+    getBackend: () => ({ capabilities: { internalCall: true }, internalTurn() {} }),
+    internalCall: async () => ({ text: 'こんにちは。' }),
+  } });
   const screens = createVoiceScreens();
   const runtime = { uid: 'u', tenantId: 'org', generation: 1 };
   const scope = { deviceKind: 'browser', workspaceKind: 'organization', hostKind: 'cloud',
@@ -63,6 +85,7 @@ async function cloudCalls(t, dataDir, creditTest = false) {
   t.ok('同一人物でも別の中継接続の画面は使えない', !screens.get({ ...scope }));
   const server = http.createServer();
   server.on('upgrade', (req, socket, head) => host.upgrade(req, socket, head, {
+    ...(req.url.includes('mode=call') && { ...actor, call: true, dmSession: target => cloudDmSession(target, { channels, bots }) }),
     screen, actor: { actorUid: scope.uid }, check: async id => cloudChatAllowed(scope, runtime, false, () => true) &&
       allowed && [null, 'chat', 'new'].includes(id),
   }));
@@ -93,6 +116,56 @@ async function cloudCalls(t, dataDir, creditTest = false) {
         finished && requests === 1 && call.json.some(m => m.t === 'cancel') && call.ws.readyState === WebSocket.OPEN);
       call.ws.close();
       await call.closed;
+
+      const { callId } = await rooms.run('call.join', actor, { ...fixtures.requests['call.join'], room, channelId: 'dm' });
+      await turns.start(actor, { version: 2, room, channelId: 'dm', callId });
+      const dm = async (targetRoom = room, peer = actor.connId) => {
+        const c = await voiceSocket({ port: server.address().port, token: 'fixture', query: '&mode=call' });
+        c.send({ t: 'hello', target: { version: 2, kind: 'call', room: targetRoom, callId, peer } });
+        await waitFor(() => c.json.length);
+        return c;
+      };
+      for (const diff of [{ cloudGeneration: 0 }, { tenantId: 'wrong' }, { workspaceRole: 'guest' }, { uid: 'other' }]) {
+        const original = { ...scope };
+        Object.assign(scope, diff);
+        t.ok('組織クラウドの DM で署名の不一致を拒否 ' + Object.keys(diff)[0], (await dm()).json[0]?.code === 'voice-target');
+        Object.assign(scope, original);
+      }
+      const denied = await dm({ kind: 'channel', channelId: 'dm' });
+      const other = await dm({ ...room, channelId: 'other' });
+      allowed = false;
+      const hidden = await dm();
+      allowed = true;
+      t.ok('チャンネル・別の DM・書けない会話を拒否', [denied, other, hidden].every(c => c.json[0]?.code === 'voice-target'));
+      t.ok('別の席での接続は拒否', (await dm(room, 'other')).json[0]?.code === 'CALL_NOT_JOINED');
+      const chat = await connect('chat');
+      t.ok('チャット使用中は DM を拒否', (await dm()).json[0]?.code === 'voice-capacity');
+      chat.ws.close();
+      await chat.closed;
+      speech = true;
+      const member = await dm();
+      t.ok('一般メンバーの DM 通話中はチャットを拒否', member.json[0]?.t === 'ready' &&
+        (await connect('chat')).json[0]?.code === 'voice-capacity');
+      const speak = () => {
+        member.frames(true, 8);
+        member.send({ t: 'mute', on: true });
+        member.send({ t: 'mute', on: false });
+      };
+      speak();
+      t.ok('通話者の券で Plus が合成する', await waitFor(() => member.audio.length) && tickets.length === 2 &&
+        tickets.at(-1).actorUid === 'u' && tickets.at(-1).purpose === 'voice' && !generated);
+      speech = false;
+      speak();
+      await waitFor(() => member.json.some(m => m.code === 'cloud-voice-credit'));
+      speak();
+      const replies = () => transcript.live(callId).rows.filter(row => row.speaker.kind === 'bot');
+      t.ok('残高不足後も聞き取りと文字の応答は有効', await waitFor(() => replies().length === 3) &&
+        rows.length === 3 && requests === 3 &&
+        member.json.some(m => m.code === 'cloud-voice-credit' && !m.fatal));
+      ws.emit('close');
+      await member.closed;
+      turns.end(callId);
+      rooms.disconnect(actor.connId);
       return;
     }
     for (const role of ['owner', 'admin', 'member']) {

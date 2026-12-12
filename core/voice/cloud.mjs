@@ -1,29 +1,49 @@
 import { createVoiceSession } from './session.mjs';
 
-const START_MS = 12_000;
-const RECHECK_MS = 1000;
+export const START_MS = 12_000;
+export const RECHECK_MS = 1000;
 const valid = target => target?.kind === 'chat' &&
   (target.sessionId == null || (typeof target.sessionId === 'string' && !!target.sessionId));
 
 // ホストごとに一つ。認可を待っている間は枠を使わず、推論の実体が終わるまで次に渡さない。
-export function createCloudVoice({ startMs = START_MS } = {}) {
+export function createVoiceSlot() {
   let busy = false;
-
-  return function connect(options, { screen, check }) {
-    const { clients, send, sendBinary, close } = options;
-    let ready = false, stopped = false, reserved = false, starting = false, deadline, poll;
-    let id = null, sent = null, requested = null;
+  return function reserve(clients) {
+    if (busy) return null;
+    busy = true;
+    let released = false;
     const running = new Set();
-    const ended = Promise.withResolvers();
-    const live = () => !stopped && screen.live();
     function track(work) {
-      if (!live()) return Promise.reject(new Error('closed'));
-      const task = work();
+      if (released) return Promise.reject(new Error('closed'));
+      const task = Promise.resolve(work());
       running.add(task);
       const done = () => running.delete(task);
       task.then(done, done);
       return task;
     }
+    const generate = (...args) => track(() => clients.generate(...args));
+    generate.prepare = clients.generate?.prepare;
+    const stt = { ...clients.stt, transcribe: (...args) => track(() => clients.stt.transcribe(...args)) };
+    return {
+      clients: { ...clients, stt, generate },
+      release() {
+        if (released) return;
+        released = true;
+        if (!running.size) busy = false;
+        else void Promise.allSettled(running).then(() => { busy = false; });
+      },
+    };
+  };
+}
+
+export function createCloudVoice({ startMs = START_MS, reserve = createVoiceSlot() } = {}) {
+
+  return function connect(options, { screen, check }) {
+    const { clients, send, sendBinary, close } = options;
+    let ready = false, stopped = false, slot, starting = false, deadline, poll;
+    let id = null, sent = null, requested = null;
+    const ended = Promise.withResolvers();
+    const live = () => !stopped && screen.live();
 
     function stop(code) {
       if (stopped) return;
@@ -35,10 +55,7 @@ export function createCloudVoice({ startMs = START_MS } = {}) {
       screen.signal.removeEventListener('abort', disconnect);
       if (screen.onFirstSend === firstSend) delete screen.onFirstSend;
       session.close();
-      if (reserved) {
-        if (!running.size) busy = false;
-        else void Promise.allSettled(running).then(() => { busy = false; });
-      }
+      slot?.release();
       if (code && screen.live()) send({ t: 'error', code, fatal: true });
       close();
     }
@@ -67,10 +84,10 @@ export function createCloudVoice({ startMs = START_MS } = {}) {
     }
 
     // 合成側の中断通知は実際の推論より先に返るので、generate 自体を追跡する。
-    const generate = (...args) => track(() => clients.generate(...args));
+    const generate = (...args) => slot.clients.generate(...args);
     const stt = {
       model: clients.stt.model,
-      transcribe: (...args) => track(() => clients.stt.transcribe(...args)),
+      transcribe: (...args) => slot.clients.stt.transcribe(...args),
     };
     const session = createVoiceSession({
       ...options, clients: { ...clients, stt, generate },
@@ -128,8 +145,8 @@ export function createCloudVoice({ startMs = START_MS } = {}) {
       id = next;
       if (!await check(id)) return deny();
       if (!live()) return disconnect();
-      if (busy) return stop('voice-capacity');
-      busy = reserved = true;
+      slot = reserve(clients);
+      if (!slot) return stop('voice-capacity');
       if (!id) screen.onFirstSend = firstSend;
       poll = setInterval(() => guard(() => {}), RECHECK_MS);
       poll.unref?.();

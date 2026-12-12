@@ -3,6 +3,7 @@ import {
   Action, CALL_ERRORS, CallEvent, VoiceHello, parseCallInput, parseCallOutput,
 } from '../../../core/call/contract.mjs';
 import { createCallEngine } from '../../call/engine.mjs';
+import { createLink as createVoiceLink } from '../../voice/link.mjs';
 import { startCallUplink } from '../../call/voice-uplink.mjs';
 import { t } from '../../i18n.mjs';
 
@@ -129,7 +130,10 @@ export function createCallController(host, deps = {}) {
     if (!s.voice && !s.host.offline) {
       const { local } = s.host;
       const link = local ? host.voice?.callLink?.() : null;
-      const createLink = local ? null : s.host.link.createVoiceLink?.bind(s.host.link);
+      // 組織クラウドの DM は画面と同じ中継で開き、PC のトークンを渡さない。
+      const cloud = local && s.ref.room?.kind === 'dm' && host.plusHost?.chatVoiceSignal;
+      const createLink = cloud ? options => createVoiceLink({ ...options, openChatVoiceSocket: host.plusHost.openChatVoiceSocket })
+        : local ? null : s.host.link.createVoiceLink?.bind(s.host.link);
       if (link?.token || createLink) {
         const { target } = VoiceHello.parse({ t: 'hello', target: {
           kind: 'call', version, callId: s.ref.callId, peer: snap.self, ...route(s.ref),

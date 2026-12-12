@@ -56,7 +56,10 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
         if (msg.limited) notify(t(`channels:call.voice.limit.${msg.limited === 'daily' ? 'daily' : 'call'}`));
         void openCapture();
         break;
-      case 'error': if (msg.fatal) { warn(t('channels:call.voice.failed')); stop(); } break;
+      case 'error':
+        if (msg.code === 'cloud-voice-credit') notify(t('voice.note.cloudVoiceCredit'));
+        if (msg.fatal) { warn(t('channels:call.voice.failed')); stop(); }
+        break;
       // i18n-dynamic: channels:call.voice.limit.
       case 'limit': notify(t(`channels:call.voice.limit.${msg.reason === 'daily' ? 'daily' : 'call'}`)); break;
       case 'end': stop(); break;

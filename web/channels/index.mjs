@@ -281,7 +281,11 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
 
   const api = {
     botCall(at, sessionId, bot) {
-      return botCallEntry(sidebar, host.conversationCalls, at, sessionId, bot);
+      const entry = botCallEntry(sidebar, host.conversationCalls, at, sessionId, bot);
+      // クラウドの bot に通話ボタンを出すのは、今の画面で音声が使えるときだけ。
+      if (entry && host.plusHost?.status?.host?.kind === 'cloud' && !host.plusHost.chatVoiceSignal &&
+          (!at || at === 'local' || at === host.plusHost.status.host.id)) return {};
+      return entry;
     },
     completionScope: () => thread.completionScope?.() ?? feed.completionScope?.() ?? null,
     /** 右パネル（git・ブラウザー）が向く、見えている bot の会話。スレッドを開いていればその会話、DM なら DM の会話 */
