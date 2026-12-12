@@ -30,6 +30,7 @@ async function selectionTest(t) {
   const notices = [];
   const completionNotifications = createCompletionNotifications({ host: { plyDesktop: { notifyCompletion: notice => notices.push(notice) } }, openSession: noop });
   let releaseHistory, releaseBranches, syncs = 0;
+  const firstBranchStarted = Promise.withResolvers();
   const uiStore = createUiStore();
   const state = { current: "other", sessions: [], auth: new Map(), runningIds: new Set(["target"]), stopping: new Set(), waitingCards: new Map() };
   const shownUpTo = new Map();
@@ -75,7 +76,13 @@ async function selectionTest(t) {
     readCompletions: { mark: noop }, renderSessions: noop, acknowledgeDisplayed: noop,
     branchSnapshots: () => [], activity: mainView.liveTurn.activity, localStorage: { setItem: noop },
     // 系譜は待たずに描く（paintSession）。届くのは描いた後
-    branches: { load: () => new Promise(r => { releaseBranches = r; }), reset: noop, has: () => false }, scrollToEnd: noop,
+    branches: {
+      load: () => new Promise(resolve => {
+        releaseBranches = resolve;
+        firstBranchStarted.resolve();
+      }),
+      reset: noop, has: () => false,
+    }, scrollToEnd: noop,
     $: () => ({}), syncRunState: noop, syncTopbar: async () => {}, syncWorkEntry: noop, refreshGit: async () => {}, gitPanel: null, restorePastSubagents: noop,
     loadDraft: noop, saveDraft: async () => {}, settingsFailure: null, syncSettingsHold: noop, sys: noop,
     paintHistory: () => [], placeJunctions: () => [], isRunningHere: () => false, behindHere: () => null, backgroundCounts: () => ({ live: 0, ended: 0 }),
@@ -148,7 +155,9 @@ async function selectionTest(t) {
     deliver(event("・取得中", 2));
     t.ok("履歴読み込み中の本文は描画を保留する", bodies().length === 0);
     releaseHistory({ messages: [], presents: [], stream: { events: [event("先頭", 1), event("・取得中", 2)] }, streamCursor: 2 });
-    await new Promise(setImmediate);
+    // 履歴の再生は途中で処理を譲ることがある。分岐の読み込みが始まってから次の本文を届ける。
+    await Promise.race([firstBranchStarted.promise, selection]);
+    if (!releaseBranches) throw new Error('分岐の読み込みを開始せずに会話の選択が終わった');
     deliver(event("・分岐読込中", 3));
     releaseBranches();
     await selection;
@@ -260,9 +269,8 @@ async function selectionTest(t) {
     const otherReply = releaseHistory;
     const latestSelection = context.select('target');
     releaseHistory({ messages: [], presents: [], stream: { events: [event("最新", 11)] }, streamCursor: 11 });
-    await new Promise(setImmediate);
-    releaseBranches();
     await latestSelection;
+    releaseBranches();
     deliver(event("の続き", 12));
     otherReply({ messages: [], presents: [], streamCursor: 9 });
     oldReply({ messages: [], presents: [], streamCursor: 8 });
