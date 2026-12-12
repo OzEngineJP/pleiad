@@ -254,7 +254,8 @@ export default async function (t) {
   t.ok('build と whats_new を入力に持つ', inputs.build?.type === 'string' && inputs.whats_new?.type === 'string');
   t.ok('whatsNew の上書きは明示の入力（既定 false）', inputs.whats_new_override?.type === 'boolean' && inputs.whats_new_override?.default === false, JSON.stringify(inputs));
   t.ok('API では効かない公開待ちの取り下げの入力は持たない', !('reject_pending_release' in inputs), JSON.stringify(inputs));
-  t.ok('TestFlight と同じ順番待ちに入る', WORKFLOW.concurrency?.group === 'ios-testflight' && WORKFLOW.concurrency?.['cancel-in-progress'] === false);
+  t.ok('審査の取り下げは既定で無効', inputs.replace_review?.type === 'boolean' && inputs.replace_review.default === false);
+  t.ok('実行中の処理を中止しない', WORKFLOW.concurrency?.['cancel-in-progress'] === false);
   t.ok('Environment release と読み取り権限だけ', WORKFLOW.jobs.review?.environment === 'release' && WORKFLOW.permissions?.contents === 'read');
   const steps = WORKFLOW.jobs.review.steps;
   const loose = steps.filter((s) => s.uses && !/@[0-9a-f]{40}$/.test(s.uses)).map((s) => s.uses);
@@ -365,13 +366,31 @@ export default async function (t) {
         result.code === 1 && result.log.includes('--whats-new-override needs --whats-new-file') && fake.writes.length === 0, JSON.stringify(result));
     }
 
+    for (const [label, options, incomplete] of [
+      ['同意なし', ['--build', '6995']],
+      ['番号なし', ['--replace-review']],
+      ['前の版でデモ情報を補えない', ['--build', '6995', '--replace-review'], true],
+    ]) {
+      const state = baseState();
+      state.versions.push(targetVersion('IN_REVIEW', 'build-old'));
+      state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: '更新' }];
+      state.submissions.push({ id: 'sub-old', state: 'IN_REVIEW', items: [{ id: 'item-old', versionId: 'v-target' }] });
+      if (incomplete) {
+        state.reviewDetails['v-target'] = { ...completeDetail('rd-target'), demoAccountPassword: '' };
+        state.reviewDetails['v-prev'] = { ...completeDetail('rd-prev'), demoAccountRequired: false, demoAccountPassword: '' };
+      }
+      const { result, fake } = await runCase(state, args(options), key);
+      t.ok(label + 'なら審査を取り下げず止まる', result.code === 1 && fake.writes.length === 0
+        && (incomplete ? result.log.includes('cannot fill: demoAccountPassword') : result.log.includes('--replace-review')), JSON.stringify(result));
+    }
+
     // 古いビルドで審査待ち: 取り下げてから新しいビルドに付け替えて出し直す
     {
       const state = baseState();
       state.versions.push(targetVersion('WAITING_FOR_REVIEW', 'build-old'));
       state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: '' }];
       state.submissions.push({ id: 'sub-old', state: 'WAITING_FOR_REVIEW', submittedDate: '2026-12-10T01:00:00Z', items: [{ id: 'item-old', versionId: 'v-target' }] });
-      const { result, fake } = await runCase(state, args(['--build', '6995', '--whats-new-file', notesFile]), key);
+      const { result, fake } = await runCase(state, args(['--replace-review', '--build', '6995', '--whats-new-file', notesFile]), key);
       const index = (predicate) => fake.writes.findIndex(predicate);
       const cancelAt = index((w) => w.path === '/v1/reviewSubmissions/sub-old' && w.body?.data?.attributes?.canceled === true);
       const attachAt = index((w) => w.path === '/v1/appStoreVersions/v-target/relationships/build' && w.body?.data?.id === 'build-new');
@@ -386,7 +405,7 @@ export default async function (t) {
       state.versions.push(targetVersion('WAITING_FOR_REVIEW', 'build-old'));
       state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: '' }];
       state.submissions.push({ id: 'sub-old', state: 'WAITING_FOR_REVIEW', submittedDate: '2026-12-10T01:00:00Z', items: [{ id: 'item-old', versionId: 'v-target' }] });
-      const { result, fake } = await runCase(state, args(['--build', '6995']), key);
+      const { result, fake } = await runCase(state, args(['--replace-review', '--build', '6995']), key);
       t.ok('出し直しに要るものが足りなければ、審査待ちの提出を取り下げずに止まる',
         result.code === 1 && result.log.includes('whatsNew is empty or missing for ja') && fake.writes.length === 0, JSON.stringify(result));
     }

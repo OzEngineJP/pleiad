@@ -343,7 +343,7 @@ async function findReviewDetailSource(ctx, versions, targetId) {
   return null;
 }
 
-async function ensureReviewDetail(ctx, versions, target) {
+async function ensureReviewDetail(ctx, versions, target, { checkOnly = false } = {}) {
   const current = await readReviewDetail(ctx, target.id);
   const missing = missingDetailFields(current);
   if (!missing.length) {
@@ -357,6 +357,7 @@ async function ensureReviewDetail(ctx, versions, target) {
   }
   const sourceVersion = source.version.attributes?.versionString ?? source.version.id;
   if (!current) {
+    if (checkOnly) return;
     await call(ctx, 'POST', '/v1/appStoreReviewDetails', {
       data: {
         type: 'appStoreReviewDetails',
@@ -373,6 +374,7 @@ async function ensureReviewDetail(ctx, versions, target) {
   if (stillMissing.length) {
     fail(`appStoreReviewDetail of ${targetVersion} is incomplete (missing: ${missing.join(', ')}), and version ${sourceVersion} cannot fill: ${stillMissing.join(', ')}`);
   }
+  if (checkOnly) return;
   await call(ctx, 'PATCH', `/v1/appStoreReviewDetails/${encodeURIComponent(current.id)}`, {
     data: { type: 'appStoreReviewDetails', id: current.id, attributes },
   });
@@ -400,10 +402,7 @@ async function whatsNewTargets(ctx, target, text, { override = false } = {}) {
 /** 審査中の提出を取り下げる前に、出し直しに要る新機能と審査用の情報が揃うかを確かめる */
 async function preflight(ctx, versions, target, text) {
   await whatsNewTargets(ctx, target, text);
-  const missing = missingDetailFields(await readReviewDetail(ctx, target.id));
-  if (missing.length && !await findReviewDetailSource(ctx, versions, target.id)) {
-    fail(`appStoreReviewDetail of ${target.attributes?.versionString ?? target.id} is missing or incomplete (missing: ${missing.join(', ')}), and no previous version has complete review detail to copy. Not canceling the current submission`);
-  }
+  await ensureReviewDetail(ctx, versions, target, { checkOnly: true });
 }
 
 async function ensureWhatsNew(ctx, target, text, options = {}) {
@@ -506,7 +505,7 @@ async function createAndSubmit(ctx, app, target, reusableSubmission, build) {
   console.log(`Submitted version ${target.attributes?.versionString ?? target.id} with build ${build.attributes?.version ?? build.id} for App Review (${state}).`);
 }
 
-async function submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFile, { whatsNewOverride = false } = {}) {
+async function submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFile, { whatsNewOverride = false, replaceReview = false } = {}) {
   const whatsNew = readWhatsNew(whatsNewFile);
   if (whatsNewOverride && !whatsNew) fail('--whats-new-override needs --whats-new-file with the release notes');
   const app = await readApp(ctx, bundleId);
@@ -538,6 +537,9 @@ async function submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFil
     if (attached?.id === build.id) {
       console.log(`Version ${packageVersion} is already ${submissionState(activeSubmission)} with build ${build.attributes?.version ?? build.id}; nothing to submit.`);
       return;
+    }
+    if (!replaceReview || !requestedBuild) {
+      fail('Replacing an active review requires --replace-review and an explicit --build. Not canceling the current submission');
     }
     await preflight(ctx, versions, target, whatsNew);
     await cancelSubmission(ctx, activeSubmission);
@@ -577,10 +579,12 @@ async function main() {
   const bundleId = arg('--bundle-id');
   const requestedBuild = arg('--build');
   const whatsNewFile = arg('--whats-new-file');
+  const replaceReview = process.argv.includes('--replace-review');
   const whatsNewOverride = process.argv.includes('--whats-new-override');
-  if (!['status', 'submit'].includes(mode)) fail('usage: node mobile/scripts/asc-review.mjs <status|submit> --bundle-id <id> [--build n] [--whats-new-file file] [--whats-new-override]');
+  if (!['status', 'submit'].includes(mode)) fail('usage: node mobile/scripts/asc-review.mjs <status|submit> --bundle-id <id> [--build n] [--whats-new-file file] [--whats-new-override] [--replace-review]');
   if (!/^[A-Za-z0-9.-]+$/.test(bundleId)) fail('--bundle-id is missing or invalid');
   if (requestedBuild && !/^[0-9]+$/.test(requestedBuild)) fail('--build must be a build number like 6995');
+  if (replaceReview && (mode !== 'submit' || !requestedBuild)) fail('--replace-review requires submit and --build');
   if (mode === 'status' && (requestedBuild || whatsNewFile || whatsNewOverride)) fail('--build, --whats-new-file and --whats-new-override are only for submit');
 
   let credentials;
@@ -598,7 +602,7 @@ async function main() {
   const ctx = { base, token: ascToken(credentials) };
   const packageVersion = readPackageVersion();
   if (mode === 'status') await status(ctx, bundleId, packageVersion);
-  else await submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFile, { whatsNewOverride });
+  else await submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFile, { whatsNewOverride, replaceReview });
 }
 
 await main();
