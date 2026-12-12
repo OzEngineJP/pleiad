@@ -267,7 +267,7 @@ export default async function (t) {
     t.ok('large thread lists retry smaller pages at the same cursor, preserve the requested count and stop on timeout', true);
   }
 
-  // ---- 5b. sourceKinds を知らない版の app-server: 拒みの形によらず付けずに頼み直す・頼み直しも落ちれば覚えない・時間が経てば付け直す
+  // ---- 5b. sourceKinds を知らない版の app-server: 先頭で引数を拒んだときだけ付けずに頼み直す・頼み直しも落ちれば覚えない・時間が経てば付け直す
   {
     const rows = [{ id: 'thread-a' }, { id: 'thread-b' }];
     // reject: sourceKinds を付けた依頼への応答のエラー（null なら受ける）。plain: 付けない依頼が失敗するときのエラー
@@ -288,10 +288,9 @@ export default async function (t) {
     assert.deepEqual(await ask(known), rows);
     assert.deepEqual(known.calls, ['kinds'], 'a server that knows sourceKinds is asked once');
 
-    // -32602 でも、文面に sourceKinds を含まない別の拒み（-32600 など）でも頼み直す
-    const odd = server({ reject: Object.assign(new Error('codex -32600: Invalid request'), { code: -32600 }) });
+    const odd = server({ reject: Object.assign(new Error('codex -32602: Invalid params'), { code: -32602 }) });
     assert.deepEqual(await ask(odd), rows);
-    assert.deepEqual(odd.calls, ['kinds', 'plain'], 'any JSON-RPC rejection falls back without sourceKinds');
+    assert.deepEqual(odd.calls, ['kinds', 'plain'], 'invalid params falls back without sourceKinds');
     assert.deepEqual(await ask(odd), rows);
     assert.deepEqual(odd.calls, ['kinds', 'plain', 'plain'], 'the rejection is remembered for this connection');
     clock += SOURCE_KINDS_RETRY_MS;
@@ -301,11 +300,19 @@ export default async function (t) {
     assert.deepEqual(await ask(updated), rows);
     assert.deepEqual(updated.calls, ['kinds'], 'another connection is not affected by the remembered rejection');
 
-    // 頼み直しも落ちる（sourceKinds のせいではない）なら、最初の失敗を投げて覚えない
+    // 内部エラーでは頼み直さない
     const broken = server({ reject: Object.assign(new Error('codex -32603: internal'), { code: -32603 }), plain: Object.assign(new Error('codex -32603: internal'), { code: -32603 }) });
     await assert.rejects(ask(broken), { code: -32603 });
     await assert.rejects(ask(broken), { code: -32603 });
-    assert.deepEqual(broken.calls, ['kinds', 'plain', 'kinds', 'plain'], 'a failure unrelated to sourceKinds is not remembered');
+    assert.deepEqual(broken.calls, ['kinds', 'kinds'], 'a failure unrelated to sourceKinds is not remembered');
+
+    const cursors = [];
+    await assert.rejects(ask({ async request(_, { cursor }) {
+      cursors.push(cursor);
+      if (cursor) throw Object.assign(new Error('invalid cursor'), { code: -32602 });
+      return { data: rows, nextCursor: 'next' };
+    } }), { code: -32602 });
+    assert.deepEqual(cursors, [null, 'next']);
 
     // 応答の無い失敗（時間切れ・行の溢れ）は頼み直さない
     for (const code of [RPC_TIMEOUT, LINE_OVERFLOW]) {
@@ -314,7 +321,7 @@ export default async function (t) {
       assert.deepEqual(silent.calls.slice(0, 1), ['kinds']);
       assert.ok(!silent.calls.includes('plain'), `${code} is not retried without sourceKinds`);
     }
-    t.ok('sourceKinds を拒む app-server: 拒みの形によらず付けずに頼み直す・関係ない失敗は覚えない・時間が経てば付け直す', true);
+    t.ok('sourceKinds を拒む app-server: 先頭で引数を拒んだときだけ付けずに頼み直す・関係ない失敗は覚えない・時間が経てば付け直す', true);
   }
 
   // ---- 6. HeldAppServer は自分の子の reason: line だけを渡す

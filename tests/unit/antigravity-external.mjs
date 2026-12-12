@@ -68,16 +68,32 @@ export default async function (t) {
     const put = big.prepare('insert into conversation_summaries values (?, ?, ?, ?, ?, ?, ?, ?, ?)');
     const at = i => new Date(Date.UTC(2026, 11, 8) - i * 60_000).toISOString().replace('T', ' ').replace('Z', '+00:00');
     const id = i => `p-${String(i).padStart(4, '0')}`;
-    for (let i = 0; i < 300; i++) put.run(id(i), `会話 ${i}`, '', 1, at(i), '[]', null, null, 0);
+    big.exec('begin');
+    for (let i = 0; i < 2100; i++) put.run(id(i), `会話 ${i}`, '', 1, at(i), '[]', null, null, 0);
     put.run('p-nulltime', '時刻の無い会話', '', 1, null, '[]', null, null, 0);
+    big.exec('commit');
     big.close();
     const ownFirst = new Set(Array.from({ length: 100 }, (_, i) => id(i)));
-    const seen = [];
-    const pageRows = listExternalAntigravity({ file: paged, limit: 5, isOwn: sid => { seen.push(sid); return ownFirst.has(sid); } });
-    t.ok('Pleiad の会話が頁を越えて続いても、その次から新しい順に件数を満たす', pageRows.map(row => row.sessionId).join() === [100, 101, 102, 103, 104].map(id).join(), pageRows.map(row => row.sessionId).join());
-    t.ok('件数を満たしたら、残りの行は読まない', seen.length === 105, String(seen.length));
-    const everyRow = listExternalAntigravity({ file: paged, limit: Number.MAX_SAFE_INTEGER });
-    t.ok('全部を頼めば、頁を重ねて全行を重複なく返す（時刻の無い行は最後）', everyRow.length === 301 && new Set(everyRow.map(row => row.sessionId)).size === 301
+    const statement = Object.getPrototypeOf(put);
+    const all = statement.all;
+    const sizes = [];
+    let pageRows, everyRow;
+    try {
+      statement.all = function (...args) {
+        const rows = all.apply(this, args);
+        sizes.push(rows.length);
+        return rows;
+      };
+      pageRows = listExternalAntigravity({ file: paged, limit: 5, isOwn: sid => ownFirst.has(sid) });
+      t.ok('5 件がそろうまで SQLite から 64 行ずつ 2 回読む', sizes.join() === '64,64', sizes.join());
+      sizes.length = 0;
+      everyRow = listExternalAntigravity({ file: paged, limit: Number.MAX_SAFE_INTEGER });
+      t.ok('全件でも SQLite から一度に読むのは 2000 行まで', sizes.join() === '2000,101', sizes.join());
+    } finally {
+      statement.all = all;
+    }
+    t.ok('自分の会話を除いて新しい順に件数を満たす', pageRows.map(row => row.sessionId).join() === [100, 101, 102, 103, 104].map(id).join());
+    t.ok('全部を頼めば、頁を重ねて全行を重複なく返す（時刻の無い行は最後）', everyRow.length === 2101 && new Set(everyRow.map(row => row.sessionId)).size === 2101
       && everyRow.at(-1).sessionId === 'p-nulltime' && everyRow.at(-1).lastModified === null, `${everyRow.length} ${everyRow.at(-1)?.sessionId}`);
 
     // ---- 読めない DB
