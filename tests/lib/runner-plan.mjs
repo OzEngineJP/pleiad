@@ -1,7 +1,7 @@
 // tests/run.mjs の「何を・どの順で・どう分けて走らせるか」。副作用は無い（ファイルを読むだけ）ので、tests/unit/runner-contract.mjs が直に確かめる。
 //
 //   - 引数の解釈（--jobs / --shard / --timings / --weights / --list / --json と、suite 名の絞り込み）。値を取る引数の値は suite 名にならない
-//   - 登録の検査（重複・読めない名前・ファイルが無い・tests/unit に有るのに登録していない）。落とすのは、走らない suite を黙って作らないため
+//   - 登録の検査（重複・読めない名前・ファイルが無い）。落とすのは、走らない suite を黙って作らないため
 //   - 時間の重み（tests/suite-weights.<win32|linux>.json）と、その重みでの決定的な分割（LPT）・worker に配る順
 import fs from "node:fs";
 import os from "node:os";
@@ -148,13 +148,21 @@ export function extractSuiteTitle(source) {
 /**
  * 登録した suite のファイル（baseDir からの相対 "./unit/x.mjs"）を検査して、{ entries, problems } を返す。
  * entries は登録の順。problems が空でなければ走らせない。
- * unitDir を渡すと、その直下の *.mjs が全部登録されているかも見る（登録漏れ。走らない suite を作らない）。
+ * files を省略すると unitDir 直下の *.mjs をファイル名順に検出する。
  */
 export function loadRegistry({ baseDir, files, unitDir = null }) {
   const problems = [];
   const entries = [];
   const byFile = new Map();
   const byName = new Map();
+  if (files === undefined && unitDir) {
+    try {
+      files = fs.readdirSync(unitDir).filter((f) => f.endsWith(".mjs")).sort()
+        .map((f) => "./" + path.relative(baseDir, path.join(unitDir, f)).replaceAll(path.sep, "/"));
+    } catch (e) {
+      return { entries, problems: [`${unitDir} が読めない: ${e.message}`] };
+    }
+  }
   if (!Array.isArray(files) || !files.length) problems.push("登録した suite が 1 本も無い");
   for (const [order, raw] of (Array.isArray(files) ? files : []).entries()) {
     const file = String(raw);
@@ -175,13 +183,6 @@ export function loadRegistry({ baseDir, files, unitDir = null }) {
     const entry = { file, abs, name, title: extractSuiteTitle(source), order };
     byName.set(name, entry);
     entries.push(entry);
-  }
-  if (unitDir) {
-    let onDisk = [];
-    try { onDisk = fs.readdirSync(unitDir).filter((f) => f.endsWith(".mjs")); } catch (e) { problems.push(`${unitDir} が読めない: ${e.message}`); }
-    for (const f of onDisk.sort()) {
-      if (!byFile.has(path.resolve(unitDir, f).toLowerCase())) problems.push(`登録漏れ: ${path.relative(baseDir, path.resolve(unitDir, f)).replaceAll("\\", "/")} が tests/run.mjs の一覧に無い`);
-    }
   }
   return { entries, problems };
 }

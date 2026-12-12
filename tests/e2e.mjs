@@ -21,38 +21,12 @@ scrubInheritedEnv();
 // 言語は日本語に固定する（tests/run.mjs と同じ理由）。起動するサーバーへも引き継がれる
 process.env.PLEIAD_LOCALE ||= "ja";
 
-const cases = [
-  await import('./e2e/opencode-v2.mjs'),
-  await import('./e2e/agent-delegation.mjs'),
-  await import('./e2e/usage.mjs'),
-  await import('./e2e/antigravity-usage.mjs'),
-  await import('./e2e/effort.mjs'),
-  await import('./e2e/context-runtime.mjs'),
-  await import('./e2e/message-steer.mjs'),
-  await import('./e2e/message-steer-claude.mjs'),
-  await import('./e2e/visualize-claude.mjs'),
-  await import('./e2e/visualize-codex.mjs'),
-  await import("./e2e/fork.mjs"),
-  await import("./e2e/rewind.mjs"),   // 同じ会話で巻き戻した先のモデルは、捨てた発言を覚えていない（Claude・Codex）
-  await import("./e2e/ux.mjs"),
-  await import("./e2e/title.mjs"),
-  await import("./e2e/acceptance.mjs"),
-  await import("./e2e/mode.mjs"),
-  await import("./e2e/model.mjs"),
-  await import("./e2e/livemode.mjs"),
-  await import("./e2e/prefs.mjs"),
-  await import("./e2e/groups.mjs"),
-  await import("./e2e/running.mjs"),
-  await import('./e2e/control.mjs'),   // pleiad_control（操作の一覧）の search_sessions・get_setting を Claude が呼ぶ
-  await import('./e2e/control-delegated-approval.mjs'), // 委譲の子が承認待ちで終わった後の許可は、依頼元の Claude に届く
-  await import('./e2e/control-stage3.mjs'), // Codex から sessions.setTitle を呼ぶ
-  await import('./e2e/control-conversations.mjs'), // Codex から会話の一覧・別の会話の発言・送信待ち・委譲の一覧を call_op で読む
-  await import('./e2e/control-human-only.mjs'), // Codex から worktrees.check を読み、廃止した設定操作は見えない
-  await import('./e2e/control-mcp-hooks.mjs'), // Codex から MCP の登録を読む（秘密は伏せ字）・mcp.save の承認待ちを許可する
-  await import('./e2e/control-send.mjs'), // Codex から sessions.send で別の会話へ送り、宛先が答える。強い宛先へは承認待ち
-  await import('./e2e/control-ui-internal.mjs'), // Codex からコンテキストの中身を読み、別の会話のエージェントの切り替えとシェルの実行を承認待ち → 許可
-  await import("./e2e/disconnect.mjs"),   // 猶予を短くした専用サーバが要るので最後
-];
+const dir = new URL("./e2e/", import.meta.url);
+const files = (await fs.readdir(dir)).filter((f) => f.endsWith(".mjs")).sort();
+const cases = [];
+for (const file of files) cases.push(await import(new URL(encodeURIComponent(file), dir)));
+// 切断の試験だけは猶予を短くした専用サーバーを使うので最後にする。
+cases.sort((a, b) => Number(a.name === "disconnect") - Number(b.name === "disconnect"));
 
 const selected = pick(cases, process.argv.slice(2));
 if (!selected.length) process.exit(1);
