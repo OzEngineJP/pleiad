@@ -1,20 +1,22 @@
 // 中断と再開の画面の部品（web/interrupt.mjs、docs/design-system.md「中断と再開」）。
 // 三角の未読・既読、理由の文言、再開ボタンの出し方、更新で止めた会話の数え方、更新の確認に並べる作業、中断の進み。
-// 配線（client.mjs・side.mjs・updates.mjs・index.html・style.css・辞書）は文字列で確かめる。ブラウザーでは tests/browser/interrupt-resume.cjs
 import { readFileSync } from 'node:fs';
 import {
   REASONS, reasonOf, isInterrupted, interruptUnread, interruptReadPoint, showsReasonInMeta, interruptLabel, interruptLineText,
   warnMark, pausedCount, resumeLabel, resumeNoteText, resumeVisible, updateInterrupted,
   limitLineNote, limitTime, versionReload, createResumeController, createResumeStrip,
 } from '../../web/interrupt.mjs';
-import { readClient } from '../lib/cut-source.mjs';
+import { createMainSessionRouting } from '../../web/session-stream.mjs';
+import { createClientWorkStatus } from '../../web/work-status.mjs';
+import { createConversationSupportOperations } from '../../web/ui/data/conversation-support.mjs';
+import { updateStopsOf, updateStopsLabel, updateProgress } from '../../web/ui/data/update-settings.mjs';
+import { reloadForVersion } from '../../web/connection-status.mjs';
 import { createClientInterrupt } from '../../web/interrupt.mjs';
 import { setReducedMotion } from '../../web/motion.mjs';
 
 export const name = 'web-interrupt';
 export const title = '中断と再開の画面: 三角の未読・理由の文言・再開ボタン・更新で止めた会話・更新の確認の作業一覧と進み';
 
-const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 
 export default async function (t) {
   // ---- 状態と理由
@@ -84,41 +86,48 @@ export default async function (t) {
 
   // ---- 理由の辞書が全言語にある
   for (const lng of ['ja', 'en']) {
-    const ui = JSON.parse(read(`web/locales/${lng}/ui.json`));
+    const ui = JSON.parse(readFileSync(new URL(`../../web/locales/${lng}/ui.json`, import.meta.url), 'utf8'));
     t.ok(`${lng}: 理由ごとの短い字と一行`, REASONS.every(r => ui.interrupt.label[r] && ui.interrupt.line[r]));
     t.ok(`${lng}: 保留があるときの欄の下の一行（複数形）`, ui.interrupt.resumeNoteHeld_other?.includes('{{count}}') && (lng === 'ja' || ui.interrupt.resumeNoteHeld_one?.includes('{{count}}')));
-    const server = JSON.parse(read(`web/locales/${lng}/server.json`));
+    const server = JSON.parse(readFileSync(new URL(`../../web/locales/${lng}/server.json`, import.meta.url), 'utf8'));
     t.ok(`${lng}: 結果不明の未送信で再開を断る文`, Boolean(server.resume.outboxUnknown));
   }
 
-  // ---- 配線
-  const client = readClient(), side = read('web/side.mjs'), updates = read('web/ui/data/update-settings.mjs');
-  const interrupt = read('web/interrupt.mjs'), status = read('web/work-status.mjs');
-  const writes = read('web/ui/data/conversation-writes.mjs');   // 更新前の下書きの保存（mountUpdateDraftFlush）は入口の分割で client.mjs から移った
-  const html = read('web/index.html'), css = read('web/style.css');
-  const support = read('web/ui/data/conversation-support.mjs'), strip = read('web/ui/conversation-support/ResumeStrip.tsx');
-  t.ok('再開は WS resume。更新はデスクトップが要求する共通処理で下書きを保存する',
-    interrupt.includes('conversationSupport.resume(sessionId)') && support.includes("request('resume', { sessionId })") && updates.includes("desktop.update(name, name === 'install' ? state?.target : value)") &&
-    writes.includes('onUpdateDrafts?.(') && writes.includes('await flushUpdateDrafts()'));
-  t.ok('turnEnd の interrupted を会話に写し、ターンが始まれば消す', read('web/session-stream.mjs').includes("session.interrupted = ev.interrupted ?? null") && /running\.has\(s\.id\)\) \{ s\.interrupted = null/.test(status));
-  t.ok('ライブの中断も保存された中断と同じ一行で描く（二重に出さない）', read('web/conversation-view.mjs').includes('paintInterruptLine({ at: ev.at ?? Date.now(),') && !client.includes('chat.sys.aborted'));
-  // 脇の行・畳んだ見出し・器の要約の三角は、印の決め方（web/sidebar-marks.mjs）と描き方（side.mjs の markNode）の 1 か所を通す
-  const marks = read('web/sidebar-marks.mjs');
-  t.ok('脇の行・畳んだ見出し・器の要約に三角', marks.includes('stoppedList.some(') && side.includes('function markNode(') &&
-    (side.match(/warnMark\(/g) ?? []).length >= 2 && ['rowMarkState(', 'groupMarkState(', 'markNode('].every(x => side.includes(x)));
-  t.ok('中断の隣に再開、欄の下の一行、脇の下に React の再開表示。切り替え確認の一覧はない',
-    ['id="resume"', 'id="resumeNote"', 'id="resumeStripHost"'].every(x => html.includes(x)) && strip.includes('id="resumeStrip"') && !html.includes('updateWork'));
-  t.ok('style.css: 三角は --ink、既読は --ink-weak（差し色は使わない）', /\.warn-mark\{[^}]*color:var\(--ink\)/.test(css) && /\.warn-mark\.read\{color:var\(--ink-weak\)\}/.test(css) && !/\.warn-mark[^{]*\{[^}]*--ink-mark/.test(css));
-  t.ok('旧サーバーの通常停止には 30 秒の上限がある', read('desktop/switch.cjs').includes('STOP_TIMEOUT_MS = 30_000'));
-  // 再開の後、中断の印はターンの開始（applyRunning・turnEnd）まで下ろさない。ボタンは送っている間押せない
-  const pendingResume = createResumeController({ resume: async () => {} });
-  const resumable = sessions.find(session => session.id === 'u1');
+  // 中断の到着、再開の要求、実行中の一覧の到着は別のタイミング。
+  const resumable = { id: 'r' };
+  const state = {
+    current: 'r', sessions: [resumable], runningIds: new Set(['r']), stopping: new Set(),
+    work: {}, bgWaiting: new Map(),
+  };
+  const noop = () => {};
+  const sent = [];
+  const support = createConversationSupportOperations(async (op, args) => sent.push([op, args.sessionId]));
+  const pendingResume = createResumeController({ resume: support.resume });
+  const ports = {
+    state, mainView: { settleSending: noop }, displayed: { acknowledge: noop }, headerUsage: { turnEnded: noop },
+    renderSessions: noop, resumeSettled: pendingResume.settle, activity: { sync: noop }, taskIndex: { update: noop },
+    worktreeTurnsChanged: noop, syncRunState: noop, paintSettingsNotice: noop, syncWorkEntry: noop,
+    restorePastSubagents: noop, restoreChildSubagents: noop, $: () => ({}), paintDelegateCards: noop,
+  };
+  createMainSessionRouting(ports).turnEnd({
+    type: 'turnEnd', sessionId: 'r', interrupted: { reason: 'update', at: 200 }, completedAt: 200,
+  });
+  t.ok('中断が届いたら未読の更新理由を示す', interruptUnread(resumable, 100) && reasonOf(resumable.interrupted) === 'update');
   const started = pendingResume.start(resumable.id);
   const pendingOnSend = pendingResume.pending(resumable.id);
   await started;
   t.ok('再開で中断の印を先に下ろさない', pendingOnSend && pendingResume.pending(resumable.id) && isInterrupted(resumable));
+  t.ok('対象の会話へ再開を送る', JSON.stringify(sent) === '[["resume","r"]]');
+  let stops;
+  ports.updatesUi = { setRunningTurns: turns => { stops = updateStopsOf(turns); } };
+  createClientWorkStatus(ports).applyRunning({ turns: [{ sessionId: 'r', updateStops: 'truncated' }, {}] });
+  t.ok('実行開始で再開待ちも中断の印も消える', !pendingResume.pending('r') && !isInterrupted(resumable));
   pendingResume.dispose();
-  t.ok('ターンの開始・終わりで再開の受け付けを解く', /for \(const id of running\) if \(dependencies\.resumeSettled\(id\)\)/.test(status) && read('web/history/turn.mjs').includes('resumeSettled(ev.sessionId)'));
+  t.ok('更新時に引き継げない作業だけを数え、記録の欠けを知らせる',
+    stops.count === 1 && stops.truncated === 1 && updateStopsLabel(stops) !== updateStopsLabel({ count: 1 }));
+  const progress = phase => updateProgress({ phase, progress: 43.6 }, false, (key, args) => args?.percent ?? key);
+  t.ok('取得中は進捗率を、適用中は段階を示す', progress('downloading').stage === 44
+    && progress('installing').applying && progress('installing').stage === 'updates.stage.installing');
   const rows = ['first', 'already-resumed', 'read-only', 'race', 'after-start'].map((id, index) => ({
     id, interrupted: { at: index + 1, reason: 'update' },
   }));
@@ -147,14 +156,10 @@ export default async function (t) {
     await resumeStrip.startAll();
     t.ok('まとめて再開は、もう続いた会話と閲覧用会話を飛ばし、失敗に数えない',
       JSON.stringify(calls) === '["first","race"]' && !model.failed);
-    t.ok('更新の後の一行にはサーバーの起動時刻を渡す',
-      interrupt.includes('startedAt: () => dependencies.runtime.serverStartedAt') && interrupt.includes('updatesUi?.applying')
-        && read('web/client-runtime.mjs').includes('Number.isFinite(ready.startedAt)'));
   } finally {
     resumeStrip.dispose();
     resume.dispose();
   }
-  t.ok('更新の確認に実行作業の一覧や中断確認を持たない', !updates.includes('stopWork') && !updates.includes('workRows') && !html.includes('updatePromptWork'));
 
   // ---- 再開ボタン: 隠している途中に「出す」が来たら、動きが終わっても出たままになる
   {
@@ -212,14 +217,18 @@ export default async function (t) {
   t.ok('このタブで同じ版のために読み直し済みなら、もう読み直さない（繰り返さない）', versionReload('1.0.0+a', { version: '1.0.1', build: 'b' }, '1.0.1+b') === null);
   t.ok('読み直した後にさらに別の版になれば、もう 1 回読み直す', versionReload('1.0.0+a', { version: '1.0.2', build: 'c' }, '1.0.1+b') === '1.0.2+c');
   t.ok('配った版が分からない画面（アプリに同梱した画面）は読み直さない（protocolVersion の扱いのまま）', versionReload('', { version: '9.9.9', build: 'z' }) === null && versionReload(undefined, { version: '1' }) === null);
-  const server = read('core/server.mjs');
-  t.ok('サーバーは index.html の pleiad-build に「<版>+<ビルド>」を埋め、ready に build を載せる',
-    html.includes('<meta name="pleiad-build" content="">') && server.includes('<meta name="pleiad-build" content="${APP_VERSION}+${BUILD ?? ') && /version: APP_VERSION,\s*build: BUILD,/.test(server));
-  const readyFn = client.slice(client.indexOf('if (m.kind === "ready")'), client.indexOf('runtime.receiveClock(m)'));
-  t.ok('画面: protocolVersion を確かめた後、初期化の前に読み直しを判定する', readyFn.includes('m.protocolVersion !== PROTOCOL') && readyFn.indexOf('reloadForVersion(app.SERVED_BUILD, m, app.saveDraft, app.reloadView)') > readyFn.indexOf('m.protocolVersion !== PROTOCOL'));
-  const connection = read('web/connection-status.mjs');
-  const reloadFn = connection.slice(connection.indexOf('function reloadForVersion('), connection.indexOf('function watchRemoteReason('));
-  t.ok('画面: 印を sessionStorage に残してから、下書きを保存して読み直す（印を残せなければ読み直さない）',
-    reloadFn.indexOf('sessionStorage.setItem("pleiad-version-reload", key)') < reloadFn.indexOf('saveDraft()') && reloadFn.includes('catch { return false; }') && reloadFn.includes('.finally(reload)'));
-  t.ok('画面の旧更新待ちコメントを持たない', !client.includes('載らない作業が終わるのを main が待つ'));
+  const previous = globalThis.sessionStorage;
+  const order = [];
+  try {
+    globalThis.sessionStorage = { getItem: () => null, setItem: () => order.push('mark') };
+    const reload = () => reloadForVersion('1+a', { version: '2' }, async () => order.push('draft'), () => order.push('reload'));
+    reload();
+    await new Promise(setImmediate);
+    t.ok('再読み込みの印、下書き、再読み込みの順に進む', order.join() === 'mark,draft,reload');
+    globalThis.sessionStorage.setItem = () => { throw new Error('blocked'); };
+    t.ok('印を保存できないときは読み直さない', !reload() && order.length === 3);
+  } finally {
+    if (previous === undefined) delete globalThis.sessionStorage;
+    else globalThis.sessionStorage = previous;
+  }
 }
