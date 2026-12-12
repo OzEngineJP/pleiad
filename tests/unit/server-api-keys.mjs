@@ -1,5 +1,5 @@
 // API キーのコマンドをサーバー越しに（偽の OpenRouter・fake バックエンド）: setApiKey・deleteApiKey・setApiKeyUse・resolveApiKeyGuide の
-// 引数の形とエラー・使う側へのイベント（voiceChanged・delegationRoutingChanged・apiKeysChanged）・通話中のキーの差し替え／「使わない」／削除で通話が続くこと・
+// 引数の形とエラー・使う側へのイベント（delegationRoutingChanged・apiKeysChanged）・通話中のキーの差し替え／「使わない」／削除で通話が続くこと・
 // 値が画面・ログ・イベント・エラー文（compatEndpointCheck の失敗文を含む）に出ないこと。
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -33,7 +33,7 @@ async function call({ port, token }) {
 export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-apikeys-')));
   const api = await startFakeOpenRouter();
-  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url }, dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_OPENROUTER_API: api.url }, dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
   const c = await open({ port: server.port, token: server.token });
   const list = () => c.cmd('invoke', { op: 'apiKeys.list' });
   try {
@@ -51,18 +51,16 @@ export default async function (t) {
       && Object.values(state.uses).every((v) => v === null) && !JSON.stringify(state).includes(A));
     const unselected = await call(server);
     unselected.ws.close();
-    t.ok('キーを選んでいなくても通話できる', unselected.ready && (await c.cmd('invoke', { op: 'voice.status' })).hasKey === false);
+    t.ok('キーを選んでいなくても通話できる', unselected.ready);
 
     // ---- setApiKeyUse
     t.ok('setApiKeyUse: 知らない使い道（廃止した Cerebras の自動選択を含む）・知らないキー・プロバイダー違い（自動選択に OpenRouter 以外のキー）は断る',
       /知らない使い道/.test((await rejects(c.cmd('setApiKeyUse', { use: 'nope', id: added.id })))?.message ?? '')
       && /知らない使い道/.test((await rejects(c.cmd('setApiKeyUse', { use: 'judge:cerebras', id: cerebras.id })))?.message ?? '')
-      && /登録されていません/.test((await rejects(c.cmd('setApiKeyUse', { use: 'voice', id: 'key-000000000000' })))?.message ?? '')
+      && /登録されていません/.test((await rejects(c.cmd('setApiKeyUse', { use: 'judge:routing', id: 'key-000000000000' })))?.message ?? '')
       && /OpenRouter/.test((await rejects(c.cmd('setApiKeyUse', { use: 'judge:routing', id: cerebras.id })))?.message ?? ''));
     let from = c.mark();
-    t.ok('setApiKeyUse voice: 選ぶと { use, id } を返す', (await c.cmd('setApiKeyUse', { use: 'voice', id: added.id })).id === added.id);
-    await c.waitFor((e) => e.type === 'voiceChanged', { from, ms: 5000 });
-    t.ok('通話に選ぶと voiceChanged と apiKeysChanged が届く。voice.status は選んだキーの id', (await c.waitFor((e) => e.type === 'apiKeysChanged', { from, ms: 5000 })) && (await c.cmd('invoke', { op: 'voice.status' })).keyRef === added.id);
+    t.ok('通話への割り当ては廃止', !!(await rejects(c.cmd('setApiKeyUse', { use: 'voice', id: added.id }))));
     from = c.mark();
     await c.cmd('setApiKeyUse', { use: 'judge:routing', id: added.id });
     await c.waitFor((e) => e.type === 'delegationRoutingChanged', { from, ms: 5000 });
@@ -71,25 +69,14 @@ export default async function (t) {
       routing.key.hasKey === true && routing.key.keyRef === added.id && !JSON.stringify(routing).includes(A));
 
     // ---- 通話中のキーの差し替え・「使わない」・削除で通話が続く
-    let voice = await call(server);
-    t.ok('キーを選んだ通話は始められる', voice.ready === true);
+    const voice = await call(server);
+    t.ok('自動選択のキーを登録後も通話が始まる', voice.ready === true);
     await c.cmd('setApiKey', { id: added.id, key: B });
     t.ok('通話中にキーを差し替えると通話が続く（古いキーで送り続けない）', !voice.isClosed());
-    voice.ws.close();
-    voice = await call(server);
-    t.ok('次の通話は新しいキーで始まる', voice.ready === true && api.records.key >= 0);
-    await c.cmd('setApiKeyUse', { use: 'voice', id: null });
-    t.ok('通話中に「使わない」にすると通話が続く', !voice.isClosed());
-    const local = await call(server);
-    t.ok('キーなしでも通話が始まる', local.ready);
-    local.ws.close();
-    await c.cmd('setApiKeyUse', { use: 'voice', id: added.id });
-    voice.ws.close();
-    voice = await call(server);
     const removed = await c.cmd('deleteApiKey', { id: added.id });
-    t.ok('通話中にキーを削除すると通話が続く。返りは使っていた所だけ（値なし）', !voice.isClosed() && removed.affected.some((u) => u.kind === 'voice') && !JSON.stringify(removed).includes(B));
+    t.ok('通話中にキーを削除すると通話が続く。返りは使っていた所だけ（値なし）', !voice.isClosed() && removed.affected.some((u) => u.kind === 'judge') && !JSON.stringify(removed).includes(B));
     voice.ws.close();
-    t.ok('削除した後は一覧から消え、通話は使わないに戻る', (await list()).keys.length === 1 && (await c.cmd('invoke', { op: 'voice.status' })).hasKey === false);
+    t.ok('削除した後は一覧から消える', (await list()).keys.length === 1);
     t.ok('deleteApiKey: 知らない id は断る', /登録されていません/.test((await rejects(c.cmd('deleteApiKey', { id: added.id })))?.message ?? ''));
 
     // ---- resolveApiKeyGuide

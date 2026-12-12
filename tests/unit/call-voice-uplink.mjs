@@ -133,9 +133,9 @@ export default async function (t) {
   {
     const r = rig();
     await r.connected;
-    r.state.link.o.onJson({ t: 'error', code: 'no-key', fatal: true });
-    r.state.link.o.onJson({ t: 'error', code: 'no-key', fatal: true });
-    t.ok('fatal の誤りはキーの知らせを 1 回だけ出して止まる', r.notices.length === 1 && r.notices[0] === tr('channels:call.voice.noKey') && r.state.closed);
+    r.state.link.o.onJson({ t: 'error', code: 'start', fatal: true });
+    r.state.link.o.onJson({ t: 'error', code: 'start', fatal: true });
+    t.ok('fatal の誤りは知らせを 1 回だけ出して止まる', r.notices.length === 1 && r.notices[0] === tr('channels:call.voice.failed') && r.state.closed);
   }
   {
     const r = rig();

@@ -4,7 +4,7 @@
 //   (a) 聞き取れなかった   会話の末尾の 1 行（声の吹き出しが出るはずだった場所）。別の発話の吹き出しが出ているあいだは、その吹き出しの中の 1 行。
 //                         次に話し始めたら畳む。通話を終えたら消す。時間では消さない。続けて失敗したら同じ行を「続けて N 回」に更新し、2 回目から手がかり
 //   (a) 読み上げられなかった 返事の下の一行（.vc-hint の fail）。次の発言を送ったら消える
-//   (b) 通話の状態         入力欄の下の 1 行（× つき）。状態（権限・キー・上限・始められない）は原因が解けたら、終わった理由（上限・声が聞こえず終了・つながりの切れ）は
+//   (b) 通話の状態         入力欄の下の 1 行（× つき）。状態（権限・上限・始められない）は原因が解けたら、終わった理由（上限・声が聞こえず終了・つながりの切れ）は
 //                         別の会話へ移ったら消える。どちらも × と次の通話で消える。時間では消さない
 // ホストは失敗の code（stt）だけを渡す（本文は渡さない。core/voice/session.mjs の error）。
 
@@ -15,7 +15,6 @@
  *   close（×）・start（次の通話を始めた）は、どの知らせでも消える。moved（別の会話へ移った）は終わった理由だけ
  */
 export const STATUS_NOTES = {
-  'no-key': { key: 'nokey', settings: true, tone: 'state', clears: ['fixed-settings'] },
   'daily-limit': { key: 'dailyLimit', settings: true, tone: 'state', clears: ['fixed-settings'] },
   'limit-daily': { key: 'dailyLimit', settings: true, tone: 'state', clears: ['fixed-settings'] },
   'limit-call': { key: 'callLimit', settings: true, tone: 'ended', clears: ['moved'] },
@@ -26,10 +25,6 @@ export const STATUS_NOTES = {
   // 古いモバイルのアプリ（殻のプロキシが /voice-ws を通さない。web/remote-shell.mjs の shellPassesVoice）。マイクを求める前に出す。
   // ［設定を開く］の先（設定 › 通話）にも同じ理由と直し方（スマホのアプリを更新する）が出る
   'app-update': { key: 'appUpdate', settings: true, tone: 'state', clears: [] },
-  // 中継（仮想のキー plus）の取り返せない誤り。終わった理由と同じく別の会話へ移ったら消える。入口は「アカウントを管理」（アプリの外の URL）
-  'credit_exhausted': { key: 'plusLimit', settings: false, account: true, tone: 'ended', clears: ['moved'] },
-  'not_plus': { key: 'plusAccount', settings: false, account: true, tone: 'ended', clears: ['moved'] },
-  'account_disabled': { key: 'plusAccount', settings: false, account: true, tone: 'ended', clears: ['moved'] },
   // マイクを使えなかった理由（engine.denied）
   denied: { key: 'denied', settings: true, tone: 'state', clears: ['fixed-permission'] },
   'no-device': { key: 'noDevice', settings: true, tone: 'state', clears: ['fixed-device'] },
@@ -67,7 +62,7 @@ export function createNotices(ui) {
   };
   const setStatus = (next) => {
     status = next;
-    ui.status(next ? { code: next.code, key: next.key, settings: next.settings, account: next.account === true, tone: next.tone, params: next.params } : null);
+    ui.status(next ? { code: next.code, key: next.key, settings: next.settings, tone: next.tone, params: next.params } : null);
   };
   const setTts = (on) => { if (tts === on) return; tts = on; ui.ttsFail(on); };
 

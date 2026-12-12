@@ -98,12 +98,13 @@ export function createCallVoice({ rooms, getPrefs, uiLang, phrases, usage, socke
 
   const everyone = (v, o) => { for (const m of v.members) if (!m.spkMuted) sendJson(m.ws, o); };
 
-  /** 部屋に 1 つの読み上げ。最初の bot の返事で作る */
+  /** 部屋に 1 つの読み上げ。参加時に準備する */
   function ensureSpeaker(v) {
     if (v.speaker || !v.env) return v.speaker;
     const { settings, lng } = v.env;
     const tts = clients.tts ?? createTtsClient({ config: clients, language: languageOf(settings, lng),
       onStatus: event => everyone(v, { t: 'tts-status', ...event }), model: settings.ttsModel, voice: settings.ttsVoice, now, log });
+    tts.warmup?.();
     v.rate = tts.sampleRate ?? TTS_SAMPLE_RATE;
     v.speaker = createSpeaker({
       tts, log,
@@ -237,6 +238,7 @@ export function createCallVoice({ rooms, getPrefs, uiLang, phrases, usage, socke
     v.members.add(member);
     member.started = true;
     sendJson(member.ws, { t: 'ready', rate: v.rate, limits: { callMinutes: CALL_LIMIT_MINUTES, dailyMinutes: DAILY_LIMIT_MINUTES }, ...(v.limited ? { limited: v.limited } : {}) });
+    ensureSpeaker(v);
     log('voice.call_start', { members: v.members.size });
   }
 

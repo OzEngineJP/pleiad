@@ -1,4 +1,4 @@
-// 通話の設定（prefs.json の voice。設定 › 通話）。値の検査と既定。キーは含めない（OpenRouter のキーはホストの秘密の置き場だけ。docs/specs/web.md「キー」）。
+// 通話の設定（prefs.json の voice。設定 › 通話）。値の検査と既定。
 // 設定の一覧（core/ops/settings.mjs の defineSetting）と、通話の開始（core/voice/host.mjs）が同じ normalize を通る。
 // 1 回・1 日の上限、話の区切り、割り込み、待っている間の声、マイクの処理は製品の中で決めた値に固定する（設定には出さない）。
 // 前の版の設定ファイルに残ったそれらの値は、読むときに捨てる（ファイルは壊さない・消さない）。

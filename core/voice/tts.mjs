@@ -9,7 +9,7 @@ import { DEFAULTS, TTS_VOICES } from './settings.mjs';
 
 export const TTS_SAMPLE_RATE = 24000;
 
-export function createLocalTts({ dir, fetch, log }) {
+export function createLocalTts({ dir, fetch, log, open }) {
   const root = path.join(dir, 'supertonic-3-int8');
   const file = name => path.join(root, name);
   const listeners = new Set();
@@ -36,22 +36,28 @@ export function createLocalTts({ dir, fetch, log }) {
     }
   }
 
-  return async function generate(request, signal, notify) {
+  async function prepare(notify) {
     const listener = event => notify(event);
     listeners.add(listener);
     try {
       if (progress) notify(progress);
-      loading ??= load().catch(error => { loading = null; throw error; });
-      const engine = await loading;
-      // 同じモデルへの同時実行を避ける。割り込まれた文は順番が来ても合成しない。
-      const job = queue.then(() => {
-        signal.throwIfAborted();
-        return engine.generateAsync({ ...request, onProgress: () => !signal.aborted });
-      });
-      queue = job.catch(() => {});
-      return job;
+      loading ??= Promise.resolve().then(open ?? load).catch(error => { loading = null; throw error; });
+      return await loading;
     } finally { listeners.delete(listener); }
-  };
+  }
+
+  async function generate(request, signal, notify) {
+    const engine = await prepare(notify);
+    // 同じモデルへの同時実行を避ける。割り込まれた文は順番が来ても合成しない。
+    const job = queue.then(() => {
+      signal.throwIfAborted();
+      return engine.generateAsync({ ...request, onProgress: () => !signal.aborted });
+    });
+    queue = job.catch(() => {});
+    return job;
+  }
+  generate.prepare = prepare;
+  return generate;
 }
 
 // 44.1 kHz の各サンプルを出力区間に重なる長さで加重平均し、24 kHz モノラルの s16le にする。
@@ -75,6 +81,10 @@ export function createTtsClient({ config, model = DEFAULTS.ttsModel, voice = DEF
   const sid = TTS_VOICES.indexOf(voice);
   return {
     sampleRate,
+    async warmup() {
+      // 通話は止めず、準備に失敗した場合は最初の合成時に再試行する。
+      try { await config?.generate?.prepare?.(onStatus); } catch { log('voice.tts.prepare_failed', { model }); }
+    },
     async synthesize(text, { signal, onChunk }) {
       const startedAt = now();
       let bytes = 0, firstChunkMs = null, timer, abort;

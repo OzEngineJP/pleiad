@@ -50,7 +50,7 @@ try {
   await compat.set('delegation-routing:cerebras', { key: C });
   await createSecretStore({ file: path.join(dataDir, 'voice-secrets.json'), cipher: plainCipher }).set('openrouter', { key: B });
 
-  const boot = () => startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake,codex', PLEIAD_VOICE_API: fakeOr.url,
+  const boot = () => startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake,codex', PLEIAD_OPENROUTER_API: fakeOr.url,
     PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`, FAKE_CODEX_LOG: path.join(dataDir, 'fake-codex.log') } });
   server = await boot();
   const admin = await open({ port: server.port, token: server.token });

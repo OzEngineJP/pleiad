@@ -139,7 +139,6 @@ try {
   // ---- 準備: fake のログイン・設定
   await admin.cmd('authLogin', { backend: 'fake' }).catch(() => {});
   await admin.cmd('completeSetup', { backend: 'fake' });
-  await admin.cmd('setVoiceKey', { key: KEY });
 
   // ===== Chats の会話 =====
   {
@@ -479,7 +478,6 @@ try {
     await sleep(400);
   }
   {
-    await admin.cmd('deleteVoiceKey', {});
     const { page, context } = await newPage();
     await page.locator(CHAT_CALL).click();
     await page.waitForSelector('main[data-vc-call]');

@@ -177,6 +177,7 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
     send({ t: 'ready', sttModel: sttClient.model, ttsModel: settings.ttsModel, rate: ttsClient.sampleRate ?? TTS_SAMPLE_RATE,
       turnHoldMs: TURN_HOLD_MS, bargeIn: BARGE_IN,
       limits: { callMinutes: CALL_LIMIT_MINUTES, dailyMinutes: DAILY_LIMIT_MINUTES, usedTodaySeconds: Math.round(ctx.todayCallSeconds) } });
+    ttsClient.warmup?.();
     log('voice.start', { target: target?.kind ?? null, sttModel: sttClient.model ?? null, ttsModel: settings.ttsModel });
   };
 

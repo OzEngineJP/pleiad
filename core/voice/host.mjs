@@ -35,8 +35,6 @@ const SWEEP_EVERY_MS = 24 * 60 * 60_000;
 /**
  * @param {object} d
  * @param {string} d.dataDir
- * @param {() => Promise<boolean>} [d.hasVoiceKey]  旧クライアント向けの登録状態。合成には使わない
- * @param {() => Promise<object|null>} [d.keyStorage]  キーの置き場の暗号化の状態（画面の注意の材料）
  * @param {() => Promise<object>} d.getPrefs
  * @param {() => string} d.uiLang
  * @param {(key: string, params?: object) => string} d.t
@@ -47,7 +45,7 @@ const SWEEP_EVERY_MS = 24 * 60 * 60_000;
  * @param {() => Promise<((item: { ref: string, owner: object|null }) => Promise<boolean|null>|boolean|null)|null>} [d.voicesReferenced]
  *   整理の前に 1 回呼ぶ。声の特徴のファイルがまだブロックに指されているかを答える関数を返す（true・false・分からなければ null）
  */
-export function createVoiceHost({ dataDir, summaryHost, hasVoiceKey = async () => false, keyStorage = async () => null, getPrefs, uiLang, t, resolveThread, callRooms = { get: () => null }, listBots = async () => [], onCallEnded = null, log = () => {}, fetch: fetchImpl, now = Date.now, env = process.env, voicesReferenced = null, clients = {} }) {
+export function createVoiceHost({ dataDir, summaryHost, getPrefs, uiLang, t, resolveThread, callRooms = { get: () => null }, listBots = async () => [], onCallEnded = null, log = () => {}, fetch: fetchImpl, now = Date.now, env = process.env, voicesReferenced = null, clients = {} }) {
   const usage = createVoiceUsage({ file: path.join(dataDir, 'voice-usage.json'), now });
   const sessions = new Set();
   const sockets = new Map();  // 通話・ノートテイカー・チャンネルの通話の声 -> その接続（終了時に閉じる）
@@ -231,12 +229,10 @@ export function createVoiceHost({ dataDir, summaryHost, hasVoiceKey = async () =
     onEvent,
     /** チャンネルの通話の部屋の出来事（core/call/room.mjs の onChange）。出た人の声の接続を閉じ、部屋の終わりでスレッドを区切る */
     onCallRoomChange: (change) => callVoice.onRoomChange(change),
-    /** 設定 › 通話に出す状態。キーそのものは返さない */
+    /** 設定 › 通話に出す状態。 */
     async status() {
-      const [hasKey, storage, today] = await Promise.all([hasVoiceKey().catch(() => false), keyStorage().catch(() => null), usage.today()]);
+      const today = await usage.today();
       return {
-        hasKey,
-        storage: storage ? { encrypted: storage.encrypted, backend: storage.backend, ...(storage.reason ? { reason: storage.reason } : {}) } : null,
         today: { callSeconds: Math.round(today.callSeconds) },
         active: sessions.size,
       };

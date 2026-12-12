@@ -573,7 +573,7 @@
         "rebindConfirm": "This rebuilds this PC's key. Devices connected through your own relay server will need to be paired again.",
         "rebindYes": "Rebuild",
         "hostLimit": "This account has reached its limit",
-        "autoNotice": "Pleiad Plus will be used for automatic delegation and voice calls",
+        "autoNotice": "Pleiad Plus will be used for automatic delegation",
         "syncSwitch": "Sync settings and Pleiad skills",
         "syncWhat": "What's synced",
         "syncWhatItem": {
@@ -4596,8 +4596,8 @@
     "howToFix": "How to fix",
     "deferred": {
       "title": "Moving the API keys is on hold",
-      "locked": "The old encrypted keys can't be read in this launch. Open Pleiad in a launch that can decrypt (the desktop app) to move them. Until then, voice calls, delegation and connections keep using their current keys.",
-      "other": "The old key storage can't be read, so moving the keys is on hold. Until then, voice calls, delegation and connections keep using their current keys."
+      "locked": "The old encrypted keys can't be read in this launch. Open Pleiad in a launch that can decrypt (the desktop app) to move them. Until then, delegation and connections keep using their current keys.",
+      "other": "The old key storage can't be read, so moving the keys is on hold. Until then, delegation and connections keep using their current keys."
     },
     "deferredInUse": "Moving the keys is on hold, so the current key is still in use (Settings › Secrets and variables)",
     "deferredShort": "Moving the keys is on hold (Settings › Secrets and variables)",
@@ -4662,7 +4662,6 @@
       "none": "Not used anywhere",
       "aria": "Where {{name}} is used",
       "endpoint": "{{agent}} connection \"{{name}}\"",
-      "voice": "Voice calls",
       "judge": "Automatic delegate selection",
       "computer": "wait_until questions",
       "more": "{{count}} more",
@@ -4671,7 +4670,6 @@
     },
     "effect": {
       "endpoint": "Conversations that use it must choose again",
-      "voice": "Voice calls stop working",
       "computer": "wait_until stops asking and waits by screen changes only",
       "judge": "No longer used for automatic delegate selection"
     },
@@ -4745,7 +4743,7 @@
       "ownAria": "Another key",
       "ownCaption": "It is registered in Secrets and variables as a separate key.",
       "keyRequired": "Enter the other key",
-      "registersOpenrouter": "Registered in Secrets and variables, so voice calls and delegation can choose it too.",
+      "registersOpenrouter": "Registered in Secrets and variables, so delegation can choose it too.",
       "registersNamed": "Registered in Secrets and variables under this connection's name."
     }
   },
@@ -5693,7 +5691,6 @@
       "denied": "Microphone not allowed ·",
       "noDevice": "No microphone found ·",
       "busy": "Microphone in use by another app ·",
-      "nokey": "Calls need an OpenRouter key ·",
       "dailyLimit": "Today's call limit reached ·",
       "callLimit": "The call reached its length limit and ended ·",
       "idle": "The call ended after a long time without hearing anyone",
@@ -5712,9 +5709,7 @@
       "sentOnLeave": "When the call ended, the words still waiting to be sent went to the conversation you were speaking in",
       "start": "Could not start the call ·",
       "startTimeout": "The call did not get ready in time",
-      "appUpdate": "This phone's Pleiad app is too old to make calls ·",
-      "plusLimit": "You've reached this month's Pleiad Plus limit, so the call can't start.",
-      "plusAccount": "This account can't use the official relay"
+      "appUpdate": "This phone's Pleiad app is too old to make calls ·"
     },
     "settings": {
       "loadFailed": "Could not load: {{error}}",

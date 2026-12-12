@@ -82,7 +82,10 @@ export default async function (t) {
 
   try {
     // ---- 入る: 部屋の席（call.join の id）と人（uid）が合う接続だけ
-    const cv = make();
+    let prepared = 0;
+    const run = (...args) => generate(...args, api.url);
+    run.prepare = async () => { prepared++; throw new Error('offline'); };
+    const cv = make({ generate: run });
     const a = fakeWs(), b = fakeWs(), intruder = fakeWs(), lost = fakeWs();
     cv.connect(a, { uid: 'ua', invoke: invokeFor('ua') });
     cv.connect(b, { uid: 'ub', invoke: invokeFor('ub') });
@@ -93,6 +96,7 @@ export default async function (t) {
     intruder.hello({ kind: 'call', channelId: CH, peer: 'pa' });
     lost.hello({ kind: 'call', channelId: CH, peer: 'no-such-seat' });
     await Promise.all([ready(a), ready(b), ready(intruder), ready(lost)]);
+    t.ok('同じ部屋で初回参加時だけ準備し、失敗しても通話できる', prepared === 1);
     const ra = a.json.find((m) => m.t === 'ready');
     t.ok('入る: 2 人とも ready（再生レート 24000・上限は 1 回 30 分・1 日 120 分）',
       ra?.rate === 24000 && ra.limits.callMinutes === CALL_LIMIT_MINUTES && ra.limits.dailyMinutes === DAILY_LIMIT_MINUTES && !('limited' in ra) && b.json.some((m) => m.t === 'ready'));

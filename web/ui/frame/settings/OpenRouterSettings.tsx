@@ -6,11 +6,11 @@ import { el } from '../../../dom.mjs';
 import { openExternalLink } from '../../../link-open.mjs';
 import type { Translate } from '../types';
 
-type Source = ReturnType<typeof createDeviceSettings>['voice' | 'computer'];
+type Source = ReturnType<typeof createDeviceSettings>['computer'];
 type Keys = Awaited<ReturnType<Source['listKeys']>>;
 const preserveFocus = keepFocus as unknown as (root: HTMLElement, wanted: string) => () => void;
 
-export function useDeviceSettingsPage<T>(source: Source, load: () => Promise<T>, enabled = true) {
+export function useDeviceSettingsPage<T>(source: Pick<Source, 'onChange'>, load: () => Promise<T>, enabled = true) {
   const revision = useRef(0);
   // 開いている間の区切り。閉じた・source が替わった後に届いた結果は出さない
   const epoch = useRef(0);
@@ -32,9 +32,7 @@ export function useDeviceSettingsPage<T>(source: Source, load: () => Promise<T>,
   useEffect(() => {
     if (!enabled) return;
     void refresh();
-    const unsubscribe = source.onChange(event => {
-      if ('read' in source || !event || ['apiKeysChanged', 'plusStatus'].includes(event.type)) void refresh();
-    });
+    const unsubscribe = source.onChange(() => { void refresh(); });
     return () => { epoch.current++; revision.current++; unsubscribe(); };
   }, [source, enabled, refresh]);
   return { value, refresh };

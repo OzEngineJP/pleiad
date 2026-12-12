@@ -42,15 +42,8 @@ export default async function (t) {
     // ---- ホストが対応していることと、キー
     t.ok('ready: この PC の画面には voice: 1（通話に対応）を伝える', c.ready.voice === 1);
     const s0 = await c.cmd('invoke', { op: 'voice.status' });
-    t.ok('voice.status: キーは未登録・今日の使用は 0・設定は既定（キーそのものの欄は無い）', s0.hasKey === false && s0.today.callSeconds === 0 && s0.settings.ttsVoice === 'M2' && s0.active === 0 && !JSON.stringify(s0).includes('key"'));
+    t.ok('voice.status: キー・料金の欄なし・今日の使用は 0・設定は既定（キーそのものの欄は無い）', Object.keys(s0).sort().join() === 'active,settings,today' && s0.today.callSeconds === 0 && s0.settings.ttsVoice === 'M2' && s0.active === 0 && !JSON.stringify(s0).includes('key"'));
 
-    const bad = await c.cmd('setVoiceKey', { key: 'bad key' }).catch((e) => e);
-    t.ok('setVoiceKey: 形が正しくないキー（空白を含む）は断る', bad instanceof Error && /キー/.test(bad.message), bad.message);
-    const set = await c.cmd('setVoiceKey', { key: KEY });
-    t.ok('setVoiceKey: 登録できる。返りにキーは無く、登録済みだけ。外部へ確認しない', set.hasKey === true && !set.check && api.records.key === 0 && !JSON.stringify(set).includes(KEY));
-    const stored = await fs.readFile(path.join(dataDir, 'voice-secrets.json'), 'utf8');
-    t.ok('キーは voice-secrets.json（権限を絞った別の置き場）にだけある。prefs.json・usage には無い', (stored.includes(KEY) || stored.includes('"enc"')) && !(await fs.readFile(path.join(dataDir, 'prefs.json'), 'utf8').catch(() => '')).includes(KEY));
-    t.ok('voice.status: 登録済みになる。キーは返さない', (await c.cmd('invoke', { op: 'voice.status' })).hasKey === true && !JSON.stringify(await c.cmd('invoke', { op: 'voice.status' })).includes(KEY));
 
     // ---- 設定（settings.set の voice）
     const set1 = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ttsVoice: 'F1' } } });
@@ -134,8 +127,6 @@ export default async function (t) {
     t.ok('終えたら active は 0。字数は計上しない', after.active === 0 && !('sttSeconds' in after.today) && !('ttsChars' in after.today), JSON.stringify(after.today));
 
     // ---- 削除
-    const del = await c.cmd('deleteVoiceKey', {});
-    t.ok('deleteVoiceKey: 消えると登録なしに戻る。キーは返らない', del.hasKey === false && !JSON.stringify(del).includes(KEY));
     const nokey = await voiceSocket({ port: server.port, token: server.token });
     nokey.send({ t: 'hello', target: { kind: 'chat', sessionId: null } });
     await waitFor(() => nokey.json.some(m => m.t === 'ready'));

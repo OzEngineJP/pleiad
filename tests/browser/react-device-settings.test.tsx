@@ -35,7 +35,7 @@ test('device settings read on entry and preserve resident, appearance, computer 
     if (name === 'setRemoteResident') return { resident: { ...resident, ...args } };
     if (name === 'setPref' && args.key === 'computerUse') return { computerUse: args.value };
     if (name === 'invoke' && args.op === 'voice.status') return {
-      settings: normalizeVoiceSettings({}), today: { callSeconds: 0, ttsChars: 0 },
+      settings: normalizeVoiceSettings({}), today: { callSeconds: 0 },
     };
     if (name === 'invoke' && args.op === 'apiKeys.list') return { keys: [] };
     return {};

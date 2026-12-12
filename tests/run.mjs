@@ -60,7 +60,7 @@ const SUITES = [
   './unit/plus-billing-passthrough.mjs',
   // Plus のモデルの口の一時的な失敗（429・502・503）を中継がやり直す（core/backends/pleiad-agent-retry.mjs）
   './unit/pleiad-agent-retry.mjs',
-  // Plus の操作（plus.status・voice.status・delegation.routing）: agent には uid・メールを出さない
+  // Plus の操作（plus.status・delegation.routing）: agent には uid・メールを出さない
   './unit/plus-ops-identity.mjs',
   // 設定 › Pleiad Plus（web/plus-settings-source.mjs と React の設定ページ）: 状態ごとの行とボタン・メニューの出し入れ（DOM の代役）
   './unit/plus-settings.mjs',
@@ -612,7 +612,7 @@ const SUITES = [
   './unit/server-api-keys.mjs',
   // 仮想のキー「Pleiad Plus」: 選べる使い道・useEndpoint の表・秘密に書かない・ログインの自動選択・credit_exhausted
   './unit/api-keys-plus.mjs',
-  // 組織の作業場所の仮想のキー「Pleiad Plus」: judge・computer・voice は券で /v2/proxy、個人は /v1 のまま、失敗は個人へ落とさない
+  // 組織の作業場所の仮想のキー「Pleiad Plus」: judge・computer は券で /v2/proxy、個人は /v1 のまま、失敗は個人へ落とさない
   './unit/api-keys-plus-workspace.mjs',
   './unit/plus-billing-unavailable.mjs',
   // 設定 › 委譲「委譲先の自動選択に使うキー」が返す形（via・hasKey・keyRef・plus の状態。値・トークンは出さない）
