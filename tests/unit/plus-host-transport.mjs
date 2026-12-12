@@ -740,6 +740,21 @@ scenario('the host list can be read again and listened to; windows share it with
 
 // ---- 一度も起動していないクラウド（Plus の一覧に無い）。Pleiad Agent はクラウドのホストにしか入っていないので、
 // 起動できるアカウントには、止まっているクラウドとして見せる（PC があっても、土台はクラウド）
+scenario('members never request billing and personal credit balance includes purchases without waking the cloud', async t => {
+  const { transport, requests } = fixture(t, { hosts: [], account: { ...basicAccount, cloudEnabled: true },
+    send({ path }) {
+      if (path === '/session/billing/personal') return json({ credits: { remaining: 13_990_000, used: 1_000_000, creditsPerUsd: 2 } });
+    } });
+  await transport.connect();
+  assert.equal(await transport.readCredits(team.id), null);
+  assert.equal(await transport.readCredits(personal.id), null);
+  assert.equal(requests.some(r => r.path.includes('/billing/')), false);
+  await transport.connect({ tenantId: personal.id });
+  assert.deepEqual(await transport.readCredits(personal.id), { remaining: 13_990_000, used: 1_000_000, creditsPerUsd: 2 });
+  assert.equal(requests.some(r => r.path.startsWith('/v1/')), false);
+  assert.equal(requests.some(r => r.path.endsWith('/wake')), false);
+});
+
 const freshCloud = 'cloud:new';
 
 scenario('a never-started cloud is offered as stopped, without asking Plus for it, and waking it creates the real host', async t => {
@@ -755,7 +770,9 @@ scenario('a never-started cloud is offered as stopped, without asking Plus for i
   assert.equal(transport.status.host.id, freshCloud);
   assert.deepEqual(transport.status.hosts.map(host => [host.id, host.kind]), [[freshCloud, 'cloud']]);
   assert.equal(requests.some(request => request.path === '/session/cloud-host/team'), false);
-  await transport.wakeCloud();
+  const waking = transport.wakeCloud();
+  assert.equal(transport.status.host.id, freshCloud);
+  await waking;
   assert.equal(transport.status.host.id, cloud.id, 'waking creates the cloud and connects to the real host');
 });
 

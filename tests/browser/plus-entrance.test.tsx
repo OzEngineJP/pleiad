@@ -17,7 +17,7 @@ test('each entrance kind shows the old screen wording; the login button and the 
     [{ kind: 'login', login }, 'Pleiad Plus にログイン', { button: true, back: false }],
     [{ kind: 'expired', login }, 'セッションの期限が切れました。もう一度ログインしてください。', { button: true, back: false }],
     [{ kind: 'join', login }, '組織のシングルサインオンでログイン', { button: true, back: false }],
-    [{ kind: 'inviteOnly' }, 'Pleiad Plus は招待制です', { button: false, back: false }],
+    [{ kind: 'inviteOnly' }, 'Pleiad Plus に申し込むと、ブラウザー版を使えます。', { button: false, back: false }],
     [{ kind: 'seatLimit', login }, '組織の席が埋まっています。組織の管理者に連絡してください。', { button: true, back: false }],
     [{ kind: 'failed', login }, 'ログインを完了できませんでした。もう一度お試しください。', { button: true, back: false }],
     [{ kind: 'mismatch', login, back: true }, 'デスクトップで使っているアカウントでログインしてください。', { button: true, back: true }],
@@ -33,6 +33,18 @@ test('each entrance kind shows the old screen wording; the login button and the 
     expect(Boolean(screen.queryByRole('button'))).toBe(shown.button);
     expect(Boolean(screen.queryByRole('link'))).toBe(shown.back);
     if (shown.back) expect(screen.getByRole('link').getAttribute('href')).toBe('/');
+    view.unmount();
+  }
+});
+
+test('expired contracts offer resumption and logout, while first-time visitors can subscribe', () => {
+  for (const kind of ['ended', 'inviteOnly'] as const) {
+    const logout = vi.fn(async () => {});
+    const view = render(<PlusEntrance screen={{ kind, plans: '/billing/plans', logout }} translate={translate} />);
+    expect(screen.getAllByRole('button').map(button => button.textContent))
+      .toEqual([kind === 'ended' ? ja.plusEntrance.resume : ja.plusEntrance.subscribe, ja.plusEntrance.logout]);
+    fireEvent.click(screen.getByRole('button', { name: ja.plusEntrance.logout }));
+    expect(logout).toHaveBeenCalledOnce();
     view.unmount();
   }
 });
@@ -59,7 +71,7 @@ test('mountPlusEntrance overlays the body, hides the rest while open, and a new 
   expect(document.documentElement.classList.contains('plus-entrance-open')).toBe(true);
   expect(host.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe('読み込み中…');
   show({ kind: 'inviteOnly' });
-  expect(host.textContent).toContain('Pleiad Plus は招待制です');
+  expect(host.textContent).toContain('Pleiad Plus に申し込むと、ブラウザー版を使えます。');
   expect(host.querySelector('[role="status"]')?.getAttribute('aria-label')).toBeNull();
   show(null);
   expect(host.hidden).toBe(true);

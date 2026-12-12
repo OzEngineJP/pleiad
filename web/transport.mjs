@@ -94,6 +94,7 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
   async function request(path, { body, csrf, signal, quiet } = {}) {
     const response = await send(path, {
       credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
+      ...(path === '/session' && { headers: { 'X-Pleiad-Personal-Access': '1' } }),
       ...(csrf && { method: 'POST', headers: { 'X-CSRF-Token': csrf,
         ...(body !== undefined && { 'Content-Type': 'application/json' }) }, body: JSON.stringify(body) }),
     });
@@ -127,7 +128,7 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
         const raw = JSON.parse(workspaceStorage()?.getItem(PLUS_WORKSPACE_KEY) ?? 'null');
         if (raw && raw.uid === uid && typeof raw.tenantId === 'string') savedWorkspace = raw.tenantId;
       } catch {}
-      if (requested && !account.tenants.some(item => item.id === requested.toLowerCase())) {
+      if (requested && account.personalAccess?.mode !== 'blocked' && !account.tenants.some(item => item.id === requested.toLowerCase())) {
         throw Object.assign(new Error('Plus workspace not found'), { code: 'FORBIDDEN', status: 403, reason: 'workspace_not_found' });
       }
       const tenant = (requested ? account.tenants.find(item => item.id === requested.toLowerCase()) : null)

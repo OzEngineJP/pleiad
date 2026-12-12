@@ -1,5 +1,6 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 接続の表示・通知・承認・枠（frame）を作り、ページと設定を登録する。
 // 元の client.mjs（分ける前）の L499–548 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
+import { setPersonalAccess, personalAccess } from '../plus-personal-access.mjs';
 import { createMountedApprovals } from '../conversation-presentation.mjs';
 import { getSelfPerson, mountConnectionNotice } from '../generated/react.mjs';
 import { createSettingsOperations } from '../settings-operations.mjs';
@@ -144,9 +145,12 @@ export function wireFrame() {
     loadPlusNavigation: desktopHost() ? () => app.requestHost('plusSettingsLink', { section: 'navigation' }) : undefined });
   registerWorkspacePages(app.uiStore, t, app.plusBrowser ? async () => {
     const { createPlusWorkspaceReader, deletionScheduled } = await import('../generated/workspace.mjs');
-    return createWorkspaceDataTransport({ plus: createPlusWorkspaceReader(app.plusBrowser, { readOnly: await deletionScheduled(app.plusBrowser) }) });
+    return createWorkspaceDataTransport({ plus: createPlusWorkspaceReader(app.plusBrowser, {
+      readOnly: await deletionScheduled(app.plusBrowser) || personalAccess()?.readOnly,
+      personalCleanup: personalAccess()?.readOnly,
+    }) });
   } : undefined);
-  mountStorageBanner(app.$('storageBannerHost'), app.uiStore);
+  if (!app.plusBrowser) mountStorageBanner(app.$('storageBannerHost'), app.uiStore);
   app.unregisterPlusBrowserSettings = app.plusBrowser ? registerPlusBrowserSettings(app.frame.openPlusBrowserSettings)
     : desktopHost() ? registerPlusBrowserSettings(async (section, kind, tenantId) => {
       const theme = document.documentElement.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
@@ -166,7 +170,19 @@ export function wireFrame() {
 export function enterPlus() {
   let show;
   return createPlusEntrance({ plusBrowser: app.plusBrowser, location, history, fetch: globalThis.fetch.bind(globalThis),
-    present: screen => { if (screen || show) (show ??= mountPlusEntrance({ translate: t }))(screen); } }).enter();
+    present: screen => { if (screen || show) (show ??= mountPlusEntrance({ translate: t }))(screen); } }).enter().then(session => {
+    setPersonalAccess(session);
+    // A stopped disk has no local WebSocket snapshot. Start the sidebar with an empty local list.
+    if (personalAccess()?.readOnly) {
+      const stop = app.plusHost.subscribeStatus(status => {
+        if (!status.readOnly) return;
+        stop();
+        app.side.render([]);
+      });
+    }
+    mountStorageBanner(app.$('storageBannerHost'), app.uiStore);
+    return session;
+  });
 }
 
 /**

@@ -312,6 +312,25 @@ export default async function(t) {
     assert.equal(ui.hidden(), false);
     t.ok('ほかのホストの会話では使用量の札と明細を隠し、手元の会話に戻ると出す', true);
 
+    const lateBalance = deferred();
+    ui.show({ backend: 'current', credits: { key: 'old', balance: () => lateBalance.promise, cost: async () => 1 } });
+    ui.show({ backend: 'current', credits: { key: 'new', balance: async () => ({ remaining: 5_740_000, used: 1_260_000, creditsPerUsd: 3 }), cost: async () => 0.01 } });
+    ui.open();
+    lateBalance.resolve({ remaining: 7_000_000, used: 0 });
+    await tick();
+    assert.ok(chip.textContent.includes(tr('usage.header.remaining', { amount: '5.74' })));
+    assert.equal(ui.currentPercent(), 18);
+    assert.ok(pop.textContent.includes(tr('usage.header.conversationCost', { amount: '0.03' })));
+    assert.equal(sections().length, 1);
+    ui.show({ backend: 'current', credits: { key: 'legacy', balance: async () => ({ remaining: 13_999_999, used: 0 }), cost: async () => 1 } });
+    await tick();
+    assert.ok(chip.textContent.includes('13.99'));
+    assert.ok(pop.textContent.includes(tr('usage.header.costUnknown')));
+    ui.show({ hidden: true });
+    await tick();
+    assert.equal(ui.hidden(), true);
+    t.ok('クレジットは前の会話の遅い応答で上書きせず、残高と会話の目安だけを出す', true);
+
     const view = { left: 0, top: 0, right: 1280, bottom: 900 };
     assert.deepEqual(usagePopBounds({ left: 648, top: 780 }, { left: 292, right: 806, top: 0 }, view),
       { left: 458, width: 340, bottom: 774, maxHeight: 560 });

@@ -23,6 +23,8 @@ asarUnpack:
 directories:
   output: dist-desktop
 files:
+  - LICENSE
+  - NOTICE
   - desktop/**
   - "!desktop/computer/mac/**"
   - core/**

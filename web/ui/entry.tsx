@@ -130,7 +130,7 @@ import type { PlusEntrance } from './workspace-pages/tree/PlaceDialogs';
 import { openExternalLink } from '../link-open.mjs';
 import { setShownOnChange } from './shown-state.mjs';
 import { sectionUrls } from './frame/settings/plus-page';
-import { StorageBanner } from './storage/StorageBanner';
+import { PersonalBanner, StorageBanner } from './storage/StorageBanner';
 import { createStorageOpener, createWorkspaceSettingsOpener } from './storage/open-storage';
 
 export function mountVoiceControls(...args: Parameters<typeof presentVoiceControls> extends [unknown, ...infer Args] ? Args : never) {
@@ -995,7 +995,7 @@ function ChatStorageBanner({ store }: { store: Store }) {
   // 読めなければ帯は出ない
   const client = useWorkspaceClient(store);
   const open = useMemo(() => createStorageOpener(store, notify), [store]);
-  return <StorageBanner client={client} enabled={Boolean(client)} openStorage={open} />;
+  return <><PersonalBanner /><StorageBanner client={client} enabled={Boolean(client)} openStorage={open} /></>;
 }
 
 /** チャットの画面の上（頭の行の下）の、保存容量の帯。ページの画面と同じ使用量を読む */

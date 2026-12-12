@@ -49,9 +49,9 @@ addEventListener('pagehide', event => {
   app.resumeStrip.dispose(); app.resume.dispose(); app.childSubagents.dispose();
   app.hostTree.dispose(); app.notificationNavigation.dispose();
   app.unregisterPlusBrowserSettings?.();
-  unsubscribeVoice?.(); unsubscribeHost(); app.composerWait.unwatchConnect(); plusLink?.dispose();
+  unsubscribeVoice?.(); unsubscribeHost(); unsubscribeCloud?.(); app.composerWait.unwatchConnect(); plusLink?.dispose();
 });
-wireLists();
+const unsubscribeCloud = wireLists();
 
 // ---------------------------------------------------------------- 接続
 
