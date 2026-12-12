@@ -9,6 +9,7 @@ import { reading, speechParts } from './reading.mjs';
 import { DEFAULTS, TTS_VOICES } from './settings.mjs';
 
 export const TTS_SAMPLE_RATE = 24000;
+const SYNTHESIS_TIMEOUT_MS = 30_000; // 合成が応答しないときに、通話がその文を待ち続けるのを防ぐ
 
 export function createLocalTts({ dir, fetch, log, open }) {
   const root = path.join(dir, 'supertonic-3-int8');
@@ -99,7 +100,7 @@ export function createTtsClient({ config, model = DEFAULTS.ttsModel, voice = DEF
           joined.addEventListener('abort', abort, { once: true });
         });
         // 初回のダウンロードは model-download の停滞時間で判定する。
-        const arm = () => { timer = setTimeout(() => controller.abort(), 30000); timer.unref?.(); };
+        const arm = () => { timer = setTimeout(() => controller.abort(), SYNTHESIS_TIMEOUT_MS); timer.unref?.(); };
         const emit = chunk => {
           if (!chunk.length) return;
           firstChunkMs ??= now() - startedAt;
