@@ -220,7 +220,7 @@ export const CallEvent = obj({ kind: lit('event'), event: z.union([
 const tab = z.enum(['transcript', 'chat', 'people']).nullable();
 const mode = z.enum(['full', 'mini']);
 const windowRef = { windowId: id, callId: id };
-const tile = obj({ id, ...face, media, talking: bool, streamKey: id.nullable() });
+const tile = obj({ id, uid, ...face, media, talking: bool, streamKey: id.nullable() }); // uid: 自分・オーナーは null
 const chatRow = obj({ id, at: n, author: person, text: z.string() });
 const view = {
   callId: id, revision: n, mode, startedAt: n, self: id, tiles: tile.array(), sharing,
@@ -357,8 +357,8 @@ const responses = {
 const exampleView = {
   callId, revision: 1, mode: 'full', startedAt, self: connection.self, sharing: null,
   tiles: [
-    { id: connection.self, name: me.name, avatarVersion: null, media: devices, talking: false, streamKey: null },
-    { id: remote.id, name: other.name, avatarVersion: 1, media: devices, talking: true, streamKey: null },
+    { id: connection.self, uid: null, name: me.name, avatarVersion: null, media: devices, talking: false, streamKey: null },
+    { id: remote.id, uid: other.uid, name: other.name, avatarVersion: 1, media: devices, talking: true, streamKey: null },
   ],
   label: incoming.label, transcription: caption, rows: [row], chatRows: [], people: [me, other],
   rings: [], bots: [], permissions: { chat: true, invite: true, bots: true }, tab: 'transcript',

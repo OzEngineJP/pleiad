@@ -158,7 +158,7 @@ function People({ view, dispatch, hostId }: { view: View; dispatch: Dispatch; ho
           {tiles.map(tile => {
             const self = tile.id === view.self;
             const mute = !tile.media.audio;
-            return <Row key={tile.id} face={<TileAv view={view} tile={tile} />} name={tile.name}
+            return <Row key={tile.id} face={<TileAv tile={tile} />} name={tile.name}
               sub={self ? t('channels:call.you') : undefined}>
               <span className="cv-pst">{mute
                 ? <span role="img" aria-label={t('channels:call.v2.tile.muted')}><Icon name="micOff" /></span>

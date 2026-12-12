@@ -212,6 +212,8 @@ async function controllerTests(t) {
   await ui.dispatch(fixtures.action);
   t.ok('再送でマイクが戻らず再生も増えない', latest.tiles[0].media.audio && players.length === 1
     && local.sent.filter(s => s.op === 'call.state').length === 2);
+  const seats = [[view.self, null], ...responses['call.join'].peers.map(peer => [peer.id, peer.uid])];
+  t.ok('枠には席の uid をそのまま入れ、自分は null', JSON.stringify(latest.tiles.map(({ id, uid }) => [id, uid])) === JSON.stringify(seats));
   await act('retry', 'person-2');
   await act('cancel', { hostId, ringId });
   t.ok('再呼出と取消は今の回だけ', local.sent.some(s => s.op === 'call.invite' && s.args.callId === callId)

@@ -109,20 +109,15 @@ export function botReason(reason: string | undefined) {
   }
 }
 
-/** 枠（tile）の人を名簿（people）から引く。枠は uid を持たないので、名前と画像の版で突き合わせる */
-export function tileUid(view: View, tile: Tile): string | null | undefined {
-  if (tile.id === view.self) return null;
-  return view.people.find(person => person.uid !== null && person.name === tile.name && person.avatarVersion === tile.avatarVersion)?.uid ?? undefined;
-}
-
-export function TileAv({ view, tile }: { view: View; tile: Tile }) {
-  return <PersonAv uid={tileUid(view, tile)} name={tile.name} avatarVersion={tile.avatarVersion} />;
+/** 枠（tile）の人の顔。誰かは枠の uid で決める（自分・オーナーは null） */
+export function TileAv({ tile }: { tile: Tile }) {
+  return <PersonAv uid={tile.uid} name={tile.name} avatarVersion={tile.avatarVersion} />;
 }
 
 /** 重なった顔（参加中の人） */
 export function Stack({ view, limit = 3 }: { view: View; limit?: number }) {
   return <span className="cv-stack" aria-hidden="true">
-    {view.tiles.slice(0, limit).map(tile => <TileAv key={tile.id} view={view} tile={tile} />)}
+    {view.tiles.slice(0, limit).map(tile => <TileAv key={tile.id} tile={tile} />)}
   </span>;
 }
 

@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { Ring, View } from '../../web/call/contract';
 import { CallCard, CallScreen, HostUpdateNotice, IncomingCard, IncomingCards, shownRows, type CallWindowProps } from '../../web/ui/call';
+import { setSelfPerson } from '../../web/ui/parts/PersonFace';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
 
 // jsdom では i18n.mjs が辞書のファイルを読めないので、日本語の辞書を直接入れた i18next で引く（react-git-pull-requests と同じ形）
@@ -36,6 +37,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  act(() => setSelfPerson({}));
 });
 
 /** つなぐ側と同じ形: subscribe で View を受けて描き、押されたことは dispatch へ */
@@ -64,7 +66,7 @@ function sent(fakes: Fakes) {
 
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 const tile = (id: string, name: string, extra: Partial<View['tiles'][number]> = {}): View['tiles'][number] => ({
-  id, name, avatarVersion: null, media: { audio: true, camera: false, screen: false }, talking: false, streamKey: null, ...extra,
+  id, uid: null, name, avatarVersion: null, media: { audio: true, camera: false, screen: false }, talking: false, streamKey: null, ...extra,
 });
 const row = (id: string, rev: number, phase: 'partial' | 'final', text: string, at = 2000): Rows[number] => ({
   id, rev, at, phase, text, speaker: { kind: 'person', id: 'person-2', name: 'Sam', avatarVersion: 1 },
@@ -123,6 +125,19 @@ test('マイク・カメラが切れているときは、押すとオンにす�
   expect(sent(fakes)).toEqual([['mic', true], ['camera', false]]);
   // 自分の枠は「マイク オフ」の印
   expect(within(screen.getByRole('group', { name: 'あなた' })).getByRole('img', { name: 'マイク オフ' })).toBeTruthy();
+});
+
+test('同じ名前・同じ画像の版の人が 2 人いても、舞台の枠と参加者の行には、それぞれの uid の顔が出る', () => {
+  act(() => setSelfPerson({ uid: 'owner', name: 'Alex', url: (uid, version) => `/avatar/${uid}?v=${version}` }));
+  mount({
+    tab: 'people',
+    tiles: [fixtures.view.tiles[0], tile('peer-2', 'Sam', { uid: 'person-2', avatarVersion: 1 }), tile('peer-3', 'Sam', { uid: 'person-3', avatarVersion: 1 })],
+    people: [...fixtures.view.people, { uid: 'person-3', name: 'Sam', avatarVersion: 1 }],
+  });
+  const faces = (root: Element) => [...root.querySelectorAll('img')].map(img => img.getAttribute('src'));
+  const twins = ['/avatar/person-2?v=1', '/avatar/person-3?v=1'];
+  expect(screen.getAllByRole('group', { name: 'Sam' }).flatMap(faces)).toEqual(twins);
+  expect(faces(screen.getByRole('complementary', { name: '通話のパネル' }))).toEqual(twins);
 });
 
 test('3 つのタブ: 帯の右のボタンで開け閉めし、パネルのタブで切り替える（選んでいるタブは送らない）', () => {
@@ -269,7 +284,7 @@ test('映像: カメラの枠は stream から引いた流れを video に入れ
   const camera = { id: 'camera-stream' } as unknown as MediaStream;
   const stream = vi.fn((key: string, kind: 'camera' | 'screen') => (key === 'stream-2' && kind === 'camera' ? camera : null));
   mount({
-    tiles: [fixtures.view.tiles[0], tile('peer-2', 'Sam', { avatarVersion: 1, media: { audio: true, camera: true, screen: false }, streamKey: 'stream-2' })],
+    tiles: [fixtures.view.tiles[0], tile('peer-2', 'Sam', { uid: 'person-2', avatarVersion: 1, media: { audio: true, camera: true, screen: false }, streamKey: 'stream-2' })],
   }, { stream });
   const sam = screen.getByRole('group', { name: 'Sam' });
   const video = sam.querySelector('video') as HTMLVideoElement & { srcObject: unknown };
@@ -286,7 +301,7 @@ test('共有: ほかの人の共有は大きな枠に出し、自分の共有ボ
   const stream = vi.fn((_key: string, kind: 'camera' | 'screen') => (kind === 'screen' ? screenStream : null));
   const { fakes, update } = mount({
     sharing: 'peer-2',
-    tiles: [fixtures.view.tiles[0], tile('peer-2', 'Sam', { avatarVersion: 1, media: { audio: true, camera: false, screen: true }, streamKey: 'stream-2' })],
+    tiles: [fixtures.view.tiles[0], tile('peer-2', 'Sam', { uid: 'person-2', avatarVersion: 1, media: { audio: true, camera: false, screen: true }, streamKey: 'stream-2' })],
   }, { stream });
   const shared = screen.getByRole('group', { name: 'Sam の画面' });
   expect((shared.querySelector('video') as HTMLVideoElement & { srcObject: unknown }).srcObject).toBe(screenStream);
