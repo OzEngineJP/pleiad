@@ -45,6 +45,8 @@
 .cv-rec circle{fill:currentColor}
 .cv-rec[data-off]{color:var(--ink-weak)}
 .cv-rec[data-off] svg{color:var(--ink-weak)}
+.cv-rec[data-wait] svg{animation:cv-recw var(--dur-pulse) var(--ease-organic) infinite alternate}
+@keyframes cv-recw{from{opacity:.3}}
 
 /* 呼び出し中の顔の波紋 */
 .cv-ring{position:relative;display:inline-grid;place-items:center;border-radius:50%}
@@ -154,6 +156,10 @@
 .cv-ts svg.i{width:15px;height:15px}
 .cv-ts[data-lv]{opacity:0;transition:opacity var(--dur-fast) ease}
 .cv-tile[data-talk] .cv-ts[data-lv]{opacity:1}
+.cv-ts[data-think] svg{width:16px;height:16px;overflow:visible}
+.cv-ts[data-think] circle:first-child{fill:none;stroke:currentColor;stroke-width:1.5;opacity:.4}
+.cv-ts[data-think] circle:last-child{fill:var(--ink-blue);transform-box:view-box;transform-origin:center;animation:cv-think var(--dur-spin) linear infinite}
+@keyframes cv-think{to{transform:rotate(360deg)}}
 .cv-tl{font-size:var(--fs-ui);font-weight:600;color:var(--ink-weak)}
 .cv-tile[data-wait] .cv-tc{gap:max(16px,11cqh)}
 .cv-tile[data-wait=ringing] .cv-tc .cv-av{opacity:.62}
@@ -238,6 +244,7 @@
 .cv-txr[data-partial] .cv-txt{color:var(--ink-weak)}
 .cv-band{display:block;width:12%;height:11px;margin-block:6px;border-radius:var(--r-pill);background:linear-gradient(90deg,var(--surface-2) 40%,var(--surface-3) 50%,var(--surface-2) 60%) 0 0/300% 100% no-repeat;animation:title-think var(--dur-glint) var(--ease-organic) infinite}
 .cv-txr .cv-band{width:34%}
+.cv-note>.cv-band{width:10em;max-width:100%;height:1em;margin-block:.3em}
 .cv-latest{position:absolute;left:50%;bottom:14px;gap:6px;height:30px;padding:0 12px;border-radius:var(--r-pill);background:var(--surface-paper);color:var(--ink);box-shadow:0 4px 14px var(--shadow);font-size:var(--fs-ui);font-weight:600;transform:translateX(-50%);animation:cv-fade var(--dur) var(--ease-out) both}
 .cv-latest svg.i{width:14px;height:14px}
 .cv-latest:hover{background:var(--surface-sel)}
@@ -363,7 +370,7 @@
 .cv-old{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-meta);color:var(--ink-weak)}
 
 @media (prefers-reduced-motion:reduce){
-  .cv-lvl rect,.cv-ring::before,.cv-ring::after,.cv-band,.cv-tile[data-talk] .cv-tc>.cv-av{animation:none}
+  .cv-lvl rect,.cv-ring::before,.cv-ring::after,.cv-band,.cv-tile[data-talk] .cv-tc>.cv-av,.cv-rec[data-wait] svg,.cv-ts[data-think] circle{animation:none}
   .cv-lvl rect{transform:scaleY(.7)}
   .cv-lvl rect:nth-child(2){transform:scaleY(1)}
   .cv-lvl rect:nth-child(3){transform:scaleY(.5)}

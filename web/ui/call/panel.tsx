@@ -38,8 +38,9 @@ function Transcript({ view }: { view: View }) {
       setFollow(node.scrollHeight - node.scrollTop - node.clientHeight < NEAR_BOTTOM);
     }}>
       {note && <p className="cv-note" role="status">{note}</p>}
-      {status === 'starting' && !rows.length && <p className="cv-note" role="status">
-        <span className="cv-band" aria-hidden="true" />{t('channels:call.v2.transcript.startingNote')}</p>}
+      {/* 準備の間は字を出さず、空の案内の 1 行が出る場所に、同じ大きさの光る帯だけを置く。言葉は読み上げにだけ */}
+      {status === 'starting' && !rows.length && <p className="cv-note" role="status"
+        aria-label={t('channels:call.v2.transcript.startingNote')}><span className="cv-band" aria-hidden="true" /></p>}
       {!rows.length && (status === 'active' || status === 'partial') && <p className="cv-note">{t('channels:call.v2.transcript.empty')}</p>}
       <div className="cv-txl" role="log" aria-label={t('channels:call.v2.tab.transcript')}>
         {rows.map(row => <div key={row.id} className="cv-txr" data-partial={row.phase === 'partial' ? '' : undefined}>

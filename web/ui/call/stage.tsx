@@ -23,9 +23,16 @@ function cameraOf(tile: Tile, stream?: StreamSource) {
 
 type Status = { label: string; wait?: 'ringing' | 'noAnswer' };
 
+/** 右上の印のうち、bot が考えている間の印。字は出さず、縁を点が 1 つ回る（声の会話の「考え中」と同じ形）。言葉は読み上げにだけ */
+function Thinking({ label }: { label: string }) {
+  return <span className="cv-ts" data-think="" role="status" aria-label={label}>
+    <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" /><circle cx="8" cy="2" r="2" /></svg>
+  </span>;
+}
+
 /** 1 つの枠の外側（名前の札・右上の印・話している青枠） */
-function Frame({ kind, self, talk, mute, status, name, float, style, children }: {
-  kind?: 'bot'; self?: boolean; talk: boolean; mute: boolean; status?: Status; name: string; float?: boolean;
+function Frame({ kind, self, talk, mute, status, think, name, float, style, children }: {
+  kind?: 'bot'; self?: boolean; talk: boolean; mute: boolean; status?: Status; think?: string; name: string; float?: boolean;
   style?: CSSProperties; children: ReactNode;
 }) {
   return <div className="cv-tile" role="group" aria-label={status ? `${name} ${status.label}` : name} style={style}
@@ -33,7 +40,7 @@ function Frame({ kind, self, talk, mute, status, name, float, style, children }:
     data-wait={status?.wait} data-float={float ? '' : undefined}>
     {children}
     <span className="cv-tn"><span>{name}</span>{status && <span className="cv-tn-st">{status.label}</span>}</span>
-    {!status?.wait && (mute
+    {think ? <Thinking label={think} /> : !status?.wait && (mute
       ? <span className="cv-ts" role="img" aria-label={t('channels:call.v2.tile.muted')}><Icon name="micOff" /></span>
       : <span className="cv-ts" data-lv="" aria-hidden="true"><Level /></span>)}
   </div>;
@@ -52,15 +59,10 @@ export function PersonTile({ view, tile, stream, float, style }: {
 }
 
 export function BotTile({ bot, style }: { bot: View['bots'][number]; style?: CSSProperties }) {
-  const label = {
-    listening: undefined,
-    thinking: t('channels:call.v2.bot.thinking'),
-    speaking: undefined,
-    // 理由があれば理由の 1 行（bot の行と同じ訳語）、無ければ「応答できません」
-    error: bot.reason ? botReason(bot.reason) : t('channels:call.v2.bot.error'),
-  }[bot.status];
+  // 声が出せないときだけ、理由の 1 行（bot の行と同じ訳語）を名前の札に出す。無ければ「応答できません」
+  const label = bot.status === 'error' ? (bot.reason ? botReason(bot.reason) : t('channels:call.v2.bot.error')) : undefined;
   return <Frame kind="bot" talk={bot.status === 'speaking'} mute={false} name={bot.name}
-    status={label ? { label } : undefined} style={style}>
+    status={label ? { label } : undefined} think={bot.status === 'thinking' ? t('channels:call.v2.bot.thinking') : undefined} style={style}>
     <div className="cv-tc"><BotAv name={bot.name} /></div>
   </Frame>;
 }

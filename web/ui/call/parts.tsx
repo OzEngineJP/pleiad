@@ -146,8 +146,11 @@ export function Rec({ view }: { view: View }) {
     error: t('channels:call.v2.transcription.error'),
   }[status];
   const live = status === 'active' || status === 'partial';
-  return <span className="cv-rec" data-off={live ? undefined : ''} role="status">
-    <svg viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="4" /></svg>{text}
+  // 準備の間は字を出さず、点だけが明滅する。点は書き起こし中と同じ先頭に置くので、始まっても帯がずれない。言葉は読み上げにだけ
+  const starting = status === 'starting';
+  return <span className="cv-rec" data-off={live ? undefined : ''} data-wait={starting ? '' : undefined}
+    role="status" aria-label={starting ? text : undefined}>
+    <svg viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="4" /></svg>{starting ? null : text}
   </span>;
 }
 

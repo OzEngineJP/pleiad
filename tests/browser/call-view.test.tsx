@@ -246,7 +246,10 @@ test('舞台: bot（考え中）・呼び出し中・応答なしの枠。応答
     tab: null, rings,
     bots: [inCall('thinking')],
   });
-  expect(screen.getByRole('group', { name: 'Helper 考え中' })).toBeTruthy();
+  // 考え中は字を出さず、右上の回る点の印。言葉は印の読み上げ名にだけ
+  const helper = screen.getByRole('group', { name: 'Helper' });
+  expect(helper.textContent).not.toContain('考え中');
+  expect(within(helper).getByRole('status', { name: '考え中' }).hasAttribute('data-think')).toBe(true);
   expect(screen.getByRole('group', { name: 'Kai 呼び出し中' }).getAttribute('data-wait')).toBe('ringing');
   const missed = screen.getByRole('group', { name: 'Mio 応答なし' });
   fireEvent.click(within(missed).getByRole('button', { name: 'もう一度呼ぶ' }));
@@ -321,6 +324,30 @@ test('書き起こしの行: 同じ id は rev の大きい 1 行。空の確定
   const caps = screen.getByRole('log', { name: '書き起こし' });
   expect(caps.textContent).not.toContain('えーと');
   expect(within(caps).getByRole('img', { name: '話し始めました' })).toBeTruthy();
+});
+
+test('書き起こしの準備の間は字を出さない。帯の左は点だけ、パネルは空の案内の場所に光る帯だけで、言葉は読み上げ名にだけ', () => {
+  const { update } = mount({ transcription: { status: 'starting', activePeerIds: [] }, rows: [] });
+  const win = screen.getByRole('region', { name: 'Example の通話' });
+  expect(win.textContent).not.toContain('書き起こしの準備中');
+  expect(win.textContent).not.toContain('書き起こしを準備しています');
+  const bar = screen.getByRole('toolbar', { name: '通話の操作' });
+  const rec = within(bar).getByRole('status', { name: '書き起こしの準備中' });
+  expect(rec.hasAttribute('data-wait')).toBe(true);
+  expect(rec.textContent).toBe('');
+  const dot = rec.querySelector('svg');
+  expect(dot).toBeTruthy();
+  const note = screen.getByRole('status', { name: '書き起こしを準備しています' });
+  expect(note.textContent).toBe('');
+  expect(note.querySelector('.cv-band')).toBeTruthy();
+  // 始まったら、同じ点の後ろに「書き起こし中」、同じ場所に空の案内の 1 行
+  update({ transcription: { status: 'active', activePeerIds: ['peer-1'] }, rows: [] });
+  const live = within(bar).getByRole('status');
+  expect(live.textContent).toBe('書き起こし中');
+  expect(live.hasAttribute('aria-label')).toBe(false);
+  expect(live.firstElementChild?.tagName.toLowerCase()).toBe('svg');
+  expect(screen.queryByRole('status', { name: '書き起こしを準備しています' })).toBeNull();
+  expect(screen.getByText('話すとここに書き起こしが出ます').className).toBe(note.className);
 });
 
 test('書き起こしの状態: 止まっている・始められない・一部だけのときは、パネルに案内を出す', () => {
