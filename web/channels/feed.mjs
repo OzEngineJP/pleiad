@@ -27,7 +27,7 @@ import { createFeedSkills } from './feed-skills.mjs';
 import { feedDraftKey } from './ch-attach-model.mjs';
 import { openEmojiPicker } from '../emoji-picker.mjs';
 import { headingButton } from './routine-entry.mjs';
-import { shownBot } from './plain-bot.mjs';
+import { botFromDm, shownBot } from './plain-bot.mjs';
 import { notify } from '../file-actions.mjs';
 import { creationDefaults } from '../new-item-defaults.mjs';
 import { postMenu, postFixes, setupPostMenu, menuPoint } from './post-menu.mjs';
@@ -292,11 +292,11 @@ export function createFeed(host) {
     title.dataset.channel = S.id;
     const dmBot = ch.kind === 'dm' ? S.bots.get(ch.botId) : null;
     if (dmBot || ch.kind === 'direct') {
-      const nm = el(dmBot ? 'button' : 'span', 'ch-nm');
+      const canOpenBot = dmBot && !dmBot.dmOnly;
+      const nm = el(canOpenBot ? 'button' : 'span', 'ch-nm');
       const face = dmBot ? botIcon(dmBot, 'ch-hash') : personFace({ uid: ch.peerUid, name: ch.name, className: 'ch-av you' });
       nm.append(face, document.createTextNode(ch.name));
-      if (dmBot) {
-        // bot の DM だけ、名前から bot のページを開ける
+      if (canOpenBot) {
         nm.type = 'button';
         nm.title = t('channels:side.openBot');
         nm.onclick = () => (host.navigateHere ?? host.navigate)({ kind: 'bot', id: dmBot.id });
@@ -413,6 +413,7 @@ export function createFeed(host) {
       ]);
       if (seq !== S.seq) return;
       S.channel = channel;
+      if (channel.kind === 'dm' && channel.botId && !S.bots.has(channel.botId)) S.bots.set(channel.botId, botFromDm(channel));
       if (page) takeFeed(page);
       else { S.posts = []; S.index = new Map(); S.summaries = {}; S.threads = {}; S.nextBefore = null; S.feedThrough = null; }
       S.ready = true;

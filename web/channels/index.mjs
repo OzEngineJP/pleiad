@@ -134,6 +134,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   // W1 脇（タブはこの一覧の後で作るので、関数で渡す）
   const sidebar = createSidebar(host, () => tabs);
   parts.push(sidebar);
+  host.reloadSidebar = sidebar.reloadSoon;
 
   // C2 チャンネルの通話（頭の電話・流れの先頭の行・脇の印と札。流れが host.channelCall を差し込むので、流れの前に作る）
   host.channelCall = createChannelCall(host);
@@ -520,6 +521,7 @@ export function mountClientChannels(ports) {
   const channelsUi = setupChannels({
     openTocSheet, createTocRowsPresentation, renderOutbox,
     botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, createBotPage, createDeleteConfirmation, createThreadComposer, initialTab: initialNativeRoute?.area,
+    conversationOnly: () => runtime.conversationOnly,
     localHost: () => ({ id: 'local', name: remoteHostDisplay(window.plyRemote, runtime.hostCaps?.hostName) }),
     remoteHosts: () => state.work?.remoteHosts ?? null,
     plusHost,

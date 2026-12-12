@@ -862,10 +862,13 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const t = now();
       // 作った人（人が作ったときだけ。uid が分からなければ書かない = オーナー）
       const createdBy = humanUid(stampAuthor(author));
+      // 共有ホストでは、参加者にいないメンバーには自分で作ったチャンネルも見えない。
+      const people = workspaceId && createdBy && createdBy !== hostUid()
+        ? [{ uid: createdBy, addedBy: createdBy, addedAt: t }] : null;
       const id = newId('channel', t);
       // 新しいチャンネルは空の組（状態なしとアーカイブだけ）から始める。前の版のワークスペースの組は見せない
       await store.updateStatusSets((cur) => ({ ...cur, sets: { ...cur.sets, [id]: [] } }));
-      return saveChannel({ id, kind: 'channel', name: n, purpose, cwd: checkCwd(cwd), members: ids, memo: '', ...(workspaceId ? { workspaceId } : {}), ...(createdBy ? { createdBy } : {}), createdAt: t, lastPostAt: t });
+      return saveChannel({ id, kind: 'channel', name: n, purpose, cwd: checkCwd(cwd), members: ids, memo: '', ...(workspaceId ? { workspaceId } : {}), ...(createdBy ? { createdBy } : {}), ...(people ? { people } : {}), createdAt: t, lastPostAt: t });
     },
     async createDm({ bot }) {
       if (!bot?.id) throw invalid('bot is required');
@@ -873,7 +876,9 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (existing) return existing.name === bot.name ? existing : saveChannel({ ...existing, name: bot.name });
       const t = now();
       // 持ち主は bot の持ち主を控える（読むときは bot に従うので、控えは古い版が開いたときの手掛かり）
-      return saveChannel({ id: isId(bot.dmChannelId, 'channel') ? bot.dmChannelId : newId('channel', t), kind: 'dm', name: bot.name, purpose: '', cwd: null, members: [bot.id], memo: '', botId: bot.id, ...(bot.workspaceId ? { workspaceId: bot.workspaceId } : {}), createdAt: t, lastPostAt: t });
+      return saveChannel({ id: isId(bot.dmChannelId, 'channel') ? bot.dmChannelId : newId('channel', t), kind: 'dm', name: bot.name, purpose: '', cwd: null, members: [bot.id], memo: '', botId: bot.id,
+        ...(bot.workspaceId && bot.dmCreatorUid ? { createdBy: bot.dmCreatorUid } : {}),
+        ...(bot.workspaceId ? { workspaceId: bot.workspaceId } : {}), createdAt: t, lastPostAt: t });
     },
     async update({ channelId, name, purpose, cwd, members, memo, notify, people }, author) {
       const channel = await need(channelId);

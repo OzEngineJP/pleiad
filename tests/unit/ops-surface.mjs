@@ -341,6 +341,7 @@ export default async function (t) {
       getPost: async () => ({ id: 'p_000000000aaaaaa', threadId: null, text: 'こんにちは' }),
       threads: { get: async () => ({ sessions: { b_1: 's1' } }) },
     },
+    botEnablement: { load: async () => ({ enabled: true }) },
     bots: { get: async ({ botId }) => ({ id: botId, name: 'Owl', icon: '🦉', pulse: { on: false, everyMin: 10, backend: '', model: '', channelId: '' } }), overview: async ({ botId } = {}) => [{ id: botId ?? 'b_1', name: 'Owl', icon: '🦉', persona: '', backend: 'fake', model: '', effort: '', mode: 'default',
       folders: [], sendToOthers: true, pulse: { on: false, everyMin: 10, backend: '', model: '', channelId: '' }, dmChannelId: 'c_1', dmSessionId: null, createdAt: 0, updatedAt: 0,
       state: 'idle', ...secret }] },   // S2

@@ -66,7 +66,7 @@ const CONVERSATION_COMMANDS = new Set([
 
 // The operations (`invoke`) a 'conversation' connection may call (docs/specs/remote-relay.md, stage 2 B1-5): the
 // channels, the person's own notifications and the call signals. Each op still narrows to that workspace and, for a
-// member, to the channels the person is in (core/ops/workspace-scope.mjs). Left out: making or changing channels,
+// member, to the channels the person is in (core/ops/workspace-scope.mjs). Left out: changing existing channels,
 // a bot's raw prompts (deliveries), moving threads between channels, and anything outside these groups.
 export const CONVERSATION_INVOKE_OPS = new Set([
   'channels.list', 'channels.direct', 'channels.get', 'channels.read', 'channels.threads', 'channels.search',
@@ -110,7 +110,13 @@ export function browserAccess(scope, { cloudTenantId = null } = {}) {
 
 // The session a browser command touches. null: none (host-wide). undefined: refused.
 // 'conversation' connections have no generic operation or host-management surface.
-export function browserCommandTarget(command, args, access = 'conversation') {
+export function browserCommandTarget(command, args, access = 'conversation', scope = null) {
+  if (command === 'invoke' && ['channels.create', 'bots.create', 'bots.enabled'].includes(args?.op)) {
+    const claimed = claimedWorkspace(args?.args);
+    if (scope && claimed !== undefined && claimed !== browserWorkspaceKey(scope)) return undefined;
+    if (access !== 'remote' && (scope?.workspaceKind !== 'organization' || !scope.tenantId)) return undefined;
+    if (access !== 'remote') return args?.args?.sessionId ?? null;
+  }
   if (WORKSPACE_COMMANDS.has(command)) return args?.sourceSessionId ?? args?.sessionId ?? null;
   if (access === 'remote') {
     const inner = command === 'invoke' ? args?.args : args;
