@@ -1,13 +1,16 @@
 // 会話を開く速さの純粋な部分。
 //   - 窓（末尾の発言だけ）の切り方・提示の本文の印・遡り（older）・窓の差分。つないだ結果は全量と同じ。古い相手とは今までの形でやりとりする
-//   - 画面の描き方: 末尾を先に描き、手前を idle に足す（splitFirstPaint・backfillChunk ほか。vm で client.mjs から切り出して動かす）
+//   - 画面で末尾を先に描き、手前の発言へ移動する。
 // サーバーを起動して量と本文の取り方を確かめる試験は tests/unit/server-history-window.mjs。ブラウザーでの位置のずれは tests/browser/history-window.cjs
-import vm from "node:vm";
-import { readFileSync } from "node:fs";
-import { cutFunction, readClientAndLiveTurn, historyPaneStateDecl, bindHistoryState } from "../lib/cut-source.mjs";
-import { buildItems, inlineAttachments } from "../../web/timeline.mjs";
+import { createClientWorkSupport } from "../../web/work-side.mjs";
+import { conversationView } from "../lib/conversation-page.mjs";
+import { withReactHistory } from "../lib/history-react.mjs";
+import { createMainConversationSelection } from "../../web/ui/data/conversation-writes.mjs";
+import { createSessionLoads } from "../../web/session-stream.mjs";
+import { createSessionStore } from "../../web/session-store.mjs";
+import { buildItems } from "../../web/timeline.mjs";
 import {
-  serveHistory, serveFrom, serveOlder, joinReply, joinOlder, syncRequest, windowStart, presentBaseFor, stubPresent, messageSig, anchorSig, presentSig, subagentCalls, subagentToolSet,
+  readHistoryUpdate, serveHistory, serveFrom, serveOlder, joinReply, joinOlder, syncRequest, windowStart, presentBaseFor, stubPresent, messageSig, anchorSig, presentSig, subagentCalls, subagentToolSet,
   WINDOW_MESSAGES, WINDOW_BYTES, LAZY_MIN,
 } from "../../web/history-sync.mjs";
 
@@ -219,161 +222,158 @@ export default async function (t) {
   const anchoredItems = buildItems(anchored.messages.slice(300), anchored.presents.slice(anchoredStart), 300, anchoredStart);
   t.ok("窓の提示: 結び付き先が窓の手前の提示は、窓の中では結び付かない提示（anchorMi = -1）として出る", anchoredItems.filter(it => it.kind === "present" && it.p.by === "human").every(it => it.anchorMi === -1 || it.anchorMi >= 300));
 
-  // ---------------------------------------------------------------- 画面の描き方（vm で client.mjs と history-pane.mjs から切り出す）
-  const source = readClientAndLiveTurn();   // 履歴の面は web/history-pane.mjs の createHistoryPane の中（-4）
-  const cut = name => {
-    const body = cutFunction(source, name);
-    if (!body) throw new Error(`client.mjs・history-pane.mjs に ${name} が無い`);
-    return body;
-  };
-  const constant = name => { const m = new RegExp(`const ${name} = \\d+;`).exec(source); if (!m) throw new Error(`client.mjs・history-pane.mjs に ${name} が無い`); return m[0]; };
-
-  // 役割: systemHistoryNode の種類と historyRole が揃っている（行を作らずに続きの見出しの判定をするため）
-  const systemKinds = new Set([...cut("systemHistoryNode").matchAll(/m\.kind === '(\w+)'/g)].map(m => m[1]));
-  const roleKinds = new Set([...cut("historyRole").matchAll(/m\.kind === '(\w+)'/g)].map(m => m[1]));
-  t.ok("historyRole: systemHistoryNode が扱う発言の種類（kind）をすべて扱う", [...systemKinds].every(k => roleKinds.has(k)) && roleKinds.size === systemKinds.size, `${[...systemKinds].join()} / ${[...roleKinds].join()}`);
-  t.ok("historyRole: internalTaskNotice も扱う", /internalTaskNotice/.test(cut("systemHistoryNode")) && /internalTaskNotice/.test(cut("historyRole")));
-
-  /** 手前を足す仕事の身代わりの画面。paintHistory は呼ばれた範囲を記録する */
-  const screen = (messages, presents = [], extra = {}, msPerItem = 12) => {
-    const painted = [], idle = [], calls = { compactions: 0, junctions: 0, heights: 0, older: 0, sync: 0 };
-    let clock = 0;
-    const state = { current: "s", base: 0, presentBase: 0, messages, presents, loadingSession: false, busy: false, ...extra };
-    const context = vm.createContext({
-      state, buildItems, inlineAttachments, child: null,
-      thread: { querySelector: () => null }, log: { scrollTop: 0, scrollHeight: 100, style: {} },
-      atBottom: () => true, holdReading: () => () => {},
-      paintHistory: (_k, _r, older) => { painted.push({ ...older.range, prevRole: older.prevRole, before: context.paintBefore }); clock += msPerItem * (older.range.to - older.range.from); return []; },
-      syncEdit: () => { calls.sync++; }, paintCompactions: () => { calls.compactions++; }, placeJunctions: () => { calls.junctions++; },
-      prepareHistoryHeights: () => { calls.heights++; }, maybeLoadOlder: () => { calls.older++; },
-      // createHistoryPane が主の会話から受ける値（hooks）
-      currentSession: () => state.current, isBusy: () => state.busy, isLoadingSession: () => state.loadingSession,
-      requestAnimationFrame: fn => fn(),
-      requestIdleCallback: fn => { idle.push(fn); return idle.length; }, cancelIdleCallback: id => { idle[id - 1] = null; },
-      performance: { now: () => clock }, Date, Infinity,
+  await withReactHistory(async () => {
+    const messages = conversation(160).map(({ role, text, uuid, at }) => ({ role, text, uuid, at }));
+    const requests = [];
+    const store = createSessionStore({ cmd: async (op, args, options) => {
+      requests.push({ op, args, options });
+      return args.older ? serveOlder({ messages }, args.older, true)
+        : serveHistory({ messages, presents: [] }, args);
+    } });
+    let compactions = 0, junctions = 0, current = 'target';
+    const { view, thread, pane } = conversationView('main', {
+      loadOlderHistory: store.loadOlderHistory, currentSession: () => current,
+      present: () => document.createElement('div'),
+      paintCompactions: () => compactions++, placeJunctions: () => junctions++,
     });
-    // 履歴の面の持ち物（messages・base ほかと backfill・paintBefore）は宣言ごと vm へ入れ、state の同名の項目をつなぐ
-    vm.runInContext(historyPaneStateDecl(), context);
-    bindHistoryState(state, context);
-    vm.runInContext([
-      constant("FIRST_PAINT_ROWS"), constant("BACKFILL_MIN"), constant("BACKFILL_MS"),
-      ...["itemsOf", "historyRole", "roleBefore", "paintedAt", "paintedFloor", "splitFirstPaint", "backfillChunk", "scheduleBackfill", "stopBackfillTimer", "stepBackfill", "finishBackfill", "cancelBackfill", "flushBackfill"].map(cut),
-      "this.api = { historyRole, roleBefore, paintedAt, paintedFloor, splitFirstPaint, backfillChunk, stepBackfill, cancelBackfill, flushBackfill, scheduleBackfill, get backfill() { return backfill; }, set backfill(v) { backfill = v; } };",
-    ].join("\n"), context);
-    /** idle の仕事を 1 つずつ空にする（上限つき）。走らせた回数を返す */
-    const drain = (limit = 200) => { let n = 0; while (idle.length && n < limit) { const fn = idle.shift(); if (fn) { fn({ timeRemaining: () => 50 }); n++; } } return n; };
-    return { state, api: context.api, painted, idle, calls, drain };
-  };
-
-  const roles = [["command", "user"], ["shell", "user"], ["compactSummary", null], ["interrupt", null], ["teammate", null], ["interruptionNote", null], ["modelSwitch", null], ["channelEvent", null], ["contextNote", null]];
-  const probe = screen(conversation(4));
-  t.ok("historyRole: コマンドと ! は人の行・ほかのシステム側の行は役割なし・ふつうの発言は role",
-    roles.every(([kind, role]) => probe.api.historyRole({ kind, role: "assistant" }) === role)
-    && probe.api.historyRole({ internalTaskNotice: true, role: "user" }) === null && probe.api.historyRole({ role: "user" }) === "user" && probe.api.historyRole({ role: "assistant" }) === "assistant");
-  const mixed = buildItems([{ role: "user", text: "a", at: at(1) }, { kind: "interrupt", role: "user", at: at(2) }, { role: "assistant", text: "b", at: at(3) }], []);
-  t.ok("roleBefore: 直前の発言の役割（先頭は null・システム側の行は null）", probe.api.roleBefore(mixed, 0) === null && probe.api.roleBefore(mixed, 1) === "user" && probe.api.roleBefore(mixed, 2) === null);
-
-  // 分けない: 短い会話・手前が少ない会話
-  t.ok("分け方: 短い会話（手前が BACKFILL_MIN 未満）は分けない（null）", screen(conversation(20)).api.splitFirstPaint() === null && screen(conversation(27)).api.splitFirstPaint() === null);
-
-  // 分ける: 末尾の FIRST_PAINT_ROWS 件の発言が先、手前が仕事になる
-  const s = screen(conversation(120), [], {});
-  const split = s.api.splitFirstPaint();
-  const firstEnd = split.job.end;
-  const msgsIn = (items, from, to) => items.slice(from, to).filter(it => it.kind === "msg").length;
-  t.ok("分け方: 末尾の 16 件の発言が先に描く範囲で、残りが手前の仕事", split && msgsIn(split.job.items, split.tail.range.from, split.tail.range.to) === 16 && split.tail.range.to === split.job.items.length && split.job.end === split.tail.range.from);
-  t.ok("分け方: 先に描く範囲の直前の役割（続きの見出しの判定）を渡す", split.tail.prevRole === s.api.roleBefore(split.job.items, split.tail.range.from));
-  s.api.backfill = split.job;
-  const floor = s.api.paintedFloor();
-  t.ok("描いた一番上の発言: 仕事の間は通し番号と時刻が先の範囲の最初の発言（区切り・分岐点はこれより手前に置かない）",
-    floor.mi === split.job.items[split.job.end].mi && floor.at === Date.parse(split.job.items[split.job.end].m.at));
-
-  // 記録に時刻を持たない発言が窓や仕事の頭になっても、区切りの置き場所の基準は決まる（NaN にならない）
-  const noHead = conversation(120).map((m, i) => i < 3 ? { ...m, at: undefined } : m);
-  const headless = screen(noHead, [], { base: 40 });
-  t.ok("描いた一番上の発言（窓の会話）: 頭に時刻が無ければ、以降で最初に時刻を持つ発言の時刻を使う",
-    headless.api.paintedFloor().mi === 40 && headless.api.paintedFloor().at === Date.parse(at(3)) && headless.api.paintedAt(40) === Date.parse(at(3)) && headless.api.paintedAt(43) === Date.parse(at(3)));
-  const noTimes = screen(conversation(10).map(m => ({ ...m, at: undefined })), [], { base: 40 });
-  t.ok("描いた一番上の発言: 時刻を持つ発言が 1 つも無ければ NaN（区切りの基準が無いので、全部描く）", Number.isNaN(noTimes.api.paintedFloor().at) && noTimes.api.paintedFloor().mi === 40);
-  const sparse = screen(conversation(120).map((m, i) => i < 100 ? { ...m, at: undefined } : m), [], { base: 40 });
-  const headlessSplit = sparse.api.splitFirstPaint();
-  sparse.api.backfill = headlessSplit.job;
-  t.ok("描いた一番上の発言（仕事の間）: 仕事の頭の発言に時刻が無くても、その手前の区切りの基準が決まる",
-    headlessSplit && Number.isFinite(sparse.api.paintedFloor().at) && sparse.api.paintedFloor().mi === headlessSplit.job.floorMi);
-
-  // 手前を足し切る
-  s.api.scheduleBackfill(split.job);
-  const runs = s.drain();
-  const ranges = s.painted;
-  t.ok("手前の足し方: idle の仕事を繰り返すと、先の範囲の手前から 0 まで隙間なく重ならずに描く", runs >= 2 && ranges[0].to === firstEnd && ranges.every((r, i) => i === 0 || r.to === ranges[i - 1].from) && ranges.at(-1).from === 0, `${runs} 回`);
-  t.ok("手前の足し方: 描き終えたら仕事は無くなり、区切り・分岐点を置き、実寸の確定と手前の読み足しを再開する",
-    s.api.backfill === null && s.calls.compactions === 1 && s.calls.junctions === 1 && s.calls.heights === 1 && s.calls.older === 1 && s.api.paintedFloor() === null);
-  t.ok("手前の足し方: 1 回の範囲は、かかった時間に合わせて変わる（12ms/件の遅い端末では最初の 8 件から 2 件へ小さくなる）",
-    ranges[0].to - ranges[0].from === 8 && ranges[1].to - ranges[1].from === 2 && ranges.length >= 10);
-  const quick = screen(conversation(400), [], {}, 0.05);
-  const quickSplit = quick.api.splitFirstPaint();
-  quick.api.backfill = quickSplit.job;
-  quick.api.scheduleBackfill(quickSplit.job);
-  quick.drain();
-  t.ok("手前の足し方: 速い端末では 1 回の範囲が大きくなる（上限 48 件）",
-    quick.painted[1].to - quick.painted[1].from > 8 && quick.painted.every(r => r.to - r.from <= 48) && quick.painted.at(-1).from === 0);
-  t.ok("手前の足し方: 各回の直前の役割（prevRole）は、その手前の発言の役割と同じ", ranges.every(r => r.prevRole === s.api.roleBefore(split.job.items, r.from)));
-
-  // 提示は結び付く発言の直後に並ぶので、切れ目は提示の手前にならない
-  const msgs = conversation(120);
-  const attachments = [20, 40, 60, 80, 100].map((k, i) => ({ kind: "image", by: "human", path: `/tmp/${i}.png`, messageId: msgs[k].uuid, at: at(k + 0.5), dataUri: "data:image/png;base64,AAAA" }));
-  const a = screen(msgs, attachments);
-  const aSplit = a.api.splitFirstPaint();
-  a.api.backfill = aSplit.job;
-  a.api.scheduleBackfill(aSplit.job);
-  a.drain();
-  const anchoredAtCut = a.painted.every(r => !(aSplit.job.items[r.from]?.kind === "present" && aSplit.job.items[r.from].anchorMi >= 0));
-  t.ok("手前の足し方: 結び付いた提示は発言から離れない（範囲の最初が結び付いた提示にならない）・全体は隙間なし", anchoredAtCut && a.painted.at(-1).from === 0 && a.painted.every((r, i) => i === 0 || r.to === a.painted[i - 1].from));
-
-  // 途中でやめる・今すぐ全部描く・会話が替わる
-  const c = screen(conversation(120));
-  const cSplit = c.api.splitFirstPaint();
-  c.api.backfill = cSplit.job;
-  c.api.scheduleBackfill(cSplit.job);
-  c.drain(1);
-  const after1 = c.painted.length;
-  c.api.cancelBackfill();
-  c.drain();
-  t.ok("やめる: 仕事が無くなり、予約した idle も外れて、それ以上描かない（終わりの後始末も走らない）", c.api.backfill === null && c.painted.length === after1 && c.calls.compactions === 0);
-  const f = screen(conversation(120));
-  const fSplit = f.api.splitFirstPaint();
-  f.api.backfill = fSplit.job;
-  f.api.scheduleBackfill(fSplit.job);
-  f.drain(1);
-  f.api.flushBackfill();
-  t.ok("今すぐ全部: 残りを 1 回で 0 まで描き、終わりの後始末が 1 回だけ走る（idle の予約は外れる）",
-    f.api.backfill === null && f.painted.at(-1).from === 0 && f.calls.compactions === 1 && f.calls.junctions === 1 && (f.drain(), f.calls.compactions === 1));
-  t.ok("今すぐ全部: 仕事が無ければ何もしない", (() => { const g = screen(conversation(120)); g.api.flushBackfill(); return g.painted.length === 0 && g.calls.compactions === 0; })());
-  const h = screen(conversation(120));
-  const hSplit = h.api.splitFirstPaint();
-  h.api.backfill = hSplit.job;
-  h.api.scheduleBackfill(hSplit.job);
-  h.state.current = "別の会話";
-  h.drain();
-  t.ok("会話が替わったら、その仕事は何も描かずにやめる", h.api.backfill === null && h.painted.length === 0 && h.calls.compactions === 0);
-  const w = screen(conversation(120), [], { base: 40, presentBase: 3 });
-  const wSplit = w.api.splitFirstPaint();
-  t.ok("窓の会話（base > 0）: 仕事の項目は通し番号で、一番上の描いた発言は base 以上", wSplit.job.items[0].mi === 40 && wSplit.job.floorMi >= 40);
-
-  // ---------------------------------------------------------------- 画面の配線（ソースの形）
-  t.ok("配線: 会話を開く読み込み（loadAndPaint の窓・枝の切り替え・遡り）は bulk を付け、syncHistory と全量の読み込みには付けない",
-    /\{ window: true, bulk: true, open: true, current:/.test(cut("loadAndPaint")) && /bulk: true/.test(cut("changeBranch")) && /loadOlderHistory:.*bulk: true/.test(readFileSync(new URL("../../web/session-store.mjs", import.meta.url), "utf8"))
-    && !/bulk/.test(cut("syncHistory")));
-  t.ok("配線: 窓の頼みは lazy・lazyInput・lazySummary・tail・tailBytes を添える。遡りは older を頼み、lazy・lazyInput・lazySummary を添える",
-    /lazy: true, lazyInput: true, lazySummary: true, tail: open \? OPEN_MESSAGES : WINDOW_MESSAGES, tailBytes: WINDOW_BYTES/.test(readFileSync(new URL("../../web/session-store.mjs", import.meta.url), "utf8"))
-    && /loadOlderHistory:.*lazy: true, lazyInput: true, lazySummary: true, older/.test(readFileSync(new URL("../../web/session-store.mjs", import.meta.url), "utf8")));
-  t.ok("配線: 手前の発言が要る操作（遡り・目次・会話の中の検索）は、描いていない手前を先に描き切る", /flushBackfill\(\)/.test(cut("loadOlder")) && /flushBackfill\(\)/.test(cut("loadAllOlder")) && /view\.jumpTo\(/.test(cut("revealMessage")) && /flushBackfill\(\)/.test(cut("jumpTo")));
-  t.ok("配線: 会話を描き直す・替えるときは手前の仕事を捨てる", /cancelBackfill\(\)/.test(cut("clearThread")));
-  t.ok("配線: 手前の読み足しは、手前を足している間は始めない", /backfill/.test(cut("maybeLoadOlder")));
-  t.ok("配線: 遡りの照合は anchorSig で、検索からの移動（revealMessage）は届かせたい発言を reach で添える（1 回で届く）",
-    /check: anchorSig\(/.test(cut("loadOlder")) && /reach/.test(cut("loadOlder")) && /view\.jumpTo\(/.test(cut("revealMessage")) && /loadOlder\(\{ reach: uuid \}\)/.test(cut("jumpTo")));
-  t.ok("配線: 窓の手前の呼び出し（earlierCalls）を受けて覚え、作業ダイアログの過去の一覧が引く",
-    /historyPane\.earlierCalls = data\?\.earlierCalls \?\? \[\]/.test(cut("adopt")) && /mainView\.adopt\(data\)/.test(cut("paintSession")) && /state\.earlierCalls/.test(cut("pastSubagentCalls")) && /pastSubagentCalls\(/.test(cut("restorePastSubagents")));
-  t.ok("配線: 手前を足したとき、時刻だけで並ぶ提示（窓の中では先頭に載せていたもの）も時刻の位置へ描き直す", /firstAt/.test(cut("paintOlder")) && /it\.sortAt < firstAt/.test(cut("paintOlder")));
-
+    const keys = () => [...thread.querySelectorAll('.mw[data-key]')].map(row => row.dataset.key);
+    const rows = () => keys().filter(key => key.startsWith('m:'));
+    try {
+      const data = await store.loadHistory({ sessionId: 'target' }, null, { window: true, bulk: true, open: true });
+      const first = requests[0];
+      t.ok('初回は本文を省いて末尾をまとめて頼む', first.options.bulk && first.args.lazy && first.args.lazyInput
+        && first.args.lazySummary && first.args.tail > 0 && first.args.tailBytes === WINDOW_BYTES);
+      view.prepare({});
+      view.adopt(data);
+      await view.paint(data, { id: 'target' });
+      t.ok('初回の返事で最後の発言が見える', data.base === 140 && rows().at(-1) === 'm:159');
+      const large = { messages: messages.slice(40), base: 40, earlierCalls: [{ id: 'before' }] };
+      view.prepare({});
+      view.adopt({ base: 40, messages: [{}, messages[41]] });
+      t.ok('窓の先頭から時刻がある発言を探す', pane.paintedFloor().mi === 40 && pane.paintedFloor().at === Date.parse(at(41)));
+      view.adopt({ base: 40, messages: [{}] });
+      t.ok('窓の全発言に時刻がなければ区切りの時刻を決めない', Number.isNaN(pane.paintedFloor().at));
+      for (const kind of ['command', 'shell', 'turnFailure', 'compactSummary', 'interrupt', 'teammate',
+        'interruptionNote', 'modelSwitch', 'channelEvent', 'contextNote', 'internalTaskNotice']) {
+        const before = kind === 'internalTaskNotice' ? { internalTaskNotice: true } : { kind };
+        view.adopt({ ...large, messages: large.messages.with(-17, { ...messages[143], ...before }) });
+        t.ok('境界の直前の行の発言者 ' + kind, pane.splitFirstPaint().tail.prevRole === (['command', 'shell'].includes(kind) ? 'user' : null));
+      }
+      large.presents = [
+        { kind: 'visualization', by: 'ai', at: new Date(Date.parse(at(11)) + 500).toISOString(), id: 'early' },
+        { kind: 'image', by: 'ai', at: at(135), messageId: messages[135].uuid, id: 'attached' },
+      ];
+      view.adopt(large);
+      const lookups = [];
+      const work = createClientWorkSupport({
+        state: { current, earlierCalls: pane.earlierCalls, messages: [] },
+        $: () => Object.assign(document.createElement('div'), { open: true }),
+        isRunningHere: () => false, activeBackendId: () => 'fake', subagentsHere: () => [],
+        createWorkListPresentation() {}, createWorkDetailHeadPresentation() {},
+        conversationSupport: { findSubagent: async (...args) => { lookups.push(args); return {}; } },
+      });
+      work.mountWorkList();
+      work.restorePastSubagents(current);
+      t.ok('窓より前の子を作業一覧から同じ会話で探す', same(lookups, [['target', 'before']]));
+      await view.paint(large, { id: 'target' });
+      t.ok('最初は末尾の16行だけ描く', same(rows(), messages.slice(-16).map((_, i) => 'm:' + (144 + i)))
+        && pane.paintedFloor().mi === 144, JSON.stringify(rows()));
+      t.ok('先頭の直前の発言者も引き継ぐ', pane.splitFirstPaint().tail.prevRole === messages[143].role);
+      pane.maybeLoadOlder();
+      t.ok('描きかけの間は前の窓を頼まない', requests.length === 1);
+      let target;
+      const scroll = row => { target = row.dataset.key; };
+      const beforeFlush = compactions;
+      await view.jumpTo({ uuid: 'u40', scroll });
+      pane.flushBackfill();
+      t.ok('まとめて描いた後の区切りの更新は一度だけ', compactions === beforeFlush + 1);
+      t.ok('発言に付く提示は直後に並ぶ', keys()[keys().indexOf('m:135') + 1] === 'p:1');
+      t.ok('読み込んだ範囲の先頭へ移動すると、通信せず手前を全て描く',
+        target === 'm:40' && requests.length === 1 && rows().length === 120 && !pane.backfill);
+      await view.jumpTo({ uuid: 'u0', scroll });
+      const older = requests[1];
+      t.ok('時刻だけの提示は遡った先に一度だけ並ぶ', same(keys().filter(key => key === 'p:0'), ['p:0'])
+        && keys()[keys().indexOf('m:11') + 1] === 'p:0', keys().slice(9, 15).join());
+      t.ok('さらに前へは境界の照合と移動先を付けて頼む', older?.args.older.reach === 'u0'
+        && older.args.older.check === anchorSig(messages[40]) && older.options.bulk && older.args.lazy && older.args.lazyInput && older.args.lazySummary);
+      t.ok('全件の順と移動先が一致する', target === 'm:0' && same(rows(), messages.map((_, i) => 'm:' + i)));
+      view.adopt({ messages: messages.slice(0, 20) });
+      t.ok('短い会話は分けない', !pane.splitFirstPaint());
+      view.adopt({ messages: messages.slice(0, 27) });
+      t.ok('手前が11件なら分けない', !pane.splitFirstPaint());
+      view.prepare({});
+      const undated = messages.map(m => ({ ...m }));
+      delete undated[144].at;
+      // 描画を分けるたび、直前も AI なら続きとして見出しを省く。
+      for (const m of undated) m.role = 'assistant';
+      view.adopt({ messages: undated });
+      const idle = new Set();
+      const request = globalThis.requestIdleCallback;
+      const cancel = globalThis.cancelIdleCallback;
+      globalThis.requestIdleCallback = fn => { idle.add(fn); return fn; };
+      globalThis.cancelIdleCallback = fn => idle.delete(fn);
+      try {
+        view.finish(await view.paint({ messages: undated }, { id: 'target' }), {});
+        t.ok('先頭に時刻がなければ次の発言を基準にする', pane.paintedFloor().at === Date.parse(messages[145].at));
+        const before = [compactions, junctions];
+        const batches = [];
+        const clock = performance.now;
+        const original = Object.getOwnPropertyDescriptor(performance, 'now');
+        let time = clock.call(performance);
+        let ordered = true;
+        while (pane.backfill && idle.size) {
+          const count = rows().length;
+          const step = pane.backfill.handle.idle;
+          idle.delete(step);
+          // 最初の描画だけ時間がかかり、続く描画はすぐに終わる端末。
+          Object.defineProperty(performance, 'now', { configurable: true, value: () => { if (!batches.length) time += 100; return time; } });
+          try { step(); } finally {
+            if (original) Object.defineProperty(performance, 'now', original);
+            else delete performance.now;
+          }
+          batches.push(rows().length - count);
+          const actual = rows();
+          ordered &&= same(actual, messages.slice(-actual.length).map(m => 'm:' + m.uuid.slice(1)));
+          if (actual.length <= count) break;
+        }
+        t.ok('遅ければ減らし、速ければ上限まで増やす', same(batches.slice(0, 3), [8, 2, 48]), batches.join());
+        t.ok('描画の境界でも先頭以外は直前の返答の続きになる',
+          thread.querySelectorAll('.mw .ai.cont').length === messages.length - 1 && thread.querySelector('[data-key="m:0"] .ai:not(.cont)'));
+        t.ok('描き終えて区切りと分岐点を置き直す', compactions === before[0] + 1 && junctions === before[1] + 1);
+        t.ok('順序を保って手前を全件復元する', ordered && !pane.backfill && rows().length === messages.length && !pane.paintedFloor());
+        view.prepare({});
+        view.adopt({ messages });
+        view.finish(await view.paint({ messages }, { id: 'target' }), {});
+        current = 'other';
+        pane.backfill.handle.idle();
+        t.ok('別の会話なら予約済みの描画を進めない', !pane.backfill && rows().length === 16);
+        view.prepare({});
+        view.adopt({ messages });
+        view.finish(await view.paint({ messages }, { id: current }), {});
+        const pending = pane.backfill.handle.idle;
+        pane.clearThread();
+        t.ok('会話を切り替えたら予約した描画を取り消す', !pane.backfill && !rows().length && !idle.has(pending));
+      } finally {
+        if (request) globalThis.requestIdleCallback = request; else delete globalThis.requestIdleCallback;
+        if (cancel) globalThis.cancelIdleCallback = cancel; else delete globalThis.cancelIdleCallback;
+      }
+      const state = { current: 'source', messages: [] };
+      const selection = createMainConversationSelection({
+        state, sessionLoads: createSessionLoads(), loadHistory: store.loadHistory,
+        log: document.createElement('div'), branches: { boundary: () => null },
+        finishBranchChange() {}, composerError(message) { throw new Error(message); },
+      });
+      const switching = selection.switchTo('branch');
+      state.current = 'other';
+      await switching;
+      const branch = requests.at(-1);
+      t.ok('枝の切り替えは移動先の末尾をまとめて読み、遅れた返事で会話を戻さない',
+        branch.args.sessionId === 'branch' && branch.args.tail && branch.options.bulk && state.current === 'other');
+      await readHistoryUpdate(store.loadHistory, 'target', data);
+      const sync = requests.at(-1);
+      t.ok('主の同期は同じ会話の差分を通常の通信で頼む', sync.args.sessionId === 'target' && sync.args.from > 0 && !sync.options.bulk);
+      await store.loadHistory({ sessionId: 'target' });
+      t.ok('全量を頼むときは窓の指定をしない', !requests.at(-1).options.bulk && !requests.at(-1).args.tail);
+    } finally { view.dispose(); }
+  })(t);
 }

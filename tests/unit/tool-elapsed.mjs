@@ -4,22 +4,24 @@
 // 実ブラウザーで開き直したときの見え方は、fake の画面で撮って確かめた（docs/specs/host.md）。
 //
 // DOM シムは tests/run.mjs が入口で入れている。
+import { conversationView } from '../lib/conversation-page.mjs';
+import { createClientWorkStatus } from '../../web/work-status.mjs';
+import { toolNodes } from '../../web/channels/thread-tools.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { markRunning, Bundle, secs, clock } from '../../web/tool-bundle.mjs';
+import { bundleOf, markRunning, Bundle, secs, clock } from '../../web/tool-bundle.mjs';
 import { historyBodies, renderToolCall, withReactHistory } from '../lib/history-react.mjs';
 import { streamMessages } from '../../web/stream-messages.mjs';
 import { localTime, syncServerClock, toolStartedAt } from '../../web/server-clock.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
-import { readClient } from '../lib/cut-source.mjs';
+import { createClientRuntime } from '../../web/client-runtime.mjs';
 
 export const name = 'tool-elapsed';
 export const title = '走っているツールの経過: サーバーが受けた時刻から数え、開き直し・再接続でも 0 に戻らない';
 
 const json = (x) => JSON.stringify(x);
-const read = (p) => fs.readFile(path.join(ROOT, p), 'utf8');
 const elapsedOf = (card) => card.querySelector('.tc-elapsed')?.textContent ?? '';
 /** 8s・2:05・1:02:05 を秒にする */
 const secondsOf = (text) => (text.endsWith('s') ? Number.parseInt(text, 10) : text.split(':').map(Number).reduce((a, n) => a * 60 + n, 0));
@@ -35,7 +37,7 @@ export default withReactHistory(async function (t) {
     t.ok('先の時刻は今に寄せる（負の経過を出さない）', localTime(Date.now() + 60_000) <= Date.now());
 
     // リモートの端末: サーバーの時計が 10 分進んでいる
-    syncServerClock(Date.now() + 600_000);
+    createClientRuntime({ isConnected: () => true }).receiveClock({ now: Date.now() + 600_000 });
     const serverAt = Date.now() + 600_000 - 120_000;   // サーバーの時計で 2 分前
     const local = localTime(serverAt);
     t.ok('時計がずれた端末では、ready の now で補って 2 分前にする', Math.abs(Date.now() - local - 120_000) < 200, String(Date.now() - local));
@@ -95,23 +97,26 @@ export default withReactHistory(async function (t) {
       calls[0]?.at === at && calls[1]?.startedAt === at - 1000 && !('at' in calls[2]) && !('startedAt' in calls[2]), json(calls));
   }
 
-  // ---- 配線（client.mjs・thread-tools.mjs は文字列で）
+
   {
-    const client = readClient();
-    const liveTurn = await read('web/live-turn.mjs');   // 進行中のターン（-3）
-    const view = await read('web/conversation-view.mjs');   // 出来事を本文へ描く仕事（-5）
-    const workStatus = await read('web/work-status.mjs');   // 作業の状況（入口の分割で client.mjs から移った）
-    const thread = await read('web/channels/thread-tools.mjs');
-    const server = await read('core/server.mjs');
-    t.ok('tool.start の行と、新しく作るまとまりの見出しに、始まりの時刻を渡す',
-      view.includes('const since = toolStartedAt(ev);') && view.includes('markRunning(card, since);')
-      && view.includes('liveBundle(isComputerTool(ev.name) ? "computer" : "tools", since)') && liveTurn.includes('new Bundle({ live: true, kind, since, projectTool: hooks.projectTool,'));
-    const runtime = await read('web/client-runtime.mjs');
-    t.ok('ready の now で時計のずれを覚える', client.includes('runtime.receiveClock(m);') && runtime.includes('syncServerClock(ready.now);') && /startedAt: SERVER_STARTED_AT,\s*\n(\s*\/\/[^\n]*\n)*\s*now: Date\.now\(\),/.test(server));
-    t.ok('最下部の進行中の行は、走っているターンの始まりから数える',
-      workStatus.includes('const turnStartHere = () => localTime((dependencies.state.work.turns ?? []).find(dependencies.belongsHere)?.startedAt);')
-      && (liveTurn.match(/if \(!this\.t0\) this\.t0 = turnStart\(\) \?\? Date\.now\(\);/g) ?? []).length === 2);
-    t.ok('スレッドの走っている行も呼び出しの始まりから数える', thread.includes('markRunning(card, toolStartedAt(c))'));
+    const now = Date.now();
+    window.HTMLElement.prototype.animate = () => ({ finished: Promise.resolve(), cancel() {} });
+    const turnStart = createClientWorkStatus({
+      state: { work: { turns: [{ sessionId: 'other', startedAt: now }, { sessionId: 'target', startedAt: now - 180000 }] } },
+      belongsHere: turn => turn.sessionId === 'target',
+    }).turnStartHere;
+    const { view, thread } = conversationView('main', { turnStart, isRunning: () => true });
+    const call = { type: 'tool.start', name: 'Bash', id: 'elapsed', input: { command: 'ls' }, at: now - 125000 };
+    try {
+      view.apply({ type: 'activity', state: 'running', label: '実行中' });
+      await sleep(1050);
+      t.ok('進行中の行は表示中の会話の開始から数える', secondsOf(thread.querySelector('.activity .el').textContent) >= 180);
+      const card = view.apply(call);
+      t.ok('実行開始の通知から行と見出しに同じ経過を出す', secondsOf(elapsedOf(card)) >= 125
+        && secondsOf(bundleOf(card).head.querySelector('.el').textContent) >= 125);
+      const { cards } = toolNodes([call], { running: true, projectTool: historyBodies() });
+      t.ok('スレッドの行でも開始時刻を引き継ぐ', secondsOf(elapsedOf(cards[0])) >= 125);
+    } finally { view.dispose(); }
   }
 
   // ---- サーバー越し: tool.start に受けた時刻が付き、実行中のスナップショットでも同じ値
@@ -131,16 +136,19 @@ export default withReactHistory(async function (t) {
     const data = await c.cmd('loadSession', { sessionId: ev.sessionId, live: true });
     const replayed = (data.stream?.events ?? []).find(e => e.type === 'tool.start' && e.id === ev.id);
     t.ok('読み直したスナップショットの tool.start は、最初に受けた時刻のまま（再生で今にならない）', replayed?.at === ev.at, json(replayed));
+    c.close();
     const c2 = await open({ port: server.port, token: server.token });
     try {
       const again = await c2.cmd('loadSession', { sessionId: ev.sessionId, live: true });
       const ev2 = (again.stream?.events ?? []).find(e => e.type === 'tool.start' && e.id === ev.id);
+      const restored = renderToolCall(ev2.name, ev2.input, { id: ev2.id });
+      markRunning(restored, toolStartedAt(ev2));
+      t.ok('再接続した画面で経過が 0 に戻らない', secondsOf(elapsedOf(restored)) >= 1);
       t.ok('別の接続（再接続・別の端末）から読んでも同じ時刻', ev2?.at === ev.at && Date.now() - ev2.at >= 1500, json(ev2));
+      const res = await c2.waitFor(e => e.type === 'tool.result' && e.id === ev.id, { ms: 20_000 });
+      t.ok('再接続後の結果にも受信時刻が付く', Number.isFinite(res.at) && res.at >= ev.at, json(res));
+      await c2.waitFor(e => e.type === 'turnEnd' && e.sessionId === ev.sessionId, { ms: 20_000 });
     } finally { c2.close(); }
-    const res = await c.waitFor(e => e.type === 'tool.result' && e.id === ev.id, { from, ms: 20_000 });
-    t.ok('流れてきた tool.result にも、サーバーが受けた時刻（ms）が付く（行の右端の時刻の詳細の終わり）', Number.isFinite(res.at) && res.at >= ev.at, json(res));
-    // fake の待ち（ms）は中断で切れないので、終わるまで待つ
-    await c.waitFor(e => e.type === 'turnEnd' && e.sessionId === ev.sessionId, { from, ms: 20_000 });
   } finally {
     c.close();
     await server.stop();
