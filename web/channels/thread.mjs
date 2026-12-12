@@ -34,6 +34,7 @@ import { removePost, watchRemovals, maskPending, shownRows } from './post-remova
 import { show as showRow, hide as hideRow, swap as swapRow } from '../motion.mjs';
 import { createDeck } from './deck.mjs';
 import { createChildHostsCache, childHostsView as buildChildHostsView } from './child-hosts.mjs';
+import { conversationRoom } from '../call/conversations.mjs';
 import { mountThreadHeader as defaultMountThreadHeader, mountContextUsage } from '../generated/react.mjs';
 import { adoptOpenSidebar } from '../open-sidebar-mark.mjs';
 import { conversationMenuItems, contextInfoOf, contextMetrics, createConversationSheet, menuMeter } from '../conversation-usage.mjs';
@@ -373,7 +374,9 @@ export function createThread(host) {
   composer.bindDropZone(root);
   wireAttachmentZoom(log, host);
   const deck = createDeck({ view, body, feed: feedRoot, thread: root, top });
-  // スレッドに通話は無い（C5）。通話はチャンネルの頭の電話から入る、チャンネルの通話だけ（web/call/。話した言葉は通話ごとの新しいスレッドに書かれる）
+  const calls = host.conversationCalls;
+  const callRoom = () => conversationRoom(S.channel, S.threadId, S.posts[0]);
+  calls?.subscribe(() => { if (S.ready && S.threadId && !root.hidden) { paintHead(); paintAll(); } });
 
   const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < NEAR_BOTTOM;
   // 末尾へ送るのは、Chats と共通の追従部品（web/scroll-follow.mjs）。投稿は仮の高さ（content-visibility）で並び、
@@ -863,7 +866,7 @@ export function createThread(host) {
   function paintHead() {
     // 一時チャットの頭は # を付けない（チャンネルの名前ではなく置き場の名前）
     const home = Boolean(S.channel?.home);
-    head.setCrumb({ channel: home ? t('channels:side.home') : S.channel?.name ?? '', home });
+    head.setCrumb({ call: calls?.entry(host.viewHostId?.(), callRoom()), channel: home ? t('channels:side.home') : S.channel?.name ?? '', home });
     // 人が付けた題があればそれを、無ければサーバーが作った自動の題を出す（どちらも無ければ欄に「無題」が薄く出る）
     const current = S.ready && S.threadId ? S.threadId : null;
     if (head.store.getState().current !== current) head.store.setState({ current });
@@ -1075,12 +1078,14 @@ export function createThread(host) {
   // システムの行。使用量の上限の知らせ（Post.notice）は、値（エージェント・モデル）をロゴつきの太字にする。
   // 切り替えた知らせはチャットの設定の跡と同じ形（小さい字・時刻は右端）。止めた知らせは今までどおりの行
   const describeSystem = (p) => {
+    const call = calls?.describe(host.viewHostId?.(), p);
+    if (call) return call;
     if (p.author?.kind !== 'system') return undefined;
     const row = { text: p.text ?? '', time: p.state === 'stopped' ? whenText(p.at) : undefined };
     if (p.notice?.kind === 'initialCwd') return { ...row, trace: true, time: whenText(p.at) };
     // 通話の終わり: 自分の PC に写したページがあれば、その下に「開く」の行（自分の画面だけ。web/call/pages.mjs）
     if (p.notice?.kind === 'callEnded') {
-      const page = p.notice.keep !== false && p.notice.call ? host.callPages?.saved(p.notice.call) : null;
+      const page = !calls && p.notice.keep !== false && p.notice.call ? host.callPages?.saved(p.notice.call) : null;
       return page ? { ...row, saved: { title: page.title, where: t('channels:call.saved.where'), openLabel: t('channels:call.saved.open'), open: page.open } } : row;
     }
     const notice = postNoticeParts(p, ctx);
@@ -1137,7 +1142,8 @@ export function createThread(host) {
   function paintAll() {
     const first = S.posts[0];
     firstPost.show({ posts: first ? [first] : [] });
-    replyPosts.show({ posts: shownReplies() });
+    const replies = shownReplies();
+    replyPosts.show({ posts: calls?.personal(host.viewHostId?.(), callRoom(), replies, first?.id) ?? replies });
     older.hidden = !S.nextBefore;
     paintRdiv();
     paintDelegates();

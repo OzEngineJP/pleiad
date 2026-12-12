@@ -461,6 +461,15 @@
     "wake": "Woke at a reserved time"
   },
   "call": {
+    "history": {
+      "join": "Join",
+      "missed": "Missed call from {{name}}",
+      "unread": "Missed call",
+      "back": "Call back",
+      "ended": "Call ended · {{time}}",
+      "record": "Open record",
+      "thread": "Thread"
+    },
     "updateRequired": "This host needs to be updated.",
     "title": "Call",
     "you": "You",

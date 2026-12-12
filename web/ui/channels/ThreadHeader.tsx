@@ -12,7 +12,8 @@ export const THREAD_IDS: TitleIds & { header: HeaderIds } = {
   header: { todo: 'thTodoEntry', toc: 'thTocEntry', browser: 'thBrowserEntry', more: 'thMore' },
 };
 
-export type ThreadCrumb = { channel: string; home: boolean };
+import { CallEntry, type Entry } from './ConversationCall';
+export type ThreadCrumb = { call?: Entry | null; channel: string; home: boolean };
 
 export interface ThreadHeaderTranslations extends TitleTranslations, HeaderTranslations {
   sideTitle: () => string;
@@ -58,6 +59,7 @@ export function ThreadHeader({ store, crumb, translations, actions, parts }: {
       <span className="th-sep" aria-hidden="true">›</span>
       <ConversationTitle store={store} translations={translations} actions={actions} ids={THREAD_IDS} />
     </div>
+    <CallEntry entry={crumb.call} />
     <div className="th-entries" ref={keepEntries}>
       {entries && <ConversationHeader store={store} header={entries} actions={actions} translations={translations} ids={THREAD_IDS.header} />}
     </div>

@@ -13,6 +13,8 @@ const item = z.object({
   channelName: z.optional(z.string()), outcome: z.optional(z.string()),
   // ToDo の人の返事待ち（ask が 'todo'）だけが持つ。押すとその項目を開く
   todo: z.optional(z.object({ id: z.string(), scope: z.optional(z.object({ kind: z.string(), id: z.string() })) })),
+  room: z.optional(z.object({ kind: z.string() })),
+  event: z.optional(z.string()), from: z.optional(z.object({ name: z.string() })),
   todoTitle: z.optional(z.string()),
 });
 const counts = z.object({ unread: z.number(), waiting: z.number() });
