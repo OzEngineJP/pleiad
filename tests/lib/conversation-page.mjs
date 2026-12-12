@@ -1,5 +1,5 @@
-import { createConversationView } from '../../../web/conversation-view.mjs';
-import { historyBodies } from '../history-react.mjs';
+import { createConversationView } from '../../web/conversation-view.mjs';
+import { historyBodies } from './history-react.mjs';
 
 const noop = () => {};
 const element = className => {
@@ -29,7 +29,7 @@ export function conversationView(role, hooks = {}) {
       isEditing: () => false, isRunning: () => false, stopping: () => false, behind: () => null,
       backgroundCounts: () => ({ live: 0, ended: 0 }), turnStart: () => null,
       userMsg: (text, { uuid }) => message('user', uuid, text),
-      aiMsg: ({ uuid }) => message('ai', uuid), finalizing: () => false, setUuid: noop,
+      aiMsg: ({ uuid, cont }) => message(cont ? 'ai cont' : 'ai', uuid), finalizing: () => false, setUuid: noop,
       spine: () => {
         const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
         svg.classList.add('spine');

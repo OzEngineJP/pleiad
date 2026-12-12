@@ -4,10 +4,13 @@
 // 実ブラウザーで開き直したときの見え方は、fake の画面で撮って確かめた（docs/specs/host.md）。
 //
 // DOM シムは tests/run.mjs が入口で入れている。
+import { conversationView } from '../lib/conversation-page.mjs';
+import { createClientWorkStatus } from '../../web/work-status.mjs';
+import { toolNodes } from '../../web/channels/thread-tools.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { markRunning, Bundle, secs, clock } from '../../web/tool-bundle.mjs';
+import { bundleOf, markRunning, Bundle, secs, clock } from '../../web/tool-bundle.mjs';
 import { historyBodies, renderToolCall, withReactHistory } from '../lib/history-react.mjs';
 import { streamMessages } from '../../web/stream-messages.mjs';
 import { localTime, syncServerClock, toolStartedAt } from '../../web/server-clock.mjs';
@@ -94,6 +97,27 @@ export default withReactHistory(async function (t) {
       calls[0]?.at === at && calls[1]?.startedAt === at - 1000 && !('at' in calls[2]) && !('startedAt' in calls[2]), json(calls));
   }
 
+
+  {
+    const now = Date.now();
+    window.HTMLElement.prototype.animate = () => ({ finished: Promise.resolve(), cancel() {} });
+    const turnStart = createClientWorkStatus({
+      state: { work: { turns: [{ sessionId: 'other', startedAt: now }, { sessionId: 'target', startedAt: now - 180000 }] } },
+      belongsHere: turn => turn.sessionId === 'target',
+    }).turnStartHere;
+    const { view, thread } = conversationView('main', { turnStart, isRunning: () => true });
+    const call = { type: 'tool.start', name: 'Bash', id: 'elapsed', input: { command: 'ls' }, at: now - 125000 };
+    try {
+      view.apply({ type: 'activity', state: 'running', label: '実行中' });
+      await sleep(1050);
+      t.ok('進行中の行は表示中の会話の開始から数える', secondsOf(thread.querySelector('.activity .el').textContent) >= 180);
+      const card = view.apply(call);
+      t.ok('実行開始の通知から行と見出しに同じ経過を出す', secondsOf(elapsedOf(card)) >= 125
+        && secondsOf(bundleOf(card).head.querySelector('.el').textContent) >= 125);
+      const { cards } = toolNodes([call], { running: true, projectTool: historyBodies() });
+      t.ok('スレッドの行でも開始時刻を引き継ぐ', secondsOf(elapsedOf(cards[0])) >= 125);
+    } finally { view.dispose(); }
+  }
 
   // ---- サーバー越し: tool.start に受けた時刻が付き、実行中のスナップショットでも同じ値
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-tool-elapsed-'));

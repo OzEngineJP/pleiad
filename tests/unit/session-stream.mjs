@@ -2,7 +2,7 @@ import { createClosedQuestions } from '../../web/history-closed-questions.mjs';
 import fs from "node:fs/promises";
 import { mock } from 'node:test';
 import { createTransport } from '../../web/transport.mjs';
-import { conversationView } from '../lib/group-3/conversation.mjs';
+import { conversationView } from '../lib/conversation-page.mjs';
 import { withReactHistory } from '../lib/history-react.mjs';
 import os from "node:os";
 import path from "node:path";
