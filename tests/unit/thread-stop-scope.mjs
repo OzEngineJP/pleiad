@@ -1,4 +1,4 @@
-import { withChannel } from '../lib/group-1/channels.mjs';
+import { withChannel } from '../lib/channels-page.mjs';
 // スレッドの「中断」の確かめが数える「一緒に止まる動いている子」の範囲（web/channels/stop-scope.mjs）。
 // 止める側（core/bots/dispatch.mjs の derivedThreads）と同じ範囲 = このスレッドの bot の会話 + 派生のスレッド（origin で辿れる。孫も）の bot の会話。
 // 派生のスレッドの bot が委譲した子が走っているのに、確かめに「動いている子」の行が出ない（数えない）ことが無いように。
@@ -56,6 +56,7 @@ export default async function(t) {
   await withChannel(async ({ composers, calls }) => {
     const { options } = composers[1];
     t.ok('中断確認は孫の委譲まで数える', options.liveChildren() === 2);
+    t.ok('手元の中断確認は読み直さない', options.readStopMark() === null);
     await options.onStop(options.stopMark());
     const stop = calls.find(c => c.op === 'channels.stopThread')?.args;
     t.ok('同じ根と開始時刻を指定して止める', stop?.channelId === 'c1' && stop.threadId === 'P' && stop.turns.owl === 123);
@@ -76,6 +77,22 @@ export default async function(t) {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, { thread: { sessions: { owl: 's-p-owl' }, liveSince: { owl: 123 } },
     services: { background, state: { sessions: [], threadIndex: { threads: rows } } } });
+
+  await withChannel(async ({ composers, host }) => {
+    const { options, view } = composers[1];
+    const requests = [];
+    host.invokeOn = async (id, op) => {
+      requests.push([id, op]);
+      return { threads: op === 'channels.read' ? [{ threadId: 'P', liveSince: { owl: 456 } }] : rows };
+    };
+    t.ok('ほかのホストの索引が無い間は件数を出さない', options.liveChildren() === 0);
+    const mark = await options.readStopMark();
+    t.ok('表示先から読み直した開始時刻と派生先を使う', mark.owl === 456 && options.liveChildren() === 2
+      && requests.length === 2 && requests.every(([id]) => id === 'remote'));
+    host.invoke = async () => ({ stale: true });
+    await options.onStop(mark);
+    t.ok('既に終わった応答を止めたときは通知する', view.el.textContent.includes(ui.interrupt.confirm.ended));
+  }, { thread: { sessions: { owl: 's-p-owl' } }, services: { background, viewHostId: () => 'remote' } });
 
   // 読み直し（web/channels/stop-read.mjs）。印は開いたときの画面の状態ではなく、そのホストの今のスレッドから
   const calls = [];

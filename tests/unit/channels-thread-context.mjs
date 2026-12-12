@@ -1,4 +1,4 @@
-import { withChannel } from '../lib/group-1/channels.mjs';
+import { withChannel } from '../lib/channels-page.mjs';
 // スレッドの入力欄に出す文脈メーターと自動圧縮の状態（承認済み 2026-12-05）。
 // 複数 bot 時の対象の選び方・状態統合・表示用ビュー・読み取り専用の配線と DOM を検証する。
 import { t as tr } from '../../web/i18n.mjs';

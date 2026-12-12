@@ -1,4 +1,4 @@
-import { withChannel } from '../lib/group-1/channels.mjs';
+import { withChannel, withPage } from '../lib/channels-page.mjs';
 // チャンネルの流れの部品（web/channels/）の、画面を持たない判定: @ の補完（トークンの取り方・候補の絞り込み）・リアクションの札と手元の先取り・日と時刻の文言・配線。
 // 描画・キー操作・出来事での更新は tests/browser/channels.cjs（実ブラウザー）。
 import { mentionToken, filterCandidates } from '../../web/ui/channels/mention-model.mjs';
@@ -92,13 +92,36 @@ export default async function (t) {
   t.ok('A finished reply leaves room for the next turn, and an active reply represents its own bot',
     activity.length === 1 && activity[0].botId === 'owl' && activity[0].state === 'waiting' && activity[0].since === 1200);
 
+  await withPage(ui => {
+    const board = ui.createChannelBoard();
+    const card = { threadId: 'chosen', title: 'Daily', cwd: '', marks: [], count: 2, files: 987, at: same };
+    board.render({
+      groups: [{ id: 'todo', kind: 'status', name: 'Todo', marks: [], cards: [card] }],
+      layout: 'board', pending: [], when: whenText,
+    }, 'c1');
+    const row = board.el.querySelector('[data-thread="chosen"]');
+    t.ok('ボードのカードは題を表示し添付の合計は出さない', row?.textContent.includes('Daily') && !/📎|987/.test(row.textContent));
+  });
+
   const opened = [];
-  await withChannel(() => {
+  await withChannel(({ feed }) => {
     const post = document.querySelector('#chFeed [data-post-id="chosen"]');
     t.ok('投稿に時刻と反応が出る', post?.querySelector('time')?.dateTime === new Date(same).toISOString()
       && post.querySelector('.reactions')?.textContent.includes('👍'));
-    post?.querySelector('.thread-summary')?.click();
+    t.ok('人と bot の本文に通常の書式を付け、システム行とは分ける', Boolean(post.querySelector('.post-body.body')
+      && document.querySelector('#chFeed [data-post-id="bot"] .post-body.body')
+      && document.querySelector('#chFeed .post.sys .post-body:not(.body)')));
+    const summary = post.querySelector('.thread-summary');
+    t.ok('返信の要約に添付の合計は出さない', summary && !/📎|987/.test(summary.textContent));
+    feed.onEvent({ type: 'channelReaction', channelId: 'c1', postId: 'chosen', reactions: {} });
+    t.ok('反応の変更は該当する投稿だけに反映する', !document.querySelector('#chFeed [data-post-id="chosen"] .reactions')?.textContent.includes('👍')
+      && document.querySelector('#chFeed [data-post-id="P"] .reactions')?.textContent.includes('👍'));
+    document.querySelector('#chFeed [data-post-id="chosen"] .thread-summary')?.click();
     t.ok('選んだ投稿を根にして開く', opened.join() === 'c1,chosen');
-  }, { summaries: { chosen: { count: 2 } }, posts: ['P', 'chosen'].map(id => ({ id, author: you, text: id, at: same, reactions })),
+  }, { summaries: { chosen: { count: 2, files: 987 } }, posts: [
+    ...['P', 'chosen'].map(id => ({ id, author: you, text: id, at: same, reactions })),
+    { id: 'bot', author: { kind: 'bot', botId: 'owl' }, text: 'reply', at: same },
+    { id: 'sys', author: { kind: 'system' }, text: 'notice', at: same },
+  ],
     services: { openThread: (...ids) => opened.push(...ids) } });
 }

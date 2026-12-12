@@ -1,4 +1,10 @@
-import { withPage } from '../lib/group-1/channels.mjs';
+import { wireSession } from '../../web/client-wire/session.mjs';
+import { app } from '../../web/client-app.mjs';
+import { wireHosts } from '../../web/client-wire/hosts.mjs';
+import { installHostMedia } from '../../web/host-media.mjs';
+import { mountConversationPresence } from '../../web/presence.mjs';
+import { createSidebar } from '../../web/channels/sidebar.mjs';
+import { withPage } from '../lib/channels-page.mjs';
 // 脇の Channels 側（web/channels/side-model.mjs・sidebar.mjs、web/side.mjs の bot の会話の行と検索の横断）の、画面を持たない判定と配線。
 // 描画・キー操作は tests/browser/session-list-keys.cjs（Chats の一覧）と目視（temporary/screenshots/bots-w1-side-*）。
 import { setupChannels } from '../../web/channels/index.mjs';
@@ -193,6 +199,128 @@ export default async function (t) {
     selectedRow({ kind: 'channel', id: 'c_1' }, bots)?.id === 'c_1' && JSON.stringify(selectedRow({ kind: 'channel', id: 'c_d' }, bots)) === '{"kind":"bot","id":"b_owl"}'
     && selectedRow({ kind: 'bot', id: 'b_owl' }, bots)?.kind === 'bot' && selectedRow({ kind: 'bot', id: 'new' }, bots) === null && selectedRow(null, bots) === null);
 
+  await withPage(async () => {
+    let reads = 0;
+    const pending = Promise.withResolvers();
+    const opened = [];
+    let search, directory, menu, searchQuery;
+    let duringRead = 'channelsChanged';
+    let offline = false;
+    const sidebar = createSidebar({
+      side: { connectChannels(api) { search = api; }, setDirectory(data) { directory = data; }, refreshChannelExtras() {} },
+      showSidebarMenu(_x, _y, entries) { menu = entries; },
+      navigate: view => opened.push(view),
+      async invoke(op, args) {
+        if (op === 'channels.search') {
+          searchQuery = args.query;
+          return { hits };
+        }
+        if (op === 'channels.create') return { id: 'created', kind: 'channel', name: 'created' };
+        if (op !== 'channels.list') return {};
+        reads++;
+        if (reads === 1) return pending.promise;
+        if (duringRead) {
+          sidebar.onEvent({ type: duringRead });
+          duringRead = null;
+        }
+        if (offline) throw new Error('offline');
+        return { channels: [{ kind: 'channel', id: reads < 3 ? 'old' : 'new-channel', name: 'daily' }] };
+      },
+    }, () => ({ tab: 'channels', setDot() {} }));
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      const fresh = sidebar.loadFresh();
+      pending.resolve({ channels: [] });
+      t.ok('進行中の一覧を待ち、更新が来た回の結果も読み直す', await fresh && reads === 3, String(reads));
+      await sidebar.openDefault();
+      t.ok('最新の一覧の先頭へ移る', opened[0]?.id === 'new-channel', JSON.stringify(opened));
+      t.ok('前の場所を今の一覧に無ければ復元しない', await sidebar.belongsToWorkspace({ kind: 'channel', id: 'old' }) === false);
+      for (const type of ['channelPost', 'channelRead', 'channelThread', 'botsChanged']) {
+        duringRead = type;
+        const before = reads;
+        t.ok(type + ' が届いた一覧は読み直す', await sidebar.loadFresh() && reads === before + 2);
+      }
+      offline = true;
+      t.ok('一覧を読めないときは古い一覧を使えない', !await sidebar.loadFresh());
+      directory.botMenu({ id: 'owl', dmChannelId: 'direct', hostId: 'other' }, 0, 0);
+      for (const item of menu) item.onClick?.();
+      t.ok('脇の DM と bot ページは行のホストで開く', opened[1]?.id === 'direct' && opened[2]?.id === 'owl'
+        && opened.slice(1).every(view => view.hostId === 'other'));
+      const [hit] = await search.searchPosts('N+1');
+      t.ok('検索語を送って投稿元のチャンネルを表示する', searchQuery === 'N+1' && hit.channelName === 'checkout-perf');
+      search.open({ ...hit, hostId: 'other' });
+      t.ok('検索の結果から元のホストと投稿へ移る', opened.at(-1).hostId === 'other' && opened.at(-1).postId === 'p_1'
+        && opened.at(-1).threadId === 'p_0' && opened.at(-1).id === 'c_2');
+      const form = document.querySelector('.cs-sec[data-sec="channels"]');
+      await form.startCreate(form, () => {});
+      const input = form.querySelector('input');
+      input.value = 'created';
+      input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('作成したチャンネルをそのまま開く', opened.at(-1).id === 'created' && opened.at(-1).kind === 'channel');
+    } finally { sidebar.dispose(); }
+  });
+
+  await withPage(async () => {
+    const before = { ...app };
+    const sent = [];
+    const local = [];
+    try {
+      app.state = { runningIds: new Set(['here']), stopping: new Set() };
+      app.transport = { request: (...args) => local.push(args) };
+      app.requestHost = app.transport.request;
+      wireHosts({ protocolVersion: 1 });
+      app.hostConnections.hostConnection = hostId => ({
+        state: 'ready', hostId,
+        async command(command, args) {
+          sent.push([hostId, command, args.sessionId]);
+          return { turns: [{ sessionId: 'away', stopping: true }] };
+        },
+      });
+      app.noteSessionHost('away', 'host-b');
+      Object.assign(app, {
+        $: id => document.getElementById(id),
+        narrowView: { matches: false },
+        syncWorkResume() {}, syncTopbar() {},
+        sessionStore: { connections: {} }, chatAttachments: { initFolderUpload: () => ({}) },
+        mainControls: { mountControls: () => ({}) },
+        interrupt: { bindResume: () => ({}), mountResume: () => ({}) },
+        chatOutbox: { initSchedules: () => ({}) },
+      });
+      const { createUiStore } = await import('../../web/generated/store.mjs');
+      const { setupFrame } = await import('../../web/frame-bridge.mjs');
+      app.uiStore = createUiStore();
+      app.frame = setupFrame(app.uiStore, {});
+      t.ok('チャンネルとチャットを切り替えるボタンがある', Boolean(document.querySelector('#faceChannels svg') && document.querySelector('#faceChats svg')));
+      const groups = document.querySelector('#groups');
+      Object.defineProperty(groups, 'clientHeight', { value: 600 });
+      Object.defineProperty(groups, 'offsetHeight', { value: 600 });
+      wireSession();
+      app.side.setFace('chats');
+      app.side.setDirectory({ channels: [{ id: 'home', name: 'daily', home: true }] });
+      const bot = { botId: 'owl', channelId: 'home' };
+      app.side.render([{ id: 'chat', title: 'Ordinary' }, { id: 'hidden', title: 'Owl · #daily › task', bot }], {
+        threads: [{ id: 'thread:home:t1', title: 'Discussion', thread: { channelId: 'home', threadId: 't1' }, bot }],
+      });
+      await new Promise(requestAnimationFrame);
+      t.ok('チャットの状態一覧には通常の会話を出し、bot の会話を独立した行にしない', groups.textContent.includes('Ordinary') && !groups.textContent.includes('task'));
+      const mark = groups.querySelector('.row-ch');
+      t.ok('スレッドの行はチャンネル名を添え、状態へ移せる', mark?.textContent.includes('チャット') && Boolean(mark.closest('[draggable="true"]')), groups.textContent);
+      await app.writeMode('away', 'plan');
+      await app.readRunning('away');
+      t.ok('本体の会話のモード変更と中断後の再確認は会話のホストへ送り、手元の稼働を残す',
+        !local.length && JSON.stringify(sent) === JSON.stringify([['host-b', 'setTurnSettings', 'away'], ['host-b', 'running', undefined]])
+        && app.state.runningIds.has('here') && app.state.runningIds.has('away') && app.state.stopping.has('away'), JSON.stringify(sent));
+    } finally {
+      app.side?.dispose();
+      app.threadIndex?.dispose();
+      app.hostConnections?.closeAll();
+      installHostMedia(before.hostRouter);
+      for (const key of Object.keys(app)) if (!Object.hasOwn(before, key)) delete app[key];
+      Object.assign(app, before);
+    }
+  });
+
   // ---- 配線（setupChannels に偽の request とルーターを渡して動かして見る）
   {
     await withPage(async () => {
@@ -211,10 +339,12 @@ export default async function (t) {
       });
       const actions = createChannelActions(router.requestHost);
       let channelsHost = null;
+      let forgotten = 0;
       const navigated = [];
       const sessionsOpened = [];
       const ui = setupChannels({
         ...actions,
+        forgetViews() { forgotten++; },
         createDeleteConfirmation: (h) => { channelsHost = h; return {}; },
         createBotPage: () => ({}),
         noteView() {},
@@ -229,8 +359,24 @@ export default async function (t) {
       remoteCalls.length = 0;
 
       await ui.show({ kind: 'channel', id: 'c-b', hostId: 'host-b' });
+      const presence = mountConversationPresence({
+        state: {}, watchingNow: () => true, displayed: {}, conversationSupport: { presence() {} },
+        modalPresence: { start() {}, report() {} }, channelActions: actions,
+        channelsUi: { viewHostId: channelsHost.viewHostId, completionScope: () => ({ channelId: 'c-b', threadId: 'p', shownAt: 42 }) },
+      });
+      try {
+        presence.channelPresence.report();
+        await new Promise(resolve => setImmediate(resolve));
+        const sent = remoteCalls.pop();
+        t.ok('在席は表示中のスレッドを持つホストへ送る', sent?.hostId === 'host-b'
+          && sent.command === 'presence' && sent.args.sessionId === 'channel:c-b:p:' && !localCalls.length, JSON.stringify(sent));
+      } finally {
+        presence.channelPresence.stop();
+        presence.presenceReporter.stop();
+      }
       await channelsHost.invoke('channels.read', { channelId: 'c-b' });
       await channelsHost.invoke('delegation.hostView', { taskId: 'ply-1', hostId: 'host-local' });
+      t.ok('画像の取得先は開いているチャンネルのホスト', ui.mediaHost() === 'host-b');
       await ui.toggleArchiveChannel({ id: 'c-b', hostId: 'host-b', archivedAt: null });
       await ui.show({ kind: 'channel', id: 'c-local' });
       await channelsHost.invoke('channels.read', { channelId: 'c-local' });
@@ -319,10 +465,18 @@ export default async function (t) {
         && sessionsOpened[0].id === 's-b' && sessionsOpened[0].opts?.hostId === 'host-b'
         && sessionsOpened[1].id === 's-local' && !sessionsOpened[1].opts?.hostId,
         JSON.stringify(sessionsOpened));
-      ui.dispose();
+
 
       let fallbackHost = null;
       const fallbackBase = [];
+      await ui.show({ kind: 'channel', id: 'c-b', hostId: 'host-b' });
+      const settings = await ui.openChannelSettings({ id: 'c-other', kind: 'channel', name: 'other', hostId: 'host-c' });
+      t.ok('設定の候補は見ている面ではなく設定する行のホストから読む',
+        remoteCalls.some(call => call.hostId === 'host-c' && call.args.op === 'bots.list'));
+      settings.close();
+      document.dispatchEvent(new CustomEvent('pleiad:workspace-switched', { detail: { switchId: 1 } }));
+      t.ok('ワークスペース切替で前の画面と記憶を消す', forgotten === 1 && !channelsHost.currentView() && !channelsHost.viewHostId());
+      ui.dispose();
       const uiNoRemote = setupChannels({
         invoke: async (op, args) => { fallbackBase.push({ op, args }); return {}; },
         createDeleteConfirmation: (h) => { fallbackHost = h; return {}; },

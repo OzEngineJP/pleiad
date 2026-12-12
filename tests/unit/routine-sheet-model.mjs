@@ -1,5 +1,5 @@
 import { createRoutineSheet } from '../../web/channels/routine-sheet.mjs';
-import { withPage } from '../lib/group-1/channels.mjs';
+import { withPage } from '../lib/channels-page.mjs';
 // ルーティンの編集のシート・脇・見出しの決まりごと（web/channels/routine-model.mjs・routine-store.mjs。DOM に触れない）と、入口の配線。
 // 画面の打鍵は tests/browser/routine-sheet.cjs。
 import {
@@ -181,13 +181,14 @@ export default async function (t) {
   t.ok('hostId の無い routinesChanged は手元だけへ当てる', localStore.list().length === 2 && studioStore.list().length === 2);
 
   await withPage(async ui => {
-    const saved = [];
+    const saved = [], trials = [];
     const service = {
       openRoutineDialog: ui.openRoutineDialog,
       loadModes: async () => ({ modes: MODES }),
       async invoke(op, args) {
         if (op === 'bots.list') return { bots: [{ id: 'b_owl', backend: 'claude', name: 'Owl' }] };
         if (op === 'channels.list') return { channels: [{ id: 'c_daily', kind: 'channel', name: 'daily' }] };
+        if (op === 'routines.run') trials.push(args);
         if (op === 'routines.get') return { ...base(), id: args.routineId };
         if (op === 'routines.update') { saved.push(args); return { ...args, id: args.routineId }; }
         return {};
@@ -206,6 +207,10 @@ export default async function (t) {
     }
     t.ok('変更したルーティンが脇の一覧にも反映される', saved[0]?.routineId === 'r1'
       && getRoutineStore(service).get('r1')?.name === '夕方のまとめ');
+    await sheet.open({ routineId: 'r1' });
+    document.getElementById('rsTryBtn').click();
+    await new Promise(resolve => setImmediate(resolve));
+    t.ok('試しに動かす操作は保存先を指定して試行だけを頼む', trials[0]?.routineId === 'r1' && trials[0].dryRun === true);
     sheet.dismiss();
   });
 }

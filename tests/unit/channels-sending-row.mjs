@@ -1,6 +1,6 @@
 import { waitFor } from '@testing-library/dom';
 import { createHostRouter } from '../../web/host-router.mjs';
-import { withChannel } from '../lib/group-1/channels.mjs';
+import { withChannel } from '../lib/channels-page.mjs';
 // チャンネル・スレッドの投稿を、止まっているクラウドを起こしながら送る間の「送信中」の行（web/ui/channels/SendingRow.tsx）の配線。
 // 描画は tests/browser/react-sending-row.test.tsx。ここは、流れ・スレッドの両方の投稿が行を出し、
 // 届いても失敗しても必ず外すことと、ルーターが投稿の前に起こす対象にチャンネルの投稿が入っていることを見る。

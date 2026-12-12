@@ -1,13 +1,13 @@
 import { JSDOM } from 'jsdom';
 import { fileURLToPath } from 'node:url';
-import { rememberComposerTemplate } from '../../../web/composer/composer.mjs';
-import * as ui from '../../../web/generated/react.mjs';
-import { getRoutineStore } from '../../../web/channels/routine-store.mjs';
-import { createFeed } from '../../../web/channels/feed.mjs';
-import { createThread } from '../../../web/channels/thread.mjs';
+import { rememberComposerTemplate } from '../../web/composer/composer.mjs';
+import * as ui from '../../web/generated/react.mjs';
+import { getRoutineStore } from '../../web/channels/routine-store.mjs';
+import { createFeed } from '../../web/channels/feed.mjs';
+import { createThread } from '../../web/channels/thread.mjs';
 
 export async function withPage(run) {
-  const { window } = await JSDOM.fromFile(fileURLToPath(new URL('../../../web/index.html', import.meta.url)),
+  const { window } = await JSDOM.fromFile(fileURLToPath(new URL('../../web/index.html', import.meta.url)),
     { url: 'https://example.test/', pretendToBeVisual: true });
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   window.ResizeObserver = class { observe() {} disconnect() {} unobserve() {} };
@@ -37,7 +37,7 @@ export async function withPage(run) {
   }
 }
 
-export async function withChannel(run, { thread = {}, bots = [{ id: 'owl', name: 'Owl', backend: 'claude' }], services = {}, posts = [], summaries = {} } = {}) {
+export async function withChannel(run, { thread = {}, channel = {}, bots = [{ id: 'owl', name: 'Owl', backend: 'claude' }], services = {}, posts = [], summaries = {} } = {}) {
   await withPage(async () => {
     const calls = [], composers = [];
     const host = {
@@ -56,7 +56,7 @@ export async function withChannel(run, { thread = {}, bots = [{ id: 'owl', name:
       },
       async invoke(op, args) {
         calls.push({ op, args });
-        if (op === 'channels.get') return { id: args.channelId, kind: 'channel', name: 'daily', members: bots.map(b => b.id) };
+        if (op === 'channels.get') return { id: args.channelId, kind: 'channel', name: 'daily', members: bots.map(b => b.id), ...channel };
         if (op === 'bots.list') return { bots };
         if (op === 'channels.read') return {
           posts: args.threadId ? posts.filter(p => p.id === args.threadId || p.threadId === args.threadId) : posts,

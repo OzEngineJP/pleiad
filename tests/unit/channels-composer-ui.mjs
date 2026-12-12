@@ -1,4 +1,4 @@
-import { withChannel } from '../lib/group-1/channels.mjs';
+import { withChannel } from '../lib/channels-page.mjs';
 // チャンネル・スレッドの入力欄を Chats の入力欄に揃えた部分の、画面を持たない判定:
 // 送る本文（文中の添付の印・文末に付く添付・順番）・書きかけの保存の形と上限・添付つきの投稿の本文の描き方・配線。
 // 画面の打鍵（貼り付け・ドロップ・一覧・下書きの復元・スレッド）は tests/browser/channels-composer.cjs（実ブラウザー）。
@@ -61,7 +61,8 @@ export default async function (t) {
   t.ok('一致しない印は本文のまま残す（消さない）', attachedBodyHtml('[添付] /elsewhere.txt', [file], md).includes('[添付] /elsewhere.txt'));
 
   // ---- 投稿の本文の画像を押す
-  const dom = new JSDOM(`<div class="ch-log"><div class="post-body"><p><img class="md-img" src="/local-file?path=x" alt="図" data-file-path="D:/work/logo.png"></p><figure><button class="msg-att-zoom"><img src="/att.png" alt="添付" data-file-path="D:/work/att.png"></button></figure><a class="md-link" href="#linked"><img class="md-img" src="/linked.png" alt="リンク画像"></a></div></div>`, { url: 'http://127.0.0.1/' });
+  const dom = new JSDOM(`<link rel="stylesheet" href="${new URL('../../web/style.css', import.meta.url)}"><div class="ch-log"><div class="post-body"><p><img class="md-img" src="/local-file?path=x" alt="図" data-file-path="D:/work/logo.png"></p><figure><button class="msg-att-zoom"><img src="/att.png" alt="添付" data-file-path="D:/work/att.png"></button></figure><a class="md-link" href="#linked"><img class="md-img" src="/linked.png" alt="リンク画像"></a></div></div>`, { url: 'http://127.0.0.1/', resources: 'usable' });
+  await new Promise(resolve => dom.window.addEventListener('load', resolve, { once: true }));
   const log = dom.window.document.querySelector('.ch-log');
   const calls = [];
   wireAttachmentZoom(log, { openImage: (...args) => calls.push(args) });
@@ -71,8 +72,12 @@ export default async function (t) {
   dom.window.document.querySelector('.msg-att-zoom img').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
   t.ok('添付の画像も今までどおり openImage が呼ばれる', calls.length === 2 && calls[1][1] === '添付' && calls[1][2] === 'D:/work/att.png');
   const linkedImg = dom.window.document.querySelector('a .md-img');
+  t.ok('本文の画像は拡大、リンク内の画像はリンクのカーソルになる',
+    dom.window.getComputedStyle(mdImg).cursor === 'zoom-in' && dom.window.getComputedStyle(linkedImg).cursor === 'pointer');
   linkedImg.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
   t.ok('リンクの中の画像の扱いは Chats の今の動きに合わせる', calls.length === 3 && calls[2][3] === linkedImg);
+
+  dom.window.close();
 
   await withChannel(async ({ composers, calls, feed, pane }) => {
     for (const [index, { view }] of composers.entries()) {
@@ -90,11 +95,42 @@ export default async function (t) {
         await feed.show({ kind: 'channel', id: 'c1' });
       }
       t.ok(text + 'の下書きと添付が戻る', view.input.value.includes(text) && view.attach.items[0]?.path === file.path);
-      view.el.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      const enter = modifiers => view.input.dispatchEvent(new window.KeyboardEvent('keydown', {
+        key: 'Enter', bubbles: true, cancelable: true, ...modifiers,
+      }));
+      enter({});
+      t.ok(text + 'は Enter だけでは送らない', calls.filter(c => c.op === 'channels.post').length === index);
+      enter(index ? { metaKey: true } : { ctrlKey: true });
       await new Promise(resolve => setImmediate(resolve));
       const sent = calls.filter(c => c.op === 'channels.post')[index]?.args;
       t.ok(text + 'の本文と添付を元の場所へ送る', sent?.channelId === 'c1' && sent.threadId === (index ? 'P' : undefined)
         && sent.text.includes(text) && sent.attachments?.[0]?.path === file.path, JSON.stringify(sent));
     }
   });
+
+  const schedule = { kind: 'post', channelId: 'c1', id: 'planned', threadId: 'P', at: Date.now() + 60000, args: { prompt: '予約した返信' } };
+  const outboxes = [];
+  await withChannel(async ({ composers, calls, pane }) => {
+    for (const [index, { options }] of composers.entries()) {
+      await options.onSend({ text: '予約', at: schedule.at });
+      const sent = calls.filter(c => c.op === 'channels.schedulePost')[index]?.args;
+      t.ok('予約先と添付の保存先は開いている場所に合わせる', sent?.channelId === 'c1'
+        && sent.threadId === (index ? 'P' : undefined) && sent.at === schedule.at && options.bucket() === 'c1');
+      t.ok('履歴から呼び戻すのは人の投稿だけ', options.recall().map(p => p.id).join() === 'P');
+    }
+    pane.schedulesChanged();
+    const { rows, actions } = outboxes.at(-1);
+    t.ok('このスレッドの予約だけを表示する', rows.length === 1 && rows[0].id === 'planned');
+    await actions.now(schedule);
+    await actions.cancel(schedule);
+    await actions.edit(schedule);
+    t.ok('予約の即時送信・取消・編集は選んだ予約に作用し、編集で本文が戻る',
+      calls.filter(c => c.args?.id === 'planned').map(c => c.op).join() === 'sessions.sendScheduledNow,sessions.cancelSchedule,sessions.cancelSchedule'
+      && composers[1].view.input.value.includes(schedule.args.prompt));
+  }, { services: {
+    schedules: () => [schedule, { ...schedule, id: 'other', threadId: 'Q' }],
+    renderOutbox: (_el, rows, actions) => outboxes.push({ rows, actions }),
+  }, posts: [{ id: 'P', channelId: 'c1', author: { kind: 'human' }, text: '本文', at: 1 },
+    { id: 'b', threadId: 'P', channelId: 'c1', author: { kind: 'bot', id: 'owl' }, text: '返答', at: 2 }] });
+
 }

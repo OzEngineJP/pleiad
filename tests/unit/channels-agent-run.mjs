@@ -1,4 +1,5 @@
-import { withChannel } from '../lib/group-1/channels.mjs';
+import { waitFor } from '@testing-library/dom';
+import { withChannel, withPage } from '../lib/channels-page.mjs';
 // bot の画面の「どのエージェント・モデルで動いているか」（web/channels/agent-run.mjs。承認済み 2026-12-01）。
 // 読み先（会話の行 → 最後の返答の記録 → bot の定義）・返答の頭・上限の切り替えの知らせの文・入力欄の読むだけの札・配線。
 // 画面（1280 / 360 / ダーク）は tests/browser/channels-agent-run.cjs と目視（temporary/mockups/bot-agent-usage-impl/）。
@@ -145,4 +146,70 @@ export default async function (t) {
     t.ok('削除された bot のスレッドは読むだけ', composers[1].view.input.disabled);
   }, { bots: [bot], posts: [{ ...second, text: 'reply', at: 100 }],
     thread: { sessions: { gone: 'old' }, deletedBot: { id: 'gone', name: 'Gone' } } });
+
+  const threadUsage = [];
+  await withChannel(async ({ composers, host, pane }) => {
+    const visits = [];
+    host.navigateHere = view => visits.push(view);
+    const chip = composers[1].view.work.runChip;
+    host.state.sessions = [{ ...switchedRow, sessionId: 's1' }];
+    pane.onEvent({ type: 'sessionsChanged' });
+    await new Promise(resolve => setImmediate(resolve));
+    t.ok('会話の更新で使用中のモデルを再表示する', !chip.hidden && chip.textContent.includes('gpt-5'), chip.outerHTML);
+    t.ok('スレッドの使用量も会話のモデルに合わせる', threadUsage.at(-1)?.model === 'gpt-5');
+    host.state.sessions = [row];
+    pane.onEvent({ type: 'nextSettings' });
+    await new Promise(resolve => setImmediate(resolve));
+    t.ok('予約の変更でも使用量の対象を替える', threadUsage.at(-1)?.model === row.model);
+    chip.click();
+    t.ok('札から同じ面の受信先の動かし方へ移る', visits[0]?.kind === 'bot' && visits[0].id === 'owl'
+      && host.botFocus?.section === 'run' && host.botFocus.botId === 'owl');
+  }, { services: { composerUsage: ({ column }) => ({
+    show: value => { if (column.id !== 'chFeed') threadUsage.push(value); }, currentPercent: () => null,
+  }) } });
+
+  const usage = [];
+  await withChannel(async ({ feed, host }) => {
+    let target;
+    host.navigateHere = view => { target = view; };
+    document.querySelector('button.ch-nm')?.click();
+    t.ok('DM の名前から同じ面の bot を開く', target?.kind === 'bot' && target.id === 'owl');
+    for (const [type, session] of [['sessionsChanged', row], ['nextSettings', switchedRow]]) {
+      host.state.sessions = [session];
+      feed.onEvent({ type });
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('DM の会話の更新に合わせて使用量の対象を替える ' + type, usage.at(-1)?.model === session.model, JSON.stringify(usage));
+    }
+  }, { channel: { kind: 'dm', botId: 'owl' }, bots: [{ id: 'owl', name: 'Owl', dmSessionId: 's1', backend: 'claude' }],
+    services: { composerUsage: ({ column }) => ({ show: value => { if (column.id === 'chFeed') usage.push(value); } }) } });
+
+  await withPage(async ui => {
+    let target;
+    const host = {
+      navigateHere(view) { target = view; },
+      state: { backends: [], sessions: [] },
+      botFocus: { botId: 'owl', section: 'run' },
+      async invoke(op) {
+        if (op === 'bots.routing') return null;
+        if (op === 'bots.get') return { id: 'owl', dmChannelId: 'dm-owl', name: 'Owl', backend: 'claude' };
+        if (op === 'bots.list') return { bots: [] };
+        return {};
+      },
+    };
+    const page = ui.createBotPage(host, document.getElementById('channelsBody'));
+    try {
+      page.show({ kind: 'bot', id: 'owl' });
+      await waitFor(() => {
+        if (document.activeElement.tagName !== 'H4') throw new Error('動かし方へ移っていない');
+      });
+      t.ok('動かし方の見出しへ一度だけ移って指定を消す', !host.botFocus && document.activeElement.textContent === tr('channels:bot.run.title'),
+        document.activeElement.tagName);
+      await waitFor(() => {
+        if (!document.querySelector('.bp-dm:enabled')) throw new Error('DM が開けない');
+      });
+      document.querySelector('.bp-dm').click();
+      t.ok('bot から同じ面の DM に戻る', target?.kind === 'channel' && target.id === 'dm-owl');
+    } finally { page.dispose(); }
+  });
+
 }

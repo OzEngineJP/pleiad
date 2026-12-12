@@ -1,4 +1,4 @@
-import { withPage } from '../lib/group-1/channels.mjs';
+import { withPage } from '../lib/channels-page.mjs';
 // 流れの要約の「作業中の bot」の選び方（web/channels/post.mjs）の、画面を持たない判定。
 // 描画は tests/browser/channels.cjs で確かめる。
 import { liveBotIds, renderSummary } from '../../web/channels/post.mjs';

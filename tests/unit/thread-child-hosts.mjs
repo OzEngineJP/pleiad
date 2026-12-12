@@ -1,4 +1,4 @@
-import { withChannel } from '../lib/group-1/channels.mjs';
+import { withChannel } from '../lib/channels-page.mjs';
 // スレッドの入力欄の「子にも許可」（web/channels/child-hosts.mjs）: 描画から取得を始めない・強制の取り直しが失敗したら前の一覧でなく「読めませんでした」を出す。
 // 実ブラウザーでの開閉・保存は tests/browser/bot-thread-cwd.mjs（U-3-3b B）。
 import { createChildHostsCache, childHostsView } from '../../web/channels/child-hosts.mjs';
@@ -109,13 +109,18 @@ export default async function (t) {
     t.ok('ホストが 1 台だけなら触れない', childHostsView({ cache: w.cache, session, hosts: [hosts[0]], hasThread: true }).childDisabled === true);
   }
 
-  await withChannel(async ({ calls, composers }) => {
+  await withChannel(async ({ calls, composers, pane }) => {
     const { options, view } = composers[1];
     const reads = () => calls.filter(c => c.op === 'sessions.childHosts').map(c => c.args.sessionId);
     t.ok('開いた時に受信先の会話を読む', reads().join() === 's1');
     for (let i = 0; i < 3; i++) { options.placeState(); view.refresh(); }
     t.ok('描き直しでは読み直さない', reads().length === 1);
+    const changed = placeChoice => pane.onEvent({ type: 'channelThread', channelId: 'c1', threadId: 'P',
+      thread: { threadId: 'P', sessions: { owl: 's1' }, placeChoice } });
+    changed(null);
+    changed({ hostId: 'other' });
+    t.ok('同じ会話は場所が変わった時だけ再取得する', reads().join() === 's1,s1');
     options.place.onOpen();
-    t.ok('場所の選択を開くと取り直す', reads().join() === 's1,s1');
+    t.ok('場所の選択を開くと取り直す', reads().join() === 's1,s1,s1');
   });
 }

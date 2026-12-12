@@ -1,4 +1,4 @@
-import { withChannel } from '../lib/group-1/channels.mjs';
+import { withChannel } from '../lib/channels-page.mjs';
 // スレッドと空間モデル（W3）の、画面を持たない判定: 窓の状態（feed・split・solo）・スレッドの題の文言・道具の呼び出しを引く範囲・配線。
 // 描画・動き・スクロールと下書きの保持・承認のカードは tests/browser/thread-deck.cjs（実ブラウザー）。
 import { deckState, SOLO_BELOW } from '../../web/channels/deck.mjs';
@@ -61,12 +61,34 @@ export default async function (t) {
   t.ok('呼び出しの印は、id と結果の有無・失敗で変わる（同じなら描き直さない）', signatureOf(second) === 'c3:e|c4:p' && signatureOf(first) === 'c1:r|c2:r'
     && signatureOf([call('c4', 'Edit', { text: 'ok' })]) !== signatureOf([call('c4', 'Edit')]));
 
-  await withChannel(async () => {
+  await withChannel(async ({ host }) => {
     const deck = document.getElementById('chDeck');
     t.ok('広い画面は一覧と並べ、人が付けた題を優先する', deck.dataset.deck === 'split'
       && document.getElementById('thTitleEdit').value === '編集した題');
+    let back;
+    host.viewHostId = () => 'remote';
+    host.navigate = address => { back = address; };
+    document.querySelector('.th-close').click();
+    t.ok('閉じると同じホストのチャンネルへ戻る', back?.kind === 'channel' && back.id === 'c1' && back.hostId === 'remote' && !back.threadId);
     document.body.classList.add('file-preview-open');
     await Promise.resolve();
     t.ok('右欄を開くとスレッドだけになる', deck.dataset.deck === 'solo');
   }, { thread: { title: '編集した題', autoTitle: '自動の題' } });
+
+  const waitingCards = new Map([['here', { id: 'here', sessionId: 's1' }], ['elsewhere', { id: 'elsewhere', sessionId: 's2' }]]);
+  await withChannel(async ({ calls }) => {
+    t.ok('読み込みは開いたスレッドを指定する', calls.some(c => c.op === 'channels.read' && c.args.channelId === 'c1' && c.args.threadId === 'P'));
+    t.ok('この会話の承認だけをスレッドに出す', document.querySelector('.ch-thread .mw')?.textContent === 'here'
+      && document.querySelectorAll('.ch-thread .mw').length === 1);
+  }, { services: {
+    state: { waitingCards, sessions: [] },
+    permissionCard(event, parent) {
+      const card = document.createElement('div');
+      card.className = 'mw';
+      card.textContent = event.id;
+      parent.append(card);
+      return card;
+    },
+  } });
+
 }
