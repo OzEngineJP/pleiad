@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createChannelService, LIMITS } from '../../core/channels/service.mjs';
 import { canRemovePeople, mergePeople } from '../../core/channels/types.mjs';
-import { createFixedScopeNarrow } from '../../core/ops/workspace-scope.mjs';
+import { createFixedScopeNarrow, createOpsNarrow } from '../../core/ops/workspace-scope.mjs';
 import { createNotificationSources } from '../../core/notification-sources.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { mentionCandidates, personCandidates, personLookup, blockPeopleOf, peopleKey, PEOPLE_OFF, showsRequester, viewSides, whoIs } from '../../web/channels/channel-people.mjs';
@@ -116,8 +116,6 @@ export default async function (t) {
     t.ok('同時に両側から開いても同じ DM', left.ok && right.ok && left.result.id === right.result.id
       && left.result.name === '鈴木' && right.result.name === '佐藤', JSON.stringify([left, right]));
     const channelId = left.result.id;
-    const agentRead = await registry.invoke({ by: 'agent', sessionId: 's1' }, 'channels.read', { channelId }, deps(as(MEMBER)));
-    t.ok('参加者のエージェントも読めない', !agentRead.ok, JSON.stringify(agentRead));
     t.ok('本人と名簿外は選べない', !(await run('channels.direct', { uid: MEMBER }, as(MEMBER))).ok
       && !(await run('channels.direct', { uid: 'outside' }, as(MEMBER))).ok);
     const root = await run('channels.post', { channelId, text: '@bot hello' }, as(MEMBER));
@@ -148,6 +146,22 @@ export default async function (t) {
     t.ok('共有しない PC には入口が無い', !(await run('channels.direct', {})).result.candidates.length);
     const made = await run('channels.create', { name: 'release' });
     const cid = made.result?.id;
+    const agent = { by: 'agent', sessionId: 's1' };
+    const narrow = createOpsNarrow({
+      workspaceOfActor: async () => 'w1', access: async () => () => true,
+      sessionsFor: () => ({}), appFor: () => ({}),
+      belongings: { channel: id => service.get({ channelId: id }) },
+    });
+    for (const op of ['channels.read', 'channels.get']) {
+      const ordinary = await registry.invoke(agent, op, { channelId: cid }, deps({ narrow }));
+      const direct = await registry.invoke(agent, op, { channelId }, deps({ narrow }));
+      t.ok(op + ': AI は同じ組織のチャンネルを読める', ordinary.ok, JSON.stringify(ordinary));
+      t.ok(op + ': AI には人どうしの DM の存在を明かさない',
+        !direct.ok && direct.code === 'CHANNEL_NOT_FOUND', JSON.stringify(direct));
+    }
+    // 前段の絞り込みが無い場合にも、詳細を返す直前に断る。
+    const detail = await registry.invoke(agent, 'channels.get', { channelId }, deps());
+    t.ok('AI に DM の詳細を返さない', !detail.ok && detail.code === 'CHANNEL_NOT_FOUND', JSON.stringify(detail));
     t.ok('組織のチャンネルを作れる（作った人はオーナー）', made.ok && made.result.workspaceId === 'w1' && made.result.createdBy === OWNER, JSON.stringify(made));
 
     // 同意の無い PC（ctx.sharedHost なし）でも、組織のチャンネルでは人を名前で探して足せる（同意の有無で欄を消さない）

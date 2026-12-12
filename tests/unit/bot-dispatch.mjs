@@ -69,11 +69,6 @@ export default async function (t) {
       await d.onCompacted('plain');
       await d.onPosted({ id: 'p_1', author: { kind: 'system' }, text: '@Owl' }, { id: 'c_1', kind: 'channel' });
       t.ok('bot の会話でなければ turnExtras は空・つなぎ目は何もしない', extras.botInstructions === null && extras.notes.length === 0 && d.activeCount() === 0);
-      const direct = { id: 'c_pair', kind: 'direct' };
-      const post = { id: 'p_pair', author: { kind: 'human' }, text: '@Owl', mentions: ['b_owl'] };
-      await d.onPosted(post, direct);
-      await d.wake({ botId: 'b_owl', channel: direct, post });
-      t.ok('人どうしの DM は明示的な宛先があっても bot を起こさない', d.activeCount() === 0);
       t.ok('PLACEHOLDER は言語を持たない印', PLACEHOLDER === '…');
     }
 
@@ -144,6 +139,28 @@ export default async function (t) {
       };
       const statusOf = async (w, postId) => (await w.d.inbox.list({})).find((i) => i.postId === postId)?.status;
       const tick = () => sleep(60);
+
+      for (const entry of ['onPosted', 'wake']) {
+        for (const kind of ['channel', 'direct']) {
+          const w = world('confirm');
+          w.channel.kind = kind;
+          await w.d.turnExtras(w.turn);
+          const post = w.posts[1];
+          post.mentions = ['b_1'];
+          const result = entry === 'onPosted'
+            ? await w.d.onPosted(post, w.channel)
+            : await w.d.wake({ botId: 'b_1', channel: w.channel, threadId: post.threadId, post });
+          const inbox = await w.d.inbox.list({});
+          if (kind === 'channel') {
+            t.ok(entry + ': 通常のチャンネルでは投稿が bot に届く', w.steers.length === 1
+              && inbox.some(i => i.postId === post.id && i.botId === 'b_1'), JSON.stringify(inbox));
+          } else {
+            // wake でも止まるので、投稿時点で宛先の振り分けに入らないことも見る。
+            t.ok(entry + ': 人どうしの DM は振り分けず bot に届けない',
+              result === undefined && !w.steers.length && !inbox.length, JSON.stringify({ result, inbox }));
+          }
+        }
+      }
 
       {
         const notes = [];
