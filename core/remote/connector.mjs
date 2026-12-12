@@ -35,6 +35,11 @@ import { bootEnv } from '../boot-env.mjs';
 
 /** ホストが閉じるときの close code。中継は 3000–4999 をそのまま端末へ渡す（§5.1）。 */
 export const HOST_CLOSE = Object.freeze({ BAD_REQUEST: 4400, UNAUTHORIZED: 4401, TIMEOUT: 4408, SHUTDOWN: 1001 });
+
+// 自前の中継でペアリングした端末は、通話の宛先と同じく現在の所有者に属する。
+export function notifyPairedUid(device, ownerUid) {
+  return device.via === 'plus' ? device.plusUid || undefined : ownerUid();
+}
 const CONN_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const HANDSHAKE_TIMEOUT_MS = 15_000;
 const STABLE_MS = 10_000;
@@ -1249,12 +1254,13 @@ export function createRemoteHost({
     },
 
     /** 通知を受けられる端末（スマホで、鍵と設定を登録済み）。通知の判定（core/notify）に渡す。 */
-    notifyTargets() {
+    notifyTargets(ownerUid) {
       const out = [];
       for (const [id, key] of notifyKeys) {
         const d = deviceCache.get(id);
         if (!d || !isMobile(d) || !d.notify?.settings || needsReapproval(d)) continue;
-        out.push({ id, platform: d.platform, key, settings: d.notify.settings, muted: d.notify.muted === true });
+        const pairedUid = linkFor(d).provider?.owns(d) ? notifyPairedUid(d, ownerUid) : undefined;
+        out.push({ id, platform: d.platform, pairedUid, key, settings: d.notify.settings, muted: d.notify.muted === true });
       }
       return out;
     },

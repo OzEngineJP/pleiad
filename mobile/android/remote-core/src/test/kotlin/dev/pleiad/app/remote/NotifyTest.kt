@@ -35,6 +35,13 @@ class NotifyCryptoTest {
             assertEquals(want.getString("host"), got.host)
             assertEquals(want.getString("session"), got.session)
             assertEquals(want.getString("title"), got.title)
+            if (want.has("ringId")) assertEquals(want.getString("ringId"), got.ringId)
+            if (want.has("callId")) {
+                assertEquals(want.getString("callId"), got.callId)
+                assertEquals(want.getString("fromName"), got.fromName)
+                assertEquals(want.getString("label"), got.label)
+                assertEquals(want.getLong("expiresAt"), got.expiresAt)
+            }
             assertEquals(want.optString("id").takeIf { it.isNotEmpty() }, got.id)
             assertEquals(want.optString("cancel").takeIf { it.isNotEmpty() }, got.cancel)
         }
@@ -67,6 +74,17 @@ class NotifyCryptoTest {
 }
 
 class NotifyPlannerTest {
+    @Test fun onlyTheVisibleHostOwnsTheCardAndPrivacyAppliesOnlyWhenLocked() {
+        val ring = NotifyAction.Ring("key", "host", "r", "Alex", 2000, "Example")
+        assertFalse(ring.shouldNotify("host", locked = false))
+        assertTrue(ring.shouldNotify("other", locked = false))
+        assertTrue(ring.shouldNotify(null, locked = false))
+        assertTrue(ring.shouldNotify("host", locked = true))
+        assertTrue(ring.revealNames(locked = false, lockNames = false))
+        assertFalse(ring.revealNames(locked = true, lockNames = false))
+        assertTrue(ring.revealNames(locked = true, lockNames = true))
+    }
+
     private val host = "abcdefghijklmnopqrstuvwxyz"
     private var seq = 100L
     private val on = NotifySettings(enabled = true)
@@ -76,6 +94,23 @@ class NotifyPlannerTest {
         PushNotice(s, 1000 + s, kind, hostId, "main-pc", session, title, id, cancel)
 
     private fun slot(session: String, hostId: String = host) = NotifyPlanner.slotKey(hostId, session)
+
+    @Test fun ringOrderAndLifetimeAreIndependentOfConversationSequence() {
+        val planner = NotifyPlanner { 1000L }
+        val ring = notice(NoticeKind.CALL_RING, "").copy(ringId = "r", callId = "c", expiresAt = 2000)
+        val close = ring.copy(kind = NoticeKind.CALL_CLOSE, seq = ring.seq + 1)
+        assertTrue(planner.onNotice(ring.copy(expiresAt = 1000), on).isEmpty())
+        assertTrue(planner.onNotice(ring, NotifySettings()).isEmpty())
+        val shown = planner.onNotice(ring, on).single() as NotifyAction.Ring
+        assertTrue(planner.onNotice(ring, on).isEmpty())
+        planner.onNotice(notice(NoticeKind.DONE, "s", s = 999), on)
+        assertEquals(NotifyAction.Close(shown.key), planner.onNotice(close, on).single())
+        planner.reset()
+        assertTrue(planner.onNotice(ring.copy(seq = 1001), on).isEmpty())
+        planner.onNotice(close.copy(ringId = "next"), on)
+        assertTrue(planner.onNotice(ring.copy(ringId = "next"), on).isEmpty())
+        assertTrue(planner.onNotice(ring.copy(hostId = "other"), on).single() is NotifyAction.Ring)
+    }
 
     @Test fun approvalPostsAttentionAndCancelRemoves() {
         val a = p.onNotice(notice(NoticeKind.APPROVAL, "s1", "migrate", id = "p1"), on)

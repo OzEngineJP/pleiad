@@ -126,6 +126,17 @@ class HostActivity : ComponentActivity() {
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     /** The conversation a tapped notification wants, until the page can be told. */
     private var pendingOpen: String? = null
+    private var pendingCall: JSONObject? = null
+
+    private fun takeCall(intent: Intent) {
+        val ring = intent.getStringExtra("ringId") ?: return
+        val action = intent.getStringExtra("action") ?: return
+        if (action != "accept" && action != "decline") return
+        intent.removeExtra("action")
+        IncomingCalls.answered(this, hostId, ring)
+        pendingCall = JSONObject().put("hostId", hostId).put("ringId", ring).put("action", action)
+        web?.evaluateJavascript("window.dispatchEvent(new Event('plyremote:call'))", null)
+    }
     /** The conversation still owed to the page (an &open= the first load carried but the page never received). */
     private var openParam: String? = null
     /** The page's route (#pleiad/…) to load again after the activity is re-created. */
@@ -186,6 +197,7 @@ class HostActivity : ComponentActivity() {
         hostId = intent.getStringExtra(EXTRA_HOST_ID) ?: return finish()
         val app = application as PleiadApp
         app.hostWindowOpen = true
+        if (savedInstanceState == null) takeCall(intent)
         val initialRoute = intent.getStringExtra(EXTRA_VIA) ?: device.routeFor(hostId) ?: "own"
         app.lastOpenedHost = hostId to initialRoute
         plus.start()
@@ -456,6 +468,7 @@ class HostActivity : ComponentActivity() {
             startActivity(android.content.Intent(this, HostActivity::class.java).putExtras(intent))
             return
         }
+        takeCall(intent)
         if (session.isNullOrEmpty()) return
         val w = web
         if (w == null) { pendingOpen = session; return }
@@ -577,6 +590,10 @@ class HostActivity : ComponentActivity() {
                 "theme" -> applyTheme(message.data)
                 "back" -> backToList()
                 // The notification band & settings (web/mobile-notify.mjs & AccountMenu.tsx)
+                "notify.takeCall" -> {
+                    replyTo(reqId, pendingCall ?: JSONObject())
+                    pendingCall = null
+                }
                 "notify.state" -> replyTo(reqId, NotifyControl.state(this))
                 "notify.enable" -> {
                     NotifyControl.enable(this, ask = { cb -> notifyPermissionCallback = cb; askNotifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) },
@@ -734,6 +751,7 @@ class HostActivity : ComponentActivity() {
   });
   // Notifications while away: the page shows the band and asks the shell to turn them on / configure them
   const notify = Object.freeze({
+    takeCall: () => ask('notify.takeCall'),
     state: () => ask('notify.state'),
     enable: () => ask('notify.enable'),
     update: (patch) => ask('notify.update', { patch: patch || {} }),
@@ -823,8 +841,14 @@ class HostActivity : ComponentActivity() {
         }
     }
 
+    override fun onPause() {
+        IncomingCalls.background(this)
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        IncomingCalls.foreground(this, hostId)
         // Back in the foreground: sockets may have been cut while in the background; reconnect without waiting
         val st = proxy?.link?.state
         if (st == "offline" || st == "host-offline") proxy?.retryNow()

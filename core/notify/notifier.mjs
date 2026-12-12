@@ -2,6 +2,7 @@
 // 端末ごとの通知鍵で暗号化して、中継の通知の線へ渡す。出ている通知を消す取り消しも同じ線で送る。
 //
 // 判定は policy.mjs（種類・見ている会話・古さ・短さ）。束ねる・上書きする・文面は端末が作る（ホストは構造化した中身を送る）。
+import { Delivery, DeviceNotice } from '../call/contract.mjs';
 import { sealNotice } from './crypto.mjs';
 import { decideSend, ttlFor } from './policy.mjs';
 
@@ -40,8 +41,10 @@ export function createPushNotifier({ devices, presence, send, host, now = Date.n
     const { hostId, hostName } = info;
     const full = { seq: nextSeq(), at: now(), hostId, host: hostName, ...notice };
     try {
+      const ttl = ttlFor(notice.kind, notice.kind === 'callRing' ? notice.expiresAt - full.at : undefined);
+      if (ttl <= 0) return false;
       const blob = sealNotice(device.key, { hostId, deviceId: device.id }, full);
-      const ok = send(device.id, blob, ttlFor(notice.kind));
+      const ok = send(device.id, blob, ttl);
       if (ok) onSent(device.id, full.at);
       return ok;
     } catch (e) {
@@ -71,6 +74,22 @@ export function createPushNotifier({ devices, presence, send, host, now = Date.n
   }
 
   return {
+    /** 呼び出し担当の Delivery。未照合の端末には終了も送らない。 */
+    deliver(input) {
+      const { recipientUid, signal, payload } = Delivery.parse(input);
+      const { ringId, callId, expiresAt } = payload;
+      const notice = DeviceNotice.parse(signal === 'ring'
+        ? { kind: 'callRing', ringId, callId, expiresAt, fromName: payload.from.name, label: payload.label }
+        : { kind: 'callClose', ringId });
+      const sent = [];
+      for (const device of devices()) {
+        if (device.platform !== 'android' || device.pairedUid !== recipientUid) continue;
+        if (signal === 'ring' && (!device.settings?.enabled || device.muted)) continue;
+        if (deliver(device, notice)) sent.push(device.id);
+      }
+      return sent;
+    },
+
     /** 承認・質問を求めた。title は会話名（無ければ空）。 */
     approval({ id, sessionId, kind, title }) {
       if (!sessionId || !id) return [];
