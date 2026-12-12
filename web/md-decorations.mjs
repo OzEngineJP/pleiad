@@ -45,6 +45,19 @@ function pageImageOpenHeight(slot) {
   return Math.min(width * 5 / 8, 220) + px(style.marginTop) + px(style.marginBottom);
 }
 
+function foldLimit(rest) {
+  const host = rest.parentElement;
+  if (!host) return 0;
+  const probe = document.createElement('span');
+  probe.style.cssText = 'position:absolute;width:0;padding:0;border:0;visibility:hidden;pointer-events:none;height:var(--fold-peek,56px)';
+  const peek = getComputedStyle(rest).getPropertyValue('--fold-peek');
+  if (peek) probe.style.setProperty('--fold-peek', peek);
+  host.append(probe);
+  const limit = probe.getBoundingClientRect().height;
+  probe.remove();
+  return limit;
+}
+
 /**
  * 引用カードの畳みの測り。opened は本文の中の画像も開いたときの中身全体の高さ、limit は畳みの上限（--fold-peek）。
  * 画像の置き場は畳んだ間 0 に詰まり、開閉の途中は途中の高さを取るので、scrollHeight から今の高さを引き、開いた高さを足し直す。
@@ -59,7 +72,7 @@ export function refFoldMeasure(rest) {
     opened += pageImageOpenHeight(slot) - now;
     closed -= now;
   }
-  return { opened, closed, limit: px(getComputedStyle(rest).maxHeight) };
+  return { opened, closed, limit: foldLimit(rest) };
 }
 
 /**
