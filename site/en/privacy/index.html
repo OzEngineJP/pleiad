@@ -20,18 +20,18 @@
 </header>
 <main class="legal">
 <h1>Privacy policy</h1>
-<p class="legal-meta">This policy applies to the Pleiad Android app (package name <code>dev.pleiad.android</code>), the Pleiad iOS app (bundle ID <code>dev.pleiad.app</code>), and the Pleiad Plus browser version, cloud hosts and integrations.<br>The policy was established on October 6, 2026.<br>Version 2.1 was revised and takes effect on December 12, 2026.</p>
+<p class="legal-meta">The policy was established on October 6, 2026.<br>Version 2.1 was revised and takes effect on December 12, 2026.</p>
 
-<p>This policy explains what information the Pleiad apps and the Pleiad Plus browser version, cloud hosts and integrations (the Service) handle and where it goes. When using an app to connect to your own PC, you can use a relay server you run or the official Pleiad Plus relay server operated by Oz Engine Inc. (we or us).</p>
+<p>Oz Engine Inc. (we or us) explains in this policy what information the Pleiad Android app (package name <code>dev.pleiad.android</code>), the Pleiad iOS app (bundle ID <code>dev.pleiad.app</code>), and the Pleiad Plus browser version, cloud hosts and integrations (the Service) handle and where it goes.</p>
 
 <h2>1. Where the app sends information</h2>
-<p>The app sends information off your device to the following places (when you are signed in to Plus, the app also sends the information in section 2 to the developer’s servers).</p>
+<p>The app sends information off your device to the following places (when you are signed in to Plus, the app also sends the information in section 2 to our servers).</p>
 <h3>Your host (your own PC)</h3>
 <p>The app sends what you do on the host’s screen (conversations, approvals, settings and so on), files you choose to send, your device’s name (on Android, the name in your device settings, or the manufacturer and model; on iOS, the device name) and the app version.</p>
 <h3>The relay you run</h3>
 <p>A relay you run yourself is operated by you (or the owner of the host), not by us. The relay cannot read the content, but to connect the two sides it can see the host and device identifiers, connection tokens, IP addresses, when and how long you connect, and how much data is sent.</p>
-<h3>The developer’s servers (reading the Pleiad Plus configuration)</h3>
-<p>The app reads, from the developer’s servers, the configuration that says whether Pleiad Plus is available. It does this even when you are not signed in, sending connection information such as your IP address and the app’s kind and version.</p>
+<h3>Our servers (reading the Pleiad Plus configuration)</h3>
+<p>The app reads, from our servers, the configuration that says whether Pleiad Plus is available. It does this even when you are not signed in, sending connection information such as your IP address and the app’s kind and version.</p>
 <h3>Google’s QR code scanner (Android)</h3>
 <p>On Android, pairing QR codes are read with the QR code scanner of Google Play services (ML Kit), and images are processed on the device. Google collects device and app information, performance metrics and similar data to diagnose and measure this feature (<a href="https://developers.google.com/ml-kit/android-data-disclosure">ML Kit data disclosure</a>, <a href="https://policies.google.com/privacy">Google Privacy Policy</a>). You can also pair by pasting the code. On iOS, QR codes are read on the device and are not sent anywhere.</p>
 <h3>Other websites</h3>
@@ -39,17 +39,17 @@
 
 <h2>2. When you sign in to Pleiad Plus</h2>
 <p>This section applies when users sign in to Pleiad Plus in the Service. Sign-in uses Google’s sign-in mechanism, and sign-in information is also sent to Google. If we offer single sign-on for an organization, its designated identity provider also processes sign-in information. We store sign-in records as an irreversible hash of the cookie value and keep up to 20 per person, removing the least recently used first.</p>
-<p>While signed in, the developer’s servers receive:</p>
+<p>While signed in, our servers receive:</p>
 <ul>
   <li>Your email address, user ID and sign-in method</li>
   <li>Connection information: host and device identifiers, IP addresses, when you connect, and how much data is sent</li>
 </ul>
 <p>This information is used to provide the sign-in, relay and sync features. Refer to sections 3 and 4 for cloud hosts and workspaces.</p>
-<p>When you use Plus in Pleiad on your PC, the developer’s servers likewise receive the information above, and each feature sends the following:</p>
+<p>When you use Plus in Pleiad on your PC, our servers likewise receive the information above, and each feature sends the following:</p>
 <ul>
   <li>Host registration: to connect to the official relay, your PC’s identifier, name, OS type and Pleiad version are registered to your account.</li>
-  <li>Sync of settings, skills and instruction files: the content is encrypted on the PC before it is sent, so the developer cannot read it.</li>
-  <li>Automatic delegation routing and voice calls: when you use them through Plus instead of your own key, prompts and audio pass through the developer’s servers to the model provider (they are not covered by end-to-end encryption).</li>
+  <li>Sync of settings, skills and instruction files: the content is encrypted on the PC before it is sent, so we cannot read it.</li>
+  <li>Automatic delegation routing and voice calls: when you use them through Plus instead of your own key, prompts and audio pass through our servers to the model provider (they are not covered by end-to-end encryption).</li>
 </ul>
 
 <h2>3. Cloud host data</h2>
@@ -96,19 +96,19 @@
 </div>
 
 <h2>10. Security measures</h2>
-<p>Conversation traffic between devices and hosts is encrypted end to end, and connections to relays and Pleiad Plus servers are also encrypted. Refer to section 3 for data on cloud hosts and section 4 for workspaces.</p>
+<p>Conversation traffic between devices and hosts is encrypted end to end, and connections to relays and Pleiad Plus servers are also encrypted. Section 3 describes data on cloud hosts and section 4 describes workspaces.</p>
 
 <h2>11. Retention and deletion</h2>
 <p>We keep the account-linked information in section 2 until the user leaves. Information stored on your device (paired hosts, keys and settings) is deleted when you remove a host from the list or uninstall the app. The records of a relay you run yourself and the host’s conversation history are kept by the users who run them, and they can delete them.</p>
 <p>When an individual leaves, we delete their account and the individual usage data we manage, including PC registrations, synced settings, usage records, personal workspaces and public links, personal cloud hosts and their stored data, and Slack and Discord account links. You can leave from the account page in the browser or from Manage account in the app. Organization pages stay with the organization. Audit logs are retained for up to 365 days. Records of deletion (when and what was deleted; for deletion by the user, the user ID is kept only in an irreversible form) are retained for 2 years, and billing records for the period in section 8.</p>
-<p>Cancelling Individual Plus does not by itself delete personal data; personal data is retained until you leave. When an organization is cancelled, once 30 days have passed after the end of the billing period, we delete its workspaces, including pages, databases and attachments, public links, cloud hosts and their stored data. We email owners and administrators 7 days and 1 day before deletion. We keep billing records for the period in section 8.</p>
+<p>Cancelling Individual Plus does not by itself delete personal data; personal data is retained until you leave. When an organization is cancelled, once 30 days have passed after the end of the billing period, we delete its workspaces, including pages, databases and attachments, public links, cloud hosts and their stored data. We email owners and administrators 7 days and 1 day before deletion.</p>
 <p>We may delete a cloud host 90 days after it stops. If we do, we email the host owner’s account address 30 days, 7 days and 1 day before the deletion (if our systems were down and the notices are late, we may skip the 7-day notice). We do not delete a host until 30 days after the first notice. If you start a host during that period, the 90 days are counted again from the next time it stops.</p>
-<p>Data deleted from active storage, including when you leave or cancel or when we delete a stopped host, remains in our backups for a while. Deleted data remains for up to 35 days after deletion and is then removed. We may be able to restore it on request during this period, subject to availability.</p>
+<p>Data deleted from active storage, including when you leave or cancel or when we delete a stopped host, remains in our backups for up to 35 days after deletion and is then removed. We may be able to restore it on request during this period, subject to availability.</p>
 
 <h2>12. Operator and contact</h2>
 <p>Pleiad Plus is operated by Oz Engine Inc.</p>
 <p>Address: Shibuya Dogenzaka Tokyu Building 2F-C, 1-10-8 Dogenzaka, Shibuya-ku, Tokyo 150-0043, Japan</p>
-<p>Head of operations: Fumihiko Irimae</p>
+<p>Representative: Fumihiko Irimae, Representative Director</p>
 <p>Contact: <a href="mailto:pleiad-info@ozengine.jp">pleiad-info@ozengine.jp</a></p>
 <p>Requests concerning retained personal data, including notification of the purposes of use, disclosure, correction, suspension of use and deletion, and complaints can be made by email to the contact address above. We will respond after verifying the identity of the person making the request.</p>
 </main>
