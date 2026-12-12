@@ -69,6 +69,11 @@ export default async function (t) {
       await d.onCompacted('plain');
       await d.onPosted({ id: 'p_1', author: { kind: 'system' }, text: '@Owl' }, { id: 'c_1', kind: 'channel' });
       t.ok('bot の会話でなければ turnExtras は空・つなぎ目は何もしない', extras.botInstructions === null && extras.notes.length === 0 && d.activeCount() === 0);
+      const direct = { id: 'c_pair', kind: 'direct' };
+      const post = { id: 'p_pair', author: { kind: 'human' }, text: '@Owl', mentions: ['b_owl'] };
+      await d.onPosted(post, direct);
+      await d.wake({ botId: 'b_owl', channel: direct, post });
+      t.ok('人どうしの DM は明示的な宛先があっても bot を起こさない', d.activeCount() === 0);
       t.ok('PLACEHOLDER は言語を持たない印', PLACEHOLDER === '…');
     }
 

@@ -645,6 +645,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
         } else channelIndex = await channels.list();
       }
       for (const channel of channelIndex) {
+        if (channel.kind === 'direct') continue;
         if (channelScope && !channelScope.has(channel.id)) continue;
         const file = path.join(channels.dir, `${channel.id}.jsonl`);
         let stat;

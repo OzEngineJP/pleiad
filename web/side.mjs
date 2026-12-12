@@ -838,7 +838,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const wrapper = keyed(el('section', 'grp chsec thread-channel'), `chsec:${ck}`, true);
     wrapper.setAttribute('role', 'none');
     const open = () => openChannel(key, channel.hostId);
-    const menu = onThreadFolderMenu && ((x, y) => onThreadFolderMenu(local ? { channel } : { channel, onOpen: open }, x, y));
+    const direct = channel.kind === 'direct';
+    const menu = !direct && onThreadFolderMenu && ((x, y) => onThreadFolderMenu(local ? { channel } : { channel, onOpen: open }, x, y));
     const node = el('div', 'grp-head channel-thread-face chsec-head');
     treeItem(node, `c:${ck}`, level, { open, menu });
     const chosen = directory.selected;
@@ -858,9 +859,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     // 中のスレッドの印をまとめる。あなた待ちの ◆ と、動きの印（弧・衛星など）を並べる（待ちが走っている印を隠さない）
     const mark = el('span', 'channel-thread-mark');
     if (!channel.archivedAt) mark.append(...groupMarkNodes(groupMarkState(rows, last, { directUnread: channel.unread })));
-    node.append(el('span', 'chsec-ic', '#'), title, mark);
+    node.append(direct ? directory.personFace({ uid: channel.peerUid, name, className: 'ch-av you' }) : el('span', 'chsec-ic', '#'), title, mark);
     // 通話の印（電話と人数。右端・⋮ の手前。web/call/index.mjs が setCalls で渡す）
-    const call = channelCallMark(channel, ck);
+    const call = !direct && channelCallMark(channel, ck);
     if (call) node.append(call);
     node.setAttribute('aria-label', spoken([title, ...mark.children, ...(call ? [...call.children] : [])]));
     if (menu) {
@@ -1017,6 +1018,21 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     }
     if (!channelGroup.closed && plan.hasChildren(channelGroup.children)) addTo(channelGroup.sec, channelGroup.children);
     addTo(wanted, channelGroup.sec);
+
+    const direct = [...directory.channels.values()].filter(c => c.kind === 'direct' && hostPass(c.hostId))
+      .sort((a, b) => b.lastPostAt - a.lastPostAt);
+    if (!filtered && (directory.choosePeer || direct.length)) {
+      const group = botPaneGroup({
+        key: "direct", label: t("channels:side.dm"), glyph: icon("M4 5h16v11H9l-5 4V5z"),
+        addLabel: t("channels:side.newDirect"), add: directory.choosePeer,
+        mark: () => threadGroupMark([], direct.some(c => c.unread > 0)),
+      });
+      if (!group.closed && direct.length) {
+        for (const channel of direct) addTo(group.children, channelSection(channel, rowsOfChannel(channel), 2));
+        addTo(group.sec, group.children);
+      }
+      addTo(wanted, group.sec);
+    }
 
     const archivedChannels = allChannels.filter(c => c.archivedAt);
     if (!filtered && archivedChannels.length) {
@@ -2249,11 +2265,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       };
     },
     /** チャンネルと bot の一覧（bot の会話の行の印・検索のチャンネル名）。Channels の脇が読むたびに渡す */
-    setDirectory({ channels = [], bots = [], statusHeadings = directory.statusHeadings ?? [], hosts = directory.hosts ?? [],
+    setDirectory({ choosePeer = directory.choosePeer, personFace = directory.personFace, channels = [], bots = [], statusHeadings = directory.statusHeadings ?? [], hosts = directory.hosts ?? [],
       unreached = directory.unreached ?? [], stateOf = directory.stateOf, botMenu = directory.botMenu, selected = directory.selected } = {}) {
       // 一時チャット（home: true）の保存の名前は home。脇・行の出どころでは画面の名前で書く。
       // ほかのホストの持ち物は id が重なりうるので鍵にホストを付ける（この PC は素の id。U-4-3）
-      directory = { channels: new Map(channels.map((c) => [dirKey(c.hostId, c.id), c.home ? { ...c, name: t("channels:side.home") } : c])),
+      directory = { choosePeer, personFace, channels: new Map(channels.map((c) => [dirKey(c.hostId, c.id), c.home ? { ...c, name: t("channels:side.home") } : c])),
         bots: new Map(bots.map((b) => [dirKey(b.hostId, b.id), b])),
         hosts, statusHeadings, unreached, stateOf, botMenu, selected: selected ?? null };
       directoryGen += 1;

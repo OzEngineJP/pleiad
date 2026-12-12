@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createChannelService, LIMITS } from '../../core/channels/service.mjs';
 import { canRemovePeople, mergePeople } from '../../core/channels/types.mjs';
+import { createFixedScopeNarrow } from '../../core/ops/workspace-scope.mjs';
+import { createNotificationSources } from '../../core/notification-sources.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { mentionCandidates, personCandidates, personLookup, blockPeopleOf, peopleKey, PEOPLE_OFF, showsRequester, viewSides, whoIs } from '../../web/channels/channel-people.mjs';
 import { channelSettingsArgs, matchPeople, peopleChanged } from '../../web/channels/channel-settings-model.mjs';
@@ -89,7 +91,8 @@ export default async function (t) {
   // ---- ops
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'channel-members-'));
   let clock = 1000;
-  const service = createChannelService({ dir: path.join(tmp, 'channels'), now: () => (clock += 10), ownerUid: () => OWNER });
+  const dispatched = [];
+  const service = createChannelService({ hooks: { posted: p => dispatched.push(p) }, dir: path.join(tmp, 'channels'), now: () => (clock += 10), ownerUid: () => OWNER });
   try {
     await service.start();
     const HUMAN = { by: 'human', via: 'ui', local: true };
@@ -103,6 +106,46 @@ export default async function (t) {
     // 同意した PC・組織のクラウド（server.mjs の sharedHostOn）。無いときは同意の無い PC
     const on = (extra = {}) => ({ sharedHost: true, ...extra });
 
+    const as = uid => on({ actorUid: uid, narrow: createFixedScopeNarrow({
+      workspaceId: 'w1', actorUid: uid, nonOwner: uid !== OWNER, access: async () => () => true,
+      belongings: { channel: id => service.get({ channelId: id }) },
+    }) });
+    const [left, right] = await Promise.all([
+      run('channels.direct', { uid: OTHER }, as(MEMBER)), run('channels.direct', { uid: MEMBER }, as(OTHER)),
+    ]);
+    t.ok('同時に両側から開いても同じ DM', left.ok && right.ok && left.result.id === right.result.id
+      && left.result.name === '鈴木' && right.result.name === '佐藤', JSON.stringify([left, right]));
+    const channelId = left.result.id;
+    const agentRead = await registry.invoke({ by: 'agent', sessionId: 's1' }, 'channels.read', { channelId }, deps(as(MEMBER)));
+    t.ok('参加者のエージェントも読めない', !agentRead.ok, JSON.stringify(agentRead));
+    t.ok('本人と名簿外は選べない', !(await run('channels.direct', { uid: MEMBER }, as(MEMBER))).ok
+      && !(await run('channels.direct', { uid: 'outside' }, as(MEMBER))).ok);
+    const root = await run('channels.post', { channelId, text: '@bot hello' }, as(MEMBER));
+    const reply = await run('channels.post', { channelId, threadId: root.result.id, text: 'reply' }, as(OTHER));
+    t.ok('投稿・返信は bot の DM と別で、bot を起こさない', reply.ok && !dispatched.length && left.result.kind === 'direct' && !left.result.botId, JSON.stringify(reply));
+    for (const uid of [OWNER, ADMIN]) {
+      const list = await run('channels.list', {}, as(uid));
+      t.ok('第三者には一覧・投稿・検索・書き込みを閉じる ' + uid, list.ok && !list.result.channels.some(c => c.id === channelId)
+        && !(await run('channels.read', { channelId }, as(uid))).ok
+        && !(await run('channels.post', { channelId, text: 'blocked' }, as(uid))).ok
+        && !(await run('channels.search', { query: 'hello' }, as(uid))).result.hits.length);
+    }
+    const rows = [];
+    const sources = createNotificationSources({ channels: () => service, ownerUid: () => OWNER, inbox: { add: row => rows.push(row) } });
+    for (const post of [root.result, reply.result]) await sources.observe({ type: 'channelPost', op: 'add', post });
+    t.ok('各投稿は相手だけにメンション通知', rows.length === 2 && rows.every(r => r.kind === 'mention')
+      && rows[0].data.recipientUid === OTHER && rows[1].data.recipientUid === MEMBER, JSON.stringify(rows));
+
+    for (const notify of ['all', 'mentions', 'off']) {
+      const channel = await service.get({ channelId });
+      channel.people.find(p => p.uid === OTHER).notify = notify;
+      const notices = [];
+      const source = createNotificationSources({ channels: () => ({ ...service, get: async () => channel }), ownerUid: () => OWNER,
+        inbox: { add: row => notices.push(row) } });
+      await source.observe({ type: 'channelPost', op: 'add', post: root.result });
+      t.ok('DM の通知 ' + notify, notices.length === (notify === 'off' ? 0 : 1));
+    }
+    t.ok('共有しない PC には入口が無い', !(await run('channels.direct', {})).result.candidates.length);
     const made = await run('channels.create', { name: 'release' });
     const cid = made.result?.id;
     t.ok('組織のチャンネルを作れる（作った人はオーナー）', made.ok && made.result.workspaceId === 'w1' && made.result.createdBy === OWNER, JSON.stringify(made));

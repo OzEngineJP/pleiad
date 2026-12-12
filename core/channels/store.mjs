@@ -194,6 +194,8 @@ export function createChannelStore({ dir, now = Date.now } = {}) {
   return {
     channels: () => serial('index', async () => structuredClone((await loadIndex()).channels)),
     channel: (id) => serial('index', async () => { const c = (await loadIndex()).channels.find((x) => x.id === id); return c ? structuredClone(c) : null; }),
+    // 配信時には、その出来事を作るために既に読んだ索引を使う
+    directPeople: id => index?.channels.find(c => c.id === id && c.kind === 'direct')?.people,
     async saveChannel(channel) {
       await mutateIndex((idx) => {
         const at = idx.channels.findIndex((c) => c.id === channel.id);

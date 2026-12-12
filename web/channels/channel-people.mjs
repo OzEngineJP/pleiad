@@ -15,6 +15,7 @@ export const hasPeople = (channel) => Boolean(channel && channel.kind === 'chann
  * @param {object|null} channel
  */
 export async function loadChannelPeople(host, channel) {
+  if (channel?.kind === 'direct') return { ...PEOPLE_OFF, enabled: true, people: channel.people, viewerUid: channel.viewerUid };
   if (!hasPeople(channel)) return PEOPLE_OFF;
   try {
     const args = { channelId: channel.id };
