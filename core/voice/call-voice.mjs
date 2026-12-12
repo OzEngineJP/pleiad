@@ -39,7 +39,7 @@ const fold = (s) => String(s).normalize('NFKC').toLowerCase();
  * 話した文の bot の名前の前に @ を付ける（最初に出た所だけ。もう @ が付いていれば付けない）。名前の直後が字のときは空白を挟む
  * （mentions.mjs は `@Owlやって` を数えない）。長い名前を先に見る（Owl-2 と Owl）
  */
-export function tagBotNames(text, names) {
+export function tagBotNames(text, names, matched = null) {
   let out = String(text);
   const sorted = [...new Set(names.filter((n) => typeof n === 'string' && n.trim()))].sort((a, b) => fold(b).length - fold(a).length);
   for (const name of sorted) {
@@ -58,6 +58,7 @@ export function tagBotNames(text, names) {
       if (/[a-z0-9_]$/.test(prev) || /^[a-z0-9_-]/.test(next)) continue;
       hit = { i, j, tagged: prev === '@' };
     }
+    if (hit) matched?.add(name);
     if (!hit || hit.tagged) continue;
     const after = hit.j < chars.length ? chars[hit.j] : '';
     const gap = after && /[\p{L}\p{N}_-]/u.test(after) ? ' ' : '';
@@ -100,28 +101,44 @@ export function createCallVoice({ transcript = null, rooms, getEndpoint, identit
     return v;
   }
 
-  const everyone = (v, o) => { for (const m of v.members) if (!m.spkMuted) sendJson(m.ws, o); };
+  function deliver(v, send, id = null) {
+    for (const m of v.members) {
+      if (m.spkMuted || m.ws.readyState !== m.ws.OPEN || (m.receiving && !m.receiving())) continue;
+      if (id !== null && m.segments && !m.segments.has(id)) continue;
+      try { send(m); } catch { /* ひとつの切断でほかの席を止めない */ }
+    }
+  }
+  const everyone = (v, o) => deliver(v, m => sendJson(m.ws, o));
+
+  function segmentDone(v, id, o, failed) {
+    deliver(v, m => sendJson(m.ws, o), id);
+    for (const m of v.members) m.segments?.delete(id);
+    v.finished?.(failed || !!v.limited);
+  }
 
   /** 部屋に 1 つの読み上げ。最初の bot の返事で作る（送り先は最初に入った人の hello で引いたもの。払う先はどれもチャンネルの作業場所） */
   function ensureSpeaker(v) {
     if (v.speaker || !v.env) return v.speaker;
     const { settings, config, lng } = v.env;
-    const tts = clients.tts ?? createTtsClient({ config, model: settings.ttsModel, voice: settings.ttsVoice, now, log });
+    const tts = v.synthesis ?? clients.tts ?? createTtsClient({ config, model: settings.ttsModel, voice: settings.ttsVoice, now, log });
     v.rate = tts.sampleRate ?? TTS_SAMPLE_RATE;
     v.speaker = createSpeaker({
       tts, log,
       send: {
-        seg: (id, text, meta) => everyone(v, { t: 'seg', id, text, ...meta }),
+        seg: (id, text, meta) => deliver(v, m => {
+          sendJson(m.ws, { t: 'seg', id, text, ...meta });
+          m.segments?.add(id);
+        }),
         chunk: (id, bytes) => {
           v.bytes.set(id, (v.bytes.get(id) ?? 0) + bytes.length);
           const frame = Buffer.allocUnsafe(5 + bytes.length);
           frame[0] = BINARY_AUDIO;
           frame.writeUInt32LE(id, 1);
           frame.set(bytes, 5);
-          for (const m of v.members) if (!m.spkMuted && m.ws.readyState === m.ws.OPEN) m.ws.send(frame, { binary: true });
+          deliver(v, m => m.ws.send(frame, { binary: true }), id);
         },
-        end: (id, info) => { spoke(v, id); everyone(v, { t: 'seg.end', id, ...info }); },
-        fail: (id, reason) => { v.bytes.delete(id); everyone(v, { t: 'seg.fail', id, reason }); },
+        end: (id, info) => { spoke(v, id); segmentDone(v, id, { t: 'seg.end', id, ...info }, info.partial); },
+        fail: (id, reason) => { v.bytes.delete(id); segmentDone(v, id, { t: 'seg.fail', id, reason }, true); },
       },
       onMetric: (m) => { usage.add({ ttsChars: m.chars }).catch(() => {}); },
     });
@@ -218,10 +235,13 @@ export function createCallVoice({ transcript = null, rooms, getEndpoint, identit
   // v2 のホストでは最初の hello から別経路。鍵の選択・投稿・読み上げに入らない。
   function connectTranscript(ws, actor) {
     let input, hello = false, muted = false, closed = false;
+    let v;
     const session = {
+      ws, segments: new Set(), receiving: () => !closed && input.receiving(),
       close() {
         if (closed) return;
         closed = true;
+        v?.members.delete(session);
         sockets.delete(session);
         input?.abort();
         close(ws);
@@ -248,6 +268,8 @@ export function createCallVoice({ transcript = null, rooms, getEndpoint, identit
       });
       if (closed) return input?.abort();
       if (!input) return reject('CALL_NOT_JOINED');
+      v = voiceOf(target.callId);
+      v.members.add(session);
       sendJson(ws, { t: 'ready', rate: TTS_SAMPLE_RATE, streamId: input.streamId });
     }
     sockets.set(session, ws);
@@ -266,6 +288,9 @@ export function createCallVoice({ transcript = null, rooms, getEndpoint, identit
         if (!parsed.success) return reject(msg?.t === 'hello' && msg.target?.version !== 2 ? 'CALL_UPDATE_REQUIRED' : 'INVALID');
         hello = true;
         setup(parsed.data.target).catch(() => reject('INVALID'));
+      } else if (msg?.t === 'spk') {
+        session.spkMuted = msg.on === true;
+        if (session.spkMuted) session.segments.clear();
       } else if (msg?.t === 'mute') {
         muted = msg.on === true;
         if (muted) input?.mute();
@@ -274,6 +299,7 @@ export function createCallVoice({ transcript = null, rooms, getEndpoint, identit
     ws.on('close', code => {
       if (closed) return;
       closed = true;
+      v?.members.delete(session);
       sockets.delete(session);
       if (code === 1000) input?.finish();
       else input?.abort();
@@ -316,12 +342,74 @@ export function createCallVoice({ transcript = null, rooms, getEndpoint, identit
     log('voice.call_start', { members: v.members.size });
   }
 
+  async function botEndpoint(channelId) {
+    const ep = await getEndpoint({ kind: 'call', channelId });
+    if (ep?.unavailable || (!clients.tts && !ep?.key && !ep?.authorization)) return { reason: 'no-key' };
+    if (ep?.kind === 'plus' && ep.creditBlocked?.()) return { reason: 'credit_exhausted' };
+    const today = (await usage.today()).callSeconds;
+    if (today >= DAILY_LIMIT_MINUTES * 60) return { reason: 'daily' };
+    return { ep, today };
+  }
+
+  // 1 回の合成を全席で共有。文の番号と時間の上限は通話を通じて保つ。
+  async function speakBot({ callId, channelId, text, signal }) {
+    const v = voices.get(callId);
+    if (!v?.members.size || signal.aborted) return;
+    const [{ ep, today, reason }, prefs] = await Promise.all([botEndpoint(channelId), getPrefs()]);
+    if (signal.aborted || voices.get(callId) !== v) return;
+    if (reason || v.limited) throw new Error('tts');
+    const settings = normalizeVoiceSettings(prefs.voice);
+    const config = configOf(ep);
+    const client = clients.tts ?? createTtsClient({ config, model: settings.ttsModel, voice: settings.ttsVoice, now });
+    v.client = client;
+    if (!v.speaker) {
+      v.todayAtStart = today;
+      v.env = { settings, lng: uiLang() };
+      v.synthesis = { synthesize: (...args) => v.client.synthesize(...args) };
+      ensureSpeaker(v);
+    }
+    const done = Promise.withResolvers();
+    let remaining = 0, error = false;
+    v.finished = failed => {
+      error ||= failed;
+      if (--remaining === 0 || v.limited) done.resolve();
+    };
+    const cancel = () => {
+      v.speaker.cancel();
+      v.bytes.clear();
+      for (const m of v.members) m.segments.clear();
+      everyone(v, { t: 'cancel' });
+      done.resolve();
+    };
+    // 合成が終わっても端末には未再生の音がある。次の応答に移るまで解除で止められるようにする。
+    v.detachPlayback?.();
+    signal.addEventListener('abort', cancel, { once: true });
+    v.detachPlayback = () => signal.removeEventListener('abort', cancel);
+    try {
+      v.reader.reset();
+      v.reader.push(text);
+      v.reader.end();
+      remaining = v.speaker.pending();
+      if (remaining) await done.promise;
+      if (error) throw new Error('tts');
+    } finally {
+      v.finished = v.client = null;
+    }
+  }
+
   function forget(v) {
+    v.detachPlayback?.();
     v.speaker?.close();
     voices.delete(v.channelId);
   }
 
   return {
+    botReason: async (channelId, callId) => voices.get(callId)?.limited ?? (await botEndpoint(channelId)).reason,
+    speakBot,
+    endBots(callId) {
+      const v = voices.get(callId);
+      if (v) forget(v);
+    },
     /** host.mjs の振り分けが見る、部屋の声（スレッドが決まったものだけ） */
     *watchers() { for (const v of voices.values()) if (v.threadId && v.members.size) yield v; },
 
