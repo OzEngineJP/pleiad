@@ -13,14 +13,15 @@ import { PHONE_PATH } from './voice/view.mjs';
 export function contextMetrics({ usage, auto, session, compact } = {}) {
   const known = Number.isFinite(usage?.usedTokens) && usage.usedTokens >= 0 && Number.isFinite(usage?.windowTokens) && usage.windowTokens > 0;
   const automatic = Boolean(compact && auto?.enabled && !session?.autoCompactionOff);
-  const line = known ? meterLine({ limit: session?.contextLimit, windowTokens: usage.windowTokens, bot: Boolean(session?.bot) }) : null;
+  const threshold = meterLine({ limit: session?.contextLimit, bot: Boolean(session?.bot) });
+  const line = known ? Math.min(threshold ?? usage.windowTokens, usage.windowTokens) : null;
   return {
     used: known ? usage.usedTokens : null,
     window: known ? usage.windowTokens : null,
     line,
     percent: known && line ? 100 * usage.usedTokens / line : null,
     automatic,
-    remaining: known && automatic && line === session?.contextLimit && line < usage.windowTokens ? Math.max(0, line - usage.usedTokens) : null,
+    remaining: known && automatic && threshold != null && threshold < usage.windowTokens ? Math.max(0, threshold - usage.usedTokens) : null,
   };
 }
 

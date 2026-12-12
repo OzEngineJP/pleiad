@@ -12733,7 +12733,7 @@ async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
   const meta = await store.get(sessionId);
   const limitOf = plan => plan?.window ?? plan?.threshold ?? null;
   const line = validContextLimit(meta.contextLimit) ? meta.contextLimit : null;
-  const chosen = line ? await turnCompactLimit(backend, line, () => modelContextTokens(backend, model, cwd, meta)) : null;
+  const chosen = line ? await turnCompactLimit(backend, line, { meta, endpointRow, readListed: () => listedContextTokens(backend, model, cwd) }) : null;
   // bot は固定の部分を測らず、組み立て直しの閾値（minTokens）の上の安全網（botCompactPlan）を付ける。
   // 線を選んだ bot の CLI の線は「選んだ線」そのもの（chosen）。「線 − 5 万（下限 7 万）」にするのは組み立て直しの線（botRebuildTokens）だけ。
   // 安全網の式（minTokens + 5 万）に通すと、7 万の床のせいで 70k・100k を選んでも 153k になる。自動圧縮が全体でオフなら付けないのは今までどおり
@@ -12757,19 +12757,11 @@ async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
   return limitOf(plan);
 }
 
-/**
- * 互換の接続先の設定 → Claude の手元の一覧の長さ（contextTokens）→ 前のターンで測った窓
- * （contextWindow.windowTokens）の順。分からなければ null（呼ぶ側は 40 万に丸める）
- */
-async function modelContextTokens(backend, model, cwd, meta) {
-  const declared = meta?.compatEndpoint ? (await endpointRow(meta.compatEndpoint).catch(() => null))?.options?.contextTokens : null;
-  if (Number.isInteger(declared) && declared > 0) return declared;
+async function listedContextTokens(backend, model, cwd) {
   const models = await backend.models(cwd, { passive: true }).catch(() => null);
   const entry = models?.[model ?? ''];
   const listed = entry?.contextTokens ?? entry?.contextWindowTokens ?? (entry?.resolvesTo ? models?.[entry.resolvesTo]?.contextTokens ?? models?.[entry.resolvesTo]?.contextWindowTokens : undefined);
-  if (Number.isInteger(listed) && listed > 0) return listed;
-  const measured = meta?.contextWindow?.windowTokens;
-  return Number.isInteger(measured) && measured > 0 ? measured : null;
+  return listed;
 }
 
 /** 委譲の子の新しい会話の最初の返答が出した固定の部分（contextBase）を、子自身の値と直近の値に残す */

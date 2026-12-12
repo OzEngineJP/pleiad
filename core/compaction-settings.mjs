@@ -130,9 +130,16 @@ export function contextLimitWindow(line, modelTokens = null, env = process.env) 
 }
 
 // Claude の一覧は passive で手元の値だけを返す。Codex・Grok の一覧はここで取得しない。
-export async function turnCompactLimit(backend, line, readTokens, env = process.env) {
-  if (usesTokenThreshold(backend)) return line;
-  return contextLimitWindow(line, await readTokens(), env);
+export async function turnCompactLimit(backend, line, { meta, endpointRow, readListed }, env = process.env) {
+  if (backend.id === 'grok') return line;
+  const declared = meta?.compatEndpoint ? (await endpointRow(meta.compatEndpoint).catch(() => null))?.options?.contextTokens : null;
+  const measured = meta?.contextWindow?.windowTokens;
+  if (backend.id === 'codex') {
+    const tokens = knownModelTokens(declared) ? declared : knownModelTokens(measured) ? measured : CONTEXT_LIMIT_UNKNOWN_CAP;
+    return line < tokens ? line : null;
+  }
+  const tokens = knownModelTokens(declared) ? declared : await readListed();
+  return contextLimitWindow(line, knownModelTokens(tokens) ? tokens : measured, env);
 }
 
 /** bot の線（選んでいなければ既定の 20 万） */

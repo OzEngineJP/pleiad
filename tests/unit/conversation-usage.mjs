@@ -53,6 +53,9 @@ export default async function(t) {
     assert.equal(contextMetrics(info).percent, 30);
     assert.equal(contextMetrics(info).remaining, null);
     assert.equal(contextMetrics({ ...info, session: { contextLimit: 300000 } }).remaining, null);
+    const bot = { ...info, session: { bot: true }, usage: { usedTokens: 60000, windowTokens: 1000000 } };
+    assert.equal(contextMetrics(bot).remaining, 140000);
+    assert.equal(contextMetrics({ ...bot, usage: { usedTokens: 60000, windowTokens: 128000 } }).remaining, null);
     const chosen = contextMetrics({ ...info, session: { contextLimit: 150000 } });
     assert.equal(chosen.percent, 40);
     assert.equal(chosen.remaining, 90000);

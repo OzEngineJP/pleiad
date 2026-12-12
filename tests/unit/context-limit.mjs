@@ -32,12 +32,20 @@ export default async function (t) {
     let reads = 0;
     const read = async () => { reads++; return 1_000_000; };
     const env = { [AUTO_COMPACT_WINDOW_ENV]: '150000' };
-    const selected = await turnCompactLimit({ id }, 990_000, read, env);
+    const selected = await turnCompactLimit({ id }, 990_000, { readListed: read, meta: { contextWindow: { windowTokens: 1_000_000 } } }, env);
     const bot = botCompactPlan({ enabled: true, minTokens: 150_000 }, env, { id });
     const child = delegatedCompactPlan({ delegatedHeadroom: 100_000 }, { tokens: 890_000 }, env, { id });
     t.ok(id + ' の bot と委譲先の閾値も Claude の設定で変わらない', bot?.threshold === 200_000 && child?.threshold === 990_000);
     t.ok(id + ' は Claude の環境変数に関係なく選択値を使い、モデル一覧を待たない', selected === 990_000 && reads === 0, JSON.stringify({ selected, reads }));
   }
+  const codexLimit = (line, windowTokens, declared) => turnCompactLimit({ id: 'codex' }, line, {
+    meta: { contextWindow: { windowTokens }, compatEndpoint: declared ? 'test' : null },
+    endpointRow: async () => ({ options: { contextTokens: declared } }),
+    readListed: () => { throw new Error('unexpected model lookup'); },
+  });
+  t.ok('Codex は測った窓以上の線を渡さない', await codexLimit(990_000, 400_000) === null && await codexLimit(400_000, 400_000) === null);
+  t.ok('Codex は互換の接続先の長さを優先する', await codexLimit(300_000, 400_000, 200_000) === null);
+  t.ok('Codex は長さが不明なら 40 万未満の線だけを渡す', await codexLimit(990_000) === null && await codexLimit(150_000) === 150_000);
   t.ok('線がモデルの長さ以上なら渡さない（CLI の既定のままで足りる）', contextLimitWindow(1_000_000, 1_000_000, {}) === null && contextLimitWindow(900_000, 200_000, {}) === null);
   t.ok('選んでいなければ渡さない', contextLimitWindow(null, 1_000_000, {}) === null);
   t.ok('利用者が環境変数に同名を置いていれば渡さない', contextLimitWindow(200_000, 1_000_000, { [AUTO_COMPACT_WINDOW_ENV]: '150000' }) === null);
