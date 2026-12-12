@@ -9,6 +9,7 @@
 //   status()  設定 › 通話の状態
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
+import { createCloudVoice } from './cloud.mjs';
 import { createVoiceSession } from './session.mjs';
 import { createNotesSession } from './notes-session.mjs';
 import { createCallVoice } from './call-voice.mjs';
@@ -185,9 +186,11 @@ export function createVoiceHost({ dataDir, summaryHost, getPrefs, uiLang, t, res
   }
 
   // ---- 接続
-  function connect(ws) {
+  const connectCloud = createCloudVoice();
+  function connect(ws, connection) {
     const send = (o) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(o)); };
-    const session = createVoiceSession({
+    const start = connection?.screen ? connectCloud : createVoiceSession;
+    const session = start({
       send,
       sendBinary: (b) => { if (ws.readyState === ws.OPEN) ws.send(b, { binary: true }); },
       close: () => { try { ws.close(1000); } catch { /* 閉じていた */ } },
@@ -213,7 +216,7 @@ export function createVoiceHost({ dataDir, summaryHost, getPrefs, uiLang, t, res
           todayCallSeconds: (await usage.today()).callSeconds,
         };
       },
-    });
+    }, connection);
     sessions.add(session);
     sockets.set(session, ws);
     ws.on('message', (data, isBinary) => { session.onMessage(isBinary ? data : data.toString(), isBinary).catch(() => {}); });
@@ -226,7 +229,7 @@ export function createVoiceHost({ dataDir, summaryHost, getPrefs, uiLang, t, res
     upgrade(req, socket, head, connection) {
       if (connection?.notes) notesWss.handleUpgrade(req, socket, head, (ws) => connectNotes(ws));
       else if (connection?.call) wss.handleUpgrade(req, socket, head, (ws) => callVoice.connect(ws, connection));
-      else wss.handleUpgrade(req, socket, head, (ws) => connect(ws));
+      else wss.handleUpgrade(req, socket, head, (ws) => connect(ws, connection));
     },
     onEvent,
     /** チャンネルの通話の部屋の出来事（core/call/room.mjs の onChange）。出た人の声の接続を閉じ、部屋の終わりでスレッドを区切る */

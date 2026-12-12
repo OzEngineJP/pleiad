@@ -71,7 +71,7 @@ import { omitFromBundle } from './static-bundle-omit.mjs';
 import { publishedWebFile } from './published-web.mjs';
 import { BUNDLE_PATH, STATIC_FILES_HEADER, STATIC_FILES_PREFIX, isStaticDocument } from './remote/static-bundle.mjs';
 import { BROWSER_SCOPE_HEADER, takeBrowserScope, browserWorkspaceKey, browserPartition,
-  browserCommandTarget, browserHttpResource, browserAccess, avatarUid, avatarVisible,
+  createVoiceScreens, browserChatVisible, browserCommandTarget, browserHttpResource, browserAccess, avatarUid, avatarVisible,
   STATUS_WORKSPACE_OPS, claimedWorkspace, resolveStatusWorkspace } from './remote/browser-workspace.mjs';
 import { isLocalRequest, defaultOpener, createRateLimit, OPENABLE, defaultAppAllowed } from './os-open.mjs';
 import { readPreview, listTreeFolder, resolveReference, cwdAt, inspectFile, previewFailure, PreviewError } from './file-preview.mjs';
@@ -185,7 +185,7 @@ import { stopHeldAgy, sweepIdleAtStart } from './backends/antigravity.mjs';
 import { summaryResetAt } from './notetaker/summary.mjs';
 import { createVoiceHost, VOICE_PATH } from './voice/host.mjs';
 import { voicesReferenceCheckOf } from './voice/notes-voices.mjs';
-import { voiceAllowed as voiceAccess, notesAllowed as notesAccess } from './voice/access.mjs';
+import { cloudChatAllowed, voiceAllowed as voiceAccess, notesAllowed as notesAccess } from './voice/access.mjs';
 import { createCallHost } from './call/host.mjs';
 import { createCallRooms } from './call/room.mjs';
 import { createCallRecords } from './call/records.mjs';
@@ -667,7 +667,7 @@ import { channelEventRows, HIDDEN_BOT_KINDS, POSTING_BOT_KINDS, innerEnvelope, i
 import { textForTitleModel } from './prompt-title.mjs';
 import { createInternalCalls, INTERNAL_UNAVAILABLE } from './internal-call.mjs';
 import { internalConversationOwner, isInternalSessionId } from './internal-conversation.mjs';
-import { nativeOwnerIndex, conversationWorkspaceAccess, conversationWorkspaceId, conversationWorkspaceLookup } from './conversations.mjs';
+import { conversationBackend, nativeOwnerIndex, conversationWorkspaceAccess, conversationWorkspaceId, conversationWorkspaceLookup } from './conversations.mjs';
 import { capabilityValue } from './backends/capability-marks.mjs';
 import { startBrowserUnifyListeners } from './browser-unify-listeners.mjs';
 import { createBrowserUnifyWs, isBrowserUnifyCommand } from './browser-unify-ws.mjs';
@@ -1116,7 +1116,7 @@ const cloudRuntime = {
   uid: BOOT_ENV.PLEIAD_CLOUD_UID,
   tenantId: BOOT_ENV.PLEIAD_CLOUD_TENANT_ID,
   cloudHostId: BOOT_ENV.PLEIAD_CLOUD_HOST_ID,
-  generation: Number(BOOT_ENV.PLEIAD_CLOUD_GENERATION),
+  generation: Number(BOOT_ENV.PLEIAD_CLOUD_GENERATION || NaN),
   token: BOOT_ENV.PLEIAD_CLOUD_RUNTIME_TOKEN,
 };
 // 組織の名簿の読み手。組織のクラウドのホストはホストの資格情報で、PC はオーナーのサインインで読む（core/plus/org-roles.mjs の orgRosterReader）。
@@ -3986,6 +3986,30 @@ async function browserCanUseSession(scope, id) {
   return (await conversationWorkspaceAccess(browserWorkspaceKey(scope)))(id) && !(await isInternalSessionId(id));
 }
 
+async function browserSessionAllowed(scope, command, id) {
+  if (!await browserCanUseSession(scope, id)) return false;
+  if (!sharedHostCloud || !cloudRuntime.tenantId || (command !== 'watchSession' && command !== 'sendMessage')) return true;
+  const meta = await store.get(id);
+  return browserChatVisible(scope, meta, botHost?.opsDeps().channels, hostOwnerUid());
+}
+
+const voiceScreens = createVoiceScreens();
+const cloudVoiceAvailable = scope => cloudChatAllowed(scope, sharedHostCloud ? cloudRuntime : null, isReviewMode());
+
+async function checkVoiceChat(scope, id) {
+  if (!cloudVoiceAvailable(scope) || await orgRoles.roleOf(scope.tenantId, scope.uid) !== scope.workspaceRole) return false;
+  if (id === null) return true;
+  for (const command of ['watchSession', 'sendMessage']) {
+    if (browserCommandTarget(command, { sessionId: id }, browserLevel(scope)) !== id) return false;
+  }
+  if (!await conversationBackend(id) || !await browserSessionAllowed(scope, 'sendMessage', id) || !await resolveBackendForSession(id)) return false;
+  return withWritableSession(id, async () => {
+    await requireWorkspaceHost(scope.tenantId);
+    if (await botSession(id)) await botHost.enablement.requireEnabled();
+    return true;
+  });
+}
+
 async function browserAttachment(sessionId, file) {
   if (typeof file !== 'string' || !file || !path.isAbsolute(file)) return null;
   if (!await resolveBackendForSession(sessionId)) return null;
@@ -4253,13 +4277,20 @@ server.on("upgrade", (req, socket, head) => {
   }
   if (url.pathname === VOICE_PATH && isReviewMode()) return socket.destroy();
   if (url.pathname === VOICE_PATH) {
-    // 通話の音声（バイナリ）。/ws とは別の口。受けるのは /ws の ready.voice を 1 にする接続と同じ（voiceAllowed）。
+    // 組織クラウドのチャットは ready.cloudChatVoice と同じ条件。管理者の ready.voice では許可しない。
     // ブラウザー範囲の札は 1 本の接続に 1 回しか使えない（takeBrowserScope）ので、通話の接続は画面の接続とは別に札を持ってくる
     const handle = req.headers[BROWSER_SCOPE_HEADER];
-    const browserScope = takeBrowserScope(handle);
+    const browserScope = takeBrowserScope(handle, VOICE_PATH);
     const local = handle === undefined && isLocalRequest(req);
     const via = local || handle !== undefined ? null : remote.deviceInfo(req.headers['x-pleiad-device']);
-    const allowed = (handle === undefined || browserScope) && voiceAllowed({ local, via, browserScope });
+    const modes = url.searchParams.getAll('mode');
+    const cloudChat = !modes.length && sharedHostCloud && (cloudRuntime.tenantId || browserScope?.workspaceKind === 'organization');
+    const screen = cloudChat ? voiceScreens.get(browserScope) : null;
+    if (screen?.live() && cloudVoiceAvailable(browserScope)) {
+      return voiceHost.upgrade(req, socket, head, { screen, check: id => checkVoiceChat(browserScope, id) });
+    }
+    const allowed = !cloudChat && modes.length <= 1 && (!modes.length || ['call', 'notes'].includes(modes[0])) &&
+      (handle === undefined || browserScope) && voiceAllowed({ local, via, browserScope });
     if (!allowed) { socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); return socket.destroy(); }
     // ノートテイカー（?mode=notes）は この PC のページだけで使うので、払い先はいつも個人（core/voice/notes-session.mjs）。
     // ブラウザーの接続（クラウドの PC に入った owner・admin を含む）は、払い先があいまいになるので断る（core/voice/access.mjs）
@@ -6838,11 +6869,11 @@ async function narrowRemoteChildHosts(sessionId, list) {
 const sessionCreations = new Map();
 const measureSessionCreation = process.env.PLEIAD_BACKENDS === 'fake' && process.env.PLEIAD_PERF_STAGE3_CONFIRMATIONS === '1';
 // workspaceId: 作る会話のワークスペース（個人は null）。undefined なら、デスクトップで選んでいるワークスペース
-async function createSession(args, workspaceId = undefined, actor = undefined) {
+async function createSession(args, workspaceId = undefined, actor = undefined, screen) {
   if (workspaceId === undefined) workspaceId = await desktopWorkspaceId({ wait: true });
   // 組織につないでいるかは、作るときでなく送るとき（prepareTurn・acceptWritableSend）に確かめる。
   // 画面はワークスペースを開くたびに下書きを作るので、ここで断ると開くだけで失敗の通知が出る（下書きはホストで何も動かさない）
-  if (!args?.requestId) return initializeSession(args, undefined, workspaceId, actor);
+  if (!args?.requestId) return initializeSession(args, undefined, workspaceId, actor, screen);
   const { requestId, ...input } = args;
   const fingerprint = sha256(JSON.stringify(workspaceId === null ? input : [workspaceId, input]));
   const pending = sessionCreations.get(requestId);
@@ -6850,13 +6881,13 @@ async function createSession(args, workspaceId = undefined, actor = undefined) {
     if (pending.fingerprint !== fingerprint) throw new Error(t('queue.idConflict'));
     return pending.work;
   }
-  const work = initializeSession(input, { requestId, fingerprint }, workspaceId, actor);
+  const work = initializeSession(input, { requestId, fingerprint }, workspaceId, actor, screen);
   sessionCreations.set(requestId, { fingerprint, work });
   try { return await work; }
   finally { sessionCreations.delete(requestId); }
 }
 
-async function initializeSession(args, creation, workspaceId, actor = undefined) {
+async function initializeSession(args, creation, workspaceId, actor = undefined, screen) {
   const timing = measureSessionCreation && creation ? [performance.now()] : null;
   assertBackendAllowed(args?.backend);
   const existing = creation && await conversationForCreation(creation.requestId);
@@ -6954,6 +6985,7 @@ async function initializeSession(args, creation, workspaceId, actor = undefined)
     timing?.push(performance.now());
     if (args?.taskLink) await store.setSessionData(sessionId, 'taskLink', args.taskLink, { durable: true });
     if (creation) await store.setSessionData(sessionId, 'creationReady', true, { durable: true });
+    if (!existing) screen?.created(sessionId);
   } catch (e) { await deleteUnsentConversation(sessionId); await store.removeSession(sessionId); releaseAgentConnection(sessionId); throw e; }
   const session = sessionView.get(sessionId) ?? withWorktree(sessionRow(backend, null, { ...await store.get(sessionId), id: sessionId }));
   // workspaceId: 作った会話のワークスペース（個人は null）。行がまだ一覧に載っていない作成でも、sendTo が別の所の画面へ行を渡さないために載せる
@@ -14502,10 +14534,11 @@ async function scheduleWritableSendMessage(input, by = 'human', actor = null) {
 
 wss.on("connection", (ws, req) => {
   const browserHandle = req.headers[BROWSER_SCOPE_HEADER];
-  const browserScope = takeBrowserScope(browserHandle);
+  const browserScope = takeBrowserScope(browserHandle, '/ws');
   if (browserHandle !== undefined && !browserScope) return ws.close(1008);
   if (isNonOwnerScope(browserScope) && sharedTurns.isRemoved(browserWorkspaceKey(browserScope))) return ws.close(4401, 'account');
   if (browserScope) browserConnections.set(ws, browserScope);
+  const voiceScreen = cloudVoiceAvailable(browserScope) ? voiceScreens.open(browserScope, ws) : null;
   if (isNonOwnerScope(browserScope)) {
     sharedWsConnections.add(ws);
     sharedRecheck.watch();
@@ -14550,6 +14583,7 @@ wss.on("connection", (ws, req) => {
     // 通話モード（/voice-ws）に対応している。この PC の画面・中継越しのペアリング済み端末（スマホ・リモートの窓）・ブラウザー範囲が remote の画面。
     // 鍵はホストが持ったまま（音声だけが中継を通る）。ブラウザー範囲が conversation の画面には出さない（docs/specs/web.md）
     voice: voiceAllowed({ local, via, browserScope }) ? 1 : 0,
+    ...(voiceScreen ? { cloudChatVoice: 1 } : {}),
     // 画面の言語。setting は設定値（auto|ja|en）、lang は実際に使う言語（ja|en）、explicit は利用者か環境変数で明示的に選ばれているか
     locale,
     // 送信予定の時刻をこの PC の時刻でも添えるため（見ている端末と時刻帯が違うとき）
@@ -14703,7 +14737,7 @@ wss.on("connection", (ws, req) => {
           target = attachPending.get(args?.uploadId)?.sessionId;
         }
         if (target === undefined) return reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
-        if (target !== null && !(await browserCanUseSession(browserScope, target))) {
+        if (target !== null && !(await browserSessionAllowed(browserScope, msg.command, target))) {
           return reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
         }
         // 共有ホストのメンバー: 命令の対象のほかに入力が名指す会話（parentSessionId など）も、入っていないワークスペースなら断る。
@@ -15261,6 +15295,7 @@ wss.on("connection", (ws, req) => {
           // 共有ホストのメンバーの接続からは、サーバーだけが actorUid・actorWorkspace を付ける（画面・WS からは渡せない）
           const args = { prompt, ...(attachments ? { attachments } : {}), ...(cwd ? { cwd } : {}), ...(mode ? { mode } : {}), ...(settings ? { settings } : {}), ...(agentTasks.isChild(sessionId) ? { byHuman: true } : {}), ...actorArgs(actorOf(browserScope)) };
           const accepted = await acceptMessage(sessionId, messageId, args, { rewind });
+          voiceScreen?.sent(sessionId);
           // 人の発言: 同じ会話の文字の質問と、リンクが指す質問に答えた（入力欄の上の「あなた待ち」から消す）。送った人が受け手の質問だけ（メンバーは actorUid、オーナーは null）
           void inboxSources.humanSaid({ place: `s/${sessionId}`, text: prompt, answeredIn: `s/${sessionId}/${messageId}`, byUid: actorOf(browserScope)?.actorUid ?? null });
           return reply(true, accepted);
@@ -15580,7 +15615,7 @@ wss.on("connection", (ws, req) => {
           return await viaOp('sessions.new', request, {
             withDeps: deps => target || requestId ? {
               ...deps, conversations: { ...deps.conversations,
-                create: (input, opts) => createSession({ ...input, requestId }, target ? target.workspaceId : opts?.workspaceId) },
+                create: (input, opts) => createSession({ ...input, requestId }, target ? target.workspaceId : opts?.workspaceId, undefined, voiceScreen) },
             } : deps,
             shape: async result => {
               if (includeSession !== true) return result;

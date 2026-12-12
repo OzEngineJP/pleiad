@@ -1,4 +1,9 @@
 // 通話モードをサーバー越しに（偽の OpenRouter・Pleiad Agent）: キーは人だけが入れ、画面へもログへも返さない・/voice-ws の認可・声から返事の読み上げまでの一巡・設定と使用量。
+import http from 'node:http';
+import { EventEmitter } from 'node:events';
+import { createVoiceHost } from '../../core/voice/host.mjs';
+import { cloudChatAllowed } from '../../core/voice/access.mjs';
+import { createVoiceScreens } from '../../core/remote/browser-workspace.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,6 +33,103 @@ async function voiceSocket({ port, token, headers = {}, query = '' }) {
   return { ws, json, audio, closed, send: (o) => ws.send(JSON.stringify(o)), frames(voiced, n) { for (let i = 0; i < n; i++) ws.send(toneFrame(voiced)); } };
 }
 
+async function cloudCalls(t, dataDir) {
+  let prepared = 0, generated = 0, allowed = true, hold;
+  const generate = async () => {
+    generated++;
+    await hold?.promise;
+    return { samples: new Float32Array(4410).fill(0.2), sampleRate: 44100 };
+  };
+  generate.prepare = async () => { prepared++; };
+  const host = createVoiceHost({ dataDir, env: { PLEIAD_VOICE_MODEL: 'off' }, getPrefs: async () => ({}),
+    uiLang: () => 'ja', t: key => key, resolveThread: async () => null,
+    clients: { generate, stt: { begin: ({ onStatus }) => onStatus({ status: 'ready' }) } } });
+  const screens = createVoiceScreens();
+  const runtime = { uid: 'u', tenantId: 'org', generation: 1 };
+  const scope = { deviceKind: 'browser', workspaceKind: 'organization', hostKind: 'cloud',
+    tenantId: 'org', uid: 'u', cloudGeneration: 1 };
+  const ws = Object.assign(new EventEmitter(), { readyState: 1, OPEN: 1 });
+  const screen = screens.open(scope, ws);
+  t.ok('同一人物でも別の中継接続の画面は使えない', !screens.get({ ...scope }));
+  const server = http.createServer();
+  server.on('upgrade', (req, socket, head) => host.upgrade(req, socket, head, {
+    screen, check: async id => cloudChatAllowed(scope, runtime, false, () => true) &&
+      allowed && [null, 'chat', 'new'].includes(id),
+  }));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const connect = async (sessionId, kind = 'chat') => {
+    const c = await voiceSocket({ port: server.address().port, token: 'fixture' });
+    c.send({ t: 'hello', target: { kind, sessionId } });
+    await waitFor(() => c.json.length);
+    return c;
+  };
+  const reply = sessionId => {
+    host.onEvent({ type: 'text.delta', sessionId, text: '読み上げの試験です。' });
+    host.onEvent({ type: 'text.end', sessionId });
+  };
+  const silent = c => !c.audio.length && !c.json.some(m => m.t === 'seg' || m.t === 'turn.end');
+  try {
+    for (const role of ['owner', 'admin', 'member']) {
+      scope.workspaceRole = role;
+      const existing = await connect('chat');
+      t.ok(role + ' の既存チャット', existing.json[0]?.t === 'ready');
+      existing.ws.close();
+      await existing.closed;
+      screen.created('new');
+      const fresh = await connect(null);
+      reply('new');
+      reply('hidden');
+      await sleep(15);
+      t.ok(role + ' の新規は結び付け前に読まない', fresh.json[0]?.t === 'ready' && silent(fresh));
+      screen.sent('new');
+      fresh.send({ t: 'target', target: { kind: 'chat', sessionId: 'new' } });
+      t.ok(role + ' の初回送信後に直近の返事を読む', await waitFor(() => fresh.audio.length));
+      fresh.send({ t: 'target', target: { kind: 'chat', sessionId: 'chat' } });
+      await fresh.closed;
+      t.ok('会話の変更は終了', fresh.json.at(-1).code === 'voice-target');
+    }
+    const before = generated;
+    for (const [id, kind] of [['hidden', 'chat'], ['fake', 'chat'], ['chat', 'thread']]) {
+      const refused = await connect(id, kind);
+      await refused.closed;
+      t.ok('拒否した宛先には直近の返事も音声も届かない ' + id, silent(refused) &&
+        refused.json[0]?.code === 'voice-target' && generated === before);
+    }
+    const count = prepared;
+    const pair = await Promise.all([connect('chat'), connect('chat')]);
+    const active = pair.find(c => c.json[0]?.t === 'ready');
+    t.ok('同時開始は準備するのも 1 本、もう一方には終了理由を返す', prepared === count + 1 && active &&
+      pair.some(c => c.json[0]?.code === 'voice-capacity' && c.json[0].fatal === true));
+    hold = Promise.withResolvers();
+    reply('chat');
+    await waitFor(() => generated > before);
+    allowed = false;
+    reply('chat');
+    await active.closed;
+    allowed = true;
+    const busy = await connect('chat');
+    t.ok('取り消し後も推論が終わるまで次を断る', busy.json[0]?.code === 'voice-capacity');
+    hold.resolve();
+    await sleep(20);
+    const next = await connect('chat');
+    t.ok('古い推論の音を送らず、終了後に再開', !active.audio.length && next.json[0]?.t === 'ready');
+    allowed = false;
+    reply('chat');
+    await next.closed;
+    t.ok('権限喪失後は合成も配信もしない', silent(next) && generated === before + 1);
+    allowed = true;
+    const last = await connect(null);
+    ws.emit('close');
+    await last.closed;
+    t.ok('画面終了で音声も終了', !screens.get(scope) && silent(last));
+  } finally {
+    hold?.resolve();
+    ws.emit('close');
+    await host.close();
+    server.close();
+  }
+}
+
 export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-voice-')));
   const reply = '署名の鍵は、リポジトリの Secrets にあります。\n\n```\ngh secret set SIGNING_KEY\n```\n';
@@ -39,6 +141,7 @@ export default async function (t) {
   const c = await open({ port: server.port, token: server.token });
   const log = () => server.tail(400);
   try {
+    await cloudCalls(t, path.join(scratch, 'cloud'));
     // ---- ホストが対応していることと、キー
     t.ok('ready: この PC の画面には voice: 1（通話に対応）を伝える', c.ready.voice === 1);
     const s0 = await c.cmd('invoke', { op: 'voice.status' });
@@ -55,6 +158,10 @@ export default async function (t) {
     t.ok('settings.set voice: null の欄は既定に戻す', reset.value.ttsVoice === 'M2');
 
     // ---- /voice-ws の認可
+    for (const query of ['&mode=bad', '&mode=', '&mode=call&mode=notes', '&mode=call&mode=call']) {
+      const bad = await voiceSocket({ port: server.port, token: server.token, query }).catch(e => e);
+      t.ok('未知・重複モードは拒否 ' + query, bad.status === 403);
+    }
     const noToken = await voiceSocket({ port: server.port, token: 'wrong' }).catch((e) => e);
     t.ok('/voice-ws: トークンが違えば 401', noToken.status === 401, String(noToken.message));
     const relayed = await voiceSocket({ port: server.port, token: server.token, headers: { 'x-forwarded-for': '10.0.0.5' } }).catch((e) => e);

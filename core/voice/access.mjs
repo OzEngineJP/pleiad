@@ -1,4 +1,19 @@
 import { inputs as callInputs } from '../call/contract.mjs';
+
+// クラウドのモデル提供が決まるまで画面と音声の両方で無効にする。
+const cloudVoiceReady = () => false;
+
+/** 署名を検証したブラウザーの接続と、このホストの起動情報を照合する。 */
+export function cloudChatAllowed(scope, runtime, review, ready = cloudVoiceReady) {
+  return !review && scope?.deviceKind === 'browser' && scope.owner !== false &&
+    scope.workspaceKind === 'organization' && scope.hostKind === 'cloud' &&
+    ['owner', 'admin', 'member'].includes(scope.workspaceRole) &&
+    typeof runtime?.tenantId === 'string' && !!runtime.tenantId && scope.tenantId === runtime.tenantId.toLowerCase() &&
+    typeof runtime.uid === 'string' && !!runtime.uid && scope.uid === runtime.uid &&
+    Number.isSafeInteger(runtime.generation) && runtime.generation >= 0 && scope.cloudGeneration === runtime.generation &&
+    ready() === true;
+}
+
 /**
  * 通話（/voice-ws と、/ws の ready.voice）を受ける接続か。ホストの画面の入口（core/server.mjs）が同じ判定を 2 か所で使う。
  *  - local: この PC の画面

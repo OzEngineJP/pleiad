@@ -1,3 +1,4 @@
+import { channelPeople } from '../channels/types.mjs';
 import { randomUUID } from 'node:crypto';
 import { BUNDLE_PATH, staticAssetPath } from '../../web/remote/browser-wire.mjs';
 import { callSignalAllowed } from '../voice/access.mjs';
@@ -7,16 +8,60 @@ const pending = new Map();
 
 // The forwarder and the host HTTP server run in the same process. Pass a
 // single-use handle over loopback, never a workspace supplied by the client.
-export function forwardBrowserScope(scope) {
+export function forwardBrowserScope(scope, path = null) {
   const handle = randomUUID();
-  pending.set(handle, scope);
+  pending.set(handle, { scope, path });
   return { handle, release: () => pending.delete(handle) };
 }
 
-export function takeBrowserScope(handle) {
-  const scope = pending.get(handle);
+export function takeBrowserScope(handle, path = null) {
+  const entry = pending.get(handle);
   pending.delete(handle);
-  return scope;
+  return entry?.path === path ? entry.scope : undefined;
+}
+
+// Plus の検証ごとに作る scope オブジェクト自体が中継接続の識別子。同じ人の別タブとは共有しない。
+export function createVoiceScreens() {
+  const screens = new WeakMap();
+  return {
+    open(scope, ws) {
+      const controller = new AbortController();
+      const drafts = new Set();
+      const screen = {
+        signal: controller.signal,
+        live: () => ws.readyState === ws.OPEN && screens.get(scope) === screen,
+        created(id) { drafts.add(id); },
+        sent(id) {
+          if (drafts.delete(id)) screen.onFirstSend?.(id);
+        },
+        isDraft: id => drafts.has(id),
+        abort: () => controller.abort(),
+      };
+      screens.get(scope)?.abort();
+      screens.set(scope, screen);
+      ws.once('close', () => {
+        if (screens.get(scope) === screen) screens.delete(scope);
+        controller.abort();
+      });
+      return screen;
+    },
+    get(scope) { return screens.get(scope); },
+  };
+}
+
+// 組織の画面で見る・送る会話と音声で共用する。人どうしの DM には持ち主を自動で加えない。
+export async function browserChatVisible(scope, meta, channels, ownerUid) {
+  if (!meta || meta.deletedAt || meta.leftAt || meta.channelPost?.deletedAt) return false;
+  const channelId = meta.bot?.channelId ?? meta.channelPost?.channelId;
+  if (!channelId) return true;
+  const channel = await channels?.get({ channelId });
+  if (!channel || channel.archivedAt || channel.deletedAt ||
+      await channels.workspaceOf(channelId) !== browserWorkspaceKey(scope) ||
+      !channelPeople(channel, ownerUid).some(p => p.uid === scope.uid)) return false;
+  const threadId = meta.bot?.threadId ?? meta.channelPost?.threadId;
+  if (!threadId) return true;
+  const root = await channels.getPost({ channelId, postId: threadId });
+  return !!root && !root.deletedAt;
 }
 
 export function browserWorkspaceKey(scope) {
