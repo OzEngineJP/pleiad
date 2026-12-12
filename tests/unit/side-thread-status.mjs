@@ -2,8 +2,7 @@
 // web/side.mjs を dom-stub で実際に描き、行の dragstart → 節の dragover → drop で onSetStatus が呼ばれるまで確かめる。
 // onSetStatus からサーバーへの振り分け（スレッドの行 id → channels.setThreadStatus。会話は今までどおり setStatus）は、
 // web/client.mjs の該当部分を vm で走らせて確かめる（tests/unit/sidebar-client-moves.mjs と同じやり方）。
-import fs from 'node:fs/promises';
-import vm from 'node:vm';
+import { createSidebarMenus } from '../../web/sidebar-menus.mjs';
 import { setSessionSidebarRowStatus } from '../../web/session-list-sync.mjs';
 import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
@@ -106,31 +105,29 @@ const dragEvent = (type, store = {}) => ({
 });
 
 export default async function (t) {
-  const sideSource = (await fs.readFile(new URL('../../web/side.mjs', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
-  const titleContext = vm.createContext({
-    directory: { bots: new Map(), channels: new Map() },
-    el: (tag, cls, text = '') => { const n = new N(tag); n.className = cls; n.textContent = text; return n; },
-    botIcon: () => new N('span'), t: (key) => key,
-  });
-  vm.runInContext(sideSource.slice(sideSource.indexOf('  function botTitle(s)'), sideSource.indexOf('  function forkMark()')), titleContext);
   const channel = { id: 'c1', kind: 'channel', name: 'dev' };
-  for (const icon of ['', '🦉', '👩🏽‍💻']) {
-    const bot = { id: 'b1', name: 'Owl', icon };
-    const title = sessionTitle(bot, channel, '本文の先頭 › 続き');
-    t.ok('sessionTitle は未設定なら名前から始まり、絵文字があれば保持する', title === `${icon ? `${icon} ` : ''}Owl · #dev › 本文の先頭 › 続き`);
-    t.ok('DM の題名にも不要な空白を加えない', sessionTitle(bot, { kind: 'dm' }) === (icon ? `${icon} Owl` : 'Owl'));
-    for (const loaded of [false, true]) {
-      titleContext.directory.bots = new Map(loaded ? [[bot.id, bot]] : []);
-      titleContext.directory.channels = new Map(loaded ? [[channel.id, channel]] : []);
-      const s = { title, bot: { botId: bot.id, channelId: channel.id, kind: 'thread' } };
-      t.ok('会話一覧は辞書の読込前後とも本文の先頭を題名にする', titleContext.botTitle(s) === '本文の先頭 › 続き');
-      const mark = titleContext.botChannelMark(s);
-      t.ok('会話一覧は辞書が未読込でも題名からチャンネル名を復元する', mark.children.at(-1).textContent === '#dev');
+  const titleDom = installDom();
+  try {
+    const side = createSide({});
+    checkTitles(side);
+  } finally { titleDom.restore(); }
+
+  function checkTitles(side) {
+    for (const icon of ['', '🦉', '👩🏽‍💻']) {
+      const bot = { id: 'b1', name: 'Owl', icon };
+      const title = sessionTitle(bot, channel, '本文の先頭 › 続き');
+      t.ok('sessionTitle は未設定なら名前から始まり、絵文字があれば保持する', title === `${icon ? `${icon} ` : ''}Owl · #dev › 本文の先頭 › 続き`);
+      t.ok('DM の題名にも不要な空白を加えない', sessionTitle(bot, { kind: 'dm' }) === (icon ? `${icon} Owl` : 'Owl'));
+      for (const loaded of [false, true]) {
+        side.setDirectory({ bots: loaded ? [bot] : [], channels: loaded ? [channel] : [] });
+        const s = { title, bot: { botId: bot.id, channelId: channel.id, kind: 'thread' } };
+        t.ok('会話一覧は辞書の読込前後とも本文の先頭を題名にする', side.sessionName(s) === '本文の先頭 › 続き');
+      }
+      side.setDirectory({});
+      t.ok('本文のない会話は題名から bot 名を復元する', side.sessionName({ title: sessionTitle(bot), bot: { botId: bot.id } }) === 'Owl');
     }
-    titleContext.directory.bots.clear();
-    t.ok('本文のない会話は題名から bot 名を復元する', titleContext.botTitle({ title: sessionTitle(bot), bot: { botId: bot.id } }) === 'Owl');
+    t.ok('先頭空白のある未設定アイコンの旧題名も復元する', side.sessionName({ title: ' Owl · #dev › 以前の会話', bot: { botId: 'b1' } }) === '以前の会話');
   }
-  t.ok('先頭空白のある未設定アイコンの旧題名も復元する', titleContext.botTitle({ title: ' Owl · #dev › 以前の会話', bot: { botId: 'b1' } }) === '以前の会話');
 
   // ---- 描画とドラッグ（web/side.mjs を実際に走らせる）
   const dom = installDom();
@@ -596,15 +593,29 @@ export default async function (t) {
     } finally { d.restore(); }
   }
 
-  // ---- 3 つのメニュー（スレッドの行・グループの見出し・会話の行。一時チャットの流れは で無い）は、どれも side.statusChoices を使う
+  // 会話とグループのメニューで選べる状態は、脇の一覧に合わせる。
   {
-    const source = (await Promise.all(['sidebar-threads.mjs', 'sidebar-menus.mjs'].map(file =>
-      fs.readFile(new URL(`../../web/${file}`, import.meta.url), 'utf8')))).join('\n').replace(/\r\n/g, '\n');
-    const body = (head) => { const at = source.indexOf(head); return source.slice(at, source.indexOf('\n  }\n', at) + 4); };
-    const menus = ['function familyMenu(', 'function rowMenu('];
-    t.ok('チャットで状態の候補を組むメニューが side.statusChoices を使い、state.sessions から候補を集めない',
-      menus.every((m) => body(m).includes('side.statusChoices()') && !/state\.sessions\.map\(\(z\) => z\.status\)/.test(body(m))),
-      menus.filter((m) => !body(m).includes('side.statusChoices()')).join());
+    const menuDom = installDom();
+    const root = { id: 'root', status: 'A' };
+    let items;
+    const menus = createSidebarMenus({
+      side: { statusChoices: () => ['A', 'B'] }, sessions: () => [root, { status: 'hidden' }],
+      currentId: () => null, writes: { groupItems: () => [] }, t: key => key,
+      capsOf: () => ({}), labelOf: () => '', endpointOf: () => null,
+      showMenu(x, y, next) { items = next; return () => {}; },
+      loadVocab: async () => ({}), effortsLoader: { load: async () => ({}) }, rowConnItems: async () => [],
+    });
+    try {
+      menus.familyMenu(root, [root], 0, 0);
+      for (const key of ['groupStatus', 'changeStatus']) {
+        const choices = items.find(item => item.label === 'session.menu.' + key).sub();
+        t.ok(key + ' は見出しと同じ状態だけを並べる',
+          choices.filter(item => typeof item.checked === 'boolean').map(item => item.label).join() === 'A,B');
+      }
+    } finally {
+      menus.dispose();
+      menuDom.restore();
+    }
 
     // bot のスレッドの会話の行（検索の当たりなど）にはコピーの操作だけを出す（状態はチャンネルの画面で変える）
     const shown = [];

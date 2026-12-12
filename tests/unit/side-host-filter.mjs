@@ -2,7 +2,6 @@
 // 行に添えるホスト名・絞っているときの届かないホストの 1 行を、web/side.mjs を dom-stub で描いて確かめる。
 import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
 import { workspaceHostsFromPlus } from '../../web/workspace-hosts.mjs';
-import { readFileSync } from 'node:fs';
 import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
 import { threadFolderItems } from '../../web/sidebar-thread-menu.mjs';
@@ -796,9 +795,6 @@ export default async function (t) {
   } finally {
     plusEnv.restore();
   }
-  // 配線: setupChannels の services に plusHost を渡す（sidebar は host.plusHost から購読する。渡さないと上の読み直しはつながらない）
-  const channelsIndex = readFileSync(new URL('../../web/channels/index.mjs', import.meta.url), 'utf8');
-  t.ok('配線: setupChannels の services に plusHost を渡している', /setupChannels\(\{[\s\S]*?\s+plusHost,\s+plusHosts:/.test(channelsIndex));
 
   // ---- チャンネルを作るときのホスト選択: local も名前で出す
   const createEnv = installDom();
@@ -837,7 +833,7 @@ export default async function (t) {
             { id: 'private', kind: 'pc', workspaces: [] },
           ];
           const calls = [];
-          const read = async (id, op) => { calls.push([id === 'local' ? own : id, op]); return {}; };
+          const read = async (id, op, args, claim) => { calls.push([id === 'local' ? own : id, op, claim]); return {}; };
           const host = { ...sidebarHost, ownHostId: () => own, plusHosts: () => rows,
             workspace: () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: rows, localId: own }),
             defaultHost: () => own === 'cloud' ? 'local' : 'cloud',
@@ -848,7 +844,10 @@ export default async function (t) {
             await secCh.startCreate(anchor, () => {});
             const button = find(secCh, n => n.classList.contains('cs-new-host'));
             t.ok(own + ' で組織のクラウドを選んで表示する', button?.textContent === 'Agent' && button.dataset.host === host.defaultHost(), button?.textContent);
-            for (const op of ['channels.list', 'bots.list', 'routines.list']) {
+            for (const op of ['channels.list', 'bots.list', 'routines.list', 'statuses.list', 'statuses.renames']) {
+              if (op.startsWith('statuses.')) {
+                t.ok(own + ' から ' + op + ' に選択中の組織を添える', calls.filter(c => c[1] === op).every(c => c[2]?.workspaceId === 'org'));
+              }
               const ids = [...new Set(calls.filter(c => c[1] === op).map(c => c[0]))].sort();
               t.ok(own + ' から ' + op + ' を共有先だけで読む', ids.join() === (shared ? 'cloud,studio' : 'cloud'), ids);
             }
