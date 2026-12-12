@@ -8,6 +8,7 @@
 //     無署名を出す前の確かめ（scripts/release-unsigned-guard.mjs）
 //   - 本物（Windows）: 本物の koffi で WinVerifyTrust を呼べる（実ファイルの確かめは scripts/verify-update-signature.ps1）
 import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,7 +16,7 @@ import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createRequire } from 'node:module';
 import { parse } from 'yaml';
-import { GH_MAX_BUFFER, RELEASE_LIST_JQ, compareTags, releasesToCheck, unsignedBlockers } from '../../scripts/release-unsigned-guard.mjs';
+import { compareTags, releasesToCheck, unsignedBlockers } from '../../scripts/release-unsigned-guard.mjs';
 
 const require = createRequire(import.meta.url);
 const sig = require('../../desktop/update-signature.cjs');
@@ -207,11 +208,30 @@ export default async function (t) {
 
   // ---- electron-updater への差し込み
   {
-    const nsisSource = fs.readFileSync(require.resolve('electron-updater/out/NsisUpdater.js'), 'utf8');
     const { NsisUpdater } = require('electron-updater/out/NsisUpdater');
-    t.ok('差し込み口: NsisUpdater は verifySignature を持ち、ダウンロードの後に this.verifySignature を呼ぶ（版を上げたら確かめる）',
-      typeof NsisUpdater.prototype.verifySignature === 'function' && 'verifyUpdateCodeSignature' in NsisUpdater.prototype && nsisSource.includes('await this.verifySignature(destinationFile)'));
-    t.ok('差し込み口: ダウンロードした exe は latest.yml と同じ選び方（findFile の exe）', nsisSource.includes('findFile)(provider.resolveFiles(downloadUpdateOptions.updateInfoAndProvider.info), "exe")'));
+    const events = [];
+    const info = { version: '2.0.0' };
+    const provider = { resolveFiles: metadata => metadata === info ? [
+      { url: new URL('https://example.test/first.zip'), info: { sha512: 'other' } },
+      { url: new URL('https://example.test/update.exe'), info: { url: 'update.exe', sha512: SHA } },
+    ] : [] };
+    // ネットワークと保存先だけを置き換え、exe の選択と検証は実物に任せる。
+    const updater = Object.assign(Object.create(NsisUpdater.prototype), {
+      updateInfoAndProvider: { info, provider },
+      _logger: quiet(),
+      httpExecutor: { async download(url, dest) { events.push([url.pathname, dest]); } },
+      executeDownload: ({ task }) => task('temp.exe', {}, null, async () => events.push('removed')),
+    });
+    const installedHook = sig.installUpdateSignatureVerifier(updater, {
+      platform: 'win32', defaultVerify, koffi: fakeKoffi({ hresult: NO_SIGNATURE }), trust: policy({ unsigned: false }),
+      hashFile: async file => { events.push(file); return SHA; },
+    });
+    const failure = await updater.doDownloadUpdate({
+      updateInfoAndProvider: updater.updateInfoAndProvider, disableWebInstaller: true, disableDifferentialDownload: true,
+    }).then(() => null, error => error);
+    t.ok('exe を取得後に同じファイルを検証し、無署名なら削除して拒否する',
+      installedHook && failure?.code === 'ERR_UPDATER_INVALID_SIGNATURE' && failure.message.includes('TRUST_E_NOSIGNATURE')
+      && JSON.stringify(events) === JSON.stringify([['/update.exe', 'temp.exe'], 'temp.exe', 'removed']), String(failure));
     // electron-updater も取る途中で sha512 を確かめる（無署名で残る中身の守り。sha512 の違いは ERR_CHECKSUM_MISMATCH）
     const { DigestTransform } = require('builder-util-runtime');
     const good = crypto.createHash('sha512').update('installer').digest('base64');
@@ -294,8 +314,13 @@ export default async function (t) {
     const notaryOk = env => { try { validateNotaryToolAuthorizationArgs(notarizeCredentials(env)); return true; } catch (err) { return String(err?.message ?? err); } };
     t.ok('ビルド: 公証の資格情報（API キー）は @electron/notarize の検査を通る', notaryOk({ APPLE_API_KEY: '/k.p8', APPLE_API_KEY_ID: 'id', APPLE_API_ISSUER: 'iss' }) === true, String(notaryOk({ APPLE_API_KEY: '/k.p8', APPLE_API_KEY_ID: 'id', APPLE_API_ISSUER: 'iss' })));
     t.ok('ビルド: 公証の資格情報（Apple ID）は @electron/notarize の検査を通る', notaryOk({ APPLE_ID: 'a', APPLE_APP_SPECIFIC_PASSWORD: 'b', APPLE_TEAM_ID: 'c' }) === true);
-    const release = fs.readFileSync(new URL('../../electron-builder.release.cjs', import.meta.url), 'utf8');
-    t.ok('ビルド: リリースの設定は署名の設定を win に重ねる（win.forceCodeSigning が全体の forceCodeSigning より優先される）', /config\.win = \{ \.\.\.config\.win, \.\.\.signing\.win \}/.test(release) && /forceCodeSigning: true/.test(release));
+    const release = spawnSync(process.execPath, [require.resolve('../lib/release-fixtures/windows-config.cjs')], {
+      env: { PLY_WINDOWS_SIGNING: 'none' }, encoding: 'utf8', timeout: 15000,
+    });
+    const built = release.status === 0 && JSON.parse(release.stdout);
+    t.ok('ビルド: Windows の署名設定だけを上書きし、全体の署名必須と配布先形式を保つ',
+      built.forceCodeSigning === true && built.win.forceCodeSigning === false && built.win.signExecutable === false
+      && built.win.verifyUpdateCodeSignature === false && built.win.target.some(item => item.target === 'nsis'), release.stderr);
   }
 
   // ---- 無署名を出す前の確かめ（scripts/release-unsigned-guard.mjs）
@@ -323,9 +348,17 @@ export default async function (t) {
     t.ok('ガード: α より新しい β が出ていれば、α の利用者はそちらへ移っているので α は確かめない', JSON.stringify(passed) === JSON.stringify([{ tag: 'v0.13.18', channel: 'stable' }, { tag: 'v0.14.1-beta.1', channel: 'beta' }]), JSON.stringify(passed));
     t.ok('ガード: 今から出す α は除き、その前の α を確かめる', JSON.stringify(releasesToCheck(withAlpha, 'v0.13.18', 'alpha-v0.14.1-alpha.2').at(-1)) === JSON.stringify({ tag: 'alpha-v0.14.1-alpha.1', channel: 'alpha' }));
     // 版の一覧は版ごとに配布物の行を持ち、そのまま読むと execFileSync の既定の上限（1 MB）を超えて止まった（v0.14.0）
-    const guard = fs.readFileSync(new URL('../../scripts/release-unsigned-guard.mjs', import.meta.url), 'utf8');
-    t.ok('ガード: 版の一覧は使う欄（tag_name・draft）だけを取り、gh の出力の上限を広げる', RELEASE_LIST_JQ === '[.[] | {tag_name, draft}]'
-      && guard.includes("'--jq', RELEASE_LIST_JQ") && guard.includes('maxBuffer: GH_MAX_BUFFER') && GH_MAX_BUFFER >= 16 * 1024 * 1024);
+    for (const accept of [true, false]) {
+      const result = spawnSync(process.execPath, ['--require', require.resolve('../lib/release-fixtures/fake-gh.cjs'),
+        require.resolve('../../scripts/release-unsigned-guard.mjs')], {
+        encoding: 'utf8', timeout: 15000,
+        env: { GH_REPO: 'example/test', RELEASE_TAG: 'v2.0.0', GH_TOKEN: 'fixture', ACCEPT: String(accept) },
+      });
+      t.ok('ガード: 旧版の無署名受け入れが ' + accept + ' のときの公開判定',
+        accept ? result.status === 0 && result.stdout.includes('v1.0.0 (stable)')
+          : result.status === 1 && result.stderr.includes('Unsigned release blocked') && result.stderr.includes('v1.0.0'),
+        result.status === (accept ? 0 : 1) ? '' : result.stderr || result.stdout);
+    }
   }
 
   // ---- 本物の koffi（Windows）

@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import { createRequire } from 'node:module';
-
+  let body;
 const require = createRequire(import.meta.url);
 const bridge = require('../../desktop/mac-bridge.cjs');
 const legacy = require('../../desktop/legacy-secrets.cjs');
@@ -408,17 +408,26 @@ export default async function (t) {
       fs.writeFileSync(swapper.markerFile, '{}');
       await swapper.launchSwap();
       const [command, flag, bodyArg, zero, mode, ...rest] = spawned[0];
-      const body = fs.readFileSync(new URL('../../desktop/mac-bridge-swap.sh', import.meta.url), 'utf8');
+      body = bodyArg;
       const recordFile = path.join(swapper.legacyDir, bridge.SWAP_RECORD_FILE);
       t.ok('launchSwap: 起こす直前に署名の確かめ 3 本をもう一度通す', swapRun.calls.length === verifyBefore + 3 && swapRun.calls.slice(verifyBefore).map(c => c[0].split('/').pop()).join(',') === 'codesign,codesign,spctl' && swapRun.calls.at(-1).at(-1) === swapper.staged.appPath);
-      t.ok('launchSwap: /bin/sh -c <本文> sh main（path のスクリプトを渡さない）', command === '/bin/sh' && flag === '-c' && bodyArg === body && zero === 'sh' && mode === 'main' && !fs.existsSync(path.join(swapper.workDir, 'swap.sh')) && spawnEnv[0].PLEIAD_BRIDGE_BODY === body);
+      t.ok('launchSwap: /bin/sh -c <本文> sh main（path のスクリプトを渡さない）', command === '/bin/sh' && flag === '-c' && Boolean(bodyArg) && zero === 'sh' && mode === 'main' && !fs.existsSync(path.join(swapper.workDir, 'swap.sh')) && spawnEnv[0].PLEIAD_BRIDGE_BODY === body);
       const workArg = rest.at(-1);
       t.ok('引数: pid・取った .app・入れ先・旧い版の置き場・印・記録・user・版・署名の要件・作業場所', rest.join('|') === ['4242', swapper.staged.appPath, appPath, swapper.legacyDir, swapper.markerFile, recordFile, 'tester', '2.0.0', bridge.requirementString(config), workArg].join('|'));
       t.ok('作業場所は入れ先と同じフォルダーの直下の .Pleiad.app.bridge.<乱数>', path.dirname(workArg) === path.dirname(appPath) && /^\.Pleiad\.app\.bridge\.[0-9a-f]{12}$/.test(path.basename(workArg)));
       t.ok('前回の印は起こす前に消す', !fs.existsSync(swapper.markerFile));
       const recorded = JSON.parse(fs.readFileSync(recordFile, 'utf8'));
       t.ok('入れ替え中の記録（入れ先の path と作業場所）を、起こす前に書く', recorded.target === appPath && recorded.work === workArg && typeof recorded.at === 'string');
-      t.ok('スクリプトの本文は desktop/mac-bridge-swap.sh のまま（写さない・書き換えない）', bodyArg === body && body.startsWith('#!/bin/sh'));
+      t.ok('引数の本文は ASCII で受け渡せる', Buffer.byteLength(body) === body.length);
+      const payload = "echo 'quoted text'\n\n";
+      const passthrough = make({
+        run: swapRun.run, readBody: () => payload,
+        spawn: (_cmd, args, { env }) => ({ args, env }),
+      });
+      passthrough.staged = swapper.staged;
+      const sent = await passthrough.launchSwap();
+      t.ok('引用符と末尾の改行を含む本文を引数と環境変数にそのまま渡す',
+        sent.args[1] === payload && sent.env.PLEIAD_BRIDGE_BODY === payload);
 
       // 取ってから .app が書き換えられた（確かめ直しで止まる）。起こさず、記録も書かない
       const racer = make({ run: swapRun.run, fetchFn: fakeFetch({ [url]: zip }), spawn: (command, args) => { spawned.push([command, ...args]); return { once() {} }; } });
@@ -552,7 +561,12 @@ export default async function (t) {
       t.ok('入力が来なければ input-timeout で終わる（子が居座らない）', slow.json.error === 'input-timeout' && slow.exitCode === 1);
       const big = await run({ text: input, options: { limit: 10 } });
       t.ok('入力が大きすぎれば invalid-input', big.json.error === 'invalid-input' && big.exitCode === 1);
-      t.ok('平文を出すのは stdout だけ（この入口はファイルを書かない）', !/writeFile|appendFile|createWriteStream|console\./.test(fs.readFileSync(new URL('../../desktop/legacy-secrets.cjs', import.meta.url), 'utf8').replace(/\/\/.*$/gm, '')));
+      const cwd = fresh('legacy-output');
+      const child = spawnSync(process.execPath, [require.resolve('../lib/release-fixtures/legacy-output.cjs')], {
+        cwd, encoding: 'utf8', timeout: 15000, input,
+      });
+      t.ok('復号した値は標準出力の JSON だけに出す', child.status === 0 && !child.stderr
+        && fs.readdirSync(cwd).length === 0 && JSON.parse(child.stdout).items[0].value === 'fixture-value', child.stderr);
 
       // 関所: 答える条件が 1 つでも欠ければ、stdin を読まず、復号もせず、forbidden
       for (const [label, options] of [['guard が偽', { guard: () => false }], ['guard が投げる', { guard: () => { throw new Error('boom'); } }], ['guard が真偽以外を返す', { guard: () => 'yes' }], ['guard が無い', { omitGuard: true }]]) {
@@ -603,8 +617,6 @@ export default async function (t) {
       t.note('root で走っているため、sh の入れ替えの試験を省く（root 以外のユーザーで走らせる）');
       t.ok('（root では sh の入れ替えの試験を省く。root 以外で走る CI・WSL で確かめる）', true);
     } else {
-      const script = fileURLToPathCompat(new URL('../../desktop/mac-bridge-swap.sh', import.meta.url));
-      const body = fs.readFileSync(script, 'utf8');
       const user = os.userInfo().username;
       const group = spawnSync('id', ['-gn'], { encoding: 'utf8' }).stdout.trim() || 'staff';
       const REQ = bridge.requirementString(config);
@@ -894,9 +906,13 @@ export default async function (t) {
         t.ok('戻しは入れ先の path に rm を向けない', !lines.some(line => line.startsWith('rm ') && line.split(' ').includes(s.targetApp)));
       }
       {
-        // 本文は ASCII だけ（osascript の argv の文字コードを実機で確かめていない）。PATH は決まった場所に固定する
-        t.ok('スクリプトの本文は ASCII だけ', /^[\x00-\x7f]*$/.test(body));
-        t.ok('PATH は最初に決まった場所へ固定する（root の段が利用者の PATH を使わない）', body.includes('\nPATH=/usr/bin:/bin:/usr/sbin:/sbin\n') && body.indexOf('PATH=/usr/bin:/bin:/usr/sbin:/sbin') < body.indexOf('id -u'));
+        const s = scenario('initial-path');
+        const marker = path.join(s.root, 'untrusted-id');
+        fs.writeFileSync(path.join(s.bin, 'id'), sh([': > "$MARKER"', 'exit 1']), { mode: 0o755 });
+        const result = spawnSync('/bin/sh', ['-c', body, 'sh', 'nope'], {
+          env: { PATH: s.bin, MARKER: marker }, encoding: 'utf8',
+        });
+        t.ok('起動時の利用者判定で呼び出し元の id を使わない', result.status === 2 && !fs.existsSync(marker));
       }
       {
         // 待ち: 動いている版が終わるまで待ち、終わったら入れ替える。終わらなければ何もせず終える
@@ -919,5 +935,3 @@ export default async function (t) {
     }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
-
-function fileURLToPathCompat(url) { return decodeURIComponent(url.pathname).replace(/^\/([A-Za-z]:)/, '$1'); }
