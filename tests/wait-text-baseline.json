@@ -313,10 +313,6 @@
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
-    "ui:app.hostNotice.starting.title": {
-      "kind": "debt",
-      "reason": "既存の待ちの文言。置き換えるまで残す"
-    },
     "ui:app.previewShowing": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
@@ -398,10 +394,6 @@
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
     "ui:chat.composer.connecting": {
-      "kind": "debt",
-      "reason": "既存の待ちの文言。置き換えるまで残す"
-    },
-    "ui:chat.composer.starting": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },

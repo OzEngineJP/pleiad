@@ -312,6 +312,11 @@ export function createMainControls(ports) {
 
   const baseHost = () => ports.plusHost?.status?.host ?? null;
   const connections = ports.hostConnections ?? createHostConnections({ localHostId: () => baseHost()?.id ?? '', local: ports.transport, plus: ports.plusHost ?? null });
+  /** 今のメインのホストが、まだつながっていないクラウド（止まっている・起動中）か。新しい会話の欄を開くだけで起こさないために見る */
+  const mainIsColdCloud = () => {
+    const conn = connections.hostConnection(place.mainHostId || 'local');
+    return Boolean(conn?.cloud) && conn.state !== 'ready';
+  };
   // 組織のワークスペースでは、その組織につないだホストだけを使える（デスクトップの手元だけで絞る。ほかはサーバーが確かめる）
   const gate = createWorkspaceHostGate({
     // transport がまだ無いときも同期で投げず、reject で返す（async）
@@ -489,7 +494,6 @@ export function createMainControls(ports) {
         mainHost: (id) => place.selectMain(id),
         childHost: (id, allowed) => place.toggleChild(id, allowed),
         connectHost: () => connectThisPc(),
-        wake: () => { void place.wake(); },
         worktreeSplit: () => ports.startWorktree(),
         worktreeBack: () => ports.backFromWorktree(),
         backend: (v) => { ports.shownBackend = v; controls.paint(); warmAgentChoices(v); ports.chooseSettings({ backend: v, model: "" }); },
@@ -567,9 +571,10 @@ export function createMainControls(ports) {
     presetDraftHost: (hostId) => place.presetDraftMain(hostId),
     // 組織では、新しい会話の欄を開くだけでサーバーに下書きを作らない（作るのは最初の送信。どのホストで作るかは送るときに決まり、
     // 先に手元へ作ると、つないでいない PC の「前の会話」に見えてしまう）
-    deferDraft: () => gate.active,
+    // 止まっているクラウドがメインのときも同じ（作るのは newSession なので、欄を開いただけでクラウドを起こしてしまう）
+    deferDraft: () => gate.active || mainIsColdCloud(),
     // 起動のとき: 個人か組織かが読めるまで少しだけ待って決める（読めなければ組織かもしれないので作らない）
-    deferDraftSettled: async () => (await workspaceReadyWithin(1500), gate.active),
+    deferDraftSettled: async () => (await workspaceReadyWithin(1500), gate.active || mainIsColdCloud()),
     warmHosts: () => place.warmHosts(),
     applyNewChildHosts: (sessionId, hosts, options) => place.applyNewSession(sessionId, hosts, options),
     settleChildHosts: (sessionId) => place.settle(sessionId),

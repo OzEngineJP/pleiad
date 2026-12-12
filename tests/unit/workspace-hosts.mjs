@@ -29,7 +29,7 @@ export default async function (t) {
     const by = Object.fromEntries(hosts.map((h) => [h.id, h]));
     t.ok('先頭は手元', hosts[0].id === 'local');
     t.ok('同じ id は 1 行にまとめる（Plus の名前を使う）', hosts.filter((h) => h.id === 'pc-ok').length === 1 && by['pc-ok'].name === 'Desk');
-    t.ok('止まっているクラウドは「停止中」で選べる（送ると起こす）', by.cloud1.available && by.cloud1.status === hostStatusText('cloud-stopped'));
+    t.ok('止まっているクラウドは印を付けずに選べる（送ると起こす）', by.cloud1.available && by.cloud1.status === hostStatusText('ready') && by.cloud1.state === 'ready');
     t.ok('オフラインのホストはメインに選べないが、利用権はある', !by['pc-off'].available && by['pc-off'].permitted);
     t.ok('アップデートが要るホストは選べない', !by['pc-old'].available && by['pc-old'].status === hostStatusText('update-required'));
     t.ok('つながっているホストは選べる', by['pc-ok'].available && by['pc-ok'].permitted);

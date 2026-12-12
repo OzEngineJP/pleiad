@@ -19,6 +19,7 @@ import { mountAgentCard as presentAgentCard } from './composer/AgentCard';
 import { mountWorkspacePlace as presentWorkspacePlace } from './composer/WorkspacePlacePop';
 import { mountWaitsBar } from './composer/WaitsBar';
 import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
+import { mountSendingRow } from './channels/SendingRow';
 import { contentsHost, plainHost, createComposerNotices as mountComposerNotices, createThreadComposer as mountThreadComposer } from './channels/ChannelComposer';
 import { getSelfPerson, PersonFaceView, subscribeSelfPerson, type PersonFaceProps } from './parts/PersonFace';
 import { ReactionAddButton, ReactionRow } from './channels/Reactions';
@@ -238,6 +239,7 @@ export { createConversationSupportOperations } from './data/conversation-support
 
 export type MountRoot = typeof createRoot;
 export const createChannelPosts = mountPosts.bind(null, createRoot);
+export const showSendingRow = mountSendingRow.bind(null, createRoot);
 export const createComposerNotices = mountComposerNotices.bind(null, createRoot);
 export const createThreadComposer = mountThreadComposer.bind(null, createRoot);
 export const createWaitsBar = mountWaitsBar.bind(null, createRoot);
