@@ -140,7 +140,10 @@ export function createSidebar(host, getTabs) {
       const claim = h.id === 'local' || currentWorkspaceReady() ? workspaceClaim() : null;
       const [c, b, st, rn, direct] = await withTimeout(Promise.all([
         invokeAt(h.id, 'channels.list', {}),
-        invokeAt(h.id, 'bots.list', {}),
+        invokeAt(h.id, 'bots.list', {}).catch(error => {
+          if (error?.code === 'SESSION_NOT_FOUND') return null;
+          throw error;
+        }),
         claim ? invokeAt(h.id, 'statuses.list', {}, claim).catch(() => null) : null,
         claim ? invokeAt(h.id, 'statuses.renames', {}, claim).catch(() => null) : null,
         invokeAt(h.id, 'channels.direct', {}).catch(() => null),

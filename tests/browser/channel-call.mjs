@@ -125,6 +125,10 @@ try {
   // 発信者、別の会話を開く受信者、いったん断ってから入る人。
   const card = p => p.page.locator('.cv-win');
   const A = await person('alice');
+  // 会話だけを使えるメンバーは bot 一覧を読めなくても、チャンネルと DM を選べる。
+  const groups = A.page.locator('#groups');
+  for (const name of ['design', 'random', 'bob']) await groups.getByText(name, { exact: true }).waitFor();
+  check(true, '組織メンバーの左の一覧に開いているチャンネルと DM が並ぶ');
   const B = await person('bob', { hash: feedHash(other) });
   const C = await person('carol');
   const start = async (p, header = '.ch-top') => {
@@ -276,7 +280,8 @@ try {
     check(Boolean(saved.pageId), '人との通話を保存できる');
     const reader = await person('', { hash: '#pleiad/pages/' + saved.pageId });
     const source = reader.page.locator('.nt-src');
-    check((await source.innerText()).trim() === 'bob' && !(await source.getAttribute('aria-label')).includes('#'), '人との記録の出どころは相手の名前');
+    check(call.channelName === 'メンバー' && (await source.innerText()).trim() === 'メンバー'
+      && (await source.getAttribute('aria-label')).includes('メンバー'), '名前のない相手の記録に利用者 ID を出さない');
     await shots(reader, 'record-human');
     await reader.context.close();
   } finally { member.close(); }

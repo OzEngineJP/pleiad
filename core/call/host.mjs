@@ -20,7 +20,7 @@ export function createCallHost({ db, botHost, voice, hostInstance, ownerUid, dir
       const channel = await channels.get({ channelId });
       if (channel.kind !== 'direct') return channel.name;
       const peer = channel.people.find(p => p.uid !== uid);
-      return peer?.name || peer?.uid;
+      return peer?.name || t('channels:feed.unknownPerson');
     } });
 
   function broadcast(s, event, recipient) {
