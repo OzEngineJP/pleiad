@@ -169,7 +169,7 @@ export function createCallJournal({ db, writeNotice, policy, t, canRead, channel
       for (const s of sessions()) {
         if (s.endedAt < since || !await visible(s, viewer)) continue;
         const { callId, room, startId, noticeId, startedAt, endedAt, workspaceId } = s;
-        calls.push({ callId, room, channelId: room.channelId, channelName: await channelName(room.channelId) ?? null,
+        calls.push({ callId, room, channelId: room.channelId, channelName: await channelName(room.channelId, viewer.uid) ?? null,
           threadId: chatThread(s),
           startId, noticeId, startedAt, endedAt, workspaceId, keep: s.keep });
       }

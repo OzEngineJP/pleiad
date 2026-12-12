@@ -132,7 +132,7 @@ async function journalTests(t, dir) {
     const block = blockOf(dir, saved.pageId);
     const info = (await pages.info(['dm']))[0];
     t.ok('DMの出所と分割した全文がページに残る', info.room.kind === 'dm' && info.threadId === null &&
-      block.attrs.origin.thread === call.startId && block.attrs.transcript.rows.map(r => r.text).join('') === 'あ'.repeat(TEXT_LIMIT - 1) + '🌸');
+      block.attrs.origin.dm === true && block.attrs.origin.thread === call.startId && block.attrs.transcript.rows.map(r => r.text).join('') === 'あ'.repeat(TEXT_LIMIT - 1) + '🌸');
     for (const kind of ['channel', 'thread', 'dm']) {
       const room = { kind, channelId: call.channelId, ...(kind === 'thread' && { threadId: 'original' }) };
       const record = { ...call, callId: 'op-' + kind, room, threadId: kind === 'dm' ? null : room.threadId ?? call.startId };
@@ -153,6 +153,7 @@ async function journalTests(t, dir) {
       const page = sync.saved(record.callId, 'host');
       await page?.open();
       t.ok(kind + ' の保存・照会の操作を通して分割記録を開く', page?.room?.kind === kind &&
+        blockOf(dir, opened).attrs.origin.dm === (kind === 'dm' ? true : undefined) &&
         page.startId === record.startId && opened === page.pageId && blockOf(dir, opened).attrs.transcript.rows.map(r => r.text).join('') === chunk.posts[0].text + tail.posts[0].text);
       sync.dispose();
     }

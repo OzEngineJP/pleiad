@@ -11,7 +11,7 @@ import { restTime } from './bot-model.mjs';
 import { t, onLanguageChange } from '../i18n.mjs';
 import { savedEvent } from '../saved-text.mjs';
 import { setHostHtml } from '../md-decorations.mjs';
-import { fillPost, authorInfo, selfFace, wireAttachmentZoom, whenText, vanishedTurnPost, paintActivity } from './post.mjs';
+import { fillPost, describeCall, authorInfo, selfFace, wireAttachmentZoom, whenText, vanishedTurnPost, paintActivity } from './post.mjs';
 import { createThreadComposer as defaultCreateThreadComposer, withReaction, getSelfPerson, answerTodoWait, showSendingRow } from '../generated/react.mjs';
 import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
 import { draftStore, persistDrafts } from './ch-drafts.mjs';
@@ -1078,7 +1078,7 @@ export function createThread(host) {
   // システムの行。使用量の上限の知らせ（Post.notice）は、値（エージェント・モデル）をロゴつきの太字にする。
   // 切り替えた知らせはチャットの設定の跡と同じ形（小さい字・時刻は右端）。止めた知らせは今までどおりの行
   const describeSystem = (p) => {
-    const call = calls?.describe(host.viewHostId?.(), p);
+    const call = describeCall(calls, host.viewHostId?.(), p, ctx);
     if (call) return call;
     if (p.author?.kind !== 'system') return undefined;
     const row = { text: p.text ?? '', time: p.state === 'stopped' ? whenText(p.at) : undefined };

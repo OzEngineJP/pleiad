@@ -113,7 +113,7 @@ try {
     page.on('pageerror', (e) => pageErrors.push(`${name}: ${e.message}`));
     await page.goto(url + hash);
     await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
-    await page.locator('#chFeed').waitFor();
+    await page.locator(hash.startsWith('#pleiad/pages/') ? '.nt-src' : '#chFeed').waitFor();
     return { name, page, context };
   }
   const live = (p) => p.page.evaluate(() => window.__pcs.filter((pc) => pc.connectionState === 'connected').length);
@@ -229,10 +229,13 @@ try {
   await chat(A, '返信を確認');
   await leave(A);
   await A.page.locator('#chThread').getByText(L.history.ended.split('{{')[0]).nth(1).waitFor();
+  check(await A.page.locator('#chThread .post-name').first().innerText() === 'メンバー', '通話の根にも投稿と同じ代わりの名前');
   await shots(A, 'thread');
   await history(channel, '返信を確認', 'thread', root);
   await A.page.evaluate(hash => { location.hash = hash; }, feedHash(dm));
   await A.page.locator('.ch-top').filter({ hasText: 'bob' }).waitFor();
+  // 移動中の見出しにブラウザーが横スクロールするのを避ける。
+  await settle(A);
   await start(A);
   await B.page.locator('.cv-inc .cv-pri').click();
   await chat(A, '二人で確認');
@@ -240,11 +243,10 @@ try {
   await leave(A);
   await A.page.locator('#chFeed').getByText(L.history.ended.split('{{')[0]).waitFor({ timeout: WAIT_MS });
   if (SHOTS) {
-    await A.page.reload();
     await A.page.locator('#chFeed').getByText('二人で確認', { exact: true }).waitFor();
     await shots(A, 'lines-dm');
   }
-  await history(dm, '二人で確認', 'dm');
+  const humanId = await history(dm, '二人で確認', 'dm');
   if (SHOTS) {
     // 実際の着信の期限を待つ撮影だけ、通常の試験とは分ける。
     const ringTimeout = 40_000;
@@ -255,13 +257,29 @@ try {
     await B.page.evaluate(hash => { location.hash = hash; }, feedHash(dm));
     const back = B.page.getByRole('button', { name: L.history.back, exact: true });
     await back.waitFor();
-    check((await back.locator('..').innerText()).startsWith(L.history.unread), '発信者名がない場合も不在着信の文が自然');
+    check((await back.locator('..').innerText()).startsWith(L.history.missed.replace('{{name}}', 'メンバー')), '発信者名がない場合も不在着信の文が自然');
     await shots(B, 'lines-missed');
     await back.click();
     await A.page.locator('.cv-inc').waitFor();
     await leave(B);
   }
 
+  // 共有ホストから参加者本人の PC へ、画面の同期と同じ形で記録を写す。
+  const member = await open({ port: server.port, token: server.token, headers: { cookie: 'member=alice' } });
+  try {
+    const read = (op, args) => member.cmd('invoke', { op, args: { version: 2, ...args } });
+    const { calls } = await read('call.ended', { since: 0 });
+    const call = calls.find(c => c.callId === humanId);
+    const tx = await read('call.transcript', { callId: humanId, offset: 0, limit: 10 });
+    const saved = await invoke('callPages.save', { hostId: 'local', call, selfId: tx.selfId,
+      selfName: 'alice', posts: tx.posts, offset: 0, complete: true });
+    check(Boolean(saved.pageId), '人との通話を保存できる');
+    const reader = await person('', { hash: '#pleiad/pages/' + saved.pageId });
+    const source = reader.page.locator('.nt-src');
+    check((await source.innerText()).trim() === 'bob' && !(await source.getAttribute('aria-label')).includes('#'), '人との記録の出どころは相手の名前');
+    await shots(reader, 'record-human');
+    await reader.context.close();
+  } finally { member.close(); }
   const owl = await invoke('bots.create', { name: 'Owl', backend: 'fake', persona: 'echo:了解です' });
   const local = await invoke('channels.create', { name: 'standup', members: [owl.id] });
   const owner = await person('', { hash: feedHash(local.id) });
@@ -314,6 +332,7 @@ try {
   await owner.page.locator('.nt-src').waitFor();
   const { pages } = await invoke('callPages.info', { callIds: [callId] });
   check(pages.length === 1 && pages[0].pageId, '本人のPCに記録が1ページ');
+  check((await owner.page.locator('.nt-src').innerText()).trim() === 'Owl', 'bot との記録は bot の名前');
   await shots(owner, 'record');
   await owner.page.locator('.nt-src').click();
   await owner.page.locator('#chFeed').waitFor();

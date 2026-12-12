@@ -58,6 +58,24 @@ export function dayText(at, now = Date.now()) {
   return fmt.dateTime(at, { month: 'long', day: 'numeric', weekday: 'short' });
 }
 
+export function describeCall(calls, hostId, post, ctx) {
+  const row = calls?.describe(hostId, post);
+  const start = row?.call.start;
+  if (start?.by) {
+    const info = authorInfo({ kind: 'human', uid: start.by.uid ?? undefined }, ctx);
+    row.call.start = { ...start, by: {
+      uid: info.you ? null : info.uid,
+      name: info.you ? info.name : start.by.name || info.name,
+      avatarVersion: info.avatarVersion ?? start.by.avatarVersion,
+    } };
+  }
+  const missed = row?.call.missed;
+  if (missed && !missed.from.name) {
+    row.call.missed = { ...missed, from: { ...missed.from, name: t('channels:feed.unknownPerson') } };
+  }
+  return row;
+}
+
 /**
  * 発言者の表示。bot は定義から（消えた bot は名前を持たない）。
  * @param {object} author Author
