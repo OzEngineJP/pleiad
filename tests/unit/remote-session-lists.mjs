@@ -50,7 +50,11 @@ function harness({ hosts, hostPass = () => true, view = CHATS, connections = {},
     connectionOf: (hostId) => { env.opened.push(hostId); return connections[hostId] ?? (connections[hostId] = fakeConnection('ready', [rowsOf(3, hostId)])); },
     createSync: createSessionListSync,
     publish: (hostId, rows) => { env.publishLog.push([hostId, rows]); if (rows) env.published.set(hostId, rows); else env.published.delete(hostId); },
-    schedule: (fn) => { env.queue.push(fn); return () => {}; },
+    schedule: (fn) => {
+      const entry = () => fn();
+      env.queue.push(entry);
+      return () => { const i = env.queue.indexOf(entry); if (i >= 0) env.queue.splice(i, 1); };
+    },
     now: () => env.clock,
     setTimer: (fn, delay) => { const timer = { fn, delay, at: env.clock + delay }; env.timers.push(timer); return timer; },
     clearTimer: (timer) => { const i = env.timers.indexOf(timer); if (i >= 0) env.timers.splice(i, 1); },
@@ -409,6 +413,15 @@ export default async function (t) {
   }
 
   // ---- 後始末
+  {
+    const h = harness({ hosts: [LOCAL, STUDIO] });
+    h.lists.onShown();
+    t.ok('最初の描画の後に回した取得が待っている', h.queue.length === 1);
+    h.lists.dispose();
+    t.ok('dispose で、最初の描画の後に回した取得を止める', h.queue.length === 0);
+    await h.flush();
+    t.ok('止めた取得は走らない', h.opened.length === 0);
+  }
   {
     const h = harness({ hosts: [LOCAL, STUDIO] });
     await h.lists.refresh({ force: true });
