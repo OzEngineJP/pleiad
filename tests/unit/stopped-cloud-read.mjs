@@ -4,6 +4,7 @@
 //   - createHostConnections: 止まったクラウドの口は、読み取りだけ stopped-read が答え、ほかの口は今までどおり止める
 //   - createHostRouter: 止まったクラウドへの listSessions・loadSession・invoke(channels.*) は起こさず、送る（sendMessage）だけ起こす
 //   - resolveConversation 用の口の状態: 止まったクラウドの会話も開ける（「止まっています」の案内へ行かない）
+import { mock } from 'node:test';
 import { createStoppedCloudAccess, stoppedCloudPath } from '../../web/stopped-cloud-read.mjs';
 import { createHostConnections } from '../../web/host-connection.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
@@ -26,6 +27,22 @@ function scripted(replies) {
 }
 
 export default async function (t) {
+  {
+    let signal;
+    const access = createStoppedCloudAccess({ read: (host, kind, params, abort) => {
+      signal = abort;
+      return new Promise(() => {});
+    } });
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const pending = access.command('host', 'loadSession', { sessionId: 's' }, { timeoutMs: 30_000 });
+      mock.timers.tick(229_999);
+      t.ok('復元の待ち時間を含めて上限の直前まで待つ', signal && !signal.aborted);
+      mock.timers.tick(1);
+      const error = await pending.catch(e => e);
+      t.ok('停止中の履歴の通信が返らなくても230秒で打ち切る', signal.aborted && error.noReply === true);
+    } finally { mock.timers.reset(); }
+  }
   // ---- 窓口のパス
   {
     t.ok('自分のホストの窓口', stoppedCloudPath({ tenantId: 'T', kind: 'lists', params: { limit: 50 } }) === '/cloud-host/T/stopped/lists?limit=50');
