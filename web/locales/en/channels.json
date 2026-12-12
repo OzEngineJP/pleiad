@@ -519,6 +519,92 @@
         "call": "The bot reached its speaking limit for this call. Transcription continues",
         "daily": "The bot reached today's speaking limit. Transcription continues"
       }
+    },
+    "v2": {
+      "elapsed": "Call time",
+      "panel": "Call panel",
+      "panelClose": "Close panel",
+      "hostUpdate": "This host needs an update",
+      "control": {
+        "minimize": "Minimize",
+        "close": "Close",
+        "restore": "Back to the call window",
+        "bar": "Call controls",
+        "more": "More"
+      },
+      "ring": {
+        "count_one": "Calling {{count}} person",
+        "count_other": "Calling {{count}} people",
+        "ringing": "Ringing",
+        "noAnswer": "No answer",
+        "again": "Call again"
+      },
+      "people": {
+        "count_one": "{{count}} person",
+        "count_other": "{{count}} people",
+        "search": "Search by name",
+        "inCall": "In the call",
+        "invite": "Can be invited",
+        "call": "Call"
+      },
+      "tab": {
+        "transcript": "Transcript",
+        "chat": "Chat",
+        "people": "People"
+      },
+      "transcription": {
+        "starting": "Preparing transcript",
+        "active": "Transcribing",
+        "partial": "Partly transcribing",
+        "off": "Transcript paused",
+        "error": "Can’t transcribe"
+      },
+      "transcript": {
+        "partialNote": "Only some people’s voices are being transcribed",
+        "offNote": "Transcription is paused. Voices still reach the call",
+        "errorNote": "Couldn’t start transcription. Voices still reach the call",
+        "startingNote": "Getting the transcript ready",
+        "empty": "Speak and the transcript appears here",
+        "speaking": "Started speaking",
+        "latest": "Jump to latest"
+      },
+      "chat": {
+        "thread": "Call thread",
+        "openMain": "Open in the main window",
+        "empty": "No messages yet",
+        "placeholder": "Reply in thread",
+        "send": "Send"
+      },
+      "bot": {
+        "title": "Add a bot",
+        "inCall": "In the call",
+        "unavailable": "Not available now",
+        "remove": "Remove",
+        "add": "Add",
+        "none": "No bots can join this call",
+        "reason": {
+          "noVoice": "Bot voice isn’t available on this host",
+          "credit": "No Plus credit left",
+          "daily": "Today’s bot voice limit is reached",
+          "call": "This call’s bot voice limit is reached"
+        },
+        "thinking": "Thinking",
+        "error": "Can’t respond"
+      },
+      "tile": {
+        "muted": "Mic off"
+      },
+      "share": {
+        "yours": "Your screen",
+        "whose": "{{name}}’s screen"
+      },
+      "incoming": {
+        "title": "Incoming call from {{name}}",
+        "started": "Started a call in {{place}}",
+        "startedPlain": "Started a call",
+        "decline": "Decline",
+        "accept": "Join"
+      }
     }
   }
 }
