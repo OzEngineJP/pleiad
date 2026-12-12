@@ -670,8 +670,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   /** チャットの面の状態ごとのフォルダー（1 段目）。ドラッグは従来と同じ。remoteRows はほかのホストの行（根として出す。ドラッグ・印の対象にしない） */
   function buildHomeStatuses(wanted, homeRows, remoteRows = []) {
+    const emptyRow = () => el("div", "empty", t("sidebar.empty"));
     if (last.freshCloud && !last.draft && !homeRows.length && !remoteRows.length && !filtering()) {
-      addTo(wanted, el("div", "empty", t("sidebar.empty")));
+      addTo(wanted, emptyRow());
       return;
     }
     const groups = groupOrder(remoteRows.length ? [...homeRows, ...remoteRows] : homeRows);
@@ -788,7 +789,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       rowsEl.setAttribute("role", "group");
       if (!isCollapsed && draftHere) addTo(rowsEl, chatRow({ id: null, ...last.draft }, 2));
       if (!isCollapsed) for (const fam of fams) addTo(rowsEl, fam.kin.length ? family(fam, 2) : chatRow(fam.root, 2));
-      if (!isCollapsed && !rows.length && !draftHere) addTo(rowsEl, el("div", "empty", t("sidebar.empty")));
+      if (!isCollapsed && !rows.length && !draftHere) addTo(rowsEl, emptyRow());
       if (!isCollapsed) addTo(sec, rowsEl);
       addTo(wanted, sec);
     }

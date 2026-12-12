@@ -15474,8 +15474,9 @@ wss.on("connection", (ws, req) => {
             if (msg.args?.conversationCost === true) {
               const records = await usageStore.records({ sessionIds: [sessionId] });
               const turns = records.filter(row => row.backend === pleiadAgentBackend.id);
-              const costUsd = turns.length && turns.every(row => Number.isFinite(row.costUsd))
-                ? turns.reduce((sum, row) => sum + row.costUsd, 0) : null;
+              // ChatGPT 接続など、費用の記録がないターンは加算しない。
+              const costUsd = turns.length
+                ? turns.reduce((sum, row) => Number.isFinite(row.costUsd) ? sum + row.costUsd : sum, 0) : null;
               return loadReply(true, { costUsd });
             }
             const completedAt = sidecar.completedAt ?? null;

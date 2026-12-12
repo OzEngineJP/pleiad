@@ -51,7 +51,7 @@ addEventListener('pagehide', event => {
   app.unregisterPlusBrowserSettings?.();
   unsubscribeHost(); unsubscribeCloud?.(); app.composerWait.unwatchConnect(); plusLink?.dispose();
 });
-wireLists();
+const unsubscribeCloud = wireLists();
 
 // ---------------------------------------------------------------- 接続
 
@@ -72,13 +72,6 @@ if (app.bootHold) {
   app.beginHistoryWait({ id: ++app.historyWaitId, sessionId: null, startedAt: performance.now() });
 }
 app.side.skeleton();
-const unsubscribeCloud = app.plusHost?.subscribeStatus(({ state }) => {
-  if (state === 'cloud-stopped' || state === 'cloud-starting' || state === 'ready') {
-    app.controls.paint();
-    app.renderSessions();
-    if (app.submittingMessages.has(null)) app.paintOutbox();
-  }
-});
 if (new URLSearchParams(location.search).get('reason') === 'update-restart') notify(t('updates.restartedForUpdate'));
 if (app.plusBrowser) {
   // 会話・Channels の指定が URL にあるときだけ、最初からホストにつなぐ。無ければ Pages から始め、会話・Channels に入るときにつなぐ（web/frame-bridge.mjs の enterHost）
