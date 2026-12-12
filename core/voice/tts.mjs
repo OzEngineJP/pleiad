@@ -1,4 +1,5 @@
 // ホストごとにモデルを 1 つ共有する。初期化・推論ともに sherpa-onnx の非同期 API を使う。
+import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { VoiceHttpError } from './openrouter.mjs';
@@ -6,7 +7,7 @@ import { createLeadingSilenceTrimmer } from './pcm.mjs';
 import { ensureModelFiles, removeCorruptModelFiles } from './model-download.mjs';
 import { TTS_FILES } from './tts-model.mjs';
 import { reading, speechParts } from './reading.mjs';
-import { DEFAULTS, TTS_VOICES } from './settings.mjs';
+import { DEFAULTS, LOCAL_QWEN, TTS_VOICES } from './settings.mjs';
 
 export const TTS_SAMPLE_RATE = 24000;
 const SYNTHESIS_TIMEOUT_MS = 30_000; // 合成が応答しないときに、通話がその文を待ち続けるのを防ぐ
@@ -64,6 +65,8 @@ export function createLocalTts({ dir, fetch, log, open, files = TTS_FILES }) {
     queue = job.catch(() => {});
     return job;
   }
+  generate.downloadBytes = () => TTS_FILES.reduce((sum, entry) =>
+    sum + (fs.statSync(file(entry.file), { throwIfNoEntry: false })?.size === entry.bytes ? 0 : entry.bytes), 0);
   generate.prepare = prepare;
   return generate;
 }
@@ -86,12 +89,16 @@ function pcmOf({ samples, sampleRate }, rate) {
 
 export function createTtsClient({ config, model = DEFAULTS.ttsModel, voice = DEFAULTS.ttsVoice, language = 'ja',
   onStatus = () => {}, sampleRate = TTS_SAMPLE_RATE, now = Date.now, log = () => {} }) {
-  const sid = TTS_VOICES.indexOf(voice);
+  const selected = model === LOCAL_QWEN;
+  const sid = TTS_VOICES.indexOf(selected ? config?.supertonicVoice ?? DEFAULTS.ttsVoice : voice);
+  const wake = qwen => { void qwen.warmup().catch(() => {}); };
   return {
     sampleRate,
     async warmup() {
+      const qwen = selected && config?.qwen;
+      if (qwen && qwen.status().phase !== 'failed') wake(qwen);
       // 通話は止めず、準備に失敗した場合は最初の合成時に再試行する。
-      try { await config?.generate?.prepare?.(onStatus); } catch { log('voice.tts.prepare_failed', { model }); }
+      try { await config?.generate?.prepare?.(onStatus); } catch { log('voice.tts.prepare_failed', { model: DEFAULTS.ttsModel }); }
     },
     async synthesize(text, { signal, onChunk }) {
       const startedAt = now();
@@ -100,11 +107,7 @@ export function createTtsClient({ config, model = DEFAULTS.ttsModel, voice = DEF
       const joined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
       try {
         joined.throwIfAborted();
-        if (sid < 0 || !config?.generate) throw new VoiceHttpError('invalid local TTS configuration', 'permanent');
-        const stopped = new Promise((_, reject) => {
-          abort = () => reject(joined.reason);
-          joined.addEventListener('abort', abort, { once: true });
-        });
+        let stopped;
         // 初回のダウンロードは model-download の停滞時間で判定する。
         const arm = () => { timer = setTimeout(() => controller.abort(), SYNTHESIS_TIMEOUT_MS); timer.unref?.(); };
         const emit = chunk => {
@@ -112,10 +115,32 @@ export function createTtsClient({ config, model = DEFAULTS.ttsModel, voice = DEF
           firstChunkMs ??= now() - startedAt;
           bytes += chunk.length;
           onChunk(chunk);
-          joined.throwIfAborted();
         };
         let trimmedLeadMs = 0;
-        for (const part of language === 'ja' ? speechParts(text).map(reading) : [text]) {
+        const qwen = selected && config?.qwen;
+        const phase = qwen && qwen.status().phase;
+        const parts = language === 'ja' ? speechParts(text).map(reading) : [text];
+        let useQwen = phase === 'ready';
+        if (phase === 'idle') wake(qwen);
+        for (const part of parts) {
+          joined.throwIfAborted();
+          if (useQwen) {
+            try {
+              const before = bytes;
+              await qwen.synthesize(part, { voice, language, signal: joined, onChunk: emit });
+              if (bytes === before) throw new VoiceHttpError('no audio returned', 'transient');
+              joined.throwIfAborted();
+              continue;
+            } catch (error) {
+              if (bytes || joined.aborted || error?.name === 'AbortError') throw error;
+              useQwen = false;
+            }
+          }
+          if (sid < 0 || !config?.generate) throw new VoiceHttpError('invalid local TTS configuration', 'permanent');
+          stopped ??= new Promise((_, reject) => {
+            abort = () => reject(joined.reason);
+            joined.addEventListener('abort', abort, { once: true });
+          });
           arm();
           const request = { text: part, generationConfig: { sid, numSteps: 8, extra: { lang: language } } };
           const audio = await Promise.race([stopped, config.generate(request, joined, event => {
@@ -128,13 +153,15 @@ export function createTtsClient({ config, model = DEFAULTS.ttsModel, voice = DEF
           joined.throwIfAborted();
           const trimmer = createLeadingSilenceTrimmer(sampleRate);
           emit(trimmer.push(pcmOf(audio, sampleRate)));
+          joined.throwIfAborted();
           emit(trimmer.finish());
+          joined.throwIfAborted();
           trimmedLeadMs += trimmer.trimmedMs();
           clearTimeout(timer);
         }
         if (!bytes) throw new VoiceHttpError('no audio returned', 'permanent');
         const result = { firstChunkMs, tookMs: now() - startedAt, audioMs: Math.round(bytes * 500 / sampleRate), bytes, chars: text.length };
-        log('voice.tts.request', { model, chars: text.length, firstChunkMs, tookMs: result.tookMs, audioMs: result.audioMs, trimmedLeadMs, retried: false });
+        log('voice.tts.request', { model: useQwen ? LOCAL_QWEN : DEFAULTS.ttsModel, chars: text.length, firstChunkMs, tookMs: result.tookMs, audioMs: result.audioMs, trimmedLeadMs, retried: phase === 'ready' && !useQwen });
         return result;
       } catch (cause) {
         const error = cause instanceof VoiceHttpError ? cause : new VoiceHttpError(signal?.aborted ? 'aborted' : 'synthesis interrupted',

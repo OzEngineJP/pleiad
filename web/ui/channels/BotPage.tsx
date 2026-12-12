@@ -930,7 +930,7 @@ function BotPageInner({ host, mountPoints, bind }: {
             personaPlaceholder: t('channels:bot.persona.placeholder'), back: t('channels:bot.onboard.back'),
             next: t('channels:bot.onboard.next'), create: t('channels:bot.createButton'),
           }}
-          go={goStep}
+          editDraft={editDraft} go={goStep}
           create={() => { void createBot(); }}
           hostPick={id => { setObFocus(false); editDraft({ hostId: id }); }}
           folders={<>

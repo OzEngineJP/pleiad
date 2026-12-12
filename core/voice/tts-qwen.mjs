@@ -299,7 +299,7 @@ export function createQwenTts({
       if (call) idle();
       return Promise.resolve();
     }
-    if (!call && !starting && cached() && !needsWarmup) return Promise.resolve();
+    if (!call && !starting && state.phase !== 'failed' && cached() && !needsWarmup) return Promise.resolve();
     forCall = call;
     clearTimeout(idleTimer);
     warming = start().then(async () => {

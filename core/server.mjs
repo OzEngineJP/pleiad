@@ -9607,7 +9607,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
       refreshConnectors: ({ id, cwd }) => refreshClaudeAccountConnectors(id, { cwd }),
     },
     prefs: () => store.getPrefs(),
-    voice: { status: () => voiceHost.status() },
+    voice: { status: refresh => voiceHost.status(refresh), retry: () => voiceHost.retry() },
     // 終わった通話を「この PC › 通話の記録」のページへ写す（core/call/pages.mjs。クラウドでは null）
     callPages,
     // 設定 › API キー（core/ops/api-keys.mjs）。キーの値は持たない。入れる・消す・割り当てるのは human-only の WS コマンド
@@ -14575,6 +14575,10 @@ wss.on("connection", (ws, req) => {
     if (msg?.kind !== P.COMMAND || !P.COMMANDS.has(msg.command)) return;
 
     const cmdStart = performance.now();
+    // 接続ごとに重複する msg.id の代わりに、画面が読み出しごとに振った UUID だけを記録する。
+    const historyId = msg.command === 'loadSession' && msg.args?.historyRequestId;
+    const traceHistory = typeof historyId === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(historyId);
+    if (traceHistory) console.log('[history-request]', historyId, 'received');
     const cmdLabel = msg.command === 'invoke' && typeof msg.args?.op === 'string'
       ? `invoke:${msg.args.op}`
       : msg.command;
@@ -14612,6 +14616,7 @@ wss.on("connection", (ws, req) => {
       const bulk = ok && msg.bulk === true && !local
         ? bulkReplies.offer(secretMasker.json(JSON.stringify(payload ?? null)), browserPartition(browserScope)) : null;
       ws.send(secretMasker.json(JSON.stringify(P.commandResponse(msg.id, ok, payload, { bulk, code, extra }))));
+      if (traceHistory) console.log('[history-request]', historyId, ok ? 'replied' : 'replied-error');
     };
 
     // 審査モード: 許可の一覧（core/review-mode.mjs の COMMAND_PASS）にある命令だけ通す。ほかは何もせずに断る

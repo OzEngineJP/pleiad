@@ -928,7 +928,7 @@ export function createMainConversationSelection(ports) {
       running: state.runningIds?.has?.(id), backend: state.sessions?.find?.((s) => s.id === id)?.backend, log,
       alive: () => state.displayLoad === load,
     }) : null;
-    let data, empty = false, draft;
+    let data, empty = false, draft, historyRequestId;
     try {
       // 初回の React の読み込みより先に履歴を要求する。静かな読み直しでは今の履歴の続きだけを頼む。
       if (fresh) {
@@ -942,7 +942,7 @@ export function createMainConversationSelection(ports) {
       if (stopped) empty = true;
       const history = empty ? { messages: [], presents: [], streamCursor: 0, draft } : loadHistory({ sessionId: id, live: true, watch: true },
           quiet && state.messages.length ? { messages: state.messages, presents: state.presents, base: state.base, presentBase: state.presentBase } : null,
-          { window: true, bulk: true, open: true, current: () => state.displayLoad === load });
+          { window: true, bulk: true, open: true, onRequest: key => { historyRequestId = key; }, current: () => state.displayLoad === load });
       beginHistoryWait(wait);
       data = await history;
       probe?.load(data);
@@ -970,7 +970,10 @@ export function createMainConversationSelection(ports) {
       // Restoration now yields; the loading skeleton must never replace a partial replay.
       clearWait();
       await paintSession(id, data, { keepUpTo, load, quiet, fresh, empty, plan, draftAtOpen });
-      if (state.current === id && state.displayLoad === load) probe?.shown(); else probe?.cancel();
+      if (state.current === id && state.displayLoad === load) {
+        if (historyRequestId) console.info('[history-request]', historyRequestId, 'applied');
+        probe?.shown();
+      } else probe?.cancel();
     } catch (e) {
       probe?.cancel();
       // 描く途中（枝の読み込みなど）で落ちても、欄を待ちのまま残さない
