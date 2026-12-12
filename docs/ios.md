@@ -65,9 +65,9 @@ Secrets は Environment `release` に置く。秘密ファイルはリポジト�
 
 ### App Store の審査
 
-Actions の **iOS App Review**（`.github/workflows/ios-review.yml`）を `main` から手動で起動する。TestFlight のワークフローと同じ順番待ちに入る。`mode=status` は読むだけで、`mobile/package.json` の版の状態・審査の提出・最近のビルド・審査用の連絡先とデモアカウントの有無・ja の「新機能」の有無を出す（パスワードの値は出さない）。`mode=submit` は、処理済みの最新ビルド（`build` を入れたときはその番号）を選び、その版を審査に出す。`whats_new_override` は `submit` のときだけ使う入力で、既定は false。
+Actions の **iOS App Review**（`.github/workflows/ios-review.yml`）を `main` から手動で起動する。提出時だけ TestFlight のワークフローと同じ順番待ちに入る。`mode=status` は読むだけで、`mobile/package.json` の版の状態・審査の提出・最近のビルド・審査用の連絡先とデモアカウントの有無・ja の「新機能」の有無を出す（パスワードの値は出さない）。`mode=submit` は、処理済みの最新ビルド（`build` を入れたときはその番号）を選び、その版を審査に出す。`whats_new_override` は `submit` のときだけ使う入力で、既定は false。
 
-`submit` は、その版が無ければ手動公開で作り、審査用の連絡先とデモアカウントが欠けていれば前の版から写す。ja（あれば en も）の「新機能」が空なら `whats_new` を入れるので、空のときは `whats_new` が要る（`whats_new_override` を付けると、ja に既に入っていても `whats_new` の文で上書きする）。古いビルドで審査待ち・審査中なら提出を取り下げ、新しいビルドに付け替えて出し直す。公開済みの版では止まるので、`mobile/package.json` の `version` を上げてからやり直す。承認済みで公開待ちの版は出し直さず止まる（公開もしない）。手元から同じことをするときは、Environment `release` と同じ名前の環境変数を付けて `node mobile/scripts/asc-review.mjs status --bundle-id dev.pleiad.app`（または `submit`）を実行する。
+`submit` は、その版が無ければ手動公開で作り、審査用の連絡先とデモアカウントが欠けていれば前の版から写す。ja（あれば en も）の「新機能」が空なら `whats_new` を入れるので、空のときは `whats_new` が要る（`whats_new_override` を付けると、ja に既に入っていても `whats_new` の文で上書きする）。審査待ち・審査中の提出を取り下げて出し直すには、差し替え先の `build` と `replace_review=true` の両方を指定する（手元では `--build 番号 --replace-review`）。審査情報を補えない場合は取り下げる前に止まる。公開済みの版では止まるので、`mobile/package.json` の `version` を上げてからやり直す。承認済みで公開待ちの版は出し直さず止まる（公開もしない）。手元から同じことをするときは、Environment `release` と同じ名前の環境変数を付けて `node mobile/scripts/asc-review.mjs status --bundle-id dev.pleiad.app`（または `submit`）を実行する。
 
 承認済みで公開待ち（`PENDING_DEVELOPER_RELEASE`）の版に別のビルドを出し直すときは、次の順にする。API では取り下げられない（`reviewSubmissionItems` の `removed` は 404 になる）ので、取り下げだけは画面で行う。
 
