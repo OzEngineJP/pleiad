@@ -145,7 +145,7 @@ const posts = obj({
 }).array().max(POST_LIMIT);
 const done = obj({ closed: lit(true) });
 export const outputs = {
-  'call.rooms': obj({ version, hostInstance: id, self: id, max: positive, rooms: obj({
+  'call.rooms': obj({ version, hostInstance: id, self: id, selfUid: uid.optional(), max: positive, rooms: obj({
     room, callId: id, startedAt: n, count: n, sharing, joined: bool, people: person.array().optional(),
   }).array() }),
   'call.join': z.union([

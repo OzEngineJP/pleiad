@@ -1628,7 +1628,7 @@ async function runServerIntegration(t) {
       Boolean(ownerChannel?.id)
       && (await refuses(memWs.cmd('invoke', { op: 'channels.read', args: { channelId: ownerChannel.id } }))) === 'CHANNEL_NOT_FOUND'
       && (await refuses(memWs.cmd('invoke', { op: 'channels.post', args: { channelId: ownerChannel.id, text: 'hi' } }))) === 'CHANNEL_NOT_FOUND'
-      && (await refuses(memWs.cmd('invoke', { op: 'call.join', args: { channelId: ownerChannel.id, media: { audio: true } } }))) === 'CHANNEL_NOT_FOUND');
+      && (await refuses(memWs.cmd('invoke', { op: 'call.join', args: { channelId: ownerChannel.id, media: { audio: true } } }))) === 'CALL_UPDATE_REQUIRED');
     // B1-5: チャンネルの出来事は、メンバーの接続へは people に居るチャンネルのものだけ流す（core/remote/member-channel-events.mjs）。
     // オーナーの個人のチャンネルの作成・投稿は、オーナーの画面には今までどおり届き、メンバーの接続には名前も id も届かない
     await admin.cmd('invoke', { op: 'channels.post', args: { channelId: ownerChannel.id, text: 'owner-secret-post-b15' } });

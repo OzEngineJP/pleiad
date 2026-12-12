@@ -5,23 +5,14 @@
 // callPages.* は通話のホストではなく、入った人の PC の側（終わった通話をページに残す。core/call/pages.mjs）。
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
-import { CHANNEL_MANAGER_ROLES, channelPeople, channelWorkspaceId } from '../channels/types.mjs';
-import { ChannelError } from '../channels/service.mjs';
+import { CHANNEL_MANAGER_ROLES } from '../channels/types.mjs';
 import { PageChunk, RoomRef, inputs, outputs, parseCallInput, CALL_ERRORS } from '../call/contract.mjs';
-import { CallError } from '../call/room.mjs';
-import { OWNER, transcriptPosts } from '../call/records.mjs';
-import { CANDIDATE_MAX, MID_MAX, SDP_MAX, UFRAG_MAX } from '../call/signal.mjs';
 import { defineOp, OpError } from './registry.mjs';
 import { channelPeopleScope } from './channels.mjs';
 
 const D = (id, key) => `agent:ops.call.${id}.${key}`;
 const D2 = (id, key) => `agent:ops.callPages.${id}.${key}`;
 const channelId = (id) => z.string().min(1).max(200).describe(D(id, 'channelId'));
-const media = (id) => z.object({
-  audio: z.boolean().optional(),
-  camera: z.boolean().optional(),
-  screen: z.boolean().optional(),
-}).strict().optional().describe(D(id, 'media'));
 const SURFACES = { ui: true, mcp: false, cli: false };
 const WHY = 'Only the screen that is in the call calls it over its own /ws connection (not on MCP or the CLI). It changes the in-memory call room of a channel the caller is a person of and relays the signal to the named connection only; nothing is written to disk and no conversation, setting or bot is touched';
 
@@ -30,42 +21,9 @@ const fail = (ctx, code, params = {}, extra) => new OpError(code, agentT(ctx.loc
 /** 合図を運ぶ接続（server.mjs の /ws の invoke だけが渡す） */
 function connection(ctx) {
   const call = ctx.call;
-  if (!call?.rooms || typeof call.connectionId !== 'string') throw fail(ctx, 'CALL_NEEDS_CONNECTION', { id: ctx.op?.id ?? 'call' });
+  if (!call?.v2 || typeof call.connectionId !== 'string') throw fail(ctx, 'CALL_NEEDS_CONNECTION', { id: ctx.op?.id ?? 'call' });
   return call;
 }
-
-/** 部屋の CallError を辞書の文つきの OpError に */
-function run(ctx, fn) {
-  try { return fn(); }
-  catch (err) {
-    if (err instanceof CallError) throw fail(ctx, err.code, err.params, err.params?.reason ? { reason: err.params.reason } : undefined);
-    throw err;
-  }
-}
-
-/**
- * 呼んだ人がそのチャンネルの通話に入ってよいか。よければ { channelId（正規の id）, uid } を返す。
- * 人はメンバーの画面なら ctx.actorUid、オーナーの画面ならホストのオーナーの uid（Plus でなければ null）
- */
-export async function admit(ctx, id) {
-  let channel;
-  try { channel = await ctx.channels.get({ channelId: id }); }
-  catch (err) {
-    if (err instanceof ChannelError) throw fail(ctx, err.code, err.params);
-    throw err;
-  }
-  if (!channel || channel.kind === 'dm' || channel.kind === 'direct') throw fail(ctx, 'CALL_NOT_MEMBER', { id });
-  const ownerUid = ctx.ownerUid?.() ?? null;
-  const uid = typeof ctx.actorUid === 'string' && ctx.actorUid ? ctx.actorUid : ownerUid;
-  if (!channelPeople(channel, ownerUid).some((p) => (p.uid ?? null) === (uid ?? null))) throw fail(ctx, 'CALL_NOT_MEMBER', { id });
-  return { channelId: channel.id, uid, workspaceId: channelWorkspaceId(channel) };
-}
-
-/**
- * TURN の鍵（core/plus/turn.mjs。{ iceServers, expiresAt }）。取れない・配る口が無いときは null（直につなぐだけ）。
- * 鍵はチャンネルのワークスペースのもの。部屋を持つホストが取り、画面は Plus を呼ばない
- */
-const turnOf = (call) => call.turn ?? null;
 
 /**
  * 合図で運ぶ形 { expiresAt, servers: [{ urls, username?, credential? }] }（RTCIceServer と同じ名前）。
@@ -77,190 +35,7 @@ const wire = (ice) => (ice ? {
   servers: ice.iceServers.map((s) => ({ urls: s.urls, ...(s.username ? { username: s.username } : {}), ...(s.credential ? { credential: s.credential } : {}) })),
 } : null);
 
-const legacy = [
-  defineOp({
-    id: 'call.join',
-    summary: 'agent:ops.call.join.summary',
-    // 返りに TURN の鍵（秘密の値）を載せる。画面（人）だけが呼べる
-    risk: 'human-only',
-    riskReason: WHY,
-    humanSecretOutput: true,
-    input: z.object({ channelId: channelId('join'), media: media('join') }),
-    surfaces: SURFACES,
-    handler: async (ctx, args) => {
-      const call = connection(ctx);
-      const { channelId: id, uid, workspaceId } = await admit(ctx, args.channelId);
-      // 席が空いているかを先に見る（満員で断る人には鍵を取らない）
-      run(ctx, () => call.rooms.checkJoin({ channelId: id, connId: call.connectionId }));
-      // 鍵は入る前に取る（入った後に待つと、ほかの人の offer が鍵より先に届く）。待つのは TURN_WAIT_MS まで
-      const ice = await turnOf(call)?.get(workspaceId).catch(() => null) ?? null;
-      const joined = run(ctx, () => call.rooms.join({ channelId: id, connId: call.connectionId, uid, media: args.media }));
-      return { ...joined, hostInstance: call.hostInstance ?? null, ice: wire(ice) };
-    },
-  }),
-  defineOp({
-    id: 'call.leave',
-    summary: 'agent:ops.call.leave.summary',
-    risk: 'write',
-    riskReason: WHY,
-    input: z.object({ channelId: channelId('leave') }),
-    surfaces: SURFACES,
-    // 出るのは確かめない（people から外れた人も、消えたチャンネルの部屋も出られる）
-    handler: (ctx, args) => {
-      const call = connection(ctx);
-      return call.rooms.leave({ channelId: args.channelId, connId: call.connectionId });
-    },
-  }),
-  defineOp({
-    id: 'call.state',
-    summary: 'agent:ops.call.state.summary',
-    // 返りに TURN の鍵（秘密の値）を載せることがある。画面（人）だけが呼べる
-    risk: 'human-only',
-    riskReason: WHY,
-    humanSecretOutput: true,
-    input: z.object({
-      channelId: channelId('state'), media: media('state'),
-      iceExpiresAt: z.string().max(64).nullable().optional().describe(D('state', 'iceExpiresAt')),
-    }),
-    surfaces: SURFACES,
-    // 2 秒ごとの席の延長も兼ねる。延ばすたびに入ってよいかを見直し、people から外れた人はその場で外す。
-    // TURN の鍵は、持っているもの（iceExpiresAt）と違う鍵があるときだけ ice に載せる（取り直した後・入るときに間に合わなかったとき）
-    handler: async (ctx, args) => {
-      const call = connection(ctx);
-      let workspaceId;
-      try { ({ workspaceId } = await admit(ctx, args.channelId)); }
-      catch (err) {
-        if (err instanceof OpError) call.rooms.remove(args.channelId, call.connectionId);
-        throw err;
-      }
-      const state = run(ctx, () => call.rooms.state({ channelId: args.channelId, connId: call.connectionId, media: args.media }));
-      const ice = turnOf(call)?.peek(workspaceId) ?? null;
-      return ice && ice.expiresAt !== (args.iceExpiresAt ?? null) ? { ...state, ice: wire(ice) } : state;
-    },
-  }),
-  defineOp({
-    id: 'call.signal',
-    summary: 'agent:ops.call.signal.summary',
-    risk: 'write',
-    riskReason: WHY,
-    input: z.object({
-      channelId: channelId('signal'),
-      to: z.string().min(1).max(200).describe(D('signal', 'to')),
-      kind: z.enum(['offer', 'answer', 'ice']).describe(D('signal', 'kind')),
-      sdp: z.string().max(SDP_MAX).optional().describe(D('signal', 'sdp')),
-      candidate: z.object({
-        candidate: z.string().max(CANDIDATE_MAX),
-        sdpMid: z.string().max(MID_MAX).nullable().optional(),
-        sdpMLineIndex: z.number().int().nullable().optional(),
-        usernameFragment: z.string().max(UFRAG_MAX).nullable().optional(),
-      }).strict().optional().describe(D('signal', 'candidate')),
-    }),
-    surfaces: SURFACES,
-    handler: (ctx, args) => {
-      const call = connection(ctx);
-      return run(ctx, () => call.rooms.signal({ channelId: args.channelId, connId: call.connectionId, to: args.to, kind: args.kind, sdp: args.sdp, candidate: args.candidate }));
-    },
-  }),
-  defineOp({
-    id: 'call.rooms',
-    summary: 'agent:ops.call.rooms.summary',
-    risk: 'read',
-    input: z.object({}),
-    output: z.object({
-      rooms: z.array(z.object({ channelId: z.string(), count: z.number().int(), sharing: z.boolean(), joined: z.boolean() })),
-      self: z.string(),
-      max: z.number().int(),
-    }),
-    surfaces: SURFACES,
-    // 呼んだ人が入れるチャンネルの部屋だけ（入っていないチャンネルの名前も人数も見せない）
-    handler: async (ctx) => {
-      const call = connection(ctx);
-      const rooms = [];
-      for (const r of call.rooms.list()) {
-        if (!(await admit(ctx, r.channelId).then(() => true, () => false))) continue;
-        rooms.push({ channelId: r.channelId, count: r.count, sharing: r.sharing !== null, joined: call.rooms.roomOf(call.connectionId) === r.channelId });
-      }
-      return { rooms, self: call.connectionId, max: call.rooms.max };
-    },
-  }),
-  defineOp({
-    id: 'call.ended',
-    summary: 'agent:ops.call.ended.summary',
-    risk: 'read',
-    input: z.object({ since: z.number().int().min(0).optional().describe(D('ended', 'since')) }),
-    output: z.object({
-      calls: z.array(z.object({
-        callId: z.string(), channelId: z.string(), channelName: z.string().nullable(), threadId: z.string(), noticeId: z.string(),
-        startedAt: z.number(), endedAt: z.number(), markers: z.array(z.string()), keep: z.boolean(), workspaceId: z.string().nullable(),
-      })),
-    }),
-    surfaces: SURFACES,
-    // 呼んだ人が入った通話だけ（部屋に入った人の一覧はホストのものを正とする）。入った後にチャンネルから外れた人にも返す
-    // （ページを作るかは PC が決め、スレッドが読めなければ写せない）。チャンネルの名前は今読めるときだけ
-    handler: async (ctx, args) => {
-      const records = ctx.call?.records;
-      if (!records) throw fail(ctx, 'CALL_NEEDS_CONNECTION', { id: 'call.ended' });
-      const uid = typeof ctx.actorUid === 'string' && ctx.actorUid ? ctx.actorUid : (ctx.ownerUid?.() ?? null);
-      const calls = [];
-      for (const c of await records.listFor(uid, { since: args.since ?? 0 })) {
-        const channel = await ctx.channels.get({ channelId: c.channelId }).catch(() => null);
-        calls.push({ ...c, channelName: typeof channel?.name === 'string' ? channel.name : null });
-      }
-      return { calls };
-    },
-  }),
-  defineOp({
-    id: 'call.transcript',
-    summary: 'agent:ops.call.transcript.summary',
-    risk: 'read',
-    input: z.object({ callId: z.string().min(1).max(200).describe(D('transcript', 'callId')) }),
-    output: z.object({
-      callId: z.string(),
-      selfId: z.string(),
-      posts: z.array(z.object({
-        id: z.string(), at: z.number(), text: z.string(),
-        author: z.object({ kind: z.enum(['person', 'bot']), id: z.string(), name: z.string().nullable() }),
-      })),
-    }),
-    surfaces: SURFACES,
-    // 入った人だけが、その通話のスレッドの「話した文」を読む（ページへ写す材料。web/call/pages.mjs）
-    handler: async (ctx, args) => {
-      const records = ctx.call?.records;
-      if (!records) throw fail(ctx, 'CALL_NEEDS_CONNECTION', { id: 'call.transcript' });
-      const uid = typeof ctx.actorUid === 'string' && ctx.actorUid ? ctx.actorUid : (ctx.ownerUid?.() ?? null);
-      const record = await records.get(args.callId);
-      if (!record || !record.people.includes(uid)) throw fail(ctx, 'CALL_NOT_MEMBER', { id: args.callId });
-      const raw = [];
-      let before;
-      for (let i = 0; i < 200; i++) {
-        let page;
-        try { page = await ctx.channels.read({ channelId: record.channelId, threadId: record.threadId, before, limit: 100 }); }
-        catch (err) {
-          if (err instanceof ChannelError) throw fail(ctx, err.code, err.params);
-          throw err;
-        }
-        raw.unshift(...page.posts);
-        if (!page.nextBefore) break;
-        before = page.nextBefore;
-      }
-      const ownerUid = ctx.ownerUid?.() ?? null;
-      const roster = record.workspaceId ? await Promise.resolve(ctx.directory?.(record.workspaceId)).catch(() => null) : null;
-      const names = new Map((roster ?? []).map((p) => [p.uid, typeof p.name === 'string' ? p.name : null]));
-      const bots = new Map();
-      const posts = transcriptPosts(raw, record);
-      for (const p of posts) {
-        if (p.author.kind === 'bot') {
-          if (!bots.has(p.author.id)) bots.set(p.author.id, await Promise.resolve(ctx.bots?.get?.({ botId: p.author.id })).catch(() => null));
-          p.author.name = typeof bots.get(p.author.id)?.name === 'string' ? bots.get(p.author.id).name : null;
-        } else {
-          const id = p.author.id === OWNER ? ownerUid : p.author.id;
-          if (p.author.id === OWNER) p.author.id = ownerUid ?? OWNER;
-          p.author.name = (id && names.get(id)) ?? null;
-        }
-      }
-      return { callId: record.callId, selfId: uid ?? OWNER, posts };
-    },
-  }),
+const pageOps = [
   defineOp({
     id: 'call.pagesPolicy',
     summary: 'agent:ops.call.pagesPolicy.summary',
@@ -305,11 +80,7 @@ const legacy = [
       hostId: z.string().min(1).max(200).nullable().optional().describe(D2('save', 'hostId')),
       offset: PageChunk.shape.offset.optional().describe(D('fields', 'offset')),
       complete: PageChunk.shape.complete.optional().describe(D2('save', 'complete')),
-      call: z.union([PageChunk.shape.call, z.object({
-        callId: z.string().min(1).max(200), channelId: z.string().min(1).max(200), channelName: z.string().max(200).nullable().optional(),
-        threadId: z.string().min(1).max(200), startedAt: z.number(), endedAt: z.number(), workspaceId: z.string().max(200).nullable().optional(),
-        keep: z.boolean(),
-      }).strict()]).describe(D2('save', 'call')),
+      call: PageChunk.shape.call.describe(D2('save', 'call')),
       selfId: z.string().min(1).max(200).describe(D2('save', 'selfId')),
       selfName: z.string().max(200).nullable().optional().describe(D2('save', 'selfName')),
       posts: z.array(z.object({
@@ -322,12 +93,9 @@ const legacy = [
     // 共有ホストのメンバーの画面からは書かない（その人の PC のページではない。info と同じ）
     handler: (ctx, args) => {
       if (!ctx.callPages || (typeof ctx.actorUid === 'string' && ctx.actorUid)) throw fail(ctx, 'CALL_PAGES_UNAVAILABLE');
-      if (args.call.room || 'offset' in args || 'complete' in args) {
-        const chunk = PageChunk.safeParse(args);
-        if (!chunk.success) throw fail(ctx, 'INVALID');
-        return ctx.callPages.save(chunk.data);
-      }
-      return ctx.callPages.save(args);
+      const chunk = PageChunk.safeParse(args);
+      if (!chunk.success) throw fail(ctx, 'INVALID');
+      return ctx.callPages.save(chunk.data);
     },
   }),
   defineOp({
@@ -351,10 +119,10 @@ const legacy = [
   }),
 ];
 
-// 登録簿は単一の object を要求する。新旧の項目をここで束ね、検証はそれぞれの定義に任せる。
-function screenCall(id, old) {
+// 登録簿は単一の object を要求する。操作ごとの入力候補を束ね、組み合わせは契約で検証する。
+function screenCall(id) {
   const schema = inputs[id];
-  const forms = [...(schema.options ?? [schema]), ...(old ? [old.input] : [])];
+  const forms = schema.options ?? [schema];
   const fields = new Set(forms.flatMap(form => Object.keys(form.shape)));
   const input = z.object(Object.fromEntries([...fields].map(key => {
     // 版の違いは parseCallInput で CALL_UPDATE_REQUIRED にする。
@@ -364,17 +132,12 @@ function screenCall(id, old) {
     const field = choices.length === 1 ? choices[0] : z.union(choices);
     return [key, (types.length === forms.length ? field : field.optional()).describe(D('fields', key))];
   })));
-  const read = ['call.pending', 'call.snapshot', 'call.candidates', 'call.bot.list'].includes(id);
+  const read = ['call.rooms', 'call.ended', 'call.transcript', 'call.pending', 'call.snapshot', 'call.candidates', 'call.bot.list'].includes(id);
   return defineOp({
-    ...(old ?? { risk: read ? 'read' : 'write', riskReason: 'A participant uses the call screen to manage invitations and bot participation in the current call only' }),
+    ...(['call.join', 'call.state'].includes(id) ? { risk: 'human-only', humanSecretOutput: true, riskReason: WHY } : { risk: read ? 'read' : 'write', riskReason: 'A participant uses the call screen to manage invitations and bot participation in the current call only' }),
     id, summary: 'agent:ops.' + id + '.summary', surfaces: SURFACES, input,
-    output: old?.output ? z.union([old.output, outputs[id]]) : outputs[id],
+    output: outputs[id],
     async handler(ctx, raw) {
-      if (old && raw.version === undefined) {
-        const parsed = old.input.safeParse(raw);
-        if (!parsed.success) throw fail(ctx, 'INVALID');
-        return old.handler(ctx, parsed.data);
-      }
       const call = connection(ctx);
       if (!call.v2 || ctx.actor.by !== 'human' || ctx.actor.via !== 'ui') throw fail(ctx, 'CALL_NEEDS_CONNECTION', { id });
       try {
@@ -394,6 +157,6 @@ function screenCall(id, old) {
 }
 
 export const callOps = [
-  ...legacy.map(op => inputs[op.id] ? screenCall(op.id, op) : op),
-  ...Object.keys(inputs).filter(id => !legacy.some(op => op.id === id)).map(id => screenCall(id)),
+  ...pageOps,
+  ...Object.keys(inputs).map(screenCall),
 ];

@@ -1,6 +1,4 @@
-// 終わった通話をページに残す（docs/specs/host.md「終わった通話をページに残す」）:
-//   通話のホストの控え（core/call/records.mjs）・この PC のページ（core/call/pages.mjs。本物のページの置き場所を一時フォルダーに開く）・
-//   操作（call.transcript・call.pagesPolicy・call.setPagesPolicy・callPages.save）・画面の同期（web/call/pages.mjs。偽のホスト）
+import { OWNER as RECORD_OWNER } from '../../core/call/record-format.mjs';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { createDb, memoryStateTable } from '../../core/db.mjs';
@@ -12,7 +10,7 @@ import { createCallFakes, fixtures, transcriptPages } from '../lib/call-contract
 import os from 'node:os';
 import path from 'node:path';
 import { registry } from '../../core/ops/index.mjs';
-import { createCallRecords, transcriptPosts, OWNER as RECORD_OWNER } from '../../core/call/records.mjs';
+import { createCallRecords } from '../../core/call/records.mjs';
 import { createCallPages } from '../../core/call/pages.mjs';
 import { openWorkspaceStore } from '../../core/workspace-data/index.mjs';
 import { normalizeVoiceSettings } from '../../core/voice/settings.mjs';
@@ -267,140 +265,19 @@ async function journalTests(t, dir) {
 
 export default async function (t) {
   const dir = tmp();
-  try { await journalTests(t, dir); }
-  finally { fs.rmSync(dir, { recursive: true, force: true }); }
-  // ---- ホストの控え（core/call/records.mjs）
-  const record = { startedAt: T0, endedAt: T0 + 27 * MIN, markers: ['m1'] };
-  const raw = [
-    post('p1', T0 + MIN, human(null), ' こんにちは '),
-    post('m1', T0 + 2 * MIN, human(null), '画面を共有しました'),
-    post('n1', T0 + 3 * MIN, { kind: 'system' }, '入りました', { notice: { kind: 'callJoined' } }),
-    post('p2', T0 + 4 * MIN, bot('b_owl'), '議事を取ります'),
-    post('p3', T0 + 5 * MIN, human(MEMBER), '消した文', { deletedAt: T0 + 6 * MIN }),
-    post('p4', T0 + 28 * MIN, human(MEMBER), '終わり直後の文'),
-    post('p5', T0 + 40 * MIN, human(MEMBER), '後の雑談'),
-  ];
-  const tx = transcriptPosts(raw, record);
-  t.ok('写す投稿: 話した文だけ（共有の印・システムの行・消した投稿・終わりの 2 分より後は除く）',
-    JSON.stringify(tx.map((p) => p.id)) === JSON.stringify(['p1', 'p2', 'p4']));
-  t.ok('写す投稿: 時刻は通話の始まりからの経過・作者は人と bot・オーナーは owner',
-    tx[0].at === MIN && tx[0].author.kind === 'person' && tx[0].author.id === RECORD_OWNER && tx[0].text === 'こんにちは'
-    && tx[1].author.kind === 'bot' && tx[1].author.id === 'b_owl');
-
-  const hostDir = tmp();
-  const notices = [];
-  const records = createCallRecords({
-    file: path.join(hostDir, 'call-records.json'),
-    postNotice: async (input) => { notices.push(input); return { id: `notice-${notices.length}` }; },
-    workspaceOf: async (channelId) => (channelId === 'c_org' ? ORG : null),
-    t: fakeT,
-  });
-  const ended = await records.ended({ channelId: 'c_org', threadId: 'th1', callId: 'call-1', startedAt: T0, endedAt: T0 + 27 * MIN,
-    people: [OWNER, MEMBER, MEMBER], markers: ['m1'], lng: 'ja' });
-  t.ok('通話が終わると、スレッドに「通話が終わりました · 27 分」の行（通話の印付き）を書き、控えを残す',
-    notices.length === 1 && notices[0].text.startsWith('channel.call.ended ') && notices[0].text.includes('"minutes":27')
-    && notices[0].notice.kind === 'callEnded' && notices[0].notice.call === 'call-1' && notices[0].notice.keep === true
-    && ended?.noticeId === 'notice-1' && JSON.stringify(ended.people) === JSON.stringify([OWNER, MEMBER]));
-  t.ok('入った人にだけ控えを返す（入っていない人には返さない）',
-    (await records.listFor(MEMBER)).length === 1 && (await records.listFor('uid-outsider')).length === 0);
-  await records.setPolicy(ORG, false, OWNER, T0);
-  await records.ended({ channelId: 'c_org', threadId: 'th1', callId: 'call-2', startedAt: T0, endedAt: T0 + 5 * MIN, people: [OWNER], lng: 'ja' });
-  t.ok('組織が止めた通話: 終わりの行に「残さない」を載せる',
-    notices[1].text.startsWith('channel.call.endedNotKept') && notices[1].notice.keep === false && (await records.get('call-2')).keep === false);
-  await records.ended({ channelId: 'c_solo', threadId: 'th2', callId: 'call-3', startedAt: T0, endedAt: T0 + MIN, people: [OWNER], lng: 'ja' });
-  t.ok('組織の無いチャンネルは、組織の決まりに関わらず残す', notices[2].notice.keep === true);
-  await records.flush();
-
-  // ---- この PC のページ（core/call/pages.mjs）
-  const pcDir = tmp();
-  let on = true;
-  const pages = createCallPages({ file: path.join(pcDir, 'call-pages.json'), openLocal: () => openWorkspaceStore(pcDir), enabled: () => on, t: pageT });
-  const call = (callId, extra = {}) => ({ callId, channelId: 'c_org', channelName: 'design', threadId: 'th1',
-    startedAt: T0, endedAt: T0 + 27 * MIN, workspaceId: ORG, keep: true, ...extra });
-  const posts1 = [
-    { id: 'p1', at: MIN, author: { kind: 'person', id: OWNER, name: null }, text: 'こんにちは' },
-    { id: 'p2', at: 4 * MIN, author: { kind: 'bot', id: 'b_owl', name: 'Owl' }, text: '議事を取ります' },
-    { id: 'p4', at: 6 * MIN, author: { kind: 'person', id: MEMBER, name: '花子' }, text: '資料を見ます' },
-  ];
-  const made = await pages.save({ hostId: null, call: call('call-1'), selfId: OWNER, selfName: '輝', posts: posts1 });
-  const listed = allPages(pcDir);
-  const parent = listed.find((p) => p.title === '通話の記録');
-  const page = listed.find((p) => p.id === made.pageId);
-  const d = new Date(T0);
-  const want = `designの通話 ${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  t.ok('ページを作る: 「通話の記録」の下に「{チャンネル名}の通話 M/D HH:MM」', made.created === true && made.title === want
-    && parent && parent.parentId === null && page?.parentId === parent.id && page.title === want);
-  const block = blockOf(pcDir, made.pageId);
-  const speakers = Object.values(block?.attrs.transcript.speakers ?? {});
-  t.ok('ページにはノートテイカーのブロック 1 つ: 通話の印・行は投稿ごと（postId 付き）・bot は bot・自分の名前',
-    block?.attrs.origin.kind === 'call' && block.attrs.origin.call === 'call-1' && block.attrs.origin.thread === 'th1'
-    && block.attrs.origin.name === 'design' && block.attrs.durationMs === 27 * MIN && block.attrs.memo.length === 0
-    && JSON.stringify(block.attrs.transcript.rows.map((r) => r.post)) === JSON.stringify(['p1', 'p2', 'p4'])
-    && speakers.some((s) => s.kind === 'bot' && s.name === 'Owl') && speakers.some((s) => s.ref === OWNER && s.name === '輝'));
-  t.ok('親のページに子として並ぶ', withStore(pcDir, (s) => s.getPage({ id: parent.id }).blocks.some((b) => b.type === 'childPage' && b.attrs.pageId === made.pageId)));
-
-  const again = await pages.save({ hostId: null, call: call('call-1'), selfId: OWNER, selfName: '輝', posts: posts1 });
-  t.ok('同じ通話をもう一度写しても、ページは増えず書かない', again.pageId === made.pageId && again.created === false && again.updated === false
-    && allPages(pcDir).length === 2);
-
-  // 投稿を直す・消す → 行が変わる（要約・メモは残す）
-  withStore(pcDir, (s) => {
-    const p = s.getPage({ id: made.pageId });
-    const b = p.blocks.find((x) => x.type === 'notetaker');
-    s.editBlocks({ id: p.id, ifRevision: p.revision, edits: [{ type: 'attributes', blockId: b.attrs.blockId, attributes: { summary: SUMMARY } }] });
-  });
-  const posts2 = [{ ...posts1[0], text: 'こんにちは（直した）' }, posts1[2]];
-  const edited = await pages.save({ hostId: null, call: call('call-1'), selfId: OWNER, selfName: '輝', posts: posts2 });
-  const rows2 = blockOf(pcDir, made.pageId).attrs.transcript.rows;
-  t.ok('投稿を直すと行の文が変わり、消した投稿の行は外れる', edited.updated === true
-    && JSON.stringify(rows2.map((r) => [r.post, r.text])) === JSON.stringify([['p1', 'こんにちは（直した）'], ['p4', '資料を見ます']]));
-  t.ok('行を合わせ直しても要約は残す', blockOf(pcDir, made.pageId).attrs.summary?.sections[0].items[0].text === '要約');
-
-  const stopped = await pages.save({ hostId: null, call: call('call-2', { keep: false }), selfId: OWNER, posts: posts1 });
-  t.ok('組織が止めた通話はページを作らない（reason: org）', stopped.pageId === null && stopped.reason === 'org' && allPages(pcDir).length === 2);
-
-  on = false;
-  const off = await pages.save({ hostId: null, call: call('call-3', { channelId: 'c_solo', workspaceId: null }), selfId: OWNER, posts: posts1 });
-  const offUpdate = await pages.save({ hostId: null, call: call('call-1'), selfId: OWNER, posts: [posts1[2]] });
-  t.ok('設定 OFF の間は新しく作らない（reason: off）が、写したページは投稿に合わせ続ける', off.pageId === null && off.reason === 'off'
-    && offUpdate.updated === true && blockOf(pcDir, made.pageId).attrs.transcript.rows.length === 1);
-  on = true;
-
-  withStore(pcDir, (s) => { const p = s.getPage({ id: made.pageId }); s.deletePage({ id: p.id, ifRevision: p.revision }); });
-  const gone = await pages.save({ hostId: null, call: call('call-1'), selfId: OWNER, posts: posts1 });
-  const goneInfo = await pages.info(['call-1', 'call-9']);
-  t.ok('人が消したページは作り直さない（reason: gone）', gone.pageId === null && gone.reason === 'gone'
-    && goneInfo.length === 1 && goneInfo[0].pageId === null && !allPages(pcDir).some((p) => p.title === want));
-
-  withStore(pcDir, (s) => { const p = s.getPage({ id: parent.id }); s.deletePage({ id: p.id, ifRevision: p.revision }); });
-  const remade = await pages.save({ hostId: 'host-b', call: call('call-4', { startedAt: T0 + 60 * MIN, endedAt: T0 + 70 * MIN }), selfId: OWNER, posts: posts1 });
-  const parents = allPages(pcDir).filter((p) => p.title === '通話の記録');
-  t.ok('消された「通話の記録」は作り直す', remade.created === true && parents.length === 1 && parents[0].id !== parent.id
-    && allPages(pcDir).find((p) => p.id === remade.pageId)?.parentId === parents[0].id);
-  t.ok('写した通話のホストを覚える（ブロックの頭からスレッドを開く先）', (await pages.info(['call-4']))[0]?.hostId === 'host-b');
-
-  t.ok('設定 › 通話「終わった通話をページに残す」は既定で ON・OFF を受ける',
-    normalizeVoiceSettings({}).callPages === true && normalizeVoiceSettings({ callPages: false }).callPages === false);
-
-  // ---- 操作
-  const threadPosts = raw.map((p) => (p.author.kind === 'human' && p.author.uid === null ? { ...p, author: { kind: 'human' } } : p));
+  try {
+    await journalTests(t, dir);
+    const file = path.join(dir, 'call-records.json');
+    const calls = [{ callId: 'previous' }];
+    fs.writeFileSync(file, JSON.stringify({ calls, orgs: { [ORG]: { keep: false } } }));
+    const records = createCallRecords({ file });
   const channels = {
     get: async ({ channelId }) => ({ id: channelId, kind: 'channel', name: channelId === 'c_org' ? 'design' : 'solo', people: [{ uid: MEMBER }] }),
-    read: async () => ({ posts: threadPosts, nextBefore: null }),
     workspaceOf: async (channelId) => (channelId === 'c_org' ? ORG : null),
   };
   const roster = [{ uid: OWNER, role: 'owner', name: '輝' }, { uid: MEMBER, role: 'member', name: '花子' }];
   const ctx = (actorUid = null) => ({ locale: 'ja', channels, ownerUid: () => OWNER, actorUid, sharedHost: true,
-    directory: async () => roster, bots: { get: async ({ botId }) => ({ botId, name: 'Owl' }) }, call: { records }, callPages: pages });
-  const read = await registry.invoke(HUMAN, 'call.transcript', { callId: 'call-1' }, ctx(MEMBER));
-  t.ok('call.transcript: 入った人に、話した文を名前付きで返す', read.ok && read.result.selfId === MEMBER
-    && JSON.stringify(read.result.posts.map((p) => [p.id, p.author.name])) === JSON.stringify([['p1', '輝'], ['p2', 'Owl'], ['p4', '花子']]));
-  const outsider = await registry.invoke(HUMAN, 'call.transcript', { callId: 'call-1' }, ctx('uid-outsider'));
-  t.ok('call.transcript: 入っていない人には CALL_NOT_MEMBER', !outsider.ok && outsider.code === 'CALL_NOT_MEMBER');
-  const endedList = await registry.invoke(HUMAN, 'call.ended', { since: 0 }, ctx(MEMBER));
-  t.ok('call.ended: 入った通話を、チャンネルの名前と組織の決まり付きで返す', endedList.ok
-    && endedList.result.calls.some((c) => c.callId === 'call-1' && c.channelName === 'design' && c.keep === true));
-
+    directory: async () => roster, bots: { get: async ({ botId }) => ({ botId, name: 'Owl' }) }, call: { records } });
   const policyMember = await registry.invoke(HUMAN, 'call.pagesPolicy', { channelId: 'c_org' }, ctx(MEMBER));
   const denied = await registry.invoke(HUMAN, 'call.setPagesPolicy', { channelId: 'c_org', keep: true }, ctx(MEMBER));
   t.ok('組織の決まり: member は読めるが変えられない（CALL_PAGES_POLICY_DENIED）', policyMember.ok && policyMember.result.org === true
@@ -409,74 +286,6 @@ export default async function (t) {
   const policyOwner = await registry.invoke(HUMAN, 'call.pagesPolicy', { channelId: 'c_org' }, ctx(null));
   t.ok('組織の決まり: owner は変えられる（既定の「残す」へ戻す）', allowed.ok && allowed.result.keep === true
     && policyOwner.result.canEdit === true && policyOwner.result.keep === true);
-  const shared = await registry.invoke(HUMAN, 'callPages.save', { call: call('call-5'), selfId: MEMBER, posts: [] }, ctx(MEMBER));
-  t.ok('callPages.save: 共有ホストのメンバーの画面からは書かない（CALL_PAGES_UNAVAILABLE）', !shared.ok && shared.code === 'CALL_PAGES_UNAVAILABLE');
-
-  // ---- 画面の同期（web/call/pages.mjs）
-  const timers = [];
-  const deps = { now: () => T0 + 30 * MIN, setTimeout: (fn) => { timers.push(fn); return timers.length; }, clearTimeout: () => {},
-    setInterval: () => null, clearInterval: () => {}, target: null };
-  const calls = [];
-  const local = { saved: new Map() };
-  const ended1 = { callId: 'c-a', channelId: 'c_org', channelName: 'design', threadId: 'th1', noticeId: 'n', startedAt: T0, endedAt: T0 + 27 * MIN,
-    markers: [], keep: true, workspaceId: ORG };
-  let hostCalls = [ended1];
-  let transcriptText = '一言目';
-  const fakeHost = (overrides = {}) => ({
-    plusBrowser: false,
-    ownHostId: 'own',
-    async invokeOn(hostId, op, args) {
-      calls.push([hostId, op]);
-      if (op === 'call.ended') return { calls: hostCalls };
-      if (op === 'call.transcript') return { callId: args.callId, selfId: OWNER, posts: [{ id: 'p1', at: 0, author: { kind: 'person', id: OWNER, name: null }, text: transcriptText }] };
-      if (op === 'callPages.info') return { pages: args.callIds.filter((id) => local.saved.has(id)).map((id) => ({ callId: id, ...local.saved.get(id) })) };
-      if (op === 'callPages.save') {
-        if (overrides.unavailable) { const e = new Error('no'); e.code = 'CALL_PAGES_UNAVAILABLE'; throw e; }
-        local.lastText = args.posts[0].text;
-        if (!args.call.keep && !local.saved.has(args.call.callId)) return { pageId: null, reason: 'org' };
-        local.saved.set(args.call.callId, { pageId: `page-${args.call.callId}`, title: 'design の通話', hostId: null });
-        return { pageId: `page-${args.call.callId}`, title: 'design の通話', created: true, updated: false };
-      }
-      throw new Error(`unexpected ${op}`);
-    },
-  });
-  /** 走っている同期と、その後にもう一度走る同期が終わるまで */
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
-  const sync = createCallPagesSync(fakeHost(), deps);
-  let changes = 0;
-  sync.subscribe(() => { changes++; });
-  sync.onEvent({ type: 'channelPost', op: 'add', hostId: 'own', post: { id: 'n', threadId: 'th1', notice: { kind: 'callEnded', call: 'c-a' } } });
-  await settle();
-  t.ok('同期: 終わりの行が届くとページを作り、「開く」の行が出る', calls.some(([h, op]) => h === 'local' && op === 'callPages.save')
-    && sync.saved('c-a')?.pageId === 'page-c-a' && changes > 0);
-
-  calls.length = 0;
-  transcriptText = '直した一言目';
-  sync.onEvent({ type: 'channelPost', op: 'edit', hostId: 'local', post: { id: 'p1', threadId: 'th1' } });
-  t.ok('同期: 写した通話の投稿が直されると、少し待ってから合わせ直す', timers.length > 0 && !calls.length);
-  timers.at(-1)();
-  await settle();
-  t.ok('同期: 直した文をページへ渡す', calls.some(([, op]) => op === 'callPages.save') && local.lastText === '直した一言目');
-
-  calls.length = 0;
-  hostCalls = [{ ...ended1, callId: 'c-b', keep: false }];
-  const sync2 = createCallPagesSync(fakeHost(), deps);
-  await sync2.sync('local');
-  await settle();
-  t.ok('同期: 組織が止めた通話は書き起こしも読まず、ページも作らない', !calls.some(([, op]) => op === 'call.transcript' || op === 'callPages.save')
-    && sync2.saved('c-b') === null);
-
-  calls.length = 0;
-  const plus = createCallPagesSync({ ...fakeHost(), plusBrowser: true }, deps);
-  await plus.sync('local');
-  t.ok('同期: Plus のブラウザー（PC の無い画面）では何もしない', plus.disabled && calls.length === 0);
-
-  hostCalls = [{ ...ended1, callId: 'c-c' }];
-  const member = createCallPagesSync(fakeHost({ unavailable: true }), deps);
-  await member.sync('local');
-  t.ok('同期: ページを書けない画面（CALL_PAGES_UNAVAILABLE）では止まる', member.disabled === true && member.saved('c-c') === null);
-
-  for (const s of [sync, sync2, plus, member]) s.dispose();
-  fs.rmSync(hostDir, { recursive: true, force: true });
-  fs.rmSync(pcDir, { recursive: true, force: true });
+    assert.deepEqual(JSON.parse(fs.readFileSync(file)).calls, calls);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
