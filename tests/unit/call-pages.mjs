@@ -13,7 +13,6 @@ import { registry } from '../../core/ops/index.mjs';
 import { createCallRecords } from '../../core/call/records.mjs';
 import { createCallPages } from '../../core/call/pages.mjs';
 import { openWorkspaceStore } from '../../core/workspace-data/index.mjs';
-import { normalizeVoiceSettings } from '../../core/voice/settings.mjs';
 import { createCallPagesSync } from '../../web/call/pages.mjs';
 
 export const name = 'call-pages';
@@ -28,7 +27,6 @@ const MIN = 60_000;
 const SUMMARY = { v: 1, model: 'm', at: new Date(0).toISOString(), sections: [{ kind: 'topics', items: [{ text: '要約', cites: [] }] }] };
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'call-pages-'));
-const fakeT = (_lng, key, params) => `${key}${params ? ' ' + JSON.stringify(params) : ''}`;
 const pageT = (full, params, key = full.replace(/^agent:/, '')) => ({ 'callPages.parent': '通話の記録', 'callPages.channel': 'チャンネル' }[key]
   ?? (key === 'callPages.title' ? `${params.channel}の通話 ${params.date} ${params.time}` : key));
 
@@ -36,7 +34,6 @@ function withStore(dir, fn) {
   const store = openWorkspaceStore(dir);
   try { return fn(store); } finally { store.close(); }
 }
-const allPages = (dir) => withStore(dir, (s) => s.listPages({ all: true, showInternal: true }));
 const blockOf = (dir, pageId) => withStore(dir, (s) => s.getPage({ id: pageId }).blocks.find((b) => b.type === 'notetaker'));
 
 /** チャンネルの投稿（ホストの形） */

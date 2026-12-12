@@ -1,7 +1,4 @@
 import { generate } from '../lib/fake-tts-runner.mjs';
-// チャンネルの通話の声（core/voice/call-voice.mjs。C4）: 2 人の端末の声を偽の聞き取り（PC の中のモデルの身代わり）で書き起こし、話した人の身分でスレッドへ書く・
-// 呼ばれた bot の返事は部屋に 1 回だけ合成して全員へ流す・上限は bot が話した音の長さだけで数える・部屋の出来事（出た・終わり・共有）。
-// 部屋の知らせ（core/call/room.mjs の onChange）と、bot の名前に @ を付ける tagBotNames も。
 import { EventEmitter } from 'node:events';
 import { createCallVoice, tagBotNames } from '../../core/voice/call-voice.mjs';
 import { createCallRoomsV2, SEAT_MS } from '../../core/call/room.mjs';
@@ -10,14 +7,11 @@ import { createCallBots } from '../../core/bots/call-turn.mjs';
 import { createNotesSession } from '../../core/voice/notes-session.mjs';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
 import { fakeClock } from '../lib/fake-clock.mjs';
-import { BINARY_AUDIO } from '../../core/voice/session.mjs';
-import { CALL_LIMIT_MINUTES, DAILY_LIMIT_MINUTES } from '../../core/voice/settings.mjs';
-import { startFakeOpenRouter, toneFrame } from '../lib/fake-openrouter.mjs';
+import { DAILY_LIMIT_MINUTES } from '../../core/voice/settings.mjs';
+import { toneFrame } from '../lib/fake-openrouter.mjs';
 
 export const name = 'call-voice';
-export const title = 'チャンネルの通話の声: 2 人の書き起こしを話した人の身分でスレッドへ・bot の声は 1 回だけ合成して全員へ・上限は bot の声だけで数える・出た・終わり・共有の印・@ の付け方・部屋の知らせ';
-
-const CH = 'c_call';
+export const title = '通話の書き起こし、bot の呼びかけと読み上げ、利用上限を確かめる';
 // wait: 偽の聞き取り・読み上げの非同期の結果を待つ（出来事の口が無いので、条件を短い間隔で見る）
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, ms = 8000) { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await sleep(10); } return fn(); }

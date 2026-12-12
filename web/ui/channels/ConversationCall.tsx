@@ -67,7 +67,7 @@ export function CallLine({ line }: { line: HistoryLine }) {
   }, [missed]);
   const minutes = end && callMinutes(end.startedAt, end.endedAt);
   const time = minutes ? t('channels:call.history.minutes', { count: minutes }) : t('channels:call.history.short');
-  const started = start?.by ? t('channels:call.history.started', { name: start.by.name }) : t('channels:call.v2.incoming.startedPlain');
+  const started = start?.by?.name ? t('channels:call.history.started', { name: start.by.name }) : t('channels:call.v2.incoming.startedPlain');
   const card = start?.room?.kind === 'channel';
   const record = end && run && <Button className={card ? 'btn' : 'conversation-link'} onClick={run}>
     <Glyph markup={fileIcon} />{t('channels:call.history.record')}

@@ -1,5 +1,3 @@
-// チャンネルの通話の声をサーバー越しに（C4。偽の聞き取り・読み上げ用の偽の OpenRouter・fake の bot）: /voice-ws?mode=call の認可と席の確かめ・2 つの窓が同じ通話に入り、
-// 話した声が人の投稿として新しいスレッドに入り、呼ばれた bot の返事がスレッドに書かれ、その声は 1 回だけ合成されて 2 つの窓へ届く。
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,10 +5,9 @@ import WebSocket from 'ws';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { startFakeOpenRouter, toneFrame } from '../lib/fake-openrouter.mjs';
-import { BINARY_AUDIO } from '../../core/voice/session.mjs';
 
 export const name = 'server-call-voice';
-export const title = 'チャンネルの通話の声をサーバー越しに: mode=call の認可と席・2 つの窓の声 → 人の投稿で新しいスレッド・bot の返事・声は 1 回だけ合成して 2 つの窓へ';
+export const title = 'サーバーで旧通話の拒否、音声の認可、bot の参加・応答、投稿と分けた通話記録を確かめる';
 
 const KEY = 'sk-or-v1-0123456789abcdef0123456789abcdef';
 // wait: 偽の OpenRouter・fake の bot の非同期の結果を待つ（出来事の口が無いので、条件を短い間隔で見る）

@@ -7,15 +7,10 @@ import { createCallAdmission } from '../../core/call/admission.mjs';
 import { CallEvent, parseCallOutput } from '../../core/call/contract.mjs';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
 import { checkSdp, checkCandidate, SDP_MAX, CANDIDATE_MAX } from '../../core/call/signal.mjs';
-import { ChannelError } from '../../core/channels/service.mjs';
 
 export const name = 'call-room';
 export const title = 'チャンネルの通話の部屋と合図: 入る・出る・切れる・席の期限・7 人目・画面共有は 1 人・形の悪い SDP・宛先だけへ・people だけ';
 
-const HUMAN = { by: 'human', via: 'ui', local: true };
-const OWNER = 'uid-owner-1';
-const MEMBER = 'uid-member-2';
-const OUTSIDER = 'uid-outsider-3';
 
 /** 偽の時計（setTimer・clearTimer と、時刻を進める tick） */
 function fakeClock() {

@@ -45,29 +45,28 @@ export function tagBotNames(text, names, matched = null) {
 
 /**
  * @param {object} d
- * @param {{ get: (channelId: string) => ({ peers: { id: string, uid: string|null }[] }|null) }} d.rooms  core/call/room.mjs の部屋
+ * @param {object} d.transcript 通話の席と書き起こしの接続を照合する
  * @param {() => Promise<object>} d.getPrefs
  * @param {() => string} d.uiLang
  * @param {(lng: string) => { code: string, table: string, log: string, shareOn: string, shareOff: string }} d.phrases
  * @param {object} d.usage  core/voice/usage.mjs
  * @param {Map<object, object>} d.sockets  host.mjs の接続の表（member を入れる）
- * @param {() => Promise<{ id: string, name: string }[]>} d.listBots  ホストの bot の一覧（オーナーの権限。話した人の身分を通さない）
  */
 export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, usage, sockets, log = () => {}, now = Date.now, clients = {} }) {
-  /** channelId → 部屋の声 */
+  /** callId → 部屋の声 */
   const voices = new Map();
 
   const sendJson = (ws, o) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(o)); };
   const close = (ws) => { try { ws.close(1000); } catch { /* 閉じていた */ } };
 
-  function voiceOf(channelId) {
-    let v = voices.get(channelId);
+  function voiceOf(callId) {
+    let v = voices.get(callId);
     if (v) return v;
     v = {
-      channelId, members: new Set(), env: null,
+      callId, members: new Set(), env: null,
       speaker: null, reader: null, rate: TTS_SAMPLE_RATE, botMs: 0, todayAtStart: 0, limited: null, bytes: new Map(),
     };
-    voices.set(channelId, v);
+    voices.set(callId, v);
     return v;
   }
 
@@ -266,7 +265,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
   function forget(v) {
     v.detachPlayback?.();
     v.speaker?.close();
-    voices.delete(v.channelId);
+    voices.delete(v.callId);
   }
 
   return {
