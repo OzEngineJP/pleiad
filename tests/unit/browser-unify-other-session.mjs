@@ -68,7 +68,7 @@ export default async function (t) {
       const selected = () => ui.root.querySelectorAll('.bu-tab-pick').find(node => node.getAttribute('aria-selected') === 'true')?.parent?.dataset?.target ?? null;
       return { ui, box, selected };
     };
-    const viz = sessionId => ({ sessionId, kind: 'viz', vizHash: HASH, entry: 'index.html', title: '集計' });
+    const viz = (sessionId, mark = '') => ({ sessionId, kind: 'viz', vizHash: mark ? `${HASH.slice(0, 63)}${mark}` : HASH, entry: 'index.html', title: '集計' });
 
     // 1. スレッドの可視化の「ページで開く」: bot の会話のタブを、欄を bot の会話に向けて開いてから選ぶ
     {
@@ -98,6 +98,19 @@ export default async function (t) {
       r.box.opens.length = 0;
       await r.ui.focusTab(tab, 'chat');
       t.ok('同じ会話の focusTab も target を付けない', r.box.opens.length === 1 && r.box.opens[0].target === null && r.box.sessionId === 'chat', JSON.stringify(r.box.opens));
+    }
+
+    // 4. 会話ごとの選択: bot で 2 枚目を選んだあと Chats のタブを開き、bot の欄を開き直すと 2 枚目へ戻る
+    {
+      const r = rig();
+      await r.ui.openTab(viz('bot', '1'));
+      const second = await r.ui.openTab(viz('bot', '2'));
+      t.ok('前提: bot の 2 枚目を選んでいる', r.selected() === second?.targetId, JSON.stringify({ selected: r.selected(), second: second?.targetId }));
+      await r.ui.openTab(viz('chat'));
+      r.box.sessionId = 'chat';   // 欄は Chats を映している（会話を移ったあと）
+      await r.ui.openEntry('bot');
+      t.ok('bot の欄を開き直すと、Chats の選択ではなく bot で選んでいたタブへ戻る',
+        r.box.sessionId === 'bot' && r.selected() === second?.targetId, JSON.stringify({ sessionId: r.box.sessionId, selected: r.selected(), second: second?.targetId }));
     }
   } finally {
     for (const ui of uis) ui.dispose?.();

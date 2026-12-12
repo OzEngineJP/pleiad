@@ -84,7 +84,7 @@ export function bindGitPanelShortcut(toggle, canOpen, signal) {
  * ファイル・可視化のクリックは Pleiad のページ（画面内のタブ。configureBrowserUnify）で開く。
  * ページの口がまだ無い間（サーバーの hostCapabilities が届く前）は右パネルで開く（HTML は原文）
  */
-export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, mountPane, mountPreviewState, mountVisualization, createFileTreePresentation, osActions = () => false, createPane = null, ensureBrowser, canMountChild, loadContentViews, fetchForSession = (_sid, path, init) => fetch(path, init) }) {
+export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, mountPane, mountPreviewState, mountVisualization, createFileTreePresentation, osActions = () => false, createPane = null, ensureBrowser, canMountChild, loadContentViews, fetchForSession = (_sid, path, init) => fetch(path, init), onPanelState = null }) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
   const listen = (type, handler, capture = false) => document.addEventListener(type, handler, { signal, capture });
@@ -95,7 +95,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (resolvedFiles.size >= 100) resolvedFiles.delete(resolvedFiles.keys().next().value);
     resolvedFiles.set(where.path, where);
   };
-  const unifiedEnabled = () => !!unified?.caps?.()?.pages;
+  const unifiedEnabled = sessionId => !!unified?.caps?.(sessionId)?.pages;
   // 可視化カードはページの準備より先に描くので、端末の操作の判定は先に渡す。
   configureVisualizationTabs({ osActions });
   /** Connect file links to the screen-owned page tabs. */
@@ -407,6 +407,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     }
     was?.onClose?.();
     if (restore && opener?.isConnected) opener.focus({ preventScroll:true });
+    onPanelState?.(panel.hidden ? null : custom ? { kind: 'custom', key: custom.key, sessionId: context.sessionId ?? null } : reference ? { kind: 'file', ref: { ...reference }, base: context.base, sessionId: context.sessionId ?? null } : null);
   }
   function stateMessage(title, description) {
     renderPreview('state', mountPreviewState, { title, description });
@@ -573,6 +574,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       if (motionOn()) { if (!resume) place(0); shown.to(1); paintMotion(); }
       else { place(1); paintMotion(); }
     }
+    onPanelState?.({ kind: 'custom', key, sessionId: context.sessionId ?? null });
   }
   /** 開いている自前の中身を差し替える（スクロール位置は保つ）。別の中身・閉じているときは何もしない */
   function updatePanel(key, { title, subtitle, body, status: statusText, reloadTitle } = {}) {
@@ -601,6 +603,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     // 印を付けるのはリンクだけ（画像や ⋯ から開いたときは、その横のリンクに付けない）
     if (element?.tagName === 'A') { element.classList.add('file-link'); element.setAttribute('aria-current','true'); }
     layout(); panel.focus({preventScroll:true}); load();
+    onPanelState?.({ kind: 'file', ref: { ...reference }, base: context.base, sessionId: context.sessionId ?? null });
   }
   // ---- ファイルの操作（docs/design-system.md「ファイルの操作」）。メニューの中身は web/file-actions.mjs
   /** サーバーへ渡す場所の手がかり。相対パスは発言の時刻（at）かプレビュー中の文書（base）で解く */
@@ -621,7 +624,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
         if (ready && !signal.aborted) return activate(ref, element, base, sessionId);
       }).catch(failed);
     }
-    if (unifiedEnabled()) return openPage(ref, whereFrom({ path:ref.path, element, base, sessionId }), element).catch(failed);
+    if (unifiedEnabled(sessionId)) return openPage(ref, whereFrom({ path:ref.path, element, base, sessionId }), element).catch(failed);
     return open(ref, element, base);
   }
   /**
@@ -646,7 +649,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     return items;
   }
   async function osAction(command, target) {
-    if (!fileOperations || (unifiedEnabled() && !osActions())) return;
+    if (!fileOperations || (unifiedEnabled(target?.sessionId) && !osActions())) return;
     try { await fileOperations.open(command, whereFrom(target)); }
     catch (error) { failed(error); }
   }
@@ -658,7 +661,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   const copy = copyPathText;
   async function run(action, target) {
     try {
-      if (unifiedEnabled() && ['reveal', 'external', 'default'].includes(action) &&
+      if (unifiedEnabled(target?.sessionId) && ['reveal', 'external', 'default'].includes(action) &&
           (!osActions() || globalThis.navigator?.userActivation?.isActive !== true)) return;
       if (action === 'external') return osAction('openPath', target);
       if (action === 'default') return osAction('openDefault', target);
@@ -922,6 +925,10 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   const observer = new MutationObserver(() => { if (!panel.hidden && document.body.classList.contains('settings')) close(false); });
   observer.observe(document.body,{attributes:true,attributeFilter:['class']});
   return { close, layout, mount, unmount, mounted: () => host, openPanel, updatePanel, panelOpen: key => !panel.hidden && custom?.key === key,
+    /** 会話ごとのパネルの記憶へ渡す、今出ている中身の印（中身そのものではない） */
+    panelState: () => panel.hidden ? null : custom
+      ? { kind: 'custom', key: custom.key, sessionId: context.sessionId ?? null }
+      : reference ? { kind: 'file', ref: { ...reference }, base: context.base, sessionId: context.sessionId ?? null } : null,
     dispose() {
       if (signal.aborted) return;
       lifetime.abort();

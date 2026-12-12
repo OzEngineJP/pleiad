@@ -29,6 +29,8 @@ function formatCode(code) {
 function publicStatus(status, connectedAt = null) {
   if (!status) return { state: 'connecting', since: null, retryAt: null, connectedAt };
   return { state: status.state, since: status.since ?? null, retryAt: status.retryAt ?? null, connectedAt,
+    ...(Number.isInteger(status.port) ? { port: status.port } : {}),
+    ...(Number.isInteger(status.isolatedPort) ? { isolatedPort: status.isolatedPort } : {}),
     ...(status.hostName ? { hostName: status.hostName } : {}) };
 }
 

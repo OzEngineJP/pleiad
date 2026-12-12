@@ -229,9 +229,9 @@ export function createClientNativeRoutes(ports) {
       if (channel && channel.id !== 'home' && channel.id !== 'new') ports.lastChannelAddress = channel;
       frame.noteNative(address);
     }
-    const visibleSession = remote ? null : (address?.sessionId
+    const visibleSession = address?.sessionId
       ?? (address?.channelId && address.channelId !== HOME ? ports.channelsUi?.panelSession?.() : null)
-      ?? null);
+      ?? null;
     ports.panels?.browserDestinationChanged?.(visibleSession);
   }
   /**

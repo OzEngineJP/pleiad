@@ -5,7 +5,7 @@ import { chromeControlStore as controlStore, createTabHolderStore } from '../../
 import { setupLinkMenu } from '../../link-menu.mjs';
 import { configurePreviewConfirmation, refreshPreviewConfirmation } from '../../preview-confirm.mjs';
 import { createWindowTable } from '../../browser-windows.mjs';
-import { createSideToolOperations, createPageRequestHandler, startConversationWorktree } from '../data/side-tools.mjs';
+import { createSideToolOperations, createPageRequestHandler, startConversationWorktree, rewriteOpenedPageForHost } from '../data/side-tools.mjs';
 import { createFilePreviewPane, createFileTreePresentation, mountFilePreviewState, mountPreviewConfirmationNotice, mountVisualizationFrame } from './filePresentation';
 import { createBrowserDestinationMemory } from './browser-destination-memory.mjs';
 
@@ -16,7 +16,7 @@ import { createBrowserDestinationMemory } from './browser-destination-memory.mjs
  */
 export function mountConversationSideTools({
   createRoot, mountLinkStatus, request, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
-  jump, showMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession,
+  jump, showMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => 'local', pageUrlForHost = null,
   worktrees, browserOptions = {}, gitOptions, contextOptions, previewConfirmation, onBrowserState = () => {}, onPanelChange = () => {},
 }) {
   const lifetime = new AbortController();
@@ -25,6 +25,15 @@ export function mountConversationSideTools({
   const holderStore = createTabHolderStore();
   const deviceOperating = new Set();
   const operations = createSideToolOperations({ request, deviceOperating });
+  const openPageOnHost = operations.browser.openPage;
+  operations.browser.openPage = async args => {
+    const opened = await openPageOnHost(args);
+    const hostId = hostOfSession(args?.sessionId);
+    if (!opened || !hostId || hostId === 'local') return opened;
+    // ほかの PC のページを手元の origin で開くと session-not-found になる。デスクトップでは端末内プロキシの URL へ、
+    // プロキシの無い口では少なくともホストが返した URL のままにする（手元へ問い合わせない）
+    return rewriteOpenedPageForHost(opened, (path, options) => pageUrlForHost?.(hostId, path, options));
+  };
   const worktreeActions = {
     ...operations.worktrees,
     restore: (_row, ref, id) => operations.worktrees.restore(id, ref).then(() => true, () => false),
@@ -41,6 +50,19 @@ export function mountConversationSideTools({
   let connected = true;
   let environment;
   const early = new Map();
+  const PANEL_MEMORY_SESSIONS = 8;   // 右パネルをメモリに持つ直近の会話の数（読み直しはまたがない）
+  const panelMemory = new Map();     // `${hostId}\n${sessionId}` -> 開いていたパネルの印
+  const panelKey = id => id ? `${hostOfSession(id)}\n${id}` : null;
+  let memoryQuiet = 0;               // 会話の切り替えで閉じる間は、閉じたことを記憶へ書かない
+  const rememberPanelState = state => {
+    if (memoryQuiet) return;
+    const id = state?.sessionId ?? sessionId;
+    const key = panelKey(id);
+    if (!key) return;
+    if (!state) panelMemory.delete(key);
+    else { panelMemory.delete(key); panelMemory.set(key, state); }
+    while (panelMemory.size > PANEL_MEMORY_SESSIONS) panelMemory.delete(panelMemory.keys().next().value);
+  };
   const createTreeViews = () => createFileTreePresentation(createRoot);
   const preview = setupFilePreview({
     getContext, useFile: (file, element) => useFile(file, getContext(element)?.sessionId, element),
@@ -49,9 +71,10 @@ export function mountConversationSideTools({
     createFileTreePresentation: createTreeViews,
     mountPreviewState: (element, props) => mountFilePreviewState(createRoot, element, props),
     mountVisualization: (element, props) => mountVisualizationFrame(createRoot, element, props),
-    canMountChild: () => Boolean(child && getCapabilities()?.browserUnify?.pages),
+    canMountChild: () => Boolean(child && getCapabilities(child.sessionId)?.browserUnify?.pages),
     ensureBrowser: asyncBrowserFor,
     loadContentViews: () => import('./fileContentViews').then(({ createFileContentViews }) => createFileContentViews(createRoot)),
+    onPanelState: rememberPanelState,
   });
   const removeLinkMenu = setupLinkMenu({ showMenu, mountStatus: mountLinkStatus });
   bindGitPanelShortcut(() => {
@@ -72,9 +95,9 @@ export function mountConversationSideTools({
   const active = id => !signal.aborted && (child?.sessionId ?? currentSession()) === id;
 
   function asyncBrowserFor(element) {
-    if (!getCapabilities()?.browserUnify) return null;
-    const generation = revision;
     const sessionId = getContext(element)?.sessionId;
+    if (!getCapabilities(sessionId)?.browserUnify) return null;
+    const generation = revision;
     return loadBrowserUnify().then(loaded => {
       if (!loaded || generation !== revision) return null;
       mountFor(sessionId, element);
@@ -172,13 +195,13 @@ export function mountConversationSideTools({
         control.dispose();
       } };
       paintControl();
-      unify.capsChanged(getCapabilities());
+      unify.capsChanged(getCapabilities(currentSession()));
       if (environment) unify.envChanged(environment);
       for (const event of early.values()) deliver(event);
       early.clear();
       preview.configureBrowserUnify({
         pageOpen: operations.browser.openPage, resolvePath: operations.files.resolve,
-        caps: () => getCapabilities()?.browserUnify, connected: () => connected && !signal.aborted,
+        caps: id => getCapabilities(id)?.browserUnify, connected: () => connected && !signal.aborted,
         tabs: unify.tabsOf, openTab: openPage,
         focusTab: (tab, id) => { mountFor(id); return unify.focusTab(tab, id); },
         flashTab: unify.flashTab, markViz: unify.markViz,
@@ -198,7 +221,7 @@ export function mountConversationSideTools({
 
   async function openVisualization(detail, mode) {
     const generation = revision;
-    if (getCapabilities()?.browserUnify) await loadBrowserUnify();
+    if (getCapabilities(detail.sessionId)?.browserUnify) await loadBrowserUnify();
     if (signal.aborted || generation !== revision) return false;
     mountFor(detail.sessionId);
     return preview.openVisualization(detail, mode);
@@ -293,7 +316,7 @@ export function mountConversationSideTools({
       if (signal.aborted) return null;
       git = setupGitPanel({
         ...gitOptions, read: operations.git, presentation: { views: createGitPanelViews(createRoot), signal, shortcutOwnedByCaller: true },
-        preview, session: () => ({ id: currentSession(), cwd: workingDirectory() }),
+        preview, session: () => ({ id: currentSession(), cwd: workingDirectory(currentSession()) }), sessionHost: hostOfSession,
         jump: event => jump(event, child?.sessionId ?? currentSession()),
         use: text => useText(text, child?.sessionId ?? currentSession()),
         worktrees: worktreeActions,
@@ -334,18 +357,51 @@ export function mountConversationSideTools({
     if (owner && active(owner)) void openBrowser(owner).catch(fail);
   }
 
+  async function openContextPanel(anchor) {
+    if (!contextOptions || signal.aborted) return;
+    const generation = revision;
+    contextLoad ??= import('../../session-context.mjs').then(({ setupSessionContext }) => {
+      if (signal.aborted) return null;
+      contextPanel = setupSessionContext({ ...contextOptions, operations: operations.context, preview, signal });
+      return contextPanel;
+    }).catch(error => { contextLoad = null; throw error; });
+    const panel = await contextLoad;
+    if (generation === revision && !signal.aborted) panel?.open(anchor);
+  }
+
+  /** 会話へ戻ったとき、離れたとき開いていたパネルを同じ会話のものとして開き直す */
+  async function restorePanel(id) {
+    const key = panelKey(id);
+    const saved = key ? panelMemory.get(key) : null;
+    if (!saved || !id || signal.aborted) return;
+    panelMemory.delete(key); panelMemory.set(key, saved);
+    const generation = revision;
+    if (saved.kind === 'custom') {
+      if (saved.key === 'git') await openGit(id).catch(fail);
+      else if (saved.key === 'session-context') await openContextPanel(null).catch(fail);
+      else if (saved.key === 'chrome-window') {
+        const loaded = await loadBrowserUnify().catch(fail);
+        if (loaded && generation === revision && active(id)) loaded.chrome.open(null, { target: id });
+      }
+    } else if (saved.kind === 'file') {
+      if (generation !== revision || !active(id)) return;
+      preview.open(saved.ref, null, saved.base);
+    }
+  }
+
   /** メイン画面の行き先が決まった。ブラウザーのパネルは画面ごとの開閉を保ち、開いている画面では映す会話をその場で替える */
   function browserDestinationChanged(id) {
-    const plan = browserDestinationMemory.change(id, browser?.chrome.isOpen() === true);
+    const plan = browserDestinationMemory.change(panelKey(id), browser?.chrome.isOpen() === true);
     if (!plan.changed) return;
     revision++;
     if (!browser) return;
+    const target = plan.target?.includes('\n') ? plan.target.slice(plan.target.indexOf('\n') + 1) : null;
     browserRouteNoise++;
     try {
-      if (!plan.open || !plan.target) browser.chrome.close();
+      if (!plan.open || !target) browser.chrome.close();
       else {
-        browser.unify.sessionChanged(plan.target);
-        browser.chrome.open(null, { target: plan.target });
+        browser.unify.sessionChanged(target);
+        browser.chrome.open(null, { target });
       }
     } finally {
       queueMicrotask(() => { browserRouteNoise = Math.max(0, browserRouteNoise - 1); });
@@ -358,17 +414,7 @@ export function mountConversationSideTools({
     closeBrowser: () => browser?.chrome.close(),
     isGitOpen: () => Boolean(git?.isOpen()),
     resetGit: () => git?.reset(),
-    async openContext(anchor) {
-      if (!contextOptions || signal.aborted) return;
-      const generation = revision;
-      contextLoad ??= import('../../session-context.mjs').then(({ setupSessionContext }) => {
-        if (signal.aborted) return null;
-        contextPanel = setupSessionContext({ ...contextOptions, operations: operations.context, preview, signal });
-        return contextPanel;
-      }).catch(error => { contextLoad = null; throw error; });
-      const panel = await contextLoad;
-      if (generation === revision && !signal.aborted) panel?.open(anchor);
-    },
+    openContext: openContextPanel,
     refreshContext: () => contextPanel?.refresh(),
     isContextOpen: () => Boolean(contextPanel?.isOpen()),
     startWorktree: input => startConversationWorktree({ ...input, currentSession, split: operations.worktrees.split }),
@@ -376,7 +422,7 @@ export function mountConversationSideTools({
     openFile: async (ref, anchor, options) => {
       const generation = revision;
       const sessionId = options?.sessionId ?? getContext(anchor)?.sessionId;
-      if (getCapabilities()?.browserUnify) await loadBrowserUnify();
+      if (getCapabilities(sessionId)?.browserUnify) await loadBrowserUnify();
       if (signal.aborted || generation !== revision) return;
       mountFor(sessionId, anchor);
       return preview.open(ref, anchor, options);
@@ -396,7 +442,7 @@ export function mountConversationSideTools({
     refreshBrowserProfile: () => browser?.profile?.refresh(),
     close: preview.close, layout: preview.layout, osChanged: preview.osChanged, gitChanged: () => git?.changed(),
     capabilitiesChanged() {
-      const caps = getCapabilities();
+      const caps = getCapabilities(currentSession());
       configureIsolatedOrigin(caps?.browserUnify?.isolated && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
         ? { port: caps.browserUnify.isolated, mintOnce: operations.visualizationToken } : null);
       browser?.unify.capsChanged(caps);
@@ -419,10 +465,14 @@ export function mountConversationSideTools({
       sessionId = id;
       revision++;
       if (parentBrowser !== id) parentBrowser = null;
-      preview.sessionChanged(id);
-      git?.reset();
-      browser?.chrome.reset();
+      memoryQuiet++;
+      try {
+        preview.sessionChanged(id);
+        git?.reset();
+        browser?.chrome.reset();
+      } finally { memoryQuiet--; }
       browser?.unify.sessionChanged(id);
+      void restorePanel(id).catch(fail);
     },
     dispose() {
       if (signal.aborted) return;

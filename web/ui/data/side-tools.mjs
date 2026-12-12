@@ -2,6 +2,16 @@
  * current connection and records successful control changes for this device.
  * @param {{ request: (command: string, args?: Record<string, any>, options?: { timeoutMs?: number; bulk?: boolean }) => Promise<any>, deviceOperating?: Set<string> }} options
  */
+/** pageOpen の答えを、画面から開ける URL にする。ほかのホストでは手元の suffix を残さない（手元へ問い合わせると session-not-found）。 */
+export function rewriteOpenedPageForHost(opened, pageUrl) {
+  if (!opened) return opened;
+  const isolated = opened.kind === 'html' || opened.kind === 'viz';
+  let path = opened.suffix ?? null;
+  if (!path && opened.url) { try { const url = new URL(opened.url); path = `${url.pathname}${url.search}`; } catch { /* 元の URL を使う */ } }
+  const proxied = path ? pageUrl?.(path, { isolated }) : null;
+  return { ...opened, suffix: undefined, ...(proxied ? { url: proxied } : {}) };
+}
+
 export function createSideToolOperations({ request, deviceOperating }) {
   const call = (command) => (args) => request(command, args);
   const invoke = (op) => (args) => request('invoke', { op, args });

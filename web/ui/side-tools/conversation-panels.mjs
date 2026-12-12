@@ -43,7 +43,8 @@ export function createConversationPanels(dependencies) {
   const paintBrowserEntries = () => { browserEntry?.paint(); modalEntry?.paint(); };
   const panels = mountConversationSideTools({
     createRoot, mountLinkStatus, request: requestHost,
-    currentSession: () => state.current, workingDirectory: () => state.cwd,
+    currentSession: () => state.current,
+    workingDirectory: id => (id && id !== state.current ? state.sessions.find(session => session.id === id)?.cwd : null) ?? state.cwd,
     getContext: anchor => dependencies.channelsUi.contextForPanel(anchor) ?? workContext(anchor ?? (inWorkModal() ? $('workBody') : null))
       ?? { sessionId: state.current, at: anchor?.closest('.m')?.dataset.at },
     knownSession: id => state.sessions.some(session => session.id === id),
@@ -55,7 +56,12 @@ export function createConversationPanels(dependencies) {
     },
     useText: (text, id) => dependencies.dialogPanelId === id ? dependencies.workComposer?.insert({ text }) : useGitText(text),
     jump: jumpToConversation, showMenu, notify,
-    getCapabilities: () => hostStartup?.capabilitiesFor?.(dependencies.currentHostId?.()) ?? runtime.hostCaps,
+    hostOfSession: id => dependencies.hostOfSession?.(id) ?? dependencies.currentHostId?.() ?? 'local',
+    pageUrlForHost: dependencies.pageUrlForHost,
+    getCapabilities: id => {
+      const hostId = id ? dependencies.hostOfSession?.(id) : dependencies.currentHostId?.();
+      return hostStartup?.capabilitiesFor?.(hostId ?? 'local') ?? (hostId && hostId !== 'local' ? null : runtime.hostCaps);
+    },
     fetchForSession: dependencies.fetchForSession,
     onLayout: () => { requestAnimationFrame(dependencies.relayoutBranchesStill); paintBrowserEntries(); },
     onMotion: (progress, phase, pixels) => browserEntry?.motion?.(progress, phase, pixels),
