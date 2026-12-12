@@ -343,6 +343,7 @@ export function createTransport({ message, canSend, fetchBulk, onReply = null })
         }, timeoutMs);
         try {
           socket.send(JSON.stringify({ kind: 'command', command, id, args, ...(bulk ? { bulk: true } : {}) }));
+          if (command === 'loadSession' && args?.historyRequestId) console.info('[history-request]', args.historyRequestId, 'sent');
         } catch (error) {
           settle(id, entry, reject, error);
         }

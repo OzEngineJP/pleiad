@@ -671,7 +671,7 @@ export const channelOps = [
     handler: async (ctx, args) => run(ctx, async () => {
       const channel = await ctx.channels.get({ channelId: args.channelId });
       const mentions = await ctx.channels.mentionsOf(args.text, { kind: 'human' }, { channelId: args.channelId, actorWorkspaceId: ctx.actorWorkspaceId });
-      const group = await groupTargets(ctx.channels, channel, args.threadId, mentions, groupOpts(ctx, await authorOf(ctx)));
+      const group = await groupTargets(ctx.channels, channel, args.threadId, mentions, { botsOnly: true });
       const botIds = group.groups ? botMentions(expandGroups(mentions, group.botIds)) : [];
       // 起こす bot が 0 人なら確認は要らない（確認の画面は出さない）。投稿のほうも、0 人なら confirmedWake を求めない
       return { required: group.groups && botIds.length > 0, botIds };

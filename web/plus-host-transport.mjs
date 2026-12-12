@@ -311,8 +311,6 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     const approved = new Set(hostMemory.read(...remembered(connection)).approved);
     const target = sharedOf(connection);
     if (target) {
-      // 画面の一覧には出さない接続先・公開鍵を、PC を土台にするときのために同じ応答から残す。
-      target.pcById = new Map(listed.hosts.filter(host => host.kind === 'pc').map(host => [host.id, host]));
       target.hosts = listed.hosts.map(host => ({ ...hostSummary(host),
         ...(host.kind === 'pc' && approved.has(host.id) && { approved: true }) }));
       target.updatesRequired = listed.updatesRequired ?? [];
@@ -324,7 +322,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
   /**
    * 土台のホスト = クラウドのホスト。Plus は、一度も起動していない（行の無い）クラウドのホストを一覧に載せない。
    * 起動できるアカウントには、止まっているクラウドのホストとして見せる（起動して作る。Pleiad Agent はクラウドのホストに入っている）。
-   * 起動できないアカウントで、一覧にも無ければ undefined（PC があれば PC の窓へ、無ければ「使えるホストがありません」）
+   * 起動できないアカウントで、一覧にも無ければ undefined（利用できない理由を案内する）
    * ほかの人のもの（`mine === false`）のクラウドのホストは、土台に選ばない（共有の一覧に載っていても、自分のクラウドではない）
    */
   async function catalog(connection) {
@@ -500,30 +498,9 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     emit(connection, 'connecting');
   }
 
-  const pcFallbackReasons = new Set(['cloud_hosts_pending', 'cloudOff', 'cloud_off', 'credit', 'tenant_credit_exhausted', 'capacity', 'unavailable', 'runner_unavailable']);
-  const pcCandidates = connection => (connection.hosts ?? []).filter(host => host.kind === 'pc' && host.approved === true
-    && host.status !== 'offline' && !host.updateRequired).map(host => connection.pcById.get(host.id));
-
-  /** クラウドを使えない理由のとき、許可済みでオンラインの PC を土台にする。1 台なら開き、複数なら選ばせる */
-  function usePcFallback(connection, reason) {
-    const candidates = pcCandidates(connection);
-    if (!candidates.length) return false;
-    if (candidates.length > 1) {
-      publish('choose-pc', { reason, pcs: candidates.map(hostSummary) });
-      return true;
-    }
-    connection.host = candidates[0];
-    mount(connection, candidates[0]);
-    return true;
-  }
-
   function mountCloud(connection, cloud) {
     connection.signal.throwIfAborted();
     if (cloud.state !== 'running' || cloud.reason || !cloud.relayHostId || !cloud.relayHostKey || !cloud.origin || !cloud.relayUrl) {
-      const reason = cloud.reason ?? (cloud.state === 'unavailable' ? 'unavailable' : null);
-      // 止まっているクラウドは、理由の有無にかかわらず、許可済みでオンラインの PC があれば PC につなぐ（クラウドは起こさない）
-      const usePc = cloud.state === 'stopped' || (reason && pcFallbackReasons.has(reason));
-      if (usePc && usePcFallback(connection, reason ?? 'cloud_stopped')) return;
       publish(cloud.state === 'stopped' ? 'cloud-stopped' : 'cloud-unavailable',
         { cloudState: cloud.state, reason: cloud.reason, retryAt: cloud.retryAt });
       return;
@@ -561,8 +538,6 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
       const host = connection.host = await catalog(connection);
       connection.signal.throwIfAborted();
       if (!host) {
-        // クラウドのホストを使えない（一覧に無く、起動もできない）アカウント。許可済みでオンラインの PC があれば土台にする
-        if (usePcFallback(connection, 'cloud_hosts_pending')) return;
         if (connection.hosts.some(item => item.kind === 'pc')) return publish('access-denied', { reason: 'cloud_hosts_pending', httpStatus: 403 });
         // 組織の古い版の PC は一覧から外れて、名前だけが届く。ほかにホストが無ければ、その PC の更新を案内する
         const [stale] = connection.updatesRequired;
@@ -570,8 +545,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
       }
       // まだ作っていないクラウドのホストは、問い合わせると 404 になる。止まっているものとして扱い、起動で作る
       if (host.id === NEW_CLOUD.id) {
-        // 開いただけではクラウドを作らない。使える PC があれば PC につなぎ、無ければ「止まっています」と案内するだけ
-        if (usePcFallback(connection, 'cloud_stopped')) return;
+        // 開いただけではクラウドを作らない。
         publish('cloud-stopped', { cloudState: 'stopped' });
       } else mountCloud(connection, await awaitCloud(connection, await inspectCloud(connection)));
     } catch (error) { failure(connection, error); }
@@ -677,16 +651,6 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     },
     connect,
     retry() { return connect({ tenantId: active?.tenant?.id ?? active?.tenantId }); },
-    /** 複数の PC から 1 台を選んだ（クラウドを使えないときの土台） */
-    choosePc(hostId) {
-      const connection = active;
-      if (!connection || status.state !== 'choose-pc') return false;
-      const host = pcCandidates(connection).find(item => item.id === hostId);
-      if (!host) return false;
-      connection.host = host;
-      mount(connection, host);
-      return true;
-    },
     openWindow,
     openConnection,
     /** 覚えていること（許可済みの PC・最後に使った PC。web/plus-host-memory.mjs） */
@@ -722,7 +686,6 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
       if (['loading-hosts', 'cloud-starting'].includes(status.state)) return undefined;
       closeRemote(connection);
       // 起動待ちの間も選んだクラウドの名前と一覧を保つ。起動後に実際の接続先へ差し替える。
-      if (connection.host?.kind !== 'cloud') connection.host = undefined;
       publish('cloud-starting');
       try {
         const path = cloudPath(connection);

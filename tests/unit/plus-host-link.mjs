@@ -2,7 +2,7 @@
 // 運用の PC が無く、クラウドのホストが止まっているアカウントで、会話やボットを選ぶと「接続が切れました。再接続しています…」のまま戻らなかった不具合の試験。
 //   - 状態ごとに文言と次の一手が替わる。「接続が切れました」は本当に切れた（reconnecting）ときだけ
 //   - 止まっているクラウドのホストは、開いただけでは起こさない。人が「起動する」を押したときだけ起こす（起動中 → 接続）
-//   - 起動できない理由（空きが無い・クレジット・ホストの上限）と、使える PC が無いことを、理由と次の一手つきで出す
+//   - 起動できない理由（空きが無い・クレジット・ホストの上限）と、使えるホストが無いことを、理由と次の一手つきで出す
 //   - つながっていない状態で画面に入ったら、やり直す（待ちの間は何もしない）。1.5 秒ごとの空回りはしない
 import { createConnectionStatus } from '../../web/connection-status.mjs';
 import { createPlusHostLink, noticeOf } from '../../web/plus-host-link.mjs';
@@ -68,7 +68,7 @@ export default async function (t) {
     t.ok('理由付きでもクラウドが無効なら案内だけ・名簿の外は確かめ直し',
       n('cloud-stopped', 'runtime_exited', false).id === 'cloudOff' && !n('cloud-stopped', 'runtime_exited', false).action
       && n('cloud-stopped', 'cloud_hosts_pending').id === 'cloudPending' && n('cloud-stopped', 'cloud_hosts_pending').action === 'retry');
-    t.ok('使える PC が無い → 「やり直す」の案内', n('no-host').id === 'noHost' && n('no-host').action === 'retry');
+    t.ok('使えるホストが無い → 「やり直す」の案内', n('no-host').id === 'noHost' && n('no-host').action === 'retry');
     t.ok('PC が起きていない → 見に行く（poll）', n('host-offline').id === 'hostOffline' && n('host-offline').poll === true);
     t.ok('エラー・止まったは切れたとは言わず「やり直す」', n('error').id === 'error' && n('stopped').id === 'closed' && n('error').action === 'retry');
     t.ok('クラウドの準備待ち（cloud_hosts_pending）は案内、ほかの access-denied は止まった案内（HELD）',
@@ -79,12 +79,6 @@ export default async function (t) {
       n('access-denied', 'host_unavailable').id === 'hostUnavailable' && n('access-denied', 'host_unavailable').action === 'retry');
     t.ok('URL のワークスペースが見つからない → 案内だけ（別のワークスペースへ黙って移らない）',
       n('access-denied', 'workspace_not_found')?.id === 'workspaceMissing' && !n('access-denied', 'workspace_not_found')?.action);
-    {
-      const pcs = [{ id: 'pc1', name: 'office-pc' }, { id: 'pc2', name: 'home-pc' }];
-      const choice = noticeOf({ state: 'choose-pc', pcs });
-      t.ok('クラウドを使えず PC が複数 → PC を選ぶ案内と、PC ごとのボタン',
-        choice?.id === 'pickPc' && choice.choices?.length === 2 && choice.choices[1].id === 'pc2');
-    }
     t.ok('つなぐ途中・つながった・切れた（reconnecting）は案内にしない', ['idle', 'loading-hosts', 'connecting', 'ready', 'reconnecting', 'sign-in-required', 'version-mismatch']
       .every((s) => n(s) === null));
     const pc = { id: 'pc1', name: 'office-pc', kind: 'pc', status: 'ready' };
@@ -224,11 +218,11 @@ export default async function (t) {
     t.ok('クラウドの準備待ち（cloud_hosts_pending）は止まった案内ではなく待ちの案内', s.view.kind === 'host' && s.view.id === 'cloudPending' && s.connStatus.phase === 'online');
   }
 
-  // ---- 使える PC が無い・PC が起きていない
+  // ---- 使えるホストが無い・PC が起きていない
   {
     const s = setup();
     s.host.publish({ state: 'no-host' });
-    t.ok('使える PC が無い: 案内と「やり直す」（切れたとは言わない）', s.view.kind === 'host' && s.view.id === 'noHost' && s.view.action === 'retry' && s.timers().length === 0);
+    t.ok('使えるホストが無い: 案内と「やり直す」（切れたとは言わない）', s.view.kind === 'host' && s.view.id === 'noHost' && s.view.action === 'retry' && s.timers().length === 0);
     s.host.publish({ state: 'host-offline', hosts: [{ id: 'h1' }] });
     t.ok('PC が起きていない: 案内と「やり直す」', s.view.id === 'hostOffline' && s.view.action === 'retry');
     t.ok('PC が起きていない間は、案内を替えずに 10 秒ごとに見に行く', s.timers().length === 1 && s.timers()[0].ms === 10_000);
@@ -301,7 +295,7 @@ export default async function (t) {
     s.advance(3500);
     s.link.enter();
     await tick();
-    t.ok('使える PC が無い・起動できない・PC が起きていない でも、入るたびにやり直す', s.count('retry') === 5);
+    t.ok('使えるホストが無い・起動できない・PC が起きていない でも、入るたびにやり直す', s.count('retry') === 5);
   }
 
   // ---- 片付け

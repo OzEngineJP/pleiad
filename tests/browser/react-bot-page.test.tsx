@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fireEvent } from '@testing-library/react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { createBotPage } from '../../web/ui/channels/BotPage';
@@ -87,6 +88,36 @@ async function opened(current: Loose) {
   await vi.waitFor(() => expect(view.querySelector<HTMLInputElement>('#botName')?.value).toBe(current.name));
   return { page, host, calls };
 }
+
+function submitNewBot(method: string) {
+  const next = () => body.querySelector<HTMLButtonElement>('.bp-ob-actions .btn-primary')!;
+  const name = body.querySelector<HTMLInputElement>('#botObName')!;
+  fireEvent.change(name, { target: { value: 'Owl' } });
+  if (method === 'Enter') fireEvent.keyDown(name, { key: 'Enter' });
+  else fireEvent.click(next());
+  expect(body.querySelector('.bp-ob-step .bp-swatches')).not.toBeNull();
+
+  fireEvent.click(next());
+  const persona = '落ち着いた口調で、結論から短く。';
+  fireEvent.change(body.querySelector('#botObPersona')!, { target: { value: persona } });
+  fireEvent.click(body.querySelector('.bp-create')!);
+  return { name: 'Owl', persona };
+}
+
+test.each(['click', 'Enter'])('bot creation advances with %s and saves the entered persona', async method => {
+  const { host } = fakeHost(bot());
+  const page = createBotPage(createRoot, host, {
+    body, getTop: () => view.querySelector<HTMLElement>('.top'), getChannelsView: () => view,
+  });
+  try {
+    page.show({ kind: 'bot', id: 'new' });
+    await vi.waitFor(() => expect(body.querySelector('#botObName')).not.toBeNull());
+    const input = submitNewBot(method);
+    expect(host.invoke).toHaveBeenCalledWith('bots.create', expect.objectContaining(input));
+  } finally {
+    page.dispose();
+  }
+});
 
 // 辞書は vitest の中では読まれないので、画面の文言は鍵のまま出る。鍵と構造で見る
 test('the bot page mounts into the body and hides again', async () => {
@@ -700,13 +731,7 @@ test.each(['private', 'cloud'])('bot creation shows the only organization cloud 
     await vi.waitFor(() => expect(body.querySelector('.bp-ob-host-name')?.textContent).toBe('Agent'));
     expect(host.invokeOn).toHaveBeenCalledWith(host.defaultHost(), 'bots.list', {});
     expect(Boolean(body.querySelector('.bp-ob-folders'))).toBe(!member);
-    const field = body.querySelector<HTMLInputElement>('#botObName')!;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'New bot');
-    field.dispatchEvent(new Event('input', { bubbles: true }));
-    for (let step = 1; step <= 3; step++) {
-      await vi.waitFor(() => expect(body.querySelector('.bp-ob-dots .on')).toBe(body.querySelectorAll('.bp-ob-dots i')[step - 1]));
-      body.querySelector<HTMLButtonElement>('.bp-ob-actions .btn-primary')!.click();
-    }
+    submitNewBot('click');
     await vi.waitFor(() => expect(host.navigate).toHaveBeenCalledWith({ kind: 'channel', id: 'dm2', ...(!member ? { hostId: 'cloud' } : {}) }));
     expect(host.botEnablementOn).toHaveBeenCalledWith(host.defaultHost());
     expect(request).toHaveBeenCalledOnce();
