@@ -73,6 +73,10 @@ export function mergeHostScoped(hosts, { locale } = {}) {
     for (const row of host.statuses ?? []) {
       const name = text(row?.status);
       if (!name) continue;
+      // statuses.list は補完候補なので、過去にだけ使われた状態も入る。見出しにするのは、
+      // 今そのホストに会話があるもの・人が作った器（kept）だけ。旧版は currentCount を返さないので count で推す
+      const alive = row.kept === true || (Number.isFinite(row.currentCount) ? row.currentCount > 0 : Number.isFinite(row.count) && row.count > 0);
+      if (!alive) continue;
       const heading = headings.get(name) ?? { name, hosts: [], count: 0, hostCounts: {}, icon: null, firstUsedAt: null };
       if (!heading.hosts.includes(hostId)) heading.hosts.push(hostId);
       heading.count += Number.isFinite(row.count) ? row.count : 0;
