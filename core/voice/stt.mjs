@@ -153,9 +153,10 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
     let committed = u.committed, tentative = full;
     if (u.prevNoTime) {
       const n = commonPrefix(u.prevNoTime, nowChars);
-      const agreed = nowChars.slice(0, n).join('');
-      if (agreed.length > committed.length && agreed.startsWith(committed)) committed = agreed;
-      tentative = nowChars.slice(Math.max(n, charsOf(committed).length)).join('');
+      // 2 回の一致が固定した頭より長ければ、表記が変わっていても新しい頭とその境目を使う。
+      const fixedLength = charsOf(committed).length;
+      if (n > fixedLength) committed = nowChars.slice(0, n).join('');
+      tentative = nowChars.slice(Math.max(n, fixedLength)).join('');
     }
     u.committed = committed;
     u.prevRead = full;
@@ -163,7 +164,7 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
     u.lastFull = full;
     u.lastReadEndAbs = u.readEndAbs;
     const text = joinParts(committed, tentative);
-    if (text && text !== u.partial && u.id > discardedUpTo) {
+    if (!u.finishing && text && text !== u.partial && u.id > discardedUpTo) {
       u.partial = text;
       emit({ type: 'partial', utt: u.id, text, startMs: Math.round(u.startAbs) });
     }
