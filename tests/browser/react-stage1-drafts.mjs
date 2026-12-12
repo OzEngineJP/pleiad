@@ -10,7 +10,7 @@ try {
   const { page } = rig;
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   let settingsFailures = 0;
-  let retryId, savedSettings;
+  let settingsId, savedSettings;
   const held = new Map();
   let rejectNextFirstHistory = false;
   await page.routeWebSocket(/\/ws(?:\?|$)/, socket => {
@@ -19,11 +19,13 @@ try {
     socket.onMessage(raw => {
       const message = JSON.parse(raw);
       if (message.command === 'setTurnSettings') {
-        if (settingsFailures > 0) {
-          settingsFailures--;
+        const manual = message.args.autoPick === false;
+        if (manual || settingsFailures > 0) {
+          if (manual) requests.set(message.id, 'autoPick');
+          else settingsFailures--;
           return host.send(JSON.stringify({ ...message, args: { ...message.args, sessionId: 'missing' } }));
         }
-        retryId = message.id;
+        settingsId = message.id;
       }
       if (message.command === 'loadSession') {
         requests.set(message.id, message.args.sessionId);
@@ -37,7 +39,7 @@ try {
     });
     host.onMessage(raw => {
       const response = JSON.parse(raw);
-      if (response.kind === 'response' && response.id === retryId) savedSettings = response.ok;
+      if (response.kind === 'response' && response.id === settingsId) savedSettings = response.ok;
       const id = requests.get(response.id);
       if (response.kind !== 'response' || !id) return socket.send(raw);
       requests.delete(response.id);
@@ -118,10 +120,35 @@ try {
   await retry.click();
   await page.waitForFunction(button => !button.isConnected, firstRetry, { timeout: 3000 });
   await waitUntil(() => focused(retry), 'retry focused after another failure', 3000);
+  // Keep the retry button mounted and focused until the save response arrives, even on a slow host.
+  await note.evaluate(row => row.addEventListener('click', () => {
+    for (const animation of row.getAnimations()) animation.pause();
+  }, { once: true }));
   await retry.click();
   await waitUntil(() => savedSettings, 'host saved the settings', 3000);
-  await note.waitFor({ state: 'hidden', timeout: 3000 });
+  assert(await note.evaluate(row => row.getAnimations().some(a => a.playState === 'paused')));
   await waitUntil(() => focused(prompt), 'prompt focused after successful retry', 3000);
+  await note.evaluate(row => row.getAnimations().forEach(a => a.play()));
+  await note.waitFor({ state: 'hidden', timeout: 3000 });
+  assert(await focused(prompt));
+
+  // Open the manual list while switching off automatic selection, then reject that change.
+  await chip.click();
+  const auto = pop.getByRole('switch');
+  savedSettings = false;
+  await auto.click({ timeout: 3000 });
+  await waitUntil(() => savedSettings, 'automatic selection saved', 3000);
+  await auto.click();
+  const rejected = await waitUntil(() => held.get('autoPick'), 'host rejected manual selection', 3000);
+  assert.equal(rejected.ok, false);
+  await nav.click({ timeout: 3000 });
+  const manual = pop.locator('[data-key="model:fast"]');
+  await manual.waitFor({ timeout: 3000 });
+  rejected.send();
+  await retry.waitFor({ timeout: 3000 });
+  assert.equal(await manual.count(), 0, 'automatic selection closes the manual list');
+  assert.equal(await auto.getAttribute('aria-checked'), 'true');
+  assert.equal(await nav.getAttribute('aria-disabled'), 'true');
   assert.deepEqual(rig.pageErrors, []);
   console.log('Draft ownership, loading UI and composer focus passed');
 } finally {

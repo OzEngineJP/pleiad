@@ -179,35 +179,53 @@ function EffortRow({ d, onPick, render }: { d: Loose; onPick: (v: string) => voi
     </span><span className="evalue" aria-hidden="true">{at < 0 ? DEFAULT_TAG() : stops[at]}</span><EndMark /></div>;
 }
 
+// 1 段目から開ける一覧だけ、設定の更新後も開いたままにする。
+function navigation(state: CardState) {
+  const d = state.target, automatic = autoOn(d), conn = connShown(d);
+  const mode = Boolean(Object.keys(d.modes ?? {}).length || d.modesPending);
+  return { automatic, conn, mode, canOpen: {
+    agent: !automatic && Boolean(d.backendSwitchable || d.agentHint),
+    conn: conn && !automatic && !d.connLocked,
+    model: !automatic,
+    mode: mode && !d.modeDisabled && Boolean(state.on.mode),
+  } };
+}
+
 function TopView({ state, render }: { state: CardState; render: () => void }) {
-  const d = state.target, automatic = autoOn(d), autoValue = t('composer.autoPick.value');
+  const d = state.target, autoValue = t('composer.autoPick.value');
+  const { automatic, conn, mode, canOpen } = navigation(state);
+  const open = (view: Exclude<View, 'top'>) => canOpen[view] ? () => {
+    state.view = view;
+    state.q = '';
+    render();
+  } : null;
   const rows: ReactNode[] = state.on.autoPick ? [<div key="auto" className="prow auto-pick" data-key="auto-pick">
     <span className="lb auto-pick-label">{t('composer.autoPick.label')}</span><span className="val" />
     <Switch checked={automatic} aria-label={t('composer.autoPick.label')} onClick={() => state.on.autoPick?.(!automatic)} />
   </div>] : [];
   const labelOf = (id: string) => d.backends?.find((b: Loose) => b.id === id)?.label ?? d.destination?.backendLabel?.(id) ?? id;
-  const conn = connShown(d), ep = d.endpoint;
+  const ep = d.endpoint;
   rows.push(<NavRow key="agent" k="nav:agent" icon={<BackendMark id={d.backend} label={labelOf(d.backend)} />} label={t('composer.agent')} value={automatic ? autoValue : labelOf(d.backend)}
     meta={automatic || conn ? null : <WeekMeta usage={agentRowUsage(d, d.backend)} />}
-    onClick={!automatic && (d.backendSwitchable || d.agentHint) ? () => { state.view = 'agent'; render(); } : null} />);
+    onClick={open('agent')} />);
   if (conn) {
     const cur = connOptions(d).find(o => o.key === connSelected(d));
     rows.push(<NavRow key="conn" k="nav:conn" icon={<Glyph paths={[PLUG]} />} label={t('composer.endpoint.title')} value={automatic ? autoValue : cur?.label ?? ''}
       title={automatic ? undefined : cur?.title} note={!automatic && cur?.warn ? cur.note : undefined}
       two={!automatic && Boolean(cur?.warn)} warn={!automatic && Boolean(cur?.warn)}
       meta={!automatic && cur?.kind === 'account' ? <WeekMeta usage={cur.usage} /> : null}
-      onClick={!automatic && !d.connLocked ? () => { state.view = 'conn'; render(); } : null} />);
+      onClick={open('conn')} />);
   }
   const modelValue = ep?.row ? compatModelLabel(d.model || ep.row.roles?.main || '').text || t('conn.endpointDefault') : d.modelsPending ? <span className="rm-skel" role="status" aria-label={t('composer.model.loading')} /> : resolvedModel(d.models ?? {}, d.model).label;
   rows.push(<NavRow key="model" k="nav:model" icon={<Glyph paths={CUBE} />} label={t('composer.model.title')} value={automatic ? autoValue : modelValue}
-    onClick={automatic ? null : () => { state.view = 'model'; state.q = ''; render(); }} />);
+    onClick={open('model')} />);
   rows.push(automatic
     ? <NavRow key="effort" k="nav:effort" icon={<Glyph paths={GAUGE} />} label={t('composer.effort.label')} value={autoValue} onClick={null} />
     : <EffortRow key="effort" d={d} onPick={v => state.on.effort?.(v)} render={render} />);
-  if (Object.keys(d.modes ?? {}).length || d.modesPending) {
+  if (mode) {
     const m = d.modes?.[d.mode], danger = isDanger(m);
     rows.push(<NavRow key="mode" k="nav:mode" icon={<Glyph paths={danger ? WARN : [SHIELD]} />} label={t('chat.composer.mode')} value={d.modesPending ? '…' : m?.label ?? d.mode} danger={danger}
-      title={d.modeDisabled ? d.lockedNote : danger ? t('composer.mode.dangerTitle') : undefined} onClick={d.modeDisabled || !state.on.mode ? null : () => { state.view = 'mode'; render(); }} />);
+      title={d.modeDisabled ? d.lockedNote : danger ? t('composer.mode.dangerTitle') : undefined} onClick={open('mode')} />);
   }
   return <PList rows={rows} />;
 }
@@ -273,11 +291,6 @@ function SubView({ state, render }: { state: CardState; render: () => void }) {
   const d = state.target, back = () => { state.view = 'top'; state.q = ''; render(); };
   const pick = (fn: () => void) => { back(); fn(); };
   if (state.view === 'agent') {
-    if (!d.backendSwitchable && !d.agentHint) {
-      state.view = 'top';
-      state.q = '';
-      return <TopView state={state} render={render} />;
-    }
     const usable: ReactNode[] = [];
     const other: ReactNode[] = [];
     for (const b of d.backends ?? []) {
@@ -367,7 +380,9 @@ export function mountAgentCard(createRoot: typeof import('react-dom/client').cre
   const chipRoot = createRoot(chip), popRoot = createRoot(pop);
   const state: CardState = { target: initial.target ?? {}, on: initial.on ?? {}, hide: initial.hide ?? (() => {}), view: 'top', q: '' };
   let renderedView: View = 'top';
+  const reset = () => { state.view = 'top'; state.q = ''; };
   const renderPop = () => {
+    if (state.view !== 'top' && !navigation(state).canOpen[state.view]) reset();
     flushSync(() => popRoot.render(<AgentCardPop state={state} render={renderPop} />));
     if (renderedView !== state.view && state.view !== 'top') {
       initial.focusView?.(pop);
@@ -380,11 +395,11 @@ export function mountAgentCard(createRoot: typeof import('react-dom/client').cre
   return {
     paint(target: Loose) { state.target = target; renderChip(); if (!pop.hidden) renderPop(); },
     render: renderPop,
-    reset() { state.view = 'top'; state.q = ''; },
+    reset,
     back() {
       if (state.view === 'top') return false;
       const view = state.view;
-      this.reset();
+      reset();
       renderPop();
       pop.querySelector<HTMLElement>(`[data-key="nav:${view}"]`)?.focus({ preventScroll: true });
       return true;
