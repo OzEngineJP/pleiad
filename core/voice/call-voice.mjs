@@ -273,7 +273,7 @@ export function createCallVoice({ transcript = null, rooms, getEndpoint, identit
       sendJson(ws, { t: 'ready', rate: TTS_SAMPLE_RATE, streamId: input.streamId });
     }
     sockets.set(session, ws);
-    ws.on('message', (data, binary) => {
+    const receive = (data, binary) => {
       if (closed) return;
       if (binary) {
         if (!hello) return reject('INVALID');
@@ -295,7 +295,8 @@ export function createCallVoice({ transcript = null, rooms, getEndpoint, identit
         muted = msg.on === true;
         if (muted) input?.mute();
       }
-    });
+    };
+    ws.on('message', receive);
     ws.on('close', code => {
       if (closed) return;
       closed = true;
@@ -305,6 +306,7 @@ export function createCallVoice({ transcript = null, rooms, getEndpoint, identit
       else input?.abort();
     });
     ws.on('error', () => session.close());
+    return receive;
   }
 
   async function setup(member, target) {
@@ -415,7 +417,20 @@ export function createCallVoice({ transcript = null, rooms, getEndpoint, identit
 
     /** /voice-ws?mode=call の接続。uid はホストが接続から決めた人、invoke はその人の身分で操作を呼ぶ口 */
     connect(ws, connection = {}) {
-      if (transcript) return connectTranscript(ws, connection);
+      // 移行中のホストは、最初の hello で旧画面と新画面を振り分ける。
+      if (transcript && connection.allowLegacy && !connection.legacy) {
+        ws.once('message', (data, binary) => {
+          let legacy = false;
+          if (!binary && data.length <= MAX_JSON_BYTES) {
+            try { legacy = JSON.parse(data.toString())?.target?.version === undefined; } catch {}
+          }
+          const receive = legacy ? this.connect(ws, { ...connection, legacy: true }) : connectTranscript(ws, connection);
+          receive(data, binary);
+        });
+        ws.on('error', () => {});
+        return;
+      }
+      if (transcript && !connection.legacy) return connectTranscript(ws, connection);
       const { uid = null, invoke = null, workspace } = connection;
       const member = {
         ws, uid, invoke, workspace, target: null, channelId: null, peer: null, stt: null,
@@ -433,7 +448,7 @@ export function createCallVoice({ transcript = null, rooms, getEndpoint, identit
         },
       };
       sockets.set(member, ws);
-      ws.on('message', (data, isBinary) => {
+      const receive = (data, isBinary) => {
         if (member.closed) return;
         if (isBinary) {
           if (!member.started || member.muted) return;
@@ -452,14 +467,15 @@ export function createCallVoice({ transcript = null, rooms, getEndpoint, identit
           case 'mute': if (member.started) { member.muted = msg.on === true; if (member.muted) member.stt.finish(); } break;
           case 'spk': member.spkMuted = msg.on === true; break;
         }
-      });
+      };
+      ws.on('message', receive);
       ws.on('close', () => { member.close(); sockets.delete(member); });
       ws.on('error', () => {});
+      return receive;
     },
 
     /** 部屋の出来事（core/call/room.mjs の onChange）。出た人の声の接続を閉じ、部屋が終われば次の通話は新しいスレッド。共有は印の投稿 */
     onRoomChange(change) {
-      if (transcript) return;
       const v = voices.get(change?.channelId);
       if (!v) return;
       if (change.type === 'leave') {

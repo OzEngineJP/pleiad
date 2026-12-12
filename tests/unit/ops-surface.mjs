@@ -1,3 +1,4 @@
+import { fixtures as callsV2 } from '../../core/call/contract.mjs';
 // 実際の操作の一覧（core/ops/index.mjs）の検査。docs/design.md「操作の一覧」の T3〜T8。
 //   T3 口ごとの一覧の snapshot（tests/ops-surface.snap.json。更新は OPS_UPDATE_SNAPSHOT=1 npm test -- ops-surface）
 //   T4 MCP に出す文の量の上限
@@ -235,7 +236,7 @@ export default async function (t) {
     statuses: { list: async () => [{ status: 'a', count: 1, firstUsedAt: 'a', lastUsedAt: 'b', icon: null, kept: false, ...secret }], renames: async () => [{ from: 'a', to: 'b', at: '2026-01-01T00:00:00.000Z', by: 'human' }] },
     voice: { status: async () => ({ hasKey: true, storage: { encrypted: true, backend: 'fake' }, today: { callSeconds: 0, ttsChars: 0 }, active: 0 }) },
     // チャンネルの通話（C1）: /ws の接続ごとの部屋。部屋の行に秘密の名前の欄が混じっても、返りは数と印だけ
-    call: { connectionId: 'conn-1', hostInstance: 'host-1', rooms: { max: 6, list: () => [{ channelId: 'c_000000000aaaaaa', count: 2, sharing: 'conn-2', ...secret }], roomOf: () => 'c_000000000aaaaaa' },
+    call: { actor: () => ({}), v2: { run: id => callsV2.responses[id] }, connectionId: 'conn-1', hostInstance: 'host-1', rooms: { max: 6, list: () => [{ channelId: 'c_000000000aaaaaa', count: 2, sharing: 'conn-2', ...secret }], roomOf: () => 'c_000000000aaaaaa' },
       // 終わった通話の控え（core/call/records.mjs）。控えの行に秘密の名前の欄が混じっても、返りは決まった欄だけ
       records: {
         listFor: async () => [{ callId: 'call-1', channelId: 'c_000000000aaaaaa', threadId: 'p_000000000aaaaaa', noticeId: 'p_000000000bbbbbb', startedAt: 1, endedAt: 2, markers: [], keep: true, workspaceId: null, ...secret }],
@@ -387,6 +388,7 @@ export default async function (t) {
     })[op],
   };
   const samples = {
+    ...Object.fromEntries(['call.snapshot', 'call.pending', 'call.candidates', 'call.bot.list'].map(id => [id, [callsV2.requests[id]]])),
     'browser.chromeWindows': [{ sessionId: 's1' }], 'browser.listDownloads': [{ sessionId: 's1' }],
     'settings.get': registry.settings.map((x) => ({ key: x.key })), 'settings.schema': registry.settings.map((x) => ({ key: x.key })),
     'sessions.search': [{ query: 'こんにちは' }], 'sessions.get': [{ sessionId: 's1' }], 'sessions.read': [{ sessionId: 's1' }], 'delegation.status': [{ taskId: 't' }],

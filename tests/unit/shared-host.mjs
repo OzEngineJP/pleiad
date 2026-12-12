@@ -1,3 +1,4 @@
+import { createChannelStore } from '../../core/channels/store.mjs';
 // 共有ホストの受け入れと、外されたときの受け口（U-1-9。core/remote/shared-host.mjs・docs/specs/remote-relay.md「共有ホスト」）。
 // 1) 受け入れ: 実物の中継と偽の Plus の券で、メンバー（ホストのアカウントと別の uid）の端末が入る・入れない場合を確かめる
 // 2) 同意: 同意の無い PC（plus-link・plus/hosts の既定）は capabilities を送らず・メンバーを断る。同意した PC とクラウド（server の sharedHostOn）は登録（PUT /v1/hosts）と host の券に capabilities.sharedHost が毎回載り・メンバーが入る。同意を外すと次の券から載せず・断る。共有先（workspaces）の差分が外された通知になる
@@ -1520,6 +1521,12 @@ async function runServerIntegration(t) {
     workspaces: { [TENANT]: { folders: [scratch], secrets: [] } } }));
   // B1-5: オーナーのチャンネルを作る（channels.create は bot がオンのときだけ）
   await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ botEnablement: { enabled: true, since: 0 } }));
+  const callChannel = 'c_000000000aaaaaa';
+  const callee = 'user-4';
+  await createChannelStore({ dir: path.join(dataDir, 'channels') }).saveChannel({
+    id: callChannel, kind: 'channel', name: 'shared-call', workspaceId: TENANT,
+    members: [], people: [MEMBER, callee].map(uid => ({ uid, addedAt: Date.now() })), createdAt: Date.now(),
+  });
   // 先に relay のポートを決め、その URL で偽 Plus とサーバーを起こす
   let plusRef = null;
   const verifier = createIdTokenVerifier({ jwksUrl: () => plusRef.jwksUrl, projectId: () => 'test-project' });
@@ -1631,6 +1638,28 @@ async function runServerIntegration(t) {
     t.ok('統合 B1-5: オーナーのチャンネルの作成・投稿の出来事は、オーナーには届き、メンバーの接続には（名前も id も）届かない',
       admin.since(ownerEventsFrom).some(e => e.type === 'channelsChanged' && e.channel?.id === ownerChannel.id) && memLeak.length === 0,
       JSON.stringify(memLeak));
+    const phoneKey = generateKeyPair();
+    const phoneConn = await connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair: phoneKey,
+      ticket: await makeMemberTicket(phoneKey, TENANT, callee) });
+    const phone = await phoneConn.openAppWs();
+    try {
+      const invoke = (client, id, args = {}) => client.cmd('invoke', { op: 'call.' + id, args: { version: 2, ...args } });
+      const room = { kind: 'channel', channelId: callChannel };
+      const media = { audio: true, camera: false, screen: false };
+      const start = { room, channelId: callChannel, media, intent: 'start', requestId: 'start' };
+      t.ok('別組織から新方式の通話にも入れない', await refuses(invoke(otherWs, 'join', start)) === 'CHANNEL_NOT_FOUND');
+      const { callId } = await invoke(memWs, 'join', start);
+      const ref = { room, channelId: callChannel, callId };
+      const { rings } = await invoke(phone, 'pending');
+      t.ok('着信は同じ組織の本人だけに届く', rings[0]?.callId === callId &&
+        phone.events.some(e => e.signal === 'ring' && e.callId === callId) &&
+        !(await invoke(otherWs, 'pending')).rings.length && !otherWs.events.some(e => e.callId === callId));
+      const accepted = await invoke(phone, 'join', { ...ref, media, requestId: 'accept', intent: 'accept', ringId: rings[0].ringId });
+      t.ok('着信から参加して相手の席を確認', accepted.peers[0]?.uid === MEMBER && !(await invoke(phone, 'pending')).rings.length);
+      await phone.close();
+      await until(async () => !(await invoke(memWs, 'snapshot', { ...ref, afterSeq: 0 })).peers.length, 5000, '相手だけ退出');
+      t.ok('相手が切断しても発信者の席は残る', (await invoke(memWs, 'leave', ref)).left);
+    } finally { await phoneConn.close(); }
     const httpOther = await memConn.get(`/present-body?sessionId=${encodeURIComponent(sOther)}&id=x`);
     const httpPreview = await memConn.get(`/file-preview?sessionId=${encodeURIComponent(sOrg)}&path=a`);
     t.ok('統合 関所: メンバーの HTTP（別組織の /present-body と /file-preview）は 404',

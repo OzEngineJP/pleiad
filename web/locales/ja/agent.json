@@ -1206,6 +1206,10 @@
       "CHANNEL_ROSTER_UNAVAILABLE": "組織のメンバーの一覧が読めないので、チャンネルの人を変えられません。少し後でもう一度試してください。",
       "CHANNEL_DELETE_DENIED": "チャンネル {{id}} を消せるのは、作った人と組織の owner・admin だけです。",
       "READ_ONLY_CHANNEL": "この会話は読み取り専用か計画モードなので、自分のスレッド・DM の外へは書けません（{{id}}）。返事は、この会話のスレッドか DM にだけ書けます。",
+      "CALL_RING_EXPIRED": "呼び出しの期限が切れました。",
+      "CALL_RING_CLOSED": "この呼び出しは終了しました。",
+      "CALL_ENDED": "この通話は終了しました。",
+      "CALL_UPDATE_REQUIRED": "通話には更新が必要です。",
       "CALL_NEEDS_CONNECTION": "{{id}} は、通話に入っている画面の接続からだけ呼べます。",
       "CALL_NOT_MEMBER": "チャンネル「{{id}}」の通話には、そのチャンネルに入っている人だけが入れます。",
       "CALL_FULL": "通話は {{max}} 人までです。今は満員なので入れません。",
@@ -1518,6 +1522,58 @@
       }
     },
     "call": {
+      "fields": {
+        "version": "通話の形式",
+        "channelId": "チャンネルID",
+        "room": "通話の場所",
+        "requestId": "要求ID",
+        "media": "マイク・カメラ・画面共有の状態",
+        "intent": "入室の目的",
+        "callId": "通話ID",
+        "ringId": "呼び出しID",
+        "guestRef": "招待された本人の識別子",
+        "iceExpiresAt": "中継の鍵の期限",
+        "to": "送信先の接続ID",
+        "kind": "合図の種類",
+        "sdp": "接続の説明",
+        "candidate": "接続先の候補",
+        "since": "終了日時の下限",
+        "offset": "読み始める位置",
+        "limit": "読む件数",
+        "afterSeq": "受信済みの連番",
+        "uid": "招待する人のID",
+        "query": "名前の検索語",
+        "botId": "botのID"
+      },
+      "bot": {
+        "list": {
+          "summary": "通話に参加できる bot を調べる"
+        },
+        "add": {
+          "summary": "通話に bot を加える"
+        },
+        "remove": {
+          "summary": "通話から bot を外す"
+        }
+      },
+      "snapshot": {
+        "summary": "通話の現在の状態を読む"
+      },
+      "pending": {
+        "summary": "未応答の着信を読む"
+      },
+      "invite": {
+        "summary": "通話に招待する"
+      },
+      "decline": {
+        "summary": "着信を断る"
+      },
+      "cancel": {
+        "summary": "呼び出しを取り消す"
+      },
+      "candidates": {
+        "summary": "通話に招待できる人を探す"
+      },
       "join": {
         "summary": "チャンネルの通話に入る（画面だけ。/ws の接続ごとに 1 人の参加者）。返りは自分の id・ほかの参加者・共有中の人・上限と席の長さ。入った人が今いる全員へ offer を送る。TURN の鍵が取れていれば ice（期限と中継のサーバー）も返す（取れなければ null で、直につなぐだけ）。",
         "channelId": "チャンネルの id",

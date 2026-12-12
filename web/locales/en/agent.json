@@ -1207,6 +1207,10 @@
       "CHANNEL_ROSTER_UNAVAILABLE": "The organization's member list could not be read, so the channel's people cannot be changed. Try again shortly.",
       "CHANNEL_DELETE_DENIED": "Only the person who created channel {{id}} or an owner or admin of the organization can delete it.",
       "READ_ONLY_CHANNEL": "This conversation is in a read-only or plan mode, so it cannot write outside its own thread or DM ({{id}}). It can reply only in the thread or DM of this conversation.",
+      "CALL_RING_EXPIRED": "This ring has expired.",
+      "CALL_RING_CLOSED": "This ring is closed.",
+      "CALL_ENDED": "This call has ended.",
+      "CALL_UPDATE_REQUIRED": "Update to use calls.",
       "CALL_NEEDS_CONNECTION": "{{id}} can be called only from the connection of a screen that is in the call.",
       "CALL_NOT_MEMBER": "Only people in channel {{id}} can join its call.",
       "CALL_FULL": "A call takes up to {{max}} people. It is full now.",
@@ -1519,6 +1523,58 @@
       }
     },
     "call": {
+      "fields": {
+        "version": "Call version",
+        "channelId": "Channel ID",
+        "room": "Call room",
+        "requestId": "Request ID",
+        "media": "Audio, camera and screen state",
+        "intent": "Join intent",
+        "callId": "Call ID",
+        "ringId": "Ring ID",
+        "guestRef": "Guest reference",
+        "iceExpiresAt": "Relay credential expiry",
+        "to": "Destination peer",
+        "kind": "Signal type",
+        "sdp": "Session description",
+        "candidate": "ICE candidate",
+        "since": "Earliest end time",
+        "offset": "First record offset",
+        "limit": "Record limit",
+        "afterSeq": "Last received sequence",
+        "uid": "Invitee ID",
+        "query": "Name search",
+        "botId": "Bot ID"
+      },
+      "bot": {
+        "list": {
+          "summary": "List available call bots"
+        },
+        "add": {
+          "summary": "Add a bot to the call"
+        },
+        "remove": {
+          "summary": "Remove a bot from the call"
+        }
+      },
+      "snapshot": {
+        "summary": "Read the current call state"
+      },
+      "pending": {
+        "summary": "List pending calls"
+      },
+      "invite": {
+        "summary": "Invite a person to the call"
+      },
+      "decline": {
+        "summary": "Decline a call"
+      },
+      "cancel": {
+        "summary": "Cancel a ring"
+      },
+      "candidates": {
+        "summary": "Find people to invite"
+      },
       "join": {
         "summary": "Join the call of a channel (the screen only; one participant per /ws connection). Returns your id, the other participants, who is sharing, the limit and the seat length. The one who joins sends an offer to everyone already there. Also returns ice (the expiry and the relay servers) when TURN keys are available; null means connect directly only.",
         "channelId": "Channel id",

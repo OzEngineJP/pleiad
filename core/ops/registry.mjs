@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { agentT, i18n, agentLocaleOf, FALLBACK } from '../i18n.mjs';
 import { RISKS, decide, maxRisk } from './policy.mjs';
 
-const ID_RX = /^[a-z][a-zA-Z0-9]*\.[a-z][a-zA-Z0-9]*$/;
+const ID_RX = /^(?:call\.bot\.(?:list|add|remove)|[a-z][a-zA-Z0-9]*\.[a-z][a-zA-Z0-9]*)$/;
 const KEY_RX = /^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)*$/;
 const APPROVAL_WORDS_RX = /^[a-z][a-zA-Z]*$/;
 

@@ -571,6 +571,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       return channel && !deleting.has(channelId) ? save() : null;
     },
     // 通話ホスト専用。中断後も開始投稿と返信を照合し、足りない書き込みだけを行う。
+    callHistory: channelId => store.snapshot(channelId),
     async writeCallNotice({ channelId, threadId, text, notice }) {
       Notice.parse(notice);
       const all = await store.snapshot(channelId);
