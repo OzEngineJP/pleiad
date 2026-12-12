@@ -1,0 +1,302 @@
+// @vitest-environment node
+// #961 の確認範囲。投稿と入力欄は実サーバーにつないだ製品の画面で測る。
+import type { Locator, Page, WebSocketRoute } from 'playwright-core';
+import { afterAll, beforeAll, expect, test } from 'vitest';
+import { openMain, startRig, waitUntil } from '../lib/child-modal-rig.mjs';
+
+let rig: Awaited<ReturnType<typeof startRig>>;
+let mouse: Page, touch: Page, socket: WebSocketRoute;
+let feed: string, thread: string, dm: string, sessionId: string;
+let root: string, reply: string;
+const wide = 2048;
+const viewport = (width: number) => ({ width, height: 900 });
+const paragraphs = '一つ目の段落。\n\n二つ目の段落。';
+const reference = new Map<number, number>();
+
+beforeAll(async () => {
+  rig = await startRig({ tag: 'channels-layout', viewport: viewport(wide), env: { PLEIAD_FAKE_USAGE: '1' } });
+  const invoke = (op: string, args: object) => rig.client.cmd('invoke', { op, args });
+  await invoke('settings.set', { key: 'botEnabled', value: true });
+  const owl = await invoke('bots.create', { name: 'OwlLongDisplayName', backend: 'fake' });
+  const lynx = await invoke('bots.create', { name: 'Lynx', backend: 'fake' });
+  const { id: channelId } = await invoke('channels.create', { name: 'Layout', members: [owl.id, lynx.id] });
+  const { id: threadId } = await invoke('channels.post', { channelId, text: paragraphs });
+  // 先頭の投稿をスクロール領域の上端まで動かせるだけの後続の投稿を置く。
+  for (let i = 0; i < 8; i++) {
+    await invoke('channels.post', { channelId, text: '続き ' + i + '\n\n' + paragraphs });
+  }
+  const target = { channelId, threadId };
+  const turn = async (bot: { id: string; name: string }, text: string) => {
+    await invoke('channels.post', { ...target, text: '@' + bot.name + ' ' + text });
+    return waitUntil(async () => (await invoke('channels.read', target)).posts.find(
+      p => p.turn?.botId === bot.id && p.state === 'done'), 'bot reply');
+  };
+  // 子の作業があると作業ボタンが、複数のボットが返事をするとメーターに名前が出る。
+  await turn(lynx, 'ply:' + JSON.stringify({
+    name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'fake', task: 'active-shell', title: '確認' },
+  }));
+  const answer = await turn(owl, 'steps:' + JSON.stringify({ steps: [
+    { tool: 'Bash', input: { command: 'echo ok' }, result: 'ok', ms: 20 },
+    { text: '返答です。\n\n- [ ] 確認する\n- [x] 読む' },
+  ] }));
+  sessionId = answer.turn.sessionId;
+  root = `#chFeed [data-post-id="${threadId}"]`;
+  reply = `#chThread [data-post-id="${answer.id}"]`;
+  const channel = rig.url + '#pleiad/channels/channel/';
+  feed = channel + channelId;
+  thread = feed + '/' + threadId;
+  // 流れには文脈メーターと作業ボタンは出ない。使用量と上限のシステム行は DM で測る。
+  const bot = await invoke('bots.create', { name: 'Fox', backend: 'fake' });
+  dm = channel + bot.dmChannelId;
+  await invoke('channels.post', { channelId: bot.dmChannelId, text: 'limit ' + (Date.now() + 600_000) });
+
+  mouse = rig.page;
+  touch = await rig.browser.newPage({ viewport: viewport(390), hasTouch: true, locale: 'ja-JP' });
+  touch.on('pageerror', e => rig.pageErrors.push(e.message));
+  // 圧縮中の短い表示を測るため、実際の接続に開始通知を差し込めるようにする。
+  await mouse.routeWebSocket(url => url.pathname === '/ws', ws => {
+    ws.connectToServer();
+    socket = ws;
+  });
+  const chat = await rig.client.runTurn({ backend: 'fake', cwd: rig.work, prompt: 'echo:' + paragraphs });
+  for (const page of [mouse, touch]) {
+    page.setDefaultTimeout(5000);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(rig.url);
+    await page.locator('#groups').waitFor({ state: 'attached' });
+    await page.evaluate(() => document.querySelector<HTMLDialogElement>('#onboardingDialog')?.close());
+  }
+  await openMain(rig, chat.sessionId);
+  const body = mouse.locator('#log .body').filter({ hasText: '一つ目の段落' }).last();
+  for (const width of [1280, 360]) {
+    await mouse.setViewportSize(viewport(width));
+    reference.set(width, await gap(body));
+  }
+}, 60_000);
+
+afterAll(async () => {
+  await rig?.close();
+  expect(rig?.pageErrors).toEqual([]);
+});
+
+async function show(page: Page, url: string, width: number) {
+  await page.setViewportSize(viewport(width));
+  await page.goto(url);
+  const ready = url === thread ? reply : url === dm ? '#chFeed .post.sys' : root;
+  await page.locator(ready).waitFor();
+  await page.locator('#chDeck:not(.moving)').waitFor();
+}
+
+function box(node: Locator) {
+  return node.evaluate(n => {
+    const { left, right, top, bottom, width, height } = n.getBoundingClientRect();
+    return { left, right, top, bottom, width, height };
+  });
+}
+
+async function gap(body: Locator) {
+  const first = await box(body.locator('p').first());
+  const next = await box(body.locator('p').nth(1));
+  return (next.top - first.bottom) / await body.evaluate(n => parseFloat(getComputedStyle(n).fontSize));
+}
+
+for (const width of [360, 1280]) {
+  test(`幅${width}で投稿者と本文が重ならず、段落の間隔が通常の会話と揃う`, async () => {
+    await show(mouse, feed, width);
+    const post = mouse.locator(root);
+    const avatar = await box(post.locator('.post-av'));
+    const name = await box(post.locator('.post-name'));
+    const body = await box(post.locator('.post-body'));
+    expect(name.left).toBeGreaterThan(avatar.right);
+    expect(name.top).toBeLessThan(avatar.bottom);
+    expect(body.top).toBeGreaterThanOrEqual(name.bottom);
+    expect(body.right).toBeLessThanOrEqual(width);
+    if (width === 360) {
+      expect(avatar.width).toBeGreaterThan(0);
+      expect(avatar.width).toBeLessThanOrEqual(24);
+      expect(body.left).toBeCloseTo(avatar.left, 0);
+      expect(body.width).toBeGreaterThan(width * 0.85);
+    } else {
+      expect(avatar.width).toBeGreaterThan(24);
+      expect(body.left).toBeCloseTo(name.left, 0);
+    }
+    const spacing = await gap(post.locator('.post-body'));
+    expect(spacing).toBeGreaterThan(0);
+    expect(spacing).toBeCloseTo(reference.get(width)!, 2);
+  }, 15_000);
+}
+
+test('狭い画面で本文の文字と行間を広げ、システム行は小さく保つ', async () => {
+  await show(mouse, dm, 1280);
+  const font = (selector: string) => mouse.locator('#chFeed ' + selector + ' .post-body').first().evaluate(node => {
+    const style = getComputedStyle(node);
+    return { size: parseFloat(style.fontSize), line: parseFloat(style.lineHeight) };
+  });
+  const normal = await font('.mine');
+  await mouse.setViewportSize(viewport(360));
+  const narrow = await font('.mine');
+  expect(narrow.size).toBeGreaterThan(normal.size);
+  expect(narrow.line / narrow.size).toBeGreaterThan(normal.line / normal.size);
+  expect((await font('.sys')).size).toBeLessThan(narrow.size);
+}, 15_000);
+
+test('先頭の投稿の操作帯は欠けず、返信の帯は上にはみ出した部分も押せる', async () => {
+  for (const [url, selector, log] of [[feed, root, '.ch-log'], [thread, reply, '.th-log']]) {
+    await show(mouse, url, wide);
+    const post = mouse.locator(selector);
+    await mouse.mouse.move(1, 1);
+    if (url === feed) {
+      await post.evaluate(n => n.scrollIntoView({ block: 'start', behavior: 'instant' }));
+      const offset = (await box(post)).top - (await box(mouse.locator(log))).top;
+      expect(Math.abs(offset)).toBeLessThan(2);
+    }
+    await post.locator('.post-body p').first().hover();
+    const tools = post.locator('.post-tools');
+    await expect.poll(() => tools.evaluate(n => Number(getComputedStyle(n).opacity))).toBe(1);
+    const bar = await box(tools);
+    const area = await box(mouse.locator(log));
+    expect(bar.top).toBeGreaterThanOrEqual(area.top - 0.5);
+    expect(bar.left).toBeGreaterThan((await box(post.locator('.post-name'))).right);
+    expect(bar.right).toBeLessThanOrEqual(area.right);
+    const top = (await box(post)).top;
+    const hits = await tools.locator('button:visible').evaluateAll(buttons => buttons.map(button => {
+      const r = button.getBoundingClientRect();
+      const y = r.top + 3;
+      return { y, hit: button.contains(document.elementFromPoint(r.left + r.width / 2, y)) };
+    }));
+    expect(hits.length).toBeGreaterThan(1);
+    for (const point of hits) {
+      expect(point.hit).toBe(true);
+      if (url === thread) expect(point.y).toBeLessThan(top);
+    }
+  }
+}, 20_000);
+
+function background(node: Locator) {
+  return node.evaluate(async n => {
+    await Promise.all(n.getAnimations().map(animation => animation.finished));
+    return getComputedStyle(n).backgroundColor;
+  });
+}
+
+for (const tapping of [false, true]) {
+  test(tapping ? 'タッチでは投稿とチェックリストの背景を変えず、その他を押せる' : 'マウスを載せると投稿とチェックリストの背景が変わる', async () => {
+    const page = tapping ? touch : mouse;
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(tapping);
+    for (const [url, selector] of [[feed, root], [thread, reply]]) {
+      await show(page, url, 390);
+      const post = page.locator(selector);
+      const target = url === feed ? post : post.locator('ul.ck');
+      const text = post.locator('.post-body p').first();
+      await text.scrollIntoViewIfNeeded();
+      await page.mouse.move(1, 1);
+      const before = await background(target);
+      if (tapping) {
+        const more = post.locator('.post-tool.more');
+        expect((await box(more)).left).toBeGreaterThan((await box(post.locator('.post-when'))).right);
+        expect((await box(more)).right).toBeLessThanOrEqual(390);
+        expect(await post.locator('.post-tool:visible').count()).toBe(1);
+        await text.tap();
+        expect(await background(target)).toBe(before);
+        // メニューを開いている間は選択色が付く。閉じた後にタッチの色を残さない。
+        await more.tap();
+        const menu = page.getByRole('menu', { name: 'その他' });
+        try { await menu.waitFor(); }
+        finally { await page.keyboard.press('Escape'); }
+        await menu.waitFor({ state: 'hidden' });
+        expect(await background(target)).toBe(before);
+      } else {
+        await text.hover();
+        expect(await background(target)).not.toBe(before);
+      }
+    }
+  }, 20_000);
+}
+
+test('スレッドの作業ログ見出しと返信区切りは本文より小さく同じ大きさで読める', async () => {
+  for (const width of [390, 1280]) {
+    await show(mouse, thread, width);
+    const size = (selector: string) => mouse.locator(selector).evaluate(n => parseFloat(getComputedStyle(n).fontSize));
+    expect(await size(reply + ' .th-worklog-head')).toBe(await size('#chThread .th-rdiv'));
+    expect(await size('#chThread .th-rdiv')).toBeLessThan(await size(reply + ' .post-body p'));
+  }
+}, 15_000);
+
+test('スレッドの文脈メーター、圧縮状況、使用量が並び、狭い画面では作業ボタンが残る', async () => {
+  await show(mouse, thread, wide);
+  const meter = mouse.locator('#thContextMeter');
+  await meter.waitFor();
+  await mouse.locator('#thWorkEntryButton').waitFor();
+  const notify = (phase: string) => socket.send(JSON.stringify({
+    kind: 'event', event: { type: 'compaction', sessionId, phase, trigger: 'auto' },
+  }));
+  notify('start');
+  try {
+    await mouse.locator('#thContextStripStatus').getByText(/圧縮/).waitFor();
+    expect(await meter.evaluate(n => getComputedStyle(n).cursor)).toBe('default');
+    let right = 0;
+    for (const id of ['thWorkEntryButton', 'thContextMeter', 'thContextStripStatus', 'thUsageChip']) {
+      const r = await box(mouse.locator('#' + id));
+      expect(r.width).toBeGreaterThan(0);
+      expect(r.left).toBeGreaterThanOrEqual(right);
+      right = r.right;
+    }
+    expect(right).toBeLessThanOrEqual(wide);
+    const subject = meter.locator('.context-meter-subject');
+    expect(await subject.evaluate(n => n.clientWidth > 0 && n.scrollWidth > n.clientWidth)).toBe(true);
+    expect((await box(subject)).right).toBeLessThan((await box(meter.locator('.context-meter-bar'))).left);
+    await mouse.setViewportSize(viewport(390));
+    for (const id of ['thContextStripStatus', 'thUsageChip']) {
+      expect(await mouse.locator('#' + id).boundingBox()).toBeNull();
+    }
+  } finally { notify('complete'); }
+  await show(touch, thread, 390);
+  await expect.poll(() => touch.locator('#thContextMeter').textContent()).toContain('%');
+  expect(await touch.locator('#thContextMeterWrap').boundingBox()).toBeNull();
+  const work = touch.locator('#thWorkEntryButton');
+  expect((await box(work)).right).toBeLessThanOrEqual(390);
+  expect((await box(work)).height).toBeGreaterThanOrEqual(44);
+  await work.tap({ trial: true });
+}, 20_000);
+
+test('ダイレクトメッセージの使用量は広い画面に表示し、狭い画面では畳む', async () => {
+  await show(mouse, dm, 1280);
+  const usage = mouse.locator('#chFeedUsageChip');
+  await usage.waitFor();
+  expect((await box(usage)).right).toBeLessThanOrEqual((await box(mouse.locator('#chFeedContextStrip'))).right);
+  await mouse.setViewportSize(viewport(390));
+  expect(await usage.boundingBox()).toBeNull();
+}, 15_000);
+
+test('狭い入力欄はモデルやフォルダーがないときだけ空きを取り、送信を右端に保つ', async () => {
+  // 投稿を途中まで戻したときの「その他」と送信の重なりは別途報告。空の流れと返信欄で比べる。
+  const channel = await rig.client.cmd('invoke', { op: 'channels.create', args: { name: 'Compose' } });
+  for (const prefix of ['chFeed', 'th']) {
+    if (prefix === 'chFeed') {
+      await touch.setViewportSize(viewport(390));
+      await touch.goto(rig.url + '#pleiad/channels/channel/' + channel.id);
+      await touch.locator('#chFeedPrompt').waitFor();
+    } else {
+      await show(touch, thread, 390);
+    }
+    const form = touch.locator('#' + prefix + 'Composer');
+    await form.locator('#' + prefix + 'Prompt').fill('送信前');
+    const send = form.locator('#' + prefix + 'Send');
+    const r = await box(send);
+    expect(r.right).toBeGreaterThan(390 * 0.85);
+    expect(r.right).toBeLessThanOrEqual(390);
+    const gap = await box(form.locator('.crow-gap'));
+    if (prefix === 'chFeed') {
+      expect(await form.locator('.chip.model:visible, .chip.folder:visible').count()).toBe(0);
+      expect(gap.width).toBeGreaterThan(20);
+    } else {
+      expect(gap.width).toBe(0);
+      for (const chip of ['.model', '.folder']) {
+        const item = await box(form.locator(chip));
+        expect(item.width).toBeGreaterThan(0);
+        expect(item.right).toBeLessThanOrEqual(r.left);
+      }
+    }
+    await send.tap({ trial: true });
+  }
+}, 20_000);
