@@ -522,7 +522,7 @@ export default async function (t) {
     for (const m of testYml.jobs.test.strategy.matrix.include) groups.set(`${m.os} / node ${m.node}`, [...(groups.get(`${m.os} / node ${m.node}`) ?? []), m]);
     const broken = [...groups].filter(([, ms]) => ms.some(m => m.shards !== ms.length) || JSON.stringify(ms.map(m => m.shard).sort((a, b) => a - b)) !== JSON.stringify(ms.map((_, i) => i + 1))).map(([k]) => k);
     t.ok('test の shard は (os, node) ごとに 1..shards が揃い、重ならない', groups.size > 0 && broken.length === 0, broken.join(', ') || [...groups.keys()].join(' | '));
-    t.ok('test.yml は main と integ/stage2 の push で走る', JSON.stringify(testYml.on.push.branches) === JSON.stringify(['main', 'integ/stage2']), JSON.stringify(testYml.on.push.branches));
+    t.ok('test.yml は main と統合ブランチ（integ/*）の push で走る', JSON.stringify(testYml.on.push.branches) === JSON.stringify(['main', 'integ/*']), JSON.stringify(testYml.on.push.branches));
     const prTest = testYml.jobs['test-pr'];
     const prSteps = prTest?.steps.map(s => s.run).filter(Boolean) ?? [];
     t.ok('PR の test-pr は PR だけで走る ubuntu の 1/6 shard 1 本で、名前を固定する', prTest?.if === PR_ONLY_IF && prTest?.name === 'test-pr' && prTest?.['runs-on'] === 'ubuntu-latest' && !prTest?.strategy

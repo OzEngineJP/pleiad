@@ -67,6 +67,6 @@ export default async function (t) {
     skips({ event_name: 'push', ref: 'refs/heads/integ/stage2', base_ref: '', event: {} }) && skips({ event_name: 'pull_request', base_ref: 'integ/stage2-beta1', event: {} }) && skips({ event_name: 'workflow_dispatch', base_ref: '', event: {} }) && skips({ event_name: 'schedule', base_ref: '', event: {} }), cond);
   // α のタグ（alpha-v…）の push でも test.yml は回る（release の ci-gate が使い回す）。その commit は α の版を持つので、ここは飛ばす
   t.ok('条件: α のタグの push（統合ブランチの commit）では飛ばす（α の版を持つ commit を落とさない）', skips({ event_name: 'push', ref: 'refs/tags/alpha-v0.49.1-alpha.1', base_ref: '', event: {} }), cond);
-  t.ok('push は main と integ/stage2 の 2 つだけで起動する', JSON.stringify(yml.on.push.branches) === JSON.stringify(['main', 'integ/stage2']), JSON.stringify(yml.on.push.branches));
+  t.ok('push は main と統合ブランチ（integ/*）の 2 つだけで起動する', JSON.stringify(yml.on.push.branches) === JSON.stringify(['main', 'integ/*']), JSON.stringify(yml.on.push.branches));
   t.ok('α のリリース（evaluation-release.yml）はこの確かめを呼ばない', !fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'evaluation-release.yml'), 'utf8').includes('release-main-guard'));
 }

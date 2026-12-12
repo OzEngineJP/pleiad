@@ -41,13 +41,13 @@ CI が赤ければ公開しない。使える成功が無ければ、今まで�
 - `head_branch` が `main` でなく、**判定するタグの名前そのもの**であること（タグの push の run の `head_branch` はタグの名前になる）。別の α のタグ・`main`・統合ブランチ・PR の run は、同じ commit でも使わない。API の問い合わせは `branch=` で絞らず（タグ名での絞り込みの動きに頼らない）、commit と `push` で絞った run を 1 件ずつ `head_branch` で確かめる。
 - `decision-ledger` の `release-main-guard`（main に α の版を入れない検査）は、main への push と main 向けの PR だけで呼ぶ（α のタグの push では、α の版を持つ commit なので飛ばす）。
 
-そのほか（同じ commit・同じ workflow・`push`・同じリポジトリ・`test-summary`・最新の attempt・赤の扱い・読み直し・待ち方）は変わらない。タグ push の CI は 1 タグにつき 1 回で、`integ/stage2` 以外の統合ブランチへの push のたびには回らない。
-α の bump の commit は統合ブランチに直接入る。`integ/stage2` 以外ならそれ自体の CI を持たないので、この commit の CI はタグを送った時に初めて回る（`release-bump.mjs --push` が commit とタグを `--atomic` で一緒に送る）。
+そのほか（同じ commit・同じ workflow・`push`・同じリポジトリ・`test-summary`・最新の attempt・赤の扱い・読み直し・待ち方）は変わらない。タグ push の CI は 1 タグにつき 1 回で、統合ブランチ（`integ/*`）への push の CI とは別に回る。
+α の bump の commit は統合ブランチに直接入る（その push でも CI が回る）。タグの CI はタグを送った時に回る（`release-bump.mjs --push` が commit とタグを `--atomic` で一緒に送る）。
 使い回せるのは、`test.yml` が α のタグで起きる版（この変更が統合ブランチに入った後の commit）から。それより前の commit のタグには run が無く、5 分待って `fallback` になる（`release-tests` が全部回す）。
 
 必須のジョブ（`REQUIRED_JOBS`）は `test-summary` の 1 つだけ。test.yml の `test-summary` は `needs: [decision-ledger, test, safe-storage, ui, windows-revert, windows-forward]` で、push で回るほかのジョブが全部 `success` のときだけ走る（`if` を持たないので、落ちた・取り消された・飛ばされたジョブが 1 つでもあれば走らない）。
 `test` は `npm test` を shard ごとのジョブに分けている（Windows 6・ubuntu は Node の版ごとに 2）ので、shard の数や matrix を変えても `REQUIRED_JOBS` は直さなくてよい。
-PR では実行枠の取り合いを避けるため、`decision-ledger`・`ui`・ubuntu の 1/6 shard の `test-pr` だけを走らせ、全部の `test` shard・`safe-storage`・Windows の移行検査は push（`main`・`integ/stage2`・α のタグ）と手動に限る。
+PR では実行枠の取り合いを避けるため、`decision-ledger`・`ui`・ubuntu の 1/6 shard の `test-pr` だけを走らせ、全部の `test` shard・`safe-storage`・Windows の移行検査は push（`main`・`integ/*`・α のタグ）と手動に限る。
 週次の `safe-storage-macos` と毎晩の速さの比べ（`ui-perf-reference`・`ui-perf-measure`・`ui-perf`）・スレッドの検査（`ui-thread-deck`）は定期・手動だけ、`test-pr` は PR だけで、push では `skipped` になる。`skipped` を許すのはこれだけ（`SKIPPED_ON_PUSH`）。matrix の `ui-perf-measure` は、飛ばすと `name` の式が展開されないまま API に出るので、式を入れない名前にしてある。
 test.yml に push で回るジョブを足したら、`test-summary` の `needs` に入れる。`tests/unit/release-ci-gate.mjs` が test.yml を読んで、`needs` が push で回るほかのジョブ全部と一致するか、`test` の shard が (os, node) ごとに 1..N 欠けず揃うかを突き合わせるので、入れ忘れるとその commit の CI が赤くなり、そのままではリリースできない。
 入れ忘れたジョブが `success` 以外で終わっても、`reuse` にはならない（上の表）。

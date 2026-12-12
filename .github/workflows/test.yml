@@ -4,7 +4,7 @@ name: test
 
 on:
   push:
-    branches: [main, integ/stage2]
+    branches: [main, 'integ/*']
     # α のリリースのタグ。統合ブランチの commit は main の push の run を持たないので、タグの push でも同じ試験を回し、
     # release の ci-gate がその run（head_branch がタグの名前）を使い回す（docs/release-ci-reuse.md）
     tags: ['alpha-v[0-9]*']
