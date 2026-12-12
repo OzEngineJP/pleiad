@@ -197,6 +197,13 @@ export function MemoryOrganizer({ host, operations, remote, t }: {
   const wait = learnEnabled && !status?.running && status?.limitWait;
   const skipped = billingSkippedView(status, { enabled: learnEnabled });
 
+  const retryAt = wait && wait.retryAt;
+  useEffect(() => {
+    if (!retryAt || blocked) return;
+    const timer = setTimeout(() => void refreshStatus.current(), Math.max(0, retryAt - Date.now()) + pollMs);
+    return () => clearTimeout(timer);
+  }, [retryAt, blocked]);
+
   async function retry() {
     setSaving(true);
     setFeedback('');

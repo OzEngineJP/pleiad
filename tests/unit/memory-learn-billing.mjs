@@ -177,7 +177,8 @@ export default async function (t) {
       const reset = at + 60 * 60_000;
       const internalCall = refusingCall(calls, billing => billing?.tenantId === W_ORG && at < reset,
         () => Object.assign(new Error('limit'), { backendLimit: { resetsAt: reset } }));
-      await withLearner(orgAndPersonalRows(), { now: () => at, internalCall }, async ({ learner, channels, memory }) => {
+      const rows = orgAndPersonalRows();
+      await withLearner(rows, { now: () => at, internalCall, backends: [fake, ...multiBackends()] }, async ({ learner, channels, memory }) => {
         const { mine } = await postBoth(channels);
         await learner.runNow();
         assert.equal((await learner.status()).failure, null);
@@ -190,6 +191,10 @@ export default async function (t) {
         await channels.post({ channelId: mine.id, text: '覚えて: 日本語で。', mentions: [FOX] }, { kind: 'human' });
         await memory.store.add({ layer: FOX, text: '個人の未振り分け記憶', by: { kind: 'human' } });
         const before = await learner.status();
+        const backend = rows[0].memory.backend;
+        rows[0].memory.backend = 'codex';
+        assert.equal((await learner.status()).limitWait, null, '接続先を替えた組の待ちは表示しない');
+        rows[0].memory.backend = backend;
         const sorts = () => calls.filter(c => c.kind === 'sort').length;
         const sorted = sorts();
         at = reset + 1;

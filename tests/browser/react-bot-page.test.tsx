@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { MemoryOrganizer } from '../../web/ui/channels/MemoryOrganizer';
 import { createBotPage } from '../../web/ui/channels/BotPage';
 import { createDeleteConfirmation } from '../../web/ui/channels/BotDeleteDialog';
 import { createChannelPosts } from '../../web/ui/channels/ChannelPosts';
@@ -163,6 +164,30 @@ const expectLocalUntouched = (host: Loose) => {
     expect(host.memoryOps[name]).not.toHaveBeenCalled();
   expect(host.invoke.mock.calls.filter(([op]: [string]) => op.startsWith('memory.learn') || op === 'memory.sortUndo')).toEqual([]);
 };
+
+test('the displayed retry time updates once after each deadline', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 0, 1, 12));
+  const root = createRoot(body);
+  const link = studioLink();
+  const operations = createHostMemoryPageOperations(() => link as any, createBotEnablement);
+  const times = [1, 2, 2].map(minutes => Date.now() + minutes * 60_000);
+  const readStatus = vi.fn(async () => ({ enabled: true, limitWait: { count: 1, retryAt: times.shift() } }));
+  try {
+    root.render(<MemoryOrganizer host={{}} operations={{ ...operations, readStatus }} remote
+      t={(key, params) => String(params?.at ?? key)} />);
+    await vi.waitFor(() => expect(body.textContent).toContain('12:01'));
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(readStatus).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.waitFor(() => expect(body.textContent).toContain('12:02'));
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(readStatus).toHaveBeenCalledTimes(3);
+  } finally {
+    root.unmount();
+    vi.useRealTimers();
+  }
+});
 
 test('partial usage limits show the wait and allow retry', async () => {
   const link = studioLink({ waiting: true });

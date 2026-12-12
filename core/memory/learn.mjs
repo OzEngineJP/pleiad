@@ -1561,10 +1561,11 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const due = previousDue(at, time);
     const floor = Math.max(state.lastRunAt || 0, floorOf(prefs));
     const overdue = !floor || floor < due;
-    const waits = Object.values(state.status.groupLimits ?? {}).sort((a, b) => a.retryAt - b.retryAt);
+    const limits = state.status.groupLimits ?? {};
+    const groups = Object.keys(limits).length ? (await resolvePayers(prefs.learnBots, prefs))?.groups : null;
+    const waits = [...(groups?.keys() ?? [])].map(key => limits[key]).filter(Boolean).sort((a, b) => a.retryAt - b.retryAt);
     // 全組が待っている場合だけ、整理全体の失敗としても返す。
-    const groups = waits.length ? (await resolvePayers(prefs.learnBots, prefs))?.groups : null;
-    const failure = state.status.failure ?? (groups?.size && [...groups.keys()].every(key => state.status.groupLimits[key]) ? waits[0] : null);
+    const failure = state.status.failure ?? (groups?.size && waits.length === groups.size ? waits[0] : null);
     const halted = state.status.halted ?? null;
     const nextAt = !enabled || halted ? null
       : overdue ? Math.max(at, failure?.retryAt ?? 0)
