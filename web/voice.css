@@ -62,7 +62,7 @@
 .vc-spk .a1{opacity:clamp(.25,calc(var(--vc-olv,0) * 6),1)}
 .vc-spk .a2{opacity:clamp(.12,calc(var(--vc-olv,0) * 6 - 1),1)}
 .vc-spk .a3{opacity:clamp(.06,calc(var(--vc-olv,0) * 6 - 2.2),1)}
-/* 通話の状態の一行（権限なし・キーなし・上限・つながりの切れ・始められない・声が聞こえず終了。承認済み 2026-10-07）。入力欄の下。面（--surface-2）と ×。
+/* 通話の状態の一行（権限なし・上限・つながりの切れ・始められない・声が聞こえず終了。承認済み 2026-10-07）。入力欄の下。面（--surface-2）と ×。
    出入りは高さごと（出る 180ms・畳む 240ms。畳むときは visibility を 240ms 遅らせて中身を見せたまま畳む）。消える条件は web/voice/notices.mjs */
 .vc-notew{display:grid;grid-template-rows:0fr;visibility:hidden;transition:grid-template-rows var(--dur) var(--ease-out),visibility 0s var(--dur)}
 .vc-notew.on{grid-template-rows:1fr;visibility:visible;transition:grid-template-rows var(--dur) var(--ease-out),visibility 0s}
@@ -200,8 +200,6 @@
 /* 設定 › 通話（web/voice/settings.mjs）。面は .nf-card（--surface-1）に載せる（入力欄は --surface-paper で、面の上で見える） */
 #voicePanel .nf-card{padding-block:4px 14px;margin:0}
 #voicePanel .nf-card .mp-row{margin-top:10px}
-#voicePanel .nf-card .mp-keyrow,#voicePanel .nf-card .rt-key-form{margin-top:10px}
-#voicePanel .nf-card .mp-keyrow input{min-width:0;padding:10px 14px;border-radius:var(--r-pill);background:var(--surface-paper);color:var(--ink)}
 #voicePanel .setting-row-actions input:not([type=radio]){width:220px;max-width:100%;min-width:0;padding:8px 12px;border-radius:var(--r-s);background:var(--surface-paper);box-shadow:inset 0 0 0 1px var(--line-strong);color:var(--ink)}
 #voicePanel select{border:0;padding:8px 12px;border-radius:var(--r-pill);background:var(--surface-paper);color:var(--ink);max-width:100%}
 #voicePanel .mp-check{display:flex;align-items:center;gap:6px;margin-top:10px}

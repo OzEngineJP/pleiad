@@ -1506,7 +1506,7 @@
     },
     "apiKeys": {
       "list": {
-        "summary": "Return the state of the API keys in Settings › Secrets and variables (each registered key's name, provider, check result and where it is used, plus the keys chosen for voice calls and automatic delegate selection). Never returns key values."
+        "summary": "Return the state of the API keys in Settings › Secrets and variables (each registered key's name, provider, check result and where it is used, plus the keys chosen for automatic delegate selection). Never returns key values."
       },
       "check": {
         "summary": "Send a registered key to its own provider to see whether it is accepted, and record the result (free; separate from a connection check).",
@@ -1515,7 +1515,7 @@
     },
     "voice": {
       "status": {
-        "summary": "Return the call mode state (whether an OpenRouter key is registered, today's call length and usage, and the current settings). The key itself is never returned."
+        "summary": "Return today’s call duration, active call count and current call settings."
       }
     },
     "call": {
@@ -2521,7 +2521,7 @@
     "account": "Default connection per agent for new chats (a registered account; human only)",
     "locale": "Display language (auto follows the OS).",
     "plus": "Shown-once state for Pleiad Plus screens (dismissed notices).",
-    "voice": "Call mode settings (speech-to-text and text-to-speech models and voice, and language). Only the fields you pass are overlaid; a null field returns to its default. Call length limits, turn hold, barge-in and echo cancellation are fixed by the product and cannot be changed here. The OpenRouter key is not handled here.",
+    "voice": "Call mode settings (speech-to-text and text-to-speech models and voice, and language). Only the fields you pass are overlaid; a null field returns to its default. Call length limits, turn hold, barge-in and echo cancellation are fixed by the product and cannot be changed here.",
     "shellTool": "The shell tool each agent uses. Per agent id, native (the agent's own) or ply (only Pleiad's pleiad_shell, with the agent's own shell tool turned off). Agents that can turn theirs off have the nativeShellOff capability.",
     "backend": "The default agent for new conversations.",
     "memoryLearnBackend": "[Earlier global setting; no longer read] The agent for automatic memory organization is set per bot with memory.backend of bots.update.",

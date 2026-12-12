@@ -68,17 +68,14 @@ export function tagBotNames(text, names) {
 /**
  * @param {object} d
  * @param {{ get: (channelId: string) => ({ peers: { id: string, uid: string|null }[] }|null) }} d.rooms  core/call/room.mjs の部屋
- * @param {(target: object, workspace?: () => Promise<string|null>) => Promise<object|null>} d.getEndpoint
- * @param {(ep: object|null) => string|null} d.identityOf
- * @param {(ep: object|null) => object|null} d.configOf
  * @param {() => Promise<object>} d.getPrefs
  * @param {() => string} d.uiLang
  * @param {(lng: string) => { code: string, table: string, log: string, shareOn: string, shareOff: string }} d.phrases
  * @param {object} d.usage  core/voice/usage.mjs
- * @param {Map<object, object>} d.sockets  host.mjs の接続の表（キーの変更で切るため。member を入れる）
+ * @param {Map<object, object>} d.sockets  host.mjs の接続の表（member を入れる）
  * @param {() => Promise<{ id: string, name: string }[]>} d.listBots  ホストの bot の一覧（オーナーの権限。話した人の身分を通さない）
  */
-export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getPrefs, uiLang, phrases, usage, sockets, listBots, onEnded = null, log = () => {}, now = Date.now, clients = {} }) {
+export function createCallVoice({ rooms, getPrefs, uiLang, phrases, usage, sockets, listBots, onEnded = null, log = () => {}, now = Date.now, clients = {} }) {
   /** channelId → 部屋の声 */
   const voices = new Map();
 
@@ -101,11 +98,13 @@ export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getP
 
   const everyone = (v, o) => { for (const m of v.members) if (!m.spkMuted) sendJson(m.ws, o); };
 
-  /** 部屋に 1 つの読み上げ。最初の bot の返事で作る（送り先は最初に入った人の hello で引いたもの。払う先はどれもチャンネルの作業場所） */
+  /** 部屋に 1 つの読み上げ。参加時に準備する */
   function ensureSpeaker(v) {
     if (v.speaker || !v.env) return v.speaker;
-    const { settings, config, lng } = v.env;
-    const tts = clients.tts ?? createTtsClient({ config, model: settings.ttsModel, voice: settings.ttsVoice, now, log });
+    const { settings, lng } = v.env;
+    const tts = clients.tts ?? createTtsClient({ config: clients, language: languageOf(settings, lng),
+      onStatus: event => everyone(v, { t: 'tts-status', ...event }), model: settings.ttsModel, voice: settings.ttsVoice, now, log });
+    tts.warmup?.();
     v.rate = tts.sampleRate ?? TTS_SAMPLE_RATE;
     v.speaker = createSpeaker({
       tts, log,
@@ -122,7 +121,6 @@ export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getP
         end: (id, info) => { spoke(v, id); everyone(v, { t: 'seg.end', id, ...info }); },
         fail: (id, reason) => { v.bytes.delete(id); everyone(v, { t: 'seg.fail', id, reason }); },
       },
-      onMetric: (m) => { usage.add({ ttsChars: m.chars }).catch(() => {}); },
     });
     v.reader = createReplyReader({ say: (text, info) => say(v, text, info), phrases: phrases(lng) });
     return v.speaker;
@@ -223,13 +221,7 @@ export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getP
     if (!seat || (seat.uid ?? null) !== (member.uid ?? null)) { sendJson(member.ws, { t: 'error', code: 'call-not-joined', fatal: true }); close(member.ws); return; }
     member.target = { kind: 'call', channelId };
     const settings = normalizeVoiceSettings((await getPrefs()).voice);
-    const ep = await getEndpoint(member.target, member.workspace);
     if (member.closed) return;
-    member.endpointIdentity = identityOf(ep);
-    const exhausted = ep?.kind === 'plus' && ep.creditBlocked?.();
-    if (exhausted) { sendJson(member.ws, { t: 'error', code: 'credit_exhausted', resetAt: ep.credit?.().resetAt ?? null, fatal: true }); close(member.ws); return; }
-    const config = configOf(ep);
-    if (!config && !clients.tts) { sendJson(member.ws, { t: 'error', code: 'no-key', fatal: true }); close(member.ws); return; }
     if (!clients.stt) { sendJson(member.ws, { t: 'error', code: 'start', fatal: true }); close(member.ws); return; }
     const lng = uiLang();
     const language = languageOf(settings, lng);
@@ -239,13 +231,14 @@ export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getP
     member.peer = peer;
     const v = voiceOf(channelId);
     if (!v.env) {
-      v.env = { settings, config, lng };
+      v.env = { settings, lng };
       v.todayAtStart = (await usage.today()).callSeconds;
       if (v.todayAtStart >= DAILY_LIMIT_MINUTES * 60) v.limited = 'daily';
     }
     v.members.add(member);
     member.started = true;
     sendJson(member.ws, { t: 'ready', rate: v.rate, limits: { callMinutes: CALL_LIMIT_MINUTES, dailyMinutes: DAILY_LIMIT_MINUTES }, ...(v.limited ? { limited: v.limited } : {}) });
+    ensureSpeaker(v);
     log('voice.call_start', { members: v.members.size });
   }
 
@@ -259,12 +252,11 @@ export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getP
     *watchers() { for (const v of voices.values()) if (v.threadId && v.members.size) yield v; },
 
     /** /voice-ws?mode=call の接続。uid はホストが接続から決めた人、invoke はその人の身分で操作を呼ぶ口 */
-    connect(ws, { uid = null, invoke = null, workspace } = {}) {
+    connect(ws, { uid = null, invoke = null } = {}) {
       const member = {
-        ws, uid, invoke, workspace, target: null, channelId: null, peer: null, stt: null,
-        started: false, closed: false, muted: false, spkMuted: false, endpointIdentity: null,
+        ws, uid, invoke, target: null, channelId: null, peer: null, stt: null,
+        started: false, closed: false, muted: false, spkMuted: false,
         get active() { return this.started && !this.closed; },
-        get connectionWorkspace() { return workspace; },
         close() {
           if (member.closed) return;
           member.closed = true;

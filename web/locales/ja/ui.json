@@ -570,7 +570,7 @@
         "rebindConfirm": "この PC の鍵を作り直します。自分の中継サーバーでつないだ端末は、ペアリングし直しになります。",
         "rebindYes": "作り直す",
         "hostLimit": "このアカウントの上限に達しています",
-        "autoNotice": "委譲先の自動選択と音声通話に Pleiad Plus を使います",
+        "autoNotice": "委譲先の自動選択に Pleiad Plus を使います",
         "syncSwitch": "設定と Pleiad の skill を同期する",
         "syncWhat": "同期するもの",
         "syncWhatItem": {
@@ -4483,8 +4483,8 @@
     "howToFix": "直し方",
     "deferred": {
       "title": "API キーの移行を保留しています",
-      "locked": "暗号化された古いキーを、この起動では読めません。暗号化できる起動（Pleiad デスクトップ）で開くと移行されます。それまでは、通話・委譲・接続先は今までのキーのまま使えます。",
-      "other": "古いキーの置き場を読めないため、移行を保留しています。それまでは、通話・委譲・接続先は今までのキーのまま使えます。"
+      "locked": "暗号化された古いキーを、この起動では読めません。暗号化できる起動（Pleiad デスクトップ）で開くと移行されます。それまでは、委譲・接続先は今までのキーのまま使えます。",
+      "other": "古いキーの置き場を読めないため、移行を保留しています。それまでは、委譲・接続先は今までのキーのまま使えます。"
     },
     "deferredInUse": "移行を保留中のため、今までのキーのまま使っています（設定 › 秘密情報と変数）",
     "deferredShort": "移行を保留中です（設定 › 秘密情報と変数）",
@@ -4549,7 +4549,6 @@
       "none": "どこにも使われていません",
       "aria": "{{name}} を使っている所",
       "endpoint": "{{agent}} の接続先「{{name}}」",
-      "voice": "通話",
       "judge": "委譲先の自動選択",
       "computer": "wait_until の問い",
       "more": "ほか {{count}} か所",
@@ -4558,7 +4557,6 @@
     },
     "effect": {
       "endpoint": "選んでいる会話は選び直しが必要になります",
-      "voice": "通話は使えなくなります",
       "computer": "wait_until の問いは使われず、画面の差分だけで待ちます",
       "judge": "委譲先の自動選択では使われなくなります"
     },
@@ -4601,13 +4599,6 @@
       "note": "選ばなかったキーは削除し、使っている所は残すキーに切り替えます。",
       "merged": "{{name}} のキーを 1 つにまとめました"
     },
-    "voice": {
-      "note": "通話中に読み上げる文章は、選んだ送り先（Pleiad Plus または OpenRouter と、選んだモデルの提供元）へ送られます。声の聞き取りはこの PC の中で行い、音声は送りません。",
-      "selectLabel": "通話に使うキー",
-      "chosen": "OpenRouter のキーを通話に使います。",
-      "unchosen": "通話にキーを使わないようにしました。",
-      "registered": "OpenRouter のキーを登録し、通話に使います。"
-    },
     "computer": {
       "title": "wait_until の問いに使うキー",
       "note": "wait_until に問いを付けたとき、撮った画面が OpenRouter（Perplexity）へ送られます。Pleiad Plus を選んだときは、Pleiad Plus のサーバーを通ります",
@@ -4639,7 +4630,7 @@
       "ownAria": "別のキー",
       "ownCaption": "秘密情報と変数に別のキーとして登録されます。",
       "keyRequired": "別のキーを入力してください",
-      "registersOpenrouter": "秘密情報と変数に登録され、通話や委譲でも選べます。",
+      "registersOpenrouter": "秘密情報と変数に登録され、委譲でも選べます。",
       "registersNamed": "接続先の名前で秘密情報と変数に登録されます。"
     }
   },
@@ -5577,7 +5568,6 @@
       "denied": "マイクが許可されていません ·",
       "noDevice": "マイクが見つかりません ·",
       "busy": "マイクを使えません（ほかのアプリが使用中） ·",
-      "nokey": "通話には OpenRouter のキーが要ります ·",
       "dailyLimit": "今日の通話の上限に達しました ·",
       "callLimit": "通話の長さの上限に達したので終えました ·",
       "idle": "声が聞こえないまま長く経ったので通話を終えました",
@@ -5586,6 +5576,7 @@
       "sttMissing": "聞き取れなかった部分があります · もう一度話してください",
       "sttRepeat": "続けて {{n}} 回、聞き取れませんでした",
       "sttRepeatHint": "マイクの向きや音量、つながりを確かめてください。",
+      "ttsDownloading": "読み上げのモデルを取り込んでいます · {{percent}}%（初回だけ）",
       "sttDownloading": "聞き取りのモデルを取り込んでいます · {{percent}}%（初回だけ）",
       "sttUnavailable": "聞き取りのモデルを使えません",
       "close": "閉じる",
@@ -5595,9 +5586,7 @@
       "sentOnLeave": "通話を終えたとき、まとめ待ちだった言葉を、話していた会話へ送りました",
       "start": "通話を始められませんでした ·",
       "startTimeout": "通話の準備が整いませんでした",
-      "appUpdate": "このスマホの Pleiad アプリは古いため通話できません ·",
-      "plusLimit": "今月の Pleiad Plus の上限に達したため、通話を始められません。",
-      "plusAccount": "このアカウントでは公式の中継を使えません"
+      "appUpdate": "このスマホの Pleiad アプリは古いため通話できません ·"
     },
     "settings": {
       "loadFailed": "読み込めませんでした: {{error}}",
@@ -5606,13 +5595,11 @@
       "failed": "保存できませんでした: {{error}}",
       "callPages": "終わった通話をページに残す",
       "callPagesHint": "チャンネルの通話が終わったら、書き起こしを「この PC › 通話の記録」のページに残します",
-      "key": {
-        "title": "通話に使うキー"
-      },
       "models": {
-        "tts": "読み上げモデル",
+        "tts": "読み上げ · Supertonic 3 · BigScience OpenRAIL-M",
+        "restrictions": "利用制限（Attachment A）",
         "voice": "声",
-        "language": "聞き取りの言語",
+        "language": "聞き取りと読み上げの言語",
         "auto": "自動（画面の言語）",
         "ja": "日本語",
         "en": "英語"

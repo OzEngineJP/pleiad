@@ -2,11 +2,11 @@
 //   頭の通話ボタン → 準備中 → 聞いています → 声（偽のマイク）→ 途中の文字が吹き出しに出る → まとめ待ち（残りの線・［いま送る］［取り消す］）→ 1 通で送る → 返事 → 読んでいる場所の下線が伸びる →
 //   止める（ここで止めました · 続きを読む）→ ミュート → 終える。さらに、取り消す・送信待ち（時計と［取り消す］）・差し込み待ち → AI に渡しました（承認済み 2026-10-07）。
 //   待っている間の声（受け取りの一言・待ちの実況）と、通話を終えたときのまとめ待ち（［切る］・会話を移る）。
-//   Chats の会話（スレッドに通話は無い。チャンネルの通話は、入ると書き起こし・bot の声）。権限なし・キーなしの一行。ライト・ダーク・1280・360。
-//   失敗の知らせ（承認済み 2026-10-07）: 聞き取れなかった行（会話の末尾 → 話し始めて畳む・続けて N 回・通話を終えて消える）・読み上げの失敗（返事の下）・通話の状態の一行（× ・キーを入れると消える・会話を移ると消える）。
+//   Chats の会話（スレッドに通話は無い。チャンネルの通話は、入ると書き起こし・bot の声）。権限なしの一行・キーなしの通話。ライト・ダーク・1280・360。
+//   失敗の知らせ（承認済み 2026-10-07）: 聞き取れなかった行（会話の末尾 → 話し始めて畳む・続けて N 回・通話を終えて消える）・読み上げの失敗（返事の下）・通話の状態の一行（× ・会話を移ると消える）。
 // 実行: node tests/browser/voice-call.mjs   （playwright-core は playwright-cli 同梱のものを使う。環境変数 PW_CORE・PW_CHROMIUM で替えられる）
 //   VOICE_SHOTS=<ディレクトリ> を渡すと、場面ごとに撮る（temporary/screenshots/voice-call-<場面>.png）。
-// 本物のサーバー（fake バックエンド・一時のデータ置き場・別ポート）と偽の OpenRouter（読み上げだけ。tests/lib/fake-openrouter.mjs）を立て、聞き取りは
+// 本物のサーバー（fake バックエンド・一時のデータ置き場・別ポート）と読み上げの代役（tests/lib/fake-openrouter.mjs）を立て、聞き取りは
 // モデルを使わない偽の子（tests/lib/fake-stt-runner.mjs。返す字は PLEIAD_STT_REPLY_FILE のファイルで場面ごとに替える）に任せ、Chromium の
 // --use-fake-device-for-media-stream・--use-file-for-fake-audio-capture（声のような音の WAV）・--use-fake-ui-for-media-stream で動かす。実データには触れず、本物の OpenRouter へは送らない。
 import fs from 'node:fs';
@@ -136,10 +136,9 @@ async function newPage({ width = 1280, height = 820, scheme = 'light', reduced =
 }
 
 try {
-  // ---- 準備: fake のログイン・キー・設定
+  // ---- 準備: fake のログイン・設定
   await admin.cmd('authLogin', { backend: 'fake' }).catch(() => {});
   await admin.cmd('completeSetup', { backend: 'fake' });
-  await admin.cmd('setVoiceKey', { key: KEY });
 
   // ===== Chats の会話 =====
   {
@@ -479,26 +478,10 @@ try {
     await sleep(400);
   }
   {
-    // 通話の状態（キーなし）: 入力欄の下の 1 行に × 。キーを入れる（設定が変わる）と消える。もう一度出して × で閉じる
-    await admin.cmd('deleteVoiceKey', {});
     const { page, context } = await newPage();
     await page.locator(CHAT_CALL).click();
-    await until(async () => await noteShown(page), 'no key note', 15000);
-    await sleep(350);
-    const missingKeyNotice = page.locator('#composer .vc-note');
-    check((await missingKeyNotice.innerText()).includes('OpenRouter のキーが要ります') && await missingKeyNotice.getByRole('button', { name: '設定を開く' }).isVisible() && await missingKeyNotice.getByRole('button', { name: '閉じる' }).isVisible(), 'キーなし: 入力欄の下の一行に［設定を開く］と ×');
-    check(await page.locator('#thread .vc-ghost').count() === 0, 'キーなし: 会話には何も足さない');
-    await shot(page, 'chat-note-nokey-1280-light');
-    await admin.cmd('setVoiceKey', { key: KEY });
-    await until(async () => (await noteShown(page)) === 0, 'note cleared by key', 6000);
-    check(true, 'キーを登録する（設定が変わる）と、キーなしの一行は消える');
-    await admin.cmd('deleteVoiceKey', {});
-    await page.locator(CHAT_CALL).click();
-    await until(async () => await noteShown(page), 'no key note again', 15000);
-    await page.locator('#composer .vc-note').getByRole('button', { name: '閉じる' }).click();
-    await until(async () => (await noteShown(page)) === 0, 'note closed by x', 3000);
-    check((await page.locator('#composer .vc-notew').getAttribute('aria-hidden')) === 'true', '× で一行が閉じる（読み上げの対象からも外れる）');
-    await admin.cmd('setVoiceKey', { key: KEY });
+    await page.waitForSelector('main[data-vc-call]');
+    check(true, 'キーなしで通話が始まる');
     await context.close();
     await sleep(400);
   }
@@ -552,7 +535,7 @@ try {
     check(await page.locator('#voicePanel').isVisible(), '「設定を開く」で設定 › 通話が開く');
     await page.waitForSelector('#voicePanel .nf-card', { timeout: 8000 }).catch(async (e) => { console.error(await page.locator('#voicePanel').innerHTML()); throw e; });
     const voicePanelText = await page.locator('#voicePanel').innerText();
-    check((await page.locator('#voicePanel [role=radiogroup]').first().getAttribute('aria-label')) === UI_JA.voice.settings.key.title && voicePanelText.includes(UI_JA.apiKeys.status.registered), '設定 › 通話: キーは登録済みと出る（キーそのものは出ない）');
+    check(voicePanelText.includes('Supertonic 3') && voicePanelText.includes('OpenRAIL-M'), '設定 › 通話にモデルと利用条件が出る');
     check(!(await page.locator('#voicePanel').innerHTML()).includes(KEY), '設定 › 通話の DOM にキーが無い');
     await shot(page, 'settings-voice-1280-light');
     // 固定した動きを説明する一言（.vc-nextcall）は、設定の項目ではないので数えない

@@ -60,7 +60,7 @@ const SUITES = [
   './unit/plus-billing-passthrough.mjs',
   // Plus のモデルの口の一時的な失敗（429・502・503）を中継がやり直す（core/backends/pleiad-agent-retry.mjs）
   './unit/pleiad-agent-retry.mjs',
-  // Plus の操作（plus.status・voice.status・delegation.routing）: agent には uid・メールを出さない
+  // Plus の操作（plus.status・delegation.routing）: agent には uid・メールを出さない
   './unit/plus-ops-identity.mjs',
   // 設定 › Pleiad Plus（web/plus-settings-source.mjs と React の設定ページ）: 状態ごとの行とボタン・メニューの出し入れ（DOM の代役）
   './unit/plus-settings.mjs',
@@ -612,7 +612,7 @@ const SUITES = [
   './unit/server-api-keys.mjs',
   // 仮想のキー「Pleiad Plus」: 選べる使い道・useEndpoint の表・秘密に書かない・ログインの自動選択・credit_exhausted
   './unit/api-keys-plus.mjs',
-  // 組織の作業場所の仮想のキー「Pleiad Plus」: judge・computer・voice は券で /v2/proxy、個人は /v1 のまま、失敗は個人へ落とさない
+  // 組織の作業場所の仮想のキー「Pleiad Plus」: judge・computer は券で /v2/proxy、個人は /v1 のまま、失敗は個人へ落とさない
   './unit/api-keys-plus-workspace.mjs',
   './unit/plus-billing-unavailable.mjs',
   // 設定 › 委譲「委譲先の自動選択に使うキー」が返す形（via・hasKey・keyRef・plus の状態。値・トークンは出さない）
@@ -1707,13 +1707,11 @@ const SUITES = [
   './unit/voice-core.mjs',
   // 読み上げる文の切り出し: 文の切れ目・1 文目は読点で早く・コード/表/ログは読まず言い添える・1 ターンの上限・差分を 1 字ずつ入れても同じ
   './unit/voice-reply-reader.mjs',
-  // OpenRouter の呼び出し（偽の HTTP。聞き取りは PC の中なので読み上げだけ）: やり直し・429・順番・キーを文・ログへ出さない・TTS の検査（mp3・違うレートは 1 バイトも流さない）と奇数バイト
-  './unit/voice-openrouter.mjs',
   // 聞き取り（PC の中。core/voice/stt-local.mjs・model-download.mjs）: 取得は届かない時間で止める・大きさだけ見る・通話の始まりで試し直す・止めた読みは推論しない
   './unit/stt-local.mjs',
   // 通話 1 本: hello・ready・限度（1 日・1 回・声が無いまま）・音声フレームから確定まで・エージェントの出来事から読み上げ・ミュート・止める・遅延の内訳
   './unit/voice-session.mjs',
-  // サーバー越し: キーは human-only・画面へ返さない・/voice-ws の認可・偽の OpenRouter とつないで一巡・ホストの設定（settings.set の voice）・使用量
+  // サーバー越し: キーは human-only・画面へ返さない・/voice-ws の認可・聞き取りと読み上げの代役で一巡・ホストの設定（settings.set の voice）・使用量
   './unit/server-voice.mjs',
   // チャンネルの通話の声（C4）: 2 人の書き起こしを話した人の身分でスレッドへ・bot の声は 1 回だけ合成して全員へ・上限は bot の声だけ・出た・終わり・共有の印・部屋の知らせ
   './unit/call-voice.mjs',
@@ -1726,8 +1724,8 @@ const SUITES = [
   './unit/voice-turns.mjs',
   // 待っている間の声: 受け取りの一言（1.5 秒・返事が先なら言わない・渡っていなければ言わない）・待ちの実況（無音・間隔・回数・種類）・割り込み・音声のキャッシュ・設定
   './unit/voice-wait.mjs',
-  // 仮想のキー Pleiad Plus の通話: 書き起こし・読み上げに ID トークン・トークンの更新で切らない・credit_exhausted・rate_limited（偽の Plus）
-  './unit/voice-plus.mjs',
+  // Supertonic 3 の話者・再生レート・中断・失敗・再生順
+  './unit/voice-tts.mjs',
   // 公開リファレンス（site/docs）: 利用者に見える機能（コードから作る一覧）と載せるページの対応表・手書きの断片の有無
   './unit/docs-coverage.mjs',
 ];

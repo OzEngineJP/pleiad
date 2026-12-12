@@ -66,7 +66,6 @@ try {
   admin = await open({ port: server.port, token: server.token });
   await admin.cmd('authLogin', { backend: 'fake' }).catch(() => {});
   await admin.cmd('completeSetup', { backend: 'fake' });
-  await admin.cmd('setVoiceKey', { key: KEY });
   const { sessionId } = await admin.cmd('newSession', { backend: 'fake', cwd: scratch });
   const mark = admin.mark();
   await admin.cmd('setRemoteSettings', { relayUrl: `http://127.0.0.1:${relayPort}`, enrollSecret: secret, enabled: true, hostName: 'PC' });

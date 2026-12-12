@@ -359,7 +359,7 @@ export const settings = [
       if (v !== null && current.computerUse && same(computerUsePrefs(current), v)) return;
       await ctx.writes.pref('computerUse', v);
     } }),
-  // 通話モード（設定 › 通話。docs/specs/web.md）。渡した項目だけを重ねる。OpenRouter のキーは human-only の別の口（setVoiceKey）で、ここには出ない。
+  // 通話モード（設定 › 通話。docs/specs/web.md）。渡した項目だけを重ねる。
   // 1 回・1 日の上限、話の区切り、割り込み、待っている間の声、マイクの処理は製品の中で決めた値。設定としては残さない
   defineSetting({ key: 'voice', sync: false, summary: S('voice'), risk: 'write', riskReason: `Models, voice and language for the call mode. ${PICK_ABOUT}`,
     riskExamples: [

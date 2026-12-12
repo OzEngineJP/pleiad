@@ -1,3 +1,4 @@
+import { generate } from '../lib/fake-tts-runner.mjs';
 // チャンネルの通話の声（core/voice/call-voice.mjs。C4）: 2 人の端末の声を偽の聞き取り（PC の中のモデルの身代わり）で書き起こし、話した人の身分でスレッドへ書く・
 // 呼ばれた bot の返事は部屋に 1 回だけ合成して全員へ流す・上限は bot が話した音の長さだけで数える・部屋の出来事（出た・終わり・共有）。
 // 部屋の知らせ（core/call/room.mjs の onChange）と、bot の名前に @ を付ける tagBotNames も。
@@ -11,7 +12,6 @@ import { startFakeOpenRouter, toneFrame } from '../lib/fake-openrouter.mjs';
 export const name = 'call-voice';
 export const title = 'チャンネルの通話の声: 2 人の書き起こしを話した人の身分でスレッドへ・bot の声は 1 回だけ合成して全員へ・上限は bot の声だけで数える・出た・終わり・共有の印・@ の付け方・部屋の知らせ';
 
-const KEY = 'sk-or-v1-0123456789abcdef0123456789abcdef';
 const CH = 'c_call';
 // wait: 偽の聞き取り・読み上げの非同期の結果を待つ（出来事の口が無いので、条件を短い間隔で見る）
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -59,14 +59,11 @@ export default async function (t) {
   let todayCall = 0;
   const usage = { add: async (d) => { adds.push(d); }, today: async () => ({ callSeconds: todayCall, ttsChars: 0 }) };
   const phrases = () => ({ code: 'コード', table: '表', log: 'ログ', shareOn: '画面の共有を始めました', shareOff: '画面の共有を終えました' });
-  // 聞き取りの身代わり: spoken をそのまま返す（偽の OpenRouter は読み上げだけ受ける）
+  // 聞き取りの身代わり: spoken をそのまま返す（試験用の合成器 は読み上げだけ受ける）
   let sttCalls = 0;
   const stt = { model: 'cohere-transcribe-2-nano-int4', transcribe: async () => { sttCalls++; return { text: spoken, model: 'cohere-transcribe-2-nano-int4', tookMs: 1 }; } };
   const make = (clients = {}) => createCallVoice({
-    rooms, clients: { stt, ...clients }, usage, phrases, sockets: new Map(), uiLang: () => 'ja', getPrefs: async () => ({}),
-    getEndpoint: async () => ({ kind: 'openrouter', key: KEY, baseUrl: api.url }),
-    identityOf: (ep) => `openrouter:${ep?.key ?? ''}`,
-    configOf: (ep) => (ep ? { baseUrl: ep.baseUrl, kind: 'openrouter', apiKey: ep.key } : null),
+    rooms, clients: { stt, generate: (...args) => generate(...args, api.url), ...clients }, usage, phrases, sockets: new Map(), uiLang: () => 'ja', getPrefs: async () => ({}),
     listBots,
   });
   const ready = (ws) => waitFor(() => ws.json.some((m) => m.t === 'ready' || m.t === 'error'));
@@ -85,7 +82,10 @@ export default async function (t) {
 
   try {
     // ---- 入る: 部屋の席（call.join の id）と人（uid）が合う接続だけ
-    const cv = make();
+    let prepared = 0;
+    const run = (...args) => generate(...args, api.url);
+    run.prepare = async () => { prepared++; throw new Error('offline'); };
+    const cv = make({ generate: run });
     const a = fakeWs(), b = fakeWs(), intruder = fakeWs(), lost = fakeWs();
     cv.connect(a, { uid: 'ua', invoke: invokeFor('ua') });
     cv.connect(b, { uid: 'ub', invoke: invokeFor('ub') });
@@ -96,6 +96,7 @@ export default async function (t) {
     intruder.hello({ kind: 'call', channelId: CH, peer: 'pa' });
     lost.hello({ kind: 'call', channelId: CH, peer: 'no-such-seat' });
     await Promise.all([ready(a), ready(b), ready(intruder), ready(lost)]);
+    t.ok('同じ部屋で初回参加時だけ準備し、失敗しても通話できる', prepared === 1);
     const ra = a.json.find((m) => m.t === 'ready');
     t.ok('入る: 2 人とも ready（再生レート 24000・上限は 1 回 30 分・1 日 120 分）',
       ra?.rate === 24000 && ra.limits.callMinutes === CALL_LIMIT_MINUTES && ra.limits.dailyMinutes === DAILY_LIMIT_MINUTES && !('limited' in ra) && b.json.some((m) => m.t === 'ready'));
@@ -118,8 +119,8 @@ export default async function (t) {
     botTurn(w, '了解です。');
     await waitFor(() => a.json.some((m) => m.t === 'seg.end') && b.json.some((m) => m.t === 'seg.end'));
     await waitFor(() => a.json.some((m) => m.t === 'turn.end') && b.json.some((m) => m.t === 'turn.end'));
-    t.ok('bot の声: 聞く人が 2 人でも合成は 1 回（偽の OpenRouter への読み上げの要求が 1 つ）',
-      api.records.tts.length - tts0 === 1 && api.records.tts.at(-1).input === '了解です。' && api.records.tts.at(-1).auth === `Bearer ${KEY}`, JSON.stringify(api.records.tts.map((r) => r.input)));
+    t.ok('bot の声: 聞く人が 2 人でも合成は 1 回（試験用の合成器 への読み上げの要求が 1 つ）',
+      api.records.tts.length - tts0 === 1 && api.records.tts.at(-1).input === '了解です。' && api.records.tts.at(-1).auth === '', JSON.stringify(api.records.tts.map((r) => r.input)));
     const ida = a.audio.filter((x) => x[0] === BINARY_AUDIO).map((x) => x.readUInt32LE(1));
     const idb = b.audio.filter((x) => x[0] === BINARY_AUDIO).map((x) => x.readUInt32LE(1));
     t.ok('bot の声: 2 人に同じ文の id・同じ長さの音が届く（[1][id][PCM]）', ida.length > 0 && JSON.stringify(ida) === JSON.stringify(idb) && pcmOf(a) === pcmOf(b) && pcmOf(a) > 0);

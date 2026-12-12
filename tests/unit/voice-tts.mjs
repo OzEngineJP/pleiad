@@ -1,0 +1,78 @@
+import { createSpeaker } from '../../core/voice/speaker.mjs';
+import { createTtsClient } from '../../core/voice/tts.mjs';
+import { VoiceHttpError } from '../../core/voice/openrouter.mjs';
+import { TTS_VOICES } from '../../core/voice/settings.mjs';
+
+export const name = 'voice-tts';
+export const title = 'Supertonic 3 の話者・標本化レート・中断・失敗・記録';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitFor(fn, ms = 3000) { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await sleep(10); } return fn(); }
+
+export default async function (t) {
+  const samples = new Float32Array(44100).fill(0.25);
+  const log = [], calls = [], chunks = [];
+  const generate = async request => {
+    calls.push(request);
+    return { samples, sampleRate: 44100 };
+  };
+  for (const voice of TTS_VOICES) {
+    const client = createTtsClient({ config: { generate }, voice, log: (...args) => log.push(args) });
+    const result = await client.synthesize('こんにちは', { onChunk: c => chunks.push(c) });
+    t.ok('1 秒の 44.1 kHz を 24 kHz に変換する ' + voice, result.audioMs === 1000 && result.bytes === 48000
+      && Buffer.from(chunks.at(-1)).readInt16LE(0) === 8192 && result.firstChunkMs >= 0);
+  }
+  t.ok('10 人の声は voice.bin の順で指定する', calls.length === 10 && calls.every(({ generationConfig: c }, i) => c.sid === i && c.extra.lang === 'ja'));
+  t.ok('記録は本文を含まず、長さと最初の音までの時間を残す', log.length === 10 && log.every(([event, m]) =>
+    event === 'voice.tts.request' && m.chars === 5 && m.firstChunkMs >= 0 && m.audioMs === 1000) && !JSON.stringify(log).includes('こんにちは'));
+
+  const run = (generate, signal, onChunk) => createTtsClient({ config: { generate } }).synthesize('声', { signal, onChunk }).catch(e => e);
+  const wrong = await run(async () => ({ samples, sampleRate: 16000 }));
+  t.ok('違うレートで鳴らさない', wrong instanceof VoiceHttpError && wrong.kind === 'permanent' && !wrong.partial);
+  const stop = new AbortController();
+  const pending = run(() => new Promise(() => {}), stop.signal);
+  stop.abort();
+  const aborted = await pending;
+  t.ok('合成の完了を待たず中断できる', aborted instanceof VoiceHttpError && aborted.kind === 'transient' && !aborted.partial);
+  const mid = new AbortController();
+  const partial = await run(generate, mid.signal, () => mid.abort());
+  t.ok('出力中に切れたときは partial', partial.kind === 'transient' && partial.partial);
+
+  // ---- Speaker（順番待ち・並行・中断・失敗）
+  {
+    const sent = [];
+    const make = (synth) => createSpeaker({
+      tts: { synthesize: synth },
+      send: { seg: (id, text, meta) => sent.push(['seg', id, text, meta]), chunk: (id, b) => sent.push(['chunk', id, b.length]), end: (id, info) => sent.push(['end', id, info]), fail: (id, why) => sent.push(['fail', id, why]) },
+      concurrency: 2,
+    });
+    let inflight = 0, peak = 0;
+    const synth = async (text, { onChunk, signal }) => {
+      inflight++; peak = Math.max(peak, inflight);
+      try {
+        await sleep(text.length * 5);
+        if (signal.aborted) throw new VoiceHttpError('aborted', 'transient');
+        onChunk(new Uint8Array(480));
+        return { audioMs: 10, bytes: 480, chars: text.length, firstChunkMs: 1, tookMs: 5 };
+      } finally { inflight--; }
+    };
+    const speaker = make(synth);
+    const ids = ['一つ目です。', '二つ目です。', '三つ目です。'].map((s, i) => speaker.speak(s, { first: i === 0 }));
+    t.ok('読み上げ: 文は先に（音より前に）seg で知らせる。id は順番', JSON.stringify(sent.map((x) => x[0]).slice(0, 3)) === '["seg","seg","seg"]' && ids.join() === '1,2,3' && sent[0][3].first === true);
+    await waitFor(() => sent.filter((x) => x[0] === 'end').length === 3);
+    t.ok('読み上げ: 合成は文ごとに並行（同時に 2 本まで）して、全部の文が end で閉じる', peak === 2 && sent.filter((x) => x[0] === 'end').length === 3, `peak=${peak}`);
+    sent.length = 0;
+    const s2 = make(synth);
+    s2.speak('止める文です。'); s2.speak('これも止まります。');
+    s2.cancel();
+    await sleep(200);
+    t.ok('読み上げ: cancel で進行中・順番待ちの合成を止め、音も end も流れない', sent.filter((x) => x[0] === 'chunk' || x[0] === 'end').length === 0);
+    sent.length = 0;
+    const s3 = make(async () => { throw new VoiceHttpError('upstream', 'transient', { status: 500 }); });
+    s3.speak('失敗する文です。');
+    await waitFor(() => sent.some((x) => x[0] === 'fail'));
+    t.ok('読み上げ: 1 バイトも流す前の失敗は fail（画面の文字だけで見せる）', sent.some((x) => x[0] === 'fail' && x[1] === 1 && x[2] === 'transient'));
+    s3.close();
+    t.ok('読み上げ: 閉じたあとは何も頼まない', s3.speak('もう読めない') === null);
+  }
+}

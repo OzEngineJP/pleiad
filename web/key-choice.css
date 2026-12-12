@@ -1,4 +1,4 @@
-/* 「使うキー」の選択（接続先・通話・委譲の設定）と、会話の中の秘密情報の入力カード。
+/* 「使うキー」の選択（接続先・コンピューター操作・委譲の設定）と、会話の中の秘密情報の入力カード。
    設定 › 秘密情報と変数の画面は web/ui/frame/settings/secrets-settings.css。
    既存の .mp-*（manage-panel.css）・.nf-*（notify-settings.css）・.pop（style.css）の上に足すだけで、新しいトークンは無い。 */
 .ak-link { padding:0; background:none; color:var(--ink-blue); text-decoration:underline; text-decoration-color:var(--line-strong); text-underline-offset:2px; font-size:inherit; text-align:left; cursor:pointer; }
@@ -29,7 +29,7 @@
 .ak-pop.left { right:auto; left:0; }
 .ak-pop .li .lbl { overflow:visible; text-overflow:clip; white-space:normal; overflow-wrap:anywhere; }
 .ak-pop .li .hint { overflow:visible; text-overflow:clip; white-space:normal; }
-/* 設定 › 通話・委譲の「使うキー」の行（.nf-card・.mp-card の中の名前と状態は縦に並べる） */
+/* 設定 › コンピューター操作・委譲の「使うキー」の行（.nf-card・.mp-card の中の名前と状態は縦に並べる） */
 .nf-card .mp-card-info > strong,.nf-card .mp-card-info > small { display:block; }
 .nf-card .mp-row { margin:10px 0; }
 /* 秘密情報の入力のカード（会話の中。web/client.mjs の secretRequestCard）。承認カードと同じ面・並び */
