@@ -1,6 +1,6 @@
 /* 入力欄の上の「あなた待ち」（web/ui/composer/WaitsBar.tsx。承認済みのモック temporary/mockups/waiting-for-you）
    - 帯の札（.wbar）: 入力欄の上の段（.context-strip）の左。段の頭に入る .wbar-slot（order:-1）の中
-   - 一覧（.wl）: @ の候補（.mention-list）と同じ浮く層・同じ面。行は通知の画面の行と同じ題・場所・時刻
+   - 一覧（.waits-list）: @ の候補（.mention-list）と同じ浮く層・同じ面。行は通知の画面の行と同じ題・場所・時刻
    - 詳細（.wd）: PC は入力欄の右上に浮く小窓（.pop）、スマホは上から下りるシート（.top）
    出入りの動き（出る・消える）は web/motion.mjs。ここは数の入れ替え・◆ の弾み・行を畳む動きだけ */
 
@@ -23,8 +23,8 @@
 @keyframes wait-num-in{from{transform:translateY(100%);opacity:0}}
 
 /* 一覧（@ の候補と同じ面。置き場所と座標は WaitsBar.tsx の useFrame） */
-.wl{position:fixed;z-index:20;padding:6px;background:var(--surface-paper);border-radius:var(--r-m);box-shadow:0 8px 28px var(--shadow);transform-origin:left bottom}
-.wl[hidden]{display:none}
+.waits-list{position:fixed;z-index:20;padding:6px;background:var(--surface-paper);border-radius:var(--r-m);box-shadow:0 8px 28px var(--shadow);transform-origin:left bottom}
+.waits-list[hidden]{display:none}
 .wl-in{max-height:min(320px,calc(100dvh - 200px));overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
 .wrow{display:grid;grid-template-rows:1fr;transition:grid-template-rows var(--dur) var(--ease-organic),opacity var(--dur) var(--ease-organic)}
 .wrow.gone{grid-template-rows:0fr;opacity:0}
@@ -32,15 +32,15 @@
 .wr:hover{background:var(--surface-hover)}
 .wmain{flex:1;min-width:0;display:flex;align-items:flex-start;gap:8px;padding:7px 4px 7px 6px;border:0;border-radius:var(--r-m);background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .wmain:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
-.wl .nk{width:16px;flex:none;text-align:center;color:var(--ink-mark);font-size:var(--fs-meta);line-height:calc(var(--fs-body) * 1.45)}
-.wl .nb{min-width:0;flex:1;display:flex;flex-direction:column}
-.wl .nt{font-size:var(--fs-body);font-weight:500;line-height:1.45;color:var(--ink-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.wl .nm{font-size:var(--fs-meta);color:var(--ink-weak);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.waits-list .nk{width:16px;flex:none;text-align:center;color:var(--ink-mark);font-size:var(--fs-meta);line-height:calc(var(--fs-body) * 1.45)}
+.waits-list .nb{min-width:0;flex:1;display:flex;flex-direction:column}
+.waits-list .nt{font-size:var(--fs-body);font-weight:500;line-height:1.45;color:var(--ink-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.waits-list .nm{font-size:var(--fs-meta);color:var(--ink-weak);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* 行の右の「詳細を見る」「回答する ↗」: 面の無い字のボタン */
-.wl .wact{flex:none;display:inline-flex;align-items:center;gap:4px;height:28px;margin-right:4px;padding:0 10px;border-radius:var(--r-pill);background:none;color:var(--ink-weak);font-size:var(--fs-ui);white-space:nowrap}
-.wl .wact:hover{background:var(--surface-2);color:var(--ink)}
-.wl .wact svg{width:12px;height:12px}
-.wl .ns,.wd .ns{flex:none;margin-right:12px;font-size:var(--fs-meta);color:var(--ink-weak);animation:wait-fade-in var(--dur) var(--ease-out)}
+.waits-list .wact{flex:none;display:inline-flex;align-items:center;gap:4px;height:28px;margin-right:4px;padding:0 10px;border-radius:var(--r-pill);background:none;color:var(--ink-weak);font-size:var(--fs-ui);white-space:nowrap}
+.waits-list .wact:hover{background:var(--surface-2);color:var(--ink)}
+.waits-list .wact svg{width:12px;height:12px}
+.waits-list .ns,.wd .ns{flex:none;margin-right:12px;font-size:var(--fs-meta);color:var(--ink-weak);animation:wait-fade-in var(--dur) var(--ease-out)}
 .wrow.leaving .nk{color:var(--ink-weak)}
 .wrow.leaving .nt{color:var(--ink-weak);font-weight:400}
 .wrow.leaving .wmain{cursor:default}
@@ -80,7 +80,7 @@
 .ask-mark.answered{color:var(--ink-weak)}
 
 @media (prefers-reduced-motion:reduce){
-  .wbar .mk.pop,.wn .old,.wn .new,.wl .ns,.wd .ns{animation:none}
+  .wbar .mk.pop,.wn .old,.wn .new,.waits-list .ns,.wd .ns{animation:none}
   .wn .old{opacity:0}
   .wrow,.wbar .cv{transition:none}
   .md-ref-pv .md-att-up.flash{animation:none;box-shadow:0 0 0 2px var(--line-blue)}

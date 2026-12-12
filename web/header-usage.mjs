@@ -496,6 +496,8 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
   }
   function positionPop() {
     if (sheet) return;
+    // close イベントより先に次のフレームが来ても、閉じたダイアログの幅 0 でシートに切り替えない。
+    if (host?.open === false) { close(); return; }
     const box = bounds();
     // No room for the heading and one quota: use the existing modal sheet.
     if (box.maxHeight < 180 || box.width < 200) { openSheet(); return; }
@@ -507,7 +509,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
   function follow() {
     if (!popOpen) return;
     positionPop();
-    if (!sheet) followFrame = window.requestAnimationFrame?.(follow) ?? 0;
+    if (popOpen && !sheet) followFrame = window.requestAnimationFrame?.(follow) ?? 0;
   }
   function open(opener = chip) {
     if (popOpen) return;
@@ -522,6 +524,8 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
   }
   const resize = () => { if (popOpen) positionPop(); };
   const contextChanged = () => { if (sheet) paintPop(); };
+  const hostClosed = () => close();
+  host?.addEventListener('close', hostClosed);
   window.addEventListener('resize', resize);
   document.addEventListener('pleiad-context-usage', contextChanged);
   function close(focus = false) {
@@ -556,6 +560,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
     view.dispose();
     head.remove(); body.remove();
     mobile.removeEventListener?.('change', mediaChanged);
+    host?.removeEventListener('close', hostClosed);
     window.removeEventListener('resize', resize);
     document.removeEventListener('pleiad-context-usage', contextChanged);
     document.removeEventListener('visibilitychange', visibilityChanged);

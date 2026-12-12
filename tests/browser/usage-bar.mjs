@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { startRig, waitUntil } from '../lib/child-modal-rig.mjs';
+import { closeChildModal, delegateChild, makeRoot, openChildModal, startRig, waitChildDone, waitUntil } from '../lib/child-modal-rig.mjs';
 
 const shots = process.env.USAGE_BAR_SHOTS;
 await fs.mkdir('temporary', { recursive: true });
@@ -13,6 +13,7 @@ try {
   await fs.writeFile(quotaFile, JSON.stringify({ accounts: [
     { accountId: null, label: 'CLI', reason: 'timeout', staleSince: checkedAt, windows: [
       { label: '週次', minutes: 10080, usedPercent: 91, resetsAt: new Date(Date.now() + 3600_000).toISOString() },
+      { label: '5時間', minutes: 300, usedPercent: 38, resetsAt: new Date(Date.now() + 3600_000).toISOString() },
     ] },
     { accountId: 'other', label: 'Other', windows: [
       { label: '週次', minutes: 10080, usedPercent: 38, resetsAt: new Date(Date.now() + 3600_000).toISOString() },
@@ -28,12 +29,14 @@ try {
   await waitUntil(async () => (await invoke('channels.read', { channelId: channel.id, threadId: root.id }))
     .posts.some(post => post.turn?.botId === bot.id && post.state === 'done'), 'bot reply');
 
+  const parent = await makeRoot(rig);
+  const { taskId } = await delegateChild(rig, parent, { title: '使用量の確認', task: 'echo:確認しました' });
+  await waitChildDone(rig, taskId);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(rig.url);
   const later = page.locator('#closeOnboarding');
   if (await later.isVisible()) await later.click();
-  const show = (id, threadId) => page.evaluate(([id, threadId]) =>
-    document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id, threadId } })), [id, threadId]);
+  const show = (...ids) => page.goto(rig.url + '#pleiad/channels/channel/' + ids.map(encodeURIComponent).join('/'));
   async function verify(name, id) {
     const chip = page.locator(`#${id}`);
     await page.waitForFunction(id => document.getElementById(id)?.querySelector('.pc')?.textContent === '91%', id);
@@ -45,24 +48,42 @@ try {
     const pop = page.locator(`#${await chip.getAttribute('aria-controls')}`);
     await pop.waitFor();
     assert.equal(await pop.locator('.usage-agent [role=meter]').first().getAttribute('aria-valuenow'), '91');
+    if (shots) await page.screenshot({ path: path.join(shots, name + '-open.png') });
+    const labels = pop.locator('.usage-rows').first().locator('.wl');
+    assert.equal(await labels.count(), 2);
+    for (const label of await labels.all()) {
+      assert.equal(await label.evaluate(el => getComputedStyle(el).position), 'static');
+      assert.equal(await label.evaluate(el => getComputedStyle(el).boxShadow), 'none');
+    }
+    if (name === 'modal') {
+      assert.equal(await pop.evaluate(el => el.parentElement.id), 'workDialog');
+      assert.ok((await pop.boundingBox()).width <= 340);
+      await closeChildModal(rig);
+      await page.waitForFunction(() => document.querySelector('#wkUsagePop').hidden, null, { timeout: 3000 });
+      assert.equal(await page.locator('.usage-sheet[open]').count(), 0);
+      assert.equal(await chip.getAttribute('aria-expanded'), 'false');
+      if (shots) await page.screenshot({ path: path.join(shots, 'closed.png') });
+      return;
+    }
     await page.keyboard.press('Escape');
     await pop.waitFor({ state: 'hidden' });
     assert.equal(await chip.evaluate(el => document.activeElement === el), true);
   }
   await verify('chat', 'usageChip');
+  await openChildModal(rig, parent, taskId);
+  await verify('modal', 'wkUsageChip');
   await show(channel.id, root.id);
   await page.locator('#thPrompt').waitFor();
-  await page.locator('#chThread .post').first().waitFor();
+  await page.locator('#chThread .th-replies [data-post-id]').first().waitFor();
   await verify('thread', 'thUsageChip');
   assert.equal(await page.locator('#chFeedUsageChip').isHidden(), true, 'The channel feed has no single recipient');
   await show(bot.dmChannelId);
-  await page.locator('#chFeedComposerInput').waitFor();
-  await page.locator('#chFeed .ch-nm').getByText('Owl', { exact: true }).waitFor();
+  await page.locator('#chFeedPrompt').waitFor();
   await page.locator('#chDeck[data-deck="feed"]:not(.moving)').waitFor();
   await verify('dm', 'chFeedUsageChip');
   assert.equal(await page.locator('#thUsageChip').isHidden(), true, 'The closed thread has no visible usage bar');
   assert.deepEqual(rig.pageErrors, []);
-  console.log('Usage bar: chat, channel thread and DM');
+  console.log('Usage bar: chat, child modal, channel thread and DM');
 } finally {
   await rig?.close();
   await fs.rm(temp, { recursive: true, force: true });
