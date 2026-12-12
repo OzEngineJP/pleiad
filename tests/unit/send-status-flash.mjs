@@ -2,11 +2,11 @@
 // 再現（temporary/investigations/send-status-flash）と同じ順: 止まっている間は帯が無い → 予約を消す知らせ
 // → 取り直し（refresh）が戻る前に「走っている」が帯を描く。Node に DOM は無いので、hidden の代入が
 // attributeFilter: ['hidden'] の MutationObserver へ届く要素で、帯が見えたかを記録する。
-import vm from 'node:vm';
 import { N } from '../lib/dom-stub.mjs';
 import { mountMainSessionSettings } from '../../web/ui/data/session-settings.mjs';
 import { createClientSessionList, createSessionListSync } from '../../web/session-list-sync.mjs';
-import { cutFunction, readWeb } from '../lib/cut-source.mjs';
+import { createClientTaskCards } from '../../web/task-cards.mjs';
+import { createClientInterrupt } from '../../web/interrupt.mjs';
 
 export const name = 'send-status-flash';
 export const title = '止まっている会話から送った瞬間に、予約の帯が一瞬も出ない';
@@ -51,10 +51,6 @@ const row = (id, extra = {}) => ({
 });
 
 export default async function (t) {
-  const code = `
-${cutFunction(readWeb('task-cards.mjs'), 'belongsHere')}
-${cutFunction(readWeb('interrupt.mjs'), 'isRunningHere')}
-`;
   const seen = [];
   const syncs = [];
   const notice = bindHidden(new N('div'), true);
@@ -70,6 +66,7 @@ ${cutFunction(readWeb('interrupt.mjs'), 'isRunningHere')}
     ['nextHandoff', new N('div')],
     ['cancelSettings', cancel],
     ['applySettings', apply],
+    ['settingsError', new N('div')],
   ]);
   new MutationObserver((records) => {
     for (const record of records) if (record.attributeName === 'hidden') seen.push(record.target.hidden);
@@ -77,39 +74,54 @@ ${cutFunction(readWeb('interrupt.mjs'), 'isRunningHere')}
 
   const state = {
     current: 's1', sessions: [], runningIds: new Set(), submitting: false, work: { turns: [] },
-    models: {}, modes: {},
+    models: {}, modes: {}, backends: [], draft: {},
   };
-  const context = vm.createContext({
-    // belongsHere（task-cards.mjs）と isRunningHere（interrupt.mjs）は factory の中で dependencies.state を読む
-    dependencies: { state },
-    state, seen, syncs, list: createSessionListSync(), scheduleSessionPaint: () => {},
+  // web/dom.mjs と session-settings.mjs は実物を使うので、最小の document だけを用意する（要素はこのファイルの N）
+  const previousDocument = globalThis.document;
+  globalThis.document = {
+    createElement: (tag) => new N(tag),
+    createElementNS: (_ns, tag) => new N(tag),
+    createTextNode: (value) => ({ textContent: String(value), outerHTML: String(value), shown: String(value), children: [], parent: null, dataset: {}, matches: () => false, remove() {} }),
+  };
+  try {
+  const list = createSessionListSync();
+  const taskCards = createClientTaskCards({ state });
+  const interrupt = createClientInterrupt({ state });
+  const listPorts = {
+    list, state,
+    sidebarActions: {}, titleSaves: {}, sidebarWrites: {}, turnSettings: {}, renameHandoffCards: () => {},
+    syncSettingsHold: () => {}, readCompletions: { fromSessions: () => {} }, composerWait: { mode: null, idle() {}, release() {}, hold() {} },
+    $: (id) => nodes.get(id), listLoaded: {}, renderSessions: () => {}, syncTopbar: async () => {}, panels: { refreshPreviewConfirmation() {} },
+    loadBackends: () => {}, applyRunning: () => {}, inputSettings: { receivePrefs() {} }, autoCompactionSettings: { receivePrefs() {} },
+    browserSettings: { receivePrefs() {} }, deviceSettings: { receivePrefs() {} },
+  };
+  const sessionList = createClientSessionList(listPorts);
+  const ports = {
+    transport: { request: async () => ({}), generation: 0 },
+    state,
+    composerWait: listPorts.composerWait,
     $: (id) => nodes.get(id),
-    t: (key) => key,
-    el: (tag, cls, value) => {
-      const node = new N(tag);
-      if (cls) node.className = cls;
-      if (value != null) node.textContent = value;
-      return node;
-    },
-    document: { createTextNode: (value) => ({ textContent: String(value), outerHTML: String(value), shown: String(value), children: [], parent: null, dataset: {}, matches: () => false, remove() {} }) },
-    branchIcon: '<svg></svg>',
-    paintHandoffNote: () => {},
-    reservedAppliesLive: () => false,
     labelOf: (id) => id,
-    resolvedModel: () => ({ label: 'model' }),
-    compatEndpoints: { get: () => null },
-    compatModelText: (model) => model,
-    endpointLabel: (id) => id,
-    accountLabel: (id) => id,
     worktreeNextText: () => null,
+    capsOf: () => ({}),
+    conversationRequests: { applyTurnSettingsNow: async () => {} },
     syncTopbar: () => { syncs.push(state.current); return Promise.resolve(); },
-    refresh: () => new Promise(() => {}),
+    syncWorkResume: () => {},
+    applySessionListDelta: sessionList.applySessionListDelta,
     shellComposer: { sync: () => {} },
     paintWorktreeLines: () => {},
-  });
-  vm.runInContext(code, context);
-  Object.assign(context, createClientSessionList(context), mountMainSessionSettings(context));
-  const run = (script) => vm.runInContext(script, context);
+    scheduleSessionPaint: () => {},
+    controls: { paint() {} },
+    belongsHere: taskCards.belongsHere,
+    isRunningHere: interrupt.isRunningHere,
+    compatEndpoints: { get: () => null },
+    endpointLabel: (id) => id,
+    accountLabel: (id) => id,
+    refresh: () => new Promise(() => {}),
+  };
+  const settings = mountMainSessionSettings(ports);
+  const paintSettingsNotice = () => settings.paintSettingsNotice();
+  const receiveNextSettings = (event) => settings.receiveNextSettings(event);
 
   function begin(session, { running = false, phase = null } = {}) {
     state.current = session.id;
@@ -120,7 +132,7 @@ ${cutFunction(readWeb('interrupt.mjs'), 'isRunningHere')}
     apply.hidden = true;
     behind.hidden = true;
     notice.hidden = true;
-    run('paintSettingsNotice()');
+    paintSettingsNotice();
     seen.length = 0;
     syncs.length = 0;
   }
@@ -128,33 +140,33 @@ ${cutFunction(readWeb('interrupt.mjs'), 'isRunningHere')}
   // ---------------------------------------------------------------- 止まっている会話から送る（取り直しは戻さない）
   begin(row('s1'));
   t.ok('止まっている間は、予約があっても帯を出さない', notice.hidden === true && !seen.includes(false));
-  run('receiveNextSettings({ type: "nextSettings", sessionId: "s1", nextSettings: null, applied: true })');
+  receiveNextSettings({ type: "nextSettings", sessionId: "s1", nextSettings: null, applied: true });
   const clearedNow = state.sessions[0].nextSettings == null;
   state.runningIds.add('s1');
   state.work = { turns: [{ sessionId: 's1', phase: 'running' }] };
-  run('paintSettingsNotice()');
+  paintSettingsNotice();
   t.ok('予約を消す知らせは、取り直しを待たずに行へ載る', clearedNow, JSON.stringify(state.sessions[0].nextSettings));
   t.ok('消す知らせではチップを描き直さない（選んだモデルが一瞬戻らない）', syncs.length === 0, JSON.stringify(syncs));
   t.ok('止まっている会話から送った瞬間、帯は一度も出ない', notice.hidden === true && !seen.includes(false), JSON.stringify(seen));
 
   // 新しい会話を作っている間に選んで、最初に送る（sendDraftSettings の予約が同じ知らせで消える）
   begin(row('s-new'));
-  run('receiveNextSettings({ type: "nextSettings", sessionId: "s-new", nextSettings: null, applied: true })');
+  receiveNextSettings({ type: "nextSettings", sessionId: "s-new", nextSettings: null, applied: true });
   state.runningIds.add('s-new');
   state.work = { turns: [{ sessionId: 's-new', phase: 'running' }] };
-  run('paintSettingsNotice()');
+  paintSettingsNotice();
   t.ok('新しい会話の最初の送信でも、帯は一度も出ない', notice.hidden === true && !seen.includes(false) && state.sessions[0].nextSettings == null, JSON.stringify(seen));
 
   // ---------------------------------------------------------------- チップ変更の取り直しが、送信より前に始まって後から届く
   begin(row('s1'));
-  const snapshot = context.list.beginSnapshot();
-  run('receiveNextSettings({ type: "nextSettings", sessionId: "s1", nextSettings: null, applied: true })');
+  const snapshot = list.beginSnapshot();
+  receiveNextSettings({ type: "nextSettings", sessionId: "s1", nextSettings: null, applied: true });
   state.sessions = snapshot.finish([row('s1')]);
   const stale = state.sessions[0];
   state.runningIds = new Set(['s1']);
   state.work = { turns: [{ sessionId: 's1', phase: 'running' }] };
   seen.length = 0;
-  run('paintSettingsNotice()');
+  paintSettingsNotice();
   t.ok('書く前に始まった取り直しが後から届いても、帯は出ず、行は送った予約の値になる',
     notice.hidden === true && !seen.includes(false) && stale.nextSettings == null
     && stale.backend === 'codex' && stale.model === 'new-model' && stale.effort === 'high' && stale.mode === 'plan'
@@ -165,20 +177,20 @@ ${cutFunction(readWeb('interrupt.mjs'), 'isRunningHere')}
     claudeAccount: 'acc-2', compatEndpoint: 'ep-2', nextSettings: null,
   });
   state.sessions = [fresh];
-  state.sessions = context.list.beginSnapshot().finish([fresh]);
+  state.sessions = list.beginSnapshot().finish([fresh]);
   t.ok('その後に始まった取り直しは、サーバーの一覧を正本にして控えを捨てる',
     state.sessions[0] === fresh && fresh.nextSettings == null && fresh.model === 'new-model');
 
   // ---------------------------------------------------------------- 取り消しは、消した予約を会話の値へ写さない
   begin(row('s1'));
-  const cancelledSnapshot = context.list.beginSnapshot();
-  run('receiveNextSettings({ type: "nextSettings", sessionId: "s1", nextSettings: null })');
+  const cancelledSnapshot = list.beginSnapshot();
+  receiveNextSettings({ type: "nextSettings", sessionId: "s1", nextSettings: null });
   state.sessions = cancelledSnapshot.finish([row('s1')]);
   const cancelled = state.sessions[0];
   state.runningIds = new Set(['s1']);
   state.work = { turns: [{ sessionId: 's1', phase: 'running' }] };
   seen.length = 0;
-  run('paintSettingsNotice()');
+  paintSettingsNotice();
   t.ok('取り消しの後に古い取り直しが届いても、帯は出ず、行は予約の前の値のまま',
     notice.hidden === true && !seen.includes(false) && cancelled.nextSettings == null
     && cancelled.model === 'old-model' && cancelled.backend === 'claude' && cancelled.claudeAccount === 'acc-1' && cancelled.compatEndpoint === 'ep-1',
@@ -189,16 +201,16 @@ ${cutFunction(readWeb('interrupt.mjs'), 'isRunningHere')}
   // そのあと書く前に始まった読み直しが Sonnet の予約のまま届いても、チップと行のモデルを Sonnet にしない。
   const sonnet = { backend: 'claude', model: 'sonnet' };
   begin(row('s1', { model: 'opus', nextSettings: null }));
-  const overlapping = [context.list.beginSnapshot(), context.list.beginSnapshot()];
-  run(`receiveNextSettings({ type: "nextSettings", sessionId: "s1", nextSettings: ${JSON.stringify(sonnet)} })`);
-  run('receiveNextSettings({ type: "nextSettings", sessionId: "s1", nextSettings: null })');
+  const overlapping = [list.beginSnapshot(), list.beginSnapshot()];
+  receiveNextSettings({ type: "nextSettings", sessionId: "s1", nextSettings: sonnet });
+  receiveNextSettings({ type: "nextSettings", sessionId: "s1", nextSettings: null });
   const rereads = overlapping.map(snapshot => snapshot.finish([row('s1', { model: 'opus', nextSettings: sonnet })])[0]);
   t.ok('Opus → Sonnet → Opus と選び、読み直しを重ねても、チップと行のモデルは一度も Sonnet に戻らない',
     rereads.every((r) => r.model === 'opus' && r.nextSettings == null), JSON.stringify(rereads.map((r) => ({ model: r.model, next: r.nextSettings }))));
 
   // ---------------------------------------------------------------- 走っている間の予約・worktree・裏の作業待ちは残す
   begin(row('s1', { nextSettings: null }), { running: true, phase: 'running' });
-  run(`receiveNextSettings({ type: "nextSettings", sessionId: "s1", nextSettings: ${JSON.stringify(reservation())}, worktreePending: false })`);
+  receiveNextSettings({ type: "nextSettings", sessionId: "s1", nextSettings: reservation(), worktreePending: false });
   t.ok('走っている間に選んだ予約は、取り直しを待たずに帯へ出る', notice.hidden === false && seen.includes(false), JSON.stringify(seen));
   t.ok('［今すぐ変える］は、走っている間の予約で残る', apply.hidden === false);
   t.ok('予約の知らせはチップを描き直す', syncs.length === 1, JSON.stringify(syncs));
@@ -209,4 +221,8 @@ ${cutFunction(readWeb('interrupt.mjs'), 'isRunningHere')}
   begin(row('s1'), { phase: 'waiting' });
   t.ok('裏の作業待ちの間は、帯と注記を残し、［今すぐ変える］は出さない',
     notice.hidden === false && behind.hidden === false && apply.hidden === true);
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
 }
