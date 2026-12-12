@@ -317,7 +317,8 @@ export function createHostRouter({
     const connection = hostConnections.hostConnection(targetHost);
     const waiting = settleForSend(connection);
     if (waiting) await waiting;
-    if (connection.state !== HOST_READY) {
+    // 止まったクラウドでも、読み取りは stopped-read が答える（起こさない）。送りは上で起こしてから届く
+    if (connection.state !== HOST_READY && !(connection.canReadStopped && !SENDING.has(command))) {
       const message = statusMessage(connection.state);
       throw failureOf(targetHost, connection.state, {
         ...(connection.kind === 'none' ? { code: 'no-transport' } : {}),

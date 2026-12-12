@@ -9707,6 +9707,7 @@ function remoteHostsNow() {
     // since: 線が使えなくなった時刻（画面の「オフライン · HH:MM までの分」）。分からなければ付けない
     out[h.hostId] = { name: h.name, online, view: h.view === true,
       ...(h.cloud === true ? { cloud: true } : {}),
+      ...(h.mine === false ? { mine: false } : {}),
       features: { instructionAnchor: h.features?.instructionAnchor === true, instructionSteer: h.features?.instructionSteer === true, childHosts: h.features?.childHosts === true },
       ...(!online && remoteDelegation?.offlineSince(h.hostId) ? { since: remoteDelegation.offlineSince(h.hostId) } : {}) };
   }
@@ -14717,6 +14718,26 @@ wss.on("connection", (ws, req) => {
           void refreshRunningSecrets();
           return reply(true, await sharedHostPolicyView());
         }
+        case 'plusCloudStoppedRead': {
+          // 止まったクラウドの読み取りだけを Plus へ中継する。起こす口（wake）ではない
+          const { tenantId = null, hostId = null, kind, params = {} } = msg.args ?? {};
+          if (!['lists', 'chat', 'channel'].includes(kind)) return reply(false, 'invalid stopped-read kind');
+          if (hostId !== null && typeof hostId !== 'string') return reply(false, 'invalid stopped-read host');
+          const tenant = typeof tenantId === 'string' && /^[0-9a-f-]{36}$/i.test(tenantId) ? tenantId : await cloudPersonalTenant();
+          if (!tenant) return reply(false, t('plus.notSignedIn'));
+          const query = new URLSearchParams();
+          for (const key of ['sessionId', 'channelId', 'threadId', 'limit', 'offset', 'before']) {
+            if (params?.[key] !== undefined && params[key] !== null && params[key] !== '') query.set(key, String(params[key]));
+          }
+          const path = `/v1/tenants/${encodeURIComponent(tenant)}/cloud-host${hostId ? `/shared/${encodeURIComponent(hostId)}` : ''}/stopped/${kind}${query.size ? `?${query}` : ''}`;
+          try {
+            return reply(true, await plusSession.client.request('GET', path));
+          } catch (error) {
+            const body = error?.body && typeof error.body === 'object' && typeof error.body.state === 'string' ? error.body : null;
+            if (body) return reply(true, body);
+            throw error;
+          }
+        }
         case 'workspaceHosts': {
           // 組織のワークスペースで使えるホスト（入力欄のホスト選択。web/workspace-hosts.mjs）。
           // 「つないだ」は Plus がホストごとに返す workspaces（共有）で決め、この PC への接続の許可のスイッチでは決めない
@@ -14738,7 +14759,7 @@ wss.on("connection", (ws, req) => {
           const cloud = cloudBody ? cloudFromApi({ ...cloudBody, signedIn: Boolean(snap.signedIn), accountStatus: snap.account?.status ?? null }) : null;
           const rows = hosts.filter(host => host.hostId !== ownHostId && host.workspaces?.some(w => (w.shared === true || host.kind === 'cloud') && w.tenantId?.toLowerCase() === wanted))
             .map(host => ({ id: host.hostId, name: host.name, kind: host.kind === 'cloud' ? 'cloud' : 'pc',
-              status: host.kind === 'cloud' ? host.status : host.online === false ? 'offline' : 'connecting', workspaces: host.workspaces }));
+              status: host.kind === 'cloud' ? host.status : host.online === false ? 'offline' : 'connecting', workspaces: host.workspaces, ...(host.mine === false ? { mine: false } : {}) }));
           // 組織のクラウド。一覧に無ければ cloud-host から足し、止まっていても行は出す（ID は動いているときだけ分かる）
           if (cloud?.visible && !rows.some(row => row.kind === 'cloud')) {
             rows.push({ id: cloud.relayHostId ?? `cloud:${wanted}`, name: '', kind: 'cloud',

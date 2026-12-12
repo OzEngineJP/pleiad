@@ -820,6 +820,8 @@ const SUITES = [
   './unit/side-host-filter.mjs',
   // 脇の一覧にほかのホストの会話を足す取得（web/remote-session-lists.mjs・U-5-1）: 既定のこの PC では問い合わせ 0 回・止まったクラウドは起こさない・60 秒の下限・先頭 50 行・取り直しの契機
   './unit/remote-session-lists.mjs',
+  // 止まったクラウドを起こさず、stopped-read から一覧と履歴を出す（web/stopped-cloud-read.mjs）: 写し・restoring の読み直し・reason は空の会話・口とルーターの切り替え
+  './unit/stopped-cloud-read.mjs',
   // ほかのホストの会話の行（web/side.mjs・U-5-1）: 同じ id が複数のホストにあっても選ばれる行は 1 つ・クリックは行のホストで開く・印も書き込みも付けない
   './unit/side-remote-rows.mjs',
   // 脇の一覧: 面を戻したときのスクロール位置（web/side.mjs）: 下端を超える保存位置は詰めて渡す・reveal が動かした位置を古い保存位置で上書きしない
