@@ -3,8 +3,6 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
 import { createTodos, normalizeLink, cycleIn, waitingOf, TodoError } from '../../core/todos.mjs';
 import { createDb, dbPath, sessionTable, todoTable } from '../../core/db.mjs';
 import { openData, ensureDataSchemaSync, DATA_SCHEMA } from '../../core/data-schema.mjs';
@@ -308,14 +306,11 @@ export default async function (t) {
     ensureDataSchemaSync(failed);
     t.ok('原因が無くなれば移し直せる', await schema(failed) === DATA_SCHEMA);
 
-    // 旧版（形式 3 まで）の起動入口は、現行形式の置き場を書き込みの前に断る
-    const source = (await fs.readFile(new URL('../../core/data-schema.mjs', import.meta.url), 'utf8'))
-      .replace('export const DATA_SCHEMA = ' + DATA_SCHEMA + ';', 'export const DATA_SCHEMA = 3;')
-      .replace(/from '(\.\/[^']+)'/g, (_all, relative) => `from '${new URL(relative, new URL('../../core/data-schema.mjs', import.meta.url)).href}'`);
-    const oldModule = path.join(root, 'data-schema-v3.mjs');
-    await fs.writeFile(oldModule, source);
-    const old = spawnSync(process.execPath, ['--input-type=module', '-e', `const {ensureDataSchemaSync}=await import(${JSON.stringify(pathToFileURL(oldModule).href)});ensureDataSchemaSync(${JSON.stringify(ok)});`], { encoding: 'utf8' });
-    t.ok('形式 3 までの版は現行形式の置き場を断る', old.status !== 0 && /別の形式|different format/.test(old.stderr) && await schema(ok) === DATA_SCHEMA, old.stderr.slice(-300));
+    // 現行版を「1 つ前の版」として、未対応の形式を開くと書き込む前に拒否する。
+    await fs.writeFile(path.join(ok, 'data-schema.json'), JSON.stringify({ schema: DATA_SCHEMA + 1 }));
+    let mismatchError;
+    try { ensureDataSchemaSync(ok); } catch (e) { mismatchError = e; }
+    t.ok('新しい形式を拒否し、番号を変更しない', /別の形式|different format/.test(mismatchError?.message) && await schema(ok) === DATA_SCHEMA + 1);
   } finally {
     try { store.close(); } catch { /* 既に閉じた */ }
     await fs.rm(root, { recursive: true, force: true }).catch(() => {});
