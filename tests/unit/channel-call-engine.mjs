@@ -1,6 +1,9 @@
 // チャンネルの通話の中身（web/call/engine.mjs）。偽の RTCPeerConnection・偽のホストの口で、つなぎ方・席・カメラ・共有・切れたときを見る
 import { createCallEngine, parseIce, CAMERA, TALK_LEVEL, SLOTS } from '../../web/call/engine.mjs';
 
+import { createCallController } from '../../web/call/controller.mjs';
+import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
+
 export const name = 'channel-call-engine';
 export const title = 'チャンネルの通話は後から入った側が全員へ出し、カメラは 360p・0.5 Mbps まで、切れたら restartIce を 1 回・TURN があれば relay、TURN の鍵はホストの合図で受けて取り替え、共有は 1 人ずつ';
 
@@ -93,7 +96,7 @@ function world({ turn = false } = {}) {
   const levels = [];   // 声の大きさを測り始めた track（selfLevel）
   const hold = world.holdMic;   // マイクを開き終えるのを待たせる（{ promise }）
   let clock = 1_000;
-  const engine = createCallEngine({
+  const media = {
     link, channelId: 'c1', RTCPeerConnection: FakePC, MediaStream: FakeStream,
     getUserMedia: async (c) => {
       gum.push(c);
@@ -109,16 +112,155 @@ function world({ turn = false } = {}) {
     now: () => clock,
     setInterval: (fn, ms) => { const t = { fn, ms, on: true }; timers.push(t); return t; },
     clearInterval: (t) => { t.on = false; },
-  });
+  };
+  const engine = createCallEngine(media);
   const frame = (event) => link.listener?.({ kind: 'event', event: { type: 'call', channelId: 'c1', ...event } });
   const tick = async (ms) => { for (const t of timers) if (t.on && t.ms === ms) t.fn(); await flush(); };
-  return { engine, pcs, sent, handlers, link, gum, display, timers, made, levels, frame, tick, setClock: (v) => { clock = v; } };
+  return { engine, media, pcs, sent, handlers, link, gum, display, timers, made, levels, frame, tick, setClock: (v) => { clock = v; } };
 }
 
 const welcome = (peers = []) => ({ channelId: 'c1', self: 'me', peers, sharing: null, max: 6, seatMs: 5000, renewMs: 2000 });
 const signals = (sent, kind) => sent.filter((s) => s.op === 'call.signal' && s.args.kind === kind);
 
+async function controllerTests(t) {
+  const { responses, view } = fixtures;
+  const { room, callId, hostInstance, renewMs } = responses['call.join'];
+  const { ringId } = responses['call.pending'].rings[0];
+  const hostId = 'local';
+  const local = world(), other = world();
+  for (const w of [local, other]) {
+    for (const [op, reply] of Object.entries(responses)) w.handlers.set(op, () => reply);
+  }
+  const voices = [], players = [];
+  local.link.onState = fn => { local.state = fn; return () => { local.state = null; }; };
+  local.media.RTCPeerConnection.prototype.createOffer = async () => ({
+    type: 'offer', sdp: fixtures.requests['call.signal'].sdp,
+  });
+  const c = createCallController({
+    hostConnections: { hostConnection: id => id === hostId ? local.link : other.link },
+    voice: { callLink: () => ({ token: 'fake' }) },
+  }, {
+    media: local.media,
+    startCallUplink(options) {
+      const voice = { options, sync() {}, stop() { this.stopped = true; } };
+      voices.push(voice);
+      return voice;
+    },
+    playAudio(stream) {
+      const player = { stream };
+      players.push(player);
+      return () => { player.stopped = true; };
+    },
+  });
+  const ui = createCallFakes({ dispatch: c.dispatch });
+  let latest;
+  ui.subscribe(v => { latest = v; });
+  const off = c.subscribe(ui.emitView);
+  let n = 0;
+  const act = (action, value = null) => ui.dispatch({ action, value, requestId: 'ui-' + ++n });
+  const event = (w, data) => w.link.listener({ kind: 'event', event: {
+    type: 'call', sessionId: null, version: 2, room, callId, hostInstance, ...data,
+  } });
+  await c.refresh('other');
+  const accepted = await act('accept', { hostId, ringId });
+  const join = local.sent.find(s => s.op === 'call.join')?.args;
+  t.ok('着信を照合してから応答し、同じ席のマイクだけを送る', accepted.ok && join?.intent === 'accept'
+    && join.ringId === ringId && join.callId === callId && voices.length === 1
+    && voices[0].options.target.peer === view.self && voices[0].options.track === local.made[0]);
+  await flush();
+  t.ok('直接接続の合図にも部屋と通話回を付ける', local.sent.some(({ op, args }) =>
+    op === 'call.signal' && args.kind === 'offer' && args.callId === callId && args.room.kind === room.kind));
+  const pc = local.pcs[0];
+  pc.ontrack({ transceiver: pc.transceivers[0], track: fakeTrack('audio') });
+  const row = view.rows[0];
+  const signal = { signal: 'transcript', seq: 2, row };
+  event(other, signal);
+  event(local, { ...signal, hostInstance: 'previous' });
+  event(local, { ...signal, callId: 'previous' });
+  event(local, { ...signal, room: { ...room, kind: 'thread', threadId: 'thread' } });
+  t.ok('同名の別ホスト・再起動前・前の回・別スレッドの字幕を無視', latest.rows.length === 0);
+  const partial = { ...row, phase: 'partial', text: '', rev: 0 };
+  event(local, { ...signal, row: partial });
+  t.ok('話し始めの空行', latest.rows.length === 1 && latest.rows[0].text === '');
+  event(local, { ...signal, seq: 3, row: { ...partial, rev: 1, text: 'H' } });
+  event(local, { ...signal, seq: 4, row: partial });
+  t.ok('古い途中行で戻らない', latest.rows[0].text === 'H');
+  event(local, { ...signal, seq: 5 });
+  event(local, { ...signal, seq: 6, row: { ...partial, rev: 3 } });
+  t.ok('確定行は変更しない', latest.rows.length === 1 && latest.rows[0].text === row.text);
+  local.handlers.set('call.snapshot', () => ({ ...responses['call.snapshot'], seq: 8, bots: responses['call.bot.add'].bots }));
+  event(local, { signal: 'botState', seq: 8, bots: [] });
+  await flush();
+  t.ok('連番の欠落時は現在の状態を取り直す', latest.bots.length === 1);
+  await ui.dispatch(fixtures.action);
+  await act('mic', true);
+  await ui.dispatch(fixtures.action);
+  t.ok('再送でマイクが戻らず再生も増えない', latest.tiles[0].media.audio && players.length === 1
+    && local.sent.filter(s => s.op === 'call.state').length === 2);
+  await act('retry', 'person-2');
+  await act('cancel', { hostId, ringId });
+  t.ok('再呼出と取消は今の回だけ', local.sent.some(s => s.op === 'call.invite' && s.args.callId === callId)
+    && local.sent.some(s => s.op === 'call.cancel' && s.args.ringId === ringId));
+  local.handlers.set('call.state', () => { throw Object.assign(new Error(), { code: 'CALL_NOT_JOINED' }); });
+  await local.tick(renewMs);
+  await flush();
+  const resume = local.sent.filter(s => s.op === 'call.join').at(-1).args;
+  t.ok('席切れで同じ回にだけ戻り、マイクを開き直さず以前の再生・送信を止める',
+    resume.intent === 'resume' && resume.callId === callId && !resume.ringId && local.gum.length === 1
+    && voices.length === 2 && voices[0].stopped && players[0].stopped);
+  off();
+  await act('leave');
+  t.ok('退出で機器・席・延長を解放', local.made[0].stopped && local.timers.every(timer => !timer.on)
+    && voices[1].stopped && local.sent.at(-1).args.callId === callId && local.sent.at(-1).op === 'call.leave');
+  await act('decline', { hostId, ringId });
+  t.ok('拒否はマイクを開かない', local.sent.at(-1).op === 'call.decline' && local.gum.length === 1);
+
+  const started = Promise.withResolvers(), delayed = Promise.withResolvers();
+  other.handlers.set('call.join', () => { started.resolve(); return delayed.promise; });
+  const joining = act('join', { hostId: 'other', room, callId });
+  await started.promise;
+  await act('leave');
+  delayed.resolve(responses['call.join']);
+  const late = await joining;
+  t.ok('遅れた入室はそのホストで退出し手元の音声を送らない', !late.ok && other.sent.at(-1).op === 'call.leave'
+    && local.made.at(-1).stopped && !c.media() && voices.length === 2);
+  other.handlers.set('call.rooms', () => ({ rooms: [] }));
+  const old = await c.refresh('other');
+  const rejected = await act('start', { hostId: 'other', room });
+  t.ok('旧版は更新案内だけで入室しない', !old.available && old.message && !old.rooms.length
+    && rejected.errorCode === 'CALL_UPDATE_REQUIRED' && other.sent.at(-1).op === 'call.rooms' && local.gum.length === 2);
+  const dm = { kind: 'dm', channelId: 'dm-1' };
+  local.handlers.set('call.join', () => ({ ...responses['call.join'], room: dm,
+    chat: { channelId: dm.channelId, threadId: null }, peers: [] }));
+  const startedDm = await act('start', { hostId, room: dm });
+  const dmArgs = local.sent.filter(s => s.op === 'call.join').at(-1).args;
+  t.ok('ダイレクトメッセージの開始には通話回を指定しない',
+    startedDm.ok && dmArgs.room.kind === 'dm' && dmArgs.intent === 'start' && !('callId' in dmArgs));
+  local.state('offline');
+  local.state('ready');
+  await flush();
+  await flush();
+  t.ok('接続復帰では開始を再送しない', local.sent.filter(s => s.op === 'call.join').at(-1).args.intent === 'resume');
+  await act('leave');
+
+  const { room: _, chat, ...seat } = responses['call.join'];
+  const { room: ignored, ...invite } = responses['call.pending'].rings[0];
+  const guestRef = 'guest-1';
+  local.handlers.set('call.pending', () => ({ serverNow: invite.serverNow, rings: [{ ...invite, guestRef, label: '' }] }));
+  local.handlers.set('call.join', () => ({ ...seat, guestRef, peers: [] }));
+  const guest = await act('accept', { hostId, ringId });
+  c.subscribe(ui.emitView);
+  const denied = await act('tab', 'chat');
+  const guestArgs = local.sent.filter(s => s.op === 'call.join').at(-1).args;
+  t.ok('外部着信では部屋の情報を送らずチャットを開けない', guest.ok && guestArgs.guestRef === guestRef
+    && !('channelId' in guestArgs) && !('room' in voices.at(-1).options.target)
+    && !latest.permissions.chat && latest.chatRows.length === 0 && denied.errorCode === 'CALL_NOT_MEMBER');
+  await c.dispose();
+  t.ok('破棄で両ホストの購読解除', !local.link.listener && !other.link.listener);
+}
+
 export default async function (t) {
+  await controllerTests(t);
   // ---- 入る: 今いる全員へ出す
   {
     const w = world();

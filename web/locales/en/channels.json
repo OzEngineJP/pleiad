@@ -461,6 +461,7 @@
     "wake": "Woke at a reserved time"
   },
   "call": {
+    "updateRequired": "This host needs to be updated.",
     "title": "Call",
     "you": "You",
     "lost": "{{name}} (not connected)",
