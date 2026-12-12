@@ -201,7 +201,7 @@ function onEvent(ev, replay = false, sourceHost = 'local') {
       }
       // 右パネルの Hooks の「発火の記録」はターンの終わりに会話へ残る。開いていれば取り直す
       if (ev.sessionId && ev.sessionId === app.state.current && app.panels.isContextOpen()) app.panels.refreshContext();
-      return app.refresh();
+      return app.refresh({ listedOnly: true });
   }
 }
 
