@@ -512,7 +512,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   let sortMode = prefs.sort;                    // 結果の並び。"relevance" | "recent"（端末ごと）
   const filtering = () => filter.dir != null || filter.status !== undefined || filter.backends.length > 0 || filter.period > 0 || filter.origin != null;
   const statusKey = (s) => (s.status ? String(s.status) : null);
-  const iconOf = (st) => last.statuses.find((x) => x.status === st)?.icon ?? null;
+  const iconOf = (st) => last.statuses.find((x) => x.status === st)?.icon ?? directory.statusHeadings?.find((x) => x.name === st)?.icon ?? null;
   /** 行の id → 会話かスレッドの行。ドラッグ中の行の解決に使う（スレッドは "thread:<チャンネル>:<根>"） */
   const rowById = (id) => last.sessions.find((x) => x.id === id) ?? last.threads.find((x) => x.id === id);
 
@@ -524,7 +524,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
    */
   function groupOrder(rows = [...last.sessions, ...last.threads]) {
     const inUse = new Set(rows.map(statusKey).filter(Boolean));
-    const known = [...new Set(last.statuses.filter((x) => inUse.has(x.status) || x.kept).map((x) => x.status))];
+    const known = [];
+    const addKnown = (status) => { if (status && !known.includes(status)) known.push(status); };
+    // ほかのホストにだけある器も出す。mergeHostScoped は全ホストの既出順に並べてあり、
+    // 過去にだけ使われた状態は除いている。未読み込み・古い一覧で足りない分は、この PC の statuses で補う
+    for (const h of directory.statusHeadings ?? []) addKnown(h.name);
+    for (const x of last.statuses.filter((x) => inUse.has(x.status) || x.kept)) addKnown(x.status);
     const extra = new Set(inUse);
     if (last.draft?.status) extra.add(last.draft.status);
     for (const k of made) extra.add(k);
@@ -543,21 +548,23 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   // ---- ホスト（U-4-3）-----------------------------------------------------
   // 複数のホストの持ち物を 1 つの一覧に混ぜて出す。絞り込みの値は端末ごとに覚える。
   // filter.host: undefined = 人がまだ選んでいない（既定はこの端末のホスト "local"。一覧に無ければすべて）・null = すべて・文字列 = そのホスト
+  const remoteStore = new Map();   // hostId -> 行（hostId 付き。この PC の一覧とは別の入れ物）
+  let remoteGen = 0;
   const hostsNow = () => (directory.hosts ?? []).filter(host => !host.workspaceBlocked ||
-    last.sessions.some(session => (session.hostId ?? 'local') === host.id));
+    last.sessions.some(session => (session.hostId ?? 'local') === host.id) || (remoteStore.get(host.id) ?? []).length > 0);
   // hostPass は一覧の行ごとに呼ばれる（6933 行のフィクスチャーでは数万回）。hosts は setDirectory で
   // 差し替わるので、その世代と絞り込みの値が同じ間は前の答えを使う。
   let directoryGen = 0;
   let calls = { rooms: new Map(), mark: null, sig: '', nodes: new Map() };   // チャンネルの今の通話（setCalls）
-  let hostFilterCache = { gen: -1, wanted: undefined, value: null };
+  let hostFilterCache = { gen: -1, wanted: undefined, value: null, sessions: null, remoteGen: -1 };
   function hostFilter() {
     const hosts = hostsNow();
     if (hosts.length < 2) return null;      // ホストが 1 つなら絞っても見た目が変わらない
     const wanted = filter.host === undefined ? (defaultHost ? defaultHost() : "local") : filter.host;
     const cache = hostFilterCache;
-    if (cache.gen === directoryGen && cache.wanted === wanted) return cache.value;
+    if (cache.gen === directoryGen && cache.wanted === wanted && cache.sessions === last.sessions && cache.remoteGen === remoteGen) return cache.value;
     const value = wanted == null ? null : hosts.some((h) => h.id === wanted) ? wanted : null;   // 消えたホストは「すべて」に戻す
-    hostFilterCache = { gen: directoryGen, wanted, value };
+    hostFilterCache = { gen: directoryGen, wanted, value, sessions: last.sessions, remoteGen };
     return value;
   }
   const hostFiltered = () => hostFilter() !== null;
@@ -584,7 +591,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   // ---- ほかのホストの会話の行（U-5-1）-----------------------------------------
   // この PC の一覧（last.sessions）には混ぜず、ホスト別の入れ物に持つ。取るのは web/remote-session-lists.mjs。
   // β では印（未読・実行中・待ち）・書き込みのメニュー・ドラッグは付けない。会話の id はホストをまたいで一意でないので、鍵は dirKey（ホスト付き）
-  const remoteStore = new Map();   // hostId -> 行（hostId 付き）
   const isRemoteRow = (s) => Boolean(s?.hostId) && s.hostId !== "local";
   const remoteHasRow = (hostId, id) => (remoteStore.get(hostId) ?? []).some((r) => r.id === id);
   /** 今開いている会話が、ほかのホストの行か。その行が一覧にあるときだけ（currentHostId が古いままでも、この PC の行の選択を奪わない） */
@@ -657,7 +663,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     // ホストで絞っているときは、そのホストに状態のある見出しだけ残す（状態の見出しは名前ごとに全ホストぶんをまとめている）
     if (hostFiltered() && directory.statusHeadings?.length) visibleGroups = visibleGroups.filter((g) => {
       if (remoteRows.some((s) => statusKey(s) === g)) return true;
-      if (g == null) return hostPass('local');
+      if (g == null) return true;   // 状態なしはどのホストにもあり得るので、ホストの絞り込みでは残す
       const h = directory.statusHeadings.find((x) => x.name === g);
       return !h || (h.hosts ?? []).some((id) => hostPass(id));
     });
@@ -683,7 +689,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       const fams = (byGroup.get(st) ?? []).sort((a, b) => famWhen(b) - famWhen(a));
       const rows = fams.flatMap(members);        // このグループに出る行（器の中の枝を含む）
       const draftHere = last.draft && (last.draft.status ?? null) === st;
-      if (!rows.length && !draftHere && (filtering() || hostFiltered())) continue;   // 絞っているときは空のグループを出さない
+      if (!rows.length && !draftHere && filtering()) continue;   // 状態・場所・期間などで絞っているときは空のグループを出さない（ホストの絞り込みは見出しの集合を決めるだけ）
 
       const sec = keyed(el("section", "grp"), `group:${st ?? ''}`, true);
       sec.setAttribute("role", "none");
@@ -769,7 +775,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if (!isCollapsed) addTo(sec, rowsEl);
       addTo(wanted, sec);
     }
-    if (!plan.hasChildren(wanted)) addTo(wanted, el("div", "empty", filtering() || hostFiltered() ? t("sidebar.noMatch") : t("sidebar.empty")));
+    if (!plan.hasChildren(wanted)) addTo(wanted, el("div", "empty", filtering() ? t("sidebar.noMatch") : t("sidebar.empty")));
   }
 
   // ---- 置き場所の木 ---------------------------------------------------
@@ -1713,7 +1719,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const input = searchInput(q);
     const searchSessions = async () => {
       if (!searchHosts) return onSearch ? onSearch(input) : null;
-      return searchAcrossHosts({ hosts: searchHosts.hosts(), search: searchHosts.search, input });
+      // ホストで絞っているときは、そのホストにだけ問い合わせる（ほかのホストの当たりを結果に混ぜない。searchKey にも絞り込みが入っている）
+      return searchAcrossHosts({ hosts: searchHosts.hosts().filter((h) => hostPass(h.id)), search: searchHosts.search, input });
     };
     const [result, posts] = await Promise.all([
       onSearch || searchHosts ? Promise.resolve().then(searchSessions).catch(() => null) : null,
@@ -2310,6 +2317,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       const prev = remoteStore.get(hostId) ?? [];
       if (prev.length === next.length && JSON.stringify(prev) === JSON.stringify(next)) return;
       if (next.length) remoteStore.set(hostId, next); else remoteStore.delete(hostId);
+      remoteGen++;
       if (skeletal) return;
       if ($("q")?.value.trim()) { dirty = true; return; }   // 検索中は結果の一覧を描き直さない（終わったときに描く）
       render();
