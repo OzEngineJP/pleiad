@@ -597,8 +597,8 @@ export const channelOps = [
       const channel = args.cwd !== undefined || args.notify !== undefined
         ? await run(ctx, () => ctx.channels.get({ channelId: args.channelId })) : null;
       const rows = [];
-      const pendingKey = args.people?.length ? receiptOf('channels.update', [args.channelId, ...args.people.toSorted()], null) : null;
-      if (pendingKey) rows.push({ path: 'people', before: null, after: ctx.inviteNames.join(', ') });
+      const pendingKey = receiptOf('channels.update', [args.channelId], null);
+      if (args.people?.length) rows.push({ path: 'people', before: null, after: ctx.inviteNames.join(', ') });
       if (args.cwd !== undefined) rows.push({ path: 'cwd', before: channel.cwd ?? null, after: args.cwd || null });
       if (args.notify !== undefined) rows.push({ path: 'notify', before: channel.notify !== false, after: args.notify });
       return { pendingKey, before: args.cwd !== undefined ? channel.cwd ?? null : null, loosens: true, rows };

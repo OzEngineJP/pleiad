@@ -99,6 +99,32 @@ export default async function (t) {
     t.ok('走っているターンには途中送信で届き、同じターンで答える（新しいターンを起こさない）', /結果: 拒否/.test(steered.text) && turnEnds(d.sessionId, from).length === 1
       && dHistory.messages.some((m) => m.role === 'assistant' && String(m.text).includes('受け取った:') && String(m.text).includes(cardD.settingChange.requestId)), JSON.stringify(turnEnds(d.sessionId, from)));
 
+    const invoke = (op, args) => c.cmd('invoke', { op, args });
+    await invoke('settings.set', { key: 'botEnabled', value: true });
+    from = c.mark();
+    const agent = await start();
+    const create = async name => (await invoke('channels.create', { name })).id;
+    const channelId = await create('approval-a');
+    const otherId = await create('approval-b');
+    const request = async (id, patch) => {
+      const mark = c.mark();
+      const response = await api(agent, 'channels.update', { channelId: id, ...patch });
+      if (!response.body.result?.requestId) throw new Error(JSON.stringify(response.body));
+      return cardFor(agent.sessionId, mark, ev => ev.settingChange.requestId === response.body.result.requestId);
+    };
+    const old = await request(channelId, { notify: false, memo: 'old' });
+    const otherCard = await request(otherId, { notify: false });
+    t.ok('別のチャンネルを変更しても最初のカードは残る', c.waitingCards.some(card => card.id === old.id));
+    const latest = await request(channelId, { cwd: ROOT, memo: 'new' });
+    const outcome = c.since(from).find(ev => ev.type === 'settingApproval' && ev.requestId === old.settingChange.requestId);
+    t.ok('同じチャンネルへの次の要求で古いカードを取り下げる', outcome?.outcome === 'superseded');
+    await resolve(latest, true);
+    await noticeFor(agent.sessionId, latest.settingChange.requestId, from);
+    const rejected = await resolve(old, true).then(() => false, () => true);
+    const current = await invoke('channels.get', { channelId });
+    t.ok('古いカードを許可してもメモも通知も変わらない', rejected && current.memo === 'new' && current.notify !== false);
+    t.ok('別のチャンネルのカードは並んで残り、回答できる', await resolve(otherCard, false).then(() => true, () => false));
+
     // ---- 同じ会話・同じ設定の新しい要求は、古いカードを置き換える
     const e = await start();
     from = c.mark();

@@ -192,7 +192,7 @@ export default async function (t) {
     await invite([OTHER], { approve }, another.id);
     await invite([ADMIN], { approve, directory: async () => [{ uid: ADMIN }] });
     t.ok('名前がなければ uid を表示する', displayed(cards[2]) === ADMIN);
-    t.ok('チャンネルと招待先の組ごとに承認を分ける', new Set(cards.map(c => c.change.pendingKey)).size === 3);
+    t.ok('同じチャンネルの招待は招待先が違っても同じ承認枠を使う', card.change.pendingKey === cards[2].change.pendingKey && card.change.pendingKey !== cards[1].change.pendingKey);
     await service.update({ channelId: cid, cwd: tmp }, { kind: 'human' });
     const asAgent = await card?.proceed();
     t.ok('追加分だけで招けて元の人も残る', asAgent?.ok && [MEMBER, OTHER].every(uid => asAgent.result.people?.some(p => p.uid === uid)), JSON.stringify(asAgent));
