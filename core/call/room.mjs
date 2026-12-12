@@ -444,6 +444,10 @@ export function createCallRoomsV2({
 
   return {
     run, hostInstance, voiceSeat,
+    onlyPerson(callId, uid) {
+      const p = byUser.get(uid);
+      return p?.session.callId === callId && p.session.peers.size === 1 && p.session.peers.has(p.id);
+    },
     publishBots: ({ callId, bots }) => publish(callId, { signal: 'botState', bots }),
     publishRow: ({ callId, row }) => publish(callId, { signal: 'transcript', row }),
     publishTranscription: ({ callId, transcription }) => publish(callId, { signal: 'transcription', transcription }),

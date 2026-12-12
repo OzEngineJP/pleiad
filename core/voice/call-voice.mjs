@@ -39,7 +39,7 @@ const fold = (s) => String(s).normalize('NFKC').toLowerCase();
  * 話した文の bot の名前の前に @ を付ける（最初に出た所だけ。もう @ が付いていれば付けない）。名前の直後が字のときは空白を挟む
  * （mentions.mjs は `@Owlやって` を数えない）。長い名前を先に見る（Owl-2 と Owl）
  */
-export function tagBotNames(text, names) {
+export function tagBotNames(text, names, matched = null) {
   let out = String(text);
   const sorted = [...new Set(names.filter((n) => typeof n === 'string' && n.trim()))].sort((a, b) => fold(b).length - fold(a).length);
   for (const name of sorted) {
@@ -58,6 +58,7 @@ export function tagBotNames(text, names) {
       if (/[a-z0-9_]$/.test(prev) || /^[a-z0-9_-]/.test(next)) continue;
       hit = { i, j, tagged: prev === '@' };
     }
+    if (hit) matched?.add(name);
     if (!hit || hit.tagged) continue;
     const after = hit.j < chars.length ? chars[hit.j] : '';
     const gap = after && /[\p{L}\p{N}_-]/u.test(after) ? ' ' : '';

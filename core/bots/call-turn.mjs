@@ -1,4 +1,4 @@
-// 通話ごとに一列。通常の投稿・会話を作らず、その場の一発話だけを内部呼び出しに渡す。
+// 通話ごとに一列。通常の投稿・会話を作らず、参加後の確定行だけを渡す。
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import { capabilityValue } from '../backends/capability-marks.mjs';
@@ -7,6 +7,22 @@ import { CallError } from '../call/room.mjs';
 import { channelWorkspaceId } from '../channels/types.mjs';
 import { turnBilling } from '../plus/turn-billing.mjs';
 import { replyText } from './dispatch.mjs';
+import { SILENT_MARK } from './silence.mjs';
+import { OWNER } from '../call/record-format.mjs';
+import { tagBotNames } from '../voice/call-voice.mjs';
+
+const MAX_CONTEXT = 4000;
+function remember(member, row) {
+  // 行頭の印と改行も上限に含める。
+  const chars = Array.from(row.speaker.name + ': ' + row.text).slice(0, MAX_CONTEXT - 3);
+  member.lines.push({ id: row.id, line: chars.join(''), size: chars.length + 3 });
+  let left = MAX_CONTEXT;
+  while (member.lines.length > 40) member.lines.shift();
+  for (let i = member.lines.length - 1; i >= 0; i--) {
+    left -= member.lines[i].size;
+    if (left < 0) return member.lines.splice(0, i + 1);
+  }
+}
 
 async function resolveTarget(host, bot) {
   if (!await host.botEnablement.allowed() || bot.workspaceUnavailable) return null;
@@ -48,7 +64,7 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
     c.generations.set(bot.id, generation);
     const view = { botId: bot.id, name: bot.name, avatarVersion: bot.avatarVersion ?? null, generation,
       ...(reason ? { status: 'error', reason } : { status: 'listening' }) };
-    c.members.set(bot.id, { view, since: now() - c.startedAt, controller: new AbortController(), inactive: !!reason });
+    c.members.set(bot.id, { view, lines: [], since: now() - c.startedAt, controller: new AbortController(), inactive: !!reason });
     announce(c.callId);
   }
 
@@ -118,7 +134,7 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
 
   async function respond(c, member, { callId, botId, generation, turnId, row }) {
     const { signal } = member.controller;
-    if (signal.aborted || generation !== member.view.generation) return;
+    if (signal.aborted || generation !== member.view.generation || member.latest !== turnId) return;
     function state(status, reason) {
       if (signal.aborted) return;
       member.view.status = status;
@@ -132,22 +148,27 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
       if (!bot) return state('error', failure);
       const { target, reason } = await check(bot, c);
       if (reason) return state('error', reason);
-      if (signal.aborted) return;
+      if (signal.aborted || member.latest !== turnId || !member.lines.some(l => l.id === row.id)) return;
       state('thinking');
       const result = await host.internalCall({
         ...target, kind: 'callBot', botId, signal, cwd: os.homedir(), locale: host.currentLocale?.(),
         model: bot.model || undefined, effort: bot.effort || undefined,
         billing: turnBilling({ workspaceId: c.workspaceId, bot: true, internal: true }),
-        prompt: [bot.persona, 'Reply briefly in the speaker’s language for a live call.', row.text].filter(Boolean).join('\n'),
+        timeoutMs: 60_000,
+        prompt: [bot.persona, `You are ${member.view.name} in a live call. Reply briefly in the speaker’s language. Your reply will be read aloud. Do not use Markdown, lists or URLs.`,
+          `If no answer is needed, return only ${SILENT_MARK}. Respond to the line marked > in this transcript:`,
+          ...member.lines.map(l => (l.id === row.id ? '> ' : '  ') + l.line)].filter(Boolean).join('\n'),
       });
       if (signal.aborted) return;
+      if (result.aborted && result.reason === 'timeout') return state('listening');
       if (result.aborted) return state('error', failure);
       const text = replyText([result.text]);
       if (!text) return state('listening');
       const id = createHash('sha256').update(JSON.stringify([callId, botId, turnId])).digest('hex');
       const speaker = { kind: 'bot', id: botId, name: member.view.name, avatarVersion: member.view.avatarVersion };
-      if (!transcript.botFinal({ callId, row: { id, speaker, at: Math.max(0, now() - c.startedAt),
-        text, rev: 1, phase: 'final' } })) return;
+      const reply = { id, speaker, at: Math.max(0, now() - c.startedAt), text, rev: 1, phase: 'final' };
+      if (!transcript.botFinal({ callId, row: reply })) return;
+      for (const listener of c.members.values()) if (!listener.inactive) remember(listener, reply);
       failure = 'tts';
       state('speaking');
       await voice.speakBot({ callId, channelId: c.channelId, text, signal });
@@ -160,10 +181,16 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
     if (!c || row.phase !== 'final' || row.speaker.kind !== 'person' || !row.text.trim() || c.seen.has(row.id)) return;
     c.seen.add(row.id);
     if (!c.members.size) return;
+    const alone = rooms.onlyPerson(callId, row.speaker.id === OWNER ? null : row.speaker.id);
+    const matched = new Set();
+    if (!alone) tagBotNames(row.text, [...c.members.values()].map(m => m.view.name), matched);
     for (const member of c.members.values()) {
       if (member.inactive || row.at < member.since) continue;
+      remember(member, row);
+      if (!alone && !matched.has(member.view.name)) continue;
       const { botId, generation } = member.view;
       const turn = { callId, botId, generation, turnId: ++c.turn, row };
+      member.latest = turn.turnId;
       c.tail = c.tail.then(() => respond(c, member, turn));
     }
     return c.tail;

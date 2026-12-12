@@ -183,7 +183,7 @@ async function testCallBots(t) {
   const actor = { authenticated: true, owner: true, uid: null, workspaceId: null, connId: 'a' };
   const other = { ...actor, owner: false, uid: 'b', connId: 'b' };
   const sent = [], posts = [], prompts = [], audio = [];
-  let allowed = true, blocked = true, answer, synthesis, fail = false;
+  let allowed = true, blocked = true, answer, synthesis, fail = false, result;
   const rooms = createCallRoomsV2({
     ...fakes, now: clock.now, setTimer: clock.setTimeout, clearTimer: clock.clearTimeout,
     canRead: () => allowed, send: (peer, event) => sent.push({ peer, ...event }),
@@ -201,7 +201,7 @@ async function testCallBots(t) {
     getPrefs: () => ({}), getEndpoint: async () => ({ kind: 'plus', creditBlocked: () => blocked }),
     configOf: () => null,
     clients: {
-      stt: { transcribe: async () => ({ text: 'question' }) },
+      stt: { transcribe: async () => ({ text: 'Ｏｗｌ question' }) },
       tts: { async synthesize(text, options) {
         audio.push(options);
         if (fail) throw new Error();
@@ -212,18 +212,19 @@ async function testCallBots(t) {
     },
   });
   const bot = { id: 'owl', name: 'Owl', backend: 'fake', dmChannelId: 'dm', dmSessionId: 'session' };
+  const members = [bot.id];
   const turns = createCallBots({
     rooms, transcript, voice, now: clock.now,
     channels: { post: args => posts.push(args), get: async ({ channelId }) => channelId === 'dm'
-      ? { id: channelId, kind: 'dm', botId: bot.id } : { id: channelId, kind: 'channel', members: [bot.id] } },
-    bots: { list: async () => [bot, { ...bot, id: 'other', dmSessionId: 'other' }] },
+      ? { id: channelId, kind: 'dm', botId: bot.id } : { id: channelId, kind: 'channel', members } },
+    bots: { list: async () => [bot, { ...bot, id: 'other', dmSessionId: 'other' }, { ...bot, id: 'fox', name: 'Fox' }] },
     host: {
       botEnablement: { allowed: () => true },
       getBackend: () => ({ capabilities: { internalCall: true }, internalTurn() {} }),
       async internalCall(args) {
         prompts.push(args);
         await answer?.promise;
-        return { text: 'First sentence. Second sentence.' };
+        return result ?? { text: 'First sentence. Second sentence.' };
       },
     },
   });
@@ -254,7 +255,7 @@ async function testCallBots(t) {
   t.ok('別の席と余分な項目を拒否', (await error(edit('add', '3', { ...actor, connId: 'b' })))?.code === 'CALL_NOT_JOINED'
     && (await error(turns.run('call.bot.list', actor, { ...ref, owner: true })))?.code === 'INVALID');
   const human = (id, patch = {}) => turns.onHumanFinal({ callId, row: { id, rev: 1, at: 10, phase: 'final',
-    speaker: { kind: 'person', name: 'B', id: 'b', avatarVersion: null }, text: id, ...patch } });
+    speaker: { kind: 'person', name: 'B', id: 'b', avatarVersion: null }, text: 'Owl ' + id, ...patch } });
   await human('before');
   await clock.advance(10);
   await edit('add', '4');
@@ -264,9 +265,13 @@ async function testCallBots(t) {
   await human('empty', { text: '' });
   await human('partial', { phase: 'partial' });
   await human('bot', { speaker: { kind: 'bot' } });
+  await human('chat', { text: 'a bowl' });
+  t.ok('2人の会話では名前を呼ぶまで起こさない', !prompts.length);
   sockets[0].speak();
   await clock.flush();
   const replies = () => transcript.live(callId).rows.filter(r => r.speaker.kind === 'bot');
+  t.ok('呼ばれなかった発言も残し、参加前・空・途中の行を除く', prompts[0]?.prompt.includes('B: a bowl')
+    && !/B: (Owl (before|old|partial)|\s*$)/m.test(prompts[0].prompt));
   t.ok('人の新しい確定だけで応答し、複数文を1行に保存', prompts.length === 1 && prompts[0].prompt.endsWith('question')
     && replies().length === 1 && replies()[0].text.includes('Second') && replies()[0].phase === 'final'
     && fakes.calls.filter(c => c.method === 'appendFinal').length === 2);
@@ -275,9 +280,11 @@ async function testCallBots(t) {
     && ws.json.filter(m => m.t === 'seg').every((m, i) => ws.audio[i].readUInt32LE(1) === m.id)));
   answer = Promise.withResolvers();
   const pending = human('pending');
+  await clock.flush();
   const queued = human('queued');
   await clock.flush();
   t.ok('通話内で直列に処理する', prompts.length === 2);
+  t.ok('自分の返事を次の文脈に入れる', prompts[1].prompt.includes('Owl: First sentence.'));
   await edit('remove', '5');
   await human('removed');
   const again = await edit('add', '6');
@@ -306,9 +313,29 @@ async function testCallBots(t) {
   await human('failed');
   await human('failed');
   t.ok('合成失敗と重複入力でも文は一行だけ残る', replies().length === 4 && turns.live(callId).bots[0].reason === 'tts');
+  members.push('fox');
+  await turns.run('call.bot.add', actor, { ...ref, requestId: '11', botId: 'fox' });
+  result = { text: 'Owl can help.' };
+  await human('fox', { text: 'Fox?' });
+  result = { text: '[[no-reply]]' };
+  await human('followup');
+  t.ok('別のbotの返事は呼びかけにせず次の文脈に残す', prompts.length === 7
+    && prompts[5].botId === 'fox' && !prompts[5].prompt.includes('Owl failed')
+    && prompts[6].prompt.includes('Fox: Owl can help.'));
+  await turns.run('call.bot.remove', actor, { ...ref, requestId: '12', botId: 'fox' });
+  rooms.disconnect('a');
+  result = { aborted: true, reason: 'timeout' };
+  await Promise.all([human('stale', { text: 'previous' }), human('latest', { text: 'next' })]);
+  t.ok('1人なら呼びかけ不要で古い要求は文脈だけに残す', prompts.length === 8
+    && prompts.at(-1).prompt.endsWith('B: previous\n> B: next') && !prompts.at(-1).prompt.includes('Owl pending'));
+  t.ok('生成は60秒まで、時間切れでは聞き取りに戻る', prompts.at(-1).timeoutMs === 60_000
+    && turns.live(callId).bots[0].status === 'listening');
+  result = { text: '[[no-reply]]' };
+  await human('silent');
+  t.ok('沈黙の印は読み上げず記録しない', prompts.at(-1).prompt.includes(result.text) && replies().length === 5);
   rooms.close();
   await human('ended');
-  t.ok('終了後は起こさず投稿は常に0件', prompts.length === 5 && !posts.length);
+  t.ok('終了後は起こさず投稿は常に0件', prompts.length === 9 && !posts.length);
   await transcript.flush(callId);
   const dmRoom = { kind: 'dm', channelId: 'dm' };
   const dm = await rooms.run('call.join', actor, { ...join, channelId: 'dm', room: dmRoom });
