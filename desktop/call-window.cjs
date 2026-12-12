@@ -144,7 +144,7 @@ function attachCallWindows({ ipcMain, BrowserWindow, screen, session, trust, fil
     if (!s || !['ready', 'action', 'media'].includes(type)) return;
     const message = parse(type, data);
     if (!message || message.windowId !== ref.windowId || message.callId !== ref.callId) return;
-    if (type === 'media' && !videoOnly(message, 'answer')) return;
+    if (type === 'media' && !videoOnly(message, 'answer')) return s.child.close();
     if (type === 'ready') s.view = null;
     s.notify(type, message);
   });
@@ -182,8 +182,10 @@ function attachCallWindows({ ipcMain, BrowserWindow, screen, session, trust, fil
       if (message.callId === ref.callId) s.child.close();
       return;
     }
-    if (type === 'media' && (message.windowId !== ref.windowId || message.callId !== ref.callId
-      || !videoOnly(message, 'offer'))) return;
+    if (type === 'media') {
+      if (message.windowId !== ref.windowId || message.callId !== ref.callId) return;
+      if (!videoOnly(message, 'offer')) return s.child.close();
+    }
     send(type, message);
   });
 }

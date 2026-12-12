@@ -85,7 +85,7 @@ function videoLinks(send, redraw, fail) {
 
 // controller の onEnd から end を呼び、onClosed で脇のカードに戻す。
 export function createDesktopWindow(controller, { bridge = globalThis.plyDesktop?.callWindow, onClosed } = {}) {
-  let ref, last, unsubscribe, requestedMode;
+  let ref, last, unsubscribe, requestedMode, ending = false;
   const results = new Map();
   const send = (type, data) => { if (ref) bridge.send(ref, type, data); };
   const media = videoLinks((streamKey, description) => send('media', { ...ref, streamKey, description }),
@@ -94,13 +94,18 @@ export function createDesktopWindow(controller, { bridge = globalThis.plyDesktop
     unsubscribe?.();
     unsubscribe = ref = last = null;
     requestedMode = null;
+    ending = false;
     results.clear();
     media.reset();
   }
   function end(reason = 'leave') {
-    if (ref) send('end', { callId: ref.callId, reason });
+    if (!ref || ending) return;
+    ending = true;
+    media.reset();
+    send('end', { callId: ref.callId, reason });
   }
   function update(view) {
+    if (ending) return;
     if (!ref || view.callId !== ref.callId) return end('changed');
     if (requestedMode) {
       const mode = requestedMode;
@@ -132,7 +137,8 @@ export function createDesktopWindow(controller, { bridge = globalThis.plyDesktop
     if (type === 'closed') {
       clear();
       onClosed?.(source);
-    } else if (type === 'ready') {
+    } else if (ending) return;
+    else if (type === 'ready') {
       last = null;
       media.reset();
       unsubscribe?.();
@@ -143,11 +149,12 @@ export function createDesktopWindow(controller, { bridge = globalThis.plyDesktop
     } else if (type === 'media') media.receive(data);
     else if (type === 'action') {
       const { requestId, action, value } = data;
-      if (!results.has(requestId)) results.set(requestId, controller.dispatch({ requestId, action, value }));
+      const replay = results.has(requestId);
+      if (!replay) results.set(requestId, controller.dispatch({ requestId, action, value }));
       results.get(requestId).then(result => {
         if (ref?.windowId !== source.windowId) return;
         send('result', result);
-        if (result.ok && (action === 'leave' || action === 'close')) end(action);
+        if (!replay && result.ok && (action === 'leave' || action === 'close')) end(action);
       });
     }
   });
