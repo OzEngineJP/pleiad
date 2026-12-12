@@ -109,15 +109,19 @@ export function botReason(reason: string | undefined) {
   }
 }
 
-/** 枠（tile）の人の顔。誰かは枠の uid で決める（自分・オーナーは null） */
-export function TileAv({ tile }: { tile: Tile }) {
-  return <PersonAv uid={tile.uid} name={tile.name} avatarVersion={tile.avatarVersion} />;
+/**
+ * 枠（tile）の人の顔。自分の枠は今の自分の顔、相手の枠は枠の uid の顔。
+ * 相手の枠で uid が null（メンバーから見たホストのオーナー）は、自分の顔と取り違えないよう画像なしの 1 字にする
+ */
+export function TileAv({ view, tile }: { view: View; tile: Tile }) {
+  const uid = tile.id === view.self ? null : tile.uid ?? undefined;
+  return <PersonAv uid={uid} name={tile.name} avatarVersion={tile.avatarVersion} />;
 }
 
 /** 重なった顔（参加中の人） */
 export function Stack({ view, limit = 3 }: { view: View; limit?: number }) {
   return <span className="cv-stack" aria-hidden="true">
-    {view.tiles.slice(0, limit).map(tile => <TileAv key={tile.id} tile={tile} />)}
+    {view.tiles.slice(0, limit).map(tile => <TileAv key={tile.id} view={view} tile={tile} />)}
   </span>;
 }
 

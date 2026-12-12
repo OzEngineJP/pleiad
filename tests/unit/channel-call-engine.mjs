@@ -134,6 +134,8 @@ async function controllerTests(t) {
     for (const [op, reply] of Object.entries(responses)) w.handlers.set(op, () => reply);
   }
   const voices = [], players = [];
+  /** 見ている人（deps.self）。null ならホストのオーナー（既定の uid null） */
+  let viewer = null;
   local.link.onState = fn => { local.state = fn; return () => { local.state = null; }; };
   local.media.RTCPeerConnection.prototype.createOffer = async () => ({
     type: 'offer', sdp: fixtures.requests['call.signal'].sdp,
@@ -143,6 +145,7 @@ async function controllerTests(t) {
     voice: { callLink: () => ({ token: 'fake' }) },
   }, {
     media: local.media,
+    self: () => viewer,
     startCallUplink(options) {
       const voice = { options, sync() {}, stop() { this.stopped = true; } };
       voices.push(voice);
@@ -212,8 +215,14 @@ async function controllerTests(t) {
   await ui.dispatch(fixtures.action);
   t.ok('再送でマイクが戻らず再生も増えない', latest.tiles[0].media.audio && players.length === 1
     && local.sent.filter(s => s.op === 'call.state').length === 2);
-  const seats = [[view.self, null], ...responses['call.join'].peers.map(peer => [peer.id, peer.uid])];
-  t.ok('枠には席の uid をそのまま入れ、自分は null', JSON.stringify(latest.tiles.map(({ id, uid }) => [id, uid])) === JSON.stringify(seats));
+  const seats = responses['call.join'].peers.map(peer => [peer.id, peer.uid]);
+  const tileUids = () => JSON.stringify(latest.tiles.map(({ id, uid }) => [id, uid]));
+  t.ok('オーナーとして見ると、自分の枠は null で、相手の枠は席の uid のまま', tileUids() === JSON.stringify([[view.self, null], ...seats]));
+  viewer = { uid: 'person-9', name: 'Kai', avatarVersion: 2 };
+  await act('tab', 'people');
+  t.ok('メンバーとして見ると、自分の枠はその uid', tileUids() === JSON.stringify([[view.self, viewer.uid], ...seats]));
+  viewer = null;
+  await act('tab', 'transcript');
   await act('retry', 'person-2');
   await act('cancel', { hostId, ringId });
   t.ok('再呼出と取消は今の回だけ', local.sent.some(s => s.op === 'call.invite' && s.args.callId === callId)

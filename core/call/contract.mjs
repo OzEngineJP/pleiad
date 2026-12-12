@@ -220,7 +220,7 @@ export const CallEvent = obj({ kind: lit('event'), event: z.union([
 const tab = z.enum(['transcript', 'chat', 'people']).nullable();
 const mode = z.enum(['full', 'mini']);
 const windowRef = { windowId: id, callId: id };
-const tile = obj({ id, uid, ...face, media, talking: bool, streamKey: id.nullable() }); // uid: 自分・オーナーは null
+const tile = obj({ id, uid, ...face, media, talking: bool, streamKey: id.nullable() }); // uid: 席の uid。null はホストのオーナー
 const chatRow = obj({ id, at: n, author: person, text: z.string() });
 const view = {
   callId: id, revision: n, mode, startedAt: n, self: id, tiles: tile.array(), sharing,

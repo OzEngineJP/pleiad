@@ -140,6 +140,24 @@ test('同じ名前・同じ画像の版の人が 2 人いても、舞台の枠�
   expect(faces(screen.getByRole('complementary', { name: '通話のパネル' }))).toEqual(twins);
 });
 
+test('メンバーとして見るとき、ホストのオーナーの枠（uid null）は見ている人の画像にせず名前の 1 字、自分の枠は見ている人の画像', () => {
+  act(() => setSelfPerson({ uid: 'person-2', name: 'Sam', src: '/me.png', url: (uid, version) => `/avatar/${uid}?v=${version}` }));
+  mount({
+    tab: 'people',
+    tiles: [tile('peer-1', 'Sam', { uid: 'person-2', avatarVersion: 1 }), tile('peer-9', 'Alex', { uid: null })],
+  });
+  const face = (root: Element) => root.querySelector('.account-face')!;
+  const owner = face(screen.getByRole('group', { name: 'Alex' }));
+  expect(owner.querySelector('img')).toBeNull();
+  expect(owner.textContent).toBe('A');
+  expect(face(screen.getByRole('group', { name: 'あなた' })).querySelector('img')?.getAttribute('src')).toBe('/me.png');
+  const panel = screen.getByRole('complementary', { name: '通話のパネル' });
+  const ownerRow = face(within(panel).getByText('Alex').closest('.cv-pr')!);
+  expect(ownerRow.querySelector('img')).toBeNull();
+  expect(ownerRow.textContent).toBe('A');
+  expect([...panel.querySelectorAll('img')].map(img => img.getAttribute('src'))).toEqual(['/me.png']);
+});
+
 test('3 つのタブ: 帯の右のボタンで開け閉めし、パネルのタブで切り替える（選んでいるタブは送らない）', () => {
   const { fakes, update } = mount();
   const bar = screen.getByRole('toolbar', { name: '通話の操作' });
