@@ -71,6 +71,15 @@ When an agent produces HTML or a visualization, it appears as a card in the conv
 - A "saved version" tab shows a "Saved version" badge and its title in the address bar. It is a snapshot of how it looked when saved — not the current original file.
 - Cards have an "Open in default browser" button, and the "⋯" on a row or card lets you reveal the original in Explorer, copy its path, open the saved version, or save the HTML (records without an original path do not show path-based actions. On screens opened from another device, actions that operate on the PC running Pleiad are not shown).
 
+### Move the side panel to a separate window
+
+On a computer, open "⋮" in the panel's address bar and choose "Move to new window". To put the panel back, open "⋮" in the new window and choose "Return to main window". **Closing the new window also closes the panel.** The move option is unavailable in the phone layout and mobile app.
+
+Press the side panel button in the main window to bring the new window to the front. When you switch conversations, the new window shows the selected conversation's panel. Files, Git, and browser tabs open there. The table of contents and conversation search stay in the main window.
+
+- **Desktop app** — The panel uses the same title bar as the main window and remembers its last position and size. If that display is unavailable, the app tries the right side of the main window, then the left, then overlaps it. The panel window stays open and reconnects when you reload the main window.
+- **Web app** (including Pleiad Plus) — The panel opens in a picture-in-picture window if supported, or in a regular window with an address bar. Reloading the main window closes the separate window and returns the panel to the right.
+
 ## "Chats" and "Bots" in the sidebar
 
 The switch at the top of the sidebar picks one of two lists.
