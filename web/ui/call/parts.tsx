@@ -108,14 +108,13 @@ export function botReason(reason: string | undefined) {
   }
 }
 
-/** 枠（tile）の人を名簿（people）から引く。枠は uid を持たないので、名前と画像の版で突き合わせる */
-export function tileUid(view: View, tile: Tile): string | null | undefined {
-  if (tile.id === view.self) return null;
-  return view.people.find(person => person.uid !== null && person.name === tile.name && person.avatarVersion === tile.avatarVersion)?.uid ?? undefined;
-}
-
+/**
+ * 枠（tile）の人の顔。自分の枠は今の自分の顔、相手の枠は枠の uid の顔。
+ * 相手の枠で uid が null（メンバーから見たホストのオーナー）は、自分の顔と取り違えないよう画像なしの 1 字にする
+ */
 export function TileAv({ view, tile }: { view: View; tile: Tile }) {
-  return <PersonAv uid={tileUid(view, tile)} name={tile.name} avatarVersion={tile.avatarVersion} />;
+  const uid = tile.id === view.self ? null : tile.uid ?? undefined;
+  return <PersonAv uid={uid} name={tile.name} avatarVersion={tile.avatarVersion} />;
 }
 
 /** 重なった顔（参加中の人） */

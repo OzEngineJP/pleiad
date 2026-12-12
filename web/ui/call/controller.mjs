@@ -168,8 +168,8 @@ export function createCallController(host, deps = {}) {
     const me = deps.self?.(s.host.hostId) ?? { uid: null, name: '', avatarVersion: null };
     const people = [me, ...s.live.peers.map(({ uid, name, avatarVersion }) => ({ uid, name, avatarVersion }))];
     const tiles = [{ ...snap, id: snap.self }, ...snap.peers].map(p => {
-      const { name, avatarVersion } = s.live.peers.find(peer => peer.id === p.id) ?? me;
-      return { id: p.id, name, avatarVersion, media: p.media, talking: p.talking,
+      const { uid, name, avatarVersion } = s.live.peers.find(peer => peer.id === p.id) ?? me;
+      return { id: p.id, uid, name, avatarVersion, media: p.media, talking: p.talking,
         streamKey: p.media.camera || p.media.screen ? p.id : null };
     });
     const member = !s.ref.guestRef;
