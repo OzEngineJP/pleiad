@@ -45,8 +45,18 @@ export default async function (t) {
   const opened = [];
   const fetched = [];
   const pageTabs = [];
+  const hostOfSession = id => hostOfSessionOrNull(session => {
+    if (session === 'dup') throw new Error('ambiguous-id');
+    return 'remote';
+  }, id);
+  const changes = [];
+  let currentSession = 'dup';
   let osOpen = true;
   const preview = setupFilePreview({
+    onPanelState(state) {
+      const id = state?.sessionId ?? currentSession;
+      changes.push([panelHostKey(hostOfSession(id), id), state?.kind ?? 'closed']);
+    },
     getContext: () => ({ sessionId: 's1' }), useFile() {}, onLayout() {},
     showMenu: (x, y, items) => shown.push(items),
     fileOperations: {
@@ -105,20 +115,22 @@ export default async function (t) {
     t.ok('saved: 「題をコピー」が出る', items(saved).some(item => item.label === tr('tabs:display.copyTitle')), labels(saved));
     t.ok('saved: どの項目にも絵が付く', saved.length > 0 && drawn(saved), labels(saved));
 
-    // ホストが衝突している会話は「開けないホスト」へ落とす。記憶の鍵はぶつからない形にし、ページは開かない
-    const throwingHost = () => { throw new Error('ambiguous-id'); };
-    t.ok('ambiguous: hostOfSession の例外は null へ落とす', hostOfSessionOrNull(throwingHost, 'dup') === null);
-    t.ok('ambiguous: panel key falls back to ?\n<id>', panelHostKey(null, 'dup') === '?\ndup');
-    const masked = pageCapsForHost({ pages: true, isolatedPort: 1 }, null);
-    t.ok('ambiguous: ページのタブを開く能力は false になる', masked.pages === false && masked.isolatedPort === 1);
-
-    // ページの origin を開けない会話（ほかの PC）では、ページのタブへ送らずパネル内のプレビューを fetchForSession で開く
     preview.configureBrowserUnify({
-      caps: () => ({ pages: false }), connected: () => true,
+      caps: id => pageCapsForHost({ pages: true }, hostOfSession(id)), connected: () => true,
       openTab: (...args) => pageTabs.push(args),
       open: async () => { pageTabs.push(['open']); return true; },
     });
-    preview.open({ path: 'remote.txt' }, null, { sessionId: 'remote-session' });
+    preview.open({ path: 'dup.txt' }, null, { sessionId: currentSession });
+    preview.close(false);
+    t.ok('ホストが衝突した会話ではページに送らずパネルで開く',
+      pageTabs.length === 0 && fetched.some(call => call.sessionId === 'dup'));
+    t.ok('開くときにホストを特定できなくても会話の鍵を作れる',
+      changes[0]?.[0] === '?\ndup' && changes[0][1] === 'file', JSON.stringify(changes));
+    t.ok('閉じるときも同じ鍵で状態を通知する',
+      changes[1]?.[0] === '?\ndup' && changes[1][1] === 'closed', JSON.stringify(changes));
+
+    currentSession = 'remote-session';
+    preview.open({ path: 'remote.txt' }, null, { sessionId: currentSession });
     t.ok('remote: ページのタブへ送らない', pageTabs.length === 0, JSON.stringify(pageTabs));
     t.ok('remote: その会話へ fetchForSession で問い合わせる',
       fetched.some(call => call.sessionId === 'remote-session' && call.path.startsWith('/file-preview?') && call.path.includes('sessionId=remote-session')), JSON.stringify(fetched));
