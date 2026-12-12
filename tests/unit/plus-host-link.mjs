@@ -50,6 +50,9 @@ export default async function (t) {
   // ---- noticeOf: 状態 → 案内
   {
     const n = (state, reason, cloudEnabled = true) => noticeOf({ state, reason, cloudEnabled });
+    t.ok('ブラウザーの一時停止は再接続できる専用の案内にする',
+      n('stopped', 'browser_halted').id === 'browserHalted' && n('stopped', 'browser_halted').action === 'retry'
+      && n('stopped', 'shutdown').id === 'closed');
     t.ok('止まっているクラウドは案内しない', n('cloud-stopped') === null);
     t.ok('止まっているクラウドで、クラウドのホストが無効のアカウント → 案内だけ（押せるものが無い）', n('cloud-stopped', undefined, false).id === 'cloudOff' && !n('cloud-stopped', undefined, false).action);
     t.ok('起動中も案内しない', n('cloud-starting') === null);
