@@ -45,6 +45,7 @@ export function watchShellBack({ isPreviewOpen, isSettingsOpen, isDrawerOpen, cl
     if (pop) {
       const focus = document.activeElement;
       escape(pop.contains(focus) ? focus : pop);
+      // Esc で閉じなければ、ここで止めずに次の面・戻るの判定へ進む
       if (!pop.isConnected || pop.hidden) return;
     }
     if (isPreviewOpen() || isSettingsOpen()) { escape(document); return; }
