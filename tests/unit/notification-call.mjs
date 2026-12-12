@@ -2,6 +2,10 @@
 // 始めた人を除くチャンネルの people に 1 人 1 行・通知の 3 段（off は載せない）・オーナーのベルの数え方・既読の元を 1 つに（core/read-marks.mjs）・
 // 前の版が知らない種類の行を読んだときの動きを確かめる。受信箱は本物（SQLite）、チャンネルは偽物。LLM もネットワークも使わない。
 import fs from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
+import { outputs } from '../../core/call/contract.mjs';
+import { callRecipients, createCallInvites } from '../../core/call/invites.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +31,7 @@ export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-notification-call-'));
   const closers = [];
   try {
+    await checkInvites(t, path.join(tmp, 'invites'));
     let clock = 100_000;
     const dir = path.join(tmp, 'notify');
     const inbox = createNotifications({ dataDir: dir, now: () => clock });
@@ -143,4 +148,171 @@ export default async function (t) {
 /** オーナーの通話の行（受け手を持たない行）の数 */
 function ownerCallCount(db) {
   return db.prepare("SELECT count(*) AS n FROM notifications WHERE kind = 'call' AND json_extract(data, '$.recipientUid') IS NULL").get().n;
+}
+
+async function checkInvites(t, dir) {
+  const { room, callId, channelId, version } = fixtures.requests['call.invite'];
+  const base = { room, callId, channelId, version };
+  const person = uid => ({ uid, name: uid ?? 'Owner', avatarVersion: null });
+  const members = [null, MEMBER, LOUD, QUIET, 'a', 'b', 'c'].map(person);
+  const post = (uid, at, extra) => ({ author: { kind: 'human', uid }, at, channelId, id: String(at), ...extra });
+  const posts = [
+    post(MEMBER, 1), post('a', 2), post('b', 3), post('c', 4), post(LOUD, 5), post(QUIET, 6),
+    post(QUIET, 7), post(null, 8), post('gone', 9), post(MEMBER, 10, { deletedAt: 11 }),
+    post(MEMBER, 12, { author: { kind: 'bot' } }), post(MEMBER, 13, { notice: fixtures.notices[0] }),
+  ];
+  const pick = options => callRecipients({ room, fromUid: null, members, posts, ...options });
+  assert.deepEqual(pick({ members: members.slice(0, 6) }), [MEMBER, LOUD, QUIET, 'a', 'b']);
+  assert.deepEqual(pick({}), [QUIET, LOUD, 'c', 'b', 'a']);
+  members[3].notify = 'off';
+  assert.deepEqual(pick({}), [LOUD, 'c', 'b', 'a']);
+  assert.deepEqual(pick({ posts: [post('b', 1, { threadId: 'root' })] }), ['b']);
+  assert.deepEqual(pick({ room: { kind: 'dm', channelId }, members: members.slice(0, 2) }), [MEMBER]);
+  assert.deepEqual(pick({ room: { kind: 'dm', channelId }, members: members.slice(0, 1) }), []);
+  const thread = { kind: 'thread', channelId, threadId: 'root' };
+  assert.deepEqual(pick({ room: thread, fromUid: 'c', posts: [
+    post(MEMBER, 1, { id: 'root', mentions: ['you', 'person:a'] }),
+    post('b', 2, { threadId: 'root', text: '@ignored', mentions: ['person:a', 'person:gone'] }),
+    post(LOUD, 3), post('a', 4, { author: { kind: 'system' }, threadId: 'root', mentions: ['person:' + LOUD] }),
+  ] }), [MEMBER, null, 'a', 'b']);
+  t.ok('6人と7人の境界・繰上げなし・返信・構造化メンション・DM', true);
+
+  let clock = 100_000;
+  const now = () => clock;
+  const timers = new Map();
+  function schedule(fn, ms) {
+    timers.set(fn, now() + ms);
+    return fn;
+  }
+  function advance(ms) {
+    clock += ms;
+    for (const [fn, at] of timers) if (at <= clock) fn();
+  }
+  const inbox = createNotifications({ dataDir: dir, now });
+  try {
+    const { callMissed, observe } = createNotificationSources({ inbox, ownerUid: () => OWNER });
+    const missed = [], states = [];
+    const fake = createCallFakes();
+    const workspaceId = 'workspace';
+    const actor = uid => ({ uid, workspaceId });
+    const ctx = { workspaceId, label: 'channel', members: members.slice(0, 4),
+      seated: new Set([null]), guests: [{ ...person('guest'), guestRef: 'external' }] };
+    const api = createCallInvites({
+      context: () => ctx, now, schedule, unschedule: fn => timers.delete(fn),
+      deliver: fake.deliver, onState: s => states.push(s),
+      callMissed: item => {
+        const saved = callMissed(item);
+        missed.push({ item, saved });
+        return saved;
+      },
+    });
+    const pending = uid => outputs['call.pending'].parse(api.pending({ version }, actor(uid))).rings;
+    const start = { room, callId, fromUid: null, startId: 'start' };
+    const action = ({ ringId }, requestId = ringId) => ({ ...base, ringId, requestId });
+    const invite = (uid, requestId) => api.invite({ ...base, uid, requestId }, actor(null));
+    const accept = ring => ({ ...fixtures.requests['call.join'], ...action(ring), intent: 'accept' });
+    const fails = (code, fn) => assert.throws(fn, { code });
+    api.ringForStart(start);
+    api.ringForStart(start);
+    assert.deepEqual(fake.calls.map(x => x.args.recipientUid), [MEMBER, LOUD]);
+    const [first] = pending(MEMBER);
+    assert.deepEqual(api.pending({ version }, { uid: MEMBER, workspaceId: 'other' }).rings, []);
+    fails('CALL_NOT_MEMBER', () => api.decline(action(first), actor(LOUD)));
+    fails('CALL_NOT_MEMBER', () => api.cancel(action(first), actor(LOUD)));
+    fails('CALL_RING_CLOSED', () => invite(MEMBER, 'duplicate'));
+    fails('CALL_RING_CLOSED', () => invite(null, 'self'));
+    fails('CALL_NOT_MEMBER', () => invite('gone', 'gone'));
+    fails('CALL_NOT_JOINED', () => api.invite({ ...base, uid: LOUD, requestId: 'bad' }, actor(MEMBER)));
+    assert.deepEqual(api.decline(action(first), actor(MEMBER)), { closed: true });
+    assert.deepEqual(pending(MEMBER), []);
+    assert.deepEqual(states.at(-1).rings[0], { ...person(MEMBER), ringId: first.ringId, status: 'noAnswer' });
+    assert.deepEqual(fake.calls.filter(x => x.args.payload.result === 'dismissed').map(x => x.args.recipientUid), [MEMBER]);
+    const [late] = pending(LOUD);
+    advance(29_999);
+    assert.equal(pending(LOUD)[0].expiresAt - now(), 1);
+    advance(1);
+    fails('CALL_RING_EXPIRED', () => api.accept(accept(late), actor(LOUD), assert.fail));
+    for (const ring of [first, late]) fails('CALL_RING_CLOSED', () => api.cancel(action(ring), actor(null)));
+    assert.deepEqual(states.at(-1).rings.map(r => r.status), ['noAnswer', 'noAnswer']);
+    assert.equal(missed.length, 1);
+    await missed[0].saved;
+    const [row] = inbox.list({ recipientUid: LOUD }).items;
+    assert.equal(row.event, 'missed');
+    assert.equal(row.target.postId, start.startId);
+    assert.deepEqual(row.room, room);
+    assert.deepEqual([null, MEMBER, LOUD, QUIET].map(uid => inbox.counts(uid).unread), [0, 0, 1, 0]);
+    await callMissed(missed[0].item);
+    assert.deepEqual(inbox.list({ recipientUid: LOUD }).items, [row]);
+    assert.equal(inbox.markChannel(channelId, now(), undefined, LOUD), 1);
+    t.ok('本人だけに拒否の結果を配信し、時間切れだけベルに1件残す', true);
+
+    ctx.seated.add(MEMBER);
+    api.joined(callId, MEMBER);
+    assert.equal(api.snapshot(callId).length, 1);
+    const retry = invite(LOUD, 'retry');
+    assert.notEqual(retry.ringId, late.ringId);
+    assert.deepEqual(invite(LOUD, 'retry'), retry);
+    assert.deepEqual(api.cancel(action(retry), actor(null)), { closed: true });
+    const again = invite(LOUD, 'again');
+    const answer = () => api.accept(accept(again), actor(LOUD), () => ctx.seated.add(LOUD));
+    const results = await Promise.allSettled([Promise.resolve().then(answer), Promise.resolve().then(answer)]);
+    assert.equal(results[0].status, 'fulfilled');
+    assert.equal(results[1].reason.code, 'CALL_RING_CLOSED');
+    assert.deepEqual(api.snapshot(callId), []);
+    ctx.seated.delete(LOUD);
+    invite(LOUD, 'normal');
+    ctx.seated.add(LOUD);
+    api.joined(callId, LOUD);
+    assert.deepEqual(pending(LOUD), []);
+    ctx.seated.delete(LOUD);
+    invite(LOUD, 'full');
+    ctx.full = true;
+    api.reconcile(callId);
+    assert.deepEqual(pending(LOUD), []);
+    fails('CALL_FULL', () => invite(LOUD, 'blocked'));
+    ctx.full = false;
+    invite(LOUD, 'leave');
+    ctx.seated.delete(null);
+    api.reconcile(callId);
+    assert.deepEqual(pending(LOUD), []);
+    ctx.seated.add(null);
+    invite(LOUD, 'end');
+    api.cancelAll(callId);
+    advance(30_000);
+    assert.equal(missed.length, 1);
+    fails('CALL_ENDED', answer);
+    assert.equal(timers.size, 0);
+    t.ok('途中参加・再呼出・同時応答・取り消し・満員・発信者退出・終了', true);
+
+    const next = { ...base, room: thread, callId: 'next' };
+    api.ringForStart({ ...start, ...next });
+    const guest = api.invite({ ...next, uid: 'guest', requestId: 'external' }, actor(MEMBER));
+    const [external] = pending('guest');
+    assert.equal(external.label, '');
+    assert.equal(external.room, undefined);
+    fails('CALL_NOT_MEMBER', () => api.decline({ ...next, ringId: guest.ringId, requestId: 'wrong' }, actor('guest')));
+    ctx.seated.delete(null);
+    api.invite({ ...next, uid: null, requestId: 'owner' }, actor(MEMBER)); // 所有者が退室後
+    advance(30_000);
+    await Promise.all(missed.map(m => m.saved));
+    assert.deepEqual(inbox.list({ recipientUid: 'guest' }).items[0].target, {});
+    assert.equal(inbox.list().items[0].target.threadId, thread.threadId);
+    assert.equal(inbox.markChannel(channelId, now(), thread.threadId), 1);
+    await observe({ type: 'channelPost', op: 'add', post: post(MEMBER, now(), { notice: fixtures.notices[0], mentions: ['you'] }) });
+    assert.equal(inbox.counts().unread, 0);
+    api.cancelAll(next.callId);
+    const remote = { ...base, callId: 'remote' };
+    api.ringForStart({ ...start, ...remote, fromUid: MEMBER });
+    const [waiting] = pending(LOUD);
+    const request = { ...accept(waiting), ...remote };
+    assert.throws(() => api.accept(request, actor(LOUD), () => { throw new Error('seat'); }), /seat/);
+    assert.equal(pending(LOUD).length, 1);
+    clock += 30_000; // タイマーより先に入室準備が終わっても、期限を再確認する
+    fails('CALL_RING_EXPIRED', () => api.accept(request, actor(LOUD), assert.fail));
+    await Promise.all(missed.map(m => m.saved));
+    assert.equal(timers.size, 0);
+    api.cancelAll(remote.callId);
+    t.ok('席の確保に失敗したら着信を残し、入室準備中に期限を過ぎたら拒む', true);
+    t.ok('外部の人には会話へのリンクを渡さず、所有者の不在はスレッドの既読と同期', true);
+  } finally { inbox.close(); }
 }
