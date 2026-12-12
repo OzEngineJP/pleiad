@@ -374,6 +374,9 @@ export const DATA_WRITES = [
   { file: 'desktop/panel-window.cjs', sites: 1, targets: [
     { name: '(置き場の外) Electron の userData/panel-window.json', limit: '最後の位置と大きさ、ディスプレイ ID の 1 件（数値 5 個）', reason: '右パネルを前と同じ場所に開くため、閉じるたびに上書きする' },
   ] },
+  { file: 'desktop/call-window.cjs', sites: 1, targets: [
+    { name: '(置き場の外) Electron の userData/call-window.json', limit: '最後の位置と大きさ、ディスプレイ ID の 1 件（数値 5 個）', reason: '通話の別窓を前と同じ場所に開くため、閉じるたびに上書きする' },
+  ] },
   { file: 'desktop/server-port.cjs', sites: 1, targets: [
     { name: '(置き場の外) Electron の userData の、前回のポート', limit: '固定（{ port }）', reason: '画面の origin を保つための印' },
   ] },
