@@ -14,7 +14,7 @@ import { botIcon } from './bot-icon.mjs';
 import { conversationRoom } from '../call/conversations.mjs';
 import { conversationCallUI } from '../generated/react.mjs';
 import { t } from '../i18n.mjs';
-import { fillPost, dayText, whenText, authorInfo, selfFace, wireAttachmentZoom, vanishedTurnPost, paintActivity } from './post.mjs';
+import { fillPost, describeCall, dayText, whenText, authorInfo, selfFace, wireAttachmentZoom, vanishedTurnPost, paintActivity } from './post.mjs';
 import { retrySource, retryFailed } from './retry.mjs';
 import { createThreadComposer as defaultCreateThreadComposer, withReaction, createChannelBoard, createChannelViewSwitch, createBoardCompose, getSelfPerson, personFace, showSendingRow } from '../generated/react.mjs';
 import { boardGroups, moveTarget } from './board-model.mjs';
@@ -139,16 +139,7 @@ export function createFeed(host) {
   const calls = host.conversationCalls;
   const callHead = calls && conversationCallUI.head();
   function callRow(post) {
-    const row = calls?.describe(S.hostId, post);
-    const start = row?.call.start;
-    if (start?.by) {
-      const info = authorInfo({ kind: 'human', uid: start.by.uid ?? undefined }, ctx);
-      row.call.start = { ...start, by: {
-        uid: info.you ? null : info.uid,
-        name: info.you ? info.name : start.by.name || info.name,
-        avatarVersion: info.avatarVersion ?? start.by.avatarVersion,
-      } };
-    }
+    const row = describeCall(calls, S.hostId, post, ctx);
     if (row && post.notice?.room?.kind === 'channel') {
       row.call.reply = () => host.openThread(S.id, post.id);
       row.call.lastAt = S.summaries[post.id]?.lastAt;

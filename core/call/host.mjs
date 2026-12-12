@@ -16,7 +16,12 @@ export function createCallHost({ db, botHost, voice, hostInstance, ownerUid, dir
     canReadDirect: (channel, uid) => channelPeople(channel).some(p => p.uid === uid) });
   const journal = createCallJournal({ db, writeNotice: channels.writeCallNotice, policy, t, log,
     canRead: (actor, room, ws) => actor.workspaceId === ws && canRead(actor, room),
-    channelName: async channelId => (await channels.get({ channelId })).name });
+    channelName: async (channelId, uid) => {
+      const channel = await channels.get({ channelId });
+      if (channel.kind !== 'direct') return channel.name;
+      const peer = channel.people.find(p => p.uid !== uid);
+      return peer?.name || t('channels:feed.unknownPerson');
+    } });
 
   function broadcast(s, event, recipient) {
     for (const actor of screens()) {

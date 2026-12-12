@@ -156,6 +156,7 @@ export function createCallPages({ file, openLocal, enabled, t, log = () => {} })
       durationMs: Math.max(0, call.endedAt - call.startedAt),
       memo: [],
       origin: { kind: 'call', thread: ref(call.threadId ?? call.startId), call: ref(call.callId), channel: ref(call.channelId),
+        ...(call.room?.kind === 'dm' ? { dm: true } : {}),
         ...(call.workspaceId ? { org: ref(call.workspaceId) } : {}), ...(call.channelName ? { name: String(call.channelName).slice(0, 200) } : {}) },
     };
     if (call.room) appendBlocks(store, store.getPage({ id: page.id }), attrs, { call, posts, selfId, selfName });

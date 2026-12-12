@@ -73,7 +73,7 @@ export function CallLine({ line }: { line: HistoryLine }) {
     <Glyph markup={fileIcon} />{t('channels:call.history.record')}
   </Button>;
   if (!card) return <div className="conversation-line" ref={row}>
-    {missed ? <><MissedIcon />{t('channels:call.history.missed', { name: missed.from.name })} · {clock(missed.at)}
+    {missed ? <><MissedIcon />{missed.from.name ? t('channels:call.history.missed', { name: missed.from.name }) : t('channels:call.history.unread')} · {clock(missed.at)}
       {run && <Button className="btn" onClick={run}><Icon name="phone" />{t('channels:call.history.back')}</Button>}</>
       : <><Icon name="phone" />{end ? t('channels:call.history.ended', { time }) : started}
         {end ? record && <> · {record}</> : start && <> · {clock(start.startedAt)}</>}</>}

@@ -523,8 +523,9 @@ try {
     const rows = page.locator('#thread .mw:not(.vc-live) .m.user');
     await until(async () => (await rows.count()) === 1, 'leftover row', 20000);
     await until(async () => (await page.locator('#thread .vc-live').count()) === 0, 'live bubble removed', 5000);   // 行が足されてから吹き出しが外れるまでの一瞬を待つ
-    check((await rows.nth(0).innerText()).includes('署名の鍵') && (await page.locator('#thread .vc-live').count()) === 0, '通話を終えたとき、まとめ待ちに残っていた言葉が会話へ送られ、声の行に出る（捨てられない）', await rows.allInnerTexts());
+    // 行ができた直後は本文を描画中のことがある。配送の表示まで待って本文を確かめる。
     await until(async () => /AI に渡しました/.test(await rows.nth(0).locator('.outbox-status').innerText().catch(() => '')), 'leftover delivered', 20000);
+    check((await rows.nth(0).innerText()).includes('署名の鍵') && (await page.locator('#thread .vc-live').count()) === 0, '通話を終えたとき、まとめ待ちに残っていた言葉が会話へ送られ、声の行に出る（捨てられない）', await rows.allInnerTexts());
     check((await page.evaluate(() => document.getElementById('prompt').value)) === '', '入力欄は空のまま（通話を終えたときの送信も入力欄を通らない）');
     await context.close();
     await sleep(500);

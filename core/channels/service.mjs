@@ -990,9 +990,10 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         }
       }
       const direct = channel.kind === 'direct';
-      if (direct && (author.kind !== 'human' || to || !channel.people.some(p => p.uid === author.uid))) throw invalid('invalid direct message author or target');
+      const callNotice = direct && author.kind === 'system' && Notice.safeParse(notice).success;
+      if (direct && !callNotice && (author.kind !== 'human' || to || !channel.people.some(p => p.uid === author.uid))) throw invalid('invalid direct message author or target');
       const peer = direct && channel.people.find(p => p.uid !== author.uid);
-      const resolved = direct ? [peer.uid === hostUid() ? YOU : personMention(peer.uid)] : mentions ?? await resolveMentions(text, author, channel, actorWorkspaceId);
+      const resolved = callNotice ? [] : direct ? [peer.uid === hostUid() ? YOU : personMention(peer.uid)] : mentions ?? await resolveMentions(text, author, channel, actorWorkspaceId);
       await hooks.requirePost?.({ turn }, author);
 
       // bot がターンの中で書く: 返事をターンの投稿に入れるかは、その会話のターンを持つ dispatch が決める（最初の 1 件だけ）。
