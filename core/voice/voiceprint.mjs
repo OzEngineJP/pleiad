@@ -2,8 +2,7 @@
 // 中身は sherpa-onnx-node（N-API・Apache-2.0）と 3D-Speaker の CAM++（campplus。192 個の数）。音は外へ出さない。
 // モデルのファイル（約 28 MB）はリポジトリに入れず、初めて使うときに決まった出どころから取り、sha256 を確かめてからデータの場所に置く。
 //
-// 使えないとき（モデルを取れない・確かめが合わない・部品を読めない・読み込みが 10 秒を超える）は unavailable になり、
-// 呼ぶ側（notes-session.mjs）は、同意があるときだけ OpenRouter で分ける（notes-cloud.mjs）。
+// 使えないとき（モデルを取れない・確かめが合わない・部品を読めない・読み込みが 10 秒を超える）は unavailable になる（分けずに、行は既定の 自分・相手 のまま）。
 // 部品は子プロセス（voiceprint-runner.mjs）で動かす。onnxruntime の中で落ちても、サーバーは落ちない（同じプロセスの worker_threads では、
 // ネイティブの部品の abort・メモリーの読み違いでプロセスごと落ちるので、別のプロセスにした）。
 import fs from 'node:fs';

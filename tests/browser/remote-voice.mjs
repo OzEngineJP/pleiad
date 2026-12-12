@@ -1,5 +1,5 @@
 // リモートの画面（スマホのアプリ・デスクトップのリモートの窓）の通話: 設定 › 通話に項目が出る・上の ⋮ のメニューから通話を始める（360 幅）。
-//   1. デスクトップのリモートの窓: 設定 › 通話にモデル・言語の項目が出る（空のページにならない）
+//   1. デスクトップのリモートの窓: 設定 › 通話に読み上げのモデル・言語の項目が出る（空のページにならない）
 //   2. 古いスマホのアプリ（plyRemote に voice が無い = 殻のプロキシが /voice-ws を通さない）: 設定 › 通話に「アプリを更新」の案内と項目。
 //      ⋮ →［通話を始める］はマイクを求めず、入力欄の上に「アプリが古いため通話できません」の一行を出す
 //   3. 新しいスマホのアプリ（voice: true）: ⋮ →［通話を始める］で、リレー越しの /voice-ws につながって「聞いています」になる。⋮ →［通話を終える］で終わる
@@ -61,7 +61,7 @@ const relay = createRelay({ enrollSecret: secret, trustProxy: false, logger: () 
 let api = null, server = null, admin = null, device = null, browser = null;
 try {
   const { port: relayPort } = await relay.listen(0, '127.0.0.1');
-  api = await startFakeOpenRouter({ transcripts: () => '' });
+  api = await startFakeOpenRouter();
   server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url, PLEIAD_LOCALE: 'ja' }, dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
   admin = await open({ port: server.port, token: server.token });
   await admin.cmd('authLogin', { backend: 'fake' }).catch(() => {});
@@ -100,7 +100,7 @@ try {
   }
   const shot = async (page, name) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: path.join(SHOTS, `remote-voice-${name}.png`) }); } };
   const noOverflow = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
-  const settingsWords = [UI_JA.voice.settings.models.stt, UI_JA.voice.settings.models.tts, UI_JA.voice.settings.models.language];
+  const settingsWords = [UI_JA.voice.settings.models.tts, UI_JA.voice.settings.models.language];
   async function voiceSettings(page) {
     await page.locator('#voicePanel .nf-card').first().waitFor({ state: 'visible' });
     return page.locator('#voicePanel').innerText();

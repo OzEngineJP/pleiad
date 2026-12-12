@@ -1,9 +1,8 @@
 // ノートテイカーのサーバー側（core/voice/notes-session.mjs・access.mjs）: hello・チャンネルの振り分け・上限（1 回・1 日・同時に 2 本）・要約と回数の上限・入口の許可
 import { createTranscriber } from '../../core/voice/stt.mjs';
-import { CLOUD_HOLD_MS, createNotesSession, createVoiceTrack, NOTES_CUT, NOTES_DAILY_MINUTES, NOTES_SESSION_MINUTES, NOTES_SUMMARY_PER_CONNECTION, NOTES_SUMMARY_PER_DAY, VOICE_PROVEN_ROWS, VOICE_QUEUE_MAX_MS } from '../../core/voice/notes-session.mjs';
+import { createNotesSession, createVoiceTrack, NOTES_CUT, NOTES_DAILY_MINUTES, NOTES_SESSION_MINUTES, NOTES_SUMMARY_PER_CONNECTION, NOTES_SUMMARY_PER_DAY, VOICE_QUEUE_MAX_MS } from '../../core/voice/notes-session.mjs';
 import { notesAllowed, voiceAllowed } from '../../core/voice/access.mjs';
 import { toneFrame } from '../lib/fake-openrouter.mjs';
-import { CLOUD_DIM, CLOUD_KEEP_MS, CLOUD_VOICE_MODEL, cloudChunks, linkSpeakers } from '../../core/voice/notes-cloud.mjs';
 import { createVoicesStore, SWEEP_GRACE_MS, voicesReferenceCheck, voicesRefsIn, voicesRefsOfBlocks } from '../../core/voice/notes-voices.mjs';
 import { createVoiceprint, ensureModel, VOICE_MODEL } from '../../core/voice/voiceprint.mjs';
 import { createHash } from 'node:crypto';
@@ -20,7 +19,7 @@ async function until(fn, ms = 3000) { const end = Date.now() + ms; while (Date.n
 
 /** 日ごとの台帳（core/voice/usage.mjs と同じ口）。足した分はすぐ today() に出る */
 function fakeUsage(initial = {}) {
-  const row = { callSeconds: 0, sttSeconds: 0, ttsChars: 0, notesSeconds: 0, summaries: 0, ...initial };
+  const row = { callSeconds: 0, ttsChars: 0, notesSeconds: 0, summaries: 0, ...initial };
   return { row, today: async () => ({ ...row }), add: async (delta) => { for (const [key, value] of Object.entries(delta)) if (value > 0) row[key] += value; }, flush: async () => {} };
 }
 
@@ -62,7 +61,7 @@ function make({ usage = fakeUsage(), clients = { stt: fakeStt() }, clock = { at:
   let closed = 0;
   const session = createNotesSession({
     send: (o) => sent.push(o), close: () => { closed++; }, now: () => clock.at, tickMs, clients, voiceprint, voices, log: (event, data) => logs.push({ event, ...data }),
-    hello: async () => ({ settings: { language: 'auto', sttModel: 'fake', sttFallbackModel: '' }, config: { kind: 'key' }, uiLang: 'ja', usage, todayNotesSeconds: (await usage.today()).notesSeconds, ...hello }),
+    hello: async () => ({ settings: { language: 'auto' }, config: { kind: 'key' }, uiLang: 'ja', usage, todayNotesSeconds: (await usage.today()).notesSeconds, ...hello }),
   });
   const say = (o) => session.onMessage(JSON.stringify(o), false);
   return { session, sent, say, usage, clock, logs, get closed() { return closed; } };
@@ -92,9 +91,14 @@ export default async function (t) {
     t.ok('hello: 形の違う言語は使わず、設定の言語にする', bad.sent.find(m => m.t === 'ready')?.language === 'ja');
     bad.session.close();
 
-    const noKey = make({ hello: { config: null }, clients: {} });
+    const noStt = make({ clients: {} });
+    await noStt.say({ t: 'hello', transcribe: true });
+    t.ok('hello: 聞き取りの部品が無ければ start（致命）で閉じる', noStt.sent[0]?.code === 'start' && noStt.sent[0].fatal === true && noStt.closed === 1 && !noStt.session.recording);
+
+    const noKey = make({ hello: { config: null } });
     await noKey.say({ t: 'hello', transcribe: true });
-    t.ok('hello: 鍵が無ければ no-key（致命）で閉じる', noKey.sent[0]?.code === 'no-key' && noKey.sent[0].fatal === true && noKey.closed === 1 && !noKey.session.recording);
+    t.ok('hello: OpenRouter のキーが無くても、PC の中の聞き取りでは録れる（要約は別）', noKey.sent[0]?.t === 'ready' && noKey.session.recording);
+    noKey.session.close();
 
     const exhausted = make({ hello: { startError: { code: 'credit_exhausted', resetAt: 5 } } });
     await exhausted.say({ t: 'hello', transcribe: true });
@@ -175,101 +179,29 @@ export default async function (t) {
     solo.session.close();
   }
 
-  // ---- 途中の文字（片）: 話している間に partial を出し、確定の行（同じ source・utt）が来たら置き換える。確定は片が失敗しても落ちない
+  // ---- 途中の文字（読み直し）: 話している間に partial を出し、確定の行（同じ source・utt）が来たら置き換える
   {
-    t.ok('NOTES_CUT: 片は通話より短い（0.7〜1.2 秒・頭の重ね 1 秒）。区切り（無音 900ms・投機なし）は今のまま',
-      NOTES_CUT.pieces.minMs === 700 && NOTES_CUT.pieces.maxMs === 1200 && NOTES_CUT.pieces.contextMs === 1000 && NOTES_CUT.endSilenceMs === 900 && NOTES_CUT.speculativeSilenceMs === 0);
-    // 片 n 回目は「ここまでの全部」（前の片と重なる頭を除く規則に合う）、確定は別の文字
-    const words = ['あいう', 'えおか', 'きくけ', 'こさし'];
-    const scripted = ({ failPieces = false } = {}) => {
-      const seen = { piece: 0, final: 0 };
-      return { seen, cooling: () => false, transcribe: async (pcm, kind) => {
-        if (kind === 'piece') {
-          if (failPieces) throw Object.assign(new Error('429'), { status: 429, kind: 'transient', rateLimited: true });
-          return { text: words.slice(0, ++seen.piece).join(''), model: 'fake', tookMs: 1, audioMs: 1, route: 'primary', fallback: false };
-        }
-        seen.final++;
-        return { text: '確定の文です', model: 'fake', tookMs: 1, audioMs: 1, route: 'primary', fallback: false };
-      } };
-    };
-    const speak = async (a, channel, frames) => {
-      for (let i = 0; i < frames; i++) await a.session.onMessage(frame(channel, loud(0.2)), true);
-      for (let i = 0; i < 16; i++) await a.session.onMessage(frame(channel, Buffer.alloc(1365 * 2)), true);
-    };
-
-    const a = make({ clients: { stt: scripted() } });
+    t.ok('NOTES_CUT: 会議の区切りは無音 900ms。読み直しの間は通話と同じく 400ms から', NOTES_CUT.endSilenceMs === 900 && NOTES_CUT.stepMs === 400);
+    const calls = [];
+    const a = make({ clients: { stt: fakeStt(calls) } });
     await a.say({ t: 'hello', transcribe: true });
-    await speak(a, 0, 72);   // 約 6 秒、息継ぎなし → 2.5 秒ごとの片が 2 回
+    for (let i = 0; i < 12; i++) { await a.session.onMessage(frame(0, loud(0.2)), true); await sleep(35); }
+    const gotPartial = await until(() => a.sent.some(m => m.t === 'partial'), 2000);
+    for (let i = 0; i < 16; i++) await a.session.onMessage(frame(0, Buffer.alloc(1365 * 2)), true);
     await a.say({ t: 'stop' });
     const partials = a.sent.filter(m => m.t === 'partial'), row = a.sent.find(m => m.t === 'row');
-    t.ok('片: 話している間に partial（source・utt・startMs・text）が増えながら届く',
-      partials.length >= 2 && partials.every(m => m.source === 'mic' && Number.isInteger(m.utt) && Number.isInteger(m.startMs) && m.text) && partials.at(-1).text.length > partials[0].text.length, JSON.stringify(partials));
-    t.ok('片: 確定の行は同じ source・utt で、partial より後に届く（画面が置き換える）',
-      row?.text === '確定の文です' && row.utt === partials[0].utt && row.source === 'mic' && a.sent.indexOf(row) > a.sent.lastIndexOf(partials.at(-1)));
-    t.ok('片: 確定の行の時刻は今までどおり（startMs・endMs は整数）', Number.isInteger(row.startMs) && row.endMs > row.startMs);
+    t.ok('読み直し: 話している間に partial（source・utt・startMs・text）が届く', gotPartial && partials.every(m => m.source === 'mic' && Number.isInteger(m.utt) && Number.isInteger(m.startMs) && m.text), JSON.stringify(partials));
+    t.ok('読み直し: 確定の行は同じ source・utt で、partial より後に届く（画面が置き換える）',
+      row?.text === 'マイクの文です' && partials.length > 0 && row.utt === partials[0].utt && row.source === 'mic' && a.sent.indexOf(row) > a.sent.lastIndexOf(partials.at(-1)));
     a.session.close();
 
-    // 上流が頭の重なりを字へ起こさない片が来ても、途中の文字をそこで止めない（確定は全文の認識で置き換わる）
-    {
-      let pieces = 0;
-      const disjoint = make({ clients: { stt: { cooling: () => false, transcribe: async (pcm, kind) => ({ text: kind === 'piece' ? (++pieces === 1 ? '前の文です' : '重なりの無い文です') : '確定の文です', model: 'fake', tookMs: 1, audioMs: 1, route: 'primary', fallback: false }) } } });
-      await disjoint.say({ t: 'hello', transcribe: true });
-      await speak(disjoint, 0, 72);
-      await disjoint.say({ t: 'stop' });
-      const partials = disjoint.sent.filter(m => m.t === 'partial');
-      t.ok('片: 頭の重なりが字に出なくても partial を続ける（取りこぼした片を捨てて以降全部を止めない）',
-        partials.length >= 2 && partials.at(-1).text.includes('前の文です') && partials.at(-1).text.includes('重なりの無い文です') && disjoint.logs.some(l => l.event === 'voice.stt.pieces_overlap_missed') && !disjoint.logs.some(l => l.event === 'voice.stt.pieces_gave_up' && l.why === 'overlap'),
-        JSON.stringify({ partials, logs: disjoint.logs }));
-      disjoint.session.close();
-    }
-
-    // 片がすべて 429 で失敗しても、確定の行は落とさない（途中の文字が出ないだけ）
-    const busy = make({ clients: { stt: scripted({ failPieces: true }) } });
-    await busy.say({ t: 'hello', transcribe: true });
-    await speak(busy, 1, 72);
-    await busy.say({ t: 'stop' });
-    t.ok('片が 429 で失敗しても、確定の行は届く（partial は出ない・エラーも出さない）',
-      busy.sent.filter(m => m.t === 'row').length === 1 && busy.sent.find(m => m.t === 'row').text === '確定の文です' && !busy.sent.some(m => m.t === 'partial' || m.t === 'error'), JSON.stringify(busy.sent.map(m => m.t)));
-    busy.session.close();
-
-    // 雑音（確定の文字が空）なら drop で、出していた途中の文字を消させる
-    const hush = make({ clients: { stt: { cooling: () => false, transcribe: async (pcm, kind) => ({ text: kind === 'piece' ? words[0] : '', model: 'fake', tookMs: 1, audioMs: 1, route: 'primary', fallback: false }) } } });
+    const hush = make({ clients: { stt: { transcribe: async () => ({ text: '', model: 'fake', tookMs: 1 }) } } });
     await hush.say({ t: 'hello', transcribe: true });
-    await speak(hush, 0, 40);
+    for (let i = 0; i < 8; i++) await hush.session.onMessage(frame(0, loud(0.2)), true);
+    for (let i = 0; i < 16; i++) await hush.session.onMessage(frame(0, Buffer.alloc(1365 * 2)), true);
     await hush.say({ t: 'stop' });
-    const shown = hush.sent.find(m => m.t === 'partial'), dropped = hush.sent.find(m => m.t === 'drop');
-    t.ok('片: 確定が空の発話は drop（source・utt）を返し、行は出さない', shown && dropped?.source === 'mic' && dropped.utt === shown.utt && !hush.sent.some(m => m.t === 'row'));
+    t.ok('読み直し: 確定が空の発話は drop（source・utt）を返し、行は出さない', hush.sent.some(m => m.t === 'drop' && m.source === 'mic') && !hush.sent.some(m => m.t === 'row'));
     hush.session.close();
-  }
-
-  // ---- 片の分の聞き取りの秒数（sttSeconds）の増え方。話すテンポごとに、片の秒数 ÷ 確定の秒数を数える
-  {
-    const measure = async (speechFrames, breathFrames, repeats) => {
-      const sec = { piece: 0, final: 0, pieces: 0 };
-      let n = 0;   // 片が「ここまでの全部」を返す形にして、重なりの除去に失敗して片が打ち切られないようにする
-      const client = { cooling: () => false, transcribe: async (pcm, kind) => {
-        if (kind !== 'speculative') sec[kind] += pcm.length / 32000;
-        if (kind === 'piece') sec.pieces++;
-        if (kind === 'final') n = 0;
-        return { text: kind === 'piece' ? Array.from({ length: ++n }, (_, i) => `語${i}`).join('') : '確定', model: 'fake', tookMs: 1, audioMs: 1, route: 'primary', fallback: false };
-      } };
-      const transcriber = createTranscriber({ client, cut: NOTES_CUT, emit: () => {} });
-      // 1 フレームごとに結果の戻りを待つ（実際は音声が流れる間に片の結果が戻る。同期で流すと、戻る前に確定が来て片が捨てられる）
-      const push = async (frame) => { transcriber.push(frame); await new Promise((r) => setImmediate(r)); };
-      for (let r = 0; r < repeats; r++) {
-        for (let i = 0; i < speechFrames; i++) await push(loud(0.2));
-        for (let i = 0; i < breathFrames; i++) await push(Buffer.alloc(1365 * 2));
-      }
-      for (let i = 0; i < 16; i++) await push(Buffer.alloc(1365 * 2));   // 0.9 秒の無音で区切る
-      transcriber.finish();
-      await transcriber.drain();
-      return sec;
-    };
-    // 85ms × 60 = 5.1 秒の話し + 0.25 秒の息継ぎ（4 回で 1 発話。最長 30 秒の手前）
-    const slow = await measure(60, 3, 4), fast = await measure(24, 2, 10);
-    const ratio = (sec) => sec.piece / sec.final;
-    t.ok(`聞き取りの秒数: 片の分が確定の分に足される（5 秒ごとの息継ぎ: 片 ${slow.piece.toFixed(1)} 秒 / 確定 ${slow.final.toFixed(1)} 秒 = ${ratio(slow).toFixed(2)} 倍、2 秒ごと: ${ratio(fast).toFixed(2)} 倍）。聞き取りの合計は片なしの約 2.6 倍（増え分は +1.2〜+2.2 倍の範囲）`,
-      slow.final > 15 && ratio(slow) > 1.2 && ratio(slow) < 2.2 && ratio(fast) > 1.2 && ratio(fast) < 2.2, JSON.stringify({ slow, fast }));
   }
 
   // ---- 要約
@@ -382,95 +314,17 @@ export default async function (t) {
     t.ok('話者: 形の違う置き場所は読まない（道の外へ出ない）', c.sent.find(m => m.id === 'd6')?.t === 'diarized' && c.sent.find(m => m.id === 'd6').voices === null);
     c.session.close();
 
-    // この PC で動かせない → 同意があれば OpenRouter で分ける
-    const material = [];
-    const cloud = async (config, items, { sources }) => {
-      material.push({ items: items.map(item => ({ id: item.id, source: item.source, bytes: item.pcm.length })), sources });
-      return new Map(items.filter(item => sources.includes(item.source)).map(item => [item.id, { e: Float32Array.from({ length: CLOUD_DIM }, (_, i) => (i === (item.id === 'r2' ? 1 : 0) ? 1 : 0)), d: 2000, l: 0.3 }]));
-    };
-    const d = make({ voiceprint: fakeVoiceprint({ ok: false }), voices: store, clients: { stt: fakeStt(), cloud } });
-    const cloudRows = await record(d);
-    t.ok('話者: この PC で動かせなければ、stopped の voice は cloud（送るかは画面が聞く）', d.sent.find(m => m.t === 'stopped')?.voice === 'cloud' && !material.length);
-    await d.say({ t: 'diarize', id: 'd3', split: 'them', rows: cloudRows, mic: 'keep', pc: true, voices: null, cloud: true, consent: true });
-    const sentUp = d.sent.find(m => m.t === 'diarized' && m.id === 'd3');
-    t.ok('話者: 同意すると録った音を送って分け、相手だけのときは PC の音の声だけを使う',
-      material.length === 1 && material[0].items.length === 3 && material[0].items.every(item => item.bytes > 0) && material[0].sources.join() === 'system'
-      && sentUp?.plan.assign.r1 === 'p1' && sentUp.plan.assign.r2 === 'p2' && sentUp.voices?.model === CLOUD_VOICE_MODEL && sentUp.voices.dim === CLOUD_DIM);
-    t.ok('話者: 送った後は音を捨てる', d.logs.some(l => l.event === 'notes.voice_audio_dropped' && l.reason === 'diarized'));
-    await d.say({ t: 'diarize', id: 'd4', split: 'them', rows: cloudRows, mic: 'keep', pc: true, voices: sentUp?.voices, cloud: true, consent: true });
-    t.ok('話者: 送るのは 1 回だけ（もう一度送ろうとしても、サーバーが断る）', d.sent.find(m => m.id === 'd4')?.code === 'cloud' && material.length === 1);
-    d.session.close();
+    // この PC で動かせなければ、OpenRouter へは切り替えず、分けられない（none）で終える
+    const unavailable = make({ voiceprint: fakeVoiceprint({ ok: false }), voices: store });
+    const unavailableRows = await record(unavailable);
+    t.ok('話者: この PC で動かせなければ stopped の voice は none。音は外へ送らない', unavailable.sent.find(m => m.t === 'stopped')?.voice === 'none' && unavailableRows.length === 3);
+    unavailable.session.close();
 
-    // 同意の印が無い・送る提案を出していない（PC の中で分けられた）なら、画面が cloud: true を送ってきてもサーバーが送らない
-    const unasked = make({ voiceprint: fakeVoiceprint({ ok: false }), voices: store, clients: { stt: fakeStt(), cloud } });
-    const unaskedRows = await record(unasked);
-    await unasked.say({ t: 'diarize', id: 'u1', split: 'them', rows: unaskedRows, mic: 'keep', pc: true, voices: null, cloud: true });
-    t.ok('話者: 同意の印（consent）が無ければ送らず、音も捨てる', unasked.sent.find(m => m.id === 'u1')?.code === 'cloud' && material.length === 1
-      && unasked.logs.some(l => l.event === 'notes.voice_audio_dropped' && l.reason === 'failed'));
-    unasked.session.close();
-    const local = make({ voiceprint: fakeVoiceprint(), voices: store, clients: { stt: fakeStt(), cloud } });
-    const localRows = await record(local);
-    await local.say({ t: 'diarize', id: 'u2', split: 'them', rows: localRows, mic: 'keep', pc: true, voices: null, cloud: true, consent: true });
-    t.ok('話者: 止めた答えが cloud でなければ、同意の印があっても送らない', local.sent.find(m => m.t === 'stopped')?.voice === 'ok'
-      && local.sent.find(m => m.id === 'u2')?.code === 'cloud' && material.length === 1);
-    local.session.close();
-
-    // 送るかの答えが CLOUD_HOLD_MS（10 分）来なければ、音を捨てる（時計の代わりに、止めたときに仕掛けたタイマーを試験で起こす）
-    const realSetTimeout = globalThis.setTimeout;
-    let holdFire = null;
-    globalThis.setTimeout = (fn, ms, ...rest) => {
-      if (ms === CLOUD_HOLD_MS) { holdFire = fn; return realSetTimeout(() => {}, 0); }
-      return realSetTimeout(fn, ms, ...rest);
-    };
-    let heldRows;
-    const held = make({ voiceprint: fakeVoiceprint({ ok: false }), voices: store, clients: { stt: fakeStt(), cloud } });
-    try { heldRows = await record(held); } finally { globalThis.setTimeout = realSetTimeout; }
-    t.ok(`話者: 送る提案を出したら、答えを待つ上限（${CLOUD_HOLD_MS / 60_000} 分）のタイマーを仕掛ける`, CLOUD_HOLD_MS === 10 * 60_000 && typeof holdFire === 'function'
-      && held.sent.find(m => m.t === 'stopped')?.voice === 'cloud');
-    holdFire?.();
-    await held.say({ t: 'diarize', id: 'h1', split: 'them', rows: heldRows, mic: 'keep', pc: true, voices: null, cloud: true, consent: true });
-    t.ok('話者: 上限を過ぎたら音を捨て、後から同意しても送らない', held.logs.some(l => l.event === 'notes.voice_audio_dropped' && l.reason === 'timeout')
-      && held.sent.find(m => m.id === 'h1')?.code === 'empty' && material.length === 1);
-    held.session.close();
-
-    // 「送らない」と答えたら、すぐ音を捨てる
-    const declined = make({ voiceprint: fakeVoiceprint({ ok: false }), voices: store, clients: { stt: fakeStt(), cloud } });
-    const declinedRows = await record(declined);
-    await declined.say({ t: 'cloud-decline' });
-    t.ok('話者: 送らないと答えると、送るための音をすぐ捨てる', declined.logs.some(l => l.event === 'notes.voice_audio_dropped' && l.reason === 'declined'));
-    await declined.say({ t: 'diarize', id: 'd7', split: 'them', rows: declinedRows, mic: 'keep', pc: true, voices: null, cloud: true, consent: true });
-    t.ok('話者: 断った後に送ろうとしても、サーバーが断る（送らない）', declined.sent.find(m => m.id === 'd7')?.code === 'cloud' && material.length === 1);
-    declined.session.close();
-
-    // 相手だけ（split: them）の録音は、マイクの音を初めから持たない
-    const them = make({ voiceprint: fakeVoiceprint({ ok: false }), voices: store, clients: { stt: fakeStt(), cloud } });
-    const themRows = await record(them, { hello: { split: 'them' } });
-    await them.say({ t: 'diarize', id: 'd8', split: 'them', rows: themRows, mic: 'keep', pc: true, voices: null, cloud: true, consent: true });
-    t.ok('話者: 相手だけのときは、送るための音を PC の音の分だけ持つ', material.length === 2&& material[1].items.length === 2 && material[1].items.every(item => item.source === 'system'), JSON.stringify(material[1]));
-    them.session.close();
-
-    // 子プロセスが落ちても録音は続き、持っていた音で OpenRouter へ送る提案に回る
-    const crashed = make({ voiceprint: fakeVoiceprint({ crash: true }), voices: store, clients: { stt: fakeStt(), cloud } });
+    const crashed = make({ voiceprint: fakeVoiceprint({ crash: true }), voices: store });
     const crashedRows = await record(crashed);
-    t.ok('話者: 特徴取りが落ちても行は返り、stopped の voice は cloud', crashedRows.length === 3 && crashed.sent.find(m => m.t === 'stopped')?.voice === 'cloud'
+    t.ok('話者: 特徴取りが落ちても行は返り、voice は none', crashedRows.length === 3 && crashed.sent.find(m => m.t === 'stopped')?.voice === 'none'
       && crashed.logs.some(l => l.event === 'notes.voice_failed' && l.code === 'crash'));
     crashed.session.close();
-
-    // PC の中で間に合っていると分かったら（VOICE_PROVEN_ROWS 行）、送るための音を持ち続けない
-    const fast = make({ voiceprint: fakeVoiceprint(), voices: store, clients: { stt: fakeStt(), cloud } });
-    const takes = Array.from({ length: VOICE_PROVEN_ROWS + 1 }, (_, i) => [i % 2, i % 2 ? 0.5 : 0.2]);
-    await record(fast, { takes });
-    const provenAt = fast.logs.findIndex(l => l.event === 'notes.voice_audio_dropped' && l.reason === 'proven');
-    const stoppedAt = fast.logs.findIndex(l => l.event === 'notes.voice_settled');
-    t.ok(`話者: ${VOICE_PROVEN_ROWS} 行を境の内で取れたら、分け方を決める前に音を捨てる`, provenAt >= 0 && provenAt < stoppedAt
-      && fast.sent.find(m => m.t === 'stopped')?.voice === 'ok', JSON.stringify(fast.logs.map(l => l.event)));
-    fast.session.close();
-
-    // 送れない（キーが無い）なら、初めから音を持たない
-    const keyless = make({ voiceprint: fakeVoiceprint({ ok: false }), voices: store, hello: { config: null } });
-    await record(keyless);
-    t.ok('話者: OpenRouter へ送れない PC では音を持たず、voice は none', keyless.sent.find(m => m.t === 'stopped')?.voice === 'none');
-    keyless.session.close();
 
     const none = make();
     const plain = await record(none);
@@ -480,24 +334,13 @@ export default async function (t) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
-  // ---- 録っている間に持つ量の上限: 送るための音は CLOUD_KEEP_MS（90 分）まで、特徴取りの待ちは VOICE_QUEUE_MAX_MS（10 分）まで
+  // ---- 特徴取りの待ちの上限: VOICE_QUEUE_MAX_MS（10 分）を越えたら、この録音では PC の中で分けるのをやめる
   {
-    const fiveMin = { pcm: new Uint8Array(5 * 60_000 * 32), startMs: 0, endMs: 5 * 60_000 };   // 同じ受け口を何度も渡す（メモリーを食わない）
-    const keepLogs = [];
-    const kept = createVoiceTrack({ voiceprint: null, now: Date.now, log: (event, data) => keepLogs.push({ event, ...data }), keep: new Set(['system']) });
-    for (let i = 0; i < 18; i++) kept.take('system', fiveMin);
-    const full = kept.audio.size;
-    kept.take('system', fiveMin);
-    const afterCap = kept.audio.size;
-    kept.take('system', fiveMin);
-    t.ok('上限: 送るための音は 90 分まで持ち、越えたら持っていた音ごと捨て、以後も持たない', CLOUD_KEEP_MS === 90 * 60_000 && full === 18 && afterCap === 0 && kept.audio.size === 0
-      && keepLogs.filter(l => l.event === 'notes.voice_audio_dropped' && l.reason === 'cap').length === 1, JSON.stringify({ full, afterCap, logs: keepLogs }));
-    kept.close();
-
+    const fiveMin = { pcm: new Uint8Array(5 * 60_000 * 32), startMs: 0, endMs: 5 * 60_000 };
     const queueLogs = [];
     let embeds = 0;
     const neverReady = { model: 'fake', dim: 4, ready: () => new Promise(() => {}), embed: async () => { embeds++; return null; } };
-    const queued = createVoiceTrack({ voiceprint: neverReady, now: Date.now, log: (event, data) => queueLogs.push({ event, ...data }), keep: new Set() });
+    const queued = createVoiceTrack({ voiceprint: neverReady, now: Date.now, log: (event, data) => queueLogs.push({ event, ...data }) });
     queued.take('mic', fiveMin);
     queued.take('mic', fiveMin);
     const atLimit = queueLogs.some(l => l.event === 'notes.voice_failed');
@@ -538,7 +381,7 @@ export default async function (t) {
       let crash = null;
       try { await vp.embed(poison); } catch (error) { crash = error.code; }
       t.ok('モデル: 子プロセスが落ちても、このプロセス（サーバー）は落ちず、embed が crash で失敗する', crash === 'crash' && vp.state === 'unavailable');
-      t.ok('モデル: 落ちた後はしばらく試し直さない（使わない = OpenRouter へ切り替える）', !(await vp.ready()) && (await vp.embed(new Uint8Array(3200))) === null);
+      t.ok('モデル: 落ちた後はしばらく試し直さない（この PC では分けない）', !(await vp.ready()) && (await vp.embed(new Uint8Array(3200))) === null);
     } finally { vp.close(); }
 
     // 1 行の特徴取りが固まる（偽物は最初の音が 16384 なら返さない）→ 時間切れで子を止め、理由は slow のまま（crash に上書きしない）
@@ -558,32 +401,11 @@ export default async function (t) {
     const emptyDir = path.join(modelDir, 'empty');
     const before = fetches;
     const broken = createVoiceprint({ dir: emptyDir, model, fetch: serve(body), module: path.join(modelDir, 'no-such-module.cjs') });
-    t.ok('モデル: 部品を読めなければ使わない（呼ぶ側は OpenRouter へ切り替えられる）', !(await broken.ready()) && broken.state === 'unavailable' && (await broken.embed(new Uint8Array(3200))) === null);
+    t.ok('モデル: 部品を読めなければ使わない（この PC では分けない）', !(await broken.ready()) && broken.state === 'unavailable' && (await broken.embed(new Uint8Array(3200))) === null);
     t.ok('モデル: 部品を先に確かめ、読めなければモデルを取りに行かない', fetches === before && !fs.existsSync(emptyDir));
     broken.close();
   } finally {
     fs.rmSync(modelDir, { recursive: true, force: true });
-  }
-
-  // ---- OpenRouter へ送る長い録音: 8 分ずつに切り、隣を重ね、重なった行で話し手をつなぐ
-  {
-    const row = (id, ms) => ({ id, pcm: new Uint8Array(Math.round(ms * 32)) });
-    const rows = Array.from({ length: 40 }, (_, i) => row(`r${i}`, 29_700));   // 30 秒ずつ（間 0.3 秒を足すと 30 秒）× 40 = 20 分
-    const chunks = cloudChunks(rows, { maxMs: 8 * 60_000, overlapMs: 60_000 });
-    const span = chunk => chunk.reduce((sum, r) => sum + r.pcm.length / 32 + 300, 0);
-    t.ok('長い録音: 1 回に送る長さは 8 分以内に切る', chunks.length >= 3 && chunks.every(chunk => span(chunk) <= 8 * 60_000), JSON.stringify(chunks.map(c => c.length)));
-    t.ok('長い録音: 隣どうしは 1 分ぶん（2 行）重ね、全部の行を送る', chunks.slice(1).every((chunk, i) => chunks[i].slice(-2).map(r => r.id).join() === chunk.slice(0, 2).map(r => r.id).join())
-      && new Set(chunks.flat().map(r => r.id)).size === rows.length);
-    const huge = cloudChunks([row('big', 20 * 60_000)], { maxMs: 8 * 60_000, overlapMs: 60_000 });
-    t.ok('長い録音: 1 行が長すぎるときは頭だけ送る', huge.length === 1 && huge[0][0].pcm.length / 32 <= 8 * 60_000 - 300);
-
-    const global = new Map();
-    let count = 0;
-    linkSpeakers(global, new Map([['a', '0'], ['b', '1'], ['c', '0']]), () => count++);
-    // 次の切れ目では上流の番号が入れ替わっている（0 と 1 が逆）。重なった行 b・c で前の話し手につなぐ
-    linkSpeakers(global, new Map([['b', '0'], ['c', '1'], ['d', '1'], ['e', '2']]), () => count++);
-    t.ok('長い録音: 切れ目ごとの話し手の番号を、重なった行の多数決でつなぐ（新しい人は新しい番号）',
-      global.get('a') === global.get('c') && global.get('d') === global.get('a') && global.get('b') !== global.get('a') && global.get('e') === 2 && count === 3, JSON.stringify([...global]));
   }
 
   // ---- 声の特徴のファイルの整理（どのブロックにも指されていないファイルを、録った PC で消す）

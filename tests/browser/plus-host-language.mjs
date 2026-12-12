@@ -15,11 +15,12 @@ try {
   const browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
   try {
     for (const { locale, saved, expected } of [
-      { locale: 'ja', expected: 'クラウドのホストを起動しています…' },
-      { locale: 'en-US', expected: 'Starting the cloud host…' },
-      { locale: 'en-US', saved: 'ja', expected: 'クラウドのホストを起動しています…' },
-      { locale: 'ja', saved: 'en', expected: 'Starting the cloud host…' },
+      { locale: 'ja', expected: '送信中' },
+      { locale: 'en-US', expected: 'Sending…' },
+      { locale: 'en-US', saved: 'ja', expected: '送信中' },
+      { locale: 'ja', saved: 'en', expected: 'Sending…' },
     ]) {
+      const label = `browser locale ${locale}, saved language ${saved ?? 'unset'}`;
       const page = await browser.newPage({ locale });
       if (saved) await page.addInitScript(lang => {
         localStorage.setItem('pleiad-lang', lang);
@@ -35,17 +36,25 @@ try {
         accountId: 'fixture', csrf: 'fixture', appApi: { browser: 1 }, tenants: [tenant], cloudEnabled: true,
       } }));
       await page.route('**/session/hosts?*', route => route.fulfill({ json: { hosts: [] } }));
-      // Hold the wake response so the browser remains on the starting notice.
-      await page.route('**/session/cloud-host/*/wake', () => {});
+      // Hold the wake response (never answer it) so the send stays on the "sending" line.
+      let wakes = 0;
+      await page.route('**/session/cloud-host/*/wake', () => { wakes += 1; });
       await page.goto(`http://127.0.0.1:${host.port}/?token=${host.token}`);
       assert.equal(await page.evaluate(() => navigator.language), locale);
-      // Opening no longer wakes the cloud: the stopped notice comes first, and only its button starts it.
-      await page.locator('#connNote[data-kind="host"]').waitFor({ timeout: 10_000 });
-      await page.locator('#connNote button').first().click();
-      const notice = page.locator('#connNote[data-kind="wait"]');
-      await notice.waitFor({ timeout: 10_000 });
-      assert.equal((await notice.innerText()).trim(), expected, `browser locale ${locale}, saved language ${saved ?? 'unset'}`);
-      console.log(`PASS browser locale ${locale}, saved language ${saved ?? 'unset'}`);
+      // Opening neither announces a stopped cloud nor wakes it.
+      await page.locator('#prompt').waitFor({ timeout: 10_000 });
+      await page.waitForTimeout(1500);
+      assert.equal(await page.locator('#connNote[data-kind="host"], #connNote[data-kind="wait"]').count(), 0, `no stopped/starting notice on open: ${label}`);
+      assert.equal(wakes, 0, `opening does not wake the cloud: ${label}`);
+      // Sending wakes it. While the wake is held, the sent message shows the usual "sending" line.
+      await page.fill('#prompt', 'hello');
+      await page.click('#send');
+      const status = page.locator('.outbox-status').first();
+      await status.waitFor({ timeout: 10_000 });
+      assert.equal((await status.innerText()).trim(), expected, label);
+      assert.equal(await page.locator('#connNote[data-kind="host"], #connNote[data-kind="wait"]').count(), 0, `no starting notice while sending: ${label}`);
+      assert.equal(wakes, 1, `sending wakes the cloud once: ${label}`);
+      console.log(`PASS ${label}`);
       await page.close();
     }
   } finally {

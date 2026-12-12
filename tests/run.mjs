@@ -1623,6 +1623,8 @@ const SUITES = [
   './unit/channels-edit-delete.mjs',
   // bot の画面の「どのエージェント・モデルで動いているか」（承認済み 2026-12-01）: 読み先（会話の行→返答の記録→定義）・返答の頭・上限の切り替えの文・入力欄の読むだけの札・配線。画面は tests/browser/channels-agent-run.cjs
   './unit/channels-agent-run.mjs',
+  // チャンネルの投稿を起こしながら送る間の「送信中」の行: 待つ間だけ出し、届いた・失敗したら外す。
+  './unit/channels-sending-row.mjs',
   // スレッドの入力欄の文脈メーター・自動圧縮の状態（承認済み 2026-12-05）: 複数 bot 時の選び方・状態統合・読み取り専用ビュー・配線
   './unit/channels-thread-context.mjs',
   // bot のページの決まりごと（フォルダーを限れないモードは範囲 full だけ・承認モードの選び直し・使用量・記憶の出どころの行き先）。画面の打鍵は tests/browser/bot-page.cjs
@@ -1700,12 +1702,14 @@ const SUITES = [
   // モバイルのリリースノート（scripts/mobile-release-notes.mjs）: 前の <os>-v* のタグからのその OS の変更の題を、3 つの出し先の形にする（偽の git リポジトリ）
   './unit/mobile-release-notes.mjs',
   // --- 通話モード (core/voice/、web/voice/。docs/specs/web.md) ---
-  // 中核: PCM・WAV・先頭の無音・発話の区切り（無音・短い声・最長・投機・片）・片の重なりの除去・設定の検査・使用量の台帳
+  // 中核: PCM・WAV・先頭の無音・発話の区切り（無音・短い声・最長）・聞き取りの読み直し（確定した頭と仮の部分）・設定の検査・使用量の台帳
   './unit/voice-core.mjs',
   // 読み上げる文の切り出し: 文の切れ目・1 文目は読点で早く・コード/表/ログは読まず言い添える・1 ターンの上限・差分を 1 字ずつ入れても同じ
   './unit/voice-reply-reader.mjs',
-  // OpenRouter の呼び出し（偽の HTTP）: やり直し・429 のとき予備のモデルへ・冷却・片の失敗・投機・順番・キーを文・ログへ出さない・TTS の検査と奇数バイト
+  // OpenRouter の呼び出し（偽の HTTP。聞き取りは PC の中なので読み上げだけ）: やり直し・429・順番・キーを文・ログへ出さない・TTS の検査（mp3・違うレートは 1 バイトも流さない）と奇数バイト
   './unit/voice-openrouter.mjs',
+  // 聞き取り（PC の中。core/voice/stt-local.mjs・model-download.mjs）: 取得は届かない時間で止める・大きさだけ見る・通話の始まりで試し直す・止めた読みは推論しない
+  './unit/stt-local.mjs',
   // 通話 1 本: hello・ready・限度（1 日・1 回・声が無いまま）・音声フレームから確定まで・エージェントの出来事から読み上げ・ミュート・止める・遅延の内訳
   './unit/voice-session.mjs',
   // サーバー越し: キーは human-only・画面へ返さない・/voice-ws の認可・偽の OpenRouter とつないで一巡・ホストの設定（settings.set の voice）・使用量

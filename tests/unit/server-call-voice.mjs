@@ -1,4 +1,4 @@
-// チャンネルの通話の声をサーバー越しに（C4。偽の OpenRouter・fake の bot）: /voice-ws?mode=call の認可と席の確かめ・2 つの窓が同じ通話に入り、
+// チャンネルの通話の声をサーバー越しに（C4。偽の聞き取り・読み上げ用の偽の OpenRouter・fake の bot）: /voice-ws?mode=call の認可と席の確かめ・2 つの窓が同じ通話に入り、
 // 話した声が人の投稿として新しいスレッドに入り、呼ばれた bot の返事がスレッドに書かれ、その声は 1 回だけ合成されて 2 つの窓へ届く。
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -30,7 +30,10 @@ export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-call-voice-')));
   let spoken = 'Owl echo:了解です';
   const api = await startFakeOpenRouter({ transcripts: () => spoken });
-  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url, PLEIAD_LOCALE: 'ja' }, dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
+  // 聞き取りの偽の子（tests/lib/fake-stt-runner.mjs）が返す文字は、このファイルの中身
+  const replyFile = path.join(scratch, 'stt-reply.txt');
+  await fs.writeFile(replyFile, spoken);
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url, PLEIAD_LOCALE: 'ja', PLEIAD_STT_REPLY_FILE: replyFile }, dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
   const a = await open({ port: server.port, token: server.token });
   const b = await open({ port: server.port, token: server.token });
   const sockets = [];
@@ -82,6 +85,7 @@ export default async function (t) {
 
     // ---- B の窓で話す → 同じスレッドへ
     spoken = '次の議題です';
+    await fs.writeFile(replyFile, spoken);
     vb.frames(false, 3); vb.frames(true, 8); vb.frames(false, 16);
     let next = null;
     await waitFor(async () => { next = (await read(root.id)).find((p) => p.author?.kind === 'human' && p.text === '次の議題です') ?? null; return Boolean(next); });

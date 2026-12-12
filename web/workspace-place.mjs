@@ -376,7 +376,6 @@ export function createWorkspacePlace({
       ...(summaryNote ? { summaryNote } : {}),
       ...(explanation ? { explanation } : {}),
       folderUnavailable: !openable(main) || (!isLocalId(main) && stateOf(main, main) !== 'ready'),
-      cloudStopped: stateOf(main, main) === 'cloud-stopped',
       host: nameOf(main, list),
       localHostId: local,
     };
@@ -573,14 +572,8 @@ export function createWorkspacePlace({
     repaint();
   }
 
-  async function wake() {
-    const sid = syncSession();
-    await connections.hostConnection(mainId(sid)).wake().catch(() => {});
-    repaint();
-  }
-
   return {
-    place, chipText, selectMain, presetDraftMain, toggleChild, refresh, warmHosts, wake, applyNewSession, settle,
+    place, chipText, selectMain, presetDraftMain, toggleChild, refresh, warmHosts, applyNewSession, settle,
     /** 新しい会話の既定のホスト（人が選ぶ前）。手元は 'local'。組織で使えるホストが無ければ null */
     get defaultHostId() {
       const ws = workspace();

@@ -17,8 +17,6 @@ type VoicePatch = { [Key in keyof Settings]?: Settings[Key] | null };
 // i18n-dynamic: voice.settings.models.
 const modelFields = [
   ['ttsVoice', 'voice.settings.models.voice'],
-  ['sttModel', 'voice.settings.models.stt'],
-  ['sttFallbackModel', 'voice.settings.models.fallback'],
   ['ttsModel', 'voice.settings.models.tts'],
 ] as const;
 
@@ -66,13 +64,12 @@ export function VoiceSettings({ source, t }: { source: ReturnType<typeof createD
             <option value="en">{t('voice.settings.models.en')}</option>
           </Select>
         </SettingRow>
-        {modelFields.map(([key, label]) => <SettingRow className="nf-row" key={key} label={t(label)}
-          description={key === 'sttFallbackModel' ? t('voice.settings.models.fallbackHint') : undefined}>
+        {modelFields.map(([key, label]) => <SettingRow className="nf-row" key={key} label={t(label)}>
           <Input key={settings[key]} aria-label={t(label)} defaultValue={settings[key]} placeholder={DEFAULTS[key]} spellCheck={false} autoComplete="off"
             onBlur={event => {
               const entered = event.currentTarget.value.trim();
               event.currentTarget.value = settings[key];
-              if (entered !== settings[key]) void save({ [key]: entered || (key === 'sttFallbackModel' ? '' : null) });
+              if (entered !== settings[key]) void save({ [key]: entered || null });
             }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
         </SettingRow>)}
       </div></section>
