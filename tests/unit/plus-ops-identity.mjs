@@ -28,7 +28,7 @@ export default async function (t) {
         accountReadAt: 1, uid: UID, reachable: true, error: null, urls: { account: null, profile: null }, host: null, checkedAt: 'x',
       }),
     },
-    voice: { status: async () => ({ hasKey: false, keyRef: null, via: 'plus', plus: plusRow(), storage: null, today: { callSeconds: 0, sttSeconds: 0, ttsChars: 0 }, active: 0 }) },
+    voice: { status: async () => ({ hasKey: false, keyRef: null, via: 'plus', plus: plusRow(), storage: null, today: { callSeconds: 0, ttsChars: 0 }, active: 0 }) },
     prefs: async () => ({}),
     delegation: {
       routing: async () => ({ settings: { enabled: true }, warnings: [], candidates: [],

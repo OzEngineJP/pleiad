@@ -176,6 +176,19 @@ export default async function (t) {
     await new Promise(resolve => setTimeout(resolve, 20));
     t.ok('致命的な失敗（残高なし）は録るのを終えて知らせる', h.note.state.phase === 'idle' && h.note.state.error?.code === 'credit_exhausted' && typeof h.current.endedAt === 'string');
   }
+  {
+    // 聞き取りのモデルの初回の取り込み: 進み具合（%）だけを知らせ、取り終わったら消す。読み込みだけのとき（ホストが何も送らない）は何も出ない
+    const h = harness();
+    await h.note.start();
+    h.emit({ t: 'stt-status', source: 'mic', status: 'downloading', percent: 0 });
+    h.emit({ t: 'stt-status', source: 'mic', status: 'downloading', percent: 41.6 });
+    t.ok('モデルの取り込み: 進み具合（整数の %）が error 欄に出て、録るのは続く', h.note.state.error?.code === 'stt-downloading' && h.note.state.error.percent === 42 && h.note.state.phase !== 'idle');
+    h.emit({ t: 'stt-status', source: 'mic', status: 'ready' });
+    t.ok('モデルの取り込み: 取り終わったら（ready）消える', h.note.state.error === null);
+    h.emit({ t: 'stt-status', source: 'mic', status: 'unavailable', reason: 'download' });
+    h.emit({ t: 'stt-status', source: 'mic', status: 'downloading', percent: 5 });
+    t.ok('モデルの取り込み: 使えない（unavailable）の表示のあとに取り込みが始まれば、取り込みの表示に替わる', h.note.state.error?.code === 'stt-downloading');
+  }
   // --- 文字起こしの書き込みをまとめる（行ごとに全体を書き直すと、長い会議で更新の合計が 2 乗で増える）
   {
     const h = harness();
@@ -343,7 +356,7 @@ export default async function (t) {
     t.ok('録り始めの hello に「話者を分ける」を付ける（相手だけなら、ホストはマイクの音を送る用に持たない）', hello?.transcribe === true && hello.split === 'them');
     const ask = h.sent.find(m => m.t === 'diarize');
     t.ok('止めると、行と声の印を送って分けてもらう（既定は 相手だけ・前の行は無い）',
-      ask && ask.split === 'them' && ask.mic === 'keep' && ask.pc === true && ask.cloud === false && ask.rows.length === 3 && ask.rows[1].vid === 'v1' && !ask.rows.some(r => r.old));
+      ask && ask.split === 'them' && ask.mic === 'keep' && ask.pc === true && !('cloud' in ask) && ask.rows.length === 3 && ask.rows[1].vid === 'v1' && !ask.rows.some(r => r.old));
     t.ok('分けるときにブロックの場所（owner）を添える（ホストの整理が確かめる先）', JSON.stringify(ask?.owner) === JSON.stringify(owner));
     const split = h.writes.find(([, key]) => key === 'notetaker:split')?.[0];
     t.ok('返ってきた案を記録に当て、声の特徴の置き場所と選択を書く', split?.transcript.rows[2].speaker === 'p2' && split.voices.ref === REF && split.split === 'them');
@@ -366,35 +379,6 @@ export default async function (t) {
     await recordTwo(h);
     await h.note.stop();
     t.ok('ホストが特徴を取れない（none）なら分けない', !h.sent.some(m => m.t === 'diarize') && h.current.summary?.v === 1);
-  }
-  for (const yes of [true, false]) {
-    const h = harness({ voice: 'cloud', diarizeReply: splitReply });
-    await recordTwo(h);
-    const stopping = h.note.stop();
-    for (let i = 0; i < 20 && !h.note.state.consent; i++) await new Promise(resolve => setTimeout(resolve, 0));
-    const asked = h.note.state.consent;
-    for (let i = 0; i < 20 && !h.current.summary; i++) await new Promise(resolve => setTimeout(resolve, 0));
-    const summarizedWhileAsking = h.sent.some(m => m.t === 'summarize') && h.current.summary?.v === 1;
-    h.note.answerConsent(yes);
-    await stopping;
-    const ask = h.sent.find(m => m.t === 'diarize');
-    t.ok(yes ? 'PC で追いつかなければ、送ってよいかを聞き、同意したら OpenRouter で分ける' : '同意しなければ送らず、自分・相手 のまま要約へ進む',
-      asked && !h.note.state.consent && (yes ? ask?.cloud === true && h.current.transcript.rows[2].speaker === 'p2' : !ask && h.current.summary?.v === 1));
-    t.ok(yes ? '同意すると、送らないの知らせは出さない' : '送らないと答えたら、ホストに伝えて音をすぐ捨ててもらう',
-      yes ? !h.sent.some(m => m.t === 'cloud-decline') : h.sent.some(m => m.t === 'cloud-decline'));
-    t.ok('送るかの答えを待つ間も、要約は作る', summarizedWhileAsking);
-  }
-  {
-    // 答えないまま待ちの上限が過ぎたら、送らないのと同じ
-    const h = harness({ voice: 'cloud', diarizeReply: splitReply });
-    await recordTwo(h);
-    const stopping = h.note.stop();
-    for (let i = 0; i < 20 && !h.note.state.consent; i++) await new Promise(resolve => setTimeout(resolve, 0));
-    const wait = [...h.timers].find(([, timer]) => timer.ms === 9 * 60_000);
-    if (wait) { h.timers.delete(wait[0]); wait[1].fn(); }
-    await stopping;
-    t.ok('答えが来ないまま待ちの上限（ホストが音を捨てる 10 分より前）が過ぎたら、送らずに知らせる',
-      Boolean(wait) && !h.note.state.consent && h.sent.some(m => m.t === 'cloud-decline') && !h.sent.some(m => m.t === 'diarize'));
   }
   {
     const before = { v: 1, rows: [row('a', 0, 'system', 'x', 'p1'), row('b', 1000, 'system', 'y', 'p1'), row('c', 2000, 'mic', 'z', 'm1')] };

@@ -49,7 +49,7 @@ function voiceSource(overrides: Record<string, unknown> = {}) {
 test('voice settings name every field in words and show Plus as the chosen key while signed in', async () => {
   const { source, save } = voiceSource();
   render(<VoiceSettings source={source} t={translate} />);
-  for (const label of ['声', '文字起こしモデル', '予備の文字起こしモデル', '読み上げモデル', '聞き取りの言語']) {
+  for (const label of ['声', '読み上げモデル', '聞き取りの言語']) {
     expect(await screen.findByText(label)).toBeDefined();
   }
   expect(document.body.textContent).not.toMatch(/voice\.settings\./);

@@ -1,5 +1,5 @@
 // 通話の使用量の台帳（費用の安全弁。docs/specs/web.md「費用の安全弁」）。
-// 日ごと（この PC の日付）の通話の長さ・聞き取りの秒数・読み上げの字数。直近 31 日だけを持つ（それより古い日は書くときに捨てる）ので、大きさは固定の小ささ。
+// 日ごと（この PC の日付）の通話の長さ・読み上げの字数。直近 31 日だけを持つ（それより古い日は書くときに捨てる）ので、大きさは固定の小ささ。
 // 書き込みは数秒にまとめ、閉じるときに書き切る。
 import fs from 'node:fs/promises';
 import { writeAtomic } from '../atomic-file.mjs';
@@ -13,7 +13,7 @@ const dayKey = (at) => {
 };
 // notesSeconds: ノートテイカーの文字起こしの長さ（通話の callSeconds とは別の上限。core/voice/notes-session.mjs）
 // summaries: ノートテイカーの要約を作った回数（1 日の上限）
-const blank = () => ({ callSeconds: 0, sttSeconds: 0, ttsChars: 0, notesSeconds: 0, summaries: 0 });
+const blank = () => ({ callSeconds: 0, ttsChars: 0, notesSeconds: 0, summaries: 0 });
 const KEYS = Object.keys(blank());
 
 export function createVoiceUsage({ file, now = Date.now, delayMs = WRITE_DELAY_MS }) {
