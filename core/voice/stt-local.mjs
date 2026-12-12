@@ -4,7 +4,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnChild } from '../process.mjs';
-import { ensureModelFiles } from './model-download.mjs';
+import { ensureModelFiles, removeCorruptModelFiles } from './model-download.mjs';
 import { STT_IDLE_MS, STT_MODEL, STT_THREADS } from './stt-model.mjs';
 
 const LOAD_LIMIT_MS = 15_000;                 // int4 Nano の読み込みの目安。遅すぎる PC では重ねない
@@ -100,16 +100,20 @@ export function createLocalStt({ dir, model = STT_MODEL, threads = STT_THREADS, 
         child = null;
         markFailed(reason ?? 'crash', `exited (${code ?? signal})`);
       } });
+      let loading = false;
       try {
         await made.call('probe', { module }, { limitMs: LOAD_LIMIT_MS });
         const files = await ensureModelFiles({ dir: modelDir, files: model.files, fetch: fetchImpl, log, onProgress: ({ percent }) => report?.({ status: 'downloading', percent }) });
         const opening = now();
+        loading = true;
         await made.call('open', { dir: files, language, threads }, { limitMs: LOAD_LIMIT_MS });
+        loading = false;
         made.language = language;
         log('voice.stt.ready', { loadMs: now() - opening, totalMs: now() - started, threads });
         return made;
       } catch (error) {
         await made.stop();
+        if (loading) await removeCorruptModelFiles(modelDir, model.files);
         markFailed(error?.code ?? 'load', error);
         throw error;
       }

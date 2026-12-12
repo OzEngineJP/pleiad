@@ -1,6 +1,6 @@
 // 音声モデルのファイルを、決まった出どころから取り、sha256 を確かめてからデータの場所に置く共通の部品。
 // 置くのは確かめが合ったファイルだけ。途中の .part は残さない。
-// sha256 は取ったときに 1 回だけ確かめる。置いてあるファイルは大きさだけ見る（約 600 MB の読み直しを、聞き取りを始めるたびにしない）。
+// 置いてあるファイルは大きさだけ見て、読み込みに失敗したときだけ sha256 を確かめ直す。
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -9,10 +9,24 @@ const PROGRESS_EVERY_MS = 1000;   // 進み具合を知らせる間隔の下限�
 const STALL_LIMIT_MS = 60_000;   // 取得の全体の上限は置かない（遅い回線でも進んでいれば続ける）。データがこの間届かなければ止める
 
 /** ファイルの sha256（16 進） */
-export async function fileDigest(file) {
+async function fileDigest(file) {
   const hash = createHash('sha256');
   for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
   return hash.digest('hex');
+}
+
+/** 内容の違うファイルだけ消し、取り直しは次の準備に任せる。 */
+export async function removeCorruptModelFiles(dir, files) {
+  let mismatch = false;
+  for (const file of files) {
+    const target = path.join(dir, file.file);
+    try {
+      if (await fileDigest(target) === file.sha256) continue;
+      mismatch = true;
+      fs.unlinkSync(target);
+    } catch { /* 読めない・消せない場合も元の失敗を隠さず、残りを調べる */ }
+  }
+  return mismatch;
 }
 
 async function downloadOne({ dir, file, fetchImpl, stallMs, onBytes }) {

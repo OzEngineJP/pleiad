@@ -53,7 +53,7 @@ export default async function (t) {
   }
   {
     let opened = 0, spoken = 0, release;
-    const generate = createLocalTts({ dir: '.', open: async () => {
+    const generate = createLocalTts({ dir: '.', files: [], open: async () => {
       opened++;
       await new Promise(resolve => { release = resolve; });
       return { generateAsync: async () => { spoken++; return { samples: new Float32Array(4410).fill(0.2), sampleRate: 44100 }; } };
