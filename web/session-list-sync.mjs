@@ -467,9 +467,14 @@ export function mountSessionSidebar(ports) {
 
   function renderSessions() {
     ports.workComposer?.paintControls();
+    const cloud = ports.cloudStatus;
+    const freshCloud = cloud?.freshCloud;
+    const first = cloud?.host?.kind === 'cloud' && ports.firstSend;
+    const draft = first && !first.sessionId && !state.draft?.created && !state.current
+      ? { title: (first.prompt ?? '').trim().split('\n')[0], status: state.draft?.status, cwd: state.draft?.cwd || 'workspace' } : null;
     paintSidebar({
-      side, frame, t, reads: readCompletions, rows: ports.visibleSessionRows(), statuses: ports.sidebarWrites.visibleStatuses(),
-      sessions: state.sessions, threadIndex: state.threadIndex, sessionsLoaded: listLoaded.sessions && !ports.listPartial?.(), threadsLoaded: threadIndex.loaded,
+      draft, freshCloud, side, frame, t, reads: readCompletions, rows: ports.visibleSessionRows(), statuses: ports.sidebarWrites.visibleStatuses(),
+      sessions: state.sessions, threadIndex: state.threadIndex, sessionsLoaded: Boolean(draft || freshCloud || (listLoaded.sessions && !ports.listPartial?.())), threadsLoaded: freshCloud || Boolean(draft) || threadIndex.loaded,
       currentId: state.current, currentHostId: ports.currentHostId?.() ?? 'local', route: surface(), address: surface() === 'channels' ? ports.nativeAddress : null,
       runningIds: state.runningIds, waitingIds: state.waitingIds, bgWaiting: state.bgWaiting,
       chromeWaitIds: state.chromeWaitIds, answerWaitIds: state.answerWaitIds, backendLabels: backendLabels(),

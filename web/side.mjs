@@ -670,6 +670,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   /** チャットの面の状態ごとのフォルダー（1 段目）。ドラッグは従来と同じ。remoteRows はほかのホストの行（根として出す。ドラッグ・印の対象にしない） */
   function buildHomeStatuses(wanted, homeRows, remoteRows = []) {
+    if (last.freshCloud && !last.draft && !homeRows.length && !remoteRows.length && !filtering()) {
+      addTo(wanted, el("div", "empty", t("sidebar.empty")));
+      return;
+    }
     const groups = groupOrder(remoteRows.length ? [...homeRows, ...remoteRows] : homeRows);
     let visibleGroups = filter.status === undefined ? groups : groups.filter((g) => g === filter.status);
     // ホストで絞っているときは、そのホストに状態のある見出しだけ残す（状態の見出しは名前ごとに全ホストぶんをまとめている）
@@ -782,7 +786,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
       const rowsEl = keyed(el("div", "rows"), `rows:${st ?? ''}`, true);
       rowsEl.setAttribute("role", "group");
-      if (!isCollapsed && draftHere) addTo(rowsEl, chatRow({ id: null, title: "", cwd: last.draft.cwd, status: last.draft.status }, 2));
+      if (!isCollapsed && draftHere) addTo(rowsEl, chatRow({ id: null, ...last.draft }, 2));
       if (!isCollapsed) for (const fam of fams) addTo(rowsEl, fam.kin.length ? family(fam, 2) : chatRow(fam.root, 2));
       if (!isCollapsed && !rows.length && !draftHere) addTo(rowsEl, el("div", "empty", t("sidebar.empty")));
       if (!isCollapsed) addTo(sec, rowsEl);
@@ -1381,7 +1385,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       nextRows.set(key, cached);
       return cached.node;
     }
-    const open = isCurrentRow(s);
+    const open = s.id == null ? Boolean(last.draft?.title) : isCurrentRow(s);
     const r = rowShell("row side-chat-row" + (open ? " sel" : "") + (disclosure ? " fam-root" : branch ? " fam-branch" : ""), key);
     nextRows.set(key, { signature, node: r });
     const pendingRow = last.pendingRows.get(s.id);
@@ -2200,6 +2204,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         interrupted: o.interrupted ?? new Map(),
         schedules: o.schedules ?? new Map(),
         draft: o.draft ?? null,
+        freshCloud: o.freshCloud,
         backendLabels: o.backendLabels ?? null,
         pendingRows: o.pendingRows ?? new Map(),
         pendingStatuses: o.pendingStatuses ?? new Map(),

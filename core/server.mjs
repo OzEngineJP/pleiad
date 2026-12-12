@@ -270,7 +270,7 @@ import {
   getBackend, sessionBackend, listBackends, defaultBackend, describeBackends, resolveBackendForSession as rawBackendForSession, backendForAccount, accountUnavailableBackend,
   setBackendPlusSignIn, listAutomaticDelegationBackends, automaticDelegationBackend,
 } from "./backends/index.mjs";
-import { chatGptConnections } from './backends/pleiad-agent.mjs';
+import { backend as pleiadAgentBackend, chatGptConnections } from './backends/pleiad-agent.mjs';
 import { chatGptEndpoint } from './backends/pleiad-agent-chatgpt.mjs';
 import { assertBackendAllowed, backendAllowed, managedBackendIds } from './backends/host-policy.mjs';
 import { takeBootEnv } from './boot-env.mjs';
@@ -15470,6 +15470,14 @@ wss.on("connection", (ws, req) => {
             const sidecar = await timing.run('sidecar', () => store.get(sessionId));
             // 確実な旧内部会話は通常の読み出しに返さない（Issue #180。ネイティブ id の直接指定でも同じ境界）
             if (await isInternalSessionId(sessionId)) return loadReply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
+            // 会話を読める接続に、この会話の Pleiad Agent の合計だけを返す。履歴本文は読み直さない。
+            if (msg.args?.conversationCost === true) {
+              const records = await usageStore.records({ sessionIds: [sessionId] });
+              const turns = records.filter(row => row.backend === pleiadAgentBackend.id);
+              const costUsd = turns.length && turns.every(row => Number.isFinite(row.costUsd))
+                ? turns.reduce((sum, row) => sum + row.costUsd, 0) : null;
+              return loadReply(true, { costUsd });
+            }
             const completedAt = sidecar.completedAt ?? null;
             // 中断の印（一覧の行と同じ形）。会話の末尾の「中断しました」を保存された状態から描くため
             const interrupted = runtime.turns.has(sessionId) ? null : interruptedOf((await store.get(sessionId)).interrupted);
