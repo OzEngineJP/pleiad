@@ -46,14 +46,14 @@ export function wireHosts({ protocolVersion }) {
   app.ownHostId = ownHostId;
   // 止まったクラウドの読み取り。ブラウザーは Plus の窓口を直接読み、PC 版は手元のサーバー経由で同じ API を読む
   const stoppedRead = createStoppedCloudAccess({
-    async read(hostId, kind, params) {
+    async read(hostId, kind, params, signal) {
       const browserRow = (app.plusHost?.status?.hosts ?? []).find(host => host?.id === hostId);
       const desktopRow = app.state?.work?.remoteHosts?.[hostId];
       const shared = browserRow?.mine === false || desktopRow?.mine === false;
       const tenantId = app.plusHost?.status?.tenant?.id ?? currentWorkspaceId();
       if (app.plusHost) {
         if (!tenantId) throw new Error('stopped-read tenant is not ready');
-        const res = await fetch('/session' + stoppedCloudPath({ tenantId, hostId: shared ? hostId : null, kind, params }), { cache: 'no-store', credentials: 'same-origin' });
+        const res = await fetch('/session' + stoppedCloudPath({ tenantId, hostId: shared ? hostId : null, kind, params }), { cache: 'no-store', credentials: 'same-origin', signal });
         const body = await res.json().catch(() => null);
         if (body && typeof body === 'object' && typeof body.state === 'string') return body;
         throw new Error(`stopped-read failed (${res.status})`);

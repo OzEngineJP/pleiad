@@ -2,7 +2,7 @@ import { createSpeaker } from '../../core/voice/speaker.mjs';
 import { reading, speechParts } from '../../core/voice/reading.mjs';
 import { createTtsClient } from '../../core/voice/tts.mjs';
 import { VoiceHttpError } from '../../core/voice/openrouter.mjs';
-import { TTS_VOICES } from '../../core/voice/settings.mjs';
+import { LOCAL_QWEN, TTS_VOICES } from '../../core/voice/settings.mjs';
 
 export const name = 'voice-tts';
 export const title = 'Supertonic 3 の話者・標本化レート・中断・失敗・記録';
@@ -44,6 +44,18 @@ export default async function (t) {
     order.length = 0;
     await createTtsClient({ config, language: 'en' }).synthesize(text, { onChunk });
     t.ok('日本語以外の通話は変換しない', order[0] === text);
+    order.length = 0;
+    const qwen = {
+      status: () => ({ phase: 'ready' }),
+      synthesize: async (part, { onChunk }) => { order.push(part); onChunk(Buffer.alloc(10)); },
+    };
+    const client = createTtsClient({ config: { ...config, qwen }, model: LOCAL_QWEN, voice: 'ono_anna' });
+    await client.synthesize(text, { onChunk });
+    t.ok('Qwen にも同じ読みと区切りを一度だけ渡す', order.join('') === parts.map(reading).join('音') + '音');
+    order.length = 0;
+    qwen.synthesize = async part => { order.push(part); throw Error('offline'); };
+    await client.synthesize(text, { onChunk });
+    t.ok('先頭で失敗したら変換済みの文全体を標準の声で一度だけ読む', order.join('') === reading(head) + parts.map(reading).join('音') + '音');
     order.length = 0;
     const stop = new AbortController();
     const err = await createTtsClient({ config }).synthesize(text, {

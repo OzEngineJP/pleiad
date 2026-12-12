@@ -76,7 +76,7 @@ function within(p, ms, label) {
   ]);
 }
 
-async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities, cloud, onActorProof, target = () => ({ host: '127.0.0.1', port: 1 }) } = {}) {
+async function harness({ hostKind, browserHaltOptions = { fetchImpl: async () => Response.json({ v: 1, halted: false }) }, devicesPerHost = 8, sharedHost, capabilities, cloud, onActorProof, target = () => ({ host: '127.0.0.1', port: 1 }) } = {}) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-shared-host-')));
   const dataDir = path.join(scratch, 'data');
   const plus = await startFakePlus();
@@ -89,7 +89,7 @@ async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities,
   const relayAddr = await relay.listen(0, '127.0.0.1');
   const relayUrl = `http://127.0.0.1:${relayAddr.port}`;
   const remote = createRemoteHost({ dataDir, cipher: plainCipher, target, token: 'tok',
-    env: {}, backoff: { minMs: 60, maxMs: 200 }, log: () => {}, hostKind });
+    env: {}, backoff: { minMs: 60, maxMs: 200 }, log: () => {}, hostKind, browserHaltOptions });
   await remote.setSettings({ enabled: true, hostName: 'shared-host', plusConnect: true });
   const identity = await remote.store.identity();
   plus.state.hosts[identity.hostId] = { hostId: identity.hostId, uid: UID, name: 'shared-host', platform: 'linux',
@@ -141,6 +141,24 @@ async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities,
 const deniedWith = (r, reason) => r?.denied === true && r?.reason === reason;
 
 export default async function (t) {
+  {
+    let halted = false;
+    const h = await harness({ sharedHost: true, browserHaltOptions: {
+      fetchImpl: async () => Response.json({ v: 1, halted }), pollMs: 100,
+    } });
+    try {
+      const key = generateKeyPair();
+      const conn = await connectBrowserViaRelay({ relayUrl: h.relayUrl, hostId: h.identity.hostId, hostPublicKey: h.identity.publicKey,
+        keyPair: key, ticket: await h.browserTicket(key, { uid: MEMBER, workspaceKind: 'organization' }) });
+      try {
+        halted = true;
+        await within(conn.wsClosed, 5000, '停止の印でメンバーの接続を切る');
+        t.ok('共有 PC で接続済みのメンバーにも停止の理由を送る', conn.closeInfo.goaway === 'browser_halted');
+        t.ok('停止中は承認済みのメンバーも新規メンバーも断る',
+          deniedWith(await h.member(key), 'browser_halted') && deniedWith(await h.member(generateKeyPair()), 'browser_halted'));
+      } finally { conn.close(); }
+    } finally { await h.close(); }
+  }
   // ---- 1) 受け入れ（同意の無い PC＝plus-link の既定 sharedHost: false では断る。同意した PC〈sharedHost: true〉ならメンバーは窓なしで入る）
   {
     const hOff = await harness();
@@ -1423,6 +1441,7 @@ async function connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair
     ch.once('close', e => { clearTimeout(timer); rej(e ?? new Error('channel closed')); });
   });
   const closeInfo = { closed: false, code: null, reason: '' };
+  ch.once('goaway', ({ code }) => { closeInfo.goaway = code; });
   let resolveWsClose;
   const wsClosed = new Promise(r => { resolveWsClose = r; });
   ws.on('close', (code, reason) => {
@@ -1552,7 +1571,11 @@ async function runServerIntegration(t) {
         ...gates.env,
       },
     });
-    admin = await openWs({ port: server.port, token: server.token, autoAllow: true });
+    let approvalSession;
+    admin = await openWs({ port: server.port, token: server.token, onEvent(event, client) {
+      if (event.type === 'permission' && event.sessionId !== approvalSession && !event.settingChange)
+        return client.cmd('resolvePermission', { id: event.id, allow: true });
+    } });
     // Plus へログインし、公式の中継をつなぐ
     await admin.cmd('plusLogin');
     const loginUrl = await until(() => {
@@ -1754,6 +1777,34 @@ async function runServerIntegration(t) {
     t.ok('統合 B1-2: 同じターンでも bots.list（読むだけ）は断られない', b12List?.code !== 'ORG_ADMIN_ONLY', JSON.stringify(b12List));
     t.ok('統合 B1-2: 役割はホストのオーナーのサインインで Plus の名簿（GET /v1/tenants/{id}/directory）から引き、覚えて 1 回だけ読む',
       directoryCalls.length === 1 && directoryCalls[0].tenant === TENANT && directoryCalls[0].auth, JSON.stringify(directoryCalls));
+
+    // 同じ組織でも、承認を求めた人によって答えられる接続が変わる。
+    approvalSession = await newOrgSession();
+    for (const sender of [admin, memWs]) {
+      const from = memWs.events.length;
+      const own = sender === admin;
+      await sender.cmd('sendMessage', { sessionId: approvalSession, messageId: own ? 'msg-owner-ask' : 'msg-member-ask', prompt: 'ask' });
+      const observation = (ws, start, key, match) => until(() => ws.events.slice(start)
+        .filter(e => e.type === 'waitingCards').flatMap(e => e[key] ?? []).find(match), 10000, key);
+      const card = await observation(memWs, from, 'cards', c => c.sessionId === approvalSession);
+      const answer = { id: card.id, allow: true };
+      if (own) {
+        t.ok('オーナーの承認はメンバーには閲覧のみで、別組織には存在を明かさない',
+          card.answerable === false && await refuses(otherWs.cmd('resolvePermission', answer)) === 'SESSION_NOT_FOUND');
+        t.ok('メンバーが直接回答しても拒否され、承認待ちが残る',
+          await refuses(memWs.cmd('resolvePermission', answer)) === 'NOT_ANSWERER'
+          && admin.waitingCards.some(c => c.id === card.id));
+      } else {
+        t.ok('依頼したメンバー自身は回答できる', card.answerable !== false);
+      }
+      await sender.cmd('resolvePermission', answer);
+      const resolved = ws => observation(ws, 0, 'resolutions', r => r.id === card.id);
+      const host = await resolved(admin), member = await resolved(memWs);
+      t.ok('回答者の識別子を配らず、オーナー自身の回答だけオーナーに人名を出さない',
+        !('answeredBy' in host) && !('answeredBy' in member) && member.by === 'person'
+        && (own ? !host.by : host.by === 'person'));
+      await until(async () => !(await isRunning(approvalSession)), 10000, '回答後の終了');
+    }
 
     // ---- 7.2d) B1-3: 組織のワークスペースの bot のターンの AI は、払い手に関係なく PC 全体の書く操作と bot の管理をしない
     // （払い手は料金・使用量のためだけ。メンバーが払うターンも、オーナーが払う・払い手が空のターンも BOT_TURN_NOT_ALLOWED）

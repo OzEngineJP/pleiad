@@ -1726,6 +1726,8 @@ const SUITES = [
   './unit/voice-wait.mjs',
   // Supertonic 3 の話者・再生レート・中断・失敗・再生順
   './unit/voice-tts.mjs',
+  // Qwen3-TTS の機器判定・重みの検証・子プロセスとの通信
+  './unit/voice-tts-qwen.mjs',
   // 公開リファレンス（site/docs）: 利用者に見える機能（コードから作る一覧）と載せるページの対応表・手書きの断片の有無
   './unit/docs-coverage.mjs',
 ];

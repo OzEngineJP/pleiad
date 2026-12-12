@@ -151,7 +151,7 @@ function attempt(url, tickets, options, device, isInteractive, onReady) {
           } catch { socket.close(); }
         });
         channel.once('goaway', ({ code }) => {
-          if (code === 'revoked') terminal = 'revoked';
+          if (code === 'revoked' || code === 'browser_halted') terminal = code;
         });
         channel.once('close', () => socket.close());
         channel.start();

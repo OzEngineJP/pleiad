@@ -244,9 +244,10 @@ export default async function (t) {
     return healthy(limit);
   };
   const searched = [];
-  const backendsOf = new Map([[flaky.id, flaky]]);
+  const selected = fakeAgent('claude', manyRows.slice(0, 600).map(row => ({ ...row, sessionId: 'c' + row.sessionId })));
+  const backendsOf = new Map([[flaky.id, flaky], [selected.id, selected]]);
   const once = createSessionList({
-    backends: [flaky], backendOf: id => backendsOf.get(id),
+    backends: [...backendsOf.values()], backendOf: id => backendsOf.get(id),
     compose: (b, info = {}, meta, id) => ({ id, backend: b.id, title: info.title ?? null, lastModified: info.lastModified ?? null, origin: info.origin, place: null }),
     isInternal: () => false, checkPlace: async () => true, onExternalChange: () => {}, onPlaceChange: () => {},
     pause: () => Promise.resolve(), now: () => clock,
@@ -258,6 +259,13 @@ export default async function (t) {
   }, input, workspaceId);
   const settle = () => new Promise(resolve => setImmediate(resolve));
 
+  const claudeOnly = { query: '外', filters: { backends: ['claude'] } };
+  const first = await search(claudeOnly);
+  await settle();
+  t.ok('両方に未読があるとき、Claude だけの検索は部分結果を返し Claude だけを読み足す',
+    first.partial === true && selected.asked.join() === '500,1000' && flaky.asked.join() === '500');
+  t.ok('Claude を読み切れば Codex の未読は部分結果にしない', (await search(claudeOnly)).partial === false);
+  searched.length = 0;
   await once.ensureAll();
   t.ok('一度だけ投げた: 500 → 1000 → 2000（投げた）で止まる', flaky.asked.join() === '500,1000,2000', flaky.asked.join());
   t.ok('投げた源は、待ちの間は続きを画面に頼ませない（10 秒ごとの取り直しで頼み直さない）', once.externalMore(100_000) === false);
@@ -279,7 +287,7 @@ export default async function (t) {
   await settle();
   await once.ensureAll();
   t.ok('待ちが明けた後は、探すときの読み込みが、投げた深さから読み切るまで読み足す',
-    flaky.asked.join() === '500,1000,2000,500,2000,4000,8000,16000,32000' && once.list({ limit: 100_000 }).length === MANY, flaky.asked.join());
+    flaky.asked.join() === '500,1000,2000,500,2000,4000,8000,16000,32000' && once.list({ limit: 100_000 }).length === MANY + selected.rows.length, flaky.asked.join());
   t.ok('読み切れば、外の未読は無く、検索は部分結果にしない', once.externalUnread() === false && (await search()).partial === false
     && once.externalMore(100_000) === false);
 }

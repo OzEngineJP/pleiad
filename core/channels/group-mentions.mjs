@@ -12,19 +12,21 @@ export const HERE_PEOPLE_MS = 24 * 60 * 60 * 1000;
  * opts: { ownerUid?, author?（書いた人。{ kind: 'human', uid? }）, now? }
  * @returns {Promise<{ groups: boolean, botIds: string[], people: string[] }>}
  */
-export async function groupTargets(channels, channel, threadId, mentions, { ownerUid = null, author = { kind: 'human' }, now = Date.now() } = {}) {
+export async function groupTargets(channels, channel, threadId, mentions, { botsOnly = false, ownerUid = null, author = { kind: 'human' }, now = Date.now() } = {}) {
   const groups = mentions.includes(HERE) || mentions.includes(EVERYONE);
   if (!groups || channel?.kind === 'dm') return { groups: false, botIds: [], people: [] };
   const members = channel.members ?? [];
   const keyOf = (uid) => (!uid || (ownerUid && uid === ownerUid) ? YOU : personMention(uid));
   const self = author?.kind === 'human' ? keyOf(humanUid(author)) : null;
-  const inChannel = channelPeople(channel, ownerUid).map((p) => keyOf(p.uid));
+  const inChannel = botsOnly ? [] : channelPeople(channel, ownerUid).map((p) => keyOf(p.uid));
   const others = (keys) => [...new Set(keys)].filter((k) => k !== self);
   if (mentions.includes(EVERYONE)) return { groups: true, botIds: [...members], people: others(inChannel) };
 
   // here の人: この 1 日にチャンネル（流れ・どのスレッドでも）へ書いた人のうち、チャンネルの人
   let wrote = [];
-  try { wrote = (await channels.peopleWhoWrote?.({ channelId: channel.id, since: now - HERE_PEOPLE_MS })) ?? []; } catch { wrote = []; }
+  if (!botsOnly) {
+    try { wrote = (await channels.peopleWhoWrote?.({ channelId: channel.id, since: now - HERE_PEOPLE_MS })) ?? []; } catch { wrote = []; }
+  }
   const people = others(wrote.map(keyOf).filter((k) => inChannel.includes(k)));
   if (!threadId) return { groups: true, botIds: [], people };
 

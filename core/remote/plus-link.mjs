@@ -54,6 +54,7 @@ import { Handshake, prologueFor, confirmationCode } from './noise.mjs';
 import { relayWsUrl, cleanLabel } from './pairing.mjs';
 import { createJtiStore, TicketError } from '../plus/tickets.mjs';
 import { browserTicketExtras } from './browser-workspace.mjs';
+import { BROWSER_HALT_REASON } from './browser-halt.mjs';
 import { SHARED_DEVICES_PER_HOST, SHARED_HOST_CAPABILITIES_ON, sharedBrowserTicket, cloudSharedTicket, plusDeviceBelongsTo } from './shared-host.mjs';
 import { t } from '../i18n.mjs';
 
@@ -338,6 +339,8 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
     try { msg = parseJson(transport.decrypt(Buffer.from(await next))); } catch { msg = null; }
     if (msg?.type !== 'admit' && msg?.type !== 'pair') { clearTimeout(timer); return closeWs(ws, HOST_CLOSE.UNAUTHORIZED, 'admit'); }
     if (scope) {
+      const { browserHalt } = ctx;
+      if (await browserHalt.check()) return refuse(BROWSER_HALT_REASON);
       // メンバー（owner:false）は、確かめたときのホストのアカウントが今も同じであること。オーナーは uid が今のアカウントであること
       const member = scope.owner === false;
       const sameAccount = () => (member ? Boolean(hostUid) && hostUid === st.uid : uid === st.uid);
@@ -361,6 +364,7 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
         });
         if (admitted.refused) return refuse(admitted.refused);
         const { device } = admitted;
+        if (browserHalt.halted()) return refuse(BROWSER_HALT_REASON);
         clearTimeout(timer);
         send({ type: 'approved', deviceId: device.id, hostName });
         onAdmitted(device);
@@ -377,6 +381,7 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
         });
         if (admitted.refused) return refuse(admitted.refused);
         const { device } = admitted;
+        if (browserHalt.halted()) return refuse(BROWSER_HALT_REASON);
         clearTimeout(timer);
         send({ type: 'approved', deviceId: device.id, hostName });
         onAdmitted(device);
@@ -387,6 +392,7 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
       const denied = await checkRequest({ publicKey });
       if (denied) return refuse(denied);
       if (ws.readyState !== WebSocket.OPEN || uid !== st.uid || ctx.isRevoked(publicKey)) return refuse('account');
+      if (browserHalt.halted()) return refuse(BROWSER_HALT_REASON);
       requestTimes.push(now());
       clearTimeout(timer);
       send({ type: 'waiting' });

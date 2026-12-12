@@ -1,6 +1,8 @@
 // 止まっているクラウドのホストを起こさずに、Plus の stopped-read から一覧と履歴を読む写し方。
 // 画面の部品は実行中のホストと同じ命令を使い、ここで stopped-read の形に寄せる。
 
+import { t } from './i18n.mjs';
+
 // wait: R2 から戻している間の読み直しの上限。画面が見なくなった後まで読み続けないための歯止めで、
 // 1 回の待ちは retryAfter（最長 RESTORE_WAIT_MAX_S 秒）。尽きたら読めない扱い（空）で返し、次の更新・開き直しで読み直す
 const RESTORE_POLL_LIMIT = 20;
@@ -43,7 +45,8 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
   async function ready(hostId, kind, params = {}, { signal } = {}) {
     for (let polls = 0; ; polls++) {
       signal?.throwIfAborted();
-      const body = await read(hostId, kind, params);
+      const body = await read(hostId, kind, params, signal);
+      signal?.throwIfAborted();
       // 戻せなかった（restore_failed）ものは待っても戻らない。読めない理由と同じに、空で返す
       if (body?.state === 'restore_failed') return emptyPage(kind);
       if (body?.state === 'restoring') {
@@ -95,7 +98,26 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
     // 止まっている間は流れてくる出来事が無い。見張りは何もせずに終える
     if (name === 'watchSession' || name === 'unwatchSession') return null;
     if (name === 'listSessions') return (await readLists(hostId, options)).sessions ?? [];
-    if (name === 'loadSession') return readChat(hostId, args, options);
+    if (name === 'loadSession') {
+      if (args.older || !options.timeoutMs) return readChat(hostId, args, options);
+      // 復元中の待ちと全通信を合わせて打ち切る。read 自体が返らない場合も画面を解放する。
+      const limit = RESTORE_POLL_LIMIT * RESTORE_WAIT_MAX_S * 1000 + options.timeoutMs;
+      const controller = new AbortController();
+      const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+      let timer;
+      const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const error = Object.assign(stoppedFailure(t('app.noReply')), { noReply: true });
+          controller.abort(error);
+          reject(error);
+        }, limit);
+      });
+      try {
+        const reading = readChat(hostId, args, { signal });
+        if (args.historyRequestId) console.info('[history-request]', args.historyRequestId, 'sent-stopped');
+        return await Promise.race([reading, deadline]);
+      } finally { clearTimeout(timer); }
+    }
     throw stoppedFailure(`${name} is not readable from a stopped cloud host`, 'unsupported-stopped-read');
   }
 

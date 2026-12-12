@@ -1,5 +1,6 @@
 // クラウドのホストへの Plus ブラウザーの受け入れ。実物の中継と偽の Plus の券で確かめる。
 // クラウドでは券を通った新しいブラウザー鍵を確認なしで許可し、ふつうの PC では今までどおり承認の窓へ回す。
+import { createBrowserHaltMonitor } from '../../core/remote/browser-halt.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -42,7 +43,7 @@ function within(p, ms, label) {
   ]);
 }
 
-async function harness({ hostKind, admitLimit, cloud = hostKind === 'cloud' ? { tenantId: TENANT, generation: 1 } : null } = {}) {
+async function harness({ hostKind, browserHaltOptions = { fetchImpl: async () => Response.json({ v: 1, halted: false }) }, admitLimit, cloud = hostKind === 'cloud' ? { tenantId: TENANT, generation: 1 } : null } = {}) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-cloud-browser-')));
   const dataDir = path.join(scratch, 'data');
   const plus = await startFakePlus();
@@ -55,7 +56,7 @@ async function harness({ hostKind, admitLimit, cloud = hostKind === 'cloud' ? { 
   const relayAddr = await relay.listen(0, '127.0.0.1');
   const relayUrl = `http://127.0.0.1:${relayAddr.port}`;
   const remote = createRemoteHost({ dataDir, cipher: plainCipher, target: () => ({ host: '127.0.0.1', port: 1 }), token: 'tok',
-    env: {}, backoff: { minMs: 60, maxMs: 200 }, log: () => {}, hostKind });
+    env: {}, backoff: { minMs: 60, maxMs: 200 }, log: () => {}, hostKind, browserHaltOptions });
   await remote.setSettings({ enabled: true, hostName: 'cloud-host', plusConnect: true });
   const identity = await remote.store.identity();
   plus.state.hosts[identity.hostId] = { hostId: identity.hostId, uid: UID, name: 'cloud-host', platform: 'linux',
@@ -114,6 +115,47 @@ async function harness({ hostKind, admitLimit, cloud = hostKind === 'cloud' ? { 
 }
 
 export default async function (t) {
+  {
+    let at = 0, calls = 0;
+    const logs = [];
+    const halt = () => Response.json({ v: 1, halted: true });
+    let reply = halt;
+    const monitor = createBrowserHaltMonitor({ now: () => at, log: line => logs.push(line), cancelPending() {},
+      fetchImpl: async () => { calls++; return reply(); } });
+    const results = await Promise.all([monitor.check(), monitor.check()]);
+    at = 29_999;
+    t.ok('同時の確認と 30 秒未満の確認は同じ結果を使う', results.every(Boolean) && await monitor.check() && calls === 1);
+    for (const [label, bad] of [
+      ['通信失敗', () => { throw new Error(); }],
+      ['時間切れ', () => { throw new DOMException('timeout', 'TimeoutError'); }],
+      ['200 以外', () => Response.json({ v: 1, halted: true }, { status: 201 })],
+      ['不正な JSON', () => new Response('{')],
+      ['未知の版', () => Response.json({ v: 2, halted: true })],
+      ['真偽値でない', () => Response.json({ v: 1, halted: 'true' })],
+      ['解除', () => Response.json({ v: 1, halted: false })],
+    ]) {
+      reply = bad;
+      at += 30_000;
+      t.ok(label + ' なら前回停止していても通す', !await monitor.check());
+      reply = halt;
+      at += 30_000;
+      await monitor.check();
+    }
+    t.ok('解除の記録は明示的な解除だけ', logs.filter(line => line.endsWith('cleared')).length === 1);
+  }
+  {
+    let reads = 0;
+    const h = await harness({ hostKind: 'cloud', browserHaltOptions: {
+      fetchImpl: async () => { reads++; return Response.json({ v: 1, halted: true }); },
+    } });
+    try {
+      const phone = await h.admitPhone(generateKeyPair(), { patch: { cloudConfirmed: true } });
+      const pc = await h.admitPlain(generateKeyPair());
+      t.ok('スマホ・PC では印を読まない', reads === 0 && Boolean(phone.deviceId) && pc.reason !== 'browser_halted');
+      const result = await h.admitBrowser(generateKeyPair());
+      t.ok('クラウドも停止中はブラウザーを自動承認しない', reads === 1 && result.reason === 'browser_halted');
+    } finally { await h.close(); }
+  }
   // ---- クラウドのホスト: 券を通った新しいブラウザー鍵は確認なしで入る。別のアカウントと上限は断る
   {
     const h = await harness({ hostKind: 'cloud' });

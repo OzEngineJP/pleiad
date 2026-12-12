@@ -1,6 +1,8 @@
 import { createClosedQuestions } from '../../web/history-closed-questions.mjs';
 import fs from "node:fs/promises";
 import vm from "node:vm";
+import { mock } from 'node:test';
+import { createTransport } from '../../web/transport.mjs';
 import { cutFunction, readClientAndLiveTurn, readWeb, liveTurnStateDecl, bindLiveState, openBridge } from "../lib/cut-source.mjs";
 import os from "node:os";
 import path from "node:path";
@@ -156,7 +158,7 @@ export default async function (t) {
   approvals.connect('host');
   context.openCards = approvals.open;
   context.applyWaitingCards = createHistoryApprovalCards({ approvals }).applyWaitingCards;
-  context.loadHistory = createSessionStore({ cmd: context.cmd }).loadHistory;
+  context.loadHistory = createSessionStore({ cmd: (...args) => context.cmd(...args) }).loadHistory;
   context.loadBranches = (id) => context.branches.load(id);   // client.mjs の const loadBranches（窓の先頭を添えて系譜を読む）
   bindLiveState(state, context);
   vm.runInContext(`${liveTurnStateDecl()}\n${functions}\n${openBridge()}`, context);   // mainView は web/conversation-view.mjs の会話を開く仕事（-5）
@@ -263,6 +265,31 @@ export default async function (t) {
   await failing.catch(() => {});
   t.ok('読み込みに失敗した会話は、表示した位置を持たない（前の位置も持ち越さない）', !shownUpTo.has('target'));
 
+  // 実際の送信待ちを時計だけ進め、既存の「もう一度読む」に戻す。
+  const originalCommand = context.cmd;
+  const originalFailed = context.composerWait.failed;
+  let retry, sent;
+  const link = createTransport({ canSend: () => true, message: key => key });
+  link.attach({ readyState: WebSocket.OPEN, send: raw => { sent = JSON.parse(raw); } }, {});
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    context.cmd = link.request;
+    context.composerWait.failed = action => { retry = action; };
+    state.current = 'other';
+    const pending = context.select('target');
+    await new Promise(setImmediate);
+    mock.timers.tick(29_999);
+    t.ok('履歴要求に追跡番号が付き、上限の直前は読み込み中', sent?.args?.historyRequestId && state.loadingSession === 'target' && !retry);
+    mock.timers.tick(1);
+    await pending;
+    t.ok('返事がないまま30秒で読み込み表示を外し「もう一度読む」を渡す',
+      state.loadingSession === null && uiStore.getState().historyWait === null && typeof retry === 'function');
+  } finally {
+    mock.timers.reset();
+    context.cmd = originalCommand;
+    context.composerWait.failed = originalFailed;
+  }
+
   const cancelled = loads.begin("target");
   loads.cancel(cancelled);
   t.ok("中止した読込は以後の受信を保留しない", !loads.capture(event("次", 8), "target"));
@@ -349,7 +376,16 @@ export default async function (t) {
     received.push(...snapshot.stream.events, ...viewer.turnResult(0).events.filter(e => e.streamSeq > snapshot.streamCursor && e.sessionId === id));
     const full = received.filter(e => e.type === "text.delta").map(e => e.text).join("");
     t.ok("スナップショット境界の重複を除いて全文を復元できる", full === text);
-    const done = await viewer.cmd("loadSession", { sessionId: id, live: true });
+    const store = createSessionStore({ cmd: (command, args) => viewer.cmd(command, args) });
+    let requestId;
+    const done = await store.loadHistory({ sessionId: id, live: true }, null, {
+      open: true, onRequest: key => { requestId = key; },
+    });
+    await server.waitLine(new RegExp(requestId + ' replied'));
+    const trace = server.lines(new RegExp(requestId)).map(row => row.line.trim());
+    t.ok('画面と同じ要求番号でホストの受信と返信を記録し、本文や会話番号は載せない',
+      trace.length === 2 && trace[0].endsWith('[history-request] ' + requestId + ' received')
+      && trace[1].endsWith('[history-request] ' + requestId + ' replied') && trace.every(line => !line.includes(id)));
     t.ok("終了後は保存済み履歴だけを返す", !done.stream && done.messages.at(-1).text === text);
   } finally {
     viewer?.close(); client?.close(); await server.stop();

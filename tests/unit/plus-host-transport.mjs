@@ -822,46 +822,35 @@ scenario('with only a cloud host that is not mine, the base is my never-started 
   assert.equal(cannotStart.mounts.length, 0);
 });
 
-// A stopped cloud with no reason: an approved online PC is the base, and opening never wakes the cloud
-scenario('a stopped cloud without a reason uses an approved online PC and does not wake it', async t => {
-  const onlinePc = { ...pc, relayUrl: 'wss://pc.example.test/relay' };
-  const hostMemory = createHostMemory({ storage: null });
-  hostMemory.used(basicAccount.accountId, personal.id, onlinePc);
-  const { transport, mounts, requests } = fixture(t, { hostMemory, hosts: [cloud, onlinePc],
-    send({ path }) { if (/^\/session\/cloud-host\//.test(path)) return json({ state: 'stopped' }); } });
-  await transport.connect({ tenantId: personal.id });
-  await until(() => mounts.length === 1);
-  assert.equal(mounts[0].options.hostId, onlinePc.id);
-  assert.equal(mounts[0].options.hostOrigin, onlinePc.origin);
-  assert.equal(mounts[0].options.hostKey, onlinePc.publicKey);
-  assert.equal(mounts[0].options.relayUrl, onlinePc.relayUrl);
-  assert.equal(transport.hosts.find(host => host.id === onlinePc.id).publicKey, undefined);
-  assert.equal(requests.some(request => request.path.endsWith('/wake')), false, 'opening the page never wakes the cloud');
-});
+for (const tenant of [personal, team]) {
+  scenario(tenant.kind + ': approved online PCs never replace the cloud', async t => {
+    const online = { ...pc, status: 'online' };
+    const second = { ...otherPc, status: 'online' };
+    const hostMemory = createHostMemory({ storage: null });
+    for (const host of [online, second]) hostMemory.used(basicAccount.accountId, tenant.id, host);
+    for (const [hosts, inspected, state, id] of [
+      [[online, stoppedCloud], { state: 'stopped' }, 'cloud-stopped', cloud.id],
+      [[online, second, stoppedCloud], { state: 'stopped', reason: 'capacity' }, 'cloud-stopped', cloud.id],
+      [[online, cloud], { state: 'unavailable', reason: 'credit' }, 'cloud-unavailable', cloud.id],
+      [[online], null, 'cloud-stopped', freshCloud],
+      [[online, second], null, 'access-denied', undefined],
+    ]) {
+      const { transport, mounts, requests } = fixture(t, {
+        hostMemory, hosts, account: { ...basicAccount, cloudEnabled: state !== 'access-denied' },
+        send({ path }) { if (path === '/session/cloud-host/' + tenant.id) return json(inspected); },
+      });
+      await transport.connect({ tenantId: tenant.id });
+      assert.equal(transport.hosts.find(host => host.id === online.id).approved, true);
+      assert.equal(transport.status.state, state);
+      assert.equal(transport.status.host?.id, id);
+      if (id) assert.equal(transport.status.host.kind, 'cloud');
+      assert.equal(mounts.length, 0);
+      assert.equal(requests.some(r => r.path.endsWith('/wake')), false);
+      if (!inspected) assert.equal(requests.some(r => r.path.startsWith('/session/cloud-host/')), false);
+    }
+  });
+}
 
-// A stopped cloud with no reason and no usable PC stays stopped, and is not woken
-scenario('a stopped cloud without a reason and no usable PC stays stopped and is not woken', async t => {
-  const { transport, mounts, requests } = fixture(t, { hosts: [cloud],
-    send({ path }) { if (/^\/session\/cloud-host\//.test(path)) return json({ state: 'stopped' }); } });
-  await transport.connect();
-  assert.equal(transport.status.state, 'cloud-stopped');
-  assert.equal(mounts.length, 0);
-  assert.equal(requests.some(request => request.path.endsWith('/wake')), false, 'opening the page never wakes the cloud');
-});
-
-// A never-started cloud: with an approved online PC, the PC is the base and the cloud is not created
-scenario('a never-started cloud with an approved online PC uses the PC and creates no cloud', async t => {
-  const onlinePc = { ...pc, status: 'online' };
-  const hostMemory = createHostMemory({ storage: null });
-  hostMemory.used(basicAccount.accountId, team.id, onlinePc);
-  const { transport, mounts, requests } = fixture(t, { hostMemory, account: { ...basicAccount, cloudEnabled: true }, hosts: [onlinePc],
-    send({ path }) { if (path.startsWith('/session/hosts?')) return json({ hosts: [onlinePc] }); } });
-  await transport.connect();
-  await until(() => mounts.length === 1);
-  assert.equal(mounts[0].options.hostId, onlinePc.id);
-  assert.equal(requests.some(request => request.path.endsWith('/wake')), false, 'opening the page never wakes the cloud');
-  assert.equal(requests.some(request => request.path === '/session/cloud-host/team'), false, 'opening the page never creates the cloud');
-});
 scenario('an account that cannot use the cloud keeps the screen shape: PCs are reachable through a notice state, no host is mounted', async t => {
   const empty = fixture(t, { send({ path }) { if (path.startsWith('/session/hosts?')) return json({ hosts: [] }); } });
   await empty.transport.connect();
@@ -889,76 +878,6 @@ scenario('an account that cannot use the cloud keeps the screen shape: PCs are r
   await until(() => stopped.mounts.length === 1);
   stopped.mounts[0].report({ state: 'stopped', reason: 'approval' });
   assert.equal(win.last().state, 'approval-required', 'the PC window still asks the PC for approval');
-});
-
-scenario('when the cloud cannot be used, one approved online PC becomes the base', async t => {
-  const onlinePc = { ...pc, status: 'online' };
-  const hostMemory = createHostMemory({ storage: null });
-  hostMemory.used(basicAccount.accountId, team.id, onlinePc);
-  const { transport, mounts } = fixture(t, { hostMemory, hosts: [onlinePc],
-    send({ path }) { if (/^\/session\/cloud-host\//.test(path)) return json({ state: 'stopped', reason: 'capacity' }); } });
-  await transport.connect();
-  await until(() => mounts.length === 1);
-  assert.equal(mounts[0].options.hostId, onlinePc.id);
-  assert.equal(transport.status.state, 'connecting');
-});
-
-scenario('when the cloud cannot be used, several approved online PCs ask for a choice', async t => {
-  const first = { ...pc, status: 'online' };
-  const second = { ...pc, id: 'pc-second', name: 'Second PC', status: 'online',
-    origin: 'https://second.example.test', publicKey: 'second-key' };
-  const hostMemory = createHostMemory({ storage: null });
-  hostMemory.used(basicAccount.accountId, team.id, first);
-  hostMemory.used(basicAccount.accountId, team.id, second);
-  const { transport, mounts } = fixture(t, { hostMemory, hosts: [first, second],
-    send({ path }) { if (/^\/session\/cloud-host\//.test(path)) return json({ state: 'stopped', reason: 'tenant_credit_exhausted' }); } });
-  await transport.connect();
-  assert.equal(transport.status.state, 'choose-pc');
-  assert.equal(mounts.length, 0);
-  assert.equal(transport.choosePc(second.id), true);
-  await until(() => mounts.length === 1);
-  assert.equal(mounts[0].options.hostId, second.id);
-  assert.equal(mounts[0].options.hostOrigin, second.origin);
-  assert.equal(mounts[0].options.hostKey, second.publicKey);
-  assert.equal(mounts[0].options.relayUrl, basicAccount.relayUrl);
-});
-
-scenario('when the cloud cannot be used and no approved online PC exists, only guidance is shown', async t => {
-  const offlinePc = { ...pc, status: 'offline' };
-  const hostMemory = createHostMemory({ storage: null });
-  hostMemory.used(basicAccount.accountId, team.id, offlinePc);
-  const { transport, mounts } = fixture(t, { hostMemory, hosts: [offlinePc] });
-  await transport.connect();
-  assert.equal(transport.status.state, 'access-denied');
-  assert.equal(transport.status.reason, 'cloud_hosts_pending');
-  assert.equal(mounts.length, 0);
-});
-
-// クラウドを使えない理由ごとに、PC へ移るか、PC が無いと案内だけになるか
-const cloudUnusableReasons = ['cloud_hosts_pending', 'cloud_off', 'tenant_credit_exhausted', 'capacity', 'unavailable'];
-
-scenario('every reason the cloud cannot be used moves to a PC when one approved online PC exists', async t => {
-  for (const reason of cloudUnusableReasons) {
-    const onlinePc = { ...pc, status: 'online' };
-    const hostMemory = createHostMemory({ storage: null });
-    hostMemory.used(basicAccount.accountId, team.id, onlinePc);
-    const { transport, mounts } = fixture(t, { hostMemory, hosts: [cloud, onlinePc],
-      send({ path }) { if (/^\/session\/cloud-host\//.test(path)) return json({ state: 'stopped', reason }); } });
-    await transport.connect();
-    await until(() => mounts.length === 1);
-    assert.equal(mounts[0].options.hostId, onlinePc.id, reason);
-  }
-});
-
-scenario('every reason the cloud cannot be used shows only guidance when no PC can be used', async t => {
-  for (const reason of cloudUnusableReasons) {
-    const offlinePc = { ...pc, status: 'offline' };
-    const { transport, mounts } = fixture(t, { hosts: [cloud, offlinePc],
-      send({ path }) { if (/^\/session\/cloud-host\//.test(path)) return json({ state: 'stopped', reason }); } });
-    await transport.connect();
-    assert.equal(mounts.length, 0, reason);
-    assert.ok(['cloud-stopped', 'cloud-unavailable'].includes(transport.status.state), reason);
-  }
 });
 
 scenario('an organization whose only PC is too old for the browser gets an update notice', async t => {
