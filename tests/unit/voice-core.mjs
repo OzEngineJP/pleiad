@@ -65,6 +65,23 @@ export default async function (t) {
     feed(direct, true, 8); feed(direct, false, 8);
     t.ok('確定: 終わりまで届いた読みが無ければ、区切りで全文を 1 回読む', await waitFor(() => directEvents.some((e) => e.type === 'final' && e.text === '確定の文')) && directReads.includes('final'));
     direct.close();
+    // 声の終わり → 確定は、最後に声のあったフレームを受けた時刻から数える（区切るまでの 600ms の無音の待ちも入る）。仮の時計で固める
+    for (const mode of ['final', 'reuse']) {
+      const clock = { at: 50_000 }, clockEvents = [];
+      const timed = createTranscriber({
+        client: { async transcribe(pcm, kind) { if (mode === 'final' && kind === 'final') clock.at += 150; return { text: '時計の確定', tookMs: 150 }; } },   // 'reuse' は最後の読みを再利用するので、確定の読みの時間は載らない
+        emit: (e) => clockEvents.push(e), now: () => clock.at, cut: { endSilenceMs: 600, stepMs: mode === 'final' ? 100_000 : 20 },
+      });
+      for (let i = 0; i < 8; i++) { clock.at += 85; timed.push(toneFrame(true)); }
+      if (mode === 'reuse') await waitFor(() => clockEvents.some((e) => e.type === 'partial'));   // 声の間に読まれた全文を持たせる
+      const lastVoiceAt = clock.at;
+      for (let i = 0; i < 8; i++) { clock.at += 85; timed.push(toneFrame(false)); }
+      await waitFor(() => clockEvents.some((e) => e.type === 'final'));
+      const timedFinal = clockEvents.find((e) => e.type === 'final');
+      t.ok(`確定の遅れ（${mode === 'final' ? '区切りで全文を読む' : '読みを再利用する'}）: 最後の声のフレームから数え、無音の待ち 600ms も入る`,
+        timedFinal && timedFinal.speechEndToFinalMs >= 600 && timedFinal.speechEndToFinalMs === clock.at - lastVoiceAt, JSON.stringify(timedFinal?.speechEndToFinalMs));
+      timed.close();
+    }
     stt.close();
 
     const dropped = [];

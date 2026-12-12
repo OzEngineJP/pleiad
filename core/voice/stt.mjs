@@ -85,7 +85,7 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
       id: ++nextId, startAbs, lastVoiceAbs: startAbs, endAbs: null, reason: null,
       chunks: preroll.map(c => ({ ...c })), totalMs: prerollMs, voicedMs: 0, silenceMs: 0,
       committed: '', prevRead: null, prevNoTime: null, lastFull: null, lastReadEndAbs: 0,
-      reading: false, finishing: false, timer: null, lastDurationMs: 0, lastReadAt: 0, readEndAbs: 0, partial: '', failedReads: 0, endedAt: null,
+      reading: false, finishing: false, timer: null, lastDurationMs: 0, lastReadAt: 0, readEndAbs: 0, partial: '', failedReads: 0, lastVoiceAt: now(),
     };
   }
 
@@ -179,7 +179,6 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
   function endUtterance(u, reason) {
     if (!u || u.finishing) return;
     u.finishing = true;
-    u.endedAt = now();
     u.endAbs = Math.min(streamMs, u.lastVoiceAbs + TAIL_COVER_MS);
     u.reason = reason;
     if (u === utt) utt = null;
@@ -213,7 +212,7 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
     storeFinal(u, {
       type: 'final', utt: u.id, text,
       startMs: Math.round(u.startAbs), endMs: Math.round(endAbs), audioMs: Math.round(endAbs - u.startAbs), voicedMs: Math.round(u.voicedMs),
-      reason: u.reason, speechEndToFinalMs: Math.max(0, Math.round(now() - (u.endedAt ?? now()))),
+      reason: u.reason, speechEndToFinalMs: Math.max(0, Math.round(now() - u.lastVoiceAt)),   // 最後に声のあったフレームを受けた時刻から（無音の待ち 600ms も入る）
       model: result.model ?? client.model ?? 'local', tookMs: result.tookMs ?? null, queueMs: result.queueMs ?? null, inferMs: result.inferMs ?? null,
       degraded: false,
       ...(keepPcm ? { pcm: pcmOf(u) } : {}),
@@ -279,7 +278,7 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
       const u = utt;
       u.chunks.push({ pcm: Uint8Array.from(frame), start, ms });
       u.totalMs += ms;
-      if (voiced) { u.voicedMs += ms; u.silenceMs = 0; u.lastVoiceAbs = streamMs; }
+      if (voiced) { u.voicedMs += ms; u.silenceMs = 0; u.lastVoiceAbs = streamMs; u.lastVoiceAt = now(); }
       else u.silenceMs += ms;
       updateSpeaking();
       updateBusy();
