@@ -19,12 +19,13 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   AGENT_IDS, COMBOS, CWDS, DOC_KINDS, keyOf, loadTree, makeFixture, planTurn, recordPlans, sees, tokenizer, writeCombo,
 } from './context-doc-fixture.mjs';
+import { loadRegistry } from './runner-plan.mjs';
 import { ROOT } from './server.mjs';
 
 const FIXTURE = path.join(ROOT, 'tests', 'fixtures', 'context-doc-main-plans.json');
 // 押して確かめる組み合わせ（旧「任せる」・旧「Pleiad がそろえる」・場所ごとの上書き・除外・追加の場所）。
 // 1 組で 1 本の試験（context-doc-main-touch-<組>）にする（1 組を押し切るのに、ほかの試験と並べて 20〜50 秒かかる。まとめると 1 本の上限に収まらない）。
-// 足すときは、ここと同じ名前の試験を tests/unit に作り、tests/run.mjs に入れる
+// 組み合わせを足すときは tests/unit に context-doc-main-touch-<組>.mjs を作る
 export const TOUCH_COMBOS = ['default', 'instPly', 'skillPly', 'bothPly', 'placePly', 'instPlyExclude', 'skillPlyExclude', 'bothPlyRoots'];
 const MAX_DETAIL = 12;
 
@@ -70,8 +71,10 @@ export async function runEquivalence(t, { plans = false, touch = [] } = {}) {
 
     if (plans) {
       // 押して確かめる組み合わせが、どれも 1 本の試験として登録されている（分けたせいで抜けた組み合わせが無い）
-      const runner = await fs.readFile(path.join(ROOT, 'tests', 'run.mjs'), 'utf8');
-      const missing = TOUCH_COMBOS.filter(c => !runner.includes(`'./unit/context-doc-main-touch-${c}.mjs'`));
+      const baseDir = path.join(ROOT, 'tests');
+      const { entries } = loadRegistry({ baseDir, unitDir: path.join(baseDir, 'unit') });
+      const suiteNames = new Set(entries.map(entry => entry.name));
+      const missing = TOUCH_COMBOS.filter(c => !suiteNames.has(`context-doc-main-touch-${c}`));
       t.ok(`C/D の組み合わせ ${TOUCH_COMBOS.length} 組が、どれも試験に登録されている`, missing.length === 0, missing.join(', '));
     }
 
