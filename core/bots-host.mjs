@@ -121,6 +121,7 @@ export function createBotHost(deps) {
   const readOnly = () => new OpError('READ_ONLY', agentT(deps.currentLocale?.() ?? 'ja', 'server:session.deletedBotReadOnly'));
   const withPost = async (args, author, fn) => {
     const channel = await channels.get({ channelId: args.channelId });
+    if (channel.kind === 'direct') return fn();
     const thread = args.threadId ? await channels.threads.get(channel.id, args.threadId) : null;
     const liveIds = [];
     for (const id of Object.keys(thread?.sessions ?? {})) if (await bots.get({ botId: id })) liveIds.push(id);

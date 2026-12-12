@@ -69,7 +69,7 @@ const CONVERSATION_COMMANDS = new Set([
 // member, to the channels the person is in (core/ops/workspace-scope.mjs). Left out: making or changing channels,
 // a bot's raw prompts (deliveries), moving threads between channels, and anything outside these groups.
 export const CONVERSATION_INVOKE_OPS = new Set([
-  'channels.list', 'channels.get', 'channels.read', 'channels.threads', 'channels.search',
+  'channels.list', 'channels.direct', 'channels.get', 'channels.read', 'channels.threads', 'channels.search',
   'channels.pending', 'channels.withdrawPending', 'channels.post', 'channels.edit', 'channels.delete', 'channels.react',
   'channels.markRead', 'channels.stopThread', 'channels.setThreadStatus', 'channels.setThreadTitle',
   'channels.nextActions', 'channels.wakePreview',

@@ -185,10 +185,10 @@ export function namedBelongings(args, op) {
 
 /**
  * その人が、チャンネルの people に名前で居るか（第 2 段 B1-5。メンバーの見える範囲）。people は招いた人の並び（core/channels/types.mjs）。
- * DM・一時チャットは people を持たないので、メンバーには見えない。ホストのオーナーはこの検査を通さない（people が無ければオーナーだけ = channelPeople）
+ * bot の DM・一時チャットは people を持たないので、メンバーには見えない。ホストのオーナーはこの検査を通さない（people が無ければオーナーだけ = channelPeople）
  */
 export function channelHasPerson(channel, uid) {
-  if (!channel || channel.kind !== 'channel' || channel.home || typeof uid !== 'string' || !uid) return false;
+  if (!channel || !['channel', 'direct'].includes(channel.kind) || channel.home || typeof uid !== 'string' || !uid) return false;
   return Array.isArray(channel.people) && channel.people.some((p) => p?.uid === uid);
 }
 
@@ -213,12 +213,12 @@ const MEMBER_UNCHECKED_OPS = new Set(['call.leave']);
  *   （DM・一時チャット・people の無いチャンネルは見えない）。空文字は「誰でもない」（uid の分からないメンバーには何も見せない）
  * @param {string} [o.locale]
  */
-export function createBelongingsScope({ workspaceId, enforce, belongings, sessionInWorkspace, memberUid = null, locale }) {
+export function createBelongingsScope({ workspaceId, enforce, belongings, sessionInWorkspace, memberUid = null, viewer = memberUid, locale }) {
   const ws = workspaceId ?? null;
   const same = (value) => (value ?? null) === ws;
   const botVisible = (bot) => Boolean(bot) && (bot.plain === true || same(bot.workspaceId));
   const member = typeof memberUid === 'string';
-  const channelVisible = (channel) => Boolean(channel) && same(channel.workspaceId) && (!member || channelHasPerson(channel, memberUid));
+  const channelVisible = (channel) => Boolean(channel) && same(channel.workspaceId) && (channel.kind === 'direct' ? channelHasPerson(channel, viewer) : !member || channelHasPerson(channel, memberUid));
   // 無い id は「見える」に数える（handler が自分の BOT_NOT_FOUND・CHANNEL_NOT_FOUND で答え、ここでは在り方を明かさない）
   const botInWorkspace = async (id) => { const b = await belongings.bot(id).catch(() => null); return !b || botVisible(b); };
   const channelInWorkspace = async (id) => { const c = await belongings.channel(id).catch(() => null); return !c || channelVisible(c); };
@@ -266,7 +266,13 @@ export function createBelongingsScope({ workspaceId, enforce, belongings, sessio
      * 見るのは書く先（bot・チャンネル・ルーティン・記憶の層）だけ。記憶の出どころ（sources[].channelId）は書く先ではないので、人は今までどおり断らない
      */
     async refuseOutsideHumanWrite(args, op) {
-      if (!refusesOutsideHumanWrite(op)) return;
+      if (!refusesOutsideHumanWrite(op)) {
+        for (const id of namedBelongings(args, op).channelIds) {
+          const c = await belongings.channel(id);
+          if (c?.kind === 'direct' && !channelVisible(c)) throw new OpError('CHANNEL_NOT_FOUND', agentT(locale, 'ops.errors.CHANNEL_NOT_FOUND', { id }));
+        }
+        return;
+      }
       const target = args && typeof args === 'object' && 'sources' in args ? { ...args, sources: undefined } : args;
       const { channelIds, botIds, routineIds } = namedBelongings(target, op);
       for (const id of routineIds) if (!(await routineInWorkspace(id))) throw new OpError('ROUTINE_NOT_FOUND', agentT(locale, 'ops.errors.ROUTINE_NOT_FOUND', { id }));
@@ -370,10 +376,10 @@ export function createFixedScopeNarrow({ workspaceId, delegation, access, belong
     if (belongings) {
       // 共有ホストのメンバーは、people に居るチャンネルだけ（第 2 段 B1-5）。uid が分からなければ、どのチャンネルも見せない
       narrowed.workspaceScope = createBelongingsScope({ workspaceId, enforce: nonOwner, belongings, locale,
-        memberUid: nonOwner ? (actorUid ?? '') : null,
+        viewer: actor?.by === 'human' ? actorUid : null, memberUid: nonOwner ? (actorUid ?? '') : null,
         sessionInWorkspace: async (id) => (await access(workspaceId))(id) });
       // メンバーは読む op も、入っていないチャンネル・ほかの所の bot を名指したら無いものと同じに断る（チャンネルの名前・投稿を見せない）
-      if (nonOwner && !MEMBER_UNCHECKED_OPS.has(op?.id)) await narrowed.workspaceScope.refuseOutside(args, op);
+      if (actor?.by === 'agent' || (nonOwner && !MEMBER_UNCHECKED_OPS.has(op?.id))) await narrowed.workspaceScope.refuseOutside(args, op);
       // 人の画面の安全網: 今のワークスペースの外の bot・チャンネル・ルーティン・記憶へ id を指して書くのは断る（AI の呼び出しは createOpsNarrow が断る）
       else if (actor?.by === 'human') await narrowed.workspaceScope.refuseOutsideHumanWrite(args, op);
     }

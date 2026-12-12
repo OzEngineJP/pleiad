@@ -65,6 +65,9 @@ export default async function (t) {
     { id: 'c_4', kind: 'channel', name: 'checkout10' },
     { id: 'c_5', kind: 'channel', name: 'checkout9' },
   ];
+  const pair = { id: 'c_pair', kind: 'direct', name: 'Mika' };
+  t.ok('人どうしの DM はチャンネル・bot の行と分ける', !sideChannels([pair]).length
+    && selectedRow({ kind: 'channel', id: pair.id }, [{ id: 'b_owl', dmChannelId: 'c_d' }]).kind === 'channel');
   const names = sideChannels(channels).map((c) => c.name).join(',');
   t.ok('DM は出さない・名前順（大小を区別せず、数は数として）・アーカイブは後ろ', names === 'Checkout-perf,checkout9,checkout10,daily,mobile-release', names);
   t.ok('入力を変えない・空でも落ちない', channels[0].name === 'mobile-release' && sideChannels(undefined).length === 0);

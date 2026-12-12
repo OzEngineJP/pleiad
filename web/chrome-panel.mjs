@@ -348,7 +348,7 @@ export function setupChromePanel({ operations, mountSurface, mountPhoneInputShee
 
   /** 映像を受け始める（パネルを開いた次の描画で、箱の大きさが決まってから） */
   function watch(id) {
-    requestAnimationFrame(() => {
+    (root?.ownerDocument?.defaultView ?? globalThis).requestAnimationFrame(() => {
       if (!isOpen() || sessionId !== id) return;
       watchSize();
       start().catch(error => {
@@ -549,7 +549,7 @@ export function setupChromePanel({ operations, mountSurface, mountPhoneInputShee
       if (target) this.openAiTab(target, { tabId });   // カードの「この端末で操作する」は AI のタブ（カードに id があればそのタブ）を映す
       else if (!isOpen()) open(element, { target });
       if (!isOpen() || !parts) return null;
-      await new Promise(resolve => requestAnimationFrame(() => resolve()));
+      await new Promise(resolve => (root?.ownerDocument?.defaultView ?? globalThis).requestAnimationFrame(() => resolve()));
       const box = parts.screen.getBoundingClientRect();
       const width = Math.round(box.width) || 390;
       return { width, height: Math.max(240, Math.round(window.innerHeight * 0.7)), scale: window.devicePixelRatio || 1 };

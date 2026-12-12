@@ -291,6 +291,7 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
         const channel = post.channelId ? await getChannels()?.get({ channelId: post.channelId }).catch(() => null) : null;
         const others = await personRows(post, threadId, event.op, channel);
         if (!post.mentions?.includes('you') || !fromOtherThanOwner(post, channel)) return others[0] ?? null;
+        if (channel?.kind === 'direct' && personNotify(channel, ownerUid(), ownerUid()) === 'off') return others[0] ?? null;
         if (await mentionQuiet(post.channelId, threadId)) return others[0] ?? null;
         const [actor, place] = [post.author?.kind === 'bot' ? await botActor(post.author.botId) : null, await placeOf(post.channelId, threadId)];
         return inbox.add({ kind: 'mention', dedupeKey: `mention:${post.id}`, at: post.at, channelId: post.channelId, data: { threadId, postId: post.id, actor, ...place } });

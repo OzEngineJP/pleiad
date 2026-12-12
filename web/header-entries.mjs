@@ -72,7 +72,7 @@ export function setupBrowserEntry({ button, chrome = () => null, windows = null,
     const onPhone = mobile();
     const count = onPhone ? tabs(id)?.length ?? 0 : 0;
     const expanded = open();
-    const label = onPhone ? t('tabs:strip.open', { count })
+    const label = chrome()?.detached?.() ? t('tabs:address.focusWindow') : onPhone ? t('tabs:strip.open', { count })
       : expanded ? t('tabs:address.closePanel') : pagesOnly() ? t('tabs:address.openPagePanel') : t('tabs:address.openPanel');
     const title = onPhone ? label : `${label}（${browserShortcutLabel(mac)}）`;
     const visual = state === 'requested' ? 'paused' : state;
@@ -81,6 +81,7 @@ export function setupBrowserEntry({ button, chrome = () => null, windows = null,
   }
 
   function toggle(anchor = button) {
+    if (chrome()?.focusWindow?.()) return;
     if (open()) {
       chrome()?.close();
       anchor.focus({ preventScroll: true });

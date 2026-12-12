@@ -7,6 +7,7 @@
 // 検索は Chats と同じ欄（#q）で両方を横断する（side.connectChannels。結果の行に「Chats」「#チャンネル」）。
 // 読むのは channels.list・bots.list・channels.search・routines.list（routine-store.mjs）、更新は出来事 channelsChanged・channelPost・channelRead・channelThread・botsChanged・routinesChanged。
 // 開く操作は Channels の公開口へ渡す。
+import { personFace } from '../generated/react.mjs';
 import { el, icon } from '../dom.mjs';
 import { sideAddRow, sideDisclosure } from '../side.mjs';
 import { t } from '../i18n.mjs';
@@ -137,15 +138,16 @@ export function createSidebar(host, getTabs) {
       // 状態の一覧と改名の記録は、古い版のホストには無い（無くても一覧は出す）
       // ワークスペースの一覧を読み終えるまでは、ほかのホストへは送らない（scope の無い相手は未指定を個人として扱う）。手元は送ってよい
       const claim = h.id === 'local' || currentWorkspaceReady() ? workspaceClaim() : null;
-      const [c, b, st, rn] = await withTimeout(Promise.all([
+      const [c, b, st, rn, direct] = await withTimeout(Promise.all([
         invokeAt(h.id, 'channels.list', {}),
         invokeAt(h.id, 'bots.list', {}),
         claim ? invokeAt(h.id, 'statuses.list', {}, claim).catch(() => null) : null,
         claim ? invokeAt(h.id, 'statuses.renames', {}, claim).catch(() => null) : null,
+        invokeAt(h.id, 'channels.direct', {}).catch(() => null),
       ]));
       return {
         hostId: h.id,
-        channels: c?.channels ?? [],
+        channels: c?.channels ?? [], candidates: direct?.candidates ?? [],
         bots: b?.bots ?? [],
         statuses: Array.isArray(st) ? st : st?.statuses ?? [],
         renames: rn?.renames ?? [],
@@ -253,6 +255,9 @@ export function createSidebar(host, getTabs) {
         }
         const merged = mergeHostScoped(answers, { locale: navigator.language });
         S.channels = merged.channels;
+        // 両者が同じ共有ホストを選ぶよう、手元のホストも実際の ID で比べる。
+        const hostKey = ({ hostId }) => hostId === 'local' ? host.ownHostId?.() || hostId : hostId;
+        S.direct = answers.filter(a => a.candidates?.length).sort((a, b) => hostKey(a).localeCompare(hostKey(b), 'en'))[0];
         S.bots = merged.bots.map((x) => shownBot(x, t));
         S.statusHeadings = merged.statusHeadings;
         S.unreached = merged.unreached;
@@ -290,6 +295,7 @@ export function createSidebar(host, getTabs) {
     S.hosts = [];
     S.bots = [];
     S.channels = [];
+    S.direct = null;
     S.unreached = [];
     S.statusHeadings = [];
     S.loaded = false;
@@ -315,8 +321,25 @@ export function createSidebar(host, getTabs) {
 
   // ---- Bots（bot の面の木の行は web/side.mjs の botSection が描く。ここは状態・メニュー・選ばれた行を渡す）
   // 組み込みの bot（bot なし）は出さない
+  function choosePeer(anchor) {
+    const { candidates, hostId } = S.direct;
+    const r = anchor.getBoundingClientRect();
+    (host.showSidebarMenu ?? host.showMenu)?.(r.left, r.bottom + 4, candidates.map(({ uid, name }) => ({
+      label: name || uid,
+      onClick: async () => {
+        try {
+          const existing = S.channels.find(c => c.kind === 'direct' && c.peerUid === uid);
+          const channel = existing ?? await invokeAt(hostId, 'channels.direct', { uid });
+          navigate(viewAt(existing ?? { hostId }, { kind: 'channel', id: channel.id }));
+          reloadSoon();
+        } catch (err) { host.notify?.(message(err)); }
+      },
+    })), t('channels:side.newDirect'));
+  }
+
   function paintBots() {
     side?.setDirectory?.({
+      choosePeer: S.direct ? choosePeer : null, personFace,
       channels: S.channels, bots: S.bots, statusHeadings: S.statusHeadings, hosts: S.hosts, unreached: S.unreached,
       // ほかのホストの bot は、この PC の会話（state.sessions）と照らさない（同じ id が別の会話に当たらないように）
       stateOf: (b) => botState(b, b.hostId && b.hostId !== 'local' ? {} : live()), botMenu, selected: selectedRow(S.view, S.bots),
@@ -649,9 +672,10 @@ export function createSidebar(host, getTabs) {
     const local = row => (row.hostId ?? 'local') === at;
     const first = S.bots.find((b) => !b.plain && local(b));
     const channel = S.channels.find(c => local(c) && c.kind === 'channel' && !c.home && !c.archivedAt)
-      ?? S.channels.find(c => local(c) && c.kind === 'channel' && !c.home);
+      ?? S.channels.find(c => local(c) && c.kind === 'channel' && !c.home)
+      ?? S.channels.find(c => c.kind === 'direct');
     return first?.dmChannelId ? { kind: 'channel', id: first.dmChannelId, ...detail }
-      : channel ? { kind: 'channel', id: channel.id, ...detail }
+      : channel ? viewAt(channel, { kind: 'channel', id: channel.id })
         : first ? { kind: 'bot', id: first.id, ...detail } : { kind: 'bot', id: 'new' };
   }
   async function defaultView({ refresh = false } = {}) {

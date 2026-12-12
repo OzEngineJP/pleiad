@@ -136,6 +136,7 @@ async function start({ env = {}, packaged = false, primaryInstance = true, choic
     './file-bridge.cjs': { attachFileBridge: listens(calls) },
     './resident.cjs': { attachResident: ({ worker }) => listens(calls)(worker) },
     './window-trust.cjs': { createWindowTrust: () => ({ register: () => {}, check: () => {}, update: (_window, patch) => { calls.trusted = patch.origin; } }) },
+    './panel-window.cjs': { attachPanelWindow: () => ({ close() {}, reconnect() {} }) },
     './remote-windows.cjs': { createRemoteWindows: () => ({ attach: () => {}, attachWorker: listens(calls), handleArgv: () => false }) },
     './browser-partition-cleanup.cjs': { clearOldBrowserPartition: async options => { calls.partitionCleanup = options; return { state: 'done', attempts: 1 }; } },
     './computer/service.cjs': { attachComputerService: listens(calls), withPerMonitorDpi: win32 => win32 },

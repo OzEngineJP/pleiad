@@ -977,6 +977,7 @@ const SUITES = [
   // 起動でサーバーの ready を待つ（desktop/boot-wait.cjs）: 固定の上限で落とさず「まだ起動中」を知らせる・やめる・上限・終了・つなぐ失敗
   './unit/desktop-boot-wait.mjs',
   // main.cjs の boot の選び方（vm）: PLEIAD_HANDOVER の既定（パッケージ版は on・開発は off）と off の utilityProcess・パイプの包み・起動の失敗・サーバーが居なくなったとき・更新の流れ
+  './unit/desktop-panel-window.mjs',
   './unit/desktop-boot.mjs',
   // 前の版の内蔵ブラウザーの保存領域を 1 回だけ消す（desktop/browser-partition-cleanup.cjs）: 印・2 回目は何もしない・失敗しても投げない・消し直し
   './unit/desktop-browser-partition.mjs',

@@ -62,6 +62,9 @@
       "new": "URL・パスを入力、または検索"
     },
     "more": "その他",
+    "moveWindow": "新しいウィンドウに移動",
+    "returnWindow": "メインのウィンドウに戻す",
+    "focusWindow": "パネルのウィンドウを前に出す",
     "closePanel": "パネルを閉じる",
     "openPanel": "ブラウザーを開く",
     "openPagePanel": "パネルを開く",

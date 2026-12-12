@@ -53,7 +53,7 @@ export async function admit(ctx, id) {
     if (err instanceof ChannelError) throw fail(ctx, err.code, err.params);
     throw err;
   }
-  if (!channel || channel.kind === 'dm') throw fail(ctx, 'CALL_NOT_MEMBER', { id });
+  if (!channel || channel.kind === 'dm' || channel.kind === 'direct') throw fail(ctx, 'CALL_NOT_MEMBER', { id });
   const ownerUid = ctx.ownerUid?.() ?? null;
   const uid = typeof ctx.actorUid === 'string' && ctx.actorUid ? ctx.actorUid : ownerUid;
   if (!channelPeople(channel, ownerUid).some((p) => (p.uid ?? null) === (uid ?? null))) throw fail(ctx, 'CALL_NOT_MEMBER', { id });
