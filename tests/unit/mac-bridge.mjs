@@ -419,6 +419,15 @@ export default async function (t) {
       const recorded = JSON.parse(fs.readFileSync(recordFile, 'utf8'));
       t.ok('入れ替え中の記録（入れ先の path と作業場所）を、起こす前に書く', recorded.target === appPath && recorded.work === workArg && typeof recorded.at === 'string');
       t.ok('引数の本文は ASCII で受け渡せる', Buffer.byteLength(body) === body.length);
+      const payload = "echo 'quoted text'\n\n";
+      const passthrough = make({
+        run: swapRun.run, readBody: () => payload,
+        spawn: (_cmd, args, { env }) => ({ args, env }),
+      });
+      passthrough.staged = swapper.staged;
+      const sent = await passthrough.launchSwap();
+      t.ok('引用符と末尾の改行を含む本文を引数と環境変数にそのまま渡す',
+        sent.args[1] === payload && sent.env.PLEIAD_BRIDGE_BODY === payload);
 
       // 取ってから .app が書き換えられた（確かめ直しで止まる）。起こさず、記録も書かない
       const racer = make({ run: swapRun.run, fetchFn: fakeFetch({ [url]: zip }), spawn: (command, args) => { spawned.push([command, ...args]); return { once() {} }; } });
@@ -553,7 +562,7 @@ export default async function (t) {
       const big = await run({ text: input, options: { limit: 10 } });
       t.ok('入力が大きすぎれば invalid-input', big.json.error === 'invalid-input' && big.exitCode === 1);
       const cwd = fresh('legacy-output');
-      const child = spawnSync(process.execPath, [require.resolve('../lib/group-7/legacy-output.cjs')], {
+      const child = spawnSync(process.execPath, [require.resolve('../lib/release-fixtures/legacy-output.cjs')], {
         cwd, encoding: 'utf8', timeout: 15000, input,
       });
       t.ok('復号した値は標準出力の JSON だけに出す', child.status === 0 && !child.stderr

@@ -43,7 +43,7 @@ export const SQUIRREL_REJECT_DOMAIN = 'SQRLUpdaterErrorDomain';
 export const SQUIRREL_REJECT_MESSAGE = 'Could not locate update bundle';
 const REDACTED_KEYS = new Set(['ciphertext', 'value']);
 const results = [];
-export { assertTestPath, check, record, results, secretRoundtripSetup };
+export { assertTestPath, record, results, testLegacySecrets };
 // 今走っている項目の記録の入れ物。起こしたプロセスの結果・確かめの 1 つずつ・片付けの警告が入る
 let current = null;
 

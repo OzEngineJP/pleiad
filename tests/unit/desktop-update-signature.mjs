@@ -314,7 +314,7 @@ export default async function (t) {
     const notaryOk = env => { try { validateNotaryToolAuthorizationArgs(notarizeCredentials(env)); return true; } catch (err) { return String(err?.message ?? err); } };
     t.ok('ビルド: 公証の資格情報（API キー）は @electron/notarize の検査を通る', notaryOk({ APPLE_API_KEY: '/k.p8', APPLE_API_KEY_ID: 'id', APPLE_API_ISSUER: 'iss' }) === true, String(notaryOk({ APPLE_API_KEY: '/k.p8', APPLE_API_KEY_ID: 'id', APPLE_API_ISSUER: 'iss' })));
     t.ok('ビルド: 公証の資格情報（Apple ID）は @electron/notarize の検査を通る', notaryOk({ APPLE_ID: 'a', APPLE_APP_SPECIFIC_PASSWORD: 'b', APPLE_TEAM_ID: 'c' }) === true);
-    const release = spawnSync(process.execPath, [require.resolve('../lib/group-7/windows-config.cjs')], {
+    const release = spawnSync(process.execPath, [require.resolve('../lib/release-fixtures/windows-config.cjs')], {
       env: { PLY_WINDOWS_SIGNING: 'none' }, encoding: 'utf8', timeout: 15000,
     });
     const built = release.status === 0 && JSON.parse(release.stdout);
@@ -349,7 +349,7 @@ export default async function (t) {
     t.ok('ガード: 今から出す α は除き、その前の α を確かめる', JSON.stringify(releasesToCheck(withAlpha, 'v0.13.18', 'alpha-v0.14.1-alpha.2').at(-1)) === JSON.stringify({ tag: 'alpha-v0.14.1-alpha.1', channel: 'alpha' }));
     // 版の一覧は版ごとに配布物の行を持ち、そのまま読むと execFileSync の既定の上限（1 MB）を超えて止まった（v0.14.0）
     for (const accept of [true, false]) {
-      const result = spawnSync(process.execPath, ['--require', require.resolve('../lib/group-7/fake-gh.cjs'),
+      const result = spawnSync(process.execPath, ['--require', require.resolve('../lib/release-fixtures/fake-gh.cjs'),
         require.resolve('../../scripts/release-unsigned-guard.mjs')], {
         encoding: 'utf8', timeout: 15000,
         env: { GH_REPO: 'example/test', RELEASE_TAG: 'v2.0.0', GH_TOKEN: 'fixture', ACCEPT: String(accept) },

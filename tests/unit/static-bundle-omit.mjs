@@ -144,7 +144,7 @@ export default async function (t) {
     t.ok('束の辞書は画面が読む名前空間だけ（agent・server・desktop など、画面が読まない辞書は入らない）', wrongDicts.length === 0 && dictsInBundle.length > 0, wrongDicts.join(','));
     t.ok('画面が読む名前空間の辞書は全部の言語で束に入っている', missingDicts.length === 0, JSON.stringify(missingDicts));
     t.ok('画面が読まない辞書がディスクにはある（core・desktop・CLI が読む。この試験の前提）', webLocales.some(d => !NAMESPACES.includes(d.ns)));
-    const loaded = spawnSync(process.execPath, ['tests/lib/group-7/load-locales.mjs'], {
+    const loaded = spawnSync(process.execPath, ['tests/lib/release-fixtures/load-locales.mjs'], {
       cwd: ROOT, input: JSON.stringify(Object.fromEntries(dictsInBundle.map(p => [p, JSON.parse(files.get(p).body)]))),
       encoding: 'utf8', timeout: 15000,
     });

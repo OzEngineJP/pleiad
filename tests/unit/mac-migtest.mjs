@@ -1,6 +1,7 @@
 // mac の橋の署名つき通し試験（.github/workflows/mac-migration-test.yml・scripts/mac-migtest/）の「組み立て」だけを確かめる。
 // 署名・公証・Squirrel・Keychain は macOS の runner でしか確かめられない。ここでは、試験用の id・置き場の焼き込み・feed の欄・設定が、
 // 本物の橋（desktop/mac-bridge.cjs）の読み方と噛み合うこと、本物の Pleiad と重ならないことを、Windows でも通る形で見る。
+import { isAscii } from 'node:buffer';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -116,6 +117,8 @@ export default async function (t) {
   try {
     copyInto(dir, ['core/paths.cjs', 'desktop/mac-bridge.cjs', 'desktop/mac-bridge-swap.sh', 'desktop/main.cjs', 'scripts/mac-migtest/migtest-mode.cjs', 'package.json', 'electron-builder.yml']);
     const patches = lib.patchMigtestSource(dir);
+    t.ok('焼き込み後もシェルに渡す配布物は ASCII の範囲に収まる',
+      isAscii(fs.readFileSync(path.join(dir, 'desktop/mac-bridge-swap.sh'))));
     t.ok('置き場・入れ先・入れ替えの手順・main の 4 つのファイルへ焼き込む', patches.length === 4 && patches.every(p => p.before !== p.after));
     const paths = require(path.join(dir, 'core/paths.cjs'));
     t.ok('データと mac の実行場所の既定は試験専用',
@@ -124,13 +127,13 @@ export default async function (t) {
     copyInto(dir, ['desktop/process.cjs', 'desktop/mac-feeds.cjs']);
     const env = { ...process.env, NODE_PATH: path.join(root, 'node_modules'), RUNNER_TEMP: dir };
     for (const source of ['legacy', 'native', 'updater']) {
-      const child = spawnSync(process.execPath, [require.resolve('../lib/group-7/migration-main.cjs'), dir, source, MIGTEST.appName],
+      const child = spawnSync(process.execPath, [require.resolve('../lib/release-fixtures/migration-main.cjs'), dir, source, MIGTEST.appName],
         { env, encoding: 'utf8', timeout: 15000 });
       const expected = source === 'legacy' ? path.join(dir, MIGTEST.supportName) : 'reported';
       t.ok(source + ' の起動時に単一起動の前に試験用の保存先・更新記録を使う',
         child.status === 0 && child.stdout.trim() === expected, child.stderr || child.stdout);
     }
-    const run = spawnSync(process.execPath, [require.resolve('../lib/group-7/migration-runner.mjs')],
+    const run = spawnSync(process.execPath, [require.resolve('../lib/release-fixtures/migration-runner.mjs')],
       { env, encoding: 'utf8', timeout: 15000 });
     t.ok('片付けの範囲・終了待ち・警告・個別の成否を保ち、失敗の記録から秘密を除く',
       run.status === 0 && run.stdout.includes('::group::[fixture] failure') && run.stdout.includes('[redacted]')
