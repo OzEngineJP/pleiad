@@ -767,6 +767,8 @@ async function boot() {
   });
   // 通話の画面共有の口（desktop/call-share.cjs）。手元の窓だけに登録する。リモートの窓（ホストが配るコードが動く）には渡さない:
   // 渡すと、ホストの画面がこの PC の画面の一覧を読み、選ぶ画面を出さずに取り込める。リモートの窓はマイクだけ（remote-windows.cjs）
+  require('./call-window.cjs').attachCallWindows({ ipcMain, BrowserWindow, screen, session, trust,
+    file: path.join(app.getPath('userData'), 'call-window.json') });
   const callShare = createCallShare({ ipcMain, desktopCapturer });
   remoteWindows = createRemoteWindows({ app, BrowserWindow, session, ipcMain, nativeImage, nativeTheme, Notification, Menu, safeStorage: secretStorage, trust,
     icon: path.join(__dirname, 'icon.png'), external, workerRequest, foreground: foregroundWindow,

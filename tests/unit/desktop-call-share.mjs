@@ -1,5 +1,8 @@
 // 通話の画面共有（desktop/call-share.cjs）と、画面の取り込みの口を 1 つにまとめた所（desktop/display-media.cjs）。偽の electron
 import { createRequire } from 'node:module';
+import { EventEmitter } from 'node:events';
+import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
+import { connectCallDisplay, createDesktopWindow } from '../../web/call/desktop-window.mjs';
 
 export const name = 'desktop-call-share';
 export const title = '通話の画面共有は自前の画面で選んだ 1 つだけを、開けた数秒の 1 回だけ答え、ノートテイカーの PC の音と口を分け合う';
@@ -47,7 +50,111 @@ function fake({ sources = SOURCES } = {}) {
   };
 }
 
+async function verifyWindow(t) {
+  const trust = req('../../desktop/window-trust.cjs').createWindowTrust();
+  const { attachCallWindows } = req('../../desktop/call-window.cjs');
+  let open, child;
+  const ipcMain = new EventEmitter();
+  ipcMain.handle = (_, fn) => { open = fn; };
+  const createOwner = () => {
+    const window = new EventEmitter();
+    const sender = window.webContents = new EventEmitter();
+    sender.isDestroyed = () => false;
+    sender.send = () => {};
+    sender.mainFrame = { url: 'http://localhost/' };
+    window.getBounds = () => ({ x: 0, y: 0, width: 900, height: 800 });
+    trust.register(window, { kind: 'local', origin: sender.mainFrame.url });
+    return { sender, senderFrame: sender.mainFrame };
+  };
+  class Window extends EventEmitter {
+    constructor() {
+      super();
+      child = this;
+      this.webContents = Object.assign(new EventEmitter(), {
+        setWindowOpenHandler() {}, setAudioMuted() {}, send() {},
+        mainFrame: { url: 'https://call.invalid/' },
+      });
+    }
+    setMinimumSize() {}
+    setBounds() {}
+    setResizable() {}
+    setMinimizable() {}
+    setAlwaysOnTop() {}
+    isVisible() { return true; }
+    isMinimized() { return false; }
+    focus() {}
+    async loadURL() {}
+    close() { this.destroy(); }
+    destroy() { this.dead = true; this.emit('closed'); }
+    isDestroyed() { return this.dead; }
+  }
+  attachCallWindows({ trust, ipcMain, BrowserWindow: Window,
+    screen: { getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1400, height: 900 } }) },
+    session: { fromPartition: () => ({
+      protocol: { handle() {} }, setPermissionRequestHandler() {}, setPermissionCheckHandler() {},
+    }) },
+  });
+  const owner = createOwner(), stranger = createOwner();
+  const controller = createCallFakes();
+  const request = fixtures.windows['callWindow.open'];
+  const messages = [];
+  let closed = 0;
+  const bridge = {
+    open: args => Promise.resolve(open(owner, args)),
+    send: (...args) => ipcMain.emit('callWindow.owner', owner, ...args),
+    listen(fn) { owner.sender.send = (_, ...args) => fn(...args); },
+  };
+  const display = createDesktopWindow(controller, { bridge, onClosed: () => { closed++; } });
+  await display.open(request);
+  const ref = open(owner, request);
+  const sender = child.webContents;
+  const event = { sender, senderFrame: sender.mainFrame };
+  sender.send = (_, type, data) => messages.push({ type, data });
+  const send = (type, data) => ipcMain.emit('callWindow.child', event, ref, type, data);
+  send('ready', ref);
+  t.ok('開いた窓に最初の状態を送る', messages.at(-1)?.data.revision === 1);
+  controller.emitView({ ...fixtures.view, revision: 2, tab: 'people' });
+  t.ok('次の版は変えた欄だけ送る', messages.at(-1).type === 'patch' && !('tiles' in messages.at(-1).data));
+  send('ready', ref);
+  t.ok('取り直しは全体', messages.at(-1).type === 'view' && messages.at(-1).data.tiles.length > 0);
+  const requests = [];
+  let receive;
+  const disconnect = connectCallDisplay({
+    ref, send: type => requests.push(type), listen: fn => { receive = fn; },
+  }, () => {});
+  receive('view', messages.at(-1).data);
+  receive('patch', { ...ref, revision: 4 });
+  t.ok('子窓で版が飛んだら取り直す', requests.join(',') === 'ready,ready');
+  disconnect();
+  controller.emitView({ ...fixtures.view, revision: 3, permissions: { chat: false, invite: false, bots: false } });
+  const hidden = messages.at(-1).data;
+  t.ok('チャットを見られない参加者には本文を渡さない', !hidden.permissions.chat && !hidden.chatRows?.length);
+  const action = { ...fixtures.windows['callWindow.action'], ...ref };
+  for (const bad of [{ ...ref, callId: 'other' }, { ...ref, windowId: 'other' }]) {
+    ipcMain.emit('callWindow.child', event, bad, 'action', { ...action, ...bad });
+    send('action', { ...action, ...bad });
+  }
+  ipcMain.emit('callWindow.child', stranger, ref, 'action', action);
+  ipcMain.emit('callWindow.owner', stranger, ref, 'end', fixtures.windows['callWindow.end']);
+  send('action', { ...action, action: 'start' });
+  t.ok('別の送り元、窓、通話、許していない操作を断る', !child.dead && !controller.calls.length);
+  send('action', action);
+  send('action', action);
+  await Promise.resolve();
+  t.ok('再送は結果だけ返す', controller.calls.length === 1 && messages.filter(m => m.type === 'result').length === 2);
+  child.close();
+  t.ok('窓を閉じても退出しない', closed === 1 && controller.calls.length === 1);
+  await display.open(request);
+  display.end();
+  t.ok('所有画面からの終了で閉じる', child.dead && closed === 2);
+  await display.open(request);
+  owner.sender.emit('destroyed');
+  t.ok('所有画面が消えたら子の窓も破棄', child.dead && closed === 3);
+  display.dispose();
+}
+
 export default async function (t) {
+  await verifyWindow(t);
   t.ok('種類: screen: は画面、ほかは窓', sourceKind('screen:1:0') === 'screen' && sourceKind('window:9:0') === 'window');
   t.ok('入力の権限: audio・video だけを通し、画面の取り込み（種類が空）と ほかの権限は通さない',
     userMediaOnly('media', { mediaTypes: ['audio'] }) && userMediaOnly('media', { mediaTypes: ['video'] }) && userMediaOnly('media', { mediaTypes: ['audio', 'video'] })

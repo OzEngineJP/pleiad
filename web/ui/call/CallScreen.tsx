@@ -4,6 +4,6 @@ import { MiniWindow } from './compact';
 
 export function CallScreen(props: CallWindowProps) {
   return props.view.mode === 'mini'
-    ? <MiniWindow view={props.view} dispatch={props.dispatch} now={props.now} stream={props.stream} />
+    ? <MiniWindow view={props.view} dispatch={props.dispatch} now={props.now} stream={props.stream} frame={props.frame} />
     : <CallWindow {...props} />;
 }

@@ -1,0 +1,203 @@
+// 各映像に片方向の接続を 1 本。音声と元の track の寿命は所有画面に残す。
+const gatherLimit = 5000;
+async function description(pc, local) {
+  await pc.setLocalDescription(local);
+  if (pc.iceGatheringState !== 'complete') await new Promise((resolve, reject) => {
+    const timer = setTimeout(reject, gatherLimit);
+    pc.onicegatheringstatechange = () => {
+      if (pc.iceGatheringState === 'complete') {
+        clearTimeout(timer);
+        resolve();
+      }
+    };
+  });
+  return pc.localDescription.toJSON();
+}
+
+function videos(view) {
+  const keys = new Map();
+  for (const tile of view.tiles) {
+    if (!tile.streamKey) continue;
+    for (const kind of ['camera', 'screen']) {
+      if (tile.media[kind]) keys.set(kind + ':' + tile.streamKey, { tile, kind });
+    }
+  }
+  return keys;
+}
+
+function videoLinks(send, redraw, fail) {
+  const links = new Map();
+  function drop(key) {
+    links.get(key)?.pc.close();
+    links.delete(key);
+  }
+  function reset() {
+    for (const key of links.keys()) drop(key);
+  }
+  function start(key, track, offer) {
+    drop(key);
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    const link = { pc, track, stream: null };
+    links.set(key, link);
+    const current = () => links.get(key) === link;
+    pc.onconnectionstatechange = () => { if (current() && pc.connectionState === 'failed') fail(); };
+    async function connect() {
+      if (track) {
+        pc.addTransceiver(track, { direction: 'sendonly' });
+      } else {
+        pc.ontrack = event => {
+          if (!current() || event.track.kind !== 'video') return;
+          link.stream = new MediaStream([event.track]);
+          redraw();
+        };
+        await pc.setRemoteDescription(offer);
+      }
+      const local = await description(pc, track ? await pc.createOffer() : await pc.createAnswer());
+      if (current()) send(key, local);
+    }
+    connect().catch(() => { if (current()) fail(); });
+  }
+  return {
+    reset,
+    stream: (key, kind) => links.get(kind + ':' + key)?.stream,
+    sync(view, snapshot) {
+      const keys = videos(view);
+      for (const key of links.keys()) if (!keys.has(key)) drop(key);
+      if (!snapshot) return;
+      for (const [key, { tile, kind }] of keys) {
+        const track = tile.id === view.self ? snapshot.local[kind]
+          : snapshot.peers.find(p => p.id === tile.id)?.streams[kind]?.getVideoTracks()[0];
+        if (track !== links.get(key)?.track) {
+          if (track) start(key, track);
+          else drop(key);
+        }
+      }
+    },
+    receive({ streamKey, description }) {
+      if (description.type === 'offer') return start(streamKey, null, description);
+      const link = links.get(streamKey);
+      link?.pc.setRemoteDescription(description).catch(() => {
+        if (links.get(streamKey) === link) fail();
+      });
+    },
+  };
+}
+
+// controller の onEnd から end を呼び、onClosed で脇のカードに戻す。
+export function createDesktopWindow(controller, { bridge = globalThis.plyDesktop?.callWindow, onClosed } = {}) {
+  let ref, last, unsubscribe, requestedMode;
+  const results = new Map();
+  const send = (type, data) => { if (ref) bridge.send(ref, type, data); };
+  const media = videoLinks((streamKey, description) => send('media', { ...ref, streamKey, description }),
+    null, () => end('media'));
+  function clear() {
+    unsubscribe?.();
+    unsubscribe = ref = last = null;
+    requestedMode = null;
+    results.clear();
+    media.reset();
+  }
+  function end(reason = 'leave') {
+    if (ref) send('end', { callId: ref.callId, reason });
+  }
+  function update(view) {
+    if (!ref || view.callId !== ref.callId) return end('changed');
+    if (requestedMode) {
+      const mode = requestedMode;
+      requestedMode = null;
+      if (view.mode !== mode) {
+        void controller.dispatch({ requestId: crypto.randomUUID(), action: mode === 'mini' ? 'minimize' : 'restore', value: null });
+        return;
+      }
+    }
+    const next = { ...view, ...ref };
+    if (!view.permissions.chat) {
+      next.chatRows = [];
+      if (next.tab === 'chat') next.tab = null;
+    }
+    if (!view.permissions.invite) next.candidates = [];
+    if (!view.permissions.bots) next.botChoices = [];
+    if (last && next.revision === last.revision + 1) {
+      const patch = { ...ref, revision: next.revision };
+      for (const key of new Set([...Object.keys(last), ...Object.keys(next)])) {
+        if (JSON.stringify(last[key]) !== JSON.stringify(next[key])) patch[key] = next[key];
+      }
+      send('patch', patch);
+    } else send('view', next);
+    last = next;
+    media.sync(next, controller.media?.());
+  }
+  const off = bridge?.listen((source, type, data) => {
+    if (!ref || source.windowId !== ref.windowId || source.callId !== ref.callId) return;
+    if (type === 'closed') {
+      clear();
+      onClosed?.(source);
+    } else if (type === 'ready') {
+      last = null;
+      media.reset();
+      unsubscribe?.();
+      const root = globalThis.document?.documentElement;
+      send('appearance', { lang: root?.lang, theme: root?.dataset.theme ||
+        (globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') });
+      unsubscribe = controller.subscribe(update);
+    } else if (type === 'media') media.receive(data);
+    else if (type === 'action') {
+      const { requestId, action, value } = data;
+      if (!results.has(requestId)) results.set(requestId, controller.dispatch({ requestId, action, value }));
+      results.get(requestId).then(result => {
+        if (ref?.windowId !== source.windowId) return;
+        send('result', result);
+        if (result.ok && (action === 'leave' || action === 'close')) end(action);
+      });
+    }
+  });
+  return {
+    async open(request) {
+      if (!bridge) return false;
+      const next = await bridge.open(request).catch(() => null);
+      if (!next) return false;
+      if (next.windowId !== ref?.windowId) {
+        clear();
+        ref = next;
+      }
+      requestedMode = request.mode;
+      if (last) update(last);
+      return true;
+    },
+    end,
+    dispose() { end('dispose'); clear(); off?.(); },
+  };
+}
+
+export function connectCallDisplay(bridge, render, appearance) {
+  const { ref } = bridge;
+  let view;
+  const pending = new Map();
+  function dispatch(action) {
+    const { requestId } = action;
+    if (!pending.has(requestId)) pending.set(requestId, Promise.withResolvers());
+    const { promise } = pending.get(requestId);
+    bridge.send('action', { ...action, ...ref });
+    return promise;
+  }
+  const draw = () => { if (view) render(view, dispatch, media.stream); };
+  const media = videoLinks((streamKey, description) => bridge.send('media', { ...ref, streamKey, description }),
+    draw, () => dispatch({ requestId: crypto.randomUUID(), action: 'close', value: null }));
+  const ready = () => bridge.send('ready', ref);
+  bridge.listen((type, data) => {
+    if (type === 'result') {
+      pending.get(data.requestId)?.resolve(data);
+      pending.delete(data.requestId);
+      return;
+    }
+    if (type === 'appearance') return appearance(data);
+    if (type === 'media') return media.receive(data);
+    if (type !== 'view' && type !== 'patch') return;
+    if (type === 'patch' && (!view || view.revision + 1 !== data.revision)) return ready();
+    view = type === 'view' ? data : { ...view, ...data };
+    media.sync(view);
+    draw();
+  });
+  ready();
+  return media.reset;
+}

@@ -230,6 +230,7 @@ function runMainForRecovery({
     './login-item.cjs': loginItem,
     './legacy-cleanup.cjs': { removeLegacyUpdaterCache: () => false },
     './window-trust.cjs': { createWindowTrust: () => ({ register: () => {}, update: () => {}, find: () => null, check: () => { throw new Error('no'); }, entries: () => [] }) },
+    './call-window.cjs': { attachCallWindows() {} },
     './panel-window.cjs': { attachPanelWindow: () => ({ close() {}, reconnect() {} }) },
     './remote-windows.cjs': { createRemoteWindows: () => ({ attach: () => {}, attachWorker: () => {}, handleArgv: () => false }) },
     './browser-partition-cleanup.cjs': { clearOldBrowserPartition: () => Promise.resolve() },
