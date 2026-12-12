@@ -5734,7 +5734,6 @@
         "download": "Qwen3-TTS 1.7B (about 2.3 GB on first use)",
         "extra": "The Supertonic 3 fallback needs another {{mb}} MB.",
         "progress": "Downloading {{model}} · {{percent}}%",
-        "preparing": "Preparing {{model}}",
         "fallback": "Using Supertonic 3 for now.",
         "unavailable": "No compatible GPU found. Check your drivers.",
         "recheck": "Check again",

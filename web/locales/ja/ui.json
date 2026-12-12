@@ -5611,7 +5611,6 @@
         "download": "Qwen3-TTS 1.7B（初回 約2.3 GB）",
         "extra": "代読用の Supertonic 3 も約 {{mb}} MB 取り込みます。",
         "progress": "{{model}} を取り込み中 {{percent}}%",
-        "preparing": "{{model}} を準備中",
         "fallback": "現在は Supertonic 3 で読み上げます。",
         "unavailable": "対応する GPU が見つかりません。ドライバーを確認してください。",
         "recheck": "再確認",

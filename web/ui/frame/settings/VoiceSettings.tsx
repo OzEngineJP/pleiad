@@ -77,9 +77,8 @@ export function VoiceSettings({ source, t }: { source: ReturnType<typeof createD
         {tts?.supported && !selected && tts.fallbackBytes > 0 && <p className="mp-note">
           {t('voice.settings.models.extra', { mb: Math.ceil(tts.fallbackBytes / 1_000_000) })}
         </p>}
-        {useQwen && tts.preparing && <p className="mp-state vc-status" role="status">
-          {tts.percent != null ? t('voice.settings.models.progress', { model: tts.phase === 'fallback' ? 'Supertonic 3' : 'Qwen3-TTS', percent: tts.percent })
-            : t('voice.settings.models.preparing', { model: tts.phase === 'fallback' ? 'Supertonic 3' : 'Qwen3-TTS' })}
+        {useQwen && tts.preparing && (tts.percent != null || tts.phase !== 'fallback') && <p className="mp-state vc-status" role="status">
+          {tts.percent != null && t('voice.settings.models.progress', { model: tts.phase === 'fallback' ? 'Supertonic 3' : 'Qwen3-TTS', percent: tts.percent })}
           {' '}{tts.phase !== 'fallback' && t('voice.settings.models.fallback')}
         </p>}
         {failed && <div role="alert">
