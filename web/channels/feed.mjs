@@ -291,21 +291,20 @@ export function createFeed(host) {
     // 見出しがどのチャンネルの名前かの印（戻る・進むの履歴が、移った直後に前のチャンネルの名前を読まないため）
     title.dataset.channel = S.id;
     const dmBot = ch.kind === 'dm' ? S.bots.get(ch.botId) : null;
-    if (dmBot) {
-      // DM の頭の名前は bot のページへの入口（bot のページは、作った後は DM から開く）
-      const nm = el('button', 'ch-nm');
-      nm.type = 'button';
-      nm.title = t('channels:side.openBot');
-      nm.append(botIcon(dmBot, 'ch-hash'), document.createTextNode(ch.name));
-      nm.onclick = () => (host.navigateHere ?? host.navigate)({ kind: 'bot', id: dmBot.id });
+    if (dmBot || ch.kind === 'direct') {
+      const nm = el(dmBot ? 'button' : 'span', 'ch-nm');
+      const face = dmBot ? botIcon(dmBot, 'ch-hash') : personFace({ uid: ch.peerUid, name: ch.name, className: 'ch-av you' });
+      nm.append(face, document.createTextNode(ch.name));
+      if (dmBot) {
+        // bot の DM だけ、名前から bot のページを開ける
+        nm.type = 'button';
+        nm.title = t('channels:side.openBot');
+        nm.onclick = () => (host.navigateHere ?? host.navigate)({ kind: 'bot', id: dmBot.id });
+        title.removeAttribute('title');
+      } else title.title = ch.name;
       title.replaceChildren(nm);
-      title.removeAttribute('title');
     } else {
-      if (ch.kind === 'direct') {
-        const name = el('span', 'ch-nm');
-        name.append(personFace({ uid: ch.peerUid, name: ch.name, className: 'ch-av you' }), document.createTextNode(ch.name));
-        title.replaceChildren(name);
-      } else title.replaceChildren(el('span', 'ch-hash', '#'), document.createTextNode(ch.name));
+      title.replaceChildren(el('span', 'ch-hash', '#'), document.createTextNode(ch.name));
       title.title = ch.name;
     }
     const x = (node) => { node.classList.add('ch-head-x'); top.append(node); return node; };

@@ -1001,9 +1001,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const rowsOfChannel = (c) => (c.hostId && c.hostId !== 'local' ? [] : byChannel.get(c.id) ?? []);
     const channelForm = channelExtras().find(n => n?.dataset.sec === "channels");
     const createChannel = (anchor) => channelForm?.startCreate?.(anchor, () => channelGroup.setOpen(true));
+    const chatIcon = (lines = "") => icon("M4 5h16v11H9l-5 4V5z" + lines);
     const channelGroup = botPaneGroup({
       key: "channels", label: t("channels:side.sections.channels"),
-      glyph: icon("M4 5h16v11H9l-5 4V5zM8 9h8m-8 3h5"),
+      glyph: chatIcon("M8 9h8m-8 3h5"),
       addLabel: t("channels:side.newChannel"), add: createChannel, hideHeading: filtered,
       mark: () => threadGroupMark(channels.flatMap(c => rowsOfChannel(c)), channels.some(c => c.unread > 0)),
     });
@@ -1023,7 +1024,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       .sort((a, b) => b.lastPostAt - a.lastPostAt);
     if (!filtered && (directory.choosePeer || direct.length)) {
       const group = botPaneGroup({
-        key: "direct", label: t("channels:side.dm"), glyph: icon("M4 5h16v11H9l-5 4V5z"),
+        key: "direct", label: t("channels:side.dm"), glyph: chatIcon(),
         addLabel: t("channels:side.newDirect"), add: directory.choosePeer,
         mark: () => threadGroupMark([], direct.some(c => c.unread > 0)),
       });
