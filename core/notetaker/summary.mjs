@@ -1,4 +1,5 @@
 // 会議の決定・ToDo・話題と、その根拠の行を一度の内部呼び出しで得る。
+import { parseCandidate, windowsFor } from '../delegation-routing.mjs';
 import { limitOf } from '../backends/limit-error.mjs';
 import { INTERNAL_TIMEOUT_MS, INTERNAL_UNAVAILABLE } from '../internal-call.mjs';
 import { clock, MIN_SUMMARY_MS, NOTETAKER_LIMITS, SECTION_KINDS } from './record.mjs';
@@ -98,6 +99,19 @@ export class SummaryError extends Error {
   constructor(code, until = null) { super(code); this.name = 'SummaryError'; this.code = code; this.until = until; }
 }
 
+// quota_high の候補だけ、判定に使った使用量から要約の案内用に解除時刻を読む。
+export function summaryResetAt(candidate, usage, now = Date.now()) {
+  const target = parseCandidate(candidate, { allowDefault: true });
+  if (!target) return null;
+  const { backend, model, account } = target;
+  const entry = usage[backend];
+  const row = entry?.accounts?.find(a => a.account === (account ?? ''));
+  const windows = windowsFor(backend, model, row ? row.windows : entry?.windows);
+  const resets = windows.filter(w => w.usedPercent >= 100 && w.resetsAt != null)
+    .map(w => new Date(w.resetsAt).getTime()).filter(at => at > now);
+  return resets.length ? Math.min(...resets) : null;
+}
+
 /** 手動の選択、会話の既定、残る候補の順。内部呼び出し全体で一つの期限を共有する。 */
 export async function createSummary(host, input, { signal, now = Date.now, choice } = {}) {
   if (!(input.durationMs >= MIN_SUMMARY_MS)) throw new SummaryError('short');
@@ -115,12 +129,18 @@ export async function createSummary(host, input, { signal, now = Date.now, choic
     limited = true;
     if (Number.isFinite(time)) until = Math.min(until ?? Infinity, time);
   }
+  function onSkipped(skipped, usage) {
+    for (const row of skipped) {
+      if (row.reason === 'quota_high') hold(summaryResetAt(row.candidate, usage, now()));
+      else if (row.reason === 'recently_limited' || row.reason === 'retry_waiting') hold(Date.parse(row.until));
+    }
+  }
   for (;;) {
     stop.throwIfAborted();
-    const next = first.length ? { target: first.shift() } : await slots.next({ routing }, { rejected });
+    const next = first.length ? { target: first.shift() } : await slots.next({ routing }, { rejected, onSkipped });
     const target = next.target;
     if (!target) {
-      if (next.until || next.unknown) hold(next.until);
+      if (next.until) hold(next.until);
       if (remaining) { first.push(remaining); remaining = null; continue; }
       if (failed) throw new SummaryError('upstream');
       throw new SummaryError(limited ? 'limited' : 'unavailable', until);

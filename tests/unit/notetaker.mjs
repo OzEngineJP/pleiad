@@ -154,7 +154,15 @@ export default async function (t) {
     host.botSlots.held = () => null;
     host.internalCall = async () => ({ text: '{"todos":[]}' });
     t.ok('必要な配列が欠けた返事は空の要約として保存しない', (await createSummary(host, input).catch(e => e)).code === 'parse');
-    host.botSlots.next = async () => ({ target: null });
+    host.botSlots.next = async (_, { onSkipped }) => {
+      onSkipped([{ candidate: 'two:small', reason: 'quota_high' }], {
+        two: { windows: [{ usedPercent: 50, resetsAt: until - 1000 }, { usedPercent: 100, resetsAt: until }] },
+      });
+      return { target: null, until: until + 1000 };
+    };
+    const quota = await createSummary(host, input).catch(e => e);
+    t.ok('振り分けで満杯の候補を飛ばしたときも、上限のうち最初の解除時刻を返す', quota.code === 'limited' && quota.until === until);
+    host.botSlots.next = async () => ({ target: null, unknown: true });
     t.ok('候補なしは上限と区別する', (await createSummary(host, input).catch(e => e)).code === 'unavailable');
   }
 

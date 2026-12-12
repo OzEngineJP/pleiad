@@ -183,6 +183,7 @@ import { CODEX_LABEL_KIND, hasHeldCodexThread, stopHeldAppServer } from './backe
 import { preserveHeldProcessesForRestart as preserveClaudeProcessesForRestart, cliVersion } from './backends/claude-held.mjs';
 import { stopHeldOpencode, sweepOpencodeEnvFiles } from './backends/opencode-held.mjs';
 import { stopHeldAgy, sweepIdleAtStart } from './backends/antigravity.mjs';
+import { summaryResetAt } from './notetaker/summary.mjs';
 import { createVoiceHost, VOICE_PATH } from './voice/host.mjs';
 import { voicesReferenceCheckOf } from './voice/notes-voices.mjs';
 import { voiceAllowed as voiceAccess, notesAllowed as notesAccess } from './voice/access.mjs';
@@ -2943,17 +2944,19 @@ const botSlotOf = ({ backend, model = null, account = '', endpoint = '' }) =>
  * held・limited・passed は、実際に呼ぶ枠（安いモデル）の確かめ・記録・解除
  */
 const botSlots = {
-  async next(bot, { rejected = Object.create(null) } = {}) {
+  async next(bot, { rejected = Object.create(null), onSkipped } = {}) {
     const settings = botRoutingSettings(bot);
     const candidates = botCandidates(settings);
     const endpointStates = await routingEndpoints(candidates.map(c => parseCandidate(c, { allowDefault: true })?.endpoint).filter(Boolean));
     const blocked = (b, m, a) => botSlotBlocked(b, m, a ?? limitAccount(b, ''));
-    const { picked, skipped } = await pickBotCandidate(settings, { rejected, blocked, endpointStates, usage: routingUsage.snapshot(), cwd: os.homedir(),
+    const usage = routingUsage.snapshot();
+    const { picked, skipped } = await pickBotCandidate(settings, { rejected, blocked, endpointStates, usage, cwd: os.homedir(),
       accept: async ({ candidate, backend, model, account, endpoint }) => ({ candidate, backend: backend.id, model: model || null, account, endpoint }) });
     if (picked) return { target: picked };
+    onSkipped?.(skipped, usage);
     const untils = skipped.map(row => Date.parse(row.until)).filter(Number.isFinite);
     // 使用量を読めない候補（互換の接続先など）が残っていれば、［再開］で 1 回だけ試せる
-    const unknown = skipped.some(row => !row.until && (row.reason === 'quota_high' || row.reason === 'usage_unknown' || row.reason === 'usage_stale' || row.endpoint));
+    const unknown = skipped.some(row => !row.until && (row.reason === 'usage_unknown' || row.reason === 'usage_stale' || row.endpoint));
     return { target: null, until: untils.length ? Math.min(...untils) : null, ...(unknown ? { unknown: true } : {}) };
   },
   held: slot => {
@@ -3010,10 +3013,11 @@ async function resolveSummaryTarget(target) {
   const modelLabel = light?.modelLabel || models[display]?.resolvedLabel || models[display]?.label || display;
   if (!modelLabel) return null;
   if (!endpoint && !target.candidate && backend.id !== PLUS_BACKEND_ID) {
-    const state = checkCandidate(candidateId(backend.id, model || null, accountId),
-      { usage: routingUsage.snapshot(), now: Date.now(), limitsOnly: true });
+    const usage = routingUsage.snapshot();
+    const candidate = candidateId(backend.id, model || null, accountId);
+    const state = checkCandidate(candidate, { usage, now: Date.now(), limitsOnly: true });
     if (state.reason === 'unavailable') return null;
-    if (state.reason === 'quota_high') return { backend, accountId, model, held: { until: state.until ?? null } };
+    if (state.reason === 'quota_high') return { backend, accountId, model, held: { until: summaryResetAt(candidate, usage) } };
   }
   return { backend, accountId, endpoint, model, modelLabel, effort, cwd, locale: currentLocale() };
 }

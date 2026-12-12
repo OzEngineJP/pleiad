@@ -591,9 +591,7 @@ export function checkCandidate(candidate, { usage, settings, now, blocked = () =
     const accountLabel = row?.label ?? null;
     const windows = isFree(entry, parsed.model) ? [] : windowsFor(parsed.backend, parsed.model, row ? row.windows : entry?.windows);
     const limited = checkedAt != null && now - checkedAt <= STALE_MS && windows.find(w => usedNow(w, now) >= 100);
-    if (limited) return { ok: false, reason: 'quota_high',
-      ...(limited.resetsAt != null && Number.isFinite(+new Date(limited.resetsAt)) ? { until: +new Date(limited.resetsAt) } : {}),
-      window: brief(limited, usedNow(limited, now)), account, accountLabel, checkedAt };
+    if (limited) return { ok: false, reason: 'quota_high', window: brief(limited, usedNow(limited, now)), account, accountLabel, checkedAt };
     if (entry?.available === false || (parsed.account && Array.isArray(entry?.accounts) && !row) || row?.runnable === false)
       return { ok: false, reason: 'unavailable', detail: entry?.available === false ? 'not_installed' : row ? 'no_token' : 'no_account', account, accountLabel, checkedAt };
     return { ok: true, account, accountLabel, checkedAt, windows: windows.map(w => brief(w, usedNow(w, now))) };
