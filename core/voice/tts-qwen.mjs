@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
-import { ensureModelFiles, fileDigest } from './model-download.mjs';
+import { ensureModelFiles, removeCorruptModelFiles } from './model-download.mjs';
 import { createLeadingSilenceTrimmer } from './pcm.mjs';
 import { STT_IDLE_MS } from './stt-model.mjs';
 import { QWEN_FILES, QWEN_MODEL } from './tts-model.mjs';
@@ -203,7 +203,6 @@ export function createQwenTts({
   const model = path.join(dir, weight.file);
   let state = { phase: 'idle' }, gpu, probing, starting, warming, stopping, controller, worker;
   let release = Promise.resolve();
-  let corrupt = false;
   let idleTimer, inUse = 0, forCall = false, needsWarmup = false;
 
   function idle() {
@@ -234,16 +233,12 @@ export function createQwenTts({
   }
   async function acquire(signal) {
     fs.mkdirSync(dir, { recursive: true });
-    if (!cached() || corrupt) {
+    if (!cached()) {
       needsWarmup = true;
       const { bavail, bsize } = fs.statfsSync(dir);
       if (bavail * bsize < weight.bytes) throw failure('space');
     }
     fs.copyFileSync(license, path.join(dir, 'LICENSE'));
-    if (corrupt) {
-      fs.rmSync(model, { force: true });
-      corrupt = false;
-    }
     await ensureModelFiles({
       dir, files, stallMs: downloadStallMs,
       fetch: (url, opts) => fetch(url, { ...opts, signal: AbortSignal.any([signal, opts.signal]) }),
@@ -278,8 +273,7 @@ export function createQwenTts({
       // 読み込み失敗時だけ大きなファイルを再検査。再取得は次の明示的な起動まで待つ。
       if (state.phase === 'failed' && ['load', 'exit'].includes(reason)) {
         await release;
-        corrupt = await fileDigest(model).then(hash => hash !== weight.sha256, () => false);
-        if (corrupt) reason = 'checksum';
+        if (await removeCorruptModelFiles(dir, files)) reason = 'checksum';
       }
       signal.throwIfAborted();
       state = { phase: 'failed', reason: reason || 'download' };
@@ -305,7 +299,7 @@ export function createQwenTts({
       if (call) idle();
       return Promise.resolve();
     }
-    if (!call && !starting && state.phase !== 'failed' && cached() && !corrupt && !needsWarmup) return Promise.resolve();
+    if (!call && !starting && state.phase !== 'failed' && cached() && !needsWarmup) return Promise.resolve();
     forCall = call;
     clearTimeout(idleTimer);
     warming = start().then(async () => {
@@ -351,7 +345,7 @@ export function createQwenTts({
   return {
     probe, start, install: () => prepare(false), warmup, stop, sampleRate: SAMPLE_RATE,
     status: () => ({ ...state, preparing: ['checking', 'downloading', 'loading', 'warming'].includes(state.phase),
-      gpu: gpu && { ...gpu }, downloadBytes: corrupt || !cached() ? weight.bytes : 0 }),
+      gpu: gpu && { ...gpu }, downloadBytes: cached() ? 0 : weight.bytes }),
     async synthesize(text, options) {
       if (state.phase !== 'ready') throw failure('not-ready');
       clearTimeout(idleTimer);

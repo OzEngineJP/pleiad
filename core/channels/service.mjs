@@ -122,6 +122,11 @@ export class ChannelError extends Error {
 }
 const invalid = (detail) => new ChannelError('INVALID', { detail }, `INVALID ${detail}`);
 
+export function checkChannelCapacity(people, members, ownerUid) {
+  const guests = (people ?? []).filter(p => p?.uid && p.uid !== ownerUid).length;
+  if (guests + new Set(members).size > LIMITS.members) throw invalid(`people and bots together must be at most ${LIMITS.members}`);
+}
+
 /** 読み込んだ範囲の外の投稿を引用するときに必要な情報 */
 function quoteInfoOf(answerTo, target) {
   if (!target || target.deletedAt || target.withdrawnAt) return { id: answerTo, deleted: true };
@@ -875,7 +880,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         ...(bot.workspaceId && bot.dmCreatorUid ? { createdBy: bot.dmCreatorUid } : {}),
         ...(bot.workspaceId ? { workspaceId: bot.workspaceId } : {}), createdAt: t, lastPostAt: t });
     },
-    async update({ channelId, name, purpose, cwd, members, memo, notify, people }, _author) {
+    async update({ channelId, name, purpose, cwd, members, memo, notify, people }, author) {
       const channel = await need(channelId);
       if (channel.kind === 'direct') throw invalid('fixed participants');
       if (channel.home && name !== undefined) throw invalid('the Quick chats channel cannot be renamed');
@@ -892,16 +897,17 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (members !== undefined) { patch.members = validateMembers(members); await checkMembers(patch.members, workspaceOfChannel(channel, await bots())); }
       if (people !== undefined) {
         if (channel.kind !== 'channel' || channel.home) throw invalid('people can be set only on a channel');
-        try { patch.people = normalizePeople(people, { max: LIMITS.members + 1 }); } catch (e) { throw invalid(e.message); }
       }
-      // 人と bot で合わせて LIMITS.members まで（ホストのオーナーは数えない。人を招いていないチャンネルは今までどおり bot だけで数える）
-      if (people !== undefined || members !== undefined) {
-        const owner = hostUid();
-        const guests = (patch.people ?? channel.people ?? []).filter((p) => p?.uid && p.uid !== owner).length;
-        const botCount = (patch.members ?? channel.members ?? []).length;
-        if (guests + botCount > LIMITS.members) throw invalid(`people and bots together must be at most ${LIMITS.members}`);
-      }
-      return patchChannel(channelId, (c) => ({ ...c, ...patch }));
+      return patchChannel(channelId, (c) => {
+        const next = { ...c, ...patch };
+        if (people !== undefined) {
+          // 同時に招かれた人も残す。normalizePeople は同じ uid の先頭の欄を残す。
+          const rows = author?.kind === 'human' ? people : [...(c.people ?? []), ...people];
+          try { next.people = normalizePeople(rows, { max: LIMITS.members + 1 }); } catch (e) { throw invalid(e.message); }
+        }
+        if (people !== undefined || members !== undefined) checkChannelCapacity(next.people, next.members, hostUid());
+        return next;
+      });
     },
     async archive({ channelId, on }, _author) {
       const channel = await need(channelId);

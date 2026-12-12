@@ -18,16 +18,32 @@ export function createChatVoice(ports) {
     return { voiceDelivery };
   }
 
+  // Both the workspace picker and router use 'local' for the base host.
+  const chatSignal = () => ports.plusHost?.chatVoiceSignal;
+  function sameHost(id) {
+    if (!ports.plusHost) return true;
+    const here = host => host === 'local' || (host && host === ports.plusHost.status.host?.id);
+    if (!ports.runtime.voice || !here(ports.mainHostId?.())) return false;
+    if (!id) return true;
+    const owner = ports.sessionHost(id);
+    return owner == null ? id === ports.freshSessionId : here(owner);
+  }
+
   function initVoice() {
     // 通話モード（承認済み 2026-10-06。web/voice/、docs/specs/web.md）。部品を差し込む口は 1 か所ずつ: Chats の会話はこの下の voiceUi.mount、スレッドは web/channels/thread.mjs
-    voiceUi = setupVoice({ token: ports.token, invoke: ports.conversationSupport.invoke, openSettings: () => ports.settingsConnection.openSettings('voice'), available: () => ports.runtime.voice === true });
+    voiceUi = setupVoice({
+      token: ports.token, invoke: ports.conversationSupport.invoke,
+      openChatVoiceSocket: ports.openChatVoiceSocket, chatSignal,
+      openSettings: () => ports.settingsConnection.openSettings('voice'),
+      available: () => ports.runtime.voice === true,
+    });
     return { voiceUi };
   }
 
   function mountVoice() {
     chatCall = voiceUi.mount({
       id: 'chat',
-      canStart: () => !ports.retiredHere(),
+      canStart: () => !ports.retiredHere() && sameHost(ports.current),
       header: document.querySelector('body > main > header.top'), headerBefore: ports.$('todoEntry'),
       composer: ports.chatComposer.voiceSlot(),
       main: document.querySelector('body > main'), log: ports.$('log'), overlay: ports.$('logFrame'), replyScope: () => ports.$('log'),
@@ -52,6 +68,7 @@ export function createChatVoice(ports) {
      * （状態は声の 3 つの言い方。web/voice/chat-send.mjs・delivery.mjs）。入力欄の書きかけには触れない
      */
     submitVoiceText = createChatVoiceSender({
+      canSend: sameHost, signal: chatSignal,
       operations: ports.conversationRequests, randomId, freshId: () => ports.freshSessionId, delivery: voiceDelivery,
       currentId: () => ports.current,
       isDeletedBot: id => ports.sessions.find(s => s.id === id)?.deletedBot,

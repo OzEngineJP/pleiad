@@ -1,12 +1,14 @@
 // PC の中の聞き取り（core/voice/stt-local.mjs・model-download.mjs）: モデルの取得は「全体の時間」ではなく「データが一定時間届かない」で止める・
 // 置いてあるファイルは大きさだけ見る・新しい通話の始まりで使えなかった理由を忘れる・列で待つ間に止められた読みは推論へ進まない。
 // モデルは偽の取得（偽の fetch）、推論の子は tests/lib/fake-stt-runner.mjs で見る。
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ensureModelFiles } from '../../core/voice/model-download.mjs';
 import { createLocalStt } from '../../core/voice/stt-local.mjs';
+import { createLocalTts } from '../../core/voice/tts.mjs';
 import { createTranscriber } from '../../core/voice/stt.mjs';
 import { toneFrame } from '../lib/fake-openrouter.mjs';
 
@@ -40,6 +42,35 @@ export default async function (t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-stt-local-'));
   const content = Buffer.from('x'.repeat(600));
   try {
+    for (const id of ['nano', 'supertonic-3-int8']) {
+      const dir = path.join(root, id);
+      const files = [entry(content), { ...entry(content), file: 'other.bin' }];
+      const model = path.join(dir, files[0].file);
+      const net = fakeFetch(content);
+      fs.mkdirSync(dir);
+      fs.writeFileSync(model, Buffer.alloc(content.length));
+      fs.writeFileSync(path.join(dir, files[1].file), content);
+      async function prepare() {
+        if (id === 'nano') {
+          const stt = createLocalStt({ dir: root, model: { id, files }, runner: RUNNER, fetch: net.impl });
+          try {
+            await assert.rejects(stt.transcribe(Buffer.alloc(3200), 'stream', { language: 'fail-open' }), { code: 'load' });
+          } finally { await stt.close(); }
+        } else {
+          const open = async () => { throw new Error('fake load failure'); };
+          const tts = createLocalTts({ dir: root, files, fetch: net.impl, open });
+          await assert.rejects(tts.prepare(() => {}), /fake load failure/);
+        }
+      }
+      await prepare();
+      assert.equal(net.calls.length, 0);
+      assert.equal(fs.existsSync(model), false);
+      assert.deepEqual(fs.readFileSync(path.join(dir, files[1].file)), content);
+      await prepare();
+      assert.deepEqual(fs.readFileSync(model), content);
+      t.ok(`${id}: 読み込み失敗で同じ大きさの破損だけ消し、再起動後にそのファイルだけ取り直す`, net.calls.length === 1);
+    }
+
     // ---- 取得: 届かなければ止める・遅くても進めば続ける
     {
       const dir = path.join(root, 'stall');

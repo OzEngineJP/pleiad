@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { VoiceHttpError } from './openrouter.mjs';
 import { createLeadingSilenceTrimmer } from './pcm.mjs';
-import { ensureModelFiles } from './model-download.mjs';
+import { ensureModelFiles, removeCorruptModelFiles } from './model-download.mjs';
 import { TTS_FILES } from './tts-model.mjs';
 import { reading, speechParts } from './reading.mjs';
 import { DEFAULTS, LOCAL_QWEN, TTS_VOICES } from './settings.mjs';
@@ -12,19 +12,22 @@ import { DEFAULTS, LOCAL_QWEN, TTS_VOICES } from './settings.mjs';
 export const TTS_SAMPLE_RATE = 24000;
 const SYNTHESIS_TIMEOUT_MS = 30_000; // 合成が応答しないときに、通話がその文を待ち続けるのを防ぐ
 
-export function createLocalTts({ dir, fetch, log, open }) {
+export function createLocalTts({ dir, fetch, log, open, files = TTS_FILES }) {
   const root = path.join(dir, 'supertonic-3-int8');
   const file = name => path.join(root, name);
   const listeners = new Set();
   let loading, progress, queue = Promise.resolve();
 
   async function load() {
+    let opening = false;
     try {
-      const { OfflineTts } = createRequire(import.meta.url)('sherpa-onnx-node');
-      await ensureModelFiles({ dir: root, files: TTS_FILES, fetch, log, onProgress: ({ percent }) => {
+      const OfflineTts = open ? null : createRequire(import.meta.url)('sherpa-onnx-node').OfflineTts;
+      await ensureModelFiles({ dir: root, files, fetch, log, onProgress: ({ percent }) => {
         progress = { status: 'downloading', percent };
         for (const notify of listeners) notify(progress);
       } });
+      opening = true;
+      if (open) return await open();
       return await OfflineTts.createAsync({ model: {
         numThreads: 2, provider: 'cpu',
         supertonic: {
@@ -33,6 +36,9 @@ export function createLocalTts({ dir, fetch, log, open }) {
           ttsJson: file('tts.json'), unicodeIndexer: file('unicode_indexer.bin'), voiceStyle: file('voice.bin'),
         },
       } });
+    } catch (error) {
+      if (opening) await removeCorruptModelFiles(root, files);
+      throw error;
     } finally {
       if (progress) for (const notify of listeners) notify({ status: 'idle' });
       progress = null;
@@ -44,7 +50,7 @@ export function createLocalTts({ dir, fetch, log, open }) {
     listeners.add(listener);
     try {
       if (progress) notify(progress);
-      loading ??= Promise.resolve().then(open ?? load).catch(error => { loading = null; throw error; });
+      loading ??= Promise.resolve().then(load).catch(error => { loading = null; throw error; });
       return await loading;
     } finally { listeners.delete(listener); }
   }
