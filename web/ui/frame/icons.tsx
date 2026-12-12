@@ -5,8 +5,17 @@ export function ChatIcon() {
   return <svg className="side-face-ico side-face-chat" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path className="sf-body" d="M3.4 2.5h9.2A2.9 2.9 0 0 1 15.5 5.4v4.2a2.9 2.9 0 0 1-2.9 2.9H7.6l-3.3 2.4c-.5.35-1.1 0-1.1-.6v-1.8A2.9 2.9 0 0 1 .5 9.6V5.4A2.9 2.9 0 0 1 3.4 2.5Z"/><circle className="sf-dot" cx="4.9" cy="7.5" r="1.15"/><circle className="sf-dot" cx="8" cy="7.5" r="1.15"/><circle className="sf-dot" cx="11.1" cy="7.5" r="1.15"/></svg>;
 }
 
-export function BotIcon() {
-  return <svg className="side-face-ico side-face-bot" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path className="sf-body" d="M1.18 7.3A3.13 3.13 0 0 1 5.2 3.21A3.1 3.1 0 0 1 10.8 3.21A3.13 3.13 0 0 1 14.82 7.3A7.5 5.13 0 1 1 1.18 7.3Z"/><g className="sf-eyes"><path className="sf-eye" fill="var(--bot-eye, #FFFFFF)" d="M4.6 6H5.4A1.6 1.6 0 0 1 7 7.6V10.4A1.6 1.6 0 0 1 5.4 12H4.6A1.6 1.6 0 0 1 3 10.4V7.6A1.6 1.6 0 0 1 4.6 6ZM10.6 6H11.4A1.6 1.6 0 0 1 13 7.6V10.4A1.6 1.6 0 0 1 11.4 12H10.6A1.6 1.6 0 0 1 9 10.4V7.6A1.6 1.6 0 0 1 10.6 6Z"/><path className="sf-pupil" fill="var(--bot-pupil, #1C2247)" d="M5 7H5A1 1 0 0 1 6 8V10A1 1 0 0 1 5 11H5A1 1 0 0 1 4 10V8A1 1 0 0 1 5 7ZM11 7H11A1 1 0 0 1 12 8V10A1 1 0 0 1 11 11H11A1 1 0 0 1 10 10V8A1 1 0 0 1 11 7Z"/></g></svg>;
+export function ChannelIcon() {
+  return <svg className="side-face-ico side-face-hash" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><g className="sf-body">
+    <rect className="sf-row" x="1.5" y="4" width="13" height="2" rx="1"/>
+    <rect className="sf-row sf-row-2" x="1.5" y="10" width="13" height="2" rx="1"/>
+    <g transform="rotate(10 5 8)">
+      <rect className="sf-col" x="4" y="1.5" width="2" height="13" rx="1"/>
+    </g>
+    <g transform="rotate(10 11 8)">
+      <rect className="sf-col sf-col-2" x="10" y="1.5" width="2" height="13" rx="1"/>
+    </g>
+  </g></svg>;
 }
 
 const gearOutline = 'm9.5 3-.5 2a8 8 0 0 0-1.5.9l-2-.6-2.5 4.4 1.5 1.4a8 8 0 0 0 0 1.8L3 14.3l2.5 4.4 2-.6A8 8 0 0 0 9 19l.5 2h5l.5-2a8 8 0 0 0 1.5-.9l2 .6 2.5-4.4-1.5-1.4a8 8 0 0 0 0-1.8L21 9.7l-2.5-4.4-2 .6A8 8 0 0 0 15 5l-.5-2z';

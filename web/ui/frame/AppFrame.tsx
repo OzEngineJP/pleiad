@@ -15,7 +15,7 @@ import { personName } from '../../plus-profile.mjs';
 import { Button } from '../components/Button';
 import { TabList, TabPanel } from '../components/Tabs';
 import { useShownMotion } from '../components/useShownMotion';
-import { BackIcon, BellIcon, BotIcon, BrandIcon, ChatIcon, CloseIcon, ListIcon, MenuIcon, RoutineIcon, SearchIcon, SettingsIcon, SolidRailIcon } from './icons';
+import { BackIcon, BellIcon, BrandIcon, ChannelIcon, ChatIcon, CloseIcon, ListIcon, MenuIcon, RoutineIcon, SearchIcon, SettingsIcon, SolidRailIcon } from './icons';
 import { settingsGroups, settingsPages } from '../../frame-settings.mjs';
 import { frameHash } from '../../frame-routes.mjs';
 import './settings-frame.css';
@@ -390,7 +390,7 @@ export function AppFrame(props: AppFrameProps) {
   const notified = props.areas.some(entry => entry.id === 'notifications');
   const areas = [
     { id: 'chats', label: t('channels:side.face.chats'), icon: <ChatIcon /> },
-    { id: 'channels', label: t('channels:side.face.channels'), icon: <BotIcon /> },
+    { id: 'channels', label: t('channels:side.face.channels'), icon: <ChannelIcon /> },
     ...(notified ? [{ id: 'notifications', label: t('inbox.panel'), icon: <BellIcon /> }] : []),
     { id: 'pages', label: t('app.frame.pages'), icon: <SolidRailIcon name="pages" />, requiresPlus: true },
   ].map<FrameArea>(area => ({ ...area, ...props.areas.find(entry => entry.id === area.id) }))

@@ -6,5 +6,5 @@ export { Menu } from './components/Menu';
 export { Popover } from './components/Popover';
 export { Tabs } from './components/Tabs';
 export { SettingsNavigation } from './frame/SettingsNavigation';
-export { BackIcon, BotIcon, BrandIcon, ChatIcon, MenuIcon, SettingsIcon, SolidRailIcon } from './frame/icons';
+export { BackIcon, BrandIcon, ChannelIcon, ChatIcon, MenuIcon, SettingsIcon, SolidRailIcon } from './frame/icons';
 export { settingsGroups } from '../frame-settings.mjs';
