@@ -193,10 +193,12 @@ export function mountMainSessionSettings(ports) {
     const drop = () => { turnSettings.discardFailure(id); composerWait.release(); };
     // 押したボタンは一行ごと消える。結果が出たら、また失敗なら出し直した一行の「再試行」へ、通れば入力欄へフォーカスを移す
     // （その間にほかへ移っていたら動かさない）
-    const retry = () => {
+    const retry = (event) => {
+      // 閉じる動きの途中で保存が終わると、押したボタンにまだ焦点がある。
+      const button = event.currentTarget;
       drop();
       const work = reserveSettings(patch, id);
-      const lost = () => !document.activeElement || document.activeElement === document.body;
+      const lost = () => !document.activeElement || document.activeElement === document.body || document.activeElement === button;
       Promise.resolve(work).then(() => { if (state.current === id && lost()) $("prompt").focus(); }, () => { if (state.current === id && lost() && !composerWait.focusAction()) $("prompt").focus(); });
     };
     const actions = unknown ? [] : [{ label: t("chat.settingsHold.retry"), onClick: retry }];

@@ -1565,7 +1565,7 @@ export function createThread(host) {
     flashPost(node);
     afterPosts();
   }
-  watchRemovals({
+  const unwatchRemovals = watchRemovals({
     hide(entry) {
       if (entry.channelId !== S.channelId || !S.ready) return;
       const cur = S.index.get(entry.post.id);
@@ -2001,6 +2001,7 @@ export function createThread(host) {
   }
 
   return {
+    unwatchRemovals,
     foregroundChanged() { syncWatch(); if (watching()) { flushStaleTodo(); markRead(); void composer.nextActions.load(); } },
     completionScope() {
       return S.ready && S.threadId && watching() && nearBottom()
