@@ -5,6 +5,7 @@ import { VoiceHttpError } from './openrouter.mjs';
 import { createLeadingSilenceTrimmer } from './pcm.mjs';
 import { ensureModelFiles } from './model-download.mjs';
 import { TTS_FILES } from './tts-model.mjs';
+import { reading, speechParts } from './reading.mjs';
 import { DEFAULTS, TTS_VOICES } from './settings.mjs';
 
 export const TTS_SAMPLE_RATE = 24000;
@@ -100,17 +101,6 @@ export function createTtsClient({ config, model = DEFAULTS.ttsModel, voice = DEF
         });
         // 初回のダウンロードは model-download の停滞時間で判定する。
         const arm = () => { timer = setTimeout(() => controller.abort(), SYNTHESIS_TIMEOUT_MS); timer.unref?.(); };
-        arm();
-        const request = { text, generationConfig: { sid, numSteps: 8, extra: { lang: language } } };
-        const audio = await Promise.race([stopped, config.generate(request, joined, event => {
-          clearTimeout(timer);
-          if (!joined.aborted) {
-            if (event.status !== 'downloading') arm();
-            onStatus(event);
-          } else if (event.status === 'idle') onStatus(event);
-        })]);
-        joined.throwIfAborted();
-        const trimmer = createLeadingSilenceTrimmer(sampleRate);
         const emit = chunk => {
           if (!chunk.length) return;
           firstChunkMs ??= now() - startedAt;
@@ -118,11 +108,27 @@ export function createTtsClient({ config, model = DEFAULTS.ttsModel, voice = DEF
           onChunk(chunk);
           joined.throwIfAborted();
         };
-        emit(trimmer.push(pcmOf(audio, sampleRate)));
-        emit(trimmer.finish());
+        let trimmedLeadMs = 0;
+        for (const part of language === 'ja' ? speechParts(text).map(reading) : [text]) {
+          arm();
+          const request = { text: part, generationConfig: { sid, numSteps: 8, extra: { lang: language } } };
+          const audio = await Promise.race([stopped, config.generate(request, joined, event => {
+            clearTimeout(timer);
+            if (!joined.aborted) {
+              if (event.status !== 'downloading') arm();
+              onStatus(event);
+            } else if (event.status === 'idle') onStatus(event);
+          })]);
+          joined.throwIfAborted();
+          const trimmer = createLeadingSilenceTrimmer(sampleRate);
+          emit(trimmer.push(pcmOf(audio, sampleRate)));
+          emit(trimmer.finish());
+          trimmedLeadMs += trimmer.trimmedMs();
+          clearTimeout(timer);
+        }
         if (!bytes) throw new VoiceHttpError('no audio returned', 'permanent');
         const result = { firstChunkMs, tookMs: now() - startedAt, audioMs: Math.round(bytes * 500 / sampleRate), bytes, chars: text.length };
-        log('voice.tts.request', { model, chars: text.length, firstChunkMs, tookMs: result.tookMs, audioMs: result.audioMs, trimmedLeadMs: trimmer.trimmedMs(), retried: false });
+        log('voice.tts.request', { model, chars: text.length, firstChunkMs, tookMs: result.tookMs, audioMs: result.audioMs, trimmedLeadMs, retried: false });
         return result;
       } catch (cause) {
         const error = cause instanceof VoiceHttpError ? cause : new VoiceHttpError(signal?.aborted ? 'aborted' : 'synthesis interrupted',
