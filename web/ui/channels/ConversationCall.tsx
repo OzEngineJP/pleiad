@@ -68,10 +68,11 @@ export function CallLine({ line }: { line: HistoryLine }) {
   const minutes = end && callMinutes(end.startedAt, end.endedAt);
   const time = minutes ? t('channels:call.history.minutes', { count: minutes }) : t('channels:call.history.short');
   const started = start?.by ? t('channels:call.history.started', { name: start.by.name }) : t('channels:call.v2.incoming.startedPlain');
-  const record = end && run && <Button className={reply ? 'btn' : 'conversation-link'} onClick={run}>
+  const card = start?.room?.kind === 'channel';
+  const record = end && run && <Button className={card ? 'btn' : 'conversation-link'} onClick={run}>
     <Glyph markup={fileIcon} />{t('channels:call.history.record')}
   </Button>;
-  if (!reply) return <div className="conversation-line" ref={row}>
+  if (!card) return <div className="conversation-line" ref={row}>
     {missed ? <><MissedIcon />{t('channels:call.history.missed', { name: missed.from.name })} · {clock(missed.at)}
       {run && <Button className="btn" onClick={run}><Icon name="phone" />{t('channels:call.history.back')}</Button>}</>
       : <><Icon name="phone" />{end ? t('channels:call.history.ended', { time }) : started}
@@ -93,8 +94,8 @@ export function CallLine({ line }: { line: HistoryLine }) {
         {live && run && <Button className="btn btn-primary" onClick={run}><Icon name="phone" />
           {live.joined ? label(live) : t('channels:call.history.join')}</Button>}
       </div>
-      <ThreadFoot count={replies ?? 0} unread={null} chip={null} onOpen={reply} onChip={() => {}}
-        status={line.lastAt ? { kind: 'last', when: clock(line.lastAt), marks: [] } : null} />
+      {reply && <ThreadFoot count={replies ?? 0} unread={null} chip={null} onOpen={reply} onChip={() => {}}
+        status={line.lastAt ? { kind: 'last', when: clock(line.lastAt), marks: [] } : null} />}
     </div>
   </div>;
 }

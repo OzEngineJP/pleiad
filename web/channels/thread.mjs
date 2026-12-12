@@ -1078,8 +1078,7 @@ export function createThread(host) {
   // システムの行。使用量の上限の知らせ（Post.notice）は、値（エージェント・モデル）をロゴつきの太字にする。
   // 切り替えた知らせはチャットの設定の跡と同じ形（小さい字・時刻は右端）。止めた知らせは今までどおりの行
   const describeSystem = (p) => {
-    // スレッド内では終了の行が別にあるので、親は開始として読む。
-    const call = calls?.describe(host.viewHostId?.(), p.callEnd ? { ...p, callEnd: undefined } : p);
+    const call = calls?.describe(host.viewHostId?.(), p);
     if (call) return call;
     if (p.author?.kind !== 'system') return undefined;
     const row = { text: p.text ?? '', time: p.state === 'stopped' ? whenText(p.at) : undefined };
