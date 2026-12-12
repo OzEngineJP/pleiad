@@ -13,6 +13,16 @@ import { createWorkComposer } from '../composer/work-composer.mjs';
 import { createWorkControls } from '../composer/work-controls.mjs';
 import { app } from '../client-app.mjs';
 
+export function subscribeRuntimeHost(onHostMessage) {
+  // ホスト切り替え時は切断の通知を挟まず読み込みに移ることもある。
+  const unsubscribeVoice = app.plusHost?.subscribeStatus(() => app.voiceUi?.sync());
+  const unsubscribeHost = app.transport.subscribe(onHostMessage);
+  return () => {
+    unsubscribeVoice?.();
+    unsubscribeHost();
+  };
+}
+
 export function wireRuntime() {
   app.readStorage = readLocalStorage();
   app.runtime = createClientRuntime({ isConnected: () => app.transport.connected, browserScoped: Boolean(app.plusBrowser) || browserEmbedded, plusHost: app.plusHost });

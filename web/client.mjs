@@ -14,7 +14,7 @@ import { savedEvent } from './saved-text.mjs';
 import { reloadForVersion } from './connection-status.mjs';
 import { escText, html } from './client-format.mjs';
 import { wireComposer } from './client-wire/composer.mjs';
-import { wireRuntime } from './client-wire/runtime.mjs';
+import { subscribeRuntimeHost, wireRuntime } from './client-wire/runtime.mjs';
 import { wireHosts } from './client-wire/hosts.mjs';
 import { enterPlus, wireFrame, wirePlusSettingsContract } from './client-wire/frame.mjs';
 import { wireConversation } from './client-wire/conversation.mjs';
@@ -49,7 +49,7 @@ addEventListener('pagehide', event => {
   app.resumeStrip.dispose(); app.resume.dispose(); app.childSubagents.dispose();
   app.hostTree.dispose(); app.notificationNavigation.dispose();
   app.unregisterPlusBrowserSettings?.();
-  unsubscribeVoice?.(); unsubscribeHost(); unsubscribeCloud?.(); app.composerWait.unwatchConnect(); plusLink?.dispose();
+  unsubscribeHost(); unsubscribeCloud?.(); app.composerWait.unwatchConnect(); plusLink?.dispose();
 });
 const unsubscribeCloud = wireLists();
 
@@ -61,9 +61,7 @@ const plusLink = app.plusHost ? createPlusHostLink({ plusHost: app.plusHost, con
   online() { app.thread.classList.remove("activity-offline"); },
   versionMismatch: status => app.sys(html.t("app.protocolUnsupported", { version: status.protocolVersion })) }) : null;
 
-// A host replacement can go straight to loading without an offline notification.
-const unsubscribeVoice = app.plusHost?.subscribeStatus(() => app.voiceUi?.sync());
-const unsubscribeHost = app.transport.subscribe(onHostMessage);
+const unsubscribeHost = subscribeRuntimeHost(onHostMessage);
 wireSettings();
 wireStartup();
 // 初めて接続して会話を開く（または新しい会話を始める）までは書けない。書いても開いた会話の下書きで上書きされる
