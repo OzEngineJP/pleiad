@@ -86,3 +86,25 @@ export function residentSignal({ status, prefs, work, locale, routines = 0 }) {
     locale: locale ?? null,
   };
 }
+
+// 非同期の件数取得が前後しても、最新の状態だけをデスクトップへ届ける。
+export function createResidentPublisher({ mainPort, residentPrefs, getBotHost, getLocale }) {
+  let residentLast = '', residentStatus = null, residentWork = null, residentSeq = 0;
+  async function postResident({ status, work } = {}) {
+    if (!mainPort.hosted) return;
+    if (status) residentStatus = status;
+    if (work) residentWork = work;
+    const seq = ++residentSeq;
+    const routines = await enabledRoutineCount(getBotHost());
+    if (seq !== residentSeq) return;
+    const signal = residentSignal({ status: residentStatus, prefs: residentPrefs.get(), work: residentWork, locale: getLocale(), routines });
+    const key = JSON.stringify(signal);
+    if (key === residentLast) return;
+    residentLast = key;
+    mainPort.postMessage({ type: 'resident', state: signal });
+  }
+  function onEvent(event) {
+    if (event.type === 'routinesChanged') void postResident();
+  }
+  return { postResident, onEvent };
+}

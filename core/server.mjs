@@ -202,7 +202,7 @@ import { streamMessages } from '../web/stream-messages.mjs';
 import { liveSnapshot } from './live-snapshot.mjs';
 import { parentPortRemoteAgent, createRemoteDelegation } from './remote-delegation.mjs';
 import { AgentError, remoteOwnerId, isRemoteOwner, parseRemoteOwner, RESULT_PAGE, normalizeChildHosts, effectiveChildHosts, readEffectiveChildHosts, inheritChildHosts as inheritSessionChildHosts } from './remote/agent-protocol.mjs';
-import { createResidentPrefs, residentSignal, enabledRoutineCount } from './remote/resident.mjs';
+import { createResidentPrefs, createResidentPublisher } from './remote/resident.mjs';
 import { createPushNotifier } from './notify/notifier.mjs';
 import { createPresence } from './notify/presence.mjs';
 import { createNotifications, inboxForRecipient } from './notifications.mjs';
@@ -1764,20 +1764,8 @@ const notifyStatus = async () => ({
   devices: (await remote.devices()).filter(d => d.platform !== 'desktop'),
   relayConnected: relayReachable(await remote.status()),
 });
-let residentLast = '', residentStatus = null, residentWork = null, residentSeq = 0;
-async function postResident({ status, work } = {}) {
-  if (!mainPort.hosted) return;
-  if (status) residentStatus = status;
-  if (work) residentWork = work;
-  const seq = ++residentSeq;
-  const routines = await enabledRoutineCount(botHost);
-  if (seq !== residentSeq) return;
-  const signal = residentSignal({ status: residentStatus, prefs: residentPrefs.get(), work: residentWork, locale: locale.lang, routines });
-  const key = JSON.stringify(signal);
-  if (key === residentLast) return;
-  residentLast = key;
-  mainPort.postMessage({ type: 'resident', state: signal });
-}
+const residentPublisher = createResidentPublisher({ mainPort, residentPrefs, getBotHost: () => botHost, getLocale: () => locale.lang });
+const { postResident } = residentPublisher;
 // 固定した指示・Skills の開始時の本文（「差分を見る」用。内容のハッシュを名前にして 1 つずつ）
 const CONTEXT_SNAPSHOTS = path.join(store.dataDir, 'context-snapshots');
 // コンテキスト探索の置き場（home など）。試験が PLEIAD_SCAN_HOME で差し替えられる（無ければ本物の home を読む）。
@@ -5386,7 +5374,7 @@ function emitGlobal(event) {
 }
 function emitOne(event) {
   voiceHost.onEvent(event);   // 通話が見ている会話の読み上げ（core/voice/host.mjs）
-  if (event.type === 'routinesChanged') void postResident();
+  residentPublisher.onEvent(event);
   // 通知の一覧: 人以外の投稿の @あなた・チャンネルの既読・アーカイブ
   if (event.type === 'channelPost' || event.type === 'channelRead' || event.type === 'channelsChanged') void inboxSources.observe(event);
   if (streamEvents.has(event.type)) event = { ...event, streamSeq: ++streamSequence };
