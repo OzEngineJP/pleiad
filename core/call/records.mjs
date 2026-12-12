@@ -7,35 +7,10 @@
 // 組織の止め方: 組織（チャンネルのワークスペース）の owner・admin が「この組織の通話をページに残さない」にすると、
 // その後に終わった通話の知らせは keep: false になり、PC はページを作らない（既定は残す）。組織でないチャンネルは止めない。
 import fs from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { OWNER, RECORDS_MAX, minutesOf } from './record-format.mjs';
 import { writeAtomic } from '../atomic-file.mjs';
 
-/** 持つ控えの件数（古いものから捨てる。PC は数日のうちに写すので、これで足りる） */
-export const RECORDS_MAX = 500;
-
-const minutesOf = (ms) => Math.max(1, Math.round(ms / 60_000));
-
-/** 通話の投稿を専用の表示にできない画面に残す代替文。t は言語を選択済み。 */
-export function callNoticeText(notice, t) {
-  if (notice.kind === 'callStarted') return t('ui:inbox.line.call');
-  const params = { minutes: minutesOf(notice.endedAt - notice.startedAt) };
-  return notice.keep ? t('agent:channel.call.ended', params) : t('agent:channel.call.endedNotKept', params);
-}
-
-// 分割位置でサロゲートペアを切らない。続きにも再取得時に同じ識別子を付ける。
-export function* splitPost(post, limit) {
-  let offset = 0;
-  do {
-    let end = offset + limit;
-    if (end < post.text.length && /[\uD800-\uDBFF]/.test(post.text[end - 1])) end--;
-    const id = offset ? createHash('sha256').update(JSON.stringify([post.id, limit, offset])).digest('hex') : post.id;
-    yield { ...post, id, text: post.text.slice(offset, end) };
-    offset = end;
-  } while (offset < post.text.length);
-}
-
-/** uid の無い人の投稿（ホストのオーナー。Plus でない PC）の話し手の id */
-export const OWNER = 'owner';
+export { OWNER, RECORDS_MAX };
 /** 終わった後に書かれた投稿も、少しの間（最後の書き起こしが遅れて届く分）は写す */
 export const LATE_MS = 120_000;
 

@@ -11,7 +11,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { writeAtomic } from '../atomic-file.mjs';
 import { addPost, emptyTranscript, removePost, NOTETAKER_LIMITS } from '../notetaker/record.mjs';
 import { PageChunk } from './contract.mjs';
-import { splitPost } from './records.mjs';
+import { splitPost } from './record-format.mjs';
 
 const ref = id => id.length <= NOTETAKER_LIMITS.ref ? id : createHash('sha256').update(id).digest('hex');
 const pageKey = (hostId, callId) => JSON.stringify([hostId, callId]);

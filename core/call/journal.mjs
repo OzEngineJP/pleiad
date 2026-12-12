@@ -1,12 +1,11 @@
 // 通話ホスト専用。公開操作と本人・所属の解決は呼び出し側で行う。
 import { memoryStateTable } from '../db.mjs';
 import { Notice, Row, parseCallInput, TEXT_LIMIT } from './contract.mjs';
-import { OWNER, RECORDS_MAX, callNoticeText, splitPost } from './records.mjs';
+import { OWNER, RECORDS_MAX, callNoticeText, splitPost } from './record-format.mjs';
 
 const SESSION = 'call.v2.session';
 const ROW = 'call.v2.row';
 const FINAL = 'call.v2.final';
-const POLICY = 'call.v2.policy';
 const RETENTION = 14 * 86400_000;
 const key = id => JSON.stringify([id]);
 const rowKey = (id, index) => key(id) + ':' + index;
@@ -18,12 +17,11 @@ const chatThread = ({ room, startId }) => room.kind === 'channel' ? startId : ro
  * canRead は現在の所属・閲覧権を確かめる。外部招待者は参加時にも guest として記録する。
  * 起動時は受付前に recover()、入退室時は remember() で参加履歴を残す。
  */
-export function createCallJournal({ db, writeNotice, t, canRead, channelName, now = Date.now }) {
+export function createCallJournal({ db, writeNotice, policy, t, canRead, channelName, now = Date.now, log = () => {} }) {
   const table = memoryStateTable(db);
   const sessions = () => Object.values(table.ofKind(SESSION));
   const get = id => table.get(SESSION, key(id));
   const put = s => [SESSION, key(s.callId), s];
-  const policy = workspaceId => ({ keep: !workspaceId || table.get(POLICY, key(workspaceId)) !== false });
   const pending = new Map();
 
   function serial(id, fn) {
@@ -41,11 +39,13 @@ export function createCallJournal({ db, writeNotice, t, canRead, channelName, no
       ...Array.from({ length: s.size }, (_, i) => [ROW, rowKey(s.callId, i), undefined])];
   }
 
+  const removeSession = s => [...removeRows(s), [SESSION, key(s.callId), undefined]];
+
   function prune() {
     const calls = sessions().filter(s => s.status === 'done').sort((a, b) => b.endedAt - a.endedAt);
     const cutoff = now() - RETENTION;
     table.save(calls.flatMap((s, i) => i >= RECORDS_MAX || s.endedAt < cutoff
-      ? [...removeRows(s), [SESSION, key(s.callId), undefined]] : []));
+      ? removeSession(s) : []));
   }
 
   async function start(s) {
@@ -76,31 +76,22 @@ export function createCallJournal({ db, writeNotice, t, canRead, channelName, no
   }
 
   return {
-    policy,
-    setPolicy(workspaceId, keep) {
-      if (!workspaceId || typeof keep !== 'boolean') fail('INVALID');
-      const changes = [[POLICY, key(workspaceId), keep ? undefined : false]];
-      if (!keep) for (const s of sessions()) {
-        if (s.workspaceId === workspaceId && s.keep && s.status !== 'done') {
-          changes.push(...removeRows(s), put({ ...s, keep: false, size: 0 }));
-        }
-      }
-      table.save(changes);
-      return { keep };
-    },
-
     begin({ room, callId, startedAt, workspaceId }) {
       return serial(callId, async () => {
         Notice.parse({ kind: 'callStarted', call: callId, room, startedAt });
         let s = get(callId);
         if (!s) {
           s = { room, callId, startedAt, workspaceId, people: [], guests: [], size: 0,
-            keep: policy(workspaceId).keep, status: 'starting' };
+            keep: (await policy(workspaceId)).keep, status: 'starting' };
           table.save([put(s)]);
         }
         if (s.endedAt != null || s.room.channelId !== room.channelId || s.room.kind !== room.kind ||
             s.room.threadId !== room.threadId || s.workspaceId !== workspaceId) fail('CALL_ENDED');
-        return start(s);
+        try { return await start(s); }
+        catch (error) {
+          if (s.status === 'starting') table.save(removeSession(s));
+          throw error;
+        }
       });
     },
 
@@ -113,9 +104,12 @@ export function createCallJournal({ db, writeNotice, t, canRead, channelName, no
     },
 
     appendFinal({ callId, row }) {
-      return serial(callId, () => {
+      return serial(callId, async () => {
+        const current = get(callId);
+        if (!current?.keep || !(await policy(current.workspaceId)).keep) return;
+        // 設定の読み込み中に remember が参加者を追加することがある。
         const s = get(callId);
-        if (!s?.keep || !policy(s.workspaceId).keep) return;
+        if (!s?.keep) return;
         const { id, at, speaker, text, phase } = Row.parse(row);
         if (phase !== 'final') fail('INVALID');
         const marker = rowKey(callId, key(id));
@@ -131,15 +125,19 @@ export function createCallJournal({ db, writeNotice, t, canRead, channelName, no
 
     finish({ callId, endedAt, people }) {
       return serial(callId, async () => {
+        const current = get(callId);
+        if (!current || current.status === 'done') return;
+        if (!current.startId) fail('CALL_NOT_JOINED');
+        if (current.status === 'ending') return end(current);
+        const keep = current.keep && (await policy(current.workspaceId)).keep;
         const s = get(callId);
-        if (!s || s.status === 'done') return;
-        if (!s.startId) fail('CALL_NOT_JOINED');
-        if (s.status !== 'ending') {
-          s.people = [...new Set([...s.people, ...people])];
-          s.endedAt = endedAt;
-          s.status = 'ending';
-          table.save([put(s)]);
-        }
+        const changes = keep ? [] : removeRows(s);
+        s.keep = keep;
+        if (!keep) s.size = 0;
+        s.people = [...new Set([...s.people, ...people])];
+        s.endedAt = endedAt;
+        s.status = 'ending';
+        table.save([...changes, put(s)]);
         await end(s);
       });
     },
@@ -148,8 +146,13 @@ export function createCallJournal({ db, writeNotice, t, canRead, channelName, no
       prune();
       for (const s of sessions()) {
         if (s.status === 'done') continue;
-        if (!s.startId) await start(s);
-        await this.finish({ callId: s.callId, endedAt: s.endedAt ?? now(), people: s.people });
+        try {
+          if (!s.startId) await start(s);
+          await this.finish({ callId: s.callId, endedAt: s.endedAt ?? now(), people: s.people });
+        } catch (error) {
+          table.save(removeSession(s));
+          log('call.recover_failed', { code: error?.code ?? 'INVALID' });
+        }
       }
     },
 
@@ -161,7 +164,7 @@ export function createCallJournal({ db, writeNotice, t, canRead, channelName, no
         const { callId, room, startId, noticeId, startedAt, endedAt, workspaceId } = s;
         calls.push({ callId, room, channelId: room.channelId, channelName: await channelName(room.channelId) ?? null,
           threadId: chatThread(s),
-          startId, noticeId, startedAt, endedAt, workspaceId, keep: s.keep && policy(workspaceId).keep });
+          startId, noticeId, startedAt, endedAt, workspaceId, keep: s.keep });
       }
       return { calls: calls.sort((a, b) => b.endedAt - a.endedAt) };
     },
@@ -170,7 +173,7 @@ export function createCallJournal({ db, writeNotice, t, canRead, channelName, no
       const { callId, offset, limit } = parseCallInput('call.transcript', input);
       const s = get(callId);
       if (!await visible(s, viewer)) fail('CALL_NOT_MEMBER');
-      if (!s.keep || !policy(s.workspaceId).keep) fail('CALL_PAGES_POLICY_DENIED');
+      if (!s.keep) fail('CALL_PAGES_POLICY_DENIED');
       const posts = [];
       for (let i = offset; i < s.size && posts.length < limit; i++) posts.push(table.get(ROW, rowKey(callId, i)));
       const next = offset + posts.length;

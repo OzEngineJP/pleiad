@@ -55,9 +55,11 @@ async function journalTests(t, dir) {
     const { id: channelId } = await channels.create({ name: 'journal' }, human(null));
     const viewer = { uid: null };
     let allowed = true;
+    let keep = true;
     let clock = T0 + MIN;
     const opts = {
       writeNotice: channels.writeCallNotice, t: pageT,
+      policy: async workspaceId => ({ keep: workspaceId !== ORG || keep }),
       canRead: () => allowed, channelName: () => 'journal', now: () => clock,
     };
     const journal = createCallJournal({ ...opts, db });
@@ -65,12 +67,15 @@ async function journalTests(t, dir) {
     const begin = { callId: 'silent', room, startedAt: T0, workspaceId: ORG };
     const finish = { callId: 'silent', endedAt: clock, people: [null, MEMBER, MEMBER] };
     const { startId, chat } = await journal.begin(begin);
+    const beforeEnd = await channels.getPost({ channelId, postId: startId });
     const fake = await createCallFakes().begin(begin);
     t.ok('開始投稿がチャットの親', chat.threadId === startId && fake.chat.channelId === chat.channelId);
     const forged = await channels.post({ ...chat, text: 'chat', notice: fixtures.notices[0] }, { kind: 'human' });
     t.ok('一般の投稿に通話の情報は付かない', !forged.notice);
     await Promise.all([journal.finish(finish), journal.finish(finish)]);
     const root = await channels.getPost({ channelId, postId: startId });
+    t.ok('終了情報を付けても開始投稿の本文は変わらず編集済みにならない',
+      root.text === beforeEnd.text && !Object.hasOwn(root, 'editedAt'));
     const added = events.filter(e => e.op === 'add' && e.post?.notice?.call === 'silent');
     t.ok('無言でも開始と終了が各一つ、親にも重複を除いた人数', added.length === 2 &&
       added[1].post.threadId === startId && root.callEnd.count === 2 && root.notice.kind === 'callStarted');
@@ -158,30 +163,66 @@ async function journalTests(t, dir) {
       original.every(p => ids.has(p.id)) && rows.map(r => r.text).join('') === original.map(p => p.text).join(''));
     await j.begin({ ...dm, callId: 'off' });
     await j.appendFinal({ callId: 'off', row });
-    j.setPolicy(ORG, false);
-    await denied(viewer, 'CALL_PAGES_POLICY_DENIED');
+    const table = memoryStateTable(db);
+    keep = false;
+    await j.appendFinal({ callId: 'off', row: { ...row, id: 'blocked' } });
+    t.ok('組織の設定で停止中は新たに行を貯めない', Object.keys(table.ofKind('call.v2.row', '["off"]:')).length === 1);
+    await j.finish({ ...finish, callId: 'off' });
+    t.ok('終了時に停止していたら本文と重複判定の情報を消し、終了行にも反映する',
+      !notices.at(-1).notice.keep && !Object.keys(table.ofKind('call.v2.row', '["off"]:')).length &&
+      !Object.keys(table.ofKind('call.v2.final', '["off"]:')).length);
+    t.ok('停止前に終了した通話は保存可のまま', (await j.ended(request, viewer)).calls.find(c => c.callId === 'dm').keep &&
+      (await j.transcript(read('dm'), viewer)).posts.length === 1);
     await j.begin({ ...dm, callId: 'disabled' });
-    j.setPolicy(ORG, true);
+    keep = true;
+    await j.appendFinal({ callId: 'disabled', row });
+    await j.finish({ ...finish, callId: 'disabled' });
     for (const callId of ['off', 'disabled']) {
-      await j.appendFinal({ callId, row });
-      await j.finish({ ...finish, callId });
+      t.ok('設定を戻しても保存不可のまま ' + callId, !(await j.ended(request, viewer)).calls.find(c => c.callId === callId).keep);
       await assert.rejects(j.transcript(read(callId), viewer), { code: 'CALL_PAGES_POLICY_DENIED' });
     }
-    const table = memoryStateTable(db);
     t.ok('停止した通話の本文は保存せず、会話や記憶の履歴に書き込まない',
       Object.keys(table.ofKind('call.v2.row')).length === 4 && !JSON.stringify(table.ofKind('memory.log')).includes(row.text));
+    await j.begin({ ...dm, callId: 'resumed' });
+    keep = false;
+    await j.appendFinal({ callId: 'resumed', row });
+    keep = true;
+    await j.appendFinal({ callId: 'resumed', row: { ...row, id: 'after' } });
+    await j.finish({ ...finish, callId: 'resumed' });
+    const resumed = await j.transcript(read('resumed'), viewer);
+    t.ok('通話中に保存を再開しても停止中の発言は残さない', resumed.posts[0].id === 'after' && resumed.nextOffset === null);
+    const failed = createCallJournal({ ...opts, db, writeNotice: async () => { throw new Error('failed'); } });
+    await assert.rejects(failed.begin({ ...begin, callId: 'never' }), /failed/);
+    t.ok('開始の書き込み失敗で状態を消す', !table.get('call.v2.session', '["never"]'));
+    await journal.begin({ ...begin, callId: 'gone' });
+    await journal.appendFinal({ callId: 'gone', row });
+    // 開始の投稿はあるが、投稿 ID を記録する前にプロセスが落ちた状態。
+    table.save([['call.v2.session', '["restart"]', { ...begin, callId: 'restart', status: 'starting',
+      people: [], guests: [], size: 0, keep: true }]]);
+    await channels.writeCallNotice({ channelId, threadId: null, text: 'start',
+      notice: { kind: 'callStarted', call: 'restart', room, startedAt: T0 } });
     const crash = createCallJournal({ ...opts, db, writeNotice: async input => {
       await channels.writeCallNotice(input);
       throw new Error('interrupted');
     } });
-    await assert.rejects(crash.begin({ ...begin, callId: 'restart' }), /interrupted/);
     await journal.begin({ ...begin, callId: 'restart-end' });
     await assert.rejects(crash.finish({ ...finish, callId: 'restart-end' }), /interrupted/);
     db.close();
     db = createDb(file);
-    const recovered = createCallJournal({ ...opts, db });
+    const logs = [];
+    const recovered = createCallJournal({ ...opts, db, log: (...args) => logs.push(args), writeNotice: async input => {
+      if (input.notice.call === 'gone') throw Object.assign(new Error(row.text), { code: 'CHANNEL_NOT_FOUND' });
+      return channels.writeCallNotice(input);
+    } });
     await recovered.recover();
+    const after = memoryStateTable(db);
+    t.ok('復旧に失敗した通話は管理情報・本文・重複判定の情報をすべて消す',
+      !after.get('call.v2.session', '["gone"]') && !Object.keys(after.ofKind('call.v2.row', '["gone"]:')).length &&
+      !Object.keys(after.ofKind('call.v2.final', '["gone"]:')).length);
+    t.ok('一件の失敗後も次の通話を同じ起動で片付ける', after.get('call.v2.session', '["restart"]').status === 'done');
     await recovered.recover();
+    assert.deepEqual(logs, [['call.recover_failed', { code: 'CHANNEL_NOT_FOUND' }]]);
+    t.ok('始まらなかった通話を再起動後に投稿しない', !events.some(e => e.post?.notice?.call === 'never'));
     t.ok('開始投稿直後の中断を補い、再起動しても二重に書かない',
       events.filter(e => e.op === 'add' && e.post?.notice?.call === 'restart').length === 2);
     t.ok('終了投稿直後の中断でも再投稿せず記録を読める',

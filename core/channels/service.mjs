@@ -558,7 +558,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const existing = all.find(p => p.author.kind === 'system' && p.notice?.call === notice.call && p.notice.kind === notice.kind);
       const root = notice.kind === 'callEnded' && all.find(p => p.id === notice.startId && p.notice?.call === notice.call);
       if (root?.notice?.room?.kind === 'channel' && !root.callEnd && !root.deletedAt) {
-        const saved = await store.append(channelId, { op: 'edit', id: root.id, at: now(), callEnd: notice, text });
+        const saved = await store.append(channelId, { op: 'edit', id: root.id, at: now(), callEnd: notice });
         if (saved) emitEdit(channelId, saved);
       }
       return existing ?? service.post({ channelId, threadId, text, notice }, { kind: 'system' });
