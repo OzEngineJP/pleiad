@@ -678,6 +678,11 @@ try {
     await page.locator(CHAT_CALL).click();
     await until(async () => await page.locator('#composer .vc-note.show').count(), 'deny note');
     const microphoneNotice = page.locator('#composer .vc-note');
+    const opacity = await microphoneNotice.evaluate(async note => {
+      await Promise.all(note.getAnimations().map(animation => animation.finished));
+      return getComputedStyle(note).opacity;
+    });
+    check(opacity === '1', '権限なし: 開く動きが終わると通知が不透明になる', opacity);
     const microphoneSettings = microphoneNotice.getByRole('button', { name: '設定を開く' });
     check((await microphoneNotice.innerText()).includes('マイクが許可されていません') && await microphoneSettings.isVisible(), '権限なし: 入力欄の下に 1 行「マイクが許可されていません · 設定を開く」');
     check(await page.locator('#composer .vc-note').getByRole('button', { name: '閉じる' }).isVisible(), '権限なし: 一行に × （名前は「閉じる」）');

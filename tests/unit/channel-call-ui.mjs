@@ -11,10 +11,8 @@ export const title = 'チャンネルの通話の組み立て: オーロラは 1
 const STUBS = {
   'generated/react.mjs': 'export const callMark = () => null; export const createChannelCallView = () => ({ head: {}, block: {}, render(v) { globalThis.__callView = v; } });',
   'voice/view.mjs': 'export const createGlow = () => ({ glow: true, removed: false, remove() { this.removed = true; } });',
-  'i18n.mjs': 'export const t = (k) => k;',
+  'i18n.mjs': 'export const t = (k) => k; export const fmt = t;',
   'file-actions.mjs': 'export const notify = () => {};',
-  // 殻の見分け（tests/unit/mobile-shell.mjs で見る）。ここでは deps の camera で古いアプリ・新しいアプリを作る
-  'remote-shell.mjs': 'export const shellAllowsCallCamera = () => true;',
   'voice-uplink.mjs': 'export const startCallUplink = () => ({ sync() {}, stop() {}, speaking: false, ready: false });',
   // 通話の中身（engine.mjs）: join で live になり、leave で ended になる偽物。作ったものは globalThis.__callEngines に並べる
   './engine.mjs': `export const createCallEngine = (o) => {
@@ -110,17 +108,25 @@ export default async function (t) {
   t.ok('dispose: チャットの通話の始まりを聞く口を外す', chat.unsubscribed === 1 && chat.listeners.size === 0);
 
   // ---- カメラ（C7）: 押したときだけ。古いスマホのアプリ（plyRemote.call < 2。殻が映像の要求を断る）は求めずに更新を案内する
-  const camWorld = (camera) => {
-    const notes = [];
-    const c = createChannelCall({}, {
-      RTCPeerConnection: function FakePeer() {}, getUserMedia: async () => null, camera, notify: (m) => notes.push(m),
-      link: () => ({ request: async () => ({ rooms: [] }), subscribe: () => () => {} }),
-      setInterval: () => 1, clearInterval: () => {},   // wait: 時計・脇の読み直しは動かさない
-    });
-    return { c, notes };
+  const camWorld = (plyRemote) => {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: { plyRemote } });
+    try {
+      const notes = [];
+      const c = createChannelCall({}, {
+        RTCPeerConnection: function FakePeer() {}, getUserMedia: async () => null, notify: (m) => notes.push(m),
+        link: () => ({ request: async () => ({ rooms: [] }), subscribe: () => () => {} }),
+        setInterval: () => 1, clearInterval: () => {},   // wait: 時計・脇の読み直しは動かさない
+      });
+      return { c, notes };
+    } finally {
+      if (previous) Object.defineProperty(globalThis, 'window', previous);
+      else delete globalThis.window;
+    }
   };
   const target = { hostId: 'h1', channelId: 'c_cam', channel: { name: 'cam' } };
-  const fresh = camWorld(true);
+  const mobile = { hostId: target.hostId, shell: 'mobile' };
+  const fresh = camWorld({ ...mobile, call: 2 });
   await fresh.c.join(target);
   const freshEngine = globalThis.__callEngines.at(-1);
   t.ok('カメラ: 入るときは声だけ（engine.join に camera: false）', freshEngine.joinedWith?.audio === true && freshEngine.joinedWith.camera === false);
@@ -128,7 +134,7 @@ export default async function (t) {
   t.ok('カメラ: 対応した窓では、押すとカメラを入れる（setCamera(true)）・知らせは出さない', freshEngine.cameras.join() === 'true' && fresh.notes.length === 0);
   fresh.c.dispose();
 
-  const old = camWorld(false);
+  const old = camWorld(mobile);
   await old.c.join(target, { camera: true });
   const oldEngine = globalThis.__callEngines.at(-1);
   t.ok('古いアプリ: カメラ付きで入るよう頼まれても、声だけで入る', oldEngine.joinedWith?.camera === false);

@@ -228,7 +228,10 @@ startHostLoader({
   }
 
   for (const engine of engines) {
-    const browser = await playwright[engine].launch({ executablePath: process.env['PW_' + engine.toUpperCase()] });
+    const browser = await playwright[engine].launch({
+      executablePath: process.env['PW_' + engine.toUpperCase()],
+      args: engine === 'chromium' ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] : [],
+    });
     const scenarios = [];
     try {
       const context = await browser.newContext({ acceptDownloads: true });
@@ -377,6 +380,17 @@ startHostLoader({
         const callButton = views[i].locator('body > main > header.top .vc-call');
         if (status.access === 'remote') await callButton.first().waitFor({ state: 'visible', timeout: 15_000 });
         assert.equal(await callButton.count() > 0, status.access === 'remote', 'call button should show only for the remote scope');
+        if (engine === 'chromium' && status.access === 'remote') {
+          const recording = await views[i].locator('html').evaluate(async () => {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            try {
+              return stream.getAudioTracks().some(track => track.readyState === 'live');
+            } finally {
+              for (const track of stream.getTracks()) track.stop();
+            }
+          });
+          assert.ok(recording, 'Plus の内側の画面でマイクを使える');
+        }
         const shotDir = process.env.PW_REMOTE_VOICE_SHOTS;
         if (shotDir && status.access === 'remote') {
           await mkdir(shotDir, { recursive: true });
