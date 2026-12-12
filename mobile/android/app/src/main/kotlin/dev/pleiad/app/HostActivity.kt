@@ -75,8 +75,9 @@ private val SAVED_OPEN_SCRIPT = """
  * main frame of that origin.
  *
  * Back button / edge swipe: first offered to the page as a cancelable `plyremote:back` event (so it can close a dialog,
- * a menu or the drawer); if nobody calls preventDefault(), the app goes to the background like any root screen. It does
- * not go back to the host list (the host name under the title does that). Leaving the window drops its hold on the
+ * a menu or the drawer, or move back). A loaded page always calls preventDefault(), even when there is nothing to close
+ * or nowhere to go back to, so the app stays open. If the page does not answer, the app goes to the background like any
+ * root screen. It does not go back to the host list (the host name under the title does that). Leaving the window drops its hold on the
  * host's proxy; the proxy closes when the last window holding it leaves (RemoteDevice's leases).
  *
  * Links (docs/specs/remote-relay.md): a new window the page asks for (target=_blank, window.open) becomes a bare WebView that is

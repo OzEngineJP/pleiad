@@ -26,16 +26,17 @@ export function watchConversationSearch({ getWorkDialog, hasWorkThread, getCurre
 /**
  * モバイル版の殻の戻る（戻るボタン・画面端のスワイプ）。開いている面を手前から 1 つ閉じる:
  * ダイアログ → メニュー・浮く面 → ファイルのプレビュー・設定 → 引き出し。どれも Esc と同じ閉じ方にする。
- * 閉じるものが無ければ取り消さず、殻がアプリを背面へ回す（ホスト一覧へは戻らない。戻るのはタイトルの下のホスト名から）
+ * 閉じるものが無く画面の履歴も戻れなければ何もしない。画面が応答している間は常に取り消し、殻にはアプリを背面へ回させない
+ * （ホスト一覧へは戻らない。戻るのはタイトルの下のホスト名から）
  * @param {{ isPreviewOpen: () => boolean, isSettingsOpen: () => boolean, isDrawerOpen: () => boolean,
  *   closeDrawer: () => void, goBack?: () => boolean }} options
  */
 export function watchShellBack({ isPreviewOpen, isSettingsOpen, isDrawerOpen, closeDrawer, goBack }) {
   const escape = target => target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
   function onBack(e) {
+    e.preventDefault();
     const dialog = [...document.querySelectorAll("dialog[open]")].at(-1);
     if (dialog) {
-      e.preventDefault();
       if (typeof dialog.requestClose === "function") dialog.requestClose();
       else if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) closeDialog(dialog);
       return;
@@ -44,12 +45,12 @@ export function watchShellBack({ isPreviewOpen, isSettingsOpen, isDrawerOpen, cl
     if (pop) {
       const focus = document.activeElement;
       escape(pop.contains(focus) ? focus : pop);
-      // Esc で閉じない面が残っていても、戻るを飲み込み続けない
-      if (!pop.isConnected || pop.hidden) return e.preventDefault();
+      // Esc で閉じなければ、ここで止めずに次の面・戻るの判定へ進む
+      if (!pop.isConnected || pop.hidden) return;
     }
-    if (isPreviewOpen() || isSettingsOpen()) { e.preventDefault(); escape(document); return; }
-    if (isDrawerOpen()) { e.preventDefault(); closeDrawer(); return; }
-    if (goBack?.()) e.preventDefault();
+    if (isPreviewOpen() || isSettingsOpen()) { escape(document); return; }
+    if (isDrawerOpen()) { closeDrawer(); return; }
+    goBack?.();
   }
   addEventListener("plyremote:back", onBack);
   return () => removeEventListener("plyremote:back", onBack);

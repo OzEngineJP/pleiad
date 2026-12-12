@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 // 画面の戻る・進む・履歴の部品（web/ui/frame/NavHistory.tsx）。記録（web/frame-nav-history.mjs）の状態から描き、
-// 一覧は共通の Popover、狭い画面の ‹ の長押しで出るシートも同じ Popover に載る。キーで選べて、閉じたら開いたボタンへフォーカスが戻る。
+// 一覧は共通の Popover に載る。キーで選べて、閉じたら開いたボタンへフォーカスが戻る。
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createFrameNavHistory } from '../../web/frame-nav-history.mjs';
-import { MobileBack, NavHistoryOverlays } from '../../web/ui/frame/NavHistory';
+import { NavHistoryOverlays } from '../../web/ui/frame/NavHistory';
 import { provideNavHistory, type NavHistoryStore } from '../../web/ui/frame/nav-history-hub';
 
 vi.mock('../../web/i18n.mjs', async importOriginal => ({
@@ -65,32 +65,10 @@ test('choosing a row moves there through the record and closes the list', () => 
   expect(screen.queryByRole('menu')).toBeNull();
 });
 
-test('the narrow back button opens the history sheet on a long press and takes the focus back on close', () => {
+test('the non-desktop screen has no in-screen navigation buttons', () => {
   start(false);
-  render(<><NavHistoryOverlays /><header className="top"><MobileBack /></header></>);
+  render(<NavHistoryOverlays />);
+  expect(screen.queryByRole('button', { name: 'app.nav.back' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'app.nav.forward' })).toBeNull();
-  const back = screen.getByRole('button', { name: 'app.nav.back' });
-  expect(back.hidden).toBe(false);
-  fireEvent.contextMenu(back);
-  const sheet = screen.getByRole('menu', { name: 'app.nav.history' });
-  expect(sheet.classList.contains('fnh-sheet')).toBe(true);
-  expect(sheet.querySelector('.sheet-grab')).toBeTruthy();
-  expect(document.activeElement).toBe(screen.getAllByRole('menuitem')[1]);
-  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
-  expect(screen.queryByRole('menu')).toBeNull();
-  expect(document.activeElement).toBe(back);
-});
-
-test('the sheet reads the title of the current place again when it was drawn after the place opened', async () => {
-  // 題は描き終わるまで読めない（ページの読み込みが遅い）
-  const drawn = new Map<string, string>();
-  start(false, route => ({ kind: 'page', title: drawn.get(route.path[0]) }));
-  await act(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  render(<><NavHistoryOverlays /><header className="top"><MobileBack /></header></>);
-  drawn.set('s2', '遅れて出た題');
-  fireEvent.contextMenu(screen.getByRole('button', { name: 'app.nav.back' }));
-  const titles = nav!.getSnapshot().groups.flatMap(group => group.rows).map(row => [row.hash, row.title]);
-  // 今の場所（s2）は開いた時の読み直しで本当の題に、まだ描かれていない場所は種類の名前のまま
-  expect(titles).toEqual([['#pleiad/chats/s2', '遅れて出た題'], ['#pleiad/chats/s1', 'app.nav.kind.page']]);
-  expect(screen.getAllByRole('menuitem')[0].textContent).toContain('遅れて出た題');
+  expect(screen.queryByRole('button', { name: 'app.nav.history' })).toBeNull();
 });

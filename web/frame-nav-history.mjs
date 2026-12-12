@@ -1,6 +1,6 @@
 // 戻る・進む・履歴の記録。場所の列はブラウザーのハッシュの履歴（pushState/popstate）を使い、
 // 一覧に出す最近の場所だけこの端末の localStorage に覚える。
-// 画面の部品（‹ › と履歴の一覧・狭い画面の ‹ と下からのシート）は web/ui/frame/NavHistory.tsx が、この記録の状態から描く
+// 画面の部品（‹ › と履歴の一覧）は web/ui/frame/NavHistory.tsx が、この記録の状態から描く
 import { t } from './i18n.mjs';
 import { frameHash, readFrameRoute } from './frame-routes.mjs';
 import { isComposingKey, isMac } from './keyboard.mjs';
@@ -74,19 +74,16 @@ function applyScrollPositions(parts, saved) {
 export function createFrameNavHistory({ plusBrowser, describeRoute, navigate, desktop: desktopShell = false, lang = () => undefined, scrollers = () => ({}) }) {
   const mobileShell = globalThis.window?.plyRemote?.shell === 'mobile';
   const desktop = !plusBrowser && Boolean(desktopShell);
-  // Plus のブラウザーには画面内のボタンを出さない。モバイル版の殻はホストの画面なので、Plus の契約が乗っても ‹ を出す
-  const buttonsVisible = !plusBrowser || mobileShell;
+  // Plus のブラウザーではブラウザー自身の戻る操作に任せ、キー・マウスは奪わない。モバイル版の殻はホストの画面なので、Plus の契約が乗っても扱う
+  const navigationInput = !plusBrowser || mobileShell;
   let entries = readStored();
   // 戻る・進むの列は起動ごとに空にする。読み直しで残ったブラウザーの履歴ではなく、この起動で積んだ場所だけを数える
   let index = 0;
   let max = 0;
   let popOpen = false;
   let popFocus = false;
-  let sheetOpen = false;
-  let sheetOpener = null;
-  // 一覧・シートを閉じたあと、フォーカスを戻す先の印（数が変わったら、その部品がフォーカスを取る）
+  // 一覧を閉じたあと、フォーカスを戻す先の印（数が変わったら、その部品がフォーカスを取る）
   let focusList = 0;
-  let focusBack = { target: null, n: 0 };
   const listeners = new Set();
   let snapshot = null;
   const scrollMemory = new Map();
@@ -132,7 +129,7 @@ export function createFrameNavHistory({ plusBrowser, describeRoute, navigate, de
     return true;
   }
 
-  /** 今の場所（URL の場所）の題を読み直す。一覧・シートを開くとき */
+  /** 今の場所（URL の場所）の題を読み直す。一覧を開くとき */
   function refreshCurrent() {
     const route = readFrameRoute(location.hash);
     if (route) refreshRemembered(route);
@@ -160,9 +157,9 @@ export function createFrameNavHistory({ plusBrowser, describeRoute, navigate, de
 
   function paint() {
     snapshot = Object.freeze({
-      desktop, buttonsVisible, canBack: canBack(), canForward: canForward(),
-      popOpen, popFocus, sheetOpen, sheetOpener, focusList, focusBack,
-      groups: popOpen || sheetOpen ? groupsOf(location.hash) : [],
+      desktop, canBack: canBack(), canForward: canForward(),
+      popOpen, popFocus, focusList,
+      groups: popOpen ? groupsOf(location.hash) : [],
     });
     for (const listener of [...listeners]) listener();
   }
@@ -191,27 +188,10 @@ export function createFrameNavHistory({ plusBrowser, describeRoute, navigate, de
     else openPop(focus);
   }
 
-  function openSheet(opener = null) {
-    if (!buttonsVisible || sheetOpen) return;
-    refreshCurrent();
-    sheetOpen = true;
-    sheetOpener = opener;
-    paint();
-  }
-
-  function closeSheet(returnFocus = false) {
-    if (!sheetOpen) return;
-    sheetOpen = false;
-    if (returnFocus) focusBack = { target: sheetOpener, n: focusBack.n + 1 };
-    sheetOpener = null;
-    paint();
-  }
-
   function choose(hash) {
     const route = readFrameRoute(hash);
     if (!route) return;
     closePop(true);
-    closeSheet();
     void navigate(route, { navHistory: true })?.catch?.(console.error);
   }
 
@@ -283,9 +263,9 @@ export function createFrameNavHistory({ plusBrowser, describeRoute, navigate, de
     if (event.button === MOUSE_BACK && canBack()) { event.preventDefault(); history.back(); }
     else if (event.button === MOUSE_FORWARD && canForward()) { event.preventDefault(); history.forward(); }
   };
-  const listenKeys = buttonsVisible;
+  const listenKeys = navigationInput;
   // Windows のデスクトップ版は、マウスの戻る・進むを窓（main の app-command）が受ける
-  const listenMouse = buttonsVisible && !(desktop && /Windows/.test(navigator.userAgent));
+  const listenMouse = navigationInput && !(desktop && /Windows/.test(navigator.userAgent));
   if (listenKeys) document.addEventListener('keydown', onKeydown);
   if (listenMouse) document.addEventListener('mouseup', onMouseup);
 
@@ -295,9 +275,7 @@ export function createFrameNavHistory({ plusBrowser, describeRoute, navigate, de
     canBack, canForward, notePopstate, writeHash, noteRoute, captureScroll, restoreScroll,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     getSnapshot: () => snapshot,
-    back, forward, openPop, closePop, togglePop, openSheet, closeSheet, choose,
-    closeOverlays: () => { closePop(false); closeSheet(false); },
-    sheetOpen: () => sheetOpen,
+    back, forward, openPop, closePop, togglePop, choose,
     dispose: () => {
       listeners.clear();
       if (listenKeys) document.removeEventListener('keydown', onKeydown);

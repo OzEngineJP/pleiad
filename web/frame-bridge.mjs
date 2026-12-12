@@ -44,8 +44,6 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     rail: byId('appFrameRailMount'), header: byId('appFrameHeaderMount'), list: byId('appFrameListMount'),
     body: byId('appFrameBodyMount'), settingsNav: byId('appFrameSettingsNavMount'),
     settingsHeader: byId('appFrameSettingsHeaderMount'), settingsBody: byId('appFrameSettingsBodyMount'),
-    // 素の HTML の頭の行（会話・チャンネル）で、≡ の隣に狭い画面の ‹ を描く場所
-    chatBack: byId('appFrameChatBackMount'), channelBack: byId('appFrameChannelBackMount'),
   };
   const content = document.querySelector('body > main');
   const covered = [...content.children].filter(node => node.matches('.top, #logFrame, .composer, #channelsView'));

@@ -1,16 +1,13 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { t } from '../../i18n.mjs';
 import { show } from '../../motion.mjs';
 import { Button } from '../components/Button';
 import { OverlayPortal, Popover } from '../components/Popover';
-import { Shown, ShownButton } from '../components/Shown';
 import { useNavHistory, type NavGroup, type NavHistoryStore, type NavSnapshot } from './nav-history-hub';
 
 // 画面の戻る・進む・履歴の部品。記録・キー・マウスの戻るボタン・読み位置は web/frame-nav-history.mjs が持ち、ここは描くだけ。
-// 一覧は共通の Popover（メニューの土台）に、下からのシートは Menu の sheet と同じ形（Popover・つまみ・下に付ける CSS）に載せる。
+// 一覧は共通の Popover（メニューの土台）に載せる。
 // Menu そのものを使わないのは、行が 2 行（題と種類・時刻）・種類の絵・今の場所の印・日ごとのまとまりを持ち、Menu の行（.li）では描けないため
-
-const LONG_PRESS_MS = 450;
 
 type Ctx = { nav: NavHistoryStore; snap: NavSnapshot };
 
@@ -131,66 +128,9 @@ function NavBar({ nav, snap }: Ctx) {
   </div></OverlayPortal>;
 }
 
-function HistorySheet({ nav, snap }: Ctx) {
-  const items: Items = useRef(new Map());
-  const panel = useRef<HTMLDivElement>(null);
-  useEnter(panel);
-  return <Popover ref={panel} role="menu" className="fnh-sheet" label={t('app.nav.history')} anchor={{ x: 0, y: 0 }}
-    opener={() => null} dismissOutside={false} focusOnOpen initialFocus={firstFocus(snap.groups, items)}
-    onClose={() => nav.closeSheet(true)} onKeyDown={event => moveFocus(event, ordered(snap.groups, items))}>
-    <div className="sheet-grab" aria-hidden="true" />
-    <Rows nav={nav} groups={snap.groups} items={items} />
-  </Popover>;
-}
-
-/** 狭い画面: ‹ を長押し（右クリック）で出る、下からの履歴のシートと後ろの幕 */
-function NavSheet({ nav, snap }: Ctx) {
-  return <>
-    <OverlayPortal><Shown className="fnh-veil" shown={snap.sheetOpen} onClick={() => nav.closeSheet(true)} /></OverlayPortal>
-    {snap.sheetOpen && <HistorySheet nav={nav} snap={snap} />}
-  </>;
-}
-
-/** 画面枠に 1 つだけ置く: PC の上の帯と履歴の一覧、狭い画面の履歴のシート */
+/** 画面枠に 1 つだけ置く: PC の上の帯と履歴の一覧 */
 export function NavHistoryOverlays() {
   const ctx = useNavHistory();
-  if (!ctx) return null;
-  return <>
-    {ctx.snap.desktop && <NavBar {...ctx} />}
-    {ctx.snap.buttonsVisible && <NavSheet {...ctx} />}
-  </>;
-}
-
-function MobileBackButton({ nav, snap }: Ctx) {
-  const token = useId();
-  const button = useRef<HTMLButtonElement>(null);
-  const press = useRef<{ timer?: ReturnType<typeof setTimeout>; suppress: boolean }>({ suppress: false });
-  const seen = useRef(snap.focusBack.n);
-  // シートを閉じたら、開いた ‹ へフォーカスを戻す（‹ が出直したあと。出し隠しは子の ShownButton が先に済ませる）
-  useLayoutEffect(() => {
-    if (seen.current === snap.focusBack.n) return;
-    seen.current = snap.focusBack.n;
-    const node = button.current;
-    if (snap.focusBack.target === token && node && !node.hidden) node.focus({ preventScroll: true });
-  }, [snap.focusBack, token]);
-  useEffect(() => () => clearTimeout(press.current.timer), []);
-  const clear = () => clearTimeout(press.current.timer);
-  return <ShownButton ref={button} className="btn btn-icon fnh-mobile-back" shown={snap.canBack && !snap.sheetOpen}
-    aria-label={t('app.nav.back')} title={t('app.nav.back')}
-    onClick={() => { if (!press.current.suppress) nav.back(); press.current.suppress = false; }}
-    onPointerDown={() => {
-      clear();
-      press.current.timer = setTimeout(() => { press.current.suppress = true; nav.openSheet(token); }, LONG_PRESS_MS);
-    }}
-    onPointerUp={clear} onPointerCancel={clear} onPointerLeave={clear}
-    onContextMenu={event => { event.preventDefault(); clear(); press.current.suppress = true; nav.openSheet(token); }}>
-    <Icon path={BACK} />
-  </ShownButton>;
-}
-
-/** 狭い画面の ‹。それぞれの頭の行の ≡ の隣に置く。戻れるときだけ出る（広い画面では CSS で隠す） */
-export function MobileBack() {
-  const ctx = useNavHistory();
-  if (!ctx || !ctx.snap.buttonsVisible) return null;
-  return <MobileBackButton {...ctx} />;
+  if (!ctx || !ctx.snap.desktop) return null;
+  return <NavBar {...ctx} />;
 }

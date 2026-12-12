@@ -106,6 +106,17 @@ try {
   // 行が無い（null）のも、題が種類の名前のままなのも、この完全一致で落ちる
   assert.deepEqual(seen, expected, `履歴の一覧の題が、ページの題・チャンネルの名前・会話の題（読んだ一覧: ${JSON.stringify(lastRows)}）`);
   await page.keyboard.press('Escape');
+
+  // PC の窓でも、幅 700px 以下では上の帯を出さない。境界の 701px では出る
+  const barVisible = () => page.evaluate(() => {
+    const bar = document.querySelector('.fnh-bar');
+    return Boolean(bar && getComputedStyle(bar).display !== 'none' && bar.getClientRects().length);
+  });
+  await page.setViewportSize({ width: 700, height: 900 });
+  assert.equal(await barVisible(), false, '幅 700px では PC の帯が見えない');
+  await page.setViewportSize({ width: 701, height: 900 });
+  assert.equal(await barVisible(), true, '幅 701px では PC の帯が見える');
+  await page.setViewportSize({ width: 1280, height: 900 });
   await context.close();
   assert.deepEqual(errors.map((message) => message.replaceAll(server.token, '[test token]')), []);
   console.log('OK history list: a page, a channel, a thread and a titled conversation show their real titles');

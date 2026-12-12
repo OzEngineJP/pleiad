@@ -43,11 +43,24 @@ function metadata(main, lang) {
   const dates = lang === 'ja'
     ? [...info.matchAll(/(\d{4}) *年 *(\d+) *月 *(\d+) *日/g)].map(([, y, m, d]) => [y, +m, +d])
     : [...info.matchAll(/([A-Z][a-z]+) (\d+), (\d{4})/g)].map(([, m, d, y]) => [y, months.indexOf(m) + 1, +d]);
-  if (!version || dates.length !== 2 || dates.some(([, m, d]) => !m || m > 12 || !d || d > 31)) {
+  const labeled = pattern => {
+    const hit = pattern.exec(info);
+    return hit && (lang === 'ja' ? [hit[1], +hit[2], +hit[3]] : [hit[3], months.indexOf(hit[1]) + 1, +hit[2]]);
+  };
+  // 第 2.1 版より前の meta には「前回の改定日」もある。比較に読む古いページでは、制定日と今の版の改定日を文から引く
+  const pair = lang === 'ja'
+    ? [labeled(/制定日は *(\d{4}) *年 *(\d+) *月 *(\d+) *日/), labeled(/改定日・適用日は *(\d{4}) *年 *(\d+) *月 *(\d+) *日/)]
+    : [labeled(/established on *([A-Z][a-z]+) (\d+), (\d{4})/), labeled(/was revised and takes effect on *([A-Z][a-z]+) (\d+), (\d{4})/)];
+  const valid = date => date && date[1] >= 1 && date[1] <= 12 && date[2] >= 1 && date[2] <= 31;
+  const [established, revised] = pair.every(valid) ? pair : dates.length === 2 && dates.every(valid) ? dates : [];
+  if (!version || !established || !revised) {
     throw new Error(pages[lang] + ': 版・制定日・改定日を読み取れません');
   }
-  const [established, revised] = dates.map(([y, m, d]) => y * 10000 + m * 100 + d);
-  return { version, established, revised };
+  return {
+    version,
+    established: established[0] * 10000 + established[1] * 100 + established[2],
+    revised: revised[0] * 10000 + revised[1] * 100 + revised[2],
+  };
 }
 
 function newerVersion(version, previous) {
