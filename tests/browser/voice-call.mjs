@@ -140,95 +140,112 @@ try {
   await admin.cmd('authLogin', { backend: 'fake' }).catch(() => {});
   await admin.cmd('completeSetup', { backend: 'fake' });
 
-  // Exercise the cloud composer against a host that rejects a second call before ready.
-  {
-    const { page, context } = await newPage();
-    await page.route(/\.mjs$/, route => {
-      const file = new URL(route.request().url()).pathname;
-      if (!/^\/[a-z0-9/-]+\.mjs$/.test(file) || /^\/(generated|vendor)\//.test(file)) return route.continue();
-      return route.fulfill({ path: path.join(ROOT, 'web', file), contentType: 'text/javascript' });
+  // 配信された画面から Plus の通信ポートまで通す。組織のホストはクラウド 1 台だけ。
+  function cloudWorker(enabled) {
+    self.calls = [];
+    self.sent = [];
+    self.commands = [];
+    const session = { id: 'existing', title: 'Cloud chat', backend: 'fake', updatedAt: Date.now() };
+    self.onmessage = ({ data, ports }) => {
+      if (data.type !== 'bind' || !data.requestsId) return;
+      const bus = ports[0];
+      bus.onmessage = ({ data: request, ports: [port] }) => {
+        const path = request.head.path;
+        if (request.type !== 'ws') return port.postMessage({ type: 'reset' });
+        let index = 0;
+        const frame = value => port.postMessage({ type: 'data', index: ++index, data: JSON.stringify(value) });
+        port.postMessage({ type: 'open' });
+        if (path === '/ws') {
+          self.disconnect = () => port.postMessage({ type: 'close' });
+          frame({ kind: 'ready', protocolVersion: 4, locale: 'ja', browserAccess: 'conversation',
+            voice: 1, ...(enabled && { cloudChatVoice: 1 }) });
+        }
+        port.onmessage = ({ data }) => {
+          if (data.type !== 'send' || typeof data.data !== 'string') return;
+          const msg = JSON.parse(data.data);
+          if (path === '/ws') {
+            self.commands.push(msg.args.op ?? msg.command);
+            if (msg.command === 'sendMessage') self.sent.push(msg.args);
+            const result = {
+              hostCapabilities: {}, listSessions: [session], loadSession: { ...session, session, messages: [], events: [] },
+              listMessages: [], sendMessage: {},
+            }[msg.command];
+            frame({ kind: 'response', id: msg.id, ok: Boolean(result), result });
+          } else if (path === '/voice-ws' && msg.t === 'hello') {
+            self.calls.push(msg.target);
+            if (self.error) {
+              frame({ t: 'error', code: self.error, fatal: true });
+              port.postMessage({ type: 'close' });
+            } else {
+              frame({ t: 'ready', rate: 24000 });
+              // 確定した言葉を送信前のまとめ待ちに保ち、切断時の扱いを確かめる。
+              frame({ t: 'busy', on: true });
+              frame({ t: 'final', utt: 1, text: '最後の言葉' });
+              self.endAudio = () => port.postMessage({ type: 'close' });
+            }
+          }
+        };
+      };
+      self.postMessage({ type: 'status', state: 'ready', workspace: 'team' });
+    };
+  }
+  for (const enabled of [false, true]) {
+    const page = await browser.newPage({ locale: 'ja', permissions: ['microphone'] });
+    lastPage = page;
+    const release = 'a'.repeat(64);
+    const startup = `/_app/releases/${release}/startup.json`;
+    const team = { id: '10000000-0000-0000-0000-000000000001', kind: 'organization', name: 'Team', role: 'member' };
+    const cloud = { id: 'cloud', kind: 'cloud', name: 'Cloud', status: 'ready' };
+    page.on('pageerror', e => { throw e; });
+    await page.route('**/?token=*', async route => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace('<head>', `<head><meta name="pleiad-plus-startup" content="${startup}">`);
+      await route.fulfill({ response, body });
     });
-    await page.evaluate(async () => {
-      const { createChatVoice } = await import('/composer/chat-voice.mjs');
-      const { createClientRuntime } = await import('/client-runtime.mjs');
-      const state = window.cloudVoice = { main: 'local', owner: 'local', opens: 0, settings: 0, sent: [], code: 'voice-capacity', screen: new AbortController() };
-      const plusHost = { status: { host: { id: 'cloud' } }, chatVoiceSignal: state.screen.signal };
-      const root = document.createElement('form');
-      const row = document.createElement('div');
-      root.id = 'cloud-composer';
-      root.append(row);
-      document.body.append(root);
-      const chat = createChatVoice({
-        sessions: [], captureSendSettings: () => ({ worktreePending: false }), messageRow: () => true,
-        conversationRequests: { accept: async args => state.sent.push(args) },
-        wrap: node => node, place: node => document.getElementById('thread').append(node),
-        whoLine: () => document.createElement('div'),
-        plusHost, runtime: createClientRuntime({ plusHost, isConnected: () => true }),
-        get current() { return state.session; },
-        mainHostId: () => state.main, sessionHost: () => state.owner, retiredHere: () => false,
-        conversationSupport: { invoke() { state.settings++; return Promise.resolve({}); } },
-        $: id => document.getElementById(id), thread: document.getElementById('thread'),
-        chatComposer: { voiceSlot: () => ({ root, row, below: row, before: null }) },
-        openChatVoiceSocket() {
-          state.opens++;
-          const socket = {
-            readyState: 1,
-            close() { socket.readyState = 3; socket.onclose({ code: 1000 }); },
-            send(data) {
-              if (typeof data !== 'string' || JSON.parse(data).t !== 'hello') return;
-              if (state.code) {
-                socket.onmessage({ data: JSON.stringify({ t: 'error', code: state.code, fatal: true }) });
-                if (state.code === 'voice-capacity') socket.close();
-                return;
-              }
-              socket.onmessage({ data: JSON.stringify({ t: 'ready', rate: 24000 }) });
-              setTimeout(() => {
-                socket.onmessage({ data: JSON.stringify({ t: 'final', utt: 1, text: '最後の言葉' }) });
-                if (state.disconnect) state.screen.abort();
-                socket.close();
-                state.finished++;
-              }, 0);
-            },
-          };
-          queueMicrotask(() => socket.onopen());
-          return socket;
-        },
-      });
-      state.finished = 0;
-      chat.initVoiceDelivery();
-      chat.initVoiceSender();
-      state.ui = chat.initVoice().voiceUi;
-      chat.mountVoice();
-      state.chat = chat;
-    });
-    const gated = await page.evaluate(() => {
-      const state = window.cloudVoice;
-      const entry = state.chat.callEntry();
-      state.main = 'pc';
-      entry.onClick();
-      state.ui.sync();
-      return !state.chat.callEntry() && !state.ui.callLink() && !state.opens && !state.settings;
-    });
-    check(gated, '新規の送信先が PC なら開始せず、設定もチャンネル用の接続も求めない');
-    await page.evaluate(() => Object.assign(window.cloudVoice, { main: 'local', session: 'existing', owner: 'pc' }).ui.sync());
-    check(await page.evaluate(() => !window.cloudVoice.chat.callEntry()), '既存の PC の会話ではクラウドの通話を隠す');
-    await page.evaluate(() => Object.assign(window.cloudVoice, { owner: 'local' }).ui.sync());
-    await page.evaluate(() => window.cloudVoice.chat.callEntry().onClick());
-    await page.getByText(UI_JA.voice.note.capacity).waitFor({ state: 'visible' });
-    check(await page.evaluate(() => window.cloudVoice.opens === 1 && !window.cloudVoice.ui.active), '上限の理由を残して通話だけ終了する');
-    await page.evaluate(() => Object.assign(window.cloudVoice, { code: 'daily-limit' }).chat.callEntry().onClick());
-    const note = page.locator('#cloud-composer .vc-note.show');
-    await note.getByText(UI_JA.voice.note.dailyLimit).waitFor();
-    check(!await note.getByRole('button', { name: '設定を開く' }).count(), 'クラウドの 1 日の上限には設定ボタンを出さない');
-    for (const disconnect of [false, true]) {
-      await page.evaluate(disconnect => Object.assign(window.cloudVoice, { code: null, disconnect }).chat.callEntry().onClick(), disconnect);
-      await page.waitForFunction(n => window.cloudVoice.finished === n, disconnect ? 2 : 1);
-      const sent = await page.evaluate(() => window.cloudVoice.sent);
-      check(sent.length === 1 && sent[0].sessionId === 'existing' && sent[0].prompt === '最後の言葉' &&
-        (await note.innerText()).includes(UI_JA.voice.note.link),
-      disconnect ? '画面も切れたら送信せず、送信失敗も出さない' : '音声だけ切れたらまとめ待ちの発言を今の会話へ送る');
+    await page.route('**' + startup, route => route.fulfill({ json: { release, api: { browser: 1 } } }));
+    await page.route('**/session', route => route.fulfill({ json: {
+      accountId: 'fixture', csrf: 'fixture', appApi: { browser: 1 }, tenants: [team], cloudEnabled: true,
+    } }));
+    await page.route('**/session/hosts?*', route => route.fulfill({ json: { hosts: [cloud] } }));
+    await page.route('**/session/cloud-host/*', route => route.fulfill({ json: {
+      state: 'running', relayHostId: cloud.id, relayHostKey: 'fixture', generation: 1,
+      origin: 'https://cloud.example.test', relayUrl: 'wss://relay.example.test/v1/device',
+    } }));
+    await page.route('**/browser-worker.mjs', route => route.fulfill({
+      contentType: 'text/javascript', body: `(${cloudWorker})(${enabled})`,
+    }));
+    const connected = page.waitForEvent('worker', worker => worker.url().endsWith('/browser-worker.mjs'));
+    await page.goto(URL_);
+    const host = await connected;
+    await until(() => host.evaluate(() => self.commands.includes('listMessages')), 'cloud conversation');
+    const button = page.locator(CHAT_CALL);
+    if (!enabled) {
+      check(!await button.isVisible(), 'クラウドが voice だけを通知したら通話を隠す');
+    } else {
+      const note = page.locator('#composer .vc-note.show');
+      await host.evaluate(() => { self.error = 'voice-capacity'; });
+      await button.click();
+      await note.getByText(UI_JA.voice.note.capacity).waitFor();
+      check(await host.evaluate(() => self.calls.length === 1 && self.calls[0].sessionId === 'existing'),
+        '組織の通話ボタンからクラウドの /voice-ws を開き、上限の理由を残す');
+      await host.evaluate(() => { self.error = 'daily-limit'; });
+      await button.click();
+      await note.getByText(UI_JA.voice.note.dailyLimit).waitFor();
+      check(!await note.getByRole('button', { name: '設定を開く' }).count(), 'クラウドの 1 日の上限には設定ボタンを出さない');
+      await host.evaluate(() => { self.error = null; });
+      for (const screen of [false, true]) {
+        await button.click();
+        await page.locator('.vc-live').getByText('最後の言葉').first().waitFor();
+        await host.evaluate(screen => screen ? self.disconnect() : self.endAudio(), screen);
+        await note.getByText(UI_JA.voice.note.link).waitFor();
+        if (!screen) await until(() => host.evaluate(() => self.sent.length), 'cloud send', 3000);
+        const sent = await host.evaluate(() => self.sent);
+        check(sent.length === 1 && sent[0].sessionId === 'existing' && sent[0].prompt === '最後の言葉',
+          screen ? '画面も切れたら送信せず、送信失敗も出さない' : '音声だけ切れたらまとめ待ちの発言を今の会話へ送る');
+      }
+      check(await host.evaluate(() => !self.commands.includes('voice.status')), '一般メンバーに通話設定を要求しない');
     }
-    await context.close();
+    await page.close();
   }
 
   // ===== Chats の会話 =====
