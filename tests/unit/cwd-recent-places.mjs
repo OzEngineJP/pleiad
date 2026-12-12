@@ -6,12 +6,10 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import vm from "node:vm";
-import { startServer, ROOT } from "../lib/server.mjs";
+import { startServer } from "../lib/server.mjs";
 import { open, sleep } from "../lib/ws-client.mjs";
-import { HIDDEN_BOT_KINDS } from "../../core/channels/types.mjs";
-import { cutFunction } from "../lib/cut-source.mjs";
-import { validContextLimit } from "../../core/compaction-settings.mjs";
+import { createClientAgents } from "../../web/client-agents.mjs";
+import { relTime } from "../../web/dom.mjs";
 
 export const name = "cwd-recent-places";
 export const title = "最近の場所の候補: Pleiadで使った実在フォルダーのみ・委譲やネイティブ一覧や消えた場所を除外";
@@ -19,19 +17,8 @@ export const title = "最近の場所の候補: Pleiadで使った実在フォ�
 const prompt = (name, args) => "ply:" + JSON.stringify({ name, arguments: args });
 
 export default async function (t) {
-  // =========================================================================
-  // 1. web/client-agents.mjs の cwdOptions() の単体テスト (vm 実行。入口の分割で client.mjs から移った)
-  // =========================================================================
-  const agentsSource = (await fs.readFile(new URL("../../web/client-agents.mjs", import.meta.url), "utf8")).replaceAll("\r\n", "\n");
-  const funcCode = cutFunction(agentsSource, "cwdOptions");
-  if (!funcCode) throw new Error("client-agents.mjs に cwdOptions が無い");
-
   const state = { sessions: [] };
-  const context = vm.createContext({
-    sessions: () => state.sessions,
-    relTime: (ms) => `${ms}ms ago`,
-  });
-  vm.runInContext(funcCode, context);
+  const context = createClientAgents({ sessions: () => state.sessions, sessionStore: {} });
 
   // 1-1. 空の一覧
   t.ok("セッションが無ければ候補は空", context.cwdOptions().length === 0);
@@ -58,7 +45,7 @@ export default async function (t) {
     options[1]?.value === "/path/to/projectB" && options[1]?.time === 2000,
     JSON.stringify(options));
   t.ok("候補に hint と time が含まれる",
-    options[0]?.hint === "2500ms ago" && typeof options[0]?.time === "number");
+    options[0]?.hint === relTime(2500) && typeof options[0]?.time === "number");
 
   // 1-3. 12件上限の確認
   state.sessions = Array.from({ length: 20 }, (_, i) => ({
@@ -71,42 +58,6 @@ export default async function (t) {
   t.ok("候補の上限は12件", limitedOptions.length === 12);
   t.ok("最新の12件が降順で並ぶ",
     limitedOptions[0].value === "/path/to/place-19" && limitedOptions[11].value === "/path/to/place-8");
-
-  // =========================================================================
-  // 2. core/server.mjs の sessionRow() 単体検証
-  // =========================================================================
-  const serverSource = (await fs.readFile(new URL("../../core/server.mjs", import.meta.url), "utf8")).replaceAll("\r\n", "\n");
-  const rowStart = serverSource.indexOf("function sessionRow(");
-  if (rowStart < 0) throw new Error("server.mjs に sessionRow が無い");
-  const rowCode = serverSource.slice(rowStart, serverSource.indexOf("\n}", rowStart) + 2);
-
-  const rowCtx = vm.createContext({
-    compactionScheduler: { get: () => null },
-    interruptedOf: () => null,
-    agentLocaleOf: () => null,
-    toMs: (v) => (typeof v === "number" ? v : null),
-    HIDDEN_BOT_KINDS,
-    validContextLimit,
-  });
-  vm.runInContext(rowCode, rowCtx);
-
-  const fakeBackend = { id: "fake", capabilities: {} };
-  // A. sidecar に cwd があり、delegation がない（ユーザーの通常の会話）
-  const normalRow = rowCtx.sessionRow(fakeBackend, null, { id: "t1", cwd: "/user/dir" });
-  t.ok("sessionRow: ユーザーの会話は place に cwd が入る", normalRow.place === "/user/dir" && normalRow.cwd === "/user/dir");
-
-  // B. sidecar に delegation がある（委譲の子会話）
-  const delRow = rowCtx.sessionRow(fakeBackend, null, { id: "t2", cwd: "/worktree/dir", delegation: { parentSessionId: "t1" } });
-  t.ok("sessionRow: 委譲の子会話は place が null", delRow.place === null && delRow.cwd === "/worktree/dir");
-
-  // C. sidecar に cwd がない（ネイティブのみの会話）
-  const nativeOnlyRow = rowCtx.sessionRow(fakeBackend, { sessionId: "t3", cwd: "/cli/dir" }, { id: "t3" });
-  t.ok("sessionRow: sidecar に cwd がない会話は place が null", nativeOnlyRow.place === null && nativeOnlyRow.cwd === "/cli/dir");
-
-  // D. 夜の整理・心拍の隠れた会話（作業場所はホーム）
-  const hiddenRows = ["learner", "pulse"].map((kind) => rowCtx.sessionRow(fakeBackend, null, { id: `t-${kind}`, cwd: "/home/user", bot: { botId: "b_x", kind } }));
-  const threadRow = rowCtx.sessionRow(fakeBackend, null, { id: "t-thread", cwd: "/bot/folder", bot: { botId: "b_x", kind: "thread", channelId: "c_1", threadId: "p_1" } });
-  t.ok("sessionRow: 隠れた会話（learner・pulse）は place が null。スレッドの bot の会話はそのまま", hiddenRows.every((r) => r.place === null && r.cwd === "/home/user") && threadRow.place === "/bot/folder");
 
   // =========================================================================
   // 3. サーバー統合テスト (startServer 経由)
@@ -125,6 +76,10 @@ export default async function (t) {
 
   // サーバー起動前にシードデータを配置
   const seedSessions = {
+    ...Object.fromEntries(["learner", "pulse", "thread"].map(kind => [kind, {
+      backend: "fake", cwd: existingDirB, createdAt: 1000, lastModified: 1000,
+      bot: { botId: "b_x", kind, channelId: "c_1", threadId: "p_1" },
+    }])),
     "sess-seeded-delegated": {
       backend: "fake",
       cwd: existingDirB,
@@ -163,6 +118,8 @@ export default async function (t) {
     const sessA = await c.cmd("newSession", { backend: "fake", cwd: existingDirA });
 
     let list = await c.cmd("listSessions");
+    const place = kind => list.find(row => row.id === kind)?.place;
+    t.ok("隠れた会話は候補に出さず、スレッドは残す", place("learner") === null && place("pulse") === null && place("thread") === existingDirB);
     const rowA = list.find((s) => s.id === sessA.sessionId);
     t.ok("実在するフォルダーの会話は place にそのパスが入る", rowA?.place === existingDirA, `place=${rowA?.place}`);
     t.ok("実在するフォルダーの会話は cwd にもそのパスが入る", rowA?.cwd === existingDirA, `cwd=${rowA?.cwd}`);

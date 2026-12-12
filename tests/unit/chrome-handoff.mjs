@@ -1,10 +1,11 @@
-// Chrome の操作待ちの台帳（core/chrome/handoff.mjs）。偽の askPermission・接続・第 6 段の control で、サーバーも Chrome も立てない。
+// Chrome の操作待ちの台帳とサーバーの承認。実際の Chrome は起動しない。
 //   - connect は 1 会話に 1 枚（ターンが走っている間だけ。ターンの外の接続では出さない）。状態の変化は update で届く。つながったら決着する
 //   - ask は開いている依頼があれば新しく出さない。接続が無ければ接続の案内に読み替える。一時停止中（第 6 段の paused）なら「あなたが操作中」から
 //   - 端末・映像から人が持ったタブ（useHolders）でも「あなたが操作中」になり、全部 AI に戻ったら決着する
 //   - wait は sliceMs で waiting（カードは残る）、signal で aborted。ターンの中で誰にも返していない答えは次の wait が返し、ターンの終わりで捨てる
 //   - ターンの外で戻した・つながった → 「続けてください」が 1 回だけ。busy・断った・中断のときは送らない
-import { readFileSync } from 'node:fs';
+import { agentT } from '../../core/i18n.mjs';
+import { withServer } from '../lib/group-5/server.mjs';
 import { createChromeHandoffs, continuationMessageId, handoffTitleLine, HANDOFF_REASONS } from '../../core/chrome/handoff.mjs';
 import { handToUserResult } from '../../core/browser-bridge.mjs';
 
@@ -410,18 +411,16 @@ export default async function (t) {
     d.handoffs.close();
   }
 
-  // ---- 配線（server.mjs）
-  {
-    const server = readFileSync(new URL('../../core/server.mjs', import.meta.url), 'utf8');
-    t.ok('server: 端末へ中継する Chrome の操作待ちの便りに chromeWait の印を載せる', /\.\.\.\(browserHandoff \? \{ chromeWait: chromeWaitOf\(cards\[0\]\.payload\.browserHandoff \?\? browserHandoff\) \} : \{\}\)/.test(server));
-    t.ok('server: 手元のカードが変わるたびに、端末へ中継したカードも更新する（relayUpdate）', /remoteRelay\?\.update\(chromeWaitOf\(cards\[0\]\.payload\.browserHandoff\)\)/.test(server));
-    t.ok('server: 受信箱の行は Chrome の操作待ちを chrome として開く', /chrome: Boolean\(payload\.browserHandoff \|\| payload\.chromeWait\)/.test(server));
-    t.ok('server: 端末の人の答え（relay の answer）も、Chrome の操作待ちへの「許可」は HANDOFF_ONLY で断る', /if \(browserHandoff && allow === true\) return 'HANDOFF_ONLY';/.test(server));
-    t.ok('server: 端末の「断る」は chromeSkipped の印で子へ返る', /!allow && browserHandoff \? \{ messageKey: 'chromeSkipped' \}/.test(server));
-    t.ok('server: 端末へ中継する chromeWait の message は切らない（400 字の上限を置かない）', /message: typeof bh\?\.message === 'string' \? bh\.message : null/.test(server));
-    t.ok('server: カードの題は handoffTitleLine（最初の 1 行・80 字まで）で作る', /browserHandoff', \{ message: handoffTitleLine\(message\) \}/.test(server));
-    t.ok('server: 端末のカード（remoteCards.open）へ chromeWait を渡す', /\.\.\.\(c\.chromeWait \? \{ chromeWait: c\.chromeWait \} : \{\}\)/.test(server));
-    t.ok('server: 一般の「許可」では Chrome の操作待ちを進めない（allow:true は HANDOFF_ONLY で断る）', /browserHandoff && allow === true\) return reply\(false, t\('approval\.browserHandoffAllow'\), 'HANDOFF_ONLY'\)/.test(server));
-    t.ok('server: ターンの始まり・終わりで turnChanged、会話の削除で forget', /chromeHandoffs\?\.turnChanged\([^)]*true\)/.test(server) && /chromeHandoffs\?\.turnChanged\([^)]*false\)/.test(server) && /chromeHandoffs\?\.forget\(/.test(server));
-  }
+  await withServer(async (client, run) => {
+    const { sessionId } = await client.cmd('newSession', { backend: 'fake', cwd: process.cwd() });
+    const { id, wait } = await run('open', sessionId);
+    t.ok('端末への中継でも案内の全文を保持する', wait.message === 'x'.repeat(500));
+    t.ok('変更を端末にも中継する', (await run('update')).state === 'permission');
+    t.ok('端末の通常の許可も受けない', await run('allow') === 'HANDOFF_ONLY');
+    const failed = await client.cmd('resolvePermission', { id, allow: true }).catch(e => e);
+    t.ok('通常の許可では進めず、更新後のカードが残る', failed?.code === 'HANDOFF_ONLY'
+      && client.waitingCards.some(c => c.id === id && c.browserHandoff?.state === 'permission'));
+    const answer = await run('answer');
+    t.ok('断ると Chrome を使わずに続ける', !answer.allow && answer.message === agentT('ja', 'approval.chromeSkipped'));
+  });
 }

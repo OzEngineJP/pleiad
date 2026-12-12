@@ -16433,4 +16433,5 @@ await botHost.start();
 // 前の版の「Claude・Codex だけ」（当時の全部）を今の全部へ広げる（一度だけ）
 await migratePlyInstructionAgents().catch(err => console.error('  Pleiad の指示の移行に失敗:', String(err?.message ?? err)));
 
+export { askPermission, remoteAgentPort, steerNotice, claudeAccounts, claudeAccountConnectors };
 export { runTurn, prepareTurn, beginTurn, launchTurn, driveTurn, releaseTurn, endTurn, restoreTurn, adoptTurn };

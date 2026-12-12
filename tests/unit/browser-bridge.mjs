@@ -7,6 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import assert from 'node:assert/strict';
+import { CodexRpc } from '../../core/backends/codex-rpc.mjs';
+import { claudeServers } from '../lib/group-5/claude.mjs';
+import { createCodexBackend } from '../../core/backends/codex.mjs';
+import { AGY_WAIT_SLICE_MS } from '../../core/backends/computer-delivery.mjs';
 import { spawn } from 'node:child_process';
 import { createBrowserBridge, browserTools, BROWSER_SERVER, BROWSER_WAIT_SLICE_MS } from '../../core/browser-bridge.mjs';
 import { relayMcpServers } from '../../core/backends/antigravity-context.mjs';
@@ -232,12 +236,27 @@ export default async function (t) {
 
   // ===== hand_to_user の待ちの長さ: バックエンドごとの MCP の上限 =====
   {
-    const src = async f => fs.readFile(path.join(ROOT, 'core/backends', f), 'utf8');
-    const [claude, codex] = [await src('claude.mjs'), await src('codex.mjs')];
+    const browserRuntime = { url: 'http://127.0.0.1:1/browser', headers: {} };
+    const { servers } = await claudeServers({ browserRuntime });
+    let config, handlers;
+    const attach = (_, h) => { handlers = h; return () => {}; };
+    const { backend } = createCodexBackend({ rpc: Object.assign(new CodexRpc(), {
+      attach, claimOrphan: h => attach(null, h),
+      async request(method, params) {
+        if (method === 'thread/start') {
+          config = params.config;
+          return { thread: { id: 'fixture' } };
+        }
+        if (method === 'mcpServerStatus/list') return { data: [{ name: BROWSER_SERVER, tools: {} }] };
+        if (method !== 'turn/start') throw new Error(method);
+        queueMicrotask(() => handlers.onNotification('turn/completed', { turn: { id: 't', status: 'completed' } }));
+        return { turn: { id: 't' } };
+      },
+    }) });
+    await backend.runTurn({ prompt: 'fixture', cwd: process.cwd(), mode: 'default', locale: 'ja', emit() {}, browserRuntime });
     t.ok('待ちの 1 回分（600 秒）は MCP の上限（660 秒）より短い', BROWSER_WAIT_SLICE_MS === 600_000 && COMPUTER_CALL_TIMEOUT_SEC === 660 && BROWSER_WAIT_SLICE_MS < COMPUTER_CALL_TIMEOUT_SEC * 1000);
-    t.ok('Claude: pleiad_browser の MCP の timeout は 660 秒', /\[BROWSER_SERVER\]: \{[^}]*timeout: COMPUTER_CALL_TIMEOUT_SEC \* 1000/.test(claude));
-    t.ok('Codex: pleiad_browser の tool_timeout_sec は 660 秒', /mcp_servers\.\$\{BROWSER_SERVER\}`\]: \{[^}]*tool_timeout_sec: COMPUTER_CALL_TIMEOUT_SEC/.test(codex));
-    // agy の印（agent-marks.mjs）と橋（computer-delivery.mjs）は、同じ値（computer-timing.mjs）を使う（印の中身は宣言そのものなので見ない）
-    t.ok('agy: 3 分で切られるので 150 秒ごとに分けて返す', /AGY_WAIT_SLICE_MS = 150[_]?000/.test(await src('computer-timing.mjs')));
+    t.ok('Claude はブラウザーの上限をミリ秒で渡す', servers[BROWSER_SERVER]?.timeout === 660_000);
+    t.ok('Codex はブラウザーの上限を秒で渡す', config['mcp_servers.' + BROWSER_SERVER]?.tool_timeout_sec === 660);
+    t.ok('Antigravity は 150 秒ごとに返す', AGY_WAIT_SLICE_MS === 150_000);
   }
 }

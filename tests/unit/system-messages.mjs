@@ -5,7 +5,8 @@ import { classifySystemMessages, stripInjectedContext, parseTeammate, splitInter
 import { interruptionNote } from "../../core/interrupt-stops.mjs";
 import { transcriptSystemMarks, transcriptToMessages } from "../../core/backends/claude-normalize.mjs";
 import { attachCompactSummaries } from "../../core/compaction-history.mjs";
-import fs from "node:fs/promises";
+import { backend, setClaudeSdkForTest } from '../../core/backends/claude.mjs';
+import { withServer } from '../lib/group-5/server.mjs';
 
 export const name = "system-messages";
 export const title = "システム側のメッセージを見分けて、発言の吹き出しにしない";
@@ -198,18 +199,29 @@ export default async function (t) {
     t.ok("何度かけても同じ", JSON.stringify(splitInterruptionNotes(out)) === JSON.stringify(out));
     t.ok("文の途中の印は切り分けない（人が貼った文）", splitInterruptionNotes([u("n3", "見て: " + ja.text)])[0].role === "user");
   }
-  // ---- 画面に出ない修正（ソースの形で見る。SDK も LLM も呼ばない）
   {
-    const claude = await fs.readFile(new URL("../../core/backends/claude.mjs", import.meta.url), "utf8");
-    // 題は内部呼出し（internalTurn）を通る。会話を残さず、道具・設定・MCP も渡さないことを実際のブロックで見る
-    const internal = claude.slice(claude.indexOf("async internalTurn("), claude.indexOf("async internalTurn(") + 4000);
-    t.ok("題の内部呼出しは会話として残さず（persistSession: false）、道具・設定・MCP を渡さない",
-      /persistSession:\s*false/.test(internal) && /tools:\s*\[\]/.test(internal) && /allowedTools:\s*\[\]/.test(internal)
-      && /settingSources:\s*\[\]/.test(internal) && /strictMcpConfig:\s*true/.test(internal) && /mcpServers:\s*\{\}/.test(internal));
-    const server = await fs.readFile(new URL("../../core/server.mjs", import.meta.url), "utf8");
-    t.ok("題はサーバーの共通内部呼出し（kind: title）を通り、指示は backend.titlePrompt を await する",
-      /kind:\s*'title'/.test(server) && /await backend\.titlePrompt\(/.test(server));
-    t.ok("完了通知のライブのイベントは本文を載せる", /emit\(\{ type: 'taskNotice', text: /.test(server));
+    let options;
+    const restore = setClaudeSdkForTest({
+      executable: () => 'fake',
+      resolveSettings: async () => ({ sources: [], effective: { disableAllHooks: true } }),
+      async *query(args) {
+        options = args.options;
+        yield { type: 'assistant', message: { content: [{ type: 'text', text: '題' }] } };
+        yield { type: 'result' };
+      },
+    });
+    try {
+      const title = await backend.suggestTitle({ transcript: 'fixture', locale: 'ja' });
+      t.ok('題の生成は会話を保存せずツールも設定も渡さない', title === '題' && options.persistSession === false
+        && options.tools.length === 0 && options.allowedTools.length === 0 && options.settingSources.length === 0
+        && options.strictMcpConfig && Object.keys(options.mcpServers).length === 0);
+    } finally { restore(); }
+    await withServer(async (client, run) => {
+      const { sessionId } = await client.cmd('newSession', { backend: 'fake', cwd: process.cwd() });
+      await run('notice', sessionId);
+      const event = await client.waitFor(e => e.type === 'taskNotice' && e.sessionId === sessionId, { ms: 5000 });
+      t.ok('完了通知のライブイベントは本文を載せる', event.text === 'completed fixture');
+    });
   }
 
   // ---- 安全装置のモデルの切り替え（承認済み 2026-11-13）: 切り替えた所に行を入れ、続く返答に替わった先を付ける
