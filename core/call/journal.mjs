@@ -103,6 +103,13 @@ export function createCallJournal({ db, writeNotice, policy, t, canRead, channel
       table.save([put(s)]);
     },
 
+    markGap({ callId }) {
+      return serial(callId, () => {
+        const s = get(callId);
+        if (s?.keep && s.status === 'active' && !s.incomplete) table.save([put({ ...s, incomplete: true })]);
+      });
+    },
+
     appendFinal({ callId, row }) {
       return serial(callId, async () => {
         const current = get(callId);

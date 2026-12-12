@@ -213,7 +213,7 @@ export function createCallRooms({ send, max = CALL_MAX, seatMs = SEAT_MS, renewM
 // begin の完了後に start を通知する。着信の確定は席の確保と同じ同期処理で行う。
 export function createCallRoomsV2({
   canRead, begin, send, onChange, accept = () => { throw new CallError('CALL_RING_CLOSED'); },
-  guestRoom = () => null, revokeGuest = () => {}, live = () => ({}),
+  guestRoom = () => null, revokeGuest = () => {}, live = () => ({}), onSeats = () => {},
   hostInstance = randomUUID(), now = Date.now,
   setTimer = (fn, ms) => setTimeout(fn, ms).unref(), clearTimer = clearTimeout,
 }) {
@@ -244,7 +244,8 @@ export function createCallRoomsV2({
 
   function broadcast(r, event) {
     const change = { ...event, seq: ++r.seq };
-    for (const peer of r.peers.values()) deliver(r, peer, change);
+    const at = now();
+    for (const peer of r.peers.values()) if (peer.deadline > at) deliver(r, peer, change);
   }
 
   function remove(p, reason) {
@@ -262,6 +263,7 @@ export function createCallRoomsV2({
     broadcast(r, event);
     if (reason === 'expired' || reason === 'removed') deliver(r, p, { ...event, seq: r.seq });
     if (p.guestRef) revokeGuest(p.guestRef);
+    onSeats(r.callId, [...r.peers.keys()], { peer: p.id, reason });
     notify(r, 'leave', person(p));
     if (!r.peers.size) {
       rooms.delete(key(r.room));
@@ -331,6 +333,7 @@ export function createCallRoomsV2({
       notify(r, 'share', { ...person(p), on: true });
     }
     broadcast(r, { signal: 'joined', peer: p.view });
+    onSeats(r.callId, [...r.peers.keys()]);
   }
 
   async function run(op, actor, raw, ice = null) {
@@ -422,8 +425,27 @@ export function createCallRoomsV2({
     throw new CallError('INVALID');
   }
 
+  // 音声の接続は席を延長しない。照合中の退出・同じ接続での入り直しも区別する。
+  async function voiceSeat(actor, { peer, callId, room, guestRef }) {
+    const p = byConn.get(peer);
+    if (!authenticated(actor) || !p || actor.uid !== p.uid || p.session.callId !== callId
+        || actor.workspaceId !== p.session.workspaceId || guestRef !== p.guestRef
+        || (!guestRef && key(room) !== key(p.session.room))) return null;
+    const valid = () => byConn.get(peer) === p && p.deadline > now() && actor.connected?.() !== false;
+    if (!valid()) return null;
+    const allowed = guestRef ? guestRoom(actor, guestRef, callId) : await canRead(actor, room);
+    if (!allowed || !valid()) return null;
+    return { valid, person: p.view, startedAt: p.session.startedAt };
+  }
+
+  function publish(callId, event) {
+    for (const r of rooms.values()) if (r.callId === callId) return broadcast(r, event);
+  }
+
   return {
-    run, hostInstance,
+    run, hostInstance, voiceSeat,
+    publishRow: ({ callId, row }) => publish(callId, { signal: 'transcript', row }),
+    publishTranscription: ({ callId, transcription }) => publish(callId, { signal: 'transcription', transcription }),
     disconnect(id) { const p = byConn.get(id); return !!p && remove(p, 'closed'); },
     removeUser(channelId, uid) {
       const p = byUser.get(uid);

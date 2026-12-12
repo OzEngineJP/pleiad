@@ -22,6 +22,7 @@
 // 画面共有の始まり・終わりは、共有した人の身分で印の投稿にする（スレッドがあるときだけ。録画はしない）。
 // 部屋が終わると、スレッドがあれば onEnded（core/call/records.mjs）で終わりの行と控えを残す（入った人の PC のページの元）。
 import { createTranscriber } from './stt.mjs';
+import { VoiceHello } from '../call/contract.mjs';
 import { createReplyReader } from './reply-reader.mjs';
 import { createSpeaker } from './speaker.mjs';
 import { createTtsClient, TTS_SAMPLE_RATE } from './tts.mjs';
@@ -78,7 +79,7 @@ export function tagBotNames(text, names) {
  * @param {Map<object, object>} d.sockets  host.mjs の接続の表（キーの変更で切るため。member を入れる）
  * @param {() => Promise<{ id: string, name: string }[]>} d.listBots  ホストの bot の一覧（オーナーの権限。話した人の身分を通さない）
  */
-export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getPrefs, uiLang, phrases, usage, sockets, listBots, onEnded = null, log = () => {}, now = Date.now, clients = {} }) {
+export function createCallVoice({ transcript = null, rooms, getEndpoint, identityOf, configOf, getPrefs, uiLang, phrases, usage, sockets, listBots, onEnded = null, log = () => {}, now = Date.now, clients = {} }) {
   /** channelId → 部屋の声 */
   const voices = new Map();
 
@@ -214,6 +215,72 @@ export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getP
     };
   }
 
+  // v2 のホストでは最初の hello から別経路。鍵の選択・投稿・読み上げに入らない。
+  function connectTranscript(ws, actor) {
+    let input, hello = false, muted = false, closed = false;
+    const session = {
+      close() {
+        if (closed) return;
+        closed = true;
+        sockets.delete(session);
+        input?.abort();
+        close(ws);
+      },
+    };
+    function reject(code) {
+      sendJson(ws, { t: 'error', code, fatal: true });
+      session.close();
+    }
+    async function prepare() {
+      const prefs = await getPrefs();
+      const language = languageOf(normalizeVoiceSettings(prefs.voice), uiLang());
+      return emit => {
+        const client = clients.stt;
+        if (!client.begin) emit({ type: 'status', status: 'ready' });
+        return createTranscriber({ client, language, cut: NOTES_CUT, now, emit });
+      };
+    }
+    async function setup(target) {
+      const connection = { ...actor, connected: () => !closed && actor.connected?.() !== false };
+      input = await transcript.open(connection, target, prepare, () => {
+        sendJson(ws, { t: 'end' });
+        session.close();
+      });
+      if (closed) return input?.abort();
+      if (!input) return reject('CALL_NOT_JOINED');
+      sendJson(ws, { t: 'ready', rate: TTS_SAMPLE_RATE, streamId: input.streamId });
+    }
+    sockets.set(session, ws);
+    ws.on('message', (data, binary) => {
+      if (closed) return;
+      if (binary) {
+        if (!hello) return reject('INVALID');
+        if (!muted) input?.push(new Uint8Array(data.buffer, data.byteOffset, data.length));
+        return;
+      }
+      if (data.length > MAX_JSON_BYTES) return reject('INVALID');
+      let msg;
+      try { msg = JSON.parse(data.toString()); } catch { return reject('INVALID'); }
+      if (!hello) {
+        const parsed = VoiceHello.safeParse(msg);
+        if (!parsed.success) return reject(msg?.t === 'hello' && msg.target?.version !== 2 ? 'CALL_UPDATE_REQUIRED' : 'INVALID');
+        hello = true;
+        setup(parsed.data.target).catch(() => reject('INVALID'));
+      } else if (msg?.t === 'mute') {
+        muted = msg.on === true;
+        if (muted) input?.mute();
+      }
+    });
+    ws.on('close', code => {
+      if (closed) return;
+      closed = true;
+      sockets.delete(session);
+      if (code === 1000) input?.finish();
+      else input?.abort();
+    });
+    ws.on('error', () => session.close());
+  }
+
   async function setup(member, target) {
     const channelId = typeof target?.channelId === 'string' ? target.channelId : '';
     const peer = typeof target?.peer === 'string' ? target.peer : '';
@@ -259,7 +326,9 @@ export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getP
     *watchers() { for (const v of voices.values()) if (v.threadId && v.members.size) yield v; },
 
     /** /voice-ws?mode=call の接続。uid はホストが接続から決めた人、invoke はその人の身分で操作を呼ぶ口 */
-    connect(ws, { uid = null, invoke = null, workspace } = {}) {
+    connect(ws, connection = {}) {
+      if (transcript) return connectTranscript(ws, connection);
+      const { uid = null, invoke = null, workspace } = connection;
       const member = {
         ws, uid, invoke, workspace, target: null, channelId: null, peer: null, stt: null,
         started: false, closed: false, muted: false, spkMuted: false, endpointIdentity: null,
@@ -302,6 +371,7 @@ export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getP
 
     /** 部屋の出来事（core/call/room.mjs の onChange）。出た人の声の接続を閉じ、部屋が終われば次の通話は新しいスレッド。共有は印の投稿 */
     onRoomChange(change) {
+      if (transcript) return;
       const v = voices.get(change?.channelId);
       if (!v) return;
       if (change.type === 'leave') {
