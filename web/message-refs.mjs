@@ -93,11 +93,12 @@ export function configureMessageRefs(next) {
 // ---------------------------------------------------------------- リンク
 
 /**
- * 発言へのリンク。手元の Pleiad でなければ null（ほかの PC の会話・Plus の中継の先）。
- * @param {{ sessionId: string, uuid?: string|null } | { channelId: string, threadId?: string|null, postId?: string|null }} target
+ * 発言へのリンク。手元の Pleiad でなければ null（ほかの PC の会話・Plus の中継の先）。hostId を持つ先は、そのホストを示すリンクを作る。
+ * @param {{ sessionId: string, uuid?: string|null, hostId?: string|null } | { channelId: string, threadId?: string|null, postId?: string|null, hostId?: string|null }} target
  */
 export function messageLink(target, loc = globalThis.location) {
-  if (!loc || !ports.local(target)) return null;
+  const addressed = typeof target?.hostId === 'string' && Boolean(target.hostId);
+  if (!loc || (!addressed && !ports.local(target))) return null;
   return buildMessageLink(target, loc, ports.workspace());
 }
 
@@ -154,8 +155,9 @@ export function openMessageRef(ref, from = null) {
     return true;
   }
   if (!ports.navigate) return false;
-  if (ref.sessionId) ports.navigate({ sessionId: ref.sessionId, ...(ref.uuid ? { uuid: ref.uuid } : {}) });
-  else ports.navigate({ channelId: ref.channelId, ...(ref.threadId ? { threadId: ref.threadId } : {}), ...(ref.postId ? { postId: ref.postId } : {}) });
+  const host = ref.hostId ? { hostId: ref.hostId } : {};
+  if (ref.sessionId) ports.navigate({ sessionId: ref.sessionId, ...(ref.uuid ? { uuid: ref.uuid } : {}), ...host });
+  else ports.navigate({ channelId: ref.channelId, ...(ref.threadId ? { threadId: ref.threadId } : {}), ...(ref.postId ? { postId: ref.postId } : {}), ...host });
   return true;
 }
 
