@@ -33,7 +33,7 @@ import { MAX_RESULT_CHARS, cutText } from "./shared.mjs";
 import { COMPUTER_CALL_TIMEOUT_SEC, codexComputerConfig, codexComputerName, computerFailed, computerPrompt, computerResult, computerToolInput, mcpText } from "./computer-delivery.mjs";
 import { readTurnRejections, rolloutPathOf, rolloutSize } from "./codex-rejections.mjs";
 import { readThread, readThreadTail } from "./codex-history.mjs";
-import { listThreadsOfKinds, createThreadListMemo, codexSessionsStamp } from './codex-list.mjs';
+import { unknownField, listThreadsOfKinds, createThreadListMemo, codexSessionsStamp } from './codex-list.mjs';
 import { createCodexOrigins } from '../external-origin.mjs';
 import { BROWSER_SERVER } from "../browser-bridge.mjs";
 import { CONTROL_SERVER } from "../ops/surfaces/mcp.mjs";
@@ -900,10 +900,6 @@ function listChildren(parent) {
   listCache.set(parent, { at: Date.now(), promise });
   return promise;
 }
-
-/** パラメータを知らない版の撥ね方。-32602 か、-32600 + unknown field */
-const unknownField = (err) =>
-  err?.code === -32602 || (err?.code === -32600 && /unknown field/i.test(String(err?.message ?? "")));
 
 /**
  * thread/resume・thread/fork は、既定では会話の中身（turns）も 1 行で返す。画像の多い会話は保持役の 1 行の上限（16 MiB）を超えて捨てられ、

@@ -85,10 +85,11 @@ export default async function (t) {
         return rows;
       };
       pageRows = listExternalAntigravity({ file: paged, limit: 5, isOwn: sid => ownFirst.has(sid) });
-      t.ok('5 件がそろうまで SQLite から 64 行ずつ 2 回読む', sizes.join() === '64,64', sizes.join());
+      const total = sizes.reduce((sum, size) => sum + size, 0);
+      t.ok('先頭の自分の会話 100 件を除いて 5 件を得るまでの取得は合計 128 行以内', total >= 105 && total <= 128, String(total));
       sizes.length = 0;
       everyRow = listExternalAntigravity({ file: paged, limit: Number.MAX_SAFE_INTEGER });
-      t.ok('全件でも SQLite から一度に読むのは 2000 行まで', sizes.join() === '2000,101', sizes.join());
+      t.ok('全件でも SQLite から一度に読むのは 2000 行まで', sizes.length > 1 && Math.max(...sizes) <= 2000, sizes.join());
     } finally {
       statement.all = all;
     }

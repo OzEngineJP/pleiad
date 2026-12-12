@@ -306,13 +306,23 @@ export default async function (t) {
     await assert.rejects(ask(broken), { code: -32603 });
     assert.deepEqual(broken.calls, ['kinds', 'kinds'], 'a failure unrelated to sourceKinds is not remembered');
 
-    const cursors = [];
-    await assert.rejects(ask({ async request(_, { cursor }) {
-      cursors.push(cursor);
-      if (cursor) throw Object.assign(new Error('invalid cursor'), { code: -32602 });
-      return { data: rows, nextCursor: 'next' };
-    } }), { code: -32602 });
-    assert.deepEqual(cursors, [null, 'next']);
+    const unknown = Object.assign(new Error('Unknown field sourceKinds'), { code: -32600 });
+    const legacy = server({ reject: unknown });
+    assert.deepEqual(await ask(legacy), rows);
+    assert.deepEqual(legacy.calls, ['kinds', 'plain']);
+    const invalid = server({ reject: Object.assign(new Error('Invalid request'), { code: -32600 }) });
+    await assert.rejects(ask(invalid), { code: -32600 });
+    assert.deepEqual(invalid.calls, ['kinds']);
+
+    for (const error of [unknown, Object.assign(new Error('invalid cursor'), { code: -32602 })]) {
+      const cursors = [];
+      await assert.rejects(ask({ async request(_, { cursor }) {
+        cursors.push(cursor);
+        if (cursor) throw error;
+        return { data: rows, nextCursor: 'next' };
+      } }), error);
+      assert.deepEqual(cursors, [null, 'next']);
+    }
 
     // 応答の無い失敗（時間切れ・行の溢れ）は頼み直さない
     for (const code of [RPC_TIMEOUT, LINE_OVERFLOW]) {

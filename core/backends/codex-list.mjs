@@ -9,6 +9,10 @@ import { LINE_OVERFLOW, HISTORY_TIMEOUT_MS } from './codex-history.mjs';
 // caller's count; no assumed preview size or transport limit is baked in here.
 const pageSizes = new WeakMap();
 
+/** パラメータを知らない版の撥ね方。-32602 か、-32600 + unknown field */
+export const unknownField = (err) =>
+  err?.code === -32602 || (err?.code === -32600 && /unknown field/i.test(String(err?.message ?? "")));
+
 // sourceKinds（どの作り手の thread を頼むか）を知らない版の app-server が拒んだ時刻。接続ごと。
 // 拒まれたら付けずに頼み直し、SOURCE_KINDS_RETRY_MS 経ったらもう一度付けて頼む（app-server が新しくなったら戻る）
 const kindsRejectedAt = new WeakMap();
@@ -31,7 +35,7 @@ export async function listThreadsOfKinds(rpc, { sourceKinds, now = Date.now, ...
     kindsRejectedAt.delete(rpc);
     return rows;
   } catch (error) {
-    if (started || error?.code !== -32602) throw error;
+    if (started || !unknownField(error)) throw error;
     let rows;
     try { rows = await listThreads(rpc, options); } catch { throw error; }
     kindsRejectedAt.set(rpc, now());
