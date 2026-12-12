@@ -35,6 +35,7 @@ files:
   - web/ui/data/connector-login.mjs
   - web/ui/side-tools/browser-windows.mjs
   - web/ui/side-tools/conversation-panels.mjs
+  - web/ui/side-tools/panel-host.mjs
   - web/ui/data/frame-presentation.mjs
   - web/ui/data/client-settings.mjs
   - web/ui/shown-state.mjs
