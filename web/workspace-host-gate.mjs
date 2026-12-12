@@ -16,7 +16,13 @@ export function createWorkspaceHostGate({ request, enabled, onChange, read = nul
   let value = null;
   let seq = 0;
 
-  async function load() {
+  let pending = null;
+  function load() {
+    pending = refresh();
+    return pending;
+  }
+
+  async function refresh() {
     const mine = ++seq;
     const workspaceId = currentWorkspaceId();
     if (!workspaceId || !enabled()) {
@@ -43,6 +49,13 @@ export function createWorkspaceHostGate({ request, enabled, onChange, read = nul
 
   return {
     load,
+    async settled() {
+      while (pending) {
+        const reading = pending;
+        await reading;
+        if (pending === reading) pending = null;
+      }
+    },
     /**
      * この PC が手元で、組織のワークスペースを選んでいる（ホストの答えが届く前でも真）。
      * 選択がまだ読めていない間も真（起動の直後。個人と分かるまでは組織かもしれないとして扱う）

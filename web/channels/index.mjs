@@ -290,7 +290,12 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     async show(target, postId = null, { refreshDefault = false } = {}) {
       if (signal.aborted) return false;
       const { postId: ignored, ...view } = target ?? {};
-      if (view.id && view.id !== 'new' && view.id !== 'home' && host.blockedHost?.(view.hostId ?? 'local')) return false;
+      if (view.id && view.id !== 'new' && view.id !== 'home' && host.blockedHost?.(view.hostId ?? 'local')) {
+        // 切り替え直後のリンクや通知は、共有先が確定してから判定する。後の移動を上書きしない。
+        const revision = ++displayRevision;
+        await host.workspaceHostsSettled?.();
+        if (revision !== displayRevision || signal.aborted || host.blockedHost?.(view.hostId ?? 'local')) return false;
+      }
       // この面がどのホストのものか（部品の invoke の行き先。'local' は今のホスト）
       viewHostId = typeof view?.hostId === 'string' && view.hostId && view.hostId !== 'local' ? view.hostId : null;
       // 一時チャットの流れは無い。前の回のアドレス・古いリンクの 'home' はチャットの面へ
@@ -495,7 +500,7 @@ export function mountClientChannels(ports) {
     watchSessions, backgroundItems, channelTaskListeners, openWork, linkDelegateCard,
     channelRoots, paintDelegateCards, setSidebar, conversationSupport, labelOf,
     commandMsg, showMenu, closeMenu, showChannelMenu, showMessageSource, historyPresent,
-    hostConnections, ownHostId, hostStateOf, desktop, workspace, defaultHost, blockedHost, defaultBackend,
+    hostConnections, ownHostId, hostStateOf, desktop, workspace, workspaceHostsSettled, defaultHost, blockedHost, defaultBackend,
   } = ports;
 
   let chatsRepainted = false;
@@ -522,7 +527,7 @@ export function mountClientChannels(ports) {
     // ほかのホストの一覧・操作（U-4-3）。hostStateOf は既に張ってある口の状態（web/sidebar-search.mjs の searchHostList と同じ）
     hostConnections, ownHostId: () => ownHostId?.() ?? '', hostStateOf, desktop: () => Boolean(desktop?.()),
     // 作る入口の初期値（脇の絞り込みを引き継ぐ。web/new-item-defaults.mjs）
-    workspace, defaultHost: () => defaultHost ? defaultHost() : 'local', blockedHost: (id) => Boolean(blockedHost?.(id)), defaultBackend: () => defaultBackend?.() ?? null,
+    workspace, workspaceHostsSettled, defaultHost: () => defaultHost ? defaultHost() : 'local', blockedHost: (id) => Boolean(blockedHost?.(id)), defaultBackend: () => defaultBackend?.() ?? null,
     lastBotView: () => ports.lastChannelAddress, navigate: (address) => nativeNavigation.open(address),
     // 終わった通話のページ（web/call/pages.mjs）。「開く」の行がこの PC のページを開く。Plus のブラウザーでは写さない
     openPage: (pageId) => ports.openPage?.(pageId), plusBrowser: () => Boolean(ports.plusBrowser),

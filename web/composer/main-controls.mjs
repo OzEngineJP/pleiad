@@ -567,6 +567,7 @@ export function createMainControls(ports) {
     mainHostId: () => place.mainHostId,
     placeHold,
     workspace: () => workspaceScope(gate.value),
+    workspaceHostsSettled: gate.settled,
     defaultHost: () => place.defaultHostId,
     blockedHost: (hostId) => place.blockedHost(hostId),
     presetDraftHost: (hostId) => place.presetDraftMain(hostId),

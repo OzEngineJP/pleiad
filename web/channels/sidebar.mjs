@@ -236,6 +236,9 @@ export function createSidebar(host, getTabs) {
     loading = (async () => {
       try {
         const workspaceId = currentWorkspaceId();
+        // 切り替え直後のホストの回答待ちを「bot が 0 件」として新規作成へ進めない。
+        if (workspaceId) await host.workspaceHostsSettled?.();
+        if (disposed || currentWorkspaceId() !== workspaceId) return;
         const hosts = hostList();
         loadingHostIds = hostIdsOf(hosts);
         const answers = await Promise.all(hosts.map(fetchHost));
