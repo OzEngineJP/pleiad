@@ -505,29 +505,27 @@ export default async function (t) {
       delete process.env.GROK_CONFIG;
       try {
         mark = calls.length;
-        const first = await turn({ cwd, autoCompactWindow: 200 });
+        const first = await turn({ cwd, autoCompactThreshold: 200 });
         const configOf = entry => JSON.parse(entry?.env?.GROK_CONFIG ?? '{}')?.session?.auto_compact_threshold_percent;
         const created = of('session/new', mark)[0];
-        t.ok('autoCompactWindow をコンテキスト窓に対する割合へ変換して新規会話に渡す', configOf(created) === 20);
+        t.ok('autoCompactThreshold をコンテキスト窓に対する割合へ変換して新規会話に渡す', configOf(created) === 20);
         mark = calls.length;
-        await turn({ cwd, sessionId: first.sessionId, autoCompactWindow: 300 });
-        t.ok('autoCompactWindow を再開会話にも渡す', configOf(of('session/resume', mark)[0]) === 30);
-        // 人が選んだ線: サーバーは数の窓（線 + 33,000）で渡す。Grok の閾値は選んだ線そのもの（Codex と同じ戻し方）になる
-        const { contextLimitWindow } = await import('../../core/compaction-settings.mjs');
+        await turn({ cwd, sessionId: first.sessionId, autoCompactThreshold: 300 });
+        t.ok('autoCompactThreshold を再開会話にも渡す', configOf(of('session/resume', mark)[0]) === 30);
         const was = fixtureTokens;
-        fixtureTokens = 500_000;
+        fixtureTokens = 1_000_000;
         try {
-          for (const [line, percent] of [[150_000, 30], [100_000, 20], [250_000, 50]]) {
+          for (const [line, percent] of [[150_000, 15], [100_000, 10], [250_000, 25], [990_000, 99]]) {
             mark = calls.length;
-            const chosen = await turn({ cwd: `${cwd}-line-${line}`, autoCompactWindow: contextLimitWindow(line, 500_000, {}) });
+            const chosen = await turn({ cwd: `${cwd}-line-${line}`, autoCompactThreshold: line });
             t.ok(`選んだ線 ${line} が GROK_CONFIG の auto_compact_threshold_percent（${percent}%）に入る（新規会話）`, configOf(of('session/new', mark)[0]) === percent,
               String(configOf(of('session/new', mark)[0])));
             mark = calls.length;
-            await turn({ cwd: `${cwd}-line-${line}`, sessionId: chosen.sessionId, autoCompactWindow: contextLimitWindow(line, 500_000, {}) });
+            await turn({ cwd: `${cwd}-line-${line}`, sessionId: chosen.sessionId, autoCompactThreshold: line });
             t.ok(`再開した会話にも ${percent}% が入る`, configOf(of('session/resume', mark)[0]) === percent);
           }
           mark = calls.length;
-          await turn({ cwd: `${cwd}-line-none`, autoCompactWindow: null });
+          await turn({ cwd: `${cwd}-line-none`, autoCompactThreshold: null });
           t.ok('線を選んでいなければ GROK_CONFIG に何も足さない', configOf(of('session/new', mark)[0]) === undefined);
         } finally { fixtureTokens = was; }
       } finally {

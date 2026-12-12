@@ -2,7 +2,6 @@
 // 子プロセスも LLM も使わず、実バックエンドと状態を持つ RPC の境界を検証する。
 import { backend, approvalTitle } from "../../core/backends/codex.mjs";
 import { rpc } from "../../core/backends/codex-rpc.mjs";
-import { contextLimitWindow } from "../../core/compaction-settings.mjs";
 
 export const name = "codex-mode";
 export const title = "既存 Codex 会話の承認モードをターンごとに更新する";
@@ -61,11 +60,11 @@ export default async function (t) {
     return { turn: { id: turnId } };
   };
 
-  const run = async (mode, sessionId, prompt = "normal", effort, model, autoCompactWindow) => {
+  const run = async (mode, sessionId, prompt = "normal", effort, model, autoCompactThreshold) => {
     const before = asked;
     const events = [];
     const result = await backend.runTurn({
-      mode, sessionId, effort, model, autoCompactWindow, cwd: process.cwd(), prompt,
+      mode, sessionId, effort, model, autoCompactThreshold, cwd: process.cwd(), prompt,
       emit: (e) => events.push(e),
       askPermission: async (request) => { asked++; lastAsk = request; return { allow: true }; },
     });
@@ -133,27 +132,26 @@ export default async function (t) {
       && lastThread.approvalPolicy === "never" && lastTurn.sandboxPolicy.type === "dangerFullAccess"
       && freshYolo.policy === "never");
 
-    const compactRun = (id, window) => run("ask", id, "normal", undefined, undefined, window);
+    const compactRun = (id, threshold) => run("ask", id, "normal", undefined, undefined, threshold);
     const limit = call => call?.params.config?.model_auto_compact_token_limit;
-    const newThread = await compactRun(undefined, "203000");
+    const newThread = await compactRun(undefined, 170000);
     t.ok("Codex の新規スレッドに自動圧縮の閾値を渡す",
       threadCalls.at(-1)?.method === "thread/start" && limit(threadCalls.at(-1)) === 170000);
     let mark = threadCalls.length;
-    await compactRun(newThread.id, "203000");
+    await compactRun(newThread.id, 170000);
     const unchanged = threadCalls.slice(mark);
     t.ok("Codex の再開にも同じ閾値を渡し、設定が同じなら読み直さない",
       unchanged.length === 1 && unchanged[0].method === "thread/resume" && limit(unchanged[0]) === 170000);
     mark = threadCalls.length;
-    await compactRun(newThread.id, "253000");
+    await compactRun(newThread.id, 220000);
     const changed = threadCalls.slice(mark);
     t.ok("Codex の閾値変更時は同じスレッドを外してから新しい閾値で読み直す",
       changed.map(call => call.method).join(",") === "thread/unsubscribe,thread/resume"
       && changed.every(call => call.params.threadId === newThread.id) && limit(changed[1]) === 220000);
 
-    // 人が選んだ線（コンテキスト）は、サーバーが数の窓（contextLimitWindow）にして渡す。Codex はその線そのものを model_auto_compact_token_limit に受ける
-    for (const line of [70_000, 123_457, 300_000]) {
+    for (const line of [70_000, 123_457, 300_000, 990_000]) {
       mark = threadCalls.length;
-      await compactRun(undefined, contextLimitWindow(line, 1_000_000, {}));
+      await compactRun(undefined, line);
       const started = threadCalls.slice(mark).find(call => call.method === "thread/start");
       t.ok(`選んだ線 ${line} が Codex の model_auto_compact_token_limit にそのまま入る`, limit(started) === line, String(limit(started)));
     }

@@ -653,7 +653,7 @@ test.each([200000, 220000])('compaction graph caps the rate at 100%% with %i use
 });
 
 test('compaction graph shows the remaining token even when the rate rounds to 100%', () => {
-  const info = { ...contextInfo, usage: { ...contextInfo.usage, usedTokens: 199999 } };
+  const info = { ...contextInfo, session: { contextLimit: 200000 }, usage: { usedTokens: 199999, windowTokens: 300000 } };
   const view = render(<ContextUsage info={info} />);
   expect(view.getByText(t('compaction.remaining', { tokens: fmt.number(1) }))).toBeTruthy();
 });
