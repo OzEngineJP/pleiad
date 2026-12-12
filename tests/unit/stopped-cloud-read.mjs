@@ -180,6 +180,37 @@ export default async function (t) {
     hosts.closeAll();
   }
 
+  // ---- 送りとの組み合わせ（止まったクラウドへ送ったら起こす）: 読みは起こさず、送りは 1 回だけ起こす。起こせなければ stopped-read の失敗にせず cloud-stopped
+  {
+    const sentRaw = [];
+    const stoppedPeer = () => ({
+      state: 'cloud-stopped', ready: null, generation: 1, listeners: new Set(),
+      onState(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); },
+      request: async (command, args) => { sentRaw.push({ command, args }); return { sessionId: 'new' }; },
+      subscribe: () => () => {},
+    });
+    for (const [label, wakes, expectReady] of [['起こせたとき', true, true], ['起こせなかったとき', false, false]]) {
+      sentRaw.length = 0;
+      const p = stoppedPeer();
+      const hosts = createHostConnections({
+        local: { connected: true, request: async () => ({}), subscribe: () => () => {} },
+        desktop: { create: () => p }, isCloudHost: () => true,
+        stoppedRead: createStoppedCloudAccess({ read: stoppedRows.read }),
+      });
+      const cloud = hosts.hostConnection('cloud-9');
+      let woke = 0;
+      cloud.wake = async () => { woke += 1; if (wakes) { p.state = 'ready'; for (const fn of [...p.listeners]) fn({ state: 'ready' }); } return wakes; };
+      const router = createHostRouter({ localRequestHost: async () => ({}), hostConnections: hosts, wakeReadyLimitMs: 50 });
+      await router.requestHost('listSessions', { hostId: 'cloud-9' });
+      t.ok(`${label}: 読みは起こさない`, woke === 0);
+      const post = await router.requestHost('invoke', { hostId: 'cloud-9', op: 'channels.post', args: { channelId: 'c1', text: 'hi' } }).then(() => null, (error) => error);
+      t.ok(`${label}: チャンネルへの投稿は 1 回だけ起こす`, woke === 1);
+      if (expectReady) t.ok(`${label}: 起こした後にホストへ届く（stopped-read には回さない）`, post === null && sentRaw.some((x) => x.command === 'invoke' && x.args.op === 'channels.post'));
+      else t.ok(`${label}: cloud-stopped の失敗で、ホストへは届かない`, post?.state === 'cloud-stopped' && sentRaw.length === 0, String(post?.code));
+      hosts.closeAll();
+    }
+  }
+
   // ---- 一覧の問い合わせ先: 止まったクラウドも含める（取り込みは 1 回の lists）
   {
     const view = { face: 'chats', visible: true, searching: false };
