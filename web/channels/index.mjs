@@ -165,7 +165,9 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   host.openRoutine = (detail = {}) => {
     const hostId = typeof detail.hostId === 'string' && detail.hostId && detail.hostId !== 'local' ? detail.hostId : null;
     if (detail.routineId) return host.navigate({ kind: 'routine', id: detail.routineId, ...(hostId ? { hostId } : {}) });
-    return routines.open({ ...detail, ...(!detail.hostId && viewHostId ? { hostId: viewHostId } : {}) });
+    const at = hostId ?? (detail.hostId === 'local' ? 'local' :
+      host.workspace?.() && !detail.channelId && !detail.botId ? host.defaultHost?.() : viewHostId);
+    return routines.open({ ...detail, ...(at ? { hostId: at } : {}) });
   };
   parts.push(routines);
 
@@ -192,6 +194,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   // 設定を読めなかったとき（つながっていない・失敗・返事なし）。一覧の押せない状態を解き、読み直す操作を出す。
   // 切れていた間に押したのなら、つながったとき（ready）に自動で読み直す（reconnected）
   let retryOnReady = null;
+  let retryOnHosts = null;
   function unreadable(attempt, button, error) {
     if (access !== attempt || tabs.tab !== 'channels') return;
     retryOnReady = button;
@@ -207,9 +210,20 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     const attempt = access = { checking: true };
     const current = () => access === attempt && tabs.tab === 'channels';
     retryOnReady = null;
+    retryOnHosts = null;
     hold(true);
     let answer;
-    try { answer = await host.botEnablement.check(button, current); }
+    const target = requestedView?.target?.hostId ?? host.defaultHost?.();
+    const organization = host.workspace?.();
+    if (organization && (!target || host.blockedHost?.(target))) {
+      attempt.checking = false;
+      retryOnHosts = button;
+      cancelRequestedView();
+      hold(false);
+      return;
+    }
+    const enablement = organization ? host.botEnablementOn(target) : host.botEnablement;
+    try { answer = await enablement.check(button, current); }
     catch (error) { attempt.checking = false; unreadable(attempt, button, error); return; }
     try {
       if (!current()) return;
@@ -276,6 +290,12 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     async show(target, postId = null, { refreshDefault = false } = {}) {
       if (signal.aborted) return false;
       const { postId: ignored, ...view } = target ?? {};
+      if (view.id && view.id !== 'new' && view.id !== 'home' && host.blockedHost?.(view.hostId ?? 'local')) {
+        // 切り替え直後のリンクや通知は、共有先が確定してから判定する。後の移動を上書きしない。
+        const revision = ++displayRevision;
+        await host.workspaceHostsSettled?.();
+        if (revision !== displayRevision || signal.aborted || host.blockedHost?.(view.hostId ?? 'local')) return false;
+      }
       // この面がどのホストのものか（部品の invoke の行き先。'local' は今のホスト）
       viewHostId = typeof view?.hostId === 'string' && view.hostId && view.hostId !== 'local' ? view.hostId : null;
       // 一時チャットの流れは無い。前の回のアドレス・古いリンクの 'home' はチャットの面へ
@@ -347,7 +367,10 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     /** 走っている・待っている会話の集合が動いた（チャンネルの画面の印を、脇の行と同時に描き直す。web/channels/feed.mjs） */
     workChanged() { each('workChanged'); },
     /** ホストの一覧の元が新しくなった（state.work の適用後・Plus の一覧。web/channels/sidebar.mjs が id の集まりを比べる） */
-    hostsChanged() { each('hostsChanged'); },
+    hostsChanged() {
+      each('hostsChanged');
+      if (retryOnHosts && tabs.tab === 'channels' && host.defaultHost?.()) void checkAccess(retryOnHosts);
+    },
     /** WS が戻った（スレッド・DM の ToDo を読み直す。web/channels/thread.mjs・feed.mjs） */
     reconnected() {
       each('reconnected');
@@ -477,7 +500,7 @@ export function mountClientChannels(ports) {
     watchSessions, backgroundItems, channelTaskListeners, openWork, linkDelegateCard,
     channelRoots, paintDelegateCards, setSidebar, conversationSupport, labelOf,
     commandMsg, showMenu, closeMenu, showChannelMenu, showMessageSource, historyPresent,
-    hostConnections, ownHostId, hostStateOf, desktop, defaultHost, blockedHost, defaultBackend,
+    hostConnections, ownHostId, hostStateOf, desktop, workspace, workspaceHostsSettled, defaultHost, blockedHost, defaultBackend,
   } = ports;
 
   let chatsRepainted = false;
@@ -504,7 +527,7 @@ export function mountClientChannels(ports) {
     // ほかのホストの一覧・操作（U-4-3）。hostStateOf は既に張ってある口の状態（web/sidebar-search.mjs の searchHostList と同じ）
     hostConnections, ownHostId: () => ownHostId?.() ?? '', hostStateOf, desktop: () => Boolean(desktop?.()),
     // 作る入口の初期値（脇の絞り込みを引き継ぐ。web/new-item-defaults.mjs）
-    defaultHost: () => defaultHost?.() ?? 'local', blockedHost: (id) => Boolean(blockedHost?.(id)), defaultBackend: () => defaultBackend?.() ?? null,
+    workspace, workspaceHostsSettled, defaultHost: () => defaultHost ? defaultHost() : 'local', blockedHost: (id) => Boolean(blockedHost?.(id)), defaultBackend: () => defaultBackend?.() ?? null,
     lastBotView: () => ports.lastChannelAddress, navigate: (address) => nativeNavigation.open(address),
     // 終わった通話のページ（web/call/pages.mjs）。「開く」の行がこの PC のページを開く。Plus のブラウザーでは写さない
     openPage: (pageId) => ports.openPage?.(pageId), plusBrowser: () => Boolean(ports.plusBrowser),

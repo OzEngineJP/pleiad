@@ -15,7 +15,7 @@ import { fillPost, authorInfo, selfFace, wireAttachmentZoom, whenText, vanishedT
 import { createThreadComposer as defaultCreateThreadComposer, withReaction, getSelfPerson, answerTodoWait, showSendingRow } from '../generated/react.mjs';
 import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
 import { draftStore, persistDrafts } from './ch-drafts.mjs';
-import { pickerHosts } from '../workspace-hosts.mjs';
+import { channelHosts } from '../workspace-hosts.mjs';
 import { shownBot } from './plain-bot.mjs';
 import { createWorkPlaces } from './work-places.mjs';
 import { createFeedSkills } from './feed-skills.mjs';
@@ -237,7 +237,7 @@ export function createThread(host) {
     };
   }
 
-  const placeHosts = () => pickerHosts({ local: host.localHost?.() ?? { id: 'local', name: '' }, remoteHosts: host.remoteHosts?.() ?? null, plusHosts: host.plusHosts?.() ?? null });
+  const placeHosts = () => channelHosts(host, 'place');
 
   /** 「子にも許可」の画面の状態（読むだけ。描画から取得は始めない）。組み立ては web/channels/child-hosts.mjs */
   const childHostsView = (bot, session, hosts) => buildChildHostsView({

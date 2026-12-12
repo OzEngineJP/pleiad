@@ -4,7 +4,7 @@ import { defaultModelOf, vocabKey, vocabReady } from '../composer-vocab.mjs';
 import { weekUsage } from '../header-usage.mjs';
 import { modelDisplayName } from '../composer-labels.mjs';
 import { createWorkspacePlace } from '../workspace-place.mjs';
-import { workspaceHostsFromPlus } from '../workspace-hosts.mjs';
+import { workspaceHostsFromPlus, workspaceScope } from '../workspace-hosts.mjs';
 import { createWorkspaceHostGate } from '../workspace-host-gate.mjs';
 import { currentWorkspaceName, workspaceReadyWithin } from '../current-workspace.mjs';
 import { createHostConnections } from '../host-connection.mjs';
@@ -317,7 +317,7 @@ export function createMainControls(ports) {
     const conn = connections.hostConnection(place.mainHostId || 'local');
     return Boolean(conn?.cloud) && conn.state !== 'ready';
   };
-  // 組織のワークスペースでは、その組織につないだホストだけを使える（デスクトップの手元だけで絞る。ほかはサーバーが確かめる）
+  // 組織のワークスペースでは、その組織につないだホストだけを使える
   const gate = createWorkspaceHostGate({
     // transport がまだ無いときも同期で投げず、reject で返す（async）
     request: async (command, args) => ports.transport.request(command, args),
@@ -326,7 +326,7 @@ export function createMainControls(ports) {
       ? workspaceHostsFromPlus({ workspaceId, name: currentWorkspaceName(), hosts: ports.plusHost?.status?.hosts ?? [], localId: baseHost()?.id ?? '' })
       : ports.transport.request('workspaceHosts', {}),
     enabled: () => !ports.runtime?.conversationOnly,
-    onChange: () => { controls?.paint(); syncPlaceNotice(); },
+    onChange: () => { controls?.paint(); syncPlaceNotice(); ports.channelsUi?.hostsChanged?.(); },
   });
   ports.plusHost?.subscribeHosts?.(() => { void gate.load(); });
   /** 送ろうとして止めた会話（その会話にいる間は、前の会話の案内を出し続ける） */
@@ -342,7 +342,7 @@ export function createMainControls(ports) {
   function syncPlaceNotice() {
     const status = ports.connStatus;
     if (!status?.setPlaceNotice) return;
-    const ws = gate.value;
+    const ws = workspaceScope(gate.value);
     const reason = ws ? place.blockReason : null;
     const sid = ports.current || null;
     if (attemptedFor !== sid) attemptedFor = null;
@@ -367,7 +367,7 @@ export function createMainControls(ports) {
    * 案内を出して焦点を案内へ移し（「つなぐ」は次の Tab）、揺らして知らせる（送るボタンは押せたまま）
    */
   function placeHold() {
-    const reason = gate.value ? place.blockReason : null;
+    const reason = place.blockReason;
     if (!reason) return false;
     attemptedFor = ports.current || null;
     syncPlaceNotice();
@@ -388,7 +388,7 @@ export function createMainControls(ports) {
   let paintedHost = '';
   const place = createWorkspacePlace({
     connections,
-    workspace: () => gate.value,
+    workspace: () => workspaceScope(gate.value),
     // Plus のブラウザーでは、最初につないだホスト（土台のクラウド）を実 ID の 1 行にする（Plus の一覧の同じホストと重ならない）
     localHost: () => ({
       id: baseHost()?.id || 'local',
@@ -566,6 +566,8 @@ export function createMainControls(ports) {
     chooseModel, retryWithModel, pendingChoice, composerSelection, selectedBackend, vocabCwd, adoptEfforts, syncTopbar, mountControls,
     mainHostId: () => place.mainHostId,
     placeHold,
+    workspace: () => workspaceScope(gate.value),
+    workspaceHostsSettled: gate.settled,
     defaultHost: () => place.defaultHostId,
     blockedHost: (hostId) => place.blockedHost(hostId),
     presetDraftHost: (hostId) => place.presetDraftMain(hostId),

@@ -17,9 +17,9 @@ import { getRoutineStore, normalizeRoutineHost, routineHostUnavailable } from '.
 import { sortForSide, lastFailed } from './routine-model.mjs';
 import { whenText, stateText } from './routine-entry.mjs';
 import { mergeHostScoped } from '../host-scoped-merge.mjs';
-import { searchHostList } from '../sidebar-search.mjs';
+import { channelHosts } from '../workspace-hosts.mjs';
 import { planStatusRepair } from '../status-rename-repair.mjs';
-import { currentWorkspaceId, currentWorkspaceReady, hostInWorkspace, onCurrentWorkspace, workspaceClaim } from '../current-workspace.mjs';
+import { currentWorkspaceId, currentWorkspaceReady, onCurrentWorkspace, workspaceClaim } from '../current-workspace.mjs';
 import { switchHostWaitMs } from '../workspace-switch-gate.mjs';
 import { creationDefaults } from '../new-item-defaults.mjs';
 
@@ -73,9 +73,10 @@ export function createSidebar(host, getTabs) {
   const navigate = detail => host.navigate(detail);
   const openRoutine = detail => host.openRoutine(detail);
   const newRoutine = () => {
-    const at = routineHostId ?? 'local';
+    const at = routineTarget();
+    if (!at) return;
     if (routineHostUnavailable(host, at)) return;
-    const detail = at === 'local' ? {} : { hostId: at };
+    const detail = at === 'local' && !currentWorkspaceId() ? {} : { hostId: at };
     if (S.view?.kind === 'channel' && hostOfView(S.view) === at) detail.channelId = S.view.id;
     openRoutine(detail);
   };
@@ -91,23 +92,25 @@ export function createSidebar(host, getTabs) {
     ? host.invokeOn(hostId, op, args, extra)
     : hostId && hostId !== 'local' ? host.hostConnections.hostConnection(hostId).request(op, args) : invokeBase(op, args, extra));
   const localHostName = () => host.localHost?.()?.name ?? '';
-  const hostList = () => {
-    const workspaceId = currentWorkspaceId();
-    return searchHostList({
-      local: { id: 'local', name: localHostName(), state: host.hostStateOf?.('local') ?? 'ready' },
-      ownHostId: host.ownHostId?.() ?? '',
-      plusHosts: host.plusHosts?.() ?? [],
-      remoteHosts: host.remoteHosts?.() ?? {},
-      stateOf: (id) => host.hostStateOf?.(id),
-    }).filter((h) => h.id === 'local' || hostInWorkspace(h, workspaceId));
-  };
-  const hostName = (hostId) => (hostId === 'local' ? localHostName() : S.hosts.find((h) => h.id === hostId)?.name ?? hostId);
+  const hostList = () => channelHosts(host);
+  const hostName = id => id === 'local' && !currentWorkspaceId() ? localHostName() : S.hosts.find(h => h.id === id)?.name ?? id;
   const hostIdsOf = (rows) => (rows ?? []).map((h) => h.id).sort();
   const sameHostIds = (a, b) => a.length === b.length && a.every((id, i) => id === b[i]);
   let loadingHostIds = null;
   // running の放送・Plus の一覧の後に呼ぶ。id の集まりが変わったときだけ読み直す（running は作業中 1 秒に 1 回届く）
   function hostsChanged() {
     const now = hostIdsOf(hostList());
+    if (currentWorkspaceId() && S.hosts.some(h => !now.includes(h.id))) {
+      S.hosts = S.hosts.filter(h => now.includes(h.id));
+      S.bots = S.bots.filter(b => now.includes(b.hostId ?? 'local'));
+      S.channels = S.channels.filter(c => now.includes(c.hostId ?? 'local'));
+      S.unreached = S.unreached.filter(h => now.includes(h.hostId));
+      if (!now.includes(S.createHost)) S.creating = false;
+      useRoutineStores();
+      paint();
+      reloadSoon();
+      return;
+    }
     if (sameHostIds(now, hostIdsOf(S.hosts)) || sameHostIds(now, loadingHostIds ?? [])) return;
     reloadSoon();
   }
@@ -128,7 +131,8 @@ export function createSidebar(host, getTabs) {
   /** 1 ホストの一覧。届かない・つながっていないホストは読みに行かず「届かなかった」にする（一覧から消え、1 行で出る） */
   async function fetchHost(h) {
     const state = h.state === 'ready' ? 'error' : h.state;
-    if ((!h.askable && h.state !== 'cloud-stopped') || (h.id !== 'local' && h.state !== 'ready' && h.state !== 'cloud-stopped')) return { hostId: h.id, unreached: { state } };
+    if (h.id.startsWith('cloud:')) return { hostId: h.id, unreached: { state } };
+    if ((!h.askable && h.state !== 'cloud-stopped') || (!currentWorkspaceId() && h.id !== 'local' && h.state !== 'ready' && h.state !== 'cloud-stopped')) return { hostId: h.id, unreached: { state } };
     try {
       // 状態の一覧と改名の記録は、古い版のホストには無い（無くても一覧は出す）
       // ワークスペースの一覧を読み終えるまでは、ほかのホストへは送らない（scope の無い相手は未指定を個人として扱う）。手元は送ってよい
@@ -231,14 +235,18 @@ export function createSidebar(host, getTabs) {
     S.stale = false;
     loading = (async () => {
       try {
+        const workspaceId = currentWorkspaceId();
+        // 切り替え直後のホストの回答待ちを「bot が 0 件」として新規作成へ進めない。
+        if (workspaceId) await host.workspaceHostsSettled?.();
+        if (disposed || currentWorkspaceId() !== workspaceId) return;
         const hosts = hostList();
         loadingHostIds = hostIdsOf(hosts);
         const answers = await Promise.all(hosts.map(fetchHost));
-        if (disposed) return;
-        // 組織につないでいないホストに印を付ける（脇の絞り込みの候補は、前の会話があるときだけ残す。web/side.mjs の hostsNow）
-        S.hosts = hosts.map((h) => (host.blockedHost?.(h.id) ? { ...h, workspaceBlocked: true } : h));
+        if (disposed || currentWorkspaceId() !== workspaceId || !sameHostIds(loadingHostIds, hostIdsOf(hostList()))) return;
+        S.hosts = hosts;
+        useRoutineStores();
         // 今の PC の口がまだ答えない（つながっていない）ときは、持っている一覧を消さない。つながったら読み直す
-        if (answers.find((a) => a.hostId === 'local')?.unreached) {
+        if (!workspaceId && answers.find((a) => a.hostId === 'local')?.unreached) {
           S.stale = true;
           if (!S.loaded) paint();
           return;
@@ -279,6 +287,15 @@ export function createSidebar(host, getTabs) {
   // 切り替えたときも同じ（ホストの一覧はワークスペースで絞る）
   const offWorkspaceReady = onCurrentWorkspace(() => {
     if (!currentWorkspaceReady()) return;
+    S.hosts = [];
+    S.bots = [];
+    S.channels = [];
+    S.unreached = [];
+    S.statusHeadings = [];
+    S.loaded = false;
+    S.creating = false;
+    useRoutineStores();
+    paint();
     S.stale = true;
     // 進行中の読みは ready 前の答えを返す（load は同じ promise を返すだけ）。終わったら読み直すよう覚える
     if (loading) { reloadAfterReady = true; return; }
@@ -328,27 +345,35 @@ export function createSidebar(host, getTabs) {
   // 次に動く時刻の近い順に全部（件数では絞らない）。1 件 1 行: 名前と、右に「✕ 失敗」・走っている弧・時刻（一時停止は「一時停止」で薄く）。
   // #チャンネルは title と読み上げに入れる
   function hostOfView(view) { return normalizeRoutineHost(host, view?.hostId ?? 'local'); }
-  let routineHostId = 'local';
-  let routineStore = null;
-  let offRoutineStore = null;
-  function useRoutineStore(nextHostId = 'local') {
-    const at = normalizeRoutineHost(host, nextHostId);
-    if (routineStore && at === routineHostId) return;
-    offRoutineStore?.();
-    routineHostId = at;
-    routineStore = getRoutineStore(host, at);
-    offRoutineStore = routineStore.subscribe(() => {
-      paintRoutines();
-      side?.refreshChannelExtras();
-    });
+  const routineStores = new Map();
+  const routineTarget = () => currentWorkspaceId() ? host.defaultHost?.() : hostOfView(S.view);
+  function useRoutineStores() {
+    const ids = currentWorkspaceId()
+      ? hostList().filter(h => h.askable || (h.state === 'cloud-stopped' && !h.id.startsWith('cloud:'))).map(h => h.id)
+      : [hostOfView(S.view)];
+    for (const [id, entry] of routineStores) {
+      if (ids.includes(id)) continue;
+      entry.off();
+      routineStores.delete(id);
+    }
+    for (const id of ids) {
+      if (routineStores.has(id)) continue;
+      const store = getRoutineStore(host, id);
+      const off = store.subscribe(() => {
+        paintRoutines();
+        side?.refreshChannelExtras();
+      });
+      routineStores.set(id, { store, off });
+    }
   }
-  useRoutineStore('local');
-  const routineDetail = () => (routineHostId === 'local' ? {} : { hostId: routineHostId });
+  useRoutineStores();
   function paintRoutines() {
     if (!rt.sec) return;
-    const all = sortForSide(routineStore.list());
+    const all = sortForSide([...routineStores].flatMap(([hostId, { store }]) =>
+      store.list().map(r => ({ ...r, hostId }))));
+    const target = routineTarget();
     const open = S.routinesOpen;
-    const unavailableReason = routineHostUnavailable(host, routineHostId);
+    const unavailableReason = target ? routineHostUnavailable(host, target) : t('channels:side.loading');
     const unavailable = Boolean(unavailableReason);
     if (rt.add) {
       rt.add.disabled = unavailable;
@@ -371,19 +396,22 @@ export function createSidebar(host, getTabs) {
     rt.marks.replaceChildren(...marks);
     rt.head.setAttribute('aria-label', [t('channels:side.sections.routines'), ...marks.map((m) => m.getAttribute('aria-label') || m.title)].filter(Boolean).join(', '));
 
-    const channelName = (id) => S.channels.find((c) => c.id === id && (c.hostId ?? 'local') === routineHostId)?.name;
     const active = rt.rows.querySelector('.is-active')?.dataset.key;
     const nodes = all.map((r) => {
-      const where = channelName(r.channelId);
+      const at = r.hostId;
+      const detail = at === 'local' ? {} : { hostId: at };
+      const unavailableReason = routineHostUnavailable(host, at);
+      const unavailable = Boolean(unavailableReason);
+      const where = S.channels.find(c => c.id === r.channelId && (c.hostId ?? 'local') === at)?.name;
       const working = r.last?.state === 'working';
       const failed = lastFailed(r);
       const when = r.paused ? t('channels:routines.paused') : whenText(r.nextAt);
       const said = [r.name, where ? `#${where}` : '', working ? stateText('working') : '', failed ? stateText('failed') : '', when].filter(Boolean).join(', ');
       const row = el('div', 'row one cs-row');
-      row.id = `cs-rt-${r.id}`;
+      row.id = at === 'local' ? `cs-rt-${r.id}` : `cs-rt-${at}-${r.id}`;
       row.dataset.kind = 'routine';
       row.dataset.id = r.id;
-      row.dataset.key = `rt:${r.id}`;
+      row.dataset.key = at === 'local' ? `rt:${r.id}` : `rt:${at}:${r.id}`;
       row.setAttribute('role', 'treeitem');
       row.setAttribute('aria-level', '2');
       row.setAttribute('aria-label', said);
@@ -396,13 +424,13 @@ export function createSidebar(host, getTabs) {
       if (working) { const m = runMark(stateText('working')); m.setAttribute('aria-hidden', 'true'); row.append(m); }
       if (failed) row.append(el('span', 'cs-rt-fail', stateText('failed')));
       else if (!working) row.append(el('span', 'row-when', when));
-      row.treeOpen = () => { if (!unavailable) openRoutine({ routineId: r.id, ...routineDetail() }); };
+      row.treeOpen = () => { if (!unavailable) openRoutine({ routineId: r.id, ...detail }); };
       row.treeMenu = (x, y) => { if (!unavailable) routineMenu(r, x, y); };
-      row.addEventListener('click', () => { if (!unavailable) openRoutine({ routineId: r.id, ...routineDetail() }); });
+      row.addEventListener('click', () => { if (!unavailable) openRoutine({ routineId: r.id, ...detail }); });
       row.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!unavailable) routineMenu(r, e.clientX, e.clientY); });
       return row;
     });
-    if (!nodes.length) nodes.push(el('div', 'empty cs-empty', routineStore.loaded ? t('channels:side.routinesEmpty') : t('channels:side.loading')));
+    if (!nodes.length) nodes.push(el('div', 'empty cs-empty', [...routineStores.values()].every(({ store }) => store.loaded) ? t('channels:side.routinesEmpty') : t('channels:side.loading')));
     const addRow = sideAddRow('routine', t('channels:side.addRoutine'), newRoutine);
     if (unavailable) {
       addRow.classList.add('is-disabled');
@@ -413,9 +441,12 @@ export function createSidebar(host, getTabs) {
   }
 
   function routineMenu(r, x, y) {
+    const routineHostId = r.hostId;
+    const routineStore = routineStores.get(routineHostId).store;
+    const detail = routineHostId === 'local' ? {} : { hostId: routineHostId };
     host.showMenu?.(x, y, [
-      { label: t('channels:routines.edit'), onClick: () => openRoutine({ routineId: r.id, ...routineDetail() }) },
-      { label: t('channels:routines.openChannel'), onClick: () => navigate({ kind: 'channel', id: r.channelId, ...routineDetail() }) },
+      { label: t('channels:routines.edit'), onClick: () => openRoutine({ routineId: r.id, ...detail }) },
+      { label: t('channels:routines.openChannel'), onClick: () => navigate({ kind: 'channel', id: r.channelId, ...detail }) },
       { label: r.paused ? t('channels:routines.state.resume') : t('channels:routines.state.pause'),
         onClick: () => invokeAt(routineHostId, r.paused ? 'routines.resume' : 'routines.pause', { routineId: r.id }).then((res) => routineStore.put({ ...r, ...res })).catch(() => {}) },
     ], r.name);
@@ -425,21 +456,24 @@ export function createSidebar(host, getTabs) {
   let createOpener;
   async function startCreate(anchor, reveal) {
     const fromTree = document.activeElement?.id === 'groups';
-    if (host.botEnablement && !await host.botEnablement.request(anchor)) return;
+    if (currentWorkspaceId()) {
+      if (!host.defaultHost?.()) return;
+      S.hosts = hostList();
+    } else if (host.botEnablement && !await host.botEnablement.request(anchor)) return;
     const openerId = fromTree ? 'groups' : anchor.id;
     createOpener = () => document.getElementById(openerId)?.focus();
     reveal();
     S.creating = true;
-    // 脇のホストの絞り込みを引き継ぐ（組織につないでいないホストなら組織の既定。web/new-item-defaults.mjs）
+    // 組織の既定はクラウド。個人だけ脇の絞り込みを引き継ぐ。
     const wanted = creationDefaults({ host: side?.filteredHost ?? null },
       { defaultHost: host.defaultHost?.() ?? 'local', blockedHost: (id) => Boolean(host.blockedHost?.(id)) }, 'channel').hostId;
-    S.createHost = wanted && S.hosts.some((h) => h.id === wanted && h.askable !== false) ? wanted : 'local';
+    S.createHost = currentWorkspaceId() ? wanted : wanted && S.hosts.some((h) => h.id === wanted && h.askable !== false) ? wanted : 'local';
     S.createError = '';
     paintCreate();
     channelForm.querySelector('.cs-new input')?.focus();
   }
   const createHostLabel = (id) => hostName(id) || t('sidebar.filter.thisPc');
-  /** 名前の欄の右の「ホスト名 ▾」。押すとホストの一覧を開き、作るホストを選ぶ（2 つ以上のときだけ） */
+  /** 名前の欄の右の「ホスト名 ▾」。押すとホストの一覧を開き、作るホストを選ぶ（個人では 2 つ以上のときだけ） */
   function createHostButton(input) {
     const title = () => t('sidebar.filter.hostCreate', { host: createHostLabel(S.createHost) });
     const button = sideButton('cs-new-host', {
@@ -448,11 +482,11 @@ export function createSidebar(host, getTabs) {
         e.stopPropagation();
         e.preventDefault();
         const r = button.getBoundingClientRect();
-        (host.showSidebarMenu ?? host.showMenu)?.(r.left, r.bottom + 4, S.hosts.map((h) => ({
+        (host.showSidebarMenu ?? host.showMenu)?.(r.left, r.bottom + 4, channelHosts(host, 'create').map((h) => ({
           label: createHostLabel(h.id),
           radio: true,
           checked: h.id === S.createHost,
-          disabled: !h.askable || Boolean(h.workspaceBlocked),
+          disabled: !h.askable,
           onClick: () => {
             S.createHost = h.id;
             button.dataset.host = h.id;
@@ -501,7 +535,7 @@ export function createSidebar(host, getTabs) {
     input.addEventListener('input', () => { S.createDraft = input.value; });
     line.append(hash, input);
     // ホストが 2 つ以上のときだけ、作るホストを選ぶ（既定は local）
-    if (S.hosts.length >= 2) line.append(createHostButton(input));
+    if (currentWorkspaceId() || S.hosts.length >= 2) line.append(createHostButton(input));
     wrap.append(line);
     if (S.createError) {
       const err = el('div', 'cs-new-err', S.createError);
@@ -523,6 +557,13 @@ export function createSidebar(host, getTabs) {
       busy = true;
       try {
         const at = S.createHost;
+        const workspaceId = currentWorkspaceId();
+        if (workspaceId) {
+          if (!channelHosts(host, 'create').some(h => h.id === at && h.askable)) return;
+          const enablement = host.botEnablementOn?.(at);
+          if (enablement && !await enablement.request(input)) return;
+        }
+        if (!S.creating || workspaceId !== currentWorkspaceId() || host.blockedHost?.(at)) return;
         const channel = await invokeAt(at, 'channels.create', { name });
         S.creating = false;
         S.createError = '';
@@ -603,14 +644,15 @@ export function createSidebar(host, getTabs) {
   // bot の面で、まだ何も開いていない: 最初の bot の DM、bot が 0 なら初めての bot の段
   let wantDefault = false;
   function defaultDestination() {
-    // 最初に開く面は今の PC のもの（ほかのホストの場所を勝手に開かない）
-    const local = (row) => (row.hostId ?? 'local') === 'local';
+    const at = currentWorkspaceId() ? host.defaultHost?.() : 'local';
+    const detail = at && at !== 'local' ? { hostId: at } : {};
+    const local = row => (row.hostId ?? 'local') === at;
     const first = S.bots.find((b) => !b.plain && local(b));
     const channel = S.channels.find(c => local(c) && c.kind === 'channel' && !c.home && !c.archivedAt)
       ?? S.channels.find(c => local(c) && c.kind === 'channel' && !c.home);
-    return first?.dmChannelId ? { kind: 'channel', id: first.dmChannelId }
-      : channel ? { kind: 'channel', id: channel.id }
-        : first ? { kind: 'bot', id: first.id } : { kind: 'bot', id: 'new' };
+    return first?.dmChannelId ? { kind: 'channel', id: first.dmChannelId, ...detail }
+      : channel ? { kind: 'channel', id: channel.id, ...detail }
+        : first ? { kind: 'bot', id: first.id, ...detail } : { kind: 'bot', id: 'new' };
   }
   async function defaultView({ refresh = false } = {}) {
     if (refresh || !S.loaded) await load();
@@ -629,6 +671,7 @@ export function createSidebar(host, getTabs) {
   async function validView(view) {
     if (!view || view.id === 'new') return false;
     const at = view.hostId ?? 'local';
+    if (currentWorkspaceId() && !hostList().some(h => h.id === at)) return false;
     try {
       if (view.kind === 'bot') { if (!await invokeAt(at, 'bots.get', { botId: view.id })) return false; }
       else if (view.kind === 'routine') { if (!await invokeAt(at, 'routines.get', { routineId: view.id })) return false; }
@@ -657,6 +700,7 @@ export function createSidebar(host, getTabs) {
    */
   function inWorkspace(view) {
     const at = view?.hostId ?? 'local';
+    if (host.blockedHost?.(at)) return false;
     if (view?.kind === 'bot') return S.bots.some(bot => (bot.hostId ?? 'local') === at && bot.id === view.id);
     if (view?.kind === 'channel') return S.channels.some(channel => (channel.hostId ?? 'local') === at && channel.id === view.id);
     if (view?.kind === 'routine') return Boolean(getRoutineStore(host, at).get(view.id));
@@ -682,8 +726,8 @@ export function createSidebar(host, getTabs) {
       if (RELOAD_ON.has(ev?.type)) reloadSoon();
       else if (S.stale && !loading) load();
     },
-    show(view) { S.view = view ?? null; useRoutineStore(hostOfView(S.view)); paint(); },
-    hide() { S.view = null; useRoutineStore('local'); paint(); },
+    show(view) { S.view = view ?? null; useRoutineStores(); paint(); },
+    hide() { S.view = null; useRoutineStores(); paint(); },
     sideTabChanged(tab) { side?.setFace?.(tab, tab === 'chats' && host.repaintChats ? { repaint: host.repaintChats } : undefined);paintDots(); if (S.stale) load(); },
     /** bot の面へ切り替えたが、その面で開いたものが無い（web/channels/index.mjs） */
     defaultView, openDefault, validView, inWorkspace, inCurrentWorkspace,
@@ -693,9 +737,9 @@ export function createSidebar(host, getTabs) {
      */
     async forgetWorkspace() {
       S.view = null;
-      useRoutineStore('local');
+      useRoutineStores();
       paint();
-      await routineStore.reload();
+      await Promise.all([...routineStores.values()].map(({ store }) => store.reload()));
     },
     /**
      * 再読み込みで開いたこの PC の場所（覚えていた場所・URL）が、今のワークスペースの一覧にあるか。新しい一覧を読んでから答える。
@@ -703,6 +747,7 @@ export function createSidebar(host, getTabs) {
      */
     async belongsToWorkspace(view) {
       if (!view?.id || view.id === 'new' || (view.hostId && view.hostId !== 'local')) return null;
+      if (host.blockedHost?.('local')) return false;
       if (view.kind === 'channel' && view.id === 'home') return true;
       if (!await loadFresh()) return null;
       if (view.kind === 'routine') {
@@ -719,8 +764,8 @@ export function createSidebar(host, getTabs) {
       offWorkspaceReady();
       offPlusHosts?.();
       clearTimeout(reloadTimer);
-      offRoutineStore?.();
-      offRoutineStore = null;
+      for (const entry of routineStores.values()) entry.off();
+      routineStores.clear();
       disconnectRender?.();
       disconnectSearch?.();
       if (channelForm) delete channelForm.startCreate;

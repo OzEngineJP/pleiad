@@ -267,7 +267,7 @@ export default async function (t) {
     t.ok('配線: 脇の一覧は ready までほかのホストの状態の読み・修復を送らず、ready になったら読み直す（進行中の読みは終わってから）',
       /h\.id === 'local' \|\| currentWorkspaceReady\(\)/.test(sidebarSrc)
       && /if \(!targets\?\.size\) return;\s*\r?\n\s*\/\/[^\n]*\r?\n\s*if \(!currentWorkspaceReady\(\)\) return;/.test(sidebarSrc)
-      && /onCurrentWorkspace\(\(\) => \{\s*\r?\n\s*if \(!currentWorkspaceReady\(\)\) return;\s*\r?\n\s*S\.stale = true;\s*\r?\n\s*\/\/[^\n]*\r?\n\s*if \(loading\) \{ reloadAfterReady = true; return; \}\s*\r?\n\s*load\(\);/.test(sidebarSrc)
+      && /onCurrentWorkspace\(\(\) => \{\s*if \(!currentWorkspaceReady\(\)\) return;[^{}]*S\.stale = true;\s*\/\/[^\n]*\n\s*if \(loading\) \{ reloadAfterReady = true; return; \}\s*load\(\);/.test(sidebarSrc)
       && /if \(reloadAfterReady\) \{\s*\r?\n\s*reloadAfterReady = false;\s*\r?\n\s*if \(!disposed\) load\(\);/.test(sidebarSrc));
   } finally {
     loadingState.status = 'ready';

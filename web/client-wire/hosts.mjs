@@ -64,7 +64,8 @@ export function wireHosts({ protocolVersion }) {
   app.hostConnections = createHostConnections({
     localHostId: ownHostId, local: app.transport, plus: app.plusHost ?? null, desktop: desktopHostBridge,
     // デスクトップの口がクラウドかは、main が一覧に付けた印で分かる（止まったクラウドは送るときに起こす）
-    isCloudHost: hostId => app.state?.work?.remoteHosts?.[hostId]?.cloud === true,
+    isCloudHost: hostId => app.state?.work?.remoteHosts?.[hostId]?.cloud === true
+      || app.mainControls?.workspace?.()?.hosts?.some(h => h.id === hostId && h.kind === 'cloud') === true,
     stoppedRead,
     onOpen(hostId, connection) {
       if (connection.kind === 'local' || connection.kind === 'base') return;
@@ -105,10 +106,13 @@ export function wireHosts({ protocolVersion }) {
   app.noteSessionHost = app.hostRouter.noteSessionHost;
   app.hostStatusMessage = state => hostStatusText(state);
   app.resolveConversationTarget = ({ hostId = null, sessionId = '', issuerHostId = null } = {}) => {
+    const target = hostId || issuerHostId || 'local';
+    if (app.blockedHost?.(target === ownHostId() ? 'local' : target)) return { kind: 'not-found', hostId: target, sessionId };
     const known = new Set();
     for (const id of Object.keys(app.state?.work?.remoteHosts ?? {})) known.add(id);
     for (const h of app.plusHost?.status?.hosts ?? []) if (h?.id) known.add(h.id);
     for (const id of app.hostConnections.openHosts()) known.add(id);
+    for (const h of app.mainControls?.workspace?.()?.hosts ?? []) known.add(h.id);
     return resolveConversation({ hostId, sessionId }, {
       issuerHostId,
       localHostId: ownHostId(),
@@ -125,9 +129,10 @@ export function wireHosts({ protocolVersion }) {
   const HOST_POLL_MS = 50;
   const HOST_DIRECTORY_WAIT_MS = 3000;
   app.prepareHost = async (hostId, { waitMs = 10_000 } = {}) => {
-    if (!hostId || hostId === 'local' || hostId === ownHostId()) return;
+    if (!hostId || hostId === 'local' || hostId === ownHostId() || app.blockedHost?.(hostId)) return;
     const hasDirectory = () => Object.keys(app.state?.work?.remoteHosts ?? {}).includes(hostId)
       || (app.plusHost?.status?.hosts ?? []).some(h => h?.id === hostId)
+      || app.mainControls?.workspace?.()?.hosts?.some(h => h.id === hostId)
       || app.hostConnections.openHosts().includes(hostId);
     if (!hasDirectory()) {
       const deadline = Date.now() + Math.min(waitMs, HOST_DIRECTORY_WAIT_MS);

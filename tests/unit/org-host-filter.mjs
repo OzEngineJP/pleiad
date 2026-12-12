@@ -4,7 +4,10 @@
 //   - createWorkspacePlace（web/workspace-place.mjs）: 既定のホスト・つないでいないホスト・送れない理由・絞り込みからの初期値
 //   - newDraft（web/channels/bot-model.mjs）: bot の下書きに絞り込みの初期値を入れる
 import { creationDefaults } from '../../web/new-item-defaults.mjs';
-import { pickerHosts, defaultMainHost, workspaceHostsFromPlus } from '../../web/workspace-hosts.mjs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { workspaceHosts, channelHosts, pickerHosts, defaultMainHost, workspaceHostsFromPlus } from '../../web/workspace-hosts.mjs';
 import { createWorkspacePlace } from '../../web/workspace-place.mjs';
 import { newDraft } from '../../web/channels/bot-model.mjs';
 import { t as tr } from '../../web/i18n.mjs';
@@ -76,6 +79,26 @@ export default async function (t) {
     ];
     t.ok('hostInWorkspace: 追加した PC とクラウドだけ。追加していない自分の PC・別の組織の PC・workspaces の無い行（古い Plus）は含めない',
       rows.filter((h) => hostInWorkspace(h, 'org-1')).map((h) => h.id).join() === 'cloud-1,pc-added');
+    const web = fileURLToPath(new URL('../../web/', import.meta.url));
+    const bypass = readdirSync(web, { recursive: true }).filter(file =>
+      /\.(?:mjs|js|tsx?)$/.test(file) && !/^(generated|vendor)[\\/]/.test(file) &&
+      !['workspace-hosts.mjs', 'sidebar-search.mjs'].includes(file) &&
+      /\b(?:pickerHosts|searchHostList)\b/.test(readFileSync(join(web, file), 'utf8').replace(/\/\/.*/g, '')));
+    t.ok('画面から元のホスト一覧を直接使わない', bypass.length === 0, bypass);
+    for (const own of ['pc-mine', 'cloud-1']) {
+      const workspace = workspaceHostsFromPlus({ workspaceId: 'org-1', hosts: rows, localId: own });
+      const local = { id: own === 'pc-mine' ? 'local' : own, name: 'Base' };
+      const host = { workspace: () => workspace, ownHostId: () => own, plusHosts: () => rows,
+        remoteHosts: () => ({ private: { name: 'Private' } }) };
+      const ids = list => list.map(h => h.id === 'local' ? own : h.id).join();
+      for (const list of [workspaceHosts({ workspace, local }), channelHosts(host, 'create'), channelHosts(host), channelHosts(host, 'place')]) {
+        t.ok(own + ' の入力欄・作成・脇の一覧・スレッドで共有先と名前が一致する',
+          ids(list) === 'cloud-1,pc-added' && list[0].name === 'Cloud', list);
+      }
+      host.workspace = () => null;
+      t.ok('個人では手元・ほかの Plus ホスト・直接接続を残す', channelHosts(host).map(h => h.id).join() ===
+        ['local', ...rows.filter(h => h.id !== own).map(h => h.id), 'private'].join());
+    }
     const org = workspaceHostsFromPlus({ workspaceId: 'org-1', name: 'Acme', hosts: rows, localId: 'pc-mine' });
     t.ok('ブラウザーが組む組織のホスト: 追加した PC とクラウド、持ち主の名前つき。追加していない PC は入れない',
       org.hosts.map((h) => h.id).join() === 'cloud-1,pc-added' && org.hosts[1].ownerName === '田中' && org.localShared === false, org);
@@ -143,6 +166,9 @@ export default async function (t) {
       selected = 'org-1';
       for (const fn of [...listeners]) fn();
       t.ok('組織では、ホストの答えが届く前から作成を遅らせる', gate.active === true && gate.value === null);
+      for (const kind of ['chat', 'bot', 'channel']) {
+        t.ok(kind + ' は絞り込みより組織のクラウドが優先', creationDefaults({ host: 'pc-added' }, { defaultHost: 'cloud-1' }, kind).hostId === 'cloud-1');
+      }
       desktop = false;
       t.ok('ブラウザー版（土台がクラウド）では今のまま', gate.active === false);
 

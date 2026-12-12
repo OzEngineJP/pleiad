@@ -6,7 +6,7 @@
 //   - 既存の会話の null（一覧なし = 従来どおり制限なし）は [] や「今あるホスト全部」と混ぜず、別の表示にする
 //   - 古いホスト（hostCapabilities.features.childHosts が無い）では黙ってチェックを付けず、保存できない旨を画面に出す
 import { t } from './i18n.mjs';
-import { pickerHosts, changeMain, placeLabel, defaultMainHost } from './workspace-hosts.mjs';
+import { workspaceHosts, changeMain, placeLabel, defaultMainHost } from './workspace-hosts.mjs';
 import { baseName } from './path-names.mjs';
 
 /**
@@ -217,7 +217,7 @@ export function createWorkspacePlace({
     if (hostId == null) return null;
     return hostId === 'local' ? localHost().id : hostId;
   };
-  // 新しい会話のメイン。組織では、選んだものが使えなければ組織の既定（使える組織のホストの先頭 → 組織のクラウド）。どれも無ければ null（未選択）
+  // 新しい会話のメイン。組織では、選んだものが使えなければ組織の既定（組織のクラウド → 使える組織のホストの先頭）。どれも無ければ null（未選択）
   const draftMain = () => {
     const ws = workspace();
     if (!ws) return draftChosenMain;
@@ -229,7 +229,7 @@ export function createWorkspacePlace({
   const unsetFor = (sid) => !sid && Boolean(workspace()) && draftMain() === null;
 
   function hosts(main = mainId()) {
-    return pickerHosts({ local: localHost(), remoteHosts: remoteHosts(), plusHosts: plusHosts(), stateOf: (id) => stateOf(id, main), canOpen: openable,
+    return workspaceHosts({ local: localHost(), remoteHosts: remoteHosts(), plusHosts: plusHosts(), stateOf: (id) => stateOf(id, main), canOpen: openable,
       workspace: workspace() });
   }
 
@@ -315,7 +315,7 @@ export function createWorkspacePlace({
     const mainRaw = mainId(sid);
     watchHost(mainRaw);
     const list = hosts(mainRaw);
-    // 組織では手元の行が一覧の最後へ回るので、先頭ではなく手元の ID で引く
+    // 組織では手元の行が無いこともあるので ID で引く
     const local = localHost().id;
     const main = isLocalId(mainRaw) ? local : mainRaw;
     const connection = connections.hostConnection(main);
@@ -365,8 +365,8 @@ export function createWorkspacePlace({
     }
 
     const unset = unsetFor(sid);
-    // 前の会話・選んだホストが組織につないでいない（使えない行に理由の吹き出しが付いている）
-    const outside = Boolean(workspace()) && Boolean(list.find((item) => item.id === main)?.tip);
+    // 前の会話・選んだホストが組織につないでいない
+    const outside = Boolean(workspace()) && !list.some(item => item.id === main);
     return {
       hosts: list, mainHostId: unset ? '' : main, childHostIds,
       ...(unset ? { unset: true } : {}),
@@ -387,12 +387,17 @@ export function createWorkspacePlace({
     if (unsetFor(sid)) return t('composer.place.chooseHost');
     const main = mainId(sid);
     const folderName = cwd ? baseName(cwd) : t('composer.cwd.unset');
-    // 手元がメインのときはホスト名ではなく「この PC」。ほかのホストはホスト名のまま
-    const hostName = isLocalId(main) ? t('composer.place.localName') : nameOf(main, hosts(main));
+    // 個人の手元だけ「この PC」。組織の土台も一覧と同じ名前にする。
+    const hostName = !workspace() && isLocalId(main) ? t('composer.place.localName') : nameOf(main, hosts(main));
     return placeLabel({ hostName, folderName });
   }
 
+  function outsideWorkspace(id) {
+    return Boolean(workspace()) && !hosts(localHost().id).some(item => item.id === (isLocalId(id) ? localHost().id : id));
+  }
+
   function selectMain(nextMainId) {
+    if (outsideWorkspace(nextMainId)) return;
     // 会話が始まったあとはメインのホストを変えない（一覧でも押せない。ほかの道から来ても断る）
     if (mainFixed()) return;
     const sid = syncSession();
@@ -424,7 +429,7 @@ export function createWorkspacePlace({
    */
   function presetDraftMain(hostId) {
     if (syncSession()) return;
-    draftChosenMain = !hostId || isLocalId(hostId) ? null : hostId;
+    draftChosenMain = !hostId || isLocalId(hostId) || outsideWorkspace(hostId) ? null : hostId;
     if (draftChosenMain) watchHost(draftChosenMain);
     repaint();
   }
@@ -432,7 +437,7 @@ export function createWorkspacePlace({
   function toggleChild(hostId, allowed) {
     const sid = syncSession();
     const main = mainId(sid);
-    if (hostId === main) return;
+    if (hostId === main || (allowed && outsideWorkspace(hostId))) return;
     const connection = connections.hostConnection(main);
     if (!connection.capabilities?.features?.childHosts) return;
     if (!sid) {
@@ -502,10 +507,13 @@ export function createWorkspacePlace({
 
   /** 使ってよいオンラインのホストの口を張る（cloud-stopped は起こさず、未承認 PC には承認を求めない） */
   function warmHosts() {
+    const allowed = workspace() ? new Set(hosts(localHost().id).map(h => h.id)) : null;
     for (const [id, host] of Object.entries(remoteHosts() ?? {})) {
+      if (allowed && !allowed.has(id)) continue;
       if (host?.online !== false && hasTransport(id)) watchHost(id);
     }
     for (const host of plusHosts() ?? []) {
+      if (allowed && !allowed.has(host?.id)) continue;
       if (!host?.id || !hasTransport(host.id) || host.updateRequired || host.status === 'offline') continue;
       if (host.kind === 'cloud' && host.status !== 'ready' && host.status !== 'online') continue;
       if (host.kind === 'pc' && host.approved !== true) continue;
@@ -581,12 +589,7 @@ export function createWorkspacePlace({
       return id == null ? null : isLocalId(id) ? 'local' : id;
     },
     /** そのホストが今の組織につないでいない（組織の作成には使わない）。個人のワークスペースでは false */
-    blockedHost(hostId) {
-      if (!workspace()) return false;
-      const id = isLocalId(hostId) ? localHost().id : hostId;
-      const row = hosts(localHost().id).find((item) => item.id === id);
-      return Boolean(row?.tip) || (!row && !(workspace().hosts ?? []).some((host) => host.id === id));
-    },
+    blockedHost: outsideWorkspace,
     /** 画面の外へ渡す鍵。手元（Plus のブラウザーでは土台）は実 ID でも 'local' で返す（会話の作成・読み込みが 'local' を手元の印に使う） */
     get mainHostId() { return isLocalId(mainId()) ? 'local' : mainId(); },
     /** 送れない理由（組織のワークスペースだけ）。'unset': 新しい会話で使えるホストが無い / 'outside': メインが組織につないでいない / null */
@@ -594,7 +597,7 @@ export function createWorkspacePlace({
       const sid = syncSession();
       if (!workspace()) return null;
       if (unsetFor(sid)) return 'unset';
-      return hosts().find((item) => item.id === mainId(sid))?.tip ? 'outside' : null;
+      return outsideWorkspace(mainId(sid)) ? 'outside' : null;
     },
     /** 今のメインのホスト名（案内の文に使う） */
     get mainHostName() { return nameOf(mainId()); },

@@ -547,11 +547,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   // ---- ホスト（U-4-3）-----------------------------------------------------
   // 複数のホストの持ち物を 1 つの一覧に混ぜて出す。絞り込みの値は端末ごとに覚える。
-  // filter.host: undefined = 人がまだ選んでいない（既定はこの端末のホスト "local"。一覧に無ければすべて）・null = すべて・文字列 = そのホスト
+  // filter.host: undefined = 人がまだ選んでいない（組織の既定はすべて、個人は手元）・null = すべて・文字列 = そのホスト
   const remoteStore = new Map();   // hostId -> 行（hostId 付き。この PC の一覧とは別の入れ物）
   let remoteGen = 0;
-  const hostsNow = () => (directory.hosts ?? []).filter(host => !host.workspaceBlocked ||
-    last.sessions.some(session => (session.hostId ?? 'local') === host.id) || (remoteStore.get(host.id) ?? []).length > 0);
+  const hostsNow = () => directory.hosts ?? [];
   // hostPass は一覧の行ごとに呼ばれる（6933 行のフィクスチャーでは数万回）。hosts は setDirectory で
   // 差し替わるので、その世代と絞り込みの値が同じ間は前の答えを使う。
   let directoryGen = 0;
@@ -560,7 +559,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   function hostFilter() {
     const hosts = hostsNow();
     if (hosts.length < 2) return null;      // ホストが 1 つなら絞っても見た目が変わらない
-    const wanted = filter.host === undefined ? (defaultHost ? defaultHost() : "local") : filter.host;
+    const wanted = filter.host === undefined ? (statusWorkspace ? null : defaultHost ? defaultHost() : "local") : filter.host;
     const cache = hostFilterCache;
     if (cache.gen === directoryGen && cache.wanted === wanted && cache.sessions === last.sessions && cache.remoteGen === remoteGen) return cache.value;
     const value = wanted == null ? null : hosts.some((h) => h.id === wanted) ? wanted : null;   // 消えたホストは「すべて」に戻す
@@ -568,7 +567,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     return value;
   }
   const hostFiltered = () => hostFilter() !== null;
-  const hostPass = (hostId) => { const only = hostFilter(); return only == null || (hostId ?? "local") === only; };
+  const hostPass = (hostId) => {
+    const id = hostId ?? 'local';
+    if (statusWorkspace && !hostsNow().some(h => h.id === id)) return false;
+    const only = hostFilter();
+    return only == null || id === only;
+  };
   /** 絞っているホストが、この状態の見出しを持っていると分かるか。状態なしはどのホストにもある。
    *  見出しの一覧（statusHeadings）に無い名前は、この PC の statuses.list にあるものだけ、この PC に絞っているときに持つとみなす */
   const hostOwnsHeading = (st) => {

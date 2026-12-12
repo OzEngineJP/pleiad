@@ -22,12 +22,11 @@ const READY = 'ready';
 
 /**
  * 取りに行ってよいホスト（計画 §3）。すべて満たすものだけ:
- *  ホストが 2 つ以上・チャットの面が見えていて検索中でない・この PC ではない・askable（止まったクラウドは外れる）・ホストの絞り込みに入っている
+ *  チャットの面が見えていて検索中でない・この PC ではない・問い合わせ可能（止まったクラウドも読める）・ホストの絞り込みに入っている
  * @param {{ hosts?: readonly { id: string, askable?: boolean }[], hostPass?: (id: string) => boolean,
  *   view?: { face?: string, visible?: boolean, searching?: boolean } | null }} o
  */
 export function remoteListTargets({ hosts = [], hostPass = () => true, view } = {}) {
-  if (hosts.length < 2) return [];
   if (!view || view.face !== 'chats' || !view.visible || view.searching) return [];
   return hosts.filter((h) => h?.id && h.id !== 'local' && (h.askable === true || h.state === 'cloud-stopped') && hostPass(h.id));
 }
@@ -184,8 +183,8 @@ export function createRemoteSessionLists({
     if (disposed) return Promise.resolve();
     const seen = view();
     const hosts = seen?.hosts ?? [];
-    // 一覧から消えた・問い合わせてはいけなくなった・1 つだけになったホストは、行ごと忘れる
-    const keep = new Set(hosts.length < 2 ? [] : hosts.filter((h) => h?.id && h.id !== 'local' && (h.askable === true || h.state === 'cloud-stopped')).map((h) => h.id));
+    // 一覧から消えた・問い合わせてはいけなくなったホストは、行ごと忘れる
+    const keep = new Set(hosts.filter((h) => h?.id && h.id !== 'local' && (h.askable === true || h.state === 'cloud-stopped')).map((h) => h.id));
     for (const slot of [...slots.values()]) if (!keep.has(slot.hostId)) dropSlot(slot);
     const targets = remoteListTargets({ hosts, hostPass: seen?.hostPass, view: seen });
     return Promise.all(targets.map((host) => fetchHost(host, options))).then(() => {});
