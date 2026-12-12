@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { TTS_VOICES, type normalizeVoiceSettings } from '../../../../core/voice/settings.mjs';
+import { useEffect, useRef, useState } from 'react';
+import { DEFAULTS, LOCAL_QWEN, QWEN_VOICES, TTS_VOICES, type normalizeVoiceSettings } from '../../../../core/voice/settings.mjs';
 import { shellPassesVoice } from '../../../remote-shell.mjs';
 import type { createDeviceSettings } from '../../data/device-settings.mjs';
 import { Button } from '../../components/Button';
@@ -10,6 +10,7 @@ import { SettingRow } from '../../patterns/SettingRow';
 import type { Translate } from '../types';
 import { useDeviceSettingsPage } from './OpenRouterSettings';
 
+const PROGRESS_MS = 1000;
 type Defaults = ReturnType<typeof normalizeVoiceSettings>;
 type Settings = { [Key in keyof Defaults]: Defaults[Key] extends string ? string : Defaults[Key] extends boolean ? boolean : number };
 type VoicePatch = { [Key in keyof Settings]?: Settings[Key] | null };
@@ -19,6 +20,12 @@ export function VoiceSettings({ source, t }: { source: ReturnType<typeof createD
   const busy = useRef(false);
   const { value, refresh } = useDeviceSettingsPage(source, () =>
     source.read().then(status => ({ status, error: '' }), error => ({ status: null, error: String(error?.message || error) })), source.unavailable === undefined);
+  const tts = value?.status?.tts;
+  useEffect(() => {
+    if (!tts?.preparing) return;
+    const timer = setTimeout(() => void refresh(), PROGRESS_MS);
+    return () => clearTimeout(timer);
+  }, [value, refresh, tts?.preparing]);
   if (source.unavailable !== undefined) return <p className="mp-note">{source.unavailable}</p>;
   // 通話の音声を運べない古いモバイルのアプリ。PC 側の設定では直らないので、どこを直すかを先頭に出す（web/remote-shell.mjs）
   const appUpdate = shellPassesVoice() ? null : <p className="mp-note">{t('voice.settings.appUpdate')}</p>;
@@ -27,6 +34,15 @@ export function VoiceSettings({ source, t }: { source: ReturnType<typeof createD
   if (value === undefined) return <>{appUpdate}{waiting}</>;
   const status = value.status;
   const settings: Settings | undefined = status?.settings;
+  const selected = settings?.ttsModel === LOCAL_QWEN;
+  const useQwen = selected && tts?.supported;
+  const failed = selected && tts && (!tts.supported || tts.phase === 'failed');
+  const reason = !tts?.supported ? t('voice.settings.models.unavailable')
+    : tts.reason === 'space' ? t('voice.settings.models.space')
+    : tts.reason === 'memory' ? t('voice.settings.models.memory')
+    : tts.reason === 'checksum' ? t('voice.settings.models.checksum')
+    : tts.reason === 'fallback' ? t('voice.settings.models.fallbackFailed')
+    : tts.reason === 'download' ? t('voice.settings.models.network') : t('voice.settings.models.startFailed');
   async function retry() {
     setRetrying(true);
     try { await refresh(); } finally { setRetrying(false); }
@@ -51,12 +67,38 @@ export function VoiceSettings({ source, t }: { source: ReturnType<typeof createD
             <option value="en">{t('voice.settings.models.en')}</option>
           </Select>
         </SettingRow>
+        {tts?.supported && <SettingRow className="nf-row" label={t('voice.settings.models.engine')}>
+          <Select aria-label={t('voice.settings.models.engine')} value={settings.ttsModel}
+            onChange={event => void save({ ttsModel: event.currentTarget.value })}>
+            <option value={DEFAULTS.ttsModel}>{t('voice.settings.models.standard')}</option>
+            <option value={LOCAL_QWEN}>{tts.downloadBytes ? t('voice.settings.models.download') : 'Qwen3-TTS 1.7B'}</option>
+          </Select>
+        </SettingRow>}
+        {tts?.supported && !selected && tts.fallbackBytes > 0 && <p className="mp-note">
+          {t('voice.settings.models.extra', { mb: Math.ceil(tts.fallbackBytes / 1_000_000) })}
+        </p>}
+        {useQwen && tts.preparing && <p className="mp-state vc-status" role="status">
+          {tts.percent != null ? t('voice.settings.models.progress', { model: tts.phase === 'fallback' ? 'Supertonic 3' : 'Qwen3-TTS', percent: tts.percent })
+            : t('voice.settings.models.preparing', { model: tts.phase === 'fallback' ? 'Supertonic 3' : 'Qwen3-TTS' })}
+          {' '}{tts.phase !== 'fallback' && t('voice.settings.models.fallback')}
+        </p>}
+        {failed && <div role="alert">
+          <p className="mp-note">{reason} {tts.reason !== 'fallback' && t('voice.settings.models.fallback')}</p>
+          <Button className="btn" onClick={() => void save({ ttsModel: LOCAL_QWEN })}>
+            {tts.supported ? t('pending.retry') : t('voice.settings.models.recheck')}
+          </Button>
+        </div>}
         <SettingRow className="nf-row" label={t('voice.settings.models.voice')}>
-          <Select aria-label={t('voice.settings.models.voice')} value={settings.ttsVoice}
-            onChange={event => void save({ ttsVoice: event.currentTarget.value })}>
-            {TTS_VOICES.map(voice => <option key={voice} value={voice}>{voice}</option>)}
+          <Select aria-label={t('voice.settings.models.voice')} value={selected && !useQwen ? settings.supertonicVoice : settings.ttsVoice}
+            onChange={event => void save(selected && !useQwen ? { supertonicVoice: event.currentTarget.value } : { ttsVoice: event.currentTarget.value })}>
+            {(useQwen ? QWEN_VOICES : TTS_VOICES).map(voice => <option key={voice} value={voice}>{voice}</option>)}
           </Select>
         </SettingRow>
+        {useQwen && <p className="mp-note">
+          <a className="md-link" target="_blank" rel="noopener noreferrer" href="https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice">Qwen3-TTS</a>
+          {' · '}<a className="md-link" target="_blank" rel="noopener noreferrer" href="https://huggingface.co/sakasegawa/Qwen3-TTS-12Hz-1.7B-CustomVoice-GGUF">GGUF Q8_0 · sakasegawa</a>
+          {' · '}<a className="md-link" target="_blank" rel="noopener noreferrer" href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a>
+        </p>}
         <p className="mp-note">{t('voice.settings.models.tts')} · <a className="md-link" target="_blank" rel="noopener noreferrer"
           href="https://huggingface.co/Supertone/supertonic-3/blob/3cadd1ee6394adea1bd021217a0e650ede09a323/LICENSE#L174">{t('voice.settings.models.restrictions')}</a></p>
       </div></section>
