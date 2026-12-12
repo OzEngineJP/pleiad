@@ -3,7 +3,11 @@
 // 部屋の知らせ（core/call/room.mjs の onChange）と、bot の名前に @ を付ける tagBotNames も。
 import { EventEmitter } from 'node:events';
 import { createCallVoice, tagBotNames } from '../../core/voice/call-voice.mjs';
-import { createCallRooms } from '../../core/call/room.mjs';
+import { createCallRooms, createCallRoomsV2, SEAT_MS } from '../../core/call/room.mjs';
+import { createCallTranscript } from '../../core/call/transcript.mjs';
+import { createNotesSession } from '../../core/voice/notes-session.mjs';
+import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
+import { fakeClock } from '../lib/fake-clock.mjs';
 import { BINARY_AUDIO } from '../../core/voice/session.mjs';
 import { CALL_LIMIT_MINUTES, DAILY_LIMIT_MINUTES } from '../../core/voice/settings.mjs';
 import { startFakeOpenRouter, toneFrame } from '../lib/fake-openrouter.mjs';
@@ -31,7 +35,149 @@ function fakeWs() {
   return ws;
 }
 
+async function testTranscript(t) {
+  const clock = fakeClock();
+  const timers = { now: clock.now, setTimer: clock.setTimeout, clearTimer: clock.clearTimeout };
+  const fakes = createCallFakes();
+  const sent = [], gaps = [], posts = [], sockets = new Map();
+  const calls = method => fakes.calls.filter(c => c.method === method).map(c => c.args);
+  const rooms = createCallRoomsV2({
+    ...timers, ...fakes, canRead: () => true, send: (to, event) => sent.push({ to, event }),
+    onSeats: (...args) => transcript.onSeats(...args), live: id => transcript.live(id),
+  });
+  const transcript = createCallTranscript({
+    ...timers, ...fakes, voiceSeat: rooms.voiceSeat, publishTranscription: rooms.publishTranscription,
+    publishRow(args) { fakes.publishRow(args); rooms.publishRow(args); },
+    markGap: ({ callId }) => gaps.push(callId),
+  });
+  const owner = { authenticated: true, owner: true, connId: 'a', uid: null, workspaceId: null, name: 'A', avatarVersion: 3 };
+  const other = { ...owner, owner: false, connId: 'b', uid: 'second', name: 'B' };
+  const join = actor => rooms.run('call.join', actor, fixtures.requests['call.join']);
+  const { callId, room } = await join(owner);
+  await join(other);
+  const target = { kind: 'call', version: 2, callId, room, peer: owner.connId };
+  const results = [];
+  const clients = { stt: { transcribe: () => results.shift() } };
+  const voice = createCallVoice({
+    transcript, clients, sockets, now: clock.now, getPrefs: () => ({}), uiLang: () => 'ja',
+  });
+  const connect = async (actor, hello) => {
+    const ws = fakeWs();
+    voice.connect(ws, { ...actor, invoke: op => posts.push(op) });
+    ws.hello(hello);
+    await clock.flush();
+    return ws;
+  };
+  const denied = await connect(other, target);
+  const malformed = await connect(owner, { ...target, uid: 'second' });
+  const old = await connect(owner, { kind: 'call', channelId: room.channelId, peer: 'a' });
+  t.ok('本人の席だけ。話者の自己申告と旧形式を断る', denied.json[0]?.code === 'CALL_NOT_JOINED'
+    && malformed.json[0]?.code === 'INVALID' && old.json[0]?.code === 'CALL_UPDATE_REQUIRED');
+
+  const a = await connect(owner, target);
+  const live = () => transcript.live(callId);
+  t.ok('鍵なしで1人の認識を両方の席へ知らせる', a.json[0]?.t === 'ready'
+    && live().transcription.status === 'partial' && live().transcription.activePeerIds.join() === 'a'
+    && sent.filter(s => s.event.transcription?.status === 'partial').length === 2);
+  const b = await connect(other, { ...target, peer: 'b' });
+  t.ok('2人とも認識中', live().transcription.status === 'active');
+  await clock.advance(300);
+  results.push({ text: 'first' });
+  a.frames(true, 8);
+  t.ok('途中は配信のみ', await waitFor(() => live().rows.length === 1) && !calls('appendFinal').length);
+  const partial = live().rows[0];
+  results.push({ text: 'second' });
+  b.speak();
+  a.msg({ t: 'mute', on: true });
+  await clock.flush();
+  const [first, second] = live().rows;
+  t.ok('同時発話。名簿・開始時刻・行番号は保ち、確定だけを各1回渡す',
+    first.phase === 'final' && first.id === partial.id && first.rev > partial.rev && first.at === 300
+    && first.speaker.id === 'owner' && first.speaker.name === 'A' && first.speaker.avatarVersion === 3
+    && second?.phase === 'final' && second.speaker.id === other.uid && first.id !== second.id
+    && calls('appendFinal').length === 2 && calls('onHumanFinal').length === 2);
+  voice.onRoomChange({ type: 'share', callId, room, on: true, connId: 'a' });
+
+  const notesRows = [];
+  const notes = createNotesSession({
+    clients, now: clock.now, send: m => notesRows.push(m), close() {},
+    hello: () => ({ todayNotesSeconds: 0, usage: { add: async () => {}, today: async () => ({ notesSeconds: 0 }) } }),
+  });
+  await notes.onMessage(Buffer.from(JSON.stringify({ t: 'hello', language: 'ja' })), false);
+  results.push({ text: 'notes' });
+  await notes.onMessage(Buffer.concat([Buffer.from([0]), toneFrame(true, 8000)]), true);
+  await notes.onMessage(Buffer.from(JSON.stringify({ t: 'stop' })), false);
+  notes.close();
+  t.ok('ノートテイカーと同じ認識器を使い、文と終了は別', notesRows.some(m => m.t === 'row' && m.text === 'notes')
+    && live().rows.length === 2 && b.readyState === 1);
+
+  let emit;
+  const direct = await transcript.open(owner, target, () => fn => {
+    emit = fn;
+    return { close() {} };
+  }, () => {});
+  emit({ type: 'final', utt: 1, text: 'done' });
+  emit({ type: 'partial', utt: 1, text: 'late' });
+  emit({ type: 'final', utt: 1, text: 'duplicate' });
+  await clock.flush();
+  t.ok('送り直しは旧接続を閉じる。確定が先でも1行', a.readyState === 3 && direct.streamId !== a.json[0].streamId
+    && live().rows.length === 3 && live().rows.at(-1).text === 'done' && calls('appendFinal').length === 3);
+  direct.abort();
+
+  const delayed = Promise.withResolvers();
+  results.push(delayed.promise);
+  b.frames(true, 8);
+  const ref = { version: 2, callId, room, channelId: room.channelId };
+  await rooms.run('call.leave', owner, ref);
+  await rooms.run('call.leave', other, ref);
+  const ending = transcript.flush(callId);
+  b.speak();
+  const next = await join(owner);
+  delayed.resolve({ text: 'last' });
+  await ending;
+  t.ok('退出前の最後の文だけ前回に残す。終了後にbotを起こさない', calls('appendFinal').length === 4
+    && calls('appendFinal').at(-1).callId === callId && calls('appendFinal').at(-1).row.text === 'last'
+    && calls('onHumanFinal').length === 3 && !transcript.live(next.callId).rows.length && !gaps.length);
+
+  const again = { ...target, callId: next.callId };
+  const failed = await connect(owner, again);
+  results.push(Promise.resolve().then(() => { throw new Error('infer'); }));
+  failed.speak();
+  await clock.flush();
+  t.ok('認識失敗は欠落として知らせる', gaps[0] === next.callId && transcript.live(next.callId).transcription.status === 'error');
+  results.push({ text: 'partial' });
+  failed.frames(true, 8);
+  t.ok('復帰後の途中行は在席者だけに届く', await waitFor(() => transcript.live(next.callId).rows.length === 1)
+    && sent.filter(s => s.event.callId === next.callId && s.event.signal === 'transcript').length === 1);
+  rooms.removeUser(room.channelId, owner.uid);
+  const empty = calls('publishRow').at(-1).row;
+  t.ok('確定しなかった文字を消す', !transcript.live(next.callId).rows.length && empty.phase === 'partial' && !empty.text);
+  await transcript.flush(next.callId);
+  t.ok('除名で切断し、未確定文を捨てる', failed.readyState === 3 && gaps.length === 2);
+
+  const timed = await join(owner);
+  const slow = await connect(owner, { ...target, callId: timed.callId });
+  const stuck = Promise.withResolvers();
+  results.push(stuck.promise);
+  slow.frames(true, 8);
+  await rooms.run('call.leave', owner, { ...ref, callId: timed.callId });
+  const timeout = transcript.flush(timed.callId);
+  await clock.advance(2000);
+  await timeout;
+  stuck.resolve({ text: 'timeout' });
+  await clock.flush();
+  t.ok('2秒を超えた認識結果は破棄', gaps.at(-1) === timed.callId && calls('appendFinal').length === 4);
+  const last = await join(owner);
+  const expired = await connect(owner, { ...target, callId: last.callId });
+  await clock.advance(SEAT_MS);
+  await transcript.flush(last.callId);
+  t.ok('席切れで入力を閉じる。投稿は0件', expired.readyState === 3 && !sockets.size && !posts.length);
+  rooms.close();
+  voice.close();
+}
+
 export default async function (t) {
+  await testTranscript(t);
   let spoken = '';
   const api = await startFakeOpenRouter({ transcripts: () => spoken });
   const roomPeers = new Map([[CH, [{ id: 'pa', uid: 'ua' }, { id: 'pb', uid: 'ub' }]]]);

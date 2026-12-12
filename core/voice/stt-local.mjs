@@ -157,7 +157,8 @@ export function createLocalStt({ dir, model = STT_MODEL, threads = STT_THREADS, 
       const warmed = tail.then(async () => {
         if (closed) return;
         try {
-          await prepare(lang, onStatus);
+          if (child?.alive && child.language === lang) onStatus?.({ status: 'ready' });
+          else await prepare(lang, onStatus);
           idle();   // 話さないまま終わる通話でも、子とモデルは使わなくなって一定時間で放す
         } catch (error) {
           if (error?.code !== 'closed') onStatus?.({ status: 'unavailable', reason: error?.code ?? 'load' });
