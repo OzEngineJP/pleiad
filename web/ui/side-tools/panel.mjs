@@ -17,7 +17,7 @@ import { pageCapsForHost, panelHostKey } from './panel-host.mjs';
  * The work dialog supplies its session and calls the returned dispose on close.
  */
 export function mountConversationSideTools({
-  createRoot, mountLinkStatus, request, panelTitle = () => document.title, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
+  createRoot, mountLinkStatus, request, connectPanelDocument, panelTitle = () => document.title, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
   jump, showMenu: openMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => 'local',
   worktrees, browserOptions = {}, gitOptions, contextOptions, previewConfirmation, onBrowserState = () => {}, onPanelChange = () => {},
 }) {
@@ -78,7 +78,7 @@ export function mountConversationSideTools({
   const preview = setupFilePreview(previewOptions);
   let navigation;
   const sideWindow = createSideWindow({
-    preview, signal, title: panelTitle,
+    preview, signal, connectPanelDocument, title: panelTitle,
     resume: () => { if (currentSession()) void openBrowser(currentSession()).catch(fail); },
     bind(doc) {
       const remove = setupLinkMenu({ showMenu, mountStatus: mountLinkStatus, doc });

@@ -3,7 +3,7 @@ import { inMobileShell } from './remote-shell.mjs';
 const restoreKey = 'pleiad.sidePanel';
 const page = '/side-panel.html';
 
-export function createSideWindow({ preview, title, resume, bind, signal }) {
+export function createSideWindow({ preview, title, resume, bind, connectPanelDocument, signal }) {
   let child, pending, cleanup;
   const desktop = Boolean(window.plyDesktop);
   const detached = () => Boolean(child);
@@ -17,9 +17,7 @@ export function createSideWindow({ preview, title, resume, bind, signal }) {
     if (!child) return;
     const win = child;
     child = null;
-    delete window.sidePanelDocument;
     cleanup();
-    document.body.classList.remove('side-panel-detached');
     if (closePanel) preview.close(false);
     preview.moveTo(document);
     if (!win.closed) win.close();
@@ -32,28 +30,7 @@ export function createSideWindow({ preview, title, resume, bind, signal }) {
     cleanup?.();
     child = win;
     const doc = win.document;
-    // メインを読み直しても残るデスクトップの窓から、以前の描画を外す。
-    doc.body.replaceChildren();
-    document.body.classList.add('side-panel-detached');
-    const styles = new Map();
-    function sync() {
-      for (const attr of document.documentElement.attributes) doc.documentElement.setAttribute(attr.name, attr.value);
-      doc.documentElement.classList.add('side-window');
-      doc.body.classList.toggle('browser-unify', document.body.classList.contains('browser-unify'));
-      for (const source of document.head.querySelectorAll('style,link[rel=stylesheet]')) {
-        if (styles.has(source)) continue;
-        const copy = source.cloneNode(true);
-        if (source.href) copy.href = source.href;
-        doc.head.append(copy);
-        styles.set(source, copy);
-      }
-      for (const [source, copy] of styles) if (!source.isConnected) { copy.remove(); styles.delete(source); }
-    }
-    const observer = new MutationObserver(sync);
-    observer.observe(document.head, { childList: true });
-    observer.observe(document.documentElement, { attributes: true });
-    observer.observe(document.body, { attributes: true, attributeFilter: ['class'] });
-    sync();
+    const disconnect = connectPanelDocument(doc);
     const unbind = bind(doc);
     const hide = () => {
       // ブラウザーの小窓はメインの再読み込みでも閉じる。
@@ -62,13 +39,11 @@ export function createSideWindow({ preview, title, resume, bind, signal }) {
     win.addEventListener('pagehide', hide);
     win.addEventListener('resize', preview.layout);
     cleanup = () => {
-      observer.disconnect();
+      disconnect();
       unbind();
       win.removeEventListener('pagehide', hide);
       win.removeEventListener('resize', preview.layout);
-      for (const copy of styles.values()) copy.remove();
     };
-    window.sidePanelDocument = doc;
     doc.title = title();
     preview.moveTo(doc);
     if (!preview.panelState()) resume();

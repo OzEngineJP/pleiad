@@ -273,7 +273,7 @@
     "web/emoji-picker.mjs dom querySelector": 1,
     "web/emoji-picker.mjs dom replaceChildren": 4,
     "web/file-actions.mjs control button": 2,
-    "web/file-actions.mjs dom document.body": 2,
+    "web/file-actions.mjs dom document.body": 1,
     "web/file-actions.mjs dom el": 5,
     "web/file-actions.mjs dom innerHTML": 1,
     "web/file-actions.mjs dom querySelector": 6,

@@ -18,6 +18,39 @@ import { app } from '../client-app.mjs';
 // 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）
 Object.assign(app, { applyLocale, watchTitleBar, saveDraftSoon, saveDraft, persistDraft, dropBlankDraft, loadDraft, updatePanelEnvironment, syncDialogPanels, closeModalPane, openLightbox, paintHeaderEntries, paintMoreEntry, refreshContextInfo, startWorktree, backFromWorktree, paintWorktreeLines, chromeAgentName, openConversationMenu });
 
+// 別窓にメインのテーマとスタイルを反映し、接続を外すときに片付ける。
+function connectPanelDocument(doc) {
+  // メインを読み直しても残るデスクトップの窓から、以前の描画を外す。
+  doc.body.replaceChildren();
+  document.body.classList.add('side-panel-detached');
+  const styles = new Map();
+  function sync() {
+    for (const attr of document.documentElement.attributes) doc.documentElement.setAttribute(attr.name, attr.value);
+    doc.documentElement.classList.add('side-window');
+    doc.body.classList.toggle('browser-unify', document.body.classList.contains('browser-unify'));
+    for (const source of document.head.querySelectorAll('style,link[rel=stylesheet]')) {
+      if (styles.has(source)) continue;
+      const copy = source.cloneNode(true);
+      if (source.href) copy.href = source.href;
+      doc.head.append(copy);
+      styles.set(source, copy);
+    }
+    for (const [source, copy] of styles) if (!source.isConnected) { copy.remove(); styles.delete(source); }
+  }
+  const observer = new MutationObserver(sync);
+  observer.observe(document.head, { childList: true });
+  observer.observe(document.documentElement, { attributes: true });
+  observer.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  sync();
+  window.sidePanelDocument = doc;
+  return () => {
+    observer.disconnect();
+    delete window.sidePanelDocument;
+    document.body.classList.remove('side-panel-detached');
+    for (const copy of styles.values()) copy.remove();
+  };
+}
+
 export function wirePanels() {
   app.clientFramePresentation = createClientFramePresentation({
     reload: () => app.reloadView(),
@@ -45,6 +78,7 @@ export function wirePanels() {
   // 引き継いで戻した行（present kind: 'chromeHandover'）の「Claude に戻しました」の名前
   app.dialogPanelId = null;
   app.conversationPanels = createConversationPanels({
+    connectPanelDocument,
     sessionStore: app.sessionStore, refreshWorktree: app.refreshWorktree, state: app.state, loadTaskCards: app.loadTaskCards, labelOf: app.labelOf, activeBackendId: app.activeBackendId, requestHost: app.requestHost,
     get channelsUi() { return app.channelsUi; }, $: app.$,
     get dialogPanelId() { return app.dialogPanelId; }, set dialogPanelId(value) { app.dialogPanelId = value; },

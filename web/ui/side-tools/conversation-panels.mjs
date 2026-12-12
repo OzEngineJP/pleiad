@@ -44,6 +44,7 @@ export function createConversationPanels(dependencies) {
   const panels = mountConversationSideTools({
     createRoot, mountLinkStatus, request: requestHost,
     currentSession: () => state.current,
+    connectPanelDocument: dependencies.connectPanelDocument,
     panelTitle: () => (state.sessions.find(row => row.id === state.current)?.title || document.title) + ' - Pleiad',
     workingDirectory: id => (id && id !== state.current ? state.sessions.find(session => session.id === id)?.cwd : null) ?? state.cwd,
     getContext: anchor => dependencies.channelsUi.contextForPanel(anchor) ?? workContext(anchor ?? (inWorkModal() ? $('workBody') : null))
