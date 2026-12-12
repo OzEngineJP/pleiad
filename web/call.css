@@ -1,5 +1,11 @@
 #callCardHost:empty{display:none}
 #callPage[data-mode=full]>.cv-win{position:fixed;z-index:15}
+/* 通話窓の操作帯（最大 84px）の上に知らせを置く。 */
+body:has(#callPage[data-mode=full]>.cv-win)>.file-toast{bottom:96px}
+/* 狭い画面で右下に浮く自分の枠（128px）も避ける。 */
+@media (max-width:700px){
+  body:has(#callPage[data-mode=full]>.cv-win:not([data-panel]) .cv-tile[data-float])>.file-toast{bottom:min(224px,50dvh)}
+}
 #callPage[data-mode=mini]{position:fixed;right:16px;bottom:16px;z-index:15}
 .chc-pick{position:fixed;margin:auto;padding:0;border:0;border-radius:var(--r-l);background:var(--surface-paper);color:var(--ink);box-shadow:0 var(--sp-2) var(--sp-5) var(--shadow)}
 .chc-pick>.shared-dialog-content{box-sizing:border-box;width:min(480px,calc(100vw - 32px));max-block-size:calc(100dvh - 24px);display:flex;flex-direction:column;gap:12px;padding:18px 20px}

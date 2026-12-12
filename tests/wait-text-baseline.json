@@ -57,10 +57,6 @@
       "kind": "aria",
       "reason": "読み上げにだけ使う（書き起こしの準備の間は、操作の帯の左の明滅する点の role=\"status\" の名前。画面に字は出さない）"
     },
-    "channels:call.voice.transcribing": {
-      "kind": "state",
-      "reason": "待ちではなく、通話の声が書き起こされている（スレッドに残る）ことを入った全員へ知らせる断り（C4。録音はしない）"
-    },
     "channels:feed.botState.working": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"

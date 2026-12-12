@@ -53,7 +53,7 @@ export function PersonTile({ view, tile, stream, float, style }: {
   const video = cameraOf(tile, stream);
   const mute = !tile.media.audio;
   return <Frame self={self} talk={tile.talking && !mute} mute={mute} float={float} style={style}
-    name={tile.name || (self ? t('channels:call.you') : '')}>
+    name={self ? t('channels:call.you') : tile.name}>
     {video ? <Video stream={video} /> : <div className="cv-tc"><TileAv view={view} tile={tile} /></div>}
   </Frame>;
 }

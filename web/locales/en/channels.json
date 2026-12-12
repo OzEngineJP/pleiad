@@ -507,7 +507,6 @@
       "removed": "You left the channel, so the call ended"
     },
     "voice": {
-      "transcribing": "Transcribing",
       "failed": "Couldn't start transcription. Voices still reach the call",
       "limit": {
         "call": "The bot reached its speaking limit for this call. Transcription continues",
