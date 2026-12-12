@@ -22,6 +22,7 @@ import { serveTaskLink, TASK_LINK_PATH } from './task-links.mjs';
 import { serveActorProof, ACTOR_PROOF_PATH } from './actor-proof-link.mjs';
 import { RESET_CODE } from './frames.mjs';
 import { AGENT_PATH } from './agent-protocol.mjs';
+import { createBrowserHaltMonitor, BROWSER_HALT_REASON } from './browser-halt.mjs';
 import { createRemoteStore } from './devices.mjs';
 import { t } from '../i18n.mjs';
 import { normalizeRelayUrl, relayWsUrl, pairingPayload, cleanLabel, PAIRING_TTL_MS } from './pairing.mjs';
@@ -167,7 +168,7 @@ export function createRemoteHost({
   backoff = { minMs: 1000, maxMs: 60_000 }, log = () => {}, agent = null,
   now = Date.now, reviewLimits = {}, onIdentity = null, taskLink = null, actorProof = null,
   hostKind = bootEnv('PLEIAD_KIND'),
-  reviewPlusUid = () => null,
+  reviewPlusUid = () => null, browserHaltOptions = {},
 }) {
   const limits = { maxDevices: reviewLimits.maxDevices ?? INVITE_MAX_DEVICES, perHour: reviewLimits.perHour ?? INVITE_MAX_PER_HOUR };
   const store = createRemoteStore({ dataDir, cipher });
@@ -177,6 +178,14 @@ export function createRemoteHost({
   let plusHostState = null;   // この PC の Pleiad Plus への登録の状態（core/plus/hosts.mjs が setPlusHostState で渡す）
   let offer = null;                // { secret, psk, ticketHash, expiresAt, timer }
   const requests = new Map();      // id → 承認待ち
+  const browserHalt = createBrowserHaltMonitor({
+    now, ...browserHaltOptions, log,
+    cancelPending() {
+      for (const r of requests.values()) {
+        if (r.browser) finishRequest(r, 'denied', { reason: BROWSER_HALT_REASON });
+      }
+    },
+  });
   const deviceCache = new Map();   // id → devices.json の 1 件（照合は同期で行う）
   const revokedKeys = new Map();   // 公開鍵 → revoked.json の 1 件（取り消した鍵。照合は同期で行う）
   const deniedUntil = new Map();   // 公開鍵 → 拒否した鍵がもう一度申し込める時刻（ms。Plus からの申し込み）
@@ -462,7 +471,7 @@ export function createRemoteHost({
    */
   function admitCtx(link, ws, conn, timer) {
     return {
-      link: link.name, ws, conn, timer,
+      link: link.name, ws, conn, timer, browserHalt,
       identity, hostName: cfg.hostName,
       /** 取り消した鍵か（台帳や中継の資格に関係なく通さない）。 */
       isRevoked: publicKey => revokedKeys.has(keyText(publicKey)),
@@ -612,6 +621,7 @@ export function createRemoteHost({
     const entry = { ch, ws, link, scope };
     if (!channels.has(deviceId)) channels.set(deviceId, new Set());
     channels.get(deviceId).add(entry);
+    if (scope?.deviceKind === 'browser') browserHalt.watch(ch);
     ws.on('message', b => ch.receive(b));
     ch.on('stream', s => {
       if (checkPath(s.request?.path)?.pathname === TASK_LINK_PATH) {
@@ -781,7 +791,7 @@ export function createRemoteHost({
     if (requests.get(r.id) !== r) return;
     requests.delete(r.id);
     clearTimeout(r.timer);
-    if (phaseName === 'denied') r.send({ type: 'denied', reason: 'rejected' });
+    if (phaseName === 'denied') r.send({ type: 'denied', reason: extra.reason ?? 'rejected' });
     if (phaseName === 'expired') r.send({ type: 'expired' });
     if (!(r.browser && phaseName === 'approved')) closeWs(r.ws, 1000);
     emit({ type: 'remotePairing', phase: phaseName, request: publicRequest(r), ...extra });
@@ -1142,6 +1152,11 @@ export function createRemoteHost({
     async approve(id) {
       const r = requests.get(String(id ?? ''));
       if (!r || r.approving) throw new Error(t('remote.pairing.requestGone'));
+      if (r.browser) {
+        r.approving = true;
+        await browserHalt.check();
+        if (requests.get(r.id) !== r) throw new Error(t('remote.pairing.requestGone'));
+      }
       // 窓を開いている間に取り消された鍵は通さない
       if (revokedKeys.has(keyText(r.publicKey))) { finishRequest(r, 'denied'); throw new Error(t('remote.pairing.requestGone')); }
       const link = r.link ?? links.own;
@@ -1161,11 +1176,11 @@ export function createRemoteHost({
         device = Object.assign(again, patch);
       } else {
         ({ device, raw } = issueDevice(r, { via: link.name, plusUid: r.plusUid, approvedBy: 'host' }));
-        if (r.browser) r.approving = true;
         try { await store.addDevice(device); }
         catch (error) { delete r.approving; throw error; }
         deviceCache.set(device.id, device);
       }
+      if (r.browser && requests.get(r.id) !== r) throw new Error(t('remote.pairing.requestGone'));
       if (!r.browser) sendControl(link, { type: 'allow', id: device.id, tokenHash: device.tokenHash });
       r.send({ type: 'approved', deviceId: device.id,
         ...(r.browser ? {} : { token: raw.toString('base64url') }), hostName: cfg.hostName });

@@ -311,7 +311,7 @@ export function createQwenTts({
     warming = start().then(async () => {
       controller.signal.throwIfAborted();
       state = { phase: 'warming' };
-      await worker.request('準備ができました。', { onChunk() {} }, true);
+      await worker.request('準備ができました。', { onChunk() {} }, true); // i18n-ignore: 合成の準備専用で、画面に表示せず音声も再生しない
       controller.signal.throwIfAborted();
       if (!worker) throw failure(state.reason);
       needsWarmup = false;

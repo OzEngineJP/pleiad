@@ -592,7 +592,13 @@ export function createFeed(host) {
   // 目次は本文を読まない（channels.threads の行だけ）。動いたら少し待って 1 回だけ読み直す
   let rowsSeq = 0;
   let rowsTimer = null;
-  const rowSig = (r) => (r ? [r.unread, r.statusId, r.title, r.autoTitle, r.cwd].join('\n') : '');
+  const statusIdOfRow = (id, row) => row?.statusId ?? S.threads[id]?.statusId ?? '';
+  // 返信がない投稿の足元に出るのは状態の札だけ。目次の初回取得で同じ表示を描き直すと、
+  // 本文の引用カードまで作り直され、画像の開閉やスクロール位置が戻ってしまう。
+  const rowSig = (id, r) => {
+    if (!S.summaries[id]?.count) return statusIdOfRow(id, r);
+    return r ? [r.unread, r.statusId, r.title, r.autoTitle, r.cwd].join('\n') : '';
+  };
   async function loadRows() {
     clearTimeout(rowsTimer);
     if (!['channel', 'direct'].includes(S.channel?.kind)) { S.rows = new Map(); return; }
@@ -603,7 +609,7 @@ export function createFeed(host) {
       const prev = S.rows;
       S.rows = new Map((got?.threads ?? []).filter((r) => r.channelId === S.id).map((r) => [r.threadId, r]));
       pendingThreads = pendingThreads.filter((p) => !landed(p));
-      for (const [id, r] of S.rows) if (rowSig(prev.get(id)) !== rowSig(r) && postEls.has(id)) repaint(id);
+      for (const [id, r] of S.rows) if (rowSig(id, prev.get(id)) !== rowSig(id, r) && postEls.has(id)) repaint(id);
       paintBoard();
     } catch { /* 目次が読めなくても投稿は読める。札・未読の点を出さないだけ */ }
   }
@@ -649,7 +655,7 @@ export function createFeed(host) {
   }
 
   const statusSet = () => S.channel?.threadStatuses ?? [];
-  const statusIdOfRoot = (id) => S.rows.get(id)?.statusId ?? S.threads[id]?.statusId ?? '';
+  const statusIdOfRoot = (id) => statusIdOfRow(id, S.rows.get(id));
   function chipOf(id) {
     if (S.channel?.kind !== 'channel') return null;
     const sid = statusIdOfRoot(id);
