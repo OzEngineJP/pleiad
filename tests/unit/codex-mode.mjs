@@ -17,6 +17,7 @@ export default async function (t) {
   const threadCalls = [];
   let asked = 0;
   let lastAsk = null;
+  let modelReads = 0;
   const sandbox = { type: "workspaceWrite", writableRoots: [process.cwd()], networkAccess: false, excludeSlashTmp: true };
 
   rpc.attach = (_id, h) => { handlers = h; return () => {}; };
@@ -24,7 +25,7 @@ export default async function (t) {
   rpc.request = async (method, params) => {
     if (method.startsWith("thread/")) threadCalls.push({ method, params });
     if (method === "config/read") return { config: { model_reasoning_effort: "medium", model: "gpt-config" } };
-    if (method === "model/list") return { data: [] };
+    if (method === "model/list") { modelReads++; return { data: [] }; }
     if (method === "thread/start") {
       lastThread = params;
       const thread = { id: `thread-${++sequence}` };
@@ -156,6 +157,15 @@ export default async function (t) {
       const started = threadCalls.slice(mark).find(call => call.method === "thread/start");
       t.ok(`選んだ線 ${line} が Codex の model_auto_compact_token_limit にそのまま入る`, limit(started) === line, String(limit(started)));
     }
+
+    // 共有の app-server を切り替えたら、model/list の覚え書きは捨てる（切り替えた版と一覧が食い違わない）
+    await backend.models(process.cwd());
+    const cachedReads = modelReads;
+    await backend.models(process.cwd());
+    t.ok("モデルの一覧は TTL の間読み直さない", modelReads === cachedReads, `${cachedReads} -> ${modelReads}`);
+    await backend.restartExecutable();
+    await backend.models(process.cwd());
+    t.ok("実行ファイルの切り替えの後はモデルの一覧を取り直す", modelReads === cachedReads + 1, `${cachedReads} -> ${modelReads}`);
   } finally {
     Object.assign(rpc, originals);
   }

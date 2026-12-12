@@ -25,6 +25,7 @@ export default async function test(t) {
   t.ok('設定が変わったら全部忘れる', rejects.list().length === 0);
 
   t.ok('Codex: model_not_found・「model does not exist」を断りと読む', codexModelError({ message: '400 {"error":{"code":"model_not_found"}}' }) && codexModelError('The model `x` does not exist'));
+  t.ok('Codex: ChatGPT アカウントで古い版が新しいモデルを断る文も断りと読む', codexModelError({ message: "The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account." }));
   t.ok('Codex: 上限・通信の失敗は断りに読まない', !codexModelError('rate limit exceeded') && !codexModelError('ECONNRESET'));
   t.ok('Claude: 断りの文面を読む', isClaudeModelError("There's an issue with the selected model (x). It may not exist or you may not have access to it.") && !isClaudeModelError('Invalid API key'));
   const marks = normalizeSdkMessage({ type: 'result', subtype: 'success', is_error: true, api_error_status: 404, result: 'There is an issue with the selected model' });

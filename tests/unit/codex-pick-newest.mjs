@@ -56,6 +56,19 @@ export default async function (t) {
     t.ok('候補: PATH・単体インストール版・app-server-daemon を拾い、releases は拾わない',
       [onPath, standalone, daemon].every((f) => found.includes(path.resolve(f).toLowerCase())) && !found.includes(path.resolve(releases).toLowerCase()), found.join(', '));
 
+    // Windows のデスクトップアプリ（MSIX）に同梱の codex.exe。パッケージの版がパスに入るので、登録表の PackageRootFolder から辿る
+    if (win) {
+      const packageRoot = path.join(root, 'WindowsApps', 'OpenAI.Codex_26.1209.2770.0_x64__test');
+      const bundled = put(path.join(packageRoot, 'app', 'resources', 'codex.exe'));
+      const storeEnv = { ...env, LOCALAPPDATA: path.join(root, 'local-app-data') };
+      const rows = codexCandidatePaths({ env: storeEnv, home, platform: 'win32', storeQuery: () => [packageRoot] });
+      t.ok('候補: Windows のデスクトップアプリに同梱の codex.exe を拾う', rows.some((row) => row.source === 'codex-app' && same(row.path, bundled)), rows.map((row) => row.path).join(', '));
+      versions.set(bundled, 'codex-cli 0.177.1\n');
+      n++;
+      const storePick = select({ env: storeEnv, platform: 'win32', storeQuery: () => [packageRoot] });
+      t.ok('候補が複数: デスクトップアプリの方が新しければそちらを選ぶ', same(storePick.path, bundled) && storePick.version === '0.177.1', JSON.stringify(storePick));
+    }
+
     // ---- 3. 候補が複数: 一番新しい安定版（PATH の先頭が古くても）
     versions.set(onPath, 'codex-cli 0.169.0\n');
     versions.set(standalone, 'codex-cli 0.169.0\n');
@@ -106,12 +119,18 @@ export default async function (t) {
         return { ok: true, output: 'codex-cli 0.170.0\n' };
       };
       calls = 0;
-      const a = selectCodexExecutable({ env: env2, home: home2, cacheDir: flakyDir, probeVersion: flakyProbe, log: () => {} });
+      let clock = 1_000_000;
+      const flaky = { env: env2, home: home2, cacheDir: flakyDir, probeVersion: flakyProbe, log: () => {}, now: () => clock };
+      const a = selectCodexExecutable(flaky);
       t.ok('1 回目が timeout: その候補は読めず、前と同じ結果（findExecutable の先）に戻す', a.version === null && a.reason !== 'latest-stable', JSON.stringify(a));
       t.ok('timeout はファイルに残さない', !fs.existsSync(path.join(flakyDir, 'codex-cli-versions.json')) || !fs.readFileSync(path.join(flakyDir, 'codex-cli-versions.json'), 'utf8').includes(path.basename(only)));
-      const b = selectCodexExecutable({ env: env2, home: home2, cacheDir: flakyDir, probeVersion: flakyProbe, log: () => {} });
-      t.ok('2 回目は読み直し、読めたのでその版（0.170.0）を選ぶ', same(b.path, only) && b.version === '0.170.0' && b.reason === 'latest-stable' && calls === 2, `calls=${calls} ${JSON.stringify(b)}`);
-      const c = selectCodexExecutable({ env: env2, home: home2, cacheDir: flakyDir, probeVersion: flakyProbe, log: () => {} });
+      clock += 10_000;
+      selectCodexExecutable(flaky);
+      t.ok('timeout の直後（待ち時間の内）は読み直さない（毎ターンの前に --version を待たない）', calls === 1, `calls=${calls}`);
+      clock += 600_000;
+      const b = selectCodexExecutable(flaky);
+      t.ok('待ち時間が過ぎたら読み直し、読めたのでその版（0.170.0）を選ぶ', same(b.path, only) && b.version === '0.170.0' && b.reason === 'latest-stable' && calls === 2, `calls=${calls} ${JSON.stringify(b)}`);
+      const c = selectCodexExecutable(flaky);
       t.ok('読めた版は覚える（3 回目は --version を走らせない）', same(c.path, only) && calls === 2, `calls=${calls}`);
     }
 

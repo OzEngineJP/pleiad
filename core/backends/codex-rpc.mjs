@@ -66,7 +66,10 @@ const threadIdOf = (params) =>
 export { parseCommand } from "../command-line.mjs";
 
 function launch(config = {}, env) {
-  return spawnCli(cliCommand("codex"), ["app-server", ...codexConfigArgs(config)], { stdio: ["pipe", "pipe", "pipe"], ...(env ? { env } : {}) });
+  const argv = cliCommand("codex");
+  const proc = spawnCli(argv, ["app-server", ...codexConfigArgs(config)], { stdio: ["pipe", "pipe", "pipe"], ...(env ? { env } : {}) });
+  if (proc) proc.codexExecutable = argv?.codexSelection ?? null;
+  return proc;
 }
 
 /** 保持役の口（held。core/backends/codex-held.mjs）を ChildProcess のように見せる（stdin の書き込みと kill だけ） */
@@ -119,6 +122,10 @@ export class CodexRpc {
         if (writers.get(params.threadId) === this) writers.delete(params.threadId);
       }
     });
+  }
+
+  executableInfo() {
+    return this.heldChannel?.executable ?? this.executable ?? this.proc?.codexExecutable ?? null;
   }
 
   /** app-server につながったときに呼ばれる（引数は保持役の口。載せていなければ null）。返り値を呼ぶと外れる */
@@ -256,6 +263,7 @@ export class CodexRpc {
       const proc = held ? heldProc(held) : launch(this.config, this.env);
       this.proc = proc;
       this.heldChannel = held;
+      this.executable = held?.executable ?? proc?.codexExecutable ?? null;
       this.idPrefix = held ? `${process.pid}.${Date.now().toString(36)}.` : null;
       this.buf = "";
       this.stderr = [];

@@ -753,7 +753,9 @@
       "hooksList": "Codex's hook list (hooks/list) was incomplete, so the message was not sent (the hooks to turn off could not be decided): {{detail}}",
       "hooksUnsubscribeFailed": "Could not switch how hooks are passed (codex could not unload the conversation: {{reason}}). Continuing would run hooks twice or not at all, so the message was not sent. Stop any terminal running in the background, then send again",
       "hooksTrust": "Could not get the hashes to pass Pleiad's hooks to Codex as trusted, so the message was not sent (otherwise the guards would not run and only the agent's hooks would be off): {{detail}}",
-      "shellNotStarted": "Send the first message before running shell commands"
+      "shellNotStarted": "Send the first message before running shell commands",
+      "modelUnsupported": "The Codex in use ({{version}}) does not support this model. Update Codex (`codex update` or update the desktop app). When a newer version is available locally, Pleiad switches to it while no conversation is running",
+      "modelRetry": "Switched to the newer Codex. Trying the same turn once more"
     },
     "auth": {
       "notLoggedIn": "Not signed in to codex.",

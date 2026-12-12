@@ -749,7 +749,9 @@
       "hooksList": "Codex の hooks の一覧（hooks/list）がそろわなかったので、送信を止めました（止める hooks を決められないため）: {{detail}}",
       "hooksUnsubscribeFailed": "Hooks の渡し方を切り替えられませんでした（codex が会話を外せませんでした: {{reason}}）。そのまま続けると hooks が二重に動くか動かないので、送信を止めました。裏で動いている端末があれば止めてから、もう一度送ってください",
       "hooksTrust": "Pleiad の hooks を Codex に信頼済みとして渡すための hash を取れなかったので、送信を止めました（そのまま進むとガードが動かず、ネイティブの hooks だけが止まるため）: {{detail}}",
-      "shellNotStarted": "最初の発言を送ってからシェルを実行できます"
+      "shellNotStarted": "最初の発言を送ってからシェルを実行できます",
+      "modelUnsupported": "使っている Codex {{version}} はこのモデルに対応していません。Codex を更新してください（`codex update`、またはデスクトップアプリの更新）。新しい版が見つかっているときは、Pleiad が空いたところで切り替えます",
+      "modelRetry": "新しい Codex に切り替えました。同じ依頼を送り直します"
     },
     "auth": {
       "notLoggedIn": "codex にログインしていない",
