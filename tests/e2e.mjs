@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { runCase, summarize, pick } from "./lib/harness.mjs";
 import { startServer, ROOT } from "./lib/server.mjs";
+import { orderCases, serverKey } from "./lib/e2e-order.mjs";
 import { open } from "./lib/ws-client.mjs";
 import { scrubInheritedEnv } from "./lib/inherited-env.mjs";
 
@@ -25,10 +26,8 @@ const dir = new URL("./e2e/", import.meta.url);
 const files = (await fs.readdir(dir)).filter((f) => f.endsWith(".mjs")).sort();
 const cases = [];
 for (const file of files) cases.push(await import(new URL(encodeURIComponent(file), dir)));
-// 切断の試験だけは猶予を短くした専用サーバーを使うので最後にする。
-cases.sort((a, b) => Number(a.name === "disconnect") - Number(b.name === "disconnect"));
 
-const selected = pick(cases, process.argv.slice(2));
+const selected = orderCases(pick(cases, process.argv.slice(2)));
 if (!selected.length) process.exit(1);
 
 console.log("これは実際に LLM を呼ぶ。時間と使用量がかかる。");
@@ -45,7 +44,7 @@ try {
   for (const mod of selected) {
     // 同じ設定のサーバは使い回し、要るときだけ立て直す
     const serverEnv = mod.serverEnv ?? {};
-    const next = JSON.stringify(serverEnv);
+    const next = serverKey(mod);
     if (next !== sig) {
       if (server) await server.stop();
       server = await startServer({ env: serverEnv, dataDir });
