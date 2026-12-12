@@ -248,6 +248,53 @@ try {
     await page.close();
   }
 
+  // 画面の接続はクラウドのまま、入力欄の送信先と会話の所属を別々に変える。
+  {
+    const { page, context } = await newPage();
+    await page.route(/\.mjs$/, route => {
+      const file = new URL(route.request().url()).pathname;
+      if (!/^\/[a-z0-9/-]+\.mjs$/.test(file) || /^\/(generated|vendor)\//.test(file)) return route.continue();
+      return route.fulfill({ path: path.join(ROOT, 'web', file), contentType: 'text/javascript' });
+    });
+    const result = await page.evaluate(async () => {
+      const { createChatVoice } = await import('/composer/chat-voice.mjs');
+      const root = document.createElement('form');
+      const row = document.createElement('div');
+      root.append(row);
+      document.body.append(root);
+      let main = 'local', current = null, owner = 'pc';
+      let starts = 0, settings = 0, opens = 0;
+      const chat = createChatVoice({
+        plusHost: { status: { host: { id: 'cloud' } }, chatVoiceSignal: new AbortController().signal },
+        runtime: { voice: true }, retiredHere: () => false,
+        get current() { return current; },
+        mainHostId: () => main, sessionHost: () => owner,
+        conversationSupport: { invoke() { settings++; return Promise.resolve({}); } },
+        openChatVoiceSocket() { opens++; },
+        $: id => document.getElementById(id), thread: document.getElementById('thread'),
+        chatComposer: { voiceSlot: () => ({ root, row, below: row, before: null }) },
+      });
+      const { voiceUi } = chat.initVoice();
+      voiceUi.onStart(() => { starts++; });
+      chat.mountVoice();
+      const entry = chat.callEntry();
+      main = 'pc';
+      entry.onClick(); // 送信先を変える前に開いたメニューからも開始できない
+      voiceUi.sync();
+      const blocked = !chat.callEntry() && !starts && !settings && !opens;
+      main = 'local';
+      current = 'existing';
+      voiceUi.sync();
+      const hidden = !chat.callEntry();
+      owner = 'local';
+      voiceUi.sync();
+      return { blocked, hidden, visible: Boolean(chat.callEntry()) };
+    });
+    check(result.blocked, '新規の送信先が PC ならクラウド通話を開始せず、設定も /voice-ws も求めない');
+    check(result.hidden && result.visible, '既存の会話では PC 所属なら通話を隠し、クラウド所属なら表示する');
+    await context.close();
+  }
+
   // ===== Chats の会話 =====
   {
     const { page, context } = await newPage();
