@@ -65,7 +65,7 @@ test('choosing a row moves there through the record and closes the list', () => 
   expect(screen.queryByRole('menu')).toBeNull();
 });
 
-test('the narrow or non-desktop screen has no in-screen navigation buttons', () => {
+test('the non-desktop screen has no in-screen navigation buttons', () => {
   start(false);
   render(<NavHistoryOverlays />);
   expect(screen.queryByRole('button', { name: 'app.nav.back' })).toBeNull();
