@@ -135,7 +135,10 @@ export const botOps = [
     handler: guarded(async (ctx, { reason: _reason, ...input }) => {
       // 作った主体のワークスペースに付ける（入力の欄ではない。関所が決めた ctx.actorWorkspaceId。個人は付けない）
       const workspace = typeof ctx.actorWorkspaceId === 'string' && ctx.actorWorkspaceId ? { workspaceId: ctx.actorWorkspaceId } : {};
-      const bot = await ctx.bots.create({ ...input, ...workspace }, ctx.principal?.by === 'agent' ? { kind: 'agent', sessionId: ctx.actor?.sessionId ?? '' } : { kind: 'human' });
+      const author = ctx.principal?.by === 'agent'
+        ? { kind: 'agent', sessionId: ctx.actor?.sessionId ?? '' }
+        : { kind: 'human', uid: ctx.actorUid };
+      const bot = await ctx.bots.create({ ...input, ...workspace }, author);
       return (await ctx.bots.overview({ botId: bot.id }))[0];
     }),
   }),

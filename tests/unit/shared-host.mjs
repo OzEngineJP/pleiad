@@ -1785,6 +1785,12 @@ async function runServerIntegration(t) {
     const memberBot = await memberOp('bots.create', { name: 'MemberBot', backend: 'fake' });
     t.ok('共有 PC のメンバーが組織に bot とチャンネルを作り、自分の一覧から開ける',
       enabled.value && memberBot.workspaceId === TENANT && (await memberOp('channels.list')).channels.some(c => c.id === created.id));
+    const dmArgs = { channelId: memberBot.dmChannelId };
+    t.ok('作成者は bot 一覧を取得できなくても自分の bot の DM を一覧から開いて読める',
+      await refuses(memberOp('bots.list')) === 'SESSION_NOT_FOUND' &&
+      (await memberOp('channels.list')).channels.some(c => c.id === dmArgs.channelId && c.botId === memberBot.id) &&
+      (await memberOp('channels.get', dmArgs)).botId === memberBot.id &&
+      Array.isArray((await memberOp('channels.read', dmArgs)).posts));
     for (const op of ['channels.create', 'bots.create']) {
       t.ok('別の組織を指定した作成は拒否 ' + op,
         await refuses(memberOp(op, { name: 'outside', workspaceId: OTHER_TENANT })) === 'SESSION_NOT_FOUND');
@@ -1812,6 +1818,9 @@ async function runServerIntegration(t) {
     await until(async () => !(await isRunning(sOrg)), 10_000, 'B1-3: 許可の結果のターン');
     // DM のチャンネルは bot の後に作られるので、id が付くまで待つ
     const orgBot = await until(async () => (await ownerOp('bots.list', {}))?.bots?.find(b => b.name === 'PayBot' && b.dmChannelId) ?? null, 15_000, 'B1-3: 組織の bot と DM のチャンネル');
+    t.ok('ほかの人が作った bot の DM はメンバーに見えない',
+      !(await memberOp('channels.list')).channels.some(c => c.id === orgBot.dmChannelId) &&
+      Boolean(await refuses(memberOp('channels.get', { channelId: orgBot.dmChannelId }))));
     await ownerOp('channels.post', { channelId: orgBot.dmChannelId, text: 'hello' });
     const botDm = await until(async () => (await admin.cmd('invoke', { op: 'bots.get', args: { botId: orgBot.id } }))?.dmSessionId ?? null, 15_000, 'B1-3: bot の DM の会話');
     await until(async () => !(await isRunning(botDm)), 10_000, 'B1-3: オーナーが払う bot のターンの終わり');

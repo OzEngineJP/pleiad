@@ -9530,9 +9530,9 @@ const opsBelongings = {
     // 一時チャット（home）は個人のものだが、人の画面はどのワークスペースでも出す（人の書き込みの安全網は home を断らない）
     const home = ws === null && (await channels.home?.().catch(() => null))?.id === id;
     if (home) return { workspaceId: null, home: true };
-    // 種類と people は、共有ホストのメンバーの見える範囲（people に居るチャンネルだけ。第 2 段 B1-5）に使う
+    // 共有ホストのメンバーに見える範囲を参加者と bot の DM の作成者で絞る
     const channel = await channels.get({ channelId: id }).catch(() => null);
-    return { workspaceId: ws, kind: channel?.kind, people: channel?.people };
+    return { workspaceId: ws, kind: channel?.kind, people: channel?.people, createdBy: channel?.createdBy };
   },
   // ルーティンの持ち主は、動かす bot（plain なら投稿先のチャンネル）で決まる（core/routines/workspace.mjs）
   routine: async (id) => (await botHost?.opsDeps().routines.get({ routineId: id }).catch(() => null)) ?? null,

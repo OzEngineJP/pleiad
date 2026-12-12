@@ -173,10 +173,12 @@ export function namedBelongings(args, op) {
 
 /**
  * その人が、チャンネルの people に名前で居るか（第 2 段 B1-5。メンバーの見える範囲）。people は招いた人の並び（core/channels/types.mjs）。
- * bot の DM・一時チャットは people を持たないので、メンバーには見えない。ホストのオーナーはこの検査を通さない（people が無ければオーナーだけ = channelPeople）
+ * 組織の bot の DM は作成者だけがメンバーとして開ける。ホストのオーナーはこの検査を通さない（people が無ければオーナーだけ = channelPeople）
  */
 export function channelHasPerson(channel, uid) {
-  if (!channel || !['channel', 'direct'].includes(channel.kind) || channel.home || typeof uid !== 'string' || !uid) return false;
+  if (!channel || channel.home || typeof uid !== 'string' || !uid) return false;
+  if (channel.kind === 'dm') return Boolean(channel.workspaceId) && channel.createdBy === uid;
+  if (!['channel', 'direct'].includes(channel.kind)) return false;
   return Array.isArray(channel.people) && channel.people.some((p) => p?.uid === uid);
 }
 
@@ -197,8 +199,8 @@ const MEMBER_UNCHECKED_OPS = new Set(['call.leave']);
  * @param {(id: string) => Promise<object|null>} [o.belongings.routine] ルーティン（無ければ null）
  * @param {(routine: object) => Promise<string|null>} [o.belongings.routineWorkspace] ルーティンのワークスペース（core/routines/workspace.mjs の決まり。個人は null）
  * @param {(id: string) => Promise<boolean>} [o.sessionInWorkspace] 会話がこのワークスペースのものか（通知の絞り込み。人にも AI にも使う）
- * @param {string|null} [o.memberUid] 共有ホストのメンバーの画面なら、その人の uid（第 2 段 B1-5）。渡せば、チャンネルはその人が people に居るものだけ見える
- *   （DM・一時チャット・people の無いチャンネルは見えない）。空文字は「誰でもない」（uid の分からないメンバーには何も見せない）
+ * @param {string|null} [o.memberUid] 共有ホストのメンバーの画面なら、その人の uid（第 2 段 B1-5）。渡せば、チャンネルはその人が people に居るものと、自分が作った組織の bot の DM だけ見える
+ *   （一時チャット・people の無い通常のチャンネルは見えない）。空文字は「誰でもない」（uid の分からないメンバーには何も見せない）
  * @param {string} [o.locale]
  */
 export function createBelongingsScope({ workspaceId, enforce, belongings, sessionInWorkspace, memberUid = null, viewer = memberUid, locale }) {

@@ -735,7 +735,8 @@ function BotPageInner({ host, mountPoints, bind }: {
       if (currentWorkspaceId() && !createHosts().some(h => h.id === at && h.askable)) throw new Error(t('channels:bot.hostUnavailable'));
       // 「bot を使う」の確認も作るホストの設定で（ほかのホストに作るとき、この PC の bot を ON にしない）
       const enablement = host.botEnablementOn ? host.botEnablementOn(at) : host.botEnablement;
-      if (!currentWorkspaceId() && enablement && !await enablement.request()) return;
+      if (enablement && !await enablement.request(undefined, { throwOnError: true })) return;
+      if (stateRef.current.draft !== d || at !== d.hostId) return;
       if (host.blockedHost?.(at)) throw new Error(t('channels:bot.hostUnavailable'));
       // エージェントは脇で絞り込んだもの（無ければ既定）
       const backend = backends().find(b => b.id === d.backend)?.id ?? backends().find(b => b.id === host.state?.backendId)?.id ?? backends()[0]?.id;
@@ -746,9 +747,16 @@ function BotPageInner({ host, mountPoints, bind }: {
         ...(d.persona.trim() ? { persona: d.persona } : {}),
       });
       // 触れてよいフォルダーは作った後に付ける（bots.create には欄が無い）
-      if (d.folders?.length) made = { ...made, ...await call('bots.update', { botId: made.id, folders: d.folders }) };
+      if (!host.conversationOnly?.() && d.folders?.length) made = { ...made, ...await call('bots.update', { botId: made.id, folders: d.folders }) };
       if (at === 'local') stateRef.current.bots.set(made.id, made);
       if (stateRef.current.draft === d) {
+        if (host.conversationOnly?.()) {
+          host.reloadSidebar?.();
+          if (!made.dmChannelId) {
+            setCreateError(t('channels:bot.dmPending'));
+            return;
+          }
+        }
         const where = made.dmChannelId ? { kind: 'channel', id: made.dmChannelId } : { kind: 'bot', id: made.id };
         host.navigate(at === 'local' ? where : { ...where, hostId: at });
       }
@@ -930,10 +938,10 @@ function BotPageInner({ host, mountPoints, bind }: {
             personaPlaceholder: t('channels:bot.persona.placeholder'), back: t('channels:bot.onboard.back'),
             next: t('channels:bot.onboard.next'), create: t('channels:bot.createButton'),
           }}
-          go={goStep}
+          go={goStep} edit={editDraft}
           create={() => { void createBot(); }}
           hostPick={id => { setObFocus(false); editDraft({ hostId: id }); }}
-          folders={<>
+          folders={!host.conversationOnly?.() && <>
             <span className="bp-ob-l bp-ob-folderlabel">{t('channels:bot.folders.title')}</span>
             <div className="bp-folders bp-ob-folders">
               <BotFolders folders={draftFolders} unlimited={false}
@@ -1173,7 +1181,7 @@ function BotPageInner({ host, mountPoints, bind }: {
         })}
       />}
 
-      {draftFolderOpen && draftAddFolderRef.current && draft && <FolderPicker
+      {!host.conversationOnly?.() && draftFolderOpen && draftAddFolderRef.current && draft && <FolderPicker
         opener={draftAddFolderRef.current}
         close={() => setDraftFolderOpen(false)}
         chooseFolder={chooseFolder}

@@ -133,6 +133,7 @@ export function normalizeBot(raw, now = Date.now()) {
     ...(raw.deletionPending === true ? { deletionPending: true } : {}),
     // 属するワークスペース（Plus の tenant の id）。無ければ個人。古い版が書き直すと消えるので、
     // 隣の bots.workspaces.json にも控え、読むときに戻す（createBotStore の load）
+    ...(typeof raw.dmCreatorUid === 'string' && raw.dmCreatorUid ? { dmCreatorUid: raw.dmCreatorUid } : {}),
     ...(typeof raw.workspaceId === 'string' && raw.workspaceId ? { workspaceId: raw.workspaceId } : {}),
   };
 }

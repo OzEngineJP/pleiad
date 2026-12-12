@@ -241,7 +241,7 @@ export default async function (t) {
     const createAt = botPage.indexOf('const createBot = async');
     const createBody = botPage.slice(createAt, botPage.indexOf("call('bots.create'", createAt));
     t.ok('H2: bot を作るときは、作るホストの確認を使う（作るホストを決めてから確かめる）',
-      createAt >= 0 && /const at = d\.hostId \?\? 'local';[\s\S]*host\.botEnablementOn\(at\)[\s\S]*enablement\.request\(\)/.test(createBody)
+      createAt >= 0 && /const at = d\.hostId \?\? 'local';[\s\S]*host\.botEnablementOn\(at\)[\s\S]*enablement\.request\(undefined, \{ throwOnError: true \}\)/.test(createBody)
       && !createBody.includes('host.botEnablement.request('));
     const sheet = read('web/channels/routine-sheet.mjs');
     t.ok('H2: ルーティンの保存・試しに動かすは、ルーティンを置くホストの確認を使う',

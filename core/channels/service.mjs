@@ -871,7 +871,9 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (existing) return existing.name === bot.name ? existing : saveChannel({ ...existing, name: bot.name });
       const t = now();
       // 持ち主は bot の持ち主を控える（読むときは bot に従うので、控えは古い版が開いたときの手掛かり）
-      return saveChannel({ id: isId(bot.dmChannelId, 'channel') ? bot.dmChannelId : newId('channel', t), kind: 'dm', name: bot.name, purpose: '', cwd: null, members: [bot.id], memo: '', botId: bot.id, ...(bot.workspaceId ? { workspaceId: bot.workspaceId } : {}), createdAt: t, lastPostAt: t });
+      return saveChannel({ id: isId(bot.dmChannelId, 'channel') ? bot.dmChannelId : newId('channel', t), kind: 'dm', name: bot.name, purpose: '', cwd: null, members: [bot.id], memo: '', botId: bot.id,
+        ...(bot.workspaceId && bot.dmCreatorUid ? { createdBy: bot.dmCreatorUid } : {}),
+        ...(bot.workspaceId ? { workspaceId: bot.workspaceId } : {}), createdAt: t, lastPostAt: t });
     },
     async update({ channelId, name, purpose, cwd, members, memo, notify, people }, _author) {
       const channel = await need(channelId);

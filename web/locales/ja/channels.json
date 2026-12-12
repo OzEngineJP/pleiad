@@ -329,6 +329,7 @@
     },
     "saveFailed": "保存できませんでした: {{error}}",
     "hostUnavailable": "作成先のホストに接続できません。",
+    "dmPending": "bot は作成済みです。ダイレクトメッセージの準備ができたら、一覧から開けます。",
     "createFailed": "作れませんでした: {{error}}",
     "notFound": "この bot は見つかりません",
     "loadFailed": "読み込めませんでした: {{error}}",

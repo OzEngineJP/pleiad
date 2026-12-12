@@ -88,10 +88,13 @@ export function createBotEnablement(invoke) {
 
   return {
     read, write, check,
-    request(anchor = document.activeElement) {
-      checking ??= check(anchor).then(answer => answer === 'cancelled' ? false : answer)
-        .catch(() => false).finally(() => { checking = null; });
-      return checking;
+    request(anchor = document.activeElement, { throwOnError = false } = {}) {
+      checking ??= check(anchor).then(answer => {
+        if (!answer) throw new Error(t('channels:bot.hostUnavailable'));
+        return answer === 'cancelled' ? false : answer;
+      }).finally(() => { checking = null; });
+      // 作成欄では読み取りの失敗と取り消しを区別する。
+      return throwOnError ? checking : checking.catch(() => false);
     },
   };
 }

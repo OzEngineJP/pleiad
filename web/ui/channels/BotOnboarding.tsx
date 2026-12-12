@@ -13,6 +13,7 @@ type Screen = {
   draft: Draft; busy: boolean; error: string; focus: boolean;
   organization?: boolean; hosts: Host[]; hostLabel: (host: Host) => string;
   folders?: ReactNode;
+  edit?: (patch: Partial<Draft>) => void;
   go: (step: number) => void; create: () => void; pick: (color: number) => void; hostPick: (id: string) => void;
   icon: (slot: HTMLElement, color: number, className: string, size: number) => void;
   labels: {
@@ -81,7 +82,7 @@ function HostSelect({ draft, hosts, hostLabel, labels, hostPick }: Pick<Screen, 
   </>;
 }
 
-export function BotOnboarding({ draft, focus, busy, error, labels, icon, go, create, pick, organization, hosts, hostLabel, hostPick, folders }: Screen) {
+export function BotOnboarding({ draft, focus, busy, error, labels, icon, go, create, pick, organization, hosts, hostLabel, hostPick, folders, edit = patch => Object.assign(draft, patch) }: Screen) {
   const [name, setName] = useState(draft.name);
   const focusControl = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -98,7 +99,7 @@ export function BotOnboarding({ draft, focus, busy, error, labels, icon, go, cre
         <label className="bp-ob-l" htmlFor="botObName">{labels.name}</label>
         <Input ref={node => { if (node) focusControl.current = node; }} className="bp-ob-in" id="botObName" type="text" maxLength={64} autoComplete="off"
           spellCheck={false} placeholder={labels.namePlaceholder} value={name}
-          onChange={event => { draft.name = event.currentTarget.value; setName(draft.name); }}
+          onChange={event => { edit({ name: event.currentTarget.value }); setName(event.currentTarget.value); }}
           onKeyDown={event => {
             if (isComposingKey(event.nativeEvent) || event.key !== 'Enter') return;
             event.preventDefault();
@@ -119,7 +120,7 @@ export function BotOnboarding({ draft, focus, busy, error, labels, icon, go, cre
         <label className="bp-ob-l" htmlFor="botObPersona">{labels.persona}</label>
         <Textarea ref={node => { if (node) focusControl.current = node; }} className="bp-ob-in bp-ob-persona" id="botObPersona" rows={4} maxLength={6000}
           spellCheck={false} placeholder={labels.personaPlaceholder} defaultValue={draft.persona}
-          onChange={event => { draft.persona = event.currentTarget.value; }} />
+          onChange={event => { edit({ persona: event.currentTarget.value }); }} />
       </>}
       <div className="bp-ob-actions">
         {draft.step > 1 && <Button className="btn" onClick={() => go(draft.step - 1)}>{labels.back}</Button>}
