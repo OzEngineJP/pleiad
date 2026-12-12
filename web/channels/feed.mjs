@@ -1035,7 +1035,7 @@ export function createFeed(host) {
     composer.syncEdit();
     composer.refresh();
   }
-  watchRemovals({
+  const unwatchRemovals = watchRemovals({
     hide(entry) {
       if (entry.channelId !== S.id || !S.ready) return;
       const cur = S.index.get(entry.post.id);
@@ -1299,6 +1299,7 @@ export function createFeed(host) {
       if (!anchor?.closest?.('#chFeed')) return null;
       return { sessionId: panelSession(), at: undefined };
     },
+    unwatchRemovals,
     foregroundChanged() { if (active()) markRead(); },
     completionScope() {
       return S.ready && S.postsRead && !boardOn() && S.id && active() && nearBottom() ? { channelId: S.id, shownAt: shownReadPosition(S.posts) } : null;
