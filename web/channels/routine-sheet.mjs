@@ -42,6 +42,7 @@ export function createRoutineSheet(host, { onClose }) {
     // 閉じた直後（close の出来事が届く前）に次の入口が来ても、閉じたシートは「開いている」と見なさない
     const targetId = detail.routineId ?? null;
     const at = detailHost(detail);
+    if (host.blockedHost?.(at)) return;
     if (sheet?.isOpen() && routineId === targetId && sheetHostId === at) { sheet.focus(); return; }
     if (at !== 'local' && routineHostState(host, at) !== 'ready') return;
     const ticket = ++opening;
@@ -98,7 +99,7 @@ export function createRoutineSheet(host, { onClose }) {
       sheet?.onEvent?.(ev);
     },
     show(view) {
-      if (view?.kind === 'bot' && view.id) mountBlock(view.id, view.hostId);
+      if (view?.kind === 'bot' && view.id && view.id !== 'new') mountBlock(view.id, view.hostId);
       else { blockRevision++; block.setBot(null); }
     },
     open,

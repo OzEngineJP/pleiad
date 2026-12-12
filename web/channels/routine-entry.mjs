@@ -106,7 +106,6 @@ export function botBlock(host) {
     store = getRoutineStore(host, at);
     offStore = store.subscribe(() => { if (root.isConnected) paint(); });
   };
-  useStore('local');
   const paint = () => {
     const mine = botId ? sortForSide(store.forBot(botId)) : [];
     const reason = routineHostUnavailable(host, hostId);
@@ -135,6 +134,6 @@ export function botBlock(host) {
   return {
     el: root,
     /** bot が替わった（null なら畳む）。channels は id → Channel（名前の字に使う）。hostId はその bot のホスト */
-    setBot(id, byId, nextHostId = 'local') { useStore(nextHostId); botId = id; channels = byId ?? channels; root.hidden = !id; if (!id) root.open = false; paint(); },
+    setBot(id, byId, nextHostId = 'local') { if (id) useStore(nextHostId); botId = id; channels = byId ?? channels; root.hidden = !id; if (!id) root.open = false; paint(); },
   };
 }

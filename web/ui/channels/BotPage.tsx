@@ -8,7 +8,8 @@ import { applyPatch } from '../../routing-patch.mjs';
 import { folderBrowser, isDanger, resolvedModel } from '../../composer-controls.mjs';
 import { defaultModeOf } from '../../mode-defaults.mjs';
 import { compatModelLabel } from '../../compat-models.mjs';
-import { searchHostList } from '../../sidebar-search.mjs';
+import { channelHosts } from '../../workspace-hosts.mjs';
+import { currentWorkspaceId } from '../../current-workspace.mjs';
 import { createMemoryList } from '../../channels/memory-list.mjs';
 import { botIcon as botIconNode } from '../../channels/bot-icon.mjs';
 import * as M from '../../channels/bot-model.mjs';
@@ -77,6 +78,7 @@ export type BotPageHandle = {
   show: (view: Loose) => void;
   hide: () => void;
   onEvent: (ev: Loose) => void;
+  hostsChanged?: () => void;
   connChanged: () => void;
   dispose: () => void;
 };
@@ -85,6 +87,7 @@ type InternalBridge = {
   show: (view: Loose) => void;
   hide: () => void;
   onEvent: (ev: Loose) => void;
+  hostsChanged?: () => void;
   connChanged: () => void;
 };
 
@@ -434,7 +437,9 @@ function BotPageInner({ host, mountPoints, bind }: {
   const loadBots = useCallback(async () => {
     const S = stateRef.current;
     try {
-      const r = await host.invoke('bots.list', {});
+      const at = S.draft?.hostId;
+      if (S.id === 'new' && currentWorkspaceId() && (!at || host.blockedHost?.(at))) return;
+      const r = S.id === 'new' && currentWorkspaceId() && at && host.invokeOn ? await host.invokeOn(at, 'bots.list', {}) : await host.invoke('bots.list', {});
       for (const b of r?.bots ?? []) S.bots.set(b.id, b);
       if (S.id && S.id !== 'new' && S.bots.has(S.id)) {
         const merged = { ...S.bot, ...S.bots.get(S.id) };
@@ -470,12 +475,12 @@ function BotPageInner({ host, mountPoints, bind }: {
 
     if (id === 'new') {
       S.bot = null;
-      // 初期値は脇の絞り込みから（ホスト・フォルダー・エージェント）。選べないホストなら選べる最初のホスト（U-4-3。2 つ以上のホストのときだけ 1 段目に選択が出る）
       const preset: Loose = creationDefaults({ ...(host.side?.filter ?? {}), host: host.side?.filteredHost ?? null },
         { defaultHost: host.defaultHost?.() ?? 'local', defaultBackend: host.defaultBackend?.() ?? null, blockedHost: (id: string) => Boolean(host.blockedHost?.(id)) }, 'bot');
       const usable = createHosts().filter(h => h.askable);
-      const at = usable.find(h => h.id === preset.hostId) ?? usable[0];
-      const d = M.newDraft([...S.bots.values()], { ...preset, hostId: at?.id ?? 'local' });
+      const hostId = currentWorkspaceId() ? host.defaultHost?.() ?? '' :
+        (usable.find(h => h.id === preset.hostId) ?? usable[0])?.id ?? 'local';
+      const d = M.newDraft([...S.bots.values()], { ...preset, hostId });
       S.draft = d;
       S.memory?.setBot(null);
       setBot(null);
@@ -595,6 +600,12 @@ function BotPageInner({ host, mountPoints, bind }: {
         });
       },
       hide,
+      hostsChanged() {
+        const d = stateRef.current.draft;
+        if (!d || !currentWorkspaceId()) return;
+        if (!createHosts().some(h => h.id === d.hostId)) d.hostId = host.defaultHost?.() ?? '';
+        setDraft({ ...d });
+      },
       onEvent(ev: Loose) {
         const S = stateRef.current;
         switch (ev?.type) {
@@ -682,17 +693,8 @@ function BotPageInner({ host, mountPoints, bind }: {
   const showBody = !gone && !creating && Boolean(bot);
   const colorNames = useMemo(() => COLOR_KEYS.map(key => t(key)), []);
 
-  // 作るホストの一覧（U-4-3。脇の検索・一覧と同じまとめ方。先頭はこの PC）
-  // 組織のワークスペースで、その組織につないでいないホストは使えない行にする（隠さない）
-  const createHosts = () => searchHostList({
-    local: { id: 'local', name: host.localHost?.()?.name ?? '', state: host.hostStateOf?.('local') ?? 'ready' },
-    ownHostId: host.ownHostId?.() ?? '',
-    plusHosts: host.plusHosts?.() ?? [],
-    remoteHosts: host.remoteHosts?.() ?? {},
-    stateOf: (id: string) => host.hostStateOf?.(id),
-  }).map((h: { id: string; name: string; state: string; askable: boolean }) => (host.blockedHost?.(h.id) ? { ...h, askable: false } : h));
-  // local の名前は生の値を見る（searchHostList の行は名無しだと name に id が入り、item.name では空が取れない）
-  const createHostLabel = (item: { id: string; name: string }) => (item.id === 'local' ? host.localHost?.()?.name : item.name) || t('sidebar.filter.thisPc');
+  const createHosts = () => channelHosts(host, 'create');
+  const createHostLabel = (item: { id: string; name: string }) => (item.id === 'local' && !currentWorkspaceId() ? host.localHost?.()?.name : item.name) || t('sidebar.filter.thisPc');
 
   // 作成フロー（3 段）
   // 下書きを直す（作るときに読む stateRef の下書きと、画面の写しの両方へ）
@@ -730,9 +732,11 @@ function BotPageInner({ host, mountPoints, bind }: {
     try {
       // 作るホスト（U-4-3）。ほかのホストならその口へ（ホストをまたいで操作しない）
       const at = d.hostId ?? 'local';
+      if (currentWorkspaceId() && !createHosts().some(h => h.id === at && h.askable)) return;
       // 「bot を使う」の確認も作るホストの設定で（ほかのホストに作るとき、この PC の bot を ON にしない）
       const enablement = host.botEnablementOn ? host.botEnablementOn(at) : host.botEnablement;
       if (enablement && !await enablement.request()) return;
+      if (host.blockedHost?.(at)) return;
       // エージェントは脇で絞り込んだもの（無ければ既定）
       const backend = backends().find(b => b.id === d.backend)?.id ?? backends().find(b => b.id === host.state?.backendId)?.id ?? backends()[0]?.id;
       const call = (op: string, args: Loose) => (at === 'local' ? host.invoke(op, args) : host.invokeOn(at, op, args));
@@ -918,7 +922,7 @@ function BotPageInner({ host, mountPoints, bind }: {
       <div className="bp-ob" hidden={!creating}>
         {draft && <BotOnboarding key={obRevision} draft={draft} focus={obFocus} busy={createBusy} error={createError}
           icon={onboardingIcon}
-          hosts={createHosts()} hostLabel={createHostLabel}
+          organization={Boolean(currentWorkspaceId())} hosts={createHosts()} hostLabel={createHostLabel}
           labels={{
             title: t('channels:side.newBot'), name: t('channels:bot.nameLabel'), namePlaceholder: t('channels:bot.namePlaceholder'),
             color: t('channels:bot.color.title'), colors: colorNames, persona: t('channels:bot.persona.label'),
@@ -1205,6 +1209,7 @@ export function createBotPage(createRoot: MountRoot, host: Loose, mountPoints: B
   return {
     show: view => bridge?.show(view),
     hide: () => bridge?.hide(),
+    hostsChanged: () => bridge?.hostsChanged?.(),
     onEvent: ev => bridge?.onEvent(ev),
     connChanged: () => bridge?.connChanged(),
     dispose: () => { bridge?.hide(); root.unmount(); wrapper.remove(); },

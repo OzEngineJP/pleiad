@@ -75,7 +75,8 @@ export default async function (t) {
   const open = { ...CHATS };
   t.ok('門: すべて満たすホストだけ通る（local は外れる）',
     JSON.stringify(remoteListTargets({ hosts: [LOCAL, STUDIO, MAC], view: open }).map((h) => h.id)) === '["studio","mac"]');
-  t.ok('門: ホストが 1 つなら通さない', remoteListTargets({ hosts: [LOCAL], view: open }).length === 0);
+  t.ok('組織のクラウドだけならその会話を読む', remoteListTargets({ hosts: [CLOUD], view: open })[0] === CLOUD);
+  t.ok('門: 手元だけなら通さない', remoteListTargets({ hosts: [LOCAL], view: open }).length === 0);
   t.ok('門: 絞り込みに入らないホストは通さない（デスクトップの既定＝この PC だけ）',
     remoteListTargets({ hosts: [LOCAL, STUDIO], hostPass: (id) => id === 'local', view: open }).length === 0);
   t.ok('門: 止まっているクラウドは通す（起こさず stopped-read から読む）', remoteListTargets({ hosts: [LOCAL, CLOUD], view: open }).map((h) => h.id).join() === 'cloud');

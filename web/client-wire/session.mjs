@@ -4,7 +4,7 @@ import { createSidebarActions, createSidebarViewport, mountRecentSearch, mountSi
 import { createEffortsView } from '../composer-vocab.mjs';
 import { watchDisplayedCompletions } from '../unread.mjs';
 import { mountSessionSidebar } from '../session-list-sync.mjs';
-import { searchHostList } from '../sidebar-search.mjs';
+import { channelHosts } from '../workspace-hosts.mjs';
 import { createMainConversationSelection, mountMainSessionSettings } from '../generated/client-conversation.mjs';
 import { createChannelActions } from '../generated/react.mjs';
 import { t } from '../i18n.mjs';
@@ -119,12 +119,13 @@ export function wireSession() {
   // 脇の検索が問い合わせるホスト。止まったクラウド・未承認・権限の無いホストへは張らず、最初から「届かなかった」側に回す。
   const sidebarSearchHosts = {
     hosts() {
-      return searchHostList({
-        local: { id: 'local', name: app.runtime?.hostCaps?.hostName ?? '', state: app.transport?.connected ? 'ready' : 'connecting' },
-        ownHostId: app.ownHostId?.() ?? '',
-        plusHosts: app.plusHost?.status?.hosts ?? [],
-        remoteHosts: app.state?.work?.remoteHosts ?? {},
-        stateOf: (id) => app.hostConnections?.hostStateIfOpen?.(id),
+      return channelHosts({
+        workspace: () => app.mainControls?.workspace?.(),
+        localHost: () => ({ name: app.runtime?.hostCaps?.hostName ?? '' }),
+        ownHostId: app.ownHostId,
+        plusHosts: () => app.plusHost?.status?.hosts,
+        remoteHosts: () => app.state?.work?.remoteHosts,
+        hostStateOf: id => id === 'local' ? (app.transport?.connected ? 'ready' : 'connecting') : app.hostConnections?.hostStateIfOpen?.(id),
       });
     },
     async search(hostId, input) {

@@ -1,5 +1,4 @@
-// 組織のワークスペースで、入力欄が使ってよいホスト（その組織につないだホスト）を手元のサーバーから読んで持つ。
-// 読むのはデスクトップの手元（この PC が本当に手元）で、組織のワークスペースを選んでいるときだけ。個人・ブラウザーの土台は null（今のまま）。
+// 入力欄・一覧・作成画面で共有する組織のホストを読む。個人は null。
 // 「つないだ」は Plus がホストごとに返す workspaces（共有）で決める（core/server.mjs の workspaceHosts）。
 // 読み直すのは、ワークスペースを切り替えたときと、この PC の共有を変えたとき（出来事 workspaceHostsChanged）。
 import { currentWorkspaceId, currentWorkspaceName, currentWorkspaceReady, onCurrentWorkspace } from './current-workspace.mjs';
@@ -27,7 +26,7 @@ export function createWorkspaceHostGate({ request, enabled, onChange, read = nul
     // request/read が同期で投げても（手元のサーバーにまだつないでいない等）、読めなかったのと同じに扱う（load の Promise を reject させない）
     const answer = await Promise.resolve().then(() => read ? read(workspaceId) : request('workspaceHosts', {})).catch(() => null);
     if (mine !== seq) return;
-    // 読めなかったとき・別のワークスペースの答えは使わない（画面では絞らず、サーバーが送るときに確かめる）
+    // 読めなかったとき・別のワークスペースの答えは使わない（workspaceScope が組織の候補を空にする）
     const same = typeof answer?.workspaceId === 'string' && answer.workspaceId.toLowerCase() === workspaceId.toLowerCase();
     value = same ? {
       id: workspaceId,

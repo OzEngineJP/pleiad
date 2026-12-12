@@ -7,6 +7,8 @@ import { createChannelPosts } from '../../web/ui/channels/ChannelPosts';
 import { createRoutineSheet } from '../../web/channels/routine-sheet.mjs';
 import { createFeed } from '../../web/channels/feed.mjs';
 import { openRoutineDialog } from '../../web/ui/channels/RoutineDialog';
+import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
+import { workspaceHostsFromPlus } from '../../web/workspace-hosts.mjs';
 import { createHostMemoryPageOperations } from '../../web/ui/data/memory-page-settings.mjs';
 import { createBotEnablement } from '../../web/bot-enablement.mjs';
 
@@ -622,4 +624,26 @@ test('the create-bot host picker shows the local host by name, falling back to t
   const nameless = await mount(undefined);
   expect(body.querySelector<HTMLElement>('.bp-ob-host-name')!.textContent).toBe('sidebar.filter.thisPc');
   nameless.dispose();
+});
+
+test.each(['private', 'cloud'])('bot creation shows the only organization cloud on %s', async own => {
+  const { host } = fakeHost(bot());
+  const rows = [{ id: 'cloud', kind: 'cloud', name: 'Agent', status: 'ready', workspaces: [{ tenantId: 'org' }] }];
+  host.ownHostId = () => own;
+  host.defaultHost = () => own === 'cloud' ? 'local' : 'cloud';
+  host.workspace = () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: rows, localId: own });
+  host.localHost = () => ({ id: 'local', name: 'Base' });
+  host.remoteHosts = () => ({ private: { name: 'Private' } });
+  host.invokeOn = vi.fn(async () => ({}));
+  const off = watchCurrentWorkspace({ getState: () => ({ current: 'org', status: 'ready' }) });
+  const page = createBotPage(createRoot, host, { body, getTop: () => view.querySelector<HTMLElement>('.top'), getChannelsView: () => view });
+  try {
+    page.show({ kind: 'bot', id: 'new' });
+    await vi.waitFor(() => expect(body.querySelector('.bp-ob-host-name')?.textContent).toBe('Agent'));
+    expect(host.invokeOn).toHaveBeenCalledWith(host.defaultHost(), 'bots.list', {});
+  } finally {
+    page.dispose();
+    off();
+    watchCurrentWorkspace(null)();
+  }
 });

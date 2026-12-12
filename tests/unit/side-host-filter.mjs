@@ -1,5 +1,7 @@
 // 脇の木の「ホストで絞る」（U-4-3）。既定（どの端末もこの端末のホスト = local）・端末ごとの保存・
 // 行に添えるホスト名・絞っているときの届かないホストの 1 行を、web/side.mjs を dom-stub で描いて確かめる。
+import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
+import { workspaceHostsFromPlus } from '../../web/workspace-hosts.mjs';
 import { readFileSync } from 'node:fs';
 import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
@@ -664,21 +666,6 @@ export default async function (t) {
     searchHostEnv.restore();
   }
 
-  // ---- 組織につないでいないホスト: すでに一覧にある前の会話がある間は候補に残す
-  const blockedEnv = installDom({}, { desktop: true });
-  try {
-    const seen = {};
-    const side = createSide({ mountSidebarFilter: mountFilter(seen) });
-    side.setDirectory({ hosts: HOSTS, channels: [], bots: [] });
-    side.render([], { statuses: [], threads: [] });
-    side.setRemoteRows('studio', [{ id: 'r1', status: '作業中', lastModified: 1 }]);
-    side.setDirectory({ hosts: [HOSTS[0], { ...HOSTS[1], workspaceBlocked: true }], channels: [], bots: [] });
-    const hostKind = seen.value.kinds.find((k) => k.id === 'host');
-    t.ok('組織につないでいないホストでも、前の会話が一覧にある間は絞り込みの候補に残す',
-      Boolean(hostKind?.options.some((o) => o.value === 'studio')), JSON.stringify(hostKind?.options));
-  } finally {
-    blockedEnv.restore();
-  }
   // ---- 起動の後にホストの一覧が届く・消える: 脇を読み直し、「ホスト」の絞り込みへ出す・外す
   const lateEnv = installDom({}, { desktop: true });
   try {
@@ -840,6 +827,38 @@ export default async function (t) {
     const hostButton = find(secCh, (n) => n.classList.contains('cs-new-host'));
     t.ok('チャンネル作成のホスト選択でも、local は固定の「この PC」でなく名前で出す', hostButton?.textContent === 'Cloud box', hostButton?.textContent);
     chSide.dispose();
+    const unwatch = watchCurrentWorkspace({ getState: () => ({ status: 'ready', current: 'org' }) });
+    try {
+      for (const own of ['private', 'cloud']) {
+        for (const shared of [false, true]) {
+          const rows = [
+            { id: 'cloud', kind: 'cloud', name: 'Agent', workspaces: [{ tenantId: 'org' }] },
+            { id: 'studio', kind: 'pc', workspaces: [{ tenantId: 'org', shared }] },
+            { id: 'private', kind: 'pc', workspaces: [] },
+          ];
+          const calls = [];
+          const read = async (id, op) => { calls.push([id === 'local' ? own : id, op]); return {}; };
+          const host = { ...sidebarHost, ownHostId: () => own, plusHosts: () => rows,
+            workspace: () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: rows, localId: own }),
+            defaultHost: () => own === 'cloud' ? 'local' : 'cloud',
+            invokeOn: read, invokeBase: op => read('local', op) };
+          const sidebar = createChannelsSidebar(host, () => ({ tab: 'channels', setDot() {} }));
+          try {
+            await sidebar.loadFresh();
+            await secCh.startCreate(anchor, () => {});
+            const button = find(secCh, n => n.classList.contains('cs-new-host'));
+            t.ok(own + ' で組織のクラウドを選んで表示する', button?.textContent === 'Agent' && button.dataset.host === host.defaultHost(), button?.textContent);
+            for (const op of ['channels.list', 'bots.list', 'routines.list']) {
+              const ids = [...new Set(calls.filter(c => c[1] === op).map(c => c[0]))].sort();
+              t.ok(own + ' から ' + op + ' を共有先だけで読む', ids.join() === (shared ? 'cloud,studio' : 'cloud'), ids);
+            }
+          } finally { sidebar.dispose(); }
+        }
+      }
+    } finally {
+      unwatch();
+      watchCurrentWorkspace(null)();
+    }
     if (!prevNavigator) delete globalThis.navigator;
   } finally {
     createEnv.restore();

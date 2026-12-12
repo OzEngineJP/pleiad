@@ -11,7 +11,7 @@ type Draft = { step: number; name: string; color: number; persona: string; hostI
 type Host = { id: string; name: string; state: string; askable: boolean };
 type Screen = {
   draft: Draft; busy: boolean; error: string; focus: boolean;
-  hosts: Host[]; hostLabel: (host: Host) => string;
+  organization?: boolean; hosts: Host[]; hostLabel: (host: Host) => string;
   folders?: ReactNode;
   go: (step: number) => void; create: () => void; pick: (color: number) => void; hostPick: (id: string) => void;
   icon: (slot: HTMLElement, color: number, className: string, size: number) => void;
@@ -81,7 +81,7 @@ function HostSelect({ draft, hosts, hostLabel, labels, hostPick }: Pick<Screen, 
   </>;
 }
 
-export function BotOnboarding({ draft, focus, busy, error, labels, icon, go, create, pick, hosts, hostLabel, hostPick, folders }: Screen) {
+export function BotOnboarding({ draft, focus, busy, error, labels, icon, go, create, pick, organization, hosts, hostLabel, hostPick, folders }: Screen) {
   const [name, setName] = useState(draft.name);
   const focusControl = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -105,7 +105,7 @@ export function BotOnboarding({ draft, focus, busy, error, labels, icon, go, cre
             if (name.trim()) go(2);
           }} />
         {/* 作るホスト（U-4-3）。2 つ以上のホストがあるときだけ、名前の下に出す */}
-        {hosts.length >= 2 && <>
+        {(organization ? hosts.length > 0 : hosts.length >= 2) && <>
           <span className="bp-ob-l bp-ob-hostlabel">{labels.host}</span>
           <HostSelect draft={draft} hosts={hosts} hostLabel={hostLabel} labels={labels} hostPick={hostPick} />
         </>}
