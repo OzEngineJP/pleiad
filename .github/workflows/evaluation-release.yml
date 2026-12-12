@@ -422,6 +422,8 @@ jobs:
           while IFS= read -r -d '' bundle; do
             codesign --verify --deep --strict "$bundle"
             verify_apple xcrun stapler validate "$bundle"
+            # speech.cpp を同梱する前のタグにも対応する
+            if [[ -f scripts/pack-speech.cjs ]]; then bash scripts/verify-speech-mac.sh "$bundle"; fi
             verify_apple spctl --assess --type execute -vv "$bundle"
             app="$bundle"
             count=$((count + 1))

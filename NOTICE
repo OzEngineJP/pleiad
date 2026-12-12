@@ -30,3 +30,16 @@ license is downloaded alongside the weights as LICENSE.
 Original: https://huggingface.co/Supertone/supertonic-3
 Converted and quantized for sherpa-onnx (int8):
 https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11
+
+speech.cpp v0.17.0 (MIT), Copyright (c) 2026 Sakasegawa
+https://github.com/nyosegawa/speech.cpp/releases/tag/v0.17.0
+See desktop/LICENSE-speech.txt for the license and the notices for ggml,
+cpp-httplib and miniaudio.
+
+Qwen3-TTS-12Hz-1.7B-CustomVoice (optional weights, distributed separately)
+Original model by Qwen (Apache License 2.0, reference revision):
+https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice/tree/0c0e3051f131929182e2c023b9537f8b1c68adfe
+Converted to GGUF and quantized to Q8_0 by sakasegawa (Apache License 2.0):
+https://huggingface.co/sakasegawa/Qwen3-TTS-12Hz-1.7B-CustomVoice-GGUF/tree/a72e6c6575d67652488cdffc1c863215a9899978
+File: Qwen3-TTS-12Hz-1.7B-CustomVoice-Q8_0.gguf
+See LICENSE for the Apache License 2.0 text.
