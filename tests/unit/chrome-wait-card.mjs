@@ -2,7 +2,7 @@ import { createHistoryApprovals } from '../../web/history-approvals.mjs';
 import { createHistoryApprovalCards } from '../../web/history-approval-cards.mjs';
 import { flushSync, historyBodies, withReactHistory } from '../lib/history-react.mjs';
 import { chromeSettledLine, waitedMinutes, waitState } from '../../web/chrome-wait-card.mjs';
-import ui from '../../web/locales/ja/ui.json' with { type: 'json' };
+import { t } from '../../web/i18n.mjs';
 import { chromeWaitView } from '../lib/legacy-chrome-wait-card.mjs';
 
 export const name = 'chrome-wait-card';
@@ -15,8 +15,6 @@ const el = (tag, cls = null, value = '') => {
     setAttribute(k, v) { attrs[k] = v; }, getAttribute(k) { return attrs[k] ?? null; }, removeAttribute(k) { delete attrs[k]; } };
 };
 
-const dict = key => key.split('.').reduce((v, k) => v?.[k], ui) ?? key;
-const t = (key, vars = {}) => dict(key).replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? '');
 // 依頼の文は renderMarkdown の HTML を innerHTML に入れる（偽の el は DOM を持たないので、タグを除いた字で読む）
 const flat = node => (typeof node === 'string' ? node : [node.textContent, node.innerHTML?.replace(/<[^>]+>/g, '') ?? '', ...(node.children ?? []).map(flat)].join(''));
 const bodyText = view => view.body.children.map(flat).join('\n');
@@ -92,9 +90,10 @@ export default async function (t_) {
   t_.ok('決着した後は触らない', lead(v) === 'MSI の Chrome で接続が断られました' && v.skip.disabled === true);
 
   // 決着の 1 行
+  const connected = t('chat.chromeWait.done.connected', { host: 'MSI' });
   const line = a => chromeSettledLine(t, { host: 'MSI', ...a });
   t_.ok('決着の 1 行: つながった / 操作が済んだ / Chrome を使わずに続けた / 断った / 子がやめた',
-    line({ by: 'host', allow: true, reason: 'connect' }) === 'MSI の Chrome につながりました' && line({ by: 'host', allow: true, reason: 'login' }) === 'MSI での操作が済みました'
+    line({ by: 'host', allow: true, reason: 'connect' }) === connected && line({ by: 'host', allow: true, reason: 'login' }) === t('chat.chromeWait.done.resumed', { host: 'MSI' })
     && line({ by: 'device', allow: false }) === 'Chrome を使わずに続けてもらいました' && line({ by: 'host', allow: false }) === 'MSI で断りました' && line({ by: 'abort', allow: false }) === '子が待つのをやめました');
 
   // 枠の配線: 決着したら本文を外して ◇ の 1 行だけに縮む（本文が残ると、つながった後も古い案内が読める）
@@ -111,7 +110,7 @@ export default async function (t_) {
     const before = row.textContent;
     flushSync(() => approvals.open.fold(ev.id, { by: 'host', allow: true }));
     t_.ok('接続後は設定の案内と操作を消し、結果と時刻だけを残す',
-      before.includes('chrome://') && row.querySelector('.card-kind')?.textContent === line({ by: 'host', allow: true, reason: 'connect' }) + ' · 14:13'
+      before.includes('chrome://') && row.querySelector('.card-kind')?.textContent === connected + ' · 14:13'
       && !row.textContent.includes('chrome://') && !row.querySelector('button'), row.textContent);
   })();
 }

@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 
 // 別プロセスでブラウザー側の読み込みを通し、配信物以外にはアクセスさせない。
 const dictionaries = JSON.parse(fs.readFileSync(0, 'utf8'));
+const keys = new Map(Object.keys(dictionaries).map(key => [new URL('../../../web' + key, import.meta.url).href, key]));
 const requested = [];
 globalThis.fetch = async url => {
-  // file: URL では作業場所の途中にも `/locales/` が入り得るので、辞書そのものの最後の区切りから切る。
-  const key = url.pathname.slice(url.pathname.lastIndexOf('/locales/'));
+  const key = keys.get(url.href);
   requested.push(key);
   return { ok: Object.hasOwn(dictionaries, key), json: async () => dictionaries[key] };
 };
