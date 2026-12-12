@@ -76,7 +76,7 @@ function within(p, ms, label) {
   ]);
 }
 
-async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities, cloud, onActorProof, target = () => ({ host: '127.0.0.1', port: 1 }) } = {}) {
+async function harness({ hostKind, browserHaltOptions = { fetchImpl: async () => Response.json({ v: 1, halted: false }) }, devicesPerHost = 8, sharedHost, capabilities, cloud, onActorProof, target = () => ({ host: '127.0.0.1', port: 1 }) } = {}) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-shared-host-')));
   const dataDir = path.join(scratch, 'data');
   const plus = await startFakePlus();
@@ -89,7 +89,7 @@ async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities,
   const relayAddr = await relay.listen(0, '127.0.0.1');
   const relayUrl = `http://127.0.0.1:${relayAddr.port}`;
   const remote = createRemoteHost({ dataDir, cipher: plainCipher, target, token: 'tok',
-    env: {}, backoff: { minMs: 60, maxMs: 200 }, log: () => {}, hostKind });
+    env: {}, backoff: { minMs: 60, maxMs: 200 }, log: () => {}, hostKind, browserHaltOptions });
   await remote.setSettings({ enabled: true, hostName: 'shared-host', plusConnect: true });
   const identity = await remote.store.identity();
   plus.state.hosts[identity.hostId] = { hostId: identity.hostId, uid: UID, name: 'shared-host', platform: 'linux',
@@ -141,6 +141,24 @@ async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities,
 const deniedWith = (r, reason) => r?.denied === true && r?.reason === reason;
 
 export default async function (t) {
+  {
+    let halted = false;
+    const h = await harness({ sharedHost: true, browserHaltOptions: {
+      fetchImpl: async () => Response.json({ v: 1, halted }), pollMs: 100,
+    } });
+    try {
+      const key = generateKeyPair();
+      const conn = await connectBrowserViaRelay({ relayUrl: h.relayUrl, hostId: h.identity.hostId, hostPublicKey: h.identity.publicKey,
+        keyPair: key, ticket: await h.browserTicket(key, { uid: MEMBER, workspaceKind: 'organization' }) });
+      try {
+        halted = true;
+        await within(conn.wsClosed, 5000, '停止の印でメンバーの接続を切る');
+        t.ok('共有 PC で接続済みのメンバーにも停止の理由を送る', conn.closeInfo.goaway === 'browser_halted');
+        t.ok('停止中は承認済みのメンバーも新規メンバーも断る',
+          deniedWith(await h.member(key), 'browser_halted') && deniedWith(await h.member(generateKeyPair()), 'browser_halted'));
+      } finally { conn.close(); }
+    } finally { await h.close(); }
+  }
   // ---- 1) 受け入れ（同意の無い PC＝plus-link の既定 sharedHost: false では断る。同意した PC〈sharedHost: true〉ならメンバーは窓なしで入る）
   {
     const hOff = await harness();
@@ -1423,6 +1441,7 @@ async function connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair
     ch.once('close', e => { clearTimeout(timer); rej(e ?? new Error('channel closed')); });
   });
   const closeInfo = { closed: false, code: null, reason: '' };
+  ch.once('goaway', ({ code }) => { closeInfo.goaway = code; });
   let resolveWsClose;
   const wsClosed = new Promise(r => { resolveWsClose = r; });
   ws.on('close', (code, reason) => {

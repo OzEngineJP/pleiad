@@ -59,7 +59,7 @@ export function noticeOf({ state, readOnly, reason, cloudEnabled, host, code, na
     case 'no-host': return { id: 'noHost', action: 'retry' };
     case 'host-offline': return { id: 'hostOffline', action: 'retry', poll: true };
     case 'error': return { id: 'error', action: 'retry' };
-    case 'stopped': return { id: 'closed', action: 'retry' };
+    case 'stopped': return { id: reason === 'browser_halted' ? 'browserHalted' : 'closed', action: 'retry' };
     case 'access-denied':
       if (reason === 'cloud_hosts_pending') return { id: 'cloudPending', action: 'retry' };
       // URL の ?workspace= がこのアカウントに無い（別のワークスペースは自動で開かない）

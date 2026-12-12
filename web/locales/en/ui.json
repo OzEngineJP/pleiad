@@ -3250,6 +3250,7 @@
       "unreachable": "Checked at {{time}}. Couldn't reach the server."
     },
     "hostNotice": {
+      "browserHalted": { "title": "We’ve temporarily paused browser connections for your safety", "body": "Please try again later.", "action": "Reconnect" },
       "connecting": { "title": "Connecting…" },
       "capacity": { "title": "Can't start the cloud host right now", "body": "There's no room for another one. Try starting it again in a little while.", "action": "Start it again" },
       "credit": { "title": "Can't start the cloud host", "body": "This organization is out of credits. Ask an organization admin to add more.", "action": "Start it again" },

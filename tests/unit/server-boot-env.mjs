@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { BOOT_ENV_NAMES, isBootEnvName, takeBootEnv, withoutBootEnv } from '../../core/boot-env.mjs';
+import { createBrowserHaltMonitor } from '../../core/remote/browser-halt.mjs';
 import { claudeOwnDirEnv } from '../../core/claude-connectors-auth.mjs';
 import { usageEnv } from '../../core/backends/claude-usage.mjs';
 import { loginEnv } from '../../core/claude-login.mjs';
@@ -81,16 +82,24 @@ export default async function (t) {
   t.ok('takeBootEnv: 子へ渡すものは残す', env.PLEIAD_CONTROL_URL && env.PLEIAD_CLI_EXEC && env.AGENT_HOST_DATA && env.ELECTRON_RUN_AS_NODE && env.Path);
 
   // ---- テストのサーバーの起動（tests/lib/server.mjs）は、実行元のシェルの起動用の変数と、会話のシェルへ渡す PLEIAD_CLI_*・PLEIAD_CONTROL_* を継がない
-  const base = serverBaseEnv({ ...bootValues(scratch), PLEIAD_CLI_EXEC: 'Ply.exe', PLEIAD_CLI_SCRIPT: 's', PLEIAD_CLI_ELECTRON: '1', PLEIAD_CONTROL_URL: 'u',
+  const { PLEIAD_BROWSER_HALT_URL, ...base } = serverBaseEnv({ ...bootValues(scratch), PLEIAD_BROWSER_HALT_URL: 'https://example.invalid/', PLEIAD_CLI_EXEC: 'Ply.exe', PLEIAD_CLI_SCRIPT: 's', PLEIAD_CLI_ELECTRON: '1', PLEIAD_CONTROL_URL: 'u',
     PLEIAD_MCP_RELAY_CONTEXT_URL: 'c', AGENT_BROWSER_SESSION: 'b', AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', ANTIGRAVITY_AGENT: '1', PLEIAD_TEST_GUARD_HOME: 'g', AGENT_HOST_DATA: 'd', PLEIAD_CODEX_BIN: 'codex', Path: 'p' });
   t.ok('serverBaseEnv: 起動用の変数・PLEIAD_CLI_*・PLEIAD_CONTROL_*・PLEIAD_MCP_RELAY_*・PLY_*・AGENT_BROWSER_*・AGY_CLI_*・ANTIGRAVITY_* を除き、PLEIAD_TEST_*・テストが入れる PLEIAD_* は残す',
     JSON.stringify(Object.keys(base).sort()) === JSON.stringify(['AGENT_HOST_DATA', 'PLEIAD_CODEX_BIN', 'PLEIAD_TEST_GUARD_HOME', 'Path']), JSON.stringify(Object.keys(base)));
 
   // ---- env を組む所ごと（サーバーと同じく process.env から外した後に組む）
   const saved = Object.fromEntries(BOOT_ENV_NAMES.map(k => [k, process.env[k]]));
-  Object.assign(process.env, bootValues(scratch));
+  t.ok('試験内のホストと startServer の停止確認は起動元にかかわらず手元に向く',
+    process.env.PLEIAD_BROWSER_HALT_URL === 'http://127.0.0.1:1/' && PLEIAD_BROWSER_HALT_URL === 'http://127.0.0.1:1/');
+  Object.assign(process.env, bootValues(scratch), { PLEIAD_BROWSER_HALT_URL });
   try {
     takeBootEnv(process.env);
+    let destination;
+    const monitor = createBrowserHaltMonitor({
+      fetchImpl: async url => { destination = url; throw new Error('offline'); },
+    });
+    t.ok('起動用の変数を外した後も停止の印は手元にだけ問い合わせ、読めなければ通す',
+      !await monitor.check() && destination === 'http://127.0.0.1:1/' && !('PLEIAD_BROWSER_HALT_URL' in process.env));
     t.ok('Claude の会話の env（登録したアカウントの claudeOwnDirEnv）に入らない', leaked(Object.keys(claudeOwnDirEnv(process.env, { CLAUDE_CONFIG_DIR: 'x', CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '0' }))).length === 0);
     t.ok('Claude の使用量の env（usageEnv）に入らない', leaked(Object.keys(usageEnv(process.env, { configDir: scratch }))).length === 0);
     t.ok('Claude のログインの env（loginEnv）に入らない', leaked(Object.keys(loginEnv(process.env, { configDir: scratch }))).length === 0);
