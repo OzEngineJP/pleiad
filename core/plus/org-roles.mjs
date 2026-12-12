@@ -1,5 +1,5 @@
 // 組織ワークスペースでの人の役割（Plus の名簿の members[]{uid, role}）を引く。
-// bot の作成・設定・削除を組織の owner・admin だけにする関所（core/ops/workspace-scope.mjs の isBotManageOp）が使う
+// 作成は組織の member も、既存の bot の設定・削除は owner・admin だけに許す関所（core/ops/workspace-scope.mjs の isBotManageOp）が使う
 // （docs/specs/remote-relay.md「共有ホストの受け入れと、外されたときの受け口」）。名簿の読み方はホストの種類で 2 つ（orgRosterReader で選ぶ）:
 //   - PC: ホストのオーナーのサインインで GET /v1/tenants/{id}/directory（Plus はホストの読み取りとして通す）
 //   - 組織のクラウドのホスト: 人のサインインが無いので、ホストの起動時の資格情報（PLEIAD_CLOUD_RUNTIME_TOKEN）で

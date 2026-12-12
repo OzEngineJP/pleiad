@@ -116,7 +116,7 @@ function studioLink({ state = 'ready', missing = [] as string[] } = {}) {
       if (link.state !== 'ready') throw Object.assign(new Error(link.state), { state: link.state });
       sent.push([op, args]);
       if (missing.includes(op)) throw Object.assign(new Error('unknown op'), { state: 'error', code: 'NOT_FOUND' });
-      if (op === 'settings.get') return { value: true };
+      if (op === 'bots.enabled') return { value: true };
       if (op === 'memory.learnStatus') return { enabled: true, running: false, failure: { count: 1 } };
       if (op === 'memory.lastChanges') return [{ id: 'm1', rev: 2, runId: 'r1', type: 'tier', canUndo: true, reason: 'organizer',
         before: { text: 'before' }, after: { text: 'after' } }];
@@ -177,7 +177,7 @@ test('a remote bot page reads, retries and undoes on that host, never on this on
   expect(body.querySelector('.bp-memory')?.textContent).toContain('settings.memory.changes.scopeRemote');
   memoryButton('settings.memory.changes.undo')!.click();
   await vi.waitFor(() => expect(link.sent).toContainEqual(['memory.sortUndo', { change: { id: 'm1', rev: 2, runId: 'r1', type: 'tier' } }]));
-  expect(link.ops()).toContain('settings.get');
+  expect(link.ops()).toContain('bots.enabled');
   expectLocalUntouched(host);
   page.dispose();
 });
@@ -624,6 +624,39 @@ test('the create-bot host picker shows the local host by name, falling back to t
   const nameless = await mount(undefined);
   expect(body.querySelector<HTMLElement>('.bp-ob-host-name')!.textContent).toBe('sidebar.filter.thisPc');
   nameless.dispose();
+});
+
+test('organization channel creation keeps the name and shows the host refusal', async () => {
+  const { createSidebar } = await import('../../web/channels/sidebar.mjs');
+  const { host } = fakeHost(bot());
+  const rows = [{ id: 'cloud', kind: 'cloud', name: 'Agent', status: 'ready', workspaces: [{ tenantId: 'org' }] }];
+  host.defaultHost = () => 'cloud';
+  host.workspace = () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: rows, localId: 'private' });
+  host.invokeOn = vi.fn(async () => { throw new Error('Membership could not be verified'); });
+  const off = watchCurrentWorkspace({ getState: () => ({ current: 'org', status: 'ready' }) });
+  const panel = document.createElement('div');
+  panel.id = 'channelsSide';
+  const form = document.createElement('div') as HTMLDivElement & { startCreate: (anchor: HTMLElement, reveal: () => void) => Promise<void> };
+  form.className = 'cs-sec';
+  form.dataset.sec = 'channels';
+  panel.append(form);
+  document.body.append(panel);
+  const sidebar = createSidebar(host, () => null);
+  try {
+    await form.startCreate(form, vi.fn());
+    const field = form.querySelector('input')!;
+    field.value = 'team';
+    field.dispatchEvent(new Event('input'));
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await vi.waitFor(() => expect(form.querySelector('[role=alert]')?.textContent).toContain('Membership could not be verified'));
+    expect(form.querySelector('input')?.value).toBe('team');
+    expect(host.invokeOn).toHaveBeenCalledWith('cloud', 'channels.create', { name: 'team' }, {});
+  } finally {
+    sidebar.dispose?.();
+    panel.remove();
+    off();
+    watchCurrentWorkspace(null)();
+  }
 });
 
 test.each(['private', 'cloud'])('bot creation shows the only organization cloud on %s', async own => {

@@ -140,7 +140,10 @@ export function createSidebar(host, getTabs) {
       const claim = h.id === 'local' || currentWorkspaceReady() ? workspaceClaim() : null;
       const [c, b, st, rn, direct] = await withTimeout(Promise.all([
         invokeAt(h.id, 'channels.list', {}),
-        invokeAt(h.id, 'bots.list', {}),
+        invokeAt(h.id, 'bots.list', {}).catch(error => {
+          if (error?.code === 'SESSION_NOT_FOUND') return null;
+          throw error;
+        }),
         claim ? invokeAt(h.id, 'statuses.list', {}, claim).catch(() => null) : null,
         claim ? invokeAt(h.id, 'statuses.renames', {}, claim).catch(() => null) : null,
         invokeAt(h.id, 'channels.direct', {}).catch(() => null),
@@ -581,12 +584,10 @@ export function createSidebar(host, getTabs) {
       try {
         const at = S.createHost;
         const workspaceId = currentWorkspaceId();
-        if (workspaceId) {
-          if (!channelHosts(host, 'create').some(h => h.id === at && h.askable)) return;
-          const enablement = host.botEnablementOn?.(at);
-          if (enablement && !await enablement.request(input)) return;
+        if (host.blockedHost?.(at) || (workspaceId && !channelHosts(host, 'create').some(h => h.id === at && h.askable))) {
+          throw new Error(t('channels:bot.hostUnavailable'));
         }
-        if (!S.creating || workspaceId !== currentWorkspaceId() || host.blockedHost?.(at)) return;
+        // 作成先のホスト自身が保存前に「bot を使う」を確かめる。
         const channel = await invokeAt(at, 'channels.create', { name });
         S.creating = false;
         S.createError = '';

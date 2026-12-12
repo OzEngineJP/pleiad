@@ -63,6 +63,15 @@ const clip = (s, n = 80) => { const a = [...String(s ?? '')]; return a.length > 
 
 export const botOps = [
   defineOp({
+    id: 'bots.enabled',
+    summary: 'agent:ops.bots.enabled.summary',
+    risk: 'read',
+    input: z.object({}),
+    output: z.object({ value: z.boolean() }),
+    surfaces: { ui: true, mcp: false, cli: false },
+    handler: guarded(async ctx => ({ value: (await ctx.botEnablement.load()).enabled })),
+  }),
+  defineOp({
     id: 'bots.list',
     summary: 'agent:ops.bots.list.summary',
     risk: 'read',

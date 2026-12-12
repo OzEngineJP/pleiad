@@ -328,6 +328,7 @@
       "restingShort": "{{time}} まで休憩"
     },
     "saveFailed": "保存できませんでした: {{error}}",
+    "hostUnavailable": "作成先のホストに接続できません。",
     "createFailed": "作れませんでした: {{error}}",
     "notFound": "この bot は見つかりません",
     "loadFailed": "読み込めませんでした: {{error}}",

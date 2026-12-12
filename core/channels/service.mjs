@@ -857,10 +857,13 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const t = now();
       // 作った人（人が作ったときだけ。uid が分からなければ書かない = オーナー）
       const createdBy = humanUid(stampAuthor(author));
+      // 共有ホストでは、参加者にいないメンバーには自分で作ったチャンネルも見えない。
+      const people = workspaceId && createdBy && createdBy !== hostUid()
+        ? [{ uid: createdBy, addedBy: createdBy, addedAt: t }] : null;
       const id = newId('channel', t);
       // 新しいチャンネルは空の組（状態なしとアーカイブだけ）から始める。前の版のワークスペースの組は見せない
       await store.updateStatusSets((cur) => ({ ...cur, sets: { ...cur.sets, [id]: [] } }));
-      return saveChannel({ id, kind: 'channel', name: n, purpose, cwd: checkCwd(cwd), members: ids, memo: '', ...(workspaceId ? { workspaceId } : {}), ...(createdBy ? { createdBy } : {}), createdAt: t, lastPostAt: t });
+      return saveChannel({ id, kind: 'channel', name: n, purpose, cwd: checkCwd(cwd), members: ids, memo: '', ...(workspaceId ? { workspaceId } : {}), ...(createdBy ? { createdBy } : {}), ...(people ? { people } : {}), createdAt: t, lastPostAt: t });
     },
     async createDm({ bot }) {
       if (!bot?.id) throw invalid('bot is required');

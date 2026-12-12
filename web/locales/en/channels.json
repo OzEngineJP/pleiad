@@ -331,6 +331,7 @@
       "restingShort": "Resting until {{time}}"
     },
     "saveFailed": "Couldn’t save: {{error}}",
+    "hostUnavailable": "Cannot connect to the selected host.",
     "createFailed": "Couldn’t create it: {{error}}",
     "notFound": "This bot wasn’t found",
     "loadFailed": "Couldn’t load: {{error}}",
