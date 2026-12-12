@@ -21,12 +21,13 @@ function errorText(code) {
 }
 
 /**
- * @param {{ token: string, channelId: string, peer: string, track: MediaStreamTrack | null, muted?: boolean,
+ * @param {{ token?: string, channelId?: string, peer?: string, target?: import('./contract').VoiceHello['target'],
+ *   track: MediaStreamTrack | null, muted?: boolean,
  *   notify: (text: string) => void, onChange?: () => void,
  *   AudioContextImpl?: typeof AudioContext, deps?: { createLink?: Function, createCapture?: Function, createPlayer?: Function, createSendGate?: Function } }} o
  *   deps は試験用の差し替え
  */
-export function startCallUplink({ token, channelId, peer, track, muted = false, notify, onChange = () => {}, AudioContextImpl = globalThis.AudioContext, deps = {} }) {
+export function startCallUplink({ token, channelId, peer, target, track, muted = false, notify, onChange = () => {}, AudioContextImpl = globalThis.AudioContext, deps = {} }) {
   const makeLink = deps.createLink ?? createLink;
   const makeCapture = deps.createCapture ?? createCapture;
   const makePlayer = deps.createPlayer ?? createPlayer;
@@ -39,10 +40,10 @@ export function startCallUplink({ token, channelId, peer, track, muted = false, 
   const warn = (text) => { if (warned) return; warned = true; notify(text); };
 
   async function openCapture() {
-    if (!mic || closed) return;
+    if (!mic || closed || capture) return;
     const mine = makeCapture({
       context, track: mic,
-      onFrame: (frame) => { if (micMuted) return; for (const buf of gate.push(frame)) link?.sendAudio(buf); },
+      onFrame: (frame) => { if (micMuted || capture !== mine) return; for (const buf of gate.push(frame)) link?.sendAudio(buf); },
     });
     capture = mine;
     try { await mine.start(); }
@@ -50,6 +51,7 @@ export function startCallUplink({ token, channelId, peer, track, muted = false, 
   }
 
   function onJson(msg) {
+    if (closed) return;
     switch (msg?.t) {
       case 'ready':
         ready = true;
@@ -96,7 +98,7 @@ export function startCallUplink({ token, channelId, peer, track, muted = false, 
       link = makeLink({ token, mode: 'call', onJson, onAudio: (id, bytes) => player?.chunk(id, bytes), onClose: () => stop() });
       await link.connect();
       if (closed) return;
-      link.send({ t: 'hello', target: { kind: 'call', channelId, peer } });
+      link.send({ t: 'hello', target: target ?? { kind: 'call', channelId, peer } });
       if (micMuted) link.send({ t: 'mute', on: true });
     } catch {
       if (!closed) { warn(t('channels:call.voice.failed')); stop(); }

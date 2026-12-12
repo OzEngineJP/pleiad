@@ -1,6 +1,7 @@
 // チャンネルの通話の声の口（C4。web/call/voice-uplink.mjs）。つなぎ・送信ゲート・mute・知らせ・bot の声・止まり方を、
 // link・capture・player を偽物に差し替えて確かめる（送信ゲートは本物）。ブラウザーもネットワークも使わない。
 import { startCallUplink } from '../../web/call/voice-uplink.mjs';
+import { fixtures } from '../lib/call-contract.mjs';
 import { VAD_THRESHOLD } from '../../web/voice/send-gate.mjs';
 import { t as tr } from '../../web/i18n.mjs';
 
@@ -11,7 +12,7 @@ const FRAME_MS = 20;
 const loud = () => ({ pcm: new ArrayBuffer(640), rms: VAD_THRESHOLD * 4, ms: FRAME_MS });
 const quiet = () => ({ pcm: new ArrayBuffer(640), rms: 0, ms: FRAME_MS });
 
-function rig({ muted = false, connectFails = false } = {}) {
+function rig({ muted = false, connectFails = false, target } = {}) {
   const sent = [], audio = [], notices = [], playerCalls = [];
   const state = { link: null, capture: null, player: null, captures: 0, closed: false, contexts: 0 };
   let resolveConnected;
@@ -36,13 +37,23 @@ function rig({ muted = false, connectFails = false } = {}) {
   class FakeContext { constructor() { state.contexts++; } async close() {} }
   const track = { id: 'mic-1' };
   let changes = 0;
-  const up = startCallUplink({ token: 'tok', channelId: 'c_call', peer: 'p_a', track, muted, notify: (s) => notices.push(s), onChange: () => { changes++; }, AudioContextImpl: FakeContext, deps });
+  const up = startCallUplink({ token: 'tok', channelId: 'c_call', peer: 'p_a', target, track, muted, notify: (s) => notices.push(s), onChange: () => { changes++; }, AudioContextImpl: FakeContext, deps });
   return { up, sent, audio, notices, playerCalls, state, connected, track, changes: () => changes };
 }
 
 const settle = () => new Promise((r) => setImmediate(r));   // wait: 約束の続き（connect・start）を 1 巡り流す
 
 export default async function (t) {
+  {
+    const { room, callId, self } = fixtures.responses['call.join'];
+    const target = { kind: 'call', version: 2, room, callId, peer: self };
+    const r = rig({ target });
+    await r.connected;
+    r.state.link.o.onJson({ t: 'ready' });
+    r.state.link.o.onJson({ t: 'ready' });
+    t.ok('新しい宛先を送り、ready が重なってもマイクを一本だけ使う', r.sent[0].target === target && r.state.captures === 1);
+    r.up.stop();
+  }
   // ---- つなぎ: mode=call の口へ、hello に通話の宛先（チャンネル・席）
   {
     const r = rig();
