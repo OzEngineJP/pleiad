@@ -25,7 +25,9 @@ async function request(host, op, args = { version }) {
 
 function append(rows, row) {
   const prev = rows.get(row.id);
-  if (!prev || (prev.phase !== 'final' && row.rev > prev.rev)) rows.set(row.id, row);
+  if (prev === null || prev?.phase === 'final' || (prev && row.rev <= prev.rev)) return;
+  // 取り消した発話は id だけ残し、遅れた途中行や再取得で復活させない。
+  rows.set(row.id, row.phase === 'final' && row.text === '' ? null : row);
 }
 
 function playAudio(stream) {
@@ -173,7 +175,7 @@ export function createCallController(host, deps = {}) {
     const view = {
       callId: s.ref.callId, revision: ++s.revision, mode: s.mode, startedAt: s.live.startedAt,
       self: snap.self, tiles, sharing: snap.sharing, people, transcription, bots, rings,
-      rows: [...s.rows.values()], tab: s.tab,
+      rows: [...s.rows.values()].filter(row => row !== null), tab: s.tab,
       permissions: { chat: member, invite: member, bots: member },
       label: chat?.label ?? '', chatRows: chat?.chatRows ?? [],
       candidates: chat?.candidates ?? [], botChoices: chat?.botChoices ?? [],

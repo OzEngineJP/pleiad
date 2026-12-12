@@ -192,6 +192,15 @@ async function controllerTests(t) {
   event(local, { signal: 'botState', seq: 8, bots: [] });
   await flush();
   t.ok('連番の欠落時は現在の状態を取り直す', latest.bots.length === 1);
+  const next = { ...partial, id: 'next', rev: 1 };
+  const cancel = { ...next, phase: 'final' };
+  event(local, { ...signal, seq: 9, row: next });
+  event(local, { ...signal, seq: 10, row: cancel });
+  t.ok('同じ版の空の確定行では話し始めの印を消さない', latest.rows[1]?.id === next.id);
+  event(local, { ...signal, seq: 11, row: { ...cancel, rev: 2 } });
+  event(local, { ...signal, seq: 12, row: next });
+  t.ok('新しい空の確定行で対象だけを消し、遅れた途中行は戻さない',
+    latest.rows.length === 1 && latest.rows[0].id === row.id);
   await ui.dispatch(fixtures.action);
   await act('mic', true);
   await ui.dispatch(fixtures.action);
