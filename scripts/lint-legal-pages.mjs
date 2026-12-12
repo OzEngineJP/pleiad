@@ -43,8 +43,18 @@ function parse(html, lang) {
   if (!version || dates.length !== 2 || dates.some(([, m, d]) => !m || m > 12 || !d || d > 31)) {
     throw new Error(pages[lang] + ': 版・制定日・改定日を読み取れません');
   }
-  const [established, revised] = dates.map(date => date.join('-'));
+  const [established, revised] = dates.map(([y, m, d]) => y * 10000 + m * 100 + d);
   return { text, headings, version, established, revised };
+}
+
+function newerVersion(version, previous) {
+  const next = version.split('.').map(BigInt);
+  const old = previous.split('.').map(BigInt);
+  for (let i = 0; i < Math.max(next.length, old.length); i++) {
+    const difference = (next[i] ?? 0n) - (old[i] ?? 0n);
+    if (difference !== 0n) return difference > 0n;
+  }
+  return false;
 }
 
 function containsName(text, name) {
@@ -66,8 +76,9 @@ export function checkPages(config, read, before) {
     if (headings.at(-1)?.replace(/^\d+\.\s*/, '') !== contact[lang]) errors.push(file + ': 最後の h2 は ' + contact[lang]);
     if (before) {
       const old = parse(before(file), lang);
-      if (old.text !== text && (old.version === version || old.revised === revised)) {
-        errors.push(file + ': 本文を変えたら版と改定日を両方更新してください');
+      if (old.text !== text) {
+        if (!newerVersion(version, old.version)) errors.push(file + ': 本文を変えたら版を ' + old.version + ' より上げてください');
+        if (revised < old.revised) errors.push(file + ': 改定日を前の版より早くすることはできません');
       }
     }
   }

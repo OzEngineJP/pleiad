@@ -354,9 +354,16 @@ export default function (t) {
     t.ok('問い合わせの後に節を足せない', check(ja, en.replace('</main>', '<h2>Extra</h2></main>')).includes('最後の h2'));
     t.ok('表示が変わらなければ版はそのまま', !check(ja.replace('</main>', '<!-- edit --></main>'), en, original));
     const changed = add(ja, '追記');
-    for (const html of [changed, changed.replace('2.1 版', '2.2 版'), changed.replace('12 月 12 日', '12 月 13 日')]) {
-      t.ok('本文の変更に版と改定日の両方が必要', check(html, en, original).includes('両方更新'));
-    }
+    const nextJa = changed.replace('2.1 版', '2.2 版');
+    const nextEn = en.replace('Version 2.1', 'Version 2.2');
+    t.ok('同日の再改定は版だけ上げれば通る', !check(nextJa, nextEn, original));
+    t.ok('版の各桁を数値で比べて 2.9 から 2.10 に上げられる',
+      !check(changed.replace('2.1', '2.10'), en.replace('2.1', '2.10'), file => original(file).replace('2.1', '2.9')));
+    t.ok('本文を変えて版を据え置くと落ちる', check(changed, en, original).includes('版を 2.1 より上げて'));
+    t.ok('改定日を進めても版を下げると落ちる', check(changed.replace('2.1', '2.0').replace('12 日', '13 日'),
+      en.replace('2.1', '2.0').replace('December 12', 'December 13'), original).includes('版を 2.1 より上げて'));
+    t.ok('版を上げても改定日を戻すと落ちる', check(nextJa.replace('12 日', '9 日'),
+      nextEn.replace('December 12', 'December 9'), original).includes('改定日を前の版より'));
 
     policy.areas['public-site'] = ['site/'];
     limits['public-site'] = { decisions: 0, specBytes: Buffer.byteLength(read(legalSpec)) };
@@ -368,9 +375,9 @@ export default function (t) {
     git('update-ref', 'refs/remotes/origin/main', start);
     const edit = 'Decision: policy/legal-pages edit';
     const message = 'Revise the policy\n\n' + edit + '\nWhy: Clarify the scope.';
-    const revised = changed.replace('2.1 版', '2.2 版').replace('12 月 12 日', '12 月 13 日');
+    const revised = nextJa.replace('12 月 12 日', '12 月 13 日');
     write(pages.ja, add(revised, 'KAGOYA'));
-    write(pages.en, en.replace('Version 2.1', 'Version 2.2').replace('December 12,', 'December 13,'));
+    write(pages.en, nextEn.replace('December 12,', 'December 13,'));
     git('add', '-A');
     expect('版と改定日を更新しても禁止した名前があれば落ちる', '本文に書かない名前 KAGOYA', '--staged');
     write(pages.ja, revised);
@@ -390,7 +397,7 @@ export default function (t) {
     expect('ステージの版の比較元は直前のコミットではなく main', null, '--staged');
     const second = commit(message);
     expect('同じ PR の二度目の編集では版を再び上げなくてよい', null, '--range', start, second);
-    expect('比較元に対して版が同じなら落ちる', '両方更新', '--range', first, second);
+    expect('比較元に対して版が同じなら落ちる', '版を 2.2 より上げて', '--range', first, second);
     config.bytes.ja--;
     write(legalLimits, JSON.stringify(config));
     const lower = commit('Lower the page limit');
