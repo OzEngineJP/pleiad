@@ -2279,7 +2279,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       noteHosts();
     },
     /**
-     * チャンネルの今の通話（C2）。rooms は dirKey(ホスト, チャンネル) → { count, joined }、mark は印を描く口（web/ui/entry.tsx の callMark）。
+     * チャンネルごとの通話と不在着信。mark は印を描く口。
      * 中身が同じなら描き直さない
      */
     setCalls(rooms, mark) {

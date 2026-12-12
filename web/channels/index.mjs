@@ -39,7 +39,7 @@ import { holdWorkspaceSwitch } from '../workspace-switch-gate.mjs';
 //   スレッドの空間モデル（.deck・#chFeed・#chThread）・投稿・入力欄・bot のページ・ルーティンの編集は、各パッケージが #channelsBody の中に作る。
 import { createSideTabs } from './side-tabs.mjs';
 import { createFeed } from './feed.mjs';
-import { createConversationCalls } from '../call/conversations.mjs';
+import { botCallEntry, createConversationCalls } from '../call/conversations.mjs';
 import { conversationCallUI } from '../generated/react.mjs';
 import { createChannelCall } from '../call/index.mjs';
 import { createCallPagesSync } from '../call/pages.mjs';
@@ -137,16 +137,11 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   const sidebar = createSidebar(host, () => tabs);
   parts.push(sidebar);
 
-  // C2 チャンネルの通話（頭の電話・流れの先頭の行・脇の印と札。流れが host.channelCall を差し込むので、流れの前に作る）
   if (host.callOptions) {
-    host.conversationCalls = createConversationCalls(host, host.callOptions, {
-      ...conversationCallUI, failed: () => notify(t('channels:call.error.failed')),
-    });
+    host.conversationCalls = createChannelCall(host, conversationCallUI, createConversationCalls, sidebar);
     parts.push(host.conversationCalls);
-  } else {
-    host.channelCall = createChannelCall(host);
-    parts.push(host.channelCall);
   }
+
 
   // C3 終わった通話をページに残す（スレッドの「開く」の行が host.callPages を読むので、スレッドの前に作る）
   host.callPages = createCallPagesSync(host);
@@ -285,6 +280,9 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   document.getElementById('chOpenSidebar')?.addEventListener('click', () => host.openSidebar(), { signal });
 
   const api = {
+    botCall(at, sessionId, bot) {
+      return botCallEntry(sidebar, host.conversationCalls, at, sessionId, bot);
+    },
     completionScope: () => thread.completionScope?.() ?? feed.completionScope?.() ?? null,
     /** 右パネル（git・ブラウザー）が向く、見えている bot の会話。スレッドを開いていればその会話、DM なら DM の会話 */
     panelSession: () => (thread.state?.threadId ? thread.panelSession?.() : feed.panelSession?.()) ?? null,

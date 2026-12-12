@@ -131,7 +131,6 @@ export function createFeed(host) {
   const boardCompose = createBoardCompose();
   composer.composer.els.cbox.before(boardCompose.dest);
   root.append(log, jump, composer.el, board.el, boardCompose.el);
-  host.channelCall?.attach(root, log);   // 今の通話の行（投稿の列の前）とオーロラ（web/call/index.mjs）
   composer.bindDropZone(root);
   wireAttachmentZoom(log, host);
   body.append(root);
@@ -141,6 +140,15 @@ export function createFeed(host) {
   const callHead = calls && conversationCallUI.head();
   function callRow(post) {
     const row = calls?.describe(S.hostId, post);
+    const start = row?.call.start;
+    if (start?.by) {
+      const info = authorInfo({ kind: 'human', uid: start.by.uid ?? undefined }, ctx);
+      row.call.start = { ...start, by: {
+        uid: info.you ? null : info.uid,
+        name: info.you ? info.name : start.by.name || info.name,
+        avatarVersion: info.avatarVersion ?? start.by.avatarVersion,
+      } };
+    }
     if (row && post.notice?.room?.kind === 'channel') {
       row.call.reply = () => host.openThread(S.id, post.id);
       row.call.lastAt = S.summaries[post.id]?.lastAt;
@@ -337,11 +345,8 @@ export function createFeed(host) {
     members.setAttribute('aria-label', members.title);
     members.append(selfFace('ch-av you'), ...memberBots().map((b) => botIcon(b, 'ch-av')));
     if (ch.kind !== 'direct') x(members);
-    // 通話の電話（チャンネルだけ。DM・アーカイブには出さない）
+    // チャンネルとダイレクトメッセージの通話
     if (calls) x(updateCall());
-    const call = host.channelCall;
-    if (call && ch.kind === 'channel' && !ch.archivedAt) { x(call.head); call.view({ hostId: S.hostId ?? 'local', channelId: S.id, channel: ch }); }
-    else call?.view(null);
     if (ch.kind !== 'direct' && !ch.archivedAt) x(headingButton(host, ch, S.hostId ?? 'local'));   // ［ルーティン n］（W5）
     if (dmBot) x(todoEntry);
     paintPlaceholder();
@@ -350,7 +355,6 @@ export function createFeed(host) {
 
   function clearHead() {
     usage?.show({});
-    host.channelCall?.view(null);
     top.classList.remove('ch-top');
     for (const n of top.querySelectorAll('.ch-head-x')) n.remove();
     todo?.load(null);

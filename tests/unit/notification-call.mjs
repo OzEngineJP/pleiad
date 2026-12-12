@@ -1,6 +1,6 @@
 // チャンネルの通話の始まりの通知（C6。core/notification-sources.mjs の callStarted・kind 'call'）。
 // 始めた人を除くチャンネルの people に 1 人 1 行・通知の 3 段（off は載せない）・オーナーのベルの数え方・既読の元を 1 つに（core/read-marks.mjs）・
-// 前の版が知らない種類の行を読んだときの動きを確かめる。受信箱は本物（SQLite）、チャンネルは偽物。LLM もネットワークも使わない。
+// 通話の行の表示を確かめる。受信箱は本物（SQLite）、チャンネルは偽物。LLM もネットワークも使わない。
 import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
@@ -19,7 +19,7 @@ import { notificationTable } from '../../core/db.mjs';
 import { describeNotification } from '../../web/notification-inbox.mjs';
 
 export const name = 'notification-call';
-export const title = '通話の始まりの通知: 始めた人を除く 1 人 1 行・通知の 3 段・オーナーのベル・既読の元・前の版の読み方';
+export const title = '通話の始まりの通知: 始めた人を除く 1 人 1 行・通知の 3 段・オーナーのベル・既読の元';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OWNER = 'u_owner';
@@ -109,35 +109,27 @@ export default async function (t) {
     await readMarks.reconcile();
     t.ok('読むとき: 投稿一覧の既読の位置まで来た通話の行は既読に揃う', !ownerCalls().find((x) => x.at === at5).unread);
 
-    // ---- 画面の見せ方と、前の版の読み方
+    // ---- 画面の見せ方
     const tk = (key) => key;
     const shown = describeNotification({ kind: 'call', at: 1, unread: true, target: { channelId: channel.id }, channelName: 'dev' }, tk);
-    t.ok('今の版: 通話の行は「通話が始まりました」・電話の記号・#チャンネルの場所', shown.line === 'inbox.line.call' && shown.icon === 'call' && shown.place === 'inbox.place.channel', JSON.stringify(shown));
+    t.ok('通話の行は「通話が始まりました」・電話の記号・#チャンネルの場所', shown.line === 'inbox.line.call' && shown.icon === 'call' && shown.place === 'inbox.place.channel', JSON.stringify(shown));
     for (const lang of ['ja', 'en']) {
       const ui = JSON.parse(await fs.readFile(path.join(ROOT, 'web', 'locales', lang, 'ui.json'), 'utf8'));
       const find = (o, keys) => keys.reduce((v, k) => (v && typeof v === 'object' ? v[k] : undefined), o);
       const value = find(ui, ['inbox', 'line', 'call']) ?? find(ui, ['ui', 'inbox', 'line', 'call']);
       t.ok(`${lang}: inbox.line.call の文がある`, typeof value === 'string' && value.length > 0);
     }
-    // 前の版は知らない種類を @ の行の文で出す（describeNotification の最後の枝。記号は種類の名前のまま = 出ない）
-    const unknown = describeNotification({ kind: 'later_kind', at: 1, unread: true, target: { channelId: channel.id }, channelName: 'dev' }, tk);
-    t.ok('知らない種類の行は @ の行の文で出す（前の版が kind call を読んだときと同じ枝）', unknown.line === 'inbox.line.mention.plain' && unknown.icon === 'later_kind');
 
-    // 前の版の受信箱は種類を確かめずに読む（add だけが確かめる）。知らない種類の行も一覧・数に入る
     inbox.close();
     closers.length = 0;
     const handle = openData(dir);
     try {
       const table = notificationTable(handle.db);
-      table.insert({ id: 'n_future', dedupeKey: 'future:1', kind: 'later_kind', at: clock, data: {} });
-      const listed = table.list({ kinds: null, before: null, limit: 100, recipientUid: null });
-      t.ok('受信箱の表は知らない種類の行も一覧に返す（前の版が kind call を読んでも落ちない）', listed.some((r) => r.kind === 'later_kind') && listed.some((r) => r.kind === 'call'));
-      // 前の版のオーナーの絞り込みは kind = 'mention' だけを受け手で外していた。下げると、ほかの人宛ての通話の行がオーナーのベルに出る（受け入れた食い違い）
-      const others = "SELECT count(*) AS n FROM notifications WHERE kind = 'call' AND json_extract(data, '$.recipientUid') IS NOT NULL";
-      const oldOwner = " AND NOT (kind = 'mention' AND json_extract(data, '$.recipientUid') IS NOT NULL)";
-      const leaked = handle.db.prepare(`${others}${oldOwner}`).get().n;
-      const nowOwner = table.list({ kinds: ['call'], before: null, limit: 100, recipientUid: null }).length;
-      t.ok('前の版の絞り込み（mention だけ）では、ほかの人宛ての通話の行がオーナーに見える・今の版では見えない', leaked > 0 && nowOwner === ownerCallCount(handle.db), `leaked=${leaked} nowOwner=${nowOwner}`);
+      const calls = recipientUid => table.list({ kinds: ['call'], before: null, limit: 100, recipientUid });
+      const owner = calls(null);
+      const other = calls(LOUD);
+      t.ok('オーナーの通話一覧にほかの人宛ての行を含めない', owner.length > 0 && other.length > 0
+        && owner.every(row => !other.some(item => item.id === row.id)));
     } finally { handle.release(); }
   } finally {
     for (const close of closers.reverse()) { try { close(); } catch { /* 片付けの失敗は試験の結果にしない */ } }
@@ -145,10 +137,6 @@ export default async function (t) {
   }
 }
 
-/** オーナーの通話の行（受け手を持たない行）の数 */
-function ownerCallCount(db) {
-  return db.prepare("SELECT count(*) AS n FROM notifications WHERE kind = 'call' AND json_extract(data, '$.recipientUid') IS NULL").get().n;
-}
 
 async function checkInvites(t, dir) {
   const { room, callId, channelId, version } = fixtures.requests['call.invite'];

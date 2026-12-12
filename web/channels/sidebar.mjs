@@ -755,6 +755,9 @@ export function createSidebar(host, getTabs) {
     sideTabChanged(tab) { side?.setFace?.(tab, tab === 'chats' && host.repaintChats ? { repaint: host.repaintChats } : undefined);paintDots(); if (S.stale) load(); },
     /** bot の面へ切り替えたが、その面で開いたものが無い（web/channels/index.mjs） */
     defaultView, openDefault, validView, inWorkspace, inCurrentWorkspace,
+    callChannel: (at, id) => S.channels.find(c => c.id === id && (c.hostId ?? 'local') === at),
+    dmBot: (at, id, session) => S.bots.find(b => (b.hostId ?? 'local') === at &&
+      b.dmChannelId && (session ? b.dmSessionId === session : b.dmChannelId === id)),
     /**
      * ワークスペースを切り替えた（web/channels/index.mjs）。選んでいる行の印を外し、ルーティンの一覧を前のワークスペースのまま残さない
      * （すぐ空にして読み直す。サーバーも routinesChanged を送るが、届くまで前の一覧から一時停止・再開を押せないように）

@@ -219,6 +219,7 @@ test('参加者のタブ: 通話中・呼び出し中・応答なし・招待で
   }, { hostId: HOST });
   const panel = screen.getByRole('complementary', { name: '通話のパネル' });
   const joined = within(panel).getByRole('region', { name: '通話中' });
+  expect(within(panel).getByRole('tab', { name: /参加者/ }).textContent).toContain('3');
   // 自分（Alex・あなた）が Sam より先
   expect(joined.textContent).toMatch(/Alexあなた.*Sam/);
   fireEvent.click(within(within(panel).getByRole('region', { name: '呼び出し中' })).getByRole('button', { name: 'キャンセル' }));

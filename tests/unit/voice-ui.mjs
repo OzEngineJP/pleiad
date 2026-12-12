@@ -6,6 +6,7 @@ import { downsample, floatTo16BitPcm, rms, s16leToFloat32 } from '../../web/voic
 import { createPlayer } from '../../web/voice/player.mjs';
 import { createCallEngine } from '../../web/voice/engine.mjs';
 import { captureErrorReason } from '../../web/voice/capture.mjs';
+import { botCallEntry } from '../../web/call/conversations.mjs';
 import { createChatVoiceSender } from '../../web/voice/chat-send.mjs';
 import { normalizeSentence } from '../../web/voice/reading-mark.mjs';
 import { readClient } from '../lib/cut-source.mjs';
@@ -37,6 +38,16 @@ class FakeContext {
 const pcm = (samples) => new Uint8Array(samples * 2);
 
 export default async function (t) {
+  {
+    const peer = { dmSessionId: 'dm-session', dmChannelId: 'dm-channel' };
+    const sidebar = { dmBot: (at, id, session) => at === 'other' && session === peer.dmSessionId ? peer : null };
+    const calls = { entry: (at, room) => ({ at, room }) };
+    const entry = botCallEntry(sidebar, calls, 'other', 'dm-session');
+    t.ok('bot の会話は同じホストの DM だけを開く', entry.at === 'other' && entry.room.kind === 'dm'
+      && entry.room.channelId === peer.dmChannelId && botCallEntry(sidebar, calls, 'local', 'dm-session') === null);
+    t.ok('bot の一覧が遅れても通常チャットの通話へ戻さない',
+      Boolean(botCallEntry(sidebar, null, 'other', 'dm-session', { botId: 'a' })));
+  }
   {
     const row = { id: 'voice-chat', deletedBot: { id: 'gone', name: 'ソラ' } };
     const state = { current: row.id, sessions: [row], cwd: '', mode: 'default' };

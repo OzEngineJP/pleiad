@@ -120,6 +120,13 @@ export function wirePanels() {
   // 通話モード（承認済み 2026-10-06。web/voice/、docs/specs/web.md）。部品を差し込む口は 1 か所ずつ: Chats の会話はこの下の voiceUi.mount、スレッドは web/channels/thread.mjs
   ({ voiceUi: app.voiceUi } = app.chatVoice.initVoice());
   ({ botEnablement: app.botEnablement, channelsUi: app.channelsUi } = mountClientChannels({
+    callOptions: {
+      page: app.$('callPage'), cards: app.$('callIncoming'), picker: app.$('callPicker'),
+      refreshVoice: () => app.voiceUi.sync(),
+      createAttention: options => app.createAttention(options),
+      createPip: options => app.createPip(options),
+      quiet: () => app.notifyPc?.reply === false,
+    },
     openTocSheet, createTocRowsPresentation, createBotFolders, createBotIdentity,
     createBotOnboarding, createBotPage, createChannelPosts, createComposerNotices,
     createDeleteConfirmation, createRoutingCandidateUsage, createThreadComposer, openRoutineDialog, mountTodoControls, mountTodoRow,

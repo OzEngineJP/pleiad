@@ -2,7 +2,7 @@
 // ホストの /voice-ws?mode=call へ送り（書き起こし。core/voice/call-voice.mjs）、呼ばれた bot の声（部屋の全員へ流れる）を鳴らす。
 //   つなぐ先      手元のホスト（このページを出しているホスト）の通話だけ。ほかのホストの面から入った通話は、声を送らない（書き起こされない）
 //   上り          16kHz s16le。送信ゲート（web/voice/send-gate.mjs）が閉じている間は送らない。マイクを切ったら mute を送る（話している分を確定させる）
-//   知らせ        受けた（ready）とき「書き起こしています」。始められないときは、その旨を 1 回（通話の声はそのまま）
+//   知らせ        上限と読み上げの準備。始められないときは、その旨を 1 回（通話の声はそのまま）
 //   bot の声      seg・バイナリ・seg.end を再生のキューへ。鳴っている間は speaking（通話のオーロラを強める）
 import { createLink } from '../voice/link.mjs';
 import { createCapture } from '../voice/capture.mjs';
@@ -52,7 +52,6 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
         break;
       case 'ready':
         ready = true;
-        notify(t('channels:call.voice.transcribing'));
         // i18n-dynamic: channels:call.voice.limit.
         if (msg.limited) notify(t(`channels:call.voice.limit.${msg.limited === 'daily' ? 'daily' : 'call'}`));
         void openCapture();
