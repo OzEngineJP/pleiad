@@ -408,10 +408,10 @@ export default async function (t) {
       fs.writeFileSync(swapper.markerFile, '{}');
       await swapper.launchSwap();
       const [command, flag, bodyArg, zero, mode, ...rest] = spawned[0];
-      body = bodyArg;
+      body = fs.readFileSync(new URL('../../desktop/mac-bridge-swap.sh', import.meta.url), 'utf8');
       const recordFile = path.join(swapper.legacyDir, bridge.SWAP_RECORD_FILE);
       t.ok('launchSwap: 起こす直前に署名の確かめ 3 本をもう一度通す', swapRun.calls.length === verifyBefore + 3 && swapRun.calls.slice(verifyBefore).map(c => c[0].split('/').pop()).join(',') === 'codesign,codesign,spctl' && swapRun.calls.at(-1).at(-1) === swapper.staged.appPath);
-      t.ok('launchSwap: /bin/sh -c <本文> sh main（path のスクリプトを渡さない）', command === '/bin/sh' && flag === '-c' && Boolean(bodyArg) && zero === 'sh' && mode === 'main' && !fs.existsSync(path.join(swapper.workDir, 'swap.sh')) && spawnEnv[0].PLEIAD_BRIDGE_BODY === body);
+      t.ok('launchSwap: /bin/sh -c <実ファイルの本文> sh main（path のスクリプトを渡さない）', command === '/bin/sh' && flag === '-c' && bodyArg === body && zero === 'sh' && mode === 'main' && !fs.existsSync(path.join(swapper.workDir, 'swap.sh')) && spawnEnv[0].PLEIAD_BRIDGE_BODY === body);
       const workArg = rest.at(-1);
       t.ok('引数: pid・取った .app・入れ先・旧い版の置き場・印・記録・user・版・署名の要件・作業場所', rest.join('|') === ['4242', swapper.staged.appPath, appPath, swapper.legacyDir, swapper.markerFile, recordFile, 'tester', '2.0.0', bridge.requirementString(config), workArg].join('|'));
       t.ok('作業場所は入れ先と同じフォルダーの直下の .Pleiad.app.bridge.<乱数>', path.dirname(workArg) === path.dirname(appPath) && /^\.Pleiad\.app\.bridge\.[0-9a-f]{12}$/.test(path.basename(workArg)));

@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 const dictionaries = JSON.parse(fs.readFileSync(0, 'utf8'));
 const requested = [];
 globalThis.fetch = async url => {
-  const key = url.pathname;
+  // file: URL では作業場所の途中にも `/locales/` が入り得るので、辞書そのものの最後の区切りから切る。
+  const key = url.pathname.slice(url.pathname.lastIndexOf('/locales/'));
   requested.push(key);
   return { ok: Object.hasOwn(dictionaries, key), json: async () => dictionaries[key] };
 };
