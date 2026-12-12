@@ -260,15 +260,15 @@ export default async function (t) {
       chatWrap.append(mk('svg', '', 'side-face-ico side-face-chat'));
       faceChats.append(chatWrap);
       const faceChannels = mk('button', 'faceChannels'); faceChannels.dataset.face = 'channels';
-      const botWrap = mk('span', 'faceChannelsWrap', 'side-face-ico-wrap');
-      botWrap.append(mk('svg', '', 'side-face-ico side-face-bot'));
-      faceChannels.append(botWrap);
+      const channelWrap = mk('span', 'faceChannelsWrap', 'side-face-ico-wrap');
+      channelWrap.append(mk('svg', '', 'side-face-ico side-face-hash'));
+      faceChannels.append(channelWrap);
       faceGroup.append(faceChats, faceChannels);
       faceGroup.querySelectorAll = (sel) => (sel === '[data-face]' ? [faceChats, faceChannels] : N.prototype.querySelectorAll.call(faceGroup, sel));
       const byId = new Map([
         ['channelsBody', bodyEl], ['sideFace', faceGroup],
         ['faceChats', faceChats], ['faceChatsWrap', chatWrap],
-        ['faceChannels', faceChannels], ['faceChannelsWrap', botWrap],
+        ['faceChannels', faceChannels], ['faceChannelsWrap', channelWrap],
       ]);
       document.documentElement = mk('html');
       document.body = mk('body');
@@ -549,13 +549,19 @@ export default async function (t) {
   t.ok('bot の会話の行は状態へ落とせない・印（.row-ch）が付く（スレッドの行は状態を持つので落とせる）', /if \(!interactive \|\| \(s\.bot && !s\.thread\)\) return r;/.test(side) && /botChannelMark\(s\)/.test(side));
   t.ok('検索: チャンネルの当たりを混ぜ、出どころを添える', /connectChannels\(link\)/.test(side) && /channelsLink\.matchNames/.test(side) && /"row-src"/.test(side));
 
-  // ---- 脇の切り替え（節 05・11: 板 1 枚・アイコン・まばたき/弾む・reducedMotion・あなた待ちの点・新しいチャット）
+  // ---- 脇の切り替え（節 05・11: 板 1 枚・アイコン・傾き/弾む・reducedMotion・あなた待ちの点・新しいチャット）
   const html = read('web/index.html');
-  const frame = read('web/ui/frame/AppFrame.tsx'), icons = read('web/ui/frame/icons.tsx');
-  t.ok('React のアイコン列に板 1 枚とチャット・bot・ページがあり、新規チャットはこれまでの一覧にある',
+  const frame = read('web/ui/frame/AppFrame.tsx'), icons = read('web/ui/frame/icons.tsx'), sideCss = read('web/channels-side.css');
+  const channelIcon = icons.match(/export function ChannelIcon\(\)[\s\S]*?<\/svg>/)?.[0] ?? '';
+  t.ok('React のアイコン列に板 1 枚とチャット・チャンネル・ページがあり、チャンネルの札は ChannelIcon（#）を描き、新規チャットはこれまでの一覧にある',
     /<TabList[^>]*id="sideFace"/.test(frame) && frame.match(/className="side-face-plate"/g)?.length === 1
     && /id: 'faceChats'/.test(frame) && /id: 'faceChannels'/.test(frame) && /id: 'pages'/.test(frame)
-    && /side-face-chat/.test(icons) && /side-face-bot/.test(icons) && /id="newSession"/.test(html));
+    && /side-face-chat/.test(icons) && /id="newSession"/.test(html)
+    && /id: 'channels'[^\n]*icon: <ChannelIcon \/>/.test(frame)
+    && /className="[^"]*\bside-face-hash\b[^"]*"/.test(channelIcon)
+    && /className="[^"]*\bsf-col\b[^"]*"/.test(channelIcon)
+    && /className="[^"]*\bsf-col-2\b[^"]*"/.test(channelIcon)
+    && /\.side-face-ico\.play \.sf-col[^{]*\{[^}]*animation:[^}]*side-face-tilt/.test(sideCss));
   const prevDoc = globalThis.document, prevLoc = globalThis.location, prevStorage = globalThis.localStorage;
   try {
     installDomStub();
@@ -572,34 +578,34 @@ export default async function (t) {
     chatWrap.append(chatIco);
     faceChats.append(chatWrap);
     const faceChannels = mk('button', 'faceChannels'); faceChannels.dataset.face = 'channels';
-    const botWrap = mk('span', 'faceChannelsWrap', 'side-face-ico-wrap');
-    const botIco = mk('svg', '', 'side-face-ico side-face-bot');
-    botWrap.append(botIco);
-    faceChannels.append(botWrap);
+    const channelWrap = mk('span', 'faceChannelsWrap', 'side-face-ico-wrap');
+    const channelIco = mk('svg', '', 'side-face-ico side-face-hash');
+    channelWrap.append(channelIco);
+    faceChannels.append(channelWrap);
     faceGroup.append(faceChats, faceChannels);
     faceGroup.querySelectorAll = (sel) => (sel === '[data-face]' ? [faceChats, faceChannels] : N.prototype.querySelectorAll.call(faceGroup, sel));
-    const byId = new Map([['sideFace', faceGroup], ['faceChatsWrap', chatWrap], ['faceChannelsWrap', botWrap]]);
+    const byId = new Map([['sideFace', faceGroup], ['faceChatsWrap', chatWrap], ['faceChannelsWrap', channelWrap]]);
     document.getElementById = (id) => byId.get(id) ?? null;
 
     setReducedMotion(false);
     const tabs = createSideTabs();
     t.ok('初期表示では data-on が chats で、アイコンは動かない（play が付かない）',
       faceGroup.dataset.on === 'chats' && faceChats.getAttribute('aria-pressed') === 'true'
-      && !chatIco.classList.contains('play') && !botIco.classList.contains('play'));
+      && !chatIco.classList.contains('play') && !channelIco.classList.contains('play'));
 
     tabs.set('channels');
-    t.ok('bot へ切り替えると data-on が channels になり、bot 側だけに play が付く',
+    t.ok('チャンネルへ切り替えると data-on が channels になり、チャンネル側だけに play が付く',
       faceGroup.dataset.on === 'channels' && faceChannels.getAttribute('aria-pressed') === 'true'
-      && botIco.classList.contains('play') && !chatIco.classList.contains('play'));
+      && channelIco.classList.contains('play') && !chatIco.classList.contains('play'));
 
     tabs.set('chats');
     t.ok('チャットへ戻すと data-on が chats になり、チャット側だけに play が付く',
-      faceGroup.dataset.on === 'chats' && chatIco.classList.contains('play') && !botIco.classList.contains('play'));
+      faceGroup.dataset.on === 'chats' && chatIco.classList.contains('play') && !channelIco.classList.contains('play'));
 
     setReducedMotion(true);
     tabs.set('channels');
     t.ok('reducedMotion では切り替えても play が付かない',
-      faceGroup.dataset.on === 'channels' && !botIco.classList.contains('play') && !chatIco.classList.contains('play'));
+      faceGroup.dataset.on === 'channels' && !channelIco.classList.contains('play') && !chatIco.classList.contains('play'));
 
     tabs.setDot('chats', 'mark');
     t.ok('あなた待ちはアイコン右上の点（has-wait）と読み上げ名・title を付ける',
@@ -619,7 +625,7 @@ export default async function (t) {
       /^チャンネル · /.test(faceChannels.getAttribute('aria-label') ?? ''), faceChannels.getAttribute('aria-label'));
     tabs.setDot('channels', null);
     t.ok('印が消えたら点と aria-label と title を外す',
-      !botWrap.classList.contains('has-wait') && !faceChannels.hasAttribute('aria-label') && !faceChannels.hasAttribute('title'));
+      !channelWrap.classList.contains('has-wait') && !faceChannels.hasAttribute('aria-label') && !faceChannels.hasAttribute('title'));
   } finally {
     setReducedMotion(null);
     globalThis.document = prevDoc;
