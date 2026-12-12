@@ -444,6 +444,7 @@ export function createCallRoomsV2({
 
   return {
     run, hostInstance, voiceSeat,
+    publishBots: ({ callId, bots }) => publish(callId, { signal: 'botState', bots }),
     publishRow: ({ callId, row }) => publish(callId, { signal: 'transcript', row }),
     publishTranscription: ({ callId, transcription }) => publish(callId, { signal: 'transcription', transcription }),
     disconnect(id) { const p = byConn.get(id); return !!p && remove(p, 'closed'); },

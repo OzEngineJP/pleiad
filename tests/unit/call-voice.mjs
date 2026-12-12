@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import { createCallVoice, tagBotNames } from '../../core/voice/call-voice.mjs';
 import { createCallRooms, createCallRoomsV2, SEAT_MS } from '../../core/call/room.mjs';
 import { createCallTranscript } from '../../core/call/transcript.mjs';
+import { createCallBots } from '../../core/bots/call-turn.mjs';
 import { createNotesSession } from '../../core/voice/notes-session.mjs';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
 import { fakeClock } from '../lib/fake-clock.mjs';
@@ -176,7 +177,152 @@ async function testTranscript(t) {
   voice.close();
 }
 
+async function testCallBots(t) {
+  const clock = fakeClock();
+  const fakes = createCallFakes();
+  const actor = { authenticated: true, owner: true, uid: null, workspaceId: null, connId: 'a' };
+  const other = { ...actor, owner: false, uid: 'b', connId: 'b' };
+  const sent = [], posts = [], prompts = [], audio = [];
+  let allowed = true, blocked = true, answer, synthesis, fail = false;
+  const rooms = createCallRoomsV2({
+    ...fakes, now: clock.now, setTimer: clock.setTimeout, clearTimer: clock.clearTimeout,
+    canRead: () => allowed, send: (peer, event) => sent.push({ peer, ...event }),
+    onSeats: (...args) => transcript.onSeats(...args),
+    onChange: e => { if (e.type === 'end') turns.end(e.callId); },
+    live: id => ({ ...transcript.live(id), ...turns.live(id) }),
+  });
+  const transcript = createCallTranscript({
+    ...fakes, now: clock.now, voiceSeat: rooms.voiceSeat, publishRow: rooms.publishRow,
+    publishTranscription: rooms.publishTranscription, onHumanFinal: args => turns.onHumanFinal(args),
+  });
+  const voice = createCallVoice({
+    transcript, sockets: new Map(), now: clock.now, uiLang: () => 'en', phrases: () => ({}),
+    usage: { today: async () => ({ callSeconds: 0 }), add: async () => {} },
+    getPrefs: () => ({}), getEndpoint: async () => ({ kind: 'plus', creditBlocked: () => blocked }),
+    configOf: () => null,
+    clients: {
+      stt: { transcribe: async () => ({ text: 'question' }) },
+      tts: { async synthesize(text, options) {
+        audio.push(options);
+        if (fail) throw new Error();
+        await synthesis?.promise;
+        options.onChunk(Buffer.alloc(4));
+        return { audioMs: 1, chars: text.length };
+      } },
+    },
+  });
+  const bot = { id: 'owl', name: 'Owl', backend: 'fake', dmChannelId: 'dm', dmSessionId: 'session' };
+  const turns = createCallBots({
+    rooms, transcript, voice, now: clock.now,
+    channels: { post: args => posts.push(args), get: async ({ channelId }) => channelId === 'dm'
+      ? { id: channelId, kind: 'dm', botId: bot.id } : { id: channelId, kind: 'channel', members: [bot.id] } },
+    bots: { list: async () => [bot, { ...bot, id: 'other', dmSessionId: 'other' }] },
+    host: {
+      botEnablement: { allowed: () => true },
+      getBackend: () => ({ capabilities: { internalCall: true }, internalTurn() {} }),
+      async internalCall(args) {
+        prompts.push(args);
+        await answer?.promise;
+        return { text: 'First sentence. Second sentence.' };
+      },
+    },
+  });
+  const join = fixtures.requests['call.join'];
+  const { room, callId } = await rooms.run('call.join', actor, join);
+  await rooms.run('call.join', other, join);
+  const ref = { version: 2, channelId: room.channelId, room, callId };
+  await turns.start(actor, ref);
+  const sockets = [actor, other].map(person => {
+    const ws = fakeWs();
+    voice.connect(ws, person);
+    ws.hello({ version: 2, kind: 'call', room, callId, peer: person.connId });
+    return ws;
+  });
+  await clock.flush();
+  const edit = (action, requestId, who = actor) => turns.run('call.bot.' + action, who, { ...ref, requestId, botId: bot.id });
+  const error = promise => promise.then(() => null, e => e);
+  const choices = await turns.run('call.bot.list', actor, ref);
+  t.ok('残高不足は理由だけを返し、在席を保つ', choices.bots.length === 1 && !choices.bots[0].available
+    && choices.bots[0].reason === 'credit_exhausted' && (await error(edit('add', '1')))?.params.reason === 'credit_exhausted'
+    && sockets.every(ws => ws.readyState === ws.OPEN));
+  blocked = false;
+  const noKey = createCallVoice({ getEndpoint: async () => null });
+  t.ok('音声用の接続先がなければ読み上げ不可', await noKey.botReason(room.channelId, callId) === 'no-key');
+  allowed = false;
+  t.ok('会話の権限がない席は追加できない', (await error(edit('add', '2')))?.code === 'CALL_NOT_JOINED');
+  allowed = true;
+  t.ok('別の席と余分な項目を拒否', (await error(edit('add', '3', { ...actor, connId: 'b' })))?.code === 'CALL_NOT_JOINED'
+    && (await error(turns.run('call.bot.list', actor, { ...ref, owner: true })))?.code === 'INVALID');
+  const human = (id, patch = {}) => turns.onHumanFinal({ callId, row: { id, rev: 1, at: 10, phase: 'final',
+    speaker: { kind: 'person', name: 'B', id: 'b', avatarVersion: null }, text: id, ...patch } });
+  await human('before');
+  await clock.advance(10);
+  await edit('add', '4');
+  await human('before');
+  t.ok('参加を全員に同じ連番で送る', sent.filter(e => e.signal === 'botState' && e.seq === sent.at(-1).seq).length === 2);
+  await human('old', { at: 1 });
+  await human('empty', { text: '' });
+  await human('partial', { phase: 'partial' });
+  await human('bot', { speaker: { kind: 'bot' } });
+  sockets[0].speak();
+  await clock.flush();
+  const replies = () => transcript.live(callId).rows.filter(r => r.speaker.kind === 'bot');
+  t.ok('人の新しい確定だけで応答し、複数文を1行に保存', prompts.length === 1 && prompts[0].prompt.endsWith('question')
+    && replies().length === 1 && replies()[0].text.includes('Second') && replies()[0].phase === 'final'
+    && fakes.calls.filter(c => c.method === 'appendFinal').length === 2);
+  t.ok('各文は一度合成し2席に同じ番号で送る', audio.length === 2 && sockets.every(ws => ws.audio.length === 2
+    && ws.json.filter(m => m.t === 'seg.end').length === 2
+    && ws.json.filter(m => m.t === 'seg').every((m, i) => ws.audio[i].readUInt32LE(1) === m.id)));
+  answer = Promise.withResolvers();
+  const pending = human('pending');
+  const queued = human('queued');
+  await clock.flush();
+  t.ok('通話内で直列に処理する', prompts.length === 2);
+  await edit('remove', '5');
+  await human('removed');
+  const again = await edit('add', '6');
+  answer.resolve();
+  await Promise.all([pending, queued]);
+  t.ok('解除で進行中・待機中を取り消し、再追加後に出さない', prompts[1].signal.aborted
+    && prompts.length === 2 && replies().length === 1 && again.bots[0].generation === 2);
+  synthesis = Promise.withResolvers();
+  const speaking = human('speaking');
+  await clock.flush();
+  await edit('remove', '7');
+  synthesis.resolve();
+  await speaking;
+  await clock.flush();
+  t.ok('読み上げ中の解除は再生と遅い音声を止める', audio.at(-1).signal.aborted
+    && sockets.every(ws => ws.json.at(-1).t === 'cancel' && ws.audio.length === 2));
+  await edit('add', '8');
+  sockets[1].msg({ t: 'spk', on: true });
+  await human('muted');
+  t.ok('スピーカーを切った席に音を送らない', sockets[0].audio.length === 4 && sockets[1].audio.length === 2);
+  await edit('remove', '9');
+  t.ok('端末の再生待ちも止め、追加要求の再送では戻さない', sockets[0].json.at(-1).t === 'cancel'
+    && !(await edit('add', '8')).bots.length);
+  await edit('add', '10');
+  fail = true;
+  await human('failed');
+  await human('failed');
+  t.ok('合成失敗と重複入力でも文は一行だけ残る', replies().length === 4 && turns.live(callId).bots[0].reason === 'tts');
+  rooms.close();
+  await human('ended');
+  t.ok('終了後は起こさず投稿は常に0件', prompts.length === 5 && !posts.length);
+  await transcript.flush(callId);
+  const dmRoom = { kind: 'dm', channelId: 'dm' };
+  const dm = await rooms.run('call.join', actor, { ...join, channelId: 'dm', room: dmRoom });
+  const start = () => turns.start(actor, { ...ref, room: dmRoom, channelId: 'dm', callId: dm.callId }, 'session');
+  await Promise.all([start(), start()]);
+  const states = sent.filter(e => e.callId === dm.callId && e.signal === 'botState');
+  t.ok('DM は同名でも対応した相手だけを一度追加', states.length === 1 && states[0].bots[0].botId === bot.id);
+  rooms.close();
+  await transcript.flush(dm.callId);
+  voice.close();
+}
+
 export default async function (t) {
+  await testCallBots(t);
   await testTranscript(t);
   let spoken = '';
   const api = await startFakeOpenRouter({ transcripts: () => spoken });

@@ -52,6 +52,13 @@ export function createCallTranscript({
     c.writes.add(save);
   }
 
+  function publish(c, row) {
+    c.rows.set(row.id, row);
+    if (c.rows.size > RECENT_ROWS) c.rows.delete(c.rows.keys().next().value);
+    if (row.phase === 'final') write(c, row);
+    publishRow({ callId: c.callId, row });
+  }
+
   async function open(actor, target, prepare, disconnect) {
     const order = ++request;
     const { callId, peer } = target;
@@ -71,6 +78,7 @@ export function createCallTranscript({
     let stt, timer, busy = false, completed = 0;
     const input = {
       peer, streamId, status: 'starting', stopping: false,
+      receiving: () => !input.stopping && seat.valid() && c.inputs.get(peer) === input,
       push(frame) { if (!input.stopping && valid()) stt.push(frame); },
       mute() { if (!input.stopping && valid()) stt.finish(); },
       abort() { stop(true); },
@@ -150,10 +158,8 @@ export function createCallTranscript({
         speaker, text: e.text, phase: type,
       });
       if (type === 'partial') pending.set(utt, row);
-      c.rows.set(row.id, row);
-      if (c.rows.size > RECENT_ROWS) c.rows.delete(c.rows.keys().next().value);
-      if (type === 'final') write(c, row);
-      publishRow({ callId, row });
+      if (type === 'final' && !row.text.trim()) return discard(row);
+      publish(c, row);
       if (type === 'final' && c.peers.length && !c.ending) onHumanFinal({ callId, row });
     }
 
@@ -170,6 +176,13 @@ export function createCallTranscript({
 
   return {
     open, onSeats,
+    botFinal({ callId, row }) {
+      const c = calls.get(callId);
+      if (!c?.peers.length || c.ending || c.rows.has(row.id)) return false;
+      if (row.speaker.kind !== 'bot' || row.phase !== 'final' || !row.text.trim()) return false;
+      publish(c, Row.parse(row));
+      return true;
+    },
     live(callId) {
       const c = calls.get(callId);
       return c ? { rows: [...c.rows.values()], transcription: c.transcription } : {};

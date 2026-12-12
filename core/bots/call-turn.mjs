@@ -1,0 +1,179 @@
+// 通話ごとに一列。通常の投稿・会話を作らず、その場の一発話だけを内部呼び出しに渡す。
+import { createHash } from 'node:crypto';
+import os from 'node:os';
+import { capabilityValue } from '../backends/capability-marks.mjs';
+import { parseCallInput } from '../call/contract.mjs';
+import { CallError } from '../call/room.mjs';
+import { channelWorkspaceId } from '../channels/types.mjs';
+import { turnBilling } from '../plus/turn-billing.mjs';
+import { replyText } from './dispatch.mjs';
+
+async function resolveTarget(host, bot) {
+  if (!await host.botEnablement.allowed() || bot.workspaceUnavailable) return null;
+  host.assertBackendAllowed?.(bot.backend);
+  const backend = host.getBackend(bot.backend);
+  if (!host.internalCall || !backend?.internalTurn || !capabilityValue(backend.capabilities?.internalCall)) return null;
+  const endpoint = bot.endpoint ? await host.endpointResolve(bot.endpoint, backend.id) : null;
+  if (bot.endpoint && !endpoint) return null;
+  const accountId = endpoint ? null : bot.account;
+  if (accountId) await host.backendForAccount(backend, accountId);
+  return { backend, accountId, endpoint };
+}
+
+export function createCallBots({ rooms, transcript, voice, host, channels, bots, now = Date.now }) {
+  const calls = new Map();
+  const live = callId => ({ bots: [...(calls.get(callId)?.members.values() ?? [])].map(m => m.view) });
+  const announce = callId => rooms.publishBots({ callId, ...live(callId) });
+
+  async function roster(channelId, workspaceId) {
+    const channel = await channels.get({ channelId });
+    if (!channel || channel.archivedAt) return [];
+    const all = await bots.list();
+    if (channelWorkspaceId(channel, id => all.find(b => b.id === id)?.workspaceId ?? null) !== workspaceId) return [];
+    return all.filter(b => !b.plain && (b.workspaceId ?? null) === workspaceId
+      && (channel.kind === 'dm' ? channel.botId === b.id && b.dmChannelId === channelId
+        : channel.members?.includes(b.id)));
+  }
+
+  async function check(bot, c) {
+    const target = await resolveTarget(host, bot).catch(() => null);
+    if (!target) return { reason: 'botUnavailable' };
+    const reason = await voice.botReason(c.channelId, c.callId).catch(() => 'tts');
+    return { target, reason };
+  }
+
+  function add(c, bot, reason) {
+    if (c.members.has(bot.id)) return;
+    const generation = c.generations.get(bot.id) ?? 1;
+    c.generations.set(bot.id, generation);
+    const view = { botId: bot.id, name: bot.name, avatarVersion: bot.avatarVersion ?? null, generation,
+      ...(reason ? { status: 'error', reason } : { status: 'listening' }) };
+    c.members.set(bot.id, { view, since: now() - c.startedAt, controller: new AbortController(), inactive: !!reason });
+    announce(c.callId);
+  }
+
+  // start は最初の席を確保した接続で呼ぶ。DM の会話が未作成でもチャンネルの対応はある。
+  async function start(actor, raw, dmSessionId = null) {
+    const input = parseCallInput('call.bot.list', raw);
+    const { callId, room, channelId } = input;
+    const seat = await rooms.voiceSeat(actor, { ...input, peer: actor.connId });
+    if (!seat || calls.has(callId)) return;
+    const c = { callId, channelId, workspaceId: actor.workspaceId, startedAt: seat.startedAt,
+      members: new Map(), generations: new Map(), seen: new Set(), requests: new Set(), tail: Promise.resolve(), turn: 0 };
+    calls.set(callId, c);
+    if (room.kind !== 'dm') return;
+    const bot = (await roster(channelId, actor.workspaceId)).find(b => b.dmChannelId === channelId
+      && (!dmSessionId || b.dmSessionId === dmSessionId));
+    if (!bot) return;
+    const { reason } = await check(bot, c);
+    if (calls.get(callId) === c && seat.valid() && !c.generations.has(bot.id)) add(c, bot, reason);
+  }
+
+  async function run(op, actor, raw) {
+    if (!['call.bot.list', 'call.bot.add', 'call.bot.remove'].includes(op)) throw new CallError('INVALID');
+    const input = parseCallInput(op, raw);
+    const { callId, channelId, botId, requestId } = input;
+    const seat = await rooms.voiceSeat(actor, { ...input, peer: actor.connId });
+    if (!seat) throw new CallError('CALL_NOT_JOINED');
+    const c = calls.get(callId);
+    if (!c) throw new CallError('CALL_ENDED');
+    const request = JSON.stringify([actor.connId, requestId]);
+    const valid = () => {
+      if (calls.get(callId) !== c || !seat.valid()) throw new CallError('CALL_NOT_JOINED');
+    };
+    if (requestId && c.requests.has(request)) return live(callId);
+    const generation = c.generations.get(botId);
+    if (op === 'call.bot.remove') {
+      c.requests.add(request);
+      // 利用可否の照会中に届いた解除も、古い追加を無効にする。
+      c.generations.set(botId, (generation ?? 0) + 1);
+      const member = c.members.get(botId);
+      c.members.delete(botId);
+      member?.controller.abort();
+      if (member) announce(callId);
+      return live(callId);
+    }
+    const list = await roster(channelId, actor.workspaceId);
+    if (op === 'call.bot.list') {
+      const choices = await Promise.all(list.map(async bot => {
+        const { reason } = await check(bot, c);
+        return { botId: bot.id, name: bot.name, avatarVersion: bot.avatarVersion ?? null,
+          available: !reason, ...(reason ? { reason } : {}) };
+      }));
+      valid();
+      return { bots: choices };
+    }
+    const bot = list.find(b => b.id === botId);
+    if (!bot) throw new CallError('CALL_NOT_MEMBER');
+    const { reason } = await check(bot, c);
+    valid();
+    if (!c.requests.has(request) && generation === c.generations.get(botId)) {
+      if (reason) throw new CallError('INVALID', { reason });
+      c.requests.add(request);
+      if (c.members.get(botId)?.inactive) c.members.delete(botId);
+      add(c, bot);
+    }
+    return live(callId);
+  }
+
+  async function respond(c, member, { callId, botId, generation, turnId, row }) {
+    const { signal } = member.controller;
+    if (signal.aborted || generation !== member.view.generation) return;
+    function state(status, reason) {
+      if (signal.aborted) return;
+      member.view.status = status;
+      if (reason) member.view.reason = reason;
+      else delete member.view.reason;
+      announce(callId);
+    }
+    let failure = 'botUnavailable';
+    try {
+      const bot = (await roster(c.channelId, c.workspaceId)).find(b => b.id === botId);
+      if (!bot) return state('error', failure);
+      const { target, reason } = await check(bot, c);
+      if (reason) return state('error', reason);
+      if (signal.aborted) return;
+      state('thinking');
+      const result = await host.internalCall({
+        ...target, kind: 'callBot', botId, signal, cwd: os.homedir(), locale: host.currentLocale?.(),
+        model: bot.model || undefined, effort: bot.effort || undefined,
+        billing: turnBilling({ workspaceId: c.workspaceId, bot: true, internal: true }),
+        prompt: [bot.persona, 'Reply briefly in the speaker’s language for a live call.', row.text].filter(Boolean).join('\n'),
+      });
+      if (signal.aborted) return;
+      if (result.aborted) return state('error', failure);
+      const text = replyText([result.text]);
+      if (!text) return state('listening');
+      const id = createHash('sha256').update(JSON.stringify([callId, botId, turnId])).digest('hex');
+      const speaker = { kind: 'bot', id: botId, name: member.view.name, avatarVersion: member.view.avatarVersion };
+      if (!transcript.botFinal({ callId, row: { id, speaker, at: Math.max(0, now() - c.startedAt),
+        text, rev: 1, phase: 'final' } })) return;
+      failure = 'tts';
+      state('speaking');
+      await voice.speakBot({ callId, channelId: c.channelId, text, signal });
+      state('listening');
+    } catch { state('error', failure); }
+  }
+
+  function onHumanFinal({ callId, row }) {
+    const c = calls.get(callId);
+    if (!c || row.phase !== 'final' || row.speaker.kind !== 'person' || !row.text.trim() || c.seen.has(row.id)) return;
+    c.seen.add(row.id);
+    if (!c.members.size) return;
+    for (const member of c.members.values()) {
+      if (member.inactive || row.at < member.since) continue;
+      const { botId, generation } = member.view;
+      const turn = { callId, botId, generation, turnId: ++c.turn, row };
+      c.tail = c.tail.then(() => respond(c, member, turn));
+    }
+    return c.tail;
+  }
+
+  function end(callId) {
+    const c = calls.get(callId);
+    calls.delete(callId);
+    for (const member of c?.members.values() ?? []) member.controller.abort();
+    voice.endBots(callId);
+  }
+  return { start, run, live, onHumanFinal, end };
+}
