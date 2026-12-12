@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent } from '@testing-library/react';
+import { botConsent } from './remote-bot-enablement';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { MemoryOrganizer } from '../../web/ui/channels/MemoryOrganizer';
@@ -561,7 +562,7 @@ test('routine sheet operations for a remote routine reach that host', async () =
     openRoutineDialog: (...args: Parameters<typeof openRoutineDialog> extends [any, ...infer R] ? R : never) => (openRoutineDialog as any)(createRoot, ...args),
     loadModes: vi.fn(async () => ({ default: { label: 'Default', scope: 'folders' } })),
     loadModels: vi.fn(async () => ({})),
-    botEnablement: null,
+    ...botConsent(),
     navigate: vi.fn(),
   };
   const routines = createRoutineSheet(host, { onClose: vi.fn() });
@@ -574,6 +575,7 @@ test('routine sheet operations for a remote routine reach that host', async () =
   await vi.waitFor(() => expect(calls.some(c => c.op === 'routines.create')).toBe(true));
   const create = calls.find(c => c.op === 'routines.create')!;
   expect(create.at).toBe('studio');
+  expect([...host.enabled]).toEqual(['studio']);
   expect(create.args.channelId).toBe('c_remote');
   expect(calls.filter(c => c.op === 'routines.create')).toHaveLength(1);
 
@@ -754,8 +756,8 @@ test.each(['private', 'cloud'])('bot creation shows the only organization cloud 
   host.remoteHosts = () => ({ private: { name: 'Private' } });
   const member = own === 'cloud';
   host.conversationOnly = () => member;
-  const request = vi.fn(async () => true);
-  host.botEnablementOn = vi.fn(() => ({ request }));
+  const consent = botConsent();
+  Object.assign(host, consent);
   host.side = { filter: { cwd: '/work' } };
   host.invoke = vi.fn(async () => ({ id: 'b2', dmChannelId: 'dm2' }));
   host.invokeOn = vi.fn(async (_at, op) => {
@@ -771,8 +773,7 @@ test.each(['private', 'cloud'])('bot creation shows the only organization cloud 
     expect(Boolean(body.querySelector('.bp-ob-folders'))).toBe(!member);
     submitNewBot('click');
     await vi.waitFor(() => expect(host.navigate).toHaveBeenCalledWith({ kind: 'channel', id: 'dm2', ...(!member ? { hostId: 'cloud' } : {}) }));
-    expect(host.botEnablementOn).toHaveBeenCalledWith(host.defaultHost());
-    expect(request).toHaveBeenCalledOnce();
+    expect([...consent.enabled]).toEqual([host.defaultHost()]);
     if (member) expect(host.invoke).not.toHaveBeenCalledWith('bots.update', expect.anything());
   } finally {
     page.dispose();

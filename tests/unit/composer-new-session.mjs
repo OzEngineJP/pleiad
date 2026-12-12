@@ -1147,6 +1147,21 @@ export default async function (t) {
           && state.current === a.id && !calls.some(c => c.command === 'loadSession'),
           JSON.stringify({ result: String(result), sysNotes, current: state.current, calls: calls.map(c => c.command) }));
       }
+      // 別の会話から停止中のクラウドへ移るときも、履歴の取得や起動は送信まで待つ。
+      const previous = { resolveConversationTarget: context.resolveConversationTarget, wakeHost: context.wakeHost, revealMessage: context.revealMessage };
+      let wakes = 0, revealed;
+      context.resolveConversationTarget = () => ({ kind: 'unavailable', state: 'cloud-stopped', hostId: 'cold' });
+      context.wakeHost = async () => { wakes++; };
+      context.revealMessage = jump => { revealed = jump; };
+      try {
+        calls.length = 0;
+        sysNotes.length = 0;
+        const opened = await context.openConversation('s_cold', { hostId: 'cold', jump: 'message' });
+        t.ok('停止中のクラウドへのリンクで警告や起動をせず空の履歴を表示する',
+          opened && state.current === 's_cold' && router.currentHostId === 'cold' && revealed === 'message'
+          && state.messages.length === 0 && !calls.some(c => c.command === 'loadSession') && !wakes && !sysNotes.length, sysNotes);
+      } finally { Object.assign(context, previous); }
+
       // 6-3. ambiguous-id 以外の失敗は握りつぶさない
       context.hostOfSession = () => { throw new Error('boom'); };
       const boom = await run("select('s_boom')").then(() => null, error => error);
