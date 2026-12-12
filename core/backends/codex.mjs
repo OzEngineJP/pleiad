@@ -49,6 +49,13 @@ import { limitError } from './limit-error.mjs';
 
 const NL = String.fromCharCode(10);
 
+const executableStartListeners = new Set();
+const notifyExecutableStart = () => {
+  for (const fn of [...executableStartListeners]) {
+    try { fn(); } catch (error) { console.error('  codex: 実行ファイルの開始の知らせに失敗:', String(error?.message ?? error)); }
+  }
+};
+
 // Each app-server owns its model/config caches, loaded threads, terminal watchers
 // and handover metadata. Keeping these in one instance avoids cross-account
 // cache hits and notifications, including helpers called outside runTurn.
@@ -1255,12 +1262,15 @@ function watchThread(threadId, sessionId) {
 let heldTerminalWatch = null;    // 付け直した子の札の watch（threadId -> 報告先の会話の id）。attachHost の後に端末を引き直す
 nativeRpc.onStart(() => {
   const server = heldAppServer();
-  if (!server) return;
-  server.metaSnapshot = heldMeta;
-  if (!server.adopted) return;
-  restoreHeldMeta(server.meta);
-  heldTerminalWatch = server.meta?.watch && typeof server.meta.watch === 'object' ? server.meta.watch : null;
-  void restoreTerminals();
+  if (server) {
+    server.metaSnapshot = heldMeta;
+    if (server.adopted) {
+      restoreHeldMeta(server.meta);
+      heldTerminalWatch = server.meta?.watch && typeof server.meta.watch === 'object' ? server.meta.watch : null;
+      void restoreTerminals();
+    }
+  }
+  notifyExecutableStart();
 });
 
 async function restoreTerminals() {
@@ -2603,7 +2613,7 @@ const dispose = async () => {
   trackers.clear();
   await rpc.stop();
 };
-return { backend, rpc, dispose, hasBackground, forgetModels, sandboxForTurn, userShellCommand, titleModel, approvalTitle, probeHookHashes, codexHooksConfig, codexHookRun, threadToMessages, codexCompactionsFromHistory, codexContextWindow, codexCompactionEvent, MODES, TOOL_HINTS };
+return { backend, rpc, dispose, hasBackground, forgetModels, preferFreshModels: () => { modelNeedsFresh = true; }, sandboxForTurn, userShellCommand, titleModel, approvalTitle, probeHookHashes, codexHooksConfig, codexHookRun, threadToMessages, codexCompactionsFromHistory, codexContextWindow, codexCompactionEvent, MODES, TOOL_HINTS };
 }
 
 const initial = createCodexBackend();
@@ -2697,14 +2707,18 @@ backend.accountDispose = async ({ account }) => {
  * 既定の backend 本体は捨てない（host の接続や購読を保つ）。接続先ごとの backend は作り直す
  */
 async function restartExecutable() {
-  await defaultRpc.stop({ waitMs: 10_000 }); // wait: DB を開いたまま次の app-server を起こさない
-  const instances = new Set();
-  for (const pending of accountBackends.values()) instances.add(await pending.catch(() => null));
-  for (const instance of readyBackends.values()) instances.add(instance);
-  for (const instance of instances) if (instance) await instance.dispose().catch(() => {});
-  accountBackends.clear();
-  readyBackends.clear();
   initial.forgetModels();
+  try {
+    await defaultRpc.stop({ waitMs: 10_000 }); // wait: DB を開いたまま次の app-server を起こさない
+    const instances = new Set();
+    for (const pending of accountBackends.values()) instances.add(await pending.catch(() => null));
+    for (const instance of readyBackends.values()) instances.add(instance);
+    for (const instance of instances) if (instance) await instance.dispose().catch(() => {});
+    accountBackends.clear();
+    readyBackends.clear();
+  } finally {
+    initial.forgetModels();
+  }
 }
 backend.restartExecutable = restartExecutable;
 // 実行ファイルの選択（設定 › エージェント設定）。server はこの印のあるバックエンドを探し、id を直書きしない。
@@ -2750,7 +2764,12 @@ async function codexExecutableState(options = {}) {
 async function codexExecutableUpdateCheck(options = {}) {
   const rows = await runningExecutableRows();
   if (!rows.some((row) => !row.executable || row.executable.automatic === true)) return { updateAvailable: false };
-  return codexExecutableState({ ...options, rows });
+  const state = await codexExecutableState({ ...options, rows });
+  if (state.updateAvailable) {
+    initial.preferFreshModels();
+    for (const instance of readyBackends.values()) instance.preferFreshModels();
+  }
+  return state;
 }
 
 /** 動いている app-server に、裏の端末・走っている依頼があるか（切り替えで止めると切れるもの）。ターンの数は server が数える */
@@ -2768,6 +2787,10 @@ backend.cliSelection = {
   executableState: (options) => codexExecutableState(options),
   updateCheck: (options) => codexExecutableUpdateCheck(options),
   busy: () => codexExecutableBusy(),
+  onExecutableStart(fn) {
+    executableStartListeners.add(fn);
+    return () => executableStartListeners.delete(fn);
+  },
 };
 backend.accountRemove = async ({ account }) => {
   if (!account) throw new Error('A dedicated Codex account is required');

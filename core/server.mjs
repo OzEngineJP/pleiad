@@ -5260,8 +5260,12 @@ function applyCodexCliSwitch() {
 
 /** 実行中の会話が終わったところで、保留していた切り替えを進める（endTurn がターンを外した後に呼ぶ） */
 function codexCliTurnFinished() {
-  if (!codexCli.pending || runningCodexConversations().length) return;
-  void applyCodexCliSwitch();
+  if (runningCodexConversations().length) return;
+  if (codexCli.pending) {
+    void applyCodexCliSwitch();
+    return;
+  }
+  void maybePlanCodexCliUpdate(cliSelectionBackend());
 }
 
 async function codexCliSelect({ path: input = null } = {}) {
@@ -16239,6 +16243,8 @@ async function announce() {
     });
     b.sdk.maintain();
   }
+  // 共有の app-server がつながったとき（保持役から付け直した古い版を含む）も、ターンを待たずに新しい版かを確かめる
+  for (const b of listBackends()) b.cliSelection?.onExecutableStart?.(() => { void maybePlanCodexCliUpdate(b); });
   // モデルの一覧を裏で引いておく。新しい会話・モデル選択が、CLI を起こす 10 秒ほどを待たない。
   // 作業場所は新しい会話の既定（ホーム）。取れなければ一覧の要求のときにまた引く（テストは ROUTING_USAGE_AUTO=off で起こさない）
   if (ROUTING_USAGE_AUTO) for (const b of listBackends()) warmCatalogs(b);
