@@ -9295,8 +9295,9 @@ async function askSettingChange({ op, change, receipt, reason, actor, requestId,
   const agent = { id: backend?.id ?? '', label: backend?.label ?? '' };
   const key = change.key ?? null;
   const id = requestId ?? `setting-${crypto.randomUUID()}`;
-  for (const old of settingApprovals.pendingFor(sessionId, key, op)) if (old.requestId !== id) await withdrawSettingCard(old.requestId, 'superseded');
-  await settingApprovals.add({ requestId: id, sessionId, key, op });
+  const pendingKey = change.pendingKey ?? key;
+  for (const old of settingApprovals.pendingFor(sessionId, pendingKey, op)) if (old.requestId !== id) await withdrawSettingCard(old.requestId, 'superseded');
+  await settingApprovals.add({ requestId: id, sessionId, key: pendingKey, op });
   const ac = new AbortController();
   settingCards.set(id, ac);
   askPermission({

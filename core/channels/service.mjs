@@ -122,6 +122,11 @@ export class ChannelError extends Error {
 }
 const invalid = (detail) => new ChannelError('INVALID', { detail }, `INVALID ${detail}`);
 
+export function checkChannelCapacity(people, members, ownerUid) {
+  const guests = (people ?? []).filter(p => p?.uid && p.uid !== ownerUid).length;
+  if (guests + new Set(members).size > LIMITS.members) throw invalid(`people and bots together must be at most ${LIMITS.members}`);
+}
+
 /** 読み込んだ範囲の外の投稿を引用するときに必要な情報 */
 function quoteInfoOf(answerTo, target) {
   if (!target || target.deletedAt || target.withdrawnAt) return { id: answerTo, deleted: true };
@@ -895,11 +900,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
           const rows = author?.kind === 'human' ? people : [...(c.people ?? []), ...people];
           try { next.people = normalizePeople(rows, { max: LIMITS.members + 1 }); } catch (e) { throw invalid(e.message); }
         }
-        if (people !== undefined || members !== undefined) {
-          const owner = hostUid();
-          const guests = (next.people ?? []).filter(p => p?.uid && p.uid !== owner).length;
-          if (guests + (next.members ?? []).length > LIMITS.members) throw invalid(`people and bots together must be at most ${LIMITS.members}`);
-        }
+        if (people !== undefined || members !== undefined) checkChannelCapacity(next.people, next.members, hostUid());
         return next;
       });
     },
