@@ -285,16 +285,13 @@ export function createHostRouter({
     }
     if (targetHost === 'local') {
       if (sending) {
-        // ブラウザーの土台が止まったクラウドでも、送るなら起こして待ってから届ける（PC の土台なら起こさない）
+        // ブラウザーの土台が止まったクラウドでも、送るなら起こして待ってから届ける
         const local = hostConnections.hostConnection(localIdNow() || 'local');
-        const wasCloud = local.cloud;
         const waiting = settleForSend(local);
         if (waiting) {
           await waiting;
-          // 起こしている間に土台が PC へ移ったときは、送った文を PC へ黙って届けない（人が選んだのはクラウド）
-          const movedToPc = wasCloud && !local.cloud && local.state === HOST_READY;
-          if ((local.cloud && local.state !== HOST_READY) || movedToPc) {
-            const state = movedToPc ? 'cloud-stopped' : local.state;
+          if (local.cloud && local.state !== HOST_READY) {
+            const { state } = local;
             throw failureOf('local', state, { message: statusMessage(state) });
           }
         }
