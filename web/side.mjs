@@ -569,6 +569,14 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   }
   const hostFiltered = () => hostFilter() !== null;
   const hostPass = (hostId) => { const only = hostFilter(); return only == null || (hostId ?? "local") === only; };
+  /** 絞っているホストが、この状態の見出しを持っていると分かるか。状態なしはどのホストにもある。
+   *  見出しの一覧（statusHeadings）に無い名前は、この PC の statuses.list にあるものだけ、この PC に絞っているときに持つとみなす */
+  const hostOwnsHeading = (st) => {
+    if (st == null) return true;
+    const h = directory.statusHeadings?.find((x) => x.name === st);
+    if (h) return (h.hosts ?? []).some((id) => hostPass(id));
+    return hostPass("local") && last.statuses.some((x) => x.status === st);
+  };
   const hostName = (hostId) => {
     const known = hostsNow().find((h) => h.id === hostId)?.name;
     if (known && known !== hostId) return known;
@@ -689,7 +697,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       const fams = (byGroup.get(st) ?? []).sort((a, b) => famWhen(b) - famWhen(a));
       const rows = fams.flatMap(members);        // このグループに出る行（器の中の枝を含む）
       const draftHere = last.draft && (last.draft.status ?? null) === st;
-      if (!rows.length && !draftHere && filtering()) continue;   // 状態・場所・期間などで絞っているときは空のグループを出さない（ホストの絞り込みは見出しの集合を決めるだけ）
+      // 状態・場所・期間などで絞っているときは空のグループを出さない。ホストの絞り込みでは、そのホストが持つと分かっている空の見出しだけ出す
+      if (!rows.length && !draftHere && (filtering() || (hostFiltered() && !hostOwnsHeading(st)))) continue;
 
       const sec = keyed(el("section", "grp"), `group:${st ?? ''}`, true);
       sec.setAttribute("role", "none");

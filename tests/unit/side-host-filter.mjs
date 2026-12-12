@@ -591,6 +591,45 @@ export default async function (t) {
     statusesEnv.restore();
   }
 
+  // ---- 見出しの一覧（statusHeadings）が読めていない間・一覧に無い状態: そのホストが持つと分からない空の器は出さない
+  for (const unread of [true, false]) {
+    const unreadEnv = installDom({}, { desktop: true });
+    try {
+      const seen = {};
+      const side = createSide({ mountSidebarFilter: mountFilter(seen) });
+      const merged = mergeHostScoped([
+        { hostId: 'local', statuses: [{ status: '作業中', count: 1, currentCount: 1, firstUsedAt: '2026-01-02T00:00:00Z' }] },
+        { hostId: 'studio', statuses: [{ status: 'レビュー待ち', count: 0, currentCount: 0, kept: true, firstUsedAt: '2026-01-04T00:00:00Z' }] },
+      ]);
+      side.setDirectory({ hosts: HOSTS, channels: [], bots: [], statusHeadings: unread ? [] : merged.statusHeadings });
+      side.setFace('chats');
+      // 「手元の新しい器」はこの PC で使い始めたばかりで、まだ statusHeadings に無い
+      side.render([
+        { id: 's1', status: '作業中', hostId: 'local', lastModified: 2 },
+      ], { statuses: [{ status: '作業中' }, { status: '手元の新しい器', kept: true }], threads: [] });
+      side.setRemoteRows('studio', []);
+      const root = unreadEnv.els.get('groups');
+      const names = () => {
+        const out = [];
+        walk(root, (n) => { if (n.classList.contains('grp-name')) out.push(n.textContent); });
+        return out;
+      };
+
+      seen.value.onChange([{ kind: 'host', values: ['studio'] }]);
+      t.ok(unread ? '見出しの一覧が空の間、ほかのホストに絞ると、この PC の 0 件の器は出ない'
+        : '見出しの一覧に無い、この PC で使い始めた状態は、ほかのホストに絞ったとき出ない',
+        !names().includes('手元の新しい器'), JSON.stringify(names()));
+      t.ok('そのときも「状態なし」は出る', names().includes(translate('session.status.none')), JSON.stringify(names()));
+
+      seen.value.onChange([{ kind: 'host', values: ['local'] }]);
+      t.ok(unread ? '見出しの一覧が空でも、この PC に絞れば、この PC の 0 件の器は出る'
+        : '見出しの一覧に無い、この PC で使い始めた状態は、この PC に絞れば出る',
+        names().includes('手元の新しい器'), JSON.stringify(names()));
+    } finally {
+      unreadEnv.restore();
+    }
+  }
+
   // ---- 検索: ホストの絞り込みは、問い合わせるホストにも効く
   const searchHostEnv = installDom({}, { desktop: true });
   try {
