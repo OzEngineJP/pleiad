@@ -43,7 +43,7 @@ const { clearOldBrowserPartition } = require('./browser-partition-cleanup.cjs');
 const { prepareAgentBrowserBin } = require('./agent-browser-bin.cjs');
 const { applyLoginShellEnv } = require('./shell-env.cjs');
 // pleiad://plus/enable|disable リンクの解析
-const { plusLinkAction, plusLinkArgv, isAppReturnLink } = require('./plus-link.cjs');
+const { plusLinkAction, plusLinkArgv, isAppReturnLink, openLinkTarget, openLinkArgv } = require('./plus-link.cjs');
 // コンピューターの操作（Windows）の Win32 の層: 撮影・入力・アプリの特定（docs/specs/desktop.md、desktop/computer/service.cjs）
 const { attachComputerService, withPerMonitorDpi } = require('./computer/service.cjs');
 const { loadWin32 } = require('./computer/win32.cjs');
@@ -121,6 +121,22 @@ function handlePlusLink(url) {
   if (!action) return false;
   if (worker) worker.postMessage({ type: 'plus-entrance', action });
   else pendingPlusLink = action;
+  return true;
+}
+// 外から押した組織のリンク（app.pleiad.dev が渡す pleiad://open?workspace=…&hash=…）は、PC 版の中でそのまま開く。
+// 画面が読み込まれる前に届いたものは、読み込みの後に流す
+let pendingOpenLink = null;
+function dispatchOpenLink(target) {
+  if (!target) return;
+  if (!window || window.isDestroyed()) { pendingOpenLink = target; return; }
+  if (window.webContents.isLoading()) { window.webContents.once('did-finish-load', () => setTimeout(() => dispatchOpenLink(target), 800)); return; }
+  const script = `window.dispatchEvent(new CustomEvent('pleiad:open-link', { detail: ${JSON.stringify(target)} }))`;
+  void window.webContents.executeJavaScript(script).catch(() => {});
+}
+function handleOpenLink(url) {
+  const target = openLinkTarget(url);
+  if (!target) return false;
+  dispatchOpenLink(target);
   return true;
 }
 function frontMainWindow() {
@@ -843,6 +859,9 @@ async function boot() {
   if (pendingPlusLink) { const a = pendingPlusLink; pendingPlusLink = null; worker.postMessage({ type: 'plus-entrance', action: a }); }
   const argvLink = plusLinkArgv(process.argv);
   if (argvLink) worker.postMessage({ type: 'plus-entrance', action: argvLink });
+  const argvOpen = pendingOpenLink ?? openLinkArgv(process.argv);
+  pendingOpenLink = null;
+  if (argvOpen) setTimeout(() => dispatchOpenLink(argvOpen), 1500);
   if (linked) serverSwitch = startServerSwitch(ready, portFile, onServerExit);
   const { autoUpdater } = require('electron-updater');
   // 記録は userData/logs/updater.log に残す。トークンと配信の署名付きの URL は伏せて書く（desktop/update-log.cjs）
@@ -1048,10 +1067,10 @@ else {
   // macOS の pleiad://… の受け口（Windows・Linux は argv）。Plus の入口とブラウザーからの復帰を扱う。
   app.on('open-url', (event, url) => {
     event.preventDefault();
-    if (isAppReturnLink(url) || handlePlusLink(url)) frontMainWindow();
+    if (isAppReturnLink(url) || handlePlusLink(url) || handleOpenLink(url)) frontMainWindow();
   });
   // 自動起動（--hidden）が、すでに動いている Pleiad に重なっただけなら、窓を前に出さない
-  app.on('second-instance', (_event, argv) => { const action = plusLinkArgv(argv); if (action) { worker?.postMessage({ type: 'plus-entrance', action }); frontMainWindow(); return; } if (launchedHidden(argv)) return; if (window) { window.restore(); window.show(); window.focus(); } else bootWait?.nudge(); });
+  app.on('second-instance', (_event, argv) => { const open = openLinkArgv(argv); if (open) { dispatchOpenLink(open); frontMainWindow(); return; } const action = plusLinkArgv(argv); if (action) { worker?.postMessage({ type: 'plus-entrance', action }); frontMainWindow(); return; } if (launchedHidden(argv)) return; if (window) { window.restore(); window.show(); window.focus(); } else bootWait?.nudge(); });
   app.on('before-quit', event => {
     if (!quitting && (crashRestarting || lifecycle?.stopping)) {
       event.preventDefault();

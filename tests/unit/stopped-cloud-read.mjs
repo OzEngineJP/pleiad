@@ -42,18 +42,46 @@ export default async function (t) {
     t.ok('channels.list は stopped-read の channels を返す', channels.channels[0].id === 'c1');
   }
 
-  // ---- restoring / restore_failed: 止まっている表示にせず、retryAfter 後に読み直す
+  // ---- restoring: 止まっている表示にせず、retryAfter 後に読み直す
   {
     const waits = [];
     const src = scripted([
       { state: 'restoring', retryAfter: 3 },
-      { state: 'restore_failed', retryAfter: 7 },
+      { state: 'restoring', retryAfter: 7 },
       { state: 'ready', sessions: [{ id: 'after' }], channels: [] },
     ]);
     const access = createStoppedCloudAccess({ read: src.read, wait: async (ms) => { waits.push(ms); } });
     const rows = await access.command('h', 'listSessions', {});
     t.ok('restoring の間は読み直して、戻ったら一覧を返す', rows[0]?.id === 'after' && src.calls.length === 3);
     t.ok('retryAfter 秒後に読み直す', waits.join() === '3000,7000');
+  }
+  // ---- restore_failed: 戻る見込みが無いので、読み直さずに読めない扱い（空）で返す
+  {
+    const waits = [];
+    const src = scripted([{ state: 'restore_failed', retryAfter: 5 }]);
+    const access = createStoppedCloudAccess({ read: src.read, wait: async (ms) => { waits.push(ms); } });
+    const rows = await access.command('h', 'listSessions', {});
+    const chat = await access.command('h', 'loadSession', { sessionId: 's1' });
+    t.ok('restore_failed は一覧を空で返す', Array.isArray(rows) && rows.length === 0);
+    t.ok('restore_failed の会話は空の会話（エラーにしない）', chat.messages.length === 0 && chat.total === 0);
+    t.ok('restore_failed は待たず・読み直さない（読み 1 回ずつ）', waits.length === 0 && src.calls.length === 2);
+  }
+  // ---- restoring が続いても、読み直しは上限で止まる（見なくなった画面のために読み続けない）
+  {
+    const waits = [];
+    const src = scripted([{ state: 'restoring', retryAfter: 999 }]);
+    const access = createStoppedCloudAccess({ read: src.read, wait: async (ms) => { waits.push(ms); } });
+    const rows = await access.command('h', 'listSessions', {});
+    t.ok('restoring のままでも、上限で読み直しをやめて空で返す', rows.length === 0 && src.calls.length > 1 && src.calls.length <= 50, `calls=${src.calls.length}`);
+    t.ok('retryAfter が大きくても 1 回の待ちは 10 秒まで', waits.length > 0 && waits.every((ms) => ms <= 10_000));
+  }
+  // ---- 画面が見なくなったら（signal が中止されたら）、restoring の読み直しをやめる
+  {
+    const control = new AbortController();
+    const src = scripted([() => { control.abort(); return { state: 'restoring', retryAfter: 1 }; }]);
+    const access = createStoppedCloudAccess({ read: src.read, wait: async () => {} });
+    const e = await access.command('h', 'listSessions', {}, { signal: control.signal }).then(() => null, (error) => error);
+    t.ok('中止された後は読み直さない', e?.name === 'AbortError' && src.calls.length === 1, String(e?.name));
   }
 
   // ---- 読めない理由は空の会話（エラーの文言は出さない）

@@ -11,7 +11,7 @@ import { createNotificationSources } from '../../core/notification-sources.mjs';
 import { notificationOps } from '../../core/ops/notifications.mjs';
 import { createOpenWaits } from '../../web/ui/data/open-waits.mjs';
 import { textWaitSessions } from '../../web/work-status.mjs';
-import { configureMessageRefs, messageLink } from '../../web/message-refs.mjs';
+import { configureMessageRefs, messageLink, parseMessageLink } from '../../web/message-refs.mjs';
 import {
   configureWaitsHub, waitsSnapshot, subscribeWaits, placesChanged, registerWaitsHost, waitsAt, plainKey, askedTarget, placeTarget, linkKeysIn, textWaitOfKey,
   answer, answerTodo, dismiss, openDetail, closeDetail, openRefDetail,
@@ -245,6 +245,20 @@ export default async function (t) {
   t.ok('もう入っていれば重ねて入れない', here.input.value === before);
   t.ok('ToDo の ◆ からも同じ口（answerTodo）。待ちの行の無い項目は false', answerTodo('todo_n1') === true && answerTodo('todo_none') === false);
   off();
+
+  // リモートのホストの会話を開いている入力欄: リンクにはホストを載せ、押した先と読み戻した先が同じホストになる
+  const remoteRow = row('nr');
+  state = { openWaits: { items: [remoteRow], waiting: 1, loaded: true } };
+  configureMessageRefs({ local: (target) => !target?.sessionId, workspace: () => null });
+  const remote = { place: () => 's/chat', input: fakeInput(), form: { contains: () => false, querySelectorAll: () => [] }, visible: () => true };
+  configureWaitsHub({ hostId: () => 'host-b' });
+  const offRemote = registerWaitsHost(/** @type {any} */ (remote));
+  t.ok('リモートの入力欄でも「回答する」は質問した発言のリンクを入れる（ホスト付き）', (await answer('nr')) === true
+    && remote.input.value.includes('host=host-b') && parseMessageLink(remote.input.value.trim())?.hostId === 'host-b', remote.input.value);
+  offRemote();
+  configureWaitsHub({ hostId: () => 'local' });
+  configureMessageRefs({ local: () => true, workspace: () => null });
+  state = { openWaits: { items, waiting: 2, loaded: true } };
 
   // ほかの場所: 移ってから、移った先の入力欄に入れる
   const there = { place: () => 's/chat', input: fakeInput(), form: { contains: () => false, querySelectorAll: () => [] }, visible: () => true };
