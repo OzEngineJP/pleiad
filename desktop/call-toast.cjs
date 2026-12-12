@@ -11,7 +11,7 @@ const xml = text => text.toWellFormed().replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\uff
 function toastXml({ title, body }, labels, links) {
   const buttons = ['decline', 'accept'].map(action =>
     `<action activationType="protocol" content="${xml(labels[action])}" arguments="${links[action]}"/>`);
-  return '<toast duration="long"><visual><binding template="ToastGeneric">'
+  return '<toast scenario="incomingCall"><visual><binding template="ToastGeneric">'
     + `<text>${xml(title)}</text><text>${xml(body)}</text></binding></visual>`
     + `<actions>${buttons.join('')}</actions></toast>`;
 }

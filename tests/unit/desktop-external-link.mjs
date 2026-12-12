@@ -4,6 +4,7 @@
 // main.cjs の external / frontVisibleBrowser に集まる。隠した Chrome の窓に URL が入らないよう、開く前に見える窓を前面にする
 import fs from 'node:fs';
 import { EventEmitter } from 'node:events';
+import { mock } from 'node:test';
 import vm from 'node:vm';
 import { fixtures } from '../lib/call-contract.mjs';
 import path from 'node:path';
@@ -73,6 +74,7 @@ function calls(t, main) {
   t.ok('登録外のホスト・別のフレームは通知できない', !notices.length);
   const [decline, accept] = show();
   const xml = notices[0].toastXml;
+  t.ok('Windows は通話の着信として通知する', xml.startsWith('<toast scenario="incomingCall">'));
   t.ok('名前をエスケープし拒否・参加の順。リンクには照合値だけ', xml.includes('A&lt;&amp;')
     && xml.indexOf('content="No"') < xml.indexOf('content="Yes"')
     && /^pleiad:\/\/call\/decline\/[a-f0-9]{48}$/.test(decline) && /^pleiad:\/\/call\/accept\/[a-f0-9]{48}$/.test(accept));
@@ -94,6 +96,22 @@ function calls(t, main) {
   const stale = show()[1];
   sender.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
   second(stale);
+  const cancelled = show()[1];
+  callToasts.update(event, 'host', { kind: 'callClose', ringId: data.ringId });
+  t.ok('取り消しで通知を閉じ、印と点滅を消す', notices.at(-1).closed && !tray && !flashing);
+  second(cancelled);
+  t.ok('取り消した通知から参加できない', actions.length === 2);
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    show();
+    const timed = notices.at(-1);
+    mock.timers.tick(29_999);
+    t.ok('期限直前まで着信を表示する', !timed.closed && flashing && tray);
+    mock.timers.tick(1);
+    t.ok('30 秒で通知を閉じ、印と点滅を消す', timed.closed && !tray && !flashing);
+  } finally {
+    mock.timers.reset();
+  }
   const expired = show()[1];
   now = data.expiresAt;
   open(expired);
@@ -109,7 +127,7 @@ function calls(t, main) {
     const notice = notices.at(-1), count = focused;
     notice.emit('click');
     other.update(event, 'host', { kind: 'callClose', ringId: data.ringId });
-    t.ok(platform + ' はボタンなしで所有画面に戻る', !notice.toastXml && notice.closed && focused === count + 1 && actions.length === 2);
+    t.ok(platform + ' はボタンなしで所有画面に戻る', !('toastXml' in notice) && notice.closed && focused === count + 1 && actions.length === 2);
   }
 }
 
