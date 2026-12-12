@@ -6,14 +6,7 @@
 //   (a) 読み上げられなかった 返事の下の一行（.vc-hint の fail）。次の発言を送ったら消える
 //   (b) 通話の状態         入力欄の下の 1 行（× つき）。状態（権限・キー・上限・始められない）は原因が解けたら、終わった理由（上限・声が聞こえず終了・つながりの切れ）は
 //                         別の会話へ移ったら消える。どちらも × と次の通話で消える。時間では消さない
-// ホストは失敗の種類（kind・status。本文やキーは渡さない）だけを渡す（core/voice/session.mjs の error）。
-
-/** 聞き取りの失敗の分類。key = キーが拒否された（待っても直らない）、busy = 混み合い、stt = ほか */
-export function classifyListenFailure({ code, status } = {}) {
-  if (status === 401 || status === 403) return 'key';
-  if (code === 'stt-busy' || status === 429) return 'busy';
-  return 'stt';
-}
+// ホストは失敗の code（stt）だけを渡す（本文は渡さない。core/voice/session.mjs の error）。
 
 /**
  * コードごとの状態の一行。辞書のキー（voice.note.<key>）・［設定を開く］を付けるか・種類・どの出来事で消えるか。
@@ -41,6 +34,8 @@ export const STATUS_NOTES = {
   denied: { key: 'denied', settings: true, tone: 'state', clears: ['fixed-permission'] },
   'no-device': { key: 'noDevice', settings: true, tone: 'state', clears: ['fixed-device'] },
   busy: { key: 'busy', settings: true, tone: 'state', clears: [] },
+  'stt-preparing': { key: 'sttPreparing', settings: false, tone: 'state', clears: [] },
+  'stt-unavailable': { key: 'sttUnavailable', settings: false, tone: 'state', clears: [] },
 };
 
 /** 会話の識別子（index.mjs の keyOf）が「同じ会話」か。新しい会話の id が決まっただけ（chat: → chat:<id>）は同じ */
@@ -57,13 +52,13 @@ export function sameConversation(was, now) {
  * @param {() => boolean} ui.bubbleActive  別の発話の声の吹き出しが出ているか
  */
 export function createNotices(ui) {
-  let listen = null;      // { where, kind, count } 出ている聞き取れなかった行
+  let listen = null;      // { where, count } 出ている聞き取れなかった行
   let misses = 0;         // 続けて聞き取れなかった回数（何か 1 つ聞き取れたら 0）
   let status = null;      // { code, ..., anchor } anchor = 終わった理由が出たときに見ていた会話（別の会話へ移ったかの基準）
   let tts = false;
 
   const setListen = (next) => {
-    const same = listen && next && listen.where === next.where && listen.kind === next.kind && listen.count === next.count;
+    const same = listen && next && listen.where === next.where && listen.count === next.count;
     listen = next;
     if (!same) ui.listen(next ? { ...next } : null);
   };
@@ -81,10 +76,10 @@ export function createNotices(ui) {
     /** 終わった理由が出ているあいだ、別の会話へ移ったかを見る基準（null なら見張らない） */
     get anchor() { return status?.anchor ?? null; },
 
-    /** 聞き取りが失敗した（engine の notice stt・stt-busy。kind・status はホストが渡す） */
-    listenFailed(info = {}) {
+    /** 聞き取りが失敗した（engine の notice stt） */
+    listenFailed() {
       misses++;
-      setListen({ where: ui.bubbleActive() ? 'bubble' : 'row', kind: classifyListenFailure(info), count: misses });
+      setListen({ where: ui.bubbleActive() ? 'bubble' : 'row', count: misses });
     },
     /** 何か 1 つ聞き取れた（final）。続けて失敗した回数を 0 に戻す。出ている行は話し始めで畳む（ここでは畳まない） */
     heard() { misses = 0; },
@@ -102,6 +97,8 @@ export function createNotices(ui) {
       const def = STATUS_NOTES[code] ?? STATUS_NOTES.start;
       setStatus({ code, ...def, anchor: def.tone === 'ended' ? anchor : null });
     },
+    /** 決まった状態の行だけを消す（モデルの準備が終わったなど） */
+    clearIf(codes) { if (!status || !codes.includes(status.code)) return false; setStatus(null); return true; },
     /** 出来事で消える。close（×）・start・moved・fixed-*。消えたら true */
     clear(event) {
       if (!status) return false;

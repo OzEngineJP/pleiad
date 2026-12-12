@@ -21,7 +21,7 @@
 //   上限（1 回 30 分・1 日 120 分）と使った時間（voice-usage.json の callSeconds）は、bot が話した音の長さだけで数える。
 // 画面共有の始まり・終わりは、共有した人の身分で印の投稿にする（スレッドがあるときだけ。録画はしない）。
 // 部屋が終わると、スレッドがあれば onEnded（core/call/records.mjs）で終わりの行と控えを残す（入った人の PC のページの元）。
-import { createSttClient, createTranscriber } from './stt.mjs';
+import { createTranscriber } from './stt.mjs';
 import { createReplyReader } from './reply-reader.mjs';
 import { createSpeaker } from './speaker.mjs';
 import { createTtsClient, TTS_SAMPLE_RATE } from './tts.mjs';
@@ -202,13 +202,13 @@ export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getP
       if (member.closed) return;
       switch (ev.type) {
         case 'partial': sendJson(member.ws, { t: 'partial', utt: ev.utt, text: ev.text }); break;
+        case 'status': sendJson(member.ws, { t: 'stt-status', status: ev.status, ...(ev.reason ? { reason: ev.reason } : {}) }); break;
         case 'final':
           sendJson(member.ws, { t: 'final', utt: ev.utt, text: ev.text });
           void onFinal(member, ev.text);
           break;
         case 'error':
-          if (ev.upstream) { sendJson(member.ws, { t: 'error', code: ev.upstream, ...(ev.resetAt ? { resetAt: ev.resetAt } : {}), fatal: true }); member.close(); close(member.ws); }
-          else sendJson(member.ws, { t: 'error', code: ev.rateLimited ? 'stt-busy' : 'stt', utt: ev.utt });
+          sendJson(member.ws, { t: 'error', code: 'stt', utt: ev.utt });
           break;
       }
     };
@@ -229,12 +229,12 @@ export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getP
     const exhausted = ep?.kind === 'plus' && ep.creditBlocked?.();
     if (exhausted) { sendJson(member.ws, { t: 'error', code: 'credit_exhausted', resetAt: ep.credit?.().resetAt ?? null, fatal: true }); close(member.ws); return; }
     const config = configOf(ep);
-    if (!config && !(clients.stt && clients.tts)) { sendJson(member.ws, { t: 'error', code: 'no-key', fatal: true }); close(member.ws); return; }
+    if (!config && !clients.tts) { sendJson(member.ws, { t: 'error', code: 'no-key', fatal: true }); close(member.ws); return; }
+    if (!clients.stt) { sendJson(member.ws, { t: 'error', code: 'start', fatal: true }); close(member.ws); return; }
     const lng = uiLang();
     const language = languageOf(settings, lng);
-    const client = clients.stt ?? createSttClient({ config, model: settings.sttModel, fallbackModel: settings.sttFallbackModel, language, now, log,
-      onSeconds: (sttSeconds) => { usage.add({ sttSeconds }).catch(() => {}); } });
-    member.stt = createTranscriber({ client, language, cut: NOTES_CUT, pieceOverlap: 'best-effort', now, log, emit: onStt(member) });
+    const client = clients.stt;
+    member.stt = createTranscriber({ client, language, cut: NOTES_CUT, now, log, emit: onStt(member) });
     member.channelId = channelId;
     member.peer = peer;
     const v = voiceOf(channelId);

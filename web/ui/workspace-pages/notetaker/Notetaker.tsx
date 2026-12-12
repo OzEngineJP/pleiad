@@ -27,7 +27,7 @@ type Memo = MemoRow[];
 type Tab = 'summary' | 'transcript';
 type Panel = { phase: 'idle' | 'starting' | 'recording' | 'stopping'; summary: 'idle' | 'working' | 'error'; summaryError: string | null;
   error: { code: string } | null; system: 'on' | 'lost' | 'off'; level: number; speaking: { mic: boolean; system: boolean }; limit: 'session' | 'daily' | null; startedAt: number | null;
-  splitting: 'all' | 'mic' | null; consent: boolean; splitError: string | null; partials: { source: 'mic' | 'system'; utt: number; at: number; text: string }[];
+  splitting: 'all' | 'mic' | null; splitError: string | null; partials: { source: 'mic' | 'system'; utt: number; at: number; text: string }[];
   live: Row[] };
 
 // i18n-dynamic: ui:workspacePages.notetaker.
@@ -35,11 +35,11 @@ const FORMATS = ['auto', 'team', 'standup', 'sales', 'custom'] as const;
 const LANGUAGES = ['ja', 'en', 'zh', 'ko', 'es', 'fr', 'de'] as const;
 const SPLIT_CHOICES = ['them', 'all'] as const;
 const NO_PANEL: Panel = { phase: 'idle', summary: 'idle', summaryError: null, error: null, system: 'off', level: 0, speaking: { mic: false, system: false }, limit: null, startedAt: null,
-  splitting: null, consent: false, splitError: null, partials: [], live: [] };
+  splitting: null, splitError: null, partials: [], live: [] };
 
 const token = () => new URL(location.href).searchParams.get('token') ?? '';
 const uiLanguage = () => lang;
-const ERRORS = new Set(['denied', 'no-device', 'busy', 'unavailable', 'no-key', 'daily-limit', 'credit_exhausted', 'not_plus', 'account_disabled', 'start', 'stt', 'stt-busy', 'lost']);
+const ERRORS = new Set(['denied', 'no-device', 'busy', 'unavailable', 'daily-limit', 'not_plus', 'account_disabled', 'start', 'stt', 'stt-preparing', 'stt-unavailable', 'lost']);
 
 function speakerText(transcript: Transcript, key: string) {
   const label = speakerLabel(transcript, key);
@@ -152,7 +152,7 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
     const timer = setInterval(() => setNow(Date.now()), 500); // wait: 録音中の時計の表示を進める間隔（出来事ではなく時間そのものを見せる）
     return () => clearInterval(timer);
   }, [panel.phase]);
-  const summarizing = panel.summary === 'working' || panel.splitting === 'all' || panel.consent;
+  const summarizing = panel.summary === 'working' || panel.splitting === 'all';
   // 止めて要約を作り始めても、メモを書いている途中なら文字起こしのまま（書いている欄を消さない）
   useEffect(() => { if (summarizing && !writing.current) setTab('summary'); }, [summarizing]);
 
@@ -251,7 +251,7 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
     if (panel.limit) return { title: t(`${base}limit.${panel.limit}`), detail: '' };
     if (recording && panel.system === 'lost') return { title: t(`${base}systemLost`), detail: t(`${base}systemLostDetail`) };
     if (panel.splitError) {
-      const which = panel.splitError === 'credit_exhausted' ? 'credit' : panel.splitError === 'elsewhere' ? 'elsewhere' : 'detail';
+      const which = panel.splitError === 'elsewhere' ? 'elsewhere' : 'detail';
       return { title: t(`${base}splitError.title`), detail: t(`${base}splitError.${which}`) };
     }
     if (!call && !readOnly && !busy && reason && !rows.length) return { title: t(`${base}micOnly`), detail: t(`${base}micOnlyWhy.${reason}`) };
@@ -512,12 +512,6 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
           onClick={event => setMenu({ anchor: below(event.currentTarget), opener: event.currentTarget })}><Icon name="more" /></Button>
       </div>}
     </div>
-    {/* 送るかを聞くカード（モーダルではない。ほかの操作は止めない）。答えるまで分けるのを待つ */}
-    {panel.consent && !readOnly && <div className="nt-alert" role="alert">
-      <div className="nt-msg"><b>{t(`${base}consent.title`)}</b><span>{t(`${base}consent.detail`)}</span></div>
-      <Button className="btn btn-quiet" onClick={() => controller.current?.answerConsent(false)}>{t(`${base}consent.no`)}</Button>
-      <Button className="btn btn-primary" onClick={() => controller.current?.answerConsent(true)}>{t(`${base}consent.yes`)}</Button>
-    </div>}
     {note && <div className="nt-alert" role={panel.error ? 'alert' : 'status'}><div className="nt-msg"><b>{note.title}</b>{note.detail && <span>{note.detail}</span>}</div></div>}
     <TabPanel id={panelId} className="nt-body" aria-label={t(`${base}tabs.${tab}`)} tabIndex={0} ref={body}>
       {tab === 'summary' ? summaryPane() : transcriptPane()}

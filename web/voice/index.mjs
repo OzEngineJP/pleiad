@@ -44,10 +44,8 @@ import { openExternalLink } from '../link-open.mjs';
 import { shellPassesVoice } from '../remote-shell.mjs';
 
 const fmtTime = (sec) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
-/** 聞き取れなかった行の字（続けて 2 回目から回数と手がかり。キーが拒否されたときは 1 回目から別の文） */
-function listenText({ kind, count }) {
-  if (kind === 'key') return { text: t('voice.note.sttKey'), sub: t('voice.note.sttKeyHint'), settings: true };
-  if (kind === 'busy') return count >= 2 ? { text: t('voice.note.sttBusyRepeat', { n: count }), sub: t('voice.note.sttBusyHint'), settings: true } : { text: t('voice.note.sttBusy') };
+/** 聞き取れなかった行の字（続けて 2 回目から回数と手がかり） */
+function listenText({ count }) {
   return count >= 2 ? { text: t('voice.note.sttRepeat', { n: count }), sub: t('voice.note.sttRepeatHint'), settings: true } : { text: t('voice.note.stt') };
 }
 const reducedMotion = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
@@ -358,8 +356,9 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
   /** engine の notice。聞き取り・読み上げの失敗は (a) その場の知らせ、ほかは (b) 通話の状態の一行（入力欄の下。notices.mjs） */
   function onNotice(rec, ev) {
     const code = ev.code;
-    if (!engine.active && ['stt', 'stt-busy', 'tts'].includes(code)) return;   // 通話が終わったあとに、その場の失敗は出さない
-    if (code === 'stt' || code === 'stt-busy') rec.board.listenFailed({ code, kind: ev.kind, status: ev.status });
+    if (!engine.active && ['stt', 'tts'].includes(code)) return;   // 通話が終わったあとに、その場の失敗は出さない
+    if (code === 'stt-ready') { rec.board.clearIf(['stt-preparing', 'stt-unavailable']); return; }
+    if (code === 'stt') rec.board.listenFailed();
     else if (code === 'tts') rec.board.ttsFail();
     else rec.board.showStatus(code, keyOf(rec.slot.target()));
   }

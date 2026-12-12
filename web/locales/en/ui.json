@@ -5712,15 +5712,12 @@
       "callLimit": "The call reached its length limit and ended ·",
       "idle": "The call ended after a long time without hearing anyone",
       "link": "The call connection was lost",
-      "sttBusy": "Speech recognition is busy. Please say that again",
       "stt": "Could not hear that. Please say it again",
       "sttMissing": "Part of that could not be heard · please say it again",
       "sttRepeat": "Could not hear that {{n}} times in a row",
       "sttRepeatHint": "Check the microphone's direction and volume, and your connection.",
-      "sttBusyRepeat": "Speech recognition is busy ({{n}} times in a row)",
-      "sttBusyHint": "Add a fallback speech recognition model in Settings › Calls, and calls switch to it when it is busy.",
-      "sttKey": "The speech recognition key was not accepted",
-      "sttKeyHint": "Check it in Settings › Secrets and variables.",
+      "sttPreparing": "Preparing the listening model",
+      "sttUnavailable": "The listening model is unavailable",
       "close": "Close",
       "tts": "Could not read that aloud. See the text on screen",
       "sendFailed": "Could not send the message: {{error}}",
@@ -5743,11 +5740,8 @@
         "title": "Key used for calls"
       },
       "models": {
-        "stt": "Transcription model",
-        "fallback": "Fallback transcription model",
         "tts": "Speech model",
         "voice": "Voice",
-        "fallbackHint": "Used when the main model is busy and turns a request down. Leave empty for no fallback",
         "language": "Speech language",
         "auto": "Auto (the display language)",
         "ja": "Japanese",
@@ -6369,14 +6363,7 @@
       "splitError": {
         "title": "Couldn't split the speakers",
         "detail": "The transcript stays as Me and Them.",
-        "credit": "Check your OpenRouter balance or your Plus allowance. The transcript stays as Me and Them.",
         "elsewhere": "Only the computer that recorded this can split it again. The voice features are kept on that computer. The transcript is unchanged."
-      },
-      "consent": {
-        "title": "This PC couldn't keep up with splitting the speakers",
-        "detail": "Send the others' audio (and the mic audio for Everyone) to OpenRouter to split it. This is charged like transcription. The audio is discarded once split and not kept.",
-        "yes": "Send and split",
-        "no": "Don't split"
       },
       "micOnly": "Recording the microphone only",
       "micOnlyWhy": {
@@ -6392,14 +6379,13 @@
         "no-device": { "title": "No microphone found", "detail": "Connect a microphone and try again." },
         "busy": { "title": "The microphone is not available", "detail": "Another app may be using it." },
         "unavailable": { "title": "Recording could not start", "detail": "This window cannot capture sound." },
-        "no-key": { "title": "Listening is not set up", "detail": "Add your own OpenRouter key under Listening in settings, or sign in to Plus." },
         "daily-limit": { "title": "You have reached today's recording limit", "detail": "You can record again tomorrow." },
-        "credit_exhausted": { "title": "No listening credit left", "detail": "Check your OpenRouter balance or your Plus allowance." },
         "not_plus": { "title": "Your Plus plan could not be confirmed", "detail": "Check Plus in settings." },
         "account_disabled": { "title": "This account cannot use it", "detail": "Check the state of your Plus account." },
         "start": { "title": "Recording could not start", "detail": "It could not connect. Try again." },
         "stt": { "title": "Some speech could not be heard", "detail": "Recording continues." },
-        "stt-busy": { "title": "Listening is busy", "detail": "Recording continues. Text may arrive late." },
+        "stt-preparing": { "title": "Preparing the listening model", "detail": "The first download can take a few minutes." },
+        "stt-unavailable": { "title": "The listening model is unavailable", "detail": "Check the network and free disk space, then try again." },
         "lost": { "title": "The connection was lost", "detail": "The transcript so far was kept. You can keep recording." }
       }
     },

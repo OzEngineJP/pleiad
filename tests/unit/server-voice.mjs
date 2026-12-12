@@ -53,7 +53,7 @@ export default async function (t) {
 
     // ---- 設定（settings.set の voice）
     const set1 = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ttsVoice: 'vivian' } } });
-    t.ok('settings.set voice: 渡した欄だけ重ねて保存する（人は承認なし）', set1.changed === true && set1.value.ttsVoice === 'vivian' && set1.value.sttModel === 'microsoft/mai-transcribe-2' && !('maxCallMinutes' in set1.value));
+    t.ok('settings.set voice: 渡した欄だけ重ねて保存する（人は承認なし）', set1.changed === true && set1.value.ttsVoice === 'vivian' && !('sttModel' in set1.value) && !('maxCallMinutes' in set1.value));
     const invalid = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { maxCallMinutes: 0 } } }).catch((e) => e);
     t.ok('settings.set voice: 範囲外・形の違う値・知らない欄は INVALID', invalid.code === 'INVALID' && (await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { surprise: 1 } } }).catch((e) => e)).code === 'INVALID');
     t.ok('settings.set voice: key を含めようとしても受けない（キーは human-only の別の口）', (await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { apiKey: KEY } } }).catch((e) => e)).code === 'INVALID');
@@ -92,14 +92,14 @@ export default async function (t) {
     voice.send({ t: 'hello', target: { kind: 'chat', sessionId: null } });
     await waitFor(() => voice.json.some((m) => m.t === 'ready'));
     const ready = voice.json.find((m) => m.t === 'ready');
-    t.ok('ready: 既定のモデルと再生レート 24000 を返す（キーは返さない）', ready?.sttModel === 'microsoft/mai-transcribe-2' && ready.ttsModel === 'qwen/qwen3-tts-1.7b' && ready.rate === 24000 && !JSON.stringify(ready).includes(KEY));
+    t.ok('ready: 既定のモデルと再生レート 24000 を返す（キーは返さない）', ready?.sttModel === 'cohere-transcribe-2-nano-int4' && ready.ttsModel === 'qwen/qwen3-tts-1.7b' && ready.rate === 24000 && !JSON.stringify(ready).includes(KEY));
     t.ok('voice.status: 通話中は active が 1', (await c.cmd('invoke', { op: 'voice.status' })).active === 1);
 
     voice.frames(false, 3); voice.frames(true, 8); voice.frames(false, 8);
     await waitFor(() => voice.json.some((m) => m.t === 'final'));
     const final = voice.json.find((m) => m.t === 'final');
-    t.ok('声（正弦波のフレーム）→ final。声の終わり→確定の遅れも付く', final?.text.startsWith('steps:') && Number.isFinite(final.speechEndToFinalMs));
-    t.ok('偽の OpenRouter への要求: 聞き取りは WAV・言語 ja・キーはヘッダ。投機の見本を先に 1 回送り、確定はそれを再利用（1 回だけ）', api.records.stt.length === 1 && api.records.stt[0].format === 'wav' && api.records.stt[0].language === 'ja' && api.records.stt[0].auth === `Bearer ${KEY}`);
+    t.ok('声（正弦波のフレーム）→ final。声の終わり→確定の遅れも付く', final?.text === '署名の鍵はどこにありますか' && Number.isFinite(final.speechEndToFinalMs));
+    t.ok('聞き取りは PC の中で読む。偽の OpenRouter へは音を送らない', api.records.stt.length === 0);
 
     // 画面（クライアント）の役: 確定した発言を、いまの送信の経路で会話へ送る → 返事がホストで読み上げられる
     const { sessionId: session } = await c.cmd('newSession', { backend: 'pleiad-agent', cwd: ROOT });
@@ -122,7 +122,7 @@ export default async function (t) {
     await voice.closed;
     await sleep(300);
     const after = await c.cmd('invoke', { op: 'voice.status' });
-    t.ok('終えたら active は 0。今日の使用量（聞き取りの秒数・読み上げの字数）が台帳に載る', after.active === 0 && after.today.sttSeconds >= 1 && after.today.ttsChars > 10, JSON.stringify(after.today));
+    t.ok('終えたら active は 0。今日の使用量（読み上げの字数）が台帳に載る', after.active === 0 && !('sttSeconds' in after.today) && after.today.ttsChars > 10, JSON.stringify(after.today));
 
     // ---- 削除
     const del = await c.cmd('deleteVoiceKey', {});

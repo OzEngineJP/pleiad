@@ -9,10 +9,6 @@ import { createRecorder, systemAudioAvailable } from './recorder.mjs';
 const STOP_WAIT_MS = 20_000;      // 「止めた」の返事を待つ上限（出そろわなくても、届いた分で終える）
 const SUMMARY_WAIT_MS = 120_000;  // 要約の返事を待つ上限
 const SPLIT_WAIT_MS = 180_000;    // 話者を分ける返事を待つ上限（PC の中で分けるとき）
-// OpenRouter へ送って分けるときの上限（8 分ごとに区切って 3 本ずつ送る。90 分の録音で十数本になる。core/voice/notes-cloud.mjs）
-const CLOUD_SPLIT_WAIT_MS = 20 * 60_000;
-// 送るかの答えを待つ上限。過ぎたら「送らない」と同じ（ホストは送るための音を CLOUD_HOLD_MS = 10 分で捨てる。core/voice/notes-session.mjs）
-const CONSENT_WAIT_MS = 9 * 60_000;
 const SPLIT_KEY = 'pleiad.notetaker.split';
 
 /**
@@ -67,11 +63,11 @@ const QUEUE_FRAMES = 60;         // 接続の準備が整うまでに溜める�
  * @typedef {{ phase: 'idle' | 'starting' | 'recording' | 'stopping', summary: 'idle' | 'working' | 'error', summaryError: string | null,
  *   error: { code: string, kind?: string | null, status?: number | null } | null, system: 'on' | 'lost' | 'off', level: number,
  *   speaking: { mic: boolean, system: boolean }, limit: 'session' | 'daily' | null, startedAt: number | null,
- *   splitting: 'all' | 'mic' | null, consent: boolean, splitError: string | null,
+ *   splitting: 'all' | 'mic' | null, splitError: string | null,
  *   partials: { source: 'mic' | 'system', utt: number, at: number, text: string }[], live: object[] }} NotetakerState
  *   partials = 話している途中の文字（出どころごとに 1 つ。確定の行が来たら置き換わる。ページには保存しない）。
  *   live = この録音で届いた確定の行のうち、まだ画面の attrs に載っていないもの（ページへの書き込みは 15 秒・20 行ごとにまとめるので、それまでの間も
- *   画面には届いたその場で出す。attrs に載ったものは settle で外す）。splitting = 話者を分けている途中（all = 止めた後に全部の行、mic = ⋯ で選び直してマイクの行だけ）。consent = OpenRouter へ送って分けるかを聞いている
+ *   画面には届いたその場で出す。attrs に載ったものは settle で外す）。splitting = 話者を分けている途中（all = 止めた後に全部の行、mic = ⋯ で選び直してマイクの行だけ）
  */
 
 /**
@@ -89,14 +85,13 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
   makeLink = createNotesLink, makeRecorder = createRecorder, systemAvailable = systemAudioAvailable, setTimer = setTimeout, clearTimer = clearTimeout }) {
   /** @type {NotetakerState} */
   let state = { phase: 'idle', summary: 'idle', summaryError: null, error: null, system: 'off', level: 0, speaking: { mic: false, system: false }, limit: null, startedAt: null,
-    splitting: null, consent: false, splitError: null, partials: [], live: [] };
+    splitting: null, splitError: null, partials: [], live: [] };
   let inPage = new Set();    // この録音の行のうち、画面の attrs に載ったのを見た id（live から外したもの）
   let link = null, recorder = null, transcript = null, baseMs = 0, startedClock = 0, language = 'ja', rowSeq = 0;
   let justRecorded = null;   // 止めた直後に書いた記録と長さ（画面の attrs が追いつくまでの間、要約はこれから作る）
   let ready = null, readyReject = null, stopped = null, summaryWait = null, queue = [], disposed = false, sessionId = 0;
   let vids = new Map();      // 行の id → ホストの声の印（この録音の行だけ。数はホストが持つ）
   let oldRows = new Set();   // この録音より前からある行の id
-  let consentAnswer = null;  // OpenRouter へ送るかの答えを待つ
   let holding = false;       // 止めた直後の、話者を分けるのと要約を並べて進めている間（接続と justRecorded を両方が終わるまで残す）
   const pending = new Map(); // 話者を分ける返事を待つ id → { resolve, reject }
 
@@ -119,6 +114,11 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
       case 'row': addTextRow(msg); break;
       case 'partial': onPartial(msg); break;
       case 'drop': clearPartial(msg.source, msg.utt); break;
+      case 'stt-status':
+        if (msg.status === 'preparing') publish({ error: { code: 'stt-preparing' } });
+        else if (msg.status === 'unavailable') publish({ error: { code: 'stt-unavailable' } });
+        else if (msg.status === 'ready' && ['stt-preparing', 'stt-unavailable'].includes(state.error?.code)) publish({ error: null });
+        break;
       case 'stopped': stopped?.(msg.voice); break;
       case 'limit': publish({ limit: msg.reason === 'daily' ? 'daily' : 'session' }); void stop(); break;
       case 'summary': summaryWait?.resolve(msg); break;
@@ -181,7 +181,6 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
     readyReject?.(new Error('closed'));
     summaryWait?.reject('upstream');
     for (const wait of pending.values()) wait.reject('upstream');
-    consentAnswer?.(false);
     if (state.phase === 'recording') { publish({ error: { code: 'lost' } }); void finish(false); }
     else if (state.phase === 'stopping') stopped?.();
   }
@@ -290,7 +289,7 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
     const place = owner();
     return new Promise((resolve, reject) => {
       if (!link) { reject('upstream'); return; }
-      const timer = setTimer(() => { pending.delete(id); reject('failed'); }, body.cloud ? CLOUD_SPLIT_WAIT_MS : SPLIT_WAIT_MS);
+      const timer = setTimer(() => { pending.delete(id); reject('failed'); }, SPLIT_WAIT_MS);
       pending.set(id, {
         resolve: (msg) => { clearTimer(timer); pending.delete(id); resolve(msg); },
         reject: (code) => { clearTimer(timer); pending.delete(id); reject(code); },
@@ -302,31 +301,16 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
   const splitRows = (record, ids = vids) => record.rows.map(row => ({ id: row.id, source: row.source, speaker: row.speaker, ...(oldRows.has(row.id) ? { old: true } : {}), ...(ids.has(row.id) ? { vid: ids.get(row.id) } : {}) }));
 
   /**
-   * 止めた直後に話者を分ける（⑧・⑩・⑪）。voice = ホストの様子: ok = PC の中で分けられる、cloud = 追いつかなかったので OpenRouter へ送るかを聞く、
+   * 止めた直後に話者を分ける（⑧・⑩・⑪）。voice = ホストの様子: ok = PC の中で分けられる、
    * none・無し = 分けない（行は既定の 自分・相手 のまま）
    */
   async function splitAfterStop(voice) {
-    if (!link || !justRecorded || !vids.size || (voice !== 'ok' && voice !== 'cloud')) return;
+    if (!link || !justRecorded || !vids.size || voice !== 'ok') return;
     const current = attrs();
     const split = current.split ?? (oldRows.size ? 'them' : lastSplit());   // 録り始めたときの splitOf（いまの記録にはもう行がある）
-    let cloud = false;
-    if (voice === 'cloud') {
-      publish({ consent: true });
-      cloud = await new Promise(resolve => {
-        const timer = setTimer(() => resolve(false), CONSENT_WAIT_MS);
-        consentAnswer = (yes) => { clearTimer(timer); resolve(yes); };
-      });
-      consentAnswer = null;
-      publish({ consent: false });
-      // 送らない（答えなかった・離れたも同じ）: ホストに伝えて、送るための音をすぐ捨ててもらう
-      if (!cloud) link?.send({ t: 'cloud-decline' });
-      if (!cloud || !link || disposed) return;
-    }
     publish({ splitting: 'all', splitError: null });
     try {
-      const reply = await askSplit({ split, rows: splitRows(justRecorded.transcript), mic: 'keep', pc: true, voices: current.voices ?? null, cloud,
-        // 人が送ることに同意した印（ホストも、これと止めたときの答えを確かめてから送る）
-        ...(cloud ? { consent: true } : {}) });
+      const reply = await askSplit({ split, rows: splitRows(justRecorded.transcript), mic: 'keep', pc: true, voices: current.voices ?? null });
       if (disposed || !justRecorded) return;
       // 答えを待つ間に人が名前を変えたかもしれないので、画面の記録が追いついていればそちらに当てる
       const latest = attrs().transcript;
@@ -340,9 +324,6 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
       publish({ splitting: null, splitError: typeof code === 'string' ? code : 'failed' });
     }
   }
-
-  /** OpenRouter へ送って分けるかの答え（同意のカード） */
-  function answerConsent(yes) { consentAnswer?.(Boolean(yes)); }
 
   /**
    * ⋯ の「話者を分ける」を変える（⑩・⑫）。相手だけ = マイクの行を全部「自分」に戻す（その場で当てる）。
@@ -427,7 +408,6 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
 
   /** ブロックを外す・ページを離れるとき。録っていれば止めて、届いた分までを残す（要約は作らない） */
   async function dispose() {
-    consentAnswer?.(false);
     if (state.phase === 'recording') await finish(false);
     flushRows();   // 止めている途中でも、書いていない分があれば残す
     disposed = true; sessionId++;
@@ -435,5 +415,5 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
     link?.close(); link = null;
   }
 
-  return { start, stop, summarize, resplit, answerConsent, settle, dispose, get state() { return state; }, MIN_SUMMARY_MS };
+  return { start, stop, summarize, resplit, settle, dispose, get state() { return state; }, MIN_SUMMARY_MS };
 }

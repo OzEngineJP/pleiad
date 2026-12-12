@@ -13,7 +13,7 @@
 //   { t: 'lat', sinceFinalMs }    クライアントが測った「確定を受けてから最初の音が鳴るまで」（ログ・開発用の表示のため）
 //   { t: 'handed' }               声で送った 1 通が AI に渡った（画面が「AI に渡しました」にしたとき。送信待ち・差し込み待ちの間は送らない）。受け取りの一言の起点（wait-voice.mjs）
 // 下り（ホスト → クライアント）
-//   JSON  ready { sttModel, ttsModel, rate, limits, turnHoldMs, bargeIn } / error { code, fatal?, utt?, kind?, status? }（聞き取りの失敗は kind = timeout|permanent|transient と HTTP の status。本文は渡さない） / limit { reason } / speaking { on } / busy { on, last }（文字がまだ出そろっていない。まとめ待ちが送るのを待つ。last = 振った発話の番号の最大）/
+//   JSON  ready { sttModel, ttsModel, rate, limits, turnHoldMs, bargeIn } / error { code, fatal?, utt? }（本文は渡さない） / stt-status { status, reason? } / limit { reason } / speaking { on } / busy { on, last }（文字がまだ出そろっていない。まとめ待ちが送るのを待つ。last = 振った発話の番号の最大）/
 //         partial { utt, text } / final { utt, text, ... } / drop { utt }
 //         seg { id, text, first, skip? }（読む文の始まり。音より先。skip = 言い添えの種類 code・table・log、決まった文（受け取りの一言・待ちの実況）は notice）/ seg.end { id, audioMs, partial? } / seg.fail { id } / cancel（再生中・順番待ちの音を捨てる）
 //         turn.end { spoke }（返事のターンが終わった。読んだ文が無ければ spoke: false）/ lat { ... }（遅延の内訳）
@@ -21,7 +21,7 @@
 //
 // エージェントの出来事（text.delta・text.end・tool.start・userMessage・turnEnd）は host.mjs が、この通話が見ている会話の分だけ onAgentEvent に渡す。
 // 遅延の測り方（docs/specs/web.md）: 声の終わり → 確定（speechEndToFinalMs）、確定 → 最初の文が閉じる → 最初の音（finalToFirstAudioMs と内訳）をログ（voice.latency）と lat で出す。
-import { createSttClient, createTranscriber } from './stt.mjs';
+import { createTranscriber } from './stt.mjs';
 import { createReplyReader } from './reply-reader.mjs';
 import { createSpeaker } from './speaker.mjs';
 import { createTtsClient, TTS_SAMPLE_RATE } from './tts.mjs';
@@ -125,7 +125,7 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
       firstTextToSentenceMs: lat.firstTextAt && lat.firstSentenceAt ? lat.firstSentenceAt - lat.firstTextAt : null,
       sentenceToFirstAudioMs: lat.firstSentenceAt ? lat.firstAudioAt - lat.firstSentenceAt : null,
       finalToFirstAudioMs: lat.firstAudioAt - lat.finalAt,
-      sttModel: lat.sttModel ?? null, sttRoute: lat.route ?? null, speculative: Boolean(lat.speculative),
+      sttModel: lat.sttModel ?? null,
     };
     log('voice.latency', out);
     send({ t: 'lat', ...out });
@@ -136,13 +136,13 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
     if (closed) return;
     // 始める前から分かっている失敗（中継の credit_exhausted など）は上流へ送らずに終える
     if (ctx.startError) { send({ t: 'error', fatal: true, ...ctx.startError }); close(); return; }
-    if (!ctx.config && !(clients.stt && clients.tts)) { send({ t: 'error', code: 'no-key', fatal: true }); close(); return; }
+    if (!ctx.config && !clients.tts) { send({ t: 'error', code: 'no-key', fatal: true }); close(); return; }
+    if (!clients.stt) { send({ t: 'error', code: 'start', fatal: true }); close(); return; }
     const { settings, uiLang, phrases, usage } = ctx;
     const limit = DAILY_LIMIT_MINUTES * 60;
     if (ctx.todayCallSeconds >= limit) { send({ t: 'error', code: 'daily-limit', fatal: true }); close(); return; }
     const language = languageOf(settings, uiLang);
-    const sttClient = clients.stt ?? createSttClient({ config: ctx.config, model: settings.sttModel, fallbackModel: settings.sttFallbackModel, language, now, log,
-      onSeconds: (sttSeconds) => { usage.add({ sttSeconds }).catch(() => {}); } });
+    const sttClient = clients.stt;
     const ttsClient = clients.tts ?? createTtsClient({ config: ctx.config, model: settings.ttsModel, voice: settings.ttsVoice, now, log });
     stt = createTranscriber({ client: sttClient, language, now, log, emit: onStt });
     // 受け取りの一言・待ちの実況（辞書が無い・どちらもオフなら作らない）。決まった文の音は通話の中で 1 回だけ合成して使い回す
@@ -183,10 +183,10 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
     timer = setInterval(tick, tickMs);
     timer.unref?.();
     onTarget(target);
-    send({ t: 'ready', sttModel: settings.sttModel, ttsModel: settings.ttsModel, rate: ttsClient.sampleRate ?? TTS_SAMPLE_RATE,
+    send({ t: 'ready', sttModel: sttClient.model, ttsModel: settings.ttsModel, rate: ttsClient.sampleRate ?? TTS_SAMPLE_RATE,
       turnHoldMs: TURN_HOLD_MS, bargeIn: BARGE_IN,
       limits: { callMinutes: CALL_LIMIT_MINUTES, dailyMinutes: DAILY_LIMIT_MINUTES, usedTodaySeconds: Math.round(ctx.todayCallSeconds) } });
-    log('voice.start', { target: target?.kind ?? null, sttModel: settings.sttModel, ttsModel: settings.ttsModel });
+    log('voice.start', { target: target?.kind ?? null, sttModel: sttClient.model ?? null, ttsModel: settings.ttsModel });
   };
 
   const onStt = (ev) => {
@@ -195,18 +195,17 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
       case 'speaking': send({ t: 'speaking', on: ev.on }); break;
       case 'busy': wait?.setHearing(ev.on); send({ t: 'busy', on: ev.on, last: ev.last }); break;
       case 'partial': send({ t: 'partial', utt: ev.utt, text: ev.text }); break;
+      case 'status': send({ t: 'stt-status', status: ev.status, ...(ev.reason ? { reason: ev.reason } : {}) }); break;
       case 'drop': send({ t: 'drop', utt: ev.utt }); break;
       case 'final':
         lastActivityAt = now();
-        lat = { finalAt: now(), speechEndToFinalMs: ev.speechEndToFinalMs, sttModel: ev.model, route: ev.route, speculative: ev.speculative };
-        log('voice.final', { utt: ev.utt, chars: ev.text.length, reason: ev.reason, audioMs: ev.audioMs ?? null, sttTookMs: ev.tookMs ?? null, speechEndToFinalMs: ev.speechEndToFinalMs, model: ev.model, route: ev.route, speculative: ev.speculative, degraded: ev.degraded ?? false });
+        lat = { finalAt: now(), speechEndToFinalMs: ev.speechEndToFinalMs, sttModel: ev.model };
+        log('voice.final', { utt: ev.utt, chars: ev.text.length, reason: ev.reason, audioMs: ev.audioMs ?? null, sttTookMs: ev.tookMs ?? null, speechEndToFinalMs: ev.speechEndToFinalMs, model: ev.model, queueMs: ev.queueMs ?? null, inferMs: ev.inferMs ?? null, degraded: ev.degraded ?? false });
         send({ t: 'final', utt: ev.utt, text: ev.text, speechEndToFinalMs: ev.speechEndToFinalMs, ...(ev.degraded ? { degraded: true } : {}) });
         break;
-      // 失敗の種類（kind・status）だけ渡す。本文・キー・応答の中身は渡さない（画面は 401/403 をキーの問題として出す）
-      // 中継の取り返せない誤り（credit_exhausted・not_plus・account_disabled）は通話を終える（upstream に code と resetAt が来る）
+      // 聞き取りは PC の中なので、失敗は stt だけを渡す（本文は渡さない）
       case 'error':
-        if (ev.upstream) { send({ t: 'error', code: ev.upstream, ...(ev.resetAt ? { resetAt: ev.resetAt } : {}), fatal: true }); end(); close(); }
-        else send({ t: 'error', code: ev.rateLimited ? 'stt-busy' : 'stt', utt: ev.utt, kind: ev.kind ?? null, status: Number.isInteger(ev.status) ? ev.status : null });
+        send({ t: 'error', code: 'stt', utt: ev.utt });
         break;
     }
   };
