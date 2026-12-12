@@ -371,6 +371,9 @@ export const DATA_WRITES = [
     { name: '(置き場の外) 実行場所の app/<版>/.runtime.json・runtime-node.txt', limit: '固定の小ささ（版・ビルド・組んだ時刻・Node の置き場の名前）。版ごとに 1 組', reason: '組み終えた木の印と、起動口（bin/pleiad.cmd）が読む Node の置き場の名前。組み立ての最後に書く' },
     { name: '(置き場の外) 実行場所の cli/pleiad-node.exe・pleiad-cli.mjs・cli-current.txt', limit: '固定 Node と起動スクリプト 1 組・1 行の版ポインター', reason: '外の AI の MCP・CLI 設定が更新で止まらない固定起動口を参照する。起動口は中身が変わった時だけ一時ファイルから置き換え、pointer はサーバー起動後に置き換える' },
   ] },
+  { file: 'desktop/panel-window.cjs', sites: 1, targets: [
+    { name: '(置き場の外) Electron の userData/panel-window.json', limit: '最後の位置と大きさ、ディスプレイ ID の 1 件（数値 5 個）', reason: '右パネルを前と同じ場所に開くため、閉じるたびに上書きする' },
+  ] },
   { file: 'desktop/server-port.cjs', sites: 1, targets: [
     { name: '(置き場の外) Electron の userData の、前回のポート', limit: '固定（{ port }）', reason: '画面の origin を保つための印' },
   ] },
