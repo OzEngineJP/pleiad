@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { shortTime } from '../../channels/bot-model.mjs';
 import { authOutOf, billingSkippedView, learnEnabledOf } from '../../memory-model.mjs';
 import { hostStatusText } from '../../workspace-hosts.mjs';
 import { Button } from '../components/Button';
@@ -189,10 +190,19 @@ export function MemoryOrganizer({ host, operations, remote, t }: {
   const blocked = link !== 'ready' ? link : missing ? 'update-required' : '';
   const reason = blocked && blocked !== 'connecting' ? hostStatusText(blocked) : undefined;
   // ほかのホストは、読めなかった（null）ときも失敗として出す（手元の設定からは、整理が動くかを決められない）
+  const learnEnabled = learnEnabledOf(status, prefs);
   const failed = !(missing && !status) && (remote && status === null
-    || learnEnabledOf(status, prefs) && !status?.running
+    || learnEnabled && !status?.running
       && (status === null || status?.failure || status?.halted || authOut));
-  const skipped = billingSkippedView(status, { enabled: learnEnabledOf(status, prefs) });
+  const wait = learnEnabled && !status?.running && status?.limitWait;
+  const skipped = billingSkippedView(status, { enabled: learnEnabled });
+
+  const retryAt = wait && wait.retryAt;
+  useEffect(() => {
+    if (!retryAt || blocked) return;
+    const timer = setTimeout(() => void refreshStatus.current(), Math.max(0, retryAt - Date.now()) + pollMs);
+    return () => clearTimeout(timer);
+  }, [retryAt, blocked]);
 
   async function retry() {
     setSaving(true);
@@ -203,11 +213,12 @@ export function MemoryOrganizer({ host, operations, remote, t }: {
   }
 
   return <>
-    <div className="mem-status" role="status" hidden={!failed && !skipped}>
+    <div className="mem-status" role="status" hidden={!failed && !wait && !skipped}>
       {failed && <span>{t('settings.memory.status.organizeFailed')}</span>}
+      {wait && <span>{t('settings.memory.status.limitWait', { groups: wait.count, at: shortTime(wait.retryAt) })}</span>}
       {skipped && <span>{t('settings.memory.status.billingSkipped')}{skipped.near && <> {t('settings.memory.status.billingSkippedOld')}</>}</span>}
     </div>
-    <div className="mem-actions" hidden={!failed && !blocked}>
+    <div className="mem-actions" hidden={!failed && !wait && !blocked}>
       <Button className="btn" disabled={saving || Boolean(blocked)} title={reason} onClick={() => void retry()}>{t('settings.memory.act.retry')}</Button>
       {authOut && backend && <Button className="btn" onClick={() => host.loginMemory?.(backend)}>{t('settings.memory.act.login')}</Button>}
       <BlockedMark blocked={blocked} />
