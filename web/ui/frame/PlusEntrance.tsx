@@ -5,11 +5,13 @@ import { setShownOnChange } from '../shown-state.mjs';
 import type { Translate } from './types';
 import './plus-entrance.css';
 
-/** web/plus-entrance.mjs が決める、いま出す画面。login が無い画面（読み込み中・招待制）はボタンを出さない。 */
+/** web/plus-entrance.mjs が決める、いま出す画面。契約が必要な画面には plans と logout を渡す。 */
 export interface EntranceScreen {
-  kind: 'loading' | 'login' | 'expired' | 'join' | 'inviteOnly' | 'seatLimit' | 'failed' | 'mismatch' | 'sso' | 'denied';
+  kind: 'loading' | 'login' | 'expired' | 'join' | 'inviteOnly' | 'ended' | 'seatLimit' | 'failed' | 'mismatch' | 'sso' | 'denied';
   /** 設定のリンクが開けなかったとき、「アプリに戻る」を出す */
   back?: boolean;
+  plans?: string;
+  logout?: () => Promise<void>;
   login?: () => Promise<void>;
 }
 
@@ -24,14 +26,21 @@ export function PlusEntrance({ screen, translate: t }: { screen: EntranceScreen;
   const start = async () => {
     setState('busy');
     try {
-      await screen.login?.();
+      await (screen.logout ?? screen.login)?.();
     } catch {
       setState('failed');
     }
   };
   return <section className="plus-entrance-panel" aria-label={t('plusEntrance.label')}>
     <h1>Pleiad</h1>
-    <p role="status" aria-label={screen.kind === 'loading' ? t('plusEntrance.loading') : undefined}>{state === 'failed' ? t('plusEntrance.loginFailed') : screen.kind === 'loading' ? <span className="rm-skel" aria-hidden="true" /> : t(`plusEntrance.${screen.kind}`)}</p>
+    <p role="status" aria-label={screen.kind === 'loading' ? t('plusEntrance.loading') : undefined}>{state === 'failed' ? (screen.logout ? t('plusEntrance.logoutFailed') : t('plusEntrance.loginFailed')) : screen.kind === 'loading' ? <span className="rm-skel" aria-hidden="true" /> : t(`plusEntrance.${screen.kind}`)}</p>
+    {screen.kind === 'ended' && <p className="plus-entrance-sub">{t('plusEntrance.retention')}<br />{t('plusEntrance.continue')}</p>}
+    {screen.plans && <div className="plus-entrance-actions">
+      <Button className="btn btn-primary" onClick={() => location.assign(screen.plans!)}>
+        {screen.kind === 'ended' ? t('plusEntrance.resume') : t('plusEntrance.subscribe')}
+      </Button>
+      <Button className="btn btn-quiet" disabled={state === 'busy'} onClick={() => void start()}>{t('plusEntrance.logout')}</Button>
+    </div>}
     {screen.login && <Button className="btn btn-primary" disabled={state === 'busy'} onClick={() => void start()}>
       {t('plusEntrance.loginButton')}
     </Button>}

@@ -233,7 +233,7 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
         onFocus={event => { if (event.target === event.currentTarget) setFocus(page.id); }}
         onKeyDown={event => keys(event, page, children)}
         onContextMenu={event => {
-          if ((!onDelete || locked) && !canShare(page) && !moveToOf(page)) return;
+          if ((!onDelete || !structureOf(page.place)) && !canShare(page) && !moveToOf(page)) return;
           event.preventDefault();
           event.stopPropagation();
           setMenu({ id: page.id, page, anchor: { x: event.clientX, y: event.clientY }, opener: nodes.current.get(page.id) ?? null });
@@ -258,7 +258,7 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
             <span className="wp-tree-glyph">{glyph}</span><span className="wp-tree-chevron"><Icon name={isOpen(page.id) ? 'down' : 'right'} /></span>
           </Button> : <span className="wp-tree-leaf">{glyph}</span>}
           <Button type="button" tabIndex={-1} className="wp-tree-open" onClick={() => open([page.id])}>{label}</Button>
-          {((onDelete && !locked) || canShare(page) || moveToOf(page)) && <Button type="button" className="wp-tree-more" aria-haspopup="menu" aria-expanded={menu?.id === page.id}
+          {((onDelete && structureOf(page.place)) || canShare(page) || moveToOf(page)) && <Button type="button" className="wp-tree-more" aria-haspopup="menu" aria-expanded={menu?.id === page.id}
             aria-label={t('workspacePages.pages.pageMore', { page: label })}
             onClick={event => setMenu({ id: page.id, page, anchor: below(event.currentTarget), opener: event.currentTarget })}><Icon name="more" /></Button>}
           {!locked && <Button type="button" className="wp-tree-add" aria-label={t('workspacePages.pages.addChild', { page: label })} onClick={() => add(page.id, false)}><Icon name="plus" /></Button>}
@@ -329,7 +329,7 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
       onShare={menuPage && canShare(menuPage) ? () => onShare?.(menuPage) : undefined}
       onMove={menuPage && moveToOf(menuPage) ? () => { setMoving({ pages: [menuPage], to: moveToOf(menuPage)! }); setMenu(null); } : undefined}
       moveLabel={menuPage && moveToOf(menuPage) ? t(moveToOf(menuPage) === 'pc' ? 'workspacePages.move.toPc' : 'workspacePages.move.toPlus') : undefined}
-      onDelete={onDelete && !readOnly && structureOf(menuPage?.place) ? () => onDelete(menu.id) : undefined} />}
+      onDelete={onDelete && structureOf(menuPage?.place) ? () => onDelete(menu.id) : undefined} />}
     {moving && <MoveDialog store={store} pages={moving.pages} to={moving.to} openPlan={entrance?.billing}
       onClose={() => setMoving(null)} onOpen={id => open([id])} />}
     {choice.dialog}

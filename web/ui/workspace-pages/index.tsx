@@ -11,7 +11,8 @@ import { PageEditor, type EditorOptions, type RowPage } from './editor/PageEdito
 import { PageLoading } from './PageLoading';
 import { BackToChat } from './BackToChat';
 import { createPagesStore, retryable, type PagesStore, type SyncState } from './pages-store';
-import { StorageBanner } from '../storage/StorageBanner';
+import { personalAccess } from '../../plus-personal-access.mjs';
+import { PersonalBanner, StorageBanner } from '../storage/StorageBanner';
 import { PageTree } from './tree/PageTree';
 import { ShareDialog } from './sharing/ShareDialog';
 import { pageName, type Page } from './model';
@@ -74,7 +75,7 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   if (!row && !naming && doc.kind === 'database' && Database) {
     return <><Database onShare={onShare} client={client} databaseId={id} viewId={routeBlock}
       onBack={() => navigate(doc.parentId ? [doc.parentId] : [])} renderRowPage={renderRowPage} listOpener={listOpener}
-      banner={options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}
+      banner={<><PersonalBanner />{options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}</>}
       onDelete={row || !onDelete ? undefined : () => onDelete(id)} onDeleteRow={onDelete} />{dialog}</>;
   }
   return <><PageEditor onShare={onShare} doc={doc} store={store} options={options} open={navigate} renderRowPage={renderRowPage}
@@ -111,7 +112,7 @@ export function createPagesArea(options: PagesAreaOptions): {
     return stale ? [] : path;
   }
   // A read-only workspace (the Plus browser reader) cannot delete, and neither can one the person only works inside (a guest).
-  const remove = (store: PagesStore, navigate: (path: string[]) => void, structure: boolean) => client.readOnly || !structure ? undefined : (id: string) => {
+  const remove = (store: PagesStore, navigate: (path: string[]) => void, structure: boolean) => (client.readOnly && !personalAccess()?.readOnly) || !structure ? undefined : (id: string) => {
     void deleteWithUndo({ store, id, getPath: () => route.path, open: navigate, notify: options.notify });
   };
   function usePages() {
@@ -167,6 +168,7 @@ export function createPagesArea(options: PagesAreaOptions): {
       navigate={navigate} renderRowPage={renderRowPage} routeBlock={block} active={active} listOpener={listOpener}
       sharing={capabilities.sharing} onDelete={onDelete} />;
     return <>{listOpener && <header className="wp-top">{listOpener}<strong>{options.translate?.('app.frame.pages') ?? t('workspacePages.pages.title')}</strong></header>}
+      <PersonalBanner />
       {options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}
       <div className="wp-empty">
         {store.client.readOnly || !structure ? <p>{t('app.frame.selectPage')}</p> : <Button type="button" onClick={() => choice.create(false, page => navigate([page.id]))}>

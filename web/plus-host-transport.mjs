@@ -548,6 +548,13 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
         }
       }
       if (!tenant || tenant.role === 'guest') return publish('access-denied');
+      if (account.personalAccess?.mode === 'read_only' && tenant.kind === 'personal' && tenant.role === 'owner') {
+        // Stopped reads address the owner's disk by workspace. Never discover PCs, connect or wake during grace.
+        const id = account.personalAccess.stoppedHostId;
+        connection.hosts = id ? [hostSummary({ kind: 'cloud', id, status: 'stopped', name: tenant.name })] : [];
+        notifyHosts(connection);
+        return publish('cloud-stopped', { cloudState: 'stopped', readOnly: true });
+      }
       connection.cloudEnabled = Boolean(account.cloudEnabled);
       const host = connection.host = await catalog(connection);
       connection.signal.throwIfAborted();

@@ -5,4 +5,7 @@ html.plus-entrance-open body > :not(.plus-entrance){visibility:hidden}
 .plus-entrance-panel h1{margin:0;font-size:var(--fs-xl)}
 .plus-entrance-panel p{margin:0;color:var(--ink)}
 .plus-entrance-panel .btn{min-height:var(--hit,36px)}
-@media (max-width:480px){.plus-entrance-panel{margin-inline:var(--sp-3)}}
+.plus-entrance-panel:has(.plus-entrance-actions){font-size:medium;line-height:1.4}
+.plus-entrance-actions{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
+.plus-entrance-panel .plus-entrance-sub{margin-top:calc(-1 * var(--sp-2));color:var(--ink-weak);font-size:var(--fs-s)}
+@media (max-width:480px){.plus-entrance-panel:has(.plus-entrance-actions){margin-inline:var(--sp-3)}.plus-entrance-actions{flex-direction:column;align-items:start}}

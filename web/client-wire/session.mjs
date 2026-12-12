@@ -159,7 +159,8 @@ export function wireSession() {
     remoteConnection: (hostId) => app.hostConnections.hostConnection(hostId),
     currentHostId: () => app.hostRouter?.currentHostId ?? 'local',
     // 作る入口の初期値（web/new-item-defaults.mjs）。新しいチャットの既定のホスト（組織で使えるホストが無ければ null）・既定のエージェント
-    defaultHost: () => (app.defaultHost ? app.defaultHost() : 'local'),
+    defaultHost: () => app.plusHost?.status?.readOnly ? app.plusHost.status.hosts[0]?.id
+      : (app.defaultHost ? app.defaultHost() : 'local'),
     blockedHost: (hostId) => Boolean(app.blockedHost?.(hostId)),
     defaultBackend: () => app.state.backendId ?? null,
     deferDraft: () => Boolean(app.deferDraft?.()),
