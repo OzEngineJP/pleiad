@@ -149,6 +149,9 @@ try {
   assert.equal(await manual.count(), 0, 'automatic selection closes the manual list');
   assert.equal(await auto.getAttribute('aria-checked'), 'true');
   assert.equal(await nav.getAttribute('aria-disabled'), 'true');
+  await page.keyboard.press('Escape');
+  await pop.waitFor({ state: 'hidden', timeout: 3000 });
+  assert.equal(await chip.getAttribute('aria-expanded'), 'false');
   assert.deepEqual(rig.pageErrors, []);
   console.log('Draft ownership, loading UI and composer focus passed');
 } finally {
