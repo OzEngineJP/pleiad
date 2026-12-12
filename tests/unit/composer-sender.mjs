@@ -39,6 +39,24 @@ const base = { agentLang: 'ja', attachedKey, attachmentLine, inDoc: new Set(), o
 
 export default async function (t) {
   {
+    const models = [];
+    let model = 'first';
+    const sender = createSender({
+      receipts: new Map(), saveReceipts() {},
+      async accept(request, options) {
+        const payload = await options.prepareSend(request);
+        models.push(payload.settings.model);
+        if (models.length === 1) throw Object.assign(new Error('denied'), { commandRejected: true });
+      },
+    });
+    const send = () => sender.sendCaptured('a', { sessionId: 'a', messageId: 'm', revision: 1 },
+      null, () => ({ model }));
+    t.ok('初回の送信準備後に拒否される', (await send().catch(e => e)).commandRejected);
+    model = 'changed';
+    await send();
+    t.ok('初回が拒否されたら再送で変更後のモデルを使う', models.join() === 'first,changed');
+  }
+  {
     const sent = [];
     let attempt = 0;
     const sender = createSender({
