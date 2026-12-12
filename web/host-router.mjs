@@ -26,8 +26,9 @@ function makeResponse(reply) {
 export const WAKE_READY_LIMIT_MS = 120_000;
 // 起動の途中とみなす状態（cloud-starting は cloud-stopped に畳まれて見える）。これ以外は待たずに結果が出たとみなす
 const STARTING_STATES = new Set(['connecting', 'cloud-stopped']);
-// 送る命令（会話を始める・続きを送る）。これらは止まったクラウドを起こして待ってから届ける
+// 送る命令（会話を始める・続きを送る・チャンネルへ投稿する）。これらは止まったクラウドを起こして待ってから届ける
 const SENDING = new Set(['newSession', 'sendMessage']);
+const SENDING_OPS = new Set(['channels.post', 'channels.resend', 'channels.branchThread']);
 // connecting の間に待つのはクラウドの口だけ（PC の口は今までどおり、待たずに失敗させる）
 const CONNECTING_WAIT = new Set(['connecting']);
 // ホストのものを書く操作のうち、引数に会話（sessionId）を持たないことがあるもの。ほかのホストを開いているのに宛先（hostId・sessionId）が
@@ -256,8 +257,9 @@ export function createHostRouter({
       : clean;
     // 止まったクラウドへ送るときは、起こして起動の終わりまで待ってから届ける（送った文は失わない）。
     // 起動の途中なら、クラウドの口だけは待つ（起こしはしない）
+    const sending = SENDING.has(command) || (command === 'invoke' && SENDING_OPS.has(payload?.op));
     function settleForSend(connection) {
-      if (!SENDING.has(command)) return null;
+      if (!sending) return null;
       if (connection.state === 'cloud-stopped') {
         return (async () => {
           onWake('starting');
@@ -296,7 +298,7 @@ export function createHostRouter({
       return send(command, prepared, options);
     }
     if (targetHost === 'local') {
-      if (SENDING.has(command)) {
+      if (sending) {
         // ブラウザーの土台が止まったクラウドでも、送るなら起こして待ってから届ける（PC の土台なら起こさない）
         const local = hostConnections.hostConnection(localIdNow() || 'local');
         const wasCloud = local.cloud;

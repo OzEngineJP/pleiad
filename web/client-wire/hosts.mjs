@@ -67,8 +67,6 @@ export function wireHosts({ protocolVersion }) {
     },
   });
 
-  // 起こして待つ送りが重なったとき、最後の 1 つが終わるまで「起動しています…」を消さない
-  let wakeWaiters = 0;
   // ほかのホストを開いているのに宛先の無かった、ホストのものを書く操作（host.unrouted）。まだ記録だけで、送り先は今までどおり手元
   const unrouted = new Map();
   app.hostUnrouted = () => Object.fromEntries(unrouted);
@@ -83,12 +81,6 @@ export function wireHosts({ protocolVersion }) {
     hostConnections: app.hostConnections,
     localGeneration: () => app.transport.generation,
     statusMessage: state => hostStatusText(state),
-    // クラウドを起こして待つ間は「起動しています…」を出す。送った文は起動の後に届く
-    onWake(phase) {
-      if (phase === 'starting') { wakeWaiters += 1; app.composerWait?.busy('starting'); return; }
-      wakeWaiters = Math.max(0, wakeWaiters - 1);
-      if (wakeWaiters === 0 && app.composerWait?.mode === 'starting') app.composerWait?.idle();
-    },
   });
   app.noteSessionHost = app.hostRouter.noteSessionHost;
   app.hostStatusMessage = state => hostStatusText(state);
@@ -153,8 +145,6 @@ export function wireHosts({ protocolVersion }) {
     app.activity?.sync?.();
     return work;
   };
-  /** 止まっているクラウドを起こす（人が「起動する」を押したときだけ） */
-  app.wakeHost = hostId => app.hostConnections.hostConnection(hostId).wake();
   app.hostTransport = {
     request: (command, args, options) => app.requestHost(command, args, options),
     get generation() { return app.hostRouter.generationFor(); },

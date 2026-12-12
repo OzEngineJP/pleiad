@@ -587,6 +587,24 @@ export default async function (t) {
       const ready = cloud({ wakeTo: 'ready' });
       const quick = await route(ready.c, 5000).requestHost('newSession', { hostId: 'cloud-x', cwd: '/c' });
       t.ok('wake() で直ちに ready になるときは、待たずに送る', quick.sessionId === 'cloud-new' && ready.listeners.size === 0);
+
+      // チャンネルの投稿も、止まったクラウドを起こしてから届ける（チャットの送信と同じ）。見る・開く・一覧は起こさない
+      for (const op of ['channels.post', 'channels.resend', 'channels.branchThread']) {
+        const posting = cloud({ wakeTo: 'ready' });
+        await route(posting.c, 1000).requestHost('invoke', { op, hostId: 'cloud-x', args: { channelId: 'c1', text: 'hi' } });
+        t.ok(`${op} は止まったクラウドを 1 回起こしてから届ける`, posting.c.wakes === 1 && posting.sent.length === 1 && posting.sent[0].args.op === op, JSON.stringify({ wakes: posting.c.wakes, sent: posting.sent.length }));
+      }
+      for (const [command, args] of [
+        ['invoke', { op: 'channels.read', hostId: 'cloud-x', args: { channelId: 'c1' } }],
+        ['invoke', { op: 'channels.list', hostId: 'cloud-x', args: {} }],
+        ['invoke', { op: 'channels.markRead', hostId: 'cloud-x', args: { channelId: 'c1', at: 1 } }],
+        ['loadSession', { hostId: 'cloud-x', sessionId: 's1' }],
+        ['listSessions', { hostId: 'cloud-x' }],
+      ]) {
+        const quiet = cloud({ wakeTo: 'ready' });
+        await route(quiet.c, 1000).requestHost(command, args).catch(() => {});
+        t.ok(`${args.op ?? command} は止まったクラウドを起こさない（見る・開く・一覧では起こさない）`, quiet.c.wakes === 0, `wakes=${quiet.c.wakes}`);
+      }
     }
 
     // ---------------------------------------------------------------- 11b. a wake that takes 31 seconds still delivers (fake clock)
@@ -1092,7 +1110,7 @@ export default async function (t) {
           JSON.stringify({ wakes, sent: sent.map(s => s.state) }));
       }
 
-      // 15e. onWake の配線（client-wire/hosts.mjs）: クラウドの行への送りで「起動しています…」を出し、ready で外す
+      // 15e. client-wire/hosts.mjs の配線: クラウドの行へ送っても、入力欄へ「起動しています…」を出さない
       {
         const prevWindow = globalThis.window;
         const prevAddEventListener = globalThis.addEventListener;
@@ -1138,9 +1156,7 @@ export default async function (t) {
           const { wireHosts } = await import('../../web/client-wire/hosts.mjs');
           wireHosts({ protocolVersion: 4 });
           const made = await app.requestHost('newSession', { hostId: 'cloud1', cwd: '/c' });
-          t.ok('onWake の配線: 止まったクラウドへ送ると「起動しています…」を出し、ready で外す',
-            composer.map(c => c.join(':')).join(',') === 'busy:starting,idle',
-            composer.map(c => c.join(':')).join(','));
+          t.ok('起動待ちを入力欄へ出さない', composer.length === 0, composer.map(c => c.join(':')).join(','));
           t.ok('onWake の配線: 起こしたクラウドへ 1 回だけ届き、PC の土台へは送らない',
             plus.wakes === 1 && requests.filter(r => r.command === 'newSession').length === 1 && requests.find(r => r.command === 'newSession').host === 'cloud1' && localCalls.length === 0 && made.sessionId === 'cloud-session',
             JSON.stringify({ wakes: plus.wakes, requests: requests.map(r => r.host), localCalls: localCalls.length }));

@@ -61,11 +61,13 @@ export function pickerHosts({ local, remoteHosts = null, plusHosts = null, state
     seen.add(id);
     const state = stateOf(id) ?? derived;
     const noTransport = !canOpen(id);
+    // 止まっているクラウドには印を付けない（送るときに起こすので、ほかのホストと同じ形に見せる）
+    const shownState = state === 'cloud-stopped' ? 'ready' : state;
     const item = {
       id, name: name || id,
-      status: hostStatusText(state, { noTransport: noTransport && state !== 'no-access' && state !== 'offline' }),
+      status: hostStatusText(shownState, { noTransport: noTransport && state !== 'no-access' && state !== 'offline' }),
       // 口を張れないホスト（デスクトップから見た組織の PC）は、つなぎ待ちの印を回さない（つながる見込みが無い）
-      state: noTransport && state === 'connecting' ? 'ready' : state,
+      state: noTransport && state === 'connecting' ? 'ready' : shownState,
       available: !noTransport && !NOT_MAINABLE.has(state),
       permitted: state !== 'no-access',
     };
