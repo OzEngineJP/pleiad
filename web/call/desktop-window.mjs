@@ -83,8 +83,55 @@ function videoLinks(send, redraw, fail) {
   };
 }
 
+// 画像の URL と認証は所有画面だけが扱う。画像が読めないときは名前の頭文字を残す。
+async function readFace(url) {
+  const response = await fetch(url);
+  if (!response.ok) return;
+  const blob = await response.blob();
+  if (!blob.size || blob.size > 384 * 1024 || !/^image\/(png|jpeg|webp|gif)$/.test(blob.type)) return;
+  return new Promise(resolve => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(reader.result);
+    reader.readAsDataURL(blob);
+  });
+}
+
+function sendFaces(send, read) {
+  const seen = new Set();
+  let selfUrl, selfVersion = 0;
+  return (view, person) => {
+    function add(uid, version, url) {
+      const key = JSON.stringify([uid, version]);
+      if (!url || seen.has(key)) return;
+      seen.add(key);
+      read(url).then(src => {
+        if (src && (uid !== null || version === selfVersion)) send([{ uid, version, src }]);
+      }).catch(() => { /* 読めない画像は頭文字 */ });
+    }
+    if (person.src !== selfUrl) {
+      selfUrl = person.src;
+      selfVersion++;
+      if (selfUrl) add(null, selfVersion, selfUrl);
+      else send([]);
+    }
+    function member({ uid, avatarVersion }) {
+      if (!uid || !avatarVersion) return;
+      add(uid, avatarVersion, uid === person.uid ? person.src : person.url?.(uid, avatarVersion));
+    }
+    view.people.forEach(member);
+    view.tiles.forEach(member);
+    view.rings.forEach(member);
+    view.candidates?.forEach(member);
+    for (const { author } of view.chatRows) member(author);
+    for (const { speaker } of view.rows) {
+      if (speaker.kind === 'person') member({ uid: speaker.id, avatarVersion: speaker.avatarVersion });
+    }
+  };
+}
+
 // controller の onEnd から end を呼び、onClosed で脇のカードに戻す。
-export function createDesktopWindow(controller, { bridge = globalThis.plyDesktop?.callWindow, onClosed } = {}) {
+export function createDesktopWindow(controller, { bridge = globalThis.plyDesktop?.callWindow, onClosed, getPerson, read = readFace } = {}) {
+  let faces;
   let ref, last, unsubscribe, requestedMode, ending = false;
   const results = new Map();
   const send = (type, data) => { if (ref) bridge.send(ref, type, data); };
@@ -92,7 +139,7 @@ export function createDesktopWindow(controller, { bridge = globalThis.plyDesktop
     null, () => end('media'));
   function clear() {
     unsubscribe?.();
-    unsubscribe = ref = last = null;
+    faces = unsubscribe = ref = last = null;
     requestedMode = null;
     ending = false;
     results.clear();
@@ -130,6 +177,7 @@ export function createDesktopWindow(controller, { bridge = globalThis.plyDesktop
       send('patch', patch);
     } else send('view', next);
     last = next;
+    if (getPerson) faces(next, getPerson());
     media.sync(next, controller.media?.());
   }
   const off = bridge?.listen((source, type, data) => {
@@ -161,11 +209,21 @@ export function createDesktopWindow(controller, { bridge = globalThis.plyDesktop
   return {
     async open(request) {
       if (!bridge) return false;
+      // 所有画面の React と同じインスタンスからアカウントを読む。
+      if (!getPerson && globalThis.document) {
+        void import(/* @vite-ignore */ '../generated/react.mjs').then(({ getSelfPerson }) => {
+          getPerson = getSelfPerson;
+          if (last && !ending) faces(last, getPerson());
+        }).catch(() => { /* 顔を取得できないときも別窓を開く */ });
+      }
       const next = await bridge.open(request).catch(() => null);
       if (!next) return false;
       if (next.windowId !== ref?.windowId) {
         clear();
         ref = next;
+        faces = sendFaces(data => {
+          if (!ending && ref === next) send('faces', data);
+        }, read);
       }
       requestedMode = request.mode;
       if (last) update(last);
@@ -176,7 +234,9 @@ export function createDesktopWindow(controller, { bridge = globalThis.plyDesktop
   };
 }
 
-export function connectCallDisplay(bridge, render, appearance) {
+export function connectCallDisplay(bridge, render, appearance, setPerson) {
+  const images = new Map();
+  let self;
   const { ref } = bridge;
   let view;
   const pending = new Map();
@@ -195,6 +255,15 @@ export function connectCallDisplay(bridge, render, appearance) {
     if (type === 'result') {
       pending.get(data.requestId)?.resolve(data);
       pending.delete(data.requestId);
+      return;
+    }
+    if (type === 'faces') {
+      if (!data.length) self = undefined;
+      for (const { uid, version, src } of data) {
+        if (uid === null) self = src;
+        else images.set(JSON.stringify([uid, version]), src);
+      }
+      setPerson({ src: self, url: (uid, version) => images.get(JSON.stringify([uid, version])) });
       return;
     }
     if (type === 'appearance') return appearance(data);

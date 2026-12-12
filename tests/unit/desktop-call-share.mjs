@@ -104,7 +104,10 @@ async function verifyWindow(t) {
     send: (...args) => ipcMain.emit('callWindow.owner', owner, ...args),
     listen(fn) { owner.sender.send = (_, ...args) => fn(...args); },
   };
-  const display = createDesktopWindow(controller, { bridge, onClosed: () => { closed++; } });
+  const display = createDesktopWindow(controller, { bridge,
+    getPerson: () => ({ src: 'self', url: uid => uid }),
+    read: async () => 'data:image/png;base64,YQ==',
+    onClosed: () => { closed++; } });
   await display.open(request);
   const ref = open(owner, request);
   const sender = child.webContents;
@@ -115,18 +118,32 @@ async function verifyWindow(t) {
   t.ok('開いた窓に最初の状態を送る', messages.at(-1)?.data.revision === 1);
   controller.emitView({ ...fixtures.view, revision: 2, tab: 'people' });
   t.ok('次の版は変えた欄だけ送る', messages.at(-1).type === 'patch' && !('tiles' in messages.at(-1).data));
+  await Promise.resolve();
+  const delivered = () => messages.filter(m => m.type === 'faces').flatMap(m => m.data);
+  t.ok('同じ版の顔は自分と相手それぞれ一度だけ', delivered().length === 2 && delivered().some(f => f.uid === null));
+  const face = delivered().find(f => f.uid !== null);
+  for (const src of ['https://example.invalid/a', 'data:image/svg+xml;base64,YQ==', 'data:image/png;base64,' + 'A'.repeat(524288)]) {
+    bridge.send(ref, 'faces', [{ ...face, src }]);
+  }
+  bridge.send(ref, 'faces', Array(10).fill({ ...face, src: 'data:image/png;base64,' + 'A'.repeat(480000) }));
+  t.ok('画像以外の URL、許可外の形式、1枚・合計の上限超過を拒否', delivered().length === 2);
+  controller.emitView({ ...fixtures.view, revision: 3, people: fixtures.view.people.map(p => p.uid ? { ...p, avatarVersion: 2 } : p) });
+  await Promise.resolve();
+  t.ok('変わった版だけ再送', delivered().length === 3 && delivered().at(-1).version === 2);
   send('ready', ref);
   t.ok('取り直しは全体', messages.at(-1).type === 'view' && messages.at(-1).data.tiles.length > 0);
+  await Promise.resolve();
+  t.ok('状態の取り直しでも同じ版の画像を送らない', delivered().length === 3);
   const requests = [];
   let receive;
   const disconnect = connectCallDisplay({
     ref, send: type => requests.push(type), listen: fn => { receive = fn; },
   }, () => {});
   receive('view', messages.at(-1).data);
-  receive('patch', { ...ref, revision: 4 });
+  receive('patch', { ...ref, revision: 5 });
   t.ok('子窓で版が飛んだら取り直す', requests.join(',') === 'ready,ready');
   disconnect();
-  controller.emitView({ ...fixtures.view, revision: 3, permissions: { chat: false, invite: false, bots: false } });
+  controller.emitView({ ...fixtures.view, revision: 4, permissions: { chat: false, invite: false, bots: false } });
   const hidden = messages.at(-1).data;
   t.ok('チャットを見られない参加者には本文を渡さない', !hidden.permissions.chat && !hidden.chatRows?.length);
   const action = { ...fixtures.windows['callWindow.action'], ...ref };
@@ -148,8 +165,16 @@ async function verifyWindow(t) {
   display.end();
   t.ok('所有画面からの終了で閉じる', child.dead && closed === 2);
   await display.open(request);
+  const navigate = (isMainFrame, isSameDocument) => owner.sender.emit('did-start-navigation',
+    { isMainFrame, isSameDocument }, 'http://localhost/', isSameDocument, isMainFrame);
+  navigate(true, true);
+  navigate(false, false);
+  t.ok('同じ文書内の移動と子フレームの移動では閉じない', !child.dead);
+  navigate(true, false);
+  t.ok('所有画面の主フレームを読み直したら子の窓を破棄', child.dead && closed === 3);
+  await display.open(request);
   owner.sender.emit('destroyed');
-  t.ok('所有画面が消えたら子の窓も破棄', child.dead && closed === 3);
+  t.ok('所有画面が消えたら子の窓も破棄', child.dead && closed === 4);
   display.dispose();
 }
 

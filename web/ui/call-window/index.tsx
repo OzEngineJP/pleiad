@@ -1,3 +1,4 @@
+import { setSelfPerson } from '../parts/PersonFace';
 import type { MountRoot } from '../entry';
 import { CallScreen, type Dispatch, type StreamSource } from '../call';
 import type { View } from '../../call/contract';
@@ -13,6 +14,6 @@ export function presentCallWindow(root: ReturnType<MountRoot>, bridge: unknown, 
     ({ lang, theme }: { lang: string; theme: string }) => {
       html.dataset.theme = theme;
       language = setLanguage(lang);
-    });
+    }, setSelfPerson);
   window.addEventListener('pagehide', reset);
 }

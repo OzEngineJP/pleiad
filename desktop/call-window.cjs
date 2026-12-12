@@ -77,7 +77,11 @@ function attachCallWindows({ ipcMain, BrowserWindow, screen, session, trust, fil
     wc.on('will-navigate', e => e.preventDefault());
     wc.setAudioMuted(true);
     const destroy = () => { if (!child.isDestroyed()) child.destroy(); };
-    const navigate = (_, details) => { if (details.isMainFrame && !details.isSameDocument) destroy(); };
+    const navigate = (details, _url, inPlace, legacyMainFrame) => {
+      const main = details?.isMainFrame ?? legacyMainFrame ?? true;
+      const same = details?.isSameDocument ?? Boolean(inPlace);
+      if (main && !same) destroy();
+    };
     contents.on('did-start-navigation', navigate);
     contents.on('render-process-gone', destroy);
     contents.once('destroyed', destroy);
@@ -105,7 +109,7 @@ function attachCallWindows({ ipcMain, BrowserWindow, screen, session, trust, fil
       } else child.setBounds(bounds);
     }
     const timeout = setTimeout(destroy, displayReadyLimit);
-    const state = { ref, owner, contents, child, hostId, notify, resize, timeout, view: null };
+    const state = { ref, owner, contents, child, hostId, notify, resize, timeout, view: null, faceBytes: 0 };
     active.set(contents, state);
     child.on('minimize', () => {
       resize('mini');
@@ -169,6 +173,23 @@ function attachCallWindows({ ipcMain, BrowserWindow, screen, session, trust, fil
       s.resize(view.mode);
       send(type, patch ? Object.fromEntries(Object.keys(data).map(k => [k, view[k]])) : view);
       if (!s.child.isVisible()) s.child.showInactive();
+      return;
+    }
+    if (type === 'faces') {
+      if (!s.view || !Array.isArray(data) || data.length > 128) return;
+      let total = s.faceBytes;
+      const faces = [];
+      for (const item of data) {
+        const { uid, version, src } = item ?? {};
+        if (uid !== null && (typeof uid !== 'string' || !uid || uid.length > 256)) return;
+        if (!Number.isSafeInteger(version) || version < 0 || typeof src !== 'string') return;
+        total += src.length;
+        if (src.length > 512 * 1024 || total > 4 * 1024 * 1024
+          || !/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(src)) return;
+        faces.push({ uid, version, src });
+      }
+      s.faceBytes = total;
+      send(type, faces);
       return;
     }
     if (type === 'appearance') {

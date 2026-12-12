@@ -5,6 +5,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { connectCallDisplay } from '../../web/call/desktop-window.mjs';
+import { setSelfPerson } from '../../web/ui/parts/PersonFace';
 import type { Ring, View } from '../../web/call/contract';
 import { CallCard, CallScreen, HostUpdateNotice, IncomingCard, IncomingCards, shownRows, type CallWindowProps } from '../../web/ui/call';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
@@ -473,4 +475,25 @@ test('つなぎ: 外した後は View が届いても描かない（subscribe �
   unmount();
   expect(() => fakes.emitView({ ...fixtures.view, revision: 2 })).not.toThrow();
   expect(screen.queryByRole('region')).toBeNull();
+});
+
+test('別窓の顔は届く前は頭文字で、届いた画像を読み終えたら表示する', () => {
+  let receive!: (type: string, data: unknown) => void;
+  const reset = connectCallDisplay({
+    send: vi.fn(), listen: (fn: typeof receive) => { receive = fn; },
+  }, vi.fn(), vi.fn(), setSelfPerson);
+  mount();
+  const faces = Array.from(document.querySelectorAll('.cv-av.account-face'));
+  const self = faces.find(el => el.textContent === 'A')!;
+  const other = faces.find(el => el.textContent === 'S')!;
+  expect(self.querySelector('img')).toBeNull();
+  expect(other.querySelector('img')).toBeNull();
+  const src = 'data:image/png;base64,YQ==';
+  act(() => receive('faces', [{ uid: null, version: 1, src }, { uid: 'person-2', version: 1, src }]));
+  for (const face of [self, other]) {
+    fireEvent.load(face.querySelector('img')!);
+    expect(face.querySelector('img:not([data-pending])')?.getAttribute('src')).toBe(src);
+  }
+  reset();
+  act(() => setSelfPerson({}));
 });
