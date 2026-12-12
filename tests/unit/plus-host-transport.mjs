@@ -763,14 +763,18 @@ scenario('with only a cloud host that is not mine, the base is my never-started 
 
 // A stopped cloud with no reason: an approved online PC is the base, and opening never wakes the cloud
 scenario('a stopped cloud without a reason uses an approved online PC and does not wake it', async t => {
-  const onlinePc = { ...pc, status: 'online' };
+  const onlinePc = { ...pc, relayUrl: 'wss://pc.example.test/relay' };
   const hostMemory = createHostMemory({ storage: null });
-  hostMemory.used(basicAccount.accountId, team.id, onlinePc);
+  hostMemory.used(basicAccount.accountId, personal.id, onlinePc);
   const { transport, mounts, requests } = fixture(t, { hostMemory, hosts: [cloud, onlinePc],
     send({ path }) { if (/^\/session\/cloud-host\//.test(path)) return json({ state: 'stopped' }); } });
-  await transport.connect();
+  await transport.connect({ tenantId: personal.id });
   await until(() => mounts.length === 1);
   assert.equal(mounts[0].options.hostId, onlinePc.id);
+  assert.equal(mounts[0].options.hostOrigin, onlinePc.origin);
+  assert.equal(mounts[0].options.hostKey, onlinePc.publicKey);
+  assert.equal(mounts[0].options.relayUrl, onlinePc.relayUrl);
+  assert.equal(transport.hosts.find(host => host.id === onlinePc.id).publicKey, undefined);
   assert.equal(requests.some(request => request.path.endsWith('/wake')), false, 'opening the page never wakes the cloud');
 });
 
@@ -840,7 +844,8 @@ scenario('when the cloud cannot be used, one approved online PC becomes the base
 
 scenario('when the cloud cannot be used, several approved online PCs ask for a choice', async t => {
   const first = { ...pc, status: 'online' };
-  const second = { ...pc, id: 'pc-second', name: 'Second PC', status: 'online' };
+  const second = { ...pc, id: 'pc-second', name: 'Second PC', status: 'online',
+    origin: 'https://second.example.test', publicKey: 'second-key' };
   const hostMemory = createHostMemory({ storage: null });
   hostMemory.used(basicAccount.accountId, team.id, first);
   hostMemory.used(basicAccount.accountId, team.id, second);
@@ -852,6 +857,9 @@ scenario('when the cloud cannot be used, several approved online PCs ask for a c
   assert.equal(transport.choosePc(second.id), true);
   await until(() => mounts.length === 1);
   assert.equal(mounts[0].options.hostId, second.id);
+  assert.equal(mounts[0].options.hostOrigin, second.origin);
+  assert.equal(mounts[0].options.hostKey, second.publicKey);
+  assert.equal(mounts[0].options.relayUrl, basicAccount.relayUrl);
 });
 
 scenario('when the cloud cannot be used and no approved online PC exists, only guidance is shown', async t => {

@@ -309,6 +309,8 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     const approved = new Set(hostMemory.read(...remembered(connection)).approved);
     const target = sharedOf(connection);
     if (target) {
+      // 画面の一覧には出さない接続先・公開鍵を、PC を土台にするときのために同じ応答から残す。
+      target.pcById = new Map(listed.hosts.filter(host => host.kind === 'pc').map(host => [host.id, host]));
       target.hosts = listed.hosts.map(host => ({ ...hostSummary(host),
         ...(host.kind === 'pc' && approved.has(host.id) && { approved: true }) }));
       target.updatesRequired = listed.updatesRequired ?? [];
@@ -498,7 +500,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
 
   const pcFallbackReasons = new Set(['cloud_hosts_pending', 'cloudOff', 'cloud_off', 'credit', 'tenant_credit_exhausted', 'capacity', 'unavailable', 'runner_unavailable']);
   const pcCandidates = connection => (connection.hosts ?? []).filter(host => host.kind === 'pc' && host.approved === true
-    && host.status !== 'offline' && !host.updateRequired);
+    && host.status !== 'offline' && !host.updateRequired).map(host => connection.pcById.get(host.id));
 
   /** クラウドを使えない理由のとき、許可済みでオンラインの PC を土台にする。1 台なら開き、複数なら選ばせる */
   function usePcFallback(connection, reason) {
