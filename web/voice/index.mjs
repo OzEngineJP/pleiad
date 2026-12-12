@@ -56,6 +56,7 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
   let active = null;            // 通話中の rec
   let deniedRec = null;         // マイクを使えなかった rec（理由は deniedReason）
   let deniedReason = null;
+  let startedSignal;
   let startSequence = 0;
   let startedKey = '';
   let startedTarget = null;     // 通話が見ている先（始めたとき・新しい会話の id が決まったときに更新）。終えたとき、まとめ待ちの残りをここへ送る
@@ -189,6 +190,7 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
     active = rec;
     deniedRec = null; deniedReason = null;
     for (const r of recs) { r.board.callStarted(); r.controls.hideNote(); }   // 次の通話を始めたら、通話の状態の一行・聞き取れなかった行は消える
+    startedSignal = chatSignal();
     startedTarget = rec.slot.target();
     startedKey = keyOf(startedTarget);
     paintAll();
@@ -298,6 +300,8 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
   /** まとめ待ちを終えた 1 通。吹き出しは確定の字にして、会話へは直列のキューで送る（本物の行が現れたら吹き出しは消える） */
   function onTurn(rec, text, ended = false) {
     if (!canStart(rec)) return;
+    // 音声だけ切れた場合は残りを送る。画面が切れたら次の接続に持ち越さない。
+    if (openChatVoiceSocket && (!startedSignal || startedSignal.aborted || startedSignal !== chatSignal())) return;
     if (ended) { onLeaveTurn(rec, text); return; }
     rec.cut = false;
     rec.board.turnSent();   // 次の発言を送った: 読み上げの失敗の一行は消える
@@ -409,7 +413,7 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
         bubbleActive: () => liveBubble.active,
         status: (view) => {
           // i18n-dynamic: voice.note.
-          if (view) controls.showNote({ text: t(`voice.note.${view.key}`, view.params), settings: view.settings });
+          if (view) controls.showNote({ text: t(`voice.note.${view.key}`, view.params), settings: view.settings && !openChatVoiceSocket });
           else controls.hideNote();
           syncWatch();
         },

@@ -286,6 +286,13 @@ export default async function (t) {
     await waitFor(() => rig.link.sent.some((m) => m.t === 'hello'));
     rig.link.onJson({ t: 'error', code: 'daily-limit', fatal: true });
     t.ok('致命のエラー（上限）: 始まらず false。notice daily-limit', (await noKey) === false && events.some((e) => e.type === 'notice' && e.code === 'daily-limit') && engine.state === 'off');
+    const cloud = createCallEngine({ openChatVoiceSocket: () => {}, AudioContextImpl: Ctx, parts });
+    const notices = [];
+    cloud.subscribe(e => { if (e.type === 'notice') notices.push(e.code); });
+    const limited = cloud.start(target);
+    await waitFor(() => rig.link.sent.some(m => m.t === 'hello'));
+    rig.link.onJson({ t: 'error', code: 'daily-limit', fatal: true });
+    t.ok('クラウドの開始時に 1 日の上限を準備失敗と区別する', !await limited && notices.join() === 'daily-limit');
     // つながりが切れた
     const again = boot();
     await again;

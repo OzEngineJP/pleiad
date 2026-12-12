@@ -151,13 +151,18 @@ try {
     await page.evaluate(async () => {
       const { createChatVoice } = await import('/composer/chat-voice.mjs');
       const { createClientRuntime } = await import('/client-runtime.mjs');
-      const state = window.cloudVoice = { main: 'local', owner: 'local', opens: 0, settings: 0 };
-      const plusHost = { status: { host: { id: 'cloud' } }, chatVoiceSignal: new AbortController().signal };
+      const state = window.cloudVoice = { main: 'local', owner: 'local', opens: 0, settings: 0, sent: [], code: 'voice-capacity', screen: new AbortController() };
+      const plusHost = { status: { host: { id: 'cloud' } }, chatVoiceSignal: state.screen.signal };
       const root = document.createElement('form');
       const row = document.createElement('div');
+      root.id = 'cloud-composer';
       root.append(row);
       document.body.append(root);
       const chat = createChatVoice({
+        sessions: [], captureSendSettings: () => ({ worktreePending: false }), messageRow: () => true,
+        conversationRequests: { accept: async args => state.sent.push(args) },
+        wrap: node => node, place: node => document.getElementById('thread').append(node),
+        whoLine: () => document.createElement('div'),
         plusHost, runtime: createClientRuntime({ plusHost, isConnected: () => true }),
         get current() { return state.session; },
         mainHostId: () => state.main, sessionHost: () => state.owner, retiredHere: () => false,
@@ -171,14 +176,27 @@ try {
             close() { socket.readyState = 3; socket.onclose({ code: 1000 }); },
             send(data) {
               if (typeof data !== 'string' || JSON.parse(data).t !== 'hello') return;
-              socket.onmessage({ data: JSON.stringify({ t: 'error', code: 'voice-capacity', fatal: true }) });
-              socket.close();
+              if (state.code) {
+                socket.onmessage({ data: JSON.stringify({ t: 'error', code: state.code, fatal: true }) });
+                if (state.code === 'voice-capacity') socket.close();
+                return;
+              }
+              socket.onmessage({ data: JSON.stringify({ t: 'ready', rate: 24000 }) });
+              setTimeout(() => {
+                socket.onmessage({ data: JSON.stringify({ t: 'final', utt: 1, text: '最後の言葉' }) });
+                if (state.disconnect) state.screen.abort();
+                socket.close();
+                state.finished++;
+              }, 0);
             },
           };
           queueMicrotask(() => socket.onopen());
           return socket;
         },
       });
+      state.finished = 0;
+      chat.initVoiceDelivery();
+      chat.initVoiceSender();
       state.ui = chat.initVoice().voiceUi;
       chat.mountVoice();
       state.chat = chat;
@@ -198,6 +216,18 @@ try {
     await page.evaluate(() => window.cloudVoice.chat.callEntry().onClick());
     await page.getByText(UI_JA.voice.note.capacity).waitFor({ state: 'visible' });
     check(await page.evaluate(() => window.cloudVoice.opens === 1 && !window.cloudVoice.ui.active), '上限の理由を残して通話だけ終了する');
+    await page.evaluate(() => Object.assign(window.cloudVoice, { code: 'daily-limit' }).chat.callEntry().onClick());
+    const note = page.locator('#cloud-composer .vc-note.show');
+    await note.getByText(UI_JA.voice.note.dailyLimit).waitFor();
+    check(!await note.getByRole('button', { name: '設定を開く' }).count(), 'クラウドの 1 日の上限には設定ボタンを出さない');
+    for (const disconnect of [false, true]) {
+      await page.evaluate(disconnect => Object.assign(window.cloudVoice, { code: null, disconnect }).chat.callEntry().onClick(), disconnect);
+      await page.waitForFunction(n => window.cloudVoice.finished === n, disconnect ? 2 : 1);
+      const sent = await page.evaluate(() => window.cloudVoice.sent);
+      check(sent.length === 1 && sent[0].sessionId === 'existing' && sent[0].prompt === '最後の言葉' &&
+        (await note.innerText()).includes(UI_JA.voice.note.link),
+      disconnect ? '画面も切れたら送信せず、送信失敗も出さない' : '音声だけ切れたらまとめ待ちの発言を今の会話へ送る');
+    }
     await context.close();
   }
 

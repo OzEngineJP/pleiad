@@ -123,10 +123,9 @@ export function createCallEngine({ token, now = () => performance.now(), AudioCo
         readyResolve?.(msg);
         break;
       case 'error':
-        if (msg.fatal && (msg.code === 'voice-capacity' || (openChatVoiceSocket && starting))) {
-          const code = msg.code === 'voice-capacity' ? msg.code : 'cloud-start';
-          emit({ type: 'notice', code });
-          finish(code);
+        if (msg.fatal && msg.code === 'voice-capacity') {
+          emit({ type: 'notice', code: msg.code });
+          finish(msg.code);
           break;
         }
         if (msg.fatal) { readyReject?.(Object.assign(new Error(msg.code), { code: msg.code })); if (active) finish(`error:${msg.code}`); }
@@ -206,8 +205,7 @@ export function createCallEngine({ token, now = () => performance.now(), AudioCo
   function finish(reason) {
     if (!active && !starting) return;
     // まとめ待ちに残った言葉（言いよどみだけなら null）。cleanup が溜めた文字を捨てる前に取る。ended の前に出し、画面が送る先を決められるようにする
-    const discard = openChatVoiceSocket && ['link', 'voice-capacity'].includes(reason);
-    const rest = active && !discard ? hold.leftover() : null;
+    const rest = active && reason !== 'voice-capacity' ? hold.leftover() : null;
     cleanup();
     refresh();
     if (rest) emit({ type: 'turn', text: rest, ended: true });
