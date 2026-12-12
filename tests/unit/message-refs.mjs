@@ -61,18 +61,30 @@ export default async function (t) {
   t.ok('番号が違うループバックは同じ Pleiad として扱い、loose の印を付ける（見つからなくても消えたとは言わない）', otherPort?.here === true && otherPort.loose === true);
   t.ok('http と https が違えば同じとしない', parseMessageLink(chat.replace('http:', 'https:'), ORIGIN)?.here === false);
 
-  // ---- Plus のワークスペース（?workspace= をリンクに含め、開いた側がそのワークスペースで探す）
-  configureMessageRefs({ local: () => true, workspace: () => 'tenant-a' });
+  // ---- Plus のワークスペース（組織のリンクは app.pleiad.dev + ?workspace= + 持ち主のホスト。どこで開いていても同じ形）
+  const APP = 'https://app.pleiad.dev';
+  configureMessageRefs({ local: () => true, workspace: () => 'tenant-a', linkHost: () => 'cloud-1' });
   const plusLoc = { origin: 'https://plus.example', pathname: '/app/' };
+  const pcLoc = { origin: 'http://127.0.0.1:7777', pathname: '/' };
   const plus = messageLink({ channelId: 'ch-1', threadId: 'th-1', postId: 'p-1' }, plusLoc);
-  t.ok('Plus のリンクは ?workspace= を持つ', plus === 'https://plus.example/app/?workspace=tenant-a#pleiad/channels/channel/ch-1/th-1?msg=p-1', plus);
-  const same = parseMessageLink(plus, 'https://plus.example');
+  t.ok('組織のリンクは app.pleiad.dev + ?workspace= + ホストを持つ（開いている場所の住所は使わない）',
+    plus === APP + '/?workspace=tenant-a#pleiad/channels/host/cloud-1/channel/ch-1/th-1?msg=p-1', plus);
+  t.ok('PC 版（127.0.0.1）でも同じ形（その PC でしか開けない住所を写さない）',
+    messageLink({ sessionId: 's-1', uuid: 'u-1' }, pcLoc) === APP + '/?workspace=tenant-a#pleiad/chats/cloud-1/s-1?msg=u-1',
+    messageLink({ sessionId: 's-1', uuid: 'u-1' }, pcLoc));
+  configureMessageRefs({ local: () => true, workspace: () => 'tenant-a', linkHost: () => null });
+  t.ok('持ち主のホストが分からなければリンクにしない（開けないリンクを渡さない）', messageLink({ sessionId: 's-1', uuid: 'u-1' }, pcLoc) === null);
+  configureMessageRefs({ local: () => true, workspace: () => 'tenant-a', linkHost: () => 'cloud-1' });
+  const hosted = parseMessageLink(plus, pcLoc.origin);
+  t.ok('組織のリンクは、PC 版からでも今の組織ならここで読める（here）',
+    hosted?.here === true && hosted.workspace === 'tenant-a' && hosted.hostId === 'cloud-1' && hosted.elsewhere === false, JSON.stringify(hosted));
+  const same = parseMessageLink(plus, APP);
   t.ok('同じワークスペースのリンクはここで探す', same?.workspace === 'tenant-a' && same.here === true && same.elsewhere === false);
-  configureMessageRefs({ local: () => true, workspace: () => 'tenant-b' });
-  const away = parseMessageLink(plus, 'https://plus.example');
+  configureMessageRefs({ local: () => true, workspace: () => 'tenant-b', linkHost: () => 'cloud-1' });
+  const away = parseMessageLink(plus, APP);
   t.ok('違うワークスペースのリンクは elsewhere（そのワークスペースのページを開き直す）', away?.here === true && away.elsewhere === true);
   t.ok('ワークスペースが違えば鍵も違う（中身を取り違えない）', away.key !== parseMessageLink(thread, ORIGIN).key);
-  t.ok('?tenant= でも読む', parseMessageLink(plus.replace('workspace=', 'tenant='), 'https://plus.example')?.workspace === 'tenant-a');
+  t.ok('?tenant= でも読む', parseMessageLink(plus.replace('workspace=', 'tenant='), APP)?.workspace === 'tenant-a');
   const awayState = await resolveMessageRef(away).promise;
   t.ok('違うワークスペースのカードは「別のワークスペースの発言」の札（中身は引かない）', awayState.state === 'elsewhere', JSON.stringify(awayState));
 

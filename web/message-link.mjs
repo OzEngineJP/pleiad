@@ -3,6 +3,9 @@
 // - Plus は ?workspace=<ワークスペースの id> を住所に足す（開いたページがそのワークスペースで探す。web/transport.mjs の loadSession）
 import { frameHash, frameMessageTarget, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
 
+/** 組織のリンクを開く Plus の住所 */
+export const PLUS_APP_URL = 'https://app.pleiad.dev/';
+
 /** 短い住所に残す、発言の id の末尾の字数 */
 const ID_TAIL = 7;
 /** 1 つの発言に出す引用カードの数（本文のカードと入力欄の札で同じ） */
@@ -21,13 +24,14 @@ export const isLoopback = (hostname) => {
  * @param {{ origin: string, pathname: string }} loc
  * @param {string | null} [workspace] Plus のワークスペースの id
  */
-export function buildMessageLink(target, loc, workspace = null) {
-  const route = target?.sessionId ? { area: 'chats', path: [target.sessionId] }
-    : target?.channelId ? routeForNativeView({ channelId: target.channelId, threadId: target.threadId ?? null }, 'channels') : null;
+export function buildMessageLink(target, loc, workspace = null, { hostId = null } = {}) {
+  const route = target?.sessionId ? routeForNativeView({ sessionId: target.sessionId, ...(hostId ? { hostId } : {}) }, 'chats')
+    : target?.channelId ? routeForNativeView({ channelId: target.channelId, threadId: target.threadId ?? null, ...(hostId ? { hostId } : {}) }, 'channels') : null;
   if (!route?.path.length) return null;
   const id = target.uuid ?? target.postId ?? null;
   const search = workspace ? `?workspace=${encodeURIComponent(workspace)}` : '';
-  return `${loc.origin}${loc.pathname}${search}${frameHash(route)}${id ? `?msg=${encodeURIComponent(id)}` : ''}`;
+  const base = workspace ? PLUS_APP_URL : `${loc.origin}${loc.pathname}`;
+  return `${base}${search}${frameHash(route)}${id ? `?msg=${encodeURIComponent(id)}` : ''}`;
 }
 
 /** 今の Pleiad の中への相対のリンク（#pleiad/… と、Plus の ?workspace=…#pleiad/…）か */
@@ -62,15 +66,17 @@ export function readMessageLink(href) {
     return { ...base, pageId, blockId, key: `${scope}p/${pageId}`, place: `${scope}p/${pageId}`, tail: pageId, card: true };
   }
   const view = route && nativeViewForRoute(route);
-  if (!view || view.hostId || !(view.sessionId || view.channelId)) return null;
+  if (!view || !(view.sessionId || view.channelId)) return null;
   const msg = frameMessageTarget(url.hash);
   if (view.sessionId) {
-    return { ...base, sessionId: view.sessionId, uuid: msg, key: `${scope}s/${view.sessionId}/${msg ?? ''}`, place: `${scope}s/${view.sessionId}`,
+    return { ...base, sessionId: view.sessionId, ...(view.hostId ? { hostId: view.hostId } : {}), uuid: msg,
+      key: `${scope}s/${view.hostId ?? ''}/${view.sessionId}/${msg ?? ''}`, place: `${scope}s/${view.hostId ?? ''}/${view.sessionId}`,
       tail: msg ?? view.sessionId, card: Boolean(msg) };
   }
   const threadId = view.threadId ?? null;
-  return { ...base, channelId: view.channelId, threadId, postId: msg, key: `${scope}c/${view.channelId}/${threadId ?? ''}/${msg ?? ''}`,
-    place: `${scope}c/${view.channelId}/${threadId ?? ''}`, tail: msg ?? threadId ?? view.channelId, card: Boolean(msg || threadId) };
+  return { ...base, channelId: view.channelId, ...(view.hostId ? { hostId: view.hostId } : {}), threadId, postId: msg,
+    key: `${scope}c/${view.hostId ?? ''}/${view.channelId}/${threadId ?? ''}/${msg ?? ''}`,
+    place: `${scope}c/${view.hostId ?? ''}/${view.channelId}/${threadId ?? ''}`, tail: msg ?? threadId ?? view.channelId, card: Boolean(msg || threadId) };
 }
 
 /**

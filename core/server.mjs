@@ -14737,8 +14737,13 @@ wss.on("connection", (ws, req) => {
           const snap = plusSession.snapshot();
           const cloud = cloudBody ? cloudFromApi({ ...cloudBody, signedIn: Boolean(snap.signedIn), accountStatus: snap.account?.status ?? null }) : null;
           const rows = hosts.filter(host => host.hostId !== ownHostId && host.workspaces?.some(w => (w.shared === true || host.kind === 'cloud') && w.tenantId?.toLowerCase() === wanted))
-            .map(host => ({ id: host.hostId, name: host.name, kind: host.kind === 'cloud' ? 'cloud' : 'pc',
-              status: host.kind === 'cloud' ? host.status : host.online === false ? 'offline' : 'connecting', workspaces: host.workspaces }));
+            .map(host => {
+              const ownerName = [host.ownerName, host.ownerDisplayName, host.owner?.displayName, host.owner?.name]
+                .find(value => typeof value === 'string' && value.trim());
+              return { id: host.hostId, name: host.name, kind: host.kind === 'cloud' ? 'cloud' : 'pc',
+                status: host.kind === 'cloud' ? host.status : host.online === false ? 'offline' : 'connecting', workspaces: host.workspaces,
+                ...(ownerName ? { ownerName: ownerName.trim() } : {}) };
+            });
           // 組織のクラウド。一覧に無ければ cloud-host から足し、止まっていても行は出す（ID は動いているときだけ分かる）
           if (cloud?.visible && !rows.some(row => row.kind === 'cloud')) {
             rows.push({ id: cloud.relayHostId ?? `cloud:${wanted}`, name: '', kind: 'cloud',

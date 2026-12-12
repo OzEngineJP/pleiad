@@ -7,11 +7,12 @@ import { currentWorkspaceId, currentWorkspaceName, currentWorkspaceReady, onCurr
 /**
  * @param {object} o
  * @param {(command: string, args?: object) => Promise<any>} o.request 手元のサーバーへの問い合わせ
- * @param {() => boolean} o.enabled 手元がこの PC か（デスクトップ）。false なら読まない
+ * @param {() => boolean} o.enabled ホストを絞る画面か。false なら読まない
  * @param {() => void} o.onChange 値が変わったとき（入力欄の描き直し）
+ * @param {(workspaceId: string) => Promise<any> | any} [o.read] 値の読み方（既定は手元のサーバーの workspaceHosts。ブラウザー版は Plus のホストの一覧から組む）
  * @param {{ addEventListener?: Function }} [o.target] 出来事を受ける窓（試験で差し替える）
  */
-export function createWorkspaceHostGate({ request, enabled, onChange, target = globalThis.window }) {
+export function createWorkspaceHostGate({ request, enabled, onChange, read = null, target = globalThis.window }) {
   /** @type {import('./workspace-hosts.mjs').WorkspaceHosts & { id: string } | null} */
   let value = null;
   let seq = 0;
@@ -23,8 +24,8 @@ export function createWorkspaceHostGate({ request, enabled, onChange, target = g
       if (value !== null) { value = null; onChange(); }
       return;
     }
-    // request が同期で投げても（手元のサーバーにまだつないでいない等）、読めなかったのと同じに扱う（load の Promise を reject させない）
-    const answer = await Promise.resolve().then(() => request('workspaceHosts', {})).catch(() => null);
+    // request/read が同期で投げても（手元のサーバーにまだつないでいない等）、読めなかったのと同じに扱う（load の Promise を reject させない）
+    const answer = await Promise.resolve().then(() => read ? read(workspaceId) : request('workspaceHosts', {})).catch(() => null);
     if (mine !== seq) return;
     // 読めなかったとき・別のワークスペースの答えは使わない（画面では絞らず、サーバーが送るときに確かめる）
     const same = typeof answer?.workspaceId === 'string' && answer.workspaceId.toLowerCase() === workspaceId.toLowerCase();

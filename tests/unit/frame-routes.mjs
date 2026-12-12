@@ -41,4 +41,19 @@ export default function (t) {
   t.ok('設定の左の「使用量」の古い住所は、設定 › エージェントの使用量へ読み替える',
     isDeepStrictEqual(readFrameRoute('#pleiad/settings/usage'), { area: 'settings', path: ['setup', 'usage'] }));
   t.ok('読み替えた先の住所はそのまま読める', isDeepStrictEqual(readFrameRoute('#pleiad/settings/setup/usage'), { area: 'settings', path: ['setup', 'usage'] }));
+  // 組織のリンクは持ち主のホストを住所に持つ（会話もチャンネルも同じ形）
+  for (const [address, tab, hash] of [
+    [{ hostId: 'cloud-1', sessionId: 's-1' }, 'chats', '#pleiad/chats/cloud-1/s-1'],
+    [{ hostId: 'cloud-1', channelId: 'ch-1' }, 'channels', '#pleiad/channels/host/cloud-1/channel/ch-1'],
+    [{ hostId: 'cloud-1', channelId: 'ch-1', threadId: 'th-1' }, 'channels', '#pleiad/channels/host/cloud-1/channel/ch-1/th-1'],
+    [{ hostId: 'local', sessionId: 's-1' }, 'chats', '#pleiad/chats/s-1'],
+    [{ hostId: 'local', channelId: 'ch-1' }, 'channels', '#pleiad/channels/channel/ch-1'],
+  ]) {
+    const { hostId, ...rest } = address;
+    const expected = hostId === 'local' ? rest : address;
+    t.ok(`ホスト付きの住所を作り、読み戻せる: ${hash}`, frameHash(routeForNativeView(address, tab)) === hash
+      && isDeepStrictEqual(nativeViewForRoute(readFrameRoute(hash)), expected), frameHash(routeForNativeView(address, tab)));
+  }
+  t.ok('ホスト付きのチャンネルの住所で、チャンネルが欠けていれば読まない',
+    nativeViewForRoute(readFrameRoute('#pleiad/channels/host/cloud-1')) === null && nativeViewForRoute(readFrameRoute('#pleiad/channels/host/cloud-1/bot/b-1')) === null);
 }

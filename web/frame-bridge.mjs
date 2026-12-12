@@ -6,6 +6,7 @@ import { adoptOpenSidebar, paintOpenSidebar } from './open-sidebar-mark.mjs';
 import { shortcutLabel } from './keyboard.mjs';
 import { currentFrameRoute, frameHash, frameMessageTarget, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
 import { readLegacyFrameRoute } from './view-address.mjs';
+import { enterWorkspace } from './current-workspace.mjs';
 import { plusSettingsDestination } from './plus-settings-destination.mjs';
 import { externalUrl, plusEntryCategory, plusSectionEntryId } from './plus-settings-contract.mjs';
 import { signOutPlus } from './plus-account.mjs';
@@ -425,6 +426,15 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   });
   const goBack = () => { if (navHistory.canBack()) { history.back(); return true; } return false; };
   const goForward = () => { if (navHistory.canForward()) { history.forward(); return true; } return false; };
+  // PC 版へ渡された組織のリンク（pleiad://open?workspace=…&hash=…）。組織へ切り替えてから、その画面を開く
+  window.addEventListener('pleiad:open-link', event => {
+    const { workspace, hash } = event?.detail ?? {};
+    if (typeof hash !== 'string' || !readFrameRoute(hash)) return;
+    void (async () => {
+      if (workspace) await enterWorkspace(workspace);
+      await navigate(readFrameRoute(hash));
+    })().catch(console.error);
+  });
   window.addEventListener('pleiad:frame-nav', event => {
     if (event?.detail === 'back') goBack();
     else if (event?.detail === 'forward') goForward();

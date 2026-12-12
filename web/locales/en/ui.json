@@ -3142,6 +3142,7 @@
     "groupMore": "Actions for status \"{{status}}\""
   },
   "app": {
+    "pcHandoff": {"title":"Opening in the PC app","browser":"Open in browser"},
     "nav": {"group":"Navigation","back":"Back","forward":"Forward","history":"History","backTitle":"Back (Alt+←)","forwardTitle":"Forward (Alt+→)","today":"Today","yesterday":"Yesterday","now":"Now","minutes":"{{count}} min ago","hours":"{{count}} hr ago","days":"{{count}} days ago","kind":{"chat":"Chat","channel":"Channel","thread":"Thread","page":"Page","settings":"Settings","area":"Screen"}},
     "frame": {
       "avatar": {
@@ -3753,9 +3754,6 @@
       "childLoadFailed": "Could not load child host permissions. Open this menu again to retry",
       "childSaveFailed": "Could not save child host permissions",
       "chooseHost": "Choose a host",
-      "workspaceTip": "{{workspace}} conversations can run only on hosts connected to {{workspace}}",
-      "connect": "Connect",
-      "connectAria": "Connect {{name}} to {{workspace}}",
       "cloudName": "{{workspace}} cloud",
       "status": {
         "ready": "Online",

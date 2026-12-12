@@ -59,7 +59,8 @@ const PEEK_BOXES = new Set(['listItem', 'blockquote', 'pageToggle', 'pageCallout
 const ports = {
   /** @type {null | ((op: string, args?: object) => Promise<any>)} */ invoke: null,
   /** @type {null | ((address: object) => void)} */ navigate: null,
-  /** @type {(target: object) => boolean} 発言が手元の Pleiad のものか（ほかの PC の会話・チャンネルはリンクにしない） */ local: () => true,
+  /** @type {(target: object) => boolean} 発言が手元の Pleiad のものか */ local: () => true,
+  /** @type {(target: object) => string | null} リンクに載せるホストの実 ID（組織のリンク） */ linkHost: () => null,
   /** @type {(sessionId: string) => string | null} */ sessionTitle: () => null,
   /** @type {(backend: string) => string | null} */ agentName: () => null,
   /** @type {() => string | null} ログインしている Plus の uid（チャンネルの人を読まないときの「あなた」。web/channels/post.mjs の getSelfPerson().uid と同じ） */
@@ -97,8 +98,11 @@ export function configureMessageRefs(next) {
  * @param {{ sessionId: string, uuid?: string|null } | { channelId: string, threadId?: string|null, postId?: string|null }} target
  */
 export function messageLink(target, loc = globalThis.location) {
-  if (!loc || !ports.local(target)) return null;
-  return buildMessageLink(target, loc, ports.workspace());
+  const workspace = ports.workspace();
+  if (!loc || (!ports.local(target) && !workspace)) return null;
+  const hostId = workspace ? ports.linkHost(target) : null;
+  if (workspace && !hostId) return null;
+  return buildMessageLink(target, loc, workspace, { hostId });
 }
 
 /** リンクをコピーして知らせる。リンクにできなければ false */
@@ -123,11 +127,16 @@ export function parseMessageLink(href, origin = globalThis.location?.origin) {
   if (how === 'loopback') {
     try { loose = new URL(origin).port !== ref.port; } catch { loose = true; }
   }
-  const current = how ? ports.workspace() : null;
-  const elsewhere = Boolean(how && ref.workspace && current && ref.workspace.toLowerCase() !== current.toLowerCase());
+  const current = ports.workspace();
+  // 組織のリンクは Plus の住所（app.pleiad.dev）。PC 版の中で押したときも、同じ組織ならその場で開く
+  const plusHere = !how && ref.hostname === 'app.pleiad.dev' && ref.workspace && current
+    && ref.workspace.toLowerCase() === current.toLowerCase();
+  if (plusHere) ref.origin = origin;
+  const here = Boolean(how || plusHere);
+  const elsewhere = Boolean(here && ref.workspace && current && ref.workspace.toLowerCase() !== current.toLowerCase());
   // 別の Pleiad・番号の違うループバックは、同じ id でも手元の発言と取り違えないよう、鍵に住所を足す
   const scope = !how ? `${ref.origin}|` : loose ? `${ref.host}|` : '';
-  const parsed = { ...ref, key: scope + ref.key, place: scope + ref.place, here: Boolean(how), loose, elsewhere };
+  const parsed = { ...ref, key: scope + ref.key, place: scope + ref.place, here, loose, elsewhere };
   // ほかの PC の会話・チャンネルの中の「この PC のページ」（ワークスペースの無いページのリンク）は、その PC のページ。
   // その PC から読み（via）、同じ id のこの PC のページと取り違えないよう、鍵にホストを足す
   if (parsed.pageId && parsed.here && !parsed.workspace) {
@@ -154,8 +163,9 @@ export function openMessageRef(ref, from = null) {
     return true;
   }
   if (!ports.navigate) return false;
-  if (ref.sessionId) ports.navigate({ sessionId: ref.sessionId, ...(ref.uuid ? { uuid: ref.uuid } : {}) });
-  else ports.navigate({ channelId: ref.channelId, ...(ref.threadId ? { threadId: ref.threadId } : {}), ...(ref.postId ? { postId: ref.postId } : {}) });
+  const host = ref.hostId ? { hostId: ref.hostId } : {};
+  if (ref.sessionId) ports.navigate({ sessionId: ref.sessionId, ...(ref.uuid ? { uuid: ref.uuid } : {}), ...host });
+  else ports.navigate({ channelId: ref.channelId, ...(ref.threadId ? { threadId: ref.threadId } : {}), ...(ref.postId ? { postId: ref.postId } : {}), ...host });
   return true;
 }
 
