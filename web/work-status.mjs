@@ -132,6 +132,7 @@ export function createClientWorkStatus(dependencies) {
   function applyRunning(work) {
     const previous = dependencies.state.work.turns ?? [];
     dependencies.state.work = work ?? { count: 0, turns: [], subagents: [], background: [] };
+    dependencies.hostsChanged?.();
     dependencies.worktreeTurnsChanged(previous, dependencies.state.work.turns ?? []);
     dependencies.taskIndex.update(dependencies.state.work.tasks);
     const running = new Set((dependencies.state.work.turns ?? []).map((t) => t.sessionId).filter(Boolean));

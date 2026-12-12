@@ -188,6 +188,7 @@ export function wireConversation() {
     get scheduleRefresh() { return app.scheduleRefresh; },
     get sessionTodo() { return app.sessionTodo; },
     get state() { return app.state; },
+    hostsChanged: () => app.channelsUi?.hostsChanged?.(),
     syncRunState: app.syncRunState,
     get syncWorkEntry() { return app.syncWorkEntry; },
     get taskIndex() { return app.taskIndex; },
