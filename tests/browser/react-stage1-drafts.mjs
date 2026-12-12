@@ -8,6 +8,9 @@ try {
   const b = await makeRoot(rig, 'echo:second history');
   await rig.client.cmd('saveDraft', { sessionId: a, text: 'old draft from host', attached: [], version: 2 });
   const { page } = rig;
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  let settingsFailures = 0;
+  let retryId, savedSettings;
   const held = new Map();
   let rejectNextFirstHistory = false;
   await page.routeWebSocket(/\/ws(?:\?|$)/, socket => {
@@ -15,6 +18,13 @@ try {
     const requests = new Map();
     socket.onMessage(raw => {
       const message = JSON.parse(raw);
+      if (message.command === 'setTurnSettings') {
+        if (settingsFailures > 0) {
+          settingsFailures--;
+          return host.send(JSON.stringify({ ...message, args: { ...message.args, sessionId: 'missing' } }));
+        }
+        retryId = message.id;
+      }
       if (message.command === 'loadSession') {
         requests.set(message.id, message.args.sessionId);
         if (rejectNextFirstHistory && message.args.sessionId === a) {
@@ -27,6 +37,7 @@ try {
     });
     host.onMessage(raw => {
       const response = JSON.parse(raw);
+      if (response.kind === 'response' && response.id === retryId) savedSettings = response.ok;
       const id = requests.get(response.id);
       if (response.kind !== 'response' || !id) return socket.send(raw);
       requests.delete(response.id);
@@ -82,8 +93,37 @@ try {
     }
     assert.equal(saved, expected, 'draft was saved to its original conversation');
   }
+  const chip = page.locator('#modelChip');
+  const pop = page.locator('#modelPop');
+  const nav = pop.locator('[data-key="nav:model"]');
+  const focused = locator => locator.evaluate(element => document.activeElement === element);
+
+  await chip.click();
+  await nav.click();
+  await pop.locator('[data-key="model:fast"]').waitFor();
+  await page.keyboard.press('Escape');
+  assert(await nav.isVisible(), 'Escape returns to the first level');
+  assert(await focused(nav), 'focus returns to the model row');
+  await page.keyboard.press('Escape');
+  await pop.waitFor({ state: 'hidden', timeout: 3000 });
+
+  // Fail the change and the first retry. Let the second retry succeed immediately.
+  settingsFailures = 2;
+  await chip.click();
+  await nav.click();
+  await pop.locator('[data-key="model:fast"]').click();
+  const note = page.locator('#composerNote');
+  const retry = note.getByRole('button', { name: '再試行' });
+  const firstRetry = await retry.elementHandle();
+  await retry.click();
+  await page.waitForFunction(button => !button.isConnected, firstRetry, { timeout: 3000 });
+  await waitUntil(() => focused(retry), 'retry focused after another failure', 3000);
+  await retry.click();
+  await waitUntil(() => savedSettings, 'host saved the settings', 3000);
+  await note.waitFor({ state: 'hidden', timeout: 3000 });
+  await waitUntil(() => focused(prompt), 'prompt focused after successful retry', 3000);
   assert.deepEqual(rig.pageErrors, []);
-  console.log('Draft ownership and loading UI passed');
+  console.log('Draft ownership, loading UI and composer focus passed');
 } finally {
   await rig.close();
 }

@@ -366,13 +366,29 @@ function AgentCardChip({ target: d }: { target: Loose }) {
 export function mountAgentCard(createRoot: typeof import('react-dom/client').createRoot, chip: HTMLElement, pop: HTMLElement, initial: Loose) {
   const chipRoot = createRoot(chip), popRoot = createRoot(pop);
   const state: CardState = { target: initial.target ?? {}, on: initial.on ?? {}, hide: initial.hide ?? (() => {}), view: 'top', q: '' };
-  const renderPop = () => flushSync(() => popRoot.render(<AgentCardPop state={state} render={renderPop} />));
+  let renderedView: View = 'top';
+  const renderPop = () => {
+    flushSync(() => popRoot.render(<AgentCardPop state={state} render={renderPop} />));
+    if (renderedView !== state.view && state.view !== 'top') {
+      initial.focusView?.(pop);
+      if (!pop.contains(document.activeElement)) pop.querySelector<HTMLElement>('[data-key="back"]')?.focus();
+    }
+    renderedView = state.view;
+  };
   const renderChip = () => flushSync(() => chipRoot.render(<AgentCardChip target={state.target} />));
   renderChip(); renderPop();
   return {
     paint(target: Loose) { state.target = target; renderChip(); if (!pop.hidden) renderPop(); },
     render: renderPop,
     reset() { state.view = 'top'; state.q = ''; },
+    back() {
+      if (state.view === 'top') return false;
+      const view = state.view;
+      this.reset();
+      renderPop();
+      pop.querySelector<HTMLElement>(`[data-key="nav:${view}"]`)?.focus({ preventScroll: true });
+      return true;
+    },
     dispose() { chipRoot.unmount(); popRoot.unmount(); },
   };
 }
