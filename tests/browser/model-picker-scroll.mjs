@@ -50,7 +50,15 @@ const popState = page => page.evaluate(() => {
     focusKey: pop.contains(a) ? a.dataset?.key ?? null : null,
     focusVisible: (() => { if (!pop.contains(a)) return null; const p = pop.getBoundingClientRect(), r = a.getBoundingClientRect(); return r.top >= p.top - 1 && r.bottom <= p.bottom + 1; })() };
 });
-// React は面の要素を再利用する。別の接続で更新を頼み、画面側に通知が届いて描画が落ち着くまで待つ。
+// React は面の要素を再利用する。別の接続で更新を頼み、通知が届いたあと、
+// 今回の使用量が画面の DOM に出る（ヘッダーの % か使用量の帯の幅）まで待つ。
+async function waitUsageVisible(page, used) {
+  await page.waitForFunction(value => {
+    const text = document.body?.textContent ?? '';
+    const html = document.body?.innerHTML ?? '';
+    return text.includes(`${value}%`) || html.includes(`width: ${value}%`) || html.includes(`width:${value}%`);
+  }, used, { timeout: 10000 });
+}
 async function repaintByUsage(page, used) {
   writeQuota(used);
   await Promise.all([
@@ -60,7 +68,7 @@ async function repaintByUsage(page, used) {
     }),
     ws.cmd('invoke', { op: 'delegation.usageRefresh', args: { backend: 'fake' } }),
   ]);
-  await page.waitForTimeout(1500);
+  await waitUsageVisible(page, used);
 }
 
 async function session({ viewport, mobile }) {

@@ -130,15 +130,25 @@ export default async function (t) {
       const marks = new Map(conns.map(c => [c, c.mark()]));
       await call(runner, 'channels.post', { channelId: dev.id, threadId: root.id, text });
       await Promise.all(conns.map(c => endOf(c, s, marks.get(c))));
-      const phases = c => c.since(marks.get(c)).filter(e => e.sessionId === s && e.type === type).map(e => e.phase);
-      const received = { runner: phases(runner), sub: phases(sub), other: phases(other), phone: phases(phone) };
+      const events = c => c.since(marks.get(c)).filter(e => e.sessionId === s && e.type === type);
+      const received = { runner: events(runner), sub: events(sub), other: events(other), phone: events(phone) };
+      const phases = c => received[c].map(e => e.phase);
       // 作り直しでは使用量の見積もりが実測値に替わると完了が再送される。全件を受ける接続と比べる。
-      const detail = JSON.stringify(received);
-      t.ok(type + ' の開始と完了が発生する', received.runner[0] === 'start' && received.runner.includes('complete'), detail);
+      const detail = JSON.stringify(Object.fromEntries(Object.entries(received).map(([k, v]) => [k, v.map(e => ({ ...e, summary: undefined }))])));
+      t.ok(type + ' の開始と完了が発生する', phases('runner')[0] === 'start' && phases('runner').includes('complete'), detail);
       t.ok(type + ' の開始と完了が対象スレッドの接続に届く',
-        received.sub.length > 0 && received.sub.join() === received.runner.join(), detail);
+        received.sub.length > 0 && phases('sub').join() === phases('runner').join(), detail);
       t.ok(type + ' は別のスレッドや通常の会話だけの接続に届かない',
         !received.other.length && !received.phone.length, detail);
+      if (type === 'contextRebuild') {
+        const completes = received.sub.filter(e => e.phase === 'complete');
+        const estimated = completes.find(e => e.afterEstimated === true);
+        const measured = completes.find(e => e.id === estimated?.id && e.afterEstimated === undefined && Number.isFinite(e.afterTokens));
+        const contextWindow = runner.since(marks.get(runner)).find(e => e.sessionId === s && e.type === 'contextWindow' && Number.isFinite(e.usedTokens));
+        t.ok('作り直しの完了通知は、見積もりのあとに同じ ID の実測値を再送する',
+          Boolean(estimated) && Boolean(measured) && measured.afterTokens === contextWindow?.usedTokens,
+          JSON.stringify({ completes, contextWindow }));
+      }
     }
     await call(runner, 'settings.set', { key: 'contextRebuild', value: true });
     await checkContext('contextRebuild', 'echo:組み立て直した後の返事');

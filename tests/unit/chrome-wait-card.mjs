@@ -2,6 +2,7 @@ import { createHistoryApprovals } from '../../web/history-approvals.mjs';
 import { createHistoryApprovalCards } from '../../web/history-approval-cards.mjs';
 import { flushSync, historyBodies, withReactHistory } from '../lib/history-react.mjs';
 import { chromeSettledLine, waitedMinutes, waitState } from '../../web/chrome-wait-card.mjs';
+import ui from '../../web/locales/ja/ui.json' with { type: 'json' };
 import { chromeWaitView } from '../lib/legacy-chrome-wait-card.mjs';
 
 export const name = 'chrome-wait-card';
@@ -13,21 +14,9 @@ const el = (tag, cls = null, value = '') => {
     append(...children) { this.children.push(...children); }, replaceChildren(...children) { this.children = children; },
     setAttribute(k, v) { attrs[k] = v; }, getAttribute(k) { return attrs[k] ?? null; }, removeAttribute(k) { delete attrs[k]; } };
 };
-const words = {
-  'chat.chromeWait.skip': 'Chrome を使わずに続けてもらう', 'chat.chromeWait.skipSending': '伝えています…', 'chat.chromeWait.skipFailed': '伝えられませんでした · {{error}}',
-  'chat.chromeWait.waited': '待って {{minutes}} 分', 'chat.chromeWait.waitedNow': '待っています', 'chat.chromeWait.join': ' · ',
-  'chat.chromeWait.setup.lead': '{{host}} の Chrome で、リモート デバッグをオンにしてください',
-  'chat.chromeWait.setup.step1': '{{host}} の Chrome のアドレス欄で {{address}} を開く',
-  'chat.chromeWait.setup.step2': '「Allow remote debugging」をオンにする', 'chat.chromeWait.setup.auto': 'オンになると自動で進みます',
-  'chat.chromeWait.permission.lead': '{{host}} の画面に Chrome の確認が出ています。「許可する」を押してください',
-  'chat.chromeWait.denied.lead': '{{host}} の Chrome で接続が断られました', 'chat.chromeWait.denied.note': 'つなぐなら、{{host}} の Pleiad のカードで「もう一度」を押してください',
-  'chat.chromeWait.asked.lead': '{{host}} の Chrome で操作してください（{{reason}}）', 'chat.chromeWait.operating.lead': '{{host}} で操作しています',
-  'chat.chromeWait.offline': '{{host}} がオフラインです',
-  'chat.chromeWait.done.connected': '{{host}} の Chrome につながりました', 'chat.chromeWait.done.resumed': '{{host}} での操作が済みました',
-  'chat.chromeWait.done.skipped': 'Chrome を使わずに続けてもらいました', 'chat.chromeWait.done.declined': '{{host}} で断りました', 'chat.chromeWait.done.aborted': '子が待つのをやめました',
-  'chat.browserHandoff.reason.login': 'ログイン', 'chat.browserHandoff.reason.other': 'その他',
-};
-const t = (key, vars = {}) => (words[key] ?? key).replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? '');
+
+const dict = key => key.split('.').reduce((v, k) => v?.[k], ui) ?? key;
+const t = (key, vars = {}) => dict(key).replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? '');
 // 依頼の文は renderMarkdown の HTML を innerHTML に入れる（偽の el は DOM を持たないので、タグを除いた字で読む）
 const flat = node => (typeof node === 'string' ? node : [node.textContent, node.innerHTML?.replace(/<[^>]+>/g, '') ?? '', ...(node.children ?? []).map(flat)].join(''));
 const bodyText = view => view.body.children.map(flat).join('\n');

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 const dictionaries = JSON.parse(fs.readFileSync(0, 'utf8'));
 const requested = [];
 globalThis.fetch = async url => {
-  const key = url.pathname.slice(url.pathname.indexOf('/locales/'));
+  const key = url.pathname;
   requested.push(key);
   return { ok: Object.hasOwn(dictionaries, key), json: async () => dictionaries[key] };
 };

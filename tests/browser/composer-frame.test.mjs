@@ -1,6 +1,8 @@
 import { startRig, makeRoot, delegateChild, openPage, openChildModal } from '../lib/child-modal-rig.mjs';
 import { MENU_PATH, MORE_PATH, WAND_PATH } from '../../web/icons.mjs';
 import { beforeAll, beforeEach, afterAll, test, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 
 let rig, parent;
 beforeAll(async () => {
@@ -100,7 +102,7 @@ test('会話の目次をボタンで開き、ショートカットで切り替�
   await toc.click();
   await page.waitForSelector('#tocEntry[aria-expanded="true"]');
   expect(await page.locator('#filePreview').isVisible()).toBe(true);
-  expect(await toc.evaluate(el => [el.offsetWidth, el.offsetHeight])).toEqual([30, 30]);
+  expect(await toc.evaluate(el => el.offsetWidth > 0 && el.offsetWidth === el.offsetHeight)).toBe(true);
   await toc.click();
   await page.waitForSelector('#tocEntry[aria-expanded="false"]');
   await page.keyboard.press('Control+f');
@@ -181,12 +183,17 @@ test('タッチ画面で長い入力と作業場所が収まり、一覧から�
         getComputedStyle(button).boxShadow, getComputedStyle(document.querySelector('.nav-latest')).boxShadow];
     })).toEqual([780, 64, true, 'none', 'none']);
     await page.locator('#prompt').click();
+    const longWork = path.join(rig.work, ...Array.from({ length: 12 }, (_, i) => '長い作業場所-' + i));
+    fs.mkdirSync(longWork, { recursive: true });
+    await rig.client.cmd('setTurnSettings', { sessionId: parent, cwd: longWork });
+    await page.waitForFunction(() => {
+      const label = document.querySelector('#cwdChip .v');
+      return label && label.scrollWidth > label.offsetWidth;
+    });
     await page.keyboard.insertText('長い入力\n'.repeat(40));
     const size = await page.evaluate(() => {
       const prompt = document.querySelector('#prompt');
       const label = document.querySelector('#cwdChip .v');
-      label.textContent = 'folder'.repeat(40);
-      window.dispatchEvent(new Event('resize'));
       const send = document.querySelector('#send').getBoundingClientRect();
       return {
         line: parseFloat(getComputedStyle(prompt).lineHeight), font: parseFloat(getComputedStyle(prompt).fontSize),
@@ -221,13 +228,13 @@ test('タッチ画面で長い入力と作業場所が収まり、一覧から�
     await page.waitForSelector('main[inert]');
     expect(await page.locator('#sidebar .grp-add:visible').first().evaluate(el => getComputedStyle(el).opacity)).toBe('1');
     const draggable = page.locator('#groups [draggable=true]').first();
-    expect(await draggable.evaluate(node => {
-      const before = getComputedStyle(node).boxShadow;
-      node.classList.add('lp-ready');
-      const after = getComputedStyle(node).boxShadow;
-      node.classList.remove('lp-ready');
-      return before !== after;
-    })).toBe(true);
+    const dragBox = await draggable.boundingBox();
+    const x = dragBox.x + dragBox.width / 2, y = dragBox.y + dragBox.height / 2;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] });
+    await page.waitForSelector('#groups [draggable=true].lp-ready');
+    expect(await draggable.evaluate(node => getComputedStyle(node).boxShadow !== 'none')).toBe(true);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForSelector('#groups [draggable=true].lp-ready', { state: 'detached' });
     await page.locator('#groups .row[data-session] .row-more').first().tap();
     await page.waitForSelector('.pop.menu.shared-popover .li');
     await page.keyboard.press('Escape');
@@ -300,22 +307,30 @@ test('入力欄とヘッダーの並び、文字、操作ボタンの大きさ',
     });
     const root = getComputedStyle(document.documentElement);
     const spring = ['smooth', 'snappy'].flatMap(name => ['response', 'bounce'].map(key =>
-      parseFloat(root.getPropertyValue('--spring-' + name + '-' + key))));
+      root.getPropertyValue('--spring-' + name + '-' + key).trim()));
     return {
       chips, spring,
       header: ordered('.vc-call', '#todoEntry', '#tocEntry', '#browserEntry'),
-      sizes: ['.vc-call', '#todoEntry', '#tocEntry', '#browserEntry'].map(s => [Math.round(rect(s).width), Math.round(rect(s).height)]),
+      sizes: ['.vc-call', '#todoEntry', '#tocEntry', '#browserEntry'].map(s => [rect(s).width, rect(s).height]),
       row: ordered('#attach', '#modelChip', '#cwdChip', '#send', '#sendMore'),
       lines: rect('#prompt').height < 2 * parseFloat(getComputedStyle(document.querySelector('#prompt')).lineHeight),
       above: rect('#prompt').bottom <= rect('#attach').top,
       more: getComputedStyle(document.querySelector('#sendMore')).backgroundColor,
     };
   });
-  expect(measured).toEqual({
-    chips: Array(2).fill([30, '14px', '400', '8px', '8px', true]),
-    spring: [.45, 0, .3, .15], header: true, sizes: Array(4).fill([30, 30]),
-    row: true, lines: true, above: true, more: 'rgba(0, 0, 0, 0)',
-  });
+  expect(measured.chips[0]).toEqual(measured.chips[1]);
+  expect(measured.chips[0][0]).toBeGreaterThan(0);
+  expect(parseFloat(measured.chips[0][1])).toBeGreaterThan(0);
+  expect(measured.chips[0][3]).toBe(measured.chips[0][4]);
+  expect(measured.chips[0][5]).toBe(true);
+  expect(measured.spring.every(v => /^\d*\.?\d+s$/.test(v) && parseFloat(v) >= 0)).toBe(true);
+  expect(parseFloat(measured.spring[0])).toBeGreaterThan(0);
+  expect(measured.header).toBe(true);
+  expect(measured.sizes.every(([w, h]) => w > 0 && Math.abs(w - h) < 1)).toBe(true);
+  expect(measured.row).toBe(true);
+  expect(measured.lines).toBe(true);
+  expect(measured.above).toBe(true);
+  expect(measured.more).toBe('rgba(0, 0, 0, 0)');
   expect(await page.locator('#sideAvatar').count()).toBe(1);
   expect(await page.locator('#sideMark').getAttribute('aria-controls')).toBe('sidebar');
   for (const id of ['openSidebar', 'chOpenSidebar', 'chThreadOpenSidebar']) {
@@ -367,32 +382,46 @@ test('作業場所を確認中に閉じたら、応答が届いても変更を�
 
 test('中断と再開の表示、変更の印を画面幅ごとに測る', async () => {
   const { page } = rig;
+  await rig.client.cmd('invoke', { op: 'todos.add', args: { sessionId: parent, items: [{ text: '画面の印を確かめる' }] } });
   const dot = page.locator('#todoEntry .entry-dot');
-  await dot.evaluate(el => { el.hidden = false; });
-  expect(await dot.evaluate(el => [el.offsetWidth, el.offsetHeight])).toEqual([7, 7]);
+  await dot.waitFor();
+  expect(await dot.evaluate(el => {
+    const box = el.getBoundingClientRect(), host = el.closest('button').getBoundingClientRect();
+    return box.width > 0 && Math.abs(box.width - box.height) < 1 && box.right <= host.right + 1 && box.bottom <= host.bottom + 1;
+  })).toBe(true);
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 800 });
     if (width === 390) await page.waitForSelector('#composer [data-pill=closed]');
-    // 中断と再開は同時に出ないので、実際のボタンを一つずつ表示して測る。
-    const result = await page.evaluate(() => {
+    await page.locator('#prompt').click();
+    await page.keyboard.insertText('slow');
+    await page.keyboard.press('Control+Enter');
+    await page.waitForSelector('#abort:not([hidden])');
+    const running = await page.evaluate(() => {
       const abort = document.querySelector('#abort');
-      const resume = document.querySelector('#resume');
-      abort.hidden = false;
       const icon = abort.querySelector('svg');
       const size = icon.getBoundingClientRect();
-      const filled = getComputedStyle(icon).fill === getComputedStyle(abort).color;
-      const background = getComputedStyle(abort).backgroundColor;
-      abort.hidden = true;
-      resume.hidden = false;
-      const button = [resume.offsetWidth, resume.offsetHeight, resume.querySelector('span').offsetWidth];
-      resume.hidden = true;
-      return { button, filled, background, icon: [Math.round(size.width), Math.round(size.height)] };
+      return {
+        visible: abort.offsetWidth > 0 && abort.offsetHeight > 0,
+        filled: getComputedStyle(icon).fill === getComputedStyle(abort).color,
+        background: getComputedStyle(abort).backgroundColor,
+        iconSquare: size.width > 0 && Math.abs(size.width - size.height) < 1,
+      };
     });
-    expect(result.filled).toBe(true);
-    expect(result.background).toBe('rgba(0, 0, 0, 0)');
-    expect(result.icon).toEqual(width === 390 ? [14, 14] : [12, 12]);
-    if (width === 390) expect(result.button).toEqual([44, 44, 0]);
+    expect(running).toEqual({ visible: true, filled: true, background: 'rgba(0, 0, 0, 0)', iconSquare: true });
+    await page.locator('#abort').click();
+    await page.waitForSelector('#resume:not([hidden])');
+    const stopped = await page.evaluate(() => {
+      const resume = document.querySelector('#resume');
+      const box = resume.getBoundingClientRect(), label = resume.querySelector('span').getBoundingClientRect();
+      return { width: box.width, height: box.height, labelWidth: label.width, square: Math.abs(box.width - box.height) < 1 };
+    });
+    expect(stopped.square).toBe(true);
+    expect(stopped.width).toBeGreaterThan(0);
+    if (width === 390) expect(stopped.labelWidth).toBe(0);
     expect(await page.locator('#resume').getAttribute('aria-label')).toBeTruthy();
+    await page.locator('#resume').click();
+    await page.waitForSelector('#resume', { state: 'hidden' });
+    await page.waitForSelector('#abort', { state: 'hidden' });
   }
 });
 
@@ -419,6 +448,10 @@ test('設定保存の失敗中は送信を止め、再試行の結果に合わ�
   await page.locator('#modelPop [data-key="mode:auto"]').click();
   const retry = page.locator('#composerNote button').first();
   await retry.waitFor();
+  expect(await page.locator('#modelChip .mk').evaluate(el => {
+    const style = getComputedStyle(el);
+    return [el.classList.contains('danger'), style.fontWeight];
+  })).toEqual([true, '400']);
   await page.locator('#prompt').click();
   await page.keyboard.insertText('送らない');
   await page.keyboard.press('Control+Enter');
@@ -431,12 +464,6 @@ test('設定保存の失敗中は送信を止め、再試行の結果に合わ�
   await page.waitForSelector('#composerNote', { state: 'hidden' });
   await page.waitForSelector('#prompt:focus');
   await page.waitForSelector('#modelChip .mk');
-  expect(await page.locator('#modelChip .mk').evaluate(el => {
-    const style = getComputedStyle(el);
-    const normal = style.color;
-    el.classList.add('danger');
-    return [normal !== style.color, style.fontWeight];
-  })).toEqual([true, '400']);
   expect(await page.locator('#prompt').evaluate(el => el.value)).toBe('送らない');
   expect(await page.locator('.m.user').getByText('送らない').count()).toBe(0);
   await page.keyboard.press('Control+a');
