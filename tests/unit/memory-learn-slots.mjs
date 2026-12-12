@@ -246,14 +246,23 @@ export default async function (t) {
     await learner.runIfDue();
     t.ok('再起動しても現行版の停止は解除しない', learner.isHalted());
     learner.close();
-    const handle = openData(dir);
-    try {
-      const table = memoryStateTable(handle.db);
-      const { at, gen, message } = table.loadAll().meta.status.halted;
-      table.save([['meta', 'status', { halted: { at, gen, message } }]]);
-    } finally {
-      handle.release();
-    }
+    const saveLegacy = (message, gen) => {
+      const handle = openData(dir);
+      try {
+        const table = memoryStateTable(handle.db);
+        gen ??= table.loadAll().meta.status.halted.gen;
+        table.save([['meta', 'status', { halted: { at: haltedAt, gen, message } }]]);
+        return gen;
+      } finally {
+        handle.release();
+      }
+    };
+    const gen = saveLegacy('Claude usage limit reached');
+    await learner.start();
+    await learner.runIfDue();
+    t.ok('旧版の Claude の上限停止も自動で解除する', !learner.isHalted());
+    learner.close();
+    saveLegacy(CODEX_LIMIT_TEXT, gen);
     await learner.start();
     const sameNight = await learner.runIfDue();
     status = await learner.status();

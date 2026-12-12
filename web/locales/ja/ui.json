@@ -373,6 +373,7 @@
       },
       "status": {
         "organizeFailed": "記憶を整理できませんでした。",
+        "limitWait": "使用量の上限で {{groups}} 組の整理を待っています。次の再試行は {{at}} です。",
         "billingSkipped": "Plus の利用枠・ワークスペースの都合で、整理を飛ばしています。",
         "billingSkippedOld": "古い発言は整理されないことがあります。"
       },

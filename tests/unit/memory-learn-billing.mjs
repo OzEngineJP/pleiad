@@ -173,11 +173,11 @@ export default async function (t) {
     billingStopNeedsPlusMark,
     async function groupLimit(t) {
       const calls = [];
-      let at = Date.now();
-      const reset = at + DAY;
+      let at = new Date(Date.now() + DAY).setHours(12, 0, 0, 0);
+      const reset = at + 60 * 60_000;
       const internalCall = refusingCall(calls, billing => billing?.tenantId === W_ORG && at < reset,
         () => Object.assign(new Error('limit'), { backendLimit: { resetsAt: reset } }));
-      await withLearner(orgAndPersonalRows(), { now: () => at, internalCall }, async ({ learner, channels }) => {
+      await withLearner(orgAndPersonalRows(), { now: () => at, internalCall }, async ({ learner, channels, memory }) => {
         const { mine } = await postBoth(channels);
         await learner.runNow();
         assert.equal((await learner.status()).failure, null);
@@ -187,9 +187,19 @@ export default async function (t) {
         await learner.runNow();
         assert.equal(count(W_ORG), 1);
         assert.equal(count(null), 2);
+        await channels.post({ channelId: mine.id, text: '覚えて: 日本語で。', mentions: [FOX] }, { kind: 'human' });
+        await memory.store.add({ layer: FOX, text: '個人の未振り分け記憶', by: { kind: 'human' } });
+        const before = await learner.status();
+        const sorts = () => calls.filter(c => c.kind === 'sort').length;
+        const sorted = sorts();
         at = reset + 1;
         await learner.runIfDue();
         assert.equal(count(W_ORG), 2);
+        assert.equal(count(null), 2);
+        assert.equal(sorts(), sorted);
+        assert.equal((await learner.status()).lastRunAt, before.lastRunAt);
+        assert.deepEqual(before.limitWait, { count: 1, retryAt: reset });
+        assert.equal((await learner.status()).limitWait, null);
         t.ok('上限の組だけを待たせて解除後に未読を処理する', true);
       });
     },

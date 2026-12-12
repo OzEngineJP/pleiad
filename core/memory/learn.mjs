@@ -124,8 +124,12 @@ const limitedError = (resetsAt = null) => markLimit(new Error(LIMITED), { resets
  * 1 枠だけの呼び出し（askFixed）が素通しした backend の上限の生の文（例: Codex の "You've hit your usage limit…"）で止めていた。
  * どちらも上限が戻れば走れるので、ラッチとして持ち続けない（runIfDue で解く）。自分が投げた learner の文は、上限の形だけを上限とみなす
  */
-const legacyLimit = halt => halt && halt.version === undefined &&
-  (halt.message === LIMITED || /^You['’]ve hit your usage limit\./.test(halt.message));
+const LIMIT_TEXT = /\b(?:usage|rate) limit\b|\bquota\b|\btoo many requests\b/i;
+const legacyLimit = halt => {
+  if (!halt || halt.version !== undefined) return false;
+  const message = String(halt.message ?? '');
+  return message === LIMITED || (!message.startsWith('learner') && LIMIT_TEXT.test(message));
+};
 const BILLING_STOP_CODES = new Set([
   'workspace_unavailable',
   'workspace_mismatch',
@@ -1204,7 +1208,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     try { noticeTo(null); } catch (e) { log('could not clear the halt notice:', String(e?.message ?? e).slice(0, ERROR_MAX)); }
   }
 
-  async function runNow({ scope = null } = {}) {
+  async function runNow({ scope = null, retryOnly = false } = {}) {
     if (running) return running;
     const failureAtStart = state.status.failure;   // 走っている間に別経路（エピソード等）が記録した失敗を、この成功で消さないための参照
     running = (async () => {
@@ -1239,7 +1243,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
           const waits = state.status.groupLimits ??= {};
           for (const key of Object.keys(waits)) if (!resolved.groups.has(key)) delete waits[key];
           const active = [...resolved.groups.values()].map(g => ({
-            ...g, done: waits[g.key]?.retryAt > startedAt, hadItems: false,
+            ...g, done: (retryOnly && !waits[g.key]) || waits[g.key]?.retryAt > startedAt, hadItems: false,
           }));
           // 新しく見えた bot のチャンネル位置だけ、旧形式（PR #488 の組ごと → 同じ払い先の組の遅い方 → 払い先だけ → 共有カーソル）から引き継ぐ
           const seedChannelCursor = (payerKey, groupKey) => {
@@ -1395,7 +1399,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
             throw firstBillingError;
           }
           more = !stopped && calls >= MAX_CALLS && active.some((g) => !g.done);
-        } else {
+        } else if (!retryOnly) {
           for (;;) {
             const previous = state.cursor;
             const batch = await collect(scope);
@@ -1439,7 +1443,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       const learnRefused = new Set(refused.keys());
       const learnVisited = new Set(visited);
       // 最後に、渡す場面の振り分け（会話ごとの scoped の回は除く）。失敗は sortNight が握るので、夜の整理の失敗・停止にはならない
-      if (!scope && !stopped && await mayWrite(gen)) {
+      if (!scope && !retryOnly && !stopped && await mayWrite(gen)) {
         const sortPrefs = await readPrefs();
         if (genOf(sortPrefs) === gen) {
           sorted = await sortNight(gen, sortPrefs, runId, { refused, visited });
@@ -1447,7 +1451,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
         }
       }
       const result = { at: now(), read, changed, retiered, sorted, forgotten, deferred: deferred.size, ...(more ? { more: true } : {}), ...(stopped ? { stopped: state.status.halted ? 'halted' : 'off' } : {}), ...(scope ? { scoped: true } : {}) };
-      if (!scope) state.lastRunAt = startedAt;
+      if (!scope && !retryOnly) state.lastRunAt = startedAt;
       const latestPrefs = resolved ? await readPrefs() : null;
       const latestResolved = latestPrefs ? await resolvePayers(latestPrefs.learnBots ?? null, latestPrefs) : null;
       // halted はラッチ（明示解除まで戻さない）。実行中にエピソード側が記録した停止・失敗（一時エラーの回数・retryAt）を、この成功で消さない
@@ -1515,7 +1519,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     // ON にした時刻（memoryLearnFrom）より前の予定分は追いかけない。有効化直後に未処理分が走らないように
     const floor = Math.max(state.lastRunAt || 0, floorOf(prefs));
     const retryDue = Object.values(state.status.groupLimits ?? {}).some(wait => wait.retryAt <= now());
-    if (floor && floor >= due && !retryDue) return { skipped: 'notDue' };
+    const retryOnly = Boolean(floor && floor >= due);
+    if (retryOnly && !retryDue) return { skipped: 'notDue' };
     // 旧キーの「止める」（memoryLearnPaused）は別の理由で残す。主スイッチが OFF なら off
     if (prefs.memoryLearnPaused === true) return noteSkip(due, 'paused');
     if (!autoLearnAllowed(prefs)) return noteSkip(due, 'off');
@@ -1523,7 +1528,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     if (running) return { skipped: 'running' };
     const failure = state.status.failure;
     if (failure && now() < failure.retryAt) return noteSkip(due, 'failed');
-    return runNow();
+    return runNow({ retryOnly });
   }
 
   /** 画面・AI へ見せる今の様子（memory.learnStatus） */
@@ -1557,7 +1562,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const floor = Math.max(state.lastRunAt || 0, floorOf(prefs));
     const overdue = !floor || floor < due;
     const waits = Object.values(state.status.groupLimits ?? {}).sort((a, b) => a.retryAt - b.retryAt);
-    // 全組が待っている場合だけ、画面には最初に再試行できる時刻を出す。
+    // 全組が待っている場合だけ、整理全体の失敗としても返す。
     const groups = waits.length ? (await resolvePayers(prefs.learnBots, prefs))?.groups : null;
     const failure = state.status.failure ?? (groups?.size && [...groups.keys()].every(key => state.status.groupLimits[key]) ? waits[0] : null);
     const halted = state.status.halted ?? null;
@@ -1571,6 +1576,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       skip: state.status.skip ? { reason: state.status.skip.reason, count: state.status.skip.count, at: state.status.skip.at } : null,
       failure: failure ? { message: failure.message, count: failure.count, at: failure.at, retryAt: failure.retryAt } : null,
       halted: halted ? { message: halted.message, at: halted.at } : null,
+      limitWait: waits.length ? { count: waits.length, retryAt: waits[0].retryAt } : null,
       billingSkipped: billingSkippedView(at),
     };
   }

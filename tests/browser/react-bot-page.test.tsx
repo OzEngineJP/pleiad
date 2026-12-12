@@ -107,7 +107,7 @@ test('a failed PC-wide organization shows its line and the retry button under th
 });
 
 // ほかのホストの口の身代わり。画面は本物の createHostMemoryPageOperations を通して、この口へ送る
-function studioLink({ state = 'ready', missing = [] as string[] } = {}) {
+function studioLink({ waiting = false, state = 'ready', missing = [] as string[] } = {}) {
   const sent: Array<[string, Loose]> = [];
   const listeners = new Set<() => void>();
   const link = {
@@ -117,7 +117,8 @@ function studioLink({ state = 'ready', missing = [] as string[] } = {}) {
       sent.push([op, args]);
       if (missing.includes(op)) throw Object.assign(new Error('unknown op'), { state: 'error', code: 'NOT_FOUND' });
       if (op === 'settings.get') return { value: true };
-      if (op === 'memory.learnStatus') return { enabled: true, running: false, failure: { count: 1 } };
+      if (op === 'memory.learnStatus') return { enabled: true, running: false,
+        failure: waiting ? null : { count: 1 }, limitWait: waiting ? { count: 1, retryAt: Date.now() } : null };
       if (op === 'memory.lastChanges') return [{ id: 'm1', rev: 2, runId: 'r1', type: 'tier', canUndo: true, reason: 'organizer',
         before: { text: 'before' }, after: { text: 'after' } }];
       if (op === 'memory.sortUndo') return { restored: 1 };
@@ -162,6 +163,18 @@ const expectLocalUntouched = (host: Loose) => {
     expect(host.memoryOps[name]).not.toHaveBeenCalled();
   expect(host.invoke.mock.calls.filter(([op]: [string]) => op.startsWith('memory.learn') || op === 'memory.sortUndo')).toEqual([]);
 };
+
+test('partial usage limits show the wait and allow retry', async () => {
+  const link = studioLink({ waiting: true });
+  const { page } = await openedOnStudio(link);
+  await vi.waitFor(() => expect(body.querySelector('.bp-memory .mem-status:not([hidden])')?.textContent)
+    .toContain('settings.memory.status.limitWait'));
+  const retry = memoryButton('settings.memory.act.retry')!;
+  expect(retry.closest('.mem-actions')?.hasAttribute('hidden')).toBe(false);
+  retry.click();
+  await vi.waitFor(() => expect(link.ops()).toContain('memory.learnNow'));
+  page.dispose();
+});
 
 test('a remote bot page reads, retries and undoes on that host, never on this one', async () => {
   const link = studioLink();

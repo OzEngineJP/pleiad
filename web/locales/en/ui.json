@@ -376,6 +376,7 @@
       },
       "status": {
         "organizeFailed": "Could not organize memories.",
+        "limitWait": "Waiting for usage limits to reset ({{groups}}). Next retry at {{at}}.",
         "billingSkipped": "Memory organizing is being skipped because of a Plus usage limit or a workspace issue.",
         "billingSkippedOld": "Older statements may not be organized."
       },
