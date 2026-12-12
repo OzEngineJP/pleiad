@@ -52,6 +52,11 @@
     "back": "戻る"
   },
   "notifications": {
+    "callTitle": "{{name}} からの着信",
+    "callStarted": "{{place}} で通話を始めました",
+    "callPlain": "通話を始めました",
+    "decline": "拒否",
+    "accept": "参加",
     "completed": "作業が完了しました",
     "failed": "作業が失敗しました",
     "waitingReply": "返事を待っています",
