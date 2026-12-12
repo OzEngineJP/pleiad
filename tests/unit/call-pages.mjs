@@ -2,6 +2,12 @@
 //   通話のホストの控え（core/call/records.mjs）・この PC のページ（core/call/pages.mjs。本物のページの置き場所を一時フォルダーに開く）・
 //   操作（call.transcript・call.pagesPolicy・call.setPagesPolicy・callPages.save）・画面の同期（web/call/pages.mjs。偽のホスト）
 import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import { createDb, memoryStateTable } from '../../core/db.mjs';
+import { createChannelService } from '../../core/channels/service.mjs';
+import { createCallJournal } from '../../core/call/journal.mjs';
+import { POST_LIMIT, TEXT_LIMIT, parseCallOutput } from '../../core/call/contract.mjs';
+import { createCallFakes, fixtures, transcriptPages } from '../lib/call-contract.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { registry } from '../../core/ops/index.mjs';
@@ -39,7 +45,162 @@ const post = (id, at, author, text, extra = {}) => ({ id, at, author, text, thre
 const human = (uid) => ({ kind: 'human', uid });
 const bot = (botId) => ({ kind: 'bot', botId });
 
+async function journalTests(t, dir) {
+  const file = path.join(dir, 'journal.sqlite');
+  let db = createDb(file);
+  const events = [];
+  const channels = createChannelService({ dir: path.join(dir, 'channels'), emit: e => events.push(e) });
+  try {
+    await channels.start();
+    const { id: channelId } = await channels.create({ name: 'journal' }, human(null));
+    const viewer = { uid: null };
+    let allowed = true;
+    let clock = T0 + MIN;
+    const opts = {
+      writeNotice: channels.writeCallNotice, t: pageT,
+      canRead: () => allowed, channelName: () => 'journal', now: () => clock,
+    };
+    const journal = createCallJournal({ ...opts, db });
+    const room = { kind: 'channel', channelId };
+    const begin = { callId: 'silent', room, startedAt: T0, workspaceId: ORG };
+    const finish = { callId: 'silent', endedAt: clock, people: [null, MEMBER, MEMBER] };
+    const { startId, chat } = await journal.begin(begin);
+    const fake = await createCallFakes().begin(begin);
+    t.ok('開始投稿がチャットの親', chat.threadId === startId && fake.chat.channelId === chat.channelId);
+    const forged = await channels.post({ ...chat, text: 'chat', notice: fixtures.notices[0] }, { kind: 'human' });
+    t.ok('一般の投稿に通話の情報は付かない', !forged.notice);
+    await Promise.all([journal.finish(finish), journal.finish(finish)]);
+    const root = await channels.getPost({ channelId, postId: startId });
+    const added = events.filter(e => e.op === 'add' && e.post?.notice?.call === 'silent');
+    t.ok('無言でも開始と終了が各一つ、親にも重複を除いた人数', added.length === 2 &&
+      added[1].post.threadId === startId && root.callEnd.count === 2 && root.notice.kind === 'callStarted');
+    const read = (callId, offset = 0) => ({ version: 2, callId, offset, limit: 1 });
+    t.ok('チャットは記録に含めない', !(await journal.transcript(read('silent'), viewer)).posts.length);
+
+    const notices = [];
+    const make = () => createCallJournal({ ...opts, db, writeNotice: async input => {
+      const post = { ...input, id: 'notice-' + notices.length };
+      notices.push(post);
+      return post;
+    } });
+    const j = make();
+    const thread = { ...room, kind: 'thread', threadId: startId };
+    const row = fixtures.view.rows[0];
+    for (const callId of ['one', 'two']) {
+      const args = { ...begin, room: thread, callId };
+      const started = await j.begin(args);
+      t.ok('元の親に返信 ' + callId, started.chat.threadId === startId);
+      await j.finish({ ...finish, callId });
+    }
+    await j.appendFinal({ callId: 'one', row });
+    await j.appendFinal({ callId: 'one', row });
+    await j.appendFinal({ callId: 'one', row: { ...row, id: 'last', text: 'late' } });
+    const first = parseCallOutput('call.transcript', read('one'), await j.transcript(read('one'), viewer));
+    t.ok('遅れた最後の行も前回だけに入り、投稿は開始と終了のみ', first.nextOffset === 1 &&
+      (await j.transcript(read('one', 1), viewer)).posts[0].text === 'late' &&
+      !(await j.transcript(read('two'), viewer)).posts.length && notices.length === 4 &&
+      notices.every(p => p.threadId === startId && !p.text.includes(row.text)));
+    const dm = { ...begin, callId: 'dm', room: { kind: 'dm', channelId: 'dm-channel' } };
+    await j.begin(dm);
+    j.remember({ callId: 'dm', uid: MEMBER, guest: true });
+    await j.appendFinal({ callId: 'dm', row: { ...row, text: 'あ'.repeat(TEXT_LIMIT - 1) + '🌸' } });
+    await j.finish({ ...finish, callId: 'dm' });
+    const denied = async (who, code) => {
+      await assert.rejects(j.transcript(read('dm'), who), { code });
+    };
+    await denied({ uid: MEMBER }, 'CALL_NOT_MEMBER');
+    await denied({ uid: 'absent' }, 'CALL_NOT_MEMBER');
+    allowed = false;
+    await denied(viewer, 'CALL_NOT_MEMBER');
+    allowed = true;
+    const request = fixtures.requests['call.ended'];
+    const list = parseCallOutput('call.ended', request, await j.ended(request, viewer));
+    const call = list.calls.find(c => c.callId === 'dm');
+    t.ok('DMは本文に開始・終了を残す', call.threadId === null && notices.slice(-2).every(n => n.threadId === null));
+    const pages = createCallPages({ file: path.join(dir, 'call-pages.json'), openLocal: () => openWorkspaceStore(dir), enabled: () => true, t: pageT });
+    const chunk = { hostId: 'host', call, selfId: RECORD_OWNER, selfName: 'Me', offset: 0, complete: false,
+      posts: (await j.transcript(read('dm'), viewer)).posts };
+    await pages.save(chunk);
+    await pages.save(chunk);
+    t.ok('途中の再送でページは作らない', !(await pages.info(['dm'])).length);
+    const tail = { ...chunk, offset: 1, complete: true, posts: (await j.transcript(read('dm', 1), viewer)).posts };
+    const saved = await pages.save(tail);
+    const block = blockOf(dir, saved.pageId);
+    const info = (await pages.info(['dm']))[0];
+    t.ok('DMの出所と分割した全文がページに残る', info.room.kind === 'dm' && info.threadId === null &&
+      block.attrs.origin.thread === call.startId && block.attrs.transcript.rows.map(r => r.text).join('') === 'あ'.repeat(TEXT_LIMIT - 1) + '🌸');
+    const other = await pages.save({ ...chunk, hostId: 'other', complete: true });
+    t.ok('別ホストの同じ通話IDは別ページ', other.pageId !== saved.pageId);
+    withStore(dir, store => {
+      const page = store.getPage({ id: other.pageId });
+      const { blockId, transcript } = page.blocks[0].attrs;
+      Object.values(transcript.speakers)[0].name = 'Edited';
+      store.editBlocks({ id: page.id, ifRevision: page.revision, edits: [
+        { type: 'attributes', blockId, attributes: { transcript, summary: SUMMARY } },
+      ] });
+    });
+    await pages.save({ ...chunk, hostId: 'other' });
+    await pages.save({ ...tail, hostId: 'other' });
+    const edited = blockOf(dir, other.pageId).attrs;
+    t.ok('追記しても話者の編集と要約を残す', Object.values(edited.transcript.speakers)[0].name === 'Edited' &&
+      edited.summary.model === SUMMARY.model && edited.transcript.rows.at(-1).text === '🌸');
+    const stopped = await pages.save({ ...chunk, complete: true, hostId: 'blocked', call: { ...call, keep: false } });
+    t.ok('保存禁止の通話は新しいページを作らない', stopped.reason === 'org' && !stopped.pageId);
+    const parts = transcriptPages();
+    const large = { ...chunk, hostId: 'large', posts: parts[0].output.posts };
+    await pages.save(large);
+    const result = await pages.save({ ...large, complete: true, offset: parts[1].input.offset, posts: parts[1].output.posts });
+    const blocks = withStore(dir, store => store.getPage({ id: result.pageId }).blocks);
+    const rows = blocks.flatMap(b => b.attrs.transcript.rows);
+    const ids = new Set(rows.map(r => r.post));
+    const original = parts.flatMap(p => p.output.posts);
+    t.ok('8,001件の発言と分割した長文が最後まで同じページに残る', original.length === POST_LIMIT + 1 &&
+      original.every(p => ids.has(p.id)) && rows.map(r => r.text).join('') === original.map(p => p.text).join(''));
+    await j.begin({ ...dm, callId: 'off' });
+    await j.appendFinal({ callId: 'off', row });
+    j.setPolicy(ORG, false);
+    await denied(viewer, 'CALL_PAGES_POLICY_DENIED');
+    await j.begin({ ...dm, callId: 'disabled' });
+    j.setPolicy(ORG, true);
+    for (const callId of ['off', 'disabled']) {
+      await j.appendFinal({ callId, row });
+      await j.finish({ ...finish, callId });
+      await assert.rejects(j.transcript(read(callId), viewer), { code: 'CALL_PAGES_POLICY_DENIED' });
+    }
+    const table = memoryStateTable(db);
+    t.ok('停止した通話の本文は保存せず、会話や記憶の履歴に書き込まない',
+      Object.keys(table.ofKind('call.v2.row')).length === 4 && !JSON.stringify(table.ofKind('memory.log')).includes(row.text));
+    const crash = createCallJournal({ ...opts, db, writeNotice: async input => {
+      await channels.writeCallNotice(input);
+      throw new Error('interrupted');
+    } });
+    await assert.rejects(crash.begin({ ...begin, callId: 'restart' }), /interrupted/);
+    await journal.begin({ ...begin, callId: 'restart-end' });
+    await assert.rejects(crash.finish({ ...finish, callId: 'restart-end' }), /interrupted/);
+    db.close();
+    db = createDb(file);
+    const recovered = createCallJournal({ ...opts, db });
+    await recovered.recover();
+    await recovered.recover();
+    t.ok('開始投稿直後の中断を補い、再起動しても二重に書かない',
+      events.filter(e => e.op === 'add' && e.post?.notice?.call === 'restart').length === 2);
+    t.ok('終了投稿直後の中断でも再投稿せず記録を読める',
+      events.filter(e => e.op === 'add' && e.post?.notice?.call === 'restart-end').length === 2 &&
+      (await recovered.ended(request, viewer)).calls.some(c => c.callId === 'restart-end'));
+    clock += 15 * 86400_000;
+    await recovered.recover();
+    t.ok('14日を過ぎると管理情報と本文を両方除く', !Object.keys(memoryStateTable(db).ofKind('call.v2.row')).length &&
+      !(await recovered.ended(request, viewer)).calls.length);
+  } finally {
+    await channels.close();
+    db.close();
+  }
+}
+
 export default async function (t) {
+  const dir = tmp();
+  try { await journalTests(t, dir); }
+  finally { fs.rmSync(dir, { recursive: true, force: true }); }
   // ---- ホストの控え（core/call/records.mjs）
   const record = { startedAt: T0, endedAt: T0 + 27 * MIN, markers: ['m1'] };
   const raw = [
