@@ -1,11 +1,14 @@
 // ブラウザーの券を確かめた後だけ読む。取得に失敗した場合は前回停止中でも通す。
+import { bootEnv } from '../boot-env.mjs';
+
 export const BROWSER_HALT_REASON = 'browser_halted';
 const CACHE_MS = 30_000;
 const POLL_MS = 60_000;
 const TIMEOUT_MS = 3_000;
 
 export function createBrowserHaltMonitor({
-  url = 'https://status.pleiad.dev/api/browser-remote', fetchImpl = globalThis.fetch,
+  url = bootEnv('PLEIAD_BROWSER_HALT_URL')?.trim() || 'https://status.pleiad.dev/api/browser-remote',
+  fetchImpl = globalThis.fetch,
   now = Date.now, log, cancelPending, pollMs = POLL_MS,
 }) {
   const channels = new Set();
