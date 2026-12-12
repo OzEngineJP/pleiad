@@ -189,6 +189,8 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     status = Object.freeze({ state, generation: transport.generation, accountId: active?.account?.accountId,
       tenant: active?.tenant, tenants: active?.tenants ?? [], hosts: active?.hosts ?? [],
       updatesRequired: active?.updatesRequired ?? [], cloudEnabled: Boolean(active?.cloudEnabled),
+      freshCloud: host?.id === NEW_CLOUD.id,
+      canReadCredits: active?.tenant?.kind === 'personal' || active?.tenant?.role === 'owner',
       host: host && hostSummary(host), ...details });
     for (const listener of statusListeners) listener(status);
   }
@@ -699,13 +701,21 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
       if (status.state !== 'approval-required') return;
       try { mount(active, active.host, true); } catch (error) { failure(active, error); }
     },
+    async readCredits(tenantId) {
+      const connection = active;
+      const tenant = connection?.tenant;
+      if (!tenant || tenant.id !== tenantId || !status.canReadCredits) return null;
+      const billing = await api(connection, `/session/billing/${encodeURIComponent(tenantId)}`);
+      return billing?.credits;
+    },
     async wakeCloud() {
       const connection = active;
       if (!connection?.cloudEnabled) return false;
       // 起動の途中は、いま起こしている呼び出しに任せる（呼び側は ready を待つ）
       if (['loading-hosts', 'cloud-starting'].includes(status.state)) return undefined;
       closeRemote(connection);
-      connection.host = undefined;
+      // 起動待ちの間も選んだクラウドの名前と一覧を保つ。起動後に実際の接続先へ差し替える。
+      if (connection.host?.kind !== 'cloud') connection.host = undefined;
       publish('cloud-starting');
       try {
         const path = cloudPath(connection);

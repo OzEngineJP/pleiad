@@ -180,6 +180,14 @@ export function wireLists() {
   app.chatVoice.initVoiceSender();
 
   app.chatDelivery.initSender();
+
+  return app.plusHost?.subscribeStatus(({ state }) => {
+    if (state === 'cloud-stopped' || state === 'cloud-starting' || state === 'ready') {
+      app.controls.paint();
+      app.renderSessions();
+      if (app.submittingMessages.has(null)) app.paintOutbox();
+    }
+  });
 }
 function jumpToConversation(location) { return app.jumpToHistory(location); }
 function rowConnItems(...args) { return app.rowConnectionMenu.rowConnItems(...args); }
