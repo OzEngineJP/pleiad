@@ -84,10 +84,12 @@ export function createCloudVoice({ startMs = START_MS, reserve = createVoiceSlot
     }
 
     // 合成側の中断通知は実際の推論より先に返るので、generate 自体を追跡する。
-    const generate = (...args) => slot.clients.generate(...args);
+    // 定期確認や切断通知より先に画面が閉じることがあるため、推論の直前にも確かめる。
+    const infer = run => live() && slot ? run(slot.clients) : Promise.reject(new Error('closed'));
+    const generate = (...args) => infer(c => c.generate(...args));
     const stt = {
       model: clients.stt.model,
-      transcribe: (...args) => slot.clients.stt.transcribe(...args),
+      transcribe: (...args) => infer(c => c.stt.transcribe(...args)),
     };
     const session = createVoiceSession({
       ...options, clients: { ...clients, stt, generate },

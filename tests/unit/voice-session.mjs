@@ -41,12 +41,12 @@ const types = (h) => h.sent.map((m) => m.t);
 
 async function cloudPreparation(t) {
   const connect = createCloudVoice({ startMs: 100 });
-  function start({ begin, prepare, check, id = 'one' } = {}) {
+  function start({ begin, prepare, transcribe, check, id = 'one' } = {}) {
     const frames = [], controller = new AbortController();
     const generate = Object.assign(async () => {}, { prepare: prepare ?? (async () => {}) });
     const screen = { live: () => !controller.signal.aborted, signal: controller.signal, isDraft: value => value === 'draft' };
     const session = connect({
-      clients: { stt: { begin: begin ?? (({ onStatus }) => onStatus({ status: 'ready' })) }, generate },
+      clients: { stt: { transcribe, begin: begin ?? (({ onStatus }) => onStatus({ status: 'ready' })) }, generate },
       send: frame => frames.push(frame), sendBinary() {}, close() {},
       hello: async () => ({ settings: normalizeVoiceSettings({}), uiLang: 'ja', phrases: PHRASES,
         todayCallSeconds: 0, usage: { add: async () => {} } }),
@@ -83,6 +83,25 @@ async function cloudPreparation(t) {
   await after.done;
   t.ok('失敗と期限切れの後も両方そろえば開始', after.frames[0]?.t === 'ready');
   after.session.close();
+
+  let reads = 0;
+  const checking = Promise.withResolvers();
+  let pending = false;
+  const lost = start({
+    check: () => pending ? checking.promise : true,
+    transcribe: async () => { reads++; return { text: '' }; },
+  });
+  await lost.done;
+  pending = true;
+  for (let i = 0; i < 8; i++) lost.session.onMessage(toneFrame(true), true);
+  const muted = lost.session.onMessage(JSON.stringify({ t: 'mute', on: true }), false);
+  // 確定の予約から推論開始までの間に画面だけが切れ、切断通知はまだ届いていない。
+  lost.screen.live = () => false;
+  await muted;
+  checking.resolve(true);
+  t.ok('画面が切れたら次の定期確認を待たず聞き取りを止める', lost.frames[0]?.t === 'ready' && reads === 0);
+  lost.session.close();
+
   for (const sent of ['draft', 'other']) {
     const fresh = start({ id: null });
     await fresh.done;

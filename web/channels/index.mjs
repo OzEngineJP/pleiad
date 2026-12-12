@@ -282,9 +282,11 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   const api = {
     botCall(at, sessionId, bot) {
       const entry = botCallEntry(sidebar, host.conversationCalls, at, sessionId, bot);
-      // クラウドの bot に通話ボタンを出すのは、今の画面で音声が使えるときだけ。
-      if (entry && host.plusHost?.status?.host?.kind === 'cloud' && !host.plusHost.chatVoiceSignal &&
-          (!at || at === 'local' || at === host.plusHost.status.host.id)) return {};
+      // 組織のクラウドでは、今の画面で音声が使えるときだけ bot の通話ボタンを出す。
+      const status = host.plusHost?.status;
+      if (entry && status?.tenant?.kind === 'organization' && status.host?.kind === 'cloud' &&
+          !host.plusHost.chatVoiceSignal &&
+          (!at || at === 'local' || at === status.host.id)) return {};
       return entry;
     },
     completionScope: () => thread.completionScope?.() ?? feed.completionScope?.() ?? null,
