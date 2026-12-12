@@ -1,10 +1,19 @@
+// bot の会話では部屋の一覧が届くまで旧来の音声入力を起動しない。
+export function botCallEntry(sidebar, calls, at, sessionId, bot) {
+  const peer = sidebar.dmBot(at, null, sessionId) ?? sidebar.dmBot(at, bot?.channelId);
+  if (!peer && !bot?.botId) return null;
+  const channelId = peer?.dmChannelId ?? (bot?.kind === 'dm' && bot.channelId);
+  if (!channelId) return {};
+  return calls?.entry(at, { kind: 'dm', channelId }) ?? {};
+}
+
 export const callMinutes = (start, end) => Math.max(0, Math.floor((end - start) / 60000));
 
 // 開始投稿への不在着信は終了後も元の部屋に紐づく。頭の参加先は threadEntry で通話ごとに選ぶ。
 export function conversationRoom(channel, threadId, first) {
   if (!channel || channel.archivedAt || channel.home) return null;
   const channelId = channel.id;
-  if (channel.kind === 'direct') return { kind: 'dm', channelId };
+  if (channel.kind === 'direct' || channel.kind === 'dm') return { kind: 'dm', channelId };
   if (channel.kind !== 'channel') return null;
   if (!threadId || first?.notice?.room?.kind === 'channel') return { kind: 'channel', channelId };
   return { kind: 'thread', channelId, threadId };
@@ -28,7 +37,15 @@ export function createConversationCalls(host, options, ui) {
   const strip = host.side?.callStripHost?.();
   const header = strip?.previousElementSibling;
   const card = ui.card(host.side?.callCardHost?.(), strip);
-  const paintCard = () => card(hidden ? view : null, controller.dispatch);
+  // デッキが見出しを移すので、帯を表示するときに現在の位置に合わせる。
+  let anchor = header;
+  function positionStrip() {
+    if (strip && anchor && strip.previousElementSibling !== anchor) anchor.after(strip);
+  }
+  function paintCard() {
+    if (hidden && view) positionStrip();
+    card(hidden ? view : null, controller.dispatch);
+  }
   const controller = (options.createController ?? ui.createController)(host, {
     // 入室の返りにある投稿先を使う。画面で今開いている会話は別のホストかもしれない。
     openChat(at, { channelId, threadId }) {
@@ -54,7 +71,7 @@ export function createConversationCalls(host, options, ui) {
     const action = live?.joined ? 'restore' : live ? 'join' : 'start';
     const value = live?.joined ? null : { hostId: at, room, ...(live && { callId: live.callId }) };
     return controller.dispatch({ requestId: ui.requestId(), action, value }).then(result => {
-      if (!result.ok) ui.failed();
+      if (!result.ok) ui.failed(result.errorCode, rooms.get(at).max);
       return result;
     });
   }
@@ -117,8 +134,9 @@ export function createConversationCalls(host, options, ui) {
   };
   reconnect();
   return {
+    setHidden(value) { hidden = value; paintCard(); },
     controller, entry, contract: ui.contract,
-    placeStrip(after = header) { if (strip && after) after.after(strip); },
+    placeStrip(after = header) { anchor = after; positionStrip(); },
     threadEntry(hostId, channel, threadId, first) {
       const room = conversationRoom(channel, threadId, first);
       const current = entry(hostId, room);

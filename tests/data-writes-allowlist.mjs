@@ -164,8 +164,8 @@ export const DATA_WRITES = [
       reason: '声を文字にするモデル（Cohere Transcribe 2 Nano int4）。リポジトリに入れず、初めて使うときに決まった出どころから取る。音も文字も書かない' },
   ] },
   { file: 'core/call/records.mjs', sites: 1, targets: [
-    { name: 'call-records.json', limit: 'RECORDS_MAX=500 件（書くとき古いものから捨てる）。1 件は通話の id・チャンネル・スレッド・時刻・入った人の uid（部屋は CALL_MAX=6 人）・画面共有の印の投稿 id（200 件まで）。orgs は組織ごとに 1 行で、止めた組織だけ持つ',
-      reason: '終わった通話の控え（ホスト側。docs/specs/host.md「終わった通話をページに残す」）。通話が終わったときと組織の決まりを変えたときだけ丸ごと書く。入った人の PC が数日のうちにページへ写すための控えで、件数の上限で固定の大きさに収まる' },
+    { name: 'call-records.json', limit: '保存を止めた組織ごとに 1 行。既存の通話記録は増やさない',
+      reason: '組織の管理者が通話記録の保存設定を変更したときだけ書く' },
   ] },
   { file: 'core/call/pages.mjs', sites: 1, targets: [
     { name: 'call-pages.json', limit: 'PAGES_MAX=2000 件（書くとき終わりの古いものから捨てる）。1 件は通話の id・ページの id・題・ホスト・チャンネル・スレッド・終わりの時刻の 1 行',

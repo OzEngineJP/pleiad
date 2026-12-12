@@ -33,7 +33,9 @@ import { CallEntry, RoomMarks, ContinuedCall, type Entry } from './channels/Conv
 import { requestId } from './call/parts';
 import { createCallController } from './call/controller.mjs';
 import { PageChunk, POST_LIMIT, parseCallOutput } from '../../core/call/contract.mjs';
-import { ChannelCallBlock, ChannelCallCard, ChannelCallHead, ChannelCallMark, SharePicker, type ChannelCallProps } from './channels/ChannelCall';
+import { SharePicker, type CallPicker } from './channels/ChannelCall';
+import { CallScreen, IncomingCards, MiniWindow, type CallWindowProps } from './call';
+import { bindAndroidCalls } from './call/android.mjs';
 import { ThreadHeader, THREAD_IDS, type ThreadCrumb, type ThreadHeaderActions, type ThreadHeaderParts, type ThreadHeaderTranslations } from './channels/ThreadHeader';
 import { createBotPage as mountBotPage } from './channels/BotPage';
 import { createDeleteConfirmation as mountDeleteConfirmation } from './channels/BotDeleteDialog';
@@ -369,34 +371,32 @@ export function createChannelViewSwitch() {
   };
 }
 
-/**
- * チャンネルの通話（C2。web/call/index.mjs）。置き場が 4 つあるので器を返し、1 つの根から portal で描く:
- * head（頭の電話。display:contents）・block（流れの先頭の .chc-block）・card（脇の下の札の器）・mark（脇の行の印は callMark）
- */
-export function createChannelCallView(card: Element | null) {
-  const head = contentsHost();
-  const block = plainHost();
-  block.className = 'chc-block';
-  const root = createRoot(head);
-  return {
-    head,
-    block,
-    render(props: ChannelCallProps) {
-      // 画面選びは札の器に置く（頭は面を移ると外れるので、選んでいる間に消えない所）
-      const side = <><ChannelCallCard card={props.card} /><SharePicker picker={props.picker} /></>;
-      flushSync(() => root.render(<>
-        <ChannelCallHead head={props.head} />
-        {createPortal(<ChannelCallBlock row={props.row} stage={props.stage} />, block)}
-        {card ? createPortal(side, card) : side}
-      </>));
-    },
-  };
-}
-
 /** 新しい通話を使う画面だけが、頭と脇の部品を取り付ける。 */
 export const conversationCallUI = {
   requestId,
   createController: createCallController,
+  bindAndroidCalls, getSelfPerson,
+  displays(page: HTMLElement, cards: HTMLElement, picker: HTMLElement) {
+    const roots = new Map<Element, ReturnType<typeof createRoot>>();
+    function show(el: Element, node: ReactNode) {
+      if (!roots.has(el)) roots.set(el, createRoot(el));
+      roots.get(el)!.render(node);
+    }
+    return {
+      render(props: CallWindowProps | null) {
+        show(page, props && <CallScreen {...props} />);
+      },
+      pick(value: CallPicker | null) { show(picker, <SharePicker picker={value} />); },
+      renderCards(props: Parameters<typeof IncomingCards>[0]) { show(cards, <IncomingCards {...props} />); },
+      renderMini(body: HTMLElement, props: CallWindowProps | null) {
+        if (props) show(body, <MiniWindow {...props} frame="os" />);
+        else { roots.get(body)?.unmount(); roots.delete(body); }
+      },
+      dispose() {
+        for (const root of roots.values()) root.unmount();
+      },
+    };
+  },
   contract: { PageChunk, POST_LIMIT, parseCallOutput },
   head() {
     const el = contentsHost();
@@ -418,9 +418,6 @@ export const conversationCallUI = {
 };
 
 const callMarks = new WeakMap<Element, ReturnType<typeof createRoot>>();
-export function callMark(props: { count: number; joined: boolean }, reuse?: Element | null): HTMLElement {
-  return renderCallMark(<ChannelCallMark {...props} />, reuse);
-}
 
 /** 脇の印は同じ器に描き直す。 */
 function renderCallMark(mark: ReactNode, reuse?: Element | null) {

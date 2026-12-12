@@ -109,11 +109,12 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
     const on = active === rec && engine.active;
     // つないでいる間（startedAt が 0）は 0:00。1970 年からの経過を出さない
     const time = on ? fmtTime(engine.startedAt ? Math.floor((now() - engine.startedAt) / 1000) : 0) : '';
-    return { on, time, hidden: !usable() || !canStart(rec), label: on ? t('voice.call.endAt', { time }) : t('voice.call.start') };
+    const bot = !on && rec.slot.botCall?.();
+    return { on, time, update: bot?.update, hidden: (bot ? !bot.run : !usable()) || !canStart(rec), label: on ? t('voice.call.endAt', { time }) : t('voice.call.start') };
   }
 
   function paint(rec) {
-    const { on, time, hidden: callHidden, label: callLabel } = callView(rec);
+    const { on, time, hidden: callHidden, label: callLabel, update } = callView(rec);
     const base = msOf(rec);
     const ms = base === 'speaking' && engine.bargeActive ? 'speaking-live' : base;   // 読み上げ中でも聞いている（話すと止まる）
     const root = rec.slot.composer.root;
@@ -141,7 +142,7 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
       else hintText = t('voice.hint.readingClosed');
     } else if (on && rec.cut) { hintMode = 'cut'; hintText = t('voice.hint.cut'); }
     else if (on && rec.board.ttsFailed) { hintMode = 'fail'; hintText = t('voice.hint.fail'); }   // 読み上げられなかった返事の下。次の発言を送るまで残る
-    rec.controls.paint({ callHidden, callLabel, on, time, micState: ms, micLabel,
+    rec.controls.paint({ update, callHidden, callLabel, on, time, micState: ms, micLabel,
       speakerMuted: on && engine.speakerMuted, speakerLabel: spkLabel }, hintMode ? { mode: hintMode, text: hintText } : null);
     if (rec === active || rec === deniedRec) announce(ms);
   }
@@ -176,7 +177,10 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
 
   // ---- 通話の開始・終了
   async function start(rec) {
-    if (!usable() || !canStart(rec)) return;
+    if (!canStart(rec)) return;
+    const bot = rec.slot.botCall?.();
+    if (bot) return bot.run?.();
+    if (!usable()) return;
     if (!passesVoice()) {
       // 古いモバイルのアプリは通話の音声の接続を断る。マイクを求めて失敗させず、アプリの更新を知らせる（設定 › 通話にも同じ案内）
       for (const r of recs) { r.board.callStarted(); r.controls.hideNote(); }

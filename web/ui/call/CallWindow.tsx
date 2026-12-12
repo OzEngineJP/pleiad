@@ -40,7 +40,7 @@ export function CallWindow({ view, dispatch, hostId, stream, frame = 'page', now
   const botButton = useRef<HTMLButtonElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const title = callTitle(view.label);
-  const count = view.tiles.length;
+  const count = view.tiles.length + view.bots.length;
   const ringing = view.rings.filter(ring => ring.status === 'ringing').length;
   const toggle = (tab: Panel) => send(dispatch, 'tab', view.tab === tab ? null : tab);
   const tabButton = (tab: Panel, icon: 'cc' | 'chat' | 'people', label: string, ghost: boolean, badge?: number) =>

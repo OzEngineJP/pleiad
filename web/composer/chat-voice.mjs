@@ -28,6 +28,12 @@ export function createChatVoice(ports) {
     chatCall = voiceUi.mount({
       id: 'chat',
       canStart: () => !ports.retiredHere(),
+      botCall() {
+        const id = ports.current;
+        if (!id) return null;
+        const session = ports.sessions.find(s => s.id === id);
+        return ports.channelsUi?.botCall(ports.hostOfSession(id), id, session?.bot);
+      },
       header: document.querySelector('body > main > header.top'), headerBefore: ports.$('todoEntry'),
       composer: ports.chatComposer.voiceSlot(),
       main: document.querySelector('body > main'), log: ports.$('log'), overlay: ports.$('logFrame'), replyScope: () => ports.$('log'),

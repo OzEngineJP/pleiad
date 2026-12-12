@@ -42,14 +42,13 @@ const SWEEP_EVERY_MS = 24 * 60 * 60_000;
  * @param {() => string} d.uiLang
  * @param {(key: string, params?: object) => string} d.t
  * @param {(sessionId: string) => Promise<{ channelId: string, threadId: string }|null>} d.resolveThread  bot の会話が属するスレッド（チャンネルの通話の書き起こしのスレッドの bot の声）
- * @param {{ get: (channelId: string) => object|null }} [d.callRooms]  チャンネルの通話の部屋（core/call/room.mjs。?mode=call の接続が席を確かめる）
  * @param {object} [d.callTranscript]  v2 の createCallTranscript。指定時は認証済みの接続情報を upgrade に渡す。
  * @param {() => Promise<{ id: string, name: string }[]>} [d.listBots]  ホストの bot の一覧（オーナーの権限）。チャンネルの通話で、話した文の bot の名前に @ を付ける
  * @param {(line: string, fields?: object) => void} [d.log]
  * @param {() => Promise<((item: { ref: string, owner: object|null }) => Promise<boolean|null>|boolean|null)|null>} [d.voicesReferenced]
  *   整理の前に 1 回呼ぶ。声の特徴のファイルがまだブロックに指されているかを答える関数を返す（true・false・分からなければ null）
  */
-export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, uiLang, t, resolveThread, callTranscript = null, callRooms = { get: () => null }, listBots = async () => [], onCallEnded = null, log = () => {}, fetch: fetchImpl, now = Date.now, env = process.env, voicesReferenced = null, clients = {} }) {
+export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, uiLang, t, resolveThread, callTranscript = null, log = () => {}, fetch: fetchImpl, now = Date.now, env = process.env, voicesReferenced = null, clients = {} }) {
   const usage = createVoiceUsage({ file: path.join(dataDir, 'voice-usage.json'), now });
   const sessions = new Set();
   const sockets = new Map();  // 通話・ノートテイカー・チャンネルの通話の声 -> その接続（終了時に閉じる）
@@ -90,10 +89,9 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
   // チャンネルの通話の声（core/voice/call-voice.mjs）。部屋ごとに書き起こしのスレッドと bot の声を持つ
   const callVoice = createCallVoice({
     transcript: callTranscript,
-    rooms: callRooms, getPrefs, uiLang, usage, sockets, listBots, log, now, clients: voiceClients, onEnded: onCallEnded,
+    getPrefs, uiLang, usage, sockets, log, now, clients: voiceClients,
     phrases: (lng) => ({
       code: t('voice.skip.code', { lng }), table: t('voice.skip.table', { lng }), log: t('voice.skip.log', { lng }),
-      shareOn: t('voice.call.shareOn', { lng }), shareOff: t('voice.call.shareOff', { lng }),
     }),
   });
 
@@ -112,7 +110,7 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
     const home = threadOf.get(sessionId);
     return Boolean(home) && home.channelId === target.channelId && home.threadId === target.threadId;
   };
-  const listeners = () => [...sessions, ...callVoice.watchers()];
+  const listeners = () => [...sessions];
 
   function dispatch(ev) {
     let seen = false;
@@ -237,8 +235,6 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
       else wss.handleUpgrade(req, socket, head, (ws) => connect(ws, connection));
     },
     onEvent,
-    /** チャンネルの通話の部屋の出来事（core/call/room.mjs の onChange）。出た人の声の接続を閉じ、部屋の終わりでスレッドを区切る */
-    onCallRoomChange: (change) => callVoice.onRoomChange(change),
     /** 設定 › 通話に出す状態。 */
     async status() {
       const today = await usage.today();

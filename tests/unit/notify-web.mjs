@@ -71,6 +71,23 @@ async function incomingCalls(t) {
   const pending = fixtures.responses['call.pending'];
   const ring = event('ring'), closed = event('ringClosed');
   {
+    const pc = fakeTab(), updates = [];
+    pc.plyDesktop = { callNotification: {
+      update(hostId, data, labels, uid) { updates.push({ hostId, data, uid }); },
+      onAction() { return () => {}; },
+    } };
+    const owner = listen(pc, undefined, id => ({ uid: id === 'local' ? null : 'member' }));
+    pc.show(false);
+    owner.onPending('local', pending);
+    owner.onRing('other', ring);
+    t.ok('背面の着信は自分のホストではオーナー、別のホストではその接続の本人へ渡す',
+      updates.some(x => x.hostId === 'local' && x.uid === null && x.data.kind === 'callRing')
+      && updates.some(x => x.hostId === 'other' && x.uid === 'member' && x.data.kind === 'callRing'));
+    pc.show(true);
+    t.ok('自分のホストのオーナーの着信も前面ではカードで表示', owner.items.some(i => i.hostId === 'local'));
+    owner.dispose();
+  }
+  {
     const pc = fakeTab(), updates = [], controller = createCallFakes();
     let action, uid = 'one';
     pc.plyDesktop = { callNotification: {

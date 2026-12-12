@@ -1228,7 +1228,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "443af41e18fd"
+      "input": "a487045a94fd"
     },
     {
       "id": "call.invite",
@@ -1258,7 +1258,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "66599bb662b3"
+      "input": "21bd268485e8"
     },
     {
       "id": "call.leave",
@@ -1273,7 +1273,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "e55f29f5db6c"
+      "input": "5a0b8c74bed2"
     },
     {
       "id": "call.pagesPolicy",
@@ -1348,7 +1348,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "2eb85092c621"
+      "input": "af9f4f5bcc0b"
     },
     {
       "id": "call.snapshot",
@@ -1378,7 +1378,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "5e05032009d8"
+      "input": "15439494d5be"
     },
     {
       "id": "call.transcript",
@@ -1393,7 +1393,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "e5964cdcc49e"
+      "input": "befb4709d78a"
     },
     {
       "id": "callPages.info",
@@ -1423,7 +1423,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "4257c5a019cd"
+      "input": "700e4fcf3992"
     },
     {
       "id": "channels.archive",

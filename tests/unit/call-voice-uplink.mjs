@@ -63,7 +63,7 @@ export default async function (t) {
     t.ok('ready の前はマイクを開かない', r.state.captures === 0 && !r.up.ready);
     r.state.link.o.onJson({ t: 'ready', rate: 16000 });
     await settle();
-    t.ok('ready で「書き起こしています」を知らせ、マイクを開く', r.notices[0] === tr('channels:call.voice.transcribing') && r.state.capture?.started && r.state.capture.o.track === r.track && r.up.ready);
+    t.ok('ready では知らせを出さずにマイクを開く', r.notices.length === 0 && r.state.capture?.started && r.state.capture.o.track === r.track && r.up.ready);
 
     // 送信ゲート: 静かな間は送らない・話し始めたらプリロールと一緒に送る・話し終えて少しで止まる
     const onFrame = r.state.capture.o.onFrame;
@@ -106,7 +106,9 @@ export default async function (t) {
     t.ok('鳴り始めたら speaking', r.up.speaking && r.changes() === 1);
     r.state.player.o.onEvent({ type: 'idle' });
     t.ok('鳴り終えたら speaking を下ろす', !r.up.speaking && r.changes() === 2);
-    t.ok('partial・final は画面に出さない（知らせを増やさない）', (r.state.link.o.onJson({ t: 'partial', text: 'x' }), r.state.link.o.onJson({ t: 'final', text: 'x' }), r.notices.length === 1));
+    t.ok('partial・final は画面に出さない（知らせを増やさない）', (r.state.link.o.onJson({ t: 'partial', text: 'x' }), r.state.link.o.onJson({ t: 'final', text: 'x' }), r.notices.length === 0));
+    r.state.link.o.onJson({ t: 'tts-status', status: 'downloading', percent: 50 });
+    t.ok('読み上げの準備は知らせる', r.notices[0] === tr('voice.note.ttsDownloading', { percent: 50 }));
 
     // 上限: bot の声の上限は知らせるだけ（書き起こしと通話はそのまま）
     r.state.link.o.onJson({ t: 'limit', reason: 'call' });
@@ -136,7 +138,7 @@ export default async function (t) {
     const r = rig();
     await r.connected;
     r.state.link.o.onJson({ t: 'ready', rate: 16000, limited: 'daily' });
-    t.ok('ready の limited は書き起こしの知らせの後に上限を知らせる', r.notices.length === 2 && r.notices[1] === tr('channels:call.voice.limit.daily'));
+    t.ok('ready の limited は上限だけを知らせる', r.notices.length === 1 && r.notices[0] === tr('channels:call.voice.limit.daily'));
     r.up.stop();
   }
 

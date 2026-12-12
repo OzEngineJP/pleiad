@@ -188,7 +188,6 @@ import { createVoiceHost, VOICE_PATH } from './voice/host.mjs';
 import { voicesReferenceCheckOf } from './voice/notes-voices.mjs';
 import { cloudChatAllowed, voiceAllowed as voiceAccess, notesAllowed as notesAccess } from './voice/access.mjs';
 import { createCallHost } from './call/host.mjs';
-import { createCallRooms } from './call/room.mjs';
 import { createCallRecords } from './call/records.mjs';
 import { createCallPages } from './call/pages.mjs';
 import { normalizeVoiceSettings } from './voice/settings.mjs';
@@ -1035,30 +1034,8 @@ function callActor(scope, connId, workspaceId, connected) {
   const uid = owner ? hostOwnerUid() : actorOf(scope)?.actorUid;
   return { authenticated: owner || !!uid, uid, owner, workspaceId, connId, connected };
 }
-const callRooms = createCallRooms({
-  send: (connId, event) => {
-    const ws = callSockets.get(connId);
-    // 中身は相手の端末が作った SDP・候補で、ホストの秘密情報は入らない。伏せる処理を通すと SDP が壊れうるので通さない
-    if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(P.eventFrame(event)));
-  },
-  // 部屋の始まり・出た・終わり・共有: 書き起こしの声（出た人の声の接続を閉じる・スレッドを区切る・共有の印）と、始まりのベル（C6）
-  onChange: (change) => {
-    voiceHost.onCallRoomChange(change);
-    if (change.type === 'start') void notifyCallStart(change).catch((e) => console.log(`  call.bell_failed ${JSON.stringify({ error: String(e?.message ?? e).slice(0, 120) })}`));
-  },
-});
-/** 通話の始まりをメンバーのベルへ（C6。始めた人を除く。チャンネルの people の通知の 3 段に従う。core/notification-sources.mjs の callStarted） */
-function notifyCallStart({ channelId, uid }) {
-  return inboxSources.callStarted({ channelId, uid: uid ?? null, at: Date.now() });
-}
-// 終わった通話の控え（docs/specs/host.md「終わった通話をページに残す」）。書き起こしのスレッドに終わりの行を書き、
-// 入った人の PC が call.ended で引いて自分の「この PC › 通話の記録」へ写す。組織の owner・admin が止められる
 const callRecords = createCallRecords({
   file: path.join(store.dataDir, 'call-records.json'),
-  postNotice: ({ channelId, threadId, text, notice }) => botHost.opsDeps().channels.post({ channelId, threadId, text, notice }, { kind: 'system' }),
-  workspaceOf: async (channelId) => (await botHost?.opsDeps().channels.workspaceOf(channelId)) ?? null,
-  t: (lng, key, params) => agentT(lng, key, params),
-  log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
 });
 const sharedHostCloud = BOOT_ENV.PLEIAD_KIND === 'cloud';
 const voiceHost = createVoiceHost({
@@ -1071,9 +1048,8 @@ const voiceHost = createVoiceHost({
     candidates: summaryCandidates,
     resolve: resolveSummaryTarget,
   },
-  onCallEnded: (info) => callRecords.ended(info),
   dataDir: store.dataDir,
-  getPrefs: () => store.getPrefs(), uiLang: () => currentLocale(), t, callRooms,
+  getPrefs: () => store.getPrefs(), uiLang: () => currentLocale(), t,
   // bot の会話が属するスレッド（チャンネルの通話の書き起こしのスレッドで、読み上げる bot の会話を決める）
   resolveThread: async (sessionId) => {
     const bot = (await store.get(sessionId).catch(() => null))?.bot;
@@ -4302,16 +4278,8 @@ server.on("upgrade", (req, socket, head) => {
     // チャンネルの通話の声（?mode=call。core/voice/call-voice.mjs）。話した人の身分で書き起こしをスレッドへ書く
     // （画面の操作と同じ人: メンバーは札の actorUid、オーナーはホストのオーナー。部屋の席の uid と比べる）
     if (url.searchParams.get("mode") === "call") {
-      const actor = actorOf(browserScope);
-      const workspace = async () => browserScope ? browserWorkspaceKey(browserScope) : desktopWorkspaceId({ wait: true });
-      const invoke = async (op, args) => {
-        const scope = { workspaceId: await workspace(), nonOwner: isNonOwnerScope(browserScope), actor };
-        const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, op, args, opsDeps(currentLocale(), scope));
-        if (!r.ok) throw Object.assign(new Error(r.error), { code: r.code });
-        return r.result;
-      };
       const identity = callActor(browserScope, crypto.randomUUID(), browserScope ? browserWorkspaceKey(browserScope) : desktopWorkspaceNow(), () => !socket.destroyed);
-      return voiceHost.upgrade(req, socket, head, { call: true, allowLegacy: true, ...identity, invoke });
+      return voiceHost.upgrade(req, socket, head, { call: true, ...identity });
     }
     return voiceHost.upgrade(req, socket, head);
   }
@@ -14629,7 +14597,6 @@ wss.on("connection", (ws, req) => {
     callScreens.delete(callConnId);
     calls?.disconnect(callConnId);
     callSockets.delete(callConnId);
-    callRooms.dropConnection(callConnId);
   });
 
   ws.on("message", async (raw) => {
@@ -15801,7 +15768,7 @@ wss.on("connection", (ws, req) => {
         // call: チャンネルの通話の合図（core/ops/call.mjs）。この接続に結び付くので、ここ（/ws の invoke）でだけ渡す
         case 'invoke': {
           const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, msg.args?.op, msg.args?.args, { ...opsDeps(locale.lang, await uiOpsScope(msg.args?.op)), chromeNavigate: args => browserUnifyWs.navigate(args, { by:browserUnifyWs.clientId(ws), client:ws }),
-            call: { v2: calls, actor: screenActor, rooms: callRooms, connectionId: callConnId, hostInstance, turn: callTurn, records: callRecords } });
+            call: { v2: calls, actor: screenActor, connectionId: callConnId, hostInstance, turn: callTurn, records: callRecords } });
           // メンバーの画面が読めたチャンネルを覚える（people から外れたら、そのチャンネルの「消えた」だけを送るため）
           if (r.ok && isNonOwnerScope(browserScope)) memberChannelFeed.remember(ws, msg.args?.op, msg.args?.args, r.result);
           return r.ok ? reply(true, r.result) : reply(false, r.error, r.code, r.issues ? { issues: r.issues } : undefined);

@@ -101,7 +101,7 @@ export function createCallController(host, deps = {}) {
     try {
       info = { available: true, ...await request(h, 'call.rooms') };
     } catch (err) {
-      if (err.code !== 'CALL_UPDATE_REQUIRED') throw err;
+      if (!['CALL_UPDATE_REQUIRED', 'INVALID'].includes(err.code)) throw err;
       info = { available: false, rooms: [], message: t('channels:call.updateRequired') };
     }
     if (disposed || epoch !== h.epoch) fail('CALL_NEEDS_CONNECTION');
@@ -109,6 +109,11 @@ export function createCallController(host, deps = {}) {
     h.applied = order;
     h.info = info;
     if (active?.engine && active.host === h && h.instance !== info.hostInstance) void active.engine.leave();
+    if (info.available && !h.instance && deps.onPending) {
+      void request(h, 'call.pending').then(items => {
+        if (!disposed && h.epoch === epoch) deps.onPending(hostId, items);
+      }).catch(() => {});
+    }
     h.instance = info.hostInstance;
     deps.onRooms?.(h.hostId, info);
     return info;
@@ -129,7 +134,6 @@ export function createCallController(host, deps = {}) {
         const { target } = VoiceHello.parse({ t: 'hello', target: {
           kind: 'call', version, callId: s.ref.callId, peer: snap.self, ...route(s.ref),
         } });
-        if (local) host.voice.endCall?.();
         s.voice = (deps.startCallUplink ?? startCallUplink)({
           token: link?.token, target, ...mic, notify: deps.notify ?? (() => {}),
           deps: createLink ? { createLink } : {},
@@ -174,7 +178,7 @@ export function createCallController(host, deps = {}) {
     });
     const member = !s.ref.guestRef;
     const { transcription, bots, rings } = s.live;
-    const chat = member ? deps.conversation?.(s.host.hostId, s.live.chat) : null;
+    const chat = member ? s.conversation ?? deps.conversation?.(s.host.hostId, s.live.chat) : null;
     const view = {
       callId: s.ref.callId, revision: ++s.revision, mode: s.mode, startedAt: s.live.startedAt,
       self: snap.self, tiles, sharing: snap.sharing, people, transcription, bots, rings,
@@ -188,6 +192,30 @@ export function createCallController(host, deps = {}) {
     }
     s.view = view;
     for (const listener of listeners) listener(view);
+  }
+
+  function loadConversation(s, initial) {
+    if (!s?.live || s.ref.guestRef || !deps.readChat) return;
+    const at = s.host.hostId;
+    const data = s.conversation ??= {};
+    const read = s.read = {};
+    void deps.readChat(at, s.live.chat).then(rows => {
+      if (active !== s || read !== s.read) return;
+      data.chatRows = rows;
+      changed(s);
+    }).catch(() => {});
+    if (!initial) return;
+    data.label = deps.label(at, s.ref.room);
+    void request(s.host, 'call.candidates', { ...s.ref, query: '' }).then(({ people }) => {
+      if (active !== s) return;
+      data.candidates = people;
+      changed(s);
+    }).catch(() => {});
+    void request(s.host, 'call.bot.list', s.ref).then(({ bots }) => {
+      if (active !== s) return;
+      data.botChoices = bots;
+      changed(s);
+    }).catch(() => {});
   }
 
   async function recover(s) {
@@ -305,7 +333,7 @@ export function createCallController(host, deps = {}) {
     if (active) fail('INVALID');
     const h = connect(value.hostId);
     const s = { host: h, rows: new Map(), players: new Map(), queue: [], backlog: [],
-      revision: 0, mode: 'full', tab: 'transcript' };
+      revision: 0, mode: 'full', tab: globalThis.matchMedia?.('(max-width: 700px)').matches ? null : 'transcript' };
     active = s;
     try {
       if (h.releasing) await h.releasing;
@@ -316,6 +344,7 @@ export function createCallController(host, deps = {}) {
       const target = action === 'accept'
         ? { ...await pending(h, value.ringId), ringId: value.ringId } : address(value);
       if (active !== s || h.instance !== s.instance) fail('CALL_ENDED');
+      host.voice?.endCall?.();
       const devices = globalThis.navigator?.mediaDevices;
       s.engine = createCallEngine({
         RTCPeerConnection: globalThis.RTCPeerConnection,
@@ -331,6 +360,7 @@ export function createCallController(host, deps = {}) {
         },
       });
       if (!await s.engine.join() || active !== s) fail(s.engine.snapshot().error ?? 'CALL_ENDED');
+      loadConversation(s, true);
     } catch (err) {
       if (active === s) {
         if (s.engine) await s.engine.leave();
@@ -418,6 +448,10 @@ export function createCallController(host, deps = {}) {
 
   return {
     refresh, dispatch,
+    get hostId() { return active?.host.hostId; },
+    refreshChat(at, channelId) {
+      if (active?.host.hostId === at && active.live?.chat?.channelId === channelId) loadConversation(active, false);
+    },
     subscribe(onView) {
       listeners.add(onView);
       if (active?.view) onView(active.view);
