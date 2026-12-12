@@ -8,5 +8,8 @@ export const PLAIN = 'plain';
 /** bots.list の 1 件を画面の形に（組み込みの bot は言語の名前とアイコン） */
 export const shownBot = (bot, t) => (bot?.plain ? { ...bot, name: t('channels:plain.name'), icon: '✦', iconImage: '' } : bot);
 
+// bots.list を読めない接続では、開ける DM の情報だけで bot の行を作る。
+export const botFromDm = channel => ({ id: channel.botId, name: channel.name, dmChannelId: channel.id, dmOnly: true });
+
 /** まだ作っていない組み込みの bot の宛先の候補 */
 export const plainOption = (t) => ({ id: PLAIN, plain: true, name: t('channels:plain.name'), icon: '✦' });

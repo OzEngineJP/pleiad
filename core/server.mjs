@@ -7549,7 +7549,7 @@ const opsActorIsNonOwner = async (actor, workspaceId) => {
     // 組織のクラウドのホストは、その組織の会話がすべて共有の対象
     cloudRuntime.tenantId?.toLowerCase() === String(workspaceId).toLowerCase()));
 };
-// 組織の役割（Plus の名簿）。bot の作成・設定・削除を組織の owner・admin だけにする（docs/specs/remote-relay.md）
+// 組織の役割（Plus の名簿）。作成は member も、既存の bot の設定・削除は owner・admin だけに許す（docs/specs/remote-relay.md）
 const orgRoles = createOrgRoles({ readRoster: readOrgRoster });
 plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') orgRoles.clear(); });
 // チャンネルの通話の TURN の鍵（core/plus/turn.mjs）。ホストが Plus から取り、call.join・call.state の返りで参加者に配る。
@@ -7563,7 +7563,12 @@ const callTurn = createTurnCredentials({ request: turnRequester({
 plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') callTurn.forget(); });
 // 操作の主体が組織の owner・admin か。メンバーのターンの AI はターンを始めた人、ほか（持ち主のターンの AI・CLI・HTTP）はホストのオーナーの役割で見る。
 // メンバーのターンで始めた人が分からない・会話の組織と違うときと、Plus にサインインしていない（名簿を読めない）ときは断る側
-const opsActorCanManageBots = async (actor, workspaceId) => {
+const orgOperationAllowed = async (workspaceId, uid, creating) => {
+  if (!uid) return false;
+  if (!creating) return orgRoles.canManageBots(workspaceId, uid);
+  return ['owner', 'admin', 'member'].includes(await orgRoles.roleOf(workspaceId, uid));
+};
+const opsActorCanManageBots = async (actor, workspaceId, creating) => {
   if (!workspaceId) return false;
   let uid = hostOwnerUid();
   if (await opsActorIsNonOwner(actor, workspaceId)) {
@@ -7571,7 +7576,7 @@ const opsActorCanManageBots = async (actor, workspaceId) => {
     const who = sharedTurns.get(sid) ?? runtime.turns.get(sid)?.actor ?? await sessionLastActor(sid);
     uid = who && String(who.workspace ?? '').toLowerCase() === String(workspaceId).toLowerCase() ? who.uid : null;
   }
-  return Boolean(uid) && orgRoles.canManageBots(workspaceId, uid);
+  return orgOperationAllowed(workspaceId, uid, creating);
 };
 // 組織のワークスペースの bot の会話のターンで動く AI か（B1-3: PC 全体の書く操作と bot の管理を、頼んだ人・払う人に関係なく断るため）。
 // 会話の所が分からないときは bot の持ち主のワークスペースで見る。個人のワークスペースの bot は今までどおり
@@ -9526,16 +9531,16 @@ const opsBelongings = {
     // 一時チャット（home）は個人のものだが、人の画面はどのワークスペースでも出す（人の書き込みの安全網は home を断らない）
     const home = ws === null && (await channels.home?.().catch(() => null))?.id === id;
     if (home) return { workspaceId: null, home: true };
-    // 種類と people は、共有ホストのメンバーの見える範囲（people に居るチャンネルだけ。第 2 段 B1-5）に使う
+    // 共有ホストのメンバーに見える範囲を参加者と bot の DM の作成者で絞る
     const channel = await channels.get({ channelId: id }).catch(() => null);
-    return { workspaceId: ws, kind: channel?.kind, people: channel?.people };
+    return { workspaceId: ws, kind: channel?.kind, people: channel?.people, createdBy: channel?.createdBy };
   },
   // ルーティンの持ち主は、動かす bot（plain なら投稿先のチャンネル）で決まる（core/routines/workspace.mjs）
   routine: async (id) => (await botHost?.opsDeps().routines.get({ routineId: id }).catch(() => null)) ?? null,
   routineWorkspace: (routine) => botHost.opsDeps().routines.workspaceOf(routine),
 };
 
-function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor = null } = {}) {
+function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor = null, browserUid = null } = {}) {
   // ワークスペースの範囲。画面の呼び出しは workspaceId を渡す（ブラウザー版はその窓の、デスクトップは選んでいる所）。
   // 渡さない呼び出し（AI・CLI・HTTP の口）は、関所が主体ごとに決める（core/ops/workspace-scope.mjs の narrow）。
   // 画面は withDeps で sessions・app を上書きするので、先に狭めた値を渡す（関所で重ねると上書きが消える）
@@ -9559,7 +9564,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     ...(fixed ? { actorWorkspaceId: workspaceId,
       // nonOwner: 共有ホストのメンバーは、入っていないワークスペースの会話を名指したら断る（オーナーは断らない）
       narrow: createFixedScopeNarrow({ workspaceId, delegation, access: conversationWorkspaceAccess, belongings: opsBelongings, statusesFor: opsStatusesFor, nonOwner,
-        actorUid: nonOwner ? actor?.actorUid ?? null : hostOwnerUid(), canManageBots: (ws, uid) => orgRoles.canManageBots(ws, uid), locale: lng }) } : {
+        actorUid: browserUid ?? (nonOwner ? actor?.actorUid ?? null : hostOwnerUid()), canManageBots: orgOperationAllowed, locale: lng }) } : {
       narrow: createOpsNarrow({ locale: lng, access: conversationWorkspaceAccess, sessionsFor: opsSessionsFor, appFor: opsAppIn, statusesFor: opsStatusesFor,
         delegation, workspaceOfActor: opsActorWorkspace, belongings: opsBelongings, isNonOwner: opsActorIsNonOwner, isOrgBotTurn: opsActorIsOrgBotTurn, canManageBots: opsActorCanManageBots,
         // conversationWorkspaceAccess は記録に無い会話を個人に数える。無い会話を名指した個人の AI も、チームの AI と同じ SESSION_NOT_FOUND で断る
@@ -14643,7 +14648,7 @@ wss.on("connection", (ws, req) => {
         workspaceId = r.workspaceId;
       } else if (browserScope) workspaceId = browserWorkspaceKey(browserScope);
       if (workspaceId === undefined) workspaceId = await desktopWorkspaceId({ wait: id === 'sessions.new' });
-      return { workspaceId, nonOwner: isNonOwnerScope(browserScope), actor: actorOf(browserScope) };
+      return { workspaceId, nonOwner: isNonOwnerScope(browserScope), actor: actorOf(browserScope), browserUid: browserScope?.uid };
     };
     const known = (id, raw) => {
       const shape = opsRegistry.get(id)?.input?.shape;
@@ -14673,7 +14678,7 @@ wss.on("connection", (ws, req) => {
           ws.close(4401, 'account');
           return;
         }
-        let target = browserCommandTarget(msg.command, args, browserRemote ? 'remote' : 'conversation');
+        let target = browserCommandTarget(msg.command, args, browserRemote ? 'remote' : 'conversation', browserScope);
         if (msg.command === 'resolvePermission' && !args?.always && args?.scope !== 'always') {
           target = null;   // resolvePermission checks both the displayed conversation and the target.
         }

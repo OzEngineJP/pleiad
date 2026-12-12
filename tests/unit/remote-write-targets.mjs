@@ -233,7 +233,7 @@ export default async function (t) {
     const value = await remote.read();
     t.ok('H2: ほかのホストの確認は、そのホストの botEnabled を読み書きする（この PC の bot を ON にしない）',
       localCalls.length === 0 && value === true && remoteCalls.length === 2
-      && remoteCalls.every(c => c.hostId === 'host-b' && c.args.key === 'botEnabled')
+      && remoteCalls.every(c => c.hostId === 'host-b') && remoteCalls[1].op === 'bots.enabled' && remoteCalls[0].args.key === 'botEnabled'
       && remoteCalls[0].op === 'settings.set' && remoteCalls[0].args.value === true, JSON.stringify({ localCalls, remoteCalls }));
     t.ok('H2: 手元の確認が無い画面では、ほかのホストの確認も作らない', createHostBotEnablements(null, async () => ({}))('host-b') === null);
     const read = rel => fs.readFileSync(path.join(ROOT, ...rel.split('/')), 'utf8');
@@ -241,7 +241,7 @@ export default async function (t) {
     const createAt = botPage.indexOf('const createBot = async');
     const createBody = botPage.slice(createAt, botPage.indexOf("call('bots.create'", createAt));
     t.ok('H2: bot を作るときは、作るホストの確認を使う（作るホストを決めてから確かめる）',
-      createAt >= 0 && /const at = d\.hostId \?\? 'local';[\s\S]*host\.botEnablementOn\(at\)[\s\S]*enablement\.request\(\)/.test(createBody)
+      createAt >= 0 && /const at = d\.hostId \?\? 'local';[\s\S]*host\.botEnablementOn\(at\)[\s\S]*enablement\.request\(undefined, \{ throwOnError: true \}\)/.test(createBody)
       && !createBody.includes('host.botEnablement.request('));
     const sheet = read('web/channels/routine-sheet.mjs');
     t.ok('H2: ルーティンの保存・試しに動かすは、ルーティンを置くホストの確認を使う',

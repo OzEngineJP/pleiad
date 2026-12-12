@@ -331,6 +331,8 @@
       "restingShort": "Resting until {{time}}"
     },
     "saveFailed": "Couldn’t save: {{error}}",
+    "hostUnavailable": "Cannot connect to the selected host.",
+    "dmPending": "The bot was created. You can open it from the list when its direct messages are ready.",
     "createFailed": "Couldn’t create it: {{error}}",
     "notFound": "This bot wasn’t found",
     "loadFailed": "Couldn’t load: {{error}}",

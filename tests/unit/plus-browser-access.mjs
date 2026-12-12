@@ -87,6 +87,13 @@ export default async function (t) {
       allowed.every(op => browserCommandTarget('invoke', { op, args: { channelId: 'c1' } }) === null) &&
       ['channels.list', 'notifications.count', 'call.join'].every(op => allowed.includes(op)));
     t.ok('会話の窓の invoke: 会話を名指す入力は、その会話を確かめる', browserCommandTarget('invoke', { op: 'channels.read', args: { channelId: 'c1', sessionId: 's9' } }) === 's9');
+    for (const extra of [{ hostKind: 'cloud', workspaceRole: 'member' }, { owner: false }]) {
+      const member = scope({ workspaceKind: 'organization', ...extra });
+      const target = (op, workspaceId) => browserCommandTarget('invoke', { op, args: { workspaceId } }, browserAccess(member, { cloudTenantId: ORG }), member);
+      t.ok('組織の作成先は券の組織だけ。設定・既存 bot の変更は不可 ' + (extra.hostKind ?? 'PC'),
+        ['channels.create', 'bots.create', 'bots.enabled'].every(op => target(op, ORG) === null && target(op, OTHER) === undefined && target(op, null) === undefined)
+        && ['settings.get', 'settings.set', 'bots.update'].every(op => target(op, ORG) === undefined));
+    }
     const refused = ['settings.get', 'sessions.list', 'secrets.list', 'bots.list', 'channels.create', 'channels.update', 'channels.archive',
       'channels.deleteChannel', 'channels.deliveries', 'channels.organizeThreads', 'channels.setThreadPlace', 'channels.resend',
       'channels.branchThread', 'channels.schedulePost', 'channels.wake', 'call.other', '', undefined];
@@ -144,7 +151,7 @@ export default async function (t) {
       /browserResource === 'avatar' && !\(await avatarVisible\(browserScope, avatarUid\(url\.pathname\), \(ws, uid\) => orgRoles\.roleOf\(ws, uid\)\)\)\) \{\s*return sendStatus\(req, res, 404/.test(server) &&
       server.indexOf("browserResource === 'avatar' && !(await avatarVisible(") < server.indexOf("url.pathname.startsWith('/plus-avatar/') && (!browserScope"));
     t.ok('場所の制限は残る: ブラウザーの接続は手元の接続にしない', /const local = !browserScope && isLocalRequest\(req\);/.test(server));
-    t.ok('命令の仕切りに範囲を渡す', /browserCommandTarget\(msg\.command, args, browserRemote \? 'remote' : 'conversation'\)/.test(server));
+    t.ok('命令の仕切りに範囲を渡す', /browserCommandTarget\(msg\.command, args, browserRemote \? 'remote' : 'conversation', browserScope\)/.test(server));
     t.ok('READY で画面に範囲を伝える', /browserAccess: browserRemote \? 'remote' : 'conversation'/.test(server));
     t.ok('全体イベントはリモートと同じブラウザー接続にも流す（会話だけの接続には、知らせの件数の変化だけ）',
       /else if \(!waiting && \(isBrowserRemote\(ws\) \|\|\s*\(event\?\.type === 'notificationsChanged' && isNonOwnerScope\(browserConnections\.get\(ws\)\)\)\)\)/.test(server));

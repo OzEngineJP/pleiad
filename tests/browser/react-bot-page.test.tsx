@@ -89,26 +89,31 @@ async function opened(current: Loose) {
   return { page, host, calls };
 }
 
+function submitNewBot(method: string) {
+  const next = () => body.querySelector<HTMLButtonElement>('.bp-ob-actions .btn-primary')!;
+  const name = body.querySelector<HTMLInputElement>('#botObName')!;
+  fireEvent.change(name, { target: { value: 'Owl' } });
+  if (method === 'Enter') fireEvent.keyDown(name, { key: 'Enter' });
+  else fireEvent.click(next());
+  expect(body.querySelector('.bp-ob-step .bp-swatches')).not.toBeNull();
+
+  fireEvent.click(next());
+  const persona = '落ち着いた口調で、結論から短く。';
+  fireEvent.change(body.querySelector('#botObPersona')!, { target: { value: persona } });
+  fireEvent.click(body.querySelector('.bp-create')!);
+  return { name: 'Owl', persona };
+}
+
 test.each(['click', 'Enter'])('bot creation advances with %s and saves the entered persona', async method => {
   const { host } = fakeHost(bot());
   const page = createBotPage(createRoot, host, {
     body, getTop: () => view.querySelector<HTMLElement>('.top'), getChannelsView: () => view,
   });
-  const next = () => body.querySelector<HTMLButtonElement>('.bp-ob-actions .btn-primary')!;
   try {
     page.show({ kind: 'bot', id: 'new' });
     await vi.waitFor(() => expect(body.querySelector('#botObName')).not.toBeNull());
-    const name = body.querySelector<HTMLInputElement>('#botObName')!;
-    fireEvent.change(name, { target: { value: 'Owl' } });
-    if (method === 'Enter') fireEvent.keyDown(name, { key: 'Enter' });
-    else fireEvent.click(next());
-    expect(body.querySelector('.bp-ob-step .bp-swatches')).not.toBeNull();
-
-    fireEvent.click(next());
-    const persona = '落ち着いた口調で、結論から短く。';
-    fireEvent.change(body.querySelector('#botObPersona')!, { target: { value: persona } });
-    fireEvent.click(body.querySelector('.bp-create')!);
-    expect(host.invoke).toHaveBeenCalledWith('bots.create', expect.objectContaining({ name: 'Owl', persona }));
+    const input = submitNewBot(method);
+    expect(host.invoke).toHaveBeenCalledWith('bots.create', expect.objectContaining(input));
   } finally {
     page.dispose();
   }
@@ -142,7 +147,7 @@ function studioLink({ state = 'ready', missing = [] as string[] } = {}) {
       if (link.state !== 'ready') throw Object.assign(new Error(link.state), { state: link.state });
       sent.push([op, args]);
       if (missing.includes(op)) throw Object.assign(new Error('unknown op'), { state: 'error', code: 'NOT_FOUND' });
-      if (op === 'settings.get') return { value: true };
+      if (op === 'bots.enabled') return { value: true };
       if (op === 'memory.learnStatus') return { enabled: true, running: false, failure: { count: 1 } };
       if (op === 'memory.lastChanges') return [{ id: 'm1', rev: 2, runId: 'r1', type: 'tier', canUndo: true, reason: 'organizer',
         before: { text: 'before' }, after: { text: 'after' } }];
@@ -203,7 +208,7 @@ test('a remote bot page reads, retries and undoes on that host, never on this on
   expect(body.querySelector('.bp-memory')?.textContent).toContain('settings.memory.changes.scopeRemote');
   memoryButton('settings.memory.changes.undo')!.click();
   await vi.waitFor(() => expect(link.sent).toContainEqual(['memory.sortUndo', { change: { id: 'm1', rev: 2, runId: 'r1', type: 'tier' } }]));
-  expect(link.ops()).toContain('settings.get');
+  expect(link.ops()).toContain('bots.enabled');
   expectLocalUntouched(host);
   page.dispose();
 });
@@ -652,6 +657,55 @@ test('the create-bot host picker shows the local host by name, falling back to t
   nameless.dispose();
 });
 
+test('organization channel creation keeps the name and shows the host refusal', async () => {
+  const { createSidebar } = await import('../../web/channels/sidebar.mjs');
+  const { host } = fakeHost(bot());
+  const rows = [{ id: 'cloud', kind: 'cloud', name: 'Agent', status: 'ready', workspaces: [{ tenantId: 'org' }] }];
+  host.defaultHost = () => 'cloud';
+  host.workspace = () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: rows, localId: 'private' });
+  const request = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+  host.botEnablementOn = vi.fn(() => ({ request }));
+  host.invokeOn = vi.fn(async () => { throw new Error('Membership could not be verified'); });
+  const off = watchCurrentWorkspace({ getState: () => ({ current: 'org', status: 'ready' }) });
+  const panel = document.createElement('div');
+  panel.id = 'channelsSide';
+  const form = document.createElement('div') as HTMLDivElement & { startCreate: (anchor: HTMLElement, reveal: () => void) => Promise<void> };
+  form.className = 'cs-sec';
+  form.dataset.sec = 'channels';
+  panel.append(form);
+  document.body.append(panel);
+  const sidebar = createSidebar(host, () => null);
+  try {
+    await form.startCreate(form, vi.fn());
+    const field = form.querySelector('input')!;
+    field.value = 'team';
+    field.dispatchEvent(new Event('input'));
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await vi.waitFor(() => expect(request).toHaveBeenCalledWith(field, { throwOnError: true }));
+    expect(host.botEnablementOn).toHaveBeenCalledWith('cloud');
+    expect(host.invokeOn).not.toHaveBeenCalledWith('cloud', 'channels.create', expect.anything(), {});
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await vi.waitFor(() => expect(form.querySelector('[role=alert]')?.textContent).toContain('Membership could not be verified'));
+    expect(form.querySelector('input')?.value).toBe('team');
+    expect(host.invokeOn).toHaveBeenCalledWith('cloud', 'channels.create', { name: 'team' }, {});
+    const unavailable = createBotEnablement(async () => { throw new Error('Cannot read bot setting'); });
+    host.botEnablementOn = () => unavailable;
+    form.querySelector('input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await vi.waitFor(() => expect(form.querySelector('[role=alert]')?.textContent).toContain('Cannot read bot setting'));
+    host.invokeOn = vi.fn(async (_at, op) => {
+      if (op === 'bots.list') throw Object.assign(new Error(), { code: 'SESSION_NOT_FOUND' });
+      if (op === 'channels.list') return { channels: [{ kind: 'dm', id: 'dm2', botId: 'b2', name: 'New bot' }] };
+      return {};
+    });
+    expect(await sidebar.defaultView({ refresh: true })).toEqual({ kind: 'channel', id: 'dm2', hostId: 'cloud' });
+  } finally {
+    sidebar.dispose?.();
+    panel.remove();
+    off();
+    watchCurrentWorkspace(null)();
+  }
+});
+
 test.each(['private', 'cloud'])('bot creation shows the only organization cloud on %s', async own => {
   const { host } = fakeHost(bot());
   const rows = [{ id: 'cloud', kind: 'cloud', name: 'Agent', status: 'ready', workspaces: [{ tenantId: 'org' }] }];
@@ -660,13 +714,28 @@ test.each(['private', 'cloud'])('bot creation shows the only organization cloud 
   host.workspace = () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: rows, localId: own });
   host.localHost = () => ({ id: 'local', name: 'Base' });
   host.remoteHosts = () => ({ private: { name: 'Private' } });
-  host.invokeOn = vi.fn(async () => ({}));
+  const member = own === 'cloud';
+  host.conversationOnly = () => member;
+  const request = vi.fn(async () => true);
+  host.botEnablementOn = vi.fn(() => ({ request }));
+  host.side = { filter: { cwd: '/work' } };
+  host.invoke = vi.fn(async () => ({ id: 'b2', dmChannelId: 'dm2' }));
+  host.invokeOn = vi.fn(async (_at, op) => {
+    if (op === 'bots.list' && member) throw Object.assign(new Error(), { code: 'SESSION_NOT_FOUND' });
+    return { id: 'b2', dmChannelId: 'dm2' };
+  });
   const off = watchCurrentWorkspace({ getState: () => ({ current: 'org', status: 'ready' }) });
   const page = createBotPage(createRoot, host, { body, getTop: () => view.querySelector<HTMLElement>('.top'), getChannelsView: () => view });
   try {
     page.show({ kind: 'bot', id: 'new' });
     await vi.waitFor(() => expect(body.querySelector('.bp-ob-host-name')?.textContent).toBe('Agent'));
     expect(host.invokeOn).toHaveBeenCalledWith(host.defaultHost(), 'bots.list', {});
+    expect(Boolean(body.querySelector('.bp-ob-folders'))).toBe(!member);
+    submitNewBot('click');
+    await vi.waitFor(() => expect(host.navigate).toHaveBeenCalledWith({ kind: 'channel', id: 'dm2', ...(!member ? { hostId: 'cloud' } : {}) }));
+    expect(host.botEnablementOn).toHaveBeenCalledWith(host.defaultHost());
+    expect(request).toHaveBeenCalledOnce();
+    if (member) expect(host.invoke).not.toHaveBeenCalledWith('bots.update', expect.anything());
   } finally {
     page.dispose();
     off();
