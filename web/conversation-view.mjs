@@ -34,6 +34,11 @@ import { revealFold } from "./fold.mjs";
 import { readHistoryUpdate, retainPlan } from "./history-sync.mjs";
 import { createScrollFollow } from "./scroll-follow.mjs";
 
+/** 履歴の末尾を見ているか。読み込み中に取り置いた出来事を流し直している間は、末尾へ追わない */
+export function atBottomOf(log, replaying) {
+  return !replaying && log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+}
+
 /**
  * 役ごとの設定。主は今の動きのまま（読むのは child の仕事だけ。主の行は client.mjs の既存の経路が描く）。
  * child は、作業のダイアログの子の会話（client.mjs の readonlyThread・refreshDetail が今描いているもの）と同じ見え方の設定:
@@ -82,7 +87,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
 
   // ---------------------------------------------------------------- 筋への置き方
 
-  const atBottom = () => !replaying && log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  const atBottom = () => atBottomOf(log, replaying);
 
   // 末尾への追従は Chats と同じ部品（web/scroll-follow.mjs）。読み込み中に取り置いた出来事を流し直している間は追わない
   const scrollFollow = createScrollFollow(log, { atBottom });
