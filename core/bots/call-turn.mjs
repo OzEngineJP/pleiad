@@ -8,6 +8,24 @@ import { channelWorkspaceId } from '../channels/types.mjs';
 import { turnBilling } from '../plus/turn-billing.mjs';
 import { replyText } from './dispatch.mjs';
 import { SILENT_MARK } from './silence.mjs';
+import { OWNER } from '../call/record-format.mjs';
+
+// 参加中の名前だけを照合する。発話そのものは書き換えない。
+function calledNames(text, members) {
+  const fold = value => value.normalize('NFKC').toLowerCase();
+  const line = fold(text);
+  const matched = new Set();
+  for (const { view: { name } } of members) {
+    const key = fold(name);
+    if (!key.trim()) continue;
+    for (let i = line.indexOf(key); i >= 0; i = line.indexOf(key, i + 1)) {
+      if (/[a-z0-9_]/.test(line[i - 1] ?? '') || /[a-z0-9_-]/.test(line[i + key.length] ?? '')) continue;
+      matched.add(name);
+      break;
+    }
+  }
+  return matched;
+}
 
 const MAX_CONTEXT = 4000;
 function remember(member, row) {
@@ -179,9 +197,12 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
     if (!c || row.phase !== 'final' || row.speaker.kind !== 'person' || !row.text.trim() || c.seen.has(row.id)) return;
     c.seen.add(row.id);
     if (!c.members.size) return;
+    const alone = rooms.onlyPerson(callId, row.speaker.id === OWNER ? null : row.speaker.id);
+    const matched = alone ? null : calledNames(row.text, c.members.values());
     for (const member of c.members.values()) {
       if (member.inactive || row.at < member.since) continue;
       remember(member, row);
+      if (matched && !matched.has(member.view.name)) continue;
       const { botId, generation } = member.view;
       const turn = { callId, botId, generation, turnId: ++c.turn, row };
       member.latest = turn.turnId;

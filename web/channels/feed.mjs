@@ -140,6 +140,15 @@ export function createFeed(host) {
   const callHead = calls && conversationCallUI.head();
   function callRow(post) {
     const row = calls?.describe(S.hostId, post);
+    const start = row?.call.start;
+    if (start?.by) {
+      const info = authorInfo({ kind: 'human', uid: start.by.uid ?? undefined }, ctx);
+      row.call.start = { ...start, by: {
+        uid: info.you ? null : info.uid,
+        name: info.you ? info.name : start.by.name || info.name,
+        avatarVersion: info.avatarVersion ?? start.by.avatarVersion,
+      } };
+    }
     if (row && post.notice?.room?.kind === 'channel') {
       row.call.reply = () => host.openThread(S.id, post.id);
       row.call.lastAt = S.summaries[post.id]?.lastAt;

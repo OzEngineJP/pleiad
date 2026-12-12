@@ -87,7 +87,7 @@ const inCall = (status: View['bots'][number]['status']) => {
 test('約束の見本の View をそのまま描く（題・枠・書き起こし・経過時間・書き起こしの状態）', () => {
   mount();
   const win = screen.getByRole('region', { name: 'Example の通話' });
-  expect(within(win).getByRole('group', { name: 'あなた' })).toBeTruthy();
+  expect(within(win).getByRole('group', { name: 'Alex' })).toBeTruthy();
   const sam = within(win).getByRole('group', { name: 'Sam' });
   expect(sam.hasAttribute('data-talk')).toBe(true);
   expect(within(win).getByRole('timer').textContent).toBe('1:05');
@@ -126,7 +126,7 @@ test('マイク・カメラが切れているときは、押すとオンにす�
   press('カメラをオフにする');
   expect(sent(fakes)).toEqual([['mic', true], ['camera', false]]);
   // 自分の枠は「マイク オフ」の印
-  expect(within(screen.getByRole('group', { name: 'あなた' })).getByRole('img', { name: 'マイク オフ' })).toBeTruthy();
+  expect(within(screen.getByRole('group', { name: 'Alex' })).getByRole('img', { name: 'マイク オフ' })).toBeTruthy();
 });
 
 test('同じ名前・同じ画像の版の人が 2 人いても、舞台の枠と参加者の行には、それぞれの uid の顔が出る', () => {
@@ -152,7 +152,7 @@ test('メンバーとして見るとき、ホストのオーナーの枠（uid n
   const owner = face(screen.getByRole('group', { name: 'Alex' }));
   expect(owner.querySelector('img')).toBeNull();
   expect(owner.textContent).toBe('A');
-  expect(face(screen.getByRole('group', { name: 'あなた' })).querySelector('img')?.getAttribute('src')).toBe('/me.png');
+  expect(face(screen.getByRole('group', { name: 'Sam' })).querySelector('img')?.getAttribute('src')).toBe('/me.png');
   const panel = screen.getByRole('complementary', { name: '通話のパネル' });
   const ownerRow = face(within(panel).getByText('Alex').closest('.cv-pr')!);
   expect(ownerRow.querySelector('img')).toBeNull();
@@ -219,6 +219,7 @@ test('参加者のタブ: 通話中・呼び出し中・応答なし・招待で
   }, { hostId: HOST });
   const panel = screen.getByRole('complementary', { name: '通話のパネル' });
   const joined = within(panel).getByRole('region', { name: '通話中' });
+  expect(within(panel).getByRole('tab', { name: /参加者/ }).textContent).toContain('3');
   // 自分（Alex・あなた）が Sam より先
   expect(joined.textContent).toMatch(/Alexあなた.*Sam/);
   fireEvent.click(within(within(panel).getByRole('region', { name: '呼び出し中' })).getByRole('button', { name: 'キャンセル' }));
@@ -313,7 +314,7 @@ test('映像: カメラの枠は stream から引いた流れを video に入れ
   expect(video.muted).toBe(true);
   expect(stream).toHaveBeenCalledWith('stream-2', 'camera');
   // カメラが切れている自分の枠は顔
-  expect(screen.getByRole('group', { name: 'あなた' }).querySelector('video')).toBeNull();
+  expect(screen.getByRole('group', { name: 'Alex' }).querySelector('video')).toBeNull();
 });
 
 test('共有: ほかの人の共有は大きな枠に出し、自分の共有ボタンは押せない。自分の共有は「共有をやめる」で share:false', () => {
@@ -413,7 +414,7 @@ test('狭い画面: 上の帯の最小化・参加者、操作の帯の書き起
     ['minimize', null], ['tab', 'people'], ['tab', 'transcript'], ['tab', 'chat'], ['botAdd', 'bot-1'], ['leave', null],
   ]);
   // 1 対 1 では自分の枠を小さく浮かせる
-  expect(screen.getByRole('group', { name: 'あなた' }).hasAttribute('data-float')).toBe(true);
+  expect(screen.getByRole('group', { name: 'Alex' }).hasAttribute('data-float')).toBe(true);
 });
 
 test('小窓（mode:mini）: 話している人と最新の 1 行。戻す・マイク・カメラ・チャット・退出の Action', () => {

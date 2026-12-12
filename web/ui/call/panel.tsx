@@ -202,7 +202,7 @@ export function CallPanel({ view, dispatch, hostId }: { view: View; dispatch: Di
   const items = [
     { id: 'transcript', label: t('channels:call.v2.tab.transcript') },
     ...(view.permissions.chat ? [{ id: 'chat', label: t('channels:call.v2.tab.chat') }] : []),
-    { id: 'people', label: <>{t('channels:call.v2.tab.people')} <span className="cv-n">{view.tiles.length}</span></> },
+    { id: 'people', label: <>{t('channels:call.v2.tab.people')} <span className="cv-n">{view.tiles.length + view.bots.length}</span></> },
   ];
   return <aside className="cv-pn" aria-label={t('channels:call.v2.panel')}>
     <i className="cv-grab" aria-hidden="true" />

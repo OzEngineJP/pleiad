@@ -554,7 +554,7 @@ try {
     await sleep(1500);   // 前の場面の聞き取りの読みが出尽くしてから、この場面の字を並べる
     resetTranscript();
     await admin.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
-    const owl = (await admin.cmd('invoke', { op: 'bots.create', args: { name: 'Owl', icon: '🦉', backend: 'fake', persona: '調べ物が得意' } }));
+    const owl = (await admin.cmd('invoke', { op: 'bots.create', args: { name: 'Owl', icon: '🦉', backend: 'fake', persona: 'echo:了解です' } }));
     const ch = await admin.cmd('invoke', { op: 'channels.create', args: { name: 'release-ci', purpose: 'リリースの CI を見張る', members: [owl.id] } });
     const memo = await admin.cmd('invoke', { op: 'channels.post', args: { channelId: ch.id, text: 'リリースのメモ' } });
     const { page, context } = await newPage({ width: 1280, height: 820, scheme: 'dark' });
@@ -565,7 +565,8 @@ try {
     await page.locator('.cv-win').waitFor();
     await page.locator('.cv-win .cv-leave').click();
     await page.locator('.cv-win').waitFor({ state: 'detached' });
-    setStt('echo:了解です');
+    // fake は通話のプロンプトの先頭（persona）を台本として読む。
+    setStt('確認をお願いします');
     await page.evaluate(id => {
       location.hash = '#pleiad/channels/channel/' + encodeURIComponent(id);
       // 読み上げの音声を予約しただけでは成功にしない。再生側の時計で開始を確かめる。

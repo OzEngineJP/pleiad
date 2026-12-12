@@ -281,6 +281,7 @@
 
 /* bot を足す小窓 */
 .cv-popwrap{position:relative;display:inline-grid}
+.cv-root .cv-pop:focus{outline:none}
 .cv-pop{position:absolute;bottom:calc(100% + 12px);left:calc(50% - 150px);z-index:8;width:300px;padding:8px;border-radius:var(--r-l);background:var(--surface-paper);box-shadow:0 14px 40px var(--shadow),0 2px 6px var(--shadow);animation:cv-pop-in var(--dur) var(--ease-out) both}
 @keyframes cv-pop-in{from{opacity:0;transform:translateY(6px) scale(.98)}}
 .cv-pop-h{padding:6px 8px;font-size:var(--fs-ui);font-weight:700}

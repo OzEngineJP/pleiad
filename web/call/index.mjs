@@ -7,7 +7,7 @@ export function createChannelCall(host, ui, createConversationCalls, sidebar) {
   let previous;
   const options = host.callOptions;
   const uids = new Map();
-  const self = at => ({ name: ui.getSelfPerson().name ?? '', avatarVersion: null, uid: uids.get(at) ?? null });
+  const self = at => ({ name: ui.getSelfPerson().name || host.t('channels:feed.you'), avatarVersion: null, uid: uids.get(at) ?? null });
   const failed = (code, max) => notify(code === 'CALL_FULL' ? host.t('channels:call.error.full', { max })
     : code === 'CALL_NOT_MEMBER' ? host.t('channels:call.error.removed') : host.t('channels:call.error.failed'));
   const share = globalThis.plyDesktop?.callShare;
@@ -50,7 +50,11 @@ export function createChannelCall(host, ui, createConversationCalls, sidebar) {
       pip?.onEnd();
       paint();
     },
-    label: (at, room) => sidebar.callChannel(at, room.channelId)?.name ?? '',
+    label: (at, room) => {
+      const name = sidebar.callChannel(at, room.channelId)?.name;
+      if (room.kind === 'dm') return sidebar.dmBot(at, room.channelId)?.name || name || '';
+      return name ? '# ' + name : '';
+    },
     async readChat(at, { channelId, threadId }) {
       const { posts } = await host.invokeOn(at, 'channels.read', { channelId, ...(threadId && { threadId }) });
       return posts.filter(p => p.text && !p.deletedAt && p.author.kind !== 'system').map(p => ({
