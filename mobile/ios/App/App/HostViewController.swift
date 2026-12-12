@@ -5,16 +5,14 @@ import PleiadRemote
 final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, UIDocumentPickerDelegate {
     private static let bridgeName = "plyRemoteBridge"
     private static let worker = DispatchQueue(label: "pleiad-host")
-    /// 最後に開いていた会話を、ページが保存している場所（pleiad-view / pleiad-current）から読む。
+    /// ページが保存している場所（pleiad-view / pleiad-current）の生の値を読む。会話かどうかは ShellBridge が決める。
     private static let savedOpenScript = """
         (() => {
           try {
-            const view = JSON.parse(localStorage.getItem('pleiad-view') || 'null');
-            if (view && typeof view.sessionId === 'string' && view.sessionId) {
-              return JSON.stringify({ sessionId: view.sessionId, hostId: typeof view.hostId === 'string' ? view.hostId : '' });
-            }
-            const current = localStorage.getItem('pleiad-current');
-            return current ? JSON.stringify({ sessionId: current, hostId: '' }) : null;
+            return JSON.stringify({
+              view: localStorage.getItem('pleiad-view') || '',
+              current: localStorage.getItem('pleiad-current') || ''
+            });
           } catch (_) {
             return null;
           }

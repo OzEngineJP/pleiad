@@ -52,16 +52,14 @@ import dev.pleiad.app.remote.PickedFiles
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
-/** Reads the last conversation the page saved, as "<session>\n<host>" (empty host for this host). */
+/** Reads the page's raw saved-place values; HostPageUrl decides whether they are a conversation. */
 private val SAVED_OPEN_SCRIPT = """
 (() => {
   try {
-    const view = JSON.parse(localStorage.getItem('pleiad-view') || 'null');
-    if (view && typeof view.sessionId === 'string' && view.sessionId) {
-      return view.sessionId + '\n' + (typeof view.hostId === 'string' ? view.hostId : '');
-    }
-    const current = localStorage.getItem('pleiad-current');
-    return current ? current + '\n' : null;
+    return JSON.stringify({
+      view: localStorage.getItem('pleiad-view') || '',
+      current: localStorage.getItem('pleiad-current') || ''
+    });
   } catch (_) {
     return null;
   }

@@ -115,13 +115,27 @@ final class ShellBridgeTests: XCTestCase {
     }
 
     func testSavedOpenTargetReadsThePagesSavedValue() {
-        XCTAssertEqual(ShellBridge.savedOpenTarget("{\"sessionId\":\"s1\",\"hostId\":\"h1\"}"),
+        XCTAssertEqual(ShellBridge.savedOpenTarget(probe(view: "{\"sessionId\":\"s1\",\"hostId\":\"h1\"}", current: nil)),
                        ShellBridge.HostOpenTarget(sessionId: "s1", hostId: "h1"))
-        XCTAssertEqual(ShellBridge.savedOpenTarget("{\"sessionId\":\"s1\",\"hostId\":\"\"}"),
+        XCTAssertEqual(ShellBridge.savedOpenTarget(probe(view: "{\"sessionId\":\"s1\"}", current: nil)),
                        ShellBridge.HostOpenTarget(sessionId: "s1"))
+        XCTAssertEqual(ShellBridge.savedOpenTarget(probe(view: nil, current: "old")),
+                       ShellBridge.HostOpenTarget(sessionId: "old"))
+        XCTAssertEqual(ShellBridge.savedOpenTarget(probe(view: "not json", current: "old")),
+                       ShellBridge.HostOpenTarget(sessionId: "old"))
+        XCTAssertEqual(ShellBridge.savedOpenTarget(probe(view: "{}", current: "old")),
+                       ShellBridge.HostOpenTarget(sessionId: "old"))
+        XCTAssertNil(ShellBridge.savedOpenTarget(probe(view: "{\"channelId\":\"c1\",\"threadId\":\"t1\"}", current: "old")))
+        XCTAssertNil(ShellBridge.savedOpenTarget(probe(view: "{\"botId\":\"b1\"}", current: "old")))
+        XCTAssertNil(ShellBridge.savedOpenTarget(probe(view: "{\"routineId\":\"r1\"}", current: "old")))
         XCTAssertNil(ShellBridge.savedOpenTarget(nil))
         XCTAssertNil(ShellBridge.savedOpenTarget("{}"))
         XCTAssertNil(ShellBridge.savedOpenTarget("not json"))
+    }
+
+    private func probe(view: String?, current: String?) -> String {
+        let object: [String: String] = ["view": view ?? "", "current": current ?? ""]
+        return String(data: try! JSONSerialization.data(withJSONObject: object), encoding: .utf8)!
     }
 
     func testStatusListenersCanStop() throws {

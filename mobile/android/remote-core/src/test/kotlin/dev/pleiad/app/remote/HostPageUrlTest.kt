@@ -1,5 +1,6 @@
 package dev.pleiad.app.remote
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -27,12 +28,27 @@ class HostPageUrlTest {
         assertNull(HostPageUrl.frameFragment("settings"))
     }
 
-    @Test fun theSavedTargetProbeIsDecoded() {
-        assertEquals(HostPageUrl.OpenTarget("s1", "h1"), HostPageUrl.savedTarget("\"s1\\nh1\""))
-        assertEquals(HostPageUrl.OpenTarget("s1"), HostPageUrl.savedTarget("\"s1\\n\""))
+    @Test fun theSavedTargetProbeFollowsThePagesReadAddressRule() {
+        assertEquals(
+            HostPageUrl.OpenTarget("s1", "h1"),
+            HostPageUrl.savedTarget(probeResult("{\"sessionId\":\"s1\",\"hostId\":\"h1\"}", null))
+        )
+        assertEquals(HostPageUrl.OpenTarget("s1"), HostPageUrl.savedTarget(probeResult("{\"sessionId\":\"s1\"}", null)))
+        assertEquals(HostPageUrl.OpenTarget("old"), HostPageUrl.savedTarget(probeResult(null, "old")))
+        assertEquals(HostPageUrl.OpenTarget("old"), HostPageUrl.savedTarget(probeResult("not json", "old")))
+        assertEquals(HostPageUrl.OpenTarget("old"), HostPageUrl.savedTarget(probeResult("{}", "old")))
+        assertNull(HostPageUrl.savedTarget(probeResult("{\"channelId\":\"c1\",\"threadId\":\"t1\"}", "old")))
+        assertNull(HostPageUrl.savedTarget(probeResult("{\"botId\":\"b1\"}", "old")))
+        assertNull(HostPageUrl.savedTarget(probeResult("{\"routineId\":\"r1\"}", "old")))
         assertNull(HostPageUrl.savedTarget("null"))
         assertNull(HostPageUrl.savedTarget(null))
         assertNull(HostPageUrl.savedTarget("\"\""))
-        assertNull(HostPageUrl.savedTarget("\"only\""))
+    }
+
+    private fun probeResult(view: String?, current: String?): String {
+        val o = JSONObject()
+        o.put("view", view ?: "")
+        o.put("current", current ?: "")
+        return JSONObject.quote(o.toString())
     }
 }

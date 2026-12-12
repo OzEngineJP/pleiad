@@ -1,5 +1,6 @@
 package dev.pleiad.app.remote
 
+import org.json.JSONObject
 import org.json.JSONTokener
 
 /**
@@ -28,18 +29,31 @@ object HostPageUrl {
     }
 
     /**
-     * The target read by the shell's small localStorage probe. The probe returns "<session>\n<host>" as a JavaScript
-     * string; Android's evaluateJavascript callback wraps string results in JSON quotes.
+     * The target read by the shell's small localStorage probe. The probe returns the raw pleiad-view / pleiad-current
+     * values as one JSON string; Android's evaluateJavascript callback wraps string results in JSON quotes.
+     *
+     * This follows the page's readAddress rule: a readable pleiad-view wins even when it is a channel/bot/routine (so no
+     * conversation is carried and the page's own #pleiad/… route is used instead). pleiad-current is only the fallback
+     * for a missing or unreadable pleiad-view.
      */
     fun savedTarget(raw: String?): OpenTarget? {
         if (raw.isNullOrEmpty() || raw == "null") return null
         val decoded = try {
             (JSONTokener(raw).nextValue() as? String) ?: raw
         } catch (_: Exception) { raw }
-        val at = decoded.indexOf('\n')
-        if (at <= 0) return null
-        val session = decoded.substring(0, at)
-        val host = decoded.substring(at + 1).takeIf { it.isNotEmpty() }
-        return OpenTarget(session, host)
+        val outer = try { JSONObject(decoded) } catch (_: Exception) { return null }
+        val viewText = outer.optString("view")
+        if (viewText.isNotEmpty()) {
+            val view = try { JSONObject(viewText) } catch (_: Exception) { null }
+            if (view != null) {
+                val session = field(view, "sessionId")
+                val hasPlace = session != null || field(view, "channelId") != null || field(view, "botId") != null ||
+                    field(view, "routineId") != null
+                if (hasPlace) return session?.let { OpenTarget(it, field(view, "hostId")) }
+            }
+        }
+        return outer.optString("current").takeIf { it.isNotEmpty() }?.let { OpenTarget(it) }
     }
+
+    private fun field(o: JSONObject, key: String): String? = o.optString(key).takeIf { it.isNotEmpty() }
 }

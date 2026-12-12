@@ -90,13 +90,25 @@ public enum ShellBridge {
         return c.url
     }
 
-    /// ページの localStorage を読む小さな JS が返す JSON（{ sessionId, hostId }）を読む。
+    /// ページの localStorage を読む小さな JS が返す、pleiad-view / pleiad-current の生の値を読む。
+    /// ページの readAddress と同じく、読める pleiad-view が会話でなければ open は出さず、pleiad-current は予備に留める。
     public static func savedOpenTarget(_ text: String?) -> HostOpenTarget? {
         guard let text, let data = text.data(using: .utf8),
-              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let session = o["sessionId"] as? String, !session.isEmpty else { return nil }
-        var host: String? = nil
-        if let h = o["hostId"] as? String, !h.isEmpty { host = h }
-        return HostOpenTarget(sessionId: session, hostId: host)
+              let outer = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        if let viewText = outer["view"] as? String, !viewText.isEmpty, let viewData = viewText.data(using: .utf8),
+           let view = try? JSONSerialization.jsonObject(with: viewData) as? [String: Any] {
+            let hasPlace = ["sessionId", "channelId", "botId", "routineId"].contains { key in
+                if let value = view[key] as? String, !value.isEmpty { return true }
+                return false
+            }
+            if hasPlace {
+                guard let session = view["sessionId"] as? String, !session.isEmpty else { return nil }
+                var host: String? = nil
+                if let h = view["hostId"] as? String, !h.isEmpty { host = h }
+                return HostOpenTarget(sessionId: session, hostId: host)
+            }
+        }
+        guard let current = outer["current"] as? String, !current.isEmpty else { return nil }
+        return HostOpenTarget(sessionId: current)
     }
 }
