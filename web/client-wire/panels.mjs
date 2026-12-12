@@ -12,6 +12,7 @@ import { createBotFolders, createBotIdentity, createBotOnboarding, createBotPage
 import { randomId } from '../dom.mjs';
 import { createClientFramePresentation } from '../ui/data/frame-presentation.mjs';
 import { createConversationPanels } from '../ui/side-tools/conversation-panels.mjs';
+import { hostOfSessionOrNull } from '../ui/side-tools/panel-host.mjs';
 import { app } from '../client-app.mjs';
 
 // 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）
@@ -59,6 +60,7 @@ export function wirePanels() {
     transport: app.transport, hostStartup: app.hostStartup,
     fetchForSession: app.fetchHost,
     currentHostId: () => app.hostRouter?.currentHostId ?? 'local',
+    hostOfSession: id => hostOfSessionOrNull(session => app.hostRouter?.hostOfSession(session) ?? app.hostRouter?.currentHostId ?? 'local', id),
     get remoteSettings() { return app.remoteSettings; },
     get deviceSettings() { return app.deviceSettings; },
     get browserSettings() { return app.browserSettings; }, syncAttachButton: app.syncAttachButton, renderAttached: app.renderAttached,

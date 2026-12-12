@@ -4,6 +4,7 @@ import { N } from '../lib/dom-stub.mjs';
 import { setupFilePreview } from '../../web/file-preview.mjs';
 import { visualizationOsAllowed } from '../../web/visualize-frame.mjs';
 import { t as tr } from '../../web/i18n.mjs';
+import { hostOfSessionOrNull, pageCapsForHost, panelHostKey } from '../../web/ui/side-tools/panel-host.mjs';
 
 export const name = 'file-preview-viz-menu';
 export const title = '可視化のメニュー: カード・新しいタブの行・保存版のタブの 3 種類が例外なく項目を組み立てる';
@@ -21,8 +22,10 @@ function previewEnv() {
   const restore = [];
   const put = (obj, key, value) => { restore.push([obj, key, Object.getOwnPropertyDescriptor(obj, key)]); obj[key] = value; };
   put(doc, 'body', new N('body'));
-  put(doc, 'getElementById', () => null);
-  put(doc, 'querySelector', () => null);
+  put(doc, 'documentElement', new Part('html'));
+  const main = new Part('main'), sidebar = new Part('aside');
+  put(doc, 'getElementById', id => id === 'sidebar' ? sidebar : null);
+  put(doc, 'querySelector', selector => selector === 'body > main' ? main : null);
   put(doc, 'querySelectorAll', () => []);
   put(doc, 'addEventListener', () => {});
   put(doc, 'removeEventListener', () => {});
@@ -32,6 +35,7 @@ function previewEnv() {
   put(globalThis, 'ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   put(globalThis, 'MutationObserver', class { observe() {} disconnect() {} });
   put(globalThis, 'matchMedia', query => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }));
+  put(globalThis, 'innerWidth', 1280);
   return () => { for (const [obj, key, descriptor] of restore.reverse()) { if (descriptor) Object.defineProperty(obj, key, descriptor); else delete obj[key]; } };
 }
 
@@ -39,16 +43,33 @@ export default async function (t) {
   const restoreEnv = previewEnv();
   const shown = [];
   const opened = [];
+  const fetched = [];
+  const pageTabs = [];
+  const hostOfSession = id => hostOfSessionOrNull(session => {
+    if (session === 'dup') throw new Error('ambiguous-id');
+    return 'remote';
+  }, id);
+  const changes = [];
+  let currentSession = 'dup';
   let osOpen = true;
   const preview = setupFilePreview({
+    onPanelState(state) {
+      const id = state?.sessionId ?? currentSession;
+      changes.push([panelHostKey(hostOfSession(id), id), state?.kind ?? 'closed']);
+    },
     getContext: () => ({ sessionId: 's1' }), useFile() {}, onLayout() {},
     showMenu: (x, y, items) => shown.push(items),
     fileOperations: {
       resolve: async where => ({ path: where.path, kind: 'file' }),
       open: async (command, target) => { opened.push({ command, target }); },
     },
+    mountPreviewState: () => ({ update() {}, dispose() {} }),
     createPane: () => ({ element: Object.assign(new Part('aside'), { hidden: true }), updateLayout() {}, updateSize() {}, updateText() {}, dispose() {} }),
     createFileTreePresentation: () => () => {}, osActions: () => osOpen,
+    fetchForSession: async (sessionId, path, init) => {
+      fetched.push({ sessionId, path, init });
+      return { status: 200, ok: true, json: async () => ({ kind: 'text', path: 'remote.txt', name: 'remote.txt', text: '', fetchedAt: 0, modifiedAt: 0 }) };
+    },
   });
   const items = list => list.filter(item => !item.sep);
   const labels = list => items(list).map(item => item.label).join('、');
@@ -93,5 +114,29 @@ export default async function (t) {
     t.ok('saved: 例外を出さない', !error, String(error));
     t.ok('saved: 「題をコピー」が出る', items(saved).some(item => item.label === tr('tabs:display.copyTitle')), labels(saved));
     t.ok('saved: どの項目にも絵が付く', saved.length > 0 && drawn(saved), labels(saved));
+
+    preview.configureBrowserUnify({
+      caps: id => pageCapsForHost({ pages: true }, hostOfSession(id)), connected: () => true,
+      openTab: (...args) => pageTabs.push(args),
+      open: async () => { pageTabs.push(['open']); return true; },
+    });
+    preview.open({ path: 'dup.txt' }, null, { sessionId: currentSession });
+    preview.close(false);
+    t.ok('ホストが衝突した会話ではページに送らずパネルで開く',
+      pageTabs.length === 0 && fetched.some(call => call.sessionId === 'dup'));
+    t.ok('開くときにホストを特定できなくても会話の鍵を作れる',
+      changes[0]?.[0] === '?\ndup' && changes[0][1] === 'file', JSON.stringify(changes));
+    t.ok('閉じるときも同じ鍵で状態を通知する',
+      changes[1]?.[0] === '?\ndup' && changes[1][1] === 'closed', JSON.stringify(changes));
+
+    currentSession = 'remote-session';
+    preview.open({ path: 'remote.txt' }, null, { sessionId: currentSession });
+    t.ok('remote: ページのタブへ送らない', pageTabs.length === 0, JSON.stringify(pageTabs));
+    t.ok('remote: その会話へ fetchForSession で問い合わせる',
+      fetched.some(call => call.sessionId === 'remote-session' && call.path.startsWith('/file-preview?') && call.path.includes('sessionId=remote-session')), JSON.stringify(fetched));
+    let closeError = null;
+    try { preview.close(false); } catch (error) { closeError = error; }
+    t.ok('remote: パネルを閉じても例外が出ない', !closeError, String(closeError));
+    preview.configureBrowserUnify(null);
   } finally { preview.dispose(); restoreEnv(); }
 }

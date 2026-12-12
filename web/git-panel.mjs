@@ -52,7 +52,7 @@ export function fileRowModel(f, key) {
     label:`${f.path} ${stateTitle} ${add ? `+${add}` : ''} ${del ? `−${del}` : ''}`, added:f.binary ? 0 : add, removed:f.binary ? 0 : del };
 }
 
-export function setupGitPanel({ read, cmd: readPage, presentation, preview, session, jump, use, onState = () => {}, worktrees, canOpen = () => true }) {
+export function setupGitPanel({ read, cmd: readPage, presentation, preview, session, jump, use, onState = () => {}, worktrees, canOpen = () => true, sessionHost = () => 'local' }) {
   // 返事が来ない問い合わせで「読み込み中…」のまま止まらないよう、30 秒で諦めて「取れませんでした」にする
   const ask = read ?? ((command, args) => new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('timeout')), 30_000);
@@ -71,6 +71,9 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
     wt: null, wtFull: false, wtOpen: new Set(), wtDetail: new Map(), wtDetailsLoading: new Set(), diff: null, loading: false, failed: false, at: null, note: '' });
   let st = fresh(null);
   let opener = null, ticket = 0, noteTimer = 0, target = null, wide = false;
+  const remembered = new Map();   // 会話ごとの Git の面の状態（直近 8 会話。選んだ節・開いた箱・読んだ履歴を残す）
+  const REMEMBERED_GIT_SESSIONS = 8;
+  const keyFor = id => `${sessionHost(id) ?? '?'}\n${id}`;
   const sid = () => target ?? session().id;
   const signal = presentation?.signal;
   const isOpen = () => !signal?.aborted && preview.panelOpen(KEY);
@@ -751,9 +754,16 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
 
   // ---------------------------------------------------------------- 開閉
   function resetFor(id) {
-    if (st.key === id) return;
+    const key = id ? keyFor(id) : null;
+    if (st.key === key) return;
+    if (st.key) {
+      remembered.delete(st.key); remembered.set(st.key, st);
+      while (remembered.size > REMEMBERED_GIT_SESSIONS) remembered.delete(remembered.keys().next().value);
+    }
     ticket++; leftovers.reset(); prs.reset();
-    st = fresh(id);
+    const prior = key ? remembered.get(key) : null;
+    if (prior) { remembered.delete(key); remembered.set(key, prior); st = prior; }
+    else st = fresh(key);
   }
 
   function open(element, { sessionId = null } = {}) {

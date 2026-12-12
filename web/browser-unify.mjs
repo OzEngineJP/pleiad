@@ -228,10 +228,25 @@ export function createBrowserUnify(deps = {}) {
   const windowsTbl = deps.windows ?? null;
   const convIds = () => new Set([currentSession(), ...(deps.conversations?.() ?? []).map(row => row?.sessionId).filter(Boolean)]);
   // active は端末内のページ、または切り替えの応答待ちの選択だけ。確定した映像の対象は chrome().tabId が持つ。
+  // 選んだタブは会話ごとに持つ（会話を行き来しても、戻った会話の選択を残す）
   // タブの持ち手は会話ごとの置き場（holderStore。頭の行の印と同じものを見る）
-  const rows = new Map(), holderStore = deps.holderStore ?? createTabHolderStore(); let active = null, enabled = false, pagePort = null, order = 0;
+  const rows = new Map(), holderStore = deps.holderStore ?? createTabHolderStore(); let enabled = false, pagePort = null, order = 0;
+  const activeTabs = new Map(), recentSessions = new Map();
   const orders = new Map();
+  const PANEL_SESSIONS = 8;   // 右パネルをメモリに持つ直近の会話の数
   const session = () => chrome()?.sessionId ?? currentSession();
+  const activeOf = id => activeTabs.get(id) ?? null;
+  const forgetSession = id => {
+    for (const tab of pages.list(id)) pages.close(tab);
+    rows.delete(id); activeTabs.delete(id); recentSessions.delete(id);
+    for (const [targetId, entry] of frames) if (entry.sessionId === id) { entry.frame.remove(); frames.delete(targetId); }
+    for (const key of [...orders.keys()]) if (key.startsWith(`${id}:`)) orders.delete(key);
+  };
+  const touchSession = id => {
+    if (!id) return;
+    recentSessions.delete(id); recentSessions.set(id, true);
+    while (recentSessions.size > PANEL_SESSIONS) forgetSession(recentSessions.keys().next().value);
+  };
   /** 欄が別の会話を映していれば、その会話に向けて開く（chrome-panel の open の target。閉じていれば開き、開いていれば映す会話だけ替える）。向いたら true */
   const aim = sessionId => { if (sessionId && sessionId !== session()) chrome()?.open?.(null, { target:sessionId }); return sessionId === session(); };
   const pages = createPageTabs({ pageOpen:input => operations.openPage(input), origin:location.origin, changed:() => { if (enabled) paint(); },
@@ -244,7 +259,7 @@ export function createBrowserUnify(deps = {}) {
     return merged.sort((a,b) => orders.get(`${id}:${a.targetId}`) - orders.get(`${id}:${b.targetId}`)); };
   // タブの列は選んだ会話の窓全部のタブ（承認済み 2026-11-08。窓番号は出さない）。子を選んだら子の分だけ
   const tabs = () => allTabs(session());
-  const current = () => tabs().find(tab => active?.sessionId === session() && tab.targetId === active.targetId) ?? tabs().find(tab => tab.targetId === chrome()?.tabId) ?? tabs()[0] ?? null;
+  const current = () => { const chosen = activeOf(session()); return tabs().find(tab => tab.targetId === chosen?.targetId) ?? tabs().find(tab => tab.targetId === chrome()?.tabId) ?? tabs()[0] ?? null; };
   const holderOf = (sessionId, targetId) => holderStore.holderOf(sessionId, targetId);
   const phoneQuery = matchMedia('(max-width: 600px)');
   // サーバーが 'view-only' で断った（引き継ぐ前の AI のタブ）は、文を出さずに行を AI の形に描き直して [引き継ぐ] を促す
@@ -288,6 +303,7 @@ export function createBrowserUnify(deps = {}) {
   };
   const discard = tab => !tab?.dirty || (deps.confirm ?? globalThis.confirm)(t('tabs:display.discard'));
   async function openInput(input, sessionId, replace = null) {
+    touchSession(sessionId);
     let kind, path, vizHash, entry, title, line, url;
     if (input) {
       let parsed; try { parsed = new URL(input, location.origin); } catch {}
@@ -342,7 +358,7 @@ export function createBrowserUnify(deps = {}) {
         if (tab.chromeId && !viewOnlyTab(sessionId, tab.chromeId)) { const closed = await chromeNavigate({ sessionId, targetId:tab.chromeId, action:'close' }); if (closed?.blocked) return closed; }
         if (loadTicket?.targetId === tab.targetId) clearLoading();
         frames.get(tab.targetId)?.frame.remove(); frames.delete(tab.targetId); pages.close(tab);
-        if (active?.targetId === tab.targetId) { active = null; if (tabs().length) await pick(tabs()[0]); else await openInput(null, sessionId); }
+        if (activeOf(sessionId)?.targetId === tab.targetId) { activeTabs.delete(sessionId); if (tabs().length) await pick(tabs()[0]); else await openInput(null, sessionId); }
         return {};
       }
       if (action === 'navigate') {
@@ -435,7 +451,9 @@ export function createBrowserUnify(deps = {}) {
   /** 待っているタブ（印を脈打たせる）。Chrome のタブは映像側の tab.loading が持つ */
   const busyTarget = () => (loadShown && loadTicket?.local && loadTicket.sessionId === session() ? loadTicket.targetId : null);
   async function pick(tab) {
-    const selection = active = { sessionId:session(), targetId:tab.targetId };
+    const selection = { sessionId:session(), targetId:tab.targetId };
+    activeTabs.set(selection.sessionId, selection);
+    touchSession(selection.sessionId);
     clearLoading();   // 前の待ち（別のタブへ替えた・古い線）はここで下ろす
     closeOverview();
     if (tab.local && tab.mode !== 'chrome') {
@@ -453,7 +471,7 @@ export function createBrowserUnify(deps = {}) {
       if (chrome()?.expectFrame?.({ tabId:target, follow }) !== false) beginLoad({ targetId:tab.targetId, chrome:target, follow });
       const pending = chrome()?.pinTab ? chrome().pinTab(selection.sessionId, pin) : operations.pinWindow({ sessionId:selection.sessionId, ...pin });
       paint(); await pending;
-    } catch (error) { if (active === selection) { clearLoading(); chrome()?.cancelFrameWait?.(); } pinFailed(error); }
+    } catch (error) { if (activeOf(selection.sessionId) === selection) { clearLoading(); chrome()?.cancelFrameWait?.(); } pinFailed(error); }
   }
   async function display(mode) {
     let tab = current(); if (!tab) return;
@@ -526,7 +544,7 @@ export function createBrowserUnify(deps = {}) {
     });
   // ダウンロードの入口（PC は ⋮ の左のボタン、スマホは ⋮ のメニューの項目）と一覧。docs/specs/web.md「ダウンロード」
   const downloads = createDownloadsUi({ cancelDownload: operations.cancelDownload, mountRows: deps.mountDownloadRows, session, store:deps.downloadStore, preview:() => deps.preview, phone:() => phoneQuery.matches, notify });
-  const address = createAddressBar({ mountToolbar: deps.mountAddressToolbar, mountSuggestions: deps.mountAddressSuggestions, mountLocation: deps.mountAddressLocation, navigate, cwd:workingDirectory, extra:[downloads.button], suggest:input => operations.address({ sessionId:session(), input }), onClose:() => chrome()?.close(), onTabs:() => showOverview(),
+  const address = createAddressBar({ mountToolbar: deps.mountAddressToolbar, mountSuggestions: deps.mountAddressSuggestions, mountLocation: deps.mountAddressLocation, navigate, cwd:() => workingDirectory(session()), extra:[downloads.button], suggest:input => operations.address({ sessionId:session(), input }), onClose:() => chrome()?.close(), onTabs:() => showOverview(),
     // 元の HTML のタブの、外で開く印（アドレスの右端。OS の操作はサーバーのある PC の画面だけ）
     externalFor:tab => tab?.page?.kind === 'html' && tab.page.path && osActions() ? () => deps.preview?.openExternal?.({ path:tab.page.path, sessionId:tab.sessionId }) : null,
     onDisplay:(anchor, tab) => { const rect = anchor.getBoundingClientRect(); showMenu(rect.left, rect.bottom, [
@@ -572,7 +590,7 @@ export function createBrowserUnify(deps = {}) {
     return list.length < 2 ? [] : list;
   }
   /** 会話の切替: 会話は移らず、映像だけその会話の Chrome へ替える */
-  function onPickConv(id) { if (id && id !== session()) { active = null; chrome()?.open?.(null, { target: id }); } }
+  function onPickConv(id) { if (id && id !== session()) chrome()?.open?.(null, { target: id }); }
   const convOptions = () => convList().map(row => ({ value: row.sessionId, label: row.label }));
   const conv = createCombo({ ariaLabel: t('browser.chromeWindow.pickConversation'), cls: 'bu-conv', strict: true, options: convOptions,
     onCommit: id => onPickConv(id) });
@@ -967,13 +985,14 @@ export function createBrowserUnify(deps = {}) {
       }
       // エージェントが操作中・依頼待ち・（PC/端末の）引き継ぎ中 → Chrome のタブを開いて追う（固定は解かない。会話の watch が持つ既定）
       if (row.state === 'running' || row.state === 'paused' || deps.waiting?.(sessionId) === true || windowsTbl?.operating?.(sessionId)) {
-        if (same) { active = null; chrome()?.cancelTabPin?.(); }
+        if (same) { activeTabs.delete(sessionId); chrome()?.cancelTabPin?.(); }
         open(); return;
       }
       // それ以外は最後に見た方
-      const tab = same ? current() : list.find(item => item.targetId === chrome()?.tabId) ?? list[0] ?? null;
+      const tab = same ? current() : list.find(item => item.targetId === activeOf(sessionId)?.targetId) ?? list.find(item => item.targetId === chrome()?.tabId) ?? list[0] ?? null;
       if (tab) {
         if (same) await pick(tab);
+        else if (tab.local) { if (aim(sessionId)) await pick(tab); }
         else {
           const pin = { windowId:tab.windowId ?? null, tabId:tab.chromeId ?? tab.targetId };
           try { await (chrome()?.pinTab ? chrome().pinTab(sessionId, pin) : operations.pinWindow({ sessionId, ...pin })); }
@@ -988,6 +1007,7 @@ export function createBrowserUnify(deps = {}) {
     /** 見ている会話が替わった。欄を開いたままタブの無い会話へ移ったときだけ、空のタブを作る（docs/specs/web.md 32 行） */
     sessionChanged(id) {
       if (!enabled || typeof id !== 'string' || !id) return;
+      touchSession(id);
       void reissueSession(id);
       const needTab = () => chrome()?.isOpen?.() === true && !allTabs(id).length && !windowsTbl?.has?.(id);
       // watchSession の返事を待ってからもう一度確かめる（先に tab:info の棚が届くことがある）
@@ -1061,9 +1081,10 @@ export function createBrowserUnify(deps = {}) {
           }
           if (event?.type === 'pin-failed' && loadTicket && (!event.sessionId || event.sessionId === loadTicket.sessionId)
             && (!event.tabId || event.tabId === loadTicket.chrome || loadTicket.follow)) clearLoading();
+          const chosen = activeOf(session());
           if (!current()?.local && (event?.type === 'state' || event?.type === 'reconnected'
-            || (event?.type === 'pin-failed' && active?.targetId === event.tabId
-              && (!event.sessionId || event.sessionId === active.sessionId)))) active = null;
+            || (event?.type === 'pin-failed' && chosen?.targetId === event.tabId
+              && (!event.sessionId || event.sessionId === chosen.sessionId)))) activeTabs.delete(session());
           paint();
         }));
         listen(deps.controlStore?.onChange?.(id => { if (id === session() || convIds().has(id)) paint(); }));
@@ -1083,6 +1104,7 @@ export function createBrowserUnify(deps = {}) {
         pages.event(event); return;
       }
       if (event.type === 'tab:info') {
+        touchSession(event.sessionId);
         holderStore.event(event);   // 棚と持ち手を揃える（消えたタブ・張り替えでは持ち手も捨てる）
         let list = rows.get(event.sessionId) ?? [];
         // 見始めた・つなぎ直した: ダウンロードの一覧も忘れる（あれば、すぐ後に 'tab:downloads' が届く）
