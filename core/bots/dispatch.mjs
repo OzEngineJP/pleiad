@@ -1823,7 +1823,7 @@ ${text}`;
     if (!rec.inner && host.todos) {
       try {
         const { items } = host.todos.list(todoScopeOf(sessionId, sb));
-        const { text, versions } = todoContext({ items, previous: sb.snapshotDue ? {} : sb.todoVersions,
+        const { text, versions } = todoContext({ items, locale: turn.agentLocale ?? locale(), previous: sb.snapshotDue ? {} : sb.todoVersions,
           wrap: body => innerEnvelope({ kind: 'tail', at: stamp(now()) }, body) });
         rec.todoVersions = versions;
         if (text) notes = [...notes, text];
@@ -1834,7 +1834,7 @@ ${text}`;
         const wrap = (body) => innerEnvelope({ kind: 'tail', at: stamp(now()) }, body);
         try {
           const { items } = host.todos.list({ kind: 'bot', id: bot.id });
-          const { text, versions } = todoContext({ items, previous: sb.snapshotDue ? {} : sb.botTodoVersions, wrap, title: agentT(lng, 'channel.otherThreads.botTodo') });
+          const { text, versions } = todoContext({ items, locale: lng, previous: sb.snapshotDue ? {} : sb.botTodoVersions, wrap, title: agentT(lng, 'channel.otherThreads.botTodo') });
           rec.botTodoVersions = versions;
           if (text) notes = [...notes, text];
         } catch (e) { log('could not build the bot ToDo context:', errText(e)); }

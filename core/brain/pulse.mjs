@@ -13,7 +13,7 @@
 //   - 安いモデルを呼ぶ枠は、会話のターンと同じ bot の候補の順・同じ上限の記録で選ぶ（host.botSlots）。上限で止まった枠は飛ばし、呼んで上限が返ったら
 //     その枠を記録して同じ心拍のうちに次の候補へ進む。全部止まっていれば、失敗の待ちにせず一番早い解除の時刻まで休む（理由 limited）。
 //     呼ぶ枠を設定で決めている（Bot.pulse.backend・夜の整理の backend）ときは、切り替えずにその枠だけを呼ぶ
-//   - 引き継ぎの歯止め: 返事を書いている途中のスレッドは除く・同じ気がかりは同じ場所に人・他の bot の新しい投稿が来るまで引き継ぎ直さない・
+//   - 引き継ぎの歯止め: 返事を書いている途中のスレッドは除く・同じ気がかりは同じ場所で投稿や委譲が動くまで引き継ぎ直さない・
 //     自分から始めた引き継ぎ（条件や時刻の来た気がかりでも、自分の番の気がかりでも、関係する新しい投稿でもないもの）は、前の自分から始めた引き継ぎから
 //     SELF_HANDOFF_GAP_MS 空ける・古くなった引き継ぎは賢いモデルを起こす直前に捨てる（core/bots/dispatch.mjs）
 //   - 外から来た文（taint）は思考の行・気がかりに引き継ぐ。それだけを理由にした引き継ぎは「確かめる」まで（投稿するかは賢いモデルが通常の規則で決める）
@@ -278,7 +278,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
       const threadId = concernThread(loop);
       add(threadId, concernChannel(loop, threadId));
     }
-    for (const e of seen) if (e.authorKind !== 'self') add(e.threadId, e.channelId);
+    for (const e of seen) add(e.threadId, e.channelId);
     const ownPosts = [];
     for (const place of [...places.values()].slice(0, 5)) {
       const posts = (await readThread(place.threadId, place.channelId)).filter((p) => isOwnDone(p, bot.id))
@@ -288,7 +288,9 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     const threadIds = new Set(places.keys());
     const inDm = (row) => Boolean(bot.dmChannelId) && row.meta?.channelId === bot.dmChannelId;
     const results = brain.tail(bot.id, 40).filter((row) => row.kind === 'result' && (threadIds.has(row.meta?.threadId) || inDm(row))).slice(-8);
-    return { ownPosts: ownPosts.sort((a, b) => a.at - b.at).slice(-8), results };
+    const tasks = threadIds.size ? host.threadTasks?.(bot.id, threadIds) ?? [] : [];
+    tasks.sort((a, b) => a.updatedAt - b.updatedAt);
+    return { tasks, ownPosts: ownPosts.sort((a, b) => a.at - b.at).slice(-8), results };
   }
 
   /**
@@ -418,8 +420,16 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     // 投稿は人・他の bot のどちらでもよい（bot が外から来た文を読んで書いた投稿には、その taint が載る）
     const cleanTrigger = events.some((e) => !e.taint && (e.authorKind === 'human' || e.authorKind === 'bot'))
       || woken.some((w) => !loops.find((l) => l.id === w.id)?.taint);
+    const latest = new Map();
+    for (const task of evidence.tasks) latest.set(task.threadId, task.updatedAt);
+    for (const row of seen) {
+      const thread = row.threadId;
+      if (thread) latest.set(thread, Math.max(latest.get(thread) ?? 0, row.at));
+    }
+    const shownTasks = new Set();
+    const shownAt = Object.fromEntries(allLoops.map(l => [l.id, state.shownAt?.[l.id] ?? 0]));
     const prompt = beatPrompt({ bot, locale: locale(), now: at, manual: force, events: seen, loops, woken,
-      ownPosts: evidence.ownPosts, results: evidence.results, lastPost, lastSelf });
+      ownPosts: evidence.ownPosts, results: evidence.results, tasks: evidence.tasks, shownTasks, shownAt, lastPost, lastSelf });
     let answered;
     if (!current()) return skipped;
     try {
@@ -449,21 +459,35 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     else seq = brain.append(bot.id, { kind: 'quiet', tokens, meta: { ...rowMeta, by: 'model' } }).seq;
     let applied = [];
     if (parsed.loops.length) {
-      const loopOps = parsed.loops.map((op) => {
-        const event = op.sourcePostId && seen.find((e) => e.postId === op.sourcePostId);
-        return event ? { ...op, sources: [{ kind: 'post', channelId: event.channelId, threadId: event.threadId, postId: event.postId }] } : op;
-      });
-      ({ applied } = brain.applyLoops(bot.id, loopOps, { taint, workNotesVersion: WORK_NOTES_VERSION }));
+      const posts = [...seen, ...evidence.ownPosts];
+      const loopOps = [];
+      for (const op of parsed.loops) {
+        const task = op.taskId && evidence.tasks.find(t => t.taskId === op.taskId && shownTasks.has(t.taskId));
+        if (op.taskId && !task) continue;
+        const event = op.sourcePostId && posts.find(e => e.postId === op.sourcePostId);
+        const threadId = event?.threadId ?? task?.threadId ?? op.wakeOn?.thread;
+        // 心拍の「返事待ち」は自由文。明示的な質問が裏付けになる場合だけ拾う。
+        if (['add', 'update'].includes(op.op) && /(?:返事|回答|返信|返答)(?:を待|待ち)|waiting for (?:a |the )?(?:reply|response|answer)/iu.test(op.text ?? '')) {
+          const source = event || posts.findLast(e => e.threadId === threadId && e.authorKind === 'self');
+          if (!/[?？]/u.test(source?.text ?? '')) continue;
+        }
+        const source = event ? { kind: 'post', channelId: event.channelId, threadId, postId: event.postId }
+          : task ? { kind: 'task', threadId } : null;
+        loopOps.push(source ? { ...op, sources: [source] } : op);
+      }
+      const activity = loop => Math.max(latest.get(concernThread(loop)) ?? 0, woken.some(w => w.id === loop.id) ? at : 0,
+        ...evidence.results.filter(row => row.meta?.threadId === concernThread(loop)).map(row => row.at));
+      ({ applied } = brain.applyLoops(bot.id, loopOps, { taint, activity, workNotesVersion: WORK_NOTES_VERSION }));
     }
     const nextAt = parsed.do === 'sleep' ? at + Math.min(PULSE_CEIL_MS, Math.max(every * 3, 30 * 60_000)) : at + every;
-    brain.setState(bot.id, { ...common, cursorAt: cursorTo, nextAt, failures: 0 });
+    brain.setState(bot.id, { ...common, shownAt, cursorAt: cursorTo, nextAt, failures: 0 });
 
     // ⑧ 賢いモデルへの引き継ぎ（確かめる・話す）。この回に足した気がかりも、次回以降の引き継ぎ直しを抑える対象にする
     if (parsed.do === 'act' && parsed.handoff) {
       const currentLoops = openLoops(bot.id);
       pages.clear(); // モデルを待つ間にスレッドの状態が変わる
       await handOff(bot, parsed, { taint, taintOnly: Boolean(taint) && !cleanTrigger, at, force,
-        loops: currentLoops, woken, applied, events, readThread, isBusy });
+        loops: currentLoops, latest, woken, applied, events, readThread, isBusy });
     }
     return { botId, ran: true, reason, did: parsed.do, seq };
   }
@@ -494,7 +518,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     return { botId: bot.id, ran: true, reason: 'internalUnavailable', did: 'stopped', error: message };
   }
 
-  async function handOff(bot, parsed, { taint, taintOnly, at, force, loops, woken, applied, events, readThread, isBusy }) {
+  async function handOff(bot, parsed, { taint, taintOnly, at, force, loops, latest, woken, applied, events, readThread, isBusy }) {
     const l = locale();
     const requestedThread = parsed.handoff.where ?? null;
     const referenced = new Set([...parsed.refs, ...applied.map((item) => item.id)]);
@@ -506,13 +530,15 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     const previous = state.loopHandoffs ?? {};
     const skip = (reason, loop) => brain.append(bot.id, { kind: 'quiet', taint,
       meta: { reason, ...(loop ? { loop: loop.id } : {}), ...(where ? { where } : {}), workNotesVersion: WORK_NOTES_VERSION } });
-    // 同じ気がかりは、同じ場所（スレッド。DM への引き継ぎなら DM の流れ）に人・他の bot の新しい投稿が来るまで引き継ぎ直さない
+    // 同じ気がかりは、同じ場所（スレッド。DM への引き継ぎなら DM の流れ）で投稿や委譲が動くまで引き継ぎ直さない
     for (const loop of triggering) {
       const last = Object.hasOwn(previous, loop.id) ? previous[loop.id] : null;
       const threadId = concernThread(loop) ?? last?.threadId ?? where;
       const channelId = concernChannel(loop, threadId) ?? last?.channelId;
       if (await isBusy(threadId, channelId)) { skip('handoffBusy', loop); return; }
-      if (last && !(await readThread(threadId, channelId)).some((post) => post.at > last.at && fromOthers(post, bot.id))) {
+      const lastActivity = Math.max(latest.get(threadId) ?? 0, ...(await readThread(threadId, channelId))
+        .filter(post => fromOthers(post, bot.id) || isOwnDone(post, bot.id)).map(post => post.at));
+      if (last && lastActivity <= last.at) {
         skip('handoffSuppressed', loop);
         return;
       }
@@ -532,14 +558,15 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
       return;
     }
     const act = brain.append(bot.id, { kind: 'act', refs: parsed.refs, taint, meta: { workNotesVersion: WORK_NOTES_VERSION, where, ...(taintOnly ? { taintOnly: true } : {}), ...(selfStarted ? { selfStarted: true } : {}) } });
-    const text = handoffText({ locale: l, now: at, why: parsed.handoff.why, loops: triggering, taintOnly });
+    const handoffShown = Object.fromEntries(loops.map(loop => [loop.id, state.handoffShown?.[loop.id] ?? 0]));
+    const text = handoffText({ shownAt: handoffShown, locale: l, now: at, why: parsed.handoff.why, loops: triggering, taintOnly });
     const result = await dispatch.handoff({ botId: bot.id, why: parsed.handoff.why, where, text, actSeq: act.seq, taint, createdAt: act.at })
       .catch((e) => ({ ok: false, reason: errText(e) }));
     if (!result?.ok) {
       brain.append(bot.id, { kind: 'result', text: agentT(l, 'brain.line.handoffFailed', { reason: result?.reason ?? '' }), refs: [String(act.seq)], taint });
       return;
     }
-    const patch = {};
+    const patch = { handoffShown };
     if (triggering.length) {
       const next = Object.fromEntries(loops.filter((loop) => Object.hasOwn(previous, loop.id)).map((loop) => [loop.id, previous[loop.id]]));
       for (const loop of triggering) next[loop.id] = { at: act.at, threadId: concernThread(loop) ?? result.threadId ?? where, channelId: result.channelId };

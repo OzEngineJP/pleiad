@@ -1,6 +1,6 @@
 // bot の頭の中の保存。SQLite の行（core/db.mjs の brainTable・memoryStateTable）。
 //   brain_stream … 思考の流れ。心拍ごとに 1 行の追記。bot ごとに 30 日・3,000 行まで（それより古い行は追記のたびに落とす）
-//   brain_loops  … 気がかり。開いているものは 1 体 12 件まで。解決したものと手放したものも記憶の一覧に残す。
+//   todos        … 気がかり。解決したものと手放したものも記憶の一覧に残す。
 //   memory_state … kind 'brain'（id = botId）= 心拍の状態（カーソル・次の時刻・通過済みの時刻条件・最後の引き継ぎ・止めた印）
 //
 //   createBrainStore({ dataDir, now, emit }) → BrainStore
@@ -33,7 +33,7 @@ export const emptyState = () => ({
   failures: 0, paused: false,
 });
 
-export function createBrainStore({ dataDir, now = Date.now, emit = () => {} } = {}) {
+export function createBrainStore({ dataDir, todos, now = Date.now, emit = () => {} } = {}) {
   let handle = null, stream = null, states = null, followUps = null;
   const appends = new Map();
   const open = () => {
@@ -41,7 +41,7 @@ export function createBrainStore({ dataDir, now = Date.now, emit = () => {} } = 
       handle = openData(dataDir);
       stream = brainTable(handle.db);
       states = memoryStateTable(handle.db);
-      followUps = followUpTable(handle.db, now);
+      followUps = followUpTable(handle.db, now, todos);
     }
     return stream;
   };
@@ -79,7 +79,7 @@ export function createBrainStore({ dataDir, now = Date.now, emit = () => {} } = 
     /**
      * 気がかりの足す・直す・手放す。add の id が既にあれば直す。外部由来の印は引き継ぐ。
      */
-    applyLoops(botId, ops, { taint = null, sources = [], sessionId = null, author, runId, workNotesVersion = WORK_NOTES_VERSION } = {}) {
+    applyLoops(botId, ops, { activity, taint = null, sources = [], sessionId = null, author, runId, workNotesVersion = WORK_NOTES_VERSION } = {}) {
       open();
       const t = followUps;
       const applied = [];
@@ -87,7 +87,10 @@ export function createBrainStore({ dataDir, now = Date.now, emit = () => {} } = 
       t.transaction(() => {
         for (const op of ops ?? []) {
           const at = now();
-          const current = op.id ? t.loop(botId, op.id) : null;
+          const postId = op.sourcePostId ?? op.sources?.find(s => s.postId)?.postId;
+          const duplicate = op.op === 'add' && (postId || op.taskId) && t.loops(botId, 'open').find(loop =>
+            (op.taskId && loop.taskId === op.taskId) || (postId && loop.sources?.some(s => s.postId === postId)));
+          const current = duplicate || (op.id ? t.loop(botId, op.id) : null);
           const text = op.text === undefined ? undefined : String(op.text ?? '').replace(/\s+/g, ' ').trim();
           if ((text !== undefined && (!text || [...text].length > 200)) || (op.op === 'add' && text === undefined)) {
             rejected++;
@@ -95,8 +98,8 @@ export function createBrainStore({ dataDir, now = Date.now, emit = () => {} } = 
           }
           if (op.op === 'add' && !(current && current.status === 'open')) {
             const id = op.id && !current ? op.id : `l${crypto.randomBytes(3).toString('hex')}`;
-            t.putLoop(botId, id, 'open', at, { text, wakeOn: op.wakeOn ?? null, due: op.due ?? null, taint: taintOf(taint),
-              sources: op.sources ?? sources, sessionId: op.sessionId ?? sessionId, author, createdAt: at, workNotesVersion });
+            if (!t.putLoop(botId, id, 'open', at, { text, taskId: op.taskId, wakeOn: op.wakeOn ?? null, due: op.due ?? null, taint: taintOf(taint),
+              sources: op.sources ?? (postId ? [{ kind: 'post', postId }] : sources), sessionId: op.sessionId ?? sessionId, author, createdAt: at, workNotesVersion })) { rejected++; continue; }
             applied.push({ op: 'add', id, text });
             continue;
           }
@@ -107,11 +110,12 @@ export function createBrainStore({ dataDir, now = Date.now, emit = () => {} } = 
             t.putLoop(botId, target.id, op.op === 'resolve' ? 'resolved' : 'dropped', at, target, runId);
             applied.push({ op: op.op, id: target.id, text: target.text });
           } else {   // update（と、開いている id への add）
-            const next = { ...target, text: text ?? target.text, ...(op.wakeOn !== undefined ? { wakeOn: op.wakeOn } : {}), ...(op.due !== undefined ? { due: op.due } : {}),
+            if (activity && (!op.taskId || op.taskId === target.taskId) && activity(target) <= target.updatedAt) continue;
+            const next = { ...target, taskId: op.taskId ?? target.taskId, text: text ?? target.text, ...(op.wakeOn !== undefined ? { wakeOn: op.wakeOn } : {}), ...(op.due !== undefined ? { due: op.due } : {}),
               sources: target.sources?.length ? target.sources : op.sources ?? sources,
               taint: target.taint ?? taintOf(taint), workNotesVersion: op.text ? workNotesVersion : target.workNotesVersion ?? null };
             if (op.due !== undefined && op.due !== target.due) delete next.expiryUndone;
-            t.putLoop(botId, target.id, 'open', at, next);
+            if (!t.putLoop(botId, target.id, 'open', at, next)) { rejected++; continue; }
             applied.push({ op: 'update', id: target.id, text: next.text });
           }
         }

@@ -10,6 +10,8 @@ import path from 'node:path';
 import { createTodos } from '../../core/todos.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { createDispatcher } from '../../core/bots/dispatch.mjs';
+import { createBrainStore } from '../../core/brain/store.mjs';
+import { parseBeat } from '../../core/brain/answer.mjs';
 import { createDb, dbPath, openRaw, sessionTable, todoTable } from '../../core/db.mjs';
 import { ensureDataSchemaSync, DATA_SCHEMA, openData } from '../../core/data-schema.mjs';
 import { followUpTable } from '../../core/brain/follow-ups.mjs';
@@ -114,8 +116,21 @@ export default async function (t) {
       }, deps);
       t.ok('別のスレッドから出た委譲は結べない（TODO_TASK_OWNER）', !foreign.ok && foreign.code === 'TODO_TASK_OWNER', JSON.stringify(foreign).slice(0, 300));
 
+      const brain = createBrainStore({ dataDir: dir, todos, now: () => now });
+      const add = (id, taskId, postId = 'p_root') => {
+        const { loops } = parseBeat(JSON.stringify({ loops: [{ op: 'add', id, text: id, sourcePostId: postId, taskId }] }));
+        return brain.applyLoops('b1', loops.map(op => ({ ...op, sources: [{ kind: 'post', threadId: 'p_root', postId }] })));
+      };
+      add('first');
+      add('second', TASK_1);
+      add('third', TASK_1, 'p_reply');
+      t.ok('心拍の同じ投稿・同じ委譲への追加は一件の更新になる', brain.loops('b1').length === 1
+        && brain.loops('b1')[0].text === 'third' && brain.loops('b1')[0].taskId === TASK_1);
+      t.ok('心拍でも別のスレッドの委譲を断る', add('foreign', TASK_FAR, 'p_other').rejected === 1 && brain.loops('b1').length === 1);
       tasks[TASK_1].status = 'completed';
       todos.syncTasks();
+      t.ok('心拍の気がかりも委譲の完了で閉じる', !brain.loops('b1').length && brain.loops('b1', 'resolved')[0]?.id === 'first');
+      brain.close();
       const done = await registry.invoke(HUMAN, 'todos.list', { sessionId: 's_new' }, deps);
       t.ok('委譲が終わると、その項目が完了になる（新しい会話から読んでも）',
         done.ok && done.result.items.find((i) => i.id === delegatedId)?.status === 'done', JSON.stringify(done).slice(0, 400));
