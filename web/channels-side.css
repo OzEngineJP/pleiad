@@ -1,9 +1,9 @@
 /* ==================== 脇（web/side.mjs・web/channels/sidebar.mjs。docs/design-system.md「脇」） ====================
-   上から 面の切り替え（チャット / bot）→ 検索 → 絞り込みの札 → 木。チャットの面は会話（状態ごと）、bot の面はルーティン →「Bots ＋」→ bot の行 →「チャンネル ＋」→ チャンネル。
+   上から 面の切り替え（チャット / チャンネル）→ 検索 → 絞り込みの札 → 木。チャットの面は会話（状態ごと）、チャンネルの面はルーティン →「Bots ＋」→ bot の行 →「チャンネル ＋」→ チャンネル。
    面は --surface-*、字は --ink-*、枠線は使わない（選んでいる側は面の持ち上がりで示す） */
 
 
-/* ---- 脇の 2 面（チャット / bot。web/channels/side-tabs.mjs）と新しいチャット（#newSession） */
+/* ---- 脇の 2 面（チャット / チャンネル。web/channels/side-tabs.mjs）と新しいチャット（#newSession） */
 .side-face{position:relative;display:flex;flex:1;flex-direction:column;align-items:center;
   gap:var(--sp-2);min-height:0;width:100%;margin-top:var(--sp-4)}
 #railGap{flex:1}
@@ -57,17 +57,16 @@
 }
 :root[data-theme="dark"] .side-face-chat .sf-dot{fill:var(--surface-1)}
 :root[data-theme="dark"] .side-face button[aria-selected="true"] .side-face-chat .sf-dot{fill:var(--surface-3)}
-.side-face-bot .sf-body{fill:var(--ink-weak)}
-.side-face button[aria-selected="true"] .side-face-bot .sf-body{fill:var(--fill-primary)}
-/* 切り替えの 1 回だけの動き（A: bot はまばたき 180ms、チャットは点が 240ms・60ms ずつ遅れて弾む） */
-.side-face-ico .sf-eyes,.side-face-ico .sf-dot{transform-box:fill-box;transform-origin:center}
-.side-face-ico.play .sf-eyes{animation:side-face-blink calc(var(--dur) * .75) var(--ease-out)}
+/* 切り替え時に 1 回だけ、チャンネルは # の斜めの 2 本が 180ms ずつ傾いて戻り、チャットは点が 240ms ずつ弾む。どちらも 60ms ずつ遅らせる */
+.side-face-ico .sf-dot,.side-face-ico .sf-col{transform-box:fill-box;transform-origin:center}
+.side-face-ico.play .sf-col{animation:side-face-tilt calc(var(--dur) * .75) var(--ease-out) both}
+.side-face-ico.play .sf-col-2{animation-delay:calc(var(--dur) * .25)}
 .side-face-ico.play .sf-dot{animation:side-face-wave var(--dur) var(--ease-out) both}
 .side-face-ico.play .sf-dot:nth-of-type(2){animation-delay:calc(var(--dur) * .25)}
 .side-face-ico.play .sf-dot:nth-of-type(3){animation-delay:calc(var(--dur) * .5)}
-@keyframes side-face-blink{0%,100%{transform:scaleY(1)}45%{transform:scaleY(.1)}}
+@keyframes side-face-tilt{0%,100%{transform:rotate(0)}45%{transform:rotate(12deg)}}
 @keyframes side-face-wave{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.5px)}}
-/* ページの札も同じ文法の 1 回だけの動き（選ばれた瞬間に始まる。チャット・bot と同じ --dur・--ease-out・60ms ずつの遅れ）。
+/* ページの札も同じ文法の 1 回だけの動き（選ばれた瞬間に始まる。チャット・チャンネル と同じ --dur・--ease-out・60ms ずつの遅れ）。
    紙らしく、折り返しの角がぱたんと畳んで戻り（まばたきと同じ 0.75 --dur）、文字の 2 行が左から書き込まれる。
    形は web/ui/frame/icons.tsx の PagesRailIcon（穴を mask にした部品） */
 .side-face-ico .sf-flap,.side-face-ico .sf-line{transform-box:fill-box}
@@ -84,7 +83,7 @@
   .side-face-ico.play,.side-face-ico.play *{animation:none!important}
   .side-face button .side-face-pages :is(.sf-flap,.sf-line){animation:none!important}
 }
-/* bot の面の Bots。1 行は 20px の顔・名前・状態。DM と一時チャットの bot スレッドは下に畳む */
+/* チャンネルの面の Bots。1 行は 20px の顔・名前・状態。DM と一時チャットの bot スレッドは下に畳む */
 .bot-face-av{width:20px;height:20px;flex:none;display:inline-grid;place-items:center}
 .botsec-head.sel{background:var(--surface-paper);border-radius:var(--r-m)}
 
