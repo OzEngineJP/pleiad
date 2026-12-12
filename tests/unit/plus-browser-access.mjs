@@ -86,6 +86,13 @@ export default async function (t) {
       allowed.every(op => browserCommandTarget('invoke', { op, args: { channelId: 'c1' } }) === null) &&
       ['channels.list', 'notifications.count', 'call.join'].every(op => allowed.includes(op)));
     t.ok('会話の窓の invoke: 会話を名指す入力は、その会話を確かめる', browserCommandTarget('invoke', { op: 'channels.read', args: { channelId: 'c1', sessionId: 's9' } }) === 's9');
+    for (const extra of [{ hostKind: 'cloud', workspaceRole: 'member' }, { owner: false }]) {
+      const member = scope({ workspaceKind: 'organization', ...extra });
+      const target = (op, workspaceId) => browserCommandTarget('invoke', { op, args: { workspaceId } }, browserAccess(member, { cloudTenantId: ORG }), member);
+      t.ok('組織の作成先は券の組織だけ。設定・既存 bot の変更は不可 ' + (extra.hostKind ?? 'PC'),
+        ['channels.create', 'bots.create', 'bots.enabled'].every(op => target(op, ORG) === null && target(op, OTHER) === undefined && target(op, null) === undefined)
+        && ['settings.get', 'settings.set', 'bots.update'].every(op => target(op, ORG) === undefined));
+    }
     const refused = ['settings.get', 'sessions.list', 'secrets.list', 'bots.list', 'channels.create', 'channels.update', 'channels.archive',
       'channels.deleteChannel', 'channels.deliveries', 'channels.organizeThreads', 'channels.setThreadPlace', 'channels.resend',
       'channels.branchThread', 'channels.schedulePost', 'channels.wake', 'call.other', '', undefined];

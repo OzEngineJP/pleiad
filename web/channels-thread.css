@@ -4,7 +4,7 @@
    面は --surface-* / --fill-*、字は --ink-*、枠線なし（tests/lint-design.mjs） */
 
 /* ---- 窓と 2 枚の板 */
-.deck{position:absolute;inset:0;overflow:hidden;container-type:inline-size;--dur-deck:200ms}
+.deck{position:absolute;inset:0;overflow:clip;container-type:inline-size;--dur-deck:200ms}
 .deck[hidden]{display:none}
 .deck > .ch-feed,.deck > .ch-thread{position:absolute;top:0;bottom:0;display:flex;flex-direction:column;min-width:0;min-height:0}
 .deck > .ch-feed{left:0;width:40cqw}

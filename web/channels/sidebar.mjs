@@ -13,7 +13,7 @@ import { sideAddRow, sideDisclosure } from '../side.mjs';
 import { t } from '../i18n.mjs';
 import { runMark } from '../arc.mjs';
 import { botState, tabDots, channelNameRows, postRows, showDetail, selectedRow } from './side-model.mjs';
-import { shownBot } from './plain-bot.mjs';
+import { botFromDm, shownBot } from './plain-bot.mjs';
 import { getRoutineStore, normalizeRoutineHost, routineHostUnavailable } from './routine-store.mjs';
 import { sortForSide, lastFailed } from './routine-model.mjs';
 import { whenText, stateText } from './routine-entry.mjs';
@@ -151,7 +151,7 @@ export function createSidebar(host, getTabs) {
       return {
         hostId: h.id,
         channels: c?.channels ?? [], candidates: direct?.candidates ?? [],
-        bots: b?.bots ?? [],
+        bots: b?.bots ?? (c?.channels ?? []).filter(ch => ch.kind === 'dm' && ch.botId).map(botFromDm),
         statuses: Array.isArray(st) ? st : st?.statuses ?? [],
         renames: rn?.renames ?? [],
       };
@@ -361,9 +361,9 @@ export function createSidebar(host, getTabs) {
       ...(resting ? [{ label: t('channels:side.wakeBot'), onClick: () => host.invoke('bots.wake', { botId: b.id }) }, { sep: true }] : []),
       ...(b.dmChannelId ? [{ label: t('channels:side.openDm'), onClick: () => navigate(viewAt(b, { kind: 'channel', id: b.dmChannelId })) }] : []),
       // 設定・削除はそのホストの部品が開く。いまは今のホストの分だけ（ほかのホストの bot は開くだけ）
-      ...(!remote && dm ? [{ label: t('channels:side.dmSettings'), onClick: () => host.openChannelSettings(dm, opener) }] : []),
-      { label: t('channels:side.openBot'), onClick: () => navigate(viewAt(b, { kind: 'bot', id: b.id })) },
-      ...(!remote && !b.plain ? [{ sep: true }, { label: t('channels:botDelete.menu'), danger: true, onClick: () => host.deleteBot(b, opener) }] : []),
+      ...(!b.dmOnly && !remote && dm ? [{ label: t('channels:side.dmSettings'), onClick: () => host.openChannelSettings(dm, opener) }] : []),
+      ...(!b.dmOnly ? [{ label: t('channels:side.openBot'), onClick: () => navigate(viewAt(b, { kind: 'bot', id: b.id })) }] : []),
+      ...(!b.dmOnly && !remote && !b.plain ? [{ sep: true }, { label: t('channels:botDelete.menu'), danger: true, onClick: () => host.deleteBot(b, opener) }] : []),
     ], b.name, options);
   }
 
@@ -585,11 +585,12 @@ export function createSidebar(host, getTabs) {
         const at = S.createHost;
         const workspaceId = currentWorkspaceId();
         if (workspaceId) {
-          if (!channelHosts(host, 'create').some(h => h.id === at && h.askable)) return;
+          if (!channelHosts(host, 'create').some(h => h.id === at && h.askable)) throw new Error(t('channels:bot.hostUnavailable'));
           const enablement = host.botEnablementOn?.(at);
-          if (enablement && !await enablement.request(input)) return;
+          if (enablement && !await enablement.request(input, { throwOnError: true })) return;
         }
-        if (!S.creating || workspaceId !== currentWorkspaceId() || host.blockedHost?.(at)) return;
+        if (!S.creating || workspaceId !== currentWorkspaceId() || at !== S.createHost) return;
+        if (host.blockedHost?.(at)) throw new Error(t('channels:bot.hostUnavailable'));
         const channel = await invokeAt(at, 'channels.create', { name });
         S.creating = false;
         S.createError = '';
@@ -757,7 +758,7 @@ export function createSidebar(host, getTabs) {
     hide() { S.view = null; useRoutineStores(); paint(); },
     sideTabChanged(tab) { side?.setFace?.(tab, tab === 'chats' && host.repaintChats ? { repaint: host.repaintChats } : undefined);paintDots(); if (S.stale) load(); },
     /** bot の面へ切り替えたが、その面で開いたものが無い（web/channels/index.mjs） */
-    defaultView, openDefault, validView, inWorkspace, inCurrentWorkspace,
+    reloadSoon, defaultView, openDefault, validView, inWorkspace, inCurrentWorkspace,
     callChannel: (at, id) => S.channels.find(c => c.id === id && (c.hostId ?? 'local') === at),
     dmBot: (at, id, session) => S.bots.find(b => (b.hostId ?? 'local') === at &&
       b.dmChannelId && (session ? b.dmSessionId === session : b.dmChannelId === id)),

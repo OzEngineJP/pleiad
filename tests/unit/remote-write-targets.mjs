@@ -224,7 +224,6 @@ export default async function (t) {
         servers.push(server);
         const client = await openWs({ port: server.port, token: server.token });
         clients.push(client);
-        await client.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
       }
       const [local, remote] = clients;
       const router = createHostRouter({
@@ -237,6 +236,16 @@ export default async function (t) {
       router.setCurrent('local', home.sessionId);
       router.noteSessionHost(away.sessionId, 'host-b');
       const actions = createChannelActions(router.requestHost);
+      const here = createBotEnablement((op, args) => local.cmd('invoke', { op, args }));
+      const on = createHostBotEnablements(here, actions.invokeOn, { ownHostId: () => 'host-local' });
+      t.ok('H2: 手元の別名は同じ確認を使う', on('local') === here && on(null) === here && on('host-local') === here);
+      const there = on('host-b');
+      t.ok('H2: ほかのホストの確認はホストごとに保つ', there !== here && on('host-b') === there);
+      t.ok('H2: 手元に確認がなければ作らない', createHostBotEnablements(null, actions.invokeOn)('host-b') === null);
+      await there.write(true);
+      t.ok('H2: 作成先だけで bot が有効になり、手元はオフのまま',
+        await there.read() === true && await here.read() === false &&
+        (await remote.cmd('invoke', { op: 'bots.enabled', args: {} })).value === true);
       const bot = await actions.invokeOn('host-b', 'bots.create', { name: 'helper', backend: 'fake' });
       const channel = await actions.invokeOn('host-b', 'channels.create', { name: 'ops' });
       const routine = await invokeRoutineHost(actions, 'host-b', 'routines.create', {
@@ -265,25 +274,6 @@ export default async function (t) {
       await Promise.all(servers.map(server => server.stop()));
       await fs.rm(root, { recursive: true, force: true });
     }
-  }
-
-  // ---------------------------------------------------------------- H2: 「bot を使う」の確認（botEnabled）をホストごとに
-  {
-    const localCalls = [];
-    const remoteCalls = [];
-    const local = createBotEnablement(async (op, args) => { localCalls.push({ op, args }); return { value: false }; });
-    const on = createHostBotEnablements(local, async (hostId, op, args) => { remoteCalls.push({ hostId, op, args }); return { value: true }; },
-      { ownHostId: () => 'host-local' });
-    t.ok('H2: 手元（local・空・この PC の id）は今までの確認をそのまま使う', on('local') === local && on(null) === local && on('host-local') === local);
-    const remote = on('host-b');
-    t.ok('H2: ほかのホストには別の確認を作り、同じホストには同じものを返す', remote && remote !== local && on('host-b') === remote);
-    await remote.write(true);
-    const value = await remote.read();
-    t.ok('H2: ほかのホストの確認は、そのホストの botEnabled を読み書きする（この PC の bot を ON にしない）',
-      localCalls.length === 0 && value === true && remoteCalls.length === 2
-      && remoteCalls.every(c => c.hostId === 'host-b' && c.args.key === 'botEnabled')
-      && remoteCalls[0].op === 'settings.set' && remoteCalls[0].args.value === true, JSON.stringify({ localCalls, remoteCalls }));
-    t.ok('H2: 手元の確認が無い画面では、ほかのホストの確認も作らない', createHostBotEnablements(null, async () => ({}))('host-b') === null);
   }
 
   // ---------------------------------------------------------------- H1: ほかのホストのチャンネルの添付

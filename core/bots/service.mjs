@@ -318,7 +318,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
       return { mode, label: modes[mode]?.label ?? mode, loosens: looserThanDefault(modes[mode]) };
     },
 
-    async create(input, _author) {
+    async create(input, author) {
       await host?.botEnablement?.requireEnabled();
       requireStore();
       const name = String(input?.name ?? '');
@@ -358,6 +358,8 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
           mode: backend ? defaultMode(backend.modes()) : '', folders: [], sendToOthers: true, memory,
           dmChannelId: '', dmSessionId: null, createdAt: t, updatedAt: t,
           // 作ったワークスペース（ops の bots.create が、作った人・エージェントのワークスペースを渡す。個人は付けない）
+          // DM を次の起動で作り直す場合も、作成したメンバーにだけ開けるようにする。
+          ...(input?.workspaceId && author?.kind === 'human' && author.uid ? { dmCreatorUid: author.uid } : {}),
           ...(typeof input?.workspaceId === 'string' && input.workspaceId ? { workspaceId: input.workspaceId } : {}),
         });
       } catch (e) { await removeIcon(iconImage); throw e; }
