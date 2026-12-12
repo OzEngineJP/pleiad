@@ -92,7 +92,7 @@ export default async function (t) {
     voice.send({ t: 'hello', target: { kind: 'chat', sessionId: null } });
     await waitFor(() => voice.json.some((m) => m.t === 'ready'));
     const ready = voice.json.find((m) => m.t === 'ready');
-    t.ok('ready: 既定のモデルと再生レート 24000 を返す（キーは返さない）', ready?.sttModel === 'cohere-transcribe-2-nano-int4' && ready.ttsModel === 'qwen/qwen3-tts-1.7b' && ready.rate === 24000 && !JSON.stringify(ready).includes(KEY));
+    t.ok('ready: 既定のモデルと再生レート 24000 を返す（キーは返さない）', ready?.sttModel === 'cohere-transcribe-2-nano-int4-v2' && ready.ttsModel === 'qwen/qwen3-tts-1.7b' && ready.rate === 24000 && !JSON.stringify(ready).includes(KEY));
     t.ok('voice.status: 通話中は active が 1', (await c.cmd('invoke', { op: 'voice.status' })).active === 1);
 
     voice.frames(false, 3); voice.frames(true, 8); voice.frames(false, 8);
