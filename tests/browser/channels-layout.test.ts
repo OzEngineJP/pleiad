@@ -7,7 +7,7 @@ import { openMain, startRig, waitUntil } from '../lib/child-modal-rig.mjs';
 let rig: Awaited<ReturnType<typeof startRig>>;
 let mouse: Page, touch: Page, socket: WebSocketRoute;
 let feed: string, thread: string, dm: string, sessionId: string;
-let root: string, reply: string;
+let root: string, reply: string, channelId: string, threadId: string;
 const wide = 2048;
 const viewport = (width: number) => ({ width, height: 900 });
 const paragraphs = '一つ目の段落。\n\n二つ目の段落。';
@@ -19,8 +19,10 @@ beforeAll(async () => {
   await invoke('settings.set', { key: 'botEnabled', value: true });
   const owl = await invoke('bots.create', { name: 'OwlLongDisplayName', backend: 'fake' });
   const lynx = await invoke('bots.create', { name: 'Lynx', backend: 'fake' });
-  const { id: channelId } = await invoke('channels.create', { name: 'Layout', members: [owl.id, lynx.id] });
-  const { id: threadId } = await invoke('channels.post', { channelId, text: paragraphs });
+  const created = await invoke('channels.create', { name: 'Layout', members: [owl.id, lynx.id] });
+  channelId = created.id;
+  const firstPost = await invoke('channels.post', { channelId, text: paragraphs });
+  threadId = firstPost.id;
   // 先頭の投稿をスクロール領域の上端まで動かせるだけの後続の投稿を置く。
   for (let i = 0; i < 8; i++) {
     await invoke('channels.post', { channelId, text: '続き ' + i + '\n\n' + paragraphs });
@@ -196,6 +198,7 @@ for (const tapping of [false, true]) {
         expect((await box(more)).left).toBeGreaterThan((await box(post.locator('.post-when'))).right);
         expect((await box(more)).right).toBeLessThanOrEqual(390);
         expect(await post.locator('.post-tool:visible').count()).toBe(1);
+        expect(await more.evaluate(n => Number(getComputedStyle(n).opacity) > 0 && Number(getComputedStyle(n.closest('.post-tools')!).opacity) > 0)).toBe(true);
         await text.tap();
         expect(await background(target)).toBe(before);
         // メニューを開いている間は選択色が付く。閉じた後にタッチの色を残さない。
@@ -268,23 +271,60 @@ test('ダイレクトメッセージの使用量は広い画面に表示し、�
   expect(await usage.boundingBox()).toBeNull();
 }, 15_000);
 
+async function overlapMoreWithSend(page: Page, prefix: 'chFeed' | 'th') {
+  const aligned = await page.evaluate((prefix) => {
+    const feed = prefix === 'chFeed';
+    const scope = document.getElementById(feed ? 'chFeed' : 'chThread');
+    const log = scope?.querySelector<HTMLElement>(feed ? '.ch-log' : '.th-log');
+    const send = document.getElementById(prefix + 'Send');
+    if (!scope || !log || !send) throw new Error('送信と操作帯の測定対象がありません');
+    const sr = send.getBoundingClientRect();
+    const sx = sr.left + sr.width / 2;
+    const sy = sr.top + sr.height / 2;
+    const max = Math.max(0, log.scrollHeight - log.clientHeight);
+    for (const tool of scope.querySelectorAll<HTMLElement>('.post-tool.more')) {
+      const tr = tool.getBoundingClientRect();
+      if (sx < tr.left || sx > tr.right) continue;
+      const wanted = log.scrollTop + tr.top + tr.height / 2 - sy;
+      const next = Math.min(max, Math.max(0, wanted));
+      const top = tr.top + log.scrollTop - next;
+      const bottom = tr.bottom + log.scrollTop - next;
+      if (sy < top || sy > bottom) continue;
+      log.scrollTop = next;
+      return true;
+    }
+    return false;
+  }, prefix);
+  expect(aligned).toBe(true);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
 test('狭い入力欄はモデルやフォルダーがないときだけ空きを取り、送信を右端に保つ', async () => {
-  // 投稿を途中まで戻したときの「その他」と送信の重なりは別途報告。空の流れと返信欄で比べる。
-  const channel = await rig.client.cmd('invoke', { op: 'channels.create', args: { name: 'Compose' } });
-  for (const prefix of ['chFeed', 'th']) {
+  const invoke = (op: string, args: object) => rig.client.cmd('invoke', { op, args });
+  let threadFiller = '';
+  for (let i = 0; i < 8; i++) {
+    const post = await invoke('channels.post', { channelId, threadId, text: '返信の続き ' + i + '\n\n' + paragraphs });
+    threadFiller = post.id;
+  }
+  for (const prefix of ['chFeed', 'th'] as const) {
     if (prefix === 'chFeed') {
-      await touch.setViewportSize(viewport(390));
-      await touch.goto(rig.url + '#pleiad/channels/channel/' + channel.id);
-      await touch.locator('#chFeedPrompt').waitFor();
+      await show(touch, feed, 390);
     } else {
       await show(touch, thread, 390);
+      await touch.locator(`#chThread [data-post-id="${threadFiller}"]`).waitFor();
     }
     const form = touch.locator('#' + prefix + 'Composer');
     await form.locator('#' + prefix + 'Prompt').fill('送信前');
     const send = form.locator('#' + prefix + 'Send');
+    await overlapMoreWithSend(touch, prefix);
     const r = await box(send);
     expect(r.right).toBeGreaterThan(390 * 0.85);
     expect(r.right).toBeLessThanOrEqual(390);
+    expect(await send.evaluate(n => {
+      const rect = n.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return !!hit && n.contains(hit);
+    })).toBe(true);
     const gap = await box(form.locator('.crow-gap'));
     if (prefix === 'chFeed') {
       expect(await form.locator('.chip.model:visible, .chip.folder:visible').count()).toBe(0);
