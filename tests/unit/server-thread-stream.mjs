@@ -1,6 +1,7 @@
 // スレッドの bot の書きかけの流し: 3 つ目の窓口 thread（watchSession { slot: 'thread', channelId, threadId }）。
 // fake バックエンドでサーバーを立て、スレッドの bot が書いている最中を、宣言した接続・別のスレッドを宣言した接続・main だけの接続（スマホ・中継と同じ）・
 // 宣言していない接続の 4 本で確かめる。LLM もネットワークも要らない。
+//   - 文脈の圧縮・組み立て直しは、窓口を宣言した接続のうち対象スレッドの接続だけに届く
 //   - 文章の流れ（text.delta・text.end）は、そのスレッドの窓口を宣言した接続だけに足して届く（保存は今のまま）
 //   - 窓口を宣言した返事に、いま書いている途中の分（伏せたあとの写し）が載る
 //   - 秘密情報の値は流れにも写しにも出ない
@@ -122,6 +123,27 @@ export default async function (t) {
     t.ok('宣言したあとに始まったターンの流れは頭から届く', textOf(again).includes('もう一度流す'), textOf(again));
     t.ok('そのターンも文章の流れの 2 種類だけ', again.every((e) => THREAD_STREAM_EVENTS.has(e.type)), JSON.stringify(countsOf(again)));
     t.ok('通し番号は増え続ける（流し直しと重ねても 2 度書かない）', again.every((e, i) => i === 0 || e.streamSeq > again[i - 1].streamSeq), JSON.stringify(again.map((e) => e.streamSeq)));
+
+    // fake の通常の応答は文脈の使用量が閾値を超える。次の送信で記録から組み立て直し、
+    // その次は fake の compact 台本で圧縮する。各接続の turnEnd までの通知を比較する。
+    async function checkContext(type, text) {
+      const marks = new Map(conns.map(c => [c, c.mark()]));
+      await call(runner, 'channels.post', { channelId: dev.id, threadId: root.id, text });
+      await Promise.all(conns.map(c => endOf(c, s, marks.get(c))));
+      const phases = c => c.since(marks.get(c)).filter(e => e.sessionId === s && e.type === type).map(e => e.phase);
+      const received = { runner: phases(runner), sub: phases(sub), other: phases(other), phone: phases(phone) };
+      // 作り直しでは使用量の見積もりが実測値に替わると完了が再送される。全件を受ける接続と比べる。
+      const detail = JSON.stringify(received);
+      t.ok(type + ' の開始と完了が発生する', received.runner[0] === 'start' && received.runner.includes('complete'), detail);
+      t.ok(type + ' の開始と完了が対象スレッドの接続に届く',
+        received.sub.length > 0 && received.sub.join() === received.runner.join(), detail);
+      t.ok(type + ' は別のスレッドや通常の会話だけの接続に届かない',
+        !received.other.length && !received.phone.length, detail);
+    }
+    await call(runner, 'settings.set', { key: 'contextRebuild', value: true });
+    await checkContext('contextRebuild', 'echo:組み立て直した後の返事');
+    await call(runner, 'settings.set', { key: 'contextRebuild', value: false });
+    await checkContext('compaction', 'compact');
 
     // ---- 窓口を別のスレッドへ替えれば、元のスレッドの流れは届かない
     await sub.cmd('watchSession', { slot: 'thread', channelId: dev.id, threadId: 'moved-away' });
