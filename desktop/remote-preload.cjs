@@ -41,6 +41,14 @@ if (info) {
     for (const listener of [...frontListeners]) { try { listener(windowFront); } catch { /* 1 つの失敗で止めない */ } }
   });
   contextBridge.exposeInMainWorld('plyDesktop', {
+    callNotification: {
+      update: (hostId, data, labels, uid) => ipcRenderer.send('callNotification.update', hostId, data, labels, uid),
+      onAction: listener => {
+        const handler = (_event, data, uid) => listener(data, uid);
+        ipcRenderer.on('callNotification.action', handler);
+        return () => ipcRenderer.removeListener('callNotification.action', handler);
+      },
+    },
     callWindow: {
       open: request => ipcRenderer.invoke('callWindow.open', request),
       send: (ref, type, data) => ipcRenderer.send('callWindow.owner', ref, type, data),

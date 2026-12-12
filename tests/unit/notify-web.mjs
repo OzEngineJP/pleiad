@@ -55,11 +55,11 @@ function fakeTab() {
   return host;
 }
 
-function listen(host, controller = createCallFakes()) {
+function listen(host, controller = createCallFakes(), self) {
   const state = { sounds: 0, quiet: false };
   const notifications = createClientCompletionNotifications({ host, document: host.document });
   const attention = notifications.createAttention({
-    now: host.now, dispatch: controller.dispatch, quiet: () => state.quiet,
+    now: host.now, dispatch: controller.dispatch, quiet: () => state.quiet, self,
     sound() { state.sounds++; return () => state.sounds--; },
     renderCards(props) { Object.assign(state, props); },
   });
@@ -70,6 +70,44 @@ async function incomingCalls(t) {
   const event = signal => fixtures.events.find(f => f.event.signal === signal).event;
   const pending = fixtures.responses['call.pending'];
   const ring = event('ring'), closed = event('ringClosed');
+  {
+    const pc = fakeTab(), updates = [], controller = createCallFakes();
+    let action, uid = 'one';
+    pc.plyDesktop = { callNotification: {
+      update(hostId, data, labels) { updates.push({ hostId, data, labels }); },
+      onAction(fn) { action = fn; return () => { action = null; }; },
+    } };
+    const desktop = listen(pc, controller, () => ({ uid }));
+    const answer = { hostId: 'local', ringId: ring.ringId, action: 'accept' };
+    pc.show(false);
+    desktop.onRing('local', { ...ring, label: '' });
+    desktop.refresh();
+    const [first] = updates;
+    t.ok('デスクトップの背面は着信を一度だけ渡す。外部宛ては訳語', updates.length === 1 && !pc.notices.size
+      && first.data.kind === 'callRing' && first.data.fromName === ring.from.name && first.data.label === ''
+      && first.labels.body && first.labels.accept && first.labels.decline && first.labels.title.includes(ring.from.name));
+    pc.show(true);
+    t.ok('前面は通知を消してカードだけ', updates.at(-1).data.kind === 'callClose' && desktop.items.length === 1);
+    pc.show(false);
+    await action({ ...answer, hostId: 'other' }, uid);
+    await action(answer, 'two');
+    t.ok('別ホストと別人の操作は渡さない', !controller.calls.length);
+    await Promise.all([action(answer, uid), action(answer, uid)]);
+    t.ok('通知からも同じ制御部へ一度だけ渡す', controller.calls.length === 1
+      && controller.calls[0].args.value.hostId === 'local' && updates.at(-1).data.kind === 'callClose');
+    desktop.onRing('other', ring);
+    desktop.onRing('other', closed);
+    t.ok('別端末で応答したら消す', updates.at(-1).hostId === 'other' && updates.at(-1).data.kind === 'callClose');
+    desktop.onRing('third', ring);
+    uid = 'two';
+    await action({ ...answer, hostId: 'third' }, 'one');
+    t.ok('別の人への切替後は応答しない', controller.calls.length === 1 && updates.at(-1).data.kind === 'callClose');
+    desktop.onPending('fourth', { ...pending, serverNow: ring.expiresAt - 1000 });
+    pc.tick(1000);
+    t.ok('残り時間で消す', updates.at(-1).hostId === 'fourth' && updates.at(-1).data.kind === 'callClose');
+    desktop.dispose();
+    t.ok('終了時に購読を外す', !action);
+  }
   const host = fakeTab(), ctrl = createCallFakes(), a = listen(host, ctrl);
   a.onRing('local', ring);
   a.onPending('local', pending);

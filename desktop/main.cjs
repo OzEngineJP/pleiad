@@ -146,6 +146,10 @@ function frontMainWindow() {
 }
 let requestId = 0;
 const { createDesktopNotifications, windowInFront } = require('./notifications.cjs');
+const { createCallToasts } = require('./call-toast.cjs');
+const callToasts = createCallToasts({ Notification, trust, frontMainWindow,
+  markTray: active => resident?.setRinging(active) });
+ipcMain.on('callNotification.update', callToasts.update);
 // OS の前面の窓（Win32 が読めたときだけ。下の loadWin32 で入る）。通知を止める「見ている」は、窓が実際に前面のときだけ
 let foregroundWindow = null, windowFrontWatch = null;
 const { watchWindowFront } = require('./window-front.cjs');
@@ -869,6 +873,7 @@ async function boot() {
   const argvOpen = pendingOpenLink ?? openLinkArgv(process.argv);
   pendingOpenLink = null;
   if (argvOpen) dispatchOpenLink(argvOpen);
+  callToasts.handle(process.argv);
   if (linked) serverSwitch = startServerSwitch(ready, portFile, onServerExit);
   const { autoUpdater } = require('electron-updater');
   // 記録は userData/logs/updater.log に残す。トークンと配信の署名付きの URL は伏せて書く（desktop/update-log.cjs）
@@ -1074,10 +1079,20 @@ else {
   // macOS の pleiad://… の受け口（Windows・Linux は argv）。Plus の入口とブラウザーからの復帰を扱う。
   app.on('open-url', (event, url) => {
     event.preventDefault();
+    if (callToasts.handle([url])) return;
     if (isAppReturnLink(url) || handlePlusLink(url) || handleOpenLink(url)) frontMainWindow();
   });
   // 自動起動（--hidden）が、すでに動いている Pleiad に重なっただけなら、窓を前に出さない
-  app.on('second-instance', (_event, argv) => { const open = openLinkArgv(argv); if (open) { dispatchOpenLink(open); frontMainWindow(); return; } const action = plusLinkArgv(argv); if (action) { worker?.postMessage({ type: 'plus-entrance', action }); frontMainWindow(); return; } if (launchedHidden(argv)) return; if (window) { window.restore(); window.show(); window.focus(); } else bootWait?.nudge(); });
+  app.on('second-instance', (_event, argv) => {
+    if (callToasts.handle(argv)) return;
+    const open = openLinkArgv(argv);
+    if (open) { dispatchOpenLink(open); frontMainWindow(); return; }
+    const action = plusLinkArgv(argv);
+    if (action) { worker?.postMessage({ type: 'plus-entrance', action }); frontMainWindow(); return; }
+    if (launchedHidden(argv)) return;
+    if (window) frontMainWindow();
+    else bootWait?.nudge();
+  });
   app.on('before-quit', event => {
     if (!quitting && (crashRestarting || lifecycle?.stopping)) {
       event.preventDefault();

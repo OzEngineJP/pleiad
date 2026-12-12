@@ -51,10 +51,11 @@ function claim(host, key, front, change, onClosed) {
 }
 
 export function createCallAttention({
-  host = window, renderCards, dispatch, quiet = () => false,
+  host = window, renderCards, dispatch, quiet = () => false, self, notifyDesktop,
   web = !host.plyDesktop && !host.plyRemote, now = Date.now, sound, notify, front,
 }) {
   const doc = host.document;
+  const desktop = !web && host.plyDesktop?.callNotification;
   const active = new Map();
   const closed = new Map();
   let stop, disposed = false;
@@ -85,14 +86,16 @@ export function createCallAttention({
     if (disposed) return;
     const items = [];
     for (const [key, entry] of active) {
-      if (entry.until <= now()) { close(key); continue; }
+      if (entry.until <= now() || entry.uid !== self?.(entry.hostId)?.uid) { close(key); continue; }
       if (!entry.owner) { hide(entry); continue; }
       const { hostId, ring } = entry;
       if (front() || (web && host.Notification?.permission !== 'granted')) {
         hide(entry);
         items.push({ hostId, ring });
-      } else if (!web || quiet()) {
+      } else if ((!web && !desktop) || quiet()) {
         hide(entry);
+      } else if (desktop) {
+        entry.notice ??= notifyDesktop(desktop, hostId, ring, entry.until, entry.uid);
       } else if (!entry.notice && entry.timer == null) {
         entry.timer = host.setTimeout(() => {
           entry.timer = null;
@@ -110,6 +113,7 @@ export function createCallAttention({
     const key = keyOf(action.value.hostId, action.value.ringId);
     const entry = active.get(key);
     if (!entry?.owner || entry.until <= now() || entry.answering) return;
+    if (entry.uid !== self?.(entry.hostId)?.uid) return draw();
     entry.answering = true;
     try {
       const result = await dispatch(action);
@@ -128,7 +132,8 @@ export function createCallAttention({
     const until = now() + (ring.expiresAt - serverNow);
     if (until <= now()) return close(key);
     if (previous && previous.until <= until) return;
-    const entry = previous ?? { hostId, ring };
+    if (previous) hide(previous);
+    const entry = previous ?? { hostId, ring, uid: self?.(hostId)?.uid };
     entry.until = until;
     active.set(key, entry);
     host.clearTimeout(entry.expiry);
@@ -153,6 +158,11 @@ export function createCallAttention({
   host.addEventListener?.('plyremote:stop', refresh);
   host.addEventListener?.('plyremote:start', refresh);
   const off = host.plyDesktop?.windowFront?.onChange?.(refresh);
+  // カードと同じく、制御部が本人の call.pending を取り直してから参加・拒否する。
+  const offAction = desktop && desktop.onAction(({ hostId, ringId, action }, uid) => {
+    if ((active.get(keyOf(hostId, ringId))?.uid ?? null) !== uid) return;
+    return respond({ requestId: crypto.randomUUID(), action, value: { hostId, ringId } });
+  });
   return {
     refresh,
     onRing(hostId, event) {
@@ -177,6 +187,7 @@ export function createCallAttention({
       host.removeEventListener?.('plyremote:stop', refresh);
       host.removeEventListener?.('plyremote:start', refresh);
       off?.();
+      if (offAction) offAction();
       for (const key of active.keys()) remove(key);
       for (const timer of closed.values()) host.clearTimeout(timer);
       closed.clear();

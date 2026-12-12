@@ -15,12 +15,27 @@ const HIDDEN_BOT_KINDS = new Set(['learner', 'pulse']);
 /** 押すと設定を開く通知の行き先（デスクトップ版の通知の押下で、会話の id の代わりに届く） */
 const SETTINGS_TARGET = 'settings:';
 
-// 着信からは通知の許可を尋ねない。応答は元のタブで本人が選ぶ。
-function notifyIncomingCall(host, ring, tag) {
-  if (host.Notification?.permission !== 'granted') return null;
+function incomingText(ring) {
   const title = t('channels:call.v2.incoming.title', { name: ring.from.name });
   const body = ring.label ? t('channels:call.v2.incoming.started', { place: ring.label })
     : t('channels:call.v2.incoming.startedPlain');
+  return { title, body };
+}
+
+function notifyDesktop(bridge, hostId, ring, expiresAt, uid) {
+  const { ringId, callId, from, label } = ring;
+  bridge.update(hostId, { kind: 'callRing', ringId, callId, fromName: from.name, label, expiresAt }, {
+    ...incomingText(ring),
+    decline: t('channels:call.v2.incoming.decline'),
+    accept: t('channels:call.v2.incoming.accept'),
+  }, uid);
+  return { close: () => bridge.update(hostId, { kind: 'callClose', ringId }, undefined, uid) };
+}
+
+// 着信からは通知の許可を尋ねない。応答は元のタブで本人が選ぶ。
+function notifyIncomingCall(host, ring, tag) {
+  if (host.Notification?.permission !== 'granted') return null;
+  const { title, body } = incomingText(ring);
   try {
     const notice = new host.Notification(title, { body, tag });
     notice.onclick = () => { notice.close(); host.focus(); };
@@ -228,7 +243,7 @@ export function createClientCompletionNotifications(ports) {
     watchingNow, viewingChat, openNotificationTarget, completionNotifications,
     // 通話の入口を組み立てるときだけ購読を始める。前面の判定は通常の通知とそろえる。
     createAttention: options => createCallAttention({
-      host, front: watchingNow, notify: notifyIncomingCall, sound: ringTone, ...options,
+      host, front: watchingNow, notify: notifyIncomingCall, notifyDesktop, sound: ringTone, ...options,
     }),
     createPip: options => createCallPip({ host, ...options }),
   };
