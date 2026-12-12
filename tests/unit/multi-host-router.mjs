@@ -940,7 +940,6 @@ export default async function (t) {
           async request(command, args) { requests.push({ command, args }); return { sessionId: 'cloud-session' }; },
         };
         const connections = createHostConnections({ localHostId: () => 'cloud1', local: plus, plus });
-        const phases = [];
         const delivered = [];
         const router = createHostRouter({
           localHostId: () => 'cloud1',
@@ -949,16 +948,14 @@ export default async function (t) {
             return { sessionId: 'cloud-session' };
           },
           hostConnections: connections,
-          onWake: phase => phases.push(phase),
         });
-        const base = connections.hostConnection('cloud1');
+        const base =connections.hostConnection('cloud1');
         t.ok('ブラウザーの土台が止まったクラウドの口は cloud-stopped で、クラウドと分かる',
           base.state === 'cloud-stopped' && base.cloud === true, base.state);
         const made = await router.requestHost('newSession', { cwd: '/c' });
         t.ok('ブラウザーで止まったクラウドへ送ると、wakeCloud は 1 回だけで、ready の後に 1 回だけ届く',
           plus.wakes === 1 && delivered.length === 1 && delivered[0].state === 'ready' && made.sessionId === 'cloud-session',
           JSON.stringify({ wakes: plus.wakes, delivered: delivered.map(d => d.state) }));
-        t.ok('起こして待つ間は starting → ready の順に知らせる', phases.join(',') === 'starting,ready', phases.join(','));
         connections.closeAll();
       }
 
@@ -1010,17 +1007,14 @@ export default async function (t) {
           async wake() { return false; },
           async command() { throw new Error('起こせていないので届けてはいけない'); },
         };
-        const phases = [];
         const router = createHostRouter({
           localRequestHost: async () => ({ ok: true }),
           hostConnections: { hostConnection: () => conn },
-          onWake: phase => phases.push(phase),
           setTimer: (fn, ms) => { timers += 1; return setTimeout(fn, ms); },
         });
         const error = await router.requestHost('sendMessage', { hostId: 'cloud-n', sessionId: 's1', prompt: 'hi' }).then(() => null, e => e);
         t.ok('起こせなかったクラウドへ送ると、待たずに cloud-stopped の失敗になる',
           error?.state === 'cloud-stopped' && timers === 0, JSON.stringify({ state: error?.state, timers }));
-        t.ok('待ちの表示は starting → ready で閉じる', phases.join(',') === 'starting,ready', phases.join(','));
       }
 
       // 15b3. 起こしている間に土台が PC へ移ったとき、送った文を PC へ黙って届けない
@@ -1061,22 +1055,20 @@ export default async function (t) {
           async wake() { wakes += 1; },
           async command(command, args) { sent.push({ command, args, state: conn.state }); return { ok: true }; },
         };
-        const phases = [];
         const router = createHostRouter({
           localRequestHost: async () => ({ ok: true }),
           hostConnections: { hostConnection: () => conn },
-          onWake: phase => phases.push(phase),
         });
         const pending = router.requestHost('sendMessage', { hostId: 'cloud-x', sessionId: 's1', prompt: 'hello' }).then(() => null, e => e);
         await tick();
-        t.ok('connecting のクラウドへ送っている間は「起動しています…」を出し、まだ届けない',
-          phases.join(',') === 'starting' && sent.length === 0, JSON.stringify({ phases, sent: sent.length }));
+        t.ok('connecting のクラウドへ送っている間は、まだ届けない',
+          sent.length === 0, JSON.stringify({ sent: sent.length }));
         conn.state = 'ready';
         for (const fn of [...listeners]) fn('ready');
         const connectingErr = await pending;
         t.ok('connecting のクラウドの口へ送ると、wake は 0 回で ready の後に 1 回だけ届く',
-          connectingErr === null && wakes === 0 && sent.length === 1 && sent[0].state === 'ready' && phases.join(',') === 'starting,ready',
-          JSON.stringify({ wakes, sent: sent.map(s => s.state), phases }));
+          connectingErr === null && wakes === 0 && sent.length === 1 && sent[0].state === 'ready',
+          JSON.stringify({ wakes, sent: sent.map(s => s.state) }));
 
         // 待つのはクラウドの口だけ。PC の口は今までどおり、待たずに失敗させる
         const pcConn = {
@@ -1157,7 +1149,7 @@ export default async function (t) {
           wireHosts({ protocolVersion: 4 });
           const made = await app.requestHost('newSession', { hostId: 'cloud1', cwd: '/c' });
           t.ok('起動待ちを入力欄へ出さない', composer.length === 0, composer.map(c => c.join(':')).join(','));
-          t.ok('onWake の配線: 起こしたクラウドへ 1 回だけ届き、PC の土台へは送らない',
+          t.ok('起こしたクラウドへ 1 回だけ届き、PC の土台へは送らない',
             plus.wakes === 1 && requests.filter(r => r.command === 'newSession').length === 1 && requests.find(r => r.command === 'newSession').host === 'cloud1' && localCalls.length === 0 && made.sessionId === 'cloud-session',
             JSON.stringify({ wakes: plus.wakes, requests: requests.map(r => r.host), localCalls: localCalls.length }));
         } finally {

@@ -99,7 +99,6 @@ function unknownId(kind) {
  * @param {typeof fetch} [o.fetch]
  * @param {(state: string) => string} [o.statusMessage]
  * @param {number} [o.wakeReadyLimitMs]
- * @param {(phase: 'starting'|'ready') => void} [o.onWake] 起こして待つ間の表示（起動しています…）を切り替える
  * @param {typeof setTimeout} [o.setTimer]
  * @param {typeof clearTimeout} [o.clearTimer]
  * @param {((info: { command: string, op: string|null, currentHostId: string }) => void)|null} [o.onUnrouted]
@@ -114,7 +113,6 @@ export function createHostRouter({
   fetch: send = globalThis.fetch?.bind(globalThis),
   statusMessage = (state) => hostStatusText(state),
   wakeReadyLimitMs = WAKE_READY_LIMIT_MS,
-  onWake = () => {},
   setTimer = setTimeout,
   clearTimer = clearTimeout,
   onUnrouted = null,
@@ -262,28 +260,16 @@ export function createHostRouter({
       if (!sending) return null;
       if (connection.state === 'cloud-stopped') {
         return (async () => {
-          onWake('starting');
-          try {
-            // 1 回の送りで起こすのは 1 回まで
-            const woke = await connection.wake().catch(() => false);
-            // wake() が返った時点では、口はまだ ready でないことがある。上限つきで ready を待ってから判定する。
-            // 起こせなかった（false）ときは、待っても来ないので待たずに判定へ進む
-            if (woke !== false) await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer });
-          } finally {
-            onWake('ready');
-          }
+          // 1 回の送りで起こすのは 1 回まで
+          const woke = await connection.wake().catch(() => false);
+          // wake() が返った時点では、口はまだ ready でないことがある。上限つきで ready を待ってから判定する。
+          // 起こせなかった（false）ときは、待っても来ないので待たずに判定へ進む
+          if (woke !== false) await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer });
         })();
       }
       if (connection.state === 'connecting' && connection.cloud) {
-        return (async () => {
-          onWake('starting');
-          try {
-            // connecting が終わるまで待つ（cloud-stopped に落ちたら待ちをやめ、その状態の失敗にする）
-            await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer, waiting: CONNECTING_WAIT });
-          } finally {
-            onWake('ready');
-          }
-        })();
+        // connecting が終わるまで待つ（cloud-stopped に落ちたら待ちをやめ、その状態の失敗にする）
+        return awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer, waiting: CONNECTING_WAIT });
       }
       return null;
     }
