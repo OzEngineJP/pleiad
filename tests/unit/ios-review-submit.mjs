@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
+import { findBash } from '../lib/find-bash.mjs';
 
 export const name = 'ios-review-submit';
 export const title = 'App Store の審査に出す道具は状態を読み、版を作り、古い提出を取り下げて新しいビルドを出し直す';
@@ -270,10 +271,9 @@ export default async function (t) {
   t.ok('run の中に ${{ }} を書かない（値は env で渡す）', !steps.filter((s) => s.run).map((s) => s.run).join('\n').includes('${{'));
 
   // 提出ステップの引数だけを受け取り、審査スクリプトも外部サービスも呼ばない。
-  const bash = process.platform === 'win32'
-    ? path.resolve(execFileSync('git', ['--exec-path'], { encoding: 'utf8', windowsHide: true }).trim(), '../../../bin/bash.exe')
-    : 'bash';
-  for (const consent of ['false', 'true']) {
+  const bash = findBash();
+  if (!bash) t.skip('Git for Windows の bash が無い');
+  else for (const consent of ['false', 'true']) {
     const script = `node() {
       if [ "$1" = "-p" ]; then echo test.app; else printf '%s\\n' "$@"; fi
     }
