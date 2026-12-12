@@ -1,10 +1,10 @@
 // メイン画面だけが席、機器、再生を持つ。表示窓には View だけを渡す。
 import {
   Action, CALL_ERRORS, CallEvent, VoiceHello, parseCallInput, parseCallOutput,
-} from '../../core/call/contract.mjs';
-import { createCallEngine } from './engine.mjs';
-import { startCallUplink } from './voice-uplink.mjs';
-import { t } from '../i18n.mjs';
+} from '../../../core/call/contract.mjs';
+import { createCallEngine } from '../../call/engine.mjs';
+import { startCallUplink } from '../../call/voice-uplink.mjs';
+import { t } from '../../i18n.mjs';
 
 const version = 2;
 const fail = code => { throw Object.assign(new Error(code), { code }); };
@@ -404,7 +404,7 @@ export function createCallController(host, deps = {}) {
     changed(s);
   }
 
-  /** @type {import('./contract').CallController['dispatch']} */
+  /** @type {import('../../call/contract').CallController['dispatch']} */
   function dispatch(input) {
     const requestId = input?.requestId;
     if (results.has(requestId)) return results.get(requestId);

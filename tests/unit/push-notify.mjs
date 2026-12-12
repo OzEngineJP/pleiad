@@ -10,7 +10,7 @@ import { createPresence } from '../../core/notify/presence.mjs';
 import { notifyPairedUid } from '../../core/remote/connector.mjs';
 import { createPushNotifier } from '../../core/notify/notifier.mjs';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
-import { bindAndroidCalls } from '../../web/call/android.mjs';
+import { bindAndroidCalls } from '../../web/ui/call/android.mjs';
 import { createNotifySettings } from '../../core/notify/settings.mjs';
 import { createCompletionNotices } from '../../core/completion-notices.mjs';
 

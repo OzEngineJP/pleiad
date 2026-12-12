@@ -1,4 +1,4 @@
-import { Action, NotificationAction, outputs } from '../../core/call/contract.mjs';
+import { Action, NotificationAction, outputs } from '../../../core/call/contract.mjs';
 
 // Bind once the authenticated host connection and the call controller are ready.
 // The shell retains a cold-start tap until takeCall consumes it.
