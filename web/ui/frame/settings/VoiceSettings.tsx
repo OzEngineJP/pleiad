@@ -67,11 +67,11 @@ export function VoiceSettings({ source, t }: { source: ReturnType<typeof createD
             <option value="en">{t('voice.settings.models.en')}</option>
           </Select>
         </SettingRow>
-        {tts?.supported && <SettingRow className="nf-row" label={t('voice.settings.models.engine')}>
+        {(tts?.supported || selected) && <SettingRow className="nf-row" label={t('voice.settings.models.engine')}>
           <Select aria-label={t('voice.settings.models.engine')} value={settings.ttsModel}
             onChange={event => void save({ ttsModel: event.currentTarget.value })}>
             <option value={DEFAULTS.ttsModel}>{t('voice.settings.models.standard')}</option>
-            <option value={LOCAL_QWEN}>{tts.downloadBytes ? t('voice.settings.models.download') : 'Qwen3-TTS 1.7B'}</option>
+            <option value={LOCAL_QWEN}>{tts?.downloadBytes ? t('voice.settings.models.download') : 'Qwen3-TTS 1.7B'}</option>
           </Select>
         </SettingRow>}
         {tts?.supported && !selected && tts.fallbackBytes > 0 && <p className="mp-note">

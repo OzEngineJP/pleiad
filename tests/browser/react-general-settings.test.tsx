@@ -52,6 +52,22 @@ test('voice settings name every field in words and link to the model license', a
   await waitFor(() => expect(save).toHaveBeenCalledWith({ language: 'en' }));
 });
 
+test('voice settings allow switching back to Supertonic when the GPU becomes unavailable', async () => {
+  let settings = normalizeVoiceSettings({ ttsModel: 'local/qwen3-tts-1.7b-q8_0' });
+  const save = vi.fn(async (patch: unknown) => {
+    settings = normalizeVoiceSettings(patch);
+    return {};
+  });
+  const read = async () => ({ settings, tts: { supported: false, phase: 'idle', preparing: false } });
+  render(<VoiceSettings source={{ unavailable: undefined, read, save, onChange: () => () => {} }} t={translate} />);
+  expect((await screen.findByRole('alert')).textContent).toContain('対応する GPU が見つかりません');
+  const engine = screen.getByRole('combobox', { name: '読み上げ' });
+  fireEvent.change(engine, { target: { value: 'supertone/supertonic-3' } });
+  expect(save).toHaveBeenCalledWith({ ttsModel: 'supertone/supertonic-3' });
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  expect(screen.queryByRole('combobox', { name: '読み上げ' })).toBeNull();
+});
+
 test('voice settings poll during preparation and retry only on request', async () => {
   const ttsModel = 'local/qwen3-tts-1.7b-q8_0';
   const save = vi.fn(async () => ({}));
