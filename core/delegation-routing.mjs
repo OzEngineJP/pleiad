@@ -45,6 +45,8 @@ export const QUESTIONS = Object.freeze({
 });
 /** 「はい」の確率を真偽に分ける線（どの手がかりも同じ値。前の版の手がかりごとの線は、迷った確率を別のモデルに聞き直すしくみと一緒に廃止） */
 export const DECISION_THRESHOLD = 0.5;
+const LOW_BAND_THRESHOLD = 0.3;
+const PRIMARY_SIGNALS = ['diagnose', 'choose', 'long_procedure', 'many_parts'];
 
 export const DEFAULTS = Object.freeze({
   enabled: true,
@@ -404,14 +406,20 @@ export function routingAtFolder(prefs, folder, { manage } = {}) {
 
 /**
  * 難しさの規則（v3・規則 A）。security_gate → high。それ以外は diagnose / choose / long_procedure / many_parts の
- * はいの数で 0 → low、1〜2 → mid、3〜4 → high。writes_shared がはいで low なら mid
+ * はいの数で 0 → low、1〜2 → mid、3〜4 → high。low でも共有先への書き込みか主要 4 問の迷いがあれば mid。
  */
-export function difficultyOf(signals) {
+export function difficultyOf(signals, probabilities) {
+  return difficultyDecision(signals, probabilities).difficulty;
+}
+function difficultyDecision(signals, probabilities) {
   if (!validSignals(signals)) throw new Error('invalid signals');
-  if (signals.security_gate) return 'high';
-  const count = ['diagnose', 'choose', 'long_procedure', 'many_parts'].filter(k => signals[k]).length;
-  if (count >= 3) return 'high';
-  return count >= 1 || signals.writes_shared ? 'mid' : 'low';
+  const count = PRIMARY_SIGNALS.filter(k => signals[k]).length;
+  if (signals.security_gate || count >= 3) return { difficulty: 'high' };
+  if (count >= 1 || signals.writes_shared) return { difficulty: 'mid' };
+  if (PRIMARY_SIGNALS.some(k => probabilities?.[k] >= LOW_BAND_THRESHOLD)) {
+    return { difficulty: 'mid', difficultyRaisedBy: 'low_band' };
+  }
+  return { difficulty: 'low' };
 }
 export function validSignals(signals) {
   return Boolean(signals) && typeof signals === 'object' && !Array.isArray(signals)
@@ -749,13 +757,13 @@ export function manualRouting({ kind, candidate, check, of, from, effortTier = n
  * usageAt は選んだ候補の使用量の取得時刻（選べなければ見た中で最も古いもの）
  */
 export function route({ kind, judged = {}, settings, usage, now = Date.now(), rejected = {}, blocked, endpoints = [] }) {
-  const difficulty = judged.signals ? difficultyOf(judged.signals) : 'mid';
+  const decision = judged.signals ? difficultyDecision(judged.signals, judged.probabilities) : { difficulty: 'mid' };
   const order = levelOrder(settings);
-  const base = settings.table[kind]?.[DIFFICULTIES.indexOf(difficulty)] ?? order.at(-1);
-  return routeFromLevel({ kind, judged, difficulty, base, settings, usage, now, rejected, blocked, endpoints });
+  const base = settings.table[kind]?.[DIFFICULTIES.indexOf(decision.difficulty)] ?? order.at(-1);
+  return routeFromLevel({ kind, judged, ...decision, base, settings, usage, now, rejected, blocked, endpoints });
 }
 
-export function routeFromLevel({ kind = null, judged = {}, difficulty = null, base, settings, usage, now = Date.now(),
+export function routeFromLevel({ kind = null, judged = {}, difficulty = null, difficultyRaisedBy, base, settings, usage, now = Date.now(),
   rejected = {}, blocked, endpoints = [], limitsOnly = false }) {
   const order = levelOrder(settings);
   const kindName = kindAt(settings, kind)?.name || null;
@@ -769,7 +777,8 @@ export function routeFromLevel({ kind = null, judged = {}, difficulty = null, ba
     const times = seen.filter(v => v != null);
     const baseInfo = info(base), targetInfo = target ? info(target.tier) : null;
     return { mode: 'auto', kind, ...(kindName ? { kindName } : {}), judge: judged.judge ?? 'none', signals: judged.signals ?? null, probabilities: judged.probabilities ?? null,
-      difficulty, baseTier: base, ...(baseInfo ? { baseTierName: baseInfo.name, baseTierIndex: baseInfo.index } : {}),
+      difficulty, ...(difficultyRaisedBy ? { difficultyRaisedBy } : {}),
+      baseTier: base, ...(baseInfo ? { baseTierName: baseInfo.name, baseTierIndex: baseInfo.index } : {}),
       tier: target?.tier ?? null, ...(targetInfo ? { tierName: targetInfo.name, tierIndex: targetInfo.index } : {}),
       target: target ? { backend: target.backend, model: target.model, account: target.account,
         ...(target.accountLabel ? { accountLabel: target.accountLabel } : {}), ...endpointFields(target) } : null,
