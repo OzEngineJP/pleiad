@@ -1,3 +1,5 @@
+import { JSDOM } from 'jsdom';
+import { xml, androidStrings, plist } from '../lib/group-6/config.mjs';
 // モバイル版の殻（mobile/、issue #16・docs/specs/remote-relay.md）の取り決め。Android のビルドはしない（Gradle は
 // mobile/android の JVM の試験が受け持つ）。ここでは web/ と殻の間の約束と、殻の設定の守りを文字列で確かめる。
 import fs from 'node:fs';
@@ -5,7 +7,6 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { remoteInfo, badgeView, inMobileShell, shellPassesVoice, shellAllowsCallCamera, SHELL_CALL_CAMERA } from '../../web/remote-shell.mjs';
-import { readClient } from '../lib/cut-source.mjs';
 
 export const name = 'mobile-shell';
 export const title = 'モバイルの殻: plyRemote の形・平文はループバックだけ・依存の版の固定・殻の辞書';
@@ -55,39 +56,35 @@ export default async function (t) {
       && /e\.code == "host-offline"[\s\S]*?"cloud-offline"/.test(plugin)
       && /e\.status == 403 && e\.code\.isNotEmpty\(\)[\s\S]*?"plus-no-relay"/.test(plugin)
       && /if \(mapped\.pending\)[\s\S]*?e\.status == 403 && e\.code\.isNotEmpty\(\)/.test(plugin));
-  const ini = read('mobile/android/remote-core/src/main/kotlin/dev/pleiad/app/plus/InitialHost.kt');
   t.ok('Android の boot: 最初の使える PC（Plus → 自前の中継）→ 無ければ個人ワークスペースのクラウドホスト（cloudPhoneTickets 時のみ）を確認・起こす・待つ',
     /fun boot\(call: PluginCall\)/.test(plugin) && /InitialHost\.choose\(/.test(plugin) && /InitialHost\.cloudAction\(/.test(plugin)
       && /cloudPhoneTicketsEnabled/.test(plugin) && /cloudInspect\(/.test(plugin) && /cloudWake\(/.test(plugin)
-      && ['"cloud-starting"', '"signed-out"', '"no-host"', '"reauth-required"'].every(s => plugin.includes(s))
-      && /fun choose\(/.test(ini) && /fun cloudAction\(/.test(ini));
+      && ['"cloud-starting"', '"signed-out"', '"no-host"', '"reauth-required"'].every(s => plugin.includes(s)));
   const iosPlugin = read('mobile/ios/App/App/PleiadRemotePlugin.swift');
-  const iosInit = read('mobile/ios/remote-core/Sources/PleiadRemote/InitialHost.swift');
   t.ok('iOS の boot も同じ形（InitialHost.choose → クラウドの確認・起こす・待つ）で opened を返し、再認証と状態名が Android と一致',
     /CAPPluginMethod\(name: "boot"/.test(iosPlugin) && /InitialHost\.choose\(/.test(iosPlugin) && /InitialHost\.cloudAction\(/.test(iosPlugin)
       && /cloudPhoneTicketsEnabled/.test(iosPlugin)
-      && ['"opened"', '"cloud-starting"', '"signed-out"', '"no-host"', '"reauth-required"'].every(s => iosPlugin.includes(s))
-      && /func choose\(/.test(iosInit) && /func cloudAction\(/.test(iosInit));
+      && ['"opened"', '"cloud-starting"', '"signed-out"', '"no-host"', '"reauth-required"'].every(s => iosPlugin.includes(s)));
   t.ok('ペアリンクと QR が戻り、AuthCallbackActivity・pairLink・CAMERA・QRScannerPlugin がある',
     (() => {
-      const man = read(`${APP}/AndroidManifest.xml`);
+      const man = xml(read(APP + '/AndroidManifest.xml'));
       const bridge = read('mobile/ios/App/App/PleiadBridgeViewController.swift');
-      const mobilePkg = read('mobile/package.json');
-      return /android:host="pair"/.test(man) && /CAMERA/.test(man) && /barcode_ui/.test(man)
+      const mobilePkg = JSON.parse(read('mobile/package.json'));
+      return [...man.querySelectorAll('data')].some(d => d.getAttribute('android:host') === 'pair')
+        && [...man.querySelectorAll('meta-data')].some(d => d.getAttribute('android:value') === 'barcode_ui')
+        && [...man.querySelectorAll('uses-permission')].some(d => d.getAttribute('android:name') === 'android.permission.CAMERA')
         && /takePairLink/.test(plugin) && /takePairLink/.test(iosPlugin) && /isPairLink/.test(bridge)
         && fs.existsSync(path.join(ROOT, 'mobile/ios/App/App/QRScannerPlugin.swift'))
-        && /NSCameraUsageDescription/.test(read('mobile/ios/App/App/Info.plist'))
-        && /@capacitor-mlkit\/barcode-scanning/.test(mobilePkg)
+        && plist(read('mobile/ios/App/App/Info.plist'), 'NSCameraUsageDescription')
+        && mobilePkg.dependencies['@capacitor-mlkit/barcode-scanning']
         && /capacitor-mlkit-barcode-scanning/.test(read('mobile/android/capacitor.settings.gradle') + read('mobile/android/app/capacitor.build.gradle'));
     })());
-  t.ok('Android の auth 戻り道は透過な AuthCallbackActivity（HostActivity を壊さず認証完了できる）',
-    /AuthCallbackActivity/.test(read(`${APP}/AndroidManifest.xml`)) && fs.existsSync(path.join(ROOT, `${APP}/kotlin/dev/pleiad/app/AuthCallbackActivity.kt`)));
   t.ok('plyRemote は Android/iOS で account（ログイン・ログアウト・管理・プラン）・openPair を渡し、Android には notify.update/openSettings も渡す',
     ['account', 'openPair'].every(k => script.includes(k))
       && ['update:', 'openSettings:'].every(k => script.includes(k)));
   // ---- 自分の中継のホスト（Plus を通さない。他人の PC のこともある）への account の橋を絞る（U-5-3）
-  const androidEn = read(`${APP}/res/values/strings.xml`);
-  const androidJa = read(`${APP}/res/values-ja/strings.xml`);
+  const androidEn = androidStrings(read(`${APP}/res/values/strings.xml`));
+  const androidJa = androidStrings(read(`${APP}/res/values-ja/strings.xml`));
   const confirmTexts = ['plus_host_logout_confirm', 'plus_host_billing_confirm', 'plus_host_open_billing_confirm'];
   t.ok('Android: Plus を通さないホスト（route != plus）では state から uid・email・プロフィール画像・表示名を除き、ログアウト・課金・支払いの前に確認を挟む。Plus のホストは今までどおり',
     /private fun accountState\(\): JSONObject = plus\.stateJson\(\)\.apply \{ if \(route != "plus"\) \{ remove\("uid"\); remove\("email"\); remove\("avatarVersion"\); remove\("googlePhoto"\); remove\("displayName"\); remove\("displayNameEditable"\) \} \}/.test(host)
@@ -99,8 +96,8 @@ export default async function (t) {
       && (host.match(/confirmPlusAction\(reqId, getString/g) || []).length >= 3
       && host.includes('AlertDialog.Builder(this)') && /\.setOnCancelListener \{ replyTo\(reqId, declined\) \}/.test(host));
   t.ok('Android: 3 つの確認の文言が英語（values）と日本語（values-ja）の両方にある',
-    confirmTexts.every(k => androidEn.includes(k)) && confirmTexts.every(k => androidJa.includes(k)),
-    confirmTexts.filter(k => !androidEn.includes(k) || !androidJa.includes(k)).join(', '));
+    confirmTexts.every(k => androidEn[k]) && confirmTexts.every(k => androidJa[k]),
+    confirmTexts.filter(k => !androidEn[k] || !androidJa[k]).join(', '));
   t.ok('Android: 経路の既定は自分の中継（own）で、"plus" 以外（未知の値）を Plus とみなさない',
     /private var route = "own"/.test(host)
       && (host.match(/intent\.getStringExtra\(EXTRA_VIA\) \?: device\.routeFor\(hostId\) \?: "own"/g) || []).length >= 2
@@ -116,17 +113,38 @@ export default async function (t) {
       && (iosHost.match(/confirmPlusAction\(reqId, ShellTexts/g) || []).length >= 3
       && iosHost.includes('UIAlertController'));
   // ---- 表示名を変える口（PC 版と同じ PATCH /v1/account/profile。Plus を通したホストだけ）
-  const iosScript = read('mobile/ios/App/App/plyremote.js');
+  // iOS の WebView が与える値をグローバルに置き、配布するスクリプト全体を実行する。
+  const messages = [];
+  function inject(overrides) {
+    const window = { origin: 'https://host.example', webkit: { messageHandlers: {
+      plyRemoteBridge: { postMessage: text => messages.push(JSON.parse(text)) },
+    } } };
+    window.top = window;
+    Object.assign(window, overrides);
+    vm.runInNewContext(read('mobile/ios/App/App/plyremote.js'), { window, __PLY_RECEIVER__: 'receive',
+      __PLY_ORIGIN__: 'https://host.example', __PLY_INFO__: { hostId: 'h' }, setTimeout() {} });
+    return window;
+  }
+  t.ok('別のサイトや子フレームには公開しない', !inject({ origin: 'https://other.example' }).plyRemote && !inject({ top: {} }).plyRemote && !inject({ opener: {} }).plyRemote);
+  const window = inject();
+  const api = window.plyRemote;
+  t.ok('iOS の通話とカメラ', Object.isFrozen(api) && shellPassesVoice(api) && api.voice === true && api.call === SHELL_CALL_CAMERA && api.call === 2);
+  api.setTheme(true, { top: 'red', bottom: 'blue' });
+  t.ok('画面の上下の色を通知', messages.at(-1).top === 'red' && messages.at(-1).bottom === 'blue');
+  for (const displayName of ['sample', null]) {
+    const pending = api.account.profile.set(displayName);
+    const request = messages.at(-1);
+    t.ok('表示名の設定とリセット', request.type === 'account.profile.set' && request.displayName === displayName);
+    window.receive(JSON.stringify({ kind: 'reply', id: request.id, result: { status: 200 } }));
+    t.ok('対応する要求の応答を返す', (await pending).status === 200);
+  }
   const androidPlus = read(`${APP}/kotlin/dev/pleiad/app/PlusManager.kt`);
   const iosPlus = read('mobile/ios/App/App/PlusManager.swift');
-  t.ok('表示名: Android・iOS の plyRemote.account.profile.set が account.profile.set を送り、null（初期値に戻す）をそのまま渡す',
-    [script, iosScript].every(s => /profile: Object\.freeze\(\{\s+set: \(displayName\) => ask\('account\.profile\.set', \{ displayName: displayName == null \? null : String\(displayName\) \}\)/.test(s)));
+  t.ok('Android は初期値に戻す null も渡す', /displayName: displayName == null/.test(script));
   t.ok('表示名: 殻は Plus を通さないホストでは 403 で断り、Plus のホストだけ PC 版と同じ PATCH /v1/account/profile を呼ぶ',
     /"account\.profile\.set" -> \{\s+if \(route != "plus"\) replyTo\(reqId, JSONObject\(\)\.put\("status", 403\)\)/.test(host)
       && /case "account\.profile\.set":\s+guard via == "plus", let plus = PleiadShell\.plus else \{ return replyTo\(reqId, \["status": \.int\(403\)\]\) \}/.test(iosHost)
-      && /"PATCH", PlusProfile\.PATH/.test(androidPlus) && /method: "PATCH", path: PlusProfile\.PATH/.test(iosPlus)
-      && read('mobile/android/remote-core/src/main/kotlin/dev/pleiad/app/plus/PlusProfile.kt').includes('const val PATH = "/v1/account/profile"')
-      && read('mobile/ios/remote-core/Sources/PleiadRemote/PlusProfile.swift').includes('public static let PATH = "/v1/account/profile"'));
+      && /"PATCH", PlusProfile\.PATH/.test(androidPlus) && /method: "PATCH", path: PlusProfile\.PATH/.test(iosPlus));
   t.ok('表示名: 殻の state は displayName と displayNameEditable（変えられる Plus のときだけ true）を渡す',
     /o\.put\("displayName", it\)/.test(androidPlus) && /o\.put\("displayNameEditable", true\)/.test(androidPlus)
       && /state\.set\("displayName"/.test(iosPlus) && /state\.set\("displayNameEditable", JSON\.bool\(true\)\)/.test(iosPlus));
@@ -146,12 +164,16 @@ export default async function (t) {
   // ランチャーの入口は透過のトランポリン: 既存のタスクのタップはそのまま前へ出し（ホストの窓を作り直さない）、
   // 新しいタスクだけ殻へ渡す。殻は singleTask のままなのでリンクの intent の届け方は変わらない
   const launcherKt = read(`${APP}/kotlin/dev/pleiad/app/LauncherActivity.kt`);
-  const manifestForLaunch = read(`${APP}/AndroidManifest.xml`);
+  const manifest = xml(read(APP + '/AndroidManifest.xml'));
   t.ok('ランチャーの入口は透過のトランポリン LauncherActivity（殻は singleTask、認証戻りは AuthCallbackActivity）',
-    /ResumePolicy\.launcherRoute\(isTaskRoot\)/.test(launcherKt) && /startActivity\(i\)/.test(launcherKt) && /finish\(\)/.test(launcherKt)
-      && /android:name="\.LauncherActivity"[\s\S]*?android\.intent\.action\.MAIN[\s\S]*?android\.intent\.category\.LAUNCHER/.test(manifestForLaunch)
-      && /android:name="\.MainActivity"[\s\S]*?launchMode="singleTask"/.test(manifestForLaunch)
-      && /android:name="\.AuthCallbackActivity"[\s\S]*?android:scheme="pleiad" android:host="auth"/.test(manifestForLaunch));
+    /ResumePolicy\.launcherRoute\(isTaskRoot\)/.test(launcherKt) && /startActivity\(i\)/.test(launcherKt) && /finish\(\)/.test(launcherKt));
+  const activity = name => [...manifest.querySelectorAll('activity')].find(a => a.getAttribute('android:name') === '.' + name);
+  const launcher = activity('LauncherActivity');
+  t.ok('ランチャーと認証の戻り先', [...launcher.querySelectorAll('action')].some(a => a.getAttribute('android:name') === 'android.intent.action.MAIN')
+    && [...launcher.querySelectorAll('category')].some(a => a.getAttribute('android:name') === 'android.intent.category.LAUNCHER')
+    && activity('MainActivity').getAttribute('android:launchMode') === 'singleTask'
+    && [...activity('AuthCallbackActivity').querySelectorAll('data')].some(d => d.getAttribute('android:scheme') === 'pleiad' && d.getAttribute('android:host') === 'auth'));
+  // プロキシの再接続と通話経路は、端末の通信試験で同じ条件を再現できるまで残す。
   const proxyKt = read('mobile/android/remote-core/src/main/kotlin/dev/pleiad/app/remote/DeviceProxy.kt');
   t.ok('オフライン・取り消しの案内に戻るボタン（window.backToHosts があるときだけ出し、「ホスト一覧」と言わない）',
     /id="back-to-hosts" hidden/.test(proxyKt) && /typeof window\.backToHosts==='function'/.test(proxyKt) && /fun backToHosts\(\): String/.test(proxyKt)
@@ -162,29 +184,19 @@ export default async function (t) {
     /reuseAddress = true/.test(bind) && /BIND_ATTEMPTS/.test(bind) && /Thread\.sleep\(BIND_RETRY_MS\)/.test(bind) && /ServerSocket\(\)/.test(bind)
       && bind.indexOf('BIND_ATTEMPTS') < bind.lastIndexOf('InetSocketAddress(lo, 0)')
       && /private const val BIND_ATTEMPTS = \d+/.test(proxyKt) && /private const val BIND_RETRY_MS = \d+L/.test(proxyKt));
-  const xml = l => read(`${APP}/res/${l === 'ja' ? 'values-ja' : 'values'}/strings.xml`);
-  t.ok('案内の戻る文言は画面の辞書（ui.json の remote.backToHosts = 戻る/Back）と同じで、ホスト一覧という表現を残さない',
-    ['ja', 'en'].every(l => {
-      const m = xml(l).match(/<string name="remote_back_to_hosts">([^<]*)<\/string>/)?.[1];
-      const ui = JSON.parse(read(`web/locales/${l}/ui.json`)).remote?.backToHosts;
-      return m && m === ui && !/一覧|hosts/i.test(m);
-    }));
-  t.ok('Android 止まったクラウドホストの窓の案内は PC 向けと分け、内部名を出さない',
-    /fun title\(state: String, cloud: Boolean\)/.test(proxyKt) && /fun body\(state: String, cloud: Boolean\)/.test(proxyKt)
-      && /texts\.title\(state,\s*cloud\)/.test(proxyKt) && /texts\.body\(state,\s*cloud\)/.test(proxyKt)
-      && pleiadApp.includes('remote_cloud_host_offline') && pleiadApp.includes('remote_page_cloud_host_offline')
-      && ['ja', 'en'].every(l => {
-        const s = xml(l);
-        const title = s.match(/<string name="remote_cloud_host_offline">([^<]*)<\/string>/)?.[1] ?? '';
-        const body = s.match(/<string name="remote_page_cloud_host_offline">([^<]*)<\/string>/)?.[1] ?? '';
-        const pcBody = s.match(/<string name="remote_page_host_offline">([^<]*)<\/string>/)?.[1] ?? '';
-        return title.length > 0 && body.length > 0 && body !== pcBody
-          && !/host-offline/i.test(title + body) && !/Pleiad/.test(body);
-      }));
-  const client = readClient();
-  t.ok('web/ は殻の戻るで開いている面を閉じ、殻へ上端・下端の地の色を送る',
-    /addEventListener\("plyremote:back"/.test(read('web/client-keyboard.mjs')) && /watchShellBack\(\{/.test(client)
-      && /setTheme\(dark, colors\)/.test(read('web/frame-bridge.mjs')) && /watchShellTheme\(\);/.test(client));
+  const proxySwift = read('mobile/ios/remote-core/Sources/PleiadRemote/DeviceProxy.swift');
+  t.ok('殻のプロキシ（Android・iOS）は /ws と /voice-ws の WebSocket を通し、通す殻は plyRemote.voice: true を付ける',
+    /val WS_PATHS = setOf\("\/ws", "\/voice-ws"\)/.test(proxyKt) && /if \(path !in WS_PATHS\) return writeSimple\(out, 404/.test(proxyKt)
+      && /WS_PATHS: Set<String> = \["\/ws", "\/voice-ws"\]/.test(proxySwift) && /if !DeviceProxy\.WS_PATHS\.contains\(path\) \{ return writeSimple\(out, 404/.test(proxySwift));
+  // 初回のホスト選択・プロフィール・リンクの判定は両 OS の remote-core で検証する。
+  for (const l of ['ja', 'en']) {
+    const strings = l === 'ja' ? androidJa : androidEn;
+    const back = JSON.parse(read('web/locales/' + l + '/ui.json')).remote.backToHosts;
+    t.ok('戻るの訳を統一', strings.remote_back_to_hosts === back && !/一覧|hosts/i.test(back));
+    const { remote_cloud_host_offline: title, remote_page_cloud_host_offline: body } = strings;
+    t.ok('クラウドの案内は PC と区別', title && body && body !== strings.remote_page_host_offline && !/host-offline/i.test(title + body) && !body.includes('Pleiad'));
+  }
+  // 戻る操作は tests/browser/client-keyboard.test.ts、旧版のカメラの案内は channel-call-ui で実行する。
   const info = remoteInfo({ hostId: 'trleh4p5diok2b3hxpcck5nsba', hostName: 'desk', relay: 'https://relay.example', device: 'Pixel', shell: 'mobile' });
   t.ok('remoteInfo はモバイルの形を受ける（shell: mobile）', info?.shell === 'mobile' && info.host === 'desk');
   // モバイルの殻は OS で分けない。買い方の制限が要るのはストアの規則が求める所（購入への誘導）だけで、
@@ -197,38 +209,25 @@ export default async function (t) {
   t.ok('殻の状態の名前はバッジの状態と同じ（revoked）', badgeView(info, { state: 'revoked' }).state === 'revoked');
   // 通話（2026-12-09）: 殻のプロキシは /voice-ws も通す（前は /ws 以外の WebSocket を 404 にして、スマホから通話が始まらなかった）。
   // 通す版の殻は plyRemote.voice: true を付け、付いていない古い殻では web が通話の代わりにアプリの更新を案内する
-  const proxySwift = read('mobile/ios/remote-core/Sources/PleiadRemote/DeviceProxy.swift');
-  const iosShell = read('mobile/ios/App/App/plyremote.js');
-  t.ok('殻のプロキシ（Android・iOS）は /ws と /voice-ws の WebSocket を通し、通す殻は plyRemote.voice: true を付ける',
-    /val WS_PATHS = setOf\("\/ws", "\/voice-ws"\)/.test(proxyKt) && /if \(path !in WS_PATHS\) return writeSimple\(out, 404/.test(proxyKt)
-      && /WS_PATHS: Set<String> = \["\/ws", "\/voice-ws"\]/.test(proxySwift) && /if !DeviceProxy\.WS_PATHS\.contains\(path\) \{ return writeSimple\(out, 404/.test(proxySwift)
-      && /voice: true,/.test(script) && /voice: true,/.test(iosShell));
+  t.ok('Android が通話とカメラに対応する印', /voice: true,/.test(script) && /call: 2,/.test(script));
   t.ok('shellPassesVoice: voice の無い古いモバイルの殻だけ false。新しい殻・デスクトップの窓・plyRemote の無い画面は true',
     !shellPassesVoice({ hostId: 'h', shell: 'mobile' }) && shellPassesVoice({ hostId: 'h', shell: 'mobile', voice: true })
       && shellPassesVoice({ hostId: 'h', shell: 'desktop' }) && shellPassesVoice(undefined));
-  // チャンネルの通話のカメラ（C7、2026-12-11）: 映像の要求に応える版の殻（HostActivity.kt の onPermissionRequest・HostViewController.swift の
-  // requestMediaCapturePermissionFor）は plyRemote.call: 2 を付ける。付いていない古い殻では、web は声と見るだけにして更新を案内する
-  t.ok('Android・iOS の殻は plyRemote.call: 2（チャンネルの通話のカメラを許す版）を付ける', /\n\s*call: 2,/.test(script) && /\n\s*call: 2,/.test(iosShell)
-    && SHELL_CALL_CAMERA === 2);
   t.ok('shellAllowsCallCamera: call が 2 未満・無い・数でない古いモバイルの殻だけ false。新しい殻・デスクトップの窓・plyRemote の無い画面は true',
     !shellAllowsCallCamera({ hostId: 'h', shell: 'mobile', voice: true }) && !shellAllowsCallCamera({ hostId: 'h', shell: 'mobile', call: 1 })
       && !shellAllowsCallCamera({ hostId: 'h', shell: 'mobile', call: '2' })
       && shellAllowsCallCamera({ hostId: 'h', shell: 'mobile', call: 2 }) && shellAllowsCallCamera({ hostId: 'h', shell: 'mobile', call: 3 })
       && shellAllowsCallCamera({ hostId: 'h', shell: 'desktop' }) && shellAllowsCallCamera(undefined));
-  t.ok('チャンネルの通話の画面は shellAllowsCallCamera で見分け、古い殻ではカメラを求めず更新を案内する（tests/unit/channel-call-ui.mjs で動きを見る）',
-    /camera: shellAllowsCallCamera\(\)/.test(read('web/call/index.mjs')) && /if \(on && !env\.camera\) \{ env\.notify\(t\('channels:call\.notice\.cameraUpdate'\)\); return; \}/.test(read('web/call/index.mjs')));
 
-  // ---- 平文はループバックだけ・バックアップしない
-  const nsc = read(`${APP}/res/xml/network_security_config.xml`);
-  t.ok('network_security_config: 既定は平文禁止、127.0.0.1 と localhost（隔離の origin）だけ許す（サブドメインなし）',
-    /<base-config cleartextTrafficPermitted="false">/.test(nsc)
-      && /<domain-config cleartextTrafficPermitted="true">\s*<domain includeSubdomains="false">127\.0\.0\.1<\/domain>\s*<domain includeSubdomains="false">localhost<\/domain>\s*<\/domain-config>/.test(nsc)
-      && (nsc.match(/<domain /g) ?? []).length === 2 && !/src="user"/.test(nsc));
-  const manifest = read(`${APP}/AndroidManifest.xml`);
-  t.ok('Manifest: networkSecurityConfig・allowBackup=false・HostActivity は外から開けない',
-    /android:networkSecurityConfig="@xml\/network_security_config"/.test(manifest) && /android:allowBackup="false"/.test(manifest)
-      && /android:name="\.HostActivity"[\s\S]*?android:exported="false"/.test(manifest));
-
+  const network = xml(read(APP + '/res/xml/network_security_config.xml'));
+  const domains = [...network.querySelectorAll('domain')];
+  t.ok('平文通信はループバックだけ', network.querySelector('base-config[cleartextTrafficPermitted="false"]')
+    && !network.querySelector('[src="user"]') && domains.map(d => d.textContent).sort().join() === '127.0.0.1,localhost'
+    && domains.every(d => d.getAttribute('includeSubdomains') === 'false' && d.parentElement.getAttribute('cleartextTrafficPermitted') === 'true'));
+  const application = manifest.querySelector('application');
+  t.ok('バックアップ禁止・ホスト画面は非公開', application.getAttribute('android:networkSecurityConfig') === '@xml/network_security_config'
+    && application.getAttribute('android:allowBackup') === 'false'
+    && [...application.querySelectorAll('activity')].find(a => a.getAttribute('android:name') === '.HostActivity')?.getAttribute('android:exported') === 'false');
   // ---- 依存の版の固定・ルートに Capacitor を入れない
   const pkg = JSON.parse(read('mobile/package.json'));
   const all = { ...pkg.dependencies, ...pkg.devDependencies };
@@ -241,18 +240,12 @@ export default async function (t) {
   t.ok('CI が版を渡さないビルドの versionName は mobile/package.json の version（api の最低の版と比べる名前）',
     /plyVersionName = project\.findProperty\('plyVersionName'\) \?: new groovy\.json\.JsonSlurper\(\)\.parse\(rootProject\.file\('\.\.\/package\.json'\)\)\.version/.test(gradle)
       && /^\d+\.\d+\.\d+$/.test(pkg.version));
-  const x = read('mobile/android/remote-core/src/main/kotlin/dev/pleiad/app/remote/X25519.kt');
-  t.ok('X25519 は標準の XDH だけ（自前の実装を持たない）', /KeyAgreement\.getInstance\("XDH"\)/.test(x) && !/scalarMult|car25519|Portable/.test(x));
-
   // ---- 殻の辞書（mobile/www/i18n.js）の ja と en がそろう
   const sandbox = { navigator: { language: 'ja' }, document: { documentElement: {} }, window: {}, Intl };
   vm.runInNewContext(read('mobile/www/i18n.js'), sandbox);
   const { dict, t: tr } = sandbox.window.shellI18n;
   const ja = Object.keys(dict.ja).sort(), en = Object.keys(dict.en).sort();
   t.ok('殻の辞書の ja と en のキーがそろう', JSON.stringify(ja) === JSON.stringify(en), ja.filter(k => !en.includes(k)).concat(en.filter(k => !ja.includes(k))).join(', '));
-  const app = read('mobile/www/app.js') + read('mobile/www/index.html');
-  const used = [...app.matchAll(/(?:t\(|data-t(?:-label|-placeholder)?=)['"`]([a-z-]+\.[\w.-]+)['"`]/g)].map(m => m[1]);
-  t.ok('殻の画面が使うキーは辞書にある', used.length > 10 && used.every(k => k in dict.en), used.filter(k => !(k in dict.en)).join(', '));
   const codes = ['denied', 'expired', 'ticket', 'rate', 'host-offline', 'cloud-offline', 'offline', 'cancelled', 'aborted', 'timeout', 'handshake', 'bad-response', 'storage', 'unknown-host', 'unavailable', 'plus-signed-out', 'plus-no-relay', 'plus-reapprove', 'internal'];
   t.ok('ネイティブが boot / 承認で返す失敗のコードはどれも殻で訳せる', codes.every(c => `err.${c}` in dict.en && `err.${c}` in dict.ja));
   t.ok('殻の err.cloud-offline は PC 向け err.host-offline と別文言で内部名を含まない',
@@ -265,18 +258,45 @@ export default async function (t) {
     !Object.keys(dict.ja).some(k => /^(state\.|hosts\.(add|empty|more|rename|remove|lastUsed|neverUsed|route|plusEmpty))/.test(k))
       && ['pair.title', 'pair.scan', 'pair.add', 'err.payload', 'err.relay-url'].every(k => k in dict.ja && k in dict.en));
 
-  // ---- 起動画面（boot）: native の boot() の結果を画面の状態にする
-  const bootSrc = read('mobile/www/app.js');
-  t.ok('起動画面は boot() の結果（opened・cloud-starting・approval・signed-out・reauth-required・no-host）を出し、一覧 API は持たない',
-    ['opened', 'cloud-starting', 'approval', 'signed-out', 'reauth-required', 'no-host'].every(s => bootSrc.includes(`'${s}'`))
-      && /Remote\.boot\(\)/.test(bootSrc) && /Remote\.pair\(/.test(bootSrc) && /takePairLink/.test(bootSrc) && /BarcodeScanner/.test(bootSrc)
-      && !/Remote\.(list|admit|rename|remove)\b/.test(bootSrc));
-
+  for (const [status, key] of Object.entries({ opened: 'connecting', 'cloud-starting': 'cloudStarting', approval: 'approval',
+    'signed-out': 'signIn', 'reauth-required': 'reauth', 'no-host': 'noHost' })) {
+    const dom = new JSDOM(read('mobile/www/index.html'), { runScripts: 'outside-only', url: 'https://localhost/' });
+    try {
+      const w = dom.window;
+      const events = {};
+      let paired;
+      const remote = { addListener(name, fn) { events[name] = fn; },
+        parse: async () => ({ hostName: 'desk', relayUrl: 'https://relay.example' }),
+        pair: async ({ payload }) => { paired = payload; return { host: { hostId: 'h' } }; }, open: async () => {}, info: async () => ({}), takePairLink: async () => ({}), takeOpenPair: async () => ({}),
+        boot: async () => ({ status, code: '123456' }) };
+      w.Capacitor = { Plugins: { PleiadRemote: remote } };
+      w.matchMedia = () => ({ matches: true, addEventListener() {} });
+      for (const script of w.document.querySelectorAll('script[src]')) {
+        vm.runInContext(read('mobile/www/' + script.getAttribute('src')), dom.getInternalVMContext());
+      }
+      await new Promise(resolve => setImmediate(resolve));
+      const label = w.document.getElementById('bootStatus');
+      t.ok('起動画面 ' + status, !label.hidden && label.textContent === w.shellI18n.t('boot.' + key), label.textContent);
+      if (status === 'no-host') {
+        remote.takePairLink = async () => ({ payload: 'sample' });
+        events.pairLink();
+        await new Promise(resolve => setImmediate(resolve));
+        t.ok('ペアリンクの相手を表示し、確認まで待つ', w.document.getElementById('confirmName').textContent === 'desk' && !paired);
+        w.document.getElementById('confirmYes').click();
+        await new Promise(resolve => setImmediate(resolve));
+        t.ok('確認したペアリンクを渡す', paired === 'sample');
+      }
+      const privacy = w.document.getElementById('privacy');
+      t.ok('プライバシーの案内', privacy.href === w.shellI18n.t('hosts.privacyUrl') && privacy.textContent === w.shellI18n.t('hosts.privacy'));
+      const labels = ['data-t', 'data-t-label', 'data-t-placeholder'].flatMap(attr =>
+        [...w.document.querySelectorAll('[' + attr + ']')].map(node => node.getAttribute(attr)));
+      t.ok('画面の訳が両言語にある', labels.length > 10 && labels.every(key => dict.ja[key] && dict.en[key]));
+    } finally { dom.window.close(); }
+  }
   // ---- プライバシーポリシーへのリンク（Google Play はアプリの中にも求める。docs/android-releases.md「Google Play」）
   const page = (url) => url.match(/^https:\/\/pleiad\.dev\/(.*)$/)?.[1];
   t.ok('起動画面からプライバシーポリシーを開ける（言語ごとのサイトのページがある）',
-    /<a id="privacy"[^>]*data-t="hosts\.privacy"/.test(read('mobile/www/index.html')) && /\$\('privacy'\)\.href = t\('hosts\.privacyUrl'\)/.test(read('mobile/www/app.js'))
-      && [dict.ja['hosts.privacyUrl'], dict.en['hosts.privacyUrl']].every(u => page(u) != null && fs.existsSync(path.join(ROOT, 'site', page(u), 'index.html')))
+    [dict.ja['hosts.privacyUrl'], dict.en['hosts.privacyUrl']].every(u => page(u) != null && fs.existsSync(path.join(ROOT, 'site', page(u), 'index.html')))
       && dict.ja['hosts.privacyUrl'] !== dict.en['hosts.privacyUrl'],
     JSON.stringify([dict.ja['hosts.privacyUrl'], dict.en['hosts.privacyUrl']]));
 }

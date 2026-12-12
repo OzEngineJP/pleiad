@@ -1,3 +1,4 @@
+import { bootDesktop } from '../lib/group-6/desktop.mjs';
 // computer use の main 側の土台（desktop/computer/*、docs/specs/desktop.md「core と main」）を、偽の Win32 の表で確かめる。
 // 本物の入力は一切送らない（koffi の関数の代わりに偽の表を差し込み、SendInput に渡るはずの INPUT の中身を記録して比べる）。
 //   - キー名の解釈（xdotool の形・Windows キーの拒否）・SendInput の絶対座標の往復
@@ -422,12 +423,13 @@ export default async function (t) {
     svc.detach();
   }
 
-  // ===== main.cjs の配線（読んで確かめる。Electron は起こさない）=====
   {
-    const fs = require('node:fs');
-    const main = fs.readFileSync(new URL('../../desktop/main.cjs', import.meta.url), 'utf8');
-    t.ok('main.cjs: service を worker の message の包み（messages）につなぎ、Esc の登録の解除はオーバーレイの suspendEscape へ渡す', /attachComputerService\(messages,[\s\S]*?escape: computerEscape/.test(main) && /const computerEscape = \{ suspend: \(\) => computerOverlay\?\.suspendEscape\(\)/.test(main));
-    t.ok('main.cjs: オーバーレイが Esc を拾ったら service.escape（computer-escape はオーバーレイが送る）', /attachComputerOverlay\(messages, \{ onEscape: owner => computerService\?\.escape\(\{ owner, notify: false \}\) \}\)/.test(main));
+    const main = await bootDesktop();
+    const { service, overlay } = main;
+    t.ok('操作とオーバーレイは同じ通信路を使う', service.worker === overlay.worker && !!service.worker);
+    main.service.escape.suspend();
+    main.overlay.onEscape('owner');
+    t.ok('Esc の停止と解除を相互に伝え、重複通知しない', main.suspended && main.escaped.owner === 'owner' && main.escaped.notify === false);
   }
 
   // ===== オーバーレイとつないだ Esc =====

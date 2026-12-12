@@ -1,8 +1,9 @@
+import { androidStrings } from '../lib/group-6/config.mjs';
 // リモート（スマホ・デスクトップ版の自分の中継の窓）でリンクを押したときの行き先（docs/specs/remote-relay.md）。
 //   - desktop/remote-windows.cjs の linkTarget: Web（既定のブラウザー）・localhost（知らせだけ）・それ以外（プロキシのページも開かない）
 //   - Android・iOS の殻（HostActivity・HostViewController・LinkPolicy）: 新しい窓を殻が受けて振り分ける取り決めを文字列で。規則そのものは
 //     mobile/android の LinkPolicyTest（Gradle）と mobile/ios の PolicyTests（swift test）が同じ表で確かめる
-//   - web/file-preview.mjs: 「ブラウザーで開く」は写しの口（/visualization-snapshot）を使わない
+// 元ファイルを開く要求は file-preview-viz-menu で確認する。
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -34,13 +35,7 @@ export default async function (t) {
     ['https://user:pass@example.com/', 'file:///C:/x.html', 'javascript:alert(1)', 'intent://x#Intent;end', 'about:blank', '::']
       .every(u => linkTarget(u, origin) === 'blocked'));
   t.ok('isLoopbackHost は [] 付きの IPv6 と末尾の点を受ける', isLoopbackHost('[::1]') && isLoopbackHost('localhost.') && !isLoopbackHost('128.0.0.1'));
-  const rw = read('desktop/remote-windows.cjs');
-  t.ok('リモートの窓は新しい窓を開かせず、Web だけ既定のブラウザーへ（アプリの中の窓は作らない）',
-    /setWindowOpenHandler\(\(\{ url \}\) => \{\s*if \(linkTarget\(url, entry\.origin\) === 'external'\) openOutside\(url\);\s*return \{ action: 'deny' \};/.test(rw)
-      && !/openSnapshot/.test(rw));
-  t.ok('クリップボードの許可はリモートの窓そのものだけ',
-    /contents === windows\.get\(hostId\)\?\.win\.webContents/.test(rw));
-
+  // Electron の新規ウィンドウとクリップボードは desktop-remote で実際のハンドラーを呼ぶ。
   // ---- Android の殻（HostActivity）
   const host = read('mobile/android/app/src/main/kotlin/dev/pleiad/app/HostActivity.kt');
   t.ok('新しい窓は殻が受ける（setSupportMultipleWindows(true)）。押したときだけ（isUserGesture）',
@@ -55,17 +50,13 @@ export default async function (t) {
     /LinkPolicy\.classify\(/.test(host) && /Intent\.ACTION_VIEW/.test(host) && /R\.string\.link_host_only/.test(host)
       && !/SNAPSHOT|showSheet|sheet_close/.test(host));
   const res = lang => read(`mobile/android/app/src/main/res/${lang === 'ja' ? 'values-ja' : 'values'}/strings.xml`);
-  const str = (xml, key) => xml.match(new RegExp(`<string name="${key}">([^<]*)</string>`))?.[1]?.replace(/\\'/g, "'");
-  t.ok('殻の知らせの文言が ja・en にある',
-    ['ja', 'en'].every(l => /localhost/i.test(str(res(l), 'link_host_only') ?? '')) && !/sheet_close/.test(res('ja') + res('en')));
-
+  for (const lang of ['ja', 'en']) {
+    const strings = androidStrings(res(lang));
+    t.ok('端末だけのリンクの案内', /localhost/i.test(strings.link_host_only) && !strings.sheet_close);
+  }
   // ---- iOS の殻（HostViewController・LinkPolicy）
   const ios = read('mobile/ios/App/App/HostViewController.swift');
-  const policy = read('mobile/ios/remote-core/Sources/PleiadRemote/Policies.swift');
   t.ok('iOS も新しい窓の行き先が分かれば外へ振り分けるだけ。アプリの中の写しのシートは無い',
     /createWebViewWith[\s\S]*?if let u = action\.request\.url, !u\.absoluteString\.isEmpty, u\.absoluteString != "about:blank" \{\s*openOutside\(u\)\s*return nil/.test(ios)
-      && !/snapshot|showSheet|sheetClose/i.test(ios) && !/snapshot|SNAPSHOT_PATH/.test(policy) && !/sheetClose/.test(read('mobile/ios/App/App/ShellTexts.swift')));
-
-  // ---- 「ブラウザーで開く」は写しの口（/visualization-snapshot）を使わない
-  t.ok('画面は写しの URL を作らない', !/visualization-snapshot/.test(read('web/file-preview.mjs')));
+      && !/snapshot|showSheet|sheetClose/i.test(ios) && !/sheetClose/.test(read('mobile/ios/App/App/ShellTexts.swift')));
 }
