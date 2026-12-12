@@ -9,21 +9,9 @@
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
-    "channels:call.count": {
-      "kind": "state",
-      "reason": "待ちではなく、「N 人が通話中」という部屋の今の状態（今の通話の行と、脇の電話の印の読み上げ名）"
-    },
     "channels:call.shareBusy": {
       "kind": "state",
       "reason": "待ちではなく、ほかの人が共有しているので自分は共有できないことを示す、共有のボタンの名前"
-    },
-    "channels:call.sharingBy": {
-      "kind": "state",
-      "reason": "待ちではなく、舞台の共有の画面に添える「誰の画面か」の札（共有は続いている状態）"
-    },
-    "channels:call.sharingSelf": {
-      "kind": "state",
-      "reason": "待ちではなく、自分が今何を共有しているかの札（相手に見えていると分かる必要がある）"
     },
     "channels:call.v2.bot.inCall": {
       "kind": "state",
