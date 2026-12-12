@@ -14,7 +14,7 @@ import { botIcon } from './bot-icon.mjs';
 import { t } from '../i18n.mjs';
 import { fillPost, dayText, whenText, authorInfo, selfFace, wireAttachmentZoom, vanishedTurnPost, paintActivity } from './post.mjs';
 import { retrySource, retryFailed } from './retry.mjs';
-import { createThreadComposer as defaultCreateThreadComposer, withReaction, createChannelBoard, createChannelViewSwitch, createBoardCompose, getSelfPerson } from '../generated/react.mjs';
+import { createThreadComposer as defaultCreateThreadComposer, withReaction, createChannelBoard, createChannelViewSwitch, createBoardCompose, getSelfPerson, showSendingRow } from '../generated/react.mjs';
 import { boardGroups, moveTarget } from './board-model.mjs';
 import { threadMarkState } from '../sidebar-rows.mjs';
 import { threadMarkNodes, groupMarkNodes } from '../side.mjs';
@@ -528,12 +528,16 @@ export function createFeed(host) {
     // （channels.post の status は状態の名前。ボードの列は id なので名前へ引く。状態なしの列は付けない）
     const { status } = fromBoard ? { status: destOf(fromBoard.group)?.name ?? '' } : dm || !S.channel?.home ? {} : creationDefaults(host.side?.filter ?? {}, {}, 'thread');
     let made;
+    // ボードの行はカードが「届くまで」を示す。それ以外は、止まっているクラウドを起こす待ちの間の「送信中」を入力欄の上に出す
+    const hideSending = fromBoard ? () => {} : showSendingRow({ anchor: composer.el, text });
     try {
       made = await host.invoke('channels.post', { channelId, text, ...(attachments?.length ? { attachments } : {}), ...(confirmedWake ? { confirmedWake } : {}), ...(clientId ? { clientId } : {}), ...(typeof status === 'string' && status ? { status } : {}) });
     } catch (err) {
+      hideSending();
       if (fromBoard) settlePending(fromBoard, null);
       throw err;
     }
+    hideSending();
     if (fromBoard) settlePending(fromBoard, made);
     // @ で選んだ bot がメンバーでなかったので足した（サーバーが投稿の前に足す）。足したことを知らせ、候補にも反映する
     if (made?.addedMembers?.length) {

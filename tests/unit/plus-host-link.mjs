@@ -50,9 +50,9 @@ export default async function (t) {
   // ---- noticeOf: 状態 → 案内
   {
     const n = (state, reason, cloudEnabled = true) => noticeOf({ state, reason, cloudEnabled });
-    t.ok('止まっているクラウド（起動できる）→ 「起動する」', n('cloud-stopped').id === 'stopped' && n('cloud-stopped').action === 'start');
+    t.ok('止まっているクラウドは案内しない', n('cloud-stopped') === null);
     t.ok('止まっているクラウドで、クラウドのホストが無効のアカウント → 案内だけ（押せるものが無い）', n('cloud-stopped', undefined, false).id === 'cloudOff' && !n('cloud-stopped', undefined, false).action);
-    t.ok('起動中は待ち', n('cloud-starting').wait === true);
+    t.ok('起動中も案内しない', n('cloud-starting') === null);
     t.ok('空きが無い・クレジット・ホストの上限は、理由ごとの案内（起動し直せる）',
       n('cloud-stopped', 'capacity').id === 'capacity' && n('cloud-unavailable', 'tenant_credit_exhausted').id === 'credit'
       && n('cloud-stopped', 'tenant_host_limit').id === 'hostLimit' && n('cloud-stopped', 'capacity').action === 'start');
@@ -61,7 +61,7 @@ export default async function (t) {
     t.ok('一時的に落ちたクラウド（runtime_exited 等・未知の理由）→ 起こしてみる案内（もう一度つなぐ）',
       ['runtime_exited', 'startup_container_exited', 'startup_failed', 'relay_timeout', 'host_unreachable',
         'egress_policy_changed', 'storage_archiving', 'storage_unavailable', 'storage_full', 'future_reason']
-        .every((reason) => n('cloud-stopped', reason).id === 'unavailable' && n('cloud-stopped', reason).action === 'start'));
+        .every((reason) => n('cloud-stopped', reason) === null));
     t.ok('理由付きでもクラウドが無効なら案内だけ・名簿の外は確かめ直し',
       n('cloud-stopped', 'runtime_exited', false).id === 'cloudOff' && !n('cloud-stopped', 'runtime_exited', false).action
       && n('cloud-stopped', 'cloud_hosts_pending').id === 'cloudPending' && n('cloud-stopped', 'cloud_hosts_pending').action === 'retry');
@@ -139,41 +139,25 @@ export default async function (t) {
     t.ok('approve が状態を変えずに返ったら、待ちのまま残さず「PC に許可を頼む」に戻る', s.view.kind === 'host' && s.view.id === 'approve');
   }
 
-  // ---- 止まっているクラウド: 開いただけでは起こさない。「起動する」で起こす → 起動中 → 接続
+  // ---- 止まっているクラウド: 開いただけでは起こさず、止まっている案内も起動中の案内も出さない
   {
     const s = setup();
     s.host.publish({ state: 'loading-hosts' });
     t.ok('つなぐ途中は何も変えない', s.view.kind === 'hidden' && s.events.length === 0);
     s.host.publish({ state: 'cloud-stopped', cloudState: 'stopped' });
-    t.ok('止まっているクラウド: 開いただけでは起こさず、「止まっています」と「起動する」を出す',
-      s.view.kind === 'host' && s.view.id === 'stopped' && s.view.action === 'start');
     await tick(); await tick();
-    t.ok('開いただけでは wake を呼ばない', s.count('wake') === 0);
+    t.ok('止まっているクラウドは案内にしない（送信は普段どおり押せる）',
+      s.view.kind === 'hidden' && !s.connStatus.blocksSend() && s.count('wake') === 0);
+    t.ok('止まっていることも「起動する」も読み上げない', s.said.every((x) => !x.includes('hostNotice.stopped')));
     t.ok('「接続が切れました」の 1.5 秒の時計も開き直しも走らない', s.timers().length === 0 && s.reconnects() === 0 && s.said.every((x) => !x.includes('connLost')));
-    t.ok('画面の「切れている」の印は 1 回（承認の待ちの片付け）', s.events.join() === 'offline');
-    t.ok('送信は押せる（送れば起動する）', !s.connStatus.blocksSend());
-    t.ok('読み上げは「止まっています」と「起動する」', s.said.join() === '[app.hostNotice.stopped.title] [app.hostNotice.stopped.body]');
-    s.host.publish({ state: 'cloud-stopped', reason: 'tenant_credit_exhausted', cloudState: 'stopped' });
-    t.ok('理由つきの止まり（クレジット）は、今までどおり送信を押せない', s.connStatus.blocksSend());
     s.host.publish({ state: 'cloud-starting' });
-    t.ok('起動中は、今までどおり送信を押せない', s.connStatus.blocksSend());
-    s.host.publish({ state: 'cloud-stopped', cloudState: 'stopped' });
-    // 押された: 起動中 → 接続
-    s.connStatus.hostAction('start');
-    t.ok('「起動する」で待ちの案内に替わり、起こす', s.view.kind === 'wait' && s.count('wake') === 1);
-    await tick();
-    t.ok('起動を頼んで状態が変わらなければ、待ちのまま残さず「起動する」に戻る',
-      s.view.kind === 'host' && s.view.id === 'stopped' && s.view.action === 'start');
-    s.host.publish({ state: 'cloud-starting' });
-    t.ok('起動中', s.view.kind === 'wait' && s.view.text === '[app.hostNotice.starting.title]');
+    t.ok('起動中も案内せず、送信は押せる（送ったものは起動を待つ）', s.view.kind === 'hidden' && !s.connStatus.blocksSend());
     s.host.publish({ state: 'connecting' });
     s.host.publish({ state: 'ready' });
-    t.ok('つながったら案内は消え、送信が押せる', s.view.kind === 'hidden' && !s.connStatus.blocksSend() && s.events.at(-1) === 'online');
-    t.ok('起動中から接続まで、切れた一行は一度も出ていない', s.said.every((x) => !x.includes('connLost')) && s.timers().length === 0);
-    // 次に止まっても、開いただけでは起こさない
+    t.ok('つながったら普段どおりで、送信が押せる', s.view.kind === 'hidden' && !s.connStatus.blocksSend() && s.events.at(-1) === 'online');
     s.host.publish({ state: 'cloud-stopped', cloudState: 'stopped' });
     await tick(); await tick();
-    t.ok('つながった後にまた止まっても、自動では起こさない', s.count('wake') === 1 && s.view.kind === 'host' && s.view.id === 'stopped');
+    t.ok('つながった後にまた止まっても、自動では起こさず案内も出さない', s.count('wake') === 0 && s.view.kind === 'hidden');
   }
 
   // ---- クラウドが無効のアカウント: 起こせないので、送信は押せない
@@ -205,45 +189,26 @@ export default async function (t) {
     t.ok('空きが無い（capacity）は自動で起きず、画面に入り直しても wake しない', s.view.id === 'capacity' && s.count('wake') === 0);
   }
 
-  // ---- 一時的に落ちたクラウド（runtime_exited）: 自動で何度も起こさず、「もう一度つなぐ」で retryAt 後なら wake する
+  // ---- 一時的に落ちたクラウド（runtime_exited など）: 止まっていることは案内せず、自動で起こしもしない（送れば起こす）
   {
     const s = setup();
     const retryAt = new Date(5000).toISOString(); // setup の初期時刻は 1000
     s.host.publish({ state: 'cloud-stopped', reason: 'runtime_exited', cloudState: 'stopped', retryAt });
     await tick();
-    t.ok('runtime_exited: 自動では起こさず「もう一度つなぐ」の案内を出す',
-      s.count('wake') === 0 && s.view.kind === 'host' && s.view.id === 'unavailable'
-      && s.view.actionLabel === '[app.hostNotice.unavailable.action]');
+    t.ok('runtime_exited: 案内を出さず、自動では起こさない',
+      s.count('wake') === 0 && s.view.kind === 'hidden' && !s.connStatus.blocksSend());
     s.link.enter();
     await tick();
-    t.ok('runtime_exited で画面に入り直しても、自動で wake しない', s.count('wake') === 0);
-    s.connStatus.hostAction(s.view.action);
-    t.ok('retryAt を過ぎる前に「もう一度つなぐ」を押しても wake せず、状態を見直す（retry）',
-      s.count('wake') === 0 && s.count('retry') === 1 && s.view.kind === 'wait' && s.view.text === '[app.hostNotice.connecting.title]');
-    await tick();
-    t.ok('見直しても止まったままなら案内に戻る', s.view.kind === 'host' && s.view.id === 'unavailable');
-
-    s.advance(4000); // 5000 === retryAt
-    s.connStatus.hostAction(s.view.action);
-    t.ok('retryAt を過ぎたあとに「もう一度つなぐ」を押すと wake を呼び、起動中の待ちになる',
-      s.count('wake') === 1 && s.view.kind === 'wait' && s.view.text === '[app.hostNotice.starting.title]');
+    t.ok('runtime_exited で画面に入り直しても、自動で wake しない', s.count('wake') === 0 && s.view.kind === 'hidden');
     s.host.publish({ state: 'cloud-starting' });
     s.host.publish({ state: 'connecting' });
     s.host.publish({ state: 'ready' });
-    t.ok('起きれば案内が消えてつながる', s.view.kind === 'hidden' && !s.connStatus.blocksSend() && s.events.at(-1) === 'online');
-
-    // 再び runtime_exited（今度は retryAt を過ぎている）: Plus が断ればその理由の案内に替わる
+    t.ok('起きれば普段どおりつながる', s.view.kind === 'hidden' && !s.connStatus.blocksSend() && s.events.at(-1) === 'online');
     s.host.publish({ state: 'cloud-stopped', reason: 'runtime_exited', cloudState: 'stopped', retryAt: new Date(2000).toISOString() });
     await tick();
-    t.ok('つながり直した後に再び runtime_exited でも自動では起こさない', s.count('wake') === 1);
-    s.host.wakeCloud = async () => {
-      s.calls.push('wake');
-      s.host.publish({ state: 'cloud-stopped', reason: 'capacity', cloudState: 'stopped', retryAt: new Date(35_000).toISOString() });
-    };
-    s.connStatus.hostAction(s.view.action);
-    await tick();
-    t.ok('「もう一度つなぐ」で wake を 1 回呼び、Plus が capacity で断ればその案内に替わる',
-      s.count('wake') === 2 && s.view.kind === 'host' && s.view.id === 'capacity');
+    t.ok('つながり直した後に再び runtime_exited でも、自動では起こさず案内も出さない', s.count('wake') === 0 && s.view.kind === 'hidden');
+    s.host.publish({ state: 'cloud-stopped', reason: 'capacity', cloudState: 'stopped', retryAt: new Date(35_000).toISOString() });
+    t.ok('起こせない理由（capacity）は、今までどおりその案内を出す', s.view.kind === 'host' && s.view.id === 'capacity');
   }
 
   // ---- クラウドのホストが無効のアカウント: 案内だけ（自動で起こさず、押せるものも無い）
@@ -293,7 +258,7 @@ export default async function (t) {
     s.host.publish({ state: 'version-mismatch' });
     t.ok('版の不一致は止まった案内で、知らせは 1 回', s.view.kind === 'stop' && s.events.filter((e) => e === 'versionMismatch').length === 1);
     s.host.publish({ state: 'cloud-stopped', cloudState: 'stopped' });
-    t.ok('止まった案内から「起動する」の案内に替われば、止まった案内は消える', s.view.kind === 'host' && s.view.id === 'stopped');
+    t.ok('止まった案内から止まっているクラウドに替われば、止まった案内は消え、「起動する」は出ない', s.view.kind === 'hidden', JSON.stringify(s.view));
   }
 
   // ---- 画面に入ったとき（enter）

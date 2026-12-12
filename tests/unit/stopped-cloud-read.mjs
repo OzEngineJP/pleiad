@@ -1,0 +1,223 @@
+// 止まっているクラウドのホストを、起こさずに Plus の stopped-read から読む契約の試験。
+//   - createStoppedCloudAccess: 一覧（lists）・チャットの履歴（chat）・チャンネルの履歴（channel）の写し方、
+//     restoring / restore_failed は retryAfter 後に読み直す、読めない理由（reason）は空の会話、running は読み取りにしない
+//   - createHostConnections: 止まったクラウドの口は、読み取りだけ stopped-read が答え、ほかの口は今までどおり止める
+//   - createHostRouter: 止まったクラウドへの listSessions・loadSession・invoke(channels.*) は起こさず、送る（sendMessage）だけ起こす
+//   - resolveConversation 用の口の状態: 止まったクラウドの会話も開ける（「止まっています」の案内へ行かない）
+import { createStoppedCloudAccess, stoppedCloudPath } from '../../web/stopped-cloud-read.mjs';
+import { createHostConnections } from '../../web/host-connection.mjs';
+import { createHostRouter } from '../../web/host-router.mjs';
+import { remoteListTargets } from '../../web/remote-session-lists.mjs';
+
+export const name = 'stopped-cloud-read';
+export const title = '止まったクラウドの一覧・履歴を起こさず読む（stopped-read の写し・restoring の読み直し・口とルーターの切り替え）';
+
+function scripted(replies) {
+  const calls = [];
+  const queue = [...replies];
+  return {
+    calls,
+    async read(hostId, kind, params) {
+      calls.push({ hostId, kind, params });
+      const next = queue.length > 1 ? queue.shift() : queue[0];
+      return typeof next === 'function' ? next({ hostId, kind, params }) : next;
+    },
+  };
+}
+
+export default async function (t) {
+  // ---- 窓口のパス
+  {
+    t.ok('自分のホストの窓口', stoppedCloudPath({ tenantId: 'T', kind: 'lists', params: { limit: 50 } }) === '/cloud-host/T/stopped/lists?limit=50');
+    t.ok('共有されたホストの窓口', stoppedCloudPath({ tenantId: 'T', hostId: 'H 1', kind: 'chat', params: { sessionId: 's1', before: 0 } }) === '/cloud-host/T/shared/H%201/stopped/chat?sessionId=s1&before=0');
+  }
+
+  // ---- 一覧: lists を 1 回だけ読み、会話の行とチャンネルを返す
+  {
+    const src = scripted([{ state: 'ready', sessions: [{ id: 's1' }], moreSessions: 0, channels: [{ id: 'c1' }], moreChannels: 0 }]);
+    const access = createStoppedCloudAccess({ read: src.read });
+    const sessions = await access.command('h', 'listSessions', {});
+    const channels = await access.request('h', 'channels.list', {});
+    t.ok('listSessions は stopped-read の sessions を返す', sessions.length === 1 && sessions[0].id === 's1' && src.calls[0].kind === 'lists');
+    t.ok('channels.list は stopped-read の channels を返す', channels.channels[0].id === 'c1');
+  }
+
+  // ---- restoring: 止まっている表示にせず、retryAfter 後に読み直す
+  {
+    const waits = [];
+    const src = scripted([
+      { state: 'restoring', retryAfter: 3 },
+      { state: 'restoring', retryAfter: 7 },
+      { state: 'ready', sessions: [{ id: 'after' }], channels: [] },
+    ]);
+    const access = createStoppedCloudAccess({ read: src.read, wait: async (ms) => { waits.push(ms); } });
+    const rows = await access.command('h', 'listSessions', {});
+    t.ok('restoring の間は読み直して、戻ったら一覧を返す', rows[0]?.id === 'after' && src.calls.length === 3);
+    t.ok('retryAfter 秒後に読み直す', waits.join() === '3000,7000');
+  }
+  // ---- restore_failed: 戻る見込みが無いので、読み直さずに読めない扱い（空）で返す
+  {
+    const waits = [];
+    const src = scripted([{ state: 'restore_failed', retryAfter: 5 }]);
+    const access = createStoppedCloudAccess({ read: src.read, wait: async (ms) => { waits.push(ms); } });
+    const rows = await access.command('h', 'listSessions', {});
+    const chat = await access.command('h', 'loadSession', { sessionId: 's1' });
+    t.ok('restore_failed は一覧を空で返す', Array.isArray(rows) && rows.length === 0);
+    t.ok('restore_failed の会話は空の会話（エラーにしない）', chat.messages.length === 0 && chat.total === 0);
+    t.ok('restore_failed は待たず・読み直さない（読み 1 回ずつ）', waits.length === 0 && src.calls.length === 2);
+  }
+  // ---- restoring が続いても、読み直しは上限で止まる（見なくなった画面のために読み続けない）
+  {
+    const waits = [];
+    const src = scripted([{ state: 'restoring', retryAfter: 999 }]);
+    const access = createStoppedCloudAccess({ read: src.read, wait: async (ms) => { waits.push(ms); } });
+    const rows = await access.command('h', 'listSessions', {});
+    t.ok('restoring のままでも、上限で読み直しをやめて空で返す', rows.length === 0 && src.calls.length > 1 && src.calls.length <= 50, `calls=${src.calls.length}`);
+    t.ok('retryAfter が大きくても 1 回の待ちは 10 秒まで', waits.length > 0 && waits.every((ms) => ms <= 10_000));
+  }
+  // ---- 画面が見なくなったら（signal が中止されたら）、restoring の読み直しをやめる
+  {
+    const control = new AbortController();
+    const src = scripted([() => { control.abort(); return { state: 'restoring', retryAfter: 1 }; }]);
+    const access = createStoppedCloudAccess({ read: src.read, wait: async () => {} });
+    const e = await access.command('h', 'listSessions', {}, { signal: control.signal }).then(() => null, (error) => error);
+    t.ok('中止された後は読み直さない', e?.name === 'AbortError' && src.calls.length === 1, String(e?.name));
+  }
+
+  // ---- 読めない理由は空の会話（エラーの文言は出さない）
+  for (const reason of ['not_found', 'unsupported_backend', 'encrypted', 'too_large']) {
+    const src = scripted([{ state: 'ready', reason }]);
+    const access = createStoppedCloudAccess({ read: src.read });
+    const chat = await access.command('h', 'loadSession', { sessionId: 's1' });
+    const posts = await access.request('h', 'channels.read', { channelId: 'c1' });
+    t.ok(`${reason}: 空の会話・空のチャンネルで返す`, chat.messages.length === 0 && chat.total === 0 && posts.posts.length === 0);
+  }
+
+  // ---- 動いているホストは stopped-read で読まない
+  {
+    const src = scripted([{ state: 'running' }]);
+    const access = createStoppedCloudAccess({ read: src.read });
+    const e = await access.command('h', 'listSessions', {}).then(() => null, (error) => error);
+    t.ok('running は読み取りにせず失敗にする（呼び出し側が実行中のホストへつなぐ）', e?.code === 'host-not-stopped');
+  }
+
+  // ---- 履歴: 開いた会話だけ chat を読む。古い側は窓の番号を写す
+  {
+    const src = scripted([
+      ({ params }) => (params.before === undefined
+        ? { state: 'ready', messages: [{ i: 8 }, { i: 9 }], total: 10, nextBefore: 8 }
+        : { state: 'ready', messages: [{ i: 6 }, { i: 7 }], total: 10, nextBefore: 6 }),
+    ]);
+    const access = createStoppedCloudAccess({ read: src.read });
+    const first = await access.command('h', 'loadSession', { sessionId: 's1', tail: 2 });
+    t.ok('末尾を読む', first.messages.length === 2 && first.total === 10 && first.base === 8 && src.calls[0].kind === 'chat' && src.calls[0].params.sessionId === 's1');
+    const older = await access.command('h', 'loadSession', { sessionId: 's1', older: { before: 8, count: 2 } });
+    t.ok('古い側を読む（窓の番号を写す）', older.older === true && older.messages.length === 2 && older.base === 6 && older.until === 8 && src.calls.length === 2);
+    t.ok('chat 以外（lists）は読んでいない', src.calls.every((call) => call.kind === 'chat'));
+  }
+
+  // ---- チャンネルの履歴
+  {
+    const src = scripted([{ state: 'ready', posts: [{ id: 'p1' }], total: 1, nextBefore: null }]);
+    const access = createStoppedCloudAccess({ read: src.read });
+    const page = await access.request('h', 'channels.read', { channelId: 'c1', threadId: 'th1' });
+    t.ok('channels.read は channel を読む', page.posts[0].id === 'p1' && src.calls[0].kind === 'channel' && src.calls[0].params.threadId === 'th1');
+    const viaInvoke = await access.command('h', 'invoke', { op: 'channels.read', args: { channelId: 'c1' } });
+    t.ok('invoke に包まれた op も同じ読み取り', viaInvoke.posts[0].id === 'p1');
+    const none = await access.command('h', 'watchSession', { sessionId: 's1' });
+    t.ok('止まっている間の見張りは何もしない', none === null);
+    const refused = await access.command('h', 'setModel', {}).then(() => null, (error) => error);
+    t.ok('読み取りでない命令は通さない（書かない）', refused?.code === 'unsupported-stopped-read');
+  }
+
+  // ---- 口: 止まったクラウドの読み取りだけ stopped-read が答える
+  const stoppedRows = scripted([{ state: 'ready', sessions: [{ id: 's1' }], channels: [{ id: 'c1' }] }]);
+  const rawSent = [];
+  const peer = {
+    state: 'cloud-stopped', ready: null, generation: 1,
+    onState: () => () => {},
+    request: async (command, args) => { rawSent.push({ command, args }); return { sessionId: 'new' }; },
+    subscribe: () => () => {},
+  };
+  const makeHosts = (stoppedRead) => createHostConnections({
+    local: { connected: true, request: async () => ({}), subscribe: () => () => {} },
+    desktop: { create: () => peer },
+    isCloudHost: (id) => id === 'cloud-1',
+    stoppedRead,
+  });
+  {
+    const hosts = makeHosts(createStoppedCloudAccess({ read: stoppedRows.read }));
+    const cloud = hosts.hostConnection('cloud-1');
+    t.ok('止まったクラウドは cloud-stopped のまま（起こさない）で読める', cloud.state === 'cloud-stopped' && cloud.canReadStopped === true);
+    const rows = await cloud.command('listSessions', {});
+    t.ok('listSessions は stopped-read から出る・ホストへは送っていない', rows[0].id === 's1' && rawSent.length === 0);
+    const channels = await cloud.request('channels.list', {});
+    t.ok('channels.list も stopped-read から出る', channels.channels[0].id === 'c1' && rawSent.length === 0);
+    const pc = hosts.hostConnection('pc-1');
+    t.ok('クラウドでない口は止まっていても読まない', pc.canReadStopped === false);
+    hosts.closeAll();
+  }
+  {
+    const hosts = makeHosts(null);
+    const rejected = await hosts.hostConnection('cloud-1').command('listSessions', {}).then(() => null, (error) => error);
+    t.ok('stopped-read が無ければ今までどおり cloud-stopped の失敗', rejected?.state === 'cloud-stopped');
+    hosts.closeAll();
+  }
+
+  // ---- ルーター: 読むのは起こさない・送るときだけ起こす
+  {
+    let woke = 0;
+    const hosts = makeHosts(createStoppedCloudAccess({ read: stoppedRows.read }));
+    const cloud = hosts.hostConnection('cloud-1');
+    cloud.wake = async () => { woke += 1; peer.state = 'ready'; return true; };
+    const router = createHostRouter({ localRequestHost: async () => ({ local: true }), hostConnections: hosts, wakeReadyLimitMs: 50 });
+    const listed = await router.requestHost('listSessions', { hostId: 'cloud-1' });
+    t.ok('listSessions は起こさずに stopped-read から返る', listed[0].id === 's1' && woke === 0);
+    const loaded = await router.requestHost('loadSession', { hostId: 'cloud-1', sessionId: 's1' }).catch((error) => error);
+    t.ok('loadSession も起こさない', woke === 0 && Array.isArray(loaded?.messages ?? []));
+    const read = await router.requestHost('invoke', { hostId: 'cloud-1', op: 'channels.list', args: {} });
+    t.ok('invoke(channels.list) も起こさない', woke === 0 && read.channels[0].id === 'c1');
+    hosts.closeAll();
+  }
+
+  // ---- 送りとの組み合わせ（止まったクラウドへ送ったら起こす）: 読みは起こさず、送りは 1 回だけ起こす。起こせなければ stopped-read の失敗にせず cloud-stopped
+  {
+    const sentRaw = [];
+    const stoppedPeer = () => ({
+      state: 'cloud-stopped', ready: null, generation: 1, listeners: new Set(),
+      onState(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); },
+      request: async (command, args) => { sentRaw.push({ command, args }); return { sessionId: 'new' }; },
+      subscribe: () => () => {},
+    });
+    for (const [label, wakes, expectReady] of [['起こせたとき', true, true], ['起こせなかったとき', false, false]]) {
+      sentRaw.length = 0;
+      const p = stoppedPeer();
+      const hosts = createHostConnections({
+        local: { connected: true, request: async () => ({}), subscribe: () => () => {} },
+        desktop: { create: () => p }, isCloudHost: () => true,
+        stoppedRead: createStoppedCloudAccess({ read: stoppedRows.read }),
+      });
+      const cloud = hosts.hostConnection('cloud-9');
+      let woke = 0;
+      cloud.wake = async () => { woke += 1; if (wakes) { p.state = 'ready'; for (const fn of [...p.listeners]) fn({ state: 'ready' }); } return wakes; };
+      const router = createHostRouter({ localRequestHost: async () => ({}), hostConnections: hosts, wakeReadyLimitMs: 50 });
+      await router.requestHost('listSessions', { hostId: 'cloud-9' });
+      t.ok(`${label}: 読みは起こさない`, woke === 0);
+      const post = await router.requestHost('invoke', { hostId: 'cloud-9', op: 'channels.post', args: { channelId: 'c1', text: 'hi' } }).then(() => null, (error) => error);
+      t.ok(`${label}: チャンネルへの投稿は 1 回だけ起こす`, woke === 1);
+      if (expectReady) t.ok(`${label}: 起こした後にホストへ届く（stopped-read には回さない）`, post === null && sentRaw.some((x) => x.command === 'invoke' && x.args.op === 'channels.post'));
+      else t.ok(`${label}: cloud-stopped の失敗で、ホストへは届かない`, post?.state === 'cloud-stopped' && sentRaw.length === 0, String(post?.code));
+      hosts.closeAll();
+    }
+  }
+
+  // ---- 一覧の問い合わせ先: 止まったクラウドも含める（取り込みは 1 回の lists）
+  {
+    const view = { face: 'chats', visible: true, searching: false };
+    const targets = remoteListTargets({
+      hosts: [{ id: 'local' }, { id: 'cloud-1', state: 'cloud-stopped', askable: false }, { id: 'pc', state: 'offline', askable: false }],
+      view,
+    });
+    t.ok('止まったクラウドは一覧の対象、ほかの届かないホストは対象外', targets.length === 1 && targets[0].id === 'cloud-1');
+  }
+}

@@ -310,6 +310,16 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
   }
 
   return {
+    bindConcern(scope, item, taskId) {
+      if (scope.kind !== 'thread' || !taskOf(taskId)) return false;
+      try { setDetails(item, { taskId }, taskChecker(scope)); }
+      catch (error) {
+        if (error.code === 'TASK_OWNER') return false;
+        throw error;
+      }
+      syncItem(scope, item);
+      return true;
+    },
     lists: () => open().lists(),
     listName: id => open().listName(id),
     createList(name) {

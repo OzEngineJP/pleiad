@@ -124,13 +124,14 @@ function handlePlusLink(url) {
   return true;
 }
 // 外から押した組織のリンク（app.pleiad.dev が渡す pleiad://open?workspace=…&hash=…）は、PC 版の中でそのまま開く。
-// 画面が読み込まれる前に届いたものは、読み込みの後に流す
+// 画面は渡されたリンクを窓の待ち行列（window.__pleiadOpenLinks）へ積み、画面側（web/frame-bridge.mjs）が準備できた時に取り出す。
+// 読み込みの終わりの後でも、画面の準備が終わるまで待つ時間の見込みは置かない
 let pendingOpenLink = null;
 function dispatchOpenLink(target) {
   if (!target) return;
   if (!window || window.isDestroyed()) { pendingOpenLink = target; return; }
-  if (window.webContents.isLoading()) { window.webContents.once('did-finish-load', () => setTimeout(() => dispatchOpenLink(target), 800)); return; }
-  const script = `window.dispatchEvent(new CustomEvent('pleiad:open-link', { detail: ${JSON.stringify(target)} }))`;
+  if (window.webContents.isLoading()) { window.webContents.once('did-finish-load', () => dispatchOpenLink(target)); return; }
+  const script = `(window.__pleiadOpenLinks ??= []).push(${JSON.stringify(target)}); window.dispatchEvent(new Event('pleiad:open-link'))`;
   void window.webContents.executeJavaScript(script).catch(() => {});
 }
 function handleOpenLink(url) {
@@ -861,7 +862,7 @@ async function boot() {
   if (argvLink) worker.postMessage({ type: 'plus-entrance', action: argvLink });
   const argvOpen = pendingOpenLink ?? openLinkArgv(process.argv);
   pendingOpenLink = null;
-  if (argvOpen) setTimeout(() => dispatchOpenLink(argvOpen), 1500);
+  if (argvOpen) dispatchOpenLink(argvOpen);
   if (linked) serverSwitch = startServerSwitch(ready, portFile, onServerExit);
   const { autoUpdater } = require('electron-updater');
   // 記録は userData/logs/updater.log に残す。トークンと配信の署名付きの URL は伏せて書く（desktop/update-log.cjs）

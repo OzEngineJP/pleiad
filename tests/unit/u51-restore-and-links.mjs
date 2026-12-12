@@ -11,7 +11,6 @@ import { setupMobileNotify } from '../../web/mobile-notify.mjs';
 import { createNotificationNavigation } from '../../web/notifications.mjs';
 import { restoreConversationAtStartup } from '../../web/conversation-startup.mjs';
 import { createMainConversationSelection } from '../../web/ui/data/conversation-writes.mjs';
-import { t as translate } from '../../web/i18n.mjs';
 
 export const name = 'u51-restore-and-links';
 export const title = 'U-5-1: 自分の中継の守り・ワークスペース/会話復元・古い会話リンク解決';
@@ -142,6 +141,24 @@ export default async function (t) {
         && readAddress(ls, { workspaceId: 'ws-a' })?.sessionId === 'rem-s2'
         && readAddress(ls, { workspaceId: 'ws-a' })?.hostId === 'host-win');
 
+      const previousHistory = globalThis.history;
+      try {
+        for (const hostId of ['host-win', 'cloud']) {
+          globalThis.location = new URL('https://example.test/?workspace=ws-a#pleiad/chats/local');
+          globalThis.history = { replaceState(_, __, url) { location.href = new URL(url, location); } };
+          ports.state.current = 'reading';
+          routes.noteNativeAddress({ sessionId: 'reading', hostId });
+          let restored;
+          location.reload = () => { restored = createClientNativeRoutes(ports).initialNativeAddress; };
+          routes.reloadView();
+          t.ok(`${hostId} の会話で画面を読み直すと、以前の会話のハッシュだけを外して保存値から開く`,
+            location.href === 'https://example.test/?workspace=ws-a' && restored?.sessionId === 'reading' && restored.hostId === hostId);
+        }
+      } finally {
+        if (previousHistory === undefined) delete globalThis.history;
+        else globalThis.history = previousHistory;
+      }
+
       // デスクトップ側では、リモート→ローカルへ戻したら古いリモート VIEW_KEY を消して pleiad-current に保つ
       const deskLs = memoryStorage({ [VIEW_KEY]: JSON.stringify({ channelId: 'home', sessionId: 'rem-old', hostId: 'host-mac' }) });
       const deskRoutes = createClientNativeRoutes({
@@ -169,7 +186,7 @@ export default async function (t) {
       initialAddress: { sessionId: 'rem-s2', hostId: 'host-mac' },
       currentId: () => null,
       sessions: () => [{ id: 'local-only' }],
-      listReady: () => true,
+      listReady: () => false,
       openGate: { checkpoint: () => ({ stale: () => false }) },
       isDelegated: async () => false,
       onFirstList: () => {},
@@ -200,74 +217,38 @@ export default async function (t) {
       start >= 0 && end > start && !src.slice(start, end).includes('.wake('));
   }
 
-  // ---- 4c. Opening a stopped-cloud conversation from a link neither wakes nor opens it; the notice's start action wakes once
+  // ---- 4c. 止まっているクラウドの会話へのリンクは、「止まっています」も「起動する」も出さず、起こしもしない（ふつうに開く。送れば起こす）
   {
     const messages = [];
     const wakes = [];
+    const state = { current: null, sessions: [], busy: false, loadingSession: null };
     const selection = createMainConversationSelection({
-      state: { current: null, sessions: [], busy: false, loadingSession: null },
-      html: { t: key => key },
+      state,
+      html: { t: (key, args) => (args ? `${key}:${args.error}` : key) },
       sys(text, options = {}) { messages.push({ text, action: options.action ?? null }); return {}; },
       resolveConversationTarget: () => ({ kind: 'unavailable', state: 'cloud-stopped', hostId: 'cloud-x' }),
-      hostStatusMessage: state => state,
+      hostStatusMessage: s => `status-${s}`,
       wakeHost: hostId => { wakes.push(hostId); return Promise.resolve(); },
+      noteSessionHost: () => {},
       $: () => ({ open: false, close() {} }),
       currentHostId: () => 'cloud-x',
     });
-    const opened = await selection.openConversation('s-cloud', { hostId: 'cloud-x' });
-    t.ok('a link to a stopped-cloud conversation shows "sending starts it" and does not wake',
-      opened === false && messages.length === 1 && messages[0].text === 'composer.place.cloudStopped' && wakes.length === 0);
-    const action = messages[0].action;
-    t.ok('the notice hands the UI one "start" action with the translated label',
-      action !== null && action.label === translate('app.hostNotice.stopped.action'));
-    await action.onStart();
-    t.ok('only starting wakes that cloud once', wakes.length === 1 && wakes[0] === 'cloud-x');
+    try { await selection.openConversation('s-cloud', { hostId: 'cloud-x' }); } catch { /* 開く先の口が試験に無いので、途中で落ちてよい */ }
+    t.ok('止まっているクラウドの会話リンクは、止まっている知らせも「起動する」も出さず、起こさない',
+      wakes.length === 0 && messages.every(m => m.action === null && !/cloudStopped|historyFailed:status-cloud-stopped/.test(m.text)), JSON.stringify(messages));
   }
-
-  // ---- 4d. 「起動する」を押して起きたら、開こうとした会話をそのまま開く。起きなかったら理由を出し、待つ間に別の会話へ移っていたら引き戻さない
   {
-    const make = ({ woke, resolveAfterWake }) => {
-      const messages = [];
-      let awake = false;
-      const prepared = [];
-      const state = { current: null, sessions: [], busy: false, loadingSession: null };
-      const selection = createMainConversationSelection({
-        state,
-        html: { t: (key, args) => (args ? `${key}:${args.error}` : key) },
-        sys(text, options = {}) { messages.push({ text, action: options.action ?? null }); return {}; },
-        resolveConversationTarget: () => (awake && resolveAfterWake ? { kind: 'unknown' } : { kind: 'unavailable', state: 'cloud-stopped', hostId: 'cloud-x' }),
-        hostStatusMessage: s => `status-${s}`,
-        wakeHost: () => { awake = true; return Promise.resolve(woke); },
-        prepareHost: async hostId => { prepared.push(hostId); },
-        $: () => ({ open: false, close() {} }),
-        currentHostId: () => 'cloud-x',
-      });
-      return { messages, selection, state, prepared };
-    };
-    {
-      const { messages, selection, prepared } = make({ woke: true, resolveAfterWake: true });
-      await selection.openConversation('s-cloud', { hostId: 'cloud-x' });
-      const before = prepared.length;
-      await messages[0].action.onStart();
-      t.ok('起こした後は、口が使えるまで待ってから、開こうとした会話をもう一度開く',
-        prepared.length === before + 2 && messages.length === 2 && messages[1].text.startsWith('chat.sys.historyFailed'), JSON.stringify(messages.map(m => m.text)));
-    }
-    {
-      const { messages, selection, prepared } = make({ woke: false, resolveAfterWake: false });
-      await selection.openConversation('s-cloud', { hostId: 'cloud-x' });
-      const before = prepared.length;
-      await messages[0].action.onStart();
-      t.ok('起こせなかったときは、開き直さず止まったままの理由を出す',
-        prepared.length === before && messages.length === 2 && messages[1].text === 'chat.sys.historyFailed:status-cloud-stopped', JSON.stringify(messages.map(m => m.text)));
-    }
-    {
-      const { messages, selection, state, prepared } = make({ woke: true, resolveAfterWake: true });
-      await selection.openConversation('s-cloud', { hostId: 'cloud-x' });
-      state.current = 'other-session';
-      const before = prepared.length;
-      await messages[0].action.onStart();
-      t.ok('起こす間に別の会話へ移っていたら、その会話へ引き戻さない', messages.length === 1 && prepared.length === before + 1, JSON.stringify(messages.map(m => m.text)));
-    }
+    const src = fs.readFileSync(path.join(ROOT, 'web', 'ui', 'data', 'conversation-writes.mjs'), 'utf8');
+    t.ok('止まっているクラウドの会話を開く経路に、「起動する」の知らせは残っていない',
+      !src.includes('sysCloudStopped') && !src.includes('ports.wakeHost') && !src.includes('composer.place.cloudStopped'));
+  }
+  {
+    // 「新規チャット」・起動のときに会話を作る（newSession）と、止まっているクラウドが起きてしまう。メインが冷えたクラウドなら作るのを遅らせる
+    const src = fs.readFileSync(path.join(ROOT, 'web', 'composer', 'main-controls.mjs'), 'utf8');
+    t.ok('メインが止まっている・起動中のクラウドのとき、新しい会話の欄と起動は会話を作らない（起こさない）',
+      src.includes('deferDraft: () => gate.active || mainIsColdCloud()')
+      && src.includes('(await workspaceReadyWithin(1500), gate.active || mainIsColdCloud())')
+      && src.includes("Boolean(conn?.cloud) && conn.state !== 'ready'"));
   }
   // ---- 5. 古い会話リンクの解決（?open=&host=・#pleiad/hosts/...・通知・届かない時）
   {

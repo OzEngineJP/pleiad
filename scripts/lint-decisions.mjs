@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { posix } from 'node:path';
+import { checkPages, comparePage, legalLimits, legalSpec, pages, rules } from './lint-legal-pages.mjs';
 
 const AREAS = 'docs/decision-areas.json';
 const LIMITS = 'docs/decision-limits.json';
@@ -29,6 +30,8 @@ const raisedLimit = {
 };
 const limitsTrailer = 'Decision: policy/limits edit';
 const magicTrailer = 'Decision: policy/magic-number-limits raise';
+const legalTrailer = 'Decision: policy/legal-pages edit';
+const legalFiles = Object.values(pages);
 const whyTemplate = 'Why: <reason for this change>';
 
 function git(args, input) {
@@ -298,6 +301,10 @@ function changes(parent, commit) {
   return result;
 }
 
+function readAt(ref) {
+  return file => git(['show', (ref ?? '') + ':' + file]);
+}
+
 function expectedTrailers(delta, parent, commit, fail) {
   const expected = new Set();
   for (const [file, status] of delta) {
@@ -312,12 +319,24 @@ function expectedTrailers(delta, parent, commit, fail) {
     }
   }
   if (delta.has(LIMITS)) expected.add(limitsTrailer);
-  if (delta.has(MAGIC) && delta.get(MAGIC) !== 'D') {
-    // 件数を下げる変更は理由を要らない。基準を上げる・新しいファイルを足す変更だけ理由を要る
-    const files = (source) => { try { return JSON.parse(source).files ?? {}; } catch { return {}; } };
-    const before = parent && delta.get(MAGIC) !== 'A' ? files(git(['show', parent + ':' + MAGIC])) : {};
-    const after = files(git(['show', (commit ?? '') + ':' + MAGIC]));
-    if (Object.entries(after).some(([file, count]) => !(count <= (before[file] ?? 0)))) expected.add(magicTrailer);
+  for (const [lang, file] of Object.entries(pages)) {
+    if (!delta.has(file)) continue;
+    if (delta.get(file) !== 'M' || comparePage(lang, readAt(commit), readAt(parent)).changed) {
+      expected.add(legalTrailer);
+      break;
+    }
+  }
+  for (const [path, field, trailer] of [
+    [MAGIC, 'files', magicTrailer],
+    [legalLimits, 'bytes', 'Decision: policy/legal-limits raise'],
+  ]) {
+    if (!delta.has(path) || delta.get(path) === 'D') continue;
+    const values = source => { try { return JSON.parse(source) ?? {}; } catch { return {}; } };
+    const before = parent && delta.get(path) !== 'A' ? values(readAt(parent)(path)) : {};
+    const after = values(readAt(commit)(path));
+    const raised = Object.entries(after[field] ?? {}).some(([key, count]) => !(count <= (before[field]?.[key] ?? 0)));
+    const removed = path === legalLimits && before.forbidden?.some(name => !after.forbidden?.includes(name));
+    if (raised || removed) expected.add(trailer);
   }
   if (delta.has(AREAS) && delta.get(AREAS) !== 'D') {
     const before = parent && delta.get(AREAS) !== 'A' ? readJson(file => git(['show', parent + ':' + file]), AREAS) : null;
@@ -335,6 +354,11 @@ function checkTrailers(delta, parent, commit, message, fail, combined = new Map(
   const missing = [...expected].filter(line => !tracked.includes(line));
   if (expected.size && !trailers.some(line => /^Why: \S/.test(line) && line !== whyTemplate)) missing.push(whyTemplate);
   if (missing.length) fail('Add the missing Git trailers at the end of the commit message (write your reason in Why):\n' + missing.join('\n'));
+  if (expected.has(legalTrailer) && (!commit || missing.length)) {
+    const guidance = rules(readAt(commit)(legalSpec));
+    if (missing.length) fail(guidance);
+    else console.log(guidance);
+  }
   for (const [i, line] of tracked.entries()) {
     if (!allowed.has(line) || tracked.indexOf(line) !== i) fail('unexpected or duplicate trailer ' + line);
   }
@@ -393,7 +417,8 @@ async function main(args) {
   if (args.length === 2 && args[0] === '--commit-msg') {
     const message = readFileSync(args[1], 'utf8');
     const delta = stagedChanges();
-    if (![...delta.keys()].some(file => managedPath(file) || file === AREAS || file === LIMITS || file === MAGIC || file.startsWith(LEGACY))) return 0;
+    const policies = [AREAS, LIMITS, MAGIC, legalLimits, ...legalFiles];
+    if (![...delta.keys()].some(file => managedPath(file) || policies.includes(file) || file.startsWith(LEGACY))) return 0;
     const errors = [];
     checkTrailers(delta, 'HEAD', null, message, error => errors.push(error));
     for (const error of errors) console.error(error);
@@ -411,9 +436,18 @@ async function main(args) {
   if (!staged) {
     for (const file of nulList(git(['ls-files', '-z', '--deleted']))) files.delete(file);
   }
-  const readFile = staged ? file => git(['show', ':' + file]) : file => readFileSync(file, 'utf8');
+  const readFile = staged ? readAt(null) : file => readFileSync(file, 'utf8');
   const legacy = new Set(nulList(git(['ls-tree', '-rz', '--name-only', 'HEAD', '--', LEGACY])));
   const { errors, limitUpdates, usage, uncovered } = await checkTree(files, legacy, readFile);
+  if (usage.has('public-site')) {
+    // PR checkout may be a synthetic merge. Compare the two ends of the PR itself.
+    const [base, head] = range ? args.slice(1) : ['origin/main', 'HEAD'];
+    const hasBase = range || spawnSync('git', ['rev-parse', '--verify', '--quiet', base]).status === 0;
+    const before = hasBase ? readAt(git(['merge-base', base, head]).trim()) : null;
+    const read = range ? readAt(head) : readFile;
+    rules(read(legalSpec));
+    errors.push(...checkPages(readJson(read, legalLimits), read, before));
+  }
   for (const hit of scanLegacyReferences(staged)) {
     errors.push(hit.file + ':' + hit.line + ': legacy ADR reference is banned (the retired term and numbers); write decisions in ' + DECISIONS + ' and current behavior in ' + SPECS);
   }

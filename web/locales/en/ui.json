@@ -2941,7 +2941,6 @@
       "placeholderTouch": "Write a message",
       "editorLabel": "Message",
       "connecting": "Connecting…",
-      "starting": "Starting…",
       "historyNotLoaded": "The history isn't loaded yet, so this can't be sent.",
       "historyRetry": "Load again"
     },
@@ -3251,9 +3250,7 @@
       "unreachable": "Checked at {{time}}. Couldn't reach the server."
     },
     "hostNotice": {
-      "starting": { "title": "Starting the cloud host…" },
       "connecting": { "title": "Connecting…" },
-      "stopped": { "title": "The cloud host is stopped", "body": "Sending starts it. To read past conversations first, press \"Start it\".", "action": "Start it" },
       "capacity": { "title": "Can't start the cloud host right now", "body": "There's no room for another one. Try starting it again in a little while.", "action": "Start it again" },
       "credit": { "title": "Can't start the cloud host", "body": "This organization is out of credits. Ask an organization admin to add more.", "action": "Start it again" },
       "hostLimit": { "title": "Can't start the cloud host", "body": "This organization is already using as many hosts as it can at once. Stop a host you no longer use, then start it again.", "action": "Start it again" },
@@ -3742,8 +3739,6 @@
       "folderUnavailable": "Folders on this host cannot be chosen from here yet",
       "mainFixed": "The main host cannot be changed once the conversation has started",
       "mainLocked": "Bot threads run on this PC",
-      "cloudStopped": "The cloud host is stopped. Sending starts it",
-      "wake": "Start the cloud",
       "childUnrestricted": "No child limit",
       "childUnrestrictedNote": "This conversation has no child host list yet, so children can use any host. Check hosts to limit delegation to them",
       "childUnsupportedSummary": "Child limits unsupported",

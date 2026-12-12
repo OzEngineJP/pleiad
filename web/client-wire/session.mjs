@@ -212,7 +212,6 @@ export function wireSession() {
     currentHostId: () => app.hostRouter?.currentHostId ?? 'local',
     setCurrentHost: (hostId, id) => app.hostRouter?.setCurrent(hostId, id),
     prepareHost: app.prepareHost,
-    wakeHost: app.wakeHost,
     resolveConversationTarget: app.resolveConversationTarget,
     hostStatusMessage: app.hostStatusMessage,
     receipts: app.receipts, saveReceipts: app.saveReceipts, composerWait: app.composerWait, $: app.$, clearThread: app.clearThread,

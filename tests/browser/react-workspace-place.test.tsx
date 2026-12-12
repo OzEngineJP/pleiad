@@ -28,8 +28,6 @@ vi.mock('../../web/i18n.mjs', () => ({
     'composer.place.status.noAccess': '利用権なし',
     'composer.place.status.noTransport': 'ここからはまだ使えません',
     'composer.place.folderUnavailable': 'このホストのフォルダーは、ここからはまだ選べません',
-    'composer.place.cloudStopped': 'クラウドホストは止まっています。',
-    'composer.place.wake': '起こす',
     'composer.place.childUnrestricted': '子への制限なし',
     'composer.place.childUnrestrictedNote': 'この会話は「子にも許可」の一覧が未設定のため、制限なく子を任せられます。チェックを入れると選んだホストだけに絞れます',
     'composer.place.childUnsupportedSummary': '子の許可は非対応',
@@ -141,12 +139,10 @@ test('a locked main host shows the pinned row without radios (bot thread form)',
   expect(pop.querySelector('input[type="radio"]')).toBeNull();
 });
 
-test('a cloud-stopped main host says so and wakes it from the pop', () => {
-  const onWake = vi.fn();
-  mount({ place: place({ cloudStopped: true }) }, { wake: onWake });
-  expect(screen.getByText(/クラウドホストは止まっています/)).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: '起こす' }));
-  expect(onWake).toHaveBeenCalled();
+test('a cloud-stopped main host shows no stopped notice and no wake button', () => {
+  mount({ place: place({}) }, {});
+  expect(screen.queryByText(/止まっています/)).toBeNull();
+  expect(screen.queryByRole('button', { name: '起こす' })).toBeNull();
 });
 
 test('a host without a connection shows a notice instead of the folder field', () => {

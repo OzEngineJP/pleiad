@@ -129,7 +129,6 @@ export type ThreadPlaceState = {
     explanation?: string;
     summaryNote?: string;
     folderUnavailable?: boolean;
-    cloudStopped?: boolean;
   };
   disabled?: boolean;
 };
@@ -192,7 +191,6 @@ export type ThreadComposerOptions = {
     onCwd?: (path: string) => void;
     onChildHost?: (hostId: string, allowed: boolean) => void;
     onOpen?: () => void;
-    onWake?: () => void;
   };
   /** この入力欄の「あなた待ち」の場所（`c/<チャンネル>/<スレッド>`・投稿は `c/<チャンネル>/`）。無ければ段の左に「あなた待ち」を出さない */
   waitPlace?: () => string | null;
@@ -305,7 +303,6 @@ export function createThreadComposer(createRoot: MountRoot, {
       on: {
         cwd: (path: string) => placeHandlers?.onCwd?.(path),
         childHost: (id: string, allowed: boolean) => placeHandlers?.onChildHost?.(id, allowed),
-        wake: () => placeHandlers?.onWake?.(),
       },
       hide: (focus?: boolean) => placePanel?.hide(focus),
       listFolders,

@@ -165,7 +165,7 @@ export function createBotHost(deps) {
     },
   });
   // ---- 頭の中（思考の流れ・気がかり）
-  const brain = createBrainStore({ dataDir, emit });
+  const brain = createBrainStore({ dataDir, emit, todos: deps.todos });
   let pulse, wakes;
   // bot を消したら、その bot の思考の流れ・気がかり・予約も消す
   host.botRemoved = (botId) => { brain.purgeBot(botId); wakes?.clear(botId); };

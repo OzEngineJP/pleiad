@@ -736,12 +736,11 @@ export function todoTable(db) {
     lists() { return prepared(db, 'SELECT id, name FROM todo_lists ORDER BY name COLLATE NOCASE, id').all(); },
     listName(id) { return prepared(db, 'SELECT name FROM todo_lists WHERE id = ?').get(id)?.name; },
     createList(id, name) { prepared(db, 'INSERT INTO todo_lists (id, name) VALUES (?, ?)').run(id, name); },
-    concernSession(botId, source) {
+    concernSession(botId, channelId) {
       const rows = prepared(db, `SELECT session_id FROM session_fields WHERE field = 'bot'
         AND json_extract(value, '$.botId') = ? AND json_extract(value, '$.channelId') = ?
-        AND json_extract(value, '$.threadId') IS ?
-        AND (json_extract(value, '$.kind') IN ('thread', 'dm') OR (json_extract(value, '$.kind') = 'routine' AND json_extract(value, '$.threadId') IS NOT NULL)) LIMIT 2`)
-        .all(botId, source.channelId, source.threadId ?? null);
+        AND json_extract(value, '$.threadId') IS NULL AND json_extract(value, '$.kind') IN ('thread', 'dm') LIMIT 2`)
+        .all(botId, channelId);
       return rows.length === 1 ? rows[0].session_id : null;
     },
     followUps(type, botId = null) {
