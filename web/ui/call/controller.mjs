@@ -4,6 +4,7 @@ import {
 } from '../../../core/call/contract.mjs';
 import { createCallEngine } from '../../call/engine.mjs';
 import { startCallUplink } from '../../call/voice-uplink.mjs';
+import { shellAllowsCallCamera } from '../../remote-shell.mjs';
 import { t } from '../../i18n.mjs';
 
 const version = 2;
@@ -420,7 +421,13 @@ export function createCallController(host, deps = {}) {
         const key = { mic: 'audio', camera: 'camera', share: 'screen' }[action];
         if (s.engine.snapshot().media[key] === value) return;
         if (action === 'mic') await s.engine.setAudio(value);
-        if (action === 'camera') await s.engine.setCamera(value);
+        if (action === 'camera') {
+          if (value && !shellAllowsCallCamera()) {
+            deps.notify?.(t('channels:call.notice.cameraUpdate'));
+            return;
+          }
+          await s.engine.setCamera(value);
+        }
         if (action === 'share') {
           if (value) await s.engine.startShare(deps.prepareShare);
           else await s.engine.stopShare();
