@@ -24,16 +24,19 @@ function visible(node) {
 const normalize = text => text.replace(/\s+/g, ' ').trim();
 const months = 'January February March April May June July August September October November December'.split(' ');
 
-function parse(html, lang) {
+function body(html) {
   const { JSDOM } = require('jsdom');
   const main = JSDOM.fragment(html).querySelector('main');
-  if (!main) throw new Error(pages[lang] + ': main がありません');
+  if (!main) return { main, text: '' };
   main.querySelectorAll('script,style,template,[hidden],noscript').forEach(node => node.remove());
   for (const node of main.querySelectorAll('[style]')) {
     if (node.style.display === 'none' || node.style.visibility === 'hidden') node.remove();
   }
-  const text = normalize(visible(main));
-  const headings = [...main.querySelectorAll('h2')].map(node => normalize(visible(node)));
+  return { main, text: normalize(visible(main)) };
+}
+
+function metadata(main, lang) {
+  if (!main) throw new Error(pages[lang] + ': main がありません');
   const meta = main.querySelector('.legal-meta');
   const info = meta ? normalize(visible(meta)) : '';
   const version = (lang === 'ja' ? /第 *(\d+(?:\.\d+)*) *版/ : /Version (\d+(?:\.\d+)*)\b/).exec(info)?.[1];
@@ -44,7 +47,7 @@ function parse(html, lang) {
     throw new Error(pages[lang] + ': 版・制定日・改定日を読み取れません');
   }
   const [established, revised] = dates.map(([y, m, d]) => y * 10000 + m * 100 + d);
-  return { text, headings, version, established, revised };
+  return { version, established, revised };
 }
 
 function newerVersion(version, previous) {
@@ -63,8 +66,8 @@ function containsName(text, name) {
 
 export function comparePage(lang, read, before) {
   const file = pages[lang];
-  const page = parse(read(file), lang);
-  const old = before && parse(before(file), lang);
+  const page = body(read(file));
+  const old = before && body(before(file));
   return { page, old, changed: Boolean(old && old.text !== page.text) };
 }
 
@@ -73,8 +76,11 @@ export function checkPages(config, read, before) {
   const current = {};
   for (const [lang, file] of Object.entries(pages)) {
     const { page, old, changed } = comparePage(lang, read, before);
-    current[lang] = page;
-    const { text, headings, version, revised } = page;
+    const { main, text } = page;
+    current[lang] = metadata(main, lang);
+    const { version, revised } = current[lang];
+    const headings = [...main.querySelectorAll('h2')].map(node => normalize(visible(node)));
+    current[lang].headings = headings;
     const bytes = Buffer.byteLength(text);
     const limit = config.bytes[lang];
     if (!Number.isSafeInteger(limit) || bytes > limit) errors.push(file + ': ' + bytes + ' bytes / 上限 ' + limit);
@@ -83,8 +89,9 @@ export function checkPages(config, read, before) {
     }
     if (headings.at(-1)?.replace(/^\d+\.\s*/, '') !== contact[lang]) errors.push(file + ': 最後の h2 は ' + contact[lang]);
     if (changed) {
-      if (!newerVersion(version, old.version)) errors.push(file + ': 本文を変えたら版を ' + old.version + ' より上げてください');
-      if (revised < old.revised) errors.push(file + ': 改定日を前の版より早くすることはできません');
+      const previous = metadata(old.main, lang);
+      if (!newerVersion(version, previous.version)) errors.push(file + ': 本文を変えたら版を ' + previous.version + ' より上げてください');
+      if (revised < previous.revised) errors.push(file + ': 改定日を前の版より早くすることはできません');
     }
   }
   const { ja, en } = current;

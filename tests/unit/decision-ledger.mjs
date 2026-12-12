@@ -398,6 +398,10 @@ export default function (t) {
     const headerCommit = commit('Update the site header');
     expect('履歴でもヘッダーの変更に印は不要', null, '--range', 'origin/main', headerCommit);
 
+    write(pages.ja, nextJa.replace('12 月 12 日', '12/12'));
+    const draft = commit(message);
+    expect('最終版の日付の形式が崩れていれば落ちる', '改定日を読み取れません', '--range', headerCommit, draft);
+
     const revised = nextJa.replace('12 月 12 日', '12 月 13 日');
     write(pages.ja, add(revised, 'KAGOYA'));
     write(pages.en, nextEn.replace('December 12,', 'December 13,'));
@@ -414,6 +418,7 @@ export default function (t) {
     t.ok('印と理由がそろっていてもフックで決まりの全文を表示してコミットできる',
       result.status === 0 && output.includes(rules(read(legalSpec))), output);
     const first = git('rev-parse', 'HEAD');
+    expect('途中で崩した日付の形式を次のコミットで直せば通る', null, '--range', headerCommit, first);
     write(pages.ja, add(revised, '補足'));
     git('add', '-A');
     expect('ステージの版は main との分岐点から比べる', null, '--staged');
