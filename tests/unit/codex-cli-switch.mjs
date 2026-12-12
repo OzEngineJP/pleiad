@@ -73,13 +73,15 @@ export default async function (t) {
       if (method === 'thread/unsubscribe') return { status: 'unsubscribed' };
       if (method !== 'turn/start') throw new Error(`unexpected RPC: ${method}`);
       turns++;
+      lastTurnParams = params;
       const h = handlers;
       const failing = turns === 1 || sticky;
       queueMicrotask(() => h.onNotification('turn/completed', { turn: { id: `turn-${turns}`, status: failing ? 'failed' : 'completed', ...(failing ? { error: { message: refusal } } : {}) } }));
       return { turn: { id: `turn-${turns}` } };
     };
     let sticky = false;
-    const run = async (extra) => {
+    let lastTurnParams = null;
+    const run =async (extra) => {
       const events = [];
       await backend.runTurn({ mode: 'ask', cwd: process.cwd(), prompt: 'hello', emit: (e) => events.push(e), askPermission: async () => ({ allow: true }), ...extra });
       return events.filter((e) => e.type === 'turnResult');
@@ -106,6 +108,11 @@ export default async function (t) {
     turns = 0; started = 0; resumed.length = 0;
     results = await run({});
     t.ok('切り替えの口が無い呼び出し（server を通らない）は、切り替えずにエラーだけを出す', turns === 1 && results.length === 1 && results[0].outcome === 'error' && results[0].kind === 'model', JSON.stringify({ turns, results }));
+
+    // 引数だった値（model）を本体が書き換える: 接続先の主モデルで走る（再代入できないと最初のターンが落ちる）
+    turns = 1;   // 1 本目だけが断られる試験の道具。2 本目は通る
+    results = await run({ endpoint: { id: 'ep-test', name: 'fake', baseUrl: 'http://127.0.0.1:9/v1', authMode: 'bearer', key: 'sk-compat-' + 'x'.repeat(24), roles: { main: 'vendor/fake-large' } } });
+    t.ok('接続先の会話: model を省くと接続先の主モデルで走る（引数の再代入が通る）', results.length === 1 && results[0].outcome === 'ok' && lastTurnParams?.model === 'vendor/fake-large', JSON.stringify({ results, model: lastTurnParams?.model }));
 
     sel.updateCheck = async () => ({ updateAvailable: false });
     turns = 0; asked = 0;

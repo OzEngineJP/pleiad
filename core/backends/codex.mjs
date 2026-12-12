@@ -1609,7 +1609,8 @@ const backend = {
   // ---- 実行 ---------------------------------------------------------------
 
   async runTurn(turnArgs, adopt = null) {
-    const { prompt, sessionId, hostSessionId, cwd, mode, model, effort, emit: emitInput, onPromptDelivered, askPermission, signal, control, ephemeral = false, autoCompactWindow = null, visualizeInstructions, browserEnv, browserInstructions, browserRuntime = null, contextRuntime, agentRuntime, computerRuntime = null, controlRuntime = null, shellRuntime = null, hooksRuntime = null, secretsRuntime = null, endpoint = null, internal = false, locale, notes = [], botInstructions = null, botFolders = null } = turnArgs;
+    // 以前は引数だったので、本体は再代入してよい（const にすると "Assignment to constant variable" で最初のターンが落ちる）
+    let { prompt, sessionId, hostSessionId, cwd, mode, model, effort, emit: emitInput, onPromptDelivered, askPermission, signal, control, ephemeral = false, autoCompactWindow = null, visualizeInstructions, browserEnv, browserInstructions, browserRuntime = null, contextRuntime, agentRuntime, computerRuntime = null, controlRuntime = null, shellRuntime = null, hooksRuntime = null, secretsRuntime = null, endpoint = null, internal = false, locale, notes = [], botInstructions = null, botFolders = null } = turnArgs;
     let emit = emitInput;
     // 会話のシェルへ渡す秘密情報と変数。空なら渡さない
     const secretsEnv = secretsRuntime?.env && Object.keys(secretsRuntime.env).length ? secretsRuntime.env : null;
