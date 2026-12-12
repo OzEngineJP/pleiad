@@ -54,6 +54,12 @@ export function createSideWindow({ preview, title, resume, bind, connectPanelDoc
     if (win === pending || desktop) attach(win);
   }
   window.attachSidePanel = accept;
+  if (desktop) {
+    // 読み直しをまたいで残った別ウィンドウに、再接続を受け付けられることを知らせる。
+    const ready = new BroadcastChannel('pleiad.sidePanel.ready');
+    ready.postMessage(null);
+    ready.close();
+  }
   window.addEventListener('pagehide', () => {
     if (child || pending) sessionStorage.setItem(restoreKey, '1');
     if (desktop) cleanup?.();

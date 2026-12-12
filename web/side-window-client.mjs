@@ -8,6 +8,7 @@ function connect() {
     owner = window.opener.document;
   } catch { /* サーバーの切替中は一時的に origin が違う */ }
 }
+const ready = new BroadcastChannel('pleiad.sidePanel.ready');
+ready.onmessage = connect;
+window.addEventListener('pagehide', () => ready.close());
 connect();
-const timer = setInterval(connect, 500);
-window.addEventListener('pagehide', () => clearInterval(timer));
