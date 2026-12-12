@@ -6,7 +6,7 @@ import { build } from 'esbuild';
 import { notificationTarget } from '../../web/notification-inbox.mjs';
 import * as contract from '../../core/call/contract.mjs';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
-import { conversationRoom, createConversationCalls } from '../../web/call/conversations.mjs';
+import { callMinutes, conversationRoom, createConversationCalls } from '../../web/call/conversations.mjs';
 import { createCallPagesSync } from '../../web/call/pages.mjs';
 
 export const name = 'channel-call-ui';
@@ -182,9 +182,16 @@ async function conversationTests(t) {
   await hooks.openChat('remote', { channelId, threadId: null });
   t.ok('通話の頭から DM 本文へ', target.hostId === 'remote' && target.channelId === channelId && !target.threadId);
   const parent = conversationRoom(channel, 'parent', { notice: notices[0] });
-  await calls.entry('remote', parent).run();
+  t.ok('1 分未満と分の境界で経過分を切り捨てる', callMinutes(100, 60099) === 0 && callMinutes(100, 60100) === 1 && callMinutes(0, 1080000) === 18);
+  await calls.threadEntry('remote', channel, 'parent', { notice: notices[0] }).run();
   const join = fake.calls.at(-1).args;
   t.ok('開始行の返信から元のホストのチャンネル通話へ参加', join.action === 'join' && join.value.hostId === 'remote' && join.value.callId === live.callId);
+  await calls.threadEntry('remote', channel, 'parent', { notice: { ...notices[0], call: 'previous' } }).run();
+  const restart = fake.calls.at(-1).args;
+  t.ok('同じチャンネルの次の通話には入らず、古い開始投稿のスレッドで開始', restart.action === 'start' &&
+    restart.value.room.kind === 'thread' && restart.value.room.threadId === 'parent');
+  await calls.threadEntry('remote', channel, 'parent', { notice: notices[0], callEnd: notices[1] }).run();
+  t.ok('終了が先に届けば部屋一覧が更新される前でもスレッドで開始', fake.calls.at(-1).args.value.room.kind === 'thread');
   await calls.entry('local', thread).run();
   t.ok('既存のスレッドからはその部屋だけに参加', fake.calls.at(-1).args.value.callId === 'thread-call');
   const personal = calls.personal('local', dm, [{ id: 'parent', at: 1 }]);

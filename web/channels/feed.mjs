@@ -143,6 +143,7 @@ export function createFeed(host) {
     const row = calls?.describe(S.hostId, post);
     if (row && post.notice?.room?.kind === 'channel') {
       row.call.reply = () => host.openThread(S.id, post.id);
+      row.call.lastAt = S.summaries[post.id]?.lastAt;
       row.call.replies = S.summaries[post.id]?.count ?? 0;
     }
     return row;
@@ -383,7 +384,16 @@ export function createFeed(host) {
     if (p && node && callRow(p)) return paintAll();
     if (p && node) fillPost(node, p, ctx);
   }
-  const repaintAll = () => { for (const id of postEls.keys()) repaint(id); };
+  function repaintAll() {
+    let redraw = false;
+    for (const [id, node] of postEls) {
+      const post = S.index.get(id);
+      if (!post) continue;
+      if (callRow(post)) redraw = true;
+      else fillPost(node, post, ctx);
+    }
+    if (redraw) paintAll();
+  }
 
   function addPost(p) {
     S.posts.push(p);
@@ -1320,6 +1330,7 @@ export function createFeed(host) {
       S.id = view.id;
       S.hostId = hostId;
       S.viewThread = view.threadId ?? null;
+      if (!S.viewThread) calls?.placeStrip(top);
       viewPref = readChannelView();   // ほかの窓で替えた表示は、次にチャンネルを開いたときに当てる
       composer.setDraftKey(feedDraftKey(view.id));   // 書きかけはチャンネルごと（別のチャンネルへ移っても残り、戻ると出る）
       root.hidden = false;
@@ -1338,6 +1349,7 @@ export function createFeed(host) {
     },
     hide() {
       root.hidden = true;
+      calls?.placeStrip();
       composer.nextActions.refresh();
       clearHead();
       if (emptyNote) emptyNote.hidden = false;

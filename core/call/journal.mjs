@@ -50,7 +50,7 @@ export function createCallJournal({ db, writeNotice, policy, t, canRead, channel
 
   async function start(s) {
     const { room, startedAt, callId } = s;
-    const notice = Notice.parse({ kind: 'callStarted', call: callId, room, startedAt });
+    const notice = Notice.parse({ kind: 'callStarted', call: callId, room, startedAt, ...(s.by && { by: s.by }) });
     if (!s.startId) {
       const { id } = await writeNotice({ channelId: room.channelId, threadId: room.threadId ?? null,
         notice, text: callNoticeText(notice, t) });
@@ -76,12 +76,12 @@ export function createCallJournal({ db, writeNotice, policy, t, canRead, channel
   }
 
   return {
-    begin({ room, callId, startedAt, workspaceId }) {
+    begin({ room, callId, startedAt, workspaceId, by }) {
       return serial(callId, async () => {
-        Notice.parse({ kind: 'callStarted', call: callId, room, startedAt });
+        Notice.parse({ kind: 'callStarted', call: callId, room, startedAt, by });
         let s = get(callId);
         if (!s) {
-          s = { room, callId, startedAt, workspaceId, people: [], guests: [], size: 0,
+          s = { room, callId, startedAt, workspaceId, by, people: [], guests: [], size: 0,
             keep: (await policy(workspaceId)).keep, status: 'starting' };
           table.save([put(s)]);
         }

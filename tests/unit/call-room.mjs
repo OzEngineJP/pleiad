@@ -247,7 +247,7 @@ async function testRoomsV2(t) {
   const actor = n => ({ authenticated: true, owner: n === 0, connId: 'device-' + n,
     workspaceId: null, uid: n === 0 ? null : String(n) });
   const owner = actor(0);
-  const member = actor(1);
+  const member = { ...actor(1), name: 'Member', avatarVersion: 3 };
   let fail = false;
   let interrupt = false;
   let guest = true;
@@ -284,6 +284,9 @@ async function testRoomsV2(t) {
     await denied(join(owner), 'CALL_NOT_MEMBER') && !changes('start').length && !clock.pending);
   interrupt = false;
   const [a, b, c, d] = await Promise.all([join(owner), join(member), join(actor(2), thread('a')), join(actor(3), thread('b'))]);
+  const active = (await list(owner)).find(r => r.callId === a.callId);
+  t.ok('部屋の参加者に人数と同じだけ顔の情報がある', active.count === 2 && active.people.length === active.count &&
+    active.people.some(p => p.uid === member.uid && p.name === member.name && p.avatarVersion === member.avatarVersion));
   const ref = { version: 2, channelId, room, callId: a.callId };
   const share = { ...ref, media: { ...media, screen: true } };
   const signal = { ...fixtures.requests['call.signal'], ...ref };

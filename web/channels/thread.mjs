@@ -866,7 +866,7 @@ export function createThread(host) {
   function paintHead() {
     // 一時チャットの頭は # を付けない（チャンネルの名前ではなく置き場の名前）
     const home = Boolean(S.channel?.home);
-    head.setCrumb({ call: calls?.entry(host.viewHostId?.(), callRoom()), channel: home ? t('channels:side.home') : S.channel?.name ?? '', home });
+    head.setCrumb({ call: calls?.threadEntry(host.viewHostId?.(), S.channel, S.threadId, S.posts[0]), channel: home ? t('channels:side.home') : S.channel?.name ?? '', home });
     // 人が付けた題があればそれを、無ければサーバーが作った自動の題を出す（どちらも無ければ欄に「無題」が薄く出る）
     const current = S.ready && S.threadId ? S.threadId : null;
     if (head.store.getState().current !== current) head.store.setState({ current });
@@ -1078,7 +1078,8 @@ export function createThread(host) {
   // システムの行。使用量の上限の知らせ（Post.notice）は、値（エージェント・モデル）をロゴつきの太字にする。
   // 切り替えた知らせはチャットの設定の跡と同じ形（小さい字・時刻は右端）。止めた知らせは今までどおりの行
   const describeSystem = (p) => {
-    const call = calls?.describe(host.viewHostId?.(), p);
+    // スレッド内では終了の行が別にあるので、親は開始として読む。
+    const call = calls?.describe(host.viewHostId?.(), p.callEnd ? { ...p, callEnd: undefined } : p);
     if (call) return call;
     if (p.author?.kind !== 'system') return undefined;
     const row = { text: p.text ?? '', time: p.state === 'stopped' ? whenText(p.at) : undefined };
@@ -1139,11 +1140,15 @@ export function createThread(host) {
     rdiv.textContent = n ? t('channels:thread.replies', { count: n }) : running ? '' : t('channels:thread.noReplies');
   }
 
+  function paintReplies() {
+    const replies = shownReplies();
+    replyPosts.show({ posts: calls?.personal(host.viewHostId?.(), callRoom(), replies, S.threadId) ?? replies });
+  }
+
   function paintAll() {
     const first = S.posts[0];
     firstPost.show({ posts: first ? [first] : [] });
-    const replies = shownReplies();
-    replyPosts.show({ posts: calls?.personal(host.viewHostId?.(), callRoom(), replies, first?.id) ?? replies });
+    paintReplies();
     older.hidden = !S.nextBefore;
     paintRdiv();
     paintDelegates();
@@ -1152,7 +1157,7 @@ export function createThread(host) {
   function addPost(p) {
     S.posts.push(p);
     S.index.set(p.id, p);
-    replyPosts.show({ posts: shownReplies() });
+    paintReplies();
     postElement(p.id)?.classList.add('enter');
     paintRdiv();
     paintDelegates();
@@ -2008,6 +2013,7 @@ export function createThread(host) {
       if (view?.kind !== 'channel') { if (S.threadId) close(); return; }
       if (S.threadId && (view.id !== S.channelId || !view.threadId)) close();
       S.channelId = view.id;
+      if (view.threadId) calls?.placeStrip(head.el);
       if (watching()) flushStaleTodo();
       void composer.nextActions.load();
     },

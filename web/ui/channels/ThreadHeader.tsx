@@ -1,5 +1,6 @@
 import { useCallback, useState, useSyncExternalStore } from 'react';
 import type { createUiStore } from '../data/ui-store.mjs';
+import { CallEntry, type Entry } from './ConversationCall';
 import { Button } from '../components/Button';
 import { MENU_PATH } from '../../icons.mjs';
 import { ConversationTitle, type TitleActions, type TitleIds, type TitleTranslations } from '../history/ConversationTitle';
@@ -12,7 +13,6 @@ export const THREAD_IDS: TitleIds & { header: HeaderIds } = {
   header: { todo: 'thTodoEntry', toc: 'thTocEntry', browser: 'thBrowserEntry', more: 'thMore' },
 };
 
-import { CallEntry, type Entry } from './ConversationCall';
 export type ThreadCrumb = { call?: Entry | null; channel: string; home: boolean };
 
 export interface ThreadHeaderTranslations extends TitleTranslations, HeaderTranslations {

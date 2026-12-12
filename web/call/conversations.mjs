@@ -1,4 +1,6 @@
-// 部屋の住所と投稿先は別。チャンネルの開始行の返信でも、参加するのは元の部屋。
+export const callMinutes = (start, end) => Math.max(0, Math.floor((end - start) / 60000));
+
+// 開始投稿への不在着信は終了後も元の部屋に紐づく。頭の参加先は threadEntry で通話ごとに選ぶ。
 export function conversationRoom(channel, threadId, first) {
   if (!channel || channel.archivedAt || channel.home) return null;
   const channelId = channel.id;
@@ -23,7 +25,9 @@ export function createConversationCalls(host, options, ui) {
   let hidden = false;
   let view;
   let disposed = false;
-  const card = ui.card(host.side?.callCardHost?.(), host.side?.callStripHost?.());
+  const strip = host.side?.callStripHost?.();
+  const header = strip?.previousElementSibling;
+  const card = ui.card(host.side?.callCardHost?.(), strip);
   const paintCard = () => card(hidden ? view : null, controller.dispatch);
   const controller = (options.createController ?? ui.createController)(host, {
     // 入室の返りにある投稿先を使う。画面で今開いている会話は別のホストかもしれない。
@@ -114,6 +118,14 @@ export function createConversationCalls(host, options, ui) {
   reconnect();
   return {
     controller, entry, contract: ui.contract,
+    placeStrip(after = header) { if (strip && after) after.after(strip); },
+    threadEntry(hostId, channel, threadId, first) {
+      const room = conversationRoom(channel, threadId, first);
+      const current = entry(hostId, room);
+      if (room?.kind !== 'channel' || !threadId || current?.update) return current;
+      if (!first?.callEnd && current?.live && current.live.callId === first?.notice?.call) return current;
+      return entry(hostId, { kind: 'thread', channelId: room.channelId, threadId });
+    },
     selfName: at => options.self?.(at)?.name ?? '',
     show: address => { if (address?.kind === 'channel' && !rooms.has(canonical(address.hostId))) refresh(address.hostId); },
     reconnected: reconnect,
@@ -149,7 +161,7 @@ export function createConversationCalls(host, options, ui) {
       const notice = post.callEnd ?? post.notice;
       if (notice?.kind === 'callEnded' && notice.startId) {
         const page = notice.keep && host.callPages.saved(notice.call, at);
-        return { text: '', call: { end: notice, run: page?.open } };
+        return { text: '', call: { start: post.callEnd ? post.notice : undefined, end: notice, run: page?.open } };
       }
       if (notice?.kind !== 'callStarted') return;
       const action = entry(at, notice.room);

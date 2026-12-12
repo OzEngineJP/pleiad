@@ -2290,7 +2290,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     },
     /** 脇の下の通話の札の置き場（#callCardHost） */
     callCardHost: () => $("callCardHost"),
-    callStripHost: () => $("channelsView")?.parentElement,
+    callStripHost: () => $("callStrip"),
     /** 脇の面（'chats' = チャット、'channels' = bot。web/channels/side-tabs.mjs が切り替えのたびに渡す） */
     setFace(next, { repaint } = {}) {
       if (next === face) return;
