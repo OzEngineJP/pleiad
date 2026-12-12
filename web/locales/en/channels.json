@@ -512,8 +512,6 @@
     },
     "voice": {
       "transcribing": "Transcribing",
-      "noKey": "Transcription isn't set up. Add an OpenRouter key in Settings › Voice, or sign in to Plus",
-      "credit": "No transcription credit left. Check your OpenRouter balance or your Plus allowance",
       "failed": "Couldn't start transcription. Voices still reach the call",
       "limit": {
         "call": "The bot reached its speaking limit for this call. Transcription continues",
@@ -584,7 +582,6 @@
         "none": "No bots can join this call",
         "reason": {
           "noVoice": "Bot voice isn’t available on this host",
-          "credit": "No Plus credit left",
           "daily": "Today’s bot voice limit is reached",
           "call": "This call’s bot voice limit is reached"
         },

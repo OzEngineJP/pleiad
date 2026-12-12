@@ -1,3 +1,4 @@
+import { createLocalTts, createTtsClient } from '../../core/voice/tts.mjs';
 // 通話 1 本の状態（core/voice/session.mjs）。偽の聞き取り・読み上げ・時計で、プロトコルの一巡と限度・ミュート・止める・遅延の内訳・キーを出さないことを確かめる。
 import { BINARY_AUDIO, createVoiceSession } from '../../core/voice/session.mjs';
 import { normalizeVoiceSettings } from '../../core/voice/settings.mjs';
@@ -11,7 +12,7 @@ const PHRASES = { code: 'コードは画面に出しました', table: '表は�
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, ms = 3000) { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await sleep(5); } return fn(); }
 
-function harness({ settings = {}, today = 0, withKey = true, clients = true, idleEndMs, tickMs = 10, sttFail = null } = {}) {
+function harness({ generate, settings = {}, today = 0, withKey = true, clients = true, idleEndMs, tickMs = 10, sttFail = null } = {}) {
   const sent = [], binary = [], logs = [], usageAdds = [];
   let closed = 0, clock = 1_000_000, n = 0;
   const usage = { add: async (d) => { usageAdds.push(d); }, flush: async () => {}, today: async () => ({ callSeconds: today, ttsChars: 0 }) };
@@ -26,7 +27,7 @@ function harness({ settings = {}, today = 0, withKey = true, clients = true, idl
   const session = createVoiceSession({
     send: (o) => sent.push(o), sendBinary: (b) => binary.push(b), close: () => { closed++; },
     log: (line, fields) => logs.push([line, fields]), now: () => clock, tickMs, ...(idleEndMs ? { idleEndMs } : {}),
-    clients: clients ? { stt, tts } : {},
+    clients: clients ? { stt, ...(generate ? { generate } : { tts }) } : {},
     onTarget: (x) => target.push(x),
     hello: async () => ({ settings: normalizeVoiceSettings(settings), config: withKey ? { baseUrl: 'http://x', apiKey: KEY } : null, uiLang: 'ja', phrases: PHRASES, usage, todayCallSeconds: today }),
   });
@@ -38,18 +39,36 @@ function harness({ settings = {}, today = 0, withKey = true, clients = true, idl
 const types = (h) => h.sent.map((m) => m.t);
 
 export default async function (t) {
+  {
+    let opened = 0, spoken = 0, release;
+    const generate = createLocalTts({ dir: '.', open: async () => {
+      opened++;
+      await new Promise(resolve => { release = resolve; });
+      return { generateAsync: async () => { spoken++; return { samples: new Float32Array(4410).fill(0.2), sampleRate: 44100 }; } };
+    } });
+    const h = harness({ generate });
+    await h.hello();
+    t.ok('通話開始だけで初期化し、読み込み中でも ready を返す', opened === 1 && spoken === 0 && types(h).includes('ready'));
+    const client = createTtsClient({ config: { generate } });
+    const first = client.synthesize('一文目', { onChunk() {} });
+    release();
+    await first;
+    await client.synthesize('二文目', { onChunk() {} });
+    t.ok('先に用意したモデルを続く文でも共有する', opened === 1 && spoken === 2);
+    h.session.close();
+  }
   // ---- 開始と限度
   {
     const h = harness({ withKey: false, clients: false });
     await h.hello();
-    t.ok('hello: キーが無ければ no-key（致命）で閉じる。何も送らない', h.sent[0]?.t === 'error' && h.sent[0].code === 'no-key' && h.sent[0].fatal === true && h.closed === 1);
+    t.ok('hello: 聞き取りの部品が無ければ start（致命）で閉じる。何も送らない', h.sent[0]?.t === 'error' && h.sent[0].code === 'start' && h.sent[0].fatal === true && h.closed === 1);
     const d = harness({ today: 120 * 60 });
     await d.hello();
     t.ok('hello: 今日の通話の上限（既定 120 分）に達していれば daily-limit で始めない', d.sent[0]?.code === 'daily-limit' && d.closed === 1);
     const ok = harness({ today: 30 });
     await ok.hello({ kind: 'chat', sessionId: 's_1' });
     const ready = ok.sent[0];
-    t.ok('hello: 準備ができたら ready（モデル・再生のレート 24000・上限・今日の使用）を返す。見る先を覚える', ready?.t === 'ready' && ready.rate === 24000 && ready.sttModel === 'cohere-transcribe-2-nano-int4' && ready.ttsModel === 'qwen/qwen3-tts-1.7b'
+    t.ok('hello: 準備ができたら ready（モデル・再生のレート 24000・上限・今日の使用）を返す。見る先を覚える', ready?.t === 'ready' && ready.rate === 24000 && ready.sttModel === 'cohere-transcribe-2-nano-int4' && ready.ttsModel === 'supertone/supertonic-3'
       && ready.limits.callMinutes === 30 && ready.limits.dailyMinutes === 120 && ready.limits.usedTodaySeconds === 30 && ok.session.target?.kind === 'chat' && ok.session.target.sessionId === 's_1' && ok.session.active);
     const old = harness();
     await old.hello({ kind: 'thread', channelId: 'c_1', threadId: 'p_1' });
@@ -120,7 +139,7 @@ export default async function (t) {
     t.ok('遅延の内訳: 確定 → 最初の文字 → 最初の文が閉じる → 最初の音（lat とログ voice.latency）', lat && Number.isFinite(lat.finalToFirstAudioMs) && lat.speechEndToFinalMs >= 0 && lat.finalToFirstTextMs >= 0 && lat.sentenceToFirstAudioMs >= 0
       && h.logs.some(([l, f]) => l === 'voice.latency' && f.finalToFirstAudioMs === lat.finalToFirstAudioMs), JSON.stringify(lat));
     t.ok('遅延: クライアントが測った「確定 → 最初の音」を受けて voice.latency_client に残す', (await h.msg('lat', { sinceFinalMs: 612.4 }), h.logs.some(([l, f]) => l === 'voice.latency_client' && f.finalToSoundMs === 612)));
-    t.ok('読み上げた分（字数）と通話の長さは台帳へ足す', h.usageAdds.some((d) => d.ttsChars > 0));
+    t.ok('手元の読み上げは字数を計上しない', !h.usageAdds.some((d) => d.ttsChars > 0));
 
     // 読む文が無いターン
     const quiet = harness();

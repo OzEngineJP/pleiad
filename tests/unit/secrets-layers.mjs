@@ -90,7 +90,7 @@ export default async function (t) {
     const first = wireKeys();
     await first.init();
     const { id: keyId } = await first.add({ provider: 'openrouter', label: 'OpenRouter', key: KEY });
-    await first.setUse('voice', keyId);   // 人が通話の使い先を選んだ印（voicePicked）が台帳に付く
+    await first.setUse('judge:routing', keyId);
     // 後の版が足す台帳の印を、知らない欄として置いておく。秘密情報の操作のあとも、選んだ印と一緒に残ることを見る
     const apiFile = path.join(dataDir, 'api-keys.json');
     const apiLedger = JSON.parse(await fs.readFile(apiFile, 'utf8'));
@@ -113,7 +113,7 @@ export default async function (t) {
     const keyRow = first0.rows.find(r => r.id === keyId);
     t.ok('API キーは一覧の行（kind: apiKey・layer: host）に、名前・提供元・使い先（uses）と一緒に並ぶ',
       keyRow?.kind === 'apiKey' && keyRow.layer === 'host' && keyRow.label === 'OpenRouter' && keyRow.provider === 'openrouter'
-      && keyRow.uses.some(u => u.kind === 'voice'), JSON.stringify(keyRow));
+      && keyRow.uses.some(u => u.kind === 'judge'), JSON.stringify(keyRow));
     t.ok('一覧の行に API キーの値は無い', !('value' in (keyRow ?? {})) && !leakIn(JSON.stringify(first0)));
     await store.setKeyUse(keyId, { env: { name: 'OPENROUTER_API_KEY', scope: 'all' }, note: 'シェル用' });
     const keyEnv = await store.envFor(proj);
@@ -374,10 +374,10 @@ export default async function (t) {
       JSON.stringify(Object.keys(hostLedger).sort()) === JSON.stringify(['items', 'keyUses', 'version']) && hostLedger.items.every(i => !('layer' in i))
       && hostLedger.keyUses[keyId]?.env?.name === 'OPENROUTER_API_KEY');
     t.ok('API キーの台帳（api-keys.json）は秘密情報の操作のあともバイト列ごと同じ（通話の使い先を選んだ印・知らない印も残る）', (await fs.readFile(apiFile)).equals(apiBytes)
-      && JSON.parse(apiBytes.toString('utf8')).voicePicked === true && JSON.parse(apiBytes.toString('utf8')).laterMark?.from === 'later-version');
+      && JSON.parse(apiBytes.toString('utf8')).laterMark?.from === 'later-version');
     t.ok('API キーの値・名前・使い先はそのまま（通話の使い先が選ばれているので、Plus の既定は入れない）',
       (await apiKeys.keyValue(keyId)) === KEY && (await apiKeys.list()).keys.find(k => k.id === keyId)?.label === 'OpenRouter'
-      && (await apiKeys.usesState()).voice === keyId && (await apiKeys.plusSignedIn()) === false);
+      && (await apiKeys.usesState())['judge:routing'] === keyId && (await apiKeys.plusSignedIn()) === false);
     const valueKeys = Object.keys(JSON.parse(await fs.readFile(path.join(dataDir, 'secret-values.json'), 'utf8')).entries);
     t.ok('値の置き場の名前は item:（この PC）と account:（アカウント）だけ。前の版は account: を読まない',
       valueKeys.every(k => k.startsWith('item:') || k.startsWith('account:')) && valueKeys.some(k => k.startsWith('account:')));

@@ -181,7 +181,7 @@ export default async function (t) {
       flushSync(() => source.event({ type: 'apiKeysChanged', autoPlus: true }));
       const notice = panel.querySelector('.mp-card');
       t.ok('案内: 本文が出て、文字の「閉じる」ボタンではなくアイコンのボタン',
-        notice && notice.textContent.includes('委譲先の自動選択と音声通話に Pleiad Plus を使います')
+        notice && notice.textContent.includes('委譲先の自動選択に Pleiad Plus を使います')
         && notice.querySelector('button[aria-label="閉じる"] svg') !== null
         && !buttonTexts(panel).includes('閉じる'));
       flushSync(() => notice.querySelector('button[aria-label="閉じる"]').click());

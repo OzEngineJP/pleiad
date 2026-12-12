@@ -442,7 +442,7 @@ export default async function (t) {
         sys: () => {},
       });
       try {
-        const hostWide = ['prefs', 'remoteStatus', 'remotePairing', 'plusStatus', 'usageChanged', 'apiKeysChanged', 'settingsChanged', 'voiceChanged', 'mcpAuth', 'claudeLogin', 'inbox'];
+        const hostWide = ['prefs', 'remoteStatus', 'remotePairing', 'plusStatus', 'usageChanged', 'apiKeysChanged', 'settingsChanged', 'mcpAuth', 'claudeLogin', 'inbox'];
         for (const type of hostWide) onRemoteHostMessage('pc-b', { kind: 'event', event: { type, locale: 'en', model: 'x' } });
         t.ok('ほかのホストの会話 ID の無いイベント（prefs・remotePairing・plusStatus・usageChanged ほか）は手元の onEvent へ渡さない', seen.length === 0, JSON.stringify(seen));
         t.ok('渡さなくても、出所の記録（recordEvent）は全部のイベントで取る', recorded.length === hostWide.length);

@@ -1,6 +1,6 @@
 // 仮想のキー「Pleiad Plus」と OpenRouter のキーを 1 つだけ選ぶラジオの行。
-// 設定 › 委譲「委譲先の自動選択に使うキー」と設定 › 通話のキーが同じ形を使う。行の形は設定 › リモートの選択肢（.rm-opts/.rm-row.rm-opt）。
-// 状態はサーバーの delegationRouting・voice.status の plus（core/server.mjs の plusKeyInfo）をそのまま描くだけ。
+// 設定 › 委譲「委譲先の自動選択に使うキー」とコンピューター操作のキーが同じ形を使う。行の形は設定 › リモートの選択肢（.rm-opts/.rm-row.rm-opt）。
+// 状態はサーバーの delegationRouting の plus（core/server.mjs の plusKeyInfo）をそのまま描くだけ。
 import { el } from './dom.mjs';
 import { t, lang } from './i18n.mjs';
 /** 「{date} に戻ります」の date（resetAt を画面の言語の日付に。例 11月1日・Nov 1） */
@@ -61,7 +61,7 @@ export const plusRowVisible = info => info && info.available !== false && info.s
 /**
  * Pleiad Plus の行。利用状態に応じて表示と選択可否を切り替える。
  * @param {object} o
- * @param {object} o.info      delegationRouting・voice.status の plus（{ state, available, signedIn, status, email, reachable, limitReached, resetAt }）
+ * @param {object} o.info      delegationRouting の plus（{ state, available, signedIn, status, email, reachable, limitReached, resetAt }）
  * @param {boolean} o.checked
  * @param {( ) => void} o.onChoose  この行を選ぶ（選べないときは来ない）
  * @param {() => void} o.onLogin   ログインを始める

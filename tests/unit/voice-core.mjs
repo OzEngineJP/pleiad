@@ -141,27 +141,27 @@ export default async function (t) {
     let rejected = null;
     try { normalizeVoiceSettings({ sttModel: 'old/model' }, { strict: true }); } catch (error) { rejected = error; }
     t.ok('設定の書き込み: 廃止した欄・知らない欄は断る', rejected instanceof VoiceSettingsError && rejected.code === 'invalid');
-    t.ok('設定: 既定は全部の欄がそろい、読み直しても変わらない', JSON.stringify(normalizeVoiceSettings(undefined)) === JSON.stringify(DEFAULTS) && JSON.stringify(normalizeVoiceSettings(DEFAULTS)) === JSON.stringify(DEFAULTS) && DEFAULTS.ttsModel === 'qwen/qwen3-tts-1.7b' && DEFAULTS.ttsVoice === 'ono_anna');
+    t.ok('設定: 既定は全部の欄がそろい、読み直しても変わらない', JSON.stringify(normalizeVoiceSettings(undefined)) === JSON.stringify(DEFAULTS) && JSON.stringify(normalizeVoiceSettings(DEFAULTS)) === JSON.stringify(DEFAULTS) && DEFAULTS.ttsModel === 'supertone/supertonic-3' && DEFAULTS.ttsVoice === 'M2');
     t.ok('設定: 読むときは不正な欄を既定に戻し、正しい欄は残す。前の版の廃止した欄は読み捨てる', (() => {
-      const s = normalizeVoiceSettings({ ttsModel: 'bad model', ttsVoice: 'vivian', language: 'Japanese', maxCallMinutes: -3, turnHold: 'long', bargeIn: false, echoCancellation: false, ackPhrase: false, narration: false, sounds: 'all' });
-      return s.ttsModel === DEFAULTS.ttsModel && s.ttsVoice === 'vivian' && s.language === DEFAULTS.language && !('maxCallMinutes' in s) && !('turnHold' in s) && !('bargeIn' in s) && !('echoCancellation' in s) && !('ackPhrase' in s) && !('narration' in s) && !('sounds' in s);
+      const s = normalizeVoiceSettings({ ttsModel: 'bad model', ttsVoice: 'F1', language: 'Japanese', maxCallMinutes: -3, turnHold: 'long', bargeIn: false, echoCancellation: false, ackPhrase: false, narration: false, sounds: 'all' });
+      return s.ttsModel === DEFAULTS.ttsModel && s.ttsVoice === 'F1' && s.language === DEFAULTS.language && !('maxCallMinutes' in s) && !('turnHold' in s) && !('bargeIn' in s) && !('echoCancellation' in s) && !('ackPhrase' in s) && !('narration' in s) && !('sounds' in s);
     })());
-    t.ok('設定: 保存された grok-voice-tts-1.0・gemini-3.8-flash-tts（ZDR で使えない）は、読むときも書くときも既定のモデルと声へ移す', ['x-ai/grok-voice-tts-1.0:eve', 'google/gemini-3.8-flash-tts:Kore'].every((mv) => {
+    t.ok('設定: 保存された grok-voice-tts-1.0・gemini-3.8-flash-tts（ZDR で使えない）は、読むときも書くときも既定のモデルと声へ移す', ['qwen/qwen3-tts-1.7b:ono_anna', 'x-ai/grok-voice-tts-1.0:eve', 'google/gemini-3.8-flash-tts:Kore'].every((mv) => {
       const [ttsModel, ttsVoice] = [mv.slice(0, mv.lastIndexOf(':')), mv.slice(mv.lastIndexOf(':') + 1)];
       const saved = { ...DEFAULTS, ttsModel, ttsVoice };
       const r = normalizeVoiceSettings(saved), w = normalizeVoiceSettings({ ...saved, language: 'en' }, { strict: true });
-      return r.ttsModel === 'qwen/qwen3-tts-1.7b' && r.ttsVoice === 'ono_anna' && w.ttsModel === r.ttsModel && w.ttsVoice === 'ono_anna' && w.language === 'en';
+      return r.ttsModel === 'supertone/supertonic-3' && r.ttsVoice === 'M2' && w.ttsModel === r.ttsModel && w.ttsVoice === 'M2' && w.language === 'en';
     }));
-    t.ok('設定: 声の名前が決まったモデルは、合わない声を既定の声にし、大文字小文字は直す。知らないモデルの声はそのまま', normalizeVoiceSettings({ ttsVoice: 'ara' }).ttsVoice === 'ono_anna'
-      && normalizeVoiceSettings({ ttsVoice: 'Vivian' }).ttsVoice === 'vivian' && normalizeVoiceSettings({ ttsModel: 'other/tts', ttsVoice: 'ara' }).ttsVoice === 'ara');
+    t.ok('設定: 声の名前が決まったモデルは、合わない声を既定の声にし、大文字小文字は直す。知らないモデルも既定へ戻す', normalizeVoiceSettings({ ttsVoice: 'ara' }).ttsVoice === 'M2'
+      && normalizeVoiceSettings({ ttsVoice: 'f1' }).ttsVoice === 'F1' && normalizeVoiceSettings({ ttsModel: 'other/tts', ttsVoice: 'ara' }).ttsVoice === 'M2');
     const bad = (value) => { try { normalizeVoiceSettings(value, { strict: true }); return null; } catch (e) { return e instanceof VoiceSettingsError ? e.message : String(e); } };
     t.ok('設定: 書くときは不正な欄・知らない欄・廃止した欄を断る', bad({ ttsModel: 'x' }) && bad({ maxCallMinutes: 30 }) && bad({ dailyLimitMinutes: 120 }) && bad({ surprise: 1 }) && bad({ language: 'Japanese' }) && bad({ echoCancellation: true }) && bad({ turnHold: 'standard' }) && bad({ bargeIn: true }) && bad({ sounds: 'off' }), `${bad({ maxCallMinutes: 30 })}`);
     {
       // 通話の設定の文言を直したときに、関係のない鍵（会話の中の目次・検索の題名）を書き換えていない
       const ui = async (lang) => JSON.parse(await fs.readFile(path.join(process.cwd(), 'web/locales', lang, 'ui.json'), 'utf8'));
       const [ja, en] = [await ui('ja'), await ui('en')];
-      t.ok('文言: 会話の中の目次・検索の題名（nav.toc.title）は「目次」「Contents」のまま。通話のキーの文言は別の鍵（apiKeys.voice.selectLabel）',
-        ja.nav.toc.title === '目次' && en.nav.toc.title === 'Contents' && ja.apiKeys.voice.selectLabel === '通話に使うキー' && en.apiKeys.voice.selectLabel === 'Key for voice calls');
+      t.ok('文言: 会話の中の目次・検索の題名（nav.toc.title）は「目次」「Contents」のまま。利用制限は日英とも Attachment A を示す',
+        ja.nav.toc.title === '目次' && en.nav.toc.title === 'Contents' && [ja, en].every(dict => dict.voice.settings.models.restrictions.includes('Attachment A')));
     }
     t.ok('言語: auto は画面の言語、指定はその言語（地域は落とす）', languageOf({ language: 'auto' }, 'en') === 'en' && languageOf({ language: 'auto' }, 'ja') === 'ja' && languageOf({ language: 'ja' }, 'en') === 'ja' && languageOf({ language: 'en-US' }, 'ja') === 'en');
     t.ok('設定: キーの欄は無い（秘密の置き場だけ）', !Object.keys(DEFAULTS).some((k) => /key|secret|token/i.test(k)));
@@ -177,8 +177,8 @@ export default async function (t) {
       await usage.add({ callSeconds: 61, ttsChars: 120, notesSeconds: 30, summaries: 1 });
       await usage.add({ callSeconds: 59, ttsChars: 80, sttSeconds: 30, bogus: 7 });
       const today = await usage.today();
-      t.ok('台帳: 通話の長さ・読み上げの字数・ノートの長さ・要約の回数を足す（聞き取りの秒数・未知の欄は無視）',
-        today.callSeconds === 120 && today.ttsChars === 200 && today.notesSeconds === 30 && today.summaries === 1 && !('sttSeconds' in today), JSON.stringify(today));
+      t.ok('台帳: 通話の長さ・ノートの長さ・要約の回数を足す（聞き取りの秒数・未知の欄は無視）',
+        today.callSeconds === 120 && !('ttsChars' in today) && today.notesSeconds === 30 && today.summaries === 1 && !('sttSeconds' in today), JSON.stringify(today));
       await usage.flush();
       const reopened = createVoiceUsage({ file, now: () => at });
       t.ok('台帳: 書いた分は開き直しても残る', (await reopened.today()).callSeconds === 120);
@@ -196,7 +196,7 @@ export default async function (t) {
       await ledger.add({ callSeconds: 61, ttsChars: 120 });
       await ledger.add({ callSeconds: 59, ttsChars: 80, notesSeconds: -5, bogus: 7 });
       const sum = await ledger.today();
-      t.ok('台帳: 負の値・未知の欄は無視して足す', sum.callSeconds === 120 && sum.ttsChars === 200 && sum.notesSeconds === 0 && !('bogus' in sum), JSON.stringify(sum));
+      t.ok('台帳: 負の値・未知の欄は無視して足す', sum.callSeconds === 120 && !('ttsChars' in sum) && sum.notesSeconds === 0 && !('bogus' in sum), JSON.stringify(sum));
       await ledger.flush();
       const written = JSON.parse(await fs.readFile(dayFile, 'utf8'));
       t.ok('台帳: 書き出しは日付ごと・形式番号つき', written.version === 1 && written.days['2026-10-06']?.callSeconds === 120);

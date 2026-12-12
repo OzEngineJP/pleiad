@@ -1,5 +1,5 @@
 // API キーの置き場（core/api-keys.mjs）。LLM は呼ばない。偽の OpenRouter・偽の互換 API とだけ話す。
-// 移行（同じ値は 1 件・違う値は別の件・通話と自動選択は登録済みの所だけ引き継ぐ・冪等・保留）・値を出さない・
+// 移行（同じ値は 1 件・違う値は別の件・自動選択は登録済みの所だけ引き継ぐ・冪等・保留）・値を出さない・
 // 差し替え/割り当て/削除が古い置き場にも書かれる・確認・接続先の keyRef を確かめる。
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -85,14 +85,14 @@ export default async function (t) {
       t.ok('同じ OpenRouter のキー 4 か所は 1 件になる（名前は OpenRouter・案内なし）', list.keys.length === 1 && list.keys[0].label === 'OpenRouter' && list.keys[0].provider === 'openrouter' && list.guide === null,
         JSON.stringify(list.keys.map(k => k.label)));
       const id = list.keys[0].id;
-      t.ok('通話と自動選択は、登録済みだったキーを選んだ状態で引き継ぐ', list.uses.voice === id && list.uses['judge:routing'] === id && !Object.hasOwn(list.uses, 'judge:cerebras'));
+      t.ok('自動選択は、登録済みだったキーを選んだ状態で引き継ぐ', !('voice' in list.uses) && list.uses['judge:routing'] === id && !Object.hasOwn(list.uses, 'judge:cerebras'));
       t.ok('wait_until の問いは古い置き場を持たないので、移行しても選ばれない（人が選ぶまで画面を送らない）', list.uses['computer:decider'] === null && await w.apiKeys.useKey('computer:decider') === null);
-      t.ok('使っている所に 2 つの接続先・通話・自動選択が並ぶ', list.keys[0].uses.filter(u => u.kind === 'endpoint').length === 2 && list.keys[0].uses.some(u => u.kind === 'voice') && list.keys[0].uses.some(u => u.kind === 'judge'));
+      t.ok('使っている所に 2 つの接続先・自動選択が並ぶ', list.keys[0].uses.filter(u => u.kind === 'endpoint').length === 2 && !list.keys[0].uses.some(u => u.kind === 'voice') && list.keys[0].uses.some(u => u.kind === 'judge'));
       t.ok('接続先は keyRef で持ち、値は持たない', (await w.eps.list()).endpoints.every(e => e.hasKey && e.keyRef === id) && !(await fs.readFile(path.join(d, 'compat-endpoints.json'), 'utf8')).includes(A));
       t.ok('値は api-key-secrets.json にあり、台帳にも一覧にも出ない', (await w.secrets.get('key:' + id))?.key === A
         && !(await fs.readFile(path.join(d, 'api-keys.json'), 'utf8')).includes(A) && !JSON.stringify(list).includes(A));
       t.ok('古い置き場は消さない', (await w.compat.get('compat-endpoint:' + EP1))?.key === A && (await w.voice.get('openrouter'))?.key === A && (await w.compat.get('delegation-routing:openrouter'))?.key === A);
-      t.ok('読む側: 通話・自動選択・接続先は API キーから読む', await w.apiKeys.useKey('voice') === A && await w.apiKeys.useKey('judge:routing') === A && await w.apiKeys.useKey('judge:cerebras') === null
+      t.ok('読む側: 自動選択・接続先は API キーから読む', await w.apiKeys.useKey('judge:routing') === A && await w.apiKeys.useKey('judge:cerebras') === null
         && (await w.eps.resolve(EP1, 'claude')).key === A);
       // 冪等: もう一度（別のインスタンス）。台帳は変わらない
       const before = await fs.readFile(path.join(d, 'api-keys.json'), 'utf8');
@@ -115,14 +115,13 @@ export default async function (t) {
       t.ok('Cerebras の自動選択のキーは取り込まず（古い置き場に残す）、選んでいたことは最初の OpenRouter のキーで自動選択へ引き継ぐ', !list.keys.some(k => k.provider === 'cerebras')
         && list.uses['judge:routing'] === firstOpenRouter && list.keys.find(k => k.id === firstOpenRouter).uses.some(u => u.kind === 'endpoint') && (await w.compat.get('delegation-routing:cerebras'))?.key === C);
       t.ok('案内が 1 回だけ出る（OpenRouter の 2 件）', list.guide?.provider === 'openrouter' && list.guide.keyIds.length === 2);
-      const call = list.uses.voice, endpoint = list.keys.find(k => k.id !== call && k.provider === 'openrouter').id;
-      t.ok('通話は通話のキー、接続先は接続先のキーのまま', list.keys.find(k => k.id === call).uses.some(u => u.kind === 'voice') && list.keys.find(k => k.id === endpoint).uses.some(u => u.kind === 'endpoint'));
+      const call = list.keys.find(k => !k.uses.length && k.provider === 'openrouter').id, endpoint = list.keys.find(k => k.id !== call && k.provider === 'openrouter').id;
+      t.ok('旧通話キーは未割り当て、接続先は接続先のキーのまま', list.keys.find(k => k.id === call).uses.length === 0 && list.keys.find(k => k.id === endpoint).uses.some(u => u.kind === 'endpoint'));
       // まとめる: 接続先のキーに残す
       const merged = await w.apiKeys.resolveGuide(endpoint);
       const after = await w.apiKeys.list();
       t.ok('まとめる: 残すキーだけになり、通話は残したキーへ切り替わる・案内は消える', merged.merged.length === 1 && after.keys.filter(k => k.provider === 'openrouter').length === 1
-        && after.uses.voice === endpoint && after.guide === null && after.keys.find(k => k.id === endpoint).label === 'OpenRouter');
-      t.ok('まとめた後の通話は残したキーの値で送る・古い置き場も同じ値にそろう', await w.apiKeys.useKey('voice') === A && (await w.voice.get('openrouter'))?.key === A);
+        && after.guide === null && after.keys.find(k => k.id === endpoint).label === 'OpenRouter');
       t.ok('案内は二度と出ない（もう一度答えても何も起きない）', (await w.apiKeys.resolveGuide(null)).merged.length === 0 && (await w.apiKeys.list()).guide === null);
       // このままにする
       const d2 = await fresh();
@@ -143,7 +142,7 @@ export default async function (t) {
       await seed(d, { endpoints: [EP(CB_EP, { name: 'Cerebras', preset: 'custom', baseUrl: 'https://api.cerebras.ai/v1', keyRef: 'key-0000000000c1' })] });
       const OR = 'key-0000000000a1', CB = 'key-0000000000c1';
       const ledger = JSON.stringify({ version: 1, migration: { done: true, at: '2026-10-01T00:00:00.000Z' }, keys: [{ id: CB, provider: 'cerebras', label: 'Cerebras' }, { id: OR, provider: 'openrouter', label: 'OpenRouter' }],
-        uses: { voice: OR, 'judge:jev': null, 'judge:cerebras': CB }, guide: null });
+        voicePicked: true, uses: { voice: OR, 'judge:jev': null, 'judge:cerebras': CB }, guide: null });
       await fs.writeFile(path.join(d, 'api-keys.json'), ledger);
       const w = wire(d);
       await w.secrets.set('key:' + OR, { key: A });
@@ -159,9 +158,9 @@ export default async function (t) {
         && await w.apiKeys.fits(CB, { preset: 'openrouter', baseUrl: 'https://openrouter.ai/api' }) === false && providerName('cerebras') === '');
       t.ok('そのキーを選んでいた接続先は、同じ id のまま同じ値で送れる', (await w.eps.rows())[0].keyRef === CB && (await w.eps.resolve(CB_EP, 'claude')).key === C);
       t.ok('起動だけでは台帳を書き直さない（同じデータを使う前の版の割り当てを消さない）', await fs.readFile(path.join(d, 'api-keys.json'), 'utf8') === ledger);
-      await w.apiKeys.setUse('voice', null);
+      await w.apiKeys.setUse('computer:decider', null);
       const saved = JSON.parse(await fs.readFile(path.join(d, 'api-keys.json'), 'utf8'));
-      t.ok('次に保存したときに、移した割り当てを書き、廃止した使い道を落とす', saved.uses['judge:routing'] === OR && !Object.hasOwn(saved.uses, 'judge:cerebras') && saved.keys.some(k => k.id === CB));
+      t.ok('次に保存したときに、移した割り当てを書き、廃止した使い道を落とす', !('voice' in saved.uses) && !('voicePicked' in saved) && saved.keys.some(k => k.id === OR) && saved.uses['judge:routing'] === OR && !Object.hasOwn(saved.uses, 'judge:cerebras') && saved.keys.some(k => k.id === CB));
       t.ok('次に保存したときに、cerebras のキーを custom で書く（名前・id は変えない）', saved.keys.find(k => k.id === CB)?.provider === 'custom' && saved.keys.find(k => k.id === CB)?.label === 'Cerebras');
       const d2 = await fresh();
       await seed(d2, {});
@@ -171,14 +170,14 @@ export default async function (t) {
       t.ok('OpenRouter のキーが無ければ自動選択は「使わない」のまま（Cerebras のキーは OpenRouter へ送らない）', (await w2.apiKeys.list()).uses['judge:routing'] === null && await w2.apiKeys.useKey('judge:routing') === null);
     }
 
-    // ---- 接続先にしかキーが無い人は、通話・自動選択は「使わない」のまま
+    // ---- 接続先にしかキーが無い人は、自動選択は「使わない」のまま
     {
       const d = await fresh();
       await seed(d, { endpoints: [EP(EP1)], endpointKeys: { [EP1]: A } });
       const w = wire(d);
       await w.apiKeys.init();
       const list = await w.apiKeys.list();
-      t.ok('接続先だけ: キー 1 件・通話と自動選択は使わない（送信を始めない）', list.keys.length === 1 && Object.values(list.uses).every(v => v === null)
+      t.ok('接続先だけ: キー 1 件・自動選択は使わない（送信を始めない）', list.keys.length === 1 && Object.values(list.uses).every(v => v === null)
         && await w.apiKeys.useKey('voice') === null && await w.apiKeys.hasUse('voice') === false);
     }
 
@@ -203,15 +202,14 @@ export default async function (t) {
       t.ok('SECRET_LOCKED の起動: 移行を保留し、何も書かない', list.migration.state === 'deferred' && list.migration.reason === 'locked' && !(await exists(path.join(d, 'api-keys.json'))) && !(await exists(path.join(d, 'api-key-secrets.json'))));
       t.ok('保留中: キーの一覧は空で、書く操作は断る（MIGRATION_PENDING）', list.keys.length === 0
         && (await rejects(() => w.apiKeys.add({ provider: 'openrouter', label: 'x', key: A })))?.code === 'MIGRATION_PENDING'
-        && (await rejects(() => w.apiKeys.setUse('voice', null)))?.code === 'MIGRATION_PENDING');
-      t.ok('保留中: 暗号化された古い通話のキーは読めない（暗号化できない起動なので null ではなく例外）', (await rejects(() => w.apiKeys.useKey('voice')))?.code === 'SECRET_LOCKED');
+        && (await rejects(() => w.apiKeys.setUse('judge:routing', null)))?.code === 'MIGRATION_PENDING');
       // 暗号化できる起動になったらやり直せる（同じ置き場）
       const unlocked = { status: async () => ({ encrypted: true, backend: 'fake' }), encrypt: async v => `enc:${v}`, decrypt: async v => v.replace(/^enc:/, '') };
       await fs.writeFile(path.join(d, 'voice-secrets.json'), JSON.stringify({ version: 1, entries: { openrouter: { enc: 'safeStorage', data: `enc:${JSON.stringify({ key: A })}`, at: 'x' } } }));
       const w2 = wire(d, { cipher: unlocked });
       await w2.apiKeys.init();
       const done = await w2.apiKeys.list();
-      t.ok('暗号化できる起動で開き直すと移行され、通話に引き継がれる', done.migration.state === 'done' && done.keys.length === 1 && done.uses.voice === done.keys[0].id && await w2.apiKeys.useKey('voice') === A);
+      t.ok('暗号化できる起動で開き直すと移行され、登録済みになる', done.migration.state === 'done' && done.keys.length === 1 && !('voice' in done.uses));
     }
     // ---- 保留: 暗号器が答えない・復号に失敗する（SECRET_LOCKED 以外の失敗も、キーを失わずに保留する）
     for (const [label, cipher] of [
@@ -234,7 +232,7 @@ export default async function (t) {
       await fs.writeFile(path.join(d, 'compat-endpoint-secrets.json'), JSON.stringify({ version: 1, entries: { ['compat-endpoint:' + EP1]: { enc: 'plain', data: JSON.stringify({ key: A }), at: 'x' } } }));
       await again.apiKeys.init();
       const done = await again.apiKeys.list();
-      t.ok(`${label}: 読めるようになった起動で、同じ置き場から移行できる`, done.migration.state === 'done' && done.keys.length === 1 && done.uses.voice === done.keys[0].id);
+      t.ok(`${label}: 読めるようになった起動で、同じ置き場から移行できる`, done.migration.state === 'done' && done.keys.length === 1 && !('voice' in done.uses));
     }
     // 保留中の読み取りは古い置き場（平文なら読める）
     {
@@ -245,7 +243,7 @@ export default async function (t) {
       await w.apiKeys.init();
       const list = await w.apiKeys.list();
       t.ok('壊れた台帳: 上書きせず保留し、古い置き場を読み続ける', list.migration.reason === 'broken' && await fs.readFile(path.join(d, 'api-keys.json'), 'utf8') === '{ broken'
-        && await w.apiKeys.useKey('voice') === A && await w.apiKeys.hasUse('voice') === true && await w.apiKeys.hasUse('judge:routing') === false);
+        && await w.apiKeys.hasUse('judge:routing') === false);
       t.ok('保留中: 接続先は古い置き場のキーで確認・送信できる（keyRef は使わない）', await w.eps.list().then(l => l.endpoints.every(e => e.keyRef === null)));
     }
     // 古い置き場が壊れている: その置き場は飛ばして続ける（消さない）
@@ -262,23 +260,21 @@ export default async function (t) {
     {
       const d = await fresh();
       await seed(d, { endpoints: [EP(EP1)] });
-      const w = wire(d, { env: { PLEIAD_VOICE_API: fake.url } });
+      const w = wire(d, { env: { PLEIAD_OPENROUTER_API: fake.url } });
       await w.apiKeys.init();
       t.ok('形の悪いキーは断る', (await rejects(() => w.apiKeys.add({ provider: 'openrouter', label: 'x', key: 'has space' })))?.code === 'INVALID_KEY');
       const { id } = await w.apiKeys.add({ provider: 'openrouter', label: '  仕事用  ', key: A });
       let list = await w.apiKeys.list();
-      t.ok('登録しただけでは何にも使わない（通話・自動選択・接続先は選ばれない）', list.keys.length === 1 && list.keys[0].label === '仕事用' && list.keys[0].uses.length === 0 && Object.values(list.uses).every(v => v === null)
+      t.ok('登録しただけでは何にも使わない（自動選択・接続先は選ばれない）', list.keys.length === 1 && list.keys[0].label === '仕事用' && list.keys[0].uses.length === 0 && Object.values(list.uses).every(v => v === null)
         && await w.apiKeys.useKey('voice') === null && !(await exists(path.join(d, 'voice-secrets.json'))));
       t.ok('登録しただけでは古い置き場にも書かない（使うキーを選ぶまで古い版も送らない）', !(await w.voice.keys('openrouter')).length && !(await w.compat.keys('delegation-routing:')).length);
       const other = (await w.apiKeys.add({ provider: 'custom', label: 'Cerebras', key: C })).id;
       t.ok('プロバイダーの違うキーは割り当てられない（自動選択は OpenRouter）・廃止した判定の使い道は知らない使い道', (await rejects(() => w.apiKeys.setUse('judge:routing', other)))?.code === 'PROVIDER_MISMATCH'
         && (await rejects(() => w.apiKeys.setUse('judge:cerebras', id)))?.code === 'UNKNOWN_USE' && (await rejects(() => w.apiKeys.setUse('judge:jev', id)))?.code === 'UNKNOWN_USE'
         && (await rejects(() => w.apiKeys.setUse('computer:decider', 'key-000000000000')))?.code === 'NOT_FOUND'
-        && (await rejects(() => w.apiKeys.setUse('nope', id)))?.code === 'UNKNOWN_USE' && (await rejects(() => w.apiKeys.setUse('voice', 'key-000000000000')))?.code === 'NOT_FOUND');
+        && (await rejects(() => w.apiKeys.setUse('nope', id)))?.code === 'UNKNOWN_USE' && (await rejects(() => w.apiKeys.setUse('computer:decider', 'key-000000000000')))?.code === 'NOT_FOUND');
       await w.apiKeys.remove(other);
       w.events.length = 0;
-      await w.apiKeys.setUse('voice', id);
-      t.ok('選んだときから使う: 通話が値を読め、古い置き場にも同じ値が書かれ、変更が配られる', await w.apiKeys.useKey('voice') === A && (await w.voice.get('openrouter'))?.key === A && w.events.some(e => e.uses?.includes('voice')));
       await w.apiKeys.setUse('judge:routing', id);
       t.ok('自動選択も同じキーを選べて、古い置き場の delegation-routing:openrouter にも書かれる', await w.apiKeys.useKey('judge:routing') === A && (await w.compat.get('delegation-routing:openrouter'))?.key === A);
       const legacyBefore = [...await w.voice.keys(''), ...await w.compat.keys('')].sort().join();
@@ -290,25 +286,23 @@ export default async function (t) {
       t.ok('wait_until の問いは古い置き場に書かない（後から足した割り当て）', [...await w.voice.keys(''), ...await w.compat.keys('')].sort().join() === legacyBefore);
       // 差し替え
       await w.apiKeys.replace(id, B);
-      t.ok('差し替え: 使っている所すべてが新しい値で送り、古い置き場にも新しい値が書かれる', await w.apiKeys.useKey('voice') === B && await w.apiKeys.useKey('judge:routing') === B && await w.apiKeys.useKey('computer:decider') === B
-        && (await w.voice.get('openrouter'))?.key === B && (await w.compat.get('delegation-routing:openrouter'))?.key === B);
+      t.ok('差し替え: 使っている所すべてが新しい値で送り、古い置き場にも新しい値が書かれる', await w.apiKeys.useKey('judge:routing') === B && await w.apiKeys.useKey('computer:decider') === B
+        && (await w.compat.get('delegation-routing:openrouter'))?.key === B);
       // 確認（OpenRouter の GET /key）
       const ok = await w.apiKeys.check(id);
       t.ok('確かめる: OpenRouter の GET /key。結果は台帳に残り、値は出ない', ok.ok === true && fake.records.key === 1 && (await w.apiKeys.list()).keys[0].lastCheck?.ok === true && !JSON.stringify(ok).includes(B));
       const bad = await startFakeOpenRouter({ keyStatus: 401 });
-      const w2 = wire(d, { env: { PLEIAD_VOICE_API: bad.url } });
+      const w2 = wire(d, { env: { PLEIAD_OPENROUTER_API: bad.url } });
       await w2.apiKeys.init();
       const invalid = await w2.apiKeys.check(id);
       t.ok('401 は invalid、確認の失敗として記録する', invalid.ok === false && invalid.code === 'invalid' && (await w2.apiKeys.list()).keys[0].lastCheck?.code === 'invalid');
       await bad.close();
-      const down = wire(d, { env: { PLEIAD_VOICE_API: 'http://127.0.0.1:9' } });
+      const down = wire(d, { env: { PLEIAD_OPENROUTER_API: 'http://127.0.0.1:9' } });
       await down.apiKeys.init();
       t.ok('つながらなければ unreachable', (await down.apiKeys.check(id)).code === 'unreachable');
       const lite = await w.apiKeys.add({ provider: 'custom', label: 'LiteLLM', key: L });
       t.ok('確かめ方の無いプロバイダーは unsupported（記録しない）', (await w.apiKeys.check(lite.id)).code === 'unsupported' && (await w.apiKeys.list()).keys.find(k => k.id === lite.id).lastCheck === null);
       // 使わない
-      await w.apiKeys.setUse('voice', null);
-      t.ok('使わないにすると通話は送らず、古い置き場の通話のキーも消える（古い版も送らない）', await w.apiKeys.useKey('voice') === null && (await w.voice.keys('openrouter')).length === 0 && await w.apiKeys.useKey('judge:routing') === B);
       // 削除
       const removed = await w.apiKeys.remove(id);
       t.ok('削除: 使っていた所が返り、自動選択は使わないに戻り、値と古い置き場の項目も消える', removed.affected.some(u => u.kind === 'judge') && await w.apiKeys.useKey('judge:routing') === null
@@ -321,7 +315,7 @@ export default async function (t) {
     {
       const d = await fresh();
       await seed(d);
-      const w = wire(d, { env: { PLEIAD_VOICE_API: fake.url } });
+      const w = wire(d, { env: { PLEIAD_OPENROUTER_API: fake.url } });
       await w.apiKeys.init();
       const { id: keyId } = await w.apiKeys.add({ provider: 'custom', label: '社内 LiteLLM', key: L });
       const input = { agent: 'claude', name: '社内', preset: 'custom', baseUrl: compatApi.url, authMode: 'auto', keyRef: keyId,
@@ -462,7 +456,7 @@ export default async function (t) {
       const apiKeys = createApiKeys({ dataDir: d, secrets, legacy: { compat, voice }, endpoints: () => eps, log: (line, f) => logs.push(`${line} ${JSON.stringify(f ?? {})}`), onChange: c => events.push(c) });
       eps = createCompatEndpoints({ dataDir: d, secrets: compat, apiKeys });
       await apiKeys.init();
-      await apiKeys.replace((await apiKeys.list()).uses.voice, 'sk-or-v1-' + 'z'.repeat(24));
+      await apiKeys.replace((await apiKeys.list()).keys.find(k => !k.uses.length).id, 'sk-or-v1-' + 'z'.repeat(24));
       const everything = JSON.stringify({ list: await apiKeys.list(), logs, events, err: String((await rejects(() => apiKeys.add({ provider: 'openrouter', key: 'bad key with space ' + A })))?.message) });
       t.ok('一覧・ログ・イベント・エラー文にキーの値が出ない', ![A, B, 'z'.repeat(24)].some(v => everything.includes(v)));
     }

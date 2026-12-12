@@ -259,8 +259,8 @@ test('舞台: bot（考え中）・呼び出し中・応答なしの枠。応答
 });
 
 test('舞台: 声が出せない bot の枠は、reason の訳語を 1 行出す（無ければ「応答できません」）', () => {
-  const { update } = mount({ tab: null, bots: [{ ...inCall('error'), reason: 'credit_exhausted' }] });
-  expect(screen.getByRole('group', { name: 'Helper Plus の残りがありません' })).toBeTruthy();
+  const { update } = mount({ tab: null, bots: [{ ...inCall('error'), reason: 'tts' }] });
+  expect(screen.getByRole('group', { name: 'Helper このホストでは bot の声を使えません' })).toBeTruthy();
   update({ bots: [inCall('error')] });
   expect(screen.getByRole('group', { name: 'Helper 応答できません' })).toBeTruthy();
 });

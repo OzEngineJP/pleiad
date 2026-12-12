@@ -188,7 +188,7 @@ export function createPlusSettings({ request, getPrefs = () => ({}),
   }
   function event(ev) {
     if (ev?.type === 'apiKeysChanged') {
-      // ログインで委譲と通話の両方に plus が自動で選ばれた（core/api-keys.mjs の onChange の autoPlus）
+      // ログインで委譲に plus が自動で選ばれた（core/api-keys.mjs の onChange の autoPlus）
       if (ev.autoPlus === true && !getPrefs().plus?.autoNoticeSeen) { autoNotice = true; paint(); }
       return;
     }
