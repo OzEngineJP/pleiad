@@ -2,7 +2,6 @@
 //   - 個人のワークスペース: 端末のリモートと同じ命令（設定の読み書きを含む）。場所の制限（OS の操作・通話・ホストだけの命令）は残る
 //   - 組織のクラウドホスト × その組織のオーナー・管理者: 個人と同じ。役割は Plus の券から読み、ホストは自分のクラウドの組織と照らす
 //   - 組織の PC・組織のメンバー・他の組織の券: 今まで通りそのワークスペースの会話だけ
-import fs from 'node:fs';
 import { browserAccess, browserCommandTarget, browserHttpResource, browserTicketExtras, avatarUid, avatarVisible,
   CONVERSATION_INVOKE_OPS } from '../../core/remote/browser-workspace.mjs';
 import { CALL_SIGNAL_OPS, callSignalAllowed, voiceAllowed } from '../../core/voice/access.mjs';
@@ -134,21 +133,11 @@ export default async function (t) {
       ['/mcp/agents', '/ops', '/pages/x'].every(p => browserHttpResource(p, 'remote') === null));
   }
 
-  // ---- ホストの配線
-  {
-    const server = fs.readFileSync(new URL('../../core/server.mjs', import.meta.url), 'utf8');
-    t.ok('ホストは自分がクラウドホストのときだけ、起動の組織と照らす',
-      /browserAccess\(scope, \{\s*cloudTenantId: BOOT_ENV\.PLEIAD_KIND === 'cloud' \? cloudRuntime\.tenantId/.test(server));
-    t.ok('プロフィール画像の口は、手元の接続とリモートと同じ接続と、同じ組織の人か確かめた会話の窓だけ',
-      /url\.pathname\.startsWith\('\/plus-avatar\/'\) && \(!browserScope \|\| browserRemote \|\| browserResource === 'avatar'\) && await serveAvatar\(/.test(server) &&
-      /browserResource === 'avatar' && !\(await avatarVisible\(browserScope, avatarUid\(url\.pathname\), \(ws, uid\) => orgRoles\.roleOf\(ws, uid\)\)\)\) \{\s*return sendStatus\(req, res, 404/.test(server) &&
-      server.indexOf("browserResource === 'avatar' && !(await avatarVisible(") < server.indexOf("url.pathname.startsWith('/plus-avatar/') && (!browserScope"));
-    t.ok('場所の制限は残る: ブラウザーの接続は手元の接続にしない', /const local = !browserScope && isLocalRequest\(req\);/.test(server));
-    t.ok('命令の仕切りに範囲を渡す', /browserCommandTarget\(msg\.command, args, browserRemote \? 'remote' : 'conversation'\)/.test(server));
-    t.ok('READY で画面に範囲を伝える', /browserAccess: browserRemote \? 'remote' : 'conversation'/.test(server));
-    t.ok('全体イベントはリモートと同じブラウザー接続にも流す（会話だけの接続には、知らせの件数の変化だけ）',
-      /else if \(!waiting && \(isBrowserRemote\(ws\) \|\|\s*\(event\?\.type === 'notificationsChanged' && isNonOwnerScope\(browserConnections\.get\(ws\)\)\)\)\)/.test(server));
-    t.ok('接続時の未通知承認はリモートと同じブラウザー接続にも流す', /if \(!browserScope \|\| browserRemote\) notifyWaiting\(ws, browserScope\);/.test(server));
+  for (const role of ['admin', 'member']) {
+    const access = browserAccess(scope({ workspaceKind: 'organization', workspaceRole: role, hostKind: 'cloud' }), { cloudTenantId: ORG });
+    const runtime = createClientRuntime({ isConnected: () => true, browserScoped: true });
+    runtime.receiveClock({ now: Date.now(), browserAccess: access });
+    t.ok(role + ' の権限を受けた画面で会話専用の制限が一致する', runtime.conversationOnly === (role === 'member'));
   }
 
   // ---- 画面: conversationOnly の 1 か所の判定（デスクトップ・リモート窓・ブラウザーの個人と組織）

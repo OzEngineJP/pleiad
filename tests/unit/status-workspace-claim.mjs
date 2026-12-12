@@ -1,7 +1,6 @@
 // 状態の操作（statuses.*）が読み書くワークスペースの決め方（core/remote/browser-workspace.mjs の resolveStatusWorkspace）と、
 // その配線・送り側（web）が workspaceId を添えること。
-// 本物のサーバーでの端末の振る舞いは tests/unit/server-status-workspaces.mjs。ブラウザー版の scope の付いた接続はテストから作れないので、ここは関数と配線で確かめる。
-import fs from 'node:fs/promises';
+// 端末の接続は server-status-workspaces.mjs、組織のブラウザー接続は shared-host.mjs で確かめる。
 import { STATUS_WORKSPACE_OPS, WORKSPACE_MISMATCH, claimedWorkspace, resolveStatusWorkspace } from '../../core/remote/browser-workspace.mjs';
 import { statusOps } from '../../core/ops/statuses.mjs';
 import { currentWorkspaceReady, onCurrentWorkspace, watchCurrentWorkspace, workspaceClaim } from '../../web/current-workspace.mjs';
@@ -59,15 +58,6 @@ export default async function (t) {
   const ids = statusOps.map((op) => op.id);
   t.ok('statuses.* の操作はすべて対象（足したのに入れ忘れて受け側の選択へ書くことを防ぐ）',
     ids.length >= 5 && ids.every((id) => STATUS_WORKSPACE_OPS.has(id)) && [...STATUS_WORKSPACE_OPS].every((id) => ids.includes(id)), JSON.stringify({ ids, set: [...STATUS_WORKSPACE_OPS] }));
-  const src = await fs.readFile(new URL('../../core/server.mjs', import.meta.url), 'utf8');
-  t.ok('配線: 画面の操作のワークスペースは、対象の操作では resolveStatusWorkspace（scope・渡された workspaceId・local）で決める',
-    /STATUS_WORKSPACE_OPS\.has\(id\)/.test(src) && /resolveStatusWorkspace\(\{\s*scope:\s*browserScope,\s*claimed:\s*claimedWorkspace\(msg\.args\),\s*local\s*\}\)/.test(src));
-  t.ok('配線: 断るときは code を付けて投げる（viaOp・invoke のどちらも code を画面へ返す）',
-    /if \(!r\.ok\) throw Object\.assign\(new Error\(t\('statuses\.workspaceMismatch'\)\), \{ code: r\.code \}\)/.test(src));
-  t.ok('配線: 画面の命令（listStatuses・renameStatus・setStatusIcon・createStatus）は viaOp、一般の invoke は uiOpsScope を通る',
-    /case "listStatuses":\s*\r?\n\s*return await viaOp\('statuses\.list'/.test(src) && /case "renameStatus":\s*\r?\n\s*return await viaOp\('statuses\.rename'/.test(src)
-    && /case "setStatusIcon":\s*\r?\n\s*return await viaOp\('statuses\.setIcon'/.test(src) && /case "createStatus":\s*\r?\n\s*return await viaOp\('statuses\.create'/.test(src)
-    && /case 'invoke': \{\s*\r?\n\s*const r = await opsRegistry\.invoke\([^\n]*await uiOpsScope\(msg\.args\?\.op\)/.test(src));
 
   // ---- 3) 送り側（web）は、いま見ているワークスペースをはっきり添える
   const state = { status: 'ready', current: 'tenant-a', items: [{ id: 'tenant-a', kind: 'organization' }, { id: 'personal', kind: 'personal' }] };
@@ -107,11 +97,6 @@ export default async function (t) {
       same(sent[0], { command: 'invoke', args: { workspaceId: null, op: 'statuses.rename', args: { from: 'a', to: 'b', repair: true }, hostId: 'peer' } })
       && same(sent[1], { command: 'invoke', args: { workspaceId: 'tenant-a', op: 'statuses.list', args: {} } })
       && same(sent[2], { command: 'invoke', args: { op: 'channels.list', args: {}, hostId: 'peer' } }), JSON.stringify(sent));
-    const sidebarSrc = await fs.readFile(new URL('../../web/channels/sidebar.mjs', import.meta.url), 'utf8');
-    t.ok('配線: 脇の一覧の状態の読み（statuses.list・statuses.renames）と修復の statuses.rename は workspaceId を添える',
-      /const claim = h\.id === 'local' \|\| currentWorkspaceReady\(\) \? workspaceClaim\(\) : null/.test(sidebarSrc)
-      && /invokeAt\(h\.id, 'statuses\.list', \{\}, claim\)/.test(sidebarSrc) && /invokeAt\(h\.id, 'statuses\.renames', \{\}, claim\)/.test(sidebarSrc)
-      && /invokeAt\(act\.hostId, 'statuses\.rename', \{[^}]*repair: true \}, claim\)/.test(sidebarSrc) && /const claim = workspaceClaim\(\)/.test(sidebarSrc));
   } finally {
     // このモジュールは画面全体で 1 つの状態を持つ。ほかの suite を個人のワークスペースに戻しておく
     switchTo('personal');
@@ -204,6 +189,26 @@ export default async function (t) {
     t.ok('ready の前に書いた後で別の窓がワークスペースを切り替えても、fanout は手元に書いた A へ送る',
       lastOf('createStatus', 'peer')?.workspaceId === 'tenant-a', JSON.stringify(calls));
 
+    // 先の操作の応答が遅く、後の操作だけ先に保存先が分かった場合。
+    loadingState.status = 'loading';
+    fire();
+    calls.length = 0;
+    const first = Promise.withResolvers();
+    queuedResults.push(first.promise, { workspaceId: 'tenant-b' });
+    const writing = actions.createStatus('先');
+    await actions.createStatus('後');
+    loadingState.status = 'ready';
+    fire();
+    await tick();
+    t.ok('準備が整っても先の保存先が未確定なら後の変更を追い越させない',
+      !calls.some(call => call.args.hostId));
+    first.resolve({ workspaceId: 'tenant-a' });
+    await writing;
+    await tick();
+    const sent = calls.filter(call => call.args.hostId === 'peer');
+    t.ok('応答が逆順でも変更ごとの保存先を保ち、操作順に送信する',
+      same(sent.map(({ args }) => [args.status, args.workspaceId]), [['先', 'tenant-a'], ['後', 'tenant-b']]));
+
     // 待たせている間に 2 件書く。1 件目は手元の書き込みが拒否され、2 件目は成功して workspaceId を返す
     loadingState.status = 'loading';
     fire();
@@ -255,20 +260,6 @@ export default async function (t) {
     calls.length = 0;
     await actions.createStatus('器');
     t.ok('unavailable の間は fanout を送らない', !calls.some((x) => x.args.hostId), JSON.stringify(calls));
-
-    // 配線: 脇の一覧は ready までほかのホストの状態の読み・修復を送らず、ready になったら読み直す
-    const sidebarSrc = await fs.readFile(new URL('../../web/channels/sidebar.mjs', import.meta.url), 'utf8');
-    const actionsSrc = await fs.readFile(new URL('../../web/ui/data/sidebar-actions.mjs', import.meta.url), 'utf8');
-    t.ok('配線: fanout は手元の書き込みの答え（ワークスペース）と一緒に順番どおり貯め、ready になったらその値で送る（sidebar-actions）',
-      /waitingFanout\.push\(\{ command, args, written \}\)/.test(actionsSrc)
-      && /const \{ command, args, written \} = waitingFanout\[0\]/.test(actionsSrc)
-      && /Object\.hasOwn\(settled\.value, 'workspaceId'\)/.test(actionsSrc)
-      && /sendFanout\(command, args, settled\.value\.workspaceId\)/.test(actionsSrc));
-    t.ok('配線: 脇の一覧は ready までほかのホストの状態の読み・修復を送らず、ready になったら読み直す（進行中の読みは終わってから）',
-      /h\.id === 'local' \|\| currentWorkspaceReady\(\)/.test(sidebarSrc)
-      && /if \(!targets\?\.size\) return;\s*\r?\n\s*\/\/[^\n]*\r?\n\s*if \(!currentWorkspaceReady\(\)\) return;/.test(sidebarSrc)
-      && /onCurrentWorkspace\(\(\) => \{\s*if \(!currentWorkspaceReady\(\)\) return;[^{}]*S\.stale = true;\s*\/\/[^\n]*\n\s*if \(loading\) \{ reloadAfterReady = true; return; \}\s*load\(\);/.test(sidebarSrc)
-      && /if \(reloadAfterReady\) \{\s*\r?\n\s*reloadAfterReady = false;\s*\r?\n\s*if \(!disposed\) load\(\);/.test(sidebarSrc));
   } finally {
     loadingState.status = 'ready';
     loadingState.current = 'personal';
