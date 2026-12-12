@@ -1802,10 +1802,12 @@ async function runServerIntegration(t) {
     t.ok('統合 B1(b): メンバーの AI でも、会話の操作（sessions.setTitle）と読み取り（settings.get）は通る',
       b1bTitle?.title === 'member-title-ok' && b1bGet?.key === 'locale',
       JSON.stringify({ b1bTitle, b1bGet }));
+    const ownerTurnFrom = admin.mark();
     await admin.cmd('sendMessage', {
       sessionId: sOrg, messageId: 'msg-b1b-own-set',
       prompt: `control:${JSON.stringify({ name: 'set_setting', arguments: { key: 'locale', value: 'en' } })}`,
     });
+    await admin.waitFor(e => e.type === 'turnEnd' && e.sessionId === sOrg, { from: ownerTurnFrom, ms: 10_000 });
     await until(async () => !(await isRunning(sOrg)) && (await admin.cmd('listMessages', { sessionId: sOrg })).some(m => m.id === 'msg-b1b-own-set' && m.status === 'sent'), 10_000, 'B1(b): オーナー AI 完了');
     const b1bOwnSet = parseLine(await lastAssistant(sOrg));
     t.ok('統合 B1(b): 同じ組織の会話でも、持ち主の AI は HOST_OWNER_ONLY で断られない',
@@ -1858,11 +1860,19 @@ async function runServerIntegration(t) {
     approvalSession = await newOrgSession();
     for (const sender of [admin, memWs]) {
       const from = memWs.events.length;
+      const ownerFrom = admin.mark();
       const own = sender === admin;
       await sender.cmd('sendMessage', { sessionId: approvalSession, messageId: own ? 'msg-owner-ask' : 'msg-member-ask', prompt: 'ask' });
-      const observation = (ws, start, key, match) => until(() => ws.events.slice(start)
-        .filter(e => e.type === 'waitingCards').flatMap(e => e[key] ?? []).find(match), 10000, key);
-      const card = await observation(memWs, from, 'cards', c => c.sessionId === approvalSession);
+      const observation = (ws, start, key, match) => ws.events.slice(start)
+        .filter(e => e.type === 'waitingCards').flatMap(e => e[key] ?? []).find(match);
+      // オーナーが自動回答すると、名簿を照会中のメンバーには回答後の一覧だけが届き得る。
+      const card = await until(() => {
+        const pending = observation(admin, ownerFrom, 'cards', c => c.sessionId === approvalSession);
+        if (!pending) return null;
+        if (!admin.waitingCards.some(c => c.id === pending.id))
+          throw new Error('メンバーの回答権限を確かめる前に承認が終了した');
+        return observation(memWs, from, 'cards', c => c.id === pending.id && c.sessionId === approvalSession);
+      }, 10000, 'オーナーとメンバーに同じ承認カードを配信');
       const answer = { id: card.id, allow: true };
       if (own) {
         t.ok('オーナーの承認はメンバーには閲覧のみで、別組織には存在を明かさない',
@@ -1874,7 +1884,7 @@ async function runServerIntegration(t) {
         t.ok('依頼したメンバー自身は回答できる', card.answerable !== false);
       }
       await sender.cmd('resolvePermission', answer);
-      const resolved = ws => observation(ws, 0, 'resolutions', r => r.id === card.id);
+      const resolved = ws => until(() => observation(ws, 0, 'resolutions', r => r.id === card.id), 10000, '承認の決着');
       const host = await resolved(admin), member = await resolved(memWs);
       t.ok('回答者の識別子を配らず、オーナー自身の回答だけオーナーに人名を出さない',
         !('answeredBy' in host) && !('answeredBy' in member) && member.by === 'person'
