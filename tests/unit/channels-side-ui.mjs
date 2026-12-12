@@ -551,11 +551,17 @@ export default async function (t) {
 
   // ---- 脇の切り替え（節 05・11: 板 1 枚・アイコン・傾き/弾む・reducedMotion・あなた待ちの点・新しいチャット）
   const html = read('web/index.html');
-  const frame = read('web/ui/frame/AppFrame.tsx'), icons = read('web/ui/frame/icons.tsx');
-  t.ok('React のアイコン列に板 1 枚とチャット・チャンネル・ページがあり、新規チャットはこれまでの一覧にある',
+  const frame = read('web/ui/frame/AppFrame.tsx'), icons = read('web/ui/frame/icons.tsx'), sideCss = read('web/channels-side.css');
+  const channelIcon = icons.match(/export function ChannelIcon\(\)[\s\S]*?<\/svg>/)?.[0] ?? '';
+  t.ok('React のアイコン列に板 1 枚とチャット・チャンネル・ページがあり、チャンネルの札は ChannelIcon（#）を描き、新規チャットはこれまでの一覧にある',
     /<TabList[^>]*id="sideFace"/.test(frame) && frame.match(/className="side-face-plate"/g)?.length === 1
     && /id: 'faceChats'/.test(frame) && /id: 'faceChannels'/.test(frame) && /id: 'pages'/.test(frame)
-    && /side-face-chat/.test(icons) && /side-face-hash/.test(icons) && /id="newSession"/.test(html));
+    && /side-face-chat/.test(icons) && /id="newSession"/.test(html)
+    && /id: 'channels'[^\n]*icon: <ChannelIcon \/>/.test(frame)
+    && /className="[^"]*\bside-face-hash\b[^"]*"/.test(channelIcon)
+    && /className="[^"]*\bsf-col\b[^"]*"/.test(channelIcon)
+    && /className="[^"]*\bsf-col-2\b[^"]*"/.test(channelIcon)
+    && /\.side-face-ico\.play \.sf-col[^{]*\{[^}]*animation:[^}]*side-face-tilt/.test(sideCss));
   const prevDoc = globalThis.document, prevLoc = globalThis.location, prevStorage = globalThis.localStorage;
   try {
     installDomStub();
