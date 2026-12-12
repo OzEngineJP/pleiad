@@ -29,48 +29,26 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
-function voiceSource(overrides: Record<string, unknown> = {}) {
+test('voice settings name every field in words and link to the model license', async () => {
   const save = vi.fn(async () => ({}));
   const source = {
     unavailable: undefined,
-    read: async () => ({
-      via: 'plus', keyRef: undefined, hasKey: false, storage: undefined,
-      plus: { state: 'on', available: true, signedIn: true, status: 'plus', email: 'plus@example.com' },
-      settings: normalizeVoiceSettings({}),
-      ...overrides,
-    }),
-    save, listKeys: async () => ({ keys: [], uses: {}, plus: undefined }),
-    choose: vi.fn(async () => ({})), register: vi.fn(async () => ({})), loginPlus: vi.fn(async () => ({})), openKeys: vi.fn(),
+    read: async () => ({ settings: normalizeVoiceSettings({}) }),
+    save,
     onChange: () => () => {},
   };
-  return { source: source as unknown as Parameters<typeof VoiceSettings>[0]['source'], save };
-}
-
-test('voice settings name every field in words and show Plus as the chosen key while signed in', async () => {
-  const { source, save } = voiceSource();
   render(<VoiceSettings source={source} t={translate} />);
-  for (const label of ['声', '読み上げモデル', '聞き取りの言語']) {
-    expect(await screen.findByText(label)).toBeDefined();
-  }
+  const language = await screen.findByRole('combobox', { name: '聞き取りと読み上げの言語' });
+  const voice = screen.getByRole('combobox', { name: '声' });
+  const license = screen.getByRole('link', { name: '利用制限（Attachment A）' });
+  expect(license.getAttribute('href')).toContain('/LICENSE#');
+  expect(screen.getByRole('switch', { name: '終わった通話をページに残す' })).toBeDefined();
   expect(document.body.textContent).not.toMatch(/voice\.settings\./);
-  expect(screen.getByRole('radio', { name: /Pleiad Plus/ }).getAttribute('aria-checked')).toBe('true');
-  expect(screen.getByRole('radio', { name: /OpenRouter/ }).getAttribute('aria-checked')).toBe('false');
-  // retired explanations are gone from the page
   expect(screen.queryByText(/製品で決めた動き/)).toBeNull();
-  const voice = screen.getByRole('textbox', { name: '声' }) as HTMLInputElement;
-  fireEvent.change(voice, { target: { value: 'nova' } });
-  fireEvent.blur(voice);
-  await waitFor(() => expect(save).toHaveBeenCalledWith({ ttsVoice: 'nova' }));
-  const language = screen.getByRole('combobox', { name: '聞き取りの言語' });
+  fireEvent.change(voice, { target: { value: 'F1' } });
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ ttsVoice: 'F1' }));
   fireEvent.change(language, { target: { value: 'en' } });
   await waitFor(() => expect(save).toHaveBeenCalledWith({ language: 'en' }));
-});
-
-test('voice settings show the OpenRouter key row as chosen when the person picked a key', async () => {
-  const { source } = voiceSource({ via: 'key', keyRef: 'k1', hasKey: true });
-  render(<VoiceSettings source={source} t={translate} />);
-  await waitFor(() => expect(screen.getByRole('radio', { name: /OpenRouter/ }).getAttribute('aria-checked')).toBe('true'));
-  expect(screen.getByRole('radio', { name: /Pleiad Plus/ }).getAttribute('aria-checked')).toBe('false');
 });
 
 test('settings sync lives on its own page: the switch with Plus, a note without it', () => {

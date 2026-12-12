@@ -263,13 +263,13 @@ export default async function (t) {
     const retry = boot();
     t.ok('もう一度試すと denied は消える（押し直せる）', engine.denied === null || (await retry) === true);
     await retry;
-    // 致命のエラー（キーなし）
+    // 致命のエラー（上限）
     engine.end('user');
     t.ok('終える: 録音・再生・接続を片付け、ended: user。何度呼んでも安全', engine.state === 'off' && events.some((e) => e.type === 'ended' && e.reason === 'user') && (engine.end('user'), true));
     const noKey = engine.start(target);
     await waitFor(() => rig.link.sent.some((m) => m.t === 'hello'));
-    rig.link.onJson({ t: 'error', code: 'no-key', fatal: true });
-    t.ok('致命のエラー（キーなし）: 始まらず false。notice no-key', (await noKey) === false && events.some((e) => e.type === 'notice' && e.code === 'no-key') && engine.state === 'off');
+    rig.link.onJson({ t: 'error', code: 'daily-limit', fatal: true });
+    t.ok('致命のエラー（上限）: 始まらず false。notice daily-limit', (await noKey) === false && events.some((e) => e.type === 'notice' && e.code === 'daily-limit') && engine.state === 'off');
     // つながりが切れた
     const again = boot();
     await again;
@@ -374,13 +374,13 @@ export default async function (t) {
     t.ok('読み上げの失敗: 通話を終えても消える', tts.log.tts.join() === 'true,false,true,false');
 
     // (b) 通話の状態: 原因が解けたら・×・次の通話で消える。時間では消さない
-    const stateCodes = ['no-key', 'daily-limit', 'limit-daily', 'denied', 'no-device', 'busy', 'start', 'start-timeout', 'app-update'];
+    const stateCodes = ['daily-limit', 'limit-daily', 'denied', 'no-device', 'busy', 'start', 'start-timeout', 'app-update'];
     const endedCodes = ['limit-call', 'limit-idle', 'link'];
     t.ok('状態の表: 全部の code が辞書の語・設定を開く・種類・消える条件を持つ（文言は voice.note.*）', [...stateCodes, ...endedCodes].every((c) => STATUS_NOTES[c]?.key && typeof STATUS_NOTES[c].settings === 'boolean' && ['state', 'ended'].includes(STATUS_NOTES[c].tone) && Array.isArray(STATUS_NOTES[c].clears)));
     const clearedBy = (code, event) => { const x = rig(); x.n.showStatus(code, 'chat:s1'); return x.n.clear(event) && x.n.status === null; };
     t.ok('マイクが許可されていない: 許可が下りたら消える（機器の変化・設定の変化では消えない）', clearedBy('denied', 'fixed-permission') && !clearedBy('denied', 'fixed-device') && !clearedBy('denied', 'fixed-settings'));
     t.ok('マイクが見つからない: 機器の変化（devicechange）で消える', clearedBy('no-device', 'fixed-device') && !clearedBy('no-device', 'fixed-permission'));
-    t.ok('キーが無い・1 日の上限: 設定が変わったら消える', ['no-key', 'daily-limit', 'limit-daily'].every((c) => clearedBy(c, 'fixed-settings')) && !clearedBy('no-key', 'fixed-permission') && !clearedBy('no-key', 'moved'));
+    t.ok('1 日の上限: 設定が変わったら消える', ['daily-limit', 'limit-daily'].every((c) => clearedBy(c, 'fixed-settings')) && !clearedBy('daily-limit', 'fixed-permission') && !clearedBy('daily-limit', 'moved'));
     t.ok('マイクが使用中・始められない・スマホのアプリが古い: 解けたことは分からない（再試行・×で消える）。自動では消えない', ['busy', 'start', 'start-timeout', 'app-update'].every((c) => !clearedBy(c, 'fixed-settings') && !clearedBy(c, 'fixed-permission') && !clearedBy(c, 'fixed-device') && !clearedBy(c, 'moved')));
     t.ok('終わった理由（上限・声が聞こえず終了・つながり）: 別の会話へ移ったら消える。設定の変化・許可では消えない', endedCodes.every((c) => clearedBy(c, 'moved') && !clearedBy(c, 'fixed-settings') && !clearedBy(c, 'fixed-permission')));
     // 聞き取りのモデルの初回の取り込み（進み具合 %）。読み込みだけのときは出ない（ホストが送らない）
@@ -389,6 +389,9 @@ export default async function (t) {
     t.ok('取り込み: 進み具合（%）が変わるたびに同じ一行を更新する（同じ % の二重呼びは無視）', dl.log.status.length === 2 && dl.log.status[0].key === 'sttDownloading' && dl.log.status[0].params.percent === 0 && dl.log.status.at(-1).params.percent === 42 && dl.log.status.at(-1).tone === 'state');
     dl.n.clearIf(['stt-downloading', 'stt-unavailable']);
     t.ok('取り込み: 取り込みが終わったら（ready）一行が消える', dl.log.status.at(-1) === null && dl.n.status === null);
+    dl.n.showDownload(25, 'tts-downloading');
+    t.ok('読み上げの取り込みにも進み具合を出す', dl.n.status.key === 'ttsDownloading' && dl.n.status.params.percent === 25);
+    dl.n.clearIf(['tts-downloading']);
     const closed = rig();
     closed.n.showDownload(10); closed.n.clear('close'); closed.n.showDownload(11); closed.n.showDownload(12);
     t.ok('取り込み: × で閉じたら、進み具合が進んでも出し直さない', closed.log.status.length === 2 && closed.log.status.at(-1) === null);
@@ -398,7 +401,7 @@ export default async function (t) {
     t.ok('どの知らせも ×（close）と次の通話（start）で消える', [...stateCodes, ...endedCodes].every((c) => clearedBy(c, 'close') && clearedBy(c, 'start')));
     const w = rig();
     w.n.showStatus('link', 'chat:s1');
-    t.ok('終わった理由は、見ていた会話を基準に持つ（通話が終わったあとも見張る）。状態は基準を持たない', w.n.anchor === 'chat:s1' && (w.n.showStatus('no-key', 'chat:s1'), w.n.anchor === null));
+    t.ok('終わった理由は、見ていた会話を基準に持つ（通話が終わったあとも見張る）。状態は基準を持たない', w.n.anchor === 'chat:s1' && (w.n.showStatus('daily-limit', 'chat:s1'), w.n.anchor === null));
     w.n.showStatus('link', 'chat:s1');
     t.ok('同じ会話を見ている間は消えない', w.n.watch('chat:s1') === false && w.n.status !== null);
     t.ok('別の会話へ移ったら消える', w.n.watch('chat:s2') === true && w.n.status === null && w.log.status.at(-1) === null && w.n.anchor === null);
@@ -409,7 +412,7 @@ export default async function (t) {
     th.n.showStatus('link', 'thread:c1:t1');
     t.ok('スレッドから出た・別のスレッドへ移ったら消える（見ているスレッドが無い = 空の識別子も別）', th.n.watch('thread:c1:t1') === false && th.n.watch('') === true);
     t.ok('通話の状態の一行を出す・消すは、画面の口へ 1 回ずつ（同じ出来事で繰り返し呼ばない）', (() => { const x = rig(); x.n.showStatus('link', 'chat:1'); x.n.clear('close'); x.n.clear('close'); return x.log.status.length === 2 && x.log.status[0].key === 'link' && x.log.status[1] === null; })());
-    t.ok('次の通話を始めたら、通話の状態の一行も消える', (() => { const x = rig(); x.n.showStatus('no-key'); x.n.callStarted(); return x.n.status === null; })());
+    t.ok('次の通話を始めたら、通話の状態の一行も消える', (() => { const x = rig(); x.n.showStatus('daily-limit'); x.n.callStarted(); return x.n.status === null; })());
     t.ok('通話を終えても、通話の状態の一行は残る（終わった理由を読めるように）', (() => { const x = rig(); x.n.showStatus('link', 'chat:1'); x.n.callEnded(); return x.n.status?.code === 'link'; })());
     t.ok('時間では消さない（判定のモジュールに時計・タイマーが無い）', !/setTimeout|setInterval|Date\.now|performance\.now/.test(read('web/voice/notices.mjs')));
     const controls = read('web/ui/conversation-support/VoiceControls.tsx');

@@ -38,7 +38,6 @@ export default async function (t) {
   const b = await open({ port: server.port, token: server.token });
   const sockets = [];
   try {
-    await a.cmd('setVoiceKey', { key: KEY });
     await a.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
     const owl = await a.cmd('invoke', { op: 'bots.create', args: { name: 'Owl', icon: '🦉', backend: 'fake', persona: '短く答える' } });
     const ch = await a.cmd('invoke', { op: 'channels.create', args: { name: 'standup', purpose: '朝会', members: [owl.id] } });

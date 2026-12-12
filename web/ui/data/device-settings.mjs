@@ -93,9 +93,9 @@ export function createDeviceSettings({ transport, connection, initialLocale, ini
     listKeys: () => apiKeyList(request),
     loginPlus: connection.operations.plusLogin,
     openKeys: () => connection.openSettings('apiKeys'),
-    /** @param {'voice' | 'computer:decider'} use @param {string|null} id */
+    /** @param {'computer:decider'} use @param {string|null} id */
     choose: (use, id) => request('setApiKeyUse', { use, id }),
-    /** @param {'voice' | 'computer:decider'} use @param {string} key */
+    /** @param {'computer:decider'} use @param {string} key */
     async register(use, key) {
       const { id } = await request('setApiKey', { provider: 'openrouter', label: '', key });
       await keys.choose(use, id);
@@ -103,10 +103,7 @@ export function createDeviceSettings({ transport, connection, initialLocale, ini
     },
     /** @param {(event: any) => void} listener */
     onChange: listener => transport.subscribe(frame => {
-      if (frame.kind === 'ready' || (frame.kind === 'event' && (
-        ['voiceChanged', 'apiKeysChanged', 'plusStatus'].includes(frame.event.type)
-        || (frame.event.type === 'settingsChanged' && frame.event.keys?.includes('voice'))
-      ))) listener(frame.event);
+      if (frame.kind === 'ready' || (frame.kind === 'event' && ['apiKeysChanged', 'plusStatus'].includes(frame.event.type))) listener(frame.event);
     }),
   };
   return {
@@ -166,7 +163,11 @@ export function createDeviceSettings({ transport, connection, initialLocale, ini
       },
     },
     voice: {
-      ...keys, unavailable: voiceUnavailable,
+      unavailable: voiceUnavailable,
+      /** @param {(event: any) => void} listener */
+      onChange: listener => transport.subscribe(frame => {
+        if (frame.kind === 'ready' || (frame.kind === 'event' && frame.event.type === 'settingsChanged' && frame.event.keys?.includes('voice'))) listener(frame.event);
+      }),
       read: () => invoke('voice.status', {}, { timeoutMs: VOICE_READ_TIMEOUT_MS }),
       /** @param {Record<string, string | number | boolean | null>} value */
       save: value => invoke('settings.set', { key: 'voice', value }),

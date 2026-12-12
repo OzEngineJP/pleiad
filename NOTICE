@@ -22,3 +22,11 @@ This product includes software developed by third parties:
 
 The Pleiad name and logo are not licensed under the Apache License 2.0
 (Section 6). Forks that are distributed must use a different name.
+
+Supertonic 3 speech synthesis model (Supertone Inc.)
+The model weights are licensed under the BigScience OpenRAIL-M License,
+not Apache-2.0. The use restrictions in Attachment A apply. The complete
+license is downloaded alongside the weights as LICENSE.
+Original: https://huggingface.co/Supertone/supertonic-3
+Converted and quantized for sherpa-onnx (int8):
+https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11

@@ -40,7 +40,6 @@ import { createReadingMark } from './reading-mark.mjs';
 import { createLiveBubble, micMark } from './live-bubble.mjs';
 import { createSendQueue } from './send-queue.mjs';
 import { t } from '../i18n.mjs';
-import { openExternalLink } from '../link-open.mjs';
 import { shellPassesVoice } from '../remote-shell.mjs';
 
 const fmtTime = (sec) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
@@ -88,9 +87,7 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
   document.body.append(live);
   const say = (text) => { live.textContent = ''; requestAnimationFrame(() => { live.textContent = text; }); };
 
-  let plusProfileUrl = null;   // 「アカウントを管理」の開き先（voice.status の plus.profileUrl）
   const loadSettings = () => invoke('voice.status', {}).then((s) => {
-    plusProfileUrl = s?.plus?.profileUrl ?? null;
   }).catch(() => {});
   loadSettings();
 
@@ -288,11 +285,6 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
         if (was) { lastRec = was; cleanupRec(was); }
         active = null;
         for (const r of recs) r.board.callEnded();   // 通話を終えたら、聞き取れなかった行・読み上げの失敗の一行は消える
-        // 中継（仮想のキー plus）の取り返せない誤りで終わった理由は、通話の状態の一行に出す（「アカウントを管理」つき）
-        if (was && typeof ev.reason === 'string' && ev.reason.startsWith('error:')) {
-          const code = ev.reason.slice(6);
-          if (['credit_exhausted', 'not_plus', 'account_disabled'].includes(code)) lastRec.board.showStatus(code, keyOf(lastRec.slot.target()));
-        }
         clearInterval(clock); clearInterval(watchTimer);
         paintAll();
         announce('off');
@@ -327,7 +319,7 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
       (e) => {
         engine.noteSent(false);
         if (rec.live.row === bubble) rec.live.remove();
-        rec.controls.showNote({ text: t('voice.note.sendFailed', { error: e?.message ?? String(e) }), settings: false, account: null });
+        rec.controls.showNote({ text: t('voice.note.sendFailed', { error: e?.message ?? String(e) }), settings: false });
       },
     );
   }
@@ -344,7 +336,7 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
     sendQueue.push(() => (here ? rec.slot.send(text, target ?? rec.slot.target()) : sendTo(rec, target, text))).then(
       () => { if (!here) say(t('voice.note.sentOnLeave')); },
       (e) => {
-        rec.controls.showNote({ text: t('voice.note.sendFailed', { error: e?.message ?? String(e) }), settings: false, account: null });
+        rec.controls.showNote({ text: t('voice.note.sendFailed', { error: e?.message ?? String(e) }), settings: false });
       },
     );
   }
@@ -357,6 +349,8 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
   function onNotice(rec, ev) {
     const code = ev.code;
     if (!engine.active && ['stt', 'tts'].includes(code)) return;   // 通話が終わったあとに、その場の失敗は出さない
+    if (code === 'tts-ready') { rec.board.clearIf(['tts-downloading']); return; }
+    if (code === 'tts-downloading') { rec.board.showDownload(ev.percent, code); return; }
     if (code === 'stt-ready') { rec.board.clearIf(['stt-downloading', 'stt-unavailable']); return; }
     if (code === 'stt-downloading') { rec.board.showDownload(ev.percent); return; }
     if (code === 'stt') rec.board.listenFailed();
@@ -393,7 +387,7 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
         resume: () => { rec.cut = false; engine.resume(); paintAll(); },
         jump: () => { rec.mark.reveal(); controls.showJump(null); },
       }, {
-        call: t('voice.call.start'), settings: t('voice.openSettings'), account: t('settings.plus.manage'),
+        call: t('voice.call.start'), settings: t('voice.openSettings'),
         close: t('voice.note.close'), stop: t('voice.hint.stop'), resume: t('voice.hint.resume'), jump: t('voice.hint.jump'),
       });
       const mark = createReadingMark({ host: slot.log, scope: () => slot.replyScope(), reduced: reducedMotion,
@@ -407,8 +401,7 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
         bubbleActive: () => liveBubble.active,
         status: (view) => {
           // i18n-dynamic: voice.note.
-          if (view) controls.showNote({ text: t(`voice.note.${view.key}`, view.params), settings: view.settings,
-            account: view.account && plusProfileUrl ? () => openExternalLink(plusProfileUrl) : null });
+          if (view) controls.showNote({ text: t(`voice.note.${view.key}`, view.params), settings: view.settings });
           else controls.hideNote();
           syncWatch();
         },
@@ -466,7 +459,7 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
         },
       };
     },
-    /** 設定（設定 › 通話・キー）が変わった（changed: true。キー不足・上限の一行が消える）・ホストの対応が分かった */
+    /** 設定（設定 › 通話）が変わった（changed: true。上限の一行が消える）・ホストの対応が分かった */
     refresh({ changed = false } = {}) { loadSettings(); if (changed) fixed('fixed-settings'); paintAll(); },
     sync() { watchTarget(); paintAll(); },
     /** 通話中か */

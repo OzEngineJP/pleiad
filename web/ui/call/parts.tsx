@@ -101,8 +101,7 @@ export function BotAv({ name }: { name: string }) {
  */
 export function botReason(reason: string | undefined) {
   switch (reason) {
-    case 'no-key': return t('channels:call.v2.bot.reason.noVoice');
-    case 'credit_exhausted': return t('channels:call.v2.bot.reason.credit');
+    case 'tts': return t('channels:call.v2.bot.reason.noVoice');
     case 'daily': return t('channels:call.v2.bot.reason.daily');
     case 'call': return t('channels:call.v2.bot.reason.call');
     default: return t('channels:call.v2.bot.unavailable');

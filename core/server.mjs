@@ -142,7 +142,6 @@ import { createSecretFill } from './secret-fill.mjs';
 import { createPlusModelConnection, PLUS_FALLBACK_MODEL_IDS } from './plus/model-connection.mjs';
 import { createActorProofStore, ACTOR_PROOF_STOP_CODES } from './plus/actor-proofs.mjs';
 import { conversationBilling, requesterTurnBilling } from './plus/turn-billing.mjs';
-import { createVoiceBilling } from './voice/billing.mjs';
 import { createCompatEndpoints, sweepClaudeFlagSettings, isModelId, redactSecret, CheckError, delegatedEndpoint } from './compat-endpoints.mjs';
 import { createClaudeAccounts, newAccountId } from './claude-accounts.mjs';
 import { createAgentAccounts } from './agent-accounts.mjs';
@@ -975,8 +974,8 @@ for (const b of listBackends()) {
 // キーは Claude のアカウント・MCP と同じ暗号化の置き場。前の起動で消し損ねたフラグ設定のファイル（キーを含む）は起動時に片付ける
 const compatSecrets = createSecretStore({ file: path.join(store.dataDir, 'compat-endpoint-secrets.json'), cipher: secretCipher });
 compatSecrets.migrate().catch(() => {});
-// API キーの置き場（設定 › API キー。core/api-keys.mjs）。接続先・通話・委譲先の自動選択に使うキーはここに 1 回だけ登録し、使う側は選ぶだけにする。
-// 古い置き場（compat-endpoint-secrets.json・voice-secrets.json）は移行で消さず、キーを変えるたびに同じ状態を書く（古い版が読む）
+// API キーの置き場（設定 › API キー。core/api-keys.mjs）。接続先・委譲先の自動選択に使うキーはここに 1 回だけ登録し、使う側は選ぶだけにする。
+// 古い置き場からも登録済みのキーを引き継ぐ。
 const voiceSecrets = createSecretStore({ file: path.join(store.dataDir, 'voice-secrets.json'), cipher: secretCipher });
 voiceSecrets.migrate().catch(() => {});
 const apiKeySecrets = createSecretStore({ file: path.join(store.dataDir, 'api-key-secrets.json'), cipher: secretCipher });
@@ -1023,7 +1022,7 @@ secrets.init().then(refreshSecretMask).catch(() => {});
 // 古い置き場から API キーへの移行（冪等。暗号化された古いキーを読めない起動では保留して、古い置き場を読み続ける）。
 // 起動は待たない（暗号器は main がつながるまで答えないことがある。使う側は apiKeys の中で移行の終わりを待つ）
 apiKeys.init().catch(() => {});
-// 通話モード（core/voice/、docs/specs/web.md）。使う OpenRouter のキーは設定 › API キーで選んだもの（ホストだけが持つ。画面へは返さない）。
+// 通話の聞き取りと読み上げはホスト PC で行う。
 // 音声は /voice-ws（バイナリ）で受け渡し、読み上げは emitGlobal の text.delta から作る
 // チャンネルの通話（C1。core/call/、docs/specs/host.md「チャンネルの通話」）の部屋。合図は /ws の invoke（call.*）で受け、宛先の接続だけへ書く。
 // 接続ごとの ID（/ws の接続 1 本に 1 つ）→ その接続。今のスレッドの通話・チャットの通話（/voice-ws）とは別のもの
@@ -1051,12 +1050,6 @@ const callRooms = createCallRooms({
 function notifyCallStart({ channelId, uid }) {
   return inboxSources.callStarted({ channelId, uid: uid ?? null, at: Date.now() });
 }
-// 通話が見ている会話・スレッドのワークスペースへ、音声認識と読み上げを付ける（core/voice/billing.mjs）。
-// スレッドはチャンネルのワークスペース（会話は会話の workspaceId。記録が読めなければ unavailable で止める）
-const voiceBilling = createVoiceBilling({
-  sessionBilling: sessionId => proxyBilling(sessionId, 'voice'),
-  channelWorkspace: async channelId => botHost?.opsDeps().channels.workspaceOf(channelId),
-});
 // 終わった通話の控え（docs/specs/host.md「終わった通話をページに残す」）。書き起こしのスレッドに終わりの行を書き、
 // 入った人の PC が call.ended で引いて自分の「この PC › 通話の記録」へ写す。組織の owner・admin が止められる
 const callRecords = createCallRecords({
@@ -1076,7 +1069,7 @@ const voiceHost = createVoiceHost({
     resolve: resolveSummaryTarget,
   },
   onCallEnded: (info) => callRecords.ended(info),
-  dataDir: store.dataDir, endpoint: async (target, workspace) => apiKeys.useEndpoint('voice', await voiceBilling(target, workspace)), keyStorage: () => apiKeySecrets.status(),
+  dataDir: store.dataDir,
   getPrefs: () => store.getPrefs(), uiLang: () => currentLocale(), t, callRooms,
   // bot の会話が属するスレッド（チャンネルの通話の書き起こしのスレッドで、読み上げる bot の会話を決める）
   resolveThread: async (sessionId) => {
@@ -1256,12 +1249,10 @@ plusSession.onChange(({ type, status }) => {
   plusHostsCache = null;
   clearCloudCache();
   emitGlobal({ type: 'plusStatus', status, change: type, sessionId: null, ...(backendsChanged && { backendsChanged }) });
-  // キー無しの機能: ログインしたら、通話の使い先を人がまだ選んでいなければ（キーも無ければ）仮想のキー plus を通話に選ぶ。自動選択も未選択なら同じく plus（{ autoPlus }）
+  // まだ自動選択にキーが無ければ Plus を選ぶ。
   if (type === 'signedIn') apiKeys.plusSignedIn().catch(() => {});
-  // セッションの出入り・アカウントの読み直しで送り先（useEndpoint）が変わりうるので、通話の比べと画面の状態を更新する
+  // セッションの出入り・アカウントの読み直しで送り先（useEndpoint）が変わりうるので、画面の状態を更新する
   if (type === 'signedIn' || type === 'signedOut' || type === 'account' || type === 'config') {
-    voiceHost.keysChanged().catch(() => {});
-    emitGlobal({ type: 'voiceChanged', sessionId: null });
     emitGlobal({ type: 'delegationRoutingChanged', change: 'settings', sessionId: null });
   }
 });
@@ -2626,7 +2617,7 @@ function planPlyInstructions(action) {
   return { scope, host, effective: layerInstructions(host, accountInstructionsCache) };
 }
 const routingEndpoint = (billing = null) => apiKeys.useEndpoint(JUDGE_USE, billing);
-/** API キー・割り当てが変わったとき（core/api-keys.mjs の onChange）。使う側の画面と通話のキーを更新する */
+/** API キー・割り当てが変わったとき（core/api-keys.mjs の onChange）。使う側の画面を更新する */
 async function apiKeysChanged(change = {}) {
   emitGlobal({ type: 'apiKeysChanged', autoPlus: change.autoPlus === true, sessionId: null });
   // API キーの値・一覧が変わった。伏せる値を読み直し、消したキーの使い道（環境変数）を外す
@@ -2635,7 +2626,6 @@ async function apiKeysChanged(change = {}) {
   await refreshSecretMask();
   await refreshRunningSecrets();
   const uses = change.uses ?? [];
-  if (uses.includes('voice')) { voiceHost.keysChanged().catch(() => {}); emitGlobal({ type: 'voiceChanged', sessionId: null }); }
   if (uses.some(u => u.startsWith('judge:'))) emitGlobal({ type: 'delegationRoutingChanged', change: 'settings', sessionId: null });
   if (change.endpoints) emitGlobal({ type: 'compatEndpointsChanged', sessionId: null });
 }
@@ -2650,13 +2640,13 @@ async function secretsChanged(change = {}) {
   }
 }
 /**
- * 古い口（setVoiceKey・setDelegationRoutingKey）の中身。移行済みなら API キーに登録して使うキーに選ぶ（同じ値があれば再利用）、
+ * 古い口（setDelegationRoutingKey）の中身。移行済みなら API キーに登録して使うキーに選ぶ（同じ値があれば再利用）、
  * 移行を保留している間は古い置き場へ直に書く。key が null なら使わない
  */
 async function legacyUseKey(use, service, key) {
   if (!(await apiKeys.migrated())) {
-    const store = use === 'voice' ? voiceSecrets : compatSecrets;
-    const name = use === 'voice' ? 'openrouter' : `delegation-routing:${service}`;
+    const store = compatSecrets;
+    const name = `delegation-routing:${service}`;
     if (key) await store.set(name, { key }); else await store.delete(name);
     return;
   }
@@ -2776,7 +2766,7 @@ async function routeDelegation(args, lng, cwd, ownerSession = null, remoteBillin
 }
 
 /**
- * 画面が「Pleiad Plus」の行を描くための、キーを含まない状態（設定 › 委譲・設定 › 通話で共用）。
+ * 画面が「Pleiad Plus」の行を描くための、キーを含まない状態（設定 › 委譲）。
  * state は /v1/auth/config、status は GET /v1/account。limitReached は今月の上限に達した（使い切った、または中継が credit_exhausted を返した月）。
  */
 async function plusKeyInfo() {
@@ -2796,7 +2786,7 @@ async function plusKeyInfo() {
     profileUrl: snap.urls?.profile ?? null,
   };
 }
-/** 自動選択・通話に使うキーの画面向けの形。via はどちらを選んでいるか（値は返さない）。plus は plusKeyInfo */
+/** 自動選択に使うキーの画面向けの形。via はどちらを選んでいるか（値は返さない）。plus は plusKeyInfo */
 async function keyChoiceInfo(use) {
   const refs = await apiKeys.usesState();
   const ref = refs[use] ?? null;
@@ -4289,10 +4279,9 @@ server.on("upgrade", (req, socket, head) => {
         return r.result;
       };
       const identity = callActor(browserScope, crypto.randomUUID(), browserScope ? browserWorkspaceKey(browserScope) : desktopWorkspaceNow(), () => !socket.destroyed);
-      return voiceHost.upgrade(req, socket, head, { call: true, allowLegacy: true, ...identity, invoke, workspace });
+      return voiceHost.upgrade(req, socket, head, { call: true, allowLegacy: true, ...identity, invoke });
     }
-    // 新しいチャット（会話がまだ無い）の通話の払い先は、この接続で会話を作ると入る作業場所（createSession と同じ決め方）
-    return voiceHost.upgrade(req, socket, head, { workspace: async () => browserScope ? browserWorkspaceKey(browserScope) : desktopWorkspaceId({ wait: true }) });
+    return voiceHost.upgrade(req, socket, head);
   }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
 });
@@ -9629,7 +9618,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
       refreshConnectors: ({ id, cwd }) => refreshClaudeAccountConnectors(id, { cwd }),
     },
     prefs: () => store.getPrefs(),
-    voice: { status: async () => ({ ...(await voiceHost.status()), ...(await keyChoiceInfo('voice')) }) },
+    voice: { status: () => voiceHost.status() },
     // 終わった通話を「この PC › 通話の記録」のページへ写す（core/call/pages.mjs。クラウドでは null）
     callPages,
     // 設定 › API キー（core/ops/api-keys.mjs）。キーの値は持たない。入れる・消す・割り当てるのは human-only の WS コマンド
@@ -15327,20 +15316,20 @@ wss.on("connection", (ws, req) => {
             async () => await viaOp('settings.set', { key: 'delegationRouting', value: args?.settings }, { shape: () => delegationRoutingState() }),
             { version: typeof args?.version === 'string' ? args.version : undefined });
         // API キー（設定 › API キー）。値は返さない。入れる・消す・割り当てるのは人だけ（HUMAN_ONLY の秘密の値）。
-        // 登録しただけでは送らない。送り始めるのは、通話・自動選択・wait_until の問いに使うキーを選んだとき（setApiKeyUse）と、接続先で選んだとき（compatEndpointSave の keyRef）
+        // 登録しただけでは送らない。送り始めるのは、自動選択・wait_until の問いに使うキーを選んだとき（setApiKeyUse）と、接続先で選んだとき（compatEndpointSave の keyRef）
         case 'setApiKey': {
           const a = msg.args ?? {};
           return reply(true, a.id ? await apiKeys.replace(String(a.id), a.key) : await apiKeys.add({ provider: a.provider, label: a.label, key: a.key }));
         }
         case 'deleteApiKey':
           return reply(true, await apiKeys.remove(String(msg.args?.id ?? '')));
-        // { use: voice | judge:routing | computer:decider, id: キーの id | null（使わない）}
+        // { use: judge:routing | computer:decider, id: キーの id | null（使わない）}
         case 'setApiKeyUse':
           return reply(true, await apiKeys.setUse(String(msg.args?.use ?? ''), msg.args?.id ?? null));
         // 移行の案内。{ keep: キーの id }（ほかの同じプロバイダーのキーをまとめる）か { keep: null }（このままにする）。どちらでも案内は二度と出ない
         case 'resolveApiKeyGuide':
           return reply(true, await apiKeys.resolveGuide(msg.args?.keep ?? null));
-        // 古い版の口（自動選択・通話のキー）。設定 › API キーへ移した後の互換で、同じ値のキーがあればそれを、無ければ登録して、使うキーに選ぶ。後片付けで外す
+        // 古い版の口（自動選択のキー）。設定 › API キーへ移した後の互換で、同じ値のキーがあればそれを、無ければ登録して、使うキーに選ぶ。後片付けで外す
         case 'setDelegationRoutingKey':
         case 'deleteDelegationRoutingKey': {
           const service = String(msg.args?.service ?? '');
@@ -15349,15 +15338,6 @@ wss.on("connection", (ws, req) => {
           if (msg.command === 'setDelegationRoutingKey' && !key) throw new Error(t('routing.key.invalid'));
           await legacyUseKey(JUDGE_USE, service, key);
           return reply(true, await delegationRoutingState());
-        }
-        case 'setVoiceKey':
-        case 'deleteVoiceKey': {
-          const key = msg.command === 'setVoiceKey' ? normalizeKey(msg.args?.key) : null;
-          if (msg.command === 'setVoiceKey' && !key) throw new Error(t('voice.key.invalid'));
-          await legacyUseKey('voice', 'openrouter', key);
-          await voiceHost.keysChanged();
-          emitGlobal({ type: 'voiceChanged', sessionId: null });
-          return reply(true, { ...(await voiceHost.status()), ...(key ? { check: await voiceHost.checkKey() } : {}) });
         }
         case "resolvePermission": {
           const { id, allow, always, scope, message, messageKey, answers, annotations, response, receipt, editedInput } = msg.args ?? {};

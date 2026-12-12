@@ -1,6 +1,6 @@
 // 設定 › 秘密情報と変数の打鍵（実ブラウザー。docs/design-system.md「設定 › 秘密情報と変数」）:
 //   範囲の帯（この PC・アカウント）→ 追加のダイアログ → 上書きをやめる（確認）→ アカウントからこの PC へ移す（確認）→ .env の取り込み
-//   → API キーの移行の案内（まとめる）→ 差し替えの確かめ直し → 削除の確認 → 通話・委譲の「使うキー」→ 接続先のフォームの「登録済みのキー」。
+//   → API キーの移行の案内（まとめる）→ 差し替えの確かめ直し → 削除の確認 → 委譲の「使うキー」→ 接続先のフォームの「登録済みのキー」。
 //   ライト・ダーク・1280・360 で横にはみ出さない。値が DOM に出ない。コンソールのエラーが 0。
 // 実行: node tests/browser/api-keys.mjs   （playwright-core は playwright-cli 同梱のもの。PW_CORE・PW_CHROMIUM で替えられる。API_KEYS_SHOTS=<ディレクトリ> で場面ごとに撮る）
 // 本物のサーバー（fake と codex の身代わり・一時のデータ置き場・別ポート）、偽の OpenRouter・偽の互換 API だけと話す。実データには触れない。値はすべて偽物。
@@ -50,7 +50,7 @@ try {
   await compat.set('delegation-routing:cerebras', { key: C });
   await createSecretStore({ file: path.join(dataDir, 'voice-secrets.json'), cipher: plainCipher }).set('openrouter', { key: B });
 
-  const boot = () => startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake,codex', PLEIAD_VOICE_API: fakeOr.url,
+  const boot = () => startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake,codex', PLEIAD_OPENROUTER_API: fakeOr.url,
     PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`, FAKE_CODEX_LOG: path.join(dataDir, 'fake-codex.log') } });
   server = await boot();
   const admin = await open({ port: server.port, token: server.token });
@@ -301,14 +301,7 @@ try {
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('dialog[open]'));
 
-  // ---- 通話・委譲・接続先（使うキーの選択）
-  await tab(page, 'voiceTab');
-  await page.locator('#voicePanel .ak-selbtn').click();
-  check((await page.locator('#voicePanel [role=listbox] [role=option]').count()) >= 2, '通話: 使うキーの選択に登録済みのキーと「使わない」');
-  await shot(page, 'voice-popup');
-  await page.locator('#voicePanel [role=option]', { hasText: '使わない' }).click();
-  await page.getByText('通話にキーを使わないようにしました。', { exact: true }).waitFor();
-  check(!(await fs.promises.readFile(path.join(dataDir, 'voice-secrets.json'), 'utf8')).includes('"openrouter"'), '通話: 古い置き場の通話のキーも消える');
+  // ---- 委譲・接続先（使うキーの選択）
   await tab(page, 'delegationTab');
   check((await page.locator('#delegationPanel .rt-keys .rm-opt').filter({ hasText: 'OpenRouter' }).count()) === 1 && !(await text(page, '#delegationPanel')).includes('Cerebras'),
     '委譲: 自動選択の「使うキー」は OpenRouter の 1 つだけで、Cerebras は出ない');

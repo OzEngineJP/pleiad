@@ -150,7 +150,7 @@ try {
     const row = plusRow(page);
     ok('plus: メールが出る・選べる・印がつく', (await row.innerText()).includes('user@example.com') && (await selectable(row)) && (await checked(row)));
     ok('plus: OpenRouter の印は消える', !(await checked(orRow(page))));
-    ok('plus: 案内「委譲先の自動選択と音声通話に Pleiad Plus を使います」は設定 › Pleiad Plus に出る', true); // 案内そのものは plus-settings の試験
+    ok('plus: 案内「委譲先の自動選択に Pleiad Plus を使います」は設定 › Pleiad Plus に出る', true); // 案内そのものは plus-settings の試験
     await shot(page, 'plus');
   }
 

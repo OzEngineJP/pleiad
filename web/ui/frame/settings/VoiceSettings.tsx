@@ -1,36 +1,24 @@
 import { useRef, useState } from 'react';
-import { DEFAULTS, type normalizeVoiceSettings } from '../../../../core/voice/settings.mjs';
+import { TTS_VOICES, type normalizeVoiceSettings } from '../../../../core/voice/settings.mjs';
 import { shellPassesVoice } from '../../../remote-shell.mjs';
 import type { createDeviceSettings } from '../../data/device-settings.mjs';
 import { Button } from '../../components/Button';
 import { DelayedWait } from '../../components/DelayedWait';
-import { Input } from '../../components/Input';
 import { Switch } from '../../components/Switch';
 import { DatabaseSelect as Select } from '../../components/WorkspaceDatabaseControls';
 import { SettingRow } from '../../patterns/SettingRow';
 import type { Translate } from '../types';
-import { OpenRouterSettings, useDeviceSettingsPage } from './OpenRouterSettings';
+import { useDeviceSettingsPage } from './OpenRouterSettings';
 
 type Defaults = ReturnType<typeof normalizeVoiceSettings>;
 type Settings = { [Key in keyof Defaults]: Defaults[Key] extends string ? string : Defaults[Key] extends boolean ? boolean : number };
 type VoicePatch = { [Key in keyof Settings]?: Settings[Key] | null };
-// i18n-dynamic: voice.settings.models.
-const modelFields = [
-  ['ttsVoice', 'voice.settings.models.voice'],
-  ['ttsModel', 'voice.settings.models.tts'],
-] as const;
-
 export function VoiceSettings({ source, t }: { source: ReturnType<typeof createDeviceSettings>['voice']; t: Translate }) {
   const [message, setMessage] = useState('');
   const [retrying, setRetrying] = useState(false);
   const busy = useRef(false);
-  const { value, refresh } = useDeviceSettingsPage(source, async () => {
-    const [result, keys] = await Promise.all([
-      source.read().then(status => ({ status, error: '' }), error => ({ status: null, error: String(error?.message || error) })),
-      source.listKeys().catch(() => null),
-    ]);
-    return { ...result, keys };
-  }, source.unavailable === undefined);
+  const { value, refresh } = useDeviceSettingsPage(source, () =>
+    source.read().then(status => ({ status, error: '' }), error => ({ status: null, error: String(error?.message || error) })), source.unavailable === undefined);
   if (source.unavailable !== undefined) return <p className="mp-note">{source.unavailable}</p>;
   // 通話の音声を運べない古いモバイルのアプリ。PC 側の設定では直らないので、どこを直すかを先頭に出す（web/remote-shell.mjs）
   const appUpdate = shellPassesVoice() ? null : <p className="mp-note">{t('voice.settings.appUpdate')}</p>;
@@ -54,7 +42,6 @@ export function VoiceSettings({ source, t }: { source: ReturnType<typeof createD
   return <>
     {appUpdate}
     {settings && <>
-      <OpenRouterSettings source={source} t={t} keys={value.keys} voice={status} refresh={refresh} onMessage={setMessage} />
       <section className="nf-section"><div className="nf-card">
         <SettingRow className="nf-row" label={t('voice.settings.models.language')}>
           <Select aria-label={t('voice.settings.models.language')} value={settings.language === 'ja' || settings.language === 'en' ? settings.language : 'auto'}
@@ -64,14 +51,14 @@ export function VoiceSettings({ source, t }: { source: ReturnType<typeof createD
             <option value="en">{t('voice.settings.models.en')}</option>
           </Select>
         </SettingRow>
-        {modelFields.map(([key, label]) => <SettingRow className="nf-row" key={key} label={t(label)}>
-          <Input key={settings[key]} aria-label={t(label)} defaultValue={settings[key]} placeholder={DEFAULTS[key]} spellCheck={false} autoComplete="off"
-            onBlur={event => {
-              const entered = event.currentTarget.value.trim();
-              event.currentTarget.value = settings[key];
-              if (entered !== settings[key]) void save({ [key]: entered || null });
-            }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
-        </SettingRow>)}
+        <SettingRow className="nf-row" label={t('voice.settings.models.voice')}>
+          <Select aria-label={t('voice.settings.models.voice')} value={settings.ttsVoice}
+            onChange={event => void save({ ttsVoice: event.currentTarget.value })}>
+            {TTS_VOICES.map(voice => <option key={voice} value={voice}>{voice}</option>)}
+          </Select>
+        </SettingRow>
+        <p className="mp-note">{t('voice.settings.models.tts')} · <a className="md-link" target="_blank" rel="noopener noreferrer"
+          href="https://huggingface.co/Supertone/supertonic-3/blob/3cadd1ee6394adea1bd021217a0e650ede09a323/LICENSE#L174">{t('voice.settings.models.restrictions')}</a></p>
       </div></section>
       {/* 終わったチャンネルの通話を「この PC › 通話の記録」のページに残すか（web/call/pages.mjs・core/call/pages.mjs） */}
       <section className="nf-section"><div className="nf-card">

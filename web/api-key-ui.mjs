@@ -1,5 +1,5 @@
 // 設定 › API キー（承認済み 2026-10-07。docs/design-system.md「設定 › API キー」）の部品。
-// 設定 › API キーのページと、使う側の 3 画面（接続先のフォーム・通話・委譲先の自動選択）が同じものを使う:
+// 設定 › API キーのページと、使う側の 3 画面（接続先のフォーム・コンピューター操作・委譲先の自動選択）が同じものを使う:
 //   - キーの状態の 1 行（登録済み · 確認 ✓ / ⚠ 確認に失敗）
 //   - 「使うキー」の選択（既存の .pop のリストボックス。↑↓ Enter Esc。標準の select ではない）
 //   - その場の登録欄（登録先は API キー）
@@ -48,7 +48,7 @@ export function statusLine(key, cls = '') {
 }
 
 /**
- * 秘密を入れる場所で共通の 1 行（storage は apiKeys.list・voice.status の storage）。
+ * 秘密を入れる場所で共通の 1 行（storage は apiKeys.list の storage）。
  * openPage を渡すと「直し方」（秘密情報と変数の警告へ）を足す。ダイアログの中では渡さない
  */
 export function notEncryptedNote(storage, openPage = null) {
@@ -73,7 +73,7 @@ export function spinner(label) {
  * @param {object} o
  * @param {Array} o.keys  選べるキー（プロバイダーで絞った apiKeys.list の keys）
  * @param {string|null} o.current  今選んでいるキーの id（null は使わない）
- * @param {string} o.label  読み上げの名前（「通話に使うキー」）
+ * @param {string} o.label  読み上げの名前（「自動選択に使うキー」）
  * @param {string} o.focusKey  描き直した後にフォーカスを戻す印（data-fk）
  * @param {(id: string|null) => void} o.choose
  * @param {string} [o.provider]  未登録のとき「＋ <プロバイダー> のキーを登録…」を出すプロバイダー
@@ -153,7 +153,7 @@ export function keyInput({ ariaLabel, placeholder = '', focusKey = '' }) {
 }
 
 /**
- * その場の登録欄（通話・委譲の「＋ キーを登録…」）。登録先は API キー。
+ * その場の登録欄（コンピューター操作・委譲の「＋ キーを登録…」）。登録先は API キー。
  * @param {object} o  { provider, label（読み上げ）, storage, onSubmit(value), onCancel, focusKey, openPage（「直し方」の行き先） }
  */
 export function registerForm({ provider, label, storage, onSubmit, onCancel, focusKey, openPage = null }) {

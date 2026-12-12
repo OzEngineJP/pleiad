@@ -12,7 +12,7 @@
 //     owner は台帳を結んだアカウント。別のアカウントで同期しているあいだは上げも受けもしない（上の accountSync）
 //   値は <data>/secret-values.json（core/secret-store.mjs）。この PC の層は item:<id>（{ value } か { password }）、
 //   アカウントの層は account:<id>（{ value|password, salt }。salt は同期の中身の指紋を当てられないための乱数で、同期で一緒に運ぶ）
-// API キーは秘密情報の種類の 1 つ（kind: apiKey）として一覧（list の rows）に並べる。値・提供元・uses と、印（voicePicked など）は
+// API キーは秘密情報の種類の 1 つ（kind: apiKey）として一覧（list の rows）に並べる。値・提供元・uses と、印は
 // 台帳（api-keys.json）に置いたまま変えない（古い版の core/api-keys.mjs・core/secrets.mjs が読めないものを書かない）。
 // API キーの使い道（環境変数・メモ）はこの PC の層の keyUses に id で持つ。
 //
