@@ -2,7 +2,8 @@
 //   Plus が上・OpenRouter が下。上限に達していると、Plus の行の下に
 //   「今月の Pleiad Plus の上限に達したため、通話を始められません。」と「アカウントを管理」（urls.profile を外のブラウザーで開く）。
 //   通話の途中に中継が credit_exhausted を返しても同じ文言で通話を終える。覚えている間は通話を始めない。
-// 偽の Plus（tests/lib/fake-plus.mjs）だけと話す。偽のマイクの音は wav。実行: node tests/browser/voice-plus.mjs
+// 偽の Plus（tests/lib/fake-plus.mjs）だけと話す。聞き取りは PC の中で動くので中継を通らない（偽の子 tests/lib/fake-stt-runner.mjs が答える）。
+//   中継を通るのは読み上げだけなので、上限の知らせは、返事を読み上げようとしたときの 429 で出す。偽のマイクの音は wav。実行: node tests/browser/voice-plus.mjs
 //   VOICE_PLUS_SHOTS=<ディレクトリ> で場面ごとの画像を撮る。
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,7 +18,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
 const SHOTS = process.env.VOICE_PLUS_SHOTS || '';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const STT_PATH = '/v1/proxy/voice/audio/transcriptions';
+const TTS_PATH = '/v1/proxy/voice/audio/speech';
 const PLUS_ACCOUNT = { uid: 'user-1', email: 'user@example.com', provider: 'google.com', status: 'plus', plan: { name: 'Pleiad Plus' },
   limits: { hosts: 3, creditsPerMonth: 500, syncBytes: 100 }, usage: { credits: 500, resetAt: '2026-11-01T00:00:00+09:00' }, sync: { enabled: false } };
 
@@ -107,8 +108,7 @@ try {
   const callButton = page.locator('main > header.top .vc-call');
 
   const openVoiceSettings = async () => {
-    await page.locator('#settings').click();
-    await page.locator('#settingsNav #voiceTab').click();
+    await page.evaluate(() => { location.hash = '#pleiad/settings/voice'; });   // 設定の分類は畳まれていることがあるので、住所で開く（voice-call.mjs と同じ）
     await page.waitForSelector('#voicePanel:not([hidden]) .rm-opts');
   };
   const plusRow = page.locator('#voicePanel .rm-opt', { hasText: 'Pleiad Plus' });
@@ -116,7 +116,7 @@ try {
 
   // ---- 2. 途中で credit_exhausted → 同じ文言で通話を終える ----
   const resetAt = new Date(Date.now() + 10 * 86400_000).toISOString();
-  plus.state.proxy[STT_PATH] = { status: 429, body: { error: { code: 'credit_exhausted', message: 'x', resetAt } } };
+  plus.state.proxy[TTS_PATH] = { status: 429, body: { error: { code: 'credit_exhausted', message: 'x', resetAt } } };
   await callButton.click({ force: true });   // glow が載るので force。AudioWorklet には活性化の実クリックが要る
   await until(async () => (await page.locator('.vc-note.show .vc-nt').innerText().catch(() => '')).includes('今月の Pleiad Plus の上限に達したため'), '途中の上限の一行');
   {
@@ -138,12 +138,12 @@ try {
 
   // ---- 4. 覚えている間は通話を始めない（上流へ送らない）----
   {
-    const sttCallsBefore = plus.state.calls.filter(c => c.path === STT_PATH).length;
+    const callsBefore = plus.state.calls.filter(c => c.path === TTS_PATH).length;
     await page.locator('.vc-note.show .vc-nx').click();
     await callButton.click({ force: true });   // glow が載るので force。ユーザー活性化のため実クリック
     await until(async () => (await page.locator('.vc-note.show .vc-nt').innerText().catch(() => '')).includes('今月の Pleiad Plus の上限に達したため'), '始められない一行');
     await page.waitForTimeout(800);
-    ok('始められない: 上流（中継の書き起こし）へは送らない', plus.state.calls.filter(c => c.path === STT_PATH).length === sttCallsBefore);
+    ok('始められない: 上流（中継の読み上げ）へは送らない', plus.state.calls.filter(c => c.path === TTS_PATH).length === callsBefore);
     await shot(page, 'call-blocked');
   }
 

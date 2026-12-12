@@ -73,6 +73,15 @@ export default async function (t) {
     t.ok('短い声: 200ms に届かない音（咳・物音）は drop で閉じる', await waitFor(() => dropped.some((e) => e.type === 'drop')));
     quiet.close();
 
+    // 読めなかった → 読めた: 「使えません」の知らせのあと、読めたら ready で消す（子が生きたまま 1 回だけ失敗したとき、一行が残り続けない）
+    const flaky = [], tries = [];
+    const recover = createTranscriber({ client: { model: 'fake-local', async transcribe() { tries.push(1); if (tries.length === 1) throw Object.assign(new Error('x'), { code: 'infer' }); return { text: 'こんにちは', tookMs: 1 }; } }, emit: (e) => flaky.push(e), cut: { endSilenceMs: 600, stepMs: 20 } });
+    feed(recover, true, 8);
+    await waitFor(() => flaky.some((e) => e.type === 'status' && e.status === 'unavailable'));   // 話している途中の読みが 1 回失敗する
+    feed(recover, true, 8); feed(recover, false, 8);
+    t.ok('読めなかったあとに読めたら、使えない知らせを ready で消す', await waitFor(() => flaky.some((e) => e.type === 'status' && e.status === 'unavailable') && flaky.some((e) => e.type === 'status' && e.status === 'ready')), JSON.stringify(flaky.filter((e) => e.type === 'status')));
+    recover.close();
+
     t.ok('文字の判定: 句読点・空白だけは雑音、文字か数があれば確定にする', !meaningful('。 、') && meaningful('あ') && meaningful('1'));
   }
 

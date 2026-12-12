@@ -11,11 +11,11 @@ export const STT_MODEL = Object.freeze({
   id: 'cohere-transcribe-2-nano-int4-v2',
   dirName: 'cohere-transcribe-2-nano-int4-v2',
   files: Object.freeze([
-    Object.freeze({ file: 'encoder.onnx', url: `${base}/encoder.onnx`, sha256: '46feaed8918f64ff95d04b88edc57e7ee35512d8bc75ad8dda5590aec57cd80c', maxBytes: 1123372 }),
-    Object.freeze({ file: 'encoder.onnx.data', url: `${base}/encoder.onnx.data`, sha256: 'c8fb413fd1d70891edb25f434fb345619e6ad7c4656636feb4140c001aaec054', maxBytes: 375134208 }),
-    Object.freeze({ file: 'decoder.onnx', url: `${base}/decoder.onnx`, sha256: 'bbdef5e06d710b20cba7b0d00e291e55e05e2b2e23a564b218725ee13e12542b', maxBytes: 530330 }),
-    Object.freeze({ file: 'decoder.onnx.data', url: `${base}/decoder.onnx.data`, sha256: '9c6173833bdf666578f9cd106c352632b6ebd79b48bd2de50f48c8380e481c6d', maxBytes: 228696064 }),
-    Object.freeze({ file: 'tokens.txt', url: `${base}/tokens.txt`, sha256: '21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899', maxBytes: 207432 }),
+    Object.freeze({ file: 'encoder.onnx', url: `${base}/encoder.onnx`, sha256: '46feaed8918f64ff95d04b88edc57e7ee35512d8bc75ad8dda5590aec57cd80c', bytes: 1123372 }),
+    Object.freeze({ file: 'encoder.onnx.data', url: `${base}/encoder.onnx.data`, sha256: 'c8fb413fd1d70891edb25f434fb345619e6ad7c4656636feb4140c001aaec054', bytes: 375134208 }),
+    Object.freeze({ file: 'decoder.onnx', url: `${base}/decoder.onnx`, sha256: 'bbdef5e06d710b20cba7b0d00e291e55e05e2b2e23a564b218725ee13e12542b', bytes: 530330 }),
+    Object.freeze({ file: 'decoder.onnx.data', url: `${base}/decoder.onnx.data`, sha256: '9c6173833bdf666578f9cd106c352632b6ebd79b48bd2de50f48c8380e481c6d', bytes: 228696064 }),
+    Object.freeze({ file: 'tokens.txt', url: `${base}/tokens.txt`, sha256: '21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899', bytes: 207432 }),
   ]),
 });
 

@@ -43,6 +43,7 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
   const stepMs = cut.stepMs ?? DEFAULT_CUT.stepMs;
   const emit = (event) => { try { emitRaw?.(event); } catch (error) { log('voice.stt.emit_failed', { type: event.type, error: String(error).slice(0, 100) }); } };
 
+  client.begin?.();   // 新しい通話・録音の始まり。前に使えなかった理由で、ここから先の読みを止めない
   let streamMs = 0;
   let preroll = [], prerollMs = 0, prerollEnd = 0;
   let utt = null, nextId = 0, closed = false, discardedUpTo = 0;
@@ -118,6 +119,7 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
       controllers.delete(u.id);
       if (controller.signal.aborted || u.id <= discardedUpTo) return null;
       u.failedReads = 0;
+      if (statusShown.startsWith('unavailable')) reportStatus({ status: 'ready' });   // 読めなかった後に読めたら、「使えません」の一行を消す
       u.lastDurationMs = Math.max(1, result.totalMs ?? result.tookMs ?? result.inferMs ?? 0);
       u.readEndAbs = readEndAbs;
       applyRead(u, result, kind);

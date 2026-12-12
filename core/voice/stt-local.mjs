@@ -8,14 +8,14 @@ import { ensureModelFiles } from './model-download.mjs';
 import { STT_IDLE_MS, STT_MODEL, STT_THREADS } from './stt-model.mjs';
 
 const LOAD_LIMIT_MS = 15_000;                 // int4 Nano の読み込みの目安。遅すぎる PC では重ねない
-const RETRY_AFTER_MS = 10 * 60_000;           // 使えなかったら、しばらくは試し直さない
+const RETRY_AFTER_MS = 10 * 60_000;           // 使えなかったら、同じ通話・録音の中ではしばらく試し直さない（新しく始めたときは begin で試し直す）
 const SHERPA_MODULE = 'sherpa-onnx-node';
 const RUNNER = new URL('./stt-worker.mjs', import.meta.url);
 const fail = (code, message) => Object.assign(new Error(message), { code });
 
 function runnerEnv(env = process.env) {
   const out = {};
-  for (const [key, value] of Object.entries(env)) if (/^(PATH|SYSTEMROOT|WINDIR|TEMP|TMP|TMPDIR|HOME|USERPROFILE|LANG|LC_ALL|PLEIAD_STT_REPLY_FILE)$/i.test(key)) out[key] = value;
+  for (const [key, value] of Object.entries(env)) if (/^(PATH|SYSTEMROOT|WINDIR|TEMP|TMP|TMPDIR|HOME|USERPROFILE|LANG|LC_ALL|PLEIAD_STT_REPLY_FILE|PLEIAD_STT_CALL_LOG)$/i.test(key)) out[key] = value;
   if (process.versions.electron) out.ELECTRON_RUN_AS_NODE = '1';
   return out;
 }
@@ -119,14 +119,19 @@ export function createLocalStt({ dir, model = STT_MODEL, threads = STT_THREADS, 
     return child;
   }
 
+  /** 列で待つ間に止められた読み（discard・通話の終了）は、推論にも読み込みにも進まず捨てる */
+  const dropIfAborted = (job) => { if (job.signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError', code: 'aborted' }); };
+
   async function run(job) {
+    dropIfAborted(job);
     const started = now();
     const use = await prepare(job.language, job.report);
+    dropIfAborted(job);
     const queuedMs = started - job.enqueuedAt;
     const inferStarted = now();
     const copy = new Uint8Array(job.pcm.buffer, job.pcm.byteOffset, job.pcm.byteLength).slice();
     const result = await use.call('transcribe', { pcm: copy }, {});
-    if (job.signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError', code: 'aborted' });
+    dropIfAborted(job);
     idle();
     return {
       text: result.text ?? '', model: model.id, tookMs: now() - started, queueMs: queuedMs, inferMs: result.inferMs ?? now() - inferStarted,
@@ -138,6 +143,8 @@ export function createLocalStt({ dir, model = STT_MODEL, threads = STT_THREADS, 
     model: model.id,
     get state() { return child?.alive ? 'ready' : preparing ? 'preparing' : failure ? 'unavailable' : 'idle'; },
     get failure() { return failure; },
+    /** 新しい通話・録音の始まり。前に使えなかった理由を忘れて、準備からやり直せるようにする（同じ通話の中の読みのたびには試し直さない） */
+    begin() { failure = null; failedAt = 0; },
     /** 1 回の読み。kind は今の呼び側との形を合わせるためだけ（'stream' と 'final' で同じ Nano） */
     transcribe(pcm, kind = 'stream', { signal, language = 'ja', onStatus } = {}) {
       if (closed) return Promise.reject(fail('closed', 'stt is closed'));

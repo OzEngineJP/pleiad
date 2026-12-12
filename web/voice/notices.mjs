@@ -46,7 +46,7 @@ export function sameConversation(was, now) {
 
 /**
  * @param {object} ui  画面への口（変わったときだけ呼ぶ）
- * @param {(view: null | { where: 'row'|'bubble', kind: 'stt'|'busy'|'key', count: number }) => void} ui.listen  聞き取れなかった行（null で畳む）
+ * @param {(view: null | { where: 'row'|'bubble', count: number }) => void} ui.listen  聞き取れなかった行（null で畳む）
  * @param {(view: null | { code: string, key: string, settings: boolean, tone: 'state'|'ended' }) => void} ui.status  入力欄の下の一行（null で畳む）
  * @param {(on: boolean) => void} ui.ttsFail  返事の下の読み上げの失敗の一行
  * @param {() => boolean} ui.bubbleActive  別の発話の声の吹き出しが出ているか
