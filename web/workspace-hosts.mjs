@@ -41,7 +41,8 @@ export function pickerHosts({ local, remoteHosts = null, plusHosts = null, state
   const localItem = {
     id: local.id,
     name: local.name || t('composer.place.localName'),
-    status: hostStatusText(stateOf(local.id) ?? 'ready', { local: true }),
+    status: local.cloud && stateOf(local.id) === 'cloud-stopped'
+      ? t('composer.place.cloudWake') : hostStatusText(stateOf(local.id) ?? 'ready', { local: !local.cloud }),
     state: stateOf(local.id) ?? 'ready',
     available: true,
     permitted: true,
@@ -75,6 +76,7 @@ export function pickerHosts({ local, remoteHosts = null, plusHosts = null, state
     }
     for (const host of workspace.hosts ?? []) {
       const ownerName = hostOwnerName(host);
+      if (local.cloud && host.id === local.id) { items.push(localItem); seen.add(local.id); continue; }
       add(host.id, host.kind === 'cloud' ? host.name || t('composer.place.cloudName', { workspace: workspace.name }) : host.name, derivedOf(host),
         ownerName ? { ownerName } : {});
     }

@@ -159,6 +159,10 @@ export const DATA_WRITES = [
     { name: 'voice-models/<VOICE_MODEL.file>（取り込み中は同じ場所の .<UUID>.part）', limit: 'VOICE_MODEL の 1 ファイル（約 28MB。maxBytes=64MB を超えたら取り込みをやめる）。sha256 が合うときだけ置き、置いた後は書き換えない',
       reason: '話者を分けるモデル（CAM++）。リポジトリに入れず、初めて使うときに決まった出どころから取る。音も声の特徴も書かない' },
   ] },
+  { file: 'core/voice/tts-qwen.mjs', sites: 1, targets: [
+    { name: 'voice-models/qwen3-tts-1.7b/<sha256>/LICENSE', limit: '重みの版ごとに同梱の LICENSE 1 ファイル（約 12 KB）。再取得時は同じ場所に上書きする',
+      reason: '別途取得する Qwen3-TTS の重みの隣に Apache License 2.0 の全文を置く' },
+  ] },
   { file: 'core/voice/model-download.mjs', sites: 2, targets: [
     { name: 'voice-models/<STT_MODEL.dirName>/<各ファイル>（取り込み中は同じ場所の .<UUID>.part）', limit: 'STT_MODEL の 5 ファイル（合わせて約 600MB。1 つごとに決まった大きさを超えたら取り込みをやめる）。sha256 が合うときだけ置き、置いた後は書き換えない',
       reason: '声を文字にするモデル（Cohere Transcribe 2 Nano int4）。リポジトリに入れず、初めて使うときに決まった出どころから取る。音も文字も書かない' },

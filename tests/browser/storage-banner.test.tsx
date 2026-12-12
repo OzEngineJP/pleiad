@@ -9,11 +9,13 @@ import type { WorkspaceClient } from '../../web/ui/workspace-pages/workspace-cli
 import { bannerFor, readDismissed, rememberDismissed, settleDismissed, type StorageUsage } from '../../web/ui/storage/banner-model';
 import { createStorageOpener } from '../../web/ui/storage/open-storage';
 import { formatStorageSize } from '../../web/ui/storage/size';
-import { StorageBanner, StorageFullAttachment } from '../../web/ui/storage/StorageBanner';
+import { setPersonalAccess } from '../../web/plus-personal-access.mjs';
+import { PersonalBanner, StorageBanner, StorageFullAttachment } from '../../web/ui/storage/StorageBanner';
 import { createStorageUsageStore } from '../../web/ui/storage/usage-store';
 
 // 辞書はブラウザーの組み立てが読む。ここでは、キーと渡した値が文の代わり
 vi.mock('../../web/i18n.mjs', () => ({
+  fmt: { dateTime: () => 'Jan 11' },
   t: (key: string, params?: Record<string, unknown>) => params ? `${key}|${Object.entries(params).map(([name, value]) => `${name}=${value}`).join(',')}` : key,
 }));
 vi.hoisted(() => {
@@ -22,6 +24,32 @@ vi.hoisted(() => {
 
 beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
+
+test('only the personal owner sees the deadline, with no export restriction during payment retry', () => {
+  const tenant = { id: 'personal', kind: 'personal', role: 'owner' };
+  const account = { personalAccess: { mode: 'read_only', reason: 'ended', readOnlyUntil: '2027-01-11' } };
+  try {
+    setPersonalAccess({ account, tenant });
+    const view = render(<PersonalBanner />);
+    expect(screen.getByRole('status').textContent).toContain('plusEntrance.grace|date=Jan 11');
+    expect(screen.getByRole('button', { name: 'plusEntrance.export' })).toBeTruthy();
+    account.personalAccess.reason = 'payment_failed';
+    setPersonalAccess({ account, tenant });
+    view.rerender(<PersonalBanner />);
+    expect(screen.getByRole('status').hasAttribute('data-hot')).toBe(true);
+    expect(screen.getByRole('button', { name: 'plusEntrance.updatePayment' })).toBeTruthy();
+    account.personalAccess.mode = 'active';
+    setPersonalAccess({ account, tenant });
+    view.rerender(<PersonalBanner />);
+    expect(screen.getByRole('status').textContent).toContain('plusEntrance.paymentWarning');
+    expect(screen.queryByRole('button', { name: 'plusEntrance.export' })).toBeNull();
+    setPersonalAccess({ account, tenant: { ...tenant, kind: 'organization' } });
+    view.rerender(<PersonalBanner />);
+    expect(screen.queryByRole('status')).toBeNull();
+  } finally {
+    setPersonalAccess({ account: {}, tenant });
+  }
+});
 
 const GB = 1e9;
 /** Plus が答える使用量。used / limit から段（warningPercent）を決める */

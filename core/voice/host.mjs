@@ -20,7 +20,8 @@ import { createLocalStt } from './stt-local.mjs';
 import { STT_MODEL } from './stt-model.mjs';
 import { createVoicesStore, voicesRefsIn } from './notes-voices.mjs';
 import { createVoiceUsage } from './usage.mjs';
-import { normalizeVoiceSettings } from './settings.mjs';
+import { createQwenTts } from './tts-qwen.mjs';
+import { DEFAULTS, LOCAL_QWEN, normalizeVoiceSettings } from './settings.mjs';
 import { ACK_COUNT, TOOL_KINDS } from './wait-voice.mjs';
 import { createLocalTts } from './tts.mjs';
 import { pathToFileURL } from 'node:url';
@@ -43,7 +44,6 @@ const SWEEP_EVERY_MS = 24 * 60 * 60_000;
  * @param {(key: string, params?: object) => string} d.t
  * @param {(sessionId: string) => Promise<{ channelId: string, threadId: string }|null>} d.resolveThread  bot の会話が属するスレッド（チャンネルの通話の書き起こしのスレッドの bot の声）
  * @param {object} [d.callTranscript]  v2 の createCallTranscript。指定時は認証済みの接続情報を upgrade に渡す。
- * @param {() => Promise<{ id: string, name: string }[]>} [d.listBots]  ホストの bot の一覧（オーナーの権限）。チャンネルの通話で、話した文の bot の名前に @ を付ける
  * @param {(line: string, fields?: object) => void} [d.log]
  * @param {() => Promise<((item: { ref: string, owner: object|null }) => Promise<boolean|null>|boolean|null)|null>} [d.voicesReferenced]
  *   整理の前に 1 回呼ぶ。声の特徴のファイルがまだブロックに指されているかを答える関数を返す（true・false・分からなければ null）
@@ -65,10 +65,68 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
   const generate = cloud ? null : env.PLEIAD_TTS_RUNNER
     ? async (...args) => (await import(pathToFileURL(env.PLEIAD_TTS_RUNNER).href)).generate(...args)
     : createLocalTts({ dir: path.join(dataDir, 'voice-models'), fetch: fetchImpl, log });
-  const voiceClients = { generate, ...clients, stt: localStt };
+  const qwen = clients.qwen ?? (cloud || clients.tts || env.PLEIAD_TTS_RUNNER ? null : createQwenTts({
+    dataDir: path.resolve(dataDir), fetch: fetchImpl,
+    executable: path.resolve(import.meta.dirname, process.platform === 'darwin' ? '../../../../Helpers/speech' : '../../bin/speech.exe'),
+  }));
+  let settings = DEFAULTS, revision = 0, closed = false, fallback, pending, stopping, preparing;
+  const duringInstall = {
+    status: () => fallback ?? qwen.status(),
+    async warmup() {
+      const at = revision;
+      await preparing;
+      if (at === revision && !closed && !fallback && qwen.status().gpu?.supported && qwen.status().phase !== 'failed') await qwen.warmup();
+    },
+  };
+  const voiceClients = {
+    generate, ...clients, stt: localStt,
+    get supertonicVoice() { return settings.supertonicVoice; },
+    get qwen() {
+      if (closed || settings.ttsModel !== LOCAL_QWEN || qwen?.status().gpu?.supported === false) return null;
+      return fallback ? duringInstall : qwen;
+    },
+  };
   const chatClients = cloud
     ? actor => ({ ...voiceClients, ttsModel: CLOUD_TTS_MODEL, generate: createCloudTts({ connection: cloud, actor, fetch: fetchImpl }) })
     : () => voiceClients;
+
+  // 設定保存と通話開始が重なっても、代読用を先に用意する。
+  async function install(at) {
+    fallback = { phase: 'fallback', preparing: true };
+    try {
+      await stopping;
+      if (at !== revision) return;
+      const gpu = await qwen.probe({ refresh: true });
+      if (!gpu.supported || at !== revision) return;
+      await voiceClients.generate?.prepare?.(event => {
+        if (at === revision) fallback = { phase: 'fallback', preparing: true, percent: event.percent };
+      });
+      if (at !== revision) return;
+      fallback = null;
+      void qwen.install().catch(() => {});
+    } catch {
+      if (at === revision && fallback) fallback = { phase: 'failed', preparing: false, reason: 'fallback' };
+    } finally {
+      if (at === revision && fallback?.preparing) fallback = null;
+    }
+  }
+  function syncSettings(retry = false, startup = false) {
+    if (!qwen || closed) return;
+    const read = Promise.resolve().then(getPrefs).then(prefs => {
+      if (closed || read !== pending) return;
+      const previous = settings;
+      settings = normalizeVoiceSettings(prefs.voice);
+      if (!retry && previous.ttsModel === settings.ttsModel) return;
+      revision++;
+      fallback = null;
+      if (settings.ttsModel === LOCAL_QWEN && startup) void qwen.probe();
+      else if (settings.ttsModel === LOCAL_QWEN) preparing = install(revision);
+      else stopping = qwen.stop();
+    }).catch(() => {});
+    pending = read;
+    return read;
+  }
+  void syncSettings(false, true);
   const voices = createVoicesStore({ dir: path.join(dataDir, 'notetaker-voices'), log, now });
   // 特徴のファイルの整理（どのブロックにも指されていないものを消す。notes-voices.mjs）。起動の少し後と、その後は毎日。
   // voicesReferenced が無ければ整理しない（どれが指されているか分からないまま消さない）
@@ -150,6 +208,7 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
   }
 
   function onEvent(ev) {
+    if (ev?.type === 'settingsChanged' && ev.keys?.includes('voice')) void syncSettings();
     if (!ev?.sessionId || !AGENT_EVENTS.has(ev.type)) return;
     const all = listeners();
     if (!all.length) return;
@@ -238,20 +297,36 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
     },
     onEvent,
     /** 設定 › 通話に出す状態。 */
-    async status() {
+    retry: () => syncSettings(true),
+    async status(refresh = false) {
+      await pending;
+      const gpu = await qwen?.probe({ refresh });
+      const model = qwen?.status();
+      const state = fallback ?? model;
+      const supported = !!gpu?.supported;
+      const activeModel = supported && settings.ttsModel === LOCAL_QWEN && state?.phase === 'ready' ? LOCAL_QWEN : DEFAULTS.ttsModel;
       const today = await usage.today();
       return {
         today: { callSeconds: Math.round(today.callSeconds) },
         active: sessions.size,
+        tts: {
+          supported, activeModel, phase: state?.phase ?? 'idle', preparing: !!state?.preparing,
+          percent: state?.percent, reason: gpu?.reason ?? state?.reason,
+          downloadBytes: model?.downloadBytes ?? 0,
+          fallbackBytes: supported ? voiceClients.generate?.downloadBytes?.() ?? 0 : 0,
+        },
       };
     },
     async close() {
+      closed = true;
+      revision++;
       clearTimeout(sweepTimer);
       sweepTimer = null;
       for (const s of sockets.keys()) s.close();
       for (const s of sessions) s.close();
       callVoice.close();
       voiceprint?.close();
+      await qwen?.stop();
       await localStt.close?.().catch(() => {});
       await usage.flush().catch(() => {});
       wss.close();

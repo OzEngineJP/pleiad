@@ -19,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { dataDir, dataDirFromEnv, publishDataDir } from '../../core/paths.cjs';
 import { assertNotGuarded } from '../../core/test-guard.mjs';
-import { scrubInheritedEnv } from './inherited-env.mjs';
+import { scrubInheritedEnv, TEST_BROWSER_HALT_URL } from './inherited-env.mjs';
 
 /** 重い処理の鍵（scripts/heavy-lock.mjs）の環境変数。下の scrub が PLEIAD_ で始まる変数を外すので、その前に控える（値は tests/lib/heavy-lock-gate.mjs が使う） */
 export const inheritedLockEnv = Object.freeze({
@@ -30,6 +30,7 @@ export const inheritedLockEnv = Object.freeze({
 
 /** 実際に外したもの（名前だけ。値は持たない） */
 export const scrubbedEnv = scrubInheritedEnv(process.env);
+process.env.PLEIAD_BROWSER_HALT_URL = TEST_BROWSER_HALT_URL;
 
 const guarded = new Set(String(process.env.PLEIAD_TEST_GUARD_HOME ?? '').split(path.delimiter).map(s => s.trim()).filter(Boolean));
 guarded.add(dataDir({ env: {} }));

@@ -3,6 +3,7 @@
 //   - 本物の束: 画面が読まない辞書が入っていない・誰も読まないファイルの量が増えていない・束に残したファイルが、束から外したファイルを読んでいない
 // 後半は本物のホストの /static-bundle を取る。web/generated/bundled-sources.json（npm run build:web が出す）が前提。
 import fs from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
@@ -143,9 +144,12 @@ export default async function (t) {
     t.ok('束の辞書は画面が読む名前空間だけ（agent・server・desktop など、画面が読まない辞書は入らない）', wrongDicts.length === 0 && dictsInBundle.length > 0, wrongDicts.join(','));
     t.ok('画面が読む名前空間の辞書は全部の言語で束に入っている', missingDicts.length === 0, JSON.stringify(missingDicts));
     t.ok('画面が読まない辞書がディスクにはある（core・desktop・CLI が読む。この試験の前提）', webLocales.some(d => !NAMESPACES.includes(d.ns)));
-    const i18nSource = await fs.readFile(path.join(ROOT, 'web', 'i18n.mjs'), 'utf8');
-    t.ok('画面の辞書の名前空間は web/i18n-namespaces.mjs の 1 か所で決まる（i18n.mjs はそこから取り、自分では持たない）',
-      /from\s+['"]\.\/i18n-namespaces\.mjs['"]/.test(i18nSource) && !/const\s+NAMESPACES\s*=/.test(i18nSource));
+    const loaded = spawnSync(process.execPath, ['tests/lib/release-fixtures/load-locales.mjs'], {
+      cwd: ROOT, input: JSON.stringify(Object.fromEntries(dictsInBundle.map(p => [p, JSON.parse(files.get(p).body)]))),
+      encoding: 'utf8', timeout: 15000,
+    });
+    t.ok('画面が束から全言語の辞書を読み込める', loaded.status === 0 && !loaded.stderr
+      && JSON.stringify(JSON.parse(loaded.stdout).sort()) === JSON.stringify(dictsInBundle.sort()), loaded.stderr || loaded.stdout);
 
     // 入口: 検査が見るもの（HTML が読む script・link、React の入口）が束に入っている
     const indexHtml = files.get('/index.html')?.body.toString('utf8') ?? '';

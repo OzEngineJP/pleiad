@@ -17,6 +17,16 @@ import { REFRESH_MS } from './usage-timing.mjs';
 
 /** これ以上の使用率は強い見た目にする（帯の札・入力欄と bot のページのアカウントの行） */
 export const HIGH = 80;
+export function creditUsage(balance) {
+  const { remaining, used } = balance ?? {};
+  if (!Number.isFinite(remaining) || remaining < 0) return {};
+  const percent = Number.isFinite(used) && used >= 0 && used + remaining > 0 ? 100 * used / (used + remaining) : null;
+  // 残高はマイクロクレジット。設定画面と同じく 1 万単位で切り捨てる。
+  const amount = remaining > 0 && remaining < 10_000 ? t('usage.header.lessThanCent')
+    : fmt.number(Math.floor(remaining / 10_000) / 100, { maximumFractionDigits: 2 });
+  return { amount, percent };
+}
+
 const DAY = 24 * 3600_000;
 
 /** 今の使用率。時刻を過ぎた枠は今の値ではないので不明（null） */
@@ -231,6 +241,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
   // エージェントごとの最後の値。{ label, quota, failed }。failed は直前の取得に失敗した（quota はその前の値）
   const data = new Map();
   const refreshedAt = new Map();
+  let credit = {}, creditRequest = null;
   let disposed = false;
   let shown = { backend: null, account: '', endpoint: '', model: '' };
   // リセットと held の解除は共通 source が一度だけ取り直し、表示も同期する。
@@ -252,6 +263,18 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
   const ids = () => getBackends().map(b => b.id);
 
   async function refresh(list = ids(), { force = false, reuse = false } = {}) {
+    if (shown.credits) {
+      const request = { ...shown.credits };
+      creditRequest = request;
+      refreshedAt.set(shown.backend, Date.now());
+      paint();
+      const [balance, cost] = await Promise.allSettled([request.balance(), request.cost()]);
+      if (creditRequest !== request || disposed) return;
+      creditRequest = null;
+      credit = { ...creditUsage(balance.value), cost: Number.isFinite(cost.value) ? cost.value * balance.value?.creditsPerUsd : null };
+      paint();
+      return;
+    }
     if (!list.length) return;
     paint();
     const at = Date.now();
@@ -288,6 +311,15 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
     chipHideAsked = false;
     setShownOnChange(chip, true, { kind: 'fast' });
     onVisibility();
+    if (shown.credits) {
+      const label = t('usage.header.credits');
+      const text = credit.amount ? t('usage.header.remaining', { amount: credit.amount }) : '—';
+      chip.className = 'usage-chip';
+      view.chip({ label, used: credit.percent ?? 0, text });
+      chip.title = label + ' ' + text;
+      chip.setAttribute('aria-label', chip.title);
+      return;
+    }
     const agent = [labelOf(shown.backend), connectionName(base?.provider)].filter(Boolean).join(' '), stale = shown.endpoint ? '' : staleNote(entry, base);
     // 短い間隔の上限で止まっている枠は、日次・週次の率（0% のこともある）より先に出す
     const held = shown.endpoint || needsAuth(account) ? null : heldSlotOf(entry?.held, shown);
@@ -396,7 +428,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
     const selected = connectionOf(account, shown.model);
     const checked = shown.endpoint || !account ? null : selected ? selected.checkedAt
       : Array.isArray(account.connections) ? null : account.checkedAt ?? quota.checkedAt;
-    const busy = ids().some(id => {
+    const busy = shown.credits ? Boolean(creditRequest) : ids().some(id => {
       const quota = data.get(id)?.quota, request = source.state?.(id);
       const rows = Array.isArray(quota?.accounts) ? quota.accounts : [quota];
       return rows.some(row => quotaFetchState(row, request) === 'pending');
@@ -404,6 +436,16 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
     pop.setAttribute('aria-busy', String(busy));
     view.title({ busy, when: checked ? fmt.relative(checked) : '', sheet: Boolean(sheet), close: () => close(true),
       refresh: () => { if (!busy) refresh(ids(), { force: true }); } });
+    if (shown.credits) {
+      const note = credit.amount ? t('usage.header.balance', { amount: credit.amount })
+        : busy ? t('usage.loading') : t('usage.header.balanceUnknown');
+      const message = Number.isFinite(credit.cost) ? t('usage.header.conversationCost', { amount: credit.cost.toFixed(2) })
+        : busy ? '' : t('usage.header.costUnknown');
+      view.body({ current: { id: shown.backend, label: 'Pleiad Agent', notes: t('usage.header.thisConversation'),
+        meters: [{ label: t('usage.header.credits'), used: credit.percent, percent: percentText(credit.percent), note }], message },
+        accounts: [], agents: [], openSettings: () => { close(); openSettings(); } });
+      return;
+    }
     const current = shown.backend ? agentSection(shown.backend, data.get(shown.backend), true) : undefined;
     const agents = ids().filter(id => id !== shown.backend).map(id => agentSection(id, data.get(id), false));
     const focusable = 'button, summary, a';
@@ -448,6 +490,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
       return;
     }
     paintChip(); paintPop();
+    if (shown.credits) return;
     const row = quotaOf(data.get(shown.backend)?.quota, shown.account);
     if (!shown.endpoint && quotaFetchState(row, source.state?.(shown.backend)) === 'pending') {
       const expired = windowsForModel(row?.windows, shown.model).filter(w => isExpired(w));
@@ -512,7 +555,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
     if (popOpen && !sheet) followFrame = window.requestAnimationFrame?.(follow) ?? 0;
   }
   function open(opener = chip) {
-    if (popOpen) return;
+    if (popOpen || shown.hidden) return;
     anchor = opener;
     popOpen = true;
     show(pop, { kind: 'fast' });
@@ -542,7 +585,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
   // 5 分ごとに、表示中の札と開いている明細の分を取り直す。
   function refreshVisible() {
     if (document.hidden) return;
-    const visible = popOpen ? ids() : shown.backend ? [shown.backend] : [];
+    const visible = popOpen && !shown.credits ? ids() : shown.backend ? [shown.backend] : [];
     const due = visible.filter(id => Date.now() - (refreshedAt.get(id) ?? 0) >= REFRESH_MS - 1000);
     if (due.length) refresh(due);
   }
@@ -575,7 +618,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
 
   return {
     open, foreground, dispose,
-    currentPercent: () => (shown.hidden ? null : usedOf(topWindow(currentRow()?.windows))),
+    currentPercent: () => shown.credits ? credit.percent ?? null : (shown.hidden ? null : usedOf(topWindow(currentRow()?.windows))),
     /** 札を隠しているか（ほかのホストの会話）。会話のメニューの「使用量」も出さない */
     hidden: () => Boolean(shown.hidden),
     /**
@@ -583,12 +626,25 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
      * { hidden: true } は札を隠す（使用量は手元の PC のものだけを読むので、ほかのホストの会話には出さない）
      */
     show(next) {
+      const changed = shown.credits?.key !== next.credits?.key;
+      if (changed) {
+        credit = {};
+        creditRequest = null;
+        refreshedAt.delete(shown.backend);
+      }
+      if (next.credits) {
+        shown = next;
+        if (changed) refresh();
+        else paint();
+        return;
+      }
       if (next.hidden) { shown = { backend: null, account: '', endpoint: '', model: '', hidden: true }; paint(); return; }
       shown = { backend: next.backend ?? null, account: next.account ?? '', endpoint: next.endpoint ?? '', model: next.model || next.models?.['']?.resolvesTo || '' };
       if (shown.backend && getBackends().length && !refreshedAt.has(shown.backend)) refresh([shown.backend], { reuse: true });
       else paint();
     },
     turnEnded(backend) {
+      if (shown.credits && shown.backend === backend) return refresh();
       source.refreshKnown(backend).catch(() => {
         data.set(backend, { ...data.get(backend), failed: true });
         paint();

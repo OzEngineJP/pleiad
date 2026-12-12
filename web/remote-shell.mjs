@@ -41,7 +41,7 @@ export const SHELL_CALL_CAMERA = 2;
 
 /**
  * この窓でチャンネルの通話のカメラを使えるか。モバイルのアプリは、殻が WebView の映像の要求に応える版（plyRemote.call >= 2）だけ。
- * 古いアプリは映像の要求を断るので、カメラを求めずに声と見るだけにして、アプリの更新を知らせる（web/call/index.mjs）。
+ * 古いアプリは映像の要求を断るので、カメラを求めずに声と見るだけにして、アプリの更新を知らせる（web/ui/call/controller.mjs）。
  * モバイル以外は今のまま（デスクトップのリモートの窓のカメラの扱いはここでは変えない）
  */
 export const shellAllowsCallCamera = (remote = globalThis.window?.plyRemote) =>

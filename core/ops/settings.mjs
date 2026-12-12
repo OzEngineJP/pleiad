@@ -29,7 +29,7 @@ import { ACCESS_LEVELS, browserAccessOf, browserAccessWrites, browserSitesOf, br
 import { validProfileNotes, validProfileRef } from '../../web/chrome-profile-model.mjs';
 import { DEFAULT_CHROME_IDLE_CLOSE_MINUTES, MIN_CHROME_IDLE_CLOSE_MINUTES, MAX_CHROME_IDLE_CLOSE_MINUTES } from '../chrome/close-window.mjs';
 import { CHROME_WINDOW_REUSE, DEFAULT_CHROME_WINDOW_BACKGROUND, DEFAULT_CHROME_WINDOW_REUSE } from '../chrome/window-reuse.mjs';
-import { DEFAULTS as VOICE_DEFAULTS, normalizeVoiceSettings, VoiceSettingsError } from '../voice/settings.mjs';
+import { DEFAULTS as VOICE_DEFAULTS, LOCAL_QWEN, normalizeVoiceSettings, VoiceSettingsError } from '../voice/settings.mjs';
 import { DEFAULT_PC_SETTINGS, normalizePcSettings } from '../notify/policy.mjs';
 import { ACCOUNT, DEFAULT, FIELD_KEYS, FOLDER, FOLDER_LIMIT, HOST, PER_BACKEND_KEYS, SCOPES, SCOPE_TABLE, allowedScopes, defaultScope, fieldSources, foldersAsRepoDefaults, layersOf, scoped, sourceOf, viewAt, withoutScopedValue } from '../settings-scope.mjs';
 import { routingVersion } from '../routing-history.mjs';
@@ -363,20 +363,28 @@ export const settings = [
   // 1 回・1 日の上限、話の区切り、割り込み、待っている間の声、マイクの処理は製品の中で決めた値。設定としては残さない
   defineSetting({ key: 'voice', sync: false, summary: S('voice'), risk: 'write', riskReason: `Models, voice and language for the call mode. ${PICK_ABOUT}`,
     riskExamples: [
-      { before: { ...VOICE_DEFAULTS }, after: { ...VOICE_DEFAULTS, ttsVoice: 'vivian' }, risk: 'write' },
+      { before: { ...VOICE_DEFAULTS }, after: { ...VOICE_DEFAULTS, ttsModel: LOCAL_QWEN, ttsVoice: 'vivian' }, risk: 'write' },
     ],
     schema: loose, writeSchema: z.record(z.string(), z.unknown()), default: VOICE_DEFAULTS, read: async (ctx) => normalizeVoiceSettings((await prefs(ctx)).voice),
     normalize: async (ctx, patch, { before }) => {
       const merged = { ...before };
       for (const [key, value] of Object.entries(patch)) { if (value === null) delete merged[key]; else merged[key] = value; }   // null の項目は既定に戻す
+      if (merged.ttsModel !== before.ttsModel && patch.ttsVoice == null) {
+        if (merged.ttsModel === LOCAL_QWEN) delete merged.ttsVoice;
+        else merged.ttsVoice = before.supertonicVoice;
+      }
+      if (merged.ttsModel === LOCAL_QWEN && before.ttsModel !== LOCAL_QWEN && !(await ctx.voice?.status(true))?.tts?.supported) {
+        throw invalid(ctx, 'ttsModel: unavailable');
+      }
       try { return { after: normalizeVoiceSettings(merged, { strict: true }) }; }
       catch (e) { throw invalid(ctx, e instanceof VoiceSettingsError ? e.message : String(e?.message ?? e)); }
     },
     // 前の版の廃止した欄（上限・区切りなど）は、読むときに捨てるだけで、保存のときは知らない欄をそのまま残す（前の版へ戻したとき、その人の値が効くように）
-    write: async (ctx, value) => {
+    write: async (ctx, value, { input, before }) => {
       const stored = (await prefs(ctx)).voice;
       const kept = stored && typeof stored === 'object' && !Array.isArray(stored) ? Object.entries(stored).filter(([key]) => !Object.hasOwn(VOICE_DEFAULTS, key)) : [];
       await ctx.writes.pref('voice', { ...Object.fromEntries(kept), ...value });
+      if (input?.ttsModel === LOCAL_QWEN && before.ttsModel === LOCAL_QWEN) await ctx.voice?.retry?.();
     } }),
   // OS にサインインしたら Pleiad を起動する（設定 › アップデートの「サインイン時に起動」）。持ち主は OS なので prefs には持たず、読むのも書くのも main（desktop/login-item.cjs）。
   // 常駐の入口を増やす設定なので guarded（束縛なしの agent は断られ、会話の承認モードで聞く）。使えない構成（開発起動・Store 版・Linux・main が居ない起動）でのオンは断る

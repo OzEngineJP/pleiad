@@ -1,8 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { spawnSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
 import { createDb, dbPath, openReadOnly, memoryStateTable } from '../../core/db.mjs';
 import { ensureDataSchemaSync, DATA_SCHEMA } from '../../core/data-schema.mjs';
 import { createMemoryStore } from '../../core/memory/store.mjs';
@@ -27,17 +25,6 @@ export default async function(t) {
   const history = dir => { const db = openReadOnly(dir); try { return memoryStateTable(db).ofKind('memory.log'); } finally { db.close(); } };
   try {
     const dir = await seed('success');
-    const rollback = path.join(root, 'rollback'); await fs.cp(dir, rollback, { recursive: true });
-    // 起動検査の対応形式を旧版と同じ2に固定して、同じ入口が書き込み前に拒否することを確認する。
-    const source = (await fs.readFile(new URL('../../core/data-schema.mjs', import.meta.url), 'utf8'))
-      .replace('export const DATA_SCHEMA = ' + DATA_SCHEMA + ';', 'export const DATA_SCHEMA = 2;')
-      .replace(/from '(\.\/[^']+)'/g, (_all, relative) => `from '${new URL(relative, new URL('../../core/data-schema.mjs', import.meta.url)).href}'`);
-    // 一時のファイルから読む。data: URL だと、エラーの見出しと stack の行ごとに URL（約 8 KB）が載り、出力が約 16 KB になる。
-    // spawnSync の子の stderr はソケットで、書き込みは非同期。macOS の送り口は 8192 バイトなので、子が例外で終わると
-    // 先頭の 8192 バイトしか届かない（後ろの拒否の文が届かない）
-    const oldModule = path.join(root, 'data-schema-v2.mjs');
-    await fs.writeFile(oldModule, source);
-    const oldStart = target => spawnSync(process.execPath, ['--input-type=module', '-e', `const {ensureDataSchemaSync}=await import(${JSON.stringify(pathToFileURL(oldModule).href)});ensureDataSchemaSync(${JSON.stringify(target)});`], { encoding: 'utf8' });
     const before = await fs.readFile(path.join(dir, 'memory/log.jsonl'));
     const result = ensureDataSchemaSync(dir);
     t.ok('写しの履歴は元とバイト一致し、形式2の番号とDBも退避', (await fs.readFile(path.join(result.backup, 'memory/log.jsonl'))).equals(before)
@@ -52,9 +39,15 @@ export default async function(t) {
     await memory.purgeLayer('b_deleted');
     t.ok('移行後の専用履歴だけを削除しrevを単調増加', memory.rev() === 9 && memory.recordsSince(0).filter(r => r.op !== 'purge').length === 1 && !JSON.stringify(memory.recordsSince(0)).includes('private'));
     memory.close();
-    const old = oldStart(dir);
-    t.ok('形式2までの起動入口は更新済みデータを拒否', old.status !== 0 && /別の形式|different format/.test(old.stderr) && await schema(dir) === DATA_SCHEMA);
-    t.ok('全体の退避を戻せば形式2の起動検査を通り元の履歴が読める', oldStart(rollback).status === 0 && (await fs.readFile(path.join(rollback, 'memory/log.jsonl'))).equals(before));
+    // 現行版を「1 つ前の版」として、未対応の形式を開くと書き込む前に拒否する。
+    await fs.writeFile(path.join(dir, 'data-schema.json'), JSON.stringify({ schema: DATA_SCHEMA + 1 }));
+    let mismatchError;
+    try { ensureDataSchemaSync(dir); } catch (e) { mismatchError = e; }
+    t.ok('新しい形式を拒否し、番号を変更しない', /別の形式|different format/.test(mismatchError?.message) && await schema(dir) === DATA_SCHEMA + 1);
+    const rollback = path.join(root, 'rollback');
+    await fs.cp(result.backup, rollback, { recursive: true });
+    t.ok('退避した形式2の履歴を復元し、再移行できる', (await fs.readFile(path.join(rollback, 'memory/log.jsonl'))).equals(before)
+      && ensureDataSchemaSync(rollback).backup && history(rollback)['4']?.text === 'other');
 
     for (const mismatch of [false, true]) {
       const failed = await seed(mismatch ? 'mismatch' : 'failure');

@@ -8,6 +8,11 @@ export const name = 'workspace-hosts';
 export const title = '作業場所ポップのホスト一覧・メイン変更の 3 点の連動・チップの表示';
 
 export default async function (t) {
+  {
+    const local = { id: 'cloud:new', cloud: true, name: 'クラウド' };
+    const hosts = pickerHosts({ local, plusHosts: [local], stateOf: () => 'cloud-stopped' });
+    t.ok('未起動のクラウドは 1 行で送信時の起動を案内する', hosts.length === 1 && hosts[0].status === '停止中 · 送ると起動します');
+  }
   // ---- 一覧
   {
     const hosts = pickerHosts({ local: { id: 'local', name: 'Studio' } });

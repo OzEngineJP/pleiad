@@ -109,6 +109,7 @@ jobs:
           $installers = @(Get-ChildItem dist-desktop -Filter *.exe)
           $apps = @(Get-ChildItem dist-desktop -Recurse -Filter Pleiad.exe)
           if ($installers.Count -eq 0 -or $apps.Count -lt 2) { throw 'Missing Windows installer or architecture' }
+          $apps += & ./scripts/verify-speech.ps1 dist-desktop
           foreach ($artifact in ($installers + $apps)) {
             $signature = Get-AuthenticodeSignature -LiteralPath $artifact.FullName
             if ($env:PLY_WINDOWS_SIGNING -eq 'none') {
@@ -151,6 +152,8 @@ jobs:
           while IFS= read -r -d '' bundle; do
             codesign --verify --deep --strict "$bundle"
             verify_apple xcrun stapler validate "$bundle"
+            verify_apple spctl --assess --type execute -vv "$bundle"
+            bash scripts/verify-speech-mac.sh "$bundle"
             count=$((count + 1))
           done < <(find dist-desktop -maxdepth 2 -name '*.app' -print0)
           test "$count" -ge 2

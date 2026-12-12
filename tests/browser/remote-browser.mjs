@@ -193,6 +193,9 @@ try {
     }, 'host relay ' + name);
     const { hostId } = status;
     const hostKey = plus.state.hosts[hostId].publicKey;
+    if (name === 'desk') {
+      plus.state.hosts[hostId].workspaces = [{ tenantId: organizationTenant, kind: 'organization', shared: true }];
+    }
     await pc.cmd('authLogin', { backend: 'fake' });
     const { sessionId } = await pc.cmd('newSession', { backend: 'fake', cwd: folder });
     await pc.runTurn({ sessionId, prompt: 'echo:hello-' + name }, { ms: 20_000 });
@@ -766,8 +769,10 @@ startHostLoader({
       assert.ok(conversationTitle === undefined || typeof conversationTitle === 'string');
       await desk.pc.cmd('resolvePermission', { id: shownCard.id, allow: false, receipt: shownCard.settingChange.receipt });
       await desk.pc.cmd('resolvePermission', { id: hiddenCard.id, allow: false });
-      const localList = JSON.stringify(await desk.pc.cmd('listSessions'));
-      assert.ok(localList.includes(desk.sessionId) && localList.includes(orgSession));
+      // Switching the browser to the organization leaves the desktop in its personal workspace.
+      const localIds = (await desk.pc.cmd('listSessions')).map(row => row.id);
+      assert.ok(localIds.includes(desk.sessionId));
+      assert.ok(!localIds.includes(orgSession));
       scenarios.push('workspace-specific listing, opening, sending, creation, and waiting cards');
 
       const claims = issued.get(desk.hostId).at(-1);
@@ -845,6 +850,11 @@ startHostLoader({
       await until(async () => cleared.evaluate(async html => html.ownerDocument.location.protocol !== 'about:' &&
         (await caches.keys()).every(name => !name.startsWith('pleiad-static-bundle-v1:'))), 'logout cache removed');
       scenarios.push('scoped permission change and logout delete saved bundles');
+      // The next browser uses the same hosts and checks for a settings change and the original conversations.
+      await desk.pc.cmd('invoke', { op: 'settings.set', args: { key: 'confirmAgentSites', value: false } });
+      for (const sessionId of [task.sessionId, orgSession, secondOrg.result.sessionId]) {
+        await desk.pc.cmd('deleteSession', { sessionId });
+      }
       assert.deepEqual(errors, []);
       console.log(engine + ' ' + browser.version() + ' PASS: ' + scenarios.length + ' scenarios (' + scenarios.join(', ') + ')');
     } finally { await browser.close(); }

@@ -77,7 +77,7 @@ export function createSender(d) {
           },
         }) });
       } catch (error) {
-        if (error.commandRejected) {
+        if (error.commandRejected && dispatchedSettings === undefined) {
           delete receipt.dispatchedSettings;
           d.saveReceipts();
         }

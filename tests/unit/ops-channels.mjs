@@ -75,6 +75,11 @@ export default async function (t) {
     t.ok('0 体の @here は確認なしで投稿できる', (await run(HUMAN, 'channels.post', { channelId: gid, threadId: root.result.id, text: '@here まだ誰もいない' })).ok);
     await run(agent('s_bot'), 'channels.post', { channelId: gid, threadId: root.result.id, text: 'Owl の返事' });
     const hereArgs = { channelId: gid, threadId: root.result.id, text: '@here 続けて' };
+    let scans = 0;
+    const preview = await registry.invoke({ by: 'agent', via: 'mcp' }, 'channels.wakePreview', hereArgs,
+      { ...deps, channels: { ...channels, peopleWhoWrote: async () => { scans++; return []; } } });
+    t.ok('会話に結び付かないプレビューでも人の投稿を探さず発言した bot を返す',
+      preview.ok && preview.result.botIds.join() === 'b_owl' && scans === 0, JSON.stringify(preview));
     const here = await run(HUMAN, 'channels.wakePreview', hereArgs);
     t.ok('@here はそのスレッドで話した bot だけを数える', here.ok && here.result.required && here.result.botIds.join() === 'b_owl', JSON.stringify(here));
     t.ok('確認なし・宛先が違う投稿は保存しない', (await run(HUMAN, 'channels.post', hereArgs)).code === 'INVALID'

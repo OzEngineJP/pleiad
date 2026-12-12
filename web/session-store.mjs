@@ -5,6 +5,10 @@ import { syncRequest, joinReply, OPEN_MESSAGES, WINDOW_MESSAGES, WINDOW_BYTES } 
 import { createUsageSource } from './usage.mjs';
 import { createSessionLoads } from './session-stream.mjs';
 import { noteOlderLoad } from './history-open.mjs';
+import { randomId } from './dom.mjs';
+
+// Plus のストリーム接続（STREAM_TIMEOUT）と同じ待ち時間。停止中の復元待ちは読み手で加える。
+const HISTORY_TIMEOUT_MS = 30_000;
 
 /** The selected conversation and its pending history/replay belong to one surface. */
 export function createConversationSelection({ read, drafts, history, selected, connectionGeneration }) {
@@ -225,16 +229,29 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
 
   // The caller owns the stream subscription and replay buffer. Each open needs its own
   // delivery position, so completed history replies are not reused for another open.
-  async function loadHistory(args, prev = null, { window = false, bulk = false, open = false, current = () => true } = {}) {
+  async function loadHistory(args, prev = null, { window = false, bulk = false, open = false, onRequest, current = () => true } = {}) {
     // lazySummary: 圧縮の区切りの要約の本文は運ばせない（「要約を表示」を開いたときに /compaction-summary から取る。web/compaction-summary.mjs）
     const extra = window ? { lazy: true, lazyInput: true, lazySummary: true, tail: open ? OPEN_MESSAGES : WINDOW_MESSAGES, tailBytes: WINDOW_BYTES } : {};
     const delta = prev ? syncRequest(prev.messages, prev.presents, { base: prev.base ?? 0, presentBase: prev.presentBase ?? 0 }) : null;
     const opened = data => ({ ...data, base: Number.isInteger(data?.base) ? data.base : 0, presentBase: Number.isInteger(data?.presentBase) ? data.presentBase : 0 });
-    const data = await request('loadSession', { ...args, ...extra, ...delta }, { bulk });
+    async function read(payload) {
+      if (!open) return request('loadSession', payload, { bulk });
+      const historyRequestId = randomId();
+      onRequest?.(historyRequestId);
+      try {
+        const reply = await request('loadSession', { ...payload, historyRequestId }, { bulk, timeoutMs: HISTORY_TIMEOUT_MS });
+        console.info('[history-request]', historyRequestId, 'received');
+        return reply;
+      } catch (error) {
+        console.info('[history-request]', historyRequestId, error?.noReply ? 'timeout' : 'failed');
+        throw error;
+      }
+    }
+    const data = await read({ ...args, ...extra, ...delta });
     if (!delta || !current()) return opened(data);
     const joined = joinReply(prev, data, delta);
     if (joined === null) return opened(data);
-    if (joined === false) return opened(await request('loadSession', { ...args, ...extra }, { bulk }));
+    if (joined === false) return opened(await read({ ...args, ...extra }));
     const { from, total, presentFrom, presentTotal, ...rest } = data;
     return { ...rest, ...joined };
   }

@@ -2,8 +2,8 @@
 // サーバーは人の書き込みでも、選んでいる所の外の bot・チャンネルなら断る（core/ops/workspace-scope.mjs の refuseOutsideHumanWrite）。
 // 開いたまま返信・リアクション・既読にしても断られないよう、web/current-workspace.mjs の enterWorkspace が切り替え、
 // web/notifications.mjs の createNotificationNavigation が切り替えられたときだけ開く。本物の画面での流れは tests/browser/workspace-switch-isolation.mjs の 6。
-import fs from 'node:fs/promises';
-import { createNotificationNavigation } from '../../web/notifications.mjs';
+import { createNotificationNavigation, mountNotificationNavigation } from '../../web/notifications.mjs';
+import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
 
 export const name = 'notice-workspace-switch';
 export const title = '通知から別のワークスペースを開く: 先にその所へ切り替え、切り替えられなければ開かない';
@@ -122,15 +122,26 @@ export default async function (t) {
     nav.dispose();
   }
 
-  // ---- 3) 配線
-  const notificationsSrc = await fs.readFile(new URL('../../web/notifications.mjs', import.meta.url), 'utf8');
-  t.ok('通知の開き方は、このホストのチャンネルの持ち主（channels.get の workspaceId）で enterWorkspace を呼ぶ',
-    /enterWorkspaceOf: async target => \{/.test(notificationsSrc)
-    && /op: 'channels\.get', args: \{ channelId: target\.channelId \}/.test(notificationsSrc)
-    && /return enterWorkspace\(channel\.workspaceId \?\? null\)/.test(notificationsSrc));
-  const listsSrc = await fs.readFile(new URL('../../web/client-wire/lists.mjs', import.meta.url), 'utf8');
-  t.ok('画面の配線は transport を渡す', /mountNotificationNavigation\(\{[\s\S]*?transport: app\.transport/.test(listsSrc));
-  const channelsSrc = await fs.readFile(new URL('../../web/channels/index.mjs', import.meta.url), 'utf8');
-  t.ok('チャンネルの面は、開いた先のための切り替えでは一番上を開かない',
-    /if \(!enteringWorkspace\(event\?\.detail\?\.workspaceId\)\) await openWorkspaceTop\(\);/.test(channelsSrc));
+  const sw = fakeSwitcher();
+  const stop = watchCurrentWorkspace(sw);
+  const before = globalThis.document;
+  try {
+    globalThis.document = new EventTarget();
+    const calls = [];
+    const { notificationNavigation } = mountNotificationNavigation({
+      narrowView: { matches: false },
+      transport: { request: async (command, { op, args }) => {
+        calls.push([command, op, args.channelId]);
+        return { workspaceId: 'tenant-b' };
+      } },
+      nativeNavigation: { open: target => calls.push([sw.getState().current, target.threadId]) },
+    });
+    await notificationNavigation.open({ channelId: 'dev', threadId: 'thread' });
+    t.ok('通知のチャンネルの所属先を取得し、その組織でスレッドを開く',
+      JSON.stringify(calls) === JSON.stringify([['invoke', 'channels.get', 'dev'], ['tenant-b', 'thread']]), JSON.stringify(calls));
+  } finally {
+    stop();
+    if (before === undefined) delete globalThis.document;
+    else globalThis.document = before;
+  }
 }

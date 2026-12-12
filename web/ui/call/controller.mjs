@@ -5,6 +5,7 @@ import {
 import { createCallEngine } from '../../call/engine.mjs';
 import { createLink as createVoiceLink } from '../../voice/link.mjs';
 import { startCallUplink } from '../../call/voice-uplink.mjs';
+import { shellAllowsCallCamera } from '../../remote-shell.mjs';
 import { t } from '../../i18n.mjs';
 
 const version = 2;
@@ -131,7 +132,8 @@ export function createCallController(host, deps = {}) {
       const { local } = s.host;
       const link = local ? host.voice?.callLink?.() : null;
       // 組織クラウドの DM は画面と同じ中継で開き、PC のトークンを渡さない。
-      const cloud = local && s.ref.room?.kind === 'dm' && host.plusHost?.chatVoiceSignal;
+      const cloud = local && s.ref.room?.kind === 'dm' &&
+        host.plusHost?.status?.tenant?.kind === 'organization' && host.plusHost.chatVoiceSignal;
       const createLink = cloud ? options => createVoiceLink({ ...options, openChatVoiceSocket: host.plusHost.openChatVoiceSocket })
         : local ? null : s.host.link.createVoiceLink?.bind(s.host.link);
       if (link?.token || createLink) {
@@ -424,7 +426,13 @@ export function createCallController(host, deps = {}) {
         const key = { mic: 'audio', camera: 'camera', share: 'screen' }[action];
         if (s.engine.snapshot().media[key] === value) return;
         if (action === 'mic') await s.engine.setAudio(value);
-        if (action === 'camera') await s.engine.setCamera(value);
+        if (action === 'camera') {
+          if (value && !shellAllowsCallCamera()) {
+            deps.notify?.(t('channels:call.notice.cameraUpdate'));
+            return;
+          }
+          await s.engine.setCamera(value);
+        }
         if (action === 'share') {
           if (value) await s.engine.startShare(deps.prepareShare);
           else await s.engine.stopShare();

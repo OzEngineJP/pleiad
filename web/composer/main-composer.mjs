@@ -1,3 +1,4 @@
+import { personalNotice } from '../plus-personal-access.mjs';
 import { mountResendBand } from '../generated/react.mjs';
 import { rememberComposerTemplate, createComposer, composerEls } from './composer.mjs';
 import { t } from '../i18n.mjs';
@@ -87,8 +88,9 @@ export function createMainComposer(ports) {
     const row = ports.sessions.find(x => x.id === ports.current);
     const deletedBot = row?.deletedBot;
     // Pleiad の外で作った Antigravity の会話は閲覧用。理由を入力欄の上に出し、入力欄は消さずに薄くして送れなくする
-    const viewOnly = !deletedBot && Boolean(row?.viewOnly);
-    const notice = deletedBot ? t('deletedBotReadOnly') : viewOnly ? ports.retiredHere() : '';
+    const readOnly = personalNotice();
+    const viewOnly = Boolean(readOnly) || (!deletedBot && Boolean(row?.viewOnly));
+    const notice = readOnly || (deletedBot ? t('deletedBotReadOnly') : viewOnly ? ports.retiredHere() : '');
     const noticeEl = ports.$('deletedBotNotice'), composerEl = ports.$('composer');
     setShownOnChange(noticeEl, Boolean(notice));
     noticeEl.textContent = notice;

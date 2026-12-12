@@ -381,7 +381,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     delete status.dataset.connectors;
     status.classList.toggle('outbox-status-mark', waiting);
     if (kind === 'sent') return;
-    const label = DELIVERY[kind];
+    const label = kind === 'sending' && row.dataset.cloudStarting ? t('composer.place.startingCloud') : DELIVERY[kind];
     hooks.historyBodies?.deliveryProgress(status, label);
     if (waiting) deliveryTimers.set(row, setTimeout(() => {
       if (row.isConnected && status.textContent === label)
