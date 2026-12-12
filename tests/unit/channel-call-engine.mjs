@@ -1,7 +1,7 @@
 // チャンネルの通話の中身（web/call/engine.mjs）。偽の RTCPeerConnection・偽のホストの口で、つなぎ方・席・カメラ・共有・切れたときを見る
 import { createCallEngine, parseIce, CAMERA, TALK_LEVEL, SLOTS } from '../../web/call/engine.mjs';
 
-import { createCallController } from '../../web/call/controller.mjs';
+import { createCallController } from '../../web/ui/call/controller.mjs';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
 
 export const name = 'channel-call-engine';
