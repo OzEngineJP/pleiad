@@ -344,10 +344,13 @@ export default async function (t) {
   t.ok("開閉の後始末は今の状態に合わせるだけ（開いていれば一覧を描き直し、背後を inert に）",
     /const open = drawerOpen\(\)/.test(settleBody) && /if \(open\) side\.redraw\(\)/.test(settleBody) && /n\.inert = open/.test(settleBody));
   const startup = fs.readFileSync(new URL("../../web/conversation-startup.mjs", import.meta.url), "utf8");
+  const autoOpen = startup.match(/\b(?:open|select|openNotification|startNew)\([^;\n]*/g) ?? [];
   const writes = fs.readFileSync(new URL("../../web/ui/data/conversation-writes.mjs", import.meta.url), "utf8");   // select・startNew は入口の分割で client.mjs から移った
   t.ok("起動・つなぎ直しの select / startNew は脇のパネルを閉じない（keepDrawer）。行を押す道は今まで通り閉じる",
     /if \(keepUpTo === undefined && !quiet && !fresh && !keepDrawer\) ports\.setDrawer\(false\)/.test(writes) && /if \(!keepDrawer\) ports\.setDrawer\(false\)/.test(writes)
-      && /select\(restored, \{[^}]*\bkeepDrawer: true\b[^}]*\}\)/.test(startup) && /startNew\(\{ keepDrawer: true, lazy: await lazyNew\(\) \}\)/.test(startup)
+      && /const open = remote && startup \? openHostSession \?\? select : select;/.test(startup)
+      && autoOpen.some(call => call.startsWith("open(restored, ")) && autoOpen.every(call => /\bkeepDrawer: true\b/.test(call))
+      && /startNew\(\{ keepDrawer: true, lazy: await lazyNew\(\) \}\)/.test(startup)
       && /lazyNew: async \(\) => Boolean\(app\.plusBrowser\)/.test(fs.readFileSync(new URL("../../web/client.mjs", import.meta.url), "utf8")));
   const rows = fs.readFileSync(new URL("../../web/sidebar-rows.mjs", import.meta.url), "utf8");
   t.ok("脇の会話一覧は、スレッドの索引を待たずに使える",

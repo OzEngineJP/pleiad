@@ -141,6 +141,24 @@ export default async function (t) {
         && readAddress(ls, { workspaceId: 'ws-a' })?.sessionId === 'rem-s2'
         && readAddress(ls, { workspaceId: 'ws-a' })?.hostId === 'host-win');
 
+      const previousHistory = globalThis.history;
+      try {
+        for (const hostId of ['host-win', 'cloud']) {
+          globalThis.location = new URL('https://example.test/?workspace=ws-a#pleiad/chats/local');
+          globalThis.history = { replaceState(_, __, url) { location.href = new URL(url, location); } };
+          ports.state.current = 'reading';
+          routes.noteNativeAddress({ sessionId: 'reading', hostId });
+          let restored;
+          location.reload = () => { restored = createClientNativeRoutes(ports).initialNativeAddress; };
+          routes.reloadView();
+          t.ok(`${hostId} の会話で画面を読み直すと、以前の会話のハッシュだけを外して保存値から開く`,
+            location.href === 'https://example.test/?workspace=ws-a' && restored?.sessionId === 'reading' && restored.hostId === hostId);
+        }
+      } finally {
+        if (previousHistory === undefined) delete globalThis.history;
+        else globalThis.history = previousHistory;
+      }
+
       // デスクトップ側では、リモート→ローカルへ戻したら古いリモート VIEW_KEY を消して pleiad-current に保つ
       const deskLs = memoryStorage({ [VIEW_KEY]: JSON.stringify({ channelId: 'home', sessionId: 'rem-old', hostId: 'host-mac' }) });
       const deskRoutes = createClientNativeRoutes({
@@ -168,7 +186,7 @@ export default async function (t) {
       initialAddress: { sessionId: 'rem-s2', hostId: 'host-mac' },
       currentId: () => null,
       sessions: () => [{ id: 'local-only' }],
-      listReady: () => true,
+      listReady: () => false,
       openGate: { checkpoint: () => ({ stale: () => false }) },
       isDelegated: async () => false,
       onFirstList: () => {},

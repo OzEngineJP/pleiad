@@ -19,6 +19,7 @@ Object.assign(app, { applyLocale, watchTitleBar, saveDraftSoon, saveDraft, persi
 
 export function wirePanels() {
   app.clientFramePresentation = createClientFramePresentation({
+    reload: () => app.reloadView(),
     runtime: app.runtime, updatePanelEnvironment: app.updatePanelEnvironment, state: app.state,
   });
   ({ applyTheme: app.applyTheme, savedTheme: app.savedTheme, initTheme: app.initTheme,
@@ -75,7 +76,7 @@ export function wirePanels() {
   ({ modalRightPane: app.modalRightPane } = app.conversationPanels.bindBrowserEntries());
   app.nativeAddress = null;
   app.lastChannelAddress = toShowDetail(readLegacyBotView(localStorage));
-  ({ initialNativeRoute: app.initialNativeRoute, initialNativeAddress: app.initialNativeAddress, noteNativeAddress: app.noteNativeAddress, forgetChannelViews: app.forgetChannelViews, nativeNavigation: app.nativeNavigation } = createClientNativeRoutes({
+  ({ initialNativeRoute: app.initialNativeRoute, initialNativeAddress: app.initialNativeAddress, noteNativeAddress: app.noteNativeAddress, reloadView: app.reloadView, forgetChannelViews: app.forgetChannelViews, nativeNavigation: app.nativeNavigation } = createClientNativeRoutes({
     frame: app.frame, state: app.state, plusBrowser: app.plusBrowser,
     get nativeAddress() { return app.nativeAddress; }, set nativeAddress(value) { app.nativeAddress = value; }, get lastChannelAddress() { return app.lastChannelAddress; }, set lastChannelAddress(value) { app.lastChannelAddress = value; },
     get channelsUi() { return app.channelsUi; }, get openFromSearch() { return app.openFromSearch; }, get panels() { return app.panels; },
