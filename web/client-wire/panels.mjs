@@ -60,7 +60,6 @@ export function wirePanels() {
     fetchForSession: app.fetchHost,
     currentHostId: () => app.hostRouter?.currentHostId ?? 'local',
     hostOfSession: id => app.hostRouter?.hostOfSession(id) ?? app.hostRouter?.currentHostId ?? 'local',
-    pageUrlForHost: (hostId, path, options) => hostId && hostId !== 'local' ? app.hostConnections?.hostConnection?.(hostId)?.pageUrl?.(path, options) ?? null : null,
     get remoteSettings() { return app.remoteSettings; },
     get deviceSettings() { return app.deviceSettings; },
     get browserSettings() { return app.browserSettings; }, syncAttachButton: app.syncAttachButton, renderAttached: app.renderAttached,

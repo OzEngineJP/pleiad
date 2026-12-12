@@ -66,7 +66,7 @@ export default async function (t) {
       const httpCalls = [];
       const closeCalls = [];
       const bridge = {
-        async open(hostId) { return { ok: true, hostId, url: `http://127.0.0.1:52001/?token=secret-${hostId}`, token: `secret-${hostId}`, status: { state: 'connected', port: 52001, isolatedPort: 53001 } }; },
+        async open(hostId) { return { ok: true, hostId, url: `http://127.0.0.1:52001/?token=secret-${hostId}`, status: { state: 'connected' } }; },
         async close(hostId) { closeCalls.push(hostId); },
         async http(hostId, req) {
           httpCalls.push({ hostId, req });
@@ -87,10 +87,6 @@ export default async function (t) {
 
       const ws = sockets[0];
       t.ok('デスクトップの口はプロキシの /ws へトークン付きでつなぐ', ws.url === 'ws://127.0.0.1:52001/ws?token=secret-host-b');
-      t.ok('ページは同じプロキシの main port・隔離ページは isolated port の URL になる',
-        conn.pageUrl('/_pleiad/s/s1/file?path=a.txt') === 'http://127.0.0.1:52001/_pleiad/s/s1/file?path=a.txt&token=secret-host-b'
-        && conn.pageUrl('/f/key/page.html', { isolated: true }) === 'http://127.0.0.1:53001/f/key/page.html?token=secret-host-b',
-        JSON.stringify({ page: conn.pageUrl('/_pleiad/s/s1/file?path=a.txt'), isolated: conn.pageUrl('/f/key/page.html', { isolated: true }) }));
       ws.open();
       // version・build が画面と違っても protocolVersion が合えば ready（リロードしない）
       ws.receive({ kind: 'ready', protocolVersion: 4, version: '0.1.0-other', build: 'other-build', hostInstance: 'inst-b', homeDir: '/home/b' });

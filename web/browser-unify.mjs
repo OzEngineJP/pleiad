@@ -590,7 +590,7 @@ export function createBrowserUnify(deps = {}) {
     return list.length < 2 ? [] : list;
   }
   /** 会話の切替: 会話は移らず、映像だけその会話の Chrome へ替える */
-  function onPickConv(id) { if (id && id !== session()) { activeTabs.delete(session()); chrome()?.open?.(null, { target: id }); } }
+  function onPickConv(id) { if (id && id !== session()) chrome()?.open?.(null, { target: id }); }
   const convOptions = () => convList().map(row => ({ value: row.sessionId, label: row.label }));
   const conv = createCombo({ ariaLabel: t('browser.chromeWindow.pickConversation'), cls: 'bu-conv', strict: true, options: convOptions,
     onCommit: id => onPickConv(id) });

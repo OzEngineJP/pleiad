@@ -586,13 +586,13 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     target.scrollTop = top;
     return true;
   }
-  function open(ref, element, base) {
+  function open(ref, element, base, sessionId = null) {
     finishLeave();
     const previous = custom;
     leaveCustom();
     previous?.onClose?.();
     if (!base) opener = element;
-    reference = ref; file = null; context = { ...getContext(element), ...(base ? {base} : {}) };
+    reference = ref; file = null; context = { ...getContext(element), ...(sessionId ? { sessionId } : {}), ...(base ? {base} : {}) };
     panel.hidden = false; hostNode().classList.add('file-preview-open');
     save.download = '';
     content.setAttribute('aria-label', t('filePreview.contents'));
@@ -625,7 +625,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       }).catch(failed);
     }
     if (unifiedEnabled(sessionId)) return openPage(ref, whereFrom({ path:ref.path, element, base, sessionId }), element).catch(failed);
-    return open(ref, element, base);
+    return open(ref, element, base, sessionId);
   }
   /**
    * 右の欄の ⋮ とタブの右クリックに足すファイルの操作（Pleiad のファイル・フォルダーのページ。web/browser-unify.mjs）。

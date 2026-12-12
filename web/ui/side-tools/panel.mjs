@@ -5,7 +5,7 @@ import { chromeControlStore as controlStore, createTabHolderStore } from '../../
 import { setupLinkMenu } from '../../link-menu.mjs';
 import { configurePreviewConfirmation, refreshPreviewConfirmation } from '../../preview-confirm.mjs';
 import { createWindowTable } from '../../browser-windows.mjs';
-import { createSideToolOperations, createPageRequestHandler, startConversationWorktree, rewriteOpenedPageForHost } from '../data/side-tools.mjs';
+import { createSideToolOperations, createPageRequestHandler, startConversationWorktree } from '../data/side-tools.mjs';
 import { createFilePreviewPane, createFileTreePresentation, mountFilePreviewState, mountPreviewConfirmationNotice, mountVisualizationFrame } from './filePresentation';
 import { createBrowserDestinationMemory } from './browser-destination-memory.mjs';
 
@@ -16,7 +16,7 @@ import { createBrowserDestinationMemory } from './browser-destination-memory.mjs
  */
 export function mountConversationSideTools({
   createRoot, mountLinkStatus, request, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
-  jump, showMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => 'local', pageUrlForHost = null,
+  jump, showMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => 'local',
   worktrees, browserOptions = {}, gitOptions, contextOptions, previewConfirmation, onBrowserState = () => {}, onPanelChange = () => {},
 }) {
   const lifetime = new AbortController();
@@ -25,15 +25,6 @@ export function mountConversationSideTools({
   const holderStore = createTabHolderStore();
   const deviceOperating = new Set();
   const operations = createSideToolOperations({ request, deviceOperating });
-  const openPageOnHost = operations.browser.openPage;
-  operations.browser.openPage = async args => {
-    const opened = await openPageOnHost(args);
-    const hostId = hostOfSession(args?.sessionId);
-    if (!opened || !hostId || hostId === 'local') return opened;
-    // ほかの PC のページを手元の origin で開くと session-not-found になる。デスクトップでは端末内プロキシの URL へ、
-    // プロキシの無い口では少なくともホストが返した URL のままにする（手元へ問い合わせない）
-    return rewriteOpenedPageForHost(opened, (path, options) => pageUrlForHost?.(hostId, path, options));
-  };
   const worktreeActions = {
     ...operations.worktrees,
     restore: (_row, ref, id) => operations.worktrees.restore(id, ref).then(() => true, () => false),
@@ -92,6 +83,12 @@ export function mountConversationSideTools({
   });
   const handlePageRequest = (message, scope) => signal.aborted ? false : dispatchPageRequest(message, scope);
   const fail = error => notify(error?.message || t('tabs:address.failed'));
+  // ページの origin を開けるのは画面を配ったホストだけ（ほかの PC のプロキシは iframe では 403）。開けない会話はパネル内のプレビューへ落とす
+  const browserCapsFor = id => {
+    const caps = getCapabilities(id)?.browserUnify;
+    if (!caps || hostOfSession(id) === 'local') return caps;
+    return typeof caps === 'object' ? { ...caps, pages: false } : { pages: false };
+  };
   const active = id => !signal.aborted && (child?.sessionId ?? currentSession()) === id;
 
   function asyncBrowserFor(element) {
@@ -201,7 +198,7 @@ export function mountConversationSideTools({
       early.clear();
       preview.configureBrowserUnify({
         pageOpen: operations.browser.openPage, resolvePath: operations.files.resolve,
-        caps: id => getCapabilities(id)?.browserUnify, connected: () => connected && !signal.aborted,
+        caps: browserCapsFor, connected: () => connected && !signal.aborted,
         tabs: unify.tabsOf, openTab: openPage,
         focusTab: (tab, id) => { mountFor(id); return unify.focusTab(tab, id); },
         flashTab: unify.flashTab, markViz: unify.markViz,

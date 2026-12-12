@@ -21,8 +21,10 @@ function previewEnv() {
   const restore = [];
   const put = (obj, key, value) => { restore.push([obj, key, Object.getOwnPropertyDescriptor(obj, key)]); obj[key] = value; };
   put(doc, 'body', new N('body'));
-  put(doc, 'getElementById', () => null);
-  put(doc, 'querySelector', () => null);
+  put(doc, 'documentElement', new Part('html'));
+  const main = new Part('main'), sidebar = new Part('aside');
+  put(doc, 'getElementById', id => id === 'sidebar' ? sidebar : null);
+  put(doc, 'querySelector', selector => selector === 'body > main' ? main : null);
   put(doc, 'querySelectorAll', () => []);
   put(doc, 'addEventListener', () => {});
   put(doc, 'removeEventListener', () => {});
@@ -32,6 +34,7 @@ function previewEnv() {
   put(globalThis, 'ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   put(globalThis, 'MutationObserver', class { observe() {} disconnect() {} });
   put(globalThis, 'matchMedia', query => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }));
+  put(globalThis, 'innerWidth', 1280);
   return () => { for (const [obj, key, descriptor] of restore.reverse()) { if (descriptor) Object.defineProperty(obj, key, descriptor); else delete obj[key]; } };
 }
 
@@ -39,6 +42,8 @@ export default async function (t) {
   const restoreEnv = previewEnv();
   const shown = [];
   const opened = [];
+  const fetched = [];
+  const pageTabs = [];
   let osOpen = true;
   const preview = setupFilePreview({
     getContext: () => ({ sessionId: 's1' }), useFile() {}, onLayout() {},
@@ -47,8 +52,13 @@ export default async function (t) {
       resolve: async where => ({ path: where.path, kind: 'file' }),
       open: async (command, target) => { opened.push({ command, target }); },
     },
+    mountPreviewState: () => ({ update() {}, dispose() {} }),
     createPane: () => ({ element: Object.assign(new Part('aside'), { hidden: true }), updateLayout() {}, updateSize() {}, updateText() {}, dispose() {} }),
     createFileTreePresentation: () => () => {}, osActions: () => osOpen,
+    fetchForSession: async (sessionId, path, init) => {
+      fetched.push({ sessionId, path, init });
+      return { status: 200, ok: true, json: async () => ({ kind: 'text', path: 'remote.txt', name: 'remote.txt', text: '', fetchedAt: 0, modifiedAt: 0 }) };
+    },
   });
   const items = list => list.filter(item => !item.sep);
   const labels = list => items(list).map(item => item.label).join('、');
@@ -93,5 +103,17 @@ export default async function (t) {
     t.ok('saved: 例外を出さない', !error, String(error));
     t.ok('saved: 「題をコピー」が出る', items(saved).some(item => item.label === tr('tabs:display.copyTitle')), labels(saved));
     t.ok('saved: どの項目にも絵が付く', saved.length > 0 && drawn(saved), labels(saved));
+
+    // ページの origin を開けない会話（ほかの PC）では、ページのタブへ送らずパネル内のプレビューを fetchForSession で開く
+    preview.configureBrowserUnify({
+      caps: () => ({ pages: false }), connected: () => true,
+      openTab: (...args) => pageTabs.push(args),
+      open: async () => { pageTabs.push(['open']); return true; },
+    });
+    preview.open({ path: 'remote.txt' }, null, { sessionId: 'remote-session' });
+    t.ok('remote: ページのタブへ送らない', pageTabs.length === 0, JSON.stringify(pageTabs));
+    t.ok('remote: その会話へ fetchForSession で問い合わせる',
+      fetched.some(call => call.sessionId === 'remote-session' && call.path.startsWith('/file-preview?') && call.path.includes('sessionId=remote-session')), JSON.stringify(fetched));
+    preview.configureBrowserUnify(null);
   } finally { preview.dispose(); restoreEnv(); }
 }

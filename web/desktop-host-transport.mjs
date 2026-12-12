@@ -62,7 +62,6 @@ export function createDesktopHostConnection(hostId, {
   let retryTimer = null;
   let retryAttempt = 0;
   let terminal = false;
-  let pageAccess = null;
 
   const emit = () => { for (const listener of [...stateListeners]) listener({ state }); };
   const setState = next => {
@@ -162,11 +161,6 @@ export function createDesktopHostConnection(hostId, {
         if (!terminal) scheduleRetry(mine);
         return;
       }
-      pageAccess = {
-        token: opened.token ?? new URL(opened.url).searchParams.get('token') ?? '',
-        port: opened.status?.port ?? new URL(opened.url).port,
-        isolatedPort: opened.status?.isolatedPort ?? 0,
-      };
       const initial = mapDeviceState(opened.status?.state);
       if (initial === 'no-access' || initial === 'update-required') {
         terminal = true;
@@ -204,15 +198,6 @@ export function createDesktopHostConnection(hostId, {
       });
     },
     http,
-    /** 端末内プロキシ越しにページの iframe が開ける URL（認証はプロキシの token クエリ。ホストには届かない） */
-    pageUrl(path, { isolated = false } = {}) {
-      if (!pageAccess?.token || typeof path !== 'string' || !path.startsWith('/')) return null;
-      const port = isolated ? pageAccess.isolatedPort : pageAccess.port;
-      if (!Number.isInteger(Number(port)) || Number(port) <= 0) return null;
-      const url = new URL(`http://127.0.0.1:${port}${path}`);
-      url.searchParams.set('token', pageAccess.token);
-      return url.href;
-    },
     retry: () => start({ reset: true }),
     wake: () => start({ reset: true, wake: true }),
     close() {

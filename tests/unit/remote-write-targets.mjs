@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHostRouter } from '../../web/host-router.mjs';
-import { createSideToolOperations, createPageRequestHandler, startConversationWorktree, rewriteOpenedPageForHost } from '../../web/ui/data/side-tools.mjs';
+import { createSideToolOperations, createPageRequestHandler, startConversationWorktree } from '../../web/ui/data/side-tools.mjs';
 import { createConversationSupportOperations } from '../../web/ui/data/conversation-support.mjs';
 import { createConversationRequests, createMainConversationSelection } from '../../web/ui/data/conversation-writes.mjs';
 import { sendAttachment } from '../../web/attach-upload.mjs';
@@ -89,19 +89,6 @@ export default async function (t) {
     await worktrees.keep('ab12', true, 'local-sid');
     t.ok('P1: 手元の会話の worktree の操作は、今までどおり手元へ送る', remote.length === 0
       && JSON.stringify(commandsOf(local)) === JSON.stringify(['worktreeDiscard', 'worktreeKeep']), JSON.stringify({ local, remote }));
-  }
-
-  {
-    // ほかのホストのページ: 手元の suffix（/_pleiad/…）を残すと手元へ問い合わせて session-not-found になる。端末内プロキシの URL に直し、残さない
-    const opened = rewriteOpenedPageForHost({ kind: 'file', suffix: '/_pleiad/s/remote-sid/file?path=a.txt', url: 'http://localhost:61001/_pleiad/s/remote-sid/file?path=a.txt' },
-      (path, { isolated }) => `http://127.0.0.1:52001${path}${path.includes('?') ? '&' : '?'}token=t&isolated=${isolated}`);
-    t.ok('ほかのホストのファイルのページは端末内プロキシへ向け、手元の suffix を残さない',
-      opened.url.startsWith('http://127.0.0.1:52001/_pleiad/s/remote-sid/file?path=a.txt&token=t') && opened.suffix === undefined,
-      JSON.stringify(opened));
-    const html = rewriteOpenedPageForHost({ kind: 'html', url: 'http://fabc.localhost:61002/f/key/page.html?title=x' },
-      path => { const url = new URL(`http://127.0.0.1:53001${path}`); url.searchParams.set('token', 't'); return url.href; });
-    t.ok('隔離の HTML はホストが返した URL のパスを isolated port のプロキシへ移す',
-      html.url === 'http://127.0.0.1:53001/f/key/page.html?title=x&token=t' && html.suffix === undefined, JSON.stringify(html));
   }
 
   // ---------------------------------------------------------------- P3: 下書きの worktree を分ける
