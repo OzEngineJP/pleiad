@@ -128,7 +128,7 @@ export function createSidebar(host, getTabs) {
   /** 1 ホストの一覧。届かない・つながっていないホストは読みに行かず「届かなかった」にする（一覧から消え、1 行で出る） */
   async function fetchHost(h) {
     const state = h.state === 'ready' ? 'error' : h.state;
-    if (!h.askable || (h.id !== 'local' && h.state !== 'ready')) return { hostId: h.id, unreached: { state } };
+    if ((!h.askable && h.state !== 'cloud-stopped') || (h.id !== 'local' && h.state !== 'ready' && h.state !== 'cloud-stopped')) return { hostId: h.id, unreached: { state } };
     try {
       // 状態の一覧と改名の記録は、古い版のホストには無い（無くても一覧は出す）
       // ワークスペースの一覧を読み終えるまでは、ほかのホストへは送らない（scope の無い相手は未指定を個人として扱う）。手元は送ってよい

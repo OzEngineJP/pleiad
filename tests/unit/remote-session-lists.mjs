@@ -78,7 +78,8 @@ export default async function (t) {
   t.ok('門: ホストが 1 つなら通さない', remoteListTargets({ hosts: [LOCAL], view: open }).length === 0);
   t.ok('門: 絞り込みに入らないホストは通さない（デスクトップの既定＝この PC だけ）',
     remoteListTargets({ hosts: [LOCAL, STUDIO], hostPass: (id) => id === 'local', view: open }).length === 0);
-  t.ok('門: 止まっているクラウド（askable でない）は通さない', remoteListTargets({ hosts: [LOCAL, CLOUD], view: open }).length === 0);
+  t.ok('門: 止まっているクラウドは通す（起こさず stopped-read から読む）', remoteListTargets({ hosts: [LOCAL, CLOUD], view: open }).map((h) => h.id).join() === 'cloud');
+  t.ok('門: 止まっていないのに askable でないホストは通さない', remoteListTargets({ hosts: [LOCAL, { ...CLOUD, state: 'offline' }], view: open }).length === 0);
   t.ok('門: チャットの面でなければ通さない', remoteListTargets({ hosts: [LOCAL, STUDIO], view: { ...open, face: 'channels' } }).length === 0);
   t.ok('門: 見えていなければ通さない', remoteListTargets({ hosts: [LOCAL, STUDIO], view: { ...open, visible: false } }).length === 0);
   t.ok('門: 検索中は通さない', remoteListTargets({ hosts: [LOCAL, STUDIO], view: { ...open, searching: true } }).length === 0);
@@ -114,23 +115,22 @@ export default async function (t) {
     t.ok('ホストが 1 つなら、口を張らない', h.opened.length === 0);
   }
 
-  // ---- 止まっているクラウドは起こさない
+  // ---- 止まっているクラウドは起こさずに読む（口が stopped-read で答える）
   {
-    const cloudConn = fakeConnection('cloud-stopped', [[]]);
+    const cloudConn = fakeConnection('cloud-stopped', [rowsOf(2, 'cloud')]);
     const h = harness({ hosts: [LOCAL, CLOUD], connections: { cloud: cloudConn } });
     h.lists.onShown();
     await h.flush();
-    await h.lists.refresh({ force: true });
-    t.ok('止まっているクラウド（askable でない）には口も張らず、起こしもしない', h.opened.length === 0 && cloudConn.wakes === 0 && cloudConn.calls.length === 0);
+    t.ok('止まっているクラウドの一覧を読み、起こさない', commandsOf(cloudConn).length === 1 && cloudConn.wakes === 0 && h.published.get('cloud')?.length === 2);
   }
-  // askable でも、口が ready でなければ送らず・起こさない（つながり直しを待つ）
+  // 止まっていない口でも ready でなければ送らず・起こさない（つながり直しを待つ）
   {
-    const conn = fakeConnection('cloud-stopped', [rowsOf(2)]);
+    const conn = fakeConnection('offline', [rowsOf(2)]);
     const h = harness({ hosts: [LOCAL, { ...STUDIO, askable: true, state: 'ready' }], connections: { studio: conn } });
     h.lists.onShown();
     await h.flush();
     await h.lists.refresh({ force: true });
-    t.ok('口が止まっていれば（ready でなければ）何も送らず、起こさない', conn.calls.length === 0 && conn.wakes === 0 && h.published.size === 0);
+    t.ok('口が offline なら（ready でなければ）何も送らず、起こさない', conn.calls.length === 0 && conn.wakes === 0 && h.published.size === 0);
     conn.set('ready');
     await h.flush();
     t.ok('ready になったら取りに行く（起こしたのではなく、つながったのを見て）', commandsOf(conn).length === 1 && conn.wakes === 0 && h.published.get('studio')?.length === 2);
@@ -344,7 +344,7 @@ export default async function (t) {
     await tick();
     t.ok('遅れて来た前のワークスペースの返事は、行にも差分にも使わない', idsOf(h.published.get('studio')) === 'new-1' && !h.publishLog.some(([, rows]) => idsOf(rows) === 'old-1'));
   }
-  // 切り替えの後も今の門のまま: 止まっているクラウド・口が ready でないホストは、口も張らず起こさず送らない
+  // 切り替えの後も今の門のまま: 止まっているクラウドは起こさずに読み、口が ready でないホストは送らず起こさない
   {
     const cloudConn = fakeConnection('cloud-stopped', [[]]);
     const studio = fakeConnection('ready', [rowsAt(['old-1']), rowsAt(['new-1'])]);
@@ -353,7 +353,7 @@ export default async function (t) {
     await h.flush();
     h.listeners.get(SWITCHED)?.({ detail: { workspaceId: 'acme', lastSessionId: null } });
     await h.flush();
-    t.ok('切り替えの後も、止まっているクラウドには口を張らず・送らず・起こさない', !h.opened.includes('cloud') && cloudConn.calls.length === 0 && cloudConn.wakes === 0);
+    t.ok('切り替えの後も、止まっているクラウドは起こさずに読む', commandsOf(cloudConn).length >= 1 && cloudConn.wakes === 0);
     t.ok('起きているホストは新しいワークスペースで取り直す', idsOf(h.published.get('studio')) === 'new-1');
     studio.set('offline');
     const sent = studio.calls.length;
