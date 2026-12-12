@@ -126,11 +126,11 @@ export default async function (t) {
         const quiet = fakeFetch(content);
         const loading = createLocalStt({ dir, model: { id: 'fake4', dirName: 'fake4', files: [entry(content)] }, runner: RUNNER, fetch: quiet.impl });
         const events = [];
+        const began = Date.now();
         const speech = createTranscriber({ client: loading, language: 'ja', emit: (e) => events.push(e), cut: { endSilenceMs: 600, maxUtteranceMs: 30000 } });
         try {
           for (let i = 0; i < 8; i++) speech.push(toneFrame(true));
           for (let i = 0; i < 9; i++) speech.push(toneFrame(false));
-          const began = Date.now();
           const end = Date.now() + 5000;
           while (Date.now() < end && !events.some((e) => e.type === 'final')) await sleep(10);
           const finalEvent = events.find((e) => e.type === 'final');
@@ -145,6 +145,72 @@ export default async function (t) {
           await needs.transcribe(pcm, 'stream', { onStatus: (s) => got.push(s) });
           t.ok('取り込みが要る: downloading と進み具合（%）を知らせてから ready になる', got[0]?.status === 'downloading' && got[0].percent === 0 && got.at(-1)?.status === 'ready' && got.every((s) => s.status === 'ready' || s.status === 'downloading'), JSON.stringify(got));
         } finally { await needs.close(); }
+      }
+
+      // 始まりで用意を始める: 話さなくても、取り込み（downloading）→ open → ready まで進む。読みが同時に来ても用意は 1 回
+      {
+        const countOf = (type) => calls().filter((c) => c === type).length;
+        const waitUntil = async (fn, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end && !fn()) await sleep(10); return fn(); };
+
+        fs.rmSync(callLog, { force: true });
+        const got = [];
+        const warm = createLocalStt({ dir: path.join(root, 'warm'), model: { id: 'fake6', dirName: 'fake6', files: [entry(content)] }, runner: RUNNER, fetch: fakeFetch(content, { pieces: 4 }).impl });
+        try {
+          warm.begin({ language: 'ja', onStatus: (s) => got.push(s) });
+          const ready = await waitUntil(() => got.at(-1)?.status === 'ready');
+          t.ok('始まりで用意: begin だけで取り込みから open まで進み、読みは 1 回も頼まない', ready && got[0]?.status === 'downloading' && countOf('open') === 1 && countOf('transcribe') === 0 && warm.state === 'ready', JSON.stringify(got));
+          t.ok('始まりで用意: 取り込みを知らせたあと、open が終わった時点で ready を知らせる（読みの成功を待たない）', got.filter((s) => s.status === 'ready').length === 1 && got.every((s) => s.status === 'downloading' || s.status === 'ready'));
+        } finally { await warm.close(); }
+
+        fs.rmSync(callLog, { force: true });
+        process.env.PLEIAD_STT_OPEN_DELAY_MS = '150';
+        const race = createLocalStt({ dir: path.join(root, 'race'), model: { id: 'fake7', dirName: 'fake7', files: [entry(content)] }, runner: RUNNER, fetch: fakeFetch(content).impl });
+        try {
+          race.begin({ language: 'ja' });
+          const first = race.transcribe(pcm, 'stream');
+          const second = race.transcribe(pcm, 'stream');
+          await Promise.all([first, second]);
+          t.ok('始まりで用意: 同時に読みが来ても、用意（probe・open）は 1 回で済み、読みは 2 回走る', countOf('probe') === 1 && countOf('open') === 1 && countOf('transcribe') === 2, JSON.stringify(calls()));
+        } finally { await race.close(); delete process.env.PLEIAD_STT_OPEN_DELAY_MS; }
+
+        // 通話の聞き取り（1 本）: createTranscriber が始めただけで用意が走り、状態の出来事が届く
+        fs.rmSync(callLog, { force: true });
+        const callEvents = [];
+        const callStt = createLocalStt({ dir: path.join(root, 'callw'), model: { id: 'fake8', dirName: 'fake8', files: [entry(content)] }, runner: RUNNER, fetch: fakeFetch(content, { pieces: 4 }).impl });
+        const callSide = createTranscriber({ client: callStt, language: 'ja', emit: (e) => callEvents.push(e) });
+        try {
+          const done = await waitUntil(() => callEvents.some((e) => e.type === 'status' && e.status === 'ready'));
+          const statuses = callEvents.filter((e) => e.type === 'status');
+          t.ok('始まりで用意（通話）: 話さないまま downloading から ready まで届き、読みは走らない', done && statuses[0]?.status === 'downloading' && statuses.at(-1)?.status === 'ready' && countOf('transcribe') === 0, JSON.stringify(statuses));
+        } finally { callSide.close(); await callStt.close(); }
+
+        // ノートテイカー（自分の声と相手の声の 2 本が 1 つの聞き取りを共有）: 2 本とも始めても用意は 1 回
+        fs.rmSync(callLog, { force: true });
+        const noteEvents = { mic: [], system: [] };
+        const noteStt = createLocalStt({ dir: path.join(root, 'notew'), model: { id: 'fake9', dirName: 'fake9', files: [entry(content)] }, runner: RUNNER, fetch: fakeFetch(content, { pieces: 4 }).impl });
+        const mic = createTranscriber({ client: noteStt, language: 'ja', emit: (e) => noteEvents.mic.push(e) });
+        const system = createTranscriber({ client: noteStt, language: 'ja', emit: (e) => noteEvents.system.push(e) });
+        try {
+          const done = await waitUntil(() => noteStt.state === 'ready' && noteEvents.mic.some((e) => e.type === 'status' && e.status === 'ready'));
+          await sleep(50);
+          t.ok('始まりで用意（ノートテイカー）: 2 本が始めても、モデルを開くのは 1 回だけ', done && countOf('probe') === 1 && countOf('open') === 1 && countOf('transcribe') === 0, JSON.stringify(calls()));
+        } finally { mic.close(); system.close(); await noteStt.close(); }
+
+        // 取れなかったら、話さなくても unavailable を知らせる。次の始まり（begin）で試し直す
+        let online = false;
+        const flaky = { impl: async (url, init) => (online ? fakeFetch(content) : fakeFetch(content, { fail: true })).impl(url, init) };
+        const failEvents = [];
+        const failing = createLocalStt({ dir: path.join(root, 'failw'), model: { id: 'fake10', dirName: 'fake10', files: [entry(content)] }, runner: RUNNER, fetch: flaky.impl });
+        const failSide = createTranscriber({ client: failing, language: 'ja', emit: (e) => failEvents.push(e) });
+        try {
+          const shown = await waitUntil(() => failEvents.some((e) => e.type === 'status' && e.status === 'unavailable'));
+          t.ok('始まりで用意: 取れなかったら、話さなくても unavailable（理由つき）を知らせ、状態は unavailable', shown && failEvents.find((e) => e.status === 'unavailable')?.reason === 'download' && failing.state === 'unavailable');
+          online = true;
+          const retry = [];
+          failing.begin({ language: 'ja', onStatus: (s) => retry.push(s) });
+          const back = await waitUntil(() => retry.some((s) => s.status === 'ready'));
+          t.ok('始まりで用意: 次の始まり（begin）で試し直して ready になる', back && failing.state === 'ready');
+        } finally { failSide.close(); await failing.close(); }
       }
 
       fs.rmSync(callLog, { force: true });

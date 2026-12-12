@@ -43,7 +43,6 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
   const stepMs = cut.stepMs ?? DEFAULT_CUT.stepMs;
   const emit = (event) => { try { emitRaw?.(event); } catch (error) { log('voice.stt.emit_failed', { type: event.type, error: String(error).slice(0, 100) }); } };
 
-  client.begin?.();   // 新しい通話・録音の始まり。前に使えなかった理由で、ここから先の読みを止めない
   let streamMs = 0;
   let preroll = [], prerollMs = 0, prerollEnd = 0;
   let utt = null, nextId = 0, closed = false, discardedUpTo = 0;
@@ -71,6 +70,8 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
     statusShown = key;
     emit({ type: 'status', ...status });
   }
+  // 新しい通話・録音の始まり。前に使えなかった理由で、ここから先の読みを止めない。モデルの用意も、最初の読みを待たずに裏で始める
+  client.begin?.({ language, onStatus: (status) => { if (!closed) reportStatus(status); } });
   function pcmOf(u) {
     return Buffer.concat(u.chunks.map(c => Buffer.from(c.pcm.buffer, c.pcm.byteOffset, c.pcm.byteLength)));
   }

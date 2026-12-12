@@ -144,8 +144,27 @@ export function createLocalStt({ dir, model = STT_MODEL, threads = STT_THREADS, 
     model: model.id,
     get state() { return child?.alive ? 'ready' : preparing ? 'loading' : failure ? 'unavailable' : 'idle'; },
     get failure() { return failure; },
-    /** 新しい通話・録音の始まり。前に使えなかった理由を忘れて、準備からやり直せるようにする（同じ通話の中の読みのたびには試し直さない） */
-    begin() { failure = null; failedAt = 0; },
+    /**
+     * 新しい通話・録音の始まり。前に使えなかった理由を忘れて、準備からやり直せるようにする（同じ通話の中の読みのたびには試し直さない）。
+     * language を渡されたら、最初の読みを待たずに裏でモデルの用意（取り込み・読み込み）を始める。読みと同じ列に並べるので、
+     * 同時に読みが来ても用意は 1 回で済む（用意ができていれば、列の中で何もせずに通る）。
+     * 取り込みを知らせたあとは、open まで終われば ready を、取れなければ unavailable を onStatus で知らせる。
+     */
+    begin({ language, onStatus } = {}) {
+      failure = null; failedAt = 0;
+      if (closed || !language) return;
+      const lang = language === 'auto' ? 'ja' : language;
+      const warmed = tail.then(async () => {
+        if (closed) return;
+        try {
+          await prepare(lang, onStatus);
+          idle();   // 話さないまま終わる通話でも、子とモデルは使わなくなって一定時間で放す
+        } catch (error) {
+          if (error?.code !== 'closed') onStatus?.({ status: 'unavailable', reason: error?.code ?? 'load' });
+        }
+      });
+      tail = warmed.catch(() => {});
+    },
     /** 1 回の読み。kind は今の呼び側との形を合わせるためだけ（'stream' と 'final' で同じ Nano） */
     transcribe(pcm, kind = 'stream', { signal, language = 'ja', onStatus } = {}) {
       if (closed) return Promise.reject(fail('closed', 'stt is closed'));
