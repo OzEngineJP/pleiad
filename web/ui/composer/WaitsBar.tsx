@@ -206,7 +206,7 @@ function WaitsList({ id, open, place, strip, items, outcomes, listRef, mains, on
     else if (e.key === 'ArrowUp') { e.preventDefault(); (buttons[i - 1] ?? buttons[buttons.length - 1])?.focus(); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(true); }
   };
-  return <OverlayPortal><DialogPanel id={id} ref={listRef} className="wl" aria-label={String(t('inbox.waits.label'))} style={frame} onKeyDown={keydown}>
+  return <OverlayPortal><DialogPanel id={id} ref={listRef} className="waits-list" aria-label={String(t('inbox.waits.label'))} style={frame} onKeyDown={keydown}>
     <div className="wl-in">{rows(here)}</div>
   </DialogPanel></OverlayPortal>;
 }

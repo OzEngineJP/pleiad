@@ -179,6 +179,7 @@ jobs:
       - run: node tests/browser/sidebar-rail.mjs
       - run: node tests/browser/drawer-narrow-text.mjs
       - run: node tests/browser/plus-host-language.mjs
+      - run: node tests/browser/usage-bar.mjs
       - run: node tests/browser/channels-thread-reads.mjs
       - run: node tests/browser/channels-thread-older.mjs
       - run: node tests/browser/channels-thread-msg-link.mjs

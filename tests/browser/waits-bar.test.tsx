@@ -46,7 +46,7 @@ const chip = (strip: HTMLElement) => strip.querySelector<HTMLButtonElement>('.wb
 function shownRows(strip: HTMLElement) {
   const button = chip(strip)!;
   flushSync(() => { fireEvent.click(button); });
-  const ids = [...document.querySelectorAll<HTMLElement>('.wl .wrow')].map((el) => el.dataset.id);
+  const ids = [...document.querySelectorAll<HTMLElement>('.waits-list .wrow')].map((el) => el.dataset.id);
   flushSync(() => { fireEvent.click(button); });
   return ids;
 }
@@ -75,7 +75,7 @@ test('札の数と一覧は今の会話の待ちだけ。ほかの場所の行�
   expect(strip.dataset.waits).toBe('1');
   expect(button!.getAttribute('aria-controls')).toBe('t-waits');
   flushSync(() => { fireEvent.click(button!); });
-  const list = document.querySelector('.wl');
+  const list = document.querySelector('.waits-list');
   expect(list).not.toBeNull();
   expect([...list!.querySelectorAll('.wrow')].map((el) => (el as HTMLElement).dataset.id)).toEqual(['a1', 'a2']);
   expect(list!.querySelector('.head')).toBeNull();
