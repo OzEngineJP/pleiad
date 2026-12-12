@@ -155,7 +155,8 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
       const n = commonPrefix(u.prevNoTime, nowChars);
       const agreed = nowChars.slice(0, n).join('');
       if (agreed.length > committed.length && agreed.startsWith(committed)) committed = agreed;
-      tentative = nowChars.slice(Math.max(n, charsOf(committed).length)).join('');
+      // 文頭の表記が変わると、直近 2 回の一致が固定した頭より長くても、その分はまだ仮の文字。
+      tentative = nowChars.slice(charsOf(committed).length).join('');
     }
     u.committed = committed;
     u.prevRead = full;
@@ -163,7 +164,7 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
     u.lastFull = full;
     u.lastReadEndAbs = u.readEndAbs;
     const text = joinParts(committed, tentative);
-    if (text && text !== u.partial && u.id > discardedUpTo) {
+    if (!u.finishing && text && text !== u.partial && u.id > discardedUpTo) {
       u.partial = text;
       emit({ type: 'partial', utt: u.id, text, startMs: Math.round(u.startAbs) });
     }

@@ -44,6 +44,28 @@ export default async function (t) {
   }
 
   // ---- 読み直しと確定
+  // 文頭が別の表記に変わり、その表記で 2 回続けて一致しても、固定していない部分は落とさない。
+  {
+    const events = [];
+    const readings = ['会議。', '会議は', '講義は明日', '講義は明日から'];
+    let release;
+    const client = {
+      async transcribe() {
+        const text = readings.shift() ?? await new Promise(resolve => { release = resolve; });
+        return { text, tookMs: 1 };
+      },
+    };
+    const stt = createTranscriber({ client, emit: e => events.push(e), cut: { stepMs: 20 } });
+    feed(stt, true, 8);
+    t.ok('読み直し: 次の読みが始まる', Boolean(await waitFor(() => release)));
+    const partials = () => events.filter(e => e.type === 'partial').map(e => e.text);
+    t.ok('途中の文字: 固定した頭を保ち、読み直しで一致した続きも残す', partials().at(-1) === '会議は明日から');
+    stt.finish();
+    release?.('講義は明日からです');
+    await stt.drain();
+    t.ok('直前の読みを再利用して確定した後に途中の文字を出さない', events.some(e => e.type === 'final' && e.text === '講義は明日から') && partials().length === 4);
+    stt.close();
+  }
   {
     const events = [];
     const reads = [];
