@@ -255,6 +255,7 @@ try {
     await B.page.evaluate(hash => { location.hash = hash; }, feedHash(dm));
     const back = B.page.getByRole('button', { name: L.history.back, exact: true });
     await back.waitFor();
+    check((await back.locator('..').innerText()).startsWith(L.history.unread), '発信者名がない場合も不在着信の文が自然');
     await shots(B, 'lines-missed');
     await back.click();
     await A.page.locator('.cv-inc').waitFor();
