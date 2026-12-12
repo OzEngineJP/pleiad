@@ -3142,7 +3142,7 @@
     "groupMore": "Actions for status \"{{status}}\""
   },
   "app": {
-    "pcHandoff": {"title":"Opening in the PC app","browser":"Open in browser"},
+    "pcHandoff": {"title":"Opened in the PC app","browser":"Open in browser"},
     "nav": {"group":"Navigation","back":"Back","forward":"Forward","history":"History","backTitle":"Back (Alt+←)","forwardTitle":"Forward (Alt+→)","today":"Today","yesterday":"Yesterday","now":"Now","minutes":"{{count}} min ago","hours":"{{count}} hr ago","days":"{{count}} days ago","kind":{"chat":"Chat","channel":"Channel","thread":"Thread","page":"Page","settings":"Settings","area":"Screen"}},
     "frame": {
       "avatar": {

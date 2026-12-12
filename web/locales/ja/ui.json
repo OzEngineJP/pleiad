@@ -3075,7 +3075,7 @@
     "groupMore": "状態「{{status}}」の操作"
   },
   "app": {
-    "pcHandoff": {"title":"PC 版で開いています","browser":"ブラウザーで開く"},
+    "pcHandoff": {"title":"PC 版で開きました","browser":"ブラウザーで開く"},
     "nav": {"group":"画面の移動","back":"戻る","forward":"進む","history":"履歴","backTitle":"戻る（Alt+←）","forwardTitle":"進む（Alt+→）","today":"今日","yesterday":"昨日","now":"今","minutes":"{{count}}分前","hours":"{{count}}時間前","days":"{{count}}日前","kind":{"chat":"会話","channel":"チャンネル","thread":"スレッド","page":"ページ","settings":"設定","area":"画面"}},
     "frame": {
       "avatar": {

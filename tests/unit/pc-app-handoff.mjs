@@ -1,8 +1,8 @@
-// 組織のリンクを PC 版へ渡す（web/pc-app-handoff.mjs）: 渡す住所・渡さない場合・「PC 版で開いています」の画面の出し引き
+// 組織のリンクを PC 版へ渡す（web/pc-app-handoff.mjs）: 渡す住所・渡さない場合・「PC 版で開きました」の画面の出し引き
 import { handoffUrl, mountPcAppHandoff } from '../../web/pc-app-handoff.mjs';
 
 export const name = 'pc-app-handoff';
-export const title = '組織のリンクを PC 版へ渡す: pleiad://open の住所・渡さない場合・「PC 版で開いています」の出し引き';
+export const title = '組織のリンクを PC 版へ渡す: pleiad://open の住所・渡さない場合・「PC 版で開きました」の出し引き';
 
 const HASH = '#pleiad/chats/cloud-1/s-1?msg=u-1';
 
@@ -36,11 +36,11 @@ export default async function (t) {
     return { dom, calls, args: { location, document: dom.document, show: dom.show, storage: store(), userAgent: 'Mozilla/5.0 (Windows NT 10.0)', desktop: false, wait: 30, ...over } };
   };
 
-  // 渡す: pleiad://open へ 1 度だけ移し、「PC 版で開いています」を出す
+  // 渡す: pleiad://open へ 1 度だけ移し、「PC 版で開きました」を出す
   const a = base();
   const handle = mountPcAppHandoff(a.args);
   t.ok('組織のリンクをブラウザーで開くと pleiad://open へ 1 度だけ投げる', a.calls.length === 1 && a.calls[0] === url, JSON.stringify(a.calls));
-  t.ok('「PC 版で開いています」の画面を 1 度だけ出す', a.dom.view.shown === 1 && a.dom.view.hidden === 0);
+  t.ok('「PC 版で開きました」の画面を 1 度だけ出す', a.dom.view.shown === 1 && a.dom.view.hidden === 0);
   handle.dispose();
   t.ok('片付けると画面が消え、見張りも外れる', a.dom.view.hidden === 1 && a.dom.listeners.length === 0);
 
@@ -56,7 +56,7 @@ export default async function (t) {
   mountPcAppHandoff(c.args);
   c.dom.fire('visibilitychange');
   await sleep(80);
-  t.ok('PC 版へ移ったら、「PC 版で開いています」を残す', c.dom.view.shown === 1 && c.dom.view.hidden === 0);
+  t.ok('PC 版へ移ったら、「PC 版で開きました」を残す', c.dom.view.shown === 1 && c.dom.view.hidden === 0);
 
   // 「ブラウザーで開く」を押す
   const d = base();

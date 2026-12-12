@@ -1001,7 +1001,7 @@ export function mountStorageBanner(host: HTMLElement, store: Store) {
   createRoot(host).render(<ChatStorageBanner store={store} />);
 }
 
-/** 組織のリンクを PC 版へ渡したタブの、「PC 版で開いています」（web/pc-app-handoff.mjs が出し引きを決める） */
+/** 組織のリンクを PC 版へ渡したタブの、「PC 版で開きました」（web/pc-app-handoff.mjs が出し引きを決める） */
 function PcAppHandoff({ browser }: { browser: () => void }) {
   return <div className="pc-handoff" role="status">
     <div className="pc-handoff-title">{t('app.pcHandoff.title')}</div>

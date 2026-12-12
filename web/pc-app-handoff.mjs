@@ -1,5 +1,5 @@
 // 組織のリンク（https://app.pleiad.dev/?workspace=…#pleiad/…）を PC 版へ渡す（デスクトップ版は desktop/plus-link.cjs の openLinkTarget が受ける）。
-// - ブラウザーの外から押されたリンクで、PC に PC 版が入っていれば PC 版で開く。タブには「PC 版で開いています」を残す。
+// - ブラウザーの外から押されたリンクで、PC に PC 版が入っていれば PC 版で開く。タブには「PC 版で開きました」を残す。
 // - ブラウザーからは PC 版が入っているか分からないので、pleiad://open を 1 度だけ投げる。画面が動かなければ（PC 版が無ければ）そのままブラウザーで続ける。
 // - 「ブラウザーで開く」を押したタブは、読み直しても PC 版へ投げ直さない。
 import { readFrameRoute } from './frame-routes.mjs';
@@ -25,7 +25,7 @@ export function handoffUrl(loc) {
  * @param {object} o
  * @param {{ search: string, hash: string, href: string, assign: (url: string) => void }} o.location
  * @param {Document} o.document 前面を離れたかを見るだけ（画面は触らない）
- * @param {(onBrowser: () => void) => () => void} o.show 「PC 版で開いています」を出す。返す関数で消す
+ * @param {(onBrowser: () => void) => () => void} o.show 「PC 版で開きました」を出す。返す関数で消す
  * @param {Pick<Storage, 'getItem' | 'setItem'> | null} [o.storage]
  * @param {string} [o.userAgent]
  * @param {boolean} [o.desktop] PC 版の中（渡す先そのもの）
