@@ -7,7 +7,7 @@ import { createSidebar } from '../../web/channels/sidebar.mjs';
 import { withPage } from '../lib/channels-page.mjs';
 // 脇の Channels 側（web/channels/side-model.mjs・sidebar.mjs、web/side.mjs の bot の会話の行と検索の横断）の、画面を持たない判定と配線。
 // 描画・キー操作は tests/browser/session-list-keys.cjs（Chats の一覧）と目視（temporary/screenshots/bots-w1-side-*）。
-import { setupChannels } from '../../web/channels/index.mjs';
+import { mountClientChannels, setupChannels } from '../../web/channels/index.mjs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -321,6 +321,33 @@ export default async function (t) {
     }
   });
 
+  await withPage(async ui => {
+    document.body.replaceChildren(document.getElementById('channelsView'));
+    let opened;
+    const { channelsUi } = mountClientChannels({
+      ...ui, channelRoots: new Map(), channelTaskListeners: new Set(), backgroundItems: () => [],
+      usageSource: { onResult() {}, get() {} }, setupComposerUsage: () => null,
+      $: id => document.getElementById(id), sessionStore: {}, transport: {}, runtime: {},
+      state: { sessions: [], backends: [] }, side: {}, narrowView: { matches: false },
+      conversationSupport: {}, watchSessions() {}, paintDelegateCards() {},
+      channelActions: { invoke: async () => ({}), invokeOn: async (_, op) => {
+        if (op === 'channels.get') return { id: 'c-b', kind: 'channel', name: 'daily', members: [] };
+        if (op === 'channels.read') return { posts: [{ id: 'P', channelId: 'c-b', author: { kind: 'human' },
+          text: '図', at: 1, attachments: [{ kind: 'image', path: '/work/x.png', name: 'x.png' }] }] };
+        return {};
+      } },
+      createDeleteConfirmation: () => ({}),
+      createBotPage: () => ({}), noteNativeAddress() {}, renderSessions() {}, channelPresence: { report() {} },
+      openLightbox(src, caption, path, origin, options) { opened = { path, origin, ...options }; },
+    });
+    await channelsUi.show({ kind: 'channel', id: 'c-b', hostId: 'host-b' });
+    const image = document.querySelector('.post-body .msg-att-zoom img');
+    image?.click();
+    t.ok('投稿画像を拡大すると表示中のホストと画像のパスが渡る',
+      opened?.hostId === 'host-b' && opened.path === '/work/x.png' && opened.origin === image);
+    channelsUi.hide();
+  });
+
   // ---- 配線（setupChannels に偽の request とルーターを渡して動かして見る）
   {
     await withPage(async () => {
@@ -376,7 +403,6 @@ export default async function (t) {
       }
       await channelsHost.invoke('channels.read', { channelId: 'c-b' });
       await channelsHost.invoke('delegation.hostView', { taskId: 'ply-1', hostId: 'host-local' });
-      t.ok('画像の取得先は開いているチャンネルのホスト', ui.mediaHost() === 'host-b');
       await ui.toggleArchiveChannel({ id: 'c-b', hostId: 'host-b', archivedAt: null });
       await ui.show({ kind: 'channel', id: 'c-local' });
       await channelsHost.invoke('channels.read', { channelId: 'c-local' });
