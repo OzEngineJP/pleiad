@@ -1,4 +1,4 @@
-import { bootDesktop } from '../lib/group-6/desktop.mjs';
+import { bootDesktop } from '../lib/desktop-boot.mjs';
 import { createRequire } from 'node:module';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';

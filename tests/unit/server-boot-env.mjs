@@ -1,4 +1,4 @@
-import { bootDesktop } from '../lib/group-6/desktop.mjs';
+import { bootDesktop } from '../lib/desktop-boot.mjs';
 // main がサーバーを起こすときにだけ渡す変数（core/boot-env.mjs）を、サーバーが子（エージェントの CLI・`!` の行・外部の MCP）へ渡さない。LLM は呼ばない。
 //   - 一覧: desktop/server-boot.cjs の serverEnv と desktop/main.cjs の utilityProcess が渡すもののうち、子へ渡すためのもの（PLEIAD_CLI_*・PATH・データの場所）以外を全部含む
 //   - takeBootEnv: 外して値を返す（大小を区別しない）。PLEIAD_CONTROL_*・AGENT_HOST_DATA・ELECTRON_RUN_AS_NODE は残す
