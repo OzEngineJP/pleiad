@@ -1,7 +1,10 @@
-// 同じ本人の 2 窓で、通話する窓と別のチャンネルにいる窓を試す。本人は同時に 1 席だけ持てる。
+// 共有ホストに別々のメンバーとして入り、通話と会話を行き来する。
+import { createChannelStore } from '../../core/channels/store.mjs';
+import { POLICY_FILE } from '../../core/remote/shared-host-policy.mjs';
 // 共有は、デスクトップの口（plyDesktop.callShare）と getDisplayMedia を試験の中で差し替える（キャンバスの映像）。
-// 実行: node tests/browser/channel-call.mjs   （CHANNEL_CALL_SHOTS=<ディレクトリ> で 1280・ダーク・360 を撮る。PW_CORE・PW_CHROMIUM で替えられる）
+// 実行: node tests/browser/channel-call.mjs   （CHANNEL_CALL_SHOTS=<ディレクトリ> で 1280・360 のライトとダーク を撮る。PW_CORE・PW_CHROMIUM で替えられる）
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・空きポート）だけと話す。実データには触れない。
+import { startFakeOpenRouter } from '../lib/fake-openrouter.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,8 +18,7 @@ const { chromium } = require(PW);
 const SHOTS = process.env.CHANNEL_CALL_SHOTS || '';
 const L = JSON.parse(fs.readFileSync(path.join(ROOT, 'web/locales/ja/channels.json'), 'utf8')).call;
 const WAIT_MS = 20_000;
-const results = [];
-const check = (ok, label, detail) => { if (!ok) throw new Error(`${label}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); results.push(label); console.log(`  OK  ${label}`); };
+const check = (ok, label, detail) => { if (!ok) throw new Error(`${label}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); console.log(`  OK  ${label}`); };
 
 function chromiumPath() {
   if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
@@ -52,8 +54,7 @@ function initScript() {
     setInterval(draw, 200);
     return canvas.captureStream(5);
   };
-  // マイクは、ページの中で作る鳴り続ける音にする。偽のマイク（--use-fake-device-for-media-stream）の短いビープは
-  // 声の大きさの見張り（LEVEL_MS ごと）でほとんど拾えず、同じ音を流し合う 3 人ではエコー消しに削られて話す印に届かない
+  // bot の追加前後を区別するため、明示的に話すまでマイクを無音にする。
   const gum = md.getUserMedia.bind(md);
   md.getUserMedia = async (c = {}) => {
     if (!c.audio) return gum(c);
@@ -63,7 +64,11 @@ function initScript() {
     const gain = ac.createGain();
     const out = ac.createMediaStreamDestination();
     osc.frequency.value = 330;
-    gain.gain.value = 0.5;
+    gain.gain.value = 0;
+    window.speak = () => {
+      gain.gain.setValueAtTime(0.5, ac.currentTime);
+      gain.gain.setValueAtTime(0, ac.currentTime + 1.4);
+    };
     osc.connect(gain).connect(out);
     osc.start();
     stream.addTrack(out.stream.getAudioTracks()[0]);
@@ -72,28 +77,41 @@ function initScript() {
 }
 
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-channel-call-')));
+const api = await startFakeOpenRouter();
+const reply = path.join(scratch, 'speech.txt');
+fs.writeFileSync(reply, '確認をお願いします');
 let server = null, admin = null, browser = null;
 const pageErrors = [];
 try {
-  server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' }, dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
+  const tenant = '07e2684e-5f8e-4a90-831a-2f63cc0d9823';
+  const dataDir = path.join(scratch, 'data');
+  const store = () => createChannelStore({ dir: path.join(dataDir, 'channels') });
+  fs.mkdirSync(dataDir);
+  fs.writeFileSync(path.join(dataDir, POLICY_FILE), JSON.stringify({ v: 1, consent: { at: new Date().toISOString() },
+    workspaces: { [tenant]: { folders: [scratch], secrets: [] } } }));
+  const channel = 'c_000000000aaaaaa', other = 'c_000000000bbbbbb', dm = 'c_000000000cccccc';
+  for (const [id, name] of [[channel, 'design'], [other, 'random'], [dm, 'DM']]) {
+    const people = ['alice', 'bob', 'carol'].slice(0, id === dm ? 2 : 3).map(uid => ({ uid, addedAt: Date.now() }));
+    await store().saveChannel({ id, name, kind: id === dm ? 'direct' : 'channel', workspaceId: tenant, people, members: [], createdAt: Date.now() });
+  }
+  server = await startServer({ entry: path.join(ROOT, 'tests/lib/call-members.mjs'), env: { TEST_TENANT: tenant, PLEIAD_VOICE_API: api.url, PLEIAD_STT_REPLY_FILE: reply, PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' }, dataDir, timeoutMs: 60_000 });
   admin = await open({ port: server.port, token: server.token });
   await admin.cmd('authLogin', { backend: 'fake' }).catch(() => {});
   await admin.cmd('completeSetup', { backend: 'fake' });
   const invoke = (op, args) => admin.cmd('invoke', { op, args });
   await invoke('settings.set', { key: 'botEnabled', value: true });
-  const channel = await invoke('channels.create', { name: 'design' });
-  const other = await invoke('channels.create', { name: 'random' });
-  await invoke('channels.post', { channelId: channel.id, text: '今日の設計の話はここで' });
   const url = `http://127.0.0.1:${server.port}/?token=${server.token}`;
   const feedHash = (id) => `#pleiad/channels/channel/${encodeURIComponent(id)}`;
 
   browser = await chromium.launch({ executablePath: chromiumPath(), args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] });
-  async function person(name, { hash = feedHash(channel.id) } = {}) {
+  async function person(name, { hash = feedHash(channel) } = {}) {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'ja-JP', permissions: ['microphone', 'camera'] });
     await context.addInitScript(initScript);
+    if (name) await context.addCookies([{ url, name: 'member', value: name }]);
     const page = await context.newPage();
     page.setDefaultTimeout(WAIT_MS);
-    page.on('pageerror', (e) => pageErrors.push(`${name}: ${e.message}`));    await page.goto(url + hash);
+    page.on('pageerror', (e) => pageErrors.push(`${name}: ${e.message}`));
+    await page.goto(url + hash);
     await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
     await page.locator('#chFeed').waitFor();
     return { name, page, context };
@@ -104,23 +122,70 @@ try {
     .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => null))));
   const shot = async (p, file) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await settle(p); await p.page.screenshot({ path: path.join(SHOTS, file) }); } };
 
-  // ---- 1. A が頭の電話で入る
+  // 発信者、別の会話を開く受信者、いったん断ってから入る人。
   const card = p => p.page.locator('.cv-win');
-  const A = await person('A');
-  const B = await person('B', { hash: feedHash(other.id) });
-  await A.page.locator('.ch-top').getByRole('button', { name: L.start, exact: true }).click();
-  await card(A).waitFor();
-  await card(A).getByRole('button', { name: L.v2.control.minimize }).click();
-  await A.page.locator('.cv-mini-h button').click();
-  await card(A).getByRole('button', { name: L.v2.control.close }).click();
-  await A.page.locator('.cv-ccard').waitFor();
-  check(await live(A) === 0 && await card(A).count() === 0, '閉じても通話のカードが残る');
-  await A.page.locator('.cv-ccard').getByRole('button', { name: L.v2.control.restore }).click();
-  await card(A).waitFor();
-  // B は別のチャンネルを見ている。脇の design の行に電話と 1 人（ROOMS_MS ごとに読む）
-  const mark = B.page.locator('.chc-mark');
-  await mark.waitFor({ timeout: 12_000 });
-  check((await mark.innerText()).trim() === '1', '1. 別のチャンネルを見ている人の脇の行に、電話と人数（1）');
+  const A = await person('alice');
+  const B = await person('bob', { hash: feedHash(other) });
+  const C = await person('carol');
+  const start = async (p, header = '.ch-top') => {
+    await p.page.locator(header).getByRole('button', { name: L.start, exact: true }).click();
+    await card(p).waitFor();
+  };
+  async function shots(p, state) {
+    if (!SHOTS) return;
+    const collapse = ['window', 'ringing-out', 'window-share', 'bot-dm', 'window-bot'].includes(state);
+    for (const width of [1280, 360]) {
+      await p.page.setViewportSize({ width, height: 800 });
+      if (collapse && width === 360) await p.page.locator('.cv-pn-h button.cv-ib').click();
+      for (const theme of ['light', 'dark']) {
+        await p.page.evaluate(t => { document.documentElement.dataset.theme = t; }, theme);
+        await shot(p, `${state}-${width}-${theme}.png`);
+      }
+    }
+    await p.page.setViewportSize({ width: 1280, height: 800 });
+    if (collapse && !await p.page.locator('.cv-pn-h').isVisible()) await button(p, L.v2.tab.transcript).click();
+  }
+  const button = (p, name) => card(p).getByRole('button', { name, exact: true });
+  const leave = async p => {
+    await card(p).locator('.cv-leave').click();
+    await card(p).waitFor({ state: 'detached' });
+  };
+  async function chat(p, text, state) {
+    await button(p, L.v2.tab.chat).click();
+    await card(p).locator('.cv-cmp-in').fill(text);
+    await card(p).locator('.cv-send').click();
+    await card(p).locator('.cv-cmsgs').getByText(text, { exact: true }).first().waitFor();
+    if (state) await shots(p, state);
+  }
+  async function history(id, text, kind, threadId) {
+    const posts = (await store().snapshot(id)).filter(p => p.author.kind !== 'bot');
+    const expected = kind === 'thread' ? 2 : 1;
+    check(posts.length === expected * 3 && posts.filter(p => p.notice?.kind === 'callStarted').length === expected
+      && posts.filter(p => p.notice?.kind === 'callEnded').length === expected, kind + ' 通話ごとに開始・終了・手書きだけ');
+    const start = posts.findLast(p => p.notice?.kind === 'callStarted');
+    const end = posts.filter(p => p.notice?.call === start?.notice.call && p.notice?.kind === 'callEnded');
+    const message = posts.find(p => p.text === text);
+
+    check(start?.notice.room.kind === kind && end.length === 1 && end[0].notice.startId === start.id, kind + ' 開始と終了');
+    check(message && (message.threadId ?? null) === (kind === 'channel' ? start.id : threadId ?? null), kind + ' のチャットの行き先');
+    if (id === dm) check(!start.mentions?.length && !end[0].mentions?.length, '開始と終了で相手にメンションしない');
+    return start.notice.call;
+  }
+  await start(A);
+  await B.page.locator('.cv-inc').waitFor();
+  await shots(A, 'ringing-out');
+  await shots(B, 'incoming-app');
+  await B.page.locator('.cv-inc .cv-pri').click();
+  await card(B).waitFor();
+  await C.page.locator('.cv-inc .cv-pill:not(.cv-pri)').click();
+  await shots(C, 'lines-live');
+  await C.page.locator('.ch-top').getByRole('button', { name: L.join }).click();
+  await A.page.waitForFunction(() => window.__pcs.filter(pc => pc.connectionState === 'connected').length === 2);
+  await shots(A, 'window');
+  await button(A, L.v2.tab.people).click();
+  await shots(A, 'window-people');
+  await chat(A, '設計を確認', 'window-chat');
+  await button(A, L.v2.tab.transcript).click();
   await card(A).getByRole('button', { name: L.cameraOn }).click();
   await card(A).getByRole('button', { name: L.cameraOff }).waitFor();
   await A.page.locator('.cv-tile[data-self] video').waitFor();
@@ -131,35 +196,136 @@ try {
   await pick.waitFor();
   await pick.locator('.chc-src').first().waitFor();
   await shot(A, 'channel-call-1280-picker.png');
-  check(await pick.getByRole('button', { name: L.shareGo }).isDisabled(), '5. 画面選び: 選ぶまで「共有する」は押せない');
+  check(await pick.getByRole('button', { name: L.shareGo }).isDisabled(), '画面選び: 選ぶまで「共有する」は押せない');
   await pick.locator('.chc-src').first().click();
   await pick.getByRole('button', { name: L.shareGo }).click();
-  check(JSON.stringify(await A.page.evaluate(() => window.__armed)) === '["screen:1:0"]', '5. 選んだ画面だけを構えて共有する（arm）');
+  check(JSON.stringify(await A.page.evaluate(() => window.__armed)) === '["screen:1:0"]', '選んだ画面だけを構えて共有する（arm）');
   await A.page.waitForFunction(() => { const v = document.querySelector('.cv-stage .cv-shr video'); return Boolean(v && v.videoWidth > 0); }, null, { timeout: WAIT_MS });
 
-  await shot(A, 'channel-call-1280-share.png');
-  // 360 幅（スマホの幅）。脇は畳まれる。流れの先頭の行と舞台が収まる
-  await A.page.setViewportSize({ width: 360, height: 760 });
-  await A.page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth + 1);
-  await A.page.waitForTimeout(800);   // wait: 幅が変わった後の脇の畳み（transition）が始まって終わるまで
+  await B.page.waitForFunction(() => document.querySelector('.cv-shr video')?.videoWidth > 0);
+  await shots(A, 'window-share');
+  await A.page.setViewportSize({ width: 360, height: 800 });
   await settle(A);
-  check(true, '360: 横にはみ出さない');
-  await shot(A, 'channel-call-360.png');
-
-  await card(A).locator('.cv-leave').focus();
-  await A.page.keyboard.press('Enter');
-  await card(A).waitFor({ state: 'detached' });
+  check(await A.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), '共有中の幅360で横にはみ出さない');
+  await A.page.setViewportSize({ width: 1280, height: 800 });
+  await button(A, L.stopShare).click();
+  await button(A, L.v2.control.minimize).click();
+  await A.page.locator('.cv-mini').waitFor();
+  await shots(A, 'mini');
+  await A.page.locator('.cv-mini-h button').click();
+  await button(A, L.v2.control.close).click();
+  await A.page.locator('.cv-ccard').waitFor();
+  await shots(A, 'callbar');
+  check(await live(A) === 2 && await card(A).count() === 0, '窓を閉じても2人と接続中');
+  await A.page.locator('.cv-ccard').getByRole('button', { name: L.v2.control.restore }).click();
+  for (const p of [C, B, A]) await leave(p);
   await A.page.locator('.conversation-call:not([data-live])').waitFor();
-  check(await A.page.locator('.cv-ccard').count() === 0, '退出すると継続のカードが消え、履歴が残る');
+  check(await A.page.locator('.cv-ccard').count() === 0, '退出すると継続のカードが消える');
+  await shots(A, 'lines');
+  await history(channel, '設計を確認', 'channel');
+  const root = (await store().snapshot(channel))[0].id;
+  await A.page.evaluate(hash => { location.hash = hash; }, feedHash(channel) + '/' + root);
+  await start(A, '#chThread');
+  await chat(A, '返信を確認');
+  await leave(A);
+  await A.page.locator('#chThread').getByText(L.history.ended.split('{{')[0]).nth(1).waitFor();
+  await shots(A, 'thread');
+  await history(channel, '返信を確認', 'thread', root);
+  await A.page.evaluate(hash => { location.hash = hash; }, feedHash(dm));
+  await A.page.locator('.ch-top').filter({ hasText: 'bob' }).waitFor();
+  await start(A);
+  await B.page.locator('.cv-inc .cv-pri').click();
+  await chat(A, '二人で確認');
+  await leave(B);
+  await leave(A);
+  await A.page.locator('#chFeed').getByText(L.history.ended.split('{{')[0]).waitFor({ timeout: WAIT_MS });
+  if (SHOTS) {
+    await A.page.reload();
+    await A.page.locator('#chFeed').getByText('二人で確認', { exact: true }).waitFor();
+    await shots(A, 'lines-dm');
+  }
+  await history(dm, '二人で確認', 'dm');
+  if (SHOTS) {
+    // 実際の着信の期限を待つ撮影だけ、通常の試験とは分ける。
+    const ringTimeout = 40_000;
+    await start(A);
+    await B.page.locator('.cv-inc').waitFor();
+    await B.page.locator('.cv-inc').waitFor({ state: 'detached', timeout: ringTimeout });
+    await leave(A);
+    await B.page.evaluate(hash => { location.hash = hash; }, feedHash(dm));
+    const back = B.page.getByRole('button', { name: L.history.back, exact: true });
+    await back.waitFor();
+    await shots(B, 'lines-missed');
+    await back.click();
+    await A.page.locator('.cv-inc').waitFor();
+    await leave(B);
+  }
+
+  const owl = await invoke('bots.create', { name: 'Owl', backend: 'fake', persona: 'echo:了解です' });
+  const local = await invoke('channels.create', { name: 'standup', members: [owl.id] });
+  const owner = await person('', { hash: feedHash(local.id) });
+  await start(owner);
+  await button(owner, L.v2.control.close).click();
+  await owner.page.evaluate(hash => { location.hash = hash; }, feedHash(owl.dmChannelId));
+  await owner.page.locator('.ch-top').filter({ hasText: 'Owl' }).waitFor();
+  const mark = owner.page.locator('.chc-mark');
+  await mark.waitFor({ timeout: WAIT_MS });
+  check((await mark.innerText()).trim() === '1', '別の会話の脇に参加者数が出る');
+  await owner.page.locator('.cv-ccard').getByRole('button', { name: L.v2.control.restore }).click();
+  const pickBot = async label => {
+    await button(owner, L.v2.bot.title).click();
+    await owner.page.locator('.cv-pop').getByRole('button', { name: label, exact: true }).click();
+    await owner.page.keyboard.press('Escape');
+  };
+  await pickBot(L.v2.bot.add);
+  const tile = card(owner).locator('.cv-stage [data-kind="bot"]');
+  await tile.waitFor();
+  await owner.page.evaluate(() => window.speak());
+  await card(owner).locator('.cv-txr:not([data-partial]) .cv-txt').filter({ hasText: '了解です' }).waitFor({ timeout: WAIT_MS });
+  await shots(owner, 'window-bot');
+  if (SHOTS) {
+    await button(owner, L.v2.bot.title).click();
+    await shots(owner, 'parts');
+    await owner.page.keyboard.press('Escape');
+  }
+  await pickBot(L.v2.bot.remove);
+  await tile.waitFor({ state: 'detached' });
+  fs.writeFileSync(reply, 'Owl 次の確認をお願いします');
+  await owner.page.evaluate(() => window.speak());
+  await card(owner).locator('.cv-txr:not([data-partial]) .cv-txt').filter({ hasText: '次の確認' }).waitFor();
+  await leave(owner);
+  await owner.page.evaluate(hash => { location.hash = hash; }, feedHash(local.id));
+  await owner.page.getByText(L.history.record, { exact: true }).waitFor({ timeout: WAIT_MS });
+  await shots(owner, 'lines-record');
+  const localPosts = await store().snapshot(local.id);
+  const tx = await invoke('call.transcript', { version: 2, callId: localPosts[0].notice.call, offset: 0, limit: 10 });
+  check(localPosts.length === 2 && tx.posts.length === 3, '追加後だけ返事をし、3発言とも投稿にしない');
+  await owner.page.evaluate(hash => { location.hash = hash; }, feedHash(owl.dmChannelId));
+  await owner.page.locator('.ch-top').filter({ hasText: 'Owl' }).waitFor();
+  await start(owner);
+  await card(owner).locator('.cv-stage [data-kind="bot"]').waitFor();
+  await shots(owner, 'bot-dm');
+  await chat(owner, '予定を確認');
+  await leave(owner);
+  await owner.page.locator('#chFeed').getByText(L.history.record, { exact: true }).waitFor();
+  const callId = await history(owl.dmChannelId, '予定を確認', 'dm');
+  await owner.page.locator('#chFeed').getByText(L.history.record, { exact: true }).click();
+  await owner.page.locator('.nt-src').waitFor();
+  const { pages } = await invoke('callPages.info', { callIds: [callId] });
+  check(pages.length === 1 && pages[0].pageId, '本人のPCに記録が1ページ');
+  await shots(owner, 'record');
+  await owner.page.locator('.nt-src').click();
+  await owner.page.locator('#chFeed').waitFor();
+  check(owner.page.url().includes(owl.dmChannelId), '記録から元のDMに戻る');
   check(pageErrors.length === 0, 'ページの例外が無い', pageErrors);
-  console.log(`\n全て通過 ${results.length} 判定`);
 } catch (error) {
-  console.error('FAILED:', error.message);
+  console.error('FAILED:', error.stack);
   if (pageErrors.length) console.error('pageerrors:', pageErrors);
   process.exitCode = 1;
 } finally {
   try { admin?.close(); } catch { /* 閉じ済み */ }
   try { await browser?.close(); } catch { /* 閉じ済み */ }
   try { await server?.stop(); } catch { /* 止め済み */ }
+  await api.close();
   fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
