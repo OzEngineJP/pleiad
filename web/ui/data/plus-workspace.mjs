@@ -69,13 +69,13 @@ function projectDatabaseView(database, view, rows, { relatedTitles: titles = {},
  * Reads are assembled here; writes come from core/plus/workspace-operations.mjs, the same code the desktop host relay uses.
  * @param {ReturnType<import('../../transport.mjs').createPlusBrowserTransport>} app
  *   `writable: true` on the transport opens the writes. Without it the reader is read-only (the screen hides every write entry).
- * @param {{ location?: Pick<Location, 'href' | 'assign'>, fetch?: typeof fetch, readOnly?: boolean, WebSocket?: typeof WebSocket | null }} [options]
+ * @param {{ location?: Pick<Location, 'href' | 'assign'>, fetch?: typeof fetch, readOnly?: boolean, personalCleanup?: boolean, WebSocket?: typeof WebSocket | null }} [options]
  *   location: where the address is changed to switch workspace; fetch: sends the attachment upload (the same origin, with the session);
  *   readOnly: true opens no write even on a writable transport (a workspace scheduled for deletion, which refuses every write);
  *   WebSocket: listens to collab for the changes other screens save (null turns the live pages off)
  */
 export function createPlusWorkspaceReader(app, { location = globalThis.location, fetch: sendHttp = (...args) => globalThis.fetch(...args),
-  readOnly = false, WebSocket: Socket = globalThis.WebSocket } = {}) {
+  readOnly = false, personalCleanup = false, WebSocket: Socket = globalThis.WebSocket } = {}) {
   const writable = app.writable === true && !readOnly;
   // The databases the views read, by id: a row read alone (getRow) finds its user columns here
   const columnsOf = new Map();
@@ -228,6 +228,8 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
     if (unsupportedOperations.includes(operation)) {
       throw new WorkspaceRelayError('UNSUPPORTED', operation + ' is not available with Pleiad Plus pages yet');
     }
+    // Personal owners can remove pages during the export window. Restore still requires Plus.
+    if (personalCleanup && app.writable && operation === 'deletePage') return send(operation, input);
     if (!writable && writeOperations.includes(operation)) {
       // 読み取り専用の口は、書く操作を Plus へ出さない（transport が断らなくても、組み立てを通らない書き込みは出さない）
       throw new WorkspaceRelayError('FORBIDDEN', 'Plus workspace is read-only');

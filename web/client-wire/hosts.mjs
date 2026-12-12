@@ -53,7 +53,7 @@ export function wireHosts({ protocolVersion }) {
       const tenantId = app.plusHost?.status?.tenant?.id ?? currentWorkspaceId();
       if (app.plusHost) {
         if (!tenantId) throw new Error('stopped-read tenant is not ready');
-        const res = await fetch(stoppedCloudPath({ tenantId, hostId: shared ? hostId : null, kind, params }), { cache: 'no-store', credentials: 'same-origin' });
+        const res = await fetch('/session' + stoppedCloudPath({ tenantId, hostId: shared ? hostId : null, kind, params }), { cache: 'no-store', credentials: 'same-origin' });
         const body = await res.json().catch(() => null);
         if (body && typeof body === 'object' && typeof body.state === 'string') return body;
         throw new Error(`stopped-read failed (${res.status})`);

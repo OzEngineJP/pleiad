@@ -1,3 +1,4 @@
+import { personalAccess } from '../../plus-personal-access.mjs';
 import { t } from '../../i18n.mjs';
 import { Button } from '../components/Controls';
 import type { WorkspaceClient } from '../workspace-pages/workspace-client';
@@ -13,6 +14,25 @@ const icons = {
 };
 function StorageIcon({ name }: { name: keyof typeof icons }) {
   return <svg className="sb-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">{icons[name]}</svg>;
+}
+
+export function PersonalBanner() {
+  const access = personalAccess();
+  if (!access) return null;
+  const { unpaid, readOnly, accountUrl, date, download } = access;
+  const message = !readOnly ? t('plusEntrance.paymentWarning')
+    : unpaid ? t('plusEntrance.unpaid', { date }) : t('plusEntrance.grace', { date });
+  return <div className="sb-wrap">
+    <div className="sb-banner" role="status" data-hot={unpaid || undefined}>
+      <StorageIcon name={unpaid ? 'warn' : 'info'} />
+      <span className="sb-text">{message}</span>
+      <Button type="button" className="sb-btn" data-primary
+        onClick={() => location.assign(new URL(unpaid ? '/billing/manage' : '/billing/plans', accountUrl).href)}>
+        {unpaid ? t('plusEntrance.updatePayment') : t('plusEntrance.resume')}
+      </Button>
+      {readOnly && <Button type="button" className="sb-btn" onClick={() => location.assign(download)}>{t('plusEntrance.export')}</Button>}
+    </div>
+  </div>;
 }
 
 export interface StorageBannerProps {

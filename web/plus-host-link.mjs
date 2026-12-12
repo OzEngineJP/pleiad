@@ -32,7 +32,7 @@ function canWake(status, nowMs) {
  * 今の状態を、入口に出す案内（待ち・次の一手）に直す。案内が要らない状態は null
  * @returns {null | { id: string, wait?: boolean, action?: 'start'|'retry'|'confirm'|'approve', dialog?: boolean, poll?: boolean, sendable?: boolean, params?: object }}
  */
-export function noticeOf({ state, reason, cloudEnabled, host, code, name, pcs }) {
+export function noticeOf({ state, readOnly, reason, cloudEnabled, host, code, name, pcs }) {
   switch (state) {
     // 選んだ PC の Pleiad が古く、ブラウザーから開けない（PC で更新すれば、やり直しでつながる）
     case 'update-required': return { id: 'updatePc', action: 'retry', params: { host: host?.name || name || host?.id || '' } };
@@ -48,6 +48,7 @@ export function noticeOf({ state, reason, cloudEnabled, host, code, name, pcs })
       // cloud-stopped の一時停止（runtime_exited / startup_container_exited / startup_failed / relay_timeout / host_unreachable /
       // egress_policy_changed / storage_archiving / storage_unavailable / storage_full・未知の理由）は起こしてみる
       if (state === 'cloud-stopped') {
+        if (readOnly) return null;
         if (!cloudEnabled) return { id: 'cloudOff' };
         // 止まっていることは案内しない。送るときに起こす
         return null;

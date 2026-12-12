@@ -26,7 +26,7 @@ import { Notetaker, type NotetakerOwner } from '../notetaker/Notetaker';
 import { Popover } from './Popover';
 import { SharedMarkdown } from './SharedMarkdown';
 import { isStorageLimit } from '../../../../core/plus/storage.mjs';
-import { StorageBanner, StorageFullAttachment } from '../../storage/StorageBanner';
+import { PersonalBanner, StorageBanner, StorageFullAttachment } from '../../storage/StorageBanner';
 import { refreshStorageUsage } from '../../storage/usage-store';
 
 export type RowPage = (props: { pageId: string }) => ReactNode;
@@ -539,6 +539,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       moveLabel={moveTo ? t(moveTo === 'pc' ? 'workspacePages.move.toPc' : 'workspacePages.move.toPlus') : undefined}
       onDelete={onDelete && (() => onDelete(id))} />}
     {moving && moveTo && <MoveDialog store={store} pages={[{ ...doc, place }]} to={moveTo} openPlan={openPlan} onClose={() => setMoving(false)} onOpen={next => open([next])} />}
+    {!row && <PersonalBanner />}
     {!row && storage && <StorageBanner client={storage.client} openStorage={storage.open} />}
     {withoutContract && <div className="wp-contract-blocked">
       <h2>{t('workspacePages.move.noContractTitle')}</h2>
