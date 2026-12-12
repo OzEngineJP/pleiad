@@ -74,11 +74,11 @@ export default async function (t) {
       { id: 'pc-other', name: 'Other', kind: 'pc', status: 'online', workspaces: [{ tenantId: 'org-2', shared: true }] },
       { id: 'pc-old', name: 'Old', kind: 'pc', status: 'online' },
     ];
-    t.ok('hostInWorkspace: 追加した PC とクラウドだけ。追加していない自分の PC・別の組織の PC は含めない',
-      rows.filter((h) => hostInWorkspace(h, 'org-1')).map((h) => h.id).join() === 'cloud-1,pc-added,pc-old');
+    t.ok('hostInWorkspace: 追加した PC とクラウドだけ。追加していない自分の PC・別の組織の PC・workspaces の無い行（古い Plus）は含めない',
+      rows.filter((h) => hostInWorkspace(h, 'org-1')).map((h) => h.id).join() === 'cloud-1,pc-added');
     const org = workspaceHostsFromPlus({ workspaceId: 'org-1', name: 'Acme', hosts: rows, localId: 'pc-mine' });
     t.ok('ブラウザーが組む組織のホスト: 追加した PC とクラウド、持ち主の名前つき。追加していない PC は入れない',
-      org.hosts.map((h) => h.id).join() === 'cloud-1,pc-added,pc-old' && org.hosts[1].ownerName === '田中' && org.localShared === false, org);
+      org.hosts.map((h) => h.id).join() === 'cloud-1,pc-added' && org.hosts[1].ownerName === '田中' && org.localShared === false, org);
     t.ok('新しい会話の既定は組織のクラウド（組織の PC が先に並んでいても）', defaultMainHost(pickerHosts({ local: { id: 'x' }, workspace: { ...org, hosts: [org.hosts[1], org.hosts[0]] } }), { localId: 'x', workspace: org }) === 'cloud-1');
   }
   // ---- defaultMainHost

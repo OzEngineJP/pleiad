@@ -11,7 +11,7 @@
 //   ほかの PC の会話の中のこの PC のページ（ほかの PC のページ）は、その PC から読んで見せるだけにする（開くのはまだできない）
 import { t, fmt } from './i18n.mjs';
 import { announce, writeClipboard } from './message-actions.mjs';
-import { MAX_REF_CARDS, absoluteAppLink, buildMessageLink, isAppLink, linkOrigin, readMessageLink, shortAddress } from './message-link.mjs';
+import { MAX_REF_CARDS, PLUS_APP_URL, absoluteAppLink, buildMessageLink, isAppLink, linkOrigin, readMessageLink, shortAddress } from './message-link.mjs';
 import { readFrameRoute } from './frame-routes.mjs';
 import { openExternalLink } from './link-open.mjs';
 import { codeFenceMask } from './render.mjs';
@@ -129,7 +129,7 @@ export function parseMessageLink(href, origin = globalThis.location?.origin) {
   }
   const current = ports.workspace();
   // 組織のリンクは Plus の住所（app.pleiad.dev）。PC 版の中で押したときも、同じ組織ならその場で開く
-  const plusHere = !how && ref.hostname === 'app.pleiad.dev' && ref.workspace && current
+  const plusHere = !how && ref.hostname === new URL(PLUS_APP_URL).hostname && ref.workspace && current
     && ref.workspace.toLowerCase() === current.toLowerCase();
   if (plusHere) ref.origin = origin;
   const here = Boolean(how || plusHere);

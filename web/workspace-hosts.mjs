@@ -97,7 +97,7 @@ export function hostOwnerName(host) {
 
 /**
  * ブラウザー版の組織のホスト（Plus の /session/hosts の行から組む。デスクトップは core/server.mjs の workspaceHosts が同じ形を返す）。
- * Plus の行は既に今の組織で絞られている。workspaces があれば共有の印でも確かめる（古い Plus は workspaces を持たず、行をその組織のものと見なす）
+ * Plus の行は既に今の組織で絞られている。workspaces の無い行は組織のものと見なさない（古い Plus 向けの分岐は持たない）
  */
 export function workspaceHostsFromPlus({ workspaceId, name = '', hosts = [], localId = '' }) {
   const rows = (hosts ?? []).filter((host) => host?.id && hostInWorkspace(host, workspaceId)).map((host) => ({
