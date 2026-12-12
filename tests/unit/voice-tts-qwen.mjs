@@ -99,14 +99,18 @@ export default async function (t) {
     mode = 'cpu';
     await assert.rejects(client.start(), { code: 'protocol' });
     await client.stop();
-    fs.writeFileSync(model, 'xxxx');
     mode = 'fatal';
+    await assert.rejects(client.start(), { code: 'load' });
+    assert.equal(fs.readFileSync(model, 'utf8'), 'test');
+    fs.writeFileSync(model, 'xxxx');
     await assert.rejects(client.start(), { code: 'checksum' });
+    assert.equal(fs.existsSync(model), false);
     assert.equal(client.status().downloadBytes, 4);
     assert.equal(downloads, 1);
     mode = 'normal';
-    await client.warmup();
-    await client.stop();
+    const restarted = create();
+    await restarted.warmup();
+    await restarted.stop();
     t.ok('CPU 応答を拒否し、同サイズの破損は読込失敗後の再試行でだけ取り直す', downloads === 2);
 
     const short = create({ stallMs: 100 });

@@ -37,7 +37,10 @@ process.on('message', (message) => {
   note(message?.t);
   switch (message?.t) {
     case 'probe': send({ t: 'ok', id }); break;
-    case 'open': setTimeout(() => send({ t: 'ok', id }), Number(process.env.PLEIAD_STT_OPEN_DELAY_MS) || 0); break;   // wait: 読み込みに時間がかかる PC の代わり（環境変数で遅らせる）
+    case 'open':
+      if (message.language === 'fail-open') send({ t: 'failed', id, error: 'fake load failure' });
+      else setTimeout(() => send({ t: 'ok', id }), Number(process.env.PLEIAD_STT_OPEN_DELAY_MS) || 0);   // wait: 読み込みに時間がかかる PC の代わり（環境変数で遅らせる）
+      break;
     case 'transcribe': {
       const text = reply(message.pcm);
       send(text === null ? { t: 'failed', id, error: 'fake stt failure' } : { t: 'ok', id, text, inferMs: 1, cpuMs: 1 });
