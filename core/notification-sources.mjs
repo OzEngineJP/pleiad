@@ -15,6 +15,7 @@
 //     commandStuck({ sessionId, id })・commandSettled({ sessionId, id }) … 会話が読めないまま戻らないコマンド。あなた待ちとして載せ、終わったら決着させる
 //     observe(event)                                           … channelPost（人以外・ほかの人の @あなた。ほかの人へは people[].notify の 3 段で 1 人 1 行）・channelRead・channelsChanged（アーカイブ）
 //     personRead({ uid, channelId, threadId?, readAt })        … オーナー以外の人の既読。その人宛ての行だけ既読にする（第 2 段 A4）
+//     callMissed(notice)                                       … 時間切れになった呼び出しを受け手の通知一覧に残す
 //     callStarted({ channelId, uid, at })                       … チャンネルの通話が始まった（C6）。始めた人を除くチャンネルの people に 1 人 1 行（kind 'call'）。
 //                                                                people[].notify の 3 段のうち off は載せない（通話は @here と同じく、mentions でも知らせる）。
 //                                                                行は投稿一覧（threadId 無し）を指し、投稿一覧の既読（core/read-marks.mjs）で既読になる
@@ -34,6 +35,7 @@
 import { completionKind, notificationRecipient, permissionOutcome, waitPlaceId } from './notifications.mjs';
 import { channelPeople, humanUid, personNotify } from './channels/types.mjs';
 import { personMention } from './channels/mentions.mjs';
+import { Missed } from './call/contract.mjs';
 import { TODO_WAIT_PREFIX } from './db.mjs';
 import { channelNoticeId } from '../web/view-address.mjs';
 import { readMessageLink } from '../web/message-link.mjs';
@@ -277,6 +279,7 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
       if (event?.type === 'channelPost' && (event.op === 'add' || event.op === 'edit')) {
         const post = event.post;
         if (!post || post.deletedAt) return null;
+        if (post.notice?.kind === 'callStarted' || post.notice?.kind === 'callEnded') return null;
         // 人の投稿（足しただけ。直しは発言でない）は、同じ場所・リンクの指す文字の質問に答えたことにする
         if (event.op === 'add' && post.author?.kind === 'human' && post.channelId) {
           const at = { channelId: post.channelId, threadId: post.threadId ?? null };
@@ -328,7 +331,19 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
       return rows.length;
     }),
 
-    // オーナー以外の人の既読（channels の hooks.personRead）。その人宛ての行だけ既読にする
+    // 不在の通知は呼び出しごとに本人へ 1 行だけ残す。外部の人には会話へのリンクを付けない。
+    callMissed: guard('call missed', async (notice) => {
+      const { kind, at, recipientUid, ...data } = Missed.parse(notice);
+      const to = recipientUid === ownerUid() ? undefined : recipientUid;
+      // 受信箱が扱えない長さの宛先を所有者に落とさない。
+      if (to && to.length > 128) return null;
+      return inbox.add({
+        kind, at, channelId: data.room?.channelId,
+        dedupeKey: 'missed:' + JSON.stringify([data.ringId, to ?? null]),
+        data: { ...data, recipientUid: to, threadId: data.room?.threadId, postId: data.anchorId },
+      });
+    }),
+
     callStarted: guard('call started', async ({ channelId, uid = null, at = Date.now() }) => {
       if (!channelId || !Number.isFinite(at)) return [];
       const channel = await getChannels()?.get({ channelId }).catch(() => null);
@@ -349,6 +364,7 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
       return rows;
     }),
 
+    // オーナー以外の人の既読（channels の hooks.personRead）。その人宛ての行だけ既読にする
     personRead: guard('person read', async ({ uid, channelId, threadId = null, readAt }) => (uid ? inbox.markChannel(channelId, readAt, threadId ?? undefined, uid) : 0)),
 
     sessionRemoved: guard('session removed', async (sessionId) => inbox.removeSession(sessionId)),

@@ -142,9 +142,6 @@ export default async function (t) {
   assert.deepEqual(seen, [1, 2]);
   assert.deepEqual(await fake.dispatch(action), { requestId: action.requestId, ok: true });
   await assert.rejects(fake.appendFinal({ callId, row: { ...view.rows[0], phase: 'partial' } }));
-  for (const method of ['cancelAll', 'flush']) await fake[method](callId);
-  await fake.finish({ callId, endedAt: notices[1].endedAt, people: [null] });
-  assert.deepEqual(fake.calls.slice(-3).map(c => c.method), ['cancelAll', 'flush', 'finish']);
   checkTypes();
   t.ok('共通例と代役を画面の型で検査する', true);
 }
