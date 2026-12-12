@@ -187,6 +187,7 @@ import { summaryResetAt } from './notetaker/summary.mjs';
 import { createVoiceHost, VOICE_PATH } from './voice/host.mjs';
 import { voicesReferenceCheckOf } from './voice/notes-voices.mjs';
 import { voiceAllowed as voiceAccess, notesAllowed as notesAccess } from './voice/access.mjs';
+import { createCallHost } from './call/host.mjs';
 import { createCallRooms } from './call/room.mjs';
 import { createCallRecords } from './call/records.mjs';
 import { createCallPages } from './call/pages.mjs';
@@ -240,7 +241,7 @@ import { markRuntimeInUse } from './runtime-use.mjs';
 import { cardOf, restoreFields, promptHash, CARD_MAX_BYTES } from './turn-card.mjs';
 import { readHolderSources, ADOPT_TURN_MARK } from './adopt.mjs';
 import { holderLink } from './holder/link.mjs';
-import { closeAll as closeDataDb } from './db.mjs';
+import { acquire as acquireDb, closeAll as closeDataDb } from './db.mjs';
 import { createApprovalIds } from './approval-id.mjs';
 import { createScreencastHub, screencastCommand } from './browser-screencast.mjs';
 import { createChromeConnection, autoAllowOf } from './chrome/connection.mjs';
@@ -1027,6 +1028,13 @@ apiKeys.init().catch(() => {});
 // チャンネルの通話（C1。core/call/、docs/specs/host.md「チャンネルの通話」）の部屋。合図は /ws の invoke（call.*）で受け、宛先の接続だけへ書く。
 // 接続ごとの ID（/ws の接続 1 本に 1 つ）→ その接続。今のスレッドの通話・チャットの通話（/voice-ws）とは別のもの
 const callSockets = new Map();
+const callScreens = new Map();
+let calls;
+function callActor(scope, connId, workspaceId, connected) {
+  const owner = !isNonOwnerScope(scope);
+  const uid = owner ? hostOwnerUid() : actorOf(scope)?.actorUid;
+  return { authenticated: owner || !!uid, uid, owner, workspaceId, connId, connected };
+}
 const callRooms = createCallRooms({
   send: (connId, event) => {
     const ws = callSockets.get(connId);
@@ -1059,6 +1067,7 @@ const callRecords = createCallRecords({
   log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
 });
 const voiceHost = createVoiceHost({
+  callTranscript: { open: (...args) => calls.transcript.open(...args) },
   summaryHost: {
     get botSlots() { return botSlots; },
     internalCall: args => internalCalls.call(args),
@@ -4279,7 +4288,8 @@ server.on("upgrade", (req, socket, head) => {
         if (!r.ok) throw Object.assign(new Error(r.error), { code: r.code });
         return r.result;
       };
-      return voiceHost.upgrade(req, socket, head, { call: true, uid: actor?.actorUid ?? hostOwnerUid(), invoke, workspace });
+      const identity = callActor(browserScope, crypto.randomUUID(), browserScope ? browserWorkspaceKey(browserScope) : desktopWorkspaceNow(), () => !socket.destroyed);
+      return voiceHost.upgrade(req, socket, head, { call: true, allowLegacy: true, ...identity, invoke, workspace });
     }
     // 新しいチャット（会話がまだ無い）の通話の払い先は、この接続で会話を作ると入る作業場所（createSession と同じ決め方）
     return voiceHost.upgrade(req, socket, head, { workspace: async () => browserScope ? browserWorkspaceKey(browserScope) : desktopWorkspaceId({ wait: true }) });
@@ -5399,6 +5409,7 @@ function emitOne(event) {
   voiceHost.onEvent(event);   // 通話が見ている会話の読み上げ（core/voice/host.mjs）
   if (event.type === 'routinesChanged') void postResident();
   // 通知の一覧: 人以外の投稿の @あなた・チャンネルの既読・アーカイブ
+  if (event.type === 'channelsChanged' || event.type === 'channelPost' && event.op !== 'add') void calls?.refresh();
   if (event.type === 'channelPost' || event.type === 'channelRead' || event.type === 'channelsChanged') void inboxSources.observe(event);
   if (streamEvents.has(event.type)) event = { ...event, streamSeq: ++streamSequence };
   const live = runtime.turns.get(event.sessionId);
@@ -10799,6 +10810,18 @@ let startupHolder = null, startupHolderUnreadable = false;
 bootStage('setup');
 botHost = makeBotHost();
 await botHost.loadBots();
+calls = createCallHost({
+  db: acquireDb(store.dataDir).db, botHost, voice: voiceHost.callVoice, hostInstance,
+  ownerUid: hostOwnerUid, directory: ws => cardRoster.list(ws), policy: callRecords.policy, t,
+  screens: () => [...callScreens.values()].map(actor => actor()),
+  send(id, event) {
+    const ws = callSockets.get(id);
+    if (ws?.readyState === ws.OPEN) ws.send(JSON.stringify(P.eventFrame(event)));
+  },
+  push: delivery => pushNotifier.deliver(delivery), callMissed: inboxSources.callMissed,
+  log: error => console.warn('call.host', error?.code ?? 'INVALID'),
+});
+await calls.recover();
 const adopting = await restoreAdoptedTurns();
 adoptingCount = adopting.length;
 adoptionKnown = true;
@@ -14510,6 +14533,9 @@ wss.on("connection", (ws, req) => {
   // チャンネルの通話（core/call/）の参加者の ID。接続ごとに 1 つ（同じ人の 2 つのタブは別の参加者）
   const callConnId = crypto.randomUUID();
   callSockets.set(callConnId, ws);
+  const screenActor = (workspaceId = browserScope ? browserWorkspaceKey(browserScope) : desktopWorkspaceNow()) =>
+    callActor(browserScope, callConnId, workspaceId, () => ws.readyState === ws.OPEN);
+  callScreens.set(callConnId, screenActor);
   // 古い接続を閉じてはいけない。クライアントは切れると自動再接続するので、
   // 「新しい方に付け替える」と互いに閉じ合って永久に落ち着かなくなる。
   // タブが複数あってもよい設計にして、イベントは全部に配る（流れの出来事だけは開いている会話の分。sendTo）。
@@ -14576,6 +14602,8 @@ wss.on("connection", (ws, req) => {
     // 「/」の候補を読んでいる途中なら止める（探索の錠を手放し、要らない読みを続けない）
     opsContext.abortSkills(wsScanLock);
     // 通話に入っていたら、ほかの参加者へ「出た」を送って部屋から外す
+    callScreens.delete(callConnId);
+    calls?.disconnect(callConnId);
     callSockets.delete(callConnId);
     callRooms.dropConnection(callConnId);
   });
@@ -15757,7 +15785,7 @@ wss.on("connection", (ws, req) => {
         // call: チャンネルの通話の合図（core/ops/call.mjs）。この接続に結び付くので、ここ（/ws の invoke）でだけ渡す
         case 'invoke': {
           const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, msg.args?.op, msg.args?.args, { ...opsDeps(locale.lang, await uiOpsScope(msg.args?.op)), chromeNavigate: args => browserUnifyWs.navigate(args, { by:browserUnifyWs.clientId(ws), client:ws }),
-            call: { rooms: callRooms, connectionId: callConnId, hostInstance, turn: callTurn, records: callRecords } });
+            call: { v2: calls, actor: screenActor, rooms: callRooms, connectionId: callConnId, hostInstance, turn: callTurn, records: callRecords } });
           // メンバーの画面が読めたチャンネルを覚える（people から外れたら、そのチャンネルの「消えた」だけを送るため）
           if (r.ok && isNonOwnerScope(browserScope)) memberChannelFeed.remember(ws, msg.args?.op, msg.args?.args, r.result);
           return r.ok ? reply(true, r.result) : reply(false, r.error, r.code, r.issues ? { issues: r.issues } : undefined);

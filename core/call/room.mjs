@@ -333,7 +333,7 @@ export function createCallRoomsV2({
       notify(r, 'share', { ...person(p), on: true });
     }
     broadcast(r, { signal: 'joined', peer: p.view });
-    onSeats(r.callId, [...r.peers.keys()]);
+    onSeats(r.callId, [...r.peers.keys()], undefined, { ...person(p), guest: !!p.guestRef });
   }
 
   async function run(op, actor, raw, ice = null) {
@@ -447,6 +447,12 @@ export function createCallRoomsV2({
     onlyPerson(callId, uid) {
       const p = byUser.get(uid);
       return p?.session.callId === callId && p.session.peers.size === 1 && p.session.peers.has(p.id);
+    },
+    publishRings({ callId, rings }) {
+      for (const r of rooms.values()) if (r.callId === callId) {
+        const seq = ++r.seq;
+        for (const p of r.peers.values()) if (!p.guestRef && p.deadline > now()) deliver(r, p, { signal: 'ringState', seq, rings });
+      }
     },
     publishBots: ({ callId, bots }) => publish(callId, { signal: 'botState', bots }),
     publishRow: ({ callId, row }) => publish(callId, { signal: 'transcript', row }),

@@ -6,12 +6,52 @@ import { approvalChange, changeNotice } from './setting-change.mjs';
 import { channelNoticeAddress, channelNoticeId } from './view-address.mjs';
 import { notify } from './file-actions.mjs';
 import { enterWorkspace } from './current-workspace.mjs';
+import { createCallAttention } from './call/attention.mjs';
+import { createCallPip } from './call/pip.mjs';
 
 /** 人に見せない bot の会話（夜の整理・心拍。core/channels/types.mjs の HIDDEN_BOT_KINDS と同じ） */
 const HIDDEN_BOT_KINDS = new Set(['learner', 'pulse']);
 
 /** 押すと設定を開く通知の行き先（デスクトップ版の通知の押下で、会話の id の代わりに届く） */
 const SETTINGS_TARGET = 'settings:';
+
+// 着信からは通知の許可を尋ねない。応答は元のタブで本人が選ぶ。
+function notifyIncomingCall(host, ring, tag) {
+  if (host.Notification?.permission !== 'granted') return null;
+  const title = t('channels:call.v2.incoming.title', { name: ring.from.name });
+  const body = ring.label ? t('channels:call.v2.incoming.started', { place: ring.label })
+    : t('channels:call.v2.incoming.startedPlain');
+  try {
+    const notice = new host.Notification(title, { body, tag });
+    notice.onclick = () => { notice.close(); host.focus(); };
+    return notice;
+  } catch { return null; } // 通知の生成を許さないブラウザーでも前面のカードは残す
+}
+
+const RING_INTERVAL_MS = 2500;
+function ringTone(host) {
+  let audio;
+  try {
+    audio = new host.AudioContext();
+    const play = () => {
+      if (audio.state !== 'running') return;
+      const start = audio.currentTime;
+      const tone = audio.createOscillator();
+      const gain = audio.createGain();
+      tone.frequency.setValueAtTime(523, start);
+      tone.frequency.setValueAtTime(659, start + 0.16);
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(0.06, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.55);
+      tone.connect(gain).connect(audio.destination);
+      tone.start();
+      tone.stop(start + 0.56);
+    };
+    void audio.resume().then(play).catch(() => {});
+    const timer = host.setInterval(play, RING_INTERVAL_MS);
+    return () => { host.clearInterval(timer); void audio.close().catch(() => {}); };
+  } catch { return () => {}; }
+}
 
 /**
  * この PC の通知（デスクトップ版の OS 通知・ブラウザーの Notification）。
@@ -186,6 +226,11 @@ export function createClientCompletionNotifications(ports) {
 
   return {
     watchingNow, viewingChat, openNotificationTarget, completionNotifications,
+    // 通話の入口を組み立てるときだけ購読を始める。前面の判定は通常の通知とそろえる。
+    createAttention: options => createCallAttention({
+      host, front: watchingNow, notify: notifyIncomingCall, sound: ringTone, ...options,
+    }),
+    createPip: options => createCallPip({ host, ...options }),
   };
 }
 

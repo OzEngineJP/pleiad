@@ -1,12 +1,13 @@
 // call.*: チャンネルの通話（C1）の部屋と合図（core/call/、docs/specs/host.md「チャンネルの通話」）。
 // 画面（人）が /ws の invoke で呼ぶだけ。合図は呼んだ接続に結び付くので、MCP・CLI には出さない（ctx.call が無い呼び出しは CALL_NEEDS_CONNECTION）。
 // TURN の鍵を返す call.join・call.state は human-only（core/ops/policy.mjs の HUMAN_ONLY の「秘密の値」）。
-// 入れるのはチャンネルの people（無ければホストのオーナー）だけ。DM には通話を置かない。
+// 旧方式はチャンネルの参加者だけ。新方式は DM と、本人に発行した招待にも対応する。
 // callPages.* は通話のホストではなく、入った人の PC の側（終わった通話をページに残す。core/call/pages.mjs）。
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
 import { CHANNEL_MANAGER_ROLES, channelPeople, channelWorkspaceId } from '../channels/types.mjs';
 import { ChannelError } from '../channels/service.mjs';
+import { inputs, outputs, parseCallInput, CALL_ERRORS } from '../call/contract.mjs';
 import { CallError } from '../call/room.mjs';
 import { OWNER, transcriptPosts } from '../call/records.mjs';
 import { CANDIDATE_MAX, MID_MAX, SDP_MAX, UFRAG_MAX } from '../call/signal.mjs';
@@ -76,7 +77,7 @@ const wire = (ice) => (ice ? {
   servers: ice.iceServers.map((s) => ({ urls: s.urls, ...(s.username ? { username: s.username } : {}), ...(s.credential ? { credential: s.credential } : {}) })),
 } : null);
 
-export const callOps = [
+const legacy = [
   defineOp({
     id: 'call.join',
     summary: 'agent:ops.call.join.summary',
@@ -340,4 +341,51 @@ export const callOps = [
       return { pages: await ctx.callPages.info(args.callIds) };
     },
   }),
+];
+
+// 登録簿は単一の object を要求する。新旧の項目をここで束ね、検証はそれぞれの定義に任せる。
+function screenCall(id, old) {
+  const schema = inputs[id];
+  const forms = [...(schema.options ?? [schema]), ...(old ? [old.input] : [])];
+  const fields = new Set(forms.flatMap(form => Object.keys(form.shape)));
+  const input = z.object(Object.fromEntries([...fields].map(key => {
+    // 版の違いは parseCallInput で CALL_UPDATE_REQUIRED にする。
+    if (key === 'version') return [key, z.number().optional().describe(D('fields', key))];
+    const types = forms.map(form => form.shape[key]).filter(Boolean);
+    const choices = [...new Set(types)];
+    const field = choices.length === 1 ? choices[0] : z.union(choices);
+    return [key, (types.length === forms.length ? field : field.optional()).describe(D('fields', key))];
+  })));
+  const read = ['call.pending', 'call.snapshot', 'call.candidates', 'call.bot.list'].includes(id);
+  return defineOp({
+    ...(old ?? { risk: read ? 'read' : 'write', riskReason: 'A participant uses the call screen to manage invitations and bot participation in the current call only' }),
+    id, summary: 'agent:ops.' + id + '.summary', surfaces: SURFACES, input,
+    output: old?.output ? z.union([old.output, outputs[id]]) : outputs[id],
+    async handler(ctx, raw) {
+      if (old && raw.version === undefined) {
+        const parsed = old.input.safeParse(raw);
+        if (!parsed.success) throw fail(ctx, 'INVALID');
+        return old.handler(ctx, parsed.data);
+      }
+      const call = connection(ctx);
+      if (!call.v2 || ctx.actor.by !== 'human' || ctx.actor.via !== 'ui') throw fail(ctx, 'CALL_NEEDS_CONNECTION', { id });
+      try {
+        const args = parseCallInput(id, raw);
+        const actor = call.actor(ctx.actorWorkspaceId);
+        return await call.v2.run(id, actor, args, async () => {
+          const ice = id === 'call.join' ? await call.turn?.get(actor.workspaceId).catch(() => null)
+            : call.turn?.peek(actor.workspaceId);
+          return ice && ice.expiresAt !== args.iceExpiresAt ? wire(ice) : null;
+        });
+      } catch (err) {
+        if (CALL_ERRORS.safeParse(err.code).success) throw fail(ctx, err.code, { id, ...err.params }, err.params?.reason ? { reason: err.params.reason } : undefined);
+        throw err;
+      }
+    },
+  });
+}
+
+export const callOps = [
+  ...legacy.map(op => inputs[op.id] ? screenCall(op.id, op) : op),
+  ...Object.keys(inputs).filter(id => !legacy.some(op => op.id === id)).map(id => screenCall(id)),
 ];

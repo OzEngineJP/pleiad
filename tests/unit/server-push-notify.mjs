@@ -11,7 +11,11 @@ import { createRelay } from '../../relay/server.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 import { createRemoteDevice } from '../../core/remote/device.mjs';
-import { openNotice, BLOB_BYTES } from '../../core/notify/crypto.mjs';
+import { createDb } from '../../core/db.mjs';
+import { createCallHost } from '../../core/call/host.mjs';
+import { createPushNotifier } from '../../core/notify/notifier.mjs';
+import { bindAndroidCalls } from '../../web/ui/call/android.mjs';
+import { generateNotifyKey, openNotice, BLOB_BYTES } from '../../core/notify/crypto.mjs';
 import { channelNoticeId } from '../../web/view-address.mjs';
 
 export const name = 'server-push-notify';
@@ -70,6 +74,7 @@ function noticeLine({ relayPort, creds, key }) {
 }
 
 export default async function (t) {
+  await callActions(t);
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-push-notify-')));
   const relay = createRelay({ enrollSecret: SECRET, trustProxy: false, logger: () => {} });
   const relayPort = (await relay.listen(0, '127.0.0.1')).port;
@@ -253,4 +258,99 @@ export default async function (t) {
     await relay.close();
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+async function callActions(t) {
+  const db = createDb(':memory:');
+  let time = Date.now();
+  const now = () => time;
+  const hostId = 'abcdefghijklmnopqrstuvwxyz';
+  const key = generateNotifyKey();
+  const device = { id: 'dPhone', platform: 'android', key, pairedUid: 'bob', settings: { enabled: true } };
+  const notices = [];
+  const notifier = createPushNotifier({
+    devices: () => [device], now, host: () => ({ hostId, hostName: 'pc' }),
+    send(deviceId, blob) {
+      notices.push(openNotice(key, { hostId, deviceId }, blob));
+      return true;
+    },
+  });
+  const channel = { id: 'ch', name: 'test', kind: 'channel', people: [{ uid: 'bob' }], workspaceId: 'w' };
+  const channels = { get: async () => channel, writeCallNotice: async () => ({ id: crypto.randomUUID() }) };
+  const actor = uid => ({ authenticated: true, uid, connId: uid, workspaceId: 'w', connected: () => true });
+  const caller = actor('alice'), phone = actor('bob');
+  const errors = [];
+  const calls = createCallHost({
+    db, now, hostInstance: 'test', ownerUid: () => caller.uid, directory: () => [{ uid: 'guest', name: 'G' }], t: k => k,
+    botHost: { opsDeps: () => ({ channels }), createCallBots: () => ({ live: () => ({}), start: async () => {}, end() {} }) },
+    policy: async () => ({ keep: true }), screens: () => [caller, phone], send() {},
+    push: notifier.deliver, callMissed() {}, log: e => errors.push(e),
+  });
+  const run = (a, op, args) => calls.run(op, a, { version: 2, ...args }, async () => null);
+  const media = { audio: true, camera: false, screen: false };
+  const place = { room: { kind: 'channel', channelId: 'ch' }, channelId: 'ch' };
+  const { callId } = await run(caller, 'call.join', { ...place, media, requestId: 'start', intent: 'start' });
+  const ref = { ...place, callId };
+  const invite = () => run(caller, 'call.invite', { ...ref, uid: phone.uid, requestId: crypto.randomUUID() });
+  let tap, receive;
+  const actions = [];
+  const unbind = bindAndroidCalls({
+    host: { plyRemote: { hostId, notify: { takeCall: async () => tap } },
+      addEventListener(_, fn) { receive = fn; }, removeEventListener() {} },
+    hostConnection: () => ({ request: (op, args) => run(phone, op, args) }),
+    async dispatch({ requestId, action, value: { ringId } }) {
+      actions.push(action);
+      const req = { ...ref, requestId, ringId };
+      if (action === 'decline') return run(phone, 'call.decline', req);
+      return run(phone, 'call.join', { ...req, intent: 'accept', media });
+    },
+    onError(e) { throw e; },
+  });
+  const press = action => {
+    const { ringId } = notices.findLast(n => n.kind === 'callRing');
+    tap = { hostId, action, ringId };
+    return receive();
+  };
+  try {
+    const joined = await press('accept');
+    t.ok('Android の未決の着信から参加できる', joined?.callId === callId && joined.peers[0]?.uid === caller.uid);
+    channel.people = [];
+    await calls.refresh();
+    const snapshot = () => run(caller, 'call.snapshot', { ...ref, afterSeq: 0 });
+    t.ok('所属を外すと相手の席が消える', !(await snapshot()).peers.length);
+    channel.people = [{ uid: 'bob' }];
+    await calls.refresh();
+    await invite();
+    t.ok('Android の拒否で呼び出しが閉じる', (await press('decline'))?.closed && !(await run(phone, 'call.pending')).rings.length);
+    const { ringId } = await invite();
+    await run({ ...phone, connId: 'tablet' }, 'call.decline', { ...ref, ringId, requestId: 'tablet' });
+    await press('accept');
+    t.ok('別端末で処理済みなら参加しない', actions.join() === 'accept,decline');
+    const { expiresAt } = await invite();
+    time = expiresAt;
+    await press('accept');
+    t.ok('期限切れなら参加しない', actions.length === 2);
+    await invite();
+    const guest = actor('guest');
+    await run(caller, 'call.invite', { ...ref, uid: guest.uid, requestId: 'guest' });
+    const [ring] = (await run(guest, 'call.pending')).rings;
+    const route = { callId, guestRef: ring.guestRef };
+    const accept = { ...route, media, requestId: 'guest', intent: 'accept', ringId: ring.ringId };
+    const denied = a => run(a, 'call.join', accept).then(() => false, e => e.code === 'CALL_NOT_MEMBER');
+    t.ok('会話を明かさず本人だけを招待する', !ring.room && ring.label === '' && await denied(phone));
+    const seat = await run(guest, 'call.join', accept);
+    t.ok('招待客には会話と他の呼び出しを渡さない', !seat.chat && !seat.room && !seat.rings.length);
+    await run(guest, 'call.leave', route);
+    t.ok('退出した招待客は再入室できない', await denied(guest));
+    await run(caller, 'call.leave', ref);
+    await press('accept');
+    t.ok('通話終了後は参加しない', actions.length === 2);
+  } finally {
+    unbind();
+    calls.disconnect(phone.connId);
+    calls.disconnect(caller.connId);
+    await new Promise(resolve => setImmediate(resolve));
+    db.close();
+  }
+  if (errors.length) throw errors[0];
 }
