@@ -1,3 +1,5 @@
+import { loadSession } from "../../core/load-session.mjs";
+import { createLoadTiming } from "../../core/load-timing.mjs";
 import { createClosedQuestions } from '../../web/history-closed-questions.mjs';
 import fs from "node:fs/promises";
 import { mock } from 'node:test';
@@ -275,6 +277,44 @@ async function selectionTest(t) {
 
 export default async function (t) {
   await withReactHistory(selectionTest)(t);
+  // 履歴の読み出しを待っている間に、最後の差分が届いてターンが実行中の一覧から外れる。
+  {
+    const started = Promise.withResolvers();
+    const transcript = Promise.withResolvers();
+    const liveReads = new Set();
+    const lines = [];
+    const event = (text, streamSeq) => ({ type: "text.delta", sessionId: "target", text, streamSeq });
+    const stream = { messages: [], presents: [], user: { role: "user", text: "input" }, events: [event("先頭", 1)] };
+    const turns = new Map([["target", { stream }]]);
+    const loading = loadSession({ args: { sessionId: "target", live: true } }, (ok, data) => ({ ok, data }), {
+      runtime: { turns }, liveReads, getStreamSequence: () => stream.events.at(-1).streamSeq,
+      resolveBackendForSession: async () => ({ id: "fixture" }),
+      store: { get: async () => ({}), getCompactions: async () => [] },
+      isInternalSessionId: async () => false,
+      history: { loadTranscript() { started.resolve(); return transcript.promise; } },
+      sessionSearch: { refreshOpened() {} },
+      shellRuns: { decorate: rows => rows, placeKept: rows => rows, rows: () => [] },
+      compactionScheduler: { get: () => null },
+      makeTiming: options => createLoadTiming({ ...options, threshold: 0, log: line => lines.push(line) }),
+    });
+    await Promise.race([started.promise, loading]);
+    t.ok("履歴の読み込み中だけ対象のターンを保持する", liveReads.size === 1 && [...liveReads][0].sessionId === "target");
+    stream.events.push(event("末尾", 2), { type: "turnEnd", sessionId: "target", streamSeq: 3 });
+    turns.delete("target");
+    transcript.resolve({ messages: [], presents: [] });
+    const { ok, data } = await loading;
+    t.ok("サーバーの履歴取得中に終了しても保持したターンから末尾まで返す",
+      ok && data.streamCursor === 3 && data.stream?.events.length === 3
+      && data.stream.events[0].text === "先頭" && data.stream.events[1].text === "末尾" && data.stream.events[2].type === "turnEnd");
+    t.ok("サーバーの読込待ち参照を解放する", liveReads.size === 0);
+    const prefix = "[loadSession] ";
+    const line = lines[0]?.trimStart();
+    const row = line?.startsWith(prefix) ? JSON.parse(line.slice(prefix.length)) : null;
+    t.ok("[loadSession] に会話の識別子・バックエンド・読み方と件数を記録する",
+      lines.length === 1 && row?.sid === "target" && row.backend === "fixture" && row.mode === "live"
+      && row.n?.served === data.messages.length && row.n.total === 1);
+  }
+
   // Real server and a fresh socket: no browser-side cache can supply the prefix.
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-stream-"));
   const server = await startServer({ env: { PLEIAD_BACKENDS: "fake" }, dataDir: scratch });
