@@ -8,6 +8,7 @@ export const SERVED_UI_MODULES = [
   'ui/data/connector-login.mjs',
   'ui/side-tools/browser-windows.mjs',
   'ui/side-tools/conversation-panels.mjs',
+  'ui/side-tools/panel-host.mjs',
   'ui/data/frame-presentation.mjs',
   'ui/data/client-settings.mjs',
   // conversation-panels.mjs が出し隠しの口として import する（配らないと 404 で画面が半分しか出ない）
