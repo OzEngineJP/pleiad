@@ -1,5 +1,5 @@
 // 通話モードの打鍵（実ブラウザー。承認済み 2026-10-06、docs/specs/web.md「確かめ方」）:
-//   頭の通話ボタン → 準備中 → 聞いています → 声（偽のマイク）→ 片が吹き出しに足される → まとめ待ち（残りの線・［いま送る］［取り消す］）→ 1 通で送る → 返事 → 読んでいる場所の下線が伸びる →
+//   頭の通話ボタン → 準備中 → 聞いています → 声（偽のマイク）→ 途中の文字が吹き出しに出る → まとめ待ち（残りの線・［いま送る］［取り消す］）→ 1 通で送る → 返事 → 読んでいる場所の下線が伸びる →
 //   止める（ここで止めました · 続きを読む）→ ミュート → 終える。さらに、取り消す・送信待ち（時計と［取り消す］）・差し込み待ち → AI に渡しました（承認済み 2026-10-07）。
 //   待っている間の声（受け取りの一言・待ちの実況）と、通話を終えたときのまとめ待ち（［切る］・会話を移る）。
 //   Chats の会話（スレッドに通話は無い。チャンネルの通話は、入ると書き起こし・bot の声）。権限なし・キーなしの一行。ライト・ダーク・1280・360。
@@ -161,7 +161,7 @@ try {
     check((await page.locator('#composer .vc-mic').getAttribute('aria-label')).startsWith('マイクをミュート · '), 'マイクの名前に状態の語（ボタンの名前と title）');
     await shot(page, 'chat-listening-1280-light');
 
-    // 声 → 聞き取り中 → 片
+    // 声 → 聞き取り中 → 途中の文字
     await until(async () => (await msOf(page, '#composer')) === 'hearing', 'hearing', 20000);
     const bubble = page.locator('#thread .vc-live');
     await until(async () => (await bubble.count()) === 1 && (await bubble.locator('.lw').count()) > 0, 'live words', 20000);

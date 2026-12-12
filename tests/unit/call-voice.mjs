@@ -1,4 +1,4 @@
-// チャンネルの通話の声（core/voice/call-voice.mjs。C4）: 2 人の端末の声を偽の OpenRouter で書き起こし、話した人の身分でスレッドへ書く・
+// チャンネルの通話の声（core/voice/call-voice.mjs。C4）: 2 人の端末の声を偽の聞き取り（PC の中のモデルの身代わり）で書き起こし、話した人の身分でスレッドへ書く・
 // 呼ばれた bot の返事は部屋に 1 回だけ合成して全員へ流す・上限は bot が話した音の長さだけで数える・部屋の出来事（出た・終わり・共有）。
 // 部屋の知らせ（core/call/room.mjs の onChange）と、bot の名前に @ を付ける tagBotNames も。
 import { EventEmitter } from 'node:events';
@@ -13,7 +13,7 @@ export const title = 'チャンネルの通話の声: 2 人の書き起こしを
 
 const KEY = 'sk-or-v1-0123456789abcdef0123456789abcdef';
 const CH = 'c_call';
-// wait: 偽の OpenRouter・聞き取りの非同期の結果を待つ（出来事の口が無いので、条件を短い間隔で見る）
+// wait: 偽の聞き取り・読み上げの非同期の結果を待つ（出来事の口が無いので、条件を短い間隔で見る）
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, ms = 8000) { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await sleep(10); } return fn(); }
 

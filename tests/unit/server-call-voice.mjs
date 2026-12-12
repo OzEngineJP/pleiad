@@ -1,4 +1,4 @@
-// チャンネルの通話の声をサーバー越しに（C4。偽の OpenRouter・fake の bot）: /voice-ws?mode=call の認可と席の確かめ・2 つの窓が同じ通話に入り、
+// チャンネルの通話の声をサーバー越しに（C4。偽の聞き取り・読み上げ用の偽の OpenRouter・fake の bot）: /voice-ws?mode=call の認可と席の確かめ・2 つの窓が同じ通話に入り、
 // 話した声が人の投稿として新しいスレッドに入り、呼ばれた bot の返事がスレッドに書かれ、その声は 1 回だけ合成されて 2 つの窓へ届く。
 import fs from 'node:fs/promises';
 import os from 'node:os';
