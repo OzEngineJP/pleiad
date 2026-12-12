@@ -1,4 +1,6 @@
 // 通話モードの中核（core/voice/）の純粋な部分: PCM の道具・ローカル聞き取りの読み直し・設定の検査・使用量の台帳。
+import { browserAccess, browserChatVisible, browserCommandTarget, forwardBrowserScope, takeBrowserScope } from '../../core/remote/browser-workspace.mjs';
+import { cloudChatAllowed, notesAllowed, voiceAllowed } from '../../core/voice/access.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +18,40 @@ async function waitFor(fn, ms = 3000) { const end = Date.now() + ms; while (Date
 const feed = (stt, voiced, count) => { for (let i = 0; i < count; i++) stt.push(toneFrame(voiced)); };
 
 export default async function (t) {
+  const runtime = { uid: 'self', tenantId: 'org', generation: 2 };
+  const scope = { deviceKind: 'browser', workspaceKind: 'organization', workspaceRole: 'admin',
+    tenantId: 'org', uid: 'self', hostKind: 'cloud', cloudGeneration: 2 };
+  const ready = () => true;
+  t.ok('組織のチャット通話は未準備・審査中・PC では無効', !cloudChatAllowed(scope, runtime, false) &&
+    !cloudChatAllowed(scope, runtime, true, ready) && !cloudChatAllowed(scope, null, false, ready));
+  for (const diff of [{ owner: false }, { uid: 'other' }, { tenantId: 'other' }, { hostKind: 'pc' },
+    { cloudGeneration: 1 }, { workspaceRole: undefined }, { workspaceKind: 'personal' }]) {
+    t.ok('署名情報の対象外を拒否 ' + Object.keys(diff)[0], !cloudChatAllowed({ ...scope, ...diff }, runtime, false, ready));
+  }
+  for (const workspaceRole of ['owner', 'admin', 'member']) {
+    const who = { ...scope, workspaceRole };
+    const browserLevel = browserAccess(who, { cloudTenantId: 'org' });
+    t.ok(workspaceRole + ' のチャットだけを追加し、通話とノートテイカーの許可を維持',
+      cloudChatAllowed(who, runtime, false, ready) && !notesAllowed({ browserLevel }) &&
+      voiceAllowed({ browserLevel }) === (workspaceRole !== 'member') &&
+      (workspaceRole !== 'member' || browserCommandTarget('invoke', { op: 'settings.set' }, browserLevel) === undefined));
+  }
+  const first = forwardBrowserScope(scope, '/ws'), second = forwardBrowserScope(scope, '/voice-ws');
+  t.ok('画面の識別子を音声には転用できず、使用済みも拒否', !takeBrowserScope(first.handle, '/voice-ws') &&
+    !takeBrowserScope(first.handle, '/ws') && takeBrowserScope(second.handle, '/voice-ws') === scope &&
+    !takeBrowserScope(second.handle, '/voice-ws'));
+  const meta = { bot: { channelId: 'ch', threadId: 'root' } };
+  for (const kind of ['channel', 'direct']) {
+    const channel = { kind, people: [{ uid: 'self' }] };
+    const channels = { get: async () => channel, workspaceOf: async () => 'org', getPost: async () => ({}) };
+    const visible = () => browserChatVisible(scope, meta, channels, kind === 'direct' ? 'self' : 'other');
+    t.ok(kind + ' の参加中は許可', await visible());
+    channel.people = [];
+    t.ok(kind + ' から退出した人には見せない', !await visible());
+    channel.people.push({ uid: 'self' });
+    channels.getPost = async () => ({ deletedAt: 1 });
+    t.ok(kind + ' の削除済みスレッドは拒否', !await visible());
+  }
   // ---- PCM
   {
     const loud = toneFrame(true), quiet = toneFrame(false);

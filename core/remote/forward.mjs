@@ -291,7 +291,7 @@ function forwardWs(stream, path, protocols, { host, port }, token, device, ports
   const list = Array.isArray(protocols) ? protocols.filter(p => typeof p === 'string' && /^[\x21-\x7e]{1,64}$/.test(p)).slice(0, 8) : [];
   // ホストのサーバーから見るとループバックの接続なので、印を付けて「サーバーのある PC の画面」と区別させる
   // （core/os-open.mjs の isLocalRequest。エクスプローラーで表示・ブラウザーで開くをリモートの端末から動かさない）
-  const admission = scope && forwardBrowserScope(scope);
+  const admission = scope && forwardBrowserScope(scope, path.split('?')[0]);
   const headers = { 'x-forwarded-for': 'pleiad-remote' };
   if (device?.id) headers['x-pleiad-device'] = String(device.id);
   if (admission) headers[BROWSER_SCOPE_HEADER] = admission.handle;

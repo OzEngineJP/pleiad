@@ -51,7 +51,7 @@ const targetOf = (raw) => {
  * @param {(line: string, fields?: object) => void} [d.log]
  * @param {{ stt?: object, tts?: object }} [d.clients]  テスト用の差し替え
  */
-export function createVoiceSession({ send, sendBinary, close, hello, log = () => {}, now = Date.now, clients = {}, idleEndMs = IDLE_END_MS, tickMs = VOICE_TICK_MS, waitTickMs = WAIT_TICK_MS, onTarget = () => {} }) {
+export function createVoiceSession({ prepare, send, sendBinary, close, hello, log = () => {}, now = Date.now, clients = {}, idleEndMs = IDLE_END_MS, tickMs = VOICE_TICK_MS, waitTickMs = WAIT_TICK_MS, onTarget = () => {} }) {
   let ctx = null;            // hello で引いたもの
   let stt = null, speaker = null, reader = null;
   let wait = null, waitTimer = null;   // 受け取りの一言・待ちの実況（設定でどちらもオフ・辞書が無ければ null）
@@ -137,6 +137,8 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
     const limit = DAILY_LIMIT_MINUTES * 60;
     if (ctx.todayCallSeconds >= limit) { send({ t: 'error', code: 'daily-limit', fatal: true }); close(); return; }
     const language = languageOf(settings, uiLang);
+    if (prepare) await prepare(language);
+    if (closed) return;
     const sttClient = clients.stt;
     const ttsClient = clients.tts ?? createTtsClient({ config: clients, language,
       onStatus: event => send({ t: 'tts-status', ...event }), model: settings.ttsModel, voice: settings.ttsVoice, now, log });
@@ -177,7 +179,7 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
     send({ t: 'ready', sttModel: sttClient.model, ttsModel: settings.ttsModel, rate: ttsClient.sampleRate ?? TTS_SAMPLE_RATE,
       turnHoldMs: TURN_HOLD_MS, bargeIn: BARGE_IN,
       limits: { callMinutes: CALL_LIMIT_MINUTES, dailyMinutes: DAILY_LIMIT_MINUTES, usedTodaySeconds: Math.round(ctx.todayCallSeconds) } });
-    ttsClient.warmup?.();
+    if (!prepare) ttsClient.warmup?.();
     log('voice.start', { target: target?.kind ?? null, sttModel: sttClient.model ?? null, ttsModel: settings.ttsModel });
   };
 
@@ -276,7 +278,7 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
       }
     },
     /** この見ている先に、あとから加わった会話（新しい会話の id）の分を受けるため、見ている先を更新する */
-    setTarget(next) { target = targetOf(next) ?? target; onTarget(target); },
+    setTarget(next) { if (closed) return; target = targetOf(next) ?? target; onTarget(target); },
     close() { end(); },
     /** テスト・診断用 */
     get state() { return { muted, spkMuted, halted, callMs }; },

@@ -776,7 +776,9 @@ Claude・Codex 共通の `pleiad_agents` MCP で、Pleiad 管理の子会話を�
 - **読み上げ**は通話開始時に裏で準備する。初回に BigScience OpenRAIL-M 全文と変換済みモデルを取得し、SHA-256 を照合して voice-models/supertonic-3-int8 に置く。合成した 44.1 kHz の音を 24 kHz に変換する。読み上げのために文章を外部に送らない。
 - **通話の設定**では声と言語を選べる。以前のモデルや未対応の声は設定を読むときに既定に戻す。
 - **通話の上限**: 1 回の通話の長さの上限（既定 30 分）・1 日の上限（既定 120 分。この PC の日付。日ごとの台帳 `voice-usage.json` は直近 31 日）・声が聞こえないまま 10 分で終了・無音と雑音を送らない（送信ゲート・200ms 未満の声・空の結果）。
-- **デスクトップ・モバイル・リモート**: Electron は本体の画面（メインフレーム・同じ origin）の音声入力に限って `media` を許可する（リモートの窓 `desktop/remote-windows.cjs` も同じ）。macOS は `NSMicrophoneUsageDescription` と audio-input の entitlement、Android は `RECORD_AUDIO` と WebView の `onPermissionRequest`（自分のプロキシの origin の音声入力だけ。先に RECORD_AUDIO を尋ねる）、iOS は WKUIDelegate のマイクの許可（マイク・メインフレーム・自分のプロキシの origin だけ）と `NSMicrophoneUsageDescription` を足した（実機は未確認）。Plus のブラウザーは、ホストの画面を出す枠（shell の iframe と loader の view）に `allow="microphone"` を付ける。通話のソケットは画面の `/ws` と同じ `createHostSocket`（`web/voice/link.mjs`）。クラウドの土台（Plus のページ自身がホストの画面になる形。`/ws` を専用の bus で運ぶ）には音声の口を運ぶ道がまだ無いので、通話を出さない（`web/client-runtime.mjs` の `voiceLinked`）。
+- **デスクトップ・モバイル・リモート**: Electron は本体の画面（メインフレーム・同じ origin）の音声入力に限って `media` を許可する（リモートの窓 `desktop/remote-windows.cjs` も同じ）。macOS は `NSMicrophoneUsageDescription` と audio-input の entitlement、Android は `RECORD_AUDIO` と WebView の `onPermissionRequest`（自分のプロキシの origin の音声入力だけ。先に RECORD_AUDIO を尋ねる）、iOS は WKUIDelegate のマイクの許可（マイク・メインフレーム・自分のプロキシの origin だけ）と `NSMicrophoneUsageDescription` を足した（実機は未確認）。Plus のブラウザーは、ホストの画面を出す枠（shell の iframe と loader の view）に `allow="microphone"` を付ける。通話のソケットは画面の `/ws` と同じ `createHostSocket`（`web/voice/link.mjs`）。
+- **組織のブラウザー版からの AI チャット通話**は、Plus が署名した組織・利用者・ホスト種別と世代を起動情報と照合し、本人の組織での役割と音声の提供可否から `ready.cloudChatVoice` を決める。モデルの提供方法が決まるまで既定は無効。画面と同じ中継接続から、用途別の使い切り識別子で `/voice-ws` を開く。
+- クラウドでは `hello` から 12 秒以内に宛先を確認し、ホストの通話枠を確保して聞き取りと読み上げの両方を準備する。新規チャットは画面で作成・送信した会話と音声側の指定が一致したときに一度だけ結び付ける。直近の返事の再生や音声出力にも画面の閲覧・送信条件を適用し、終了後は進行中の推論が終わってから枠を戻す。
 
 ## 遅い命令・送信待ちの診断記録（提案（2026-11-14））
 
