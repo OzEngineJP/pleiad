@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isModelId, normalizeModels } from '../compat-endpoints.mjs';
 import { issueTicket } from './tickets.mjs';
+import { ACTOR_PROOF_STOP_CODES } from './actor-proofs.mjs';
 
 // AI の料金を払うワークスペースと、使った人を Plus へ送る（料金 v2。billing-workspace-design.md §4）。
 //   billing = { tenantId, actorUid, actorProofRef, purpose, source }
@@ -154,6 +155,10 @@ export function createPlusModelConnection({ apiBase, client, cloud = false, runt
     const reply = await client.request('POST', '/v1/cloud-runtime/model-tickets', {
       ...options, auth: false, headers: { authorization: 'Bearer ' + token },
       body: { tenantId, model, purpose, source, cloudHostId, generation, ...actorFields(actorUid, actorToken) },
+    }).catch(error => {
+      const reason = reasonOf(error);
+      if (ACTOR_PROOF_STOP_CODES.has(reason)) throw Object.assign(new PlusModelError(reason, error.message), { status: error.status });
+      throw error;
     });
     if (!validTicket(reply)) throw new Error('Invalid Plus model ticket');
     return { key: reply.ticket, headers: { 'x-pleiad-tenant': tenantId, 'x-pleiad-model-purpose': purpose, 'x-request-id': randomUUID() } };
