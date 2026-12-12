@@ -77,7 +77,7 @@ export default async function (t) {
   try {
     const calls = [];
     const request = (command, args) => { calls.push({ command, args }); return Promise.resolve({}); };
-    const actions = createSidebarActions(request, () => [{ id: 'local' }, { id: 'peer', workspaces: [{ tenantId: 'tenant-a' }, { tenantId: 'tenant-b' }] }]);
+    const actions = createSidebarActions(request, () => [{ id: 'local' }, { id: 'peer', kind: 'pc', workspaces: [{ tenantId: 'tenant-a', shared: true }, { tenantId: 'tenant-b', shared: true }] }]);
     const lastOf = (command, hostId) => calls.filter((x) => x.command === command && (hostId === undefined ? !x.args.hostId : x.args.hostId === hostId)).at(-1)?.args;
 
     await actions.renameStatus('旧', '新');
@@ -152,7 +152,7 @@ export default async function (t) {
       return Promise.resolve(next === undefined ? applied : next);
     };
     const tick = () => new Promise((done) => setTimeout(done, 0));
-    const actions = createSidebarActions(request, () => [{ id: 'local' }, { id: 'peer', workspaces: [{ tenantId: 'tenant-a' }, { tenantId: 'tenant-b' }] }]);
+    const actions = createSidebarActions(request, () => [{ id: 'local' }, { id: 'peer', kind: 'pc', workspaces: [{ tenantId: 'tenant-a', shared: true }, { tenantId: 'tenant-b', shared: true }] }]);
     const lastOf = (command, hostId) => calls.filter((x) => x.command === command && (hostId === undefined ? !x.args.hostId : x.args.hostId === hostId)).at(-1)?.args;
 
     t.ok('loading の間は workspaceClaim が個人（workspaceId: null）を返さない', !Object.hasOwn(workspaceClaim(), 'workspaceId') && currentWorkspaceReady() === false);
