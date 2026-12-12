@@ -258,6 +258,11 @@ export default async function (t) {
   }, input, workspaceId);
   const settle = () => new Promise(resolve => setImmediate(resolve));
 
+  const excluded = await search({ query: '外', filters: { backends: ['claude'] } });
+  await settle();
+  t.ok('Claude だけを探すときは Codex の未読を数えず、読み足さない',
+    !excluded.partial && flaky.asked.join() === '500', JSON.stringify({ excluded, asked: flaky.asked }));
+  searched.length = 0;
   await once.ensureAll();
   t.ok('一度だけ投げた: 500 → 1000 → 2000（投げた）で止まる', flaky.asked.join() === '500,1000,2000', flaky.asked.join());
   t.ok('投げた源は、待ちの間は続きを画面に頼ませない（10 秒ごとの取り直しで頼み直さない）', once.externalMore(100_000) === false);

@@ -37,8 +37,9 @@ export function eventForDesktop(event, { workspaceOf, desktopWorkspace }) {
  */
 export async function searchWithExternal({ view, ready = async () => {}, search }, input, workspaceId) {
   if (input?.filters?.origin === 'pleiad') return search();
-  Promise.resolve().then(ready).then(() => view.ensureAll()).catch(() => {});
-  const unread = view.externalUnread({ workspaceId });
+  const scope = { workspaceId, backends: input?.filters?.backends };
+  Promise.resolve().then(ready).then(() => view.ensureAll(scope)).catch(() => {});
+  const unread = view.externalUnread(scope);
   const result = await search();
   return unread ? { ...result, partial: true } : result;
 }
@@ -312,7 +313,8 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
     return source.loadingAll;
   }
 
-  const externalSources = () => [...native.values()].filter(({ backend }) => backend.listsExternal);
+  const externalSources = ({ workspaceId, backends } = {}) => workspaceId != null ? [] : [...native.values()]
+    .filter(({ backend }) => backend.listsExternal && (!backends?.length || backends.includes(backend.id)));
 
   /** 源ごとの、一覧に出せる「外で作った会話」の数（Pleiad が持った会話・内部の会話は数えない。automated: 自動で走った会話も数える） */
   function externalCounts({ automated = false, workspaceId } = {}) {
@@ -427,8 +429,8 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
      * 検索のために、外で作った会話をすべて読み込む（読み切れば何もしない）。人が最初に外の会話を探したときに呼ぶ（起動時は呼ばない）。
      * 読む範囲を倍にして読み直す回の間は EXTERNAL_DEEPEN_GAP_MS 空ける（数万件でも、1 回の占有を短く区切って主スレッドを譲る）
      */
-    async ensureAll() {
-      await Promise.all(externalSources().map(loadAll));
+    async ensureAll(scope) {
+      await Promise.all(externalSources(scope).map(loadAll));
     },
     /** 一覧の終わりの先に、まだ読めていない外の会話があるか（画面が続きを読み足すかの判断） */
     externalMore(externalLimit, { automated = false, workspaceId } = {}) {
@@ -441,10 +443,8 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
      * 外で作った会話に、まだ読み込めていない古い方が残っているか（読み足しの途中・読み足しが投げた後の待ちの間も残る）。
      * 残っていれば、会話の検索の結果は部分結果（searchWithExternal）
      */
-    externalUnread({ workspaceId } = {}) {
-      // 組織のワークスペースに出る外の会話は無い（externalMore と同じ）ので、そこで探す結果は外の未読で欠けない
-      if (workspaceId !== null && workspaceId !== undefined) return false;
-      return externalSources().some(source => !source.exhausted);
+    externalUnread(scope) {
+      return externalSources(scope).some(source => !source.exhausted);
     },
     get(id) {
       return entries.get(id)?.row;
