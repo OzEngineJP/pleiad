@@ -20,7 +20,7 @@ export function contextMetrics({ usage, auto, session, compact } = {}) {
     line,
     percent: known && line ? 100 * usage.usedTokens / line : null,
     automatic,
-    remaining: known && line && automatic ? Math.max(0, line - usage.usedTokens) : null,
+    remaining: known && automatic && line === session?.contextLimit && line < usage.windowTokens ? Math.max(0, line - usage.usedTokens) : null,
   };
 }
 

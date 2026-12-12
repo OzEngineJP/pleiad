@@ -51,7 +51,8 @@ export default async function(t) {
     const info = { usage: { usedTokens: 60000, windowTokens: 200000 }, auto: { enabled: true, minTokens: 150000 }, compact: true, session: {} };
     // 分母は「自動圧縮が始まる線」。選んでいなければモデルの長さ（bot は 200k）、選んでいればその線
     assert.equal(contextMetrics(info).percent, 30);
-    assert.equal(contextMetrics(info).remaining, 140000);
+    assert.equal(contextMetrics(info).remaining, null);
+    assert.equal(contextMetrics({ ...info, session: { contextLimit: 300000 } }).remaining, null);
     const chosen = contextMetrics({ ...info, session: { contextLimit: 150000 } });
     assert.equal(chosen.percent, 40);
     assert.equal(chosen.remaining, 90000);

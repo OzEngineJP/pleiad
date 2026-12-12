@@ -67,8 +67,7 @@ export function compactionForSave(raw, settings) {
 
 /**
  * 閾値 threshold の委譲の子の Claude の CLI に渡す CLAUDE_CODE_AUTO_COMPACT_WINDOW の値（トークン数の整数）。付けないときは null。
- * 数値で持つ（runArgs.autoCompactWindow は Claude が env に入れるとき String() し、Codex は閾値へ、Grok は割合へ換算する。
- * 文字列だと Grok の Number.isFinite の守りで弾かれる）。
+ * Claude の環境変数に入れるときに文字列にする。
  * 閾値が無い（0 以下）、または利用者が process.env に同名を置いている（そちらを優先）なら付けない。
  * 閾値は 70000 以上に上げ、窓は 10 万〜100 万に丸める
  */
@@ -79,12 +78,13 @@ export function delegatedCompactWindow(threshold, env = process.env) {
   return Math.min(Math.max(tokens + AUTO_COMPACT_WINDOW_MARGIN, AUTO_COMPACT_WINDOW_MIN), AUTO_COMPACT_WINDOW_MAX);
 }
 
-/** runArgs.autoCompactWindow（Claude の窓 W）から、閾値を直接受ける CLI（Codex の model_auto_compact_token_limit）に渡すトークン数を戻す */
-export function delegatedCompactThreshold(window) {
-  const n = Number(window);
-  return Number.isInteger(n) && n >= AUTO_COMPACT_WINDOW_MIN && n <= AUTO_COMPACT_WINDOW_MAX
-    ? n - AUTO_COMPACT_WINDOW_MARGIN
-    : null;
+/** Codex はトークン数を直接受け取り、Grok はモデルの長さに対する割合に直す。 */
+export const usesTokenThreshold = backend => backend?.id === 'codex' || backend?.id === 'grok';
+
+function compactPlan(threshold, env, backend) {
+  if (usesTokenThreshold(backend)) return { threshold: Math.max(threshold, DELEGATED_TOKENS_MIN) };
+  const window = delegatedCompactWindow(threshold, env);
+  return window ? { threshold: window - AUTO_COMPACT_WINDOW_MARGIN, window } : null;
 }
 
 /** bot の安全網の余白。ターン頭の組み立て直し（minTokens）を超えたまま 1 ターンの途中で伸びたときだけ、minTokens + これで CLI が圧縮する（既定で 15 万 + 5 万 = 20 万） */
@@ -129,6 +129,12 @@ export function contextLimitWindow(line, modelTokens = null, env = process.env) 
   return delegatedCompactWindow(limit, env);
 }
 
+// Claude の一覧は passive で手元の値だけを返す。Codex・Grok の一覧はここで取得しない。
+export async function turnCompactLimit(backend, line, readTokens, env = process.env) {
+  if (usesTokenThreshold(backend)) return line;
+  return contextLimitWindow(line, await readTokens(), env);
+}
+
 /** bot の線（選んでいなければ既定の 20 万） */
 export const botContextLimit = (line) => (validContextLimit(line) ? line : BOT_CONTEXT_LIMIT_DEFAULT);
 
@@ -139,17 +145,15 @@ export function botRebuildTokens(settings, line) {
 }
 
 /**
- * bot の Claude のこのターンの自動圧縮の窓（CLAUDE_CODE_AUTO_COMPACT_WINDOW の値）。付けないときは null。
+ * bot のターンの自動圧縮の設定。付けないときは null。
  * 閾値は固定の部分に依らず minTokens + BOT_COMPACT_MARGIN。自動圧縮が全体でオフ（enabled: false）なら付けない。
  * 組み立て直しの設定に依らず効く（OFF の人の bot も、ターンの途中で育ちすぎたら圧縮する）。
  * 線を選んでいる bot はこの式を使わない。CLI の線は選んだ線そのもの（contextLimitWindow）で、「選んだ線 − 5 万」にするのは組み立て直しの線（botRebuildTokens）だけ
  * （7 万の床で組み立て直しの線を持ち上げると、70k・100k を選んだときの CLI の線が 103k・133k でなく 153k になる）
  */
-export function botCompactPlan(settings, env = process.env) {
+export function botCompactPlan(settings, env = process.env, backend) {
   if (!settings?.enabled || !Number.isInteger(settings.minTokens)) return null;
-  const threshold = Math.max(settings.minTokens + BOT_COMPACT_MARGIN, DELEGATED_TOKENS_MIN);
-  const window = delegatedCompactWindow(threshold, env);
-  return window ? { threshold: window - AUTO_COMPACT_WINDOW_MARGIN, window } : null;
+  return compactPlan(settings.minTokens + BOT_COMPACT_MARGIN, env, backend);
 }
 
 /** 固定の部分として使ってよい値（最初のリクエストの文脈のトークン数） */
@@ -158,14 +162,13 @@ export const validContextBase = (tokens) => Number.isInteger(tokens) && tokens >
 /**
  * 委譲の子のこのターンの自動圧縮。閾値 = 固定の部分 + 空き（delegatedHeadroom）。
  * base は { tokens, source }。source は own（その子自身の値）・same（同じ作業場所・同じモデルの直近）・recent（直近）・default（測った値が無い）。
- * 空きが 0（オフ）か、利用者の環境変数があれば null。threshold は CLI が実際に使う値（窓 − 33000。下限・上限で丸めた後）
+ * 空きが 0（オフ）か、Claude で利用者の環境変数があれば null。threshold は CLI に渡す閾値。
  */
-export function delegatedCompactPlan(settings, base, env = process.env) {
+export function delegatedCompactPlan(settings, base, env = process.env, backend) {
   const headroom = settings?.delegatedHeadroom;
   if (!Number.isInteger(headroom) || headroom <= 0) return null;
   const known = validContextBase(base?.tokens);
   const tokens = known ? base.tokens : DEFAULT_CONTEXT_BASE;
-  const window = delegatedCompactWindow(tokens + headroom, env);
-  if (!window) return null;
-  return { threshold: window - AUTO_COMPACT_WINDOW_MARGIN, base: tokens, source: known ? base.source ?? 'recent' : 'default', headroom, window };
+  const plan = compactPlan(tokens + headroom, env, backend);
+  return plan && { ...plan, base: tokens, source: known ? base.source ?? 'recent' : 'default', headroom };
 }

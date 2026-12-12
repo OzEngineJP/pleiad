@@ -127,7 +127,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     // MCP のツールの呼び出しは Codex が承認を聞かない。確認なしの承認モードのほかは Pleiad が聞く（server.mjs の mcpApprovalByHost）
     mcpApproval: 'host',
     accounts: 'agent',
-    autoCompactWindow: true,           // thread/start・thread/resume の model_auto_compact_token_limit（Claude の窓から固定部分を引く）
+    autoCompactWindow: true,           // thread/start・thread/resume の model_auto_compact_token_limit（トークン数）
     promptSuggestions: covered,   // ターンの後に suggestNext で作る
     // 内部呼出し（Issue #180）: ephemeral の使い捨てスレッドの 1 ターン（suggestNext・suggestTitle と同じ経路）
     internalCall: 'ephemeral',

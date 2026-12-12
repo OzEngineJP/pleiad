@@ -4,7 +4,7 @@
 //   - core/bots/routing.mjs・core/delegation-routing.mjs: 候補ごとの線（contexts）の丸め・引き継ぎ
 //   - web/context-limit.mjs: 行に渡す形（既定・自動で管理・長さ不明）とメーターの分母
 import { AUTO_COMPACT_WINDOW_ENV, BOT_CONTEXT_LIMIT_DEFAULT, CONTEXT_LIMIT_MIN, CONTEXT_LIMIT_UNKNOWN_CAP,
-  botContextLimit, botCompactPlan, botRebuildTokens, contextLimitWindow, delegatedCompactPlan, delegatedCompactThreshold, delegatedCompactWindow,
+  botContextLimit, botCompactPlan, botRebuildTokens, contextLimitWindow, delegatedCompactPlan, turnCompactLimit, delegatedCompactWindow,
   effectiveContextLimit, validContextLimit } from '../../core/compaction-settings.mjs';
 import { contextTokensOf, tokensFromSize } from '../../core/backends/claude-models.mjs';
 import { botCandidateContext, validateBotRouting } from '../../core/bots/routing.mjs';
@@ -25,10 +25,19 @@ export default async function (t) {
   // ---- Claude の窓 ----
   t.ok('Claude の窓 = 線 + 33,000（CLI の閾値は窓 − 33,000）', contextLimitWindow(200_000, 1_000_000, {}) === 233_000 && contextLimitWindow(500_001, 1_000_000, {}) === 533_001,
     String(contextLimitWindow(200_000, 1_000_000, {})));
-  t.ok('窓は数（Grok の Number.isFinite の守りを通る。Claude は env に入れるとき String() する）', typeof contextLimitWindow(200_000, 1_000_000, {}) === 'number'
+  t.ok('Claude の窓は環境変数に入れるまで数で持つ', typeof contextLimitWindow(200_000, 1_000_000, {}) === 'number'
     && typeof delegatedCompactWindow(170_000, {}) === 'number' && typeof delegatedCompactPlan({ delegatedHeadroom: 100_000 }, { tokens: 80_000 }, {})?.window === 'number'
     && typeof botCompactPlan({ enabled: true, minTokens: 150_000 }, {})?.window === 'number');
-  t.ok('選んだ線は Codex の閾値にそのまま戻る（窓 − 33,000）', [70_000, 123_457, 300_000, 900_000].every(line => delegatedCompactThreshold(contextLimitWindow(line, 1_000_000, {})) === line));
+  for (const id of ['codex', 'grok']) {
+    let reads = 0;
+    const read = async () => { reads++; return 1_000_000; };
+    const env = { [AUTO_COMPACT_WINDOW_ENV]: '150000' };
+    const selected = await turnCompactLimit({ id }, 990_000, read, env);
+    const bot = botCompactPlan({ enabled: true, minTokens: 150_000 }, env, { id });
+    const child = delegatedCompactPlan({ delegatedHeadroom: 100_000 }, { tokens: 890_000 }, env, { id });
+    t.ok(id + ' の bot と委譲先の閾値も Claude の設定で変わらない', bot?.threshold === 200_000 && child?.threshold === 990_000);
+    t.ok(id + ' は Claude の環境変数に関係なく選択値を使い、モデル一覧を待たない', selected === 990_000 && reads === 0, JSON.stringify({ selected, reads }));
+  }
   t.ok('線がモデルの長さ以上なら渡さない（CLI の既定のままで足りる）', contextLimitWindow(1_000_000, 1_000_000, {}) === null && contextLimitWindow(900_000, 200_000, {}) === null);
   t.ok('選んでいなければ渡さない', contextLimitWindow(null, 1_000_000, {}) === null);
   t.ok('利用者が環境変数に同名を置いていれば渡さない', contextLimitWindow(200_000, 1_000_000, { [AUTO_COMPACT_WINDOW_ENV]: '150000' }) === null);
