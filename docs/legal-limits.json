@@ -1,0 +1,4 @@
+{
+  "bytes": { "ja": 17100, "en": 14400 },
+  "forbidden": ["KAGOYA", "カゴヤ", "R2", "Firebase", "Google Cloud", "リージョン", "region", "京都", "けいはんな"]
+}
