@@ -30,9 +30,10 @@ function childOptions() {
   return { env, shell: false, windowsHide: true };
 }
 
-async function enumerate(executable) {
-  const { stdout, exitCode, truncated } = await run(executable, ['devices', '--json'], {
-    ...childOptions(), timeoutMs: PROBE_MS, maxOutputChars: 1024 * 1024, detached: false,
+async function enumerate(executable, runProbe) {
+  // run の timeoutMs は起動後から数える。Windows の起動待ちも期限に含める。
+  const { stdout, exitCode, truncated } = await runProbe(executable, ['devices', '--json'], {
+    ...childOptions(), signal: AbortSignal.timeout(PROBE_MS), maxOutputChars: 1024 * 1024, detached: false,
   });
   if (exitCode !== 0 || truncated) throw failure('probe');
   return JSON.parse(stdout).devices;
@@ -194,7 +195,8 @@ function connect(child, device, { prepareMs, stallMs, exitMs }, onFailure) {
 // 発話ごとの自動起動はしない。設定の解除・ホスト終了では stop を待つ。
 export function createQwenTts({
   dataDir, executable, platform = process.platform, arch = process.arch,
-  devices = enumerate, spawnWorker = spawnChild, files = QWEN_FILES, fetch = globalThis.fetch,
+  runProbe = run, devices = exe => enumerate(exe, runProbe),
+  spawnWorker = spawnChild, files = QWEN_FILES, fetch = globalThis.fetch,
   license = new URL('../../LICENSE', import.meta.url), stallMs, downloadStallMs,
   prepareMs = PREPARE_MS, exitMs = EXIT_MS, idleMs = STT_IDLE_MS,
 }) {

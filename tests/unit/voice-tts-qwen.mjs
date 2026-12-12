@@ -65,6 +65,23 @@ export default async function (t) {
     t.ok('対象外の機器では取得せず、Metal の共有メモリと NVIDIA の空き容量を区別する',
       client.status().gpu.lowMemory && client.status().gpu.device === 'Vulkan1');
 
+    let cancelled = false;
+    const queued = create({
+      devices: undefined,
+      runProbe: (_exe, _args, { signal }) => new Promise(resolve => {
+        const guard = setTimeout(() => resolve({ exitCode: 1 }), 8000);
+        signal?.addEventListener('abort', () => {
+          clearTimeout(guard);
+          cancelled = true;
+          resolve({ stopped: true, exitCode: null, stdout: JSON.stringify({ devices: [gpu] }) });
+        }, { once: true });
+      }),
+    });
+    const before = performance.now();
+    assert.deepEqual(await queued.probe(), { supported: false, reason: 'probe' });
+    t.ok('機器確認は起動待ちのままでも呼び出しから 5 秒で中止する',
+      cancelled && performance.now() - before >= 4900);
+
     for (const [code, fetch] of [
       ['checksum', async () => new Response('xxxx')],
       ['download', async () => new Response('x')],
