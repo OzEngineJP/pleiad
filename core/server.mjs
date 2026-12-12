@@ -1629,7 +1629,7 @@ const notifySettings = createNotifySettings({ dataDir: store.dataDir, prefs: () 
 const connectionDevices = new WeakMap();   // ws -> 中継越しの端末（x-pleiad-device。ホストの PC の画面は無い）
 const hostScreens = new WeakSet();   // ホストの PC の画面からの接続（isLocalRequest）。Chrome への接続の状態はここだけに流す
 const pushNotifier = createPushNotifier({
-  devices: () => remote.notifyTargets(),
+  devices: () => remote.notifyTargets(hostOwnerUid),
   presence: notifyPresence,
   send: (deviceId, blob, ttlMs) => remote.sendNotify(deviceId, blob, ttlMs),
   host: () => remote.hostInfo(),

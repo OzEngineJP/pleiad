@@ -848,7 +848,7 @@ class HostActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        IncomingCalls.foreground(this)
+        IncomingCalls.foreground(this, hostId)
         // Back in the foreground: sockets may have been cut while in the background; reconnect without waiting
         val st = proxy?.link?.state
         if (st == "offline" || st == "host-offline") proxy?.retryNow()

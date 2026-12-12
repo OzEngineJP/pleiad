@@ -7,6 +7,7 @@ import path from 'node:path';
 import { sealNotice, openNotice, normalizeNotice, parseNotifyKey, generateNotifyKey, BLOB_BYTES, PLAIN_BYTES } from '../../core/notify/crypto.mjs';
 import { decideSend, relayReachable, normalizeDeviceSettings, normalizePcSettings, isViewed, ttlFor, SHORT_TURN_MS, STALE_DONE_MS, PRESENCE_TTL_MS, DEFAULT_DEVICE_SETTINGS } from '../../core/notify/policy.mjs';
 import { createPresence } from '../../core/notify/presence.mjs';
+import { notifyPairedUid } from '../../core/remote/connector.mjs';
 import { createPushNotifier } from '../../core/notify/notifier.mjs';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
 import { bindAndroidCalls } from '../../web/call/android.mjs';
@@ -295,10 +296,26 @@ export default async function (t) {
   sent.length = 0;
   fake.deliver(delivery);
   const call = sent[0]?.notice;
-  t.ok('着信を本人の端末だけに暗号化し、会話や宛先は含めず残り時間だけ届ける',
+  t.ok('着信を本人の端末だけに暗号化し、部屋の識別子や宛先は含めず残り時間だけ届ける',
     sent.length === 1 && sent[0].id === 'dPhone' && sent[0].ttl === 500 && call?.kind === 'callRing'
     && call.ringId === ringId && call.callId === callId && call.fromName === ring.from.name && call.expiresAt === expiresAt
-    && !('label' in call || 'room' in call || 'recipientUid' in call));
+    && call.label === ring.label && !('room' in call || 'recipientUid' in call));
+  sent.length = 0;
+  const longName = '界'.repeat(120);
+  fake.deliver({ ...delivery, payload: { ...ring, from: { ...ring.from, name: longName }, label: longName } });
+  const shortened = sent[0]?.notice;
+  t.ok('発信者名と会話名がともに長くても固定長に収め、両方を残す',
+    shortened?.ringId === ringId && shortened.fromName.length > 0 && shortened.label.length > 0
+    && shortened.fromName.length + shortened.label.length < longName.length * 2);
+  for (const owner of [null, 'owner']) {
+    const ownerUid = () => owner;
+    targets[0].pairedUid = notifyPairedUid({ via: 'plus', plusUid: 'alice' }, ownerUid);
+    targets[1].pairedUid = notifyPairedUid({ via: 'own' }, ownerUid);
+    sent.length = 0;
+    fake.deliver({ ...delivery, recipientUid: owner, payload: { ...ring, label: '' } });
+    t.ok(`Plus ${owner ? 'ログイン中' : '未ログイン'}の所有者に自前の中継で着信し、空の会話名を保つ`,
+      sent.length === 1 && sent[0].id === 'dTablet' && sent[0].notice.label === '');
+  }
   sent.length = 0;
   fake.deliver({ ...delivery, recipientUid: 'bob' });
   targets[1].pairedUid = undefined;

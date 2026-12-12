@@ -52,6 +52,7 @@ export function normalizeNotice(notice) {
     if (notice.kind === 'callRing') {
       out.callId = notice.callId;
       out.fromName = clip(notice.fromName, TITLE_MAX);
+      out.label = clip(notice.label, TITLE_MAX);
       out.expiresAt = notice.expiresAt;
     }
     return out;
@@ -68,10 +69,13 @@ function pack(notice) {
   let n = normalizeNotice(notice);
   let json = Buffer.from(JSON.stringify(n), 'utf8');
   // 長い会話名・ホスト名は、収まるまで詰める（大きさは固定長）
-  while (json.length > PLAIN_BYTES - 2 && (n.title || n.host || n.fromName)) {
+  while (json.length > PLAIN_BYTES - 2 && (n.title || n.host || n.fromName || n.label)) {
     if (n.title.length) n = { ...n, title: [...n.title].slice(0, Math.max(0, [...n.title].length - 8)).join('') };
     else if (n.host) n = { ...n, host: [...n.host].slice(0, -8).join('') };
-    else n = { ...n, fromName: [...n.fromName].slice(0, -8).join('') };
+    else {
+      const field = n.label.length > n.fromName.length ? 'label' : 'fromName';
+      n[field] = [...n[field]].slice(0, -8).join('');
+    }
     json = Buffer.from(JSON.stringify(n), 'utf8');
   }
   if (json.length > PLAIN_BYTES - 2) throw new Error('too long');

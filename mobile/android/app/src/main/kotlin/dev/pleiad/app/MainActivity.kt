@@ -16,16 +16,6 @@ import com.getcapacitor.BridgeWebViewClient
  * host pages open in HostActivity's plain WebView (docs/specs/remote-relay.md).
  */
 class MainActivity : BridgeActivity() {
-    override fun onResume() {
-        super.onResume()
-        IncomingCalls.foreground(this)
-    }
-
-    override fun onPause() {
-        IncomingCalls.background(this)
-        super.onPause()
-    }
-
     companion object {
         const val EXTRA_OPEN_PAIR = "openPair"
     }

@@ -79,7 +79,7 @@ export function createPushNotifier({ devices, presence, send, host, now = Date.n
       const { recipientUid, signal, payload } = Delivery.parse(input);
       const { ringId, callId, expiresAt } = payload;
       const notice = DeviceNotice.parse(signal === 'ring'
-        ? { kind: 'callRing', ringId, callId, expiresAt, fromName: payload.from.name }
+        ? { kind: 'callRing', ringId, callId, expiresAt, fromName: payload.from.name, label: payload.label }
         : { kind: 'callClose', ringId });
       const sent = [];
       for (const device of devices()) {

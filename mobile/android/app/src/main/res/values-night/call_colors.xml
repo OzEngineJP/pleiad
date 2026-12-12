@@ -1,0 +1,11 @@
+<resources>
+    <color name="call_surface">#121318</color>
+    <color name="call_name">#dfe3ef</color>
+    <color name="call_secondary">#b2bbd7</color>
+    <color name="call_ring">#303958</color>
+    <color name="call_brand">#5565ce</color>
+    <color name="call_button">#1d1e25</color>
+    <color name="call_decline">#ff879a</color>
+    <color name="call_blue">#503d51af</color>
+    <color name="call_purple">#444f276e</color>
+</resources>

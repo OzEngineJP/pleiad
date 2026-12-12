@@ -58,7 +58,7 @@ class NotifyPlanner(private val now: () -> Long = System::currentTimeMillis) {
             }
             if (!s.enabled || key in calls || n.expiresAt <= t || n.expiresAt > t + RING_MS) return emptyList()
             calls[key] = n.expiresAt
-            return listOf(NotifyAction.Ring(key, n.hostId, ring, n.fromName, n.expiresAt))
+            return listOf(NotifyAction.Ring(key, n.hostId, ring, n.fromName, n.expiresAt, n.label))
         }
         val h = hosts.getOrPut(n.hostId) { HostState() }
         if (n.seq <= h.lastSeq) return emptyList()

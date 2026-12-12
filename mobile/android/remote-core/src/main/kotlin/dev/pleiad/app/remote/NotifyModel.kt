@@ -68,6 +68,7 @@ data class PushNotice(
     val callId: String? = null,
     val fromName: String = "",
     val expiresAt: Long = 0,
+    val label: String = "",
 ) {
     companion object {
         fun fromJson(o: JSONObject): PushNotice? {
@@ -83,7 +84,7 @@ data class PushNotice(
             return PushNotice(
                 seq, o.optLong("at", 0), kind, o.optString("hostId"), o.optString("host"), o.optString("session"),
                 o.optString("title"), o.optString("id").takeIf { it.isNotEmpty() }, o.optString("cancel").takeIf { it.isNotEmpty() },
-                id("ringId"), id("callId"), o.optString("fromName"), o.optLong("expiresAt"),
+                id("ringId"), id("callId"), o.optString("fromName"), o.optLong("expiresAt"), o.optString("label"),
             )
         }
     }
@@ -126,7 +127,13 @@ sealed interface NotifyAction {
         val silent: Boolean = false,
     ) : NotifyAction
 
-    data class Ring(override val key: String, val hostId: String, val ringId: String, val fromName: String, val expiresAt: Long) : NotifyAction
+    data class Ring(
+        override val key: String, val hostId: String, val ringId: String,
+        val fromName: String, val expiresAt: Long, val label: String,
+    ) : NotifyAction {
+        fun shouldNotify(frontHost: String?, locked: Boolean) = locked || frontHost != hostId
+        fun revealNames(locked: Boolean, lockNames: Boolean) = !locked || lockNames
+    }
     data class Close(override val key: String) : NotifyAction
     data class Cancel(override val key: String) : NotifyAction
 }

@@ -276,7 +276,7 @@ export const Delivery = z.discriminatedUnion('signal', [
   obj({ recipientUid: uid, workspaceId: id.nullable(), signal: lit('ringClosed'), payload: obj({ ...closed, callId: id }) }),
 ]);
 export const DeviceNotice = z.discriminatedUnion('kind', [
-  obj({ kind: lit('callRing'), ringId: id, callId: id, fromName: z.string(), expiresAt: n }),
+  obj({ kind: lit('callRing'), ringId: id, callId: id, fromName: z.string(), label: z.string(), expiresAt: n }),
   obj({ kind: lit('callClose'), ringId: id }),
 ]);
 export const NotificationAction = obj({ hostId: id, ringId: id, action: z.enum(['accept', 'decline']) });

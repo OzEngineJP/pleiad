@@ -39,6 +39,7 @@ class NotifyCryptoTest {
             if (want.has("callId")) {
                 assertEquals(want.getString("callId"), got.callId)
                 assertEquals(want.getString("fromName"), got.fromName)
+                assertEquals(want.getString("label"), got.label)
                 assertEquals(want.getLong("expiresAt"), got.expiresAt)
             }
             assertEquals(want.optString("id").takeIf { it.isNotEmpty() }, got.id)
@@ -73,6 +74,17 @@ class NotifyCryptoTest {
 }
 
 class NotifyPlannerTest {
+    @Test fun onlyTheVisibleHostOwnsTheCardAndPrivacyAppliesOnlyWhenLocked() {
+        val ring = NotifyAction.Ring("key", "host", "r", "Alex", 2000, "Example")
+        assertFalse(ring.shouldNotify("host", locked = false))
+        assertTrue(ring.shouldNotify("other", locked = false))
+        assertTrue(ring.shouldNotify(null, locked = false))
+        assertTrue(ring.shouldNotify("host", locked = true))
+        assertTrue(ring.revealNames(locked = false, lockNames = false))
+        assertFalse(ring.revealNames(locked = true, lockNames = false))
+        assertTrue(ring.revealNames(locked = true, lockNames = true))
+    }
+
     private val host = "abcdefghijklmnopqrstuvwxyz"
     private var seq = 100L
     private val on = NotifySettings(enabled = true)
