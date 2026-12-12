@@ -198,9 +198,9 @@ export function createRemoteSessionLists({
       queued.staleOnly &&= Boolean(options.staleOnly);
       return;
     }
-    const entry = { force: Boolean(options.force), staleOnly: Boolean(options.staleOnly) };
+    const entry = { force: Boolean(options.force), staleOnly: Boolean(options.staleOnly), cancel: null };
     queued = entry;
-    schedule(() => {
+    entry.cancel = schedule(() => {
       if (queued === entry) queued = null;
       void run(entry);
     });
@@ -253,6 +253,8 @@ export function createRemoteSessionLists({
     has: (hostId) => slots.has(hostId),
     dispose() {
       disposed = true;
+      queued?.cancel?.();
+      queued = null;
       listeners.abort();
       for (const slot of slots.values()) {
         clearTimer(slot.trailing);

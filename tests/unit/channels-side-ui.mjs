@@ -312,6 +312,7 @@ export default async function (t) {
         !local.length && JSON.stringify(sent) === JSON.stringify([['host-b', 'setTurnSettings', 'away'], ['host-b', 'running', undefined]])
         && app.state.runningIds.has('here') && app.state.runningIds.has('away') && app.state.stopping.has('away'), JSON.stringify(sent));
     } finally {
+      app.remoteSessionLists?.dispose();
       app.side?.dispose();
       app.threadIndex?.dispose();
       app.hostConnections?.closeAll();

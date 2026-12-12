@@ -66,6 +66,8 @@ export default async function (t) {
     const narrow = createOpsNarrow({ locale: 'ja', belongings,
       workspaceOfActor: async (actor) => sessionOwner[actor.sessionId] ?? null,
       access: async (ws) => (id) => Object.hasOwn(sessionOwner, id) && sessionOwner[id] === ws,
+      // #944 で組織での作成にメンバー確認が要るようになったため、チームの AI の作成だけメンバーとして扱う
+      canManageBots: async (actor, workspaceId, creating) => creating && workspaceId === TEAM && actor.sessionId === 's_team',
       sessionsFor: () => ({ list: () => [], get: async () => null }), appFor: () => ({}) });
 
     // ---- ToDo・記憶・brain の中身（チームの bot の分と個人の bot の分）
