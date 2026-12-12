@@ -30,7 +30,12 @@ export function createChatOutbox(ports, renderOutbox) {
       || (!sending && row && !row.dataset.unsent && !row.dataset.deliverySending)) { ports.settleReceipt(receipt.messageId); return; }
     row ??= view.ensureMessageRow(receipt.messageId, receipt.prompt, new Date().toISOString());
     if (sending) {
-      if (row.dataset.unsent || !row.dataset.deliverySending) view.markDelivery(row, 'sending');
+      const starting = !id && ['cloud-stopped', 'cloud-starting'].includes(ports.plusHost?.status?.state);
+      if (row.dataset.unsent || !row.dataset.deliverySending || starting !== Boolean(row.dataset.cloudStarting)) {
+        if (starting) row.dataset.cloudStarting = '1';
+        else delete row.dataset.cloudStarting;
+        view.markDelivery(row, 'sending');
+      }
       return;
     }
     const local = ports.unsentLocal.get(receipt.messageId) ?? { kind: 'unknown' };

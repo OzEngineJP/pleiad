@@ -149,6 +149,21 @@ export default async function (t) {
 
   // ---- 通話の設定: 前の版の廃止した欄は、読むときに捨てるだけで、保存のときは残す（前の版へ戻したとき、その人の値が効くように）
   {
+    const f = fake({ prefs: { voice: { ttsVoice: 'F4' } } });
+    let supported = true;
+    f.deps.voice = { status: async () => ({ tts: { supported } }) };
+    const save = value => registry.invoke(human, 'settings.set', { key: 'voice', value }, f.deps);
+    const ttsModel = 'local/qwen3-tts-1.7b-q8_0';
+    const enabled = await save({ ttsModel });
+    t.ok('Qwen へ切り替えると既定の声になり代読の声を保つ', enabled.ok && enabled.result.value.ttsVoice === 'ono_anna' && enabled.result.value.supertonicVoice === 'F4');
+    t.ok('Qwen に別モデルの声を指定できない', (await save({ ttsVoice: 'M1' })).code === 'INVALID');
+    supported = false;
+    const changed = await save({ language: 'en' });
+    t.ok('対応しなくなっても言語を変更できる', changed.ok && changed.result.value.ttsModel === ttsModel);
+    const restored = await save({ ttsModel: null });
+    t.ok('標準に戻すと直近の声に戻る', restored.ok && restored.result.value.ttsVoice === 'F4');
+  }
+  {
     const legacy = { maxCallMinutes: 10, turnHoldMs: 2000, bargeIn: false, echoCancellation: false, sounds: 'all', ttsVoice: 'F1' };
     const f = fake({ prefs: { voice: { ...legacy } } });
     const read = await registry.invoke(human, 'settings.get', { key: 'voice' }, f.deps);

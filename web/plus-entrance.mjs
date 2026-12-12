@@ -5,6 +5,7 @@
 //   2. それ以外 → 黙って（passive）ログインを 1 回試し、戻り先へ置き換える。アカウント側のログインが残っていれば画面が出ずに戻る
 //   3. それ以外（ログアウト直後・アカウント側も切れている・passive が戻された #login=required）→ ログインの画面を出す
 // 画面（React）は web/ui/frame/PlusEntrance.tsx。ここは「何を出すか」だけを決め、文言は画面が kind から引く。
+import { signOutPlus } from './plus-account.mjs';
 import { appReturn, entryContext } from './plus-entrance-return.mjs';
 
 /** 黙ってのログインを試した時刻の印（sessionStorage）。# が落ちても、1 分のうちは 2 度目を試さない（読み直しの繰り返しを防ぐ） */
@@ -14,9 +15,9 @@ const reloginKey = 'pleiad.plus.relogin';
 const windowMs = 60_000;
 
 /**
- * @typedef {'loading' | 'login' | 'expired' | 'join' | 'inviteOnly' | 'seatLimit' | 'failed' | 'mismatch' | 'sso' | 'denied'} EntranceKind
- * @typedef {{ kind: EntranceKind, back?: boolean, login?: () => Promise<void> }} EntranceScreen
- *   login が無い画面（読み込み中・招待制）はボタンを出さない。back は「アプリに戻る」のリンク。login が投げたら「ログインを開始できませんでした。」
+ * @typedef {'loading' | 'login' | 'expired' | 'join' | 'inviteOnly' | 'ended' | 'seatLimit' | 'failed' | 'mismatch' | 'sso' | 'denied'} EntranceKind
+ * @typedef {{ kind: EntranceKind, back?: boolean, plans?: string, logout?: () => Promise<void>, login?: () => Promise<void> }} EntranceScreen
+ *   契約が必要な画面には plans と logout を渡す。back は「アプリに戻る」のリンク。login が投げたら「ログインを開始できませんでした。」
  */
 
 /**
@@ -48,7 +49,7 @@ export function createPlusEntrance({ plusBrowser, location, history, fetch: send
 
   async function post(path, body) {
     const response = await send(path, { method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      headers: { 'Content-Type': 'application/json', 'X-Pleiad-Personal-Access': '1' }, body: JSON.stringify(body) });
     if (!response.ok) throw await failureOf(response);
     return response;
   }
@@ -141,6 +142,16 @@ export function createPlusEntrance({ plusBrowser, location, history, fetch: send
     }
     if (context.joinTenant && !(session.account.tenants ?? []).some(item => item.id === context.joinTenant)) {
       return screen('join', { tenantId: context.joinTenant });
+    }
+    const access = session.account.personalAccess;
+    if (access?.mode === 'blocked' && !session.tenant) {
+      present({
+        kind: access.reason === 'never_used' ? 'inviteOnly' : 'ended',
+        plans: new URL('/billing/plans', session.account.accountUrl).href,
+        // Admission stays closed while the panel covers the app. Logout uses the already verified session.
+        logout: () => signOutPlus({ loadSession: async () => session }, { fetch: send, leave: url => location.assign(url) }),
+      });
+      return wait();
     }
     if (context.settingsRoute) {
       try {

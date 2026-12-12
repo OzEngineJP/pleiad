@@ -15,9 +15,14 @@ if (flag && entry.endsWith('core/server.mjs')) {
   const proto = Object.getPrototypeOf(probe.prepare('SELECT 1'));
   probe.close();
   const run = proto.run;
+  const rejectOnce = `${flag}.reject`;
   proto.run = function (...args) {
-    if (/^\s*(INSERT|UPDATE|DELETE)/i.test(String(this.sourceSQL ?? '')) && fs.existsSync(flag)) {
-      throw Object.assign(new Error('injected store failure'), { code: 'ERR_SQLITE_ERROR', errcode: 10 });
+    if (/^\s*(INSERT|UPDATE|DELETE)/i.test(String(this.sourceSQL ?? ''))) {
+      if (fs.existsSync(rejectOnce)) {
+        fs.unlinkSync(rejectOnce);
+        void Promise.reject(new Error('injected detached rejection'));
+      }
+      if (fs.existsSync(flag)) throw Object.assign(new Error('injected store failure'), { code: 'ERR_SQLITE_ERROR', errcode: 10 });
     }
     return run.apply(this, args);
   };

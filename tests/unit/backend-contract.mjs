@@ -2,6 +2,7 @@
 // エージェントの記述（core/backends/agents.mjs）のキー・性質ごとの契約の試験と説明の置き場・身代わり・runArgs の絞り込み（gateRunArgs）・配達物の証拠の照らし方。
 // 印ごとの検査の規則（required・impossible の cause と理由・todo の Issue・subagentTools の申告）は、contract.mjs の検査そのものを下で確かめる。
 // 動かして確かめる共通の契約と配達物の確かめは tests/unit/backend-common.mjs
+import { loadRegistry } from '../lib/runner-plan.mjs';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -84,11 +85,9 @@ export default async function (t) {
     perAgentError({ ...fullMap(), fake: 1 }, { extra: ['fake'] }) === null && perAgentError({ ...fullMap(), fake: 1 }) !== null);
 
   // 印ごとの説明（印を足して、書き忘れたら落とす）と、性質ごとの契約の試験の実在
-  const suites = new Set([...readFileSync(path.join(ROOT, 'tests', 'run.mjs'), 'utf8').matchAll(/'\.\/unit\/([\w.-]+)\.mjs'/g)].map((m) => m[1]));
-  const suiteNames = new Set([...suites].map((file) => {
-    const text = readFileSync(path.join(ROOT, 'tests', 'unit', `${file}.mjs`), 'utf8');
-    return /export const name = ['"]([^'"]+)['"]/.exec(text)?.[1] ?? file;
-  }));
+  const baseDir = path.join(ROOT, 'tests');
+  const { entries } = loadRegistry({ baseDir, unitDir: path.join(baseDir, 'unit') });
+  const suiteNames = new Set(entries.map((entry) => entry.name));
   const text = (v) => ['ja', 'en'].every((lng) => typeof v?.[lng] === 'string' && v[lng].length > 0);
   for (const key of CAPABILITY_KEYS) {
     // 印の説明の正本（公開文書 site/docs/scripts/generate.mjs が使う利用者向けの文）。印を足して説明を書き忘れたら落とす

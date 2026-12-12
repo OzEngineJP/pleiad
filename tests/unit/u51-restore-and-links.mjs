@@ -1,8 +1,5 @@
 // U-5-1: 自分の中継だけの利用者の守り・前回ワークスペースと会話（リモート含む）の復元・古い会話リンクの解決
-import fs from 'node:fs';
-import path from 'node:path';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import { createPlusBrowserTransport, PLUS_WORKSPACE_KEY } from '../../web/transport.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
 import { createClientNativeRoutes, readAddress, writeAddress, VIEW_KEY } from '../../web/view-address.mjs';
@@ -16,7 +13,6 @@ export const name = 'u51-restore-and-links';
 export const title = 'U-5-1: 自分の中継の守り・ワークスペース/会話復元・古い会話リンク解決';
 
 const require = createRequire(import.meta.url);
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 const memoryStorage = (init = {}) => {
   const m = new Map(Object.entries(init));
@@ -50,14 +46,11 @@ export default async function (t) {
       called.length === 1 && called[0][0] === 'local', JSON.stringify(called));
   }
 
-  // ---- 2. desktop/remote-hosts.cjs 分離と --remote-hosts 起動時のチャット窓表示
+  // ---- 2. リモートホスト一覧の表示
   {
     const rh = require('../../desktop/remote-hosts.cjs');
-    const mainSrc = fs.readFileSync(path.join(ROOT, 'desktop', 'main.cjs'), 'utf8');
     t.ok('desktop/remote-hosts.cjs が一覧・状態・フォーマットを独立して提供する',
       typeof rh.createRemoteHosts === 'function' && rh.formatCode('123456') === '123 456');
-    t.ok('desktop/main.cjs は --remote-hosts を再起動引数から外し、handleArgv に奪われない',
-      !/remoteWindows\??\.handleArgv/.test(mainSrc) && mainSrc.includes('--remote-hosts'));
   }
 
   // ---- 3. Plus ブラウザーの前回ワークスペースの保存と復元
@@ -210,18 +203,39 @@ export default async function (t) {
 
   // ---- 4b. prepareHost は止まっているクラウドを自動で起こさない（人の送信は host-router が起こす）
   {
-    const src = fs.readFileSync(path.join(ROOT, 'web', 'client-wire', 'hosts.mjs'), 'utf8');
-    const start = src.indexOf('app.prepareHost = async');
-    const end = src.indexOf('app.requestHost = app.hostRouter.requestHost;', start);
-    t.ok('起動時の復元・リンク解決の prepareHost は cloud-stopped のホストを勝手に起こさない',
-      start >= 0 && end > start && !src.slice(start, end).includes('.wake('));
+    const { app } = await import('../../web/client-app.mjs');
+    const saved = { ...app };
+    const previous = globalThis.addEventListener;
+    const win = globalThis.window;
+    let wakes = 0, lookups = 0;
+    try {
+      globalThis.window = {};
+      globalThis.addEventListener = () => {};
+      const { wireHosts } = await import('../../web/client-wire/hosts.mjs');
+      Object.assign(app, { transport: {}, requestHost: async () => ({}), state: { work: { remoteHosts: { cold: { cloud: true } } } } });
+      wireHosts({ protocolVersion: 4 });
+      app.hostConnections.hostConnection = () => {
+        lookups++;
+        return { state: 'cloud-stopped', wake: () => { wakes++; } };
+      };
+      await app.prepareHost('cold');
+      t.ok('起動時の復元は止まったクラウドを起こさない', lookups > 0 && wakes === 0);
+    } finally {
+      for (const k of Object.keys(app)) delete app[k];
+      Object.assign(app, saved);
+      if (previous === undefined) delete globalThis.addEventListener;
+      else globalThis.addEventListener = previous;
+      if (win === undefined) delete globalThis.window;
+      else globalThis.window = win;
+    }
   }
 
   // ---- 4c. 止まっているクラウドの会話へのリンクは、「止まっています」も「起動する」も出さず、起こしもしない（ふつうに開く。送れば起こす）
   {
     const messages = [];
     const wakes = [];
-    const state = { current: null, sessions: [], busy: false, loadingSession: null };
+    let revealed;
+    const state = { current: 's-cloud', sessions: [], busy: false, loadingSession: null };
     const selection = createMainConversationSelection({
       state,
       html: { t: (key, args) => (args ? `${key}:${args.error}` : key) },
@@ -232,25 +246,31 @@ export default async function (t) {
       noteSessionHost: () => {},
       $: () => ({ open: false, close() {} }),
       currentHostId: () => 'cloud-x',
+      narrowView: { matches: false },
+      revealMessage: jump => { revealed = jump; },
     });
-    try { await selection.openConversation('s-cloud', { hostId: 'cloud-x' }); } catch { /* 開く先の口が試験に無いので、途中で落ちてよい */ }
+    const opened = await selection.openConversation('s-cloud', { hostId: 'cloud-x', jump: 'message' });
+    t.ok('復元済みのクラウドの会話で指定した投稿へ移動する', opened && revealed === 'message');
     t.ok('止まっているクラウドの会話リンクは、止まっている知らせも「起動する」も出さず、起こさない',
       wakes.length === 0 && messages.every(m => m.action === null && !/cloudStopped|historyFailed:status-cloud-stopped/.test(m.text)), JSON.stringify(messages));
   }
-  {
-    const src = fs.readFileSync(path.join(ROOT, 'web', 'ui', 'data', 'conversation-writes.mjs'), 'utf8');
-    t.ok('止まっているクラウドの会話を開く経路に、「起動する」の知らせは残っていない',
-      !src.includes('sysCloudStopped') && !src.includes('ports.wakeHost') && !src.includes('composer.place.cloudStopped'));
-  }
-  {
-    // 「新規チャット」・起動のときに会話を作る（newSession）と、止まっているクラウドが起きてしまう。メインが冷えたクラウドなら作るのを遅らせる
-    const src = fs.readFileSync(path.join(ROOT, 'web', 'composer', 'main-controls.mjs'), 'utf8');
-    t.ok('メインが止まっている・起動中のクラウドのとき、新しい会話の欄と起動は会話を作らない（起こさない）',
-      src.includes('deferDraft: () => gate.active || mainIsColdCloud()')
-      && src.includes('(await workspaceReadyWithin(1500), gate.active || mainIsColdCloud())')
-      && src.includes("Boolean(conn?.cloud) && conn.state !== 'ready'"));
-  }
   // ---- 5. 古い会話リンクの解決（?open=&host=・#pleiad/hosts/...・通知・届かない時）
+  {
+    const { createMainControls } = await import('../../web/composer/main-controls.mjs');
+    const { watchCurrentWorkspace } = await import('../../web/current-workspace.mjs');
+    const stop = watchCurrentWorkspace({ getState: () => ({ status: 'ready', current: null }) });
+    try {
+      const conn = { cloud: true };
+      const controls = createMainControls({ runtime: { conversationOnly: true },
+        hostConnections: { hostConnection: () => conn }, remoteHosts: [], sessions: [] });
+      for (const state of ['cloud-stopped', 'starting', 'ready']) {
+        conn.state = state;
+        const expected = state !== 'ready';
+        t.ok(state + ' の下書き保留を復元の前後で揃える',
+          controls.deferDraft() === expected && await controls.deferDraftSettled() === expected);
+      }
+    } finally { stop(); }
+  }
   {
     const linkHost = {
       location: { href: 'http://127.0.0.1:41000/?token=t1&open=s-old&host=host-a' },

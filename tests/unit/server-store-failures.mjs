@@ -12,7 +12,6 @@ import { pathToFileURL } from 'node:url';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { readSessions } from '../lib/data-store.mjs';
-import { readFileSync } from 'node:fs';
 
 export const name = 'server-store-failures';
 export const title = '保存が全部失敗しても、サーバーは落ちず、拒否を受け損ねない（[unhandledRejection] が出ない）。書けるようになれば続きが通る';
@@ -61,11 +60,14 @@ export default async function (t) {
     const log = server.tail(400);
     t.ok('受けていない拒否（[unhandledRejection]）が 1 つも出ていない', !/\[unhandledRejection\]/.test(log), log.split('\n').filter(line => /unhandledRejection/.test(line)).slice(0, 3).join('\n'));
 
-    t.ok('念のための受け止め（unhandledRejection の登録）が core/server.mjs にある', /process\.on\('unhandledRejection'/.test(readFileSync(path.join(ROOT, 'core', 'server.mjs'), 'utf8')));
-
     // ---- 書けるようになれば、同じ操作が通る
+    // 通常の失敗の検査が終わってから、別の非同期処理で受け損ねた拒否を一度だけ起こす。
+    const from = server.mark();
     await fs.rm(flag, { force: true });
+    await fs.writeFile(`${flag}.reject`, '');
     await c.cmd('saveDraft', { sessionId, text: 'draft after recovery' });
+    await server.waitLine(/\[unhandledRejection\].*injected detached rejection/, { from });
+    t.ok('未処理の拒否はログに残し、同じ接続で応答を続ける', Array.isArray((await c.cmd('running')).turns));
     await c.cmd('setTitle', { sessionId, title: 'recovered title' });
     const saved = readSessions(dataDir)[sessionId];
     t.ok('書けるようになれば、同じ操作が通って DB に残る', saved?.title === 'recovered title' && saved?.draft?.text === 'draft after recovery', JSON.stringify({ title: saved?.title, draft: saved?.draft?.text }));

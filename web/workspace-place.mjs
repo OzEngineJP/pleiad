@@ -319,6 +319,7 @@ export function createWorkspacePlace({
     const local = localHost().id;
     const main = isLocalId(mainRaw) ? local : mainRaw;
     const connection = connections.hostConnection(main);
+    const browserCloud = main === local && localHost().cloud;
     const caps = connection.capabilities;
     const capsKnown = caps !== null;
     const supported = Boolean(caps?.features?.childHosts);
@@ -339,7 +340,7 @@ export function createWorkspacePlace({
       childHostIds = sid ? [] : readDraftChildren();
       childDisabled = true;
       summaryNote = sid && entry?.status === 'loading' ? t('composer.place.childLoadingSummary') : undefined;
-      explanation = t('composer.place.childLoading');
+      explanation = browserCloud && connection.state === 'cloud-stopped' ? t('composer.place.mainFixed') : t('composer.place.childLoading');
     } else if (!sid) {
       // 新しい会話: 0 台（[]）から始まり、最初の送信の前に選んだ一覧を保存する
       childHostIds = readDraftChildren();
@@ -377,6 +378,7 @@ export function createWorkspacePlace({
       ...(explanation ? { explanation } : {}),
       folderUnavailable: !openable(main) || (!isLocalId(main) && stateOf(main, main) !== 'ready'),
       host: nameOf(main, list),
+      ...(browserCloud ? { defaultFolder: 'workspace' } : {}),
       localHostId: local,
     };
   }

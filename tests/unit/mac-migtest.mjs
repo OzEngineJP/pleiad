@@ -1,12 +1,14 @@
 // mac の橋の署名つき通し試験（.github/workflows/mac-migration-test.yml・scripts/mac-migtest/）の「組み立て」だけを確かめる。
 // 署名・公証・Squirrel・Keychain は macOS の runner でしか確かめられない。ここでは、試験用の id・置き場の焼き込み・feed の欄・設定が、
 // 本物の橋（desktop/mac-bridge.cjs）の読み方と噛み合うこと、本物の Pleiad と重ならないことを、Windows でも通る形で見る。
+import { isAscii } from 'node:buffer';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parse } from 'yaml';
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -28,6 +30,36 @@ function copyInto(dest, rels) {
 
 function syntaxOk(file) {
   return spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' }).status === 0;
+}
+
+function testSwap(t, dir) {
+  const target = path.join(dir, 'Applications', MIGTEST.appName);
+  const legacy = path.join(dir, 'support', 'legacy-app');
+  const work = path.join(dir, 'Applications', '.' + MIGTEST.appName + '.bridge.abcdef');
+  const staged = path.join(dir, 'stage', MIGTEST.appName);
+  const bin = path.join(dir, 'bin');
+  for (const folder of [target, legacy, staged, bin]) fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(target, 'old'), '');
+  fs.writeFileSync(path.join(staged, 'new'), '');
+  const stub = (name, body) => {
+    const file = path.join(bin, name);
+    fs.writeFileSync(file, '#!/bin/sh\n' + body + '\n', { mode: 0o755 });
+    return file;
+  };
+  // 中断用の待ち時間に pid があり、旧版だけが移動済みであることを記録する。
+  stub('sleep', '[ -s support/migtest-swap.pid ] && [ -f "$WORK/old.app/old" ] && [ ! -e "$TARGET" ] && touch paused');
+  const result = spawnSync('/bin/sh', ['desktop/mac-bridge-swap.sh', 'swap', staged, target, legacy,
+    os.userInfo().username, 'fixture', '2.0.0', work], {
+    cwd: dir, encoding: 'utf8', timeout: 15000,
+    env: {
+      WORK: work, TARGET: target, PLEIAD_BRIDGE_HOME: dir, PLEIAD_BRIDGE_PATH: bin,
+      PLEIAD_BRIDGE_CODESIGN: '/usr/bin/true', PLEIAD_BRIDGE_SPCTL: '/usr/bin/true',
+      PLEIAD_BRIDGE_PLISTBUDDY: stub('version', 'echo 2.0.0'),
+    },
+  });
+  t.ok('試験専用の app だけを入れ替え、旧版を移動した直後に中断できる', result.status === 0
+    && fs.existsSync(path.join(dir, 'paused')) && fs.existsSync(path.join(target, 'new'))
+    && fs.existsSync(path.join(legacy, MIGTEST.appName, 'old')), result.stderr);
 }
 
 export default async function (t) {
@@ -52,8 +84,8 @@ export default async function (t) {
     } else {
       const pristine = lib.realIdentity();
       lib.patchMigtestSource(gitDir);
-      const onDisk = fs.readFileSync(path.join(gitDir, 'core/paths.cjs'), 'utf8');
-      t.ok('前提: 書き換え後のディスクの core/paths.cjs は試験用の置き場の名前になっている', onDisk.includes(`'${MIGTEST.dataDirName}'`) && onDisk.includes(`'${MIGTEST.runtimeDirName}'`));
+      const onDisk = require(path.join(gitDir, 'core/paths.cjs'));
+      t.ok('書き換え後の置き場は試験専用', onDisk.DATA_DIR_NAME === MIGTEST.dataDirName && onDisk.RUNTIME_DIR_NAME === MIGTEST.runtimeDirName);
       const after = lib.realIdentity(gitDir);
       t.ok('書き換え後でも、本物の置き場の名前は書き換える前の値（git の HEAD）から取れる',
         JSON.stringify(after.pathNames) === JSON.stringify(pristine.pathNames) && !after.pathNames.includes(MIGTEST.dataDirName) && !after.pathNames.includes(MIGTEST.runtimeDirName));
@@ -61,7 +93,7 @@ export default async function (t) {
       const clashAfter = (patch) => { try { lib.assertMacMigtestIsolated({ ...MIGTEST, ...patch }, after); return false; } catch { return true; } };
       t.ok('書き換え後でも、本物の置き場・id・鍵束の項目と重なる名前は止める', clashAfter({ dataDirName: pristine.pathNames[0] }) && clashAfter({ runtimeDirName: pristine.pathNames[2] }) && clashAfter({ newId: 'dev.pleiad.desktop' }) && clashAfter({ keychainService: 'Pleiad Safe Storage' }));
       // 以前の不具合: 書き換え後のディスクの版から本物の置き場を読むと、試験用の名前と同じになり、確かめが必ず落ちる
-      const diskNames = ['DATA_DIR_NAME', 'DEV_DATA_DIR_NAME', 'RUNTIME_DIR_NAME'].map(name => new RegExp(`^const ${name} = '([^']+)';`, 'm').exec(onDisk)?.[1]);
+      const diskNames = [onDisk.DATA_DIR_NAME, onDisk.DEV_DATA_DIR_NAME, onDisk.RUNTIME_DIR_NAME];
       let overlapped = false;
       try { lib.assertMacMigtestIsolated(MIGTEST, { ...pristine, pathNames: diskNames }); } catch { overlapped = true; }
       t.ok('（再現）書き換え後のディスクの版を「本物」として読むと重なって止まる。これを避けるため HEAD から読む', overlapped);
@@ -85,16 +117,28 @@ export default async function (t) {
   try {
     copyInto(dir, ['core/paths.cjs', 'desktop/mac-bridge.cjs', 'desktop/mac-bridge-swap.sh', 'desktop/main.cjs', 'scripts/mac-migtest/migtest-mode.cjs', 'package.json', 'electron-builder.yml']);
     const patches = lib.patchMigtestSource(dir);
+    t.ok('焼き込み後もシェルに渡す配布物は ASCII の範囲に収まる',
+      isAscii(fs.readFileSync(path.join(dir, 'desktop/mac-bridge-swap.sh'))));
     t.ok('置き場・入れ先・入れ替えの手順・main の 4 つのファイルへ焼き込む', patches.length === 4 && patches.every(p => p.before !== p.after));
-    const paths = fs.readFileSync(path.join(dir, 'core/paths.cjs'), 'utf8');
-    t.ok('データ・実行場所の名前が試験用になり、mac の実行場所の既定が付く', paths.includes(`'${MIGTEST.dataDirName}'`) && paths.includes(`'${MIGTEST.runtimeDirName}'`) && paths.includes("os.homedir(), 'Library', 'Application Support'"));
-    const bridgeSource = fs.readFileSync(path.join(dir, 'desktop/mac-bridge.cjs'), 'utf8');
-    t.ok('入れ先・旧い版の名前が試験用の app になる', bridgeSource.includes(`LEGACY_APP_NAME = '${MIGTEST.appName}'`) && bridgeSource.includes(`/Applications/${MIGTEST.appName}`));
-    const swap = fs.readFileSync(path.join(dir, 'desktop/mac-bridge-swap.sh'), 'utf8');
-    t.ok('入れ替えのスクリプトの app 名が試験用になり、途中で止める窓だけが足される（ASCII のまま）', swap.includes(`APP_NAME=${MIGTEST.appName}`) && swap.includes('migtest-swap.pid') && /^[\x00-\x7f]*$/.test(swap));
-    const main = fs.readFileSync(path.join(dir, 'desktop/main.cjs'), 'utf8');
-    t.ok('main の作業場所（appData の下）が試験用になり、通し試験の分岐が単一起動の前に入る',
-      !main.includes("path.join(app.getPath('appData'), 'Pleiad')") && main.includes(`'${MIGTEST.supportName}'`) && main.indexOf('isMigtestMode(process.argv)') < main.indexOf('requestSingleInstanceLock'));
+    const paths = require(path.join(dir, 'core/paths.cjs'));
+    t.ok('データと mac の実行場所の既定は試験専用',
+      paths.dataDir({ env: {} }) === path.join(os.homedir(), MIGTEST.dataDirName)
+      && paths.runtimeCandidates({ env: {} })[0] === path.join(os.homedir(), 'Library', 'Application Support', MIGTEST.runtimeDirName));
+    copyInto(dir, ['desktop/process.cjs', 'desktop/mac-feeds.cjs']);
+    const env = { ...process.env, NODE_PATH: path.join(root, 'node_modules'), RUNNER_TEMP: dir };
+    for (const source of ['legacy', 'native', 'updater']) {
+      const child = spawnSync(process.execPath, [require.resolve('../lib/release-fixtures/migration-main.cjs'), dir, source, MIGTEST.appName],
+        { env, encoding: 'utf8', timeout: 15000 });
+      const expected = source === 'legacy' ? path.join(dir, MIGTEST.supportName) : 'reported';
+      t.ok(source + ' の起動時に単一起動の前に試験用の保存先・更新記録を使う',
+        child.status === 0 && child.stdout.trim() === expected, child.stderr || child.stdout);
+    }
+    const run = spawnSync(process.execPath, [require.resolve('../lib/release-fixtures/migration-runner.mjs')],
+      { env, encoding: 'utf8', timeout: 15000 });
+    t.ok('片付けの範囲・終了待ち・警告・個別の成否を保ち、失敗の記録から秘密を除く',
+      run.status === 0 && run.stdout.includes('::group::[fixture] failure') && run.stdout.includes('[redacted]')
+      && !/sample-(plain|encrypted)/.test(run.stdout + run.stderr), run.stderr);
+    if (process.getuid?.() > 0) testSwap(t, dir);
     t.ok('焼き込んだ後の JS が構文として通る', syntaxOk(path.join(dir, 'core/paths.cjs')) && syntaxOk(path.join(dir, 'desktop/mac-bridge.cjs')) && syntaxOk(path.join(dir, 'desktop/main.cjs')) && syntaxOk(path.join(dir, 'desktop/migtest-mode.cjs')));
     const sh = spawnSync('sh', ['-n', path.join(dir, 'desktop/mac-bridge-swap.sh')], { encoding: 'utf8' });
     t.ok('焼き込んだ後のスクリプトが sh の構文として通る（sh が無い環境では見ない）', sh.error ? true : sh.status === 0);
@@ -139,9 +183,13 @@ export default async function (t) {
     t.ok('旧 1.0.1 の橋は 2.0.0 の申し出を受ける。新しい id の版・古い版には出さない', offer?.version === '2.0.0'
       && bridge.offerFor({ feed, selfBundleId: MIGTEST.newId, config: bridge.bridgeConfig(pkg101), currentVersion: '1.0.1' }) === null
       && bridge.offerFor({ feed, selfBundleId: MIGTEST.oldId, config: bridge.bridgeConfig(pkg101), currentVersion: '2.0.0' }) === null);
-    const plain = bridge.parseBridgeFeed(lib.feedYaml({ version: '1.0.1', zipName: lib.feedZipName('old101'), zipFile: zip }), { arch: 'arm64', baseUrl: lib.fakeFeedBaseUrl });
+    const latestName = lib.feedZipName('old101');
+    const latestYaml = lib.feedYaml({ version: '1.0.1', zipName: latestName, zipFile: zip });
+    const plain = bridge.parseBridgeFeed(latestYaml, { arch: 'arm64', baseUrl: lib.fakeFeedBaseUrl });
     t.ok('橋の欄（bundleId）が無い latest-mac.yml は橋の feed として読まない', plain === null);
-    t.ok('latest-mac.yml の形（files・path・sha512）を持つ', /files:/.test(lib.feedYaml({ version: '1.0.1', zipName, zipFile: zip })) && /path: /.test(lib.feedYaml({ version: '1.0.1', zipName, zipFile: zip })));
+    const latest = parse(latestYaml);
+    t.ok('latest-mac.yml の files・path・sha512 が配布物と一致する', latest.path === latestName
+      && latest.files[0].url === latestName && latest.files[0].sha512 === latest.sha512 && latest.sha512 === lib.sha512Base64(zip));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -159,20 +207,6 @@ export default async function (t) {
   t.ok('要約に項目の成否が出る', rendered.includes('- ok: a') && rendered.includes('- NOT OK: e — first line') && !rendered.includes('second'));
   t.ok('要約に確かめ 1 つずつ（成否とも）と片付けの警告が出る', rendered.includes('  - ok: secret readable') && rendered.includes('  - NOT OK: gate refuses — not forbidden') && rendered.includes('cleanup warning: remove x: ENOTEMPTY'));
   t.ok('結果の無いときは、ログを見るよう出す', /step logs/.test(renderMissing()));
-
-  // runner の作り（macOS でしか走らせられないので、持つべき性質を文字で見る）
-  const runnerSource = fs.readFileSync(path.join(root, 'scripts', 'mac-migtest', 'runner.mjs'), 'utf8');
-  t.ok('片付けはプロセスの終わりを出来事で待ち、消してよい場所を許可リストで絞る', runnerSource.includes('async function stopProcesses') && runnerSource.includes('assertTestPath') && runnerSource.includes('TEST_PATHS.includes(target)'));
-  t.ok('片付けの失敗は警告に回し、確かめの結果を失わない（e の確かめは 1 つずつ記録する）', runnerSource.includes('cleanupWarnings') && (runnerSource.match(/\bcheck\('/g) ?? []).length >= 3);
-  t.ok('落ちた項目の記録を ::group:: でログへ出し、秘密の値は伏せる', runnerSource.includes('::group::') && runnerSource.includes("'ciphertext'") && runnerSource.includes('[redacted]'));
-  t.ok('秘密の暗号文はレポートの artifact に入れない', !/reportDir, `\$\{name\}-secret/.test(runnerSource));
-  const modeSource = fs.readFileSync(path.join(root, 'scripts', 'mac-migtest', 'migtest-mode.cjs'), 'utf8');
-  t.ok('Squirrel の試験は、更新・本体の出来事とアプリの終了を順に結果へ残す', ['native:', 'updater:update-downloaded', 'updater:quit-and-install', 'app:before-quit', "phase: 'progress'"].every(text => modeSource.includes(text)));
-  t.ok('Squirrel の試験は updater と native の両方の error で文・code・domain を報告に入れ、終わりの phase を progress で上書きしない',
-    modeSource.includes("native.on('error', error => failWith('native:error', 'error', error))")
-    && modeSource.includes("autoUpdater.on('error', error => failWith('updater:error', 'error', error))")
-    && modeSource.includes('domain:')
-    && modeSource.includes('finalReport'));
 
   // 項目 b（id をまたぐ Squirrel 更新の断り）の判定
   const { evaluateSquirrelCrossIdRejection, SQUIRREL_REJECT_DOMAIN, SQUIRREL_REJECT_MESSAGE } = await import(pathToFileURL(path.join(root, 'scripts', 'mac-migtest', 'runner.mjs')).href);
@@ -225,6 +259,10 @@ export default async function (t) {
     baseCheck(goodReport, { actualVersion: VARIANTS.new200.version }).ok === false
     && baseCheck(goodReport, { actualBundleId: MIGTEST.newId }).ok === false);
 
-  const workflow = fs.readFileSync(path.join(root, '.github', 'workflows', 'mac-migration-test.yml'), 'utf8');
-  t.ok('artifact は結果（落ちても残る）と大きい成果物に分ける', /name: mac-migtest-report/.test(workflow) && /name: mac-migtest-artifacts/.test(workflow) && workflow.indexOf('name: mac-migtest-report') < workflow.indexOf('name: mac-migtest-artifacts') && !/name: mac-migtest\n/.test(workflow));
+  const workflow = parse(fs.readFileSync(path.join(root, '.github', 'workflows', 'mac-migration-test.yml'), 'utf8'));
+  const uploads = Object.values(workflow.jobs).flatMap(job => job.steps ?? []).filter(step => step.uses?.includes('upload-artifact'));
+  const names = uploads.map(step => step.with.name);
+  const report = names.indexOf('mac-migtest-report');
+  t.ok('結果は失敗しても大きい成果物より先に残す', report >= 0 && uploads[report].if === 'always()'
+    && report < names.indexOf('mac-migtest-artifacts') && !names.includes('mac-migtest'));
 }

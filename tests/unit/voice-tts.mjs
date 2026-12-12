@@ -1,9 +1,10 @@
-import { createCloudTts } from '../../core/voice/cloud-tts.mjs';
+import { CLOUD_TTS_MODEL, createCloudTts } from '../../core/voice/cloud-tts.mjs';
 import { createPlusModelConnection } from '../../core/plus/model-connection.mjs';
 import { createSpeaker } from '../../core/voice/speaker.mjs';
+import { reading, speechParts } from '../../core/voice/reading.mjs';
 import { createTtsClient } from '../../core/voice/tts.mjs';
 import { VoiceHttpError } from '../../core/voice/openrouter.mjs';
-import { TTS_VOICES } from '../../core/voice/settings.mjs';
+import { LOCAL_QWEN, TTS_VOICES } from '../../core/voice/settings.mjs';
 
 export const name = 'voice-tts';
 export const title = 'Supertonic 3 の話者・標本化レート・中断・失敗・記録';
@@ -24,7 +25,7 @@ async function cloudSpeech(t) {
   const rejected = (status, code) => Response.json({ error: { code } }, { status });
   const run = (fetch, signal, limits) => {
     const generate = createCloudTts({ connection: () => plus, actor: { actorUid: 'member' }, fetch, ...limits });
-    return createTtsClient({ config: { generate }, log: (...args) => log.push(args) })
+    return createTtsClient({ model: CLOUD_TTS_MODEL, config: { generate }, log: (...args) => log.push(args) })
       .synthesize('非公開本文', { signal, onChunk: chunk => chunks.push(chunk) }).catch(e => e);
   };
   const audio = await run(async (url, options) => {
@@ -45,7 +46,7 @@ async function cloudSpeech(t) {
     headers.authorization === 'Bearer fixture-' + (i + 1) && headers['x-pleiad-tenant'] === tenantId &&
     body === JSON.stringify({ model: 'qwen/qwen3-tts-1.7b', input: '非公開本文', voice: 'ono_anna', response_format: 'pcm' })));
   t.ok('奇数バイトを持ち越し、先頭の無音を80ミリ秒残す', audio.bytes === 3844 && Buffer.concat(chunks).at(-1) === 30 &&
-    !/fixture-|非公開本文/.test(JSON.stringify(log)));
+    log.some(([, data]) => data.model === CLOUD_TTS_MODEL) && !/fixture-|非公開本文/.test(JSON.stringify(log)));
   for (const type of ['audio/wav', 'audio/pcm;rate=16000', 'audio/pcm; channels=2', 'application/json']) {
     const error = await run(() => pcm(Uint8Array.of(0, 20), type));
     t.ok('再生前に拒否 ' + type, error.kind === 'permanent' && !error.partial);
@@ -73,7 +74,58 @@ async function cloudSpeech(t) {
 
 export default async function (t) {
   await cloudSpeech(t);
+  for (const [source, expected] of [
+    ['Plus ToDo Bluetooth', 'プラス トゥードゥー ブルートゥース'],
+    ['CI PR PC GB DNS', 'シーアイ ピーアール ピーシー ギガバイト ディーエヌエス'],
+    ['Garden WebSocket LONGWORD', 'Garden WebSocket LONGWORD'],
+    ['2 つ、3つ、1 回、1 本', 'フタツ、ミッツ、イッカイ、イッポン'],
+    ['3 本、6件、10回、11本、2人', 'サンボン、ロッケン、ジュッカイ、ジュウイッポン、フタリ'],
+    ['2026年 4月 1日 9:01', 'ニセンニジュウロクネンシガツツイタチ クジイップン'],
+    ['¥8,442、3.5%', 'ハッセンヨンヒャクヨンジュウニエン、サンテンゴパーセント'],
+    ['v0.9.2、PR #123、port 8080', 'ゼロテンキュウテンニ、ピーアールバンゴウイチニサン、ポートハチゼロハチゼロ'],
+  ]) t.ok('日本語で読む ' + source, reading(source) === expected);
+
   const samples = new Float32Array(44100).fill(0.25);
+  {
+    const head = 'Plus の準備ができたので、';
+    const tail = 'これから設定画面を開いて、通話の音量を確認してから結果をお知らせします。';
+    const text = head + tail;
+    const parts = speechParts(text);
+    t.ok('長文の読点と句点で区切り文字を残す', parts.length === 3 && parts[0] === head && parts.join('') === text
+      && speechParts(text.replaceAll('、', '。')).length === 3);
+    t.ok('40 字以下や前後が短い場合は切らない', speechParts(text.slice(0, 40)).length === 1
+      && speechParts('まず、' + 'あ'.repeat(40) + '、以上。').length === 1);
+    const order = [];
+    const config = { generate: async ({ text }) => {
+      order.push(text);
+      return { samples, sampleRate: 44100 };
+    } };
+    const onChunk = () => order.push('音');
+    const result = await createTtsClient({ config }).synthesize(text, { onChunk });
+    t.ok('次の合成前に音を送り、原文の文字数と全体の長さを返す', order[0] === 'プラス の準備ができたので、'
+      && order[1] === '音' && result.chars === text.length && result.audioMs === 3000);
+    order.length = 0;
+    await createTtsClient({ config, language: 'en' }).synthesize(text, { onChunk });
+    t.ok('日本語以外の通話は変換しない', order[0] === text);
+    order.length = 0;
+    const qwen = {
+      status: () => ({ phase: 'ready' }),
+      synthesize: async (part, { onChunk }) => { order.push(part); onChunk(Buffer.alloc(10)); },
+    };
+    const client = createTtsClient({ config: { ...config, qwen }, model: LOCAL_QWEN, voice: 'ono_anna' });
+    await client.synthesize(text, { onChunk });
+    t.ok('Qwen にも同じ読みと区切りを一度だけ渡す', order.join('') === parts.map(reading).join('音') + '音');
+    order.length = 0;
+    qwen.synthesize = async part => { order.push(part); throw Error('offline'); };
+    await client.synthesize(text, { onChunk });
+    t.ok('先頭で失敗したら変換済みの文全体を標準の声で一度だけ読む', order.join('') === reading(head) + parts.map(reading).join('音') + '音');
+    order.length = 0;
+    const stop = new AbortController();
+    const err = await createTtsClient({ config }).synthesize(text, {
+      signal: stop.signal, onChunk: () => stop.abort(),
+    }).catch(e => e);
+    t.ok('先頭の音で中断したら後続を合成しない', err.partial && order.length === 1);
+  }
   const log = [], calls = [], chunks = [];
   const generate = async request => {
     calls.push(request);

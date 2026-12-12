@@ -11,3 +11,13 @@ export const TTS_FILES = [
   { file: 'vocoder.int8.onnx', bytes: 25991073, sha256: 'e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152' },
   { file: 'voice.bin', bytes: 517168, sha256: '67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8' },
 ].map(entry => ({ ...entry, url: (entry.file === 'LICENSE' ? original : base) + '/' + entry.file }));
+
+// Qwen の原版を sakasegawa が GGUF に変換・量子化したもの。利用条件は同梱の Apache-2.0。
+export const QWEN_MODEL = 'Qwen3-TTS-12Hz-1.7B-CustomVoice';
+const qwenFile = QWEN_MODEL + '-Q8_0.gguf';
+export const QWEN_FILES = [{
+  file: qwenFile,
+  bytes: 2_287_780_352,
+  sha256: '1bc0ef69547c003507b6536639a6080c8856382f4d0963b15d4475528330592d',
+  url: 'https://huggingface.co/sakasegawa/' + QWEN_MODEL + '-GGUF/resolve/a72e6c6575d67652488cdffc1c863215a9899978/' + qwenFile,
+}];

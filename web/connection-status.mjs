@@ -68,7 +68,6 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
     // 待っている間は入力欄の上に 1 か所だけ（切れた一行のように、脇と入力欄の上に二重に出さない）
     if (wait) return { kind: 'wait', text: title };
     return { kind: 'host', id, side: title, title, text: hostBody(), action: action ?? '',
-      choices: Array.isArray(hostNotice.choices) ? hostNotice.choices : [],
       // i18n-dynamic: app.hostNotice.
       actionLabel: action ? t(`app.hostNotice.${id}.action`) : '' };
   }
@@ -100,7 +99,7 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
       // i18n-dynamic: app.hostNotice.
       return present({ kind: 'host', id, side: '', title: t(`app.hostNotice.${id}.title`, params), text: t(`app.hostNotice.${id}.body`, params),
         // i18n-dynamic: app.hostNotice.
-        action: action ?? '', choices: [], actionLabel: action ? t(`app.hostNotice.${id}.action`, params) : '' });
+        action: action ?? '', actionLabel: action ? t(`app.hostNotice.${id}.action`, params) : '' });
     }
     if (done) return present({ kind: 'done', text: t('app.reconnectedAt', { time: time(done) }) });
     present({ kind: 'hidden' });

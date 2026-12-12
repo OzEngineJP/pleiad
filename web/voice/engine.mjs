@@ -39,7 +39,7 @@ const BARGE_RING_MS = 600;                             // 止める前に持っ�
 const TURN_TICK_MS = 100;
 
 /** parts: テストが録音・接続・再生を偽物に替える口（既定は本物） */
-export function createCallEngine({ token, now = () => performance.now(), AudioContextImpl = globalThis.AudioContext, WebSocketImpl, parts = {} }) {
+export function createCallEngine({ token, now = () => performance.now(), AudioContextImpl = globalThis.AudioContext, WebSocketImpl, openChatVoiceSocket, parts = {} }) {
   const make = { createCapture, createLink, createPlayer, ...parts };
   const listeners = new Set();
   const emit = (event) => { for (const fn of [...listeners]) { try { fn(event); } catch (e) { console.error(e); } } };
@@ -123,6 +123,11 @@ export function createCallEngine({ token, now = () => performance.now(), AudioCo
         readyResolve?.(msg);
         break;
       case 'error':
+        if (msg.fatal && msg.code === 'voice-capacity') {
+          emit({ type: 'notice', code: msg.code });
+          finish(msg.code);
+          break;
+        }
         if (msg.fatal) { readyReject?.(Object.assign(new Error(msg.code), { code: msg.code })); if (active) finish(`error:${msg.code}`); }
         else { if (Number.isInteger(msg.utt)) { hold.drop(msg.utt); pumpHold(); } emit({ type: 'notice', code: msg.code }); }
         break;
@@ -178,6 +183,9 @@ export function createCallEngine({ token, now = () => performance.now(), AudioCo
   let readyResolve = null, readyReject = null;
 
   function cleanup() {
+    seq++;
+    readyReject?.(new Error('voice stopped'));
+    readyReject = readyResolve = null;
     clearInterval(tick); tick = null;
     capture?.stop().catch(() => {});
     player?.close();
@@ -197,7 +205,7 @@ export function createCallEngine({ token, now = () => performance.now(), AudioCo
   function finish(reason) {
     if (!active && !starting) return;
     // まとめ待ちに残った言葉（言いよどみだけなら null）。cleanup が溜めた文字を捨てる前に取る。ended の前に出し、画面が送る先を決められるようにする
-    const rest = active ? hold.leftover() : null;
+    const rest = active && reason !== 'voice-capacity' ? hold.leftover() : null;
     cleanup();
     refresh();
     if (rest) emit({ type: 'turn', text: rest, ended: true });
@@ -230,10 +238,13 @@ export function createCallEngine({ token, now = () => performance.now(), AudioCo
         // AudioContext は通話の開始時に作って resume しておく（最初の音で作ると遅れる・ブロックされる）
         ctx = new AudioContextImpl({ latencyHint: 'interactive' });
         if (ctx.state === 'suspended') await ctx.resume();
+        if (mine !== seq) return false;
         player = make.createPlayer({ context: ctx, onEvent: onPlayer });
         capture = make.createCapture({ context: ctx, onFrame });
-        link = make.createLink({ token, WebSocketImpl, onJson, onAudio: (id, bytes) => player?.chunk(id, bytes),
-          onClose: () => { if (active || starting) { emit({ type: 'notice', code: 'link' }); finish('link'); } } });
+        link = make.createLink({ token, WebSocketImpl, openChatVoiceSocket,
+          onJson: msg => { if (mine === seq) onJson(msg); },
+          onAudio: (id, bytes) => { if (mine === seq) player?.chunk(id, bytes); },
+          onClose: () => { if (mine === seq && (active || starting)) { emit({ type: 'notice', code: 'link' }); finish('link'); } } });
         const ready = new Promise((resolve, reject) => {
           readyResolve = resolve; readyReject = reject;
           setTimeout(() => reject(Object.assign(new Error('ready timeout'), { code: 'timeout' })), READY_TIMEOUT_MS);
@@ -261,14 +272,14 @@ export function createCallEngine({ token, now = () => performance.now(), AudioCo
         if (mine !== seq) return false;
         const code = e?.reason ?? e?.code ?? 'unavailable';
         if (['denied', 'no-device', 'busy'].includes(code)) denied = code;
-        else emit({ type: 'notice', code: code === 'timeout' ? 'start-timeout' : code === 'daily-limit' ? code : 'start' });
+        else emit({ type: 'notice', code: code === 'timeout' ? 'start-timeout' : code === 'daily-limit' ? code : openChatVoiceSocket ? 'cloud-start' : 'start' });
         cleanup();
         shown = 'off';
         emit({ type: 'state' });
         return false;
       }
     },
-    end(reason = 'user') { seq++; finish(reason); },
+    end(reason = 'user') { finish(reason); },
     setMuted(on) {
       if (!active || muted === Boolean(on)) return;
       muted = Boolean(on);
