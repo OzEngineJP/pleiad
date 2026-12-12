@@ -73,7 +73,7 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
   let opener = null, ticket = 0, noteTimer = 0, target = null, wide = false;
   const remembered = new Map();   // 会話ごとの Git の面の状態（直近 8 会話。選んだ節・開いた箱・読んだ履歴を残す）
   const REMEMBERED_GIT_SESSIONS = 8;
-  const keyFor = id => `${sessionHost(id)}\n${id}`;
+  const keyFor = id => `${sessionHost(id) ?? '?'}\n${id}`;
   const sid = () => target ?? session().id;
   const signal = presentation?.signal;
   const isOpen = () => !signal?.aborted && preview.panelOpen(KEY);

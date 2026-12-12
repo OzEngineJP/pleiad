@@ -8,6 +8,7 @@ import { createWindowTable } from '../../browser-windows.mjs';
 import { createSideToolOperations, createPageRequestHandler, startConversationWorktree } from '../data/side-tools.mjs';
 import { createFilePreviewPane, createFileTreePresentation, mountFilePreviewState, mountPreviewConfirmationNotice, mountVisualizationFrame } from './filePresentation';
 import { createBrowserDestinationMemory } from './browser-destination-memory.mjs';
+import { pageCapsForHost, panelHostKey } from './panel-host.mjs';
 
 /**
  * Own the right panel shared by the main conversation and the work dialog.
@@ -43,7 +44,7 @@ export function mountConversationSideTools({
   const early = new Map();
   const PANEL_MEMORY_SESSIONS = 8;   // 右パネルをメモリに持つ直近の会話の数（読み直しはまたがない）
   const panelMemory = new Map();     // `${hostId}\n${sessionId}` -> 開いていたパネルの印
-  const panelKey = id => id ? `${hostOfSession(id)}\n${id}` : null;
+  const panelKey = id => id ? panelHostKey(hostOfSession(id), id) : null;
   let memoryQuiet = 0;               // 会話の切り替えで閉じる間は、閉じたことを記憶へ書かない
   const rememberPanelState = state => {
     if (memoryQuiet) return;
@@ -62,7 +63,7 @@ export function mountConversationSideTools({
     createFileTreePresentation: createTreeViews,
     mountPreviewState: (element, props) => mountFilePreviewState(createRoot, element, props),
     mountVisualization: (element, props) => mountVisualizationFrame(createRoot, element, props),
-    canMountChild: () => Boolean(child && getCapabilities(child.sessionId)?.browserUnify?.pages),
+    canMountChild: () => Boolean(child && browserCapsFor(child.sessionId)?.pages),
     ensureBrowser: asyncBrowserFor,
     loadContentViews: () => import('./fileContentViews').then(({ createFileContentViews }) => createFileContentViews(createRoot)),
     onPanelState: rememberPanelState,
@@ -84,11 +85,7 @@ export function mountConversationSideTools({
   const handlePageRequest = (message, scope) => signal.aborted ? false : dispatchPageRequest(message, scope);
   const fail = error => notify(error?.message || t('tabs:address.failed'));
   // ページの origin を開けるのは画面を配ったホストだけ（ほかの PC のプロキシは iframe では 403）。開けない会話はパネル内のプレビューへ落とす
-  const browserCapsFor = id => {
-    const caps = getCapabilities(id)?.browserUnify;
-    if (!caps || hostOfSession(id) === 'local') return caps;
-    return typeof caps === 'object' ? { ...caps, pages: false } : { pages: false };
-  };
+  const browserCapsFor = id => pageCapsForHost(getCapabilities(id)?.browserUnify, hostOfSession(id));
   const active = id => !signal.aborted && (child?.sessionId ?? currentSession()) === id;
 
   function asyncBrowserFor(element) {
