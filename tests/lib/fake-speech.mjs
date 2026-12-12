@@ -14,14 +14,14 @@ if (mode === 'fatal') {
   // 標準入力を閉じても終了しない場合を再現する。
   if (mode === 'ignore-eof') setInterval(() => {}, 1000);
   const lines = createInterface({ input: process.stdin });
-  send({ type: 'ready', protocol: 4, version: '0.17.0', model: {
+  send({ type: 'ready', protocol: 4, version: '0.17.0', defaults: {}, model: {
     name: 'Qwen3-TTS-12Hz-1.7B-CustomVoice', weight_type: 'Q8_0', task: 'synthesis',
     device: mode === 'cpu' ? 'CPU' : device, sample_rate: 24000,
   } });
   const ids = new Set();
   let pending;
   for await (const line of lines) {
-    const { id, type, text, voice, language } = JSON.parse(line);
+    const { id, type, text, voice, language, seed } = JSON.parse(line);
     const chunk = { type: 'chunk', id, seq: 0, pcm: 'AAg=' };
     if (type === 'cancel') {
       assert.equal(id, pending);
@@ -54,7 +54,7 @@ if (mode === 'fatal') {
       process.stdout.write(first.slice(7) + '\n');
       send({ ...chunk, seq: 1 });
     }
-    send({ type: 'end', id, stop: text === 'limit' ? 'model_limit' : 'complete',
-      samples: text === 'size' ? 1 : text === 'empty' ? 0 : 2 });
+    send({ type: 'end', id, seed, samples: text === 'size' ? 1 : text === 'empty' ? 0 : 2,
+      stop: text === 'limit' ? 'model_limit' : 'complete' });
   }
 }
