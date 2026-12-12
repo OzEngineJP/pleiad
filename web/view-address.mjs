@@ -33,7 +33,7 @@ export function channelNoticeAddress(id) {
  */
 export function toAddress(input) {
   const base = addressOf(input);
-  // 複数のホストの画面では、どのホストの場所かを hostId で持つ（無ければ今のホスト。通知・検索の行き先が渡す）。URL の経路には載せない（再読み込みは今のホストで開く）
+  // 複数のホストの画面では、どのホストの場所かを hostId で持つ（無ければ今のホスト。通知・検索の行き先が渡す）。URL の経路には載せない（読み直しには保存値を使う）
   return base && str(input?.hostId) ? { ...base, hostId: input.hostId } : base;
 }
 
@@ -128,7 +128,7 @@ export function createNativeNavigation({ navigate, setTab, openSession, openChan
       if (disposed) return;
       const address = toAddress(input);
       if (!address) return;
-      // ほかのホストの場所は URL の経路に載せない（再読み込みは今のホストで開く）。URL を通さず、ホストを添えて直接開く
+      // ほかのホストの場所は URL の経路に載せない（読み直しには保存値を使う）。URL を通さず、ホストを添えて直接開く
       if (address.hostId && address.hostId !== 'local') {
         const opened = openHostView?.(address);
         if (opened !== undefined) return opened;
@@ -190,6 +190,21 @@ export function createClientNativeRoutes(ports) {
   const initialNativeAddress = routeAddress
     ? { ...routeAddress, ...((!routeAddress.hostId && (explicitHostId || savedView?.hostId)) ? { hostId: explicitHostId || savedView.hostId } : {}) }
     : (savedView?.hostId && savedView?.sessionId ? savedView : null);
+
+  function reloadView() {
+    const address = ports.nativeAddress;
+    const area = readFrameRoute(location.hash)?.area;
+    // 他のホストの会話では URL に前の場所が残る。読み直す直前にだけ外し、保存した会話から開く。
+    if (state.current && address?.sessionId === state.current && address.hostId && address.hostId !== 'local' && (!location.hash || area === 'chats' || area === 'channels')) {
+      const storage = getStorage();
+      const options = { workspaceId: workspaceIdOf() };
+      writeAddress(storage, address, options);
+      if (location.hash && sameAddress(readAddress(storage, options), address)) {
+        history.replaceState(history.state, '', location.pathname + location.search);
+      }
+    }
+    location.reload();
+  }
 
   function noteNativeAddress(view) {
     const address = toAddress(view);
@@ -255,7 +270,7 @@ export function createClientNativeRoutes(ports) {
     onDisplayed: noteNativeAddress,
   });
 
-  return { initialNativeRoute, initialNativeAddress, noteNativeAddress, forgetChannelViews, nativeNavigation };
+  return { initialNativeRoute, initialNativeAddress, noteNativeAddress, reloadView, forgetChannelViews, nativeNavigation };
 }
 
 const FRAME_PREFIX = '#pleiad/';

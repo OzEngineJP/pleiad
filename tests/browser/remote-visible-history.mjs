@@ -378,21 +378,26 @@ async function run() {
     assert.ok(!initial.http.some(row => row.path === '/bulk/' && row.command === 'listSessions'), 'the small list must not need a large reply');
 
     // つなぎ直し: 引き出しを閉じていれば、最後に見ていた会話だけを読み直し、一覧は小さく頼み直す
-    await page.keyboard.press('Escape');
+    await sidebarRow('Fixture child 1').click();
+    await page.locator('#thread').getByText(bodyText(1), { exact: true }).waitFor();
     await page.waitForFunction(() => !document.documentElement.classList.contains('side-open'));
     const reconnect = await capture.scope(async scene => {
       const expected = await page.evaluate(() => { const next = window.__ready + 1; window.__socket.close(); return next; });
       await page.waitForFunction(count => window.__ready >= count, expected, { timeout: 25_000 });
       await waitReply(scene, 'listSessions');
-      await waitReply(scene, 'loadSession', row => row.args?.sessionId === ids[0]);
+      await waitReply(scene, 'loadSession', row => row.args?.sessionId === ids[1]);
       await pause(800); // wait: let the rest of the reconnect requests finish before judging the scene
     });
-    expectVisibleHistory(reconnect, ids, [0]);
+    expectVisibleHistory(reconnect, ids, [1]);
     expectNoArchiveContent(reconnect);
     assert.ok(reconnect.requests.some(row => row.name === 'watchSession' && !row.args?.slot && typeof row.args?.sessionId === 'string'), 'the device must declare its main watch again after reconnecting');
     assert.ok(listCalls(reconnect).length >= 1 && listCalls(reconnect).every(smallList), `reconnect list must be small: ${JSON.stringify(listCalls(reconnect).map(row => row.args))}`);
     assert.ok(!reconnect.http.some(row => row.path === '/bulk/' && row.command === 'listSessions'), 'reconnect must not fetch the whole list again');
-    assert.deepEqual([...new Set(reconnect.requests.filter(row => row.name === 'loadSession').map(row => row.args.sessionId))], [ids[0]]);
+    assert.deepEqual([...new Set(reconnect.requests.filter(row => row.name === 'loadSession').map(row => row.args.sessionId))], [ids[1]]);
+    assert.equal(new URL(page.url()).hash, `#pleiad/chats/${ids[1]}`);
+    await page.locator('#openSidebar').evaluate(element => element.click());
+    await sidebarRow('Fixture parent').click();
+    await page.locator('#thread').getByText(bodyText(0), { exact: true }).waitFor();
 
     // 前面に戻す: 何も変わっていなければ、会話も一覧も読み直さない（印と既読に要る分だけ）
     await pause(2500); // wait: let the reconnect's own retries (backoff) settle so they are not counted as the foreground return

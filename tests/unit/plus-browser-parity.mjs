@@ -10,17 +10,16 @@ import { createConversationRepository } from '../../web/repository-status.mjs';
 export const name = 'plus-browser-parity';
 export const title = 'Plus のブラウザー版: 起動で新しい会話を作らず最後の会話を開く・確かめられない worktree の警告を出さない';
 
-async function boot({ openNewest, rows }) {
+async function boot({ openNewest, rows, initialAddress = null, current = null, hostId = 'local', listed = false, channels = false }) {
   const calls = { select: [], startNew: 0 };
-  let current = null;
   await restoreConversationAtStartup({
-    wanted: null, initialRoute: null, initialAddress: null,
-    currentId: () => current, sessions: () => rows, listReady: () => true,
+    wanted: null, initialRoute: initialAddress ? { area: 'chats' } : null, initialAddress,
+    currentId: () => current, currentHostId: () => hostId, sessions: () => rows, listReady: () => listed,
     openGate: { checkpoint: () => ({ stale: () => false }) },
     isDelegated: async () => false, onFirstList: () => {}, refreshList: async () => {}, loadThreadIndex: () => {},
-    mobile: () => openNewest, chatsVisible: () => true,
+    mobile: () => openNewest, chatsVisible: () => !channels,
     newest: (listed = rows) => listed[0] ?? null,
-    select: async id => { calls.select.push(id); current = id; },
+    select: async (id, options) => { calls.select.push(id); calls.options = options; current = id; },
     startNew: async () => { calls.startNew++; current = 'new'; },
     openNotification: async () => {}, historyFailed: () => false, disconnected: () => 'disconnected', startFrame: () => {},
   });
@@ -47,6 +46,27 @@ export default async function (t) {
   // ---- 起動で開く会話
   {
     const rows = [{ id: 'recent' }, { id: 'older' }];
+    const initialAddress = { sessionId: 'older' };
+    const first = await boot({ openNewest: true, rows, initialAddress });
+    t.ok('初回は指定した会話を優先する', first.select.join() === 'older');
+    for (const [label, changes] of [
+      ['一覧が届く前', { listed: false }],
+      ['起動時の会話を削除した後', { rows: rows.slice(0, 1) }],
+      ['Channels を見ている間の Chats', { channels: true }],
+      ['ほかの PC', { hostId: 'other' }],
+      ['クラウド', { hostId: 'cloud' }],
+    ]) {
+      const result = await boot({ openNewest: true, rows, initialAddress, current: 'reading', listed: true, ...changes });
+      t.ok(`${label}でも再接続は今の会話だけを読み直す`,
+        result.select.join() === 'reading' && result.options.reload && result.options.hostId === (changes.hostId ?? 'local') && !result.startNew);
+    }
+    for (const openNewest of [true, false]) {
+      for (const address of [null, initialAddress]) {
+        const draft = await boot({ openNewest, rows, initialAddress: address, listed: true });
+        t.ok(`${openNewest ? 'Plus・スマホ' : 'PC'}で起動時の指定が${address ? 'ある' : 'ない'}ときも新しい欄を保つ`,
+          !draft.select.length && !draft.startNew);
+      }
+    }
     const plus = await boot({ openNewest: true, rows });
     t.ok('最後の会話を開く側（モバイル版の殻・Plus のブラウザー）は、新しい会話を作らず最後に動いた会話を開く',
       plus.startNew === 0 && plus.select.includes('recent'));

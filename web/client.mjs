@@ -219,12 +219,12 @@ function onHostMessage(m) {
       app.runtime.receiveVoice(m); app.voiceUi.refresh();
       // protocolVersion は必ず gate する。想定外なら黙って誤動作させない
       if (m.protocolVersion !== PROTOCOL) {
-        if (reloadForVersion(app.SERVED_BUILD, m, app.saveDraft)) return;
+        if (reloadForVersion(app.SERVED_BUILD, m, app.saveDraft, app.reloadView)) return;
         app.sys(html.t("app.protocolUnsupported", { version: m.protocolVersion }));
         return app.transport.close();
       }
       // 画面を配ったのと違う版のサーバーにつながった（無停止の更新の切り替え）。下書きを保存して 1 回だけ読み直す
-      if (!app.plusBrowser && reloadForVersion(app.SERVED_BUILD, m, app.saveDraft)) return;
+      if (!app.plusBrowser && reloadForVersion(app.SERVED_BUILD, m, app.saveDraft, app.reloadView)) return;
       if (app.approvals.host !== m.hostInstance) {
         app.clearSettingCards();
         app.bg.view?.detailCards?.clear();
@@ -258,7 +258,7 @@ function onHostMessage(m) {
       return restoreConversationAtStartup({
         wanted: app.reconnectListWindow(),   // 一覧を小さく頼み直し、通知で開く会話を keep に入れる（web/client-wire/lists.mjs）
         initialRoute: app.initialNativeRoute, initialAddress: app.initialNativeAddress,
-        currentId: () => app.state.current, sessions: () => app.state.sessions,
+        currentId: () => app.state.current, currentHostId: () => app.hostRouter.currentHostId, sessions: () => app.state.sessions,
         listReady: () => app.listLoaded.sessions, openGate: app.openGate,
         isDelegated: id => app.sessionStore.isDelegated(id),
         onFirstList: listener => app.sessionList.onNextList(listener),
