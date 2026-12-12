@@ -38,7 +38,7 @@
 <p>Links on the host’s screen open in another app, such as your browser. When something shown on the host’s screen loads images or scripts from another website, your device connects to that site directly, and the site sees connection information such as your IP address. Those sites handle data under their own policies.</p>
 
 <h2>2. When you sign in to Pleiad Plus</h2>
-<p>This section applies when users sign in to Pleiad Plus in the Service. Sign-in uses Google Firebase Authentication, and sign-in information is also sent to Google. If we offer single sign-on for an organization, its designated identity provider also processes sign-in information. We store sign-in records as an irreversible hash of the cookie value and keep up to 20 per person, removing the least recently used first.</p>
+<p>This section applies when users sign in to Pleiad Plus in the Service. Sign-in uses Google’s sign-in mechanism, and sign-in information is also sent to Google. If we offer single sign-on for an organization, its designated identity provider also processes sign-in information. We store sign-in records as an irreversible hash of the cookie value and keep up to 20 per person, removing the least recently used first.</p>
 <p>While signed in, the developer’s servers receive:</p>
 <ul>
   <li>Your email address, user ID and sign-in method</li>
@@ -53,11 +53,11 @@
 </ul>
 
 <h2>3. Cloud host data</h2>
-<p>Cloud hosts store working files, AI conversations and settings on servers in Japan. Backups are encrypted and stored in Cloudflare R2 (see section 9). During an incident, we may temporarily move this data to the Google Cloud Tokyo region.</p>
+<p>Cloud hosts store working files, AI conversations and settings on servers in Japan. Backups are encrypted and stored with Cloudflare (see section 9). During an incident, we may temporarily move this data to Google servers in Tokyo.</p>
 <p>As the operator of the cloud host, we can access files stored on it. We read their contents only when necessary to troubleshoot an incident.</p>
 
 <h2>4. Workspaces and public sharing</h2>
-<p>Workspaces handle page content, database rows, attachments such as images, and information about who edited them and when. Data is encrypted at rest in a database on virtual private servers in Japan. Backups are stored in Cloudflare R2. We process workspace data in a form our servers can read to support collaboration and public sharing.</p>
+<p>Workspaces handle page content, database rows, attachments such as images, and information about who edited them and when. Data is encrypted at rest in a database on virtual private servers in Japan. Backups are stored with Cloudflare. We process workspace data in a form our servers can read to support collaboration and public sharing.</p>
 <p>Anyone with a <code>pub.pleiad.dev</code> link can view a public page without signing in. The link contains a 256-bit random value, which we store as an irreversible hash. The publisher can choose an expiry. A link stops working when it expires, when publishing is stopped or the link is regenerated, and when the publisher leaves the organization or loses permission to share. We ask search engines not to index public pages by default and allow indexing only for pages the publisher has opted in. Public pages do not use cookies. If organization owners or administrators turn off public sharing, all of the organization’s public links stop working. Anyone can use “Report” on a public page to send a reason (up to 1,000 characters) without signing in. We email the reason and an identifier of the publication to our operators. We do not ask for the reporter’s name or contact details, and we use the connecting IP address temporarily to limit the number of reports. Claims of infringement and similar requests can also be sent to the contact address in section 12.</p>
 <p>You can invite people outside the organization to a page as guests. Our servers do not send the invitation email. Instead, your email app opens a draft with the recipient and the link. We store the recipient’s email address as an irreversible hash and in partly masked form. The guest signs in with a verified email address that matches the invitation. Guests can use the invited page and, if specified, its child pages. If organization owners or administrators turn off guest invitations, invitations not yet accepted stop working.</p>
 
@@ -85,7 +85,7 @@
   </thead>
   <tbody>
     <tr><td>Cloudflare</td><td>Storage of encrypted backups, DNS and monitoring</td><td>US provider. Backups are stored in the Asia-Pacific (APAC) region (the region is a best-effort placement and the country is not guaranteed)</td></tr>
-    <tr><td>Google</td><td>Firebase Authentication sign-in data and cloud host data during incident recovery</td><td>US provider. Recovery servers are in Tokyo</td></tr>
+    <tr><td>Google</td><td>Sign-in information and cloud host data during incident recovery</td><td>US provider. Recovery servers are in Tokyo</td></tr>
     <tr><td>OpenRouter and model providers</td><td>Requests and context described in section 7</td><td>United States and other countries</td></tr>
     <tr><td>Stripe</td><td>Payment and subscription information described in section 8</td><td>Our Stripe account is a Japanese account and the contracting entity is Stripe Japan, Inc. Data may be transferred to the United States and India</td></tr>
     <tr><td>RevenueCat</td><td>User ID and subscription ID described in section 8</td><td>United States</td></tr>
