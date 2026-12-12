@@ -2,7 +2,10 @@
 // サーバーを立てずに、偽の接続（送られた出来事を貯めるだけ）と偽の時計で、部屋と registry.invoke を通す。
 //   入る・出る・切れる・席の期限（5 秒、2 秒ごとに延ばす）・7 人目・画面共有は 1 人・形の悪い SDP と候補・宛先だけへ送る・people だけ入れる
 import { registry } from '../../core/ops/index.mjs';
-import { createCallRooms, CALL_MAX, SEAT_MS, RENEW_MS } from '../../core/call/room.mjs';
+import { createCallRooms, createCallRoomsV2, CALL_MAX, SEAT_MS, RENEW_MS } from '../../core/call/room.mjs';
+import { createCallAdmission } from '../../core/call/admission.mjs';
+import { CallEvent, parseCallOutput } from '../../core/call/contract.mjs';
+import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
 import { checkSdp, checkCandidate, SDP_MAX, CANDIDATE_MAX } from '../../core/call/signal.mjs';
 import { ChannelError } from '../../core/channels/service.mjs';
 
@@ -20,6 +23,7 @@ function fakeClock() {
   let seq = 0;
   const timers = new Map();
   return {
+    now: () => now,
     setTimer: (fn, ms) => { const id = ++seq; timers.set(id, { at: now + ms, fn }); return id; },
     clearTimer: (id) => { timers.delete(id); },
     tick(ms) {
@@ -221,4 +225,111 @@ export default async function (t) {
   const left = await inv('call.leave', { channelId: 'c_team' }, deps('O'));
   t.ok('call.leave: 出られる', left.ok && left.result.left === true && rooms2.get('c_team') === null);
   rooms2.close();
+  await testRoomsV2(t);
+}
+
+async function testRoomsV2(t) {
+  const clock = fakeClock();
+  const conns = fakeConnections();
+  const fakes = createCallFakes();
+  const start = fixtures.requests['call.join'];
+  const { channelId, room, media } = start;
+  const thread = threadId => ({ channelId, kind: 'thread', threadId });
+  const dm = { kind: 'dm', channelId: 'direct' };
+  const channel = { id: channelId, kind: 'channel', people: Array.from({ length: CALL_MAX }, (_, i) => ({ uid: String(i + 1) })) };
+  const canRead = createCallAdmission({
+    channels: {
+      get: async ({ channelId: id }) => id === dm.channelId ? { id, kind: 'direct' } : channel,
+      getPost: async ({ postId }) => ({ channelId, id: postId, threadId: postId === 'reply' ? 'a' : null }),
+    },
+    canReadDirect: (_channel, uid) => ['1', '2'].includes(uid),
+  });
+  const actor = n => ({ authenticated: true, owner: n === 0, connId: 'device-' + n,
+    workspaceId: null, uid: n === 0 ? null : String(n) });
+  const owner = actor(0);
+  const member = actor(1);
+  let fail = false;
+  let interrupt = false;
+  let guest = true;
+  const rooms = createCallRoomsV2({
+    ...clock, ...conns, ...fakes, canRead,
+    begin(args) {
+      if (fail) throw new Error('begin');
+      if (interrupt) rooms.disconnect(owner.connId);
+      return fakes.begin(args);
+    },
+    guestRoom: (a, ref) => guest && a.uid === '9' && ref === 'guest' ? room : null,
+    accept: () => {}, revokeGuest: () => { guest = false; },
+  });
+  const run = async (op, who, input) => parseCallOutput(op, input, await rooms.run(op, who, input));
+  const join = (who, place = room, extra = {}) => run('call.join', who,
+    { ...start, room: place, channelId: place.channelId, ...extra });
+  const list = async who => (await run('call.rooms', who, { version: 2 })).rooms;
+  async function denied(promise, code) {
+    try { await promise; } catch (e) { return (e.code ?? e.message) === code; }
+    return false;
+  }
+  const changes = type => fakes.calls.filter(c => c.method === 'onChange' && c.args.type === type);
+  t.ok('未認証者、別の作業場所、返信を親とする要求、当事者以外の DM を拒む',
+    await denied(join({ ...owner, authenticated: false }), 'CALL_NEEDS_CONNECTION')
+    && await denied(join({ ...member, workspaceId: 'elsewhere' }), 'CALL_NOT_MEMBER')
+    && await denied(join(owner, thread('reply')), 'CALL_NOT_MEMBER')
+    && await denied(join(owner, dm), 'CALL_NOT_MEMBER'));
+  fail = true;
+  t.ok('開始行が失敗したら予約を解放し開始を通知しない',
+    await denied(join(owner), 'begin') && !changes('start').length && !(await list(owner)).length);
+  fail = false;
+  interrupt = true;
+  t.ok('開始行の書き込み中に切断した人を入れず、着信の起点になる開始通知も出さない',
+    await denied(join(owner), 'CALL_NOT_MEMBER') && !changes('start').length && !clock.pending);
+  interrupt = false;
+  const [a, b, c, d] = await Promise.all([join(owner), join(member), join(actor(2), thread('a')), join(actor(3), thread('b'))]);
+  const ref = { version: 2, channelId, room, callId: a.callId };
+  const share = { ...ref, media: { ...media, screen: true } };
+  const signal = { ...fixtures.requests['call.signal'], ...ref };
+  t.ok('同時開始は同じ回。チャンネルと二つのスレッドは別々の回',
+    a.callId === b.callId && new Set([a.callId, c.callId, d.callId]).size === 3
+    && changes('start').length === 3 && (await list(owner)).length === 3 && !(await list(actor(9))).length);
+  t.ok('同じ人の別端末で席を増やせず、別人の席を延長・解放できない',
+    await denied(join({ ...member, connId: 'other' }), 'CALL_NOT_JOINED')
+    && await denied(run('call.state', { ...member, uid: '2' }, share), 'CALL_NOT_JOINED')
+    && !(await run('call.leave', { ...member, uid: '2' }, ref)).left);
+  t.ok('同じ回だけに合図を送る',
+    await denied(run('call.signal', owner, { ...signal, to: c.self }), 'CALL_PEER_GONE')
+    && (await run('call.signal', owner, { ...signal, to: b.self })).sent);
+  await run('call.state', member, share);
+  t.ok('共有の取り合いで先の人を残す', await denied(run('call.state', owner, share), 'CALL_SHARE_BUSY')
+    && (await run('call.snapshot', owner, { ...ref, afterSeq: 0 })).sharing === b.self);
+  channel.people.shift();
+  t.ok('除名後は席と共有を外す', await denied(run('call.state', member, share), 'CALL_NOT_MEMBER')
+    && conns.of(a.self).some(e => e.signal === 'left' && e.reason === 'removed' && e.sharing === null));
+  const removed = channel.people.shift();
+  const threadRef = { ...ref, room: c.room, callId: c.callId };
+  t.ok('除名後でも本人の該当席だけ解放できる', (await run('call.leave', actor(2), threadRef)).left);
+  channel.people.unshift(removed);
+  channel.people.unshift({ uid: member.uid });
+  const direct = await join(member, dm);
+  t.ok('DM に入れるのは当事者。所有者の一覧にも出ない', direct.chat.threadId === null
+    && !(await list(owner)).some(e => e.callId === direct.callId));
+  for (const n of [1, 2, 3]) rooms.disconnect(actor(n).connId);
+  const guestRef = { version: 2, callId: a.callId, guestRef: 'guest' };
+  await run('call.join', actor(9), { ...guestRef, media, requestId: 'r', intent: 'accept', ringId: 'ring' });
+  await run('call.snapshot', actor(9), { ...guestRef, afterSeq: 0 });
+  await run('call.leave', actor(9), guestRef);
+  t.ok('招待の退出後は同じ招待で復帰できない', await denied(run('call.join', actor(9),
+    { ...guestRef, media, requestId: 'again', intent: 'resume' }), 'CALL_NOT_MEMBER'));
+  await Promise.all([1, 2, 3, 4, 5].map(n => join(actor(n))));
+  t.ok('6 人で満席、7 人目を断る', await denied(join(actor(6)), 'CALL_FULL'));
+  clock.tick(RENEW_MS);
+  await run('call.state', owner, { ...ref, media });
+  clock.tick(SEAT_MS - RENEW_MS);
+  t.ok('更新した席だけが残る', (await list(owner))[0].count === 1);
+  clock.tick(RENEW_MS);
+  const next = await join(owner);
+  t.ok('期限切れで終了。前回の要求は次の回に効かず、履歴に招待客を含めない',
+    next.callId !== a.callId && await denied(join(member, room, { intent: 'resume', callId: a.callId }), 'CALL_ENDED')
+    && !(await run('call.leave', owner, ref)).left
+    && changes('end').find(c => c.args.callId === a.callId).args.people.length === CALL_MAX);
+  t.ok('受信した合図は共通契約に従う', conns.of(b.self).every(event => CallEvent.safeParse({ kind: 'event', event }).success));
+  rooms.close();
 }
