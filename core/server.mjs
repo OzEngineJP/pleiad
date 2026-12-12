@@ -5235,6 +5235,22 @@ async function emitCodexCliStatus() {
   emitGlobal({ type: 'codexCli', sessionId: null, status: await codexCliStatus().catch(() => null) });
 }
 
+/**
+ * 自動の更新が裏の端末・走っている依頼で保留になったら、会話の終わりを待たずに少し後でもう一度試す
+ * （会話が 1 本も無いまま依頼だけがはける場合がある。走っている会話があれば、その終わり（codexCliTurnFinished）が進める）。
+ * まだ忙しければ applyCodexCliSwitch が次のタイマーを置く。間は env（PLEIAD_CODEX_CLI_RETRY_MS）で試験が短くできる
+ */
+let codexCliRetryTimer = null;
+function scheduleCodexCliRetry() {
+  if (codexCliRetryTimer) return;
+  const ms = Number(process.env.PLEIAD_CODEX_CLI_RETRY_MS ?? 30_000);
+  codexCliRetryTimer = setTimeout(() => {
+    codexCliRetryTimer = null;
+    if (codexCli.pending && !runningCodexConversations().length) void applyCodexCliSwitch();
+  }, Number.isFinite(ms) && ms > 0 ? ms : 30_000);
+  codexCliRetryTimer.unref?.();
+}
+
 /** app-server を止めて終わるのを待ち、保留を解く。新しい実行ファイルは次に要ったときの起動で効く */
 function applyCodexCliSwitch() {
   if (codexCli.switching) return codexCli.switching;
@@ -5251,6 +5267,7 @@ function applyCodexCliSwitch() {
     } finally {
       if (!kept) codexCli.pending = null;
       codexCli.switching = null;
+      if (kept) scheduleCodexCliRetry();
       await emitCodexCliStatus().catch(() => {});
     }
   })();
@@ -16244,7 +16261,11 @@ async function announce() {
     b.sdk.maintain();
   }
   // 共有の app-server がつながったとき（保持役から付け直した古い版を含む）も、ターンを待たずに新しい版かを確かめる
-  for (const b of listBackends()) b.cliSelection?.onExecutableStart?.(() => { void maybePlanCodexCliUpdate(b); });
+  for (const b of listBackends()) {
+    b.cliSelection?.onExecutableStart?.(() => { void maybePlanCodexCliUpdate(b); });
+    // 登録より先に共有の app-server が起きていた分（起きていなければ updateCheck はすぐ false）
+    if (b.cliSelection) void maybePlanCodexCliUpdate(b);
+  }
   // モデルの一覧を裏で引いておく。新しい会話・モデル選択が、CLI を起こす 10 秒ほどを待たない。
   // 作業場所は新しい会話の既定（ホーム）。取れなければ一覧の要求のときにまた引く（テストは ROUTING_USAGE_AUTO=off で起こさない）
   if (ROUTING_USAGE_AUTO) for (const b of listBackends()) warmCatalogs(b);

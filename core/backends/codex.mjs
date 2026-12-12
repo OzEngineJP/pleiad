@@ -2613,7 +2613,8 @@ const dispose = async () => {
   trackers.clear();
   await rpc.stop();
 };
-return { backend, rpc, dispose, hasBackground, forgetModels, preferFreshModels: () => { modelNeedsFresh = true; }, sandboxForTurn, userShellCommand, titleModel, approvalTitle, probeHookHashes, codexHooksConfig, codexHookRun, threadToMessages, codexCompactionsFromHistory, codexContextWindow, codexCompactionEvent, MODES, TOOL_HINTS };
+// preferFreshModels: 世代を進めてから立てる。古い共有 app-server へ送っておいた引きの結果は、覚えもせず印も戻さない
+return { backend, rpc, dispose, hasBackground, forgetModels, preferFreshModels: () => { forgetModels(); modelNeedsFresh = true; }, sandboxForTurn, userShellCommand, titleModel, approvalTitle, probeHookHashes, codexHooksConfig, codexHookRun, threadToMessages, codexCompactionsFromHistory, codexContextWindow, codexCompactionEvent, MODES, TOOL_HINTS };
 }
 
 const initial = createCodexBackend();

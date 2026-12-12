@@ -155,6 +155,29 @@ export default async function (t) {
   await isolated.backend.models(process.cwd());
   t.ok('取り直した後は覚える（毎回専用プロセスを起こさない）', freshReads === 2, String(freshReads));
 
+  // 古い共有 app-server へ送っておいた引きがまだ返らないうちに更新ありと分かったら、その古い一覧は覚えない（TTL の間ずっと古いままになる）
+  let releaseStale;
+  const staleGate = new Promise((resolve) => { releaseStale = resolve; });
+  let staleSent = 0;
+  let freshAfter = 0;
+  const shared2 = Object.assign(Object.create(rpc), {
+    request: async (method) => { if (method === 'config/read') return { config: {} }; staleSent++; await staleGate; return { data: [row('old-model')] }; }, stop: async () => {} });
+  const racing = createCodexBackend({ rpc: shared2, modelRpc: () => ({ request: async () => { freshAfter++; return { data: [row('gpt-6.3-astra')] }; }, stop: async () => {} }) });
+  const inFlight = racing.backend.models(process.cwd());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  racing.preferFreshModels();
+  releaseStale();
+  await inFlight;
+  t.ok('更新ありの判定の前に送った古い引きの結果は、覚えない（次は新しい版の専用プロセスから引く）',
+    staleSent === 1 && ids(await racing.backend.models(process.cwd())) === 'gpt-6.3-astra' && freshAfter === 1 && staleSent === 1, JSON.stringify({ staleSent, freshAfter }));
+  t.ok('取り直した後は覚える', ids(await racing.backend.models(process.cwd())) === 'gpt-6.3-astra' && freshAfter === 1, String(freshAfter));
+
+  // 自動の更新は、依頼が走っている間は busy で保留になり、はけたら（会話が無くても）切り替えてよい状態に戻る（server が一定の間をおいて確かめ直す）
+  rpc.pending.set('__test__', {});
+  t.ok('走っている依頼があるとき: busy', await sel.busy() === true);
+  rpc.pending.delete('__test__');
+  t.ok('依頼がはけたら: busy でない', await sel.busy() === false);
+
   // 切り替え（restartExecutable）が途中で失敗しても、覚えた一覧は捨てる（古い版の一覧を残さない）
   const savedStop = rpc.stop;
   const savedRequest = rpc.request;
