@@ -705,11 +705,8 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
       const connection = active;
       const tenant = connection?.tenant;
       if (!tenant || tenant.id !== tenantId || !status.canReadCredits) return null;
-      const [billing, account] = await Promise.all([
-        api(connection, `/v1/tenants/${encodeURIComponent(tenantId)}/billing`),
-        tenant.kind === 'personal' ? api(connection, '/v1/account').catch(() => null) : null,
-      ]);
-      return { remaining: billing?.credits?.remaining, used: billing?.credits?.used ?? account?.usage?.credits };
+      const billing = await api(connection, `/session/billing/${encodeURIComponent(tenantId)}`);
+      return billing?.credits;
     },
     async wakeCloud() {
       const connection = active;

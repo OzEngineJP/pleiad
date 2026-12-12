@@ -21,7 +21,10 @@ export function creditUsage(balance) {
   const { remaining, used } = balance ?? {};
   if (!Number.isFinite(remaining) || remaining < 0) return {};
   const percent = Number.isFinite(used) && used >= 0 && used + remaining > 0 ? 100 * used / (used + remaining) : null;
-  return { amount: remaining.toFixed(2), percent };
+  // 残高はマイクロクレジット。設定画面と同じく 1 万単位で切り捨てる。
+  const amount = remaining > 0 && remaining < 10_000 ? t('usage.header.lessThanCent')
+    : fmt.number(Math.floor(remaining / 10_000) / 100, { maximumFractionDigits: 2 });
+  return { amount, percent };
 }
 
 const DAY = 24 * 3600_000;
@@ -268,7 +271,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
       const [balance, cost] = await Promise.allSettled([request.balance(), request.cost()]);
       if (creditRequest !== request || disposed) return;
       creditRequest = null;
-      credit = { ...creditUsage(balance.value), cost: cost.value };
+      credit = { ...creditUsage(balance.value), cost: Number.isFinite(cost.value) ? cost.value * balance.value?.creditsPerUsd : null };
       paint();
       return;
     }

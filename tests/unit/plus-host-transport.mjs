@@ -699,15 +699,15 @@ scenario('the host list can be read again and listened to; windows share it with
 scenario('members never request billing and personal credit balance includes purchases without waking the cloud', async t => {
   const { transport, requests } = fixture(t, { hosts: [], account: { ...basicAccount, cloudEnabled: true },
     send({ path }) {
-      if (path === '/v1/tenants/personal/billing') return json({ credits: { remaining: 13.99 } });
-      if (path === '/v1/account') return json({ usage: { credits: 1 } });
+      if (path === '/session/billing/personal') return json({ credits: { remaining: 13_990_000, used: 1_000_000, creditsPerUsd: 2 } });
     } });
   await transport.connect();
   assert.equal(await transport.readCredits(team.id), null);
   assert.equal(await transport.readCredits(personal.id), null);
-  assert.equal(requests.some(r => r.path.includes('/v1/')), false);
+  assert.equal(requests.some(r => r.path.includes('/billing/')), false);
   await transport.connect({ tenantId: personal.id });
-  assert.deepEqual(await transport.readCredits(personal.id), { remaining: 13.99, used: 1 });
+  assert.deepEqual(await transport.readCredits(personal.id), { remaining: 13_990_000, used: 1_000_000, creditsPerUsd: 2 });
+  assert.equal(requests.some(r => r.path.startsWith('/v1/')), false);
   assert.equal(requests.some(r => r.path.endsWith('/wake')), false);
 });
 

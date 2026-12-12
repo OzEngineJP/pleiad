@@ -4066,6 +4066,7 @@
       "refreshing": "Refreshing usage",
       "windowRefreshing": "Refreshing {{window}}",
       "credits": "Credits",
+      "lessThanCent": "less than 0.01",
       "remaining": "{{amount}} left",
       "balance": "{{amount}} credits left",
       "conversationCost": "This conversation: about {{amount}} credits",
