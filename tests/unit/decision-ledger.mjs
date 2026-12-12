@@ -372,9 +372,32 @@ export default function (t) {
     for (const file of [legalSpec, legalLimits]) write(file, read(file));
     for (const file of Object.values(pages)) write(file, original(file));
     const start = commit('Publish the policy');
-    git('update-ref', 'refs/remotes/origin/main', start);
     const edit = 'Decision: policy/legal-pages edit';
     const message = 'Revise the policy\n\n' + edit + '\nWhy: Clarify the scope.';
+    const msg = '.git/COMMIT_EDITMSG';
+    write(msg, 'Update the site');
+    write(pages.ja, add(ja, '追'));
+    git('add', pages.ja);
+    expect('origin/main がなければ版と改定日の比較を省く', null, '--staged');
+    expect('本文が 1 文字増えれば印と理由を求める', [edit, 'Why:', rules(read(legalSpec))], '--commit-msg', msg);
+    write(pages.ja, add(ja, 'KAGOYA'));
+    git('add', pages.ja);
+    expect('origin/main がなくても本文の禁止語は検査する', '本文に書かない名前 KAGOYA', '--staged');
+
+    write(pages.ja, nextJa);
+    write(pages.en, nextEn);
+    git('update-ref', 'refs/remotes/origin/main', commit(message));
+    git('switch', '-c', 'site-header', start);
+    for (const file of Object.values(pages)) write(file, '<header>Pleiad</header>' + original(file));
+    git('add', '-A');
+    expect('分岐後に main だけで改定しても手元の変更を妨げない', null, '--staged');
+    write(msg, 'Update the site header');
+    const header = runLint(['--commit-msg', msg]);
+    t.ok('ヘッダーだけなら印なしで通り、決まりを表示しない',
+      header.status === 0 && !header.stdout && !header.stderr, header.stdout + header.stderr);
+    const headerCommit = commit('Update the site header');
+    expect('履歴でもヘッダーの変更に印は不要', null, '--range', 'origin/main', headerCommit);
+
     const revised = nextJa.replace('12 月 12 日', '12 月 13 日');
     write(pages.ja, add(revised, 'KAGOYA'));
     write(pages.en, nextEn.replace('December 12,', 'December 13,'));
@@ -382,7 +405,6 @@ export default function (t) {
     expect('版と改定日を更新しても禁止した名前があれば落ちる', '本文に書かない名前 KAGOYA', '--staged');
     write(pages.ja, revised);
     git('add', pages.ja);
-    const msg = '.git/COMMIT_EDITMSG';
     write(msg, 'Revise the policy');
     expect('印と理由がなければ決まりの全文を表示する', [edit, 'Why:', rules(read(legalSpec))], '--commit-msg', msg);
     write(msg, 'Revise the policy\n\n' + edit);
@@ -394,7 +416,7 @@ export default function (t) {
     const first = git('rev-parse', 'HEAD');
     write(pages.ja, add(revised, '補足'));
     git('add', '-A');
-    expect('ステージの版の比較元は直前のコミットではなく main', null, '--staged');
+    expect('ステージの版は main との分岐点から比べる', null, '--staged');
     const second = commit(message);
     expect('同じ PR の二度目の編集では版を再び上げなくてよい', null, '--range', start, second);
     expect('比較元に対して版が同じなら落ちる', '版を 2.2 より上げて', '--range', first, second);

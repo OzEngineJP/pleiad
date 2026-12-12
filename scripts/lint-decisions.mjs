@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { posix } from 'node:path';
-import { checkPages, legalLimits, legalSpec, pages, rules } from './lint-legal-pages.mjs';
+import { checkPages, comparePage, legalLimits, legalSpec, pages, rules } from './lint-legal-pages.mjs';
 
 const AREAS = 'docs/decision-areas.json';
 const LIMITS = 'docs/decision-limits.json';
@@ -301,6 +301,10 @@ function changes(parent, commit) {
   return result;
 }
 
+function readAt(ref) {
+  return file => git(['show', (ref ?? '') + ':' + file]);
+}
+
 function expectedTrailers(delta, parent, commit, fail) {
   const expected = new Set();
   for (const [file, status] of delta) {
@@ -315,7 +319,13 @@ function expectedTrailers(delta, parent, commit, fail) {
     }
   }
   if (delta.has(LIMITS)) expected.add(limitsTrailer);
-  if (legalFiles.some(file => delta.has(file))) expected.add(legalTrailer);
+  for (const [lang, file] of Object.entries(pages)) {
+    if (!delta.has(file)) continue;
+    if (delta.get(file) !== 'M' || comparePage(lang, readAt(commit), readAt(parent)).changed) {
+      expected.add(legalTrailer);
+      break;
+    }
+  }
   for (const [path, field, trailer] of [
     [MAGIC, 'files', magicTrailer],
     [legalLimits, 'bytes', 'Decision: policy/legal-limits raise'],
@@ -344,7 +354,7 @@ function checkTrailers(delta, parent, commit, message, fail, combined = new Map(
   if (expected.size && !trailers.some(line => /^Why: \S/.test(line) && line !== whyTemplate)) missing.push(whyTemplate);
   if (missing.length) fail('Add the missing Git trailers at the end of the commit message (write your reason in Why):\n' + missing.join('\n'));
   if (expected.has(legalTrailer) && (!commit || missing.length)) {
-    const guidance = rules(git(['show', (commit ?? '') + ':' + legalSpec]));
+    const guidance = rules(readAt(commit)(legalSpec));
     if (missing.length) fail(guidance);
     else console.log(guidance);
   }
@@ -425,17 +435,17 @@ async function main(args) {
   if (!staged) {
     for (const file of nulList(git(['ls-files', '-z', '--deleted']))) files.delete(file);
   }
-  const readFile = staged ? file => git(['show', ':' + file]) : file => readFileSync(file, 'utf8');
+  const readFile = staged ? readAt(null) : file => readFileSync(file, 'utf8');
   const legacy = new Set(nulList(git(['ls-tree', '-rz', '--name-only', 'HEAD', '--', LEGACY])));
   const { errors, limitUpdates, usage, uncovered } = await checkTree(files, legacy, readFile);
   if (usage.has('public-site')) {
     // PR checkout may be a synthetic merge. Compare the two ends of the PR itself.
-    let base = 'origin/main';
-    if (range) base = git(['merge-base', args[1], args[2]]).trim();
-    else if (spawnSync('git', ['rev-parse', '--verify', '--quiet', base]).status !== 0) base = 'HEAD';
-    const read = range ? file => git(['show', args[2] + ':' + file]) : readFile;
+    const [base, head] = range ? args.slice(1) : ['origin/main', 'HEAD'];
+    const hasBase = range || spawnSync('git', ['rev-parse', '--verify', '--quiet', base]).status === 0;
+    const before = hasBase ? readAt(git(['merge-base', base, head]).trim()) : null;
+    const read = range ? readAt(head) : readFile;
     rules(read(legalSpec));
-    errors.push(...checkPages(readJson(read, legalLimits), read, file => git(['show', base + ':' + file])));
+    errors.push(...checkPages(readJson(read, legalLimits), read, before));
   }
   for (const hit of scanLegacyReferences(staged)) {
     errors.push(hit.file + ':' + hit.line + ': legacy ADR reference is banned (the retired term and numbers); write decisions in ' + DECISIONS + ' and current behavior in ' + SPECS);

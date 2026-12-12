@@ -61,12 +61,20 @@ function containsName(text, name) {
   return /^[a-z0-9 ]+$/i.test(name) ? new RegExp('\\b' + name + '\\b', 'i').test(text) : text.includes(name);
 }
 
+export function comparePage(lang, read, before) {
+  const file = pages[lang];
+  const page = parse(read(file), lang);
+  const old = before && parse(before(file), lang);
+  return { page, old, changed: Boolean(old && old.text !== page.text) };
+}
+
 export function checkPages(config, read, before) {
   const errors = [];
   const current = {};
   for (const [lang, file] of Object.entries(pages)) {
-    current[lang] = parse(read(file), lang);
-    const { text, headings, version, revised } = current[lang];
+    const { page, old, changed } = comparePage(lang, read, before);
+    current[lang] = page;
+    const { text, headings, version, revised } = page;
     const bytes = Buffer.byteLength(text);
     const limit = config.bytes[lang];
     if (!Number.isSafeInteger(limit) || bytes > limit) errors.push(file + ': ' + bytes + ' bytes / 上限 ' + limit);
@@ -74,12 +82,9 @@ export function checkPages(config, read, before) {
       if (containsName(text, name)) errors.push(file + ': 本文に書かない名前 ' + name);
     }
     if (headings.at(-1)?.replace(/^\d+\.\s*/, '') !== contact[lang]) errors.push(file + ': 最後の h2 は ' + contact[lang]);
-    if (before) {
-      const old = parse(before(file), lang);
-      if (old.text !== text) {
-        if (!newerVersion(version, old.version)) errors.push(file + ': 本文を変えたら版を ' + old.version + ' より上げてください');
-        if (revised < old.revised) errors.push(file + ': 改定日を前の版より早くすることはできません');
-      }
+    if (changed) {
+      if (!newerVersion(version, old.version)) errors.push(file + ': 本文を変えたら版を ' + old.version + ' より上げてください');
+      if (revised < old.revised) errors.push(file + ': 改定日を前の版より早くすることはできません');
     }
   }
   const { ja, en } = current;
