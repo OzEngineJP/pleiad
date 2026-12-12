@@ -17,7 +17,6 @@ export type ConnectionView = {
   result?: string;
   actionLabel?: string;
   action?: string;
-  choices?: { id: string; name?: string }[];
   checking?: boolean;
 };
 
@@ -74,7 +73,6 @@ export function ConnectionNotice({ store, noteHost, sideHost, liveHost, recheck,
         </div>
         {body.actionLabel && <Button ref={action} className="btn" aria-disabled={body.kind === 'stale' ? Boolean(body.checking) : undefined}
           onClick={press}>{body.actionLabel}</Button>}
-        {body.choices?.map(choice => <Button key={choice.id} className="btn" onClick={() => act(`pc:${choice.id}`)}>{choice.name || choice.id}</Button>)}
       </> : <>
         {(body.kind === 'lost' || body.kind === 'wait') && <RunningMark />}
         <span>{body.kind === 'paused' ? body.title : body.text}</span>

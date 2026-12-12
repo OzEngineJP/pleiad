@@ -1,18 +1,24 @@
 import assert from 'node:assert/strict';
 import { lang, setLanguage } from '../../web/i18n.mjs';
 import { currentLocale, setLocale } from '../../core/i18n.mjs';
-import { usedOf, atLimit, percentText, quotaOf, needsAuth, shortLabel, topWindow, groupsOf, chipState, resetText, weekUsage, windowsForModel, heldSlotOf, heldSlotsFor, HIGH } from '../../web/header-usage.mjs';
+import { creditUsage, usedOf, atLimit, percentText, quotaOf, needsAuth, shortLabel, topWindow, groupsOf, chipState, resetText, weekUsage, windowsForModel, heldSlotOf, heldSlotsFor, HIGH } from '../../web/header-usage.mjs';
 import { antigravityQuota } from '../../core/backends/antigravity-usage.mjs';
 
 export const name = 'header-usage';
 export const title = 'ヘッダーの使用量: 枠の選び方・アカウント・上限・グループのまとめ';
 export default async function(t) {
+  assert.deepEqual(creditUsage({ remaining: 5_740_000, used: 1_260_000 }), { amount: '5.74', percent: 18 });
+  assert.deepEqual(creditUsage({ remaining: 15_000_000, used: 5_000_000 }), { amount: '15', percent: 25 });
+  assert.deepEqual(creditUsage({ remaining: 0, used: 7_000_000 }), { amount: '0', percent: 100 });
+  assert.deepEqual(creditUsage({ remaining: 13_999_999 }), { amount: '13.99', percent: null });
+  assert.deepEqual(creditUsage(null), {});
   // These assertions require Japanese, regardless of the host or preceding suite.
   const previousLanguage = lang;
   const previousLocale = currentLocale();
   try {
     setLocale("ja");
     await setLanguage("ja");
+    assert.equal(creditUsage({ remaining: 9_999 }).amount, '0.01 未満');
     await japaneseCases(t);
   } finally {
     setLocale(previousLocale);

@@ -36,6 +36,7 @@ type Plus = 'ready' | 'loggedOut' | 'free' | 'unavailable';
 type Remembered = { value: 'pc' | 'plus' | null };
 /** A host that keeps pages on this PC and on Plus, and answers each when the request names it. */
 function host(plus: Plus, remembered: Remembered = { value: null }, extra: Record<string, unknown> = {}) {
+  let plusDeleted = false;
   const request = vi.fn(async (operation: string, input: Record<string, unknown> = {}) => {
     if (operation === 'capabilities') return {};
     if (operation === 'defaultPlace') {
@@ -47,7 +48,11 @@ function host(plus: Plus, remembered: Remembered = { value: null }, extra: Recor
       if (plus === 'loggedOut') throw refuse('UNAUTHORIZED');
       if (plus === 'free') throw refuse('FORBIDDEN', 'not_plus');
       if (plus === 'unavailable') throw refuse('UNAVAILABLE');
-      return [page('plus-1', 'Plus のページ')];
+      return plusDeleted ? [] : [page('plus-1', 'Plus のページ')];
+    }
+    if (operation === 'deletePage' && input.id === 'plus-1') {
+      plusDeleted = true;
+      return { deleted: true, deletionId: 'removed', pageIds: [input.id] };
     }
     if (operation === 'createPage') return { ...input, ...page(String(input.id), ''), place: input.place };
     throw new Error(`unexpected ${operation}`);
@@ -294,6 +299,28 @@ test('a read-only client shows no delete or share even when the caller offers th
   fireEvent.contextMenu(screen.getByRole('treeitem', { name: 'Plus のページ' }));
   expect(screen.queryByRole('menu')).toBeNull();
   expect(screen.queryByRole('button', { name: 'workspacePages.pages.create' })).toBeNull();
+});
+
+test('personal billing grace allows only confirmed Plus page deletion and cancel keeps the page', async () => {
+  const { store } = host('ready', undefined, { readOnly: true });
+  const onDelete = vi.fn((id: string) => store.deletePage(id));
+  render(<PageTree store={store} path={[]} open={() => {}} personalCleanup onDelete={onDelete} onShare={vi.fn()} />);
+  await act(async () => { await store.loadTree(); });
+  const ask = () => {
+    fireEvent.contextMenu(screen.getByRole('treeitem', { name: 'Plus のページ' }));
+    expect(screen.queryByRole('menuitem', { name: 'workspacePages.sharing.title' })).toBeNull();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'workspacePages.actions.delete' }));
+    return screen.getByRole('dialog', { name: 'workspacePages.pages.confirmPermanentDelete' });
+  };
+  fireEvent(ask(), new Event('cancel', { cancelable: true }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(onDelete).not.toHaveBeenCalled();
+  const dialog = ask();
+  expect(onDelete).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'workspacePages.actions.delete' })); });
+  expect(onDelete).toHaveBeenCalledWith('plus-1');
+  expect(screen.queryByText('Plus のページ')).toBeNull();
+  expect(screen.getByText('メモ（この PC）')).toBeTruthy();
 });
 
 test('with write access the ⋯ menu offers delete (and share on a Plus page), so the read-only cases above are the permission and not a missing button', async () => {

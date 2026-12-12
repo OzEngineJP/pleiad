@@ -14,6 +14,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
+const { packSpeech, targets } = require('../../scripts/pack-speech.cjs');
 const packRuntime = require('../../scripts/pack-runtime.cjs');
 const manifestLib = require('../../desktop/runtime-manifest.cjs');
 const runtime = require('../../desktop/runtime.cjs');
@@ -104,6 +105,33 @@ export default async function (t) {
     const testConfig = { version: '24.21.0', win32: { x64: entry, arm64: { url: 'https://example.invalid/arm64/node.exe', size: armBytes.length, sha256: sha(armBytes) } } };
     const downloader = async (url, file) => { await fsp.writeFile(file, url.includes('arm64') ? armBytes : good); };
     const out = await makeOut('out-x64');
+    const win = { electronPlatformName: 'win32', arch: 1, appOutDir: out,
+      packager: { signIf: file => fsp.appendFile(file, '-signed') } };
+    const zip = Buffer.from('archive');
+    const fakeTargets = Object.fromEntries(Object.entries(targets).map(([key, value]) =>
+      [key, { ...value, size: zip.length, sha256: sha(zip) }]));
+    const urls = [];
+    const options = { targets: fakeTargets, download: url => { urls.push(url); return zip; }, extract: (_, member) => Buffer.from(member) };
+    await packSpeech({ ...win, arch: 3 }, options);
+    await packSpeech({ ...win, electronPlatformName: 'darwin' }, options);
+    t.ok('speech.cpp: Windows arm64 と Mac x64 は取得しない', urls.length === 0);
+    for (const field of ['size', 'sha256']) {
+      const wrong = { ...fakeTargets['win32-1'], [field]: field === 'size' ? zip.length + 1 : sha('changed') };
+      let error;
+      try { await packSpeech(win, { ...options, targets: { 'win32-1': wrong } }); } catch (e) { error = e; }
+      t.ok(`speech.cpp: ${field} の違う ZIP は拒む`, error?.message.startsWith('Invalid speech.cpp archive'));
+    }
+    await packSpeech(win, options);
+    const macDir = path.join(scratch, 'mac-arm64');
+    await packSpeech({ electronPlatformName: 'darwin', arch: 3, appOutDir: macDir, packager: { appInfo: { productFilename: 'Test' } } }, options);
+    const helper = path.join(macDir, 'Test.app', 'Contents', 'Helpers', 'speech');
+    t.ok('speech.cpp: 対象別の公式 ZIP と Mac の実行場所', urls.at(-2).endsWith('/v0.17.0/speech-0.17.0-windows-x64-vulkan.zip')
+      && urls.at(-1).endsWith('/v0.17.0/speech-0.17.0-macos-arm64-metal.zip') && fs.readFileSync(helper, 'utf8') === 'speech'
+      && (process.platform === 'win32' || (fs.statSync(helper).mode & 0o111) === 0o111));
+    t.ok('speech.cpp: 署名後にファイル一覧を作り、権利表示を同梱する', after.indexOf('await packSpeech(context)') > 0
+      && after.indexOf('await packSpeech(context)') < after.indexOf('await packRuntime(context)')
+      && ['LICENSE', 'NOTICE', 'desktop/**'].every(file => yml.split(/\r?\n/).includes('  - ' + file))
+      && ['LICENSE', 'NOTICE', 'desktop/LICENSE-speech.txt'].every(file => fs.statSync(path.join(ROOT, file)).size > 0));
     const packed = await packRuntime.packRuntime({ electronPlatformName: 'win32', arch: 1, appOutDir: out }, { config: testConfig, cacheDir, download: downloader });
     const runtimeJson = JSON.parse(fs.readFileSync(path.join(out, 'resources', 'runtime', 'runtime.json'), 'utf8'));
     t.ok('afterPack（x64）: resources\\runtime\\node.exe は公式の Node と同じ中身', fs.readFileSync(path.join(out, 'resources', 'runtime', 'node.exe')).equals(good));
@@ -111,7 +139,7 @@ export default async function (t) {
       && runtimeJson.node.size === good.length && runtimeJson.agentBrowser.sha256 === sha('agent-bin') && runtimeJson.agentBrowser.size === 9 && runtimeJson.agentBrowser.dir === 'agent-browser');
     const manifest = await manifestLib.readManifest(path.join(out, 'resources', 'app'));
     t.ok('afterPack: resources\\app\\manifest.json は読めて、全ファイルが一致する（自身を含まない・版は package.json のもの）', manifest.appVersion === '7.1.0' && packed.manifest.buildHash === manifest.buildHash
-      && Object.keys(manifest.files).join() === ['core/server.mjs', 'node_modules/@koromix/koffi-win32-x64/koffi.node', 'node_modules/node-pty/prebuilds/win32-x64/conpty/conpty.dll', 'node_modules/node-pty/prebuilds/win32-x64/pty.node',
+      && Object.keys(manifest.files).join() === ['bin/speech.exe', 'core/server.mjs', 'node_modules/@koromix/koffi-win32-x64/koffi.node', 'node_modules/node-pty/prebuilds/win32-x64/conpty/conpty.dll', 'node_modules/node-pty/prebuilds/win32-x64/pty.node',
         'node_modules/sherpa-onnx-win-x64/onnxruntime.dll', 'node_modules/sherpa-onnx-win-x64/sherpa-onnx.node', 'package.json', 'web/a.js'].join() && (await runtime.verifyTree(path.join(out, 'resources', 'app'), manifest, { deep: true })).ok);
     const prebuilds = dir => fs.readdirSync(path.join(dir, 'resources', 'app', 'node_modules', 'node-pty', 'prebuilds')).sort().join();
     t.ok('afterPack（x64）: 動かさない node-pty の prebuild（win32-arm64・darwin-arm64）は manifest の前に外し、win32-x64 は残す', packed.pruned.join() === 'darwin-arm64,win32-arm64' && prebuilds(out) === 'win32-x64');
@@ -145,6 +173,9 @@ export default async function (t) {
     // 配布物の形のまま、実行場所を組める（ビルドと main の部品の突き合わせ）
     const root = path.join(scratch, 'runtime-root');
     const installed = await runtime.install({ root, resourcesDir: path.join(out, 'resources') });
+    const signed = fs.readFileSync(path.join(installed.appDir, 'bin', 'speech.exe'));
+    t.ok('speech.cpp: 版ごとの実行場所と一覧が署名後の内容で一致する', signed.toString() === 'speech.exe-signed'
+      && manifest.files['bin/speech.exe'].sha256 === sha(signed));
     t.ok('配布物の形から実行場所を組める: Node・木・agent-browser が揃う', fs.existsSync(installed.nodeExe) && (await runtime.verifyTree(installed.appDir, manifest, { deep: true })).ok && fs.existsSync(path.join(installed.agentBrowserDir, 'agent-browser.exe')));
   } finally {
     await fsp.rm(scratch, { recursive: true, force: true, maxRetries: 5 });

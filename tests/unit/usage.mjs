@@ -225,5 +225,23 @@ async function japaneseCases(t) {
     assert.equal(result.local.fiveHour.outputTokens.value, 5);
     assert.equal(result.local.fiveHour.costUsd.value, null);
     t.ok('再起動・期間境界・エージェント別集計とWebSocket経路を検証', true);
+
+    const { sessionId } = await client.cmd('newSession', { backend: 'codex', cwd: dir });
+    const { sessionId: chatOnly } = await client.cmd('newSession', { backend: 'codex', cwd: dir });
+    client.close();
+    await server.stop();
+    const dataDir = path.join(dir, 'server');
+    const usage = createUsageStore(dataDir);
+    try {
+      const turn = { sessionId, backend: 'pleiad-agent', inputTokens: 10, costUsd: null };
+      await usage.record({ ...turn, id: 'chatgpt' });
+      await usage.record({ ...turn, id: 'plus', costUsd: 0.03 });
+      await usage.record({ ...turn, sessionId: chatOnly, id: 'chat-only' });
+    } finally { await usage.close(); }
+    server = await startServer({ dataDir });
+    client = await open(server);
+    const cost = async sessionId => (await client.cmd('loadSession', { sessionId, conversationCost: true })).costUsd;
+    assert.equal(await cost(chatOnly), 0);
+    t.ok('費用のないターンが混ざっても Pleiad Agent の既知の費用だけを合計する', await cost(sessionId) === 0.03);
   } finally { client?.close(); await server?.stop(); for (const s of stores) await s.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }

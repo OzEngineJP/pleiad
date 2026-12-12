@@ -11,6 +11,11 @@ export const voiceOps = [
     output: z.object({
       today: z.object({ callSeconds: z.number() }),
       active: z.number().int(),
+      tts: z.object({
+        supported: z.boolean(), activeModel: z.string(), phase: z.string(), preparing: z.boolean(),
+        percent: z.number().optional(), reason: z.string().optional(),
+        downloadBytes: z.number(), fallbackBytes: z.number(),
+      }),
       settings: z.object({}).passthrough(),
     }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['voice', 'status'] } },

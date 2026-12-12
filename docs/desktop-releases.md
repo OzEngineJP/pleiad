@@ -341,6 +341,15 @@ N+1 は `mac.appId` が `dev.pleiad.desktop`（`electron-builder.yml` の `mac:`
 `pleiad` CLI（`bin/pleiad.mjs`）と起動口（`bin/pleiad.cmd`・`bin/pleiad`）を `resources/app/bin/` に同梱する（electron-builder.yml の `files`）。起動口は Pleiad の内蔵 Node（`ELECTRON_RUN_AS_NODE=1`）で走らせるので、利用者の PC に Node は要らない。インストーラーは OS の PATH を書き換えない。
 確かめ方: `npm run desktop:pack` の `dist-desktop/win-unpacked/resources/app/bin/pleiad.cmd status` が、Pleiad が起動していなければ「起動していません」と終了コード 3 で終わる。
 
+### 音声合成用の speech.cpp
+
+`scripts/pack-speech.cjs` がビルド対象に合わせて [公式 v0.17.0](https://github.com/nyosegawa/speech.cpp/releases/tag/v0.17.0) の ZIP を取得する。版を替えるときは、対象ごとのファイル名、バイト数、SHA-256 を更新し、実行ファイルの依存先と権利表示を再確認する。容量か SHA-256 が違えば展開前に止める。実行ファイルだけを取り出し、PATH は変えない。Qwen3-TTS の重みは同梱しない。
+
+- Windows x64 は Vulkan 版を `resources/app/bin/speech.exe` に置く。electron-builder の Authenticode 署名後に `pack-runtime.cjs` がファイル一覧を作るので、各版の実行場所にも同じ内容が入る。配布時に一覧と再照合し、タイムスタンプと発行元（評価版は証明書の指紋）を確かめる。`PLY_WINDOWS_SIGNING=none` では未署名を確認する。Windows arm64 には入れない。
+- Mac arm64 は Metal 版を `Pleiad.app/Contents/Helpers/speech` に置く。内側から署名してアプリを公証し、子の Developer ID Application 署名、Hardened Runtime、CPU と `--version` の起動を配布時に確認する。Intel 版には入れない。
+
+両 OS でアプリ内の `LICENSE`（Apache License 2.0 全文）、`NOTICE`（モデルの出典と改変内容を含む）、`desktop/LICENSE-speech.txt`（本体と静的に含むライブラリの表示）を原文と照合する。
+
 ## 同梱する Node と版ごとの実行場所
 
 パッケージ版のサーバーは版ごとの実行場所にある公式 Node で動き、開発版のサーバーは Electron の utilityProcess で動く。両方が同じ保持役を使い、通常起動でデータベースと保持役の子一覧から復元する。更新は新しい main が旧サーバーを通常停止してから新しい版を通常起動する。
