@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { expect, test, vi } from 'vitest';
 import { mountWorkSupport, type WorkOptions } from '../../web/ui/conversation-support/mountWorkSupport';
 
+vi.mock('../../web/plus-host-transport.mjs', () => ({ createPlusHostTransport: () => ({}) }));
+
 test('the work dialog switches the history, composer, panel and modal watch together', async () => {
   const dialog = document.createElement('dialog');
   const content = document.createElement('div');
