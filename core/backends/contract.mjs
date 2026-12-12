@@ -249,6 +249,8 @@ export const RUN_ARG_PLUMBING = Object.freeze(new Set([
   'onContextRebuild',
   'hostSessionId', 'hostBackend', 'ephemeral', 'rewind', 'card', 'source', 'trigger', 'pendingDecision',
   'authorize', 'backend', 'isActive', 'origin', 'progress',
+  // switchExecutable: 実行ファイルを新しい版へ替えたいと server に頼む口（実行ファイルを選ぶバックエンドだけが呼ぶ。ほかの会話が走っていれば保留にして false）
+  'switchExecutable',
 ]));
 
 /**

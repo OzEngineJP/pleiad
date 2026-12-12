@@ -1152,6 +1152,8 @@ const SUITES = [
   './unit/codex-cli-args.mjs',
   // Codex の実行ファイルの選び方: PATH の先頭ではなく、見つかった中で一番新しい安定版（前リリースは安定版があれば外す・読めないものは外す・環境変数と設定が先）
   './unit/codex-pick-newest.mjs',
+  // Codex の切り替え: 更新の判定は 1 回で済み堂々めぐりしない・探索は比べる相手が居るときだけ・モデルを断られたら保留の流れで切り替えて 1 回だけやり直す・履歴で発言が二重にならない
+  './unit/codex-cli-switch.mjs',
   // Codex の履歴の読み出し: 画像の base64 を運ばないページ読み・上限超えと時間切れで待ち続けない・保持役の overflow で依頼を失敗にする
   './unit/codex-history.mjs',
   // Codex の会話一覧（10 秒ごとの引き直し）: rollout が前と同じなら thread/list を頼まず、動いた会話があれば先頭のページだけ読む

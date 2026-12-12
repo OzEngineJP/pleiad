@@ -998,10 +998,28 @@ function toUserInputResponse(questions, answers) {
  * reasoning とツールを assistant の発言に畳んでから積む
  * （Claude の transcriptToMessages と同じ形にして、web/render.mjs をそのまま使う）。
  */
+const userItemText = (item) => (item?.content ?? []).filter((c) => c?.type === "text" && typeof c.text === "string").map((c) => c.text).join("");
+
+/**
+ * モデルを断られて失敗した turn は、利用者の発言だけが記録に残る（Codex は発言を記録してからモデルを呼ぶ）。
+ * 新しい版でのやり直し（同じスレッドへ同じ発言を送り直す）で同じ発言が 2 回並ばないよう、直後の turn が同じ発言で始まるときは前の分を捨てる。
+ * 出力・ツール・エラー以外の項目を持つ失敗の turn は残す
+ */
+function supersededByRetry(turn, next) {
+  if (turn?.status !== "failed" || !next) return false;
+  const items = turn.items ?? [];
+  if (items.length !== 1 || items[0]?.type !== "userMessage") return false;
+  const again = (next.items ?? []).find((item) => item?.type === "userMessage");
+  const text = userItemText(items[0]);
+  return Boolean(text.trim()) && again != null && userItemText(again) === text;
+}
+
 function threadToMessages(thread, { fullResults = false, onCompaction = null } = {}) {
   const messages = [];
 
-  for (const turn of thread?.turns ?? []) {
+  const turns = thread?.turns ?? [];
+  for (const [turnIndex, turn] of turns.entries()) {
+    if (supersededByRetry(turn, turns[turnIndex + 1])) continue;
     const at = toIso(turn.startedAt ?? turn.completedAt);
     let thinking = "";
     let toolCalls = [];
@@ -2222,12 +2240,17 @@ const backend = {
     }
 
     if (retryModelError) {
-      const state = await codexExecutableState({ log: () => {} }).catch(() => null);
-      if (state?.updateAvailable) {
-        emit({ type: 'activity', state: 'thinking', label: t('codex.errors.modelRetry') });
-        await restartExecutable().catch(() => {});
-        return backend.runTurn({ ...turnArgs, codexModelRetried: true }, adopt);
+      // 切り替えは server の保留の流れ（走っている会話が無いときだけ app-server を止める）に頼む。ここでは止めない。
+      // 済んだときだけ、同じスレッドの続きとして 1 回だけやり直す（新しいスレッドを作り直さない）
+      let switched = false;
+      if (turnArgs.switchExecutable && !adopt) {
+        const state = await backend.cliSelection.updateCheck({ log: () => {} }).catch(() => null);
+        if (state?.updateAvailable) {
+          emit({ type: 'activity', state: 'thinking', label: t('codex.errors.modelRetry') });
+          switched = await turnArgs.switchExecutable().catch(() => false) === true;
+        }
       }
+      if (switched) return backend.runTurn({ ...turnArgs, sessionId: threadId ?? sessionId, codexModelRetried: true }, adopt);
       const message = hide(String(retryModelError?.message ?? retryModelError));
       emit({ type: 'turnResult', outcome: 'error', error: `${message}${NL}${t('codex.errors.modelUnsupported', { version: rpc.executableInfo?.()?.version ?? '' })}`, kind: 'model' });
     }
@@ -2685,8 +2708,8 @@ async function restartExecutable() {
 backend.restartExecutable = restartExecutable;
 // 実行ファイルの選択（設定 › エージェント設定）。server はこの印のあるバックエンドを探し、id を直書きしない。
 // prefKey は設定の一覧（core/ops/settings.mjs の codexCliPath）が書く prefs のキー
-async function codexExecutableState(options = {}) {
-  const info = inspectCodexCli(options);
+/** 動いている app-server（共有・接続先ごと）が、どの実行ファイルで起きているか。候補の探索（inspectCodexCli）は走らせない */
+async function runningExecutableRows() {
   const rows = [];
   const add = (rpc, account = null) => {
     if (!rpc?.proc) return;
@@ -2697,6 +2720,14 @@ async function codexExecutableState(options = {}) {
   for (const pending of accountBackends.values()) instances.add(await pending.catch(() => null));
   for (const instance of readyBackends.values()) instances.add(instance);
   for (const instance of instances) add(instance?.rpc, instance?.account ?? null);
+  return rows;
+}
+
+/**
+ * 動いている実行ファイルと、自動で選んだ版の比べ。info（inspectCodexCli の結果）と rows は、呼ぶ側が 1 回だけ取ったものを渡す。
+ * 札に版の無い app-server（前の版の Pleiad が起こしたもの）は「更新あり」と読む。起こし直した後は版が分かるので、起こし直しは 1 回で済む
+ */
+function executableStateOf(info, rows) {
   const unknown = rows.some((row) => !row.executable);
   const running = rows.map((row) => row.executable).filter(Boolean);
   const automatic = info.automatic ?? null;
@@ -2705,11 +2736,37 @@ async function codexExecutableState(options = {}) {
   return { running, unknown, updateAvailable, automatic, effective: info.effective ?? null };
 }
 
+/** 設定の画面の状態。info を渡せば（呼ぶ側がもう探索したなら）探索し直さない */
+async function codexExecutableState(options = {}) {
+  const { info = inspectCodexCli(options), rows = await runningExecutableRows() } = options;
+  return executableStateOf(info, rows);
+}
+
+/**
+ * ターンを始める前・モデルを断られた後の安い判定。比べる相手（自動で選んだ実行ファイルで動いている app-server、
+ * か、札に版の無い app-server）が居ないときは、候補の探索を走らせない
+ */
+async function codexExecutableUpdateCheck(options = {}) {
+  const rows = await runningExecutableRows();
+  if (!rows.some((row) => !row.executable || row.executable.automatic === true)) return { updateAvailable: false };
+  return codexExecutableState({ ...options, rows });
+}
+
+/** 動いている app-server に、裏の端末・走っている依頼があるか（切り替えで止めると切れるもの）。ターンの数は server が数える */
+async function codexExecutableBusy() {
+  const instances = new Set([initial]);
+  for (const pending of accountBackends.values()) instances.add(await pending.catch(() => null));
+  for (const instance of readyBackends.values()) instances.add(instance);
+  return [...instances].some((instance) => instance && (instance.hasBackground() || instance.rpc.pending.size > 0));
+}
+
 backend.cliSelection = {
   prefKey: 'codexCliPath',
   inspect: (options) => inspectCodexCli(options),
   probe: (file) => probeCodexExecutable(file),
   executableState: (options) => codexExecutableState(options),
+  updateCheck: (options) => codexExecutableUpdateCheck(options),
+  busy: () => codexExecutableBusy(),
 };
 backend.accountRemove = async ({ account }) => {
   if (!account) throw new Error('A dedicated Codex account is required');

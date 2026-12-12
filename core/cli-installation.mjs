@@ -33,6 +33,9 @@ const codexCacheFiles = new Map();
 const codexPrefsCache = new Map();
 const codexSelectionLogs = new Map();
 const codexUnreadable = new Map();
+// 版を読めなかった（timeout・起動の失敗）候補は、この間は読み直さない。同期で待つので、読めないまま毎ターンの前に 5 秒止まらないように
+const CODEX_PROBE_RETRY_MS = 300_000;
+const codexProbeBackoff = new Map();
 
 const pathKeyOf = (env) => Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
 const pathDelimiter = (platform) => (platform === 'win32' ? ';' : ':');
@@ -415,7 +418,7 @@ function compareCodexCandidateRows(a, b) {
   return String(a.path).localeCompare(String(b.path));
 }
 
-export function selectCodexExecutable({ env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultCodexVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined } = {}) {
+export function selectCodexExecutable({ env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultCodexVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined, now = Date.now } = {}) {
   const candidates = codexCandidatePaths({ env, platform, home, storeQuery });
   const cacheFile = path.join(cacheDir, CODEX_CACHE_FILE);
   const entries = [...readCodexCache(cacheFile)];
@@ -436,6 +439,11 @@ export function selectCodexExecutable({ env = process.env, platform = process.pl
       probed.push({ ...candidate, version: null, prerelease: false, error: stuck, cached: true });
       continue;
     }
+    const backedOff = stuckKey ? codexProbeBackoff.get(stuckKey) : null;
+    if (backedOff && now() - backedOff.at < CODEX_PROBE_RETRY_MS) {
+      probed.push({ ...candidate, version: null, prerelease: false, error: backedOff.error, cached: true });
+      continue;
+    }
     let row;
     if (!argv || !key) row = { ...candidate, version: null, prerelease: false, error: 'shim could not be resolved' };
     else {
@@ -451,8 +459,10 @@ export function selectCodexExecutable({ env = process.env, platform = process.pl
       } else {
         const error = (typeof raw === 'object' && raw?.error) || 'version unreadable';
         row = { ...candidate, version: null, prerelease: false, error };
-        // 起動できて exit 0 なのに版の字が無い、は変わらない失敗。timeout・起動の失敗・exit が 0 でないものは一時的かもしれないので覚えない（次の呼び出しで読み直す）
+        // 起動できて exit 0 なのに版の字が無い、は変わらない失敗。timeout・起動の失敗・exit が 0 でないものは一時的かもしれないので、
+        // 版もファイルも覚えず、一定の間（CODEX_PROBE_RETRY_MS）だけ読み直さない
         if (ok) codexUnreadable.set(stuckKey, 'version unreadable');
+        else if (stuckKey) codexProbeBackoff.set(stuckKey, { at: now(), error });
       }
     }
     probed.push(row);

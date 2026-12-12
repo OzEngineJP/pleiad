@@ -119,12 +119,18 @@ export default async function (t) {
         return { ok: true, output: 'codex-cli 0.170.0\n' };
       };
       calls = 0;
-      const a = selectCodexExecutable({ env: env2, home: home2, cacheDir: flakyDir, probeVersion: flakyProbe, log: () => {} });
+      let clock = 1_000_000;
+      const flaky = { env: env2, home: home2, cacheDir: flakyDir, probeVersion: flakyProbe, log: () => {}, now: () => clock };
+      const a = selectCodexExecutable(flaky);
       t.ok('1 回目が timeout: その候補は読めず、前と同じ結果（findExecutable の先）に戻す', a.version === null && a.reason !== 'latest-stable', JSON.stringify(a));
       t.ok('timeout はファイルに残さない', !fs.existsSync(path.join(flakyDir, 'codex-cli-versions.json')) || !fs.readFileSync(path.join(flakyDir, 'codex-cli-versions.json'), 'utf8').includes(path.basename(only)));
-      const b = selectCodexExecutable({ env: env2, home: home2, cacheDir: flakyDir, probeVersion: flakyProbe, log: () => {} });
-      t.ok('2 回目は読み直し、読めたのでその版（0.170.0）を選ぶ', same(b.path, only) && b.version === '0.170.0' && b.reason === 'latest-stable' && calls === 2, `calls=${calls} ${JSON.stringify(b)}`);
-      const c = selectCodexExecutable({ env: env2, home: home2, cacheDir: flakyDir, probeVersion: flakyProbe, log: () => {} });
+      clock += 10_000;
+      selectCodexExecutable(flaky);
+      t.ok('timeout の直後（待ち時間の内）は読み直さない（毎ターンの前に --version を待たない）', calls === 1, `calls=${calls}`);
+      clock += 600_000;
+      const b = selectCodexExecutable(flaky);
+      t.ok('待ち時間が過ぎたら読み直し、読めたのでその版（0.170.0）を選ぶ', same(b.path, only) && b.version === '0.170.0' && b.reason === 'latest-stable' && calls === 2, `calls=${calls} ${JSON.stringify(b)}`);
+      const c = selectCodexExecutable(flaky);
       t.ok('読めた版は覚える（3 回目は --version を走らせない）', same(c.path, only) && calls === 2, `calls=${calls}`);
     }
 

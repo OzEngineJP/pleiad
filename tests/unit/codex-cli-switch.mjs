@@ -1,0 +1,144 @@
+// 動いている Codex の app-server と自動で選んだ版の比べ（更新の判定）、モデルを断られた後のやり直し（切り替えの頼み）、
+// 失敗したままの発言が履歴で二重にならないこと。実際の codex は起動しない（版は身代わり・app-server は rpc の差し替え）。
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { backend, threadToMessages } from '../../core/backends/codex.mjs';
+import { rpc } from '../../core/backends/codex-rpc.mjs';
+
+export const name = 'codex-cli-switch';
+export const title = 'Codex の切り替え: 更新の判定は 1 回で済み堂々めぐりしない・探索は比べる相手が居るときだけ・モデルを断られたら保留の流れで切り替えて 1 回だけやり直す';
+
+const win = process.platform === 'win32';
+const exeName = win ? 'codex.exe' : 'codex';
+
+export default async function (t) {
+  const sel = backend.cliSelection;
+  const info = (version) => ({ automatic: version ? { path: 'x', version } : { path: 'x', version: null }, effective: null });
+  const state = (rows, version) => sel.executableState({ info: info(version), rows });
+
+  // ---- 1. 判定（探索の結果と動いている版は呼ぶ側が渡す。ここでは探索しない）
+  t.ok('更新あり: 自動の版で動いている app-server より、自動で選んだ版が新しい', (await state([{ executable: { automatic: true, version: '0.170.0' } }], '0.177.3')).updateAvailable === true);
+  t.ok('更新なし: 一番新しい版で動いている（起こし直した後に、もう一度は起こし直さない）', (await state([{ executable: { automatic: true, version: '0.177.3' } }], '0.177.3')).updateAvailable === false);
+  t.ok('更新なし: 手で選んだ実行ファイルで動いている app-server は対象にしない', (await state([{ executable: { automatic: false, version: '0.170.0' } }], '0.177.3')).updateAvailable === false);
+  t.ok('更新あり（1 回だけ）: 札に版の無い app-server（前の版の Pleiad が起こしたもの）', (await state([{ executable: null }], '0.177.3')).updateAvailable === true);
+  t.ok('更新なし: 起こし直した後は版が分かるので、札に版の無い分は無くなる', (await state([{ executable: { automatic: true, version: '0.177.3' } }], '0.177.3')).unknown === false);
+  t.ok('更新なし: 自動で選んだ版が読めないときは、起こし直しを繰り返さない', (await state([{ executable: null }], null)).updateAvailable === false);
+  t.ok('更新なし: 動いている app-server が無い', (await state([], '0.177.3')).updateAvailable === false);
+
+  // ---- 2. ターンの前の判定は、比べる相手が居るときだけ候補を探索する
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-codex-switch-'));
+  const originals = { proc: rpc.proc, executableInfo: rpc.executableInfo, request: rpc.request, attach: rpc.attach, claimOrphan: rpc.claimOrphan, adopt: rpc.adopt, updateCheck: sel.updateCheck };
+  try {
+    const home = path.join(root, 'home');
+    const bin = path.join(root, 'bin');
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, exeName), '');
+    if (!win) fs.chmodSync(path.join(bin, exeName), 0o755);
+    let probes = 0;
+    const options = (n) => ({ env: { PATH: bin, HOME: home, USERPROFILE: home, AGENT_HOST_DATA: path.join(root, 'data') }, home, cacheDir: path.join(root, `cache-${n}`), log: () => {},
+      probeVersion: () => { probes++; return { ok: true, output: 'codex-cli 0.177.3\n' }; } });
+
+    rpc.proc = null;
+    let check = await sel.updateCheck(options(1));
+    t.ok('動いている app-server が無いとき: 候補を探索しない（版を読みに行かない）', check.updateAvailable === false && probes === 0, `probes=${probes}`);
+
+    rpc.proc = {};
+    rpc.executableInfo = () => ({ automatic: false, version: '0.170.0' });
+    check = await sel.updateCheck(options(2));
+    t.ok('手で選んだ実行ファイルの app-server だけのとき: 候補を探索しない', check.updateAvailable === false && probes === 0, `probes=${probes}`);
+
+    rpc.executableInfo = () => ({ automatic: true, version: '0.170.0' });
+    check = await sel.updateCheck(options(3));
+    t.ok('自動で選んだ実行ファイルの app-server が居るとき: 探索して、新しい版があれば更新あり', check.updateAvailable === true && probes === 1, `probes=${probes} ${JSON.stringify(check)}`);
+
+    rpc.executableInfo = () => ({ automatic: true, version: '0.177.3' });
+    check = await sel.updateCheck(options(3));
+    t.ok('同じ版で動いている: 更新なし（版の読み取りは覚えていて、もう走らせない）', check.updateAvailable === false && probes === 1, `probes=${probes}`);
+
+    // ---- 3. モデルを断られた後のやり直し: 切り替えは server の頼み（switchExecutable）に任せ、済んだときだけ同じスレッドで 1 回だけやり直す
+    const refusal = "The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account.";
+    let handlers = null;
+    let started = 0;
+    let turns = 0;
+    const resumed = [];
+    rpc.attach = (_id, h) => { handlers = h; return () => {}; };
+    rpc.claimOrphan = (h) => { handlers = h; return () => {}; };
+    rpc.adopt = (_id, h) => { handlers = h; return () => {}; };
+    rpc.request = async (method, params) => {
+      if (method === 'config/read') return { config: { model: 'gpt-6.3-astra' } };
+      if (method === 'model/list') return { data: [] };
+      if (method === 'thread/start') { started++; return { thread: { id: `thread-${started}` }, approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } }; }
+      if (method === 'thread/resume') { resumed.push(params.threadId); return { thread: { id: params.threadId }, approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } }; }
+      if (method === 'thread/unsubscribe') return { status: 'unsubscribed' };
+      if (method !== 'turn/start') throw new Error(`unexpected RPC: ${method}`);
+      turns++;
+      const h = handlers;
+      const failing = turns === 1 || sticky;
+      queueMicrotask(() => h.onNotification('turn/completed', { turn: { id: `turn-${turns}`, status: failing ? 'failed' : 'completed', ...(failing ? { error: { message: refusal } } : {}) } }));
+      return { turn: { id: `turn-${turns}` } };
+    };
+    let sticky = false;
+    const run = async (extra) => {
+      const events = [];
+      await backend.runTurn({ mode: 'ask', cwd: process.cwd(), prompt: 'hello', emit: (e) => events.push(e), askPermission: async () => ({ allow: true }), ...extra });
+      return events.filter((e) => e.type === 'turnResult');
+    };
+    sel.updateCheck = async () => ({ updateAvailable: true });
+
+    let asked = 0;
+    let results = await run({ switchExecutable: async () => { asked++; return true; } });
+    t.ok('切り替えが済んだら、同じスレッドの続きとして 1 回だけやり直す（新しいスレッドを作らない）',
+      asked === 1 && turns === 2 && started === 1 && resumed.length === 1 && resumed[0] === 'thread-1' && results.length === 1 && results[0].outcome === 'ok', JSON.stringify({ asked, turns, started, resumed, results }));
+
+    turns = 0; started = 0; resumed.length = 0; asked = 0;
+    results = await run({ switchExecutable: async () => { asked++; return false; } });
+    t.ok('ほかの会話が走っていて保留になったら（false）、やり直さず案内つきのエラーだけを出す',
+      asked === 1 && turns === 1 && results.length === 1 && results[0].outcome === 'error' && results[0].kind === 'model' && results[0].error.includes(refusal), JSON.stringify({ asked, turns, results }));
+
+    turns = 0; started = 0; resumed.length = 0; asked = 0;
+    sticky = true;
+    results = await run({ switchExecutable: async () => { asked++; return true; } });
+    t.ok('やり直しでもう一度断られたら、もう切り替えを頼まず（1 回だけ）エラーを出す',
+      asked === 1 && turns === 2 && results.length === 1 && results[0].outcome === 'error' && results[0].kind === 'model', JSON.stringify({ asked, turns, results }));
+    sticky = false;
+
+    turns = 0; started = 0; resumed.length = 0;
+    results = await run({});
+    t.ok('切り替えの口が無い呼び出し（server を通らない）は、切り替えずにエラーだけを出す', turns === 1 && results.length === 1 && results[0].outcome === 'error' && results[0].kind === 'model', JSON.stringify({ turns, results }));
+
+    sel.updateCheck = async () => ({ updateAvailable: false });
+    turns = 0; asked = 0;
+    results = await run({ switchExecutable: async () => { asked++; return true; } });
+    t.ok('より新しい版が無いときは、切り替えを頼まずエラーだけを出す', asked === 0 && turns === 1 && results[0].outcome === 'error', JSON.stringify({ asked, turns, results }));
+  } finally {
+    Object.assign(rpc, { proc: originals.proc, executableInfo: originals.executableInfo, request: originals.request, attach: originals.attach, claimOrphan: originals.claimOrphan, adopt: originals.adopt });
+    sel.updateCheck = originals.updateCheck;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+
+  // ---- 4. 断られた turn（発言だけが残る）の直後に同じ発言のやり直しがあれば、履歴で二重にならない
+  const user = (id, text) => ({ type: 'userMessage', id, content: [{ type: 'text', text }] });
+  const agent = (id, text) => ({ type: 'agentMessage', id, text });
+  const texts = (thread) => threadToMessages(thread).map((m) => `${m.role}:${m.text}`);
+  let list = texts({ turns: [
+    { id: 't1', status: 'failed', items: [user('u1', 'hello')] },
+    { id: 't2', status: 'completed', items: [user('u2', 'hello'), agent('a1', 'hi')] },
+  ] });
+  t.ok('履歴: 断られて発言だけが残った turn は、同じ発言のやり直しの前では 1 つにする', JSON.stringify(list) === JSON.stringify(['user:hello', 'assistant:hi']), JSON.stringify(list));
+  list = texts({ turns: [
+    { id: 't1', status: 'failed', items: [user('u1', 'hello')] },
+    { id: 't2', status: 'completed', items: [user('u2', 'other'), agent('a1', 'hi')] },
+  ] });
+  t.ok('履歴: 次の発言が違うなら、失敗した発言は残す', list.length === 3, JSON.stringify(list));
+  list = texts({ turns: [
+    { id: 't1', status: 'failed', items: [user('u1', 'hello'), agent('a0', 'partial')] },
+    { id: 't2', status: 'completed', items: [user('u2', 'hello'), agent('a1', 'hi')] },
+  ] });
+  t.ok('履歴: 出力のある失敗した turn は残す', list.length === 4, JSON.stringify(list));
+  list = texts({ turns: [
+    { id: 't1', status: 'completed', items: [user('u1', 'hello'), agent('a0', 'ok')] },
+    { id: 't2', status: 'completed', items: [user('u2', 'hello'), agent('a1', 'again')] },
+  ] });
+  t.ok('履歴: 成功した turn は同じ発言でも残す', list.length === 4, JSON.stringify(list));
+}
