@@ -11,6 +11,8 @@
 //   終わり（end）には、通話の id・始まりと終わりの時刻・途中で入って出た人も含めた全員の uid（people）を載せる
 //   （終わった通話をページに残す。core/call/records.mjs。docs/specs/host.md「終わった通話をページに残す」）。
 import { randomUUID } from 'node:crypto';
+import { parseCallInput } from './contract.mjs';
+import { authenticated } from './admission.mjs';
 import { checkCandidate, checkSdp, SignalError } from './signal.mjs';
 
 export const CALL_MAX = 6;
@@ -204,5 +206,229 @@ export function createCallRooms({ send, max = CALL_MAX, seatMs = SEAT_MS, renewM
       rooms.clear();
       byConn.clear();
     },
+  };
+}
+
+// 新しいホストで createCallRooms の代わりに使う。接続情報・中継の鍵はホストだけが渡す。
+// begin の完了後に start を通知する。着信の確定は席の確保と同じ同期処理で行う。
+export function createCallRoomsV2({
+  canRead, begin, send, onChange, accept = () => { throw new CallError('CALL_RING_CLOSED'); },
+  guestRoom = () => null, revokeGuest = () => {}, live = () => ({}),
+  hostInstance = randomUUID(), now = Date.now,
+  setTimer = (fn, ms) => setTimeout(fn, ms).unref(), clearTimer = clearTimeout,
+}) {
+  const rooms = new Map();
+  const starting = new Map();
+  const byConn = new Map();
+  const byUser = new Map();
+  const key = r => JSON.stringify([r.kind, r.channelId, r.threadId ?? null]);
+  const base = { version: 2, hostInstance, max: CALL_MAX };
+  const seat = self => ({ self, seatMs: SEAT_MS, renewMs: RENEW_MS });
+  const identity = r => ({ room: r.room, callId: r.callId, startedAt: r.startedAt });
+  const person = p => ({ connId: p.id, uid: p.uid });
+  const route = (r, p) => p.guestRef ? { guestRef: p.guestRef } : { room: r.room };
+
+  function notify(r, type, details) {
+    try {
+      Promise.resolve(onChange({ ...identity(r), type, ...details })).catch(() => {});
+    } catch { /* 通知の失敗で席を残さない */ }
+  }
+
+  function deliver(r, p, event) {
+    try {
+      send(p.id, { type: 'call', sessionId: null, version: 2, hostInstance, callId: r.callId,
+        ...route(r, p), ...event });
+      return true;
+    } catch { return false; }
+  }
+
+  function broadcast(r, event) {
+    const change = { ...event, seq: ++r.seq };
+    for (const peer of r.peers.values()) deliver(r, peer, change);
+  }
+
+  function remove(p, reason) {
+    const r = p.session;
+    if (byConn.get(p.id) !== p) return false;
+    byConn.delete(p.id);
+    byUser.delete(p.uid);
+    if (!r.peers.delete(p.id)) return true; // 開始行を待っている間の切断
+    clearTimer(p.timer);
+    if (r.sharing === p.id) {
+      r.sharing = null;
+      notify(r, 'share', { ...person(p), on: false });
+    }
+    const event = { signal: 'left', from: p.id, reason, sharing: r.sharing };
+    broadcast(r, event);
+    if (reason === 'expired' || reason === 'removed') deliver(r, p, { ...event, seq: r.seq });
+    if (p.guestRef) revokeGuest(p.guestRef);
+    notify(r, 'leave', person(p));
+    if (!r.peers.size) {
+      rooms.delete(key(r.room));
+      notify(r, 'end', { people: [...r.people], endedAt: now() });
+    }
+    return true;
+  }
+
+  function renew(p) {
+    clearTimer(p.timer);
+    p.deadline = now() + SEAT_MS;
+    p.timer = setTimer(() => {
+      remove(p, 'expired');
+    }, SEAT_MS);
+  }
+
+  function expire() {
+    for (const p of byConn.values()) if (p.deadline <= now()) remove(p, 'expired');
+  }
+
+  function snapshot(r, p, data = live(r.callId)) {
+    return {
+      seq: r.seq, sharing: r.sharing,
+      peers: [...r.peers.values()].filter(other => other !== p).map(other => other.view),
+      bots: data.bots ?? [], rings: p.guestRef ? [] : data.rings ?? [],
+      transcription: data.transcription ?? { status: 'off', activePeerIds: [] },
+    };
+  }
+
+  function update(r, p, media) {
+    if (media.screen && r.sharing && r.sharing !== p.id) throw new CallError('CALL_SHARE_BUSY');
+    const previous = p.view.media;
+    if (previous.screen !== media.screen) {
+      r.sharing = media.screen ? p.id : null;
+      notify(r, 'share', { ...person(p), on: media.screen });
+    }
+    p.view.media = media;
+    if (Object.keys(media).some(k => previous[k] !== media[k])) {
+      broadcast(r, { signal: 'state', from: p.id, media, sharing: r.sharing });
+    }
+  }
+
+  // 開始中の住所だけ待つ。開始行が失敗したら予約を解放し、次の開始要求が改めて試せる。
+  async function start(r, p, actor) {
+    try {
+      const { chat } = await begin({ ...identity(r), workspaceId: actor.workspaceId });
+      if (!await canRead(actor, r.room) || byConn.get(p.id) !== p) {
+        notify(r, 'end', { people: [], endedAt: now() });
+        throw new CallError('CALL_NOT_MEMBER');
+      }
+      r.chat = chat;
+      rooms.set(key(r.room), r);
+      enter(r, p);
+    } catch (error) {
+      remove(p, 'closed');
+      throw error;
+    }
+  }
+
+  function enter(r, p) {
+    r.peers.set(p.id, p);
+    if (!p.guestRef) r.people.add(p.uid);
+    renew(p);
+    if (r.peers.size === 1) notify(r, 'start', person(p));
+    if (p.view.media.screen) {
+      r.sharing = p.id;
+      notify(r, 'share', { ...person(p), on: true });
+    }
+    broadcast(r, { signal: 'joined', peer: p.view });
+  }
+
+  async function run(op, actor, raw, ice = null) {
+    if (!['call.rooms', 'call.join', 'call.leave', 'call.signal', 'call.state', 'call.snapshot'].includes(op)) throw new CallError('INVALID');
+    const input = parseCallInput(op, raw);
+    if (!authenticated(actor)) throw new CallError('CALL_NEEDS_CONNECTION');
+    const { connId: id, uid, workspaceId } = actor;
+    expire();
+    if (op === 'call.rooms') {
+      const visible = [];
+      for (const r of [...rooms.values()]) {
+        if (workspaceId === r.workspaceId && await canRead(actor, r.room) && rooms.get(key(r.room)) === r) {
+          visible.push({ ...identity(r), count: r.peers.size, sharing: r.sharing, joined: r.peers.has(id) });
+        }
+      }
+      return { ...base, self: id, rooms: visible };
+    }
+
+    const { guestRef, callId, media } = input;
+    const current = byConn.get(id);
+    const owns = current && current.uid === uid && current.session.workspaceId === workspaceId
+      && current.guestRef === guestRef && current.session.callId === callId
+      && (guestRef || key(input.room) === key(current.session.room));
+    if (op === 'call.leave') return { left: !!owns && remove(current, 'leave') };
+
+    // guestRoom は本人・作業場所・有効期限を照合した招待だけを解決する。
+    const room = guestRef ? guestRoom(actor, guestRef, callId) : input.room;
+    if (!room || (!guestRef && !await canRead(actor, room))) {
+      if (owns) remove(current, 'removed');
+      throw new CallError('CALL_NOT_MEMBER');
+    }
+    const address = key(room);
+    if (actor.connected?.() === false) throw new CallError('CALL_NEEDS_CONNECTION');
+    if (op === 'call.join' && starting.has(address)) {
+      await starting.get(address).catch(() => {});
+      return run(op, actor, input, ice);
+    }
+    expire();
+    let r = rooms.get(address);
+    if (r && r.workspaceId !== workspaceId) throw new CallError('CALL_NOT_MEMBER');
+    if (callId && r?.callId !== callId) throw new CallError('CALL_ENDED');
+    let p = r?.peers.get(id);
+    if (op === 'call.join') {
+      if ((byConn.has(id) && !p) || (byUser.has(uid) && byUser.get(uid) !== p)
+          || (p && (p.uid !== uid || p.guestRef !== guestRef))) throw new CallError('CALL_NOT_JOINED');
+      if (guestRef && !p && input.intent !== 'accept') throw new CallError('CALL_NOT_JOINED');
+      if (!p && r?.peers.size >= CALL_MAX) throw new CallError('CALL_FULL', { max: CALL_MAX });
+      if (media.screen && r?.sharing && r.sharing !== id) throw new CallError('CALL_SHARE_BUSY');
+      if (input.intent === 'accept') accept(actor, input);
+      if (p) {
+        renew(p);
+        update(r, p, media);
+      } else {
+        const fresh = !r;
+        r ??= { room, workspaceId, callId: randomUUID(), startedAt: now(), peers: new Map(),
+          people: new Set(), sharing: null, seq: 0 };
+        const view = { id, uid, name: actor.name ?? '', avatarVersion: actor.avatarVersion ?? null, media };
+        p = { id, uid, guestRef, session: r, view };
+        byConn.set(id, p);
+        byUser.set(uid, p);
+        if (fresh) {
+          const pending = start(r, p, actor).finally(() => starting.delete(address));
+          starting.set(address, pending);
+          await pending;
+        } else enter(r, p);
+      }
+      return { ...base, ...seat(id), ...route(r, p), callId: r.callId, startedAt: r.startedAt,
+        ...(guestRef ? {} : { chat: r.chat }), ...snapshot(r, p), ice };
+    }
+
+    if (!owns || p !== current) throw new CallError('CALL_NOT_JOINED');
+    if (op === 'call.state') {
+      update(r, p, media);
+      renew(p);
+      return { ...seat(id), media, sharing: r.sharing, ice };
+    }
+    if (op === 'call.snapshot') {
+      const data = live(r.callId);
+      return { ...snapshot(r, p, data), rows: guestRef ? [] : data.rows ?? [] };
+    }
+    if (op === 'call.signal') {
+      const target = r.peers.get(input.to);
+      const payload = input.kind === 'ice' ? { candidate: input.candidate } : { sdp: input.sdp };
+      if (!target || target === p || !deliver(r, target, { signal: input.kind, from: id, ...payload })) {
+        throw new CallError('CALL_PEER_GONE');
+      }
+      return { sent: true };
+    }
+    throw new CallError('INVALID');
+  }
+
+  return {
+    run, hostInstance,
+    disconnect(id) { const p = byConn.get(id); return !!p && remove(p, 'closed'); },
+    removeUser(channelId, uid) {
+      const p = byUser.get(uid);
+      return p?.session.room.channelId === channelId && remove(p, 'removed');
+    },
+    close() { for (const p of byConn.values()) remove(p, 'closed'); },
   };
 }
