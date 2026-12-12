@@ -49,7 +49,7 @@ export function createVoiceScreens() {
   };
 }
 
-// 組織の画面で見る・送る会話と音声で共用する。人どうしの DM には持ち主を自動で加えない。
+// 組織のチャット通話だけで追加確認する。人どうしの DM には持ち主を自動で加えない。
 export async function browserChatVisible(scope, meta, channels, ownerUid) {
   if (!meta || meta.deletedAt || meta.leftAt || meta.channelPost?.deletedAt) return false;
   const channelId = meta.bot?.channelId ?? meta.channelPost?.channelId;

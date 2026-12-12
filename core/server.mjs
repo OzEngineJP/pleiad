@@ -3986,13 +3986,6 @@ async function browserCanUseSession(scope, id) {
   return (await conversationWorkspaceAccess(browserWorkspaceKey(scope)))(id) && !(await isInternalSessionId(id));
 }
 
-async function browserSessionAllowed(scope, command, id) {
-  if (!await browserCanUseSession(scope, id)) return false;
-  if (!sharedHostCloud || !cloudRuntime.tenantId || (command !== 'watchSession' && command !== 'sendMessage')) return true;
-  const meta = await store.get(id);
-  return browserChatVisible(scope, meta, botHost?.opsDeps().channels, hostOwnerUid());
-}
-
 const voiceScreens = createVoiceScreens();
 const cloudVoiceAvailable = scope => cloudChatAllowed(scope, sharedHostCloud ? cloudRuntime : null, isReviewMode());
 
@@ -4002,7 +3995,8 @@ async function checkVoiceChat(scope, id) {
   for (const command of ['watchSession', 'sendMessage']) {
     if (browserCommandTarget(command, { sessionId: id }, browserLevel(scope)) !== id) return false;
   }
-  if (!await conversationBackend(id) || !await browserSessionAllowed(scope, 'sendMessage', id) || !await resolveBackendForSession(id)) return false;
+  if (!await conversationBackend(id) || !await browserCanUseSession(scope, id) || !await resolveBackendForSession(id)) return false;
+  if (!await browserChatVisible(scope, await store.get(id), botHost?.opsDeps().channels, hostOwnerUid())) return false;
   return withWritableSession(id, async () => {
     await requireWorkspaceHost(scope.tenantId);
     if (await botSession(id)) await botHost.enablement.requireEnabled();
@@ -14737,7 +14731,7 @@ wss.on("connection", (ws, req) => {
           target = attachPending.get(args?.uploadId)?.sessionId;
         }
         if (target === undefined) return reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
-        if (target !== null && !(await browserSessionAllowed(browserScope, msg.command, target))) {
+        if (target !== null && !(await browserCanUseSession(browserScope, target))) {
           return reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
         }
         // 共有ホストのメンバー: 命令の対象のほかに入力が名指す会話（parentSessionId など）も、入っていないワークスペースなら断る。
