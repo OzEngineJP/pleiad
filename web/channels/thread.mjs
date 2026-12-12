@@ -879,8 +879,9 @@ export function createThread(host) {
   // ブラウザーの入口: チャットと同じ決まり（会話を開いていれば出す）。部品（web/browser-unify.mjs）がホストの caps を受けて
   // 使えるようになってから出す（pleiad-browser-availability・body の browser-unify）。押されている印は右の欄の開け閉めに合わせる
   function paintBrowser() {
-    const open = Boolean(document.querySelector('#filePreview[data-panel=chrome-window]:not([hidden])'));
-    const label = t(open ? 'tabs:address.closePanel' : 'tabs:address.openPanel');
+    const detached = pageBody.classList.contains('side-panel-detached');
+    const open = detached || Boolean(document.querySelector('#filePreview[data-panel=chrome-window]:not([hidden])'));
+    const label = t(detached ? 'tabs:address.focusWindow' : open ? 'tabs:address.closePanel' : 'tabs:address.openPanel');
     setEntry('browser', { hidden: !S.threadId || !pageBody.classList.contains('browser-unify'), expanded: open, label, title: label });
   }
   document.addEventListener('pleiad-browser-availability', paintBrowser);

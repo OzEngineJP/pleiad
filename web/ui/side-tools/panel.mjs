@@ -2,6 +2,7 @@ import { t } from '../../i18n.mjs';
 import { bindGitPanelShortcut, focusWorkPanelOpener, setupFilePreview } from '../../file-preview.mjs';
 import { configureIsolatedOrigin } from '../../visualize-frame.mjs';
 import { chromeControlStore as controlStore, createTabHolderStore } from '../../chrome-control.mjs';
+import { createSideWindow } from '../../side-window.mjs';
 import { setupLinkMenu } from '../../link-menu.mjs';
 import { configurePreviewConfirmation, refreshPreviewConfirmation } from '../../preview-confirm.mjs';
 import { createWindowTable } from '../../browser-windows.mjs';
@@ -16,8 +17,8 @@ import { pageCapsForHost, panelHostKey } from './panel-host.mjs';
  * The work dialog supplies its session and calls the returned dispose on close.
  */
 export function mountConversationSideTools({
-  createRoot, mountLinkStatus, request, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
-  jump, showMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => 'local',
+  createRoot, mountLinkStatus, request, panelTitle = () => document.title, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
+  jump, showMenu: openMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => 'local',
   worktrees, browserOptions = {}, gitOptions, contextOptions, previewConfirmation, onBrowserState = () => {}, onPanelChange = () => {},
 }) {
   const lifetime = new AbortController();
@@ -48,6 +49,7 @@ export function mountConversationSideTools({
   let memoryQuiet = 0;               // 会話の切り替えで閉じる間は、閉じたことを記憶へ書かない
   const rememberPanelState = state => {
     if (memoryQuiet) return;
+    if (!state && sideWindow.detached()) sideWindow.panelClosed();
     const id = state?.sessionId ?? sessionId;
     const key = panelKey(id);
     if (!key) return;
@@ -56,7 +58,12 @@ export function mountConversationSideTools({
     while (panelMemory.size > PANEL_MEMORY_SESSIONS) panelMemory.delete(panelMemory.keys().next().value);
   };
   const createTreeViews = () => createFileTreePresentation(createRoot);
-  const preview = setupFilePreview({
+  function showMenu(x, y, items, title, options) {
+    const doc = preview.element.ownerDocument;
+    if (doc && doc !== document && doc.hasFocus()) options = { ...options, container: doc.body };
+    return openMenu(x, y, items, title, options);
+  }
+  const previewOptions = {
     getContext, useFile: (file, element) => useFile(file, getContext(element)?.sessionId, element),
     canUse, onLayout, onMotion, showMenu, fileOperations: operations.files, osActions, fetchForSession,
     createPane: (actions, translate) => createFilePreviewPane(createRoot, actions, translate),
@@ -67,6 +74,18 @@ export function mountConversationSideTools({
     ensureBrowser: asyncBrowserFor,
     loadContentViews: () => import('./fileContentViews').then(({ createFileContentViews }) => createFileContentViews(createRoot)),
     onPanelState: rememberPanelState,
+  };
+  const preview = setupFilePreview(previewOptions);
+  let navigation;
+  const sideWindow = createSideWindow({
+    preview, signal, title: panelTitle,
+    resume: () => { if (currentSession()) void openBrowser(currentSession()).catch(fail); },
+    bind(doc) {
+      const remove = setupLinkMenu({ showMenu, mountStatus: mountLinkStatus, doc });
+      const message = event => browser?.unify.receivePageMessage(event);
+      doc.defaultView.addEventListener('message', message);
+      return () => { doc.defaultView?.removeEventListener('message', message); remove(); navigation?.dispose(); navigation = null; };
+    },
   });
   const removeLinkMenu = setupLinkMenu({ showMenu, mountStatus: mountLinkStatus });
   bindGitPanelShortcut(() => {
@@ -100,6 +119,7 @@ export function mountConversationSideTools({
   }
 
   function mountFor(sessionId, anchor) {
+    if (sideWindow.detached()) return;
     if (child && sessionId === child.sessionId) {
       if (anchor && child.dialog.contains(anchor)) child.opener = anchor;
       if (mountedChild === child) return;
@@ -127,7 +147,7 @@ export function mountConversationSideTools({
         operateHere: id => takeOverOnDevice(id, { fromPc: true }),
       });
       const unify = createBrowserUnify({
-        ...browserOptions.unify, operations: operations.browser, preview, currentSession,
+        ...browserOptions.unify, sideWindow, operations: operations.browser, preview, currentSession,
         workingDirectory, showMenu, notify, osActions, chrome: () => chrome,
         windows, controlStore, holderStore, deviceOperating: id => deviceOperating.has(id),
         onPageRequest: handlePageRequest, sessionWatchOwnedByConversation: true,
@@ -234,6 +254,7 @@ export function mountConversationSideTools({
   }
 
   async function toggleBrowser(sessionId, anchor) {
+    if (sideWindow.focus()) return;
     if (browser?.chrome.isOpen() && browser.chrome.sessionId === sessionId) {
       browser.chrome.close();
       return;
@@ -367,7 +388,11 @@ export function mountConversationSideTools({
   async function restorePanel(id) {
     const key = panelKey(id);
     const saved = key ? panelMemory.get(key) : null;
-    if (!saved || !id || signal.aborted) return;
+    if (!id || signal.aborted) return;
+    if (!saved) {
+      if (sideWindow.detached()) await openBrowser(id);
+      return;
+    }
     panelMemory.delete(key); panelMemory.set(key, saved);
     const generation = revision;
     if (saved.kind === 'custom') {
@@ -385,6 +410,13 @@ export function mountConversationSideTools({
 
   /** メイン画面の行き先が決まった。ブラウザーのパネルは画面ごとの開閉を保ち、開いている画面では映す会話をその場で替える */
   function browserDestinationChanged(id) {
+    if (sideWindow.detached()) {
+      if (id && browser?.chrome.isOpen() && browser.chrome.sessionId !== id) {
+        browser.unify.sessionChanged(id);
+        browser.chrome.open(null, { target: id });
+      }
+      return;
+    }
     const plan = browserDestinationMemory.change(panelKey(id), browser?.chrome.isOpen() === true);
     if (!plan.changed) return;
     revision++;
@@ -403,7 +435,7 @@ export function mountConversationSideTools({
   }
 
   return {
-    operations, onEvent, mountChild, openBrowser, toggleBrowser, openGit, openPage, handlePageRequest,
+    sideWindow, operations, onEvent, mountChild, openBrowser, toggleBrowser, openGit, openPage, handlePageRequest,
     takeOverOnDevice, openBrowserScreen, browserDestinationChanged,
     closeBrowser: () => browser?.chrome.close(),
     isGitOpen: () => Boolean(git?.isOpen()),
@@ -424,9 +456,13 @@ export function mountConversationSideTools({
     openPanel: (sessionId, spec) => {
       if (!active(sessionId)) return;
       mountFor(sessionId, spec.element);
+      if (sideWindow.detached() && spec.width) {
+        navigation ??= setupFilePreview({ ...previewOptions, localOnly: true, onPanelState: null });
+        return navigation.openPanel(spec);
+      }
       return preview.openPanel(spec);
     },
-    panelOpen: (sessionId, key) => (mountedChild?.sessionId ?? currentSession()) === sessionId && preview.panelOpen(key),
+    panelOpen: (sessionId, key) => (mountedChild?.sessionId ?? currentSession()) === sessionId && (navigation?.panelOpen(key) || preview.panelOpen(key)),
     fileMenu: preview.menu, openVisualization, defaultAppAllowed: preview.defaultAppAllowed,
     reveal: preview.reveal, openDefault: preview.openDefault,
     tabsOf: id => browser?.unify.tabsOf(id) ?? tabsBeforeOpen(id),
@@ -434,7 +470,11 @@ export function mountConversationSideTools({
     isBrowserOpen: id => Boolean(browser?.chrome.isOpen() && (!id || browser.chrome.sessionId === id)),
     browserWindowIds: windows.ids,
     refreshBrowserProfile: () => browser?.profile?.refresh(),
-    close: preview.close, layout: preview.layout, osChanged: preview.osChanged, gitChanged: () => git?.changed(),
+    close(...args) {
+      if (navigation?.panelState()) navigation.close(...args);
+      else if (!sideWindow.detached()) preview.close(...args);
+    },
+    layout: preview.layout, osChanged: preview.osChanged, gitChanged: () => git?.changed(),
     capabilitiesChanged() {
       const caps = getCapabilities(currentSession());
       configureIsolatedOrigin(caps?.browserUnify?.isolated && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
@@ -455,12 +495,16 @@ export function mountConversationSideTools({
       holderStore.clear();
     },
     sessionChanged(id) {
+      if (!id && sideWindow.detached()) return;
+      sideWindow.update();
+      if (id) queueMicrotask(() => sideWindow.restore());
       if (sessionId === id) return;
       sessionId = id;
       revision++;
       if (parentBrowser !== id) parentBrowser = null;
       memoryQuiet++;
       try {
+        navigation?.sessionChanged(id);
         preview.sessionChanged(id);
         git?.reset();
         browser?.chrome.reset();

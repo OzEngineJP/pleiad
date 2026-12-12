@@ -42,7 +42,7 @@ export function fileMenuItems(target, { osActions, canUse = true, run, defaultAp
  * 右パネルの ⋯・会話の可視化のカードが同じものを使う（挙動と文言をそろえる）
  */
 export async function copyPathText(text, relative = false) {
-  try { await navigator.clipboard.writeText(text); notify(relative ? t('files.copiedRelative') : t('files.copiedPath')); }
+  try { await (activeDocument().defaultView?.navigator ?? navigator).clipboard.writeText(text); notify(relative ? t('files.copiedRelative') : t('files.copiedPath')); }
   catch { notify(relative ? t('files.copyRelativeFailed') : t('files.copyPathFailed')); }
 }
 
@@ -111,6 +111,11 @@ function createToast() {
   box.append(text, close);
   return box;
 }
+function activeDocument() {
+  const panel = globalThis.window?.sidePanelDocument;
+  return panel?.hasFocus() ? panel : document;
+}
+
 /**
  * 短い知らせ（コピーした・開けなかった）。4 秒で消える。右端の ✕ でも消せる。
  * ポインターが載っている・フォーカスが中にある間は消さず、離れたら 4 秒を数え直す（docs/design-system.md「短い知らせ」）。
@@ -125,8 +130,9 @@ export function notify(text, action = null, { ms = TOAST_MS, onClose = null } = 
   settleToast();
   toastClose = typeof onClose === 'function' ? onClose : null;
   toastMs = Number.isFinite(ms) && ms > 0 ? ms : TOAST_MS;
-  const host = document.querySelector('dialog[open]') ?? document.body;
-  const box = document.querySelector('.file-toast') ?? createToast();
+  const doc = activeDocument();
+  const host = doc.querySelector('dialog[open]') ?? doc.body;
+  const box = doc.querySelector('.file-toast') ?? createToast();
   // 置き場所を移すと「離れた」が届かないことがあるので、載っている扱いをやめる
   if (box.parentNode !== host) { toastHover = toastFocus = false; host.append(box); }
   box.querySelector('.file-toast-text').textContent = text;

@@ -22,11 +22,11 @@ export function createMenuPresentation(createSurfaceRoot: () => SurfaceRoot,
     close,
     isOpenFor: (target: HTMLElement) => active?.opener === target,
     open(x: number, y: number, items: MenuItem[], title?: MenuTitle,
-      opts: { opener?: OverlayOpener; alignRight?: boolean; onClose?: () => void; sheet?: boolean; reveal?: HTMLElement | null; className?: string } = {}) {
+      opts: { container?: HTMLElement; opener?: OverlayOpener; alignRight?: boolean; onClose?: () => void; sheet?: boolean; reveal?: HTMLElement | null; className?: string } = {}) {
       close();
       const opener = opts.opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
       const target = typeof opener === 'function' ? opener() : opener;
-      const container = target?.closest<HTMLElement>('dialog[open]') ?? findDialog();
+      const container = opts.container ?? target?.closest<HTMLElement>('dialog[open]') ?? findDialog();
       const root = createSurfaceRoot();
       active = { root, opener, onClose: opts.onClose };
       const paint = (next: MenuItem[], heading: MenuTitle | undefined) => flushSync(() => root.render(<Menu

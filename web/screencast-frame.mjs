@@ -115,7 +115,10 @@ export function createScreencastInput({ surface, img, mountSheet, getFrame, send
     transmit({ type: 'menu', ...point }).then(result => pageMenu(event, result?.info)).catch(onError);
   });
   // 手元のクリップボードへ書く。失敗（権限・対応の無い端末）は押した人へだけ知らせる
-  const writeClipboard = text => navigator.clipboard?.writeText ? navigator.clipboard.writeText(text).then(() => true, () => false) : Promise.resolve(false);
+  const writeClipboard = text => {
+    const clipboard = (surface.ownerDocument?.defaultView?.navigator ?? navigator).clipboard;
+    return clipboard?.writeText ? clipboard.writeText(text).then(() => true, () => false) : Promise.resolve(false);
+  };
   const copyFailed = () => onError(new Error(t('browser.chromeWindow.menu.copyFailed')));
   /** 右クリックのメニュー。点の下のもの（選択・リンク・編集できるか）はページから読んだ結果で決める */
   function pageMenu(event, info) {

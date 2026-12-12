@@ -84,10 +84,15 @@ export function bindGitPanelShortcut(toggle, canOpen, signal) {
  * ファイル・可視化のクリックは Pleiad のページ（画面内のタブ。configureBrowserUnify）で開く。
  * ページの口がまだ無い間（サーバーの hostCapabilities が届く前）は右パネルで開く（HTML は原文）
  */
-export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, mountPane, mountPreviewState, mountVisualization, createFileTreePresentation, osActions = () => false, createPane = null, ensureBrowser, canMountChild, loadContentViews, fetchForSession = (_sid, path, init) => fetch(path, init), onPanelState = null }) {
+export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, mountPane, mountPreviewState, mountVisualization, createFileTreePresentation, osActions = () => false, createPane = null, ensureBrowser, canMountChild, loadContentViews, fetchForSession = (_sid, path, init) => fetch(path, init), localOnly = false, onPanelState = null }) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
-  const listen = (type, handler, capture = false) => document.addEventListener(type, handler, { signal, capture });
+  const listeners = [];
+  const listen = (type, handler, capture = false) => {
+    if (localOnly && type !== 'keydown') return;
+    listeners.push({ type, handler, capture });
+    document.addEventListener(type, handler, { signal, capture });
+  };
   let unified = null, openPage = null;
   let sessionGeneration = 0;
   const resolvedFiles = new Map();
@@ -97,7 +102,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   };
   const unifiedEnabled = sessionId => !!unified?.caps?.(sessionId)?.pages;
   // 可視化カードはページの準備より先に描くので、端末の操作の判定は先に渡す。
-  configureVisualizationTabs({ osActions });
+  if (!localOnly) configureVisualizationTabs({ osActions });
   /** Connect file links to the screen-owned page tabs. */
   function configureBrowserUnify(options) {
     sessionGeneration++;
@@ -256,9 +261,24 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   // 右の欄を置いている場所。会話の本体（body）が既定で、作業のダイアログを開いている間はそのダイアログ（mountIn）。
   // 開閉の印（file-preview-open など）と幅の変数は、置いている場所に付ける
   let host = null;
-  const hostNode = () => host ?? document.body;
+  const detached = () => Boolean(panel.ownerDocument && panel.ownerDocument !== document);
+  const hostNode = () => host ?? panel.ownerDocument?.body ?? document.body;
+  function moveTo(doc) {
+    const old = panel.ownerDocument;
+    place(panel.hidden ? 0 : 1);
+    clearMotion();
+    old.body.classList.remove('file-preview-open', 'file-preview-moving', 'file-preview-wide');
+    if (old === document) main.inert = sidebar.inert = false;
+    for (const { type, handler, capture } of listeners) {
+      if (old !== document) old.removeEventListener(type, handler, capture);
+      if (doc !== document) doc.addEventListener(type, handler, { capture, signal });
+    }
+    doc.body.append(panel);
+    doc.body.classList.toggle('file-preview-open', !panel.hidden);
+    layout();
+  }
   // 760px 以下は、メインもダイアログの中も全面に重ねる（ダイアログの一覧・会話の 3 段は 700px 以下で、CSS が持つ）
-  const narrow = () => mobile.matches;
+  const narrow = () => !detached() && mobile.matches;
   // 幅の割合の分母は、脇を除いた窓の幅。1150px 以下では脇が畳まれ、閉じた脇（web/client.mjs）も列を取らない
   const besideSidebar = () => innerWidth - (innerWidth > 1150 && !document.documentElement.classList.contains('side-closed') ? sidebar.offsetWidth : 0);
   let opener, context = {}, reference, file, source = false, abort, generation = 0, paintId = 0, percentage = 48;
@@ -270,7 +290,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     const open = !panel.hidden, expanded = hostNode().classList.contains('file-preview-wide');
     // ダイアログの中では、幅を決める前に開閉を知らせる。一覧の畳み方（web/work-side.mjs）がここで決まり、その列の幅で欄の幅を測る
     host?.dispatchEvent(new CustomEvent('file-preview:layout', { detail:{ open } }));
-    if (!host) { main.inert = open && (narrow() || expanded); sidebar.inert = open && narrow(); }
+    if (!host && !detached()) { main.inert = open && (narrow() || expanded); sidebar.inert = open && narrow(); }
     panel.setAttribute('role', narrow() ? 'dialog' : 'complementary');
     if (narrow()) panel.setAttribute('aria-modal', 'true'); else panel.removeAttribute('aria-modal');
     mountedPane.updateSize({ expanded, narrow: narrow() });
@@ -280,7 +300,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     // 幅を決めた自前の中身（目次と検索。web/conversation-toc.mjs）は、その幅に固定して境界のつまみを出さない
     const pixels = host ? modalPaneWidth(innerWidth, host.classList.contains('list-folded'), { percentage, fixed:custom?.width ?? 0 })
       : custom?.width ? Math.min(available - 360, custom.width) : Math.min(available - 360, Math.max(300, available * percentage / 100));
-    setShownOnChange(handle, !(Boolean(custom?.width) || Boolean(host)), { kind: 'fast' });   // ダイアログの中は幅が変わるとダイアログの縁も動くので、つまみは出さない
+    setShownOnChange(handle, !detached() && !(Boolean(custom?.width) || Boolean(host)), { kind: 'fast' });   // ダイアログの中は幅が変わるとダイアログの縁も動くので、つまみは出さない
     hostNode().style.setProperty('--file-preview-width', `${host ? Math.round(pixels) : Math.max(300, pixels)}px`);
     handle.setAttribute('aria-valuenow', String(Math.round(percentage)));
     onLayout?.();
@@ -292,7 +312,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   let quiet = false;
   let wasMoving = false;   // 動いていたか。止まった瞬間を見つけて、列の幅に反応して止めていた処理へ知らせる（web/panel-moving.mjs）
   const shown = createSpring(0, { preset:'smooth', epsilon:0.002, onUpdate:() => paintMotion(), onFail:() => failMotion() });
-  const motionOn = () => !reducedMotion() && typeof requestAnimationFrame === 'function' && !hostNode().classList.contains('file-preview-wide');
+  const motionOn = () => !detached() && !reducedMotion() && typeof requestAnimationFrame === 'function' && !hostNode().classList.contains('file-preview-wide');
   const place = value => { quiet = true; shown.set(value); quiet = false; };
   function clearMotion() {
     hostNode().style.removeProperty('--file-preview-shown');
@@ -569,7 +589,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     clearCurrent();
     if (element) element.setAttribute('aria-expanded', 'true');
     // パネルの中（ブラウザーのタブの列）から切り替えたときは、押したタブのフォーカスを奪わない
-    layout(); if (!panel.contains(document.activeElement)) panel.focus({ preventScroll:true });
+    layout(); if (!panel.contains(panel.ownerDocument?.activeElement ?? document.activeElement)) panel.focus({ preventScroll:true });
     if (key === 'chrome-window' && !wasShown) {
       if (motionOn()) { if (!resume) place(0); shown.to(1); paintMotion(); }
       else { place(1); paintMotion(); }
@@ -778,7 +798,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       return;
     }
     if (action === 'copyTitle') {
-      try { await navigator.clipboard.writeText(viz.title ?? target.title ?? ''); notify(t('timeline.code.copied')); }
+      try { await panel.ownerDocument.defaultView.navigator.clipboard.writeText(viz.title ?? target.title ?? ''); notify(t('timeline.code.copied')); }
       catch { notify(t('timeline.code.copyFailed')); }
       return;
     }
@@ -909,7 +929,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   listen('keydown', event => {
     if (panel.hidden || isComposingKey(event) || event.defaultPrevented) return;
     // 開いているダイアログが、この欄を載せているダイアログだけなら受ける（Esc は 1 段ずつ。欄 → ダイアログ）
-    if ([...document.querySelectorAll('dialog[open]')].some(dialog => dialog !== host)) return;
+    if (event.currentTarget !== panel.ownerDocument || [...document.querySelectorAll('dialog[open]')].some(dialog => dialog !== host)) return;
     if (event.key === 'Escape') { event.preventDefault(); closedByEscape = true; setTimeout(() => { closedByEscape = false; }, 0); close(); }
     if (event.key === 'Tab' && narrow()) {
       const nodes = [...panel.querySelectorAll('button,a,input,[tabindex="0"]')].filter(e => e.getClientRects().length && !e.disabled), first = nodes[0], last = nodes.at(-1);
@@ -922,9 +942,9 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   }));
   handle.onkeydown = event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); percentage = Math.max(30,Math.min(65,percentage + (event.key === 'ArrowLeft' ? 2 : -2))); layout(); } };
   addEventListener('resize', layout, { signal });
-  const observer = new MutationObserver(() => { if (!panel.hidden && document.body.classList.contains('settings')) close(false); });
+  const observer = new MutationObserver(() => { if (!detached() && !panel.hidden && document.body.classList.contains('settings')) close(false); });
   observer.observe(document.body,{attributes:true,attributeFilter:['class']});
-  return { close, layout, mount, unmount, mounted: () => host, openPanel, updatePanel, panelOpen: key => !panel.hidden && custom?.key === key,
+  return { element: panel, moveTo, detached, close, layout, mount, unmount, mounted: () => host, openPanel, updatePanel, panelOpen: key => !panel.hidden && custom?.key === key,
     /** 会話ごとのパネルの記憶へ渡す、今出ている中身の印（中身そのものではない） */
     panelState: () => panel.hidden ? null : custom
       ? { kind: 'custom', key: custom.key, sessionId: context.sessionId ?? null }
@@ -933,7 +953,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       if (signal.aborted) return;
       lifetime.abort();
       observer.disconnect();
-      configureBrowserUnify(null);
+      if (!localOnly) configureBrowserUnify(null);
       if (!panel.hidden) close(false);
       if (host) unmount();
       finishLeave();
