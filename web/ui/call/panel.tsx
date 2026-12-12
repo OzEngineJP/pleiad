@@ -122,7 +122,7 @@ function Row({ face, name, sub, wait, children }: {
 /** 選べる bot の 1 行（通話中なら外す、使えないなら理由の 1 行と押せない追加） */
 function BotChoice({ view, dispatch, bot }: { view: View; dispatch: Dispatch; bot: NonNullable<View['botChoices']>[number] }) {
   const joined = view.bots.some(item => item.botId === bot.botId);
-  const sub = joined ? t('channels:call.v2.bot.inCall') : bot.available ? undefined : botReason(bot.reason);
+  const sub = !bot.available ? botReason(bot.reason) : joined ? t('channels:call.v2.bot.inCall') : undefined;
   return <Row face={<BotAv name={bot.name} />} name={bot.name} sub={sub}>
     {joined
       ? <Button className="cv-pill cv-sm" onClick={() => send(dispatch, 'botRemove', bot.botId)}>{t('channels:call.v2.bot.remove')}</Button>
