@@ -96,6 +96,48 @@ final class ShellBridgeTests: XCTestCase {
         XCTAssertTrue(s.contains("\"platform\":\"ios\""), s)
     }
 
+    // ポートが変わる読み直しでは、保存していた会話を open/host で渡し、なければページの場所を引き継ぐ
+    func testHostPageUrlKeepsTheOpenConversation() {
+        let base = "http://127.0.0.1:52000/?token=t"
+        let other = URL(string: "http://127.0.0.1:51234/?token=t#pleiad/chats/s9")
+        XCTAssertEqual(ShellBridge.hostPageUrl(base, current: other, open: ShellBridge.HostOpenTarget(sessionId: "s1"))?.absoluteString,
+                       base + "&open=s1")
+        XCTAssertEqual(ShellBridge.hostPageUrl(base, current: nil, open: ShellBridge.HostOpenTarget(sessionId: "s1", hostId: "h1"))?.absoluteString,
+                       base + "&open=s1&host=h1")
+        XCTAssertEqual(ShellBridge.hostPageUrl(base, current: nil, open: ShellBridge.HostOpenTarget(sessionId: "s1", hostId: "local"))?.absoluteString,
+                       base + "&open=s1")
+        XCTAssertEqual(ShellBridge.hostPageUrl(base, current: URL(string: "http://127.0.0.1:51234/?token=t#pleiad/chats/s1"))?.absoluteString,
+                       base + "#pleiad/chats/s1")
+        XCTAssertEqual(ShellBridge.hostPageUrl(base, current: URL(string: "http://127.0.0.1:51234/?token=t#pleiad/channels/channel/c%2F1"))?.absoluteString,
+                       base + "#pleiad/channels/channel/c%2F1")
+        XCTAssertEqual(ShellBridge.hostPageUrl(base, current: URL(string: "http://127.0.0.1:51234/?token=t#other"))?.absoluteString, base)
+        XCTAssertEqual(ShellBridge.hostPageUrl(base, current: nil)?.absoluteString, base)
+    }
+
+    func testSavedOpenTargetReadsThePagesSavedValue() {
+        XCTAssertEqual(ShellBridge.savedOpenTarget(probe(view: "{\"sessionId\":\"s1\",\"hostId\":\"h1\"}", current: nil)),
+                       ShellBridge.HostOpenTarget(sessionId: "s1", hostId: "h1"))
+        XCTAssertEqual(ShellBridge.savedOpenTarget(probe(view: "{\"sessionId\":\"s1\"}", current: nil)),
+                       ShellBridge.HostOpenTarget(sessionId: "s1"))
+        XCTAssertEqual(ShellBridge.savedOpenTarget(probe(view: nil, current: "old")),
+                       ShellBridge.HostOpenTarget(sessionId: "old"))
+        XCTAssertEqual(ShellBridge.savedOpenTarget(probe(view: "not json", current: "old")),
+                       ShellBridge.HostOpenTarget(sessionId: "old"))
+        XCTAssertEqual(ShellBridge.savedOpenTarget(probe(view: "{}", current: "old")),
+                       ShellBridge.HostOpenTarget(sessionId: "old"))
+        XCTAssertNil(ShellBridge.savedOpenTarget(probe(view: "{\"channelId\":\"c1\",\"threadId\":\"t1\"}", current: "old")))
+        XCTAssertNil(ShellBridge.savedOpenTarget(probe(view: "{\"botId\":\"b1\"}", current: "old")))
+        XCTAssertNil(ShellBridge.savedOpenTarget(probe(view: "{\"routineId\":\"r1\"}", current: "old")))
+        XCTAssertNil(ShellBridge.savedOpenTarget(nil))
+        XCTAssertNil(ShellBridge.savedOpenTarget("{}"))
+        XCTAssertNil(ShellBridge.savedOpenTarget("not json"))
+    }
+
+    private func probe(view: String?, current: String?) -> String {
+        let object: [String: String] = ["view": view ?? "", "current": current ?? ""]
+        return String(data: try! JSONSerialization.data(withJSONObject: object), encoding: .utf8)!
+    }
+
     func testStatusListenersCanStop() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ply-shell-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }

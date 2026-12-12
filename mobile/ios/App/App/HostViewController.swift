@@ -5,6 +5,19 @@ import PleiadRemote
 final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, UIDocumentPickerDelegate {
     private static let bridgeName = "plyRemoteBridge"
     private static let worker = DispatchQueue(label: "pleiad-host")
+    /// ページが保存している場所（pleiad-view / pleiad-current）の生の値を読む。会話かどうかは ShellBridge が決める。
+    private static let savedOpenScript = """
+        (() => {
+          try {
+            return JSON.stringify({
+              view: localStorage.getItem('pleiad-view') || '',
+              current: localStorage.getItem('pleiad-current') || ''
+            });
+          } catch (_) {
+            return null;
+          }
+        })()
+        """
     private static let darkPaper = UIColor(red: 0x1b / 255.0, green: 0x1c / 255.0, blue: 0x23 / 255.0, alpha: 1)
 
     let hostId: String
@@ -202,8 +215,8 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
         web = w
         load(px)
     }
-    private func load(_ px: DeviceProxy) {
-        guard let w = web, let url = URL(string: px.url) else { return }
+    private func load(_ px: DeviceProxy, open: ShellBridge.HostOpenTarget? = nil) {
+        guard let w = web, let url = ShellBridge.hostPageUrl(px.url, current: w.url, open: open) else { return }
         errorPanel?.removeFromSuperview()
         errorPanel = nil
         origin = "http://127.0.0.1:\(px.port)"
@@ -215,6 +228,21 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
             ucc.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         w.load(URLRequest(url: url))
+    }
+
+    private func readSavedOpenTarget(_ w: WKWebView, completion: @escaping (ShellBridge.HostOpenTarget?) -> Void) {
+        w.evaluateJavaScript(HostViewController.savedOpenScript) { value, _ in
+            completion(ShellBridge.savedOpenTarget(value as? String))
+        }
+    }
+
+    /// ポートが変わる読み直しでは、古いオリジンのページが保存していた会話を新しい URL の既存の open/host に移す。
+    private func reloadKeepingPlace(_ px: DeviceProxy) {
+        guard let w = web else { return load(px) }
+        readSavedOpenTarget(w) { [weak self] target in
+            guard let self, !self.left, self.proxy.map({ $0 === px }) == true else { return }
+            self.load(px, open: target)
+        }
     }
 
     private func remoteScript() -> String? {
@@ -268,7 +296,7 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
             let moved = device.resumeForeground()
             DispatchQueue.main.async {
                 guard let self, !self.left, let px = self.proxy, !px.closed else { return }
-                if moved.contains(id) { self.load(px) }
+                if moved.contains(id) { self.reloadKeepingPlace(px) }
                 let st = px.link.state
                 if st == "offline" || st == "host-offline" { px.retryNow() }
                 self.web?.evaluateJavaScript("window.dispatchEvent(new Event('plyremote:start'))")
