@@ -246,7 +246,6 @@ function PresentFigure({ event }: { event: PresentEvent }) {
 function remeasure(host: HTMLElement, rest: HTMLElement, fold: Fold) {
   // 開いている間・開閉の動きの途中（高さが途中の値）は測らない
   if (fold.isOpen() || !rest.isConnected || !rest.clientHeight || rest.getAnimations().length) return;
-  host.classList.remove('fold-fit');
   // 本文の中の画像を開いた高さも含めた中身全体が、畳みの上限に収まるかで決める
   const { opened, closed, limit } = refFoldMeasure(rest);
   host.classList.toggle('fold-fit', !(opened > limit + 1));
