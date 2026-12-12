@@ -1,13 +1,48 @@
 import { registry } from '../../../core/ops/index.mjs';
 import { mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { askPermission, remoteAgentPort, steerNotice, claudeAccounts, claudeAccountConnectors, restoreTurn } from '../../../core/server.mjs';
+import { ports, start } from './ports.mjs';
 import { setSessionData } from '../../../core/store.mjs';
 import { remoteOwnerId } from '../../../core/remote/agent-protocol.mjs';
 
+const ready = start();
+let release, entered;
 let card, answer, relay, updated;
 async function run({ action, sessionId }) {
+  const { askPermission, remoteAgentPort, steerNotice, claudeAccounts, claudeAccountConnectors, restoreTurn } = await ready;
   switch (action) {
+    case 'remoteChild': {
+      const author = { kind: 'human' };
+      const { id: channelId } = await ports.channels.create({ name: 'remote' }, author);
+      const { id: threadId } = await ports.channels.post({ channelId, text: 'fixture' }, author);
+      await ports.channels.threads.update(channelId, threadId, { sessions: { owl: sessionId } });
+      const taskId = 'ply-task-' + crypto.randomUUID();
+      await ports.tasks().adopt({ taskId, parentSessionId: sessionId, title: 'remote', status: 'running',
+        host: { hostId: 'pc-b', name: 'PC B' } }, 'ja');
+      return { channelId, threadId, taskId };
+    }
+    case 'stopped': return ports.stopped;
+    case 'holdDelete': {
+      entered = Promise.withResolvers();
+      release = Promise.withResolvers();
+      const invoke = registry.invoke;
+      registry.invoke = async (...args) => {
+        if (args[1] === 'sessions.delete') {
+          registry.invoke = invoke;
+          entered.resolve();
+          await release.promise;
+        }
+        return invoke(...args);
+      };
+      return true;
+    }
+    case 'duringDelete': await entered.promise; return ports.lock();
+    case 'release': release.resolve(); return true;
+    case 'lock': return ports.lock();
+    case 'handoff': return Boolean(ports.handoffs.ask(sessionId, { reason: 'login', message: 'login' }));
+    case 'current': return ports.handoffs.current(sessionId);
+    case 'receive': return ports.cards.open({ ...relay.payload, sessionId, hostId: 'other', hostName: 'Other',
+      relayId: 'fixture', taskId: relay.taskId });
     case 'restore': {
       const get = mock.method(claudeAccounts, 'get');
       const read = mock.method(claudeAccountConnectors.settings, 'read');

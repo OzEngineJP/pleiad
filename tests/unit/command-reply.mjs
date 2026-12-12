@@ -14,6 +14,14 @@ export default async function (t) {
     await run('throw');
     await assert.rejects(client.cmd('listSessions', {}, { ms: 5000 }), { code: 'FIXTURE', message: 'fixture failure' });
     t.ok('操作が例外を返した後も一覧を再取得できる', Array.isArray(await client.cmd('listSessions')));
+    const { sessionId } = await client.cmd('newSession', { backend: 'fake', cwd: process.cwd() });
+    await run('holdDelete');
+    const deletion = client.cmd('deleteSession', { sessionId });
+    try {
+      t.ok('会話を削除中は更新を開始できない', await run('duringDelete') === false);
+    } finally { await run('release'); }
+    await deletion;
+    t.ok('削除が終われば更新を開始できる', await run('lock') === true);
   });
   const original = { setTimeout, clearTimeout };
   try {

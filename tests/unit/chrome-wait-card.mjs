@@ -2,6 +2,7 @@ import { createHistoryApprovals } from '../../web/history-approvals.mjs';
 import { createHistoryApprovalCards } from '../../web/history-approval-cards.mjs';
 import { flushSync, historyBodies, withReactHistory } from '../lib/history-react.mjs';
 import { chromeSettledLine, waitedMinutes, waitState } from '../../web/chrome-wait-card.mjs';
+import { t } from '../../web/i18n.mjs';
 import { chromeWaitView } from '../lib/legacy-chrome-wait-card.mjs';
 
 export const name = 'chrome-wait-card';
@@ -13,21 +14,7 @@ const el = (tag, cls = null, value = '') => {
     append(...children) { this.children.push(...children); }, replaceChildren(...children) { this.children = children; },
     setAttribute(k, v) { attrs[k] = v; }, getAttribute(k) { return attrs[k] ?? null; }, removeAttribute(k) { delete attrs[k]; } };
 };
-const words = {
-  'chat.chromeWait.skip': 'Chrome を使わずに続けてもらう', 'chat.chromeWait.skipSending': '伝えています…', 'chat.chromeWait.skipFailed': '伝えられませんでした · {{error}}',
-  'chat.chromeWait.waited': '待って {{minutes}} 分', 'chat.chromeWait.waitedNow': '待っています', 'chat.chromeWait.join': ' · ',
-  'chat.chromeWait.setup.lead': '{{host}} の Chrome で、リモート デバッグをオンにしてください',
-  'chat.chromeWait.setup.step1': '{{host}} の Chrome のアドレス欄で {{address}} を開く',
-  'chat.chromeWait.setup.step2': '「Allow remote debugging」をオンにする', 'chat.chromeWait.setup.auto': 'オンになると自動で進みます',
-  'chat.chromeWait.permission.lead': '{{host}} の画面に Chrome の確認が出ています。「許可する」を押してください',
-  'chat.chromeWait.denied.lead': '{{host}} の Chrome で接続が断られました', 'chat.chromeWait.denied.note': 'つなぐなら、{{host}} の Pleiad のカードで「もう一度」を押してください',
-  'chat.chromeWait.asked.lead': '{{host}} の Chrome で操作してください（{{reason}}）', 'chat.chromeWait.operating.lead': '{{host}} で操作しています',
-  'chat.chromeWait.offline': '{{host}} がオフラインです',
-  'chat.chromeWait.done.connected': '{{host}} の Chrome につながりました', 'chat.chromeWait.done.resumed': '{{host}} での操作が済みました',
-  'chat.chromeWait.done.skipped': 'Chrome を使わずに続けてもらいました', 'chat.chromeWait.done.declined': '{{host}} で断りました', 'chat.chromeWait.done.aborted': '子が待つのをやめました',
-  'chat.browserHandoff.reason.login': 'ログイン', 'chat.browserHandoff.reason.other': 'その他',
-};
-const t = (key, vars = {}) => (words[key] ?? key).replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? '');
+
 // 依頼の文は renderMarkdown の HTML を innerHTML に入れる（偽の el は DOM を持たないので、タグを除いた字で読む）
 const flat = node => (typeof node === 'string' ? node : [node.textContent, node.innerHTML?.replace(/<[^>]+>/g, '') ?? '', ...(node.children ?? []).map(flat)].join(''));
 const bodyText = view => view.body.children.map(flat).join('\n');
@@ -103,9 +90,10 @@ export default async function (t_) {
   t_.ok('決着した後は触らない', lead(v) === 'MSI の Chrome で接続が断られました' && v.skip.disabled === true);
 
   // 決着の 1 行
+  const connected = t('chat.chromeWait.done.connected', { host: 'MSI' });
   const line = a => chromeSettledLine(t, { host: 'MSI', ...a });
   t_.ok('決着の 1 行: つながった / 操作が済んだ / Chrome を使わずに続けた / 断った / 子がやめた',
-    line({ by: 'host', allow: true, reason: 'connect' }) === 'MSI の Chrome につながりました' && line({ by: 'host', allow: true, reason: 'login' }) === 'MSI での操作が済みました'
+    line({ by: 'host', allow: true, reason: 'connect' }) === connected && line({ by: 'host', allow: true, reason: 'login' }) === t('chat.chromeWait.done.resumed', { host: 'MSI' })
     && line({ by: 'device', allow: false }) === 'Chrome を使わずに続けてもらいました' && line({ by: 'host', allow: false }) === 'MSI で断りました' && line({ by: 'abort', allow: false }) === '子が待つのをやめました');
 
   // 枠の配線: 決着したら本文を外して ◇ の 1 行だけに縮む（本文が残ると、つながった後も古い案内が読める）
@@ -122,7 +110,7 @@ export default async function (t_) {
     const before = row.textContent;
     flushSync(() => approvals.open.fold(ev.id, { by: 'host', allow: true }));
     t_.ok('接続後は設定の案内と操作を消し、結果と時刻だけを残す',
-      before.includes('chrome://') && row.querySelector('.card-kind')?.textContent === line({ by: 'host', allow: true, reason: 'connect' }) + ' · 14:13'
+      before.includes('chrome://') && row.querySelector('.card-kind')?.textContent === connected + ' · 14:13'
       && !row.textContent.includes('chrome://') && !row.querySelector('button'), row.textContent);
   })();
 }

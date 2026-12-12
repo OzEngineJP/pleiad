@@ -30,12 +30,22 @@ export default async function (t) {
     const T0 = Math.floor(Date.now() / MIN) * MIN + 30_000;     // 分の途中（30 秒）から始める
     const setClock = (ms) => fs.writeFile(clockFile, String(ms));
     await setClock(T0);
+    const residentLog = path.join(tmp, 'resident.ndjson');
+    const resident = count => until(async () => {
+      const lines = await fs.readFile(residentLog, 'utf8').catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+        return '';
+      });
+      const state = lines && JSON.parse(lines.trim().split('\n').at(-1));
+      return state.routines === count && state;
+    }, { label: `常駐通知の有効なルーティンが ${count} 件` });
     const env = {
+      FAKE_RESIDENT_LOG: residentLog,
       PLEIAD_BACKENDS: 'fake', TEST_ROUTINES_CLOCK: clockFile,
       NODE_OPTIONS: `--loader="${pathToFileURL(path.join(ROOT, 'tests/lib/routines-clock-loader.mjs')).href}"`,
     };
     const boot = async () => {
-      const server = await startServer({ env, dataDir, timeoutMs: 60_000 });
+      const server = await startServer({ env, dataDir, entry: path.join(ROOT, 'tests/lib/parent-port-server.mjs'), timeoutMs: 60_000 });
       const c = await open({ port: server.port, token: server.token });
       servers.push(server); clients.push(c);
       return { server, c, call: (op, args) => c.cmd('invoke', { op, args }) };
@@ -50,8 +60,11 @@ export default async function (t) {
     const settled = async (root, state = 'done') => until(async () => { const p = (await roots()).find((x) => x.id === root.id); return p?.state === state ? p : null; }, { label: `根の投稿が ${state}` });
 
     // ---- 毎分のルーティン（名前は fake の台本。echo: で始めると、実行の本文がそのまま返事になる）
+    await resident(0);
     const every = await call('routines.create', { name: 'echo:毎分', botId: owl.id, channelId: ops.id, prompt: '集計して', trigger: { kind: 'cron', expr: '* * * * *' } });
     t.ok('作ると次の実行は次の分の頭（nextAt）・routinesChanged が全接続に届く', every.nextAt === T0 + 30_000 && c.events.some((e) => e.type === 'routinesChanged' && e.routine?.id === every.id && e.routine.nextAt === every.nextAt && !e.sessionId), JSON.stringify(every));
+    const active = await resident(1);
+    t.ok('リモートが無効でも最初のルーティンの有効化をデスクトップへ届ける', active.remote === false);
     await sleep(300);
     t.ok('時計が進むまでは動かない', (await roots()).length === 0);
 
@@ -82,11 +95,13 @@ export default async function (t) {
 
     // ---- 一時停止と再開
     await call('routines.pause', { routineId: every.id });
+    await resident(0);
     await setClock(T0 + 5 * MIN);
     await sleep(400);
     t.ok('一時停止中は時計が進んでも動かない（nextAt は null）', (await roots(every.id)).length === 2 && (await call('routines.get', { routineId: every.id })).nextAt === null);
     await setClock(T0 + 6 * MIN);
     const resumeAsk = await call('routines.resume', { routineId: every.id });
+    await resident(1);
     t.ok('再開（人は承認なし）。止めていた間の分は走らせず、再開した時刻から数え直す（次は次の分）', resumeAsk.paused === false && resumeAsk.nextAt === T0 + 6 * MIN + 30_000 && (await roots(every.id)).length === 2, JSON.stringify(resumeAsk));
 
     // ---- 取りこぼし: Pleiad が止まっていた間の分は、起動時に最新の 1 回だけ

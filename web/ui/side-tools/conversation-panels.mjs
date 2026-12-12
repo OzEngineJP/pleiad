@@ -270,14 +270,7 @@ export function createConversationPanels(dependencies) {
 
   /** worktree を作り、次のターンの作業場所に予約する（下書きなら作業場所をそれにする） */
   function startWorktree() {
-    // 下書き（会話がまだ無い）の作業場所がほかのホストのフォルダーなら、そのホストで分ける（chat-attachments の applyCwd が cwdHost を添える）。
-    // 手元のフォルダーなら今までどおり手元（会話があれば、会話のホストへ送る）
-    const draftHost = !state.current && state.draft?.cwd && state.draft.cwd === state.cwd ? state.draft.cwdHost ?? 'local' : 'local';
-    return panels.startWorktree({
-      sessionId: state.current, cwd: state.cwd, hostId: draftHost, draft: state.draft, currentDraft: () => state.draft,
-      reserve: reserveSettings, applyDirectory: applyCwd, refresh: refreshWorktree,
-      setError: error => { $('settingsError').textContent = error ? t('worktree.splitFailed', { error: error.message }) : ''; },
-    });
+    return splitConversationWorktree({ state, panels, reserveSettings, applyCwd, refreshWorktree, $ });
   }
 
   /** 元の場所へ戻す（次のターンから）。origin を言わなければ、今の worktree の元 */
@@ -551,4 +544,15 @@ export function createConversationPanels(dependencies) {
     contextEvent, bindBrowserEntries, bindImageLightbox, bindConversationContext, reconnectPanels,
     bindBrowserToggle
   };
+}
+
+export function splitConversationWorktree({ state, panels, reserveSettings, applyCwd, refreshWorktree, $ }) {
+  // 下書き（会話がまだ無い）の作業場所がほかのホストのフォルダーなら、そのホストで分ける（chat-attachments の applyCwd が cwdHost を添える）。
+  // 手元のフォルダーなら今までどおり手元（会話があれば、会話のホストへ送る）
+  const draftHost = !state.current && state.draft?.cwd && state.draft.cwd === state.cwd ? state.draft.cwdHost ?? 'local' : 'local';
+  return panels.startWorktree({
+    sessionId: state.current, cwd: state.cwd, hostId: draftHost, draft: state.draft, currentDraft: () => state.draft,
+    reserve: reserveSettings, applyDirectory: applyCwd, refresh: refreshWorktree,
+    setError: error => { $('settingsError').textContent = error ? t('worktree.splitFailed', { error: error.message }) : ''; },
+  });
 }

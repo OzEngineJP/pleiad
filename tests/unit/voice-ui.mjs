@@ -527,11 +527,12 @@ async function testCallScreen(t) {
   const { window } = new JSDOM('<main><header></header><section></section><footer></footer><iframe></iframe></main>', { url: 'https://host.example/' });
   const { document, MutationObserver, location } = window;
   let reduced = false;
+  const frames = [];
   const globals = {
     window, document, location, MutationObserver, AudioContext: class {}, AudioWorkletNode: class {},
     addEventListener: window.addEventListener.bind(window), removeEventListener: window.removeEventListener.bind(window),
     navigator: { mediaDevices: { getUserMedia() {} }, serviceWorker: new window.EventTarget() },
-    requestAnimationFrame: () => 1, cancelAnimationFrame() {}, matchMedia: () => ({ matches: reduced }),
+    requestAnimationFrame: fn => frames.push(fn), cancelAnimationFrame() {}, matchMedia: () => ({ matches: reduced }),
   };
   const restore = keepProps(globalThis, Object.keys(globals));
   let slot;
@@ -551,6 +552,8 @@ async function testCallScreen(t) {
     let emit;
     const engine = {
       subscribe(fn) { emit = fn; },
+      levels: () => ({ mic: 0, out: 0 }),
+      position: () => null,
       start() { this.active = true; this.state = 'starting'; this.startedAt = 0; emit({ type: 'state' }); return true; },
       end() { this.active = false; this.state = 'off'; emit({ type: 'ended' }); },
     };
@@ -590,6 +593,8 @@ async function testCallScreen(t) {
     const timing = value => value.replace('var(--dur)', duration);
     t.ok('通知は 240ms で畳む', timing(css('.vc-notew').transition).includes('grid-template-rows 240ms'));
     notice('stt');
+    for (const draw of frames.splice(0)) draw(window.performance.now());
+    t.ok('初回の聞き取り失敗は次の描画で文言を出す', find('.vc-ghost').textContent.includes(tr('voice.note.stt')));
     t.ok('聞き取り失敗の行は 240ms で現れる', timing(css('.vc-ghost').animation).includes('240ms'));
     engine.state = 'hearing';
     emit({ type: 'state' });
