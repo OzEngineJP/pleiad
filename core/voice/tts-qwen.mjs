@@ -1,10 +1,9 @@
 // speech.cpp v0.17.0 の worker をホストごとに 1 個共有する。
-import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { promisify } from 'node:util';
+import { run, spawnChild } from '../process.mjs';
 import { ensureModelFiles, removeCorruptModelFiles } from './model-download.mjs';
 import { createLeadingSilenceTrimmer } from './pcm.mjs';
 import { STT_IDLE_MS } from './stt-model.mjs';
@@ -17,7 +16,6 @@ const PREPARE_MS = 120_000; // ドライバー更新などでシェーダーを�
 const STALL_MS = 30_000; // 通常は最初の音まで最長約 3.4 秒。長文でも音が届く間は続ける。
 const EXIT_MS = 3000; // 入力を閉じて GPU を解放する猶予。更新を無期限に待たせない。
 const LOW_MEMORY = 3 * 1024 ** 3; // Windows の実測増分 2419 MiB に余裕を見た目安。選択は妨げない。
-const run = promisify(execFile);
 
 function failure(code) {
   return Object.assign(new Error('Qwen TTS: ' + code), { code });
@@ -33,7 +31,10 @@ function childOptions() {
 }
 
 async function enumerate(executable) {
-  const { stdout } = await run(executable, ['devices', '--json'], { ...childOptions(), timeout: PROBE_MS });
+  const { stdout, exitCode, truncated } = await run(executable, ['devices', '--json'], {
+    ...childOptions(), timeoutMs: PROBE_MS, maxOutputChars: 1024 * 1024, detached: false,
+  });
+  if (exitCode !== 0 || truncated) throw failure('probe');
   return JSON.parse(stdout).devices;
 }
 
@@ -193,7 +194,7 @@ function connect(child, device, { prepareMs, stallMs, exitMs }, onFailure) {
 // 発話ごとの自動起動はしない。設定の解除・ホスト終了では stop を待つ。
 export function createQwenTts({
   dataDir, executable, platform = process.platform, arch = process.arch,
-  devices = enumerate, spawnWorker = spawn, files = QWEN_FILES, fetch = globalThis.fetch,
+  devices = enumerate, spawnWorker = spawnChild, files = QWEN_FILES, fetch = globalThis.fetch,
   license = new URL('../../LICENSE', import.meta.url), stallMs, downloadStallMs,
   prepareMs = PREPARE_MS, exitMs = EXIT_MS, idleMs = STT_IDLE_MS,
 }) {
