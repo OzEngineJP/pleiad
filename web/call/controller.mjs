@@ -46,13 +46,16 @@ export function createCallController(host, deps = {}) {
   let active = null;
   let disposed = false;
 
-  function connect(hostId) {
+  function connect(requestedId) {
     if (disposed) fail('CALL_ENDED');
-    if (hosts.has(hostId)) return hosts.get(hostId);
-    const link = host.hostConnections.hostConnection(hostId);
+    const link = host.hostConnections.hostConnection(requestedId);
     if (!link) fail('CALL_NEEDS_CONNECTION');
-    const h = { hostId, link, epoch: 0 };
-    hosts.set(hostId, h);
+    if (hosts.has(link)) return hosts.get(link);
+    // 通知のホスト ID と local が同じ接続を指すときは購読も音声経路も共有する。
+    const local = link === host.hostConnections.hostConnection('local');
+    const hostId = local ? 'local' : requestedId;
+    const h = { hostId, link, local, epoch: 0 };
+    hosts.set(link, h);
     const listen = () => link.subscribe(frame => {
       if (h.offline || frame?.event?.type !== 'call') return;
       const parsed = CallEvent.safeParse(frame);
@@ -107,7 +110,7 @@ export function createCallController(host, deps = {}) {
     h.info = info;
     if (active?.engine && active.host === h && h.instance !== info.hostInstance) void active.engine.leave();
     h.instance = info.hostInstance;
-    deps.onRooms?.(hostId, info);
+    deps.onRooms?.(h.hostId, info);
     return info;
   }
 
@@ -119,7 +122,7 @@ export function createCallController(host, deps = {}) {
   function syncAudio(s, snap) {
     const mic = { track: snap.local.audio, muted: !snap.media.audio };
     if (!s.voice && !s.host.offline) {
-      const local = s.host.hostId === 'local';
+      const { local } = s.host;
       const link = local ? host.voice?.callLink?.() : null;
       const createLink = local ? null : s.host.link.createVoiceLink?.bind(s.host.link);
       if (link?.token || createLink) {
@@ -360,7 +363,7 @@ export function createCallController(host, deps = {}) {
     const args = { ...s.ref, requestId };
     switch (action) {
       case 'cancel':
-        if (h.hostId !== value.hostId) fail('INVALID');
+        if (h.link !== host.hostConnections.hostConnection(value.hostId)) fail('INVALID');
         return request(h, 'call.cancel', { ...args, ringId: value.ringId });
       case 'retry':
       case 'invite': return request(h, 'call.invite', { ...args, uid: value });

@@ -86,7 +86,8 @@ function world({ turn = false } = {}) {
       if (h) return h(args);
       return {};
     },
-    subscribe(fn) { link.listener = fn; return () => { link.listener = null; }; },
+    subscriptions: 0,
+    subscribe(fn) { link.subscriptions++; link.listener = fn; return () => { link.listener = null; }; },
     listener: null,
   };
   const gum = [];
@@ -127,6 +128,7 @@ async function controllerTests(t) {
   const { room, callId, hostInstance, renewMs } = responses['call.join'];
   const { ringId } = responses['call.pending'].rings[0];
   const hostId = 'local';
+  const localHostId = 'host-self';
   const local = world(), other = world();
   for (const w of [local, other]) {
     for (const [op, reply] of Object.entries(responses)) w.handlers.set(op, () => reply);
@@ -137,7 +139,7 @@ async function controllerTests(t) {
     type: 'offer', sdp: fixtures.requests['call.signal'].sdp,
   });
   const c = createCallController({
-    hostConnections: { hostConnection: id => id === hostId ? local.link : other.link },
+    hostConnections: { hostConnection: id => id === hostId || id === localHostId ? local.link : other.link },
     voice: { callLink: () => ({ token: 'fake' }) },
   }, {
     media: local.media,
@@ -162,7 +164,11 @@ async function controllerTests(t) {
     type: 'call', sessionId: null, version: 2, room, callId, hostInstance, ...data,
   } });
   await c.refresh('other');
-  const accepted = await act('accept', { hostId, ringId });
+  const accepted = await act('accept', { hostId: localHostId, ringId });
+  await c.refresh(hostId);
+  t.ok('通知のホスト ID と local で購読を共有する', local.link.subscriptions === 1);
+  t.ok('通知からの応答でも手元の callLink のトークンで音声を 1 本送る',
+    voices.length === 1 && voices[0].options.token === 'fake');
   const join = local.sent.find(s => s.op === 'call.join')?.args;
   t.ok('着信を照合してから応答し、同じ席のマイクだけを送る', accepted.ok && join?.intent === 'accept'
     && join.ringId === ringId && join.callId === callId && voices.length === 1
