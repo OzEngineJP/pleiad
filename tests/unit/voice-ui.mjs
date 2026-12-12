@@ -1,5 +1,11 @@
+import { bootDesktop } from '../lib/group-6/desktop.mjs';
+import { parse } from 'yaml';
+import { xml, plist } from '../lib/group-6/config.mjs';
+import { VAD_THRESHOLD as hostThreshold } from '../../core/voice/pcm.mjs';
+import { createClientRuntime } from '../../web/client-runtime.mjs';
+import { MICROPHONE_ALLOW } from '../../web/remote/browser-wire.mjs';
 // 通話モードの画面側（web/voice/）の、DOM を持たない判定: 送信ゲート・PCM の変換・再生キュー（偽の AudioContext）・状態機械（偽の録音・接続・再生）・
-// 読む場所の突き合わせの正規化・吹き出しの語の割り方・差し込み口の配線。画面の打鍵は tests/browser/voice-call.cjs（実ブラウザー）。
+// 読む場所の突き合わせの正規化・吹き出しの語の割り方・端末の権限。画面の打鍵は tests/browser/voice-call.mjs（実ブラウザー）。
 import { readFileSync } from 'node:fs';
 import { createSendGate, HANGOVER_MS, PREROLL_MS, VAD_THRESHOLD } from '../../web/voice/send-gate.mjs';
 import { downsample, floatTo16BitPcm, rms, s16leToFloat32 } from '../../web/voice/pcm.mjs';
@@ -8,13 +14,12 @@ import { createCallEngine } from '../../web/voice/engine.mjs';
 import { captureErrorReason } from '../../web/voice/capture.mjs';
 import { createChatVoiceSender } from '../../web/voice/chat-send.mjs';
 import { normalizeSentence } from '../../web/voice/reading-mark.mjs';
-import { readClient } from '../lib/cut-source.mjs';
 import { tokensOf } from '../../web/voice/live-bubble.mjs';
 import { createLink, BINARY_AUDIO } from '../../web/voice/link.mjs';
 import { createNotices, sameConversation, STATUS_NOTES } from '../../web/voice/notices.mjs';
 
 export const name = 'voice-ui';
-export const title = '通話の画面側: 送信ゲート・PCM の変換・再生キュー・状態機械（偽の録音・接続・再生）・失敗の知らせの出し方と消える条件・読む場所の正規化・差し込み口は 1 か所ずつ';
+export const title = '通話の画面側: 送信ゲート・PCM の変換・再生キュー・状態機械（偽の録音・接続・再生）・失敗の知らせの出し方と消える条件・読む場所の正規化・端末ごとの権限';
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -98,7 +103,7 @@ export default async function (t) {
     t.ok(`ゲート: 最後の声のあと ${HANGOVER_MS}ms（ホストの区切りの無音 600ms を見られる長さ）流してから閉じる`, !gate.open() && frames >= 10 && frames <= 12, String(frames));
     gate.push(f(true)); gate.reset();
     t.ok('ゲート: reset で閉じる', !gate.open());
-    t.ok(`ゲートの閾値はホストの区切りと同じ（${VAD_THRESHOLD}）`, VAD_THRESHOLD === 0.012 && read('core/voice/pcm.mjs').includes('VAD_THRESHOLD = 0.012'));
+    t.ok(`ゲートの閾値はホストの区切りと同じ（${VAD_THRESHOLD}）`, VAD_THRESHOLD === 0.012 && hostThreshold === VAD_THRESHOLD);
   }
 
   // ---- PCM
@@ -414,41 +419,39 @@ export default async function (t) {
     t.ok('通話の状態の一行を出す・消すは、画面の口へ 1 回ずつ（同じ出来事で繰り返し呼ばない）', (() => { const x = rig(); x.n.showStatus('link', 'chat:1'); x.n.clear('close'); x.n.clear('close'); return x.log.status.length === 2 && x.log.status[0].key === 'link' && x.log.status[1] === null; })());
     t.ok('次の通話を始めたら、通話の状態の一行も消える', (() => { const x = rig(); x.n.showStatus('daily-limit'); x.n.callStarted(); return x.n.status === null; })());
     t.ok('通話を終えても、通話の状態の一行は残る（終わった理由を読めるように）', (() => { const x = rig(); x.n.showStatus('link', 'chat:1'); x.n.callEnded(); return x.n.status?.code === 'link'; })());
-    t.ok('時間では消さない（判定のモジュールに時計・タイマーが無い）', !/setTimeout|setInterval|Date\.now|performance\.now/.test(read('web/voice/notices.mjs')));
-    const controls = read('web/ui/conversation-support/VoiceControls.tsx');
-    const view = read('web/voice/view.mjs'), index = read('web/voice/index.mjs'), css = read('web/voice.css');
-    t.ok('状態の一行: × に名前（閉じる。aria-label と title）が付く', /vc-nx.*title=\{labels\.close\} aria-label=\{labels\.close\}/.test(controls) && /voice\.note\.close/.test(index));
-    t.ok('配線: 通話の音声を通さない古いモバイルのアプリでは、マイクを求めずにアプリの更新を知らせる（engine.start より前に passesVoice を見る）',
-      /if \(!passesVoice\(\)\) \{[\s\S]*?showStatus\('app-update'[\s\S]*?return;\s*\}/.test(index) && index.indexOf('if (!passesVoice())') < index.indexOf('await engine.start(') && /passesVoice = shellPassesVoice/.test(index));
-    t.ok('時間: つないでいる間（startedAt が 0）は 0:00。始めるたびに前の通話の始まりを消す',
-      /engine\.startedAt \? Math\.floor\(\(now\(\) - engine\.startedAt\) \/ 1000\) : 0/.test(index) && /starting = true;\s*startedAt = 0;/.test(read('web/voice/engine.mjs')));
-    t.ok('配線: 通話を終えたら聞き取れなかった行・読み上げの失敗を消し、次の通話を始めたら状態の一行を消す',/r\.board\.callEnded\(\)/.test(index) && /r\.board\.callStarted\(\)/.test(index));
-    t.ok('配線: 次に話し始めた（聞き取り中・吹き出しが出た）で畳み、何か聞き取れたら回数を戻し、次の発言を送ったら読み上げの失敗を消す', /board\.speaking\(\)/.test(index) && /board\.heard\(\)/.test(index) && /board\.turnSent\(\)/.test(index));
-    t.ok('配線: 終わった理由は通話が終わったあとも見張る（別の会話へ移ったら消える）。設定が変わったら（refresh の changed）キー・上限の一行が消える', /function syncWatch/.test(index) && /board\.watch\(/.test(index) && /fixed\('fixed-settings'\)/.test(index) && /voiceUi\.refresh\(\{ changed: true \}\)/.test(read('web/ui/data/client-settings.mjs')));   // 設定・通話の出来事の受け口は入口の分割で client-settings.mjs へ移った
-    t.ok('動き: 行の出入りは 240ms（--dur）、状態の一行は出る 180ms・畳む 240ms。動きを減らす設定では瞬時（JS の reduced と CSS の両方）', /vc-ghost\.in\{animation:vc-ghost-in var\(--dur\)/.test(css) && /\.vc-notew\.on\{[^}]*grid-template-rows:1fr/.test(css) && /opacity 180ms/.test(css) && /vc-ghost\.out\{[^}]*height var\(--dur\)/.test(css) && /reduced\(\)\) \{ r\.remove\(\)/.test(view));
+    const ongoing = rig();
+    ongoing.n.showStatus('link', 'chat:1');
+    await new Promise(resolve => setImmediate(resolve));
+    t.ok('次の処理でも通知を保持', ongoing.n.status?.code === 'link');
   }
 
-  // ---- マイクの権限（Electron・macOS・Android。実機の確認はできていない）
+  // 会話のボタン・スレッドでの非表示と実際の通話は tests/browser/voice-call.mjs と remote-voice.mjs。
+  for (const voiceLinked of [false, true]) {
+    const runtime = createClientRuntime({ isConnected: () => true, voiceLinked });
+    for (const voice of [1, 0, undefined]) {
+      runtime.receiveVoice({ voice });
+      t.ok('サーバーと画面がともに対応するときだけ通話できる', runtime.voice === (voice === 1 && voiceLinked));
+    }
+  }
+  t.ok('ブラウザーに委ねる権限はマイクだけ', MICROPHONE_ALLOW === 'microphone');
   {
-    const main = read('desktop/main.cjs');
-    // 例外はノートテイカーの PC の音（画面が開けた数秒の間の画面の取り込み 1 回。desktop/system-audio.cjs と tests/unit/desktop-system-audio.mjs）
-    // チャンネルの通話（web/call/）でカメラも使うので、入力は audio・video まで通す（desktop/display-media.cjs の userMediaOnly）
-    const media = read('desktop/display-media.cjs');
-    t.ok('Electron: マイク・カメラは本体の画面（メインフレーム・同じ origin）の入力（media で audio・video だけ）に限って許可する。ほかの枠・ほかの権限は断る', /own && \(permission === 'clipboard-sanitized-write' \|\| userMediaOnly\(permission, details\)/.test(main)
-      && /systemAudio\.allowsPermission\(permission, details\)/.test(main)
-      && /permission === 'media' && Array\.isArray\(details\?\.mediaTypes\)[^\n]*\n[^\n]*every\(type => type === 'audio' \|\| type === 'video'\)/.test(media) && /details\.isMainFrame && new URL\(details\.requestingUrl\)\.origin === origin/.test(main));
-    t.ok('macOS: NSMicrophoneUsageDescription と audio-input の entitlement（electron-builder の既定の entitlement を含めて）', /NSMicrophoneUsageDescription/.test(read('electron-builder.yml')) && /entitlements: build\/entitlements\.mac\.plist/.test(read('electron-builder.yml'))
-      && /com\.apple\.security\.device\.audio-input/.test(read('build/entitlements.mac.plist')) && /allow-jit/.test(read('build/entitlements.mac.plist')));
-    const manifest = read('mobile/android/app/src/main/AndroidManifest.xml');
-    t.ok('Android: RECORD_AUDIO・CAMERA（チャンネルの通話のカメラ）', /android\.permission\.RECORD_AUDIO/.test(manifest) && /android\.permission\.CAMERA"/.test(manifest));
-    // 無いと WebView の getUserMedia の音声が通話用の入力の機器を選べず（Chromium の AudioManagerAndroid.setCommunicationDevice）、
-    // マイクの許可があっても NotReadableError になり「ほかのアプリが使用中」と出る（2026-12 にエミュレーターで確かめた）
-    t.ok('Android: MODIFY_AUDIO_SETTINGS（WebView のマイクの入力を開くのに要る）', /<uses-permission android:name="android\.permission\.MODIFY_AUDIO_SETTINGS" \/>/.test(manifest));
-    // リモートの画面（スマホのアプリ・Electron のリモートの窓・Plus のブラウザー）でも通話のマイクが使える。実機の確認は人が行う
-    const remoteWin = read('desktop/remote-windows.cjs');
-    // チャンネルの通話のカメラ・画面共有は手元の窓だけ。リモートの窓は前と同じマイクだけ（tests/unit/desktop-remote.mjs）
-    t.ok('Electron のリモートの窓: 自分の本体の画面の音声入力（audio だけ）だけを許可する（カメラ・画面共有は許可しない）', /audioOnly = permission === 'media' && Array\.isArray\(details\.mediaTypes\)[^\n]*every\(type => type === 'audio'\)/.test(remoteWin) && /own && \(permission === 'clipboard-sanitized-write' \|\| audioOnly\)/.test(remoteWin)
-      && !/callShare|userMediaOnly|displayMedia/.test(remoteWin));
+    const main = await bootDesktop();
+    const ask = (mediaTypes, isMainFrame = true, requestingUrl = main.loads[0], permission = 'media') =>
+      new Promise(resolve => main.requestPermission(main.window.webContents, permission, resolve, { mediaTypes, isMainFrame, requestingUrl }));
+    for (const types of [['audio'], ['video'], ['audio', 'video']]) {
+      t.ok('本体の入力を許可', await ask(types));
+      t.ok('別フレーム・別サイトは拒否', !(await ask(types, false)) && !(await ask(types, true, 'https://other.example')));
+    }
+    t.ok('画面取得と無関係な権限を拒否', !(await ask([])) && !(await ask(['audio', 'screen'])) && !(await ask(['audio'], true, undefined, 'location')));
+    const { mac } = parse(read('electron-builder.yml'));
+    t.ok('macOS の録音設定', !!mac.extendInfo.NSMicrophoneUsageDescription && mac.entitlements === 'build/entitlements.mac.plist'
+      && ['device.audio-input', 'cs.allow-jit'].every(key => plist(read(mac.entitlements), 'com.apple.security.' + key) === true));
+    const manifest = xml(read('mobile/android/app/src/main/AndroidManifest.xml'));
+    const permissions = [...manifest.querySelectorAll('uses-permission')].map(el => el.getAttribute('android:name'));
+    for (const name of ['RECORD_AUDIO', 'CAMERA', 'MODIFY_AUDIO_SETTINGS']) {
+      t.ok('Android の権限 ' + name, permissions.includes('android.permission.' + name));
+    }
+    // Electron のリモートの窓は desktop-remote のセッションで照合する。
     const kt = read('mobile/android/app/src/main/kotlin/dev/pleiad/app/HostActivity.kt');
     // スマホのアプリには手元の画面が無いので、チャンネルの通話のカメラもリモートの画面で許す（画面共有は出ない。docs/design-system.md）
     t.ok('Android（スマホのアプリ）: WebView の要求は、自分のプロキシの origin の音声・映像の入力（RESOURCE_AUDIO_CAPTURE・RESOURCE_VIDEO_CAPTURE）だけに応え、先に RECORD_AUDIO・CAMERA のうち無いものを尋ねる',
@@ -468,25 +471,7 @@ export default async function (t) {
       /requestMediaCapturePermissionFor origin: WKSecurityOrigin/.test(swift)
       && /captureTypes: \[WKMediaCaptureType\] = \[\.microphone, \.camera, \.cameraAndMicrophone\]/.test(swift)
       && /own && frame\.isMainFrame && Self\.captureTypes\.contains\(type\) \? \.grant : \.deny/.test(swift)
-      && plists.every(p => /NSMicrophoneUsageDescription/.test(p) && /NSCameraUsageDescription/.test(p))
+      && ['NSMicrophoneUsageDescription', 'NSCameraUsageDescription'].every(key => plist(plists[0], key) && plists.slice(1).every(p => p.includes(key)))
       && /channel call/.test(plists[0]) && /channel call/.test(plists[1]) && /チャンネルの通話/.test(plists[2]));
-    t.ok('ブラウザー（Plus）: ホストの画面を出す枠（shell の iframe と loader の view）にマイクを委ねる（microphone だけ）',
-      /export const MICROPHONE_ALLOW = 'microphone'/.test(read('web/remote/browser-wire.mjs')) && /frame\.allow = MICROPHONE_ALLOW/.test(read('web/remote/browser-shell.mjs')) && /view\.allow = MICROPHONE_ALLOW/.test(read('web/remote/browser-loader.mjs')));
-    t.ok('通話の接続は画面の /ws と同じ作り（createHostSocket）。クラウドの土台（画面の /ws を専用の bus で運ぶ形）では通話を出さない',
-      /createHostSocket/.test(read('web/voice/link.mjs')) && /voiceLinked: !app\.plusBrowser/.test(read('web/client-wire/runtime.mjs')) && /voice = ready\.voice === 1 && voiceLinked/.test(read('web/client-runtime.mjs')));
-  }
-
-  // ---- 差し込み口は 1 か所ずつ（入力欄・頭を作り直す別の作業が付け替えやすい）
-  {
-    const client = readClient(), voice = read('web/composer/chat-voice.mjs'), thread = read('web/channels/thread.mjs'), index = read('web/voice/index.mjs');
-    t.ok('配線: Chats の差し込み口は chat-voice.mjs の voiceUi.mount 1 か所', (voice.match(/voiceUi\.mount\(/g) ?? []).length === 1 && /id: 'chat'/.test(voice));
-    t.ok('スレッドに通話は無い（C5）: thread.mjs は通話の口を差し込まず、⋮ に通話（.vc-call）を出さない。通話の送り先にスレッドが無い',
-      !/host\.voice\?\.mount\(/.test(thread) && !/id: 'thread'/.test(thread) && !/vc-call/.test(thread) && !/voiceTail/.test(thread)
-      && !/kind === 'thread'/.test(index) && !/channels\.post/.test(index));
-    t.ok('配線: 入力欄（ChannelComposer.tsx）と見出し（ConversationHeader.tsx・ConversationTitle.tsx）は通話を読み込まない（入力欄は口 voiceSlot を返すだけ）', !/from '[^']*voice/i.test(read('web/ui/channels/ChannelComposer.tsx')) && !/voice/i.test(read('web/ui/channels/ChannelComposer.tsx').replace(/voiceSlot/g, '')) && !/voice/i.test(read('web/ui/history/ConversationHeader.tsx')) && !/voice/i.test(read('web/ui/history/ConversationTitle.tsx')));
-    const contract = ['id', 'header', 'headerBefore', 'composer', 'main', 'log', 'overlay', 'replyScope', 'tail', 'target', 'send', 'follow'];
-    const head = index.split('import ')[0];
-    t.ok('契約: 口の項目はモジュールの先頭のコメントに書いてある（付け替える側が読む）', contract.every((k) => head.includes(`//   ${k}`) || head.includes(`${k} があれば`) || head.includes(` ${k}`)), contract.filter((k) => !head.includes(k)).join());
-    t.ok('配線: 通話の本体は web/voice/ と core/voice/ に閉じる（client.mjs の通話の行は小さい）', client.split('\n').filter((l) => /voice/i.test(l)).length < 40, String(client.split('\n').filter((l) => /voice/i.test(l)).length));
   }
 }

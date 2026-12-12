@@ -1,7 +1,8 @@
+import { bootDesktop } from '../lib/group-6/desktop.mjs';
 import { createRequire } from 'node:module';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
-import vm from 'node:vm';
+import { parse } from 'yaml';
 
 const require = createRequire(import.meta.url);
 const { createLoginItem, attachLoginItem, HIDDEN_ARG, launchedHidden } = require('../../desktop/login-item.cjs');
@@ -158,24 +159,16 @@ export default async function(t) {
   t.ok('--hidden が無ければ普通の起動', launchedHidden(['C:\\Pleiad.exe']) === false && launchedHidden(undefined) === false);
   t.ok('似た引数（--hidden-x）は静かな起動にしない', launchedHidden(['Pleiad.exe', '--hidden-x']) === false);
 
-  // main の配線: 登録する exe は main 自身の process.execPath（インストーラーが置いた exe）。版ごとの実行場所のパスは使わない
-  {
-    const main = fs.readFileSync(new URL('../../desktop/main.cjs', import.meta.url), 'utf8');
-    const call = /createLoginItem\(\{[\s\S]*?\}\);/.exec(main)?.[0] ?? '';
-    t.ok('main.cjs: createLoginItem には process.execPath を渡す（版ごとの実行場所を渡さない）', /execPath: process\.execPath/.test(call) && !/runtime|resources/i.test(call), call);
-    const relaunch = vm.runInNewContext(`(${main.match(/function relaunchArgs\(argv\) \{[\s\S]*?\n\}/)[0]})`);
-    const args = relaunch([INSTALLED, '--hidden', '--lifecycle-restart=old', '--no-sandbox']);
-    t.ok('main.cjs: 再起動の relaunch は --hidden と以前の依頼番号を引き継がない',
-      /app\.relaunch\(\{ args: relaunchArgs\(process\.argv\) \}\)/.test(main) && args.join() === '--no-sandbox');
-  }
-
-  // main の AUMID: 新しい名前（electron-builder.yml の appId と同じ）。旧い名前は引き継ぎ用にだけ渡す
-  {
-    const main = fs.readFileSync(new URL('../../desktop/main.cjs', import.meta.url), 'utf8');
-    const builder = fs.readFileSync(new URL('../../electron-builder.yml', import.meta.url), 'utf8');
-    const appId = /^appId:\s*(\S+)/m.exec(builder)?.[1];
-    t.ok('main.cjs: AUMID は electron-builder.yml の appId と同じ（開発起動は .dev を付ける）', appId === AUMID && main.includes(`app.isPackaged ? '${appId}' : '${appId}.dev'`));
-    t.ok('main.cjs: 旧い AUMID は legacyUserModelId にだけ渡す', /legacyUserModelId: LEGACY_APP_USER_MODEL_ID/.test(main) && /LEGACY_APP_USER_MODEL_ID = 'jp\.ply\.desktop'/.test(main) && !/setAppUserModelId\(LEGACY/.test(main));
+  const { appId } = parse(fs.readFileSync(new URL('../../electron-builder.yml', import.meta.url), 'utf8'));
+  for (const packaged of [true, false]) {
+    const main = await bootDesktop({ platform: 'win32', packaged, linked: true, execPath: INSTALLED,
+      argv: [INSTALLED, '--hidden', '--lifecycle-restart=old', '--no-sandbox'] });
+    t.ok('登録先は実行中のアプリ', main.login.execPath === INSTALLED);
+    t.ok('配布設定と同じアプリ ID、旧 ID は移行用', appId === AUMID && main.appId === (packaged ? appId : appId + '.dev')
+      && main.login.appUserModelId === main.appId && main.login.legacyUserModelId === 'jp.ply.desktop');
+    t.ok('非表示の起動ではフォーカスを取らず最小化', main.inactive && main.minimized && !main.shown);
+    main.switches[0].options.restart();
+    t.ok('再起動に非表示と古い依頼番号を引き継がない', main.relaunches[0].args.join() === '--no-sandbox');
   }
 
   // サーバーからの依頼（pleiad_control の設定）を受けて main が答える橋

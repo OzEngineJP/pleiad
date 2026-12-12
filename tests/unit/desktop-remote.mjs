@@ -1,3 +1,5 @@
+import { JSDOM } from 'jsdom';
+import { bootDesktop } from '../lib/group-6/desktop.mjs';
 // デスクトップ版の端末（docs/specs/remote-relay.md。issue #14）の、Electron を起こさずに確かめられる部分。
 //   - 窓ごとのオリジンの表（desktop/window-trust.cjs）: 送り元の窓・本体フレーム・オリジン・窓の種類
 //   - リモートの窓の部品（desktop/remote-windows.cjs）: partition・名前・引数の往復（秘密を入れない）・帯の色・重ねアイコン
@@ -13,8 +15,7 @@ import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { N } from '../lib/dom-stub.mjs';
-import { enabledRoutineCount, residentSignal } from '../../core/remote/resident.mjs';
-import * as protocol from '../../core/protocol.mjs';
+import { createResidentPublisher } from '../../core/remote/resident.mjs';
 import { createMainPort } from '../../core/main-port.mjs';
 import { hostLine } from '../../web/remote-hosts.mjs';
 
@@ -97,8 +98,12 @@ export default async function (t) {
     t.ok('確認コードは 3 桁ずつ', rw.formatCode('482193') === '482 193' && rw.formatCode(12) === '12');
     {
       // 帯は塗らない（2026-09-23）。画面が色を送るまでの一瞬も、ローカルの窓と同じ脇の面（tokens.css の --surface-0 / --ink）
-      const tokens = fs.readFileSync(path.join(ROOT, 'web/tokens.css'), 'utf8');
-      const light = /--surface-0:(#[0-9a-f]{6})/i.exec(tokens)?.[1], ink = /--ink:(#[0-9a-f]{6})/i.exec(tokens)?.[1];
+      const { window } = new JSDOM('<style></style>');
+      const { document } = window;
+      document.querySelector('style').textContent = fs.readFileSync(path.join(ROOT, 'web/tokens.css'), 'utf8');
+      const style = window.getComputedStyle(document.documentElement);
+      const light = style.getPropertyValue('--surface-0').trim(), ink = style.getPropertyValue('--ink').trim();
+      window.close();
       t.ok('リモートの窓の帯の既定の色は脇の面（塗りの --fill-primary ではない）', rw.REMOTE_BAR.light.color === light && rw.REMOTE_BAR.light.symbolColor === ink
         && rw.REMOTE_BAR.dark.color === '#121318' && !/3a499e|5665cd/i.test(JSON.stringify(rw.REMOTE_BAR)), JSON.stringify(rw.REMOTE_BAR));
     }
@@ -227,60 +232,39 @@ export default async function (t) {
   // ---------------------------------------------------------------- 常駐の配線と本体の close
   {
     const { keepRunning } = require('../../desktop/resident.cjs');
-    const source = fs.readFileSync(path.join(ROOT, 'desktop/main.cjs'), 'utf8');
-    const closeSource = source.match(/window\.on\('close', event => \{[\s\S]*?\n  \}\);/)[0];
-    // keep は前の版が書いた keepRunning の値。どちらでも結果は変わらない（読まない）
     for (const remote of [false, true]) for (const keep of [false, true]) for (const routines of [0, 1]) {
-      let close, hidden = 0, exits = 0, prevented = 0, notices = 0;
-      const context = vm.createContext({ quitting: false, crashRestarting: false,
-        lifecycle: { stopping: false }, notifyLifecycleQuitPending: () => notices++,
-        window: { on: (_, fn) => { close = fn; }, hide: () => hidden++ },
-        resident: { keepOnClose: () => keepRunning({ remote, keepRunning: keep, routines }) },
-        closeSafely: () => exits++,
-      });
-      vm.runInContext(closeSource, context);
-      close({ preventDefault: () => prevented++ });
+      const main = await bootDesktop();
+      main.keep = keepRunning({ remote, keepRunning: keep, routines });
+      let prevented = 0;
+      const close = () => main.window.emit('close', { preventDefault: () => prevented++ });
+      main.lifecycleState.stopping = true;
+      close();
+      t.ok('再起動中は通知して閉じない', prevented === 1 && main.notification?.body === 'lifecycle.quitPending' && !main.hidden);
+      main.lifecycleState.stopping = false;
+      close();
       const stays = remote || routines > 0;
-      t.ok(`窓の close: remote=${remote}, keep=${keep}, routines=${routines}`,
-        prevented === 1 && hidden === Number(stays) && exits === Number(!stays));
-      context.quitting = true;
-      close({ preventDefault: () => prevented++ });
-      t.ok('終了処理中は常駐を理由に閉じる操作を妨げない', prevented === 1);
-      context.quitting = false;
-      context.lifecycle.stopping = true;
-      close({ preventDefault: () => prevented++ });
-      t.ok('再起動でサーバーを停止している間に窓を閉じようとすると通知する',
-        notices === 1 && prevented === 2 && hidden === Number(stays) && exits === Number(!stays));
+      t.ok('常駐中は隠し、それ以外は終了確認', prevented === 2 && !!main.hidden === stays && main.messages.some(m => m.type === 'running') === !stays);
+      main.worker.emit('message', { type: 'running', work: { count: 1 } });
+      main.window.emit('session-end');
+      close();
+      t.ok('終了中は閉じるのを妨げない', prevented === 2);
     }
-
-    const serverSource = fs.readFileSync(path.join(ROOT, 'core/server.mjs'), 'utf8');
-    const postSource = serverSource.match(/async function postResident\([\s\S]*?\n\}/)[0];
-    // emitGlobal は秘密情報の伏せ（secretStream）を通して emitOne へ渡す。両方を写す
-    const emitSource = serverSource.match(/function emitGlobal\([\s\S]*?\n\}/)[0] + '\n' + serverSource.match(/function emitOne\([\s\S]*?\n\}/)[0];
     const sent = [];
     let rows = [{ paused: false }, { paused: true }];
-    const context = vm.createContext({
-      mainPort: createMainPort({ parentPort: { postMessage: message => sent.push(message), on() {} } }),
-      residentPrefs: { get: () => ({ sleep: 'working' }) },
-      botHost: { opsDeps: () => ({ routines: { list: async () => rows } }) },
-      locale: { lang: 'ja' }, enabledRoutineCount, residentSignal,
-      LIST_NEUTRAL_EVENTS: new Set(), invalidateSessionLists() {}, streamEvents: new Set(), voiceHost: { onEvent() {} },   // 通話の読み上げ（emitGlobal の先頭）。このテストの対象外
-      secretStream: { process: event => [event] },   // 秘密情報の伏せ（core/secret-mask.mjs）。このテストの対象外
-      runtime: { turns: new Map() }, P: protocol, sendTo: () => true,
-    });
-    vm.runInContext(`let residentLast = '', residentStatus = null, residentWork = null, residentSeq = 0;
-${postSource}
-${emitSource}`, context);
+    let botHost = { opsDeps: () => ({ routines: { list: async () => rows } }) };
+    const publisher = mainPort => createResidentPublisher({ mainPort, residentPrefs: { get: () => ({ sleep: 'working' }) },
+      getLocale: () => 'ja', getBotHost: () => botHost });
+    const context = publisher(createMainPort({ parentPort: { postMessage: message => sent.push(message), on() {} } }));
     await context.postResident({ status: { enabled: false } });
     t.ok('起動時の通知はリモートが無効でも有効なルーティンの件数を届ける', sent.at(-1).state.routines === 1 && sent.at(-1).state.remote === false);
     rows = [{ paused: true }];
-    context.emitGlobal({ type: 'routinesChanged' });
+    context.onEvent({ type: 'routinesChanged' });
     await new Promise(resolve => setImmediate(resolve));
     t.ok('窓の接続が無くてもルーティンの変更を main へ届ける', sent.length === 2 && sent.at(-1).state.routines === 0);
     await context.postResident();
     t.ok('同じ状態は送り直さない', sent.length === 2);
     const reads = [];
-    context.botHost = { opsDeps: () => ({ routines: { list: () => new Promise(resolve => reads.push(resolve)) } }) };
+    botHost = { opsDeps: () => ({ routines: { list: () => new Promise(resolve => reads.push(resolve)) } }) };
     const older = context.postResident();
     const newer = context.postResident();
     reads[1]([{ paused: false }, { paused: false }]);
@@ -288,11 +272,10 @@ ${emitSource}`, context);
     reads[0]([]);
     await older;
     t.ok('件数の読み込みが前後しても古い状態でトレイを消さない', sent.length === 3 && sent.at(-1).state.routines === 2);
-    context.botHost = null;
+    botHost = null;
     await context.postResident();
     t.ok('bots-host が無ければ従来どおり 0 件として送る', sent.at(-1).state.routines === 0);
-    context.mainPort = createMainPort({});
-    await context.postResident();
+    await publisher(createMainPort({})).postResident();
     t.ok('通常のサーバー版にはデスクトップの通知を送らない', sent.length === 4);
   }
 
@@ -333,7 +316,7 @@ ${emitSource}`, context);
           this.overlayCalls = [];
           this.webContents = new EventEmitter();
           this.webContents.mainFrame = { url: opts._url || 'about:blank' };
-          this.webContents.setWindowOpenHandler = () => {};
+          this.webContents.setWindowOpenHandler = handler => { this.openLink = handler; };
           this.webContents.session = { setPermissionRequestHandler: () => {} };
           this.webContents.send = () => {};
           this.webContents.reload = () => {};
@@ -498,9 +481,11 @@ ${emitSource}`, context);
 
     // 1a-0c. リモートの窓の権限はマイクだけ。カメラと画面の取り込みは、本体の画面からでも許さない（ホストが配るコードが動くため）
     {
+      const outside = [];
       const permissionHandlers = [];
       const displayHandlers = [];
       const h = setupHarness({ extraDeps: {
+        external: url => outside.push(url),
         session: { fromPartition: () => ({
           setPermissionRequestHandler: fn => permissionHandlers.push(fn),
           setDisplayMediaRequestHandler: fn => displayHandlers.push(fn),
@@ -510,18 +495,22 @@ ${emitSource}`, context);
         const opened = await h.invokeIpc('pleiad:hosts-open', h.localWin, hostId1);
         const win = h.createdWindows[0];
         const handler = permissionHandlers[0];
-        const ask = (permission, mediaTypes) => new Promise(resolve => handler(win.webContents, permission, resolve, {
+        for (const url of ['https://example.org/', 'http://localhost/', win.webContents.mainFrame.url, 'file:///bad']) {
+          t.ok('別窓を作らない', win.openLink({ url }).action === 'deny');
+        }
+        t.ok('Web だけを外部に送る', outside.join() === 'https://example.org/');
+
+        const ask = (permission, mediaTypes, contents = win.webContents) => new Promise(resolve => handler(contents, permission, resolve, {
           isMainFrame: true, requestingUrl: win.webContents.mainFrame.url, mediaTypes,
         }));
+        t.ok('クリップボードは本人の窓だけ', await ask('clipboard-sanitized-write') && !(await ask('clipboard-sanitized-write', [], h.localWin.webContents)));
         t.ok('リモートの窓: 本体の画面のマイクは許す', opened?.ok === true && typeof handler === 'function' && await ask('media', ['audio']) === true, JSON.stringify(opened));
         t.ok('リモートの窓: カメラは許さない（カメラだけでも、マイクと一緒でも）', await ask('media', ['video']) === false && await ask('media', ['audio', 'video']) === false);
         t.ok('リモートの窓: 画面の取り込み（media で種類が空）は許さない', await ask('media', []) === false);
         t.ok('リモートの窓: 画面の取り込みの口（setDisplayMediaRequestHandler）を付けない', displayHandlers.length === 0);
       } finally { h.cleanup(); }
-      const mainSource = fs.readFileSync(path.join(ROOT, 'desktop', 'main.cjs'), 'utf8');
-      const remoteCall = mainSource.match(/createRemoteWindows\(\{[\s\S]*?\}\);/)?.[0] ?? '';
-      t.ok('main.cjs はリモートの窓に通話の画面共有の口（callShare）と desktopCapturer を渡さない',
-        remoteCall.length > 0 && !/\bcallShare\b/.test(remoteCall) && !/\bdesktopCapturer\b/.test(remoteCall));
+      const { remote } = await bootDesktop();
+      t.ok('リモートに画面共有を渡さない', !remote.callShare && !remote.desktopCapturer);
     }
 
     // 1a-0b. 設定の「開く」は人の操作なので、止まっているクラウドは起こしてから別窓を開く

@@ -1,5 +1,6 @@
+import { bootDesktop } from '../lib/group-6/desktop.mjs';
 // main がサーバーを起こすときにだけ渡す変数（core/boot-env.mjs）を、サーバーが子（エージェントの CLI・`!` の行・外部の MCP）へ渡さない。LLM は呼ばない。
-//   - 一覧: desktop/server-boot.cjs の serverEnv と desktop/main.cjs の utilityProcess が渡すもののうち、子へ渡すためのもの（PLEIAD_CLI_*・PATH）以外を全部含む
+//   - 一覧: desktop/server-boot.cjs の serverEnv と desktop/main.cjs の utilityProcess が渡すもののうち、子へ渡すためのもの（PLEIAD_CLI_*・PATH・データの場所）以外を全部含む
 //   - takeBootEnv: 外して値を返す（大小を区別しない）。PLEIAD_CONTROL_*・AGENT_HOST_DATA・ELECTRON_RUN_AS_NODE は残す
 //   - env を組む所ごと: 外した後の process.env から組む Claude の env（会話・使用量・ログイン）・外部の MCP（stdio）・`!` の行のシェル
 //   - テストのサーバーの起動（tests/lib/server.mjs の serverBaseEnv）も、実行元のシェルの起動用の変数と PLEIAD_CLI_*・PLEIAD_CONTROL_* を継がない
@@ -30,7 +31,7 @@ const boot = require('../../desktop/server-boot.cjs');
 const { stableCliEnv } = require('../../desktop/runtime.cjs');
 
 // 子へ渡すために main が付けるもの（外さない）
-const FOR_CHILDREN = new Set(['PATH', 'PLEIAD_CLI_EXEC', 'PLEIAD_CLI_SCRIPT', 'PLEIAD_CLI_ELECTRON']);
+const FOR_CHILDREN = new Set(['AGENT_HOST_DATA', 'PLEIAD_DATA', 'PATH', 'PLEIAD_CLI_EXEC', 'PLEIAD_CLI_SCRIPT', 'PLEIAD_CLI_ELECTRON']);
 const leaked = (names) => names.filter(isBootEnvName);
 const alive = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
 /** 保持役が終わるのを待つ（上限 10 秒。過ぎたら止める） */
@@ -63,10 +64,9 @@ export default async function (t) {
   t.ok('起動時に確認した対象版だけをサーバーに渡し、通常の起動には引き継がない',
     boot.serverEnv({ baseEnv: queuedResumeEnv, queuedResumeVersion: '1.0.0' }).PLEIAD_QUEUED_RESUME_VERSION === '1.0.0' &&
     !boot.serverEnv({ baseEnv: queuedResumeEnv }).PLEIAD_QUEUED_RESUME_VERSION);
-  const mainSource = await fs.readFile(path.join(ROOT, 'desktop', 'main.cjs'), 'utf8');
-  const forkEnv = /forkUtility\([\s\S]*?env: (?:legacyBootEnv\()?\{([^\n]*)\}/.exec(mainSource)?.[1] ?? '';
-  const forkNames = [...forkEnv.matchAll(/\b([A-Z][A-Z0-9_]+):/g)].map(m => m[1]);
-  t.ok('utilityProcess が渡すもの（PATH 以外）も全部一覧にある', forkNames.length >= 4 && forkNames.every(k => FOR_CHILDREN.has(k) || isBootEnvName(k)), JSON.stringify(forkNames));
+  const { forkOptions } = await bootDesktop();
+  const forkNames = Object.keys(forkOptions.env);
+  t.ok('utilityProcess が渡す起動専用の変数も全部一覧にある', ['PLEIAD_PORT', 'PLEIAD_BIND', 'PLEIAD_SYSTEM_LOCALE', 'PLEIAD_SERVER_LOG'].every(k => forkNames.includes(k)) && forkNames.every(k => FOR_CHILDREN.has(k) || isBootEnvName(k)), JSON.stringify(forkNames));
   t.ok('子へ渡すもの（PLEIAD_CONTROL_*・PLEIAD_CLI_*・AGENT_HOST_DATA・ELECTRON_RUN_AS_NODE）は一覧にない',
     !['PLEIAD_CONTROL_URL', 'PLEIAD_CONTROL_TOKEN', 'PLEIAD_CLI_EXEC', 'AGENT_HOST_DATA', 'ELECTRON_RUN_AS_NODE', 'PATH'].some(isBootEnvName));
 
