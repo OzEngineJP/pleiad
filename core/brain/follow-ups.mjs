@@ -3,7 +3,7 @@ import { brainTable, memoryStateTable, todoTable, transaction, wakeTable } from 
 import { threadTodoScopeId, todoScopeOf } from '../bots/todo-scope.mjs';
 
 /** Compatibility views for the heartbeat and reservation scheduler over the ToDo rows. */
-export function followUpTable(db, now) {
+export function followUpTable(db, now, service) {
   const todos = todoTable(db);
   const states = memoryStateTable(db);
   const scopeOf = value => {
@@ -27,24 +27,27 @@ export function followUpTable(db, now) {
   const read = (type, botId) => todos.followUps(type, botId).map(item => {
     const { type: _type, id, status, ...data } = item.external.followUp;
     const active = type === 'concern' ? 'open' : 'pending';
-    return { item, value: { ...data, id, todoId: item.id, status: status === 'expired' ? status : item.status === 'done' ? (status === active ? (type === 'concern' ? 'resolved' : 'cancelled') : status) : active,
+    return { item, value: { ...data, ...(item.external.taskId ? { taskId: item.external.taskId } : {}), id, todoId: item.id, status: status === 'expired' ? status : item.status === 'done' ? (status === active ? (type === 'concern' ? 'resolved' : 'cancelled') : status) : active,
       [type === 'concern' ? 'text' : 'note']: item.text, createdAt: item.createdAt, updatedAt: item.updatedAt, turn: turnOf(item, data) } };
   });
   const put = (type, value, updatedAt, existing) => transaction(db, () => {
     const scope = scopeOf(value);
     const previous = existing?.scope;
     const moving = previous && (previous.kind !== scope.kind || previous.id !== scope.id);
-    if (moving) todos.replace(previous.kind, previous.id, [], [existing.id]);
-    const { text, note, createdAt = updatedAt, updatedAt: _oldTime, todoId: _todoId, turn: _turn, ...data } = value;
+    const { text, note, taskId, createdAt = updatedAt, updatedAt: _oldTime, todoId: _todoId, turn: _turn, ...data } = value;
     const id = existing?.id ?? 'todo_' + createHash('sha256').update(JSON.stringify([type, value.botId, value.id])).digest('hex').slice(0, 24);
     const order = existing && !moving ? existing.order : (todos.list(scope.kind, scope.id).at(-1)?.order ?? 0) + 1;
-    todos.replace(scope.kind, scope.id, [{
+    const item = {
       ...existing, id, order, text: text ?? note ?? '', createdAt, updatedAt,
       status: ['open', 'pending', 'expired'].includes(value.status) ? existing?.status === 'doing' ? 'doing' : 'todo' : 'done',
       external: { ...existing?.external, followUp: { type, ...data } },
       by: existing?.by ?? value.author ?? { kind: 'agent', botId: value.botId },
       updatedBy: { kind: 'agent', botId: value.botId },
-    }]);
+    };
+    if (taskId && taskId !== existing?.external?.taskId && !service?.bindConcern(scope, item, taskId)) return false;
+    if (moving) todos.replace(previous.kind, previous.id, [], [existing.id]);
+    todos.replace(scope.kind, scope.id, [item]);
+    return true;
   });
   if (states.get('todo.followUpMigration', 'v1') == null) transaction(db, () => {
     if (states.get('todo.followUpMigration', 'v1') != null) return;
@@ -117,7 +120,7 @@ export function followUpTable(db, now) {
       const row = find('concern', botId, id);
       const value = { ...data, botId, id, status };
       if (runId && row) applyChange(runId, 'concern', row, value, status === 'resolved' ? 'resolvedByPerson' : 'cancelledByPerson');
-      else put('concern', value, updatedAt, row?.item);
+      else return put('concern', value, updatedAt, row?.item);
     },
     clearLoops: botId => remove('concern', botId),
     get: id => find('wake', null, id)?.value ?? null,

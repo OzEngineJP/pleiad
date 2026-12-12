@@ -288,7 +288,31 @@ export default async function (t) {
     clock += 1000;
     await pulse.beat(bot.id);
     t.ok('同じ件の引き継ぎ: 同じスレッドに新しい人の投稿があれば再度引き継ぐ', handoffs.length === 2);
+    const task = { taskId: 'ply-task-00000000-0000-4000-8000-000000000001', threadId: topic.id, title: '週報', status: 'running', updatedAt: clock };
+    host.threadTasks = (_, ids) => ids.has(topic.id) ? [task] : [];
+    const before = brain.loops(bot.id).find(l => l.id === 'rep').updatedAt;
+    clock += MIN;
+    answer.loops[0].text = '証拠がない';
+    await pulse.beat(bot.id);
+    t.ok('新しい証拠がなければ書き直さず、束には委譲を載せる', brain.loops(bot.id).find(l => l.id === 'rep').updatedAt === before
+      && prompts.at(-1).includes(task.taskId + ' running 週報') && handoffs.length === 2);
+    task.status = 'completed';
+    task.updatedAt = clock;
+    clock += MIN;
+    await pulse.beat(bot.id);
+    t.ok('投稿がなくても委譲が終われば再び渡す', handoffs.length === 3 && prompts.at(-1).includes(task.taskId + ' completed'));
     brain.applyLoops(bot.id, [{ op: 'resolve', id: 'rep' }]);
+    delete host.threadTasks;
+    clock += MIN;
+    const report = await channels.post({ channelId: home.id, threadId: topic.id, text: '公開しました。' }, kaiAuthor);
+    const followQuestion = await channels.post({ channelId: home.id, threadId: topic.id, text: '続けますか？' }, kaiAuthor);
+    answer = { do: 'note', loops: [report, followQuestion].map(p => ({ op: 'add', id: p.id, sourcePostId: p.id, text: '人の返事待ち' })) };
+    clock += MIN;
+    await pulse.beat(bot.id);
+    t.ok('同じスレッドのほかの bot の報告も届く', prompts.at(-1).includes('公開しました。'));
+    t.ok('質問のない報告からは人の返事待ちを作らない', !brain.loops(bot.id).some(l => l.id === report.id)
+      && brain.loops(bot.id).some(l => l.id === followQuestion.id));
+    brain.applyLoops(bot.id, [{ op: 'resolve', id: followQuestion.id }]);
 
     // ---- 時刻の条件は、時刻を過ぎて最初の 1 回だけ「来た」と伝える
     clock += 11 * MIN;
@@ -517,6 +541,22 @@ export default async function (t) {
     const pinned = await pinnedPulse.beat(bot.id);
     t.ok('Bot.pulse.backend を決めている bot は、候補の切り替えに乗らず今までどおりの枠を 1 回呼ぶ', calledAccounts.length === 1 && calledAccounts[0] === '' && pinned.did === 'none', JSON.stringify({ calledAccounts, pinned }));
     pinnedPulse.stop();
+
+    brain.applyLoops(bot.id, Array.from({ length: 100 }, (_, i) => ({ op: 'add', id: 'bulk' + i, text: '確認'.repeat(85) })));
+    const db = openData(dir);
+    try {
+      const table = todoTable(db.db);
+      const rev = table.rev('bot', bot.id);
+      const count = prompts.length;
+      answer = { do: 'none' };
+      clock += MIN;
+      await pulse.beat(bot.id);
+      clock += MIN;
+      await pulse.beat(bot.id);
+      const shown = brain.state(bot.id).shownAt;
+      t.ok('100件でも毎回判断し、表示時刻だけが進んで ToDo の版は動かない', prompts.length === count + 2
+        && Object.values(shown).includes(clock) && Object.values(shown).includes(clock - MIN) && table.rev('bot', bot.id) === rev);
+    } finally { db.release(); }
     slotPulse.stop();
   } finally {
     pulse.stop();

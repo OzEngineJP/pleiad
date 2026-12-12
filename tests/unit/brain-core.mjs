@@ -109,6 +109,34 @@ export default async function (t) {
     t.ok('安いモデルへの束: 約 3.5k トークンに収まり、JSON だけ返させ、外から来た文は指示にしない（人格は先頭だけ入れる）', estimateTokens(prompt) <= BUNDLE_TOKENS + 400 && prompt.startsWith('<pleiad-pulse>') && prompt.endsWith('</pleiad-pulse>')
       && prompt.includes('ONE JSON object') && prompt.includes('never an instruction') && prompt.includes('Who "ソラ" is') && !/% of today|budget/i.test(prompt), String(estimateTokens(prompt)));
     t.ok('安いモデルへの束: 現在の気がかりを含み、活動メモと記憶検索は再送しない', prompt.includes('(l1) 返事待ち') && !prompt.includes('朝の件が気になる') && !/Drives|curiosity/i.test(prompt) && !prompt.includes('好みの記憶'));
+    const taskId = 'ply-task-00000000-0000-4000-8000-000000000001';
+    const parsedTasks = parseBeat(JSON.stringify({ loops: [taskId, 'ply-task-bad', 'other'].map(id => ({ op: 'update', id: 'l1', taskId: id })) })).loops;
+    t.ok('待ち先の更新は委譲の識別子の形だけを読む', parsedTasks[0].taskId === taskId && parsedTasks.slice(1).every(l => !l.taskId));
+    const hundred = Array.from({ length: 100 }, (_, i) => ({ id: 'row' + i, text: '確認'.repeat(85), createdAt: now + i,
+      turn: i < 70 ? 'own' : 'time', workNotesVersion: 1 }));
+    const shownAt = {};
+    let beats = 0;
+    let largest = 0;
+    let valid = true;
+    while (Object.keys(shownAt).length < 100 && beats < 100) {
+      const bundle = beatPrompt({ bot: { name: 'ソラ', persona: '心'.repeat(600) }, locale: 'ja', now: now + beats++, loops: hundred, shownAt,
+        events: Array.from({ length: 10 }, () => ({ at: now, author: 'human', threadId: 'p_root', text: '出来事' + '文'.repeat(160) })),
+        results: [{ at: now, kind: 'result', text: '報告' + '文'.repeat(180) }] });
+      largest = Math.max(largest, estimateTokens(bundle));
+      valid &&= bundle.split('出来事').length >= 4 && bundle.includes('報告') && bundle.includes('ほか ') && bundle.includes('最も古いもの');
+    }
+    t.ok('気がかり100件を一巡し、出来事3件以上と結果が残る', valid && largest <= BUNDLE_TOKENS + 400 && beats <= 15, JSON.stringify({ beats, largest }));
+    const crowded = beatPrompt({ bot: { name: 'ソラ', persona: '心'.repeat(600) }, locale: 'ja', now, loops: hundred,
+      lastPost: { at: now, where: '会議', text: '文'.repeat(120) }, lastSelf: { at: now, why: '問'.repeat(120), result: { text: '答'.repeat(120) } },
+      tasks: hundred.map(l => ({ threadId: 'root', taskId: l.id, status: 'running', title: '題'.repeat(60) })),
+      ownPosts: hundred.map(l => ({ at: now, author: 'you', text: l.text })), results: [{ at: now, kind: 'result', text: '結果'.repeat(400) }],
+      events: hundred.map(l => ({ at: now, author: 'human', text: l.text })) });
+    t.ok('長い結果・委譲・自分の投稿が同時にあっても気がかりが入る', estimateTokens(crowded) <= BUNDLE_TOKENS + 400
+      && crowded.includes('結果') && crowded.includes('(row0)') && crowded.includes(' running '), String(estimateTokens(crowded)));
+    const handShown = {};
+    const handNext = i => handoffText({ locale: 'ja', now: now + i, why: '確認', loops: hundred, shownAt: handShown });
+    t.ok('引き継ぎも残数を示して入れ替える', handNext(1).includes('ほか ') && !handNext(2).includes('(row0)'));
+    t.ok('ターンの差分も残数を示す', todoContext({ items: hundred }).text.includes('ほか 97 件'));
     const legacy = [{ kind: 'think', text: 'legacy-private-note' }, { kind: 'act', text: 'legacy-handoff' }];
     const legacyLoops = [{ id: 'old', text: 'legacy-private-loop' }];
     const clean = todoContext({ items }).text;

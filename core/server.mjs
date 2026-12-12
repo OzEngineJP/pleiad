@@ -11762,6 +11762,15 @@ worktreeSweepSoon();
 function makeBotHost() {
   return createBotHost({
     store, dataDir: store.dataDir, usageStore, sessionSearch, runtime, outbox, todos: sessionTodos, ownerUid: hostOwnerUid,
+    threadTasks: (botId, threads) => {
+      const parent = id => store.peek(id)?.bot;
+      return agentTasks.rowsWhere(row => {
+        const bot = parent(row.parentSessionId);
+        return isChannelThreadConversation(bot) && bot.botId === botId && threads.has(bot.threadId);
+      }).map(({ taskId, status, title, updatedAt, parentSessionId }) => ({
+        taskId, status, title, updatedAt, threadId: parent(parentSessionId).threadId,
+      }));
+    },
     // オーナー以外の人の既読（第 2 段 A4）。その人宛ての通知の行だけ既読にする（channelRead はオーナーの既読なので出さない）
     personRead: read => void inboxSources.personRead(read),
     // 組織のチャンネルの人の表示名（第 2 段 A5。Plus の名簿から。メールは使わない）。同意の無い PC では空を返す（人の @ は解かない）。
@@ -12537,7 +12546,7 @@ async function beginTurn(ctx) {
       // bot でない会話へ渡すのは ToDo だけ（記憶は bot の会話にだけ渡す）。以前の版が残した sessionNotes.memory は読まず、次の保存で落ちる
       const previous = meta?.sessionNotes;
       const { items } = sessionTodos.list({ id: turn.info.sessionId });
-      const { text, versions } = todoContext({ items, previous: previous?.todos,
+      const { text, versions } = todoContext({ items, locale: agentLocale, previous: previous?.todos,
         wrap: body => innerEnvelope({ kind: 'tail', at: new Date().toISOString() }, body) });
       if (text) notes.push(text);
       if (text || Object.keys(previous?.todos ?? {}).length) ctx.sessionNotes = { todos: versions };
