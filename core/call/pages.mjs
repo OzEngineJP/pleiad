@@ -7,9 +7,59 @@
 //   - 組織が止めた通話（keep: false）・設定 › 通話「終わった通話をページに残す」が OFF の間は、新しく作らない
 // どの通話をどのページに写したかは call-pages.json に置く（ページの本文の形は変えない。チャンネルの名前・ホストはここから引く）。
 import fs from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { writeAtomic } from '../atomic-file.mjs';
-import { addPost, emptyTranscript, removePost } from '../notetaker/record.mjs';
+import { addPost, emptyTranscript, removePost, NOTETAKER_LIMITS } from '../notetaker/record.mjs';
+import { PageChunk } from './contract.mjs';
+import { splitPost } from './record-format.mjs';
+
+const ref = id => id.length <= NOTETAKER_LIMITS.ref ? id : createHash('sha256').update(id).digest('hex');
+const pageKey = (hostId, callId) => JSON.stringify([hostId, callId]);
+
+// 確定行は不変。再同期では未反映の末尾だけを加え、話者の編集・メモ・要約を保つ。
+function appendBlocks(store, page, attrs, { call, posts, selfId, selfName }) {
+  const blocks = page.blocks.filter(b => b.type === 'notetaker' && b.attrs.origin?.call === ref(call.callId));
+  const last = blocks.at(-1);
+  if (!last && !attrs) return false;
+  const seen = new Set(blocks.flatMap(b => b.attrs.transcript?.rows.map(r => r.post) ?? []));
+  const edits = [];
+  let transcript = last?.attrs.transcript ?? emptyTranscript();
+  let rows = [...transcript.rows];
+  let block = last;
+  let at = last ? page.blocks.indexOf(last) + 1 : 0;
+  function flush() {
+    if (block && rows.length === (block.attrs.transcript?.rows.length ?? 0)) return;
+    transcript = { ...transcript, rows: rows.sort((a, b) => a.at - b.at) };
+    if (block) edits.push({ type: 'attributes', blockId: block.attrs.blockId, attributes: { transcript } });
+    else edits.push({ type: 'insert', at: at++, block: { type: 'notetaker', attrs: { ...attrs, transcript } } });
+  }
+  for (const post of posts) for (const part of splitPost(post, NOTETAKER_LIMITS.text)) {
+    const id = ref(part.id);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const speaker = ref(part.author.id);
+    const known = Object.values(transcript.speakers).find(s => s.ref === speaker);
+    if (rows.length >= NOTETAKER_LIMITS.rows || (!known && Object.keys(transcript.speakers).length >= NOTETAKER_LIMITS.speakers)) {
+      flush();
+      if (!attrs) {
+        const { title, startedAt, endedAt, durationMs, origin } = last.attrs;
+        attrs = { title, startedAt, endedAt, durationMs, origin, memo: [] };
+      }
+      block = null;
+      rows = [];
+      transcript = emptyTranscript();
+    }
+    const name = known?.name ?? (part.author.name || (part.author.id === selfId ? selfName : ''));
+    const author = { ...part.author, id: speaker, name };
+    transcript = addPost({ ...transcript, rows: [] }, { ...part, id, author }, ref(selfId));
+    if (!transcript.rows.length) throw Object.assign(new Error('INVALID'), { code: 'INVALID' });
+    rows.push(transcript.rows[0]);
+  }
+  flush();
+  if (!edits.length) return false;
+  store.editBlocks({ id: page.id, ifRevision: page.revision, edits });
+  return true;
+}
 
 /** 持つ控えの件数（古いものから捨てる） */
 export const PAGES_MAX = 2000;
@@ -51,6 +101,7 @@ export function transcriptOf(transcript, posts, selfId, selfName = null) {
 export function createCallPages({ file, openLocal, enabled, t, log = () => {} }) {
   let data = null;
   let queue = Promise.resolve();
+  const pending = new Map();
 
   async function load() {
     if (data) return data;
@@ -104,11 +155,14 @@ export function createCallPages({ file, openLocal, enabled, t, log = () => {} })
       endedAt: new Date(call.endedAt).toISOString(),
       durationMs: Math.max(0, call.endedAt - call.startedAt),
       memo: [],
-      transcript: transcriptOf(null, posts, selfId, selfName),
-      origin: { kind: 'call', thread: call.threadId, call: call.callId, channel: call.channelId,
-        ...(call.workspaceId ? { org: call.workspaceId } : {}), ...(call.channelName ? { name: String(call.channelName).slice(0, 200) } : {}) },
+      origin: { kind: 'call', thread: ref(call.threadId ?? call.startId), call: ref(call.callId), channel: ref(call.channelId),
+        ...(call.workspaceId ? { org: ref(call.workspaceId) } : {}), ...(call.channelName ? { name: String(call.channelName).slice(0, 200) } : {}) },
     };
-    store.editBlocks({ id: page.id, ifRevision: page.revision, edits: [{ type: 'insert', at: 0, block: { type: 'notetaker', attrs } }] });
+    if (call.room) appendBlocks(store, store.getPage({ id: page.id }), attrs, { call, posts, selfId, selfName });
+    else {
+      attrs.transcript = transcriptOf(null, posts, selfId, selfName);
+      store.editBlocks({ id: page.id, ifRevision: page.revision, edits: [{ type: 'insert', at: 0, block: { type: 'notetaker', attrs } }] });
+    }
     place(store, parent, page.id);
     return { pageId: page.id, title };
   }
@@ -116,6 +170,7 @@ export function createCallPages({ file, openLocal, enabled, t, log = () => {} })
   /** ページの行を投稿に合わせ直す。変わらなければ書かない */
   function update(store, pageId, { call, selfId, selfName, posts }) {
     const page = store.getPage({ id: pageId });
+    if (call.room) return appendBlocks(store, page, null, { call, posts, selfId, selfName });
     const block = page.blocks.find((b) => b?.type === 'notetaker' && b.attrs?.origin?.call === call.callId);
     if (!block) return false;
     const before = block.attrs.transcript ?? null;
@@ -132,13 +187,33 @@ export function createCallPages({ file, openLocal, enabled, t, log = () => {} })
      * 返す: { pageId, title, created, updated } か、作らなかったとき { pageId: null, reason: 'org' | 'off' | 'gone' }
      */
     save: (input) => serial(async () => {
+      if (input.call.room || 'offset' in input) input = PageChunk.parse(input);
       const { call, hostId = null } = input;
       await load();
-      const entry = data.calls[call.callId];
+      const key = call.room ? pageKey(hostId, call.callId) : call.callId;
+      const entry = data.calls[key];
+      if (call.room && !call.keep) {
+        pending.delete(key);
+        return { pageId: null, reason: 'org' };
+      }
       if (entry?.gone) return { pageId: null, reason: 'gone' };
       if (!entry) {
         if (call.keep === false) return { pageId: null, reason: 'org' };
-        if (!(await enabled())) return { pageId: null, reason: 'off' };
+        if (!(await enabled())) {
+          pending.delete(key);
+          return { pageId: null, reason: 'off' };
+        }
+      }
+      if (call.room) {
+        const previous = pending.get(key);
+        if (input.offset && (previous?.selfId !== input.selfId || previous.posts.length < input.offset)) {
+          throw Object.assign(new Error('INVALID'), { code: 'INVALID' });
+        }
+        if (input.offset) input.posts = previous.posts.slice(0, input.offset).concat(input.posts);
+        if (!input.complete) {
+          pending.set(key, input);
+          return { pageId: null, nextOffset: input.posts.length };
+        }
       }
       const store = openLocal();
       try {
@@ -148,18 +223,22 @@ export function createCallPages({ file, openLocal, enabled, t, log = () => {} })
           catch (error) {
             if (!missing(error)) throw error;
             entry.gone = true;
+            pending.delete(key);
             await save();
             return { pageId: null, reason: 'gone' };
           }
+          pending.delete(key);
           return { pageId: entry.pageId, title: entry.title, created: false, updated };
         }
         const made = create(store, input);
-        data.calls[call.callId] = { pageId: made.pageId, title: made.title, hostId, channelId: call.channelId, channelName: call.channelName ?? null,
+        data.calls[key] = { ...(call.room ? { room: call.room, callId: call.callId, startId: call.startId } : {}),
+          pageId: made.pageId, title: made.title, hostId, channelId: call.channelId, channelName: call.channelName ?? null,
           threadId: call.threadId, endedAt: call.endedAt };
         await save();
+        pending.delete(key);
         return { ...made, created: true, updated: false };
       } catch (error) {
-        log('call.pages_failed', { error: String(error?.message ?? error).slice(0, 120) });
+        log('call.pages_failed', { error: call.room ? error?.code ?? 'INVALID' : String(error?.message ?? error).slice(0, 120) });
         throw error;
       } finally { store.close?.(); }
     }),
@@ -168,10 +247,12 @@ export function createCallPages({ file, openLocal, enabled, t, log = () => {} })
     async info(callIds) {
       await load();
       const out = [];
-      for (const callId of callIds) {
-        const e = data.calls[callId];
-        if (!e) continue;
-        out.push({ callId, pageId: e.gone ? null : e.pageId, title: e.title, hostId: e.hostId ?? null, channelId: e.channelId, channelName: e.channelName ?? null, threadId: e.threadId });
+      const wanted = new Set(callIds);
+      for (const [key, e] of Object.entries(data.calls)) {
+        const callId = e.callId ?? key;
+        if (!wanted.has(callId)) continue;
+        out.push({ callId, ...(e.room ? { room: e.room, startId: e.startId } : {}),
+          pageId: e.gone ? null : e.pageId, title: e.title, hostId: e.hostId ?? null, channelId: e.channelId, channelName: e.channelName ?? null, threadId: e.threadId });
       }
       return out;
     },

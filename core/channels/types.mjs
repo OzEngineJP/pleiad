@@ -63,7 +63,9 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   state?: 'working'|'waiting'|'done'|'checking'|'failed'|'stopped'|'skipped',  // bot のターンの投稿・ルーティンの実行の根だけ
  *   turn?: { botId: string, sessionId: string, backend?: string, model?: string, account?: string, requesterUid?: string },  // bot のターンの投稿（会話を開く → の行き先）。backend・model・account は、その返答を書いた会話の実際の設定（無い古い投稿は会話の行 → bot の設定の順で読む。承認済み 2026-12-01）。requesterUid はそのターンを呼んだメンバー（ターンの払い手の uid）。無ければオーナーが呼んだもの
  *   notice?: { kind: 'limitSwitched'|'limitStopped', botId?: string, from: Run, to: Run } | { kind: 'initialCwd' }  // Pleiad の設定の跡
+ *     | import('../call/contract.mjs').Notice['_output']
  *     | { kind: 'callEnded', call: string, startedAt: number, endedAt: number, keep: boolean },  // 通話が終わった知らせ（core/call/records.mjs。keep: 入った人の PC のページに残すか）
+ *   callEnd?: import('../call/contract.mjs').Notice['_output'], // チャンネルの開始投稿に付ける終了情報
  *   presents?: object[],                                  // そのターンの提示（可視化・添付）の写し。描き方は web/render.mjs の renderPresent
  *   to?: string,                                         // 宛先の bot（人の投稿だけ。入力欄の宛先のチップ。本文の @ が無いときの宛先）
  *   branchOf?: { channelId, threadId, postId },          // 分けたスレッドの根（channels.branchThread）: 元のスレッドと、分けた投稿。

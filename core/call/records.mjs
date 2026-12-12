@@ -7,15 +7,10 @@
 // 組織の止め方: 組織（チャンネルのワークスペース）の owner・admin が「この組織の通話をページに残さない」にすると、
 // その後に終わった通話の知らせは keep: false になり、PC はページを作らない（既定は残す）。組織でないチャンネルは止めない。
 import fs from 'node:fs/promises';
+import { OWNER, RECORDS_MAX, minutesOf } from './record-format.mjs';
 import { writeAtomic } from '../atomic-file.mjs';
 
-/** 持つ控えの件数（古いものから捨てる。PC は数日のうちに写すので、これで足りる） */
-export const RECORDS_MAX = 500;
-
-const minutesOf = (ms) => Math.max(1, Math.round(ms / 60_000));
-
-/** uid の無い人の投稿（ホストのオーナー。Plus でない PC）の話し手の id */
-export const OWNER = 'owner';
+export { OWNER, RECORDS_MAX };
 /** 終わった後に書かれた投稿も、少しの間（最後の書き起こしが遅れて届く分）は写す */
 export const LATE_MS = 120_000;
 
