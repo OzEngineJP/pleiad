@@ -1,6 +1,11 @@
 // 使った人の証（actor proof）をターンと一緒に持つ・つないだままでも取り直す・切れたら止まった訳をスレッドに出す。
 // 取り直しの時刻（期限の半分・最短 1 分・失敗は 5 分後）、ブラウザーから今の接続のまま渡す口（POST /_remote/actor-proof）、
-// 券の払い先と送信予定が札を運ぶこと、止まった訳の文言（ja・en）、サーバーのつなぎ込み。
+// 送信予定と投稿に認証情報の参照を渡すこと、停止理由の翻訳（ja・en）。
+import os from 'node:os';
+import { startServer } from '../lib/server.mjs';
+import { open as openWs } from '../lib/ws-client.mjs';
+import { channelOps } from '../../core/ops/channels.mjs';
+import { createActorProofStore } from '../../core/plus/actor-proofs.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -168,21 +173,43 @@ export default async function (t) {
     t.ok(`${lang}: 名前の分からないときの文言`, typeof turn.actorProofStoppedUnnamed === 'string' && turn.actorProofStoppedUnnamed.length > 0 && !turn.actorProofStoppedUnnamed.includes('{{'));
   }
 
-  // ── つなぎ込み（前の作りに戻すと落ちる） ──
-  {
-    const server = read('core/server.mjs');
-    t.ok('証が切れて止まったターンは訳の文言に差し替える', /ACTOR_PROOF_STOP_CODES\.has\(event\.code\)\)\s*event = \{ \.\.\.event, error: actorProofStopText\(turn\.actorName\) \}/.test(server));
-    t.ok('止まった訳には中身・ID を載せない（名前だけ）', /function actorProofStopText\(name\)/.test(server));
-    t.ok('端末から来た札は捨てる（サーバーだけが結び付ける）', /actorProofRef: _ar, \.\.\.turnArgs/.test(server));
-    t.ok('接続口に取り直しの受け口を渡す', /actorProof: \(scope, token\) => plusLink\.refreshActorProof\(scope, token\)/.test(server));
-    t.ok('ターンの始めに証が引けないときだけ名前を先に読む', /turn\.actor && backend\.id === PLUS_BACKEND_ID && !actorProofs\.resolve\(turn\.actor\.proofRef/.test(server));
-    t.ok('pleiad-agent は止まった訳の印を返す', /code: stopCode/.test(read('core/backends/pleiad-agent.mjs')));
-    const connector = read('core/remote/connector.mjs');
-    t.ok('接続口は取り直しの道を転送せず受ける', /pathname === ACTOR_PROOF_PATH\)/.test(connector) && /serveActorProof\(s, scope, actorProof\)/.test(connector));
-    t.ok('接続口はメンバー以外・POST 以外を断る', /scope\?\.owner !== false \|\| !actorProof \|\| s\.kind !== 'http' \|\| s\.request\.method !== 'POST'/.test(connector));
-    t.ok('ブラウザーはつないだ後に取り直しを始める', /keepActorProofFresh\(\{ channel: ready, token: tickets\.actorProof, requestTickets: \(\) => requestTickets\(true\) \}\)/.test(read('web/remote/browser-worker.mjs')));
-    t.ok('取り直しの失敗で今の接続を落とさない', /!retry && !refresh && connection\.remote === remote/.test(read('web/plus-host-transport.mjs')));
-    const ops = read('core/ops/channels.mjs');
-    t.ok('チャンネルの投稿・反応は人の札を運ぶ', (ops.match(/author\.kind === 'human' && typeof ctx\.actorProofRef === 'string'/g) ?? []).length >= 2);
+  // 別の接続で更新しても、予約済みのターンが新しい認証情報に乗り換えない。
+  let now = 1_700_000_000_000;
+  const proofs = createActorProofStore({ now: () => now });
+  const member = { tenantId: 'org', uid: 'member' };
+  const first = proofs.put({ ...member, token: 'first', exp: now / 1000 + 180 });
+  const next = proofs.put({ ...member, token: 'next', exp: now / 1000 + 600 });
+  const turn = turnBilling({ workspaceId: 'org', actorUid: member.uid, actorProofRef: first });
+  t.ok('開始時の認証情報は同じ組織の本人だけが使える',
+    proofs.resolve(turn.actorProofRef, member) === 'first'
+    && proofs.resolve(first, { ...member, uid: 'other' }) === null
+    && proofs.resolve(first, { ...member, tenantId: 'other' }) === null);
+  now += 180_000;
+  t.ok('期限の切れたターンに別の接続の認証情報を流用しない',
+    proofs.resolve(turn.actorProofRef, member) === null && proofs.resolve(next, member) === 'next');
+  const save = (args, author) => ({ args, author });
+  const channels = { mentionsOf: async () => [], getPost: async () => null, get: async () => ({ id: 'c', kind: 'channel' }), post: save, react: save };
+  for (const [id, args] of [['channels.post', { text: 'hello' }], ['channels.react', { postId: 'p', emoji: '👍' }]]) {
+    const ctx = { channels, actor: { by: 'human' }, actorUid: member.uid, actorProofRef: next };
+    const saved = await channelOps.find(op => op.id === id).handler(ctx, { channelId: 'c', ...args });
+    t.ok(id + ' は投稿者とその認証情報の参照を一緒に渡す',
+      saved.author.uid === member.uid && saved.args.actorProofRef === next);
+  }
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'actor-proof-'));
+  let server, client;
+  try {
+    server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake' },
+      entry: path.join(ROOT, 'tests/lib/actor-proof-server.mjs') });
+    client = await openWs({ port: server.port, token: server.token });
+    const { sessionId } = await client.cmd('newSession', { backend: 'fake', cwd: dataDir });
+    const result = await client.runTurn({ sessionId, prompt: 'hello', actorUid: 'spoof', actorProofRef: REF }, { ms: 15000 });
+    const reason = result.events.find(e => e.type === 'turnResult' && e.sessionId === sessionId)?.error;
+    const messages = ['ja', 'en'].map(lang => JSON.parse(read(`web/locales/${lang}/server.json`)).turn.actorProofStoppedUnnamed);
+    t.ok('認証切れでターンを停止し、再接続の案内を会話に返す', result.outcome === 'error' && messages.includes(reason), reason);
+  } finally {
+    client?.close();
+    await server?.stop();
+    fs.rmSync(dataDir, { recursive: true, force: true });
   }
 }
