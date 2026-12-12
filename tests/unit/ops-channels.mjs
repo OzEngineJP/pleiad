@@ -21,8 +21,8 @@ export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'ops-channels-'));
   try {
     // ---- 定義
-    t.ok('操作はスレッドの整理と次の行動の提案とチャンネルの削除と人の一覧を含めて 29 個', IDS.every((id) => registry.get(id))
-      && registry.ops.filter((o) => o.id.startsWith('channels.')).length === 29 && !registry.get('channels.threadBudget'));
+    t.ok('操作はスレッドの整理と次の行動の提案とチャンネルの削除と人の一覧と DM を含めて 30 個', IDS.every((id) => registry.get(id))
+      && registry.get('channels.direct').surfaces.mcp === false && registry.ops.filter((o) => o.id.startsWith('channels.')).length === 30 && !registry.get('channels.threadBudget'));
     const deletion = registry.get('channels.deleteChannel');
     t.ok('完全な削除は guarded で画面からだけ使える', deletion.risk === 'guarded'
       && deletion.surfaces.ui && !deletion.surfaces.mcp && !deletion.surfaces.cli);

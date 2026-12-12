@@ -1406,6 +1406,21 @@
       "input": "5650092e1f2f"
     },
     {
+      "id": "channels.direct",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "b3ee50f05467"
+    },
+    {
       "id": "channels.edit",
       "risk": "write",
       "riskOf": false,

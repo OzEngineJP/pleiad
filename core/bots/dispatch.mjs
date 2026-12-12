@@ -446,6 +446,7 @@ ${text}`;
 
   /** 投稿の後。ターンの投稿（作りたての「…」・進捗の更新）では起こさない。誰を起こすかは route */
   function onPosted(post, channel, extra) {
+    if (channel.kind === 'direct') return Promise.resolve();
     // ターンの投稿の作成・進捗では起こさない。bot が channels.post で書いた返事が入ったとき（extra.filled）は、新しい投稿と同じく @ を解く
     if (post?.turn && !extra?.filled) return Promise.resolve();
     // bot が自分のスレッドへ書いた返事を、そのターンの記録に残す（呼んだ bot へ返す返事・@ の重なりの判断）
@@ -1229,6 +1230,7 @@ ${text}`;
    *   渡されなければ、人の投稿は書いた人から決め（オーナーでない人なら { uid, workspace }）、bot・AI の投稿は呼んだ会話の走っているターンの払い手を継ぐ。ルーティン・システムはオーナー
    */
   async function wake({ botId, channel, threadId, post, bySession = null, returnCallers = null, approved = false, heard = false, talkingTo = null, nextAction = false, mode = null, kind = null, routineId = null, replyFrom = null, fromChannelId = null, onApproval, onSession = null, actor = undefined }) {
+    if (channel.kind === 'direct') return;
     const args = { botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, replyFrom, fromChannelId, onApproval, onSession, actor };
     if (bots.withActivity) return bots.withActivity(botId, () => wakeOwned(args));
     return wakeOwned(args);

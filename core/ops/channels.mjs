@@ -237,7 +237,7 @@ const notFound = (ctx, id) => new OpError('CHANNEL_NOT_FOUND', agentT(ctx.locale
  */
 export const channelFilter = (ctx) => {
   const scope = ctx.workspaceScope;
-  if (!scope) return undefined;
+  if (!scope) return channel => channel.kind !== 'direct';
   return (channel) => (channel.home ? scope.workspaceId === null && !scope.member : scope.channelVisible(channel));
 };
 /** 組み込みの bot の呼び名（to・botId の 'plain'。チャンネルのスレッドの「bot なし」）。人だけが選べ、無ければ作る */
@@ -248,7 +248,32 @@ async function plainId(ctx, id) {
   return (await ctx.bots.ensurePlain()).id;
 }
 
+function forViewer(ctx, channel) {
+  if (channel?.kind !== 'direct') return channel;
+  const uid = viewerUid(ctx) ?? ctx.ownerUid?.();
+  if (ctx.actor?.by !== 'human' || !channel.people.some(p => p.uid === uid)) throw notFound(ctx, channel.id);
+  const peer = channel.people.find(p => p.uid !== uid);
+  return { ...channel, name: peer.name || peer.uid, peerUid: peer.uid, viewerUid: uid };
+}
+
 export const channelOps = [
+  defineOp({
+    id: 'channels.direct', summary: D('direct', 'summary'), risk: 'write',
+    riskReason: 'Opens a private conversation with one other member of this organization',
+    input: z.object({ uid: z.string().min(1).max(128).optional().describe(D('direct', 'uid')) }), output: z.unknown(),
+    surfaces: { ui: true, mcp: false, cli: false },
+    handler: async (ctx, { uid }) => run(ctx, async () => {
+      const workspaceId = ctx.actorWorkspaceId;
+      const me = viewerUid(ctx) ?? (ctx.workspaceScope?.member ? null : ctx.ownerUid?.());
+      const roster = ctx.principal?.by === 'human' && ctx.sharedHost && workspaceId && me ? await ctx.directory?.(workspaceId) : null;
+      const self = roster?.find(p => p.uid === me);
+      const candidates = self ? roster.filter(p => p.uid !== me).map(({ uid, name }) => ({ uid, name })) : [];
+      if (!uid) return { candidates };
+      const peer = candidates.find(p => p.uid === uid);
+      if (!peer) throw new OpError('CHANNEL_ROSTER_UNAVAILABLE', agentT(ctx.locale, 'ops.errors.CHANNEL_ROSTER_UNAVAILABLE'));
+      return forViewer(ctx, await ctx.channels.openDirect({ workspaceId, people: [self, peer] }));
+    }),
+  }),
   defineOp({
     id: 'channels.list', summary: D('list', 'summary'), risk: 'read', input: z.object({}),
     output: z.object({ channels: z.array(z.unknown()) }),
@@ -258,7 +283,7 @@ export const channelOps = [
       const visible = channelFilter(ctx);
       const uid = viewerUid(ctx);
       const channels = await ctx.channels.list(uid ? { uid } : {});
-      return { channels: visible ? channels.filter(visible) : channels };
+      return { channels: channels.filter(visible).map(c => forViewer(ctx, c)) };
     },
   }),
   defineOp({
@@ -268,7 +293,7 @@ export const channelOps = [
     handler: async (ctx, args) => {
       const where = await homeArgs(ctx, args);
       if (!where) throw notFound(ctx, args.channelId);
-      return run(ctx, () => ctx.channels.get(where));
+      return forViewer(ctx, await run(ctx, () => ctx.channels.get(where)));
     },
   }),
   defineOp({

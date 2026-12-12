@@ -289,7 +289,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
   }
   // bot の投稿は、bot を呼ぶのが行頭の半角の @ だけ（strict）。人は全角の ＠ も文中も数える。チャンネルの持ち主のワークスペースの bot だけを解く
   // 人の @（第 2 段 A4）は、そのチャンネルの人の表示名だけを解く（オーナーの名前は 'you'）
-  const resolveMentions = async (text, author, channel, actorWorkspaceId) => parseMentions(text, channel ? await botsOf(channel, actorWorkspaceId) : await bots(),
+  const resolveMentions = async (text, author, channel, actorWorkspaceId) => channel?.kind === 'direct' ? [] : parseMentions(text, channel ? await botsOf(channel, actorWorkspaceId) : await bots(),
     { strict: author?.kind === 'bot', people: await peopleNamesOf(channel), ownerUid: hostUid() }).mentions;
 
   async function need(channelId) {
@@ -478,7 +478,26 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     return saveChannel({ id: newId('channel', t), kind: 'channel', home: true, name: HOME_NAME, purpose: '', cwd: null, members: [], memo: '', createdAt: t, lastPostAt: t });
   }
 
+  const opening = new Map();
   const service = {
+    directPeople: store.directPeople,
+    async openDirect({ workspaceId, people }) {
+      if (!workspaceId || people?.length !== 2 || !people.every(p => p.uid) || people[0].uid === people[1].uid) throw invalid('invalid pair');
+      const ids = people.map(p => p.uid).sort();
+      const key = JSON.stringify([workspaceId, ...ids]);
+      if (opening.has(key)) return opening.get(key);
+      const create = async () => {
+        const existing = (await store.channels()).find(c => c.kind === 'direct' && c.workspaceId === workspaceId
+          && ids.every(uid => c.people.some(p => p.uid === uid)));
+        if (existing) return existing;
+        const t = now();
+        return saveChannel({ id: newId('channel', t), kind: 'direct', workspaceId, name: 'DM', purpose: '', cwd: null, members: [], memo: '',
+          people: people.map(({ uid, name }) => ({ uid, name, addedAt: t, addedBy: people[0].uid })), createdAt: t, lastPostAt: t });
+      };
+      const pending = create().finally(() => opening.delete(key));
+      opening.set(key, pending);
+      return pending;
+    },
     dir, emit, hooks, now,
     /** 一時チャットのチャンネル（無ければ作る） */
     ensureHome,
@@ -633,7 +652,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const personal = person ? personReads.allOf(person) : null;
       const [reads, states, titleBots] = await Promise.all([store.allReadStates(), threadStore.list(), bots()]);
       const channels = (await store.channels())
-        .filter((c) => (channelId ? c.id === channelId : c.kind === 'channel' && !c.archivedAt))
+        .filter((c) => (channelId ? c.id === channelId : (c.kind === 'channel' || c.kind === 'direct') && !c.archivedAt))
         .filter((c) => !visible || visible(owned(shown(c), titleBots)));
       const byKey = new Map(states.map((th) => [`${th.channelId}\n${th.threadId}`, th]));
       const per = Math.min(Math.max(1, Math.floor(perChannel) || THREADS_PER_CHANNEL), THREADS_PER_CHANNEL_MAX);
@@ -853,6 +872,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     },
     async update({ channelId, name, purpose, cwd, members, memo, notify, people }, _author) {
       const channel = await need(channelId);
+      if (channel.kind === 'direct') throw invalid('fixed participants');
       if (channel.home && name !== undefined) throw invalid('the Quick chats channel cannot be renamed');
       const patch = {};
       if (name !== undefined) {
@@ -880,6 +900,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     },
     async archive({ channelId, on }, _author) {
       const channel = await need(channelId);
+      if (channel.kind === 'direct') throw invalid('fixed participants');
       if (channel.home) throw invalid('the Quick chats channel cannot be archived');
       if (!on && channel.kind === 'channel') await checkNameFree(channel.name, channel.id);
       return patchChannel(channelId, (c) => {
@@ -946,7 +967,10 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
           throw invalid('answerTo must be a post in this thread');
         }
       }
-      const resolved = mentions ?? await resolveMentions(text, author, channel, actorWorkspaceId);
+      const direct = channel.kind === 'direct';
+      if (direct && (author.kind !== 'human' || to || !channel.people.some(p => p.uid === author.uid))) throw invalid('invalid direct message author or target');
+      const peer = direct && channel.people.find(p => p.uid !== author.uid);
+      const resolved = direct ? [peer.uid === hostUid() ? YOU : personMention(peer.uid)] : mentions ?? await resolveMentions(text, author, channel, actorWorkspaceId);
       await hooks.requirePost?.({ turn }, author);
 
       // bot がターンの中で書く: 返事をターンの投稿に入れるかは、その会話のターンを持つ dispatch が決める（最初の 1 件だけ）。
@@ -1000,7 +1024,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       // 書いた人の証の札（人の投稿だけ。投稿には残さず、起きる bot のターンの払い手に結び付ける）
       const extra = { ...(Array.isArray(hold) ? { hold: [...hold], checked: true } : {}), ...(origin ? { origin: clone(origin) } : {}), ...(bySession ? { bySession } : {}),
         ...(author.kind === 'human' && typeof actorProofRef === 'string' && actorProofRef ? { actorProofRef } : {}) };
-      await Promise.resolve().then(() => hooks.posted?.(clone(saved), clone(updated), extra)).catch((e) => console.error('  channels: posted の後処理に失敗:', String(e?.message ?? e)));
+      if (!direct) await Promise.resolve().then(() => hooks.posted?.(clone(saved), clone(updated), extra)).catch((e) => console.error('  channels: posted の後処理に失敗:', String(e?.message ?? e)));
       return saved;
     },
 
@@ -1011,7 +1035,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
      */
     async branchCopy({ channelId, threadId, atPostId, sessions = {} }) {
       const channel = await need(channelId);
-      if (channel.kind === 'dm') throw invalid('a DM has no threads to branch');
+      if (channel.kind !== 'channel') throw invalid('a DM has no threads to branch');
       const all = (await store.snapshot(channelId)).filter((p) => p.id === threadId || p.threadId === threadId);
       if (!all.length || all[0].id !== threadId) throw new ChannelError('POST_NOT_FOUND', { id: String(threadId) });
       const at = all.findIndex((p) => p.id === atPostId);
@@ -1048,7 +1072,8 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (text !== undefined) {
         checkText(text, { allowEmpty: Boolean(presents?.length || post.presents?.length || attachments?.length || post.attachments?.length) });
         op.text = text;
-        op.mentions = mentions ?? await resolveMentions(text, post.author, await need(channelId), actorWorkspaceId);
+        const channel = await need(channelId);
+        op.mentions = channel.kind === 'direct' ? post.mentions : mentions ?? await resolveMentions(text, post.author, channel, actorWorkspaceId);
       } else if (mentions !== undefined) op.mentions = mentions;
       if (state !== undefined) {
         if (!POST_STATES.includes(state)) throw invalid(`state must be one of ${POST_STATES.join(' / ')}`);
@@ -1092,7 +1117,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       emit({ type: 'channelReaction', channelId, postId, reactions: saved.reactions });
       if (saved.author?.kind === 'bot') {
         const change = { emoji, on: Boolean(on), by: clone(author), ...(author.kind === 'human' && typeof actorProofRef === 'string' && actorProofRef ? { proofRef: actorProofRef } : {}) };
-        Promise.resolve().then(async () => hooks.reacted?.(clone(saved), clone(await need(channelId)), change)).catch((e) => console.error('  channels: reacted の後処理に失敗:', String(e?.message ?? e)));
+        if (!store.directPeople(channelId)) Promise.resolve().then(async () => hooks.reacted?.(clone(saved), clone(await need(channelId)), change)).catch((e) => console.error('  channels: reacted の後処理に失敗:', String(e?.message ?? e)));
       }
       return { reactions: saved.reactions };
     },

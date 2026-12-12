@@ -1197,7 +1197,10 @@ export function createThread(host) {
       // 別のチャンネルのスレッドへ移ったら、前のチャンネルの人は使わない。人は描いた後に読み、届いたら描き直す
       if (S.channel?.id !== channel?.id) { S.people = PEOPLE_OFF; S.personOf = null; }
       S.channel = channel;
-      void loadPeople(channel, seq);
+      if (channel?.kind === 'direct') {
+        await loadPeople(channel, seq);
+        if (seq !== S.seq) return;
+      } else void loadPeople(channel, seq);
       // 黙って終えたターンの消えた投稿は並べない（「削除された投稿」の行を残さない。post.mjs の vanishedTurnPost）
       // 消して 6 秒の［元に戻す］を待っている投稿は、読み直しても消えたまま（maskPending）
       S.posts = maskPending((page.posts ?? []).filter((p) => p.id === threadId || !vanishedTurnPost(p)));
@@ -1388,9 +1391,9 @@ export function createThread(host) {
       },
       source: received ? () => showSource(p, more ?? anchor) : null,
       // ここから分岐: 根からこの投稿までを写した新しいスレッド（bot の会話もこの手前で分ける）
-      fork: threadReadOnly() || S.channel?.kind === 'dm' || p.state === 'working' ? null : () => branchFrom(p),
+      fork: threadReadOnly() || S.channel?.kind === 'dm' || S.channel?.kind === 'direct' || p.state === 'working' ? null : () => branchFrom(p),
       // 編集して再送信・再送信: あなたの返信だけ（根は分岐して送る）
-      ...(!threadReadOnly() && p.author?.kind === 'human' && p.threadId && S.channel?.kind !== 'dm' ? { edit: () => beginResend(p, true), resend: () => beginResend(p, false) } : {}),
+      ...(!threadReadOnly() && p.author?.kind === 'human' && p.threadId && S.channel?.kind === 'channel' ? { edit: () => beginResend(p, true), resend: () => beginResend(p, false) } : {}),
     });
     more?.setAttribute('aria-expanded', 'true');
     node?.classList.add('menu-open');
@@ -1896,6 +1899,7 @@ export function createThread(host) {
       if (!S.channelId) return;
       if (ev.removed === S.channelId) { close(); return; }
       // 人が足された・外れた: 名前と @ の候補を読み直す
+      if (ev.channel?.kind === 'direct') return;
       if (ev.channel?.id === S.channelId && S.ready && peopleKey(ev.channel) !== peopleKey(S.channel)) void loadPeople(ev.channel);
       if (ev.channel?.id === S.channelId) { S.channel = ev.channel; paintHead(); paintStop(); composer.setDisabled(Boolean((threadReadOnly() && !receiver()) || ev.channel.archivedAt), threadReadOnly() ? t('ui:deletedBotReadOnly') : t('channels:feed.archived')); }
     },

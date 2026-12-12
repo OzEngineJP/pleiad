@@ -21,7 +21,7 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
  *          | { kind: 'system' }} Author */
 
 /** @typedef {{
- *   id: string, kind: 'channel'|'dm', name: string,       // dm は名前 = bot の名前（表示用。正本は bot）
+ *   id: string, kind: 'channel'|'dm'|'direct', name: string,       // dm は名前 = bot の名前（表示用。正本は bot）
  *   home?: true,                                         // 一時チャット（今の Chats の会話の置き場。1 つだけ。名前は home・画面では「一時チャット」。改名・アーカイブはできない）
  *   purpose: string, cwd: string|null,                    // 既定の作業フォルダー
  *   members: string[],                                    // botId の並び（あなたは常に居る）
@@ -278,6 +278,7 @@ export function channelPeople(channel, ownerUid = null) {
   const listed = (Array.isArray(channel?.people) ? channel.people : [])
     .filter((p) => typeof p?.uid === 'string' && p.uid)
     .map((p) => ({ uid: p.uid, addedBy: p.addedBy ?? null, addedAt: Number.isFinite(p.addedAt) ? p.addedAt : 0 }));
+  if (channel?.kind === 'direct') return listed;
   const owner = listed.find((p) => ownerUid && p.uid === ownerUid) ?? { uid: ownerUid ?? null, addedBy: null, addedAt: channel?.createdAt ?? 0 };
   return [owner, ...listed.filter((p) => p !== owner)];
 }

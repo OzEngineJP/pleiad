@@ -4930,6 +4930,8 @@ function sendTo(frame, waiting, { replay = false } = {}) {
   const text = secretMasker.json(JSON.stringify(frame));
   const event = frame.kind === P.EVENT ? frame.event : null;
   let sent = false;
+  const channelId = event?.channelId ?? event?.channel?.id;
+  const direct = channelId && botHost?.opsDeps().channels.directPeople(channelId);
   const scoped = [];
   const members = [];
   // デスクトップの画面は、今いるワークスペースの会話だけを一覧に足す。ほかの所の会話を作った知らせは、行（session）を外して
@@ -4944,6 +4946,14 @@ function sendTo(frame, waiting, { replay = false } = {}) {
   };
   for (const ws of runtime.sockets) {
     if (ws.readyState !== ws.OPEN) continue;
+    if (direct) {
+      const scope = browserConnections.get(ws);
+      if (isNonOwnerScope(scope)) {
+        if (!replay && memberChannelFeed.handles(event)) members.push(ws);
+        continue;
+      }
+      if (!direct.some(p => p.uid === hostOwnerUid())) continue;
+    }
     if (browserConnections.has(ws)) {
       if (event?.sessionId) {
         if (wanted(ws, event)) scoped.push(ws);
