@@ -10,10 +10,11 @@
 import { createClosedQuestions } from '../../web/history-closed-questions.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
 import { createHostAgents } from '../../web/host-agents.mjs';
-import vm from 'node:vm';
-import { setShownOnChange } from '../../web/ui/shown-state.mjs';
+import { createClientInterrupt } from '../../web/interrupt.mjs';
+import { splitConversationWorktree } from '../../web/ui/side-tools/conversation-panels.mjs';
+import { conversationView } from '../lib/conversation-page.mjs';
+import { withReactHistory } from '../lib/history-react.mjs';
 import { N } from '../lib/dom-stub.mjs';
-import { cutFunction, openBridge, readWeb } from '../lib/cut-source.mjs';
 import { markdownToDoc, docToMarkdown, snapshotEditing, restoreEditing, backspaceAtStart, caret } from '../../web/md-doc.mjs';
 import { createSessionLoads } from '../../web/session-stream.mjs';
 import { createOpenGate } from '../../web/child-route.mjs';
@@ -36,19 +37,7 @@ import { createConversationDelivery, createConversationRequests, createConversat
 export const name = 'composer-new-session';
 export const title = '新しい会話を作っている間に書いた字が消えない・作成中の送信の予約・作成中の作業場所と設定の反映・読み込み失敗で欄が戻る';
 
-// client.mjs の startWorktree は 1 行の委任。本体は side-tools/conversation-panels.mjs にある。中断と再開の表示（syncStopAndResume）は web/interrupt.mjs の createInterrupt の中
-const FUNCTIONS = ['startWorktree'];
-
-export default async function (t) {
-  const panelsSource = readWeb('ui/side-tools/conversation-panels.mjs');
-  const code = FUNCTIONS.map(name => {
-    const body = cutFunction(panelsSource, name);
-    if (!body) throw new Error(`conversation-panels.mjs に ${name} が無い`);
-    return body;
-  }).join('\n');
-  const stopAndResume = cutFunction(readWeb('interrupt.mjs'), 'syncStopAndResume');
-  if (!stopAndResume) throw new Error('interrupt.mjs に syncStopAndResume が無い');
-
+export default withReactHistory(async function (t) {
   const noop = () => {};
   const els = new Map();
   const $ = (id) => { if (!els.has(id)) { const n = new N(id === 'prompt' ? 'textarea' : 'div'); n.id = id; if (id === 'prompt') n.value = ''; els.set(id, n); } return els.get(id); };
@@ -121,16 +110,12 @@ export default async function (t) {
       return nextSettings;
     },
   };
-  const context = vm.createContext({
+  const context = {
     closedQuestions: createClosedQuestions({}),
     voiceUi: { sync() {} },
     // Chats の面か（web/channels/index.mjs）と、見ている場所のアドレス（web/view-address.mjs）。会話を開くと残す。このテストの対象外
     channelsUi: { tab: 'chats', onEvent: () => false }, viewAddress: { note: () => {} },
     state, $, cmd, refresh, performance, transport, createConversationDelivery, createConversationWrites,
-    // 中断と再開の表示（web/interrupt.mjs の syncStopAndResume が引く持ち物）
-    dependencies: { $, syncWorkStop: noop }, setShownOnChange,
-    // 中断の確かめ（createInterrupt の中の変数）。このテストは中断を押さないので、出していない状態
-    abortConfirm: null, askedSession: null,
     mainView: { syncOutboxRows: noop }, capsOf: () => ({}), endpointOf: () => "",
     loadVocab: async () => ({ models: {} }), effortsLoader: { load: async () => {} }, effortsView: { fresh: () => true },
     sessionStore: {}, readStorage: null,
@@ -197,7 +182,7 @@ export default async function (t) {
     // 入力欄の ↑ の呼び出し・次のメッセージの候補・設定 › 入力（web/composer/recall.mjs・suggestion.mjs・web/ui/frame/settings/InputSettings.tsx）。このテストの対象外
     chatRecall: { release: noop, reset: noop, sent: noop, input: noop, active: false }, chatSuggestion: { set: noop, refresh: noop }, suggestions: new Map(), dropSuggestion: noop, noteSent: noop, inputSettings: { paint: noop },
     // 中断と再開（web/interrupt.mjs・client.mjs の syncResume / paintInterruptLine）。ここでは中断していない会話だけ
-    syncResume: noop, syncWorkResume: noop, syncWorkStop: noop, paintInterruptLine: noop, isInterrupted: () => false, interruptReadPoint: () => 0, resumeSettled: () => false,
+    syncResume: noop, syncWorkResume: noop, syncSendMore: noop, syncWorkStop: noop, paintInterruptLine: noop, isInterrupted: () => false, interruptReadPoint: () => 0, resumeSettled: () => false,
     // 送信予定（日時を指定した送信。web/client.mjs の submit が引く）。このテストは日時を指定しない
     schedules: createConversationSchedules({ invoke: async () => [], generation: () => 1 }),
     scheduleAttempt: null, limitOp: async () => ({}), paintArmed: noop,
@@ -205,8 +190,21 @@ export default async function (t) {
     noAgent: { blocks: () => false, sync: noop, visible: () => false },
     onboarding: { gated: () => false },
     usableNow: () => ({ levels: new Map(), usable: [{}], count0: false }),
+  };
+  const interrupt = createClientInterrupt(context);
+  interrupt.bindResume();
+  context.syncStopAndResume = interrupt.syncStopAndResume;
+  const { view: mainView } = conversationView('main', {
+    ...context, currentSession: () => state.current, isEditing: () => context.chatEdit.active,
+    isBusy: () => state.busy, isLoadingSession: () => state.loadingSession,
+    outbox: id => context.outboxes.get(id) ?? [], batchPaint: fn => fn(),
   });
-  vm.runInContext(`${code}\n${stopAndResume}\n${openBridge()}`, context);   // mainView は web/conversation-view.mjs の会話を開く仕事（-5）
+  for (const key of ['displayLoad', 'initialMessageId']) {
+    Object.defineProperty(state, key, { get: () => mainView[key], set: value => { mainView[key] = value; } });
+  }
+  context.mainView = mainView;
+  context.sessionLoads = mainView.loads;
+  context.historyPane = mainView.historyPane;
   const ports = new Proxy(context, {
     get(target, key) { return key in state ? state[key] : target[key]; },
     set(target, key, value) { (key in state ? state : target)[key] = value; return true; },
@@ -236,9 +234,6 @@ export default async function (t) {
   });
   context.attachFiles = (...args) => context.chatAttach.attachFiles(...args);
   context.uploads = context.chatAttach.uploads;
-  const run = (js) => vm.runInContext(js, context);
-  // 送信待ちの行を会話の本文へ描く仕事（syncOutboxRows）は、このテストの対象外（描く先の部品を持たない）。配送の側（chat-delivery）が呼ぶ口だけ作りものにする
-  context.mainView = Object.assign(run('mainView'), { syncOutboxRows: noop });
   context.storage = context.localStorage;
   context.clock = {
     now: () => now,
@@ -259,7 +254,7 @@ export default async function (t) {
   const type = (text) => {
     if (prompt.readOnly || prompt.disabled) return false;
     prompt.value += text;
-    run('draftRevision = randomId(); saveDraft()');
+    context.draftRevision = context.randomId(); context.saveDraft();
     return true;
   };
 
@@ -267,14 +262,14 @@ export default async function (t) {
   const exited = backspaceAtStart({ blocks: markdownToDoc('> 引用\n> 本文'), sel: caret(1, 0) });
   const priorText = docToMarkdown(exited.blocks), priorEditing = snapshotEditing(exited.blocks);
   context.composerEditor.restoreDraft(priorText, priorEditing);
-  await run('saveDraft()');
+  await context.saveDraft();
   const priorSaved = calls.filter(c => c.command === 'saveDraft' && c.args.sessionId === 'old').at(-1)?.args;
   t.ok('下書き保存は本文と2編集行の境界情報を一緒に渡す', priorSaved?.text === priorText && JSON.stringify(priorSaved.editing) === JSON.stringify(priorEditing));
   prompt.value = ''; restoredDraft = null;
-  run('loadDraft()');
+  context.loadDraft();
   t.ok('下書き復元は編集APIへ境界情報を渡し2行を保つ', prompt.value === priorText && restoreEditing(prompt.value, restoredDraft.editing).length === 2);
   drafts.replace('', { text: '古い仮置き', attached: [] });
-  const making = run('startNew()');
+  const making = context.startNew();
   t.ok('別の会話から移ったら欄を空にする', prompt.value === '');
   const parked = drafts.get('old');
   t.ok('新規開始時も前の会話の本文と編集境界を退避する', parked?.text === priorText && JSON.stringify(parked.editing) === JSON.stringify(priorEditing) && JSON.parse(storage.get('pleiad-drafts-v1')).some(([id, d]) => id === 'old' && d.editing?.rows.length === 2));
@@ -319,9 +314,9 @@ export default async function (t) {
 
   // ---------------------------------------------------------------- 作っている間の送信
   prompt.value = '';
-  const making2 = run('startNew()');
+  const making2 = context.startNew();
   type('送る字');
-  const sending = run('submit()');
+  const sending = context.submit();
   t.ok('作っている間に送信を押すと、その瞬間に欄が空になる（書けるまま。無効にも readonly にもしない）', prompt.value === '' && !prompt.readOnly && !prompt.disabled);
   t.ok('押した瞬間に、会話の中の吹き出しを描く（受け取りが同期で置かれる）', repaints > 0 && [...context.receipts.values()].some(r => r.prompt === '送る字'));
   flushTimers();
@@ -338,13 +333,13 @@ export default async function (t) {
 
   const peerDraft = { text: '別端末から先に届いた下書き', attached: [], revision: 'peer' };
   calls.length = 0;
-  const openingPeerDraft = run('startNew()');
+  const openingPeerDraft = context.startNew();
   await reply('newSession', { sessionId: 'peer-draft' });
   await reply('watchSession', { empty: true, draft: peerDraft });
   await openingPeerDraft;
   t.ok('未入力なら別端末の下書きを表示し、空の履歴と送信待ちは取り直さない', prompt.value === peerDraft.text
     && !calls.some(c => ['loadSession', 'listMessages'].includes(c.command)));
-  const openingWhileTyping = run('startNew()');
+  const openingWhileTyping = context.startNew();
   await reply('newSession', { sessionId: 'peer-local-edit' });
   await reply('watchSession', { empty: false });
   t.ok('別端末の書き込みを読み込む間も入力できる', type('この端末の入力'));
@@ -352,10 +347,10 @@ export default async function (t) {
   await openingWhileTyping;
   t.ok('読み込み中に入力した字は別端末の下書きで上書きされない', prompt.value === 'この端末の入力');
 
-  const checkingFirstSend = run('startNew()');
+  const checkingFirstSend = context.startNew();
   await reply('newSession', { sessionId: 'check-first-send' });
   type('履歴を確認してから送信');
-  const firstSendWhileChecking = run('submit()');
+  const firstSendWhileChecking = context.submit();
   const firstSends = () => calls.filter(c => c.command === 'sendMessage' && c.args.sessionId === 'check-first-send');
   await reply('watchSession', { empty: false });
   t.ok('正式な会話 ID が届いても、別端末の書き込みの確認中は受付要求を出さない', $('send').disabled && firstSends().length === 0);
@@ -366,7 +361,7 @@ export default async function (t) {
   // ---------------------------------------------------------------- 別の会話を開く・読み込みの失敗
   state.sessions.push({ id: 'existing', backend: 'fake' });
   drafts.replace('existing', { text: '既存の下書き', attached: [] });
-  const opening = run("select('existing')");
+  const opening = context.select('existing');
   t.ok('別の会話を開く間は、選択した会話の下書きが書ける', !prompt.readOnly && !prompt.disabled && !$('cbox').hasAttribute('aria-busy'));
   t.ok('開いている間は打鍵を受け付け、送信は押せない', type('x') && $('send').disabled === true);
   await reply('loadSession', 'forced failure', true);
@@ -391,7 +386,7 @@ export default async function (t) {
   context.notify = noop;
   state.attached = [];
   prompt.value = '';
-  const makingUp = run('startNew()');
+  const makingUp = context.startNew();
   t.ok('作り始めた（state.current は null）', state.current === null);
   const attaching = context.attachFiles([{ name: 'a.png', size: 10, type: 'image/png' }]);
   t.ok('作っている間に始めた添付は、この欄の送信中として数える', context.uploadsHere().length === 1 && inserted === 1);
@@ -401,13 +396,13 @@ export default async function (t) {
   for (let k = 0; k < 5; k++) await new Promise(setImmediate);
   const upload = [...context.uploads.values()][0];
   t.ok('会話ができたら持ち主がその会話になり、送っている途中の判定が途切れない', state.current === 'up1' && upload.owner === 'up1' && context.uploadsHere().length === 1 && Boolean(context.uploadBlockReason()));
-  run('syncRunState()');
+  context.syncRunState();
   t.ok('会話ができた後も送信ボタンは押せない', $('send').disabled === true);
   await reply('watchSession', { empty: true });
   await makingUp;
   const beforeUp = calls.filter(c => c.command === 'sendMessage').length;
   prompt.value = '添付を待つ字';
-  await run('submit()');
+  await context.submit();
   t.ok('届くまで送らない', calls.filter(c => c.command === 'sendMessage').length === beforeUp);
   await new Promise(setImmediate);
   uploading[0].res({ path: 'C:\\up\\up1.png', kind: 'image' });
@@ -415,7 +410,7 @@ export default async function (t) {
   t.ok('届いたら、できた会話の添付になり、札は同じ位置でパスを持つ札に替わる',
     state.attached.length === 1 && state.attached[0].path === 'C:\\up\\up1.png' && resolved.length === 1 && resolved[0].pid === upload.id && resolved[0].path === 'C:\\up\\up1.png' && context.uploads.size === 0);
   t.ok('できた会話の下書きに、本文の位置を保った添付として保存される', (() => { const d = calls.filter(c => c.command === 'saveDraft' && c.args.sessionId === 'up1').at(-1)?.args; return d?.attached?.length === 1 && d.text === '添付を待つ字'; })());
-  run('syncRunState()');
+  context.syncRunState();
   t.ok('届けば送信ボタンは押せる', $('send').disabled === false);
 
   // 送っている間に別の会話へ移った: その会話の下書きに積む。保存できなければ札は消さず、本当の理由を出す
@@ -440,7 +435,7 @@ export default async function (t) {
   context.orderedAttachments = () => [state.attached[1], state.attached[0]];             // 文中の位置の順（文中のものが先）
   prompt.value = `# 見出し\n[添付] ${A}\n説明`;
   const before = calls.filter(c => c.command === 'sendMessage').length;
-  await run('submit()');
+  await context.submit();
   const inline = calls.filter(c => c.command === 'sendMessage').slice(before);
   t.ok('本文の印は 1 回だけ（二重にしない）・文中に無い添付だけ末尾に印を足す',
     inline.length === 1 && inline[0].args.prompt === `# 見出し\n[添付] ${A}\n説明\n\n[添付] ${B}` && inline[0].args.prompt.split(A).length === 2, JSON.stringify(inline.map(c => c.args.prompt)));
@@ -453,16 +448,16 @@ export default async function (t) {
   context.uploadBlockReason = () => '添付を送っている間は送れません';
   context.notify = (text) => { told = text; };
   const held = calls.filter(c => c.command === 'sendMessage').length;
-  await run('submit()');
+  await context.submit();
   t.ok('送信中・失敗の添付があれば送らず、理由を知らせる', calls.filter(c => c.command === 'sendMessage').length === held && told === '添付を送っている間は送れません' && prompt.value === 'あとで送る');
-  t.ok('送信ボタンは押せず、title に理由を出す', (run('syncRunState()'), $('send').disabled === true && $('send').getAttribute('title') === '添付を送っている間は送れません'));
+  t.ok('送信ボタンは押せず、title に理由を出す', (context.syncRunState(), $('send').disabled === true && $('send').getAttribute('title') === '添付を送っている間は送れません'));
   // シェルの形（!）の実行は添付の送信と関係ないので、送っている途中の添付があってもボタンは押せて、title にも理由を出さない
   mainComposer.setShellMode(true, 'shell');
-  run('syncRunState()');
+  context.syncRunState();
   t.ok('シェルの形では、送っている途中の添付があっても送信ボタンは押せる（理由も出さない）', $('send').disabled === false && $('send').getAttribute('title') !== '添付を送っている間は送れません');
   mainComposer.setShellMode(false, null);
   context.uploadBlockReason = () => null;
-  run('syncRunState()');
+  context.syncRunState();
   t.ok('添付が届けば送信ボタンと title は元に戻る', $('send').disabled === false && $('send').getAttribute('title') !== '添付を送っている間は送れません', `${$('send').disabled} ${$('send').getAttribute('title')}`);
 
   // 打鍵ごとの保存は間引く: 静かな間の最初の打鍵はすぐ、続く打鍵は 1 回にまとめ、最後の打鍵の分は必ず保存する。直ちに保存するときは待ちを捨てる
@@ -472,25 +467,25 @@ export default async function (t) {
   state.attached = [];
   await settle();
   const savesBefore = savesOf().length;
-  prompt.value = '打鍵 1'; run('saveDraftSoon()'); await settle();
-  prompt.value = '打鍵 2'; run('saveDraftSoon()');
-  prompt.value = '打鍵 3'; run('saveDraftSoon()'); await settle();
+  prompt.value = '打鍵 1'; context.saveDraftSoon(); await settle();
+  prompt.value = '打鍵 2'; context.saveDraftSoon();
+  prompt.value = '打鍵 3'; context.saveDraftSoon(); await settle();
   t.ok('静かな間の最初の打鍵はすぐ保存し、続く打鍵は保存せず待つ', savesOf().length === savesBefore + 1 && savesOf().at(-1).args.text === '打鍵 1' && draftTimer && draftTimer.ms <= 400);
   draftTimer.fn(); await settle();
   t.ok('待っていた分は最後の打鍵の字で 1 回だけ保存する', savesOf().length === savesBefore + 2 && savesOf().at(-1).args.text === '打鍵 3' && draftTimer === null);
-  prompt.value = '打鍵 4'; run('saveDraftSoon()'); await settle();
-  t.ok('間引く間に来た打鍵は flushDraft で直ちに保存できる（欄を離れる・ページを隠すとき）', draftTimer && (run('flushDraft()'), await settle(), savesOf().at(-1).args.text === '打鍵 4' && draftTimer === null));
-  run('flushDraft()'); await settle();
+  prompt.value = '打鍵 4'; context.saveDraftSoon(); await settle();
+  t.ok('間引く間に来た打鍵は flushDraft で直ちに保存できる（欄を離れる・ページを隠すとき）', draftTimer && (context.flushDraft(), await settle(), savesOf().at(-1).args.text === '打鍵 4' && draftTimer === null));
+  context.flushDraft(); await settle();
   t.ok('待ちが無ければ flushDraft は何も保存しない', savesOf().at(-1).args.text === '打鍵 4' && savesOf().length === savesBefore + 3);
 
   // 下書きは本文（印を含む Markdown）と添付の実体を version: 2 で保存する。印の無い古い下書きは添付だけ（文末に付く）
   state.attached = [{ path: A, name: 'a.png', kind: 'image', mime: 'image/png' }];
   prompt.value = `x\n[添付] ${A}\ny`;
-  await run('saveDraft()');
+  await context.saveDraft();
   const draft = calls.filter(c => c.command === 'saveDraft').at(-1).args;
   t.ok('下書きは印を含む本文・添付の実体・version: 2 を保存する', draft.text === `x\n[添付] ${A}\ny` && draft.attached.length === 1 && draft.version === 2, JSON.stringify(draft));
   drafts.replace('existing', { text: '古い下書き', attached: [{ path: B, name: 'b.md', kind: 'file' }] });
-  run('loadDraft()');
+  context.loadDraft();
   t.ok('古い下書き（本文に印が無い）は本文と添付の実体をそのまま読む（位置は推測しない）', prompt.value === '古い下書き' && state.attached.length === 1 && state.attached[0].path === B);
 
   // ---------------------------------------------------------------- 作成中に作業場所を選ぶ（新しい会話への反映・送信予約）
@@ -500,9 +495,9 @@ export default async function (t) {
   state.cwd = 'C:/home';
   state.attached = [];
   prompt.value = '';
-  const makingCwd1 = run('startNew()');
+  const makingCwd1 = context.startNew();
   t.ok('作成開始時の draft.cwd は初期 cwd', state.draft.cwd === 'C:/home');
-  run("applyCwd('D:/project-a')");
+  context.applyCwd('D:/project-a');
   t.ok('作成中に選んだ場所は draft.cwd に入る', state.draft.cwd === 'D:/project-a' && state.cwd === 'D:/project-a');
   await reply('newSession', { sessionId: 'cwd1' });
   const turnSettings1 = calls.filter(c => c.command === 'setTurnSettings' && c.args.sessionId === 'cwd1');
@@ -510,7 +505,7 @@ export default async function (t) {
   await reply('watchSession', { empty: true });
   await makingCwd1;
   prompt.value = 'hello cwd';
-  await run('submit()');
+  await context.submit();
   const sentCwd1 = calls.filter(c => c.command === 'sendMessage' && c.args.sessionId === 'cwd1');
   t.ok('送信時の cwd は選んだ場所になる', sentCwd1.length === 1 && sentCwd1[0].args.settings.cwd === 'D:/project-a', JSON.stringify({ sentCwd1, notice: $('composerBusyText').textContent, held: context.composerWait.held, mode: context.composerWait.mode, current: state.current, loading: state.loadingSession, settingsFailure: context.settingsFailures.get('cwd1') }));
 
@@ -518,10 +513,10 @@ export default async function (t) {
   state.cwd = 'C:/home';
   state.attached = [];
   prompt.value = '';
-  const makingCwd2 = run('startNew()');
-  run("applyCwd('D:/project-b')");
+  const makingCwd2 = context.startNew();
+  context.applyCwd('D:/project-b');
   prompt.value = 'queued with cwd';
-  const sendingCwd2 = run('submit()');
+  const sendingCwd2 = context.submit();
   await reply('newSession', { sessionId: 'cwd2' });
   const turnSettings2 = calls.filter(c => c.command === 'setTurnSettings' && c.args.sessionId === 'cwd2');
   t.ok('送信予約があっても setTurnSettings で作業場所を反映する', turnSettings2.length === 1 && turnSettings2[0].args.cwd === 'D:/project-b');
@@ -534,8 +529,8 @@ export default async function (t) {
   state.cwd = 'C:/home';
   state.attached = [];
   prompt.value = '';
-  const makingCwd3 = run('startNew()');
-  run("applyCwd('D:/project-c')");
+  const makingCwd3 = context.startNew();
+  context.applyCwd('D:/project-c');
   state.current = 'other-session';
   await reply('newSession', { sessionId: 'cwd3' });
   const turnSettings3 = calls.filter(c => c.command === 'setTurnSettings' && c.args.sessionId === 'cwd3');
@@ -552,10 +547,10 @@ export default async function (t) {
     if (command === 'setTurnSettings' && failTurnSettings) return Promise.reject(new Error(failTurnSettings));
     return oldCmd(command, args);
   };
-  const makingCwdFail = run('startNew()');
-  run("applyCwd('D:/deleted-dir')");
+  const makingCwdFail = context.startNew();
+  context.applyCwd('D:/deleted-dir');
   prompt.value = 'doomed send';
-  const sendingCwdFail = run('submit()');
+  const sendingCwdFail = context.submit();
   await reply('newSession', { sessionId: 'cwd-fail' });
   await reply('watchSession', { empty: true });
   await makingCwdFail; await sendingCwdFail;
@@ -583,7 +578,7 @@ export default async function (t) {
       const id = `s${++n}`;
       state.cwd = 'C:/home'; state.attached = []; prompt.value = '';
       const before = calls.length;
-      const making = run('startNew()');
+      const making = context.startNew();
       if (when === 'before') spec.apply();
       await reply('newSession', { sessionId: id });
       if (when === 'watch') spec.apply();
@@ -613,7 +608,7 @@ export default async function (t) {
     const realTopbar = context.syncTopbar;
     context.syncTopbar = () => new Promise(() => {});
     state.cwd = 'C:/home'; state.attached = []; prompt.value = '';
-    const making = run('startNew()');
+    const making = context.startNew();
     on.model('fast');   // 作っている間に選んだ（できた会話へ流し、終わりにチップを描き直す分岐に入る）
     await reply('newSession', { sessionId: id });
     state.sessions.push({ id, cwd: 'C:/home', nextSettings: null });
@@ -643,14 +638,14 @@ export default async function (t) {
 
   // 同じ項目を続けて選び直したら最後の 1 つだけ流す。項目が違えば選んだ順のまま（モデルを替えてから effort、が効かなくならない）
   state.current = null; state.draft = { status: null, cwd: '', changes: [], created: null };
-  run("chooseSettings({ model: 'a', rememberModel: true })"); run("chooseSettings({ model: 'b', rememberModel: true })");
-  run("chooseSettings({ effort: 'low', rememberEffort: true })"); run("chooseSettings({ model: 'c', rememberModel: true })");
+  context.chooseSettings({ model: 'a', rememberModel: true }); context.chooseSettings({ model: 'b', rememberModel: true });
+  context.chooseSettings({ effort: 'low', rememberEffort: true }); context.chooseSettings({ model: 'c', rememberModel: true });
   t.ok('同じ項目の続けての変更は 1 つにまとめ、違う項目は選んだ順', JSON.stringify(state.draft.changes.map(c => c.model ?? c.effort)) === '["b","low","c"]', JSON.stringify(state.draft.changes));
 
   // まっさらな新規の欄（会話が無い）で選んだ設定は、次に作る会話へ持ち越す（newSession の引数にも載せる）
   state.cwd = 'C:/home';
   state.draft = { status: null, cwd: '', changes: [{ backend: 'codex', model: '' }, { model: 'gpt', rememberModel: true }, { mode: 'auto', rememberMode: true }], created: null };
-  const carry = run('startNew()');
+  const carry = context.startNew();
   await reply('newSession', { sessionId: 'carry' });
   const carryArgs = calls.filter(c => c.command === 'newSession').at(-1).args;
   t.ok('新規の欄で選んだエージェント・モデル・承認モードを newSession に載せる', carryArgs.backend === 'codex' && carryArgs.model === 'gpt' && carryArgs.mode === 'auto' && carryArgs.sourceSessionId === null, JSON.stringify(carryArgs));
@@ -662,9 +657,9 @@ export default async function (t) {
   let retry = null;
   context.side.showUndo = (_message, fn) => { retry = fn; };
   state.current = 'carry'; state.cwd = 'C:/home';
-  const failing = run('startNew()');
-  run("applyCwd('D:/retry-dir')");
-  run("chooseSettings({ model: 'fast', rememberModel: true })");
+  const failing = context.startNew();
+  context.applyCwd('D:/retry-dir');
+  context.chooseSettings({ model: 'fast', rememberModel: true });
   const originalRequest = calls.filter(c => c.command === 'newSession').at(-1).args;
   await reply('newSession', 'disk full', true);
   await failing;
@@ -685,9 +680,9 @@ export default async function (t) {
   context.cmd = (command, args = {}) => command === 'setTurnSettings' ? Promise.resolve({ model: args.model ?? '', effort: '', ...(args.model ? { rememberedModel: true } : {}) }) : cmdBefore(command, args);
   state.cwd = 'C:/home'; state.current = 'retried';
   const snapshot = sessionListSync.beginSnapshot();
-  const staging = run('startNew()');
+  const staging = context.startNew();
   await reply('newSession', { sessionId: 'staged' });
-  run("chooseSettings({ model: 'fast', rememberModel: true })");
+  context.chooseSettings({ model: 'fast', rememberModel: true });
   await settle();
   state.sessions = snapshot.finish(state.sessions.map(row => row.id === 'staged' ? { ...row, nextSettings: null } : row));
   await reply('watchSession', { empty: true });
@@ -696,7 +691,7 @@ export default async function (t) {
   context.cmd = cmdBefore;
 
   const switchTo = async (id) => {
-    const selection = run(`select(${JSON.stringify(id)})`);
+    const selection = context.select(id);
     const cached = drafts.get(id);
     await reply('loadSession', cached ? { messages: [], draft: { ...cached } } : { messages: [] });
     await selection;
@@ -714,7 +709,7 @@ export default async function (t) {
   holdSend = resolve => { finishSend = resolve; };
   prompt.value = 'A の本文';
   const count = sends().length;
-  const sendingA = run('submit()');
+  const sendingA = context.submit();
   await settle();
   flushTimers();
   t.ok('設定保存中にもクリック時の本文・設定・worktree の予定で A の送信を受け付ける',
@@ -727,9 +722,9 @@ export default async function (t) {
   flushTimers();
   t.ok('A に戻ると、受付待ちの間は送信を押せず、欄の上の一行は出ない（吹き出しは会話の中）', $('send').disabled && !$('composerNote').shown && context.conversationWrites.isSending(sends().at(-1).args.messageId));
   prompt.value = '書き直し中';
-  run('saveDraftSoon()');
+  context.saveDraftSoon();
   prompt.value = 'A の本文';
-  run('saveDraftSoon()');
+  context.saveDraftSoon();
   await switchTo(b.id);
   finishSettings();
   const accepted = sends().at(-1).args;
@@ -741,10 +736,10 @@ export default async function (t) {
     && b.model === 'other' && drafts.get(a.id)?.text === 'A の本文');
   t.ok('受付の時間を記録する', slowWaits.some(w => w.sessionId === a.id && w.outcome === 'sent' && typeof w.wait.sendMs === 'number'));
 
-  const starting = run('startNew()');
+  const starting = context.startNew();
   await settle();
   prompt.value = '新規作成中の本文';
-  const first = run('submit()');
+  const first = context.submit();
   await settle();
   await switchTo(b.id);
   await reply('newSession', { sessionId: 's_created_switch', cwd: 'C:/other', backend: 'fake', model: '' });
@@ -760,7 +755,14 @@ export default async function (t) {
     ? new Promise(resolve => { finishWorktree = resolve; })
     : command === 'setTurnSettings' ? Promise.resolve({ cwd: args.cwd, backend: 'fake', model: '', effort: '' })
       : cmdBefore(command, args);
-  const split = run('startWorktree()');
+  const remoteDraft = { cwd: '/repo', cwdHost: 'host-b' };
+  const requested = splitConversationWorktree({
+    ...context, state: { current: null, draft: remoteDraft, cwd: remoteDraft.cwd },
+    panels: { startWorktree: input => input },
+  });
+  t.ok('新しい会話で選んだフォルダーのホストへ作業場所の分割を頼む',
+    requested.hostId === remoteDraft.cwdHost && requested.cwd === remoteDraft.cwd);
+  const split = splitConversationWorktree(context);
   await switchTo(b.id);
   finishWorktree({ cwd: 'C:/home.pleiad/one' });
   await split;
@@ -794,7 +796,7 @@ export default async function (t) {
   await switchTo(a.id);
   calls.length = 0;
   prompt.value = '';
-  await run("startNew({ keepDrawer: true, lazy: true })");
+  await context.startNew({ keepDrawer: true, lazy: true });
   await settle();
   t.ok('起動で開く新しい会話の欄は会話を作らない（newSession を呼ばず、作成中にもならない）',
     !calls.some(c => c.command === 'newSession') && !waiting.some(w => w.command === 'newSession')
@@ -805,7 +807,7 @@ export default async function (t) {
   await settle();
   t.ok('字を書いただけでも会話は作らない', !calls.some(c => c.command === 'newSession') && prompt.value === '最初の字');
   const lazyCount = sends().length;
-  const lazySend = run('submit()');
+  const lazySend = context.submit();
   await reply('newSession', { sessionId: 's_lazy_first' });
   await reply('watchSession', { empty: true });
   await lazySend;
@@ -829,7 +831,7 @@ export default async function (t) {
     await switchTo(a.id);
     calls.length = 0;
     prompt.value = '';
-    await run("startNew({ keepDrawer: true, lazy: true })");
+    await context.startNew({ keepDrawer: true, lazy: true });
     await on.openPlace();
     on.childHost('mac', true);
     on.childHost('mini', true);
@@ -838,7 +840,7 @@ export default async function (t) {
     let finishChildHosts = null;
     let savedArgs = null;
     holdChildHosts = (res, args) => { finishChildHosts = res; savedArgs = args; };
-    const sendingChosen = run('submit()');
+    const sendingChosen = context.submit();
     await reply('newSession', { sessionId: 's_lazy_child_hosts' });
     await reply('watchSession', { empty: true });
     await settle();
@@ -858,7 +860,7 @@ export default async function (t) {
     await switchTo(a.id);
     calls.length = 0;
     prompt.value = '';
-    const makingInherited = run('startNew()');
+    const makingInherited = context.startNew();
     await reply('newSession', { sessionId: 's_inherited' });
     await reply('watchSession', { empty: true });
     await makingInherited;
@@ -874,7 +876,7 @@ export default async function (t) {
     await switchTo(a.id);
     calls.length = 0;
     prompt.value = '';
-    const makingOverride = run('startNew()');
+    const makingOverride = context.startNew();
     await on.openPlace();
     on.childHost('mac', true);
     await reply('newSession', { sessionId: 's_inherited_override' });
@@ -909,7 +911,7 @@ export default async function (t) {
       await switchTo(a.id);
       calls.length = 0;
       prompt.value = '';
-      const cross = run('startNew()');
+      const cross = context.startNew();
       await reply('newSession', { sessionId: 's_cross_host' });
       await reply('watchSession', { empty: true });
       await cross;
@@ -926,7 +928,7 @@ export default async function (t) {
         id: 'm_retry_cross', messageId: 'm_retry_cross', prompt: '再送', settings: { cwd: state.homeDir }, revision: 'rev-cross',
         creationRequest: { requestId: 'req-cross', includeSession: true, sourceSessionId: a.id, hostId: 'host-b', cwd: state.homeDir },
       });
-      const retrying = run('submit({ retry: true })');
+      const retrying = context.submit({ retry: true });
       await reply('newSession', { sessionId: 's_retry_cross' });
       await retrying;
       t.ok('chat-delivery: 作成やり直し経路でも別ホスト作成なら [] を保存する',
@@ -942,7 +944,7 @@ export default async function (t) {
         id: 'm_retry_same', messageId: 'm_retry_same', prompt: '同ホスト再送', settings: { cwd: state.homeDir }, revision: 'rev-same',
         creationRequest: { requestId: 'req-same', includeSession: true, sourceSessionId: 'host-b-src', hostId: 'host-b', cwd: state.homeDir },
       });
-      const retryingSame = run('submit({ retry: true })');
+      const retryingSame = context.submit({ retry: true });
       await reply('newSession', { sessionId: 's_retry_same' });
       await retryingSame;
       t.ok('元の会話と作成先が同じホスト（host-b）のときは、引き継ぎを保つため保存を飛ばす',
@@ -994,7 +996,7 @@ export default async function (t) {
       // 7-1. 手元で選んだエージェント（host-b に無い claude）と手元のフォルダーは持ち込まない
       fresh({ cwd: 'C:/work/local', changes: [{ backend: 'claude', model: 'opus' }] });
       prompt.value = 'ほかのホストへ';
-      const sending = run('submit()');
+      const sending = context.submit();
       await reply('newSession', { sessionId: 's_remote_new' });
       await reply('watchSession', { empty: true });
       await sending;
@@ -1012,7 +1014,7 @@ export default async function (t) {
 
       // 7-2. そのホストで選んだフォルダーとエージェントは、そのまま使う
       fresh({ cwd: '/home/b/repo', cwdHost: 'host-b', changes: [{ backend: 'codex', model: 'gpt-5' }] });
-      const making = run('startNew()');
+      const making = context.startNew();
       await reply('newSession', { sessionId: 's_remote_kept' });
       await reply('watchSession', { empty: true });
       await making;
@@ -1024,7 +1026,7 @@ export default async function (t) {
       context.mainHostId = () => 'local';
       calls.length = 0;
       fresh({ cwd: 'C:/work/local', changes: [{ backend: 'claude', model: 'opus' }] });
-      const local = run('startNew()');
+      const local = context.startNew();
       await reply('newSession', { sessionId: 's_local_new' });
       await reply('watchSession', { empty: true });
       await local;
@@ -1061,7 +1063,7 @@ export default async function (t) {
       state.current = null;
       state.draft = { cwd: state.homeDir, changes: [] };
       prompt.value = '最初の発言';
-      const sending = run('submit()');
+      const sending = context.submit();
       await reply('newSession', { sessionId: 's_cold', session: { backend: 'cloud-agent' } });
       await reply('watchSession', { empty: true });
       t.ok('起動後にエージェント一覧を待つ間は sendMessage を出さない',
@@ -1077,7 +1079,7 @@ export default async function (t) {
         const messageId = `retry-${backend}`;
         context.receipts.set('s_cold', { sessionId: 's_cold', messageId, prompt: '元の本文',
           revision: 'retry', settings: { backend, worktreePending: null } });
-        await run('submit({ retry: true })');
+        await context.submit({ retry: true });
         const retried = hostCalls.filter(c => c.command === 'sendMessage').at(-1)?.args;
         t.ok(`再送は本文と ID を保ち、古いエージェント (${backend}) を置き換える`,
           retried?.messageId === messageId && retried.prompt === '元の本文'
@@ -1086,11 +1088,11 @@ export default async function (t) {
       context.receipts.set('s_cold', { sessionId: 's_cold', messageId: 'lost-reply', prompt: '応答を失った本文',
         revision: 'retry', settings: { backend: null, worktreePending: null } });
       sendError = Object.assign(new Error('reply lost'), { noReply: true });
-      await run('submit({ retry: true })');
+      await context.submit({ retry: true });
       const beforeRetry = hostCalls.filter(c => c.command === 'backends').length;
       const original = hostCalls.filter(c => c.command === 'sendMessage').at(-1)?.args;
       sendError = undefined;
-      await run('submit({ retry: true })');
+      await context.submit({ retry: true });
       const repeated = hostCalls.filter(c => c.command === 'sendMessage').at(-1)?.args;
       t.ok('応答を失った発言は、受け付け済みでも同じ発言と判断できるよう送出済みの設定を保つ',
         original?.settings?.backend === 'cloud-agent' && JSON.stringify(original) === JSON.stringify(repeated)
@@ -1123,7 +1125,7 @@ export default async function (t) {
       // 6-1. 別のホストが 1 度名乗った手元の会話を、一覧の行（hostId 'local' を渡す）から開くと手元へ行く
       router.recordEvent('host-b', { type: 'status', sessionId: 's_local_dup' });
       await switchTo(a.id);
-      const opening = run("openFromSearch('s_local_dup', null, 'local')");
+      const opening = context.openFromSearch('s_local_dup', null, 'local');
       await reply('loadSession', { messages: [] });
       await opening;
       await settle();
@@ -1135,7 +1137,7 @@ export default async function (t) {
       // 6-2. 2 つのホストが持つ ID を hostId なしで開くと、どちらへも振らず、失敗の一言を出す（黙って何も開かない状態にしない）
       router.recordEvent('host-b', { type: 'status', sessionId: 's_both' });
       router.recordEvent('host-c', { type: 'status', sessionId: 's_both' });
-      for (const [label, open] of [['select', () => run("select('s_both')")], ['openConversation', () => run("openConversation('s_both')")]]) {
+      for (const [label, open] of [['select', () => context.select('s_both')], ['openConversation', () => context.openConversation('s_both')]]) {
         if (state.current !== a.id) await switchTo(a.id);
         sysNotes.length = 0;
         calls.length = 0;
@@ -1149,10 +1151,11 @@ export default async function (t) {
       }
       // 6-3. ambiguous-id 以外の失敗は握りつぶさない
       context.hostOfSession = () => { throw new Error('boom'); };
-      const boom = await run("select('s_boom')").then(() => null, error => error);
+      const boom = await context.select('s_boom').then(() => null, error => error);
       t.ok('ambiguous-id 以外の例外は、そのまま呼び出し元へ出る', boom?.message === 'boom');
     } finally {
       Object.assign(context, prev);
     }
   }
-}
+  mainView.dispose();
+});

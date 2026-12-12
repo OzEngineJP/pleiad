@@ -36,6 +36,7 @@ async function japaneseCases(t) {
     const noop = () => {};
     const usage = { get: () => null };
     let usageAtMount;
+    const previous = Object.getOwnPropertyDescriptors(app);
     Object.assign(app, {
       sessionStore: { usage, listFolders: async () => [], connections: { claude: {}, accounts: {} } },
       state: { backends: [], sessions: [], waitingCards: new Map(), stopping: new Set(), runningIds: new Set(), attached: [] },
@@ -50,9 +51,13 @@ async function japaneseCases(t) {
       chatAttachments: { initFolderUpload: () => ({ folderUpload: {} }) },
       mainControls: { mountControls() { usageAtMount = app.usageSource; throw stop; } },
     });
-    try { wireSession(); } catch (error) { if (error !== stop) throw error; }
-    assert.equal(usageAtMount, usage, 'usageSource は入力欄の controls より前に作る');
-    t.ok('usageSource を入力欄の controls より前に作る', true);
+    try { wireSession(); }
+    catch (error) { if (error !== stop) throw error; }
+    finally {
+      for (const key of Object.keys(app)) if (!Object.hasOwn(previous, key)) delete app[key];
+      Object.defineProperties(app, previous);
+    }
+    t.ok('使用量の取得元を入力欄の初期化前に用意する', usageAtMount === usage);
   }
   assert.equal(usageWindow('5h', null, null, 300).remainingPercent, null);
   assert.equal(usageWindow('5h', 0, null, 300).remainingPercent, 100);

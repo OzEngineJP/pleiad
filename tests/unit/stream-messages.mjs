@@ -1,11 +1,12 @@
 // 作業の詳細（Pleiad タスクの子）に、走っているターンの途中を出す（docs/design.md「バックグラウンドの統合」）。
 // 出来事（loadSession の live が返す stream.events）を仮の発言に畳む web/stream-messages.mjs と、
-// 詳細・メインパネルの配線（client.mjs は文字列で）、fake のサーバーで走っている子を live で読んだ結果を見る
+// 詳細・メインパネルの配線、fake のサーバーで走っている子を live で読んだ結果を見る
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { streamMessages } from '../../web/stream-messages.mjs';
-import { renderToolCall, withReactHistory } from '../lib/history-react.mjs';
+import { conversationView } from '../lib/conversation-page.mjs';
+import { renderToolCall, withReactHistory, historyBodies, flushSync } from '../lib/history-react.mjs';
 import { applyToolResult } from '../../web/render.mjs';
 import { createConversationSupportOperations } from '../../web/ui/data/conversation-support.mjs';
 import { createClientWorkDetail } from '../../web/work-detail.mjs';
@@ -176,35 +177,53 @@ export default withReactHistory(async function (t) {
     && instr.messages[0].text === 'A' && instr.messages[2].text === 'B', json(instr.messages));
 
   // 読むだけの筋は、履歴 1 件を描く同じ historyRow を呼び、readonly と会話の id を渡す。渡し方が壊れると委譲カードや toolCards の扱いが変わる
-  const rowCalls = [];
-  const readonlyHistory = createReadonlyHistory({
-    activeBackendId: () => 'fake', capsOf: () => ({ steer: true }),
-    historyBodies: { commit() {}, present: () => document.createElement('div') },
-    historyRow: (message, opts) => {
-      rowCalls.push({ message, opts });
-      const node = document.createElement('div');
-      node.className = message.role === 'user' ? 'm user' : 'm ai';
-      return { node, role: message.role };
-    },
-    itemAccount: item => item?.account ?? '', labelOf: id => id, openOnHost: () => {},
-    state: { sessions: [] },
-    userMsg: text => {
-      const node = document.createElement('div');
-      node.className = 'm user';
-      const who = document.createElement('div'); who.className = 'who';
-      const name = document.createElement('span'); who.append(name);
-      const bodyNode = document.createElement('div'); bodyNode.className = 'body'; bodyNode.textContent = text;
-      node.append(who, bodyNode);
-      return node;
-    },
-    wrap: (node, key) => { const wrapNode = document.createElement('div'); wrapNode.dataset.key = key; wrapNode.append(node); return wrapNode; },
-    clockIcon: () => document.createElement('span'),
-  });
-  readonlyHistory.readonlyThread([{ role: 'assistant', text: '途中', toolCalls: [{ id: 'c1', name: 'Bash', input: {} }] }],
-    { backend: 'fake', item: { account: 'acct-1' }, sessionId: 'child-live' });
-  t.ok('読むだけの筋は historyRow へ readonly・会話 id・項目のアカウントを渡す',
-    rowCalls.length === 1 && rowCalls[0].opts.readonly === true && rowCalls[0].opts.sessionId === 'child-live' && rowCalls[0].opts.account === 'acct-1', json(rowCalls));
-  t.ok('畳んだツールは履歴と同じ部品で描ける（上のカード描画）。閉じたカードの中身を開くまで描かない検査は tests/browser/react-history.test.tsx が見る', true);
+  {
+    const failures = [], linked = [], accounts = [];
+    const { view, pane, thread } = conversationView('main', {
+      backendVocab: (_, account) => { accounts.push(account); return null; },
+      noteEndpointFailure: (card, result, id) => failures.push(id),
+      linkDelegateCard: card => linked.push(card),
+    });
+    const readonlyHistory = createReadonlyHistory({
+      activeBackendId: () => 'fake', capsOf: () => ({ steer: true }),
+      historyBodies: historyBodies(), historyRow: pane.historyRow,
+      itemAccount: item => item?.account ?? '', labelOf: id => id, openOnHost: () => {},
+      state: { sessions: [] },
+      userMsg: text => {
+        const node = document.createElement('div');
+        node.className = 'm user';
+        const who = document.createElement('div'); who.className = 'who';
+        const name = document.createElement('span'); who.append(name);
+        const bodyNode = document.createElement('div'); bodyNode.className = 'body'; bodyNode.textContent = text;
+        node.append(who, bodyNode);
+        return node;
+      },
+      wrap: (node, key) => { const wrapNode = document.createElement('div'); wrapNode.dataset.key = key; wrapNode.append(node); return wrapNode; },
+      clockIcon: () => document.createElement('span'),
+    });
+    const message = { role: 'assistant', uuid: 'msg', model: 'fake-model', text: '途中', toolCalls: [
+      { id: 'c1', name: 'Bash', input: { command: 'echo test' }, result: { text: '結果の詳細' } },
+    ] };
+    const detail = readonlyHistory.readonlyThread([message],
+      { backend: 'fake', item: { account: 'acct-1' }, sessionId: 'child-live' });
+    const card = detail.querySelector('.tc');
+    t.ok('詳細は子の会話で接続先を引き、主のツールや委譲の操作に登録しない',
+      accounts[0] === 'acct-1' && failures[0] === 'child-live' && !view.liveTurn.toolCards.has('c1') && !linked.length && !!card);
+    pane.clearThread();
+    pane.messages = [message];
+    pane.paintHistory();
+    const mainCard = thread.querySelector('.tc');
+    t.ok('主の会話では同じツールを登録して操作を結び付ける',
+      mainCard && linked[0] === mainCard && view.liveTurn.toolCards.get('c1') === mainCard);
+    for (const [label, node] of [['詳細', card], ['主の会話', mainCard]]) {
+      const closed = !node.textContent.includes('結果の詳細') && node.toolBodyPending;
+      const details = node.querySelector('details');
+      details.open = true;
+      flushSync(() => details.dispatchEvent(new window.Event('toggle')));
+      t.ok(label + 'のカードは開いたときに初めて中身を描く', closed && node.textContent.includes('結果の詳細'), node.textContent);
+    }
+    view.dispose();
+  }
 
   // ---- サーバー越し: 走っている子を live で読むと、途中のツールと本文が出来事で返る
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-stream-messages-'));

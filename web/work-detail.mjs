@@ -1411,7 +1411,7 @@ export function createClientWorkDetail(dependencies) {
     compactFromDialog, syncWorkContext, initializeChildContext, receiveChildContext, stopFromDialog, openDetail,
     flushDetailSettled, waitDetailSettled, followDetail, refreshDetail, openOnHost,
     paintDetailWaitingCards, modalChildPermission, routeModalChild, syncModalChildItem,
-    disposeModalChild, syncModalChildHistory, taskThread, initializeDetail, stopBackground, modalPaneTarget,
+    createModalChildView, disposeModalChild, syncModalChildHistory, taskThread, initializeDetail, stopBackground, modalPaneTarget,
     modalWatchId, syncModalWatch, reconnect, workThread, mountChildNavigation, mountChildUsage,
   };
 }

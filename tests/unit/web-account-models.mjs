@@ -17,8 +17,10 @@ import { N, stubPickerGeometry } from '../lib/dom-stub.mjs';
 import { keepProps } from '../lib/keep-props.mjs';
 import { botCandidates, botRoutingDefaults, botRoutingPlaceholder } from '../../core/bots/routing.mjs';
 import { parseCandidate } from '../../core/delegation-routing.mjs';
-import { withReactHistory } from '../lib/history-react.mjs';
-import { conversationView } from '../lib/conversation-page.mjs';
+import { withReactHistory, historyBodies } from '../lib/history-react.mjs';
+import { createMainHistory, mountHistoryView } from '../../web/conversation-presentation.mjs';
+import { createClientWorkDetail } from '../../web/work-detail.mjs';
+import { createDelegateCards } from '../../web/history/delegate-cards.mjs';
 
 export const name = 'web-account-models';
 export const title = '画面: 委譲設定・委譲表示・bot ページ・スレッド入力欄のアカウント別モデル一覧';
@@ -233,11 +235,22 @@ export default async function (t) {
         verified: { models: { 'claude-mythos-5-2': { label: 'Mythos 5.2（一覧の名前）' } } },
         plain: { models: { sonnet: { label: 'Sonnet 5.5' } } },
       };
-      const { pane } = conversationView('main', {
-        backendVocab: (backend, account) => { asked.push([backend, account]); return vocabs[account] ?? null; },
-      });
-      const speak = (account, extra = {}) => {
-        const { node } = pane.historyRow({ role: 'assistant', model: 'claude-mythos-5-2', toolCalls: [] }, { readonly: true, backend: 'claude', account, ...extra });
+      const deps = {
+        state: { current: 'target', stopping: new Set() }, thread: document.querySelector('main'), log: document.body,
+        $: () => document.body, sessionStore: {}, historyBodies: historyBodies(), mountHistoryView,
+        systemHistoryNode: () => undefined, subagentToolsOf: () => new Set(), activeBackendId: () => 'claude',
+        itemAccount: item => item.account, syncWorkEntry() {}, stripActions() {},
+        aiMsg: () => {
+          const node = el('div', 'm ai');
+          node.innerHTML = '<div class="who"><span></span></div>';
+          return node;
+        },
+        cachedVocabFor: (backend, account) => { asked.push([backend, account]); return vocabs[account] ?? null; },
+      };
+      const { mainView } = createMainHistory(deps);
+      const pane = mainView.historyPane;
+      const speak = (account, source = pane) => {
+        const { node } = source.historyRow({ role: 'assistant', model: 'claude-mythos-5-2', toolCalls: [] }, { readonly: true, backend: 'claude', account });
         return node.querySelector('.who > span:not(.row-be)')?.textContent ?? '';
       };
       t.ok('読むだけの筋: 発言者のモデル名は、会話のアカウントの一覧の名前で出す', speak('verified') === 'Mythos 5.2（一覧の名前）' && asked.at(-1)?.join('|') === 'claude|verified', JSON.stringify(asked));
@@ -246,10 +259,19 @@ export default async function (t) {
       const mainRow = pane.historyRow({ role: 'assistant', model: 'claude-mythos-5-2', toolCalls: [] }, { backend: 'claude', account: 'verified' });
       t.ok('読むだけの筋でない行（メインパネル）は発言者の名前を替えず、一覧も引かない',
         (mainRow.node.querySelector('.who > span:not(.row-be)')?.textContent ?? '') === '' && asked.length === 0, JSON.stringify(asked));
-    })(t);
 
-    // 配線の実動作: stream-messages が readonlyThread → historyRow への account/sessionId/readonly の受け渡しを確かめる。
-    // 主の面・子の会話の面は conversation-presentation.mjs / work-detail.mjs の backendVocab を通し、ここでは実 historyRow が account を使うことを確かめた。
+      const child = createClientWorkDetail(deps).createModalChildView({
+        childId: 'c', backend: 'claude', account: 'verified',
+      }, el('div'));
+      t.ok('子の会話は子のアカウントを使い、行で指定された場合はそちらを使う',
+        speak('', child.historyPane) === 'Mythos 5.2（一覧の名前）' && speak('plain', child.historyPane) === 'Mythos 5.2');
+      vocabs.verified.modes = { test: { label: '委譲先の承認モード' } };
+      const cards = createDelegateCards({ cachedVocabFor: deps.cachedVocabFor, taskById: () => ({ mode: 'test', account: 'plain' }) });
+      const facts = cards.pinnedFacts(el('div'), { target: { backend: 'claude', account: 'verified' } });
+      t.ok('固定の委譲の承認モードは委譲先のアカウントの名前を使う', facts.mode === '委譲先の承認モード');
+      child.dispose();
+      mainView.dispose();
+    })(t);
   } finally {
     for (const restore of restores) restore();
     await setLanguage(prevLang);
