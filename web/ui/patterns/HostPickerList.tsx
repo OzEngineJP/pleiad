@@ -20,6 +20,8 @@ export type HostPickerItem = {
   tip?: string;
   /** 使えない行の右の欄に置く入口（例: 組織に「つなぐ」）。ある行は「子にも許可」のチェックの代わりにこれを出す。 */
   connect?: { label: string; aria: string };
+  /** 組織に追加した PC の持ち主の表示名。 */
+  ownerName?: string;
 };
 
 export type HostPickerListProps = {
@@ -179,7 +181,7 @@ export function HostPickerList({
             <span className="cbody">
               <span className="main">{item.name}</span>
               <span className="sub" id={statusId} {...(item.tip ? { 'data-tip': item.tip, tabIndex: 0 } : {})}>
-                {item.state === 'connecting' ? <RunningMark title={item.status} /> : item.status}
+                {item.ownerName ?? (item.state === 'connecting' ? <RunningMark title={item.status} /> : item.status)}
               </span>
             </span>
           </>;

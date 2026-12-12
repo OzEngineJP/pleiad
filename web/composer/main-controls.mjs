@@ -4,8 +4,9 @@ import { defaultModelOf, vocabKey, vocabReady } from '../composer-vocab.mjs';
 import { weekUsage } from '../header-usage.mjs';
 import { modelDisplayName } from '../composer-labels.mjs';
 import { createWorkspacePlace } from '../workspace-place.mjs';
+import { workspaceHostsFromPlus } from '../workspace-hosts.mjs';
 import { createWorkspaceHostGate } from '../workspace-host-gate.mjs';
-import { workspaceReadyWithin } from '../current-workspace.mjs';
+import { currentWorkspaceName, workspaceReadyWithin } from '../current-workspace.mjs';
 import { createHostConnections } from '../host-connection.mjs';
 import { remoteHostDisplay } from '../remote-shell.mjs';
 import { contextTarget } from '../context-limit.mjs';
@@ -315,9 +316,14 @@ export function createMainControls(ports) {
   const gate = createWorkspaceHostGate({
     // transport がまだ無いときも同期で投げず、reject で返す（async）
     request: async (command, args) => ports.transport.request(command, args),
-    enabled: () => !baseHost() && !ports.runtime?.conversationOnly,
+    // デスクトップは手元のサーバーが、ブラウザー版は Plus のホストの一覧が同じ形を返す（どちらも workspaces の共有で決める）
+    read: (workspaceId) => baseHost()
+      ? workspaceHostsFromPlus({ workspaceId, name: currentWorkspaceName(), hosts: ports.plusHost?.status?.hosts ?? [], localId: baseHost()?.id ?? '' })
+      : ports.transport.request('workspaceHosts', {}),
+    enabled: () => !ports.runtime?.conversationOnly,
     onChange: () => { controls?.paint(); syncPlaceNotice(); },
   });
+  ports.plusHost?.subscribeHosts?.(() => { void gate.load(); });
   /** 送ろうとして止めた会話（その会話にいる間は、前の会話の案内を出し続ける） */
   let attemptedFor = null;
 

@@ -4,12 +4,12 @@
 //   - createWorkspacePlace（web/workspace-place.mjs）: 既定のホスト・つないでいないホスト・送れない理由・絞り込みからの初期値
 //   - newDraft（web/channels/bot-model.mjs）: bot の下書きに絞り込みの初期値を入れる
 import { creationDefaults } from '../../web/new-item-defaults.mjs';
-import { pickerHosts, defaultMainHost } from '../../web/workspace-hosts.mjs';
+import { pickerHosts, defaultMainHost, workspaceHostsFromPlus } from '../../web/workspace-hosts.mjs';
 import { createWorkspacePlace } from '../../web/workspace-place.mjs';
 import { newDraft } from '../../web/channels/bot-model.mjs';
 import { t as tr } from '../../web/i18n.mjs';
 import { createWorkspaceHostGate } from '../../web/workspace-host-gate.mjs';
-import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
+import { watchCurrentWorkspace, hostInWorkspace } from '../../web/current-workspace.mjs';
 
 export const name = 'org-host-filter';
 export const title = '組織につないでいない PC を使わせない・絞り込みを作る物の初期値に引き継ぐ';
@@ -57,15 +57,30 @@ export default async function (t) {
     const list = pickerHosts({ local: { id: 'local', name: 'Studio' }, remoteHosts: { 'pc-home': { name: 'Home' } }, workspace: ORG });
     const by = Object.fromEntries(list.map((h) => [h.id, h]));
     t.ok('組織につないだホストは使える', by['pc-org'].available !== false && !by['pc-org'].tip);
-    t.ok('組織につないでいないホストは隠さず、使えない行に理由と吹き出しを付ける', by['pc-home'].available === false && by['pc-home'].status === tr('composer.place.status.notInWorkspace') && by['pc-home'].tip === tr('composer.place.workspaceTip', { workspace: 'Acme Studio' }), by['pc-home']);
-    t.ok('つないでいないこの PC は一覧の最後で、「つなぐ」を持つ', list.at(-1).id === 'local' && list.at(-1).available === false && Boolean(list.at(-1).connect) && !by['pc-home'].connect);
-    const denied = pickerHosts({ local: { id: 'local' }, workspace: { ...ORG, pcNotAllowed: true } }).at(-1);
-    t.ok('個人の PC を許可していない組織では、ボタンを出さず理由だけ', denied.status === tr('composer.place.status.pcNotAllowed') && !denied.connect);
+    t.ok('組織に追加していない PC は、自分のものでも出さない（グレーでも出さない）', !by['pc-home'] && !by.local && list.length === 1, list.map((h) => h.id));
     const shared = pickerHosts({ local: { id: 'local' }, workspace: { ...ORG, localShared: true } });
-    t.ok('この PC を組織につないでいれば先頭で使える', shared[0].id === 'local' && shared[0].available !== false);
+    t.ok('この PC を組織に追加していれば先頭で使える', shared[0].id === 'local' && shared[0].available !== false);
+    const owned = pickerHosts({ local: { id: 'local' }, workspace: { ...ORG, hosts: [{ id: 'pc-org', name: 'Desk', kind: 'pc', status: 'online', ownerName: '佐藤 葵' }] } });
+    t.ok('ホストに持ち主の名前を付ける', owned[0].ownerName === '佐藤 葵', owned);
     t.ok('個人のワークスペースは今のまま（理由を付けない）', pickerHosts({ local: { id: 'local' }, remoteHosts: { 'pc-home': { name: 'Home' } } }).every((h) => !h.tip));
   }
 
+  // ---- 組織のホストの判定は 1 か所（Plus のホストの一覧の workspaces）
+  {
+    const rows = [
+      { id: 'cloud-1', name: 'Cloud', kind: 'cloud', status: 'ready', workspaces: [{ tenantId: 'org-1', shared: true }] },
+      { id: 'pc-added', name: 'Added', kind: 'pc', status: 'online', workspaces: [{ tenantId: 'org-1', shared: true }], ownerName: '田中' },
+      { id: 'pc-mine', name: 'Mine', kind: 'pc', status: 'online', workspaces: [{ tenantId: 'org-1', shared: false }] },
+      { id: 'pc-other', name: 'Other', kind: 'pc', status: 'online', workspaces: [{ tenantId: 'org-2', shared: true }] },
+      { id: 'pc-old', name: 'Old', kind: 'pc', status: 'online' },
+    ];
+    t.ok('hostInWorkspace: 追加した PC とクラウドだけ。追加していない自分の PC・別の組織の PC・workspaces の無い行（古い Plus）は含めない',
+      rows.filter((h) => hostInWorkspace(h, 'org-1')).map((h) => h.id).join() === 'cloud-1,pc-added');
+    const org = workspaceHostsFromPlus({ workspaceId: 'org-1', name: 'Acme', hosts: rows, localId: 'pc-mine' });
+    t.ok('ブラウザーが組む組織のホスト: 追加した PC とクラウド、持ち主の名前つき。追加していない PC は入れない',
+      org.hosts.map((h) => h.id).join() === 'cloud-1,pc-added' && org.hosts[1].ownerName === '田中' && org.localShared === false, org);
+    t.ok('新しい会話の既定は組織のクラウド（組織の PC が先に並んでいても）', defaultMainHost(pickerHosts({ local: { id: 'x' }, workspace: { ...org, hosts: [org.hosts[1], org.hosts[0]] } }), { localId: 'x', workspace: org }) === 'cloud-1');
+  }
   // ---- defaultMainHost
   {
     const list = pickerHosts({ local: { id: 'local' }, workspace: ORG });

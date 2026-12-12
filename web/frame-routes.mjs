@@ -16,7 +16,7 @@ export function currentFrameRoute({ area, path }) {
   if (area === 'hosts') {
     const [hostId, kind, ...rest] = path;
     if (hostId && kind === 'chats') return { area: 'chats', path: rest[0] ? [hostId, rest[0]] : [] };
-    if (hostId && kind === 'channels') return { area: 'channels', path: rest };
+    if (hostId && kind === 'channels') return { area: 'channels', path: ['host', hostId, ...rest] };
     return { area: 'chats', path: [] };
   }
   if (area === 'account') return { area: 'settings', path: path.length === 0 || retiredSettings.has(path[0]) ? ['plus'] : path };
@@ -48,11 +48,12 @@ export function frameMessageTarget(hash) {
 }
 
 export function routeForNativeView(address, tab) {
-  if (tab === 'chats') return { area: tab, path: address?.sessionId ? [address.sessionId] : [] };
+  if (tab === 'chats') return { area: tab, path: address?.sessionId ? [...(address.hostId && address.hostId !== 'local' ? [address.hostId] : []), address.sessionId] : [] };
   if (address?.botId) return { area: tab, path: ['bot', address.botId] };
   if (address?.routineId) return { area: tab, path: ['routine', address.routineId] };
   if (address?.channelId && address.channelId !== 'home') {
-    return { area: tab, path: ['channel', address.channelId, ...(address.threadId ? [address.threadId] : [])] };
+    const channel = ['channel', address.channelId, ...(address.threadId ? [address.threadId] : [])];
+    return { area: tab, path: address.hostId && address.hostId !== 'local' ? ['host', address.hostId, ...channel] : channel };
   }
   return { area: tab, path: [] };
 }
@@ -61,6 +62,11 @@ export function nativeViewForRoute({ area, path }) {
   if (area === 'chats' && path.length === 1) return { sessionId: path[0] };
   if (area === 'chats' && path.length === 2) return { hostId: path[0], sessionId: path[1] };
   if (area !== 'channels') return null;
+  if (path[0] === 'host' && path.length >= 4 && path[2] === 'channel') {
+    const [, hostId, , channelId, threadId, ...extra] = path;
+    if (!hostId || !channelId || extra.length) return null;
+    return { hostId, channelId, ...(threadId ? { threadId } : {}) };
+  }
   const [kind, id, threadId] = path;
   if (!id) return null;
   if (kind === 'channel' && path.length <= 3) return { channelId: id, ...(threadId ? { threadId } : {}) };

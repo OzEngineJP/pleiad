@@ -26,7 +26,7 @@ export function peopleChanged(before, after) {
 }
 
 /**
- * 「名前で追加」の候補。打った字を名前に含む人（大文字・小文字を問わない）。名前の無い人と、もう入っている人は出さない
+ * 「名前で追加」の候補。打った字を名前に含む人（大文字・小文字を問わない）。名前の無い人は uid で探せる。もう入っている人は出さない
  * @param {{ uid: string, name: string|null }[]} candidates
  * @param {Iterable<string>} inside 入っている人の uid
  * @param {string} query
@@ -36,7 +36,7 @@ export function matchPeople(candidates, inside, query, max = 6) {
   const q = String(query ?? '').trim().toLowerCase();
   if (!q) return [];
   const have = new Set(inside);
-  return (candidates ?? []).filter((p) => p?.uid && p.name && !have.has(p.uid) && p.name.toLowerCase().includes(q)).slice(0, max);
+  return (candidates ?? []).filter((p) => p?.uid && !have.has(p.uid) && (p.name ?? p.uid).toLowerCase().includes(q)).slice(0, max);
 }
 
 /** 保存する。今見ている面がほかのホストでも、チャンネルの持ち主のホスト（channel.hostId）へ送る */

@@ -4,6 +4,9 @@
 // - ほかのホストの発言は ?host=<ホストの id> を足す（会話だけでなくチャンネル・スレッドでも同じ形）
 import { frameHash, frameMessageTarget, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
 
+/** 組織のリンクを開く Plus の住所 */
+export const PLUS_APP_URL = 'https://app.pleiad.dev/';
+
 /** 短い住所に残す、発言の id の末尾の字数 */
 const ID_TAIL = 7;
 /** 1 つの発言に出す引用カードの数（本文のカードと入力欄の札で同じ） */
@@ -20,18 +23,20 @@ export const isLoopback = (hostname) => {
  * 発言（か場所）へのリンク。場所が作れなければ null。
  * @param {{ sessionId: string, uuid?: string|null } | { channelId: string, threadId?: string|null, postId?: string|null }} target
  * @param {{ origin: string, pathname: string }} loc
- * @param {string | null} [workspace] Plus のワークスペースの id
+ * @param {string | null} [workspace] Plus のワークスペースの id（あれば組織のリンク: 住所は PLUS_APP_URL）
+ * @param {{ hostId?: string | null }} [opts] リンクに載せるホスト（既定は target.hostId）。'local' は載せない
  */
-export function buildMessageLink(target, loc, workspace = null) {
-  const route = target?.sessionId ? { area: 'chats', path: [target.sessionId] }
+export function buildMessageLink(target, loc, workspace = null, { hostId = target?.hostId ?? null } = {}) {
+  const route = target?.sessionId ? routeForNativeView({ sessionId: target.sessionId }, 'chats')
     : target?.channelId ? routeForNativeView({ channelId: target.channelId, threadId: target.threadId ?? null }, 'channels') : null;
   if (!route?.path.length) return null;
   const id = target.uuid ?? target.postId ?? null;
   const params = new URLSearchParams();
   if (workspace) params.set('workspace', workspace);
-  if (target.hostId && target.hostId !== 'local') params.set('host', target.hostId);
+  if (hostId && hostId !== 'local') params.set('host', hostId);
   const search = params.toString() ? `?${params.toString()}` : '';
-  return `${loc.origin}${loc.pathname}${search}${frameHash(route)}${id ? `?msg=${encodeURIComponent(id)}` : ''}`;
+  const base = workspace ? PLUS_APP_URL : `${loc.origin}${loc.pathname}`;
+  return `${base}${search}${frameHash(route)}${id ? `?msg=${encodeURIComponent(id)}` : ''}`;
 }
 
 /** 今の Pleiad の中への相対のリンク（#pleiad/… と、Plus の ?workspace=…#pleiad/…）か */
