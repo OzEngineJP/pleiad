@@ -6519,6 +6519,7 @@
     "missing": "⚠ Not found",
     "unreadable": "⚠ Version unreadable",
     "newer": "Newer version {{version}} is available",
+    "runningDiff": "The selected version differs from the running app-server (running {{version}})",
     "switchNow": "Switch now",
     "confirm": "Interrupt {{count}} running conversations and switch?",
     "cancel": "Cancel",

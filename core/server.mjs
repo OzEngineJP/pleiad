@@ -5177,7 +5177,7 @@ function publicCodexExecutable(row) {
 async function codexCliStatus() {
   const info = inspectCodexCli({ log: () => {} });
   const running = runningCodexConversations().length;
-  return {
+  return fillCodexExecutableState({
     mode: info.mode,
     selected: info.selected ?? null,
     envCommand: info.envCommand ?? null,
@@ -5186,12 +5186,31 @@ async function codexCliStatus() {
     newerVersion: info.newerVersion ?? null,
     automatic: publicCodexExecutable(info.automatic),
     effective: publicCodexExecutable(info.effective),
+    runningExecutable: null,
+    executableUpdate: null,
     candidates: info.candidates.map(publicCodexExecutable),
     runningConversations: running,
     pending: codexCli.pending ? { path: codexCli.pending.path, automatic: codexCli.pending.automatic } : null,
     switching: Boolean(codexCli.switching),
     selectable: info.mode !== 'env',
-  };
+  });
+}
+
+async function fillCodexExecutableState(status) {
+  const state = await cliSelectionBackend()?.cliSelection?.executableState?.({ log: () => {} }).catch(() => null);
+  if (!state) return status;
+  return { ...status,
+    runningExecutable: state.running.length === 1 ? publicCodexExecutable(state.running[0]) : state.running.map(publicCodexExecutable),
+    executableUpdate: state.updateAvailable ? { available: true, unknown: state.unknown === true } : null };
+}
+
+async function maybePlanCodexCliUpdate(backend) {
+  if (!backend?.cliSelection?.executableState || codexCli.pending || codexCli.switching) return;
+  const state = await backend.cliSelection.executableState({ log: () => {} }).catch(() => null);
+  if (!state?.updateAvailable) return;
+  codexCli.pending = { path: null, automatic: true, upgrade: true };
+  if (!runningCodexConversations().length) await applyCodexCliSwitch();
+  else await emitCodexCliStatus().catch(() => {});
 }
 
 async function emitCodexCliStatus() {
@@ -12010,6 +12029,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
     }
     backend = target;
   }
+  await maybePlanCodexCliUpdate(backend);
   await backend.prepareTurn?.(sessionId);
   if (!hooks.compact) await maybeRebuildForSend(sessionId, backend);
   // Reject before marking the conversation sent or consuming its pending handoff.

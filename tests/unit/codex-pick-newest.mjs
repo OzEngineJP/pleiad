@@ -56,6 +56,19 @@ export default async function (t) {
     t.ok('候補: PATH・単体インストール版・app-server-daemon を拾い、releases は拾わない',
       [onPath, standalone, daemon].every((f) => found.includes(path.resolve(f).toLowerCase())) && !found.includes(path.resolve(releases).toLowerCase()), found.join(', '));
 
+    // Windows のデスクトップアプリ（MSIX）に同梱の codex.exe。パッケージの版がパスに入るので、登録表の PackageRootFolder から辿る
+    if (win) {
+      const packageRoot = path.join(root, 'WindowsApps', 'OpenAI.Codex_26.1209.2770.0_x64__test');
+      const bundled = put(path.join(packageRoot, 'app', 'resources', 'codex.exe'));
+      const storeEnv = { ...env, LOCALAPPDATA: path.join(root, 'local-app-data') };
+      const rows = codexCandidatePaths({ env: storeEnv, home, platform: 'win32', storeQuery: () => [packageRoot] });
+      t.ok('候補: Windows のデスクトップアプリに同梱の codex.exe を拾う', rows.some((row) => row.source === 'codex-app' && same(row.path, bundled)), rows.map((row) => row.path).join(', '));
+      versions.set(bundled, 'codex-cli 0.177.1\n');
+      n++;
+      const storePick = select({ env: storeEnv, platform: 'win32', storeQuery: () => [packageRoot] });
+      t.ok('候補が複数: デスクトップアプリの方が新しければそちらを選ぶ', same(storePick.path, bundled) && storePick.version === '0.177.1', JSON.stringify(storePick));
+    }
+
     // ---- 3. 候補が複数: 一番新しい安定版（PATH の先頭が古くても）
     versions.set(onPath, 'codex-cli 0.169.0\n');
     versions.set(standalone, 'codex-cli 0.169.0\n');

@@ -59,11 +59,12 @@ const dedicatedServers = new Set();
 export class HeldAppServer {
   /** state: 保持役の子の状態の見込み（付け直しは welcome.children の 1 件）。from: 読み始める通番。skipUpTo: これより前の行は誰も要らない（引き継いだが印の無い子）。meta: 前のサーバーが札に置いた控え */
   /** dedicated: ターン専用の app-server（1 ターン 1 本。Pleiad がコンテキストを持つ会話）。config は起こしたときの -c（付け直す側は起こさないので使わない） */
-  constructor({ client, state, spawned, from = 1, skipUpTo = 0, meta = null, expected = [], account = null, dedicated = false, config = null }) {
+  constructor({ client, state, spawned, from = 1, skipUpTo = 0, meta = null, expected = [], account = null, dedicated = false, config = null, executable = null }) {
     this.client = client;
     this.account = account ?? meta?.account ?? null;
     this.dedicated = Boolean(dedicated ?? meta?.dedicated);
     this.config = config ?? meta?.config ?? null;
+    this.executable = executable ?? meta?.cli ?? null;
     this.id = state.id ?? codexAccountChildId(this.account);
     this.adopted = !spawned;
     this.expected = expected;
@@ -203,7 +204,7 @@ export class HeldAppServer {
   }
 
   labelObject({ withMeta = true } = {}) {
-    return { k: CODEX_LABEL_KIND, v: 1, ...(this.account ? { account: { id: this.account.id, dir: this.account.dir } } : {}), ...(this.dedicated ? { dedicated: true, config: this.config } : {}), turns: Object.fromEntries(this.cards), ...(withMeta ? this.metaSnapshot?.() ?? { loaded: this.meta.loaded ?? {}, watch: this.meta.watch ?? {} } : {}) };
+    return { k: CODEX_LABEL_KIND, v: 1, ...(this.account ? { account: { id: this.account.id, dir: this.account.dir } } : {}), ...(this.dedicated ? { dedicated: true, config: this.config } : {}), ...(this.executable ? { cli: this.executable } : {}), turns: Object.fromEntries(this.cards), ...(withMeta ? this.metaSnapshot?.() ?? { loaded: this.meta.loaded ?? {}, watch: this.meta.watch ?? {} } : {}) };
   }
 
   #sendLabel() {
@@ -255,7 +256,7 @@ export async function acquireHeldAppServer(config = {}, { account = null, env = 
     held.dispose();
   }
   if (known) client.release(id);   // 終わった子の記録は、同じ id で起こす前に捨てる
-  const held = new HeldAppServer({ client, state: { id, acked: 0, seq: 0, marks: {} }, spawned: true, account });
+  const held = new HeldAppServer({ client, state: { id, acked: 0, seq: 0, marks: {} }, spawned: true, account, executable: argv.codexSelection ?? null });
   // 出来事の購読（holderSource）は spawn より前に始まっている。起こした直後の札で、付け直しの元になる（札の無いターンは付け直せない）
   client.spawn({ id, command: target.command, args: [...target.args, 'app-server', ...codexConfigArgs(config)], cwd: process.cwd(), env: env ?? { ...process.env }, policy: 'jsonrpc',
     label: held.labelObject(), keepMs: KEEP_MS });
@@ -277,7 +278,7 @@ export async function acquireHeldTurnAppServer(config = {}, { env = null, accoun
   if (!dataDir || !root || !target) return null;
   const client = await link({ dataDir, root, key: bootEnv('PLEIAD_RUNTIME_KEY') ?? '' });
   const id = `${CODEX_TURN_PREFIX}${crypto.randomUUID().slice(0, 8)}`;
-  const held = new HeldAppServer({ client, state: { id, acked: 0, seq: 0, marks: {} }, spawned: true, account, dedicated: true, config });
+  const held = new HeldAppServer({ client, state: { id, acked: 0, seq: 0, marks: {} }, spawned: true, account, dedicated: true, config, executable: argv.codexSelection ?? null });
   client.spawn({ id, command: target.command, args: [...target.args, 'app-server', ...codexConfigArgs(config)], cwd: process.cwd(), env: env ?? { ...process.env }, policy: 'jsonrpc',
     label: held.labelObject(), keepMs: KEEP_MS });
   dedicatedServers.add(held);

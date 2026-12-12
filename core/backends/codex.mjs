@@ -44,7 +44,7 @@ import { loginCancelledError, loginTimeoutError } from "../auth/login-watch.mjs"
 import { stripInjectedContext } from "../system-messages.mjs";
 import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
 import { delegatedCompactThreshold } from '../compaction-settings.mjs';
-import { inspectCodexCli, probeCodexExecutable } from '../cli-installation.mjs';
+import { compareCodexVersions, inspectCodexCli, probeCodexExecutable } from '../cli-installation.mjs';
 import { limitError } from './limit-error.mjs';
 
 const NL = String.fromCharCode(10);
@@ -1590,7 +1590,9 @@ const backend = {
 
   // ---- 実行 ---------------------------------------------------------------
 
-  async runTurn({ prompt, sessionId, hostSessionId, cwd, mode, model, effort, emit, onPromptDelivered, askPermission, signal, control, ephemeral = false, autoCompactWindow = null, visualizeInstructions, browserEnv, browserInstructions, browserRuntime = null, contextRuntime, agentRuntime, computerRuntime = null, controlRuntime = null, shellRuntime = null, hooksRuntime = null, secretsRuntime = null, endpoint = null, internal = false, locale, notes = [], botInstructions = null, botFolders = null }, adopt = null) {
+  async runTurn(turnArgs, adopt = null) {
+    const { prompt, sessionId, hostSessionId, cwd, mode, model, effort, emit: emitInput, onPromptDelivered, askPermission, signal, control, ephemeral = false, autoCompactWindow = null, visualizeInstructions, browserEnv, browserInstructions, browserRuntime = null, contextRuntime, agentRuntime, computerRuntime = null, controlRuntime = null, shellRuntime = null, hooksRuntime = null, secretsRuntime = null, endpoint = null, internal = false, locale, notes = [], botInstructions = null, botFolders = null } = turnArgs;
+    let emit = emitInput;
     // 会話のシェルへ渡す秘密情報と変数。空なら渡さない
     const secretsEnv = secretsRuntime?.env && Object.keys(secretsRuntime.env).length ? secretsRuntime.env : null;
     // adopt は付け直し（{ source, card }。adoptTurn だけが渡す。無停止の更新 段階 3）。保持役の子の app-server が持つ走っているターンを、記録の再生で引き取る
@@ -1651,6 +1653,7 @@ const backend = {
     // 実行前の拒否を拾う rollout（thread.path）と、turn/start の直前の長さ（ここから後がこのターンの分）。ephemeral では持たない
     let rolloutPath = null;
     let rolloutFrom = null;
+    let retryModelError = null;
     // このターンで承認を求められたアイテム（call id）。拒否の approvalRequested に使う
     const asked = new Set();
     const finished = new Promise((resolve) => { settleTurn = resolve; });
@@ -1701,9 +1704,15 @@ const backend = {
       rolloutPath = typeof card.rollout?.path === 'string' ? card.rollout.path : null;
       rolloutFrom = Number.isFinite(card.rollout?.from) ? card.rollout.from : null;
     }
+    const canRetryModel = (error) => codexModelError(error) && turnArgs.codexModelRetried !== true;
     const failureResult = async (error, turns = null) => {
       const message = hide(String(error?.message ?? error?.type ?? error ?? t('codex.errors.failed')));
-      if (!codexLimitError(error)) return { type: 'turnResult', outcome: 'error', error: message, turns, ...(codexModelError(error) ? { kind: 'model' } : {}) };
+      if (!codexLimitError(error)) {
+        const modelError = codexModelError(error);
+        return { type: 'turnResult', outcome: 'error', turns,
+          error: modelError ? `${message}${NL}${t('codex.errors.modelUnsupported', { version: rpc.executableInfo?.()?.version ?? '' })}` : message,
+          ...(modelError ? { kind: 'model' } : {}) };
+      }
       const usage = await rpc.request('account/rateLimits/read', {}, 15_000).then(codexQuota, () => null);
       const next = codexResetOf(usage?.windows, Date.now(), model);
       return { type: 'turnResult', outcome: 'limited', error: message, turns,
@@ -1816,15 +1825,22 @@ const backend = {
             : status === 'failed' ? failureResult(err, 1)
             : { type: 'turnResult', outcome: 'ok', turns: 1 };
           // 実行前に拒否されたコマンドを rollout から拾ってから、ターンを閉じる（拾えなくても結果は変えない）
-          return void reportRejections().finally(async () => { emit(await result); settleTurn?.(); });
+          return void reportRejections().finally(async () => {
+            const out = await result;
+            if (status === 'failed' && canRetryModel(err)) retryModelError = err;
+            if (!retryModelError) emit(out);
+            settleTurn?.();
+          });
         }
 
         case "error": {
           // codex が再試行するなら畳まない（turn/completed がこの後に来る）。
           // 再試行しないときは turn/completed が来ないので、ここでターンを終える。
           if (params?.willRetry) return;
-          return void failureResult(params?.error ?? t('codex.errors.errorReturned')).then(emit)
-            .finally(() => settleTurn?.());
+          return void failureResult(params?.error ?? t('codex.errors.errorReturned')).then((out) => {
+            if (canRetryModel(params?.error)) retryModelError = params?.error;
+            if (!retryModelError) emit(out);
+          }).finally(() => settleTurn?.());
         }
 
         default:
@@ -2185,9 +2201,12 @@ const backend = {
       }
       // 付け直せなかった（記録が読めない・子が居ない）ときは投げる。server が restart の中断で締める
       if (adopt) throw err;
-      emit({ type: "turnResult", outcome: "error", error: hide(String(err?.message ?? err)) });
-      const thrown = endpoint?.key && String(err?.message ?? '').includes(endpoint.key) ? new Error(hide(err.message)) : err;
-      throw promptSent ? thrown : undelivered(thrown);
+      if (canRetryModel(err)) retryModelError = err;
+      if (!retryModelError) emit({ type: "turnResult", outcome: "error", error: hide(String(err?.message ?? err)) });
+      if (!retryModelError) {
+        const thrown = endpoint?.key && String(err?.message ?? '').includes(endpoint.key) ? new Error(hide(err.message)) : err;
+        throw promptSent ? thrown : undelivered(thrown);
+      }
     } finally {
       detach();
       // turn/completed が来ない終わり方（error 通知・中断）でも、走ったままの端末を裏へ回す
@@ -2202,6 +2221,16 @@ const backend = {
       if (rpc !== nativeRpc) await rpc.stop();
     }
 
+    if (retryModelError) {
+      const state = await codexExecutableState({ log: () => {} }).catch(() => null);
+      if (state?.updateAvailable) {
+        emit({ type: 'activity', state: 'thinking', label: t('codex.errors.modelRetry') });
+        await restartExecutable().catch(() => {});
+        return backend.runTurn({ ...turnArgs, codexModelRetried: true }, adopt);
+      }
+      const message = hide(String(retryModelError?.message ?? retryModelError));
+      emit({ type: 'turnResult', outcome: 'error', error: `${message}${NL}${t('codex.errors.modelUnsupported', { version: rpc.executableInfo?.()?.version ?? '' })}`, kind: 'model' });
+    }
     return { sessionId: threadId };
   },
 
@@ -2656,10 +2685,31 @@ async function restartExecutable() {
 backend.restartExecutable = restartExecutable;
 // 実行ファイルの選択（設定 › エージェント設定）。server はこの印のあるバックエンドを探し、id を直書きしない。
 // prefKey は設定の一覧（core/ops/settings.mjs の codexCliPath）が書く prefs のキー
+async function codexExecutableState(options = {}) {
+  const info = inspectCodexCli(options);
+  const rows = [];
+  const add = (rpc, account = null) => {
+    if (!rpc?.proc) return;
+    rows.push({ account: account?.id ?? null, executable: rpc.executableInfo?.() ?? null });
+  };
+  add(defaultRpc);
+  const instances = new Set();
+  for (const pending of accountBackends.values()) instances.add(await pending.catch(() => null));
+  for (const instance of readyBackends.values()) instances.add(instance);
+  for (const instance of instances) add(instance?.rpc, instance?.account ?? null);
+  const unknown = rows.some((row) => !row.executable);
+  const running = rows.map((row) => row.executable).filter(Boolean);
+  const automatic = info.automatic ?? null;
+  const updateAvailable = Boolean(automatic?.version && rows.length && rows.some((row) =>
+    !row.executable || (row.executable.automatic === true && row.executable.version && compareCodexVersions(automatic.version, row.executable.version) > 0)));
+  return { running, unknown, updateAvailable, automatic, effective: info.effective ?? null };
+}
+
 backend.cliSelection = {
   prefKey: 'codexCliPath',
   inspect: (options) => inspectCodexCli(options),
   probe: (file) => probeCodexExecutable(file),
+  executableState: (options) => codexExecutableState(options),
 };
 backend.accountRemove = async ({ account }) => {
   if (!account) throw new Error('A dedicated Codex account is required');

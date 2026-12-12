@@ -24,6 +24,11 @@ const CODEX_VERSION_OUTPUT_CHARS = 4_000;
 const CODEX_CACHE_VERSION = 1;
 const CODEX_CACHE_FILE = 'codex-cli-versions.json';
 const CODEX_CACHE_ENTRIES_MAX = 100;
+const CODEX_STORE_REGISTRY_PARENT = 'HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages';
+const CODEX_STORE_SCAN_MS = 60_000;
+const CODEX_STORE_QUERY_TIMEOUT_MS = 1_000;
+const CODEX_STORE_OUTPUT_CHARS = 256_000;
+const codexStoreScan = { at: 0, roots: [] };
 const codexCacheFiles = new Map();
 const codexPrefsCache = new Map();
 const codexSelectionLogs = new Map();
@@ -129,14 +134,48 @@ function dedupeExecutables(rows, platform) {
   return out;
 }
 
-function codexAppBinDirs({ env, platform, home }) {
+function parseCodexStoreRoot(output) {
+  const match = /^\s*PackageRootFolder\s+REG_SZ\s+(.+?)\s*$/im.exec(String(output ?? ''));
+  return match ? match[1].trim() : null;
+}
+
+function queryCodexStorePackageRoots() {
+  const parent = runSync('reg.exe', ['query', CODEX_STORE_REGISTRY_PARENT], { timeoutMs: CODEX_STORE_QUERY_TIMEOUT_MS, maxOutputChars: CODEX_STORE_OUTPUT_CHARS });
+  if (parent.exitCode !== 0) return [];
+  const keys = [...new Set(String(parent.stdout ?? '').split(/\r?\n/)
+    .map((line) => /^HKEY_CURRENT_USER\\.+\\Packages\\OpenAI\.Codex_[^\r\n]+$/i.exec(line)?.[0] ?? null)
+    .filter(Boolean))];
+  const roots = [];
+  for (const key of keys) {
+    const row = runSync('reg.exe', ['query', key, '/v', 'PackageRootFolder'], { timeoutMs: CODEX_STORE_QUERY_TIMEOUT_MS, maxOutputChars: CODEX_STORE_OUTPUT_CHARS });
+    const root = row.exitCode === 0 ? parseCodexStoreRoot(row.stdout) : null;
+    if (root) roots.push(root);
+  }
+  return roots;
+}
+
+function codexStorePackageRoots({ env, platform, query = queryCodexStorePackageRoots, now = Date.now }) {
+  if (platform !== 'win32' || !env.LOCALAPPDATA) return [];
+  if (query === queryCodexStorePackageRoots && now() - codexStoreScan.at < CODEX_STORE_SCAN_MS) return codexStoreScan.roots;
+  let roots = [];
+  try { roots = query(); } catch { roots = []; }
+  roots = [...new Set(roots.filter((root) => typeof root === 'string' && root.trim()).map((root) => root.trim()))];
+  if (query === queryCodexStorePackageRoots) { codexStoreScan.at = now(); codexStoreScan.roots = roots; }
+  return roots;
+}
+
+function codexAppBinDirs({ env, platform, home, storeQuery = undefined }) {
   const base = platform === 'win32' ? (env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'OpenAI', 'Codex', 'bin') : null)
     : platform === 'darwin' ? path.join(home, 'Library', 'Application Support', 'OpenAI', 'Codex', 'bin')
     : path.join(env.XDG_DATA_HOME || path.join(home, '.local', 'share'), 'OpenAI', 'Codex', 'bin');
-  if (!base) return [];
-  let entries = [];
-  try { entries = fs.readdirSync(base, { withFileTypes: true }); } catch { return []; }
-  return entries.filter((entry) => entry.isDirectory()).map((entry) => path.join(base, entry.name));
+  const dirs = [];
+  if (base) {
+    let entries = [];
+    try { entries = fs.readdirSync(base, { withFileTypes: true }); } catch { entries = []; }
+    dirs.push(...entries.filter((entry) => entry.isDirectory()).map((entry) => path.join(base, entry.name)));
+  }
+  for (const root of codexStorePackageRoots({ env, platform, query: storeQuery })) dirs.push(path.join(root, 'app', 'resources'));
+  return dirs;
 }
 
 /** Codex が内部で使う写し（サンドボックス・プラグイン）。一覧には出さず、要るときはパスで指定する */
@@ -144,13 +183,13 @@ function codexInternalCopy(file) {
   return /[\\/](?:sandbox|sandboxes|plugins?)[\\/]/i.test(String(file)) || /[\\]\.codex[\\/][^\\/]*(?:sandbox|plugin)/i.test(String(file));
 }
 
-export function codexCandidatePaths({ env = process.env, platform = process.platform, home = homeOf(env, platform) } = {}) {
+export function codexCandidatePaths({ env = process.env, platform = process.platform, home = homeOf(env, platform), storeQuery = undefined } = {}) {
   const rows = executableFilesOnPath(PICK_AGENT.cli.exe, env, platform).map((file) => ({ path: file, source: 'path' }));
   for (const [source, dir] of [
     ['standalone', path.join(home, '.codex', 'packages', 'standalone', 'current', 'bin')],
     ['app-server-daemon', path.join(home, '.codex', 'packages', 'app-server-daemon', 'current', 'bin')],
   ]) for (const file of executableFilesIn(dir, PICK_AGENT.cli.exe, platform)) rows.push({ path: file, source });
-  for (const dir of codexAppBinDirs({ env, platform, home })) for (const file of executableFilesIn(dir, PICK_AGENT.cli.exe, platform)) rows.push({ path: file, source: 'codex-app' });
+  for (const dir of codexAppBinDirs({ env, platform, home, storeQuery })) for (const file of executableFilesIn(dir, PICK_AGENT.cli.exe, platform)) rows.push({ path: file, source: 'codex-app' });
   for (const dir of npmGlobalBinDirs({ env, platform, home })) for (const file of executableFilesIn(dir, PICK_AGENT.cli.exe, platform)) rows.push({ path: file, source: 'npm-global' });
   return dedupeExecutables(rows.filter((row) => !codexInternalCopy(row.path)), platform);
 }
@@ -376,8 +415,8 @@ function compareCodexCandidateRows(a, b) {
   return String(a.path).localeCompare(String(b.path));
 }
 
-export function selectCodexExecutable({ env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultCodexVersionProbe, node = process.execPath, log = console.error } = {}) {
-  const candidates = codexCandidatePaths({ env, platform, home });
+export function selectCodexExecutable({ env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultCodexVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined } = {}) {
+  const candidates = codexCandidatePaths({ env, platform, home, storeQuery });
   const cacheFile = path.join(cacheDir, CODEX_CACHE_FILE);
   const entries = [...readCodexCache(cacheFile)];
   let cacheChanged = false;
@@ -468,8 +507,8 @@ export function probeCodexExecutable(file, { env = process.env, platform = proce
  * 設定画面が出す Codex の実行ファイルの状態。自動の選び方（selectCodexExecutable）に、
  * 設定で選んだパス・環境変数・手で選んだパスが無いときの自動への退避を重ねる
  */
-export function inspectCodexCli({ env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultCodexVersionProbe, node = process.execPath, log = console.error } = {}) {
-  const selection = selectCodexExecutable({ env, platform, home, cacheDir, probeVersion, node, log });
+export function inspectCodexCli({ env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultCodexVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined } = {}) {
+  const selection = selectCodexExecutable({ env, platform, home, cacheDir, probeVersion, node, log, storeQuery });
   const candidates = [...selection.candidates].sort(compareCodexCandidateRows);
   const automatic = selection.path
     ? candidates.find((row) => sameExecutablePath(row.path, selection.path, platform)) ?? { path: selection.path, version: selection.version, prerelease: Boolean(selection.version?.includes('-')) }
@@ -505,7 +544,7 @@ export function inspectCodexCli({ env = process.env, platform = process.platform
   return { mode, selected, envCommand, missingSelected, unreadableSelected, automatic, effective, candidates, newerVersion, autoReason: selection.reason };
 }
 
-export function cliCommand(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultCodexVersionProbe, node = process.execPath, log = console.error } = {}) {
+export function cliCommand(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultCodexVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined } = {}) {
   // **id は必ずバックエンド id で引く**（installation() は backend.id で引かれる。実行ファイル名は記述の cli.exe）
   const cli = agentOf(id)?.cli ?? null;
   const configured = cli?.binEnv ? env[cli.binEnv] : null;
@@ -519,19 +558,29 @@ export function cliCommand(id, { env = process.env, platform = process.platform,
     }
   }
   let exe = null;
+  let automaticSelection = null;
   if (!override && cli?.pickNewest) {
-    exe = selectCodexExecutable({ env, platform, home, cacheDir, probeVersion, node, log }).path;
+    automaticSelection = selectCodexExecutable({ env, platform, home, cacheDir, probeVersion, node, log, storeQuery });
+    exe = automaticSelection.path;
   } else {
     exe = argv[0] && findExecutable(argv[0], env, platform);
     // 設定で選んだ実行ファイルが無くなったときは Codex を止めず、一番新しい安定版（自動）へ戻す。
     // 環境変数の指定は今までどおり null（起動の都合で書いた値を黙って別のものに替えない）
     if (!exe && cli?.pickNewest && override === 'setting codexCliPath') {
-      exe = selectCodexExecutable({ env, platform, home, cacheDir, probeVersion, node, log }).path;
+      automaticSelection = selectCodexExecutable({ env, platform, home, cacheDir, probeVersion, node, log, storeQuery });
+      exe = automaticSelection.path;
       logCodexOverride('setting codexCliPath missing; fallback auto', exe, argv, log);
     } else if (cli?.pickNewest && override) logCodexOverride(override, exe, argv, log);
   }
   const packageName = cli?.npmPackage;
-  return resolveCliArgv(exe, argv.slice(1), { id, packageName, platform, node });
+  const resolved = resolveCliArgv(exe, argv.slice(1), { id, packageName, platform, node });
+  if (resolved && cli?.pickNewest) {
+    const selection = automaticSelection?.path && sameExecutablePath(automaticSelection.path, exe, platform)
+      ? { path: exe, version: automaticSelection.version ?? null, automatic: true }
+      : { path: exe, version: null, automatic: false };
+    Object.defineProperty(resolved, 'codexSelection', { value: selection, configurable: true });
+  }
+  return resolved;
 }
 
 export function claudeExecutable() {

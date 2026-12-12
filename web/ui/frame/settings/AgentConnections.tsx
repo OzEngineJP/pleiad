@@ -25,6 +25,7 @@ type CodexCliStatus = {
   mode: 'auto' | 'custom' | 'env'; selected: string | null; envCommand: string | null;
   missingSelected?: boolean; unreadableSelected?: boolean; newerVersion?: string | null;
   automatic: CodexExecutable | null; effective: CodexExecutable | null; candidates: CodexExecutable[];
+  runningExecutable?: CodexExecutable | CodexExecutable[] | null; executableUpdate?: { available: boolean; unknown?: boolean } | null;
   runningConversations: number; pending: { path: string | null; automatic: boolean } | null;
   switching: boolean; selectable: boolean;
 };
@@ -320,8 +321,11 @@ function CodexCliSection({ st, source, backend, t }: { st: Auth; source: AgentCo
   }
 
   const eff = status?.effective ?? null;
-  const displayPath = eff?.pathDisplay || eff?.path || st.cliPath || '';
-  const version = eff?.version || st.cliVersion || '';
+  const runningExe = Array.isArray(status?.runningExecutable) ? status.runningExecutable[0] ?? null : status?.runningExecutable ?? null;
+  const runningDiff = Boolean(runningExe && eff && (runningExe.version && eff.version ? runningExe.version !== eff.version : !sameExePath(runningExe.path, eff.path)));
+  const shownExe = runningExe ?? eff;
+  const displayPath = shownExe?.pathDisplay || shownExe?.path || st.cliPath || '';
+  const version = shownExe?.version || st.cliVersion || '';
   const warnMissing = status?.missingSelected === true;
   const showNewer = Boolean(status?.newerVersion && eff?.version && status.newerVersion !== eff.version);
   const more = candidates.length;
@@ -349,6 +353,7 @@ function CodexCliSection({ st, source, backend, t }: { st: Auth; source: AgentCo
       {warnMissing && <span className="warn">{t('codexCli.missingRow')}</span>}
       {!warnMissing && status?.unreadableSelected && <span className="warn">{t('codexCli.unreadable')}</span>}
       {showNewer && <span className="hint">{t('codexCli.newer', { version: status?.newerVersion ?? '' })}</span>}
+      {runningDiff && <span className="hint">{t('codexCli.runningDiff', { version: runningExe?.version ?? '' })}</span>}
       {status && <Button type="button" className="btn bin-more" aria-expanded={open} disabled={!status.selectable && !open}
         onClick={() => setOpen(value => !value)}>{open ? t('codexCli.change') : t('codexCli.others', { count: more })}</Button>}
     </div>

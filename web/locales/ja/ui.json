@@ -6396,6 +6396,7 @@
     "missing": "⚠ 見つかりません",
     "unreadable": "⚠ 版を読めません",
     "newer": "新しい版 {{version}} があります",
+    "runningDiff": "選んだ版と動いている版が違います（動いている版 {{version}}）",
     "switchNow": "今すぐ切り替える",
     "confirm": "実行中の会話 {{count}} 件を中断して切り替えますか？",
     "cancel": "やめる",
