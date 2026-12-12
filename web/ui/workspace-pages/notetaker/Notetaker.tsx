@@ -26,7 +26,7 @@ type MemoRow = { id?: string; at?: number; text: string; checked?: boolean };
 type Memo = MemoRow[];
 type Tab = 'summary' | 'transcript';
 type Panel = { phase: 'idle' | 'starting' | 'recording' | 'stopping'; summary: 'idle' | 'working' | 'error'; summaryError: string | null;
-  error: { code: string } | null; system: 'on' | 'lost' | 'off'; level: number; speaking: { mic: boolean; system: boolean }; limit: 'session' | 'daily' | null; startedAt: number | null;
+  error: { code: string; percent?: number } | null; system: 'on' | 'lost' | 'off'; level: number; speaking: { mic: boolean; system: boolean }; limit: 'session' | 'daily' | null; startedAt: number | null;
   splitting: 'all' | 'mic' | null; splitError: string | null; partials: { source: 'mic' | 'system'; utt: number; at: number; text: string }[];
   live: Row[] };
 
@@ -39,7 +39,7 @@ const NO_PANEL: Panel = { phase: 'idle', summary: 'idle', summaryError: null, er
 
 const token = () => new URL(location.href).searchParams.get('token') ?? '';
 const uiLanguage = () => lang;
-const ERRORS = new Set(['denied', 'no-device', 'busy', 'unavailable', 'daily-limit', 'not_plus', 'account_disabled', 'start', 'stt', 'stt-preparing', 'stt-unavailable', 'lost']);
+const ERRORS = new Set(['denied', 'no-device', 'busy', 'unavailable', 'daily-limit', 'not_plus', 'account_disabled', 'start', 'stt', 'stt-downloading', 'stt-unavailable', 'lost']);
 
 function speakerText(transcript: Transcript, key: string) {
   const label = speakerLabel(transcript, key);
@@ -247,7 +247,11 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
 
   function problem() {
     const code = panel.error?.code;
-    if (code) return { title: t(`${base}error.${ERRORS.has(code) ? code : 'start'}.title`), detail: t(`${base}error.${ERRORS.has(code) ? code : 'start'}.detail`) };
+    if (code) {
+      const known = ERRORS.has(code) ? code : 'start';
+      const percent = panel.error?.percent ?? 0;
+      return { title: t(`${base}error.${known}.title`, { percent }), detail: t(`${base}error.${known}.detail`) };
+    }
     if (panel.limit) return { title: t(`${base}limit.${panel.limit}`), detail: '' };
     if (recording && panel.system === 'lost') return { title: t(`${base}systemLost`), detail: t(`${base}systemLostDetail`) };
     if (panel.splitError) {

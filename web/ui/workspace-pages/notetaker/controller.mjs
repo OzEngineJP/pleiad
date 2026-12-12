@@ -115,9 +115,9 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
       case 'partial': onPartial(msg); break;
       case 'drop': clearPartial(msg.source, msg.utt); break;
       case 'stt-status':
-        if (msg.status === 'preparing') publish({ error: { code: 'stt-preparing' } });
+        if (msg.status === 'downloading') publish({ error: { code: 'stt-downloading', percent: Math.max(0, Math.min(100, Math.round(Number(msg.percent) || 0))) } });
         else if (msg.status === 'unavailable') publish({ error: { code: 'stt-unavailable' } });
-        else if (msg.status === 'ready' && ['stt-preparing', 'stt-unavailable'].includes(state.error?.code)) publish({ error: null });
+        else if (msg.status === 'ready' && ['stt-downloading', 'stt-unavailable'].includes(state.error?.code)) publish({ error: null });
         break;
       case 'stopped': stopped?.(msg.voice); break;
       case 'limit': publish({ limit: msg.reason === 'daily' ? 'daily' : 'session' }); void stop(); break;

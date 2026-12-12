@@ -34,7 +34,8 @@ export const STATUS_NOTES = {
   denied: { key: 'denied', settings: true, tone: 'state', clears: ['fixed-permission'] },
   'no-device': { key: 'noDevice', settings: true, tone: 'state', clears: ['fixed-device'] },
   busy: { key: 'busy', settings: true, tone: 'state', clears: [] },
-  'stt-preparing': { key: 'sttPreparing', settings: false, tone: 'state', clears: [] },
+  // 初回だけのモデルの取り込み（進み具合 %）。待ちではなく、終わるまで話しても文字にならない理由。ディスクからの読み込みだけのときは出さない
+  'stt-downloading': { key: 'sttDownloading', settings: false, tone: 'state', clears: [] },
   'stt-unavailable': { key: 'sttUnavailable', settings: false, tone: 'state', clears: [] },
 };
 
@@ -47,7 +48,7 @@ export function sameConversation(was, now) {
 /**
  * @param {object} ui  画面への口（変わったときだけ呼ぶ）
  * @param {(view: null | { where: 'row'|'bubble', count: number }) => void} ui.listen  聞き取れなかった行（null で畳む）
- * @param {(view: null | { code: string, key: string, settings: boolean, tone: 'state'|'ended' }) => void} ui.status  入力欄の下の一行（null で畳む）
+ * @param {(view: null | { code: string, key: string, settings: boolean, tone: 'state'|'ended', params?: object }) => void} ui.status  入力欄の下の一行（null で畳む）
  * @param {(on: boolean) => void} ui.ttsFail  返事の下の読み上げの失敗の一行
  * @param {() => boolean} ui.bubbleActive  別の発話の声の吹き出しが出ているか
  */
@@ -56,6 +57,7 @@ export function createNotices(ui) {
   let misses = 0;         // 続けて聞き取れなかった回数（何か 1 つ聞き取れたら 0）
   let status = null;      // { code, ..., anchor } anchor = 終わった理由が出たときに見ていた会話（別の会話へ移ったかの基準）
   let tts = false;
+  let downloadClosed = false;   // 取り込みの一行を × で閉じた。次の通話・取り込みの終わりまで、進み具合で出し直さない
 
   const setListen = (next) => {
     const same = listen && next && listen.where === next.where && listen.count === next.count;
@@ -64,7 +66,7 @@ export function createNotices(ui) {
   };
   const setStatus = (next) => {
     status = next;
-    ui.status(next ? { code: next.code, key: next.key, settings: next.settings, account: next.account === true, tone: next.tone } : null);
+    ui.status(next ? { code: next.code, key: next.key, settings: next.settings, account: next.account === true, tone: next.tone, params: next.params } : null);
   };
   const setTts = (on) => { if (tts === on) return; tts = on; ui.ttsFail(on); };
 
@@ -97,12 +99,25 @@ export function createNotices(ui) {
       const def = STATUS_NOTES[code] ?? STATUS_NOTES.start;
       setStatus({ code, ...def, anchor: def.tone === 'ended' ? anchor : null });
     },
-    /** 決まった状態の行だけを消す（モデルの準備が終わったなど） */
-    clearIf(codes) { if (!status || !codes.includes(status.code)) return false; setStatus(null); return true; },
+    /** モデルの取り込みの進み具合（0〜100）。同じ一行の % だけを更新する。× で閉じたあとは出し直さない */
+    showDownload(percent) {
+      if (downloadClosed) return;
+      const value = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+      if (status?.code === 'stt-downloading' && status.params?.percent === value) return;
+      setStatus({ code: 'stt-downloading', ...STATUS_NOTES['stt-downloading'], anchor: null, params: { percent: value } });
+    },
+    /** 決まった状態の行だけを消す（モデルの準備が終わったなど）。取り込みが終わったら、閉じた記憶も戻す */
+    clearIf(codes) {
+      if (codes.includes('stt-downloading')) downloadClosed = false;
+      if (!status || !codes.includes(status.code)) return false;
+      setStatus(null);
+      return true;
+    },
     /** 出来事で消える。close（×）・start・moved・fixed-*。消えたら true */
     clear(event) {
       if (!status) return false;
       if (event !== 'close' && event !== 'start' && !status.clears.includes(event)) return false;
+      if (status.code === 'stt-downloading' && event === 'close') downloadClosed = true;
       setStatus(null);
       return true;
     },
@@ -112,6 +127,6 @@ export function createNotices(ui) {
       return this.clear('moved');
     },
     /** 次の通話を始めた */
-    callStarted() { misses = 0; if (listen) setListen(null); setTts(false); this.clear('start'); },
+    callStarted() { misses = 0; downloadClosed = false; if (listen) setListen(null); setTts(false); this.clear('start'); },
   };
 }

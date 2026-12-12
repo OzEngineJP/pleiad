@@ -162,7 +162,7 @@ export function createNotesSession({ send, close, hello, log = () => {}, now = D
       case 'partial':
         if (Number.isFinite(ev.startMs) && typeof ev.text === 'string') send({ t: 'partial', source, utt: ev.utt, startMs: Math.round(ev.startMs), text: ev.text });
         break;
-      case 'status': send({ t: 'stt-status', source, status: ev.status, ...(ev.reason ? { reason: ev.reason } : {}) }); break;
+      case 'status': send({ t: 'stt-status', source, status: ev.status, ...(ev.reason ? { reason: ev.reason } : {}), ...(Number.isFinite(ev.percent) ? { percent: ev.percent } : {}) }); break;
       // 声が短い・文字が空（雑音）で確定が無い発話。出していた途中の文字を消す
       case 'drop': send({ t: 'drop', source, utt: ev.utt }); break;
       case 'error':

@@ -202,7 +202,7 @@ export function createCallVoice({ rooms, getEndpoint, identityOf, configOf, getP
       if (member.closed) return;
       switch (ev.type) {
         case 'partial': sendJson(member.ws, { t: 'partial', utt: ev.utt, text: ev.text }); break;
-        case 'status': sendJson(member.ws, { t: 'stt-status', status: ev.status, ...(ev.reason ? { reason: ev.reason } : {}) }); break;
+        case 'status': sendJson(member.ws, { t: 'stt-status', status: ev.status, ...(ev.reason ? { reason: ev.reason } : {}), ...(Number.isFinite(ev.percent) ? { percent: ev.percent } : {}) }); break;
         case 'final':
           sendJson(member.ws, { t: 'final', utt: ev.utt, text: ev.text });
           void onFinal(member, ev.text);

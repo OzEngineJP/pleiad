@@ -383,6 +383,18 @@ export default async function (t) {
     t.ok('キーが無い・1 日の上限: 設定が変わったら消える', ['no-key', 'daily-limit', 'limit-daily'].every((c) => clearedBy(c, 'fixed-settings')) && !clearedBy('no-key', 'fixed-permission') && !clearedBy('no-key', 'moved'));
     t.ok('マイクが使用中・始められない・スマホのアプリが古い: 解けたことは分からない（再試行・×で消える）。自動では消えない', ['busy', 'start', 'start-timeout', 'app-update'].every((c) => !clearedBy(c, 'fixed-settings') && !clearedBy(c, 'fixed-permission') && !clearedBy(c, 'fixed-device') && !clearedBy(c, 'moved')));
     t.ok('終わった理由（上限・声が聞こえず終了・つながり）: 別の会話へ移ったら消える。設定の変化・許可では消えない', endedCodes.every((c) => clearedBy(c, 'moved') && !clearedBy(c, 'fixed-settings') && !clearedBy(c, 'fixed-permission')));
+    // 聞き取りのモデルの初回の取り込み（進み具合 %）。読み込みだけのときは出ない（ホストが送らない）
+    const dl = rig();
+    dl.n.showDownload(0); dl.n.showDownload(0); dl.n.showDownload(42);
+    t.ok('取り込み: 進み具合（%）が変わるたびに同じ一行を更新する（同じ % の二重呼びは無視）', dl.log.status.length === 2 && dl.log.status[0].key === 'sttDownloading' && dl.log.status[0].params.percent === 0 && dl.log.status.at(-1).params.percent === 42 && dl.log.status.at(-1).tone === 'state');
+    dl.n.clearIf(['stt-downloading', 'stt-unavailable']);
+    t.ok('取り込み: 取り込みが終わったら（ready）一行が消える', dl.log.status.at(-1) === null && dl.n.status === null);
+    const closed = rig();
+    closed.n.showDownload(10); closed.n.clear('close'); closed.n.showDownload(11); closed.n.showDownload(12);
+    t.ok('取り込み: × で閉じたら、進み具合が進んでも出し直さない', closed.log.status.length === 2 && closed.log.status.at(-1) === null);
+    closed.n.callStarted(); closed.n.showDownload(20);
+    t.ok('取り込み: 次の通話を始めたら、また出る', closed.log.status.at(-1)?.params.percent === 20);
+    t.ok('取り込み: 設定の変化・許可・会話の移動では消えない（取り込みの終わり・×・次の通話だけ）', ['fixed-settings', 'fixed-permission', 'fixed-device', 'moved'].every((e) => { const x = rig(); x.n.showDownload(5); return !x.n.clear(e) && x.n.status !== null; }));
     t.ok('どの知らせも ×（close）と次の通話（start）で消える', [...stateCodes, ...endedCodes].every((c) => clearedBy(c, 'close') && clearedBy(c, 'start')));
     const w = rig();
     w.n.showStatus('link', 'chat:s1');

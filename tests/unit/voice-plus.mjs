@@ -80,9 +80,9 @@ export default async function (t) {
       t.ok('読み上げが /v1/proxy/voice/audio/speech に ID トークン付きで届き、PCM が流れる',
         await waitFor(() => h.callsTo(TTS_PATH).length === 1 && h.binary.length > 0) && /^Bearer .+\..+\..+$/.test(h.callsTo(TTS_PATH)[0].auth ?? ''));
       h.session.onAgentEvent({ type: 'text.delta', text: 'もう一つあります' }); h.session.onAgentEvent({ type: 'text.end' });
-      await waitFor(() => h.callsTo(TTS_PATH).length === 2);
+      const second = await waitFor(() => h.callsTo(TTS_PATH).length === 2);
       const auths = h.callsTo(TTS_PATH).map((c) => c.auth);
-      t.ok('ID トークンは覚えない（送るたびに新しい値）', new Set(auths).size === auths.length && auths.every((a) => a.startsWith('Bearer ')));
+      t.ok('ID トークンは覚えない（読み上げ 2 件が届き、送るたびに別の値）', second && auths.length === 2 && new Set(auths).size === 2 && auths.every((a) => a.startsWith('Bearer ')));
       h.frames(true, 8); h.frames(false, 8);
       t.ok('ID トークンが替わっても通話は切れない（次の発話も届く）', await waitFor(() => h.sent.filter((m) => m.t === 'final').length === 2) && h.closed === 0);
       h.session.close();

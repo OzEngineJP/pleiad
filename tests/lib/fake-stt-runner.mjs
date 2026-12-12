@@ -3,6 +3,7 @@
 // 返す文字は、環境変数 PLEIAD_STT_REPLY_FILE（子へ渡る）の指すファイルがあればその中身。読むたびに見るので、試験の途中で替えられる。
 // 中身が JSON のときだけ特別: { "fail": true } は読みを失敗にする（聞き取れなかった場面）。{ "byFreq": [[Hz, 文字], ...] } は、渡された音で一番強い高さの文字を返す
 // （偽のマイクの声の高さで発話を見分ける試験用）。
+// PLEIAD_STT_OPEN_DELAY_MS があれば、open（モデルの読み込み）の返事をその分だけ遅らせる。
 import { appendFileSync, readFileSync } from 'node:fs';
 const DEFAULT_REPLY = '署名の鍵はどこにありますか';
 const raw = () => { try { return (process.env.PLEIAD_STT_REPLY_FILE ? readFileSync(process.env.PLEIAD_STT_REPLY_FILE, 'utf8') : '') || DEFAULT_REPLY; } catch { return DEFAULT_REPLY; } };
@@ -35,7 +36,8 @@ process.on('message', (message) => {
   const id = message?.id;
   note(message?.t);
   switch (message?.t) {
-    case 'probe': case 'open': send({ t: 'ok', id }); break;
+    case 'probe': send({ t: 'ok', id }); break;
+    case 'open': setTimeout(() => send({ t: 'ok', id }), Number(process.env.PLEIAD_STT_OPEN_DELAY_MS) || 0); break;   // wait: 読み込みに時間がかかる PC の代わり（環境変数で遅らせる）
     case 'transcribe': {
       const text = reply(message.pcm);
       send(text === null ? { t: 'failed', id, error: 'fake stt failure' } : { t: 'ok', id, text, inferMs: 1, cpuMs: 1 });

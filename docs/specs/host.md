@@ -181,7 +181,7 @@ Antigravity では Agent Client Protocol の初期化、作成または再開、
 
 - 方式: 話している間、発話を頭から 400ms ごとに読み直す。直近 2 回で一致した頭が「確定した途中の文字」、残りが「揺れている文字」で、`partial` は両方をつなげる。無音 600ms で区切り、発話全体を読み直して `final` にする（最後の読みが終わりまで届いていればそれを使う）。遅い PC では読み直しの間隔を広げ、読みは溜まらない。
 - 言語は読み込むときに 1 つに決まる（自動判定は無い）。設定が `auto` のときは `ja`。変わったら子を読み直す。
-- モデル（5 ファイル）は使い始めに取り、sha256 を確かめて `voice-models/` に置く（`core/voice/model-download.mjs`・`core/voice/stt-model.mjs`）。取る間・取れないとき・部品を読めないときは `stt-status`（`preparing` / `ready` / `unavailable` と理由）が画面へ届く。代わりの聞き取りには切り替えない。古い版のモデル設定値は読み捨てる。
+- モデル（5 ファイル）は使い始めに取り、sha256 を確かめて `voice-models/` に置く（`core/voice/model-download.mjs`・`core/voice/stt-model.mjs`）。取る間は `stt-status`（`downloading` と `percent`。1 秒に 1 回まで）、取れない・部品を読めないときは `unavailable` と理由、使えれば `ready` が届く。取り済みのファイルを読むだけの間は何も送らず、その間の声は捨てずに読めてから読む。代わりの聞き取りには切り替えない。古い版のモデル設定値は読み捨てる。
 
 ### ノートテイカーの文字起こしと途中の文字
 

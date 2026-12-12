@@ -357,7 +357,8 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
   function onNotice(rec, ev) {
     const code = ev.code;
     if (!engine.active && ['stt', 'tts'].includes(code)) return;   // 通話が終わったあとに、その場の失敗は出さない
-    if (code === 'stt-ready') { rec.board.clearIf(['stt-preparing', 'stt-unavailable']); return; }
+    if (code === 'stt-ready') { rec.board.clearIf(['stt-downloading', 'stt-unavailable']); return; }
+    if (code === 'stt-downloading') { rec.board.showDownload(ev.percent); return; }
     if (code === 'stt') rec.board.listenFailed();
     else if (code === 'tts') rec.board.ttsFail();
     else rec.board.showStatus(code, keyOf(rec.slot.target()));
@@ -406,7 +407,7 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
         bubbleActive: () => liveBubble.active,
         status: (view) => {
           // i18n-dynamic: voice.note.
-          if (view) controls.showNote({ text: t(`voice.note.${view.key}`), settings: view.settings,
+          if (view) controls.showNote({ text: t(`voice.note.${view.key}`, view.params), settings: view.settings,
             account: view.account && plusProfileUrl ? () => openExternalLink(plusProfileUrl) : null });
           else controls.hideNote();
           syncWatch();

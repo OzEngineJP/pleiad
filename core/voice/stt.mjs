@@ -66,7 +66,7 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
     }
   }
   function reportStatus(status) {
-    const key = `${status.status}:${status.reason ?? ''}`;
+    const key = `${status.status}:${status.reason ?? ''}:${status.percent ?? ''}`;
     if (key === statusShown) return;
     statusShown = key;
     emit({ type: 'status', ...status });
@@ -119,7 +119,7 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
       controllers.delete(u.id);
       if (controller.signal.aborted || u.id <= discardedUpTo) return null;
       u.failedReads = 0;
-      if (statusShown.startsWith('unavailable')) reportStatus({ status: 'ready' });   // 読めなかった後に読めたら、「使えません」の一行を消す
+      if (statusShown.startsWith('unavailable') || statusShown.startsWith('downloading')) reportStatus({ status: 'ready' });   // 読めなかった後に読めたら、「使えません」の一行を消す
       u.lastDurationMs = Math.max(1, result.totalMs ?? result.tookMs ?? result.inferMs ?? 0);
       u.readEndAbs = readEndAbs;
       applyRead(u, result, kind);

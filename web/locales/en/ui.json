@@ -4722,7 +4722,7 @@
       "merged": "Merged into one {{name}} key"
     },
     "voice": {
-      "note": "Call audio and the text read aloud are sent through the selected destination (Pleiad Plus or OpenRouter, and the provider of the model you pick).",
+      "note": "The text read aloud during calls is sent through the selected destination (Pleiad Plus or OpenRouter, and the provider of the model you pick). Speech is transcribed on this PC, and call audio is not sent.",
       "selectLabel": "Key for voice calls",
       "chosen": "Using the OpenRouter key for voice calls.",
       "unchosen": "Voice calls no longer use a key.",
@@ -5716,7 +5716,7 @@
       "sttMissing": "Part of that could not be heard · please say it again",
       "sttRepeat": "Could not hear that {{n}} times in a row",
       "sttRepeatHint": "Check the microphone's direction and volume, and your connection.",
-      "sttPreparing": "Preparing the listening model",
+      "sttDownloading": "Downloading the listening model · {{percent}}% (first time only)",
       "sttUnavailable": "The listening model is unavailable",
       "close": "Close",
       "tts": "Could not read that aloud. See the text on screen",
@@ -6332,7 +6332,7 @@
       "summaryError": {
         "short": { "title": "Short meetings are not summarized", "detail": "A recording under one minute has too little to summarize." },
         "empty": { "title": "There is no transcript", "detail": "Only meetings with speech can be summarized." },
-        "plus": { "title": "Plus cannot make summaries yet", "detail": "Choose your own OpenRouter key under Calls in settings." },
+        "plus": { "title": "Plus cannot make summaries yet", "detail": "Choose your own OpenRouter key under “Key used for calls” in Settings › Calls." },
         "parse": { "title": "The summary did not come out right", "detail": "Try again." },
         "limit": { "title": "Summary limit reached", "detail": "There is a limit on how many times a summary can be rebuilt. Wait a while, or try again tomorrow." },
         "upstream": { "title": "The summary could not be made", "detail": "The service did not answer or is busy. Wait a moment and try again." }
@@ -6384,7 +6384,7 @@
         "account_disabled": { "title": "This account cannot use it", "detail": "Check the state of your Plus account." },
         "start": { "title": "Recording could not start", "detail": "It could not connect. Try again." },
         "stt": { "title": "Some speech could not be heard", "detail": "Recording continues." },
-        "stt-preparing": { "title": "Preparing the listening model", "detail": "The first download can take a few minutes." },
+        "stt-downloading": { "title": "Downloading the listening model · {{percent}}% (first time only)", "detail": "Speech won't be turned into text until the download finishes." },
         "stt-unavailable": { "title": "The listening model is unavailable", "detail": "Check the network and free disk space, then try again." },
         "lost": { "title": "The connection was lost", "detail": "The transcript so far was kept. You can keep recording." }
       }

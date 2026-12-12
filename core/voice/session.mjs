@@ -13,7 +13,7 @@
 //   { t: 'lat', sinceFinalMs }    クライアントが測った「確定を受けてから最初の音が鳴るまで」（ログ・開発用の表示のため）
 //   { t: 'handed' }               声で送った 1 通が AI に渡った（画面が「AI に渡しました」にしたとき。送信待ち・差し込み待ちの間は送らない）。受け取りの一言の起点（wait-voice.mjs）
 // 下り（ホスト → クライアント）
-//   JSON  ready { sttModel, ttsModel, rate, limits, turnHoldMs, bargeIn } / error { code, fatal?, utt? }（本文は渡さない） / stt-status { status, reason? } / limit { reason } / speaking { on } / busy { on, last }（文字がまだ出そろっていない。まとめ待ちが送るのを待つ。last = 振った発話の番号の最大）/
+//   JSON  ready { sttModel, ttsModel, rate, limits, turnHoldMs, bargeIn } / error { code, fatal?, utt? }（本文は渡さない） / stt-status { status: 'downloading'|'ready'|'unavailable', reason?, percent? }（downloading はモデルの初回の取り込みだけ。読み込みだけのときは何も送らない） / limit { reason } / speaking { on } / busy { on, last }（文字がまだ出そろっていない。まとめ待ちが送るのを待つ。last = 振った発話の番号の最大）/
 //         partial { utt, text } / final { utt, text, ... } / drop { utt }
 //         seg { id, text, first, skip? }（読む文の始まり。音より先。skip = 言い添えの種類 code・table・log、決まった文（受け取りの一言・待ちの実況）は notice）/ seg.end { id, audioMs, partial? } / seg.fail { id } / cancel（再生中・順番待ちの音を捨てる）
 //         turn.end { spoke }（返事のターンが終わった。読んだ文が無ければ spoke: false）/ lat { ... }（遅延の内訳）
@@ -195,7 +195,7 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
       case 'speaking': send({ t: 'speaking', on: ev.on }); break;
       case 'busy': wait?.setHearing(ev.on); send({ t: 'busy', on: ev.on, last: ev.last }); break;
       case 'partial': send({ t: 'partial', utt: ev.utt, text: ev.text }); break;
-      case 'status': send({ t: 'stt-status', status: ev.status, ...(ev.reason ? { reason: ev.reason } : {}) }); break;
+      case 'status': send({ t: 'stt-status', status: ev.status, ...(ev.reason ? { reason: ev.reason } : {}), ...(Number.isFinite(ev.percent) ? { percent: ev.percent } : {}) }); break;
       case 'drop': send({ t: 'drop', utt: ev.utt }); break;
       case 'final':
         lastActivityAt = now();

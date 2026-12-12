@@ -15,7 +15,7 @@ const fail = (code, message) => Object.assign(new Error(message), { code });
 
 function runnerEnv(env = process.env) {
   const out = {};
-  for (const [key, value] of Object.entries(env)) if (/^(PATH|SYSTEMROOT|WINDIR|TEMP|TMP|TMPDIR|HOME|USERPROFILE|LANG|LC_ALL|PLEIAD_STT_REPLY_FILE|PLEIAD_STT_CALL_LOG)$/i.test(key)) out[key] = value;
+  for (const [key, value] of Object.entries(env)) if (/^(PATH|SYSTEMROOT|WINDIR|TEMP|TMP|TMPDIR|HOME|USERPROFILE|LANG|LC_ALL|PLEIAD_STT_REPLY_FILE|PLEIAD_STT_CALL_LOG|PLEIAD_STT_OPEN_DELAY_MS)$/i.test(key)) out[key] = value;
   if (process.versions.electron) out.ELECTRON_RUN_AS_NODE = '1';
   return out;
 }
@@ -91,7 +91,8 @@ export function createLocalStt({ dir, model = STT_MODEL, threads = STT_THREADS, 
     if (child?.alive && child.language === language) return child;
     if (child) { await child.stop(); child = null; }
     if (failure && now() - failedAt < RETRY_AFTER_MS) throw fail(failure, 'stt is unavailable');
-    report?.({ status: 'preparing' });
+    // ディスクからの読み込み（約 2 秒）では何も知らせない。待っている間の声は捨てず、読めるようになってから読む。
+    // 取り込み（ダウンロード）が要るときだけ downloading と進み具合（%）を知らせる
     preparing ??= (async () => {
       const started = now();
       const made = startRunner({ runner, onExit: ({ code, signal, reason }) => {
@@ -101,7 +102,7 @@ export function createLocalStt({ dir, model = STT_MODEL, threads = STT_THREADS, 
       } });
       try {
         await made.call('probe', { module }, { limitMs: LOAD_LIMIT_MS });
-        const files = await ensureModelFiles({ dir: modelDir, files: model.files, fetch: fetchImpl, log });
+        const files = await ensureModelFiles({ dir: modelDir, files: model.files, fetch: fetchImpl, log, onProgress: ({ percent }) => report?.({ status: 'downloading', percent }) });
         const opening = now();
         await made.call('open', { dir: files, language, threads }, { limitMs: LOAD_LIMIT_MS });
         made.language = language;
@@ -141,7 +142,7 @@ export function createLocalStt({ dir, model = STT_MODEL, threads = STT_THREADS, 
 
   const api = {
     model: model.id,
-    get state() { return child?.alive ? 'ready' : preparing ? 'preparing' : failure ? 'unavailable' : 'idle'; },
+    get state() { return child?.alive ? 'ready' : preparing ? 'loading' : failure ? 'unavailable' : 'idle'; },
     get failure() { return failure; },
     /** 新しい通話・録音の始まり。前に使えなかった理由を忘れて、準備からやり直せるようにする（同じ通話の中の読みのたびには試し直さない） */
     begin() { failure = null; failedAt = 0; },
