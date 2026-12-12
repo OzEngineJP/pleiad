@@ -1489,6 +1489,7 @@ export const backend = {
    * モデル・段が来なければ軽いもの（Flash の low）。2 つ目以降のアカウントはトークンのファイルを写してファイル保存で起こす。
    * 返りは { text, usage, nativeId }。止められたら { text, usage, nativeId, aborted: true }（始める前なら null）。失敗は投げる（取れた分は error.usage）
    */
+  summaryDefaults: models => ({ model: lightModel(models) }),
   async internalTurn({ prompt, model, effort, signal, account = null } = {}) {
     if (signal?.aborted) return null;
     const old = await tooOldAcp();

@@ -1215,6 +1215,9 @@ export const backend = {
     // 使用量の台本（PLEIAD_FAKE_USAGE=1）は通常会話と同じ固定値。無ければ小さい既定値（記録の形の確認用）
     const usage = FAKE_USAGE ? { inputTokens: 1000, outputTokens: 200, cachedTokens: 900 } : { inputTokens: 120, outputTokens: 8, cachedTokens: 0 };
     if (kind === 'threadCwd') return { text: process.env.FAKE_THREAD_CWD || 'DEFAULT', usage };
+    if (kind === 'summary') {
+      return { text: JSON.stringify({ decisions: [], todos: [], topics: [{ text: p.split('Transcript:').at(-1).trim().split('\n')[0], cites: ['r1'] }] }), usage };
+    }
     // 題（kind: 'title'）: 指示の後ろの会話の見出し（依頼:/Request:）をそのまま返す
     if (kind === 'title') {
       const gist = p.split('\n\n').slice(1).join('\n\n');

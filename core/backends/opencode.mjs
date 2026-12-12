@@ -1088,7 +1088,9 @@ export const backend = {
    * 1 回きりの `opencode serve --stdio` で実行する（opencode-internal.mjs）。資格情報は refresh トークンを外して公式 API で投入し、
    * 会話の権限は全拒否（* -> deny）・plugins 空・作業場所も空にして、本物の opencode.db には成功・失敗・中断・強制終了のどれでも残さない。
    */
-  async internalTurn({ prompt, model, effort, signal, account = null } = {}) {
+  // 題と同じく、内部の作業場所を用意した後で small_model を解決する。
+  summaryDefaults: () => ({ model: '' }),
+  async internalTurn({ kind, prompt, model, effort, signal, account = null } = {}) {
     if (signal?.aborted) return null;
     const key = accountKey(account);
     if (removingAccounts.has(key)) throw new Error(t('accounts.backend.removing', { agent: 'OpenCode' }));
@@ -1181,7 +1183,7 @@ export const backend = {
       if (gone) throw gone;
       if (mapper.error?.limited) throw limitError(mapper.error.message || 'OpenCode usage limit reached', { resetsAt: mapper.error.resetsAt });
       if (mapper.error) throw new Error(mapper.error.message || 'OpenCode internal turn failed');
-      return done();
+      return done(kind === 'summary' && ref ? { modelLabel: ref.providerID + '/' + ref.modelID } : {});
     } catch (error) {
       if (aborted || signal?.aborted) return done({ aborted: true });
       const failure = error instanceof Error ? error : new Error(String(error));

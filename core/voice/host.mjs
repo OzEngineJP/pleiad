@@ -47,7 +47,7 @@ const SWEEP_EVERY_MS = 24 * 60 * 60_000;
  * @param {() => Promise<((item: { ref: string, owner: object|null }) => Promise<boolean|null>|boolean|null)|null>} [d.voicesReferenced]
  *   整理の前に 1 回呼ぶ。声の特徴のファイルがまだブロックに指されているかを答える関数を返す（true・false・分からなければ null）
  */
-export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => null, getPrefs, uiLang, t, resolveThread, callRooms = { get: () => null }, listBots = async () => [], onCallEnded = null, log = () => {}, fetch: fetchImpl, now = Date.now, env = process.env, voicesReferenced = null, clients = {} }) {
+export function createVoiceHost({ dataDir, summaryHost, endpoint, keyStorage = async () => null, getPrefs, uiLang, t, resolveThread, callRooms = { get: () => null }, listBots = async () => [], onCallEnded = null, log = () => {}, fetch: fetchImpl, now = Date.now, env = process.env, voicesReferenced = null, clients = {} }) {
   const usage = createVoiceUsage({ file: path.join(dataDir, 'voice-usage.json'), now });
   const sessions = new Set();
   const sockets = new Map();  // 通話・ノートテイカー・チャンネルの通話の声 -> その接続（キーが変わったとき、通話の後始末だけでなく接続も閉じるため）
@@ -167,6 +167,7 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
   // ---- ノートテイカーの接続（core/voice/notes-session.mjs）。払う先はいつも個人（この PC のページだけで使う。会話も作業場所も無い）
   function connectNotes(ws) {
     const session = createNotesSession({
+      summaryHost,
       send: (o) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(o)); },
       close: () => { try { ws.close(1000); } catch { /* 閉じていた */ } },
       log,
@@ -176,12 +177,8 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
       voices,
       hello: async () => {
         const settings = normalizeVoiceSettings((await getPrefs()).voice);
-        const ep = await getEndpoint(null, undefined);
-        session.endpointIdentity = identityOf(ep);
-        const exhausted = ep?.kind === 'plus' && ep.creditBlocked?.();
         return {
-          settings, config: exhausted ? null : configOf(ep),
-          ...(exhausted ? { startError: { code: 'credit_exhausted', resetAt: ep.credit?.().resetAt ?? null } } : {}),
+          settings,
           uiLang: uiLang(), usage, todayNotesSeconds: (await usage.today()).notesSeconds,
         };
       },
@@ -271,7 +268,7 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
      */
     async keysChanged() {
       for (const [s, ws] of [...sockets]) {
-        if (!s.active) continue;
+        if (!s.active || s.endpointIdentity === undefined) continue;
         const next = identityOf(await getEndpoint(s.target, s.connectionWorkspace));
         if (next === s.endpointIdentity) continue;
         // 通話の後始末（session.close）だけでは接続が残るので、画面へ終わりの理由（fatal）を送って接続も閉じる

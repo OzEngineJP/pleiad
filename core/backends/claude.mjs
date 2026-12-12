@@ -1902,7 +1902,7 @@ export const backend = {
    * 使用量の上限で断られたときは、ふだんのターンと同じ判定（normalizeSdkMessage の limit / limitInfo）で見分け、
    * 上限の印（error.backendLimit = { resetsAt, window }。core/backends/limit-error.mjs）つきで投げる（断りの文は text に混ぜない）
    */
-  async internalTurn({ prompt, model, signal, locale, cwd, endpoint, connectorsEnv = null, connectors = null }) {
+  async internalTurn({ prompt, model, effort, signal, locale, cwd, endpoint, connectorsEnv = null, connectors = null }) {
     let text = "", usage = null, limit = null, limitInfo = null, limitText = "";
     const ac = new AbortController();
     const stop = () => ac.abort();
@@ -1922,6 +1922,7 @@ export const backend = {
         options: {
           // 実行ファイルも sdk.executable（試験の差し替え口）を通す。実 CLI の有無で内部呼出しの試験が落ちない
           pathToClaudeCodeExecutable: sdk.executable(), model: model || "haiku",
+          ...(effort && (!endpoint || endpoint.options?.sendThinking) ? { effort } : {}),
           // 道具は渡さない。tools: [] が内蔵ツールを全て無効にする（--tools "" と同じ。allowedTools は許可側の抑止でしかない）、
           // 残った何かが承認を求めても dontAsk + canUseTool で必ず拒否する
           tools: [], allowedTools: [], permissionMode: "dontAsk",
@@ -1980,6 +1981,7 @@ export const backend = {
     return { text, usage };
   },
 
+  summaryDefaults: () => ({ model: "haiku", modelLabel: "Haiku" }),
   /** 題を作る指示（server が internalCall へ渡す。エージェントごとの文をサーバーに分岐させない） */
   titlePrompt(locale) { return agentT(locale, 'title.claude'); },
 

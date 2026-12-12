@@ -579,6 +579,8 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
      * DEVIN_SESSIONS_DIR・DEVIN_CONFIG_HOME・XDG_DATA_HOME を呼出しごとの使い捨ての場所へ向け、`--process-model in-process` で
      * 1 回だけ回す（devin-internal.mjs）。`--config` で内蔵ツールを無効化・取り込みを停止し、残余ツールも PreToolUse フックで拒否する。
      */
+    // モデルと段の指定が無いときだけ、題と同じ軽い段を選ぶ。
+    summaryDefaults: () => ({ model: '' }),
     async internalTurn({ prompt, model, effort, signal } = {}) {
       if (signal?.aborted) return null;
       await sweepInternal();

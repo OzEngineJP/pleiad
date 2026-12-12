@@ -1,7 +1,7 @@
 // 内部 AI 呼出し（Issue #180）。host 会話も接続先の永続履歴も作らない 1 回きりの呼び出し。
 // runTurn の { internal: true }（既存の会話への注入ターン。タスク通知・委譲返信・圧縮）とは別物で、ここでは使わない。
 //
-//   記憶の整理（learner）・bot 会話の要約（episode）・心拍の判断（pulse）・次の発言の候補（suggest）・題名（title）が
+//   記憶の整理（learner）・bot 会話の要約（episode）・心拍の判断（pulse）・次の発言の候補（suggest）・題名（title）・ノートテイカー（summary）が
 //   この 1 本の経路を通る。分離は能力の印 internalCall（ephemeral: 接続先に会話を残さない / isolated: 履歴と分離した一時実行）
 //   が保証する。印の無い・不可能なバックエンドでは呼ばず、理由を呼び出し側が設定面へ出す（通常の会話へ逃げない）。
 //
@@ -183,7 +183,7 @@ export function createInternalCalls({ dataDir, usageStore, accountResolve, backe
       return abortedResult(usage, callId, nativeId, 'signal');
     }
     await writeRow(callId, row('ok', { endedAt: now(), usage }));
-    return { text: String(out.text ?? ''), usage, callId };
+    return { text: String(out.text ?? ''), usage, callId, ...(out.modelLabel ? { modelLabel: out.modelLabel } : {}) };
   }
   function abortedResult(usage, callId, nativeId, reason) {
     return { text: '', usage, callId, ...(nativeId ? { nativeId } : {}), aborted: true, reason };

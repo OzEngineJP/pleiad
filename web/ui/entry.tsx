@@ -1082,6 +1082,7 @@ export function registerPlusBrowserSettings(open: NonNullable<FrameState['plusSe
 }
 
 export const mountHeaderUsage = (chip: HTMLElement, title: HTMLElement, body: HTMLElement) => presentHeaderUsage(createRoot, chip, title, body);
+export { connectSummaryPicker } from './workspace-pages/notetaker/choice.mjs';
 export const mountAgentCard = (chip: HTMLElement, pop: HTMLElement, initial: Record<string, any>) => presentAgentCard(createRoot, chip, pop, initial);
 export const mountWorkspacePlace = (pop: HTMLElement, initial: Record<string, any>) => presentWorkspacePlace(createRoot, pop, initial);
 

@@ -16,7 +16,7 @@ import { percentText } from '../../header-usage.mjs';
 
 type Loose = Record<string, any>;
 type View = 'top' | 'agent' | 'conn' | 'model' | 'mode';
-type CardState = { target: Loose; on: Loose; hide: (focus?: boolean) => void; view: View; q: string };
+export type CardState = { target: Loose; on: Loose; hide: (focus?: boolean) => void; view: View; q: string };
 
 const CARET = 'M7 10l5 5 5-5';
 const GO = 'M10 7l5 5-5 5';
@@ -336,7 +336,7 @@ function SubView({ state, render }: { state: CardState; render: () => void }) {
   return null;
 }
 
-function AgentCardPop({ state, render }: { state: CardState; render: () => void }) {
+export function AgentCardPop({ state, render }: { state: CardState; render: () => void }) {
   return state.view === 'top' ? <TopView state={state} render={render} /> : <SubView state={state} render={render} />;
 }
 

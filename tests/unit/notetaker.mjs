@@ -1,7 +1,9 @@
 // ノートテイカー: 記録の形・行の足し方（マイクの拾い直しを落とす）・話し手の差し込み口・要約の取り込み・ブロックの検証・1 つぶんの動き（偽の接続と録音）
 import { addPost, addRow, applySpeakers, clearedRecording, clock, defaultSpeaker, emptyTranscript, isNotetakerAttrs, notetakerText,
   removePost, renameSpeaker, selfKey, setSelf, speakerLabel, speakerName } from '../../core/notetaker/record.mjs';
-import { parseSummary, summaryRequest } from '../../core/notetaker/summary.mjs';
+import { limitError } from '../../core/backends/limit-error.mjs';
+import { createSummary, parseSummary, summaryRequest } from '../../core/notetaker/summary.mjs';
+import { INTERNAL_TIMEOUT_MS } from '../../core/internal-call.mjs';
 import { createPageDocument, insertBlock, setBlockAttributes } from '../../core/workspace-data/document.mjs';
 import { applyPlan, clusterVoices, planSpeakers, unit } from '../../core/notetaker/diarize.mjs';
 import { INITIAL_TAB, createNotetaker, lastSplit, remapSummaryOwners, rememberSplit, splitOf } from '../../web/ui/workspace-pages/notetaker/controller.mjs';
@@ -107,9 +109,9 @@ export default async function (t) {
 
   // --- 要約の依頼と取り込み
   const request = summaryRequest({ rows: [{ id: 'r1', at: 0, speaker: 'm1', text: '始めます' }, { id: 'r2', at: 4000, speaker: 'p1', text: '資料を送ります' }], names: { m1: '自分', p1: '田中' }, memo: [{ text: '宿題' }], language: 'ja' });
-  t.ok('依頼は番号つきの行・名前・メモを持ち、番号から行の id へ戻せる', request.body.messages[1].content.includes('[r2 00:04] 田中: 資料を送ります') && request.refs.get('r2') === 'r2' && request.body.messages[1].content.includes('[m1] memo: 宿題'));
+  t.ok('依頼は番号つきの行・名前・メモを持ち、番号から行の id へ戻せる', request.prompt.includes('[r2 00:04] 田中: 資料を送ります') && request.refs.get('r2') === 'r2' && request.prompt.includes('[m1] memo: 宿題'));
   const timed = summaryRequest({ rows: [{ id: 'r1', at: 0, speaker: 'm1', text: '始めます' }, { id: 'r2', at: 4000, speaker: 'p1', text: '資料を送ります' }], names: { m1: '自分', p1: '田中' },
-    memo: [{ id: 'n1', at: 2000, text: '資料は金曜' }, { text: '録る前のメモ' }], language: 'ja' }).body.messages[1].content;
+    memo: [{ id: 'n1', at: 2000, text: '資料は金曜' }, { text: '録る前のメモ' }], language: 'ja' }).prompt;
   t.ok('時刻つきのメモは発言と時刻の順に混ぜ、時刻の無いメモは先頭に置く', timed.indexOf('[m2] memo: 録る前のメモ') < timed.indexOf('[r1 00:00]')
     && timed.indexOf('[r1 00:00]') < timed.indexOf('[m1 00:02] memo: 資料は金曜') && timed.indexOf('[m1 00:02]') < timed.indexOf('[r2 00:04]'));
   const memoRefs = summaryRequest({ rows: [{ id: 'r1', at: 0, speaker: 'm1', text: '始めます' }], names: { m1: '自分' }, memo: [{ id: 'n1', at: 2000, text: '資料は金曜' }], language: 'ja' }).refs;
@@ -122,6 +124,55 @@ export default async function (t) {
   t.ok('要約は、担当を話し手の鍵へ戻し、知らない番号の根拠は落とす', parsed.sections[1].items[0].owner === 'p1' && parsed.sections[1].items[0].cites.join() === 'r2' && parsed.sections[1].items[0].done === false);
   t.ok('壊れた返事は null', parseSummary('これは JSON ではない', request.refs, {}) === null);
   t.ok('取り込んだ要約はブロックの検証を通る', isNotetakerAttrs({ summary: parsed }));
+
+  {
+    const reply = JSON.stringify({ decisions: [{ text: 'A } "B" の案', cites: ['r1'] }], todos: [], topics: [] });
+    const input = { rows: [row('line', 0, 'mic', 'A')], names: {}, language: 'ja', durationMs: 72_000 };
+    const calls = [];
+    const choice = { backend: 'one', model: 'large', effort: 'high' };
+    const until = Date.now() + 60_000;
+    const host = {
+      candidates: async selected => ({ first: selected ? [selected] : [] }),
+      resolve: async ({ backend, model, effort }) => ({ backend: { id: backend, label: backend }, model, effort }),
+      botSlots: {
+        next: async (_, { rejected }) => ({ target: rejected.two ? null : { backend: 'two', model: 'small', candidate: 'two' } }),
+        held: () => null, limited: slot => slot.resetsAt, passed() {},
+      },
+      internalCall: async args => {
+        calls.push(args);
+        if (args.backend.id === 'one') throw limitError('quota', { resetsAt: until });
+        return { text: '結果 {}\n```json\n' + reply + '\n```\n以上です' };
+      },
+    };
+    const result = await createSummary(host, input, { choice });
+    t.ok('指定のモデルと段を内部呼び出しに渡し、上限なら次の候補で作る', calls.length === 2 && calls[0].kind === 'summary'
+      && calls[0].model === 'large' && calls[0].effort === 'high' && result.agent === 'two' && result.model === 'small');
+    t.ok('切り替えた理由・解除時刻と、囲みの中の根拠を保存できる', result.fallback.agent === 'one' && result.fallback.until === until
+      && result.sections[0].items[0].cites[0] === 'line' && isNotetakerAttrs({ summary: result }));
+    host.botSlots.held = slot => ({ until: slot.backend === 'one' ? until + 1000 : until });
+    const held = await createSummary(host, input, { choice }).catch(e => e);
+    t.ok('全候補が上限なら呼び出さず、一番早い解除時刻を返す', held.code === 'limited' && held.until === until && calls.length === 2);
+    host.botSlots.held = () => null;
+    host.internalCall = async () => ({ text: '{"todos":[]}' });
+    t.ok('必要な配列が欠けた返事は空の要約として保存しない', (await createSummary(host, input).catch(e => e)).code === 'parse');
+    host.internalCall = async () => ({ text: '{"decisions":["金曜に送る"],"todos":[],"topics":[]}' });
+    t.ok('決定が文字列の配列なら parse になる', (await createSummary(host, input).catch(e => e)).code === 'parse');
+    host.internalCall = async () => ({ text: '{"decisions":[],"todos":[],"topics":[]}' });
+    const empty = await createSummary(host, input);
+    t.ok('空の配列はそのまま通る', empty.sections.length === 3 && empty.sections.every(section => section.items.length === 0));
+    t.ok('本文が文字列でない項目が混じれば要約全体を受け取らない',
+      parseSummary({ decisions: [], todos: [{ text: '送る' }, { text: 1 }], topics: [] }, request.refs, {}) === null);
+    host.botSlots.next = async (_, { onSkipped }) => {
+      onSkipped([{ candidate: 'two:small', reason: 'quota_high' }], {
+        two: { windows: [{ usedPercent: 50, resetsAt: until - 1000 }, { usedPercent: 100, resetsAt: until }] },
+      });
+      return { target: null, until: until + 1000 };
+    };
+    const quota = await createSummary(host, input).catch(e => e);
+    t.ok('振り分けで満杯の候補を飛ばしたときも、上限のうち最初の解除時刻を返す', quota.code === 'limited' && quota.until === until);
+    host.botSlots.next = async () => ({ target: null, unknown: true });
+    t.ok('候補なしは上限と区別する', (await createSummary(host, input).catch(e => e)).code === 'unavailable');
+  }
 
   // --- 録る → 止める → 要約
   {
@@ -162,7 +213,10 @@ export default async function (t) {
     t.ok('行があっても短ければ short', h.note.state.summaryError === 'short');
   }
   {
-    const h = harness({ summaryReply: msg => ({ t: 'summary-error', id: msg.id, code: 'parse' }) });
+    const h = harness({ summaryReply: msg => {
+      t.ok('画面はホストの要約期限からさらに30秒待つ', [...h.timers.values()].some(timer => timer.ms === INTERNAL_TIMEOUT_MS + 30_000));
+      return { t: 'summary-error', id: msg.id, code: 'parse' };
+    } });
     await h.note.start();
     h.emit({ t: 'row', source: 'mic', startMs: 0, endMs: 900, text: '内容' });
     h.advance(120_000);

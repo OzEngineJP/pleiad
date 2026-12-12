@@ -18,7 +18,7 @@
 //                  me は「自分」と出す鍵（無ければ m1）。「自分」の入れ替えは me を変えるだけで、全部の行と要約の担当（鍵で持つ）が付いてくる。
 //                  名前（speakers[key].name）が無い鍵は、画面が既定の名前（自分・相手・相手 n・同席 n）を出す（speakerLabel）
 //                  post は通話の行の元の投稿の id。投稿が直った・消えたら addPost・removePost で行を追う
-//   summary      { v: 1, model, at, sections: [{ kind: 'decisions' | 'todos' | 'topics', items: [{ text, done?, owner?, cites: [rowId] }] }] }
+//   summary      { v: 1, agent?, fallback?, model, at, sections: [{ kind: 'decisions' | 'todos' | 'topics', items: [{ text, done?, owner?, cites: [rowId] }] }] }
 //                  owner は話し手の鍵。cites は根拠の行かメモの id（消えた行・メモの id は画面が飛ばす）
 //   split        マイクの行も声で分けるか。'them'（相手だけ。既定）| 'all'（全員）
 //   origin       ブロックの出どころが通話のとき { kind: 'call', thread, call?, channel?, org?, name? }（無ければこの PC で録った。name はチャンネルの名前）。
@@ -88,6 +88,10 @@ function validTranscript(value) {
 
 function validSummary(value) {
   if (!isObject(value) || value.v !== 1 || !Array.isArray(value.sections) || value.sections.length > SECTION_KINDS.length) return false;
+  if (value.agent !== undefined && !isText(value.agent, 120)) return false;
+  const reason = value.fallback;
+  if (reason !== undefined && (!isObject(reason) || !isText(reason.agent, 120)
+    || (reason.until != null && !Number.isFinite(reason.until)) || (reason.limited !== undefined && typeof reason.limited !== 'boolean'))) return false;
   if (value.model !== undefined && !isText(value.model, 120)) return false;
   if (value.at !== undefined && !isDate(value.at)) return false;
   return value.sections.every(section => isObject(section) && SECTION_KINDS.includes(section.kind) && Array.isArray(section.items)

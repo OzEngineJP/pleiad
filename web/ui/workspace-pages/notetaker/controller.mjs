@@ -4,10 +4,11 @@
 import { addRow, defaultSpeaker, emptyTranscript, MIN_SUMMARY_MS, SPLITS, speakerKeys } from '../../../../core/notetaker/record.mjs';
 import { applyPlan, planSpeakers } from '../../../../core/notetaker/diarize.mjs';
 import { createNotesLink, CHANNELS } from '../../../voice/notes-link.mjs';
+import { summaryChoice } from './choice.mjs';
 import { createRecorder, systemAudioAvailable } from './recorder.mjs';
 
 const STOP_WAIT_MS = 20_000;      // 「止めた」の返事を待つ上限（出そろわなくても、届いた分で終える）
-const SUMMARY_WAIT_MS = 120_000;  // 要約の返事を待つ上限
+const SUMMARY_WAIT_MS = 10 * 60_000 + 30_000;  // ホストの期限に通信と依頼の準備の猶予を足す
 const SPLIT_WAIT_MS = 180_000;    // 話者を分ける返事を待つ上限（PC の中で分けるとき）
 const SPLIT_KEY = 'pleiad.notetaker.split';
 
@@ -122,7 +123,7 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
       case 'stopped': stopped?.(msg.voice); break;
       case 'limit': publish({ limit: msg.reason === 'daily' ? 'daily' : 'session' }); void stop(); break;
       case 'summary': summaryWait?.resolve(msg); break;
-      case 'summary-error': summaryWait?.reject(msg.code); break;
+      case 'summary-error': summaryWait?.reject(msg); break;
       case 'diarized': pending.get(msg.id)?.resolve(msg); break;
       case 'diarize-error': pending.get(msg.id)?.reject(String(msg.code ?? 'failed')); break;
       case 'error': onError(msg); break;
@@ -391,13 +392,13 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
       const reply = await new Promise((resolve, reject) => {
         const timer = setTimer(() => reject('upstream'), SUMMARY_WAIT_MS);
         summaryWait = { resolve: (msg) => { clearTimer(timer); resolve(msg); }, reject: (code) => { clearTimer(timer); reject(code); } };
-        link.send({ t: 'summarize', id, input });
+        link.send({ t: 'summarize', id, input, choice: summaryChoice() });
       });
       write({ summary: reply.summary }, 'notetaker:summary');
       publish({ summary: 'idle', summaryError: null });
       return record ? { summary: reply.summary, record } : null;
     } catch (code) {
-      publish({ summary: 'error', summaryError: typeof code === 'string' ? code : 'upstream' });
+      publish({ summary: 'error', summaryError: typeof code === 'string' ? code : code?.code ?? 'upstream', summaryUntil: code?.until });
       return null;
     } finally {
       summaryWait = null;

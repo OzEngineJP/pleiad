@@ -1,7 +1,7 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 入力欄・送信・メッセージの編集・声・シェル・添付の部品を、共有の口（composerPorts）つきで作る。
 // 元の client.mjs（分ける前）の L98–349 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
 import { notify } from '../file-actions.mjs';
-import { mountContextMeterMenu, renderOutbox, mountAgentCard, mountWorkspacePlace } from '../generated/react.mjs';
+import { connectSummaryPicker, mountContextMeterMenu, renderOutbox, mountAgentCard, mountWorkspacePlace } from '../generated/react.mjs';
 import { createChatOutbox } from '../outbox.mjs';
 import { createMainComposer } from '../composer/main-composer.mjs';
 import { createMessageEditing } from '../composer/message-editing.mjs';
@@ -279,6 +279,7 @@ export function wireComposer() {
   app.chatVoice = createChatVoice(app.composerPorts);
   app.chatShell = createChatShell(app.composerPorts);
   ({ copyShellToComposer: app.copyShellToComposer, changeShellSkip: app.changeShellSkip, runShellFromComposer: app.runShellFromComposer } = app.chatShell);
+  connectSummaryPicker(app.composerPorts);
   app.mainControls = createMainControls(app.composerPorts);
   ({ chooseModel: app.chooseModel, retryWithModel: app.retryWithModel, pendingChoice: app.pendingChoice, composerSelection: app.composerSelection, selectedBackend: app.selectedBackend, vocabCwd: app.vocabCwd, adoptEfforts: app.adoptEfforts, syncTopbar: app.syncTopbar, mainHostId: app.mainHostId, placeHold: app.placeHold, defaultHost: app.defaultHost, blockedHost: app.blockedHost, presetDraftHost: app.presetDraftHost, deferDraft: app.deferDraft, deferDraftSettled: app.deferDraftSettled, warmHosts: app.warmHosts, applyNewChildHosts: app.applyNewChildHosts, settleChildHosts: app.settleChildHosts } = app.mainControls);
   app.chatAttachments = createChatAttachments(app.composerPorts);
