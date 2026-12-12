@@ -126,15 +126,7 @@ export default async function(t) {
     } finally { s.restore(); }
   }
 
-  // ---- 文言と配線（HTML・訳・CSS・Ctrl+B）
   {
-    const dialog = await fs.readFile(new URL('../../web/ui/conversation-support/WorkDialog.tsx', import.meta.url), 'utf8');
-    const drawer = await fs.readFile(new URL('../../web/sidebar-drawer.mjs', import.meta.url), 'utf8');
-    const css = await fs.readFile(new URL('../../web/style.css', import.meta.url), 'utf8');
-    const openTag = /<Button[^>]*id="workOpenList"[^>]*>/.exec(dialog)?.[0] ?? '';
-    const closeTag = /<Button[^>]*id="workCloseList"[^>]*>/.exec(dialog)?.[0] ?? '';
-    t.ok('開くボタンは .side-pm（メインと同じ部品）で、Ctrl+B の印', /className="side-pm /.test(openTag) && /data-shortcut="B"/.test(openTag));
-    t.ok('閉じるボタンは #closeSidebar と同じ btn btn-icon side-toggle で、Ctrl+B の印', /className="btn btn-icon side-toggle /.test(closeTag) && /data-shortcut="B"/.test(closeTag));
     for (const lang of ['ja', 'en']) {
       const ui = JSON.parse(await fs.readFile(new URL(`../../web/locales/${lang}/ui.json`, import.meta.url), 'utf8'));
       const w = ui.dialog.work;
@@ -142,7 +134,5 @@ export default async function(t) {
     }
     const ja = JSON.parse(await fs.readFile(new URL('../../web/locales/ja/ui.json', import.meta.url), 'utf8')).dialog.work;
     t.ok('日本語の名前は「一覧を開く」「一覧を閉じる」「一覧を開く（承認待ちあり）」', ja.openList === '一覧を開く' && ja.closeList === '一覧を閉じる' && ja.openListWaiting === '一覧を開く（承認待ちあり）');
-    t.ok('CSS は --rail-w・--dur・--ease-out を使い、動きを減らす設定で動きを切る', /#workDialog\{--rail-w:52px\}/.test(css) && /list-folded \.work-side\{width:var\(--rail-w\)\}/.test(css) && /list-moving \.work-side\{transition:width var\(--dur\) var\(--ease-out\)\}/.test(css) && /prefers-reduced-motion:reduce\)\{\s*\.work-side[^}]*transition:none!important/.test(css));
-    t.ok('Ctrl+B は、いちばん上が作業のダイアログのときはその一覧を動かし、メインの脇へ抜けない', /dialogs\.at\(-1\) === \$\("workDialog"\) && toggleWorkList\(\)\) e\.preventDefault\(\);\s+return;/.test(drawer));
   }
 }

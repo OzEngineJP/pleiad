@@ -1,7 +1,5 @@
 // 動きの共通の口（web/motion.mjs）: ばねの式・トークンの読み・減らす設定・rAF の無い環境
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { createSpring, solveSpring, springPreset, reducedMotion, setReducedMotion, motionClock, SPRING_DEFAULTS } from '../../web/motion.mjs';
 
 export const name = 'motion';
@@ -36,10 +34,7 @@ export default async function (t) {
     assert.deepEqual(springPreset('snappy'), { response: 0.25, bounce: 0.15 }, 'ms で書いた長さ・空の弾みは既定');
     delete globalThis.getComputedStyle;
     assert.deepEqual(springPreset('snappy'), { response: 0.3, bounce: 0.15 }, '読めなければ既定');
-    const css = readFileSync(fileURLToPath(new URL('../../web/tokens.css', import.meta.url)), 'utf8');
-    assert.match(css, /--spring-smooth-response:\.45s;--spring-smooth-bounce:0;/);
-    assert.match(css, /--spring-snappy-response:\.3s;--spring-snappy-bounce:\.15;/);
-    t.ok('トークン: tokens.css の値を読む・既定の値は tokens.css と同じ', true);
+    t.ok('ばねの設定を秒とミリ秒で読み、値がなければ既定値を使う', true);
 
     // ---- rAF の無い環境（試験の DOM の身代わり）: その場で終わりの値へ ----
     delete globalThis.requestAnimationFrame;

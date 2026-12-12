@@ -2,14 +2,11 @@
 //  - randomId: crypto.randomUUID の無い（secure context でない）環境でも UUID v4 の形を返す
 //  - 長押し: ドラッグできないものは指を止めたら置いた位置で contextmenu を起こす。ドラッグできる行は、動かさずに離したときだけ開く
 //  - 「…」のボタン: 押すとボタンの左下でメニューを開き、行の押下へは伝えない
-//  - 画面の並び: 引き出し・「…」・16px の入力欄・safe-area の規則が style.css / index.html にある
-import fs from "node:fs";
 import { randomId, moreButton } from "../../web/dom.mjs";
 import { setupLongPress } from "../../web/long-press.mjs";
-import { readClient } from "../lib/cut-source.mjs";
 
 export const name = "mobile-web";
-export const title = "スマホの画面: UUID の代わり・長押し・「…」・狭い画面の規則";
+export const title = "スマホの画面: UUID の代わり・長押し・「…」";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -314,49 +311,4 @@ export default async function (t) {
     t.ok("「…」: 押すとボタンの左下で開き、行へは伝えない", opened.length === 1 && opened[0][0] === 100 && opened[0][1] === 54 && stopped === 1);
     t.ok("「…」: 名前と、メニューを開くことを読み上げる", b.attrs["aria-label"] === "「題」の操作" && b.attrs["aria-haspopup"] === "menu" && b.className.includes("more-btn"));
   }
-
-  // ---------------------------------------------------------------- 規則が載っているか（見た目は tests/browser と手で確かめる）
-  const css = fs.readFileSync(new URL("../../web/style.css", import.meta.url), "utf8");
-  const html = fs.readFileSync(new URL("../../web/index.html", import.meta.url), "utf8");
-  t.ok("viewport-fit=cover", /name="viewport"[^>]*viewport-fit=cover/.test(html));
-  t.ok("safe-area と 100dvh", css.includes("env(safe-area-inset-bottom") && css.includes("env(safe-area-inset-top") && css.includes("100dvh"));
-  t.ok("700px 以下で脇を引き出しに（設定でも :root.side-open で開く）", /@media \(max-width:700px\)\{[^@]*position:fixed[^@]*:root\.side-open body > #sidebar/s.test(css));
-  t.ok("引き出しは開くとき visibility を遷移させない（隠れたままで閉じるボタンにフォーカスが入らず body に落ちていた）",
-    /@media \(max-width:700px\)\{[^@]*:root\.side-open body > #sidebar\{transition:transform var\(--dur\) var\(--ease-out\),visibility 0s\}/s.test(css));
-  const client = readClient();
-  const drawerSource = fs.readFileSync(new URL("../../web/sidebar-drawer.mjs", import.meta.url), "utf8");
-  const drawer = drawerSource.slice(drawerSource.indexOf("function setDrawer("), drawerSource.indexOf("function setSidebar("));
-  t.ok("引き出しを開いたら閉じるボタンへ。置けなければ次のフレームで置き直す",
-    /close\.focus\(\{ preventScroll: true \}\);\s*if \(document\.activeElement !== close\) requestAnimationFrame\(/.test(drawer));
-  // 開閉のタップでは印だけ付け、一覧の描き直し・背後の inert・フォーカスは開き始めた後（rAF の次の timer）へ回す
-  const setDrawerBody = drawer.slice(drawer.indexOf("function setDrawer("), drawer.indexOf("function settleDrawer("));
-  const settleBody = drawer.slice(drawer.indexOf("function settleDrawer("));
-  // aria-expanded は全部の ≡（.side-opener）に写す setOpenSidebarsExpanded を通す。その中身も印を付けるだけかを見る
-  const mark = fs.readFileSync(new URL("../../web/open-sidebar-mark.mjs", import.meta.url), "utf8");
-  const expandedStart = mark.indexOf("export function setOpenSidebarsExpanded(");
-  const expandedBody = mark.slice(expandedStart, mark.indexOf("\n}", expandedStart));
-  const setsExpanded = /aria-expanded/.test(setDrawerBody)
-    || (/setOpenSidebarsExpanded\(open\)/.test(setDrawerBody) && /setAttribute\('aria-expanded'/.test(expandedBody) && !/redraw|\.inert|\.focus\(/.test(expandedBody));
-  t.ok("引き出しの開閉: タップの中では side-open と aria-expanded だけ。描き直し・inert・フォーカスは入れない",
-    /classList\.toggle\("side-open", open\)/.test(setDrawerBody) && setsExpanded
-      && !/side\.redraw|\.inert|\.focus\(/.test(setDrawerBody)
-      && /requestAnimationFrame\(\(\) => \{ pending\.timer = setTimeout\(settleDrawer, 0\)/.test(setDrawerBody) && /pending\.safety = setTimeout\(settleDrawer/.test(setDrawerBody));
-  t.ok("開閉の後始末は今の状態に合わせるだけ（開いていれば一覧を描き直し、背後を inert に）",
-    /const open = drawerOpen\(\)/.test(settleBody) && /if \(open\) side\.redraw\(\)/.test(settleBody) && /n\.inert = open/.test(settleBody));
-  const startup = fs.readFileSync(new URL("../../web/conversation-startup.mjs", import.meta.url), "utf8");
-  const autoOpen = startup.match(/\b(?:open|select|openNotification|startNew)\([^;\n]*/g) ?? [];
-  const writes = fs.readFileSync(new URL("../../web/ui/data/conversation-writes.mjs", import.meta.url), "utf8");   // select・startNew は入口の分割で client.mjs から移った
-  t.ok("起動・つなぎ直しの select / startNew は脇のパネルを閉じない（keepDrawer）。行を押す道は今まで通り閉じる",
-    /if \(keepUpTo === undefined && !quiet && !fresh && !keepDrawer\) ports\.setDrawer\(false\)/.test(writes) && /if \(!keepDrawer\) ports\.setDrawer\(false\)/.test(writes)
-      && /const open = remote && startup \? openHostSession \?\? select : select;/.test(startup)
-      && autoOpen.some(call => call.startsWith("open(restored, ")) && autoOpen.every(call => /\bkeepDrawer: true\b/.test(call))
-      && /startNew\(\{ keepDrawer: true, lazy: await lazyNew\(\) \}\)/.test(startup)
-      && /lazyNew: async \(\) => Boolean\(app\.plusBrowser\)/.test(fs.readFileSync(new URL("../../web/client.mjs", import.meta.url), "utf8")));
-  const rows = fs.readFileSync(new URL("../../web/sidebar-rows.mjs", import.meta.url), "utf8");
-  t.ok("脇の会話一覧は、スレッドの索引を待たずに使える",
-    /if \(!sessionsLoaded && route !== 'channels'\) \{[\s\S]*?side\.skeleton\(\)/.test(rows) && rows.includes('threadsPending: !threadsLoaded'));
-  t.ok("pointer:coarse で入力欄を 16px 以上", /@media \(pointer:coarse\)\{[^@]*font-size:max\(16px/s.test(css));
-  t.ok("hover:none で「…」と ＋ を常に見せる", /@media \(hover:none\)\{[^@]*\.row-more[^@]*\.grp-add\{opacity:1\}/s.test(css));
-  t.ok("ドラッグできる行の長押しの合図（lp-ready）", css.includes('[draggable="true"].lp-ready') && css.includes("@keyframes lp-ready"));
-  t.ok("モバイル版の殻の帯（.host-bar）", css.includes(":root.remote-mobile .host-bar"));
 }

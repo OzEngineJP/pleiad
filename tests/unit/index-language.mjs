@@ -7,39 +7,34 @@
 //       ホストで明示的に選ばれていれば（explicit === true）、その言語に合わせて explicit で保存し読み直す。
 //       古いホスト（explicit を送らない版）につないだときは、今までどおりホストの言語に合わせる。
 //   - デスクトップ版・ホストが直接配るローカル画面は、写しが無ければ今までどおり <html lang="ja"> のまま、ホストの言語に従う。
-import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import vm from 'node:vm';
+import { JSDOM } from 'jsdom';
+import { fileURLToPath } from 'node:url';
 import { STORE_KEY, STORE_SOURCE_KEY, resolveClientLocale } from '../../web/i18n.mjs';
 import { createClientFramePresentation } from '../../web/ui/data/frame-presentation.mjs';
 
 export const name = 'index-language';
 export const title = '起動時・接続時の言語（明示の写し・自動保存の扱い・ホスト auto での維持）';
 
-const html = readFileSync(new URL('../../web/index.html', import.meta.url), 'utf8');
-const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]).find(code => code.includes('pleiad-lang'));
-
-/** インライン script を、偽の document・localStorage・navigator で走らせ、<html lang> を返す */
-function startLang({ saved, source, plus = false, remote = false, embedded = false, language = 'en-US', search = '', storage = true }) {
-  const root = { lang: 'ja', dataset: {}, classList: { add() {} } };
-  const document = {
-    documentElement: root,
-    querySelector: selector => (plus && selector === 'meta[name="pleiad-plus-startup"]' ? {} : null),
-  };
-  const localStorage = {
-    getItem(key) {
-      if (!storage) throw new Error('storage is blocked');
-      if (key === STORE_KEY) return saved ?? null;
-      if (key === STORE_SOURCE_KEY) return source ?? null;
-      return null;
+async function startLang({ saved, source, plus, remote, embedded, language = 'en-US', search = '', storage = true }) {
+  const url = new URL(search, 'https://localhost/');
+  if (embedded) url.searchParams.set('__pleiad_remote', '1');
+  const dom = await JSDOM.fromFile(fileURLToPath(new URL('../../web/index.html', import.meta.url)), {
+    url: url.href, runScripts: 'dangerously',
+    beforeParse(win) {
+      Object.defineProperty(win.navigator, 'language', { value: language });
+      if (remote) win.plyRemote = { shell: remote };
+      if (embedded) Object.defineProperty(win, 'parent', { value: {} });
+      if (plus) {
+        const query = win.document.querySelector.bind(win.document);
+        win.document.querySelector = selector => selector === 'meta[name="pleiad-plus-startup"]' ? {} : query(selector);
+      }
+      if (saved) win.localStorage.setItem(STORE_KEY, saved);
+      if (source) win.localStorage.setItem(STORE_SOURCE_KEY, source);
+      if (!storage) Object.defineProperty(win, 'localStorage', { get() { throw Error('blocked'); } });
     },
-  };
-  const win = {};
-  win.parent = embedded ? {} : win;
-  if (remote) win.plyRemote = { shell: typeof remote === 'string' ? remote : 'desktop' };
-  const query = embedded && !search.includes('__pleiad_remote') ? (search ? `${search}&__pleiad_remote=1` : '?__pleiad_remote=1') : search;
-  vm.runInNewContext(script, { document, localStorage, navigator: { language }, location: { search: query }, window: win, URLSearchParams, String });
-  return root.lang;
+  });
+  try { return dom.window.document.documentElement.lang; }
+  finally { dom.window.close(); }
 }
 
 /** createClientFramePresentation.applyLocale の振る舞いを偽の保存領域・画面言語で試す */
@@ -70,39 +65,37 @@ function runApply({ info, uiLang = 'ja', remote = true, preferred = 'ja', initia
 }
 
 export default async function (t) {
-  assert.ok(script, 'index.html にインライン script が無い');
-
   // ---- index.html のインライン script
   t.ok('Plus のブラウザー版: 明示的に選ばれた写し（source=explicit）があれば、ブラウザーの言語に関わらずそれ',
-    startLang({ saved: 'ja', source: 'explicit', plus: true, language: 'en-US' }) === 'ja'
-    && startLang({ saved: 'en', source: 'explicit', plus: true, language: 'ja-JP' }) === 'en');
+    await startLang({ saved: 'ja', source: 'explicit', plus: true, language: 'en-US' }) === 'ja'
+    && await startLang({ saved: 'en', source: 'explicit', plus: true, language: 'ja-JP' }) === 'en');
   t.ok('Plus のブラウザー版: 前に自動で書かれた en（source=auto または source 無しの旧版）は使わず、日本語ブラウザーでは日本語に戻る',
-    startLang({ saved: 'en', source: 'auto', plus: true, language: 'ja-JP' }) === 'ja'
-    && startLang({ saved: 'en', plus: true, language: 'ja-JP' }) === 'ja'
-    && startLang({ saved: 'ja', plus: true, language: 'en-US' }) === 'en');
+    await startLang({ saved: 'en', source: 'auto', plus: true, language: 'ja-JP' }) === 'ja'
+    && await startLang({ saved: 'en', plus: true, language: 'ja-JP' }) === 'ja'
+    && await startLang({ saved: 'ja', plus: true, language: 'en-US' }) === 'en');
   t.ok('Plus のブラウザー版: 写しが無く、英語のブラウザーなら英語（ログアウトなどが日本語にならない）',
-    startLang({ plus: true, language: 'en-US' }) === 'en' && startLang({ plus: true, language: 'fr-FR' }) === 'en');
+    await startLang({ plus: true, language: 'en-US' }) === 'en' && await startLang({ plus: true, language: 'fr-FR' }) === 'en');
   t.ok('Plus のブラウザー版: 写しが無く、日本語のブラウザーなら日本語（ja・ja-JP）',
-    startLang({ plus: true, language: 'ja' }) === 'ja' && startLang({ plus: true, language: 'ja-JP' }) === 'ja');
+    await startLang({ plus: true, language: 'ja' }) === 'ja' && await startLang({ plus: true, language: 'ja-JP' }) === 'ja');
   t.ok('Plus のブラウザー版: ?lang=ja|en はブラウザーの言語より先。ほかの値は無視する',
-    startLang({ plus: true, language: 'en-US', search: '?workspace=w&lang=ja' }) === 'ja'
-    && startLang({ plus: true, language: 'ja-JP', search: '?lang=en' }) === 'en'
-    && startLang({ plus: true, language: 'en-US', search: '?lang=fr' }) === 'en');
+    await startLang({ plus: true, language: 'en-US', search: '?workspace=w&lang=ja' }) === 'ja'
+    && await startLang({ plus: true, language: 'ja-JP', search: '?lang=en' }) === 'en'
+    && await startLang({ plus: true, language: 'en-US', search: '?lang=fr' }) === 'en');
   t.ok('Plus のブラウザー版: 写しが壊れている・保存が禁止されているときも、ブラウザーの言語で決める',
-    startLang({ saved: 'zz', source: 'explicit', plus: true, language: 'en-US' }) === 'en'
-    && startLang({ plus: true, language: 'en-US', storage: false }) === 'en');
+    await startLang({ saved: 'zz', source: 'explicit', plus: true, language: 'en-US' }) === 'en'
+    && await startLang({ plus: true, language: 'en-US', storage: false }) === 'en');
   t.ok('リモートの窓（デスクトップ・モバイル・PC の窓 iframe）も同じ: 明示の写しが無ければ見る側の言語、明示の写しがあればそれ',
-    startLang({ remote: 'desktop', language: 'ja-JP', saved: 'en' }) === 'ja'
-    && startLang({ remote: 'desktop', language: 'en-US' }) === 'en'
-    && startLang({ remote: 'desktop', language: 'ja-JP', saved: 'en', source: 'explicit' }) === 'en'
-    && startLang({ remote: 'mobile', language: 'ja-JP', saved: 'en', source: 'auto' }) === 'ja'
-    && startLang({ embedded: true, language: 'ja-JP', saved: 'en' }) === 'ja'
-    && startLang({ embedded: true, language: 'en-US', saved: 'ja', source: 'explicit' }) === 'ja');
+    await startLang({ remote: 'desktop', language: 'ja-JP', saved: 'en' }) === 'ja'
+    && await startLang({ remote: 'desktop', language: 'en-US' }) === 'en'
+    && await startLang({ remote: 'desktop', language: 'ja-JP', saved: 'en', source: 'explicit' }) === 'en'
+    && await startLang({ remote: 'mobile', language: 'ja-JP', saved: 'en', source: 'auto' }) === 'ja'
+    && await startLang({ embedded: true, language: 'ja-JP', saved: 'en' }) === 'ja'
+    && await startLang({ embedded: true, language: 'en-US', saved: 'ja', source: 'explicit' }) === 'ja');
   t.ok('ローカル画面（デスクトップ本体・ホスト直接）は、写しがあれば source に関わらず使い、無ければ日本語で始まる',
-    startLang({ language: 'en-US' }) === 'ja'
-    && startLang({ language: 'en-US', search: '?lang=en' }) === 'ja'
-    && startLang({ language: 'ja-JP', saved: 'en' }) === 'en'
-    && startLang({ language: 'ja-JP', saved: 'en', source: 'auto' }) === 'en');
+    await startLang({ language: 'en-US' }) === 'ja'
+    && await startLang({ language: 'en-US', search: '?lang=en' }) === 'ja'
+    && await startLang({ language: 'ja-JP', saved: 'en' }) === 'en'
+    && await startLang({ language: 'ja-JP', saved: 'en', source: 'auto' }) === 'en');
 
   // ---- applyLocale（ready / prefs イベントを受けたとき）
   {
