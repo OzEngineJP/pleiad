@@ -20,11 +20,11 @@
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
 import { authorKey, HIDDEN_BOT_KINDS, isOwnHumanPost, canRemovePeople, mergePeople, channelPeople } from '../channels/types.mjs';
-import { ChannelError, HOME_ALIAS, LIMITS, THREADS_PER_CHANNEL_MAX } from '../channels/service.mjs';
+import { ChannelError, HOME_ALIAS, LIMITS, THREADS_PER_CHANNEL_MAX, checkChannelCapacity } from '../channels/service.mjs';
 import { THREAD_STATUS_MAX, THREAD_TITLE_MAX } from '../channels/threads.mjs';
 import { groupTargets, expandGroups } from '../channels/group-mentions.mjs';
 import { isBotMention, isPersonMention } from '../channels/mentions.mjs';
-import { OpError, defineOp } from './registry.mjs';
+import { OpError, defineOp, receiptOf } from './registry.mjs';
 import { humanOnlyFields } from './host.mjs';
 import { strongerMode, wakeHoldReason, formatChildHosts } from '../bots/approval.mjs';
 import { modePosition, scopeRank } from '../modes.mjs';
@@ -191,14 +191,13 @@ export async function channelPeopleScope(ctx, channelId) {
  * 入れる: そのチャンネルに居る人（オーナー・作った人を含む）か組織の owner・admin が、組織の名簿に居る人だけ。
  * 外す: 作った人・組織の owner・admin（canRemovePeople）。自分が抜けるのは誰でもできる
  */
-async function peoplePatch(ctx, channelId, uids) {
+async function peoplePatch(ctx, channelId, uids, members) {
   const scope = await channelPeopleScope(ctx, channelId);
   if (!scope) throw new OpError('CHANNEL_PEOPLE_OFF', agentT(ctx.locale, 'ops.errors.CHANNEL_PEOPLE_OFF', { id: channelId }));
   const { channel, roster, me, role, ownerUid } = scope;
   const wanted = [...new Set(uids)].filter((uid) => uid !== ownerUid);
   const current = (channel.people ?? []).filter((p) => p?.uid && p.uid !== ownerUid);
   const added = wanted.filter((uid) => !current.some((p) => p.uid === uid));
-  const removed = current.filter((p) => !wanted.includes(p.uid)).map((p) => p.uid);
   if (added.length) {
     const inChannel = channelPeople(channel, ownerUid).some((p) => p.uid === me);
     const manager = role === 'owner' || role === 'admin';
@@ -206,6 +205,15 @@ async function peoplePatch(ctx, channelId, uids) {
     const stranger = added.find((uid) => !roster.has(uid));
     if (stranger) throw new OpError('CHANNEL_PEOPLE_NOT_IN_ORG', agentT(ctx.locale, 'ops.errors.CHANNEL_PEOPLE_NOT_IN_ORG', { id: stranger }));
   }
+  if (ctx.principal?.by === 'agent') {
+    const people = mergePeople([], added, { by: me, at: Date.now(), ownerUid });
+    if (added.length) {
+      await run(ctx, () => checkChannelCapacity([...current, ...people], members ?? channel.members, ownerUid));
+      ctx.inviteNames = added.map(uid => roster.get(uid)?.name?.trim() || uid);
+    }
+    return people;
+  }
+  const removed = current.filter((p) => !wanted.includes(p.uid)).map((p) => p.uid);
   const others = removed.filter((uid) => uid !== me);
   if (others.length && !canRemovePeople(channel, { uid: me, ownerUid, role })) {
     throw new OpError('CHANNEL_PEOPLE_REMOVE_DENIED', agentT(ctx.locale, 'ops.errors.CHANNEL_PEOPLE_REMOVE_DENIED', { id: channelId }));
@@ -572,33 +580,35 @@ export const channelOps = [
     }),
     output: z.unknown(),
     riskOf: async (ctx, args) => {
-      if (ctx.principal?.by !== 'agent' || (args.cwd === undefined && args.notify === undefined)) return 'write';
+      if (ctx.principal?.by !== 'agent') return 'write';
+      // 承認を待つ間に外れた人を招き直さないよう、この呼び出しの対象を追加分に絞る。
+      if (args.people) {
+        args.people = (await peoplePatch(ctx, args.channelId, args.people, args.members)).map(p => p.uid);
+        if (!args.people.length) delete args.people;
+        else if (ctx.sharedHost) return 'guarded';
+      }
+      if (args.cwd === undefined && args.notify === undefined) return 'write';
       const channel = await run(ctx, () => ctx.channels.get({ channelId: args.channelId }));
       if (args.cwd && args.cwd !== (channel.cwd ?? null)) return 'guarded';   // 外す（null）・同じ値は広げないので write
       if (args.notify === false && channel.notify !== false) return 'guarded';   // 通知を止めると AI の完了・失敗が人に届かなくなる。入れる向き・同じ値は write
       return 'write';
     },
     confirm: async (ctx, args) => {
-      const channel = await run(ctx, () => ctx.channels.get({ channelId: args.channelId }));
+      const channel = args.cwd !== undefined || args.notify !== undefined
+        ? await run(ctx, () => ctx.channels.get({ channelId: args.channelId })) : null;
       const rows = [];
+      const pendingKey = receiptOf('channels.update', [args.channelId], null);
+      if (args.people?.length) rows.push({ path: 'people', before: null, after: ctx.inviteNames.join(', ') });
       if (args.cwd !== undefined) rows.push({ path: 'cwd', before: channel.cwd ?? null, after: args.cwd || null });
       if (args.notify !== undefined) rows.push({ path: 'notify', before: channel.notify !== false, after: args.notify });
-      return { before: channel.cwd ?? null, loosens: true, rows };
+      return { pendingKey, before: args.cwd !== undefined ? channel.cwd ?? null : null, loosens: true, rows };
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'update'], positional: ['channelId'] } },
     // people（第 2 段 A5）は組織のチャンネル・名簿・権限を確かめて、欄の形に組んでから渡す。同意の有無では消さない
     handler: async (ctx, args) => run(ctx, async () => {
       const author = await authorOf(ctx);
       if (args.people === undefined) return ctx.channels.update(args, author);
-      const people = await peoplePatch(ctx, args.channelId, args.people);
-      // AI は人を足せるが、人を外す方向は人の画面に限る（外すと、その人はチャンネルを読めなくなる）
-      if (author.kind !== 'human') {
-        const before = new Set((await ctx.channels.get({ channelId: args.channelId })).people?.map((p) => p?.uid).filter(Boolean) ?? []);
-        const after = new Set(people.map((p) => p?.uid).filter(Boolean));
-        if ([...before].some((uid) => !after.has(uid))) {
-          throw new OpError('CHANNEL_PEOPLE_REMOVE_DENIED', agentT(ctx.locale, 'ops.errors.CHANNEL_PEOPLE_REMOVE_DENIED', { id: args.channelId }));
-        }
-      }
+      const people = await peoplePatch(ctx, args.channelId, args.people, args.members);
       return ctx.channels.update({ ...args, people }, author);
     }),
   }),
