@@ -127,6 +127,7 @@ export function createCallEngine({ token, now = () => performance.now(), AudioCo
         else { if (Number.isInteger(msg.utt)) { hold.drop(msg.utt); pumpHold(); } emit({ type: 'notice', code: msg.code }); }
         break;
       case 'limit': emit({ type: 'notice', code: `limit-${msg.reason}` }); finish(`limit-${msg.reason}`); break;
+      case 'tts-status': emit({ type: 'notice', code: msg.status === 'downloading' ? 'tts-downloading' : 'tts-ready', percent: msg.percent }); break;
       case 'stt-status': emit(msg.status === 'downloading' ? { type: 'notice', code: 'stt-downloading', percent: Number.isFinite(msg.percent) ? msg.percent : 0 } : { type: 'notice', code: msg.status === 'ready' ? 'stt-ready' : 'stt-unavailable' }); break;
       case 'speaking': break;
       case 'busy': hold.setBusy(msg.on === true, now(), msg.last); pumpHold(); break;

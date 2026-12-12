@@ -7,8 +7,8 @@ export const CALL_LIMIT_MINUTES = 30;    // 1 回の通話の長さの上限（�
 export const DAILY_LIMIT_MINUTES = 120;  // 1 日（この PC の日付）の通話の長さの上限（分）。超えたら始められない
 
 export const DEFAULTS = Object.freeze({
-  ttsModel: 'qwen/qwen3-tts-1.7b',                      // 読み上げ。日本語の声（ono_anna）があり ZDR の提供元（Together）がある。PCM 24kHz、最初の音まで約 1.3 秒
-  ttsVoice: 'ono_anna',
+  ttsModel: 'supertone/supertonic-3',
+  ttsVoice: 'M2',
   language: 'auto',                                     // auto は画面の言語（ja・en）。聞き取りの言語の指定
   callPages: true,                                      // 終わった通話をページに残す（この PC › 通話の記録。core/call/pages.mjs）
 });
@@ -25,17 +25,8 @@ export class VoiceSettingsError extends Error {
   constructor(code, detail) { super(`${code}${detail ? `: ${detail}` : ''}`); this.name = 'VoiceSettingsError'; this.code = code; this.detail = detail; }
 }
 
-/**
- * 使えなくなった読み上げのモデル。保存された値（設定を 1 度でも変えると全部の欄が保存される）にあれば既定へ移す。
- * grok-voice-tts-1.0 は ZDR（保存しない提供元だけ）の提供元が無く、ZDR を強制した OpenRouter（Plus を含む）で 404 になる。
- * gemini-3.8-flash-tts も Plus の本番（ワークスペースの ZDR のガードレール）で 404 になった（どちらも 2026-12-02）
- */
-export const RETIRED_TTS_MODELS = Object.freeze(['x-ai/grok-voice-tts-1.0', 'google/gemini-3.8-flash-tts']);
-
-/** 声の名前が決まっているモデルの声（OpenRouter の supported_voices）。ほかのモデルの声（grok の eve・Gemini の Kore など）が残っていたら既定の声にする。日本語の声は ono_anna */
-export const TTS_VOICES = Object.freeze({
-  'qwen/qwen3-tts-1.7b': Object.freeze(['vivian', 'serena', 'uncle_fu', 'dylan', 'eric', 'ryan', 'aiden', 'ono_anna', 'sohee']),
-});
+// voice.bin の話者番号順。日本語と英語で共通。
+export const TTS_VOICES = Object.freeze(['F1', 'F2', 'F3', 'F4', 'F5', 'M1', 'M2', 'M3', 'M4', 'M5']);
 
 const MODEL = /^[a-z0-9][a-z0-9._-]*\/[A-Za-z0-9._:-]{1,80}$/;
 const VOICE = /^[A-Za-z0-9._ -]{1,40}$/;
@@ -58,13 +49,9 @@ export function normalizeVoiceSettings(raw, { strict = false } = {}) {
   };
   text('ttsModel', MODEL);
   text('ttsVoice', VOICE);
-  // 使えなくなったモデルは既定へ移す（書くときも断らない。保存済みの全部の欄を重ねて書くので、断ると通話の設定が変えられなくなる）
-  if (RETIRED_TTS_MODELS.includes(out.ttsModel)) out.ttsModel = DEFAULTS.ttsModel;
-  const voices = TTS_VOICES[out.ttsModel];
-  if (voices) {
-    const known = voices.find((v) => v.toLowerCase() === out.ttsVoice.toLowerCase());
-    out.ttsVoice = known ?? (out.ttsModel === DEFAULTS.ttsModel ? DEFAULTS.ttsVoice : voices[0]);
-  }
+  // 自由入力だった旧モデル（Qwen など）も、読み書きのどちらでも手元のモデルへ戻す。
+  out.ttsModel = DEFAULTS.ttsModel;
+  out.ttsVoice = TTS_VOICES.find(v => v === out.ttsVoice.toUpperCase()) ?? DEFAULTS.ttsVoice;
   if (Object.hasOwn(src, 'language') && src.language !== undefined) {
     if (src.language === 'auto' || (typeof src.language === 'string' && LANG.test(src.language))) out.language = src.language; else bad('language', 'format');
   }

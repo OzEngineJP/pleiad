@@ -51,6 +51,9 @@ export function startCallUplink({ token, channelId, peer, track, muted = false, 
 
   function onJson(msg) {
     switch (msg?.t) {
+      case 'tts-status':
+        if (msg.status === 'downloading') notify(t('voice.note.ttsDownloading', { percent: msg.percent }));
+        break;
       case 'ready':
         ready = true;
         notify(t('channels:call.voice.transcribing'));

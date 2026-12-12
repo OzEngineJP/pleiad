@@ -35,6 +35,7 @@ export const STATUS_NOTES = {
   'no-device': { key: 'noDevice', settings: true, tone: 'state', clears: ['fixed-device'] },
   busy: { key: 'busy', settings: true, tone: 'state', clears: [] },
   // 初回だけのモデルの取り込み（進み具合 %）。待ちではなく、終わるまで話しても文字にならない理由。ディスクからの読み込みだけのときは出さない
+  'tts-downloading': { key: 'ttsDownloading', settings: false, tone: 'state', clears: [] },
   'stt-downloading': { key: 'sttDownloading', settings: false, tone: 'state', clears: [] },
   'stt-unavailable': { key: 'sttUnavailable', settings: false, tone: 'state', clears: [] },
 };
@@ -100,15 +101,15 @@ export function createNotices(ui) {
       setStatus({ code, ...def, anchor: def.tone === 'ended' ? anchor : null });
     },
     /** モデルの取り込みの進み具合（0〜100）。同じ一行の % だけを更新する。× で閉じたあとは出し直さない */
-    showDownload(percent) {
+    showDownload(percent, code = 'stt-downloading') {
       if (downloadClosed) return;
       const value = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
-      if (status?.code === 'stt-downloading' && status.params?.percent === value) return;
-      setStatus({ code: 'stt-downloading', ...STATUS_NOTES['stt-downloading'], anchor: null, params: { percent: value } });
+      if (status?.code === code && status.params?.percent === value) return;
+      setStatus({ code, ...STATUS_NOTES[code], anchor: null, params: { percent: value } });
     },
     /** 決まった状態の行だけを消す（モデルの準備が終わったなど）。取り込みが終わったら、閉じた記憶も戻す */
     clearIf(codes) {
-      if (codes.includes('stt-downloading')) downloadClosed = false;
+      if (codes.includes('stt-downloading') || codes.includes('tts-downloading')) downloadClosed = false;
       if (!status || !codes.includes(status.code)) return false;
       setStatus(null);
       return true;
@@ -117,7 +118,7 @@ export function createNotices(ui) {
     clear(event) {
       if (!status) return false;
       if (event !== 'close' && event !== 'start' && !status.clears.includes(event)) return false;
-      if (status.code === 'stt-downloading' && event === 'close') downloadClosed = true;
+      if ((status.code === 'stt-downloading' || status.code === 'tts-downloading') && event === 'close') downloadClosed = true;
       setStatus(null);
       return true;
     },

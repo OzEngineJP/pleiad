@@ -42,14 +42,14 @@ export default async function (t) {
   {
     const h = harness({ withKey: false, clients: false });
     await h.hello();
-    t.ok('hello: キーが無ければ no-key（致命）で閉じる。何も送らない', h.sent[0]?.t === 'error' && h.sent[0].code === 'no-key' && h.sent[0].fatal === true && h.closed === 1);
+    t.ok('hello: 聞き取りの部品が無ければ start（致命）で閉じる。何も送らない', h.sent[0]?.t === 'error' && h.sent[0].code === 'start' && h.sent[0].fatal === true && h.closed === 1);
     const d = harness({ today: 120 * 60 });
     await d.hello();
     t.ok('hello: 今日の通話の上限（既定 120 分）に達していれば daily-limit で始めない', d.sent[0]?.code === 'daily-limit' && d.closed === 1);
     const ok = harness({ today: 30 });
     await ok.hello({ kind: 'chat', sessionId: 's_1' });
     const ready = ok.sent[0];
-    t.ok('hello: 準備ができたら ready（モデル・再生のレート 24000・上限・今日の使用）を返す。見る先を覚える', ready?.t === 'ready' && ready.rate === 24000 && ready.sttModel === 'cohere-transcribe-2-nano-int4' && ready.ttsModel === 'qwen/qwen3-tts-1.7b'
+    t.ok('hello: 準備ができたら ready（モデル・再生のレート 24000・上限・今日の使用）を返す。見る先を覚える', ready?.t === 'ready' && ready.rate === 24000 && ready.sttModel === 'cohere-transcribe-2-nano-int4' && ready.ttsModel === 'supertone/supertonic-3'
       && ready.limits.callMinutes === 30 && ready.limits.dailyMinutes === 120 && ready.limits.usedTodaySeconds === 30 && ok.session.target?.kind === 'chat' && ok.session.target.sessionId === 's_1' && ok.session.active);
     const old = harness();
     await old.hello({ kind: 'thread', channelId: 'c_1', threadId: 'p_1' });
@@ -120,7 +120,7 @@ export default async function (t) {
     t.ok('遅延の内訳: 確定 → 最初の文字 → 最初の文が閉じる → 最初の音（lat とログ voice.latency）', lat && Number.isFinite(lat.finalToFirstAudioMs) && lat.speechEndToFinalMs >= 0 && lat.finalToFirstTextMs >= 0 && lat.sentenceToFirstAudioMs >= 0
       && h.logs.some(([l, f]) => l === 'voice.latency' && f.finalToFirstAudioMs === lat.finalToFirstAudioMs), JSON.stringify(lat));
     t.ok('遅延: クライアントが測った「確定 → 最初の音」を受けて voice.latency_client に残す', (await h.msg('lat', { sinceFinalMs: 612.4 }), h.logs.some(([l, f]) => l === 'voice.latency_client' && f.finalToSoundMs === 612)));
-    t.ok('読み上げた分（字数）と通話の長さは台帳へ足す', h.usageAdds.some((d) => d.ttsChars > 0));
+    t.ok('手元の読み上げは字数を計上しない', !h.usageAdds.some((d) => d.ttsChars > 0));
 
     // 読む文が無いターン
     const quiet = harness();

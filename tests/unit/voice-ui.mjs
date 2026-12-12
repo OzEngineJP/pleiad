@@ -389,6 +389,9 @@ export default async function (t) {
     t.ok('取り込み: 進み具合（%）が変わるたびに同じ一行を更新する（同じ % の二重呼びは無視）', dl.log.status.length === 2 && dl.log.status[0].key === 'sttDownloading' && dl.log.status[0].params.percent === 0 && dl.log.status.at(-1).params.percent === 42 && dl.log.status.at(-1).tone === 'state');
     dl.n.clearIf(['stt-downloading', 'stt-unavailable']);
     t.ok('取り込み: 取り込みが終わったら（ready）一行が消える', dl.log.status.at(-1) === null && dl.n.status === null);
+    dl.n.showDownload(25, 'tts-downloading');
+    t.ok('読み上げの取り込みにも進み具合を出す', dl.n.status.key === 'ttsDownloading' && dl.n.status.params.percent === 25);
+    dl.n.clearIf(['tts-downloading']);
     const closed = rig();
     closed.n.showDownload(10); closed.n.clear('close'); closed.n.showDownload(11); closed.n.showDownload(12);
     t.ok('取り込み: × で閉じたら、進み具合が進んでも出し直さない', closed.log.status.length === 2 && closed.log.status.at(-1) === null);

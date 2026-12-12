@@ -4714,13 +4714,6 @@
       "note": "The keys you do not choose are deleted, and the places that used them switch to the key you keep.",
       "merged": "Merged into one {{name}} key"
     },
-    "voice": {
-      "note": "The text read aloud during calls is sent through the selected destination (Pleiad Plus or OpenRouter, and the provider of the model you pick). Speech is transcribed on this PC, and call audio is not sent.",
-      "selectLabel": "Key for voice calls",
-      "chosen": "Using the OpenRouter key for voice calls.",
-      "unchosen": "Voice calls no longer use a key.",
-      "registered": "Registered the OpenRouter key and using it for voice calls."
-    },
     "computer": {
       "title": "Key for wait_until questions",
       "note": "When wait_until has a question, the captured screen is sent to OpenRouter (Perplexity). If you choose Pleiad Plus, it goes through Pleiad Plus's server.",
@@ -5709,6 +5702,7 @@
       "sttMissing": "Part of that could not be heard · please say it again",
       "sttRepeat": "Could not hear that {{n}} times in a row",
       "sttRepeatHint": "Check the microphone's direction and volume, and your connection.",
+      "ttsDownloading": "Downloading the speech model · {{percent}}% (first time only)",
       "sttDownloading": "Downloading the listening model · {{percent}}% (first time only)",
       "sttUnavailable": "The listening model is unavailable",
       "close": "Close",
@@ -5729,13 +5723,11 @@
       "failed": "Could not save: {{error}}",
       "callPages": "Keep ended calls as pages",
       "callPagesHint": "When a channel call ends, its transcript is kept as a page in “This PC › Call records”",
-      "key": {
-        "title": "Key used for calls"
-      },
       "models": {
-        "tts": "Speech model",
+        "tts": "Speech · Supertonic 3 · BigScience OpenRAIL-M",
+        "restrictions": "Use restrictions (Attachment A)",
         "voice": "Voice",
-        "language": "Speech language",
+        "language": "Listening and speech language",
         "auto": "Auto (the display language)",
         "ja": "Japanese",
         "en": "English"

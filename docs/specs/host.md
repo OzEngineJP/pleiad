@@ -179,7 +179,7 @@ Antigravity では Agent Client Protocol の初期化、作成または再開、
 
 通話の接続は会話を識別して音声を送受信し、聞き取り、発言として送る区切り、返事の読み上げを扱う。聞き取りと読み上げは独立した状態を持ち、通話の停止と相手の切り替えを伝える。
 
-- 聞き取りはホストの PC の中で動かす（Cohere Transcribe 2 Nano の int4。`core/voice/stt-local.mjs`・`core/voice/stt-worker.mjs`）。音は外へ送らない。合成（読み上げ）だけがホスト経由で OpenRouter・Plus の中継へ出る。音声と再生はクライアントで扱い、無音の区切りと文ごとの合成順を維持する。
+- 聞き取りはホストの PC の中で動かす（Cohere Transcribe 2 Nano の int4。`core/voice/stt-local.mjs`・`core/voice/stt-worker.mjs`）。読み上げも同じ PC の Supertonic 3 で行う。音声と再生はクライアントで扱い、無音の区切りと文ごとの合成順を維持する。
 
 ### 聞き取り（PC の中）
 

@@ -1,5 +1,5 @@
 // voice.*: 通話モード（core/voice/、docs/specs/web.md）の状態。キーの登録・選び直しは human-only の WS コマンド（setApiKey・setApiKeyUse。秘密の値）で、ここには出さない。
-// hasKey は通話に使うキーを選んでいるか、keyRef は選んだキーの id（設定 › API キー）。
+// hasKey・keyRef は旧クライアント向け。通話にはキーを使わない。
 // 設定（モデル・声・上限）は settings.set の voice（core/ops/settings.mjs）。
 import { z } from 'zod';
 import { defineOp } from './registry.mjs';
@@ -19,7 +19,7 @@ export const voiceOps = [
       via: z.enum(['plus', 'key']).nullable().optional(),
       plus: z.object({}).passthrough().nullable().optional(),
       storage: z.object({ encrypted: z.boolean(), backend: z.string().optional(), reason: z.string().optional(), cause: z.string().optional() }).nullable(),
-      today: z.object({ callSeconds: z.number(), ttsChars: z.number() }),
+      today: z.object({ callSeconds: z.number() }),
       active: z.number().int(),
       settings: z.object({}).passthrough(),
     }),

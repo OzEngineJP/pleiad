@@ -357,6 +357,8 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
   function onNotice(rec, ev) {
     const code = ev.code;
     if (!engine.active && ['stt', 'tts'].includes(code)) return;   // 通話が終わったあとに、その場の失敗は出さない
+    if (code === 'tts-ready') { rec.board.clearIf(['tts-downloading']); return; }
+    if (code === 'tts-downloading') { rec.board.showDownload(ev.percent, code); return; }
     if (code === 'stt-ready') { rec.board.clearIf(['stt-downloading', 'stt-unavailable']); return; }
     if (code === 'stt-downloading') { rec.board.showDownload(ev.percent); return; }
     if (code === 'stt') rec.board.listenFailed();

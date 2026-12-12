@@ -142,7 +142,6 @@ import { createSecretFill } from './secret-fill.mjs';
 import { createPlusModelConnection, PLUS_FALLBACK_MODEL_IDS } from './plus/model-connection.mjs';
 import { createActorProofStore, ACTOR_PROOF_STOP_CODES } from './plus/actor-proofs.mjs';
 import { conversationBilling, requesterTurnBilling } from './plus/turn-billing.mjs';
-import { createVoiceBilling } from './voice/billing.mjs';
 import { createCompatEndpoints, sweepClaudeFlagSettings, isModelId, redactSecret, CheckError, delegatedEndpoint } from './compat-endpoints.mjs';
 import { createClaudeAccounts, newAccountId } from './claude-accounts.mjs';
 import { createAgentAccounts } from './agent-accounts.mjs';
@@ -1043,12 +1042,6 @@ const callRooms = createCallRooms({
 function notifyCallStart({ channelId, uid }) {
   return inboxSources.callStarted({ channelId, uid: uid ?? null, at: Date.now() });
 }
-// 通話が見ている会話・スレッドのワークスペースへ、音声認識と読み上げを付ける（core/voice/billing.mjs）。
-// スレッドはチャンネルのワークスペース（会話は会話の workspaceId。記録が読めなければ unavailable で止める）
-const voiceBilling = createVoiceBilling({
-  sessionBilling: sessionId => proxyBilling(sessionId, 'voice'),
-  channelWorkspace: async channelId => botHost?.opsDeps().channels.workspaceOf(channelId),
-});
 // 終わった通話の控え（docs/specs/host.md「終わった通話をページに残す」）。書き起こしのスレッドに終わりの行を書き、
 // 入った人の PC が call.ended で引いて自分の「この PC › 通話の記録」へ写す。組織の owner・admin が止められる
 const callRecords = createCallRecords({
@@ -1067,7 +1060,7 @@ const voiceHost = createVoiceHost({
     resolve: resolveSummaryTarget,
   },
   onCallEnded: (info) => callRecords.ended(info),
-  dataDir: store.dataDir, endpoint: async (target, workspace) => apiKeys.useEndpoint('voice', await voiceBilling(target, workspace)), keyStorage: () => apiKeySecrets.status(),
+  dataDir: store.dataDir, hasVoiceKey: () => apiKeys.hasUse('voice'), keyStorage: () => apiKeySecrets.status(),
   getPrefs: () => store.getPrefs(), uiLang: () => currentLocale(), t, callRooms,
   // bot の会話が属するスレッド（チャンネルの通話の書き起こしのスレッドで、読み上げる bot の会話を決める）
   resolveThread: async (sessionId) => {
@@ -1249,9 +1242,8 @@ plusSession.onChange(({ type, status }) => {
   emitGlobal({ type: 'plusStatus', status, change: type, sessionId: null, ...(backendsChanged && { backendsChanged }) });
   // キー無しの機能: ログインしたら、通話の使い先を人がまだ選んでいなければ（キーも無ければ）仮想のキー plus を通話に選ぶ。自動選択も未選択なら同じく plus（{ autoPlus }）
   if (type === 'signedIn') apiKeys.plusSignedIn().catch(() => {});
-  // セッションの出入り・アカウントの読み直しで送り先（useEndpoint）が変わりうるので、通話の比べと画面の状態を更新する
+  // セッションの出入り・アカウントの読み直しで送り先（useEndpoint）が変わりうるので、画面の状態を更新する
   if (type === 'signedIn' || type === 'signedOut' || type === 'account' || type === 'config') {
-    voiceHost.keysChanged().catch(() => {});
     emitGlobal({ type: 'voiceChanged', sessionId: null });
     emitGlobal({ type: 'delegationRoutingChanged', change: 'settings', sessionId: null });
   }
@@ -2626,7 +2618,7 @@ async function apiKeysChanged(change = {}) {
   await refreshSecretMask();
   await refreshRunningSecrets();
   const uses = change.uses ?? [];
-  if (uses.includes('voice')) { voiceHost.keysChanged().catch(() => {}); emitGlobal({ type: 'voiceChanged', sessionId: null }); }
+  if (uses.includes('voice')) { emitGlobal({ type: 'voiceChanged', sessionId: null }); }
   if (uses.some(u => u.startsWith('judge:'))) emitGlobal({ type: 'delegationRoutingChanged', change: 'settings', sessionId: null });
   if (change.endpoints) emitGlobal({ type: 'compatEndpointsChanged', sessionId: null });
 }
@@ -4279,10 +4271,9 @@ server.on("upgrade", (req, socket, head) => {
         if (!r.ok) throw Object.assign(new Error(r.error), { code: r.code });
         return r.result;
       };
-      return voiceHost.upgrade(req, socket, head, { call: true, uid: actor?.actorUid ?? hostOwnerUid(), invoke, workspace });
+      return voiceHost.upgrade(req, socket, head, { call: true, uid: actor?.actorUid ?? hostOwnerUid(), invoke });
     }
-    // 新しいチャット（会話がまだ無い）の通話の払い先は、この接続で会話を作ると入る作業場所（createSession と同じ決め方）
-    return voiceHost.upgrade(req, socket, head, { workspace: async () => browserScope ? browserWorkspaceKey(browserScope) : desktopWorkspaceId({ wait: true }) });
+    return voiceHost.upgrade(req, socket, head);
   }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
 });
@@ -15317,9 +15308,8 @@ wss.on("connection", (ws, req) => {
           const key = msg.command === 'setVoiceKey' ? normalizeKey(msg.args?.key) : null;
           if (msg.command === 'setVoiceKey' && !key) throw new Error(t('voice.key.invalid'));
           await legacyUseKey('voice', 'openrouter', key);
-          await voiceHost.keysChanged();
           emitGlobal({ type: 'voiceChanged', sessionId: null });
-          return reply(true, { ...(await voiceHost.status()), ...(key ? { check: await voiceHost.checkKey() } : {}) });
+          return reply(true, await voiceHost.status());
         }
         case "resolvePermission": {
           const { id, allow, always, scope, message, messageKey, answers, annotations, response, receipt, editedInput } = msg.args ?? {};

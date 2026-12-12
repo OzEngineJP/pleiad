@@ -4601,13 +4601,6 @@
       "note": "選ばなかったキーは削除し、使っている所は残すキーに切り替えます。",
       "merged": "{{name}} のキーを 1 つにまとめました"
     },
-    "voice": {
-      "note": "通話中に読み上げる文章は、選んだ送り先（Pleiad Plus または OpenRouter と、選んだモデルの提供元）へ送られます。声の聞き取りはこの PC の中で行い、音声は送りません。",
-      "selectLabel": "通話に使うキー",
-      "chosen": "OpenRouter のキーを通話に使います。",
-      "unchosen": "通話にキーを使わないようにしました。",
-      "registered": "OpenRouter のキーを登録し、通話に使います。"
-    },
     "computer": {
       "title": "wait_until の問いに使うキー",
       "note": "wait_until に問いを付けたとき、撮った画面が OpenRouter（Perplexity）へ送られます。Pleiad Plus を選んだときは、Pleiad Plus のサーバーを通ります",
@@ -5586,6 +5579,7 @@
       "sttMissing": "聞き取れなかった部分があります · もう一度話してください",
       "sttRepeat": "続けて {{n}} 回、聞き取れませんでした",
       "sttRepeatHint": "マイクの向きや音量、つながりを確かめてください。",
+      "ttsDownloading": "読み上げのモデルを取り込んでいます · {{percent}}%（初回だけ）",
       "sttDownloading": "聞き取りのモデルを取り込んでいます · {{percent}}%（初回だけ）",
       "sttUnavailable": "聞き取りのモデルを使えません",
       "close": "閉じる",
@@ -5606,13 +5600,11 @@
       "failed": "保存できませんでした: {{error}}",
       "callPages": "終わった通話をページに残す",
       "callPagesHint": "チャンネルの通話が終わったら、書き起こしを「この PC › 通話の記録」のページに残します",
-      "key": {
-        "title": "通話に使うキー"
-      },
       "models": {
-        "tts": "読み上げモデル",
+        "tts": "読み上げ · Supertonic 3 · BigScience OpenRAIL-M",
+        "restrictions": "利用制限（Attachment A）",
         "voice": "声",
-        "language": "聞き取りの言語",
+        "language": "聞き取りと読み上げの言語",
         "auto": "自動（画面の言語）",
         "ja": "日本語",
         "en": "英語"

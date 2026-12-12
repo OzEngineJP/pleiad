@@ -40,29 +40,26 @@ export function useDeviceSettingsPage<T>(source: Source, load: () => Promise<T>,
   return { value, refresh };
 }
 
-export function OpenRouterSettings({ source, t, keys, voice, refresh, onMessage }: {
+export function OpenRouterSettings({ source, t, keys, refresh }: {
   source: Source;
   t: Translate;
   keys: Keys | null;
-  voice?: { via?: string; keyRef?: string; hasKey?: boolean; plus?: Parameters<typeof plusKeyRow>[0]['info']; storage?: unknown };
   refresh: () => Promise<void>;
-  onMessage?: (message: string) => void;
 }) {
-  const isVoice = 'read' in source;
-  const use = isVoice ? 'voice' : 'computer:decider';
+  const use = 'computer:decider';
   const root = useRef<HTMLDivElement>(null);
   const focus = useRef<string | null>(null);
   const busy = useRef(false);
   const [message, setMessage] = useState('');
   const [registering, setRegistering] = useState(false);
-  const selection = isVoice ? (voice?.via === 'plus' ? 'plus' : voice?.keyRef) : keys?.uses?.[use];
+  const selection = keys?.uses?.[use];
   const viaPlus = selection === 'plus';
-  const plus = isVoice ? voice?.plus : keys?.plus;
+  const plus = keys?.plus;
   const deferred = keys?.migration?.state === 'deferred';
-  const title = isVoice ? t('voice.settings.key.title') : t('apiKeys.computer.title');
-  const selectLabel = isVoice ? t('apiKeys.voice.selectLabel') : t('apiKeys.computer.selectLabel');
-  const pickerFocus = isVoice ? 'sel:voice' : 'sel:decider';
-  const registerFocus = isVoice ? 'regin' : 'regin:decider';
+  const title = t('apiKeys.computer.title');
+  const selectLabel = t('apiKeys.computer.selectLabel');
+  const pickerFocus = 'sel:decider';
+  const registerFocus = 'regin:decider';
 
   // The key picker, provider rows and registration form are shared with the other settings pages.
   useLayoutEffect(() => {
@@ -73,36 +70,33 @@ export function OpenRouterSettings({ source, t, keys, voice, refresh, onMessage 
     const group = document.createElement('div');
     group.className = 'rm-opts';
     group.setAttribute('role', 'radiogroup');
-    group.setAttribute('aria-label', isVoice ? title : selectLabel);
+    group.setAttribute('aria-label', selectLabel);
 
     async function change(run: () => Promise<unknown>, done: string, focusTarget = pickerFocus) {
       if (busy.current) return;
       busy.current = true;
       focus.current = focusTarget;
-      const report = onMessage ?? setMessage;
-      try { await run(); report(done); }
+      try { await run(); setMessage(done); }
       catch (error) {
         const args = { error: String((error as Error).message) };
-        report(isVoice ? t('voice.settings.failed', args) : t('settings.computer.saveFailed', args));
+        setMessage(t('settings.computer.saveFailed', args));
       }
       finally { await refresh(); busy.current = false; }
     }
     const choose = (id: string | null) => {
-      const done = isVoice ? (id ? t('apiKeys.voice.chosen') : t('apiKeys.voice.unchosen'))
-        : id === 'plus' ? t('apiKeys.computer.plusChosen') : id ? t('apiKeys.computer.chosen') : t('apiKeys.computer.unchosen');
-      return change(() => source.choose(use, id), done, id === 'plus' ? 'plus' : id === null && !isVoice ? 'row:none' : pickerFocus);
+      const done = id === 'plus' ? t('apiKeys.computer.plusChosen') : id ? t('apiKeys.computer.chosen') : t('apiKeys.computer.unchosen');
+      return change(() => source.choose(use, id), done, id === 'plus' ? 'plus' : id === null ? 'row:none' : pickerFocus);
     };
     if (plus && plusRowVisible(plus)) {
       const { row, selectable } = plusKeyRow({ info: plus, checked: viaPlus, onChoose: () => void choose('plus'),
         onLogin: () => { void source.loginPlus().catch(() => {}); } });
       group.append(row);
-      if (viaPlus && (plus.limitReached || (!isVoice && !selectable))) {
-        const text = isVoice ? t('voice.note.plusLimit')
-          : plus.limitReached && selectable ? t('apiKeys.computer.plusLimit') : t('apiKeys.computer.plusUnusable');
+      if (viaPlus && (plus.limitReached || !selectable)) {
+        const text = plus.limitReached && selectable ? t('apiKeys.computer.plusLimit') : t('apiKeys.computer.plusUnusable');
         const warning = el('p', 'rm-err', text);
         warning.setAttribute('role', 'alert');
         group.append(warning);
-        if (plus.profileUrl && (isVoice || plus.signedIn)) {
+        if (plus.profileUrl && plus.signedIn) {
           const actions = el('div', 'rm-acts');
           const manage = el('button', 'btn btn-quiet', t('settings.plus.manage')) as HTMLButtonElement;
           manage.type = 'button';
@@ -113,33 +107,33 @@ export function OpenRouterSettings({ source, t, keys, voice, refresh, onMessage 
       }
     }
     const sub = document.createElement('span');
-    if (selected && (!isVoice || voice?.via === 'key')) {
+    if (selected) {
       sub.append(statusLine(selected), ' · ', manageLink(source.openKeys));
     } else if (!selected) sub.append(t('apiKeys.delegation.selectKey'));
     const pickerOptions = {
       keys: entries, current: selected?.id ?? null, label: selectLabel, focusKey: pickerFocus,
-      provider: 'openrouter', noNone: !isVoice, choose,
-      noneLabel: isVoice && entries.length ? undefined : t('apiKeys.delegation.selectKey'),
+      provider: 'openrouter', noNone: true, choose,
+      noneLabel: t('apiKeys.delegation.selectKey'),
       register: () => { focus.current = registerFocus; setRegistering(true); },
     };
     const picker = keys && !deferred ? keySelect(pickerOptions) : null;
     picker?.element.addEventListener('click', (event: Event) => event.stopPropagation());
     picker?.element.addEventListener('keydown', (event: Event) => event.stopPropagation());
     group.append(keyRadioRow({
-      name: 'OpenRouter', checked: isVoice ? voice?.via === 'key' : Boolean(selected) && !deferred,
-      disabled: !picker, sub: deferred ? (isVoice && voice?.hasKey ? t('apiKeys.deferredInUse') : t('apiKeys.deferredShort')) : sub,
-      end: picker?.element, onChoose: picker?.open, focusKey: isVoice ? 'row:voice' : 'row:decider',
+      name: 'OpenRouter', checked: Boolean(selected) && !deferred,
+      disabled: !picker, sub: deferred ? t('apiKeys.deferredShort') : sub,
+      end: picker?.element, onChoose: picker?.open, focusKey: 'row:decider',
     }));
-    if (!isVoice) group.append(keyRadioRow({ name: t('apiKeys.computer.none'), sub: t('apiKeys.computer.noneSub'),
+    group.append(keyRadioRow({ name: t('apiKeys.computer.none'), sub: t('apiKeys.computer.noneSub'),
       checked: !viaPlus && !selected, disabled: !keys, onChoose: () => void choose(null), focusKey: 'row:none' }));
     box.append(group);
     const form = registering && keys && !deferred ? registerForm({
-      provider: 'openrouter', label: title, storage: keys.storage ?? voice?.storage, openPage: source.openKeys, focusKey: registerFocus,
+      provider: 'openrouter', label: title, storage: keys.storage, openPage: source.openKeys, focusKey: registerFocus,
       onSubmit: (key: string) => void change(async () => {
         await source.register(use, key);
         focus.current = pickerFocus;
         setRegistering(false);
-      }, isVoice ? t('apiKeys.voice.registered') : t('apiKeys.computer.registered')),
+      }, t('apiKeys.computer.registered')),
       onCancel: () => { focus.current = pickerFocus; setRegistering(false); },
     }) : null;
     if (form) box.append(form);
@@ -153,11 +147,11 @@ export function OpenRouterSettings({ source, t, keys, voice, refresh, onMessage 
       group.remove();
       form?.remove();
     };
-  }, [source, keys, voice, t, registering, selection, viaPlus, plus, deferred, isVoice, use, title, selectLabel, pickerFocus, registerFocus, refresh, onMessage]);
+  }, [source, keys, t, registering, selection, viaPlus, plus, deferred, use, title, selectLabel, pickerFocus, registerFocus, refresh]);
 
-  return <section className="nf-section">{!isVoice && <h4>{title}</h4>}
+  return <section className="nf-section"><h4>{title}</h4>
     <div className="nf-card" ref={root} />
-    {(!isVoice || !deferred) && <p className="mp-note">{isVoice ? t('apiKeys.voice.note') : t('apiKeys.computer.note')}</p>}
-    {!isVoice && <p className="rm-state" role="status">{message}</p>}
+    <p className="mp-note">{t('apiKeys.computer.note')}</p>
+    <p className="rm-state" role="status">{message}</p>
   </section>;
 }

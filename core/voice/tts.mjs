@@ -1,81 +1,126 @@
-// 通話の読み上げ（TTS）。OpenRouter の POST /audio/speech に response_format: "pcm" を付けると、PCM（24kHz mono s16le）が返る（モデルによっては逐次）。
-// 出どころ: 運営者の別の製品の gateway/src/providers/tts/openrouter.ts を .mjs へ移した（検査・奇数バイトの持ち越し・先頭の無音を詰める・アイドルの中断）。docs/specs/web.md「読み上げ」。
-//
-// レートは先に決める（既定 24000。クライアントが再生のレートに使う）。応答のヘッダが違うレート・PCM でない形式（mp3 など）を示したら、1 バイトも流さずに失敗させる
-// （違うレートで鳴らすと声の高さと速さが変わったまま最後まで流れる）。最初のバイトは 0.25〜0.45 秒（Aura-2・Grok・Qwen の実測）。
-// 既定の Qwen3 TTS（qwen/qwen3-tts-1.7b）は Plus 経由で最初のバイトまで約 1.3 秒・7.8 秒の音声が 1.4 秒でそろう（2026-12-02 の本番の 1 回の実測）。
-import { postOpenRouter, VoiceHttpError } from './openrouter.mjs';
-import { createEvenChunker, createLeadingSilenceTrimmer } from './pcm.mjs';
+// ホストごとにモデルを 1 つ共有する。初期化・推論ともに sherpa-onnx の非同期 API を使う。
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { VoiceHttpError } from './openrouter.mjs';
+import { createLeadingSilenceTrimmer } from './pcm.mjs';
+import { ensureModelFiles } from './model-download.mjs';
+import { TTS_FILES } from './tts-model.mjs';
+import { DEFAULTS, TTS_VOICES } from './settings.mjs';
 
 export const TTS_SAMPLE_RATE = 24000;
-const HEADERS_TIMEOUT_MS = 6000;   // 最初の音を待つ上限。既定の Qwen3 TTS は Plus 経由で約 1.3 秒
-const IDLE_TIMEOUT_MS = 10000;     // 流れている途中で次のチャンクがこれだけ来なければ止める
 
-/** content-type が PCM でない・レートが違うなら理由の文を返す。問題なければ null（ヘッダが無いときは通す） */
-export function rejectContentType(contentType, sampleRate) {
-  if (!contentType) return null;
-  const type = contentType.toLowerCase();
-  if (type.startsWith('audio/mpeg') || type.startsWith('audio/mp3') || type.startsWith('audio/ogg') || type.startsWith('audio/wav') || type.startsWith('audio/x-wav')
-    || type.startsWith('audio/webm') || type.startsWith('audio/aac') || type.startsWith('audio/flac')) return `not pcm: ${type}`;
-  const rate = /rate=(\d+)/.exec(type)?.[1];
-  if (rate && Number(rate) !== sampleRate) return `sample rate ${rate} != ${sampleRate}`;
-  return null;
+export function createLocalTts({ dir, fetch, log }) {
+  const root = path.join(dir, 'supertonic-3-int8');
+  const file = name => path.join(root, name);
+  const listeners = new Set();
+  let loading, progress, queue = Promise.resolve();
+
+  async function load() {
+    try {
+      const { OfflineTts } = createRequire(import.meta.url)('sherpa-onnx-node');
+      await ensureModelFiles({ dir: root, files: TTS_FILES, fetch, log, onProgress: ({ percent }) => {
+        progress = { status: 'downloading', percent };
+        for (const notify of listeners) notify(progress);
+      } });
+      return await OfflineTts.createAsync({ model: {
+        numThreads: 2, provider: 'cpu',
+        supertonic: {
+          durationPredictor: file('duration_predictor.int8.onnx'), textEncoder: file('text_encoder.int8.onnx'),
+          vectorEstimator: file('vector_estimator.int8.onnx'), vocoder: file('vocoder.int8.onnx'),
+          ttsJson: file('tts.json'), unicodeIndexer: file('unicode_indexer.bin'), voiceStyle: file('voice.bin'),
+        },
+      } });
+    } finally {
+      if (progress) for (const notify of listeners) notify({ status: 'idle' });
+      progress = null;
+    }
+  }
+
+  return async function generate(request, signal, notify) {
+    const listener = event => notify(event);
+    listeners.add(listener);
+    try {
+      if (progress) notify(progress);
+      loading ??= load().catch(error => { loading = null; throw error; });
+      const engine = await loading;
+      // 同じモデルへの同時実行を避ける。割り込まれた文は順番が来ても合成しない。
+      const job = queue.then(() => {
+        signal.throwIfAborted();
+        return engine.generateAsync({ ...request, onProgress: () => !signal.aborted });
+      });
+      queue = job.catch(() => {});
+      return job;
+    } finally { listeners.delete(listener); }
+  };
 }
 
-/**
- * @param {{ config: { baseUrl: string, apiKey: string, fetch?: typeof fetch }, model: string, voice: string, sampleRate?: number, now?: () => number, log?: Function }} o
- */
-export function createTtsClient({ config, model, voice, sampleRate = TTS_SAMPLE_RATE, now = Date.now, log = () => {} }) {
+// 44.1 kHz の各サンプルを出力区間に重なる長さで加重平均し、24 kHz モノラルの s16le にする。
+function pcmOf({ samples, sampleRate }, rate) {
+  if (sampleRate !== 44100 || !samples?.length) throw new VoiceHttpError('invalid audio', 'permanent');
+  const step = sampleRate / rate;
+  const pcm = Buffer.alloc(Math.floor(samples.length / step) * 2);
+  for (let i = 0; i < pcm.length / 2; i++) {
+    const end = (i + 1) * step;
+    let sum = 0;
+    for (let j = Math.floor(i * step); j < end; j++) {
+      sum += samples[j] * (Math.min(j + 1, end) - Math.max(j, i * step));
+    }
+    pcm.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(sum / step * 32768))), i * 2);
+  }
+  return pcm;
+}
+
+export function createTtsClient({ config, model = DEFAULTS.ttsModel, voice = DEFAULTS.ttsVoice, language = 'ja',
+  onStatus = () => {}, sampleRate = TTS_SAMPLE_RATE, now = Date.now, log = () => {} }) {
+  const sid = TTS_VOICES.indexOf(voice);
   return {
     sampleRate,
-    /**
-     * 1 文を合成して、届いた順に onChunk（偶数バイトの PCM）へ渡す。
-     * @returns {Promise<{ firstChunkMs: number|null, tookMs: number, audioMs: number, bytes: number, chars: number }>}
-     * @throws {VoiceHttpError} 1 バイトも流す前の失敗は kind が transient / permanent / timeout。途中で切れたら partial: true
-     */
     async synthesize(text, { signal, onChunk }) {
       const startedAt = now();
-      const idle = new AbortController();
-      let idleTimer = null;
-      const armIdle = () => { clearTimeout(idleTimer); idleTimer = setTimeout(() => idle.abort(), IDLE_TIMEOUT_MS); idleTimer.unref?.(); };
-      const joined = signal ? AbortSignal.any([signal, idle.signal]) : idle.signal;
-      let bytes = 0, firstChunkMs = null;
+      let bytes = 0, firstChunkMs = null, timer, abort;
+      const controller = new AbortController();
+      const joined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
       try {
-        const { response, retried } = await postOpenRouter(config, '/audio/speech', { model, input: text, voice, response_format: 'pcm' }, { headersTimeoutMs: HEADERS_TIMEOUT_MS, signal: joined });
-        const rejected = rejectContentType(response.headers.get('content-type'), sampleRate);
-        if (rejected) { await response.body?.cancel().catch(() => {}); throw new VoiceHttpError(rejected, 'permanent'); }
-        if (!response.body) throw new VoiceHttpError('no body', 'permanent');
-        const reader = response.body.getReader();
-        const even = createEvenChunker();
+        joined.throwIfAborted();
+        if (sid < 0 || !config?.generate) throw new VoiceHttpError('invalid local TTS configuration', 'permanent');
+        const stopped = new Promise((_, reject) => {
+          abort = () => reject(joined.reason);
+          joined.addEventListener('abort', abort, { once: true });
+        });
+        // 初回のダウンロードは model-download の停滞時間で判定する。
+        const arm = () => { timer = setTimeout(() => controller.abort(), 30000); timer.unref?.(); };
+        arm();
+        const request = { text, generationConfig: { sid, numSteps: 8, extra: { lang: language } } };
+        const audio = await Promise.race([stopped, config.generate(request, joined, event => {
+          clearTimeout(timer);
+          if (!joined.aborted) {
+            if (event.status !== 'downloading') arm();
+            onStatus(event);
+          } else if (event.status === 'idle') onStatus(event);
+        })]);
+        joined.throwIfAborted();
         const trimmer = createLeadingSilenceTrimmer(sampleRate);
-        armIdle();
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          armIdle();
-          if (!value || value.length === 0) continue;
-          const chunk = even(value);
-          if (chunk.length === 0) continue;
-          const audio = trimmer.push(chunk);
-          if (audio.length === 0) continue;
+        const emit = chunk => {
+          if (!chunk.length) return;
           firstChunkMs ??= now() - startedAt;
-          bytes += audio.length;
-          onChunk(audio);
-        }
-        const tail = trimmer.finish();
-        if (tail.length > 0) { firstChunkMs ??= now() - startedAt; bytes += tail.length; onChunk(tail); }
-        if (bytes === 0) throw new VoiceHttpError('no audio returned', 'permanent');
-        const result = { firstChunkMs, tookMs: now() - startedAt, audioMs: Math.round((bytes / 2 / sampleRate) * 1000), bytes, chars: text.length };
-        log('voice.tts.request', { model, chars: text.length, firstChunkMs, tookMs: result.tookMs, audioMs: result.audioMs, trimmedLeadMs: trimmer.trimmedMs(), retried });
+          bytes += chunk.length;
+          onChunk(chunk);
+          joined.throwIfAborted();
+        };
+        emit(trimmer.push(pcmOf(audio, sampleRate)));
+        emit(trimmer.finish());
+        if (!bytes) throw new VoiceHttpError('no audio returned', 'permanent');
+        const result = { firstChunkMs, tookMs: now() - startedAt, audioMs: Math.round(bytes * 500 / sampleRate), bytes, chars: text.length };
+        log('voice.tts.request', { model, chars: text.length, firstChunkMs, tookMs: result.tookMs, audioMs: result.audioMs, trimmedLeadMs: trimmer.trimmedMs(), retried: false });
         return result;
       } catch (cause) {
-        if (cause instanceof VoiceHttpError) { if (bytes > 0) cause.partial = true; throw cause; }
-        const aborted = signal?.aborted;
-        const error = new VoiceHttpError(aborted ? 'aborted' : 'synthesis interrupted', 'transient', { cause });
-        if (bytes > 0) error.partial = true;
+        const error = cause instanceof VoiceHttpError ? cause : new VoiceHttpError(signal?.aborted ? 'aborted' : 'synthesis interrupted',
+          controller.signal.aborted ? 'timeout' : 'transient', { cause });
+        if (bytes) error.partial = true;
         throw error;
       } finally {
-        clearTimeout(idleTimer);
+        clearTimeout(timer);
+        if (abort) joined.removeEventListener('abort', abort);
       }
     },
   };
