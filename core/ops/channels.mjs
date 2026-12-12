@@ -206,6 +206,7 @@ async function peoplePatch(ctx, channelId, uids) {
     const stranger = added.find((uid) => !roster.has(uid));
     if (stranger) throw new OpError('CHANNEL_PEOPLE_NOT_IN_ORG', agentT(ctx.locale, 'ops.errors.CHANNEL_PEOPLE_NOT_IN_ORG', { id: stranger }));
   }
+  if (ctx.principal?.by === 'agent') return mergePeople([], added, { by: me, at: Date.now(), ownerUid });
   const others = removed.filter((uid) => uid !== me);
   if (others.length && !canRemovePeople(channel, { uid: me, ownerUid, role })) {
     throw new OpError('CHANNEL_PEOPLE_REMOVE_DENIED', agentT(ctx.locale, 'ops.errors.CHANNEL_PEOPLE_REMOVE_DENIED', { id: channelId }));
@@ -572,7 +573,13 @@ export const channelOps = [
     }),
     output: z.unknown(),
     riskOf: async (ctx, args) => {
-      if (ctx.principal?.by !== 'agent' || (args.cwd === undefined && args.notify === undefined)) return 'write';
+      if (ctx.principal?.by !== 'agent') return 'write';
+      // 承認を待つ間に外れた人を招き直さないよう、この呼び出しの対象を追加分に絞る。
+      if (args.people) {
+        args.people = (await peoplePatch(ctx, args.channelId, args.people)).map(p => p.uid);
+        if (ctx.sharedHost && args.people.length) return 'guarded';
+      }
+      if (args.cwd === undefined && args.notify === undefined) return 'write';
       const channel = await run(ctx, () => ctx.channels.get({ channelId: args.channelId }));
       if (args.cwd && args.cwd !== (channel.cwd ?? null)) return 'guarded';   // 外す（null）・同じ値は広げないので write
       if (args.notify === false && channel.notify !== false) return 'guarded';   // 通知を止めると AI の完了・失敗が人に届かなくなる。入れる向き・同じ値は write
@@ -581,6 +588,7 @@ export const channelOps = [
     confirm: async (ctx, args) => {
       const channel = await run(ctx, () => ctx.channels.get({ channelId: args.channelId }));
       const rows = [];
+      if (args.people?.length) rows.push({ path: 'people', before: [], after: args.people });
       if (args.cwd !== undefined) rows.push({ path: 'cwd', before: channel.cwd ?? null, after: args.cwd || null });
       if (args.notify !== undefined) rows.push({ path: 'notify', before: channel.notify !== false, after: args.notify });
       return { before: channel.cwd ?? null, loosens: true, rows };
@@ -591,14 +599,6 @@ export const channelOps = [
       const author = await authorOf(ctx);
       if (args.people === undefined) return ctx.channels.update(args, author);
       const people = await peoplePatch(ctx, args.channelId, args.people);
-      // AI は人を足せるが、人を外す方向は人の画面に限る（外すと、その人はチャンネルを読めなくなる）
-      if (author.kind !== 'human') {
-        const before = new Set((await ctx.channels.get({ channelId: args.channelId })).people?.map((p) => p?.uid).filter(Boolean) ?? []);
-        const after = new Set(people.map((p) => p?.uid).filter(Boolean));
-        if ([...before].some((uid) => !after.has(uid))) {
-          throw new OpError('CHANNEL_PEOPLE_REMOVE_DENIED', agentT(ctx.locale, 'ops.errors.CHANNEL_PEOPLE_REMOVE_DENIED', { id: args.channelId }));
-        }
-      }
       return ctx.channels.update({ ...args, people }, author);
     }),
   }),

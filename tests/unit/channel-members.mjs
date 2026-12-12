@@ -180,11 +180,19 @@ export default async function (t) {
     t.ok('作った人は組織の人を足せる（足した人と時刻が残る）', added.ok && person?.addedBy === OWNER && typeof person.addedAt === 'number', JSON.stringify(added));
     const stranger = await run('channels.update', { channelId: cid, people: [MEMBER, 'u_outside'] }, on());
     t.ok('組織の名簿に居ない人は足せない', !stranger.ok && stranger.code === 'CHANNEL_PEOPLE_NOT_IN_ORG', JSON.stringify(stranger));
-    const asAgent = await registry.invoke({ by: 'agent', via: 'mcp', sessionId: 's1' }, 'channels.update', { channelId: cid, people: [MEMBER, OTHER] }, deps(on()));
-    t.ok('AI も人を足せる（同じ名簿・同じ権限の確かめを通る）', asAgent.ok && asAgent.result.people.some((p) => p.uid === OTHER), JSON.stringify(asAgent));
-    const agentRemoves = await registry.invoke({ by: 'agent', via: 'mcp', sessionId: 's1' }, 'channels.update', { channelId: cid, people: [MEMBER] }, deps(on()));
-    t.ok('AI は人を外せない（外す方向は人の画面だけ）', !agentRemoves.ok && agentRemoves.code === 'CHANNEL_PEOPLE_REMOVE_DENIED', JSON.stringify(agentRemoves));
-    const agentStranger = await registry.invoke({ by: 'agent', via: 'mcp', sessionId: 's1' }, 'channels.update', { channelId: cid, people: [MEMBER, OTHER, 'u_outside'] }, deps(on()));
+    const invite = (people, extra) => registry.invoke({ by: 'agent', via: 'mcp', sessionId: 's1' }, 'channels.update', { channelId: cid, people }, deps(on(extra)));
+    let card;
+    const pending = await invite([OTHER], { approve: async req => { card = req; return { pending: true, requestId: 'invite' }; } });
+    t.ok('閲覧者が増えるときだけ追加先を承認に出す', pending.pending && card.change.rows.some(r => r.path === 'people' && r.after.includes(OTHER)), JSON.stringify(pending));
+    const asAgent = await card?.proceed();
+    t.ok('追加分だけで招けて元の人も残る', asAgent?.ok && [MEMBER, OTHER].every(uid => asAgent.result.people.some(p => p.uid === uid)), JSON.stringify(asAgent));
+    const repeated = await invite([MEMBER]);
+    t.ok('既にいる人の指定は承認不要でほかの人も残る', repeated.ok && repeated.result.people.some(p => p.uid === OTHER), JSON.stringify(repeated));
+    for (const [locale, word] of [['ja', '追加'], ['en', 'add']]) {
+      const update = registry.describe({ by: 'agent', via: 'mcp' }, locale).find(op => op.id === 'channels.update');
+      t.ok(locale + ' の一覧で追加と説明する', update.input.properties.people.description.includes(word));
+    }
+    const agentStranger = await invite(['u_outside']);
     t.ok('AI も組織の名簿に居ない人は足せない', !agentStranger.ok && agentStranger.code === 'CHANNEL_PEOPLE_NOT_IN_ORG', JSON.stringify(agentStranger));
     await run('channels.update', { channelId: cid, people: [MEMBER] }, on());
 
