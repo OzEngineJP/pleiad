@@ -1254,7 +1254,9 @@ export function createRemoteHost({
       for (const [id, key] of notifyKeys) {
         const d = deviceCache.get(id);
         if (!d || !isMobile(d) || !d.notify?.settings || needsReapproval(d)) continue;
-        out.push({ id, platform: d.platform, key, settings: d.notify.settings, muted: d.notify.muted === true });
+        // 自前の中継はローカル所有者。Plus は登録本人だけ（未確定なら照合不可）。
+        const pairedUid = !linkFor(d).provider?.owns(d) ? undefined : d.via === 'plus' ? d.plusUid || undefined : null;
+        out.push({ id, platform: d.platform, pairedUid, key, settings: d.notify.settings, muted: d.notify.muted === true });
       }
       return out;
     },

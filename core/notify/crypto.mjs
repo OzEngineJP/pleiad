@@ -20,7 +20,7 @@ export const KEY_BYTES = 32;
 const AAD_PREFIX = 'pleiad-notify/1\n';
 
 /** 通知の種類。device は新しい端末が PC の画面の承認を待っている。cancel は出ている通知を消す（取り消しも同じ線で送る）。 */
-export const KINDS = Object.freeze(['approval', 'question', 'device', 'failed', 'done', 'scheduleMissed', 'cancel']);
+export const KINDS = Object.freeze(['approval', 'question', 'device', 'failed', 'done', 'scheduleMissed', 'cancel', 'callRing', 'callClose']);
 /** cancel の対象: approval = 承認・質問が決着した（id 指定可）、seen = 完了・失敗をどこかで見た、device = 端末の追加の申し込みが決着した（id）。 */
 export const CANCELS = Object.freeze(['approval', 'seen', 'device']);
 
@@ -47,6 +47,15 @@ export function normalizeNotice(notice) {
     session: String(notice.session ?? '').slice(0, 80),
     title: clip(notice.title, TITLE_MAX),
   };
+  if (notice.kind === 'callRing' || notice.kind === 'callClose') {
+    out.ringId = notice.ringId;
+    if (notice.kind === 'callRing') {
+      out.callId = notice.callId;
+      out.fromName = clip(notice.fromName, TITLE_MAX);
+      out.expiresAt = notice.expiresAt;
+    }
+    return out;
+  }
   if (notice.id) out.id = String(notice.id).slice(0, 80);
   if (notice.kind === 'cancel') {
     if (!CANCELS.includes(notice.cancel)) throw new Error('cancel');
@@ -59,9 +68,10 @@ function pack(notice) {
   let n = normalizeNotice(notice);
   let json = Buffer.from(JSON.stringify(n), 'utf8');
   // 長い会話名・ホスト名は、収まるまで詰める（大きさは固定長）
-  while (json.length > PLAIN_BYTES - 2 && (n.title.length > 0 || n.host.length > 0)) {
+  while (json.length > PLAIN_BYTES - 2 && (n.title || n.host || n.fromName)) {
     if (n.title.length) n = { ...n, title: [...n.title].slice(0, Math.max(0, [...n.title].length - 8)).join('') };
-    else n = { ...n, host: [...n.host].slice(0, Math.max(0, [...n.host].length - 8)).join('') };
+    else if (n.host) n = { ...n, host: [...n.host].slice(0, -8).join('') };
+    else n = { ...n, fromName: [...n.fromName].slice(0, -8).join('') };
     json = Buffer.from(JSON.stringify(n), 'utf8');
   }
   if (json.length > PLAIN_BYTES - 2) throw new Error('too long');

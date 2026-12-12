@@ -17,7 +17,9 @@ package dev.pleiad.app.remote
 //   - a device waiting on the host's approval window is its own "needs attention" notification (no conversation, no
 //     buttons: it is allowed on the host's screen), removed when the host settles the request
 
-class NotifyPlanner {
+class NotifyPlanner(private val now: () -> Long = System::currentTimeMillis) {
+    // A close can arrive before its ring or behind unrelated notifications.
+    private val calls = mutableMapOf<String, Long>()
     private class Slot(var kind: String, var title: String, var host: String, var at: Long, val ids: MutableSet<String> = LinkedHashSet()) {
         /** Its own notification was posted (completions keep it even while a bundle sits on top). */
         var shown = false
@@ -35,6 +37,8 @@ class NotifyPlanner {
 
     companion object {
         const val MAX_SLOTS = 100
+        const val RING_MS = 30_000L
+        fun callKey(host: String, ring: String) = "call:${host.length}:$host$ring"
         fun slotKey(hostId: String, session: String) = "$hostId|$session"
         fun bundleKey(hostId: String) = "$hostId|bundle"
         fun deviceKey(hostId: String, id: String) = "$hostId|device:$id"
@@ -43,6 +47,19 @@ class NotifyPlanner {
 
     @Synchronized
     fun onNotice(n: PushNotice, s: NotifySettings): List<NotifyAction> {
+        if (n.kind == NoticeKind.CALL_RING || n.kind == NoticeKind.CALL_CLOSE) {
+            val ring = n.ringId ?: return emptyList()
+            val key = callKey(n.hostId, ring)
+            val t = now()
+            calls.entries.removeAll { it.value <= t }
+            if (n.kind == NoticeKind.CALL_CLOSE) {
+                calls[key] = t + RING_MS
+                return listOf(NotifyAction.Close(key))
+            }
+            if (!s.enabled || key in calls || n.expiresAt <= t || n.expiresAt > t + RING_MS) return emptyList()
+            calls[key] = n.expiresAt
+            return listOf(NotifyAction.Ring(key, n.hostId, ring, n.fromName, n.expiresAt))
+        }
         val h = hosts.getOrPut(n.hostId) { HostState() }
         if (n.seq <= h.lastSeq) return emptyList()
         h.lastSeq = n.seq

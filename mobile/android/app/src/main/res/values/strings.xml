@@ -74,4 +74,8 @@
     <string name="plus_host_logout_confirm">Sign out of Plus from this host\'s screen?</string>
     <string name="plus_host_billing_confirm">Make a Plus billing change from this host\'s screen?</string>
     <string name="plus_host_open_billing_confirm">Open Plus billing from this host\'s screen?</string>
+    <string name="call_channel">Incoming calls</string>
+    <string name="call_label">Call</string>
+    <string name="call_accept">Join</string>
+    <string name="call_decline">Decline</string>
 </resources>

@@ -3,11 +3,13 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
+
 import { sealNotice, openNotice, normalizeNotice, parseNotifyKey, generateNotifyKey, BLOB_BYTES, PLAIN_BYTES } from '../../core/notify/crypto.mjs';
 import { decideSend, relayReachable, normalizeDeviceSettings, normalizePcSettings, isViewed, ttlFor, SHORT_TURN_MS, STALE_DONE_MS, PRESENCE_TTL_MS, DEFAULT_DEVICE_SETTINGS } from '../../core/notify/policy.mjs';
 import { createPresence } from '../../core/notify/presence.mjs';
 import { createPushNotifier } from '../../core/notify/notifier.mjs';
+import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
+import { bindAndroidCalls } from '../../web/call/android.mjs';
 import { createNotifySettings } from '../../core/notify/settings.mjs';
 import { createCompletionNotices } from '../../core/completion-notices.mjs';
 
@@ -282,5 +284,55 @@ export default async function (t) {
     await fs.writeFile(path.join(dir, 'notify.json'), '{ broken');
     t.ok('壊れたファイルは既定に戻る', JSON.stringify(await createNotifySettings({ dataDir: dir, prefs: async () => ({}), save: async () => ({}) }).pc()) === ALL_ON);
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
-  void crypto;
+  const pending = fixtures.responses['call.pending'];
+  const [ring] = pending.rings;
+  const { ringId, callId, expiresAt } = ring;
+  const delivery = { recipientUid: 'alice', workspaceId: 'w', signal: 'ring', payload: ring };
+  const fake = createCallFakes({ deliver: notifier.deliver });
+  targets[0].pairedUid = 'alice';
+  targets[1].pairedUid = null;
+  nowMs = expiresAt - 500;
+  sent.length = 0;
+  fake.deliver(delivery);
+  const call = sent[0]?.notice;
+  t.ok('着信を本人の端末だけに暗号化し、会話や宛先は含めず残り時間だけ届ける',
+    sent.length === 1 && sent[0].id === 'dPhone' && sent[0].ttl === 500 && call?.kind === 'callRing'
+    && call.ringId === ringId && call.callId === callId && call.fromName === ring.from.name && call.expiresAt === expiresAt
+    && !('label' in call || 'room' in call || 'recipientUid' in call));
+  sent.length = 0;
+  fake.deliver({ ...delivery, recipientUid: 'bob' });
+  targets[1].pairedUid = undefined;
+  fake.deliver({ ...delivery, recipientUid: null });
+  nowMs = expiresAt;
+  fake.deliver(delivery);
+  t.ok('他人宛てと期限切れを所有者にも送らない', sent.length === 0);
+  fake.deliver({ ...delivery, signal: 'ringClosed', payload: { ringId, callId, result: 'accepted' } });
+  t.ok('終了は本人だけに届け、理由を送らない', sent.length === 1 && sent[0].id === 'dPhone'
+    && sent[0].notice?.kind === 'callClose' && sent[0].notice.ringId === ringId && !('result' in sent[0].notice));
+
+  let tap = {};
+  let receive;
+  let reply = pending;
+  const host = {
+    plyRemote: { hostId: HOST, notify: { takeCall: async () => tap } },
+    addEventListener(_, fn) { receive = fn; }, removeEventListener() {},
+  };
+  const requests = [];
+  const unbind = bindAndroidCalls({ host, dispatch: fake.dispatch, onError: err => { throw err; },
+    hostConnection: id => ({ request(op, args) { requests.push([id, op, args.version]); return reply; } }) });
+  tap = { hostId: 'other', ringId, action: 'accept' };
+  await receive();
+  t.ok('受信と別ホストの操作は応答にならない', !requests.length && !fake.calls.length);
+  tap = { hostId: HOST, ringId, action: 'accept' };
+  await receive();
+  tap.action = 'decline';
+  await receive();
+  reply = { ...pending, rings: [] };
+  await receive();
+  reply = { ...pending, serverNow: expiresAt };
+  await receive();
+  unbind();
+  t.ok('毎回本人の未応答一覧を確認し、終了済み・期限切れには応答しない', requests.length === 4
+    && requests.every(([id, op, version]) => id === HOST && op === 'call.pending' && version === 2)
+    && fake.calls.map(c => c.args.action).join() === 'accept,decline');
 }
