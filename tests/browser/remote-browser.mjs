@@ -46,6 +46,7 @@ const send = (res, body, type = 'text/html', headers = {}) =>
   res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store', ...headers }).end(body);
 const modules = new Map();
 let shellOrigin;
+let deliveryStopped = false;
 const claimsOf = ticket => JSON.parse(Buffer.from(ticket.split('.')[1], 'base64url'));
 
 async function listen(handler, hostname = '127.0.0.1') {
@@ -198,6 +199,12 @@ try {
     await pc.runTurn({ sessionId, prompt: 'echo:hello-' + name }, { ms: 20_000 });
     const loader = await listen((req, res) => {
       const { pathname } = new URL(req.url, 'http://localhost');
+      if (deliveryStopped && name === 'desk' && pathname === '/_pleiad-remote/browser-service-worker.mjs') {
+        return send(res, `
+          self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
+          self.addEventListener('activate', event => event.waitUntil(self.registration.unregister()));
+        `, 'text/javascript', { 'service-worker-allowed': '/' });
+      }
       if (pathname === LOADER_PATH) return send(res, '<!doctype html><style>html,body{margin:0;height:100%}</style><p id="status"></p><iframe id="view" style="width:98%;height:90%"></iframe><script type="module" src="/_pleiad-remote/loader.mjs"></script>');
       if (pathname === '/_pleiad-remote/loader.mjs') return send(res,
         `import { startHostLoader } from './browser-loader.mjs';
@@ -567,6 +574,14 @@ startHostLoader({
       }
       scenarios.push('download link on each host');
 
+      {
+        const loader = page.frameLocator('#desk').locator('html');
+        deliveryStopped = true;
+        await loader.evaluate(async () => { await (await navigator.serviceWorker.ready).update(); });
+        await until(() => loader.evaluate(async () => !(await navigator.serviceWorker.getRegistration())), 'worker unregistered');
+        deliveryStopped = false;
+      }
+
       await page.evaluate(value => {
         window.unmount('desk');
         window.mount(value);
@@ -580,6 +595,13 @@ startHostLoader({
         const content = await organization.locator('body').innerText({ timeout: 2_000 }).catch(() => '');
         throw new Error(`Organization host view did not load. Loader: ${status}. Frame: ${content.slice(0, 240)}`, { cause: error });
       });
+      const registration = await page.frameLocator('#desk-org').locator('html').evaluate(async () => {
+        const { scope, updateViaCache, active } = await navigator.serviceWorker.getRegistration();
+        return { scope, updateViaCache, script: active.scriptURL };
+      });
+      assert.deepEqual(registration, { scope: desk.hostOrigin + '/', updateViaCache: 'none',
+        script: desk.hostOrigin + '/_pleiad-remote/browser-service-worker.mjs' });
+      scenarios.push('normal connection registers the worker again after delivery resumes');
       const execute = (frame, commands, initialSnapshot = false) => frame.locator('html').evaluate(async (_, { commands, initialSnapshot }) => {
         const { createHostSocket } = await import('/remote/browser-view.mjs');
         const app = createHostSocket(new URL('/ws', location.href));
