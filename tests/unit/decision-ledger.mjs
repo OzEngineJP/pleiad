@@ -353,6 +353,9 @@ export default function (t) {
     }
     t.ok('問い合わせの後に節を足せない', check(ja, en.replace('</main>', '<h2>Extra</h2></main>')).includes('最後の h2'));
     t.ok('表示が変わらなければ版はそのまま', !check(ja.replace('</main>', '<!-- edit --></main>'), en, original));
+    const previousJa = '<main><p class="legal-meta">制定日は 2026 年 10 月 6 日、前回の改定日は 2026 年 11 月 13 日です。<br>第 2.0 版の改定日・適用日は 2026 年 12 月 11 日です。</p><h2>運営者と問い合わせ</h2></main>';
+    const previousEn = '<main><p class="legal-meta">The policy was established on October 6, 2026 and last revised on November 13, 2026.<br>Version 2.0 was revised and takes effect on December 11, 2026.</p><h2>Operator and contact</h2></main>';
+    t.ok('前の版の「前回の改定日」を読み飛ばして比較できる', !check(ja, en, file => file === pages.ja ? previousJa : previousEn));
     const changed = add(ja, '追記');
     const nextJa = changed.replace('2.1 版', '2.2 版');
     const nextEn = en.replace('Version 2.1', 'Version 2.2');
