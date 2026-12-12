@@ -111,8 +111,8 @@ export function createPagesArea(options: PagesAreaOptions): {
     }, [stale, version]);
     return stale ? [] : path;
   }
-  // A read-only workspace (the Plus browser reader) cannot delete, and neither can one the person only works inside (a guest).
-  const remove = (store: PagesStore, navigate: (path: string[]) => void, structure: boolean) => (client.readOnly && !personalAccess()?.readOnly) || !structure ? undefined : (id: string) => {
+  // Only the tree offers confirmed cleanup during personal billing grace.
+  const remove = (store: PagesStore, navigate: (path: string[]) => void, structure: boolean) => !structure ? undefined : (id: string) => {
     void deleteWithUndo({ store, id, getPath: () => route.path, open: navigate, notify: options.notify });
   };
   function usePages() {
@@ -147,6 +147,7 @@ export function createPagesArea(options: PagesAreaOptions): {
     const [share, setShare] = useState<{ version: number; page: Page }>();
     return <><PageTree key={version}
       onShare={capabilities.sharing ? page => setShare({ version, page }) : undefined} store={store} path={shown} open={next => { navigate(next); closeList(); }}
+      personalCleanup={Boolean(client.readOnly && personalAccess()?.readOnly)}
       onDelete={remove(store, navigate, structure)} entrance={options.plusEntrance} />
       {share?.version === version && capabilities.sharing && <ShareDialog page={share.page} client={plusClient} openPolicy={options.openPolicy} onClose={() => setShare(undefined)} />}</>;
   }
@@ -159,7 +160,7 @@ export function createPagesArea(options: PagesAreaOptions): {
     // What the page on screen can do is what the place it is kept in can do. With no page open, the person can add one where any place allows it
     const capabilities = usePagesCapabilities(store.clientOf(id ?? ''), !store.client.places || Boolean(id) || plusStatus === undefined || plusStatus === 'ready');
     const structure = structureAllowed(capabilities) || (!id && Boolean(pc));
-    const onDelete = remove(store, navigate, structure);
+    const onDelete = client.readOnly ? undefined : remove(store, navigate, structure);
     const choice = usePlaceChoice(store);
     // A row's page carries no heading menu of its own, but a database inside it still deletes its rows.
     const renderRowPage: RowPage = ({ pageId }) => <Document key={pageId} id={pageId}

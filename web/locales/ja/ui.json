@@ -6076,6 +6076,7 @@
       "restore": "元に戻す",
       "restored": "「{{page}}」を元に戻しました",
       "deleteFailed": "ページを削除できませんでした",
+      "confirmPermanentDelete": "このページを削除しますか。元に戻せません",
       "restoreFailed": "ページを元に戻せませんでした",
       "readOnly": "この組織は削除予定のため、読み取り専用です。変更は保存できません",
       "scheduledNote": "この組織は{{date}}に削除される予定のため、読み取り専用です"

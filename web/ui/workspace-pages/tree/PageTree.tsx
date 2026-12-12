@@ -1,4 +1,5 @@
 import { fmt, t } from '../../../i18n.mjs';
+import { ConfirmDialog } from '../../patterns/ConfirmDialog';
 import { Button, Input } from '../../components/Controls';
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent } from 'react';
 import { useStore } from 'zustand';
@@ -60,7 +61,8 @@ function SharedPages({ switcher, unavailable = false }: { switcher: WorkspaceSwi
   </section>;
 }
 
-export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
+export function PageTree({ store, path, open, onDelete, personalCleanup = false, onShare, entrance }: {
+  personalCleanup?: boolean;
   store: PagesStore; path: readonly string[]; open: (path: string[]) => void; onDelete?: (id: string) => void; onShare?: (page: Page) => void;
   entrance?: PlusEntrance;
 }) {
@@ -97,6 +99,9 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
   const [createMenu, setCreateMenu] = useState(false);
   const newPageButton = useRef<HTMLButtonElement>(null);
   const choice = usePlaceChoice(store);
+  const [pendingDelete, setPendingDelete] = useState<Page>();
+  const canDelete = (page: Page) => onDelete && structureOf(page.place) &&
+    (!readOnly || (personalCleanup && page.place !== 'pc'));
   const canShare = (page: Page) => Boolean(onShare && !readOnly && !scheduled && page.place !== 'pc' && (page.access ?? 0) >= 1);
   const [menu, setMenu] = useState<(PageMenuState & { id: string; page: Page }) | null>(null);
   const [moving, setMoving] = useState<{ pages: Page[]; to: Place } | null>(null);
@@ -233,7 +238,7 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
         onFocus={event => { if (event.target === event.currentTarget) setFocus(page.id); }}
         onKeyDown={event => keys(event, page, children)}
         onContextMenu={event => {
-          if ((!onDelete || !structureOf(page.place)) && !canShare(page) && !moveToOf(page)) return;
+          if (!canDelete(page) && !canShare(page) && !moveToOf(page)) return;
           event.preventDefault();
           event.stopPropagation();
           setMenu({ id: page.id, page, anchor: { x: event.clientX, y: event.clientY }, opener: nodes.current.get(page.id) ?? null });
@@ -258,7 +263,7 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
             <span className="wp-tree-glyph">{glyph}</span><span className="wp-tree-chevron"><Icon name={isOpen(page.id) ? 'down' : 'right'} /></span>
           </Button> : <span className="wp-tree-leaf">{glyph}</span>}
           <Button type="button" tabIndex={-1} className="wp-tree-open" onClick={() => open([page.id])}>{label}</Button>
-          {((onDelete && structureOf(page.place)) || canShare(page) || moveToOf(page)) && <Button type="button" className="wp-tree-more" aria-haspopup="menu" aria-expanded={menu?.id === page.id}
+          {(canDelete(page) || canShare(page) || moveToOf(page)) && <Button type="button" className="wp-tree-more" aria-haspopup="menu" aria-expanded={menu?.id === page.id}
             aria-label={t('workspacePages.pages.pageMore', { page: label })}
             onClick={event => setMenu({ id: page.id, page, anchor: below(event.currentTarget), opener: event.currentTarget })}><Icon name="more" /></Button>}
           {!locked && <Button type="button" className="wp-tree-add" aria-label={t('workspacePages.pages.addChild', { page: label })} onClick={() => add(page.id, false)}><Icon name="plus" /></Button>}
@@ -329,7 +334,17 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
       onShare={menuPage && canShare(menuPage) ? () => onShare?.(menuPage) : undefined}
       onMove={menuPage && moveToOf(menuPage) ? () => { setMoving({ pages: [menuPage], to: moveToOf(menuPage)! }); setMenu(null); } : undefined}
       moveLabel={menuPage && moveToOf(menuPage) ? t(moveToOf(menuPage) === 'pc' ? 'workspacePages.move.toPc' : 'workspacePages.move.toPlus') : undefined}
-      onDelete={onDelete && structureOf(menuPage?.place) ? () => onDelete(menu.id) : undefined} />}
+      onDelete={menuPage && canDelete(menuPage) ? () => {
+        if (readOnly) setPendingDelete(menuPage);
+        else onDelete?.(menuPage.id);
+      } : undefined} />}
+    {pendingDelete && readOnly && canDelete(pendingDelete) && <ConfirmDialog
+      title={t('workspacePages.pages.confirmPermanentDelete')} danger
+      confirmLabel={t('workspacePages.actions.delete')} onClose={() => setPendingDelete(undefined)}
+      onConfirm={() => {
+        setPendingDelete(undefined);
+        onDelete?.(pendingDelete.id);
+      }} />}
     {moving && <MoveDialog store={store} pages={moving.pages} to={moving.to} openPlan={entrance?.billing}
       onClose={() => setMoving(null)} onOpen={id => open([id])} />}
     {choice.dialog}
