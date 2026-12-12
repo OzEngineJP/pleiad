@@ -149,14 +149,14 @@ export default async function (t) {
 
   // ---- 通話の設定: 前の版の廃止した欄は、読むときに捨てるだけで、保存のときは残す（前の版へ戻したとき、その人の値が効くように）
   {
-    const legacy = { maxCallMinutes: 10, turnHoldMs: 2000, bargeIn: false, echoCancellation: false, sounds: 'all', ttsVoice: 'serena' };
+    const legacy = { maxCallMinutes: 10, turnHoldMs: 2000, bargeIn: false, echoCancellation: false, sounds: 'all', ttsVoice: 'F1' };
     const f = fake({ prefs: { voice: { ...legacy } } });
     const read = await registry.invoke(human, 'settings.get', { key: 'voice' }, f.deps);
-    t.ok('通話の設定: 前の版の欄は読むとき捨てる（返す値に出ない。声などの今ある欄は残る）', read.ok && !('maxCallMinutes' in read.result.value) && !('sounds' in read.result.value) && read.result.value.ttsVoice === 'serena', JSON.stringify(read));
+    t.ok('通話の設定: 前の版の欄は読むとき捨てる（返す値に出ない。声などの今ある欄は残る）', read.ok && !('maxCallMinutes' in read.result.value) && !('sounds' in read.result.value) && read.result.value.ttsVoice === 'F1', JSON.stringify(read));
     const r = await registry.invoke(human, 'settings.set', { key: 'voice', value: { language: 'en' } }, f.deps);
     t.ok('通話の設定: 1 回保存しても、前の版の欄は保存した値に残る（消さない）。返す値には出ない',
       r.ok && r.result.changed === true && !('maxCallMinutes' in r.result.value)
-      && Object.entries(legacy).every(([k, v]) => k === 'ttsVoice' || f.prefs.voice[k] === v) && f.prefs.voice.language === 'en' && f.prefs.voice.ttsVoice === 'serena', JSON.stringify(f.prefs.voice));
+      && Object.entries(legacy).every(([k, v]) => k === 'ttsVoice' || f.prefs.voice[k] === v) && f.prefs.voice.language === 'en' && f.prefs.voice.ttsVoice === 'F1', JSON.stringify(f.prefs.voice));
     const bad = await registry.invoke(human, 'settings.set', { key: 'voice', value: { maxCallMinutes: 5 } }, f.deps);
     t.ok('通話の設定: 前の版の欄を新しく書こうとするのは INVALID（保存済みの値は変わらない）', bad.code === 'INVALID' && f.prefs.voice.maxCallMinutes === 10);
   }
