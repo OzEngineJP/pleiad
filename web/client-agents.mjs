@@ -1,3 +1,4 @@
+import { personalNotice } from './plus-personal-access.mjs';
 import { setAgentBrands } from './agent-brands.mjs';
 import { preloadBrandMarks } from './brand-marks.mjs';
 import { vocabKey } from './composer-vocab.mjs';
@@ -26,6 +27,8 @@ export function createClientAgents({ sessions, currentId, getDefaultBackend, fet
    * Pleiad の外で作った Antigravity の会話（閲覧用。docs/specs/web.md）。続けられるなら null
    */
   function retiredHere() {
+    const notice = personalNotice();
+    if (notice) return notice;
     const session = sessions().find((x) => x.id === currentId());
     if (session?.deletedBot) return t('deletedBotReadOnly');
     if (session?.viewOnly) return t('session.origin.viewOnly', { agent: labelOf(session.backend) });

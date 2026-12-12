@@ -307,6 +307,7 @@ try {
         foldFit: root.querySelector('.ref-text')?.classList.contains('fold-fit') ?? false,
         expanded: root.querySelector('.ref-text')?.classList.contains('expanded') ?? false,
         foldButton: Boolean(foldBtn && foldBtn.w > 1 && foldBtn.h > 1),
+        restMaxHeight: restStyle?.maxHeight,
         restMask: restStyle?.maskImage ?? null,
         restWebkitMask: restStyle?.getPropertyValue('-webkit-mask-image') ?? null,
       };
@@ -333,7 +334,9 @@ try {
     await long.locator('.fold-btn').click();
     await waitUntil(async () => {
       const m = await measure(long);
-      return Number(m.thumb.opacity) === 0 && m.thumb.w < 1 && m.slots.every((x) => x.slot.h > 40 && Number(x.opacity) === 1 && x.loaded);
+      // 本文の高さ制限が外れてからスクロールする（画像のフェードと本文の開閉は別の動き）。
+      return m.expanded && m.restMaxHeight === 'none' && Number(m.thumb.opacity) === 0 && m.thumb.w < 1
+        && m.slots.every((x) => x.slot.h > 40 && Number(x.opacity) === 1 && x.loaded);
     }, '長いページを開くと、小さな画像が消え、本文の中の画像（2 枚）が読まれて出る', 8_000)
       .catch(async (error) => { throw new Error(`${error.message} ${JSON.stringify(await measure(long))}`); });
     await long.locator('.ref-inimg img').first().evaluate((n) => n.scrollIntoView({ block: 'center', inline: 'nearest' }));
@@ -350,12 +353,16 @@ try {
 
     // 開いた後・最初から開くときに、畳みの状態が往復しないことを 1 秒見る
     const steady = async (target, label) => {
+      // 目次が届いて本文が作り直されると、同じ状態に戻っても画像の開閉がやり直される。
+      const body = await target.locator('.ref-body').elementHandle();
       const states = [];
       for (let i = 0; i < 5; i += 1) {
         const m = await measure(target);
         states.push({ foldFit: m.foldFit, expanded: m.expanded, foldButton: m.foldButton });
         if (i < 4) await sleep(250);
       }
+      check(await body.evaluate((n) => n.isConnected), `${label}: 観測中に引用の本文が差し替わらない`);
+      await body.dispose();
       check(states.every((x) => x.foldFit === states[0].foldFit && x.expanded === states[0].expanded && x.foldButton === states[0].foldButton),
         `${label}: fold-fit・expanded・ボタンが往復しない`, states);
     };

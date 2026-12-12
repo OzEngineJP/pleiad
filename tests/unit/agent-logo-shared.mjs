@@ -81,8 +81,14 @@ export default async function (t) {
 
   // ---- 束（vite）: ロゴの表とシンボルは束ねず、client.mjs が読むものと同じ web/ のファイルを読む
   t.ok('agent-brands.mjs・brand-marks.mjs は束ねないモジュール', ['agent-brands.mjs', 'brand-marks.mjs'].every(f => SHARED_BROWSER_MODULES.includes(f)), SHARED_BROWSER_MODULES.join(','));
-  const vite = fs.readFileSync(path.join(ROOT, 'vite.config.mjs'), 'utf8');
-  t.ok('vite.config.mjs は SHARED_BROWSER_MODULES を外に出す一覧に使う', /new Set\(SHARED_BROWSER_MODULES\)/.test(vite));
+  const { default: configure } = await import('../../vite.config.mjs');
+  const config = configure({ mode: 'production', command: 'build' });
+  const importer = path.join(ROOT, 'web', 'ui', 'entry.tsx');
+  for (const file of ['agent-brands.mjs', 'brand-marks.mjs']) {
+    const resolved = config.plugins.find(plugin => plugin.name === 'pleiad-shared-browser-modules')
+      .resolveId('../' + file, importer);
+    t.ok(file + ' は画面と同じ外部モジュールを参照する', resolved?.external && resolved.id === '/' + file);
+  }
   let built = null;
   try { built = JSON.parse(fs.readFileSync(path.join(ROOT, 'web', 'generated', 'bundled-sources.json'), 'utf8')); } catch { /* 下の判定で落とす */ }
   t.ok('web/generated/bundled-sources.json がある（無ければ npm run build:web が先）', Array.isArray(built) && built.length > 0);

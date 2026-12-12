@@ -8,6 +8,7 @@ import { canRemovePeople, mergePeople } from '../../core/channels/types.mjs';
 import { createFixedScopeNarrow, createOpsNarrow } from '../../core/ops/workspace-scope.mjs';
 import { createNotificationSources } from '../../core/notification-sources.mjs';
 import { registry } from '../../core/ops/index.mjs';
+import { approvalChange } from '../../web/setting-change.mjs';
 import { mentionCandidates, personCandidates, personLookup, blockPeopleOf, peopleKey, PEOPLE_OFF, showsRequester, viewSides, whoIs } from '../../web/channels/channel-people.mjs';
 import { channelSettingsArgs, matchPeople, peopleChanged } from '../../web/channels/channel-settings-model.mjs';
 
@@ -180,11 +181,31 @@ export default async function (t) {
     t.ok('作った人は組織の人を足せる（足した人と時刻が残る）', added.ok && person?.addedBy === OWNER && typeof person.addedAt === 'number', JSON.stringify(added));
     const stranger = await run('channels.update', { channelId: cid, people: [MEMBER, 'u_outside'] }, on());
     t.ok('組織の名簿に居ない人は足せない', !stranger.ok && stranger.code === 'CHANNEL_PEOPLE_NOT_IN_ORG', JSON.stringify(stranger));
-    const asAgent = await registry.invoke({ by: 'agent', via: 'mcp', sessionId: 's1' }, 'channels.update', { channelId: cid, people: [MEMBER, OTHER] }, deps(on()));
-    t.ok('AI も人を足せる（同じ名簿・同じ権限の確かめを通る）', asAgent.ok && asAgent.result.people.some((p) => p.uid === OTHER), JSON.stringify(asAgent));
-    const agentRemoves = await registry.invoke({ by: 'agent', via: 'mcp', sessionId: 's1' }, 'channels.update', { channelId: cid, people: [MEMBER] }, deps(on()));
-    t.ok('AI は人を外せない（外す方向は人の画面だけ）', !agentRemoves.ok && agentRemoves.code === 'CHANNEL_PEOPLE_REMOVE_DENIED', JSON.stringify(agentRemoves));
-    const agentStranger = await registry.invoke({ by: 'agent', via: 'mcp', sessionId: 's1' }, 'channels.update', { channelId: cid, people: [MEMBER, OTHER, 'u_outside'] }, deps(on()));
+    const invite = (people, extra, channelId = cid) => registry.invoke({ by: 'agent', via: 'mcp', sessionId: 's1' }, 'channels.update', { channelId, people }, deps(on(extra)));
+    const cards = [];
+    const approve = async req => { cards.push(req); return { pending: true, requestId: 'invite-' + cards.length }; };
+    const pending = await invite([OTHER], { approve });
+    const card = cards[0];
+    const displayed = req => approvalChange(req.change)?.rows.find(r => r.path === 'people')?.after;
+    t.ok('招待する人の名前をカードに表示する', pending.pending && displayed(card) === ROSTER.find(p => p.uid === OTHER).name);
+    const another = await service.create({ name: 'another', workspaceId: 'w1' }, { kind: 'human' });
+    await invite([OTHER], { approve }, another.id);
+    await invite([ADMIN], { approve, directory: async () => [{ uid: ADMIN }] });
+    t.ok('名前がなければ uid を表示する', displayed(cards[2]) === ADMIN);
+    t.ok('同じチャンネルの招待は招待先が違っても同じ承認枠を使う', card.change.pendingKey === cards[2].change.pendingKey && card.change.pendingKey !== cards[1].change.pendingKey);
+    await service.update({ channelId: cid, cwd: tmp }, { kind: 'human' });
+    const asAgent = await card?.proceed();
+    t.ok('追加分だけで招けて元の人も残る', asAgent?.ok && [MEMBER, OTHER].every(uid => asAgent.result.people?.some(p => p.uid === uid)), JSON.stringify(asAgent));
+    t.ok('招待の承認待ちに作業フォルダーが変わっても聞き直さない', cards.length === 3);
+    const callsBefore = directoryCalls;
+    const repeated = await invite([MEMBER]);
+    t.ok('既存の人だけなら名簿は一度しか読まない', directoryCalls === callsBefore + 1);
+    t.ok('既にいる人の指定は承認不要でほかの人も残る', repeated.ok && repeated.result.people.some(p => p.uid === OTHER), JSON.stringify(repeated));
+    for (const [locale, word] of [['ja', '追加'], ['en', 'add']]) {
+      const update = registry.describe({ by: 'agent', via: 'mcp' }, locale).find(op => op.id === 'channels.update');
+      t.ok(locale + ' の一覧で追加と説明する', update.input.properties.people.description.includes(word));
+    }
+    const agentStranger = await invite(['u_outside']);
     t.ok('AI も組織の名簿に居ない人は足せない', !agentStranger.ok && agentStranger.code === 'CHANNEL_PEOPLE_NOT_IN_ORG', JSON.stringify(agentStranger));
     await run('channels.update', { channelId: cid, people: [MEMBER] }, on());
 
@@ -255,6 +276,8 @@ export default async function (t) {
     const guests = Array.from({ length: LIMITS.members }, (_, i) => ({ uid: `u_${i}`, addedBy: OWNER, addedAt: 1 }));
     const full = await service.update({ channelId: big.id, people: [{ uid: OWNER, addedBy: null, addedAt: 1 }, ...guests] }, { kind: 'human' });
     t.ok('人だけで 50 人（とオーナー）は入れられる', full.people.length === LIMITS.members + 1);
+    const over = await invite([OTHER], { approve }, big.id);
+    t.ok('満員のときは承認前に断る', over.code === 'INVALID' && cards.length === 3, JSON.stringify(over));
     const overByBot = await service.update({ channelId: big.id, members: ['b_one'] }, { kind: 'human' }).then(() => 'ok', (e) => e.code);
     t.ok('人が 50 人いれば bot は 1 体も足せない', overByBot === 'INVALID', String(overByBot));
     const half = await service.update({ channelId: big.id, people: guests.slice(0, 25) }, { kind: 'human' });

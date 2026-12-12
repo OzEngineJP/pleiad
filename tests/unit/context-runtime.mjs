@@ -1,3 +1,4 @@
+import { claudeServers } from '../lib/server-harness/claude.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -80,9 +81,14 @@ export default async function(t) {
     t.ok('Pleiad が渡した pleiad_agents・pleiad_context はネイティブ MCP と見なさない',unexpectedNativeMcp([{name:'host'},{name:'pleiad_agents'},{name:'pleiad_context'}],passed).length===0);
     t.ok('止められなかったネイティブ MCP は名前で見つける',JSON.stringify(unexpectedNativeMcp([{name:'host'},{name:'pleiad_agents'},{name:'github'}],passed))==='["github"]');
     t.ok('渡していない名前はネイティブとして見つける（pleiad_agents を渡さないターン）',JSON.stringify(unexpectedNativeMcp([{name:'host'},{name:'pleiad_agents'}],['host']))==='["pleiad_agents"]');
-    // claude.mjs が渡す MCP と確認に使う名前が同じもの（plyServers。sdk 型は mcpServers、HTTP は --mcp-config のファイル）であること
-    const claudeSource=await fs.readFile(new URL('../../core/backends/claude.mjs',import.meta.url),'utf8');
-    t.ok('Claude は渡した mcpServers の名前で確認する',/mcpServers: sdkServers/.test(claudeSource)&&/'mcp-config': mcpFile\.file/.test(claudeSource)&&/unexpectedNativeMcp\(native, Object\.keys\(plyServers\)\)/.test(claudeSource));
+    {
+      const runtime = { url: 'http://127.0.0.1:1/context', headers: {}, owners: { instruction: 'native', skill: 'native', mcp: 'ply' } };
+      const args = { cwd, contextRuntime: runtime, agentRuntime: { url: 'http://127.0.0.1:1/agents', headers: {} } };
+      const { checked, servers } = await claudeServers(args);
+      t.ok('Claude は SDK と HTTP に渡した接続先を許可する', checked && passed.every(name => Object.hasOwn(servers, name)));
+      const unknown = await claudeServers({ ...args, extra: ['unexpected-fixture'] }).then(() => null, e => e);
+      t.ok('Claude は宣言外の接続先を拒否する', unknown?.message?.includes('unexpected-fixture'), unknown?.message);
+    }
     const settings=createContextSettings(path.join(tmp,'prefs'),home);
     for(const kind of KINDS)await settings.set({place:null,kind,value:{...defaultKind(),owner:'ply'}});
     t.ok('担当のユーザー既定を子ディレクトリへ継承',(await settings.get(path.join(cwd,'sub'))).owners.skill==='ply');

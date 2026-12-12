@@ -1,6 +1,7 @@
 // チャンネルの通話の中身（web/call/engine.mjs）。偽の RTCPeerConnection・偽のホストの口で、つなぎ方・席・カメラ・共有・切れたときを見る
 import { createCallEngine, parseIce, CAMERA, TALK_LEVEL, SLOTS } from '../../web/call/engine.mjs';
 
+import { t as translate } from '../../web/i18n.mjs';
 import { createCallController } from '../../web/ui/call/controller.mjs';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
 
@@ -133,7 +134,7 @@ async function controllerTests(t) {
   for (const w of [local, other]) {
     for (const [op, reply] of Object.entries(responses)) w.handlers.set(op, () => reply);
   }
-  const voices = [], players = [];
+  const voices = [], players = [], notices = [];
   /** 見ている人（deps.self）。null ならホストのオーナー（既定の uid null） */
   let viewer = null;
   local.link.onState = fn => { local.state = fn; return () => { local.state = null; }; };
@@ -145,6 +146,7 @@ async function controllerTests(t) {
     voice: { callLink: () => ({ token: 'fake' }) },
   }, {
     media: local.media,
+    notify: message => notices.push(message),
     self: () => viewer,
     startCallUplink(options) {
       const voice = { options, sync() {}, stop() { this.stopped = true; } };
@@ -262,6 +264,24 @@ async function controllerTests(t) {
   const dmArgs = local.sent.filter(s => s.op === 'call.join').at(-1).args;
   t.ok('ダイレクトメッセージの開始には通話回を指定しない',
     startedDm.ok && dmArgs.room.kind === 'dm' && dmArgs.intent === 'start' && !('callId' in dmArgs));
+  const previousWindow = globalThis.window;
+  const remote = { hostId, shell: 'mobile', call: 1 };
+  try {
+    globalThis.window = { plyRemote: remote };
+    const before = local.gum.length;
+    await act('camera', true);
+    t.ok('古いアプリではカメラを求めず、更新を案内する', local.gum.length === before
+      && notices.length === 1 && notices[0] === translate('channels:call.notice.cameraUpdate'));
+    remote.call = 2;
+    await act('camera', true);
+    t.ok('対応版では映像を求める', local.gum.length === before + 1 && local.gum.at(-1).video);
+    remote.call = 1;
+    await act('camera', false);
+    t.ok('古いアプリでもカメラを切れる', local.made.at(-1).stopped && notices.length === 1);
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
   local.state('offline');
   local.state('ready');
   await flush();

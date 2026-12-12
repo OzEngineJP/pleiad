@@ -17,6 +17,7 @@ if (!$env:PLY_RELEASE_REPOSITORY) { $env:PLY_RELEASE_REPOSITORY = 'OzEngineJP/pl
 if ($LASTEXITCODE -ne 0) { throw 'Evaluation build failed.' }
 $artifacts = @((Get-ChildItem -LiteralPath $OutputDirectory -Filter '*.exe')) + @((Get-ChildItem -LiteralPath $OutputDirectory -Recurse -Filter 'Pleiad.exe'))
 if ($artifacts.Count -lt 2) { throw 'Missing installer or packaged executable.' }
+$artifacts += & "$PSScriptRoot/verify-speech.ps1" $OutputDirectory
 foreach ($artifact in $artifacts) {
   $signature = Get-AuthenticodeSignature -LiteralPath $artifact.FullName
   if ($unsigned) {

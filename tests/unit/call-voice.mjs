@@ -7,7 +7,7 @@ import { createCallBots } from '../../core/bots/call-turn.mjs';
 import { createNotesSession } from '../../core/voice/notes-session.mjs';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
 import { fakeClock } from '../lib/fake-clock.mjs';
-import { DAILY_LIMIT_MINUTES } from '../../core/voice/settings.mjs';
+import { DAILY_LIMIT_MINUTES, LOCAL_QWEN } from '../../core/voice/settings.mjs';
 import { toneFrame } from '../lib/fake-openrouter.mjs';
 
 export const name = 'call-voice';
@@ -176,7 +176,8 @@ async function testCallBots(t) {
   const actor = { authenticated: true, owner: true, uid: null, workspaceId: null, connId: 'a' };
   const other = { ...actor, owner: false, uid: 'b', connId: 'b' };
   const sent = [], posts = [], prompts = [], audio = [];
-  let allowed = true, seconds = DAILY_LIMIT_MINUTES * 60, answer, synthesis, fail = false, result;
+  let allowed = true, seconds = DAILY_LIMIT_MINUTES * 60, answer, synthesis, fail = false, result, qwenPhase = 'loading';
+  const qwenVoices = [];
   const rooms = createCallRoomsV2({
     ...fakes, now: clock.now, setTimer: clock.setTimeout, clearTimer: clock.clearTimeout,
     canRead: () => allowed, send: (peer, event) => sent.push({ peer, ...event }),
@@ -191,8 +192,14 @@ async function testCallBots(t) {
   const voice = createCallVoice({
     transcript, sockets: new Map(), now: clock.now, uiLang: () => 'en', phrases: () => ({}),
     usage: { today: async () => ({ callSeconds: seconds }), add: async delta => { seconds += delta.callSeconds; } },
-    getPrefs: () => ({ voice: { ttsVoice: 'F2' } }),
+    getPrefs: () => ({ voice: { ttsModel: LOCAL_QWEN, ttsVoice: 'aiden', supertonicVoice: 'F2' } }),
     clients: {
+      supertonicVoice: 'F2',
+      qwen: {
+        warmup: async () => {},
+        status: () => ({ phase: qwenPhase }),
+        synthesize: async (_, { voice, onChunk }) => { qwenVoices.push(voice); onChunk(Buffer.alloc(480)); },
+      },
       stt: { transcribe: async () => ({ text: 'Ｏｗｌ question' }) },
       async generate({ generationConfig }, signal) {
         audio.push({ ...generationConfig, signal });
@@ -302,6 +309,10 @@ async function testCallBots(t) {
   t.ok('端末の再生待ちも止め、追加要求の再送では戻さない', sockets[0].json.at(-1).t === 'cancel'
     && !(await edit('add', '8')).bots.length);
   await edit('add', '10');
+  qwenPhase = 'ready';
+  await voice.speakBot({ callId, text: 'Qwen voice check.', signal: new AbortController().signal });
+  t.ok('チャンネル通話で選んだ Qwen の声を送る', qwenVoices.join() === 'aiden' && sockets[0].audio.length === 5);
+  qwenPhase = 'failed';
   fail = true;
   await human('failed');
   await human('failed');

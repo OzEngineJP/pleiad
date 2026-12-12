@@ -13,7 +13,7 @@ const PHRASES = { code: 'コードは画面に出しました', table: '表は�
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, ms = 3000) { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await sleep(5); } return fn(); }
 
-function harness({ generate, settings = {}, today = 0, withKey = true, clients = true, idleEndMs, tickMs = 10, sttFail = null } = {}) {
+function harness({ generate, qwen, settings = {}, today = 0, withKey = true, clients = true, idleEndMs, tickMs = 10, sttFail = null } = {}) {
   const sent = [], binary = [], logs = [], usageAdds = [];
   let closed = 0, clock = 1_000_000, n = 0;
   const usage = { add: async (d) => { usageAdds.push(d); }, flush: async () => {}, today: async () => ({ callSeconds: today, ttsChars: 0 }) };
@@ -28,7 +28,7 @@ function harness({ generate, settings = {}, today = 0, withKey = true, clients =
   const session = createVoiceSession({
     send: (o) => sent.push(o), sendBinary: (b) => binary.push(b), close: () => { closed++; },
     log: (line, fields) => logs.push([line, fields]), now: () => clock, tickMs, ...(idleEndMs ? { idleEndMs } : {}),
-    clients: clients ? { stt, ...(generate ? { generate } : { tts }) } : {},
+    clients: clients ? { stt, ...(generate ? { generate, qwen } : { tts }) } : {},
     onTarget: (x) => target.push(x),
     hello: async () => ({ settings: normalizeVoiceSettings(settings), config: withKey ? { baseUrl: 'http://x', apiKey: KEY } : null, uiLang: 'ja', phrases: PHRASES, usage, todayCallSeconds: today }),
   });
@@ -99,8 +99,20 @@ async function cloudPreparation(t) {
 export default async function (t) {
   await cloudPreparation(t);
   {
+    const read = [];
+    const qwen = { warmup: async () => {}, status: () => ({ phase: 'ready' }),
+      synthesize: async (text, { voice, onChunk }) => { read.push(voice); onChunk(Buffer.alloc(480)); } };
+    const h = harness({ generate: async () => {}, qwen, settings: { ttsModel: 'local/qwen3-tts-1.7b-q8_0', ttsVoice: 'sohee' } });
+    await h.hello();
+    h.session.onAgentEvent({ type: 'text.delta', sessionId: 's1', text: '確認しました。' });
+    h.session.onAgentEvent({ type: 'text.end', sessionId: 's1' });
+    await waitFor(() => h.binary.length);
+    t.ok('個人通話では選択した Qwen の声を送る', read.join() === 'sohee' && h.binary.length > 0);
+    h.session.close();
+  }
+  {
     let opened = 0, spoken = 0, release;
-    const generate = createLocalTts({ dir: '.', open: async () => {
+    const generate = createLocalTts({ dir: '.', files: [], open: async () => {
       opened++;
       await new Promise(resolve => { release = resolve; });
       return { generateAsync: async () => { spoken++; return { samples: new Float32Array(4410).fill(0.2), sampleRate: 44100 }; } };

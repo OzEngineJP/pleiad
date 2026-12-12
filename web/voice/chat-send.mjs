@@ -21,6 +21,7 @@ import { requestConversationMessage } from '../conversation-message-request.mjs'
  * @param {(ms: number) => Promise<void>} [o.sleep]
  */
 export function createChatVoiceSender({
+  canSend = () => true, signal = () => undefined,
   state, cmd, operations, currentId = () => operations?.currentId ?? state?.current,
   isDeletedBot = id => state?.sessions?.find(s => s.id === id)?.deletedBot,
   randomId = operations?.randomId, freshId = () => operations?.freshId, ensureSession,
@@ -38,6 +39,7 @@ export function createChatVoiceSender({
    * 省くと、いま開いている会話。送った後、その会話をまだ開いていれば会話の行に置く（移っていれば行・入力欄には触れない）
    */
   return async function send(text, to = null) {
+    const connection = signal();
     const current = currentId();
     to ??= { sessionId: current && current !== freshId() ? current : null, fresh: true };
     let sessionId = to.sessionId;
@@ -55,6 +57,7 @@ export function createChatVoiceSender({
       await settingsSettled(sessionId).catch(() => {});
       writable(sessionId);
     }
+    if (connection?.aborted || !canSend(sessionId)) throw notSent();
     const messageId = randomId();
     const shown = currentId() === sessionId;
     if (shown) delivery.claim(messageId);

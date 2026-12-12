@@ -1,5 +1,5 @@
 # App Store の審査の状態を読み、手動で審査に出す（docs/ios.md「App Store の審査」）。
-# TestFlight へ上げる ios-testflight.yml と同じ concurrency に入れ、同時には走らない。
+# 提出だけ TestFlight へ上げる ios-testflight.yml と同じ concurrency に入れ、同時には走らない。
 name: iOS App Review
 on:
   workflow_dispatch:
@@ -16,6 +16,11 @@ on:
         description: '審査に出すビルド番号（空なら処理済みの最新）'
         required: false
         type: string
+      replace_review:
+        description: '審査待ち・審査中の提出を取り下げ、指定ビルドで出し直す（build 必須）'
+        required: false
+        default: false
+        type: boolean
       whats_new:
         description: 'App Store の「新機能」（既定では空の ja/en にだけ入る。submit で必要）'
         required: false
@@ -28,7 +33,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ios-testflight
+  group: ${{ inputs.mode == 'submit' && 'ios-testflight' || github.run_id }}
   cancel-in-progress: false
 jobs:
   review:
@@ -64,6 +69,7 @@ jobs:
           node-version: 22
       - name: Read or submit App Review
         env:
+          REPLACE_REVIEW: ${{ inputs.replace_review }}
           MODE: ${{ inputs.mode }}
           BUILD: ${{ inputs.build }}
           WHATS_NEW: ${{ inputs.whats_new }}
@@ -78,6 +84,7 @@ jobs:
           else
             args=(node mobile/scripts/asc-review.mjs submit --bundle-id "$bundle")
             [ -z "$BUILD" ] || args+=(--build "$BUILD")
+            [ "$REPLACE_REVIEW" != "true" ] || args+=(--replace-review)
             [ "$WHATS_NEW_OVERRIDE" != "true" ] || args+=(--whats-new-override)
             if [ -n "$WHATS_NEW" ]; then
               printf '%s' "$WHATS_NEW" > "$RUNNER_TEMP/whats-new.txt"

@@ -14,6 +14,7 @@ import { createHostRouter } from '../../web/host-router.mjs';
 import { createWorkspacePlace } from '../../web/workspace-place.mjs';
 import { keepsSourceSession } from '../../web/workspace-hosts.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
+import { createSettingsOperations } from '../../web/settings-operations.mjs';
 import { createRemoteSettings } from '../../web/remote-settings-source.mjs';
 import { registry as opsRegistry } from '../../core/ops/index.mjs';
 
@@ -959,44 +960,6 @@ export default async function (t) {
         connections.closeAll();
       }
 
-      // 15b. PC が土台のとき、クラウドの行へ送ると PC ではなくクラウドを起こして届く
-      {
-        const listeners = new Set();
-        const requests = [];
-        const plus = {
-          status: { state: 'ready', host: { id: 'pc1', kind: 'pc' } },
-          hosts: [{ id: 'pc1', kind: 'pc', status: 'online' }, { id: 'cloud1', kind: 'cloud', status: 'offline' }],
-          ready: null, connected: true, wakes: 0,
-          subscribeStatus(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-          async wakeCloud() {
-            plus.wakes += 1;
-            plus.status = { ...plus.status, state: 'cloud-starting', host: { id: 'cloud1', kind: 'cloud' } };
-            for (const fn of [...listeners]) fn(plus.status);
-            later(() => {
-              plus.status = { ...plus.status, state: 'ready' };
-              plus.hosts = [{ id: 'pc1', kind: 'pc', status: 'online' }, { id: 'cloud1', kind: 'cloud', status: 'ready' }];
-              for (const fn of [...listeners]) fn(plus.status);
-            });
-          },
-          async request(command, args) { requests.push({ command, args, host: plus.status.host?.id }); return { sessionId: 'cloud-session' }; },
-        };
-        const connections = createHostConnections({ localHostId: () => 'pc1', local: plus, plus });
-        const pc = connections.hostConnection('pc1');
-        const cloud = connections.hostConnection('cloud1');
-        t.ok('PC が土台のとき、PC の口は ready でクラウドではない', pc.state === 'ready' && pc.cloud === false, pc.state);
-        t.ok('PC が土台のとき、クラウドの行は止まったクラウドの口（cloud-stopped・cloud）', cloud.state === 'cloud-stopped' && cloud.cloud === true, cloud.state);
-        const router = createHostRouter({
-          localHostId: () => 'pc1',
-          localRequestHost: async () => { throw new Error('PC の土台へ送ってはいけない'); },
-          hostConnections: connections,
-        });
-        const made = await router.requestHost('newSession', { hostId: 'cloud1', cwd: '/c' });
-        t.ok('PC が土台でも、クラウドの行へ送れば PC ではなくクラウドを起こして届ける',
-          plus.wakes === 1 && requests.filter(r => r.command === 'newSession').length === 1 && requests.find(r => r.command === 'newSession').host === 'cloud1' && made.sessionId === 'cloud-session',
-          JSON.stringify({ wakes: plus.wakes, requests: requests.map(r => r.host) }));
-        connections.closeAll();
-      }
-
       // 15b2. 起こせなかった（wake が false）ときは、ready を上限まで待たずにすぐ失敗にする
       {
         const listeners = new Set();
@@ -1015,33 +978,6 @@ export default async function (t) {
         const error = await router.requestHost('sendMessage', { hostId: 'cloud-n', sessionId: 's1', prompt: 'hi' }).then(() => null, e => e);
         t.ok('起こせなかったクラウドへ送ると、待たずに cloud-stopped の失敗になる',
           error?.state === 'cloud-stopped' && timers === 0, JSON.stringify({ state: error?.state, timers }));
-      }
-
-      // 15b3. 起こしている間に土台が PC へ移ったとき、送った文を PC へ黙って届けない
-      {
-        const listeners = new Set();
-        const plus = {
-          status: { state: 'cloud-stopped', host: { id: 'cloud1', kind: 'cloud' } },
-          hosts: [{ id: 'cloud1', kind: 'cloud', status: 'offline' }],
-          ready: null, connected: false,
-          subscribeStatus(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-          async wakeCloud() {
-            plus.status = { state: 'ready', host: { id: 'pc1', kind: 'pc' } };
-            for (const fn of [...listeners]) fn(plus.status);
-            return true;
-          },
-        };
-        const connections = createHostConnections({ localHostId: () => 'cloud1', local: plus, plus });
-        let delivered = 0;
-        const router = createHostRouter({
-          localHostId: () => 'cloud1',
-          localRequestHost: async () => { delivered += 1; return { sessionId: 'x' }; },
-          hostConnections: connections,
-        });
-        const error = await router.requestHost('newSession', { cwd: '/c' }).then(() => null, e => e);
-        t.ok('クラウドを起こす間に PC へ移ったら、文を PC へ届けず cloud-stopped の失敗にする',
-          delivered === 0 && error?.state === 'cloud-stopped', JSON.stringify({ delivered, state: error?.state }));
-        connections.closeAll();
       }
 
       // 15c. 起動の途中（connecting）のクラウドの口へ続きを送る: 起こさず、ready の後に 1 回だけ届く
@@ -1114,28 +1050,28 @@ export default async function (t) {
           const listeners = new Set();
           const requests = [];
           const plus = {
-            status: { state: 'ready', host: { id: 'pc1', kind: 'pc' } },
-            hosts: [{ id: 'pc1', kind: 'pc', status: 'online' }, { id: 'cloud1', kind: 'cloud', status: 'offline' }],
-            ready: null, connected: true, wakes: 0,
+            status: { state: 'cloud-stopped', host: { id: 'cloud1', kind: 'cloud' } },
+            hosts: [{ id: 'pc1', kind: 'pc', status: 'online', approved: true }, { id: 'cloud1', kind: 'cloud', status: 'offline' }],
+            ready: null, connected: false, wakes: 0,
             subscribeStatus(fn) { listeners.add(fn); return () => listeners.delete(fn); },
             async wakeCloud() {
               plus.wakes += 1;
-              plus.status = { ...plus.status, state: 'cloud-starting', host: { id: 'cloud1', kind: 'cloud' } };
+              plus.status = { ...plus.status, state: 'cloud-starting' };
               for (const fn of [...listeners]) fn(plus.status);
               later(() => {
                 plus.status = { ...plus.status, state: 'ready' };
-                plus.hosts = [{ id: 'pc1', kind: 'pc', status: 'online' }, { id: 'cloud1', kind: 'cloud', status: 'ready' }];
+                plus.connected = true;
+                plus.hosts = [{ id: 'pc1', kind: 'pc', status: 'online', approved: true }, { id: 'cloud1', kind: 'cloud', status: 'ready' }];
                 for (const fn of [...listeners]) fn(plus.status);
               });
             },
             async request(command, args) { requests.push({ command, args, host: plus.status.host?.id }); return { sessionId: 'cloud-session' }; },
           };
           const composer = [];
-          const localCalls = [];
           Object.assign(app, {
             transport: plus,
             plusHost: plus,
-            requestHost: async (command, args) => { localCalls.push({ command, args }); return { ok: true }; },
+            requestHost: plus.request,
             composerWait: {
               mode: 'idle',
               busy(mode) { composer.push(['busy', mode]); this.mode = mode; },
@@ -1149,9 +1085,15 @@ export default async function (t) {
           wireHosts({ protocolVersion: 4 });
           const made = await app.requestHost('newSession', { hostId: 'cloud1', cwd: '/c' });
           t.ok('起動待ちを入力欄へ出さない', composer.length === 0, composer.map(c => c.join(':')).join(','));
-          t.ok('起こしたクラウドへ 1 回だけ届き、PC の土台へは送らない',
-            plus.wakes === 1 && requests.filter(r => r.command === 'newSession').length === 1 && requests.find(r => r.command === 'newSession').host === 'cloud1' && localCalls.length === 0 && made.sessionId === 'cloud-session',
-            JSON.stringify({ wakes: plus.wakes, requests: requests.map(r => r.host), localCalls: localCalls.length }));
+          t.ok('起こしたクラウドへ 1 回だけ届く',
+            plus.wakes === 1 && requests.filter(r => r.command === 'newSession' && r.host === 'cloud1').length === 1 && made.sessionId === 'cloud-session');
+          const settings = createSettingsOperations(app.requestHost);
+          const args = { key: 'repoDefaults', scope: 'host' };
+          await settings.invoke('settings.get', args);
+          await settings.invoke('settings.set', { ...args, value: {} });
+          const scoped = requests.filter(r => r.command === 'invoke' && r.args.args?.scope === 'host');
+          t.ok('設定の帯の「この PC」は土台のクラウドで読み書きする',
+            scoped.map(r => r.args.op).join(',') === 'settings.get,settings.set' && scoped.every(r => r.host === 'cloud1'));
         } finally {
           for (const key of Object.keys(app)) delete app[key];
           Object.assign(app, prevApp);

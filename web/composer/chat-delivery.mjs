@@ -289,6 +289,7 @@ export function createChatDelivery(ports) {
         const sending = conversationWrites.send(captured.messageId, captured, () => chatSender.sendCaptured(key, captured, resolveSession,
           (request, read, waited) => refreshSendSettings(request, read, { retry, cold, waited, createdSession })));
         ports.paintOutbox();
+        if (cold && ports.plusHost) ports.renderSessions();
         const receipt = await sending;
         sessionId = receipt.sessionId;
         // 新しい会話の最初の発言も、↑ の並びと入力欄の呼び出しに足す（会話があるときは押した瞬間に足した）
@@ -326,6 +327,7 @@ export function createChatDelivery(ports) {
       waitInfo.sendMs = Math.round(performance.now() - acceptStart) - (waitInfo.newSessionMs ?? 0);
       ports.slowClient.recordSubmitWait({ sessionId: sessionId ?? undefined, ms: performance.now() - acceptStart, outcome, wait: waitInfo });
       ports.submittingMessages.delete(target);
+      if (cold && ports.plusHost) ports.renderSessions();
       ports.paintOutbox();
       ports.syncRunState();
     }

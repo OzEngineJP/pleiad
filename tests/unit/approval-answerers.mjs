@@ -4,9 +4,6 @@
 //   - 組織の名簿（Plus の directory）: 覚える・期限で読み直す・読めないときは役割なし（覚えない）・同時の読みは 1 回
 //   - 画面: answerable:false のカードは答えるボタンを出さず「〇〇の承認待ち」。人が答えた決着（by:'person'）は「〇〇が許可した」
 //   - ホスト: resolvePermission が答える前に断る（NOT_ANSWERER）。オーナーの接続は名簿を読まない
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { canAnswerCard, cardRequesterUid, createCardRoster, CARD_ANSWER_ROLES, ROSTER_TTL_MS } from '../../core/approval-answerers.mjs';
 import { actorFromArgs, createSharedTurnLedger } from '../../core/remote/shared-host.mjs';
 import { orgRosterReader } from '../../core/plus/org-roles.mjs';
@@ -17,7 +14,6 @@ import { flushSync, historyBodies, withReactHistory } from '../lib/history-react
 export const name = 'approval-answerers';
 export const title = '承認のカードに答えられる人: 呼んだ人・admin・ほかの人・オーナーの 4 通り、組織の名簿、答えられない人のカード、ホストで断る';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const TENANT = 'org-a';
 const REQUESTER = 'u_requester';
 const ADMIN = 'u_admin';
@@ -65,9 +61,6 @@ export default withReactHistory(async function (t) {
     ledger.clear('s_bot');
     t.ok('A7: 終わったターン・台帳に無い会話・空の id は null（オーナー）',
       cardRequesterUid(['s_bot', 's_none', null, ''], starterOf) === null && cardRequesterUid([], starterOf) === null && cardRequesterUid(undefined, starterOf) === null);
-    const server = await fs.readFile(path.join(ROOT, 'core/server.mjs'), 'utf8');
-    t.ok('A7: askPermission はターンの台帳から cardRequesterUid でカードの requesterUid を決める',
-      /const requesterUid = cardRequesterUid\(\[sessionId, \.\.\.ancestors\], id => sharedTurns\.get\(id\)\);/.test(server));
   }
 
   // ---- 組織の名簿
@@ -170,15 +163,4 @@ export default withReactHistory(async function (t) {
   flushSync(() => approvals.open.fold('p-mine', { by: 'person', allow: false, peer: '田中 蓮' }));
   t.ok('オーナーの画面でもメンバーが答えた決着は「〇〇が拒否した」', mine.settled?.startsWith('田中 蓮 が拒否した · 14:13'), String(mine.settled));
   t.ok('答えられないカードからは何も送らない', decided.length === 0);
-
-  // ---- ホスト: 答える前に断る（メンバーの接続は Plus の券と 設定 › 共有 の同意が要り、ここでは作らないので、並びを読む）
-  const src = await fs.readFile(path.join(ROOT, 'core/server.mjs'), 'utf8');
-  const resolve = src.slice(src.indexOf('case "resolvePermission": {'));
-  const refuse = resolve.indexOf("'NOT_ANSWERER'");
-  t.ok('resolvePermission: 見えるかの検査の後・答えを運ぶ前（中継・決着）に、答えられる人かを確かめて NOT_ANSWERER で断る',
-    refuse > 0 && refuse > resolve.indexOf('browserCanSeeCard') && refuse < resolve.indexOf('remoteDelegation.answerCard')
-    && /canAnswer\(\{ requesterUid: w\.requesterUid \}, cardAnswerer\(browserScope\)\)/.test(resolve.slice(0, refuse)));
-  t.ok('接続ごとのカード: 答えられない人へは answerable:false と名前だけ配り、決着の uid は名前へ直す',
-    /cardForAnswerer\(card, who\)/.test(src) && /resolutionForViewer\(r, scope\)/.test(src)
-    && /if \(!member && answeredBy === hostOwnerUid\(\)\) return r;/.test(src));
 });

@@ -40,7 +40,7 @@ export const BOOT_ENV_NAMES = Object.freeze([
   'PLEIAD_TOOL_SHELL_HOLDER', 'PLEIAD_HOLDER_BOOT_IDLE_MS', 'PLEIAD_MCP_HOLDER',
   'PLEIAD_CHROME_LINK',
   'PLEIAD_WAITING_TRACE',
-  'PLEIAD_REMOTE_BROWSER_ORIGIN',
+  'PLEIAD_REMOTE_BROWSER_ORIGIN', 'PLEIAD_BROWSER_HALT_URL',
 ]);
 const NAMES = new Set(BOOT_ENV_NAMES);
 // サーバーが起動の時に process.env から外した値。外した後に読むモジュール（段階 2 の保持役の置き場など）はここから読む

@@ -19,7 +19,7 @@ export async function deleteWithUndo({ store, id, getPath, open, notify }: {
   const open_ = deletion.pageIds.includes(getPath()[0] ?? '');
   const landing = deletion.parentId ?? deletion.next;
   if (open_) open(landing ? [landing] : []);
-  notify?.(t('workspacePages.pages.deleted', { page: name }), {
+  notify?.(t('workspacePages.pages.deleted', { page: name }), store.client.readOnly ? undefined : {
     label: t('workspacePages.pages.restore'),
     onClick: () => {
       void store.restorePage(deletion).then(() => {

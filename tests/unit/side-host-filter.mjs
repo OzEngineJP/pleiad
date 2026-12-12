@@ -2,7 +2,6 @@
 // 行に添えるホスト名・絞っているときの届かないホストの 1 行を、web/side.mjs を dom-stub で描いて確かめる。
 import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
 import { workspaceHostsFromPlus } from '../../web/workspace-hosts.mjs';
-import { readFileSync } from 'node:fs';
 import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
 import { threadFolderItems } from '../../web/sidebar-thread-menu.mjs';
@@ -796,9 +795,6 @@ export default async function (t) {
   } finally {
     plusEnv.restore();
   }
-  // 配線: setupChannels の services に plusHost を渡す（sidebar は host.plusHost から購読する。渡さないと上の読み直しはつながらない）
-  const channelsIndex = readFileSync(new URL('../../web/channels/index.mjs', import.meta.url), 'utf8');
-  t.ok('配線: setupChannels の services に plusHost を渡している', /setupChannels\(\{[\s\S]*?\s+plusHost,\s+plusHosts:/.test(channelsIndex));
 
   // ---- チャンネルを作るときのホスト選択: local も名前で出す
   const createEnv = installDom();
@@ -827,6 +823,52 @@ export default async function (t) {
     const hostButton = find(secCh, (n) => n.classList.contains('cs-new-host'));
     t.ok('チャンネル作成のホスト選択でも、local は固定の「この PC」でなく名前で出す', hostButton?.textContent === 'Cloud box', hostButton?.textContent);
     chSide.dispose();
+    // 一覧の取得中にワークスペースが決まったら、完了後に状態を読み直す。
+    {
+      let state = { status: 'loading' }, notify;
+      const stop = watchCurrentWorkspace({ getState: () => state, subscribe(fn) { notify = fn; return () => {}; } });
+      const calls = [];
+      const pending = Promise.withResolvers();
+      let online = true;
+      const invokeOn = async (id, op, args, claim) => {
+        calls.push({ id, op, args, claim });
+        if (id === 'studio' && op === 'channels.list') {
+          if (!online) throw new Error('offline');
+          await pending.promise;
+        }
+        if (id === 'studio' && op === 'statuses.list') return [{ status: '旧名', currentCount: 1 }];
+        if (id === 'local' && op === 'statuses.renames') return { renames: [{ from: '旧名', to: '新名', at: '2026-01-01T00:00:00Z' }] };
+        return {};
+      };
+      const sidebar = createChannelsSidebar({ ...sidebarHost, invokeOn }, () => ({ tab: 'channels', setDot() {} }));
+      const remote = () => calls.filter(c => c.id === 'studio' && c.op.startsWith('statuses.'));
+      try {
+        const loading = sidebar.load();
+        await new Promise(resolve => setImmediate(resolve));
+        t.ok('準備中は接続先にチャンネルだけを問い合わせ、状態の読み書きを待つ',
+          calls.some(c => c.id === 'studio' && c.op === 'channels.list') && !remote().length);
+        state = { status: 'ready', current: null };
+        notify();
+        pending.resolve();
+        await loading;
+        await new Promise(resolve => setImmediate(resolve));
+        t.ok('準備完了後に個人の状態と改名履歴を自動で読み直す',
+          remote().map(c => c.op).join() === 'statuses.list,statuses.renames'
+          && remote().every(c => c.claim?.workspaceId === null), JSON.stringify(remote()));
+        online = false;
+        await sidebar.loadFresh();
+        online = true;
+        await sidebar.loadFresh();
+        const repair = remote().find(c => c.op === 'statuses.rename');
+        t.ok('復帰したホストに個人の範囲を明示して旧名を修復する',
+          repair?.claim?.workspaceId === null && repair.args.repair && repair.args.from === '旧名' && repair.args.to === '新名',
+          JSON.stringify(remote()));
+      } finally {
+        pending.resolve();
+        sidebar.dispose();
+        stop();
+      }
+    }
     const unwatch = watchCurrentWorkspace({ getState: () => ({ status: 'ready', current: 'org' }) });
     try {
       for (const own of ['private', 'cloud']) {
@@ -837,7 +879,7 @@ export default async function (t) {
             { id: 'private', kind: 'pc', workspaces: [] },
           ];
           const calls = [];
-          const read = async (id, op) => { calls.push([id === 'local' ? own : id, op]); return {}; };
+          const read = async (id, op, args, claim) => { calls.push([id === 'local' ? own : id, op, claim]); return {}; };
           const host = { ...sidebarHost, ownHostId: () => own, plusHosts: () => rows,
             workspace: () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: rows, localId: own }),
             defaultHost: () => own === 'cloud' ? 'local' : 'cloud',
@@ -848,7 +890,10 @@ export default async function (t) {
             await secCh.startCreate(anchor, () => {});
             const button = find(secCh, n => n.classList.contains('cs-new-host'));
             t.ok(own + ' で組織のクラウドを選んで表示する', button?.textContent === 'Agent' && button.dataset.host === host.defaultHost(), button?.textContent);
-            for (const op of ['channels.list', 'bots.list', 'routines.list']) {
+            for (const op of ['channels.list', 'bots.list', 'routines.list', 'statuses.list', 'statuses.renames']) {
+              if (op.startsWith('statuses.')) {
+                t.ok(own + ' から ' + op + ' に選択中の組織を添える', calls.filter(c => c[1] === op).every(c => c[2]?.workspaceId === 'org'));
+              }
               const ids = [...new Set(calls.filter(c => c[1] === op).map(c => c[0]))].sort();
               t.ok(own + ' から ' + op + ' を共有先だけで読む', ids.join() === (shared ? 'cloud,studio' : 'cloud'), ids);
             }

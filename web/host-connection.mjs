@@ -143,7 +143,6 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     if (own !== '' && hostId === own) return true;
     return screenIsBase && Boolean(hostId) && hostId === plus.status?.host?.id;
   };
-  // 土台そのものの行と、土台とは別のクラウドの行を分ける（PC が土台のとき、クラウドの行を PC とみなさない）
   const isBaseHost = (hostId) => Boolean(plus && plus.status?.host?.id === hostId);
   const isCloudRow = (hostId) => Boolean(plus && !isBaseHost(hostId) && plus.hosts?.some?.((h) => h.id === hostId && h.kind === 'cloud'));
   const cloudRowReady = (hostId) => Boolean(plus?.hosts?.some?.((h) => h.id === hostId && (h.status === 'ready' || h.status === 'online')));
@@ -186,7 +185,7 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     const isBaseLink = () => kind === 'base' || (kind === 'local' && screenIsBase);
     const source = () =>(kind === 'peer' || kind === 'desktop' ? peer : kind === 'base' ? plus : kind === 'local' ? local : null);
     const rawRequest = (command, args, options) => {
-      // 土台が PC のときのクラウドの行は、PC の口へ送らない（違う宛先に届くより、送れないほうがよい）
+      // 別の人のクラウドへの要求を自分のクラウドへ送らない
       if (isCloudRow(hostId)) return Promise.reject(failureOf(hostId, 'error', { code: 'not-base-host' }));
       const link = source();
       if (!link) return Promise.reject(failureOf(hostId, 'connecting'));
@@ -208,9 +207,8 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       kind = 'base';
       const sync = (status = plus.status) => {
         protocolVersion = plus.ready?.protocolVersion ?? protocolVersion;
-        // PC が土台のときのクラウドの行は、その行の状態で見せる（止まっていれば cloud-stopped。選んで送れば起こす）
+        // 土台以外のクラウドは一覧の状態を見せる
         set(isCloudRow(hostId) ? (cloudRowReady(hostId) ? HOST_READY : 'cloud-stopped') : classifyHostState('plus', status.state));
-        // 土台でないクラウドの行は PC の口しか無いので、capabilities も PC から読まない
         if (state === HOST_READY && !capabilities && !isCloudRow(hostId)) loadCapabilities(rawRequest);
       };
       sync();
@@ -304,7 +302,7 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       },
       onState(listener) { listeners.add(listener); return () => listeners.delete(listener); },
       /** cloud-stopped のときだけ。クラウドのホストを起こす（送る前に呼ぶ） */
-      /** 起こして口が動き出す見込みがあれば true / undefined、起こせなかった（起こす先が無い・止まったまま・PC に移った）なら false */
+      /** 起こして口が動き出す見込みがあれば true / undefined、起こせなかった（起こす先が無い・止まったまま）なら false */
       async wake() {
         if (state !== 'cloud-stopped') return undefined;
         if (kind === 'desktop') return peer.wake?.();
