@@ -262,6 +262,7 @@ export function createBrowserUnify(deps = {}) {
   const current = () => { const chosen = activeOf(session()); return tabs().find(tab => tab.targetId === chosen?.targetId) ?? tabs().find(tab => tab.targetId === chrome()?.tabId) ?? tabs()[0] ?? null; };
   const holderOf = (sessionId, targetId) => holderStore.holderOf(sessionId, targetId);
   const phoneQuery = matchMedia('(max-width: 600px)');
+  const phone = () => !deps.sideWindow?.detached() && phoneQuery.matches;
   // サーバーが 'view-only' で断った（引き継ぐ前の AI のタブ）は、文を出さずに行を AI の形に描き直して [引き継ぐ] を促す
   const failed = error => (error?.code ?? error?.message) === 'view-only' ? refusedViewOnly() : notify(t(`tabs:address.reasons.${error?.code ?? error?.message}`, { defaultValue:t('tabs:address.failed') }));
   /** サーバーが 'view-only' で断った: 画面の持ち手が古かった（AI へ戻った後に押した など）。そのタブの持ち手を AI に戻して描き直し、[引き継ぐ] を促す */
@@ -510,7 +511,7 @@ export function createBrowserUnify(deps = {}) {
   /** [引き継ぐ]: 映像の AI のタブを、窓を出さずにこの画面の人の操作にする。スマホは映像の箱の大きさを添える。押したら入力を映像へ移す */
   async function takeOver() {
     const sessionId = session(); if (!sessionId) return;
-    const size = phoneQuery.matches ? await chrome()?.measure?.().catch(() => null) : null;
+    const size = phone() ? await chrome()?.measure?.().catch(() => null) : null;
     // 画面が映している AI のタブを添える。サーバーの AI のタブと違えば（入れ違い）引き継がず、届く状態で描き直す
     const tabId = control().agentTab ?? undefined;
     await operations.takeOver({ sessionId, by:'screen', tabId, ...(size ?? {}) }).catch(failed);
@@ -543,8 +544,8 @@ export function createBrowserUnify(deps = {}) {
     },
     });
   // ダウンロードの入口（PC は ⋮ の左のボタン、スマホは ⋮ のメニューの項目）と一覧。docs/specs/web.md「ダウンロード」
-  const downloads = createDownloadsUi({ cancelDownload: operations.cancelDownload, mountRows: deps.mountDownloadRows, session, store:deps.downloadStore, preview:() => deps.preview, phone:() => phoneQuery.matches, notify });
-  const address = createAddressBar({ mountToolbar: deps.mountAddressToolbar, mountSuggestions: deps.mountAddressSuggestions, mountLocation: deps.mountAddressLocation, navigate, cwd:() => workingDirectory(session()), extra:[downloads.button], suggest:input => operations.address({ sessionId:session(), input }), onClose:() => chrome()?.close(), onTabs:() => showOverview(),
+  const downloads = createDownloadsUi({ cancelDownload: operations.cancelDownload, mountRows: deps.mountDownloadRows, session, store:deps.downloadStore, preview:() => deps.preview, phone:() => phone(), notify });
+  const address = createAddressBar({ mobile: phone, mountToolbar: deps.mountAddressToolbar, mountSuggestions: deps.mountAddressSuggestions, mountLocation: deps.mountAddressLocation, navigate, cwd:() => workingDirectory(session()), extra:[downloads.button], suggest:input => operations.address({ sessionId:session(), input }), onClose:() => chrome()?.close(), onTabs:() => showOverview(),
     // 元の HTML のタブの、外で開く印（アドレスの右端。OS の操作はサーバーのある PC の画面だけ）
     externalFor:tab => tab?.page?.kind === 'html' && tab.page.path && osActions() ? () => deps.preview?.openExternal?.({ path:tab.page.path, sessionId:tab.sessionId }) : null,
     onDisplay:(anchor, tab) => { const rect = anchor.getBoundingClientRect(); showMenu(rect.left, rect.bottom, [
@@ -562,14 +563,19 @@ export function createBrowserUnify(deps = {}) {
     const icon = menuIcon;
     const items = [];
     // スマホは戻る・進む・再読み込みをアドレスバーから外したので、メニューの頭にアイコンの 1 段で置く（モック v6 の phone-menu）
-    if (phoneQuery.matches) items.push({ tools:['back', 'forward', 'reload'].map(action => ({ label:t(`tabs:address.${action}`), icon:icon(action),
+    if (phone()) items.push({ tools:['back', 'forward', 'reload'].map(action => ({ label:t(`tabs:address.${action}`), icon:icon(action),
       disabled:action === 'back' ? !tab?.canGoBack : action === 'forward' ? !tab?.canGoForward : !tab, onClick:() => go(action) })) });
     items.push({ label:t('tabs:strip.new'), icon:icon('plus'), onClick:() => go('new') });
-    const download = phoneQuery.matches ? downloads.menuItem() : null;
+    const download = phone() ? downloads.menuItem() : null;
     if (download) items.push({ ...download, icon:icon('download') });
     if (viewHidden && hasFileViews(tab)) items.push({ sep:true }, { label:t('tabs:address.showSource'), icon:icon('source'), checked:view === 'source', onClick:() => setView(view === 'source' ? 'preview' : 'source') });
     if (extra.length) items.push({ sep:true }, ...extra);
-    if (!phoneQuery.matches) items.push({ sep:true }, { label:t('tabs:address.closePanel'), icon:icon('panel'), onClick:close });
+    if (!phone()) {
+      items.push({ sep:true });
+      const side = deps.sideWindow;
+      if (side?.available()) items.push({ label:t(side.detached() ? 'tabs:address.returnWindow' : 'tabs:address.moveWindow'), icon:icon(side.detached() ? 'returnWindow' : 'moveWindow'), onClick:side.move });
+      items.push({ label:t('tabs:address.closePanel'), icon:icon('panel'), onClick:side?.detached() ? side.close : close });
+    }
     const box = anchor.getBoundingClientRect(); showMenu(box.left, box.bottom + 4, items);
   }
   // ---- 上の行の会話の切替（共有 combo。窓番号と「エージェントを追う」は出さない。承認済み 2026-11-08） ----
@@ -654,7 +660,7 @@ export function createBrowserUnify(deps = {}) {
     const c = control();
     // 人が触っているタブは会話ごとに数える（anyHuman）。PC は別のタブを見ていても「AI に戻す」は消えない。
     // スマホは「II あなたが操作中 [AI に戻す]」を人のタブを開いている間だけ出す（一覧を開いている間も出さない。承認済み 2026-11-08）
-    const shown = phoneQuery.matches ? (c.held.holder === 'human' && !overviewOn) : (c.anyHuman && c.store !== 'paused');
+    const shown = phone() ? (c.held.holder === 'human' && !overviewOn) : (c.anyHuman && c.store !== 'paused');
     // AI のタブを見ている間は、「<名前> が Chrome を操作中 [引き継ぐ]」を出し続ける（人が引き継ぐと、上の「あなたが操作中 [AI に戻す]」になる。同じ高さで入れ替わる）
     if (c.viewOnly) badge?.update({ visible:!overviewOn, mode:'ai', name:deps.agentName?.(c.sessionId) || '' });
     else badge?.update({ visible:shown, mode:'human' });
@@ -1005,6 +1011,7 @@ export function createBrowserUnify(deps = {}) {
       open();
     },
     /** 見ている会話が替わった。欄を開いたままタブの無い会話へ移ったときだけ、空のタブを作る（docs/specs/web.md 32 行） */
+    receivePageMessage(event) { localRequest(event).catch(failed); },
     sessionChanged(id) {
       if (!enabled || typeof id !== 'string' || !id) return;
       touchSession(id);
@@ -1046,21 +1053,22 @@ export function createBrowserUnify(deps = {}) {
         badge = createControlBadge({ mountContent:deps.mountBrowserControlBadge,
           onResume:() => operations.resume({ sessionId:session() }).catch(failed), onTakeOver:takeOver });
         // AI のタブの映像は引き継ぐまで見るだけ。触れたら [引き継ぐ] を強調する
-        chrome()?.useInput?.({ phone:() => phoneQuery.matches, showMenu, viewOnly:() => control().viewOnly, onBlocked:() => badge?.nudge(), onRefused:tabId => refusedViewOnly(tabId ?? undefined) });
+        chrome()?.useInput?.({ phone:() => phone(), showMenu, viewOnly:() => control().viewOnly, onBlocked:() => badge?.nudge(), onRefused:tabId => refusedViewOnly(tabId ?? undefined) });
         listen(chrome()?.onOpenChange(attach));
         // 開いたら中へフォーカスを移す: 新しいタブならアドレスバー、ほかは今のタブ（docs/design-system.md「会話の頭の行のアイコン」）。
         // 開いたまま映す会話を替えたとき（show の呼び直し）は動かさない。スマホはキーボードを出さないよう、パネルのまま
         let wasOpen = false;
         listen(chrome()?.onOpenChange(open => {
           const opened = open && !wasOpen; wasOpen = !!open;
-          if (!opened || phoneQuery.matches) return;
+          if (!opened || phone()) return;
           // 開いた直後の知らせ（onTargetChange → attach）が列を置き直すと、移したフォーカスが外れる。次のコマで移す
           const inside = () => {
             if (lifetime.signal.aborted || chrome()?.isOpen?.() === false) return;
             const tab = current();
             if (!tab || tab.page?.kind === 'new') address.edit(); else strip.focusCurrent();
           };
-          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(inside); else inside();
+          const view = deps.preview?.element?.ownerDocument?.defaultView ?? globalThis;
+          if (view.requestAnimationFrame) view.requestAnimationFrame(inside); else inside();
         }));
         listen(chrome()?.onTargetChange(attach));
         listen(chrome()?.onTabChange?.(event => {

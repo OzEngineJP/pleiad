@@ -65,6 +65,9 @@
       "new": "Enter a URL, path or search"
     },
     "more": "More",
+    "moveWindow": "Move to new window",
+    "returnWindow": "Return to main window",
+    "focusWindow": "Bring panel window to front",
     "closePanel": "Close panel",
     "openPanel": "Open browser",
     "openPagePanel": "Open panel",

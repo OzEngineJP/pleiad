@@ -86,7 +86,7 @@ export function setupLinkMenu({ showMenu, mountStatus, doc = document, statusLin
     const href = link.href;
     const items = linkMenuItems({ act: {
       openExternal: () => openExternalLink(href),
-      copy: () => navigator.clipboard.writeText(href).then(() => notify(t('timeline.link.copied')), () => notify(t('timeline.link.copyFailed'))),
+      copy: () => (doc.defaultView?.navigator ?? navigator).clipboard.writeText(href).then(() => notify(t('timeline.link.copied')), () => notify(t('timeline.link.copyFailed'))),
     } });
     e.preventDefault();
     hide();

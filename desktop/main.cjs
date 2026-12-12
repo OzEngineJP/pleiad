@@ -413,10 +413,11 @@ const TITLE_BAR_HEIGHT = 40;
 function titleBarColors() {
   return nativeTheme.shouldUseDarkColors ? { color: '#121318', symbolColor: '#dfe3f2' } : { color: '#eceef4', symbolColor: '#1c2247' };
 }
-function titleBar() {
+let panelWindow;
+function titleBar(height = TITLE_BAR_HEIGHT) {
   // macOS は信号の 3 つを見出し行の縦の中央へ。ボタンの色は OS が決めるので重ねる面は要らない
-  if (process.platform === 'darwin') return { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 14 } };
-  return { titleBarStyle: 'hidden', titleBarOverlay: { ...titleBarColors(), height: TITLE_BAR_HEIGHT } };
+  if (process.platform === 'darwin') return { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: height / 2 - 6 } };
+  return { titleBarStyle: 'hidden', titleBarOverlay: { ...titleBarColors(), height } };
 }
 
 /** OS の表示言語（例 ja-JP）。優先言語の先頭、取れなければ Electron のロケール */
@@ -450,6 +451,7 @@ async function reloadWindow(next, portFile) {
   trust.update(window, { origin });
   if (next.locale) setLocale(next.locale);
   await window.loadURL(`${origin}/?token=${encodeURIComponent(next.token)}`);
+  panelWindow?.reconnect();
 }
 
 const CRASH_RESTART_LEAVE_WAIT_MS = 2_000;
@@ -772,7 +774,9 @@ async function boot() {
   remoteWindows.attach();
   remoteWindows.attachWorker(messages);
   computerOverlay = attachComputerOverlay(messages, { onEscape: owner => computerService?.escape({ owner, notify: false }) });
-  window.webContents.setWindowOpenHandler(({ url }) => { external(url); return { action: 'deny' }; });
+  panelWindow = require('./panel-window.cjs').attachPanelWindow(window, {
+    screen, titleBar, origin: () => origin, external, log, file: path.join(app.getPath('userData'), 'panel-window.json'),
+  });
   window.webContents.on('will-navigate', (event, url) => {
     if (new URL(url).origin !== origin) { event.preventDefault(); external(url); }
   });
@@ -1064,7 +1068,7 @@ else {
   attachChildProcessCrashLogging({ app, logger: desktopLog, startedAt: processStartedAt });
   // 配布版だけプロトコルを OS に登録する。開発（electron .）は electron.exe を登録してしまい、インストール版の登録を奪うので呼ばない
   if (app.isPackaged) app.setAsDefaultProtocolClient('pleiad');
-  app.on('will-quit', () => { closeAgentWindows(); serverSwitch?.cancel(); computerOverlay?.close(); });
+  app.on('will-quit', () => { closeAgentWindows(); panelWindow?.close(); serverSwitch?.cancel(); computerOverlay?.close(); });
   // macOS の pleiad://… の受け口（Windows・Linux は argv）。Plus の入口とブラウザーからの復帰を扱う。
   app.on('open-url', (event, url) => {
     event.preventDefault();

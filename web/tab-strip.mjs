@@ -445,6 +445,7 @@ export function createTabStrip({ presentation, onPick = () => {}, onClose = () =
   root.addEventListener('touchstart', handScroll, { passive: true });
   root.addEventListener('scroll', edges, { passive: true });
   docOn('keydown', onDocumentKey);
+  root.addEventListener?.('keydown', onDocumentKey);
   let observed = null;
   const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (!closing) layout(); }) : null;
   observer?.observe(root);

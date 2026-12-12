@@ -24,7 +24,7 @@ export default async function (t) {
   const remote = fs.readFileSync(path.join(ROOT, 'desktop/remote-windows.cjs'), 'utf8');
   const files = fs.readFileSync(path.join(ROOT, 'desktop/file-bridge.cjs'), 'utf8');
   t.ok('main は window.open と外のオリジンへの遷移を externalUrl で開く', /require\('\.\/external-url\.cjs'\)/.test(main) && /const href = externalUrl\(url\);\s*if \(!href\) return false;/.test(main)
-    && /setWindowOpenHandler\(\(\{ url \}\) => \{ external\(url\)/.test(main));
+    && /attachPanelWindow\(window/.test(main) && /external\(url\); return \{ action: 'deny' \}/.test(fs.readFileSync(path.join(ROOT, 'desktop/panel-window.cjs'), 'utf8')));
   t.ok('external は、開く前に OS の層で見える Chrome の窓を前面にし（隠した窓に URL が入らないよう）、openExternal の失敗をログに残す',
     /await frontVisibleBrowser\(new URL\(href\)\.protocol\.slice\(0, -1\), href\)/.test(main) && /chromeOs\?\.raiseVisibleBrowser\?\.\(\{ scheme, url \}\)/.test(main) && /log\(`external failed:/.test(main));
   t.ok('見える Chrome の窓が無く、OS の層が新しい見える窓に URL を開いたときは、openExternal で開き直さない（二重に開かない）',

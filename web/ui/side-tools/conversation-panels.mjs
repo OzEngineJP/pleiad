@@ -44,6 +44,8 @@ export function createConversationPanels(dependencies) {
   const panels = mountConversationSideTools({
     createRoot, mountLinkStatus, request: requestHost,
     currentSession: () => state.current,
+    connectPanelDocument: dependencies.connectPanelDocument,
+    panelTitle: () => (state.sessions.find(row => row.id === state.current)?.title || document.title) + ' - Pleiad',
     workingDirectory: id => (id && id !== state.current ? state.sessions.find(session => session.id === id)?.cwd : null) ?? state.cwd,
     getContext: anchor => dependencies.channelsUi.contextForPanel(anchor) ?? workContext(anchor ?? (inWorkModal() ? $('workBody') : null))
       ?? { sessionId: state.current, at: anchor?.closest('.m')?.dataset.at },
@@ -143,7 +145,8 @@ export function createConversationPanels(dependencies) {
     return sessionId ? { sessionId, at: anchor.closest('.m')?.dataset.at, modal: modalPaneTarget() === sessionId } : null;
   }
   const rightPane = {
-    isOpen: () => panels.isBrowserOpen(), close: panels.closeBrowser,
+    focusWindow: panels.sideWindow.focus, detached: panels.sideWindow.detached,
+    isOpen: () => panels.sideWindow.detached() || panels.isBrowserOpen(), close: panels.closeBrowser,
     open(anchor) {
       refreshTaskChromeWindows({ opening: true });
       void panels.openBrowser(state.current, anchor).catch(reportPanelError);
