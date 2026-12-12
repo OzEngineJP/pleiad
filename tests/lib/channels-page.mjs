@@ -77,6 +77,8 @@ export async function withChannel(run, { thread = {}, channel = {}, bots = [{ id
       if (error) throw new Error(error.textContent);
       await run({ host, calls, feed, pane, composers });
     } finally {
+      pane.unwatchRemovals();
+      feed.unwatchRemovals();
       pane.show(null);
       feed.hide();
       // 見出しを外した後の一覧更新で、ルーティンの時刻表示の購読を解除する。
