@@ -513,6 +513,90 @@
         "call": "この通話で bot が話せる時間の上限に達しました。書き起こしは続けます",
         "daily": "今日 bot が話せる時間の上限に達しました。書き起こしは続けます"
       }
+    },
+    "v2": {
+      "elapsed": "通話の時間",
+      "panel": "通話のパネル",
+      "panelClose": "パネルを閉じる",
+      "hostUpdate": "このホストの更新が必要です",
+      "control": {
+        "minimize": "小さくする",
+        "close": "閉じる",
+        "restore": "通話の窓に戻る",
+        "bar": "通話の操作",
+        "more": "その他"
+      },
+      "ring": {
+        "count_other": "{{count}} 人を呼び出し中",
+        "ringing": "呼び出し中",
+        "noAnswer": "応答なし",
+        "again": "もう一度呼ぶ"
+      },
+      "people": {
+        "count_other": "{{count}} 人",
+        "search": "名前で探す",
+        "inCall": "通話中",
+        "invite": "招待できる人",
+        "call": "呼ぶ"
+      },
+      "tab": {
+        "transcript": "書き起こし",
+        "chat": "チャット",
+        "people": "参加者"
+      },
+      "transcription": {
+        "starting": "書き起こしの準備中",
+        "active": "書き起こし中",
+        "partial": "一部を書き起こし中",
+        "off": "書き起こし停止中",
+        "error": "書き起こしできません"
+      },
+      "transcript": {
+        "partialNote": "一部の人の声だけを書き起こしています",
+        "offNote": "書き起こしは止まっています。通話の声はそのまま届きます",
+        "errorNote": "書き起こしを始められませんでした。通話の声はそのまま届きます",
+        "startingNote": "書き起こしを準備しています",
+        "empty": "話すとここに書き起こしが出ます",
+        "speaking": "話し始めました",
+        "latest": "最新へ"
+      },
+      "chat": {
+        "thread": "通話のスレッド",
+        "openMain": "メインの窓で開く",
+        "empty": "まだ書き込みはありません",
+        "placeholder": "スレッドに返信",
+        "send": "送る"
+      },
+      "bot": {
+        "title": "bot を追加",
+        "inCall": "通話中",
+        "unavailable": "いまは使えません",
+        "remove": "外す",
+        "add": "追加",
+        "none": "通話に参加できる bot がありません",
+        "reason": {
+          "noVoice": "このホストでは bot の声を使えません",
+          "credit": "Plus の残りがありません",
+          "daily": "今日の bot の声の上限に達しました",
+          "call": "この通話の bot の声の上限に達しました"
+        },
+        "thinking": "考え中",
+        "error": "応答できません"
+      },
+      "tile": {
+        "muted": "マイク オフ"
+      },
+      "share": {
+        "yours": "あなたの画面",
+        "whose": "{{name}} の画面"
+      },
+      "incoming": {
+        "title": "{{name}} からの着信",
+        "started": "{{place}} で通話を始めました",
+        "startedPlain": "通話を始めました",
+        "decline": "拒否",
+        "accept": "参加"
+      }
     }
   }
 }

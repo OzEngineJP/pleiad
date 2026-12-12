@@ -25,6 +25,50 @@
       "kind": "state",
       "reason": "待ちではなく、自分が今何を共有しているかの札（相手に見えていると分かる必要がある）"
     },
+    "channels:call.v2.bot.inCall": {
+      "kind": "state",
+      "reason": "待ちではなく、bot が今この通話に入っているという今の状態（参加者のタブの Bots の行の添え書き。外すボタンと並ぶ）"
+    },
+    "channels:call.v2.bot.thinking": {
+      "kind": "aria",
+      "reason": "読み上げにだけ使う（bot が考えている間は、枠の右上の縁を点が 1 つ回る印の role=\"status\" の名前。画面に字は出さない）"
+    },
+    "channels:call.v2.people.inCall": {
+      "kind": "state",
+      "reason": "待ちではなく、参加者のタブで今この通話に入っている人をまとめる見出し（入っている人の今の状態）"
+    },
+    "channels:call.v2.ring.count": {
+      "kind": "state",
+      "reason": "待ちではなく、「N 人を呼び出し中」という、相手が出るまで鳴っている呼び出しの今の状態（操作の帯の左）"
+    },
+    "channels:call.v2.ring.ringing": {
+      "kind": "state",
+      "reason": "待ちではなく、相手が出るまで鳴っているという呼び出しの今の状態（呼び出し中の人の枠の名前の札と、参加者のタブの見出し）"
+    },
+    "channels:call.v2.transcript.partialNote": {
+      "kind": "state",
+      "reason": "待ちではなく、一部の人の声だけが書き起こされていることをパネルで知らせる、今の状態の案内（誰の声が残らないか分かる必要がある）"
+    },
+    "channels:call.v2.transcript.startingNote": {
+      "kind": "aria",
+      "reason": "読み上げにだけ使う（書き起こしの準備の間は、パネルの空の案内の場所に置いた光る帯の role=\"status\" の名前。画面に字は出さない）"
+    },
+    "channels:call.v2.transcription.active": {
+      "kind": "state",
+      "reason": "待ちではなく、全員の声が書き起こされていると分かるよう常に出す、書き起こしの今の状態（操作の帯の左）"
+    },
+    "channels:call.v2.transcription.off": {
+      "kind": "state",
+      "reason": "待ちではなく、書き起こしが止まっていると分かるよう常に出す、書き起こしの今の状態（操作の帯の左）"
+    },
+    "channels:call.v2.transcription.partial": {
+      "kind": "state",
+      "reason": "待ちではなく、一部の人の声しか書き起こされていないと分かるよう常に出す、書き起こしの今の状態（操作の帯の左）"
+    },
+    "channels:call.v2.transcription.starting": {
+      "kind": "aria",
+      "reason": "読み上げにだけ使う（書き起こしの準備の間は、操作の帯の左の明滅する点の role=\"status\" の名前。画面に字は出さない）"
+    },
     "channels:call.voice.transcribing": {
       "kind": "state",
       "reason": "待ちではなく、通話の声が書き起こされている（スレッドに残る）ことを入った全員へ知らせる断り（C4。録音はしない）"
