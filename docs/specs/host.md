@@ -195,6 +195,8 @@ Antigravity では Agent Client Protocol の初期化、作成または再開、
 
 ### ノートテイカーの文字起こしと途中の文字
 
+組織のブラウザー版との取り決め（ホスト側は未実装）。クラウドホストは所有者・管理者・一般メンバーの権限を判定し、対応時だけ画面の開始応答に `cloudChatVoice: 1` を載せる。自ホストで閲覧・送信できる AI チャットに限り `/voice-ws` で聞き取り・読み上げを行う。使用中の次の接続には `{"t":"error","fatal":true,"code":"voice-capacity"}` を送って閉じる。
+
 ノートテイカー（`/voice-ws?mode=notes`、`core/voice/notes-session.mjs`）は、マイクと PC の音の 2 本をそれぞれ聞き取り（上の「聞き取り（PC の中）」）、話している間の途中の文字を `partial { source, utt, startMs, text }` で送る。発話の区切りは無音 600ms。
 
 - 確定の行は同じ `source`・`utt` の `row` で、`partial` の後に届く。確定が空・失敗した発話は `drop { source, utt }`。話し手の分けと要約は確定だけを使う。

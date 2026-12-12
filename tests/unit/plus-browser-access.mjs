@@ -158,9 +158,17 @@ export default async function (t) {
     t.ok('デスクトップと端末のリモートは会話だけの制限にならない', desktop.conversationOnly === false);
 
     desktop.receiveVoice({ voice: 1 });
-    const cloudBase = createClientRuntime({ isConnected: () => true, browserScoped: true, voiceLinked: false });
+    const plusHost = {};
+    const cloudBase = createClientRuntime({ isConnected: () => true, browserScoped: true, plusHost });
     cloudBase.receiveVoice({ voice: 1 });
-    t.ok('通話: ホストが対応していれば（voice: 1）出す。クラウドの土台は音声の口が無いので、voice: 1 でも出さない', desktop.voice === true && cloudBase.voice === false);
+    t.ok('通話: ホストが対応していれば（voice: 1）出す。クラウドは voice: 1 だけでは出さない', desktop.voice === true && cloudBase.voice === false);
+
+    const screen = new AbortController();
+    plusHost.chatVoiceSignal = screen.signal;
+    t.ok('画面の接続中にクラウドの通話を許可する', cloudBase.voice === true);
+    screen.abort();
+    cloudBase.receiveVoice({ cloudChatVoice: 1 });
+    t.ok('前の開始応答が遅れても通話を復活させない', cloudBase.voice === false);
 
     const browser = createClientRuntime({ isConnected: () => true, browserScoped: true });
     t.ok('ブラウザー接続は READY 前は制限側で待つ', browser.conversationOnly === true);
