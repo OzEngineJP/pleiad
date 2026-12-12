@@ -1,0 +1,28 @@
+name: remote-browser
+
+on:
+  push:
+    branches: [main, 'integ/*']
+
+permissions:
+  contents: read
+
+jobs:
+  remote-browser:
+    # Playwright 1.60 の Chromium は Ubuntu 26.04 の ubuntu-latest で準備できないため固定する。
+    runs-on: ubuntu-24.04
+    # Windows で準備と両ブラウザーの試験を合わせて約 2 分 51 秒。
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.16.0'
+          cache: npm
+      - run: npm ci
+      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium firefox
+      - id: build
+        run: npm run build:web
+      - run: node tests/browser/remote-browser.mjs chromium
+      - if: "!cancelled() && steps.build.outcome == 'success'"
+        run: node tests/browser/remote-browser.mjs firefox
