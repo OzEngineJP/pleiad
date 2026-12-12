@@ -1,7 +1,7 @@
 // 戻る・進むの履歴の一覧（PC の上の帯の履歴のボタン）に、本物のアプリで移った場所の本当の題が出ること。
 //   ページを開く → チャンネルを開く → スレッドを開く → 題のある会話を開く、と画面を押して移り、
-//   履歴の一覧の各行が、ページの題・チャンネルの名前（見出しと同じ「#名前」。スレッドもそのチャンネルの名前）・会話の題であることを見る。
-//   種類の名前（「ページ」「チャンネル」「スレッド」「会話」）のままでないこと。
+//   履歴の一覧の各行の題が、ページの題・チャンネルの名前（見出しと同じ「#名前」。スレッドもそのチャンネルの名前）・会話の題と完全に一致することを見る。
+//   行が無いときも、題が種類の名前（「ページ」「チャンネル」「スレッド」「会話」）のままのときも、この一致で落ちる。
 // 題を読む画面の要素は配線（web/client-wire/frame.mjs の describeRoute の screen）が探す。
 // tests/browser/frame-nav-history.test.ts は題の決め方を jsdom で確かめるが、要素の探し方は試験の中に写している。
 // こちらは本番の配線のまま動かすので、配線の要素の名前を書き違えると落ちる。
@@ -19,7 +19,6 @@ const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-nav-history-titles-'));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const KIND_NAMES = ['会話', 'チャンネル', 'スレッド', 'ページ', '設定', '画面'];   // web/locales/ja/ui.json の app.nav.kind
 const PAGE_TITLE = '四半期の計画';
 const CHANNEL_NAME = '設計の相談';
 const CHAT_TITLE = 'リリース前の確認';
@@ -95,19 +94,17 @@ try {
   await page.locator('.fnh-pop .fnh-item').first().waitFor();
   const rows = () => page.evaluate(() => [...document.querySelectorAll('.fnh-pop .fnh-item')]
     .map((row) => ({ hash: row.dataset.hash, title: row.querySelector('.fnh-title')?.textContent ?? '' })));
+  let lastRows = [];   // 最後に読んだ一覧。落ちたときの手がかりに出す（通るときに読み直さない）
   const titles = async () => {
-    const list = await rows();
-    return Object.fromEntries(Object.entries(hashes).map(([kind, hash]) => [kind, list.find((row) => row.hash === hash)?.title ?? null]));
+    lastRows = await rows();
+    return Object.fromEntries(Object.entries(hashes).map(([kind, hash]) => [kind, lastRows.find((row) => row.hash === hash)?.title ?? null]));
   };
   // 題は移った後に描かれることがある（遅れて描かれた題は読み直す）。少しの間、揃うのを待つ
   let seen = await titles();
   for (const until = Date.now() + 5_000; Date.now() < until && JSON.stringify(seen) !== JSON.stringify(expected); await sleep(100)) seen = await titles();
   console.log('history titles', seen);
-  for (const [kind, title] of Object.entries(seen)) {
-    assert.ok(title !== null, `${kind} の行が履歴の一覧にある（行: ${JSON.stringify(await rows())}）`);
-    assert.ok(!KIND_NAMES.includes(title), `${kind} の行が種類の名前（${title}）のまま`);
-  }
-  assert.deepEqual(seen, expected, '履歴の一覧の題が、ページの題・チャンネルの名前・会話の題');
+  // 行が無い（null）のも、題が種類の名前のままなのも、この完全一致で落ちる
+  assert.deepEqual(seen, expected, `履歴の一覧の題が、ページの題・チャンネルの名前・会話の題（読んだ一覧: ${JSON.stringify(lastRows)}）`);
   await page.keyboard.press('Escape');
   await context.close();
   assert.deepEqual(errors.map((message) => message.replaceAll(server.token, '[test token]')), []);
