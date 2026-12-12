@@ -131,7 +131,9 @@ export default async function (t) {
   }
 
   // ---- 口: 止まったクラウドの読み取りだけ stopped-read が答える
-  const stoppedRows = scripted([{ state: 'ready', sessions: [{ id: 's1' }], channels: [{ id: 'c1' }] }]);
+  const stoppedRows = scripted([({ kind }) => kind === 'chat'
+    ? { state: 'ready', messages: [{ text: 'saved message' }], total: 1 }
+    : { state: 'ready', sessions: [{ id: 's1' }], channels: [{ id: 'c1' }] }]);
   const rawSent = [];
   const peer = {
     state: 'cloud-stopped', ready: null, generation: 1,
@@ -173,8 +175,8 @@ export default async function (t) {
     const router = createHostRouter({ localRequestHost: async () => ({ local: true }), hostConnections: hosts, wakeReadyLimitMs: 50 });
     const listed = await router.requestHost('listSessions', { hostId: 'cloud-1' });
     t.ok('listSessions は起こさずに stopped-read から返る', listed[0].id === 's1' && woke === 0);
-    const loaded = await router.requestHost('loadSession', { hostId: 'cloud-1', sessionId: 's1' }).catch((error) => error);
-    t.ok('loadSession も起こさない', woke === 0 && Array.isArray(loaded?.messages ?? []));
+    const loaded = await router.requestHost('loadSession', { hostId: 'cloud-1', sessionId: 's1' });
+    t.ok('loadSession も起こさない', woke === 0 && loaded.messages[0]?.text === 'saved message');
     const read = await router.requestHost('invoke', { hostId: 'cloud-1', op: 'channels.list', args: {} });
     t.ok('invoke(channels.list) も起こさない', woke === 0 && read.channels[0].id === 'c1');
     hosts.closeAll();
