@@ -121,11 +121,19 @@ A bot's face is a single big-eyed face. You can only choose one of 8 colors — 
 
 Bots that previously had an emoji or an image are shown with a colored face (the saved emoji and image are kept but not used for display).
 
+## Send a DM to another member
+
+In an organization workspace, you can send one-on-one direct messages (DMs) to other members of the same workspace. Member DMs are unavailable in personal workspaces.
+
+Open "Bots" in the sidebar, press "+" next to "DM", and choose a member. To return to the conversation, select their name under "DM".
+
+Only the two of you can read the conversation. Bots won't respond even if you mention them with `@`, and they don't save the conversation to memory. Posts and replies from the other member follow your notification settings for mentions.
+
 ## Call a bot with @
 
 Type `@` in the input of a channel or its thread to see bot suggestions. The bot you pick becomes one block of "face + name", and one Backspace or the block's "×" removes it. You can line up as many as you like, and all of them are reached. After sending, the recipients still show as blocks in the bot's color.
 
-- **Without @**: in a DM the message goes to that bot; in a thread a bot has already answered, it goes to the bot that answered before. A channel's first post, or a thread no bot has answered yet, gets no response. Before you send, a line above the input says "Nobody is mentioned, so no bot will respond" with a "Call @bot" button; press it to insert the block.
+- **Without @**: in a DM with a bot, the message goes to that bot; in a thread a bot has already answered, it goes to the bot that answered before. A channel's first post, or a thread no bot has answered yet, gets no response. Before you send, a line above the input says "Nobody is mentioned, so no bot will respond" with a "Call @bot" button; press it to insert the block.
 - **Bots that aren't members**: calling a bot that isn't a channel member with `@` adds it to the members when you post, and tells you ("Added … to the channel members").
 - **How a bot runs**: under a thread's input there are only attachments and send. The model, working folder, and approval mode are set on the bot's page (they can't be changed per thread).
 
