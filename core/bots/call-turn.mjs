@@ -8,8 +8,6 @@ import { channelWorkspaceId } from '../channels/types.mjs';
 import { turnBilling } from '../plus/turn-billing.mjs';
 import { replyText } from './dispatch.mjs';
 import { SILENT_MARK } from './silence.mjs';
-import { OWNER } from '../call/record-format.mjs';
-import { tagBotNames } from '../voice/call-voice.mjs';
 
 const MAX_CONTEXT = 4000;
 function remember(member, row) {
@@ -181,13 +179,9 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
     if (!c || row.phase !== 'final' || row.speaker.kind !== 'person' || !row.text.trim() || c.seen.has(row.id)) return;
     c.seen.add(row.id);
     if (!c.members.size) return;
-    const alone = rooms.onlyPerson(callId, row.speaker.id === OWNER ? null : row.speaker.id);
-    const matched = new Set();
-    if (!alone) tagBotNames(row.text, [...c.members.values()].map(m => m.view.name), matched);
     for (const member of c.members.values()) {
       if (member.inactive || row.at < member.since) continue;
       remember(member, row);
-      if (!alone && !matched.has(member.view.name)) continue;
       const { botId, generation } = member.view;
       const turn = { callId, botId, generation, turnId: ++c.turn, row };
       member.latest = turn.turnId;

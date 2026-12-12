@@ -1,6 +1,6 @@
 import { generate } from '../lib/fake-tts-runner.mjs';
 import { EventEmitter } from 'node:events';
-import { createCallVoice, tagBotNames } from '../../core/voice/call-voice.mjs';
+import { createCallVoice } from '../../core/voice/call-voice.mjs';
 import { createCallRoomsV2, SEAT_MS } from '../../core/call/room.mjs';
 import { createCallTranscript } from '../../core/call/transcript.mjs';
 import { createCallBots } from '../../core/bots/call-turn.mjs';
@@ -11,7 +11,7 @@ import { DAILY_LIMIT_MINUTES } from '../../core/voice/settings.mjs';
 import { toneFrame } from '../lib/fake-openrouter.mjs';
 
 export const name = 'call-voice';
-export const title = '通話の書き起こし、bot の呼びかけと読み上げ、利用上限を確かめる';
+export const title = '通話の書き起こし、bot の参加と読み上げ、利用上限を確かめる';
 // wait: 偽の聞き取り・読み上げの非同期の結果を待つ（出来事の口が無いので、条件を短い間隔で見る）
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, ms = 8000) { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await sleep(10); } return fn(); }
@@ -193,7 +193,7 @@ async function testCallBots(t) {
     usage: { today: async () => ({ callSeconds: seconds }), add: async delta => { seconds += delta.callSeconds; } },
     getPrefs: () => ({ voice: { ttsVoice: 'F2' } }),
     clients: {
-      stt: { transcribe: async () => ({ text: 'Ｏｗｌ question' }) },
+      stt: { transcribe: async () => ({ text: 'question' }) },
       async generate({ generationConfig }, signal) {
         audio.push({ ...generationConfig, signal });
         if (fail) throw new Error();
@@ -256,14 +256,11 @@ async function testCallBots(t) {
   await human('empty', { text: '' });
   await human('partial', { phase: 'partial' });
   await human('bot', { speaker: { kind: 'bot' } });
-  await human('chat', { text: 'a bowl' });
-  t.ok('2人の会話では名前を呼ぶまで起こさない', !prompts.length);
+  t.ok('名前を含む参加前の発言や途中の行、bot の発言には応答しない', !prompts.length);
   sockets[0].speak();
   await clock.flush();
   const replies = () => transcript.live(callId).rows.filter(r => r.speaker.kind === 'bot');
-  t.ok('呼ばれなかった発言も残し、参加前・空・途中の行を除く', prompts[0]?.prompt.includes('B: a bowl')
-    && !/B: (Owl (before|old|partial)|\s*$)/m.test(prompts[0].prompt));
-  t.ok('人の新しい確定だけで応答し、複数文を1行に保存', prompts.length === 1 && prompts[0].prompt.endsWith('question')
+  t.ok('複数人でも名前を含まない確定発言に応答し、複数文を1行に保存', prompts.length === 1 && prompts[0].prompt.endsWith('question')
     && replies().length === 1 && replies()[0].text.includes('Second') && replies()[0].phase === 'final'
     && fakes.calls.filter(c => c.method === 'appendFinal').length === 2);
   t.ok('手元のモデルに言語と声を渡し、音声の時間を席数によらず計上', audio[0]?.extra.lang === 'en'
@@ -310,25 +307,27 @@ async function testCallBots(t) {
   await turns.run('call.bot.add', actor, { ...ref, requestId: '11', botId: 'fox' });
   result = { text: 'Owl can help.' };
   await human('fox', { text: 'Fox?' });
+  t.ok('名前で応答先を選ばず参加中の bot にだけ渡す', prompts.length === 7
+    && prompts[5].botId === 'owl' && prompts[6].botId === 'fox' && !prompts[6].prompt.includes('Owl failed'));
   result = { text: '[[no-reply]]' };
   await human('followup');
-  t.ok('別のbotの返事は呼びかけにせず次の文脈に残す', prompts.length === 7
-    && prompts[5].botId === 'fox' && !prompts[5].prompt.includes('Owl failed')
-    && prompts[6].prompt.includes('Fox: Owl can help.'));
+  t.ok('別の bot の返事は次の文脈に残す', prompts.length === 9
+    && prompts[7].botId === 'owl'
+    && prompts[7].prompt.includes('Fox: Owl can help.'));
   await turns.run('call.bot.remove', actor, { ...ref, requestId: '12', botId: 'fox' });
   rooms.disconnect('a');
   result = { aborted: true, reason: 'timeout' };
   await Promise.all([human('stale', { text: 'previous' }), human('latest', { text: 'next' })]);
-  t.ok('1人なら呼びかけ不要で古い要求は文脈だけに残す', prompts.length === 8
+  t.ok('古い要求は文脈だけに残す', prompts.length === 10
     && prompts.at(-1).prompt.endsWith('B: previous\n> B: next') && !prompts.at(-1).prompt.includes('Owl pending'));
   t.ok('生成は60秒まで、時間切れでは聞き取りに戻る', prompts.at(-1).timeoutMs === 60_000
     && turns.live(callId).bots[0].status === 'listening');
   result = { text: '[[no-reply]]' };
   await human('silent');
-  t.ok('沈黙の印は読み上げず記録しない', prompts.at(-1).prompt.includes(result.text) && replies().length === 5);
+  t.ok('沈黙の印は読み上げず記録しない', prompts.at(-1).prompt.includes(result.text) && replies().length === 6);
   rooms.close();
   await human('ended');
-  t.ok('終了後は起こさず投稿は常に0件', prompts.length === 9 && !posts.length);
+  t.ok('終了後は起こさず投稿は常に0件', prompts.length === 11 && !posts.length);
   await transcript.flush(callId);
   const dmRoom = { kind: 'dm', channelId: 'dm' };
   const dm = await rooms.run('call.join', actor, { ...join, channelId: 'dm', room: dmRoom });
@@ -344,8 +343,4 @@ async function testCallBots(t) {
 export default async function (t) {
   await testCallBots(t);
   await testTranscript(t);
-  // ---- tagBotNames: 声では @ を言えないので、チャンネルの bot の名前の前に付ける
-  t.ok('@ を付ける: 最初に出た所だけ・全角や大文字小文字の違いも名前とみなす', tagBotNames('owl さん、Owl も', ['Owl']) === '@owl さん、Owl も' && tagBotNames('ＯＷＬ聞いて', ['Owl']) === '@ＯＷＬ 聞いて');
-  t.ok('@ を付けない: もう @ がある・英数字の語の中（bowl）・長い名前の一部（Owl-2 の Owl）', tagBotNames('@Owl どう', ['Owl']) === '@Owl どう' && tagBotNames('bowl', ['Owl']) === 'bowl' && tagBotNames('Owl-2 お願い', ['Owl', 'Owl-2']) === '@Owl-2 お願い');
-
 }

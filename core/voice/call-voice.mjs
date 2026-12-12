@@ -9,40 +9,6 @@ import { CALL_LIMIT_MINUTES, DAILY_LIMIT_MINUTES, languageOf, normalizeVoiceSett
 
 const MAX_JSON_BYTES = 64 * 1024;
 
-const fold = (s) => String(s).normalize('NFKC').toLowerCase();
-
-/**
- * 話した文の bot の名前の前に @ を付ける（最初に出た所だけ。もう @ が付いていれば付けない）。名前の直後が字のときは空白を挟む
- * （mentions.mjs は `@Owlやって` を数えない）。長い名前を先に見る（Owl-2 と Owl）
- */
-export function tagBotNames(text, names, matched = null) {
-  let out = String(text);
-  const sorted = [...new Set(names.filter((n) => typeof n === 'string' && n.trim()))].sort((a, b) => fold(b).length - fold(a).length);
-  for (const name of sorted) {
-    const key = fold(name);
-    const chars = Array.from(out);
-    const parts = chars.map((c) => fold(c));
-    let hit = null;
-    for (let i = 0; i < chars.length && !hit; i++) {
-      if (!parts[i] || !key.startsWith(parts[i])) continue;
-      let acc = '', j = i;
-      while (j < chars.length && acc.length < key.length) acc += parts[j++];
-      if (acc !== key) continue;
-      const prev = i > 0 ? parts[i - 1] : '';
-      const next = j < chars.length ? parts[j] : '';
-      // 英数字の語の中（bowl の owl）・長い名前の一部（Owl-2 の Owl）は名前ではない
-      if (/[a-z0-9_]$/.test(prev) || /^[a-z0-9_-]/.test(next)) continue;
-      hit = { i, j, tagged: prev === '@' };
-    }
-    if (hit) matched?.add(name);
-    if (!hit || hit.tagged) continue;
-    const after = hit.j < chars.length ? chars[hit.j] : '';
-    const gap = after && /[\p{L}\p{N}_-]/u.test(after) ? ' ' : '';
-    out = [...chars.slice(0, hit.i), '@', ...chars.slice(hit.i, hit.j), gap, ...chars.slice(hit.j)].join('');
-  }
-  return out;
-}
-
 /**
  * @param {object} d
  * @param {object} d.transcript 通話の席と書き起こしの接続を照合する

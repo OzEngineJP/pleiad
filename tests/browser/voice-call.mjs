@@ -2,7 +2,7 @@
 //   頭の通話ボタン → 準備中 → 聞いています → 声（偽のマイク）→ 途中の文字が吹き出しに出る → まとめ待ち（残りの線・［いま送る］［取り消す］）→ 1 通で送る → 返事 → 読んでいる場所の下線が伸びる →
 //   止める（ここで止めました · 続きを読む）→ ミュート → 終える。さらに、取り消す・送信待ち（時計と［取り消す］）・差し込み待ち → AI に渡しました（承認済み 2026-10-07）。
 //   待っている間の声（受け取りの一言・待ちの実況）と、通話を終えたときのまとめ待ち（［切る］・会話を移る）。
-//   Chats の会話（チャンネルの通話は、入ると書き起こし・bot の声）。権限なしの一行・キーなしの通話。ライト・ダーク・1280・360。
+//   Chats の会話（スレッドの通話と bot の DM での返事の再生も確認）。権限なしの一行・キーなしの通話。ライト・ダーク・1280・360。
 //   失敗の知らせ（承認済み 2026-10-07）: 聞き取れなかった行（会話の末尾 → 話し始めて畳む・続けて N 回・通話を終えて消える）・読み上げの失敗（返事の下）・通話の状態の一行（× ・会話を移ると消える）。
 // 実行: node tests/browser/voice-call.mjs   （playwright-core は playwright-cli 同梱のものを使う。環境変数 PW_CORE・PW_CHROMIUM で替えられる）
 //   VOICE_SHOTS=<ディレクトリ> を渡すと、場面ごとに撮る（temporary/screenshots/voice-call-<場面>.png）。
@@ -553,7 +553,6 @@ try {
   {
     await sleep(1500);   // 前の場面の聞き取りの読みが出尽くしてから、この場面の字を並べる
     resetTranscript();
-    setStt('Owl echo:了解です');
     await admin.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
     const owl = (await admin.cmd('invoke', { op: 'bots.create', args: { name: 'Owl', icon: '🦉', backend: 'fake', persona: '調べ物が得意' } }));
     const ch = await admin.cmd('invoke', { op: 'channels.create', args: { name: 'release-ci', purpose: 'リリースの CI を見張る', members: [owl.id] } });
@@ -566,10 +565,39 @@ try {
     await page.locator('.cv-win').waitFor();
     await page.locator('.cv-win .cv-leave').click();
     await page.locator('.cv-win').waitFor({ state: 'detached' });
-    await page.evaluate(id => { location.hash = '#pleiad/channels/channel/' + encodeURIComponent(id); }, owl.dmChannelId);
+    setStt('echo:了解です');
+    await page.evaluate(id => {
+      location.hash = '#pleiad/channels/channel/' + encodeURIComponent(id);
+      // 読み上げの音声を予約しただけでは成功にしない。再生側の時計で開始を確かめる。
+      const start = AudioBufferSourceNode.prototype.start;
+      window.__callAudio = [];
+      AudioBufferSourceNode.prototype.start = function (...args) {
+        start.apply(this, args);
+        if (this.buffer?.length) window.__callAudio.push({
+          context: this.context, at: args[0] ?? 0, samples: this.buffer.getChannelData(0).slice(0, 128),
+        });
+      };
+    }, owl.dmChannelId);
+    let replyId, samples;
+    page.on('websocket', socket => {
+      if (!socket.url().includes('/voice-ws?mode=call')) return;
+      socket.on('framereceived', ({ payload }) => {
+        if (typeof payload === 'string') {
+          const msg = JSON.parse(payload);
+          if (msg.t === 'seg' && msg.text.includes('了解です')) replyId = msg.id;
+        } else if (!samples && payload.length >= 7 && payload[0] === 1 && payload.readUInt32LE(1) === replyId) {
+          const count = Math.min(128, Math.floor((payload.length - 5) / 2));
+          samples = Array.from({ length: count }, (_, i) => payload.readInt16LE(5 + i * 2) / 32768);
+        }
+      });
+    });
     await page.locator('.ch-top').getByRole('button', { name: CH_JA.call.start, exact: true }).click();
     await page.locator('.cv-stage [data-kind="bot"]').waitFor();
     check(await page.locator('.cv-stage [data-kind="bot"]').count() === 1, 'DM の相手だけが一度参加する');
+    await until(() => samples, 'DM bot reply audio', 30000);
+    const played = await page.waitForFunction(expected => window.__callAudio.some(({ context, at, samples }) =>
+      context.state === 'running' && context.currentTime > at && expected.every((v, i) => samples[i] === v)), samples);
+    check(await played.jsonValue(), 'DM の bot の返事を受信し、ブラウザーで音声の再生が始まる');
     await page.locator('.cv-win .cv-leave').click();
     resetTranscript();
     await context.close();

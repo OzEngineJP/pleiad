@@ -25,7 +25,7 @@ async function voiceSocket({ port, token, headers = {} }) {
 
 export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-call-voice-')));
-  let spoken = 'Owl echo:了解です';
+  let spoken = 'echo:了解です';
   const api = await startFakeOpenRouter({ transcripts: () => spoken });
   // 聞き取りの偽の子（tests/lib/fake-stt-runner.mjs）が返す文字は、このファイルの中身
   const replyFile = path.join(scratch, 'stt-reply.txt');

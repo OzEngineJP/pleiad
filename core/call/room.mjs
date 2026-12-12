@@ -251,10 +251,6 @@ export function createCallRoomsV2({
 
   return {
     run, hostInstance, voiceSeat,
-    onlyPerson(callId, uid) {
-      const p = byUser.get(uid);
-      return p?.session.callId === callId && p.session.peers.size === 1 && p.session.peers.has(p.id);
-    },
     publishRings({ callId, rings }) {
       for (const r of rooms.values()) if (r.callId === callId) {
         const seq = ++r.seq;
