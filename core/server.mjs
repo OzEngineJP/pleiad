@@ -1058,6 +1058,13 @@ const callRecords = createCallRecords({
   log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
 });
 const voiceHost = createVoiceHost({
+  summaryHost: {
+    get botSlots() { return botSlots; },
+    internalCall: args => internalCalls.call(args),
+    label: id => getBackend(id)?.label ?? id,
+    candidates: summaryCandidates,
+    resolve: resolveSummaryTarget,
+  },
   onCallEnded: (info) => callRecords.ended(info),
   dataDir: store.dataDir, endpoint: async (target, workspace) => apiKeys.useEndpoint('voice', await voiceBilling(target, workspace)), keyStorage: () => apiKeySecrets.status(),
   getPrefs: () => store.getPrefs(), uiLang: () => currentLocale(), t, callRooms,
@@ -2946,7 +2953,7 @@ const botSlots = {
     if (picked) return { target: picked };
     const untils = skipped.map(row => Date.parse(row.until)).filter(Number.isFinite);
     // 使用量を読めない候補（互換の接続先など）が残っていれば、［再開］で 1 回だけ試せる
-    const unknown = skipped.some(row => !row.until && (row.reason === 'usage_unknown' || row.reason === 'usage_stale' || row.endpoint));
+    const unknown = skipped.some(row => !row.until && (row.reason === 'quota_high' || row.reason === 'usage_unknown' || row.reason === 'usage_stale' || row.endpoint));
     return { target: null, until: untils.length ? Math.min(...untils) : null, ...(unknown ? { unknown: true } : {}) };
   },
   held: slot => {
@@ -2957,6 +2964,59 @@ const botSlots = {
   limited: ({ resetsAt, window, ...slot }) => limitedSlots.record({ ...botSlotOf(slot), resetsAt, window })?.until ?? null,
   passed: slot => { const { backend, model, account } = botSlotOf(slot); limitedSlots.clear(backend, model, account); },
 };
+
+// ノートには bot がいないので、会話の既定から始め、振り分けの候補と残るエージェントを同じ順で試す。
+async function summaryCandidates(choice) {
+  const prefs = await store.getPrefs();
+  const backend = getBackend(prefs.backend)?.id ?? defaultBackend()?.id;
+  const first = [];
+  if (choice && typeof choice.backend === 'string' && getBackend(choice.backend)) {
+    const field = key => typeof choice[key] === 'string' ? choice[key].slice(0, 200) : '';
+    first.push({ backend: choice.backend, model: field('model'), effort: field('effort'), account: field('account'), endpoint: field('endpoint') });
+  }
+  if (backend) first.push({ backend, account: await defaultAccount(backend), light: true });
+  // 通常の Plus は自動委譲の対象外。個人の内部呼び出しではログイン中なら使える。
+  const last = backend !== PLUS_BACKEND_ID && getBackend(PLUS_BACKEND_ID) ? { backend: PLUS_BACKEND_ID, light: true } : null;
+  const rest = listBackends().filter(b => b.id !== backend && b.id !== PLUS_BACKEND_ID);
+  const defaults = await Promise.all(rest.map(async b => candidateId(b.id, null, await defaultAccount(b.id))));
+  const configured = routingSettingsCache.enabled ? botCandidates(routingSettingsCache) : [];
+  const candidates = [...new Set([...configured, ...defaults])];
+  return { first, last, routing: { levels: [{ id: 'level_1', name: '' }], tiers: { level_1: candidates } } };
+}
+
+async function resolveSummaryTarget(target) {
+  const backend = getBackend(target.backend);
+  if (!backend || (target.endpoint && !endpointCapable(backend))) return null;
+  const installed = installation(backend.id);
+  if (!installed.installed) return null;
+  const endpoint = target.endpoint ? await compatEndpoints.resolve(target.endpoint, backend.id) : null;
+  if (target.endpoint && !endpoint) return null;
+  const accountId = endpoint ? '' : target.account || '';
+  if (accountId && !accountKind(backend)) return null;
+  const scoped = accountId ? await scopedOrUnavailable(backend, accountId) : backend;
+  const cwd = os.homedir();
+  if (!endpoint && !accountId && backend.id !== PLUS_BACKEND_ID && installed.installUrl && scoped.auth?.status) {
+    const status = await scoped.auth.status({ probe: false }).catch(() => null);
+    if (status?.loggedIn === false && !status.unconfirmed && !status.pending) return null;
+  }
+  const models = endpoint ? {} : await scoped.models(cwd);
+  const automatic = target.light || (target.candidate && !target.model && !endpoint);
+  const light = automatic ? await scoped.summaryDefaults?.(models) : null;
+  const defaultModel = endpoint?.roles?.main || models['']?.resolvesTo || Object.keys(models)[0] || '';
+  const model = light?.model ?? (target.model || defaultModel);
+  if (target.model && !await validModel(scoped, target.model, cwd, target.endpoint)) return null;
+  const effort = light?.effort ?? (automatic ? undefined : await resolveEffort(null, target.effort, scoped, model, cwd, await endpointRow(target.endpoint)));
+  const display = model || defaultModel;
+  const modelLabel = light?.modelLabel || models[display]?.resolvedLabel || models[display]?.label || display;
+  if (!modelLabel) return null;
+  if (!endpoint && !target.candidate && backend.id !== PLUS_BACKEND_ID) {
+    const state = checkCandidate(candidateId(backend.id, model || null, accountId),
+      { usage: routingUsage.snapshot(), now: Date.now(), limitsOnly: true });
+    if (state.reason === 'unavailable') return null;
+    if (state.reason === 'quota_high') return { backend, accountId, model, held: { until: state.until ?? null } };
+  }
+  return { backend, accountId, endpoint, model, modelLabel, effort, cwd, locale: currentLocale() };
+}
 
 async function delegationRoutingState(bot = null) {
   const settings = bot ? { ...botRoutingSettings(bot), table: {}, kinds: [], avoidPercent: 100 } : routingSettingsCache;

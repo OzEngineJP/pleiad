@@ -7,13 +7,13 @@
 //                                          split = ブロックの「話者を分ける」（'them' なら、送るための音をマイクの分は持たない）
 //   バイナリ  [チャンネル(1 バイト: 0 = マイク、1 = PC の音)][16kHz s16le モノラル]
 //   { t: 'stop' }                          録るのを終える。話している途中の分も確定させ、出そろったら stopped
-//   { t: 'summarize', id, input }          要約を作る（core/notetaker/summary.mjs の input）
+//   { t: 'summarize', id, input, choice }          要約を作る（core/notetaker/summary.mjs の input）
 //   { t: 'diarize', id, split, rows, mic, pc, voices?, owner? }  話者を分ける（下の「話者を分ける」）
 // 下り（ホスト → 画面）
 //   ready { limits: { sessionMinutes, dailyMinutes, usedTodaySeconds }, transcribe }
 //   speaking { source, on } / row { source, utt, startMs, endMs, text, vid? } / stopped { voice } / limit { reason: 'session'|'daily' }
 //   partial { source, utt, startMs, text }（話している途中の文字。同じ source・utt の row か drop が来たら置き換わる／消える。保存しない）/ drop { source, utt }
-//   summary { id, summary } / summary-error { id, code: 'short'|'empty'|'plus'|'upstream'|'parse' }
+//   summary { id, summary } / summary-error { id, code: 'short'|'empty'|'limited'|'unavailable'|'upstream'|'parse' }
 //   diarized { id, plan: { assign, me, resetMic }, voices: { v, model, dim, ref } | null }
 //   diarize-error { id, code: 'busy'|'empty'|'elsewhere'|'failed' }（elsewhere = 特徴は録った PC にだけある）
 //   error { code, fatal? }（聞き取りの失敗。本文は渡さない）
@@ -38,10 +38,9 @@ import { isVoicesRef, voicesOwner } from './notes-voices.mjs';
 /** 1 回に録れる長さ（分）と 1 日（この PC の日付）に録れる長さ（分）。費用の安全弁 */
 export const NOTES_SESSION_MINUTES = 180;
 export const NOTES_DAILY_MINUTES = 360;
-/** 要約の回数の上限: 1 つの接続・同時・1 日（この PC の日付）。作り直しを続けても費用が青天井にならない安全弁 */
+/** 要約の回数の上限: 1 つの接続・同時。作り直しを続けても費用が青天井にならない安全弁 */
 export const NOTES_SUMMARY_PER_CONNECTION = 10;
 export const NOTES_SUMMARY_PARALLEL = 1;
-export const NOTES_SUMMARY_PER_DAY = 60;
 export const CHANNELS = Object.freeze(['mic', 'system']);
 /** 会議の区切り: 息継ぎで行が割れないよう、無音を通話より長めに待つ */
 export const NOTES_CUT = Object.freeze({ ...DEFAULT_CUT, endSilenceMs: 900 });
@@ -132,12 +131,12 @@ function diarizeRows(rows) {
  * @param {object} d
  * @param {(o: object) => void} d.send
  * @param {() => void} d.close
- * @param {() => Promise<{ settings: object, config: object|null, uiLang: string, usage: object, todayNotesSeconds: number, startError?: object }>} d.hello
+ * @param {() => Promise<{ settings: object, uiLang: string, usage: object, todayNotesSeconds: number }>} d.hello
  * @param {{ ready: () => Promise<boolean>, embed: (pcm: Uint8Array) => Promise<Float32Array|null>, model: string, dim: number }|null} [d.voiceprint]  声の特徴を取る部品（voiceprint.mjs）。null は分けない
  * @param {{ has: Function, read: Function, write: Function }|null} [d.voices]  声の特徴の置き場所（notes-voices.mjs）
  * @param {{ stt?: object, summarize?: Function }} [d.clients]  テスト用の差し替え
  */
-export function createNotesSession({ send, close, hello, log = () => {}, now = Date.now, clients = {}, tickMs = TICK_MS, voiceprint = null, voices = null }) {
+export function createNotesSession({ send, close, hello, log = () => {}, now = Date.now, clients = {}, summaryHost, tickMs = TICK_MS, voiceprint = null, voices = null }) {
   let ctx = null;
   let started = false, closed = false, recording = false, stopping = null;
   const transcribers = new Map();   // 'mic' | 'system' -> transcriber
@@ -175,7 +174,6 @@ export function createNotesSession({ send, close, hello, log = () => {}, now = D
   const setup = async (msg) => {
     ctx = await hello();
     if (closed) return;
-    if (ctx.startError) { send({ t: 'error', fatal: true, ...ctx.startError }); close(); return; }
     if (!clients.stt) { send({ t: 'error', code: 'start', fatal: true }); close(); return; }
     const transcribe = msg.transcribe !== false;
     if (transcribe && ctx.todayNotesSeconds >= NOTES_DAILY_MINUTES * 60) { send({ t: 'error', code: 'daily-limit', fatal: true }); close(); return; }
@@ -268,11 +266,10 @@ export function createNotesSession({ send, close, hello, log = () => {}, now = D
     } finally { diarizing = null; }
   }
 
-  async function summarize(id, input) {
+  async function summarize(id, input, choice) {
     if (typeof id !== 'string' || id.length > 64 || !input || typeof input !== 'object') return;
-    // 要約だけの接続（transcribe:false）も費用がかかるので、1 つの接続の回数・同時の数・1 日の回数に上限を付ける
-    if (summaries.size >= NOTES_SUMMARY_PARALLEL || summaryCount >= NOTES_SUMMARY_PER_CONNECTION
-      || (await ctx.usage.today()).summaries >= NOTES_SUMMARY_PER_DAY) {
+    // 要約だけの接続（transcribe:false）も費用がかかるので、1 つの接続の回数・同時の数に上限を付ける
+    if (summaries.size >= NOTES_SUMMARY_PARALLEL || summaryCount >= NOTES_SUMMARY_PER_CONNECTION) {
       log('notes.summary_limit', { count: summaryCount });
       if (!closed) send({ t: 'summary-error', id, code: 'limit' });
       return;
@@ -283,11 +280,11 @@ export function createNotesSession({ send, close, hello, log = () => {}, now = D
     summaries.set(id, abort);
     try {
       const make = clients.summarize ?? createSummary;
-      const summary = await make(ctx.config, sanitize(input), { signal: abort.signal, log, now });
+      const summary = await make(summaryHost, sanitize(input), { signal: abort.signal, choice, now });
       if (!closed) send({ t: 'summary', id, summary });
     } catch (error) {
       log('notes.summary_failed', { code: error?.code ?? 'upstream' });
-      if (!closed) send({ t: 'summary-error', id, code: ['short', 'empty', 'plus', 'parse'].includes(error?.code) ? error.code : 'upstream' });
+      if (!closed) send({ t: 'summary-error', id, ...(Number.isFinite(error?.until) ? { until: error.until } : {}), code: ['short', 'empty', 'limited', 'unavailable', 'parse'].includes(error?.code) ? error.code : 'upstream' });
     } finally { summaries.delete(id); }
   }
 
@@ -325,7 +322,7 @@ export function createNotesSession({ send, close, hello, log = () => {}, now = D
       switch (msg?.t) {
         case 'hello': if (!started && !ctx) await setup(msg).catch((e) => { log('notes.start_failed', { error: String(e?.message ?? e).slice(0, 200) }); if (!closed) { send({ t: 'error', code: 'start', fatal: true }); close(); } }); break;
         case 'stop': if (started) await stop(); break;
-        case 'summarize': if (started) await summarize(msg.id, msg.input); break;
+        case 'summarize': if (started) await summarize(msg.id, msg.input, msg.choice); break;
         case 'diarize': if (started) await diarize(msg); break;
       }
     },

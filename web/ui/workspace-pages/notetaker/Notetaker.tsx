@@ -14,18 +14,20 @@ import type { Block } from '../model';
 import { below } from '../tree/PageMenu';
 import { createNotetaker, INITIAL_TAB, splitOf } from './controller.mjs';
 import { systemAudioReason } from './recorder.mjs';
+import { composer as summaryComposer, summaryChoice } from './choice.mjs';
+import { SummaryPicker } from './SummaryPicker';
 import './notetaker.css';
 
 type Attrs = NonNullable<Block['attrs']>;
 type Row = { id: string; at: number; end: number; source: string; speaker: string; text: string };
 type Transcript = { rows: Row[]; speakers?: Record<string, { name?: string; kind?: 'person' | 'bot'; ref?: string }>; me?: string };
 type Item = { text: string; done?: boolean; owner?: string; cites: string[] };
-type Summary = { sections: { kind: 'decisions' | 'todos' | 'topics'; items: Item[] }[] };
+type Summary = { agent?: string; model?: string; fallback?: { agent: string; limited?: boolean; until?: number }; sections: { kind: 'decisions' | 'todos' | 'topics'; items: Item[] }[] };
 /** メモの 1 行。id は要約の根拠が指す名前、at は録り始めからの時刻（書き始めた時。録る前のメモには無い）。checked は前の「[ ] 」の行 */
 type MemoRow = { id?: string; at?: number; text: string; checked?: boolean };
 type Memo = MemoRow[];
 type Tab = 'summary' | 'transcript';
-type Panel = { phase: 'idle' | 'starting' | 'recording' | 'stopping'; summary: 'idle' | 'working' | 'error'; summaryError: string | null;
+type Panel = { phase: 'idle' | 'starting' | 'recording' | 'stopping'; summary: 'idle' | 'working' | 'error'; summaryError: string | null; summaryUntil?: number;
   error: { code: string; percent?: number } | null; system: 'on' | 'lost' | 'off'; level: number; speaking: { mic: boolean; system: boolean }; limit: 'session' | 'daily' | null; startedAt: number | null;
   splitting: 'all' | 'mic' | null; splitError: string | null; partials: { source: 'mic' | 'system'; utt: number; at: number; text: string }[];
   live: Row[] };
@@ -102,6 +104,7 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
   const [panel, setPanel] = useState<Panel>(NO_PANEL);
   const controller = useRef<ReturnType<typeof createNotetaker> | null>(null);
   const [tab, setTab] = useState<Tab>(INITIAL_TAB);
+  const [picker, setPicker] = useState<HTMLElement | null>(null);
   const [menu, setMenu] = useState<{ anchor: OverlayAnchor; opener: HTMLElement } | null>(null);
   const [rename, setRename] = useState<{ key: string; anchor: OverlayAnchor; opener: HTMLElement } | null>(null);
   const [mark, setMark] = useState<string>();
@@ -269,6 +272,10 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
     const lang = uiLanguage();
     const picks = <T extends string>(key: 'format' | 'language', values: readonly T[], current: string, label: (value: T) => string): MenuItem[] =>
       values.map(value => ({ label: label(value), radio: true, checked: value === current, onClick: () => write?.({ [key]: value === 'auto' ? null : value }, `notetaker:${key}`) }));
+    const choice = summaryChoice();
+    const modelItem: MenuItem = { dialog: true, label: t(base + 'summaryModel'),
+      hint: choice ? choice.label || choice.model || t('chat.model.default') : t('composer.autoPick.chip'),
+      onClick: () => setPicker(menu!.opener) };
     const formatItem: MenuItem = { label: t(`${base}format`), hint: t(`${base}formats.${format}`), sub: (): MenuItem[] => [
       ...picks('format', FORMATS, format, value => t(`${base}formats.${value}`)),
       ...(format === 'custom' ? [{ input: { placeholder: t(`${base}formatNote`), value: a.formatNote ?? '', onCommit: (value: string) => write?.({ formatNote: value }, 'notetaker:format-note') } }] : []),
@@ -276,12 +283,12 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
     // 通話から写したブロック: 言語・話者の分け方・消す は出さない（行はスレッドの投稿に合わせ直されるので、消しても戻る）
     if (call) return [
       ...(rows.length && !busy ? [{ label: a.summary ? t(`${base}regenerate`) : t(`${base}call.summarize`), onClick: () => void controller.current?.summarize() }] : []),
-      formatItem,
+      formatItem, modelItem,
       { label: t(`${base}call.openThread`), onClick: openThread },
     ];
     return [
       ...(rows.length && !busy ? [{ label: t(`${base}regenerate`), onClick: () => void controller.current?.summarize() }] : []),
-      formatItem,
+      formatItem, modelItem,
       { label: t(`${base}language`), hint: language === 'auto' ? t(`${base}languageAuto`) : languageName(language, lang),
         sub: (): MenuItem[] => picks('language', ['auto', ...LANGUAGES] as const, language, value => value === 'auto' ? t(`${base}languageAuto`) : languageName(value, lang)) },
       ...(!busy ? [{ label: t(`${base}split`), hint: t(`${base}splits.${split}`), sub: (): MenuItem[] => SPLIT_CHOICES.map(value => ({
@@ -352,19 +359,30 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
     </section>;
   }
 
+  function timeOf(at?: number) {
+    return at ? new Date(at).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+  }
+
   function summaryBody() {
     // 要約は話者を分けるのを待たずに作る。できたら、分けている・送るかを聞いている間も出す（担当は分け終わった後に付け替わる）
     if (panel.summary === 'working' || (summarizing && !a.summary)) return <div className="nt-skel" role="status" aria-label={t(`${base}summaryWorking`)}>{[40, 90, 75, 60, 85].map((w, i) => <span key={i} style={{ width: `${w}%` }} />)}</div>;
     if (panel.summary === 'error') {
       const code = panel.summaryError ?? 'upstream';
-      const known = ['short', 'empty', 'plus', 'parse', 'limit'].includes(code) ? code : 'upstream';
-      return <div className="nt-pane-note"><b>{t(`${base}summaryError.${known}.title`)}</b><span>{t(`${base}summaryError.${known}.detail`)}</span>
-        {!readOnly && !['short', 'empty', 'plus', 'limit'].includes(known) && <Button className="btn btn-quiet" onClick={() => void controller.current?.summarize()}>{t(`${base}retry`)}</Button>}</div>;
+      const known = ['short', 'empty', 'limited', 'unavailable', 'parse', 'limit'].includes(code) ? code : 'upstream';
+      const retry = known === 'parse' || known === 'upstream';
+      return <div className="nt-pane-note"><b>{t(base + 'summaryError.' + known + '.title')}</b>
+        {(known !== 'limited' || panel.summaryUntil) && <span>{t(base + 'summaryError.' + known + '.detail', { time: timeOf(panel.summaryUntil) })}</span>}
+        {!readOnly && <div className="nt-acts">
+          {retry && <Button className="btn btn-quiet" onClick={() => void controller.current?.summarize()}>{t(base + 'retry')}</Button>}
+          {(retry || known === 'limited') && <Button className="btn btn-quiet" onClick={e => setPicker(e.currentTarget)}>{t(base + 'changeModel')}</Button>}
+          {known === 'unavailable' && <Button className="btn btn-quiet" onClick={() => void summaryComposer.settingsConnection.openSettings('setup', [])}>{t(base + 'connections')}</Button>}
+        </div>}</div>;
     }
     if (!a.summary && call) return <p className="nt-empty">{t(`${base}call.summaryEmpty`)}</p>;
     if (!a.summary) return <p className="nt-empty">{recording || panel.phase === 'stopping' ? t(`${base}summaryAfter`) : t(`${base}summaryEmpty`)}</p>;
     const names = { decisions: t(`${base}decisions`), todos: t(`${base}todos`), topics: t(`${base}topics`) };
-    return a.summary.sections.filter(section => section.items.length).map(section => <section key={section.kind}>
+    const { agent, model, fallback } = a.summary;
+    return <>{a.summary.sections.filter(section => section.items.length).map(section => <section key={section.kind}>
       <h4>{names[section.kind]}</h4>
       <ul className={section.kind === 'todos' ? 'nt-todo' : undefined}>{section.items.map((item, index) => <li key={index}>
         {section.kind === 'todos' && <Checkbox checked={!!item.done} disabled={readOnly} aria-label={item.text}
@@ -372,7 +390,11 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
             ? { ...other, items: other.items.map(entry => entry === item ? { ...entry, done: event.target.checked } : entry) } : other) }))} />}
         <span className="nt-text">{item.owner && transcript && <>{speakerButton(item.owner)}{' '}</>}{item.text}{citeButtons(item)}</span>
       </li>)}</ul>
-    </section>);
+    </section>)}
+      {model && <p className="nt-by"><span className="row-be" aria-hidden="true">◇</span><span>{agent && agent + ' · '}{model}</span>
+        {fallback && <span>{t(base + (fallback.limited ? fallback.until ? 'heldUntil' : 'held' : 'unusable'),
+          { agent: fallback.agent, time: timeOf(fallback.until) })}</span>}</p>}
+    </>;
   }
 
   function summaryPane() {
@@ -520,6 +542,7 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
     <TabPanel id={panelId} className="nt-body" aria-label={t(`${base}tabs.${tab}`)} tabIndex={0} ref={body}>
       {tab === 'summary' ? summaryPane() : transcriptPane()}
     </TabPanel>
+    {picker && <SummaryPicker opener={picker} close={() => setPicker(null)} />}
     {menu && <Menu label={t(`${base}menu`)} anchor={menu.anchor} opener={menu.opener} onClose={() => setMenu(null)} items={menuItems()} />}
     {rename && transcript && <Menu label={t(`${base}renameSpeaker`, { name: speakerText(transcript, rename.key) })} anchor={rename.anchor} opener={rename.opener}
       onClose={() => setRename(null)} items={renameItems(rename.key)} />}

@@ -32,7 +32,8 @@ export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-voice-')));
   const reply = '署名の鍵は、リポジトリの Secrets にあります。\n\n```\ngh secret set SIGNING_KEY\n```\n';
   const api = await startFakeOpenRouter({ transcripts: [`steps:${JSON.stringify({ steps: [{ text: reply }] })}`] });
-  const model = await startPleiadAgentFixture({ reply: () => reply });
+  let agentReply = reply;
+  const model = await startPleiadAgentFixture({ reply: () => agentReply });
   const dataDir = path.join(scratch, 'data');
   const server = await startServer({ env: { ...model.env, PLEIAD_VOICE_API: api.url }, dataDir, timeoutMs: 60_000 });
   const c = await open({ port: server.port, token: server.token });
@@ -72,6 +73,13 @@ export default async function (t) {
     // ノートテイカー（?mode=notes）の入口は通話より狭い: この PC の窓とペアリング済みの端末だけ。ブラウザー範囲の接続は 403（クラウドの PC で払い先があいまいになるため）
     const notesLocal = await voiceSocket({ port: server.port, token: server.token, query: '&mode=notes' }).catch((e) => e);
     t.ok('/voice-ws?mode=notes: この PC の窓は入れる（要約だけの hello に ready が返る）', notesLocal.ws && (notesLocal.send({ t: 'hello', transcribe: false }), await waitFor(() => notesLocal.json.some((m) => m.t === 'ready'))), String(notesLocal.message));
+    agentReply = JSON.stringify({ decisions: [{ text: '金曜に公開', cites: ['r1'] }], todos: [], topics: [] });
+    notesLocal.send({ t: 'summarize', id: 'auto', input: { durationMs: 72_000, rows: [{ id: 'line', at: 0, text: '金曜に公開' }] } });
+    await waitFor(() => notesLocal.json.some(m => m.id === 'auto'));
+    const auto = notesLocal.json.find(m => m.id === 'auto');
+    t.ok('ノートの自動選択: Pleiad Agent だけで要約し、モデルと根拠を返す', auto?.summary?.model === 'fixture'
+      && auto.summary.agent && auto.summary.sections[0].items[0]?.cites[0] === 'line', JSON.stringify(auto));
+    agentReply = reply;
     notesLocal.ws?.close();
     const notesBadToken = await voiceSocket({ port: server.port, token: 'wrong', query: '&mode=notes' }).catch((e) => e);
     t.ok('/voice-ws?mode=notes: トークンが違えば 401', notesBadToken.status === 401, String(notesBadToken.message));

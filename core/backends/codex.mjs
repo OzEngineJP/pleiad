@@ -2387,6 +2387,7 @@ const backend = {
     return { text, usage, nativeId };
   },
 
+  summaryDefaults: models => titleModel(models),
   /** 題を作る指示（server が internalCall へ渡す。エージェントごとの文をサーバーに分岐させない） */
   titlePrompt(locale) { return agentT(locale, 'title.codex'); },
 

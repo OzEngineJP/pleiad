@@ -1,6 +1,6 @@
 // ノートテイカーのサーバー側（core/voice/notes-session.mjs・access.mjs）: hello・チャンネルの振り分け・上限（1 回・1 日・同時に 2 本）・要約と回数の上限・入口の許可
 import { createTranscriber } from '../../core/voice/stt.mjs';
-import { createNotesSession, createVoiceTrack, NOTES_CUT, NOTES_DAILY_MINUTES, NOTES_SESSION_MINUTES, NOTES_SUMMARY_PER_CONNECTION, NOTES_SUMMARY_PER_DAY, VOICE_QUEUE_MAX_MS } from '../../core/voice/notes-session.mjs';
+import { createNotesSession, createVoiceTrack, NOTES_CUT, NOTES_DAILY_MINUTES, NOTES_SESSION_MINUTES, NOTES_SUMMARY_PER_CONNECTION, VOICE_QUEUE_MAX_MS } from '../../core/voice/notes-session.mjs';
 import { notesAllowed, voiceAllowed } from '../../core/voice/access.mjs';
 import { toneFrame } from '../lib/fake-openrouter.mjs';
 import { createVoicesStore, SWEEP_GRACE_MS, voicesReferenceCheck, voicesRefsIn, voicesRefsOfBlocks } from '../../core/voice/notes-voices.mjs';
@@ -99,10 +99,6 @@ export default async function (t) {
     await noKey.say({ t: 'hello', transcribe: true });
     t.ok('hello: OpenRouter のキーが無くても、PC の中の聞き取りでは録れる（要約は別）', noKey.sent[0]?.t === 'ready' && noKey.session.recording);
     noKey.session.close();
-
-    const exhausted = make({ hello: { startError: { code: 'credit_exhausted', resetAt: 5 } } });
-    await exhausted.say({ t: 'hello', transcribe: true });
-    t.ok('hello: Plus の残高なしは、始めずに断る', exhausted.sent[0]?.code === 'credit_exhausted' && exhausted.closed === 1 && !exhausted.session.recording);
 
     const full = make({ usage: fakeUsage({ notesSeconds: NOTES_DAILY_MINUTES * 60 }) });
     await full.say({ t: 'hello', transcribe: true });
@@ -222,10 +218,10 @@ export default async function (t) {
     t.ok('要約: id の形・材料が無いものは何も返さず捨てる', a.sent.filter(m => m.t === 'summary' || m.t === 'summary-error').length === 1);
     a.session.close();
 
-    const failing = make({ clients: { stt: fakeStt(), summarize: async () => { throw Object.assign(new Error('x'), { code: 'plus' }); } } });
+    const failing = make({ clients: { stt: fakeStt(), summarize: async () => { throw Object.assign(new Error('x'), { code: 'limited', until: 123 }); } } });
     await failing.say({ t: 'hello', transcribe: false });
     await failing.say({ t: 'summarize', id: 'p1', input: { rows: [], durationMs: 0 } });
-    t.ok('要約: 失敗は決まった code（short・empty・plus・parse、それ以外は upstream）だけを返す', failing.sent.find(m => m.t === 'summary-error')?.code === 'plus');
+    t.ok('要約: 失敗は決まった code（short・empty・limited・unavailable・parse、それ以外は upstream）だけを返す', failing.sent.find(m => m.t === 'summary-error')?.until === 123);
     failing.session.close();
   }
 
@@ -249,10 +245,10 @@ export default async function (t) {
       many.sent.filter(m => m.t === 'summary').length === NOTES_SUMMARY_PER_CONNECTION && many.sent.filter(m => m.code === 'limit').length === 2);
     many.session.close();
 
-    const day = make({ usage: fakeUsage({ summaries: NOTES_SUMMARY_PER_DAY }), clients: { stt: fakeStt(), summarize: async () => ({ v: 1, sections: [] }) } });
+    const day = make({ usage: fakeUsage({ summaries: 60 }), clients: { stt: fakeStt(), summarize: async () => ({ v: 1, sections: [] }) } });
     await day.say({ t: 'hello', transcribe: false });
     await day.say({ t: 'summarize', id: 'd1', input: { rows: [], durationMs: 0 } });
-    t.ok(`要約の上限: 1 日 ${NOTES_SUMMARY_PER_DAY} 回まで（接続をつなぎ直しても数え直さない）`, day.sent.find(m => m.id === 'd1')?.code === 'limit');
+    t.ok('要約は当日の回数で止めない', day.sent.find(m => m.id === 'd1')?.t === 'summary');
     day.session.close();
   }
 

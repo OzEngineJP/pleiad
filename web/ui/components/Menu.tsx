@@ -23,6 +23,7 @@ type Row = Action & {
   hintTitle?: string;
   note?: string;
   sub?: () => MenuItem[];
+  dialog?: boolean;
   action?: { label: string; sub: () => MenuItem[] };
 };
 export type MenuItem = Row | { sep: true } | { head: string; wrap?: boolean }
@@ -209,6 +210,7 @@ function MenuLevel({ label, title, items, anchor, onClose, opener, container, on
       aria-disabled={item.disabled || undefined} disabled={item.disabled} data-menu-key={item.key} title={item.disabled ? item.title : undefined}
       className={`li${item.danger ? ' danger' : ''}${item.checked ? ' on' : ''}${item.note ? ' has-note' : ''}${confirmed === key ? ' done' : ''}`}
       {...(hasSubmenu && !item.action ? triggerProps : {
+        'aria-haspopup': item.dialog ? 'dialog' : undefined,
         onClick: () => (item.confirm ? confirmThenChoose(item, key) : choose(item)),
         onPointerEnter: () => delay(() => setSubmenu(null), 250),
       })}>
@@ -216,7 +218,7 @@ function MenuLevel({ label, title, items, anchor, onClose, opener, container, on
       {item.pending ? <span className="hint pending-label"><RunningMark />{labels.loading ? <span className="visually-hidden">{labels.loading}</span> : null}<span className="rm-skel" aria-hidden="true" /></span>
         : typeof item.hint === 'function' ? <Decoration value={item.hint()} /> : item.hint && <span className={item.hintTitle ? "hint shared-menu-path" : "hint"} title={item.hintTitle}>{item.hint}</span>}
       {item.note && <span className="note">{item.note}</span>}
-      {hasSubmenu && !item.action && <span className="more">▸</span>}
+      {(item.dialog || hasSubmenu) && !item.action && <span className="more">▸</span>}
     </Button>;
     return item.action ? <div key={key} className="menu-row" role="none">{row}
       <Button role="menuitem" className="menu-action" data-menu-key={item.key} aria-label={item.action.label} {...triggerProps}>⋮</Button>

@@ -145,3 +145,8 @@ input.nt-in::placeholder{color:var(--ink-weak);font-weight:400}
   .nt-spin,.nt-band,.nt-skel span,.nt-mm[data-hit]{animation:none}
   .nt-tab,.nt-dot .nt-fill,button.nt-who,.nt-mm,button.nt-del,button.nt-latest,button.nt-at{transition:none}
 }
+
+.nt-picker{width:328px;max-width:calc(100vw - 2 * var(--sp-2));max-height:80dvh}
+.nt-by{display:flex;align-items:center;flex-wrap:wrap;gap:2px 4px;margin:0;color:var(--ink-weak);font-size:var(--fs-meta);overflow-wrap:anywhere}
+.nt-by .row-be{width:14px;height:14px}
+.nt-acts{display:flex;flex-wrap:wrap;gap:var(--sp-1)}
