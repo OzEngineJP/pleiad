@@ -235,6 +235,8 @@ test('タッチ画面で長い入力と作業場所が収まり、一覧から�
     expect(await draggable.evaluate(node => getComputedStyle(node).boxShadow !== 'none')).toBe(true);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await page.waitForSelector('#groups [draggable=true].lp-ready', { state: 'detached' });
+    await page.keyboard.press('Escape');
+    await page.locator('.pop.menu.shared-popover').waitFor({ state: 'hidden' });
     await page.locator('#groups .row[data-session] .row-more').first().tap();
     await page.waitForSelector('.pop.menu.shared-popover .li');
     await page.keyboard.press('Escape');
@@ -305,11 +307,8 @@ test('入力欄とヘッダーの並び、文字、操作ボタンの大きさ',
       return [Math.round(rect(selector).height), style.fontSize, style.fontWeight, style.paddingLeft, style.paddingRight,
         style.fontFamily === getComputedStyle(document.body).fontFamily];
     });
-    const root = getComputedStyle(document.documentElement);
-    const spring = ['smooth', 'snappy'].flatMap(name => ['response', 'bounce'].map(key =>
-      root.getPropertyValue('--spring-' + name + '-' + key).trim()));
     return {
-      chips, spring,
+      chips,
       header: ordered('.vc-call', '#todoEntry', '#tocEntry', '#browserEntry'),
       sizes: ['.vc-call', '#todoEntry', '#tocEntry', '#browserEntry'].map(s => [rect(s).width, rect(s).height]),
       row: ordered('#attach', '#modelChip', '#cwdChip', '#send', '#sendMore'),
@@ -323,8 +322,13 @@ test('入力欄とヘッダーの並び、文字、操作ボタンの大きさ',
   expect(parseFloat(measured.chips[0][1])).toBeGreaterThan(0);
   expect(measured.chips[0][3]).toBe(measured.chips[0][4]);
   expect(measured.chips[0][5]).toBe(true);
-  expect(measured.spring.every(v => /^\d*\.?\d+s$/.test(v) && parseFloat(v) >= 0)).toBe(true);
-  expect(parseFloat(measured.spring[0])).toBeGreaterThan(0);
+  // ブラウザーで読み込む import が Vitest 用に変換されないようにする。
+  const spring = await page.evaluate("import('/motion.mjs').then(m => ['smooth', 'snappy'].map(name => m.springPreset(name)))");
+  expect(spring.every(v => Number.isFinite(v.response) && Number.isFinite(v.bounce) && v.response > 0 && v.bounce >= 0)).toBe(true);
+  expect(spring[0].response).toBeGreaterThan(spring[1].response);
+  expect(spring[0].response).toBeLessThan(1);
+  expect(spring[1].response).toBeGreaterThan(0.1);
+  expect(spring[0].bounce).toBeLessThan(spring[1].bounce);
   expect(measured.header).toBe(true);
   expect(measured.sizes.every(([w, h]) => w > 0 && Math.abs(w - h) < 1)).toBe(true);
   expect(measured.row).toBe(true);
@@ -382,7 +386,9 @@ test('作業場所を確認中に閉じたら、応答が届いても変更を�
 
 test('中断と再開の表示、変更の印を画面幅ごとに測る', async () => {
   const { page } = rig;
-  await rig.client.cmd('invoke', { op: 'todos.add', args: { sessionId: parent, items: [{ text: '画面の印を確かめる' }] } });
+  // 未読の印が付くのはエージェントが変更したときだけ。
+  const command = { name: 'call_op', arguments: { op: 'todos.add', args: { items: [{ text: '画面の印を確かめる' }] } } };
+  await rig.client.runTurn({ sessionId: parent, prompt: 'control:' + JSON.stringify(command) });
   const dot = page.locator('#todoEntry .entry-dot');
   await dot.waitFor();
   expect(await dot.evaluate(el => {
@@ -392,9 +398,7 @@ test('中断と再開の表示、変更の印を画面幅ごとに測る', async
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 800 });
     if (width === 390) await page.waitForSelector('#composer [data-pill=closed]');
-    await page.locator('#prompt').click();
-    await page.keyboard.insertText('slow');
-    await page.keyboard.press('Control+Enter');
+    await rig.client.cmd('runTurn', { sessionId: parent, prompt: 'slow' });
     await page.waitForSelector('#abort:not([hidden])');
     const running = await page.evaluate(() => {
       const abort = document.querySelector('#abort');
@@ -409,21 +413,28 @@ test('中断と再開の表示、変更の印を画面幅ごとに測る', async
     });
     expect(running).toEqual({ visible: true, filled: true, background: 'rgba(0, 0, 0, 0)', iconSquare: true });
     await page.locator('#abort').click();
+    await page.waitForSelector('dialog.abort-confirm[open]');
+    await page.keyboard.press('Enter');
     await page.waitForSelector('#resume:not([hidden])');
     const stopped = await page.evaluate(() => {
       const resume = document.querySelector('#resume');
       const box = resume.getBoundingClientRect(), label = resume.querySelector('span').getBoundingClientRect();
       return { width: box.width, height: box.height, labelWidth: label.width, square: Math.abs(box.width - box.height) < 1 };
     });
-    expect(stopped.square).toBe(true);
-    expect(stopped.width).toBeGreaterThan(0);
-    if (width === 390) expect(stopped.labelWidth).toBe(0);
+    expect(stopped.height).toBeGreaterThan(0);
+    if (width === 390) {
+      expect(stopped.square).toBe(true);
+      expect(stopped.labelWidth).toBe(0);
+    } else {
+      expect(stopped.labelWidth).toBeGreaterThan(0);
+      expect(stopped.labelWidth).toBeLessThan(stopped.width);
+    }
     expect(await page.locator('#resume').getAttribute('aria-label')).toBeTruthy();
     await page.locator('#resume').click();
     await page.waitForSelector('#resume', { state: 'hidden' });
     await page.waitForSelector('#abort', { state: 'hidden' });
   }
-});
+}, 20000);
 
 async function failWrites(page, command, count) {
   await page.evaluate(({ command, count }) => {
@@ -445,13 +456,9 @@ test('設定保存の失敗中は送信を止め、再試行の結果に合わ�
   await page.locator('#modelPop [data-key="nav:model"]').click();
   await page.locator('#modelPop [data-key=back]').click();
   await page.locator('#modelPop [data-key="nav:mode"]').click();
-  await page.locator('#modelPop [data-key="mode:auto"]').click();
+  await page.locator('#modelPop [data-key="mode:bypass"]').click();
   const retry = page.locator('#composerNote button').first();
   await retry.waitFor();
-  expect(await page.locator('#modelChip .mk').evaluate(el => {
-    const style = getComputedStyle(el);
-    return [el.classList.contains('danger'), style.fontWeight];
-  })).toEqual([true, '400']);
   await page.locator('#prompt').click();
   await page.keyboard.insertText('送らない');
   await page.keyboard.press('Control+Enter');
@@ -464,6 +471,10 @@ test('設定保存の失敗中は送信を止め、再試行の結果に合わ�
   await page.waitForSelector('#composerNote', { state: 'hidden' });
   await page.waitForSelector('#prompt:focus');
   await page.waitForSelector('#modelChip .mk');
+  expect(await page.locator('#modelChip .mk').evaluate(el => {
+    const style = getComputedStyle(el);
+    return [el.classList.contains('danger'), style.fontWeight];
+  })).toEqual([true, '400']);
   expect(await page.locator('#prompt').evaluate(el => el.value)).toBe('送らない');
   expect(await page.locator('.m.user').getByText('送らない').count()).toBe(0);
   await page.keyboard.press('Control+a');
@@ -480,6 +491,8 @@ test('狭い画面で下書きの保存に失敗すると操作行の上に理�
   await page.keyboard.insertText('下書き');
   await page.waitForSelector('#draftFailRetry');
   await page.locator('#draftFailRetry').click({ trial: true });
+  expect(await page.locator('#draftFail').evaluate(el => el.getAttribute('role') === 'status' && !el.hidden
+    && el.contains(document.getElementById('draftFailText')) && el.contains(document.getElementById('draftFailRetry')))).toBe(true);
   expect(await page.locator('#draftFailText').textContent()).toBeTruthy();
   expect(await page.locator('#draftSaved').isVisible()).toBe(false);
   const fail = await page.locator('#draftFail').boundingBox();

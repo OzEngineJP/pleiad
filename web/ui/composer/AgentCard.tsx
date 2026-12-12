@@ -71,11 +71,11 @@ function WeekMeta({ usage }: { usage?: Loose | null }) {
 }
 
 // 面ごとに、段を移るときの焦点の行き先だけを保持する。
-const FocusButtons = createContext<Map<string, HTMLElement> | null>(null);
+const FocusButtons = createContext<Map<string, HTMLButtonElement> | null>(null);
 
 function useButtonRef(key: string) {
   const buttons = useContext(FocusButtons);
-  return useCallback((button: HTMLElement | null) => {
+  return useCallback((button: HTMLButtonElement | null) => {
     if (button) buttons?.set(key, button);
     else buttons?.delete(key);
   }, [buttons, key]);
@@ -100,8 +100,7 @@ function OptRow({ k, sel, icon, name, note, two, warn, tag, meta, badge, danger,
   badge?: { text: string; title?: string }; danger?: boolean; title?: string; aria?: string; onPick: () => void; disabledReason?: ReactNode | null;
 }) {
   const disabled = Boolean(disabledReason);
-  const buttonRef = useButtonRef(k);
-  return <Button ref={buttonRef} type="button" className={`prow popt${danger ? ' danger' : ''}`} data-key={k} role="option" aria-selected={sel ? 'true' : 'false'}
+  return <Button type="button" className={`prow popt${danger ? ' danger' : ''}`} data-key={k} role="option" aria-selected={sel ? 'true' : 'false'}
     title={title} aria-label={aria} disabled={disabled} aria-disabled={disabled ? 'true' : undefined} onClick={disabled ? undefined : onPick}>
     <Icon>{icon}</Icon>
     <span className={`val${two || disabled ? ' two' : ''}`}>
@@ -117,8 +116,7 @@ function OptRow({ k, sel, icon, name, note, two, warn, tag, meta, badge, danger,
 }
 
 function LinkRow({ k, icon, text, onClick }: { k: string; icon?: ReactNode; text: string; onClick: () => void }) {
-  const buttonRef = useButtonRef(k);
-  return <Button ref={buttonRef} type="button" className="prow link" data-key={k} onClick={onClick}>
+  return <Button type="button" className="prow link" data-key={k} onClick={onClick}>
     <Icon>{icon}</Icon><span className="val"><span className="nm">{text}</span></span><EndMark kind="go" />
   </Button>;
 }
@@ -170,7 +168,6 @@ const connShown = (d: Loose) => connOptions(d).length > 1 || connSelected(d) !==
 const autoOn = (d: Loose) => Boolean(d.autoPick?.on ?? d.autoPick === true);
 
 function EffortRow({ d, onPick, render }: { d: Loose; onPick: (v: string) => void; render: () => void }) {
-  const sliderRef = useButtonRef('nav:effort');
   const { stops, def, current } = effortStops(d.efforts, d.effort);
   if (d.effortsPending) return <NavRow k="nav:effort" icon={<Glyph paths={GAUGE} />} label={t('composer.effort.label')}
     value={<span className="rm-skel" role="status" aria-label={t('composer.effort.loading')} />} onClick={null} />;
@@ -186,7 +183,7 @@ function EffortRow({ d, onPick, render }: { d: Loose; onPick: (v: string) => voi
     render();
   };
   return <div className="prow erow"><Icon><Glyph paths={GAUGE} /></Icon><span className="lb">{t('composer.effort.label')}</span>
-    <span ref={sliderRef} className="eslider ebars" role="slider" tabIndex={0} data-key="effort" aria-label={t('composer.effort.label')}
+    <span className="eslider ebars" role="slider" tabIndex={0} data-key="effort" aria-label={t('composer.effort.label')}
       aria-valuemin={0} aria-valuemax={n - 1} aria-valuenow={Math.max(0, at)} aria-valuetext={at < 0 ? DEFAULT_TAG() : stops[at]}
       onKeyDown={e => { const k = e.key === 'ArrowLeft' ? at - 1 : e.key === 'ArrowRight' ? at + 1 : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : -1; if (k >= 0) { e.preventDefault(); commit(k); } }}
       onPointerDown={e => { if (e.button) return; const r = e.currentTarget.getBoundingClientRect(); commit(Math.floor(((e.clientX - r.left) / r.width) * n)); }}>
@@ -209,7 +206,6 @@ function navigation(state: CardState) {
 function TopView({ state, render }: { state: CardState; render: () => void }) {
   const d = state.target, autoValue = t('composer.autoPick.value');
   const { automatic, conn, mode, canOpen } = navigation(state);
-  const autoRef = useButtonRef('nav:auto');
   const open = (view: Exclude<View, 'top'>) => canOpen[view] ? () => {
     state.view = view;
     state.q = '';
@@ -217,7 +213,7 @@ function TopView({ state, render }: { state: CardState; render: () => void }) {
   } : null;
   const rows: ReactNode[] = state.on.autoPick ? [<div key="auto" className="prow auto-pick" data-key="auto-pick">
     <span className="lb auto-pick-label">{t('composer.autoPick.label')}</span><span className="val" />
-    <Switch ref={autoRef} checked={automatic} aria-label={t('composer.autoPick.label')} onClick={() => state.on.autoPick?.(!automatic)} />
+    <Switch checked={automatic} aria-label={t('composer.autoPick.label')} onClick={() => state.on.autoPick?.(!automatic)} />
   </div>] : [];
   const labelOf = (id: string) => d.backends?.find((b: Loose) => b.id === id)?.label ?? d.destination?.backendLabel?.(id) ?? id;
   const ep = d.endpoint;
@@ -395,32 +391,21 @@ function AgentCardChip({ target: d }: { target: Loose }) {
 
 export function mountAgentCard(createRoot: typeof import('react-dom/client').createRoot, chip: HTMLElement, pop: HTMLElement, initial: Loose) {
   const chipRoot = createRoot(chip), popRoot = createRoot(pop);
-  const buttons = new Map<string, HTMLElement>();
+  const buttons = new Map<string, HTMLButtonElement>();
   const state: CardState = { target: initial.target ?? {}, on: initial.on ?? {}, hide: initial.hide ?? (() => {}), view: 'top', q: '' };
   let renderedView: View = 'top';
   const reset = () => { state.view = 'top'; state.q = ''; };
-  const operable = (key: string) => {
-    const el = buttons.get(key);
-    return el && el.isConnected && (el as HTMLButtonElement).disabled !== true && el.getAttribute('aria-disabled') !== 'true' ? el : null;
-  };
-  const focusTop = (preferred?: string) => {
-    const keys = [preferred, 'nav:mode', 'nav:auto', 'nav:effort', 'nav:conn', 'nav:agent', 'nav:model'].filter(Boolean) as string[];
-    for (const key of keys) {
-      const el = operable(key);
-      if (el) { el.focus({ preventScroll: true }); return true; }
-    }
-    return false;
-  };
   const renderPop = () => {
     const forcedTop = state.view !== 'top' && !navigation(state).canOpen[state.view];
     if (forcedTop) reset();
     flushSync(() => popRoot.render(<FocusButtons.Provider value={buttons}>
       <AgentCardPop state={state} render={renderPop} />
     </FocusButtons.Provider>));
-    if (renderedView !== state.view && state.view !== 'top') {
+    // 自動選択に戻ると一覧ごと焦点が消える。Esc を引き続き面で受け取る。
+    if (forcedTop || (renderedView !== state.view && state.view !== 'top')) {
       initial.focusView?.(pop);
       if (!pop.contains(document.activeElement)) buttons.get('back')?.focus();
-    } else if (forcedTop && !pop.contains(document.activeElement)) focusTop();
+    }
     renderedView = state.view;
   };
   const renderChip = () => flushSync(() => chipRoot.render(<AgentCardChip target={state.target} />));
@@ -434,7 +419,7 @@ export function mountAgentCard(createRoot: typeof import('react-dom/client').cre
       const view = state.view;
       reset();
       renderPop();
-      focusTop(`nav:${view}`);
+      buttons.get(`nav:${view}`)?.focus({ preventScroll: true });
       return true;
     },
     dispose() { chipRoot.unmount(); popRoot.unmount(); },
