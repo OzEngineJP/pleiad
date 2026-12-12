@@ -346,6 +346,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     sessionsRefreshed() { each('sessionsRefreshed'); },
     /** 走っている・待っている会話の集合が動いた（チャンネルの画面の印を、脇の行と同時に描き直す。web/channels/feed.mjs） */
     workChanged() { each('workChanged'); },
+    /** ホストの一覧の元が新しくなった（state.work の適用後・Plus の一覧。web/channels/sidebar.mjs が id の集まりを比べる） */
+    hostsChanged() { each('hostsChanged'); },
     /** WS が戻った（スレッド・DM の ToDo を読み直す。web/channels/thread.mjs・feed.mjs） */
     reconnected() {
       each('reconnected');
@@ -497,7 +499,7 @@ export function mountClientChannels(ports) {
     botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, createBotPage, createDeleteConfirmation, createThreadComposer, initialTab: initialNativeRoute?.area,
     localHost: () => ({ id: 'local', name: remoteHostDisplay(window.plyRemote, runtime.hostCaps?.hostName) }),
     remoteHosts: () => state.work?.remoteHosts ?? null,
-    plusHosts: () => plusHost?.status?.hosts ?? null,
+    plusHosts: () => plusHost?.hosts ?? plusHost?.status?.hosts ?? null,
     // ほかのホストの一覧・操作（U-4-3）。hostStateOf は既に張ってある口の状態（web/sidebar-search.mjs の searchHostList と同じ）
     hostConnections, ownHostId: () => ownHostId?.() ?? '', hostStateOf, desktop: () => Boolean(desktop?.()),
     // 作る入口の初期値（脇の絞り込みを引き継ぐ。web/new-item-defaults.mjs）

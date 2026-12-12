@@ -9,6 +9,7 @@ import { channelSettingsArgs, saveChannelSettings } from '../../web/channels/cha
 import { createRoutineStore, getRoutineStore } from '../../web/channels/routine-store.mjs';
 import { createSidebarMenus } from '../../web/sidebar-menus.mjs';
 import { mergeHostScoped } from '../../web/host-scoped-merge.mjs';
+import { createClientWorkStatus } from '../../web/work-status.mjs';
 import { t as translate } from '../../web/i18n.mjs';
 
 export const name = 'side-host-filter';
@@ -677,6 +678,82 @@ export default async function (t) {
   } finally {
     blockedEnv.restore();
   }
+  // ---- 起動の後にホストの一覧が届く・消える: 脇を読み直し、「ホスト」の絞り込みへ出す・外す
+  const lateEnv = installDom({}, { desktop: true });
+  try {
+    const seen = {};
+    const side = createSide({ mountSidebarFilter: mountFilter(seen) });
+    const panel = new N('div');
+    const secCh = new N('div');
+    const secRt = new N('div');
+    panel.querySelector = (sel) => (sel.includes('channels') ? secCh : sel.includes('routines') ? secRt : null);
+    lateEnv.els.set('channelsSide', panel);
+    const prevNavigator = globalThis.navigator;
+    if (!globalThis.navigator) Object.defineProperty(globalThis, 'navigator', { value: { language: 'ja' }, configurable: true });
+    const workState = {
+      sessions: [], current: null, submitting: false,
+      runningIds: new Set(), waitingIds: new Set(), chromeWaitIds: new Set(), answerWaitIds: new Set(),
+      bgWaiting: new Map(), stopping: new Set(), askedFor: new Set(),
+      waitingCards: new Map(), openWaits: [], todoWaits: [],
+      work: { count: 0, turns: [], subagents: [], background: [], tasks: [], remoteHosts: null },
+    };
+    const listReads = [];
+    const sidebarHost = {
+      side,
+      navigate() {}, openRoutine() {}, showMenu() {},
+      localHost: () => ({ id: 'local', name: 'この PC' }),
+      remoteHosts: () => workState.work?.remoteHosts ?? null,
+      plusHosts: () => null,
+      ownHostId: () => 'own-pc',
+      blockedHost: () => false,
+      hostStateOf: () => 'ready',
+      invokeBase: async (op) => { if (op === 'channels.list') listReads.push('local'); return {}; },
+      invokeOn: async (hostId, op) => { if (op === 'channels.list') listReads.push(hostId); return {}; },
+      invoke: async () => ({}),
+      hostConnections: { hostConnection: () => ({ request: async () => ({}) }) },
+      t: translate,
+    };
+    const chSide = createChannelsSidebar(sidebarHost, () => ({ tab: 'channels', setDot() {} }));
+    const waitFor = async (pass) => {
+      for (let i = 0; i < 40; i++) {
+        if (pass()) return true;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      return pass();
+    };
+    const hostFilterShown = () => Boolean(seen.value?.kinds.some((k) => k.id === 'host'));
+    await waitFor(() => seen.value?.kinds);
+    t.ok('（準備）最初はホストが 1 つなので、絞り込みにホストを出さない', !hostFilterShown());
+
+    const status = createClientWorkStatus({
+      state: workState,
+      worktreeTurnsChanged() {}, taskIndex: { update() {} }, resumeSettled: () => false,
+      syncRunState() {}, activity: { sync() {} }, paintSettingsNotice() {}, updatesUi: { setRunningTurns() {} },
+      renderSessions() {}, syncWorkEntry() {}, restorePastSubagents() {}, restoreChildSubagents() {},
+      $: () => ({ open: false }), renderBackground() {}, paintDelegateCards() {},
+      refresh: async () => {}, scheduleRefresh: async () => {},
+      hostsChanged: () => chSide.hostsChanged?.(),
+    });
+    const runningWith = (remoteHosts) => ({ count: 0, turns: [], subagents: [], background: [], tasks: [], remoteHosts });
+    const remote = { studio: { name: 'Studio', online: true } };
+    status.applyRunning(runningWith(remote));
+    t.ok('最初の読み込みの後にホストが届いても、絞り込みにホストが出る', await waitFor(hostFilterShown));
+
+    const readsAfterAppear = listReads.length;
+    const NO_RELOAD_WAIT_MS = 250;
+    status.applyRunning(runningWith(remote));
+    await new Promise((resolve) => setTimeout(resolve, NO_RELOAD_WAIT_MS));
+    t.ok('ホストの一覧が同じ running では読み直さない', listReads.length === readsAfterAppear,
+      JSON.stringify(listReads));
+
+    status.applyRunning(runningWith(null));
+    t.ok('ホストが消えたら、絞り込みからも消える', await waitFor(() => !hostFilterShown()));
+    chSide.dispose();
+    if (!prevNavigator) delete globalThis.navigator;
+  } finally {
+    lateEnv.restore();
+  }
+
   // ---- チャンネルを作るときのホスト選択: local も名前で出す
   const createEnv = installDom();
   try {
