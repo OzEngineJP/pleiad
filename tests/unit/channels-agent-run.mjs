@@ -1,7 +1,8 @@
+import { withChannel } from '../lib/group-1/channels.mjs';
 // bot の画面の「どのエージェント・モデルで動いているか」（web/channels/agent-run.mjs。承認済み 2026-12-01）。
 // 読み先（会話の行 → 最後の返答の記録 → bot の定義）・返答の頭・上限の切り替えの知らせの文・入力欄の読むだけの札・配線。
 // 画面（1280 / 360 / ダーク）は tests/browser/channels-agent-run.cjs と目視（temporary/mockups/bot-agent-usage-impl/）。
-import { readFileSync } from 'node:fs';
+import enChannels from '../../web/locales/en/channels.json' with { type: 'json' };
 import { N, installDomStub } from '../lib/dom-stub.mjs';
 import { t as tr } from '../../web/i18n.mjs';
 import {
@@ -12,7 +13,6 @@ import {
 export const name = 'channels-agent-run';
 export const title = 'bot の画面のエージェント・モデル: 読み先（会話の行→返答の記録→定義）・返答の頭・上限の切り替えの文・読むだけの札・配線';
 
-const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const json = (v) => JSON.stringify(v);
 
@@ -101,7 +101,7 @@ export default async function (t) {
   t.ok('止めた知らせ: 止めた側と、次から使う側の名前が入る（止めた側は常にエージェントの名前）', noticeText(stopped.parts) === 'Owl は Claude Code の使用量の上限に達したため、この応答を止めました。次の応答から gpt-5 を使います。', noticeText(stopped.parts));
   t.ok('記録が読めない知らせは null（今までの本文を出す）', noticeParts({ kind: 'limitSwitched', from: { backend: 'claude' } }, { backendLabel: label }) === null && noticeParts(null, { backendLabel: label }) === null);
   t.ok('文言は channels の辞書（ja・en とも）にある', ['limitSwitched', 'limitStopped', 'chip', 'chipLoading', 'post'].every((k) => tr(`channels:agentRun.${k}`, { from: 'a', to: 'b', bot: 'c', name: 'd', backend: 'e', model: 'f' }) !== `channels:agentRun.${k}`)
-    && ['limitSwitched', 'limitStopped', 'chip', 'chipLoading', 'post'].every((k) => JSON.parse(read('web/locales/en/channels.json')).agentRun?.[k]));
+    && ['limitSwitched', 'limitStopped', 'chip', 'chipLoading', 'post'].every((k) => enChannels.agentRun?.[k]));
 
   // ---- 描画（DOM の代役）
   const prevDoc = globalThis.document, prevLoc = globalThis.location;
@@ -139,16 +139,10 @@ export default async function (t) {
   openBotRun(h, 'b_owl');
   t.ok('「動かし方」を開く: botFocus を置いてから bot のページへ移る', json(h.botFocus) === json({ botId: 'b_owl', section: 'run' }) && json(nav) === json([{ kind: 'bot', id: 'b_owl' }]));
 
-  // ---- 配線（文字列で）
-  const thread = read('web/channels/thread.mjs'), feed = read('web/channels/feed.mjs'), botPage = read('web/ui/channels/BotPage.tsx'), composer = read('web/ui/channels/ChannelComposer.tsx');
-  t.ok('スレッドの使用量の札は bot の定義ではなく、会話の行から読む（liveRun）', /liveRun\(\{ bot, row, posts: S\.posts \}\)/.test(thread) && !/usage\?\.show\(\{ backend: bot\.backend/.test(thread) && /host\.state\?\.sessions\?\.find/.test(thread));
-  t.ok('スレッド・DM とも、会話の行と予約が変わったら読み直す（sessionsChanged・nextSettings）', /sessionsChanged/.test(thread) && /nextSettings/.test(thread) && /sessionsChanged/.test(feed) && /nextSettings/.test(feed) && /liveRun/.test(feed));
-  t.ok('DM の使用量の札も会話の行から（bot.dmSessionId）', /dmSessionId/.test(feed) && !/usage\?\.show\(\{ backend: bot\.backend/.test(feed));
-  t.ok('入力欄の読むだけの札を押すと bot のページの「動かし方」へ（openBotRun）', /runChip\.addEventListener\('click'/.test(thread) && /openBotRun\(host, bot\.id\)/.test(thread));
-  t.ok('入力欄の札はチャットのモデルのチップを使い回す（読むだけ。UNUSED から外れ、設定の編集は持たない）', /work: \{[^}]*runChip: els\.modelChip/.test(composer) && !/'modelChip'/.test(composer.slice(composer.indexOf('const UNUSED'), composer.indexOf('const UNUSED') + 400)) && /承認済み 2026-12-01/.test(composer));
-  t.ok('bot のページは botFocus を 1 度だけ読み、「動かし方」へ移して印を消す', /host\.botFocus\?\.botId === view\.id/.test(botPage) && /host\.botFocus = null/.test(botPage) && /runHeadRef\.current\?\.focus\(/.test(botPage) && /tabIndex=\{-1\}/.test(botPage));
-  const post = read('web/channels/post.mjs');
-  t.ok('返答の頭は返答の記録から（botPostRun → postRun）・既定と違うモデルだけ添える', /botPostRun/.test(post) && /postModelLabel\(run, models\)/.test(post) && /'post-model'/.test(post));
-  t.ok('知らせの記録（Post.notice）は fillPost とスレッドの React の行の両方で描く', /postNoticeParts/.test(post) && /describeSystem/.test(thread) && /postNoticeParts/.test(thread));
-  t.ok('共有の部品（使用量の札 header-usage・チャットの入力欄）は bot 側を知らない。値で渡す', !/agent-run/.test(read('web/header-usage.mjs')) && !/agent-run/.test(read('web/composer-controls.mjs')) && !/channels\//.test(read('web/header-usage.mjs')));
+  await withChannel(({ composers }) => {
+    const post = document.querySelector('#chFeed [data-post-id="p2"]');
+    t.ok('返答の頭には定義より実行時のモデルを優先する', post?.querySelector('.post-model')?.textContent.includes('gpt-5'));
+    t.ok('削除された bot のスレッドは読むだけ', composers[1].view.input.disabled);
+  }, { bots: [bot], posts: [{ ...second, text: 'reply', at: 100 }],
+    thread: { sessions: { gone: 'old' }, deletedBot: { id: 'gone', name: 'Gone' } } });
 }

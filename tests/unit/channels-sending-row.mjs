@@ -1,23 +1,46 @@
+import { waitFor } from '@testing-library/dom';
+import { createHostRouter } from '../../web/host-router.mjs';
+import { withChannel } from '../lib/group-1/channels.mjs';
 // チャンネル・スレッドの投稿を、止まっているクラウドを起こしながら送る間の「送信中」の行（web/ui/channels/SendingRow.tsx）の配線。
 // 描画は tests/browser/react-sending-row.test.tsx。ここは、流れ・スレッドの両方の投稿が行を出し、
 // 届いても失敗しても必ず外すことと、ルーターが投稿の前に起こす対象にチャンネルの投稿が入っていることを見る。
-import { readFileSync } from 'node:fs';
 
 export const name = 'channels-sending-row';
 export const title = 'チャンネルの投稿の「送信中」: 流れ・スレッドの両方が出し、成否にかかわらず外す。ルーターは投稿の前に起こす';
 
-const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 
 export default async function (t) {
-  const thread = read('web/channels/thread.mjs');
-  const feed = read('web/channels/feed.mjs');
-  const entry = read('web/ui/entry.tsx');
-  const router = read('web/host-router.mjs');
-  t.ok('スレッドの投稿は「送信中」の行を出し、成否にかかわらず外す',
-    thread.includes('showSendingRow({ anchor: composer.el, text })') && /finally \{ hideSending\(\); \}/.test(thread));
-  t.ok('流れの投稿は「送信中」の行を出し、届いても失敗しても外す（ボードの行はカードが示す）',
-    feed.includes('fromBoard ? () => {} : showSendingRow({ anchor: composer.el, text })') && (feed.match(/hideSending\(\);/g) ?? []).length >= 2);
-  t.ok('「送信中」の行は束ねた React から読む', entry.includes('export const showSendingRow = mountSendingRow.bind(null, createRoot)'));
-  t.ok('ルーターはチャンネルの投稿・再送・分岐の前に、止まったクラウドを起こす',
-    router.includes("const SENDING_OPS = new Set(['channels.post', 'channels.resend', 'channels.branchThread'])"));
+  for (const op of ['channels.post', 'channels.resend', 'channels.branchThread']) {
+    const order = [];
+    const connection = {
+      state: 'cloud-stopped', cloud: true, hostId: 'remote',
+      async wake() { order.push('wake'); this.state = 'ready'; return true; },
+      async command(command, args) { order.push(command, args.op); return {}; },
+    };
+    const router = createHostRouter({ localHostId: () => 'local', hostConnections: { hostConnection: () => connection } });
+    await router.requestHost('invoke', { hostId: 'remote', op, args: {} });
+    t.ok(op + ' は起動してから送る', order.join() === 'wake,invoke,' + op);
+  }
+
+  await withChannel(async ({ composers, host }) => {
+    for (const [index, { options, view }] of composers.entries()) {
+      for (const fail of [false, true]) {
+        const pending = Promise.withResolvers();
+        const text = (index ? '返信' : '投稿') + (fail ? '失敗' : '成功');
+        const invoke = host.invoke;
+        host.invoke = (op, args) => op === 'channels.post' ? pending.promise : invoke(op, args);
+        const sending = options.onSend({ text });
+        await waitFor(() => {
+          if (!view.el.previousElementSibling?.matches('.ch-sending')) throw new Error(text);
+        }, { container: view.el.parentElement });
+        const row = view.el.previousElementSibling;
+        t.ok(text + 'の応答待ちに本文を表示', row?.matches('.ch-sending') && row.textContent.includes(text));
+        if (fail) pending.reject(new Error('offline'));
+        else pending.resolve({});
+        t.ok(text + 'の結果を伝える', await sending.then(() => !fail, e => { if (!fail) throw e; return e.message === 'offline'; }));
+        t.ok(text + '後に送信中の行を外す', !document.querySelector('.ch-sending'));
+        host.invoke = invoke;
+      }
+    }
+  });
 }

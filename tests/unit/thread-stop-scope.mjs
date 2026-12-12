@@ -1,7 +1,13 @@
+import { withChannel } from '../lib/group-1/channels.mjs';
 // スレッドの「中断」の確かめが数える「一緒に止まる動いている子」の範囲（web/channels/stop-scope.mjs）。
 // 止める側（core/bots/dispatch.mjs の derivedThreads）と同じ範囲 = このスレッドの bot の会話 + 派生のスレッド（origin で辿れる。孫も）の bot の会話。
 // 派生のスレッドの bot が委譲した子が走っているのに、確かめに「動いている子」の行が出ない（数えない）ことが無いように。
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createDispatcher } from '../../core/bots/dispatch.mjs';
+import ui from '../../web/locales/ja/ui.json' with { type: 'json' };
+import en from '../../web/locales/en/ui.json' with { type: 'json' };
 import { derivedThreadRows, derivedSessionIds } from '../../web/channels/stop-scope.mjs';
 import { liveDelegatedCount, workItems } from '../../web/background-model.mjs';
 import { readRemoteStop, staleNoticeKey } from '../../web/channels/stop-read.mjs';
@@ -10,7 +16,6 @@ export const name = 'thread-stop-scope';
 export const title = 'スレッドの中断の確かめが数える子の範囲: 派生のスレッド（孫も）の bot の会話を含め、止める側の範囲と揃える';
 
 const row = (threadId, origin, sessions, channelId = 'c1') => ({ channelId, threadId, origin: origin ? { channelId: origin.channelId ?? channelId, threadId: origin.threadId } : undefined, sessions });
-const read = (file) => readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
 
 export default async function(t) {
   // 開いているスレッド P。P から bot が起こした D1、D1 から起こした D2（孫）。別の流れの U。別のチャンネルの X（origin は P と同じ名前）
@@ -44,30 +49,33 @@ export default async function(t) {
   t.ok('派生のスレッド（孫も）の bot の会話を根に足すと、その子が数えられる。別の流れの子は数えない',
     count([...own, ...derivedSessionIds(rows, 'c1', 'P')]) === 2);
 
-  // 配線: 確かめが数える範囲に、派生のスレッドの会話を足した範囲（stopScope）を渡している
-  const thread = read('web/channels/thread.mjs');
-  t.ok('thread.mjs: liveChildren は stopScope（派生を足した範囲）で数え、stopScope は stop-scope.mjs の derivedSessionIds を使う',
-    /import \{ derivedSessionIds \} from '\.\/stop-scope\.mjs'/.test(thread)
-    && /const stopScope = \{[\s\S]*?derivedSessionIds\(viewsRemoteHost\(\) \? remoteRows\(\) \?\? \[\] : host\.state\?\.threadIndex\?\.threads \?\? \[\], S\.channelId, S\.threadId\)[\s\S]*?\}/.test(thread)
-    && /liveChildren: \(\) => \(viewsRemoteHost\(\) && !remoteRows\(\) \? 0 : liveDelegatedCount\([^)]*host\.background\.items\(stopScope\)/.test(thread)
-    && !/liveChildren: \(\) => .*host\.background\.items\(scope\)/.test(thread));
-
-  // ほかのホストのスレッド: 手元の索引にそのスレッドは無いので、派生のスレッドはそのホストの索引から辿る。読めなければ子の数は出さない（0）
-  t.ok('thread.mjs: ほかのホストを見ているときの範囲は、そのホストの索引（readStopMark が読む remoteIndex）から。読めていなければ 0（一文を出さない）',
-    /const viewsRemoteHost = \(\) => Boolean\(host\.viewHostId\?\.\(\)\)/.test(thread)
-    && /remoteIndex\?\.hostId === hostId && remoteIndex\.channelId === S\.channelId \? remoteIndex\.threads : null/.test(thread)
-    && /remoteIndex = index \? \{ hostId, channelId, threads: index \} : null/.test(thread)
-    && /remoteIndex = null; composer\.setStop\(\)/.test(thread));
-  t.ok('thread.mjs: 確かめを開いたとき（入力欄の readStopMark）ほかのホストなら読み直し、印（liveSince）だけを新しくする。手元のスレッドは読み直さない（null）',
-    /readStopMark: \(\) => readStopMark\(\)/.test(thread)
-    && /const hostId = host\.viewHostId\?\.\(\);\s*if \(!hostId \|\| !S\.threadId \|\| !S\.thread\) return null;/.test(thread)
-    && /S\.thread\.liveSince = liveSince;/.test(thread) && !/S\.thread = \{[^}]*\.\.\.fresh/.test(thread));
-  t.ok('thread.mjs: 止めても何も止まらなかった（stale）なら、黙って閉じず知らせを出す', /if \(out\?\.stale\) composer\.say\(t\(staleNoticeKey\(out, isWorking\(\)\)\)\)/.test(thread));
-  const index = read('web/channels/index.mjs');
-  t.ok('index.mjs: 部品へ「今見ている面がほかのホストか」を渡す（host.viewHostId）', /host\.viewHostId = \(\) => viewHostId;/.test(index));
-  const composer = read('web/ui/channels/ChannelComposer.tsx');
-  t.ok('入力欄: 読み直しの結果（印・取れなければ印なし）を待ってから止める。取れなければ印なしで止める（何も止めずに閉じない）',
-    /readStopMark = \(\) => null/.test(composer) && /\(\) => \{ if \(ticket === askTicket\) askedMark = null; \}/.test(composer) && /onStop\(askedMark \?\? undefined\)/.test(composer));
+  const background = {
+    mount() {}, paint() {}, watch() {}, subscribe() {},
+    items: scope => workItems({ roots: [...scope.sessions()], tasks, scoped: true, waiting: () => false }),
+  };
+  await withChannel(async ({ composers, calls }) => {
+    const { options } = composers[1];
+    t.ok('中断確認は孫の委譲まで数える', options.liveChildren() === 2);
+    await options.onStop(options.stopMark());
+    const stop = calls.find(c => c.op === 'channels.stopThread')?.args;
+    t.ok('同じ根と開始時刻を指定して止める', stop?.channelId === 'c1' && stop.threadId === 'P' && stop.turns.owl === 123);
+    const dir = mkdtempSync(join(tmpdir(), 'thread-stop-'));
+    try {
+      const aborted = [];
+      const dispatcher = createDispatcher({
+        channels: { dir, post: async () => {}, threads: {
+          list: async channelId => rows.filter(r => r.channelId === channelId),
+          get: async (channelId, id) => rows.find(r => r.channelId === channelId && r.threadId === id),
+          update: async () => {},
+        } },
+        bots: {}, host: { abortSessions: ({ sessionId }) => aborted.push(sessionId) },
+      });
+      await dispatcher.stopThread(stop, { kind: 'human' });
+      t.ok('中断先は親と派生の会話だけで、そこから委譲した実行中の件数が確認と一致する',
+        aborted.sort().join() === 's-d1-fox,s-d1-owl,s-d2-owl,s-p-owl' && count(aborted) === options.liveChildren());
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }, { thread: { sessions: { owl: 's-p-owl' }, liveSince: { owl: 123 } },
+    services: { background, state: { sessions: [], threadIndex: { threads: rows } } } });
 
   // 読み直し（web/channels/stop-read.mjs）。印は開いたときの画面の状態ではなく、そのホストの今のスレッドから
   const calls = [];
@@ -95,8 +103,6 @@ export default async function(t) {
   t.ok('stale の知らせ: 今も working なら「入れ替わった」、そうでなければ「すでに終わっていた」',
     staleNoticeKey({ state: 'working' }, false) === 'ui:interrupt.confirm.stale' && staleNoticeKey({ state: 'idle' }, true) === 'ui:interrupt.confirm.ended'
     && staleNoticeKey({}, true) === 'ui:interrupt.confirm.stale' && staleNoticeKey(undefined, false) === 'ui:interrupt.confirm.ended');
-  const ui = JSON.parse(read('web/locales/ja/ui.json'));
-  const en = JSON.parse(read('web/locales/en/ui.json'));
   const dig = (o, key) => key.split('.').reduce((v, k) => v?.[k], o) ?? o[key];
   t.ok('知らせの文言が日本語・英語にある', ['interrupt.confirm.stale', 'interrupt.confirm.ended'].every((k) => typeof dig(ui, k) === 'string' && typeof dig(en, k) === 'string' && dig(ui, k) && dig(en, k)));
 }

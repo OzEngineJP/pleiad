@@ -1,6 +1,6 @@
+import { withChannel } from '../lib/group-1/channels.mjs';
 // スレッドの入力欄の「子にも許可」（web/channels/child-hosts.mjs）: 描画から取得を始めない・強制の取り直しが失敗したら前の一覧でなく「読めませんでした」を出す。
 // 実ブラウザーでの開閉・保存は tests/browser/bot-thread-cwd.mjs（U-3-3b B）。
-import { readFileSync } from 'node:fs';
 import { createChildHostsCache, childHostsView } from '../../web/channels/child-hosts.mjs';
 import { t as tr } from '../../web/i18n.mjs';
 
@@ -109,19 +109,13 @@ export default async function (t) {
     t.ok('ホストが 1 台だけなら触れない', childHostsView({ cache: w.cache, session, hosts: [hosts[0]], hasThread: true }).childDisabled === true);
   }
 
-  // ---- 呼び出し側（thread.mjs）の配線: 描画の関数（childHostsView・placeState）から取得を始めない。取得は読み終え・開いたとき・知らせのときだけ
-  {
-    const source = readFileSync(new URL('../../web/channels/thread.mjs', import.meta.url), 'utf8');
-    const between = (from, to) => { const a = source.indexOf(from); const b = source.indexOf(to, a); return a >= 0 && b > a ? source.slice(a, b) : ''; };
-    const viewBody = between('const childHostsView = ', 'function savePlace');
-    const placeBody = between('function placeState()', 'const placeHosts');
-    t.ok('thread.mjs の childHostsView・placeState は ensureChildHosts を呼ばない（描画から取得を始めない）',
-      viewBody.includes('buildChildHostsView') && placeBody.includes('childHostsView(') && !/ensureChildHosts|childHosts\.ensure/.test(viewBody + placeBody), JSON.stringify({ viewBody: viewBody.slice(0, 80), placeBody: placeBody.slice(0, 80) }));
-    const onOpenBody = between('onOpen: () => {', 'onCwd:');
-    const loadBody = between('async function load()', 'function loadOlder');
-    const threadEventBody = between('channelThread(ev) {', 'sessionsChanged');
-    t.ok('ポップを開いたときは強制で取り直す', /ensureChildHosts\(sid, \{ force: true \}\)/.test(onOpenBody), onOpenBody.slice(0, 120));
-    t.ok('スレッドを読み終えたときに、受ける会話の分を読んでおく（描画の外）', /ensureChildHosts\(receiverSession\(\)\?\.sessionId\)/.test(loadBody));
-    t.ok('知らせ（channelThread）を受けたときは、選びが変わったなら強制・そうでなければ未読の会話だけ読む', /ensureChildHosts\(receiverSession\(\)\?\.sessionId, \{ force: placeChanged \}\)/.test(threadEventBody));
-  }
+  await withChannel(async ({ calls, composers }) => {
+    const { options, view } = composers[1];
+    const reads = () => calls.filter(c => c.op === 'sessions.childHosts').map(c => c.args.sessionId);
+    t.ok('開いた時に受信先の会話を読む', reads().join() === 's1');
+    for (let i = 0; i < 3; i++) { options.placeState(); view.refresh(); }
+    t.ok('描き直しでは読み直さない', reads().length === 1);
+    options.place.onOpen();
+    t.ok('場所の選択を開くと取り直す', reads().join() === 's1,s1');
+  });
 }

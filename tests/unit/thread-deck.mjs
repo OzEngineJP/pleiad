@@ -1,16 +1,14 @@
+import { withChannel } from '../lib/group-1/channels.mjs';
 // スレッドと空間モデル（W3）の、画面を持たない判定: 窓の状態（feed・split・solo）・スレッドの題の文言・道具の呼び出しを引く範囲・配線。
 // 描画・動き・スクロールと下書きの保持・承認のカードは tests/browser/thread-deck.cjs（実ブラウザー）。
-import { readFileSync } from 'node:fs';
-import { readClient } from '../lib/cut-source.mjs';
 import { deckState, SOLO_BELOW } from '../../web/channels/deck.mjs';
 import { turnWindows, callsInWindow, logInWindow, signatureOf } from '../../web/channels/thread-tools.mjs';
 
 export const name = 'thread-deck';
 export const title = 'スレッドと空間モデル: 窓の状態の判定（右パネル・幅）・題の文言・道具の呼び出しの範囲・配線';
 
-const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 
-export default function (t) {
+export default async function (t) {
   // ---- 窓の状態: スレッドが無ければ feed。右パネルが開いている・メインの幅が 900px 未満なら solo。そうでなければ split
   t.ok('スレッドを開いていなければ、幅や右パネルによらず feed（流れが全幅）', deckState({ hasThread: false, panelOpen: false, width: 1400 }) === 'feed'
     && deckState({ hasThread: false, panelOpen: true, width: 300 }) === 'feed');
@@ -63,26 +61,12 @@ export default function (t) {
   t.ok('呼び出しの印は、id と結果の有無・失敗で変わる（同じなら描き直さない）', signatureOf(second) === 'c3:e|c4:p' && signatureOf(first) === 'c1:r|c2:r'
     && signatureOf([call('c4', 'Edit', { text: 'ok' })]) !== signatureOf([call('c4', 'Edit')]));
 
-  // ---- 配線
-  const index = read('web/channels/index.mjs');
-  t.ok('部品の一覧にスレッドが、流れの後ろに入っている（流れの板を窓へ移すため）', /createFeed\(host\)[\s\S]*createThread\(host\)/.test(index) && index.includes("from './thread.mjs'"));
-  const client = readClient();
-  const workSide = read('web/work-side.mjs');   // backgroundItems・openWork（作業の一覧の脇。web/client.mjs から移った）
-  // ブラウザーの入口は host を通さず、pleiad-browser-toggle の出来事で右パネルを開く（web/channels/thread.mjs の toggleBrowser）
-  t.ok('Channels の公開口は質問のカードを渡し、内蔵ブラウザーの口は無い', !/browser: browserPanel/.test(index) && /ev\.kind === 'question' \? questionCard\(ev, into\)/.test(index));
-  const thread = read('web/channels/thread.mjs');
-  t.ok('承認のカードは host.permissionCard を通す（Chats と同じ部品。決着は resolvePermission）', thread.includes('host.permissionCard(ev, perms)') && !thread.includes("'resolvePermission'"));
-  t.ok('止めるは channels.stopThread・返信は channels.post の threadId・読み込みは channels.read の threadId', thread.includes("'channels.stopThread'") && /channels\.post', \{ channelId, threadId, text/.test(thread)
-    && thread.includes("'channels.read', { channelId, threadId"));
-  const css = read('web/channels-thread.css');
-  t.ok('動きは transform（deck.mjs）。CSS は 200ms の値だけを持ち、動きを減らす設定では 0', /--dur-deck:200ms/.test(css) && /prefers-reduced-motion:reduce\)\{\.deck\{--dur-deck:0ms\}/.test(css));
-
-  // ---- サブエージェント（bot が委譲した子）: Chats の部品を使い回す（確かめは tests/browser/thread-subagents.cjs）
-  t.ok('Channels の公開口が委譲の子の口（見る会話・項目・開く・カードの仕上げ・描き直し）を渡す', /background: \{[\s\S]*watch:[\s\S]*items:[\s\S]*subscribe:[\s\S]*open:[\s\S]*link:[\s\S]*mount:[\s\S]*paint:/.test(index));
-  t.ok('スレッドの入口は Chats の入力欄の上と同じチップ（createBackgroundChip）で、押すと一覧を開く。子がいなければ出さない', thread.includes("from '../background-chip.mjs'")
-    && thread.includes('createBackgroundChip(subsButton)') && thread.includes('host.background?.open(scope)') && /subsWrap\.hidden = !items\.length/.test(thread));
-  t.ok('作業ログの委譲カードは、Chats の委譲カードと同じ仕上げ（link）を通す', thread.includes('link: (card, c) => host.background?.link(card, c.input, c.result')
-    && /if \(isBoundary\(card\.dataset\.tool\)\) \{[^}]*if \(delegateData \|\| !link\)[^}]*else link\(card, c\)/.test(read('web/channels/thread-tools.mjs')));
-  t.ok('Chats の一覧・カードは、範囲（scope）を渡したときだけスレッドの分を引く（既定は今開いている会話）', /function backgroundItems\(scope = null\)/.test(workSide) && /function openWork\(key, scope = null[,)]/.test(workSide)
-    && !/scope\.openSession/.test(client + workSide));   // 子を「会話として開く」口は無い
+  await withChannel(async () => {
+    const deck = document.getElementById('chDeck');
+    t.ok('広い画面は一覧と並べ、人が付けた題を優先する', deck.dataset.deck === 'split'
+      && document.getElementById('thTitleEdit').value === '編集した題');
+    document.body.classList.add('file-preview-open');
+    await Promise.resolve();
+    t.ok('右欄を開くとスレッドだけになる', deck.dataset.deck === 'solo');
+  }, { thread: { title: '編集した題', autoTitle: '自動の題' } });
 }

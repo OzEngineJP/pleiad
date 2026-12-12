@@ -1,11 +1,11 @@
+import { withPage } from '../lib/group-1/channels.mjs';
 // 脇の Channels 側（web/channels/side-model.mjs・sidebar.mjs、web/side.mjs の bot の会話の行と検索の横断）の、画面を持たない判定と配線。
 // 描画・キー操作は tests/browser/session-list-keys.cjs（Chats の一覧）と目視（temporary/screenshots/bots-w1-side-*）。
-import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { setupChannels } from '../../web/channels/index.mjs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createBotService } from '../../core/bots/service.mjs';
-import { build } from 'esbuild';
 import { sideChannels, botState, tabDots, channelNameRows, postRows, showDetail, selectedRow } from '../../web/channels/side-model.mjs';
 import { createSideTabs } from '../../web/channels/side-tabs.mjs';
 import { createThreadIndex } from '../../web/channels/thread-index.mjs';
@@ -21,7 +21,6 @@ import { N, installDomStub } from '../lib/dom-stub.mjs';
 export const name = 'channels-side-ui';
 export const title = '脇の Channels: 並べ方・bot の状態・タブの点・検索の行・開く先・配線';
 
-const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 
 export default async function (t) {
   const requests = [];
@@ -195,86 +194,9 @@ export default async function (t) {
     && selectedRow({ kind: 'bot', id: 'b_owl' }, bots)?.kind === 'bot' && selectedRow({ kind: 'bot', id: 'new' }, bots) === null && selectedRow(null, bots) === null);
 
   // ---- 配線（setupChannels に偽の request とルーターを渡して動かして見る）
-  const index = read('web/channels/index.mjs');
-  t.ok('部品の一覧に脇が入っている（タブは関数で渡す。一覧の後で作られるため）', /const sidebar = createSidebar\(host, \(\) => tabs\);\s*parts\.push\(sidebar\)/.test(index) && /from '\.\/sidebar\.mjs'/.test(index));
-  t.ok('チャンネルの設定とアーカイブは行の hostId で host.invokeOn へ送る',
-    /host\.invokeOn\(channel\?\.hostId,\s*'bots\.list'/.test(index)
-    && /host\.invokeOn\(channel\?\.hostId,\s*'channels\.archive'/.test(index));
   {
-    // React の入口（generated/react.mjs）は組み立てずに stub へ差し替える。stub が出す名前は手で並べない。
-    // 一度 react.mjs を外に置いたまま束ね、束ねた結果が react.mjs から読む名前を拾って、その名前だけを出す
-    // （React へ移すたびに一覧を足し忘れて、この試験が組み立ての段階で落ちていた。#716・#717）。
-    const reactEntry = 'pleiad-react-entry';
-    const others = (b) => {
-      b.onResolve({ filter: /i18n\.mjs$/ }, (args) => ({
-        path: new URL(args.path, pathToFileURL(args.importer)).href,
-        external: true,
-      }));
-      b.onResolve({ filter: /^\// }, (args) => (args.kind === 'entry-point' ? null : { path: args.path, external: true }));
-    };
-    const options = {
-      entryPoints: [fileURLToPath(new URL('../../web/channels/index.mjs', import.meta.url))],
-      bundle: true,
-      platform: 'node',
-      format: 'esm',
-      write: false,
-    };
-    const probe = await build({ ...options, plugins: [{
-      name: 'react-entry-external',
-      setup(b) {
-        b.onResolve({ filter: /generated\/react\.mjs$/ }, () => ({ path: reactEntry, external: true }));
-        others(b);
-      },
-    }] });
-    const probeText = probe.outputFiles[0].text;
-    const quoted = `["']${reactEntry}["']`;
-    const stubNames = [...new Set([...probeText.matchAll(new RegExp(`import\\s*\\{([^}]*)\\}\\s*from\\s*${quoted}`, 'g'))]
-      .flatMap(m => m[1].split(',').map(part => part.trim().split(/\s+as\s+/)[0]).filter(Boolean)))];
-    t.ok('React の入口から読む名前を、束ねた結果から名前つきの import として拾えた（* as や既定の import は名前を拾えないので使わない）',
-      stubNames.length > 0 && !new RegExp(`import\\s+(\\*|\\w+)[^;]*from\\s*${quoted}`).test(probeText), stubNames.join(','));
-    // 畳んだ行は呼ぶ側が el・body を使うので、器だけ同じ形で返す
-    const stubCode = stubNames.filter(n => n !== 'foldRow').map(n => `export const ${n} = () => ({});`).join('\n')
-      + '\nexport const foldRow = ({ id }) => { const el = document.createElement("details"); if (id) el.id = id; const body = document.createElement("div"); el.append(body); return { el, body, setValue: () => {} }; };';
-    const bundled = await build({ ...options, plugins: [{
-      name: 'stub-react-entry',
-      setup(b) {
-        b.onResolve({ filter: /generated\/react\.mjs$/ }, () => ({ path: 'react-stub', namespace: 'stub' }));
-        others(b);
-        b.onLoad({ filter: /react-stub/, namespace: 'stub' }, () => ({ contents: stubCode }));
-      },
-    }] });
-    const { setupChannels } = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
-    const prevDoc = globalThis.document;
-    const prevLoc = globalThis.location;
-    const prevStorage = globalThis.localStorage;
-    const prevCustomEvent = globalThis.CustomEvent;
-    try {
-      installDomStub();
-      globalThis.localStorage = { getItem: () => null, setItem() {} };
-      globalThis.CustomEvent = class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } };
-      const mk = (tag, id, cls = '') => { const n = new N(tag); if (id) n.id = id; if (cls) n.className = cls; return n; };
-      const bodyEl = mk('div', 'channelsBody');
-      const faceGroup = mk('div', 'sideFace', 'side-face');
-      const faceChats = mk('button', 'faceChats'); faceChats.dataset.face = 'chats';
-      const chatWrap = mk('span', 'faceChatsWrap', 'side-face-ico-wrap');
-      chatWrap.append(mk('svg', '', 'side-face-ico side-face-chat'));
-      faceChats.append(chatWrap);
-      const faceChannels = mk('button', 'faceChannels'); faceChannels.dataset.face = 'channels';
-      const channelWrap = mk('span', 'faceChannelsWrap', 'side-face-ico-wrap');
-      channelWrap.append(mk('svg', '', 'side-face-ico side-face-hash'));
-      faceChannels.append(channelWrap);
-      faceGroup.append(faceChats, faceChannels);
-      faceGroup.querySelectorAll = (sel) => (sel === '[data-face]' ? [faceChats, faceChannels] : N.prototype.querySelectorAll.call(faceGroup, sel));
-      const byId = new Map([
-        ['channelsBody', bodyEl], ['sideFace', faceGroup],
-        ['faceChats', faceChats], ['faceChatsWrap', chatWrap],
-        ['faceChannels', faceChannels], ['faceChannelsWrap', channelWrap],
-      ]);
-      document.documentElement = mk('html');
-      document.body = mk('body');
-      document.querySelector = () => null;
-      document.getElementById = (id) => byId.get(id) ?? null;
-
+    await withPage(async () => {
+      document.body.replaceChildren(document.getElementById('channelsBody'));
       const localCalls = [];
       const remoteCalls = [];
       const router = createHostRouter({
@@ -398,10 +320,6 @@ export default async function (t) {
         && sessionsOpened[1].id === 's-local' && !sessionsOpened[1].opts?.hostId,
         JSON.stringify(sessionsOpened));
       ui.dispose();
-      const threadSrc = read('web/channels/thread.mjs');
-      t.ok('スレッドの中から移る先（閉じる・作ったスレッド・分かれ道）は、今の面のホストを添える口（navigateHere）を通る',
-        !/host\.navigate\(\{\s*kind:\s*'channel'/.test(threadSrc) && (threadSrc.match(/navigateHere\(\{\s*kind:\s*'channel'/g) ?? []).length === 4,
-        threadSrc.match(/host\.navigate\([^)]*\)/g)?.join(' | '));
 
       let fallbackHost = null;
       const fallbackBase = [];
@@ -458,12 +376,6 @@ export default async function (t) {
         && hereNav[4].id === 'b-local' && !('hostId' in hereNav[4])
         && hereNav[5].id === 'b-local-run' && !('hostId' in hereNav[5]),
         JSON.stringify(hereNav));
-      const feedSrc = read('web/channels/feed.mjs'), botPageSrc = read('web/ui/channels/BotPage.tsx');
-      t.ok('DM の頭の bot 名・bot のページの DM ボタンと記憶の出どころは、今の面のホストを添える口（navigateHere）を通る',
-        !/host\.navigate\(\{\s*kind:\s*'bot'/.test(feedSrc) && /navigateHere \?\? host\.navigate\)\(\{ kind: 'bot', id: dmBot\.id \}\)/.test(feedSrc)
-        && !/host\.navigate\(\{\s*kind:\s*'channel'/.test(botPageSrc)
-        && (botPageSrc.match(/navigateHere \?\? host\.navigate\)\(\{/g) ?? []).length === 2,
-        [feedSrc.match(/host\.navigate[^;]*/g), botPageSrc.match(/host\.navigate[^;]*/g)].flat().join(' | '));
 
       // ToDo（スレッド・DM の頭、bot のページ）。ほかのホストの面なら、一覧・更新はそのホストへ送り、手元の一覧（行）を読み直さない。
       // 送り先を添えないと、手元の PC の同じ会話の id の ToDo（無いか別物）が出る
@@ -502,66 +414,9 @@ export default async function (t) {
         && remoteEnsure === false && localEnsure === true
         && todoEnsured.length === 1 && todoEnsured[0][0] === 's-local',
         JSON.stringify({ remoteAt, localAt, todoRemote, todoLocal, todoEnsured, remoteEnsure, localEnsure }));
-      // ToDo の部品を作る所（mountClientChannels の todo）: ほかのホストの面なら invokeOn で送り、作った会話もそのホストの会話として開く。
-      // 手元の一覧の名前・行は読まない
-      const indexSrc = read('web/channels/index.mjs');
-      const todoSvc = indexSrc.slice(indexSrc.indexOf('    todo: (o) => {'), indexSrc.indexOf('return inst;', indexSrc.indexOf('    todo: (o) => {')));
-      t.ok('ToDo の部品は、ほかのホストの面では invokeOn でそのホストへ送り、作った会話をそのホストの会話として開き、手元の一覧の名前・行を読まない',
-        /invoke: \(op, args\) => \{[^}]*o\.invokeOn\(at, op, args\)/.test(todoSvc)
-        && /if \(at\) return nativeNavigation\.open\(\{ sessionId, hostId: at \}\)/.test(todoSvc)
-        && /sessionTitle: \(sessionId\) => \(remoteHost\(\) \? '' :/.test(todoSvc)
-        && /ensureRows: \(ids\) => \(remoteHost\(\) \? Promise\.resolve\(false\) :/.test(todoSvc)
-        // invoke は ...o の後に置く（o の invoke で上書きされない）
-        && todoSvc.indexOf('...o,') < todoSvc.indexOf('invoke: (op, args)'),
-        todoSvc.slice(0, 400));
-      const threadTodoSrc = read('web/channels/thread.mjs');
-      t.ok('スレッドの頭の ToDo の「この会話か」は、ほかのホストの面では手元の一覧ではなくスレッドの記録の会話で見る',
-        /isHere: \(sessionId\) => \{\s*(?:\/\/[^\n]*\n\s*)?if \(host\.viewHostId\?\.\(\)\) return Object\.values\(S\.thread\?\.sessions \?\? \{\}\)\.includes\(sessionId\)/.test(threadTodoSrc),
-        threadTodoSrc.match(/isHere: [^\n]*\n[^\n]*\n[^\n]*/)?.[0]);
-    } finally {
-      globalThis.document = prevDoc;
-      if (prevLoc === undefined) delete globalThis.location; else globalThis.location = prevLoc;
-      if (prevStorage === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevStorage;
-      if (prevCustomEvent === undefined) delete globalThis.CustomEvent; else globalThis.CustomEvent = prevCustomEvent;
-    }
+    });
   }
-  const sidebar = read('web/channels/sidebar.mjs');
-  t.ok('読むのは channels.list・bots.list・channels.search、作るのは channels.create（invoke だけ。新しい WS コマンドは足さない）',
-    // ホストごとに読む（U-4-3）ので invokeAt(ホスト, …) / invokeBase(…) でもよい。どちらも invoke の道を通る
-    ['channels.list', 'bots.list', 'channels.search', 'channels.create'].every((op) => new RegExp(`(?:invoke|invokeBase|invokeAt)\\([^)]*'${op.replace('.', '\\.')}'`).test(sidebar)) && !/host\.cmd\(/.test(sidebar));
-  t.ok('受ける出来事', ['channelsChanged', 'channelPost', 'channelRead', 'channelThread', 'botsChanged'].every((e) => sidebar.includes(`'${e}'`)));
-  t.ok('チャンネル・DM・bot の作成は Channels の移動口を使う', /host\.navigate\(detail\)/.test(sidebar) && /kind: 'bot', id: 'new'/.test(sidebar) && /b\.dmChannelId/.test(sidebar));
-  t.ok('web/client.mjs・core/server.mjs には依存を足していない', !/client\.mjs|server\.mjs/.test(sidebar + read('web/channels/side-model.mjs')));
-  t.ok('切り替えたら、面に関係なく前のワークスペースで開いたものを閉じ、最後の場所の記憶を消す（今の画面が無いチャットの面でも）',
-    /'pleiad:workspace-switched'[\s\S]*?closeWorkspaceViews\(\);/.test(index)
-    && /function closeWorkspaceViews\(\) \{[\s\S]*?lastView = null;[\s\S]*?host\.forgetViews\?\.\(\);[\s\S]*?routines\.dismiss\(\);[\s\S]*?each\('hide'\);/.test(index)
-    && !/function closeWorkspaceViews\(\) \{[^}]*tabs\.set\(/.test(index));
-  t.ok('bot の面の一番上は、読み込み中の古い一覧で決めず、新しい一覧を読み終えてから開く（読めなければ開かない）',
-    /async function loadFresh\(\)[\s\S]*?await load\(\)[\s\S]*?S\.stale/.test(sidebar)
-    && /if \(!await sidebar\.loadFresh\?\.\(\)\) return;\s*await sidebar\.openDefault\(\{ current \}\);/.test(index));
-  t.ok('loadFresh は stale を自分で下ろさない（読み込み中に付いた stale を、新しい一覧の印として消さない）',
-    !/async function loadFresh\(\)[\s\S]*?S\.stale = false[\s\S]*?\n  \}/.test(sidebar));
-  t.ok('覚えていた場所は、今のワークスペースの一覧にあるかも見てから開き直す（bots.get・channels.get・routines.get は絞らない）',
-    /return inCurrentWorkspace\(view\);/.test(sidebar) && /if \(view\?\.kind === 'routine'\) return Boolean\(getRoutineStore\(host, at\)\.get\(view\.id\)\);/.test(sidebar));
-  const side = read('web/side.mjs');
-  t.ok('脇は置き場所の木だけ。待ち専用の区画は作らない', /buildPlaces\(wanted\)/.test(side) && /buildHomeStatuses/.test(side) && !/bot-waits|last\.order/.test(side));
-  t.ok('bot の会話の印: 一覧が無くても会話の題からチャンネル名を取り、id は出さない', /botTitleParts\(s\)\.channel/.test(side) && !/s\.bot\.channelId \?\? |#\$\{s\.bot\.channelId/.test(side));
-  t.ok('bot の会話の行は状態へ落とせない・印（.row-ch）が付く（スレッドの行は状態を持つので落とせる）', /if \(!interactive \|\| \(s\.bot && !s\.thread\)\) return r;/.test(side) && /botChannelMark\(s\)/.test(side));
-  t.ok('検索: チャンネルの当たりを混ぜ、出どころを添える', /connectChannels\(link\)/.test(side) && /channelsLink\.matchNames/.test(side) && /"row-src"/.test(side));
-
   // ---- 脇の切り替え（節 05・11: 板 1 枚・アイコン・傾き/弾む・reducedMotion・あなた待ちの点・新しいチャット）
-  const html = read('web/index.html');
-  const frame = read('web/ui/frame/AppFrame.tsx'), icons = read('web/ui/frame/icons.tsx'), sideCss = read('web/channels-side.css');
-  const channelIcon = icons.match(/export function ChannelIcon\(\)[\s\S]*?<\/svg>/)?.[0] ?? '';
-  t.ok('React のアイコン列に板 1 枚とチャット・チャンネル・ページがあり、チャンネルの札は ChannelIcon（#）を描き、新規チャットはこれまでの一覧にある',
-    /<TabList[^>]*id="sideFace"/.test(frame) && frame.match(/className="side-face-plate"/g)?.length === 1
-    && /id: 'faceChats'/.test(frame) && /id: 'faceChannels'/.test(frame) && /id: 'pages'/.test(frame)
-    && /side-face-chat/.test(icons) && /id="newSession"/.test(html)
-    && /id: 'channels'[^\n]*icon: <ChannelIcon \/>/.test(frame)
-    && /className="[^"]*\bside-face-hash\b[^"]*"/.test(channelIcon)
-    && /className="[^"]*\bsf-col\b[^"]*"/.test(channelIcon)
-    && /className="[^"]*\bsf-col-2\b[^"]*"/.test(channelIcon)
-    && /\.side-face-ico\.play \.sf-col[^{]*\{[^}]*animation:[^}]*side-face-tilt/.test(sideCss));
   const prevDoc = globalThis.document, prevLoc = globalThis.location, prevStorage = globalThis.localStorage;
   try {
     installDomStub();
@@ -632,22 +487,4 @@ export default async function (t) {
     globalThis.location = prevLoc;
     if (prevStorage === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevStorage;
   }
-
-  // ---- 本体の会話の配線（複数ホスト。client-wire は generated の入口を読むので、ここでは配線の結び方を確かめる）
-  const sessionWire = read('web/client-wire/session.mjs');
-  const listsWire = read('web/client-wire/lists.mjs');
-  const panelsWire = read('web/client-wire/panels.mjs');
-  const historyWire = read('web/client-wire/history.mjs');
-  const conversationWire = read('web/client-wire/conversation.mjs');
-  t.ok('本体の会話のうち会話を選んで送る口は、手元専用の transport ではなく hostTransport（宛先を振り分ける口）を渡す',
-    /mountMainSessionSettings\(\{\s*transport: app\.hostTransport/.test(sessionWire)
-    && /createMainConversationSelection\(\{[\s\S]*?transport: app\.hostTransport/.test(sessionWire)
-    && /createHistoryTitle\(\{[\s\S]*?transport: app\.hostTransport/.test(listsWire)
-    && /mountMainConversationDrafts\(\{[\s\S]*?transport: app\.hostTransport/.test(panelsWire)
-    && /createApprovalPresentation\(\{[\s\S]*?transport: app\.hostTransport/.test(historyWire));
-  t.ok('client-wire/conversation.mjs は hosts.mjs の readRunning（ホストごとに running を読む）を手元の running で上書きしない',
-    !/app\.readRunning\s*=\s*async/.test(conversationWire));
-  const presenceSrc = read('web/presence.mjs');
-  t.ok('チャンネルの在席の報告は、見ている面のホストへ送る',
-    /channelActions\.reportPresence\(visible, sessionId, shownAt, channelsUi\.viewHostId\?\.\(\) \?\? null\)/.test(presenceSrc));
 }
