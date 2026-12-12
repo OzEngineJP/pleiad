@@ -1,7 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkPages, legalLimits, legalSpec, pages, rules } from '../../scripts/lint-legal-pages.mjs';
 
 export const name = 'decision-ledger';
 export const title = '決定と仕様の台帳を現在のツリーと Git の履歴で検査する';
@@ -211,6 +212,7 @@ export default function (t) {
 
     mkdirSync(join(cwd, 'scripts'));
     copyFileSync(lint, join(cwd, 'scripts/lint-decisions.mjs'));
+    copyFileSync(join(root, 'scripts/lint-legal-pages.mjs'), join(cwd, 'scripts/lint-legal-pages.mjs'));
     const hookPath = join(cwd, '.git/hooks/commit-msg');
     copyFileSync(join(root, '.githooks/commit-msg'), hookPath);
     chmodSync(hookPath, 0o755);
@@ -318,6 +320,131 @@ export default function (t) {
     writeMagic({ 'core/a.mjs': 2, 'core/b.mjs': 1 });
     const magicRaised = commit('Raise the wait baseline');
     expect('待ち時間の基準を上げる理由を要求する', '\nDecision: policy/magic-number-limits raise', '--range', magicLowered, magicRaised);
+
+    const read = file => readFileSync(join(root, file), 'utf8');
+    const config = JSON.parse(read(legalLimits));
+    t.ok('公開サイトの両言語が上限・表記・構成を守る', !checkPages(config, read).length);
+    const ja = '<main><p class="legal-meta">2026 年 10 月 6 日<br>第 2.1 版 2026 年 12 月 12 日</p><h2>運営者と問い合わせ</h2></main>';
+    const en = '<main><p class="legal-meta">October 6, 2026<br>Version 2.1 December 12, 2026</p><h2>Operator and contact</h2></main>';
+    const original = file => file === pages.ja ? ja : en;
+    const check = (japanese, english, before) =>
+      checkPages(config, file => file === pages.ja ? japanese : english, before).join('\n');
+    const add = (html, text) => html.replace('</main>', '<p>' + text + '</p></main>');
+    const safe = add(ja, 'R20 Google Play 開発者サービス <span hidden>R2</span>');
+    t.ok('別の単語の一部・非表示の名前は通る', !check(safe, en));
+    for (const html of [ja, en]) {
+      const large = add(html, 'あ'.repeat(6000));
+      t.ok('日英それぞれの本文のバイト数に上限がある', check(html === ja ? large : ja, html === en ? large : en).includes('上限'));
+    }
+    for (const name of config.forbidden) {
+      t.ok('本文で禁止する名前 ' + name, check(ja, add(en, name)).includes('書かない名前 ' + name));
+    }
+    t.ok('タグをまたぐ単語も検査する', check(add(ja, 'Fire<b>base</b>'), en).includes('Firebase'));
+    t.ok('英字の大小を区別しない', check(add(ja, 'kagoya'), en).includes('KAGOYA'));
+    t.ok('日本語は語の途中でも検査する', check(add(ja, 'けいはんな地区'), en).includes('けいはんな'));
+    const mismatch = [
+      ['<h2>', '<h2>Extra</h2><h2>', ' h2 の数'],
+      ['Version 2.1', 'Version 2.2', '版'],
+      ['October 6,', 'October 7,', '制定日'],
+      ['December 12,', 'December 13,', '改定日'],
+    ];
+    for (const [from, to, label] of mismatch) {
+      t.ok('日英の一致を求める ' + label, check(ja, en.replace(from, to)).includes('日英の' + label));
+    }
+    t.ok('問い合わせの後に節を足せない', check(ja, en.replace('</main>', '<h2>Extra</h2></main>')).includes('最後の h2'));
+    t.ok('表示が変わらなければ版はそのまま', !check(ja.replace('</main>', '<!-- edit --></main>'), en, original));
+    const changed = add(ja, '追記');
+    const nextJa = changed.replace('2.1 版', '2.2 版');
+    const nextEn = en.replace('Version 2.1', 'Version 2.2');
+    t.ok('同日の再改定は版だけ上げれば通る', !check(nextJa, nextEn, original));
+    t.ok('版の各桁を数値で比べて 2.9 から 2.10 に上げられる',
+      !check(changed.replace('2.1', '2.10'), en.replace('2.1', '2.10'), file => original(file).replace('2.1', '2.9')));
+    t.ok('本文を変えて版を据え置くと落ちる', check(changed, en, original).includes('版を 2.1 より上げて'));
+    t.ok('改定日を進めても版を下げると落ちる', check(changed.replace('2.1', '2.0').replace('12 日', '13 日'),
+      en.replace('2.1', '2.0').replace('December 12', 'December 13'), original).includes('版を 2.1 より上げて'));
+    t.ok('版を上げても改定日を戻すと落ちる', check(nextJa.replace('12 日', '9 日'),
+      nextEn.replace('December 12', 'December 9'), original).includes('改定日を前の版より'));
+
+    policy.areas['public-site'] = ['site/'];
+    limits['public-site'] = { decisions: 0, specBytes: Buffer.byteLength(read(legalSpec)) };
+    writePolicy();
+    writeLimits();
+    for (const file of [legalSpec, legalLimits]) write(file, read(file));
+    for (const file of Object.values(pages)) write(file, original(file));
+    const start = commit('Publish the policy');
+    const edit = 'Decision: policy/legal-pages edit';
+    const message = 'Revise the policy\n\n' + edit + '\nWhy: Clarify the scope.';
+    const msg = '.git/COMMIT_EDITMSG';
+    write(msg, 'Update the site');
+    write(pages.ja, add(ja, '追'));
+    git('add', pages.ja);
+    expect('origin/main がなければ版と改定日の比較を省く', null, '--staged');
+    expect('本文が 1 文字増えれば印と理由を求める', [edit, 'Why:', rules(read(legalSpec))], '--commit-msg', msg);
+    write(pages.ja, add(ja, 'KAGOYA'));
+    git('add', pages.ja);
+    expect('origin/main がなくても本文の禁止語は検査する', '本文に書かない名前 KAGOYA', '--staged');
+
+    write(pages.ja, nextJa);
+    write(pages.en, nextEn);
+    git('update-ref', 'refs/remotes/origin/main', commit(message));
+    git('switch', '-c', 'site-header', start);
+    for (const file of Object.values(pages)) write(file, '<header>Pleiad</header>' + original(file));
+    git('add', '-A');
+    expect('分岐後に main だけで改定しても手元の変更を妨げない', null, '--staged');
+    write(msg, 'Update the site header');
+    const header = runLint(['--commit-msg', msg]);
+    t.ok('ヘッダーだけなら印なしで通り、決まりを表示しない',
+      header.status === 0 && !header.stdout && !header.stderr, header.stdout + header.stderr);
+    const headerCommit = commit('Update the site header');
+    expect('履歴でもヘッダーの変更に印は不要', null, '--range', 'origin/main', headerCommit);
+
+    write(pages.ja, nextJa.replace('12 月 12 日', '12/12'));
+    const draft = commit(message);
+    expect('最終版の日付の形式が崩れていれば落ちる', '改定日を読み取れません', '--range', headerCommit, draft);
+
+    const revised = nextJa.replace('12 月 12 日', '12 月 13 日');
+    write(pages.ja, add(revised, 'KAGOYA'));
+    write(pages.en, nextEn.replace('December 12,', 'December 13,'));
+    git('add', '-A');
+    expect('版と改定日を更新しても禁止した名前があれば落ちる', '本文に書かない名前 KAGOYA', '--staged');
+    write(pages.ja, revised);
+    git('add', pages.ja);
+    write(msg, 'Revise the policy');
+    expect('印と理由がなければ決まりの全文を表示する', [edit, 'Why:', rules(read(legalSpec))], '--commit-msg', msg);
+    write(msg, 'Revise the policy\n\n' + edit);
+    expect('理由だけが欠けても全文を表示する', ['Why:', rules(read(legalSpec))], '--commit-msg', msg);
+    const result = spawnSync('git', ['-c', 'core.hooksPath=.git/hooks', 'commit', '-m', message], { cwd, encoding: 'utf8' });
+    const output = result.stdout + result.stderr;
+    t.ok('印と理由がそろっていてもフックで決まりの全文を表示してコミットできる',
+      result.status === 0 && output.includes(rules(read(legalSpec))), output);
+    const first = git('rev-parse', 'HEAD');
+    expect('途中で崩した日付の形式を次のコミットで直せば通る', null, '--range', headerCommit, first);
+    write(pages.ja, add(revised, '補足'));
+    git('add', '-A');
+    expect('ステージの版は main との分岐点から比べる', null, '--staged');
+    const second = commit(message);
+    expect('同じ PR の二度目の編集では版を再び上げなくてよい', null, '--range', start, second);
+    expect('比較元に対して版が同じなら落ちる', '版を 2.2 より上げて', '--range', first, second);
+    config.bytes.ja--;
+    write(legalLimits, JSON.stringify(config));
+    const lower = commit('Lower the page limit');
+    expect('ページの上限を下げる理由は不要', null, '--range', start, lower);
+    write(legalLimits, read(legalLimits));
+    const relax = 'Decision: policy/legal-limits raise';
+    const raise = commit('Raise the page limit');
+    expect('ページの上限を上げる印と理由が必要', [relax, 'Why:'], '--range', start, raise);
+
+    const withoutName = JSON.parse(read(legalLimits));
+    withoutName.forbidden = withoutName.forbidden.filter(name => name !== 'KAGOYA');
+    write(legalLimits, JSON.stringify(withoutName));
+    git('add', legalLimits);
+    write(msg, 'Remove a name');
+    expect('禁止語を外すには印と理由が必要', [relax, 'Why:'], '--commit-msg', msg);
+    const removed = commit('Remove a name\n\n' + relax + '\nWhy: The name is now part of the required disclosure.');
+    expect('印と理由があれば禁止語を外せる', null, '--range', raise, removed);
+    write(legalLimits, read(legalLimits));
+    const restored = commit('Add a name');
+    expect('禁止語の追加に印と理由は不要', null, '--range', removed, restored);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
