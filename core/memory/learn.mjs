@@ -124,11 +124,8 @@ const limitedError = (resetsAt = null) => markLimit(new Error(LIMITED), { resets
  * 1 枠だけの呼び出し（askFixed）が素通しした backend の上限の生の文（例: Codex の "You've hit your usage limit…"）で止めていた。
  * どちらも上限が戻れば走れるので、ラッチとして持ち続けない（runIfDue で解く）。自分が投げた learner の文は、上限の形だけを上限とみなす
  */
-const LIMIT_TEXT = /\b(?:usage|rate) limit\b|\bquota\b|\btoo many requests\b/i;
-const limitHalt = (halted) => {
-  const message = String(halted?.message ?? '');
-  return message === LIMITED || (!message.startsWith('learner') && LIMIT_TEXT.test(message));
-};
+const legacyLimit = halt => halt && halt.version === undefined &&
+  (halt.message === LIMITED || /^You['’]ve hit your usage limit\./.test(halt.message));
 const BILLING_STOP_CODES = new Set([
   'workspace_unavailable',
   'workspace_mismatch',
@@ -403,6 +400,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
         if (Number.isFinite(map.lastRunAt)) loaded.lastRunAt = map.lastRunAt;
         if (map.status && typeof map.status === 'object') {
           loaded.status = { ...emptyStatus(), ...map.status };
+          if (legacyLimit(loaded.status.halted)) loaded.status.halted.legacyLimit = true;
           loaded.status.billingSkips = normalizeBillingSkips(loaded.status.billingSkips);
           delete loaded.status.billingSkipped;   // 前の版が数だけを持っていた欄。今は billingSkips の記録から作る
         }
@@ -1128,6 +1126,16 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     return !state.status.halted && episodeSummaryAllowed(p) && genOf(p) === gen;
   }
 
+  function limitFailure(e, previous, time) {
+    const at = now();
+    const count = (previous?.count ?? 0) + 1;
+    const resetsAt = limitOf(e)?.resetsAt;
+    const reset = Number.isFinite(resetsAt) && resetsAt > at ? resetsAt : null;
+    const retryAt = count < MAX_FAILURES ? Math.max(at + retryDelay(count), reset ?? 0)
+      : reset ?? nextFireAt({ kind: 'daily', at: cleanTime(time) }, at);
+    return { at, message: LIMITED, count, retryAt, limited: true };
+  }
+
   /** 失敗の記録（learner・エピソード共通の停止状態）。許可リストの一時エラーだけ有限再試行、それ以外は 1 回で halted。
    *  使用量の上限（LIMITED）は回数を使い切っても halted にせず、解除の時刻の後か次の晩に試し直す（上限は待てば戻る）。
    *  gen は止まった実行の世代（再有効化＝今の世代との違いで見る） */
@@ -1140,18 +1148,13 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const at = now();
     // 停止は、止まった実行の世代（gen）ごと持つ。時刻でなく世代で見るので、同じ瞬間の ON→失敗（from > halted.at）を
     // 「再有効化」と誤認して勝手に解除することも、時計の後戻りでラッチが外れることもない
-    const halted = !TRANSIENT.test(message) || (!limited && count >= MAX_FAILURES) ? { at, message, gen } : null;
+    const halted = !TRANSIENT.test(message) || (!limited && count >= MAX_FAILURES) ? { at, message, gen, version: 2 } : null;
     const alreadyHalted = Boolean(state.status.halted);
-    let retryAt = at + retryDelay(count);
-    if (limited) {
-      const resetsAt = limitOf(e)?.resetsAt;
-      const reset = Number.isFinite(resetsAt) && resetsAt > at ? resetsAt : null;
-      // 回数のうちは間隔を空けて（解除の時刻が分かればその後に）。使い切ったら、解除の時刻か、分からなければ次の晩
-      retryAt = count < MAX_FAILURES ? Math.max(retryAt, reset ?? 0)
-        : reset ?? nextFireAt({ kind: 'daily', at: cleanTime((await readPrefs().catch(() => ({}))).memoryLearnAt) }, at);
-    }
+    const failure = limited
+      ? limitFailure(e, previous?.limited ? previous : null, (await readPrefs().catch(() => ({}))).memoryLearnAt)
+      : { at, message, count, retryAt: at + retryDelay(count) };
     state.status = { ...state.status,
-      failure: halted ? null : { at, message, count, retryAt, ...(limited ? { limited: true } : {}) },
+      failure: halted ? null : failure,
       // 停止はラッチ。別経路で既に止まっている間に来た遅い一時エラーで halted を null に戻さない
       halted: halted ?? state.status.halted ?? null };
     await save().catch((err) => log('could not save status:', err.message));
@@ -1217,6 +1220,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       const refused = new Map();      // この実行で払い先が断った群: 払い先×接続先の鍵 → 断りのコード
       const visited = new Set();      // この実行で実際に問い合わせて通った払い先×接続先の鍵（飛ばした記録から外す）
       const tierBudget = { left: NIGHTLY_TIER_CHANGES };   // 段の付け直しは 1 回の実行（束をまたいで）20 件まで
+      let limitError;
       const resolved = await resolvePayers(prefs.learnBots ?? null, prefs);
       try {
         if (resolved) {
@@ -1232,7 +1236,11 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
             } else cachedChannels = await channels.list();
             return cachedChannels;
           };
-          const active = [...resolved.groups.values()].map((g) => ({ ...g, done: false, hadItems: false }));
+          const waits = state.status.groupLimits ??= {};
+          for (const key of Object.keys(waits)) if (!resolved.groups.has(key)) delete waits[key];
+          const active = [...resolved.groups.values()].map(g => ({
+            ...g, done: waits[g.key]?.retryAt > startedAt, hadItems: false,
+          }));
           // 新しく見えた bot のチャンネル位置だけ、旧形式（PR #488 の組ごと → 同じ払い先の組の遅い方 → 払い先だけ → 共有カーソル）から引き継ぐ
           const seedChannelCursor = (payerKey, groupKey) => {
             if (Object.hasOwn(state.legacyPayers, groupKey)) {
@@ -1281,6 +1289,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
           while (!stopped && calls < MAX_CALLS && active.some((g) => !g.done)) {
             for (const group of active) {
               if (group.done || stopped || calls >= MAX_CALLS) continue;
+              const previousLimit = waits[group.key];
+              delete waits[group.key];
               const sessionsList = await getSessions();
               const channelList = await getChannels();
               const batch = await collect(scope, {
@@ -1357,6 +1367,14 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
                   calls++;
                   if (!batch.full) group.done = true;
                 } catch (e) {
+                  if (e?.message === LIMITED && !e.stopped) {
+                    if (!(await mayWrite(gen))) { stopped = true; break; }
+                    waits[group.key] = limitFailure(e, previousLimit, prefs.memoryLearnAt);
+                    group.done = true;
+                    limitError ??= e;
+                    await save();
+                    continue;
+                  }
                   // 払い先が理由の止まり方だけ、この組を今回の実行から外し、カーソルを進めずほかの組を続ける
                   if (e?.stopped || !isBillingStop(e)) throw e;
                   refused.set(group.key, refusalCodeOf(e));
@@ -1435,9 +1453,11 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       // halted はラッチ（明示解除まで戻さない）。実行中にエピソード側が記録した停止・失敗（一時エラーの回数・retryAt）を、この成功で消さない
       state.status = { lastResult: result, runId, skip: scope ? state.status.skip : null,
         failure: state.status.failure === failureAtStart ? null : state.status.failure,
+        groupLimits: resolved ? state.status.groupLimits : null,
         halted: state.status.halted ?? null,
         billingSkips: nextBillingSkips({ refused, learnRefused, learnVisited, visited, resolved: latestResolved, scope, stopped, more }) };
       await save();
+      if (limitError && Object.keys(state.status.groupLimits).length === resolved.groups.size) throw limitError;
       return { read, changed, retiered, sorted, forgotten, deferred: deferred.size, ...(more ? { more: true } : {}) };
     })().finally(() => { running = null; });
     return running;
@@ -1479,10 +1499,10 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     // 再有効化（OFF→ON）で stopped を解除する（今の世代が止まった実行の世代と違う＝止まった後に ON にし直した）。
     // 時刻ではなく世代で見るので、同じ瞬間の ON→失敗を再有効化と誤認しない。halted.gen の無い古い保存は、
     // 何かの世代で有効なら解除と同じ扱い（従来どおり再有効化で戻す）。保存に失敗したら実行には進まない。メモリ上の状態も戻す。
-    // 使用量の上限で立った停止（limitHalt。前の版のもの）も、ここで解く。止まった時刻から RETRY_MAX_MS 空けた上限の一時エラーに
+    // 使用量の上限で立った停止（読み込み時に判定した旧版のもの）も、ここで解く。止まった時刻から RETRY_MAX_MS 空けた上限の一時エラーに
     // 置き換え、その後に普段どおり走る（止まってすぐ解いて呼び直し、上限の間に何度も呼ばない）。まだ上限なら上限の一時エラーとして試し直す
     const halt = state.status.halted;
-    if (halt && autoLearnAllowed(prefs) && (genOf(prefs) !== halt.gen || limitHalt(halt))) {
+    if (halt && autoLearnAllowed(prefs) && (genOf(prefs) !== halt.gen || halt.legacyLimit)) {
       const before = state.status;
       const haltAt = Number.isFinite(halt.at) ? halt.at : now();
       const failure = genOf(prefs) === halt.gen
@@ -1494,7 +1514,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const due = previousDue(now(), prefs.memoryLearnAt);
     // ON にした時刻（memoryLearnFrom）より前の予定分は追いかけない。有効化直後に未処理分が走らないように
     const floor = Math.max(state.lastRunAt || 0, floorOf(prefs));
-    if (floor && floor >= due) return { skipped: 'notDue' };
+    const retryDue = Object.values(state.status.groupLimits ?? {}).some(wait => wait.retryAt <= now());
+    if (floor && floor >= due && !retryDue) return { skipped: 'notDue' };
     // 旧キーの「止める」（memoryLearnPaused）は別の理由で残す。主スイッチが OFF なら off
     if (prefs.memoryLearnPaused === true) return noteSkip(due, 'paused');
     if (!autoLearnAllowed(prefs)) return noteSkip(due, 'off');
@@ -1535,11 +1556,14 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const due = previousDue(at, time);
     const floor = Math.max(state.lastRunAt || 0, floorOf(prefs));
     const overdue = !floor || floor < due;
-    const failure = state.status.failure;
+    const waits = Object.values(state.status.groupLimits ?? {}).sort((a, b) => a.retryAt - b.retryAt);
+    // 全組が待っている場合だけ、画面には最初に再試行できる時刻を出す。
+    const groups = waits.length ? (await resolvePayers(prefs.learnBots, prefs))?.groups : null;
+    const failure = state.status.failure ?? (groups?.size && [...groups.keys()].every(key => state.status.groupLimits[key]) ? waits[0] : null);
     const halted = state.status.halted ?? null;
     const nextAt = !enabled || halted ? null
       : overdue ? Math.max(at, failure?.retryAt ?? 0)
-      : nextFireAt({ kind: 'daily', at: time }, at);
+      : Math.min(nextFireAt({ kind: 'daily', at: time }, at), waits[0]?.retryAt ?? Infinity);
     return {
       at: time, enabled, summaryEnabled: episodeSummaryAllowed(prefs), paused: prefs.memoryLearnPaused === true, running: Boolean(running),
       lastRunAt: state.lastRunAt || null, nextAt,
@@ -1586,9 +1610,9 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const prefs = await readPrefs();
     if (genOf(prefs) === null) return { skipped: 'off' };   // OFF・memoryLearnPaused では状態を消さず走らない
     if (running) return { skipped: 'running' };   // 実行中の回に相乗りしない（結果を待ち合わせると、呼び出し側が別の実行の結果を受け取る）
-    if (state.status.halted || state.status.failure) {
+    if (state.status.halted || state.status.failure || state.status.groupLimits) {
       const before = state.status;
-      state.status = { ...state.status, halted: null, failure: null };
+      state.status = { ...state.status, halted: null, failure: null, groupLimits: null };
       try { await save(); } catch (e) { state.status = before; throw e; }
       if (before.halted) clearHaltNotice();
     }
@@ -1730,7 +1754,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       const billing = await botBilling(entry.layer, learnBots, billingCache);
       return refusalKey(billingKey(billing), backendIdOf(currentPrefs, entry.layer));
     };
-    const refusedPayers = new Set(refused?.keys() ?? []);  // この晩に Plus が断った払い先×接続先の鍵。その組の記憶は、この晩はもう送らない
+    // 断られた組と上限待ちの組には、振り分けでも送らない。
+    const refusedPayers = new Set([...(refused?.keys() ?? []), ...Object.keys(state.status.groupLimits ?? {})]);
     let streak = 0, reviewed = 0;
     try {
       await memory.archiveLegacyPromises();   // 先に既存の約束の保存段を整理する（何度行っても同じ）

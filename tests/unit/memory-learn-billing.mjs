@@ -171,6 +171,28 @@ export default async function (t) {
     sameChannelDoubleBilling,
     pleiadAgentManagedFailures,
     billingStopNeedsPlusMark,
+    async function groupLimit(t) {
+      const calls = [];
+      let at = Date.now();
+      const reset = at + DAY;
+      const internalCall = refusingCall(calls, billing => billing?.tenantId === W_ORG && at < reset,
+        () => Object.assign(new Error('limit'), { backendLimit: { resetsAt: reset } }));
+      await withLearner(orgAndPersonalRows(), { now: () => at, internalCall }, async ({ learner, channels }) => {
+        const { mine } = await postBoth(channels);
+        await learner.runNow();
+        assert.equal((await learner.status()).failure, null);
+        const count = tenant => calls.filter(c => c.kind === 'learner' && c.billing?.tenantId === tenant).length;
+        assert.equal(count(null), 1);
+        await channels.post({ channelId: mine.id, text: '覚えて: 返事は短く。', mentions: [FOX] }, { kind: 'human' });
+        await learner.runNow();
+        assert.equal(count(W_ORG), 1);
+        assert.equal(count(null), 2);
+        at = reset + 1;
+        await learner.runIfDue();
+        assert.equal(count(W_ORG), 2);
+        t.ok('上限の組だけを待たせて解除後に未読を処理する', true);
+      });
+    },
     plusMarkedRefusalSkipsOnlyThatPayer,
     sortNightSkipsRefusedPayers,
     sortNightSkipsRemainingOfRefusedPayer,
