@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { backend, threadToMessages } from '../../core/backends/codex.mjs';
+import { backend, threadToMessages, createCodexBackend } from '../../core/backends/codex.mjs';
 import { rpc } from '../../core/backends/codex-rpc.mjs';
 
 export const name = 'codex-cli-switch';
@@ -122,6 +122,77 @@ export default async function (t) {
     Object.assign(rpc, { proc: originals.proc, executableInfo: originals.executableInfo, request: originals.request, attach: originals.attach, claimOrphan: originals.claimOrphan, adopt: originals.adopt });
     sel.updateCheck = originals.updateCheck;
     fs.rmSync(root, { recursive: true, force: true });
+  }
+
+  // ---- 5. 保持役に残った古い版の共有 app-server: ターンを待たずに判定でき、モデルの一覧は新しい版から取り直す
+  // 共有の app-server がつながった（保持役から付け直した古い版を含む）知らせ: server はこれで暇なら切り替える（codexCliTurnFinished と同じ保留の流れ）
+  let started = 0;
+  const off = sel.onExecutableStart(() => { started++; });
+  for (const fn of [...rpc.starts]) fn(null);
+  t.ok('共有の app-server がつながったら、実行ファイルの開始の知らせが 1 回届く', started === 1, String(started));
+  off();
+  for (const fn of [...rpc.starts]) fn(null);
+  t.ok('外した後は届かない', started === 1, String(started));
+
+  // 札に版の無い古い共有の app-server（beta.9 が起こしたもの）は、ターンが無くても「更新あり」と判定できる
+  const stale = await state([{ executable: null }], '0.177.3');
+  t.ok('札に cli が無い共有の app-server は、新しい版が見つかれば更新あり（ターンの有無に依らない）', stale.updateAvailable === true && stale.unknown === true);
+
+  // 更新ありと分かったら、設定のモデルの一覧は古い版の共有 app-server ではなく、専用の（新しい版の）プロセスから引く。切り替えを待つ間もこの見え方
+  let freshReads = 0;
+  let sharedReads = 0;
+  const row = (id) => ({ id, model: id, displayName: id, hidden: false, isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: 'low' }], defaultReasoningEffort: 'low' });
+  const shared = Object.assign(Object.create(rpc), {
+    request: async (method) => { if (method === 'config/read') return { config: {} }; sharedReads++; return { data: [row('old-model')] }; }, stop: async () => {} });
+  const isolated = createCodexBackend({ rpc: shared, modelRpc: () => ({ request: async () => { freshReads++; return { data: [row('gpt-6.3-astra')] }; }, stop: async () => {} }) });
+  const ids = (models) => Object.keys(models).filter(Boolean).join(',');
+  t.ok('更新の判定の前: 共有の app-server（古い版）から読む', ids(await isolated.backend.models(process.cwd())) === 'old-model' && sharedReads === 1 && freshReads === 0);
+  isolated.preferFreshModels();
+  t.ok('更新ありの判定の後: 覚えた一覧が TTL 内でも、新しい版の専用プロセスから取り直す', ids(await isolated.backend.models(process.cwd())) === 'gpt-6.3-astra' && freshReads === 1 && sharedReads === 1);
+  isolated.forgetModels();
+  isolated.preferFreshModels();
+  await isolated.backend.models(process.cwd());
+  await isolated.backend.models(process.cwd());
+  t.ok('取り直した後は覚える（毎回専用プロセスを起こさない）', freshReads === 2, String(freshReads));
+
+  // 古い共有 app-server へ送っておいた引きがまだ返らないうちに更新ありと分かったら、その古い一覧は覚えない（TTL の間ずっと古いままになる）
+  let releaseStale;
+  const staleGate = new Promise((resolve) => { releaseStale = resolve; });
+  let staleSent = 0;
+  let freshAfter = 0;
+  const shared2 = Object.assign(Object.create(rpc), {
+    request: async (method) => { if (method === 'config/read') return { config: {} }; staleSent++; await staleGate; return { data: [row('old-model')] }; }, stop: async () => {} });
+  const racing = createCodexBackend({ rpc: shared2, modelRpc: () => ({ request: async () => { freshAfter++; return { data: [row('gpt-6.3-astra')] }; }, stop: async () => {} }) });
+  const inFlight = racing.backend.models(process.cwd());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  racing.preferFreshModels();
+  releaseStale();
+  await inFlight;
+  t.ok('更新ありの判定の前に送った古い引きの結果は、覚えない（次は新しい版の専用プロセスから引く）',
+    staleSent === 1 && ids(await racing.backend.models(process.cwd())) === 'gpt-6.3-astra' && freshAfter === 1 && staleSent === 1, JSON.stringify({ staleSent, freshAfter }));
+  t.ok('取り直した後は覚える', ids(await racing.backend.models(process.cwd())) === 'gpt-6.3-astra' && freshAfter === 1, String(freshAfter));
+
+  // 自動の更新は、依頼が走っている間は busy で保留になり、はけたら（会話が無くても）切り替えてよい状態に戻る（server が一定の間をおいて確かめ直す）
+  rpc.pending.set('__test__', {});
+  t.ok('走っている依頼があるとき: busy', await sel.busy() === true);
+  rpc.pending.delete('__test__');
+  t.ok('依頼がはけたら: busy でない', await sel.busy() === false);
+
+  // 切り替え（restartExecutable）が途中で失敗しても、覚えた一覧は捨てる（古い版の一覧を残さない）
+  const savedStop = rpc.stop;
+  const savedRequest = rpc.request;
+  let listReads = 0;
+  rpc.request = async (method) => { if (method === 'model/list') { listReads++; return { data: [] }; } throw new Error(`unexpected RPC: ${method}`); };
+  try {
+    await backend.models(process.cwd());
+    const before = listReads;
+    rpc.stop = async () => { throw new Error('stop failed'); };
+    await backend.restartExecutable().catch(() => {});
+    await backend.models(process.cwd());
+    t.ok('切り替えで app-server を止めるのに失敗しても、モデルの一覧は取り直す', listReads === before + 1, `${before} -> ${listReads}`);
+  } finally {
+    rpc.stop = savedStop;
+    rpc.request = savedRequest;
   }
 
   // ---- 4. 断られた turn（発言だけが残る）の直後に同じ発言のやり直しがあれば、履歴で二重にならない

@@ -1,5 +1,5 @@
 // ToDo と委譲の写しの問い合わせが、委譲が動くたびにイベントループを止めない形か。時間は測らず、問い合わせの形と回数を見る。
-// - 同じ bot・スレッドの会話を引く問い合わせ（threadSessions・concernSession）は、session_fields の 'bot' の索引
+// - bot の会話を引く問い合わせ（threadSessions・concernSession）は、session_fields の 'bot' の索引
 //   （session_fields_bot）だけで答える。表は圧縮の記録などで数百 MB になり、全行をなめると 1 回で数百 ms 止まっていた。
 //   新しい置き場でも、索引の無い前の版の置き場でも（開いたときに足す）同じ。
 // - syncTasks は、写し終えた項目しか無ければ持ち主の並びも会話の bot の記録（botOf）も読まない。1 つの委譲が動いたら、
@@ -56,8 +56,7 @@ export default async function (t) {
       ORDER BY session_id`, 'b1', 'p1');
     const concernPlan = (db) => planOf(db, `SELECT session_id FROM session_fields WHERE field = 'bot'
       AND json_extract(value, '$.botId') = ? AND json_extract(value, '$.channelId') = ?
-      AND json_extract(value, '$.threadId') IS ?
-      AND (json_extract(value, '$.kind') IN ('thread', 'dm') OR (json_extract(value, '$.kind') = 'routine' AND json_extract(value, '$.threadId') IS NOT NULL)) LIMIT 2`, 'b1', 'c1', 'p1');
+      AND json_extract(value, '$.threadId') IS NULL AND json_extract(value, '$.kind') IN ('thread', 'dm') LIMIT 2`, 'b1', 'c9');
     {
       const dir = path.join(root, 'fresh');
       await fs.mkdir(dir);
@@ -68,11 +67,11 @@ export default async function (t) {
         const tp = threadPlan(db), cp = concernPlan(db);
         t.ok('新しい置き場: 同じ bot・スレッドの会話（threadSessions）は session_fields_bot の索引だけで引く（表をなめない）',
           tp.includes('session_fields_bot') && tp.includes('COVERING INDEX'), tp);
-        t.ok('新しい置き場: スレッドの会話の宛て先（concernSession）も同じ索引で引く', cp.includes('session_fields_bot') && cp.includes('COVERING INDEX'), cp);
+        t.ok('新しい置き場: スレッドの無い出どころの宛て先（concernSession）も同じ索引で引く', cp.includes('session_fields_bot') && cp.includes('COVERING INDEX'), cp);
         t.ok('索引を使っても答えは同じ（thread と routine の会話だけ・別の bot は入らない）',
           JSON.stringify(todos.threadSessions('b1', 'p1')) === JSON.stringify(['s_a', 's_b']), JSON.stringify(todos.threadSessions('b1', 'p1')));
-        t.ok('concernSession: 宛て先が 2 つ以上なら決めない（索引でも同じ）', todos.concernSession('b1', { channelId: 'c1', threadId: 'p1' }) === null);
-        t.ok('concernSession: 1 つに決まる宛て先は返す', todos.concernSession('b1', { channelId: 'c9', threadId: null }) === 's_dm');
+        t.ok('concernSession: チャンネル直下の気がかりをスレッドの会話に結ばない', todos.concernSession('b1', 'c1') === null);
+        t.ok('concernSession: ダイレクトメッセージの会話に結ぶ', todos.concernSession('b1', 'c9') === 's_dm');
       } finally { db.close(); }
     }
     {

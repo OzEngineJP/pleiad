@@ -38,7 +38,7 @@ export function noticeOf({ state, reason, cloudEnabled, host, code, name, pcs })
     case 'update-required': return { id: 'updatePc', action: 'retry', params: { host: host?.name || name || host?.id || '' } };
     case 'approval-required': return { id: 'approve', action: 'approve', params: { host: host?.name || host?.id || '' } };
     case 'approval-waiting': return { id: 'approving', params: { host: host?.name || host?.id || '', code: code ?? '' } };
-    case 'cloud-starting': return { id: 'starting', wait: true };
+    case 'cloud-starting': return null;
     case 'choose-pc': return { id: 'pickPc', choices: pcs ?? [] };
     case 'cloud-stopped':
     case 'cloud-unavailable': {
@@ -49,8 +49,8 @@ export function noticeOf({ state, reason, cloudEnabled, host, code, name, pcs })
       // egress_policy_changed / storage_archiving / storage_unavailable / storage_full・未知の理由）は起こしてみる
       if (state === 'cloud-stopped') {
         if (!cloudEnabled) return { id: 'cloudOff' };
-        // 理由の無い止まりは、送れば起動する（送信を押せる）。理由つきは「起動する」で起こす
-        return reason ? { id: 'unavailable', action: 'start' } : { id: 'stopped', action: 'start', sendable: true };
+        // 止まっていることは案内しない。送るときに起こす
+        return null;
       }
       // cloud-unavailable（runner_unavailable / host_revoked / reconciling・理由なし）は状態を見直す
       return { id: 'unavailable', action: 'retry' };
@@ -123,6 +123,16 @@ export function createPlusHostLink({ plusHost, connStatus, offline, online, vers
     pending = false;
     clearTimer(pollTimer); pollTimer = null;
     const notice = noticeOf(status);
+    // 止まっている・起動している最中のクラウドは案内にしない（送るときに起こす。起こせない理由だけは案内が残る）
+    if (!notice && (state === 'cloud-starting' || state === 'cloud-stopped')) {
+      connStatus.setHostNotice(null);
+      connStatus.setRemoteState(null);
+      // 止まった・切れた案内が出ていたなら、それも畳む（止まっているクラウドは案内にしない）
+      const wasLost = phase === 'lost';
+      enterPhase('notice');
+      if (wasLost) connStatus.ready();
+      return;
+    }
     if (notice) {
       connStatus.setRemoteState(null);
       enterPhase('notice');

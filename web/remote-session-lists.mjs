@@ -29,7 +29,7 @@ const READY = 'ready';
 export function remoteListTargets({ hosts = [], hostPass = () => true, view } = {}) {
   if (hosts.length < 2) return [];
   if (!view || view.face !== 'chats' || !view.visible || view.searching) return [];
-  return hosts.filter((h) => h?.id && h.id !== 'local' && h.askable === true && hostPass(h.id));
+  return hosts.filter((h) => h?.id && h.id !== 'local' && (h.askable === true || h.state === 'cloud-stopped') && hostPass(h.id));
 }
 
 /**
@@ -108,7 +108,7 @@ export function createRemoteSessionLists({
   function onState(hostId, next) {
     const slot = slots.get(hostId);
     if (!slot || disposed) return;
-    if (next === READY) {
+    if (next === READY || next === 'cloud-stopped') {
       // 同じ ready の知らせ（能力の読み込みの後など）は、つなぎ直しではない
       if (slot.ready) return;
       slot.ready = true;
@@ -138,7 +138,7 @@ export function createRemoteSessionLists({
     const slot = slotOf(host.id);
     const connection = connectionOf(host.id);
     if (!slot.off) slot.off = connection.onState((next) => onState(host.id, next));
-    if (connection.state !== READY) {
+    if (connection.state !== READY && connection.state !== 'cloud-stopped') {
       slot.ready = false;
       return Promise.resolve();   // 止まっている・つながっていないホストには送らない。起こさない
     }
@@ -185,7 +185,7 @@ export function createRemoteSessionLists({
     const seen = view();
     const hosts = seen?.hosts ?? [];
     // 一覧から消えた・問い合わせてはいけなくなった・1 つだけになったホストは、行ごと忘れる
-    const keep = new Set(hosts.length < 2 ? [] : hosts.filter((h) => h?.id && h.id !== 'local' && h.askable === true).map((h) => h.id));
+    const keep = new Set(hosts.length < 2 ? [] : hosts.filter((h) => h?.id && h.id !== 'local' && (h.askable === true || h.state === 'cloud-stopped')).map((h) => h.id));
     for (const slot of [...slots.values()]) if (!keep.has(slot.hostId)) dropSlot(slot);
     const targets = remoteListTargets({ hosts, hostPass: seen?.hostPass, view: seen });
     return Promise.all(targets.map((host) => fetchHost(host, options))).then(() => {});

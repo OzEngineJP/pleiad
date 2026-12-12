@@ -11,7 +11,7 @@ import { todoScopeOf,channelThreadScopes } from '../../core/bots/todo-scope.mjs'
 import { createTodos } from '../../core/todos.mjs';
 import { createDispatcher } from '../../core/bots/dispatch.mjs';
 import { createDb, dbPath, openRaw, sessionTable, todoTable } from '../../core/db.mjs';
-import { followUpTable } from '../../core/brain/follow-ups.mjs';
+import { createBrainStore } from '../../core/brain/store.mjs';
 import { ensureDataSchemaSync, DATA_SCHEMA } from '../../core/data-schema.mjs';
 
 export const name = 'routine-thread-parity';
@@ -90,21 +90,37 @@ export default async function (t) {
       const tt = todoTable(raw);
       t.ok('変更の配り先（threadSessions）に、ルーティンのスレッドの会話も入る（別のスレッド・試しの実行は入らない）',
         JSON.stringify(tt.threadSessions('b1', 'p_rt')) === JSON.stringify(['s_rt', 's_rt2']) && JSON.stringify(tt.threadSessions('b1', 'p_th')) === JSON.stringify(['s_th']));
-      t.ok('気がかりの行き先の会話（concernSession）: ルーティンのスレッドを引ける。threadId の無い試しの実行は、スレッドの無い出どころに結ばない',
-        tt.concernSession('b1', { channelId: 'c1', threadId: 'p_th' }) === 's_th'
-          && tt.concernSession('b1', { channelId: 'c1', threadId: 'p_rt' }) === null /* 会話が 2 つあると曖昧なので null */
-          && tt.concernSession('b1', { channelId: 'c1', threadId: null }) === null);
-      raw.close();
-    }
-    {
-      const dir = path.join(root, 'follow');
-      await fs.mkdir(dir);
-      const raw = createDb(dbPath(dir));
-      sessionTable(raw).writeAll('s_rt', { bot: S.routine });
+      t.ok('スレッドの無い出どころを試しの実行に結ばない', tt.concernSession('b1', 'c1') === null);
       const now = 1_800_000_000_000;
-      followUpTable(raw, () => now).putLoop('b1', 'loop_1', 'open', now, { sources: [{ sessionId: 's_rt' }], text: 'ルーティンの気がかり' });
-      t.ok('ルーティンのスレッドの会話から生まれた気がかりは、スレッドの一覧に入る',
-        todoTable(raw).list('thread', 'b1:p_rt').some((i) => i.text === 'ルーティンの気がかり') && todoTable(raw).list('session', 's_rt').length === 0);
+      const brain = createBrainStore({ dataDir: dir, now: () => now });
+      const sources = [{ channelId: 'c1', threadId: 'p_rt' }];
+      const thread = () => tt.list('thread', 'b1:p_rt');
+      const common = () => tt.list('bot', 'b1');
+      brain.applyLoops('b1', [
+        { op: 'add', id: 'fromSession', sources: [{ sessionId: 's_rt' }], text: '会話から' },
+        { op: 'add', id: 'update', sources, text: '更新前' },
+        { op: 'add', id: 'expire', sources, text: '期限あり', due: now - 8 * 86_400_000 },
+      ]);
+      t.ok('会話が 2 本あるルーティンのスレッドでも、会話と投稿からの気がかりは同じ一覧に入る',
+        thread().length === 3 && !common().length && !tt.list('session', 's_rt').length);
+
+      // 以前の版で投稿からの気がかりが bot 共通の一覧に残った状態を作る。
+      const old = thread().filter(i => i.external.followUp.id !== 'fromSession');
+      tt.replace('thread', 'b1:p_rt', [], old.map(i => i.id));
+      tt.replace('bot', 'b1', old);
+      t.ok('移る前も共通の一覧とスレッドを合わせて読める', common().length === 2 && brain.loops('b1').length === 3);
+      brain.applyLoops('b1', [{ op: 'update', id: 'update', text: '更新後' }]);
+      t.ok('更新した行だけが移り、開いている件数は変わらない',
+        common().length === 1 && thread().some(i => i.text === '更新後') && brain.loops('b1').length === 3);
+      brain.expireConcerns();
+      t.ok('期限切れでも同じ行が移り、期限切れを含む総数は変わらない',
+        !common().length && thread().length === 3 && old.every(row => thread().some(i => i.id === row.id))
+        && brain.loops('b1', 'expired')[0]?.id === 'expire' && brain.loops('b1', null).length === 3);
+      const run = brain.lastExpiry();
+      const [change] = brain.runChanges(run);
+      t.ok('期限切れを取り消してもスレッドの一覧に残る',
+        brain.undoRunChange(run, change.id, change.rev) && thread().length === 3 && brain.loops('b1').length === 3);
+      brain.close();
       raw.close();
     }
 

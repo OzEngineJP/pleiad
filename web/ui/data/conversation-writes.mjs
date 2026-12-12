@@ -734,14 +734,18 @@ export function createMainConversationSelection(ports) {
     }
     const currentHost = ports.currentHostId?.() ?? 'local';
     const sameTarget = id === state.current && targetHost === currentHost;
+    let stoppedCloud = false;
     if (state.busy || (sameTarget && keepUpTo === undefined && !reload && !retry)) return;
     if (targetHost !== 'local') {
       const resolved = ports.resolveConversationTarget?.({ hostId: targetHost, sessionId: id });
       if (resolved && resolved.kind !== 'open') {
-        if (resolved.kind === 'unavailable' && resolved.state === 'cloud-stopped') { sysCloudStopped(resolved.hostId ?? targetHost, () => select(id, { hostId: targetHost, jump, keepDrawer })); return; }
-        const reason = resolved.kind === 'unavailable' ? (ports.hostStatusMessage?.(resolved.state) ?? resolved.state) : t('chat.sys.sessionNotFound');
-        sys(html.t("chat.sys.historyFailed", { error: reason }));
-        return;
+        // 止まっているクラウドは「止まっています」を出さず、ふつうに開く（起こさない。履歴は読み込み中の形で、送れば起こす）
+        if (resolved.kind === 'unavailable' && resolved.state === 'cloud-stopped') stoppedCloud = true;
+        else {
+          const reason = resolved.kind === 'unavailable' ? (ports.hostStatusMessage?.(resolved.state) ?? resolved.state) : t('chat.sys.sessionNotFound');
+          sys(html.t("chat.sys.historyFailed", { error: reason }));
+          return;
+        }
       }
     }
     ports.setCurrentHost?.(targetHost, id);
@@ -792,7 +796,7 @@ export function createMainConversationSelection(ports) {
       chatSuggestion.set(suggestions.get(id) ?? null);
     }
     try {
-      await loadAndPaint(id, { keepUpTo, quiet, fresh, from: viaOpen ? 'other' : 'list' });
+      await loadAndPaint(id, { keepUpTo, quiet, fresh, from: viaOpen ? 'other' : 'list', stopped: stoppedCloud });
     } finally { if (ports.freshSessionId === id) ports.freshSessionId = null; }
     if (jump && state.current === id && !state.loadingSession) ports.revealMessage(jump);
   }
@@ -812,28 +816,6 @@ export function createMainConversationSelection(ports) {
   /** モーダルの中身が読み直しを終えるのを待つ上限。これを越えたら待たずに終える（子のモーダルは開いたまま・検索の発言へは送らない） */
   const OPEN_SETTLE_MAX_MS = 3000;
 
-  /** 止まっているクラウドの会話を開けなかった。送れば起動することを伝え、「起動する」を出す（開いただけでは起こさない） */
-  function sysCloudStopped(hostId, reopen = null) {
-    const shownFor = state.current;
-    const action = hostId && ports.wakeHost
-      ? {
-        label: t('app.hostNotice.stopped.action'),
-        // 起こした後は、開こうとしていた会話をそのまま開く（起こしただけで終わらせない）。
-        // 起こせなかったときは、止まったままの理由を出す。待つ間に別の会話へ移っていたら、引き戻さない
-        onStart: async () => {
-          const woke = await ports.wakeHost(hostId);
-          if (woke === false) {
-            sys(html.t('chat.sys.historyFailed', { error: ports.hostStatusMessage?.('cloud-stopped') ?? 'cloud-stopped' }));
-            return;
-          }
-          await ports.prepareHost?.(hostId);
-          if (reopen && state.current === shownFor) await reopen();
-        },
-      }
-      : null;
-    return sys(html.t('composer.place.cloudStopped'), action ? { action } : {});
-  }
-
   /**
    * 会話を開く入口。メインの画面に出るのは根の会話だけで、委譲の子（孫を含む）は依頼元の根の会話をメインに開き、その上のモーダルで出す
    * （子の行き先は web/child-route.mjs）。脇の検索・通知・スマホの通知・起動の復元・ロック待ち・代理送信・Channels・Chrome の窓から、ここを通る。
@@ -852,13 +834,14 @@ export function createMainConversationSelection(ports) {
     }
     if (ports.resolveConversationTarget && (hostId !== null || issuerHostId !== null)) {
       const resolved = ports.resolveConversationTarget({ hostId, sessionId: id, issuerHostId });
-      if (resolved.kind !== 'open') {
-        if (resolved.kind === 'unavailable' && resolved.state === 'cloud-stopped') { sysCloudStopped(resolved.hostId ?? hostId ?? issuerHostId, () => openConversation(id, { jump, keepDrawer, hostId, issuerHostId })); return false; }
+      // 止まっているクラウドは「止まっています」を出さず、ふつうに開く（起こさない）
+      const stopped = resolved.kind === 'unavailable' && resolved.state === 'cloud-stopped';
+      if (resolved.kind !== 'open' && !stopped) {
         const reason = resolved.kind === 'unavailable' ? (ports.hostStatusMessage?.(resolved.state) ?? resolved.state) : t('chat.sys.sessionNotFound');
         sys(html.t("chat.sys.historyFailed", { error: reason }));
         return false;
       }
-      resolvedHost = resolved.hostId;
+      resolvedHost = resolved.hostId ?? hostId ?? issuerHostId;
     }
     if (resolvedHost) ports.noteSessionHost?.(id, resolvedHost);
     const ticket = openGate.begin();
@@ -928,7 +911,7 @@ export function createMainConversationSelection(ports) {
     for (const s of sessions) if (!s.bot && !s.delegation && !s.unsent && (!best || at(s) > at(best))) best = s;
     return best;
   }
-  async function loadAndPaint(id, { keepUpTo, quiet, fresh, from = 'list' }) {
+  async function loadAndPaint(id, { keepUpTo, quiet, fresh, from = 'list', stopped = false }) {
     sessionLoads.cancel(state.displayLoad);
     // 開き直し・枝の切り替えは描き終えるまで「表示した」と言わない（静かな読み直しの間は、今の表示が映している位置のまま）
     if (!quiet) displayed.clearShown(id);
@@ -955,6 +938,8 @@ export function createMainConversationSelection(ports) {
         if (state.current !== id || state.displayLoad !== load) return;
         if (!empty && ports.freshSessionId === id) { ports.freshSessionId = null; ports.syncRunState(); }
       }
+      // 止まっているクラウドの履歴は、起こさずには読めない（Plus の新しい口が来るまでは空。送れば起こして届く）
+      if (stopped) empty = true;
       const history = empty ? { messages: [], presents: [], streamCursor: 0, draft } : loadHistory({ sessionId: id, live: true, watch: true },
           quiet && state.messages.length ? { messages: state.messages, presents: state.presents, base: state.base, presentBase: state.presentBase } : null,
           { window: true, bulk: true, open: true, current: () => state.displayLoad === load });

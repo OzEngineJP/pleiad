@@ -114,6 +114,27 @@ export default async function (t) {
   t.ok('手がかり 0 → low、1〜2 → mid、3〜4 → high', difficultyOf(zero) === 'low' && ['diagnose', 'choose', 'long_procedure', 'many_parts'].every(k => difficultyOf({ ...zero, [k]: true }) === 'mid')
     && difficultyOf({ ...zero, diagnose: true, choose: true }) === 'mid' && difficultyOf({ ...zero, diagnose: true, choose: true, many_parts: true }) === 'high');
   t.ok('writes_shared は low を mid に上げる。security_gate はそれだけで high', difficultyOf({ ...zero, writes_shared: true }) === 'mid' && difficultyOf({ ...zero, writes_shared: true, diagnose: true }) === 'mid' && difficultyOf({ ...zero, security_gate: true }) === 'high');
+  const below = { diagnose: 0.299, choose: 0.299, long_procedure: 0.299, many_parts: 0.299, writes_shared: 0.49, security_gate: 0.49 };
+  t.ok('主要 4 問がすべて 0.3 未満なら、残り 2 問が 0.49 でも low', difficultyOf(zero, below) === 'low');
+  t.ok('主要 4 問のどれかが 0.3 なら mid', ['diagnose', 'choose', 'long_procedure', 'many_parts']
+    .every(k => difficultyOf(zero, { ...below, [k]: 0.3 }) === 'mid'));
+  const band = { ...below, choose: 0.499 };
+  const routed = (kind, signals, probabilities) => route({ kind, judged: { signals, probabilities }, settings, usage: S1, now: NOW }).routing;
+  t.ok('全種類で low から mid の段に上げ、真偽と確率を保って理由を残す', KINDS.every(kind => {
+    const r = routed(kind, zero, band);
+    return r.difficulty === 'mid' && r.baseTier === settings.table[kind][1] && r.difficultyRaisedBy === 'low_band'
+      && r.signals.choose === false && r.probabilities.choose === 0.499;
+  }));
+  t.ok('通常の中・高の判定には引き上げ理由を付けない', [
+    [['writes_shared'], 'mid'], [['diagnose'], 'mid'], [['security_gate'], 'high'], [['diagnose', 'long_procedure', 'many_parts'], 'high'],
+  ].every(([keys, expected]) => {
+    const probabilities = { ...band, ...Object.fromEntries(keys.map(k => [k, 0.5])) };
+    const signals = Object.fromEntries(SIGNALS.map(k => [k, probabilities[k] >= 0.5]));
+    const r = routed('implement', signals, probabilities);
+    return r.difficulty === expected && !r.difficultyRaisedBy;
+  }));
+  t.ok('確率がなければ真偽だけで判定し、真偽もなければ mid', routed('implement', zero, null).difficulty === 'low'
+    && routed('implement', null, null).difficulty === 'mid');
   t.ok('手がかりが 6 つの真偽でなければ断る', [null, { ...zero, extra: false }, { ...zero, diagnose: 1 }, { diagnose: true }].every(v => { try { difficultyOf(v); return false; } catch { return true; } }));
 
   // ---- 使用量の判定

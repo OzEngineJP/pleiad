@@ -35,7 +35,7 @@ function hideThenClear(el, clear) {
  */
 export function createComposerWait({ box, prompt, send, note, busyLine, busyText, t, runMark, onChange = () => {},
   delay = 150, setTimer = setTimeout, clearTimer = clearTimeout }) {
-  let mode = null;          // null | 'access' | 'connect' | 'starting' | 'failed'
+  let mode = null;          // null | 'access' | 'connect' | 'failed'
   let lockedFailure = false;
   let busyTimer = null;
   let sendTitle = null;     // failed の間に差し替える前の title
@@ -43,7 +43,7 @@ export function createComposerWait({ box, prompt, send, note, busyLine, busyText
   let heldTitle = null;     // hold の間に差し替える前の送信の title
   let offConnectStatus = null; // 初回の接続待ちの間だけ見る Plus の状態の購読
 
-  const syncReadOnly = () => { prompt.readOnly = mode === 'access' || mode === 'connect' || mode === 'starting' || mode === 'failed' && lockedFailure; };
+  const syncReadOnly = () => { prompt.readOnly = mode === 'access' || mode === 'connect' || mode === 'failed' && lockedFailure; };
 
   function clearBusy() {
     clearTimer(busyTimer); busyTimer = null;
@@ -91,7 +91,7 @@ export function createComposerWait({ box, prompt, send, note, busyLine, busyText
     box.setAttribute('aria-busy', 'true');
     if (kind === 'access') { onChange(); return; }
     // i18n-dynamic: chat.composer.
-    busyText.textContent = t(kind === 'starting' ? 'chat.composer.starting' : 'chat.composer.connecting');
+    busyText.textContent = t('chat.composer.connecting');
     // 読み上げは箱の aria-busy と、欄の説明（待機文言）で伝える
     prompt.setAttribute('aria-describedby', busyText.id);
     busyTimer = setTimer(() => {
@@ -113,7 +113,7 @@ export function createComposerWait({ box, prompt, send, note, busyLine, busyText
    * 送れば起こすので欄を書けるようにする（開いただけでは起こさない）
    */
   function releaseConnect(status) {
-    if (status?.state === 'cloud-stopped' && mode === 'connect') idle();
+    if ((status?.state === 'cloud-stopped' || status?.state === 'cloud-starting') && mode === 'connect') idle();
   }
   function watchConnect(plusHost) {
     if (!plusHost || offConnectStatus) return;

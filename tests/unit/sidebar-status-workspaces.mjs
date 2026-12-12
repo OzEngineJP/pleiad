@@ -16,24 +16,31 @@ export default async function (t) {
   });
   try {
     t.ok('組織では同じ組織へ共有しているホストだけが対象',
-      hostInWorkspace({ workspaces: [{ tenantId: 'tenant-a' }] }, 'tenant-a') === true &&
-      hostInWorkspace({ workspaces: [{ tenantId: 'tenant-b' }] }, 'tenant-a') === false &&
+      hostInWorkspace({ kind: 'pc', workspaces: [{ tenantId: 'tenant-a', shared: true }] }, 'tenant-a') === true &&
+      hostInWorkspace({ kind: 'pc', workspaces: [{ tenantId: 'tenant-b', shared: true }] }, 'tenant-a') === false &&
       hostInWorkspace({}, 'tenant-a') === false);
+    t.ok('同じ組織に載っていても共有していない PC は対象外。組織のクラウドは共有の印が無くても対象',
+      hostInWorkspace({ kind: 'pc', workspaces: [{ tenantId: 'tenant-a', shared: false }] }, 'tenant-a') === false &&
+      hostInWorkspace({ kind: 'pc', workspaces: [{ tenantId: 'tenant-a' }] }, 'tenant-a') === false &&
+      hostInWorkspace({ kind: 'cloud', workspaces: [{ tenantId: 'tenant-a' }] }, 'tenant-a') === true &&
+      hostInWorkspace({ kind: 'cloud', workspaces: [{ tenantId: 'tenant-b' }] }, 'tenant-a') === false);
     t.ok('個人ではホストの行を絞らない', hostInWorkspace({}, null) === true && hostInWorkspace({ workspaces: [] }, null) === true);
 
     const calls = [];
     const request = (command, args) => { calls.push({ command, args }); return Promise.resolve({}); };
     const actions = createSidebarActions(request, () => [
       { id: 'local' },
-      { id: 'same', workspaces: [{ tenantId: 'tenant-a' }] },
-      { id: 'other', workspaces: [{ tenantId: 'tenant-b' }] },
+      { id: 'same', kind: 'pc', workspaces: [{ tenantId: 'tenant-a', shared: true }] },
+      { id: 'cloud', kind: 'cloud', workspaces: [{ tenantId: 'tenant-a' }] },
+      { id: 'mine', kind: 'pc', workspaces: [{ tenantId: 'tenant-a', shared: false }] },
+      { id: 'other', kind: 'pc', workspaces: [{ tenantId: 'tenant-b', shared: true }] },
       { id: 'unknown' },
-      { id: 'closed', askable: false, workspaces: [{ tenantId: 'tenant-a' }] },
+      { id: 'closed', kind: 'pc', askable: false, workspaces: [{ tenantId: 'tenant-a', shared: true }] },
     ]);
     await actions.renameStatus('旧', '新');
     const fanout = calls.filter((x) => x.args.hostId).map((x) => x.args.hostId);
     t.ok('改名の fanout は同じ組織の生きているホストだけ',
-      fanout.length === 1 && fanout[0] === 'same' && calls.some((x) => x.command === 'renameStatus' && !x.args.hostId), JSON.stringify(calls));
+      fanout.length === 2 && fanout.includes('same') && fanout.includes('cloud') && !fanout.includes('mine') && calls.some((x) => x.command === 'renameStatus' && !x.args.hostId), JSON.stringify(calls));
 
     // 状態名をキーにする絞り込み・畳みだけをワークスペースごとに保存する（個人は古い版と同じ最上段にも残す）
     let raw = withStatusPrefs({}, null, { status: '個人用', collapsed: ['個人用'] });

@@ -59,16 +59,6 @@ export default function (t) {
   }
   {
     const s = setup();
-    s.w.busy('starting');
-    t.ok('起動待ちは readonly・送信も封鎖・文言は起動しています', s.prompt.readOnly && s.w.blocksSend() && !s.w.accepts()
-      && s.busyText.textContent === '[chat.composer.starting]');
-    s.flush();
-    t.ok('150ms を過ぎたら起動待ちの行を出す', s.busyLine.hidden === false && s.box.getAttribute('data-wait') === 'starting');
-    s.w.idle();
-    t.ok('起動が終われば書けるに戻る', s.prompt.readOnly === false && !s.box.hasAttribute('aria-busy') && !s.box.hasAttribute('data-wait') && s.w.accepts());
-  }
-  {
-    const s = setup();
     s.w.busy('access');
     t.ok('アクセス確認では履歴の待ち表示を重ねず、入力と送信を保留する', s.pending() === 0 && s.prompt.readOnly && !s.w.accepts());
     s.w.failed(() => {}, true);

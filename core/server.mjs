@@ -5235,6 +5235,22 @@ async function emitCodexCliStatus() {
   emitGlobal({ type: 'codexCli', sessionId: null, status: await codexCliStatus().catch(() => null) });
 }
 
+/**
+ * 自動の更新が裏の端末・走っている依頼で保留になったら、会話の終わりを待たずに少し後でもう一度試す
+ * （会話が 1 本も無いまま依頼だけがはける場合がある。走っている会話があれば、その終わり（codexCliTurnFinished）が進める）。
+ * まだ忙しければ applyCodexCliSwitch が次のタイマーを置く。間は env（PLEIAD_CODEX_CLI_RETRY_MS）で試験が短くできる
+ */
+let codexCliRetryTimer = null;
+function scheduleCodexCliRetry() {
+  if (codexCliRetryTimer) return;
+  const ms = Number(process.env.PLEIAD_CODEX_CLI_RETRY_MS ?? 30_000);
+  codexCliRetryTimer = setTimeout(() => {
+    codexCliRetryTimer = null;
+    if (codexCli.pending && !runningCodexConversations().length) void applyCodexCliSwitch();
+  }, Number.isFinite(ms) && ms > 0 ? ms : 30_000);
+  codexCliRetryTimer.unref?.();
+}
+
 /** app-server を止めて終わるのを待ち、保留を解く。新しい実行ファイルは次に要ったときの起動で効く */
 function applyCodexCliSwitch() {
   if (codexCli.switching) return codexCli.switching;
@@ -5251,6 +5267,7 @@ function applyCodexCliSwitch() {
     } finally {
       if (!kept) codexCli.pending = null;
       codexCli.switching = null;
+      if (kept) scheduleCodexCliRetry();
       await emitCodexCliStatus().catch(() => {});
     }
   })();
@@ -5260,8 +5277,12 @@ function applyCodexCliSwitch() {
 
 /** 実行中の会話が終わったところで、保留していた切り替えを進める（endTurn がターンを外した後に呼ぶ） */
 function codexCliTurnFinished() {
-  if (!codexCli.pending || runningCodexConversations().length) return;
-  void applyCodexCliSwitch();
+  if (runningCodexConversations().length) return;
+  if (codexCli.pending) {
+    void applyCodexCliSwitch();
+    return;
+  }
+  void maybePlanCodexCliUpdate(cliSelectionBackend());
 }
 
 async function codexCliSelect({ path: input = null } = {}) {
@@ -9707,6 +9728,7 @@ function remoteHostsNow() {
     // since: 線が使えなくなった時刻（画面の「オフライン · HH:MM までの分」）。分からなければ付けない
     out[h.hostId] = { name: h.name, online, view: h.view === true,
       ...(h.cloud === true ? { cloud: true } : {}),
+      ...(h.mine === false ? { mine: false } : {}),
       features: { instructionAnchor: h.features?.instructionAnchor === true, instructionSteer: h.features?.instructionSteer === true, childHosts: h.features?.childHosts === true },
       ...(!online && remoteDelegation?.offlineSince(h.hostId) ? { since: remoteDelegation.offlineSince(h.hostId) } : {}) };
   }
@@ -11740,6 +11762,15 @@ worktreeSweepSoon();
 function makeBotHost() {
   return createBotHost({
     store, dataDir: store.dataDir, usageStore, sessionSearch, runtime, outbox, todos: sessionTodos, ownerUid: hostOwnerUid,
+    threadTasks: (botId, threads) => {
+      const parent = id => store.peek(id)?.bot;
+      return agentTasks.rowsWhere(row => {
+        const bot = parent(row.parentSessionId);
+        return isChannelThreadConversation(bot) && bot.botId === botId && threads.has(bot.threadId);
+      }).map(({ taskId, status, title, updatedAt, parentSessionId }) => ({
+        taskId, status, title, updatedAt, threadId: parent(parentSessionId).threadId,
+      }));
+    },
     // オーナー以外の人の既読（第 2 段 A4）。その人宛ての通知の行だけ既読にする（channelRead はオーナーの既読なので出さない）
     personRead: read => void inboxSources.personRead(read),
     // 組織のチャンネルの人の表示名（第 2 段 A5。Plus の名簿から。メールは使わない）。同意の無い PC では空を返す（人の @ は解かない）。
@@ -12515,7 +12546,7 @@ async function beginTurn(ctx) {
       // bot でない会話へ渡すのは ToDo だけ（記憶は bot の会話にだけ渡す）。以前の版が残した sessionNotes.memory は読まず、次の保存で落ちる
       const previous = meta?.sessionNotes;
       const { items } = sessionTodos.list({ id: turn.info.sessionId });
-      const { text, versions } = todoContext({ items, previous: previous?.todos,
+      const { text, versions } = todoContext({ items, locale: agentLocale, previous: previous?.todos,
         wrap: body => innerEnvelope({ kind: 'tail', at: new Date().toISOString() }, body) });
       if (text) notes.push(text);
       if (text || Object.keys(previous?.todos ?? {}).length) ctx.sessionNotes = { todos: versions };
@@ -14717,6 +14748,26 @@ wss.on("connection", (ws, req) => {
           void refreshRunningSecrets();
           return reply(true, await sharedHostPolicyView());
         }
+        case 'plusCloudStoppedRead': {
+          // 止まったクラウドの読み取りだけを Plus へ中継する。起こす口（wake）ではない
+          const { tenantId = null, hostId = null, kind, params = {} } = msg.args ?? {};
+          if (!['lists', 'chat', 'channel'].includes(kind)) return reply(false, 'invalid stopped-read kind');
+          if (hostId !== null && typeof hostId !== 'string') return reply(false, 'invalid stopped-read host');
+          const tenant = typeof tenantId === 'string' && /^[0-9a-f-]{36}$/i.test(tenantId) ? tenantId : await cloudPersonalTenant();
+          if (!tenant) return reply(false, t('plus.notSignedIn'));
+          const query = new URLSearchParams();
+          for (const key of ['sessionId', 'channelId', 'threadId', 'limit', 'offset', 'before']) {
+            if (params?.[key] !== undefined && params[key] !== null && params[key] !== '') query.set(key, String(params[key]));
+          }
+          const path = `/v1/tenants/${encodeURIComponent(tenant)}/cloud-host${hostId ? `/shared/${encodeURIComponent(hostId)}` : ''}/stopped/${kind}${query.size ? `?${query}` : ''}`;
+          try {
+            return reply(true, await plusSession.client.request('GET', path));
+          } catch (error) {
+            const body = error?.body && typeof error.body === 'object' && typeof error.body.state === 'string' ? error.body : null;
+            if (body) return reply(true, body);
+            throw error;
+          }
+        }
         case 'workspaceHosts': {
           // 組織のワークスペースで使えるホスト（入力欄のホスト選択。web/workspace-hosts.mjs）。
           // 「つないだ」は Plus がホストごとに返す workspaces（共有）で決め、この PC への接続の許可のスイッチでは決めない
@@ -14742,7 +14793,8 @@ wss.on("connection", (ws, req) => {
                 .find(value => typeof value === 'string' && value.trim());
               return { id: host.hostId, name: host.name, kind: host.kind === 'cloud' ? 'cloud' : 'pc',
                 status: host.kind === 'cloud' ? host.status : host.online === false ? 'offline' : 'connecting', workspaces: host.workspaces,
-                ...(ownerName ? { ownerName: ownerName.trim() } : {}) };
+                ...(ownerName ? { ownerName: ownerName.trim() } : {}),
+                ...(host.mine === false ? { mine: false } : {}) };
             });
           // 組織のクラウド。一覧に無ければ cloud-host から足し、止まっていても行は出す（ID は動いているときだけ分かる）
           if (cloud?.visible && !rows.some(row => row.kind === 'cloud')) {
@@ -16238,6 +16290,12 @@ async function announce() {
       wasReady = status.ready;
     });
     b.sdk.maintain();
+  }
+  // 共有の app-server がつながったとき（保持役から付け直した古い版を含む）も、ターンを待たずに新しい版かを確かめる
+  for (const b of listBackends()) {
+    b.cliSelection?.onExecutableStart?.(() => { void maybePlanCodexCliUpdate(b); });
+    // 登録より先に共有の app-server が起きていた分（起きていなければ updateCheck はすぐ false）
+    if (b.cliSelection) void maybePlanCodexCliUpdate(b);
   }
   // モデルの一覧を裏で引いておく。新しい会話・モデル選択が、CLI を起こす 10 秒ほどを待たない。
   // 作業場所は新しい会話の既定（ホーム）。取れなければ一覧の要求のときにまた引く（テストは ROUTING_USAGE_AUTO=off で起こさない）

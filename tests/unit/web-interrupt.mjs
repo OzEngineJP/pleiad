@@ -216,10 +216,10 @@ export default async function (t) {
   t.ok('サーバーは index.html の pleiad-build に「<版>+<ビルド>」を埋め、ready に build を載せる',
     html.includes('<meta name="pleiad-build" content="">') && server.includes('<meta name="pleiad-build" content="${APP_VERSION}+${BUILD ?? ') && /version: APP_VERSION,\s*build: BUILD,/.test(server));
   const readyFn = client.slice(client.indexOf('if (m.kind === "ready")'), client.indexOf('runtime.receiveClock(m)'));
-  t.ok('画面: protocolVersion を確かめた後、初期化の前に読み直しを判定する', readyFn.includes('m.protocolVersion !== PROTOCOL') && readyFn.indexOf('reloadForVersion(app.SERVED_BUILD, m, app.saveDraft)') > readyFn.indexOf('m.protocolVersion !== PROTOCOL'));
+  t.ok('画面: protocolVersion を確かめた後、初期化の前に読み直しを判定する', readyFn.includes('m.protocolVersion !== PROTOCOL') && readyFn.indexOf('reloadForVersion(app.SERVED_BUILD, m, app.saveDraft, app.reloadView)') > readyFn.indexOf('m.protocolVersion !== PROTOCOL'));
   const connection = read('web/connection-status.mjs');
   const reloadFn = connection.slice(connection.indexOf('function reloadForVersion('), connection.indexOf('function watchRemoteReason('));
   t.ok('画面: 印を sessionStorage に残してから、下書きを保存して読み直す（印を残せなければ読み直さない）',
-    reloadFn.indexOf('sessionStorage.setItem("pleiad-version-reload", key)') < reloadFn.indexOf('saveDraft()') && reloadFn.includes('catch { return false; }') && reloadFn.includes('location.reload()'));
+    reloadFn.indexOf('sessionStorage.setItem("pleiad-version-reload", key)') < reloadFn.indexOf('saveDraft()') && reloadFn.includes('catch { return false; }') && reloadFn.includes('.finally(reload)'));
   t.ok('画面の旧更新待ちコメントを持たない', !client.includes('載らない作業が終わるのを main が待つ'));
 }

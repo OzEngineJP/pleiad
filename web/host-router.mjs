@@ -26,8 +26,9 @@ function makeResponse(reply) {
 export const WAKE_READY_LIMIT_MS = 120_000;
 // 起動の途中とみなす状態（cloud-starting は cloud-stopped に畳まれて見える）。これ以外は待たずに結果が出たとみなす
 const STARTING_STATES = new Set(['connecting', 'cloud-stopped']);
-// 送る命令（会話を始める・続きを送る）。これらは止まったクラウドを起こして待ってから届ける
+// 送る命令（会話を始める・続きを送る・チャンネルへ投稿する）。これらは止まったクラウドを起こして待ってから届ける
 const SENDING = new Set(['newSession', 'sendMessage']);
+const SENDING_OPS = new Set(['channels.post', 'channels.resend', 'channels.branchThread']);
 // connecting の間に待つのはクラウドの口だけ（PC の口は今までどおり、待たずに失敗させる）
 const CONNECTING_WAIT = new Set(['connecting']);
 // ホストのものを書く操作のうち、引数に会話（sessionId）を持たないことがあるもの。ほかのホストを開いているのに宛先（hostId・sessionId）が
@@ -98,7 +99,6 @@ function unknownId(kind) {
  * @param {typeof fetch} [o.fetch]
  * @param {(state: string) => string} [o.statusMessage]
  * @param {number} [o.wakeReadyLimitMs]
- * @param {(phase: 'starting'|'ready') => void} [o.onWake] 起こして待つ間の表示（起動しています…）を切り替える
  * @param {typeof setTimeout} [o.setTimer]
  * @param {typeof clearTimeout} [o.clearTimer]
  * @param {((info: { command: string, op: string|null, currentHostId: string }) => void)|null} [o.onUnrouted]
@@ -113,7 +113,6 @@ export function createHostRouter({
   fetch: send = globalThis.fetch?.bind(globalThis),
   statusMessage = (state) => hostStatusText(state),
   wakeReadyLimitMs = WAKE_READY_LIMIT_MS,
-  onWake = () => {},
   setTimer = setTimeout,
   clearTimer = clearTimeout,
   onUnrouted = null,
@@ -256,32 +255,21 @@ export function createHostRouter({
       : clean;
     // 止まったクラウドへ送るときは、起こして起動の終わりまで待ってから届ける（送った文は失わない）。
     // 起動の途中なら、クラウドの口だけは待つ（起こしはしない）
+    const sending = SENDING.has(command) || (command === 'invoke' && SENDING_OPS.has(payload?.op));
     function settleForSend(connection) {
-      if (!SENDING.has(command)) return null;
+      if (!sending) return null;
       if (connection.state === 'cloud-stopped') {
         return (async () => {
-          onWake('starting');
-          try {
-            // 1 回の送りで起こすのは 1 回まで
-            const woke = await connection.wake().catch(() => false);
-            // wake() が返った時点では、口はまだ ready でないことがある。上限つきで ready を待ってから判定する。
-            // 起こせなかった（false）ときは、待っても来ないので待たずに判定へ進む
-            if (woke !== false) await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer });
-          } finally {
-            onWake('ready');
-          }
+          // 1 回の送りで起こすのは 1 回まで
+          const woke = await connection.wake().catch(() => false);
+          // wake() が返った時点では、口はまだ ready でないことがある。上限つきで ready を待ってから判定する。
+          // 起こせなかった（false）ときは、待っても来ないので待たずに判定へ進む
+          if (woke !== false) await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer });
         })();
       }
       if (connection.state === 'connecting' && connection.cloud) {
-        return (async () => {
-          onWake('starting');
-          try {
-            // connecting が終わるまで待つ（cloud-stopped に落ちたら待ちをやめ、その状態の失敗にする）
-            await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer, waiting: CONNECTING_WAIT });
-          } finally {
-            onWake('ready');
-          }
-        })();
+        // connecting が終わるまで待つ（cloud-stopped に落ちたら待ちをやめ、その状態の失敗にする）
+        return awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer, waiting: CONNECTING_WAIT });
       }
       return null;
     }
@@ -296,7 +284,7 @@ export function createHostRouter({
       return send(command, prepared, options);
     }
     if (targetHost === 'local') {
-      if (SENDING.has(command)) {
+      if (sending) {
         // ブラウザーの土台が止まったクラウドでも、送るなら起こして待ってから届ける（PC の土台なら起こさない）
         const local = hostConnections.hostConnection(localIdNow() || 'local');
         const wasCloud = local.cloud;
@@ -317,7 +305,8 @@ export function createHostRouter({
     const connection = hostConnections.hostConnection(targetHost);
     const waiting = settleForSend(connection);
     if (waiting) await waiting;
-    if (connection.state !== HOST_READY) {
+    // 止まったクラウドでも、読み取りは stopped-read が答える（起こさない）。送りは上で起こしてから届く
+    if (connection.state !== HOST_READY && !(connection.canReadStopped && !sending)) {
       const message = statusMessage(connection.state);
       throw failureOf(targetHost, connection.state, {
         ...(connection.kind === 'none' ? { code: 'no-transport' } : {}),

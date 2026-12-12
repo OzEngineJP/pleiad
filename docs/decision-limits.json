@@ -1,12 +1,12 @@
 {
-  "host": { "decisions": 44, "specBytes": 74200 },
+  "host": { "decisions": 44, "specBytes": 76400 },
   "web": { "decisions": 14, "specBytes": 17900 },
   "desktop": { "decisions": 3, "specBytes": 4600 },
   "mobile": { "decisions": 2, "specBytes": 2100 },
   "remote-relay": { "decisions": 7, "specBytes": 17900 },
   "command-line": { "decisions": 2, "specBytes": 600 },
   "design-tokens": { "decisions": 2, "specBytes": 1300 },
-  "public-site": { "decisions": 2, "specBytes": 600 },
+  "public-site": { "decisions": 2, "specBytes": 1500 },
   "delivery": { "decisions": 13, "specBytes": 1900 },
   "repository": { "decisions": 12, "specBytes": 1800 }
 }

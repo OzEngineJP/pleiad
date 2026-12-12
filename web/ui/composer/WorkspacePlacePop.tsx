@@ -11,8 +11,8 @@ import { parentOf, baseName } from '../../path-names.mjs';
 
 // 入力欄の「作業場所」のポップ（#cwdPop・スレッド・作業の欄の同じ面）。上にホスト（HostPickerList）、下にフォルダー。
 //   target.place があるときだけホストの 1 行を出す（Chats の入力欄）。無い欄（作業の欄など）はフォルダーだけ。
-//   place: { hosts, mainHostId, childHostIds, mainFixed?, mainLocked?, childDisabled?, explanation?, summaryNote?, folderUnavailable?, cloudStopped? }
-//   on: { cwd(path), mainHost(id), childHost(id, allowed), wake(), worktreeSplit(), worktreeBack() }
+//   place: { hosts, mainHostId, childHostIds, mainFixed?, mainLocked?, childDisabled?, explanation?, summaryNote?, folderUnavailable? }
+//   on: { cwd(path), mainHost(id), childHost(id, allowed), worktreeSplit(), worktreeBack() }
 
 type Loose = Record<string, any>;
 type PlaceState = {
@@ -269,8 +269,6 @@ function PlacePop({ state, render }: { state: PlaceState; render: () => void }) 
   if (state.pickerOpen) return host;
   return <>
     {host}
-    {place.cloudStopped && <p className="cnote">{t('composer.place.cloudStopped')}{' '}
-      <Button className="btn link" onClick={() => state.on.wake?.()}>{t('composer.place.wake')}</Button></p>}
     <FolderSection key={state.epoch} state={state} />
   </>;
 }

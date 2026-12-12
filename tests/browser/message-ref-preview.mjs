@@ -312,12 +312,17 @@ try {
       };
     });
     const showing = (b) => b && b.w > 1 && b.h > 1;
+    // 右の画像は要素ができた後にフェードインする。畳みが決まり、完全に見えた時点の値で検査する。
+    const waitFolded = (card, label) => waitUntil(async () => {
+      const m = await measure(card);
+      return m.foldButton && m.thumb?.opacity === '1' && m;
+    }, `${label}が畳まれ、右の小さな画像が完全に表示される`, 10_000)
+      .catch(async (error) => { throw new Error(`${error.message} ${JSON.stringify(await measure(card))}`); });
 
     // 1. 長いページ: 畳んだ間は右の小さな画像が見え、本文の中の画像は見えない。開いて動きが終わると、小さな画像が消え、本文の中の画像が元の位置に見える
     const long = await cardOf(longId, '長いページ');
-    await waitUntil(async () => (await measure(long)).thumb, '長いページの右の小さな画像が出る', 10_000);
-    const folded = await measure(long);
-    check(showing(folded.thumb) && Number(folded.thumb.opacity) === 1 && folded.tracks === 2
+    const folded = await waitFolded(long, '長いページ');
+    check(showing(folded.thumb) && folded.tracks === 2
       && folded.thumb.top >= 0 && folded.thumb.bottom <= folded.viewport,
     '長いページ（畳んだ）: 右の小さな画像が大きさを持って画面に映っている', folded);
     check(folded.slots.length === 2 && folded.slots.every((x) => x.slot.h < 1 && Number(x.opacity) === 0),
@@ -357,15 +362,10 @@ try {
 
     // 2. 字は短いが画像が大きいページ: 画像を開いた高さも含めると畳みの上限を超えるので、畳まれ、⌄ と右の小さな画像が出る
     const large = await cardOf(largeId, '字は短いが画像が大きいページ');
-    await waitUntil(async () => {
-      const m = await measure(large);
-      return m.thumb && m.foldButton && m.slots.length === 1;
-    }, '字は短いが画像が大きいページは畳まれ、⌄ と右の小さな画像が出る', 8_000)
-      .catch(async (error) => { throw new Error(`${error.message} ${JSON.stringify(await measure(large))}`); });
-    const largeFolded = await measure(large);
-    check(showing(largeFolded.thumb) && Number(largeFolded.thumb.opacity) === 1 && largeFolded.foldButton && !largeFolded.foldFit,
+    const largeFolded = await waitFolded(large, '字は短いが画像が大きいページ');
+    check(showing(largeFolded.thumb) && !largeFolded.foldFit,
       '画像が大きい短いページ（畳んだ）: 右の小さな画像と ⌄ が出る', largeFolded);
-    check(largeFolded.slots[0].slot.h < 1 && Number(largeFolded.slots[0].opacity) === 0,
+    check(largeFolded.slots.length === 1 && largeFolded.slots[0].slot.h < 1 && Number(largeFolded.slots[0].opacity) === 0,
       '画像が大きい短いページ（畳んだ）: 本文の中の画像は高さ 0 で見えない', largeFolded.slots);
     check(largeFolded.restMask === 'none' && largeFolded.restWebkitMask === 'none',
       '画像が大きい短いページ（畳んだ）: 字は切れていないので薄くならない（mask が無い）', { mask: largeFolded.restMask, webkitMask: largeFolded.restWebkitMask });

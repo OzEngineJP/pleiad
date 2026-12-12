@@ -822,6 +822,8 @@ const SUITES = [
   './unit/side-host-filter.mjs',
   // 脇の一覧にほかのホストの会話を足す取得（web/remote-session-lists.mjs・U-5-1）: 既定のこの PC では問い合わせ 0 回・止まったクラウドは起こさない・60 秒の下限・先頭 50 行・取り直しの契機
   './unit/remote-session-lists.mjs',
+  // 止まったクラウドを起こさず、stopped-read から一覧と履歴を出す（web/stopped-cloud-read.mjs）: 写し・restoring の読み直し・reason は空の会話・口とルーターの切り替え
+  './unit/stopped-cloud-read.mjs',
   // ほかのホストの会話の行（web/side.mjs・U-5-1）: 同じ id が複数のホストにあっても選ばれる行は 1 つ・クリックは行のホストで開く・印も書き込みも付けない
   './unit/side-remote-rows.mjs',
   // 脇の一覧: 面を戻したときのスクロール位置（web/side.mjs）: 下端を超える保存位置は詰めて渡す・reveal が動かした位置を古い保存位置で上書きしない
@@ -1621,6 +1623,8 @@ const SUITES = [
   './unit/channels-edit-delete.mjs',
   // bot の画面の「どのエージェント・モデルで動いているか」（承認済み 2026-12-01）: 読み先（会話の行→返答の記録→定義）・返答の頭・上限の切り替えの文・入力欄の読むだけの札・配線。画面は tests/browser/channels-agent-run.cjs
   './unit/channels-agent-run.mjs',
+  // チャンネルの投稿を起こしながら送る間の「送信中」の行: 待つ間だけ出し、届いた・失敗したら外す。
+  './unit/channels-sending-row.mjs',
   // スレッドの入力欄の文脈メーター・自動圧縮の状態（承認済み 2026-12-05）: 複数 bot 時の選び方・状態統合・読み取り専用ビュー・配線
   './unit/channels-thread-context.mjs',
   // bot のページの決まりごと（フォルダーを限れないモードは範囲 full だけ・承認モードの選び直し・使用量・記憶の出どころの行き先）。画面の打鍵は tests/browser/bot-page.cjs

@@ -2468,6 +2468,7 @@
     "inner": {
       "recent": "These are excerpts from recent messages exchanged in this conversation. Use them as background for the current request.\n{{context}}",
       "note": "These are summaries of past activity and pending tasks. Refer only to information needed for the current request.",
+      "moreItems": "+ {{count}} more (oldest: {{id}})",
       "quietMany": "Quiet x{{n}}",
       "thinkMany": "{{line}} (same content x{{n}})",
       "wake": "wake on: {{wake}}",

@@ -12,7 +12,7 @@ import { t, onLanguageChange } from '../i18n.mjs';
 import { savedEvent } from '../saved-text.mjs';
 import { setHostHtml } from '../md-decorations.mjs';
 import { fillPost, authorInfo, selfFace, wireAttachmentZoom, whenText, vanishedTurnPost, paintActivity } from './post.mjs';
-import { createThreadComposer as defaultCreateThreadComposer, withReaction, getSelfPerson, answerTodoWait } from '../generated/react.mjs';
+import { createThreadComposer as defaultCreateThreadComposer, withReaction, getSelfPerson, answerTodoWait, showSendingRow } from '../generated/react.mjs';
 import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
 import { draftStore, persistDrafts } from './ch-drafts.mjs';
 import { pickerHosts } from '../workspace-hosts.mjs';
@@ -1305,7 +1305,11 @@ export function createThread(host) {
       clearAnswer();
       return;
     }
-    const made = await host.invoke('channels.post', { channelId, threadId, text, ...(attachments?.length ? { attachments } : {}), ...(confirmedWake ? { confirmedWake } : {}), ...(clientId ? { clientId } : {}), ...(answerTo ? { answerTo } : {}) });
+    // 止まっているクラウドは起こしてから届く。その待ちの間、送った本文と「送信中」を入力欄の上に出す（届いた・失敗したら外す）
+    const hideSending = showSendingRow({ anchor: composer.el, text });
+    let made;
+    try { made = await host.invoke('channels.post', { channelId, threadId, text, ...(attachments?.length ? { attachments } : {}), ...(confirmedWake ? { confirmedWake } : {}), ...(clientId ? { clientId } : {}), ...(answerTo ? { answerTo } : {}) }); }
+    finally { hideSending(); }
     clearAnswer();
     // @ で選んだ bot がメンバーでなかったので足した（サーバーが投稿の前に足す）。足したことを知らせ、候補にも反映する
     if (made?.addedMembers?.length) {

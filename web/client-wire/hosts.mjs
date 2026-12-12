@@ -10,6 +10,8 @@ import { t } from '../i18n.mjs';
 import { savedEvent } from '../saved-text.mjs';
 import { escText } from '../client-format.mjs';
 import { app } from '../client-app.mjs';
+import { createStoppedCloudAccess, stoppedCloudPath } from '../stopped-cloud-read.mjs';
+import { currentWorkspaceId } from '../current-workspace.mjs';
 
 // 中断の返事を失った後の読み直しが、口の返事待ちのまま残らない上限
 const RUNNING_REREAD_TIMEOUT_MS = 10_000;
@@ -42,10 +44,28 @@ export function wireHosts({ protocolVersion }) {
   // 画面が最初につないだホストの実 ID。Plus のブラウザーでは土台のクラウドのホスト（'local' はその別名）、デスクトップは手元のホスト
   const ownHostId = () => app.plusHost ? app.plusHost.status?.host?.id ?? '' : app.runtime?.hostCaps?.hostId ?? '';
   app.ownHostId = ownHostId;
+  // 止まったクラウドの読み取り。ブラウザーは Plus の窓口を直接読み、PC 版は手元のサーバー経由で同じ API を読む
+  const stoppedRead = createStoppedCloudAccess({
+    async read(hostId, kind, params) {
+      const browserRow = (app.plusHost?.status?.hosts ?? []).find(host => host?.id === hostId);
+      const desktopRow = app.state?.work?.remoteHosts?.[hostId];
+      const shared = browserRow?.mine === false || desktopRow?.mine === false;
+      const tenantId = app.plusHost?.status?.tenant?.id ?? currentWorkspaceId();
+      if (app.plusHost) {
+        if (!tenantId) throw new Error('stopped-read tenant is not ready');
+        const res = await fetch(stoppedCloudPath({ tenantId, hostId: shared ? hostId : null, kind, params }), { cache: 'no-store', credentials: 'same-origin' });
+        const body = await res.json().catch(() => null);
+        if (body && typeof body === 'object' && typeof body.state === 'string') return body;
+        throw new Error(`stopped-read failed (${res.status})`);
+      }
+      return app.localRequestHost('plusCloudStoppedRead', { tenantId, hostId: shared ? hostId : null, kind, params });
+    },
+  });
   app.hostConnections = createHostConnections({
     localHostId: ownHostId, local: app.transport, plus: app.plusHost ?? null, desktop: desktopHostBridge,
     // デスクトップの口がクラウドかは、main が一覧に付けた印で分かる（止まったクラウドは送るときに起こす）
     isCloudHost: hostId => app.state?.work?.remoteHosts?.[hostId]?.cloud === true,
+    stoppedRead,
     onOpen(hostId, connection) {
       if (connection.kind === 'local' || connection.kind === 'base') return;
       let prevState = null;
@@ -67,8 +87,6 @@ export function wireHosts({ protocolVersion }) {
     },
   });
 
-  // 起こして待つ送りが重なったとき、最後の 1 つが終わるまで「起動しています…」を消さない
-  let wakeWaiters = 0;
   // ほかのホストを開いているのに宛先の無かった、ホストのものを書く操作（host.unrouted）。まだ記録だけで、送り先は今までどおり手元
   const unrouted = new Map();
   app.hostUnrouted = () => Object.fromEntries(unrouted);
@@ -83,12 +101,6 @@ export function wireHosts({ protocolVersion }) {
     hostConnections: app.hostConnections,
     localGeneration: () => app.transport.generation,
     statusMessage: state => hostStatusText(state),
-    // クラウドを起こして待つ間は「起動しています…」を出す。送った文は起動の後に届く
-    onWake(phase) {
-      if (phase === 'starting') { wakeWaiters += 1; app.composerWait?.busy('starting'); return; }
-      wakeWaiters = Math.max(0, wakeWaiters - 1);
-      if (wakeWaiters === 0 && app.composerWait?.mode === 'starting') app.composerWait?.idle();
-    },
   });
   app.noteSessionHost = app.hostRouter.noteSessionHost;
   app.hostStatusMessage = state => hostStatusText(state);
@@ -101,7 +113,12 @@ export function wireHosts({ protocolVersion }) {
       issuerHostId,
       localHostId: ownHostId(),
       knownHosts: known,
-      stateOf: id => (id === 'local' ? (app.transport.connected ? 'ready' : 'connecting') : app.hostConnections.hostConnection(id).state),
+      // 止まったクラウドも、読み取りは stopped-read で答えるので開ける（送るときに起こす）
+      stateOf: id => {
+        if (id === 'local') return app.transport.connected ? 'ready' : 'connecting';
+        const connection = app.hostConnections.hostConnection(id);
+        return connection.canReadStopped ? 'ready' : connection.state;
+      },
     });
   };
   /** リモートホストへの口を開き、connecting が落ち着くまで待つ（解決・復元時に呼ぶ）。止まったクラウドは待たない（起こさない） */
@@ -153,8 +170,6 @@ export function wireHosts({ protocolVersion }) {
     app.activity?.sync?.();
     return work;
   };
-  /** 止まっているクラウドを起こす（人が「起動する」を押したときだけ） */
-  app.wakeHost = hostId => app.hostConnections.hostConnection(hostId).wake();
   app.hostTransport = {
     request: (command, args, options) => app.requestHost(command, args, options),
     get generation() { return app.hostRouter.generationFor(); },

@@ -4,10 +4,12 @@
 //     do … 'none' | 'think' | 'act' | 'sleep'（知らない値は 'none'）
 //     thought … summary から読む活動の要約（THOUGHT_MAX 字まで。返りの欄名は内部互換）
 //     refs … 続きなら前の行（seq）か気がかりの id（5 つまで）
-//     loops … [{ op: 'add'|'update'|'resolve'|'drop', id?, text?, wakeOn?, due? }]（4 つまで）。wakeOn・due は parseWakeOn・parseTime で形にする
+//     loops … [{ op: 'add'|'update'|'resolve'|'drop', id?, text?, wakeOn?, due?, taskId? }]（4 つまで）。wakeOn・due は parseWakeOn・parseTime で形にする
 //     handoff … { why, where? } | null。do が 'act' のときだけ
 //   parseWakeOn(value) → { thread?, word?, at? } | null  … 'thread:p_…'・'word:語'・時刻・自由な語（語として）。オブジェクトも受ける
 //   parseTime(value, now) → ms | null                    … 数（ms）・ISO・'HH:MM'（今日、過ぎていれば明日）
+import { isTaskId } from '../legacy-names.mjs';
+
 export const THOUGHT_MAX = 200;
 export const LOOP_TEXT_MAX = 200;
 export const WHY_MAX = 300;
@@ -77,7 +79,8 @@ export function parseBeat(raw, { now = Date.now() } = {}) {
     if (l.op === 'add' && !text) continue;
     if (l.op !== 'add' && !id) continue;
     const sourcePostId = typeof l.sourcePostId === 'string' && /^[\w-]{1,80}$/.test(l.sourcePostId) ? l.sourcePostId : null;
-    loops.push({ op: l.op, ...(sourcePostId ? { sourcePostId } : {}), ...(id ? { id } : {}), ...(text ? { text } : {}), ...(l.wakeOn !== undefined ? { wakeOn: parseWakeOn(l.wakeOn, now) } : {}), ...(l.due !== undefined ? { due: parseTime(l.due, now) } : {}) });
+    const taskId = ['add', 'update'].includes(l.op) && isTaskId(l.taskId) && l.taskId.startsWith('ply-') ? l.taskId : null;
+    loops.push({ op: l.op, ...(taskId ? { taskId } : {}), ...(sourcePostId ? { sourcePostId } : {}), ...(id ? { id } : {}), ...(text ? { text } : {}), ...(l.wakeOn !== undefined ? { wakeOn: parseWakeOn(l.wakeOn, now) } : {}), ...(l.due !== undefined ? { due: parseTime(l.due, now) } : {}) });
   }
   const why = clip(o.handoff?.why, WHY_MAX);
   const where = typeof o.handoff?.where === 'string' && o.handoff.where.trim() ? o.handoff.where.trim().slice(0, 80) : null;

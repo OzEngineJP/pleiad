@@ -132,7 +132,7 @@ async function localHttp(path, { method = 'GET', headers = {}, body = null, sign
  * @param {(hostId: string) => boolean} [o.isCloudHost] デスクトップの口のホストがクラウドか（main の一覧の印）
  * @param {typeof fetch} [o.fetch] 手元の HTTP 取得に使う fetch
  */
-export function createHostConnections({ localHostId = '', local, plus = null, desktop = null, onOpen = null, isCloudHost = null, fetch: send = globalThis.fetch } = {}) {
+export function createHostConnections({ localHostId = '', local, plus = null, desktop = null, onOpen = null, isCloudHost = null, stoppedRead = null, fetch: send = globalThis.fetch } = {}) {
   const entries = new Map();
   // Plus のブラウザーでは、この画面の口（local）は土台のクラウドのホストそのもの。土台の実 ID も手元の別名にして 1 つの口にまとめる
   const screenIsBase = Boolean(plus && local === plus);
@@ -265,8 +265,11 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
         if (capabilities !== null) return Promise.resolve(capabilities);
         return loadCapabilities(rawRequest);
       },
+      /** 止まったクラウドでも、stopped-read が返せる読み取りなら答えられる */
+      get canReadStopped() { return state === 'cloud-stopped' && stoppedRead !== null && this.cloud === true; },
       /** op を呼ぶ。つながっていなければ、状態に応じた失敗の形（contract §5）で reject する */
       request(op, args = {}) {
+        if (state === 'cloud-stopped' && stoppedRead && this.cloud === true) return stoppedRead.request(hostId, op, args);
         if (state !== HOST_READY) {
           return Promise.reject(failureOf(hostId, state, kind === 'none' ? { code: 'no-transport' } : {}));
         }
@@ -274,6 +277,7 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       },
       /** op ではない command（hostCapabilities・newSession・loadSession 等）をそのまま送る */
       command(name, args = {}, options) {
+        if (state === 'cloud-stopped' && stoppedRead && this.cloud === true) return stoppedRead.command(hostId, name, args, options);
         if (state !== HOST_READY) {
           return Promise.reject(failureOf(hostId, state, kind === 'none' ? { code: 'no-transport' } : {}));
         }

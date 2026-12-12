@@ -1,5 +1,5 @@
 import { createPortal, flushSync } from 'react-dom';
-import { useState, type ComponentProps, type ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { AttachmentListControl, MarkdownBody, ThinkingContents, UserMessageBody } from './MessageBody';
 import { CommandContents, ShellHeading, TerminalContents } from './TerminalOutput';
 import { InterruptionContents, SystemMessage, TaskResult } from './SystemMessage';
@@ -27,7 +27,6 @@ import { DeliveryFailure } from './DeliveryFailure';
 import { UnsentMessage, type UnsentMessageProps } from './UnsentMessage';
 import { RunningToolControls } from './RunningToolControls';
 import { Tabs } from '../components/Tabs';
-import { Button } from '../components/Button';
 import { RunningMark } from '../components/RunningMark';
 import { t } from './history-text';
 
@@ -41,14 +40,6 @@ interface Placement {
 interface HistoryRoot {
   render: (children: ReactNode) => void;
   unmount: () => void;
-}
-
-function CloudStoppedAction({ label, onStart }: { label: string; onStart: () => void }) {
-  const [started, setStarted] = useState(false);
-  return <Button className="btn" disabled={started} onClick={() => {
-    setStarted(true);
-    Promise.resolve(onStart()).catch(() => {});
-  }}>{label}</Button>;
 }
 
 // History is already painted in chunks. Commit the bodies in each chunk
@@ -215,9 +206,6 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
     },
     systemMessage(target: HTMLElement, props: ComponentProps<typeof SystemMessage>, deferred: boolean) {
       bind(target, deferred)(<SystemMessage {...props} />);
-    },
-    cloudStopped(target: HTMLElement, { label, onStart }: { label: string; onStart: () => void }, deferred = false) {
-      bind(target, deferred)(<>{' '}<CloudStoppedAction label={label} onStart={onStart} /></>);
     },
     mountTool<T>(draw: () => T) {
       const previous = liveTool;
