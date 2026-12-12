@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { createHistoryApprovals } from '../../web/history-approvals.mjs';
+import { createHistoryApprovalCards } from '../../web/history-approval-cards.mjs';
+import { flushSync, historyBodies, withReactHistory } from '../lib/history-react.mjs';
 import { chromeSettledLine, waitedMinutes, waitState } from '../../web/chrome-wait-card.mjs';
 import { chromeWaitView } from '../lib/legacy-chrome-wait-card.mjs';
 
@@ -107,8 +109,20 @@ export default async function (t_) {
     && line({ by: 'device', allow: false }) === 'Chrome を使わずに続けてもらいました' && line({ by: 'host', allow: false }) === 'MSI で断りました' && line({ by: 'abort', allow: false }) === '子が待つのをやめました');
 
   // 枠の配線: 決着したら本文を外して ◇ の 1 行だけに縮む（本文が残ると、つながった後も古い案内が読める）
-  const approvals = readFileSync(new URL('../../web/history-approval-cards.mjs', import.meta.url), 'utf8');
-  const card = approvals.slice(approvals.indexOf('function chromeWaitCard('), approvals.indexOf('function permissionCard('));
-  t_.ok('決着した内容を Chrome の操作待ちの部品に渡す', /project\(\{[\s\S]*?busy, settled, ownSettlement/.test(card)
-    && /drawFold: \(line, own\) => \{ settled = line; ownSettlement = own;[^}]*paint\(\)/.test(card));
+  await withReactHistory(async () => {
+    const approvals = createHistoryApprovals();
+    const cards = createHistoryApprovalCards({
+      approvals, historyBodies: historyBodies(), activity: { afterPermission() {} },
+      wrap: node => node, hhmm: () => '14:13',
+    });
+    const ev = { id: 'chrome', remote: { hostName: 'MSI' }, chromeWait: { state: 'setup', reason: 'connect' } };
+    approvals.cards.set(ev.id, ev);
+    let row;
+    flushSync(() => { row = cards.permissionCard(ev, document.querySelector('main')); });
+    const before = row.textContent;
+    flushSync(() => approvals.open.fold(ev.id, { by: 'host', allow: true }));
+    t_.ok('接続後は設定の案内と操作を消し、結果と時刻だけを残す',
+      before.includes('chrome://') && row.querySelector('.card-kind')?.textContent === line({ by: 'host', allow: true, reason: 'connect' }) + ' · 14:13'
+      && !row.textContent.includes('chrome://') && !row.querySelector('button'), row.textContent);
+  })();
 }
