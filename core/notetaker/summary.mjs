@@ -79,12 +79,15 @@ function readObject(text) {
  */
 export function parseSummary(json, refs, names, { model = '', at = new Date().toISOString() } = {}) {
   const value = typeof json === 'string' ? readObject(json) : json;
-  if (!SECTION_KINDS.every(k => Array.isArray(value?.[k]))) return null;
+  for (const kind of SECTION_KINDS) {
+    const items = value?.[kind];
+    if (!Array.isArray(items) || !items.every(item => typeof item?.text === 'string')) return null;
+  }
   const byName = new Map(Object.entries(names).map(([key, name]) => [String(name).trim().toLocaleLowerCase(), key]));
   const sections = SECTION_KINDS.map(kind => ({
     kind,
-    items: (Array.isArray(value[kind]) ? value[kind] : []).slice(0, NOTETAKER_LIMITS.items).flatMap(raw => {
-      const text = typeof raw?.text === 'string' ? raw.text.trim().slice(0, NOTETAKER_LIMITS.text) : '';
+    items: value[kind].slice(0, NOTETAKER_LIMITS.items).flatMap(raw => {
+      const text = raw.text.trim().slice(0, NOTETAKER_LIMITS.text);
       if (!text) return [];
       const cites = [...new Set((Array.isArray(raw.cites) ? raw.cites : []).map(ref => refs.get(String(ref).trim())).filter(Boolean))]
         .slice(0, NOTETAKER_LIMITS.cites);

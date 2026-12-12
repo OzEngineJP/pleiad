@@ -8,7 +8,7 @@ import { summaryChoice } from './choice.mjs';
 import { createRecorder, systemAudioAvailable } from './recorder.mjs';
 
 const STOP_WAIT_MS = 20_000;      // 「止めた」の返事を待つ上限（出そろわなくても、届いた分で終える）
-const SUMMARY_WAIT_MS = 10 * 60_000;  // 要約の返事を待つ上限
+const SUMMARY_WAIT_MS = 10 * 60_000 + 30_000;  // ホストの期限に通信と依頼の準備の猶予を足す
 const SPLIT_WAIT_MS = 180_000;    // 話者を分ける返事を待つ上限（PC の中で分けるとき）
 const SPLIT_KEY = 'pleiad.notetaker.split';
 

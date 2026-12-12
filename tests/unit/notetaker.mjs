@@ -3,6 +3,7 @@ import { addPost, addRow, applySpeakers, clearedRecording, clock, defaultSpeaker
   removePost, renameSpeaker, selfKey, setSelf, speakerLabel, speakerName } from '../../core/notetaker/record.mjs';
 import { limitError } from '../../core/backends/limit-error.mjs';
 import { createSummary, parseSummary, summaryRequest } from '../../core/notetaker/summary.mjs';
+import { INTERNAL_TIMEOUT_MS } from '../../core/internal-call.mjs';
 import { createPageDocument, insertBlock, setBlockAttributes } from '../../core/workspace-data/document.mjs';
 import { applyPlan, clusterVoices, planSpeakers, unit } from '../../core/notetaker/diarize.mjs';
 import { INITIAL_TAB, createNotetaker, lastSplit, remapSummaryOwners, rememberSplit, splitOf } from '../../web/ui/workspace-pages/notetaker/controller.mjs';
@@ -154,6 +155,13 @@ export default async function (t) {
     host.botSlots.held = () => null;
     host.internalCall = async () => ({ text: '{"todos":[]}' });
     t.ok('必要な配列が欠けた返事は空の要約として保存しない', (await createSummary(host, input).catch(e => e)).code === 'parse');
+    host.internalCall = async () => ({ text: '{"decisions":["金曜に送る"],"todos":[],"topics":[]}' });
+    t.ok('決定が文字列の配列なら parse になる', (await createSummary(host, input).catch(e => e)).code === 'parse');
+    host.internalCall = async () => ({ text: '{"decisions":[],"todos":[],"topics":[]}' });
+    const empty = await createSummary(host, input);
+    t.ok('空の配列はそのまま通る', empty.sections.length === 3 && empty.sections.every(section => section.items.length === 0));
+    t.ok('本文が文字列でない項目が混じれば要約全体を受け取らない',
+      parseSummary({ decisions: [], todos: [{ text: '送る' }, { text: 1 }], topics: [] }, request.refs, {}) === null);
     host.botSlots.next = async (_, { onSkipped }) => {
       onSkipped([{ candidate: 'two:small', reason: 'quota_high' }], {
         two: { windows: [{ usedPercent: 50, resetsAt: until - 1000 }, { usedPercent: 100, resetsAt: until }] },
@@ -205,7 +213,10 @@ export default async function (t) {
     t.ok('行があっても短ければ short', h.note.state.summaryError === 'short');
   }
   {
-    const h = harness({ summaryReply: msg => ({ t: 'summary-error', id: msg.id, code: 'parse' }) });
+    const h = harness({ summaryReply: msg => {
+      t.ok('画面はホストの要約期限からさらに30秒待つ', [...h.timers.values()].some(timer => timer.ms === INTERNAL_TIMEOUT_MS + 30_000));
+      return { t: 'summary-error', id: msg.id, code: 'parse' };
+    } });
     await h.note.start();
     h.emit({ t: 'row', source: 'mic', startMs: 0, endMs: 900, text: '内容' });
     h.advance(120_000);
