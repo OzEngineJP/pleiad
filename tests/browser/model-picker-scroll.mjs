@@ -40,23 +40,26 @@ fs.writeFileSync(modelsFile, JSON.stringify({ models: {
   ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`mid${i + 1}`, { label: `Mid ${i + 1}.0`, note: '中くらい' }])),
   tiny: { label: 'Tiny 1.0', note: '軽い。段を選べない' },
 } }));
-let server, ws, browser;
+let server, ws, browser, pageSocket;
 
-// 面の様子。描き直した回数は、面の子を印で見分ける（render は子を作り直す）
+// 使用量の更新前後で、面のスクロール位置と焦点を比べる。
 const popState = page => page.evaluate(() => {
   const pop = document.getElementById('modelPop');
   const a = document.activeElement;
   return { open: !pop.hidden, top: Math.round(pop.scrollTop), max: pop.scrollHeight - pop.clientHeight,
-    marked: Boolean(pop.firstElementChild?.__mark), focusKey: pop.contains(a) ? a.dataset?.key ?? null : null,
+    focusKey: pop.contains(a) ? a.dataset?.key ?? null : null,
     focusVisible: (() => { if (!pop.contains(a)) return null; const p = pop.getBoundingClientRect(), r = a.getBoundingClientRect(); return r.top >= p.top - 1 && r.bottom <= p.bottom + 1; })() };
 });
-const markChildren = page => page.evaluate(() => { for (const c of document.getElementById('modelPop').children) c.__mark = true; });
-// 使用量を別の接続から読み直させ、面が描き直されるまで待つ（その後の描き直しも落ち着くまで少し待つ）
+// React は面の要素を再利用する。別の接続で更新を頼み、画面側に通知が届いて描画が落ち着くまで待つ。
 async function repaintByUsage(page, used) {
-  await markChildren(page);
   writeQuota(used);
-  await ws.cmd('invoke', { op: 'delegation.usageRefresh', args: { backend: 'fake' } });
-  await page.waitForFunction(() => !document.getElementById('modelPop').firstElementChild?.__mark, null, { timeout: 10000 });
+  await Promise.all([
+    pageSocket.waitForEvent('framereceived', {
+      predicate: ({ payload }) => JSON.parse(payload).event?.type === 'usageChanged',
+      timeout: 10000,
+    }),
+    ws.cmd('invoke', { op: 'delegation.usageRefresh', args: { backend: 'fake' } }),
+  ]);
   await page.waitForTimeout(1500);
 }
 
@@ -65,7 +68,10 @@ async function session({ viewport, mobile }) {
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  await page.goto(`http://127.0.0.1:${server.port}/?token=${server.token}`, { waitUntil: 'load' });
+  [pageSocket] = await Promise.all([
+    page.waitForEvent('websocket', socket => new URL(socket.url()).pathname === '/ws'),
+    page.goto(`http://127.0.0.1:${server.port}/?token=${server.token}`, { waitUntil: 'load' }),
+  ]);
   await page.waitForTimeout(1500);
   await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
   // モデルの一覧が届くまで（チップの「確かめている」が外れるまで）
@@ -134,6 +140,7 @@ try {
       check(scrolled.top > 40, 'PC: ホイールで一覧が下へ動く', scrolled);
       await repaintByUsage(page, 65);
       const after = await popState(page);
+      check(await page.locator('#modelPop [data-key="model:tiny"]').isVisible(), 'PC: 使用量の更新後も 2 段目のモデル一覧が開いている', after);
       check(Math.abs(after.top - scrolled.top) <= 1, 'PC: 使用量の更新で描き直しても、スクロールの位置が戻らない', { before: scrolled.top, after: after.top });
       check(after.focusKey === scrolled.focusKey, 'PC: 焦点は同じ行のまま', { before: scrolled.focusKey, after: after.focusKey });
     }],
