@@ -354,6 +354,45 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     return cloud;
   }
 
+  // The ready frame belongs to the live screen socket only. PC fallback never supplies cloud audio.
+  function chatVoiceSignal() {
+    return active?.host?.kind === 'cloud' && baseLink.ready?.cloudChatVoice === 1
+      ? active.socket?.signal : null;
+  }
+
+  function openChatVoiceSocket() {
+    const signal = chatVoiceSignal();
+    if (!signal || signal.aborted) throw new Error('Cloud chat voice unavailable');
+    const socket = {
+      readyState: WebSocket.CONNECTING,
+      send(data) { if (socket.readyState === WebSocket.OPEN) stream.send(data); },
+      close() { finish(1000); },
+    };
+    function finish(code) {
+      if (socket.readyState === WebSocket.CLOSED) return;
+      socket.readyState = WebSocket.CLOSED;
+      clearTimeout(deadline);
+      signal.removeEventListener('abort', fail);
+      stream.close();
+      if (code !== 1000) socket.onerror?.();
+      socket.onclose?.({ code });
+    }
+    const fail = () => finish(1006);
+    const stream = openStream(active.bus, 'ws', { path: '/voice-ws' }, ({ type, data }) => {
+      if (socket.readyState === WebSocket.CLOSED) return;
+      if (type === 'open') {
+        clearTimeout(deadline);
+        socket.readyState = WebSocket.OPEN;
+        socket.onopen?.();
+      } else if (type === 'data' && socket.readyState === WebSocket.OPEN) socket.onmessage?.({ data });
+      else if (type === 'reset' || type === 'error') fail();
+      else if (type === 'close') finish(1000);
+    });
+    const deadline = setTimeout(fail, STREAM_TIMEOUT);
+    signal.addEventListener('abort', fail, { once: true });
+    return socket;
+  }
+
   function openSocket(connection) {
     if (connection.socket || !connection.workerReady || connection.signal.aborted) return;
     const link = connection.link ?? baseLink;
@@ -661,6 +700,8 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     get generation() { return transport.generation; },
     get connected() { return baseLink.ready !== null; },
     get ready() { return baseLink.ready; },
+    get chatVoiceSignal() { return chatVoiceSignal(); },
+    openChatVoiceSocket,
     get status() { return status; },
     subscribeStatus(listener) {
       statusListeners.add(listener);

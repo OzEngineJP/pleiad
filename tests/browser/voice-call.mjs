@@ -140,6 +140,67 @@ try {
   await admin.cmd('authLogin', { backend: 'fake' }).catch(() => {});
   await admin.cmd('completeSetup', { backend: 'fake' });
 
+  // Exercise the cloud composer against a host that rejects a second call before ready.
+  {
+    const { page, context } = await newPage();
+    await page.route(/\.mjs$/, route => {
+      const file = new URL(route.request().url()).pathname;
+      if (!/^\/[a-z0-9/-]+\.mjs$/.test(file) || /^\/(generated|vendor)\//.test(file)) return route.continue();
+      return route.fulfill({ path: path.join(ROOT, 'web', file), contentType: 'text/javascript' });
+    });
+    await page.evaluate(async () => {
+      const { createChatVoice } = await import('/composer/chat-voice.mjs');
+      const { createClientRuntime } = await import('/client-runtime.mjs');
+      const state = window.cloudVoice = { main: 'local', owner: 'local', opens: 0, settings: 0 };
+      const plusHost = { status: { host: { id: 'cloud' } }, chatVoiceSignal: new AbortController().signal };
+      const root = document.createElement('form');
+      const row = document.createElement('div');
+      root.append(row);
+      document.body.append(root);
+      const chat = createChatVoice({
+        plusHost, runtime: createClientRuntime({ plusHost, isConnected: () => true }),
+        get current() { return state.session; },
+        mainHostId: () => state.main, sessionHost: () => state.owner, retiredHere: () => false,
+        conversationSupport: { invoke() { state.settings++; return Promise.resolve({}); } },
+        $: id => document.getElementById(id), thread: document.getElementById('thread'),
+        chatComposer: { voiceSlot: () => ({ root, row, below: row, before: null }) },
+        openChatVoiceSocket() {
+          state.opens++;
+          const socket = {
+            readyState: 1,
+            close() { socket.readyState = 3; socket.onclose({ code: 1000 }); },
+            send(data) {
+              if (typeof data !== 'string' || JSON.parse(data).t !== 'hello') return;
+              socket.onmessage({ data: JSON.stringify({ t: 'error', code: 'voice-capacity', fatal: true }) });
+              socket.close();
+            },
+          };
+          queueMicrotask(() => socket.onopen());
+          return socket;
+        },
+      });
+      state.ui = chat.initVoice().voiceUi;
+      chat.mountVoice();
+      state.chat = chat;
+    });
+    const gated = await page.evaluate(() => {
+      const state = window.cloudVoice;
+      const entry = state.chat.callEntry();
+      state.main = 'pc';
+      entry.onClick();
+      state.ui.sync();
+      return !state.chat.callEntry() && !state.ui.callLink() && !state.opens && !state.settings;
+    });
+    check(gated, '新規の送信先が PC なら開始せず、設定もチャンネル用の接続も求めない');
+    await page.evaluate(() => Object.assign(window.cloudVoice, { main: 'local', session: 'existing', owner: 'pc' }).ui.sync());
+    check(await page.evaluate(() => !window.cloudVoice.chat.callEntry()), '既存の PC の会話ではクラウドの通話を隠す');
+    await page.evaluate(() => Object.assign(window.cloudVoice, { owner: 'local' }).ui.sync());
+    await page.evaluate(() => window.cloudVoice.chat.callEntry().onClick());
+    await page.getByText(UI_JA.voice.note.capacity).waitFor({ state: 'visible' });
+    check(await page.evaluate(() => window.cloudVoice.opens === 1 && !window.cloudVoice.ui.active), '上限の理由を残して通話だけ終了する');
+    await context.close();
+  }
+
   // ===== Chats の会話 =====
   {
     const { page, context } = await newPage();

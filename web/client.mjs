@@ -49,7 +49,7 @@ addEventListener('pagehide', event => {
   app.resumeStrip.dispose(); app.resume.dispose(); app.childSubagents.dispose();
   app.hostTree.dispose(); app.notificationNavigation.dispose();
   app.unregisterPlusBrowserSettings?.();
-  unsubscribeHost(); app.composerWait.unwatchConnect(); plusLink?.dispose();
+  unsubscribeVoice?.(); unsubscribeHost(); app.composerWait.unwatchConnect(); plusLink?.dispose();
 });
 wireLists();
 
@@ -61,6 +61,8 @@ const plusLink = app.plusHost ? createPlusHostLink({ plusHost: app.plusHost, con
   online() { app.thread.classList.remove("activity-offline"); },
   versionMismatch: status => app.sys(html.t("app.protocolUnsupported", { version: status.protocolVersion })) }) : null;
 
+// A host replacement can go straight to loading without an offline notification.
+const unsubscribeVoice = app.plusHost?.subscribeStatus(() => app.voiceUi?.sync());
 const unsubscribeHost = app.transport.subscribe(onHostMessage);
 wireSettings();
 wireStartup();
@@ -215,7 +217,7 @@ function connect() {
 
 function onHostMessage(m) {
     if (m.kind === "ready") {
-      // 通話モード（/voice-ws）に対応した接続か（この PC の画面・ペアリング済みの端末・範囲 remote のブラウザー。docs/specs/web.md）
+      // Plus reads the current screen grant from the transport.
       app.runtime.receiveVoice(m); app.voiceUi.refresh();
       // protocolVersion は必ず gate する。想定外なら黙って誤動作させない
       if (m.protocolVersion !== PROTOCOL) {

@@ -411,6 +411,7 @@ export function createMainControls(ports) {
     setDraftChildHosts: (hosts) => { if (ports.draft) ports.draft.childHosts = hosts; },
     repaint: () => {
       controls?.paint(); syncPlaceNotice();
+      if (ports.plusHost) ports.voiceUi?.sync();
       // メインのホストを選び直した: そのホストのエージェント・モデルで描き直す（ほかのホストの一覧は host-agents が読む）
       const host = controls ? composerHost() : paintedHost;
       if (host !== paintedHost) { paintedHost = host; syncTopbar({ list: false }).catch(() => {}); }

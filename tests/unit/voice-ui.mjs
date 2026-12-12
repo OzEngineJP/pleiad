@@ -41,7 +41,8 @@ export default async function (t) {
     const row = { id: 'voice-chat', deletedBot: { id: 'gone', name: 'ソラ' } };
     const state = { current: row.id, sessions: [row], cwd: '', mode: 'default' };
     let sent = 0, placed = 0, claims = 0, onSettings = async () => {};
-    const send = createChatVoiceSender({ state, cmd: async () => { sent++; }, randomId: () => 'voice-message', freshId: () => 'fresh',
+    let screen = new AbortController();
+    const send = createChatVoiceSender({ state, signal: () => screen.signal, cmd: async () => { sent++; }, randomId: () => 'voice-message', freshId: () => 'fresh',
       ensureSession: async () => row.id, settingsSettled: () => onSettings(), place: () => { placed++; },
       delivery: { claim: () => { claims++; }, release() {} } });
     const denied = async (to) => { try { await send('続けて送る', to); return false; } catch { return true; } };
@@ -51,6 +52,8 @@ export default async function (t) {
     onSettings = async () => { row.deletedBot = { id: 'gone', name: 'ソラ' }; };
     t.ok('音声送信の設定保存を待つ間に削除されたら送らない', await denied() && sent === 0 && claims === 0 && placed === 0);
     delete row.deletedBot;
+    onSettings = async () => { screen.abort(); screen = new AbortController(); };
+    t.ok('設定保存中に画面が再接続したら前の発言を送らない', await denied() && sent === 0 && claims === 0 && placed === 0);
     onSettings = async () => {};
     await send('生存会話への声');
     t.ok('生存会話の音声送信は維持する', sent === 1 && placed === 1 && claims === 1);
@@ -266,7 +269,20 @@ export default async function (t) {
     // 致命のエラー（上限）
     engine.end('user');
     t.ok('終える: 録音・再生・接続を片付け、ended: user。何度呼んでも安全', engine.state === 'off' && events.some((e) => e.type === 'ended' && e.reason === 'user') && (engine.end('user'), true));
+    const busy = engine.start(target);
+    await waitFor(() => rig.link.sent.some(m => m.t === 'hello'));
+    const from = events.length;
+    rig.link.onJson({ t: 'error', fatal: true, code: 'voice-capacity' });
+    rig.link.onClose({ clean: false });
+    t.ok('上限の直後に切断されても理由を保ち、マイクを放す', !await busy && rig.cap.stopped && !engine.active &&
+      events.slice(from).filter(e => e.type === 'notice').map(e => e.code).join() === 'voice-capacity');
+    const lost = engine.start(target);
+    const old = rig.link;
+    old.onClose({ clean: false });
+    t.ok('開始中の切断で録音と再生を止める', !await lost && rig.cap.stopped && rig.ctxs.at(-1).closed);
     const noKey = engine.start(target);
+    old.onJson({ t: 'ready' });
+    old.onClose({ clean: false });
     await waitFor(() => rig.link.sent.some((m) => m.t === 'hello'));
     rig.link.onJson({ t: 'error', code: 'daily-limit', fatal: true });
     t.ok('致命のエラー（上限）: 始まらず false。notice daily-limit', (await noKey) === false && events.some((e) => e.type === 'notice' && e.code === 'daily-limit') && engine.state === 'off');
@@ -472,8 +488,7 @@ export default async function (t) {
       && /channel call/.test(plists[0]) && /channel call/.test(plists[1]) && /チャンネルの通話/.test(plists[2]));
     t.ok('ブラウザー（Plus）: ホストの画面を出す枠（shell の iframe と loader の view）にマイクを委ねる（microphone だけ）',
       /export const MICROPHONE_ALLOW = 'microphone'/.test(read('web/remote/browser-wire.mjs')) && /frame\.allow = MICROPHONE_ALLOW/.test(read('web/remote/browser-shell.mjs')) && /view\.allow = MICROPHONE_ALLOW/.test(read('web/remote/browser-loader.mjs')));
-    t.ok('通話の接続は画面の /ws と同じ作り（createHostSocket）。クラウドの土台（画面の /ws を専用の bus で運ぶ形）では通話を出さない',
-      /createHostSocket/.test(read('web/voice/link.mjs')) && /voiceLinked: !app\.plusBrowser/.test(read('web/client-wire/runtime.mjs')) && /voice = ready\.voice === 1 && voiceLinked/.test(read('web/client-runtime.mjs')));
+    t.ok('端末の通話は従来の接続を使う', /createHostSocket/.test(read('web/voice/link.mjs')));
   }
 
   // ---- 差し込み口は 1 か所ずつ（入力欄・頭を作り直す別の作業が付け替えやすい）

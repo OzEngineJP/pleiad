@@ -171,8 +171,14 @@ try {
   {
     const { page, context } = await remotePage({ shell: 'mobile', voice: true });
     await openChat(page);
+    const audioPaths = [];
+    page.on('websocket', socket => {
+      const url = new URL(socket.url());
+      if (url.pathname === '/voice-ws') audioPaths.push(url.searchParams.has('mode'));
+    });
     await startFromMenu(page);
     await page.locator('#composer .vc-micwrap[data-ms="listening"]').waitFor({ state: 'visible' });
+    check(audioPaths.length === 1 && !audioPaths[0], 'ペアリング済み端末ではチャット専用の接続を直接開く');
     check(await page.locator('main[data-vc-call]').count() === 1, '新しいアプリ: ⋮ から始めた通話がリレー越しの /voice-ws につながり、聞いています');
     await page.locator('#sessionMore').click();
     const end = page.getByRole('menuitem', { name: /^通話を終える · \d+:\d\d$/ });

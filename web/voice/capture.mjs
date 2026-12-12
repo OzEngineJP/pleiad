@@ -52,10 +52,12 @@ export class CaptureError extends Error {
 export function createCapture({ context, onFrame, track = null, MediaStreamImpl = globalThis.MediaStream }) {
   let stream = null, node = null, source = null, sink = null, moduleUrl = null;
 
+  let stopped = false;
   async function open() {
     const constraints = { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } };
     // 使用中・不明は 1 回だけ 400ms 後に黙ってやり直す（負荷時に取り合いで落ちる）。権限拒否・機器なしは直し方が違うのでやり直さない
     for (let attempt = 0; ; attempt++) {
+      if (stopped) throw new CaptureError('unavailable');
       try { return await navigator.mediaDevices.getUserMedia(constraints); }
       catch (e) {
         const reason = captureErrorReason(e);
@@ -70,10 +72,13 @@ export function createCapture({ context, onFrame, track = null, MediaStreamImpl 
       if (track) stream = new MediaStreamImpl([track]);
       else if (!navigator.mediaDevices?.getUserMedia) throw new CaptureError('unavailable');
       else stream = await open();
+      if (stopped) return this.stop();
       try {
         if (context.state === 'suspended') await context.resume();
+        if (stopped) return;
         moduleUrl = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: 'text/javascript' }));
         await context.audioWorklet.addModule(moduleUrl);
+        if (stopped) return;
         node = new AudioWorkletNode(context, 'pleiad-voice-capture', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, processorOptions: { frameSamples: FRAME_SAMPLES } });
         const rate = context.sampleRate;
         const ms = (FRAME_SAMPLES / rate) * 1000;
@@ -96,6 +101,7 @@ export function createCapture({ context, onFrame, track = null, MediaStreamImpl 
     },
     /** 何度呼んでも安全。トラックを止めるまで、タブに録音中の表示が残る */
     async stop() {
+      stopped = true;
       if (node) { node.port.onmessage = null; node.disconnect(); node = null; }
       source?.disconnect(); source = null;
       sink?.disconnect(); sink = null;
