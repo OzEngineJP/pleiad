@@ -1530,7 +1530,6 @@ async function runServerIntegration(t) {
       entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
       env: {
         PLEIAD_BACKENDS: 'fake',
-        PLEIAD_FAKE_ASK_LATER_MS: '300',
         PLEIAD_FAKE_SLOW_STEER: '1',
         PLEIAD_PLUS_API: plus.url,
         PLEIAD_SHARED_RECHECK_MS: '80',
@@ -1541,9 +1540,9 @@ async function runServerIntegration(t) {
         ...gates.env,
       },
     });
-    let approvalSession;
+    let approvalSession, approvalChild;
     const openAdmin = () => openWs({ port: server.port, token: server.token, onEvent(event, client) {
-      if (event.type === 'permission' && event.sessionId !== approvalSession && !event.settingChange)
+      if (event.type === 'permission' && event.sessionId !== approvalSession && event.sessionId !== approvalChild && !event.settingChange)
         return client.cmd('resolvePermission', { id: event.id, allow: true });
     } });
     admin = await openAdmin();
@@ -1631,7 +1630,6 @@ async function runServerIntegration(t) {
     t.ok('統合 B1-5: オーナーのチャンネルの作成・投稿の出来事は、オーナーには届き、メンバーの接続には（名前も id も）届かない',
       admin.since(ownerEventsFrom).some(e => e.type === 'channelsChanged' && e.channel?.id === ownerChannel.id) && memLeak.length === 0,
       JSON.stringify(memLeak));
-    t.ok('別組織の利用者のアバターを取得できない', (await memConn.get('/plus-avatar/user-3')).status === 404);
     const httpOther = await memConn.get(`/present-body?sessionId=${encodeURIComponent(sOther)}&id=x`);
     const httpPreview = await memConn.get(`/file-preview?sessionId=${encodeURIComponent(sOrg)}&path=a`);
     t.ok('統合 関所: メンバーの HTTP（別組織の /present-body と /file-preview）は 404',
@@ -1706,8 +1704,11 @@ async function runServerIntegration(t) {
       // どの画面も個人の承認を受け取れない間に、承認待ちにする。
       const { sessionId } = await admin.cmd('newSession', { backend: 'fake', cwd: scratch });
       const beforeWait = memWs.events.length;
-      await admin.cmd('sendMessage', { sessionId, messageId: 'msg-wait-owner', prompt: 'ask-later' });
+      await admin.cmd('sendMessage', { sessionId, messageId: 'msg-wait-owner', prompt: 'ask HOLD_TURN:owner-offline' });
+      const disconnected = new Promise(resolve => admin.ws.once('close', resolve));
       admin.close();
+      await disconnected;
+      await gates.open('owner-offline');
       await until(() => memWs.events.slice(beforeWait).some(e => e.type === 'notificationsChanged'),
         10000, '承認待ちの通知件数の更新');
       const browser = await ownerConn.openAppWs();
@@ -1719,6 +1720,11 @@ async function runServerIntegration(t) {
       admin = await openAdmin();
       t.ok('持ち主の個人ブラウザーにはリモートの権限を返す', browser.ready.browserAccess === 'remote');
       t.ok('持ち主の接続ではメンバーの認証を更新できない', !(await ownerConn.refreshProof(proof)));
+      const avatar = '/plus-avatar/user-3';
+      plus.state.avatars = { 'user-3': { type: 'image/png', bytes: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64') } };
+      t.ok('持ち主が取得できる別組織のアバターをメンバーには返さない',
+        (await ownerConn.get(avatar)).status === 200 && (await memConn.get(avatar)).status === 404);
       const channel = await admin.cmd('invoke', { op: 'channels.create', args: { name: 'owner-browser' } });
       const changed = e => e.type === 'channelsChanged' && e.channel?.id === channel.id;
       await until(() => browser.events.some(changed), 10000, '持ち主のブラウザーにチャンネルの作成を配信');
@@ -1891,6 +1897,23 @@ async function runServerIntegration(t) {
         && (own ? !host.by : host.by === 'person'));
       await until(async () => !(await isRunning(approvalSession)), 10000, '回答後の終了');
     }
+
+    // 持ち主が委譲した子にはメンバーの情報がない。親をメンバーが使っている間に子から承認を求める。
+    approvalSession = await newOrgSession();
+    await admin.cmd('sendMessage', { sessionId: approvalSession, messageId: 'msg-delegate-ask',
+      prompt: 'ply:{"name":"pleiad_delegate","arguments":{"kind":"trivial","backend":"fake","task":"ask HOLD_TURN:child-ask"}}' });
+    approvalChild = await until(async () => {
+      const [task] = await admin.cmd('agentTasks', { sessionId: approvalSession });
+      return task?.sessionId && !(await isRunning(approvalSession)) && task.sessionId;
+    }, 10000, '委譲後に親の最初の応答が終了');
+    await memWs.cmd('sendMessage', { sessionId: approvalSession, messageId: 'msg-parent-member', prompt: 'HOLD_TURN:parent-member' });
+    await until(() => isRunning(approvalSession), 10000, 'メンバーが親の会話を実行中');
+    await gates.open('child-ask');
+    const childCard = await until(() => admin.waitingCards.find(c => c.sessionId === approvalChild), 10000, '委譲した子の承認');
+    await memWs.cmd('resolvePermission', { id: childCard.id, allow: true });
+    await until(async () => !(await isRunning(approvalChild)), 10000, 'メンバーの回答で子が終了');
+    t.ok('親の会話を実行中のメンバーが子の承認に回答できる', !admin.waitingCards.some(c => c.id === childCard.id));
+    await gates.open('parent-member');
 
     // ---- 7.2d) B1-3: 組織のワークスペースの bot のターンの AI は、払い手に関係なく PC 全体の書く操作と bot の管理をしない
     // （払い手は料金・使用量のためだけ。メンバーが払うターンも、オーナーが払う・払い手が空のターンも BOT_TURN_NOT_ALLOWED）

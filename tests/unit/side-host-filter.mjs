@@ -879,7 +879,16 @@ export default async function (t) {
             { id: 'private', kind: 'pc', workspaces: [] },
           ];
           const calls = [];
-          const read = async (id, op, args, claim) => { calls.push([id === 'local' ? own : id, op, claim]); return {}; };
+          let online = true;
+          const read = async (id, op, args, claim) => {
+            calls.push([id === 'local' ? own : id, op, claim, args]);
+            if (id === 'studio' && !online) throw new Error('offline');
+            if (id === 'studio' && op === 'statuses.list') return [{ status: '旧名', currentCount: 1 }];
+            if (id !== 'studio' && op === 'statuses.renames') return { renames: [
+              { workspaceId: 'org', from: '旧名', to: '新名', at: '2026-01-01T00:00:00Z' },
+            ] };
+            return {};
+          };
           const host = { ...sidebarHost, ownHostId: () => own, plusHosts: () => rows,
             workspace: () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: rows, localId: own }),
             defaultHost: () => own === 'cloud' ? 'local' : 'cloud',
@@ -896,6 +905,16 @@ export default async function (t) {
               }
               const ids = [...new Set(calls.filter(c => c[1] === op).map(c => c[0]))].sort();
               t.ok(own + ' から ' + op + ' を共有先だけで読む', ids.join() === (shared ? 'cloud,studio' : 'cloud'), ids);
+            }
+            if (shared) {
+              online = false;
+              await sidebar.loadFresh();
+              calls.length = 0;
+              online = true;
+              await sidebar.loadFresh();
+              const repair = calls.find(([id, op]) => id === 'studio' && op === 'statuses.rename');
+              t.ok(own + ' から再接続した共有先へ組織を明示して旧名を修復する',
+                repair?.[2]?.workspaceId === 'org' && repair[3].repair && repair[3].from === '旧名' && repair[3].to === '新名');
             }
           } finally { sidebar.dispose(); }
         }
