@@ -74,9 +74,9 @@ function startRunner({ runner, onExit }) {
 /**
  * 共有の聞き取り。transcribe の順番は部品の中で直列にし、別々の接続が同時に頼んでも推論を重ねない。
  * 言語が変わったときは子を起こし直す（Cohere Transcribe は言語を読み込み時に決める。'auto' は無い）。
- * @param {{ dir: string, model?: typeof STT_MODEL, threads?: number, idleMs?: number, fetch?: typeof fetch, module?: string, runner?: URL|string, log?: Function, now?: () => number }} d
+ * @param {{ dir: string, download?: boolean, model?: typeof STT_MODEL, threads?: number, idleMs?: number, fetch?: typeof fetch, module?: string, runner?: URL|string, log?: Function, now?: () => number }} d
  */
-export function createLocalStt({ dir, model = STT_MODEL, threads = STT_THREADS, idleMs = STT_IDLE_MS, fetch: fetchImpl, module = SHERPA_MODULE, runner = RUNNER, log = () => {}, now = Date.now }) {
+export function createLocalStt({ dir, download = true, model = STT_MODEL, threads = STT_THREADS, idleMs = STT_IDLE_MS, fetch: fetchImpl, module = SHERPA_MODULE, runner = RUNNER, log = () => {}, now = Date.now }) {
   const modelDir = path.join(dir, model.dirName ?? model.id);
   let child = null, preparing = null, failedAt = 0, failure = null, idleTimer = null, tail = Promise.resolve(), closed = false;
 
@@ -102,7 +102,7 @@ export function createLocalStt({ dir, model = STT_MODEL, threads = STT_THREADS, 
       } });
       try {
         await made.call('probe', { module }, { limitMs: LOAD_LIMIT_MS });
-        const files = await ensureModelFiles({ dir: modelDir, files: model.files, fetch: fetchImpl, log, onProgress: ({ percent }) => report?.({ status: 'downloading', percent }) });
+        const files = await ensureModelFiles({ dir: modelDir, download, files: model.files, fetch: fetchImpl, log, onProgress: ({ percent }) => report?.({ status: 'downloading', percent }) });
         const opening = now();
         await made.call('open', { dir: files, language, threads }, { limitMs: LOAD_LIMIT_MS });
         made.language = language;

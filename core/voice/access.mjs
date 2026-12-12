@@ -1,10 +1,7 @@
 import { inputs as callInputs } from '../call/contract.mjs';
 
-// クラウドのモデル提供が決まるまで画面と音声の両方で無効にする。
-const cloudVoiceReady = () => false;
-
 /** 署名を検証したブラウザーの接続と、このホストの起動情報を照合する。 */
-export function cloudChatAllowed(scope, runtime, review, ready = cloudVoiceReady) {
+export function cloudChatAllowed(scope, runtime, review, ready = () => false) {
   return !review && scope?.deviceKind === 'browser' && scope.owner !== false &&
     scope.workspaceKind === 'organization' && scope.hostKind === 'cloud' &&
     ['owner', 'admin', 'member'].includes(scope.workspaceRole) &&

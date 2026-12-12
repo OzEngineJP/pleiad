@@ -33,7 +33,12 @@ async function voiceSocket({ port, token, headers = {}, query = '' }) {
   return { ws, json, audio, closed, send: (o) => ws.send(JSON.stringify(o)), frames(voiced, n) { for (let i = 0; i < n; i++) ws.send(toneFrame(voiced)); } };
 }
 
-async function cloudCalls(t, dataDir) {
+async function cloudCalls(t, dataDir, creditTest = false) {
+  let requests = 0;
+  const plus = {
+    cloud: true, tenantId: 'org', url: new URL('https://plus.invalid'),
+    authorization: async () => ({ key: 'fixture', headers: {} }),
+  };
   let prepared = 0, generated = 0, allowed = true, hold;
   const generate = async () => {
     generated++;
@@ -41,7 +46,12 @@ async function cloudCalls(t, dataDir) {
     return { samples: new Float32Array(4410).fill(0.2), sampleRate: 44100 };
   };
   generate.prepare = async () => { prepared++; };
-  const host = createVoiceHost({ dataDir, env: { PLEIAD_VOICE_MODEL: 'off' }, getPrefs: async () => ({}),
+  const host = createVoiceHost({ dataDir, env: { PLEIAD_VOICE_MODEL: 'off' },
+    cloud: creditTest ? () => plus : null,
+    fetch: async () => {
+      requests++;
+      return Response.json({ error: { code: 'credit_exhausted' } }, { status: 429 });
+    }, getPrefs: async () => ({}),
     uiLang: () => 'ja', t: key => key, resolveThread: async () => null,
     clients: { generate, stt: { begin: ({ onStatus }) => onStatus({ status: 'ready' }) } } });
   const screens = createVoiceScreens();
@@ -53,7 +63,7 @@ async function cloudCalls(t, dataDir) {
   t.ok('同一人物でも別の中継接続の画面は使えない', !screens.get({ ...scope }));
   const server = http.createServer();
   server.on('upgrade', (req, socket, head) => host.upgrade(req, socket, head, {
-    screen, check: async id => cloudChatAllowed(scope, runtime, false, () => true) &&
+    screen, actor: { actorUid: scope.uid }, check: async id => cloudChatAllowed(scope, runtime, false, () => true) &&
       allowed && [null, 'chat', 'new'].includes(id),
   }));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -69,6 +79,22 @@ async function cloudCalls(t, dataDir) {
   };
   const silent = c => !c.audio.length && !c.json.some(m => m.t === 'seg' || m.t === 'turn.end');
   try {
+    if (creditTest) {
+      scope.workspaceRole = 'member';
+      const call = await connect('chat');
+      reply('chat');
+      const notified = await waitFor(() => call.json.some(m => m.t === 'error' && m.code === 'cloud-voice-credit' && !m.fatal));
+      host.onEvent({ type: 'turnEnd', sessionId: 'chat' });
+      reply('chat');
+      host.onEvent({ type: 'turnEnd', sessionId: 'chat' });
+      const finished = await waitFor(() => call.json.filter(m => m.t === 'turn.end').length === 2);
+      t.ok('クラウドは手元の合成器を準備せず、残高不足でこの通話の読み上げだけ止める',
+        call.json[0]?.ttsModel === 'qwen/qwen3-tts-1.7b' && !prepared && !generated && notified &&
+        finished && requests === 1 && call.json.some(m => m.t === 'cancel') && call.ws.readyState === WebSocket.OPEN);
+      call.ws.close();
+      await call.closed;
+      return;
+    }
     for (const role of ['owner', 'admin', 'member']) {
       scope.workspaceRole = role;
       const existing = await connect('chat');
@@ -142,6 +168,7 @@ export default async function (t) {
   const log = () => server.tail(400);
   try {
     await cloudCalls(t, path.join(scratch, 'cloud'));
+    await cloudCalls(t, path.join(scratch, 'credit'), true);
     // ---- ホストが対応していることと、キー
     t.ok('ready: この PC の画面には voice: 1（通話に対応）を伝える', c.ready.voice === 1);
     const s0 = await c.cmd('invoke', { op: 'voice.status' });

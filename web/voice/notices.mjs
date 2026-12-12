@@ -15,6 +15,7 @@
  *   close（×）・start（次の通話を始めた）は、どの知らせでも消える。moved（別の会話へ移った）は終わった理由だけ
  */
 export const STATUS_NOTES = {
+  'cloud-voice-credit': { key: 'cloudVoiceCredit', settings: false, tone: 'state', clears: [] },
   'daily-limit': { key: 'dailyLimit', settings: true, tone: 'state', clears: ['fixed-settings'] },
   'limit-daily': { key: 'dailyLimit', settings: true, tone: 'state', clears: ['fixed-settings'] },
   'limit-call': { key: 'callLimit', settings: true, tone: 'ended', clears: ['moved'] },

@@ -1,3 +1,5 @@
+import { createCloudTts } from '../../core/voice/cloud-tts.mjs';
+import { createPlusModelConnection } from '../../core/plus/model-connection.mjs';
 import { createSpeaker } from '../../core/voice/speaker.mjs';
 import { createTtsClient } from '../../core/voice/tts.mjs';
 import { VoiceHttpError } from '../../core/voice/openrouter.mjs';
@@ -9,7 +11,68 @@ export const title = 'Supertonic 3 の話者・標本化レート・中断・失
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, ms = 3000) { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await sleep(10); } return fn(); }
 
+async function cloudSpeech(t) {
+  const tenantId = '12345678-1234-4123-8123-123456789012';
+  const runtime = { tenantId, cloudHostId: tenantId, generation: 2, token: 'x'.repeat(43) };
+  const tickets = [], requests = [], log = [], chunks = [];
+  const client = { async request(method, path, options) {
+    tickets.push({ method, path, ...options });
+    return { ticket: 'fixture-' + tickets.length, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+  } };
+  const plus = createPlusModelConnection({ apiBase: 'https://plus.invalid', cloud: true, runtime, client });
+  const pcm = (body, type = 'audio/pcm; rate=24000') => new Response(body, { headers: { 'content-type': type } });
+  const rejected = (status, code) => Response.json({ error: { code } }, { status });
+  const run = (fetch, signal, limits) => {
+    const generate = createCloudTts({ connection: () => plus, actor: { actorUid: 'member' }, fetch, ...limits });
+    return createTtsClient({ config: { generate }, log: (...args) => log.push(args) })
+      .synthesize('非公開本文', { signal, onChunk: chunk => chunks.push(chunk) }).catch(e => e);
+  };
+  const audio = await run(async (url, options) => {
+    requests.push({ url, ...options });
+    if (requests.length === 1) return rejected(401, 'ticket_expired');
+    return pcm(new ReadableStream({ start(controller) {
+      controller.enqueue(new Uint8Array(4801));
+      controller.enqueue(Uint8Array.of(20, 0, 30));
+      controller.close();
+    } }));
+  });
+  t.ok('クラウドの券にはホスト・組織・利用者・用途を載せる', tickets.length === 2 && tickets.every(({ method, path, headers, body }) =>
+    method === 'POST' && path === '/v1/cloud-runtime/model-tickets' && headers.authorization === 'Bearer ' + runtime.token &&
+    body.tenantId === tenantId && body.actorUid === 'member' && body.generation === 2 && body.cloudHostId === runtime.cloudHostId &&
+    body.purpose === 'voice' && body.model === 'qwen/qwen3-tts-1.7b'));
+  t.ok('期限切れだけ一度券を取り直して同じ文を送る', requests.length === 2 && requests.every(({ url, method, headers, body }, i) =>
+    url.href === 'https://plus.invalid/v2/proxy/voice/audio/speech' && method === 'POST' &&
+    headers.authorization === 'Bearer fixture-' + (i + 1) && headers['x-pleiad-tenant'] === tenantId &&
+    body === JSON.stringify({ model: 'qwen/qwen3-tts-1.7b', input: '非公開本文', voice: 'ono_anna', response_format: 'pcm' })));
+  t.ok('奇数バイトを持ち越し、先頭の無音を80ミリ秒残す', audio.bytes === 3844 && Buffer.concat(chunks).at(-1) === 30 &&
+    !/fixture-|非公開本文/.test(JSON.stringify(log)));
+  for (const type of ['audio/wav', 'audio/pcm;rate=16000', 'audio/pcm; channels=2', 'application/json']) {
+    const error = await run(() => pcm(Uint8Array.of(0, 20), type));
+    t.ok('再生前に拒否 ' + type, error.kind === 'permanent' && !error.partial);
+  }
+  let attempts = 0;
+  const expired = await run(() => { attempts++; return rejected(401, 'ticket_expired'); });
+  t.ok('期限切れの再試行は一度', expired.status === 401 && attempts === 2);
+  const rate = await run(() => rejected(429, 'rate_limited'));
+  const credit = await run(() => rejected(429, 'credit_exhausted'));
+  t.ok('混雑と残高不足を分ける', rate.rateLimited && !rate.code && credit.code === 'credit_exhausted');
+  for (const mode of ['first', 'idle', 'interrupt']) {
+    const controller = new AbortController();
+    let cancelled = false;
+    const error = await run(() => pcm(new ReadableStream({
+      start(stream) {
+        if (mode !== 'first') stream.enqueue(Uint8Array.of(0, 20));
+        if (mode === 'interrupt') setImmediate(() => controller.abort());
+      },
+      cancel() { cancelled = true; },
+    })), controller.signal, { firstMs: 100, idleMs: 100 });
+    t.ok('停滞・割り込みで通信を中断 ' + mode, cancelled && error.kind === (mode === 'interrupt' ? 'transient' : 'timeout') &&
+      Boolean(error.partial) === (mode !== 'first'));
+  }
+}
+
 export default async function (t) {
+  await cloudSpeech(t);
   const samples = new Float32Array(44100).fill(0.25);
   const log = [], calls = [], chunks = [];
   const generate = async request => {
