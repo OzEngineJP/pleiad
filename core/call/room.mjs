@@ -195,7 +195,7 @@ export function createCallRoomsV2({
         update(r, p, media);
       } else {
         const fresh = !r;
-        r ??= { room, workspaceId, callId: randomUUID(), startedAt: now(), peers: new Map(),
+        r ??= { room, workspaceId, starter: id, callId: randomUUID(), startedAt: now(), peers: new Map(),
           people: new Set(), sharing: null, seq: 0 };
         const view = { id, uid, name: actor.name ?? '', avatarVersion: actor.avatarVersion ?? null, media };
         p = { id, uid, guestRef, session: r, view };
@@ -238,7 +238,9 @@ export function createCallRoomsV2({
     if (!authenticated(actor) || !p || actor.uid !== p.uid || p.session.callId !== callId
         || actor.workspaceId !== p.session.workspaceId || guestRef !== p.guestRef
         || (!guestRef && key(room) !== key(p.session.room))) return null;
-    const valid = () => byConn.get(peer) === p && p.deadline > now() && actor.connected?.() !== false;
+    // クラウドで課金する声は、開始した画面が一人で参加している間だけ。
+    const valid = () => (!actor.dmSession || (actor.connId === peer && p.session.starter === peer && p.session.peers.size === 1))
+      && byConn.get(peer) === p && p.deadline > now() && actor.connected?.() !== false;
     if (!valid()) return null;
     const allowed = guestRef ? guestRoom(actor, guestRef, callId) : await canRead(actor, room);
     if (!allowed || !valid()) return null;

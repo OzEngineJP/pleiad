@@ -1,5 +1,15 @@
 import { inputs as callInputs } from '../call/contract.mjs';
 
+// クラウドの音声は通話の席と別に、bot の現在の DM の閲覧・送信権限を確かめる。
+export async function cloudDmSession({ room }, { channels, bots }) {
+  if (room?.kind !== 'dm') return null;
+  const { channelId } = room;
+  const channel = await channels.get({ channelId });
+  if (channel?.kind !== 'dm' || !channel.botId || channel.archivedAt || channel.deletedAt) return null;
+  const bot = await bots.get({ botId: channel.botId });
+  return bot?.dmChannelId === channelId ? bot.dmSessionId : null;
+}
+
 /** 署名を検証したブラウザーの接続と、このホストの起動情報を照合する。 */
 export function cloudChatAllowed(scope, runtime, review, ready = () => false) {
   return !review && scope?.deviceKind === 'browser' && scope.owner !== false &&

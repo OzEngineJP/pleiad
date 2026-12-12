@@ -210,6 +210,7 @@ scenario('cloud chat streams audio independently and cancels opening on screen d
   await transport.connect();
   const screen = await open(mounts[0]);
   assert.throws(() => transport.openChatVoiceSocket());
+  assert.throws(() => transport.openChatVoiceSocket('call'));
   screen.frame({ ...hostReady, cloudChatVoice: 1 });
   await waitForStatus(transport, 'ready');
   const pending = mounts[0].stream();
@@ -237,8 +238,10 @@ scenario('cloud chat streams audio independently and cancels opening on screen d
   assert.equal((await closed).code, 1006);
   assert.ok(transport.connected);
   const opening = mounts[0].stream();
-  const next = transport.openChatVoiceSocket();
-  const cancel = (await opening).receive('cancel');
+  const next = transport.openChatVoiceSocket('call');
+  const dm = await opening;
+  assert.deepEqual(dm.head, { path: '/voice-ws?mode=call' });
+  const cancel = dm.receive('cancel');
   mounts[0].report({ state: 'disconnected' });
   await cancel;
   assert.equal(next.readyState, WebSocket.CLOSED);
