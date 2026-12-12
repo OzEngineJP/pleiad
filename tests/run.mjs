@@ -21,6 +21,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { main } from "./lib/runner.mjs";
 import { installRestartFromEnv } from "./lib/restart.mjs";
+import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 
 const TESTS = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(TESTS, "..");
@@ -36,6 +38,13 @@ const code = await main({
   // 時間の重みは OS ごと（CI の実測の中央値）。Windows 以外（macOS の手元も）は linux の表を使う
   weightsFile: path.join(TESTS, `suite-weights.${process.platform === "win32" ? "win32" : "linux"}.json`),
   testEnv,
+  // suite を読み込む前に生成物を用意する（--list・--help では runner が実行前に返るので、ここは呼ばれない）
+  beforeRun() {
+    if (!existsSync(path.join(ROOT, "web/generated/react.mjs"))) {
+      execFileSync(process.execPath, [path.join(ROOT, "node_modules/vite/bin/vite.js"), "build", "--logLevel", "warn"],
+        { cwd: ROOT, stdio: "inherit", windowsHide: true });
+    }
+  },
 });
 await testEnv.cleanupTestData();
 process.exit(code);

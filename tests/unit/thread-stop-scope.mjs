@@ -83,16 +83,25 @@ export default async function(t) {
     const requests = [];
     host.invokeOn = async (id, op) => {
       requests.push([id, op]);
-      return { threads: op === 'channels.read' ? [{ threadId: 'P', liveSince: { owl: 456 } }] : rows };
+      return { threads: op === 'channels.read' ? [{ threadId: 'P', liveSince: { owl: 222 } }] : rows };
     };
     t.ok('ほかのホストの索引が無い間は件数を出さない', options.liveChildren() === 0);
-    const mark = await options.readStopMark();
-    t.ok('表示先から読み直した開始時刻と派生先を使う', mark.owl === 456 && options.liveChildren() === 2
+    let stop;
+    host.invoke = async (op, args) => {
+      if (op === 'channels.stopThread') stop = args;
+      return { stale: true, state: 'idle' };
+    };
+    const abort = view.el.querySelector('.abort');
+    t.ok('実行中は中断できる', !abort.hidden && !abort.disabled);
+    abort.click();
+    t.ok('確認するまで中断しない', !stop);
+    document.querySelector('.abort-confirm button[type="submit"]').click();
+    await new Promise(resolve => setImmediate(resolve));
+    t.ok('表示先から読み直した開始時刻と派生先を使う', stop?.turns?.owl === 222 && options.liveChildren() === 2
       && requests.length === 2 && requests.every(([id]) => id === 'remote'));
-    host.invoke = async () => ({ stale: true });
-    await options.onStop(mark);
     t.ok('既に終わった応答を止めたときは通知する', view.el.textContent.includes(ui.interrupt.confirm.ended));
-  }, { thread: { sessions: { owl: 's-p-owl' } }, services: { background, viewHostId: () => 'remote' } });
+  }, { thread: { sessions: { owl: 's-p-owl' }, state: 'working', liveSince: { owl: 123 } },
+    services: { background, viewHostId: () => 'remote' } });
 
   // 読み直し（web/channels/stop-read.mjs）。印は開いたときの画面の状態ではなく、そのホストの今のスレッドから
   const calls = [];
