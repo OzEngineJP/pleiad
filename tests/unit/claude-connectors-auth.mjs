@@ -11,6 +11,8 @@
 //   9. 作業場所のキー（CLI 2.1.322 の作り方: worktree は本体・Windows は / ・ドライブ文字はそのまま）
 //  10. 設定の反映の書き方（足す物が無ければ書かない・壊れた反映先で止める・直前の別の書き込みを残す・付け替えの一時的な失敗の繰り返し・状態が同じなら読まない）
 //  11. 共有の settings.json の別の認証（env・apiKeyHelper・読めない・壊れている）で止める
+import { mock } from 'node:test';
+import net from 'node:net';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -144,6 +146,19 @@ export default async function (t) {
       const reset = () => { for (const k of Object.keys(calls)) calls[k] = 0; projectArgs.length = 0; versions = { cli: VERIFIED_VERSIONS[0].cli, sdk: VERIFIED_VERSIONS[0].sdk }; projectThrows = false; login = 'present'; usageLogin = true; };
       const account = { id: ACCOUNT_ID, name: 'fake-account' };
 
+      reset();
+      const credentials = path.join(dir, '.credentials.json');
+      const initial = JSON.stringify({ claudeAiOauth: { expiresAt: 1, refreshToken: 'fixture' } });
+      await fs.writeFile(credentials, initial);
+      const block = () => { throw new Error('unexpected network or renewal'); };
+      const guards = [mock.method(globalThis, 'fetch', block), mock.method(net.Socket.prototype, 'connect', block),
+        mock.method(globalThis, 'setInterval', block)];
+      try {
+        const enabled = (await make({ home: path.join(tmp, 'auth-home-1') })(account, { enabled: true })).account;
+        if (canLink) await enabled.ownDir.prepare({ cwd: work });
+        t.ok('期限切れでも更新通信や定期処理を開始せず、資格情報を上書きしない',
+          guards.every(g => g.mock.callCount() === 0) && await fs.readFile(credentials, 'utf8') === initial);
+      } finally { for (const g of guards) g.mock.restore(); }
       reset();
       const resolved = (await make()(account)).account;
       t.ok('認証: 成功 — 全アカウントが専用フォルダ（ownDir・識別子 own-dir）。コネクターがオフなら connectors は置かない',
@@ -432,12 +447,6 @@ export default async function (t) {
       const offAccount = await offW.resolve(ACCOUNT_ID);
       t.ok('配線: オフも同じ認証側を通る（専用フォルダの ownDir あり・connectors なし・トークンなし）',
         resolves.length === 1 && offAccount.ownDir?.identity === OWN_DIR && offAccount.ownDir.enabled === false && !offAccount.connectors && offAccount.token === undefined);
-      const authSrc = await fs.readFile(path.join(REPO, 'core/claude-connectors-auth.mjs'), 'utf8');
-      const code = authSrc.replace(/^\s*\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
-      t.ok('認証側はトークンを渡さない・更新しない・ネットワークを使わない・期限の時計（タイマー・再起動）を持たない',
-        !/refreshToken|accessToken|expiresAt|scheduleExpiry|onExpiryReached/.test(code)
-        && !/\bfetch\(|oauth\/token|createConnection|node:net|node:http/.test(code)
-        && !/CLAUDE_CODE_OAUTH_TOKEN\s*:/.test(code) && !/setInterval/.test(code), '');
     }
 
     // ---------------------------------------------------------------- 7. 設定 › 外部 MCP のコネクターの一覧（connectorListProbe・probeClaudeConnectors）

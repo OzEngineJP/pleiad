@@ -6,13 +6,14 @@
 //   - 同じ種類の裏の作業は 1 本ずつ: 状態の取り直し（fresh でない 5 つ → 1 本、fresh の 5 つ → 2 本）・撮影（5 つ → add 2 本）・変更の数え（5 つ → 撮影 1 本）
 //   - 残っている隠し ref の片付け: リポジトリごとに 1 回・読めなかったらあけてやり直し（本物の git で消す所は git-info・server-git が見る）。
 //     数百本ずつ・長い上限・時間切れは休み（REST）に数えない・途中までなら残りから続く（数千本を 1 回の読みの上限に入れない）
-//   - ターンごとの撮影をやめた: 撮影の口・環境変数・表示の値がコードに残っていない
+//   - ターンごとの撮影をやめた: 撮影の操作を提供しない
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as git from '../../core/git-info.mjs';
 import { createGitActivity } from '../../core/git-activity.mjs';
+import { registry } from '../../core/ops/index.mjs';
 
 export const name = 'git-background-guard';
 export const title = 'git の裏の作業の見張り: 止まらない git は BUSY・続く時間切れは REST・同じ種類は 1 本・隠し ref の片付けは 1 回・撮影の口は無い（偽の git）';
@@ -21,16 +22,6 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
 const FAKE = path.join(ROOT, 'tests', 'lib', 'fake-git.mjs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-function sourceFiles(dir, out = []) {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === 'node_modules' || entry.name === '.git') continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) sourceFiles(full, out);
-    else if (/\.(mjs|cjs|js|json|css|html|md)$/.test(entry.name) || entry.name === 'Dockerfile') out.push(full);
-  }
-  return out;
-}
 
 export default async function (t) {
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'ply-bg-guard-'));
@@ -60,19 +51,11 @@ export default async function (t) {
       const activity = createGitActivity();
       const keys = Object.keys(activity).sort().join();
       t.ok('createGitActivity は撮影・撮影の要約の口を持たない（begin・attach・finish・summary が無い）', keys === 'changeCount,changes,commit,commits,diff,invalidate,status', keys);
-      const tokens = ['PLEIAD_GIT_SNAPSHOTS', 'GIT_BEGIN_WAIT_MS', 'gitSetup', 'gitLate', 'sessionBase', 'SESSION_RANGES', 'hasSession', 'paintDelegateGit', 'renderDelegateGit', 'gitSummary', 'pruneTurnRefs'];
-      const hits = [];
-      for (const dir of ['core', 'web', 'scripts', 'deploy']) {
-        const base = path.join(ROOT, dir);
-        if (!fs.existsSync(base)) continue;
-        for (const file of sourceFiles(base)) {
-          const text = fs.readFileSync(file, 'utf8');
-          for (const token of tokens) if (text.includes(token)) hits.push(`${path.relative(ROOT, file)}:${token}`);
-        }
+      for (const key of ['snapshotTurn', 'beginTurn', 'finishTurn', 'turnRefs', 'forgetSession', 'pruneTurnRefs']) {
+        t.ok('git-info は ' + key + ' を公開しない', !(key in git));
+        const r = await registry.invoke({ by: 'human', via: 'ui' }, 'git.' + key, {});
+        t.ok('git.' + key + ' を受け付けない', !r.ok && r.code === 'NOT_FOUND');
       }
-      t.ok('コード・画面・スクリプトに、撮影の環境変数・待つ上限・表示の値・「この会話の間」の部品・委譲の変更の行が残っていない', hits.length === 0, hits.join(' '));
-      const gitInfo = fs.readFileSync(path.join(ROOT, 'core', 'git-info.mjs'), 'utf8');
-      t.ok('git-info は ターンごとの撮影の関数（snapshotTurn・turnRefs 系）を持たない', !/export (async )?function (snapshotTurn|beginTurn|finishTurn|turnRefs|forgetSession|pruneTurnRefs)\b/.test(gitInfo));
     }
 
     // ---- 止めても終われない git: 上限で戻る → BUSY → 終われば自動で戻る

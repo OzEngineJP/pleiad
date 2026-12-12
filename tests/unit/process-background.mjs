@@ -4,6 +4,8 @@
 //   - 子は終わったが出力のパイプを握ったプロセスが残るときも、待たずに締める（leftover）
 //   - 入力（input）を読まずに終わる子へ大きな入力を書いて EPIPE になっても、未処理の例外にしない
 //   - 木ごと止める taskkill は非同期（spawnSync は runSync だけ）
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -106,13 +108,29 @@ export default async function (t) {
       } finally { process.off('uncaughtException', onCrash); }
     }
 
-    // ---- taskkill は非同期（spawnSync はイベントループを止める。runSync だけが持つ）
-    {
-      const source = fs.readFileSync(new URL('../../core/process.mjs', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-      const start = source.indexOf('export function runSync');
-      const end = source.indexOf('\n}\n', start);
-      const outside = source.slice(0, start) + source.slice(end);
-      t.ok('core/process.mjs の spawnSync は runSync の中だけ（run の止める操作は非同期の spawn）', start > 0 && end > start && !/spawnSync\(/.test(outside) && /spawn\(systemTool\('taskkill'\)/.test(source));
+    // taskkill の完了を遅らせ、その間にイベントループが進むかを見る。
+    if (process.platform === 'win32') {
+      const { spawn } = childProcess;
+      const workers = process.env.PLEIAD_SPAWN_WORKERS;
+      process.env.PLEIAD_SPAWN_WORKERS = '0';
+      let progressed = false;
+      childProcess.spawn = (file, args, options) => {
+        if (!/taskkill(\.exe)?$/i.test(file)) return spawn(file, args, options);
+        const killer = spawn(process.execPath, ['-e', 'setTimeout(() => process.kill(+process.argv[1]), 250)', args[1]], options);
+        setImmediate(() => { progressed = killer.exitCode === null; });
+        return killer;
+      };
+      syncBuiltinESMExports();
+      try {
+        const result = await run(process.execPath, HANG, { timeoutMs: 200, killTree: true, killDeadlineMs: 5000,
+          onLeftover: ({ pid }) => stray.push(pid) });
+        t.ok('Windows の終了処理中も別の処理が進む', progressed && result.timedOut && !result.stuck);
+      } finally {
+        childProcess.spawn = spawn;
+        syncBuiltinESMExports();
+        if (workers === undefined) delete process.env.PLEIAD_SPAWN_WORKERS;
+        else process.env.PLEIAD_SPAWN_WORKERS = workers;
+      }
     }
   } finally {
     for (const pid of stray) { try { process.kill(pid); } catch { /* 既に終わっている */ } }
