@@ -506,6 +506,9 @@
       "failed": "Couldn’t join the call",
       "removed": "You left the channel, so the call ended"
     },
+    "notice": {
+      "cameraUpdate": "This phone’s Pleiad app is too old to use the camera in calls. Update Pleiad from the store (you can keep talking and watching others meanwhile)"
+    },
     "voice": {
       "failed": "Couldn't start transcription. Voices still reach the call",
       "limit": {
