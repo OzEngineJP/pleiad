@@ -1,4 +1,5 @@
-import { sendActorProof } from '../../web/remote/actor-proof-refresh.mjs';
+import { ACTOR_PROOF_PATH, sendActorProof } from '../../web/remote/actor-proof-refresh.mjs';
+import { RESET_CODE } from '../../core/remote/frames.mjs';
 // 共有ホストの受け入れと、外されたときの受け口（U-1-9。core/remote/shared-host.mjs・docs/specs/remote-relay.md「共有ホスト」）。
 // 1) 受け入れ: 実物の中継と偽の Plus の券で、メンバー（ホストのアカウントと別の uid）の端末が入る・入れない場合を確かめる
 // 2) 同意: 同意の無い PC（plus-link・plus/hosts の既定）は capabilities を送らず・メンバーを断る。同意した PC とクラウド（server の sharedHostOn）は登録（PUT /v1/hosts）と host の券に capabilities.sharedHost が毎回載り・メンバーが入る。同意を外すと次の券から載せず・断る。共有先（workspaces）の差分が外された通知になる
@@ -1339,7 +1340,7 @@ export default async function (t) {
 }
 
 /** メンバーのブラウザーとして中継へ Noise IK で入り、承認後にそのまま HTTP と /ws を開く試験クライアント */
-async function connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair, ticket }) {
+async function connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair, ticket, approve }) {
   const ws = new WebSocket(relayWsUrl(relayUrl, '/v1/device'), {
     headers: { 'x-pleiad-host': hostId, 'x-pleiad-ticket': ticket.relay },
     perMessageDeflate: false, maxPayload: 70_000,
@@ -1370,8 +1371,13 @@ async function connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair
   ws.send(hs.writeMessage(Buffer.from(JSON.stringify({ proto: 1, name: 'Plus Browser', platform: 'browser', app: 'test', plus: { ticket: ticket.admission, origin: ORIGIN } }))));
   hs.readMessage(await nextRaw());
   const transport = hs.split();
-  ws.send(transport.encrypt(Buffer.from(JSON.stringify({ type: 'admit' }))));
-  const admitMsg = JSON.parse(transport.decrypt(await nextRaw()).toString('utf8'));
+  ws.send(transport.encrypt(Buffer.from(JSON.stringify({ type: approve ? 'pair' : 'admit' }))));
+  const receive = async () => JSON.parse(transport.decrypt(await nextRaw()).toString('utf8'));
+  let admitMsg = await receive();
+  if (admitMsg?.type === 'waiting' && approve) {
+    await approve();
+    admitMsg = await receive();
+  }
   if (admitMsg?.type !== 'approved') { ws.close(); throw new Error(`member admit failed: ${JSON.stringify(admitMsg)}`); }
   const ch = new Channel({ role: 'device', transport, send: b => ws.send(b), hello: { app: 'test', shell: 'browser' }, bufferedAmount: () => ws.bufferedAmount });
   const hello = new Promise((res, rej) => {
@@ -1499,6 +1505,7 @@ async function runServerIntegration(t) {
       entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
       env: {
         PLEIAD_BACKENDS: 'fake',
+        PLEIAD_FAKE_ASK_LATER_MS: '300',
         PLEIAD_FAKE_SLOW_STEER: '1',
         PLEIAD_PLUS_API: plus.url,
         PLEIAD_SHARED_RECHECK_MS: '80',
@@ -1532,7 +1539,8 @@ async function runServerIntegration(t) {
     const makeMemberTicket = async (keyPair, tenantId = TENANT, uid = MEMBER) => {
       const base = await issueTicket({ request: (m, p, b) => plusClient.request(m, p, { body: b }), purpose: 'device', keyPair, hostId });
       const p = JSON.parse(Buffer.from(base.admission.split('.')[1], 'base64url').toString('utf8'));
-      const admission = plus.signTicket({ ...p, jti: b64url(crypto.randomBytes(16)), uid, deviceKind: 'browser', origin: ORIGIN, tenantId, workspaceKind: 'organization', exp: p.iat + 60 });
+      const workspaceKind = uid === UID ? 'personal' : 'organization';
+      const admission = plus.signTicket({ ...p, jti: b64url(crypto.randomBytes(16)), uid, deviceKind: 'browser', origin: ORIGIN, tenantId, workspaceKind, exp: p.iat + 60 });
       return { relay: base.relay, admission };
     };
 
@@ -1553,6 +1561,7 @@ async function runServerIntegration(t) {
       [memWs, otherWs].every(client => client.ready.browserAccess === 'conversation'));
     const proof = plus.actorProof({ uid: MEMBER, tenantId: TENANT, hostId });
     t.ok('接続中の認証更新は同じ組織の本人に限る', await memConn.refreshProof(proof) && !(await otherConn.refreshProof(proof)));
+    t.ok('認証更新の GET は転送せず拒否する', (await memConn.get(ACTOR_PROOF_PATH)).reset === RESET_CODE.FORBIDDEN);
 
     const newOrgSession = async (wsClient = memWs) => (await wsClient.cmd('newSession', { backend: 'fake', cwd: scratch })).sessionId;
     const sPersonal = (await admin.cmd('newSession', { backend: 'fake', cwd: scratch })).sessionId;
@@ -1654,6 +1663,55 @@ async function runServerIntegration(t) {
           await refuses(peer.cmd(command, { ...args, workspaceId: 42 })) === 'WORKSPACE_MISMATCH');
       }
     } finally { peer.close(); }
+    const ownerKey = generateKeyPair();
+    const from = admin.mark();
+    const ownerConn = await connectBrowserViaRelay({
+      relayUrl, hostId, hostPublicKey, keyPair: ownerKey, ticket: await makeMemberTicket(ownerKey, OTHER_TENANT, UID),
+      approve: async () => {
+        const event = await admin.waitFor(e => e.type === 'remotePairing' && e.phase === 'request', { from, ms: 10000 });
+        await admin.cmd('remotePairingApprove', { id: event.request.id });
+      },
+    });
+    try {
+      // どの画面も個人の承認を受け取れない間に、承認待ちにする。
+      const { sessionId } = await admin.cmd('newSession', { backend: 'fake', cwd: scratch });
+      const beforeWait = memWs.events.length;
+      await admin.cmd('sendMessage', { sessionId, messageId: 'msg-wait-owner', prompt: 'ask-later' });
+      admin.close();
+      await until(() => memWs.events.slice(beforeWait).some(e => e.type === 'notificationsChanged'),
+        10000, '承認待ちの通知件数の更新');
+      const browser = await ownerConn.openAppWs();
+      const card = await until(() => browser.events.find(e => e.type === 'permission' && e.sessionId === sessionId),
+        10000, '個人のブラウザーに未通知の承認を届ける');
+      t.ok('接続時の個人の承認は会話専用のメンバーに届かない',
+        card.notifyReply && [memWs, otherWs].every(client => !client.events.some(e => e.id === card.id)));
+      await browser.cmd('resolvePermission', { id: card.id, allow: false });
+      admin = await openWs({ port: server.port, token: server.token, autoAllow: true });
+      t.ok('持ち主の個人ブラウザーにはリモートの権限を返す', browser.ready.browserAccess === 'remote');
+      t.ok('持ち主の接続ではメンバーの認証を更新できない', !(await ownerConn.refreshProof(proof)));
+      const channel = await admin.cmd('invoke', { op: 'channels.create', args: { name: 'owner-browser' } });
+      const changed = e => e.type === 'channelsChanged' && e.channel?.id === channel.id;
+      await until(() => browser.events.some(changed), 10000, '持ち主のブラウザーにチャンネルの作成を配信');
+      await memWs.cmd('invoke', { op: 'notifications.count', args: {} });
+      t.ok('個人のチャンネル作成は持ち主のブラウザーだけに届く',
+        browser.events.some(changed) && !memWs.events.some(changed) && !otherWs.events.some(changed));
+      const status = '個人ブラウザー限定';
+      await browser.cmd('createStatus', { status });
+      await browser.cmd('setStatusIcon', { status, icon: 'P', workspaceId: null });
+      await browser.cmd('renameStatus', { from: status, to: '変更後', workspaceId: null });
+      const personal = await browser.cmd('listStatuses', {});
+      t.ok('ブラウザーで作成・変更した状態は個人だけに残る',
+        personal.some(row => row.status === '変更後' && row.icon === 'P')
+        && !(await admin.cmd('listStatuses', { workspaceId: TENANT })).some(row => row.status === '変更後'));
+      for (const command of ['createStatus', 'invoke']) {
+        const args = command === 'invoke' ? { op: 'statuses.create', args: { status } } : { status };
+        const code = await refuses(browser.cmd(command, { ...args, workspaceId: TENANT }));
+        t.ok(command + ' は個人接続から組織への書き込みを理由付きで拒む', code === 'WORKSPACE_MISMATCH', code);
+      }
+      for (const workspaceId of [null, TENANT]) {
+        t.ok('拒否した状態はどちらにも残らない', !(await admin.cmd('listStatuses', { workspaceId })).some(row => row.status === status));
+      }
+    } finally { ownerConn.close(); }
     const policyView = await admin.cmd('sharedHostPolicy');
     t.ok('統合 B1-8: 設定 › 共有 の中身（同意・ワークスペースごとの登録）をオーナーの画面が読める（スイッチの有無 declared は返さない）',
       !('declared' in (policyView ?? {})) && policyView?.cloud === false && policyView?.consented === true && policyView.workspaces.some(w => w.id === TENANT && w.folders.length === 1),
@@ -1666,6 +1724,14 @@ async function runServerIntegration(t) {
     // ---- 7.2) B2: actorUid の付与と偽装不可
     const isRunning = async id => Boolean((await admin.cmd('loadSession', { sessionId: id, live: true })).stream);
     const interruptedReason = async id => (await admin.cmd('loadSession', { sessionId: id })).interrupted?.reason ?? null;
+    {
+      const { sessionId } = await admin.cmd('newSession', { backend: 'fake', cwd: scratch });
+      await admin.cmd('sendMessage', { sessionId, messageId: 'msg-abort-user', prompt: 'slow' });
+      await until(() => isRunning(sessionId), 10000, '中断するターンの開始');
+      await admin.cmd('abort', { sessionId, reason: 'hostRemoved' });
+      const reason = await until(() => interruptedReason(sessionId), 10000, '画面からの中断理由');
+      t.ok('画面から共有解除の理由を指定しても利用者の中断として残る', reason === 'user', reason);
+    }
     const memAccepted = await memWs.cmd('sendMessage', {
       sessionId: sOrg, messageId: 'msg-spoof-mem1', prompt: 'echo:ok',
       actorUid: 'spoofed-owner', actorWorkspace: OTHER_TENANT,

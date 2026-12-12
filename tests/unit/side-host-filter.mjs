@@ -823,6 +823,52 @@ export default async function (t) {
     const hostButton = find(secCh, (n) => n.classList.contains('cs-new-host'));
     t.ok('チャンネル作成のホスト選択でも、local は固定の「この PC」でなく名前で出す', hostButton?.textContent === 'Cloud box', hostButton?.textContent);
     chSide.dispose();
+    // 一覧の取得中にワークスペースが決まったら、完了後に状態を読み直す。
+    {
+      let state = { status: 'loading' }, notify;
+      const stop = watchCurrentWorkspace({ getState: () => state, subscribe(fn) { notify = fn; return () => {}; } });
+      const calls = [];
+      const pending = Promise.withResolvers();
+      let online = true;
+      const invokeOn = async (id, op, args, claim) => {
+        calls.push({ id, op, args, claim });
+        if (id === 'studio' && op === 'channels.list') {
+          if (!online) throw new Error('offline');
+          await pending.promise;
+        }
+        if (id === 'studio' && op === 'statuses.list') return [{ status: '旧名', currentCount: 1 }];
+        if (id === 'local' && op === 'statuses.renames') return { renames: [{ from: '旧名', to: '新名', at: '2026-01-01T00:00:00Z' }] };
+        return {};
+      };
+      const sidebar = createChannelsSidebar({ ...sidebarHost, invokeOn }, () => ({ tab: 'channels', setDot() {} }));
+      const remote = () => calls.filter(c => c.id === 'studio' && c.op.startsWith('statuses.'));
+      try {
+        const loading = sidebar.load();
+        await new Promise(resolve => setImmediate(resolve));
+        t.ok('準備中は接続先にチャンネルだけを問い合わせ、状態の読み書きを待つ',
+          calls.some(c => c.id === 'studio' && c.op === 'channels.list') && !remote().length);
+        state = { status: 'ready', current: null };
+        notify();
+        pending.resolve();
+        await loading;
+        await new Promise(resolve => setImmediate(resolve));
+        t.ok('準備完了後に個人の状態と改名履歴を自動で読み直す',
+          remote().map(c => c.op).join() === 'statuses.list,statuses.renames'
+          && remote().every(c => c.claim?.workspaceId === null), JSON.stringify(remote()));
+        online = false;
+        await sidebar.loadFresh();
+        online = true;
+        await sidebar.loadFresh();
+        const repair = remote().find(c => c.op === 'statuses.rename');
+        t.ok('復帰したホストに個人の範囲を明示して旧名を修復する',
+          repair?.claim?.workspaceId === null && repair.args.repair && repair.args.from === '旧名' && repair.args.to === '新名',
+          JSON.stringify(remote()));
+      } finally {
+        pending.resolve();
+        sidebar.dispose();
+        stop();
+      }
+    }
     const unwatch = watchCurrentWorkspace({ getState: () => ({ status: 'ready', current: 'org' }) });
     try {
       for (const own of ['private', 'cloud']) {

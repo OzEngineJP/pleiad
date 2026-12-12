@@ -189,6 +189,26 @@ export default async function (t) {
     t.ok('ready の前に書いた後で別の窓がワークスペースを切り替えても、fanout は手元に書いた A へ送る',
       lastOf('createStatus', 'peer')?.workspaceId === 'tenant-a', JSON.stringify(calls));
 
+    // 先の操作の応答が遅く、後の操作だけ先に保存先が分かった場合。
+    loadingState.status = 'loading';
+    fire();
+    calls.length = 0;
+    const first = Promise.withResolvers();
+    queuedResults.push(first.promise, { workspaceId: 'tenant-b' });
+    const writing = actions.createStatus('先');
+    await actions.createStatus('後');
+    loadingState.status = 'ready';
+    fire();
+    await tick();
+    t.ok('準備が整っても先の保存先が未確定なら後の変更を追い越させない',
+      !calls.some(call => call.args.hostId));
+    first.resolve({ workspaceId: 'tenant-a' });
+    await writing;
+    await tick();
+    const sent = calls.filter(call => call.args.hostId === 'peer');
+    t.ok('応答が逆順でも変更ごとの保存先を保ち、操作順に送信する',
+      same(sent.map(({ args }) => [args.status, args.workspaceId]), [['先', 'tenant-a'], ['後', 'tenant-b']]));
+
     // 待たせている間に 2 件書く。1 件目は手元の書き込みが拒否され、2 件目は成功して workspaceId を返す
     loadingState.status = 'loading';
     fire();

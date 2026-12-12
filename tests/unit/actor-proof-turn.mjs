@@ -200,10 +200,10 @@ export default async function (t) {
   let server, client;
   try {
     server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake' },
-      entry: path.join(ROOT, 'tests/lib/group-4/actor-proof-server.mjs') });
+      entry: path.join(ROOT, 'tests/lib/actor-proof-server.mjs') });
     client = await openWs({ port: server.port, token: server.token });
     const { sessionId } = await client.cmd('newSession', { backend: 'fake', cwd: dataDir });
-    const result = await client.runTurn({ sessionId, prompt: 'hello' }, { ms: 15000 });
+    const result = await client.runTurn({ sessionId, prompt: 'hello', actorUid: 'spoof', actorProofRef: REF }, { ms: 15000 });
     const reason = result.events.find(e => e.type === 'turnResult' && e.sessionId === sessionId)?.error;
     const messages = ['ja', 'en'].map(lang => JSON.parse(read(`web/locales/${lang}/server.json`)).turn.actorProofStoppedUnnamed);
     t.ok('認証切れでターンを停止し、再接続の案内を会話に返す', result.outcome === 'error' && messages.includes(reason), reason);
