@@ -1,12 +1,13 @@
 // 作業のダイアログ（モーダル）の子の会話の履歴の読み方を、主の会話の画面にそろえる（-6 の追補）。
 //   1. 差分の読み直し: syncModalChildHistory は今持っている窓の続きだけを頼む（from・check）。つないだ結果が画面に描かれる
 //   2. 大きい返事の圧縮（bulk）: 読み込みを頼む前に取り置きを始めてあるので、返事が出来事より遅れても streamSeq で順に流し直せる（重複も欠けも無い）
-//   3. 画面外の行を省く: style.css の content-visibility は、モーダルの子の実例の筋（.live-child）にも効く。読むだけの筋（readonlyThread）には付けない
-//   4. 目次: モーダルの目次も、開くと窓の手前を全部読む（onOpen）。閉じた実例は読み足さず、つながらないときは窓を読み直す
-// 作業詳細の公開口から読み直し、履歴の面の読み足しは vm で確かめる。
-import vm from "node:vm";
-import fs from "node:fs";
-import { readWeb, cutFunction, readHistoryPane, readClient } from "../lib/cut-source.mjs";
+//   3. 末尾の近くから高さを確定し、目次を開いたら手前の発言を読み足す。
+import { createReadonlyHistory } from "../../web/conversation-presentation.mjs";
+import { conversationView } from "../lib/conversation-page.mjs";
+import { withReactHistory } from "../lib/history-react.mjs";
+import { createThreadNav } from "../../web/thread-nav.mjs";
+import { createConversationToc } from "../../web/conversation-toc.mjs";
+import { serveOlder } from "../../web/history-sync.mjs";
 import { serveFrom, WINDOW_MESSAGES } from "../../web/history-sync.mjs";
 import { createClientWorkDetail } from "../../web/work-detail.mjs";
 import { createSessionLoads } from "../../web/session-stream.mjs";
@@ -23,8 +24,6 @@ const clone = x => JSON.parse(JSON.stringify(x));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export default async function (t) {
-  const client = readClient();
-  const detail = readWeb("work-detail.mjs");
 
   /**
    * 子の実例の身代わり。server は子の会話の保存された履歴（先頭からの全量）。
@@ -199,73 +198,114 @@ export default async function (t) {
     t.ok("閉じたあとに届いた返事は描かない（adopt も paint もしない）", !r.order.includes("adopt") && !r.order.includes("paint"));
   }
 
-  // ---------------------------------------------------------------- 配線（ソースの形）
-  const clientCut = (name) => cutFunction(client, name, { withAsync: true });
-  t.ok("配線: syncModalChildHistory は主の syncHistory の呼び出し側（hooks.syncHistory）と select(reload) の両方から呼ばれる",
-    /syncHistory: \(\) => \{ void syncModalChildHistory\(view\); \}/.test(detail) && /select: \(_id, opts\) => \(opts\?\.reload \? syncModalChildHistory\(view, \{ force: true \}\) : undefined\)/.test(detail));
-  const openSource = cutFunction(detail, "openLiveChild", { withAsync: true });
-  t.ok("配線: 子の実例を開く読み込み（openLiveChild）も bulk（主の openConversation と同じ）", /loadHistory\(\{ sessionId: id, live: true \}, null, \{ window: true, bulk: true \}\)/.test(openSource));
-  t.ok("配線: 取り置き（begin）は openLiveChild でも読み込みより前", openSource.indexOf("view.loads.begin(id)") > 0 && openSource.indexOf("view.loads.begin(id)") < openSource.indexOf("loadHistory("));
-  t.ok("配線: 既存の bulk の配線は変えない（syncHistory 本体・全量の読み込みに bulk は付かない）", !/bulk/.test(clientCut("syncHistory")));
-
-  // ---------------------------------------------------------------- 3. 画面外の行を省く
-  const css = fs.readFileSync(new URL("../../web/style.css", import.meta.url), "utf8").replaceAll("\r\n", "\n");
-  const rule = /(^|\n)([^\n{]*\.mw:not\(\.activity\):not\(\.height-ready\)[^\n{]*)\{([^}]*)\}/.exec(css);
-  t.ok("style.css: 実寸が確定していない行の content-visibility:auto の規則がある", Boolean(rule) && /content-visibility:\s*auto/.test(rule[3]) && /contain-intrinsic-size:\s*auto 160px/.test(rule[3]));
-  t.ok("style.css: 主の #thread と、モーダルの子の実例の筋（.thread.live-child）に効く", Boolean(rule) && /#thread/.test(rule[2]) && /\.thread\.live-child/.test(rule[2]), rule?.[2]);
-  t.ok("style.css: 読むだけの筋（.bg-thread 単独）には効かない（実寸を確定する担当が無く、仮の高さのまま残るため）", Boolean(rule) && !/\.bg-thread/.test(rule[2]));
-  t.ok("配線: 実例の筋に live-child を付ける（openLiveChild）。読むだけの筋（readonlyThread）には付けない",
-    /el\('div', 'thread bg-thread live-child'\)/.test(openSource) && !/live-child/.test(cutFunction(client, "readonlyThread")));
-  const heights = readWeb("history-heights.mjs");
-  t.ok("history-heights.mjs: 実寸の確定は筋の中の行（:scope > .mw）を数える（主と実例で同じ部品）", /UNSETTLED = ":scope > \.mw:not\(\.activity\):not\(\.height-ready\)"/.test(heights) && /live-child/.test(heights));
-  const pane = readHistoryPane();
-  t.ok("配線: 履歴の面（createHistoryPane）は主にも子にも 1 つずつあり、表示のたびに実寸の確定を始める（finish → prepareHistoryHeights）",
-    /historyPane\.prepareHistoryHeights\(\)/.test(readWeb("conversation-view.mjs")) && /createHeightSettler\(/.test(pane));
-
-  // ---------------------------------------------------------------- 4. 目次
-  const tocDecl = cutFunction(detail, "mountChildNavigation");
-  t.ok("配線: モーダルの目次も、開いたら窓の手前を全部読む（主の toc の onOpen: loadAllOlder と同じ）", /onOpen: \(\) => dependencies\.modalChild\?\.view\.historyPane\.loadAllOlder\(\)/.test(tocDecl));
-  const mainTocDecl = /const toc = createConversationToc\(\{[\s\S]*?\}\);\n/.exec(readWeb("history/navigation.mjs"))?.[0] ?? "";
-  t.ok("配線: 主の目次も、開いたら窓の手前を全部読む", /\bonOpen: loadAllOlder\b/.test(mainTocDecl));
-
-  // 履歴の面の loadOlder / loadAllOlder（vm）: 閉じた実例は読み足さない・つながらないときは窓を読み直す
-  const olderSource = `${cutFunction(pane, "loadOlder")}\n${cutFunction(pane, "loadAllOlder", { withAsync: true })}`;
-  t.ok("history-pane.mjs に loadOlder と loadAllOlder がある", olderSource.includes("function loadOlder(") && olderSource.includes("function loadAllOlder("));
-  const older = ({ total = 200, join = () => true } = {}) => {
-    const log = { cmd: 0, reload: 0, painted: 0 };
-    const ctx = {
-      WINDOW_MESSAGES: 50, WINDOW_BYTES: 262144, anchorSig: () => 1,
-      flushBackfill: () => {}, currentSession: () => "child-1", isLoadingSession: () => false, showOlder: () => {}, hideOlder: () => {},
-      loadOlderHistory: async () => { log.cmd++; await settle(20); return {}; },
-      joinOlder: () => (join(log) ? { messages: [{}], presents: [], base: 0, presentBase: 0 } : false),
-      paintOlder: () => { log.painted++; ctx.__set(Math.max(0, ctx.__base() - 50)); },
-      select: async (id, opts) => { if (opts?.reload) log.reload++; },
+  await withReactHistory(async () => {
+    const nodes = new Map();
+    const $ = id => {
+      if (!nodes.has(id)) nodes.set(id, document.createElement('div'));
+      return nodes.get(id);
     };
-    vm.runInNewContext(`let olderBusy = null, base = ${total}, messages = [{}], presents = [], presentBase = 0, olderFail = null, disposed = false;
-      globalThis.__set = (v) => { base = v; }; globalThis.__base = () => base; globalThis.__dispose = () => { disposed = true; };
-      ${olderSource}\nglobalThis.loadOlder = loadOlder; globalThis.loadAllOlder = loadAllOlder;`, ctx);
-    return { ctx, log };
-  };
-  {
-    const o = older({ total: 200 });
-    const done = await o.ctx.loadAllOlder();
-    t.ok("loadAllOlder: 手前が無くなるまで 1 まとまりずつ読み足す（200 件の手前 → 4 回）", done === true && o.log.cmd === 4 && o.log.painted === 4 && o.ctx.__base() === 0);
-  }
-  {
-    const o = older({ total: 200 });
-    const running = o.ctx.loadAllOlder();
-    await settle(5);
-    o.ctx.__dispose();   // 目次を開いたまま実例を閉じた
-    const done = await running;
-    t.ok("閉じた実例は、読み足しの途中でも次の読み足しを頼まない（頼んだ 1 回の返事も描かない）", done === false && o.log.cmd === 1 && o.log.painted === 0, JSON.stringify(o.log));
-    t.ok("閉じたあとの loadOlder は何もしない", (await o.ctx.loadOlder()) === false && o.log.cmd === 1);
-  }
-  {
-    const o = older({ total: 200, join: () => false });
-    const done = await o.ctx.loadAllOlder();
-    t.ok("手前がつながらなければ、窓を読み直す（select の reload。子では syncModalChildHistory の強制の読み直し）", done === false && o.log.reload === 1 && o.log.painted === 0);
-  }
+    $('workDialog').open = true;
+    const r = build({ remote: conv(40) });
+    const view = { ...r.view, isInstructionEvent: () => false, setInstructions() {}, dispose() {},
+      historyPane: { ...r.view.historyPane, loadAllOlder: () => r.order.push('older') },
+    };
+    let hooks;
+    const ctx = {
+      ...r.ctx, $, sessionStore: {}, bg: {}, modalChild: null, state: { current: 'parent', waitingCards: new Map() },
+      panels: { openPanel() {} }, navNarrow: new window.EventTarget(), syncDialogPanels() {}, modalPresence: { report() {} },
+      conversationSupport: { async watchModal() {} }, paintDetailHead() {}, syncWorkStop() {},
+      async refreshOutbox() {}, itemAccount() {}, displayed: { clearShown() {} }, capsOf: () => ({}),
+      mountHistoryView(options) { hooks = options.hooks; return view; },
+      createTocRowsPresentation: () => () => {},
+    };
+    const detail = createClientWorkDetail(ctx);
+    const { modalToc } = detail.mountChildNavigation();
+    try {
+      detail.openDetail({ key: 'task', source: 'task', group: 'agent', childId: 'child-1', instructionRevision: 0, live: true });
+      const first = ctx.bg.view.firstPaint;
+      const captured = detail.routeModalChild({ type: 'text.delta', sessionId: 'child-1', streamSeq: 6 });
+      await first;
+      const call = r.calls[0];
+      t.ok('子を開いてから返事が来るまでの差分は履歴の直後に一度だけ描く',
+        captured && same(r.applied, [4, 5, 6]) && same(r.order.filter(event => ['begin', 'cmd'].includes(event)), ['begin', 'cmd']), r.order.join());
+      t.ok('ライブの子自身の末尾をまとめて頼む', call?.bulk && call.args.sessionId === 'child-1'
+        && call.args.live && call.args.tail === WINDOW_MESSAGES && !('from' in call.args) && detail.workThread().classList.contains('live-child'));
+      const readonly = createReadonlyHistory({ historyBodies: { commit() {} } }).readonlyThread([], { item: {} });
+      t.ok('閲覧用にはライブの子の表示設定を付けない', !readonly.classList.contains('live-child'));
+      modalToc.open();
+      t.ok('子の目次から表示中の履歴を遡る', r.order.includes('older'));
+      hooks.syncHistory();
+      await settle();
+      r.knobs.live = false;
+      await hooks.select('child-1', { reload: true });
+      t.ok('終了と強制更新のどちらも同じ子を読み直す', r.calls.length === 3 && r.calls.every(c => c.args.sessionId === 'child-1'));
+    } finally {
+      detail.disposeModalChild();
+      modalToc.dispose();
+    }
+  })(t);
 
+  for (const role of ['child', 'main']) await withReactHistory(async () => {
+    const messages = conv(240);
+    const reads = [];
+    let stale = false, reload = 0, hold;
+    const { view, pane, thread, log } = conversationView(role, {
+      loadOlderHistory: async (_, request) => {
+        reads.push(request.before);
+        if (hold) await hold.promise;
+        return stale ? { stale: true } : serveOlder({ messages }, { ...request, count: 50 }, true);
+      },
+      select: (_, options) => { if (options.reload) reload++; },
+    });
+    let generation = 1, loading, listNode;
+    const nav = createThreadNav({ log, thread: () => thread, generation: () => generation });
+    const toc = createConversationToc({
+      thread, log, nav, narrow: new window.EventTarget(), preview: { openPanel() {}, panelOpen: () => false },
+      onOpen: () => { loading = pane.loadAllOlder(); },
+      createRows: list => rows => (listNode = list).replaceChildren(...rows.map(row => {
+        const button = document.createElement('button');
+        button.className = 'toc-row';
+        button.dataset.id = row.id;
+        button.textContent = row.title;
+        return button;
+      })),
+    });
+    const tail = { base: 200, messages: messages.slice(200), presents: [] };
+    try {
+      view.prepare({});
+      view.adopt(tail);
+      const result = await view.paint(tail, { id: 'target' });
+      pane.flushBackfill();
+      Object.defineProperty(log, 'clientHeight', { value: 500 });
+      view.finish(result, {});
+      t.ok('画面外は仮の高さに残し末尾を先に確定する',
+        thread.querySelector('.mw[data-key="m:239"].height-ready') && thread.querySelector('.mw[data-key="m:200"]:not(.height-ready)'));
+      toc.open();
+      t.ok(role + ' の目次を開くと先頭まで順に足す', await loading && same(reads, [200, 150, 100, 50]) && pane.base === 0);
+      toc.refresh();
+      const first = nav.turns()[0];
+      first.row.getBoundingClientRect = () => ({ top: 212 });
+      listNode.querySelector('.toc-row').click();
+      t.ok('最初の発言へ移動できる', first.user.textContent.endsWith('質問 0') && log.scrollTop === 200);
+      generation++;
+      log.scrollTop = 0;
+      await new Promise(requestAnimationFrame);
+      t.ok('別の会話に切り替えると以前の位置に引き戻さない', log.scrollTop === 0);
+      view.prepare({});
+      view.adopt(tail);
+      stale = true;
+      t.ok('境界が変わったら窓を読み直す', !(await pane.loadAllOlder()) && reload === 1);
+      stale = false;
+      hold = Promise.withResolvers();
+      const pending = pane.loadAllOlder();
+      view.dispose();
+      hold.resolve();
+      t.ok('閉じた後の応答を捨て、次を読まない', !(await pending) && pane.base === 200 && !(await pane.loadOlder()) && reads.length === 6);
+    } finally {
+      toc.dispose();
+      view.dispose();
+    }
+  })(t);
   // ---- React 側の作業詳細（createWorkDetail / conversationSupport.childTimeline）も末尾の 1 窓だけを読み、遡りの口（loadOlder）を渡す
   {
     const { createConversationSupportOperations } = await import("../../web/ui/data/conversation-support.mjs");

@@ -5,7 +5,7 @@
 //   - 画面の配線（client.mjs・side.mjs）と辞書
 import fs from 'node:fs/promises';
 import { createHistoryEvents } from '../../web/conversation-view.mjs';
-import { readClient } from '../lib/cut-source.mjs';
+import { createClientWorkStatus } from '../../web/work-status.mjs';
 import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,7 +16,6 @@ import * as P from '../../core/protocol.mjs';
 export const name = 'server-closed-questions';
 export const title = '回答待ちの質問（#231）: running に question の印・回答以外で閉じた質問は理由と中身を会話に残す・答えた質問は残さない・画面の配線';
 
-const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 
 export default async function (t) {
   t.ok('questionsClosed は EVENTS に登録されている', P.EVENTS.has('questionsClosed'));
@@ -76,15 +75,25 @@ export default async function (t) {
   }
 
   // ---- 画面の配線
-  const client = readClient(), side = read('web/side.mjs'), workStatus = read('web/work-status.mjs');   // 待ち一覧の集計は入口の分割で work-status.mjs へ移った
   const event = { type: 'questionsClosed', sessionId: 's', items: [{ id: 'q' }] };
   let accepted;
   createHistoryEvents({ closedQuestions: { accept: received => { accepted = received; } } }).applyHistoryEvent(event);
   t.ok('画面は questionsClosed を受けて、閉じた質問のカードを描く', accepted === event);
-  t.ok('画面は待ち一覧から回答待ちの会話を集め、一覧へ渡す', /card\.kind === 'question'/.test(workStatus) && /answerWaitIds/.test(client) && /answerWaitIds/.test(workStatus) && /answerWaitIds/.test(side));
-  t.ok('一覧は回答待ちを「承認待ち」と分けて出す', /sidebar\.waitingAnswer/.test(side));
+  const state = {
+    waitingCards: new Map([['q', { sessionId: 's', kind: 'question' }]]),
+    waitingIds: new Set(), chromeWaitIds: new Set(), answerWaitIds: new Set(),
+  };
+  const status = createClientWorkStatus({ state });
+  status.syncWaitingStatus();
+  t.ok('質問だけの会話は回答待ちになる', state.answerWaitIds.has('s'));
+  state.waitingCards.set('p', { sessionId: 's', kind: 'tool' });
+  status.syncWaitingStatus();
+  t.ok('同じ会話に承認が来たら承認待ちを優先する', state.waitingIds.has('s') && !state.answerWaitIds.has('s'));
+  state.waitingCards.clear();
+  status.syncWaitingStatus();
+  t.ok('閉じたら待ちの印を外す', !state.waitingIds.size && !state.answerWaitIds.size);
   for (const lng of ['ja', 'en']) {
-    const ui = JSON.parse(read(`web/locales/${lng}/ui.json`));
+    const ui = JSON.parse(readFileSync(new URL(`../../web/locales/${lng}/ui.json`, import.meta.url), 'utf8'));
     t.ok(`${lng}: 回答待ち・閉じた質問の辞書がある`, Boolean(ui.sidebar?.waitingAnswer && ui.chat?.closedQuestion?.heading
       && ui.chat.closedQuestion.reason?.restart && ui.chat.closedQuestion.send && ui.chat.closedQuestion.askAgain));
   }
