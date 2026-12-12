@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 
@@ -268,6 +268,23 @@ export default async function (t) {
   t.ok('上書きは入力が true のときだけ args に足す',
     run?.run.includes('--whats-new-override') && run?.run.includes('[ "$WHATS_NEW_OVERRIDE" != "true" ]') && !run?.run.includes('--reject-pending-release'));
   t.ok('run の中に ${{ }} を書かない（値は env で渡す）', !steps.filter((s) => s.run).map((s) => s.run).join('\n').includes('${{'));
+
+  // 提出ステップの引数だけを受け取り、審査スクリプトも外部サービスも呼ばない。
+  const bash = process.platform === 'win32'
+    ? path.resolve(execFileSync('git', ['--exec-path'], { encoding: 'utf8', windowsHide: true }).trim(), '../../../bin/bash.exe')
+    : 'bash';
+  for (const consent of ['false', 'true']) {
+    const script = `node() {
+      if [ "$1" = "-p" ]; then echo test.app; else printf '%s\\n' "$@"; fi
+    }
+    ${run.run}`;
+    const args = execFileSync(bash, ['-e', '-c', script], {
+      encoding: 'utf8', windowsHide: true,
+      env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT ?? '', MODE: 'submit', BUILD: '6995', REPLACE_REVIEW: consent },
+    }).trim().split(/\r?\n/);
+    t.ok(`差し替え同意が ${consent} のときの提出引数`, args.includes('submit') && args.includes('6995')
+      && args.includes('--replace-review') === (consent === 'true'), args.join(' '));
+  }
 
   // ===== 偽の API =====
   const { privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
