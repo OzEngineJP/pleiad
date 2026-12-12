@@ -11,6 +11,8 @@ import { shownReadPosition } from './read-position.mjs';
 import { el } from '../dom.mjs';
 import { TODO_ICON } from '../session-todo.mjs';
 import { botIcon } from './bot-icon.mjs';
+import { conversationRoom } from '../call/conversations.mjs';
+import { conversationCallUI } from '../generated/react.mjs';
 import { t } from '../i18n.mjs';
 import { fillPost, dayText, whenText, authorInfo, selfFace, wireAttachmentZoom, vanishedTurnPost, paintActivity } from './post.mjs';
 import { retrySource, retryFailed } from './retry.mjs';
@@ -135,7 +137,21 @@ export function createFeed(host) {
   body.append(root);
   const emptyNote = body.querySelector(':scope > .ch-empty');
 
-  const posts = host.createChannelPosts(log, (node, post) => fillPost(node, post, ctx));
+  const calls = host.conversationCalls;
+  const callHead = calls && conversationCallUI.head();
+  function callRow(post) {
+    const row = calls?.describe(S.hostId, post);
+    if (row && post.notice?.room?.kind === 'channel') {
+      row.call.reply = () => host.openThread(S.id, post.id);
+      row.call.lastAt = S.summaries[post.id]?.lastAt;
+      row.call.replies = S.summaries[post.id]?.count ?? 0;
+    }
+    return row;
+  }
+  const posts = host.createChannelPosts(log, (node, post) => fillPost(node, post, ctx), callRow);
+  const updateCall = () => callHead?.(calls.entry(S.hostId, conversationRoom(S.channel)));
+  calls?.subscribe(() => { if (S.ready && !root.hidden) { updateCall(); paintAll(); } });
+  if (calls) host.callPages.subscribe(() => { if (S.ready && !root.hidden) paintAll(); });
   const postEls = posts.nodes;
   const activity = el('div');
   const mountActivity = (node) => { if (activity.parentNode !== node) node.append(activity); };
@@ -322,6 +338,7 @@ export function createFeed(host) {
     members.append(selfFace('ch-av you'), ...memberBots().map((b) => botIcon(b, 'ch-av')));
     if (ch.kind !== 'direct') x(members);
     // 通話の電話（チャンネルだけ。DM・アーカイブには出さない）
+    if (calls) x(updateCall());
     const call = host.channelCall;
     if (call && ch.kind === 'channel' && !ch.archivedAt) { x(call.head); call.view({ hostId: S.hostId ?? 'local', channelId: S.id, channel: ch }); }
     else call?.view(null);
@@ -353,7 +370,7 @@ export function createFeed(host) {
 
   function paintAll() {
     const running = dmActivity();
-    const rows = shownPosts();
+    const rows = calls?.personal(S.hostId, conversationRoom(S.channel), shownPosts()) ?? shownPosts();
     const empty = !rows.length && !running && (S.channel?.kind === 'direct' ? t('channels:feed.directMessage', { name: S.channel.name }) : S.channel?.kind === 'dm'
       ? t('channels:feed.emptyDm', { name: S.channel.name }) : t('channels:feed.emptyChannel'));
     posts.show({ posts: rows, dayLabel: dayText, empty,
@@ -364,9 +381,19 @@ export function createFeed(host) {
   function repaint(id) {
     const p = S.index.get(id);
     const node = postEls.get(id);
+    if (p && node && callRow(p)) return paintAll();
     if (p && node) fillPost(node, p, ctx);
   }
-  const repaintAll = () => { for (const id of postEls.keys()) repaint(id); };
+  function repaintAll() {
+    let redraw = false;
+    for (const [id, node] of postEls) {
+      const post = S.index.get(id);
+      if (!post) continue;
+      if (callRow(post)) redraw = true;
+      else fillPost(node, post, ctx);
+    }
+    if (redraw) paintAll();
+  }
 
   function addPost(p) {
     S.posts.push(p);
@@ -1303,6 +1330,7 @@ export function createFeed(host) {
       S.id = view.id;
       S.hostId = hostId;
       S.viewThread = view.threadId ?? null;
+      if (!S.viewThread) calls?.placeStrip(top);
       viewPref = readChannelView();   // ほかの窓で替えた表示は、次にチャンネルを開いたときに当てる
       composer.setDraftKey(feedDraftKey(view.id));   // 書きかけはチャンネルごと（別のチャンネルへ移っても残り、戻ると出る）
       root.hidden = false;
@@ -1321,6 +1349,7 @@ export function createFeed(host) {
     },
     hide() {
       root.hidden = true;
+      calls?.placeStrip();
       composer.nextActions.refresh();
       clearHead();
       if (emptyNote) emptyNote.hidden = false;

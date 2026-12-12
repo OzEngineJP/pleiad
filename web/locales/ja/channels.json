@@ -457,6 +457,19 @@
     "wake": "予約した時刻に起きました"
   },
   "call": {
+    "history": {
+      "join": "参加",
+      "missed": "{{name}} からの不在着信",
+      "unread": "不在着信",
+      "back": "折り返す",
+      "ended": "通話が終わりました · {{time}}",
+      "card": "通話 · {{time}}",
+      "started": "{{name}} が通話を始めました",
+      "short": "1 分未満",
+      "minutes": "{{count}} 分",
+      "record": "記録を開く",
+      "thread": "スレッド"
+    },
     "updateRequired": "このホストの更新が必要です",
     "title": "通話",
     "you": "あなた",

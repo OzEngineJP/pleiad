@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { MountRoot } from '../entry';
+import { CallLine, type HistoryLine } from './ConversationCall';
 import { Button } from '../components/Button';
 import { DelayedWait } from '../components/DelayedWait';
 import { ThreadReplyQuote, type ReplyQuote } from './ThreadReply';
@@ -13,7 +14,7 @@ type PaintPost<P> = (node: HTMLDivElement, post: P) => QuotePlacement | HTMLElem
 type SystemPart = string | { logo?: string; value: string };
 // saved: 通話の終わりの行の下の「開く」の行（自分の PC に写したページ。web/call/pages.mjs）
 type SavedPage = { title: string; where: string; openLabel: string; open: () => void };
-type SystemPost = { text: string; time?: string; parts?: SystemPart[]; logo?: (id: string) => HTMLElement; trace?: boolean; saved?: SavedPage };
+type SystemPost = { call?: HistoryLine; text: string; time?: string; parts?: SystemPart[]; logo?: (id: string) => HTMLElement; trace?: boolean; saved?: SavedPage };
 type Rows<P extends Post> = {
   posts?: P[];
   older?: string;
@@ -68,6 +69,7 @@ function PostBody<P extends Post>({ post, nodes, paint, repaints, unpainted, sys
     unpainted.set(post.id, post);
     return () => { repaints.delete(post.id); unpainted.delete(post.id); };
   }, [post, paint, repaints, unpainted, system]);
+  if (system?.call) return <div ref={ref} data-post-id={post.id}><CallLine line={system.call} /></div>;
   if (system?.trace) return <div ref={ref} className="th-sys th-sys-trace" data-post-id={post.id}>
     <SystemText system={system} />
     {system.time && <span className="th-sys-when">{system.time}</span>}

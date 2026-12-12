@@ -861,7 +861,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (!channel.archivedAt) mark.append(...groupMarkNodes(groupMarkState(rows, last, { directUnread: channel.unread })));
     node.append(direct ? directory.personFace({ uid: channel.peerUid, name, className: 'ch-av you' }) : el('span', 'chsec-ic', '#'), title, mark);
     // 通話の印（電話と人数。右端・⋮ の手前。web/call/index.mjs が setCalls で渡す）
-    const call = !direct && channelCallMark(channel, ck);
+    const call = channelCallMark(channel, ck);
     if (call) node.append(call);
     node.setAttribute('aria-label', spoken([title, ...mark.children, ...(call ? [...call.children] : [])]));
     if (menu) {
@@ -2290,6 +2290,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     },
     /** 脇の下の通話の札の置き場（#callCardHost） */
     callCardHost: () => $("callCardHost"),
+    callStripHost: () => $("callStrip"),
     /** 脇の面（'chats' = チャット、'channels' = bot。web/channels/side-tabs.mjs が切り替えのたびに渡す） */
     setFace(next, { repaint } = {}) {
       if (next === face) return;

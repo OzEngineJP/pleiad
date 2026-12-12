@@ -44,7 +44,7 @@ export const Transcription = obj({
   reason: id.optional(), activePeerIds: id.array(),
 });
 export const Notice = z.discriminatedUnion('kind', [
-  obj({ kind: lit('callStarted'), call: id, room, startedAt: n }),
+  obj({ kind: lit('callStarted'), call: id, room, startedAt: n, by: person.optional() }),
   obj({ kind: lit('callEnded'), call: id, startId: id, startedAt: n, endedAt: n, count: n, keep: bool }),
 ]);
 
@@ -146,7 +146,7 @@ const posts = obj({
 const done = obj({ closed: lit(true) });
 export const outputs = {
   'call.rooms': obj({ version, hostInstance: id, self: id, max: positive, rooms: obj({
-    room, callId: id, startedAt: n, count: n, sharing, joined: bool,
+    room, callId: id, startedAt: n, count: n, sharing, joined: bool, people: person.array().optional(),
   }).array() }),
   'call.join': z.union([
     obj({ ...joined, room, chat }).refine(v => chatMatches(v.room, v.chat)),

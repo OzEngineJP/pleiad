@@ -35,6 +35,7 @@ export function createCallPagesSync(host, deps = {}) {
   const off = Boolean(typeof host.plusBrowser === 'function' ? host.plusBrowser() : host.plusBrowser);
   let disabled = off;        // ページを書けない画面（Plus のブラウザー・共有ホストのメンバーの画面）
   let disposed = false;
+  const modern = Boolean(host.conversationCalls);
   const saved = new Map();   // callId → { pageId, title, hostId }（写したページ。消されたページは入れない）
   const threadCalls = new Map();   // ホスト\0スレッド → callId の集まり（直された投稿から通話を引く）
   const synced = new Set();  // この画面を開いてから、全部の通話を合わせ直したホスト
@@ -53,11 +54,79 @@ export function createCallPagesSync(host, deps = {}) {
   const threadKey = (hostId, threadId) => `${hostId}\u0000${threadId}`;
   const changed = () => { for (const fn of [...listeners]) fn(); };
 
+  const pageKey = (at, id) => JSON.stringify([at, id]);
+  async function lookup(at, ids) {
+    const pages = [];
+    const batch = 200; // callPages.info の上限
+    for (let i = 0; i < ids.length; i += batch) {
+      const result = await host.invokeOn('local', 'callPages.info', { callIds: ids.slice(i, i + batch) });
+      pages.push(...result.pages);
+    }
+    return new Map(pages.filter(p => p.room && hostKey(p.hostId) === at).map(p => [p.callId, p]));
+  }
+
+  async function syncRecords(at) {
+    const { PageChunk, POST_LIMIT, parseCallOutput } = host.conversationCalls.contract;
+    const input = { version: 2, since: Math.max(0, env.now() - WINDOW_MS) };
+    const { calls } = parseCallOutput('call.ended', input, await host.invokeOn(at, 'call.ended', input));
+    const ids = calls.filter(c => c.keep).map(c => c.callId);
+    let pages = ids.length ? await lookup(at, ids) : new Map();
+    let wrote = false;
+    for (const call of calls) {
+      if (disposed || disabled) return;
+      if (!call.keep || pages.has(call.callId)) continue; // 消されたページも控えに残る
+      let offset = 0;
+      try {
+        do {
+          const args = { version: 2, callId: call.callId, offset, limit: POST_LIMIT };
+          const tx = parseCallOutput('call.transcript', args, await host.invokeOn(at, 'call.transcript', args));
+          if (disposed) return;
+          const result = await host.invokeOn('local', 'callPages.save', PageChunk.parse({
+            hostId: at, call, selfId: tx.selfId, selfName: host.conversationCalls.selfName(at),
+            posts: tx.posts, offset, complete: tx.nextOffset === null,
+          }));
+          if (result?.reason === 'off' || result?.reason === 'gone') break;
+          offset = tx.nextOffset;
+          wrote ||= Boolean(result?.pageId);
+        } while (offset !== null);
+      } catch (error) {
+        if (error.code === 'CALL_PAGES_UNAVAILABLE') throw error;
+        // 途中で失敗した回は次回、先頭から送り直す。
+      }
+    }
+    if (wrote) pages = await lookup(at, ids);
+    const next = new Map();
+    for (const id of ids) {
+      const p = pages.get(id);
+      if (p?.pageId) next.set(pageKey(at, id), p);
+    }
+    let touched = false;
+    for (const [key, p] of saved) {
+      if (hostKey(p.hostId) === at && !next.has(key)) touched = saved.delete(key) || touched;
+    }
+    for (const [key, p] of next) {
+      if (saved.get(key)?.pageId !== p.pageId || saved.get(key)?.title !== p.title) touched = true;
+      saved.set(key, p);
+    }
+    if (touched) changed();
+  }
+
   async function syncHost(hostId) {
     if (disabled || disposed) return;
     const state = hostId === 'local' ? undefined : host.hostConnections?.hostStateIfOpen?.(hostId);
     if (state !== undefined && state !== 'ready') return;
     if ((skip.get(hostId) ?? 0) > env.now()) return;
+    if (modern) {
+      try { await syncRecords(hostId); }
+      catch (error) {
+        if (error.code === 'CALL_PAGES_UNAVAILABLE') {
+          disabled = true;
+          saved.clear();
+          changed();
+        }
+      }
+      return;
+    }
     let calls;
     try {
       calls = (await host.invokeOn(hostId, 'call.ended', { since: env.now() - WINDOW_MS }))?.calls ?? [];
@@ -141,6 +210,7 @@ export function createCallPagesSync(host, deps = {}) {
     const at = hostKey(ev.hostId);
     const p = ev.post;
     if (p.notice?.kind === 'callEnded') { void sync(at); return; }
+    if (modern) return;
     const calls = p.threadId ? threadCalls.get(threadKey(at, p.threadId)) : null;
     if (!calls?.size) return;
     // 直した・消した投稿は行に写す。足した投稿は、終わりの直後（遅れて届いた書き起こし）だけ
@@ -156,6 +226,14 @@ export function createCallPagesSync(host, deps = {}) {
   /** ブロックの頭のチャンネル: 写した通話のスレッドを、そのホストで開く */
   async function openCallThread({ call, channel, thread } = {}) {
     if (!channel || !thread) return;
+    if (modern && call) {
+      const info = await host.invokeOn('local', 'callPages.info', { callIds: [call] }).catch(() => null);
+      const matches = info?.pages.filter(p => p.pageId && p.channelId === channel && (p.threadId ?? p.startId) === thread);
+      if (matches?.length !== 1) return;
+      const p = matches[0];
+      return host.navigate?.({ channelId: channel, ...(p.room?.kind === 'dm' ? { postId: p.startId } : { threadId: thread }),
+        ...(hostKey(p.hostId) !== 'local' ? { hostId: p.hostId } : {}) });
+    }
     // ホストは写したときの控え（call-pages.json）から引く。この画面でまだ同期していない通話も開ける
     let hostId = call ? saved.get(call)?.hostId : null;
     if (call && hostId === undefined) {
@@ -179,7 +257,17 @@ export function createCallPagesSync(host, deps = {}) {
     sync,
     reconnected() { synced.clear(); tick(); },
     /** スレッドの「開く」の行。写していなければ null */
-    saved(callId) {
+    saved(callId, hostId) {
+      if (modern) {
+        const at = hostKey(hostId);
+        const page = saved.get(pageKey(at, callId));
+        return page && !disabled ? { ...page, async open() {
+          const current = await lookup(at, [callId]).catch(() => null);
+          if (current?.get(callId)?.pageId === page.pageId) return host.openPage?.(page.pageId);
+          saved.delete(pageKey(at, callId));
+          changed();
+        } } : null;
+      }
       const s = saved.get(callId);
       return s ? { pageId: s.pageId, title: s.title, open: () => host.openPage?.(s.pageId) } : null;
     },

@@ -1621,6 +1621,7 @@
     "callPages": {
       "save": {
         "summary": "終わった通話の書き起こしを、この PC の「通話の記録」のページに写す（1 つの通話に 1 ページ。既にあれば行だけを投稿に合わせ直す）。組織が止めた通話・設定で OFF の間は作らない。",
+        "complete": "通話記録の最後の部分か",
         "hostId": "通話のホスト（スレッドを開く先）",
         "call": "通話の控え（call.ended の calls[] とチャンネルの名前）",
         "selfId": "自分の id（call.transcript の selfId）",

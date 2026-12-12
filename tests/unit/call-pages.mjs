@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { createDb, memoryStateTable } from '../../core/db.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
 import { createCallJournal } from '../../core/call/journal.mjs';
+import * as contract from '../../core/call/contract.mjs';
 import { POST_LIMIT, TEXT_LIMIT, parseCallOutput } from '../../core/call/contract.mjs';
 import { createCallFakes, fixtures, transcriptPages } from '../lib/call-contract.mjs';
 import os from 'node:os';
@@ -64,10 +65,13 @@ async function journalTests(t, dir) {
     };
     const journal = createCallJournal({ ...opts, db });
     const room = { kind: 'channel', channelId };
-    const begin = { callId: 'silent', room, startedAt: T0, workspaceId: ORG };
+    const by = { uid: MEMBER, name: 'Member', avatarVersion: 2 };
+    const begin = { callId: 'silent', by, room, startedAt: T0, workspaceId: ORG };
     const finish = { callId: 'silent', endedAt: clock, people: [null, MEMBER, MEMBER] };
     const { startId, chat } = await journal.begin(begin);
     const beforeEnd = await channels.getPost({ channelId, postId: startId });
+    t.ok('開始投稿の著者はシステムのまま、始めた人の顔を残す', beforeEnd.author.kind === 'system' &&
+      beforeEnd.notice.by.uid === by.uid && beforeEnd.notice.by.name === by.name && beforeEnd.notice.by.avatarVersion === by.avatarVersion);
     const fake = await createCallFakes().begin(begin);
     t.ok('開始投稿がチャットの親', chat.threadId === startId && fake.chat.channelId === chat.channelId);
     const forged = await channels.post({ ...chat, text: 'chat', notice: fixtures.notices[0] }, { kind: 'human' });
@@ -134,6 +138,29 @@ async function journalTests(t, dir) {
     const info = (await pages.info(['dm']))[0];
     t.ok('DMの出所と分割した全文がページに残る', info.room.kind === 'dm' && info.threadId === null &&
       block.attrs.origin.thread === call.startId && block.attrs.transcript.rows.map(r => r.text).join('') === 'あ'.repeat(TEXT_LIMIT - 1) + '🌸');
+    for (const kind of ['channel', 'thread', 'dm']) {
+      const room = { kind, channelId: call.channelId, ...(kind === 'thread' && { threadId: 'original' }) };
+      const record = { ...call, callId: 'op-' + kind, room, threadId: kind === 'dm' ? null : room.threadId ?? call.startId };
+      let opened;
+      const sync = createCallPagesSync({
+        conversationCalls: { contract, selfName: () => 'Me' },
+        openPage(id) { opened = id; },
+        async invokeOn(at, op, args) {
+          if (op === 'call.ended') return { calls: [record] };
+          if (op === 'call.transcript') return { callId: record.callId, selfId: chunk.selfId,
+            posts: args.offset ? tail.posts : chunk.posts, nextOffset: args.offset ? null : 1 };
+          const response = await registry.invoke(HUMAN, op, args, { callPages: pages, locale: 'ja' });
+          assert.equal(response.ok, true, op + ' ' + response.code);
+          return registry.get(op).output.parse(response.result);
+        },
+      }, { setTimeout: () => null, setInterval: () => null });
+      await sync.sync('host');
+      const page = sync.saved(record.callId, 'host');
+      await page?.open();
+      t.ok(kind + ' の保存・照会の操作を通して分割記録を開く', page?.room?.kind === kind &&
+        page.startId === record.startId && opened === page.pageId && blockOf(dir, opened).attrs.transcript.rows.map(r => r.text).join('') === chunk.posts[0].text + tail.posts[0].text);
+      sync.dispose();
+    }
     const other = await pages.save({ ...chunk, hostId: 'other', complete: true });
     t.ok('別ホストの同じ通話IDは別ページ', other.pageId !== saved.pageId);
     withStore(dir, store => {

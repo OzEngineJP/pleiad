@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
 import { CHANNEL_MANAGER_ROLES, channelPeople, channelWorkspaceId } from '../channels/types.mjs';
 import { ChannelError } from '../channels/service.mjs';
-import { inputs, outputs, parseCallInput, CALL_ERRORS } from '../call/contract.mjs';
+import { PageChunk, RoomRef, inputs, outputs, parseCallInput, CALL_ERRORS } from '../call/contract.mjs';
 import { CallError } from '../call/room.mjs';
 import { OWNER, transcriptPosts } from '../call/records.mjs';
 import { CANDIDATE_MAX, MID_MAX, SDP_MAX, UFRAG_MAX } from '../call/signal.mjs';
@@ -303,11 +303,13 @@ const legacy = [
     riskReason: 'The screen of a person who was in a channel call copies the call transcript it read from the call host into one page under "This PC > Call records" on this PC. It only creates or updates that page; it never deletes a page and never writes to the channel',
     input: z.object({
       hostId: z.string().min(1).max(200).nullable().optional().describe(D2('save', 'hostId')),
-      call: z.object({
+      offset: PageChunk.shape.offset.optional().describe(D('fields', 'offset')),
+      complete: PageChunk.shape.complete.optional().describe(D2('save', 'complete')),
+      call: z.union([PageChunk.shape.call, z.object({
         callId: z.string().min(1).max(200), channelId: z.string().min(1).max(200), channelName: z.string().max(200).nullable().optional(),
         threadId: z.string().min(1).max(200), startedAt: z.number(), endedAt: z.number(), workspaceId: z.string().max(200).nullable().optional(),
         keep: z.boolean(),
-      }).describe(D2('save', 'call')),
+      }).strict()]).describe(D2('save', 'call')),
       selfId: z.string().min(1).max(200).describe(D2('save', 'selfId')),
       selfName: z.string().max(200).nullable().optional().describe(D2('save', 'selfName')),
       posts: z.array(z.object({
@@ -315,11 +317,16 @@ const legacy = [
         author: z.object({ kind: z.enum(['person', 'bot']), id: z.string().min(1).max(200), name: z.string().max(200).nullable() }),
       })).max(8000).describe(D2('save', 'posts')),
     }),
-    output: z.object({ pageId: z.string().nullable(), title: z.string().optional(), created: z.boolean().optional(), updated: z.boolean().optional(), reason: z.string().optional() }),
+    output: z.object({ pageId: z.string().nullable(), nextOffset: z.number().optional(), title: z.string().optional(), created: z.boolean().optional(), updated: z.boolean().optional(), reason: z.string().optional() }),
     surfaces: SURFACES,
     // 共有ホストのメンバーの画面からは書かない（その人の PC のページではない。info と同じ）
     handler: (ctx, args) => {
       if (!ctx.callPages || (typeof ctx.actorUid === 'string' && ctx.actorUid)) throw fail(ctx, 'CALL_PAGES_UNAVAILABLE');
+      if (args.call.room || 'offset' in args || 'complete' in args) {
+        const chunk = PageChunk.safeParse(args);
+        if (!chunk.success) throw fail(ctx, 'INVALID');
+        return ctx.callPages.save(chunk.data);
+      }
       return ctx.callPages.save(args);
     },
   }),
@@ -331,7 +338,8 @@ const legacy = [
     output: z.object({
       pages: z.array(z.object({
         callId: z.string(), pageId: z.string().nullable(), title: z.string(), hostId: z.string().nullable(),
-        channelId: z.string(), channelName: z.string().nullable(), threadId: z.string(),
+        channelId: z.string(), channelName: z.string().nullable(), threadId: z.string().nullable(),
+        room: RoomRef.optional(), startId: z.string().optional(),
       })),
     }),
     surfaces: SURFACES,

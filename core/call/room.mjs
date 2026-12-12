@@ -225,6 +225,7 @@ export function createCallRoomsV2({
   const base = { version: 2, hostInstance, max: CALL_MAX };
   const seat = self => ({ self, seatMs: SEAT_MS, renewMs: RENEW_MS });
   const identity = r => ({ room: r.room, callId: r.callId, startedAt: r.startedAt });
+  const face = ({ view: { uid, name, avatarVersion } }) => ({ uid, name, avatarVersion });
   const person = p => ({ connId: p.id, uid: p.uid });
   const route = (r, p) => p.guestRef ? { guestRef: p.guestRef } : { room: r.room };
 
@@ -309,7 +310,7 @@ export function createCallRoomsV2({
   // 開始中の住所だけ待つ。開始行が失敗したら予約を解放し、次の開始要求が改めて試せる。
   async function start(r, p, actor) {
     try {
-      const { chat } = await begin({ ...identity(r), workspaceId: actor.workspaceId });
+      const { chat } = await begin({ ...identity(r), by: face(p), workspaceId: actor.workspaceId });
       if (!await canRead(actor, r.room) || byConn.get(p.id) !== p) {
         notify(r, 'end', { people: [], endedAt: now() });
         throw new CallError('CALL_NOT_MEMBER');
@@ -346,7 +347,8 @@ export function createCallRoomsV2({
       const visible = [];
       for (const r of [...rooms.values()]) {
         if (workspaceId === r.workspaceId && await canRead(actor, r.room) && rooms.get(key(r.room)) === r) {
-          visible.push({ ...identity(r), count: r.peers.size, sharing: r.sharing, joined: r.peers.has(id) });
+          const people = [...r.peers.values()].map(face);
+          visible.push({ ...identity(r), people, count: people.length, sharing: r.sharing, joined: r.peers.has(id) });
         }
       }
       return { ...base, self: id, rooms: visible };

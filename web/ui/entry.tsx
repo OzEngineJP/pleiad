@@ -29,6 +29,10 @@ import { ChannelBoard, type ChannelBoardProps } from './channels/ChannelBoard';
 import { BoardDest, type BoardDestProps } from './channels/BoardDest';
 import { LayoutSegment, ViewSegment, type ChannelViewSwitchProps } from './channels/ChannelViewSwitch';
 import { FoldRow, type FoldRowApi } from './channels/FoldRow';
+import { CallEntry, RoomMarks, ContinuedCall, type Entry } from './channels/ConversationCall';
+import { requestId } from './call/parts';
+import { createCallController } from './call/controller.mjs';
+import { PageChunk, POST_LIMIT, parseCallOutput } from '../../core/call/contract.mjs';
 import { ChannelCallBlock, ChannelCallCard, ChannelCallHead, ChannelCallMark, SharePicker, type ChannelCallProps } from './channels/ChannelCall';
 import { ThreadHeader, THREAD_IDS, type ThreadCrumb, type ThreadHeaderActions, type ThreadHeaderParts, type ThreadHeaderTranslations } from './channels/ThreadHeader';
 import { createBotPage as mountBotPage } from './channels/BotPage';
@@ -80,7 +84,7 @@ import { mountRemoteApproval as presentRemoteApproval } from './frame/settings/R
 import * as searchSurfaces from './conversation-support/SearchSurfaces';
 import * as routingRetry from './conversation-support/RoutingRetry';
 import { CompactionControls, ContextMeterMenu, ContextStripMeter, ContextStripStatus, ContextUsage } from './history/ContextUsage';
-import type { ComponentProps, ComponentType } from 'react';
+import type { ComponentProps, ComponentType, ReactNode } from 'react';
 import { FilePreviewContent } from './side-tools/FilePreviewContent';
 import { type FilePreviewPaneActions } from './side-tools/FilePreviewPane';
 import { mountFilePreviewPane as presentFilePreviewPane, mountFilePreviewState as presentFilePreviewState } from './side-tools/filePresentation';
@@ -389,14 +393,42 @@ export function createChannelCallView(card: Element | null) {
   };
 }
 
-/** 脇の行の右端の通話の印（電話と人数）。reuse に前に返した器を渡すと同じ根で描き直す */
+/** 新しい通話を使う画面だけが、頭と脇の部品を取り付ける。 */
+export const conversationCallUI = {
+  requestId,
+  createController: createCallController,
+  contract: { PageChunk, POST_LIMIT, parseCallOutput },
+  head() {
+    const el = contentsHost();
+    const root = createRoot(el);
+    return (entry: Entry | null) => {
+      flushSync(() => root.render(<CallEntry entry={entry} />));
+      return el;
+    };
+  },
+  card(side: Element | null, strip: Element | null) {
+    if (!side || !strip) return () => {};
+    const root = createRoot(side);
+    return (view: Parameters<typeof ContinuedCall>[0]['view'] | null, dispatch: Parameters<typeof ContinuedCall>[0]['dispatch']) =>
+      root.render(view ? <ContinuedCall strip={strip} view={view} dispatch={dispatch} /> : null);
+  },
+  mark(props: Parameters<typeof RoomMarks>[0], reuse?: HTMLElement) {
+    return renderCallMark(<RoomMarks {...props} />, reuse);
+  },
+};
+
 const callMarks = new WeakMap<Element, ReturnType<typeof createRoot>>();
 export function callMark(props: { count: number; joined: boolean }, reuse?: Element | null): HTMLElement {
+  return renderCallMark(<ChannelCallMark {...props} />, reuse);
+}
+
+/** 脇の印は同じ器に描き直す。 */
+function renderCallMark(mark: ReactNode, reuse?: Element | null) {
   const known = reuse ? callMarks.get(reuse) : undefined;
   const host = known ? reuse as HTMLElement : contentsHost();
   const root = known ?? createRoot(host);
   callMarks.set(host, root);
-  flushSync(() => root.render(<ChannelCallMark {...props} />));
+  flushSync(() => root.render(mark));
   return host;
 }
 
@@ -568,7 +600,7 @@ export function mountThreadHeader(translations: ThreadHeaderTranslations, action
     tocButton: button(THREAD_IDS.header.toc),
     moreButton: button(THREAD_IDS.header.more),
     setCrumb(next: ThreadCrumb) {
-      if (next.channel === crumb.channel && next.home === crumb.home) return;
+      if (next.channel === crumb.channel && next.home === crumb.home && next.call === crumb.call) return;
       crumb = { ...next };
       render();
     },
