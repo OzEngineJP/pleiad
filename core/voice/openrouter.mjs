@@ -1,11 +1,11 @@
-// 通話モードの OpenRouter への POST（音声認識と読み上げで共有）。
+// 通話モードの OpenRouter への POST（読み上げと要約で使う。聞き取りは PC の中で、ここを通らない）。
 // 出どころ: 運営者の別の製品の gateway/src/providers/openrouter.ts を .mjs へ移した（ZDR の長い説明と型を外した）。
 //
 // 失敗の種類（kind）で、呼び出し側が引き直さなくて済むようにする:
 //   timeout    ヘッダが headersTimeoutMs 以内に来ない。やり直さない（既に遅い）
 //   permanent  429 / 5xx 以外の 4xx（400・401・402 など）。同じ形を送り直しても同じ結果
 //   transient  429 / 5xx / つながらない / こちらから中断した。呼び出し側がやり直すかを決める
-// 既定では 429・5xx・つながらないを 1 回だけやり直す（Retry-After は上限 2 秒）。音声認識に予備のモデルがあるときは 429 を待たず予備へ送る（retryRateLimited: false）。
+// 429・5xx・つながらないは 1 回だけやり直す（Retry-After は上限 2 秒）。
 //
 // キーはヘッダにだけ載せ、ログ・エラーの文・画面へ出さない。エラーの文には上流の応答の先頭 200 字だけを入れ、キーが入っていたら伏せる。
 
@@ -59,12 +59,10 @@ function plusError(text) {
  * @param {{ baseUrl: string, apiKey?: string, authorization?: (opts?: { force?: boolean }) => Promise<string>, kind?: string, fetch?: typeof fetch,
  *           creditBlocked?: () => boolean, credit?: () => { resetAt: string }|null, noteCredit?: (resetAt: string|null) => void, refreshAccount?: () => Promise<void> }} config
  *   authorization があるときは apiKey の代わりに、送るたびに呼んで Bearer の値を取る（Pleiad Plus の中継 kind: 'plus'。ID トークンは覚えない）
- * @param {string} path  例 '/audio/transcriptions'
+ * @param {string} path  例 '/audio/speech'
  * @param {unknown} body JSON にして送る
- * @param {{ headersTimeoutMs: number, signal?: AbortSignal, retry?: boolean, retryRateLimited?: boolean, onRateLimited?: (retryAfter: string|null, retrying: boolean) => void }} options
+ * @param {{ headersTimeoutMs: number, signal?: AbortSignal, }} options
  *   headersTimeoutMs は応答のヘッダが来るまでの上限（本文の読み取りには掛からない。読み上げは本文を逐次で読むので、呼び出し側が signal で止める）。
- *   retry: false なら 1 回しか送らない（投機の送信が使う。失敗しても区切ったときに通常の送り方で送り直すため）。
- *   retryRateLimited: false なら 429 だけはやり直さない（音声認識に予備があるときだけ）
  * @returns {Promise<{ response: Response, retried: boolean }>}
  */
 export async function postOpenRouter(config, path, body, options) {
@@ -78,7 +76,7 @@ export async function postOpenRouter(config, path, body, options) {
   }
   let retriedAuth = false;
   for (let attempt = 0; ; attempt++) {
-    const last = attempt > 0 || options.retry === false;
+    const last = attempt > 0;
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), options.headersTimeoutMs);
     const signal = options.signal ? AbortSignal.any([options.signal, timeout.signal]) : timeout.signal;
@@ -125,9 +123,7 @@ export async function postOpenRouter(config, path, body, options) {
         throw new VoiceHttpError(code, 'permanent', { status: response.status, code });
       }
       if (response.status === 429) {
-        const retryable = !last && options.retryRateLimited !== false;
-        options.onRateLimited?.(retryAfter, retryable);
-        if (retryable) { await sleep(retryWaitMs(retryAfter)); continue; }
+        if (!last) { await sleep(retryWaitMs(retryAfter)); continue; }
         throw new VoiceHttpError(code ?? 'rate_limited', 'transient', { status: 429, code, retryAfter });
       }
       if (response.status >= 500 || code === 'upstream_error') {
@@ -137,9 +133,7 @@ export async function postOpenRouter(config, path, body, options) {
       throw new VoiceHttpError(code ?? `plus_${response.status}`, 'permanent', { status: response.status, code, retryAfter });
     }
     const rateLimited = response.status === 429;
-    const retryable = !last && ((rateLimited && options.retryRateLimited !== false) || response.status >= 500);
-    if (rateLimited) options.onRateLimited?.(response.headers.get('retry-after'), retryable);
-    if (retryable) {
+    if (!last && (rateLimited || response.status >= 500)) {
       const wait = retryWaitMs(response.headers.get('retry-after'));
       await response.body?.cancel().catch(() => {});
       await sleep(wait);

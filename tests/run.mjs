@@ -1698,12 +1698,14 @@ const SUITES = [
   // モバイルのリリースノート（scripts/mobile-release-notes.mjs）: 前の <os>-v* のタグからのその OS の変更の題を、3 つの出し先の形にする（偽の git リポジトリ）
   './unit/mobile-release-notes.mjs',
   // --- 通話モード (core/voice/、web/voice/。docs/specs/web.md) ---
-  // 中核: PCM・WAV・先頭の無音・発話の区切り（無音・短い声・最長・投機・片）・片の重なりの除去・設定の検査・使用量の台帳
+  // 中核: PCM・WAV・先頭の無音・発話の区切り（無音・短い声・最長）・聞き取りの読み直し（確定した頭と仮の部分）・設定の検査・使用量の台帳
   './unit/voice-core.mjs',
   // 読み上げる文の切り出し: 文の切れ目・1 文目は読点で早く・コード/表/ログは読まず言い添える・1 ターンの上限・差分を 1 字ずつ入れても同じ
   './unit/voice-reply-reader.mjs',
-  // OpenRouter の呼び出し（偽の HTTP）: やり直し・429 のとき予備のモデルへ・冷却・片の失敗・投機・順番・キーを文・ログへ出さない・TTS の検査と奇数バイト
+  // OpenRouter の呼び出し（偽の HTTP。聞き取りは PC の中なので読み上げだけ）: やり直し・429・順番・キーを文・ログへ出さない・TTS の検査（mp3・違うレートは 1 バイトも流さない）と奇数バイト
   './unit/voice-openrouter.mjs',
+  // 聞き取り（PC の中。core/voice/stt-local.mjs・model-download.mjs）: 取得は届かない時間で止める・大きさだけ見る・通話の始まりで試し直す・止めた読みは推論しない
+  './unit/stt-local.mjs',
   // 通話 1 本: hello・ready・限度（1 日・1 回・声が無いまま）・音声フレームから確定まで・エージェントの出来事から読み上げ・ミュート・止める・遅延の内訳
   './unit/voice-session.mjs',
   // サーバー越し: キーは human-only・画面へ返さない・/voice-ws の認可・偽の OpenRouter とつないで一巡・ホストの設定（settings.set の voice）・使用量

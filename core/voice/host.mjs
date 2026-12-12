@@ -13,6 +13,8 @@ import { createVoiceSession } from './session.mjs';
 import { createNotesSession } from './notes-session.mjs';
 import { createCallVoice } from './call-voice.mjs';
 import { createVoiceprint } from './voiceprint.mjs';
+import { createLocalStt } from './stt-local.mjs';
+import { STT_MODEL } from './stt-model.mjs';
 import { createVoicesStore, voicesRefsIn } from './notes-voices.mjs';
 import { createVoiceUsage } from './usage.mjs';
 import { normalizeVoiceSettings } from './settings.mjs';
@@ -55,6 +57,11 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
   // ノートテイカーの話者を分ける部品（声の特徴を PC の中で取る）と、特徴の置き場所。接続どうしで分け合う。
   // PLEIAD_VOICE_MODEL=off はモデルを取りに行かない（テスト。分ける部品は使えない扱いになる）
   const voiceprint = env.PLEIAD_VOICE_MODEL === 'off' ? null : createVoiceprint({ dir: path.join(dataDir, 'voice-models'), log, now });
+  // 聞き取りは PC の中の 1 つの Nano を分け合う。通話・チャンネルの通話・ノートテイカーの 2 本が重なっても、推論はこの中で直列
+  // PLEIAD_STT_RUNNER は試験用: モデルを取らず、決まった文字を返す子（tests/lib/fake-stt-runner.mjs）で読む
+  const localStt = clients.stt ?? createLocalStt({ dir: path.join(dataDir, 'voice-models'), fetch: fetchImpl, log, now,
+    ...(env.PLEIAD_STT_RUNNER ? { runner: env.PLEIAD_STT_RUNNER, model: { ...STT_MODEL, files: [] } } : {}) });
+  const voiceClients = { ...clients, stt: clients.stt ?? localStt };
   const voices = createVoicesStore({ dir: path.join(dataDir, 'notetaker-voices'), log, now });
   // 特徴のファイルの整理（どのブロックにも指されていないものを消す。notes-voices.mjs）。起動の少し後と、その後は毎日。
   // voicesReferenced が無ければ整理しない（どれが指されているか分からないまま消さない）
@@ -82,7 +89,7 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
 
   // チャンネルの通話の声（core/voice/call-voice.mjs）。部屋ごとに書き起こしのスレッドと bot の声を持つ
   const callVoice = createCallVoice({
-    rooms: callRooms, getEndpoint, identityOf, configOf, getPrefs, uiLang, usage, sockets, listBots, log, now, clients, onEnded: onCallEnded,
+    rooms: callRooms, getEndpoint, identityOf, configOf, getPrefs, uiLang, usage, sockets, listBots, log, now, clients: voiceClients, onEnded: onCallEnded,
     phrases: (lng) => ({
       code: t('voice.skip.code', { lng }), table: t('voice.skip.table', { lng }), log: t('voice.skip.log', { lng }),
       shareOn: t('voice.call.shareOn', { lng }), shareOff: t('voice.call.shareOff', { lng }),
@@ -164,6 +171,7 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
       close: () => { try { ws.close(1000); } catch { /* 閉じていた */ } },
       log,
       now,
+      clients: voiceClients,
       voiceprint,
       voices,
       hello: async () => {
@@ -193,6 +201,7 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
       close: () => { try { ws.close(1000); } catch { /* 閉じていた */ } },
       log,
       now,
+      clients: voiceClients,
       onTarget: (target) => {
         replayFor(session);
         // 見ている先が変わって払うワークスペースが変わるときは、古い口で送り続けずに通話を終える
@@ -252,7 +261,7 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
       return {
         hasKey,
         storage: storage ? { encrypted: storage.encrypted, backend: storage.backend, ...(storage.reason ? { reason: storage.reason } : {}) } : null,
-        today: { callSeconds: Math.round(today.callSeconds), sttSeconds: Math.round(today.sttSeconds), ttsChars: today.ttsChars },
+        today: { callSeconds: Math.round(today.callSeconds), ttsChars: today.ttsChars },
         active: sessions.size,
       };
     },
@@ -292,6 +301,7 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
       for (const s of sessions) s.close();
       callVoice.close();
       voiceprint?.close();
+      await localStt.close?.().catch(() => {});
       await usage.flush().catch(() => {});
       wss.close();
       notesWss.close();

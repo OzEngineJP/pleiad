@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "unit": "ms",
-  "source": "2026-11-24 CI の ubuntu-latest（Node 22.13） の --jobs 2 全件の中央値（test.yml の test-timings 成果物。761 本）。node tests/run.mjs --timings <path> の出力で更新できる",
+  "source": "2026-11-24 CI \u306e ubuntu-latest\uff08Node 22.13\uff09 \u306e --jobs 2 \u5168\u4ef6\u306e\u4e2d\u592e\u5024\uff08test.yml \u306e test-timings \u6210\u679c\u7269\u3002761 \u672c\uff09\u3002node tests/run.mjs --timings <path> \u306e\u51fa\u529b\u3067\u66f4\u65b0\u3067\u304d\u308b",
   "defaultMs": 3000,
   "suites": {
     "account-backend-i18n": 30,
@@ -738,7 +738,6 @@
     "visualize-card-mouse": 1,
     "viz-bundle": 40,
     "voice-core": 39,
-    "voice-openrouter": 2238,
     "voice-plus": 614,
     "voice-reply-reader": 5,
     "voice-session": 274,

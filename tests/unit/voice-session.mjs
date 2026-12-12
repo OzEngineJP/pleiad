@@ -2,7 +2,6 @@
 import { BINARY_AUDIO, createVoiceSession } from '../../core/voice/session.mjs';
 import { normalizeVoiceSettings } from '../../core/voice/settings.mjs';
 import { toneFrame } from '../lib/fake-openrouter.mjs';
-import { VoiceHttpError } from '../../core/voice/openrouter.mjs';
 
 export const name = 'voice-session';
 export const title = '通話 1 本: hello と限度（キー・1 日・1 回・声が無いまま）・声から確定まで・返事の読み上げ（seg と音）・ミュート・止める・遅延の内訳・キーを出さない';
@@ -15,8 +14,8 @@ async function waitFor(fn, ms = 3000) { const end = Date.now() + ms; while (Date
 function harness({ settings = {}, today = 0, withKey = true, clients = true, idleEndMs, tickMs = 10, sttFail = null } = {}) {
   const sent = [], binary = [], logs = [], usageAdds = [];
   let closed = 0, clock = 1_000_000, n = 0;
-  const usage = { add: async (d) => { usageAdds.push(d); }, flush: async () => {}, today: async () => ({ callSeconds: today, sttSeconds: 0, ttsChars: 0 }) };
-  const stt = { cooling: () => false, hasFallback: false, transcribe: async (pcm, kind) => (sttFail ? Promise.reject(sttFail) : { text: `聞き取った言葉${n++}`, model: 'stt/m', tookMs: 4, audioMs: 1000, route: 'primary', fallback: false, kind }) };
+  const usage = { add: async (d) => { usageAdds.push(d); }, flush: async () => {}, today: async () => ({ callSeconds: today, ttsChars: 0 }) };
+  const stt = { model: 'cohere-transcribe-2-nano-int4', transcribe: async (pcm, kind) => (sttFail ? Promise.reject(sttFail) : { text: `聞き取った言葉${n++}`, model: 'cohere-transcribe-2-nano-int4', tookMs: 4, audioMs: 1000, kind }) };
   const tts = { sampleRate: 24000, synthesize: async (text, { onChunk, signal }) => {
     await sleep(2);
     if (signal.aborted) throw Object.assign(new Error('aborted'), { kind: 'transient' });
@@ -50,7 +49,7 @@ export default async function (t) {
     const ok = harness({ today: 30 });
     await ok.hello({ kind: 'chat', sessionId: 's_1' });
     const ready = ok.sent[0];
-    t.ok('hello: 準備ができたら ready（モデル・再生のレート 24000・上限・今日の使用）を返す。見る先を覚える', ready?.t === 'ready' && ready.rate === 24000 && ready.sttModel === 'microsoft/mai-transcribe-2' && ready.ttsModel === 'qwen/qwen3-tts-1.7b'
+    t.ok('hello: 準備ができたら ready（モデル・再生のレート 24000・上限・今日の使用）を返す。見る先を覚える', ready?.t === 'ready' && ready.rate === 24000 && ready.sttModel === 'cohere-transcribe-2-nano-int4' && ready.ttsModel === 'qwen/qwen3-tts-1.7b'
       && ready.limits.callMinutes === 30 && ready.limits.dailyMinutes === 120 && ready.limits.usedTodaySeconds === 30 && ok.session.target?.kind === 'chat' && ok.session.target.sessionId === 's_1' && ok.session.active);
     const old = harness();
     await old.hello({ kind: 'thread', channelId: 'c_1', threadId: 'p_1' });
@@ -59,7 +58,7 @@ export default async function (t) {
     const before = ok.sent.length;
     ok.frames(true, 3);
     await sleep(20);
-    t.ok('音声フレームを受けても、ready の前の音は何も返さない（ready のあとは受ける）', ok.sent.slice(before).every((m) => m.t === 'speaking' || m.t === 'busy'));
+    t.ok('音声フレームを受けても、ready の前の音は何も返さない（ready のあとは受ける）', ok.sent.slice(before).every((m) => m.t === 'speaking' || m.t === 'busy' || m.t === 'partial'));
     ok.session.close();
     t.ok('閉じたあとのメッセージは捨てる', (() => { const n = ok.sent.length; ok.frames(true, 20); return ok.sent.length === n; })());
     t.ok('不正な JSON・知らないメッセージ・64KB 超は無視する（落ちない）', await (async () => {
@@ -80,7 +79,7 @@ export default async function (t) {
     const ty = types(h);
     t.ok('声 → speaking（声が 200ms に届いたら）→ 区切って speaking off → final（番号・文字・声の終わり→確定の遅れ）', ty.includes('speaking') && h.sent.find((m) => m.t === 'speaking')?.on === true && h.sent.find((m) => m.t === 'final')?.text.startsWith('聞き取った言葉')
       && Number.isFinite(h.sent.find((m) => m.t === 'final').speechEndToFinalMs) && h.sent.find((m) => m.t === 'final').utt === 1, JSON.stringify(ty));
-    t.ok('確定は voice.final としてログに残る（文字の長さ・モデル・遅れ。本文は出さない）', h.logs.some(([l, f]) => l === 'voice.final' && f.chars > 0 && f.model === 'stt/m' && !JSON.stringify(f).includes('聞き取った言葉')));
+    t.ok('確定は voice.final としてログに残る（文字の長さ・モデル・遅れ。本文は出さない）', h.logs.some(([l, f]) => l === 'voice.final' && f.chars > 0 && f.model === 'cohere-transcribe-2-nano-int4' && !JSON.stringify(f).includes('聞き取った言葉')));
 
     // ミュート: フレームは捨て、いま話している分は確定させる
     const m = harness();
@@ -246,21 +245,16 @@ export default async function (t) {
     t.ok('通話の長さは台帳へ足す（tick ごと・終わりの端数）', h.usageAdds.some((a) => a.callSeconds > 0) && idle.usageAdds.some((a) => a.callSeconds > 0));
   }
 
-  // ---- 聞き取りの失敗は、種類（kind・status）だけを画面へ渡す（承認済み 2026-10-07。画面は 401/403 をキーの問題として出す。本文・キーは渡さない）
+  // ---- 聞き取りの失敗は、code と発話の番号だけを画面へ渡す（本文・キーは渡さない）。使えない理由は stt-status
   {
-    const rejected = harness({ sttFail: new VoiceHttpError(`401 ${KEY}`, 'permanent', { status: 401 }) });
-    await rejected.hello();
-    rejected.frames(true, 8); rejected.frames(false, 8);
-    await waitFor(() => rejected.sent.some((m) => m.t === 'error' && !m.fatal));
-    const e1 = rejected.sent.find((m) => m.t === 'error' && !m.fatal);
-    t.ok('聞き取りの失敗（401）: code stt に kind・status を添えて送る（utt も）', e1?.code === 'stt' && e1.kind === 'permanent' && e1.status === 401 && Number.isInteger(e1.utt), JSON.stringify(e1));
-    t.ok('聞き取りの失敗: 渡すのは種類と HTTP の状態だけ（メッセージ・キーは出ない）', !JSON.stringify(rejected.sent).includes(KEY) && Object.keys(e1).sort().join() === 'code,kind,status,t,utt', Object.keys(e1).join());
-    const busy = harness({ sttFail: new VoiceHttpError('busy', 'transient', { status: 429 }) });
-    await busy.hello();
-    busy.frames(true, 8); busy.frames(false, 8);
-    await waitFor(() => busy.sent.some((m) => m.t === 'error' && !m.fatal), 6000);
-    const e2 = busy.sent.find((m) => m.t === 'error' && !m.fatal);
-    t.ok('聞き取りの失敗（429）: code stt-busy に status 429 を添える', e2?.code === 'stt-busy' && e2.status === 429 && e2.kind === 'transient', JSON.stringify(e2));
+    const failed = harness({ sttFail: Object.assign(new Error(`load ${KEY}`), { code: 'load' }) });
+    await failed.hello();
+    failed.frames(true, 8); failed.frames(false, 8);
+    await waitFor(() => failed.sent.some((m) => m.t === 'error' && !m.fatal));
+    const e1 = failed.sent.find((m) => m.t === 'error' && !m.fatal);
+    t.ok('聞き取りの失敗: code stt を utt 付きで送る', e1?.code === 'stt' && Number.isInteger(e1.utt), JSON.stringify(e1));
+    t.ok('聞き取りの失敗: 渡すのは code と utt だけ（メッセージ・キーは出ない）', !JSON.stringify(failed.sent).includes(KEY) && Object.keys(e1).sort().join() === 'code,t,utt', Object.keys(e1).join());
+    t.ok('聞き取りの失敗: 使えない理由は stt-status で別に伝える', failed.sent.some((m) => m.t === 'stt-status' && m.status === 'unavailable' && m.reason === 'load'), JSON.stringify(failed.sent.filter((m) => m.t === 'stt-status')));
   }
 
   // ---- キーを出さない

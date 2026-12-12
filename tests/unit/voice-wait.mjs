@@ -250,7 +250,7 @@ export default async function (t) {
   function harness({ settings = {}, wait = true } = {}) {
     const sent = [], binary = [];
     let clock = 1_000_000, ttsCalls = [];
-    const usage = { add: async () => {}, flush: async () => {}, today: async () => ({ callSeconds: 0, sttSeconds: 0, ttsChars: 0 }) };
+    const usage = { add: async () => {}, flush: async () => {}, today: async () => ({ callSeconds: 0, ttsChars: 0 }) };
     const stt = { cooling: () => false, hasFallback: false, transcribe: async () => ({ text: '聞き取った言葉', model: 'stt/m', tookMs: 4, audioMs: 1000, route: 'primary', fallback: false }) };
     const tts = { sampleRate: 24000, synthesize: async (text, { onChunk, signal }) => {
       ttsCalls.push(text);

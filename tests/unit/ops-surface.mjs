@@ -233,7 +233,7 @@ export default async function (t) {
       authStatus: async () => ({ backend: 'x', status: { supported: true, installed: true, loggedIn: true, account: EMAIL, detail: 'ChatGPT / plus', path: MARKER, ...secret } }),
     },
     statuses: { list: async () => [{ status: 'a', count: 1, firstUsedAt: 'a', lastUsedAt: 'b', icon: null, kept: false, ...secret }], renames: async () => [{ from: 'a', to: 'b', at: '2026-01-01T00:00:00.000Z', by: 'human' }] },
-    voice: { status: async () => ({ hasKey: true, storage: { encrypted: true, backend: 'fake' }, today: { callSeconds: 0, sttSeconds: 0, ttsChars: 0 }, active: 0 }) },
+    voice: { status: async () => ({ hasKey: true, storage: { encrypted: true, backend: 'fake' }, today: { callSeconds: 0, ttsChars: 0 }, active: 0 }) },
     // チャンネルの通話（C1）: /ws の接続ごとの部屋。部屋の行に秘密の名前の欄が混じっても、返りは数と印だけ
     call: { connectionId: 'conn-1', hostInstance: 'host-1', rooms: { max: 6, list: () => [{ channelId: 'c_000000000aaaaaa', count: 2, sharing: 'conn-2', ...secret }], roomOf: () => 'c_000000000aaaaaa' },
       // 終わった通話の控え（core/call/records.mjs）。控えの行に秘密の名前の欄が混じっても、返りは決まった欄だけ

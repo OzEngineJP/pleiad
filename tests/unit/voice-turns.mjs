@@ -144,7 +144,7 @@ export default async function (t) {
   {
     const events = [];
     const client = { cooling: () => false, hasFallback: false, transcribe: async () => { await sleep(30); return { text: 'こんにちは', model: 'm', tookMs: 30, audioMs: 1000, route: 'primary', fallback: false }; } };
-    const tr = createTranscriber({ client, language: 'ja', emit: (e) => events.push(e), cut: { endSilenceMs: 600, maxUtteranceMs: 30000, speculativeSilenceMs: 0 } });
+    const tr = createTranscriber({ client, language: 'ja', emit: (e) => events.push(e), cut: { endSilenceMs: 600, maxUtteranceMs: 30000 } });
     for (let i = 0; i < 4; i++) tr.push(toneFrame(false));
     for (let i = 0; i < 8; i++) tr.push(toneFrame(true));
     t.ok('busy: 声が始まったら on（確定が出るまで続く）', events.find((e) => e.type === 'busy')?.on === true);
@@ -155,7 +155,7 @@ export default async function (t) {
     t.ok('busy: 区切ったあとも確定を待つ間は on のまま。確定を出してから off（確定を受けてから「まだ」が解ける）', seq.join() === 'busy:true,final,busy:false', seq.join());
     // 雑音（短い声）: drop のあとで off
     const noise = [];
-    const tr2 = createTranscriber({ client, language: 'ja', emit: (e) => noise.push(e), cut: { endSilenceMs: 600, maxUtteranceMs: 30000, speculativeSilenceMs: 0 } });
+    const tr2 = createTranscriber({ client, language: 'ja', emit: (e) => noise.push(e), cut: { endSilenceMs: 600, maxUtteranceMs: 30000 } });
     for (let i = 0; i < 2; i++) tr2.push(toneFrame(true));
     for (let i = 0; i < 9; i++) tr2.push(toneFrame(false));
     await waitFor(() => noise.some((e) => e.type === 'drop'));
@@ -166,7 +166,7 @@ export default async function (t) {
     const gone = [];
     let slow = true, said = 0;
     const slowClient = { cooling: () => false, hasFallback: false, transcribe: async () => { if (slow) await sleep(120); return { text: `言葉${++said}`, model: 'm', tookMs: 1, audioMs: 1000, route: 'primary', fallback: false }; } };
-    const tr3 = createTranscriber({ client: slowClient, language: 'ja', emit: (e) => gone.push(e), cut: { endSilenceMs: 600, maxUtteranceMs: 30000, speculativeSilenceMs: 0 } });
+    const tr3 = createTranscriber({ client: slowClient, language: 'ja', emit: (e) => gone.push(e), cut: { endSilenceMs: 600, maxUtteranceMs: 30000 } });
     for (let i = 0; i < 8; i++) tr3.push(toneFrame(true));          // 話している最中（まだ区切っていない）
     tr3.discard();
     for (let i = 0; i < 9; i++) tr3.push(toneFrame(false));         // 無音が続いても、捨てた発話は区切られて出てこない

@@ -1,4 +1,4 @@
-// チャンネルの通話の声（core/voice/call-voice.mjs。C4）: 2 人の端末の声を偽の OpenRouter で書き起こし、話した人の身分でスレッドへ書く・
+// チャンネルの通話の声（core/voice/call-voice.mjs。C4）: 2 人の端末の声を偽の聞き取り（PC の中のモデルの身代わり）で書き起こし、話した人の身分でスレッドへ書く・
 // 呼ばれた bot の返事は部屋に 1 回だけ合成して全員へ流す・上限は bot が話した音の長さだけで数える・部屋の出来事（出た・終わり・共有）。
 // 部屋の知らせ（core/call/room.mjs の onChange）と、bot の名前に @ を付ける tagBotNames も。
 import { EventEmitter } from 'node:events';
@@ -13,7 +13,7 @@ export const title = 'チャンネルの通話の声: 2 人の書き起こしを
 
 const KEY = 'sk-or-v1-0123456789abcdef0123456789abcdef';
 const CH = 'c_call';
-// wait: 偽の OpenRouter・聞き取りの非同期の結果を待つ（出来事の口が無いので、条件を短い間隔で見る）
+// wait: 偽の聞き取り・読み上げの非同期の結果を待つ（出来事の口が無いので、条件を短い間隔で見る）
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, ms = 8000) { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await sleep(10); } return fn(); }
 
@@ -57,10 +57,13 @@ export default async function (t) {
   const listBots = async () => { listBotsCalls++; return BOTS; };
   const adds = [];
   let todayCall = 0;
-  const usage = { add: async (d) => { adds.push(d); }, today: async () => ({ callSeconds: todayCall, sttSeconds: 0, ttsChars: 0 }) };
+  const usage = { add: async (d) => { adds.push(d); }, today: async () => ({ callSeconds: todayCall, ttsChars: 0 }) };
   const phrases = () => ({ code: 'コード', table: '表', log: 'ログ', shareOn: '画面の共有を始めました', shareOff: '画面の共有を終えました' });
+  // 聞き取りの身代わり: spoken をそのまま返す（偽の OpenRouter は読み上げだけ受ける）
+  let sttCalls = 0;
+  const stt = { model: 'cohere-transcribe-2-nano-int4', transcribe: async () => { sttCalls++; return { text: spoken, model: 'cohere-transcribe-2-nano-int4', tookMs: 1 }; } };
   const make = (clients = {}) => createCallVoice({
-    rooms, clients, usage, phrases, sockets: new Map(), uiLang: () => 'ja', getPrefs: async () => ({}),
+    rooms, clients: { stt, ...clients }, usage, phrases, sockets: new Map(), uiLang: () => 'ja', getPrefs: async () => ({}),
     getEndpoint: async () => ({ kind: 'openrouter', key: KEY, baseUrl: api.url }),
     identityOf: (ep) => `openrouter:${ep?.key ?? ''}`,
     configOf: (ep) => (ep ? { baseUrl: ep.baseUrl, kind: 'openrouter', apiKey: ep.key } : null),
@@ -122,10 +125,9 @@ export default async function (t) {
     t.ok('bot の声: 2 人に同じ文の id・同じ長さの音が届く（[1][id][PCM]）', ida.length > 0 && JSON.stringify(ida) === JSON.stringify(idb) && pcmOf(a) === pcmOf(b) && pcmOf(a) > 0);
     t.ok('bot の声: seg・turn.end は全員へ', a.json.some((m) => m.t === 'seg' && m.text === '了解です。') && b.json.some((m) => m.t === 'seg' && m.text === '了解です。'));
     const callSec = adds.filter((d) => 'callSeconds' in d).reduce((n, d) => n + d.callSeconds, 0);
-    const sttSec = adds.filter((d) => 'sttSeconds' in d).reduce((n, d) => n + d.sttSeconds, 0);
     t.ok('上限の数え方: 使った時間（callSeconds）は bot が話した音の長さだけ（流した PCM ÷ 2 ÷ 24000）。2 人へ流しても 1 回分',
       Math.abs(callSec - pcmOf(a) / 2 / 24000) < 1e-6, `${callSec} vs ${pcmOf(a) / 2 / 24000}`);
-    t.ok('上限の数え方: 聞き取りの時間は callSeconds に入れず sttSeconds へ', sttSec > 0 && adds.every((d) => !('callSeconds' in d && 'sttSeconds' in d)));
+    t.ok('上限の数え方: 聞き取り（PC の中）の時間は台帳に足さない', adds.every((d) => !('sttSeconds' in d)));
 
     // ---- B が話す → 同じスレッドへ B の身分で
     await say(cv, b, '次はKitやって');
@@ -145,11 +147,11 @@ export default async function (t) {
     t.ok('スピーカー: 切った B へは音も seg も流さない。A へは流す。合成は 1 回', b.audio.length === bAudio && api.records.tts.length - ttsBefore === 1 && a.json.some((m) => m.t === 'seg' && m.text === 'はい。') && !b.json.some((m) => m.t === 'seg' && m.text === 'はい。'));
 
     // ---- マイク: 切った人の音は聞き取らない
-    const sttBefore = api.records.stt.length;
+    const sttBefore = sttCalls;
     b.msg({ t: 'mute', on: true });
     b.speak();
     await sleep(300); // wait: 送った音が聞き取りへ行かないこと（来ないものは出来事で待てない）
-    t.ok('マイク: mute の間に届いた音は聞き取りへ送らない', api.records.stt.length === sttBefore);
+    t.ok('マイク: mute の間に届いた音は聞き取りへ送らない', sttCalls === sttBefore);
 
     // ---- 画面共有の印・出た人
     cv.onRoomChange({ type: 'share', channelId: CH, connId: 'pb', uid: 'ub', on: true });

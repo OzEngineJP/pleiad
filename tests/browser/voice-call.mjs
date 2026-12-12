@@ -1,12 +1,13 @@
 // 通話モードの打鍵（実ブラウザー。承認済み 2026-10-06、docs/specs/web.md「確かめ方」）:
-//   頭の通話ボタン → 準備中 → 聞いています → 声（偽のマイク）→ 片が吹き出しに足される → まとめ待ち（残りの線・［いま送る］［取り消す］）→ 1 通で送る → 返事 → 読んでいる場所の下線が伸びる →
+//   頭の通話ボタン → 準備中 → 聞いています → 声（偽のマイク）→ 途中の文字が吹き出しに出る → まとめ待ち（残りの線・［いま送る］［取り消す］）→ 1 通で送る → 返事 → 読んでいる場所の下線が伸びる →
 //   止める（ここで止めました · 続きを読む）→ ミュート → 終える。さらに、取り消す・送信待ち（時計と［取り消す］）・差し込み待ち → AI に渡しました（承認済み 2026-10-07）。
 //   待っている間の声（受け取りの一言・待ちの実況）と、通話を終えたときのまとめ待ち（［切る］・会話を移る）。
 //   Chats の会話（スレッドに通話は無い。チャンネルの通話は、入ると書き起こし・bot の声）。権限なし・キーなしの一行。ライト・ダーク・1280・360。
-//   失敗の知らせ（承認済み 2026-10-07）: 聞き取れなかった行（会話の末尾 → 話し始めて畳む・続けて N 回・キーの拒否・通話を終えて消える）・読み上げの失敗（返事の下）・通話の状態の一行（× ・キーを入れると消える・会話を移ると消える）。
+//   失敗の知らせ（承認済み 2026-10-07）: 聞き取れなかった行（会話の末尾 → 話し始めて畳む・続けて N 回・通話を終えて消える）・読み上げの失敗（返事の下）・通話の状態の一行（× ・キーを入れると消える・会話を移ると消える）。
 // 実行: node tests/browser/voice-call.mjs   （playwright-core は playwright-cli 同梱のものを使う。環境変数 PW_CORE・PW_CHROMIUM で替えられる）
 //   VOICE_SHOTS=<ディレクトリ> を渡すと、場面ごとに撮る（temporary/screenshots/voice-call-<場面>.png）。
-// 本物のサーバー（fake バックエンド・一時のデータ置き場・別ポート）と偽の OpenRouter（tests/lib/fake-openrouter.mjs）を立て、Chromium の
+// 本物のサーバー（fake バックエンド・一時のデータ置き場・別ポート）と偽の OpenRouter（読み上げだけ。tests/lib/fake-openrouter.mjs）を立て、聞き取りは
+// モデルを使わない偽の子（tests/lib/fake-stt-runner.mjs。返す字は PLEIAD_STT_REPLY_FILE のファイルで場面ごとに替える）に任せ、Chromium の
 // --use-fake-device-for-media-stream・--use-file-for-fake-audio-capture（声のような音の WAV）・--use-fake-ui-for-media-stream で動かす。実データには触れず、本物の OpenRouter へは送らない。
 import fs from 'node:fs';
 import os from 'node:os';
@@ -57,25 +58,6 @@ function writeSpeechWav(file, bursts = [[0.3, 1.7], [1.95, 3.35]], secs = 24) {
   fs.writeFileSync(file, Buffer.concat([head, data]));
 }
 
-// 部分認識と確定認識の要求数は実行ごとに変わるので、声の高さで同じ発言を識別する。
-function transcriptForBurst(wav, utterances) {
-  const sampleRate = wav.readUInt32LE(24);
-  const energy = (frequency) => {
-    let cosine = 0;
-    let sine = 0;
-    for (let offset = 44; offset + 1 < wav.length; offset += 8) {
-      const phase = Math.PI * frequency * (offset - 44) / sampleRate;
-      const sample = wav.readInt16LE(offset);
-      cosine += sample * Math.cos(phase);
-      sine += sample * Math.sin(phase);
-    }
-    return cosine ** 2 + sine ** 2;
-  };
-  const ranked = utterances.map(([frequency, message]) => ({ message, energy: energy(frequency) }));
-  ranked.sort((first, second) => second.energy - first.energy);
-  return ranked[0].message;
-}
-
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-host-voice-ui-')));
 const wav = path.join(scratch, 'speech.wav');
 writeSpeechWav(wav);
@@ -90,23 +72,16 @@ writeSpeechWav(wavFar, [[0.3, 1.7], [7.0, 8.4]], 24);
 const replyFile = path.join(scratch, 'reply.json');
 fs.writeFileSync(replyFile, JSON.stringify({ when: QUESTION, steps: [{ text: REPLY }] }));
 
-// 聞き取り: 1 つ目の片・2 つ目の片（前の片と重なる）・全体。少し遅らせて、実際の往復のように。場面ごとに、返す字を順に並べる（足りなくなったら最後の字）
-const sttTexts = ['署名の鍵はどこで', QUESTION];
-let sttLast = QUESTION;
-const resetTranscript = () => { sttTexts.length = 0; sttLast = QUESTION; };
-let identifyBursts = false;
+// 聞き取り: 偽の子は、読むたびにこのファイルの中身を返す（同じ発話への読み直しには全文が返る）。場面ごとに替える。
+//   中身が文字ならその文字 / { fail: true } なら読みが失敗 / { byFreq: [[Hz, 文字], ...] } なら、音の一番強い高さの文字（偽のマイクの声の高さで発話を見分ける）
+const sttFile = path.join(scratch, 'stt-reply.txt');
+const setStt = (said) => fs.writeFileSync(sttFile, typeof said === 'string' ? said : JSON.stringify(said));
+const resetTranscript = () => setStt(QUESTION);
+resetTranscript();
 let ttsStatus = 200;   // 読み上げの失敗の場面だけ 500 にする
-const api = await startFakeOpenRouter({
-  speechStatus: () => ttsStatus,
-  transcripts: (_request, _index, wav) => {
-    if (identifyBursts) return transcriptForBurst(wav, threeUtterances);
-    if (sttTexts.length) sttLast = sttTexts.shift();
-    return sttLast;
-  },
-  sttDelay: () => 220, ttsMsPerChar: 110, ttsFirstByteDelayMs: 150,
-});
+const api = await startFakeOpenRouter({ speechStatus: () => ttsStatus, ttsMsPerChar: 110, ttsFirstByteDelayMs: 150 });
 const server = await startServer({
-  env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url, PLEIAD_FAKE_VOICE_REPLY: replyFile, PLEIAD_LOCALE: 'ja', PLEIAD_FAKE_STEER_CONFIRM_MS: '1500' },
+  env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url, PLEIAD_STT_REPLY_FILE: sttFile, PLEIAD_FAKE_VOICE_REPLY: replyFile, PLEIAD_LOCALE: 'ja', PLEIAD_FAKE_STEER_CONFIRM_MS: '1500' },
   dataDir: path.join(scratch, 'data'), timeoutMs: 60_000,
 });
 const URL_ = `http://127.0.0.1:${server.port}/?token=${server.token}`;
@@ -186,7 +161,7 @@ try {
     check((await page.locator('#composer .vc-mic').getAttribute('aria-label')).startsWith('マイクをミュート · '), 'マイクの名前に状態の語（ボタンの名前と title）');
     await shot(page, 'chat-listening-1280-light');
 
-    // 声 → 聞き取り中 → 片
+    // 声 → 聞き取り中 → 途中の文字
     await until(async () => (await msOf(page, '#composer')) === 'hearing', 'hearing', 20000);
     const bubble = page.locator('#thread .vc-live');
     await until(async () => (await bubble.count()) === 1 && (await bubble.locator('.lw').count()) > 0, 'live words', 20000);
@@ -293,7 +268,7 @@ try {
   }
 
   // ===== 作業中に 3 回話す（間は 2.6 秒）: 差し込み待ち → AI に渡しました / 送信待ち ＋ 取り消す =====
-  identifyBursts = true;
+  setStt({ byFreq: threeUtterances });
   for (const scenario of ['steer', 'queued']) {
     scenarioBrowser = await launch(wavThree);
     // 2 回目・3 回目は作業中に届く。steer: 途中送信を受ける台本（bg）→ 差し込み待ち（1.5 秒）→ 渡しました。queued: 受けない台本（長いツール）→ 送信待ち
@@ -341,7 +316,7 @@ try {
     await scenarioBrowser.close();
     scenarioBrowser = null;
   }
-  identifyBursts = false;
+  resetTranscript();
 
   // ===== 待っている間の声: 受け取りの一言・待ちの実況 =====
   // 受け取りの一言・待ちの実況は、いつも入っている。この場面で読み上げに出る文を確かめる
@@ -431,18 +406,20 @@ try {
   // ===== 失敗の知らせ（承認済み 2026-10-07。docs/design-system.md「通話モード」）=====
   browserFar = await launch(wavFar);
   const ghostText = (page) => page.locator('#thread .vc-ghost .vc-gl').innerText().then((x) => x.replace(/\s+/g, ' ').trim()).catch(() => '');
-  const failAll = (status) => { sttTexts.length = 0; sttTexts.push({ status }); sttLast = { status }; };
+  const failAll = () => setStt({ fail: true });
   const noteShown = (page) => page.locator('#composer .vc-note.show').count();
   {
     // 聞き取れなかった: 会話の末尾に 1 行（入力欄の下ではない）→ 次に話し始めたら畳んで声の吹き出しに替わる → 送られると跡は残らない
-    failAll(500);
+    failAll();
     const { page, context } = await newPage({ on: browserFar });
     await page.locator(CHAT_CALL).click();
     await until(async () => (await msOf(page, '#composer')) === 'listening', 'fail listening');
     await until(async () => await page.locator('#thread .vc-ghost').count(), 'listen fail row', 30000);
     await sleep(350);
     check((await ghostText(page)).includes('聞き取れませんでした。もう一度話してください'), '聞き取れなかった: 会話の末尾に 1 行（面を塗らない警告の行）');
-    check((await noteShown(page)) === 0, '聞き取れなかった: 入力欄の下には出ない（通話の状態だけの欄）');
+    // 入力欄の下は通話の状態の欄。読みそのものが失敗したので、「聞き取りのモデルを使えません」だけが出る（聞き取れなかった行の文言は入らない）
+    const stateNote = await page.locator('#composer .vc-note.show .vc-nt').innerText().catch(() => '');
+    check(stateNote.includes(UI_JA.voice.note.sttUnavailable) && !stateNote.includes('聞き取れませんでした'), '聞き取れなかった: 入力欄の下には、聞き取りを使えない状態だけが出る（聞き取れなかった行の文言は入らない）', stateNote);
     check(await page.locator('#thread > .vc-ghost:last-child').count() === 1 && await page.locator('#thread .vc-ghost [role=status]').count() === 1, '聞き取れなかった: 会話の末尾の行・読み上げ領域（role=status）');
     check((await page.locator('#thread .vc-ghost .vmark').getAttribute('aria-label')) === '聞き取れなかった発話' && (await page.locator('#thread .vc-ghost .vc-ghost-body').evaluate((n) => getComputedStyle(n).backgroundColor)) === 'rgba(0, 0, 0, 0)', '聞き取れなかった: 行頭は斜線のマイク。吹き出しではない（面を塗らない）');
     check((await page.locator('#thread .m.user:not(.vc-ghost .m)').evaluateAll((ns) => ns.filter((n) => !n.closest('.vc-ghost')).length)) === 0, '聞き取れなかった: 送られた発言の行は 1 つも無い');
@@ -454,14 +431,15 @@ try {
     check(true, '次に話し始めたら、行は畳まれて声の吹き出しに替わる');
     await shot(page, 'chat-listen-fail-folded-1280-light');
     await until(async () => (await page.locator('#thread .mw:not(.vc-live) .m.user').filter({ hasText: QUESTION }).count()) >= 1, 'sent after fail', 40000);
-    check((await page.locator('#thread .vc-ghost').count()) === 0 && (await noteShown(page)) === 0, '送られたあとに、失敗の跡（行・入力欄の下の一行）は残らない');
+    await until(async () => (await noteShown(page)) === 0, 'state note cleared by the next read', 5000);
+    check((await page.locator('#thread .vc-ghost').count()) === 0, '送られたあとに、失敗の跡（行・入力欄の下の一行）は残らない（次に読めたら使えない状態の一行も消える）');
     await page.locator(CHAT_CALL).click();
     await context.close();
     await sleep(400);
   }
   {
     // 続けて 2 回: 同じ行が「続けて 2 回」に更新され、手がかりと［設定を開く］が付く。通話を終えたら消える（360・ダーク）
-    failAll(500);
+    failAll();
     const { page, context } = await newPage({ on: browserFar, width: 360, height: 760, scheme: 'dark' });
     await startCallFromMenu(page);
     await until(async () => await page.locator('#thread .vc-ghost').count(), 'first miss', 30000);
@@ -477,22 +455,8 @@ try {
     check(await page.locator('#voicePanel').isVisible(), '行の［設定を開く］で設定 › 通話が開く');
     await page.evaluate(selector => document.querySelector(selector)?.click(), CHAT_CALL);   // 設定の面が頭を覆っている
     await until(async () => (await page.locator('#thread .vc-ghost').count()) === 0, 'ghost gone on end', 3000);
-    check((await noteShown(page)) === 0, '通話を終えたら、聞き取れなかった行は消える（時間では消えない）');
-    await context.close();
-    await sleep(400);
-  }
-  {
-    // キーが拒否された（401）: 1 回目から「待っても直らない」文と行き先（動きを減らす設定では瞬時）
-    failAll(401);
-    const { page, context } = await newPage({ on: browserFar, scheme: 'dark', reduced: true });
-    await page.locator(CHAT_CALL).click();
-    await until(async () => await page.locator('#thread .vc-ghost').count(), 'key rejected row', 30000);
-    check(/聞き取りのキーが受け付けられませんでした/.test(await ghostText(page)) && /秘密情報と変数で確かめてください/.test(await ghostText(page)) && await page.locator('#thread .vc-ghost .vc-nb').isVisible(), 'キーが拒否された（401）: 1 回目から「聞き取れませんでした」ではなくキーの問題として出す');
-    check((await page.locator('#thread .vc-ghost').evaluate((n) => n.getAnimations().length)) === 0, '動きを減らす設定では、行は動かずに出る');
-    await shot(page, 'chat-listen-fail-key-1280-dark-reduced');
-    await page.locator(CHAT_CALL).click();
-    await until(async () => (await page.locator('#thread .vc-ghost').count()) === 0, 'key row gone', 3000);
-    check(true, '動きを減らす設定では、通話を終えると行はすぐ消える');
+    check((await page.locator('#thread .vc-ghost').count()) === 0, '通話を終えたら、聞き取れなかった行は消える（時間では消えない）');
+    check(((await page.locator('#composer .vc-note.show .vc-nt').innerText().catch(() => '')) || '').includes(UI_JA.voice.note.sttUnavailable), '聞き取りを使えない状態の一行は、通話を終えても残る（通話の状態の一行。次の通話・× で消える）');
     await context.close();
     await sleep(400);
   }
@@ -593,7 +557,7 @@ try {
     await shot(page, 'settings-voice-1280-light');
     // 固定した動きを説明する一言（.vc-nextcall）は、設定の項目ではないので数えない
     const settingsText = await page.locator('#voicePanel').evaluate((n) => { const c = n.cloneNode(true); c.querySelectorAll('.vc-nextcall').forEach((x) => x.remove()); return c.textContent; });
-    check([UI_JA.voice.settings.models.stt, UI_JA.voice.settings.models.tts, UI_JA.voice.settings.models.language].every((w) => settingsText.includes(w)) && !['話の区切り', '割り込み', '効果音', '受け取りの一言', '待ちの実況', 'エコー除去'].some((w) => settingsText.includes(w)), '設定 › 通話は、モデルと言語だけ（話の区切り・割り込み・効果音などは製品で決めた動きで、設定に出さない）');
+    check([UI_JA.voice.settings.models.tts, UI_JA.voice.settings.models.language].every((w) => settingsText.includes(w)) && !['話の区切り', '割り込み', '効果音', '受け取りの一言', '待ちの実況', 'エコー除去'].some((w) => settingsText.includes(w)), '設定 › 通話は、読み上げのモデルと言語だけ（聞き取りは PC の中で動くので、モデルの選びは無い。話の区切り・割り込み・効果音などは製品で決めた動きで、設定に出さない）');
     await page.setViewportSize({ width: 360, height: 900 });
     check(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), '設定 › 通話は 360 幅で横にはみ出さない');
     await shot(page, 'settings-voice-360-light');
@@ -604,10 +568,10 @@ try {
 
   // ===== チャンネルの通話（C4・C5）: スレッドに通話は無い。チャンネルの通話に入ると、声が話した人の名前でチャンネルの新しいスレッドへ書かれ、呼ばれた bot が声で返す =====
   {
-    await sleep(1500);   // 前の場面の聞き取りの返事が出尽くしてから、この場面の字を並べる
+    await sleep(1500);   // 前の場面の聞き取りの読みが出尽くしてから、この場面の字を並べる
     resetTranscript();
     const SPOKEN = 'Owl echo:了解です';   // 声では @ を言えない。チャンネルのメンバーの bot の名前に @ が付いて bot が起きる
-    sttLast = SPOKEN;
+    setStt(SPOKEN);
     await admin.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
     const owl = (await admin.cmd('invoke', { op: 'bots.create', args: { name: 'Owl', icon: '🦉', backend: 'fake', persona: '調べ物が得意' } }));
     const ch = await admin.cmd('invoke', { op: 'channels.create', args: { name: 'release-ci', purpose: 'リリースの CI を見張る', members: [owl.id] } });

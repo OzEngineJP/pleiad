@@ -7,8 +7,6 @@ export const CALL_LIMIT_MINUTES = 30;    // 1 回の通話の長さの上限（�
 export const DAILY_LIMIT_MINUTES = 120;  // 1 日（この PC の日付）の通話の長さの上限（分）。超えたら始められない
 
 export const DEFAULTS = Object.freeze({
-  sttModel: 'microsoft/mai-transcribe-2',               // 聞き取り。日本語の文字誤り 0.5%・往復 0.4〜0.5 秒。混む時間帯は 429 が出るので予備を持つ
-  sttFallbackModel: 'assemblyai/universal-3-5-pro',     // 429 のときの予備（空にすると予備なし）
   ttsModel: 'qwen/qwen3-tts-1.7b',                      // 読み上げ。日本語の声（ono_anna）があり ZDR の提供元（Together）がある。PCM 24kHz、最初の音まで約 1.3 秒
   ttsVoice: 'ono_anna',
   language: 'auto',                                     // auto は画面の言語（ja・en）。聞き取りの言語の指定
@@ -58,8 +56,6 @@ export function normalizeVoiceSettings(raw, { strict = false } = {}) {
     if (typeof v === 'string' && ((allowEmpty && v === '') || ok.test(v))) out[key] = v;
     else bad(key, 'format');
   };
-  text('sttModel', MODEL);
-  text('sttFallbackModel', MODEL, true);
   text('ttsModel', MODEL);
   text('ttsVoice', VOICE);
   // 使えなくなったモデルは既定へ移す（書くときも断らない。保存済みの全部の欄を重ねて書くので、断ると通話の設定が変えられなくなる）
