@@ -1,6 +1,7 @@
+import { createRoutineSheet } from '../../web/channels/routine-sheet.mjs';
+import { withPage } from '../lib/channels-page.mjs';
 // ルーティンの編集のシート・脇・見出しの決まりごと（web/channels/routine-model.mjs・routine-store.mjs。DOM に触れない）と、入口の配線。
 // 画面の打鍵は tests/browser/routine-sheet.cjs。
-import { readFileSync } from 'node:fs';
 import {
   KINDS, DISABLED_KINDS, defaultTrigger, defaultRoutineMode, validRoutineMode, newDraft, fromRoutine, switchKind, fieldsOf, sameDraft, validate,
   parseCron, nextCron, describeCron, nextRun, dayKind, sortForSide, lastFailed, listOf, applyChange, minutesText, triggerText, daysText, timeText,
@@ -10,7 +11,6 @@ import { createRoutineStore, getRoutineStore, routineStoreEvent } from '../../we
 export const name = 'routine-sheet-model';
 export const title = 'ルーティンの編集: 検査・保存する欄・cron の見積もり・脇の並べ方・一覧の写し・入口の配線';
 
-const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 const at = (y, mo, d, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime();
 const fmtTime = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
@@ -180,10 +180,37 @@ export default async function (t) {
   routineStoreEvent(scopedHost, { type: 'routinesChanged', routine: { id: 'r_l2', name: 'local only' } });
   t.ok('hostId の無い routinesChanged は手元だけへ当てる', localStore.list().length === 2 && studioStore.list().length === 2);
 
-  // ---- 配線（ソースの文字列。画面を持たないテストで、つなぎ忘れを見つける）
-  const index = read('web/channels/index.mjs'), sidebar = read('web/channels/sidebar.mjs'), feed = read('web/channels/feed.mjs'), sheet = read('web/channels/routine-sheet.mjs');
-  t.ok('入口: index.mjs がルーティンの経路を開く・脇が行と＋を持つ・見出しがボタンを置く', /routines\.open\(\{ routineId: view\.id/.test(index) && /openRoutine\(\{ routineId/.test(sidebar) && /sortForSide/.test(sidebar) && /headingButton\(host, ch/.test(feed));
-  t.ok('シートは routines.* の操作だけを呼ぶ（新しい WS コマンドを足さない）', ['create', 'update', 'pause', 'resume', 'delete', 'run', 'get'].every((op) => sheet.includes(`routines.${op}`)) && !/cmd\('(?!modes)/.test(sheet.replace(/host\.cmd\('modes'/g, '')));
-  t.ok('試しに動かすは dryRun: true で呼ぶ', /routines\.run', \{ routineId: id, dryRun: true \}/.test(sheet));
-  t.ok('選べない種類はモデルに従う', /DISABLED_KINDS/.test(sheet));
+  await withPage(async ui => {
+    const saved = [], trials = [];
+    const service = {
+      openRoutineDialog: ui.openRoutineDialog,
+      loadModes: async () => ({ modes: MODES }),
+      async invoke(op, args) {
+        if (op === 'bots.list') return { bots: [{ id: 'b_owl', backend: 'claude', name: 'Owl' }] };
+        if (op === 'channels.list') return { channels: [{ id: 'c_daily', kind: 'channel', name: 'daily' }] };
+        if (op === 'routines.run') trials.push(args);
+        if (op === 'routines.get') return { ...base(), id: args.routineId };
+        if (op === 'routines.update') { saved.push(args); return { ...args, id: args.routineId }; }
+        return {};
+      },
+    };
+    const sheet = createRoutineSheet(service, { onClose() {} });
+    await sheet.open({ routineId: 'r1' });
+    const name = document.getElementById('rsName');
+    t.ok('編集を開くと保存済みの名前が出る', name.value === base().name);
+    for (const value of ['', '夕方のまとめ']) {
+      name.value = value;
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+      document.getElementById('rsSave').click();
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('空欄は保存せず、有効な名前だけ保存する', saved.length === (value ? 1 : 0));
+    }
+    t.ok('変更したルーティンが脇の一覧にも反映される', saved[0]?.routineId === 'r1'
+      && getRoutineStore(service).get('r1')?.name === '夕方のまとめ');
+    await sheet.open({ routineId: 'r1' });
+    document.getElementById('rsTryBtn').click();
+    await new Promise(resolve => setImmediate(resolve));
+    t.ok('試しに動かす操作は保存先を指定して試行だけを頼む', trials[0]?.routineId === 'r1' && trials[0].dryRun === true);
+    sheet.dismiss();
+  });
 }

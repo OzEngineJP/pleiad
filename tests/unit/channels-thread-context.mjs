@@ -1,6 +1,6 @@
+import { withChannel } from '../lib/channels-page.mjs';
 // スレッドの入力欄に出す文脈メーターと自動圧縮の状態（承認済み 2026-12-05）。
 // 複数 bot 時の対象の選び方・状態統合・表示用ビュー・読み取り専用の配線と DOM を検証する。
-import { readFileSync } from 'node:fs';
 import { t as tr } from '../../web/i18n.mjs';
 import {
   pickThreadContextTarget,
@@ -11,11 +11,10 @@ import {
 export const name = 'channels-thread-context';
 export const title = 'スレッドの文脈メーター: bot の選び方・状態の統合・読み取り専用ビュー・配線';
 
-const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 const compactNumber = (v) => `${Math.round(v / 1000)}k`;
 const compactTime = (at) => `T${at}`;
 
-export default function (t) {
+export default async function (t) {
   const owl = { id: 'b_owl', name: 'Owl' };
   const lynx = { id: 'b_lynx', name: 'Lynx' };
   const bots = new Map([[owl.id, owl], [lynx.id, lynx]]);
@@ -163,35 +162,12 @@ export default function (t) {
   t.ok('狭い画面で予約だけあるときもメーター位置に時計を出す',
     narrowScheduledOnly.show && narrowScheduledOnly.showMeter === true && narrowScheduledOnly.scheduled === true && narrowScheduledOnly.amounts === null);
 
-  // ---- 配線と読み取り専用の保証
-  const composerSrc = read('web/ui/channels/ChannelComposer.tsx');
-  const threadSrc = read('web/channels/thread.mjs');
-  const usageTsx = read('web/ui/history/ContextUsage.tsx');
-  const css = read('web/style.css');
-  const compactionCss = read('web/compaction.css');
-  const serverSrc = read('core/server.mjs');
-  t.ok('thread-composer の UNUSED から contextMeterWrap と contextStripStatus を外し、読むだけの要素にしている',
-    !/const UNUSED = \[[^\]]*contextMeterWrap/.test(composerSrc)
-    && !/const UNUSED = \[[^\]]*contextStripStatus/.test(composerSrc)
-    && composerSrc.includes('createRoot(els.contextMeterWrap)')
-    && /<ContextStripMeter[^>]*\sreadOnly\s/.test(composerSrc)
-    && usageTsx.includes('className="context-meter readonly"'));
-  t.ok('thread.mjs が contextWindow・compaction・compactionSchedule・contextRebuild・sessionsRefreshed を購読している',
-    ['contextWindow:', 'compaction:', 'compactionSchedule:', 'contextRebuild:', 'sessionsRefreshed()'].every((k) => threadSrc.includes(k)));
-  t.ok('ContextStripMeter の readOnly と subject はオプショナル（チャット側の呼び出しを変えない）',
-    /readOnly = false/.test(usageTsx) && /subject\?: string/.test(usageTsx));
-  t.ok('CSS で #thContextStrip の順・tight・readonly・subject を定義し、700px 以下はチャット・スレッド・流れの 3 つとも帯を出さない（⋮ の中で見る）',
-    css.includes(':is(#thContextStrip,#chFeedContextStrip) > .context-meter-wrap{order:2;flex:none}')
-    && css.includes(':is(#contextStrip,#thContextStrip,#chFeedContextStrip) > :is(.context-meter-wrap,.context-strip-status),:is(#thContextStrip,#chFeedContextStrip) > .usage-chip{display:none}')
-    && compactionCss.includes('.context-meter.readonly')
-    && compactionCss.includes('.context-meter-subject'));
-  t.ok('スレッドの送信予約の行は host.schedules()（schedules の出来事の全件）から読み、取り消す・今すぐ送る・編集が使える',
-    read('web/channels/thread.mjs').includes("(host.schedules?.() ?? []).filter((r) => r.kind === 'post'")
-    && read('web/channels/index.mjs').includes('host.schedules = () => scheduleEntries')
-    && read('web/channels/index.mjs').includes('scheduleEntries = entries')
-    && read('web/outbox.mjs').includes('ports.channelsUi.schedulesChanged(entries)'));
-  t.ok('server.mjs は文脈の出来事をスレッドの枠だけへ足す（WATCH_EXEMPT は turnEnd のまま。ほかの画面へ全部は流さない）',
-    /const WATCH_EXEMPT = new Set\(\["turnEnd"\]\)/.test(serverSrc)
-    && /const THREAD_SLOT_EVENTS = new Set\(\[[^\]]*"compaction"[^\]]*"contextRebuild"/.test(serverSrc)
-    && serverSrc.includes('!THREAD_SLOT_EVENTS.has(event.type)'));
+  await withChannel(async ({ pane }) => {
+    pane.onEvent({ type: 'contextWindow', sessionId: 's1', usedTokens: 120000, windowTokens: 200000 });
+    pane.onEvent({ type: 'contextWindow', sessionId: 'other', usedTokens: 10000, windowTokens: 200000 });
+    await new Promise(resolve => setImmediate(resolve));
+    const meter = document.getElementById('thContextMeter');
+    t.ok('対象の会話の使用率を操作できない形で表示する', meter?.matches('.readonly[role="group"]')
+      && meter.textContent.includes('60%') && !meter.querySelector('button'));
+  });
 }

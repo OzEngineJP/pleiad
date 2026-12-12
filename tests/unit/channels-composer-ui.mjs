@@ -1,7 +1,7 @@
+import { withChannel } from '../lib/channels-page.mjs';
 // チャンネル・スレッドの入力欄を Chats の入力欄に揃えた部分の、画面を持たない判定:
 // 送る本文（文中の添付の印・文末に付く添付・順番）・書きかけの保存の形と上限・添付つきの投稿の本文の描き方・配線。
 // 画面の打鍵（貼り付け・ドロップ・一覧・下書きの復元・スレッド）は tests/browser/channels-composer.cjs（実ブラウザー）。
-import { existsSync, readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { attachedKey, orderAttachments, composeBody, parseDrafts, pruneDrafts, serializeDrafts, DRAFT_LIMIT, feedDraftKey, threadDraftKey } from '../../web/channels/ch-attach-model.mjs';
 import { attachedBodyHtml, wireAttachmentZoom } from '../../web/channels/post.mjs';
@@ -9,9 +9,8 @@ import { attachedBodyHtml, wireAttachmentZoom } from '../../web/channels/post.mj
 export const name = 'channels-composer-ui';
 export const title = 'チャンネルの入力欄（Chats に揃えた分）: 送る本文と添付の印・書きかけの保存・添付つきの投稿の描き方・配線';
 
-const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 
-export default function (t) {
+export default async function (t) {
   // ---- 送る本文（web/client.mjs の submit と同じ決まり）
   const a = { path: 'C:\\up\\a.png', name: 'a.png', mime: 'image/png' }, b = { path: '/up/b.txt', name: 'b.txt' }, c = { path: '/up/c.pdf', name: 'c.pdf', mime: 'application/pdf' };
   t.ok('文中の印はそのまま。文中に無い添付だけ、末尾に印の行を足す（日本語の印）', (() => {
@@ -62,7 +61,8 @@ export default function (t) {
   t.ok('一致しない印は本文のまま残す（消さない）', attachedBodyHtml('[添付] /elsewhere.txt', [file], md).includes('[添付] /elsewhere.txt'));
 
   // ---- 投稿の本文の画像を押す
-  const dom = new JSDOM(`<div class="ch-log"><div class="post-body"><p><img class="md-img" src="/local-file?path=x" alt="図" data-file-path="D:/work/logo.png"></p><figure><button class="msg-att-zoom"><img src="/att.png" alt="添付" data-file-path="D:/work/att.png"></button></figure><a class="md-link" href="#linked"><img class="md-img" src="/linked.png" alt="リンク画像"></a></div></div>`, { url: 'http://127.0.0.1/' });
+  const dom = new JSDOM(`<link rel="stylesheet" href="${new URL('../../web/style.css', import.meta.url)}"><div class="ch-log"><div class="post-body"><p><img class="md-img" src="/local-file?path=x" alt="図" data-file-path="D:/work/logo.png"></p><figure><button class="msg-att-zoom"><img src="/att.png" alt="添付" data-file-path="D:/work/att.png"></button></figure><a class="md-link" href="#linked"><img class="md-img" src="/linked.png" alt="リンク画像"></a></div></div>`, { url: 'http://127.0.0.1/', resources: 'usable' });
+  await new Promise(resolve => dom.window.addEventListener('load', resolve, { once: true }));
   const log = dom.window.document.querySelector('.ch-log');
   const calls = [];
   wireAttachmentZoom(log, { openImage: (...args) => calls.push(args) });
@@ -72,26 +72,65 @@ export default function (t) {
   dom.window.document.querySelector('.msg-att-zoom img').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
   t.ok('添付の画像も今までどおり openImage が呼ばれる', calls.length === 2 && calls[1][1] === '添付' && calls[1][2] === 'D:/work/att.png');
   const linkedImg = dom.window.document.querySelector('a .md-img');
+  t.ok('本文の画像は拡大、リンク内の画像はリンクのカーソルになる',
+    dom.window.getComputedStyle(mdImg).cursor === 'zoom-in' && dom.window.getComputedStyle(linkedImg).cursor === 'pointer');
   linkedImg.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
   t.ok('リンクの中の画像の扱いは Chats の今の動きに合わせる', calls.length === 3 && calls[2][3] === linkedImg);
 
-  // ---- 配線（文字列で）
-  const composer = read('web/composer/composer.mjs') + read('web/ui/channels/ChannelComposer.tsx'), feed = read('web/channels/feed.mjs'), thread = read('web/channels/thread.mjs'), channelsIndex = read('web/channels/index.mjs'), att = read('web/channels/ch-attachments.mjs') + read('web/composer/attachments.mjs');
-  t.ok('流れもスレッドも同じ入力欄の部品（createThreadComposer）。流れだけの自前の欄は無い', /prefix: 'chFeed'/.test(feed) && /createThreadComposer/.test(feed) && /createThreadComposer/.test(thread) && !existsSync(new URL('../../web/channels/ch-composer.mjs', import.meta.url)));
-  t.ok('字の欄は Chats と同じ編集欄。送信は Ctrl/⌘+Enter（Enter は改行）。伸びる上限は composer-layout の promptMaxHeight', /createMarkdownEditor\(prompt/.test(composer) && /e\.key === 'Enter' && \(e\.ctrlKey \|\| e\.metaKey\)/.test(composer) && /promptMaxHeight\(/.test(composer));
-  t.ok('流れの入力欄にはチップ（モデル・エフォート・承認モード）を出さない（走る会話を渡さない）', !/\bsession: |sessionOf: /.test(feed) && !/composer-controls|renderModel|renderMode|effortChip|modelChip/.test(att));
-  t.ok('流れにも予約送信（channels.schedulePost）と ↑ の呼び出し。スレッドにも ↑ の呼び出し', /'channels\.schedulePost', \{ channelId, text, at, clientId/.test(feed) && /schedules: \(\) =>/.test(feed) && /recall: \(\) =>/.test(feed) && /recall: \(\) =>/.test(thread));
-  t.ok('添付は断片の送り手（attach-upload）・札の描き方を Chats と共有する。入力欄の一覧の面は無い', /from '\.\.\/attach-upload\.mjs'/.test(att) && !/attachment-list\.mjs/.test(att) && /placeTail\(\)/.test(composer) && /createMarkdownEditor/.test(composer) && /import \{[^}]*attachedBodyHtml[^}]*\} from '\.\.\/user-message\.mjs'/.test(read('web/channels/post.mjs')));
-  t.ok('流れもスレッドも、投稿は channels.post の attachments で送る（新しい WS コマンドは足さない）', /'channels\.post', \{ channelId, text, \.\.\.\(attachments\?\.length \? \{ attachments \} : \{\}\)/.test(feed)
-    && /text, \.\.\.\(attachments\?\.length \? \{ attachments \} : \{\}\)/.test(thread) && !/attach(Start|Chunk|Finish)/.test(feed + thread));
-  t.ok('書きかけは持ち主（チャンネル・スレッド）ごと。開くと切り替わり、閉じると残して空に戻す', /setDraftKey\(feedDraftKey\(view\.id\)\)/.test(feed) && /setDraftKey\(threadDraftKey\(channelId, threadId\)\)/.test(thread) && /composer\.setDraftKey\(null\)/.test(thread));
-  t.ok('流れもスレッドも、板にファイルを落とせる（落とした先がその入力欄）', /composer\.bindDropZone\(root\)/.test(feed) && /composer\.bindDropZone\(root\)/.test(thread));
-  t.ok('Channels と添付の配線: host に whenOnline・openImage を渡す。Chats の受け口は Channels の画面に落としたファイルを取らない', /whenOnline,/.test(channelsIndex) && /openImage: \(src, caption, path, origin\) => (?:ports\.)?openLightbox/.test(channelsIndex) && /closest\?\.\("#channelsView"\)/.test(read('web/composer/chat-attachments.mjs')));
-  const openImageLine = channelsIndex.match(/openImage: \(src, caption, path, origin\)[^\n]*/)?.[0] ?? '';
-  t.ok('openImage は mountClientChannels から見えない setupChannels 内の viewHostId を参照せず、画像のホストを channelsUi.mediaHost から読む（参照すれば手元でも ReferenceError）',
-    /channelsUi\.mediaHost\(\)/.test(openImageLine) && !/viewHostId/.test(openImageLine), openImageLine);
-  const chatAttach = read('web/composer/chat-attachments.mjs'), post = read('web/channels/post.mjs'), css = read('web/style.css');
-  t.ok('画像を拡大する判定とクリックの受け口は Chats と Channels で共有する', /from '\.\.\/image-zoom\.mjs'/.test(chatAttach) && /from '\.\.\/image-zoom\.mjs'/.test(post) && /wireImageZoom\(ports\.log, openImage\)/.test(chatAttach) && /wireImageZoom\(ports\.\$\("workBody"\), openImage\)/.test(chatAttach) && /wireImageZoom\(log/.test(post));
-  t.ok('拡大できる本文画像には zoom-in、リンクの中の画像にはリンクのカーソル', /:is\(#log,#workBody,\.ch-log,\.th-log\) \.md-img\{cursor:zoom-in\}/.test(css) && /:is\(#log,#workBody,\.ch-log,\.th-log\) a \.md-img\{cursor:pointer\}/.test(css));
-  t.ok('置き場の分け先はチャンネル（uploads/<チャンネルの id>/）。会話の id は使わない', /const bucketOf = \(u\) => \(bucket \? u\.bucket : u\.owner\)/.test(att) && /sessionId: bucketOf\(u\)/.test(att) && /bucket: \(\) => S\.id/.test(feed) && /bucket: \(\) => S\.channelId/.test(thread));
+  dom.window.close();
+
+  await withChannel(async ({ composers, calls, feed, pane }) => {
+    for (const [index, { view }] of composers.entries()) {
+      const text = index ? '返信' : '投稿';
+      view.input.value = text;
+      view.attach.restore([file]);
+      view.saveDraft();
+      if (index) {
+        await pane.openThread('c1', 'other');
+        t.ok(text + 'の下書きと添付を別の場所に出さない', !view.input.value && !view.attach.items.length);
+        await pane.openThread('c1', 'P');
+      } else {
+        await feed.show({ kind: 'channel', id: 'other' });
+        t.ok(text + 'の下書きと添付を別の場所に出さない', !view.input.value && !view.attach.items.length);
+        await feed.show({ kind: 'channel', id: 'c1' });
+      }
+      t.ok(text + 'の下書きと添付が戻る', view.input.value.includes(text) && view.attach.items[0]?.path === file.path);
+      const enter = modifiers => view.input.dispatchEvent(new window.KeyboardEvent('keydown', {
+        key: 'Enter', bubbles: true, cancelable: true, ...modifiers,
+      }));
+      enter({});
+      t.ok(text + 'は Enter だけでは送らない', calls.filter(c => c.op === 'channels.post').length === index);
+      enter(index ? { metaKey: true } : { ctrlKey: true });
+      await new Promise(resolve => setImmediate(resolve));
+      const sent = calls.filter(c => c.op === 'channels.post')[index]?.args;
+      t.ok(text + 'の本文と添付を元の場所へ送る', sent?.channelId === 'c1' && sent.threadId === (index ? 'P' : undefined)
+        && sent.text.includes(text) && sent.attachments?.[0]?.path === file.path, JSON.stringify(sent));
+    }
+  });
+
+  const schedule = { kind: 'post', channelId: 'c1', id: 'planned', threadId: 'P', at: Date.now() + 60000, args: { prompt: '予約した返信' } };
+  const outboxes = [];
+  await withChannel(async ({ composers, calls, pane }) => {
+    for (const [index, { options }] of composers.entries()) {
+      await options.onSend({ text: '予約', at: schedule.at });
+      const sent = calls.filter(c => c.op === 'channels.schedulePost')[index]?.args;
+      t.ok('予約先と添付の保存先は開いている場所に合わせる', sent?.channelId === 'c1'
+        && sent.threadId === (index ? 'P' : undefined) && sent.at === schedule.at && options.bucket() === 'c1');
+      t.ok('履歴から呼び戻すのは人の投稿だけ', options.recall().map(p => p.id).join() === 'P');
+    }
+    pane.schedulesChanged();
+    const { rows, actions } = outboxes.at(-1);
+    t.ok('このスレッドの予約だけを表示する', rows.length === 1 && rows[0].id === 'planned');
+    await actions.now(schedule);
+    await actions.cancel(schedule);
+    await actions.edit(schedule);
+    t.ok('予約の即時送信・取消・編集は選んだ予約に作用し、編集で本文が戻る',
+      calls.filter(c => c.args?.id === 'planned').map(c => c.op).join() === 'sessions.sendScheduledNow,sessions.cancelSchedule,sessions.cancelSchedule'
+      && composers[1].view.input.value.includes(schedule.args.prompt));
+  }, { services: {
+    schedules: () => [schedule, { ...schedule, id: 'other', threadId: 'Q' }],
+    renderOutbox: (_el, rows, actions) => outboxes.push({ rows, actions }),
+  }, posts: [{ id: 'P', channelId: 'c1', author: { kind: 'human' }, text: '本文', at: 1 },
+    { id: 'b', threadId: 'P', channelId: 'c1', author: { kind: 'bot', id: 'owl' }, text: '返答', at: 2 }] });
+
 }
