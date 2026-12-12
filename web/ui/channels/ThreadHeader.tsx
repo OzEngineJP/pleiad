@@ -4,7 +4,6 @@ import { Button } from '../components/Button';
 import { MENU_PATH } from '../../icons.mjs';
 import { ConversationTitle, type TitleActions, type TitleIds, type TitleTranslations } from '../history/ConversationTitle';
 import { ConversationHeader, type HeaderActions, type HeaderIds, type HeaderTranslations } from '../history/ConversationHeader';
-import { MobileBack } from '../frame/NavHistory';
 
 // スレッド（チャンネルの流れ）の題の行。題と右の入口（ToDo・目次・ブラウザー・⋮）はチャットと同じ部品で、
 // 前に「≡」と「# チャンネル ›」、後ろに「✕」だけを足す。id はチャットと重ならない専用のもの
@@ -52,7 +51,6 @@ export function ThreadHeader({ store, crumb, translations, actions, parts }: {
       title={sideTitle} aria-label={sideLabel} aria-controls="sidebar" aria-keyshortcuts={sideShortcut} onClick={actions.openSidebar}>
       <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={MENU_PATH} /></svg>
     </Button>
-    <MobileBack />
     <div className="th-crumb">
       <Button className="th-chan" title={backLabel} aria-label={backLabel} onClick={actions.back}>
         {!crumb.home && <span className="th-hash">#</span>}{crumb.channel}

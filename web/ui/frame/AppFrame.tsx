@@ -4,7 +4,7 @@ import { LazySettingBody } from './LazySettingBody';
 import { SettingsNavigation } from './SettingsNavigation';
 import { desktopSettingsEntries, type DesktopSettingsSources } from './desktopSettings';
 import { AccountMenu } from './AccountMenu';
-import { MobileBack, NavHistoryOverlays } from './NavHistory';
+import { NavHistoryOverlays } from './NavHistory';
 import { WorkspaceRail } from './WorkspaceRail';
 import { PlusBrowserPage, PlusPageContext, PlusWorkspacePage } from './settings/plus-page';
 import { SettingsSectionJumpContext } from './PlusSettingsEntry';
@@ -23,9 +23,7 @@ import type { AppRoute, FrameArea, FrameSectionProps, FrameState, SettingsEntry,
 import type { WorkspaceItem, WorkspaceSwitcher, WorkspaceSwitcherState } from '../workspace-pages/workspaces';
 
 export type { AppRoute, FrameArea, FrameSectionProps, SettingsEntry } from './types';
-export type FrameOutlets = Record<'rail' | 'header' | 'list' | 'body' | 'settingsNav' | 'settingsHeader' | 'settingsBody', HTMLElement>
-  /** 素の HTML の頭の行（会話・チャンネル）で、≡ の隣に狭い画面の ‹ を置く場所 */
-  & Partial<Record<'chatBack' | 'channelBack', HTMLElement | null>>;
+export type FrameOutlets = Record<'rail' | 'header' | 'list' | 'body' | 'settingsNav' | 'settingsHeader' | 'settingsBody', HTMLElement>;
 
 export interface AppFrameProps extends FrameState {
   outlets: FrameOutlets;
@@ -433,7 +431,7 @@ export function AppFrame(props: AppFrameProps) {
     navigate: (path, target) => target ? onNavigate({ area: route.area, path }, target) : onNavigate({ area: route.area, path }),
     closeList: () => { if (narrow) onListChange(false); },
   };
-  const opener = <><Opener {...props} id="appAreaOpener" /><MobileBack /></>;
+  const opener = <Opener {...props} id="appAreaOpener" />;
   // 通知のように右が会話・チャンネルの本物の画面（nativeBody）の領域は、右の面（#appAreaView）を使わない
   const pageArea = area && !Object.hasOwn(nativeTabs, area.id) && !area.nativeBody;
   const List = area?.List ?? (route.area === 'chats' || route.area === 'channels' ? props.nativeLists?.[route.area] : undefined);
@@ -457,14 +455,11 @@ export function AppFrame(props: AppFrameProps) {
     </TabPanel>, outlets.body)}
     {createPortal(<div className="settings-top">
       <Opener {...props} id="settingsOpener" />
-      <MobileBack />
       <h2>{settingLabel}</h2>
       {activeCategory === 'workspace' && workspaceName && <span className="settings-top-workspace">{workspaceName}</span>}
       <Button id="backToChat" className="back-chat"><BackIcon />{t('app.backToChat')}</Button>
     </div>, outlets.settingsHeader)}
     {createPortal(<SettingsPanels {...props} settings={settings} jump={jump} onRead={onRead} currentWorkspace={currentWorkspace} />, outlets.settingsBody)}
-    {outlets.chatBack && createPortal(<MobileBack />, outlets.chatBack)}
-    {outlets.channelBack && createPortal(<MobileBack />, outlets.channelBack)}
     <NavHistoryOverlays />
   </>;
 }
