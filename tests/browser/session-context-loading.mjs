@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
+import { waitUntil } from '../lib/child-modal-rig.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PW_CORE || 'playwright-core');
@@ -36,7 +37,6 @@ try {
   fs.writeFileSync(path.join(nativeCwd, 'AGENTS.md'), '# Working agreements\nRead the project instructions before editing files.\n');
   const native = await client.cmd('newSession', { cwd: nativeCwd, backend: 'codex' });
   await client.runTurn({ ...native, prompt: '表示を確認します', mode: 'full' });
-  console.log('TRACE managed report after turn', Boolean((await client.cmd('sessionContext', { sessionId: managed.sessionId }))?.report));
   const unstarted = await client.cmd('newSession', { cwd, backend: 'fake' });
   browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM, args: ['--use-angle=d3d11'] });
 
@@ -74,7 +74,6 @@ try {
           else if (Object.hasOwn(behavior.replace, name)) m.result = typeof behavior.replace[name] === 'function' ? behavior.replace[name](m.result) : behavior.replace[name];
           try { ws.send(JSON.stringify(m)); } catch {}
         };
-        if (state === 'report-race' && name === 'sessionContext') console.log('TRACE context response', Date.now(), Boolean(m.result?.report));
         if (behavior.hold.has(name)) held.push({ name, send, message: m }); else send();
       });
     });
@@ -114,9 +113,11 @@ try {
     const expectText = async text => { await page.waitForFunction(text => document.querySelector('.scx')?.innerText.includes(text), text); };
     if (state === 'report-race') {
       await page.waitForFunction(() => document.querySelector('.scx')?.innerText.includes('読み込み中'));
-      const record = held.find(r => r.name === 'sessionContext' && r.message.result?.report)?.message.result;
-      console.log('TRACE context loading visible', Date.now(), held.map(r => ({name:r.name, report:Boolean(r.message.result?.report)})));
-      assert(record);
+      // Loading is painted when the request starts, before its response reaches this proxy.
+      // Wait for the held response, then still require its report (do not wait away a missing report).
+      const response = await waitUntil(() => held.find(r => r.name === 'sessionContext'), 'held sessionContext response');
+      const record = response.message.result;
+      assert(record?.report);
       const newer = { ...record.report, entries: record.report.entries.map(e => e.kind === 'instruction' ? { ...e, name: 'newer-instructions.md' } : e) };
       record.refreshedAt = Date.UTC(2020, 0, 2, 3, 4);
       downstream.send(JSON.stringify({ kind: 'event', event: { type: 'contextUsage', sessionId: id, report: newer, plyParts: record.plyParts } }));
