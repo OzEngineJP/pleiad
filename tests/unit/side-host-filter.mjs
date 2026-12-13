@@ -113,6 +113,21 @@ function mountFilter(seen) {
 }
 
 export default async function (t) {
+  const pending = installDom();
+  try {
+    const side = createSide({});
+    const root = pending.els.get('groups');
+    side.skeleton();
+    side.setDirectory({ hosts: HOSTS, channels: [CHANNELS[1]], bots: [BOTS[1]] });
+    side.setRemoteRows('studio', []);
+    side.setFace('channels');
+    const channel = () => find(root, n => n.classList.contains('grp-name') && n.textContent === 'design');
+    const bot = () => find(root, n => n.getAttribute('aria-label') === 'Fox');
+    t.ok('自分の会話を待ち、別ホストの会話が空でもチャンネルと bot の行が見える', !!channel() && !!bot());
+    side.skeleton();
+    t.ok('会話の読み込み中に再描画しても両方の行が残る', !!channel() && !!bot());
+  } finally { pending.restore(); }
+
   // ---- ブラウザー・携帯: PC と同じ既定（すべて）。行の添え字は絞っていないときだけ
   const browser = installDom();
   try {

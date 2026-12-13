@@ -781,6 +781,12 @@ export function createSidebar(host, getTabs) {
   async function loadFresh() {
     for (let tries = 0; tries < 3; tries += 1) {
       await load();
+      // ホスト一覧の確定で読み込みが差し替わったら、移動先は新しい読み込みの結果で決める。
+      while (!disposed && loading) {
+        const next = loading;
+        await next;
+        if (loading === next) return false; // ワークスペースが未確定に戻り、結果が破棄された
+      }
       if (disposed) return false;
       if (!S.stale) return S.loaded;
     }
@@ -820,6 +826,9 @@ export function createSidebar(host, getTabs) {
       if (host.blockedHost?.('local')) return false;
       if (view.kind === 'channel' && view.id === 'home') return true;
       if (!await loadFresh()) return null;
+      // ほかのホストの成功や前回の一覧では、手元の場所の所属は判定できない。
+      const answer = answersByHost.get('local');
+      if (!answer || answer.unreached) return null;
       if (view.kind === 'routine') {
         const store = getRoutineStore(host, 'local');
         if (!store.loaded) await store.refresh();

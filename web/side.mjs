@@ -635,8 +635,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     hostsSig = sig;
     onHostsChanged?.();
   }
+  // チャンネルと bot の行は、会話の一覧を待たずに描ける。
+  const hasDirectoryRows = () => face === 'channels' && (directory.channels.size || directory.bots.size);
   function render() {
-    if (skeletal) return;
+    if (skeletal && !hasDirectoryRows()) return;
+    skeletal = false;
     if (!isVisible() || frame?.active === false) { dirty = true; shownPending = true; return; }
     if (root.dataset.loading) { delete root.dataset.loading; root.removeAttribute("aria-busy"); }
     const q = $("q").value.trim();
@@ -2169,7 +2172,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
      * 見えていなくても置く（数本の行だけで軽い）。次の render が行に置き換える
      */
     skeleton() {
-      if (remoteStore.size) { this.render([], last); return; }
+      if (remoteStore.size || hasDirectoryRows()) { this.render([], last); return; }
       if (skeletal) return;
       last.sessions = [];
       skeletal = true;
