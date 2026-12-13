@@ -13,6 +13,30 @@ export const title = 'チャンネルの入力欄（Chats に揃えた分）: �
 
 
 export default async function (t) {
+  const thread = { threadId: 'P', sessions: { owl: 's1' } };
+  await withChannel(async ({ pane }) => {
+    const visible = () => [...document.querySelectorAll('.th-shell:not([hidden]) code')].map(node => node.textContent).join();
+    pane.onEvent({ type: 'shell.start', sessionId: 's1', runId: 'r1', command: 'first' });
+    t.ok('実行したスレッドにシェルの行が出る', visible() === 'first');
+    pane.onEvent({ type: 'channelThread', channelId: 'c1', threadId: 'P', thread: { ...thread, sessions: { owl: 's2' } } });
+    t.ok('同じスレッドで bot の会話が替わっても前の行が残る', visible() === 'first');
+    thread.threadId = 'Q';
+    const opening = pane.openThread('c1', 'Q');
+    t.ok('別のスレッドを読み込んでいる間も前の行が出ない', visible() === '');
+    await opening;
+    t.ok('元の会話と同じ ID を持つ分岐先にも前の行が出ない', visible() === '');
+    pane.onEvent({ type: 'shell.start', sessionId: 's1', runId: 'r2', command: 'second' });
+    t.ok('移動先ではそこで実行した行だけが出る', visible() === 'second');
+    Object.assign(thread, { threadId: 'P', sessions: { owl: 's2' } });
+    await pane.openThread('c1', 'P');
+    t.ok('元のスレッドに戻ると元のシェルの行だけが出る', visible() === 'first');
+  }, { thread, posts: ['P', 'Q'].map(id => ({ id, channelId: 'c1', author: { kind: 'human' }, text: id, at: 1 })),
+    services: { shellRow({ command }) {
+      const node = document.createElement('code');
+      node.textContent = command;
+      return node;
+    } } });
+
   // ---- 送る本文（web/client.mjs の submit と同じ決まり）
   const a = { path: 'C:\\up\\a.png', name: 'a.png', mime: 'image/png' }, b = { path: '/up/b.txt', name: 'b.txt' }, c = { path: '/up/c.pdf', name: 'c.pdf', mime: 'application/pdf' };
   t.ok('文中の印はそのまま。文中に無い添付だけ、末尾に印の行を足す（日本語の印）', (() => {
