@@ -371,7 +371,7 @@
     "web/hooks-unify-ui.mjs dom querySelector": 2,
     "web/hooks-unify-ui.mjs dom replaceChildren": 8,
     "web/i18n.mjs dom document.documentElement": 1,
-    "web/i18n.mjs dom querySelector": 2,
+    "web/i18n.mjs dom querySelector": 1,
     "web/i18n.mjs dom querySelectorAll": 2,
     "web/image-zoom.mjs dom querySelector": 1,
     "web/index.html control button": 28,

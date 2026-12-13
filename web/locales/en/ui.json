@@ -1,4 +1,90 @@
 {
+  "cloudSettings": {
+    "pattern": {
+      "scope": {
+        "host": "Cloud"
+      }
+    },
+    "chatgpt": {
+      "hint": "Use your ChatGPT plan in Pleiad Agent in the cloud.",
+      "logoutConfirm": "Sign out of ChatGPT in the cloud?",
+      "revokeUnconfirmed": "Signed out in the cloud. Could not confirm that OpenAI revoked access."
+    },
+    "settings": {
+      "scopeTitle": {
+        "host": "{{name}} · Cloud"
+      },
+      "plugins": {
+        "fromHost": "Cloud setting",
+        "pcWide": "This applies across the cloud host. It cannot be changed per folder",
+        "mcpPcWide": "Add, edit and delete in Cloud settings. Here you choose whether to use each one in this folder",
+        "hostOnlyFold": "Cloud only ({{n}})",
+        "moveToHostAria": "Keep {{name}} in the cloud only",
+        "accountUnsupported": "Configure external MCP and Hooks in Cloud or Folder settings",
+        "hostOverrideOn": "Turned on in the cloud",
+        "hostOverrideOff": "Turned off in the cloud",
+        "skillShadowed": "A Skill with the same name in the cloud takes priority",
+        "skillLayer": {
+          "host": "Cloud"
+        }
+      },
+      "nav": {
+        "remote": "Connections to the cloud"
+      },
+      "shell": {
+        "hostNote": "This setting applies in the cloud and is chosen per agent."
+      },
+      "memory": {
+        "changes": {
+          "scope": "These are the organization changes for the entire cloud host."
+        }
+      },
+      "notify": {
+        "pc": {
+          "title": "Cloud",
+          "switch": "Cloud: {{label}}"
+        },
+        "phone": {
+          "empty": "No phones are paired. Add one under Hosts and devices › Connections to the cloud."
+        }
+      },
+      "plus": {
+        "syncWhatItem": {
+          "settings": "Settings (account-wide values only, excluding cloud and folder overrides)"
+        }
+      }
+    },
+    "app": {
+      "frame": {
+        "settingsAccountGroup": "Account and Cloud"
+      }
+    },
+    "secrets": {
+      "row": {
+        "overridden": "Overridden in the cloud",
+        "overrides": "Overrides the account in the cloud",
+        "overridesValue": "Overrides the account in the cloud (account: {{value}})"
+      },
+      "layer": {
+        "host": "Cloud",
+        "apiKeyHostOnly": "API keys are stored in the cloud only. They can't be kept in the account."
+      },
+      "release": {
+        "message": "Remove {{name}} from the cloud and go back to the account's value."
+      },
+      "leave": {
+        "message": "If you keep {{name}} only in the cloud, it will be removed from the account and other PCs will lose access.",
+        "confirm": "Keep in the cloud only",
+        "alternative": "To keep using it on other PCs, leave it in the account and add an item with the same name and a different value in the cloud."
+      },
+      "account": {
+        "otherOwner": "The cloud host belongs to another account, so account items aren't synced. The cloud host uses the current account’s values."
+      }
+    },
+    "contextRebuild": {
+      "hostOnly": "This setting applies in the cloud. Choose Cloud to change it."
+    }
+  },
   "pattern": {
     "settingRow": {
       "default": "Default",

@@ -1,4 +1,90 @@
 {
+  "cloudSettings": {
+    "pattern": {
+      "scope": {
+        "host": "クラウド"
+      }
+    },
+    "chatgpt": {
+      "hint": "クラウドの Pleiad Agent で、ご自身の ChatGPT プランの利用枠を使います。",
+      "logoutConfirm": "クラウドで ChatGPT からログアウトしますか？",
+      "revokeUnconfirmed": "クラウドからログアウトしました。OpenAI でのアクセス失効は確認できませんでした。"
+    },
+    "settings": {
+      "scopeTitle": {
+        "host": "クラウドの{{name}}"
+      },
+      "plugins": {
+        "fromHost": "クラウドの設定",
+        "pcWide": "クラウド全体の設定です。フォルダーごとには変えられません",
+        "mcpPcWide": "追加・編集・削除はクラウドの設定で行います。ここでは、このフォルダーで使うかどうかを選べます",
+        "hostOnlyFold": "クラウドだけの指示（{{n}}）",
+        "moveToHostAria": "{{name}} をクラウドだけにする",
+        "accountUnsupported": "外部 MCP と Hooks は、クラウドとフォルダーで設定します",
+        "hostOverrideOn": "クラウドでは入にしています",
+        "hostOverrideOff": "クラウドでは切にしています",
+        "skillShadowed": "クラウドの同名の Skill が優先されています",
+        "skillLayer": {
+          "host": "クラウド"
+        }
+      },
+      "nav": {
+        "remote": "クラウドへの接続"
+      },
+      "shell": {
+        "hostNote": "クラウドの設定です。エージェントごとに決めます"
+      },
+      "memory": {
+        "changes": {
+          "scope": "クラウド全体の整理の記録です。"
+        }
+      },
+      "notify": {
+        "pc": {
+          "title": "クラウド",
+          "switch": "クラウド：{{label}}"
+        },
+        "phone": {
+          "empty": "ペアリングしたスマホはありません。ホストと端末 › クラウドへの接続で追加します。"
+        }
+      },
+      "plus": {
+        "syncWhatItem": {
+          "settings": "設定（アカウント全体の値。クラウド・フォルダーだけの値は除く）"
+        }
+      }
+    },
+    "app": {
+      "frame": {
+        "settingsAccountGroup": "アカウントとクラウド"
+      }
+    },
+    "secrets": {
+      "row": {
+        "overridden": "クラウドで上書きされています",
+        "overrides": "クラウドで上書き",
+        "overridesValue": "クラウドで上書き（アカウント: {{value}}）"
+      },
+      "layer": {
+        "host": "クラウド",
+        "apiKeyHostOnly": "API キーはクラウドにだけ保存します。アカウントには置けません。"
+      },
+      "release": {
+        "message": "クラウドの {{name}} を消して、アカウントの値に戻します。"
+      },
+      "leave": {
+        "message": "{{name}} をクラウドだけに移すと、アカウントから外れ、ほかの PC では使えなくなります。",
+        "confirm": "クラウドだけにする",
+        "alternative": "ほかの PC でも使いたいときは、保存先をアカウントのままにして、クラウドには同じ名前で別の値を追加してください。"
+      },
+      "account": {
+        "otherOwner": "クラウドのアカウントは別の持ち主のため、アカウントの項目は同期されません（クラウドでは今のアカウントの値を使います）。"
+      }
+    },
+    "contextRebuild": {
+      "hostOnly": "クラウドの設定です。「クラウド」を選ぶと変えられます"
+    }
+  },
   "pattern": {
     "settingRow": {
       "default": "既定値",
