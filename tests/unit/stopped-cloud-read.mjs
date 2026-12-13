@@ -4,6 +4,7 @@
 //   - createHostConnections: 止まったクラウドの口は、読み取りだけ stopped-read が答え、ほかの口は今までどおり止める
 //   - createHostRouter: 止まったクラウドへの listSessions・loadSession・invoke(channels.*) は起こさず、送る（sendMessage）だけ起こす
 //   - resolveConversation 用の口の状態: 止まったクラウドの会話も開ける（「止まっています」の案内へ行かない）
+import { isDeepStrictEqual } from 'node:util';
 import { mock } from 'node:test';
 import { createStoppedCloudAccess, stoppedCloudPath } from '../../web/stopped-cloud-read.mjs';
 import { createHostConnections } from '../../web/host-connection.mjs';
@@ -157,11 +158,15 @@ export default async function (t) {
       local: plus, plus, localHostId: 'mine', stoppedRead: createStoppedCloudAccess({ read: stoppedRows.read }),
     });
     const router = createHostRouter({ localHostId: () => 'mine', hostConnections: hosts,
-      localRequestHost: async (command, payload) => ({ command, op: payload?.op }) });
-    const writes = ['channels.create', 'bots.create', 'bots.update'];
-    const replies = await Promise.all(writes.map(op => router.requestHost('invoke', { op, args: {} })));
-    t.ok('自分のクラウドが停止中でも書き込みは通常の要求として渡す',
-      replies.every((reply, i) => reply.command === 'invoke' && reply.op === writes[i]));
+      localRequestHost: async (command, payload) => ({ command, payload }) });
+    const writes = [
+      { op: 'channels.create', args: { name: 'news' } },
+      { op: 'bots.create', args: { name: 'Owl', backend: 'fake' } },
+      { op: 'bots.update', args: { botId: 'b1', name: 'Fox' } },
+    ];
+    const replies = await Promise.all(writes.map(payload => router.requestHost('invoke', structuredClone(payload))));
+    t.ok('自分のクラウドが停止中でも書き込みは引数を保って通常の要求として渡す',
+      replies.every((reply, i) => reply.command === 'invoke' && isDeepStrictEqual(reply.payload, writes[i])));
     const rows = await router.requestHost('listSessions');
     const channels = await router.requestHost('invoke', { op: 'channels.list', args: {} });
     t.ok('自分のクラウドも停止中のまま会話とチャンネルを読める',

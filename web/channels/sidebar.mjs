@@ -824,6 +824,9 @@ export function createSidebar(host, getTabs) {
       if (host.blockedHost?.('local')) return false;
       if (view.kind === 'channel' && view.id === 'home') return true;
       if (!await loadFresh()) return null;
+      // ほかのホストの成功や前回の一覧では、手元の場所の所属は判定できない。
+      const answer = answersByHost.get('local');
+      if (!answer || answer.unreached) return null;
       if (view.kind === 'routine') {
         const store = getRoutineStore(host, 'local');
         if (!store.loaded) await store.refresh();

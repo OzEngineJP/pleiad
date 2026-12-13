@@ -221,16 +221,19 @@ export default async function (t) {
   await withPage(async () => {
     const settled = Promise.withResolvers();
     const reply = Promise.withResolvers();
+    const studio = Promise.withResolvers();
+    let studioState = 'connecting';
     let hosts = [];
     const opened = [];
     const sidebar = createSidebar({
       side: { setDirectory() {}, refreshChannelExtras() {} },
       workspaceHostsSettled: () => settled.promise,
       plusHosts: () => hosts,
-      hostStateOf: () => 'ready',
+      hostStateOf: id => id === 'studio' ? studioState : 'ready',
       navigate: view => opened.push(view),
       async invokeOn(id, op) {
         if (id === 'local' && op === 'bots.list') return reply.promise;
+        if (id === 'studio' && op === 'bots.list') return studio.promise;
         return {};
       },
     }, () => ({ tab: 'channels', setDot() {} }));
@@ -241,8 +244,12 @@ export default async function (t) {
       sidebar.hostsChanged();
       settled.resolve();
       await new Promise(resolve => setImmediate(resolve));
+      studioState = 'ready';
+      sidebar.hostsChanged();
       reply.resolve({ bots: [{ id: 'owl', name: 'owl', dmChannelId: 'first' }] });
-      t.ok('ホスト一覧の確定で読み込みが差し替わっても、新しい一覧を待つ', await fresh);
+      await new Promise(resolve => setImmediate(resolve));
+      studio.resolve({ bots: [] });
+      t.ok('ホスト一覧の確定と別ホストの接続で続けて読み込みが差し替わっても、最後の一覧を待つ', await fresh);
       await sidebar.openDefault();
       t.ok('差し替え後の最初の bot の会話を開く', opened[0]?.id === 'first', JSON.stringify(opened));
     } finally { sidebar.dispose(); }
@@ -278,8 +285,9 @@ export default async function (t) {
       const visible = () => directory.channels[0]?.id === 'news' && directory.bots[0]?.id === 'owl';
       t.ok('同じホストが接続したら、停止中の自分の返事を待たずにチャンネルと bot を出す', visible());
       t.ok('接続が変わらないホストに同じ要求を重ねない', localReads === 1);
-      slow.resolve({ channels: [] });
-      await sidebar.load();
+      slow.reject(new Error('timeout'));
+      t.ok('別のホストだけ読めたときは、起動時のチャンネルの所属は不明',
+        await sidebar.belongsToWorkspace({ kind: 'channel', id: 'saved' }) === null);
       fail = true;
       await sidebar.load();
       t.ok('一時的な失敗では表示を保ち、読めなかったことも伝える', visible() && directory.unreached.some(h => h.hostId === 'studio'));
