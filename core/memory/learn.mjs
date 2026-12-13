@@ -585,7 +585,61 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     return { payers, groups, payerBackends, botPayer, botGroup };
   }
 
-  async function collect(scope = null, { cursor = state.cursor, groupKey = null, groupBots = null, botGroup = null, botCursors = null, sessionsList = null, channelList = null } = {}) {
+  function postOffsets(channelId, size, botIds, botCursors, cursor) {
+    const offset = raw => raw > size ? 0 : raw ?? 0;
+    const offsets = new Map(botIds.map(id => [id, offset(botCursors[id]?.postOffsets?.[channelId])]));
+    const from = offsets.size ? Math.min(...offsets.values()) : offset(cursor.postOffsets?.[channelId]);
+    return { offsets, from };
+  }
+
+  // 同じ払い先・接続先の追記は一番手前の未読位置から一度だけ読み、宛先の組ごとに分ける。
+  // 読み進める位置はここでは確定しない。束の上限・呼び出しの成否は bot ごとに異なる。
+  async function readPostLog(channel, botIds, botCursors, cursor, botGroup) {
+    const file = path.join(channels.dir, `${channel.id}.jsonl`);
+    let stat;
+    try { stat = await fs.stat(file); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+    const { offsets, from } = postOffsets(channel.id, stat.size, botIds, botCursors, cursor);
+    const log = { size: stat.size, end: from, rows: new Map(), last: null };
+    if (from === stat.size) return log;
+    const handle = await fs.open(file, 'r');
+    let text;
+    try {
+      const bytes = Buffer.alloc(Math.max(0, stat.size - from));
+      let read = 0;
+      while (read < bytes.length) {
+        const chunk = await handle.read(bytes, read, bytes.length - read, from + read);
+        if (!chunk.bytesRead) break;
+        read += chunk.bytesRead;
+      }
+      text = bytes.subarray(0, read).toString('utf8');
+    }
+    finally { await handle.close(); }
+    for (const line of text.split('\n').slice(0, -1)) {
+      let op;
+      try { op = JSON.parse(line); } catch { break; }
+      log.end += Buffer.byteLength(line) + 1;
+      if (op.op !== 'post') continue;
+      const post = op.post;
+      const row = { post, lineEnd: log.end };
+      log.last = row;
+      if (post?.author?.kind !== 'human' || post.taint || post.deletedAt || !post.text?.trim()) continue;
+      const targets = new Set();
+      if (!botGroup) targets.add(null);
+      else {
+        const ids = post?.mentions ?? [];
+        for (const id of channel.kind === 'dm' ? [channel.botId, ...ids] : ids) {
+          if (offsets.has(id) && offsets.get(id) < row.lineEnd) targets.add(botGroup.get(id));
+        }
+      }
+      for (const key of targets) {
+        if (!log.rows.has(key)) log.rows.set(key, []);
+        log.rows.get(key).push(row);
+      }
+    }
+    return log;
+  }
+
+  async function collect(scope = null, { cursor = state.cursor, groupKey = null, groupBots = null, botGroup = null, botCursors = null, sessionsList = null, channelList = null, postLogs = null } = {}) {
     const items = [];
     let chars = 0;
     const full = () => items.length >= BATCH_ITEMS || chars >= BATCH_CHARS;
@@ -653,58 +707,19 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       for (const channel of channelIndex) {
         if (channel.kind === 'direct') continue;
         if (channelScope && !channelScope.has(channel.id)) continue;
-        const file = path.join(channels.dir, `${channel.id}.jsonl`);
-        let stat;
-        try { stat = await fs.stat(file); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
-        let from;
-        let botOffsets = null;
-        if (groupKey !== null) {
-          if (!groupBots?.length) continue;
-          botOffsets = new Map();
-          for (const id of groupBots) {
-            const raw = botCursors?.[id]?.postOffsets?.[channel.id] ?? 0;
-            botOffsets.set(id, raw > stat.size ? 0 : raw);
-          }
-          from = Math.min(...botOffsets.values());
-        } else {
-          const storedOffset = next.postOffsets?.[channel.id] ?? 0;
-          from = storedOffset > stat.size ? 0 : storedOffset;
+        const cache = postLogs?.channels;
+        let log = cache?.get(channel.id);
+        if (!cache?.has(channel.id)) {
+          log = await readPostLog(channel, postLogs?.botIds ?? groupBots ?? [], botCursors, next, botGroup);
+          cache?.set(channel.id, log);
         }
-        if (from === stat.size) continue;
-        // 追記ログのバイト位置を補助カーソルに持つ。posts の正本カーソルは最後に見た postId。
-        const handle = await fs.open(file, 'r');
-        let text;
-        try {
-          const bytes = Buffer.alloc(Math.max(0, stat.size - from));
-          let read = 0;
-          while (read < bytes.length) {
-            const chunk = await handle.read(bytes, read, bytes.length - read, from + read);
-            if (!chunk.bytesRead) break;
-            read += chunk.bytesRead;
-          }
-          text = bytes.subarray(0, read).toString('utf8');
-        }
-        finally { await handle.close(); }
-        let consumed = 0;
-        for (const line of text.split('\n').slice(0, -1)) {
-          if (full()) break;
-          let op;
-          try { op = JSON.parse(line); } catch { break; }
-          consumed += Buffer.byteLength(line) + 1;
-          const lineEnd = from + consumed;
-          if (op.op !== 'post') continue;
-          if (groupKey !== null) {
-            for (const id of groupBots) {
-              if (botOffsets.get(id) < lineEnd) {
-                botPatch[id] ??= emptyBotCursor();
-                botPatch[id].posts[channel.id] = op.post?.id;
-              }
-            }
-          } else {
-            next.posts[channel.id] = op.post?.id;
-          }
-          const p = op.post;
-          if (p?.author?.kind !== 'human' || p.taint || p.deletedAt || !p.text?.trim()) continue;
+        if (!log) continue;
+        const { offsets: botOffsets, from } = postOffsets(channel.id, log.size, groupBots ?? [], botCursors, next);
+        if (from === log.size) continue;
+        let reached = log.end, last = log.last;
+        for (const row of log.rows.get(groupKey) ?? []) {
+          const { post: p, lineEnd } = row;
+          if (lineEnd <= from) continue;
           if (timeOf(p.at) && timeOf(p.at) < since) continue;   // 読む範囲より古い投稿
           const rawDirect = channel.kind === 'dm' ? channel.botId : null;
           const rawMentions = p.mentions ?? [];
@@ -729,10 +744,15 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
           take({ kind: 'post', channelId: channel.id, postId: p.id, threadId: p.threadId,
             ...(direct ? { botId: direct } : groupKey === null ? { botId: null } : {}), botIds: mentions, text: p.text, at: p.at ?? 0,
             ...(aiContext ? { aiContext } : {}) });
+          if (full()) { reached = lineEnd; last = row; break; }
         }
-        const reached = from + consumed;
+        // 宛先のない投稿でも最後に読んだ投稿 ID は進める。束が満杯ならその投稿まで。
         if (groupKey !== null) {
           for (const id of groupBots) {
+            if (botOffsets.get(id) < last?.lineEnd) {
+              botPatch[id] ??= emptyBotCursor();
+              botPatch[id].posts[channel.id] = last.post?.id;
+            }
             const nextOffset = Math.max(botOffsets.get(id), reached);
             const prevRaw = botCursors?.[id]?.postOffsets?.[channel.id];
             if (nextOffset !== prevRaw) {
@@ -741,6 +761,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
             }
           }
         } else {
+          if (last) next.posts[channel.id] = last.post?.id;
           next.postOffsets ??= {};
           next.postOffsets[channel.id] = reached;
         }
@@ -1311,6 +1332,12 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
             }
             state = { ...state, botCursors: nextBotCursors };
           }
+          const logsByKey = new Map();
+          for (const group of active) {
+            if (group.done) continue;
+            if (!logsByKey.has(group.key)) logsByKey.set(group.key, { botIds: [], channels: new Map() });
+            logsByKey.get(group.key).botIds.push(...group.botIds);
+          }
           let firstBillingError = null;
           while (!stopped && calls < MAX_CALLS && active.some((g) => !g.done)) {
             for (const group of active) {
@@ -1323,6 +1350,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
               const batch = await collect(scope, {
                 cursor: state.cursor,
                 groupKey: group.id,
+                postLogs: logsByKey.get(group.key),
                 groupBots: group.botIds,
                 botGroup: resolved.botGroup,
                 botCursors: state.botCursors,
@@ -1787,13 +1815,12 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     let currentPrefs = prefs;
     let learnBots = currentPrefs.learnBots ?? null;
     const refusedPayers = new Set(refused?.keys() ?? []);
-    const limitedGroups = new Set(Object.keys(state.status.groupLimits ?? {}));
+    const limitedGroups = new Set();   // この晩の振り分けで上限に当たった組だけ
     const blocked = async (entry) => {
-      if (!refusedPayers.size && !limitedGroups.size) return false;
       const billing = await botBilling(entry.layer, learnBots, billingCache);
       const key = refusalKey(billingKey(billing), backendIdOf(currentPrefs, entry.layer));
       const id = groupIdOf(currentPrefs, entry.layer, key);
-      return refusedPayers.has(key) || limitedGroups.has(id);
+      return refusedPayers.has(key) || limitedGroups.has(id) || state.status.groupLimits?.[id]?.retryAt > now();
     };
     let streak = 0, reviewed = 0;
     try {
@@ -1804,14 +1831,15 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
         learnBots = currentPrefs.learnBots ?? null;
         const allWaiting = (await memory.list()).filter((entry) => reviewable(entry, learnBots));
         const waiting = allWaiting.filter((entry) => !attempted.has(entry.id));
+        const hasBlocks = refusedPayers.size || limitedGroups.size || Object.keys(state.status.groupLimits ?? {}).length;
         const open = [];
         for (const entry of waiting) {
-          if (!(await blocked(entry))) open.push(entry);
+          if (!hasBlocks || !(await blocked(entry))) open.push(entry);
         }
         if (!open.length) {
           // 断られた払い先×接続先・上限待ちの記憶（この晩に試した分も含む）がラベルなしのまま残っているときは、見直しきった（done）にしない。次の晩に続きから
           let refusedLeft = false;
-          if (refusedPayers.size || limitedGroups.size) {
+          if (hasBlocks) {
             for (const entry of allWaiting) {
               if (await blocked(entry)) { refusedLeft = true; break; }
             }

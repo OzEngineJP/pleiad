@@ -44,6 +44,7 @@ async function withEnv(rows, body, { slots = false, defaultBackend = 'claude' } 
       resolveModel: async () => '', resolveEffort: async () => '',
       internalCall: async (req) => {
         env.calls.push({ backend: req.backend.id, kind: req.kind });
+        if (req.kind === 'sort') env.onSort?.(req.backend.id);
         const how = env.behave[req.backend.id];
         if (how === 'limit') throw Object.assign(new Error('limit'), { backendLimit: { resetsAt: env.resetAt[req.backend.id], window: null } });
         const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
@@ -56,7 +57,8 @@ async function withEnv(rows, body, { slots = false, defaultBackend = 'claude' } 
       const candidates = ['codex', 'claude'].map((id) => ({ candidate: id, backend: id, model: '', account: '', endpoint: '' }));
       const heldOf = (slot) => limits.get(slot.backend, slot.model || null, slot.account);
       host.botSlots = {
-        next: async (_bot, { rejected = {} } = {}) => {
+        next: async (bot, { rejected = {} } = {}) => {
+          if (env.heldBot === bot.id) return { target: null, until: env.at + HOUR };
           const target = candidates.find((c) => !rejected[c.candidate] && !heldOf(c));
           if (target) return { target };
           const untils = candidates.map((c) => heldOf(c)?.until).filter(Number.isFinite);
@@ -86,6 +88,7 @@ async function withEnv(rows, body, { slots = false, defaultBackend = 'claude' } 
       side.set(chat, { backend: 'fake', lastModified: env.at + ++env.bump, bot: { botId, kind: 'dm' } });
     };
     env.learnerCalls = (id) => env.calls.filter((c) => c.kind === 'learner' && c.backend === id).length;
+    env.channels = channels;
     env.memory = memory;
     await body(env);
   } finally {
@@ -104,6 +107,55 @@ const twoBots = () => [
 const oneBot = () => [{ id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'codex' }) }];
 
 export default async function (t) {
+  // 同じログを読む 3 体のうち、候補がすべて上限の bot だけ未読を残す
+  const members = [FOX, BEAR, 'b_owl12345'];
+  await withEnv(members.map(id => ({ id, name: id, plain: false, memory: memoryOf() })), async (env) => {
+    const learner = env.makeLearner();
+    const human = { kind: 'human' };
+    const channel = await env.channels.create({ name: 'shared', members }, human);
+    await env.channels.post({ channelId: channel.id, text: '宛先なしの投稿' }, human);
+    await env.channels.post({ channelId: channel.id, text: '覚えて: 返事は短く。', mentions: members }, human);
+    const tail = await env.channels.post({ channelId: channel.id, text: '最後の宛先なしの投稿' }, human);
+    const file = path.join(env.channels.dir, channel.id + '.jsonl');
+    const size = (await fs.stat(file)).size;
+    env.heldBot = FOX;
+    let reads = 0;
+    const open = fs.open;
+    fs.open = async (name, ...args) => {
+      if (name === file && args[0] === 'r') reads++;
+      return open(name, ...args);
+    };
+    try { await learner.runNow(); } finally { fs.open = open; }
+    t.ok('自動切り替えの 3 体で投稿ログを 1 回だけ読む', reads === 1, String(reads));
+    const offsets = () => members.map(id => learner.state().botCursors[id]?.postOffsets[channel.id] ?? 0);
+    t.ok('上限の bot の位置は進まず、ほかの 2 体は最後まで読む',
+      offsets().join() === [0, size, size].join() && env.learnerCalls('codex') === 2, JSON.stringify(offsets()));
+    t.ok('宛先のない末尾の投稿まで既読にする', members.slice(1).every(id => learner.state().botCursors[id].posts[channel.id] === tail.id));
+    env.heldBot = null;
+    env.at += HOUR;
+    await learner.runIfDue();
+    t.ok('解除後は未読の 1 体だけ処理する', offsets().every(offset => offset === size) && env.learnerCalls('codex') === 3);
+  }, { slots: true });
+
+  await withEnv(twoBots(), async (env) => {
+    const learner = env.makeLearner();
+    for (const layer of [FOX, BEAR]) await env.memory.store.add({ layer, text: layer + ' の古い記憶', by: { kind: 'human' } });
+    env.resetAt.codex = env.at + HOUR;
+    env.behave.codex = 'limit';
+    await learner.summarizeEpisode({ botId: FOX, channelId: 'c', threadId: 'th',
+      posts: [{ id: 'p', author: { kind: 'human' }, text: '話します', at: env.at }] })
+      .catch(e => { if (e.message !== LIMITED) throw e; });
+    env.onSort = backend => {
+      if (backend === 'claude') {
+        env.at = env.resetAt.codex + 1;
+        env.behave.codex = 'ok';
+      }
+    };
+    await learner.runNow();
+    const sorted = env.calls.filter(c => c.kind === 'sort').map(c => c.backend);
+    t.ok('ほかの組の振り分け中に待ちが解けたら同じ晩に振り分ける', sorted.join() === 'claude,codex', sorted.join());
+  });
+
   // 要約の待ちが先に解ける。夜の整理で後から当たった上限で再試行を遅らせない
   await withEnv(twoBots(), async (env) => {
     const learner = env.makeLearner();
