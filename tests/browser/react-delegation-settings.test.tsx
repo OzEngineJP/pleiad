@@ -359,6 +359,28 @@ test('a candidate slider reads the model levels with the working folder, saves a
   expect(server.stored.efforts).toEqual(DEFAULTS.efforts);
 });
 
+test('reopening a saved candidate keeps its slider while efforts are refreshed', async () => {
+  const { loadEfforts } = await mount(createServer());
+  const slider = () => document.querySelector<HTMLElement>('.rt-picker .eslider');
+  fireEvent.click(chipAt(0));
+  await waitFor(() => expect(slider()?.children).toHaveLength(4));
+  fireEvent.keyDown(slider()!, { key: 'Escape' });
+  expect(slider()).toBeNull();
+
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  loadEfforts.mockImplementationOnce(async () => { await pending; return {}; });
+  fireEvent.click(chipAt(0));
+  const cached = slider();
+  expect(cached?.children).toHaveLength(4);
+  await waitFor(() => expect(loadEfforts).toHaveBeenCalledTimes(2));
+  expect(slider()).toBe(cached);
+  expect(slider()?.children).toHaveLength(4);
+  await act(async () => { release(); });
+  expect(slider()).toBe(cached);
+  expect(slider()?.children).toHaveLength(4);
+});
+
 test('levels that arrive strongest-first (Grok) still draw bars that rise to the right: the rightmost bar is the strongest level', async () => {
   const server = createServer();
   const models = { ...MODELS, claude: { ...MODELS.claude, sonnet: { label: 'Sonnet', efforts: ['xhigh', 'high', 'medium', 'low'], defaultEffort: 'high' } } };

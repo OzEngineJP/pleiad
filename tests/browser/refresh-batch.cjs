@@ -15,6 +15,9 @@ async (page, { url = 'http://127.0.0.1:7498/?token=refresh-batch-test' } = {}) =
       return send.call(this, data);
     };
   });
+  // 種の ss-nightly は 40 日前の 09:20。正時から 1 分進めても「何日前」の値は変わらない。
+  const start = new Date().setMinutes(0, 0, 0);
+  await page.clock.setSystemTime(start);
   await page.goto(url);
   await page.locator('#groups .row[data-session="ss-nightly"]').waitFor();
   // 初回のあいさつは一覧より少し後に開くので、待ってから閉じる
@@ -35,12 +38,20 @@ async (page, { url = 'http://127.0.0.1:7498/?token=refresh-batch-test' } = {}) =
     ws.onerror = reject;
   }), { name, args, token });
 
-  await page.evaluate(() => { window.stableRow = document.querySelector('#groups .row[data-session="ss-nightly"]'); });
+  const before = await page.evaluate(() => {
+    window.stableRow = document.querySelector('#groups .row[data-session="ss-nightly"]');
+    return window.stableRow.textContent;
+  });
+  await page.clock.setSystemTime(start + 60_000);
   await page.evaluate(() => document.querySelector('#groups .row[data-session="ss-paid"]').click());
   await page.waitForFunction(() => document.querySelector('#groups .row.sel')?.dataset.session === 'ss-paid');
   await page.waitForTimeout(500);
-  checks.push(check(await page.evaluate(() => window.stableRow === document.querySelector('#groups .row[data-session="ss-nightly"]')),
-    '別の会話を選んでも変更のない行は同じ DOM'));
+  const stable = await page.evaluate(() => {
+    const row = document.querySelector('#groups .row[data-session="ss-nightly"]');
+    return { same: window.stableRow === row, after: row?.textContent };
+  });
+  checks.push(check(stable.same && stable.after === before,
+    `別の会話を選んでも変更のない行は同じ DOM (${JSON.stringify({ before, ...stable })})`));
 
   await page.evaluate(() => {
     window.listCalls = 0;

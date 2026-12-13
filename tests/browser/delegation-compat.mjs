@@ -176,7 +176,8 @@ try {
     await row(candSmart).locator('.rt-picker-chip').click();
     const effortSlider = page.locator('.rt-picker:not([hidden]) .eslider');
     await effortSlider.waitFor();
-    ok('モデル一覧に段がある保存済み候補はエフォートを選べる', await effortSlider.locator('i').count() > 1);
+    const bars = await effortSlider.locator('i').count();
+    ok('モデル一覧に段がある保存済み候補はエフォートを選べる', bars > 1, `${candSmart}: 段の数 ${bars}（期待 2 以上）`);
     await shot(page, 'saved-effort');
     await page.keyboard.press('Escape');
   }
