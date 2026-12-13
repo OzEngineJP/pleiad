@@ -1,19 +1,11 @@
-// playwright-cli run-code --filename=tests/browser/browser-files-load.cjs
+// node tests/run-browser.mjs browser-files-load.cjs
 // 右の欄のファイルの読み直しと待っている間の見せ方（docs/design-system.md §4.6）:
 //   新しいタブは見出しとボタンを先に出す（件数は後・ボタンは動かない・最近は件数を待たない）・
 //   開き直すと読み直す（同じタブ 1 枚のまま問い合わせが増える）・最近のファイルが増える・
 //   150ms 未満は何も出さない・超えたら読み込み線とタブの印と骨組み（PC の幅）・届いたら消える・失敗は止まって文言・動きを減らす設定。
-// HTML のスクロール位置の確認（5b）には、書き換えの口も立てる: node tests/browser/browser-files-load-writer.mjs <リポジトリ>（port 7457）
-// 隔離した PLEIAD_BACKENDS=fake のサーバーを先に立てる（トークン browser-files-test、port 7452、PLEIAD_LOCALE=ja）。実データには向けない:
-//   node tests/browser/browser-files-load-seed.mjs <空のデータ置き場> <リポジトリを作る空のフォルダー>
-//   PLEIAD_BACKENDS=fake AGENT_HOST_DATA=<データ置き場> PLEIAD_PORT=7452 PLEIAD_TOKEN=browser-files-test PLEIAD_LOCALE=ja node core/server.mjs
-// REPO にはシードしたリポジトリの絶対パス（/ 区切り）を書く。SHOTS に絶対パスを書くと確認した画面を保存する（空なら撮らない）。
 // 待ちを見せる時間は、画面から core への API の応答（/api/git・/api/preview）だけを page.route で遅らせて作る（core は触らない）。
-async (page) => {
-  const REPO = '';
+async (page, { url, work: REPO }) => {
   const SHOTS = '';
-  const URL = 'http://127.0.0.1:7452/?token=browser-files-test';
-  if (!REPO) throw Error('REPO にシードしたリポジトリのパスを書く');
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   const shot = async (name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}browser-files-${name}.png` }); };
@@ -26,7 +18,7 @@ async (page) => {
     await route.continue().catch(() => {});
   });
   await page.setViewportSize({ width: 1280, height: 860 });
-  await page.goto(URL);
+  await page.goto(url);
   await page.waitForTimeout(800);
   // 初回の案内（ログイン → 会話を始める）は遅れて出ることがある。出ている間は進め、出なくなったら閉じる
   for (let i = 0; i < 60; i++) {
@@ -153,8 +145,8 @@ async (page) => {
 
   // ---- 5b. HTML の読み直しはスクロール位置（縦・横）を保つ。短くなったら届くところまで・別のファイルへ替えたら上から
   delay.preview = 0;
-  const WRITER = 'http://127.0.0.1:7457/write';   // tests/browser/browser-files-load-writer.mjs（run-code の中では fs が使えない）
-  const rewrite = async (name, body) => { const r = await page.request.post(`${WRITER}?name=${name}`, { data: body }); if (!r.ok()) throw Error(`書き換えられない: ${name}`); };
+  const { writeFile } = await import('node:fs/promises');
+  const rewrite = (name, body) => writeFile(REPO + '/' + name, body);
   const HTML = `${REPO}/page.html`, OTHER = `${REPO}/other.html`;
   const htmlBody = (title, h, w) => `<!doctype html><meta charset="utf-8"><title>p</title><h1>${title}</h1><div style="height:${h}px;width:${w}px">長い</div><script>history.scrollRestoration='manual'</script>`;   // ブラウザー自身の位置の復元は切る（橋の追う処理だけが戻す）
   const pos = (f) => f.evaluate(() => ({ x: Math.round(scrollX), y: Math.round(scrollY), maxY: document.documentElement.scrollHeight - innerHeight }));

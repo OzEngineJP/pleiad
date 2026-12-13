@@ -1,15 +1,12 @@
-// playwright-cli run-code --filename=tests/browser/branches.cjs
+// node tests/run-browser.mjs branches.cjs
 // Open an isolated PLEIAD_BACKENDS=fake server first. Never run against live data.
-async (page) => {
+async (page, { url, work }) => {
   const messages = async () => (await page.locator('#thread .mw .m').allTextContents()).join(' ');
-  // run-code は Node のモジュールも process も使えない。このリポジトリの絶対パスを書いてから実行する。
-  const ROOT = 'C:/path/to/ply';
-  if (ROOT.startsWith('C:/path/to/')) throw Error('ROOT をこのリポジトリの絶対パスに書き換えてください');
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
-  await page.goto('http://127.0.0.1:7432/?token=parallel-branches-test');
+  await page.goto(url);
   await page.locator('#cwdChip').click();
-  await page.locator('#cwdPop .cpath').fill(`${ROOT}/temporary/parallel-test-data`);
+  await page.locator('#cwdPop .cpath').fill(work);
   await page.locator('#cwdPop .cpath').press('Enter');
   await page.locator('#prompt').fill('echo:Shared context');
   await page.locator('#send').click();

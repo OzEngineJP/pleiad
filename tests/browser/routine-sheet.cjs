@@ -1,11 +1,9 @@
-// playwright-cli -s=routine-sheet run-code --filename=tests/browser/routine-sheet.cjs
-// 実データと分離したサーバー（PLEIAD_BACKENDS=fake・別ポート・使い捨ての置き場。ポート 7433・トークン routine-test）を開いてから実行する。
+// node tests/run-browser.mjs routine-sheet.cjs
 // ルーティンの編集のシート・脇のルーティンの節・チャンネルの見出しの［ルーティン n］・bot のページの節（web/channels/routine-sheet.mjs・routine-entry.mjs・sidebar.mjs）:
 //   作る（検査・種類ごとの欄・次の時刻・承認モード・期限）・試しに動かす（一時停止で作って dryRun で走らせ、取り消すと消す）・直して保存・一時停止/再開・削除（2 度押し）・
 //   脇は次の時刻の近い順に全部（件数で絞らない。一時停止は薄く、失敗は「✕ 失敗」）・出来事 routinesChanged で脇と見出しが更新される・360 幅は全画面で横にはみ出さない。
 // チャンネルは本物の channels.*。routines.*（R1 の操作）と bots.list / bots.get はページの中で答える（記録は window.__rcalls）。
-async page => {
-  const URL = 'http://127.0.0.1:7433/?token=routine-test';
+async (page, { url }) => {
   // 画面を撮るときだけ、撮影の置き場（絶対パス）を書く。書かなければ撮らない
   const SHOTS = 'C:/path/to/shots';
   const shot = async name => { if (!SHOTS.startsWith('C:/path/to/')) await page.screenshot({ path: `${SHOTS}/bots-w5-routine-sheet-${name}.png` }); };
@@ -14,7 +12,7 @@ async page => {
   const later = page.getByRole('button', { name: 'あとで', exact: true });
 
   await page.setViewportSize({ width: 1280, height: 820 });
-  await page.goto(URL);
+  await page.goto(url);
   // ---- 準備: WebSocket を包む（routines.*・bots.list・bots.get はページで答える。invoke を呼べる・出来事を流せる）
   await page.addInitScript(() => {
     if (window.__rtWrapped) return;
