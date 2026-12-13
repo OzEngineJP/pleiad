@@ -1,7 +1,7 @@
 // Plus のブラウザーのホストの接続（web/plus-host-transport.mjs の plusHost）→ 入口の案内（web/plus-host-link.mjs・web/connection-status.mjs）。
 // 運用の PC が無く、クラウドのホストが止まっているアカウントで、会話やボットを選ぶと「接続が切れました。再接続しています…」のまま戻らなかった不具合の試験。
 //   - 状態ごとに文言と次の一手が替わる。「接続が切れました」は本当に切れた（reconnecting）ときだけ
-//   - 止まっているクラウドのホストは、開いただけでは起こさない。人が「起動する」を押したときだけ起こす（起動中 → 接続）
+//   - 組織の既存クラウドは開くと起こす。個人は送信まで待つ
 //   - 起動できない理由（空きが無い・クレジット・ホストの上限）と、使えるホストが無いことを、理由と次の一手つきで出す
 //   - つながっていない状態で画面に入ったら、やり直す（待ちの間は何もしない）。1.5 秒ごとの空回りはしない
 import { createConnectionStatus } from '../../web/connection-status.mjs';
@@ -99,6 +99,17 @@ export default async function (t) {
       s.link.enter();
       t.ok('更新の案内のまま画面に入ると、やり直す（PC で更新したあとにつながる）', s.view.kind === 'host' && s.count('retry') === 1);
     }
+  }
+
+  for (const [kind, freshCloud, expected] of [['organization', false, 1], ['personal', false, 0], ['organization', true, 0]]) {
+    const s = setup();
+    s.host.connect = async () => s.host.publish({ state: 'cloud-stopped', tenant: { kind }, freshCloud });
+    s.link.enter();
+    await tick();
+    s.link.enter();
+    await tick();
+    t.ok(`${kind} の${freshCloud ? '未作成' : '停止中'}のクラウドを開いたときの起動回数`, s.count('wake') === expected);
+    s.link.dispose();
   }
 
   // ---- PC の許可（ブラウザーで「ホストでもう一度の許可が要ります」のまま、押せるものも無く会話が使えなかった不具合）
