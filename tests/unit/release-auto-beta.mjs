@@ -16,18 +16,30 @@ export default async function (t) {
   t.ok('main への反映と公開完了だけで起動する', JSON.stringify(workflow.on) === JSON.stringify({
     push: { branches: ['main'] }, workflow_run: { workflows: ['Evaluation release'], types: ['completed'] },
   }));
-  const steps = workflow.jobs.release.steps;
-  const checkout = steps.find(s => s.uses?.startsWith('actions/checkout@'));
-  const install = steps.findIndex(s => s.run === 'npm ci');
-  const issue = steps.findIndex(s => s.uses?.startsWith('actions/create-github-app-token@'));
-  const prepare = steps.findIndex(s => s.run?.includes('scripts/release-auto-beta.mjs'));
+  const { release, push } = workflow.jobs;
+  const steps = push.steps;
+  const action = name => s => s.uses?.startsWith(`actions/${name}@`);
+  const checkout = steps.find(action('checkout'));
+  const setup = steps.find(action('setup-node'));
+  const issue = steps.findIndex(action('create-github-app-token'));
+  const restore = steps.findIndex(s => s.id === 'restore');
   const publish = steps.findIndex(s => s.env?.PLY_RELEASE_PUSH_TOKEN);
-  t.ok('checkout は認証情報を残さず、npm ci → 用意 → 発行 → 送信の順に実行する',
-    checkout.with['persist-credentials'] === false && !checkout.with.token && install >= 0 &&
-    install < prepare && prepare < issue && issue < publish);
-  t.ok('版の準備ができたときだけトークンを発行して送る',
-    steps[prepare].id === 'prepare' && steps[issue].if === "steps.prepare.outputs.version != ''" &&
-    steps[publish].if === steps[issue].if && steps[publish].env.VERSION === '${{ steps.prepare.outputs.version }}');
+  t.ok('版番号が出た場合だけ別の仮想マシンで送る',
+    push.needs === 'release' && push.if === "needs.release.outputs.version != ''" && push['runs-on'] === 'ubuntu-latest' &&
+    release.outputs.version === '${{ steps.prepare.outputs.version }}' && steps[publish].env.VERSION === '${{ needs.release.outputs.version }}');
+  t.ok('準備を含む送信以外のジョブには秘密鍵・発行処理・送信用トークンを置かない',
+    Object.entries(workflow.jobs).every(([name, job]) => name === 'push' ||
+      !/create-github-app-token|PLY_AUTO_RELEASE_APP_PRIVATE_KEY|PLY_RELEASE_PUSH_TOKEN/.test(JSON.stringify(job))));
+  t.ok('送信ジョブでは依存の導入・npm の実行・キャッシュの復元をしない',
+    !steps.some(s => /\b(?:npm|npx)\b|node_modules/.test(s.run ?? '') || action('cache')(s)) &&
+    !setup.with.cache && setup.with['package-manager-cache'] === false);
+  t.ok('両方の checkout は認証情報を残さず、送信時は準備前の main から始める',
+    [release.steps.find(action('checkout')), checkout].every(s => s.with['persist-credentials'] === false && !s.with.token) &&
+    checkout.with.ref === '${{ needs.release.outputs.base }}' && checkout.with['fetch-depth'] === 0);
+  t.ok('作成元のジョブが渡した成果物だけを取り込み、検査を終えてから鍵を使う',
+    release.steps.some(action('upload-artifact')) && steps.find(action('download-artifact')).with['artifact-ids'] === '${{ needs.release.outputs.bundle }}' &&
+    restore >= 0 && restore < issue && issue < publish && steps.filter(action('create-github-app-token')).length === 1 &&
+    steps[issue].if === "steps.restore.outputs.ready == 'true'" && steps[publish].if === steps[issue].if);
   t.ok('送信ステップは作成済みの版を送るコマンドだけで、npm や試験を直接呼ばない',
     steps[publish].run === 'node scripts/release-bump.mjs "$VERSION" --push-existing');
   t.ok('公開用トークンの受け渡しは送信ステップだけ',
