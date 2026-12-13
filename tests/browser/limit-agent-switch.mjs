@@ -79,7 +79,7 @@ try {
   await choose('conn', 'account:');
   await waitResume(false);
 
-  // The fake provider advertises host compaction. Antigravity manages its own.
+  // Both providers support /compact. Confirm the selected agent as well as the command.
   await type('/compact');
   await page.locator('#skillList').getByText('/compact', { exact: true }).waitFor();
   await type('');
@@ -91,10 +91,11 @@ try {
   await waitResume(false);
   assert.equal((await tail.innerText()).trim(), fact);
   await type('/compact');
-  await page.locator('#skillList').getByText(/Antigravity/).waitFor();
+  await page.locator('#skillList').getByText('会話を圧縮', { exact: true }).waitFor();
+  await page.locator('#modelChip[data-backend=antigravity]').waitFor();
   await type('');
   await page.locator('#contextMeter').click();
-  await page.locator('#meterCompact:disabled').waitFor();
+  await page.locator('#meterCompact:enabled').waitFor();
   await page.keyboard.press('Escape');
   await note.waitFor({ state: 'hidden' });
 
@@ -103,7 +104,7 @@ try {
   if (mock) await mock.goto(pathToFileURL(mockPath).href);
   for (const [width, theme] of [[1280, 'light'], [1280, 'dark'], [360, 'light']]) {
     await page.setViewportSize({ width, height: 800 });
-    await page.locator('#themeSeg [data-theme="' + theme + '"]').evaluate(button => button.click());
+    await page.emulateMedia({ colorScheme: theme });
     await type('');
     await waitResume(false);
     assert.equal(await resume.getAttribute('aria-label'), '再開');

@@ -676,7 +676,10 @@ export const mountOnboardingAgents = (container: HTMLElement, props: Parameters<
 
 type OnboardingAuthProps = { backend: Parameters<typeof LoginBox>[0]['backend'] | null; pending: Parameters<typeof LoginBox>[0]['pending'] | null; submitCode: Parameters<typeof LoginBox>[0]['submitCode'] };
 function OnboardingAuth({ backend, pending, submitCode }: OnboardingAuthProps) {
-  return backend && pending ? <LoginBox key={backend.id} backend={backend} pending={pending} submitCode={submitCode} t={t} /> : null;
+  return backend && pending ? <>
+    <div className="auth-links"><AuthLinkContents value={pending.url} /></div>
+    <LoginBox key={backend.id} backend={backend} pending={pending} submitCode={submitCode} t={t} />
+  </> : null;
 }
 export const mountOnboardingAuth = (container: HTMLElement, props: OnboardingAuthProps) =>
   mountContent(container, OnboardingAuth, props, true);

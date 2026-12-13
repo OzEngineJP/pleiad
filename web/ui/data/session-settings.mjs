@@ -124,7 +124,7 @@ export function mountMainSessionSettings(ports) {
     if (!listed) ports.openRemote?.patch(ev.sessionId, patch);
     if (ev.sessionId === state.current) {
       paintSettingsNotice();
-      if (ev.applied !== true) ports.syncTopbar().catch(() => {});
+      ports.syncTopbar().catch(() => {});
       ports.shellComposer.sync();
       ports.paintWorktreeLines();
     }

@@ -1,6 +1,7 @@
 // playwright-cli run-code --filename=tests/browser/branches.cjs
 // Open an isolated PLEIAD_BACKENDS=fake server first. Never run against live data.
 async (page) => {
+  const messages = async () => (await page.locator('#thread .mw .m').allTextContents()).join(' ');
   // run-code は Node のモジュールも process も使えない。このリポジトリの絶対パスを書いてから実行する。
   const ROOT = 'C:/path/to/ply';
   if (ROOT.startsWith('C:/path/to/')) throw Error('ROOT をこのリポジトリの絶対パスに書き換えてください');
@@ -36,11 +37,11 @@ async (page) => {
   check((await page.locator('.branch-lower').first().getAttribute('d')).includes(' C'), 'lower edge stays curved during switching');
   await page.waitForFunction(() => !document.querySelector('.branch-tip:disabled'));
   check(await page.locator('.branch-tip[aria-pressed=true]').getAttribute('data-session')===target && target!==selected, 'picked session becomes main');
-  check(!(await page.locator('#thread').textContent()).includes('Only in this branch'), 'conversation belongs to the picked branch');
+  check(!(await messages()).includes('Only in this branch'), 'conversation belongs to the picked branch');
   await page.emulateMedia({reducedMotion:'reduce'});
   await page.locator(`.branch-tip[data-session="${selected}"]`).click();
   await page.waitForFunction(() => !document.querySelector('.branch-tip:disabled'));
-  check((await page.locator('#thread').textContent()).includes('Only in this branch'), 'independent continuation survives switching back');
+  check((await messages()).includes('Only in this branch'), 'independent continuation survives switching back');
   await page.emulateMedia({reducedMotion:'no-preference'});
   return results;
 }

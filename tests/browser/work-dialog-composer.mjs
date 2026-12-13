@@ -304,7 +304,7 @@ try {
   clickOn('#wkMeterCompact', 'compact now');
   await wait(() => cmds('compactConversation').length > compactMark, 'compactConversation sent');
   assert.equal(cmds('compactConversation').at(-1).sessionId, doneChild, 'the compaction goes to the child, not the open main conversation');
-  assert.ok(evaluate(() => document.getElementById('wkContextMeterPop').hidden), 'the menu closes after choosing');
+  await wait(() => evaluate(() => document.getElementById('wkContextMeterPop').hidden), 'the menu closes after choosing');
   console.log('PASS: the modal strip has the meter menu (compact goes to the child) and the usage chip with its pop inside the dialog');
 
   // ---- 5d. 帯は列の幅で縮む（メインの fitContextStrip と同じ。右の欄を開くと詳細の列が狭まる）。はみ出さず、字が切れない ----
