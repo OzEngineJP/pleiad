@@ -58,6 +58,8 @@ try {
   await until(() => page.evaluate(() => {
     return !document.querySelector('dialog[open]') && Boolean(document.getElementById('channelsView'));
   }), 'chat ready');
+  // 起動時に初回のチャットの URL が書かれる前に移動すると、その書き込みで戻される。
+  await page.waitForURL(url => url.hash.startsWith('#pleiad/chats/'));
   await invoke('settings.set', { key: 'botEnabled', value: true });
   const bot = await invoke('bots.create', { name: 'EffortPicker', backend: 'fake', model: 'smart' });
   await invoke('bots.update', { botId: bot.id, folders: [{ path: dataDir, access: 'rw' }] });
