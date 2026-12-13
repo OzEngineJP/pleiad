@@ -568,6 +568,7 @@
       },
       "bot": {
         "title": "bot を追加",
+        "greeting": "はい、{{name}}です。",
         "inCall": "通話中",
         "unavailable": "いまは使えません",
         "remove": "外す",

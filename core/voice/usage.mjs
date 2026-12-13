@@ -17,6 +17,7 @@ const blank = () => ({ callSeconds: 0, notesSeconds: 0, summaries: 0 });
 const KEYS = Object.keys(blank());
 
 export function createVoiceUsage({ file, now = Date.now, delayMs = WRITE_DELAY_MS }) {
+  const todayKey = () => dayKey(now());
   let days = null;
   let timer = null;
   let writing = Promise.resolve();
@@ -48,11 +49,12 @@ export function createVoiceUsage({ file, now = Date.now, delayMs = WRITE_DELAY_M
   const schedule = () => { if (!timer) { timer = setTimeout(() => { flush().catch(() => {}); }, delayMs); timer.unref?.(); } };
 
   return {
-    async today() { return { ...blank(), ...((await load())[dayKey(now())] ?? {}) }; },
+    todayKey,
+    async today() { return { ...blank(), ...((await load())[todayKey()] ?? {}) }; },
     /** 足す。値は加算 */
     async add(delta) {
       await load();
-      const key = dayKey(now());
+      const key = todayKey();
       const row = days[key] = { ...blank(), ...(days[key] ?? {}) };
       for (const k of KEYS) if (Number.isFinite(delta?.[k]) && delta[k] > 0) row[k] += delta[k];
       schedule();

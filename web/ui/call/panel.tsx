@@ -8,7 +8,7 @@ import { TabPanel, Tabs } from '../components/Tabs';
 import { useOverlay } from '../components/useOverlay';
 import { t } from '../../i18n.mjs';
 import {
-  BotAv, botReason, callTitle, clock, Icon, Level, PersonAv, RowAv, rowClock, send, shownRows, TileAv,
+  BotAv, botReason, callTitle, clock, Icon, Level, PersonAv, RowAv, rowName, rowClock, send, shownRows, TileAv,
   type Dispatch, type Panel,
 } from './parts';
 
@@ -46,7 +46,7 @@ function Transcript({ view }: { view: View }) {
         {rows.map(row => <div key={row.id} className="cv-txr" data-partial={row.phase === 'partial' ? '' : undefined}>
           <RowAv view={view} row={row} />
           <div>
-            <div className="cv-txh"><b>{row.speaker.name}</b><span className="cv-tm">{rowClock(view, row)}</span></div>
+            <div className="cv-txh"><b>{rowName(view, row)}</b><span className="cv-tm">{rowClock(view, row)}</span></div>
             {row.text ? <div className="cv-txt">{row.text}</div>
               : <span className="cv-band" role="img" aria-label={t('channels:call.v2.transcript.speaking')} />}
           </div>
