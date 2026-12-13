@@ -166,7 +166,7 @@ async function controllerTests(t) {
   let n = 0;
   const act = (action, value = null) => ui.dispatch({ action, value, requestId: 'ui-' + ++n });
   const event = (w, data) => w.link.listener({ kind: 'event', event: {
-    type: 'call', sessionId: null, version: 2, room, callId, hostInstance, ...data,
+    type: 'call', sessionId: null, version: 3, room, callId, hostInstance, ...data,
   } });
   await c.refresh('other');
   const accepted = await act('accept', { hostId: localHostId, ringId });
@@ -252,7 +252,7 @@ async function controllerTests(t) {
   const late = await joining;
   t.ok('遅れた入室はそのホストで退出し手元の音声を送らない', !late.ok && other.sent.at(-1).op === 'call.leave'
     && local.made.at(-1).stopped && !c.media() && voices.length === 2);
-  other.handlers.set('call.rooms', () => ({ rooms: [] }));
+  other.handlers.set('call.rooms', () => ({ version: 2, rooms: [] }));
   const old = await c.refresh('other');
   const rejected = await act('start', { hostId: 'other', room });
   t.ok('旧版は更新案内だけで入室しない', !old.available && old.message && !old.rooms.length

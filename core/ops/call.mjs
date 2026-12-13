@@ -125,8 +125,6 @@ function screenCall(id) {
   const forms = schema.options ?? [schema];
   const fields = new Set(forms.flatMap(form => Object.keys(form.shape)));
   const input = z.object(Object.fromEntries([...fields].map(key => {
-    // 版の違いは parseCallInput で CALL_UPDATE_REQUIRED にする。
-    if (key === 'version') return [key, z.number().optional().describe(D('fields', key))];
     const types = forms.map(form => form.shape[key]).filter(Boolean);
     const choices = [...new Set(types)];
     const field = choices.length === 1 ? choices[0] : z.union(choices);

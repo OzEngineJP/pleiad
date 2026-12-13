@@ -110,9 +110,9 @@ async function testRoomsV2(t) {
   const join = (who, place = room, extra = {}) => run('call.join', who,
     { ...start, room: place, channelId: place.channelId, ...extra });
   t.ok('部屋一覧は自分のホストのオーナーと共有先の本人を区別する',
-    (await run('call.rooms', owner, { version: 2 })).selfUid === null &&
-    (await run('call.rooms', member, { version: 2 })).selfUid === member.uid);
-  const list = async who => (await run('call.rooms', who, { version: 2 })).rooms;
+    (await run('call.rooms', owner, { version: 3 })).selfUid === null &&
+    (await run('call.rooms', member, { version: 3 })).selfUid === member.uid);
+  const list = async who => (await run('call.rooms', who, { version: 3 })).rooms;
   async function denied(promise, code) {
     try { await promise; } catch (e) { return (e.code ?? e.message) === code; }
     return false;
@@ -135,7 +135,7 @@ async function testRoomsV2(t) {
   const active = (await list(owner)).find(r => r.callId === a.callId);
   t.ok('部屋の参加者に人数と同じだけ顔の情報がある', active.count === 2 && active.people.length === active.count &&
     active.people.some(p => p.uid === member.uid && p.name === member.name && p.avatarVersion === member.avatarVersion));
-  const ref = { version: 2, channelId, room, callId: a.callId };
+  const ref = { version: 3, channelId, room, callId: a.callId };
   const share = { ...ref, media: { ...media, screen: true } };
   const signal = { ...fixtures.requests['call.signal'], ...ref };
   t.ok('同時開始は同じ回。チャンネルと二つのスレッドは別々の回',
@@ -163,7 +163,7 @@ async function testRoomsV2(t) {
   t.ok('DM に入れるのは当事者。所有者の一覧にも出ない', direct.chat.threadId === null
     && !(await list(owner)).some(e => e.callId === direct.callId));
   for (const n of [1, 2, 3]) rooms.disconnect(actor(n).connId);
-  const guestRef = { version: 2, callId: a.callId, guestRef: 'guest' };
+  const guestRef = { version: 3, callId: a.callId, guestRef: 'guest' };
   await run('call.join', actor(9), { ...guestRef, media, requestId: 'r', intent: 'accept', ringId: 'ring' });
   await run('call.snapshot', actor(9), { ...guestRef, afterSeq: 0 });
   await run('call.leave', actor(9), guestRef);

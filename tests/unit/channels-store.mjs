@@ -98,6 +98,14 @@ export default async function (t) {
     t.ok('投稿が無いチャンネルは空（ファイルも作らない）', (await store.snapshot('c_empty000')).length === 0 && !(await exists(path.join(dirA, 'c_empty000.jsonl'))));
     t.ok('不正なチャンネル id は拒む（パスにならない）', (await store.append('../evil', { op: 'post', post: { ...base, id: 'p_x' } }).then(() => 'ok', () => 'rejected')) === 'rejected');
 
+    const lastBot = (...ids) => again.lastBot(ch.id, new Set(ids));
+    const addBot = id => again.append(ch.id, { op: 'post', post: { ...base, id, author: { kind: 'bot', botId: id }, text: id } });
+    await addBot('owl');
+    await addBot('fox');
+    t.ok('呼べる候補の最後の投稿を選ぶ', await lastBot('owl') === 'owl' && await lastBot('owl', 'fox') === 'fox');
+    await again.append(ch.id, { op: 'delete', id: 'fox', at: 10000 });
+    t.ok('投稿の削除後は候補が同じでも選び直す', await lastBot('owl', 'fox') === 'owl');
+
     // ---- index.json の壊れ・読めない版は上書きせずに投げる
     const dirB = path.join(tmp, 'b');
     await fs.mkdir(dirB, { recursive: true });
