@@ -1,4 +1,4 @@
-// 通話 v3 の境界。形だけを検査する。本人・所属・現在の席は必ずホストが照合する。
+// 通話の境界。形だけを検査する。本人・所属・現在の席は必ずホストが照合する。
 import { z } from 'zod';
 import { checkCandidate, checkSdp } from './signal.mjs';
 
@@ -16,7 +16,7 @@ const uid = id.nullable(); // ローカル所有者
 const n = z.int().nonnegative();
 const positive = z.int().positive();
 const bool = z.boolean();
-export const CALL_VERSION = 3;
+export const CALL_VERSION = 4;
 const version = lit(CALL_VERSION);
 const face = { name: z.string(), avatarVersion: positive.nullable() };
 const person = obj({ uid, ...face });
@@ -39,7 +39,7 @@ export const VoiceHello = obj({ t: lit('hello'), target: z.union([
 ]) });
 
 const speaker = obj({ kind: z.enum(['person', 'bot']), id, ...face });
-export const Row = obj({ id, rev: n, at: n, speaker, text: z.string(), phase: z.enum(['partial', 'final']) });
+export const Row = obj({ id, rev: n, at: n, speaker, text: z.string(), interrupted: z.literal(true).optional(), phase: z.enum(['partial', 'final']) });
 export const Transcription = obj({
   status: z.enum(['starting', 'active', 'partial', 'off', 'error']),
   reason: id.optional(), activePeerIds: id.array(),
@@ -63,7 +63,8 @@ const rings = obj({ ringId: id, ...person.shape, status: z.enum(['ringing', 'noA
 const bot = { botId: id, ...face, reason: id.optional() };
 const choices = obj({ ...bot, available: bool }).array();
 // 状態の追加で参加や配信全体を落とさない。画面は知っている状態だけを飾る。
-const bots = obj({ ...bot, generation: n, status: id }).array();
+const bots = obj({ ...bot, generation: n,
+  fallback: obj({ reason: z.enum(['key', 'limit']), resetAt: z.string().nullable() }).optional(), status: id }).array();
 const botEdit = C.safeExtend({ botId: id, requestId: id });
 
 // 既存の交渉の検査を safeParse からも使えるようにする。
@@ -242,7 +243,7 @@ function controls(scope) {
     obj({ ...scope, ...request, action: lit('chatSend'), value: z.string().min(1) }),
     obj({ ...scope, ...request, action: lit('invite'), value: uid }),
     obj({ ...scope, ...request, action: z.enum(['botAdd', 'botRemove']), value: id }),
-    obj({ ...scope, ...request, action: z.enum(['openChat', 'restore', 'minimize', 'close', 'leave']), value: z.null() }),
+    obj({ ...scope, ...request, action: z.enum(['openChat', 'replySettings', 'restore', 'minimize', 'close', 'leave']), value: z.null() }),
   ]);
 }
 const host = { hostId: id };

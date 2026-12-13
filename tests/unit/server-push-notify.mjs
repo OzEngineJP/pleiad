@@ -286,7 +286,7 @@ async function callActions(t) {
     policy: async () => ({ keep: true }), screens: () => [caller, phone], send() {},
     push: notifier.deliver, callMissed() {}, log: e => errors.push(e),
   });
-  const run = (a, op, args) => calls.run(op, a, { version: 3, ...args }, async () => null);
+  const run = (a, op, args) => calls.run(op, a, { version: 4, ...args }, async () => null);
   const media = { audio: true, camera: false, screen: false };
   const place = { room: { kind: 'channel', channelId: 'ch' }, channelId: 'ch' };
   const { callId } = await run(caller, 'call.join', { ...place, media, requestId: 'start', intent: 'start' });

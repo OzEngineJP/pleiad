@@ -19,19 +19,29 @@ Pleiad の画面・サーバー・Electron を一つの `package.json.version` �
 
 `releases/<version>.json` がリリースノートの正本。バージョン・公開日・見出し・利用者への影響を記載する。
 `npm run release:prepare` はアプリ内の `web/release-info.json`（起動で読む最初の 5 版）・`web/release-info-full.json`（設定を開いたときに読む全版）と公開用 `temporary/release-notes.md` を生成する。
-版上げは **`node scripts/release-bump.mjs <版>`（`npm run release:bump -- <版>`）の 1 本**で行う。版は人が決めて引数で渡す（スクリプトは決めない）。
-番号は package.json の 1 か所と package-lock.json の 2 か所（先頭と `packages[""]`）。`npm test` もこの 2 ファイルを作り直すので、番号と原稿が食い違ったままでは落ちる。
-`0.12.0-beta.10` を出すときは、この順で行う。
-1. `releases/0.12.0-beta.10.json` の原稿を書く（直前の版の形に合わせる）。無ければ、スクリプトが雛形を置いて止まる（書いてから同じコマンドをもう一度）。別の場所で書いた原稿は `--notes <file>` で取り込む。
-2. `node scripts/release-bump.mjs 0.12.0-beta.10` を打つ。スクリプトは、次を順に行う。
-   - 前提の検査: ブランチが main・作業ツリーが clean（原稿だけ未追跡でよい）・origin/main より遅れていない・版が今までの最新より新しい・タグ `v0.12.0-beta.10` がローカルにも origin にも無い。1 つでも外れたら何も書かずに止まる。
-   - `--from <ブランチ>` を付けたときは、最初に統合したブランチを main に早送りする（`git fetch` → そのブランチが origin/main を含み main の先にあることを確かめる → `git merge --ff-only`）。含んでいなければ止まり、main は動かさない。早送りしたあとに止まったら main は元の位置へ戻る。`--dry-run` では動かさない。
-   - package.json・package-lock.json の版を書き換える（CRLF のファイルは CRLF のまま）。
-   - `npm run release:prepare` で `web/release-info.json`・`web/release-info-full.json` を作り直し、`node scripts/release-info.mjs --require-new-notes` で原稿を検査する（直前の版と同じ原稿なら止まる）。
-   - 速い確認（`node tests/run.mjs release-ci-gate`）を流す。
-   - 版・原稿・生成物の 5 ファイルだけを commit し（題は `<版>: <原稿の見出し>`。`--subject`・`--trailer` で変えられる）、タグ `v0.12.0-beta.10` を付ける。
-   - 途中で失敗したら、版と生成物は元に戻る（commit もタグも作らない）。
-3. 既定では push しない。公開を決めたら表示された `node scripts/release-bump.mjs 0.12.0-beta.10 --push-existing` を打つ（正式版には `--stable` も付ける）。main の先頭が指定したタグと同じ版上げの commit で、未コミットの変更がないことを確認して送る。作成と同時に送る場合は `--push` を付ける。送ると `Evaluation release` が起動し、版上げだけなら親の commit の CI を確認して公開する。push しないで終わると、スクリプトは「main が origin/main より N commit 進んでいる」と大きく警告し、送る命令とやめる手順（`git tag -d` と `git reset --hard origin/main`）を出す。このまま置かない（別の会話が main から worktree を切ると、確認前の変更が混ざる）。既定で push しないのは、タグの push が公開を始める最後の人の判断だから（[決定](decisions/release-authorization.md)）。
+
+### 先行版は main が緑になったら自動で出す
+
+main への push で `Auto beta release`（`.github/workflows/auto-beta-release.yml`）が起きる。対象の commit が main の先端で、最後の β・安定版のタグより先にあり、出荷物（アプリに入るコード。`core/`・`web/`・`desktop/`・`mobile/`・`relay/`・`bin/`・`packages/`・`skills/`・`build/`・`assets/`、配布の設定と依存）が変わっていて、ci-gate と同じ判定で緑なら、`scripts/release-auto-beta.mjs` が次の先行版の commit とタグを手元に作る。docs・tests・`.github`・scripts・site だけの変更では出さない。
+番号は機械的に決める。最新が `X.Y.Z-beta.N` なら `X.Y.Z-beta.(N+1)`、最新が正式版 `X.Y.Z` なら `X.Y.(Z+1)-beta.1`。人や bot が先に版を切った（タグがある）・main が先に進んだときは、何も出さずに終わり、次の push の実行に任せる。走っている公開は取り消さない。
+原稿の生成と試験まで終えて版番号が出たときだけ、準備ジョブから送信ジョブへ版の commit とタグを Git bundle で渡す。送信ジョブは別の仮想マシンで動き、依存をインストールしない。元の main のコードで親と変更範囲を確かめてから GitHub App のトークンを発行し、`node scripts/release-bump.mjs <版> --push-existing` で main とタグを一括で送る。競合による見送りと区別するため、通信や権限のエラーは失敗として扱う。
+自動先行版の push には GitHub App `oz-pleiad-auto-release` の installation token を使う。App には Contents: write だけを与え、repository secret `PLY_AUTO_RELEASE_APP_PRIVATE_KEY` と variable `PLY_AUTO_RELEASE_APP_CLIENT_ID` に置く。`GITHUB_TOKEN` の push ではほかの workflow が起きないためで、値はログに出さない。App は ruleset「protect main」と「release tags」の bypass にだけ入れ、`PLY_RELEASE_ACTORS` にも足す（`Evaluation release` の actor 検査を通すため）。
+
+公開中は次のタグを作らない。`Evaluation release` の完了時に最新の main を調べ、待っていた変更を次の 1 版にまとめる。
+
+#### リリースノート断片
+
+利用者向けの文は、公開の直前に人が書くのではなく、PR ごとに `releases/unreleased/<その PR だけの名前>.json` に足す。ファイル名は小写字母・数字・ハイフン。並行する PR が同じファイルを書き換えて競合しないように、1 PR 1 ファイルにする。
+- 利用者に見える変更: `{ "section": "通話とチャット", "items": ["利用者向けの説明"] }`。`items` は 1〜2 行。section は 40 字以内の短い見出し。
+- 利用者に見える変更が無い: `{ "visible": false }` だけ。
+出荷物を変える PR で断片が無いときは、PR の速い検査（`tests/lint-release-notes.mjs`）が落ちる。この仕組みを入れる前の変更だけで断片が 1 件も無いときは、利用者向けの文を機械的に作れないので自動公開は出さずに終わる。公開するときはファイル名順に読み、同じ section ごとにまとめ、重複した項目は除く。見出しは、節が 1 つなら `<節>を変えた`、2 つなら `<節>と<節>を変えた`、3 つ以上なら最初の 2 つに `など`を付ける。見える断片が無ければ「内部の改善」とし、「利用者に見える変更はありません」の 1 行にする。版の commit で断片は消える。
+
+### 予備: 人が先行版・正式版を切る手順
+
+自動が止まったときや正式版を出すときは、版上げを **`node scripts/release-bump.mjs <版>`（`npm run release:bump -- <版>`）の 1 本**で行う。正式版は人の指示で `--stable` を付ける。番号は package.json の 1 か所と package-lock.json の 2 か所（先頭と `packages[""]`）。
+1. `releases/<version>.json` の原稿を書く。無ければスクリプトが雛形を置いて止まる。別の場所で書いた原稿は `--notes <file>` で取り込む。
+2. `node scripts/release-bump.mjs <版>` を打つ。前提の検査（ブランチ・clean・版の新しさ・タグの重複など）、版の書き換え、`release:prepare`、原稿の検査、速い確認、版の commit とタグを行う。`--from <ブランチ>` は統合ブランチを main に早送りしてから版を上げる。
+3. 作成済みの版を送るには `node scripts/release-bump.mjs <版> --push-existing` を打つ（正式版には `--stable` も付ける）。作成と同時に送るには `--push` を付ける。`Evaluation release` は、版上げと断片の削除だけの commit なら親の commit の検査結果を使う。
 `--dry-run` は前提の検査だけ（何も書かない）。`--offline` は origin を見ない（一時の clone での練習用）。
 
 **手元の main は、push の直前にだけ動かす。** `.githooks/reference-transaction` が、origin/main に無いコミットへの main の更新（commit・merge・早送り・reset・rebase）を断る。通るのは、origin/main への追いつき（`git pull --ff-only`・`git reset --hard origin/main`）、環境変数 `PLEIAD_MAIN_UPDATE=1` を付けたとき、origin/main の無いリポジトリ。`release-bump.mjs` は自分が動かす git にだけ `PLEIAD_MAIN_UPDATE=1` を付ける。統合したブランチの出し方は 2 通り。
@@ -471,7 +481,7 @@ macOS 版の初回の公開の前に、実機で、新規インストール（Ga
    配信率は自動で上げない。障害・問い合わせの確認に基づき判断する。
    ただし、リポジトリは 2026-10-14 から immutable releases を有効にしている。公開済みのリリースの資産は差し替えられないので、公開後に `latest.yml` を上げ直す `rollout` は失敗する。段階配信が要るときは、下書きのうちに配信率を決めて `publish` する（公開後に率を変えるなら、immutable releases を外すか、次の版で行う）。
 
-CIは無断でバージョンを決めたりコミット・タグを作ったりしない。ソースと配布先へのpush/公開は明示的な操作（`release-bump.mjs` は人が打つコマンドで、`--push` または `--push-existing` を付けたときだけ push する。push しなかったときは、main が origin/main より進んだまま残ると警告する）。
+先行版は main の検査に通った変更から自動で作る。正式版は人が指示したときだけ作る。`release-bump.mjs` は `--push` または `--push-existing` を付けたときだけ送信する。
 既存の `Desktop packages` は未署名の評価用生成として残す。
 
 ## 配信停止と先行版

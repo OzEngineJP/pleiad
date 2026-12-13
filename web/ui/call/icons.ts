@@ -23,6 +23,8 @@ export const icons = {
   close: p('m6 6 12 12M18 6 6 18'),
   expand: p('M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7'),
   openWin: p('M13 4h7v7M20 4l-8 8', 'M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4'),
+  alert: p('M10.3 4.2a2 2 0 0 1 3.4 0l8.1 14a2 2 0 0 1-1.7 3H3.9a2 2 0 0 1-1.7-3z', 'M12 9v4m0 4h.01'),
+  right: p('m9 6 6 6-6 6'),
   down: p('m6 9 6 6 6-6'),
   min: p('M6 12h12'),
   max: p('M6.5 6.5h11v11h-11z'),

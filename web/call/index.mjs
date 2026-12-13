@@ -29,6 +29,7 @@ export function createChannelCall(host, ui, createConversationCalls, sidebar) {
   }
 
   const calls = createConversationCalls(host, {
+    openReplySettings: host.openReplySettings,
     self, notify, prepareShare: share ? prepareShare : undefined,
     onRooms(at, info) {
       uids.set(at, info.selfUid);

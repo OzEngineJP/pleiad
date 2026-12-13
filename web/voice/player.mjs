@@ -43,7 +43,17 @@ export function createPlayer({ context, sampleRate = 24000, gapSec = 0.12, onEve
     const at = Math.max(now() + LEAD_SEC, cursor > 0 && first ? cursor + gapSec : cursor);
     src.start(at);
     sources.add(src);
-    src.onended = () => { sources.delete(src); if (!sources.size && !head() && !pendingCount()) onEvent({ type: 'idle' }); };
+    seg.last = src;
+    const generation = epoch;
+    src.onended = () => {
+      sources.delete(src);
+      if (generation !== epoch) return;
+      if (seg.last === src) {
+        seg.last = null;
+        if (seg.state === 'scheduled') onEvent({ type: 'segend', id: seg.id });
+      }
+      if (!sources.size && !head() && !pendingCount()) onEvent({ type: 'idle' });
+    };
     cursor = at + samples.length / sampleRate;
     seg.samples += samples.length;
     seg.endAt = cursor;
@@ -67,9 +77,8 @@ export function createPlayer({ context, sampleRate = 24000, gapSec = 0.12, onEve
       flush(seg);
       if (!seg.complete) return;
       seg.state = 'scheduled';
-      const mine = epoch;
-      if (seg.endAt !== null) later((seg.endAt - now()) * 1000, () => { if (mine === epoch) onEvent({ type: 'segend', id: seg.id }); });
-      else onEvent({ type: 'segend', id: seg.id });
+      // 音がない文、または最後の音源の ended が合成完了の通知より先に来た場合。
+      if (!seg.last) onEvent({ type: 'segend', id: seg.id });
     }
   }
 

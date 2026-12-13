@@ -59,7 +59,7 @@ export default async function (t) {
     assert.deepEqual(parseCallOutput(op, input, responses[op]), responses[op]);
     const legacy = { ...input };
     delete legacy.version;
-    for (const old of [legacy, { ...legacy, version: 1 }, { ...legacy, version: 2 }]) {
+    for (const old of [legacy, { ...legacy, version: 1 }, { ...legacy, version: 2 }, { ...legacy, version: 3 }]) {
       assert.throws(() => parseCallInput(op, old), { code: 'CALL_UPDATE_REQUIRED' });
     }
     assert.equal(schema.safeParse({ ...input, admin: true }).success, false);
@@ -74,7 +74,7 @@ export default async function (t) {
   const start = requests['call.join'];
   const call = requests['call.leave'];
   const { callId, room, channelId } = call;
-  const guest = { version: 3, callId, guestRef: 'guest-1' };
+  const guest = { version: 4, callId, guestRef: 'guest-1' };
   const accept = { ...guest, requestId: 'request', media: start.media, intent: 'accept', ringId: 'ring' };
   parseCallInput('call.join', accept);
   for (const bad of [{ ...start, callId }, { ...start, intent: 'join' }, { ...accept, room },

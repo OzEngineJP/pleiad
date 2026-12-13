@@ -119,10 +119,10 @@ async function cloudCalls(t, dataDir, creditTest = false) {
       await call.closed;
 
       const { callId } = await rooms.run('call.join', actor, { ...fixtures.requests['call.join'], room, channelId: 'dm' });
-      await turns.start(actor, { version: 3, room, channelId: 'dm', callId });
+      await turns.start(actor, { version: 4, room, channelId: 'dm', callId });
       const dm = async (targetRoom = room, peer = actor.connId) => {
         const c = await voiceSocket({ port: server.address().port, token: 'fixture', query: '&mode=call' });
-        c.send({ t: 'hello', target: { version: 3, kind: 'call', room: targetRoom, callId, peer } });
+        c.send({ t: 'hello', target: { version: 4, kind: 'call', room: targetRoom, callId, peer } });
         await waitFor(() => c.json.length);
         return c;
       };
@@ -152,7 +152,13 @@ async function cloudCalls(t, dataDir, creditTest = false) {
         member.send({ t: 'mute', on: true });
         member.send({ t: 'mute', on: false });
       };
-      const heard = await waitFor(() => member.audio.length);
+      const synthesized = await waitFor(() => member.audio.length && member.json.some(m => m.t === 'seg.end'));
+      t.ok('挨拶は再生が終わるまで記録しない', synthesized && !transcript.live(callId).rows.length);
+      for (const { id } of member.json.filter(m => m.t === 'seg.end')) {
+        member.send({ t: 'segstart', id });
+        member.send({ t: 'segend', id });
+      }
+      const heard = await waitFor(() => transcript.live(callId).rows.length);
       const greeting = transcript.live(callId).rows[0];
       t.ok('通話者の券で Plus が最初の挨拶を合成する', heard && greeting?.speaker.kind === 'bot' && greeting.text.includes(bot.name)
         && tickets.length === 2 &&
@@ -161,7 +167,7 @@ async function cloudCalls(t, dataDir, creditTest = false) {
       speak();
       await waitFor(() => member.json.some(m => m.code === 'cloud-voice-credit'));
       const edit = action => turns.run('call.bot.' + action, actor, {
-        version: 3, room, channelId: 'dm', callId, requestId: action, botId: bot.id,
+        version: 4, room, channelId: 'dm', callId, requestId: action, botId: bot.id,
       });
       await edit('remove');
       await edit('add');

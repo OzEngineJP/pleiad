@@ -248,14 +248,15 @@ export const AGENT_NAME: Record<string, string> = { claude: 'Claude Code', codex
 
 export function useLabel(use: ApiUse, t: Translate): string {
   if (use.kind === 'endpoint') return t('apiKeys.uses.endpoint', { agent: AGENT_NAME[use.agent ?? ''] ?? use.agent ?? '', name: use.name ?? '' });
+  if (use.kind === 'call') return t('apiKeys.uses.call');
   if (use.kind === 'computer') return t('apiKeys.uses.computer');
   return t('apiKeys.uses.judge');
 }
 
 export function useEffectText(use: ApiUse, t: Translate): string {
   // i18n-dynamic: apiKeys.effect.
-  return t(`apiKeys.effect.${['endpoint', 'computer'].includes(use.kind) ? use.kind : 'judge'}`);
+  return t(`apiKeys.effect.${['endpoint', 'computer', 'call'].includes(use.kind) ? use.kind : 'judge'}`);
 }
 
 /** 使っている所の設定のページ（settings.nav.<名前>） */
-export const useNav = (use: ApiUse) => (use.kind === 'judge' ? 'delegation' : use.kind === 'computer' ? 'operationAccess' : 'agents');
+export const useNav = (use: ApiUse) => (use.kind === 'call' ? 'voice' : use.kind === 'judge' ? 'delegation' : use.kind === 'computer' ? 'operationAccess' : 'agents');

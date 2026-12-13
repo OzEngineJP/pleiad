@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { mock } from 'node:test';
 import os from 'node:os';
 import path from 'node:path';
 import { createVoiceUsage } from '../../core/voice/usage.mjs';
@@ -7,6 +8,7 @@ import { EventEmitter } from 'node:events';
 import { createCallVoice } from '../../core/voice/call-voice.mjs';
 import { createCallRoomsV2, SEAT_MS } from '../../core/call/room.mjs';
 import { createCallTranscript } from '../../core/call/transcript.mjs';
+import { callReply, createCallRoutes } from '../../core/bots/call-reply.mjs';
 import { i18n } from '../../core/i18n.mjs';
 import { createCallBots } from '../../core/bots/call-turn.mjs';
 import { createNotesSession } from '../../core/voice/notes-session.mjs';
@@ -25,7 +27,40 @@ async function waitFor(fn, ms = 8000) { const end = Date.now() + ms; while (Date
 function fakeWs() {
   const ws = new EventEmitter();
   Object.assign(ws, { OPEN: 1, CLOSING: 2, readyState: 1, json: [], audio: [], closedWith: null });
-  ws.send = (data, opts) => { if (opts?.binary) ws.audio.push(Buffer.from(data)); else ws.json.push(JSON.parse(data)); };
+  // 音を受け取った席だけが再生する。合成と仮の音源の両方が終わるまで通知しない。
+  const playing = new Map();
+  function finish(id) {
+    const part = playing.get(id);
+    if (part?.ended && part.complete && !ws.hold) {
+      playing.delete(id);
+      ws.msg({ t: 'segend', id });
+    }
+  }
+  ws.send = (data, opts) => {
+    if (opts?.binary) {
+      ws.audio.push(Buffer.from(data));
+      const id = data.readUInt32LE(1);
+      if (!playing.has(id)) {
+        playing.set(id, {});
+        if (!ws.hold) queueMicrotask(() => ws.msg({ t: 'segstart', id }));
+      }
+      const part = playing.get(id);
+      part.last = data;
+      setImmediate(() => {
+        if (part.last !== data) return;
+        part.ended = true;
+        finish(id);
+      });
+      return;
+    }
+    const msg = JSON.parse(data);
+    ws.json.push(msg);
+    if (msg.t === 'cancel') playing.clear();
+    if (msg.t === 'seg.end' && !msg.partial && playing.has(msg.id)) {
+      playing.get(msg.id).complete = true;
+      queueMicrotask(() => finish(msg.id));
+    }
+  };
   ws.close = (code) => { if (ws.readyState !== 1) return; ws.readyState = 3; ws.closedWith = code; ws.emit('close', code); };
   ws.hello = (target) => ws.emit('message', Buffer.from(JSON.stringify({ t: 'hello', target })), false);
   ws.msg = (o) => ws.emit('message', Buffer.from(JSON.stringify(o)), false);
@@ -55,7 +90,7 @@ async function testTranscript(t) {
   const join = actor => rooms.run('call.join', actor, fixtures.requests['call.join']);
   const { callId, room } = await join(owner);
   await join(other);
-  const target = { kind: 'call', version: 3, callId, room, peer: owner.connId };
+  const target = { kind: 'call', version: 4, callId, room, peer: owner.connId };
   const results = [];
   const clients = { stt: { transcribe: () => results.shift() } };
   const voice = createCallVoice({
@@ -126,7 +161,7 @@ async function testTranscript(t) {
   const delayed = Promise.withResolvers();
   results.push(delayed.promise);
   b.frames(true, 8);
-  const ref = { version: 3, callId, room, channelId: room.channelId };
+  const ref = { version: 4, callId, room, channelId: room.channelId };
   await rooms.run('call.leave', owner, ref);
   await rooms.run('call.leave', other, ref);
   const ending = transcript.flush(callId);
@@ -168,7 +203,12 @@ async function testTranscript(t) {
   t.ok('2秒を超えた認識結果は破棄', gaps.at(-1) === timed.callId && calls('appendFinal').length === 4);
   const last = await join(owner);
   const expired = await connect(owner, { ...target, callId: last.callId });
+  const spoken = { id: 'b'.repeat(64), at: 1, rev: 1, phase: 'partial', text: 'Heard.',
+    speaker: { kind: 'bot', name: 'Owl', id: 'owl', avatarVersion: null } };
+  transcript.botPartial({ callId: last.callId, row: spoken });
   await clock.advance(SEAT_MS);
+  const finalize = id => transcript.botFinal({ callId: last.callId, row: { ...spoken, id, rev: 2, phase: 'final' } });
+  t.ok('最後の退出後も既存の途中行だけ確定できる', finalize(spoken.id) && !finalize('c'.repeat(64)));
   await transcript.flush(last.callId);
   t.ok('席切れで入力を閉じる。投稿は0件', expired.readyState === 3 && !sockets.size && !posts.length);
   rooms.close();
@@ -213,7 +253,7 @@ async function testCallBots(t, dir) {
       generate: Object.assign(async ({ generationConfig }, signal) => {
         audio.push({ ...generationConfig, signal });
         if (fail) throw new Error();
-        await synthesis?.promise;
+        await synthesis?.();
         return { samples: new Float32Array(4410).fill(0.5), sampleRate: 44100 };
       }, {
         ready: () => prepared,
@@ -226,9 +266,11 @@ async function testCallBots(t, dir) {
   });
   const bot = { id: 'owl', name: 'Owl', backend: 'fake', dmChannelId: 'dm', dmSessionId: 'session' };
   const members = [bot.id];
+  let route;
   const translate = i18n.getFixedT('en');
   const createTurns = voice => createCallBots({
     t: translate,
+    replyRoute: () => route,
     rooms, transcript, voice, now: clock.now,
     channels: { lastBot: async (_channelId, choices) => choices.has('fox') ? 'fox' : null, post: args => posts.push(args), get: async ({ channelId }) => channelId === 'dm'
       ? { id: channelId, kind: 'dm', botId: bot.id } : { id: channelId, kind: 'channel', members } },
@@ -247,12 +289,12 @@ async function testCallBots(t, dir) {
   const join = fixtures.requests['call.join'];
   const { room, callId } = await rooms.run('call.join', actor, join);
   await rooms.run('call.join', other, join);
-  const ref = { version: 3, channelId: room.channelId, room, callId };
+  const ref = { version: 4, channelId: room.channelId, room, callId };
   await turns.start(actor, ref);
   const connect = person => {
     const ws = fakeWs();
     voice.connect(ws, person);
-    ws.hello({ version: 3, kind: 'call', room, callId, peer: person.connId });
+    ws.hello({ version: 4, kind: 'call', room, callId, peer: person.connId });
     return ws;
   };
   const sockets = [actor, other].map(connect);
@@ -319,11 +361,12 @@ async function testCallBots(t, dir) {
   await answered(4);
   t.ok('解除で進行中・待機中を取り消し、再追加後に出さない', prompts[1].signal.aborted
     && prompts.length === 2 && replies().length === 1 && again.bots[0].generation === 2);
-  synthesis = Promise.withResolvers();
+  const blocked = Promise.withResolvers();
+  synthesis = () => blocked.promise;
   const speaking = human('speaking');
   await clock.flush();
   await edit('remove', '7');
-  synthesis.resolve();
+  blocked.resolve();
   await speaking;
   await clock.flush();
   t.ok('読み上げ中の解除は再生と遅い音声を止める', audio.at(-1).signal.aborted
@@ -331,20 +374,21 @@ async function testCallBots(t, dir) {
   await edit('add', '8');
   sockets[1].msg({ t: 'spk', on: true });
   await human('muted');
-  t.ok('スピーカーを切った席に音を送らない', sockets[0].audio.length === 7 && sockets[1].audio.length === 4);
+  t.ok('参加直後に話しかけたら挨拶を省き、スピーカーを切った席に音を送らない', sockets[0].audio.length === 6 && sockets[1].audio.length === 4);
   await edit('remove', '9');
   t.ok('端末の再生待ちも止め、追加要求の再送では戻さない', sockets[0].json.at(-1).t === 'cancel'
     && !(await edit('add', '8')).bots.length);
   await edit('add', '10');
-  await answered(8);
+  await answered(7);
   qwenPhase = 'ready';
   await voice.speakBot({ callId, text: 'Qwen voice check.', signal: new AbortController().signal });
-  t.ok('チャンネル通話で選んだ Qwen の声を送る', qwenVoices.join() === 'aiden' && sockets[0].audio.length === 9);
+  t.ok('チャンネル通話で選んだ Qwen の声を送る', qwenVoices.join() === 'aiden' && sockets[0].audio.length === 8);
   qwenPhase = 'failed';
   fail = true;
   await human('failed');
   await human('failed');
-  t.ok('合成失敗と重複入力でも文は一行だけ残る', replies().length === 4 && turns.live(callId).bots[0].reason === 'tts');
+  t.ok('合成に失敗した返事も文字で残す', replies().length === 3 && replies().at(-1).text === 'First sentence. Second sentence.');
+  fail = false;
   members.push('fox');
   t.ok('最後に投稿した参加可能な bot が先頭', (await turns.run('call.bot.list', actor, ref)).bots[0].botId === 'fox');
   await turns.run('call.bot.add', actor, { ...ref, requestId: '11', botId: 'fox' });
@@ -365,7 +409,153 @@ async function testCallBots(t, dir) {
     && turns.live(callId).bots[0].status === 'listening');
   result = { text: '[[no-reply]]' };
   await human('silent');
-  t.ok('沈黙の印は読み上げず記録しない', prompts.at(-1).prompt.includes(result.text) && replies().length === 5);
+  t.ok('沈黙の印は読み上げず記録しない', prompts.at(-1).prompt.includes(result.text) && replies().length === 4);
+  result = { text: 'One. Two.' };
+  sockets[1].msg({ t: 'spk', on: false });
+  sockets[1].hold = true;
+  const reading = human('interrupt');
+  await clock.flush();
+  const [firstPart, secondPart] = sockets[1].json.filter(m => m.t === 'seg.end').slice(-2);
+  sockets[1].msg({ t: 'segstart', id: firstPart.id });
+  sockets[1].msg({ t: 'segend', id: firstPart.id });
+  sockets[1].msg({ t: 'segstart', id: secondPart.id });
+  t.ok('再生中の名札を保ち、読み終えた文だけを表示', turns.live(callId).bots[0].status === 'speaking'
+    && replies().at(-1).text === 'One.');
+  sockets[1].msg({ t: 'speech' });
+  await reading;
+  t.ok('割り込みで未再生の残りを捨てる', replies().at(-1).interrupted && replies().at(-1).text === 'One.'
+    && turns.live(callId).bots[0].status === 'hearing');
+  turns.onHumanDrop(callId);
+  t.ok('声が言葉にならなければ待ち受けに戻る', turns.live(callId).bots[0].status === 'listening');
+  sockets[1].hold = false;
+  const resetAt = '2030-01-01T00:00:00Z';
+  let noted;
+  route = {
+    endpoint: { kind: 'plus', baseUrl: 'https://example.invalid', authorization: async () => '',
+      refreshAccount() {} },
+    noteLimit: date => { noted = date; },
+    fetchImpl: async () => new Response(JSON.stringify({ error: { code: 'credit_exhausted', resetAt } }), { status: 429 }),
+  };
+  result = { text: 'Fallback.' };
+  await human('limit');
+  const fallback = turns.live(callId).bots[0].fallback;
+  t.ok('中継の上限で同じ発言に一度だけエージェントが答え、戻る日を伝える',
+    noted === resetAt && fallback?.reason === 'limit' && fallback.resetAt === resetAt
+    && prompts.length === 11 && replies().at(-1).text === 'Fallback.');
+  let available;
+  route.modelAvailable = ok => { available = ok; };
+  route.fetchImpl = async () => new Response(JSON.stringify({ error: { code: 'model_unavailable' } }), { status: 503 });
+  await human('unavailable');
+  t.ok('503 model_unavailable もエージェントで答える', available === false && prompts.length === 12
+    && turns.live(callId).bots[0].fallback?.reason === 'key' && replies().at(-1).text === 'Fallback.');
+  let output;
+  const body = new ReadableStream({ start(controller) { output = controller; } });
+  route.fetchImpl = async () => new Response(body);
+  await turns.refreshReplies();
+  t.ok('返事のキーが使えるようになれば発言を待たずに表示を戻す', !turns.live(callId).bots[0].fallback);
+  const running = human('stream');
+  output.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"はい。"}}]}\n\n'));
+  await clock.flush();
+  t.ok('全文が届く前に最初の文を再生', replies().at(-1).text === 'はい。' && replies().at(-1).phase === 'partial');
+  output.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"次です。"}}]}\n\ndata: [DONE]\n\n'));
+  output.close();
+  await running;
+  t.ok('直接返せるときはエージェントを呼ばずに話す', available === true && prompts.length === 12 && !turns.live(callId).bots[0].fallback
+    && replies().at(-1).text === 'はい。次です。');
+  const requests = [];
+  const prior = replies().length;
+  route.fetchImpl = async (_, { signal, body }) => {
+    requests.push(JSON.parse(body).messages[0].content);
+    if (requests.length > 1) return new Response('data: {"choices":[{"delta":{"content":"続きですね。"}}]}\n\ndata: [DONE]\n\n');
+    return new Response(new ReadableStream({ start(controller) {
+      controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"まだ途中"}}]}\n\n'));
+      signal.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+    } }));
+  };
+  const stale = human('part-a', { text: '最初の言葉' });
+  await clock.flush();
+  sockets[1].msg({ t: 'speech' });
+  await Promise.all([stale, human('part-b', { text: 'その続き' }), human('part-b', { text: 'その続き' })]);
+  t.ok('受信中の続きを含めて一度だけ作り直し、未再生の文は履歴に残さない', requests.length === 2
+    && requests[1].includes('最初の言葉') && requests[1].includes('その続き') && !requests[1].includes('まだ途中')
+    && replies().length === prior + 1 && replies().at(-1).text === '続きですね。');
+  route = undefined;
+  sockets[1].msg({ t: 'spk', on: true });
+  result = { text: '先です。後です。' };
+  const firstMuted = Promise.withResolvers();
+  let mutedCount = 0;
+  synthesis = () => ++mutedCount === 1 ? firstMuted.promise : undefined;
+  const muted = human('all-muted');
+  await clock.flush();
+  const waiting = mutedCount === 2 && replies().length === prior + 1;
+  synthesis = undefined;
+  firstMuted.resolve();
+  await muted;
+  t.ok('全員消音で後の文が先に合成されても先頭から記録する', waiting && replies().at(-1).text === result.text);
+  sockets[1].msg({ t: 'spk', on: false });
+  sockets[1].hold = true;
+  let feed;
+  const streamingRoute = { endpoint: { kind: 'openrouter', authorization: async () => '', baseUrl: 'https://example.invalid' },
+    fetchImpl: async () => new Response(new ReadableStream({ start(controller) { feed = controller; } })) };
+  route = streamingRoute;
+  const sendSentence = content => feed.enqueue(new TextEncoder().encode('data: ' +
+    JSON.stringify({ choices: [{ delta: { content } }] }) + '\n\n'));
+  const interrupted = human('late-listener');
+  await clock.flush();
+  sendSentence('再生中です。');
+  await clock.flush();
+  sockets[1].msg({ t: 'segstart', id: sockets[1].json.findLast(m => m.t === 'seg.end').id });
+  const listener = { ...other, uid: 'listener', connId: 'listener' };
+  await rooms.run('call.join', listener, join);
+  const joined = connect(listener);
+  await clock.flush();
+  sendSentence('聞きました。');
+  feed.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
+  feed.close();
+  await clock.flush();
+  sockets[1].msg({ t: 'speech' });
+  await interrupted;
+  t.ok('途中参加者だけが二文目を聞き終えた後の割り込みで二文目だけ残す',
+    joined.audio.length === 1 && replies().at(-1).text === '聞きました。' && replies().at(-1).interrupted);
+  turns.onHumanDrop(callId);
+  joined.close(1006);
+  rooms.disconnect(listener.connId);
+  route = undefined;
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    result = { text: '再生待ちです。続きです。' };
+    const stalled = human('stalled');
+    await clock.flush();
+    mock.timers.tick(90_000);
+    await stalled;
+    t.ok('再生開始も完了も届かず待ち切れたら全文を残す', replies().at(-1).text === result.text);
+    result = { text: '最初です。残りです。' };
+    const partial = human('partial-timeout');
+    await clock.flush();
+    const [head] = sockets[1].json.filter(m => m.t === 'seg.end').slice(-2);
+    sockets[1].msg({ t: 'segstart', id: head.id });
+    sockets[1].msg({ t: 'segend', id: head.id });
+    const heardFirst = replies().at(-1).text === '最初です。';
+    mock.timers.tick(90_000);
+    await partial;
+    t.ok('一文目の再生後に待ち切れたら残りも一度だけ記録する', heardFirst && replies().at(-1).text === result.text);
+  } finally {
+    mock.timers.reset();
+    sockets[1].hold = false;
+  }
+  for (const status of [401, 402, 403, 500, 0, 200]) {
+    route = { endpoint: { kind: 'openrouter', authorization: async () => '', baseUrl: 'https://example.invalid' },
+      fetchImpl: async () => {
+        if (!status) throw new Error();
+        return new Response('data: {"error":{}}\n\ndata: [DONE]\n\n', { status });
+      } };
+    result = { text: 'Retry ' + status + '.' };
+    await human('retry-' + status);
+    t.ok('最初の文字より前の失敗を代行 ' + status, replies().at(-1).text === result.text &&
+      turns.live(callId).bots[0].fallback?.reason === ([401, 402, 403].includes(status) ? 'key' : undefined));
+  }
+  route = undefined;
+  const previous = replies().length;
   await usage.add({ callSeconds: DAILY_LIMIT_MINUTES * 60 });
   result = { text: 'Text only.' };
   const before = audio.length;
@@ -375,8 +565,10 @@ async function testCallBots(t, dir) {
     && dailyNotices() === 1);
   await turns.run('call.bot.remove', other, { ...ref, requestId: '13', botId: bot.id });
   await turns.run('call.bot.add', other, { ...ref, requestId: '14', botId: bot.id });
+  await waitFor(() => transcript.live(callId).rows.at(-1)?.text === greeting.text);
   await human('limited-again');
-  t.ok('上限後に再追加しても挨拶と返事は文字だけで残る', replies().length === 7 && audio.length === before
+  t.ok('上限後に再追加しても挨拶と返事は文字だけで残る', replies().length === previous + 2 && audio.length === before
+    && transcript.live(callId).rows.at(-2)?.text === greeting.text
     && turns.live(callId).bots[0].status === 'listening');
   t.ok('再追加して文字で返し続けても日次上限の通知は一度だけ', dailyNotices() === 1);
   day++;
@@ -390,7 +582,7 @@ async function testCallBots(t, dir) {
   await usage.add({ callSeconds: DAILY_LIMIT_MINUTES * 60 });
   await human('next-limit');
   await human('next-limit-again');
-  t.ok('翌日の上限でも文字の返事は続き、追加の通知は一度だけ', replies().length === 10
+  t.ok('翌日の上限でも文字の返事は続き、追加の通知は一度だけ', replies().length === previous + 5
     && sockets[1].audio.length === received + 1 && dailyNotices() === 2);
   const late = { ...other, uid: 'c', connId: 'c' };
   await rooms.run('call.join', late, join);
@@ -399,7 +591,7 @@ async function testCallBots(t, dir) {
   await human('late');
   await human('late-again');
   t.ok('上限後に参加した人だけに一度知らせ、文字で返し続ける',
-    replies().length === 12 && dailyNotices(newcomer) === 1 && dailyNotices() === 2);
+    replies().length === previous + 7 && dailyNotices(newcomer) === 1 && dailyNotices() === 2);
   newcomer.close(1006);
   rooms.disconnect(late.connId);
   const returning = { ...late, connId: 'c2' };
@@ -408,7 +600,7 @@ async function testCallBots(t, dir) {
   await clock.flush();
   await human('rejoined');
   t.ok('同じ人が別の接続で戻っても日次上限を重ねて知らせない',
-    reconnected.json.some(m => m.t === 'ready') && replies().length === 13
+    reconnected.json.some(m => m.t === 'ready') && replies().length === previous + 8
     && dailyNotices(reconnected) === 0 && dailyNotices() === 2);
   day++;
   await usage.add({ callSeconds: DAILY_LIMIT_MINUTES * 60 });
@@ -425,10 +617,24 @@ async function testCallBots(t, dir) {
   await human('back-again');
   t.ok('閉じかけの接続に送れなかった上限通知は復帰後の最初の返事で一度だけ届く',
     dailyNotices(reconnected) === 0 && firstNotice === 1 && dailyNotices(reopened) === 1
-    && dailyNotices() === 3 && replies().length === 16);
+    && dailyNotices() === 3 && replies().length === previous + 11);
+  await turns.run('call.bot.add', other, { ...ref, requestId: '15', botId: 'fox' });
+  result = { text: '[[no-reply]]' };
+  answer = Promise.withResolvers();
+  const owlFirst = human('owl-first');
+  await clock.flush();
+  sockets[1].msg({ t: 'speech' });
+  const second = human('fox-next', { text: 'Fox?' });
+  sockets[1].msg({ t: 'speech' });
+  const follow = human('without-name', { text: 'more' });
+  answer.resolve();
+  await Promise.all([owlFirst, second, follow]);
+  t.ok('名指しを変えた後は最後の bot だけが続きを聞く',
+    prompts.filter(p => p.prompt.endsWith('more')).map(p => p.botId).join() === 'fox');
+  const promptCount = prompts.length;
   rooms.close();
   await human('ended');
-  t.ok('終了後は起こさず投稿は常に0件', prompts.length === 20 && !posts.length);
+  t.ok('終了後は起こさず投稿は常に0件', prompts.length === promptCount && !posts.length);
   await transcript.flush(callId);
   day++;
   prepared = false;
@@ -444,6 +650,43 @@ async function testCallBots(t, dir) {
   rooms.close();
   await transcript.flush(dm.callId);
 
+  // 最後の画面が先に切れ、返事のストリームを開いたまま通話記録を閉じる。
+  const cloudVoice = createCallVoice({
+    transcript, usage, sockets: new Map(), now: clock.now, getPrefs: async () => ({}),
+    uiLang: () => 'en', phrases: () => ({}), reserve: clients => ({ clients, release() {} }),
+    cloudClients: () => ({ stt: {}, tts: { async synthesize(_, { onChunk }) {
+      onChunk(Buffer.alloc(480));
+      return { audioMs: 10 };
+    } } }),
+  });
+  turns = createTurns(cloudVoice);
+  route = streamingRoute;
+  const { callId: leaving } = await rooms.run('call.join', actor, { ...join, channelId: 'dm', room: dmRoom });
+  await turns.start(actor, { ...ref, room: dmRoom, channelId: 'dm', callId: leaving }, 'session');
+  const ws = fakeWs();
+  cloudVoice.connect(ws, { ...actor, dmSession: async () => 'session', check: async () => true,
+    screen: { signal: new AbortController().signal, live: () => true } });
+  ws.hello({ version: 4, kind: 'call', room: dmRoom, callId: leaving, peer: actor.connId });
+  await clock.flush();
+  const pendingReply = turns.onHumanFinal({ callId: leaving, row: { id: 'dm-question', rev: 1, at: 10,
+    phase: 'final', speaker: { kind: 'person', name: 'A', id: 'owner' }, text: 'Owl?' } });
+  await clock.flush();
+  sendSentence('聞こえた一文です。');
+  await clock.flush();
+  const dmReply = transcript.live(leaving).rows.at(-1);
+  ws.close(1006);
+  const finalized = transcript.live(leaving).rows.at(-1)?.phase === 'final';
+  rooms.close();
+  await transcript.flush(leaving);
+  const saved = fakes.calls.filter(c => c.method === 'appendFinal' && c.args.callId === leaving && c.args.row.id === dmReply?.id);
+  t.ok('クラウド DM の最後の退出でストリーム終了前に聞こえた一文が確定する',
+    dmReply?.phase === 'partial' && finalized && saved.length === 1 && saved[0].args.row.speaker.kind === 'bot'
+    && saved[0].args.row.text === '聞こえた一文です。');
+  feed.close();
+  await pendingReply;
+  cloudVoice.close();
+  route = undefined;
+
   await usage.add({ callSeconds: DAILY_LIMIT_MINUTES * 60 });
   turns = createTurns(createCallVoice({ usage, cloudClients: () => ({}) }));
   const cloudDm = await rooms.run('call.join', actor, { ...join, channelId: 'dm', room: dmRoom });
@@ -457,6 +700,59 @@ async function testCallBots(t, dir) {
 }
 
 export default async function (t) {
+  let credit;
+  let changes = 0;
+  const routes = createCallRoutes({
+    apiKeys: { useEndpoint: async (use, tenantId) => use === 'call:reply' && { kind: 'plus', tenantId, noteCredit(date) { credit = date; } } },
+    plusKeyInfo: async () => ({ limitReached: !!credit, resetAt: credit }), changed() { changes++; },
+  });
+  const org = await routes.route('team');
+  const reset = new Date(Date.now() + 60_000).toISOString();
+  org.noteLimit(reset);
+  t.ok('通話の上限を支払い先ごとに記録し、設定に同じ日を返す',
+    (await routes.route('team')).fallback?.resetAt === reset && routes.settings('team')?.resetAt === reset
+    && !(await routes.route(null)).fallback && !(await routes.route('other')).fallback);
+  const personal = await routes.route(null);
+  personal.noteLimit(reset);
+  t.ok('個人の上限はキー管理の判定を共有する', credit === reset && (await routes.route(null)).fallback?.resetAt === reset);
+  credit = null;
+  t.ok('個人の枠が増えれば月の途中でも復帰', !(await routes.route(null)).fallback && !routes.settings(null));
+  personal.modelAvailable(false);
+  const retry = await routes.route(null);
+  t.ok('モデルが停止中でも次の発言で再試行する', !retry.fallback && retry.displayFallback?.reason === 'key'
+    && routes.settings(null)?.reason === 'key');
+  retry.modelAvailable(true);
+  t.ok('モデルが戻れば設定の理由が消える', !routes.settings(null));
+  mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  try {
+    credit = new Date(Date.now() + 1000).toISOString();
+    const before = changes;
+    await routes.route(null);
+    await routes.route(null);
+    mock.timers.tick(999);
+    const pending = changes === before;
+    mock.timers.tick(1);
+    t.ok('個人の枠が戻る時刻に一度だけ通話の表示を更新する', pending && changes === before + 1 && !(await routes.route(null)).fallback);
+  } finally {
+    mock.timers.reset();
+  }
+  for (const kind of ['openrouter', 'plus']) {
+    const endpoint = { kind, baseUrl: 'https://example.invalid', authorization: async () => '' };
+    const signal = new AbortController().signal;
+    const stream = await callReply({ endpoint, signal, prompt: 'Hi', fetchImpl: async (url, options) => {
+      const body = JSON.parse(options.body);
+      t.ok(kind + ' の送信先・学習利用の制限・上限', url.endsWith(kind === 'plus' ? '/v1/call/reply' : '/v1/chat/completions') && body.stream
+        && body.max_tokens === 768 && body.model === 'deepseek/deepseek-v4.1-flash-1017'
+        && body.reasoning.effort === 'none' && body.reasoning.exclude === true
+        && Object.keys(body.provider).sort().join() === 'allow_fallbacks,data_collection,order'
+        && body.provider.order.join() === 'fireworks,baseten'
+        && body.provider.allow_fallbacks === true && body.provider.data_collection === 'deny'
+        && !('purpose' in body));
+      const data = ['はい。', '次です。'].map(content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] })).join('\n\n');
+      return new Response(data + '\n\ndata: [DONE]\n\n');
+    } });
+    t.ok(kind + ' の返事を順に取り出す', (await Array.fromAsync(stream)).join('|') === 'はい。|次です。');
+  }
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'call-voice-'));
   try { await testCallBots(t, dir); } finally { await fs.rm(dir, { recursive: true, force: true }); }
   await testTranscript(t);

@@ -49,6 +49,7 @@ function Transcript({ view }: { view: View }) {
             <div className="cv-txh"><b>{rowName(view, row)}</b><span className="cv-tm">{rowClock(view, row)}</span></div>
             {row.text ? <div className="cv-txt">{row.text}</div>
               : <span className="cv-band" role="img" aria-label={t('channels:call.v2.transcript.speaking')} />}
+            {row.interrupted && <div className="cv-tm">{t('channels:call.v2.bot.interrupted')}</div>}
           </div>
         </div>)}
       </div>
