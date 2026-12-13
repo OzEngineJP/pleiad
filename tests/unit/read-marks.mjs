@@ -105,6 +105,25 @@ export default async function (t) {
       n === 4 && unreadIds === 'n2,n4,n6,n8', `${n} ${unreadIds}`);
   }
 
+  {
+    const inbox = fakeInbox([row(1, 'mention', 100, { channelId: 'c1', threadId: 'r1', postId: 'r1' })]);
+    let ownerFeedAt = 0, memberThreadAt = 0;
+    const marks = createReadMarks({
+      inbox, uid: 'u_member',
+      channels: { readPosition: async ({ uid, threadId }) => {
+        if (uid !== 'u_member') return threadId ? 150 : ownerFeedAt;
+        return threadId === 'r1' ? memberThreadAt : 0;
+      } },
+    });
+    t.ok('オーナーだけがスレッドを読んでもメンバー宛ての最初の投稿へのメンションは未読',
+      await marks.reconcile() === 0 && inbox.counts().unread === 1);
+    ownerFeedAt = 150;
+    t.ok('オーナーが投稿一覧を読んだ後もメンバーの通知は未読', await marks.reconcile() === 0 && inbox.counts().unread === 1);
+    memberThreadAt = 100;
+    t.ok('メンバー本人がスレッドを読むと最初の投稿へのメンションも既読',
+      await marks.reconcile() === 1 && inbox.counts().unread === 0);
+  }
+
   const inbox = fakeInbox([row(1, 'done', 100, { sessionId: 'a' }), row(2, 'done', 200, { sessionId: 'b' })]);
   const reads = new Map();
   const markRead = notificationOps.find(op => op.id === 'notifications.markRead');
