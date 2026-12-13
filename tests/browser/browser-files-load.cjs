@@ -335,10 +335,16 @@ async (page, { url, work: REPO }) => {
   await rewrite('page.html', lateBody('l2'));
   await address(HTML);
   await until(seen(/l2/), 'l2 の表示');
-  fbox = await frameBox();
-  await page.mouse.move(fbox.x + 200, fbox.y + 200);
+  // 読み直した枠が入力を受ける位置で安定してから、本物のホイールを送る。
+  const wheelFrame = live();
+  await wheelFrame.evaluate(() => {
+    window.__chaseWheel = false;
+    addEventListener('wheel', event => { if (event.isTrusted && event.deltaY < 0) window.__chaseWheel = true; }, { once: true });
+  });
+  await (await wheelFrame.frameElement()).hover({ position: { x: 200, y: 200 } });
   await page.waitForTimeout(150);
   await page.mouse.wheel(0, -300);
+  await wheelFrame.waitForFunction(() => window.__chaseWheel === true);
   await lateTall();
   await settle(1200);
   const wheelEnd = await pos(live());
