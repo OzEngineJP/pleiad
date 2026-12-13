@@ -67,7 +67,9 @@ export function settleForSend(connection, { wakeReadyLimitMs = WAKE_READY_LIMIT_
   }
   if (connection.state === 'connecting' && connection.cloud) {
     // connecting が終わるまで待つ（cloud-stopped に落ちたら待ちをやめ、その状態の失敗にする）
-    return awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer, waiting: CONNECTING_WAIT });
+    return awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer, waiting: CONNECTING_WAIT }).then(() => {
+      if (connection.kind === 'desktop' && connection.state === 'cloud-stopped') return settleForSend(connection, { wakeReadyLimitMs, setTimer, clearTimer });
+    });
   }
   return null;
 }
@@ -303,6 +305,9 @@ export function createHostRouter({
     const connection = hostConnections.hostConnection(targetHost);
     const waiting = sending && settleForSend(connection, { wakeReadyLimitMs, setTimer, clearTimer });
     if (waiting) await waiting;
+    if (!sending && connection.kind === 'desktop' && connection.state === 'connecting') {
+      await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer, waiting: CONNECTING_WAIT });
+    }
     // 止まったクラウドでも、読み取りは stopped-read が答える（起こさない）。送りは上で起こしてから届く
     if (connection.state !== HOST_READY && !(connection.canReadStopped && !sending)) {
       const message = statusMessage(connection.state);

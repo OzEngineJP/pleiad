@@ -43,7 +43,7 @@ function shape(body, state, reason) {
     retryAt: typeof body?.retryAt === 'string' ? body.retryAt : null,
   };
   if (state === 'running' && !reason && HOST_ID.test(body?.relayHostId ?? '')
-    && HOST_KEY.test(body?.relayHostKey ?? '') && /^https?:\/\//.test(body?.relayUrl ?? '')) {
+    && HOST_KEY.test(body?.relayHostKey ?? '') && /^(?:https?|wss?):\/\//.test(body?.relayUrl ?? '')) {
     out.relayHostId = body.relayHostId;
     out.relayHostKey = body.relayHostKey;
     out.relayUrl = body.relayUrl;

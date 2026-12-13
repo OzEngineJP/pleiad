@@ -123,7 +123,7 @@ export function wireSession() {
         workspace: () => app.mainControls?.workspace?.(),
         localHost: () => ({ name: app.runtime?.hostCaps?.hostName ?? '' }),
         ownHostId: app.ownHostId,
-        plusHosts: () => app.plusHost?.status?.hosts,
+        plusHosts: () => app.plusHost?.status?.hosts ?? app.mainControls?.plusHosts?.(),
         remoteHosts: () => app.state?.work?.remoteHosts,
         hostStateOf: id => id === 'local' ? (app.transport?.connected ? 'ready' : 'connecting') : app.hostConnections?.hostStateIfOpen?.(id),
       });
@@ -276,6 +276,7 @@ export function wireSession() {
       lastWorkspaceSwitchId = switchId;
     }
     const mine = ++workspaceSwitchRun;
+    app.resetDesktopHosts?.();
     // 読み直しと開き直しが終わるまで、前のワークスペースの画面を帯で覆っておく（web/workspace-switch-gate.mjs）。次の切り替えに替わったら外す
     const release = holdWorkspaceSwitch('chat', event.detail?.workspaceId);
     void (async () => {

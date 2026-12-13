@@ -4,7 +4,7 @@
 import { t } from './i18n.mjs';
 
 // wait: R2 から戻している間の読み直しの上限。画面が見なくなった後まで読み続けないための歯止めで、
-// 1 回の待ちは retryAfter（最長 RESTORE_WAIT_MAX_S 秒）。尽きたら読めない扱い（空）で返し、次の更新・開き直しで読み直す
+// 1 回の待ちは retryAfter（最長 RESTORE_WAIT_MAX_S 秒）。尽きたら読み取り失敗で返し、次の更新・開き直しで読み直す
 const RESTORE_POLL_LIMIT = 20;
 const RESTORE_WAIT_MAX_S = 10;
 const EMPTY_REASONS = new Set(['not_found', 'unsupported_backend', 'encrypted', 'too_large']);
@@ -25,7 +25,7 @@ export function stoppedCloudPath({ tenantId, hostId = null, kind, params = {} })
 }
 
 function emptyPage(kind) {
-  if (kind === 'lists') return { sessions: [], channels: [], moreSessions: 0, moreChannels: 0 };
+  if (kind === 'lists') throw stoppedFailure(t('app.noReply'));
   if (kind === 'chat') return { messages: [], total: 0, nextBefore: null };
   return { posts: [], total: 0, nextBefore: null };
 }
@@ -47,7 +47,7 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
       signal?.throwIfAborted();
       const body = await read(hostId, kind, params, signal);
       signal?.throwIfAborted();
-      // 戻せなかった（restore_failed）ものは待っても戻らない。読めない理由と同じに、空で返す
+      // 一覧の復元失敗と、正常に読めた 0 件は区別する。
       if (body?.state === 'restore_failed') return emptyPage(kind);
       if (body?.state === 'restoring') {
         if (polls >= RESTORE_POLL_LIMIT) return emptyPage(kind);
@@ -61,7 +61,9 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
   }
 
   async function readLists(hostId, options) {
-    return ready(hostId, 'lists', { limit: 50 }, options);
+    const lists = await ready(hostId, 'lists', { limit: 50 }, options);
+    if (lists.reason || !Array.isArray(lists.channels) || !Array.isArray(lists.sessions)) throw stoppedFailure(t('app.noReply'));
+    return lists;
   }
 
   async function readChat(hostId, args = {}, options) {
@@ -139,8 +141,11 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
       }, options);
       return { posts: page.posts ?? [], total: page.total ?? 0, nextBefore: page.nextBefore ?? null };
     }
-    // stopped-read はチャンネルの一覧を返すが、bot と状態の名簿は返さない。読めないことにして一覧全体を落とさない
-    if (op === 'bots.list') return { bots: [] };
+    if (op === 'bots.list') {
+      const lists = await readLists(hostId, options);
+      if (!Array.isArray(lists.bots)) throw stoppedFailure(t('app.noReply'), 'bots-unavailable');
+      return { bots: lists.bots };
+    }
     if (op === 'statuses.list') return [];
     if (op === 'statuses.renames') return { renames: [] };
     throw stoppedFailure(`${op} is not readable from a stopped cloud host`, 'unsupported-stopped-read');

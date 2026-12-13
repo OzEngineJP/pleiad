@@ -142,6 +142,7 @@ export function createSidebar(host, getTabs) {
       const [c, b, st, rn, direct] = await withTimeout(Promise.all([
         invokeAt(h.id, 'channels.list', {}),
         invokeAt(h.id, 'bots.list', {}).catch(error => {
+          if (error?.code === 'bots-unavailable') return { unavailable: true };
           if (error?.code === 'SESSION_NOT_FOUND') return null;
           throw error;
         }),
@@ -151,6 +152,7 @@ export function createSidebar(host, getTabs) {
       ]));
       return {
         hostId: h.id,
+        ...(b?.unavailable ? { partial: true, unreached: { state: 'error' } } : {}),
         channels: c?.channels ?? [], candidates: direct?.candidates ?? [],
         bots: b?.bots ?? (c?.channels ?? []).filter(ch => ch.kind === 'dm' && ch.botId).map(botFromDm),
         statuses: Array.isArray(st) ? st : st?.statuses ?? [],
@@ -243,7 +245,7 @@ export function createSidebar(host, getTabs) {
       try {
         const workspaceId = currentWorkspaceId();
         // 切り替え直後のホストの回答待ちを「bot が 0 件」として新規作成へ進めない。
-        if (workspaceId) await host.workspaceHostsSettled?.();
+        await host.workspaceHostsSettled?.();
         if (disposed || currentWorkspaceId() !== workspaceId) return;
         const hosts = hostList();
         loadingHostIds = hostIdsOf(hosts);

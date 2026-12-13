@@ -72,14 +72,20 @@ export default async function (t) {
     t.ok('restoring の間は読み直して、戻ったら一覧を返す', rows[0]?.id === 'after' && src.calls.length === 3);
     t.ok('retryAfter 秒後に読み直す', waits.join() === '3000,7000');
   }
-  // ---- restore_failed: 戻る見込みが無いので、読み直さずに読めない扱い（空）で返す
+  {
+    const src = scripted([{ state: 'ready', sessions: [], channels: [], bots: [{ id: 'b' }] }, { state: 'ready', sessions: [], channels: [] }, { state: 'ready', reason: 'encrypted' }]);
+    const access = createStoppedCloudAccess({ read: src.read });
+    t.ok('停止中の bot を返す', (await access.request('h', 'bots.list')).bots[0]?.id === 'b');
+    t.ok('旧版の bot 未対応を区別する', await access.request('h', 'bots.list').catch(e => e.code) === 'bots-unavailable');
+    t.ok('読めない一覧は失敗', await access.request('h', 'channels.list').catch(e => e.code) === 'stopped-read');
+  }
   {
     const waits = [];
     const src = scripted([{ state: 'restore_failed', retryAfter: 5 }]);
     const access = createStoppedCloudAccess({ read: src.read, wait: async (ms) => { waits.push(ms); } });
-    const rows = await access.command('h', 'listSessions', {});
+    const error = await access.command('h', 'listSessions', {}).catch(e => e.code);
     const chat = await access.command('h', 'loadSession', { sessionId: 's1' });
-    t.ok('restore_failed は一覧を空で返す', Array.isArray(rows) && rows.length === 0);
+    t.ok('restore_failed は一覧の取得失敗', error === 'stopped-read');
     t.ok('restore_failed の会話は空の会話（エラーにしない）', chat.messages.length === 0 && chat.total === 0);
     t.ok('restore_failed は待たず・読み直さない（読み 1 回ずつ）', waits.length === 0 && src.calls.length === 2);
   }
@@ -88,8 +94,8 @@ export default async function (t) {
     const waits = [];
     const src = scripted([{ state: 'restoring', retryAfter: 999 }]);
     const access = createStoppedCloudAccess({ read: src.read, wait: async (ms) => { waits.push(ms); } });
-    const rows = await access.command('h', 'listSessions', {});
-    t.ok('restoring のままでも、上限で読み直しをやめて空で返す', rows.length === 0 && src.calls.length > 1 && src.calls.length <= 50, `calls=${src.calls.length}`);
+    const error = await access.command('h', 'listSessions', {}).catch(e => e.code);
+    t.ok('restoring のままでも、上限で読み直しをやめて失敗', error === 'stopped-read' && src.calls.length > 1 && src.calls.length <= 50, `calls=${src.calls.length}`);
     t.ok('retryAfter が大きくても 1 回の待ちは 10 秒まで', waits.length > 0 && waits.every((ms) => ms <= 10_000));
   }
   // ---- 画面が見なくなったら（signal が中止されたら）、restoring の読み直しをやめる
