@@ -21,9 +21,10 @@ function check(file) {
   const target = relative(file);
   if (/^(?:\.\.\/|tests\/|docs\/)|(?:^|\/)(?:node_modules|\.git)\//i.test(target) || path.isAbsolute(target)) return;
 
-  // check と guardedRead の次から調べる。読み込み器・ライブラリ・製品自身の読み取りは通す。
-  for (const { scriptName } of getCallSites(32).slice(2)) {
-    if (scriptName?.startsWith('node:internal/modules/')) return;
+  // Node 22 の読み込み器は試験が包んだ readFile を呼ぶため、呼び出し元より先に調べる。
+  const frames = getCallSites(32).slice(2);
+  if (frames.some(({ scriptName }) => scriptName?.startsWith('node:internal/modules/'))) return;
+  for (const { scriptName } of frames) {
     if (!scriptName || scriptName.startsWith('node:')) continue;
     const source = relative(scriptName.startsWith('file:') ? fileURLToPath(scriptName) : scriptName);
     // readFile が内部で open を呼ぶ場合は外側で検査済み。

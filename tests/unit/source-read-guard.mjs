@@ -29,6 +29,22 @@ export default async function (t) {
   await assert.rejects(fs.promises.open(file, 'r'), denied);
   t.ok('名前付きで取り込んだ Promise 版', true);
 
+  // Node 22 の ESM 読み込み器も、試験が差し替えた fs.promises.readFile を通る。
+  const callbackRead = fs.readFile;
+  const promiseRead = fs.promises.readFile;
+  try {
+    fs.readFile = (...args) => callbackRead(...args);
+    fs.promises.readFile = (...args) => promiseRead(...args);
+    assert.throws(() => fs.readFile(file, () => {}), denied);
+    await assert.rejects(fs.promises.readFile(source), denied);
+    t.ok('試験が包んだ readFile からの直接読み取りは拒否する', true);
+    const loaded = await import('../../core/test-guard.mjs?wrapped');
+    t.ok('readFile を包んだままでも import できる', typeof loaded.guardedDirectories === 'function');
+  } finally {
+    fs.readFile = callbackRead;
+    fs.promises.readFile = promiseRead;
+  }
+
   const { guardedDirectories } = await import('../../core/test-guard.mjs');
   t.ok('モジュールを読み込める', typeof guardedDirectories === 'function');
   const { PLUGIN_SOURCE } = await import('../../core/backends/opencode-plugin.mjs?guard');
