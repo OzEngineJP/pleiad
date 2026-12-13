@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { connectCallDisplay } from '../../web/call/desktop-window.mjs';
+import { presentCallWindow } from '../../web/ui/call-window';
 import type { Ring, View } from '../../web/call/contract';
 import { CallCard, CallScreen, HostUpdateNotice, IncomingCard, IncomingCards, shownRows, type CallWindowProps } from '../../web/ui/call';
 import { setSelfPerson } from '../../web/ui/parts/PersonFace';
@@ -559,6 +560,68 @@ test('つなぎ: 外した後は View が届いても描かない（subscribe �
   unmount();
   expect(() => fakes.emitView({ ...fixtures.view, revision: 2 })).not.toThrow();
   expect(screen.queryByRole('region')).toBeNull();
+});
+
+test('別窓を開けないときは本体で選び、取り消し後に届いた一覧は表示しない', async () => {
+  const { createChannelCall } = await import('../../web/call/index.mjs');
+  const late = Promise.withResolvers<unknown[]>();
+  const { sources } = fixtures.windows['callWindow.picker'];
+  const arm = vi.fn(() => true);
+  vi.stubGlobal('plyDesktop', {
+    callWindow: { open: async () => null, listen: vi.fn() },
+    callShare: { sources: vi.fn().mockReturnValueOnce(late.promise).mockResolvedValue(sources), arm },
+  });
+  const pick = vi.fn();
+  const controller = createCallFakes();
+  let options!: { prepareShare(): Promise<boolean>; onEnd(): void };
+  const page = document.createElement('div');
+  const calls = createChannelCall({
+    callOptions: { page, createAttention: () => ({ dispose: vi.fn() }) },
+  }, { displays: () => ({ render: vi.fn(), pick, dispose: vi.fn() }), requestId: () => crypto.randomUUID() },
+  (_host: unknown, deps: typeof options) => {
+    options = deps;
+    return { controller, dispose: vi.fn() };
+  }, {});
+  await vi.waitFor(() => expect(page.dataset.mode).toBe(fixtures.view.mode));
+  const first = options.prepareShare();
+  const second = options.prepareShare();
+  expect(await first).toBe(false);
+  const current = pick.mock.calls.at(-1)![0];
+  expect(current.sources).toBe(sources);
+  late.resolve([]);
+  await Promise.resolve();
+  expect(pick.mock.calls.at(-1)![0]).toBe(current);
+  current.onPick(sources[0]);
+  expect(await second).toBe(true);
+  expect(arm).toHaveBeenCalledWith(sources[0].id);
+  const third = options.prepareShare();
+  options.onEnd();
+  expect(await third).toBe(false);
+  expect(pick).toHaveBeenLastCalledWith(null);
+  expect(arm).toHaveBeenCalledTimes(1);
+  calls.dispose();
+});
+
+test('通話の別窓に共有候補を出し、選んだ識別子だけを本体に返す', async () => {
+  if (!HTMLDialogElement.prototype.showModal) {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    HTMLDialogElement.prototype.close = function () { this.open = false; };
+  }
+  const send = vi.fn();
+  let receive!: (type: string, data: unknown) => void;
+  const ref = fixtures.windows['callWindow.ready'];
+  const { rerender, unmount } = render(<></>);
+  presentCallWindow({ render: rerender, unmount }, {
+    ref, send, listen: (fn: typeof receive) => { receive = fn; },
+  }, document.documentElement);
+  await act(async () => {
+    receive('view', fixtures.windows['callWindow.view']);
+    receive('picker', fixtures.windows['callWindow.picker']);
+  });
+  fireEvent.doubleClick(screen.getByRole('button', { name: 'Screen' }));
+  expect(send).toHaveBeenLastCalledWith('picked', fixtures.windows['callWindow.picked']);
+  await act(async () => receive('picker', null));
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 test('別窓の顔は届く前は頭文字で、届いた画像を読み終えたら表示する', () => {

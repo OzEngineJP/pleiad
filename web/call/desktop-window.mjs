@@ -131,15 +131,18 @@ function sendFaces(send, read) {
 
 // controller の onEnd から end を呼び、onClosed で脇のカードに戻す。
 export function createDesktopWindow(controller, { bridge = globalThis.plyDesktop?.callWindow, onClosed, getPerson, read = readFace } = {}) {
-  let faces;
+  let faces, picker;
   let ref, last, unsubscribe, requestedMode, ending = false;
   const results = new Map();
   const send = (type, data) => { if (ref) bridge.send(ref, type, data); };
   const media = videoLinks((streamKey, description) => send('media', { ...ref, streamKey, description }),
     null, () => end('media'));
   function clear() {
+    ref = null;
+    picker?.onCancel();
+    picker = null;
     unsubscribe?.();
-    faces = unsubscribe = ref = last = null;
+    faces = unsubscribe = last = null;
     requestedMode = null;
     ending = false;
     results.clear();
@@ -147,6 +150,7 @@ export function createDesktopWindow(controller, { bridge = globalThis.plyDesktop
   }
   function end(reason = 'leave') {
     if (!ref || ending) return;
+    picker?.onCancel();
     ending = true;
     media.reset();
     send('end', { callId: ref.callId, reason });
@@ -187,6 +191,7 @@ export function createDesktopWindow(controller, { bridge = globalThis.plyDesktop
       onClosed?.(source);
     } else if (ending) return;
     else if (type === 'ready') {
+      picker?.onCancel();
       last = null;
       media.reset();
       unsubscribe?.();
@@ -194,6 +199,11 @@ export function createDesktopWindow(controller, { bridge = globalThis.plyDesktop
       send('appearance', { lang: root?.lang, theme: root?.dataset.theme ||
         (globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') });
       unsubscribe = controller.subscribe(update);
+    } else if (type === 'picked') {
+      if (!picker || data.requestId !== picker.requestId) return;
+      if (data.id === null) return picker.onCancel();
+      const source = picker.sources?.find(item => item.id === data.id);
+      if (source) picker.onPick(source);
     } else if (type === 'media') media.receive(data);
     else if (type === 'action') {
       const { requestId, action, value } = data;
@@ -207,6 +217,11 @@ export function createDesktopWindow(controller, { bridge = globalThis.plyDesktop
     }
   });
   return {
+    pick(value) {
+      if (!last || ending) return value?.onCancel();
+      picker = value;
+      send('picker', value && { requestId: value.requestId, sources: value.sources });
+    },
     async open(request) {
       if (!bridge) return false;
       // 所有画面の React と同じインスタンスからアカウントを読む。
@@ -238,7 +253,7 @@ export function connectCallDisplay(bridge, render, appearance, setPerson) {
   const images = new Map();
   let self;
   const { ref } = bridge;
-  let view;
+  let view, picker = null;
   const pending = new Map();
   function dispatch(action) {
     const { requestId } = action;
@@ -247,7 +262,7 @@ export function connectCallDisplay(bridge, render, appearance, setPerson) {
     bridge.send('action', { ...action, ...ref });
     return promise;
   }
-  const draw = () => { if (view) render(view, dispatch, media.stream); };
+  const draw = () => { if (view) render(view, dispatch, media.stream, picker); };
   const media = videoLinks((streamKey, description) => bridge.send('media', { ...ref, streamKey, description }),
     draw, () => dispatch({ requestId: crypto.randomUUID(), action: 'close', value: null }));
   const ready = () => bridge.send('ready', ref);
@@ -256,6 +271,15 @@ export function connectCallDisplay(bridge, render, appearance, setPerson) {
       pending.get(data.requestId)?.resolve(data);
       pending.delete(data.requestId);
       return;
+    }
+    if (type === 'picker') {
+      const reply = id => bridge.send('picked', { ...ref, requestId: data.requestId, id });
+      picker = data && {
+        sources: data.sources,
+        onCancel: () => reply(null),
+        onPick: ({ id }) => { if (data.sources?.some(source => source.id === id)) reply(id); },
+      };
+      return draw();
     }
     if (type === 'faces') {
       if (!data.length) self = undefined;
