@@ -11,6 +11,7 @@
 //      （画面へ届く出来事だけを止めておく道を挟み、入れ替わりを画面が知る前に起こす）
 // 実行: node tests/browser/abort-confirm.mjs   （ABORT_CONFIRM_SHOTS=<dir> で、1280・360・ダークの画面も撮る）
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・別ポート）だけと話す。実データには触れない。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -140,6 +141,7 @@ try {
   await page.keyboard.press('Enter');        // 危険のボタンにフォーカスがあるので、Enter で確かめる
   await waitUntil(() => page.evaluate(() => !!document.querySelector('.m.sys.interrupted')), 'the interrupt line (Enter confirms)', 20_000);
   await dialogGone('the dialog is gone after confirming');
+  await page.waitForFunction(() => document.getElementById('abort').hidden);
   assert.ok(await page.evaluate(() => document.getElementById('abort').hidden), 'the stop button is gone');
   console.log('PASS: chat — ✖ keeps it running; Enter on 「中断する」 stops it and leaves 「中断しました」');
 

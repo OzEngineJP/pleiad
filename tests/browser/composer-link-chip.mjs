@@ -7,6 +7,7 @@
 //   - 名前を読めないリンクは短い住所のまま札になる。コードの中の URL は札にしない
 // 実行: node tests/browser/composer-link-chip.mjs（先に npm run build:web。PW_CORE・PW_CHROMIUM は child-modal-rig.mjs に従う）
 //   SHOTS=<フォルダー> を付けると、1280・360・ライト・ダークの画面を撮る
+import '../lib/source-read-guard.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { startRig, waitUntil, sleep } from '../lib/child-modal-rig.mjs';
@@ -130,6 +131,24 @@ try {
   await page.keyboard.press('Control+Z');
   await waitUntil(async () => (await previews.count()) === 1, '✕ も Ctrl+Z で戻る', 5_000);
   check((await value()) === link, '✕ を戻すと URL の字', await value());
+
+  // 長い下書きの末尾にリンクを貼り、同じ行を編集・削除・復元する。
+  await clear();
+  const draft = Array.from({ length: 300 }, (_, i) => '段落' + i).join('\n');
+  await paste(draft);
+  await page.keyboard.press('Enter');
+  await paste(link);
+  await settled('300 行の後に貼ったリンクにプレビューが出る');
+  await page.keyboard.press('a');
+  await settled('リンクの後ろに打ってもプレビューが残る');
+  check(await value() === draft + '\n' + link + ' a', '打った字とリンクを保持');
+  await prompt.evaluate((n, start) => n.setSelectionRange(start, n.value.length), draft.length);
+  await page.keyboard.press('Backspace');
+  await waitUntil(async () => await previews.count() === 0 && await chips.count() === 0, 'リンク行を消すとプレビューも消える', 5_000);
+  check(await value() === draft, 'リンク行だけ消える');
+  await page.keyboard.press('Control+Z');
+  await settled('元に戻すと同じリンクのプレビューが戻る');
+  check(await value() === draft + '\n' + link + ' a', '元に戻した本文も一致');
 
   // ---- 08 手で打っている間は字のまま。空白で札になる
   await clear();
