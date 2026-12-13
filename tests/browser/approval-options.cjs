@@ -8,7 +8,8 @@ async page => {
     await page.locator('#' + chip).click();
     await page.locator(`#modelPop [data-key="nav:${view}"]`).click();
     await page.locator(`[data-key="${key}"]`).click();
-    await page.keyboard.press('Escape');
+    if (await page.locator('#modelChip[aria-expanded="true"]').count()) await page.locator('#modelChip').click();
+    await page.locator('#modelPop').waitFor({ state: 'hidden' });
   };
   const chooseMode = v => pick('modelChip', 'mode', 'mode:' + v);
   const chooseBackend = v => pick('modelChip', 'agent', 'backend:' + v);
@@ -17,6 +18,13 @@ async page => {
   await mode('auto');
   await chooseBackend('codex');
   await page.waitForFunction(() => document.querySelector('#modelChip').dataset.backend === 'codex');
+  // エージェントの変更は次の送信の予約。予約を引き継いだ新規の会話で Codex の設定を確かめる。
+  const previous = await page.locator('.row.sel').getAttribute('data-session');
+  await page.locator('#newSession').click();
+  await page.waitForFunction(old => {
+    const selected = document.querySelector('.row.sel')?.dataset.session;
+    return selected && selected !== old && !selected.startsWith('pending-') && document.querySelector('#modelChip').dataset.backend === 'codex';
+  }, previous);
   await page.locator('#modelChip').click();
   await page.locator('#modelPop [data-key="nav:mode"]').click();
   await page.locator('#modelPop').getByRole('option', { name: /読むだけ/ }).waitFor();
@@ -28,8 +36,8 @@ async page => {
   await mode('readonly');
   await page.locator('.row.sel').click({ button: 'right' });
   await page.getByRole('menuitem', { name: /承認モード/ }).hover();
-  await page.getByRole('menuitem', { name: /Bypass/ }).waitFor();
-  await page.getByRole('menuitem', { name: /^都度確認/ }).click();
+  await page.getByRole('menuitemradio', { name: /Bypass/ }).waitFor();
+  await page.getByRole('menuitemradio', { name: /^都度確認/ }).click();
   await mode('ask');
   await chooseBackend('fake');
   await mode('auto');

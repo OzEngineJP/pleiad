@@ -96,11 +96,16 @@ async page => {
   await page.locator('.tc-appr').waitFor({ state: 'detached' });
   const resolved = await sentOf('resolvePermission');
   if (resolved.length !== 1 || resolved[0].args.allow !== true || resolved[0].args.scope !== 'session') throw Error('resolvePermission: ' + JSON.stringify(resolved));
-  if (!(await page.locator('.bundle.cu .tc-note.tc-said').filter({ hasText: 'この会話で許可した' }).count())) throw Error('allowed note missing');
+  await page.locator('.bundle.cu .tc-note.tc-said').filter({ hasText: 'この会話で許可した' }).waitFor({ state: 'attached' });
 
   // 走っている間は見出し + 薄い行 + 最新の行、右に止める。サムネイルは行の右端
-  await page.waitForFunction(() => document.querySelector('.bundle.cu')?.dataset.n === '3');
-  const live = await page.evaluate(() => { const b = document.querySelector('.bundle.cu'); return { ghost: b.querySelectorAll('.hi.ghost').length, latest: b.querySelectorAll('.latest .tc').length, stop: !!b.querySelector('.rstop') }; });
+  // 実行中の行は会話末尾へ移り、完了すると元の位置へ戻る。
+  const snapshot = await page.waitForFunction(() => {
+    const b = document.querySelector('.bundle.cu.live[data-n="3"]');
+    if (!b?.querySelector('.latest .tool-home')) return false;
+    return { ghost: b.querySelectorAll('.hi.ghost').length, latest: document.querySelectorAll('#thread .tc-computer.tc-at-end').length, stop: !!b.querySelector('.rstop') };
+  });
+  const live = await snapshot.jsonValue();
   if (live.ghost !== 1 || live.latest !== 1 || !live.stop) throw Error('live shape: ' + JSON.stringify(live));
 
   // 終わったら見出し + 失敗 + 3 行 + ほか N 件
@@ -120,6 +125,7 @@ async page => {
   let d = await dlg();
   if (!d.ttl.includes('3/3') || !d.ttl.includes('1460×821') || !d.ttl.includes('メモ帳') || !d.src.endsWith(ID('3') + '.jpg')) throw Error('shot dialog: ' + JSON.stringify(d));
   await page.keyboard.press('ArrowLeft');
+  await page.locator('.tc-shot-dlg .ttl').filter({ hasText: '2/3' }).waitFor();
   d = await dlg();
   if (!d.ttl.includes('2/3') || !d.src.endsWith(ID('2') + '.jpg')) throw Error('shot dialog ←: ' + JSON.stringify(d));
   await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft');
@@ -130,6 +136,7 @@ async page => {
   // ほか N 件を押すと全部、見出しを押すと閉じる
   await page.locator('.bundle.cu .more').click();
   await page.waitForFunction(() => [...document.querySelectorAll('.bundle.cu .hist .hi')].every((h) => !h.classList.contains('hid')));
+  await page.locator('.bundle.cu .more').waitFor({ state: 'hidden' });
   if (await page.locator('.bundle.cu .more:not([hidden])').count()) throw Error('more stays after opening');
   await page.locator('.bundle.cu .rhead').click();
   await page.waitForFunction(() => [...document.querySelectorAll('.bundle.cu .hist .hi')].filter((h) => !h.classList.contains('hid')).length === 3);
@@ -190,12 +197,12 @@ async page => {
     { tool: `${P}screenshot`, input: { title: '経費精算の画面を撮る' }, result: 'x', ms: 8000, computer: comp('screenshot', { title: '経費精算の画面を撮る', app: 'Excel' }) },
     { text: '終わりました' },
   ] });
-  await page.locator('.bundle.cu.live .tc-running', { hasText: '経費精算の画面を撮る' }).waitFor();
+  await page.locator('#thread .tc-computer.tc-running.tc-at-end', { hasText: '経費精算の画面を撮る' }).waitFor();
   const mine = await page.evaluate(() => localStorage.getItem('pleiad-current'));
   await page.evaluate(([id, holder]) => window.__deliver({ type: 'computer.state', sessionId: id, state: 'waiting', holder: { sessionId: holder, title: '請求書の下書き' }, since: Date.now() - 14000 }), [mine, holderId]);
   await page.locator('.tc-lockwait').waitFor();
   const wait = await page.evaluate(() => ({ text: document.querySelector('.tc-lockwait .tc-main').textContent, go: document.querySelector('.tc-lockwait .wait-ln .btn')?.textContent, verb: document.querySelector('.tc-lockwait .tc-label').textContent,
-    elapsed: document.querySelector('.tc-lockwait .tc-elapsed').textContent, detailsHidden: document.querySelector('.bundle.cu .tc-details').hidden }));
+    elapsed: document.querySelector('.tc-lockwait .tc-elapsed').textContent, detailsHidden: document.querySelector('#thread .tc-computer.tc-at-end .tc-details').hidden }));
   if (wait.text !== '別の会話（請求書の下書き）が操作中です。終わったら続けます' || wait.go !== 'その会話へ移る' || wait.verb !== '待つ' || !wait.detailsHidden) throw Error('lock wait: ' + JSON.stringify(wait));
   await page.evaluate((id) => window.__deliver({ type: 'computer.state', sessionId: id, state: 'running' }), mine);
   await page.locator('.tc-lockwait').waitFor({ state: 'detached' });

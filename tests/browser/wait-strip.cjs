@@ -28,7 +28,7 @@ async page => {
       const body = document.body, fp = document.querySelector('#filePreview'), flier = document.querySelector('.panel-flier');
       const seen = n => !!n && !n.hidden && getComputedStyle(n).display !== 'none' && n.getBoundingClientRect().width > 0;
       const still = !body.classList.contains('file-preview-moving') && !body.classList.contains('file-preview-leaving') && !fp.classList.contains('fp-leaving') && !seen(flier);
-      return still && body.classList.contains('file-preview-open') === open && seen(document.querySelector('#browserEntry')) === !open;
+      return still && body.classList.contains('file-preview-open') === open && seen(document.querySelector('#browserEntry')) === (!open && !matchMedia('(max-width: 700px)').matches);
     }, open, { timeout: 10_000 });
   };
   const measure = () => page.evaluate(() => {
@@ -72,7 +72,7 @@ async page => {
       usage: q('#usageChip').offsetParent ? box(q('#usageChip')) : null,
     };
   });
-  const cases = [{ name: 'スマホ 360', width: 360 }, { name: 'PC 1280', width: 1280 }, { name: 'PC 1280 パネル', width: 1280, panel: true }];
+  const cases = [{ name: 'スマホ 360', width: 360 }, { name: 'PC 1280', width: 1280 }, { name: 'PC 1440', width: 1440 }, { name: 'PC 1280 パネル', width: 1280, panel: true }];
   const shape = async (kind, c) => {
     await page.setViewportSize({ width: c.width, height: 800 });
     await panel(!!c.panel);
@@ -102,7 +102,7 @@ async page => {
     // 文脈と使用量だけなら 402px にそのまま入る。作業ボタンも並ぶと入り切らないので詰めた形（.compact）にする
     if (c.panel) check(`${at}: パネルで狭まった列に${r.work ? '詰めた帯' : '帯'}が収まる`, r.strip.width < 700 && r.stripRight <= r.strip.right + 0.5 &&
       (!r.work || /\bcompact\b/.test(r.stripClass)), r);
-    if (c.width === 1280 && !c.panel && r.work) check(`${at}: 760px 列に作業・文脈・使用量が 1 行`, Math.abs(r.strip.width - 760) < 1 &&
+    if (c.width >= 1280 && !c.panel && r.work) check(`${at}: 入力欄と同じ列に作業・文脈・使用量が 1 行`, Math.abs(r.strip.width - (c.width === 1280 ? 756 : 760)) < 1 &&
       r.context && r.usage && r.work.right <= r.context.left && r.context.right <= r.usage.left && Math.abs(r.work.top + r.work.height / 2 - (r.usage.top + r.usage.height / 2)) < 2, r);
     return r;
   };

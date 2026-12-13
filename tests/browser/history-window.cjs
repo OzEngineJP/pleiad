@@ -64,14 +64,14 @@ async (page, HOME = 'http://127.0.0.1:7434/?token=history-window-test') => {
   const windowKeys = await page.evaluate(() => [...document.querySelectorAll('#thread > .mw[data-key]')].map(r => r.dataset.key));
   check(!windowKeys.includes('m:1') && !windowKeys.includes('m:21'), 'the first assistant message and the message the late present belongs after are outside the window');
   check(windowKeys.indexOf('p:3') >= 0 && windowKeys.indexOf('p:3') < windowKeys.findIndex(k => k.startsWith('m:')), 'the late present, which has a time before the window, is drawn at the head of the window');
+  const storedTool = page.locator('#thread .tc').filter({ hasText: 'echo history-terminal' });
+  await storedTool.locator('.tc-details > summary').click();
   const terminal = page.locator('#thread .tc-term').filter({ hasText: 'echo history-terminal' });
   check((await terminal.textContent()).endsWith('\nhistory-terminal') && await terminal.locator('.tc-term-cursor').count() === 0,
     'the stored shell tool shows its command and finished output');
-  const storedTool = page.locator('#thread .tc').filter({ has: page.locator('.tc-term').filter({ hasText: 'echo history-terminal' }) });
   await storedTool.locator('.tc-pane-input .tc-kv .v').filter({ hasText: 'echo history-terminal' }).waitFor({ state: 'attached', timeout: 8000 });
   check((await storedTool.locator('.tc-pane-input .tc-kv .v').allTextContents()).includes('echo history-terminal'),
     'the stored shell tool shows its input fields');
-  await storedTool.locator('.tc-details > summary').click();
   const toolTabs = storedTool.getByRole('tab');
   await toolTabs.nth(1).click();
   check(await toolTabs.nth(1).getAttribute('aria-selected') === 'true' &&
