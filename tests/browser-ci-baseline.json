@@ -34,7 +34,6 @@
   "login-cancel-card.mjs",
   "main-thread-nav.mjs",
   "markdown-editing-insertions.cjs",
-  "md-render.mjs",
   "menu-input.cjs",
   "message-actions.cjs",
   "messages.cjs",

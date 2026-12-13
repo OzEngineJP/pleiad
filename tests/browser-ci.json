@@ -41,6 +41,7 @@
   "markdown-exit-in-place.cjs": 41,
   "markdown-exit-persistence.cjs": {"seconds": 64, "settings": {"botEnabled": true}, "root": true},
   "markdown-rows-cases.cjs": {"seconds": 12, "root": true},
+  "md-render.mjs": 26,
   "mention-list-position.mjs": 61,
   "message-delivery.mjs": 3,
   "message-quote-bar.cjs": 2,

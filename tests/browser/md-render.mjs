@@ -37,6 +37,8 @@ page.on('response', response => {
 try {
   const session = await makeRoot(rig, 'echo:公開前の確認項目をまとめて。');
   await openPage(rig);
+  // 起動時の新規チャットが後から選択を上書きしないよう、最初の遷移を待つ。
+  await page.waitForURL(url => url.hash.startsWith('#pleiad/chats/'));
   await openMain(rig, session);
   await page.waitForSelector('#log .m.ai .body');
   assert(!assets.some(p => p.includes('/vendor/mermaid/')),
