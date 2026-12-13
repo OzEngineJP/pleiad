@@ -109,18 +109,24 @@ export function createReadMarks({ inbox, visibleInbox = inbox, sessions = null, 
       let n = 0;
       const seen = new Set();
       let readOf = null;
-      for (const row of rows) {
-        const { sessionId } = row.target;
-        const { channelId, threadId } = row.target.channelId ? channelPlace(row) : {};
-        const key = channelId ? `c\n${channelId}\n${threadId ?? ''}` : `s\n${sessionId}`;
-        if (seen.has(key)) continue;
+      async function reconcileChannel(channelId, threadId) {
+        const key = `c\n${channelId}\n${threadId ?? ''}`;
+        if (seen.has(key) || !channels?.readPosition) return;
         seen.add(key);
+        const pos = await channels.readPosition({ channelId, ...(threadId ? { threadId } : {}) });
+        if (Number.isFinite(pos) && pos > 0) n += inbox.markChannel(channelId, pos, threadId) ?? 0;
+      }
+      for (const row of rows) {
+        const { sessionId, channelId, threadId } = row.target;
         try {
           if (channelId) {
-            if (!channels?.readPosition) continue;
-            const pos = await channels.readPosition({ channelId, ...(threadId ? { threadId } : {}) });
-            if (Number.isFinite(pos) && pos > 0) n += inbox.markChannel(channelId, pos, threadId) ?? 0;
+            const place = channelPlace(row);
+            await reconcileChannel(channelId, place.threadId);
+            // 最初の投稿への @ は、そのスレッドを読んでも既読になる。
+            if (threadId && !place.threadId) await reconcileChannel(channelId, threadId);
           } else {
+            if (seen.has(sessionId)) continue;
+            seen.add(sessionId);
             if (!sessions?.list) continue;
             readOf ??= new Map(((await sessions.list()) ?? []).map((s) => [s.id, s.readAt]));
             const pos = readOf.get(sessionId);

@@ -8,13 +8,20 @@ async page => {
     await page.locator('#' + chip).click();
     await page.locator(`#modelPop [data-key="nav:${view}"]`).click();
     await page.locator(`[data-key="${key}"]`).click();
-    await page.keyboard.press('Escape');
+    if (await page.locator('#modelChip[aria-expanded="true"]').count()) await page.locator('#modelChip').click();
+    await page.locator('#modelPop').waitFor({ state: 'hidden' });
   };
   const chooseMode = v => pick('modelChip', 'mode', 'mode:' + v);
   const chooseBackend = v => pick('modelChip', 'agent', 'backend:' + v);
   const mode = value => page.waitForFunction(v => document.querySelector('#modelChip').dataset.mode === v, value);
+  // 切り替え元に戻ると送信済みの設定が復元される。auto を予約だけで終わらせない。
   await chooseMode('auto');
   await mode('auto');
+  await page.locator('#prompt').fill('echo:承認モードの切り替え');
+  await page.locator('#prompt').press('Control+Enter');
+  await page.locator('#thread .m.ai').first().waitFor();
+  await page.locator('#abort').waitFor({ state: 'hidden' });
+  const session = await page.locator('.row.sel').getAttribute('data-session');
   await chooseBackend('codex');
   await page.waitForFunction(() => document.querySelector('#modelChip').dataset.backend === 'codex');
   await page.locator('#modelChip').click();
@@ -28,8 +35,8 @@ async page => {
   await mode('readonly');
   await page.locator('.row.sel').click({ button: 'right' });
   await page.getByRole('menuitem', { name: /承認モード/ }).hover();
-  await page.getByRole('menuitem', { name: /Bypass/ }).waitFor();
-  await page.getByRole('menuitem', { name: /^都度確認/ }).click();
+  await page.getByRole('menuitemradio', { name: /Bypass/ }).waitFor();
+  await page.getByRole('menuitemradio', { name: /^都度確認/ }).click();
   await mode('ask');
   await chooseBackend('fake');
   await mode('auto');
@@ -43,5 +50,6 @@ async page => {
   await mode('ask');
   await chooseMode('readonly');
   await mode('readonly');
+  if (await page.locator('.row.sel').getAttribute('data-session') !== session) throw Error('会話が切り替わった');
   return { passed: true, checks: ['agent options', 'selection', 'reload', 'context menu', 'switch back'] };
 }

@@ -8,6 +8,7 @@
 // 部品が主の値（state.* など）を直に読んでいないことは、tests/unit/conversation-view-child.mjs が原稿の走査で守る。
 // 実行: node tests/browser/conversation-view-independence.mjs
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・空いている別ポート）だけと話す。待ちは状態を待つ（上限つき）。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import {
   startRig, openPage, makeRoot, openMain, runScript, writeScript, historyScript, tailScript, waitUntil,
@@ -80,7 +81,7 @@ try {
       systemHistoryNode: () => undefined, paintable: (p) => p, batchPaint: (fn) => fn(),
       turnFailedRow: () => mk('div', 'm turn-failed'),
       // 値で渡すもの（子の会話は主だけの仕事を持たない: 声の配送は無し・仮の添付は自分の入れ物）
-      voiceDelivery: null, provisionalByMessage: new Map(),
+      historyBodies: (await import('/generated/react.mjs')).createThreadPresentation(thread), voiceDelivery: null, provisionalByMessage: new Map(),
     };
     const hooks = new Proxy(explicit, { get: (own, key) => key in own ? own[key] : () => undefined });
     const view = createConversationView({ sessionId: 'other-B', log, thread, frame, role: 'child', hooks });

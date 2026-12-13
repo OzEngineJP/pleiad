@@ -19,17 +19,18 @@ async page => {
     document.body.append(opener);
     // Native dialogs in the app may be open on first launch.
     document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
-    const open = async () => {
+    const open = async (keyboard = false) => {
       opener.focus();
       menu.open(40, 40, [
         { label: 'Edit', sub: () => [{ input: { placeholder: 'Test name', onCommit: value => commits.push(value) } }] },
         { label: 'Sibling', sub: () => [{ label: 'Other' }] },
         { label: 'Leaf' },
-      ]);
-      const root = document.querySelector('.menu');
-      root.querySelector('button').click();
+      ], undefined, { className: 'input-test-menu' });
+      const root = [...document.querySelectorAll('.input-test-menu')].at(-1);
+      if (keyboard) key(root.querySelector('button'), 'ArrowRight');
+      else root.querySelector('button').click();
       await wait();
-      return { root, input: document.querySelector('.menu input') };
+      return { root, input: document.querySelector('.shared-menu-child input[placeholder="Test name"]') };
     };
     try {
       let { root, input } = await open();
@@ -67,14 +68,14 @@ async page => {
       assert(!input.isConnected && document.activeElement === root.querySelector('button'), 'Escape did not close submenu');
       key(document.activeElement, 'ArrowRight');
       await wait();
-      input = document.querySelector('.menu input');
+      input = document.querySelector('.shared-menu-child input[placeholder="Test name"]');
       assert(document.activeElement === input, 'keyboard submenu did not reopen');
       document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
       await wait();
       assert(!input.isConnected && root.isConnected, 'outside click did not close just the front menu');
       document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
       assert(!root.isConnected, 'second outside click did not close the root menu');
-      ({ root, input } = await open());
+      ({ root, input } = await open(true));
       root.querySelector('button').focus();
       pointer(input.parentElement, 'pointerleave', document.body);
       await wait();

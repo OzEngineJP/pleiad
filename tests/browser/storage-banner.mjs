@@ -266,7 +266,9 @@ try {
       //        ここは実ホスト（デスクトップ）で、Plus の本文を持たないので、契約をその場で登録して左の列と枠の動きだけを見る（本文は撮影用の代わりの文字）
       const tenantId = id();
       await desk.evaluate(async tenant => {
-        const react = await import('/generated/react.mjs');
+        // 起動時に読み込まれた画面と同じモジュールに登録する。別の入口ではストアが共有されない。
+        const entry = performance.getEntriesByType('resource').find(r => /\/generated\/assets\/entry-[\w-]+\.mjs$/.test(r.name));
+        const react = await import(entry?.name ?? '/generated/react.mjs');
         window.__storageContract = react.registerPlusSettingsContract({
           entries: [
             { id: 'plus-account', group: 'plus', label: 'アカウント' },
