@@ -851,7 +851,12 @@ function BotPageInner({ host, mountPoints, bind }: {
       onKeyDown={e => {
         if (isComposingKey(e.nativeEvent)) return;
         if (e.key === 'Enter') { e.preventDefault(); nameRef.current?.blur(); }
-        if (e.key === 'Escape') { e.preventDefault(); setNameDraft(bot?.name ?? ''); nameRef.current?.blur(); }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          // blur が古い下書きを保存する前に、取り消した名前を反映する。
+          flushSync(() => setNameDraft(bot?.name ?? ''));
+          nameRef.current?.blur();
+        }
       }}
       onBlur={() => { void commitName(); }} />
     {!bot?.plain && <Button ref={moreRef} type="button" className="btn btn-icon bp-more"

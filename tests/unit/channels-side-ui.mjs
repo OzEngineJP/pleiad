@@ -256,6 +256,29 @@ export default async function (t) {
   });
 
   await withPage(async () => {
+    let connected = false;
+    const routine = { kind: 'routine', id: 'saved' };
+    const sidebar = createSidebar({
+      side: { setDirectory() {}, refreshChannelExtras() {} },
+      async invoke(op) {
+        if (op === 'routines.list') {
+          if (!connected) throw new Error('offline');
+          return { routines: [{ id: routine.id, name: 'Daily' }] };
+        }
+        if (op === 'routines.get') return routine;
+        return { channels: [], bots: [] };
+      },
+    }, () => ({ tab: 'channels', setDot() {} }));
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('起動時にルーティンの一覧だけ読めなければ所属は不明', await sidebar.belongsToWorkspace(routine) === null);
+      connected = true;
+      t.ok('接続前の空の一覧で再読み込みしたルーティンを閉じない', await sidebar.belongsToWorkspace(routine) === true);
+      t.ok('読めた一覧に無いルーティンは復元しない', await sidebar.belongsToWorkspace({ ...routine, id: 'other' }) === false);
+    } finally { sidebar.dispose(); }
+  });
+
+  await withPage(async () => {
     const slow = Promise.withResolvers();
     let directory, fail = false, botsUnavailable = false, localReads = 0;
     const states = { local: 'cloud-stopped', studio: 'connecting' };
