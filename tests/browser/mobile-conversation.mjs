@@ -1,5 +1,9 @@
-// Run in the authenticated isolated fake server; no live accounts or LLM calls.
-async page => page.evaluate(async () => {
+import '../lib/source-read-guard.cjs';
+import path from 'node:path';
+import fs from 'node:fs';
+import { makeRoot, openMain, openPage, startRig } from '../lib/child-modal-rig.mjs';
+
+const run = async page => page.evaluate(async () => {
   const results = [];
   const check = (condition, label) => { if (!condition) throw Error(label); results.push(label); };
   const { t } = await import('/i18n.mjs');
@@ -49,7 +53,7 @@ async page => page.evaluate(async () => {
   check(send.getBoundingClientRect().right <= innerWidth, 'Long names keep send inside the viewport');
   names.forEach((n, i) => { n.textContent = originals[i]; });
   check(getComputedStyle(document.querySelector('#prompt')).fontSize === '17px', 'Mobile input is 17px');
-  check(getComputedStyle(document.querySelector('#titleEdit')).fontSize === '20px', 'Mobile title is 20px');
+  check(getComputedStyle(document.querySelector('#titleEdit')).display === 'none' || !document.querySelector('#titleEdit').getClientRects().length, 'Mobile title moves to the menu');
   check(getComputedStyle(document.querySelector('.m.ai > .body')).fontSize === '17px', 'Mobile body is 17px');
   check(getComputedStyle(document.querySelector('#thread')).getPropertyValue('--gut').trim() === '24px', 'Mobile gutter is 24px');
   if (document.querySelector('.tc-main')) {
@@ -62,7 +66,12 @@ async page => page.evaluate(async () => {
   check(labels.includes(t('usage.header.title')) && labels.includes(t('compaction.short')), 'Menu has usage and compact');
   check(!labels.includes(t('compaction.disableConversation')), 'Auto-compaction switch is absent from root menu');
   check(!labels.includes(t('session.menu.rename')) && !labels.includes(t('session.menu.delete')), 'Full sidebar operations leave header menu');
-  const buttons = [...document.querySelectorAll('.pop.menu:not([hidden]) button')];
+  const title = document.querySelector('#menuTitleEdit');
+  check(getComputedStyle(title).fontSize === '20px', 'Mobile menu title is 20px');
+  title.focus();
+  check(document.querySelector('#menuTitleWand').getBoundingClientRect().width > 0, 'AI title action is reachable while editing title');
+  title.blur();
+  const buttons = [...document.querySelectorAll('.pop.menu:not([hidden]) button.li')];
   check(buttons.every(b => b.querySelector('svg.conversation-menu-icon')), 'All menu rows have icons');
   const iconStyle = getComputedStyle(buttons[0].querySelector('svg'));
   check(iconStyle.width === '20px' && iconStyle.strokeWidth === '1.6px', 'Icons are 20px with 1.6px strokes');
@@ -72,7 +81,8 @@ async page => page.evaluate(async () => {
   let dialog = document.querySelector('dialog.conversation-sheet[open]');
   check(dialog && dialog.querySelector('.conversation-graph'), 'Compact opens a context sheet');
   check([...dialog.querySelectorAll('.conversation-graph .value')].every(n => parseInt(n.textContent) <= 100), 'Compression progress never exceeds 100%');
-  check(!dialog.textContent.includes('残り 0') && !dialog.textContent.includes('0k'), 'Threshold reached omits zero remaining tokens');
+  // モデルの長さ（200k など）の末尾は、残り 0k ではない。
+  check(!dialog.textContent.includes('残り 0') && !/(?:^|[^0-9])0k/.test(dialog.textContent), 'Threshold reached omits zero remaining tokens');
   check(dialog.querySelector('[role=switch]'), 'Compact sheet contains per-conversation toggle');
   check([...dialog.querySelectorAll('button')].some(b => b.textContent === t('compaction.now')), 'Compact sheet has compact-now action');
   const toggle = dialog.querySelector('[role=switch]');
@@ -92,8 +102,24 @@ async page => page.evaluate(async () => {
   const others = dialog.querySelector('.usage-other-agents');
   check(!others || !others.open, 'Other agents start collapsed');
   dialog.close(); await wait();
-  document.querySelector('#titleEdit').focus();
-  check(getComputedStyle(document.querySelector('#titleWand')).display !== 'none', 'AI title action is reachable while editing title');
-  document.querySelector('#titleEdit').blur();
   return { results, emulation: { width: innerWidth, touch: navigator.maxTouchPoints, coarse: matchMedia('(pointer:coarse)').matches, ua: navigator.userAgent } };
-})
+});
+
+const env = { PLEIAD_WORKTREES: 'off', PLEIAD_FAKE_USAGE: '1' };
+const rig = await startRig({ tag: 'mobile-conversation', env, seed(data) {
+  env.PLEIAD_FAKE_QUOTA = path.join(data, 'quota.json');
+  fs.writeFileSync(env.PLEIAD_FAKE_QUOTA, JSON.stringify({ windows: [
+    { label: '5h', usedPercent: 73, resetsAt: Date.now() + 3600000, minutes: 300 },
+    { label: 'Week', usedPercent: 25, resetsAt: Date.now() + 86400000, minutes: 10080 },
+  ] }));
+} });
+try {
+  const id = await makeRoot(rig);
+  await openPage(rig);
+  await openMain(rig, id);
+  await rig.page.locator('#contextMeter').waitFor();
+  await run(rig.page);
+  await rig.page.setViewportSize({ width: 390, height: 844 });
+  await run(rig.page);
+  console.log('PASS mobile-conversation');
+} finally { await rig.close(); }

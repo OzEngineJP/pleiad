@@ -1,4 +1,5 @@
-import { mountBrowserHost } from '../../web/remote/browser-shell.mjs';
+import assert from 'node:assert/strict';
+import { clearBrowserHostCache, mountBrowserHost } from '../../web/remote/browser-shell.mjs';
 
 export const name = 'remote-browser-shell';
 export const title = 'ブラウザー端末: 同じ接続で会話の画面を差し替える';
@@ -13,10 +14,12 @@ export default async function (t) {
     postMessage(data, ports = []) { this.messages.push({ data, ports }); }
     terminate() { this.terminated = true; }
   }
-  for (const [name, value] of Object.entries({ window, Worker, location: { origin: 'https://shell.example.test' } })) {
+  for (const [name, value] of Object.entries({ window, Worker, location: { origin: 'https://app.pleiad.dev' } })) {
     Object.defineProperty(globalThis, name, { configurable: true, value });
   }
-  const origin = 'https://host.example.test';
+  const hostId = 'a'.repeat(26);
+  const origin = `https://${hostId}.pleiad.dev`;
+  const options = { hostId, hostOrigin: origin, relayUrl: 'wss://relay.pleiad.dev/v1/device' };
   const replies = [];
   const frame = () => ({ contentWindow: { postMessage: (...args) => replies.push(args) } });
   const ready = (frame, sender = origin) => {
@@ -27,7 +30,16 @@ export default async function (t) {
   let remote;
   try {
     const first = frame();
-    remote = mountBrowserHost({ iframe: first, hostOrigin: origin, relayUrl: 'wss://relay.example.test/v1/device' });
+    for (const hostOrigin of [`https://${'b'.repeat(26)}.pleiad.dev`, `https://${hostId}.hosts.pleiad.dev`]) {
+      assert.throws(() => mountBrowserHost({ ...options, hostOrigin }), /unexpected host origin/);
+      assert.throws(() => clearBrowserHostCache({ ...options, hostOrigin }), /unexpected host origin/);
+    }
+    assert.throws(() => mountBrowserHost({ ...options, hostId: 'a.b' }), /invalid host ID/);
+    assert.throws(() => mountBrowserHost({ ...options, relayUrl: options.relayUrl + '/other' }), /unexpected relay URL/);
+    t.ok('本番でホストや中継先が一致しない場合は接続を始めない', workers.length === 0);
+    remote = mountBrowserHost({ iframe: first, ...options });
+    ready(frame());
+    t.ok('同じオリジンの別の窓には通信ポートを渡さない', replies.length === 0);
     ready(first, 'https://wrong.example.test');
     t.ok('別のオリジンには通信ポートを渡さない', replies.length === 0);
     ready(first);

@@ -1,3 +1,4 @@
+import '../lib/source-read-guard.cjs';
 // 画面に出しているもの以外は、内容を読み込まない（リモートの読み込みの原則）を、中継を通す本物の画面で確かめる。
 // 本物の relay・端末（createRemoteDevice）・Chromium を通し、WS の要求と返事・HTTP・ホストが開いた会話のファイルを記録して、
 // 件数・範囲・バイト数で判定する（時間は待ちの上限にだけ使い、合否に使わない）。build:web の後に流す（CI は test.yml の ui）。
