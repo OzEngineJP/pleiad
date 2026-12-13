@@ -278,9 +278,14 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
   }
 
   function notifyLimit(v) {
+    const reason = v.noCredit ? 'credit' : limit(v);
+    // 日次だけは台帳の日付が変われば、同じ通話でも再び知らせる。
+    const notice = reason === 'daily' ? usage.todayKey() : reason;
+    if (notice === v.lastLimitNotice) return;
+    v.lastLimitNotice = notice;
     for (const m of v.members) sendJson(m.ws, v.noCredit
       ? { t: 'error', code: 'cloud-voice-credit' }
-      : { t: 'limit', reason: limit(v) });
+      : { t: 'limit', reason });
   }
 
   // DM では席が先にできる。手元のモデルは並行して開き、クラウドは認可済みの接続を待つ。

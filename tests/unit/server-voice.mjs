@@ -168,9 +168,9 @@ async function cloudCalls(t, dataDir, creditTest = false) {
       t.ok('残高不足でも再追加した bot が聞き取れる', await waitFor(() => turns.live(callId).bots[0]?.status === 'listening'));
       speak();
       const replies = () => transcript.live(callId).rows.filter(row => row.speaker.kind === 'bot');
-      t.ok('残高不足後も聞き取りと文字の応答は有効', await waitFor(() => replies().length === 4 && replies().at(-1).text === 'こんにちは。') &&
+      t.ok('残高不足の通知は一度だけで、聞き取りと文字の応答は続く', await waitFor(() => replies().length === 4 && replies().at(-1).text === 'こんにちは。') &&
         rows.length === 2 && requests === 3 &&
-        member.json.some(m => m.code === 'cloud-voice-credit' && !m.fatal));
+        member.json.filter(m => m.code === 'cloud-voice-credit' && !m.fatal).length === 1);
       ws.emit('close');
       await member.closed;
       turns.end(callId);
