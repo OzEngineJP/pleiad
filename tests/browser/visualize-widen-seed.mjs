@@ -1,5 +1,6 @@
 // tests/browser/visualize-widen.cjs の種。会話内の可視化（visualize の提示）を 1 件だけ持つ短い会話を fake のデータ置き場に置く。
 // 使い方: node tests/browser/visualize-widen-seed.mjs <空のデータ置き場> <作業ディレクトリ>
+import '../lib/source-read-guard.cjs';
 import fs from "node:fs";
 import path from "node:path";
 

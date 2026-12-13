@@ -10,6 +10,7 @@
 // 期待する結果は SMOKE_EXPECT_ENCRYPTED で指定する（1 = 暗号化できるはず、0 = できないはず）。
 // 未指定なら Windows と macOS は 1、Linux は結果を報告するだけで成否は問わない。
 // 結果は 1 行の JSON で標準出力に出し、終了コードは 0 = 期待どおり、1 = 期待と違う、2 = 途中で止まった。
+require('../lib/source-read-guard.cjs');
 const { app, utilityProcess, safeStorage } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');

@@ -1,6 +1,7 @@
 // Plus が先に新しい種類のブロックを持ったページを、実ホスト＋ビルドした画面＋偽の Plus で確かめる（段 4）。
 // この版が知らないブロックは編集できない場所取りで出て（取っ手も出ない）、隣の段落を書き換えても Plus 側に同じ形のまま残る。
 // PLEIAD_TEST_PLUS_NEWER_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';

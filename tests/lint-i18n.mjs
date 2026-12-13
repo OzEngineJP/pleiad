@@ -27,6 +27,7 @@
 
    npm test からは tests/unit/i18n-lint.mjs が lintRepo() と selftest() を直接呼ぶ。 */
 
+import './lib/source-read-guard.cjs';
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';

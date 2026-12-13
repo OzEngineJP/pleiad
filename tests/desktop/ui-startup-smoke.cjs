@@ -1,4 +1,5 @@
 // Hidden Chromium window: execute the actual packaged client, not a DOM mock.
+require('../lib/source-read-guard.cjs');
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');

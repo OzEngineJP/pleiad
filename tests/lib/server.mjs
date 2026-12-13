@@ -3,6 +3,7 @@
 // ポートは 0 を渡して OS に空きを選ばせる。だから 7420 が塞がっていても、
 // 普段使いのサーバが動いたままでも衝突しない。実際のポートは起動メッセージから読む。
 // sidecar（AGENT_HOST_DATA）も使い捨ての場所へ逃がし、普段の ~/.agent-host を汚さない。
+import './source-read-guard.cjs';
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";

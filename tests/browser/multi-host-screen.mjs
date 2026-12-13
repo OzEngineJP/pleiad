@@ -5,6 +5,7 @@
 // 既知の失敗（xfail）: 今の main でまだ直っていない所。期待する動きで書き、印に #427 の総点検の報告書
 // （remote-audit の report.md。C・H・S・P の番号）の番号を付ける。直しの PR が入って通るようになったら、この試験が
 // 「印が残ったまま通った」で落ちるので、その PR で印を外す。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';

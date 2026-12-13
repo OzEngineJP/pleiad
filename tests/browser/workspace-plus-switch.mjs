@@ -5,6 +5,7 @@
 // ゲストの所には作る・消す入口が出ない。メニューの「＋ ワークスペースを追加」で作れ（名前は Plus と同じ 100 字まで）、切り替えた直後でも作れる。
 // Plus が支払いを求めたら、ダイアログが理由を言い、実行のボタンが支払いの画面を開くものに替わる。
 // WORKSPACE_SWITCH_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';

@@ -5,6 +5,7 @@
 //     （fake が <データ置き場>/fake-subagents.json から、その子を引く。会話の記録は nativeId を持つ必要があり、子はネイティブの id で引く。サーバーは PLEIAD_FAKE_SUBAGENTS にそのファイルを渡して立てる）
 //   - 提示の最後（通し番号が後ろ）に、時刻が古い（窓の手前の発言の頃）どの発言にも結び付かない提示 1 件。窓の中では先頭に載り、手前を読み足すと時刻の位置へ移る
 // 使い方: node tests/browser/history-window-seed.mjs <空のデータ置き場> <作業ディレクトリ>
+import '../lib/source-read-guard.cjs';
 import fs from "node:fs";
 import path from "node:path";
 

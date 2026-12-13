@@ -3,6 +3,7 @@
 //   - 束の中の相対パスの画像・fetch が読め、localStorage は落ちずに使え（枠の中だけの置き場）、高さが親へ届く
 //   - 束の外（本体の port）・確認の要る外のサイトは CSP で止まり、止まった外のサイトは親へ知らせる
 // 実行: node tests/browser/visualize-isolated.mjs
+import '../lib/source-read-guard.cjs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';

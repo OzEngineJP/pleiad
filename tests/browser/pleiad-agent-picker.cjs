@@ -1,3 +1,4 @@
+require('../lib/source-read-guard.cjs');
 // デスクトップ版の入力欄のエージェントの一覧で、Pleiad Agent の出し方とロゴを実ブラウザーで確かめ、1280・ライトで撮る。
 //   1. 試験提供オフ（PLEIAD_BACKENDS に pleiad-agent が無い・Plus クラウド表示あり）: 一覧に Pleiad Agent が出ない
 //   2. 試験提供オン（PLEIAD_BACKENDS に pleiad-agent がある）: 選べる行として Pleiad のロゴ付きで出て、◇ にならない

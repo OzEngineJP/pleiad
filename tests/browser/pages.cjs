@@ -1,3 +1,4 @@
+require('../lib/source-read-guard.cjs');
 // Run against createFixture() from tests/unit/pages-routes.mjs, with page already on
 // its origin. The optional shots directory records desktop, narrow and dark views.
 module.exports = async (page, { shots = '' } = {}) => {

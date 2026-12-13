@@ -22,6 +22,7 @@ export default defineConfig(({ mode }) => {
   const outDir = path.join(distribution, 'generated');
   const entries = distribution === source ? hostEntries : { ...hostEntries, workspace: 'web/ui/data/plus-workspace.mjs' };
   return {
+    test: { setupFiles: ['./tests/lib/source-read-guard.cjs'] },
   base: './',
   publicDir: false,
   plugins: [

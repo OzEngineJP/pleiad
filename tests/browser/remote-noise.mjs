@@ -1,5 +1,6 @@
 // 実行: node tests/browser/remote-noise.mjs [chromium firefox webkit]
 // PW_CORE で playwright-core、PW_CHROMIUM / PW_FIREFOX / PW_WEBKIT で実行ファイルを指定できる。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';

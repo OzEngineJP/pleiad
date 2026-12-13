@@ -1,4 +1,5 @@
 // PAGES_SHOTS enables screenshots. PAGES_APPROVED_SHOTS optionally adds comparison images.
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';

@@ -10,6 +10,7 @@
    core/・desktop/・bin/ の JS で child_process（import・require・動的 import）、utilityProcess.fork、
    core/process.mjs からの spawnChild import を検査する。コメントは数えない。自己診断も行う。
    npm test からは tests/unit/child-process-lint.mjs が lintRepo() と selftest() を直接呼ぶ。 */
+import './lib/source-read-guard.cjs';
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

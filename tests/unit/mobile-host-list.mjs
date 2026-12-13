@@ -1,5 +1,6 @@
 // モバイルの起動（mobile/www）: 起動画面にホスト一覧は無く、最初の使えるホストへ進む。
 // 未ログイン時は「ログイン」「自分の中継サーバーにつなぐ」、QR・貼り付け・ペアリンク確認、再認証・非重複 boot() を確かめる。
+import { mobilePage } from '../lib/mobile-page.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -12,7 +13,6 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const APP = read('mobile/www/app.js');
 const MOTION = read('mobile/www/motion.js');
-const HTML = read('mobile/www/index.html');
 
 function element(tag = 'div') {
   return {
@@ -89,12 +89,13 @@ async function runShell({ bootResults = [], plusState = null, pairLink = null } 
 }
 
 export default async function (t) {
-  t.ok('起動画面の HTML にホスト一覧（#hosts / #add）は戻さない', !/(id="hosts"|id="list"|id="add")/.test(HTML));
-  t.ok('起動画面の HTML は #boot・#bootSignIn・#bootOwnRelay・#bootCancel・#pair（QR・貼付・確認）を持つ',
-    ['id="boot"', 'id="bootStatus"', 'id="bootRetry"', 'id="bootCancel"', 'id="bootSignIn"', 'id="bootOwnRelay"', 'id="pair"', 'id="pairConfirm"', 'id="scan"', 'id="usePaste"']
-      .every(id => HTML.includes(id)));
-  t.ok('app.js は一覧画面の描画・一覧操作（list/rename/remove）を持たない',
-    !/function render\(|function openHost\(|hostMenu\(|Remote\.(?:list|rename|remove)\b/.test(APP));
+  const { window, calls } = await mobilePage();
+  const doc = window.document;
+  t.ok('起動画面にホスト一覧や一覧操作を戻さない', !doc.querySelector('#hosts, #list, #add') && calls.length === 0);
+  t.ok('ログイン・自前中継・ペアリングの要素を持つ',
+    ['boot', 'bootStatus', 'bootRetry', 'bootCancel', 'bootSignIn', 'bootOwnRelay', 'pair', 'pairConfirm', 'scan', 'usePaste']
+      .every(id => doc.getElementById(id)));
+  window.close();
 
   // 1. すでにチャットを開いている間は Plus 状態通知・visibilitychange で boot() を繰り返さない（2.1）
   let r = await runShell();

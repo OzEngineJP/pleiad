@@ -1,3 +1,4 @@
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 
 process.env.PW_CORE ??= 'playwright-core';
