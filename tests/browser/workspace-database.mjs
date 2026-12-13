@@ -827,6 +827,8 @@ try {
     await optionMenu(editPage, '保留中').getByRole('menuitem', { name: '削除', exact: true }).click();
     await panel.getByText('「状態」の値 1 件が消えます。', { exact: true }).waitFor();
     await button(panel, '削除する').click();
+    // 「完了」は削除前からある。削除した値が行から外れ、選択肢が更新されるまで待つ。
+    await button(editPage, first + '、状態、空欄').first().waitFor();
     await panel.getByRole('radio', { name: '完了', exact: true }).waitFor();
     assert.equal(await panel.getByRole('radio', { name: '保留中', exact: true }).count(), 0);
     await editPage.keyboard.press('Escape');
