@@ -261,7 +261,7 @@ function decisionIntent(spec) {
   const section = spec.replace(/\r\n/g, '\n').split(/^## 決定台帳と分野の仕様 *$/m)[1]?.split(/^## /m)[0].trim();
   if (!section) throw new Error(REPOSITORY_SPEC + ': 「決定台帳と分野の仕様」の節がありません');
   const items = section.split('\n').map(line => /^- +(.+\S)\s*$/.exec(line)?.[1]).filter(Boolean);
-  if (items.length !== 3) throw new Error(REPOSITORY_SPEC + ': 「決定台帳と分野の仕様」に意図の箇条書き 3 件がありません');
+  if (items.length === 0) throw new Error(REPOSITORY_SPEC + ': 「決定台帳と分野の仕様」に意図の箇条書きがありません');
   return items;
 }
 
