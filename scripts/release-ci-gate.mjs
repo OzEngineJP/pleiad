@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import releaseChannel from '../desktop/release-channel.cjs';
+import { releaseCommitParent } from './release-files.mjs';
 
 export const WORKFLOW_PATH = '.github/workflows/test.yml';
 export const BRANCH = 'main';
@@ -283,9 +284,14 @@ async function main() {
   const request = githubRequest({ token, apiUrl: process.env.GITHUB_API_URL || undefined, timeoutMs });
   // α は統合ブランチ（integ/*）の commit で、main の CI の run が無い。同じタグの push の run（test.yml の on.push.tags）を β と同じ規則で読む（docs/desktop-releases.md「α 版」）
   const target = gateTarget(opt.tag);
-  say(`reading push runs of ${target.branch} for ${sha}`);
+  // β・安定版では、release-bump.mjs が直接 main へ push した版の commit 自身には test.yml の run が無い。
+  // 変えたのが版上げのファイルだけなら、製品コードは親の commit と同じなので、親の merge_group / 移行前の main push の結果で判定する。
+  const releaseOnly = target.branch === BRANCH ? releaseCommitParent(sha) : null;
+  const ciSha = releaseOnly?.parent ?? sha;
+  if (releaseOnly) say(`release-only commit; reading CI of parent ${ciSha} for ${sha}`);
+  else say(`reading push runs of ${target.branch} for ${ciSha}`);
   const result = await waitForCi({
-    read: () => readState({ request, repo, sha, ...target }),
+    read: () => readState({ request, repo, sha: ciSha, ...target }),
     confirm: run => request(`/repos/${repo}/actions/runs/${run.id}`),
     deadlineMs, intervalMs, missingGraceMs,
     log: say,
@@ -294,13 +300,13 @@ async function main() {
   const report = { ...result, decision };
   for (const note of result.notes ?? []) say(note);
   say(`decision=${decision} reason=${result.reason}`);
-  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary(report, sha));
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary(report, ciSha));
   if (decision === 'fail') {
-    console.error(`::error::${target.branch === BRANCH ? 'main' : 'tag'} CI is red for ${sha} (${commandText(result.reason)}). Fix the branch or re-run the failed jobs; the release is not published.`);
+    console.error(`::error::${target.branch === BRANCH ? 'main' : 'tag'} CI is red for ${ciSha} (${commandText(result.reason)}). Fix the branch or re-run the failed jobs; the release is not published.`);
     process.exitCode = 1;
     return;
   }
-  // decision は最後の行に書く（同じ名前が 2 度あれば後ろが使われるため。reason も 1 行にしてある）
+  // decision は最後の行に書く（同じ名前が 2 度あれば後ろが使われるため。reason も 1 行にしてある）。
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `sha=${sha}\nreason=${oneLine(result.reason)}\ndecision=${decision}\n`);
 }
 

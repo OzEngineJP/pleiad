@@ -1,3 +1,4 @@
+import { releaseCommitParent } from '../../scripts/release-files.mjs';
 // タグのリリースが main の CI の結果を使う判定（scripts/release-ci-gate.mjs、docs/release-ci-reuse.md）。
 // GitHub は呼ばない。run・jobs は API の形の fixture（2026-10-04 の run 37186441550 の形）で与え、CLI は手元の HTTP サーバーへ向ける。
 import fs from 'node:fs/promises';
@@ -345,6 +346,29 @@ export default async function (t) {
     t.ok('α のタグは、同じタグの push の run を読む（head_branch がタグの名前。API の branch では絞らない）', alphaTarget.branch === 'alpha-v1.2.5-alpha.1' && alphaTarget.filterBranch === false, JSON.stringify(alphaTarget));
     t.ok('β・安定版のタグは今までどおり main の push の run を読む（API も branch=main で絞る）', ['v1.2.3', 'v1.2.4-beta.1'].every(tag => { const g = gateTarget(tag); return g.branch === 'main' && g.filterBranch === true; }), JSON.stringify([gateTarget('v1.2.3'), gateTarget('v1.2.4-beta.1')]));
 
+    // 版の commit: 親が 1 つで、変えたのが版上げのファイルだけなら、ci-gate は親の CI を読む
+    const releaseParent = git('rev-parse', 'HEAD');
+    await fs.writeFile(path.join(dir, 'package.json'), '{"version":"1.2.4-beta.2"}\n');
+    await fs.writeFile(path.join(dir, 'package-lock.json'), '{"version":"1.2.4-beta.2","packages":{"":{"version":"1.2.4-beta.2"}}}\n');
+    await fs.mkdir(path.join(dir, 'releases', 'unreleased'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'releases', '1.2.4-beta.2.json'), '{"version":"1.2.4-beta.2"}\n');
+    await fs.writeFile(path.join(dir, 'releases', 'unreleased', 'piece.json'), '{}\n');
+    await fs.mkdir(path.join(dir, 'web'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'web', 'release-info.json'), '{}\n');
+    await fs.writeFile(path.join(dir, 'web', 'release-info-full.json'), '{}\n');
+    git('add', '.');
+    git('commit', '-q', '-m', '1.2.4-beta.2');
+    const releaseSha = git('rev-parse', 'HEAD');
+    git('tag', 'v1.2.4-beta.2');
+    const detected = releaseCommitParent(releaseSha, dir);
+    t.ok('版の commit は、親が 1 つで package・releases/・release-info だけなら親の commit を返す', detected?.parent === releaseParent && detected.files.includes('releases/unreleased/piece.json'), JSON.stringify(detected));
+    await fs.writeFile(path.join(dir, 'src.txt'), 'product change\n');
+    await fs.writeFile(path.join(dir, 'package.json'), '{}');
+    git('add', 'src.txt', 'package.json');
+    git('commit', '-q', '-m', 'release plus product change');
+    const mixedSha = git('rev-parse', 'HEAD');
+    git('tag', 'v1.2.4-beta.3');
+    t.ok('一覧の外のファイルが 1 つでも変わっていれば版の commit とみなさない', releaseCommitParent(mixedSha, dir) === null);
     // ===== CLI（手元の HTTP サーバーを GitHub の API の代わりにする）=====
     const sha = first;
     const BASE = ['--tag', 'v1.2.3', '--repo', REPO, '--wait-minutes', '0', '--interval-seconds', '1', '--missing-grace-minutes', '0'];
@@ -405,6 +429,17 @@ export default async function (t) {
     t.ok('CLI: α のタグの CI が赤なら終了コード 1、decision を出さない（公開しない）', alphaRed.code === 1 && !alphaRed.output.includes('decision=') && /tag CI is red/.test(alphaRed.log), JSON.stringify(alphaRed.log + alphaRed.output));
     const alphaCancelled = await cli(api(() => [run({ head_sha: alphaSha, head_branch: ALPHA_TAG, conclusion: 'cancelled' })], r => jobs(r, { 'test (ubuntu-latest, 22.16, 1/2)': { conclusion: 'cancelled' } })), [], alphaArgs);
     t.ok('CLI: α のタグの CI が cancelled なら decision=fallback（release の中で全部のテストを回す）', alphaCancelled.code === 0 && alphaCancelled.output.endsWith('decision=fallback\n'), JSON.stringify(alphaCancelled.output));
+    // 版の commit（v1.2.4-beta.2）自身には test.yml の run が無い。変えたのが版上げのファイルだけなら、親の merge_group / main push の成功を使う
+    const betaArgs = { args: ['--tag', 'v1.2.4-beta.2', ...BASE.slice(2)] };
+    const betaQueue = await cli(api(() => [queueRun({ head_sha: releaseParent })]), [], betaArgs);
+    t.ok('CLI: 版だけの commit では親の merge_group の成功で decision=reuse。sha はタグの commit', betaQueue.code === 0 && betaQueue.output.includes(`sha=${releaseSha}\n`) && betaQueue.output.endsWith('decision=reuse\n'), JSON.stringify(betaQueue.log + betaQueue.output));
+    t.ok('CLI: 版だけの commit の問い合わせは親の commitへ向く（タグの commit の run は探さない）', betaQueue.hits.some(h => h.url.includes(`head_sha=${releaseParent}`) && h.url.includes('event=merge_group')) && !betaQueue.hits.some(h => h.url.includes(`head_sha=${releaseSha}`)), JSON.stringify(betaQueue.hits.map(h => h.url)));
+    const betaPush = await cli(api(() => [run({ head_sha: releaseParent })]), [], betaArgs);
+    t.ok('CLI: 版だけの commit では、移行前の main push の成功でも decision=reuse', betaPush.code === 0 && betaPush.output.endsWith('decision=reuse\n'), JSON.stringify(betaPush.log + betaPush.output));
+    const mixedArgs = { args: ['--tag', 'v1.2.4-beta.3', ...BASE.slice(2)] };
+    const mixed = await cli(api(() => []), [], mixedArgs);
+    t.ok('CLI: 版以外のファイルを含む commit では親を見ず、自分の run が無ければ decision=fallback', mixed.code === 0 && mixed.output.includes(`sha=${mixedSha}\n`) && mixed.output.includes('reason=no-run\n') && mixed.output.endsWith('decision=fallback\n'), JSON.stringify(mixed.log + mixed.output));
+
     // --sha（evaluation-release の source のジョブが解いた commit）: タグがまだそこを指していれば今までどおり、動いていれば判定を出さずに止める
     const pinned = await cli(api(s => [run({ head_sha: s })]), ['--sha', sha]);
     t.ok('CLI: --sha がタグの commit と同じなら、今までどおり decision=reuse', pinned.code === 0 && pinned.output.includes('decision=reuse\n') && pinned.output.includes(`sha=${sha}\n`), JSON.stringify(pinned.log + pinned.output));

@@ -1,6 +1,6 @@
 # リリースでの main の CI の結果の使い方
 
-タグの `Evaluation release`（`.github/workflows/evaluation-release.yml`）は、同じ commit の CI（`.github/workflows/test.yml` の完了した run。β・正式版は main に入る直前の merge queue の `merge_group`、merge queue 導入前の commit では main への push、α は同じ α のタグへの push）が、必須のジョブを全部通していれば、その結果を使って release の中の `npm test` を省く。
+タグの `Evaluation release`（`.github/workflows/evaluation-release.yml`）は、同じ commit の CI（`.github/workflows/test.yml` の完了した run。β・正式版は main に入る直前の merge queue の `merge_group`、merge queue 導入前の commit では main への push、α は同じ α のタグへの push）が、必須のジョブを全部通していれば、その結果を使って release の中の `npm test` を省く。β・正式版でタグの commit が版上げだけの commit（`release-bump.mjs` が直接 main へ送るもの）なら、その commit 自身の run は無いので、親の commit の run を同じ規則で読む。
 CI が赤ければ公開しない。使える成功が無ければ、今までどおり release の中で `npm test` を全部回す。
 
 ## 流れ
@@ -18,7 +18,7 @@ CI が赤ければ公開しない。使える成功が無ければ、今まで�
 対象にする run は次をすべて満たすものだけ。API の絞り込みに加えて、スクリプトでも 1 件ずつ確かめる。
 
 - workflow が `.github/workflows/test.yml`（名前で引いた workflow の id と path が一致し、`active`）
-- `head_sha` がタグの指す commit、リポジトリ（fork でない）が同じ。β・正式版は `event` が `merge_group` で `head_branch` が `gh-readonly-queue/main/…`（merge queue が main 向けに作る仮ブランチ）、または移行前の `event` が `push`・`head_branch` が `main`。α は `event` が `push`・`head_branch` がそのタグの名前（下の「α のタグ」）
+- `head_sha` がタグの指す commit（β・正式版で版上げだけの commit なら親の commit）、リポジトリ（fork でない）が同じ。β・正式版は `event` が `merge_group` で `head_branch` が `gh-readonly-queue/main/…`（merge queue が main 向けに作る仮ブランチ）、または移行前の `event` が `push`・`head_branch` が `main`。α は `event` が `push`・`head_branch` がそのタグの名前（下の「α のタグ」）
 - jobs は run の**最新の attempt**の番号で読み、各ジョブの `run_id`・`run_attempt`・`head_sha` も一致する
 
 | 状態 | 判定 |
@@ -27,6 +27,7 @@ CI が赤ければ公開しない。使える成功が無ければ、今まで�
 | run かジョブ（必須でないものも）が `failure`・`timed_out`・`action_required`・`startup_failure` | **赤**。公開しない。走っている途中でも、終わったジョブが赤ければ待たずに止める。同じ commit の run が複数あり、どれかが赤ければ止める |
 | run・ジョブが終わっていない | 待つ（下記） |
 | run が無い（`site/**` だけの変更・まとめて push した途中の commit など） | `fallback` |
+| β・正式版のタグの commit が版上げだけの commit（親が 1 つで、変えたのが `package.json`・`package-lock.json`・`web/release-info.json`・`web/release-info-full.json`・`releases/` の下だけ） | 親の commit の merge queue / 移行前の main push の run を同じ規則で読む。一覧の外のファイルが 1 つでもあれば、その commit 自身の run だけを見る |
 | `cancelled`（PR の古い run が次の push に取り消された、または手動で取り消した）・`skipped`・`neutral` など | `fallback`（main への push の run は後の push で取り消さない。下記） |
 | 必須のジョブの欠け・重複・一部だけの成功、必須でないジョブの `cancelled`・`skipped`・`neutral`、run の総合の `success` だけ、jobs を読めない | `fallback` |
 | 別の commit・別の workflow・PR・手動の起動・別の枝の成功しか無い | `fallback` |

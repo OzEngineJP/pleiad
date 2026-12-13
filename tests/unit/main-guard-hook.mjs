@@ -13,9 +13,12 @@ export const title = 'main を動かさせないフック: origin に無いコ�
 
 export default async function (t) {
   const hookSrc = path.join(ROOT, '.githooks', 'reference-transaction');
+  const prePushSrc = path.join(ROOT, '.githooks', 'pre-push');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-main-guard-'));
   try {
-    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1' };
+    const globalConfig = path.join(tmp, 'global-config');
+    fs.writeFileSync(globalConfig, '');
+    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: globalConfig };
     for (const k of Object.keys(env)) if (/^(GIT_(DIR|WORK_TREE|INDEX_FILE)|PLEIAD_MAIN_UPDATE)$/.test(k)) delete env[k];
     const sh = (args, cwd, extra = {}) => { const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...env, ...extra }, windowsHide: true }); return { code: r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}`, stdout: String(r.stdout ?? '').trim() }; };
     const git = (cwd, ...args) => { const r = sh(args, cwd); if (r.code !== 0) throw new Error(`git ${args.join(' ')}: ${r.out}`); return r.stdout; };
@@ -27,6 +30,7 @@ export default async function (t) {
       fs.mkdirSync(hooks, { recursive: true });
       // 本物と同じ LF のまま写す（CRLF だと sh が読めない）
       fs.writeFileSync(path.join(hooks, 'reference-transaction'), fs.readFileSync(hookSrc, 'utf8').replace(/\r\n/g, '\n'), { mode: 0o755 });
+      fs.writeFileSync(path.join(hooks, 'pre-push'), fs.readFileSync(prePushSrc, 'utf8').replace(/\r\n/g, '\n'), { mode: 0o755 });
       git(dir, 'config', 'core.hooksPath', '.githooks');
     };
     const commit = (dir, file, text, extra = {}) => {
@@ -37,9 +41,12 @@ export default async function (t) {
     const head = (dir, ref = 'HEAD') => git(dir, 'rev-parse', ref);
 
     t.ok('フックは LF の POSIX sh で、実行できる印が付いている', (() => {
-      const text = fs.readFileSync(hookSrc, 'utf8');
-      const mode = git(ROOT, 'ls-files', '-s', '.githooks/reference-transaction').split(/\s+/)[0];
-      return text.startsWith('#!/bin/sh\n') && !text.includes('\r') && mode === '100755';
+      const checks = [['reference-transaction', hookSrc], ['pre-push', prePushSrc]];
+      return checks.every(([name, file]) => {
+        const text = fs.readFileSync(file, 'utf8');
+        const mode = git(ROOT, 'ls-files', '-s', `.githooks/${name}`).split(/\s+/)[0];
+        return text.startsWith('#!/bin/sh\n') && !text.includes('\r') && mode === '100755';
+      });
     })());
 
     // ---- origin のあるリポジトリ ----
@@ -106,6 +113,7 @@ export default async function (t) {
     {
       const wt = path.join(tmp, 'wt');
       git(work, 'worktree', 'add', '-q', '-b', 'feature', wt, 'main');
+      installHook(wt);
       const r = commit(wt, 'f.txt', 'f\n');
       const featureTip = head(wt);
       t.ok('worktree のブランチへの commit は通る（フックは worktree でも効く）', r.code === 0 && featureTip !== base, r.out);
@@ -113,10 +121,15 @@ export default async function (t) {
       t.ok('worktree でさらに commit しても通る', wtMain.code === 0);
       const tag = sh(['tag', 'v0.0.1', 'feature'], work);
       t.ok('タグを作るのは通る', tag.code === 0, tag.out);
-      const push = sh(['push', 'origin', 'HEAD:main'], wt);
-      t.ok('worktree のブランチから origin の main へ push できる（origin/main の追跡が進む）', push.code === 0 && git(work, 'rev-parse', 'refs/remotes/origin/main') === head(wt), push.out);
+      const blockedPush = sh(['push', 'origin', 'HEAD:main'], wt, { PLEIAD_MAIN_UPDATE: '0' });
+      t.ok('worktree のブランチから origin の main への直接 push は断る（origin/main は動かない）', blockedPush.code !== 0 && git(work, 'rev-parse', 'refs/remotes/origin/main') === base, blockedPush.out);
+      t.ok('pre-push の断る文は、PR を出して merge queue に入れる手順と、版上げだけの例外を説明する', blockedPush.out.includes('main への直接の push を断りました') && blockedPush.out.includes('PR') && blockedPush.out.includes('merge queue') && blockedPush.out.includes('git push origin <branch>') && blockedPush.out.includes('release-bump.mjs') && blockedPush.out.includes('PLEIAD_MAIN_UPDATE=1'), blockedPush.out);
+      const push = sh(['push', 'origin', 'HEAD:main'], wt, { PLEIAD_MAIN_UPDATE: '1' });
+      t.ok('PLEIAD_MAIN_UPDATE=1 を付けた release-bump 相当の push は通る（origin/main の追跡が進む）', push.code === 0 && git(work, 'rev-parse', 'refs/remotes/origin/main') === head(wt), push.out);
       const pull = sh(['pull', '--ff-only', '-q'], work);
       t.ok('そのあとの main の pull --ff-only は通り、main が origin/main に追いつく', pull.code === 0 && head(work) === head(wt), pull.out);
+      const topicPush = sh(['push', 'origin', 'feature'], wt);
+      t.ok('main 以外のブランチの push は pre-push が止めない', topicPush.code === 0, topicPush.out);
       sh(['worktree', 'remove', '--force', wt], work);
       git(work, 'branch', '-D', 'feature');
     }
