@@ -13,7 +13,7 @@
 - 始める前に `git status --short --branch` と `git worktree list` を見る。既存の未コミット変更・他のブランチと worktree には触れない（stash・破棄・上書きしない）。
 - 最新の `main` から作業ごとにブランチと worktree を作る: `git worktree add -b fix/<作業名> <メインの作業ディレクトリ>/temporary/worktrees/<作業名> main`。実装・試験・コミットは worktree の中で行い、依頼に要る変更だけを、対象を明示してステージする。
 - `node_modules` は worktree の中で `npm ci` する。ジャンクション・シンボリックリンクで本体や別の worktree の `node_modules` に張らない（リンクが 1 本でも残ったまま worktree を消すと、Windows の Git はリンク先の本体の中身まで消す）。electron-builder でパッケージを作るときも同じ。
-- 検証が通ったらコミットする。手元の `main` は **origin/main に追いつかせるだけ**で、`main` へ直接 commit・merge・reset しない（`.githooks/reference-transaction` が断る）。取り込みは worktree のブランチから `git push origin HEAD:main` で出し、そのあと `main` で `git pull --ff-only`。直前に `origin/main` が進んでいれば worktree に取り込んで検証し直す。意図の分からない競合はユーザーに聞く。push はユーザーに頼まれたときだけ。リリースは `node scripts/release-bump.mjs <版> [--from <ブランチ>]`（`docs/desktop-releases.md`）。断られたら、決まりを回避する `PLEIAD_MAIN_UPDATE=1` を付けず、この手順に直す。
+- 検証が通ったらコミットする。手元の `main` は **origin/main に追いつかせるだけ**で、`main` へ直接 commit・merge・reset しない（`.githooks/reference-transaction` が断る）。取り込みは worktree のブランチを push して PR を出し、PR の速い検査が通ったら merge queue に入れる。入った後の完了確認は `node scripts/pr-wait.mjs <番号>`（main に入るか、queue から外れた理由が分かるまで待つ）で行い、そのあと `main` で `git pull --ff-only`。merge queue が有効になるまでの移行期間も直接 `HEAD:main` へは push せず、PR を使う。直前に `origin/main` が進んでいれば worktree に取り込んで検証し直す。意図の分からない競合はユーザーに聞く。push はユーザーに頼まれたときだけ。リリースは `node scripts/release-bump.mjs <版> [--from <ブランチ>]`（`docs/desktop-releases.md`）。断られたら、決まりを回避する `PLEIAD_MAIN_UPDATE=1` を付けず、この手順に直す。
 - 終わったら worktree とブランチを消す（ブランチは `git branch -d`。強制しない）。worktree を消すときは、Pleiad が作ったもの（`ply-…`）は Pleiad の worktree の片付け（`worktrees.discard`）を、それ以外は `node scripts/worktree-remove.mjs <worktree> [--force]`（中のリンクを全部外し、残れば消さずに止まる）を使う。素の `git worktree remove`・`Remove-Item -Recurse`・`rm -rf` で worktree を消さない。報告は、変更・検証結果・コミット・main への反映・サーバーの状態と、残った手順とその理由。
 
 ## 構成
@@ -53,8 +53,8 @@ core/（サーバー。backends/ はエージェント 1 種類 1 ファイル�
 ## 決定台帳と分野の仕様
 
 - 人の判断が要る決定だけを `docs/decisions/` に 1 ファイル 1 件で書き、前置きの `enforced_by.reason` に機械で守れない理由を示す。機械で守れる決まりは試験や lint に置く。覆った決定は削除する。
-- 現在の仕様は分野ごとに `docs/specs/<分野>.md` 1 本に書く。分野は `docs/decision-areas.json` を参照する。`docs/decision-limits.json` の決定件数と仕様の UTF-8 バイト数は上限で、以下なら通り、超えたときだけ検査が落ちる（減っても下げ直さない）。上げるときは検査が示す値に置き換える。
-- `npm run lint:decisions` で文書を検査する。コミットの末尾には検査が示す `Decision` を変更ごとに書き、`Why: <理由>` を添える。Git フックはステージ済みの文書を先に、コミットメッセージをその後に検査する（`npm ci` / `npm install` が `core.hooksPath` を `.githooks` に設定する）。廃止した旧記録（番号付きの参照・旧置き場への追加・その呼び名）は、どのファイルに入っても同じ検査が落とす。取り込みは個々のコミットを残し、squash は使わない。
+- 現在の仕様は分野ごとに `docs/specs/<分野>.md` 1 本に書く。分野は `docs/decision-areas.json` を参照する。仕様には今の動作だけを書き、足す前に古い記述・重複・今の動作でなくなった記述を消す。
+- `npm run lint:decisions` で文書を検査する。コミットの末尾には検査が示す `Decision` を変更ごとに書き、`Why: <理由>` を添える。仕様・決定を変えるコミットでは、フックが意図と分野ごとの大きさの増減を表示する。Git フックはステージ済みの文書を先に、コミットメッセージをその後に検査する（`npm ci` / `npm install` が `core.hooksPath` を `.githooks` に設定する）。廃止した旧記録（番号付きの参照・旧置き場への追加・その呼び名）は、どのファイルに入っても同じ検査が落とす。取り込みは個々のコミットを残し、squash は使わない。
 
 ## サーバーの起動と確認
 

@@ -321,7 +321,7 @@ export function createRegistry({ ops = [], settings = [] } = {}) {
     if (op.hostScreenOnly && !(principal.by === 'human' && principal.local === true)) return failure('HOST_SCREEN_ONLY');
 
     // 旧画面の要求は、新しい必須項目の検証より先に更新を案内する。
-    if (id.startsWith('call.') && op.input.shape.version && args?.version !== 2) return failure('CALL_UPDATE_REQUIRED');
+    if (id.startsWith('call.') && op.input.shape.version && !op.input.shape.version.safeParse(args?.version).success) return failure('CALL_UPDATE_REQUIRED');
     const parsed = op.input.safeParse(args ?? {});
     if (!parsed.success) {
       const issues = issuesOf(parsed.error);

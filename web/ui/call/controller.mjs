@@ -1,6 +1,6 @@
 // メイン画面だけが席、機器、再生を持つ。表示窓には View だけを渡す。
 import {
-  Action, CALL_ERRORS, CallEvent, VoiceHello, parseCallInput, parseCallOutput,
+  Action, CALL_ERRORS, CALL_VERSION as version, CallEvent, VoiceHello, parseCallInput, parseCallOutput,
 } from '../../../core/call/contract.mjs';
 import { createCallEngine } from '../../call/engine.mjs';
 import { createLink as createVoiceLink } from '../../voice/link.mjs';
@@ -8,7 +8,6 @@ import { startCallUplink } from '../../call/voice-uplink.mjs';
 import { shellAllowsCallCamera } from '../../remote-shell.mjs';
 import { t } from '../../i18n.mjs';
 
-const version = 2;
 const fail = code => { throw Object.assign(new Error(code), { code }); };
 const route = ({ room, guestRef }) => room ? { room } : { guestRef };
 const address = target => ({
