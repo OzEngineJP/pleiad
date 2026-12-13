@@ -47,4 +47,7 @@ const code = await main({
   },
 });
 await testEnv.cleanupTestData();
+// パイプへの書き込みは非同期。--list --json などの末尾を切らないよう、先に書いた分の完了を待つ。
+await Promise.all([process.stdout, process.stderr].map((stream) =>
+  new Promise((resolve) => stream.write("", resolve))));
 process.exit(code);
