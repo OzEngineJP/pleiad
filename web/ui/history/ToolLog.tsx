@@ -100,7 +100,7 @@ export function ToolResultReason({ text, stopped, unverified }: { text: string; 
     {text}{unverified && <>{' '}<Button className="tc-unv-open" onClick={event => {
       event.stopPropagation();
       document.dispatchEvent(new CustomEvent('pleiad-open-settings', { detail: { page: 'browser' } }));
-    }}>{t('timeline.computer.unverified.open')}</Button></>}
+    }}>{t('timeline.computer.unverified.open', { page: t('settings.nav.operationAccess') })}</Button></>}
   </span>;
 }
 

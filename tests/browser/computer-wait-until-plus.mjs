@@ -89,6 +89,7 @@ try {
 
   // ---- 設定 › 操作の権限: 3 行のラジオ
   await openPage('browser');
+  const operationAccess = (await page.locator('#browserTab').innerText()).trim();
   await page.waitForSelector('#browserPanel [role=radiogroup]');
   const group = page.locator('#browserPanel [role=radiogroup]').first();
   const names = async () => (await group.locator('[role=radio] .rm-nm').allInnerTexts());
@@ -167,12 +168,15 @@ try {
   ok('未確認の行は 3 つ（使わない（no_key）には付けない）', (await page.locator('#thread .tc-unverified').count()) === 3, String(await page.locator('#thread .tc-unverified').count()));
   ok('右端に「未確認」', (await page.locator('#thread .tc-unv').first().innerText()) === '未確認');
   ok('理由と設定へのリンク', (await page.locator('#thread .tc-unv-line').first().innerText()).includes('今月の Pleiad Plus の上限に達しているため'));
-  await page.locator('#thread .tc-unv-open').first().scrollIntoViewIfNeeded();
+  const openSettings = page.locator('#thread .tc-unv-open').first();
+  const label = await openSettings.innerText();
+  ok('「未確認」のリンクに設定の列と同じページ名がある', operationAccess.length > 0 && label.includes(operationAccess), label);
+  await openSettings.scrollIntoViewIfNeeded();
   await shots('thread-unverified', '#thread');
   // リンクで設定 › 操作の権限 が開く
   // 案内の窓の gate（fake のエージェントしか無い）が会話を inert にしているので、実際の押下は dispatchEvent で届ける
   await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
-  await page.locator('#thread .tc-unv-open').first().dispatchEvent('click');
+  await openSettings.dispatchEvent('click');
   await group.waitFor();
   ok('「未確認」のリンクで操作の権限のキー選択が開く', true);
 } catch (e) {
