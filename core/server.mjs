@@ -182,7 +182,7 @@ import { CODEX_LABEL_KIND, hasHeldCodexThread, stopHeldAppServer } from './backe
 import { preserveHeldProcessesForRestart as preserveClaudeProcessesForRestart, cliVersion } from './backends/claude-held.mjs';
 import { stopHeldOpencode, sweepOpencodeEnvFiles } from './backends/opencode-held.mjs';
 import { stopHeldAgy, sweepIdleAtStart } from './backends/antigravity.mjs';
-import { summaryResetAt } from './notetaker/summary.mjs';
+import { summaryModels, summaryResetAt } from './notetaker/summary.mjs';
 import { cloudVoiceReady } from './voice/cloud-models.mjs';
 import { createVoiceHost, VOICE_PATH } from './voice/host.mjs';
 import { voicesReferenceCheckOf } from './voice/notes-voices.mjs';
@@ -2568,7 +2568,7 @@ const managedDefaultCandidates = PLUS_FALLBACK_MODEL_IDS.map(model => `pleiad-ag
 function managedRoutingSettings(settings) {
   if (!managedBackendIds) return settings;
   return { ...settings, tiers: Object.fromEntries(Object.entries(settings.tiers).map(([tier, candidates]) => {
-    const allowed = candidates.filter(candidate => backendAllowed(parseCandidate(candidate)?.backend));
+    const allowed = candidates.filter(candidate => backendAllowed(parseCandidate(candidate, { allowDefault: true })?.backend));
     // 管理下のクラウドで選べるのは Pleiad Agent だけ。既定の段（他社の候補）が全部落ちたときは、
     // Plus のモデルを低い段から順に試せるようにしておく（強さは段の既定が付ける）
     return [tier, allowed.length ? allowed : managedDefaultCandidates];
@@ -2788,14 +2788,14 @@ async function keyChoiceInfo(use) {
   return { via, hasKey: await apiKeys.hasUse(use).catch(() => false), keyRef: via === 'key' ? ref : null, plus: await plusKeyInfo() };
 }
 /** 設定 › 委譲（段 B の画面）が読む今の状態。キーは hasKey だけ */
-function routingBackend(target, { allowDefault = false } = {}) {
+function routingBackend(target) {
   const backend = automaticDelegationBackend(target.backend);
   if (!backend || (target.endpoint && !endpointCapable(backend))) return null;
-  return (allowDefault && target.model == null) || isModelId(target.model) ? backend : null;
+  return target.model == null || target.model === '' || isModelId(target.model) ? backend : null;
 }
 
-async function confirmRoutingTarget(target, cwd, { allowDefault = false } = {}) {
-  const raw = routingBackend(target, { allowDefault });
+async function confirmRoutingTarget(target, cwd, { usePreferences = false } = {}) {
+  const raw = routingBackend(target);
   if (!raw) return null;
   const endpoint = target.endpoint ?? '';
   const account = endpoint ? '' : target.account ?? '';
@@ -2804,7 +2804,7 @@ async function confirmRoutingTarget(target, cwd, { allowDefault = false } = {}) 
   const credentials = account ? await accountResolve(raw, account) : null;
   if (account && !credentials) return null;
   const backend = endpoint ? raw : await backendForAccount(raw, credentials);
-  const model = allowDefault ? await resolveModel(null, target.model ?? undefined, backend, cwd, endpoint) : target.model;
+  const model = usePreferences ? await resolveModel(null, target.model ?? undefined, backend, cwd, endpoint) : target.model ?? '';
   if (target.model && !model) return null;
   return { backend, model, account, endpoint };
 }
@@ -2874,7 +2874,7 @@ async function pickBotCandidate(settings, { rejected, blocked, endpointStates, u
     const { target, tier } = routing;
     const candidate = targetCandidate(target);
     try {
-      const confirmed = await confirmRoutingTarget(target, cwd, { allowDefault: true });
+      const confirmed = await confirmRoutingTarget(target, cwd, { usePreferences: true });
       if (!confirmed) throw new Error('Candidate unavailable');
       const { backend, model, account, endpoint } = confirmed;
       const state = checkCandidate(candidateId(backend.id, model || null, account, endpoint),
@@ -2999,7 +2999,8 @@ async function resolveSummaryTarget(target) {
   const automatic = target.light || (target.candidate && !target.model && !endpoint);
   const light = automatic ? await scoped.summaryDefaults?.(models) : null;
   const defaultModel = endpoint?.roles?.main || models['']?.resolvesTo || Object.keys(models)[0] || '';
-  const model = light?.model ?? (target.model || defaultModel);
+  const selection = summaryModels(light, target.model || defaultModel);
+  const model = selection.slotModel;
   if (target.model && !await validModel(scoped, target.model, cwd, target.endpoint)) return null;
   const effort = light?.effort ?? (automatic ? undefined : await resolveEffort(null, target.effort, scoped, model, cwd, await endpointRow(target.endpoint)));
   const display = model || defaultModel;
@@ -3012,7 +3013,8 @@ async function resolveSummaryTarget(target) {
     if (state.reason === 'unavailable') return null;
     if (state.reason === 'quota_high') return { backend, accountId, model, held: { until: summaryResetAt(candidate, usage) } };
   }
-  return { backend, accountId, endpoint, model, modelLabel, effort, cwd, locale: currentLocale() };
+  return { backend, accountId, endpoint, ...selection,
+    modelLabel, effort, cwd, locale: currentLocale() };
 }
 
 async function delegationRoutingState(bot = null) {
@@ -3042,7 +3044,7 @@ async function delegationRoutingState(bot = null) {
       return { ...c, effort: row ? await effortCapability(raw, c.model, process.cwd(), row) : { levels: [], fixed: null } };
     }
     const backend = raw ? sharedBackend(raw, c.account ?? '') : null;
-    return backend ? { ...c, effort: await effortCapability(backend, c.model, process.cwd()) } : c;
+    return backend ? { ...c, effort: await effortCapability(backend, c.model ?? '', process.cwd()) } : c;
   }));
   const prefs = await store.getPrefs();
   const conversationEfforts = Object.fromEntries(listBackends().map(b => [b.id, prefs.backends?.[b.id]?.effort ?? '']));
@@ -3111,13 +3113,13 @@ async function retryAgentTask({ taskId, candidate, account, stop, approved } = {
   if (!original) throw new Error(t('delegation.taskNotFound'));
   // ホストに任せたタスクは、手元でやり直さない（作業場所はホストのパスで、子はホストにある）
   if (original.host) throw new Error(t('delegation.retryRemote'));
-  let parsed = parseCandidate(candidate);
+  let parsed = parseCandidate(candidate, { allowDefault: true });
   if (!parsed) throw new Error(t('routing.retry.badCandidate'));
   assertBackendAllowed(parsed.backend);
   // 候補はアカウントまで含む。account を別に書いた呼び出し（前の版の画面）は候補に畳む
   if (parsed.account == null && typeof account === 'string' && account) {
     candidate = candidateId(parsed.backend, parsed.model, account);
-    parsed = parseCandidate(candidate);
+    parsed = parseCandidate(candidate, { allowDefault: true });
     if (!parsed) throw new Error(t('routing.retry.badCandidate'));
   }
   const from = original.routing?.target ?? { backend: original.backend, model: original.model, account: null };
@@ -3126,7 +3128,7 @@ async function retryAgentTask({ taskId, candidate, account, stop, approved } = {
   const settings = await routingSettingsFor(original.worktree?.origin ?? original.cwd);
   const endpoints = parsed.endpoint ? await routingEndpoints([parsed.endpoint], settings) : [];
   const check = checkCandidate(candidate, { usage: routingUsage.snapshot(), settings, now: Date.now(), blocked: slotBlocked, endpoints });
-  if (parsed.backend === from.backend && parsed.model === from.model && (check.account ?? null) === (from.account ?? null) && (check.endpoint ?? null) === (from.endpoint ?? null))
+  if (parsed.backend === from.backend && (parsed.model ?? '') === (from.model ?? '') && (check.account ?? null) === (from.account ?? null) && (check.endpoint ?? null) === (from.endpoint ?? null))
     throw new Error(t('routing.retry.same'));
   const child = getBackend(parsed.backend);
   if (!check.ok || !child || (parsed.endpoint && !endpointCapable(child))) throw new Error(t('routing.retry.unusable', { candidate, reason: check.ok ? 'unavailable' : check.reason }));
@@ -6262,7 +6264,7 @@ async function applyRoutingSettings(patch, where, { actor, version } = {}) {
         check: (changes) => {
           if (!managedBackendIds) return;
           for (const candidates of Object.values(changes.tiers ?? {})) {
-            for (const candidate of candidates) assertBackendAllowed(parseCandidate(candidate)?.backend);
+            for (const candidate of candidates) assertBackendAllowed(parseCandidate(candidate, { allowDefault: true })?.backend);
           }
         },
         manage: managedBackendIds ? managedRoutingSettings : undefined,
@@ -6302,8 +6304,8 @@ async function useRoutingSettings(settings) {
   const oldCandidates = new Set(levelOrder(previous).flatMap(level => previous.tiers[level] ?? []));
   const missingCandidate = levelOrder(settings).flatMap(level => settings.tiers[level] ?? []).some(candidate => {
     if (oldCandidates.has(candidate)) return false;
-    const parsed = parseCandidate(candidate);
-    return !parsed || !Object.hasOwn(known[parsed.backend]?.models ?? {}, parsed.model);
+    const parsed = parseCandidate(candidate, { allowDefault: true });
+    return !parsed || !Object.hasOwn(known[parsed.backend]?.models ?? {}, parsed.model ?? '');
   });
   routingSettingsCache = settings;
   modelRejects.reset();
@@ -6329,7 +6331,7 @@ async function dropScopedCandidates(id, field) {
   const tiers = routingSettingsCache.tiers;
   const changed = Object.fromEntries(levelOrder(routingSettingsCache).flatMap(tier => {
     const list = tiers[tier] ?? [];
-    const kept = list.filter(c => parseCandidate(c)?.[field] !== id);
+    const kept = list.filter(c => parseCandidate(c, { allowDefault: true })?.[field] !== id);
     return kept.length === list.length ? [] : [[tier, kept]];
   }));
   if (!Object.keys(changed).length) return;
@@ -9522,7 +9524,7 @@ function validateManagedOpInput(id, input) {
   if (id === 'settings.set' && input.key === 'backend') assertOpBackendAllowed(input.value);
   if (id === 'settings.set' && input.key === 'delegationRouting') {
     for (const candidates of Object.values(input.value?.tiers ?? {})) {
-      if (Array.isArray(candidates)) for (const candidate of candidates) assertOpBackendAllowed(parseCandidate(candidate)?.backend);
+      if (Array.isArray(candidates)) for (const candidate of candidates) assertOpBackendAllowed(parseCandidate(candidate, { allowDefault: true })?.backend);
     }
   }
   if (id === 'bots.update') assertOpBackendAllowed(input.pulse?.backend);
@@ -11404,7 +11406,7 @@ agentTasks = await createAgentTasks({
     }
     const modelWarning = !auto && typeof args.model === 'string' && args.model ? await fixedModelWarning(backend, model, cwd, endpoint, lng) : null;
     // 選んだモデルを使えなくなっていたら、黙って既定に落とさず断る
-    if (auto && model !== args.model) throw new Error(agentT(lng, 'routing.modelUnavailable', { model: args.model, backend: backend.id }));
+    if (auto && model !== (args.model ?? '')) throw new Error(agentT(lng, 'routing.modelUnavailable', { model: args.model, backend: backend.id }));
     // 自動の振り分け・人が選び直した委譲の子の強さは、上書き → 段の既定 → そのモデルに合わせる。
     // 振り分けでは断らず、モデルが持たない強さは合わせて記録に残す。固定の委譲は依頼元が書いた値のまま（検証する）
     const routedSettings = auto ? await routingSettingsFor(cwd) : null;
@@ -11495,7 +11497,7 @@ agentTasks = await createAgentTasks({
     const excluded = continuing ? failed.triedLimits.map(target => ({ target, reason: target?.auth ? 'login_expired' : 'recently_limited' }))
       : [...(prev.attempts ?? []), { target: prev.target, reason: failed?.modelRejected ? 'model_rejected' : null }];
     for (const a of excluded)
-      if (a?.target?.backend && a.target.model) rejected[targetCandidate(a.target)] = a.reason ?? 'rejected_before_work';
+      if (a?.target?.backend) rejected[targetCandidate(a.target)] = a.reason ?? 'rejected_before_work';
     // CLI/API がモデルを断った（最初のターン）: その枠をしばらく振り分けから外し、続く委譲も選ばない
     if (failed?.modelRejected && prev.target?.backend && prev.target.model)
       modelRejects.record({ backend: prev.target.backend, model: prev.target.model,
@@ -11540,7 +11542,7 @@ agentTasks = await createAgentTasks({
       }
       rejected[targetCandidate(next.target)] = getBackend(next.target.backend) ? 'model_unknown' : 'unavailable';
     }
-    const nextCandidate = candidateId(backend.id, model, account || null, endpoint || null);
+    const nextCandidate = targetCandidate(next.target);
     const { decided, effort } = await routedEffort({ settings, tier: next.tier ?? null,
       candidate: nextCandidate, backend, model, cwd, endpoint });
     // 次の候補に選んである自動圧縮の線（コンテキスト）。選んでいなければ null（前の候補の線を持ち越さない）

@@ -17,6 +17,7 @@ export const name = 'server-auto-pick';
 export const title = '会話の自動選択（autoPick）: 入れる・切って元に戻す・上限で次の候補へ・承認モードは選ばない・新しい会話';
 
 const FLASH = 'antigravity:gemini-3.8-flash-high';
+const PRO = 'antigravity:gemini-3.8-pro-high';
 
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-autopick-'));
@@ -35,14 +36,15 @@ export default async function (t) {
     }
   };
   try {
+    // 自動選択を切るまで Antigravity にとどめ、切ったときに fake へ戻る経路を確かめる。
+    // ほかのレベルの既定候補に頼らず、使用量を待つ前に両方の候補を登録する。
+    await c.cmd('setDelegationRouting', { settings: { table: { implement: ['t1', 't1', 't1'] }, tiers: { t1: [FLASH, PRO, 'fake:fast'] } } });
     let state;
     for (let i = 0; i < 200; i++) {
       state = await c.cmd('delegationRouting');
-      if (state.candidates.find(x => x.candidate === FLASH)?.usable) break;
+      if ([FLASH, PRO].every(id => state.candidates.find(x => x.candidate === id)?.usable)) break;
       await sleep(100);
     }
-    // implement の行は難しさによらず t1 を使い、t1 は agy の flash → fake:fast の順にする
-    await c.cmd('setDelegationRouting', { settings: { table: { implement: ['t1', 't1', 't1'] }, tiers: { t1: [FLASH, 'fake:fast'] } } });
 
     // ---- 入れる: 手で選んでいた値を控え、次のターンから委譲の設定の順で選ぶ。承認モードは選ばない
     const sid = (await c.cmd('newSession', { backend: 'fake', cwd: ROOT, mode: 'default' })).sessionId;
@@ -77,8 +79,7 @@ export default async function (t) {
     await send(sid, 'limit-no-reply');
     await send(sid, 'echo:3');
     const switched = await row(sid);
-    // 偽の agy は Claude 系の枠も持つので、次の候補はそちらになりうる。大事なのは、止まった flash を飛ばして同じ設定の次の候補へ替わること
-    t.ok('上限で止まった候補は飛ばし、次の候補へ替える', switched?.autoPick?.result?.candidate && switched.autoPick.result.candidate !== FLASH
+    t.ok('上限で止まった Flash を飛ばし、次の候補の Pro へ替える', switched?.autoPick?.result?.candidate === PRO
       && `${switched.backend}:${switched.model}` === switched.autoPick.result.candidate,
       JSON.stringify({ backend: switched?.backend, model: switched?.model, result: switched?.autoPick?.result }));
     t.ok('同じ agent の別の候補へ替わっても承認モードは変わらない', switched?.mode === autoRow?.mode, JSON.stringify({ was: autoRow?.mode, now: switched?.mode, backend: switched?.backend }));

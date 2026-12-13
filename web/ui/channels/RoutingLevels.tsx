@@ -44,6 +44,8 @@ export type RoutingLevelsProps = {
   refreshUsage?: () => Promise<void>;
   workingDirectory?: () => string;
   allowDefault?: boolean;
+  /** 候補ごとの自動圧縮の既定の種類。省略時は allowDefault（bot の候補では既定のモデルを許す）から決める */
+  contextKind?: 'bot' | 'delegation';
   minCandidates?: number;
   portalContainer?: HTMLElement | null;
   modelsRevision?: number;
@@ -217,6 +219,7 @@ type PickerProps = {
   loadEfforts: (args: Loose) => Promise<Loose>;
   workingDirectory: () => string;
   allowDefault: boolean;
+  contextKind: 'bot' | 'delegation';
   portalContainer?: HTMLElement | null;
   saveCandidate: (tier: string, before: string | null, id: string, effort: string | undefined, adding: boolean, position: number, context?: number) => void;
   selectEffort: (tier: string, candidate: string, value: string | undefined) => void;
@@ -229,7 +232,7 @@ type PickerView = 'top' | 'agent' | 'conn' | 'model';
 
 function CandidatePickerPopover({
   tier, candidate: initialCandidate, position, opener, data, labelOf, modelsOf, modelName, agents, agentOf, reloadAgents, store, openConns,
-  loadEfforts, workingDirectory, allowDefault, portalContainer, saveCandidate, selectEffort, selectContext, onCandidateChanged, onClose,
+  loadEfforts, workingDirectory, allowDefault, contextKind, portalContainer, saveCandidate, selectEffort, selectContext, onCandidateChanged, onClose,
 }: PickerProps) {
   const adding = initialCandidate === null;
   const [currentCandidate, setCurrentCandidate] = useState<string>(initialCandidate ?? '');
@@ -510,7 +513,6 @@ function CandidatePickerPopover({
   const effortAt = stops.indexOf(stopCurrent);
 
   /** 候補ごとの自動圧縮の線。bot の既定は 200k、委譲は「自動」（選んだ候補だけが入る） */
-  const contextKind = allowDefault ? 'bot' : 'delegation';
   const savedContext = (data.settings.contexts?.[tier]?.[id] ?? null) as number | null;
   const agent = agentOf(backend);
   const context: Loose = contextTarget({ kind: contextKind, key: `${contextKind}:${tier}:${adding ? 'new' : id}`,
@@ -761,7 +763,7 @@ export function RoutingLevels({
   data, save, showMenu, labelOf, modelsOf, modelName,
   agents = () => [], agentOf = () => null, reloadAgents = async () => {}, openConns = null, openAccount = () => {}, recheckEndpoint: checkEndpoint,
   loadEfforts, announceOrder = () => {}, refreshUsage = async () => {}, workingDirectory = () => '',
-  allowDefault = false, minCandidates = 0, portalContainer, levelReset,
+  allowDefault = false, contextKind = allowDefault ? 'bot' : 'delegation', minCandidates = 0, portalContainer, levelReset,
 }: RoutingLevelsProps) {
   const levels = (data?.settings?.levels ?? []) as { id: string; name?: string }[];
   const kinds = (data?.settings?.kinds ?? []) as { id: string; name?: string }[];
@@ -1246,6 +1248,7 @@ export function RoutingLevels({
       loadEfforts={loadEfforts}
       workingDirectory={workingDirectory}
       allowDefault={allowDefault}
+      contextKind={contextKind}
       portalContainer={portalContainer}
       saveCandidate={saveCandidate}
       selectEffort={selectCandidateEffort}

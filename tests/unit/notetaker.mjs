@@ -2,7 +2,7 @@
 import { addPost, addRow, applySpeakers, clearedRecording, clock, defaultSpeaker, emptyTranscript, isNotetakerAttrs, notetakerText,
   removePost, renameSpeaker, selfKey, setSelf, speakerLabel, speakerName } from '../../core/notetaker/record.mjs';
 import { limitError } from '../../core/backends/limit-error.mjs';
-import { createSummary, parseSummary, summaryRequest } from '../../core/notetaker/summary.mjs';
+import { createSummary, parseSummary, summaryModels, summaryRequest } from '../../core/notetaker/summary.mjs';
 import { INTERNAL_TIMEOUT_MS } from '../../core/internal-call.mjs';
 import { createPageDocument, insertBlock, setBlockAttributes } from '../../core/workspace-data/document.mjs';
 import { applyPlan, clusterVoices, planSpeakers, unit } from '../../core/notetaker/diarize.mjs';
@@ -149,6 +149,18 @@ export default async function (t) {
       && calls[0].model === 'large' && calls[0].effort === 'high' && result.agent === 'two' && result.model === 'small');
     t.ok('切り替えた理由・解除時刻と、囲みの中の根拠を保存できる', result.fallback.agent === 'one' && result.fallback.until === until
       && result.sections[0].items[0].cites[0] === 'line' && isNotetakerAttrs({ summary: result }));
+    let passed;
+    const automatic = await createSummary({
+      ...host,
+      candidates: async () => ({ first: [{ backend: 'codex', light: true }] }),
+      resolve: async () => ({ backend: { id: 'codex', label: 'Codex' }, ...summaryModels({ effort: 'low' }, 'resolved-id'), modelLabel: 'Default', effort: 'low' }),
+      botSlots: { ...host.botSlots, passed: slot => { passed = slot; } },
+      internalCall: async args => {
+        t.ok('自動要約は表示・使用枠の ID を指定せず low で実行する', args.model === undefined && args.effort === 'low');
+        return { text: reply };
+      },
+    }, input);
+    t.ok('自動要約の使用枠と表示には解決したモデルを使う', passed?.model === 'resolved-id' && automatic.model === 'Default');
     host.botSlots.held = slot => ({ until: slot.backend === 'one' ? until + 1000 : until });
     const held = await createSummary(host, input, { choice }).catch(e => e);
     t.ok('全候補が上限なら呼び出さず、一番早い解除時刻を返す', held.code === 'limited' && held.until === until && calls.length === 2);
