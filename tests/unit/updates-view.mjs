@@ -237,6 +237,20 @@ export default async function (t) {
     push({ ...base, phase: 'current', serverSwitch: null });
     t.ok('Switch pending: once the server has switched, the wait and its list go away',
       row.textContent.includes(current) && !host.querySelector('#updateBlockers'));
+    // 更新の確認が通信エラーで失敗しても、切り替えの待ち（理由・止めている会話・今すぐ切り替える口）は消えない
+    push({ ...base, phase: 'current', serverSwitch: waiting });
+    refuse = new Error('通信できませんでした');
+    await source.action('check');
+    await settle();
+    const switchAgain = [...host.querySelectorAll('.t-acts button')].find(button => button.textContent === switchLabel);
+    t.ok('Switch pending: a failed update check still shows the error and keeps the switch wait (reason, conversations, Switch now)',
+      row.textContent.includes('通信できませんでした') && host.querySelector('.t-note').textContent.includes(waiting.reason)
+      && host.querySelectorAll('#updateBlockers .t-blocker').length === 1 && Boolean(switchAgain) && !switchAgain.disabled
+      && (click(switchAgain), calls.at(-1)?.[0] === 'switch'));
+    refuse = null;
+    await source.action('status');
+    await settle();
+    push({ ...base, phase: 'current', serverSwitch: null });
   } finally {
     flushSync(() => root.unmount());
     source.dispose();

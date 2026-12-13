@@ -126,6 +126,41 @@ export default async function (t) {
     t.ok('canRetry が true になったらやり直して切り替える', result.state === 'done' && calls.filter(c => c === 'lock').length === 2);
   }
   {
+    // やり直しのロックの応答を待つ間に終了確認などが始まった（canRetry が false に変わった）ら、通っても旧サーバーを止めずロックを返す
+    let allowed = true;
+    const { control, calls, waits, elapse, effects } = machine({ locks: [{ ok: false, reason: '承認を待つ会話があります', sessions: [{ sessionId: 's1', title: 'a' }] }, { ok: true }], canRetry: () => allowed });
+    const run = control.run();
+    await until(() => waits.length === 1);
+    let answer = null;
+    const first = effects.lock;
+    effects.lock = () => { calls.push('lock'); return new Promise(resolve => { answer = resolve; }); };
+    elapse();
+    await until(() => answer);
+    t.ok('やり直しのロックの応答待ちの間は locking（attempts > 0）で、retry() は受け付ける（断らない）',
+      control.snapshot().state === 'locking' && control.snapshot().attempts === 1 && control.retry() === true);
+    allowed = false;
+    answer({ ok: true });
+    await until(() => waits.length === 2);
+    t.ok('応答の前に canRetry が false になったら、unlock して stopOld に進まず、waiting に戻って次の間隔を待つ',
+      control.snapshot().state === 'waiting' && control.snapshot().attempts === 2 && calls.includes('unlock') && !calls.includes('stopOld'), calls.join(' '));
+    t.ok('そのときの理由と止めている会話は前の回の断りを引き継ぎ、画面に出る文に固定の英文を足さない',
+      control.snapshot().error === '承認を待つ会話があります' && control.snapshot().blockers[0]?.sessionId === 's1', JSON.stringify(control.snapshot()));
+    effects.lock = first;
+    allowed = true;
+    elapse();
+    const result = await run;
+    t.ok('canRetry が戻れば次の間隔で取り直して切り替える（ロックは 1 つずつ返している）',
+      result.state === 'done' && calls.filter(c => c === 'unlock').length === 1, calls.join(' '));
+  }
+  {
+    // 最初のロック（attempts = 0）の最中の retry() は、やり直しではないので今までどおり受け付けない
+    const { control, effects } = machine();
+    effects.lock = () => new Promise(() => {});
+    control.run();
+    await until(() => control.snapshot().state === 'locking');
+    t.ok('最初のロックの最中（attempts = 0）の retry() は false', control.snapshot().attempts === 0 && control.retry() === false);
+  }
+  {
     // main が終わる（cancel）と、待っているやり直しは止まり、ロックも取らない
     const { control, calls } = machine({ lock: { ok: false, reason: 'busy' } });
     const run = control.run();

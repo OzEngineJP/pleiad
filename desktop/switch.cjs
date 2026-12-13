@@ -130,8 +130,15 @@ function createSwitch({ server, target, effects, log = () => {}, now = () => Dat
     for (;;) {
       if (cancelled) return false;
       emit({ state: 'locking' });
-      const lock = await effects.lock().catch(error => ({ ok: false, reason: errorText(error) }));
+      let lock = await effects.lock().catch(error => ({ ok: false, reason: errorText(error) }));
       if (cancelled) { if (lock?.ok) effects.unlock(); return false; }
+      // やり直し（attempts > 0）のロックの応答を待つ間に、利用者の更新・再起動・main の終了確認が始まっていたら、
+      // ロックを返して待ちに戻る（応答が通っても、その人の答えを待たずに旧サーバーを止めない）
+      if (lock?.ok && snap.attempts > 0 && effects.canRetry && !effects.canRetry()) {
+        effects.unlock();
+        // 理由は前の回の断りを引き継ぐ（画面に出る文に、ここで固定の文を足さない）
+        lock = { ok: false, reason: snap.error, sessions: snap.blockers };
+      }
       if (lock?.ok) {
         emit({ error: null, blockers: [], attempts: 0, nextRetryAt: null });
         return true;
@@ -140,7 +147,7 @@ function createSwitch({ server, target, effects, log = () => {}, now = () => Dat
       // 理由は state の行（desktop/main.cjs の logStates）で毎回 updater.log に残る
       const attempts = snap.attempts + 1;
       const wait = retryDelays[Math.min(attempts - 1, retryDelays.length - 1)];
-      emit({ state: 'waiting', error: lock?.reason ?? 'update lock is unavailable', blockers: Array.isArray(lock?.sessions) ? lock.sessions : [], attempts, nextRetryAt: now() + wait });
+      emit({ state: 'waiting', error: lock?.reason ?? null, blockers: Array.isArray(lock?.sessions) ? lock.sessions : [], attempts, nextRetryAt: now() + wait });
       await waitToRetry(wait);
       // 利用者の更新・再起動・main の終了が走っている間は、重ならないように次の間隔まで待つ
       while (!cancelled && effects.canRetry && !effects.canRetry()) {
@@ -259,6 +266,8 @@ function createSwitch({ server, target, effects, log = () => {}, now = () => Dat
     retry() {
       if (snap.state === 'waiting' && nudge) { nudge(); return true; }
       if (snap.state === 'held' && release) { release(); return true; }
+      // やり直しのロックを今頼んでいる最中: 「今すぐ」はもう始まっているので、断らず受け付けたことにする
+      if (snap.state === 'locking' && snap.attempts > 0) return true;
       const again = (snap.state === 'done' && snap.previous) || (snap.state === 'failed' && snap.retryable);
       if (!again) return false;
       emit({ state: 'idle', previous: false, error: null, reason: null, at: null, blockers: [], attempts: 0, nextRetryAt: null, retryable: false });
