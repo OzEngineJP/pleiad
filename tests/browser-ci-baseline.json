@@ -1,6 +1,3 @@
 [
-  "abort-confirm.mjs",
-  "missing-agent.mjs",
-  "session-context-loading.mjs",
-  "storage-banner.mjs"
+  "missing-agent.mjs"
 ]
