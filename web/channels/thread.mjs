@@ -1611,14 +1611,11 @@ export function createThread(host) {
   // ---------------------------------------------------------------- `!` の行（宛先の bot の会話のシェル。Chats と同じ行の部品）
   const shells = el('div', 'th-shells col-lane');
   perms.after(shells);   // 投稿の列の末尾の目印（会話の移動の部品）より前に置く
-  // shellHistory は文書から外れた行の出力・終了を受け取らない。結果の要素だけは列の外で文書につないでおく。
-  const shellStore = el('div', 'th-shell-store');
-  root.append(shellStore);
+  // shellHistory が出力・終了を受け取れるよう、別のスレッドの結果も文書につなぎ、枠から外して列の直下に保管する。
   const shellRows = new Map();
   let currentShellRows = [];
   function syncShellRows() {
-    for (const { node } of currentShellRows) shellStore.append(node);
-    shells.replaceChildren();
+    for (const { wrap, node } of currentShellRows) wrap.replaceWith(node);
     currentShellRows = shellRows.get(threadDraftKey(S.channelId, S.threadId)) ?? [];
     for (const { wrap, node } of currentShellRows) {
       wrap.append(node);
