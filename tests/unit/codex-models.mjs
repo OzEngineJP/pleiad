@@ -2,7 +2,7 @@
 //   - nextCursor を追って全ページ読む。1 ページでも落ちたら全体を失敗にする（半端な一覧を覚えない）
 //   - 覚えるのは TTL の間だけ。失敗は覚えない。引き直しに失敗したら前の一覧を返し、次回再試行する
 //   - ログイン・ログアウトで捨てる。途中だった引きの結果（前のアカウントの一覧）も覚えない
-//   - タイトル生成のモデルは一覧から選ぶ（titleModel）
+//   - タイトル生成はモデルを選ばず、既定モデルの段だけを決める（titleModel）
 import { backend, forgetModels, titleModel, createCodexBackend } from "../../core/backends/codex.mjs";
 import { rpc } from "../../core/backends/codex-rpc.mjs";
 
@@ -159,7 +159,7 @@ export default async function (t) {
       JSON.stringify(titleModel(m([["gpt-6", low]]))) === JSON.stringify({ effort: "low" })
         && JSON.stringify(titleModel(null)) === JSON.stringify({ effort: "low" }));
 
-    // suggestTitle が一覧から選んだものを runTurn に渡す（一覧に無いモデルを名指ししない）
+    // suggestTitle はモデルを名指しせず、一覧から分かる段だけを runTurn に渡す
     forgetModels();
     pages = { null: { data: [row("gpt-6", { isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: "high" }] })], nextCursor: null } };
     const runTurn = backend.runTurn;
@@ -167,7 +167,7 @@ export default async function (t) {
     backend.runTurn = async (o) => { passed = o; o.emit({ type: "text.delta", text: "題" }); o.emit({ type: "turnResult", outcome: "ok" }); };
     try {
       const text = await backend.suggestTitle({ transcript: "…" });
-      t.ok("Luna も軽いモデルも無ければ、既定のモデル・段のままタイトルを作る",
+      t.ok("既定のモデルが low を持たなければ、そのモデル・段のままタイトルを作る",
         text === "題" && passed && passed.model === undefined && passed.effort === undefined,
         JSON.stringify({ model: passed?.model, effort: passed?.effort }));
     } finally { backend.runTurn = runTurn; }
