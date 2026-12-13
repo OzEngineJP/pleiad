@@ -124,7 +124,7 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
           <a className="md-link" href="#call-reply-key" onClick={event => {
             event.preventDefault();
             reply.current?.focus();
-          }}>{t('channels:call.v2.bot.choose')}</a>
+          }}>{t('apiKeys.call.choose')}</a>
         </p>}
         <div id="call-reply-key" tabIndex={-1} ref={reply} aria-label={t('apiKeys.call.title')} role="group"
           onFocus={() => setReplyFocused(true)} onBlur={() => setReplyFocused(false)}

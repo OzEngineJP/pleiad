@@ -334,7 +334,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
   }
 
   // 1 回の合成を全席で共有。文の番号と時間の上限は通話を通じて保つ。
-  async function speakBot({ callId, text, stream, signal, started, played, onInterrupted }) {
+  async function speakBot({ callId, text, stream, signal, started, played, onStopped }) {
     const v = voices.get(callId);
     if (signal.aborted) return;
     if (!v?.members.size || v.noCredit) return 'textOnly';
@@ -420,7 +420,8 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
         }
       }
       segments.clear();
-      if (signal.aborted) onInterrupted?.();
+      // DM の最後の音声接続は、通話の abort より先に切れることがある。
+      onStopped?.();
       v.speaker.cancel();
       v.bytes.clear();
       for (const m of v.members) m.segments.clear();
@@ -450,6 +451,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       if (!cancelled) v.reader.end();
       ended = true;
       complete();
+      // wait: 端末の再生完了が届かなくても次の発言を無期限に待たせない。
       timer = setTimeout(() => {
         timedOut = true;
         cancel();

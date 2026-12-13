@@ -4685,6 +4685,7 @@
       "note": "The bot instructions and transcript go to OpenRouter, via Pleiad Plus if selected.",
       "missing": "No key is available. Replies from the bot’s agent may take longer.",
       "limit": "Plus monthly limit reached. The bot’s agent will reply until {{date}}.",
+      "choose": "Choose a key",
       "nextMonth": "next month"
     },
     "unnamed": "Unnamed key",

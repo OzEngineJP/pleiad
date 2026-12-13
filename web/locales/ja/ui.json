@@ -4572,6 +4572,7 @@
       "note": "bot の設定と通話の書き起こしを OpenRouter に送ります。Pleiad Plus を選ぶと Plus のサーバーを経由します。",
       "missing": "通話の返事に使えるキーがないため、bot のエージェントで返します（返事が遅くなります）。",
       "limit": "今月の Plus の上限に達したため、{{date}} まで bot のエージェントで返します。",
+      "choose": "キーを選ぶ",
       "nextMonth": "来月"
     },
     "unnamed": "名前のないキー",

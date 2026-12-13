@@ -219,7 +219,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
       }
     }
     try {
-      const mode = await voice.speakBot({ callId, text, stream, signal, played, onInterrupted: finish, started: () => {
+      const mode = await voice.speakBot({ callId, text, stream, signal, played, onStopped: finish, started: () => {
         if (signal.aborted) return;
         member.view.status = 'speaking';
         announce(callId);
@@ -230,8 +230,8 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
         if (content && !signal.aborted) reply = { id, speaker, at: Math.max(0, now() - c.startedAt), text: content, rev: 0 };
       }
     } finally {
-      await stream?.return();
       finish();
+      await stream?.return();
     }
   }
 

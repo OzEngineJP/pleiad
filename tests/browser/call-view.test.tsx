@@ -284,7 +284,7 @@ test('通話の返事をエージェントが代わる間だけ理由とキー�
   update({ bots: [{ ...bot, fallback: { reason: 'limit', resetAt: '2030-01-01T00:00:00Z' } }] });
   expect(screen.getByRole('button', { name: /Plus の今月の上限.*戻ります/ })).toBeTruthy();
   update({ bots: [bot] });
-  expect(screen.queryByText('bot のエージェントで返しています')).toBeNull();
+  expect(screen.queryByText('返事は bot のエージェントが担当')).toBeNull();
 });
 
 test('舞台: bot（考え中）・呼び出し中・応答なしの枠。応答なしのもう一度呼ぶは invite', () => {

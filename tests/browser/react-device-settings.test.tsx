@@ -86,7 +86,7 @@ test('device settings read on entry and preserve resident, appearance, computer 
   const notice = reply.previousElementSibling!;
   expect(notice.textContent).toContain('⚠');
   expect(notice.textContent).toContain('apiKeys.call.missing');
-  expect(notice.querySelector('a')?.textContent).toContain('channels:call.v2.bot.choose');
+  expect(notice.querySelector('a')?.textContent).toBe('apiKeys.call.choose');
   fireEvent.click(notice.querySelector('a')!);
   expect(document.activeElement).toBe(reply);
   fireEvent.change(language, { target: { value: 'en' } });

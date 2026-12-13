@@ -495,8 +495,9 @@ async function testCallBots(t, dir) {
   sockets[1].msg({ t: 'spk', on: false });
   sockets[1].hold = true;
   let feed;
-  route = { endpoint: { kind: 'openrouter', authorization: async () => '', baseUrl: 'https://example.invalid' },
+  const streamingRoute = { endpoint: { kind: 'openrouter', authorization: async () => '', baseUrl: 'https://example.invalid' },
     fetchImpl: async () => new Response(new ReadableStream({ start(controller) { feed = controller; } })) };
+  route = streamingRoute;
   const sendSentence = content => feed.enqueue(new TextEncoder().encode('data: ' +
     JSON.stringify({ choices: [{ delta: { content } }] }) + '\n\n'));
   const interrupted = human('late-listener');
@@ -648,6 +649,43 @@ async function testCallBots(t, dir) {
     await waitFor(() => turns.live(dm.callId).bots[0]?.reason === 'prepare') && !transcript.live(dm.callId).rows.length);
   rooms.close();
   await transcript.flush(dm.callId);
+
+  // 最後の画面が先に切れ、返事のストリームを開いたまま通話記録を閉じる。
+  const cloudVoice = createCallVoice({
+    transcript, usage, sockets: new Map(), now: clock.now, getPrefs: async () => ({}),
+    uiLang: () => 'en', phrases: () => ({}), reserve: clients => ({ clients, release() {} }),
+    cloudClients: () => ({ stt: {}, tts: { async synthesize(_, { onChunk }) {
+      onChunk(Buffer.alloc(480));
+      return { audioMs: 10 };
+    } } }),
+  });
+  turns = createTurns(cloudVoice);
+  route = streamingRoute;
+  const { callId: leaving } = await rooms.run('call.join', actor, { ...join, channelId: 'dm', room: dmRoom });
+  await turns.start(actor, { ...ref, room: dmRoom, channelId: 'dm', callId: leaving }, 'session');
+  const ws = fakeWs();
+  cloudVoice.connect(ws, { ...actor, dmSession: async () => 'session', check: async () => true,
+    screen: { signal: new AbortController().signal, live: () => true } });
+  ws.hello({ version: 4, kind: 'call', room: dmRoom, callId: leaving, peer: actor.connId });
+  await clock.flush();
+  const pendingReply = turns.onHumanFinal({ callId: leaving, row: { id: 'dm-question', rev: 1, at: 10,
+    phase: 'final', speaker: { kind: 'person', name: 'A', id: 'owner' }, text: 'Owl?' } });
+  await clock.flush();
+  sendSentence('聞こえた一文です。');
+  await clock.flush();
+  const dmReply = transcript.live(leaving).rows.at(-1);
+  ws.close(1006);
+  const finalized = transcript.live(leaving).rows.at(-1)?.phase === 'final';
+  rooms.close();
+  await transcript.flush(leaving);
+  const saved = fakes.calls.filter(c => c.method === 'appendFinal' && c.args.callId === leaving && c.args.row.id === dmReply?.id);
+  t.ok('クラウド DM の最後の退出でストリーム終了前に聞こえた一文が確定する',
+    dmReply?.phase === 'partial' && finalized && saved.length === 1 && saved[0].args.row.speaker.kind === 'bot'
+    && saved[0].args.row.text === '聞こえた一文です。');
+  feed.close();
+  await pendingReply;
+  cloudVoice.close();
+  route = undefined;
 
   await usage.add({ callSeconds: DAILY_LIMIT_MINUTES * 60 });
   turns = createTurns(createCallVoice({ usage, cloudClients: () => ({}) }));
