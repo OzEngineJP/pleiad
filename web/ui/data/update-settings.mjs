@@ -1,11 +1,16 @@
 import { createStore } from 'zustand/vanilla';
-import { t } from '../../i18n.mjs';
+import { fmt, t } from '../../i18n.mjs';
 
 /** @typedef {{ version?: string, phase: string, enabled?: boolean, store?: boolean, error?: string,
  * lastChecked?: string, target?: string, progress?: number,
  * channel?: string, releases?: object[], notice?: boolean, previousVersion?: string, notes?: string,
- * blockers?: UpdateBlocker[] }} State */
+ * blockers?: UpdateBlocker[], serverSwitch?: ServerSwitch | null }} State */
 /** 更新を断ったときに止めていた会話（サーバーの update-lock の sessions を desktop/main.cjs が載せる。docs/specs/host.md「更新の前の知らせ」） @typedef {{ sessionId: string, title?: string }} UpdateBlocker */
+/**
+ * サーバーが本体と違う版のまま、切り替えが待っている・止まっているときの知らせ（desktop/switch.cjs の pendingNotice を desktop/main.cjs が載せる）。
+ * 切り替えが要らない・終わっているときは載らない（null）。state: waiting（update-lock を断られて自動でやり直し待ち）・held・incompatible・failed・done（前の版で動いている）
+ * @typedef {{ state: string, reason?: string | null, blockers?: UpdateBlocker[], nextRetryAt?: number | null, retryable?: boolean }} ServerSwitch
+ */
 /** @typedef {{ version?: string, releases?: object[] }} ReleaseInfo */
 /** @typedef {{ channel: string }} Preferences */
 
@@ -188,6 +193,25 @@ export function updateStopsOf(turns) {
 export function updateStopsLabel(stops) {
   if (!stops?.count) return '';
   return stops.truncated ? t('updates.stopsTruncated', { count: stops.truncated }) : t('updates.stopsTurns', { count: stops.count });
+}
+
+/**
+ * 設定の「更新」に出す、サーバーの切り替えの待ちの文。本体とサーバーの版が違うあいだ、「最新バージョンです」と出さないために使う。
+ * 切り替えが待っていなければ null
+ * @param {ServerSwitch | null | undefined} pending
+ * @param {import('../frame/types').Translate} translate
+ * @param {{ time: (when: number) => string }} [format]
+ */
+export function updateSwitchNotice(pending, translate, format = fmt) {
+  if (!pending || typeof pending.state !== 'string') return null;
+  const state = ['waiting', 'held', 'incompatible', 'failed', 'done'].includes(pending.state) ? pending.state : 'waiting';
+  const detail = String(pending.reason ?? '').trim();
+  // i18n-dynamic: updates.switch.
+  const status = translate(`updates.switch.${state}`, { reason: detail ? translate('updates.switch.reason', { reason: detail }) : '' });
+  const next = state === 'waiting' && Number.isFinite(pending.nextRetryAt) ? format.time(/** @type {number} */ (pending.nextRetryAt)) : '';
+  const note = next ? translate('updates.switch.next', { when: next }) : translate('updates.switch.hint');
+  const blockers = (Array.isArray(pending.blockers) ? pending.blockers : []).filter(blocker => blocker?.sessionId);
+  return { status, note, blockers, retryable: pending.retryable === true };
 }
 
 /** @param {State} state @param {boolean} installing @param {import('../frame/types').Translate} translate */

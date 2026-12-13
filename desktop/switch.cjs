@@ -10,19 +10,23 @@
 //   incompatible  実行場所・データ形式が合わず、新しい main の起動確認が必要。reason は INCOMPATIBLE_REASONS
 //   held          互換性の確認で「あとで」を選び、旧サーバーのまま待っている
 //   locking       update-lock を取っている
-//   stopping      S1 の shutdown の終わり（プロセスの終了）を待っている
+//   waiting       update-lock を断られた（承認待ち・委譲・再開できない会話・裏のジョブなど）。旧サーバーのまま、一定の間隔でやり直す
+//                 （RETRY_DELAYS_MS。retry() で今すぐやり直せる）。error が断られた理由、blockers が止めている会話
+//   stopping     S1 の shutdown の終わり（プロセスの終了）を待っている
 //   starting      S2 を起こしている
 //   fallback      S2 が立たなかったので、前の版（S1 の版）で起こし直している
 //   reloading     窓を読み直している
 //   restarting    新しい版を実行場所で起こせない更新: S1 を止めて main を起動し直す（起動で今の utilityProcess に落ちる）
 //   done          切り替え終わり（previous: true なら前の版で動いている。retry() でやり直せる）
-//   failed        S2 も前の版も起こせなかった
+//   failed        S2 も前の版も起こせなかった、または旧サーバーが止まらなかった（旧サーバーが生きていれば retryable: true。retry() でやり直せる）
 //   cancelled     main が終わる
 //
 // 切り替えの形: 旧サーバーを普通に止め（shutdown）、新しい版を同じトークン・ポートで普通に起こす。新しいサーバーは起動で、
 // 保持役に残った子（ターン・`!` の行・pleiad_shell のジョブ・外部 MCP・Chrome の接続）を自分で拾う。
 //
 // 互換性に問題がある場合だけ確認を行う。作業数・停止対象・待機時間では切り替えを止めない。
+// update-lock は preserveTurns: true で取る（実行中のターンは保持役が引き継ぐ。main の lifecycle（desktop/main.cjs）と同じ）。
+// それでも断られる理由（再開できない会話・承認待ち・委譲・裏のジョブなど）は、解けるまで旧サーバーのまま waiting で待ち、やり直す。
 const path = require('node:path');
 const { run } = require('./process.cjs');
 const { legacyBootEnv } = require('../core/legacy-names.mjs');
@@ -33,6 +37,8 @@ const STOP_TIMEOUT_MS = 30_000;
 /** S2 の ready を待つ上限（plan.md 1-6）。過ぎたら前の版へ戻す。起動の待ち（server-boot.cjs の SERVER_START_TIMEOUT_MS。2026-12-01 に 10 分へ延ばした）とは分け、今までの 60 秒のまま */
 const READY_TIMEOUT_MS = 60_000;
 const CHECK_TIMEOUT_MS = 30_000;
+/** update-lock を断られたときのやり直しの間隔（最後の値を使い続ける）。理由が解けるのを待つだけなので、短く打ちすぎない */
+const RETRY_DELAYS_MS = [30_000, 60_000, 120_000, 300_000];
 /** Claude Agent SDK の先取り（npm から 1.5 MB ほど）の上限。遅い回線とプロキシを見込む */
 const CLAUDE_SDK_FETCH_TIMEOUT_MS = 5 * 60_000;
 /** 事前の確かめで合わなかったときの理由。runtime・job・ipc は新しい版を実行場所で起こせないので、中断した後は main を起動し直す */
@@ -74,7 +80,8 @@ function judgeCheck(check, { ipc = MAIN_IPC } = {}) {
  *     claudeSdk(runtime)   → claude-sdk-fetch の出力（{ ready, consent, kind? }。無くてもよい。無ければ先取りしない）
  *     ask({ reason })       → 'now' | 'later'（互換性が無い場合の確認）。
  *                          画面が答える（answer）ときは null・undefined を返す（ダイアログを出さない）
- *     lock() / unlock()    update-lock（{ ok, reason }）/ update-unlock
+ *     lock() / unlock()    update-lock（{ ok, reason, sessions? }）/ update-unlock
+ *     canRetry()           （無くてもよい）断られた後のやり直しを今始めてよいか（main の終了・利用者の更新・再起動と重ならないように。false なら次の間隔まで待つ）
  *     prelaunch(runtime, mode)  （無くてもよい）S1 へ shutdown を送る前に S2 のプロセスだけを起こす。S2 は起動の最初にデータ置き場の持ち主になるのを待つ
  *     cancelPrelaunch()    S1 が止まらなかったとき、起こしておいた S2 を止める
  *     stopOld()            S1 に shutdown を送り、プロセスが終わるのを待つ → { ok } / { ok: false, error }
@@ -87,13 +94,16 @@ function judgeCheck(check, { ipc = MAIN_IPC } = {}) {
  *     delay(ms)
  *   }
  */
-function createSwitch({ server, target, effects, log = () => {}, now = () => Date.now() }) {
-  let snap = { state: 'idle', server, target: typeof target === 'function' ? null : target, reason: null, error: null, previous: false, at: null };
+function createSwitch({ server, target, effects, log = () => {}, now = () => Date.now(), retryDelays = RETRY_DELAYS_MS }) {
+  let snap = { state: 'idle', server, target: typeof target === 'function' ? null : target, reason: null, error: null, previous: false, at: null,
+    blockers: [], attempts: 0, nextRetryAt: null, retryable: false };
   const listeners = new Set();
   let cancelled = false;
   let release = null;
   let pendingAnswer = null;
   let running = null;
+  /** waiting の待ちを今すぐ終える（retry()・cancel()） */
+  let nudge = null;
 
   const emit = patch => {
     snap = { ...snap, ...patch };
@@ -117,16 +127,35 @@ function createSwitch({ server, target, effects, log = () => {}, now = () => Dat
 
   /** 保持役の子を残したまま、通常の停止と通常起動に切り替える。更新を作業の終了まで待たせない。 */
   async function beginSwitch() {
-    if (cancelled) return false;
-    emit({ state: 'locking' });
-    const lock = await effects.lock().catch(error => ({ ok: false, reason: errorText(error) }));
-    if (cancelled) { if (lock?.ok) effects.unlock(); return false; }
-    if (!lock?.ok) {
-      emit({ state: 'failed', error: lock?.reason ?? 'update lock is unavailable' });
-      return false;
+    for (;;) {
+      if (cancelled) return false;
+      emit({ state: 'locking' });
+      const lock = await effects.lock().catch(error => ({ ok: false, reason: errorText(error) }));
+      if (cancelled) { if (lock?.ok) effects.unlock(); return false; }
+      if (lock?.ok) {
+        emit({ error: null, blockers: [], attempts: 0, nextRetryAt: null });
+        return true;
+      }
+      // 断られた（再開できない会話・承認待ち・委譲・裏のジョブなど）。旧サーバーのまま、理由が解けるまで間隔を置いてやり直す。
+      // 理由は state の行（desktop/main.cjs の logStates）で毎回 updater.log に残る
+      const attempts = snap.attempts + 1;
+      const wait = retryDelays[Math.min(attempts - 1, retryDelays.length - 1)];
+      emit({ state: 'waiting', error: lock?.reason ?? 'update lock is unavailable', blockers: Array.isArray(lock?.sessions) ? lock.sessions : [], attempts, nextRetryAt: now() + wait });
+      await waitToRetry(wait);
+      // 利用者の更新・再起動・main の終了が走っている間は、重ならないように次の間隔まで待つ
+      while (!cancelled && effects.canRetry && !effects.canRetry()) {
+        emit({ nextRetryAt: now() + wait });
+        await waitToRetry(wait);
+      }
     }
-    emit({ error: null });
-    return true;
+  }
+
+  /** ms 待つか、retry()・cancel() で呼ばれるまで待つ */
+  function waitToRetry(ms) {
+    return new Promise(resolve => {
+      nudge = resolve;
+      Promise.resolve((effects.delay ?? (wait => new Promise(done => setTimeout(done, wait))))(ms)).then(resolve, resolve);
+    }).finally(() => { nudge = null; });
   }
 
   async function run() {
@@ -160,7 +189,7 @@ function createSwitch({ server, target, effects, log = () => {}, now = () => Dat
       restart = RESTART_REASONS.has(reason);
     }
 
-    if (!await beginSwitch()) return snap;
+    if (!await beginSwitch()) return cancelled ? cancel() : snap;
     emit({ state: 'stopping' });
     // 新しいサーバーのプロセスを、旧サーバーへ shutdown を送る前に起こす。新しいサーバーは起動の最初にデータ置き場の持ち主になるのを待つ（25ms 刻み。
     // 最大 30 秒）ので、旧サーバーが止まりきるまでの間に、プロセスの起動と読み込みを済ませておける（ポートの閉じている間を縮める。Issue #386）。
@@ -171,8 +200,10 @@ function createSwitch({ server, target, effects, log = () => {}, now = () => Dat
     if (!stopped?.ok) {
       if (prelaunched) await Promise.resolve(effects.cancelPrelaunch?.()).catch(() => {});
       log(`the old server did not stop: ${stopped?.error ?? '?'}`);
-      if (await Promise.resolve(effects.reattachOld()).catch(() => false)) effects.unlock();
-      emit({ state: 'failed', error: stopped?.error ?? 'the old server did not stop' });
+      const reattached = await Promise.resolve(effects.reattachOld()).catch(() => false);
+      if (reattached) effects.unlock();
+      // 旧サーバーに付け直せたなら、利用者が切り替えをやり直せる（retry()）
+      emit({ state: 'failed', error: stopped?.error ?? 'the old server did not stop', retryable: Boolean(reattached) });
       return snap;
     }
 
@@ -221,19 +252,26 @@ function createSwitch({ server, target, effects, log = () => {}, now = () => Dat
       pendingAnswer('later');
       return true;
     },
-    /** 前の版で動いているとき、切り替えをやり直す。 */
+    /**
+     * 切り替えを今すぐやり直す。waiting（update-lock を断られて待っている）は待ちを切り上げ、held（互換性の確認で「あとで」）は先へ進める。
+     * 前の版で動いている（done・previous）か、旧サーバーが止まらなかった（failed・retryable）ときは、最初からやり直す。やり直せたら true
+     */
     retry() {
-      if (snap.state !== 'done' || !snap.previous) return false;
-      emit({ state: 'idle', previous: false, error: null, reason: null, at: null });
+      if (snap.state === 'waiting' && nudge) { nudge(); return true; }
+      if (snap.state === 'held' && release) { release(); return true; }
+      const again = (snap.state === 'done' && snap.previous) || (snap.state === 'failed' && snap.retryable);
+      if (!again) return false;
+      emit({ state: 'idle', previous: false, error: null, reason: null, at: null, blockers: [], attempts: 0, nextRetryAt: null, retryable: false });
       running = run();
       running.catch(error => log(`switching failed: ${errorText(error)}`));
       return true;
     },
-    /** main が終わる。互換性確認の待ちだけを解く。 */
+    /** main が終わる。待ち（互換性の確認・update-lock のやり直し）を解く。 */
     cancel() {
       cancelled = true;
       release?.();
       pendingAnswer?.('later');
+      nudge?.();
     },
     /** S1 を手放している間か（main.cjs の onServerExit が「サーバーが終了しました」を出さない） */
     get replacing() { return REPLACING.has(snap.state); },
@@ -289,7 +327,7 @@ function waitForReady(link, timeoutMs) {
  *   rearm     同じ包みにつなぎ直した後に呼ぶ（main.cjs が once('exit') の見張りを付け直す）
  */
 function createSwitchEffects({ link, ready, prepared, dataDir, resourcesPath, execPath, systemLocale = '', cwd, env = process.env,
-  request, ask, reload, restart, fallback, failed, rearm = () => {}, log = () => {},
+  request, ask, reload, restart, fallback, failed, rearm = () => {}, canRetry, log = () => {},
   boot = require('./server-boot.cjs'), job = () => require('./job.cjs'), runtimeLib = () => require('./runtime.cjs'), check = runCompatCheck, fetchClaudeSdk = runClaudeSdkFetch,
   alive = pid => boot.isAlive(pid), sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), now = () => Date.now(),
   stopTimeoutMs = STOP_TIMEOUT_MS, readyTimeoutMs = READY_TIMEOUT_MS,
@@ -341,7 +379,11 @@ function createSwitchEffects({ link, ready, prepared, dataDir, resourcesPath, ex
     check: runtime => check({ nodeExe: runtime.nodeExe, appDir: runtime.appDir, dataDir, env }),
     claudeSdk: runtime => fetchClaudeSdk({ nodeExe: runtime.nodeExe, appDir: runtime.appDir, dataDir, env }),
     ask,
-    lock: () => request('update-lock'),
+    // 実行中のターンは保持役が引き継ぐので、preserveTurns: true で取る（main の lifecycle と同じ）。付けないと、サーバーは実行中のターンを
+    // 全部「引き継げない」と数えて断る（core/server.mjs の update-lock）。引き継げない会話（記録の欠け・付け直せないバックエンド）は今までどおり断られ、
+    // createSwitch が間隔を置いてやり直す
+    lock: () => request('update-lock', { preserveTurns: true }),
+    canRetry,
     unlock: () => { link.postMessage({ type: 'update-unlock' }); },
     async prelaunch(runtime, mode) {
       early = await launchOf(runtime, mode);
@@ -396,14 +438,28 @@ function incompatibleDialog({ dialog, getWindow, t }) {
   };
 }
 
-/** 状態の移り変わりを 1 行ずつログに残す */
+/** 状態の移り変わりを 1 行ずつログに残す。waiting は、断られた理由と何回目かを毎回残す */
 function logStates(control, log) {
   let last = '';
   return control.onState(s => {
-    const line = `${s.state}${s.reason ? ` (${s.reason})` : ''}${s.error ? ` — ${s.error}` : ''}`;
+    const attempt = s.state === 'waiting' && s.attempts ? ` #${s.attempts}` : '';
+    const line = `${s.state}${attempt}${s.reason ? ` (${s.reason})` : ''}${s.error ? ` — ${s.error}` : ''}`;
     if (line !== last && s.state !== 'idle') log(line);
     last = line;
   });
+}
+
+/**
+ * 画面に出す、切り替えの待ちの知らせ。サーバーが本体と違う版のまま残っているあいだだけ { state, reason, blockers, nextRetryAt, retryable } を返す。
+ * 切り替えが要らない・終わった・進んでいる最中（stopping 以降）は null
+ */
+function pendingNotice(snap) {
+  if (!snap) return null;
+  const waiting = snap.state === 'waiting' || (snap.state === 'locking' && snap.attempts > 0);
+  const stuck = ['held', 'incompatible'].includes(snap.state) || (snap.state === 'failed' && snap.retryable) || (snap.state === 'done' && snap.previous);
+  if (!waiting && !stuck) return null;
+  return { state: waiting ? 'waiting' : snap.state, reason: snap.error ?? null, blockers: Array.isArray(snap.blockers) ? snap.blockers : [],
+    nextRetryAt: waiting ? snap.nextRetryAt ?? null : null, retryable: waiting || snap.state === 'held' || Boolean(snap.retryable) || (snap.state === 'done' && Boolean(snap.previous)) };
 }
 
 /**
@@ -433,6 +489,6 @@ function startSwitch({ linked, ready, resourcesPath, log = () => {}, readManifes
 }
 
 module.exports = {
-  STOP_TIMEOUT_MS, READY_TIMEOUT_MS, INCOMPATIBLE_REASONS, RESTART_REASONS, MAIN_IPC,
-  needsSwitch, judgeCheck, createSwitch, runCompatCheck, runClaudeSdkFetch, waitForReady, createSwitchEffects, incompatibleDialog, startSwitch,
+  STOP_TIMEOUT_MS, READY_TIMEOUT_MS, RETRY_DELAYS_MS, INCOMPATIBLE_REASONS, RESTART_REASONS, MAIN_IPC,
+  needsSwitch, pendingNotice, judgeCheck, createSwitch, runCompatCheck, runClaudeSdkFetch, waitForReady, createSwitchEffects, incompatibleDialog, startSwitch,
 };

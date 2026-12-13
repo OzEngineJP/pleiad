@@ -1205,6 +1205,10 @@
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
+    "ui:updates.switch.waiting": {
+      "kind": "refusal",
+      "reason": "サーバーの切り替えが断られて止まっている理由と今すぐ切り替える手段を示す（待たせる表示ではなく、断られた状態を画面に残して「最新バージョンです」と誤らせないため）"
+    },
     "ui:upload.checking": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
