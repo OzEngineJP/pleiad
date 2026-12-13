@@ -451,10 +451,14 @@ export function createMainControls(ports) {
     sessionHost: (id) => ports.sessionHost?.(id) ?? null,
     remoteHosts: () => ports.remoteHosts,
     plusHosts,
-    getCwd: () => ports.cwd,
-    setCwd: (path) => {
+    // ホームの取得待ちに、前のホストのパスを移動先の履歴に残さない。
+    getCwd: () => ports.current || ports.plusHost ? ports.cwd : ports.draft.cwd ?? ports.cwd,
+    setCwd: (path) => ports.applyCwd(path),
+    onDraftMainChange: (hostId, path) => {
       // メインを選び直したら、同じエージェントが両方にあっても前のホストの設定を引き継がない。
-      if (!ports.current && !ports.plusHost) {
+      if (!ports.plusHost) {
+        ports.draft.cwdHost = hostId;
+        ports.draft.cwd = path;
         ports.draft.changes = [];
         ports.draft.base = null;
         delete ports.draft.creationRequest;
@@ -465,7 +469,6 @@ export function createMainControls(ports) {
         }
         resetHostSettings();
       }
-      ports.applyCwd(path);
     },
     recent: () => ports.cwdOptions(),
     sessionId: () => ports.current ?? '',
