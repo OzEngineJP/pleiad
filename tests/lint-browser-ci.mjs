@@ -32,7 +32,8 @@ if (commands.includes('npm run test:web') && /vitest run --dir tests\/browser\b/
 
 const errors = [];
 if (!commands.includes('node tests/run-browser.mjs ')) errors.push('試験一覧を呼ぶジョブがありません');
-for (const [file, seconds] of Object.entries(weights)) {
+for (const [file, entry] of Object.entries(weights)) {
+  const seconds = entry?.seconds ?? entry;
   if (!entries.has(file) || !(Number.isFinite(seconds) && seconds > 0)) errors.push('ファイル名か秒数が不正 ' + file);
   if (registered.has(file)) errors.push('既存のジョブと重複 ' + file);
   registered.add(file);

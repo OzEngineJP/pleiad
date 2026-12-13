@@ -6,7 +6,7 @@
 // 通知の元は本物の操作で作る（会話の完了・失敗・承認は fake の台本 echo / fail / ask を別の会話で走らせる。@あなた は bot の投稿）。
 // 狭い幅（360px）の脇は引き出しなので、広い幅で作ってから setViewportSize で狭める。
 async (page, url = 'http://127.0.0.1:7434/?token=inbox-test') => {
-  const URL = url;
+  const URL = typeof url === 'string' ? url : url.url;
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   const later = page.locator('#onboardingDismiss');
