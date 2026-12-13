@@ -165,8 +165,21 @@ export default async function (t) {
       let desktop = true;
       const gate = createWorkspaceHostGate({ request: () => new Promise(() => {}), enabled: () => desktop, onChange: () => {}, target: null });
       t.ok('選択が読めるまでは、組織かもしれないので作成を遅らせる', gate.active === true);
+      const { createMainControls } = await import('../../web/composer/main-controls.mjs');
+      const startup = (request) => createMainControls({
+        transport: { request }, runtime: {}, sessions: [], hostConnections: { hostConnection: () => null },
+      }).deferDraftSettled();
+      const cloud = Promise.withResolvers();
+      const delayed = startup(() => cloud.promise);
       status = 'ready';
       for (const fn of [...listeners]) fn();
+      await new Promise(resolve => setTimeout(resolve, 10));
+      cloud.resolve({ workspaceId: null, hosts: [{ id: 'cloud', kind: 'cloud' }] });
+      t.ok('起動時に個人の一覧が遅れて届いてもクラウドがあれば手元に下書きを作らない', await delayed);
+      const started = performance.now();
+      const deferred = await startup(() => new Promise(() => {}));
+      t.ok('個人の一覧が 1500 ms 以内に届かなければ手元に下書きを作る',
+        !deferred && performance.now() - started >= 1450);
       t.ok('個人のワークスペースでは作成を遅らせない', gate.active === false);
       const localOnly = createWorkspaceHostGate({ enabled: () => true, includePersonal: true,
         request: async () => { throw new Error('offline'); }, onChange: () => {}, target: null });

@@ -649,8 +649,18 @@ export function createMainControls(ports) {
     // 先に手元へ作ると、つないでいない PC の「前の会話」に見えてしまう）
     // 止まっているクラウドがメインのときも同じ（作るのは newSession なので、欄を開いただけでクラウドを起こしてしまう）
     deferDraft,
-    // 起動のとき: 個人か組織かが読めるまで少しだけ待って決める（読めなければ組織かもしれないので作らない）
-    deferDraftSettled: async () => (await workspaceReadyWithin(1500), deferDraft()),
+    // 起動時はワークスペースの確定と、その通知で読み始めるホスト一覧を合わせて最長 1500 ms 待つ。
+    deferDraftSettled: async () => {
+      const limit = 1500;
+      let timer;
+      const timeout = new Promise(resolve => { timer = setTimeout(resolve, limit); });
+      try {
+        await Promise.race([workspaceReadyWithin(limit).then(gate.settled), timeout]);
+        return deferDraft();
+      } finally {
+        clearTimeout(timer);
+      }
+    },
     warmHosts: () => place.warmHosts(),
     applyNewChildHosts: (sessionId, hosts, options) => place.applyNewSession(sessionId, hosts, options),
     settleChildHosts: (sessionId) => place.settle(sessionId),
