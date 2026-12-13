@@ -1077,15 +1077,15 @@ export function createClientWorkDetail(dependencies) {
       // 今の画面と同じ先頭の行は残し、変わった行と足した行だけ描き直す（子の筋も、追加の指示・依頼の行を含めた並びで境目を決める。view.planFor）
       const pane = view.historyPane;
       const prev = pane.messages.length ? { messages: pane.messages, presents: pane.presents, base: pane.base, presentBase: pane.presentBase } : null;
-        const [data, instr] = await Promise.all([
-          dependencies.loadHistory({ sessionId: id, live: true }, prev, { window: true, bulk: true }),
-          readVisibleInstructions(mc.owner.item),
-        ]);
+      const [data, instr] = await Promise.all([
+        dependencies.loadHistory({ sessionId: id, live: true }, prev, { window: true, bulk: true }),
+        readVisibleInstructions(mc.owner.item),
+      ]);
       if (!alive() || view.displayLoad !== load) { probe?.cancel(); return; }
       probe?.load(data);
-        // Delivery IDs are needed to omit the native history row for a batched instruction.
-        // The separate live refresh may still be pending when history arrives.
-        view.setInstructions(instr.instructions ?? []);
+      // Delivery IDs are needed to omit the native history row for a batched instruction.
+      // The separate live refresh may still be pending when history arrives.
+      view.setInstructions(instr.instructions ?? []);
       const plan = view.planFor(data);   // adopt の前（今描いてある側と読み直した側を比べる）
       view.adopt(data);
       const readAt = performance.now();
