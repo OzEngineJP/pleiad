@@ -55,8 +55,8 @@ export function createCallPagesSync(host, deps = {}) {
   }
 
   async function syncRecords(at) {
-    const { PageChunk, POST_LIMIT, parseCallOutput } = host.conversationCalls.contract;
-    const input = { version: 2, since: Math.max(0, env.now() - WINDOW_MS) };
+    const { CALL_VERSION, PageChunk, POST_LIMIT, parseCallOutput } = host.conversationCalls.contract;
+    const input = { version: CALL_VERSION, since: Math.max(0, env.now() - WINDOW_MS) };
     const { calls } = parseCallOutput('call.ended', input, await host.invokeOn(at, 'call.ended', input));
     const ids = calls.filter(c => c.keep).map(c => c.callId);
     let pages = ids.length ? await lookup(at, ids) : new Map();
@@ -67,7 +67,7 @@ export function createCallPagesSync(host, deps = {}) {
       let offset = 0;
       try {
         do {
-          const args = { version: 2, callId: call.callId, offset, limit: POST_LIMIT };
+          const args = { version: CALL_VERSION, callId: call.callId, offset, limit: POST_LIMIT };
           const tx = parseCallOutput('call.transcript', args, await host.invokeOn(at, 'call.transcript', args));
           if (disposed) return;
           const result = await host.invokeOn('local', 'callPages.save', PageChunk.parse({

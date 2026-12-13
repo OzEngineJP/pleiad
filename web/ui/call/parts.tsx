@@ -229,16 +229,26 @@ export function rowClock(view: View, row: Row) {
   return clock(view.startedAt + row.at);
 }
 
-/** 話者の顔。話者の id が名簿の uid に無ければ、名前の合うオーナー（uid null）か、名前の 1 字 */
+function ownSpeaker(view: View, row: Row) {
+  const tile = selfTile(view);
+  return tile && row.speaker.kind === 'person' && row.speaker.id === (tile.uid ?? 'owner') ? tile : null;
+}
+
+export function rowName(view: View, row: Row) {
+  return ownSpeaker(view, row) ? t('channels:call.you') : row.speaker.name;
+}
+
 export function RowAv({ view, row }: { view: View; row: Row }) {
   const { speaker } = row;
   if (speaker.kind === 'bot') return <BotAv name={speaker.name} />;
+  const self = ownSpeaker(view, row);
+  if (self) return <TileAv view={view} tile={self} />;
   const known = view.people.find(person => person.uid === speaker.id)
     ?? view.people.find(person => person.uid === null && person.name === speaker.name);
   return <PersonAv uid={known ? known.uid : undefined} name={speaker.name} avatarVersion={speaker.avatarVersion} />;
 }
 
-/** 古い版のホスト（version:2 でない）では、通話の入口の代わりにこの 1 行だけ出す */
+/** 古い版のホストでは、通話の入口の代わりにこの 1 行だけ出す */
 export function HostUpdateNotice() {
   return <span className="cv-root cv-old" role="note">{t('channels:call.v2.hostUpdate')}</span>;
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { parseCallInput } from './contract.mjs';
+import { CALL_VERSION, parseCallInput } from './contract.mjs';
 import { authenticated } from './admission.mjs';
 
 export const CALL_MAX = 6;
@@ -27,7 +27,7 @@ export function createCallRoomsV2({
   const byConn = new Map();
   const byUser = new Map();
   const key = r => JSON.stringify([r.kind, r.channelId, r.threadId ?? null]);
-  const base = { version: 2, hostInstance, max: CALL_MAX };
+  const base = { version: CALL_VERSION, hostInstance, max: CALL_MAX };
   const seat = self => ({ self, seatMs: SEAT_MS, renewMs: RENEW_MS });
   const identity = r => ({ room: r.room, callId: r.callId, startedAt: r.startedAt });
   const face = ({ view: { uid, name, avatarVersion } }) => ({ uid, name, avatarVersion });
@@ -42,7 +42,7 @@ export function createCallRoomsV2({
 
   function deliver(r, p, event) {
     try {
-      send(p.id, { type: 'call', sessionId: null, version: 2, hostInstance, callId: r.callId,
+      send(p.id, { type: 'call', sessionId: null, version: CALL_VERSION, hostInstance, callId: r.callId,
         ...route(r, p), ...event });
       return true;
     } catch { return false; }

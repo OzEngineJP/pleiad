@@ -50,6 +50,8 @@ function checkTypes() {
 }
 
 export default async function (t) {
+  const bots = [{ ...responses['call.bot.add'].bots[0], status: 'future' }];
+  t.ok('未知の状態でも参加できる', outputs['call.join'].safeParse({ ...responses['call.join'], bots }).success);
   assert.deepEqual(Object.keys(inputs), Object.keys(outputs));
   for (const [op, schema] of Object.entries(inputs)) {
     const input = requests[op];
@@ -57,7 +59,7 @@ export default async function (t) {
     assert.deepEqual(parseCallOutput(op, input, responses[op]), responses[op]);
     const legacy = { ...input };
     delete legacy.version;
-    for (const old of [legacy, { ...legacy, version: 1 }]) {
+    for (const old of [legacy, { ...legacy, version: 1 }, { ...legacy, version: 2 }]) {
       assert.throws(() => parseCallInput(op, old), { code: 'CALL_UPDATE_REQUIRED' });
     }
     assert.equal(schema.safeParse({ ...input, admin: true }).success, false);
@@ -72,7 +74,7 @@ export default async function (t) {
   const start = requests['call.join'];
   const call = requests['call.leave'];
   const { callId, room, channelId } = call;
-  const guest = { version: 2, callId, guestRef: 'guest-1' };
+  const guest = { version: 3, callId, guestRef: 'guest-1' };
   const accept = { ...guest, requestId: 'request', media: start.media, intent: 'accept', ringId: 'ring' };
   parseCallInput('call.join', accept);
   for (const bad of [{ ...start, callId }, { ...start, intent: 'join' }, { ...accept, room },
@@ -95,6 +97,10 @@ export default async function (t) {
 
   for (const packet of events) {
     CallEvent.parse(packet);
+    if (packet.event.signal === 'botState') {
+      CallEvent.parse({ ...packet, event: { ...packet.event, bots } });
+      assert.equal(CallEvent.safeParse({ ...packet, event: { ...packet.event, bots: [{ ...bots[0], status: 42 }] } }).success, false);
+    }
     const { seq, ...event } = packet.event;
     assert.throws(() => CallEvent.parse({ ...packet, event: seq ? event : { ...event, seq: 1 } }));
   }
