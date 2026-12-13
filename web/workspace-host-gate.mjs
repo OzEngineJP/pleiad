@@ -69,7 +69,7 @@ export function createWorkspaceHostGate({ request, enabled, onChange, onError, i
      * 選択がまだ読めていない間も真（起動の直後。個人と分かるまでは組織かもしれないとして扱う）
      */
     get active() { return enabled() && (!currentWorkspaceReady() || Boolean(currentWorkspaceId())
-      || (includePersonal && (personalHosts === null || personalHosts.length > 0))); },
+      || (includePersonal && personalHosts?.length > 0)); },
     /** 今の組織のホスト（組織でない・読めていないときは null）。ワークスペースを切り替えた直後の古い値は返さない */
     get value() {
       const id = currentWorkspaceId();
