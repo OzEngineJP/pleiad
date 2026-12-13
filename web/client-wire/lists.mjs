@@ -191,13 +191,19 @@ export function wireLists() {
       app.sessionList.invalidate();
     }
     lastState = state;
+    app.listLoaded.stoppedFailed = false;
     if (hostAccessLost(state)) {
       app.state.sessions = [];
       app.listLoaded.sessions = false;
       app.renderSessions();
     }
     if (local.canReadStopped) {
-      app.sessionList.refresh({ sessionsOnly: true }).catch(() => app.sideNote(t('app.noReply')));
+      app.sessionList.refresh({ sessionsOnly: true }).catch(() => {
+        if (!local.canReadStopped) return;
+        app.listLoaded.stoppedFailed = true;
+        app.renderSessions();
+        app.sideNote(t('app.noReply'));
+      });
     }
   };
   const offLocal = local.onState(syncLocal);

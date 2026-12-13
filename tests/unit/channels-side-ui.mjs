@@ -21,7 +21,8 @@ import { createNativeNavigation } from '../../web/view-address.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 import { setReducedMotion } from '../../web/motion.mjs';
 import { parseTerms } from '../../web/session-find.mjs';
-import { sidebarRows } from '../../web/sidebar-rows.mjs';
+import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
+import { paintSidebar, sidebarRows } from '../../web/sidebar-rows.mjs';
 import { groupMarkState } from '../../web/sidebar-marks.mjs';
 import { N, installDomStub } from '../lib/dom-stub.mjs';
 
@@ -30,6 +31,35 @@ export const title = '脇の Channels: 並べ方・bot の状態・タブの点�
 
 
 export default async function (t) {
+  for (const kind of ['personal', 'organization']) await withPage(async () => {
+    const cloud = creationCloud(kind);
+    const access = createStoppedCloudAccess({ read: async () => ({
+      state: 'ready', sessions: [], bots: [{ id: 'owl', name: 'Owl' }],
+      channels: [{ id: 'news', name: 'News', kind: 'channel' }, { id: 'dm', kind: 'dm', botId: 'owl' }],
+    }) });
+    let directory, pending;
+    const sidebar = createSidebar({
+      ...cloud.host, hostConnections: undefined,
+      side: { setDirectory(data) { directory = data; }, refreshChannelExtras() {} },
+      plusHosts: () => kind === 'personal' ? [{ id: 'pc', status: 'online' }] : [],
+      hostStateOf: id => id === 'pc' ? 'ready' : 'cloud-stopped',
+      invokeOn: async (id, op, args) => id === 'pc'
+        ? { channels: [{ id: 'desk', name: 'Desk', kind: 'channel' }], bots: [] }
+        : access.request(id, op, args),
+    }, () => ({ tab: 'channels', setDot() {} }));
+    try {
+      await sidebar.loadFresh();
+      t.ok(kind + ' 停止中のチャンネルと併設したホストの行を表示する',
+        directory.channels.some(c => c.id === 'news') && directory.channels.some(c => c.id === 'desk') === (kind === 'personal'), JSON.stringify(directory));
+      t.ok(kind + ' 起動せずに最初の bot の会話を開く', (await sidebar.defaultView())?.id === 'dm' && !cloud.events.length);
+      paintSidebar({
+        side: { render(_, options) { pending = options.threadsPending; } },
+        t: key => key, frame: { attention() {}, syncList() {} }, sessions: [], rows: [], runningIds: new Set(), waitingIds: new Set(),
+        bgWaiting: new Map(), sessionsLoaded: true, threadsLoaded: false, stopped: true,
+      });
+      t.ok(kind + ' 停止中に取得しないスレッド一覧を待たない', pending === false);
+    } finally { sidebar.dispose(); cloud.dispose(); }
+  });
   const requests = [];
   const received = [];
   let ready = 0;

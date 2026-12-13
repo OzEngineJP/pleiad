@@ -95,7 +95,7 @@ export function sidebarRows(state, visibleRows, hasUnread) {
 }
 
 export function paintSidebar({
-  side, frame, t, reads, rows, statuses, sessions, threadIndex, sessionsLoaded, threadsLoaded, draft = null, freshCloud = false,
+  side, frame, t, reads, rows, statuses, sessions, threadIndex, sessionsLoaded, threadsLoaded, stopped = false, draft = null, freshCloud = false,
   currentId, currentHostId, route, address, runningIds, waitingIds, bgWaiting, chromeWaitIds, answerWaitIds,
   backendLabels, pendingRows, pendingStatuses, schedules, external = null,
 }) {
@@ -116,7 +116,7 @@ export function paintSidebar({
   }
   side.render(listed, {
     statuses, currentId: selected ?? null, currentHostId: currentHostId ?? 'local', runningIds: projection.runningIds, waitingIds: projection.waitingIds,
-    chromeWaitIds, answerWaitIds: projection.answerWaitIds, threads: threadRows, dmRows: projection.dmRows, threadsPending: !threadsLoaded, bgWaiting: projection.bgWaiting,
+    chromeWaitIds, answerWaitIds: projection.answerWaitIds, threads: threadRows, dmRows: projection.dmRows, threadsPending: !stopped && !threadsLoaded, bgWaiting: projection.bgWaiting,
     unreadIds, interrupted: new Map(listed.filter(isInterrupted).map(row =>
       [row.id, { ...row.interrupted, unread: interruptUnread(row, reads.readAt(row.id)) }])),
     draft, freshCloud, backendLabels, pendingRows, pendingStatuses, schedules,

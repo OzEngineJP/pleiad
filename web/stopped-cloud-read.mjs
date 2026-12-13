@@ -155,7 +155,9 @@ const stoppedOps = new Map([
   ['bots.list', async ({ readLists }, hostId, args, options) => {
     const lists = await readLists(hostId, options);
     if (!Array.isArray(lists.bots)) throw stoppedFailure(t('app.noReply'), 'bots-unavailable');
-    return { bots: lists.bots };
+    // 停止中の名簿には DM の ID がない。同じ応答で閲覧を許された DM だけを結び付ける。
+    const dm = new Map(lists.channels.filter(c => c.kind === 'dm' && c.botId).map(c => [c.botId, c.id]));
+    return { bots: lists.bots.map(bot => dm.has(bot.id) ? { ...bot, dmChannelId: dm.get(bot.id) } : bot) };
   }],
   ['statuses.list', () => ([])],
   ['statuses.renames', () => ({ renames: [] })],

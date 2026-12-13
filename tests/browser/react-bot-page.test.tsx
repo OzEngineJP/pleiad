@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { t } from '../../web/i18n.mjs';
 import { fireEvent } from '@testing-library/react';
 import { botConsent } from './remote-bot-enablement';
 import { creationCloud } from '../lib/creation-cloud.mjs';
@@ -80,6 +81,19 @@ function fakeHost(current: Loose) {
   };
   return { host, calls };
 }
+
+test('停止中の bot 設定は接続が必要な詳細を要求せず停止を示す', async () => {
+  const { host, calls } = fakeHost(bot());
+  host.hostStateOf = () => 'cloud-stopped';
+  const page = createBotPage(createRoot, host, {
+    body, getTop: () => view.querySelector<HTMLElement>('.top'), getChannelsView: () => view,
+  });
+  try {
+    page.show({ kind: 'bot', id: 'b1' });
+    await vi.waitFor(() => expect(body.querySelector('.bp-gone')?.textContent).toBe(t('composer.place.cloudWake')));
+    expect(calls.some(([op]) => op === 'bots.get')).toBe(false);
+  } finally { page.dispose(); }
+});
 
 async function opened(current: Loose) {
   const { host, calls } = fakeHost(current);
