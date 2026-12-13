@@ -1,0 +1,212 @@
+// PR が merge queue を通って main に入るか、queue から外されるかを待つ。
+// gh pr checks --watch では、queue の仮の merge commit で落ちた検査や、PR が queue から外れたことが分からない。
+//
+//   node scripts/pr-wait.mjs <番号> [--repo owner/repo] [--timeout-minutes 180] [--interval-seconds 30] [--json]
+//
+// 終了コード: 0 = merged、2 = merged 以外（removed / closed / timeout / API の失敗）、1 = 引数の誤り。
+import { execFile } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+
+export const DEFAULT_TIMEOUT_MINUTES = 180; // merge queue の status check timeout（180 分）に合わせる上限
+export const DEFAULT_INTERVAL_SECONDS = 30; // GitHub の queue の状態は push 通知が無いので、負荷の少ない間隔で読み直す
+
+export const QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef {
+      name
+      target { oid }
+    }
+    pullRequest(number: $number) {
+      number
+      state
+      merged
+      url
+      headRefOid
+      mergeCommit { oid }
+      autoMergeRequest { enabledAt }
+      mergeQueueEntry {
+        state
+        position
+        enqueuedAt
+        estimatedTimeToMerge
+        headCommit { oid }
+        baseCommit { oid }
+      }
+      timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
+        nodes {
+          __typename
+          ... on RemovedFromMergeQueueEvent {
+            id
+            createdAt
+            reason
+            actor { login }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+const FLAGS = new Set(['repo', 'timeout-minutes', 'interval-seconds', 'json']);
+
+export function parseArgs(argv) {
+  const out = { json: false, positional: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--json') {
+      if (out.json) throw new Error('Duplicate argument: --json');
+      out.json = true;
+      continue;
+    }
+    if (!arg?.startsWith('--')) {
+      out.positional.push(arg);
+      continue;
+    }
+    const name = arg.slice(2);
+    if (!FLAGS.has(name) || name === 'json') throw new Error(`Unknown argument: ${arg}`);
+    if (Object.hasOwn(out, name)) throw new Error(`Duplicate argument: --${name}`);
+    const value = argv[++i];
+    if (value == null || value.startsWith('--')) throw new Error(`Missing value for --${name}`);
+    out[name] = value;
+  }
+  return out;
+}
+
+export function parsePositiveNumber(name, text, fallback) {
+  const raw = text ?? String(fallback);
+  if (!/^\d+(\.\d+)?$/.test(raw)) throw new Error(`--${name} must be a non-negative decimal number`);
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) throw new Error(`--${name} must be greater than 0`);
+  return value;
+}
+
+function latestRemoval(pr) {
+  const nodes = pr?.timelineItems?.nodes ?? [];
+  return nodes.filter(node => node?.__typename === 'RemovedFromMergeQueueEvent').at(-1) ?? null;
+}
+
+/** GraphQL の PR 1 回分から、待ち続けるか・終わったかを決める。API は呼ばない。 */
+export function classifyPr(pr) {
+  if (!pr) return { done: true, result: 'missing', message: 'pull request not found' };
+  const removal = latestRemoval(pr);
+  if (pr.merged || pr.state === 'MERGED') {
+    return { done: true, result: 'merged', mergeCommit: pr.mergeCommit?.oid ?? null, removal };
+  }
+  if (pr.state === 'CLOSED') return { done: true, result: 'closed', removal };
+  if (removal && removal.reason !== 'merged') return { done: true, result: 'removed', removal };
+  if (removal?.reason === 'merged') return { done: false, status: 'merging', removal, entry: pr.mergeQueueEntry };
+  if (pr.mergeQueueEntry) return { done: false, status: pr.mergeQueueEntry.state, entry: pr.mergeQueueEntry, removal };
+  if (pr.autoMergeRequest) return { done: false, status: 'auto-merge-waiting', removal };
+  return { done: false, status: 'not-queued', removal };
+}
+
+export async function readPr({ repo, number, gh = 'gh' }) {
+  const [owner, name] = repo.split('/');
+  const { stdout } = await execFileAsync(gh, [
+    'api', 'graphql',
+    '-f', `query=${QUERY}`,
+    '-F', `owner=${owner}`,
+    '-F', `name=${name}`,
+    '-F', `number=${number}`,
+  ], { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024, windowsHide: true });
+  const body = JSON.parse(stdout);
+  if (body.errors?.length) throw new Error(body.errors.map(err => err.message).join('; '));
+  return body.data?.repository ?? {};
+}
+
+export async function resolveRepo({ gh = 'gh', cwd = process.cwd() } = {}) {
+  const { stdout } = await execFileAsync(gh, ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], { cwd, encoding: 'utf8', windowsHide: true });
+  const repo = stdout.trim();
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error(`Cannot resolve owner/repo: ${repo}`);
+  return repo;
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function statusLine({ number, repo, status, pr, entry, removal, elapsedSeconds }) {
+  const bits = [`pr-wait: #${number} ${status}`, `repo=${repo}`];
+  if (entry?.position != null) bits.push(`position=${entry.position}`);
+  if (entry?.estimatedTimeToMerge != null) bits.push(`eta=${entry.estimatedTimeToMerge}s`);
+  if (removal?.reason) bits.push(`removal=${removal.reason}`);
+  if (pr?.autoMergeRequest && !entry) bits.push('auto-merge=on');
+  bits.push(`elapsed=${elapsedSeconds}s`);
+  return bits.join(' ');
+}
+
+/** read() が repository（defaultBranchRef と pullRequest）を返す待ち本体。時計と sleep は試験で差し替える。 */
+export async function waitForPr({ read, repo, number, timeoutMs, intervalMs, now = Date.now, sleep: sleepImpl = sleep, onStatus = () => {} }) {
+  if (typeof read !== 'function') throw new TypeError('read is required');
+  const start = now();
+  const deadline = start + timeoutMs;
+  let lastKey = '';
+  for (;;) {
+    const repoState = await read();
+    const pr = repoState?.pullRequest;
+    const state = classifyPr(pr);
+    const elapsedSeconds = Math.max(0, Math.floor((now() - start) / 1000));
+    const result = {
+      ...state,
+      pr: pr ? {
+        number: pr.number,
+        url: pr.url,
+        state: pr.state,
+        head: pr.headRefOid,
+        mergeCommit: pr.mergeCommit?.oid ?? null,
+      } : null,
+      main: repoState?.defaultBranchRef ? { name: repoState.defaultBranchRef.name, head: repoState.defaultBranchRef.target?.oid ?? null } : null,
+      elapsedSeconds,
+    };
+    const key = `${state.done}:${state.result ?? ''}:${state.status ?? ''}:${state.entry?.position ?? ''}:${state.removal?.id ?? ''}`;
+    if (key !== lastKey) {
+      lastKey = key;
+      onStatus(result);
+    }
+    if (state.done) return result;
+    if (now() + intervalMs > deadline) return { ...result, done: true, result: 'timeout' };
+    await sleepImpl(intervalMs);
+  }
+}
+
+function printFinal(result, json) {
+  if (json) {
+    console.log(JSON.stringify(result));
+    return;
+  }
+  if (result.result === 'merged') console.log(`pr-wait: merged into ${result.main?.name ?? 'main'} (merge commit ${result.mergeCommit ?? result.pr?.mergeCommit ?? 'unknown'})`);
+  else if (result.result === 'removed') console.log(`pr-wait: removed from the merge queue: ${result.removal?.reason || 'reason unknown'}`);
+  else if (result.result === 'closed') console.log('pr-wait: pull request was closed without merging');
+  else if (result.result === 'timeout') console.log('pr-wait: timed out before the pull request merged or left the queue');
+  else console.log(`pr-wait: ${result.result}`);
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.positional.length !== 1 || !/^\d+$/.test(args.positional[0])) throw new Error('Usage: node scripts/pr-wait.mjs <番号> [--repo owner/repo] [--timeout-minutes 180] [--interval-seconds 30] [--json]');
+  const number = Number(args.positional[0]);
+  const repo = args.repo ?? await resolveRepo();
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error('Pass --repo owner/repo');
+  const timeoutMs = parsePositiveNumber('timeout-minutes', args['timeout-minutes'], DEFAULT_TIMEOUT_MINUTES) * 60_000;
+  const intervalMs = parsePositiveNumber('interval-seconds', args['interval-seconds'], DEFAULT_INTERVAL_SECONDS) * 1000;
+  const result = await waitForPr({
+    read: () => readPr({ repo, number }),
+    repo, number, timeoutMs, intervalMs,
+    onStatus: state => {
+      if (!args.json) console.log(statusLine({ number, repo, ...state }));
+    },
+  });
+  printFinal(result, args.json);
+  if (result.result !== 'merged') process.exitCode = 2;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(err => {
+    console.error(`pr-wait: ${err.message}`);
+    process.exitCode = /^(Usage|Unknown argument|Duplicate argument|Missing value|--)/.test(err.message) ? 1 : 2;
+  });
+}

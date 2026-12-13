@@ -1,8 +1,31 @@
 #!/bin/sh
 # このリポジトリは core.hooksPath=.githooks で、PC 全体（global）の core.hooksPath を上書きする。
-# そのままだと global の pre-push（push 前の検査）が走らないので、あればここから同じ引数・標準入力で引き継ぎ、終了コードを返す。
+# そのままだと global の pre-push（push 前の検査）が走らないので、あればこのリポジトリの検査の後に同じ引数・標準入力で引き継ぐ。
 # global の pre-push は、検査のあとでリポジトリ本来の pre-push（このファイル）へ引き継ぎ直すことがある。
-# 印（PLEIAD_GLOBAL_PRE_PUSH）が立っていればその往復なので、global へは戻らず、このリポジトリの仕事（今は無い）だけをする。
+# 印（PLEIAD_GLOBAL_PRE_PUSH）が立っていればその往復なので、global へは戻らない。
+input=$(cat) || exit 1
+
+# main への直接の push は merge queue を飛ばし、どこでも全部の試験が回らないまま公開へ進める。
+# release-bump.mjs が自分で動かす git にだけ付ける PLEIAD_MAIN_UPDATE=1 のときだけ通す（版の commit とタグの atomic push）。
+# ほかのブランチ・タグ・integ/* はここでは止めない。
+if [ "$PLEIAD_MAIN_UPDATE" != 1 ]; then
+  blocked=$(printf '%s\n' "$input" | while read -r local_ref local_sha remote_ref remote_sha; do
+    [ "$remote_ref" = "refs/heads/main" ] && echo yes
+  done)
+  if [ -n "$blocked" ]; then
+    {
+      echo "main への直接の push を断りました。merge queue を通さない commit は、どこでも全部の試験が回りません。"
+      echo "代わりに作業ブランチを push して PR を出し、速い検査が通ったら merge queue に入れてください。"
+      echo "  git push origin <branch>"
+      echo "  gh pr create"
+      echo "  gh pr merge <番号> --auto"
+      echo "  node scripts/pr-wait.mjs <番号>   (merge queue の結果を待つ)"
+      echo "版上げだけは release-bump.mjs が PLEIAD_MAIN_UPDATE=1 を付けて送ります。手で迂回するためにこの環境変数を付けないでください。"
+    } >&2
+    exit 1
+  fi
+fi
+
 [ -n "$PLEIAD_GLOBAL_PRE_PUSH" ] && exit 0
 dir=$(git config --global --type=path --get core.hooksPath 2>/dev/null) || exit 0
 [ -n "$dir" ] || exit 0
@@ -11,4 +34,8 @@ global="$dir/pre-push"
 [ "$global" -ef "$0" ] && exit 0
 PLEIAD_GLOBAL_PRE_PUSH=1
 export PLEIAD_GLOBAL_PRE_PUSH
-exec "$global" "$@"
+# 先ほど読んだ標準入力を、global の hook へそのまま渡し直す（pre-push の行は先に読むと消える）。
+[ -n "$input" ] || exec "$global" "$@" </dev/null
+exec "$global" "$@" <<EOF
+$input
+EOF

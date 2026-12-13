@@ -13,6 +13,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { ROOT } from '../lib/server.mjs';
+import { releaseCommitParent, releaseBumpFiles } from '../../scripts/release-files.mjs';
 import { parseArgs, UsageError, bumpPackageJson, bumpPackageLock, checkNotes, notesTemplate, TEMPLATE_TITLE, TEMPLATE_ITEM, alphaCoreError, githubRepoOf } from '../../scripts/release-bump.mjs';
 import { FORMAT_RULE, FORMAT_MARKERS, readMarker, formatErrors, refPatternMatches, protectionErrors, loadRulesets, ALPHA_RELEASE_WARN, alphaReleaseCountWarning } from '../../scripts/release-alpha-guard.mjs';
 
@@ -126,7 +127,7 @@ export default async function (t) {
     fs.mkdirSync(path.join(work, 'desktop'));
     git(work, 'init', '-q', '-b', 'main');
     for (const [k, v] of [['user.name', 'T'], ['user.email', 't@example.com'], ['core.autocrlf', 'false'], ['commit.gpgsign', 'false'], ['tag.gpgsign', 'false']]) git(work, 'config', k, v);
-    for (const f of ['release-info.mjs', 'release-bump.mjs', 'release-alpha-guard.mjs', 'release-notes-fragments.mjs']) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(work, 'scripts', f));
+    for (const f of ['release-files.mjs', 'release-info.mjs', 'release-bump.mjs', 'release-alpha-guard.mjs', 'release-notes-fragments.mjs']) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(work, 'scripts', f));
     // 形式の番号のファイル（α の版上げが origin/main と比べる）。中身は番号の行だけ
     fs.mkdirSync(path.join(work, 'core'));
     const formatFiles = { 'core/data-schema.mjs': 'export const DATA_SCHEMA = 6;\n', 'core/protocol.mjs': 'export const PROTOCOL_VERSION = 4;\n', 'core/main-link.mjs': 'export const IPC_RANGE = [1, 1];\n', 'desktop/server-link.cjs': 'const IPC_RANGE = [1, 1];\n' };
@@ -224,14 +225,18 @@ export default async function (t) {
       const head = git(work, 'rev-parse', 'HEAD');
       const pkg = fs.readFileSync(path.join(work, 'package.json'), 'utf8');
       const lock = fs.readFileSync(path.join(work, 'package-lock.json'), 'utf8');
+      t.ok('実際の版上げの変更一覧が許可一覧と一致し、公開前の検査が親を選ぶ', files(head).join() === releaseBumpFiles('0.1.0-beta.3').sort().join() && releaseCommitParent(head, work)?.parent === git(work, 'rev-parse', 'HEAD~1'));
       t.ok('版上げ: commit は版・原稿・生成物の 5 ファイルだけ（package.json・package-lock.json・releases/<版>.json・web/release-info.json）', r.code === 0 && head !== baseSha && files(head).join() === ['package-lock.json', 'package.json', 'releases/0.1.0-beta.3.json', 'web/release-info-full.json', 'web/release-info.json'].join(), `${r.code} ${files(head)} ${r.out}`);
       t.ok('package.json は 1 行・package-lock.json は 2 行だけが変わり、CRLF のまま', pkg === PKG('0.1.0-beta.3') && lock === LOCK('0.1.0-beta.3') && git(work, 'diff', '--numstat', 'HEAD~1', 'HEAD', '--', 'package.json').startsWith('1\t1') && git(work, 'diff', '--numstat', 'HEAD~1', 'HEAD', '--', 'package-lock.json').startsWith('2\t2') && noLoneLf(pkg) && noLoneLf(lock));
       t.ok('commit の題は `<版>: <原稿の見出し>`・末尾に --trailer', git(work, 'log', '-1', '--format=%s').startsWith('0.1.0-beta.3: 0.1.0-beta.3 の見出し') && git(work, 'log', '-1', '--format=%B').includes('\n\nCo-Authored-By: Someone <s@example.com>'));
       t.ok('タグ v<版> が commit に付く', git(work, 'rev-parse', 'v0.1.0-beta.3^{commit}') === head);
       const web = JSON.parse(fs.readFileSync(path.join(work, 'web', 'release-info.json'), 'utf8'));
       t.ok('web/release-info.json は新しい版の原稿を先頭に持つ', web.version === '0.1.0-beta.3' && web.releases[0].version === '0.1.0-beta.3');
-      t.ok('既定では push しない（origin の main もタグも動かない）・次に打つ命令を出す', git(origin, 'rev-parse', 'main') !== head && sh('git', ['rev-parse', '-q', '--verify', 'refs/tags/v0.1.0-beta.3'], origin).code !== 0 && r.out.includes('git push --atomic origin main v0.1.0-beta.3') && r.out.includes('まだ push していない'), r.out);
+      t.ok('既定では push しない（origin の main もタグも動かない）・次に打つ命令を出す', git(origin, 'rev-parse', 'main') !== head && sh('git', ['rev-parse', '-q', '--verify', 'refs/tags/v0.1.0-beta.3'], origin).code !== 0 && r.out.includes('node scripts/release-bump.mjs 0.1.0-beta.3 --push-existing') && r.out.includes('まだ push していない'), r.out);
       t.ok('作業ツリーは clean', untouched());
+      t.ok('別の版のタグでは送らない', bump(['0.1.0-beta.2', '--push-existing']).code !== 0 && git(origin, 'rev-parse', 'main') !== head);
+      const sent = bump(['0.1.0-beta.3', '--push-existing']);
+      t.ok('作成済みの版とタグだけを後から送れる', sent.code === 0 && git(origin, 'rev-parse', 'main') === head && git(origin, 'rev-parse', 'v0.1.0-beta.3^{commit}') === head, sent.out);
     }
 
     // 版上げ 2 回目: 手で書いた原稿（未追跡）を使い、--push で main とタグが一緒に届く
@@ -269,6 +274,7 @@ export default async function (t) {
       git(work, 'push', '-q', 'origin', 'main');   // これまでの版上げ（未 push だった 0.2.0）を届けて、origin/main に追いつかせる
       fs.mkdirSync(path.join(work, '.githooks'), { recursive: true });
       fs.writeFileSync(path.join(work, '.githooks', 'reference-transaction'), fs.readFileSync(path.join(ROOT, '.githooks', 'reference-transaction'), 'utf8').replace(/\r\n/g, '\n'), { mode: 0o755 });
+      fs.copyFileSync(path.join(ROOT, '.githooks', 'pre-push'), path.join(work, '.githooks', 'pre-push'));
       git(work, 'add', '-A');
       git(work, 'commit', '-q', '-m', 'hook');   // フック自身の commit は、フックを有効にする前に入れて push する
       git(work, 'push', '-q', 'origin', 'main');
@@ -307,7 +313,7 @@ export default async function (t) {
       const r = bump(['0.3.0-beta.1', '--from', 'integ', '--skip-checks']);
       const head = git(work, 'rev-parse', 'HEAD');
       t.ok('--from: integ を main に早送りし、その上に版の commit とタグを作る（フックの上でも通る）', r.code === 0 && git(work, 'rev-parse', 'HEAD~1') === integ && git(work, 'rev-parse', 'v0.3.0-beta.1^{commit}') === head && git(work, 'rev-parse', 'HEAD:integ.txt') !== '', r.out);
-      t.ok('push しないで終わるときは、main が origin/main より進んでいることを大きく警告し、送る命令とやめる手順を出す（origin は動かない）', r.out.includes('!!!! まだ push していない !!!!') && r.out.includes('2 commit 進んでいる') && r.out.includes('git push --atomic origin main v0.3.0-beta.1') && r.out.includes('git reset --hard origin/main') && r.out.includes('--from で入れた integ') && git(origin, 'rev-parse', 'main') === mainBefore, r.out);
+      t.ok('push しないで終わるときは、main が origin/main より進んでいることを大きく警告し、送る命令とやめる手順を出す（origin は動かない）', r.out.includes('!!!! まだ push していない !!!!') && r.out.includes('2 commit 進んでいる') && r.out.includes('node scripts/release-bump.mjs 0.3.0-beta.1 --push-existing') && r.out.includes('git reset --hard origin/main') && r.out.includes('--from で入れた integ') && git(origin, 'rev-parse', 'main') === mainBefore, r.out);
       const reset = sh('git', ['reset', '--hard', 'origin/main'], work);
       t.ok('警告どおり、origin/main への reset --hard でやめられる（フックは追いつきを通す）', reset.code === 0 && git(work, 'rev-parse', 'HEAD') === mainBefore, reset.out);
       git(work, 'tag', '-d', 'v0.3.0-beta.1');

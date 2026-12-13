@@ -80,8 +80,8 @@ export default async function (t) {
     git(work, 'remote', 'add', 'origin', remote);
     let n = 0;
     const commit = () => { fs.writeFileSync(path.join(work, 'f.txt'), `${++n}\n`); git(work, 'add', '-A'); git(work, 'commit', '-q', '-m', `c${n}`); return git(work, 'rev-parse', 'HEAD'); };
-    const remoteMain = () => sh(['rev-parse', '--verify', '-q', 'refs/heads/main'], remote).stdout;
-    const push = () => sh(['push', 'origin', 'HEAD:refs/heads/main'], work);
+    const remoteTopic = () => sh(['rev-parse', '--verify', '-q', 'refs/heads/topic'], remote).stdout;
+    const push = () => sh(['push', 'origin', 'HEAD:refs/heads/topic'], work);
 
     fs.writeFileSync(`${ghooks}/pre-push`, fake, { mode: 0o755 });
     setGlobal(ghooks);
@@ -93,9 +93,9 @@ export default async function (t) {
       const r = push();
       const args = (fakeRead('args') ?? '').split('\n');
       const stdin = fakeRead('stdin') ?? '';
-      t.ok('global の pre-push が走り、push は通る', r.code === 0 && remoteMain() === c1 && fakeRead('count')?.trim() === '1', r.out);
+      t.ok('global の pre-push が走り、push は通る', r.code === 0 && remoteTopic() === c1 && fakeRead('count')?.trim() === '1', r.out);
       t.ok('引数（push 先の名前と URL）がそのまま届く', args[0] === 'origin' && args[1]?.replace(/\\/g, '/').endsWith('remote.git'), JSON.stringify(args));
-      t.ok('標準入力（push する ref の一覧）がそのまま届く', stdin.startsWith('HEAD ' + c1 + ' refs/heads/main '), stdin);
+      t.ok('標準入力（push する ref の一覧）がそのまま届く', stdin.startsWith('HEAD ' + c1 + ' refs/heads/topic '), stdin);
       t.ok('global へ引き継ぐときは印（PLEIAD_GLOBAL_PRE_PUSH=1）を立てる', fakeRead('mark')?.trim() === '1');
     }
 
@@ -104,14 +104,14 @@ export default async function (t) {
     const c2 = commit();
     {
       const r = push();
-      t.ok('global の pre-push が 1 を返すと push が止まる（push 先は動かない）', r.code !== 0 && remoteMain() === c1 && fakeRead('count')?.trim() === '1', r.out);
+      t.ok('global の pre-push が 1 を返すと push が止まる（push 先は動かない）', r.code !== 0 && remoteTopic() === c1 && fakeRead('count')?.trim() === '1', r.out);
     }
 
     // (c) 往復しない: pushguard と同じく、検査のあとでリポジトリ本来の pre-push へ引き継ぎ直す
     fakeReset('handoff');
     {
       const r = push();
-      t.ok('global がリポジトリ本来の pre-push へ引き継ぎ直しても往復せず、global は 1 回だけ走って push は通る', r.code === 0 && remoteMain() === c2 && fakeRead('count')?.trim() === '1', r.out);
+      t.ok('global がリポジトリ本来の pre-push へ引き継ぎ直しても往復せず、global は 1 回だけ走って push は通る', r.code === 0 && remoteTopic() === c2 && fakeRead('count')?.trim() === '1', r.out);
       t.ok('引き継ぎ直しでも、リポジトリ本来の pre-push には印が立ったまま届く（global へ戻らない）', fakeRead('mark')?.trim() === '1');
     }
 
@@ -121,26 +121,26 @@ export default async function (t) {
     setGlobal(null);
     {
       const r = push();
-      t.ok('global の core.hooksPath が無ければ何もせず通る', r.code === 0 && remoteMain() === c3 && fakeRead('count') === null, r.out);
+      t.ok('global の core.hooksPath が無ければ何もせず通る', r.code === 0 && remoteTopic() === c3 && fakeRead('count') === null, r.out);
     }
     const c4 = commit();
     fs.mkdirSync(path.join(tmp, 'empty-hooks'));
     setGlobal(fwd(path.join(tmp, 'empty-hooks')));
     {
       const r = push();
-      t.ok('global の hooksPath に pre-push が無ければ通る', r.code === 0 && remoteMain() === c4 && fakeRead('count') === null, r.out);
+      t.ok('global の hooksPath に pre-push が無ければ通る', r.code === 0 && remoteTopic() === c4 && fakeRead('count') === null, r.out);
     }
     const c5 = commit();
     setGlobal(fwd(path.join(work, '.githooks')));
     {
       const r = push();
-      t.ok('global の hooksPath がこのリポジトリのフック自身なら、自分を呼び直さず通る', r.code === 0 && remoteMain() === c5 && fakeRead('count') === null, r.out);
+      t.ok('global の hooksPath がこのリポジトリのフック自身なら、自分を呼び直さず通る', r.code === 0 && remoteTopic() === c5 && fakeRead('count') === null, r.out);
     }
     const c6 = commit();
     fs.rmSync(globalConfig);
     {
       const r = push();
-      t.ok('global の設定ファイルそのものが無くても通る', r.code === 0 && remoteMain() === c6 && fakeRead('count') === null, r.out);
+      t.ok('global の設定ファイルそのものが無くても通る', r.code === 0 && remoteTopic() === c6 && fakeRead('count') === null, r.out);
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

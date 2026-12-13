@@ -1,0 +1,37 @@
+// CI のまとめジョブ（scripts/ci-summary.mjs）: PR では速い検査だけ、merge_group・push・手動では全部の検査を必要にする判定。
+import { evaluateNeeds, QUICK_SUCCESS_JOBS, QUICK_SKIPPED_JOBS, FULL_SUCCESS_JOBS, FULL_SKIPPED_JOBS } from '../../scripts/ci-summary.mjs';
+
+export const name = 'ci-summary';
+export const title = 'CI のまとめは PR の速い検査と merge_group の全部の検査をイベントごとに確かめる';
+
+const needs = (success, skipped) => Object.fromEntries([
+  ...success.map(name => [name, { result: 'success' }]),
+  ...skipped.map(name => [name, { result: 'skipped' }]),
+]);
+const quick = () => needs(QUICK_SUCCESS_JOBS, QUICK_SKIPPED_JOBS);
+const full = () => needs(FULL_SUCCESS_JOBS, FULL_SKIPPED_JOBS);
+
+export default async function (t) {
+  t.ok('PR: decision-ledger・test-pr・ui が success で、重いジョブが skipped なら通る', evaluateNeeds({ eventName: 'pull_request', needs: quick() }).length === 0);
+  for (const eventName of ['push', 'merge_group', 'workflow_dispatch']) {
+    t.ok(`${eventName}: 全部の重いジョブが success で、test-pr が skipped なら通る`, evaluateNeeds({ eventName, needs: full() }).length === 0, JSON.stringify(evaluateNeeds({ eventName, needs: full() })));
+  }
+
+  const prHeavyRan = quick();
+  prHeavyRan.test = { result: 'success' };
+  const prFailures = evaluateNeeds({ eventName: 'pull_request', needs: prHeavyRan });
+  t.ok('PR: 重いジョブが走ったら落とす（PR の CI を速く保つ）', prFailures.some(x => x === 'test: expected skipped in pull_request, got success'), JSON.stringify(prFailures));
+  const prFailed = quick();
+  prFailed['test-pr'] = { result: 'failure' };
+  t.ok('PR: test-pr の failure は failure のまま落とす', evaluateNeeds({ eventName: 'pull_request', needs: prFailed }).some(x => x.includes('test-pr: expected success, got failure')));
+
+  const fullMissing = full();
+  fullMissing.browser = { result: 'skipped' };
+  const fullFailures = evaluateNeeds({ eventName: 'merge_group', needs: fullMissing });
+  t.ok('merge_group: browser が飛ばされていれば落とす（全部の試験が必須）', fullFailures.some(x => x === 'browser: expected success, got skipped'), JSON.stringify(fullFailures));
+  const fullPrRan = full();
+  fullPrRan['test-pr'] = { result: 'success' };
+  t.ok('merge_group: PR 専用の test-pr が走れば落とす（同じ試験を重ねない）', evaluateNeeds({ eventName: 'merge_group', needs: fullPrRan }).some(x => x.includes('test-pr: expected skipped in merge_group, got success')));
+  t.ok('schedule など未知のイベントは落とす', evaluateNeeds({ eventName: 'schedule', needs: full() }).some(x => x.startsWith('unsupported event')));
+  t.ok('needs に無いジョブは missing として落とす', evaluateNeeds({ eventName: 'merge_group', needs: {} }).some(x => x.includes('decision-ledger: expected success, got missing')));
+}
