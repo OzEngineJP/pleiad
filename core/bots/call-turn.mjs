@@ -6,6 +6,7 @@ import { parseCallInput } from '../call/contract.mjs';
 import { CallError } from '../call/room.mjs';
 import { channelWorkspaceId } from '../channels/types.mjs';
 import { turnBilling } from '../plus/turn-billing.mjs';
+import { callReply } from './call-reply.mjs';
 import { replyText } from './dispatch.mjs';
 import { SILENT_MARK } from './silence.mjs';
 import { OWNER } from '../call/record-format.mjs';
@@ -52,7 +53,7 @@ async function resolveTarget(host, bot) {
   return { backend, accountId, endpoint };
 }
 
-export function createCallBots({ rooms, transcript, voice, host, channels, bots, t, now = Date.now }) {
+export function createCallBots({ rooms, transcript, voice, host, replyRoute, channels, bots, t, now = Date.now }) {
   const calls = new Map();
   const live = callId => ({ bots: [...(calls.get(callId)?.members.values() ?? [])].map(m => m.view) });
   const announce = callId => rooms.publishBots({ callId, ...live(callId) });
@@ -67,18 +68,32 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
         : channel.members?.includes(b.id)));
   }
 
-  async function check(bot, c) {
-    const target = await resolveTarget(host, bot).catch(() => null);
-    if (!target) return { reason: 'botUnavailable' };
-    const reason = await voice.botReason(c.channelId, c.callId, c.dm).catch(() => 'tts');
-    return { target, reason };
+  const routeFor = c => replyRoute?.(turnBilling({ workspaceId: c.workspaceId, bot: true, purpose: 'call' }));
+
+  async function refreshReplies() {
+    for (const c of calls.values()) {
+      if (!c.members.size) continue;
+      const route = await routeFor(c);
+      if (calls.get(c.callId) !== c) continue;
+      for (const member of c.members.values()) member.view.fallback = route?.displayFallback ?? route?.fallback;
+      announce(c.callId);
+    }
   }
 
-  function add(c, bot, reason) {
+  async function check(bot, c) {
+    const route = await routeFor(c);
+    const direct = route?.endpoint && !route.fallback;
+    const target = direct ? null : await resolveTarget(host, bot).catch(() => null);
+    if (direct ? bot.workspaceUnavailable || !await host.botEnablement.allowed() : !target) return { reason: 'botUnavailable' };
+    const reason = await voice.botReason(c.channelId, c.callId, c.dm).catch(() => 'tts');
+    return { target, reason, route, fallback: route?.displayFallback ?? route?.fallback };
+  }
+
+  function add(c, bot, reason, fallback) {
     if (c.members.has(bot.id)) return;
     const generation = c.generations.get(bot.id) ?? 1;
     c.generations.set(bot.id, generation);
-    const view = { botId: bot.id, name: bot.name, avatarVersion: bot.avatarVersion ?? null, generation,
+    const view = { botId: bot.id, name: bot.name, avatarVersion: bot.avatarVersion ?? null, generation, fallback,
       ...(reason ? { status: 'error', reason } : { status: voice.botReady() ? 'listening' : 'ringing' }) };
     const member = { view, lines: [], since: now() - c.startedAt, controller: new AbortController(), inactive: !!reason };
     c.members.set(bot.id, member);
@@ -95,13 +110,22 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
         announce(c.callId);
         return;
       }
+      if (member.latest || member.view.status === 'hearing') return;
+      const current = new AbortController();
+      const greeting = AbortSignal.any([signal, current.signal]);
+      member.current = current;
       const text = t('channels:call.v2.bot.greeting', { name: bot.name });
       try {
-        await speak(c, member, ++c.turn, text);
+        await speak(c, member, ++c.turn, { text, signal: greeting });
+        if (greeting.aborted) return;
+        view.status = 'listening';
+        announce(c.callId);
       } catch {
-        if (signal.aborted) return;
+        if (greeting.aborted) return;
         Object.assign(view, { status: 'error', reason: 'tts' });
         announce(c.callId);
+      } finally {
+        member.current = null;
       }
     });
   }
@@ -119,8 +143,8 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
     const bot = (await roster(channelId, actor.workspaceId)).find(b => b.dmChannelId === channelId
       && (!dmSessionId || b.dmSessionId === dmSessionId));
     if (!bot) return;
-    const { reason } = await check(bot, c);
-    if (calls.get(callId) === c && seat.valid() && !c.generations.has(bot.id)) add(c, bot, reason);
+    const { reason, fallback } = await check(bot, c);
+    if (calls.get(callId) === c && seat.valid() && !c.generations.has(bot.id)) add(c, bot, reason, fallback);
   }
 
   async function run(op, actor, raw) {
@@ -164,38 +188,58 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
     }
     const bot = list.find(b => b.id === botId);
     if (!bot) throw new CallError('CALL_NOT_MEMBER');
-    const { reason } = await check(bot, c);
+    const { reason, fallback } = await check(bot, c);
     valid();
     if (!c.requests.has(request) && generation === c.generations.get(botId)) {
       if (reason) throw new CallError('INVALID', { reason });
       c.requests.add(request);
       if (c.members.get(botId)?.inactive) c.members.delete(botId);
-      add(c, bot);
+      add(c, bot, null, fallback);
     }
     return live(callId);
   }
 
-  async function speak(c, member, turnId, text) {
+  async function speak(c, member, turnId, { text, stream, signal }) {
     const { callId } = c;
     const { botId } = member.view;
-    const { signal } = member.controller;
     const id = createHash('sha256').update(JSON.stringify([callId, botId, turnId])).digest('hex');
     const speaker = { kind: 'bot', id: botId, name: member.view.name, avatarVersion: member.view.avatarVersion };
-    const reply = { id, speaker, at: Math.max(0, now() - c.startedAt), text, rev: 1, phase: 'final' };
-    if (!transcript.botFinal({ callId, row: reply })) return;
-    for (const listener of c.members.values()) if (!listener.inactive) remember(listener, reply);
-    delete member.view.reason;
-    member.view.status = 'speaking';
-    announce(callId);
-    await voice.speakBot({ callId, channelId: c.channelId, text, signal });
-    if (signal.aborted) return;
-    member.view.status = 'listening';
-    announce(callId);
+    let reply;
+    function played(sentence) {
+      reply ??= { id, speaker, at: Math.max(0, now() - c.startedAt), text: '', rev: 0 };
+      reply.text += (/[.!?]$/.test(reply.text) ? ' ' : '') + sentence;
+      transcript.botPartial({ callId, row: { ...reply, rev: ++reply.rev, phase: 'partial' } });
+    }
+    function finish() {
+      if (!reply) return;
+      const final = { ...reply, ...(signal.aborted ? { interrupted: true } : {}), rev: reply.rev + 1, phase: 'final' };
+      reply = null;
+      if (transcript.botFinal({ callId, row: final })) {
+        for (const listener of c.members.values()) if (!listener.inactive) remember(listener, final);
+      }
+    }
+    try {
+      const mode = await voice.speakBot({ callId, text, stream, signal, played, onStopped: finish, started: () => {
+        if (signal.aborted) return;
+        member.view.status = 'speaking';
+        announce(callId);
+      } });
+      // 読み上げの上限後は最初から文字で返す。再生中に切れた続きを補わない。
+      if (mode === 'textOnly' && !signal.aborted) {
+        const content = stream ? (await Array.fromAsync(stream)).join('') : text;
+        if (content && !signal.aborted) reply = { id, speaker, at: Math.max(0, now() - c.startedAt), text: content, rev: 0 };
+      }
+    } finally {
+      finish();
+      await stream?.return();
+    }
   }
 
   async function respond(c, member, { callId, botId, generation, turnId, row }) {
-    const { signal } = member.controller;
+    const current = new AbortController();
+    const signal = AbortSignal.any([member.controller.signal, current.signal]);
     if (member.inactive || signal.aborted || generation !== member.view.generation || member.latest !== turnId) return;
+    member.current = current;
     function state(status, reason) {
       if (signal.aborted) return;
       member.view.status = status;
@@ -207,27 +251,84 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
     try {
       const bot = (await roster(c.channelId, c.workspaceId)).find(b => b.id === botId);
       if (!bot) return state('error', failure);
-      const { target, reason } = await check(bot, c);
+      const { target, reason, route } = await check(bot, c);
       if (reason) return state('error', reason);
       if (signal.aborted || member.latest !== turnId || !member.lines.some(l => l.id === row.id)) return;
+      member.view.fallback = route?.displayFallback ?? route?.fallback;
       state('thinking');
-      const result = await host.internalCall({
-        ...target, kind: 'callBot', botId, signal, cwd: os.homedir(), locale: host.currentLocale?.(),
-        model: bot.model || undefined, effort: bot.effort || undefined,
-        billing: turnBilling({ workspaceId: c.workspaceId, bot: true, internal: true }),
-        timeoutMs: 60_000,
-        prompt: [bot.persona, `You are ${member.view.name} in a live call. Reply briefly in the speaker’s language. Your reply will be read aloud. Do not use Markdown, lists or URLs.`,
-          `If no answer is needed, return only ${SILENT_MARK}. Respond to the line marked > in this transcript:`,
-          ...member.lines.map(l => (l.id === row.id ? '> ' : '  ') + l.line)].filter(Boolean).join('\n'),
-      });
-      if (signal.aborted) return;
-      if (result.aborted && result.reason === 'timeout') return state('listening');
-      if (result.aborted) return state('error', failure);
-      const text = replyText([result.text]);
-      if (!text) return state('listening');
+      const prompt = [bot.persona, `You are ${member.view.name} in a live call. Reply naturally in the speaker’s language, in brief conversational sentences. Do not use Markdown, lists or URLs.
+You have no tools. Never assert unverified facts about code or data. When verification or work is needed, say you will check and report back later. Do not claim you already did it.`,
+        `If no answer is needed, return only ${SILENT_MARK}. Respond to the line marked > in this transcript:`,
+        ...member.lines.map(l => (l.id === row.id ? '> ' : '  ') + l.line)].filter(Boolean).join('\n');
+      let stream, text;
+      if (!target) {
+        try {
+          stream = await callReply({ ...route, prompt, signal });
+          route.modelAvailable?.(true);
+          member.view.fallback = undefined;
+        } catch (error) {
+          if (signal.aborted) return;
+          const limit = error.code === 'credit_exhausted';
+          const key = [401, 402, 403].includes(error.status) ||
+            ['unauthenticated', 'not_plus', 'model_unavailable', 'no_key'].includes(error.code);
+          if (limit) route.noteLimit(error.resetAt);
+          if (error.code === 'model_unavailable') route.modelAvailable(false);
+          member.view.fallback = limit || key ? { reason: limit ? 'limit' : 'key', resetAt: error.resetAt ?? null } : undefined;
+          announce(callId);
+          if ((limit || key) && error.code !== 'model_unavailable') void route.endpoint.refreshAccount?.();
+        }
+      }
+      if (!stream) {
+        const agent = target ?? await resolveTarget(host, bot);
+        if (!agent || signal.aborted) return state('error', failure);
+        const result = await host.internalCall({
+          ...agent, kind: 'callBot', botId, signal, cwd: os.homedir(), locale: host.currentLocale?.(),
+          model: bot.model || undefined, effort: bot.effort || undefined,
+          billing: turnBilling({ workspaceId: c.workspaceId, bot: true, internal: true }),
+          timeoutMs: 60_000, prompt,
+        });
+        if (signal.aborted) return;
+        if (result.aborted && result.reason === 'timeout') return state('listening');
+        if (result.aborted) return state('error', failure);
+        text = replyText([result.text]);
+        if (!text) return state('listening');
+      }
       failure = 'tts';
-      await speak(c, member, turnId, text);
+      await speak(c, member, turnId, { text, stream, signal });
+      state('listening');
     } catch { state('error', failure); }
+    finally {
+      if (member.current === current) {
+        member.current = null;
+        if (!signal.aborted) member.addressed = false;
+      }
+    }
+  }
+
+  function hearing(callId) {
+    const c = calls.get(callId);
+    if (!c) return;
+    for (const member of c.members.values()) {
+      if (member.inactive) continue;
+      member.latest = null;
+      member.current?.abort();
+      member.view.status = 'hearing';
+    }
+    announce(callId);
+  }
+  voice.onSpeech?.(hearing);
+
+  function onHumanDrop(callId) {
+    const c = calls.get(callId);
+    if (!c) return;
+    let changed = false;
+    for (const member of c.members.values()) {
+      if (member.view.status !== 'hearing' || member.latest) continue;
+      member.view.status = 'listening';
+      member.addressed = false;
+      changed = true;
+    }
+    if (changed) announce(callId);
   }
 
   function onHumanFinal({ callId, row }) {
@@ -239,8 +340,17 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
     const matched = alone ? null : calledNames(row.text, c.members.values());
     for (const member of c.members.values()) {
       if (member.inactive || row.at < member.since) continue;
+      const continued = member.addressed && (member.current || member.view.status === 'hearing');
+      member.current?.abort();
+      member.latest = null;
       remember(member, row);
-      if (matched && !matched.has(member.view.name)) continue;
+      if (matched && !matched.has(member.view.name) && (matched.size || !continued)) {
+        member.addressed = false;
+        member.view.status = 'listening';
+        announce(callId);
+        continue;
+      }
+      member.addressed = true;
       const { botId, generation } = member.view;
       const turn = { callId, botId, generation, turnId: ++c.turn, row };
       member.latest = turn.turnId;
@@ -255,5 +365,5 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
     for (const member of c?.members.values() ?? []) member.controller.abort();
     voice.endBots(callId);
   }
-  return { start, run, live, onHumanFinal, end };
+  return { start, run, live, onHumanFinal, onHumanDrop, refreshReplies, end };
 }

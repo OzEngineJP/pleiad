@@ -38,13 +38,14 @@ export function useDeviceSettingsPage<T>(source: Pick<Source, 'onChange'>, load:
   return { value, refresh };
 }
 
-export function OpenRouterSettings({ source, t, keys, refresh }: {
-  source: Source;
+export function OpenRouterSettings({ source, t, keys, refresh, call = false }: {
+  source: Pick<Source, 'choose' | 'register' | 'loginPlus' | 'openKeys'>;
+  call?: boolean;
   t: Translate;
   keys: Keys | null;
   refresh: () => Promise<void>;
 }) {
-  const use = 'computer:decider';
+  const use = call ? 'call:reply' : 'computer:decider';
   const root = useRef<HTMLDivElement>(null);
   const focus = useRef<string | null>(null);
   const busy = useRef(false);
@@ -54,8 +55,8 @@ export function OpenRouterSettings({ source, t, keys, refresh }: {
   const viaPlus = selection === 'plus';
   const plus = keys?.plus;
   const deferred = keys?.migration?.state === 'deferred';
-  const title = t('apiKeys.computer.title');
-  const selectLabel = t('apiKeys.computer.selectLabel');
+  const title = call ? t('apiKeys.call.title') : t('apiKeys.computer.title');
+  const selectLabel = call ? title : t('apiKeys.computer.selectLabel');
   const pickerFocus = 'sel:decider';
   const registerFocus = 'regin:decider';
 
@@ -82,14 +83,14 @@ export function OpenRouterSettings({ source, t, keys, refresh }: {
       finally { await refresh(); busy.current = false; }
     }
     const choose = (id: string | null) => {
-      const done = id === 'plus' ? t('apiKeys.computer.plusChosen') : id ? t('apiKeys.computer.chosen') : t('apiKeys.computer.unchosen');
+      const done = call ? t('voice.settings.saved') : id === 'plus' ? t('apiKeys.computer.plusChosen') : id ? t('apiKeys.computer.chosen') : t('apiKeys.computer.unchosen');
       return change(() => source.choose(use, id), done, id === 'plus' ? 'plus' : id === null ? 'row:none' : pickerFocus);
     };
     if (plus && plusRowVisible(plus)) {
       const { row, selectable } = plusKeyRow({ info: plus, checked: viaPlus, onChoose: () => void choose('plus'),
         onLogin: () => { void source.loginPlus().catch(() => {}); } });
       group.append(row);
-      if (viaPlus && (plus.limitReached || !selectable)) {
+      if (!call && viaPlus && (plus.limitReached || !selectable)) {
         const text = plus.limitReached && selectable ? t('apiKeys.computer.plusLimit') : t('apiKeys.computer.plusUnusable');
         const warning = el('p', 'rm-err', text);
         warning.setAttribute('role', 'alert');
@@ -122,7 +123,7 @@ export function OpenRouterSettings({ source, t, keys, refresh }: {
       disabled: !picker, sub: deferred ? t('apiKeys.deferredShort') : sub,
       end: picker?.element, onChoose: picker?.open, focusKey: 'row:decider',
     }));
-    group.append(keyRadioRow({ name: t('apiKeys.computer.none'), sub: t('apiKeys.computer.noneSub'),
+    if (!call) group.append(keyRadioRow({ name: t('apiKeys.computer.none'), sub: t('apiKeys.computer.noneSub'),
       checked: !viaPlus && !selected, disabled: !keys, onChoose: () => void choose(null), focusKey: 'row:none' }));
     box.append(group);
     const form = registering && keys && !deferred ? registerForm({
@@ -131,7 +132,7 @@ export function OpenRouterSettings({ source, t, keys, refresh }: {
         await source.register(use, key);
         focus.current = pickerFocus;
         setRegistering(false);
-      }, t('apiKeys.computer.registered')),
+      }, call ? t('voice.settings.saved') : t('apiKeys.computer.registered')),
       onCancel: () => { focus.current = pickerFocus; setRegistering(false); },
     }) : null;
     if (form) box.append(form);
@@ -145,11 +146,11 @@ export function OpenRouterSettings({ source, t, keys, refresh }: {
       group.remove();
       form?.remove();
     };
-  }, [source, keys, t, registering, selection, viaPlus, plus, deferred, use, title, selectLabel, pickerFocus, registerFocus, refresh]);
+  }, [call, source, keys, t, registering, selection, viaPlus, plus, deferred, use, title, selectLabel, pickerFocus, registerFocus, refresh]);
 
   return <section className="nf-section"><h4>{title}</h4>
     <div className="nf-card" ref={root} />
-    <p className="mp-note">{t('apiKeys.computer.note')}</p>
+    <p className="mp-note">{call ? t('apiKeys.call.note') : t('apiKeys.computer.note')}</p>
     <p className="rm-state" role="status">{message}</p>
   </section>;
 }

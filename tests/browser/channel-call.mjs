@@ -271,7 +271,7 @@ try {
   // 共有ホストから参加者本人の PC へ、画面の同期と同じ形で記録を写す。
   const member = await open({ port: server.port, token: server.token, headers: { cookie: 'member=alice' } });
   try {
-    const read = (op, args) => member.cmd('invoke', { op, args: { version: 3, ...args } });
+    const read = (op, args) => member.cmd('invoke', { op, args: { version: 4, ...args } });
     const { calls } = await read('call.ended', { since: 0 });
     const call = calls.find(c => c.callId === humanId);
     const tx = await read('call.transcript', { callId: humanId, offset: 0, limit: 10 });
@@ -324,7 +324,7 @@ try {
   await owner.page.getByText(L.history.record, { exact: true }).waitFor({ timeout: WAIT_MS });
   await shots(owner, 'lines-record');
   const localPosts = await store().snapshot(local.id);
-  const tx = await invoke('call.transcript', { version: 3, callId: localPosts[0].notice.call, offset: 0, limit: 10 });
+  const tx = await invoke('call.transcript', { version: 4, callId: localPosts[0].notice.call, offset: 0, limit: 10 });
   const [hello, question, answer, after] = tx.posts;
   check(localPosts.length === 2 && tx.posts.length === 4
     && hello.author.kind === 'bot' && hello.text.includes(owl.name)

@@ -68,8 +68,10 @@ export function BotTile({ bot, style }: { bot: View['bots'][number]; style?: CSS
       </div>
     </Frame>;
   }
-  // 声が出せないときだけ、理由の 1 行（bot の行と同じ訳語）を名前の札に出す。無ければ「応答できません」
-  const label = bot.status === 'error' ? (bot.reason && bot.reason !== 'prepare' ? botReason(bot.reason) : t('channels:call.v2.bot.error')) : undefined;
+  const label = bot.status === 'error' ? (bot.reason && bot.reason !== 'prepare' ? botReason(bot.reason) : t('channels:call.v2.bot.error'))
+    : bot.status === 'speaking' ? t('channels:call.v2.bot.speaking')
+    : bot.status === 'thinking' ? t('channels:call.v2.bot.thinking')
+    : bot.status === 'hearing' ? t('channels:call.v2.bot.hearing') : t('channels:call.v2.bot.listening');
   return <Frame kind="bot" talk={bot.status === 'speaking'} mute={false} name={bot.name}
     status={label ? { label, wait: bot.reason === 'prepare' ? 'noAnswer' : undefined } : undefined} think={bot.status === 'thinking' ? t('channels:call.v2.bot.thinking') : undefined} style={style}>
     <div className="cv-tc"><BotAv name={bot.name} /></div>

@@ -6,9 +6,10 @@
 //   bot の声      seg・バイナリ・seg.end を再生のキューへ。鳴っている間は speaking（通話のオーロラを強める）
 import { createLink } from '../voice/link.mjs';
 import { createCapture } from '../voice/capture.mjs';
-import { createSendGate } from '../voice/send-gate.mjs';
+import { createSendGate, VAD_THRESHOLD } from '../voice/send-gate.mjs';
 import { createPlayer } from '../voice/player.mjs';
 import { t } from '../i18n.mjs';
+import { advanceBarge, BARGE_MS, BARGE_THRESHOLD } from '../voice/engine.mjs';
 
 /** bot の声（ホストの TTS）の標本化レート */
 const DOWNLINK_RATE = 24000;
@@ -28,6 +29,7 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
   const gate = (deps.createSendGate ?? createSendGate)();
   let context = null, capture = null, player = null, link = null;
   let closed = false, ready = false, speaking = false, warned = false;
+  let voiced = 0, hearing = false, interrupted = false;
   let mic = track, micMuted = muted;
 
   const setSpeaking = (on) => { if (speaking === on) return; speaking = on; onChange(); };
@@ -37,7 +39,20 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
     if (!mic || closed || capture) return;
     const mine = makeCapture({
       context, track: mic,
-      onFrame: (frame) => { if (micMuted || capture !== mine) return; for (const buf of gate.push(frame)) link?.sendAudio(buf); },
+      onFrame: frame => {
+        if (micMuted || capture !== mine) return;
+        voiced = Math.min(BARGE_MS, advanceBarge(voiced, frame, speaking ? BARGE_THRESHOLD : VAD_THRESHOLD));
+        if (!voiced) hearing = false;
+        if (voiced >= BARGE_MS && !hearing) {
+          hearing = true;
+          link?.send({ t: 'speech' });
+          if (player?.busy?.() || speaking) {
+            interrupted = true;
+            player?.cancel();
+          }
+        }
+        for (const buf of gate.push(frame)) link?.sendAudio(buf);
+      },
     });
     capture = mine;
     try { await mine.start(); }
@@ -60,10 +75,11 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
       // i18n-dynamic: channels:call.voice.limit.
       case 'limit': notify(t(`channels:call.voice.limit.${msg.reason === 'daily' ? 'daily' : 'call'}`)); break;
       case 'end': stop(); break;
-      case 'seg': player?.seg(msg.id, { text: msg.text }); break;
+      case 'seg': if (!interrupted) player?.seg(msg.id, { text: msg.text }); break;
       case 'seg.end': player?.end(msg.id); break;
       case 'seg.fail': player?.fail(msg.id); break;
-      case 'cancel': player?.cancel(); break;
+      case 'speech.ack': interrupted = false; break;
+      case 'cancel': interrupted = false; player?.cancel(); break;
       default: break;   // partial・final・turn.end は画面に出さない（書き起こしはスレッドの投稿で見える）
     }
   }
@@ -89,7 +105,10 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
       context = new AudioContextImpl();
       player = makePlayer({
         context, sampleRate: DOWNLINK_RATE,
-        onEvent: (ev) => { if (ev.type === 'segstart') setSpeaking(true); else if (ev.type === 'idle' || ev.type === 'cancel') setSpeaking(false); },
+        onEvent: (ev) => {
+          if (ev.type === 'segstart' || ev.type === 'segend') link?.send({ t: ev.type, id: ev.id });
+          if (ev.type === 'segstart') setSpeaking(true); else if (ev.type === 'idle' || ev.type === 'cancel') setSpeaking(false);
+        },
       });
       link = makeLink({ token, mode: 'call', onJson, onAudio: (id, bytes) => player?.chunk(id, bytes), onClose: () => stop() });
       await link.connect();
@@ -109,6 +128,7 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
       if (closed) return;
       if (nextMuted !== micMuted) {
         micMuted = nextMuted;
+        voiced = 0; hearing = false;
         gate.reset();
         link?.send({ t: 'mute', on: micMuted });
       }

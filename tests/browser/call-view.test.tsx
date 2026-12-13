@@ -276,14 +276,24 @@ test('bot の小窓: 帯の bot のボタンで開き、追加は botAdd。使�
   expect(screen.queryByRole('button', { name: 'bot を追加' })).toBeNull();
 });
 
+test('通話の返事をエージェントが代わる間だけ理由とキーへの案内を表示する', () => {
+  const bot = inCall('listening');
+  const { fakes, update } = mount({ bots: [{ ...bot, fallback: { reason: 'key', resetAt: null } }] });
+  fireEvent.click(screen.getByRole('button', { name: /通話の返事に使うキーがありません/ }));
+  expect(sent(fakes)).toEqual([['replySettings', null]]);
+  update({ bots: [{ ...bot, fallback: { reason: 'limit', resetAt: '2030-01-01T00:00:00Z' } }] });
+  expect(screen.getByRole('button', { name: /Plus の今月の上限.*戻ります/ })).toBeTruthy();
+  update({ bots: [bot] });
+  expect(screen.queryByText('返事は bot のエージェントが担当')).toBeNull();
+});
+
 test('舞台: bot（考え中）・呼び出し中・応答なしの枠。応答なしのもう一度呼ぶは invite', () => {
   const { fakes } = mount({
     tab: null, rings,
     bots: [inCall('thinking')],
   });
-  // 考え中は字を出さず、右上の回る点の印。言葉は印の読み上げ名にだけ
-  const helper = screen.getByRole('group', { name: 'Helper' });
-  expect(helper.textContent).not.toContain('考え中');
+  const helper = screen.getByRole('group', { name: 'Helper 考え中' });
+  expect(helper.textContent).toContain('考え中');
   expect(within(helper).getByRole('status', { name: '考え中' }).hasAttribute('data-think')).toBe(true);
   expect(screen.getByRole('group', { name: 'Kai 呼び出し中' }).getAttribute('data-wait')).toBe('ringing');
   const missed = screen.getByRole('group', { name: 'Mio 応答なし' });

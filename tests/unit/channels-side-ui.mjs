@@ -219,6 +219,85 @@ export default async function (t) {
   });
 
   await withPage(async () => {
+    const settled = Promise.withResolvers();
+    const reply = Promise.withResolvers();
+    const studio = Promise.withResolvers();
+    let studioState = 'connecting';
+    let hosts = [];
+    const opened = [];
+    const sidebar = createSidebar({
+      side: { setDirectory() {}, refreshChannelExtras() {} },
+      workspaceHostsSettled: () => settled.promise,
+      plusHosts: () => hosts,
+      hostStateOf: id => id === 'studio' ? studioState : 'ready',
+      navigate: view => opened.push(view),
+      async invokeOn(id, op) {
+        if (id === 'local' && op === 'bots.list') return reply.promise;
+        if (id === 'studio' && op === 'bots.list') return studio.promise;
+        return {};
+      },
+    }, () => ({ tab: 'channels', setDot() {} }));
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      const fresh = sidebar.loadFresh();
+      hosts = [{ id: 'studio', status: 'online' }];
+      sidebar.hostsChanged();
+      settled.resolve();
+      await new Promise(resolve => setImmediate(resolve));
+      studioState = 'ready';
+      sidebar.hostsChanged();
+      reply.resolve({ bots: [{ id: 'owl', name: 'owl', dmChannelId: 'first' }] });
+      await new Promise(resolve => setImmediate(resolve));
+      studio.resolve({ bots: [] });
+      t.ok('ホスト一覧の確定と別ホストの接続で続けて読み込みが差し替わっても、最後の一覧を待つ', await fresh);
+      await sidebar.openDefault();
+      t.ok('差し替え後の最初の bot の会話を開く', opened[0]?.id === 'first', JSON.stringify(opened));
+    } finally { sidebar.dispose(); }
+  });
+
+  await withPage(async () => {
+    const slow = Promise.withResolvers();
+    let directory, fail = false, localReads = 0;
+    const states = { local: 'cloud-stopped', studio: 'connecting' };
+    const listeners = new Map();
+    const connections = Object.fromEntries(Object.keys(states).map(id => [id, {
+      onState(fn) { listeners.set(id, fn); return () => listeners.delete(id); },
+    }]));
+    const sidebar = createSidebar({
+      side: { setDirectory(data) { directory = data; }, refreshChannelExtras() {} },
+      hostConnections: { hostConnection: id => connections[id] },
+      hostStateOf: id => states[id],
+      plusHosts: () => [{ id: 'studio', status: 'online' }],
+      async invokeOn(id, op) {
+        if (op === 'channels.list' && id === 'local') { localReads++; return slow.promise; }
+        if (op === 'channels.list' && fail) throw new Error('timeout');
+        if (op === 'channels.list') return { channels: [{ id: 'news', name: 'news', kind: 'channel' }] };
+        if (op === 'bots.list' && id === 'studio') return { bots: [{ id: 'owl', name: 'owl' }] };
+        return {};
+      },
+    }, () => ({ tab: 'chats', setDot() {} }));
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('接続前は一覧を確定しない', !directory.channels.length && !directory.bots.length);
+      states.studio = 'ready';
+      listeners.get('studio')('ready');
+      await new Promise(resolve => setImmediate(resolve));
+      const visible = () => directory.channels[0]?.id === 'news' && directory.bots[0]?.id === 'owl';
+      t.ok('同じホストが接続したら、停止中の自分の返事を待たずにチャンネルと bot を出す', visible());
+      t.ok('接続が変わらないホストに同じ要求を重ねない', localReads === 1);
+      slow.reject(new Error('timeout'));
+      t.ok('別のホストだけ読めたときは、起動時のチャンネルの所属は不明',
+        await sidebar.belongsToWorkspace({ kind: 'channel', id: 'saved' }) === null);
+      fail = true;
+      await sidebar.load();
+      t.ok('一時的な失敗では表示を保ち、読めなかったことも伝える', visible() && directory.unreached.some(h => h.hostId === 'studio'));
+      states.studio = 'no-access';
+      listeners.get('studio')('no-access');
+      t.ok('権限を失えばすぐに両方消す', !directory.channels.length && !directory.bots.length);
+    } finally { slow.resolve({ channels: [] }); sidebar.dispose(); }
+  });
+
+  await withPage(async () => {
     let reads = 0;
     const pending = Promise.withResolvers();
     const opened = [];

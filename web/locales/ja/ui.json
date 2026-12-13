@@ -4567,6 +4567,14 @@
     }
   },
   "apiKeys": {
+    "call": {
+      "title": "通話の返事に使うキー",
+      "note": "bot の設定と通話の書き起こしを OpenRouter に送ります。Pleiad Plus を選ぶと Plus のサーバーを経由します。",
+      "missing": "通話の返事に使えるキーがないため、bot のエージェントで返します（返事が遅くなります）。",
+      "limit": "今月の Plus の上限に達したため、{{date}} まで bot のエージェントで返します。",
+      "choose": "キーを選ぶ",
+      "nextMonth": "来月"
+    },
     "unnamed": "名前のないキー",
     "loadFailed": "API キーを読み込めませんでした: {{error}}",
     "failed": "操作できませんでした: {{error}}",
@@ -4647,6 +4655,7 @@
       "aria": "{{name}} を使っている所",
       "endpoint": "{{agent}} の接続先「{{name}}」",
       "judge": "委譲先の自動選択",
+      "call": "通話の返事",
       "computer": "wait_until の問い",
       "more": "ほか {{count}} か所",
       "less": "たたむ",
@@ -4654,6 +4663,7 @@
     },
     "effect": {
       "endpoint": "選んでいる会話は選び直しが必要になります",
+      "call": "通話では bot のエージェントで返します",
       "computer": "wait_until の問いは使われず、画面の差分だけで待ちます",
       "judge": "委譲先の自動選択では使われなくなります"
     },

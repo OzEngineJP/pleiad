@@ -1,3 +1,4 @@
+import { hostAccessLost } from "./host-connection.mjs";
 import { createSidebarTree, placeSidebarChildren } from "./sidebar-window.mjs";
 import { isComposingKey, shortcutLabel, shortcutAria } from "./keyboard.mjs";
 import { openEmojiPicker, closeEmojiPicker } from "./emoji-picker.mjs";
@@ -271,7 +272,6 @@ function loadRecentSearches() {
  * @param {(session: object, root: object) => void} [o.onJoinGroup]  そのグループへ入れる（状態も根に揃える）
  * @param {(root: object, status: string) => void} [o.onMoveGroup]  グループごと別の状態へ移す
  * @param {(x: number, y: number) => void} [o.onListContext]  一覧の空白の右クリック
- * @param {() => string} [o.defaultHost] 新規チャットの既定のホスト
  * @param {(channelId: string) => void} [o.onOpenChannel]  置き場所の木の見出しの名前を押した（流れを開く）
  * @param {() => Element[]} [o.channelExtras]  置き場所の木に差し込む節（data-sec が routines は先頭、channels は一時チャットのすぐ下。web/channels/sidebar.mjs が描く）
  */
@@ -296,7 +296,7 @@ function sameInput(snap, v) {
 }
 
 export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, onGroupContext, onFamilyContext,
-                             onSetGrouped, onJoinGroup, onMoveGroup, onListContext, onSettings, onSearch, defaultHost, visible: isVisible = () => true,
+                             onSetGrouped, onJoinGroup, onMoveGroup, onListContext, onSettings, onSearch, visible: isVisible = () => true,
                              onOpenChannel, onNewBot, onNavigate, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch, mountSidebarFilter, searchHosts = null, onHostsChanged, onShown, onRemoteContext, onMoreExternal, onVisible }) {
   const $ = (id) => document.getElementById(id);
   const root = $("groups");
@@ -547,7 +547,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   // ---- ホスト（U-4-3）-----------------------------------------------------
   // 複数のホストの持ち物を 1 つの一覧に混ぜて出す。絞り込みの値は端末ごとに覚える。
-  // filter.host: undefined = 人がまだ選んでいない（組織の既定はすべて、個人は手元）・null = すべて・文字列 = そのホスト
+  // filter.host: undefined = 人がまだ選んでいない（既定はすべて）・null = すべて・文字列 = そのホスト
   const remoteStore = new Map();   // hostId -> 行（hostId 付き。この PC の一覧とは別の入れ物）
   let remoteGen = 0;
   const hostsNow = () => directory.hosts ?? [];
@@ -559,7 +559,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   function hostFilter() {
     const hosts = hostsNow();
     if (hosts.length < 2) return null;      // ホストが 1 つなら絞っても見た目が変わらない
-    const wanted = filter.host === undefined ? (statusWorkspace ? null : defaultHost ? defaultHost() : "local") : filter.host;
+    const wanted = filter.host ?? null;
     const cache = hostFilterCache;
     if (cache.gen === directoryGen && cache.wanted === wanted && cache.sessions === last.sessions && cache.remoteGen === remoteGen) return cache.value;
     const value = wanted == null ? null : hosts.some((h) => h.id === wanted) ? wanted : null;   // 消えたホストは「すべて」に戻す
@@ -635,8 +635,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     hostsSig = sig;
     onHostsChanged?.();
   }
+  // チャンネルと bot の行は、会話の一覧を待たずに描ける。
+  const hasDirectoryRows = () => face === 'channels' && (directory.channels.size || directory.bots.size);
   function render() {
-    if (skeletal) return;
+    if (skeletal && !hasDirectoryRows()) return;
+    skeletal = false;
     if (!isVisible() || frame?.active === false) { dirty = true; shownPending = true; return; }
     if (root.dataset.loading) { delete root.dataset.loading; root.removeAttribute("aria-busy"); }
     const q = $("q").value.trim();
@@ -1082,7 +1085,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       },
     });
     if (!botGroup.closed) {
-      if (!bots.length) addTo(botGroup.children, el("div", "empty", t("channels:side.botsEmpty")));
+      if (!bots.length) {
+        const missed = directory.unreached.filter(h => hostPass(h.hostId));
+        const message = missed.map(h => hostName(h.hostId) + " — " + hostStateWord(h.state)).join(" / ");
+        addTo(botGroup.children, el("div", "empty", message || t("channels:side.botsEmpty")));
+      }
       for (const [b, rows] of matches) addTo(botGroup.children, deferred(`bot:${dirKey(b.hostId, b.id)}`, 32,
         () => botSection(b, rows), { key: `b:${dirKey(b.hostId, b.id)}`, title: b.name, level: 2,
           selected: directory.selected?.id === b.id && (directory.selected?.hostId ?? 'local') == (b.hostId ?? 'local') }));
@@ -1623,6 +1630,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   // 絞り込みの候補は、一覧のデータが変わらない間（面の切り替えなど）は同じ。行ごとに数え直さない。
   let filterKindsCache = null;
+  function hostHint(h) {
+    const missed = directory.unreached.find(u => u.hostId === h.id);
+    return missed ? hostStateWord(missed.state) : h.askable ? undefined : hostStateWord(h.state);
+  }
   function filterKinds() {
     const cache = filterKindsCache;
     const hosts = hostsNow();
@@ -1648,7 +1659,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       ] }] : []),
       // ホストの絞り込みは 2 つ以上のホストがあるときだけ。1 つなら出さない（U-4-3）
       ...(hostsNow().length >= 2 ? [{ id: "host", label: t("sidebar.filter.host"), allLabel: t("sidebar.filter.allHosts"),
-        options: hostsNow().map((h) => ({ value: h.id, label: hostName(h.id), hint: h.id === "local" || h.askable ? undefined : hostStateWord(h.state) })) }] : []),
+        options: hostsNow().map((h) => ({ value: h.id, label: hostName(h.id), hint: hostHint(h) })) }] : []),
       { id: "speaker", label: t("sidebar.filter.speaker"), requiresQuery: true, allLabel: t("sidebar.filter.all"), options: [
         { value: "user", label: t("sidebar.filter.speakerUser") },
         { value: "assistant", label: t("sidebar.filter.speakerAssistant") },
@@ -2161,7 +2172,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
      * 見えていなくても置く（数本の行だけで軽い）。次の render が行に置き換える
      */
     skeleton() {
+      if (remoteStore.size || hasDirectoryRows()) { this.render([], last); return; }
       if (skeletal) return;
+      last.sessions = [];
       skeletal = true;
       setSearchResults?.([], "");
       root.dataset.loading = "1";
@@ -2280,6 +2293,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         bots: new Map(bots.map((b) => [dirKey(b.hostId, b.id), b])),
         hosts, statusHeadings, unreached, stateOf, botMenu, selected: selected ?? null };
       directoryGen += 1;
+      filterKindsCache = null;
+      for (const id of remoteStore.keys()) {
+        const row = hosts.find(h => h.id === id);
+        if (!row || hostAccessLost(row.state)) { remoteStore.delete(id); remoteGen++; }
+      }
       if (remote) remote.sig = null;   // 検索中ならチャンネルの当たりも取り直す
       render();
       noteHosts();
@@ -2350,12 +2368,14 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
      */
     setRemoteRows(hostId, rows) {
       if (!hostId || hostId === "local") return;
+      const source = hostsNow().find(h => h.id === hostId);
+      if (rows && (!source || hostAccessLost(source.state))) return;
       const next = (rows ?? []).filter((s) => s && s.id != null && !s.bot).map((s) => ({ ...s, hostId }));
       const prev = remoteStore.get(hostId) ?? [];
       if (prev.length === next.length && JSON.stringify(prev) === JSON.stringify(next)) return;
       if (next.length) remoteStore.set(hostId, next); else remoteStore.delete(hostId);
       remoteGen++;
-      if (skeletal) return;
+      if (skeletal && next.length) skeletal = false;
       if ($("q")?.value.trim()) { dirty = true; return; }   // 検索中は結果の一覧を描き直さない（終わったときに描く）
       render();
     },
@@ -2363,7 +2383,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     listView() {
       return {
         face,
-        visible: !skeletal && isVisible() && frame?.active !== false,
+        visible: isVisible() && frame?.active !== false,
         searching: Boolean($("q")?.value.trim()),
         hosts: hostsNow(),
         hostPass,

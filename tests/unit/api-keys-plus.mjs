@@ -140,14 +140,14 @@ export default async function (t) {
       await apiKeys.init();
       t.ok('ログインで自動選択に plus を割り当てる',
         (await apiKeys.plusSignedIn()) === true && (await apiKeys.list()).uses['judge:routing'] === 'plus'
-          && events.some((c) => c.autoPlus === true && c.uses?.join() === 'judge:routing'));
+          && events.some((c) => c.autoPlus === true && c.uses?.join() === 'judge:routing,call:reply'));
       t.ok('もう選んでいるなら何もしない（2 回目は emit しない）', (await apiKeys.plusSignedIn()) === false);
       const dJudge = await fresh();
       const wJudge = wire(dJudge, { session });
       await wJudge.apiKeys.init();
       const { id: judgeKey } = await wJudge.apiKeys.add({ provider: 'openrouter', label: 'judge', key: A });
       await wJudge.apiKeys.setUse('judge:routing', judgeKey);
-      t.ok('選択済みのキーは変更しない', !(await wJudge.apiKeys.plusSignedIn()) && (await wJudge.apiKeys.list()).uses['judge:routing'] === judgeKey);
+      t.ok('選択済みのキーは変更しない', await wJudge.apiKeys.plusSignedIn() && (await wJudge.apiKeys.list()).uses['call:reply'] === 'plus' && (await wJudge.apiKeys.list()).uses['judge:routing'] === judgeKey);
     }
     // ---- credit_exhausted の記憶
     {

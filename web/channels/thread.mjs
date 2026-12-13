@@ -1172,6 +1172,7 @@ export function createThread(host) {
     told = { id: null, names: '' }; toldSeq++; fading.clear();
     toolCache.clear(); cards.clear(); tools.forget(); streams.forget(); childHosts.clear();
     perms.replaceChildren();
+    syncShellRows();
     firstPost.show(); replyPosts.show();
     for (const row of replies.querySelectorAll('.th-branch')) row.remove();
     activity.replaceChildren(); rdiv.textContent = '';
@@ -1610,6 +1611,12 @@ export function createThread(host) {
   // ---------------------------------------------------------------- `!` の行（宛先の bot の会話のシェル。Chats と同じ行の部品）
   const shells = el('div', 'th-shells col-lane');
   perms.after(shells);   // 投稿の列の末尾の目印（会話の移動の部品）より前に置く
+  // 別のスレッドを見ている間も shellHistory が出力と終了を反映できるよう、行は外さない。
+  function syncShellRows() {
+    for (const row of shells.children) {
+      row.hidden = row.dataset.channelId !== S.channelId || row.dataset.threadId !== S.threadId;
+    }
+  }
   function onShellStart(ev) {
     if (!Object.values(S.thread?.sessions ?? {}).includes(ev.sessionId) || !host.shellRow) return;
     const bot = S.bots.get(Object.entries(S.thread.sessions).find(([, sid]) => sid === ev.sessionId)?.[0]);
@@ -1617,6 +1624,8 @@ export function createThread(host) {
       runId: ev.runId, pending: true, running: true, live: true });
     if (!node) return;
     const wrap = el('div', 'th-shell');
+    wrap.dataset.channelId = S.channelId;
+    wrap.dataset.threadId = S.threadId;
     if (bot) wrap.append(el('p', 'th-shell-where', t('channels:thread.shellWhere', { name: bot.name })));
     wrap.append(node);
     shells.append(wrap);

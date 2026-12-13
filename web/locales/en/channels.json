@@ -586,6 +586,13 @@
           "daily": "Today’s bot voice limit is reached",
           "call": "This call’s bot voice limit is reached"
         },
+        "listening": "Listening",
+        "fallback": "Replying with the bot’s agent",
+        "noKey": "No key for call replies",
+        "limit": "Pleiad Plus monthly limit reached (resets {{date}})",
+        "hearing": "Hearing you",
+        "speaking": "Speaking",
+        "interrupted": "Playback stopped here",
         "thinking": "Thinking",
         "error": "Can’t respond"
       },

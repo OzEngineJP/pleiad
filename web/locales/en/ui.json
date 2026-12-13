@@ -4680,6 +4680,14 @@
     }
   },
   "apiKeys": {
+    "call": {
+      "title": "Key for call replies",
+      "note": "The bot instructions and transcript go to OpenRouter, via Pleiad Plus if selected.",
+      "missing": "No key is available. Replies from the bot’s agent may take longer.",
+      "limit": "Plus monthly limit reached. The bot’s agent will reply until {{date}}.",
+      "choose": "Choose a key",
+      "nextMonth": "next month"
+    },
     "unnamed": "Unnamed key",
     "loadFailed": "Couldn't load the API keys: {{error}}",
     "failed": "Couldn't complete that: {{error}}",
@@ -4760,6 +4768,7 @@
       "aria": "Where {{name}} is used",
       "endpoint": "{{agent}} connection \"{{name}}\"",
       "judge": "Automatic delegate selection",
+      "call": "Call replies",
       "computer": "wait_until questions",
       "more": "{{count}} more",
       "less": "Show fewer",
@@ -4767,6 +4776,7 @@
     },
     "effect": {
       "endpoint": "Conversations that use it must choose again",
+      "call": "The bot’s agent will reply in calls",
       "computer": "wait_until stops asking and waits by screen changes only",
       "judge": "No longer used for automatic delegate selection"
     },
