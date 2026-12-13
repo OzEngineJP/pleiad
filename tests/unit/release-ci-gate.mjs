@@ -61,7 +61,7 @@ export default async function (t) {
       && evaluate(state([queueRun({ head_branch: 'main' })])).verdict === 'fallback'
       && evaluate(state([run({ head_branch: `${MERGE_QUEUE_BRANCH_PREFIX}pr-123-x` })])).verdict === 'fallback');
     const queueRed = evaluate(state([run(), queueRun({ conclusion: 'failure' })]));
-    t.ok('merge queue: 同じ commit に移行前の成功と queue の赤があれば公開しない', queueRed.verdict === 'fail', JSON.stringify(queueRed));
+    t.ok('merge queue: 同じ commit に移行中の成功と queue の赤があれば公開しない', queueRed.verdict === 'fail', JSON.stringify(queueRed));
     // α（統合ブランチの commit）: 同じ commit の、同じタグ（alpha-v…）の push の run だけを、β と同じ規則で使う
     const TAG = 'alpha-v1.2.5-alpha.1';
     const alphaState = runs => ({ ...state(runs), branch: TAG });
@@ -325,7 +325,10 @@ export default async function (t) {
     git('commit', '-q', '--allow-empty', '-m', 'a');
     const first = git('rev-parse', 'HEAD');
     git('tag', '-a', 'v1.2.3', '-m', 'release');
-    git('commit', '-q', '--allow-empty', '-m', 'b');
+    await fs.writeFile(path.join(dir, 'package.json'), '{"version":"1.2.4-beta.1"}\n');
+    await fs.writeFile(path.join(dir, 'package-lock.json'), '{"version":"1.2.4-beta.1","packages":{"":{"version":"1.2.4-beta.1"}}}\n');
+    git('add', 'package.json', 'package-lock.json');
+    git('commit', '-q', '-m', 'b');
     git('tag', 'v1.2.4-beta.1');
     const tagObject = git('rev-parse', 'refs/tags/v1.2.3');
     t.ok('注釈つきのタグは、タグのオブジェクトではなく指す commit', resolveTagCommit('v1.2.3', dir) === first && tagObject !== first, `${tagObject} → ${first}`);
@@ -363,12 +366,23 @@ export default async function (t) {
     const detected = releaseCommitParent(releaseSha, dir);
     t.ok('版の commit は、親が 1 つで package・releases/・release-info だけなら親の commit を返す', detected?.parent === releaseParent && detected.files.includes('releases/unreleased/piece.json'), JSON.stringify(detected));
     await fs.writeFile(path.join(dir, 'src.txt'), 'product change\n');
-    await fs.writeFile(path.join(dir, 'package.json'), '{}');
+    await fs.writeFile(path.join(dir, 'package.json'), '{"version":"1.2.4-beta.3"}');
     git('add', 'src.txt', 'package.json');
     git('commit', '-q', '-m', 'release plus product change');
     const mixedSha = git('rev-parse', 'HEAD');
     git('tag', 'v1.2.4-beta.3');
     t.ok('一覧の外のファイルが 1 つでも変わっていれば版の commit とみなさない', releaseCommitParent(mixedSha, dir) === null);
+    for (const [file, extra] of [
+      ['package.json', { scripts: { test: 'changed' } }],
+      ['package.json', { version: '1.2.4-beta.5', scripts: { test: 'changed' }, dependencies: { lib: '2' } }],
+      ['package-lock.json', { packages: { '': { version: '1.2.4-beta.4' }, 'node_modules/lib': { version: '2' } } }],
+    ]) {
+      await fs.writeFile(path.join(dir, file), JSON.stringify({ version: '1.2.4-beta.4', ...extra }));
+      git('add', file);
+      git('commit', '-q', '-m', 'change package metadata');
+      t.ok(`${file}: 版番号に加えてスクリプトや依存を変えた場合には親の検査を使わない`, releaseCommitParent(git('rev-parse', 'HEAD'), dir) === null);
+    }
+
     // ===== CLI（手元の HTTP サーバーを GitHub の API の代わりにする）=====
     const sha = first;
     const BASE = ['--tag', 'v1.2.3', '--repo', REPO, '--wait-minutes', '0', '--interval-seconds', '1', '--missing-grace-minutes', '0'];
@@ -429,13 +443,13 @@ export default async function (t) {
     t.ok('CLI: α のタグの CI が赤なら終了コード 1、decision を出さない（公開しない）', alphaRed.code === 1 && !alphaRed.output.includes('decision=') && /tag CI is red/.test(alphaRed.log), JSON.stringify(alphaRed.log + alphaRed.output));
     const alphaCancelled = await cli(api(() => [run({ head_sha: alphaSha, head_branch: ALPHA_TAG, conclusion: 'cancelled' })], r => jobs(r, { 'test (ubuntu-latest, 22.16, 1/2)': { conclusion: 'cancelled' } })), [], alphaArgs);
     t.ok('CLI: α のタグの CI が cancelled なら decision=fallback（release の中で全部のテストを回す）', alphaCancelled.code === 0 && alphaCancelled.output.endsWith('decision=fallback\n'), JSON.stringify(alphaCancelled.output));
-    // 版の commit（v1.2.4-beta.2）自身には test.yml の run が無い。変えたのが版上げのファイルだけなら、親の merge_group / main push の成功を使う
+    // 版の commit（v1.2.4-beta.2）で変えたのが版上げのファイルだけなら、親の merge_group / main push の成功を使う
     const betaArgs = { args: ['--tag', 'v1.2.4-beta.2', ...BASE.slice(2)] };
     const betaQueue = await cli(api(() => [queueRun({ head_sha: releaseParent })]), [], betaArgs);
     t.ok('CLI: 版だけの commit では親の merge_group の成功で decision=reuse。sha はタグの commit', betaQueue.code === 0 && betaQueue.output.includes(`sha=${releaseSha}\n`) && betaQueue.output.endsWith('decision=reuse\n'), JSON.stringify(betaQueue.log + betaQueue.output));
     t.ok('CLI: 版だけの commit の問い合わせは親の commitへ向く（タグの commit の run は探さない）', betaQueue.hits.some(h => h.url.includes(`head_sha=${releaseParent}`) && h.url.includes('event=merge_group')) && !betaQueue.hits.some(h => h.url.includes(`head_sha=${releaseSha}`)), JSON.stringify(betaQueue.hits.map(h => h.url)));
     const betaPush = await cli(api(() => [run({ head_sha: releaseParent })]), [], betaArgs);
-    t.ok('CLI: 版だけの commit では、移行前の main push の成功でも decision=reuse', betaPush.code === 0 && betaPush.output.endsWith('decision=reuse\n'), JSON.stringify(betaPush.log + betaPush.output));
+    t.ok('CLI: 版だけの commit では、移行中の main push の成功でも decision=reuse', betaPush.code === 0 && betaPush.output.endsWith('decision=reuse\n'), JSON.stringify(betaPush.log + betaPush.output));
     const mixedArgs = { args: ['--tag', 'v1.2.4-beta.3', ...BASE.slice(2)] };
     const mixed = await cli(api(() => []), [], mixedArgs);
     t.ok('CLI: 版以外のファイルを含む commit では親を見ず、自分の run が無ければ decision=fallback', mixed.code === 0 && mixed.output.includes(`sha=${mixedSha}\n`) && mixed.output.includes('reason=no-run\n') && mixed.output.endsWith('decision=fallback\n'), JSON.stringify(mixed.log + mixed.output));
@@ -562,6 +576,9 @@ export default async function (t) {
     // scripts/ci-summary.mjs がイベントごとの success / skipped を確かめる。shard や matrix を変えても ci-gate は変えずに済む。
     const summary = testYml.jobs['test-summary'];
     const SUMMARY_NEEDS = ['decision-ledger', 'test-pr', 'test', 'safe-storage', 'ui', 'browser', 'windows-revert', 'windows-forward'];
+    const checkoutIndex = summary.steps.findIndex(step => step.uses?.startsWith('actions/checkout@'));
+    const runIndex = summary.steps.findIndex(step => step.run === 'node scripts/ci-summary.mjs');
+    t.ok('test-summary は集計スクリプトの実行前に checkout する', checkoutIndex >= 0 && checkoutIndex < runIndex);
     t.ok('REQUIRED_JOBS は test.yml の test-summary 1 つ', JSON.stringify(REQUIRED_JOBS) === JSON.stringify(['test-summary']) && summary && onPush(summary) && (summary.name ?? 'test-summary') === 'test-summary');
     t.ok('test-summary は PR の速い検査と full CI の全部を待ち、cancelled 以外では起きて ci-summary.mjs が結果を判定する',
       JSON.stringify([...(summary?.needs ?? [])].sort()) === JSON.stringify([...SUMMARY_NEEDS].sort()) && summary.if === SUMMARY_IF
@@ -571,8 +588,8 @@ export default async function (t) {
     for (const m of testYml.jobs.test.strategy.matrix.include) groups.set(`${m.os} / node ${m.node}`, [...(groups.get(`${m.os} / node ${m.node}`) ?? []), m]);
     const broken = [...groups].filter(([, ms]) => ms.some(m => m.shards !== ms.length) || JSON.stringify(ms.map(m => m.shard).sort((a, b) => a - b)) !== JSON.stringify(ms.map((_, i) => i + 1))).map(([k]) => k);
     t.ok('test の shard は (os, node) ごとに 1..shards が揃い、重ならない', groups.size > 0 && broken.length === 0, broken.join(', ') || [...groups.keys()].join(' | '));
-    t.ok('test.yml は統合ブランチ（integ/*）の push と main 向け merge_group で走る（main の push では二重に走らせない）',
-      JSON.stringify(testYml.on.push.branches) === JSON.stringify(['integ/*']) && testYml.on.merge_group?.types?.[0] === 'checks_requested' && JSON.stringify(testYml.on.merge_group.branches) === JSON.stringify(['main']), JSON.stringify([testYml.on.push.branches, testYml.on.merge_group]));
+    t.ok('test.yml は移行中は main と統合ブランチの push、main 向け merge_group で走る',
+      JSON.stringify(testYml.on.push.branches) === JSON.stringify(['main', 'integ/*']) && testYml.on.merge_group?.types?.[0] === 'checks_requested' && JSON.stringify(testYml.on.merge_group.branches) === JSON.stringify(['main']), JSON.stringify([testYml.on.push.branches, testYml.on.merge_group]));
     const prTest = testYml.jobs['test-pr'];
     const prSteps = prTest?.steps.map(s => s.run).filter(Boolean) ?? [];
     t.ok('PR の test-pr は PR だけで走る ubuntu の 1/6 shard 1 本で、名前を固定する', prTest?.if === PR_ONLY_IF && prTest?.name === 'test-pr' && prTest?.['runs-on'] === 'ubuntu-latest' && !prTest?.strategy

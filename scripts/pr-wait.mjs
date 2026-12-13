@@ -97,9 +97,9 @@ export function classifyPr(pr) {
     return { done: true, result: 'merged', mergeCommit: pr.mergeCommit?.oid ?? null, removal };
   }
   if (pr.state === 'CLOSED') return { done: true, result: 'closed', removal };
+  if (pr.mergeQueueEntry) return { done: false, status: pr.mergeQueueEntry.state, entry: pr.mergeQueueEntry, removal };
   if (removal && removal.reason !== 'merged') return { done: true, result: 'removed', removal };
   if (removal?.reason === 'merged') return { done: false, status: 'merging', removal, entry: pr.mergeQueueEntry };
-  if (pr.mergeQueueEntry) return { done: false, status: pr.mergeQueueEntry.state, entry: pr.mergeQueueEntry, removal };
   if (pr.autoMergeRequest) return { done: false, status: 'auto-merge-waiting', removal };
   return { done: false, status: 'not-queued', removal };
 }

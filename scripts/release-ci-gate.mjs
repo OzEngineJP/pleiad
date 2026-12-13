@@ -1,5 +1,5 @@
 // タグのリリースが、同じ commit の CI（test.yml の完了した run）の成功をそのまま使えるかを決める。
-// β・安定版は main に入る直前の merge_group の run（移行前の commit では main の push の run）、α（統合ブランチの commit）は同じタグ（alpha-v…）の push で起きた run を見る（gateTarget。docs/release-ci-reuse.md）。
+// β・安定版は main に入る直前の merge_group の run（移行中の commit では main の push の run）、α（統合ブランチの commit）は同じタグ（alpha-v…）の push で起きた run を見る（gateTarget。docs/release-ci-reuse.md）。
 //
 //   node scripts/release-ci-gate.mjs --tag v0.7.4 [--sha <40 桁>] --repo OzEngineJP/pleiad [--wait-minutes 40] [--interval-seconds 30] [--missing-grace-minutes 5] [--request-timeout-seconds 20]
 //   --sha: evaluation-release の source のジョブが解いた commit。タグがもう別の commit を指していたら、判定を出さずに止める（終了コード 2）
@@ -40,7 +40,7 @@ export function evaluate({ repo, sha, workflow, runs, jobsByRun, branch = BRANCH
   if (workflow.path !== WORKFLOW_PATH) return { verdict: 'fallback', reason: `workflow-path:${workflow.path}`, notes };
   if (workflow.state !== 'active') return { verdict: 'fallback', reason: `workflow-state:${workflow.state}`, notes };
   // API の絞り込みに頼らず、自分でも同じ commit・同じ workflow・同じ対象の run・同じリポジトリかを確かめる。
-  // main 向けは merge_group（仮ブランチ gh-readonly-queue/main/…）か、merge queue 導入前の main への push。α は今までどおり同じタグへの push。
+  // main 向けは merge_group（仮ブランチ gh-readonly-queue/main/…）か、移行中の main への push。α は今までどおり同じタグへの push。
   const candidates = [];
   for (const run of runs ?? []) {
     const acceptedRef = run.event === 'push'
@@ -105,7 +105,7 @@ export function gateTarget(tag) {
 export async function readState({ request, repo, sha, branch = BRANCH, filterBranch = true }) {
   const workflow = await request(`/repos/${repo}/actions/workflows/${WORKFLOW_PATH.split('/').pop()}`);
   if (!workflow) return { repo, sha, branch, workflow: null, runs: [], jobsByRun: {} };
-  // main 向けは merge_group と移行前の push の両方を読む。merge_group の head_branch は仮ブランチなので branch= では絞らず、evaluate が確かめる。
+  // main 向けは merge_group と移行中の push の両方を読む。merge_group の head_branch は仮ブランチなので branch= では絞らず、evaluate が確かめる。
   const events = branch === BRANCH ? ['push', 'merge_group'] : ['push'];
   const runs = [];
   for (const event of events) {
@@ -284,8 +284,7 @@ async function main() {
   const request = githubRequest({ token, apiUrl: process.env.GITHUB_API_URL || undefined, timeoutMs });
   // α は統合ブランチ（integ/*）の commit で、main の CI の run が無い。同じタグの push の run（test.yml の on.push.tags）を β と同じ規則で読む（docs/desktop-releases.md「α 版」）
   const target = gateTarget(opt.tag);
-  // β・安定版では、release-bump.mjs が直接 main へ push した版の commit 自身には test.yml の run が無い。
-  // 変えたのが版上げのファイルだけなら、製品コードは親の commit と同じなので、親の merge_group / 移行前の main push の結果で判定する。
+  // 変えたのが版上げのファイルだけなら、製品コードは親の commit と同じなので、親の merge_group / 移行中の main push の結果で判定する。
   const releaseOnly = target.branch === BRANCH ? releaseCommitParent(sha) : null;
   const ciSha = releaseOnly?.parent ?? sha;
   if (releaseOnly) say(`release-only commit; reading CI of parent ${ciSha} for ${sha}`);

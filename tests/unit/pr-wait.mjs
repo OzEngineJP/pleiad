@@ -27,6 +27,8 @@ export default async function (t) {
   const entry = { state: 'AWAITING_CHECKS', position: 2, enqueuedAt: '2026-12-13T00:00:00Z', estimatedTimeToMerge: 900, headCommit: { oid: 'c'.repeat(40) }, baseCommit: { oid: 'b'.repeat(40) } };
   const queued = classifyPr({ ...PR, mergeQueueEntry: entry });
   t.ok('queue entry があればその state（AWAITING_CHECKS）で待つ', queued.done === false && queued.status === 'AWAITING_CHECKS' && queued.entry.position === 2, JSON.stringify(queued));
+  const requeued = classifyPr({ ...PR, mergeQueueEntry: entry, timelineItems: { nodes: [removal('failed-checks')] } });
+  t.ok('再登録後は以前の除外理由で終了せず、現在の検査を待つ', !requeued.done && requeued.status === entry.state && requeued.entry === entry);
   const merged = classifyPr({ ...PR, state: 'MERGED', merged: true, mergeCommit: { oid: 'd'.repeat(40) } });
   t.ok('merged なら終わり（result=merged）', merged.done === true && merged.result === 'merged' && merged.mergeCommit === 'd'.repeat(40));
   const removed = classifyPr({ ...PR, timelineItems: { nodes: [removal('failed-checks')] } });
