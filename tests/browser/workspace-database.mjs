@@ -766,9 +766,16 @@ try {
     await panel.getByRole('radio', { name: '保留', exact: true }).waitFor();
     assert.equal(await panel.getByRole('radio', { name: '保留', exact: true }).isChecked(), true);
     // 「…」の共通のメニューで、色・名前・並びを変える（その場で列に保存する）
+    // 初期色はランダム。選択中の色には「✓」が付くので、必ず別の色からグリーンに変える。
+    const pending = panel.locator('label', { hasText: '保留' });
+    if (await pending.locator('[data-color="green"]').count()) {
+      await button(panel, '「保留」の操作').click();
+      await optionMenu(editPage, '保留').getByRole('menuitemradio', { name: 'ブルー', exact: true }).click();
+      await pending.locator('[data-color="blue"]').waitFor();
+    }
     await button(panel, '「保留」の操作').click();
     await optionMenu(editPage, '保留').getByRole('menuitemradio', { name: 'グリーン', exact: true }).click();
-    await panel.locator('label', { hasText: '保留' }).locator('[data-color="green"]').waitFor();
+    await pending.locator('[data-color="green"]').waitFor();
     await button(panel, '「保留」の操作').click();
     const optionName = optionMenu(editPage, '保留').getByRole('textbox', { name: '選択肢の名前', exact: true });
     await optionName.fill('保留中');

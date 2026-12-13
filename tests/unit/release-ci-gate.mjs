@@ -536,8 +536,14 @@ export default async function (t) {
     const testYml = parse(await fs.readFile(path.join(ROOT, WORKFLOW_PATH), 'utf8'));
     const PUSH_ONLY_IF = "github.event_name != 'schedule' && github.event_name != 'pull_request'";
     const PR_ONLY_IF = "github.event_name == 'pull_request'";
+    const ui = testYml.jobs.ui;
+    const uiIf = "always() && github.event_name != 'schedule'";
+    t.ok('ui は定期実行を除き Web とブラウザー試験の結果を待つ', ui?.if === uiIf &&
+      JSON.stringify(ui.needs) === JSON.stringify(['decision-ledger', 'ui-web', 'ui-browser']));
     const SUMMARY_IF = "${{ !cancelled() && github.event_name != 'schedule' }}";
-    const onPush = job => job.if == null || job.if === "github.event_name != 'schedule'" || job.if === PUSH_ONLY_IF || job.if === SUMMARY_IF;
+    t.ok('ui-web と ui-browser は PR と merge_group を含む定期実行以外のイベントで走る',
+      ['ui-web', 'ui-browser'].every(id => testYml.jobs[id]?.if === "github.event_name != 'schedule'"));
+    const onPush = job => (job === ui && job.if === uiIf) || job.if == null || job.if === "github.event_name != 'schedule'" || job.if === PUSH_ONLY_IF || job.if === SUMMARY_IF;
     const scheduledOrManual = cron => `github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '${cron}')`;
     // 毎晩の画面計測は、直前版の決定・3 つの shard の測定・判定の 3 つのジョブが同じ cron で走る。スレッドの画面試験（ui-thread-deck）も同じ cron
     const schedules = new Map([['safe-storage-macos', '17 21 * * 0'], ['ui-perf-reference', '47 21 * * *'], ['ui-perf-measure', '47 21 * * *'], ['ui-perf', '47 21 * * *'], ['ui-thread-deck', '47 21 * * *']]);
@@ -591,7 +597,7 @@ export default async function (t) {
     // ci-gate が必須とするのは test-summary 1 つ。test-summary は PR の速い検査と full CI の両方を needs に持ち、
     // scripts/ci-summary.mjs がイベントごとの success / skipped を確かめる。shard や matrix を変えても ci-gate は変えずに済む。
     const summary = testYml.jobs['test-summary'];
-    const SUMMARY_NEEDS = ['decision-ledger', 'test-pr', 'test', 'safe-storage', 'ui', 'browser', 'windows-revert', 'windows-forward'];
+    const SUMMARY_NEEDS = ['decision-ledger', 'test-pr', 'test', 'safe-storage', 'ui-web', 'ui-browser', 'ui', 'browser', 'windows-revert', 'windows-forward'];
     const checkoutIndex = summary.steps.findIndex(step => step.uses?.startsWith('actions/checkout@'));
     const runIndex = summary.steps.findIndex(step => step.run === 'node scripts/ci-summary.mjs');
     t.ok('test-summary は集計スクリプトの実行前に checkout する', checkoutIndex >= 0 && checkoutIndex < runIndex);
