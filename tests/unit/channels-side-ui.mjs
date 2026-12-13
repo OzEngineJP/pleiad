@@ -256,12 +256,13 @@ export default async function (t) {
   });
 
   await withPage(async () => {
-    let connected = false;
+    let connected = false, listReads = 0;
     const routine = { kind: 'routine', id: 'saved' };
     const sidebar = createSidebar({
       side: { setDirectory() {}, refreshChannelExtras() {} },
       async invoke(op) {
         if (op === 'routines.list') {
+          listReads += 1;
           if (!connected) throw new Error('offline');
           return { routines: [{ id: routine.id, name: 'Daily' }] };
         }
@@ -275,6 +276,12 @@ export default async function (t) {
       connected = true;
       t.ok('接続前の空の一覧で再読み込みしたルーティンを閉じない', await sidebar.belongsToWorkspace(routine) === true);
       t.ok('読めた一覧に無いルーティンは復元しない', await sidebar.belongsToWorkspace({ ...routine, id: 'other' }) === false);
+      const before = listReads;
+      connected = false;
+      t.ok('タブに戻るときに一覧の取得ができなくてもルーティンを復元する', await sidebar.validView(routine));
+      t.ok('同じワークスペースで取得済みの一覧を取り直さない', listReads === before, `${before} → ${listReads}`);
+      await sidebar.forgetWorkspace();
+      t.ok('切り替え先の一覧を読めなければルーティンの所属は不明', await sidebar.belongsToWorkspace(routine) === null);
     } finally { sidebar.dispose(); }
   });
 

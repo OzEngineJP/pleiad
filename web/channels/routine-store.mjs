@@ -67,6 +67,8 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
   let fails = 0, lastTry = 0;
   // 一覧の代（reload で 1 つ進む）。前の代で始めた読みの答えは、前のワークスペースの一覧なので当てない
   let generation = 0;
+  // loaded は空の表示を出すため失敗でも立つ。所属の判定には一覧を取得できた代を使う。
+  let listedGeneration = null;
   const listeners = new Set();
   const emit = (reason) => { for (const fn of [...listeners]) fn(rows, reason); };
   const clearReloadTimer = () => {
@@ -82,7 +84,6 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
     }, wait);
   };
 
-  // loaded は空の表示を出すため失敗でも立つ。所属の判定には今回の取得の成否を返す。
   async function refresh() {
     clearReloadTimer();
     if (loading) { stale = true; return loading; }
@@ -92,19 +93,18 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
     loading = (async () => {
       try {
         const got = listOf(await invokeRoutineHost(host, at, 'routines.list', {}));
-        if (asked !== generation) return false;
+        if (asked !== generation) return;
         rows = got;
+        listedGeneration = asked;
         loaded = true;
         fails = 0;
         emit('load');
-        return true;
       } catch {
         // まだつながっていない・操作が無い。少し待って読み直す（回数に上限あり）。使い切ったら、待ちが明けてからの出来事で読み直す
         stale = true;
         if (fails < backoff.length) scheduleReload(backoff[fails]);
         fails += 1;
         if (!loaded) { loaded = true; emit('load'); }
-        return false;
       } finally {
         loading = null;
       }
@@ -128,6 +128,7 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
     forChannel: (channelId) => rows.filter((r) => r.channelId === channelId),
     forBot: (botId) => rows.filter((r) => r.botId === botId),
     get loaded() { return loaded; },
+    get hasCurrentList() { return listedGeneration === generation; },
     get hostId() { return at; },
     refresh,
     /**

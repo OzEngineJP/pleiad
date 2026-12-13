@@ -758,8 +758,8 @@ export function createSidebar(host, getTabs) {
     if (!S.loaded) await load();
     if (view?.kind === 'routine') {
       const store = getRoutineStore(host, view.hostId ?? 'local');
-      // 接続前の購読で空になった一覧や前のワークスペースの一覧では判定しない。
-      if (!await store.refresh()) return null;
+      if (!store.hasCurrentList) await store.refresh();
+      if (!store.hasCurrentList) return null;
     }
     return inWorkspace(view);
   }
