@@ -439,7 +439,8 @@ export default async function (t) {
       t.ok(kind + ' の送信先・学習利用の制限・上限', url.endsWith(kind === 'plus' ? '/v1/call/reply' : '/v1/chat/completions') && body.stream
         && body.max_tokens === 768 && body.model === 'deepseek/deepseek-v4.1-flash-1017'
         && body.reasoning.effort === 'none' && body.reasoning.exclude === true
-        && body.provider.order.join() === 'fireworks'
+        && Object.keys(body.provider).sort().join() === 'allow_fallbacks,data_collection,order'
+        && body.provider.order.join() === 'fireworks,baseten'
         && body.provider.allow_fallbacks === true && body.provider.data_collection === 'deny'
         && !('purpose' in body));
       const data = ['はい。', '次です。'].map(content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] })).join('\n\n');
