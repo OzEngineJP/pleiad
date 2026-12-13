@@ -53,6 +53,17 @@ async (page, { url = 'http://127.0.0.1:7498/?token=refresh-batch-test' } = {}) =
   checks.push(check(stable.same && stable.after === before,
     `別の会話を選んでも変更のない行は同じ DOM (${JSON.stringify({ before, ...stable })})`));
 
+  // 日数が変わるときは行を作り直してもよい。選択が切り替わった後の表示を読む。
+  const when = page.locator('#groups .row[data-session="ss-nightly"] .row-when');
+  const previous = await when.textContent();
+  const days = /^(\d+)日前$/.exec(previous);
+  await page.clock.setSystemTime(start + 24 * 60 * 60_000);
+  await page.evaluate(() => document.querySelector('#groups .row[data-session="ss-index"]').click());
+  await page.waitForFunction(() => document.querySelector('#groups .row.sel')?.dataset.session === 'ss-index');
+  const current = await when.textContent();
+  checks.push(check(days && current === `${Number(days[1]) + 1}日前`,
+    `1 日進めると会話の経過日数も 1 日増える (${previous} → ${current})`));
+
   await page.evaluate(() => {
     window.listCalls = 0;
     window.beforeRows = new Map([...document.querySelectorAll('#groups .row[data-session]')]
