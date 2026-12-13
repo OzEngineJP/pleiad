@@ -52,7 +52,6 @@
   "scheduled-send.cjs",
   "session-context-loading.mjs",
   "session-menu-input.cjs",
-  "session-todo-improvements.mjs",
   "setting-approval.cjs",
   "sidebar-scroll-offset.mjs",
   "storage-banner.mjs",

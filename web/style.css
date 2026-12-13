@@ -3126,3 +3126,8 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 /* 狭い窓では画面のボタンを出さない。キー（Alt+← / Alt+→）とマウスの戻る・進むは使える */
 @media (max-width:700px){.fnh-bar{display:none}}
 :root:not(.desktop) .fnh-bar{display:none}
+
+@media (max-width:360px){
+  .todo-pop .td-head .td-seg button{padding-inline:4px}
+  .todo-pop[data-mode=edit] .td-head .td-edit{width:calc(var(--td-edit-w,52px) - 4px)}
+}
