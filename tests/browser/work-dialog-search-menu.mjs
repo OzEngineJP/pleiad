@@ -1,3 +1,4 @@
+import '../lib/source-read-guard.cjs';
 // 作業のダイアログ（子の会話のモーダル）の会話内検索・発言のメニュー・ファイルのメニュー（実ブラウザー）:
 //   1. Ctrl+F は最前面の面の会話を探す（ダイアログが開いている間は子の会話。閉じたら本体へ戻る）
 //   2. Esc は 1 枚ずつ閉じる（目次 → ダイアログ。右の欄 → ダイアログ）
@@ -13,7 +14,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { agentBrowser } from '../lib/agent-browser-sync.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
@@ -22,7 +23,7 @@ const base = fs.mkdtempSync(path.join(ROOT, 'temporary', 'work-dialog-search-men
 const work = path.join(base, 'work');
 fs.mkdirSync(work);
 const shots = process.env.WORK_DIALOG_SEARCH_SHOTS;
-const ab = (...args) => execFileSync(process.env.AGENT_BROWSER_BIN || 'agent-browser', args, { encoding: 'utf8', timeout: 60_000 });
+const ab = agentBrowser(base);
 const evaluate = (fn, arg) => {
   const code = `(${fn.toString()})(${JSON.stringify(arg) ?? ''})`;
   return JSON.parse(ab('eval', '--json', '--base64', Buffer.from(code).toString('base64'))).data.result;
@@ -207,12 +208,12 @@ try {
   await wait(() => menuItems(), 'child user menu');
   let menu = menuItems();
   assert.ok(menu.inDialog && menu.onTop, `menu is above the dialog: ${JSON.stringify(menu)}`);
-  assert.deepEqual(menu.items.map(x => x.replace(/\s+/g, '')), ['コピー', 'エージェントに渡した原文を見る'], `user menu items: ${menu.items}`);
+  assert.deepEqual(menu.items.map(x => x.replace(/\s+/g, '')), ['リンクをコピー', 'コピー', 'エージェントに渡した原文を見る'], `user menu items: ${menu.items}`);
   await closeMenu();
   contextOn(aiSel);
   await wait(() => menuItems(), 'child ai menu');
   menu = menuItems();
-  assert.deepEqual(menu.items, ['返答をコピー', '不適切な AI の内容を報告'], `ai menu items: ${menu.items}`);
+  assert.deepEqual(menu.items, ['リンクをコピー', '返答をコピー', '不適切な AI の内容を報告'], `ai menu items: ${menu.items}`);
   await closeMenu();
   // ⋮ のボタンからも同じ
   evaluate(s => document.querySelector(`${s} .who-more`).click(), userSel);
@@ -220,7 +221,7 @@ try {
   assert.ok(menuItems().items.every(x => !/分岐|編集|再送信/.test(x)), 'no fork/edit/resend from the ⋮ button');
   if (shots) ab('screenshot', path.join(shots, 'modal-message-menu-1280.png'));
   await closeMenu();
-  console.log('PASS: child message menu has copy/source/report only');
+  console.log('PASS: child message menu has link/copy/source/report only');
 
   // ---- 4. リンクの右クリックとファイルのメニュー ----
   contextOn('#workBody a.file-link[data-file-path="child-note.md"]');

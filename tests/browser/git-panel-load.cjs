@@ -14,7 +14,7 @@ async (page) => {
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   const sent = [];
   const delay = { gitHistory: 1500, gitWorktrees: 1500 };
-  await page.routeWebSocket(/127\.0\.0\.1:7433/, (ws) => {
+  await page.routeWebSocket('**/*', (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       let d = null; try { d = JSON.parse(String(m)); } catch { /* 文字列でないものはそのまま */ }
@@ -42,7 +42,7 @@ async (page) => {
 
   // ---- 1. 段ごとの表示（gpl-far）
   await openPanel('gpl-far');
-  await page.locator('.gp .gp-br .bn').first().waitFor();   // 頭と変更の一覧（gitPanel light）が届いた印。履歴はまだ 1.5 秒遅れている
+  await page.locator('.gp-br .bn').first().waitFor();   // 頭と変更の一覧（gitPanel light）が届いた印。履歴はまだ 1.5 秒遅れている
   check(await page.locator('.gp .cg-row:not(.sk)').count() === 0, 'while history is loading, no commit rows yet');
   check(await page.locator('.gp .cg-row.sk').count() === 6, 'six skeleton rows stand in for the history');
   check(await page.locator('.gp .cg[aria-busy="true"]').count() === 1, 'the graph is marked busy while it fills');

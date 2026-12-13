@@ -1,3 +1,4 @@
+import '../lib/source-read-guard.cjs';
 // 委譲の子（孫を含む）の会話は、メインの画面には出ない。会話を開く入口は、依頼元の根の会話をメインに、子をモーダルで出す。実ブラウザー。
 //   1. 電話の承認通知の ?open=<子の id>: 根がメイン（pleiad-current）・子がモーダル。Esc で根に戻る（モーダルが閉じるだけ）
 //   2. ?open=<孫の id>: 孫でも同じ（根まで辿る）
@@ -14,7 +15,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { agentBrowser } from '../lib/agent-browser-sync.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
@@ -24,14 +25,7 @@ const work = path.join(base, 'work');
 fs.mkdirSync(work);
 const shots = process.env.CHILD_OPEN_SHOTS;
 if (shots) fs.mkdirSync(shots, { recursive: true });
-// agent-browser が起こすデーモンが出力の口を握り続けることがある（Windows）。出力はパイプでなくファイルへ書かせて読む
-const abOut = path.join(base, 'ab-out.txt');
-const ab = (...args) => {
-  const fd = fs.openSync(abOut, 'w');
-  try { execFileSync(process.env.AGENT_BROWSER_BIN || 'agent-browser', args, { stdio: ['ignore', fd, fd], timeout: 60_000 }); }
-  finally { fs.closeSync(fd); }
-  return fs.readFileSync(abOut, 'utf8');
-};
+const ab = agentBrowser(base);
 // errors は --json でないと本文が出ない（素の出力は行頭の印だけで、中身の無い「✗」になり、文字列の検査が素通りする）
 const pageErrorLog = () => JSON.stringify(JSON.parse(ab('errors', '--json')).data.errors);
 const clearPageErrors = () => { ab('errors', '--clear', '--json'); };

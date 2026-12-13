@@ -1,5 +1,22 @@
 /** Run on the fake server with a setupHeaderUsage instance and synthetic quotas. */
-async function({ usage, update } = {}) {
+async () => {
+  const { setupHeaderUsage } = await import('/header-usage.mjs');
+  const { mountHeaderUsage } = await import('/generated/react.mjs');
+  const $ = id => document.getElementById(id);
+  for (const id of ['usageChip', 'usagePop']) $(id).replaceWith($(id).cloneNode(false));
+  let publish;
+  const load = async backend => publish(backend, { quota: {
+    windows: Array.from({ length: 10 }, (_, i) => ({
+      label: 'Quota ' + i, usedPercent: 45, resetsAt: new Date(Date.now() + 3600000).toISOString(),
+    })),
+  } });
+  const usage = setupHeaderUsage({
+    $, mount: mountHeaderUsage,
+    getBackends: () => [{ id: 'claude', label: 'Claude' }, { id: 'codex', label: 'Codex' }],
+    source: { onResult(fn) { publish = fn; }, ensure: load, load },
+  });
+  usage.show({ backend: 'claude' });
+  const update = () => load('claude');
   const results = [];
   const check = (value, message) => { if (!value) throw new Error(message); results.push(message); };
   const wait = () => new Promise(resolve => setTimeout(resolve, 400));
@@ -46,7 +63,7 @@ async function({ usage, update } = {}) {
   refresh.focus({ preventScroll: true }); refresh.click(); await wait();
   check(document.activeElement === refresh && head.querySelector('.rf') === refresh, 'Refresh keeps the original focused button');
   check(pop.querySelector('.usage-other-agents').open && body.scrollTop === scroll, 'Refresh keeps expansion and body scroll');
-  if (update) { await update(); await wait(); }
+  await update(); await wait();
   escape(); await wait();
   check(pop.hidden && document.activeElement === opener, 'Escape closes and returns to the actual entry');
   usage.open(opener); await wait();

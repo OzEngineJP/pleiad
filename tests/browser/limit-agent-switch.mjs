@@ -1,3 +1,4 @@
+import '../lib/source-read-guard.cjs';
 // Run with Playwright installed. PLAYWRIGHT_MODULE may point to an existing installation.
 // LIMIT_SWITCH_SHOTS and LIMIT_SWITCH_MOCK optionally capture the verification views.
 import assert from 'node:assert/strict';
@@ -11,7 +12,7 @@ import { claudeAccountServerEnv, seedClaudeAccount } from '../lib/claude-account
 import { open } from '../lib/ws-client.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const temporary = path.join(ROOT, 'temporary');
 await fs.mkdir(temporary, { recursive: true });
 const scratch = await fs.mkdtemp(path.join(temporary, 'limit-switch-'));

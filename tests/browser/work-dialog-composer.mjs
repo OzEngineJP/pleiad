@@ -1,3 +1,4 @@
+import '../lib/source-read-guard.cjs';
 // 作業のダイアログ（#workDialog）の入力欄。実ブラウザー。
 //   1. 委譲された子を開くと、会話の下にメインと同じ部品の入力欄が出る（本文・＋・チップ・送信・▾。呼び出し・背景は出さない）
 //   2. 終わった子へ送ると、すぐ届いて子が再開する。メインの下書きは変わらない
@@ -10,7 +11,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { agentBrowser } from '../lib/agent-browser-sync.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { seedClaudeAccount } from '../lib/claude-account-seed.mjs';
 import { open } from '../lib/ws-client.mjs';
@@ -21,7 +22,7 @@ const work = path.join(base, 'work');
 fs.mkdirSync(work);
 const shots = process.env.WORK_DIALOG_COMPOSER_SHOTS;
 if (shots) fs.mkdirSync(shots, { recursive: true });
-const ab = (...args) => execFileSync(process.env.AGENT_BROWSER_BIN || 'agent-browser', args, { encoding: 'utf8', timeout: 60_000 });
+const ab = agentBrowser(base);
 const evaluate = (fn, arg) => {
   const code = `(${fn.toString()})(${JSON.stringify(arg) ?? ''})`;
   return JSON.parse(ab('eval', '--json', '--base64', Buffer.from(code).toString('base64'))).data.result;
@@ -265,8 +266,11 @@ try {
   assert.equal(sentSettings.sessionId, runChild, 'the reservation goes to the child');
   assert.ok(JSON.stringify(sentSettings.patch).includes(registered.slice('account:'.length)), 'the reservation carries the chosen account');
   assert.equal(composerState().value, 'aあaあaあaあaあaあaあaあ', 'the draft is kept');
-  ab('press', 'Escape');
-  await sleep(300);
+  if (evaluate(() => document.getElementById('wkModelChip').getAttribute('aria-expanded') === 'true')) {
+    clickOn('#wkModelChip', 'close the account picker');
+  }
+  await wait(() => evaluate(() => !document.getElementById('wkModelPop')?.offsetWidth), 'model menu closed');
+  assert.ok(dialogOpen(), 'closing the model menu leaves the child open');
   console.log('PASS: the child model pop shows the account section and the choice is reserved for the child');
 
   // ---- 5c. 入力欄の上の帯: 文脈のメーターのメニュー（今すぐ圧縮・設定）と、使用量のチップ（メインと同じ） ----
