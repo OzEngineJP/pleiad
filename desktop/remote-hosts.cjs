@@ -92,7 +92,7 @@ function createRemoteHosts(deps) {
   let devicePromise = null, pairing = null, pushTimer = null, agentBridge = null, windowOpenProbe = null;
   // Plus の一覧（GET）から覚えたクラウドのホストの ID。settings.cloudHostId をまだ書いていない人でも、
   // 止まったクラウドを「止まったクラウド」として選べるようにする（覚えるだけで、起こす op は呼ばない）
-  let knownCloudHostId = null;
+  const knownClouds = new Map();
 
   const embeddedSenders = new Map(); // webContents -> { hosts: Set<hostId>, detach(): void }
 
@@ -282,10 +282,10 @@ function createRemoteHosts(deps) {
     return cloudDesktopPromise;
   }
 
-  async function inspectCloud({ fresh = false, wake = false } = {}) {
+  async function inspectCloud({ tenantId, sharedHost, uid, fresh = false, wake = false } = {}) {
     if (!workerRequest) return { visible: false };
     try {
-      const r = await workerRequest('plus-cloud', { op: wake ? 'wake' : 'inspect', fresh });
+      const r = await workerRequest('plus-cloud', { tenantId, sharedHost, uid, op: wake ? 'wake' : 'inspect', fresh });
       return r?.cloud ?? { visible: false };
     } catch { return { visible: true, state: 'unknown', reason: 'unavailable' }; }
   }
@@ -294,13 +294,14 @@ function createRemoteHosts(deps) {
   const CLOUD_OPEN_LIMIT_MS = 90_000;
 
   /** クラウドのホストを、人が開こうとしたときだけ起こして許可を済ませる。inspect だけでは起こさない */
-  async function prepareCloudHost(hostId, { wake = false } = {}) {
+  async function prepareCloudHost(hostId, { row, wake = false } = {}) {
     const settings = readRemoteSettings(remoteDir);
+    const scope = { tenantId: row?.tenantId, uid: row?.uid, sharedHost: row?.mine === false ? hostId : null };
     const deadline = Date.now() + CLOUD_OPEN_LIMIT_MS;
     let wakes = 0;
     // 覚えていた cloudHostId が古い（クラウドが作り直された）ときに、別のクラウドを起こしてしまわない。
     // 一覧にクラウドの行があるのに、この hostId がその中に無ければ、起こさずに止める（一覧が読めない・空なら今までどおり進む）
-    if (wake && workerRequest) {
+    if (wake && !row?.tenantId && workerRequest) {
       let rows = null;
       try { rows = (await workerRequest('plus-hosts', { fresh: true }))?.hosts; } catch {}
       const clouds = (Array.isArray(rows) ? rows : []).filter(h => h?.kind === 'cloud');
@@ -309,12 +310,13 @@ function createRemoteHosts(deps) {
         throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
       }
     }
-    let cloud = await inspectCloud({ fresh: true });
+    let cloud = await inspectCloud({ ...scope, fresh: true });
     while (cloud?.visible) {
       const { nextCloudAction } = await cloudDesktop();
       const action = nextCloudAction(cloud, { wakes });
       if (action.action === 'open') {
         if (action.hostId !== hostId) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
+        if (scope.tenantId) return workspaceConnection(row, action.relayUrl, action.hostPublicKey);
         const d = await device();
         const existing = await d.store.credentials(hostId, 'plus').catch(() => null);
         if (!existing) {
@@ -332,12 +334,12 @@ function createRemoteHosts(deps) {
       }
       if (action.action === 'wait' && Date.now() + action.waitMs <= deadline) {
         await pauseCloud(action.waitMs);
-        cloud = await inspectCloud({ fresh: true });
+        cloud = await inspectCloud({ ...scope, fresh: true });
         continue;
       }
-      if (action.action === 'wake' && wake) {
+      if (wake && (action.action === 'wake' || (wakes === 0 && cloud.state === 'stopped' && scope.tenantId))) {
         wakes += 1;
-        cloud = await inspectCloud({ fresh: true, wake: true });
+        cloud = await inspectCloud({ ...scope, fresh: true, wake: true });
         continue;
       }
       if (['stopped', 'starting', 'stopping'].includes(cloud.state) && !wake) {
@@ -351,21 +353,25 @@ function createRemoteHosts(deps) {
   /** Plus のホストの一覧から、クラウドのホストの ID を覚える（起こさない） */
   function rememberCloudHostId(hosts) {
     const clouds = (Array.isArray(hosts) ? hosts : []).filter(h => h?.kind === 'cloud' && HOST_ID.test(h?.hostId ?? ''));
-    // 設定に覚えた ID が一覧にまだあればそれを使い、無ければ（作り直された）一覧の先頭に更新する
-    const saved = readRemoteSettings(remoteDir).cloudHostId;
-    const cloud = clouds.find(h => h.hostId === saved) ?? clouds[0];
-    if (cloud) knownCloudHostId = cloud.hostId;
-    return knownCloudHostId;
+    for (const { hostId, tenantId } of clouds) {
+      if (tenantId || !knownClouds.has(hostId)) knownClouds.set(hostId, { tenantId });
+    }
   }
 
-  /** このデスクトップのクラウドのホストの ID（設定 → 一覧で覚えたもの） */
-  function cloudHostIdNow() {
-    return readRemoteSettings(remoteDir).cloudHostId ?? knownCloudHostId;
-  }
-
-  /** ネットワークへ出ずに分かる範囲で、この hostId がクラウドのホストか */
   function isCloudHost(hostId) {
-    return cloudHostIdNow() === hostId;
+    return knownClouds.has(hostId) || readRemoteSettings(remoteDir).cloudHostId === hostId;
+  }
+
+  // 接続のたびに、そのワークスペースで許可された範囲の券を取る。端末の常設の登録にはしない。
+  function workspaceConnection({ tenantId, hostId, name, uid }, relayUrl, hostPublicKey) {
+    return { tenantId, name, relayUrl, hostPublicKey, async ticket(keyPair) {
+      const { issueTicket } = await import('../core/plus/tickets.mjs');
+      return issueTicket({ purpose: 'device', keyPair, hostId, request: async (_method, path, body) => {
+        const res = await workerRequest('plus-ticket', { path, body, tenantId, hostId, uid });
+        if (!res?.ok) throw Object.assign(new Error('workspace ticket failed'), { status: res?.status, code: res?.code });
+        return res.body;
+      } });
+    } };
   }
 
   /** 起こして開く処理の最中のもの（hostId ごと）。同じホストへの重なった起こしは、同じ 1 回を待たせる */
@@ -382,12 +388,22 @@ function createRemoteHosts(deps) {
   }
 
   async function ensureCloudHostOnce(hostId, { wake = false } = {}) {
-    let cloudId = cloudHostIdNow();
-    if (!cloudId && workerRequest) {
-      // まだ覚えていない: 一覧を読むだけ（GET）で確かめる。起こさない
-      try { cloudId = rememberCloudHostId((await workerRequest('plus-hosts', { fresh: false }))?.hosts); } catch {}
+    let catalog;
+    if (workerRequest && readRemoteSettings(remoteDir).plus.use) {
+      try { catalog = await workerRequest('plus-hosts', { catalog: true, fresh: wake }); } catch {}
     }
-    if (cloudId === hostId) {
+    const row = catalog?.hosts?.find(h => h.hostId === hostId);
+    rememberCloudHostId(catalog?.hosts);
+    if (row?.kind === 'cloud') return (await prepareCloudHost(hostId, { row, wake })) ?? true;
+    if (catalog?.tenantId) {
+      if (isCloudHost(hostId)) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
+      if (row?.publicKey && catalog.relayUrl && !(await (await device()).store.hosts()).some(h => h.hostId === hostId)) {
+        return workspaceConnection(row, catalog.relayUrl, row.publicKey);
+      }
+      return false;
+    }
+    if (knownClouds.get(hostId)?.tenantId) throw Object.assign(new Error('workspace unavailable'), { code: 'cloud-unavailable' });
+    if (isCloudHost(hostId)) {
       await prepareCloudHost(hostId, { wake });
       return true;
     }
@@ -440,7 +456,7 @@ function createRemoteHosts(deps) {
       const isPlus = rec.via === 'plus';
       if (isPlus && !plusUse) continue;
       seenHostIds.add(`${rec.hostId}:${rec.via ?? 'own'}`);
-      result.push(hostRow({ ...rec, ...(cloudHostIdNow() === rec.hostId ? { cloud: true } : {}) }, { windowOpen: isWindowOpen(rec.hostId) }));
+      result.push(hostRow({ ...rec, ...(isCloudHost(rec.hostId) ? { cloud: true } : {}) }, { windowOpen: isWindowOpen(rec.hostId) }));
     }
 
     if (plusUse && plusRes?.hosts) {
@@ -483,7 +499,7 @@ function createRemoteHosts(deps) {
   };
   const connectionFail = e => {
     const code = typeof e?.code === 'string' && Object.hasOwn(CONNECTION_FAILURE_TEXT, e.code) ? e.code : 'error';
-    return { ok: false, code, message: CONNECTION_FAILURE_TEXT[code]?.() ?? 'host connection failed' };
+    return { ok: false, code, ...(['tenant_host_limit', 'capacity', 'tenant_credit_exhausted'].includes(e?.reason) ? { reason: e.reason } : {}), message: CONNECTION_FAILURE_TEXT[code]?.() ?? 'host connection failed' };
   };
 
   function attach({ isWindowOpen = () => false } = {}) {
@@ -557,8 +573,8 @@ function createRemoteHosts(deps) {
       trust.check(event, ['local']);
       try {
         if (!HOST_ID.test(String(hostId))) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
-        await ensureCloudHost(hostId, { wake: opts?.wake === true });
-        const px = await (await device()).open(hostId);
+        const scope = await ensureCloudHost(hostId, { wake: opts?.wake === true });
+        const px = await (await device()).open(hostId, scope?.tenantId ? scope : null);
         if (!trackEmbeddedOwner(hostId, event.sender)) {
           await closeIfUnheld(hostId);
           throw Object.assign(new Error('window closed'), { code: 'closed' });
@@ -666,7 +682,7 @@ function createRemoteHosts(deps) {
     const { attachRemoteAgentBridge } = require('./remote-agent-bridge.cjs');
     agentBridge = attachRemoteAgentBridge(worker, {
       getDevice: device, log: line => console.warn('[remote-agent]', line),
-      hostExtras: hostId => (cloudHostIdNow() === hostId ? { cloud: true } : {}),
+      hostExtras: hostId => (isCloudHost(hostId) ? { cloud: true } : {}),
       logDeliveryFailure: () => {
         if (worker.connected === false) desktopLog?.info('remote agent: host state delivery skipped while server link is disconnected');
         else desktopLog?.warn('remote agent: could not send host state to server');

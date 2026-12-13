@@ -581,6 +581,23 @@ export default async function (t) {
           && h.admitted.some(input => input.hostId === hostId1), JSON.stringify(woken));
       } finally { h.cleanup(); }
     }
+    {
+      const calls = [];
+      const tenantId = 'workspace-a';
+      const h = setupHarness({ workerRequest: async (kind, args) => {
+        if (kind === 'plus-hosts') return { ok: true, tenantId, hosts: [{ hostId: hostId1, tenantId, kind: 'cloud' }] };
+        if (kind === 'plus-cloud') {
+          calls.push(args);
+          return { cloud: { visible: true, state: 'stopped', reason: args.op === 'wake' ? 'tenant_host_limit' : null } };
+        }
+        return null;
+      } });
+      try {
+        const result = await h.invokeIpc('pleiad:host-connection-open', h.localWin, hostId1, { wake: true });
+        t.ok('組織の状態確認と起動は同じ組織に限る', calls.length === 2 && calls.every(c => c.tenantId === tenantId));
+        t.ok('同時起動数の上限を画面に返す', result.ok === false && result.reason === 'tenant_host_limit');
+      } finally { h.cleanup(); }
+    }
     // 1a-3. 重なった送りが同じクラウドを起こすのは 1 回（お金）。覚えていた cloudHostId が古ければ、別のクラウドを起こさない
     {
       const calls = [];

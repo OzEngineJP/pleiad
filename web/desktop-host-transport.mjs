@@ -46,11 +46,12 @@ function mapDeviceState(raw) {
  * @param {Function} o.createTransport web/transport.mjs の createTransport
  * @param {(key: string) => string} o.message
  * @param {(command: string, args: object) => boolean} o.canSend
+ * @param {(reason: string) => void} [o.onWakeFailure]
  * @param {number} o.protocolVersion
  * @param {typeof WebSocket} [o.WebSocketCtor]
  */
 export function createDesktopHostConnection(hostId, {
-  bridge, createTransport, message, canSend = () => true, protocolVersion,
+  bridge, createTransport, message, onWakeFailure, canSend = () => true, protocolVersion,
   WebSocketCtor = globalThis.WebSocket,
 }) {
   const stateListeners = new Set();
@@ -153,13 +154,15 @@ export function createDesktopHostConnection(hostId, {
       wakeNext = false;
       if (closed || mine !== run) return;
       if (!opened?.ok || !opened.url) {
-        const mapped = opened?.code === 'unknown-host' ? 'no-access'
+        const mapped = opened?.reason ? 'cloud-stopped'
+          : opened?.code === 'unknown-host' ? 'no-access'
           : opened?.code === 'cloud-stopped' ? 'cloud-stopped'
           : opened?.code === 'update' ? 'update-required' : 'offline';
         if (mapped === 'no-access' || mapped === 'update-required' || mapped === 'cloud-stopped') terminal = true;
         setState(mapped);
         if (!terminal) scheduleRetry(mine);
-        return;
+        if (wake && opened?.reason) onWakeFailure?.(opened.reason);
+        return false;
       }
       const initial = mapDeviceState(opened.status?.state);
       if (initial === 'no-access' || initial === 'update-required') {

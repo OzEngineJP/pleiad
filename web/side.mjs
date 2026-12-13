@@ -1085,8 +1085,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       },
     });
     if (!botGroup.closed) {
-      if (!bots.length) {
-        const missed = directory.unreached.filter(h => hostPass(h.hostId));
+      const missed = directory.unreached.filter(h => hostPass(h.hostId));
+      if (missed.length || !bots.length) {
         const message = missed.map(h => hostName(h.hostId) + " — " + hostStateWord(h.state)).join(" / ");
         addTo(botGroup.children, el("div", "empty", message || t("channels:side.botsEmpty")));
       }

@@ -7,13 +7,16 @@ import { currentWorkspaceId, currentWorkspaceName, currentWorkspaceReady, onCurr
  * @param {object} o
  * @param {(command: string, args?: object) => Promise<any>} o.request 手元のサーバーへの問い合わせ
  * @param {() => boolean} o.enabled ホストを絞る画面か。false なら読まない
+ * @param {boolean} [o.includePersonal] PC 版では個人でも一覧を取る
+ * @param {() => void} [o.onError] 一覧の取得失敗を知らせる
  * @param {() => void} o.onChange 値が変わったとき（入力欄の描き直し）
  * @param {(workspaceId: string) => Promise<any> | any} [o.read] 値の読み方（既定は手元のサーバーの workspaceHosts。ブラウザー版は Plus のホストの一覧から組む）
  * @param {{ addEventListener?: Function }} [o.target] 出来事を受ける窓（試験で差し替える）
  */
-export function createWorkspaceHostGate({ request, enabled, onChange, read = null, target = globalThis.window }) {
+export function createWorkspaceHostGate({ request, enabled, onChange, onError, includePersonal = false, read = null, target = globalThis.window }) {
   /** @type {import('./workspace-hosts.mjs').WorkspaceHosts & { id: string } | null} */
   let value = null;
+  let personalHosts = null;
   let seq = 0;
 
   let pending = null;
@@ -25,15 +28,18 @@ export function createWorkspaceHostGate({ request, enabled, onChange, read = nul
   async function refresh() {
     const mine = ++seq;
     const workspaceId = currentWorkspaceId();
-    if (!workspaceId || !enabled()) {
+    personalHosts = null;
+    if ((!workspaceId && !(includePersonal && currentWorkspaceReady())) || !enabled()) {
       if (value !== null) { value = null; onChange(); }
       return;
     }
     // request/read が同期で投げても（手元のサーバーにまだつないでいない等）、読めなかったのと同じに扱う（load の Promise を reject させない）
     const answer = await Promise.resolve().then(() => read ? read(workspaceId) : request('workspaceHosts', {})).catch(() => null);
     if (mine !== seq) return;
+    if (!Array.isArray(answer?.hosts)) onError?.();
     // 読めなかったとき・別のワークスペースの答えは使わない（workspaceScope が組織の候補を空にする）
-    const same = typeof answer?.workspaceId === 'string' && answer.workspaceId.toLowerCase() === workspaceId.toLowerCase();
+    if (!workspaceId && !answer?.workspaceId && Array.isArray(answer?.hosts)) personalHosts = answer.hosts;
+    const same = workspaceId && typeof answer?.workspaceId === 'string' && answer.workspaceId.toLowerCase() === workspaceId.toLowerCase();
     value = same ? {
       id: workspaceId,
       name: currentWorkspaceName() || workspaceId,
@@ -49,6 +55,7 @@ export function createWorkspaceHostGate({ request, enabled, onChange, read = nul
 
   return {
     load,
+    get personalHosts() { return currentWorkspaceReady() && !currentWorkspaceId() ? personalHosts : null; },
     async settled() {
       while (pending) {
         const reading = pending;

@@ -341,13 +341,16 @@ export function createMainControls(ports) {
     // transport がまだ無いときも同期で投げず、reject で返す（async）
     request: async (command, args) => ports.transport.request(command, args),
     // デスクトップは手元のサーバーが、ブラウザー版は Plus のホストの一覧が同じ形を返す（どちらも workspaces の共有で決める）
+    includePersonal: !ports.plusHost,
+    onError: () => { if (!ports.plusHost) ports.notify?.(t('app.noReply')); },
     read: (workspaceId) => ports.plusHost
       ? workspaceHostsFromPlus({ workspaceId, name: currentWorkspaceName(), hosts: ports.plusHost.hosts, localId: baseHost()?.id ?? '' })
       : ports.transport.request('workspaceHosts', {}),
     // 会話だけの接続でも Plus の一覧は読める。ホストへの管理用の問い合わせは送らない。
     enabled: () => ports.plusHost ? Boolean(baseHost()) : !ports.runtime?.conversationOnly,
-    onChange: () => { controls?.paint(); syncPlaceNotice(); ports.channelsUi?.hostsChanged?.(); },
+    onChange: () => { controls?.paint(); syncPlaceNotice(); ports.channelsUi?.hostsChanged?.(); if (!ports.plusHost) void ports.refreshHostSessions?.(); },
   });
+  const plusHosts = () => ports.plusHost?.status?.hosts ?? gate.value?.hosts ?? gate.personalHosts;
   ports.plusHost?.subscribeHosts?.(() => { void gate.load(); });
   // 一覧の通知の後で土台が決まる。その時点で作成先の「手元」を結び直す。
   let baseId = baseHost()?.id;
@@ -430,7 +433,7 @@ export function createMainControls(ports) {
     // 既にある会話のメインは、その会話を持つホストから毎回求める（別のホストの会話を開いても手元へ戻らない）
     sessionHost: (id) => ports.sessionHost?.(id) ?? null,
     remoteHosts: () => ports.remoteHosts,
-    plusHosts: () => ports.plusHost?.status?.hosts ?? null,
+    plusHosts,
     getCwd: () => ports.cwd,
     setCwd: (path) => ports.applyCwd(path),
     recent: () => ports.cwdOptions(),
@@ -596,6 +599,7 @@ export function createMainControls(ports) {
     mainHostId: () => place.mainHostId,
     placeHold,
     workspace: () => workspaceScope(gate.value),
+    plusHosts,
     workspaceHostsSettled: gate.settled,
     defaultHost: () => place.defaultHostId,
     blockedHost: (hostId) => place.blockedHost(hostId),
