@@ -13,7 +13,7 @@ import { STT_2B_MODEL, STT_IDLE_MS } from './stt-model.mjs';
 const SAMPLE_RATE = 16_000;
 const PROTOCOL = 4;
 const LOAD_MS = 120_000;      // ドライバー更新などでシェーダーを作り直すと約 30 秒。読み込みの上限
-const REQUEST_MS = 30_000;    // 3 秒の発話で 0.12 秒。長い発話でも進み（progress）が届く間は延ばす
+const REQUEST_MS = 5000;      // 1 回の読みの下限。上限は max(これ, 音の長さ)（3 秒の音が GPU で 0.12 秒。実時間より遅い GPU は使えないので Nano に替える）。progress が届く間は延ばす
 const EXIT_MS = 3000;         // 入力を閉じて GPU を解放する猶予
 const SEND_BYTES = 64 * 1024; // chunk の 1 行あたり
 // Cohere Transcribe 2.0 が読む言語（speech.cpp）。ほかは自動判定に任せる
@@ -68,7 +68,7 @@ function connect(child, device, { loadMs, requestMs, exitMs }, onFailure) {
   function next() {
     if (stopped || current || !queue.length) return;
     current = queue.shift();
-    deadline(requestMs);
+    deadline(current.limitMs);
     const { id, pcm, language } = current;
     let seq = 0;
     for (let at = 0; at < pcm.length; at += SEND_BYTES) {
@@ -79,14 +79,15 @@ function connect(child, device, { loadMs, requestMs, exitMs }, onFailure) {
   function request(pcm, { signal, language }) {
     if (stopped) return Promise.reject(failure('stopped'));
     if (signal?.aborted) return Promise.reject(aborted());
-    const job = { ...Promise.withResolvers(), id: randomUUID(), pcm, language, signal, detach: () => signal?.removeEventListener('abort', abort) };
+    const limitMs = Math.max(requestMs, pcm.length / 2 / SAMPLE_RATE * 1000);
+    const job = { ...Promise.withResolvers(), id: randomUUID(), pcm, language, signal, limitMs, detach: () => signal?.removeEventListener('abort', abort) };
     function abort() {
       job.reject(aborted());
       if (current === job) {
         // 終端が来るまで次を送らない
         job.cancelled = true;
         send({ type: 'cancel', id: job.id });
-        deadline(requestMs);
+        deadline(job.limitMs);
       } else queue.splice(queue.indexOf(job), 1);
     }
     signal?.addEventListener('abort', abort, { once: true });
@@ -108,7 +109,7 @@ function connect(child, device, { loadMs, requestMs, exitMs }, onFailure) {
     }
     const job = current;
     if (!job || msg.id !== job.id) return fail('protocol');
-    if (msg.type === 'progress') { deadline(requestMs); return; }
+    if (msg.type === 'progress') { deadline(job.limitMs); return; }
     if (!['end', 'error', 'cancelled'].includes(msg.type)) return fail('protocol');
     job.detach();
     clearTimeout(timer);

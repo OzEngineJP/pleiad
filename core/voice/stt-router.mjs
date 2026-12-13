@@ -33,12 +33,12 @@ export function createSttRouter({ nano, speech, selected, log = () => {}, now = 
     speech,
     nano,
     /**
-     * 新しい通話・録音の始まり。2B が選ばれていれば裏で用意を始める（待たない）。2B がもう読めるなら ready を知らせ、Nano は知らせなしで裏に用意しておく（2B が落ちたときの代わり）。
+     * 新しい通話・録音の始まり。2B が選ばれていれば裏で用意を始める（待たない）。2B がもう読めるなら ready を知らせる（2B を使うあいだ Nano はメモリーに読まない。2B が落ちたら、その 1 回目の読みで Nano を読み込む）。
      * 読めないうちは Nano を用意し、その進み具合を知らせる。
      */
     begin(options = {}) {
       if (selected()) speech.begin();
-      if (using()) { nano.begin({}); options.onStatus?.({ status: 'ready' }); }
+      if (using()) options.onStatus?.({ status: 'ready' });
       else nano.begin(options);
     },
     transcribe(pcm, kind = 'stream', options = {}) {

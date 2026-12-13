@@ -133,6 +133,19 @@ export default async function (t) {
     assert.equal(downloads, 2);
     await fresh.close();
 
+    // ---- 1 回の読みの時間切れは max(下限, 音の長さ)。下限（requestMs）より長い音は、その長さまで待つ
+    for (const [bytes, wait] of [[64, 200], [64_000, 2000]]) {   // 64000 バイト = 2 秒の音
+      const slow = create({ requestMs: 200 });
+      await slow.start();
+      const startedAt = Date.now();
+      await assert.rejects(slow.transcribe(pcm(bytes, 3)), { code: 'timeout' });
+      const took = Date.now() - startedAt;
+      assert.ok(took >= wait - 20 && took < wait + 800, `${bytes} バイトの時間切れが ${took} ms（期待 約 ${wait} ms）`);
+      assert.deepEqual([slow.ready, slow.failure], [false, 'timeout']);
+      await slow.close();
+    }
+    t.ok('返事が来ない読みは max(下限, 音の長さ) で失敗にする（長い音は音の長さまで待つ）', true);
+
     // ---- 無使用で止めて GPU を放す。読みの最中は止めない。止めたあとの読みは起こさない
     const idle = create({ idleMs: 120 });
     await idle.start();
@@ -218,7 +231,7 @@ export default async function (t) {
       assert.equal(maxInFlight, 1);
       t.ok('通話・ノートの推論は 1 列に並ぶ', true);
 
-      // begin: 2B が読めるまでは Nano の用意を知らせ、読めるようになったら ready を知らせて Nano は知らせなしで用意
+      // begin: 2B が読めるまでは Nano の用意を知らせ、読めるようになったら ready を知らせ、Nano は用意しない
       const statuses = [];
       calls.length = 0;
       router.begin({ onStatus: s => statuses.push(s.status) });
@@ -227,7 +240,7 @@ export default async function (t) {
       selected = true;
       calls.length = 0;
       router.begin({ onStatus: s => statuses.push(s.status) });
-      assert.deepEqual([calls, statuses], [[['nano.begin', false]], ['ready']]);
+      assert.deepEqual([calls, statuses], [[], ['ready']]);   // 2B が読めるあいだ Nano は用意しない
       selected = false;
       calls.length = 0;
       router.begin({ onStatus: () => {} });
