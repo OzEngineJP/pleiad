@@ -175,8 +175,7 @@ export function createInternalCalls({ dataDir, usageStore, accountResolve, backe
       return abortedResult(usage, callId, nativeId, timedOut ? 'timeout' : 'signal');
     }
     if (failure != null) {
-      // 通話では接続先のエラーに発話や返事が含まれていても残さない。
-      const error = kind === 'callBot' ? 'callBot' : String(failure?.message ?? failure).slice(0, ERROR_MAX);
+      const error = String(failure?.message ?? failure).slice(0, ERROR_MAX);
       await writeRow(callId, row('failed', { endedAt: now(), error, usage }));
       throw failure;
     }

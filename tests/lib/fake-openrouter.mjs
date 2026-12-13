@@ -25,6 +25,11 @@ export async function startFakeOpenRouter({ transcripts = ['こんにちは'], s
       const auth = req.headers.authorization ?? '';
       let body = null;
       try { body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null; } catch { /* 空 */ }
+      if (url.pathname === '/v1/chat/completions') {
+        const content = body.messages[0].content.startsWith('Write a brief call recap') ? '通話のまとめです。' : '了解です。';
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        return res.end(callStream(content));
+      }
       if (url.pathname === '/alpha/decisions' && req.method === 'POST') {
         const image = body?.state?.find?.(s => s?.type === 'image_url')?.image_url?.url ?? '';
         const m = /^data:([^;]+);base64,(.*)$/.exec(image);
@@ -80,4 +85,18 @@ export function toneFrame(voiced, samples = 1365) {
   const out = Buffer.alloc(samples * 2);
   if (voiced) for (let i = 0; i < samples; i++) out.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 220 * i) / 16000) * 0.2 * 32767), i * 2);
   return out;
+}
+
+function callStream(content) {
+  return 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\ndata: [DONE]\n';
+}
+
+export function fakeCallRoute(reply) {
+  return {
+    endpoint: { kind: 'openrouter', authorization: async () => '', baseUrl: 'https://example.invalid' },
+    fetchImpl: async (_, { body, signal }) => {
+      const content = await reply(JSON.parse(body).messages[0].content, signal);
+      return new Response(callStream(content));
+    },
+  };
 }

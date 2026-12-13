@@ -99,6 +99,14 @@ const visibleIn = (here) => (entry) => entry.kind !== 'promise' && (
   (entry.tier === 'always' && !entry.workspace) || (entry.tier === 'workspace' && sameWorkspace(entry.workspace, here))
 );
 
+// 「いつも」は公開の印ではない。通話には記憶の本文を出さず、今も同じ場所で読める出典だけを使う。
+export function callMemoryQuotes(entries, channelId, posts) {
+  const bodies = new Map(posts.map(p => [p.id, p.text]));
+  return entries.filter(visibleIn(null)).filter(e => e.sources?.length && e.sources.every(src =>
+    src.kind === 'post' && src.channelId === channelId && src.quote && bodies.get(src.postId)?.includes(src.quote)))
+    .flatMap(e => e.sources.map(src => src.quote)).slice(-8);
+}
+
 export function createMemoryService({ dataDir, channels = null, emit = () => {}, now = Date.now, localeOf = () => 'ja', loadSqlite, log = () => {}, withLayer = (_layer, fn) => fn(), workspaceOf = canonicalWorkspace } = {}) {
   const dir = path.join(dataDir, 'memory');
   const titleOf = () => agentT(localeOf(), 'memory.title.bot');
