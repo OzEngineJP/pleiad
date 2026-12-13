@@ -17,12 +17,13 @@ export function ComputerCaptureDialog({ captures, initialIndex, opener, close }:
   const description = [capture.title, t('timeline.computer.shot.position', { at: index + 1, total: captures.length })];
   if (capture.width && capture.height) description.push(t('timeline.computer.shot.size', { w: capture.width, h: capture.height }));
   const go = (direction: number) => setIndex(current => Math.max(0, Math.min(last, current + direction)));
-  return <Dialog className="tc-shot-dlg" label={t('timeline.computer.shot.dialog')} opener={opener} onClose={close}>
-    <div onKeyDown={event => {
+  return <Dialog className="tc-shot-dlg" label={t('timeline.computer.shot.dialog')} opener={opener} onClose={close}
+    onKeyDown={event => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
       go(event.key === 'ArrowLeft' ? -1 : 1);
     }}>
+    <div>
       <div className="dh">
         <span className="ttl">{capture.app && <><b>{capture.app}</b><span> · </span></>}<span>{description.join(' · ')}</span></span>
         <Button className="btn" data-act="prev" aria-label={t('timeline.computer.shot.prev')} disabled={index === 0} onClick={() => go(-1)}>←</Button>

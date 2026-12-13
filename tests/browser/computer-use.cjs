@@ -119,8 +119,10 @@ async page => {
   if (done.head !== 'コンピューターを操作しました' || done.n !== '9' || done.xm !== '✕ 失敗 1' || done.shown.join('|') !== '「保存」を押す|「保存」を押す|保存した後の画面を撮る'
       || done.more !== 'ほか 6 件' || done.stop || done.thumbs !== 3 || done.errRow !== 1) throw Error('done shape: ' + JSON.stringify(done));
   // 拡大: 同じ塊の画面を ← → で順に
-  await page.locator('.bundle.cu .tc-shot').last().click();
+  const thumbnail = page.locator('.bundle.cu .tc-shot').last();
+  await thumbnail.click();
   await page.locator('dialog.tc-shot-dlg[open]').waitFor();
+  await page.locator('dialog.tc-shot-dlg :focus').waitFor();
   const dlg = () => page.evaluate(() => ({ ttl: document.querySelector('.tc-shot-dlg .ttl').textContent, src: document.querySelector('.tc-shot-dlg .img img')?.getAttribute('src') }));
   let d = await dlg();
   if (!d.ttl.includes('3/3') || !d.ttl.includes('1460×821') || !d.ttl.includes('メモ帳') || !d.src.endsWith(ID('3') + '.jpg')) throw Error('shot dialog: ' + JSON.stringify(d));
@@ -131,8 +133,14 @@ async page => {
   await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft');
   d = await dlg();
   if (!d.ttl.includes('1/3')) throw Error('shot dialog clamp: ' + JSON.stringify(d));
+  await page.locator('.tc-shot-dlg .dialog-close').focus();
+  await page.keyboard.press('ArrowRight');
+  await page.locator('.tc-shot-dlg .ttl').filter({ hasText: '2/3' }).waitFor();
+  d = await dlg();
+  if (!d.src.endsWith(ID('2') + '.jpg')) throw Error('shot dialog →: ' + JSON.stringify(d));
   await page.keyboard.press('Escape');
   await page.locator('dialog.tc-shot-dlg[open]').waitFor({ state: 'detached' });
+  if (!await thumbnail.evaluate(el => el === document.activeElement)) throw Error('元のサムネイルに戻らない');
   // ほか N 件を押すと全部、見出しを押すと閉じる
   await page.locator('.bundle.cu .more').click();
   await page.waitForFunction(() => [...document.querySelectorAll('.bundle.cu .hist .hi')].every((h) => !h.classList.contains('hid')));
