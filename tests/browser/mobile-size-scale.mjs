@@ -1,10 +1,11 @@
+import '../lib/source-read-guard.cjs';
 // スマホの大きさの段階（docs/design-system.md「スマホの大きさの段階」）と、スラッシュの候補の幅の実ブラウザーの確かめ:
-//   - 360px（タッチ）: 本文・入力欄 17、上部の題 20、操作 15、補足 13、ツールの対象 16・動詞 14、端末の出力と添付の札 14
+//   - 360px（タッチ）: 本文・入力欄 17、題 20、操作 15、補足 13、ツールの対象 16・動詞 14、端末の出力と添付の札 14
 //   - 主要なアイコン 20・補助 16、押せる所は実体の箱で 44（上部のボタン・添付・送信・チップ・メニューの行・ツールの行・脇の行）。擬似要素で広げず、隣と重ならない
-//   - 上部の帯は 60px
+//   - 上部のグラデーションは 64px
 //   - スラッシュの候補（#skillList・スレッドの #thSkillList）の左右端は入力欄の箱（#cbox・#thCbox）と同じ。スマホは画面の端から 4px
 //   - 1280px: 役割の変数は今の段階（--fs-*）のまま。PC の字の大きさは変わらない
-// 実行: node tests/browser/mobile-size-scale.mjs   （playwright-core は playwright-cli 同梱のもの。PW_CORE・PW_CHROMIUM で替えられる）
+// 実行: node tests/browser/mobile-size-scale.mjs   （PW_CORE・PW_CHROMIUM で替えられる）
 // 本物のサーバー（fake のバックエンド・一時のデータ置き場・別ポート）だけと話す。ツールの行のある会話 1 件と、返信のあるスレッドのチャンネルを WS で作る
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,16 +15,10 @@ import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 const results = [];
 const check = (ok, label, detail) => { if (!ok) throw new Error(`${label}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); results.push(label); };
 
-function chromiumPath() {
-  if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
-  const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-  const dirs = fs.readdirSync(base).filter(n => n.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
-  return path.join(base, dirs[0], 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
-}
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-size-scale-'));
 let server, browser, ws;
@@ -49,7 +44,7 @@ try {
   await invoke('channels.post', { channelId: channel.id, threadId: root.id, text: '返信' });
   ws.close();
 
-  browser = await chromium.launch({ executablePath: chromiumPath() });
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
   const errors = [];
   const newPage = async (width, mobile) => {
     const ctx = await browser.newContext({ viewport: { width, height: mobile ? 760 : 900 }, locale: 'ja-JP', ...(mobile ? { hasTouch: true, isMobile: true } : {}) });
@@ -57,8 +52,7 @@ try {
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(`http://127.0.0.1:${server.port}/?token=${server.token}`, { waitUntil: 'load' });
     await page.locator('#prompt').waitFor();
-    await page.waitForTimeout(1500);
-    await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
+    await page.locator('#onboardingDismiss').click();
     return { ctx, page };
   };
   // 脇の行は playwright の click が効かないことがあるので、evaluate の中で押す（docs/dev-verification.md）
@@ -94,6 +88,7 @@ try {
     const sideOpen = () => page.evaluate(() => document.documentElement.classList.contains('side-open'));
     if (mobile && !(await sideOpen())) { await page.locator('#openSidebar').click(); await page.waitForTimeout(400); }
     // 脇にはチャンネルの 1 行だけ。行を押してチャンネルを開き、スレッドは URL で開く
+    await page.locator('#faceChannels').click();
     const row = `[data-side-key="chsec:${channel.id}"] .chsec-head`;
     await page.waitForFunction(s => document.querySelector(s), row, { timeout: 20_000 });
     await page.evaluate(s => document.querySelector(s).click(), row);
@@ -112,7 +107,7 @@ try {
     await page.waitForTimeout(300);
 
     check(await css(page, '#prompt', 'fontSize') === '17px', 'スマホ: 入力欄は 17px');
-    check(await css(page, '#titleEdit', 'fontSize') === '20px', 'スマホ: 上部の題は 20px');
+    check(await page.locator('#titleEdit').isHidden(), 'スマホ: 題は上部の帯には出さない');
     check(await css(page, '#log .m.ai > .body', 'fontSize') === '17px', 'スマホ: 本文は 17px');
     check(await css(page, '#thread .tc-main', 'fontSize') === '16px', 'スマホ: ツールの対象は 16px');
     check(await css(page, '#thread .tc-label', 'fontSize') === '14px', 'スマホ: ツールの動詞は 14px');
@@ -123,7 +118,7 @@ try {
     check(rows.length > 0 && rows.every(h => h >= 44), 'スマホ: ツールの行は 44px 以上', rows);
 
     // 上部の帯とボタン
-    check((await box(page, 'main > .top')).h === 60, 'スマホ: 上部の帯は 60px', await box(page, 'main > .top'));
+    check((await box(page, 'main > .top')).h === 64, 'スマホ: 上部のグラデーションは 64px', await box(page, 'main > .top'));
     const top = await page.evaluate(() => [...document.querySelectorAll('main > .top > .btn-icon')].filter(n => n.getBoundingClientRect().width > 0).map(n => {
       const r = n.getBoundingClientRect();
       return { id: n.id, l: r.left, r: r.right, w: Math.round(r.width), h: Math.round(r.height), icon: n.querySelector('svg.i') && Math.round(n.querySelector('svg.i').getBoundingClientRect().width), before: getComputedStyle(n, '::before').content };
@@ -134,6 +129,8 @@ try {
     check(top.every((b, i) => i === 0 || top[i - 1].r <= b.l + 0.5), 'スマホ: 上部のボタンの当たりが隣と重ならない', top);
 
     // 入力欄の下の行
+    await page.locator('#prompt').focus();
+    await page.waitForFunction(() => !document.querySelector('#cbox[data-pill]') || document.querySelector('#cbox').style.getPropertyValue('--pill-t') === '1');
     const crow = await page.evaluate(() => ['attach', 'send', 'modelChip', 'cwdChip'].map(id => {
       const n = document.getElementById(id);
       const r = n.getBoundingClientRect();
@@ -162,6 +159,9 @@ try {
     // ⋯ のメニュー
     await page.evaluate(() => document.getElementById('sessionMore').click());
     await page.waitForFunction(() => document.querySelector('.pop.menu:not([hidden]) .li'), null, { timeout: 10_000 });
+    await page.locator('#menuTitleEdit').waitFor();
+    const titleSize = await css(page, '#menuTitleEdit', 'fontSize');
+    check(titleSize === '20px', 'スマホ: メニューの題名入力は 20px', titleSize);
     const menu = await page.evaluate(() => {
       const pop = document.querySelector('.pop.menu:not([hidden])');
       return { fs: getComputedStyle(pop).fontSize, rows: [...pop.querySelectorAll('.li')].map(n => Math.round(n.getBoundingClientRect().height)), icon: Math.round(pop.querySelector('.li :is(svg.i,.conversation-menu-icon)').getBoundingClientRect().width) };

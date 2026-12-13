@@ -744,7 +744,8 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 /* Chats: 列を #log の全幅（溝・左右の余白 8px と 22px + スクロールバー 10px を含む）の真ん中に置く */
 #thread .mw-body{--lane-shift:calc((32px - 8px - var(--gut,72px)) / 2)}
 @media (min-width:701px){
-  #composer{--cpad-l:max(calc(8px + var(--gut,72px)),calc((100% - var(--col)) / 2));--cpad-r:max(32px,calc((100% - var(--col)) / 2))}
+  /* 左の溝が中央寄せの余白より広いときは、右の余白から先に詰めて列幅を保つ */
+  #composer{--cpad-l:max(calc(8px + var(--gut,72px)),calc((100% - var(--col)) / 2));--cpad-r:max(32px,calc(100% - var(--col) - var(--cpad-l)))}
 }
 .spine{position:absolute;left:0;top:0;width:var(--gut,72px);height:100%;overflow:visible;pointer-events:none}
 .spine path{fill:none;stroke:var(--line);stroke-width:var(--hair);transition:stroke var(--dur) var(--ease-out),stroke-width var(--dur) var(--ease-out)}
@@ -2570,7 +2571,8 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .branch-tip{transform:translateX(-12px)}
   .branch-ring{margin-left:4px}
   .cbox{padding-left:2px;padding-right:2px}
-  /* タッチの「16px 以上」（!important）より後で、本文と同じ役割の大きさにする */
+  /* タッチの「16px 以上」（!important）より後で、題名と本文それぞれの大きさに戻す */
+  #menuTitleEdit{font-size:var(--fs-title)!important}
   #prompt{font-size:var(--fs-body)!important;line-height:1.5;padding-left:8px;padding-right:8px}
 }
 

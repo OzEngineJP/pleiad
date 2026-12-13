@@ -1,16 +1,16 @@
-// playwright-cli run-code --filename=tests/browser/session-search.cjs
+import '../lib/source-read-guard.cjs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { openPage, startRig } from '../lib/child-modal-rig.mjs';
+
 // 脇の会話検索（docs/design-system.md §4.1「検索」）: 題・状態・場所は即座に、本文は 120ms 後の結果で。抜粋から発言へ飛ぶ・キーボード・絞り込み・最近の検索。
-// 種を入れた fake サーバーを別ポート・別のデータ置き場で立ててから流す（実データには向けない）:
-//   node tests/lib/search-seed.mjs <一時のデータ置き場> <一時の作業ディレクトリの親>
-//   PLEIAD_BACKENDS=fake AGENT_HOST_DATA=<一時のデータ置き場> PLEIAD_PORT=7433 PLEIAD_TOKEN=session-search-test PLEIAD_LOCALE=ja node core/server.mjs
-async (page) => {
-  const URL = 'http://127.0.0.1:7433/?token=session-search-test';
+const run = async (page) => {
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   const rows = () => page.locator('#groups .row.res');
   const titles = () => page.evaluate(() => [...document.querySelectorAll('#groups .row.res .row-t')].map(n => n.textContent));
   const search = async (text) => { await page.locator('#q').fill(text); await page.waitForTimeout(450); };
-  const clear = async () => { await page.locator('#q').fill(''); await page.waitForTimeout(150); };
+  const clear = async () => { await page.locator('#q').fill(''); await page.locator('#resHead').waitFor({ state: 'hidden' }); };
   // 絞り込み（NotionFilter）: 漏斗で種類の一覧を開く → 種類の行 → 値の行。値の面の削除ボタンで条件を外す
   const filterTrigger = () => page.locator('.filter-mount .notion-filter-trigger');
   const filterKindLabels = async () => { await filterTrigger().click(); return page.locator('.notion-filter-pop .notion-filter-kind-row').allInnerTexts(); };
@@ -22,9 +22,9 @@ async (page) => {
     await page.locator('.notion-filter-pop .notion-filter-delete').click();
   };
 
-  await page.goto(URL);
+  await page.goto(rig.url);
   await page.evaluate(() => localStorage.clear());
-  await page.goto(URL);
+  await page.goto(rig.url);
   await page.locator('#groups [role=treeitem]').first().waitFor();
   if (await page.locator('#onboardingDialog[open]').count()) await page.locator('#onboardingDismiss').click();
   await page.waitForTimeout(300);
@@ -240,4 +240,17 @@ async (page) => {
 
   console.log(results.map(l => 'OK  ' + l).join('\n'));
   return results.length;
-}
+};
+
+const rig = await startRig({
+  tag: 'session-search',
+  env: { PLEIAD_WORKTREES: 'off' },
+  seed(data) {
+    execFileSync(process.execPath, ['tests/lib/search-seed.mjs', data, path.join(path.dirname(data), 'work')]);
+  },
+});
+try {
+  await openPage(rig);
+  await run(rig.page);
+  console.log('PASS session-search');
+} finally { await rig.close(); }

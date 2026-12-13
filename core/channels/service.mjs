@@ -485,6 +485,34 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     return saveChannel({ id: newId('channel', t), kind: 'channel', home: true, name: HOME_NAME, purpose: '', cwd: null, members: [], memo: '', createdAt: t, lastPostAt: t });
   }
 
+  async function channelReads(viewer) {
+    const [channels, ownerReads, threads] = await Promise.all([store.channels(), store.allReadStates(), threadStore.list()]);
+    // 既読: オーナーは index.json の reads と channel_threads.read_at、ほかの人はその人の表（行が無ければ招かれた時から）
+    const personal = viewer.person ? personReads.allOf(viewer.person) : null;
+    const threadReads = personal
+      ? new Map(Object.entries(personal.threads ?? {}))
+      : new Map(threads.map((th) => [threadKey(th.channelId, th.threadId), th.readAt ?? 0]));
+    function unreadOf(channel) {
+      let read;
+      if (personal) {
+        const floor = personReadFloor(channel, viewer.person);
+        const own = personal.channels?.[channel.id];
+        read = { readAt: Math.max(floor, own?.readAt ?? 0), mentionAt: Math.max(floor, own?.mentionAt ?? 0), legacyThreadReadAt: floor };
+      } else read = { readAt: 0, mentionAt: 0, ...ownerReads[channel.id] };
+      return (post) => {
+        // 最初の投稿は投稿一覧でもスレッドでも読める。返信には一覧の既読を引き継いだ時点だけを使う。
+        const threadAt = threadReads.get(threadKey(channel.id, post.threadId ?? post.id)) ?? 0;
+        const seen = Math.max(threadAt, post.threadId ? read.legacyThreadReadAt ?? read.readAt : read.readAt);
+        const mentionAt = post.threadId ? seen : Math.max(threadAt, read.mentionAt);
+        return {
+          unread: post.at > seen || isUnreadCompletion(post.completedAt, seen),
+          mention: post.at > mentionAt && post.mentions?.includes(viewer.mentionKey),
+        };
+      };
+    }
+    return { channels, threads, unreadOf };
+  }
+
   const opening = new Map();
   const service = {
     directPeople: store.directPeople,
@@ -521,32 +549,21 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
 
     async list({ uid } = {}) {
       const viewer = viewerOf(uid);
-      const [channels, ownerReads, threads] = await Promise.all([store.channels(), store.allReadStates(), threadStore.list()]);
-      // 既読: オーナーは index.json の reads と channel_threads.read_at、ほかの人はその人の表（行が無ければ招かれた時から）
-      const personal = viewer.person ? personReads.allOf(viewer.person) : null;
-      const threadReads = personal
-        ? new Map(Object.entries(personal.threads ?? {}).map(([key, at]) => [key, at]))
-        : new Map(threads.map((th) => [threadKey(th.channelId, th.threadId), th.readAt ?? 0]));
+      const { channels, threads, unreadOf } = await channelReads(viewer);
       const botList = await bots();
       await ensureStatuses();
       const { sets } = await store.statusSets();
       return Promise.all(channels.map(async (channel) => {
-        let read;
-        if (personal) {
-          const floor = personReadFloor(channel, viewer.person);
-          const own = personal.channels?.[channel.id];
-          read = { readAt: Math.max(floor, own?.readAt ?? 0), mentionAt: Math.max(floor, own?.mentionAt ?? 0), legacyThreadReadAt: floor };
-        } else read = { readAt: 0, mentionAt: 0, ...ownerReads[channel.id] };
+        const check = unreadOf(channel);
         let unread = 0, directUnread = 0, mentions = 0;
         for (const p of await store.snapshot(channel.id)) {
           if (p.deletedAt || viewer.self(p, channel)) continue;
-          const replyReadAt = p.threadId ? Math.max(read.legacyThreadReadAt ?? read.readAt, threadReads.get(threadKey(channel.id, p.threadId)) ?? 0) : null;
-          const seen = replyReadAt ?? read.readAt;
-          if (p.at > seen || isUnreadCompletion(p.completedAt, seen)) {
+          const state = check(p);
+          if (state.unread) {
             unread++;
             if (!p.threadId) directUnread++;
           }
-          if (p.at > (replyReadAt ?? read.mentionAt) && p.mentions?.includes(viewer.mentionKey)) mentions++;
+          if (state.mention) mentions++;
         }
         return { ...owned(await present(channel, sets), botList), unread, directUnread, mentions, threadsWorking: threads.filter((t) => t.channelId === channel.id && t.state === 'working').length };
       }));
@@ -1210,19 +1227,21 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const viewer = viewerOf(uid);
       const titleBots = await bots();
       let marked = 0;
-      for (const channel of await store.channels()) {
+      const { channels, unreadOf } = await channelReads(viewer);
+      for (const channel of channels) {
         if (visible && !visible(owned(shown(channel), titleBots))) continue;
-        const posts = (await store.snapshot(channel.id)).filter((p) => !p.deletedAt);
-        const unreadAfter = (p, seen) => p.at > seen || isUnreadCompletion(p.completedAt, seen);
-        const feedRead = await service.readPosition({ channelId: channel.id, uid });
-        const mentionRead = viewer.person ? feedRead : (await store.readState(channel.id)).mentionAt ?? 0;
-        const feedUnread = posts.some((p) => !p.threadId && !viewer.self(p, channel)
-          && (unreadAfter(p, feedRead) || (p.at > mentionRead && p.mentions?.includes(viewer.mentionKey))));
+        const check = unreadOf(channel);
+        let feedUnread = false;
+        const threadIds = new Set();
+        for (const p of await store.snapshot(channel.id)) {
+          if (p.deletedAt) continue;
+          const state = check(p);
+          if (p.threadId) {
+            if (state.unread) threadIds.add(p.threadId);
+          } else if (!viewer.self(p, channel) && (state.unread || state.mention)) feedUnread = true;
+        }
         if (feedUnread) { await service.markRead({ channelId: channel.id, at, uid }); marked++; }
-        const threadIds = new Set(posts.filter((p) => p.threadId).map((p) => p.threadId));
         for (const threadId of threadIds) {
-          const seen = await service.readPosition({ channelId: channel.id, threadId, uid });
-          if (!posts.some((p) => p.threadId === threadId && unreadAfter(p, seen))) continue;
           // 根を消したスレッドの返信も一覧の unread に数えるので、根の有無を問わず進める（markRead は消えた根を断る）
           await markThreadRead(channel, threadId, at, viewer.person);
           marked++;

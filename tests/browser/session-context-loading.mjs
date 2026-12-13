@@ -1,8 +1,8 @@
 // 会話のプラグインの取得状態。別ポート・使い捨てデータと fake の応答だけを使う。
 // node tests/browser/session-context-loading.mjs。画像・確認結果は temporary/ に残す。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -10,14 +10,8 @@ import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
-function chromiumPath() {
-  if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
-  const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-  const dirs = fs.readdirSync(base).filter(n => n.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
-  return path.join(base, dirs[0], 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
-}
-const out = path.join(ROOT, 'temporary/mockups/session-context-loading-impl');
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
+const out = process.env.CONTEXT_OUT ?? path.join(ROOT, 'temporary/mockups/session-context-loading-impl');
 fs.mkdirSync(out, { recursive: true });
 const dataRoot = fs.mkdtempSync(path.join(out, 'data-'));
 const cwd = path.join(dataRoot, 'work'); fs.mkdirSync(cwd);
@@ -43,7 +37,7 @@ try {
   const native = await client.cmd('newSession', { cwd: nativeCwd, backend: 'codex' });
   await client.runTurn({ ...native, prompt: '表示を確認します', mode: 'full' });
   const unstarted = await client.cmd('newSession', { cwd, backend: 'fake' });
-  browser = await chromium.launch({ executablePath: chromiumPath(), args: ['--use-angle=d3d11'] });
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM, args: ['--use-angle=d3d11'] });
 
   async function scenario(state, width, theme = 'light') {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 1000 }, colorScheme: theme, locale: 'ja-JP' });
@@ -86,10 +80,10 @@ try {
     page.on('pageerror', e => errors.push(e.message));
     const usesNative = ['unknown', 'partial-pending', 'partial-error', 'native-empty', 'partial-refreshing'].includes(state);
     const id = (state === 'unstarted' ? unstarted : usesNative ? native : managed).sessionId;
-    await page.goto(`http://127.0.0.1:${host.port}/?token=${host.token}`, { waitUntil: 'load' });
-    await page.waitForSelector(`[data-session="${id}"]`, { state: 'attached' });
-    await page.evaluate(() => document.querySelector('#onboardingDialog')?.close());
-    await page.locator(`[data-session="${id}"]`).first().click();
+    await page.goto(`http://127.0.0.1:${host.port}/?token=${host.token}#pleiad/chats/${id}`, { waitUntil: 'load' });
+    await page.locator(`#groups .row.sel[data-session="${id}"]`).waitFor();
+    await page.locator('html[data-agent-gate]').waitFor();
+    if (await page.locator('#onboardingDialog').isVisible()) await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('#sessionMore').hidden);
     await page.setViewportSize({ width, height: 1000 });
     async function shot(suffix = '') {

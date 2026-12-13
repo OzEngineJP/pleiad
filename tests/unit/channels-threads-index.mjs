@@ -120,7 +120,7 @@ export default async function (t) {
     const before = (await service.threadIndex({ channelId: a, all: true })).threads.find((x) => x.threadId === roots[0]);
     await service.markRead({ channelId: a, threadId: roots[0], at: clock });
     const after = await service.threadIndex({ channelId: a, all: true });
-    t.ok('スレッドを読むと、その行の未読が消える（チャンネルの既読も同じ値へ進む）', before.unread === true && after.threads.find((x) => x.threadId === roots[0]).unread === false);
+    t.ok('スレッドを読むと、その行の未読が消える', before.unread === true && after.threads.find((x) => x.threadId === roots[0]).unread === false);
     const later = await post(a, '新しい返信', roots[1], BOT);
     t.ok('読んだ後の返信は未読', Boolean(later) && (await service.threadIndex({ channelId: a, all: true })).threads.find((x) => x.threadId === roots[1]).unread === true);
 
@@ -227,6 +227,27 @@ export default async function (t) {
     for (const threadId of roots) await organize('moveThread', { threadId, statusId: 'archive' });
     const empty = await readFeed();
     t.ok('A feed with every thread archived is empty and has no next page', !empty.posts.length && !empty.nextBefore);
+
+    const channelId = (await service.create({ name: 'board' }, HUMAN)).id;
+    const threadId = await post(channelId, '@あなた 最初の投稿', null, BOT);
+    await post(channelId, '返信', threadId, BOT);
+    const counts = async (uid) => (await service.list({ uid })).find(c => c.id === channelId);
+    const readers = [[undefined, 'オーナー'], ['u_member', 'メンバー']];
+    for (const [uid, who] of readers) {
+      const feedAt = await service.readPosition({ channelId, uid });
+      const initial = await counts(uid);
+      t.ok(who + 'は読む前に最初の投稿と返信が未読', initial.unread === 2 && initial.directUnread === 1 && (uid || initial.mentions === 1));
+      await service.markRead({ channelId, threadId, uid, at: clock });
+      const read = await counts(uid);
+      t.ok(who + 'がボードでスレッドを読むと最初の投稿も既読になる', read.unread === 0 && read.directUnread === 0 && read.mentions === 0);
+      const all = await service.markAllRead({ uid, at: clock, visible: c => c.id === channelId });
+      t.ok(who + 'の投稿一覧の既読は一括既読でも進まない', all.marked === 0 && await service.readPosition({ channelId, uid }) === feedAt);
+    }
+    await post(channelId, '次の返信', threadId, BOT);
+    for (const [uid, who] of readers) {
+      const next = await counts(uid);
+      t.ok(who + 'は新しい返信だけが未読', next.unread === 1 && next.directUnread === 0);
+    }
   } finally {
     await service.close().catch(() => {});
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});

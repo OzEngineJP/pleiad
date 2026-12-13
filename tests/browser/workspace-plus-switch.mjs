@@ -121,7 +121,11 @@ try {
       }
       await trigger().waitFor();
     };
-    const triggerIs = name => page.waitForFunction(value => document.querySelector('.side-rail > .workspace-trigger')?.getAttribute('title') === value, name);
+    // 名前が替わった後も、会話の読み直しで引き出しが閉じる。切り替えが済んでから一覧を開く。
+    const triggerIs = name => page.waitForFunction(value => {
+      const button = document.querySelector('.side-rail > .workspace-trigger');
+      return button?.getAttribute('title') === value && !button.matches('[data-switch=asking], [data-switch=loading]');
+    }, name);
     // 選んである行は、チェックの印（CSS の content）が名前に付く。名前は含むかで合わせる
     const choice = name => menu().getByRole('menuitemradio', { name: new RegExp(name) });
     const openMenu = async () => {

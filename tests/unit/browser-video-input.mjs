@@ -219,6 +219,7 @@ export default async function (t) {
       surface.dispatchEvent({ type: 'pointerleave' });
       t.ok('離れたらカーソルを戻す', img.style.cursor === 'auto');
       // 読むだけの問い合わせは押して動かしている間は送らない
+      pointer('pointermove', 100, 100, 3990, { pointerType: 'mouse' });
       pointer('pointerdown', 100, 100, 4000, { pointerType: 'mouse' });
       surface.dispatchEvent({ type: 'pointermove', target: img, pointerId: 2, pointerType: 'mouse', clientX: 40, clientY: 40, timeStamp: 4010 });
       await sleep(120);
