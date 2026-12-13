@@ -177,7 +177,7 @@ export function workspaceHostsFromPlus({ workspaceId, name = '', hosts = [], loc
 
 /**
  * @typedef {{ name: string, localShared: boolean, pcNotAllowed?: boolean,
- *   hosts?: readonly { id: string, name?: string, kind?: string, status?: string, updateRequired?: boolean, ownerName?: string }[] }} WorkspaceHosts
+ *   hosts?: readonly { id: string, name?: string, kind?: string, status?: string, updateRequired?: boolean, ownerName?: string, mine?: boolean }[] }} WorkspaceHosts
  */
 
 /**
@@ -192,7 +192,8 @@ export function defaultMainHost(list, { localId, workspace, preferred = null }) 
   const usable = list.filter(item => item.available !== false);
   if (preferred && usable.some(item => item.id === preferred)) return preferred;
   // 組織の既定はクラウド。止まっていても選ぶ（送れば起こす）。ただし実 ID の無い仮の行（cloud:<組織>）は開けないので選ばない
-  const cloud = (workspace.hosts ?? []).find(host => host.kind === 'cloud' && !host.id.startsWith('cloud:'));
+  const clouds = (workspace.hosts ?? []).filter(host => host.kind === 'cloud' && !host.id.startsWith('cloud:'));
+  const cloud = clouds.find(host => host.mine !== false) ?? clouds[0];
   return cloud?.id ?? usable[0]?.id ?? null;
 }
 

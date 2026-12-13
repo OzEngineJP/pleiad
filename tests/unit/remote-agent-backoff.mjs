@@ -16,7 +16,8 @@ import { createRelay } from '../../relay/server.mjs';
 import { createRemoteHost } from '../../core/remote/connector.mjs';
 import { createRemoteDevice } from '../../core/remote/device.mjs';
 import { DeviceLink, LINK_BACKOFF } from '../../core/remote/device-link.mjs';
-import { generateKeyPair, hostIdFor } from '../../core/remote/noise.mjs';
+import { generateKeyPair, hostIdFor, Handshake, prologueFor } from '../../core/remote/noise.mjs';
+import { Channel } from '../../core/remote/channel.mjs';
 import { plainCipher } from '../../core/secret-store.mjs';
 
 export const name = 'remote-agent-backoff';
@@ -62,6 +63,40 @@ export default async function (t) {
   const links = [];
   const closers = [];
   try {
+    const keys = generateKeyPair();
+    const id = hostIdFor(keys.publicKey);
+    const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await new Promise(resolve => server.once('listening', resolve));
+    closers.push({ close() { for (const ws of server.clients) ws.terminate(); server.close(); } });
+    let admitted = false;
+    server.on('connection', (ws, req) => {
+      let transport, channel, hello;
+      ws.on('message', data => {
+        if (channel) return channel.receive(data);
+        if (!transport) {
+          const hs = new Handshake({ pattern: 'IK', initiator: false, prologue: prologueFor(id), staticKey: keys });
+          hello = JSON.parse(hs.readMessage(data).toString());
+          ws.send(hs.writeMessage(Buffer.alloc(0)));
+          transport = hs.split();
+          return;
+        }
+        admitted = JSON.parse(transport.decrypt(data).toString()).type === 'admit' && hello.plus.ticket === 'grant'
+          && hello.platform === 'browser' && req.headers.origin === 'https://example.test' && ws.protocol === 'pleiad-browser-v1';
+        ws.send(transport.encrypt(Buffer.from(JSON.stringify({ type: 'approved' }))));
+        channel = new Channel({ role: 'host', transport, send: b => ws.send(b), hello: { hostName: 'test' } });
+        channel.start();
+      });
+    });
+    const scoped = createRemoteDevice({ dir: path.join(scratch, 'scoped'), name: 'desktop' });
+    closers.push({ close: () => scoped.closeAll() });
+    const proxy = await scoped.open(id, { tenantId: 'workspace', hostPublicKey: keys.publicKey.toString('base64url'),
+      relayUrl: 'ws://127.0.0.1:' + server.address().port,
+      ticket: async () => ({ origin: 'https://example.test', relay: 'ticket', admission: 'grant' }) });
+    await until(() => proxy.link.state === 'connected', 5000, 'ワークスペースの券で接続');
+    t.ok('未登録のホストにはワークスペースの券で接続し、常設の登録を増やさない', admitted && !(await scoped.store.hosts()).length);
+    await scoped.close(id);
+    t.ok('窓を閉じるとワークスペースの接続も終える', !proxy.link.running);
+
     t.ok('既定値: offlineMaxMs を渡さなければ maxMs と同じ（今の振る舞い）',
       new DeviceLink(fakeLinkArgs('http://127.0.0.1:1')).backoff.offlineMaxMs === LINK_BACKOFF.maxMs && LINK_BACKOFF.offlineMaxMs === undefined);
 

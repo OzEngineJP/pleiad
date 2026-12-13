@@ -89,8 +89,8 @@ export function classifyClose({ closeCode = null, reason = '', goaway = null, vi
  * ハンドシェイクのメッセージ 2 と HELLO が同じ読み出しで届いても取りこぼさない。
  * 中継の close code は closed（{ code, reason }）に入る。
  */
-export function openRelaySocket(url, headers, { openTimeoutMs = 10_000, WebSocketImpl = WebSocket } = {}) {
-  const ws = new WebSocketImpl(url, { headers, perMessageDeflate: false, maxPayload: RELAY_MAX_PAYLOAD, followRedirects: false, handshakeTimeout: openTimeoutMs });
+export function openRelaySocket(url, headers, { openTimeoutMs = 10_000, WebSocketImpl = WebSocket, workspace = null } = {}) {
+  const ws = new WebSocketImpl(url, ...(workspace ? [['pleiad-browser-v1', workspace.relay]] : []), { headers: workspace ? { origin: workspace.origin } : headers, perMessageDeflate: false, maxPayload: RELAY_MAX_PAYLOAD, followRedirects: false, handshakeTimeout: openTimeoutMs });
   let isClosed = null;
   const closed = new Promise(res => ws.on('close', (code, reason) => {
     isClosed = { code, reason: reason?.toString('utf8') ?? '' };
@@ -339,7 +339,15 @@ export class DeviceLink extends EventEmitter {
     const headers = {
       authorization: `Bearer ${creds.token}`, 'x-pleiad-host': creds.hostId, 'x-pleiad-device': creds.deviceId,
     };
-    if (this.via === 'plus' && this.getTicket) {
+    let workspace;
+    if (creds.workspaceTicket) {
+      try { workspace = await creds.workspaceTicket(this.keyPair); }
+      catch (error) {
+        if (live()) this.#scheduleRetry(ticketFailureState(error), { reason: 'ticket', diagnostic: 'ticket-failed' });
+        return;
+      }
+      if (!live()) return;
+    } else if (this.via === 'plus' && this.getTicket) {
       // 中継の券（role:device。この端末の鍵で取る）。券の無い前の版の api なら null で、ID トークンへ戻る
       let ticket = null;
       try { ticket = await this.getTicket({ hostId: creds.hostId, keyPair: this.keyPair }); }
@@ -354,7 +362,7 @@ export class DeviceLink extends EventEmitter {
       if (!live()) return;
       if (ticket) headers['x-pleiad-ticket'] = ticket;
     }
-    if (this.via === 'plus' && !headers['x-pleiad-ticket']) {
+    if (!workspace && this.via === 'plus' && !headers['x-pleiad-ticket']) {
       let idToken = null;
       if (this.getIdToken) {
         try { idToken = await this.getIdToken({ force: this.tokenForceNext }); } catch (e) {
@@ -366,7 +374,7 @@ export class DeviceLink extends EventEmitter {
     }
     let sock;
     try {
-      sock = openRelaySocket(relayWsUrl(creds.relayUrl, '/v1/device'), headers, { openTimeoutMs: this.connectTimeoutMs });
+      sock = openRelaySocket(relayWsUrl(creds.relayUrl, '/v1/device'), headers, { openTimeoutMs: this.connectTimeoutMs, workspace });
     } catch (e) {
       this.log(`remote device: ${e.message}`);
       return this.#scheduleRetry('offline', { reason: 'url', diagnostic: 'relay-url-invalid' });
@@ -397,9 +405,19 @@ export class DeviceLink extends EventEmitter {
     let transport;
     try {
       const hs = new Handshake({ pattern: 'IK', initiator: true, prologue: prologueFor(creds.hostId), staticKey: this.keyPair, remoteStatic: creds.hostPublicKey });
-      sock.ws.send(hs.writeMessage(Buffer.from(JSON.stringify({ proto: 1, name: this.name, app: this.app }))));
+      if (workspace && sock.ws.protocol !== 'pleiad-browser-v1') throw new Error('invalid workspace protocol');
+      const hello = { proto: 1, name: this.name, app: this.app };
+      if (workspace) Object.assign(hello, { platform: 'browser', plus: {
+        ticket: workspace.admission, actorProof: workspace.actorProof, origin: workspace.origin,
+      } });
+      sock.ws.send(hs.writeMessage(Buffer.from(JSON.stringify(hello))));
       hs.readMessage(await sock.next(this.connectTimeoutMs));
       transport = hs.split();
+      if (workspace) {
+        sock.ws.send(transport.encrypt(Buffer.from(JSON.stringify({ type: 'admit' }))));
+        const answer = JSON.parse(transport.decrypt(await sock.next(this.connectTimeoutMs)).toString('utf8'));
+        if (answer.type !== 'approved') return fail('reapprove', { reason: 'approval' });
+      }
     } catch (e) {
       if (!live()) return closeSocket(sock.ws);
       const closed = await Promise.race([sock.closed, Promise.resolve(null)]);

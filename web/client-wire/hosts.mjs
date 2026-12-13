@@ -3,6 +3,7 @@
 import { createTransport } from '../transport.mjs';
 import { createHostConnections, resolveConversation } from '../host-connection.mjs';
 import { createDesktopHostConnection } from '../desktop-host-transport.mjs';
+import { noticeOf } from '../plus-host-link.mjs';
 import { createHostRouter } from '../host-router.mjs';
 import { installHostMedia } from '../host-media.mjs';
 import { hostStatusText } from '../workspace-hosts.mjs';
@@ -34,8 +35,28 @@ export function wireHosts({ protocolVersion }) {
   });
   const canSendToRemoteHost = hostId => (command, args) => app.approvals.isReady(hostId)
     || command !== 'resolvePermission' && (command !== 'invoke' || args.op !== 'secrets.answerRequest');
+  let noticeHost = null;
+  function clearNotice() {
+    if (noticeHost) app.connStatus?.setHostNotice(null);
+    noticeHost = null;
+  }
+  if (window.plyDesktop?.hostConnections) app.resetDesktopHosts = () => {
+    clearNotice();
+    for (const id of app.hostConnections.openHosts()) {
+      if (id !== 'local') app.hostConnections.closeHost(id);
+    }
+  };
   const desktopHostBridge = window.plyDesktop?.hostConnections ? {
     create: hostId => createDesktopHostConnection(hostId, {
+      onWakeFailure(reason) {
+        const notice = noticeOf({ state: 'cloud-unavailable', reason });
+        if (notice?.action !== 'start') return;
+        noticeHost = hostId;
+        app.connStatus?.setHostNotice({ ...notice, run: () => {
+          clearNotice();
+          void app.hostConnections.hostConnection(hostId).wake().catch(() => {});
+        } });
+      },
       bridge: window.plyDesktop.hostConnections, createTransport,
       message: key => t(`app.${key}`), canSend: canSendToRemoteHost(hostId), protocolVersion,
     }),
@@ -47,7 +68,7 @@ export function wireHosts({ protocolVersion }) {
   // 止まったクラウドの読み取り。ブラウザーは Plus の窓口を直接読み、PC 版は手元のサーバー経由で同じ API を読む
   const stoppedRead = createStoppedCloudAccess({
     async read(hostId, kind, params, signal) {
-      const browserRow = (app.plusHost?.status?.hosts ?? []).find(host => host?.id === hostId);
+      const browserRow = (app.plusHost?.status?.hosts ?? app.mainControls?.plusHosts?.() ?? []).find(host => host?.id === hostId);
       const desktopRow = app.state?.work?.remoteHosts?.[hostId];
       const shared = browserRow?.mine === false || desktopRow?.mine === false;
       const tenantId = app.plusHost?.status?.tenant?.id ?? currentWorkspaceId();
@@ -65,12 +86,13 @@ export function wireHosts({ protocolVersion }) {
     localHostId: ownHostId, local: app.transport, plus: app.plusHost ?? null, desktop: desktopHostBridge,
     // デスクトップの口がクラウドかは、main が一覧に付けた印で分かる（止まったクラウドは送るときに起こす）
     isCloudHost: hostId => app.state?.work?.remoteHosts?.[hostId]?.cloud === true
-      || app.mainControls?.workspace?.()?.hosts?.some(h => h.id === hostId && h.kind === 'cloud') === true,
+      || app.mainControls?.plusHosts?.()?.some(h => h.id === hostId && h.kind === 'cloud') === true,
     stoppedRead,
     onOpen(hostId, connection) {
       if (connection.kind === 'local' || connection.kind === 'base') return;
       let prevState = null;
       connection.onState(state => {
+        if (state === 'ready' && noticeHost === hostId) clearNotice();
         if (state === 'ready' && prevState !== 'ready') {
           const instance = connection.ready?.hostInstance;
           if (instance) app.approvals?.connectHost?.(hostId, instance);
@@ -110,7 +132,7 @@ export function wireHosts({ protocolVersion }) {
     if (app.blockedHost?.(target === ownHostId() ? 'local' : target)) return { kind: 'not-found', hostId: target, sessionId };
     const known = new Set();
     for (const id of Object.keys(app.state?.work?.remoteHosts ?? {})) known.add(id);
-    for (const h of app.plusHost?.status?.hosts ?? []) if (h?.id) known.add(h.id);
+    for (const h of app.plusHost?.status?.hosts ?? app.mainControls?.plusHosts?.() ?? []) if (h?.id) known.add(h.id);
     for (const id of app.hostConnections.openHosts()) known.add(id);
     for (const h of app.mainControls?.workspace?.()?.hosts ?? []) known.add(h.id);
     return resolveConversation({ hostId, sessionId }, {
@@ -131,8 +153,7 @@ export function wireHosts({ protocolVersion }) {
   app.prepareHost = async (hostId, { waitMs = 10_000 } = {}) => {
     if (!hostId || hostId === 'local' || hostId === ownHostId() || app.blockedHost?.(hostId)) return;
     const hasDirectory = () => Object.keys(app.state?.work?.remoteHosts ?? {}).includes(hostId)
-      || (app.plusHost?.status?.hosts ?? []).some(h => h?.id === hostId)
-      || app.mainControls?.workspace?.()?.hosts?.some(h => h.id === hostId)
+      || (app.plusHost?.status?.hosts ?? app.mainControls?.plusHosts?.() ?? []).some(h => h?.id === hostId)
       || app.hostConnections.openHosts().includes(hostId);
     if (!hasDirectory()) {
       const deadline = Date.now() + Math.min(waitMs, HOST_DIRECTORY_WAIT_MS);

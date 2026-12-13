@@ -257,7 +257,7 @@ export default async function (t) {
 
   await withPage(async () => {
     const slow = Promise.withResolvers();
-    let directory, fail = false, localReads = 0;
+    let directory, fail = false, botsUnavailable = false, localReads = 0;
     const states = { local: 'cloud-stopped', studio: 'connecting' };
     const listeners = new Map();
     const connections = Object.fromEntries(Object.keys(states).map(id => [id, {
@@ -271,6 +271,8 @@ export default async function (t) {
       async invokeOn(id, op) {
         if (op === 'channels.list' && id === 'local') { localReads++; return slow.promise; }
         if (op === 'channels.list' && fail) throw new Error('timeout');
+        if (botsUnavailable && op === 'channels.list') return { channels: [{ id: 'latest', name: 'latest', kind: 'channel' }] };
+        if (botsUnavailable && op === 'bots.list' && id === 'studio') throw Object.assign(new Error(), { code: 'bots-unavailable' });
         if (op === 'channels.list') return { channels: [{ id: 'news', name: 'news', kind: 'channel' }] };
         if (op === 'bots.list' && id === 'studio') return { bots: [{ id: 'owl', name: 'owl' }] };
         return {};
@@ -291,6 +293,11 @@ export default async function (t) {
       fail = true;
       await sidebar.load();
       t.ok('一時的な失敗では表示を保ち、読めなかったことも伝える', visible() && directory.unreached.some(h => h.hostId === 'studio'));
+      fail = false;
+      botsUnavailable = true;
+      await sidebar.load();
+      t.ok('bot だけ読めないときは最新のチャンネルと取得失敗を一緒に出す',
+        directory.channels[0]?.id === 'latest' && directory.unreached.some(h => h.hostId === 'studio'));
       states.studio = 'no-access';
       listeners.get('studio')('no-access');
       t.ok('権限を失えばすぐに両方消す', !directory.channels.length && !directory.bots.length);

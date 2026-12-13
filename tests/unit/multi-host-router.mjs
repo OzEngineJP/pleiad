@@ -62,6 +62,20 @@ export default async function (t) {
   try {
     // ---------------------------------------------------------------- 1. createDesktopHostConnection
     {
+      const reasons = [];
+      const conn = createDesktopHostConnection('cloud', {
+        bridge: { async open(id, { wake }) {
+          return wake ? { ok: false, code: 'cloud-unavailable', reason: 'tenant_host_limit' } : { ok: false, code: 'cloud-stopped' };
+        } },
+        onWakeFailure: reason => reasons.push(reason), createTransport, message: k => k, protocolVersion: 4,
+      });
+      await settle();
+      const failed = await conn.wake();
+      t.ok('上限で起動できないときは理由を通知して待たずに返し、停止中の読み取りを保つ',
+        failed === false && reasons.join() === 'tenant_host_limit' && conn.state === 'cloud-stopped');
+      conn.close();
+    }
+    {
       const { FakeWebSocket: WS, sockets } = createFakeWsFactory();
       const statusListeners = new Set();
       const httpCalls = [];
