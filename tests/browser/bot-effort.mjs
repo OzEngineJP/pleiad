@@ -1,3 +1,4 @@
+import '../lib/source-read-guard.cjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -63,9 +64,9 @@ try {
   await invoke('bots.setRouting', { botId: bot.id, settings: {
     levels: [{ id: 't1', name: 'Primary' }], tiers: { t1: ['fake:smart'] }, efforts: {},
   } });
-  await page.evaluate(() => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id: 'none' } })));
-  await until(() => page.evaluate(() => document.getElementById('channelsView')?.offsetParent !== null), 'channels view active');
-  await page.evaluate(id => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'bot', id } })), bot.id);
+  await page.evaluate(id => { location.hash = '#pleiad/channels/bot/' + encodeURIComponent(id); }, bot.id);
+  await page.reload();
+  await page.locator('#channelsView').waitFor();
   const row = page.locator('#botView .rt-cand-row[data-candidate="fake:smart"]');
   await row.waitFor();
   const chip = row.locator('.rt-picker-chip');

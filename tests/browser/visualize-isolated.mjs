@@ -43,7 +43,7 @@ try {
     if (req.url.startsWith('/parent')) {
       const src = new URL(req.url, 'http://x').searchParams.get('src');
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      res.end(`<!doctype html><script>window.messages=[];addEventListener('message',e=>window.messages.push(e.data))</script><iframe sandbox="allow-scripts allow-downloads allow-forms" src="${src}"></iframe>`);
+      res.end(`<!doctype html><script>window.messages=[];addEventListener('message',e=>window.messages.push(e.data))</script><iframe sandbox="allow-scripts allow-same-origin allow-downloads allow-forms allow-modals allow-popups allow-pointer-lock" src="${src}"></iframe>`);
       return;
     }
     res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
@@ -81,7 +81,7 @@ parent.postMessage({type:'result',...r},'*')})()</script></body></html>`;
   const messages = await page.evaluate(() => window.messages);
   const result = messages.find(m => m?.type === 'result');
   ok('束の中の相対パスの画像が読める', result.img === 1, JSON.stringify(result));
-  ok('束の中の相対パスの fetch が読める（不透明な origin からでも）', result.fetch === 42, JSON.stringify(result));
+  ok('束の中の相対パスの fetch が読める', result.fetch === 42, JSON.stringify(result));
   ok('localStorage は落ちずに使える（枠の中だけの置き場）', result.storage === 'v', JSON.stringify(result));
   ok('本体の port へは読みに行けない（CSP）', result.main === 'blocked', JSON.stringify(result));
   const heights = messages.filter(m => m?.type === 'pleiad-visualize-height').map(m => m.height);
@@ -89,7 +89,7 @@ parent.postMessage({type:'result',...r},'*')})()</script></body></html>`;
   ok('止まった外のサイトを親へ知らせる', messages.some(m => m?.type === 'pleiad-preview-blocked' && m.url.startsWith('https://blocked.example/')), JSON.stringify(messages));
   ok('枠の中でスクリプトのエラーが出ない', errors.length === 0, errors.join(' / '));
   const frame = page.frames().find(f => f.url().startsWith(`http://localhost:${isolated.port}/`));
-  ok('枠の origin は不透明（allow-same-origin なし）', await frame.evaluate(() => self.origin) === 'null');
+  ok('枠は本体とは別の専用の origin で動く', await frame.evaluate(() => self.origin) === new URL(src).origin && new URL(src).origin !== new URL(page.url()).origin);
 } catch (error) {
   failures++;
   console.error(error);

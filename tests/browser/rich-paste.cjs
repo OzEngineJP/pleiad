@@ -114,9 +114,10 @@ async page => {
     sock.send(JSON.stringify({ kind: 'command', command: 'invoke', id, args: { op: o, args: a } }));
   }), [op, args]);
   const ch = await rpc('channels.create', { name: 'paste' + String(Date.now()).slice(-5), purpose: '貼り付け' });
-  await page.evaluate((id) => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id } })), ch.id);
-  await page.locator('#chFeedComposerInput').waitFor();
-  const sel = '#chFeedComposerInput';
+  await page.evaluate((id) => { location.hash = '#pleiad/channels/channel/' + encodeURIComponent(id); }, ch.id);
+  await page.reload();
+  await page.locator('#chFeedPrompt').waitFor();
+  const sel = '#chFeedPrompt';
   await paste(sel, { html: `<h3>手順</h3><p><strong>先に</strong>これ</p><ul><li>a</li><li>b</li></ul><p><img src="${imgs[0]}" alt="one"></p>`, text: '手順\n先にこれ\na\nb' });
   await page.waitForFunction(() => document.querySelectorAll('#chFeedComposer .md-b.md-att img').length === 1, null, { timeout: 8000 });
   // 添付の行はリストの外。空行が無いと項目 b の続き（遅延の続き）に読まれる

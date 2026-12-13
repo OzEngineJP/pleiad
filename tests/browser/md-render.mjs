@@ -1,3 +1,4 @@
+import '../lib/source-read-guard.cjs';
 // node tests/browser/md-render.mjs (PW_CORE / PW_CHROMIUM follow child-modal-rig.mjs)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -81,10 +82,12 @@ try {
     return text;
   }), graph);
   await chat.locator('.md-mermaid-switch').click();
+  await diagram.waitFor();
+  const inlineWidth = (await diagram.boundingBox()).width;
   await chat.locator('.md-mermaid-expand').click();
   const zoom = page.locator('.md-mermaid-dialog[open]');
   assert(await zoom.isVisible());
-  assert((await zoom.locator('img').boundingBox()).width > (await diagram.boundingBox()).width);
+  assert((await zoom.locator('img').boundingBox()).width > inlineWidth);
   await page.keyboard.press('Escape');
   await zoom.waitFor({ state: 'detached' });
   assert(await chat.locator('.md-mermaid-expand').evaluate(button => button === document.activeElement));

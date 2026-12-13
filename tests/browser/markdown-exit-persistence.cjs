@@ -3,10 +3,10 @@
 async page => {
   const checks = [], evidence = [], K = page.keyboard;
   const check = (name, got, want = true) => checks.push({ name, passed: JSON.stringify(got) === JSON.stringify(want), got, want });
-  const ready = async () => {
+  const ready = async (box = '#cbox') => {
     await page.waitForTimeout(1400);
     await page.evaluate(() => { for (const b of document.querySelectorAll('dialog[open] button')) if (b.textContent === 'あとで') b.click(); });
-    await page.waitForFunction(() => !document.querySelector('#cbox').hasAttribute('aria-busy'));
+    await page.waitForSelector(box + ':not([aria-busy])');
   };
   const snap = async (name, selector = '#prompt') => {
     const x = await page.evaluate(async selector => {
@@ -32,7 +32,7 @@ async page => {
       if (m.kind === 'response' && m.id === id) { clearTimeout(timer); ws.close(); m.ok ? resolve(m.result) : reject(new Error(String(m.error))); }
     };
   }), [op, args]);
-  const show = (id, threadId) => page.evaluate(([id, threadId]) => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id, ...(threadId ? { threadId } : {}) } })), [id, threadId]);
+  const show = (id, threadId) => page.evaluate(([id, threadId]) => { location.hash = '#pleiad/channels/channel/' + [id, threadId].filter(Boolean).map(encodeURIComponent).join('/'); }, [id, threadId]);
   await page.evaluate(() => { if (document.body.classList.contains('channels')) document.querySelector('#groups .row[data-session]:not([data-thread])')?.click(); });
   await ready();
   for (const mark of ['>', '-', '1.']) {
@@ -119,18 +119,19 @@ async page => {
   const ch = await rpc('channels.create', { name: 'md-exit-' + suffix });
   const other = await rpc('channels.create', { name: 'md-other-' + suffix });
   const root = await rpc('channels.post', { channelId: ch.id, text: 'Markdown入力の確認' });
-  await show(ch.id); await page.waitForSelector('#chFeedComposerInput');
+  await show(ch.id);
+  await page.reload(); await page.waitForSelector('#chFeedPrompt');
   await page.waitForFunction(() => !document.querySelector('#chFeed .ch-loading'));
-  const feed = await base('>', '#chFeedComposerInput'); await K.type('b'); const feedTyped = await snap('チャンネル入力', '#chFeedComposerInput');
+  const feed = await base('>', '#chFeedPrompt'); await K.type('b'); const feedTyped = await snap('チャンネル入力', '#chFeedPrompt');
   await page.waitForTimeout(700); await show(other.id); await page.waitForTimeout(350); await show(ch.id); await page.waitForTimeout(350);
-  assertRestored('別チャンネルから戻っても境界と2編集行を保持', feedTyped, await snap('チャンネル復元', '#chFeedComposerInput'));
+  assertRestored('別チャンネルから戻っても境界と2編集行を保持', feedTyped, await snap('チャンネル復元', '#chFeedPrompt'));
   await show(ch.id, root.id); await page.waitForSelector('#thPrompt');
   const thread = await base('1.', '#thPrompt'); await K.type('b'); const threadTyped = await snap('スレッド入力', '#thPrompt');
   check('チャンネルとスレッドで同じ解除規則', [feed.rows.length, feedTyped.rows[1].boundary, thread.rows.length, threadTyped.rows[1].boundary], [2, '', 2, '']);
-  await page.waitForTimeout(2500); await page.reload(); await ready();
+  await page.waitForTimeout(2500); await page.reload(); await ready('#thCbox');
   await show(ch.id, root.id); await page.waitForSelector('#thPrompt'); await page.waitForTimeout(700);
   assertRestored('スレッド下書きを再読込しても行数と境界を保持', threadTyped, await snap('スレッド復元', '#thPrompt'));
-  assertRestored('スレッドの下書きがチャンネルへ混ざらない', feedTyped, await snap('チャンネルは独立', '#chFeedComposerInput'));
+  assertRestored('スレッドの下書きがチャンネルへ混ざらない', feedTyped, await snap('チャンネルは独立', '#chFeedPrompt'));
   await page.evaluate(() => { const p = document.querySelector('#thPrompt'); p.focus(); p.setSelectionRange(p.value.length, p.value.length); });
   await K.press('Control+Enter');
   await page.waitForFunction(() => document.querySelector('#thPrompt').value === '');
@@ -138,11 +139,13 @@ async page => {
   check('スレッド送信も段落境界を保持', replies.posts.at(-1).text, threadTyped.raw);
   await page.click('button[aria-label="スレッドを閉じる"]');
   await show(ch.id); await page.waitForTimeout(350);
-  await page.evaluate(() => { const p = document.querySelector('#chFeedComposerInput'); p.focus(); p.setSelectionRange(p.value.length, p.value.length); });
+  await page.evaluate(() => { const p = document.querySelector('#chFeedPrompt'); p.focus(); p.setSelectionRange(p.value.length, p.value.length); });
   await K.press('Control+Enter');
-  await page.waitForFunction(() => document.querySelector('#chFeedComposerInput').value === '');
+  await page.waitForFunction(() => document.querySelector('#chFeedPrompt').value === '');
   const posts = await rpc('channels.read', { channelId: ch.id });
   check('チャンネル送信も段落境界を保持', posts.posts.at(-1).text, feedTyped.raw);
   await page.evaluate(() => document.querySelector('#groups .row[data-session]:not([data-thread])')?.click());
+  const failed = checks.filter(c => !c.passed);
+  if (failed.length) throw Error(JSON.stringify(failed));
   return { checks, evidence, passed: checks.every(c => c.passed) };
 }

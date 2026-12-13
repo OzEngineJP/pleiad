@@ -78,7 +78,7 @@ async page => {
 
   // ---- 入力欄の作り: クリップ・案内（Ctrl+Enter）・チップは無い
   check(/Ctrl\+Enter/.test(await input.getAttribute('placeholder')), 'the placeholder tells the send shortcut like Chats');
-  check(await page.locator('#chFeedComposer .ch-attach').count() === 1 && await page.locator('#chFeedComposer .chip').count() === 0, 'the clip button exists and there are no model chips');
+  check(await page.locator('#chFeedComposer #chFeedAttach:visible').count() === 1 && await page.locator('#chFeedComposer .chip.model:visible').count() === 0, 'the clip button exists and there are no model chips');
   check(await page.locator('#chFeedComposer input[type=file]').count() === 1, 'a hidden file input backs the clip');
 
   // ---- 貼り付け（画像）
