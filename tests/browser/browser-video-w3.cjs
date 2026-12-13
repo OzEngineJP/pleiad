@@ -1,11 +1,10 @@
-import '../lib/source-read-guard.cjs';
-import { openPage, startRig } from '../lib/child-modal-rig.mjs';
-
+// playwright-cli run-code --filename=tests/browser/browser-video-w3.cjs
 // W3 映像の触り心地（web/screencast-frame.mjs + core の問い合わせの口）: マウスのドラッグは選択として送る・2・3 回押し・
 // 右クリックは点の下のものを聞いて手元にメニュー（コピー・リンクをコピー・リンクを開く・すべて選択）・Ctrl+A/C/X・Shift+矢印・
 // hover でカーソルを聞いて合わせる・ホイールはスクロール・貼り付けは入力として送る。
 // Chrome 本体は居ない（fake バックエンド）。browserScreencastInput の問い合わせは WS の送りを包んで応答を作る。
-const run = async page => {
+// Open an isolated PLEIAD_BACKENDS=fake server first. Never run against live data.
+async page => {
   const later = page.getByRole('button', { name: 'あとで', exact: true });
   if (await later.isVisible()) await later.click();
   const results = [];
@@ -176,14 +175,4 @@ const run = async page => {
   check(true, 'paste sends the local text as input');
 
   return { results: results.length, pass: results };
-};
-
-const rig = await startRig({
-  tag: 'browser-video-w3',
-  env: { PLEIAD_WORKTREES: 'off' },
-});
-try {
-  await openPage(rig);
-  await run(rig.page);
-  console.log('PASS browser-video-w3');
-} finally { await rig.close(); }
+}
