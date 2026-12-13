@@ -219,6 +219,36 @@ export default async function (t) {
   });
 
   await withPage(async () => {
+    const settled = Promise.withResolvers();
+    const reply = Promise.withResolvers();
+    let hosts = [];
+    const opened = [];
+    const sidebar = createSidebar({
+      side: { setDirectory() {}, refreshChannelExtras() {} },
+      workspaceHostsSettled: () => settled.promise,
+      plusHosts: () => hosts,
+      hostStateOf: () => 'ready',
+      navigate: view => opened.push(view),
+      async invokeOn(id, op) {
+        if (id === 'local' && op === 'bots.list') return reply.promise;
+        return {};
+      },
+    }, () => ({ tab: 'channels', setDot() {} }));
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      const fresh = sidebar.loadFresh();
+      hosts = [{ id: 'studio', status: 'online' }];
+      sidebar.hostsChanged();
+      settled.resolve();
+      await new Promise(resolve => setImmediate(resolve));
+      reply.resolve({ bots: [{ id: 'owl', name: 'owl', dmChannelId: 'first' }] });
+      t.ok('ホスト一覧の確定で読み込みが差し替わっても、新しい一覧を待つ', await fresh);
+      await sidebar.openDefault();
+      t.ok('差し替え後の最初の bot の会話を開く', opened[0]?.id === 'first', JSON.stringify(opened));
+    } finally { sidebar.dispose(); }
+  });
+
+  await withPage(async () => {
     const slow = Promise.withResolvers();
     let directory, fail = false, localReads = 0;
     const states = { local: 'cloud-stopped', studio: 'connecting' };
