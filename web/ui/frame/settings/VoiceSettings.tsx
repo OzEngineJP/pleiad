@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { DEFAULTS, LOCAL_QWEN, QWEN_VOICES, TTS_VOICES, type normalizeVoiceSettings } from '../../../../core/voice/settings.mjs';
+import { DEFAULTS, LOCAL_QWEN, LOCAL_STT_2B, QWEN_VOICES, TTS_VOICES, type normalizeVoiceSettings } from '../../../../core/voice/settings.mjs';
 import { shellPassesVoice } from '../../../remote-shell.mjs';
 import type { createDeviceSettings } from '../../data/device-settings.mjs';
 import { Button } from '../../components/Button';
@@ -36,11 +36,13 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
   const resetAt = plus?.callFallback?.resetAt;
   const unavailable = plus ? !plus.signedIn || plus.status !== 'plus' || plus.state === 'maintenance' || !!plus.callFallback : !selectedKey;
   const tts = value?.status?.tts;
+  const stt = value?.status?.stt;
+  const preparing = !!tts?.preparing || !!stt?.preparing;
   useEffect(() => {
-    if (!tts?.preparing) return;
+    if (!preparing) return;
     const timer = setTimeout(() => void refresh(), PROGRESS_MS);
     return () => clearTimeout(timer);
-  }, [value, refresh, tts?.preparing]);
+  }, [value, refresh, preparing]);
   if (source.unavailable !== undefined) return <p className="mp-note">{source.unavailable}</p>;
   // 通話の音声を運べない古いモバイルのアプリ。PC 側の設定では直らないので、どこを直すかを先頭に出す（web/remote-shell.mjs）
   const appUpdate = shellPassesVoice() ? null : <p className="mp-note">{t('voice.settings.appUpdate')}</p>;
@@ -58,6 +60,14 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
     : tts.reason === 'checksum' ? t('voice.settings.models.checksum')
     : tts.reason === 'fallback' ? t('voice.settings.models.fallbackFailed')
     : tts.reason === 'download' ? t('voice.settings.models.network') : t('voice.settings.models.startFailed');
+  // 聞き取りのモデル（2B）。標準の Nano はいつも使えるので、読めないあいだは Nano で聞き取る。行は GPU が使えるとき（または選択中）だけ出す
+  const sttSelected = settings?.sttModel === LOCAL_STT_2B;
+  const sttFailed = sttSelected && stt && (!stt.supported || stt.phase === 'failed');
+  const sttReason = !stt?.supported ? t('voice.settings.models.unavailable')
+    : stt.reason === 'space' ? t('voice.settings.models.space')
+    : stt.reason === 'memory' ? t('voice.settings.models.memory')
+    : stt.reason === 'checksum' ? t('voice.settings.models.checksum')
+    : stt.reason === 'download' ? t('voice.settings.models.network') : t('voice.settings.models.sttStartFailed');
   async function retry() {
     setRetrying(true);
     try { await refresh(); } finally { setRetrying(false); }
@@ -82,6 +92,25 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
             <option value="en">{t('voice.settings.models.en')}</option>
           </Select>
         </SettingRow>
+        {(stt?.supported || sttSelected) && <SettingRow className="nf-row" label={t('voice.settings.models.sttEngine')}>
+          <Select aria-label={t('voice.settings.models.sttEngine')} value={settings.sttModel}
+            onChange={event => void save({ sttModel: event.currentTarget.value })}>
+            <option value={DEFAULTS.sttModel}>{t('voice.settings.models.sttStandard')}</option>
+            <option value={LOCAL_STT_2B}>{stt?.downloadBytes
+              ? t('voice.settings.models.sttDownload', { size: `${(stt.downloadBytes / 1e9).toFixed(1)} GB` })
+              : t('voice.settings.models.sttHigh')}</option>
+          </Select>
+        </SettingRow>}
+        {sttSelected && stt?.supported && stt.preparing && <p className="mp-state vc-status" role="status">
+          {stt.percent != null && t('voice.settings.models.progress', { model: 'Cohere Transcribe 2.0', percent: stt.percent })}
+          {' '}{t('voice.settings.models.sttFallback')}
+        </p>}
+        {sttFailed && <div role="alert">
+          <p className="mp-note">{sttReason} {t('voice.settings.models.sttFallback')}</p>
+          <Button className="btn" onClick={() => void save({ sttModel: LOCAL_STT_2B })}>
+            {stt.supported ? t('pending.retry') : t('voice.settings.models.recheck')}
+          </Button>
+        </div>}
         {(tts?.supported || selected) && <SettingRow className="nf-row" label={t('voice.settings.models.engine')}>
           <Select aria-label={t('voice.settings.models.engine')} value={settings.ttsModel}
             onChange={event => void save({ ttsModel: event.currentTarget.value })}>

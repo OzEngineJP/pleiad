@@ -5,54 +5,19 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { run, spawnChild } from '../process.mjs';
 import { ensureModelFiles, removeCorruptModelFiles } from './model-download.mjs';
+import { childOptions, createGpuProbe, enumerate } from './speech-gpu.mjs';
 import { createLeadingSilenceTrimmer } from './pcm.mjs';
 import { STT_IDLE_MS } from './stt-model.mjs';
 import { QWEN_FILES, QWEN_MODEL } from './tts-model.mjs';
 
 const SAMPLE_RATE = 24_000;
 const PROTOCOL = 4;
-const PROBE_MS = 5000; // 一覧取得はモデルを読まない。ドライバーの応答待ちで設定を止めない。
 const PREPARE_MS = 120_000; // ドライバー更新などでシェーダーを作り直すと約 30 秒。読み込みと準備発話それぞれの上限。
 const STALL_MS = 30_000; // 通常は最初の音まで最長約 3.4 秒。長文でも音が届く間は続ける。
 const EXIT_MS = 3000; // 入力を閉じて GPU を解放する猶予。更新を無期限に待たせない。
-const LOW_MEMORY = 3 * 1024 ** 3; // Windows の実測増分 2419 MiB に余裕を見た目安。選択は妨げない。
 
 function failure(code) {
   return Object.assign(new Error('Qwen TTS: ' + code), { code });
-}
-
-function childOptions() {
-  const env = {};
-  // ドライバーがシェーダーのキャッシュを再利用できるようにする。認証情報は引き継がない。
-  for (const key of ['SystemRoot', 'LOCALAPPDATA', 'TEMP', 'TMP', 'TMPDIR']) {
-    if (process.env[key]) env[key] = process.env[key];
-  }
-  return { env, shell: false, windowsHide: true };
-}
-
-async function enumerate(executable, runProbe) {
-  // run の timeoutMs は起動後から数える。Windows の起動待ちも期限に含める。
-  const { stdout, exitCode, truncated } = await runProbe(executable, ['devices', '--json'], {
-    ...childOptions(), signal: AbortSignal.timeout(PROBE_MS), maxOutputChars: 1024 * 1024, detached: false,
-  });
-  if (exitCode !== 0 || truncated) throw failure('probe');
-  return JSON.parse(stdout).devices;
-}
-
-async function detect(executable, platform, arch, devices) {
-  const windows = platform === 'win32' && arch === 'x64';
-  const mac = platform === 'darwin' && arch === 'arm64';
-  if (!windows && !mac) return { supported: false, reason: 'platform' };
-  try {
-    const candidates = (await devices(executable)).filter(d => windows
-      ? d.kind === 'gpu' && /^Vulkan\d+$/.test(d.name) && /\bNVIDIA\b/i.test(d.description)
-      : ['gpu', 'igpu'].includes(d.kind) && /^MTL\d+$/.test(d.name));
-    const best = candidates.sort((a, b) => (b.memory_free ?? 0) - (a.memory_free ?? 0))[0];
-    if (!best) return { supported: false, reason: 'no-gpu' };
-    return { supported: true, device: best.name, lowMemory: windows && best.memory_free < LOW_MEMORY };
-  } catch {
-    return { supported: false, reason: 'probe' };
-  }
 }
 
 // 1 行ごとに検査する。Node の Base64 復元は不正な文字も読み飛ばすので往復で照合する。
@@ -195,7 +160,7 @@ function connect(child, device, { prepareMs, stallMs, exitMs }, onFailure) {
 // 発話ごとの自動起動はしない。設定の解除・ホスト終了では stop を待つ。
 export function createQwenTts({
   dataDir, executable, platform = process.platform, arch = process.arch,
-  runProbe = run, devices = exe => enumerate(exe, runProbe),
+  runProbe = run, devices = exe => enumerate(exe, runProbe), gpuProbe,
   spawnWorker = spawnChild, files = QWEN_FILES, fetch = globalThis.fetch,
   license = new URL('../../LICENSE', import.meta.url), stallMs, downloadStallMs,
   prepareMs = PREPARE_MS, exitMs = EXIT_MS, idleMs = STT_IDLE_MS,
@@ -204,7 +169,9 @@ export function createQwenTts({
   const [weight] = files;
   const dir = path.join(dataDir, 'voice-models', 'qwen3-tts-1.7b', weight.sha256);
   const model = path.join(dir, weight.file);
-  let state = { phase: 'idle' }, gpu, probing, starting, warming, stopping, controller, worker;
+  // 聞き取り（stt-speech.mjs）と同じ GPU の確認を共有できる。渡されなければ自分で持つ。
+  const gpuCheck = gpuProbe ?? createGpuProbe({ executable, platform, arch, runProbe, devices });
+  let state = { phase: 'idle' }, starting, warming, stopping, controller, worker;
   let release = Promise.resolve();
   let idleTimer, inUse = 0, forCall = false, needsWarmup = false;
 
@@ -215,16 +182,7 @@ export function createQwenTts({
     idleTimer.unref();
   }
 
-  function probe({ refresh = false } = {}) {
-    if (probing) return probing;
-    if (gpu && !refresh) return Promise.resolve(gpu);
-    probing = detect(executable, platform, arch, devices).then(value => {
-      probing = null;
-      gpu = value;
-      return value;
-    });
-    return probing;
-  }
+  const probe = options => gpuCheck.probe(options);
   async function checkGpu(signal) {
     const result = await probe({ refresh: true });
     signal.throwIfAborted();
@@ -339,7 +297,7 @@ export function createQwenTts({
     controller?.abort(failure('stopped'));
     if (worker) release = worker.stop();
     worker = null;
-    stopping = Promise.allSettled([starting, warming, release, probing]).then(() => {
+    stopping = Promise.allSettled([starting, warming, release, gpuCheck.pending]).then(() => {
       state = { phase: 'idle' };
       stopping = null;
     });
@@ -348,7 +306,7 @@ export function createQwenTts({
   return {
     probe, start, install: () => prepare(false), warmup, stop, sampleRate: SAMPLE_RATE,
     status: () => ({ ...state, preparing: ['checking', 'downloading', 'loading', 'warming'].includes(state.phase),
-      gpu: gpu && { ...gpu }, downloadBytes: cached() ? 0 : weight.bytes }),
+      gpu: gpuCheck.value && { ...gpuCheck.value }, downloadBytes: cached() ? 0 : weight.bytes }),
     async synthesize(text, options) {
       if (state.phase !== 'ready') throw failure('not-ready');
       clearTimeout(idleTimer);

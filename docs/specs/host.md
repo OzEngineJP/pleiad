@@ -179,7 +179,7 @@ Antigravity では Agent Client Protocol の初期化、作成または再開、
 
 接続ごとに会話を識別し、聞き取りと読み上げを独立に管理する。通話の停止と相手の切り替えを伝える。
 
-- PC の聞き取り（Cohere Transcribe 2 Nano の int4。`core/voice/stt-local.mjs`・`core/voice/stt-worker.mjs`）。参加時に Supertonic 3 を準備し、失敗しても通話を続ける。端末で録音・再生し、無音の区切りと合成順を保つ。
+- PC の聞き取り（Cohere Transcribe 2 Nano の int4。`core/voice/stt-local.mjs`・`core/voice/stt-worker.mjs`）。対応 GPU では設定で Cohere Transcribe 2.0（2B、speech.cpp の worker。`core/voice/stt-speech.mjs`・`core/voice/stt-router.mjs`）を選べ、準備中・失敗時は Nano で続ける。参加時に Supertonic 3 を準備し、失敗しても通話を続ける。端末で録音・再生し、無音の区切りと合成順を保つ。
 
 ### 聞き取り（PC の中）
 

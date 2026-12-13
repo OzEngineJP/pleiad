@@ -27,7 +27,8 @@ export const MOUTH = Object.freeze(['core/process.mjs', 'core/spawn-pool.mjs', '
 /** spawnChild の固定例外。各ファイルがこの起動を担当する理由を 1 行で書く */
 export const SPAWN_CHILD_EXCEPTIONS = Object.freeze({
   'core/voice/tts-qwen.mjs': 'speech.cpp の音声を保持役の出力記録に残さず、親が消えたら標準入力も閉じて GPU を解放する',
-  'core/holder/holder.mjs': '保持役の本体が、管理する子プロセスを起動する',
+  'core/voice/stt-speech.mjs': 'speech.cpp の聞き取り（音声）を保持役の出力記録に残さず、親が消えたら標準入力も閉じて GPU を解放する',
+  'core/holder/holder.mjs':'保持役の本体が、管理する子プロセスを起動する',
   'core/cli-installation.mjs': 'spawnCli が保持役を使えない CLI shim の互換 fallback を起動する',
   'core/claude-login.mjs': 'Claude の対話ログインを端末へ接続して実行する',
   'core/hook-adapter.mjs': 'コピーされた単体アダプターも hook コマンドを実行できるようにする',
