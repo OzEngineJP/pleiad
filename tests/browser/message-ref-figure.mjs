@@ -1,6 +1,7 @@
+import '../lib/source-read-guard.cjs';
 // 引用のプレビュー（発言へのリンクのカード・送る前の入力欄の札）に visualize の図が出ることを実ブラウザーで確かめる。
 //   - 図は普段の発言と同じ部品で本文の一部として描かれ、共通の畳みの中に入る（図だけの高さの上限・図専用の畳みは持たない）
-//   - カードの幅は min(520px,100%)。畳んだ高さは 4lh + 28px。字の無い矢印で開き、開くと図の全体が見える
+//   - カードの幅は本文いっぱい。畳んだ高さは 4lh + 28px。字の無い矢印で開き、開くと図の全体が見える
 //   - 引用の中の引用は名前の札だけ（カードを入れ子にしない）
 //   - 図だけの発言の入力欄の札は、2 行目に図のアイコンと図の題を出す
 // 実行: node tests/browser/message-ref-figure.mjs（先に npm run build:web。PW_CORE・PW_CHROMIUM は child-modal-rig.mjs に従う）
@@ -76,8 +77,8 @@ try {
   assert.equal(folded.btnText, '', '開く矢印には字が無い');
   assert.ok(!folded.readMore, '「続きを読む」のリンクは無い');
   assert.equal(folded.nested, 0, 'カードを入れ子にしない');
-  assert.ok(folded.width <= Math.min(520, folded.parent) + 1, `カードの幅は min(520px,100%) ${JSON.stringify(folded)}`);
-  ok('畳んだ高さは共通の畳みの 1 つだけ（--fold-peek）・字の無い矢印・「続きを読む」なし・幅は 520px まで');
+  assert.ok(folded.width === folded.parent, `カードの幅は本文いっぱい ${JSON.stringify(folded)}`);
+  ok('畳んだ高さは共通の畳みの 1 つだけ（--fold-peek）・字の無い矢印・「続きを読む」なし・幅は本文いっぱい');
   if (shots) await page.screenshot({ path: path.join(shots, 'figure-card-1280-folded.png') });
 
   await card.locator('.fold-btn').click();

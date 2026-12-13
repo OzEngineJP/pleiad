@@ -1,9 +1,10 @@
+import '../lib/source-read-guard.cjs';
 // 回答待ちの質問と、答えられずに閉じた質問（Issue #231）・ログイン切れの中断の行（Issue #232）を実ブラウザーで確かめる:
 //   - 質問への回答だけを待っている会話は、一覧の行が「回答待ち」になる（「承認待ち」ではない）
 //   - 中断で閉じた質問は、会話に「答えられずに閉じた質問」として理由・時刻と同じ選択肢で残り、開き直しても残る
 //   - 選んで「この答えを送る」と、答えが発言として送られ、カードのボタンが下がる
 //   - ログインが切れて止まった会話は、開き直しても末尾に「ログイン切れ」の行が出る
-// 実行: node tests/browser/closed-questions.mjs   （SHOT_DIR=<ディレクトリ> で各場面を撮る。playwright-core は playwright-cli 同梱のもの。PW_CORE・PW_CHROMIUM で替えられる）
+// 実行: node tests/browser/closed-questions.mjs   （SHOT_DIR=<ディレクトリ> で各場面を撮る。PW_CORE・PW_CHROMIUM で替えられる）
 // fake のバックエンドのサーバー（一時のデータ置き場・別ポート）だけと話す。LLM も実データも使わない。
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,16 +14,9 @@ import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 const results = [];
 const check = (ok, label, detail) => { if (!ok) throw new Error(`${label}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); results.push(label); };
-
-function chromiumPath() {
-  if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
-  const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-  const dirs = fs.readdirSync(base).filter(n => n.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
-  return path.join(base, dirs[0], 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
-}
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-closed-questions-ui-'));
 const work = path.join(scratch, 'work');
@@ -39,7 +33,7 @@ try {
   const authSid = (await client.runTurn({ backend: 'fake', cwd: work, prompt: 'echo:auth' }, { ms: 30_000 })).sessionId;
   const compactSid = (await client.runTurn({ backend: 'fake', cwd: work, prompt: 'compact' }, { ms: 30_000 })).sessionId;
 
-  browser = await chromium.launch({ executablePath: chromiumPath() });
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'ja-JP', reducedMotion: 'reduce' });
   const page = await ctx.newPage();
   const errors = [];
@@ -72,6 +66,9 @@ try {
   }));
   page.on('pageerror', e => errors.push(e.stack ?? e.message));
   page.on('response', response => {
+    // session-open と同じく、Plus 未ログイン時のワークスペース一覧だけは 401 からこの PC に戻る。
+    if (response.status() === 401 && response.request().method() === 'POST' &&
+        response.url() === new URL('/workspace-data/workspaces', page.url()).href) return;
     if (response.status() >= 400) errors.push(`${response.status()} ${new URL(response.url()).pathname}`);
   });
   // 最初の案内（閉じても開き直す）は、撮る絵からだけ隠す
