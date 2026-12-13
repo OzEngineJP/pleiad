@@ -648,10 +648,15 @@ ${text}`;
       for (const botId of unique) {
         if (held.has(botId)) continue;
         const nextAction = isNextActionTarget(post, channel, botId);
-        const deliver = signalApproval => wake({ botId, channel, threadId, post, bySession, returnCallers, nextAction, actor: extra.actor, onApproval: signalApproval })
+        const deliver = signalApproval => wake({ botId, channel, threadId, post, bySession, returnCallers, nextAction, actor: extra.actor,
+          onApproval: () => {
+            if (post.clientId) host.callTaskQueued?.(post, botId, null);
+            signalApproval?.();
+          } })
           .catch((e) => { log(`${botId} could not be woken:`, errText(e)); return null; });
         const wokenItem = unique.length > 1 ? await untilApproval(deliver, onApproval) : await deliver(onApproval);
         if (wokenItem) woken.add(botId);
+        else if (post.clientId) host.callTaskRejected?.(post, botId);
         if (heard.length) addressed = wokenItem;
       }
       if (heard.length) await overhear({ addressed, heard, channel, threadId, post, talkingTo: heardNow ? null : targets[0] ?? null, immediate: heardNow, actor: kind === 'human' ? extra.actor : undefined });
@@ -1289,6 +1294,7 @@ ${text}`;
     // 呼んだのが別の bot なら、この会話のターンが終わったときに返事を返す相手として残す（人・ルーティン・外から来た文には返さない）
     const caller = post.author?.kind === 'bot' && post.author.botId !== botId ? post.author.botId : null;
     const item = await inbox.add({ sessionId, botId, channelId: channel.id, threadId, postId: post.id, nextAction, ...paid, ...(caller ? { caller } : {}), ...(bySession ? { bySession } : {}), ...(replyFrom ? { reply: replyFrom } : {}), ...(heard ? { heard: true } : {}), ...(heard && talkingTo && talkingTo !== botId ? { heardTo: talkingTo } : {}) });
+    if (item && post.clientId) host.callTaskQueued?.(post, botId, item.id);
     if (threadId) await bumpCalls(channel.id, threadId);
     await pump(sessionId);
     return { sessionId, itemId: item?.id ?? null };
@@ -1437,6 +1443,9 @@ ${text}`;
       : null;
     const rec = active.get(sessionId);
     if (rec && !rec.ended) {
+      rec.steeredIds ??= [];
+      rec.steeredIds.push(...ids);
+      host.callTaskState?.(ids, 'working');
       rec.receivedSteer = true;
       rec.suggestionRequest = suggestionRequest;
     }
@@ -1535,6 +1544,7 @@ ${text}`;
     starting.delete(sessionId);
     updateDeferred.delete(sessionId);
     try {
+      if (result !== 'requeue') host.callTaskState?.(ids, 'failed');
       if (result === 'requeue') { await inbox.mark(ids, 'pending'); hold(sessionId, pre.seen); }
       else if (result === 'cancelled') await inbox.remove(ids);
       else {
@@ -1794,6 +1804,7 @@ ${text}`;
       timer: null, lastFlush: 0, dirty: false, chain: Promise.resolve(),
     };
     active.set(sessionId, rec);
+    host.callTaskState?.(rec.itemIds, 'working');
     if (pre) updateDeferred.delete(sessionId);
     const key = threadKeyOf(channelId, rec.threadId);
     if (key && !superseded) failedKeys.delete(key);
@@ -2427,6 +2438,8 @@ ${text}`;
       if (key && !rec.superseded) { if (state === 'failed') failedKeys.add(key); else failedKeys.delete(key); }
     } catch (e) { log('could not finalize the turn post:', errText(e)); }
     finally {
+      if (!retry) host.callTaskState?.([...rec.itemIds, ...(rec.steeredIds ?? [])],
+        reply && outcome === 'ok' && !interrupted && !rec.stopped ? 'done' : 'failed', reply?.text);
       // 次のターンの記録が先にできていたら、それは消さない
       if (active.get(sessionId) === rec) active.delete(sessionId);
       // 渡った合図が来ないまま終わった途中送信は、読まれたか分からない。次のターンで送り直す

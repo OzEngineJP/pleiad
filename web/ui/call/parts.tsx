@@ -206,9 +206,23 @@ export function shareProps(view: View, dispatch: Dispatch) {
 }
 
 export type Row = View['rows'][number];
+export type CallTask = NonNullable<Row['task']>;
+
+export function taskStatus(status: CallTask['status']) {
+  return t(`channels:call.v2.task.status.${status}`);
+}
+
+/** 作業の札の状態の印。受け付け・作業中は考え中と同じく点が回り、終わり・失敗は止まった印 */
+export function TaskIcon({ status }: { status: CallTask['status'] }) {
+  if (status === 'done') return <Icon name="check" />;
+  if (status === 'failed') return <Icon name="alert" />;
+  return <svg className="sp" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" /><circle cx="8" cy="2" r="2" /></svg>;
+}
+
 /**
  * 出す書き起こしの行。同じ id は rev の大きい 1 行にまとめ、空の確定行（phase:'final'・text:''）は
  * 「取り消し」なので、その id の行ごと出さない。空の途中行は「話し始め」の印として残す。
+ * 作業の札は本文を持たないので、取り消しと混ぜない。
  */
 export function shownRows(rows: readonly Row[]) {
   const latest = new Map<string, Row>();
@@ -216,7 +230,7 @@ export function shownRows(rows: readonly Row[]) {
     const prev = latest.get(row.id);
     if (!prev || row.rev > prev.rev) latest.set(row.id, row);
   }
-  return [...latest.values()].filter(row => row.phase !== 'final' || row.text !== '');
+  return [...latest.values()].filter(row => row.task || row.phase !== 'final' || row.text !== '');
 }
 
 /** 最後の発言（脇のカード・小窓の 1 行）。話し始めの空の行は飛ばす */

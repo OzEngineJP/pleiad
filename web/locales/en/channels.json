@@ -596,6 +596,18 @@
         "thinking": "Thinking",
         "error": "Can’t respond"
       },
+      "task": {
+        "status": {
+          "accepted": "Accepted",
+          "working": "Working",
+          "done": "Done",
+          "failed": "Couldn’t hand off"
+        },
+        "openThread": "Open in thread",
+        "record": "Task: {{title}} · {{status}}",
+        "acceptedSpoken": "Got it. I’ll take care of it.",
+        "handoffFailed": "I couldn’t pass it to the thread."
+      },
       "tile": {
         "muted": "Mic off"
       },

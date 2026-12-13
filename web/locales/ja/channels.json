@@ -589,6 +589,18 @@
         "thinking": "考え中",
         "error": "応答できません"
       },
+      "task": {
+        "status": {
+          "accepted": "受け付けました",
+          "working": "作業中",
+          "done": "終わりました",
+          "failed": "渡せませんでした"
+        },
+        "openThread": "スレッドで開く",
+        "record": "作業: {{title}} · {{status}}",
+        "acceptedSpoken": "わかりました。やります。",
+        "handoffFailed": "スレッドに渡せませんでした。"
+      },
       "tile": {
         "muted": "マイク オフ"
       },

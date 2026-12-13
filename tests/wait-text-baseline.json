@@ -25,6 +25,10 @@
       "kind": "aria",
       "reason": "読み上げにだけ使う（bot が考えている間は、枠の右上の縁を点が 1 つ回る印の role=\"status\" の名前。画面に字は出さない）"
     },
+    "channels:call.v2.task.status.working": {
+      "kind": "state",
+      "reason": "通話の書き起こしで、依頼を受けた bot 本体が作業を始めてから終えるまでの状態を示す"
+    },
     "channels:call.v2.people.inCall": {
       "kind": "state",
       "reason": "待ちではなく、参加者のタブで今この通話に入っている人をまとめる見出し（入っている人の今の状態）"

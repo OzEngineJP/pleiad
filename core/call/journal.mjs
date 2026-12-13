@@ -117,11 +117,20 @@ export function createCallJournal({ db, writeNotice, policy, t, canRead, channel
         // 設定の読み込み中に remember が参加者を追加することがある。
         const s = get(callId);
         if (!s?.keep) return;
-        const { id, at, speaker, text, phase } = Row.parse(row);
+        const { id, at, speaker, text, phase, task } = Row.parse(row);
         if (phase !== 'final') fail('INVALID');
         const marker = rowKey(callId, key(id));
-        if (table.get(FINAL, marker)) return;
         const author = { kind: speaker.kind, id: speaker.id, name: speaker.name.slice(0, 200) };
+        if (task) {
+          const status = t(`channels:call.v2.task.status.${task.status}`);
+          const line = t('channels:call.v2.task.record', { title: task.title, status });
+          const known = table.get(FINAL, marker);
+          if (known?.rev >= row.rev) return;
+          const index = Number.isInteger(known?.index) ? known.index : s.size++;
+          table.save([[FINAL, marker, { index, rev: row.rev }], [ROW, rowKey(callId, index), { id, at, author, text: line }], put(s)]);
+          return;
+        }
+        if (table.get(FINAL, marker)) return;
         const changes = [[FINAL, marker, true]];
         for (const post of splitPost({ id, at, author, text }, TEXT_LIMIT)) {
           changes.push([ROW, rowKey(callId, s.size++), post]);

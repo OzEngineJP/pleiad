@@ -1,4 +1,4 @@
-// 通話ごとに一列。通常の投稿・会話を作らず、参加後の確定行だけを渡す。
+// 通話ごとに一列。作業だけ通常の投稿に渡し、参加後の確定行だけを渡す。
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import { capabilityValue } from '../backends/capability-marks.mjs';
@@ -29,6 +29,45 @@ function calledNames(text, members) {
 }
 
 const MAX_CONTEXT = 4000;
+const TASK_MARK = '[[task]]';
+
+export function splitTaskMarker(text) {
+  const match = /^\s*\[\[task\]\][ \t]*([^\n]*)(?:\n([\s\S]*))?$/.exec(String(text ?? ''));
+  const title = match?.[1]?.trim() ?? '';
+  if (!match || !title) return null;
+  return { title: Array.from(title).slice(0, 240).join(''), text: (match[2] ?? '').replace(/^\s+/, '') };
+}
+
+async function prepareTaskResponse({ text, stream }) {
+  if (!stream) {
+    const task = splitTaskMarker(text);
+    return task ?? { text };
+  }
+  const source = stream[Symbol.asyncIterator]();
+  let prefix = '';
+  while (!prefix.trimStart().includes('\n') && prefix.length < MAX_CONTEXT) {
+    const next = await source.next();
+    if (next.done) break;
+    prefix += next.value;
+    const opened = prefix.trimStart();
+    if (!TASK_MARK.startsWith(opened) && !opened.startsWith(TASK_MARK)) break;
+  }
+  const task = splitTaskMarker(prefix);
+  const first = task ? task.text : prefix;
+  async function* rebuilt() {
+    try {
+      if (first) yield first;
+      for (;;) {
+        const next = await source.next();
+        if (next.done) return;
+        yield next.value;
+      }
+    } finally { await source.return?.(); }
+  }
+  if (!task) return { stream: rebuilt() };
+  // 受け付けの短い一言は、投稿に失敗してもストリームを残さないよう最後まで読む。
+  return { ...task, text: (await Array.fromAsync(rebuilt())).join('') };
+}
 function remember(member, row) {
   // 行頭の印と改行も上限に含める。
   const chars = Array.from(row.speaker.name + ': ' + row.text).slice(0, MAX_CONTEXT - 3);
@@ -126,6 +165,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
         announce(c.callId);
       } finally {
         member.current = null;
+        void drainTaskSummaries(c);
       }
     });
   }
@@ -136,8 +176,8 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
     const { callId, room, channelId } = input;
     const seat = await rooms.voiceSeat(actor, { ...input, peer: actor.connId });
     if (!seat || calls.has(callId)) return;
-    const c = { callId, channelId, dm: room.kind === 'dm', workspaceId: actor.workspaceId, startedAt: seat.startedAt,
-      members: new Map(), generations: new Map(), seen: new Set(), requests: new Set(), tail: Promise.resolve(), turn: 0 };
+    const c = { callId, channelId, room, dm: room.kind === 'dm', workspaceId: actor.workspaceId, startedAt: seat.startedAt,
+      members: new Map(), generations: new Map(), seen: new Set(), requests: new Set(), claimed: new Set(), tasks: new Map(), tail: Promise.resolve(), turn: 0 };
     calls.set(callId, c);
     if (room.kind !== 'dm') return;
     const bot = (await roster(channelId, actor.workspaceId)).find(b => b.dmChannelId === channelId
@@ -199,6 +239,163 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
     return live(callId);
   }
 
+  function publishTask(c, member, task) {
+    task.rev = (task.rev ?? 0) + 1;
+    task.at ??= Math.max(0, now() - c.startedAt);
+    const row = {
+      id: task.id, rev: task.rev, at: task.at,
+      speaker: { kind: 'bot', id: member.view.botId, name: member.view.name, avatarVersion: member.view.avatarVersion },
+      text: '', phase: 'final',
+      task: {
+        title: task.title, status: task.status,
+        ...(task.postId ? { target: { channelId: task.channelId, threadId: task.threadId ?? null, postId: task.postId } } : {}),
+      },
+    };
+    transcript.task({ callId: c.callId, row });
+  }
+
+  async function delegateTask(c, member, row, task, actorProofRef, guest) {
+    if (guest) throw new CallError('CALL_NOT_JOINED');
+    const bot = (await roster(c.channelId, c.workspaceId)).find(b => b.id === member.view.botId);
+    if (!bot) throw new Error('botUnavailable');
+    const ja = /[\u3040-\u30ff\u3400-\u9fff]/.test(row.text);
+    const context = member.lines.slice(-4).map(l => l.line).join('\n');
+    const text = ja
+      ? `@${bot.name}\n\n【通話からの依頼】${task.title}\n\n直前の書き起こし:\n${context}\n\nこの依頼は通話から渡されました。`
+      : `@${bot.name}\n\n[Request from a call] ${task.title}\n\nRecent transcript:\n${context}\n\nThis request was handed off from a call.`;
+    const author = row.speaker.id === OWNER ? { kind: 'human' } : { kind: 'human', uid: row.speaker.id };
+    const threadId = c.room.kind === 'thread' ? c.room.threadId : null;
+    const clientId = 'calltask:' + createHash('sha256').update(JSON.stringify([c.callId, row.id])).digest('hex');
+    if (member.current?.signal.aborted || member.controller.signal.aborted) return;
+    c.tasks.set(clientId, task);
+    await channels.post({ channelId: c.channelId, threadId, text, clientId, mentions: [bot.id],
+      actorWorkspaceId: c.workspaceId, actorProofRef }, author);
+    if (!task.postId || task.status === 'failed') throw new Error('handoffFailed');
+  }
+
+  // 通常投稿が実際に届いた受信箱の項目で追う。同じスレッドの別の返事とは混ぜない。
+  host.callTaskQueued = (post, botId, itemId) => {
+    for (const c of calls.values()) {
+      const task = c.tasks.get(post.clientId);
+      if (!task || task.botId !== botId || task.itemId) continue;
+      task.itemId = itemId;
+      if (task.postId) continue;
+      task.channelId = post.channelId;
+      task.threadId = c.room.kind === 'channel' ? post.id : post.threadId;
+      task.postId = post.id;
+      publishTask(c, task.member, task);
+    }
+  };
+
+  host.callTaskRejected = (post, botId) => {
+    for (const c of calls.values()) {
+      const task = c.tasks.get(post.clientId);
+      if (!task || task.botId !== botId || task.itemId || !task.postId) continue;
+      task.status = 'failed';
+      publishTask(c, task.member, task);
+    }
+  };
+
+  host.callTaskState = (ids, status, replyText) => {
+    if (!ids.length) return;
+    for (const c of calls.values()) for (const task of c.tasks.values()) {
+      if (!task.itemId || !ids.includes(task.itemId) || task.status === status
+        || task.status === 'done' || task.status === 'failed') continue;
+      task.status = status;
+      publishTask(c, task.member, task);
+      if (status === 'done') {
+        task.replyText = replyText;
+        void prepareTaskCompletion(c, task);
+      }
+    }
+  };
+
+  function plainSummary(text) {
+    const clean = String(text ?? '').replace(/https?:\/\/\S+/g, '').replace(/[`*_#>[\]]/g, '').replace(/\s+/g, ' ').trim();
+    return clean.split(/(?<=[。．.!?！？])\s*/).filter(Boolean).slice(0, 3).join(' ').slice(0, 500);
+  }
+
+  async function summarizeTask(c, member, task) {
+    const source = String(task.replyText ?? '').trim();
+    if (!source) return plainSummary(task.title);
+    const prompt = `Summarize the following bot reply for a live voice call in one to three short spoken sentences. Use the same language as the reply. Do not use Markdown, lists or URLs.\n\n${source.slice(0, 6000)}`;
+    try {
+      const route = await routeFor(c);
+      if (route?.endpoint && !route.fallback) {
+        const stream = await callReply({ ...route, prompt, signal: member.controller.signal });
+        let out = '';
+        for await (const delta of stream) out += delta;
+        if (out.trim()) return plainSummary(out);
+      }
+    } catch { /* bot のエージェントで作る */ }
+    try {
+      if (member.controller.signal.aborted) return '';
+      const bot = await bots.get({ botId: member.view.botId });
+      const agent = bot && await resolveTarget(host, bot);
+      if (agent) {
+        const result = await host.internalCall({ ...agent, kind: 'callBot', botId: member.view.botId, signal: member.controller.signal,
+          cwd: os.homedir(), model: bot.model || undefined, effort: bot.effort || undefined, locale: host.currentLocale?.(), billing: turnBilling({ workspaceId: c.workspaceId, bot: true, internal: true }), timeoutMs: 60_000, prompt });
+        const made = replyText([result.text]);
+        if (made) return plainSummary(made);
+      }
+    } catch { /* 要約できなければ返事の本文から短く作る */ }
+    return plainSummary(source);
+  }
+
+  function tasksQuiet(c) {
+    return [...c.members.values()].every(m => m.inactive || m.view.status === 'error'
+      || (!m.current && !m.latest && m.view.status === 'listening'));
+  }
+
+  async function drainTaskSummaries(c) {
+    if (c.drainingSummaries) return;
+    c.drainingSummaries = true;
+    try {
+      for (;;) {
+        if (calls.get(c.callId) !== c || !tasksQuiet(c)) return;
+        const task = [...c.tasks.values()].find(x => x.pendingSummary && !x.announced);
+        if (!task) return;
+        task.announced = true;
+        const member = c.members.get(task.botId);
+        const summary = task.pendingSummary;
+        task.pendingSummary = null;
+        if (member !== task.member || member.inactive || !summary) continue;
+        const current = new AbortController();
+        const signal = AbortSignal.any([member.controller.signal, current.signal]);
+        member.current = current;
+        try {
+          await speak(c, member, ++c.turn, { text: summary, signal });
+          if (!signal.aborted) {
+            member.view.status = 'listening';
+            announce(c.callId);
+          }
+        } catch {
+          if (!signal.aborted) { member.view.status = 'listening'; announce(c.callId); }
+        }
+        finally {
+          if (member.current === current) member.current = null;
+        }
+      }
+    } finally {
+      c.drainingSummaries = false;
+    }
+  }
+
+  async function prepareTaskCompletion(c, task) {
+    if (task.summaryPreparing) return;
+    task.summaryPreparing = true;
+    try {
+      const member = c.members.get(task.botId);
+      if (member !== task.member || member.inactive || calls.get(c.callId) !== c) return;
+      const summary = await summarizeTask(c, member, task);
+      if (!summary || calls.get(c.callId) !== c || c.members.get(task.botId) !== member) return;
+      task.pendingSummary = summary;
+    } finally {
+      task.summaryPreparing = false;
+      void drainTaskSummaries(c);
+    }
+  }
+
   async function speak(c, member, turnId, { text, stream, signal }) {
     const { callId } = c;
     const { botId } = member.view;
@@ -235,7 +432,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
     }
   }
 
-  async function respond(c, member, { callId, botId, generation, turnId, row }) {
+  async function respond(c, member, { callId, botId, generation, turnId, row, actorProofRef, guest }) {
     const current = new AbortController();
     const signal = AbortSignal.any([member.controller.signal, current.signal]);
     if (member.inactive || signal.aborted || generation !== member.view.generation || member.latest !== turnId) return;
@@ -257,7 +454,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
       member.view.fallback = route?.displayFallback ?? route?.fallback;
       state('thinking');
       const prompt = [bot.persona, `You are ${member.view.name} in a live call. Reply naturally in the speaker’s language, in brief conversational sentences. Do not use Markdown, lists or URLs.
-You have no tools. Never assert unverified facts about code or data. When verification or work is needed, say you will check and report back later. Do not claim you already did it.`,
+When asked to perform work (create, fix, investigate, write, send or similar), or asked for a fact that cannot be known from the transcript alone (code, data, files, plans or external information), make the first line of the reply exactly [[task]] <one-line summary of the request in the speaker's language>, then write a brief acceptance message from the next line. Never use this marker for ordinary conversation. The marker hands the work to your main bot conversation. Do not claim the work is already done.`,
         `If no answer is needed, return only ${SILENT_MARK}. Respond to the line marked > in this transcript:`,
         ...member.lines.map(l => (l.id === row.id ? '> ' : '  ') + l.line)].filter(Boolean).join('\n');
       let stream, text;
@@ -294,14 +491,35 @@ You have no tools. Never assert unverified facts about code or data. When verifi
         if (!text) return state('listening');
       }
       failure = 'tts';
-      await speak(c, member, turnId, { text, stream, signal });
+      const prepared = await prepareTaskResponse({ text, stream });
+      if (signal.aborted || member.latest !== turnId) { await prepared.stream?.return(); return; }
+      if (prepared.title) {
+        if (c.claimed.has(row.id)) return state('listening');
+        c.claimed.add(row.id);
+        const task = { id: `call-task-${turnId}`, botId, member, title: prepared.title, status: 'accepted', rev: 0 };
+        try {
+          await delegateTask(c, member, row, task, actorProofRef, guest);
+        } catch {
+          if (task.status !== 'failed') {
+            task.status = 'failed';
+            publishTask(c, member, task);
+          }
+          prepared.text = t('channels:call.v2.task.handoffFailed');
+          prepared.stream = null;
+        }
+      }
+      if (signal.aborted) return;
+      const spokenText = prepared.stream ? null : (prepared.text || (prepared.title ? t('channels:call.v2.task.acceptedSpoken') : ''));
+      if (prepared.stream || spokenText) await speak(c, member, turnId, { text: spokenText, stream: prepared.stream, signal });
       state('listening');
     } catch { state('error', failure); }
     finally {
       if (member.current === current) {
         member.current = null;
+        if (member.latest === turnId) member.latest = null;
         if (!signal.aborted) member.addressed = false;
       }
+      void drainTaskSummaries(c);
     }
   }
 
@@ -329,9 +547,10 @@ You have no tools. Never assert unverified facts about code or data. When verifi
       changed = true;
     }
     if (changed) announce(callId);
+    void drainTaskSummaries(c);
   }
 
-  function onHumanFinal({ callId, row }) {
+  function onHumanFinal({ callId, row, actorProofRef, guest }) {
     const c = calls.get(callId);
     if (!c || row.phase !== 'final' || row.speaker.kind !== 'person' || !row.text.trim() || c.seen.has(row.id)) return;
     c.seen.add(row.id);
@@ -352,10 +571,11 @@ You have no tools. Never assert unverified facts about code or data. When verifi
       }
       member.addressed = true;
       const { botId, generation } = member.view;
-      const turn = { callId, botId, generation, turnId: ++c.turn, row };
+      const turn = { callId, botId, generation, turnId: ++c.turn, row, actorProofRef, guest };
       member.latest = turn.turnId;
       c.tail = c.tail.then(() => respond(c, member, turn));
     }
+    void drainTaskSummaries(c);
     return c.tail;
   }
 

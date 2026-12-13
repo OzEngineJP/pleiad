@@ -250,6 +250,18 @@
 .cv-band{display:block;width:12%;height:11px;margin-block:6px;border-radius:var(--r-pill);background:linear-gradient(90deg,var(--surface-2) 40%,var(--surface-3) 50%,var(--surface-2) 60%) 0 0/300% 100% no-repeat;animation:title-think var(--dur-glint) var(--ease-organic) infinite}
 .cv-txr .cv-band{width:34%}
 .cv-note>.cv-band{width:10em;max-width:100%;height:1em;margin-block:.3em}
+.cv-task{display:flex;align-items:center;gap:10px;margin:4px 8px 6px 46px;padding:10px 8px 10px 12px;border-radius:var(--r-m);background:var(--surface-1);animation:cv-row-in var(--dur) var(--ease-out) both}
+.cv-task-ic{display:grid;place-items:center;flex:none;width:18px;height:18px;color:var(--ink-blue)}
+.cv-task-ic svg{width:16px;height:16px;overflow:visible}
+.cv-task-ic svg.i{stroke-width:2}
+.cv-task-ic .sp circle:first-child{fill:none;stroke:currentColor;stroke-width:1.5;opacity:.35}
+.cv-task-ic .sp circle:last-child{fill:currentColor;transform-box:view-box;transform-origin:center;animation:cv-think var(--dur-spin) linear infinite}
+.cv-task-b{display:flex;flex:1;flex-direction:column;min-width:0;line-height:1.35}
+.cv-task-b b{font-size:var(--fs-ui);font-weight:600;overflow-wrap:anywhere}
+.cv-task-b span{font-size:var(--fs-meta);color:var(--ink-weak)}
+.cv-task .cv-pill{background:var(--surface-paper)}
+.cv-cap .cv-task-in{display:inline-flex;align-items:center;gap:6px;color:var(--ink-weak)}
+.cv-cap .cv-task-in svg{width:14px;height:14px}
 .cv-latest{position:absolute;left:50%;bottom:14px;gap:6px;height:30px;padding:0 12px;border-radius:var(--r-pill);background:var(--surface-paper);color:var(--ink);box-shadow:0 4px 14px var(--shadow);font-size:var(--fs-ui);font-weight:600;transform:translateX(-50%);animation:cv-fade var(--dur) var(--ease-out) both}
 .cv-latest svg.i{width:14px;height:14px}
 .cv-latest:hover{background:var(--surface-sel)}
@@ -381,7 +393,7 @@
 .cv-old{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-meta);color:var(--ink-weak)}
 
 @media (prefers-reduced-motion:reduce){
-  .cv-lvl rect,.cv-ring::before,.cv-ring::after,.cv-band,.cv-tile[data-talk] .cv-tc>.cv-av,.cv-rec[data-wait] svg,.cv-ts[data-think] circle{animation:none}
+  .cv-lvl rect,.cv-ring::before,.cv-ring::after,.cv-band,.cv-tile[data-talk] .cv-tc>.cv-av,.cv-rec[data-wait] svg,.cv-ts[data-think] circle,.cv-task-ic .sp circle,.cv-task{animation:none}
   .cv-lvl rect{transform:scaleY(.7)}
   .cv-lvl rect:nth-child(2){transform:scaleY(1)}
   .cv-lvl rect:nth-child(3){transform:scaleY(.5)}
