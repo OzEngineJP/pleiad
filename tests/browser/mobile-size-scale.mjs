@@ -1,6 +1,6 @@
 import '../lib/source-read-guard.cjs';
 // スマホの大きさの段階（docs/design-system.md「スマホの大きさの段階」）と、スラッシュの候補の幅の実ブラウザーの確かめ:
-//   - 360px（タッチ）: 本文・入力欄 17、メニューの題名入力 16、操作 15、補足 13、ツールの対象 16・動詞 14、端末の出力と添付の札 14
+//   - 360px（タッチ）: 本文・入力欄 17、題 20、操作 15、補足 13、ツールの対象 16・動詞 14、端末の出力と添付の札 14
 //   - 主要なアイコン 20・補助 16、押せる所は実体の箱で 44（上部のボタン・添付・送信・チップ・メニューの行・ツールの行・脇の行）。擬似要素で広げず、隣と重ならない
 //   - 上部のグラデーションは 64px
 //   - スラッシュの候補（#skillList・スレッドの #thSkillList）の左右端は入力欄の箱（#cbox・#thCbox）と同じ。スマホは画面の端から 4px
@@ -160,7 +160,8 @@ try {
     await page.evaluate(() => document.getElementById('sessionMore').click());
     await page.waitForFunction(() => document.querySelector('.pop.menu:not([hidden]) .li'), null, { timeout: 10_000 });
     await page.locator('#menuTitleEdit').waitFor();
-    check(await css(page, '#menuTitleEdit', 'fontSize') === '16px', 'スマホ: タッチ端末のメニューの題名入力は 16px');
+    const titleSize = await css(page, '#menuTitleEdit', 'fontSize');
+    check(titleSize === '20px', 'スマホ: メニューの題名入力は 20px', titleSize);
     const menu = await page.evaluate(() => {
       const pop = document.querySelector('.pop.menu:not([hidden])');
       return { fs: getComputedStyle(pop).fontSize, rows: [...pop.querySelectorAll('.li')].map(n => Math.round(n.getBoundingClientRect().height)), icon: Math.round(pop.querySelector('.li :is(svg.i,.conversation-menu-icon)').getBoundingClientRect().width) };
