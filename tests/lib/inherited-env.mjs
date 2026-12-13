@@ -11,6 +11,9 @@
 
 import { isBootEnvName } from '../../core/boot-env.mjs';
 
+// 試験プロセス内のホストも startServer の子も、本番の停止の印を読まず通信失敗の経路を通す。
+export const TEST_BROWSER_HALT_URL = 'http://127.0.0.1:1/';
+
 /** Pleiad・agent-browser・Pleiad の制御の口・Antigravity の親会話（2 つ目以降のアカウントのファイル保存 env 含む）の変数は、この接頭辞で外す */
 export const SCRUBBED_PREFIXES = ['AGENT_HOST_', 'PLEIAD_', 'PLY_', 'AGENT_BROWSER_', 'AGY_CLI_', 'ANTIGRAVITY_'];
 
@@ -62,11 +65,12 @@ export function scrubInheritedEnv(env = process.env) {
  * ほかの PLEIAD_* / AGENT_HOST_* は残す（テストが process.env に入れてサーバーへ継がせるもの: PLEIAD_CODEX_BIN など）
  */
 export function serverBaseEnv(env = process.env) {
-  return Object.fromEntries(Object.entries(env).filter(([name]) => {
+  const base = Object.fromEntries(Object.entries(env).filter(([name]) => {
     if (isBootEnvName(name)) return false;
     const upper = String(name).toUpperCase();
     if (KEPT_PREFIXES.some((p) => upper.startsWith(p))) return true;
     if (SERVER_SCRUBBED_PREFIXES.some((p) => upper.startsWith(p))) return false;
     return true;
   }));
+  return { ...base, PLEIAD_BROWSER_HALT_URL: TEST_BROWSER_HALT_URL };
 }

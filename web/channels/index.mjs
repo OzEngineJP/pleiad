@@ -1,3 +1,4 @@
+import { creationWait } from '../workspace-hosts.mjs';
 import { createBotEnablement, createHostBotEnablements } from '../bot-enablement.mjs';
 import { mountChannelHistory } from '../conversation-presentation.mjs';
 import { t } from '../i18n.mjs';
@@ -39,6 +40,8 @@ import { holdWorkspaceSwitch } from '../workspace-switch-gate.mjs';
 //   スレッドの空間モデル（.deck・#chFeed・#chThread）・投稿・入力欄・bot のページ・ルーティンの編集は、各パッケージが #channelsBody の中に作る。
 import { createSideTabs } from './side-tabs.mjs';
 import { createFeed } from './feed.mjs';
+import { botCallEntry, createConversationCalls } from '../call/conversations.mjs';
+import { conversationCallUI } from '../generated/react.mjs';
 import { createChannelCall } from '../call/index.mjs';
 import { createCallPagesSync } from '../call/pages.mjs';
 import { createSidebar } from './sidebar.mjs';
@@ -134,10 +137,13 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   // W1 脇（タブはこの一覧の後で作るので、関数で渡す）
   const sidebar = createSidebar(host, () => tabs);
   parts.push(sidebar);
+  host.reloadSidebar = sidebar.reloadSoon;
 
-  // C2 チャンネルの通話（頭の電話・流れの先頭の行・脇の印と札。流れが host.channelCall を差し込むので、流れの前に作る）
-  host.channelCall = createChannelCall(host);
-  parts.push(host.channelCall);
+  if (host.callOptions) {
+    host.conversationCalls = createChannelCall(host, conversationCallUI, createConversationCalls, sidebar);
+    parts.push(host.conversationCalls);
+  }
+
 
   // C3 終わった通話をページに残す（スレッドの「開く」の行が host.callPages を読むので、スレッドの前に作る）
   host.callPages = createCallPagesSync(host);
@@ -223,7 +229,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       return;
     }
     const enablement = organization ? host.botEnablementOn(target) : host.botEnablement;
-    try { answer = await enablement.check(button, current); }
+    // 停止中の設定確認は作成の確定時まで延ばす。タブを開くだけでは起こさない。
+    try { answer = creationWait(host.plusHost?.status, target) === 'wait' ? 'deferred' : await enablement.check(button, current); }
     catch (error) { attempt.checking = false; unreadable(attempt, button, error); return; }
     try {
       if (!current()) return;
@@ -276,6 +283,15 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   document.getElementById('chOpenSidebar')?.addEventListener('click', () => host.openSidebar(), { signal });
 
   const api = {
+    botCall(at, sessionId, bot) {
+      const entry = botCallEntry(sidebar, host.conversationCalls, at, sessionId, bot);
+      // 組織のクラウドでは、今の画面で音声が使えるときだけ bot の通話ボタンを出す。
+      const status = host.plusHost?.status;
+      if (entry && status?.tenant?.kind === 'organization' && status.host?.kind === 'cloud' &&
+          !host.plusHost.chatVoiceSignal &&
+          (!at || at === 'local' || at === status.host.id)) return {};
+      return entry;
+    },
     completionScope: () => thread.completionScope?.() ?? feed.completionScope?.() ?? null,
     /** 右パネル（git・ブラウザー）が向く、見えている bot の会話。スレッドを開いていればその会話、DM なら DM の会話 */
     panelSession: () => (thread.state?.threadId ? thread.panelSession?.() : feed.panelSession?.()) ?? null,
@@ -520,6 +536,7 @@ export function mountClientChannels(ports) {
   const channelsUi = setupChannels({
     openTocSheet, createTocRowsPresentation, renderOutbox,
     botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, createBotPage, createDeleteConfirmation, createThreadComposer, initialTab: initialNativeRoute?.area,
+    conversationOnly: () => runtime.conversationOnly,
     localHost: () => ({ id: 'local', name: remoteHostDisplay(window.plyRemote, runtime.hostCaps?.hostName) }),
     remoteHosts: () => state.work?.remoteHosts ?? null,
     plusHost,
@@ -536,7 +553,7 @@ export function mountClientChannels(ports) {
     voice: voiceUi,
     ...channelActions,
     onOpenView: () => { if (narrowView.matches) setDrawer(false); },
-    state, filePreview, side, t,
+    state, filePreview, side, t, callOptions: ports.callOptions,
     whenOnline,              // 切れている間、つながり直すのを待つ（入力欄の添付の断片の送り手。web/attach-upload.mjs）
     // 添付の画像を大きく見る（会話と同じライトボックス）。ほかのホストの面の画像は、そのホストの口から読む（web/host-media.mjs）
     openImage: (src, caption, path, origin) => ports.openLightbox(src, caption, path, origin, { hostId: channelsUi.mediaHost() }),

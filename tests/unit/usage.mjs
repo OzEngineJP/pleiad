@@ -9,7 +9,8 @@ import { normalizeSdkMessage } from '../../core/backends/claude-normalize.mjs';
 import { quotaText, heldTexts } from '../../web/usage.mjs';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
-import { readClient } from '../lib/cut-source.mjs';
+import { app } from '../../web/client-app.mjs';
+import { wireSession } from '../../web/client-wire/session.mjs';
 export const name = 'usage';
 export const title = '使用枠・残量・欠損・重複通知・記録の永続化';
 export default async function(t) {
@@ -28,12 +29,36 @@ export default async function(t) {
 
 async function japaneseCases(t) {
   // 画面の起動: 入力欄の controls は作る時点で get() を呼び（承認モードのチップの when）、get() は usageSource を読む。
-  // usageSource をそれより後で作ると、起動で ReferenceError になり画面が会話の一覧を出さずに止まる（0.27.0〜0.28.1）
-  const clientSource = readClient();
-  const sourceAt = clientSource.indexOf('app.usageSource = app.sessionStore.usage;');
-  const controlsAt = clientSource.indexOf('app.mainControls.mountControls(');   // 入力欄の controls は web/composer/main-controls.mjs の mountControls で作る
-  assert.ok(sourceAt >= 0 && controlsAt >= 0 && sourceAt < controlsAt, 'usageSource は入力欄の controls より前に作る');
-  t.ok('usageSource を入力欄の controls より前に作る', true);
+  // usageSource をそれより後で作ると、起動で ReferenceError になり画面が会話の一覧を出さずに止まる（0.27.0〜0.28.1）。
+  // 実際の wireSession を、controls を作る所で止まる画面の部品つきで呼び、その時点に usageSource があることを確かめる
+  {
+    const stop = new Error('controls wired');
+    const noop = () => {};
+    const usage = { get: () => null };
+    let usageAtMount;
+    const previous = Object.getOwnPropertyDescriptors(app);
+    Object.assign(app, {
+      sessionStore: { usage, listFolders: async () => [], connections: { claude: {}, accounts: {} } },
+      state: { backends: [], sessions: [], waitingCards: new Map(), stopping: new Set(), runningIds: new Set(), attached: [] },
+      hostTransport: { request: async () => ({}), generation: 0 },
+      composerWait: { release: noop, hold: noop },
+      $: () => ({ textContent: '', hidden: true, open: false, close: noop, classList: { add: noop, remove: noop, toggle: noop }, append: noop, replaceChildren: noop, querySelector: () => null, setAttribute: noop, addEventListener: noop }),
+      labelOf: x => x, worktreeNextText: () => null, capsOf: () => ({}), conversationRequests: {},
+      syncTopbar: async () => {}, syncWorkResume: noop, applySessionListDelta: noop, shellComposer: { sync: noop }, paintWorktreeLines: noop, scheduleSessionPaint: noop,
+      openSettings: noop, forgetVocab: noop, onboarding: { open: noop }, historyBodies: {}, messageRow: noop, syncHistory: noop, composerError: noop,
+      resendFrom: noop, rewindSend: noop, messageAttachments: {}, thread: null, wrap: x => x, relayoutBranches: noop, append: noop,
+      requestHost: async () => ({}), effortsLoader: {}, sys: noop, repaintSendFailures: noop,
+      chatAttachments: { initFolderUpload: () => ({ folderUpload: {} }) },
+      mainControls: { mountControls() { usageAtMount = app.usageSource; throw stop; } },
+    });
+    try { wireSession(); }
+    catch (error) { if (error !== stop) throw error; }
+    finally {
+      for (const key of Object.keys(app)) if (!Object.hasOwn(previous, key)) delete app[key];
+      Object.defineProperties(app, previous);
+    }
+    t.ok('使用量の取得元を入力欄の初期化前に用意する', usageAtMount === usage);
+  }
   assert.equal(usageWindow('5h', null, null, 300).remainingPercent, null);
   assert.equal(usageWindow('5h', 0, null, 300).remainingPercent, 100);
   assert.equal(usageWindow('5h', 110, null, 300).remainingPercent, 0);
@@ -225,5 +250,23 @@ async function japaneseCases(t) {
     assert.equal(result.local.fiveHour.outputTokens.value, 5);
     assert.equal(result.local.fiveHour.costUsd.value, null);
     t.ok('再起動・期間境界・エージェント別集計とWebSocket経路を検証', true);
+
+    const { sessionId } = await client.cmd('newSession', { backend: 'codex', cwd: dir });
+    const { sessionId: chatOnly } = await client.cmd('newSession', { backend: 'codex', cwd: dir });
+    client.close();
+    await server.stop();
+    const dataDir = path.join(dir, 'server');
+    const usage = createUsageStore(dataDir);
+    try {
+      const turn = { sessionId, backend: 'pleiad-agent', inputTokens: 10, costUsd: null };
+      await usage.record({ ...turn, id: 'chatgpt' });
+      await usage.record({ ...turn, id: 'plus', costUsd: 0.03 });
+      await usage.record({ ...turn, sessionId: chatOnly, id: 'chat-only' });
+    } finally { await usage.close(); }
+    server = await startServer({ dataDir });
+    client = await open(server);
+    const cost = async sessionId => (await client.cmd('loadSession', { sessionId, conversationCost: true })).costUsd;
+    assert.equal(await cost(chatOnly), 0);
+    t.ok('費用のないターンが混ざっても Pleiad Agent の既知の費用だけを合計する', await cost(sessionId) === 0.03);
   } finally { client?.close(); await server?.stop(); for (const s of stores) await s.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }

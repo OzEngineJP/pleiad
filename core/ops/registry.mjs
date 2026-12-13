@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { agentT, i18n, agentLocaleOf, FALLBACK } from '../i18n.mjs';
 import { RISKS, decide, maxRisk } from './policy.mjs';
 
-const ID_RX = /^[a-z][a-zA-Z0-9]*\.[a-z][a-zA-Z0-9]*$/;
+const ID_RX = /^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*){1,2}$/;
 const KEY_RX = /^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)*$/;
 const APPROVAL_WORDS_RX = /^[a-z][a-zA-Z]*$/;
 
@@ -39,7 +39,7 @@ const fail = (what, why) => { throw new Error(`ops: ${what}: ${why}`); };
  */
 export function defineOp(def) {
   const id = def?.id;
-  if (typeof id !== 'string' || !ID_RX.test(id)) fail(String(id), 'id must be <area>.<verb> (lowercase letters and digits)');
+  if (typeof id !== 'string' || !ID_RX.test(id)) fail(String(id), 'id must be <area>.<verb> or <area>.<sub>.<verb> (each part starts with a lowercase letter followed by letters or digits)');
   if (def.summary !== `agent:ops.${id}.summary`) fail(id, `summary must be agent:ops.${id}.summary`);
   if (!RISKS.includes(def.risk)) fail(id, `risk must be one of ${RISKS.join(' / ')}`);
   if (!isZodObject(def.input)) fail(id, 'input must be z.object(…) (z.object({}) for no arguments)');
@@ -320,6 +320,8 @@ export function createRegistry({ ops = [], settings = [] } = {}) {
 
     if (op.hostScreenOnly && !(principal.by === 'human' && principal.local === true)) return failure('HOST_SCREEN_ONLY');
 
+    // 旧画面の要求は、新しい必須項目の検証より先に更新を案内する。
+    if (id.startsWith('call.') && op.input.shape.version && args?.version !== 2) return failure('CALL_UPDATE_REQUIRED');
     const parsed = op.input.safeParse(args ?? {});
     if (!parsed.success) {
       const issues = issuesOf(parsed.error);

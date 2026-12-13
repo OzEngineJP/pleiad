@@ -3,6 +3,7 @@
 // ポートは 0 を渡して OS に空きを選ばせる。だから 7420 が塞がっていても、
 // 普段使いのサーバが動いたままでも衝突しない。実際のポートは起動メッセージから読む。
 // sidecar（AGENT_HOST_DATA）も使い捨ての場所へ逃がし、普段の ~/.agent-host を汚さない。
+import './source-read-guard.cjs';
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -117,6 +118,7 @@ export async function startServer({ env = {}, dataDir, timeoutMs = 90_000, entry
       // ノートテイカーの話者を分けるモデル（core/voice/voiceprint.mjs）を取りに行かない（約 28 MB）
       PLEIAD_VOICE_MODEL: "off",
       // 聞き取りのモデル（core/voice/stt-local.mjs。約 460 MB）を取らず、決まった文字を返す偽の子で読む
+      PLEIAD_TTS_RUNNER: path.join(ROOT, "tests", "lib", "fake-tts-runner.mjs"),
       PLEIAD_STT_RUNNER: path.join(ROOT, "tests", "lib", "fake-stt-runner.mjs"),
       // worktree（git worktree）は作らない。cwd がこのリポジトリのテストが <リポジトリ>.pleiad に作業場所を残すため。
       // 確かめるテスト（server-worktree）は一時のリポジトリを cwd にして "on" を渡す

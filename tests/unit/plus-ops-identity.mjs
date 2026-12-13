@@ -1,7 +1,7 @@
 // Plus のアカウントを名指しする欄（uid・email）を、agent（CLI の pleiad plus status・pleiad_control・pleiad mcp）に出さない。
 // サーバーを立てずに、偽の依存を渡した invoke で確かめる。
 //   - plus.status: 状態の上の段の uid（core/plus/session.mjs の statusShape）と account の uid・email
-//   - voice.status・delegation.routing: 混ぜて返す Plus の行（plus.email）
+//   - delegation.routing: 混ぜて返す Plus の行（plus.email）
 //   - 画面（人）には今のまま返す
 import { registry } from '../../core/ops/index.mjs';
 
@@ -28,7 +28,6 @@ export default async function (t) {
         accountReadAt: 1, uid: UID, reachable: true, error: null, urls: { account: null, profile: null }, host: null, checkedAt: 'x',
       }),
     },
-    voice: { status: async () => ({ hasKey: false, keyRef: null, via: 'plus', plus: plusRow(), storage: null, today: { callSeconds: 0, ttsChars: 0 }, active: 0 }) },
     prefs: async () => ({}),
     delegation: {
       routing: async () => ({ settings: { enabled: true }, warnings: [], candidates: [],
@@ -48,9 +47,6 @@ export default async function (t) {
   const viaUi = await run(human, 'plus.status');
   t.ok('plus.status（画面）: 今のまま返す', viaUi.ok && viaUi.result.uid === UID && viaUi.result.account.email === EMAIL);
 
-  const voice = await run(cli, 'voice.status');
-  t.ok('voice.status: agent には Plus の行のメールを出さない', voice.ok && !leaks(voice.result) && voice.result.plus.email === '••••' && voice.result.plus.signedIn === true);
-  t.ok('voice.status（画面）: 今のまま返す', (await run(human, 'voice.status')).result.plus.email === EMAIL);
 
   const routing = await run(mcp, 'delegation.routing');
   t.ok('delegation.routing: agent には key の Plus の行のメールを出さない',

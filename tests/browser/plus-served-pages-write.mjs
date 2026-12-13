@@ -5,6 +5,7 @@
 // 動かす条件: PLEIAD_APP_WORKSPACE_E2E=1・PLEIAD_APP_WEB_DIR（PLEIAD_WEB_OUTPUT=<dir> npm run build:web の出力）・
 // PLEIAD_PLUS_ROOT（Plus のワークツリー）。足りなければ何もせず終わる。
 // PLEIAD_TEST_PLUS_SERVED_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID as id } from 'node:crypto';

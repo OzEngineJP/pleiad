@@ -4,6 +4,7 @@
 //   - createHostConnections: 止まったクラウドの口は、読み取りだけ stopped-read が答え、ほかの口は今までどおり止める
 //   - createHostRouter: 止まったクラウドへの listSessions・loadSession・invoke(channels.*) は起こさず、送る（sendMessage）だけ起こす
 //   - resolveConversation 用の口の状態: 止まったクラウドの会話も開ける（「止まっています」の案内へ行かない）
+import { mock } from 'node:test';
 import { createStoppedCloudAccess, stoppedCloudPath } from '../../web/stopped-cloud-read.mjs';
 import { createHostConnections } from '../../web/host-connection.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
@@ -26,6 +27,22 @@ function scripted(replies) {
 }
 
 export default async function (t) {
+  {
+    let signal;
+    const access = createStoppedCloudAccess({ read: (host, kind, params, abort) => {
+      signal = abort;
+      return new Promise(() => {});
+    } });
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const pending = access.command('host', 'loadSession', { sessionId: 's' }, { timeoutMs: 30_000 });
+      mock.timers.tick(229_999);
+      t.ok('復元の待ち時間を含めて上限の直前まで待つ', signal && !signal.aborted);
+      mock.timers.tick(1);
+      const error = await pending.catch(e => e);
+      t.ok('停止中の履歴の通信が返らなくても230秒で打ち切る', signal.aborted && error.noReply === true);
+    } finally { mock.timers.reset(); }
+  }
   // ---- 窓口のパス
   {
     t.ok('自分のホストの窓口', stoppedCloudPath({ tenantId: 'T', kind: 'lists', params: { limit: 50 } }) === '/cloud-host/T/stopped/lists?limit=50');
@@ -131,7 +148,9 @@ export default async function (t) {
   }
 
   // ---- 口: 止まったクラウドの読み取りだけ stopped-read が答える
-  const stoppedRows = scripted([{ state: 'ready', sessions: [{ id: 's1' }], channels: [{ id: 'c1' }] }]);
+  const stoppedRows = scripted([({ kind }) => kind === 'chat'
+    ? { state: 'ready', messages: [{ text: 'saved message' }], total: 1 }
+    : { state: 'ready', sessions: [{ id: 's1' }], channels: [{ id: 'c1' }] }]);
   const rawSent = [];
   const peer = {
     state: 'cloud-stopped', ready: null, generation: 1,
@@ -173,8 +192,8 @@ export default async function (t) {
     const router = createHostRouter({ localRequestHost: async () => ({ local: true }), hostConnections: hosts, wakeReadyLimitMs: 50 });
     const listed = await router.requestHost('listSessions', { hostId: 'cloud-1' });
     t.ok('listSessions は起こさずに stopped-read から返る', listed[0].id === 's1' && woke === 0);
-    const loaded = await router.requestHost('loadSession', { hostId: 'cloud-1', sessionId: 's1' }).catch((error) => error);
-    t.ok('loadSession も起こさない', woke === 0 && Array.isArray(loaded?.messages ?? []));
+    const loaded = await router.requestHost('loadSession', { hostId: 'cloud-1', sessionId: 's1' });
+    t.ok('loadSession も起こさない', woke === 0 && loaded.messages[0]?.text === 'saved message');
     const read = await router.requestHost('invoke', { hostId: 'cloud-1', op: 'channels.list', args: {} });
     t.ok('invoke(channels.list) も起こさない', woke === 0 && read.channels[0].id === 'c1');
     hosts.closeAll();

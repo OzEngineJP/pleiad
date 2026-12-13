@@ -80,7 +80,9 @@ export function matchesSearch(row, terms) {
 const clip = (s, n) => [...String(s ?? '').replace(/\s+/g, ' ').trim()].slice(0, n).join('');
 // recipientUid・answeredBy は人ごとの形（第 2 段 A3）。行の data の JSON に置くので、前の版は知らないキーとして読み飛ばす
 // askedIn・answeredIn・placeKind は入力欄の上の「あなた待ち」の形（waitInfo）
-const DATA_KEYS = ['uuid', 'threadId', 'postId', 'actor', 'ask', 'title', 'channelName', 'home', 'threadTitle', 'outcome', 'count', 'settings', 'todo', 'todoScope', 'todoTitle', 'recipientUid', 'answeredBy',
+const MISSED_KEYS = ['event', 'ringId', 'callId', 'room', 'from', 'anchorId', 'recipientUid'];
+const DATA_KEYS = ['uuid', 'threadId', 'postId', 'actor', 'ask', 'title', 'channelName', 'home', 'threadTitle', 'outcome', 'count', 'settings', 'todo', 'todoScope', 'todoTitle', 'answeredBy',
+  ...MISSED_KEYS,
   'askedIn', 'answeredIn', 'placeKind'];
 /** 待ちの場所の種類（placeKind）。会話・bot の DM・チャンネルのスレッド・チャンネルの投稿一覧・設定の面 */
 export const WAIT_PLACE_KINDS = Object.freeze(['chat', 'dm', 'thread', 'channel', 'settings']);
@@ -130,6 +132,8 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
 
   const publicRow = (r) => ({
     id: r.id, seq: r.seq, kind: r.kind, at: r.at, unread: r.readAt == null,
+    ...(r.kind === 'call' && r.data.event === 'missed'
+      ? Object.fromEntries(MISSED_KEYS.filter(key => key in r.data).map(key => [key, r.data[key]])) : {}),
     ...(r.resolvedAt != null ? { resolvedAt: r.resolvedAt } : {}),
     ...(r.data.outcome ? { outcome: r.data.outcome } : {}),
     target: {

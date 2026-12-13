@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom';
 import { createDevinMapper } from '../../core/backends/devin-normalize.mjs';
 import { createGrokMapper } from '../../core/backends/grok-normalize.mjs';
 import { finalReply } from '../../core/agent-tasks.mjs';
-import { readLiveTurn } from '../lib/cut-source.mjs';
+import { createLiveTurn } from '../../web/live-turn.mjs';
 
 export const name = 'acp-bubble-split';
 export const title = 'Grok・Devin の返答は「文・道具・文」の行に分かれ、流れている最中と再読込で同じ並びになる';
@@ -22,6 +22,21 @@ const mappers = [
   ['Grok', (sid, emit) => createGrokMapper(sid, emit)],
   ['Grok（名前空間つき）', (sid, emit) => createGrokMapper(sid, emit, { messageNamespace: 'ns' })],
 ];
+
+/** 進行中の発言を実際に作らせ、直前の行から cont（続き）が決まるかを見る */
+function continuationProbe(thread) {
+  const continuations = [];
+  const live = createLiveTurn({
+    thread, log: thread,
+    isRunning: () => true, stopping: () => false, behind: () => null, backgroundCounts: () => ({ live: 0 }),
+    turnStart: () => null,
+    aiMsg: (opts) => { continuations.push(Boolean(opts.cont)); const node = thread.ownerDocument.createElement('div'); node.className = 'm ai'; return node; },
+    placeRow: (node) => { const wrap = thread.ownerDocument.createElement('div'); wrap.className = 'mw'; wrap.dataset.live = '1'; wrap.append(node); thread.append(wrap); },
+    atBottom: () => false, followBottom: () => {}, relayout: () => {}, onActivity: () => {}, stopComputer: () => {},
+    replaying: () => false, painting: () => false, nextSeq: () => continuations.length,
+  });
+  return { live, continuations };
+}
 
 export default function (t) {
   for (const [label, create] of mappers) {
@@ -94,22 +109,32 @@ export default function (t) {
   }
 
   // ---- 流れている最中の画面: 直前の発言が AI なら見出しを繰り返さない。末尾の「書いている」の行は発言ではないので飛ばす
-  const src = readLiveTurn();
-  const from = src.indexOf('const lastIsAi = () => {');
-  assert.ok(from >= 0);
-  const body = src.slice(from, src.indexOf('\n  };', from) + 5);
-  const lastIsAiOf = thread => new Function('thread', `${body}\nreturn lastIsAi();`)(thread);
-  const { document } = new JSDOM('<div id="thread"></div>').window;
-  const thread = document.getElementById('thread');
-  const row = (cls, wrap = '') => { const mw = document.createElement('div'); mw.className = `mw ${wrap}`.trim(); const m = document.createElement('div'); m.className = `m ${cls}`; mw.append(m); thread.append(mw); return mw; };
-  row('user');
-  t.ok('直前が人の発言なら続きではない', lastIsAiOf(thread) === false);
-  row('ai');
-  t.ok('直前が AI の発言なら続き（見出しを繰り返さない）', lastIsAiOf(thread) === true);
-  row('activity', 'activity');
-  t.ok('末尾が「書いている」の行でも、その前の AI の発言を続きとして扱う（2 つ目以降の発言に見出しを付け直さない）', lastIsAiOf(thread) === true);
-  thread.replaceChildren(); row('user'); row('activity', 'activity');
-  t.ok('「書いている」の行の前が人の発言なら続きではない', lastIsAiOf(thread) === false);
-  thread.replaceChildren(); row('activity', 'activity');
-  t.ok('「書いている」の行だけなら続きではない', lastIsAiOf(thread) === false);
+  const dom = new JSDOM('<div id="thread"></div>');
+  const { document } = dom.window;
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', { value: document, configurable: true, writable: true });
+  try {
+    const thread = document.getElementById('thread');
+    const probe = continuationProbe(thread);
+    const row = (cls, wrap = '') => {
+      const mw = document.createElement('div'); mw.className = `mw ${wrap}`.trim();
+      const m = document.createElement('div'); m.className = `m ${cls}`;
+      mw.append(m); thread.append(mw); return mw;
+    };
+    const fresh = () => { for (const node of thread.querySelectorAll('[data-live]')) node.remove(); probe.live.turnEl = null; probe.live.ensureTurnEl(); return probe.continuations.at(-1); };
+    row('user');
+    t.ok('直前が人の発言なら続きではない', fresh() === false);
+    row('ai');
+    t.ok('直前が AI の発言なら続き（見出しを繰り返さない）', fresh() === true);
+    row('activity', 'activity');
+    t.ok('末尾が「書いている」の行でも、その前の AI の発言を続きとして扱う（2 つ目以降の発言に見出しを付け直さない）', fresh() === true);
+    thread.replaceChildren(); row('user'); row('activity', 'activity');
+    t.ok('「書いている」の行の前が人の発言なら続きではない', fresh() === false);
+    thread.replaceChildren(); row('activity', 'activity');
+    t.ok('「書いている」の行だけなら続きではない', fresh() === false);
+  } finally {
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+    else delete globalThis.document;
+    dom.window.close();
+  }
 }

@@ -14,12 +14,13 @@
 //    PLEIAD_SERVER_LOG でテストのサーバーの出力がインストール版の server.log へ流れて起動の合図が見えなくなる。
 //    CI（これらが無い）と同じ条件にそろえる。テストが自分で渡す値（子プロセスの env へ明示するもの）は、ここより後なので影響を受けない。
 //    tests/run.mjs の子プロセス worker も、最初にこのファイルを読むので同じ。
+import './source-read-guard.cjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { dataDir, dataDirFromEnv, publishDataDir } from '../../core/paths.cjs';
 import { assertNotGuarded } from '../../core/test-guard.mjs';
-import { scrubInheritedEnv } from './inherited-env.mjs';
+import { scrubInheritedEnv, TEST_BROWSER_HALT_URL } from './inherited-env.mjs';
 
 /** 重い処理の鍵（scripts/heavy-lock.mjs）の環境変数。下の scrub が PLEIAD_ で始まる変数を外すので、その前に控える（値は tests/lib/heavy-lock-gate.mjs が使う） */
 export const inheritedLockEnv = Object.freeze({
@@ -30,6 +31,7 @@ export const inheritedLockEnv = Object.freeze({
 
 /** 実際に外したもの（名前だけ。値は持たない） */
 export const scrubbedEnv = scrubInheritedEnv(process.env);
+process.env.PLEIAD_BROWSER_HALT_URL = TEST_BROWSER_HALT_URL;
 
 const guarded = new Set(String(process.env.PLEIAD_TEST_GUARD_HOME ?? '').split(path.delimiter).map(s => s.trim()).filter(Boolean));
 guarded.add(dataDir({ env: {} }));

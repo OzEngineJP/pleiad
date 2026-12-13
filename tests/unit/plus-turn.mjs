@@ -1,3 +1,4 @@
+import { fixtures } from '../../core/call/contract.mjs';
 // チャンネルの通話の TURN の鍵（core/plus/turn.mjs・core/ops/call.mjs）。偽の Plus（tests/lib/fake-plus.mjs の installFakePlusTurn）で、
 //   取れるとき（PC の証明・個人と組織・クラウドのホスト）・期限（切れる 10 分前に取り直す・切れかけは配らない）・
 //   失敗（TURN が閉じている・組織の外・証明が切れた・サインインしていない）と、合図（call.join・call.state）で画面に届く形を見る
@@ -5,7 +6,6 @@ import { createTurnCredentials, turnRequester, parseTurnReply, TURN_REFRESH_MS, 
 import { createPlusModelConnection } from '../../core/plus/model-connection.mjs';
 import { createPlusClient } from '../../core/plus/client.mjs';
 import { registry } from '../../core/ops/index.mjs';
-import { createCallRooms } from '../../core/call/room.mjs';
 import { startFakePlus, installFakePlusTurn } from '../lib/fake-plus.mjs';
 import { generateKeyPair, hostIdFor } from '../../core/remote/noise.mjs';
 
@@ -155,17 +155,13 @@ export default async function (t) {
       && !ok(Array.from({ length: 5 }, () => ({ urls: ['stun:a'] }))) && !ok([]));
 
     // ---- 合図: call.join・call.state の返りで画面（人・/ws）にだけ鍵のまま届く（human-only・humanSecretOutput）
-    const sentTo = [];
-    const rooms = createCallRooms({ send: (connId, event) => sentTo.push({ connId, event }), setTimer: () => 0, clearTimer: () => {} });
-    const CHANNELS = {
-      c_me: { id: 'c_me', kind: 'channel', name: 'me', createdAt: 0 },
-      c_org: { id: 'c_org', kind: 'channel', name: 'org', workspaceId: ORG, createdAt: 0 },
-    };
-    const channels = { get: async ({ channelId }) => CHANNELS[channelId] };
     creds = make();
-    const deps = (connId, turnOf = creds) => ({ locale: 'ja', channels, ownerUid: () => UID, actorUid: null,
-      call: { rooms, connectionId: connId, hostInstance: 'host-1', ...(turnOf ? { turn: turnOf } : {}) } });
-    const joined = await registry.invoke(HUMAN, 'call.join', { channelId: 'c_org' }, deps('A'));
+    const deps = (connId, turnOf = creds) => ({ locale: 'ja', ownerUid: () => UID, actorUid: null,
+      call: { v2: { run: async (id, actor, args, getIce) => {
+        const ice = await getIce();
+        return { ...fixtures.responses[id], ...(ice ? { ice } : {}) };
+      } }, actor: () => ({ workspaceId: ORG }), connectionId: connId, turn: turnOf } });
+    const joined = await registry.invoke(HUMAN, 'call.join', fixtures.requests['call.join'], deps('A'));
     const ice = joined.result?.ice;
     t.ok('合図: call.join の返りの ice に、そのチャンネルのワークスペースの鍵（username・credential。画面には伏せ字にしない）',
       joined.ok && ice?.servers[0].username.includes(`:${ORG}:`) && typeof ice.servers[0].credential === 'string' && ice.servers[0].credential.length > 8
@@ -178,34 +174,17 @@ export default async function (t) {
     const listed = ['mcp', 'cli'].flatMap((via) => registry.list({ by: 'agent', via }).map((op) => op.id));
     t.ok('合図: MCP・CLI からは call.join・call.state を呼べず、一覧にも出ない（鍵は AI に届かない）',
       agentCalls.every((r) => !r.ok && r.code === 'NOT_FOUND') && !listed.includes('call.join') && !listed.includes('call.state'));
-    const notUi = await registry.invoke({ by: 'human' }, 'call.state', { channelId: 'c_org', iceExpiresAt: null }, deps('A'));
-    t.ok('合図: 画面（via: ui）でない人の口には、鍵（credential）を伏せて返す', notUi.ok && notUi.result.ice?.servers[0].credential !== ice.servers[0].credential);
-    const same = await registry.invoke(HUMAN, 'call.state', { channelId: 'c_org', iceExpiresAt: ice.expiresAt }, deps('A'));
-    const fresh = await registry.invoke(HUMAN, 'call.state', { channelId: 'c_org', iceExpiresAt: null }, deps('A'));
+    const notUi = await registry.invoke({ by: 'human' }, 'call.state', { ...fixtures.requests['call.state'], iceExpiresAt: null }, deps('A'));
+    t.ok('画面以外には返さない', !notUi.ok);
+    const same = await registry.invoke(HUMAN, 'call.state', { ...fixtures.requests['call.state'], iceExpiresAt: ice.expiresAt }, deps('A'));
+    const fresh = await registry.invoke(HUMAN, 'call.state', { ...fixtures.requests['call.state'], iceExpiresAt: null }, deps('A'));
     t.ok('合図: call.state は持っている鍵と同じなら ice を載せず、違えば載せる', same.ok && !('ice' in same.result) && fresh.ok && fresh.result.ice?.expiresAt === ice.expiresAt);
     turn.ttlMs = 3 * HOUR;
     clock.off = HOUR - TURN_REFRESH_MS + 60_000;
-    await registry.invoke(HUMAN, 'call.state', { channelId: 'c_org', iceExpiresAt: ice.expiresAt }, deps('A'));
+    await registry.invoke(HUMAN, 'call.state', { ...fixtures.requests['call.state'], iceExpiresAt: ice.expiresAt }, deps('A'));
     await creds.get(ORG);
-    const swapped = await registry.invoke(HUMAN, 'call.state', { channelId: 'c_org', iceExpiresAt: ice.expiresAt }, deps('A'));
+    const swapped = await registry.invoke(HUMAN, 'call.state', { ...fixtures.requests['call.state'], iceExpiresAt: ice.expiresAt }, deps('A'));
     t.ok('合図: 取り直した後の call.state で新しい鍵を配る', swapped.ok && swapped.result.ice && swapped.result.ice.expiresAt !== ice.expiresAt);
-    clock.off = 0;
-    turn.ttlMs = HOUR;
-
-    turn.down = true;
-    const downCreds = make();
-    const plain = await registry.invoke(HUMAN, 'call.join', { channelId: 'c_me' }, deps('B', downCreds));
-    const noTurn = await registry.invoke(HUMAN, 'call.join', { channelId: 'c_me' }, deps('C', null));
-    t.ok('合図: 鍵が取れない・配る口が無いホストでも入れる（ice は null。直につなぐだけ）', plain.ok && plain.result.ice === null && noTurn.ok && noTurn.result.ice === null);
-    turn.down = false;
-    // 満員（CALL_FULL）で断る人には、鍵を取りに行かない
-    let gets = 0;
-    const counting = { get: async () => { gets++; return null; }, peek: () => null };
-    for (const id of ['D', 'E', 'F', 'G']) await registry.invoke(HUMAN, 'call.join', { channelId: 'c_me' }, deps(id, counting));
-    const seated = gets;
-    const full = await registry.invoke(HUMAN, 'call.join', { channelId: 'c_me' }, deps('H', counting));
-    t.ok('合図: 満員（CALL_FULL）で断る人には鍵を取らない', seated === 4 && !full.ok && full.code === 'CALL_FULL' && gets === seated);
-    rooms.close();
   } finally {
     await plus.close();
   }

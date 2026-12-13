@@ -59,7 +59,7 @@ export function describeNotification(n, t, titleOf = () => '') {
     line = name ? t('inbox.line.failed.named', { name }) : title ? t('inbox.line.failed.titled', { title }) : t('inbox.line.failed.plain');
   } else if (n.kind === 'call') {
     // チャンネルの通話が始まった（C6）。押すとそのチャンネルを開く（頭の電話から入れる）
-    line = t('inbox.line.call');
+    line = n.event === 'missed' ? t('channels:call.history.missed', { name: n.from?.name ?? '' }) : t('inbox.line.call');
   } else if (n.kind === 'done') {
     if (n.target?.channelId && n.target.channelId !== 'home') line = t('notify.completed');
     else line = title ? t('inbox.line.done.titled', { title }) : t('inbox.line.done.plain');
@@ -87,6 +87,9 @@ export function describeNotification(n, t, titleOf = () => '') {
  */
 export function notificationTarget(n) {
   const target = n?.target ?? {};
+  if (n?.kind === 'call' && n.event === 'missed' && n.room?.kind === 'channel' && target.postId) {
+    return { ...target, threadId: target.postId };
+  }
   if ((n?.kind === 'done' || n?.kind === 'failed') && target.channelId && target.channelId !== 'home') {
     const { sessionId, uuid, ...place } = target;
     return place;

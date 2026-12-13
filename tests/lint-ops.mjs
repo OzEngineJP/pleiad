@@ -22,6 +22,7 @@
    4. human-only は 5 つに限る。基準の human-only・操作の risk: human-only（検査用の probe.* を除く）・設定の risk: human-only は、
       core/ops/policy.mjs の HUMAN_ONLY にあるもの（操作は legacyCommand か、WS のコマンドを持たない操作の id）だけ。逆に HUMAN_ONLY にあるものは human-only のまま（todo や write にしない）。
    5. 自己診断（npm test でも回す）。 */
+import './lib/source-read-guard.cjs';
 import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';

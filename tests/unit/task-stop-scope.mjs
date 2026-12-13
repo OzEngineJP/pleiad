@@ -1,7 +1,7 @@
 // 会話を止めたとき取り消しで止まる委譲タスクの範囲（core/task-stop-scope.mjs）。
 // スレッドの［止める］の確かめ（dispatch.stopTargets の hasLiveChildren）は、取り消し（agentTasks.cancelOwner）が止めるものと同じ範囲を数える。
 // ほかのホストに任せた子は会話の id が無い行（sessionId なし）で、手元の子の会話だけを数えていると「止めるものが無い」と誤り、中断が何も止めずに閉じていた。
-import { readFileSync } from 'node:fs';
+import { withServer } from '../lib/server-harness/server.mjs';
 import { LIVE_TASK, hasLiveChildren, stoppedDescendants, taskRowsUnder } from '../../core/task-stop-scope.mjs';
 
 export const name = 'task-stop-scope';
@@ -48,8 +48,12 @@ export default async function (t) {
   const dup = [row('t-1', 's-owner', 's-kid', 'running'), row('t-2', 's-owner', 's-kid', 'completed')];
   t.ok('同じ子の会話の行が重なっても、子の会話は 1 つ', stoppedDescendants(listOf(dup), 's-owner').size === 1);
 
-  // 配線: スレッドの［止める］の確かめへ渡す hasLiveChildren は、手元の子の会話の数（stoppedDescendants のサイズ）ではなくこの範囲で数える
-  const server = readFileSync(new URL('../../core/server.mjs', import.meta.url), 'utf8');
-  t.ok('server の hasLiveChildren は、ほかのホストの子も数える範囲（hasLiveChildrenOf）で数える', /hasLiveChildren:\s*\(sessionId\)\s*=>\s*hasLiveChildrenOf\(/.test(server));
-  t.ok('手元の子の会話の数だけで数えない（ほかのホストの子だけが残ると 0 になり、中断が何も止めずに閉じた）', !/hasLiveChildren:[^\n]*stoppedDescendants\(sessionId\)\.size/.test(server));
+  await withServer(async (client, run) => {
+    const { sessionId } = await client.cmd('newSession', { backend: 'fake', cwd: process.cwd() });
+    await client.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
+    const { channelId, threadId, taskId } = await run('remoteChild', sessionId);
+    await client.cmd('invoke', { op: 'channels.stopThread', args: { channelId, threadId, turns: {} } });
+    const stopped = await run('stopped');
+    t.ok('スレッドの確認から別ホストにだけ残る子へ中断が届く', stopped.length === 1 && stopped[0] === taskId);
+  });
 }

@@ -1,3 +1,4 @@
+require('../lib/source-read-guard.cjs');
 // Isolated component browser test. Run through browser-unify-tabs with
 // B1_BROWSER_TEST=1; no installed profile or user data is used.
 const http = require('node:http');

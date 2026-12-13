@@ -1,6 +1,6 @@
 // テストランナー（tests/run.mjs・tests/lib/runner*.mjs・run-worker.mjs）の契約:
 //   - 引数: --jobs / --shard / --timings の値は suite 名にならない。不正な引数・重複・範囲外は何も走らせずに 2 で終わる
-//   - 登録: 重複（ファイル・名前）・読めない名前・ファイルが無い・tests/unit にあるのに登録していないものは、走る前に落ちる。実際の export const name との不一致も落ちる
+//   - 登録: 重複（ファイル・名前）・読めない名前・ファイルが無いは、走る前に落ちる。実際の export const name との不一致も落ちる
 //   - 分割: --shard は決定的で、全 suite がちょうど 1 つの shard に入る（重みの無い新しい suite も）。重い suite が 1 つの shard に偏らない
 //   - 実行: --jobs 1（同じプロセス）と --jobs 2（子プロセス）で、同じ suite が同じ結果になる。失敗の詳細・skip・例外・判定数が残る
 //   - 異常系: worker が途中で死ぬ・例外・読み込めない・名前の不一致は、他の suite を巻き込まず、その suite を失敗にして全体の終了コードを 1 にする
@@ -88,7 +88,7 @@ export default async function (t) {
       put("noname.mjs", "export default async () => {};\n");
       put("dash.mjs", 'export const name = "-x";\n');
       put("unlisted.mjs", 'export const name = "unlisted";\n');
-      const probs = (files, o = {}) => loadRegistry({ baseDir: base, files, ...o }).problems;
+      const probs = (files) => loadRegistry({ baseDir: base, files }).problems;
       t.ok("正しい登録は問題なし・登録の順を保つ", probs(["./unit/a.mjs", "./unit/b.mjs"]).length === 0 && same(loadRegistry({ baseDir: base, files: ["./unit/b.mjs", "./unit/a.mjs"] }).entries.map((e) => e.name), ["beta", "alpha"]));
       t.ok("同じファイルを 2 回登録するとエラー", probs(["./unit/a.mjs", "./unit/a.mjs"]).some((p) => p.includes("2 回登録")));
       t.ok("名前の重複（別のファイルで同じ name）はエラー", probs(["./unit/a.mjs", "./unit/dup.mjs"]).some((p) => p.includes("名前が重複")));
@@ -97,8 +97,10 @@ export default async function (t) {
       t.ok("ファイルが無ければエラー", probs(["./unit/none.mjs"]).some((p) => p.includes("読めない")));
       t.ok("登録の形が不正（絶対パス・.. ・拡張子違い）はエラー", probs(["/abs/a.mjs", "./unit/../a.mjs", "./unit/a.js", "unit/a.mjs"]).length === 4);
       t.ok("登録が空ならエラー", probs([]).length > 0);
-      const missing = probs(["./unit/a.mjs", "./unit/b.mjs"], { unitDir: unit });
-      t.ok("tests/unit にあるのに登録していないファイルはエラー（登録漏れ）", missing.some((p) => p.includes("登録漏れ") && p.includes("unlisted.mjs")) && missing.some((p) => p.includes("dup.mjs")), missing.join(" / "));
+      const discovered = loadRegistry({ baseDir: base, unitDir: unit });
+      t.ok("一覧なしで全 .mjs をファイル名順に検出し、不正な試験も検査する",
+        same(discovered.entries.map((e) => e.name), ["alpha", "beta", "unlisted"])
+        && discovered.problems.some((p) => p.includes("名前が重複")), discovered.problems.join(" / "));
     }
 
     // ---- 時間の重みと分割 ----------------------------------------------------------------------------------------------

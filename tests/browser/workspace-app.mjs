@@ -1,5 +1,6 @@
 // Pleiad's built web app with the shared frame. The pages and databases live in (a fake) Pleiad Plus; the desktop screen
 // reaches them through the host's relay (core/plus/workspace-pages.mjs), signed in with the host's own Plus login.
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';

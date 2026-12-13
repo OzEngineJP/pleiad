@@ -9,6 +9,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { openData } from '../../core/data-schema.mjs';
+import { memoryStateTable } from '../../core/db.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { createSlotLimits } from '../../core/slot-limits.mjs';
@@ -237,6 +239,31 @@ export default async function (t) {
     behave.codex = 'ok';
     called.length = 0;
     at += HOUR;
+    await learner.runIfDue();
+    t.ok('現行版が立てた停止は同じ文面でも解除しない', learner.isHalted() && notices.at(-1) !== null);
+    learner.close();
+    await learner.start();
+    await learner.runIfDue();
+    t.ok('再起動しても現行版の停止は解除しない', learner.isHalted());
+    learner.close();
+    const saveLegacy = (message, gen) => {
+      const handle = openData(dir);
+      try {
+        const table = memoryStateTable(handle.db);
+        gen ??= table.loadAll().meta.status.halted.gen;
+        table.save([['meta', 'status', { halted: { at: haltedAt, gen, message } }]]);
+        return gen;
+      } finally {
+        handle.release();
+      }
+    };
+    const gen = saveLegacy('Claude usage limit reached');
+    await learner.start();
+    await learner.runIfDue();
+    t.ok('旧版の Claude の上限停止も自動で解除する', !learner.isHalted());
+    learner.close();
+    saveLegacy(CODEX_LIMIT_TEXT, gen);
+    await learner.start();
     const sameNight = await learner.runIfDue();
     status = await learner.status();
     t.ok('9: runIfDue が上限の停止を解き、通知を消す。止まった時刻から間を空けるので、すぐには呼ばない',

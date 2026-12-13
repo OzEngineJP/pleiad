@@ -468,7 +468,9 @@ export default async function (t) {
     const schedules = new Map([['safe-storage-macos', '17 21 * * 0'], ['ui-perf-reference', '47 21 * * *'], ['ui-perf-measure', '47 21 * * *'], ['ui-perf', '47 21 * * *'], ['ui-thread-deck', '47 21 * * *']]);
     const unknown = Object.entries(testYml.jobs).filter(([id, job]) => {
       const cron = schedules.get(id);
-      return cron ? job.if !== scheduledOrManual(cron) : !onPush(job) && job.if !== PR_ONLY_IF;
+      if (!cron) return !onPush(job) && job.if !== PR_ONLY_IF;
+      const expected = id === 'ui-thread-deck' ? `${PR_ONLY_IF} || ${scheduledOrManual(cron)}` : scheduledOrManual(cron);
+      return job.if !== expected;
     }).map(([id]) => id);
     t.ok('test.yml の各ジョブの if は、push で走るかを判定できる形', unknown.length === 0, unknown.join(', '));
     const ledger = testYml.jobs['decision-ledger'];

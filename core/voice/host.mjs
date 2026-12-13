@@ -1,14 +1,17 @@
 // 通話モードのホスト側の口（core/server.mjs が 1 つ作る）。docs/specs/web.md「構成」。
 //
 //   upgrade(req, socket, head)  /voice-ws への接続（トークンは呼び出し側が確かめ済み）。?mode=notes はノートテイカー（notes-session.mjs。払う先は個人）。
-//                               ?mode=call はチャンネルの通話の声（call-voice.mjs。書き起こしと bot の声。払う先はチャンネルの作業場所）。音声はバイナリ、制御は JSON。/ws とは別の口（音声の高頻度のバイナリを、
-//                               大きなイベントの JSON と同じ口に混ぜない）。受ける接続は呼び出し側（core/server.mjs の voiceAllowed）が決める。鍵はこのホストが持ったまま
+//                               ?mode=call はチャンネルの通話の声（call-voice.mjs。書き起こしと bot の声）。音声はバイナリ、制御は JSON。/ws とは別の口（音声の高頻度のバイナリを、
+//                               大きなイベントの JSON と同じ口に混ぜない）。受ける接続は呼び出し側（core/server.mjs の voiceAllowed）が決める
 //   onEvent(event)              server.mjs の emitGlobal から全部の出来事を受け、通話が見ている会話（chat = 会話の id、チャンネルの通話 = その書き起こしのスレッドの bot の会話）の
 //                               text.delta・text.end・tool.start・userMessage・turnEnd だけを通話へ渡す（tool.start は名前だけ。引数・コマンド・ファイル名は通話へ渡さない。待ちの実況の種類を決めるため）。まだ見ていない会話の直近 3 秒は覚えておき、見始めたら渡す
 //                               （新しい会話は最初のターンで id が決まるため、見る先の更新が数 ms 遅れても最初の文を落とさない）
-//   status() / checkKey / keysChanged   設定 › 通話。使う送り先は設定 › API キー（core/api-keys.mjs）で選んだもの（endpoint が返す { kind, baseUrl, authorization }。仮想のキー plus は送るたびに ID トークンを取る）で、画面へも返さない
+//   status()  設定 › 通話の状態
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
+import { CLOUD_MODEL_DIR } from './cloud-models.mjs';
+import { CLOUD_TTS_MODEL, createCloudTts } from './cloud-tts.mjs';
+import { createCloudVoice, createVoiceSlot } from './cloud.mjs';
 import { createVoiceSession } from './session.mjs';
 import { createNotesSession } from './notes-session.mjs';
 import { createCallVoice } from './call-voice.mjs';
@@ -17,9 +20,11 @@ import { createLocalStt } from './stt-local.mjs';
 import { STT_MODEL } from './stt-model.mjs';
 import { createVoicesStore, voicesRefsIn } from './notes-voices.mjs';
 import { createVoiceUsage } from './usage.mjs';
-import { normalizeVoiceSettings } from './settings.mjs';
+import { createQwenTts } from './tts-qwen.mjs';
+import { DEFAULTS, LOCAL_QWEN, normalizeVoiceSettings } from './settings.mjs';
 import { ACK_COUNT, TOOL_KINDS } from './wait-voice.mjs';
-import { redactKey, voiceBaseUrl } from './openrouter.mjs';
+import { createLocalTts } from './tts.mjs';
+import { pathToFileURL } from 'node:url';
 
 import { VOICE_PATH } from './path.mjs';
 export { VOICE_PATH };
@@ -34,23 +39,19 @@ const SWEEP_EVERY_MS = 24 * 60 * 60_000;
 /**
  * @param {object} d
  * @param {string} d.dataDir
- * @param {(target?: object|null, workspace?: () => Promise<string|null>) => Promise<object|null>} d.endpoint  通話に使う送り先（設定 › API キーで選んだもの。
- *   「使わない」・条件を満たさなければ null で、何も送らない）。target は見ている先、workspace は接続の作業場所（core/voice/billing.mjs）
- * @param {() => Promise<object|null>} [d.keyStorage]  キーの置き場の暗号化の状態（画面の注意の材料）
  * @param {() => Promise<object>} d.getPrefs
  * @param {() => string} d.uiLang
  * @param {(key: string, params?: object) => string} d.t
  * @param {(sessionId: string) => Promise<{ channelId: string, threadId: string }|null>} d.resolveThread  bot の会話が属するスレッド（チャンネルの通話の書き起こしのスレッドの bot の声）
- * @param {{ get: (channelId: string) => object|null }} [d.callRooms]  チャンネルの通話の部屋（core/call/room.mjs。?mode=call の接続が席を確かめる）
- * @param {() => Promise<{ id: string, name: string }[]>} [d.listBots]  ホストの bot の一覧（オーナーの権限）。チャンネルの通話で、話した文の bot の名前に @ を付ける
+ * @param {object} [d.callTranscript]  v2 の createCallTranscript。指定時は認証済みの接続情報を upgrade に渡す。
  * @param {(line: string, fields?: object) => void} [d.log]
  * @param {() => Promise<((item: { ref: string, owner: object|null }) => Promise<boolean|null>|boolean|null)|null>} [d.voicesReferenced]
  *   整理の前に 1 回呼ぶ。声の特徴のファイルがまだブロックに指されているかを答える関数を返す（true・false・分からなければ null）
  */
-export function createVoiceHost({ dataDir, summaryHost, endpoint, keyStorage = async () => null, getPrefs, uiLang, t, resolveThread, callRooms = { get: () => null }, listBots = async () => [], onCallEnded = null, log = () => {}, fetch: fetchImpl, now = Date.now, env = process.env, voicesReferenced = null, clients = {} }) {
+export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, uiLang, t, resolveThread, callTranscript = null, log = () => {}, fetch: fetchImpl, now = Date.now, env = process.env, voicesReferenced = null, clients = {} }) {
   const usage = createVoiceUsage({ file: path.join(dataDir, 'voice-usage.json'), now });
   const sessions = new Set();
-  const sockets = new Map();  // 通話・ノートテイカー・チャンネルの通話の声 -> その接続（キーが変わったとき、通話の後始末だけでなく接続も閉じるため）
+  const sockets = new Map();  // 通話・ノートテイカー・チャンネルの通話の声 -> その接続（終了時に閉じる）
   const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
   // ノートテイカーは要約の材料（文字起こしの全文。3 時間で数百 KB）を 1 通で送るので、上限を大きくした別の口
   const notesWss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
@@ -59,9 +60,73 @@ export function createVoiceHost({ dataDir, summaryHost, endpoint, keyStorage = a
   const voiceprint = env.PLEIAD_VOICE_MODEL === 'off' ? null : createVoiceprint({ dir: path.join(dataDir, 'voice-models'), log, now });
   // 聞き取りは PC の中の 1 つの Nano を分け合う。通話・チャンネルの通話・ノートテイカーの 2 本が重なっても、推論はこの中で直列
   // PLEIAD_STT_RUNNER は試験用: モデルを取らず、決まった文字を返す子（tests/lib/fake-stt-runner.mjs）で読む
-  const localStt = clients.stt ?? createLocalStt({ dir: path.join(dataDir, 'voice-models'), fetch: fetchImpl, log, now,
-    ...(env.PLEIAD_STT_RUNNER ? { runner: env.PLEIAD_STT_RUNNER, model: { ...STT_MODEL, files: [] } } : {}) });
-  const voiceClients = { ...clients, stt: clients.stt ?? localStt };
+  const localStt = clients.stt ?? createLocalStt({ dir: cloud ? CLOUD_MODEL_DIR : path.join(dataDir, 'voice-models'), download: !cloud, fetch: fetchImpl, log, now,
+    ...(!cloud && env.PLEIAD_STT_RUNNER ? { runner: env.PLEIAD_STT_RUNNER, model: { ...STT_MODEL, files: [] } } : {}) });
+  const generate = cloud ? null : env.PLEIAD_TTS_RUNNER
+    ? async (...args) => (await import(pathToFileURL(env.PLEIAD_TTS_RUNNER).href)).generate(...args)
+    : createLocalTts({ dir: path.join(dataDir, 'voice-models'), fetch: fetchImpl, log });
+  const qwen = clients.qwen ?? (cloud || clients.tts || env.PLEIAD_TTS_RUNNER ? null : createQwenTts({
+    dataDir: path.resolve(dataDir), fetch: fetchImpl,
+    executable: path.resolve(import.meta.dirname, process.platform === 'darwin' ? '../../../../Helpers/speech' : '../../bin/speech.exe'),
+  }));
+  let settings = DEFAULTS, revision = 0, closed = false, fallback, pending, stopping, preparing;
+  const duringInstall = {
+    status: () => fallback ?? qwen.status(),
+    async warmup() {
+      const at = revision;
+      await preparing;
+      if (at === revision && !closed && !fallback && qwen.status().gpu?.supported && qwen.status().phase !== 'failed') await qwen.warmup();
+    },
+  };
+  const voiceClients = {
+    generate, ...clients, stt: localStt,
+    get supertonicVoice() { return settings.supertonicVoice; },
+    get qwen() {
+      if (closed || settings.ttsModel !== LOCAL_QWEN || qwen?.status().gpu?.supported === false) return null;
+      return fallback ? duringInstall : qwen;
+    },
+  };
+  const chatClients = cloud
+    ? actor => ({ ...voiceClients, ttsModel: CLOUD_TTS_MODEL, generate: createCloudTts({ connection: cloud, actor, fetch: fetchImpl }) })
+    : () => voiceClients;
+
+  // 設定保存と通話開始が重なっても、代読用を先に用意する。
+  async function install(at) {
+    fallback = { phase: 'fallback', preparing: true };
+    try {
+      await stopping;
+      if (at !== revision) return;
+      const gpu = await qwen.probe({ refresh: true });
+      if (!gpu.supported || at !== revision) return;
+      await voiceClients.generate?.prepare?.(event => {
+        if (at === revision) fallback = { phase: 'fallback', preparing: true, percent: event.percent };
+      });
+      if (at !== revision) return;
+      fallback = null;
+      void qwen.install().catch(() => {});
+    } catch {
+      if (at === revision && fallback) fallback = { phase: 'failed', preparing: false, reason: 'fallback' };
+    } finally {
+      if (at === revision && fallback?.preparing) fallback = null;
+    }
+  }
+  function syncSettings(retry = false, startup = false) {
+    if (!qwen || closed) return;
+    const read = Promise.resolve().then(getPrefs).then(prefs => {
+      if (closed || read !== pending) return;
+      const previous = settings;
+      settings = normalizeVoiceSettings(prefs.voice);
+      if (!retry && previous.ttsModel === settings.ttsModel) return;
+      revision++;
+      fallback = null;
+      if (settings.ttsModel === LOCAL_QWEN && startup) void qwen.probe();
+      else if (settings.ttsModel === LOCAL_QWEN) preparing = install(revision);
+      else stopping = qwen.stop();
+    }).catch(() => {});
+    pending = read;
+    return read;
+  }
+  void syncSettings(false, true);
   const voices = createVoicesStore({ dir: path.join(dataDir, 'notetaker-voices'), log, now });
   // 特徴のファイルの整理（どのブロックにも指されていないものを消す。notes-voices.mjs）。起動の少し後と、その後は毎日。
   // voicesReferenced が無ければ整理しない（どれが指されているか分からないまま消さない）
@@ -79,20 +144,14 @@ export function createVoiceHost({ dataDir, summaryHost, endpoint, keyStorage = a
   };
   scheduleSweep(SWEEP_FIRST_MS);
 
-  // 送り先は呼ぶたびに引き直す（覚えると、読めなかった一回や会話の移った先が残る）。呼ぶのは通話の開始・見る先の変更・キーの変更・設定の状態だけ。
-  // workspace は、その接続で新しい会話を作ると入る作業場所（会話がまだ無い通話の払い先）
-  const getEndpoint = async (target = null, workspace = undefined) => await endpoint(target, workspace).catch(() => null) ?? null;
-  // 比べる印: OpenRouter はキーの値、plus は kind・uid・ワークスペース（ID トークンや券の更新では切らない）
-  const identityOf = (ep) => !ep ? null : ep.kind === 'plus' ? `plus:${ep.uid ?? ''}:${ep.unavailable ? 'unavailable' : `tenant=${ep.tenantId ?? ''}`}` : `openrouter:${ep.key ?? ''}`;
-  const configOf = (ep) => ep ? { baseUrl: ep.baseUrl, kind: ep.kind ?? 'openrouter', authorization: ep.authorization, apiKey: ep.key ?? null,
-    headers: ep.headers, creditBlocked: ep.creditBlocked, credit: ep.credit, noteCredit: ep.noteCredit, refreshAccount: ep.refreshAccount, fetch: fetchImpl } : null;
-
   // チャンネルの通話の声（core/voice/call-voice.mjs）。部屋ごとに書き起こしのスレッドと bot の声を持つ
+  const reserve = createVoiceSlot();
   const callVoice = createCallVoice({
-    rooms: callRooms, getEndpoint, identityOf, configOf, getPrefs, uiLang, usage, sockets, listBots, log, now, clients: voiceClients, onEnded: onCallEnded,
+    reserve, cloudClients: cloud ? chatClients : null,
+    transcript: callTranscript,
+    getPrefs, uiLang, usage, sockets, log, now, clients: voiceClients,
     phrases: (lng) => ({
       code: t('voice.skip.code', { lng }), table: t('voice.skip.table', { lng }), log: t('voice.skip.log', { lng }),
-      shareOn: t('voice.call.shareOn', { lng }), shareOff: t('voice.call.shareOff', { lng }),
     }),
   });
 
@@ -111,7 +170,7 @@ export function createVoiceHost({ dataDir, summaryHost, endpoint, keyStorage = a
     const home = threadOf.get(sessionId);
     return Boolean(home) && home.channelId === target.channelId && home.threadId === target.threadId;
   };
-  const listeners = () => [...sessions, ...callVoice.watchers()];
+  const listeners = () => [...sessions];
 
   function dispatch(ev) {
     let seen = false;
@@ -149,6 +208,7 @@ export function createVoiceHost({ dataDir, summaryHost, endpoint, keyStorage = a
   }
 
   function onEvent(ev) {
+    if (ev?.type === 'settingsChanged' && ev.keys?.includes('voice')) void syncSettings();
     if (!ev?.sessionId || !AGENT_EVENTS.has(ev.type)) return;
     const all = listeners();
     if (!all.length) return;
@@ -190,36 +250,23 @@ export function createVoiceHost({ dataDir, summaryHost, endpoint, keyStorage = a
   }
 
   // ---- 接続
-  function connect(ws, { workspace } = {}) {
+  const connectCloud = createCloudVoice({ reserve });
+  function connect(ws, connection) {
     const send = (o) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(o)); };
-    const session = createVoiceSession({
+    const start = connection?.screen ? connectCloud : createVoiceSession;
+    const session = start({
       send,
       sendBinary: (b) => { if (ws.readyState === ws.OPEN) ws.send(b, { binary: true }); },
       close: () => { try { ws.close(1000); } catch { /* 閉じていた */ } },
       log,
       now,
-      clients: voiceClients,
-      onTarget: (target) => {
-        replayFor(session);
-        // 見ている先が変わって払うワークスペースが変わるときは、古い口で送り続けずに通話を終える
-        void getEndpoint(target, workspace).then((ep) => {
-          if (!session.active || identityOf(ep) === session.endpointIdentity) return;
-          const code = ep ? 'key-changed' : 'no-key';
-          try { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ t: 'error', code, fatal: true })); ws.close(1000); } catch { /* 閉じていた */ }
-          session.close();
-        });
-      },
-      hello: async (target) => {
+      clients: chatClients(connection?.actor),
+      onTarget: () => replayFor(session),
+      hello: async () => {
         const settings = normalizeVoiceSettings((await getPrefs()).voice);
-        const ep = await getEndpoint(target, workspace);
-        session.endpointIdentity = identityOf(ep);
         const lang = uiLang();
-        // 中継の credit_exhausted を覚えている間は始めない（上流へ送らずに断る）
-        const exhausted = ep?.kind === 'plus' && ep.creditBlocked?.();
         return {
-          settings, config: exhausted ? null : configOf(ep),
-          ...(exhausted ? { startError: { code: 'credit_exhausted', resetAt: ep.credit?.().resetAt ?? null } } : {}),
-          uiLang: lang, usage,
+          settings, uiLang: lang, usage,
           phrases: {
             code: t('voice.skip.code', { lng: lang }), table: t('voice.skip.table', { lng: lang }), log: t('voice.skip.log', { lng: lang }),
             // 受け取りの一言・待ちの実況の決まった文（core/voice/wait-voice.mjs）
@@ -233,8 +280,7 @@ export function createVoiceHost({ dataDir, summaryHost, endpoint, keyStorage = a
           todayCallSeconds: (await usage.today()).callSeconds,
         };
       },
-    });
-    session.connectionWorkspace = workspace;
+    }, connection);
     sessions.add(session);
     sockets.set(session, ws);
     ws.on('message', (data, isBinary) => { session.onMessage(isBinary ? data : data.toString(), isBinary).catch(() => {}); });
@@ -250,54 +296,37 @@ export function createVoiceHost({ dataDir, summaryHost, endpoint, keyStorage = a
       else wss.handleUpgrade(req, socket, head, (ws) => connect(ws, connection));
     },
     onEvent,
-    /** チャンネルの通話の部屋の出来事（core/call/room.mjs の onChange）。出た人の声の接続を閉じ、部屋の終わりでスレッドを区切る */
-    onCallRoomChange: (change) => callVoice.onRoomChange(change),
-    /** 設定 › 通話に出す状態。キーそのものは返さない */
-    async status() {
-      const [hasKey, storage, today] = await Promise.all([getEndpoint().then(Boolean), keyStorage().catch(() => null), usage.today()]);
+    /** 設定 › 通話に出す状態。 */
+    retry: () => syncSettings(true),
+    async status(refresh = false) {
+      await pending;
+      const gpu = await qwen?.probe({ refresh });
+      const model = qwen?.status();
+      const state = fallback ?? model;
+      const supported = !!gpu?.supported;
+      const activeModel = supported && settings.ttsModel === LOCAL_QWEN && state?.phase === 'ready' ? LOCAL_QWEN : DEFAULTS.ttsModel;
+      const today = await usage.today();
       return {
-        hasKey,
-        storage: storage ? { encrypted: storage.encrypted, backend: storage.backend, ...(storage.reason ? { reason: storage.reason } : {}) } : null,
-        today: { callSeconds: Math.round(today.callSeconds), ttsChars: today.ttsChars },
+        today: { callSeconds: Math.round(today.callSeconds) },
         active: sessions.size,
+        tts: {
+          supported, activeModel, phase: state?.phase ?? 'idle', preparing: !!state?.preparing,
+          percent: state?.percent, reason: gpu?.reason ?? state?.reason,
+          downloadBytes: model?.downloadBytes ?? 0,
+          fallbackBytes: supported ? voiceClients.generate?.downloadBytes?.() ?? 0 : 0,
+        },
       };
     },
-    /**
-     * 使うキーが変わった（差し替え・選び直し・削除）。覚えたキーを捨て、通話中のキーと違えば通話を切る
-     * （切らないと、消した・差し替える前のキーで送り続ける。次の通話は新しいキーで始まる）
-     */
-    async keysChanged() {
-      for (const [s, ws] of [...sockets]) {
-        if (!s.active || s.endpointIdentity === undefined) continue;
-        const next = identityOf(await getEndpoint(s.target, s.connectionWorkspace));
-        if (next === s.endpointIdentity) continue;
-        // 通話の後始末（session.close）だけでは接続が残るので、画面へ終わりの理由（fatal）を送って接続も閉じる
-        // hello 前の接続はまだキーを選んでいないので切らない
-        const code = next ? 'key-changed' : 'no-key';
-        try { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ t: 'error', code, fatal: true })); ws.close(1000); } catch { /* 閉じていた */ }
-        s.close();
-      }
-    },
-    /** キーが通るか（OpenRouter の GET /key）。'ok' | 'invalid' | 'unreachable' | 'nokey'。本文・キーは返さない。plus では呼ばず、セッションの状態から答える */
-    async checkKey() {
-      const ep = await getEndpoint();
-      if (!ep) return 'nokey';
-      if (ep.kind === 'plus') return 'ok';
-      const apiKey = ep.key;
-      try {
-        const res = await (fetchImpl ?? fetch)(`${voiceBaseUrl(env)}/key`, { headers: { Authorization: `Bearer ${apiKey}`, 'X-Title': 'Pleiad' }, signal: AbortSignal.timeout(5000) });
-        await res.body?.cancel().catch(() => {});
-        return res.ok ? 'ok' : res.status === 401 || res.status === 403 ? 'invalid' : 'unreachable';
-      } catch (e) { log('voice.check_failed', { error: redactKey(String(e?.message ?? e), apiKey).slice(0, 120) }); return 'unreachable'; }
-    },
-    usage,
     async close() {
+      closed = true;
+      revision++;
       clearTimeout(sweepTimer);
       sweepTimer = null;
       for (const s of sockets.keys()) s.close();
       for (const s of sessions) s.close();
       callVoice.close();
       voiceprint?.close();
+      await qwen?.stop();
       await localStt.close?.().catch(() => {});
       await usage.flush().catch(() => {});
       wss.close();

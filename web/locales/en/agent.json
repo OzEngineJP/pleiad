@@ -1186,9 +1186,10 @@
       "NOT_FOUND": "No such operation: {{id}}.",
       "HOST_SCREEN_ONLY": "This operation can only be done from the screen of the PC where Pleiad is running.",
       "HOST_OWNER_ONLY": "Members on a shared host cannot change PC-wide settings ({{id}}). Ask the PC owner.",
-      "ORG_ADMIN_ONLY": "Only the organization's owners and admins can create, change or delete bots ({{id}}). Ask an owner or admin.",
+      "ORG_MEMBER_ONLY": "Cannot create this item because organization membership could not be verified.",
+      "ORG_ADMIN_ONLY": "Only the organization's owners and admins can change or delete bots ({{id}}). Ask an owner or admin.",
       "REVIEW_MODE": "This Pleiad is running in review mode, so this operation ({{id}}) is not available.",
-      "BOT_TURN_NOT_ALLOWED": "Bots in an organization workspace cannot change PC-wide settings or create, change or delete bots ({{id}}). Ask from a person's conversation.",
+      "BOT_TURN_NOT_ALLOWED": "Bots in an organization workspace cannot change PC-wide settings or change or delete bots ({{id}}). Ask from a person's conversation.",
       "INVALID": "Invalid arguments: {{detail}}",
       "READ_ONLY_MODE": "This conversation is in a read-only or plan mode, so it cannot change Pleiad's state ({{id}}).",
       "NEEDS_UI": "{{id}} widens what the agent is allowed to do, so it cannot be run from here. Ask the user to do it on Pleiad's screen.",
@@ -1207,6 +1208,10 @@
       "CHANNEL_ROSTER_UNAVAILABLE": "The organization's member list could not be read, so the channel's people cannot be changed. Try again shortly.",
       "CHANNEL_DELETE_DENIED": "Only the person who created channel {{id}} or an owner or admin of the organization can delete it.",
       "READ_ONLY_CHANNEL": "This conversation is in a read-only or plan mode, so it cannot write outside its own thread or DM ({{id}}). It can reply only in the thread or DM of this conversation.",
+      "CALL_RING_EXPIRED": "This ring has expired.",
+      "CALL_RING_CLOSED": "This ring is closed.",
+      "CALL_ENDED": "This call has ended.",
+      "CALL_UPDATE_REQUIRED": "Update to use calls.",
       "CALL_NEEDS_CONNECTION": "{{id}} can be called only from the connection of a screen that is in the call.",
       "CALL_NOT_MEMBER": "Only people in channel {{id}} can join its call.",
       "CALL_FULL": "A call takes up to {{max}} people. It is full now.",
@@ -1506,7 +1511,7 @@
     },
     "apiKeys": {
       "list": {
-        "summary": "Return the state of the API keys in Settings › Secrets and variables (each registered key's name, provider, check result and where it is used, plus the keys chosen for voice calls and automatic delegate selection). Never returns key values."
+        "summary": "Return the state of the API keys in Settings › Secrets and variables (each registered key's name, provider, check result and where it is used, plus the keys chosen for automatic delegate selection). Never returns key values."
       },
       "check": {
         "summary": "Send a registered key to its own provider to see whether it is accepted, and record the result (free; separate from a connection check).",
@@ -1515,10 +1520,62 @@
     },
     "voice": {
       "status": {
-        "summary": "Return the call mode state (whether an OpenRouter key is registered, today's call length and usage, and the current settings). The key itself is never returned."
+        "summary": "Return today’s call duration, active call count and current call settings."
       }
     },
     "call": {
+      "fields": {
+        "version": "Call version",
+        "channelId": "Channel ID",
+        "room": "Call room",
+        "requestId": "Request ID",
+        "media": "Audio, camera and screen state",
+        "intent": "Join intent",
+        "callId": "Call ID",
+        "ringId": "Ring ID",
+        "guestRef": "Guest reference",
+        "iceExpiresAt": "Relay credential expiry",
+        "to": "Destination peer",
+        "kind": "Signal type",
+        "sdp": "Session description",
+        "candidate": "ICE candidate",
+        "since": "Earliest end time",
+        "offset": "First record offset",
+        "limit": "Record limit",
+        "afterSeq": "Last received sequence",
+        "uid": "Invitee ID",
+        "query": "Name search",
+        "botId": "Bot ID"
+      },
+      "bot": {
+        "list": {
+          "summary": "List available call bots"
+        },
+        "add": {
+          "summary": "Add a bot to the call"
+        },
+        "remove": {
+          "summary": "Remove a bot from the call"
+        }
+      },
+      "snapshot": {
+        "summary": "Read the current call state"
+      },
+      "pending": {
+        "summary": "List pending calls"
+      },
+      "invite": {
+        "summary": "Invite a person to the call"
+      },
+      "decline": {
+        "summary": "Decline a call"
+      },
+      "cancel": {
+        "summary": "Cancel a ring"
+      },
+      "candidates": {
+        "summary": "Find people to invite"
+      },
       "join": {
         "summary": "Join the call of a channel (the screen only; one participant per /ws connection). Returns your id, the other participants, who is sharing, the limit and the seat length. The one who joins sends an offer to everyone already there. Also returns ice (the expiry and the relay servers) when TURN keys are available; null means connect directly only.",
         "channelId": "Channel id",
@@ -1566,6 +1623,7 @@
     "callPages": {
       "save": {
         "summary": "Copy an ended call's transcript to a page under This PC › Call records (one page per call; if it already exists, only the rows are matched to the posts). Nothing is created for calls the org stopped, or while the setting is off.",
+        "complete": "Whether this is the final part of the transcript",
         "hostId": "The call's host (where the thread opens)",
         "call": "The call record (calls[] from call.ended, plus the channel name)",
         "selfId": "Your id (selfId from call.transcript)",
@@ -2060,7 +2118,7 @@
       "read": {"summary": "Read the posts of a channel flow or one thread, newest first. Pass the previous nextBefore as before to read further back.", "channelId": "Channel id.", "threadId": "Id of the thread's root post. Omit for the channel flow.", "before": "Read the posts before this one (nextBefore of the previous result).", "limit": "Number of posts to return (default 50, max 100).", "channelFeed": "Set to true to leave archived thread roots out of the channel feed.", "feedThrough": "Oldest post id to include when refreshing the feed. Use null for the entire feed. Applies when channelFeed is true and before is omitted."},
       "search": {"summary": "Search channel posts by text (newest first).", "query": "Words to find (case and width insensitive).", "channelId": "Limit to this channel.", "limit": "Number of hits (default 20, max 50)."},
       "create": {"summary": "Create a channel.", "name": "Channel name (no leading #; unique among channels that are not archived).", "purpose": "What the channel is for.", "cwd": "Default working folder (absolute path). Needs approval when an AI sets it (it becomes the working place of bots without folders).", "members": "Ids of the member bots."},
-      "update": {"summary": "Change a channel's name, purpose, working folder, members, house rules or notifications.", "channelId": "Channel id.", "name": "New name.", "purpose": "New purpose.", "cwd": "New working folder (absolute path; null to clear). Needs approval when an AI changes it (it becomes the working place of bots without folders).", "members": "Ids of the member bots (replaces the list).", "memo": "House rules (bots read them every time).", "notify": "Whether the channel notifies (default true). false stops completion, failure and @ notifications (approval/question waits and unread marks remain). Needs approval when an AI turns it off.", "people": "Uids of the people in an organization channel besides the host owner (replaces the list). Only from the screen, and only while the host PC has consented under Settings › Sharing (an organization cloud host always can). People must be in the organization; removing others needs the channel creator or an organization owner or admin."},
+      "update": {"summary": "Change a channel's name, purpose, working folder, members, house rules or notifications.", "channelId": "Channel id.", "name": "New name.", "purpose": "New purpose.", "cwd": "New working folder (absolute path; null to clear). Needs approval when an AI changes it (it becomes the working place of bots without folders).", "members": "Ids of the member bots (replaces the list).", "memo": "House rules (bots read them every time).", "notify": "Whether the channel notifies (default true). false stops completion, failure and @ notifications (approval/question waits and unread marks remain). Needs approval when an AI turns it off.", "people": "Organization member UIDs to add only. Existing members stay. Granting access on a shared host requires approval."},
       "direct": {"uid": "Member user ID. Omit to list candidates.", "summary": "Choose an organization member and open a direct message."},
       "people": {"summary": "The people in an organization channel and the organization members who can be added (names only).", "channelId": "Channel id."},
       "archive": {"summary": "Archive a channel (nothing is deleted; it leaves the list and takes no new posts). on: false brings it back.", "channelId": "Channel id.", "on": "true to archive, false to bring it back."},
@@ -2082,6 +2140,7 @@
     },
     "todos": {"list": {"summary": "Read the conversation's to-dos (the list of steps). The order is the order to finish them in. Each item has id, title (the short name shown on the ToDo row; null when absent), text (the body shown when the item is opened; Markdown), status (todo / doing / done), waiting (an item it comes after is not done yet, so it cannot start; the screen shows it as waiting), after (ids of items to finish first) and links (deliverables). rev is the current version (pass it as ifRev when writing to be refused if someone changed the list in between). The user sees the same list in the To-do panel at the top right of the conversation (the ⋮ menu on narrow screens). assignee is who is responsible, humanWaiting is a wait for a human reply, taskId is the linked delegated task, taskIssue is a failure, cancellation or interruption, and origin is the conversation that added the item ({ sessionId }; null when unknown). Passing any filter adds counts (total, todo, doing, done and waiting, always for the whole list) and matched (how many match the filter). There is no limit on the number of items.", "sessionId": "Conversation id. Omit for this conversation.", "botId": "ID of the bot whose bot-scoped to-dos to use. From a bot conversation, 'self' means your own bot (the to-dos shared by all its threads). Cannot be combined with sessionId", "includeDone": "false leaves out done items (the default true returns all). waiting is decided from the whole list before filtering.", "countsOnly": "true returns no items, only counts and matched.", "offset": "Where the page starts (an index into the filtered list, from 0).", "limit": "How many to return at once. If more remain, nextOffset is added (pass it as the next offset). Omit to return all the rest."}, "add": {"summary": "Add items to the conversation's to-dos (at the end by default; the order is the order to finish them in). You can add several in one call. Give an item a ref and other items in the same call can name it in after, so you can build steps that branch and merge in one call. The panel automatically switches to a flow chart only when dependencies among unfinished items branch or merge. Link one task (ply-task-…) delegated from this conversation with pleiad_delegate. Start, completion and approval waits are reflected automatically. Use null to unlink.", "sessionId": "Conversation id. Omit for this conversation.", "botId": "ID of the bot whose bot-scoped to-dos to use. From a bot conversation, 'self' means your own bot (the to-dos shared by all its threads). Cannot be combined with sessionId", "items": "Items to add (inserted in this order). Each needs a title or a text.", "title": "The short name shown on the ToDo row (one line). The text is the body shown when the item is opened.", "text": "The body (Markdown), shown when the item is opened.", "status": "Status: todo (default), doing or done.", "after": "Ids of items to finish first (existing ids, or refs from this call). Empty means the item can start without waiting.", "links": "Deliverable links: { path } (absolute path of a file or folder) or { url } (http(s)). kind (file / dir / url) and title are optional.", "link": "One deliverable link.", "ref": "A temporary name that other items in this call can use in after (not stored).", "before": "Insert before the item with this id. Omit to add at the end.", "ifRev": "The rev from todos.list. If the list changed since, the call is refused with TODO_CONFLICT (read it again and retry).", "result": "The shape of the result. changed (the default for agents) returns only the changed and added items (items), the removed ids (removed) and counts; all (the default for the screen) returns every item.", "assignee": "Display name of the person or agent responsible. Use null to clear.", "humanWaiting": "Set true when a human reply is needed and false when resolved. Independent of the assignee and earlier steps.", "taskId": "Link one task (ply-task-…) delegated from this conversation with pleiad_delegate. Start, completion and approval waits are reflected automatically. Use null to unlink."}, "update": {"summary": "Change items in the conversation's to-dos (title, text, status, after, deliverable links, order). You can change several items in one call. An item set to done is shown as done on the screen. An item waiting on after is shown as waiting. The panel automatically switches to a flow chart only when dependencies among unfinished items branch or merge. Link one task (ply-task-…) delegated from this conversation with pleiad_delegate. Start, completion and approval waits are reflected automatically. Use null to unlink.", "sessionId": "Conversation id. Omit for this conversation.", "botId": "ID of the bot whose bot-scoped to-dos to use. From a bot conversation, 'self' means your own bot (the to-dos shared by all its threads). Cannot be combined with sessionId", "items": "Items to change. Each has the id and only the fields to change.", "id": "The item id (from todos.list).", "title": "New title: the short name shown on the ToDo row (one line). The text is the body shown when the item is opened. An empty string or null removes it.", "text": "New body (Markdown).", "status": "New status: todo, doing or done.", "after": "Ids of items to finish first (replaces all; an empty array clears it). A loop is refused with TODO_CYCLE.", "links": "Replace all deliverable links.", "link": "One deliverable link: { path } or { url }.", "addLinks": "Deliverable links to add: { path } (absolute path) or { url }.", "removeLinks": "Links to remove (by link id, path or URL).", "before": "Reorder: move before the item with this id. null moves it to the end.", "ifRev": "The rev from todos.list. If the list changed since, the call is refused with TODO_CONFLICT.", "result": "The shape of the result. changed (the default for agents) returns only the changed items (including items that stopped waiting) and counts; all returns every item.", "assignee": "Display name of the person or agent responsible. Use null to clear.", "humanWaiting": "Set true when a human reply is needed and false when resolved. Independent of the assignee and earlier steps.", "taskId": "Link one task (ply-task-…) delegated from this conversation with pleiad_delegate. Start, completion and approval waits are reflected automatically. Use null to unlink."}, "remove": {"summary": "Remove items from the conversation's to-dos (they are also removed from other items' after).", "sessionId": "Conversation id. Omit for this conversation.", "botId": "ID of the bot whose bot-scoped to-dos to use. From a bot conversation, 'self' means your own bot (the to-dos shared by all its threads). Cannot be combined with sessionId", "ids": "Ids of the items to remove.", "items": "Changes (id with after and before) applied to the remaining items in the same write. Used to rewire the items that waited on a removed item.", "ifRev": "The rev from todos.list. If the list changed since, the call is refused with TODO_CONFLICT.", "result": "The shape of the result. changed (the default for agents) returns the remaining items whose after was cleaned, the removed ids (removed) and counts; all returns every item."}, "checkLinks": {"summary": "Check whether the files and folders linked from a to-do item still exist. A screen tool.", "sessionId": "Conversation id.", "botId": "ID of the bot whose bot-scoped to-dos to use. From a bot conversation, 'self' means your own bot (the to-dos shared by all its threads). Cannot be combined with sessionId", "id": "The item id."}},
     "drafts": {"save": {"summary": "Keep the unsent text of a composer on the server as well, so you can continue it on another device. Empty text removes it. Only the newer copy is kept. A screen tool.", "key": "The key of the owner (thread).", "text": "The unsent text.", "editing": "Optional editing information matching the text, used to restore committed line structure and paragraph boundaries.", "at": "When it was written (ms)."}, "load": {"summary": "Read the server copy of the unsent text of a composer. A screen tool.", "key": "The key of the owner (thread)."}}, "bots": {
+      "enabled": {"summary": "Check whether bots are enabled on this host."},
       "list": {
         "summary": "List bots (name, icon, persona, agent, approval mode, folders and current state)."
       },
@@ -2521,7 +2580,7 @@
     "account": "Default connection per agent for new chats (a registered account; human only)",
     "locale": "Display language (auto follows the OS).",
     "plus": "Shown-once state for Pleiad Plus screens (dismissed notices).",
-    "voice": "Call mode settings (speech-to-text and text-to-speech models and voice, and language). Only the fields you pass are overlaid; a null field returns to its default. Call length limits, turn hold, barge-in and echo cancellation are fixed by the product and cannot be changed here. The OpenRouter key is not handled here.",
+    "voice": "Call mode settings (speech-to-text and text-to-speech models and voice, and language). Only the fields you pass are overlaid; a null field returns to its default. Call length limits, turn hold, barge-in and echo cancellation are fixed by the product and cannot be changed here.",
     "shellTool": "The shell tool each agent uses. Per agent id, native (the agent's own) or ply (only Pleiad's pleiad_shell, with the agent's own shell tool turned off). Agents that can turn theirs off have the nativeShellOff capability.",
     "backend": "The default agent for new conversations.",
     "memoryLearnBackend": "[Earlier global setting; no longer read] The agent for automatic memory organization is set per bot with memory.backend of bots.update.",

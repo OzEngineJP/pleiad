@@ -8,7 +8,7 @@
 .ch-feed[hidden]{display:none}
 /* 本文と入力欄は Chats と同じ 760px の列（--col。style.css）の中央。列より狭い幅では左右に最小の余白だけ。
    入力欄は流れの下端に重ねるので、末尾の余白は 12px に入力欄の高さ（--composer-h）を足す（チャットと同じ規則。承認済み 2026-12-10） */
-.ch-log{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:2px max(10px,calc((100% - var(--col)) / 2)) 12px;padding-bottom:calc(12px + var(--composer-h,0px));scrollbar-width:thin;scrollbar-color:var(--surface-thumb) transparent}
+.ch-log{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;isolation:isolate;padding:2px max(10px,calc((100% - var(--col)) / 2)) 12px;padding-bottom:calc(12px + var(--composer-h,0px));scrollbar-width:thin;scrollbar-color:var(--surface-thumb) transparent}
 .ch-log:focus-visible{outline:none}
 .ch-day{display:flex;justify-content:center;margin:8px 0 2px}
 .ch-day span{font-size:var(--fs-xs);color:var(--ink-weak);padding:1px 10px;border-radius:var(--r-pill);background:var(--surface-1)}

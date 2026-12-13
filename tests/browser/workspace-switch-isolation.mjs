@@ -4,6 +4,7 @@
 // ほかの窓で切り替えたら、開いていたルーティンの編集シートも閉じ、脇のルーティンの一覧を読み直す。検索の語と結果は消す。
 // 再読み込みで開いた場所が今のワークスペースのものでなければ、閉じて一番上を開く。
 // 使い方: npm run build:web の後に node tests/browser/workspace-switch-isolation.mjs
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';

@@ -1,11 +1,27 @@
 import { t } from './i18n.mjs';
+import { settleForSend } from './host-router.mjs';
+import { creationWait } from './workspace-hosts.mjs';
 import { openDialog, closeDialog } from './motion.mjs';
 
 const READ_TIMEOUT_MS = 3000; // wait: 設定の読み取りが返らなくても、bot の面の一覧を押せないままにしない
 
+// 停止中は bots.enabled も読めない。作成の確定時に送信と同じ順で起こしてから、作成先の設定を確認する。
+export function requestCreation(host, at, anchor = undefined) {
+  const wait = creationWait(host.plusHost?.status, at);
+  if (wait === 'blocked') return false;
+  const enablement = host.botEnablementOn ? host.botEnablementOn(at) : host.botEnablement;
+  const check = () => !enablement || enablement.request(anchor, { throwOnError: true });
+  if (!wait) return check();
+  const connection = host.hostConnections.hostConnection(at);
+  return Promise.resolve(settleForSend(connection)).then(() => {
+    if (connection.state !== 'ready') throw new Error(t('channels:bot.hostUnavailable'));
+    return check();
+  });
+}
+
 export function createBotEnablement(invoke) {
   const key = 'botEnabled';
-  const read = async () => (await invoke('settings.get', { key })).value;
+  const read = async () => (await invoke('bots.enabled', {})).value;
   const write = async (value) => (await invoke('settings.set', { key, value })).value;
   let checking;
   let decisionPending;
@@ -70,7 +86,7 @@ export function createBotEnablement(invoke) {
   }
 
   // 脇の一覧を押せなくして待つ読み取りは、返事が来ないままでも解けるよう上限を付ける
-  const readWithin = async () => (await invoke('settings.get', { key }, { timeoutMs: READ_TIMEOUT_MS })).value;
+  const readWithin = async () => (await invoke('bots.enabled', {}, { timeoutMs: READ_TIMEOUT_MS })).value;
 
   async function check(anchor, current = () => true) {
     let on;
@@ -88,10 +104,13 @@ export function createBotEnablement(invoke) {
 
   return {
     read, write, check,
-    request(anchor = document.activeElement) {
-      checking ??= check(anchor).then(answer => answer === 'cancelled' ? false : answer)
-        .catch(() => false).finally(() => { checking = null; });
-      return checking;
+    request(anchor = document.activeElement, { throwOnError = false } = {}) {
+      checking ??= check(anchor).then(answer => {
+        if (!answer) throw new Error(t('channels:bot.hostUnavailable'));
+        return answer === 'cancelled' ? false : answer;
+      }).finally(() => { checking = null; });
+      // 作成欄では読み取りの失敗と取り消しを区別する。
+      return throwOnError ? checking : checking.catch(() => false);
     },
   };
 }

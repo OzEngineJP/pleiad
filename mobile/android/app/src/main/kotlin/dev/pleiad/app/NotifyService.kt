@@ -30,7 +30,12 @@ class NotifyService : Service() {
             val app = ctx.applicationContext as PleiadApp
             val on = try { app.device.store.notifySettings().enabled } catch (_: Exception) { false }
             val intent = Intent(ctx, NotifyService::class.java)
-            if (!on) { ctx.stopService(intent); app.notifyHub.stop(); return }
+            if (!on) {
+                ctx.stopService(intent)
+                app.notifyHub.stop()
+                IncomingCalls.clear(ctx.applicationContext)
+                return
+            }
             try {
                 ContextCompat.startForegroundService(ctx, intent)
             } catch (e: Exception) {

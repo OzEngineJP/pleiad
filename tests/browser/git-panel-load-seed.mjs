@@ -3,6 +3,7 @@
 // 会話の cwd はこのリポジトリ。ほかに worktree を 3 つ作る（作業場所のタブの確認）。
 // 「この会話の間」の範囲と会話の始まりの目印（隠し ref の撮影）は で消したので、種にも作らない。
 // 使い方: node tests/browser/git-panel-load-seed.mjs <空のデータ置き場> <リポジトリを作る空のフォルダー>
+import '../lib/source-read-guard.cjs';
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";

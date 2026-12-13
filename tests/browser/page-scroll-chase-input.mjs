@@ -4,6 +4,7 @@
 //   触れない → 高さが届いたあと目的地に追いつく（対照）・ホイールで動かす → 引き戻さない・スクロールバーのつまみをドラッグ → 引き戻さない。
 // スクロールバーのつまみは、playwright 既定の --hide-scrollbars では描かれず触れないので、その旗を外して起動する。
 // ローカルのポート 1 つだけを使い、実データには触れない。
+import '../lib/source-read-guard.cjs';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';

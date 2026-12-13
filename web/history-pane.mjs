@@ -18,6 +18,21 @@ import { joinOlder, anchorSig, WINDOW_MESSAGES, WINDOW_BYTES } from "./history-s
 import { createHeightSettler } from "./history-heights.mjs";
 import { watchPullUp } from "./pull-up.mjs";
 
+/**
+ * 見ている位置の基準の発言（実寸の確定・再接続の読み直しで位置を保つのに使う）。#log の上端より少し下に下端がある最初の行を選ぶ。
+ * 行は上から順に並んでいるので二分探索にし、レイアウトを読むのは log2(件数) 回で済ませる。rows は上から並んだ全部の発言の行
+ */
+export function historyAnchorOf(log, rows) {
+  const box = log.getBoundingClientRect();
+  const line = box.top + Math.min(80, box.height / 3);
+  let lo = 0, hi = rows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (rows[mid].getBoundingClientRect().bottom > line) hi = mid; else lo = mid + 1;
+  }
+  return rows[lo] ?? null;
+}
+
 export function createHistoryPane(hooks) {
   const {
     thread, log,
@@ -60,20 +75,10 @@ export function createHistoryPane(hooks) {
 
 
   /**
-   * 見ている位置の基準の発言（実寸の確定・再接続の読み直しで位置を保つのに使う）。#log の上端より少し下に下端がある最初の行を選ぶ。
-   * 点で当てると、列（.thread の max-width）より #log が広い窓で列の外に落ちるので、行の並びから探す。
-   * 行は上から順に並んでいるので二分探索にし、レイアウトを読むのは log2(件数) 回で済ませる。rows は上から並んだ全部の発言の行（省くと今の #thread から集める）
+   * 見ている位置の基準の発言。点で当てると、列（.thread の max-width）より #log が広い窓で列の外に落ちるので、行の並びから探す。
+   * rows は上から並んだ全部の発言の行（省くと今の #thread から集める）
    */
-  function historyAnchor(rows = thread.querySelectorAll(':scope > .mw')) {
-    const box = log.getBoundingClientRect();
-    const line = box.top + Math.min(80, box.height / 3);
-    let lo = 0, hi = rows.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (rows[mid].getBoundingClientRect().bottom > line) hi = mid; else lo = mid + 1;
-    }
-    return rows[lo] ?? null;
-  }
+  const historyAnchor = (rows = thread.querySelectorAll(':scope > .mw')) => historyAnchorOf(log, rows);
 
   /**
    * 履歴の発言の実寸を、見えている所の近くだけ確定する（web/history-heights.mjs）。

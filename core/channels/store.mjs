@@ -58,6 +58,7 @@ export function foldOp(posts, op) {
     if (op.failedWithBody === true && post.turn) post.failedWithBody = true;
     if (typeof op.failure === 'string' && post.turn) post.failure = op.failure;
     if (op.presents !== undefined) post.presents = op.presents;
+    if (op.callEnd && post.notice?.kind === 'callStarted' && op.callEnd.call === post.notice.call) post.callEnd = op.callEnd;
     if (op.attachments !== undefined) post.attachments = op.attachments;
     if (op.mentions !== undefined) post.mentions = op.mentions;
     return post;

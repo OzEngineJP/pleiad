@@ -145,7 +145,7 @@ let openPanel = null;   // 同時に開くのは 1 枚だけ
  * when は開いてよいか（false なら押しても開かない）。
  * onHide は閉じたとき（Esc・面の外・チップ・選んで閉じた、のどれでも）
  */
-export function panel(chip, pop, { align = "left", render, onShow, onHide, width: wantWidth = 360, when, flip = false, initialFocus, beforeShow }) {
+export function panel(chip, pop, { align = "left", render, onShow, onHide, back, width: wantWidth = 360, when, flip = false, initialFocus, beforeShow }) {
   // 開いているか。隠す動きの間は hidden がまだ外れているので、自分で持つ（開いている間だけ true）
   let opened = !pop.hidden;
   const self = {
@@ -216,6 +216,7 @@ export function panel(chip, pop, { align = "left", render, onShow, onHide, width
       if (e.target.closest?.(".host-picker-panel")) return;
       e.preventDefault(); e.stopPropagation();
       // モデルの面の 2 段目なら 1 段目へ戻り、開いた行へ。1 段目なら閉じる
+      if (back?.()) { self.place(); return; }
       const v = views.get(pop);
       if (v && v.view !== "top") {
         views.set(pop, { view: "top", q: "" });
@@ -1109,14 +1110,13 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
   let reactAgentCard;
   const model = panel(chips.model, pops.model, {
     align: "right",
-    render: () => {
-      reactAgentCard.reset();
-      reactAgentCard.render();
-    },
+    beforeShow: () => reactAgentCard.reset(),
+    render: () => reactAgentCard.render(),
+    back: () => reactAgentCard.back(),
     onShow: () => on.openModel?.(),
   });
   if (!agentCard) throw new Error('agentCard mount is required');
-  reactAgentCard = agentCard(chips.model, pops.model, { target: {}, on, hide: (focus) => model.hide(focus) });   // 値は paint が入れる（子の入力欄は組み立ての途中で get() が読めない）
+  reactAgentCard = agentCard(chips.model, pops.model, { target: {}, on, focusView, hide: (focus) => model.hide(focus) });   // 値は paint が入れる（子の入力欄は組み立ての途中で get() が読めない）
 
   /** チップの字を今の値に合わせる。開いている面も描き直す（値が変わった・候補が届いた） */
   function paint() {
@@ -1124,7 +1124,7 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
     // 作業ディレクトリ
     const cwd = d.cwd ?? "";
     const split = d.worktree?.current ?? (d.worktreePending ? { origin: cwd } : null);
-    const folderName = split ? baseName(split.origin) : cwd ? baseName(cwd) : t("chat.composer.cwd");
+    const folderName = split ? baseName(split.origin) : cwd ? baseName(cwd) : d.place?.defaultFolder ?? t("chat.composer.cwd");
     // ホストの口を持つ欄（Chats）は「ホスト名 / フォルダー名」。持たない欄（スレッド・作業）はフォルダー名だけ
     // 使えるホストが無い（組織につないでいない）ときは、作業場所を未選択にして「ホストを選ぶ」
     const placeName = d.place?.unset ? t("composer.place.chooseHost")
@@ -1206,7 +1206,7 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
     for (const p of [model]) {
       if (!p.open) continue;
       const key = p.pop.contains(document.activeElement) ? document.activeElement.dataset?.key : null;
-      p.render(); p.place();
+      p.place();
       if (key) (p.pop.querySelector(`[data-key="${CSS.escape(key)}"]:not([hidden]):not(:disabled)`) ?? p.pop.querySelector('[aria-selected="true"]'))?.focus({ preventScroll: true });
     }
     reactPlace.paint({ ...d, on });

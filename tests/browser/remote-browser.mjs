@@ -194,6 +194,9 @@ try {
     }, 'host relay ' + name);
     const { hostId } = status;
     const hostKey = plus.state.hosts[hostId].publicKey;
+    if (name === 'desk') {
+      plus.state.hosts[hostId].workspaces = [{ tenantId: organizationTenant, kind: 'organization', shared: true }];
+    }
     await pc.cmd('authLogin', { backend: 'fake' });
     const { sessionId } = await pc.cmd('newSession', { backend: 'fake', cwd: folder });
     await pc.runTurn({ sessionId, prompt: 'echo:hello-' + name }, { ms: 20_000 });
@@ -232,7 +235,10 @@ startHostLoader({
   }
 
   for (const engine of engines) {
-    const browser = await playwright[engine].launch({ executablePath: process.env['PW_' + engine.toUpperCase()] });
+    const browser = await playwright[engine].launch({
+      executablePath: process.env['PW_' + engine.toUpperCase()],
+      args: engine === 'chromium' ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] : [],
+    });
     const scenarios = [];
     try {
       const context = await browser.newContext({ acceptDownloads: true });
@@ -381,6 +387,17 @@ startHostLoader({
         const callButton = views[i].locator('body > main > header.top .vc-call');
         if (status.access === 'remote') await callButton.first().waitFor({ state: 'visible', timeout: 15_000 });
         assert.equal(await callButton.count() > 0, status.access === 'remote', 'call button should show only for the remote scope');
+        if (engine === 'chromium' && status.access === 'remote') {
+          const recording = await views[i].locator('html').evaluate(async () => {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            try {
+              return stream.getAudioTracks().some(track => track.readyState === 'live');
+            } finally {
+              for (const track of stream.getTracks()) track.stop();
+            }
+          });
+          assert.ok(recording, 'Plus の内側の画面でマイクを使える');
+        }
         const shotDir = process.env.PW_REMOTE_VOICE_SHOTS;
         if (shotDir && status.access === 'remote') {
           await mkdir(shotDir, { recursive: true });
@@ -788,8 +805,10 @@ startHostLoader({
       assert.ok(conversationTitle === undefined || typeof conversationTitle === 'string');
       await desk.pc.cmd('resolvePermission', { id: shownCard.id, allow: false, receipt: shownCard.settingChange.receipt });
       await desk.pc.cmd('resolvePermission', { id: hiddenCard.id, allow: false });
-      const localList = JSON.stringify(await desk.pc.cmd('listSessions'));
-      assert.ok(localList.includes(desk.sessionId) && localList.includes(orgSession));
+      // Switching the browser to the organization leaves the desktop in its personal workspace.
+      const localIds = (await desk.pc.cmd('listSessions')).map(row => row.id);
+      assert.ok(localIds.includes(desk.sessionId));
+      assert.ok(!localIds.includes(orgSession));
       scenarios.push('workspace-specific listing, opening, sending, creation, and waiting cards');
 
       const claims = issued.get(desk.hostId).at(-1);
@@ -867,6 +886,11 @@ startHostLoader({
       await until(async () => cleared.evaluate(async html => html.ownerDocument.location.protocol !== 'about:' &&
         (await caches.keys()).every(name => !name.startsWith('pleiad-static-bundle-v1:'))), 'logout cache removed');
       scenarios.push('scoped permission change and logout delete saved bundles');
+      // The next browser uses the same hosts and checks for a settings change and the original conversations.
+      await desk.pc.cmd('invoke', { op: 'settings.set', args: { key: 'confirmAgentSites', value: false } });
+      for (const sessionId of [task.sessionId, orgSession, secondOrg.result.sessionId]) {
+        await desk.pc.cmd('deleteSession', { sessionId });
+      }
       assert.deepEqual(errors, []);
       console.log(engine + ' ' + browser.version() + ' PASS: ' + scenarios.length + ' scenarios (' + scenarios.join(', ') + ')');
     } finally { await browser.close(); }

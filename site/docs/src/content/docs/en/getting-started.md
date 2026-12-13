@@ -71,6 +71,15 @@ When an agent produces HTML or a visualization, it appears as a card in the conv
 - A "saved version" tab shows a "Saved version" badge and its title in the address bar. It is a snapshot of how it looked when saved — not the current original file.
 - Cards have an "Open in default browser" button, and the "⋯" on a row or card lets you reveal the original in Explorer, copy its path, open the saved version, or save the HTML (records without an original path do not show path-based actions. On screens opened from another device, actions that operate on the PC running Pleiad are not shown).
 
+### Move the side panel to a separate window
+
+On a computer, open "⋮" in the panel's address bar and choose "Move to new window". To put the panel back, open "⋮" in the new window and choose "Return to main window". **Closing the new window also closes the panel.** The move option is unavailable in the phone layout and mobile app.
+
+Press the side panel button in the main window to bring the new window to the front. When you switch conversations, the new window shows the selected conversation's panel. Files, Git, and browser tabs open there. The table of contents and conversation search stay in the main window.
+
+- **Desktop app** — The panel uses the same title bar as the main window and remembers its last position and size. If that display is unavailable, the app tries the right side of the main window, then the left, then overlaps it. The panel window stays open and reconnects when you reload the main window.
+- **Web app** (including Pleiad Plus) — The panel opens in a picture-in-picture window if supported, or in a regular window with an address bar. Reloading the main window closes the separate window and returns the panel to the right.
+
 ## "Chats" and "Bots" in the sidebar
 
 The switch at the top of the sidebar picks one of two lists.
@@ -121,11 +130,31 @@ A bot's face is a single big-eyed face. You can only choose one of 8 colors — 
 
 Bots that previously had an emoji or an image are shown with a colored face (the saved emoji and image are kept but not used for display).
 
+## Send a DM to another member
+
+In an organization workspace, you can send one-on-one direct messages (DMs) to other members of the same workspace. Member DMs are unavailable in personal workspaces.
+
+Open "Bots" in the sidebar, press "+" next to "DM", and choose a member. To return to the conversation, select their name under "DM".
+
+Only the two of you can read the conversation. Bots won't respond even if you mention them with `@`, and they don't save the conversation to memory. Posts and replies from the other member follow your notification settings for mentions.
+
+## Make a call
+
+Press "Start a call" in a channel, thread, or DM. In a DM with another member, you can talk one-on-one. In the desktop app, calls open in a separate window. Minimize it to switch to a compact view.
+
+The person you call gets an incoming call notification. If they don't answer, they see a missed call and you can press "Call again" while the call is still open.
+
+If you start a call in a DM or thread, messages you type during the call go to that DM or thread. In a channel, they go to a new thread created when the call starts.
+
+The transcript appears on the call screen. It isn't posted to the chat. The conversation shows when the call started and ended and who joined.
+
+In channels and threads, bots don't join automatically. Choose "Add a bot" on the call screen to add one. In a DM with a bot, the bot joins from the start. On your organization's cloud, voice is available only in DM calls between you and a bot.
+
 ## Call a bot with @
 
 Type `@` in the input of a channel or its thread to see bot suggestions. The bot you pick becomes one block of "face + name", and one Backspace or the block's "×" removes it. You can line up as many as you like, and all of them are reached. After sending, the recipients still show as blocks in the bot's color.
 
-- **Without @**: in a DM the message goes to that bot; in a thread a bot has already answered, it goes to the bot that answered before. A channel's first post, or a thread no bot has answered yet, gets no response. Before you send, a line above the input says "Nobody is mentioned, so no bot will respond" with a "Call @bot" button; press it to insert the block.
+- **Without @**: in a DM with a bot, the message goes to that bot; in a thread a bot has already answered, it goes to the bot that answered before. A channel's first post, or a thread no bot has answered yet, gets no response. Before you send, a line above the input says "Nobody is mentioned, so no bot will respond" with a "Call @bot" button; press it to insert the block.
 - **Bots that aren't members**: calling a bot that isn't a channel member with `@` adds it to the members when you post, and tells you ("Added … to the channel members").
 - **How a bot runs**: under a thread's input there are only attachments and send. The model, working folder, and approval mode are set on the bot's page (they can't be changed per thread).
 

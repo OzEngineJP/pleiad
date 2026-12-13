@@ -1,4 +1,14 @@
 // 通話モードをサーバー越しに（偽の OpenRouter・Pleiad Agent）: キーは人だけが入れ、画面へもログへも返さない・/voice-ws の認可・声から返事の読み上げまでの一巡・設定と使用量。
+import http from 'node:http';
+import { EventEmitter } from 'node:events';
+import { createVoiceHost } from '../../core/voice/host.mjs';
+import { createCallBots } from '../../core/bots/call-turn.mjs';
+import { createCallRoomsV2 } from '../../core/call/room.mjs';
+import { createCallAdmission } from '../../core/call/admission.mjs';
+import { createCallTranscript } from '../../core/call/transcript.mjs';
+import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
+import { cloudDmSession, cloudChatAllowed } from '../../core/voice/access.mjs';
+import { createVoiceScreens } from '../../core/remote/browser-workspace.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,6 +38,197 @@ async function voiceSocket({ port, token, headers = {}, query = '' }) {
   return { ws, json, audio, closed, send: (o) => ws.send(JSON.stringify(o)), frames(voiced, n) { for (let i = 0; i < n; i++) ws.send(toneFrame(voiced)); } };
 }
 
+async function cloudCalls(t, dataDir, creditTest = false) {
+  let requests = 0, speech = false;
+  const tickets = [], rows = [];
+  const room = { kind: 'dm', channelId: 'dm' };
+  const actor = { uid: 'u', workspaceId: 'org', authenticated: true, connId: 'screen', name: 'Member' };
+  const channels = { get: async ({ channelId }) => ({ id: channelId, kind: 'dm', workspaceId: 'org', botId: 'bot' }) };
+  const bot = { id: 'bot', name: 'Bot', workspaceId: 'org', dmChannelId: 'dm', dmSessionId: 'chat' };
+  const bots = { get: async () => bot, list: async () => [bot] };
+  const fakes = createCallFakes();
+  const rooms = createCallRoomsV2({ ...fakes, canRead: createCallAdmission({ channels, ownerUid: () => 'u' }),
+    onSeats: (...args) => transcript.onSeats(...args) });
+  const transcript = createCallTranscript({ ...fakes, voiceSeat: rooms.voiceSeat, publishTranscription: rooms.publishTranscription,
+    onHumanFinal: event => { rows.push(event.row); return turns.onHumanFinal(event); } });
+  const plus = {
+    cloud: true, tenantId: 'org', url: new URL('https://plus.invalid'),
+    authorization: async (_, __, who) => { tickets.push(who); return { key: 'fixture', headers: {} }; },
+  };
+  let prepared = 0, generated = 0, allowed = true, hold;
+  const generate = async () => {
+    generated++;
+    await hold?.promise;
+    return { samples: new Float32Array(4410).fill(0.2), sampleRate: 44100 };
+  };
+  generate.prepare = async () => { prepared++; };
+  const host = createVoiceHost({ dataDir, env: { PLEIAD_VOICE_MODEL: 'off' },
+    callTranscript: transcript, cloud: creditTest ? () => plus : null,
+    fetch: async () => {
+      requests++;
+      if (speech) return new Response(new Uint8Array(4800).fill(12), { headers: { 'content-type': 'audio/pcm' } });
+      return Response.json({ error: { code: 'credit_exhausted' } }, { status: 429 });
+    }, getPrefs: async () => ({}),
+    uiLang: () => 'ja', t: key => key, resolveThread: async () => null,
+    clients: { generate, stt: { transcribe: async () => ({ text: 'hello' }), begin: ({ onStatus }) => onStatus({ status: 'ready' }) } } });
+  const turns = createCallBots({ rooms, transcript, channels, bots, voice: host.callVoice, host: {
+    botEnablement: { allowed: () => true },
+    getBackend: () => ({ capabilities: { internalCall: true }, internalTurn() {} }),
+    internalCall: async () => ({ text: 'こんにちは。' }),
+  } });
+  const screens = createVoiceScreens();
+  const runtime = { uid: 'u', tenantId: 'org', generation: 1 };
+  const scope = { deviceKind: 'browser', workspaceKind: 'organization', hostKind: 'cloud',
+    tenantId: 'org', uid: 'u', cloudGeneration: 1 };
+  const ws = Object.assign(new EventEmitter(), { readyState: 1, OPEN: 1 });
+  const screen = screens.open(scope, ws);
+  t.ok('同一人物でも別の中継接続の画面は使えない', !screens.get({ ...scope }));
+  const server = http.createServer();
+  server.on('upgrade', (req, socket, head) => host.upgrade(req, socket, head, {
+    ...(req.url.includes('mode=call') && { ...actor, call: true, dmSession: target => cloudDmSession(target, { channels, bots }) }),
+    screen, actor: { actorUid: scope.uid }, check: async id => cloudChatAllowed(scope, runtime, false, () => true) &&
+      allowed && [null, 'chat', 'new'].includes(id),
+  }));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const connect = async (sessionId, kind = 'chat') => {
+    const c = await voiceSocket({ port: server.address().port, token: 'fixture' });
+    c.send({ t: 'hello', target: { kind, sessionId } });
+    await waitFor(() => c.json.length);
+    return c;
+  };
+  const reply = sessionId => {
+    host.onEvent({ type: 'text.delta', sessionId, text: '読み上げの試験です。' });
+    host.onEvent({ type: 'text.end', sessionId });
+  };
+  const silent = c => !c.audio.length && !c.json.some(m => m.t === 'seg' || m.t === 'turn.end');
+  try {
+    if (creditTest) {
+      scope.workspaceRole = 'member';
+      const call = await connect('chat');
+      reply('chat');
+      const notified = await waitFor(() => call.json.some(m => m.t === 'error' && m.code === 'cloud-voice-credit' && !m.fatal));
+      host.onEvent({ type: 'turnEnd', sessionId: 'chat' });
+      reply('chat');
+      host.onEvent({ type: 'turnEnd', sessionId: 'chat' });
+      const finished = await waitFor(() => call.json.filter(m => m.t === 'turn.end').length === 2);
+      t.ok('クラウドは手元の合成器を準備せず、残高不足でこの通話の読み上げだけ止める',
+        call.json[0]?.ttsModel === 'qwen/qwen3-tts-1.7b' && !prepared && !generated && notified &&
+        finished && requests === 1 && call.json.some(m => m.t === 'cancel') && call.ws.readyState === WebSocket.OPEN);
+      call.ws.close();
+      await call.closed;
+
+      const { callId } = await rooms.run('call.join', actor, { ...fixtures.requests['call.join'], room, channelId: 'dm' });
+      await turns.start(actor, { version: 2, room, channelId: 'dm', callId });
+      const dm = async (targetRoom = room, peer = actor.connId) => {
+        const c = await voiceSocket({ port: server.address().port, token: 'fixture', query: '&mode=call' });
+        c.send({ t: 'hello', target: { version: 2, kind: 'call', room: targetRoom, callId, peer } });
+        await waitFor(() => c.json.length);
+        return c;
+      };
+      for (const diff of [{ cloudGeneration: 0 }, { tenantId: 'wrong' }, { workspaceRole: 'guest' }, { uid: 'other' }]) {
+        const original = { ...scope };
+        Object.assign(scope, diff);
+        t.ok('組織クラウドの DM で署名の不一致を拒否 ' + Object.keys(diff)[0], (await dm()).json[0]?.code === 'voice-target');
+        Object.assign(scope, original);
+      }
+      const denied = await dm({ kind: 'channel', channelId: 'dm' });
+      const other = await dm({ ...room, channelId: 'other' });
+      allowed = false;
+      const hidden = await dm();
+      allowed = true;
+      t.ok('チャンネル・別の DM・書けない会話を拒否', [denied, other, hidden].every(c => c.json[0]?.code === 'voice-target'));
+      t.ok('別の席での接続は拒否', (await dm(room, 'other')).json[0]?.code === 'CALL_NOT_JOINED');
+      const chat = await connect('chat');
+      t.ok('チャット使用中は DM を拒否', (await dm()).json[0]?.code === 'voice-capacity');
+      chat.ws.close();
+      await chat.closed;
+      speech = true;
+      const member = await dm();
+      t.ok('一般メンバーの DM 通話中はチャットを拒否', member.json[0]?.t === 'ready' &&
+        (await connect('chat')).json[0]?.code === 'voice-capacity');
+      const speak = () => {
+        member.frames(true, 8);
+        member.send({ t: 'mute', on: true });
+        member.send({ t: 'mute', on: false });
+      };
+      speak();
+      t.ok('通話者の券で Plus が合成する', await waitFor(() => member.audio.length) && tickets.length === 2 &&
+        tickets.at(-1).actorUid === 'u' && tickets.at(-1).purpose === 'voice' && !generated);
+      speech = false;
+      speak();
+      await waitFor(() => member.json.some(m => m.code === 'cloud-voice-credit'));
+      speak();
+      const replies = () => transcript.live(callId).rows.filter(row => row.speaker.kind === 'bot');
+      t.ok('残高不足後も聞き取りと文字の応答は有効', await waitFor(() => replies().length === 3) &&
+        rows.length === 3 && requests === 3 &&
+        member.json.some(m => m.code === 'cloud-voice-credit' && !m.fatal));
+      ws.emit('close');
+      await member.closed;
+      turns.end(callId);
+      rooms.disconnect(actor.connId);
+      return;
+    }
+    for (const role of ['owner', 'admin', 'member']) {
+      scope.workspaceRole = role;
+      const existing = await connect('chat');
+      t.ok(role + ' の既存チャット', existing.json[0]?.t === 'ready');
+      existing.ws.close();
+      await existing.closed;
+      screen.created('new');
+      const fresh = await connect(null);
+      reply('new');
+      reply('hidden');
+      await sleep(15);
+      t.ok(role + ' の新規は結び付け前に読まない', fresh.json[0]?.t === 'ready' && silent(fresh));
+      screen.sent('new');
+      fresh.send({ t: 'target', target: { kind: 'chat', sessionId: 'new' } });
+      t.ok(role + ' の初回送信後に直近の返事を読む', await waitFor(() => fresh.audio.length));
+      fresh.send({ t: 'target', target: { kind: 'chat', sessionId: 'chat' } });
+      await fresh.closed;
+      t.ok('会話の変更は終了', fresh.json.at(-1).code === 'voice-target');
+    }
+    const before = generated;
+    for (const [id, kind] of [['hidden', 'chat'], ['fake', 'chat'], ['chat', 'thread']]) {
+      const refused = await connect(id, kind);
+      await refused.closed;
+      t.ok('拒否した宛先には直近の返事も音声も届かない ' + id, silent(refused) &&
+        refused.json[0]?.code === 'voice-target' && generated === before);
+    }
+    const count = prepared;
+    const pair = await Promise.all([connect('chat'), connect('chat')]);
+    const active = pair.find(c => c.json[0]?.t === 'ready');
+    t.ok('同時開始は準備するのも 1 本、もう一方には終了理由を返す', prepared === count + 1 && active &&
+      pair.some(c => c.json[0]?.code === 'voice-capacity' && c.json[0].fatal === true));
+    hold = Promise.withResolvers();
+    reply('chat');
+    await waitFor(() => generated > before);
+    allowed = false;
+    reply('chat');
+    await active.closed;
+    allowed = true;
+    const busy = await connect('chat');
+    t.ok('取り消し後も推論が終わるまで次を断る', busy.json[0]?.code === 'voice-capacity');
+    hold.resolve();
+    await sleep(20);
+    const next = await connect('chat');
+    t.ok('古い推論の音を送らず、終了後に再開', !active.audio.length && next.json[0]?.t === 'ready');
+    allowed = false;
+    reply('chat');
+    await next.closed;
+    t.ok('権限喪失後は合成も配信もしない', silent(next) && generated === before + 1);
+    allowed = true;
+    const last = await connect(null);
+    ws.emit('close');
+    await last.closed;
+    t.ok('画面終了で音声も終了', !screens.get(scope) && silent(last));
+  } finally {
+    hold?.resolve();
+    ws.emit('close');
+    await host.close();
+    server.close();
+  }
+}
+
 export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-voice-')));
   const reply = '署名の鍵は、リポジトリの Secrets にあります。\n\n```\ngh secret set SIGNING_KEY\n```\n';
@@ -39,29 +240,30 @@ export default async function (t) {
   const c = await open({ port: server.port, token: server.token });
   const log = () => server.tail(400);
   try {
+    await cloudCalls(t, path.join(scratch, 'cloud'));
+    await cloudCalls(t, path.join(scratch, 'credit'), true);
     // ---- ホストが対応していることと、キー
     t.ok('ready: この PC の画面には voice: 1（通話に対応）を伝える', c.ready.voice === 1);
     const s0 = await c.cmd('invoke', { op: 'voice.status' });
-    t.ok('voice.status: キーは未登録・今日の使用は 0・設定は既定（キーそのものの欄は無い）', s0.hasKey === false && s0.today.callSeconds === 0 && s0.settings.ttsVoice === 'ono_anna' && s0.active === 0 && !JSON.stringify(s0).includes('key"'));
+    t.ok('voice.status: キー・料金の欄なし・今日の使用は 0・設定は既定（キーそのものの欄は無い）', Object.keys(s0).sort().join() === 'active,settings,today,tts' && !s0.tts.supported && s0.tts.activeModel === s0.settings.ttsModel && s0.today.callSeconds === 0 && s0.settings.ttsVoice === 'M2' && s0.active === 0 && !JSON.stringify(s0).includes('key"'));
 
-    const bad = await c.cmd('setVoiceKey', { key: 'bad key' }).catch((e) => e);
-    t.ok('setVoiceKey: 形が正しくないキー（空白を含む）は断る', bad instanceof Error && /キー/.test(bad.message), bad.message);
-    const set = await c.cmd('setVoiceKey', { key: KEY });
-    t.ok('setVoiceKey: 登録できる。返りにキーは無く、登録済みと確認の結果（OpenRouter の GET /key）だけ', set.hasKey === true && set.check === 'ok' && api.records.key === 1 && !JSON.stringify(set).includes(KEY));
-    const stored = await fs.readFile(path.join(dataDir, 'voice-secrets.json'), 'utf8');
-    t.ok('キーは voice-secrets.json（権限を絞った別の置き場）にだけある。prefs.json・usage には無い', (stored.includes(KEY) || stored.includes('"enc"')) && !(await fs.readFile(path.join(dataDir, 'prefs.json'), 'utf8').catch(() => '')).includes(KEY));
-    t.ok('voice.status: 登録済みになる。キーは返さない', (await c.cmd('invoke', { op: 'voice.status' })).hasKey === true && !JSON.stringify(await c.cmd('invoke', { op: 'voice.status' })).includes(KEY));
 
     // ---- 設定（settings.set の voice）
-    const set1 = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ttsVoice: 'vivian' } } });
-    t.ok('settings.set voice: 渡した欄だけ重ねて保存する（人は承認なし）', set1.changed === true && set1.value.ttsVoice === 'vivian' && !('sttModel' in set1.value) && !('maxCallMinutes' in set1.value));
+    const denied = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ttsModel: 'local/qwen3-tts-1.7b-q8_0' } } }).catch(e => e);
+    t.ok('非対応ホストでは Qwen の新規選択を拒否する', denied.code === 'INVALID');
+    const set1 = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ttsVoice: 'F1' } } });
+    t.ok('settings.set voice: 渡した欄だけ重ねて保存する（人は承認なし）', set1.changed === true && set1.value.ttsVoice === 'F1' && !('sttModel' in set1.value) && !('maxCallMinutes' in set1.value));
     const invalid = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { maxCallMinutes: 0 } } }).catch((e) => e);
     t.ok('settings.set voice: 範囲外・形の違う値・知らない欄は INVALID', invalid.code === 'INVALID' && (await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { surprise: 1 } } }).catch((e) => e)).code === 'INVALID');
     t.ok('settings.set voice: key を含めようとしても受けない（キーは human-only の別の口）', (await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { apiKey: KEY } } }).catch((e) => e)).code === 'INVALID');
     const reset = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ttsVoice: null } } });
-    t.ok('settings.set voice: null の欄は既定に戻す', reset.value.ttsVoice === 'ono_anna');
+    t.ok('settings.set voice: null の欄は既定に戻す', reset.value.ttsVoice === 'M2');
 
     // ---- /voice-ws の認可
+    for (const query of ['&mode=bad', '&mode=', '&mode=call&mode=notes', '&mode=call&mode=call']) {
+      const bad = await voiceSocket({ port: server.port, token: server.token, query }).catch(e => e);
+      t.ok('未知・重複モードは拒否 ' + query, bad.status === 403);
+    }
     const noToken = await voiceSocket({ port: server.port, token: 'wrong' }).catch((e) => e);
     t.ok('/voice-ws: トークンが違えば 401', noToken.status === 401, String(noToken.message));
     const relayed = await voiceSocket({ port: server.port, token: server.token, headers: { 'x-forwarded-for': '10.0.0.5' } }).catch((e) => e);
@@ -100,7 +302,7 @@ export default async function (t) {
     voice.send({ t: 'hello', target: { kind: 'chat', sessionId: null } });
     await waitFor(() => voice.json.some((m) => m.t === 'ready'));
     const ready = voice.json.find((m) => m.t === 'ready');
-    t.ok('ready: 既定のモデルと再生レート 24000 を返す（キーは返さない）', ready?.sttModel === 'cohere-transcribe-2-nano-int4-v2' && ready.ttsModel === 'qwen/qwen3-tts-1.7b' && ready.rate === 24000 && !JSON.stringify(ready).includes(KEY));
+    t.ok('ready: 既定のモデルと再生レート 24000 を返す（キーは返さない）', ready?.sttModel === 'cohere-transcribe-2-nano-int4-v2' && ready.ttsModel === 'supertone/supertonic-3' && ready.rate === 24000 && !JSON.stringify(ready).includes(KEY));
     t.ok('voice.status: 通話中は active が 1', (await c.cmd('invoke', { op: 'voice.status' })).active === 1);
 
     voice.frames(false, 3); voice.frames(true, 8); voice.frames(false, 8);
@@ -118,7 +320,8 @@ export default async function (t) {
     t.ok('返事: 本文の文だけを読み、コードは読まずに言い添えの文（skip: code）', segs.map((s) => s.text).join('|') === '署名の鍵は、リポジトリの Secrets にあります。|コードは画面に出しました' && segs.at(-1).skip === 'code', JSON.stringify(segs.map((s) => s.text)));
     const audio = voice.audio.filter((b) => b[0] === BINARY_AUDIO);
     t.ok('音: [1][文の id][PCM] のバイナリ。どの文にも届く。受け側で奇数バイトに割れていない', audio.length >= 2 && audio.every((b) => (b.length - 5) % 2 === 0) && new Set(audio.map((b) => b.readUInt32LE(1))).size === 2);
-    t.ok('偽の OpenRouter への読み上げの要求: PCM・声（ono_anna）・モデル・文の中身にコードが無い・キーはヘッダ', api.records.tts.length === 2 && api.records.tts.every((r) => r.format === 'pcm' && r.voice === 'ono_anna' && r.model === 'qwen/qwen3-tts-1.7b' && r.auth === `Bearer ${KEY}`)
+    t.ok('初回の進み具合が届く', voice.json.some(m => m.t === 'tts-status' && m.status === 'downloading' && m.percent === 20));
+    t.ok('手元の合成器に話者番号を渡す。キーとコードは渡さない', api.records.tts.length === 2 && api.records.tts.every(r => r.voice === 6 && !r.auth)
       && !api.records.tts.some((r) => /gh secret/.test(r.input)));
     await waitFor(() => voice.json.some((m) => m.t === 'turn.end'));
     t.ok('ターンの終わり: turn.end（読んだ文があった）', voice.json.find((m) => m.t === 'turn.end')?.spoke === true);
@@ -130,15 +333,13 @@ export default async function (t) {
     await voice.closed;
     await sleep(300);
     const after = await c.cmd('invoke', { op: 'voice.status' });
-    t.ok('終えたら active は 0。今日の使用量（読み上げの字数）が台帳に載る', after.active === 0 && !('sttSeconds' in after.today) && after.today.ttsChars > 10, JSON.stringify(after.today));
+    t.ok('終えたら active は 0。字数は計上しない', after.active === 0 && !('sttSeconds' in after.today) && !('ttsChars' in after.today), JSON.stringify(after.today));
 
     // ---- 削除
-    const del = await c.cmd('deleteVoiceKey', {});
-    t.ok('deleteVoiceKey: 消えると登録なしに戻る。キーは返らない', del.hasKey === false && !JSON.stringify(del).includes(KEY));
     const nokey = await voiceSocket({ port: server.port, token: server.token });
     nokey.send({ t: 'hello', target: { kind: 'chat', sessionId: null } });
-    await waitFor(() => nokey.json.some((m) => m.t === 'error'));
-    t.ok('キーが無ければ通話は始められない（no-key）', nokey.json.find((m) => m.t === 'error')?.code === 'no-key');
+    await waitFor(() => nokey.json.some(m => m.t === 'ready'));
+    t.ok('キーなしで通話できる', !nokey.json.some(m => m.t === 'error'));
     nokey.ws.close();
 
     // ---- キーはログにも出ない

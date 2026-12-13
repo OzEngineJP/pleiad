@@ -6,9 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
+import { findBash } from '../lib/find-bash.mjs';
 
 export const name = 'ios-testflight-workflow';
 export const title = 'TestFlight へ上げるワークフローは main の iOS の変更と手動で動き、試験の後に Android と同じ版の決め方で上げ、同じビルド番号は二度上げない';
@@ -22,16 +23,6 @@ const steps = FLIGHT.jobs.upload.steps;
 const step = (n) => steps.find((s) => s.name === n);
 const ASC_SCRIPT = path.join(ROOT, 'mobile/scripts/asc-build.mjs');
 const SECRETS = ['IOS_TEAM_ID', 'IOS_DISTRIBUTION_P12_BASE64', 'IOS_DISTRIBUTION_P12_PASSWORD', 'IOS_PROVISION_PROFILE_BASE64', 'ASC_KEY_ID', 'ASC_ISSUER_ID', 'ASC_PRIVATE_KEY_BASE64'];
-
-/** Git for Windows の bash（Windows の PATH の bash は WSL のことがある）。無ければ null */
-function findBash() {
-  if (process.platform !== 'win32') return 'bash';
-  try {
-    const exec = execFileSync('git', ['--exec-path'], { encoding: 'utf8', windowsHide: true }).trim();
-    const bash = path.resolve(exec, '../../../bin/bash.exe');
-    return fs.existsSync(bash) ? bash : null;
-  } catch { return null; }
-}
 
 /** App Store Connect API の偽物。JWT を検証し、apps・builds・betaBuildLocalizations に答える */
 function fakeAsc({ publicKey, keyId, issuerId, apps, builds, localizations = {} }) {
@@ -166,17 +157,11 @@ export default async function (t) {
   const scripts = steps.filter((s) => s.run).map((s) => s.run).join('\n');
   t.ok('run の中に ${{ }} を書かない（値は env で渡す）', !scripts.includes('${{'), scripts.match(/.*\$\{\{.*/)?.[0]);
 
-  const sh = read('mobile/scripts/ios-testflight.sh');
-  t.ok('ios-testflight.sh は渡された版で archive する（実行番号を使わない）', sh.includes('CURRENT_PROJECT_VERSION="$IOS_BUILD_NUMBER" MARKETING_VERSION="$IOS_MARKETING_VERSION"')
-    && !sh.includes('GITHUB_RUN_NUMBER'));
   const project = read('mobile/ios/App/App.xcodeproj/project.pbxproj');
   const appRelease = project.match(/504EC3181FED79650016851F \/\* Release \*\/ = \{[\s\S]*?name = Release;/)?.[0] ?? '';
   const appSigningSettings = ['CODE_SIGN_IDENTITY', 'CODE_SIGN_STYLE', 'DEVELOPMENT_TEAM', 'PROVISIONING_PROFILE_SPECIFIER'];
   t.ok('配布用の署名設定はアプリ本体の Release にだけ適用する', appSigningSettings.every((setting) =>
-    sh.includes('PLEIAD_APP_' + setting + '=') && !new RegExp('\\s' + setting + '=').test(sh)
-      && appRelease.includes(setting + ' = "$(PLEIAD_APP_' + setting + ')";')));
-  t.ok('ios-testflight.sh はプロファイルの Bundle ID を確かめ、Keychain の検索リストを元に戻す', sh.includes("os.environ.get('IOS_BUNDLE_ID')")
-    && /cleanup\(\) \{\r?\n\s+if \[ \$\{#original_keychains\[@\]\} -gt 0 \]; then security list-keychains -d user -s "\$\{original_keychains\[@\]\}"/.test(sh));
+    appRelease.includes(setting + ' = "$(PLEIAD_APP_' + setting + ')";')));
   t.ok('暗号は免除のものだけと Info.plist で宣言する（ビルドごとの輸出コンプライアンスの質問を出さない。docs/ios.md）',
     /<key>ITSAppUsesNonExemptEncryption<\/key>\s*<false\/>/.test(read('mobile/ios/App/App/Info.plist')));
   t.ok('Bundle ID は Xcode の設定と同じ', read('mobile/ios/App/App.xcodeproj/project.pbxproj').includes(`PRODUCT_BUNDLE_IDENTIFIER = ${JSON.parse(read('mobile/capacitor.config.json')).appId};`));
@@ -187,6 +172,22 @@ export default async function (t) {
   else {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-ios-check-'));
     try {
+      const archive = bundle => spawnSync(bash, [
+        '-s', '--', path.join(ROOT, 'mobile/scripts/ios-testflight.sh'),
+      ], { cwd: dir, encoding: 'utf8', windowsHide: true,
+        input: read('tests/lib/ios-archive.sh').replaceAll('\r\n', '\n'),
+        env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT ?? '', IOS_BUNDLE_ID: bundle } });
+      const built = archive('example.app');
+      const args = built.stdout.trim().split(/\r?\n/);
+      t.ok('渡した版とビルド番号で archive する', built.status === 0 && args.includes('archive')
+        && args.includes('CURRENT_PROJECT_VERSION=81') && args.includes('MARKETING_VERSION=1.2.3'), built.stderr);
+      t.ok('署名設定はアプリだけに渡す', appSigningSettings.every(setting =>
+        args.some(arg => arg.startsWith('PLEIAD_APP_' + setting + '=')) && !args.some(arg => arg.startsWith(setting + '='))));
+      const mismatch = archive('wrong.app');
+      t.ok('別のアプリのプロファイルなら archive しない', mismatch.status !== 0 && !mismatch.stdout.includes('archive')
+        && mismatch.stderr.includes('not wrong.app'), mismatch.stderr);
+      t.ok('成功・失敗の両方でキーチェーンの検索先を戻す', [built, mismatch].every(result =>
+        result.stdout.trim().endsWith('list-keychains -d user -s original keychain')));
       const file = path.join(dir, 'check.sh');
       fs.writeFileSync(file, step('Check secrets').run);
       const all = Object.fromEntries(SECRETS.map((k) => [k, `do-not-print-${k}`]));

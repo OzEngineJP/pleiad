@@ -26,6 +26,7 @@
      - README の名簿と AGENTS.md の実行ファイルの環境変数（cli.binEnv）の表は tests/unit/agents-lint.mjs が照らす。
 
    npm test からは tests/unit/agents-lint.mjs が lintIds()・lintLists()・selftest() を直接呼ぶ。 */
+import './lib/source-read-guard.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';

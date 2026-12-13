@@ -13,6 +13,7 @@
 //
 // 利用者のデータ置き場・認証ファイルは触らない（データ置き場は一時ディレクトリ、作業場所も一時ディレクトリ）。
 // CLI が入っていない・ログインしていないエージェントは SKIP と理由を出す。
+import './lib/source-read-guard.cjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';

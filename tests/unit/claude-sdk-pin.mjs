@@ -2,6 +2,7 @@
 //   - pin は package-lock の版・integrity・tarball の URL と同じ（npm install で版を上げたら pin も上げる。ずれたら取得が integrity で必ず落ちる）
 //   - SDK は devDependencies（版は固定）。dependencies などには無く、package-lock でも SDK と同梱の CLI の包みは dev だけ
 //   - electron-builder.yml の files が SDK と CLI の包みを外す。release・store の設定は yml の files をそのまま使い、OS ごとの files で足さない
+import { requireWithStubs } from '../lib/require-with-stubs.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -49,9 +50,11 @@ export default async function (t) {
   const extra = JSON.stringify([yml.extraResources ?? [], yml.extraFiles ?? [], yml.mac?.extraFiles ?? [], yml.asarUnpack ?? []]);
   t.ok('electron-builder.yml: extraResources・extraFiles・asarUnpack に SDK が無い', !extra.includes('claude-agent-sdk'), extra);
 
-  // release は署名の設定を読む（環境変数が無い手元でも読める形かは分からない）ので、files を上書きしていないことを本文で確かめる
-  const release = read('electron-builder.release.cjs');
-  t.ok('electron-builder.release.cjs: yml を読んで files を上書きしない', /electron-builder\.yml/.test(release) && /\.\.\.config\b/.test(release) && !/\bfiles\s*:/.test(release) && !/claude-agent-sdk/.test(release));
+  const release = requireWithStubs('electron-builder.release.cjs', {
+    'release-signing': { releaseSigning: () => ({}) },
+  });
+  t.ok('配布設定は依存ファイルの一覧を上書きしない', JSON.stringify(release.files) === JSON.stringify(files)
+    && ['win', 'mac', 'linux'].every(os => !('files' in (release[os] ?? {}))));
   const storeFile = path.join(ROOT, 'electron-builder.store.cjs');
   delete require.cache[require.resolve(storeFile)];
   const store = require(storeFile);

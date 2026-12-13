@@ -6,6 +6,7 @@
 // 5. 在席とカーソル: 別の人（書く人・読むだけの人）が開くと、見出しの横に頭文字の丸が出る（自分は出ない）。書く人のカーソル（色の線・名前の札・選択の帯）が
 //    本文の上に出て、読むだけの人のカーソルは出ない。閉じると消える。暗い配色と 360 px の幅も確かめる
 // 動かす条件: ビルドした画面（npm run build:web の web/generated）。PLEIAD_TEST_PLUS_LIVE_SHOTS=<dir> を付けると、各段の 2 つの窓を並べた画像と動画を書き出す。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';

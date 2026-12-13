@@ -1,6 +1,6 @@
 // 通話モード（core/voice/）の確認用の偽の OpenRouter。本物へは送らない（PLEIAD_VOICE_API にこの URL を渡す）。
 //   POST /audio/transcriptions  WAV（JSON の input_audio）を受け、台本の文字を返す。受けた長さ・モデル・キーを records に残す
-//   POST /audio/speech          文字の長さに比例した正弦波の PCM（24kHz s16le）を、実時間より速く逐次で返す（speechStatus が 200 でなければその状態で失敗する。関数なら呼ぶたびに決める）
+//   POST /local-tts  試験用の合成器に 44.1 kHz の正弦波を返す
 //   GET  /key                   キーの確認（既定は 200。keyStatus で 401 などにできる）
 //   POST /alpha/decisions       wait_until の決定モデル（core/computer-use/decider.mjs。PLEIAD_OPENROUTER_API にこの URL を渡す）。
 //                               decisions(rec, index) が はい の確率（数）か { status } か { body }（そのまま返す JSON）か { delayMs, p } を返す。既定は 0.9
@@ -13,7 +13,7 @@ const wavInfo = (bytes) => {
   return { bytes: bytes.length, durationMs: Math.round(((bytes.length - 44) / 2 / rate) * 1000) };
 };
 
-export async function startFakeOpenRouter({ transcripts = ['こんにちは'], sttDelay = null, ttsChunkMs = 5, ttsMsPerChar = 90, ttsFirstByteDelayMs = 0, keyStatus = 200, speechContentType = 'audio/pcm;rate=24000;channels=1', speechStatus = 200, decisions = () => 0.9 } = {}) {
+export async function startFakeOpenRouter({ transcripts = ['こんにちは'], sttDelay = null, ttsMsPerChar = 90, ttsFirstByteDelayMs = 0, keyStatus = 200, speechStatus = 200, decisions = () => 0.9 } = {}) {
   const records = { stt: [], tts: [], key: 0, decisions: [] };
   const script = typeof transcripts === 'function' ? transcripts : (_req, i) => transcripts[Math.min(i, transcripts.length - 1)];
   let sttCount = 0;
@@ -55,24 +55,17 @@ export async function startFakeOpenRouter({ transcripts = ['こんにちは'], s
         res.writeHead(200, { 'content-type': 'application/json' });
         return res.end(JSON.stringify({ text: out ?? '', usage: { seconds: info.durationMs / 1000, cost: 0.00003 } }));
       }
-      if (url.pathname === '/audio/speech') {
+      if (url.pathname === '/local-tts') {
         const rec = { model: body?.model, voice: body?.voice, format: body?.response_format, input: body?.input, auth, at: Date.now() };
         records.tts.push(rec);
         const failStatus = typeof speechStatus === 'function' ? speechStatus() : speechStatus;
         if (failStatus !== 200) { res.writeHead(failStatus, { 'content-type': 'application/json' }); return res.end('{"error":"scripted"}'); }
-        res.writeHead(200, { 'content-type': speechContentType });
+        res.writeHead(200, { 'content-type': 'application/octet-stream' });
         if (ttsFirstByteDelayMs) await new Promise((r) => setTimeout(r, ttsFirstByteDelayMs));
         const ms = Math.max(200, String(body?.input ?? '').length * ttsMsPerChar);
-        const samples = Math.floor(24000 * ms / 1000);
-        const pcm = Buffer.alloc(samples * 2);
-        for (let i = 0; i < samples; i++) pcm.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 440 * i) / 24000) * 0.2 * 32767), i * 2);
-        // 偶数でない境で切って送る（受け手の奇数バイトの持ち越しを確かめる）
-        const step = 4801;
-        for (let at = 0; at < pcm.length; at += step) {
-          res.write(pcm.subarray(at, Math.min(pcm.length, at + step)));
-          await new Promise((r) => setTimeout(r, ttsChunkMs));
-        }
-        return res.end();
+        const samples = new Float32Array(Math.floor(44100 * ms / 1000));
+        for (let i = 0; i < samples.length; i++) samples[i] = Math.sin(2 * Math.PI * 440 * i / 44100) * 0.2;
+        return res.end(Buffer.from(samples.buffer));
       }
       res.writeHead(404).end();
     });

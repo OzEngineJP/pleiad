@@ -1,3 +1,4 @@
+import { PLEIAD_AGENT } from '../agent-brands.mjs';
 import { composerAccount } from '../account-utils.mjs';
 import { t } from '../i18n.mjs';
 import { defaultModelOf, vocabKey, vocabReady } from '../composer-vocab.mjs';
@@ -255,6 +256,7 @@ export function createMainControls(ports) {
     const key = JSON.stringify([id, bid, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, s?.cwd,
       chosen?.mode, chosen?.reset, chosen?.effort, s?.backend, s?.mode, s?.nextSettings?.mode,
       s?.effort, s?.nextSettings?.effort, s?.contextLimit, chosen?.contextLimit, prefs.mode, prefs.model, capsOn(hostId, bid).accounts, capsOn(hostId, bid).compatEndpoints,
+      ports.plusHost?.status?.tenant?.id, ports.plusHost?.status?.tenant?.role,
       ports.switched?.sessionId === id ? ports.switched?.model : null, document.documentElement.lang, ...(hostId ? [hostId] : [])]);
     return ports.sessionStore.updateHeader(key, current => paintComposerHeader({
       s, bid, chosen, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, current, list, hostId,
@@ -265,8 +267,25 @@ export function createMainControls(ports) {
     if (bid) ports.shownBackend = bid;
     ports.account = selectedAccount;
     // 帯の使用量の札は、この会話（予約があれば次のターン）のエージェントとアカウントの枠を出す。
-    // 札は手元の PC の使用量だけを読む（web/header-usage.mjs）ので、ほかのホストの会話・新しい会話の欄では隠す
-    ports.headerUsage.show(hostId ? { hidden: true }
+    // ブラウザーの Pleiad Agent はワークスペースの残高と、会話を置いたホストの費用を組み合わせる。
+    const tenant = ports.plusHost?.status?.tenant;
+    const sessionId = ports.current;
+    const showUsage = next => {
+      const agent = bid || (!hostId && ports.plusHost?.status?.freshCloud ? PLEIAD_AGENT : '');
+      if (!ports.plusHost || agent !== PLEIAD_AGENT) return ports.headerUsage.show(next);
+      if (!tenant || !ports.plusHost.status.canReadCredits) return ports.headerUsage.show({ hidden: true });
+      ports.headerUsage.show({ backend: agent, credits: {
+        key: JSON.stringify([tenant.id, hostId, sessionId]),
+        balance: () => ports.plusHost.readCredits(tenant.id),
+        cost: async () => {
+          if (!sessionId) return 0;
+          const connection = connections.hostConnection(hostId || 'local');
+          if (connection?.state !== 'ready') return null;
+          return (await connection.command('loadSession', { sessionId, conversationCost: true })).costUsd;
+        },
+      } });
+    };
+    showUsage(hostId ? { hidden: true }
       : { backend: bid, account: selectedEndpoint ? '' : selectedAccount, endpoint: selectedEndpoint, model: selectedModel });
 
     ports.cwd = cwd;
@@ -304,7 +323,7 @@ export function createMainControls(ports) {
     if (!current()) return;
     controls.paint();
     // 確定したモデルで使用量の札をもう一度絞り直す（先の呼び出し時点ではモデルが未確定のことがある）
-    ports.headerUsage.show(hostId ? { hidden: true }
+    showUsage(hostId ? { hidden: true }
       : { backend: bid, account: selectedEndpoint ? '' : selectedAccount, endpoint: selectedEndpoint, model: (ports.switched?.sessionId === ports.current ? ports.switched.model : '') || ports.model, models: ports.models });
     ports.paintSettingsNotice();
     if (list) ports.renderSessions();
@@ -322,13 +341,21 @@ export function createMainControls(ports) {
     // transport がまだ無いときも同期で投げず、reject で返す（async）
     request: async (command, args) => ports.transport.request(command, args),
     // デスクトップは手元のサーバーが、ブラウザー版は Plus のホストの一覧が同じ形を返す（どちらも workspaces の共有で決める）
-    read: (workspaceId) => baseHost()
-      ? workspaceHostsFromPlus({ workspaceId, name: currentWorkspaceName(), hosts: ports.plusHost?.status?.hosts ?? [], localId: baseHost()?.id ?? '' })
+    read: (workspaceId) => ports.plusHost
+      ? workspaceHostsFromPlus({ workspaceId, name: currentWorkspaceName(), hosts: ports.plusHost.hosts, localId: baseHost()?.id ?? '' })
       : ports.transport.request('workspaceHosts', {}),
-    enabled: () => !ports.runtime?.conversationOnly,
+    // 会話だけの接続でも Plus の一覧は読める。ホストへの管理用の問い合わせは送らない。
+    enabled: () => ports.plusHost ? Boolean(baseHost()) : !ports.runtime?.conversationOnly,
     onChange: () => { controls?.paint(); syncPlaceNotice(); ports.channelsUi?.hostsChanged?.(); },
   });
   ports.plusHost?.subscribeHosts?.(() => { void gate.load(); });
+  // 一覧の通知の後で土台が決まる。その時点で作成先の「手元」を結び直す。
+  let baseId = baseHost()?.id;
+  ports.plusHost?.subscribeStatus?.(({ host }) => {
+    if (host?.id === baseId) return;
+    baseId = host?.id;
+    void gate.load();
+  });
   /** 送ろうとして止めた会話（その会話にいる間は、前の会話の案内を出し続ける） */
   let attemptedFor = null;
 
@@ -392,7 +419,8 @@ export function createMainControls(ports) {
     // Plus のブラウザーでは、最初につないだホスト（土台のクラウド）を実 ID の 1 行にする（Plus の一覧の同じホストと重ならない）
     localHost: () => ({
       id: baseHost()?.id || 'local',
-      name: remoteHostDisplay(globalThis.window?.plyRemote, baseHost()?.name ?? ports.runtime.hostCaps?.hostName),
+      cloud: baseHost()?.kind === 'cloud',
+      name: baseHost()?.kind === 'cloud' ? t('composer.place.cloud') : remoteHostDisplay(globalThis.window?.plyRemote, baseHost()?.name ?? ports.runtime.hostCaps?.hostName),
     }),
     ownHostId: () => ports.ownHostId?.() ?? '',
     // 最初の実行まではメインのホストを選べ、会話ができたら固定する（その会話のホストは変えられない）。
@@ -411,6 +439,7 @@ export function createMainControls(ports) {
     setDraftChildHosts: (hosts) => { if (ports.draft) ports.draft.childHosts = hosts; },
     repaint: () => {
       controls?.paint(); syncPlaceNotice();
+      if (ports.plusHost) ports.voiceUi?.sync();
       // メインのホストを選び直した: そのホストのエージェント・モデルで描き直す（ほかのホストの一覧は host-agents が読む）
       const host = controls ? composerHost() : paintedHost;
       if (host !== paintedHost) { paintedHost = host; syncTopbar({ list: false }).catch(() => {}); }
@@ -459,7 +488,7 @@ export function createMainControls(ports) {
             return hostRows ? hostRows.condensed({ id: b.id, label: b.label, capabilities: b.capabilities }) : ports.agentRows.condensed(ports.rowAgent(b));
           },
           agentHint: null,
-          models: modelsReady ? ports.models : {}, modelsPending: !modelsReady, model: ports.model,
+          models: modelsReady ? ports.models : {}, modelsPending: !modelsReady && (Boolean(host) || !ports.plusHost?.status?.freshCloud), model: ports.model,
           // 安全装置で切り替わったモデル（選んだモデルの札に「⇄ X」を添える）
           switched: ports.switched && ports.switched.sessionId === ports.current && !ports.answeredByChosen(ports.switched.model) ? { label: modelDisplayName(ports.models ?? {}, ports.switched.model) } : null,
           efforts: effortsReady ? ports.efforts : {}, effortsPending: !effortsReady, effort: ports.effort, effortDisabled: !effortsReady || ports.effortDisabled,

@@ -1,3 +1,6 @@
+import { createChannelStore } from '../../core/channels/store.mjs';
+import { ACTOR_PROOF_PATH, sendActorProof } from '../../web/remote/actor-proof-refresh.mjs';
+import { RESET_CODE } from '../../core/remote/frames.mjs';
 // 共有ホストの受け入れと、外されたときの受け口（U-1-9。core/remote/shared-host.mjs・docs/specs/remote-relay.md「共有ホスト」）。
 // 1) 受け入れ: 実物の中継と偽の Plus の券で、メンバー（ホストのアカウントと別の uid）の端末が入る・入れない場合を確かめる
 // 2) 同意: 同意の無い PC（plus-link・plus/hosts の既定）は capabilities を送らず・メンバーを断る。同意した PC とクラウド（server の sharedHostOn）は登録（PUT /v1/hosts）と host の券に capabilities.sharedHost が毎回載り・メンバーが入る。同意を外すと次の券から載せず・断る。共有先（workspaces）の差分が外された通知になる
@@ -27,6 +30,7 @@ import { Handshake, generateKeyPair, prologueFor } from '../../core/remote/noise
 import { Channel } from '../../core/remote/channel.mjs';
 import { relayWsUrl } from '../../core/remote/pairing.mjs';
 import { startServer } from '../lib/server.mjs';
+import { createBotEnablement } from '../../web/bot-enablement.mjs';
 import { open as openWs } from '../lib/ws-client.mjs';
 import { createFakeGates } from '../lib/fake-gate.mjs';
 import { createMessageQueue } from '../../core/message-queue.mjs';
@@ -76,7 +80,7 @@ function within(p, ms, label) {
   ]);
 }
 
-async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities, cloud, onActorProof, target = () => ({ host: '127.0.0.1', port: 1 }) } = {}) {
+async function harness({ hostKind, browserHaltOptions = { fetchImpl: async () => Response.json({ v: 1, halted: false }) }, devicesPerHost = 8, sharedHost, capabilities, cloud, onActorProof, target = () => ({ host: '127.0.0.1', port: 1 }) } = {}) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-shared-host-')));
   const dataDir = path.join(scratch, 'data');
   const plus = await startFakePlus();
@@ -89,7 +93,7 @@ async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities,
   const relayAddr = await relay.listen(0, '127.0.0.1');
   const relayUrl = `http://127.0.0.1:${relayAddr.port}`;
   const remote = createRemoteHost({ dataDir, cipher: plainCipher, target, token: 'tok',
-    env: {}, backoff: { minMs: 60, maxMs: 200 }, log: () => {}, hostKind });
+    env: {}, backoff: { minMs: 60, maxMs: 200 }, log: () => {}, hostKind, browserHaltOptions });
   await remote.setSettings({ enabled: true, hostName: 'shared-host', plusConnect: true });
   const identity = await remote.store.identity();
   plus.state.hosts[identity.hostId] = { hostId: identity.hostId, uid: UID, name: 'shared-host', platform: 'linux',
@@ -141,6 +145,24 @@ async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities,
 const deniedWith = (r, reason) => r?.denied === true && r?.reason === reason;
 
 export default async function (t) {
+  {
+    let halted = false;
+    const h = await harness({ sharedHost: true, browserHaltOptions: {
+      fetchImpl: async () => Response.json({ v: 1, halted }), pollMs: 100,
+    } });
+    try {
+      const key = generateKeyPair();
+      const conn = await connectBrowserViaRelay({ relayUrl: h.relayUrl, hostId: h.identity.hostId, hostPublicKey: h.identity.publicKey,
+        keyPair: key, ticket: await h.browserTicket(key, { uid: MEMBER, workspaceKind: 'organization' }) });
+      try {
+        halted = true;
+        await within(conn.wsClosed, 5000, '停止の印でメンバーの接続を切る');
+        t.ok('共有 PC で接続済みのメンバーにも停止の理由を送る', conn.closeInfo.goaway === 'browser_halted');
+        t.ok('停止中は承認済みのメンバーも新規メンバーも断る',
+          deniedWith(await h.member(key), 'browser_halted') && deniedWith(await h.member(generateKeyPair()), 'browser_halted'));
+      } finally { conn.close(); }
+    } finally { await h.close(); }
+  }
   // ---- 1) 受け入れ（同意の無い PC＝plus-link の既定 sharedHost: false では断る。同意した PC〈sharedHost: true〉ならメンバーは窓なしで入る）
   {
     const hOff = await harness();
@@ -781,8 +803,8 @@ export default async function (t) {
       });
       const codeOf = async (narrow, sessionId, op, args = {}) => { try { await narrow({ by: 'agent', sessionId }, args, op); return null; } catch (e) { return e?.code ?? String(e); } };
       const refusedOps = [{ id: 'settings.set', risk: 'write' }, { id: 'secrets.setVariable', risk: 'write' }, { id: 'routines.create', risk: 'write' },
-        { id: 'bots.create', risk: 'write' }, { id: 'bots.update', risk: 'write' }, { id: 'bots.setMode', risk: 'write' }, { id: 'bots.delete', risk: 'destructive' }];
-      const passedOps = [{ id: 'bots.wake', risk: 'guarded' }, { id: 'bots.routing', risk: 'write' }, { id: 'bots.list', risk: 'read' }, { id: 'channels.post', risk: 'write' }, { id: 'settings.get', risk: 'read' }];
+        { id: 'bots.update', risk: 'write' }, { id: 'bots.setMode', risk: 'write' }, { id: 'bots.delete', risk: 'destructive' }];
+      const passedOps = [{ id: 'bots.create', risk: 'write' }, { id: 'channels.create', risk: 'write' }, { id: 'bots.wake', risk: 'guarded' }, { id: 'bots.routing', risk: 'write' }, { id: 'bots.list', risk: 'read' }, { id: 'channels.post', risk: 'write' }, { id: 'settings.get', risk: 'read' }];
       const byPayer = {};
       for (const nonOwner of [false, true]) {
         byPayer[nonOwner ? 'member' : 'owner'] = {
@@ -790,7 +812,7 @@ export default async function (t) {
           passed: await Promise.all(passedOps.map(op => codeOf(botNarrow(nonOwner), 'org-bot', op))),
         };
       }
-      t.ok('ops B1-3: 組織の bot のターンの AI は、払い手がオーナーでもメンバーでも、PC 全体の書く操作と bot の作成・設定・削除を BOT_TURN_NOT_ALLOWED で断る',
+      t.ok('ops B1-3: 組織の bot のターンの AI は、払い手がオーナーでもメンバーでも、PC 全体の書く操作と bot の設定・削除を BOT_TURN_NOT_ALLOWED で断る',
         Object.values(byPayer).every(r => r.refused.every(c => c === 'BOT_TURN_NOT_ALLOWED')), JSON.stringify(byPayer));
       t.ok('ops B1-3: 組織の bot のターンの AI も、bot を使うだけの操作（bots.wake・bots.routing）・読む操作・チャンネルへの投稿は断らない',
         byPayer.owner.passed.every(c => c === null), JSON.stringify(byPayer.owner.passed));
@@ -803,7 +825,7 @@ export default async function (t) {
         personal === null && personalBots === null && readAsked === 2 && asked.length === 2, JSON.stringify({ personal, personalBots, asked }));
     }
 
-    // (d1) B1-2: 組織のワークスペースの bot の作成・設定・削除は、ホストのオーナーを含めて組織の owner・admin だけ（Plus の名簿）。
+    // (d1) B1-2: 組織のワークスペースの bot の設定・削除は、ホストのオーナーを含めて組織の owner・admin だけ（Plus の名簿）。
     // メンバーでも bot を使う操作と読み取りは通る。個人のワークスペースは見ない
     {
       t.ok('B1-2 isBotManageOp: bots の作成・更新・削除・承認モード・接続先・候補の設定は管理の操作。読み取り・起こす・候補を見るは違う。bots の外も違う',
@@ -811,35 +833,41 @@ export default async function (t) {
           .every(s => { const [id, risk] = s.split(':'); return isBotManageOp({ id, risk }); })
         && !['bots.list:read', 'bots.get:read', 'bots.wake:human-only', 'bots.routing:human-only', 'channels.create:write', 'settings.set:write']
           .some(s => { const [id, risk] = s.split(':'); return isBotManageOp({ id, risk }); }));
-      const roles = { [MEMBER]: 'member', 'user-admin': 'admin', 'user-org-owner': 'owner' };
-      const canManage = async (ws, uid) => ws === TENANT && ['owner', 'admin'].includes(roles[uid]);
+      const roles = { guest: 'guest', [MEMBER]: 'member', 'user-admin': 'admin', 'user-org-owner': 'owner' };
+      const canManage = async (ws, uid, creating) => ws === TENANT && (['owner', 'admin'].includes(roles[uid]) || (creating && roles[uid] === 'member'));
       const fixedFor = (uid, extra = {}) => createFixedScopeNarrow({ workspaceId: TENANT, delegation, access: accessOf, nonOwner: true, actorUid: uid, canManageBots: canManage, locale: 'ja', ...extra });
       const refusalOf = async (fn) => { try { await fn(); return null; } catch (e) { return e.code ?? String(e); } };
-      const create = { id: 'bots.create', risk: 'write' };
-      t.ok('B1-2 画面: 組織の member の bot の作成・削除・承認モードの変更は ORG_ADMIN_ONLY',
-        (await refusalOf(() => fixedFor(MEMBER)({ by: 'human', via: 'ui' }, { name: 'b' }, create))) === 'ORG_ADMIN_ONLY'
+      for (const id of ['bots.create', 'channels.create']) {
+        const op = { id, risk: 'write' };
+        const call = uid => refusalOf(() => fixedFor(uid)({ by: 'human', via: 'ui' }, {}, op));
+        t.ok(id + ' は一般メンバーまで。ゲストと未確認の人は断る',
+          await call(MEMBER) === null && await call('guest') === 'ORG_MEMBER_ONLY' && await call(null) === 'ORG_MEMBER_ONLY');
+      }
+      const update = { id: 'bots.update', risk: 'write' };
+      t.ok('B1-2 画面: 組織の member の bot の更新・削除・承認モードの変更は ORG_ADMIN_ONLY',
+        (await refusalOf(() => fixedFor(MEMBER)({ by: 'human', via: 'ui' }, { name: 'b' }, update))) === 'ORG_ADMIN_ONLY'
         && (await refusalOf(() => fixedFor(MEMBER)({ by: 'human', via: 'ui' }, { botId: 'x' }, { id: 'bots.delete', risk: 'guarded' }))) === 'ORG_ADMIN_ONLY'
         && (await refusalOf(() => fixedFor(MEMBER)({ by: 'human', via: 'ui' }, { botId: 'x', mode: 'm' }, { id: 'bots.setMode', risk: 'human-only' }))) === 'ORG_ADMIN_ONLY');
-      t.ok('B1-2 画面: 組織の admin・owner は bot を作れる',
-        (await refusalOf(() => fixedFor('user-admin')({ by: 'human', via: 'ui' }, { name: 'b' }, create))) === null
-        && (await refusalOf(() => fixedFor('user-org-owner')({ by: 'human', via: 'ui' }, { name: 'b' }, create))) === null);
+      t.ok('B1-2 画面: 組織の admin・owner は bot を更新できる',
+        (await refusalOf(() => fixedFor('user-admin')({ by: 'human', via: 'ui' }, { name: 'b' }, update))) === null
+        && (await refusalOf(() => fixedFor('user-org-owner')({ by: 'human', via: 'ui' }, { name: 'b' }, update))) === null);
       t.ok('B1-2 画面: member でも bot の一覧・起こすは通る',
         (await refusalOf(() => fixedFor(MEMBER)({ by: 'human', via: 'ui' }, {}, { id: 'bots.list', risk: 'read' }))) === null
         && (await refusalOf(() => fixedFor(MEMBER)({ by: 'human', via: 'ui' }, { botId: 'x' }, { id: 'bots.wake', risk: 'human-only' }))) === null);
       t.ok('B1-2 画面: uid が無い・名簿を引く口が無いメンバーは断る（安全側）',
-        (await refusalOf(() => fixedFor(null)({ by: 'human', via: 'ui' }, { name: 'b' }, create))) === 'ORG_ADMIN_ONLY'
-        && (await refusalOf(() => fixedFor('user-admin', { canManageBots: null })({ by: 'human', via: 'ui' }, { name: 'b' }, create))) === 'ORG_ADMIN_ONLY');
+        (await refusalOf(() => fixedFor(null)({ by: 'human', via: 'ui' }, { name: 'b' }, update))) === 'ORG_ADMIN_ONLY'
+        && (await refusalOf(() => fixedFor('user-admin', { canManageBots: null })({ by: 'human', via: 'ui' }, { name: 'b' }, update))) === 'ORG_ADMIN_ONLY');
       const ownerFixed = (uid, workspaceId = TENANT) => createFixedScopeNarrow({ workspaceId, delegation, access: accessOf, nonOwner: false, actorUid: uid, canManageBots: canManage, locale: 'ja' });
       t.ok('B1-2 画面: ホストのオーナーも組織の役割で決める（組織の member なら ORG_ADMIN_ONLY、owner・admin なら通る、サインインしていなければ断る）',
-        (await refusalOf(() => ownerFixed(MEMBER)({ by: 'human', via: 'ui' }, { name: 'b' }, create))) === 'ORG_ADMIN_ONLY'
+        (await refusalOf(() => ownerFixed(MEMBER)({ by: 'human', via: 'ui' }, { name: 'b' }, update))) === 'ORG_ADMIN_ONLY'
         && (await refusalOf(() => ownerFixed('user-admin')({ by: 'human', via: 'ui' }, { botId: 'x' }, { id: 'bots.delete', risk: 'guarded' }))) === null
-        && (await refusalOf(() => ownerFixed('user-org-owner')({ by: 'human', via: 'ui' }, { name: 'b' }, create))) === null
-        && (await refusalOf(() => ownerFixed(null)({ by: 'human', via: 'ui' }, { name: 'b' }, create))) === 'ORG_ADMIN_ONLY');
+        && (await refusalOf(() => ownerFixed('user-org-owner')({ by: 'human', via: 'ui' }, { name: 'b' }, update))) === null
+        && (await refusalOf(() => ownerFixed(null)({ by: 'human', via: 'ui' }, { name: 'b' }, update))) === 'ORG_ADMIN_ONLY');
       let personalAsked = 0;
       const personalFixed = createFixedScopeNarrow({ workspaceId: null, delegation, access: accessOf, actorUid: MEMBER, locale: 'ja',
         canManageBots: async () => { personalAsked += 1; return false; } });
-      t.ok('B1-2 画面: 個人のワークスペースの bot は名簿を見ない（今までどおり作れる）',
-        (await refusalOf(() => personalFixed({ by: 'human', via: 'ui' }, { name: 'b' }, create))) === null && personalAsked === 0, String(personalAsked));
+      t.ok('B1-2 画面: 個人のワークスペースの bot は名簿を見ない（今までどおり更新できる）',
+        (await refusalOf(() => personalFixed({ by: 'human', via: 'ui' }, { name: 'b' }, update))) === null && personalAsked === 0, String(personalAsked));
       const starters = { 'in-member': MEMBER, 'in-admin': 'user-admin' };
       // 本物（core/server.mjs の opsActorCanManageBots）と同じ形: メンバーのターンは始めた人、ほか（持ち主のターン）はホストのオーナーの役割
       const aiNarrow = (extra = {}, hostRole = 'owner') => createOpsNarrow({
@@ -851,34 +879,33 @@ export default async function (t) {
           return ws === TENANT && ['owner', 'admin'].includes(hostRole);
         }, locale: 'ja', ...extra,
       });
-      t.ok('B1-2 AI: member が始めたターンの AI の bots.create・bots.update は ORG_ADMIN_ONLY、始めた人が分からないターンも断る',
-        (await refusalOf(() => aiNarrow()({ by: 'agent', sessionId: 'in-member' }, { name: 'b' }, create))) === 'ORG_ADMIN_ONLY'
-        && (await refusalOf(() => aiNarrow()({ by: 'agent', sessionId: 'in-member' }, { botId: 'x' }, { id: 'bots.update', risk: 'write' }))) === 'ORG_ADMIN_ONLY'
-        && (await refusalOf(() => aiNarrow()({ by: 'agent', sessionId: 'in-unknown' }, { name: 'b' }, create))) === 'ORG_ADMIN_ONLY');
+      t.ok('B1-2 AI: member が始めたターンの AI の bots.update は ORG_ADMIN_ONLY、始めた人が分からないターンも断る',
+        (await refusalOf(() => aiNarrow()({ by: 'agent', sessionId: 'in-member' }, { name: 'b' }, update))) === 'ORG_ADMIN_ONLY'
+        && (await refusalOf(() => aiNarrow()({ by: 'agent', sessionId: 'in-unknown' }, { name: 'b' }, update))) === 'ORG_ADMIN_ONLY');
       t.ok('B1-2 AI: admin が始めたターンの AI・持ち主のターンの AI は通る。member のターンでも bots.list は通る',
-        (await refusalOf(() => aiNarrow()({ by: 'agent', sessionId: 'in-admin' }, { name: 'b' }, create))) === null
-        && (await refusalOf(() => aiNarrow()({ by: 'agent', sessionId: 'owner-s' }, { name: 'b' }, create))) === null
+        (await refusalOf(() => aiNarrow()({ by: 'agent', sessionId: 'in-admin' }, { name: 'b' }, update))) === null
+        && (await refusalOf(() => aiNarrow()({ by: 'agent', sessionId: 'owner-s' }, { name: 'b' }, update))) === null
         && (await refusalOf(() => aiNarrow()({ by: 'agent', sessionId: 'in-member' }, {}, { id: 'bots.list', risk: 'read' }))) === null);
-      t.ok('B1-2 AI: 名簿を引く口を渡さなければ、組織のワークスペースの bot の作成は誰のターンでも断る（安全側）',
-        (await refusalOf(() => aiNarrow({ canManageBots: null })({ by: 'agent', sessionId: 'in-admin' }, { name: 'b' }, create))) === 'ORG_ADMIN_ONLY'
-        && (await refusalOf(() => aiNarrow({ canManageBots: null })({ by: 'agent', sessionId: 'owner-s' }, { name: 'b' }, create))) === 'ORG_ADMIN_ONLY');
+      t.ok('B1-2 AI: 名簿を引く口を渡さなければ、組織のワークスペースの bot の更新は誰のターンでも断る（安全側）',
+        (await refusalOf(() => aiNarrow({ canManageBots: null })({ by: 'agent', sessionId: 'in-admin' }, { name: 'b' }, update))) === 'ORG_ADMIN_ONLY'
+        && (await refusalOf(() => aiNarrow({ canManageBots: null })({ by: 'agent', sessionId: 'owner-s' }, { name: 'b' }, update))) === 'ORG_ADMIN_ONLY');
       t.ok('B1-2 AI: 持ち主のターンの AI・CLI も、ホストのオーナーが組織の member なら ORG_ADMIN_ONLY',
-        (await refusalOf(() => aiNarrow({}, 'member')({ by: 'agent', sessionId: 'owner-s' }, { name: 'b' }, create))) === 'ORG_ADMIN_ONLY'
+        (await refusalOf(() => aiNarrow({}, 'member')({ by: 'agent', sessionId: 'owner-s' }, { name: 'b' }, update))) === 'ORG_ADMIN_ONLY'
         && (await refusalOf(() => aiNarrow({}, 'member')({ by: 'cli' }, { botId: 'x' }, { id: 'bots.update', risk: 'write' }))) === 'ORG_ADMIN_ONLY'
         && (await refusalOf(() => aiNarrow({}, 'admin')({ by: 'cli' }, { botId: 'x' }, { id: 'bots.update', risk: 'write' }))) === null);
       let personalAiAsked = 0;
       const personalAi = aiNarrow({ workspaceOfActor: async () => null, canManageBots: async () => { personalAiAsked += 1; return false; } });
-      t.ok('B1-2 AI: 個人のワークスペースの AI の bot の作成は名簿を見ない',
-        (await refusalOf(() => personalAi({ by: 'agent', sessionId: 'owner-s' }, { name: 'b' }, create))) === null && personalAiAsked === 0, String(personalAiAsked));
+      t.ok('B1-2 AI: 個人のワークスペースの AI の bot の更新は名簿を見ない',
+        (await refusalOf(() => personalAi({ by: 'agent', sessionId: 'owner-s' }, { name: 'b' }, update))) === null && personalAiAsked === 0, String(personalAiAsked));
       let nonOwnerAsked = 0;
       const counting = aiNarrow({ isNonOwner: async () => { nonOwnerAsked += 1; return true; } });
       await counting({ by: 'agent', sessionId: 'in-member' }, {}, { id: 'sessions.get', risk: 'read' });
       t.ok('B1-2 AI: 読む操作では、メンバーのターンかを確かめに行かない', nonOwnerAsked === 0, String(nonOwnerAsked));
       const refusalMessage = async (fn) => { try { await fn(); return ''; } catch (e) { return String(e.message ?? ''); } };
-      const jaMessage = await refusalMessage(() => fixedFor(MEMBER)({ by: 'human', via: 'ui' }, { name: 'b' }, create));
-      const enMessage = await refusalMessage(() => fixedFor(MEMBER, { locale: 'en' })({ by: 'human', via: 'ui' }, { name: 'b' }, create));
+      const jaMessage = await refusalMessage(() => fixedFor(MEMBER)({ by: 'human', via: 'ui' }, { name: 'b' }, update));
+      const enMessage = await refusalMessage(() => fixedFor(MEMBER, { locale: 'en' })({ by: 'human', via: 'ui' }, { name: 'b' }, update));
       t.ok('B1-2 ORG_ADMIN_ONLY の文は日本語と英語の両方にある（{{id}} を埋める）',
-        jaMessage.includes('bots.create') && jaMessage.includes('管理者') && enMessage.includes('bots.create') && enMessage.includes('admins'),
+        jaMessage.includes('bots.update') && jaMessage.includes('管理者') && enMessage.includes('bots.update') && enMessage.includes('admins'),
         JSON.stringify({ jaMessage, enMessage }));
     }
 
@@ -998,41 +1025,8 @@ export default async function (t) {
     t.ok('HTTP: オーナーの remote だけが /file-preview を出せる', browserHttpResource('/file-preview', 'remote') === 'conversation');
   }
 
-  // ---- 5) server.mjs の配線 + 送信待ちの actor 引き継ぎ
+  // ジョブと送信待ちには、開始した人を記録する。
   {
-    const src = await fs.readFile(new URL('../../core/server.mjs', import.meta.url), 'utf8');
-    t.ok('配線: WS の関所がメンバーに限り名指された全会話を検査する', /isNonOwnerScope\(browserScope\)\s*&&\s*await firstOutsideSession\(args,/.test(src));
-    t.ok('配線: 人の操作（ops）の関所へメンバーの印と actor を渡す', /nonOwner:\s*isNonOwnerScope\(browserScope\)/.test(src) && /actor:\s*actorOf\(browserScope\)/.test(src) && /createFixedScopeNarrow\(\{[^}]*nonOwner/.test(src));
-    t.ok('配線: ブラウザーの接続へ送る知らせは eventForScope を通し、メンバーへはその人宛ての数（inbox.counts(uid)）にする',
-      /eventForScope\(event,\s*browserConnections\.get\(ws\),\s*\{\s*countsFor:\s*\(uid\)\s*=>\s*inbox\.counts\(uid\)\s*\}\)/.test(src));
-    t.ok('配線: メンバーの会話の窓へ届くホスト全体の知らせは、通知の件数だけ',
-      /isBrowserRemote\(ws\) \|\|\s*\(event\?\.type === 'notificationsChanged' && isNonOwnerScope\(browserConnections\.get\(ws\)\)\)/.test(src));
-    t.ok('配線: メンバーの ops の通知は、その人宛ての行だけ（inboxForRecipient）',
-      /notifications:\s*nonOwner\s*\?\s*inboxForRecipient\(inboxForOps,\s*actor\?\.actorUid\)\s*:\s*inboxForOps/.test(src));
-    t.ok('配線: 外されたら止める口が plusHost の onWorkspacesRemoved に結ばれる', /onWorkspacesRemoved:\s*removed\s*=>\s*\{\s*void stopSharedTurns\(removed\)/.test(src));
-    t.ok('配線: 動いているターンの始めた人を prepareTurn で記録し、endTurn で消す（WS の note は無い）',
-      !/sharedTurns\.note\(/.test(src) && /runtime\.turns\.set\(turn\.key,\s*turn\);\s*\r?\n[^\n]*\r?\n\s*sharedTurns\.start\(turn\.key,\s*turn\.actor\)/.test(src) && /runtime\.turns\.delete\(turn\.key\);\s*\r?\n\s*sharedTurns\.clear\(turn\.key\)/.test(src));
-    t.ok('配線: 画面の中断コマンドからは hostRemoved を渡せない（内部の中断だけ）', /internal\s*&&\s*reason\s*===\s*HOST_REMOVED_REASON/.test(src));
-    t.ok('配線: アカウントの同期で、メンバーの端末を自分のものとして外さない', /plusDeviceBelongsTo\(d,\s*uid\)/.test(src));
-    t.ok('配線: 共有ホストが効いているか（sharedHostOn）は、PC なら 設定 › 共有 の同意・組織のクラウドならいつも。同意を飛ばすスイッチ・試験の口（環境変数）は無い',
-      /const sharedHostOn = \(\) => sharedHostCloud \|\| sharedHostPolicy\.consented\(\);/.test(src)
-      && !/SHARED_HOST_DECLARED|testSharedHost|PLEIAD_TEST_SHARED_HOST/.test(src));
-    t.ok('配線: メンバーの受け入れ（plus-link の sharedHost）・Plus へ載せる capabilities・チャンネルの人と名簿（ops の sharedHost）・人の @（listPeople）は、どれも呼ぶたびに sharedHostOn を見る',
-      /sharedHost:\s*sharedHostOn,/.test(src)
-      && /capabilities:\s*\(\)\s*=>\s*\(sharedHostOn\(\)\s*\?\s*SHARED_HOST_CAPABILITIES_ON\s*:\s*\{\}\)/.test(src)
-      && /sharedHost:\s*sharedHostOn\(\),/.test(src)
-      && /listPeople:\s*async channel => \(sharedHostOn\(\) \? channelDirectoryNames\(channel\?\.workspaceId\) : \[\]\)/.test(src));
-    t.ok('配線: 同意が変わったら、新しい host の券で中継を張り直す（capabilities とメンバーの受け入れを今の同意にそろえる）',
-      /const before = sharedHostOn\(\);[\s\S]{0,200}?await sharedHostPolicy\.setConsent\(consent\);[\s\S]{0,500}?if \(before !== sharedHostOn\(\)\) remote\.restartPlus\(\);/.test(src));
-    t.ok('配線: 共有ワークスペースだけを根拠にメンバーへ倒す最後の段は、共有ホストが効いている（同意した PC・クラウド）ときだけ効く',
-      /sharedHostOn\(\) && \(sharedTurns\.isShared\(workspaceId\)\s*\|\|\s*sharedTurns\.isRemoved\(workspaceId\)/.test(src));
-    t.ok('配線: メンバーのターンは、共有先と確かめられたときだけ始める（再起動で「外された」の記憶が消えても通さない）。確かめられなければ送信待ちは hostRemoved の印を付けて保留',
-      /async function memberWorkspaceShared\(workspace\)[\s\S]*?plusHost\.confirmWorkspaces\(\)/.test(src)
-      && /if \(starter && !\(await memberWorkspaceShared\(starter\.workspace\)\)\) return hooks\.queued \? 'hostRemoved' : 'cancelled'/.test(src));
-    t.ok('配線: 組織のクラウドのホストでは、メンバーのターンをホストの組織の会話だけで始める（GET /v1/hosts の共有先を待たない）。外された記憶が先',
-      /async function memberWorkspaceShared\(workspace\) \{\s*if \(sharedTurns\.isRemoved\(workspace\)\) return false;[\s\S]{0,200}?if \(cloudRuntime\.tenantId\) return cloudRuntime\.tenantId\.toLowerCase\(\) === String\(workspace \?\? ''\)\.toLowerCase\(\);\s*if \(sharedTurns\.isShared\(workspace\)\) return true;/.test(src));
-    t.ok('配線: 組織のクラウドのホストでは、その組織の会話を共有の対象としてメンバー側へ倒す（sharedHostOn のとき。クラウドはいつも）',
-      /sharedHostOn\(\) && \(sharedTurns\.isShared\(workspaceId\) \|\| sharedTurns\.isRemoved\(workspaceId\) \|\|[\s\S]{0,120}?cloudRuntime\.tenantId\?\.toLowerCase\(\) === String\(workspaceId\)\.toLowerCase\(\)\)\);/.test(src));
 
     // B1-3: シェルのジョブの終わりで起きるターンは、ジョブを始めたターンの払い手（間に別の人のターンがあっても変わらない）
     {
@@ -1048,15 +1042,6 @@ export default async function (t) {
         jobs.take('s1', 'job-a') === undefined && jobs.take('s1', 'job-x') === undefined && jobs.take('s2', 'job-b') === undefined);
       t.ok('B1-3 ジョブの actor: オーナーのターンで始めたジョブは null（オーナーが払う。最後にターンを始めた人へは落とさない）',
         jobs.take('s1', 'job-o') === null && jobs.take('s1', 'job-b')?.uid === 'user-3' && jobs.size === 0);
-      t.ok('配線 B1-3: ジョブの始まりで走っているターンの払い手を控え（起動の戻しの間は控えない）、終わりで取り出して deliverJobEnd へ渡す',
-        /const live = shellJobsRestoring \? null : runtime\.turns\.get\(sessionId\);\s*\r?\n\s*if \(live\) shellJobActors\.remember\(sessionId, job\.jobId, sharedTurns\.get\(sessionId\) \?\? live\.actor \?\? null\)/.test(src)
-        && /const starter = shellJobActors\.take\(sessionId, job\.jobId\);[\s\S]{0,600}?deliverJobEnd\(sessionId, job, tail, starter\)/.test(src)
-        && /shellJobsRestoring = true;[\s\S]{0,200}?shellBridge\.restore\(heldJobs\)[\s\S]{0,80}?shellJobsRestoring = false/.test(src));
-      t.ok('配線 B1-3: deliverJobEnd は控えた払い手を使い、控えが無いとき（起動の戻し）だけ最後にターンを始めた人に落とす',
-        /const actor = starter !== undefined \? starter : await sessionLastActor\(sessionId\)/.test(src));
-      t.ok('配線 B1-3: 払い手を決めた内部のターン（bot の配送）は、オーナーでも「最後にターンを始めた人」を書き直す（前のメンバーを引き継がない）',
-        /actorDecided: hooks\.actorDecided === true/.test(src)
-        && (src.match(/turn\.actor \|\| turn\.userInitiated \|\| turn\.actorDecided\)+ recordSessionActor\(/g) ?? []).length === 2);
     }
 
     // outbox の retryPaused / accept(resumePaused) / action(retry) が actorUid・actorWorkspace を再開した人に合わせる
@@ -1309,8 +1294,6 @@ export default async function (t) {
       const s3 = l.isShared(TENANT) && !l.isRemoved(TENANT);
       return s1 && s2 && s3;
     })());
-    const serverSrc = await fs.readFile(new URL('../../core/server.mjs', import.meta.url), 'utf8');
-    t.ok('サーバーの中断の理由の一覧にも hostRemoved が在る', /const INTERRUPT_REASONS = new Set\([^)]*HOST_REMOVED_REASON/.test(serverSrc));
   }
 
   // ---- 6b) 見直しの時計: 動く会話がある間だけ見る・外れた接続の切れ目に 1 回見る
@@ -1382,7 +1365,7 @@ export default async function (t) {
 }
 
 /** メンバーのブラウザーとして中継へ Noise IK で入り、承認後にそのまま HTTP と /ws を開く試験クライアント */
-async function connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair, ticket }) {
+async function connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair, ticket, approve }) {
   const ws = new WebSocket(relayWsUrl(relayUrl, '/v1/device'), {
     headers: { 'x-pleiad-host': hostId, 'x-pleiad-ticket': ticket.relay },
     perMessageDeflate: false, maxPayload: 70_000,
@@ -1413,8 +1396,13 @@ async function connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair
   ws.send(hs.writeMessage(Buffer.from(JSON.stringify({ proto: 1, name: 'Plus Browser', platform: 'browser', app: 'test', plus: { ticket: ticket.admission, origin: ORIGIN } }))));
   hs.readMessage(await nextRaw());
   const transport = hs.split();
-  ws.send(transport.encrypt(Buffer.from(JSON.stringify({ type: 'admit' }))));
-  const admitMsg = JSON.parse(transport.decrypt(await nextRaw()).toString('utf8'));
+  ws.send(transport.encrypt(Buffer.from(JSON.stringify({ type: approve ? 'pair' : 'admit' }))));
+  const receive = async () => JSON.parse(transport.decrypt(await nextRaw()).toString('utf8'));
+  let admitMsg = await receive();
+  if (admitMsg?.type === 'waiting' && approve) {
+    await approve();
+    admitMsg = await receive();
+  }
   if (admitMsg?.type !== 'approved') { ws.close(); throw new Error(`member admit failed: ${JSON.stringify(admitMsg)}`); }
   const ch = new Channel({ role: 'device', transport, send: b => ws.send(b), hello: { app: 'test', shell: 'browser' }, bufferedAmount: () => ws.bufferedAmount });
   const hello = new Promise((res, rej) => {
@@ -1423,6 +1411,7 @@ async function connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair
     ch.once('close', e => { clearTimeout(timer); rej(e ?? new Error('channel closed')); });
   });
   const closeInfo = { closed: false, code: null, reason: '' };
+  ch.once('goaway', ({ code }) => { closeInfo.goaway = code; });
   let resolveWsClose;
   const wsClosed = new Promise(r => { resolveWsClose = r; });
   ws.on('close', (code, reason) => {
@@ -1475,7 +1464,7 @@ async function connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair
       s.on('reject', st => { clearTimeout(timer); reject(new Error(`WS /ws rejected ${st}`)); });
       s.on('reset', code => { clearTimeout(timer); reject(new Error(`WS /ws reset ${code}`)); });
     });
-    await within(ready, 10_000, 'ブラウザー WS の ready');
+    const hello = await within(ready, 10_000, 'ブラウザー WS の ready');
     const failPending = (err) => { for (const [id, p] of [...pending]) { pending.delete(id); p.rej(err); } };
     s.on('close', (code, reason) => failPending(Object.assign(new Error(`ws closed ${code} ${reason ?? ''}`), { code: 'WS_CLOSED', wsCode: code, wsReason: reason ?? '' })));
     s.on('reset', (code) => failPending(Object.assign(new Error(`ws reset ${code}`), { code: 'WS_RESET' })));
@@ -1487,10 +1476,10 @@ async function connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair
       pending.set(id, { res: v => { clearTimeout(timer); res(v); }, rej: e => { clearTimeout(timer); rej(e); } });
       s.send(JSON.stringify({ kind: 'command', command, id, args })).catch(e => { pending.delete(id); clearTimeout(timer); rej(e); });
     });
-    return { cmd, events, close: () => s.close(1000).catch(() => {}) };
+    return { ready: hello, cmd, events, close: () => s.close(1000).catch(() => {}) };
   };
 
-  return { get, openAppWs, closeInfo, wsClosed, close: () => { ch.close(); ws.close(1000); } };
+  return { get, openAppWs, refreshProof: token => sendActorProof(ch, token), closeInfo, wsClosed, close: () => { ch.close(); ws.close(1000); } };
 }
 
 async function runServerIntegration(t) {
@@ -1520,6 +1509,12 @@ async function runServerIntegration(t) {
     workspaces: { [TENANT]: { folders: [scratch], secrets: [] } } }));
   // B1-5: オーナーのチャンネルを作る（channels.create は bot がオンのときだけ）
   await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ botEnablement: { enabled: true, since: 0 } }));
+  const callChannel = 'c_000000000aaaaaa';
+  const callee = 'user-4';
+  await createChannelStore({ dir: path.join(dataDir, 'channels') }).saveChannel({
+    id: callChannel, kind: 'channel', name: 'shared-call', workspaceId: TENANT,
+    members: [], people: [MEMBER, callee].map(uid => ({ uid, addedAt: Date.now() })), createdAt: Date.now(),
+  });
   // 先に relay のポートを決め、その URL で偽 Plus とサーバーを起こす
   let plusRef = null;
   const verifier = createIdTokenVerifier({ jwksUrl: () => plusRef.jwksUrl, projectId: () => 'test-project' });
@@ -1552,7 +1547,12 @@ async function runServerIntegration(t) {
         ...gates.env,
       },
     });
-    admin = await openWs({ port: server.port, token: server.token, autoAllow: true });
+    let approvalSession, approvalChild;
+    const openAdmin = () => openWs({ port: server.port, token: server.token, onEvent(event, client) {
+      if (event.type === 'permission' && event.sessionId !== approvalSession && event.sessionId !== approvalChild && !event.settingChange)
+        return client.cmd('resolvePermission', { id: event.id, allow: true });
+    } });
+    admin = await openAdmin();
     // Plus へログインし、公式の中継をつなぐ
     await admin.cmd('plusLogin');
     const loginUrl = await until(() => {
@@ -1575,7 +1575,8 @@ async function runServerIntegration(t) {
     const makeMemberTicket = async (keyPair, tenantId = TENANT, uid = MEMBER) => {
       const base = await issueTicket({ request: (m, p, b) => plusClient.request(m, p, { body: b }), purpose: 'device', keyPair, hostId });
       const p = JSON.parse(Buffer.from(base.admission.split('.')[1], 'base64url').toString('utf8'));
-      const admission = plus.signTicket({ ...p, jti: b64url(crypto.randomBytes(16)), uid, deviceKind: 'browser', origin: ORIGIN, tenantId, workspaceKind: 'organization', exp: p.iat + 60 });
+      const workspaceKind = uid === UID ? 'personal' : 'organization';
+      const admission = plus.signTicket({ ...p, jti: b64url(crypto.randomBytes(16)), uid, deviceKind: 'browser', origin: ORIGIN, tenantId, workspaceKind, exp: p.iat + 60 });
       return { relay: base.relay, admission };
     };
 
@@ -1592,6 +1593,11 @@ async function runServerIntegration(t) {
     const otherKey = generateKeyPair();
     otherConn = await connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair: otherKey, ticket: await makeMemberTicket(otherKey, OTHER_TENANT, 'user-3') });
     otherWs = await otherConn.openAppWs();
+    t.ok('異なる組織のメンバーはどちらも会話専用で接続する',
+      [memWs, otherWs].every(client => client.ready.browserAccess === 'conversation'));
+    const proof = plus.actorProof({ uid: MEMBER, tenantId: TENANT, hostId });
+    t.ok('接続中の認証更新は同じ組織の本人に限る', await memConn.refreshProof(proof) && !(await otherConn.refreshProof(proof)));
+    t.ok('認証更新の GET は転送せず拒否する', (await memConn.get(ACTOR_PROOF_PATH)).reset === RESET_CODE.FORBIDDEN);
 
     const newOrgSession = async (wsClient = memWs) => (await wsClient.cmd('newSession', { backend: 'fake', cwd: scratch })).sessionId;
     const sPersonal = (await admin.cmd('newSession', { backend: 'fake', cwd: scratch })).sessionId;
@@ -1605,11 +1611,11 @@ async function runServerIntegration(t) {
       && (await refuses(memWs.cmd('loadSession', { sessionId: sPersonal }))) === 'SESSION_NOT_FOUND');
     t.ok('統合 関所: メンバーが別組織の会話へ sendMessage すると SESSION_NOT_FOUND',
       (await refuses(memWs.cmd('sendMessage', { sessionId: sOther, messageId: 'msg-other-1234', prompt: 'echo:no' }))) === 'SESSION_NOT_FOUND');
-    t.ok('統合 関所: メンバーが invoke（チャンネル・知らせ・通話の合図の外: bots.get / todos.list / settings.get / channels.create）を呼ぶと SESSION_NOT_FOUND',
+    t.ok('統合 関所: メンバーが invoke（チャンネル・知らせ・通話の合図の外: bots.get / todos.list / settings.get / settings.set）を呼ぶと SESSION_NOT_FOUND',
       (await refuses(memWs.cmd('invoke', { op: 'bots.get', args: { id: 'b1' } }))) === 'SESSION_NOT_FOUND'
       && (await refuses(memWs.cmd('invoke', { op: 'todos.list', args: {} }))) === 'SESSION_NOT_FOUND'
       && (await refuses(memWs.cmd('invoke', { op: 'settings.get', args: {} }))) === 'SESSION_NOT_FOUND'
-      && (await refuses(memWs.cmd('invoke', { op: 'channels.create', args: { name: 'by-member' } }))) === 'SESSION_NOT_FOUND');
+      && (await refuses(memWs.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: false } }))) === 'SESSION_NOT_FOUND');
     // B1-5: メンバーはチャンネルの一覧・読む op を呼べるが、見えるのは自分が people に居る組織のチャンネルだけ。オーナーの個人のチャンネルは無いものと同じ
     const memEventsFrom = memWs.events.length;
     const ownerEventsFrom = admin.mark();
@@ -1621,7 +1627,7 @@ async function runServerIntegration(t) {
       Boolean(ownerChannel?.id)
       && (await refuses(memWs.cmd('invoke', { op: 'channels.read', args: { channelId: ownerChannel.id } }))) === 'CHANNEL_NOT_FOUND'
       && (await refuses(memWs.cmd('invoke', { op: 'channels.post', args: { channelId: ownerChannel.id, text: 'hi' } }))) === 'CHANNEL_NOT_FOUND'
-      && (await refuses(memWs.cmd('invoke', { op: 'call.join', args: { channelId: ownerChannel.id, media: { audio: true } } }))) === 'CHANNEL_NOT_FOUND');
+      && (await refuses(memWs.cmd('invoke', { op: 'call.join', args: { channelId: ownerChannel.id, media: { audio: true } } }))) === 'CALL_UPDATE_REQUIRED');
     // B1-5: チャンネルの出来事は、メンバーの接続へは people に居るチャンネルのものだけ流す（core/remote/member-channel-events.mjs）。
     // オーナーの個人のチャンネルの作成・投稿は、オーナーの画面には今までどおり届き、メンバーの接続には名前も id も届かない
     await admin.cmd('invoke', { op: 'channels.post', args: { channelId: ownerChannel.id, text: 'owner-secret-post-b15' } });
@@ -1631,6 +1637,28 @@ async function runServerIntegration(t) {
     t.ok('統合 B1-5: オーナーのチャンネルの作成・投稿の出来事は、オーナーには届き、メンバーの接続には（名前も id も）届かない',
       admin.since(ownerEventsFrom).some(e => e.type === 'channelsChanged' && e.channel?.id === ownerChannel.id) && memLeak.length === 0,
       JSON.stringify(memLeak));
+    const phoneKey = generateKeyPair();
+    const phoneConn = await connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair: phoneKey,
+      ticket: await makeMemberTicket(phoneKey, TENANT, callee) });
+    const phone = await phoneConn.openAppWs();
+    try {
+      const invoke = (client, id, args = {}) => client.cmd('invoke', { op: 'call.' + id, args: { version: 2, ...args } });
+      const room = { kind: 'channel', channelId: callChannel };
+      const media = { audio: true, camera: false, screen: false };
+      const start = { room, channelId: callChannel, media, intent: 'start', requestId: 'start' };
+      t.ok('別組織から新方式の通話にも入れない', await refuses(invoke(otherWs, 'join', start)) === 'CHANNEL_NOT_FOUND');
+      const { callId } = await invoke(memWs, 'join', start);
+      const ref = { room, channelId: callChannel, callId };
+      const { rings } = await invoke(phone, 'pending');
+      t.ok('着信は同じ組織の本人だけに届く', rings[0]?.callId === callId &&
+        phone.events.some(e => e.signal === 'ring' && e.callId === callId) &&
+        !(await invoke(otherWs, 'pending')).rings.length && !otherWs.events.some(e => e.callId === callId));
+      const accepted = await invoke(phone, 'join', { ...ref, media, requestId: 'accept', intent: 'accept', ringId: rings[0].ringId });
+      t.ok('着信から参加して相手の席を確認', accepted.peers[0]?.uid === MEMBER && !(await invoke(phone, 'pending')).rings.length);
+      await phone.close();
+      await until(async () => !(await invoke(memWs, 'snapshot', { ...ref, afterSeq: 0 })).peers.length, 5000, '相手だけ退出');
+      t.ok('相手が切断しても発信者の席は残る', (await invoke(memWs, 'leave', ref)).left);
+    } finally { await phoneConn.close(); }
     const httpOther = await memConn.get(`/present-body?sessionId=${encodeURIComponent(sOther)}&id=x`);
     const httpPreview = await memConn.get(`/file-preview?sessionId=${encodeURIComponent(sOrg)}&path=a`);
     t.ok('統合 関所: メンバーの HTTP（別組織の /present-body と /file-preview）は 404',
@@ -1670,6 +1698,85 @@ async function runServerIntegration(t) {
     const memInbox = await memWs.cmd('invoke', { op: 'notifications.list', args: {} });
     t.ok('統合 B1-5: メンバーの知らせの件数・一覧は、その人宛ての行だけ（オーナーの完了・失敗の知らせを見せない）',
       memCount?.unread === 0 && memInbox?.items?.length === 0, JSON.stringify({ ownerCount, memCount, items: memInbox?.items?.length }));
+    const updates = memWs.events.slice(memEventsFrom).filter(e => e.type === 'notificationsChanged');
+    t.ok('メンバーに配信する未読件数には持ち主の通知を含めない',
+      updates.length > 0 && updates.every(e => e.unread === memCount.unread));
+    const marked = await memWs.cmd('invoke', { op: 'notifications.markRead', args: { all: true } });
+    const afterMemberRead = await admin.cmd('invoke', { op: 'notifications.count', args: {} });
+    t.ok('メンバーの一括既読は持ち主の通知に届かない',
+      marked.changed === 0 && afterMemberRead.unread >= ownerCount.unread);
+    const peer = await openWs({ port: server.port, token: server.token });
+    try {
+      const status = '組織内だけ';
+      await peer.cmd('createStatus', { status, workspaceId: TENANT });
+      const has = rows => rows.some(row => row.status === status);
+      t.ok('別の接続で作った状態は指定した組織だけに残る',
+        has(await admin.cmd('listStatuses', { workspaceId: TENANT }))
+        && !has(await admin.cmd('listStatuses', { workspaceId: OTHER_TENANT }))
+        && !has(await admin.cmd('listStatuses', { workspaceId: null })));
+      for (const command of ['createStatus', 'invoke']) {
+        const args = command === 'invoke' ? { op: 'statuses.create', args: { status } } : { status };
+        t.ok(command + ' は不正なワークスペース指定を拒む',
+          await refuses(peer.cmd(command, { ...args, workspaceId: 42 })) === 'WORKSPACE_MISMATCH');
+      }
+    } finally { peer.close(); }
+    const ownerKey = generateKeyPair();
+    const from = admin.mark();
+    const ownerConn = await connectBrowserViaRelay({
+      relayUrl, hostId, hostPublicKey, keyPair: ownerKey, ticket: await makeMemberTicket(ownerKey, OTHER_TENANT, UID),
+      approve: async () => {
+        const event = await admin.waitFor(e => e.type === 'remotePairing' && e.phase === 'request', { from, ms: 10000 });
+        await admin.cmd('remotePairingApprove', { id: event.request.id });
+      },
+    });
+    try {
+      // どの画面も個人の承認を受け取れない間に、承認待ちにする。
+      const { sessionId } = await admin.cmd('newSession', { backend: 'fake', cwd: scratch });
+      const beforeWait = memWs.events.length;
+      await admin.cmd('sendMessage', { sessionId, messageId: 'msg-wait-owner', prompt: 'ask HOLD_TURN:owner-offline' });
+      const disconnected = new Promise(resolve => admin.ws.once('close', resolve));
+      admin.close();
+      await disconnected;
+      await gates.open('owner-offline');
+      await until(() => memWs.events.slice(beforeWait).some(e => e.type === 'notificationsChanged'),
+        10000, '承認待ちの通知件数の更新');
+      const browser = await ownerConn.openAppWs();
+      const card = await until(() => browser.events.find(e => e.type === 'permission' && e.sessionId === sessionId),
+        10000, '個人のブラウザーに未通知の承認を届ける');
+      t.ok('接続時の個人の承認は会話専用のメンバーに届かない',
+        card.notifyReply && [memWs, otherWs].every(client => !client.events.some(e => e.id === card.id)));
+      await browser.cmd('resolvePermission', { id: card.id, allow: false });
+      admin = await openAdmin();
+      t.ok('持ち主の個人ブラウザーにはリモートの権限を返す', browser.ready.browserAccess === 'remote');
+      t.ok('持ち主の接続ではメンバーの認証を更新できない', !(await ownerConn.refreshProof(proof)));
+      const avatar = '/plus-avatar/user-3';
+      plus.state.avatars = { 'user-3': { type: 'image/png', bytes: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64') } };
+      t.ok('持ち主が取得できる別組織のアバターをメンバーには返さない',
+        (await ownerConn.get(avatar)).status === 200 && (await memConn.get(avatar)).status === 404);
+      const channel = await admin.cmd('invoke', { op: 'channels.create', args: { name: 'owner-browser' } });
+      const changed = e => e.type === 'channelsChanged' && e.channel?.id === channel.id;
+      await until(() => browser.events.some(changed), 10000, '持ち主のブラウザーにチャンネルの作成を配信');
+      await memWs.cmd('invoke', { op: 'notifications.count', args: {} });
+      t.ok('個人のチャンネル作成は持ち主のブラウザーだけに届く',
+        browser.events.some(changed) && !memWs.events.some(changed) && !otherWs.events.some(changed));
+      const status = '個人ブラウザー限定';
+      await browser.cmd('createStatus', { status });
+      await browser.cmd('setStatusIcon', { status, icon: 'P', workspaceId: null });
+      await browser.cmd('renameStatus', { from: status, to: '変更後', workspaceId: null });
+      const personal = await browser.cmd('listStatuses', {});
+      t.ok('ブラウザーで作成・変更した状態は個人だけに残る',
+        personal.some(row => row.status === '変更後' && row.icon === 'P')
+        && !(await admin.cmd('listStatuses', { workspaceId: TENANT })).some(row => row.status === '変更後'));
+      for (const command of ['createStatus', 'invoke']) {
+        const args = command === 'invoke' ? { op: 'statuses.create', args: { status } } : { status };
+        const code = await refuses(browser.cmd(command, { ...args, workspaceId: TENANT }));
+        t.ok(command + ' は個人接続から組織への書き込みを理由付きで拒む', code === 'WORKSPACE_MISMATCH', code);
+      }
+      for (const workspaceId of [null, TENANT]) {
+        t.ok('拒否した状態はどちらにも残らない', !(await admin.cmd('listStatuses', { workspaceId })).some(row => row.status === status));
+      }
+    } finally { ownerConn.close(); }
     const policyView = await admin.cmd('sharedHostPolicy');
     t.ok('統合 B1-8: 設定 › 共有 の中身（同意・ワークスペースごとの登録）をオーナーの画面が読める（スイッチの有無 declared は返さない）',
       !('declared' in (policyView ?? {})) && policyView?.cloud === false && policyView?.consented === true && policyView.workspaces.some(w => w.id === TENANT && w.folders.length === 1),
@@ -1682,6 +1789,14 @@ async function runServerIntegration(t) {
     // ---- 7.2) B2: actorUid の付与と偽装不可
     const isRunning = async id => Boolean((await admin.cmd('loadSession', { sessionId: id, live: true })).stream);
     const interruptedReason = async id => (await admin.cmd('loadSession', { sessionId: id })).interrupted?.reason ?? null;
+    {
+      const { sessionId } = await admin.cmd('newSession', { backend: 'fake', cwd: scratch });
+      await admin.cmd('sendMessage', { sessionId, messageId: 'msg-abort-user', prompt: 'slow' });
+      await until(() => isRunning(sessionId), 10000, '中断するターンの開始');
+      await admin.cmd('abort', { sessionId, reason: 'hostRemoved' });
+      const reason = await until(() => interruptedReason(sessionId), 10000, '画面からの中断理由');
+      t.ok('画面から共有解除の理由を指定しても利用者の中断として残る', reason === 'user', reason);
+    }
     const memAccepted = await memWs.cmd('sendMessage', {
       sessionId: sOrg, messageId: 'msg-spoof-mem1', prompt: 'echo:ok',
       actorUid: 'spoofed-owner', actorWorkspace: OTHER_TENANT,
@@ -1722,38 +1837,112 @@ async function runServerIntegration(t) {
     t.ok('統合 B1(b): メンバーの AI でも、会話の操作（sessions.setTitle）と読み取り（settings.get）は通る',
       b1bTitle?.title === 'member-title-ok' && b1bGet?.key === 'locale',
       JSON.stringify({ b1bTitle, b1bGet }));
+    const ownerTurnFrom = admin.mark();
     await admin.cmd('sendMessage', {
       sessionId: sOrg, messageId: 'msg-b1b-own-set',
       prompt: `control:${JSON.stringify({ name: 'set_setting', arguments: { key: 'locale', value: 'en' } })}`,
     });
+    await admin.waitFor(e => e.type === 'turnEnd' && e.sessionId === sOrg, { from: ownerTurnFrom, ms: 10_000 });
     await until(async () => !(await isRunning(sOrg)) && (await admin.cmd('listMessages', { sessionId: sOrg })).some(m => m.id === 'msg-b1b-own-set' && m.status === 'sent'), 10_000, 'B1(b): オーナー AI 完了');
     const b1bOwnSet = parseLine(await lastAssistant(sOrg));
     t.ok('統合 B1(b): 同じ組織の会話でも、持ち主の AI は HOST_OWNER_ONLY で断られない',
       b1bOwnSet?.code !== 'HOST_OWNER_ONLY' && (b1bOwnSet?.key === 'locale' || b1bOwnSet?.value === 'en'),
       JSON.stringify(b1bOwnSet));
 
-    // ---- 7.2c) B1-2: 組織の member が始めたターンの AI は、bot の作成・設定・削除を ORG_ADMIN_ONLY で断られる（役割は Plus の名簿）
+    // ---- 7.2c) B1-2: 組織の member が始めたターンの AI は、bot の設定・削除を ORG_ADMIN_ONLY で断られる（役割は Plus の名簿）
     const directoryCalls = [];
     plus.route('GET', /^\/v1\/tenants\/([^/]+)\/directory$/, (req, res, url, m) => {
       directoryCalls.push({ tenant: m[1], auth: Boolean(req.headers.authorization) });
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ members: [{ uid: UID, role: 'owner' }, { uid: MEMBER, role: 'member' }] }));
+      res.end(JSON.stringify({ members: [{ uid: UID, role: 'owner' }, { uid: MEMBER, role: 'member' }, { uid: 'user-3', role: 'guest' }] }));
     });
     await memWs.cmd('sendMessage', {
       sessionId: sOrg, messageId: 'msg-b12-mem',
       prompt: `control:${JSON.stringify([
-        { name: 'call_op', arguments: { op: 'bots.create', args: { name: 'member-bot' } } },
+        { name: 'call_op', arguments: { op: 'bots.create', args: { name: 'PayBot', backend: 'fake' } } },
         { name: 'call_op', arguments: { op: 'bots.delete', args: { botId: 'bot-x' } } },
         { name: 'call_op', arguments: { op: 'bots.list', args: {} } },
       ])}`,
     });
     await until(async () => !(await isRunning(sOrg)) && (await admin.cmd('listMessages', { sessionId: sOrg })).some(m => m.id === 'msg-b12-mem' && m.status === 'sent'), 10_000, 'B1-2: メンバー AI 完了');
     const [b12Create, b12Delete, b12List] = (await lastAssistant(sOrg)).split('\n').map(parseLine);
-    t.ok('統合 B1-2: 組織の member が始めたターンの AI の bots.create・bots.delete は ORG_ADMIN_ONLY（承認カードの前に断る）',
-      b12Create?.code === 'ORG_ADMIN_ONLY' && b12Delete?.code === 'ORG_ADMIN_ONLY', JSON.stringify({ b12Create, b12Delete }));
+    t.ok('統合 B1-2: 組織の member が始めたターンの AI の bot 作成は承認待ち、削除は管理者だけ',
+      Boolean(b12Create?.requestId) && b12Delete?.code === 'ORG_ADMIN_ONLY', JSON.stringify({ b12Create, b12Delete }));
     t.ok('統合 B1-2: 同じターンでも bots.list（読むだけ）は断られない', b12List?.code !== 'ORG_ADMIN_ONLY', JSON.stringify(b12List));
     t.ok('統合 B1-2: 役割はホストのオーナーのサインインで Plus の名簿（GET /v1/tenants/{id}/directory）から引き、覚えて 1 回だけ読む',
       directoryCalls.length === 1 && directoryCalls[0].tenant === TENANT && directoryCalls[0].auth, JSON.stringify(directoryCalls));
+
+    const memberOp = (op, args = {}) => memWs.cmd('invoke', { op, args });
+    const enabled = await createBotEnablement(memberOp).read();
+    const created = await memberOp('channels.create', { name: 'by-member' });
+    const memberBot = await memberOp('bots.create', { name: 'MemberBot', backend: 'fake' });
+    t.ok('共有 PC のメンバーが組織に bot とチャンネルを作り、自分の一覧から開ける',
+      enabled === true && memberBot.workspaceId === TENANT && (await memberOp('channels.list')).channels.some(c => c.id === created.id));
+    const dmArgs = { channelId: memberBot.dmChannelId };
+    t.ok('作成者は bot 一覧を取得できなくても自分の bot の DM を一覧から開いて読める',
+      await refuses(memberOp('bots.list')) === 'SESSION_NOT_FOUND' &&
+      (await memberOp('channels.list')).channels.some(c => c.id === dmArgs.channelId && c.botId === memberBot.id) &&
+      (await memberOp('channels.get', dmArgs)).botId === memberBot.id &&
+      Array.isArray((await memberOp('channels.read', dmArgs)).posts));
+    for (const op of ['channels.create', 'bots.create']) {
+      t.ok('ゲストは自分の組織でも作成を拒否 ' + op,
+        await refuses(otherWs.cmd('invoke', { op, args: { name: 'guest-test' } })) === 'ORG_MEMBER_ONLY');
+      t.ok('別の組織を指定した作成は拒否 ' + op,
+        await refuses(memberOp(op, { name: 'outside', workspaceId: OTHER_TENANT })) === 'SESSION_NOT_FOUND');
+    }
+
+    // 同じ組織でも、承認を求めた人によって答えられる接続が変わる。
+    approvalSession = await newOrgSession();
+    for (const sender of [admin, memWs]) {
+      const from = memWs.events.length;
+      const ownerFrom = admin.mark();
+      const own = sender === admin;
+      await sender.cmd('sendMessage', { sessionId: approvalSession, messageId: own ? 'msg-owner-ask' : 'msg-member-ask', prompt: 'ask' });
+      const observation = (ws, start, key, match) => ws.events.slice(start)
+        .filter(e => e.type === 'waitingCards').flatMap(e => e[key] ?? []).find(match);
+      // オーナーが自動回答すると、名簿を照会中のメンバーには回答後の一覧だけが届き得る。
+      const card = await until(() => {
+        const pending = observation(admin, ownerFrom, 'cards', c => c.sessionId === approvalSession);
+        if (!pending) return null;
+        if (!admin.waitingCards.some(c => c.id === pending.id))
+          throw new Error('メンバーの回答権限を確かめる前に承認が終了した');
+        return observation(memWs, from, 'cards', c => c.id === pending.id && c.sessionId === approvalSession);
+      }, 10000, 'オーナーとメンバーに同じ承認カードを配信');
+      const answer = { id: card.id, allow: true };
+      if (own) {
+        t.ok('オーナーの承認はメンバーには閲覧のみで、別組織には存在を明かさない',
+          card.answerable === false && await refuses(otherWs.cmd('resolvePermission', answer)) === 'SESSION_NOT_FOUND');
+        t.ok('メンバーが直接回答しても拒否され、承認待ちが残る',
+          await refuses(memWs.cmd('resolvePermission', answer)) === 'NOT_ANSWERER'
+          && admin.waitingCards.some(c => c.id === card.id));
+      } else {
+        t.ok('依頼したメンバー自身は回答できる', card.answerable !== false);
+      }
+      await sender.cmd('resolvePermission', answer);
+      const resolved = ws => until(() => observation(ws, 0, 'resolutions', r => r.id === card.id), 10000, '承認の決着');
+      const host = await resolved(admin), member = await resolved(memWs);
+      t.ok('回答者の識別子を配らず、オーナー自身の回答だけオーナーに人名を出さない',
+        !('answeredBy' in host) && !('answeredBy' in member) && member.by === 'person'
+        && (own ? !host.by : host.by === 'person'));
+      await until(async () => !(await isRunning(approvalSession)), 10000, '回答後の終了');
+    }
+
+    // 持ち主が委譲した子にはメンバーの情報がない。親をメンバーが使っている間に子から承認を求める。
+    approvalSession = await newOrgSession();
+    await admin.cmd('sendMessage', { sessionId: approvalSession, messageId: 'msg-delegate-ask',
+      prompt: 'ply:{"name":"pleiad_delegate","arguments":{"kind":"trivial","backend":"fake","task":"ask HOLD_TURN:child-ask"}}' });
+    approvalChild = await until(async () => {
+      const [task] = await admin.cmd('agentTasks', { sessionId: approvalSession });
+      return task?.sessionId && !(await isRunning(approvalSession)) && task.sessionId;
+    }, 10000, '委譲後に親の最初の応答が終了');
+    await memWs.cmd('sendMessage', { sessionId: approvalSession, messageId: 'msg-parent-member', prompt: 'HOLD_TURN:parent-member' });
+    await until(() => isRunning(approvalSession), 10000, 'メンバーが親の会話を実行中');
+    await gates.open('child-ask');
+    const childCard = await until(() => admin.waitingCards.find(c => c.sessionId === approvalChild), 10000, '委譲した子の承認');
+    await memWs.cmd('resolvePermission', { id: childCard.id, allow: true });
+    await until(async () => !(await isRunning(approvalChild)), 10000, 'メンバーの回答で子が終了');
+    t.ok('親の会話を実行中のメンバーが子の承認に回答できる', !admin.waitingCards.some(c => c.id === childCard.id));
+    await gates.open('parent-member');
 
     // ---- 7.2d) B1-3: 組織のワークスペースの bot のターンの AI は、払い手に関係なく PC 全体の書く操作と bot の管理をしない
     // （払い手は料金・使用量のためだけ。メンバーが払うターンも、オーナーが払う・払い手が空のターンも BOT_TURN_NOT_ALLOWED）
@@ -1768,8 +1957,8 @@ async function runServerIntegration(t) {
       await until(async () => !(await isRunning(sOrg)), 10_000, `B1-3: 持ち主の AI の ${op}`);
       return parseLine(await lastAssistant(sOrg));
     };
-    // 持ち主の AI の bot の作成は、7.2c で足した名簿（ホストのオーナーは owner）で通る。AI の作成は承認待ち（guarded）。設定の変更のカードは受領証を添えて許可する（autoAllow は受領証を添えない）
-    const b13Pending = await ownerOp('bots.create', { name: 'PayBot', backend: 'fake' });
+    // メンバーの AI の作成依頼を承認する。AI の作成は承認待ち（guarded）。設定の変更のカードは受領証を添えて許可する（autoAllow は受領証を添えない）
+    const b13Pending = b12Create;
     const b13Card = await until(() => admin.events.find(e => e.type === 'permission' && e.settingChange?.requestId === b13Pending?.requestId) ?? null, 10_000, 'B1-3: bot の作成の承認カード');
     await admin.cmd('resolvePermission', { id: b13Card.id, allow: true, receipt: b13Card.settingChange.receipt });
     // 許可の結果は組織の会話へ届いてターンを起こす。後の op のターンと重ならないよう、届いて終わるのを待つ
@@ -1777,6 +1966,9 @@ async function runServerIntegration(t) {
     await until(async () => !(await isRunning(sOrg)), 10_000, 'B1-3: 許可の結果のターン');
     // DM のチャンネルは bot の後に作られるので、id が付くまで待つ
     const orgBot = await until(async () => (await ownerOp('bots.list', {}))?.bots?.find(b => b.name === 'PayBot' && b.dmChannelId) ?? null, 15_000, 'B1-3: 組織の bot と DM のチャンネル');
+    t.ok('ほかの人が作った bot の DM はメンバーに見えない',
+      !(await memberOp('channels.list')).channels.some(c => c.id === orgBot.dmChannelId) &&
+      Boolean(await refuses(memberOp('channels.get', { channelId: orgBot.dmChannelId }))));
     await ownerOp('channels.post', { channelId: orgBot.dmChannelId, text: 'hello' });
     const botDm = await until(async () => (await admin.cmd('invoke', { op: 'bots.get', args: { botId: orgBot.id } }))?.dmSessionId ?? null, 15_000, 'B1-3: bot の DM の会話');
     await until(async () => !(await isRunning(botDm)), 10_000, 'B1-3: オーナーが払う bot のターンの終わり');
@@ -1805,9 +1997,9 @@ async function runServerIntegration(t) {
     await until(async () => (await admin.cmd('listMessages', { sessionId: botDm })).some(m => m.id === 'msg-b13-own-set' && m.status === 'sent'), 10_000, 'B1-3: オーナーが送る bot のターンを送る');
     await until(async () => !(await isRunning(botDm)), 10_000, 'B1-3: オーナーが送る bot のターン');
     const [b13OwnSet, b13OwnCreate] = (await lastAssistant(botDm)).split('\n').map(parseLine);
-    t.ok('統合 B1-3: オーナーが送る（払い手が空の）組織の bot のターンも、PC 全体の書く操作と bot の作成は BOT_TURN_NOT_ALLOWED で断られる',
+    t.ok('統合 B1-3: オーナーが送る（払い手が空の）組織の bot のターンも、PC 全体の設定は断り、bot の作成は承認待ち',
       botOwnAccepted?.args?.actorUid === undefined
-        && b13OwnSet?.code === 'BOT_TURN_NOT_ALLOWED' && b13OwnCreate?.code === 'BOT_TURN_NOT_ALLOWED',
+        && b13OwnSet?.code === 'BOT_TURN_NOT_ALLOWED' && Boolean(b13OwnCreate?.requestId),
       JSON.stringify({ actorUid: botOwnAccepted?.args?.actorUid, b13OwnSet, b13OwnCreate }));
 
     // ---- 7.3) B3: 外されたときの止め方（直接・a 送信待ち・b 委譲の子と起こされた依頼元・c 持ち主のターン保護・d 失敗送信）

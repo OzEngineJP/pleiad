@@ -1,6 +1,7 @@
 // safe-storage-smoke.cjs が utilityProcess として起動する側。core/server.mjs と同じく defaultCipher()（parentPort で main に頼む）を使い、
 // 秘密の置き場に書いて・読んで、ファイルの中身と「暗号化できない起動（npm start）」からの見え方を調べて main に返す。
 // 引数: <秘密のファイルを置くディレクトリ>
+require('../lib/source-read-guard.cjs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');

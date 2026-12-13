@@ -1,3 +1,4 @@
+require('../lib/source-read-guard.cjs');
 // Real CDP sessions use disposable Playwright pages; the production bridge and hub stay in the path.
 module.exports = async function checkSharpChrome({browser, check, createScreencastHub}) {
   const {pathToFileURL} = require('node:url');

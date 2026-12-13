@@ -4,52 +4,25 @@
 //   - web/client.mjs の retainThread・paintHistory・holdReading: 同じ発言の行が同じ要素のまま残り、増えた分だけ足される。
 //     履歴の外にある行（ライブの行・稼働表示）は捨てて履歴から描き直し、読み返していた位置は基準の行で保つ
 // 時間ではなく、要素の同一性（===）と行の並びで判定する。
-import fs from "node:fs/promises";
-import vm from "node:vm";
-import { cutFunction, readClientAndLiveTurn, liveTurnStateDecl, bindLiveState, historyPaneStateDecl, bindHistoryState } from "../lib/cut-source.mjs";
-import { N } from "../lib/dom-stub.mjs";
-import { buildItems, inlineAttachments, showsAsCard } from "../../web/timeline.mjs";
+import { withReactHistory } from "../lib/history-react.mjs";
+import { conversationView } from "../lib/conversation-page.mjs";
+import { createHistoryPane } from "../../web/history-pane.mjs";
+import { el } from "../../web/dom.mjs";
+import { buildItems } from "../../web/timeline.mjs";
 import { retainPlan } from "../../web/history-sync.mjs";
 import { commonPrefix } from "../../web/branches.mjs";
 
 export const name = "history-retain";
 export const title = "静かな読み直しは、同じ発言の行を残して変わった所から後ろだけ描く（読み返している位置も保つ）";
 
-// dom-stub の N に、このテストが要る複合セレクターと子孫の探索を足す
-class Node extends N {
-  matches(sel) { return compound(this, sel.trim()); }
-  querySelectorAll(sel) {
-    const parts = sel.replace(/^:scope\s*>?\s*/, "").trim().split(/\s+/);
-    const out = [];
-    const walk = (n) => {
-      for (const c of n.children) {
-        if (compound(c, parts.at(-1))) out.push(c);
-        walk(c);
-      }
-    };
-    walk(this);
-    return out;
-  }
-  querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
-}
-function compound(node, sel) {
-  const tokens = sel.match(/:not\([^)]*\)|\.[\w-]+|\[[\w-]+\]|[a-z]+/gi) ?? [];
-  return tokens.every(tok => {
-    if (tok.startsWith(":not(")) return !compound(node, tok.slice(5, -1));
-    if (tok.startsWith(".")) return node._classes().includes(tok.slice(1));
-    if (tok.startsWith("[")) return tok.slice(1, -1) in node.attrs;
-    return node.tagName === tok.toUpperCase();
-  });
-}
-
 const at = n => new Date(Date.UTC(2026, 8, 29, 0, n)).toISOString();
 /** 人と AI が交互に並ぶ n 件。AI の発言にはツールの呼び出し（結果つき）が付く */
 const conversation = n => Array.from({ length: n }, (_, i) => i % 2 === 0
   ? { uuid: `u${i}`, role: "user", text: `質問 ${i}`, at: at(i) }
-  : { uuid: `a${i}`, role: "assistant", text: `答え ${i}`, at: at(i), toolCalls: [{ id: `t${i}`, name: "Read", input: { file: `f${i}` }, result: { text: `結果 ${i}`, isError: false } }] });
+  : { uuid: `a${i}`, role: "assistant", text: `答え ${i}`, at: at(i), toolCalls: [{ id: `t${i}`, name: "Read", input: { file: `f${i}` }, result: { text: `結果 ${i}`, isError: false } }, { id: "next" + i, name: "Read", input: {}, result: { text: "ok" } }] });
 const clone = x => JSON.parse(JSON.stringify(x));
 
-export default async function (t) {
+export default withReactHistory(async function (t) {
   // ---------------------------------------------------------------- 残す行数の判定（retainPlan）
   const base = conversation(30);
   const plan = (oldSide, newSide) => retainPlan({ presents: [], compactions: [], ...oldSide }, { presents: [], compactions: [], ...newSide });
@@ -106,83 +79,29 @@ export default async function (t) {
   t.ok("添付が発言へ結ばれた（messageId が付いた）ら、その位置から描き直す", anchoredLater && anchoredLater.keepItems < 30, `${anchoredLater?.keepItems}`);
 
   // ---------------------------------------------------------------- 画面の行（retainThread・paintHistory）
-  const source = readClientAndLiveTurn();   // resetLiveTurn は web/live-turn.mjs（-3）
-  const cut = name => {
-    const body = cutFunction(source, name);
-    if (!body) throw new Error(`client.mjs・live-turn.mjs・history-pane.mjs に ${name} が無い`);
-    return body;
-  };
-  // 履歴の面の中の状態（paintingHistory・paintBefore）は、client の place・append からは historyPane 越しに見える（-4）
-  const PANE_BRIDGE = [
-    "const placeRow = (node, key) => append(node, key);",
-    "const pinned = new Set();",
-    "const historyPane = { get painting() { return paintingHistory; }, get paintBefore() { return paintBefore; } };",
-  ].join("\n");
-  const functions = ["firstPinned", "wrap", "place", "append", "resetLiveTurn", "resetThinking", "rowRole", "retainThread", "paintHistory", "paintHistoryRows", "paintable", "itemsOf"].map(cut).join("\n");
-  const el = (tag, cls, text) => { const n = new Node(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-  // 履歴の 1 行。本物の historyRow（web/client.mjs）は発言 1 件から行を作る。ここでは中身が決まる作りものにして、行の並びと続きの見出しだけを見る
-  // 人の発言には、結び付いた添付（presents）を本文の位置に取り込み、AI の発言はツールをまとまり（.bundle）にして持つ（main の historyRow と同じ形）
-  const historyRow = (m, { cont, presents = [] }, historyBodies) => {
-    const node = el("div", `m ${m.role === "user" ? "user" : "ai"}${cont ? " cont" : ""}`);
-    node.dataset.role = m.role;
-    historyBodies.body(node, m.text, m.role === "user", body => {
-      body.textContent = `${m.uuid}|${m.text}|${JSON.stringify(m.toolCalls?.[0]?.result ?? null)}`;
-    });
-    if (m.toolCalls?.length) { const bundle = el("div", "bundle"); bundle.bundle = { of: m.uuid }; node.append(bundle); }
-    if (m.role === "user" && presents.length) node.append(el("div", "attached", presents.map(p => p.path).join(",")));
-    return { node, role: m.role };
-  };
   const build = () => {
-    const thread = el("div", "thread");
-    thread.append(el("svg", "spine"));
-    const state = { messages: [], presents: [], base: 0, presentBase: 0, busy: true };
-    let cancelled = 0, hidden = 0, cancelledThinking = 0;
-    const activity = { el: null, hide: () => { hidden++; activity.el?.closest?.(".mw")?.remove(); activity.el = null; } };
-    // 本文の描画は HistoryBodies と同じく、行ごとの予約を塊の末尾で反映する。
-    const pendingBodies = [];
-    const historyBodies = {
-      body(target, raw, user, mountBody) {
-        pendingBodies.push(() => {
-          const body = el("div", user ? "body md-user" : "body");
-          body.dataset.raw = raw;
-          target.append(body);
-          mountBody(body);
-        });
-      },
-      chromeActivity() { return undefined; },
-      commit() { for (const mount of pendingBodies.splice(0)) mount(); },
-    };
-    const context = vm.createContext({
-      thread, state, activity, el, buildItems, child: null, inlineAttachments, showsAsCard, historyBodies,
-      historyRow: (message, options) => historyRow(message, options, historyBodies), log: { scrollTop: 0 }, atBottom: () => false, relayoutBranches() {}, paintDelegateStates() {},
-      present: p => el("div", "m card", `提示 ${p.id ?? p.path}`), savedEvent: p => p,
-      cancelStream: () => { cancelled++; }, cancelAnimationFrame: id => { cancelledThinking = id; }, replaying: false, liveTurn: { activity },
-      // createHistoryPane が主の会話から受ける値（hooks）
-      currentSession: () => state.current, isBusy: () => state.busy, isLoadingSession: () => state.loadingSession, toolCardMap: () => state.toolCards,
+    document.body.prepend(el("main"));
+    const { view, thread, pane } = conversationView('main', {
+      isBusy: () => true,
+      userMsg: (text, { presents }) => el('div', 'm user', [text, ...presents.map(p => p.path)].join(' ')),
+      present: p => el('div', 'm card', p.id ?? p.path),
     });
-    bindLiveState(state, context);
-    // 履歴の面の持ち物（messages・base ほかと paintingHistory・paintBefore）は宣言ごと vm へ入れ、state の同名の項目をつなぐ
-    vm.runInContext(`${historyPaneStateDecl()}\n${liveTurnStateDecl()}`, context);
-    bindHistoryState(state, context);
-    vm.runInContext(`${functions}\n${PANE_BRIDGE}`, context);
-    Object.assign(state, { streamEl: "s", turnEl: "u", turnClosed: true, bundle: { live: true } });
-    vm.runInContext("thinking = { text: 'pending' }; thinkingFrame = 42;", context);
+    pane.clearThread();
     return {
-      thread, state, activity, context,
-      counts: () => ({ cancelled, hidden, cancelledThinking }),
+      thread, live: view.liveTurn, pane,
       paint(messages, presents = []) {
-        state.messages = messages; state.presents = presents;
-        return context.paintHistory(0);
+        pane.messages = messages; pane.presents = presents;
+        return pane.paintHistory(0);
       },
       /** 静かな読み直し: 今の画面と読み直した履歴から残す行を決め、後ろだけ描く */
       reload(messages, presents = [], compactions = []) {
-        const planned = retainPlan({ messages: state.messages, presents: state.presents, compactions: [] }, { messages, presents, compactions });
-        state.messages = messages; state.presents = presents;
-        const retained = planned ? context.retainThread(planned) : null;
-        if (!retained) { thread.replaceChildren(el("svg", "spine")); return { retained: null, added: context.paintHistory(0) }; }
-        return { retained, added: context.paintHistory(0, retained) };
+        const planned = retainPlan({ messages: pane.messages, presents: pane.presents, compactions: [] }, { messages, presents, compactions });
+        pane.messages = messages; pane.presents = presents;
+        const retained = planned ? pane.retainThread(planned) : null;
+        if (!retained) { pane.clearThread(); return { retained: null, added: pane.paintHistory(0) }; }
+        return { retained, added: pane.paintHistory(0, retained) };
       },
-      rows: () => thread.children.filter(c => !c.classList.contains("spine")),
+      rows: () => [...thread.children].filter(c => !c.classList.contains("spine")),
     };
   };
   const keys = rows => rows.map(r => r.dataset.key).join(" ");
@@ -217,7 +136,7 @@ export default async function (t) {
   t.ok("変わった発言から後ろ 17 行は描き直す（前の要素は残らない）", redo.added.length === 17 && afterEdit.slice(13).every((r, i) => !beforeEdit.includes(r)), `${redo.added.length}`);
   s = build(); s.paint(changed);
   t.ok("描き直した結果は、全部描いた結果と同じ", rowsHtml(afterEdit) === rowsHtml(s.rows()));
-  t.ok("変わった発言の行には新しい結果が入る", afterEdit[13].outerHTML.includes("後から変わった結果"));
+  t.ok("変わった発言の行には新しい結果が入る", afterEdit[13].querySelector('.tc').toolResultText === "後から変わった結果");
 
   // 先頭が違えば全部描き直す
   s = build(); s.paint(conversation(30));
@@ -240,17 +159,24 @@ export default async function (t) {
   // ターンが終わった直後の形: 履歴を描いた後にライブで 2 行、履歴の添字（m:30・m:31）を付けてある
   s.thread.append(liveRow("m:30"), liveRow("m:31"));
   const liveRows = s.rows().slice(30);
-  const activityRow = liveRow("activity");
-  s.thread.append(activityRow);
-  s.activity.el = { closest: () => activityRow, isConnected: true };
-  s.state.streamEl = "残り"; s.state.turnEl = "残り"; s.state.toolCards.set("gone", { isConnected: false }); s.state.toolCards.set("kept", { isConnected: true });
-  const turnEnd = s.reload(conversation(32));
+  const cancelled = new Set();
+  const cancel = globalThis.cancelAnimationFrame;
+  s.live.appendText("残り");
+  s.live.appendThinking("途中");
+  s.live.appendThinking("の思考");
+  const activityRow = s.live.activity.el.closest('.mw');
+  s.live.toolCards.set("gone", el('div'));
+  s.live.toolCards.set("kept", s.rows()[0]);
+  let turnEnd;
+  globalThis.cancelAnimationFrame = id => { cancelled.add(id); cancel(id); };
+  try { turnEnd = s.reload(conversation(32)); }
+  finally { globalThis.cancelAnimationFrame = cancel; }
+  t.ok("本文と考え中の描画予約をどちらも取り消す", cancelled.size >= 2);
   t.ok("ライブで描いて添字を付けた行は外し、履歴から 2 行描き直す（重複しない）", turnEnd.added.length === 2 && s.rows().length === 32 && liveRows.every(r => !s.rows().includes(r)), keys(s.rows()).slice(-20));
-  t.ok("稼働表示の行も外れる", !s.thread.children.includes(activityRow));
+  t.ok("稼働表示の行も外れる", !s.thread.contains(activityRow));
   t.ok("描きかけの本文・発言の入れ物を捨て、外した行のツールカードの登録も消す",
-    s.state.streamEl === null && s.state.turnEl === null && s.counts().cancelled === 1
-    && s.counts().cancelledThinking === 42 && vm.runInContext("thinking === null && thinkingFrame === 0", s.context)
-    && !s.state.toolCards.has("gone") && s.state.toolCards.has("kept"));
+    s.live.streamEl === null && s.live.turnEl === null && !s.live.hasThinking
+    && !s.live.toolCards.has("gone") && s.live.toolCards.has("kept"));
   const afterTurnEnd = rowsHtml(s.rows());
   s = build(); s.paint(conversation(32));
   t.ok("この形でも、全部描いた結果と同じ", afterTurnEnd === rowsHtml(s.rows()) && keys(s.rows()) === Array.from({ length: 32 }, (_, i) => `m:${i}`).join(" "));
@@ -259,12 +185,12 @@ export default async function (t) {
   s = build(); s.paint(conversation(30));
   const boundary = el("div", "mw compaction-boundary"); boundary.dataset.compactionId = "c1"; boundary.dataset.key = "compaction:c1";
   const branch = el("div", "mw branch-row"); branch.dataset.key = "m:5";
-  boundary.parent = branch.parent = s.thread;
-  s.thread.children.splice(10, 0, boundary); s.thread.children.splice(20, 0, branch);
+  s.thread.children[10].before(boundary);
+  s.thread.children[20].before(branch);
   const kept = s.rows().filter(r => r.dataset.h);
   s.reload(conversation(31));
-  t.ok("区切りと分岐点の行は外し、発言の行は全部そのまま残す", !s.thread.children.includes(boundary) && !s.thread.children.includes(branch)
-    && kept.every(r => s.thread.children.includes(r)) && s.rows().length === 31);
+  t.ok("区切りと分岐点の行は外し、発言の行は全部そのまま残す", !s.thread.contains(boundary) && !s.thread.contains(branch)
+    && kept.every(r => s.thread.contains(r)) && s.rows().length === 31);
 
   // 提示の行（p:）も同じ。提示が増えても発言の行は残る
   s = build(); s.paint(conversation(30), [present]);
@@ -280,13 +206,13 @@ export default async function (t) {
   s.reload(conversation(34));
   const bundlesAfter = s.thread.querySelectorAll(".bundle");
   t.ok("残した行の中のツールのまとまりは、同じ要素のまま残る（増えた分だけ足される）",
-    bundlesBefore.length === 15 && bundlesBefore.every(b => bundlesAfter.includes(b)) && bundlesAfter.length === 17, `${bundlesBefore.length} → ${bundlesAfter.length}`);
+    bundlesBefore.length === 15 && bundlesBefore.every(b => [...bundlesAfter].includes(b)) && bundlesAfter.length === 17, `${bundlesBefore.length} → ${bundlesAfter.length}`);
   // 走っているまとまり（state.bundle）を持つライブの行は、外して履歴から描き直す
   s = build(); s.paint(conversation(30));
   const liveTurn = liveRow("live:1"); const liveBundle = el("div", "bundle"); liveTurn.append(liveBundle);
-  liveTurn.parent = s.thread; s.thread.children.push(liveTurn);
+  s.thread.append(liveTurn); s.live.bundle = liveBundle;
   s.reload(conversation(30));
-  t.ok("ライブのまとまりを持つ行は外れ、走っているまとまり（state.bundle）の参照も捨てる", !s.thread.children.includes(liveTurn) && s.state.bundle === null && s.rows().length === 30);
+  t.ok("ライブのまとまりを持つ行は外れ、走っているまとまり（state.bundle）の参照も捨てる", !s.thread.contains(liveTurn) && s.live.bundle === null && s.rows().length === 30);
 
   // 発言に結び付いた人の添付は、発言の本文の位置に取り込み、後ろに別の行を出さない。取り込みの有無が変わったら、その発言から描き直す
   const attach = (extra = {}) => ({ by: "human", kind: "image", path: "/tmp/a.png", at: at(4), ...extra });
@@ -328,8 +254,8 @@ export default async function (t) {
     s = paintedRows(conversation(30), bound);
     const items = buildItems(conversation(30), bound);
     const at4 = items.findIndex(it => it.kind === "msg" && it.mi === 4);
-    const retained = s.context.retainThread({ keepItems: at4 + 1, items });
-    s.context.paintHistory(0, retained);
+    const retained = s.pane.retainThread({ keepItems: at4 + 1, items });
+    s.pane.paintHistory(0, retained);
     t.ok("描き直しが取り込み済みの添付の項目から始まっても、別の行を出さない", retained.from === at4 + 1 && !s.rows().some(r => r.dataset.key === "p:0") && same2(s, paintedRows(conversation(30), bound)));
   }
 
@@ -341,6 +267,7 @@ export default async function (t) {
     const rows = [];
     let scrollTop = 0;
     const log = {
+      addEventListener() {}, removeEventListener() {},
       clientHeight: VIEW,
       get scrollHeight() { return rows.filter(r => r.isConnected).reduce((s, r) => s + r.height, 0); },
       get scrollTop() { return scrollTop; },
@@ -366,11 +293,7 @@ export default async function (t) {
     };
     return { rows, log, thread, makeRow };
   };
-  const hold = (view) => {
-    const context = vm.createContext({ log: view.log, thread: view.thread });
-    vm.runInContext(`${cut("historyAnchor")}\n${cut("holdReading")}\nthis.holdReading = holdReading;`, context);
-    return context.holdReading;
-  };
+  const hold = view => createHistoryPane(view).holdReading;
   const heights = Array.from({ length: 60 }, (_, i) => [90, 420, 1600, 60, 240, 300, 130, 760][i % 8]);
   const setup = () => {
     const view = screen();
@@ -406,4 +329,4 @@ export default async function (t) {
   view.rows.splice(index, 0, view.rows.pop());
   restoreKey();
   t.ok("読み返し中: 基準の行が描き直されても、同じ添字の行が同じ高さに来る", Math.abs(replaced.getBoundingClientRect().top - top) < 1, `${replaced.getBoundingClientRect().top - top}px`);
-}
+});

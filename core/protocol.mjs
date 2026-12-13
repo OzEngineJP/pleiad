@@ -50,14 +50,11 @@ export const COMMANDS = new Set([
   'delegationRouting',          // { refresh? } -> { settings, defaults, difficulties, signals, conversationEfforts, key: { hasKey, via, keyRef }, limit, storage, warnings, candidates, accounts }
   'setDelegationRouting',       // { settings } -> 同上。prefs.json の delegationRouting に重ねて保存（null の項目は既定に戻す）。不正なら全体を断る
   'setApiKey',          // { id?, provider, label?, key } -> { id }（id があれば値の差し替え）。キーは返さない。人だけ（秘密の値）
-  'deleteApiKey',       // { id } -> { id, affected }。使っていた通話・自動選択・wait_until の問いは「使わない」に、接続先はキー無しになる
-  'setApiKeyUse',       // { use: voice|judge:routing|computer:decider, id|null } -> { use, id }。使うキーを選んだときから外部へ送り始める
+  'deleteApiKey',       // { id } -> { id, affected }。使っていた自動選択・wait_until の問いは「使わない」に、接続先はキー無しになる
+  'setApiKeyUse',       // { use: judge:routing|computer:decider, id|null } -> { use, id }。使うキーを選んだときから外部へ送り始める
   'resolveApiKeyGuide', // { keep: id|null } -> { merged }。移行の案内への答え（まとめる / このままにする）
   'setDelegationRoutingKey',    // { service: openrouter, key } -> 同上。登録が自動選択への外部送信の同意になる
   'deleteDelegationRoutingKey', // { service } -> 同上
-  // 通話モードの OpenRouter のキー（設定 › 通話。core/voice/host.mjs）。キーは返さない。登録が音声の外部送信の同意になる
-  'setVoiceKey',    // { key } -> { hasKey, storage, today, active, check: ok|invalid|unreachable }
-  'deleteVoiceKey', // {} -> { hasKey, storage, today, active }
   'providerUsage', // { backend } -> subscription quota + locally recorded usage（Claude はアカウントを登録していれば quota.accounts にアカウントごと）
   'codexCliStatus', 'codexCliProbe', 'codexCliSelect', 'codexCliSwitchNow', // Codex の実行ファイルの選択（設定 › エージェント設定）
   // Claude のアカウント（会話ごとに選ぶ。アカウントごとの専用フォルダのログイン。core/claude-accounts.mjs）
@@ -362,7 +359,6 @@ export const EVENTS = new Set([
   "agentAccountsChanged", // 登録アカウントの変更。backend を付けて一覧を取り直す
   "claudeAccountsChanged", // Claude のアカウント一覧が変わった（sessionId は null）。中身は claudeAccounts コマンドで取り直す。アカウントごとのモデルの一覧が手元に入った・変わったときも送る（画面は固定の一覧を持ち続けず models も取り直す）
   "compatEndpointsChanged", // 互換の接続先の一覧・既定が変わった（sessionId は null）。中身は compatEndpoints コマンドで取り直す
-  "voiceChanged",  // 通話に使うキーの選び直し・差し替え・削除（sessionId は null）。中身は invoke の voice.status で取り直す
   // { channelId, signal: joined|left|state|offer|answer|ice, from?, peer?, media?, sharing?, sdp?, candidate?, reason? } チャンネルの通話（core/call/）の合図。
   // 全接続へは配らない。同じ部屋の参加者の接続（offer・answer・ice は宛先の接続）だけへ送る（sessionId は null。docs/specs/host.md「チャンネルの通話」）
   "call",

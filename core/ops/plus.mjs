@@ -1,6 +1,6 @@
 // plus.*: Pleiad Plus の状態。ログイン・ログアウトは human-only の WS コマンド（plusLogin・plusLoginCancel・plusLogout）で、ここには無い。
 // agent にはアカウントを名指しする欄（uid・account.uid・account.email）を伏せる。トークン・apiKey はどの口にも出さない。
-// Plus の行を混ぜて返すほかの操作（voice.status・delegation.routing の plus）も plusIdentityShown を通す。
+// Plus の行を混ぜて返すほかの操作（delegation.routing の plus）も plusIdentityShown を通す。
 import { z } from 'zod';
 import { defineOp, MASK } from './registry.mjs';
 import { byAgent, run } from './redact.mjs';

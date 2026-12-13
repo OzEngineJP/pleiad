@@ -1,4 +1,90 @@
 {
+  "cloudSettings": {
+    "pattern": {
+      "scope": {
+        "host": "クラウド"
+      }
+    },
+    "chatgpt": {
+      "hint": "クラウドの Pleiad Agent で、ご自身の ChatGPT プランの利用枠を使います。",
+      "logoutConfirm": "クラウドで ChatGPT からログアウトしますか？",
+      "revokeUnconfirmed": "クラウドからログアウトしました。OpenAI でのアクセス失効は確認できませんでした。"
+    },
+    "settings": {
+      "scopeTitle": {
+        "host": "クラウドの{{name}}"
+      },
+      "plugins": {
+        "fromHost": "クラウドの設定",
+        "pcWide": "クラウド全体の設定です。フォルダーごとには変えられません",
+        "mcpPcWide": "追加・編集・削除はクラウドの設定で行います。ここでは、このフォルダーで使うかどうかを選べます",
+        "hostOnlyFold": "クラウドだけの指示（{{n}}）",
+        "moveToHostAria": "{{name}} をクラウドだけにする",
+        "accountUnsupported": "外部 MCP と Hooks は、クラウドとフォルダーで設定します",
+        "hostOverrideOn": "クラウドでは入にしています",
+        "hostOverrideOff": "クラウドでは切にしています",
+        "skillShadowed": "クラウドの同名の Skill が優先されています",
+        "skillLayer": {
+          "host": "クラウド"
+        }
+      },
+      "nav": {
+        "remote": "クラウドへの接続"
+      },
+      "shell": {
+        "hostNote": "クラウドの設定です。エージェントごとに決めます"
+      },
+      "memory": {
+        "changes": {
+          "scope": "クラウド全体の整理の記録です。"
+        }
+      },
+      "notify": {
+        "pc": {
+          "title": "クラウド",
+          "switch": "クラウド：{{label}}"
+        },
+        "phone": {
+          "empty": "ペアリングしたスマホはありません。ホストと端末 › クラウドへの接続で追加します。"
+        }
+      },
+      "plus": {
+        "syncWhatItem": {
+          "settings": "設定（アカウント全体の値。クラウド・フォルダーだけの値は除く）"
+        }
+      }
+    },
+    "app": {
+      "frame": {
+        "settingsAccountGroup": "アカウントとクラウド"
+      }
+    },
+    "secrets": {
+      "row": {
+        "overridden": "クラウドで上書きされています",
+        "overrides": "クラウドで上書き",
+        "overridesValue": "クラウドで上書き（アカウント: {{value}}）"
+      },
+      "layer": {
+        "host": "クラウド",
+        "apiKeyHostOnly": "API キーはクラウドにだけ保存します。アカウントには置けません。"
+      },
+      "release": {
+        "message": "クラウドの {{name}} を消して、アカウントの値に戻します。"
+      },
+      "leave": {
+        "message": "{{name}} をクラウドだけに移すと、アカウントから外れ、ほかの PC では使えなくなります。",
+        "confirm": "クラウドだけにする",
+        "alternative": "ほかの PC でも使いたいときは、保存先をアカウントのままにして、クラウドには同じ名前で別の値を追加してください。"
+      },
+      "account": {
+        "otherOwner": "クラウドのアカウントは別の持ち主のため、アカウントの項目は同期されません（クラウドでは今のアカウントの値を使います）。"
+      }
+    },
+    "contextRebuild": {
+      "hostOnly": "クラウドの設定です。「クラウド」を選ぶと変えられます"
+    }
+  },
   "pattern": {
     "settingRow": {
       "default": "既定値",
@@ -373,6 +459,7 @@
       },
       "status": {
         "organizeFailed": "記憶を整理できませんでした。",
+        "limitWait": "使用量の上限で {{groups}} 組の整理を待っています。次の再試行は {{at}} です。",
         "billingSkipped": "Plus の利用枠・ワークスペースの都合で、整理を飛ばしています。",
         "billingSkippedOld": "古い発言は整理されないことがあります。"
       },
@@ -570,7 +657,7 @@
         "rebindConfirm": "この PC の鍵を作り直します。自分の中継サーバーでつないだ端末は、ペアリングし直しになります。",
         "rebindYes": "作り直す",
         "hostLimit": "このアカウントの上限に達しています",
-        "autoNotice": "委譲先の自動選択と音声通話に Pleiad Plus を使います",
+        "autoNotice": "委譲先の自動選択に Pleiad Plus を使います",
         "syncSwitch": "設定と Pleiad の skill を同期する",
         "syncWhat": "同期するもの",
         "syncWhatItem": {
@@ -3183,15 +3270,15 @@
       "unreachable": "{{time}} に確認しました。サーバーに接続できませんでした。"
     },
     "hostNotice": {
+      "browserHalted": { "title": "安全のため、ブラウザーからの接続を一時的に止めました", "body": "しばらくしてから、もう一度つないでください。", "action": "もう一度つなぐ" },
       "connecting": { "title": "つないでいます…" },
       "capacity": { "title": "いまクラウドのホストを起動できません", "body": "空きがありません。しばらくしてから、もう一度起動してください。", "action": "もう一度起動する" },
       "credit": { "title": "クラウドのホストを起動できません", "body": "この組織のクレジットが足りません。組織の管理者に、クレジットの追加を頼んでください。", "action": "もう一度起動する" },
       "hostLimit": { "title": "クラウドのホストを起動できません", "body": "この組織で同時に使えるホストの数に達しています。使っていないホストを止めてから、もう一度起動してください。", "action": "もう一度起動する" },
-      "cloudOff": { "title": "クラウドのホストが止まっています", "body": "このアカウントでは、クラウドのホストを起動できません。許可した PC がないため、PC で Pleiad を開いてこのアカウントにログインしてください。" },
-      "cloudPending": { "title": "このアカウントでは、クラウドのホストをまだ使えません", "body": "許可した PC がないため、PC で Pleiad を開いてこのアカウントにログインしてください。クラウドが使えるようになるまで待つこともできます。", "action": "もう一度確かめる" },
-      "pickPc": { "title": "使う PC を選んでください", "body": "クラウドのホストを使えないため、許可済みの PC で開きます。" },
+      "cloudOff": { "title": "クラウドのホストが止まっています", "body": "このアカウントでは、クラウドのホストを起動できません。" },
+      "cloudPending": { "title": "このアカウントでは、クラウドのホストをまだ使えません", "body": "クラウドのホストが使えるようになってから、もう一度確かめてください。", "action": "もう一度確かめる" },
       "unavailable": { "title": "クラウドのホストにつながりません", "body": "起動の準備が整っていません。しばらくしてから、もう一度つないでください。", "action": "もう一度つなぐ" },
-      "noHost": { "title": "使えるホストがありません", "body": "Pleiad を入れた PC でこのアカウントにログインし、設定 › リモートの「ほかの端末からの操作を許可する」をオンにすると、ここから使えます。", "action": "もう一度確かめる" },
+      "noHost": { "title": "使えるホストがありません", "body": "このワークスペースで使えるホストがあるか、もう一度確かめてください。", "action": "もう一度確かめる" },
       "hostOffline": { "title": "この PC の Pleiad が起動していません", "body": "PC で Pleiad を開くと、自動でつながります。", "action": "今すぐ確かめる" },
       "approve": { "title": "PC「{{host}}」で、このブラウザーの許可が要ります", "body": "「PC に許可を頼む」を押すと、その PC の画面に許可の窓と確認コードが出ます。PC で「許可する」を押してください。", "action": "PC に許可を頼む" },
       "approving": { "title": "PC「{{host}}」の画面で許可してください", "body": "PC の窓の確認コードが {{code}} なら、「許可する」を押してください。許可されると自動でつながります。" },
@@ -3661,6 +3748,9 @@
       "childLoadFailed": "「子にも許可」の一覧を読み込めませんでした。もう一度開いて確かめてください",
       "childSaveFailed": "「子にも許可」を保存できませんでした",
       "chooseHost": "ホストを選ぶ",
+      "cloud": "クラウド",
+      "cloudWake": "停止中 · 送ると起動します",
+      "startingCloud": "クラウドを起動しています · 1 分ほどかかります",
       "cloudName": "{{workspace}} のクラウド",
       "status": {
         "ready": "オンライン",
@@ -3966,6 +4056,13 @@
       "refresh": "使用量を読み直す",
       "refreshing": "使用量を更新中",
       "windowRefreshing": "{{window}}は更新中",
+      "credits": "クレジット",
+      "lessThanCent": "0.01 未満",
+      "remaining": "残り {{amount}}",
+      "balance": "残り {{amount}} クレジット",
+      "conversationCost": "この会話: 約 {{amount}} クレジット",
+      "costUnknown": "この会話の費用はまだわかりません。",
+      "balanceUnknown": "残高を取得できませんでした。",
       "thisConversation": "この会話",
       "otherAccounts": "ほかのアカウント",
       "group": "{{name}} のグループ",
@@ -4483,8 +4580,8 @@
     "howToFix": "直し方",
     "deferred": {
       "title": "API キーの移行を保留しています",
-      "locked": "暗号化された古いキーを、この起動では読めません。暗号化できる起動（Pleiad デスクトップ）で開くと移行されます。それまでは、通話・委譲・接続先は今までのキーのまま使えます。",
-      "other": "古いキーの置き場を読めないため、移行を保留しています。それまでは、通話・委譲・接続先は今までのキーのまま使えます。"
+      "locked": "暗号化された古いキーを、この起動では読めません。暗号化できる起動（Pleiad デスクトップ）で開くと移行されます。それまでは、委譲・接続先は今までのキーのまま使えます。",
+      "other": "古いキーの置き場を読めないため、移行を保留しています。それまでは、委譲・接続先は今までのキーのまま使えます。"
     },
     "deferredInUse": "移行を保留中のため、今までのキーのまま使っています（設定 › 秘密情報と変数）",
     "deferredShort": "移行を保留中です（設定 › 秘密情報と変数）",
@@ -4549,7 +4646,6 @@
       "none": "どこにも使われていません",
       "aria": "{{name}} を使っている所",
       "endpoint": "{{agent}} の接続先「{{name}}」",
-      "voice": "通話",
       "judge": "委譲先の自動選択",
       "computer": "wait_until の問い",
       "more": "ほか {{count}} か所",
@@ -4558,7 +4654,6 @@
     },
     "effect": {
       "endpoint": "選んでいる会話は選び直しが必要になります",
-      "voice": "通話は使えなくなります",
       "computer": "wait_until の問いは使われず、画面の差分だけで待ちます",
       "judge": "委譲先の自動選択では使われなくなります"
     },
@@ -4601,13 +4696,6 @@
       "note": "選ばなかったキーは削除し、使っている所は残すキーに切り替えます。",
       "merged": "{{name}} のキーを 1 つにまとめました"
     },
-    "voice": {
-      "note": "通話中に読み上げる文章は、選んだ送り先（Pleiad Plus または OpenRouter と、選んだモデルの提供元）へ送られます。声の聞き取りはこの PC の中で行い、音声は送りません。",
-      "selectLabel": "通話に使うキー",
-      "chosen": "OpenRouter のキーを通話に使います。",
-      "unchosen": "通話にキーを使わないようにしました。",
-      "registered": "OpenRouter のキーを登録し、通話に使います。"
-    },
     "computer": {
       "title": "wait_until の問いに使うキー",
       "note": "wait_until に問いを付けたとき、撮った画面が OpenRouter（Perplexity）へ送られます。Pleiad Plus を選んだときは、Pleiad Plus のサーバーを通ります",
@@ -4639,7 +4727,7 @@
       "ownAria": "別のキー",
       "ownCaption": "秘密情報と変数に別のキーとして登録されます。",
       "keyRequired": "別のキーを入力してください",
-      "registersOpenrouter": "秘密情報と変数に登録され、通話や委譲でも選べます。",
+      "registersOpenrouter": "秘密情報と変数に登録され、委譲でも選べます。",
       "registersNamed": "接続先の名前で秘密情報と変数に登録されます。"
     }
   },
@@ -5577,7 +5665,6 @@
       "denied": "マイクが許可されていません ·",
       "noDevice": "マイクが見つかりません ·",
       "busy": "マイクを使えません（ほかのアプリが使用中） ·",
-      "nokey": "通話には OpenRouter のキーが要ります ·",
       "dailyLimit": "今日の通話の上限に達しました ·",
       "callLimit": "通話の長さの上限に達したので終えました ·",
       "idle": "声が聞こえないまま長く経ったので通話を終えました",
@@ -5586,6 +5673,8 @@
       "sttMissing": "聞き取れなかった部分があります · もう一度話してください",
       "sttRepeat": "続けて {{n}} 回、聞き取れませんでした",
       "sttRepeatHint": "マイクの向きや音量、つながりを確かめてください。",
+      "cloudVoiceCredit": "組織のクレジットが不足したため、この通話の読み上げを停止しました。返事は画面で読めます。",
+      "ttsDownloading": "読み上げのモデルを取り込んでいます · {{percent}}%（初回だけ）",
       "sttDownloading": "聞き取りのモデルを取り込んでいます · {{percent}}%（初回だけ）",
       "sttUnavailable": "聞き取りのモデルを使えません",
       "close": "閉じる",
@@ -5594,10 +5683,10 @@
       "notSent": "いまは送れませんでした",
       "sentOnLeave": "通話を終えたとき、まとめ待ちだった言葉を、話していた会話へ送りました",
       "start": "通話を始められませんでした ·",
+      "capacity": "このホストでは別の通話が進行中です。終了後にもう一度お試しください",
+      "cloudStart": "クラウドで通話を準備できませんでした。もう一度お試しください",
       "startTimeout": "通話の準備が整いませんでした",
-      "appUpdate": "このスマホの Pleiad アプリは古いため通話できません ·",
-      "plusLimit": "今月の Pleiad Plus の上限に達したため、通話を始められません。",
-      "plusAccount": "このアカウントでは公式の中継を使えません"
+      "appUpdate": "このスマホの Pleiad アプリは古いため通話できません ·"
     },
     "settings": {
       "loadFailed": "読み込めませんでした: {{error}}",
@@ -5606,13 +5695,25 @@
       "failed": "保存できませんでした: {{error}}",
       "callPages": "終わった通話をページに残す",
       "callPagesHint": "チャンネルの通話が終わったら、書き起こしを「この PC › 通話の記録」のページに残します",
-      "key": {
-        "title": "通話に使うキー"
-      },
       "models": {
-        "tts": "読み上げモデル",
+        "engine": "読み上げ",
+        "standard": "Supertonic 3（標準）",
+        "download": "Qwen3-TTS 1.7B（初回 約2.3 GB）",
+        "extra": "代読用の Supertonic 3 も約 {{mb}} MB 取り込みます。",
+        "progress": "{{model}} を取り込み中 {{percent}}%",
+        "fallback": "現在は Supertonic 3 で読み上げます。",
+        "unavailable": "対応する GPU が見つかりません。ドライバーを確認してください。",
+        "recheck": "再確認",
+        "space": "ディスクの空き容量を増やしてください。",
+        "memory": "GPU のメモリが不足しています。他のアプリを閉じてください。",
+        "checksum": "モデルの検証に失敗しました。もう一度取り込んでください。",
+        "network": "取得に失敗しました。通信状態を確認してください。",
+        "fallbackFailed": "Supertonic 3 を準備できません。通信状態と空き容量を確認してください。通話の内容は文字で確認できます。",
+        "startFailed": "Qwen3-TTS を準備できませんでした。",
+        "tts": "読み上げ · Supertonic 3 · BigScience OpenRAIL-M",
+        "restrictions": "利用制限（Attachment A）",
         "voice": "声",
-        "language": "聞き取りの言語",
+        "language": "聞き取りと読み上げの言語",
         "auto": "自動（画面の言語）",
         "ja": "日本語",
         "en": "英語"
@@ -6076,6 +6177,7 @@
       "restore": "元に戻す",
       "restored": "「{{page}}」を元に戻しました",
       "deleteFailed": "ページを削除できませんでした",
+      "confirmPermanentDelete": "このページを削除しますか。元に戻せません",
       "restoreFailed": "ページを元に戻せませんでした",
       "readOnly": "この組織は削除予定のため、読み取り専用です。変更は保存できません",
       "scheduledNote": "この組織は{{date}}に削除される予定のため、読み取り専用です"
@@ -6105,7 +6207,7 @@
         "toPlus": "Plus に移す",
         "toPc": "この PC に移す",
         "moveAllToPc": "すべてこの PC に移す",
-        "readOnlyUntil": "読み取りのみ · {date}まで",
+        "readOnlyUntil": "読み取りのみ · {{date}}まで",
         "noContract": "契約がありません",
         "noContractTitle": "Pleiad Plus の契約がありません",
         "readOnly": "読み取りのみ",
@@ -6360,7 +6462,19 @@
     "loginFailed": "ログインを開始できませんでした。",
     "expired": "セッションの期限が切れました。もう一度ログインしてください。",
     "join": "組織のシングルサインオンでログイン",
-    "inviteOnly": "Pleiad Plus は招待制です",
+    "inviteOnly": "Pleiad Plus に申し込むと、ブラウザー版を使えます。",
+    "subscribe": "Pleiad Plus に申し込む",
+    "ended": "Pleiad Plus の期間が終わりました。",
+    "retention": "データはアカウントを削除するまで残ります。",
+    "continue": "再開すると、続きから使えます。",
+    "resume": "Pleiad Plus を再開",
+    "logout": "ログアウト",
+    "logoutFailed": "ログアウトできませんでした。",
+    "grace": "Plus の期間が終わりました。{{date}}まで閲覧と書き出しができます",
+    "unpaid": "お支払いを確認できませんでした。{{date}}まで閲覧と書き出しができます",
+    "paymentWarning": "お支払いを確認できませんでした。支払い方法を更新してください。",
+    "updatePayment": "支払い方法を更新",
+    "export": "書き出す",
     "seatLimit": "組織の席が埋まっています。組織の管理者に連絡してください。",
     "failed": "ログインを完了できませんでした。もう一度お試しください。",
     "mismatch": "デスクトップで使っているアカウントでログインしてください。",

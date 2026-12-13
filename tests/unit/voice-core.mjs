@@ -1,4 +1,8 @@
 // 通話モードの中核（core/voice/）の純粋な部分: PCM の道具・ローカル聞き取りの読み直し・設定の検査・使用量の台帳。
+import { browserAccess, browserChatVisible, browserCommandTarget, forwardBrowserScope, takeBrowserScope } from '../../core/remote/browser-workspace.mjs';
+import { cloudChatAllowed, notesAllowed, voiceAllowed } from '../../core/voice/access.mjs';
+import { CLOUD_MODELS, CLOUD_VOICE_MARKER, CLOUD_VOICE_VERSION, cloudVoiceReady } from '../../core/voice/cloud-models.mjs';
+import { ensureModelFiles } from '../../core/voice/model-download.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +20,40 @@ async function waitFor(fn, ms = 3000) { const end = Date.now() + ms; while (Date
 const feed = (stt, voiced, count) => { for (let i = 0; i < count; i++) stt.push(toneFrame(voiced)); };
 
 export default async function (t) {
+  const runtime = { uid: 'self', tenantId: 'org', generation: 2 };
+  const scope = { deviceKind: 'browser', workspaceKind: 'organization', workspaceRole: 'admin',
+    tenantId: 'org', uid: 'self', hostKind: 'cloud', cloudGeneration: 2 };
+  const ready = () => true;
+  t.ok('組織のチャット通話は未準備・審査中・PC では無効', !cloudChatAllowed(scope, runtime, false) &&
+    !cloudChatAllowed(scope, runtime, true, ready) && !cloudChatAllowed(scope, null, false, ready));
+  for (const diff of [{ owner: false }, { uid: 'other' }, { tenantId: 'other' }, { hostKind: 'pc' },
+    { cloudGeneration: 1 }, { workspaceRole: undefined }, { workspaceKind: 'personal' }]) {
+    t.ok('署名情報の対象外を拒否 ' + Object.keys(diff)[0], !cloudChatAllowed({ ...scope, ...diff }, runtime, false, ready));
+  }
+  for (const workspaceRole of ['owner', 'admin', 'member']) {
+    const who = { ...scope, workspaceRole };
+    const browserLevel = browserAccess(who, { cloudTenantId: 'org' });
+    t.ok(workspaceRole + ' のチャットだけを追加し、通話とノートテイカーの許可を維持',
+      cloudChatAllowed(who, runtime, false, ready) && !notesAllowed({ browserLevel }) &&
+      voiceAllowed({ browserLevel }) === (workspaceRole !== 'member') &&
+      (workspaceRole !== 'member' || browserCommandTarget('invoke', { op: 'settings.set' }, browserLevel) === undefined));
+  }
+  const first = forwardBrowserScope(scope, '/ws'), second = forwardBrowserScope(scope, '/voice-ws');
+  t.ok('画面の識別子を音声には転用できず、使用済みも拒否', !takeBrowserScope(first.handle, '/voice-ws') &&
+    !takeBrowserScope(first.handle, '/ws') && takeBrowserScope(second.handle, '/voice-ws') === scope &&
+    !takeBrowserScope(second.handle, '/voice-ws'));
+  const meta = { bot: { channelId: 'ch', threadId: 'root' } };
+  for (const kind of ['channel', 'direct']) {
+    const channel = { kind, people: [{ uid: 'self' }] };
+    const channels = { get: async () => channel, workspaceOf: async () => 'org', getPost: async () => ({}) };
+    const visible = () => browserChatVisible(scope, meta, channels, kind === 'direct' ? 'self' : 'other');
+    t.ok(kind + ' の参加中は許可', await visible());
+    channel.people = [];
+    t.ok(kind + ' から退出した人には見せない', !await visible());
+    channel.people.push({ uid: 'self' });
+    channels.getPost = async () => ({ deletedAt: 1 });
+    t.ok(kind + ' の削除済みスレッドは拒否', !await visible());
+  }
   // ---- PCM
   {
     const loud = toneFrame(true), quiet = toneFrame(false);
@@ -141,27 +179,27 @@ export default async function (t) {
     let rejected = null;
     try { normalizeVoiceSettings({ sttModel: 'old/model' }, { strict: true }); } catch (error) { rejected = error; }
     t.ok('設定の書き込み: 廃止した欄・知らない欄は断る', rejected instanceof VoiceSettingsError && rejected.code === 'invalid');
-    t.ok('設定: 既定は全部の欄がそろい、読み直しても変わらない', JSON.stringify(normalizeVoiceSettings(undefined)) === JSON.stringify(DEFAULTS) && JSON.stringify(normalizeVoiceSettings(DEFAULTS)) === JSON.stringify(DEFAULTS) && DEFAULTS.ttsModel === 'qwen/qwen3-tts-1.7b' && DEFAULTS.ttsVoice === 'ono_anna');
+    t.ok('設定: 既定は全部の欄がそろい、読み直しても変わらない', JSON.stringify(normalizeVoiceSettings(undefined)) === JSON.stringify(DEFAULTS) && JSON.stringify(normalizeVoiceSettings(DEFAULTS)) === JSON.stringify(DEFAULTS) && DEFAULTS.ttsModel === 'supertone/supertonic-3' && DEFAULTS.ttsVoice === 'M2');
     t.ok('設定: 読むときは不正な欄を既定に戻し、正しい欄は残す。前の版の廃止した欄は読み捨てる', (() => {
-      const s = normalizeVoiceSettings({ ttsModel: 'bad model', ttsVoice: 'vivian', language: 'Japanese', maxCallMinutes: -3, turnHold: 'long', bargeIn: false, echoCancellation: false, ackPhrase: false, narration: false, sounds: 'all' });
-      return s.ttsModel === DEFAULTS.ttsModel && s.ttsVoice === 'vivian' && s.language === DEFAULTS.language && !('maxCallMinutes' in s) && !('turnHold' in s) && !('bargeIn' in s) && !('echoCancellation' in s) && !('ackPhrase' in s) && !('narration' in s) && !('sounds' in s);
+      const s = normalizeVoiceSettings({ ttsModel: 'bad model', ttsVoice: 'F1', language: 'Japanese', maxCallMinutes: -3, turnHold: 'long', bargeIn: false, echoCancellation: false, ackPhrase: false, narration: false, sounds: 'all' });
+      return s.ttsModel === DEFAULTS.ttsModel && s.ttsVoice === 'F1' && s.language === DEFAULTS.language && !('maxCallMinutes' in s) && !('turnHold' in s) && !('bargeIn' in s) && !('echoCancellation' in s) && !('ackPhrase' in s) && !('narration' in s) && !('sounds' in s);
     })());
-    t.ok('設定: 保存された grok-voice-tts-1.0・gemini-3.8-flash-tts（ZDR で使えない）は、読むときも書くときも既定のモデルと声へ移す', ['x-ai/grok-voice-tts-1.0:eve', 'google/gemini-3.8-flash-tts:Kore'].every((mv) => {
+    t.ok('設定: 保存された grok-voice-tts-1.0・gemini-3.8-flash-tts（ZDR で使えない）は、読むときも書くときも既定のモデルと声へ移す', ['qwen/qwen3-tts-1.7b:ono_anna', 'x-ai/grok-voice-tts-1.0:eve', 'google/gemini-3.8-flash-tts:Kore'].every((mv) => {
       const [ttsModel, ttsVoice] = [mv.slice(0, mv.lastIndexOf(':')), mv.slice(mv.lastIndexOf(':') + 1)];
       const saved = { ...DEFAULTS, ttsModel, ttsVoice };
       const r = normalizeVoiceSettings(saved), w = normalizeVoiceSettings({ ...saved, language: 'en' }, { strict: true });
-      return r.ttsModel === 'qwen/qwen3-tts-1.7b' && r.ttsVoice === 'ono_anna' && w.ttsModel === r.ttsModel && w.ttsVoice === 'ono_anna' && w.language === 'en';
+      return r.ttsModel === 'supertone/supertonic-3' && r.ttsVoice === 'M2' && w.ttsModel === r.ttsModel && w.ttsVoice === 'M2' && w.language === 'en';
     }));
-    t.ok('設定: 声の名前が決まったモデルは、合わない声を既定の声にし、大文字小文字は直す。知らないモデルの声はそのまま', normalizeVoiceSettings({ ttsVoice: 'ara' }).ttsVoice === 'ono_anna'
-      && normalizeVoiceSettings({ ttsVoice: 'Vivian' }).ttsVoice === 'vivian' && normalizeVoiceSettings({ ttsModel: 'other/tts', ttsVoice: 'ara' }).ttsVoice === 'ara');
+    t.ok('設定: 声の名前が決まったモデルは、合わない声を既定の声にし、大文字小文字は直す。知らないモデルも既定へ戻す', normalizeVoiceSettings({ ttsVoice: 'ara' }).ttsVoice === 'M2'
+      && normalizeVoiceSettings({ ttsVoice: 'f1' }).ttsVoice === 'F1' && normalizeVoiceSettings({ ttsModel: 'other/tts', ttsVoice: 'ara' }).ttsVoice === 'M2');
     const bad = (value) => { try { normalizeVoiceSettings(value, { strict: true }); return null; } catch (e) { return e instanceof VoiceSettingsError ? e.message : String(e); } };
     t.ok('設定: 書くときは不正な欄・知らない欄・廃止した欄を断る', bad({ ttsModel: 'x' }) && bad({ maxCallMinutes: 30 }) && bad({ dailyLimitMinutes: 120 }) && bad({ surprise: 1 }) && bad({ language: 'Japanese' }) && bad({ echoCancellation: true }) && bad({ turnHold: 'standard' }) && bad({ bargeIn: true }) && bad({ sounds: 'off' }), `${bad({ maxCallMinutes: 30 })}`);
     {
       // 通話の設定の文言を直したときに、関係のない鍵（会話の中の目次・検索の題名）を書き換えていない
       const ui = async (lang) => JSON.parse(await fs.readFile(path.join(process.cwd(), 'web/locales', lang, 'ui.json'), 'utf8'));
       const [ja, en] = [await ui('ja'), await ui('en')];
-      t.ok('文言: 会話の中の目次・検索の題名（nav.toc.title）は「目次」「Contents」のまま。通話のキーの文言は別の鍵（apiKeys.voice.selectLabel）',
-        ja.nav.toc.title === '目次' && en.nav.toc.title === 'Contents' && ja.apiKeys.voice.selectLabel === '通話に使うキー' && en.apiKeys.voice.selectLabel === 'Key for voice calls');
+      t.ok('文言: 会話の中の目次・検索の題名（nav.toc.title）は「目次」「Contents」のまま。利用制限は日英とも Attachment A を示す',
+        ja.nav.toc.title === '目次' && en.nav.toc.title === 'Contents' && [ja, en].every(dict => dict.voice.settings.models.restrictions.includes('Attachment A')));
     }
     t.ok('言語: auto は画面の言語、指定はその言語（地域は落とす）', languageOf({ language: 'auto' }, 'en') === 'en' && languageOf({ language: 'auto' }, 'ja') === 'ja' && languageOf({ language: 'ja' }, 'en') === 'ja' && languageOf({ language: 'en-US' }, 'ja') === 'en');
     t.ok('設定: キーの欄は無い（秘密の置き場だけ）', !Object.keys(DEFAULTS).some((k) => /key|secret|token/i.test(k)));
@@ -171,14 +209,38 @@ export default async function (t) {
   {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-voice-core-'));
     try {
+      const [model] = CLOUD_MODELS;
+      const dir = path.join(root, model.dirName);
+      const ready = () => cloudVoiceReady(root, () => {});
+      await fs.mkdir(dir);
+      t.ok('クラウドには聞き取りだけを同梱する', CLOUD_MODELS.length === 1 && model.dirName === 'cohere-transcribe-2-nano-int4-v2');
+      const marker = path.join(root, CLOUD_VOICE_MARKER);
+      await fs.writeFile(marker, CLOUD_VOICE_VERSION);
+      t.ok('有効化の印だけでは使えない', !ready());
+      for (const { file, bytes } of model.files) {
+        const name = path.join(dir, file);
+        await fs.writeFile(name, '');
+        await fs.truncate(name, bytes);
+      }
+      t.ok('全ファイルとライブラリが必要', ready() && !cloudVoiceReady(root, () => { throw new Error(); }));
+      await fs.writeFile(marker, 'old');
+      t.ok('違う版では無効', !ready());
+      await fs.unlink(marker);
+      t.ok('印のないイメージでは無効', !ready());
+      const broken = path.join(dir, model.files[0].file);
+      await fs.writeFile(broken, 'broken');
+      let downloads = 0;
+      const failed = await ensureModelFiles({ dir, files: model.files, download: false, fetch: () => { downloads++; } }).catch(() => true);
+      t.ok('破損しても取り直さず、削除もしない', failed === true && !downloads && await fs.readFile(broken, 'utf8') === 'broken');
+
       const file = path.join(root, 'usage.json');
       const at = Date.UTC(2026, 0, 3, 12);
       const usage = createVoiceUsage({ file, now: () => at, delayMs: 10_000 });
       await usage.add({ callSeconds: 61, ttsChars: 120, notesSeconds: 30, summaries: 1 });
       await usage.add({ callSeconds: 59, ttsChars: 80, sttSeconds: 30, bogus: 7 });
       const today = await usage.today();
-      t.ok('台帳: 通話の長さ・読み上げの字数・ノートの長さ・要約の回数を足す（聞き取りの秒数・未知の欄は無視）',
-        today.callSeconds === 120 && today.ttsChars === 200 && today.notesSeconds === 30 && today.summaries === 1 && !('sttSeconds' in today), JSON.stringify(today));
+      t.ok('台帳: 通話の長さ・ノートの長さ・要約の回数を足す（聞き取りの秒数・未知の欄は無視）',
+        today.callSeconds === 120 && !('ttsChars' in today) && today.notesSeconds === 30 && today.summaries === 1 && !('sttSeconds' in today), JSON.stringify(today));
       await usage.flush();
       const reopened = createVoiceUsage({ file, now: () => at });
       t.ok('台帳: 書いた分は開き直しても残る', (await reopened.today()).callSeconds === 120);
@@ -196,7 +258,7 @@ export default async function (t) {
       await ledger.add({ callSeconds: 61, ttsChars: 120 });
       await ledger.add({ callSeconds: 59, ttsChars: 80, notesSeconds: -5, bogus: 7 });
       const sum = await ledger.today();
-      t.ok('台帳: 負の値・未知の欄は無視して足す', sum.callSeconds === 120 && sum.ttsChars === 200 && sum.notesSeconds === 0 && !('bogus' in sum), JSON.stringify(sum));
+      t.ok('台帳: 負の値・未知の欄は無視して足す', sum.callSeconds === 120 && !('ttsChars' in sum) && sum.notesSeconds === 0 && !('bogus' in sum), JSON.stringify(sum));
       await ledger.flush();
       const written = JSON.parse(await fs.readFile(dayFile, 'utf8'));
       t.ok('台帳: 書き出しは日付ごと・形式番号つき', written.version === 1 && written.days['2026-10-06']?.callSeconds === 120);

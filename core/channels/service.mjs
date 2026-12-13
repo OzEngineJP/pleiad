@@ -80,6 +80,7 @@ import { ARCHIVE_STATUS, isReservedStatusName, restoreTargetOf, sameStatusName, 
 import { applyStatusAction, planStatusMigration, statusSetKey, THREAD_STATUS_VERSION } from './thread-statuses.mjs';
 import { authorKey, channelPeople, channelWorkspaceId, humanUid, isAuthor, isId, newId, normalizePeople, personReadFloor, POST_STATES } from './types.mjs';
 import { createChannelStore } from './store.mjs';
+import { Notice } from '../call/contract.mjs';
 import { createThreadStore, emptyThread, threadKey, threadTitle } from './threads.mjs';
 import { createPersonReads } from './reads-by.mjs';
 import { isBotMention, parseMentions, personMention, YOU } from './mentions.mjs';
@@ -97,6 +98,7 @@ const callEndedOf = (n) => (typeof n.call === 'string' && n.call && n.call.lengt
   && Number.isFinite(n.startedAt) && Number.isFinite(n.endedAt) && n.endedAt >= n.startedAt && typeof n.keep === 'boolean'
   ? { kind: 'callEnded', call: n.call, startedAt: n.startedAt, endedAt: n.endedAt, keep: n.keep } : null);
 function noticeOf(notice) {
+  if (notice?.kind === 'callStarted' || notice?.startId) return Notice.safeParse(notice).data ?? null;
   if (notice?.kind === 'initialCwd') return { kind: 'initialCwd' };
   if (notice?.kind === 'callEnded') return callEndedOf(notice);
   const from = runOfNotice(notice?.from), to = runOfNotice(notice?.to);
@@ -121,6 +123,11 @@ export class ChannelError extends Error {
   }
 }
 const invalid = (detail) => new ChannelError('INVALID', { detail }, `INVALID ${detail}`);
+
+export function checkChannelCapacity(people, members, ownerUid) {
+  const guests = (people ?? []).filter(p => p?.uid && p.uid !== ownerUid).length;
+  if (guests + new Set(members).size > LIMITS.members) throw invalid(`people and bots together must be at most ${LIMITS.members}`);
+}
 
 /** 読み込んだ範囲の外の投稿を引用するときに必要な情報 */
 function quoteInfoOf(answerTo, target) {
@@ -568,6 +575,20 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const channel = await store.channel(channelId);
       return channel && !deleting.has(channelId) ? save() : null;
     },
+    // 通話ホスト専用。中断後も開始投稿と返信を照合し、足りない書き込みだけを行う。
+    callHistory: channelId => store.snapshot(channelId),
+    async writeCallNotice({ channelId, threadId, text, notice }) {
+      Notice.parse(notice);
+      const all = await store.snapshot(channelId);
+      const existing = all.find(p => p.author.kind === 'system' && p.notice?.call === notice.call && p.notice.kind === notice.kind);
+      const root = notice.kind === 'callEnded' && all.find(p => p.id === notice.startId && p.notice?.call === notice.call);
+      if (root?.notice?.room?.kind === 'channel' && !root.callEnd && !root.deletedAt) {
+        const saved = await store.append(channelId, { op: 'edit', id: root.id, at: now(), callEnd: notice });
+        if (saved) emitEdit(channelId, saved);
+      }
+      return existing ?? service.post({ channelId, threadId, text, notice }, { kind: 'system' });
+    },
+
     async getPost({ channelId, postId }) {
       await need(channelId);
       return clone((await store.snapshot(channelId)).find((p) => p.id === postId) ?? null);
@@ -857,10 +878,13 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const t = now();
       // 作った人（人が作ったときだけ。uid が分からなければ書かない = オーナー）
       const createdBy = humanUid(stampAuthor(author));
+      // 共有ホストでは、参加者にいないメンバーには自分で作ったチャンネルも見えない。
+      const people = workspaceId && createdBy && createdBy !== hostUid()
+        ? [{ uid: createdBy, addedBy: createdBy, addedAt: t }] : null;
       const id = newId('channel', t);
       // 新しいチャンネルは空の組（状態なしとアーカイブだけ）から始める。前の版のワークスペースの組は見せない
       await store.updateStatusSets((cur) => ({ ...cur, sets: { ...cur.sets, [id]: [] } }));
-      return saveChannel({ id, kind: 'channel', name: n, purpose, cwd: checkCwd(cwd), members: ids, memo: '', ...(workspaceId ? { workspaceId } : {}), ...(createdBy ? { createdBy } : {}), createdAt: t, lastPostAt: t });
+      return saveChannel({ id, kind: 'channel', name: n, purpose, cwd: checkCwd(cwd), members: ids, memo: '', ...(workspaceId ? { workspaceId } : {}), ...(createdBy ? { createdBy } : {}), ...(people ? { people } : {}), createdAt: t, lastPostAt: t });
     },
     async createDm({ bot }) {
       if (!bot?.id) throw invalid('bot is required');
@@ -868,9 +892,11 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (existing) return existing.name === bot.name ? existing : saveChannel({ ...existing, name: bot.name });
       const t = now();
       // 持ち主は bot の持ち主を控える（読むときは bot に従うので、控えは古い版が開いたときの手掛かり）
-      return saveChannel({ id: isId(bot.dmChannelId, 'channel') ? bot.dmChannelId : newId('channel', t), kind: 'dm', name: bot.name, purpose: '', cwd: null, members: [bot.id], memo: '', botId: bot.id, ...(bot.workspaceId ? { workspaceId: bot.workspaceId } : {}), createdAt: t, lastPostAt: t });
+      return saveChannel({ id: isId(bot.dmChannelId, 'channel') ? bot.dmChannelId : newId('channel', t), kind: 'dm', name: bot.name, purpose: '', cwd: null, members: [bot.id], memo: '', botId: bot.id,
+        ...(bot.workspaceId && bot.dmCreatorUid ? { createdBy: bot.dmCreatorUid } : {}),
+        ...(bot.workspaceId ? { workspaceId: bot.workspaceId } : {}), createdAt: t, lastPostAt: t });
     },
-    async update({ channelId, name, purpose, cwd, members, memo, notify, people }, _author) {
+    async update({ channelId, name, purpose, cwd, members, memo, notify, people }, author) {
       const channel = await need(channelId);
       if (channel.kind === 'direct') throw invalid('fixed participants');
       if (channel.home && name !== undefined) throw invalid('the Quick chats channel cannot be renamed');
@@ -887,16 +913,17 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (members !== undefined) { patch.members = validateMembers(members); await checkMembers(patch.members, workspaceOfChannel(channel, await bots())); }
       if (people !== undefined) {
         if (channel.kind !== 'channel' || channel.home) throw invalid('people can be set only on a channel');
-        try { patch.people = normalizePeople(people, { max: LIMITS.members + 1 }); } catch (e) { throw invalid(e.message); }
       }
-      // 人と bot で合わせて LIMITS.members まで（ホストのオーナーは数えない。人を招いていないチャンネルは今までどおり bot だけで数える）
-      if (people !== undefined || members !== undefined) {
-        const owner = hostUid();
-        const guests = (patch.people ?? channel.people ?? []).filter((p) => p?.uid && p.uid !== owner).length;
-        const botCount = (patch.members ?? channel.members ?? []).length;
-        if (guests + botCount > LIMITS.members) throw invalid(`people and bots together must be at most ${LIMITS.members}`);
-      }
-      return patchChannel(channelId, (c) => ({ ...c, ...patch }));
+      return patchChannel(channelId, (c) => {
+        const next = { ...c, ...patch };
+        if (people !== undefined) {
+          // 同時に招かれた人も残す。normalizePeople は同じ uid の先頭の欄を残す。
+          const rows = author?.kind === 'human' ? people : [...(c.people ?? []), ...people];
+          try { next.people = normalizePeople(rows, { max: LIMITS.members + 1 }); } catch (e) { throw invalid(e.message); }
+        }
+        if (people !== undefined || members !== undefined) checkChannelCapacity(next.people, next.members, hostUid());
+        return next;
+      });
     },
     async archive({ channelId, on }, _author) {
       const channel = await need(channelId);
@@ -968,9 +995,10 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         }
       }
       const direct = channel.kind === 'direct';
-      if (direct && (author.kind !== 'human' || to || !channel.people.some(p => p.uid === author.uid))) throw invalid('invalid direct message author or target');
+      const callNotice = direct && author.kind === 'system' && Notice.safeParse(notice).success;
+      if (direct && !callNotice && (author.kind !== 'human' || to || !channel.people.some(p => p.uid === author.uid))) throw invalid('invalid direct message author or target');
       const peer = direct && channel.people.find(p => p.uid !== author.uid);
-      const resolved = direct ? [peer.uid === hostUid() ? YOU : personMention(peer.uid)] : mentions ?? await resolveMentions(text, author, channel, actorWorkspaceId);
+      const resolved = callNotice ? [] : direct ? [peer.uid === hostUid() ? YOU : personMention(peer.uid)] : mentions ?? await resolveMentions(text, author, channel, actorWorkspaceId);
       await hooks.requirePost?.({ turn }, author);
 
       // bot がターンの中で書く: 返事をターンの投稿に入れるかは、その会話のターンを持つ dispatch が決める（最初の 1 件だけ）。

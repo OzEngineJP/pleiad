@@ -2,7 +2,7 @@
 //
 // 上り（クライアント → ホスト）
 //   バイナリ        16kHz s16le モノラルの音声フレーム（クライアントの送信ゲートを通ったもの）
-//   { t: 'hello', target }        通話を始める。target = { kind: 'chat', sessionId }。キー・上限を確かめて ready を返す
+//   { t: 'hello', target }        通話を始める。target = { kind: 'chat', sessionId }。上限を確かめて ready を返す
 //                                 （チャンネルのスレッドの通話は外した。チャンネルの通話の声は ?mode=call の call-voice.mjs）
 //   { t: 'target', target }       見ている会話・スレッドが変わった（新しい会話の最初のターンで会話の id が決まったとき）
 //   { t: 'mute', on }             マイクのミュート（いま話している分は確定させる。音声フレームは送らない）
@@ -13,7 +13,7 @@
 //   { t: 'lat', sinceFinalMs }    クライアントが測った「確定を受けてから最初の音が鳴るまで」（ログ・開発用の表示のため）
 //   { t: 'handed' }               声で送った 1 通が AI に渡った（画面が「AI に渡しました」にしたとき。送信待ち・差し込み待ちの間は送らない）。受け取りの一言の起点（wait-voice.mjs）
 // 下り（ホスト → クライアント）
-//   JSON  ready { sttModel, ttsModel, rate, limits, turnHoldMs, bargeIn } / error { code, fatal?, utt? }（本文は渡さない） / stt-status { status: 'downloading'|'ready'|'unavailable', reason?, percent? }（downloading はモデルの初回の取り込みだけ。読み込みだけのときは何も送らない） / limit { reason } / speaking { on } / busy { on, last }（文字がまだ出そろっていない。まとめ待ちが送るのを待つ。last = 振った発話の番号の最大）/
+//   JSON  ready { sttModel, ttsModel, rate, limits, turnHoldMs, bargeIn } / error { code, fatal?, utt? }（本文は渡さない） / tts-status { status: downloading | idle, percent? } / stt-status { status: 'downloading'|'ready'|'unavailable', reason?, percent? }（downloading はモデルの初回の取り込みだけ。読み込みだけのときは何も送らない） / limit { reason } / speaking { on } / busy { on, last }（文字がまだ出そろっていない。まとめ待ちが送るのを待つ。last = 振った発話の番号の最大）/
 //         partial { utt, text } / final { utt, text, ... } / drop { utt }
 //         seg { id, text, first, skip? }（読む文の始まり。音より先。skip = 言い添えの種類 code・table・log、決まった文（受け取りの一言・待ちの実況）は notice）/ seg.end { id, audioMs, partial? } / seg.fail { id } / cancel（再生中・順番待ちの音を捨てる）
 //         turn.end { spoke }（返事のターンが終わった。読んだ文が無ければ spoke: false）/ lat { ... }（遅延の内訳）
@@ -27,7 +27,7 @@ import { createSpeaker } from './speaker.mjs';
 import { createTtsClient, TTS_SAMPLE_RATE } from './tts.mjs';
 import { createPhraseCache } from './phrase-cache.mjs';
 import { createWaitVoice } from './wait-voice.mjs';
-import { ACK_PHRASE, BARGE_IN, CALL_LIMIT_MINUTES, DAILY_LIMIT_MINUTES, NARRATION, TURN_HOLD_MS, languageOf } from './settings.mjs';
+import { LOCAL_QWEN, ACK_PHRASE, BARGE_IN, CALL_LIMIT_MINUTES, DAILY_LIMIT_MINUTES, NARRATION, TURN_HOLD_MS, languageOf } from './settings.mjs';
 
 export const BINARY_AUDIO = 1;
 const IDLE_END_MS = 10 * 60_000;   // 聞き取った言葉も読み上げも無いまま、つけっぱなしで放っておかれた通話はこの時間で終える
@@ -36,8 +36,6 @@ const MAX_JSON_BYTES = 64 * 1024;
 const HELD_MAX = 40;       // 止めている間に届いた文を、続きを読むために覚えておく数（1 ターンの読み上げの上限 1500 字に対して十分）
 const WAIT_TICK_MS = 250;  // 受け取りの一言・待ちの実況の時計（一言は 1.5 秒後なので、VOICE_TICK_MS（5 秒）とは別に細かく回す）
 
-/** 中継（kind: 'plus'）の、通話を終える誤り（VoiceHttpError.code） */
-const FATAL_UPSTREAM = new Set(['credit_exhausted', 'not_plus', 'account_disabled']);
 
 const targetOf = (raw) => {
   if (raw?.kind === 'chat') return { kind: 'chat', sessionId: typeof raw.sessionId === 'string' && raw.sessionId ? raw.sessionId : null };
@@ -49,11 +47,11 @@ const targetOf = (raw) => {
  * @param {(o: object) => void} d.send  JSON を送る
  * @param {(b: Buffer) => void} d.sendBinary
  * @param {() => void} d.close  接続を閉じる
- * @param {() => Promise<{ settings: object, config: object|null, uiLang: string, phrases: object, usage: object, todayCallSeconds: number }>} d.hello  通話の開始のときに引く（キーが無ければ config は null）
+ * @param {() => Promise<{ settings: object, uiLang: string, phrases: object, usage: object, todayCallSeconds: number }>} d.hello  通話の開始のときに引く
  * @param {(line: string, fields?: object) => void} [d.log]
  * @param {{ stt?: object, tts?: object }} [d.clients]  テスト用の差し替え
  */
-export function createVoiceSession({ send, sendBinary, close, hello, log = () => {}, now = Date.now, clients = {}, idleEndMs = IDLE_END_MS, tickMs = VOICE_TICK_MS, waitTickMs = WAIT_TICK_MS, onTarget = () => {} }) {
+export function createVoiceSession({ prepare, send, sendBinary, close, hello, log = () => {}, now = Date.now, clients = {}, idleEndMs = IDLE_END_MS, tickMs = VOICE_TICK_MS, waitTickMs = WAIT_TICK_MS, onTarget = () => {} }) {
   let ctx = null;            // hello で引いたもの
   let stt = null, speaker = null, reader = null;
   let wait = null, waitTimer = null;   // 受け取りの一言・待ちの実況（設定でどちらもオフ・辞書が無ければ null）
@@ -71,12 +69,13 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
   const speak = (text, info) => {
     if (spkMuted || closed) return;
     if (halted) { if (held.length < HELD_MAX) held.push({ text, info }); return; }
-    turnSpoke = true;
     lastActivityAt = now();
     if (lat && !lat.firstSentenceAt) lat.firstSentenceAt = now();
     const id = speaker.speak(text, { first: info.first, ...(info.skip ? { skip: info.skip } : {}) });
-    if (id !== null && spoken.length < HELD_MAX * 2) spoken.push({ id, text, info });
-    if (id !== null) wait?.replySpoke(text);
+    if (id === null) return;
+    turnSpoke = true;
+    if (spoken.length < HELD_MAX * 2) spoken.push({ id, text, info });
+    wait?.replySpoke(text);
   };
 
   /**
@@ -134,22 +133,23 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
   const setup = async (msg) => {
     ctx = await hello(msg.target);
     if (closed) return;
-    // 始める前から分かっている失敗（中継の credit_exhausted など）は上流へ送らずに終える
-    if (ctx.startError) { send({ t: 'error', fatal: true, ...ctx.startError }); close(); return; }
-    if (!ctx.config && !clients.tts) { send({ t: 'error', code: 'no-key', fatal: true }); close(); return; }
     if (!clients.stt) { send({ t: 'error', code: 'start', fatal: true }); close(); return; }
     const { settings, uiLang, phrases, usage } = ctx;
     const limit = DAILY_LIMIT_MINUTES * 60;
     if (ctx.todayCallSeconds >= limit) { send({ t: 'error', code: 'daily-limit', fatal: true }); close(); return; }
     const language = languageOf(settings, uiLang);
+    if (prepare) await prepare(language);
+    if (closed) return;
     const sttClient = clients.stt;
-    const ttsClient = clients.tts ?? createTtsClient({ config: ctx.config, model: settings.ttsModel, voice: settings.ttsVoice, now, log });
+    const ttsModel = clients.ttsModel ?? settings.ttsModel;
+    const ttsClient = clients.tts ?? createTtsClient({ config: clients, language,
+      onStatus: event => send({ t: 'tts-status', ...event }), model: ttsModel, voice: settings.ttsVoice, now, log });
     stt = createTranscriber({ client: sttClient, language, now, log, emit: onStt });
     // 受け取りの一言・待ちの実況（辞書が無い・どちらもオフなら作らない）。決まった文の音は通話の中で 1 回だけ合成して使い回す
     const waitPhrases = phrases?.wait;
     const ackOn = ACK_PHRASE, narrateOn = NARRATION;
     const hasWait = Boolean(waitPhrases?.ack?.length && waitPhrases.tool) && (ackOn || narrateOn);
-    const speakTts = hasWait ? createPhraseCache(ttsClient, [...waitPhrases.ack, ...Object.values(waitPhrases.tool)]) : ttsClient;
+    const speakTts = hasWait && settings.ttsModel !== LOCAL_QWEN ? createPhraseCache(ttsClient, [...waitPhrases.ack, ...Object.values(waitPhrases.tool)]) : ttsClient;
     speaker = createSpeaker({
       tts: speakTts, log,
       send: {
@@ -163,13 +163,14 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
           sendBinary(frame);
         },
         end: (id, info) => send({ t: 'seg.end', id, ...info }),
-        fail: (id, reason, extra) => {
-          // 中継の取り返せない誤りは通話を終える（ほかの文の合成を続けても同じ結果になる）
-          if (FATAL_UPSTREAM.has(extra?.code)) { send({ t: 'error', code: extra.code, ...(extra.resetAt ? { resetAt: extra.resetAt } : {}), fatal: true }); end(); close(); return; }
-          send({ t: 'seg.fail', id, reason });
+        fail: (id, reason, { code }) => {
+          if (code !== 'credit_exhausted' || !prepare) return send({ t: 'seg.fail', id, reason });
+          speaker.close();
+          turnSpoke = false;
+          send({ t: 'cancel' });
+          send({ t: 'error', code: 'cloud-voice-credit' });
         },
       },
-      onMetric: (m) => { usage.add({ ttsChars: m.chars }).catch(() => {}); },
     });
     reader = createReplyReader({ say: speak, phrases });
     if (hasWait) {
@@ -183,10 +184,11 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
     timer = setInterval(tick, tickMs);
     timer.unref?.();
     onTarget(target);
-    send({ t: 'ready', sttModel: sttClient.model, ttsModel: settings.ttsModel, rate: ttsClient.sampleRate ?? TTS_SAMPLE_RATE,
+    send({ t: 'ready', sttModel: sttClient.model, ttsModel, rate: ttsClient.sampleRate ?? TTS_SAMPLE_RATE,
       turnHoldMs: TURN_HOLD_MS, bargeIn: BARGE_IN,
       limits: { callMinutes: CALL_LIMIT_MINUTES, dailyMinutes: DAILY_LIMIT_MINUTES, usedTodaySeconds: Math.round(ctx.todayCallSeconds) } });
-    log('voice.start', { target: target?.kind ?? null, sttModel: sttClient.model ?? null, ttsModel: settings.ttsModel });
+    if (!prepare) ttsClient.warmup?.();
+    log('voice.start', { target: target?.kind ?? null, sttModel: sttClient.model ?? null, ttsModel });
   };
 
   const onStt = (ev) => {
@@ -284,7 +286,7 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
       }
     },
     /** この見ている先に、あとから加わった会話（新しい会話の id）の分を受けるため、見ている先を更新する */
-    setTarget(next) { target = targetOf(next) ?? target; onTarget(target); },
+    setTarget(next) { if (closed) return; target = targetOf(next) ?? target; onTarget(target); },
     close() { end(); },
     /** テスト・診断用 */
     get state() { return { muted, spkMuted, halted, callMs }; },

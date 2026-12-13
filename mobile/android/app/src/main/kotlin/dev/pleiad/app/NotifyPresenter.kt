@@ -31,10 +31,12 @@ class NotifyPresenter(private val ctx: Context) : NotifySink {
         const val CH_ATTENTION = "attention"
         const val CH_DONE = "done"
         const val CH_SERVICE = "service"
+        const val CH_CALL = "calls"
         const val GROUP_KEY = "pleiad-notices"
 
         fun ensureChannels(ctx: Context) {
             val nm = ctx.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(NotificationChannel(CH_CALL, ctx.getString(R.string.call_channel), NotificationManager.IMPORTANCE_HIGH))
             nm.createNotificationChannel(NotificationChannel(CH_ATTENTION, ctx.getString(R.string.notify_channel_attention), NotificationManager.IMPORTANCE_HIGH)
                 .apply { description = ctx.getString(R.string.notify_channel_attention_desc) })
             nm.createNotificationChannel(NotificationChannel(CH_DONE, ctx.getString(R.string.notify_channel_done), NotificationManager.IMPORTANCE_DEFAULT)
@@ -51,7 +53,8 @@ class NotifyPresenter(private val ctx: Context) : NotifySink {
     private val nm = NotificationManagerCompat.from(ctx)
 
     override fun clear() {
-        for (n in nm.activeNotifications) if (n.id != NotifyService.SERVICE_ID) nm.cancel(n.id)
+        IncomingCalls.clear(ctx)
+        for (n in nm.activeNotifications) if (n.id != NotifyService.SERVICE_ID) nm.cancel(n.tag, n.id)
     }
 
     override fun act(actions: List<NotifyAction>, settings: NotifySettings) {
@@ -59,6 +62,8 @@ class NotifyPresenter(private val ctx: Context) : NotifySink {
         ensureChannels(ctx)
         for (a in actions) {
             when (a) {
+                is NotifyAction.Ring -> IncomingCalls.show(ctx, a, settings.lockNames)
+                is NotifyAction.Close -> IncomingCalls.close(ctx, a.key)
                 is NotifyAction.Cancel -> nm.cancel(idOf(a.key))
                 is NotifyAction.Post -> show(a.key, post(a, settings))
                 is NotifyAction.Bundle -> show(a.key, bundle(a, settings))

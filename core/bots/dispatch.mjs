@@ -138,6 +138,12 @@ export function writtenParts(parts, { limited = false, limitError = '' } = {}) {
   const known = squash(limitError);
   return all.filter((part) => !antigravityRefusal(part) && !(known && squash(part) === known));
 }
+
+// 通話でも通常の投稿でも、同じ応答の文をまとめ、沈黙の印は読み飛ばす。
+export function replyText(parts, options) {
+  const text = postText(speakingParts(writtenParts(parts, options)).join('\n\n'));
+  return isSilentReply(text) ? '' : text;
+}
 /** 起こさずに次のターンへ回すリアクションの、会話ごとの上限（古いものから捨てる） */
 export const QUIET_REACTIONS = 20;
 /** 同じ人の同じ投稿へのリアクションで続けて起こさない、短い間（ms）。この間の重ね押し・付け外しは 1 回にまとめる */
@@ -2593,9 +2599,7 @@ ${text}`;
   async function finalizePost(rec, state, ok, { limited = false } = {}) {
     const lng = locale();
     // 上限の文が本文として溜まっていても、bot の発言にしない（#329）
-    let text = postText(speakingParts(writtenParts([...rec.parts, rec.cur], { limited, limitError: rec.limitError })).join('\n\n'));
-    // 黙ったことを表すだけの文（印・「（なし）」のような括弧だけの一言）は、文章を書かずに終えたのと同じ
-    if (isSilentReply(text)) text = '';
+    let text = replyText([...rec.parts, rec.cur], { limited, limitError: rec.limitError });
     const none = { woke: null, reply: null, post: null };
     const current = await channels.getPost({ channelId: rec.channelId, postId: rec.postId }).catch(() => null);
     if (!current || current.deletedAt) return none;

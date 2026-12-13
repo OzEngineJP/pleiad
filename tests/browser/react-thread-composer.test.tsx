@@ -3,6 +3,7 @@ import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { t } from '../../web/i18n.mjs';
+import { botConsent } from './remote-bot-enablement';
 import { createComposerNotices, createThreadComposer } from '../../web/ui/channels/ChannelComposer';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
@@ -230,6 +231,17 @@ test('@Bot /compact compacts the mentioned bot session, keeps non-bot/extra text
   expect(compactCalls).toHaveLength(3);
   expect(m.sentPosts.map((p) => p.text)).toEqual(['@Unknown /compact', '@Fox /compact extra']);
 
+  m.composer.destroy();
+});
+
+test('posting to a remote channel enables bots only on its host', async () => {
+  const m = mountThreadComposer();
+  const consent = botConsent();
+  Object.assign(m.host, consent, { viewHostId: () => 'studio' });
+  m.prompt.value = 'hello';
+  await m.submit();
+  expect(m.sentPosts.map(p => p.text)).toEqual(['hello']);
+  expect([...consent.enabled]).toEqual(['studio']);
   m.composer.destroy();
 });
 

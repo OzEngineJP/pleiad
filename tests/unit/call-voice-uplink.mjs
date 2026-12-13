@@ -1,6 +1,7 @@
 // チャンネルの通話の声の口（C4。web/call/voice-uplink.mjs）。つなぎ・送信ゲート・mute・知らせ・bot の声・止まり方を、
 // link・capture・player を偽物に差し替えて確かめる（送信ゲートは本物）。ブラウザーもネットワークも使わない。
 import { startCallUplink } from '../../web/call/voice-uplink.mjs';
+import { fixtures } from '../lib/call-contract.mjs';
 import { VAD_THRESHOLD } from '../../web/voice/send-gate.mjs';
 import { t as tr } from '../../web/i18n.mjs';
 
@@ -11,7 +12,7 @@ const FRAME_MS = 20;
 const loud = () => ({ pcm: new ArrayBuffer(640), rms: VAD_THRESHOLD * 4, ms: FRAME_MS });
 const quiet = () => ({ pcm: new ArrayBuffer(640), rms: 0, ms: FRAME_MS });
 
-function rig({ muted = false, connectFails = false } = {}) {
+function rig({ muted = false, connectFails = false, target } = {}) {
   const sent = [], audio = [], notices = [], playerCalls = [];
   const state = { link: null, capture: null, player: null, captures: 0, closed: false, contexts: 0 };
   let resolveConnected;
@@ -36,13 +37,25 @@ function rig({ muted = false, connectFails = false } = {}) {
   class FakeContext { constructor() { state.contexts++; } async close() {} }
   const track = { id: 'mic-1' };
   let changes = 0;
-  const up = startCallUplink({ token: 'tok', channelId: 'c_call', peer: 'p_a', track, muted, notify: (s) => notices.push(s), onChange: () => { changes++; }, AudioContextImpl: FakeContext, deps });
+  const up = startCallUplink({ token: 'tok', channelId: 'c_call', peer: 'p_a', target, track, muted, notify: (s) => notices.push(s), onChange: () => { changes++; }, AudioContextImpl: FakeContext, deps });
   return { up, sent, audio, notices, playerCalls, state, connected, track, changes: () => changes };
 }
 
 const settle = () => new Promise((r) => setImmediate(r));   // wait: 約束の続き（connect・start）を 1 巡り流す
 
 export default async function (t) {
+  {
+    const { room, callId, self } = fixtures.responses['call.join'];
+    const target = { kind: 'call', version: 2, room, callId, peer: self };
+    const r = rig({ target });
+    await r.connected;
+    r.state.link.o.onJson({ t: 'ready' });
+    r.state.link.o.onJson({ t: 'ready' });
+    t.ok('新しい宛先を送り、ready が重なってもマイクを一本だけ使う', r.sent[0].target === target && r.state.captures === 1);
+    r.state.link.o.onJson({ t: 'error', code: 'cloud-voice-credit' });
+    t.ok('残高不足は理由を出してマイクを残す', r.notices.includes(tr('voice.note.cloudVoiceCredit')) && !r.state.closed);
+    r.up.stop();
+  }
   // ---- つなぎ: mode=call の口へ、hello に通話の宛先（チャンネル・席）
   {
     const r = rig();
@@ -52,7 +65,7 @@ export default async function (t) {
     t.ok('ready の前はマイクを開かない', r.state.captures === 0 && !r.up.ready);
     r.state.link.o.onJson({ t: 'ready', rate: 16000 });
     await settle();
-    t.ok('ready で「書き起こしています」を知らせ、マイクを開く', r.notices[0] === tr('channels:call.voice.transcribing') && r.state.capture?.started && r.state.capture.o.track === r.track && r.up.ready);
+    t.ok('ready では知らせを出さずにマイクを開く', r.notices.length === 0 && r.state.capture?.started && r.state.capture.o.track === r.track && r.up.ready);
 
     // 送信ゲート: 静かな間は送らない・話し始めたらプリロールと一緒に送る・話し終えて少しで止まる
     const onFrame = r.state.capture.o.onFrame;
@@ -95,7 +108,9 @@ export default async function (t) {
     t.ok('鳴り始めたら speaking', r.up.speaking && r.changes() === 1);
     r.state.player.o.onEvent({ type: 'idle' });
     t.ok('鳴り終えたら speaking を下ろす', !r.up.speaking && r.changes() === 2);
-    t.ok('partial・final は画面に出さない（知らせを増やさない）', (r.state.link.o.onJson({ t: 'partial', text: 'x' }), r.state.link.o.onJson({ t: 'final', text: 'x' }), r.notices.length === 1));
+    t.ok('partial・final は画面に出さない（知らせを増やさない）', (r.state.link.o.onJson({ t: 'partial', text: 'x' }), r.state.link.o.onJson({ t: 'final', text: 'x' }), r.notices.length === 0));
+    r.state.link.o.onJson({ t: 'tts-status', status: 'downloading', percent: 50 });
+    t.ok('読み上げの準備は知らせる', r.notices[0] === tr('voice.note.ttsDownloading', { percent: 50 }));
 
     // 上限: bot の声の上限は知らせるだけ（書き起こしと通話はそのまま）
     r.state.link.o.onJson({ t: 'limit', reason: 'call' });
@@ -125,7 +140,7 @@ export default async function (t) {
     const r = rig();
     await r.connected;
     r.state.link.o.onJson({ t: 'ready', rate: 16000, limited: 'daily' });
-    t.ok('ready の limited は書き起こしの知らせの後に上限を知らせる', r.notices.length === 2 && r.notices[1] === tr('channels:call.voice.limit.daily'));
+    t.ok('ready の limited は上限だけを知らせる', r.notices.length === 1 && r.notices[0] === tr('channels:call.voice.limit.daily'));
     r.up.stop();
   }
 
@@ -133,9 +148,9 @@ export default async function (t) {
   {
     const r = rig();
     await r.connected;
-    r.state.link.o.onJson({ t: 'error', code: 'no-key', fatal: true });
-    r.state.link.o.onJson({ t: 'error', code: 'no-key', fatal: true });
-    t.ok('fatal の誤りはキーの知らせを 1 回だけ出して止まる', r.notices.length === 1 && r.notices[0] === tr('channels:call.voice.noKey') && r.state.closed);
+    r.state.link.o.onJson({ t: 'error', code: 'start', fatal: true });
+    r.state.link.o.onJson({ t: 'error', code: 'start', fatal: true });
+    t.ok('fatal の誤りは知らせを 1 回だけ出して止まる', r.notices.length === 1 && r.notices[0] === tr('channels:call.voice.failed') && r.state.closed);
   }
   {
     const r = rig();

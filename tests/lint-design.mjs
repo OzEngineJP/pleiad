@@ -13,6 +13,7 @@
 
    npm test からは tests/unit/design-lint.mjs が lint() と selftest() を直接呼ぶ。 */
 
+import './lib/source-read-guard.cjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';

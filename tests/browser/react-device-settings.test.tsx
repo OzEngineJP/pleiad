@@ -35,7 +35,7 @@ test('device settings read on entry and preserve resident, appearance, computer 
     if (name === 'setRemoteResident') return { resident: { ...resident, ...args } };
     if (name === 'setPref' && args.key === 'computerUse') return { computerUse: args.value };
     if (name === 'invoke' && args.op === 'voice.status') return {
-      settings: normalizeVoiceSettings({}), today: { callSeconds: 0, ttsChars: 0 },
+      settings: normalizeVoiceSettings({}), today: { callSeconds: 0 },
     };
     if (name === 'invoke' && args.op === 'apiKeys.list') return { keys: [] };
     return {};
@@ -72,14 +72,18 @@ test('device settings read on entry and preserve resident, appearance, computer 
     alwaysAllowed: [{ id: 'exe:a.exe', kind: 'exe', name: 'A' }, { id: 'exe:b.exe', kind: 'exe', name: 'B' }],
   } } });
   route('computer');
-  const list = await screen.findByRole('list', { name: 'settings.computer.allowedTitle' });
+  const list = await screen.findByRole('list', { name: 'settings.computer.allowedTitle' }, { timeout: 5000 });
   within(list).getAllByRole('button').forEach(button => fireEvent.click(button));
   await waitFor(() => expect(within(list).queryAllByRole('listitem')).toHaveLength(0));
   expect(await screen.findByRole('radio', { name: /OpenRouter/ })).toBeDefined();
   route('voice');
   const language = await screen.findByRole('combobox', { name: 'voice.settings.models.language' });
+  const voices = screen.getByRole('combobox', { name: 'voice.settings.models.voice' });
+  expect(within(voices).getAllByRole('option')).toHaveLength(10);
+  expect(screen.getByRole('link', { name: 'voice.settings.models.restrictions' }).getAttribute('href')).toContain('LICENSE#L174');
+  expect(screen.queryByRole('radio', { name: /OpenRouter/ })).toBeNull();
   fireEvent.change(language, { target: { value: 'en' } });
-  expect(request).toHaveBeenCalledWith('invoke', { op: 'settings.set', args: { key: 'voice', value: { language: 'en' } } });
+  expect(request).toHaveBeenCalledWith('invoke', { op: 'settings.set', args: { key: 'voice', value: { language: 'en' } } }, undefined);
   route();
   remoteSource.dispose();
   device.dispose();

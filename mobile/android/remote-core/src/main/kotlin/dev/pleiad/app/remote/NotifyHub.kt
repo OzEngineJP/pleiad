@@ -136,7 +136,7 @@ class NotifyHub(
             if (lines.containsKey(hostId)) continue
             val line = NotifyLine(
                 creds, key,
-                onNotice = { n -> sink.act(planner.onNotice(n, settings), settings) },
+                onNotice = { n -> receive(creds, n) },
                 onState = { s -> onLineState(hostId, s) },
                 backoff = lineBackoff, pingMs = pingMs, log = log, plusIdToken = plusIdToken,
                 plusTicket = plusTicket?.let { t -> { c: HostCreds -> t(c.hostId, keyFor(c)) } },
@@ -144,6 +144,12 @@ class NotifyHub(
             lines[hostId] = line
             line.start()
         }
+    }
+
+    internal fun receive(source: HostCreds, notice: PushNotice) {
+        val current = lines[source.hostId]?.creds ?: return
+        if (notice.hostId != source.hostId || current.deviceId != source.deviceId || current.via != source.via) return
+        sink.act(planner.onNotice(notice, settings), settings)
     }
 
     private fun onLineState(hostId: String, state: String) {

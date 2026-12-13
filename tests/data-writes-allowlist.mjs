@@ -159,13 +159,17 @@ export const DATA_WRITES = [
     { name: 'voice-models/<VOICE_MODEL.file>（取り込み中は同じ場所の .<UUID>.part）', limit: 'VOICE_MODEL の 1 ファイル（約 28MB。maxBytes=64MB を超えたら取り込みをやめる）。sha256 が合うときだけ置き、置いた後は書き換えない',
       reason: '話者を分けるモデル（CAM++）。リポジトリに入れず、初めて使うときに決まった出どころから取る。音も声の特徴も書かない' },
   ] },
+  { file: 'core/voice/tts-qwen.mjs', sites: 1, targets: [
+    { name: 'voice-models/qwen3-tts-1.7b/<sha256>/LICENSE', limit: '重みの版ごとに同梱の LICENSE 1 ファイル（約 12 KB）。再取得時は同じ場所に上書きする',
+      reason: '別途取得する Qwen3-TTS の重みの隣に Apache License 2.0 の全文を置く' },
+  ] },
   { file: 'core/voice/model-download.mjs', sites: 2, targets: [
     { name: 'voice-models/<STT_MODEL.dirName>/<各ファイル>（取り込み中は同じ場所の .<UUID>.part）', limit: 'STT_MODEL の 5 ファイル（合わせて約 600MB。1 つごとに決まった大きさを超えたら取り込みをやめる）。sha256 が合うときだけ置き、置いた後は書き換えない',
       reason: '声を文字にするモデル（Cohere Transcribe 2 Nano int4）。リポジトリに入れず、初めて使うときに決まった出どころから取る。音も文字も書かない' },
   ] },
   { file: 'core/call/records.mjs', sites: 1, targets: [
-    { name: 'call-records.json', limit: 'RECORDS_MAX=500 件（書くとき古いものから捨てる）。1 件は通話の id・チャンネル・スレッド・時刻・入った人の uid（部屋は CALL_MAX=6 人）・画面共有の印の投稿 id（200 件まで）。orgs は組織ごとに 1 行で、止めた組織だけ持つ',
-      reason: '終わった通話の控え（ホスト側。docs/specs/host.md「終わった通話をページに残す」）。通話が終わったときと組織の決まりを変えたときだけ丸ごと書く。入った人の PC が数日のうちにページへ写すための控えで、件数の上限で固定の大きさに収まる' },
+    { name: 'call-records.json', limit: '保存を止めた組織ごとに 1 行。既存の通話記録は増やさない',
+      reason: '組織の管理者が通話記録の保存設定を変更したときだけ書く' },
   ] },
   { file: 'core/call/pages.mjs', sites: 1, targets: [
     { name: 'call-pages.json', limit: 'PAGES_MAX=2000 件（書くとき終わりの古いものから捨てる）。1 件は通話の id・ページの id・題・ホスト・チャンネル・スレッド・終わりの時刻の 1 行',
@@ -373,6 +377,9 @@ export const DATA_WRITES = [
   ] },
   { file: 'desktop/panel-window.cjs', sites: 1, targets: [
     { name: '(置き場の外) Electron の userData/panel-window.json', limit: '最後の位置と大きさ、ディスプレイ ID の 1 件（数値 5 個）', reason: '右パネルを前と同じ場所に開くため、閉じるたびに上書きする' },
+  ] },
+  { file: 'desktop/call-window.cjs', sites: 1, targets: [
+    { name: '(置き場の外) Electron の userData/call-window.json', limit: '最後の位置と大きさ、ディスプレイ ID の 1 件（数値 5 個）', reason: '通話の別窓を前と同じ場所に開くため、閉じるたびに上書きする' },
   ] },
   { file: 'desktop/server-port.cjs', sites: 1, targets: [
     { name: '(置き場の外) Electron の userData の、前回のポート', limit: '固定（{ port }）', reason: '画面の origin を保つための印' },

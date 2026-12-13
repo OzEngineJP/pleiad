@@ -29,8 +29,23 @@ const translator = lang => (key, vars = {}) => i18n.t(key, { ...vars, lng: lang 
  * @param deps.getWindow ローカルの窓
  * @param deps.quit      「終了」。main の closeSafely（実行中なら今と同じ確認）
  */
-function createResident({ Tray, Menu, powerSaveBlocker, icon, getWindow, quit, platform = process.platform }) {
+function createResident({ Tray, Menu, powerSaveBlocker, nativeImage, icon, getWindow, quit, platform = process.platform }) {
   let state = null, tray = null, blocker = null;
+  let ringing = false, markedIcon;
+
+  function trayIcon() {
+    if (!ringing) return icon;
+    if (markedIcon) return markedIcon;
+    const size = 32;
+    const bitmap = nativeImage.createFromPath(icon).resize({ width: size, height: size }).toBitmap();
+    // 右上に白縁の赤い丸を重ねる（Windows の BGRA）。
+    for (let y = 0; y < 16; y++) for (let x = 16; x < size; x++) {
+      const distance = Math.hypot(x - 23.5, y - 7.5);
+      if (distance <= 8) bitmap.writeUInt32LE(distance <= 6 ? 0xffef344a : 0xffffffff, (y * size + x) * 4);
+    }
+    markedIcon = nativeImage.createFromBitmap(bitmap, { width: size, height: size });
+    return markedIcon;
+  }
 
   function show() {
     const window = getWindow();
@@ -57,17 +72,17 @@ function createResident({ Tray, Menu, powerSaveBlocker, icon, getWindow, quit, p
     };
   }
 
-  function paintTray() {
-    if (!keepRunning(state)) {
+  function paintTray(restoreHidden = true) {
+    if (!keepRunning(state) && !ringing) {
       if (!tray) return;
       tray.destroy(); tray = null;
       // トレイだけが入口だった（窓を閉じていた）なら、窓を出し直す。出さないと Pleiad に戻る道が無い
       const window = getWindow();
-      if (window && !window.isDestroyed() && !window.isVisible()) show();
+      if (restoreHidden && window && !window.isDestroyed() && !window.isVisible()) show();
       return;
     }
     if (!tray) {
-      tray = new Tray(icon);
+      tray = new Tray(trayIcon());
       // Windows・Linux はアイコンを押すと開く。macOS はメニューを出す（メニューバーの作法）
       if (platform !== 'darwin') tray.on('click', show);
     }
@@ -93,6 +108,13 @@ function createResident({ Tray, Menu, powerSaveBlocker, icon, getWindow, quit, p
     },
     /** 窓の close で呼ぶ。true なら窓を隠すだけにする */
     keepOnClose: () => keepRunning(state),
+    setRinging(active) {
+      if (ringing === active) return;
+      ringing = active;
+      // 常駐しない場合は着信の間だけ置く。期限切れで窓を前に出さない。
+      if (!tray || !keepRunning(state)) paintTray(false);
+      else tray.setImage(trayIcon());
+    },
     show,
     /** 状態（試験用） */
     get blocking() { return blocker !== null; },
@@ -107,8 +129,8 @@ function createResident({ Tray, Menu, powerSaveBlocker, icon, getWindow, quit, p
 
 /** main.cjs からの取り付け。worker の知らせを受け、macOS の Dock を押したときにも窓を出す */
 function attachResident({ app, worker, ...deps }) {
-  const { Tray, Menu, powerSaveBlocker } = require('electron');
-  const resident = createResident({ Tray, Menu, powerSaveBlocker, ...deps });
+  const { Tray, Menu, powerSaveBlocker, nativeImage } = require('electron');
+  const resident = createResident({ Tray, Menu, powerSaveBlocker, nativeImage, ...deps });
   worker.on('message', message => { if (message?.type === 'resident') resident.update(message.state); });
   app.on('activate', () => resident.show());
   app.on('will-quit', () => resident.dispose());

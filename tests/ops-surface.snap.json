@@ -505,6 +505,21 @@
       "input": "ca36324b5bf0"
     },
     {
+      "id": "bots.enabled",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "25c7d85c859a"
+    },
+    {
       "id": "bots.get",
       "risk": "read",
       "riskOf": false,
@@ -1126,6 +1141,96 @@
       "input": "7c2b278271bc"
     },
     {
+      "id": "call.bot.add",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "ed37cbc3e9b0"
+    },
+    {
+      "id": "call.bot.list",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "b66e9d2af3a6"
+    },
+    {
+      "id": "call.bot.remove",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "ed37cbc3e9b0"
+    },
+    {
+      "id": "call.cancel",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "28712bd80e62"
+    },
+    {
+      "id": "call.candidates",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "ff58dd2ac852"
+    },
+    {
+      "id": "call.decline",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "a1544a9de992"
+    },
+    {
       "id": "call.ended",
       "risk": "read",
       "riskOf": false,
@@ -1138,7 +1243,22 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "613e341f9d2d"
+      "input": "a487045a94fd"
+    },
+    {
+      "id": "call.invite",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "57298c935c29"
     },
     {
       "id": "call.join",
@@ -1153,7 +1273,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "01779c732390"
+      "input": "21bd268485e8"
     },
     {
       "id": "call.leave",
@@ -1168,7 +1288,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "e170dba3d760"
+      "input": "5a0b8c74bed2"
     },
     {
       "id": "call.pagesPolicy",
@@ -1186,6 +1306,21 @@
       "input": "f0341711c9ad"
     },
     {
+      "id": "call.pending",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "33a981226af8"
+    },
+    {
       "id": "call.rooms",
       "risk": "read",
       "riskOf": false,
@@ -1198,7 +1333,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "25c7d85c859a"
+      "input": "33a981226af8"
     },
     {
       "id": "call.setPagesPolicy",
@@ -1228,7 +1363,22 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "9661181df886"
+      "input": "af9f4f5bcc0b"
+    },
+    {
+      "id": "call.snapshot",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "ac1b4a393786"
     },
     {
       "id": "call.state",
@@ -1243,7 +1393,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "9afb529d1300"
+      "input": "15439494d5be"
     },
     {
       "id": "call.transcript",
@@ -1258,7 +1408,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "371d9c838813"
+      "input": "befb4709d78a"
     },
     {
       "id": "callPages.info",
@@ -1288,7 +1438,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "273bfe474413"
+      "input": "700e4fcf3992"
     },
     {
       "id": "channels.archive",

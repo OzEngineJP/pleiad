@@ -83,6 +83,42 @@
         "title": "",
         "cancel": "seen"
       }
+    },
+    {
+      "name": "callRing",
+      "nonce": "787878787878787878787878",
+      "blob": "eHh4eHh4eHh4eHh4lIKYV1zXVAA_Zg9oHvLFhy27nP-qRmChiQTvVHtCQyTPw1gg-9witBAXCPvBY9Sh4KJqu3t-vrIk_6dXHHUtpyBVyzqgskoqq6aqNvu0ZxK6V-iUmKnEH9ChNRX4evXRIrZHaT865gqw4dG2V5iF2pwIbjbCkQKiT9h6MpgOnvWBKzIGQH3KCkT7eR7zCt37caleOWP7R6-iz26pxLu_sT5jOWdOSqhBQEfRLEi3T7IPAXKf_0RhMq9JSOOxTgTIzEbugNfDK9dU53zWEeWB1WK5_AEg0MEAY5uDL3fPEIKezbU40mBEc2vIc7feTCSPZyl0MCE5PoXjxiTiv2l14SQiwyoLNzc3Ws8hO4XGgRaWrLC_HrNDBbp6Y2jECNaL24Thib7mSisHfPktStFsL6lsUzAj8x-JmhX9N6Siq61jMTX9eim0CMW3ulYslktSaNNg8VsYZ2pekxln-1Ktd9Fjg5cXOmP-d2NnSMOE5_Qx1RhfKLMIbnIPfCKAxqfkzOzBmw_Jyx22Q5pYqW6Pb5GXmRklBctyLrdgKXXukAlzpKBD-NBYWiYa2WSkf1U5lm1IHQWu8rKPkJVK2rcamTVTY74t71lERNVjiwXOT6Y5A_5USPCalH14eJuSFShE3pjKjNxNgvmJWboSxPPByQ3jZyX5ebqqhPOOkxIqDxbyPIXjzZ6LM1hYrXF9BsNA",
+      "notice": {
+        "v": 1,
+        "seq": 120,
+        "at": 1800000000000,
+        "kind": "callRing",
+        "hostId": "abcdefghijklmnopqrstuvwxyz",
+        "host": "main-pc",
+        "session": "",
+        "title": "",
+        "ringId": "ring-1",
+        "callId": "call-1",
+        "fromName": "Alex",
+        "label": "Example",
+        "expiresAt": 1800000030000
+      }
+    },
+    {
+      "name": "callClose",
+      "nonce": "6f6f6f6f6f6f6f6f6f6f6f6f",
+      "blob": "b29vb29vb29vb29v6pO1AjXoTN4F7iQDYhN-M1I6v-VisJzBA6GI0XDI91q3yIDZHuLKwVSnYcaYerX0sgEFBetMFjoT-WD6Rv-rliVw5mVXSUte5wYJtvuofKNpCLtNkzP8S2QVoyh1gHv1jUJozI8K8jksrz8fKZgiMjOvHYvL9A85Q9-6o2DYuFGAbTGdH7qMLQEjjIikC4djt7-qQyCzJ197sL3ltqQdZmvF00lbXTRFnhdB-o7BqJDVkMxDdLuDISkr5idjTq81TfRvtUYIsUR0BppnvlpSbvHBYikLzGEjr-sTK1NxFPCR49NRBbehGGp0nGa3teMOdRunLCIQ_qaY9hprrLsCkKZzkIEMoC4idbUh7MNb85Styf3lzF7Bq2FsgtH3QWpLxxMZtjq1RYg6mNYEEFpifQkwSprDKl-VINtbdUJIGDhUfhgQYDvgYB0Ky4q2qq3sYQATr91EAbysx2Lxjw0P1Ad6bp31-NdBJhXCLKWCXAyAmSRJE9x9KvWNT7FK-BQgeq1Ub7g_FQOe_OX-YdmR3XCH0bMkNLqTg3UN5DIPQFcDdIG_Q1_BqMX_XaLwCTMRiLWIgs6Rkyp2j55YZdLZyXJrtCnsVPLkPpBrSD28x2KV9J6OmYv583lAETLyVFlN9WzILXhpzscmvoQirQigHTAYwVPYjHpYw-C1iuhQY5cOG8P0aZq9vOSuIWnkhAuL",
+      "notice": {
+        "v": 1,
+        "seq": 111,
+        "at": 1800000000000,
+        "kind": "callClose",
+        "hostId": "abcdefghijklmnopqrstuvwxyz",
+        "host": "main-pc",
+        "session": "",
+        "title": "",
+        "ringId": "ring-1"
+      }
     }
   ]
 }

@@ -485,6 +485,7 @@ export async function main(opts) {
     return await runMain(opts, async (plan) => {
       const inherited = opts.testEnv?.inheritedLockEnv ?? { held: process.env.PLEIAD_HEAVY_LOCK_HELD, dir: process.env.PLEIAD_LOCK_DIR, slots: process.env.PLEIAD_LOCK_SLOTS };
       ({ release } = await lockForRun({ ...plan, argv: opts.argv, root: opts.root, inherited }));
+      await opts.beforeRun?.();
     });
   } finally {
     release();

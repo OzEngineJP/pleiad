@@ -29,48 +29,64 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
-function voiceSource(overrides: Record<string, unknown> = {}) {
+test('voice settings name every field in words and link to the model license', async () => {
   const save = vi.fn(async () => ({}));
   const source = {
     unavailable: undefined,
-    read: async () => ({
-      via: 'plus', keyRef: undefined, hasKey: false, storage: undefined,
-      plus: { state: 'on', available: true, signedIn: true, status: 'plus', email: 'plus@example.com' },
-      settings: normalizeVoiceSettings({}),
-      ...overrides,
-    }),
-    save, listKeys: async () => ({ keys: [], uses: {}, plus: undefined }),
-    choose: vi.fn(async () => ({})), register: vi.fn(async () => ({})), loginPlus: vi.fn(async () => ({})), openKeys: vi.fn(),
+    read: async () => ({ settings: normalizeVoiceSettings({}) }),
+    save,
     onChange: () => () => {},
   };
-  return { source: source as unknown as Parameters<typeof VoiceSettings>[0]['source'], save };
-}
-
-test('voice settings name every field in words and show Plus as the chosen key while signed in', async () => {
-  const { source, save } = voiceSource();
   render(<VoiceSettings source={source} t={translate} />);
-  for (const label of ['声', '読み上げモデル', '聞き取りの言語']) {
-    expect(await screen.findByText(label)).toBeDefined();
-  }
+  const language = await screen.findByRole('combobox', { name: '聞き取りと読み上げの言語' });
+  expect(screen.queryByRole('combobox', { name: '読み上げ' })).toBeNull();
+  const voice = screen.getByRole('combobox', { name: '声' });
+  const license = screen.getByRole('link', { name: '利用制限（Attachment A）' });
+  expect(license.getAttribute('href')).toContain('/LICENSE#');
+  expect(screen.getByRole('switch', { name: '終わった通話をページに残す' })).toBeDefined();
   expect(document.body.textContent).not.toMatch(/voice\.settings\./);
-  expect(screen.getByRole('radio', { name: /Pleiad Plus/ }).getAttribute('aria-checked')).toBe('true');
-  expect(screen.getByRole('radio', { name: /OpenRouter/ }).getAttribute('aria-checked')).toBe('false');
-  // retired explanations are gone from the page
   expect(screen.queryByText(/製品で決めた動き/)).toBeNull();
-  const voice = screen.getByRole('textbox', { name: '声' }) as HTMLInputElement;
-  fireEvent.change(voice, { target: { value: 'nova' } });
-  fireEvent.blur(voice);
-  await waitFor(() => expect(save).toHaveBeenCalledWith({ ttsVoice: 'nova' }));
-  const language = screen.getByRole('combobox', { name: '聞き取りの言語' });
+  fireEvent.change(voice, { target: { value: 'F1' } });
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ ttsVoice: 'F1' }));
   fireEvent.change(language, { target: { value: 'en' } });
   await waitFor(() => expect(save).toHaveBeenCalledWith({ language: 'en' }));
 });
 
-test('voice settings show the OpenRouter key row as chosen when the person picked a key', async () => {
-  const { source } = voiceSource({ via: 'key', keyRef: 'k1', hasKey: true });
-  render(<VoiceSettings source={source} t={translate} />);
-  await waitFor(() => expect(screen.getByRole('radio', { name: /OpenRouter/ }).getAttribute('aria-checked')).toBe('true'));
-  expect(screen.getByRole('radio', { name: /Pleiad Plus/ }).getAttribute('aria-checked')).toBe('false');
+test('voice settings allow switching back to Supertonic when the GPU becomes unavailable', async () => {
+  let settings = normalizeVoiceSettings({ ttsModel: 'local/qwen3-tts-1.7b-q8_0' });
+  const save = vi.fn(async (patch: unknown) => {
+    settings = normalizeVoiceSettings(patch);
+    return {};
+  });
+  const read = async () => ({ settings, tts: { supported: false, phase: 'idle', preparing: false } });
+  render(<VoiceSettings source={{ unavailable: undefined, read, save, onChange: () => () => {} }} t={translate} />);
+  expect((await screen.findByRole('alert')).textContent).toContain('対応する GPU が見つかりません');
+  const engine = screen.getByRole('combobox', { name: '読み上げ' });
+  fireEvent.change(engine, { target: { value: 'supertone/supertonic-3' } });
+  expect(save).toHaveBeenCalledWith({ ttsModel: 'supertone/supertonic-3' });
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  expect(screen.queryByRole('combobox', { name: '読み上げ' })).toBeNull();
+});
+
+test('voice settings poll during preparation and retry only on request', async () => {
+  const ttsModel = 'local/qwen3-tts-1.7b-q8_0';
+  const save = vi.fn(async () => ({}));
+  const read = vi.fn(async () => ({
+    settings: normalizeVoiceSettings({ ttsModel }),
+    tts: { supported: true, phase: 'failed', reason: 'download', preparing: false, percent: 0 },
+  }));
+  read.mockResolvedValueOnce({ settings: normalizeVoiceSettings({ ttsModel }),
+    tts: { supported: true, phase: 'downloading', reason: '', preparing: true, percent: 42 } });
+  render(<VoiceSettings source={{ unavailable: undefined, read, save, onChange: () => () => {} }} t={translate} />);
+  expect(await screen.findByText(/取り込み中 42%/)).toBeDefined();
+  expect(screen.getByRole('combobox', { name: '読み上げ' })).toBeDefined();
+  expect(screen.getByRole('option', { name: 'ono_anna' })).toBeDefined();
+  expect(screen.getByRole('link', { name: 'Apache License 2.0' })).toBeDefined();
+  const retry = await screen.findByRole('button', {}, { timeout: 3000 });
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(retry);
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ ttsModel }));
 });
 
 test('settings sync lives on its own page: the switch with Plus, a note without it', () => {

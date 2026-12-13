@@ -1,4 +1,90 @@
 {
+  "cloudSettings": {
+    "pattern": {
+      "scope": {
+        "host": "Cloud"
+      }
+    },
+    "chatgpt": {
+      "hint": "Use your ChatGPT plan in Pleiad Agent in the cloud.",
+      "logoutConfirm": "Sign out of ChatGPT in the cloud?",
+      "revokeUnconfirmed": "Signed out in the cloud. Could not confirm that OpenAI revoked access."
+    },
+    "settings": {
+      "scopeTitle": {
+        "host": "{{name}} · Cloud"
+      },
+      "plugins": {
+        "fromHost": "Cloud setting",
+        "pcWide": "This applies across the cloud host. It cannot be changed per folder",
+        "mcpPcWide": "Add, edit and delete in Cloud settings. Here you choose whether to use each one in this folder",
+        "hostOnlyFold": "Cloud only ({{n}})",
+        "moveToHostAria": "Keep {{name}} in the cloud only",
+        "accountUnsupported": "Configure external MCP and Hooks in Cloud or Folder settings",
+        "hostOverrideOn": "Turned on in the cloud",
+        "hostOverrideOff": "Turned off in the cloud",
+        "skillShadowed": "A Skill with the same name in the cloud takes priority",
+        "skillLayer": {
+          "host": "Cloud"
+        }
+      },
+      "nav": {
+        "remote": "Connections to the cloud"
+      },
+      "shell": {
+        "hostNote": "This setting applies in the cloud and is chosen per agent."
+      },
+      "memory": {
+        "changes": {
+          "scope": "These are the organization changes for the entire cloud host."
+        }
+      },
+      "notify": {
+        "pc": {
+          "title": "Cloud",
+          "switch": "Cloud: {{label}}"
+        },
+        "phone": {
+          "empty": "No phones are paired. Add one under Hosts and devices › Connections to the cloud."
+        }
+      },
+      "plus": {
+        "syncWhatItem": {
+          "settings": "Settings (account-wide values only, excluding cloud and folder overrides)"
+        }
+      }
+    },
+    "app": {
+      "frame": {
+        "settingsAccountGroup": "Account and Cloud"
+      }
+    },
+    "secrets": {
+      "row": {
+        "overridden": "Overridden in the cloud",
+        "overrides": "Overrides the account in the cloud",
+        "overridesValue": "Overrides the account in the cloud (account: {{value}})"
+      },
+      "layer": {
+        "host": "Cloud",
+        "apiKeyHostOnly": "API keys are stored in the cloud only. They can't be kept in the account."
+      },
+      "release": {
+        "message": "Remove {{name}} from the cloud and go back to the account's value."
+      },
+      "leave": {
+        "message": "If you keep {{name}} only in the cloud, it will be removed from the account and other PCs will lose access.",
+        "confirm": "Keep in the cloud only",
+        "alternative": "To keep using it on other PCs, leave it in the account and add an item with the same name and a different value in the cloud."
+      },
+      "account": {
+        "otherOwner": "The cloud host belongs to another account, so account items aren't synced. The cloud host uses the current account’s values."
+      }
+    },
+    "contextRebuild": {
+      "hostOnly": "This setting applies in the cloud. Choose Cloud to change it."
+    }
+  },
   "pattern": {
     "settingRow": {
       "default": "Default",
@@ -376,6 +462,7 @@
       },
       "status": {
         "organizeFailed": "Could not organize memories.",
+        "limitWait": "Waiting for usage limits to reset ({{groups}}). Next retry at {{at}}.",
         "billingSkipped": "Memory organizing is being skipped because of a Plus usage limit or a workspace issue.",
         "billingSkippedOld": "Older statements may not be organized."
       },
@@ -573,7 +660,7 @@
         "rebindConfirm": "This rebuilds this PC's key. Devices connected through your own relay server will need to be paired again.",
         "rebindYes": "Rebuild",
         "hostLimit": "This account has reached its limit",
-        "autoNotice": "Pleiad Plus will be used for automatic delegation and voice calls",
+        "autoNotice": "Pleiad Plus will be used for automatic delegation",
         "syncSwitch": "Sync settings and Pleiad skills",
         "syncWhat": "What's synced",
         "syncWhatItem": {
@@ -3250,15 +3337,15 @@
       "unreachable": "Checked at {{time}}. Couldn't reach the server."
     },
     "hostNotice": {
+      "browserHalted": { "title": "We’ve temporarily paused browser connections for your safety", "body": "Please try again later.", "action": "Reconnect" },
       "connecting": { "title": "Connecting…" },
       "capacity": { "title": "Can't start the cloud host right now", "body": "There's no room for another one. Try starting it again in a little while.", "action": "Start it again" },
       "credit": { "title": "Can't start the cloud host", "body": "This organization is out of credits. Ask an organization admin to add more.", "action": "Start it again" },
       "hostLimit": { "title": "Can't start the cloud host", "body": "This organization is already using as many hosts as it can at once. Stop a host you no longer use, then start it again.", "action": "Start it again" },
-      "cloudOff": { "title": "The cloud host is stopped", "body": "This account can't start a cloud host. No permitted PC was found. Open Pleiad on a PC and sign in to this account." },
-      "cloudPending": { "title": "This account can't use cloud hosts yet", "body": "No permitted PC was found. Open Pleiad on a PC and sign in to this account, or wait until cloud hosts are available to you.", "action": "Check again" },
-      "pickPc": { "title": "Choose a PC to use", "body": "Cloud hosts are unavailable, so Pleiad will open on a permitted PC instead." },
+      "cloudOff": { "title": "The cloud host is stopped", "body": "This account can't start a cloud host." },
+      "cloudPending": { "title": "This account can't use cloud hosts yet", "body": "Check again when cloud hosts are available to you.", "action": "Check again" },
       "unavailable": { "title": "Can't reach the cloud host", "body": "It isn't ready to start yet. Try connecting again in a little while.", "action": "Connect again" },
-      "noHost": { "title": "No host is available", "body": "Sign in to this account in Pleiad on a PC and turn on \"Allow other devices to control this PC\" under Settings › Remote. Then you can use it from here.", "action": "Check again" },
+      "noHost": { "title": "No host is available", "body": "Check again for available hosts in this workspace.", "action": "Check again" },
       "hostOffline": { "title": "Pleiad isn't running on that PC", "body": "It connects by itself once you open Pleiad on the PC.", "action": "Check now" },
       "approve": { "title": "The PC \"{{host}}\" needs to allow this browser", "body": "Press \"Ask the PC to allow\" and a window with a confirmation code opens on that PC. Press \"Allow\" there.", "action": "Ask the PC to allow" },
       "approving": { "title": "Allow it on the PC \"{{host}}\"", "body": "If the code in the window on the PC is {{code}}, press \"Allow\". It connects by itself once allowed." },
@@ -3749,6 +3836,9 @@
       "childLoadFailed": "Could not load child host permissions. Open this menu again to retry",
       "childSaveFailed": "Could not save child host permissions",
       "chooseHost": "Choose a host",
+      "cloud": "Cloud",
+      "cloudWake": "Stopped · Starts when you send a message",
+      "startingCloud": "Starting the cloud host · This takes about a minute",
       "cloudName": "{{workspace}} cloud",
       "status": {
         "ready": "Online",
@@ -4062,6 +4152,13 @@
       "refresh": "Refresh usage",
       "refreshing": "Refreshing usage",
       "windowRefreshing": "Refreshing {{window}}",
+      "credits": "Credits",
+      "lessThanCent": "less than 0.01",
+      "remaining": "{{amount}} left",
+      "balance": "{{amount}} credits left",
+      "conversationCost": "This conversation: about {{amount}} credits",
+      "costUnknown": "The cost of this conversation is not available yet.",
+      "balanceUnknown": "Could not load your balance.",
       "thisConversation": "This conversation",
       "otherAccounts": "Other accounts",
       "group": "{{name}} group",
@@ -4596,8 +4693,8 @@
     "howToFix": "How to fix",
     "deferred": {
       "title": "Moving the API keys is on hold",
-      "locked": "The old encrypted keys can't be read in this launch. Open Pleiad in a launch that can decrypt (the desktop app) to move them. Until then, voice calls, delegation and connections keep using their current keys.",
-      "other": "The old key storage can't be read, so moving the keys is on hold. Until then, voice calls, delegation and connections keep using their current keys."
+      "locked": "The old encrypted keys can't be read in this launch. Open Pleiad in a launch that can decrypt (the desktop app) to move them. Until then, delegation and connections keep using their current keys.",
+      "other": "The old key storage can't be read, so moving the keys is on hold. Until then, delegation and connections keep using their current keys."
     },
     "deferredInUse": "Moving the keys is on hold, so the current key is still in use (Settings › Secrets and variables)",
     "deferredShort": "Moving the keys is on hold (Settings › Secrets and variables)",
@@ -4662,7 +4759,6 @@
       "none": "Not used anywhere",
       "aria": "Where {{name}} is used",
       "endpoint": "{{agent}} connection \"{{name}}\"",
-      "voice": "Voice calls",
       "judge": "Automatic delegate selection",
       "computer": "wait_until questions",
       "more": "{{count}} more",
@@ -4671,7 +4767,6 @@
     },
     "effect": {
       "endpoint": "Conversations that use it must choose again",
-      "voice": "Voice calls stop working",
       "computer": "wait_until stops asking and waits by screen changes only",
       "judge": "No longer used for automatic delegate selection"
     },
@@ -4714,13 +4809,6 @@
       "note": "The keys you do not choose are deleted, and the places that used them switch to the key you keep.",
       "merged": "Merged into one {{name}} key"
     },
-    "voice": {
-      "note": "The text read aloud during calls is sent through the selected destination (Pleiad Plus or OpenRouter, and the provider of the model you pick). Speech is transcribed on this PC, and call audio is not sent.",
-      "selectLabel": "Key for voice calls",
-      "chosen": "Using the OpenRouter key for voice calls.",
-      "unchosen": "Voice calls no longer use a key.",
-      "registered": "Registered the OpenRouter key and using it for voice calls."
-    },
     "computer": {
       "title": "Key for wait_until questions",
       "note": "When wait_until has a question, the captured screen is sent to OpenRouter (Perplexity). If you choose Pleiad Plus, it goes through Pleiad Plus's server.",
@@ -4752,7 +4840,7 @@
       "ownAria": "Another key",
       "ownCaption": "It is registered in Secrets and variables as a separate key.",
       "keyRequired": "Enter the other key",
-      "registersOpenrouter": "Registered in Secrets and variables, so voice calls and delegation can choose it too.",
+      "registersOpenrouter": "Registered in Secrets and variables, so delegation can choose it too.",
       "registersNamed": "Registered in Secrets and variables under this connection's name."
     }
   },
@@ -5700,7 +5788,6 @@
       "denied": "Microphone not allowed ·",
       "noDevice": "No microphone found ·",
       "busy": "Microphone in use by another app ·",
-      "nokey": "Calls need an OpenRouter key ·",
       "dailyLimit": "Today's call limit reached ·",
       "callLimit": "The call reached its length limit and ended ·",
       "idle": "The call ended after a long time without hearing anyone",
@@ -5709,6 +5796,8 @@
       "sttMissing": "Part of that could not be heard · please say it again",
       "sttRepeat": "Could not hear that {{n}} times in a row",
       "sttRepeatHint": "Check the microphone's direction and volume, and your connection.",
+      "cloudVoiceCredit": "Your organization has insufficient credits. Read-aloud has stopped for this call. You can still read replies on screen.",
+      "ttsDownloading": "Downloading the speech model · {{percent}}% (first time only)",
       "sttDownloading": "Downloading the listening model · {{percent}}% (first time only)",
       "sttUnavailable": "The listening model is unavailable",
       "close": "Close",
@@ -5717,10 +5806,10 @@
       "notSent": "It could not be sent right now",
       "sentOnLeave": "When the call ended, the words still waiting to be sent went to the conversation you were speaking in",
       "start": "Could not start the call ·",
+      "capacity": "Another call is in progress on this host. Try again after it ends.",
+      "cloudStart": "Could not prepare the call on the cloud host. Please try again.",
       "startTimeout": "The call did not get ready in time",
-      "appUpdate": "This phone's Pleiad app is too old to make calls ·",
-      "plusLimit": "You've reached this month's Pleiad Plus limit, so the call can't start.",
-      "plusAccount": "This account can't use the official relay"
+      "appUpdate": "This phone's Pleiad app is too old to make calls ·"
     },
     "settings": {
       "loadFailed": "Could not load: {{error}}",
@@ -5729,13 +5818,25 @@
       "failed": "Could not save: {{error}}",
       "callPages": "Keep ended calls as pages",
       "callPagesHint": "When a channel call ends, its transcript is kept as a page in “This PC › Call records”",
-      "key": {
-        "title": "Key used for calls"
-      },
       "models": {
-        "tts": "Speech model",
+        "engine": "Text to speech",
+        "standard": "Supertonic 3 (default)",
+        "download": "Qwen3-TTS 1.7B (about 2.3 GB on first use)",
+        "extra": "The Supertonic 3 fallback needs another {{mb}} MB.",
+        "progress": "Downloading {{model}} · {{percent}}%",
+        "fallback": "Using Supertonic 3 for now.",
+        "unavailable": "No compatible GPU found. Check your drivers.",
+        "recheck": "Check again",
+        "space": "Free up disk space and try again.",
+        "memory": "Close other apps to free up GPU memory.",
+        "checksum": "Model verification failed. Download it again.",
+        "network": "Download failed. Check your connection.",
+        "fallbackFailed": "Supertonic 3 is unavailable. Check your connection and disk space. You can still read the transcript.",
+        "startFailed": "Could not prepare Qwen3-TTS.",
+        "tts": "Speech · Supertonic 3 · BigScience OpenRAIL-M",
+        "restrictions": "Use restrictions (Attachment A)",
         "voice": "Voice",
-        "language": "Speech language",
+        "language": "Listening and speech language",
         "auto": "Auto (the display language)",
         "ja": "Japanese",
         "en": "English"
@@ -6199,6 +6300,7 @@
       "restore": "Undo",
       "restored": "Restored \"{{page}}\"",
       "deleteFailed": "Could not delete the page",
+      "confirmPermanentDelete": "Delete this page? This cannot be undone.",
       "restoreFailed": "Could not restore the page",
       "readOnly": "This organization is scheduled for deletion and is read-only. Changes can't be saved.",
       "scheduledNote": "This organization will be deleted on {{date}}, so it is read-only."
@@ -6228,7 +6330,7 @@
         "toPlus": "Move to Plus",
         "toPc": "Move to this PC",
         "moveAllToPc": "Move everything to this PC",
-        "readOnlyUntil": "Read-only · until {date}",
+        "readOnlyUntil": "Read-only · until {{date}}",
         "noContract": "No contract",
         "noContractTitle": "No Pleiad Plus contract",
         "readOnly": "Read-only",
@@ -6483,7 +6585,19 @@
     "loginFailed": "Could not start signing in.",
     "expired": "Your session has expired. Please sign in again.",
     "join": "Sign in with your organization's single sign-on",
-    "inviteOnly": "Pleiad Plus is invite-only",
+    "inviteOnly": "Subscribe to Pleiad Plus to use the browser app.",
+    "subscribe": "Subscribe to Pleiad Plus",
+    "ended": "Your Pleiad Plus subscription has ended.",
+    "retention": "Your data stays until you delete your account.",
+    "continue": "Resume to pick up where you left off.",
+    "resume": "Resume Pleiad Plus",
+    "logout": "Log out",
+    "logoutFailed": "Could not log out.",
+    "grace": "Plus has ended. You can view and export your data until {{date}}.",
+    "unpaid": "Payment failed. You can view and export your data until {{date}}.",
+    "paymentWarning": "Payment failed. Please update your payment method.",
+    "updatePayment": "Update payment method",
+    "export": "Export",
     "seatLimit": "Your organization has no seats left. Contact your organization's administrator.",
     "failed": "Could not finish signing in. Please try again.",
     "mismatch": "Sign in with the account you use in the desktop app.",
