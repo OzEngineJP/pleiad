@@ -54,6 +54,24 @@ function awaitReady(connection, limitMs, { setTimer = setTimeout, clearTimer = c
   });
 }
 
+/** 送信と作成で共通の起動待ち。待たなくてよい場合は同期で返す。 */
+export function settleForSend(connection, { wakeReadyLimitMs = WAKE_READY_LIMIT_MS, setTimer, clearTimer } = {}) {
+  if (connection.state === 'cloud-stopped') {
+    return (async () => {
+      // 1 回の送りで起こすのは 1 回まで
+      const woke = await connection.wake().catch(() => false);
+      // wake() が返った時点では、口はまだ ready でないことがある。上限つきで ready を待ってから判定する。
+      // 起こせなかった（false）ときは、待っても来ないので待たずに判定へ進む
+      if (woke !== false) await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer });
+    })();
+  }
+  if (connection.state === 'connecting' && connection.cloud) {
+    // connecting が終わるまで待つ（cloud-stopped に落ちたら待ちをやめ、その状態の失敗にする）
+    return awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer, waiting: CONNECTING_WAIT });
+  }
+  return null;
+}
+
 /** (hostId, id) の組で持つ。同じ id を別のホストが名乗っても、先の持ち主を上書きしない */
 function createHolders() {
   const byId = new Map(); // id -> Set<hostId>
@@ -256,23 +274,6 @@ export function createHostRouter({
     // 止まったクラウドへ送るときは、起こして起動の終わりまで待ってから届ける（送った文は失わない）。
     // 起動の途中なら、クラウドの口だけは待つ（起こしはしない）
     const sending = SENDING.has(command) || (command === 'invoke' && SENDING_OPS.has(payload?.op));
-    function settleForSend(connection) {
-      if (!sending) return null;
-      if (connection.state === 'cloud-stopped') {
-        return (async () => {
-          // 1 回の送りで起こすのは 1 回まで
-          const woke = await connection.wake().catch(() => false);
-          // wake() が返った時点では、口はまだ ready でないことがある。上限つきで ready を待ってから判定する。
-          // 起こせなかった（false）ときは、待っても来ないので待たずに判定へ進む
-          if (woke !== false) await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer });
-        })();
-      }
-      if (connection.state === 'connecting' && connection.cloud) {
-        // connecting が終わるまで待つ（cloud-stopped に落ちたら待ちをやめ、その状態の失敗にする）
-        return awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer, waiting: CONNECTING_WAIT });
-      }
-      return null;
-    }
     async function sendPrepared(connection, send, waited) {
       if (command !== 'sendMessage' || !prepareSend) return send(command, payload, options);
       const generation = connection.generation;
@@ -287,7 +288,7 @@ export function createHostRouter({
       if (sending) {
         // ブラウザーの土台が止まったクラウドでも、送るなら起こして待ってから届ける
         const local = hostConnections.hostConnection(localIdNow() || 'local');
-        const waiting = settleForSend(local);
+        const waiting = settleForSend(local, { wakeReadyLimitMs, setTimer, clearTimer });
         if (waiting) {
           await waiting;
           if (local.cloud && local.state !== HOST_READY) {
@@ -300,7 +301,7 @@ export function createHostRouter({
       return localRequestHost(command, payload, options);
     }
     const connection = hostConnections.hostConnection(targetHost);
-    const waiting = settleForSend(connection);
+    const waiting = sending && settleForSend(connection, { wakeReadyLimitMs, setTimer, clearTimer });
     if (waiting) await waiting;
     // 止まったクラウドでも、読み取りは stopped-read が答える（起こさない）。送りは上で起こしてから届く
     if (connection.state !== HOST_READY && !(connection.canReadStopped && !sending)) {

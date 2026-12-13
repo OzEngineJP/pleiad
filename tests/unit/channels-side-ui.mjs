@@ -5,6 +5,7 @@ import { installHostMedia } from '../../web/host-media.mjs';
 import { mountConversationPresence } from '../../web/presence.mjs';
 import { createSidebar } from '../../web/channels/sidebar.mjs';
 import { withPage } from '../lib/channels-page.mjs';
+import { creationCloud } from '../lib/creation-cloud.mjs';
 // 脇の Channels 側（web/channels/side-model.mjs・sidebar.mjs、web/side.mjs の bot の会話の行と検索の横断）の、画面を持たない判定と配線。
 // 描画・キー操作は tests/browser/session-list-keys.cjs（Chats の一覧）と目視（temporary/screenshots/bots-w1-side-*）。
 import { mountClientChannels, setupChannels } from '../../web/channels/index.mjs';
@@ -198,6 +199,24 @@ export default async function (t) {
   t.ok('チャンネル → その行。DM → bot の行。bot のページ → bot の行。作る画面・無し → 無し',
     selectedRow({ kind: 'channel', id: 'c_1' }, bots)?.id === 'c_1' && JSON.stringify(selectedRow({ kind: 'channel', id: 'c_d' }, bots)) === '{"kind":"bot","id":"b_owl"}'
     && selectedRow({ kind: 'bot', id: 'b_owl' }, bots)?.kind === 'bot' && selectedRow({ kind: 'bot', id: 'new' }, bots) === null && selectedRow(null, bots) === null);
+
+  for (const kind of ['personal', 'organization']) await withPage(async () => {
+    const cloud = creationCloud(kind);
+    const sidebar = createSidebar({ ...cloud.host, navigate() {} }, () => ({ tab: 'channels', setDot() {} }));
+    try {
+      const form = document.querySelector('.cs-sec[data-sec="channels"]');
+      await form.startCreate(form, () => {});
+      const input = form.querySelector('input');
+      t.ok(kind + ' は起こさずに名前の欄を開く', input && !cloud.events.length);
+      input.value = 'created';
+      input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await new Promise(resolve => setImmediate(resolve));
+      cloud.ready();
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok(kind + ' は確定で一度起こしてからチャンネルを作る',
+        cloud.events.join() === 'wake,ready,bots.enabled,channels.create', cloud.events.join());
+    } finally { sidebar.dispose(); cloud.dispose(); }
+  });
 
   await withPage(async () => {
     let reads = 0;

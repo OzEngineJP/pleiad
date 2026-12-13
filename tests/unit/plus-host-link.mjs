@@ -6,6 +6,7 @@
 //   - つながっていない状態で画面に入ったら、やり直す（待ちの間は何もしない）。1.5 秒ごとの空回りはしない
 import { createConnectionStatus } from '../../web/connection-status.mjs';
 import { createPlusHostLink, noticeOf } from '../../web/plus-host-link.mjs';
+import { requestCreation } from '../../web/bot-enablement.mjs';
 
 export const name = 'plus-host-link';
 export const title = 'Plus のホストの接続 → 入口の案内（クラウドの自動起動・理由と次の一手・やり直し）';
@@ -99,6 +100,26 @@ export default async function (t) {
       s.link.enter();
       t.ok('更新の案内のまま画面に入ると、やり直す（PC で更新したあとにつながる）', s.view.kind === 'host' && s.count('retry') === 1);
     }
+  }
+
+  for (const [reason, notice] of [['capacity', 'capacity'], ['tenant_credit_exhausted', 'credit'],
+    ['tenant_host_limit', 'hostLimit'], [undefined, 'cloudOff']]) {
+    const s = setup({ cloudEnabled: Boolean(reason) });
+    s.host.publish({ state: reason === 'capacity' ? 'cloud-unavailable' : 'cloud-stopped', reason, host: { kind: 'cloud' } });
+    const allowed = await requestCreation({ plusHost: s.host }, 'local');
+    t.ok(`作成時も ${notice} の案内を残して起こさない`, !allowed && s.view.id === notice && s.count('wake') === 0);
+    s.link.dispose();
+  }
+
+  for (const [kind, freshCloud] of [['organization', false], ['personal', false], ['organization', true], ['personal', true]]) {
+    const s = setup();
+    s.host.connect = async () => s.host.publish({ state: 'cloud-stopped', tenant: { kind }, freshCloud });
+    s.link.enter();
+    await tick();
+    s.link.enter();
+    await tick();
+    t.ok(`${kind} の${freshCloud ? '未作成' : '停止中'}のクラウドを開いたときの起動回数`, s.count('wake') === 0);
+    s.link.dispose();
   }
 
   // ---- PC の許可（ブラウザーで「ホストでもう一度の許可が要ります」のまま、押せるものも無く会話が使えなかった不具合）

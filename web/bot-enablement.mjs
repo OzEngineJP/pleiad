@@ -1,7 +1,23 @@
 import { t } from './i18n.mjs';
+import { settleForSend } from './host-router.mjs';
+import { creationWait } from './workspace-hosts.mjs';
 import { openDialog, closeDialog } from './motion.mjs';
 
 const READ_TIMEOUT_MS = 3000; // wait: 設定の読み取りが返らなくても、bot の面の一覧を押せないままにしない
+
+// 停止中は bots.enabled も読めない。作成の確定時に送信と同じ順で起こしてから、作成先の設定を確認する。
+export function requestCreation(host, at, anchor = undefined) {
+  const wait = creationWait(host.plusHost?.status, at);
+  if (wait === 'blocked') return false;
+  const enablement = host.botEnablementOn ? host.botEnablementOn(at) : host.botEnablement;
+  const check = () => !enablement || enablement.request(anchor, { throwOnError: true });
+  if (!wait) return check();
+  const connection = host.hostConnections.hostConnection(at);
+  return Promise.resolve(settleForSend(connection)).then(() => {
+    if (connection.state !== 'ready') throw new Error(t('channels:bot.hostUnavailable'));
+    return check();
+  });
+}
 
 export function createBotEnablement(invoke) {
   const key = 'botEnabled';
