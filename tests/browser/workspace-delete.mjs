@@ -203,19 +203,15 @@ try {
       const detail = page.locator('.workspace-db-detail');
       const database = `#pleiad/pages/${fixture.database}`;
       for (const name of ['ヘルプの更新', 'オンボーディング改善', '公開チェック']) await dbRow(name).waitFor();
-      // 表の見出しは、列の名前が行の文字と同じ左端・同じ余白に並ぶ（崩れの直し）
-      const headingLeft = await db.getByRole('columnheader', { name: '案件名', exact: true }).locator('.workspace-db-column').evaluate(element => {
-        const range = document.createRange();
-        range.selectNodeContents([...element.childNodes].find(node => node.textContent === '案件名'));
-        return range.getBoundingClientRect().left;
-      });
+      // 見出しの印と行名は、同じ左端・同じ余白に並ぶ。
+      const headingLeft = await db.getByRole('columnheader', { name: '案件名', exact: true }).locator('.workspace-db-column').evaluate(element => element.getBoundingClientRect().left + parseFloat(getComputedStyle(element).paddingLeft));
       // PC の「開く」は行名の横の別ボタン。タッチ画面では行名自体がボタンになる。
       const title = width === 1280
         ? db.locator('.workspace-db-title-cell input[value="ヘルプの更新"]')
         : dbRow('ヘルプの更新');
       assert.equal(width === 1280 ? await title.inputValue() : await title.textContent(), 'ヘルプの更新');
       const cellLeft = await title.evaluate(element => element.getBoundingClientRect().left + parseFloat(getComputedStyle(element).paddingLeft));
-      assert.ok(Math.abs(headingLeft - cellLeft) < 1.5, `heading text starts at ${headingLeft}, row text at ${cellLeft}`);
+      assert.ok(Math.abs(headingLeft - cellLeft) < 1.5, `heading content starts at ${headingLeft}, row text at ${cellLeft}`);
 
       // 右クリック（広い画面）か「…」（狭い画面）→ 削除 → 知らせ → 元に戻す
       if (width === 1280) await dbRow('ヘルプの更新').click({ button: 'right' });

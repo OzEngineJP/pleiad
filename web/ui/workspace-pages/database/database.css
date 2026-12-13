@@ -467,10 +467,13 @@
 
 /* Row / column reordering: the six-dot grip, the gap left by the lifted element and its pointer ghost */
 .workspace-db .workspace-db-column-box { display: flex; align-items: center; min-inline-size: 0; inline-size: 100%; }
-/* 列名と行の値の書き出しを揃える。種類の印と並べ替えのつまみは列名の後ろに置く。 */
+/* 見出しとセルの左端を揃え、並べ替えのつまみだけを右に置く。 */
 .workspace-db .workspace-db-column-box .workspace-db-column { flex: 1 1 auto; order: -1; }
-.workspace-db-column > svg { order: 1; }
 .workspace-db .workspace-db-column-box .workspace-db-reorder-handle { margin-inline: 0 var(--sp-2); }
+@media (width > 700px) {
+  /* 右端の列幅変更用の領域を空ける。 */
+  .workspace-db .workspace-db-column-box:has(+ .workspace-db-resize) .workspace-db-reorder-handle { margin-inline-end: var(--sp-4); }
+}
 .workspace-db .workspace-db-reorder-handle {
   display: inline-flex;
   align-items: center;
