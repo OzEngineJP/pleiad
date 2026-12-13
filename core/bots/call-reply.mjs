@@ -1,0 +1,97 @@
+import { postOpenRouter } from '../delegation-judges.mjs';
+import { SILENT_MARK } from './silence.mjs';
+
+const PLUS_CALL_PATH = '/v1/call/reply';
+const CALL_REPLY = {
+  model: 'google/gemini-3.5-flash-lite',
+  reasoning: { effort: 'minimal' },
+  provider: { order: ['google-ai-studio', 'google-vertex/global'], allow_fallbacks: false, data_collection: 'deny' },
+  max_tokens: 768,
+};
+
+// 上限は支払い先ごとに覚える。モデルの一時停止は次の発言で再試行する。
+export function createCallRoutes({ apiKeys, plusKeyInfo, changed }) {
+  const limits = new Map();
+  const unavailable = new Set();
+  function noteLimit(key, date) {
+    if (!(Date.parse(date) > Date.now()) || limits.get(key) === date) return;
+    limits.set(key, date);
+    const refresh = () => {
+      if (limits.get(key) !== date) return;
+      const left = Date.parse(date) - Date.now();
+      if (left > 0) return setTimeout(refresh, Math.min(left, 2_147_483_647)).unref();
+      limits.delete(key);
+      changed();
+    };
+    refresh();
+  }
+  function limit(key, info) {
+    if (!key && info?.limitReached && !(Date.parse(info.resetAt) <= Date.now())) {
+      if (!limits.has(key)) noteLimit(key, info.resetAt);
+      return { reason: 'limit', resetAt: limits.get(key) ?? info.resetAt };
+    }
+    const resetAt = limits.get(key);
+    if (Date.parse(resetAt) > Date.now()) return { reason: 'limit', resetAt };
+  }
+  return {
+    clear() { limits.clear(); unavailable.clear(); },
+    settings(workspaceId, info) {
+      const key = workspaceId ?? null;
+      return limit(key, info) ?? (unavailable.has(key) ? { reason: 'key', resetAt: null } : undefined);
+    },
+    async route(billing) {
+      const endpoint = await apiKeys.useEndpoint('call:reply', billing);
+      if (!endpoint) return { fallback: { reason: 'key', resetAt: null } };
+      if (endpoint.kind !== 'plus') return { endpoint };
+      const key = endpoint.tenantId ?? null;
+      const fallback = limit(key, key ? null : await plusKeyInfo());
+      return {
+        endpoint, fallback,
+        displayFallback: fallback ?? (unavailable.has(key) ? { reason: 'key', resetAt: null } : undefined),
+        noteLimit(date) { noteLimit(key, date); changed(); },
+        modelAvailable(ok) {
+          if (ok === !unavailable.has(key)) return;
+          if (ok) unavailable.delete(key); else unavailable.add(key);
+          changed();
+        },
+      };
+    },
+  };
+}
+
+export async function callReply({ endpoint, prompt, signal, fetchImpl = fetch }) {
+  const body = { ...CALL_REPLY, stream: true, messages: [{ role: 'user', content: prompt }] };
+  const path = endpoint.kind === 'plus' ? PLUS_CALL_PATH : '/v1/chat/completions';
+  const response = await postOpenRouter(endpoint, endpoint.baseUrl + path, body, fetchImpl,
+    60_000, AbortSignal.any([signal, AbortSignal.timeout(60_000)]));
+  return deltas(response.body);
+}
+
+async function* deltas(body) {
+  let buffer = '', prefix = '', started = false;
+  for await (const chunk of body.pipeThrough(new TextDecoderStream())) {
+    buffer += chunk;
+    if (buffer.length > 262144) throw new Error('bad_response');
+    const lines = buffer.split('\n');
+    buffer = lines.pop();
+    for (const line of lines) {
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (data === '[DONE]') return;
+      if (!data) continue;
+      const event = JSON.parse(data);
+      if (event.error) throw new Error('upstream_error');
+      const delta = event.choices?.[0]?.delta?.content;
+      if (!delta) continue;
+      if (started) yield delta;
+      else {
+        prefix += delta;
+        const text = prefix.trimStart();
+        if (text.startsWith(SILENT_MARK)) return;
+        if (SILENT_MARK.startsWith(text)) continue;
+        started = true;
+        yield text;
+      }
+    }
+  }
+}

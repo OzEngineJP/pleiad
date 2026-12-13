@@ -8,7 +8,7 @@ import { createCallTranscript } from './transcript.mjs';
 
 const face = ({ uid, name, avatarVersion }) => ({ uid, name: name ?? '', avatarVersion: avatarVersion || null });
 
-export function createCallHost({ db, botHost, voice, hostInstance, ownerUid, directory, policy, t,
+export function createCallHost({ db, botHost, replyRoute, voice, hostInstance, ownerUid, directory, policy, t,
   screens, send, push, callMissed, log, now = Date.now }) {
   const { channels } = botHost.opsDeps();
   const sessions = new Map();
@@ -131,7 +131,7 @@ export function createCallHost({ db, botHost, voice, hostInstance, ownerUid, dir
   const transcript = createCallTranscript({ voiceSeat: rooms.voiceSeat, publishRow: rooms.publishRow,
     publishTranscription: rooms.publishTranscription, appendFinal: journal.appendFinal, markGap: journal.markGap,
     onHumanFinal: row => bots.onHumanFinal(row) });
-  const bots = botHost.createCallBots({ rooms, transcript, voice });
+  const bots = botHost.createCallBots({ rooms, transcript, voice, replyRoute });
 
   async function list(ws) {
     const people = ws ? await Promise.resolve(directory(ws)).catch(() => null) : [];
@@ -179,6 +179,6 @@ export function createCallHost({ db, botHost, voice, hostInstance, ownerUid, dir
     return rooms.run(op, actor, input, credentials);
   }
 
-  return { run, transcript, recover: journal.recover.bind(journal), disconnect: rooms.disconnect,
+  return { run, transcript, refreshReplies: () => bots.refreshReplies().catch(log), recover: journal.recover.bind(journal), disconnect: rooms.disconnect,
     refresh: () => Promise.all([...sessions.values()].map(refresh)).catch(log) };
 }

@@ -40,6 +40,8 @@ export function CallWindow({ view, dispatch, hostId, stream, frame = 'page', now
   const botButton = useRef<HTMLButtonElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const title = callTitle(view.label);
+  const fallback = view.bots.find(bot => bot.fallback)?.fallback;
+  const date = fallback?.resetAt && new Date(fallback.resetAt).toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' });
   const count = view.tiles.length + view.bots.length;
   const ringing = view.rings.filter(ring => ring.status === 'ringing').length;
   const toggle = (tab: Panel) => send(dispatch, 'tab', view.tab === tab ? null : tab);
@@ -52,28 +54,40 @@ export function CallWindow({ view, dispatch, hostId, stream, frame = 'page', now
   return <div className="cv-root cv-win" data-vc-glow="" data-vc-call="" data-panel={view.tab ? '' : undefined}
     role="region" aria-label={callName(view.label)}>
     <Aurora />
-    {!narrow && <div className="cv-tb" data-frame={frame}>
-      <BrandIcon />
-      <span className="cv-tb-t">{title}</span>
-      {frame === 'page' && <>
-        <Button className="cv-tb-b" aria-label={t('channels:call.v2.control.minimize')} title={t('channels:call.v2.control.minimize')}
-          onClick={() => send(dispatch, 'minimize', null)}><Icon name="min" /></Button>
-        <Button className="cv-tb-b" aria-label={t('channels:call.v2.control.close')} title={t('channels:call.v2.control.close')}
-          onClick={() => send(dispatch, 'close', null)}><Icon name="close" /></Button>
-      </>}
-    </div>}
-    {narrow && <div className="cv-phd">
-      <Button className="cv-ib" aria-label={t('channels:call.v2.control.minimize')} onClick={() => send(dispatch, 'minimize', null)}>
-        <Icon name="down" /></Button>
-      <div className="cv-ptl">
-        <b><span>{title}</span></b>
-        <span><span className="cv-tmr">{elapsed(now - view.startedAt)}</span> · {ringing
-          ? t('channels:call.v2.ring.count', { count: ringing })
-          : t('channels:call.v2.people.count', { count })}</span>
-      </div>
-      <Button className="cv-pc" aria-label={t('channels:call.v2.tab.people')} aria-pressed={view.tab === 'people'}
-        onClick={() => toggle('people')}><Icon name="people" />{count}</Button>
-    </div>}
+    <div>
+      {!narrow && <div className="cv-tb" data-frame={frame}>
+        <BrandIcon />
+        <span className="cv-tb-t">{title}</span>
+        {frame === 'page' && <>
+          <Button className="cv-tb-b" aria-label={t('channels:call.v2.control.minimize')} title={t('channels:call.v2.control.minimize')}
+            onClick={() => send(dispatch, 'minimize', null)}><Icon name="min" /></Button>
+          <Button className="cv-tb-b" aria-label={t('channels:call.v2.control.close')} title={t('channels:call.v2.control.close')}
+            onClick={() => send(dispatch, 'close', null)}><Icon name="close" /></Button>
+        </>}
+      </div>}
+      {narrow && <div className="cv-phd">
+        <Button className="cv-ib" aria-label={t('channels:call.v2.control.minimize')} onClick={() => send(dispatch, 'minimize', null)}>
+          <Icon name="down" /></Button>
+        <div className="cv-ptl">
+          <b><span>{title}</span></b>
+          <span><span className="cv-tmr">{elapsed(now - view.startedAt)}</span> · {ringing
+            ? t('channels:call.v2.ring.count', { count: ringing })
+            : t('channels:call.v2.people.count', { count })}</span>
+        </div>
+        <Button className="cv-pc" aria-label={t('channels:call.v2.tab.people')} aria-pressed={view.tab === 'people'}
+          onClick={() => toggle('people')}><Icon name="people" />{count}</Button>
+      </div>}
+      {fallback && <div className="cv-fbr">
+        <Button className="cv-pill cv-paper cv-fb" title={t('channels:call.v2.bot.choose')} onClick={() => send(dispatch, 'replySettings', null)}>
+          <Icon name="alert" />
+          <span className="cv-fb-text"><b>{t('channels:call.v2.bot.fallback')}</b>
+            <span>{fallback.reason === 'key' ? t('channels:call.v2.bot.noKey')
+              : t('channels:call.v2.bot.limit', { date: date || t('apiKeys.call.nextMonth') })}</span>
+          </span>
+          {!narrow && <span>{t('channels:call.v2.bot.choose')}</span>}<Icon name="right" />
+        </Button>
+      </div>}
+    </div>
     <div className="cv-main">
       <div className="cv-col">
         <Stage view={view} dispatch={dispatch} narrow={narrow} stream={stream} />

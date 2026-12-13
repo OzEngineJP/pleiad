@@ -176,9 +176,13 @@ export function createCallTranscript({
 
   return {
     open, onSeats,
+    botPartial({ callId, row }) {
+      const c = calls.get(callId);
+      if (c?.peers.length && !c.ending && c.rows.get(row.id)?.phase !== 'final') publish(c, Row.parse(row));
+    },
     botFinal({ callId, row }) {
       const c = calls.get(callId);
-      if (!c?.peers.length || c.ending || c.rows.has(row.id)) return false;
+      if (!c?.peers.length || c.ending || c.rows.get(row.id)?.phase === 'final') return false;
       if (row.speaker.kind !== 'bot' || row.phase !== 'final' || !row.text.trim()) return false;
       publish(c, Row.parse(row));
       return true;

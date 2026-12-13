@@ -27,15 +27,15 @@ import { t } from './i18n.mjs';
 export { providerOfEndpoint };
 
 export const SECRET_PREFIX = 'key:';
-/** 仮想のキー「Pleiad Plus」の id。値を持たない（秘密の置き場に何も書かない）。選べるのは judge:routing・computer:decider（wait_until の問い。2026-11-13）だけ */
+/** 仮想のキー「Pleiad Plus」の id。値を持たない（秘密の置き場に何も書かない）。選べる用途は PLUS_USES にまとめる */
 export const PLUS_KEY_ID = 'plus';
-const PLUS_USES = new Set([JUDGE_USE, 'computer:decider']);
+const PLUS_USES = new Set([JUDGE_USE, 'computer:decider', 'call:reply']);
 /** 古い置き場（互換の接続先のキー）の項目名 */
 export const LEGACY_ENDPOINT_PREFIX = 'compat-endpoint:';
 const LEGACY_VOICE_KEY = 'openrouter';
 
 /** キーを割り当てる先（接続先は keyRef で、ここには入らない） */
-export const USES = Object.freeze([JUDGE_USE, 'computer:decider']);
+export const USES = Object.freeze([...PLUS_USES]);
 /**
  * 前の版の割り当て。読み込むたびに、自動選択に使うキーがまだ無ければそのまま（judge:jev）・OpenRouter のキーを judge:routing に
  * 選んだ状態にし（judge:cerebras）、台帳からは次に書くときに消える（起動だけでは書き直さない。同じ置き場を読む前の版の割り当てを、何もしないうちに消さない）
@@ -44,7 +44,7 @@ export const USES = Object.freeze([JUDGE_USE, 'computer:decider']);
  */
 const RETIRED_JUDGE_USES = Object.freeze({ 'judge:jev': 'same', 'judge:cerebras': 'adopt' });
 /** 古い置き場を持たない割り当て（移行・古い置き場への書き写しの対象にしない） */
-const NO_LEGACY = new Set(['computer:decider']);
+const NO_LEGACY = new Set(['computer:decider', 'call:reply']);
 const SERVICE_OF_USE = Object.freeze({ [JUDGE_USE]: JUDGE_SERVICE });
 
 export const MAX_KEYS = 200;
@@ -181,7 +181,7 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
   });
   const plusModel = () => (typeof plus?.model === 'function' ? plus.model() : plus?.model) ?? null;
   const plusVersion = () => (typeof plus?.version === 'function' ? plus.version() : plus?.version) ?? null;
-  const PLUS_PROXY_PURPOSE = { [JUDGE_USE]: 'judge', 'computer:decider': 'computer' };
+  const PLUS_PROXY_PURPOSE = { [JUDGE_USE]: 'judge', 'computer:decider': 'computer', 'call:reply': 'call' };
   const coded = (code, message) => Object.assign(new Error(message ?? code), { code });
   function plusEndpoint(use, session, billing = null) {
     const snap = session.snapshot?.() ?? {};
@@ -226,7 +226,7 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
     };
   }
   const cloudFallbackSession = () => plusSession() ?? { snapshot: () => ({}), status: async () => ({}) };
-  const cloudJudge = use => use === JUDGE_USE && plusModel()?.cloud === true;
+  const cloudDefault = use => (use === JUDGE_USE || use === 'call:reply') && plusModel()?.cloud === true;
   /** 使う側（自動選択）が送る口。null か { kind: 'openrouter'|'plus', baseUrl, authorization } */
   async function endpointFor(use, billing = null) {
     await ensure();
@@ -236,9 +236,9 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
       return key ? openEndpoint(use, key, null) : null;
     }
     const id = state.uses[use];
-    // 管理下のクラウドは Plus にサインインしない。judge だけは、人用の割り当てが無くても
+    // 管理下のクラウドは Plus にサインインしない。委譲の自動選択と通話の返事は、人用の割り当てが無くても
     // クラウドのランタイムの券で Plus へ送る（課金はホストの組織。デスクトップの既定は変えない）
-    if ((!id || id === PLUS_KEY_ID) && cloudJudge(use)) return plusEndpoint(use, cloudFallbackSession(), billing);
+    if ((!id || id === PLUS_KEY_ID) && cloudDefault(use)) return plusEndpoint(use, cloudFallbackSession(), billing);
     if (!id) return null;
     if (id === PLUS_KEY_ID) {
       const session = plusSession();
@@ -388,6 +388,7 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
     const out = [];
     for (const e of (await eps()?.keyUsers?.()) ?? []) if (e.keyRef === id) out.push({ kind: 'endpoint', id: e.id, agent: e.agent, name: e.name });
     if (state.uses[JUDGE_USE] === id) out.push({ kind: 'judge' });
+    if (state.uses['call:reply'] === id) out.push({ kind: 'call' });
     if (state.uses['computer:decider'] === id) out.push({ kind: 'computer' });
     return out;
   }
@@ -429,7 +430,7 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
         migration: migrated() ? { state: 'done' } : { state: 'deferred', reason: deferred ?? 'broken' },
         storage: storage ? { encrypted: storage.encrypted, backend: storage.backend, ...(storage.reason ? { reason: storage.reason } : {}), ...(storage.cause ? { cause: storage.cause } : {}) } : null,
         keys, uses: { ...state.uses }, guide: guideOf(),
-        // 仮想のキー「Pleiad Plus」。値を持たない（削除・名前の変更・値の確認・probe の対象にしない）。judge:routing と computer:decider が選べる
+        // 仮想のキー「Pleiad Plus」。値を持たない（削除・名前の変更・値の確認・probe の対象にしない）
         virtual: [{ id: PLUS_KEY_ID, provider: 'plus', label: 'Pleiad Plus', virtual: true, uses: await usersOf(PLUS_KEY_ID) }],
       };
     },
@@ -455,7 +456,7 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
       await ensure();
       if (!USES.includes(use)) return { via: null, endpoint: null, reason: null };
       if (migrated() && state.uses[use] === PLUS_KEY_ID) {
-        if (cloudJudge(use)) return { via: 'plus', endpoint: plusEndpoint(use, cloudFallbackSession(), billing), reason: null };
+        if (cloudDefault(use)) return { via: 'plus', endpoint: plusEndpoint(use, cloudFallbackSession(), billing), reason: null };
         const reason = plusUnavailable(plusSession());
         return { via: 'plus', endpoint: reason ? null : plusEndpoint(use, plusSession(), billing), reason };
       }
@@ -525,14 +526,16 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
     },
     /**
      * Pleiad Plus にログインしたときの自動の選択（onChange に { uses, autoPlus: true } を出す）。
-     * 委譲先の自動選択にキーが無ければ plus を選ぶ。
+     * 委譲先の自動選択と通話の返事で、キーが無ければ plus を選ぶ。
      */
     async plusSignedIn() {
       await ensure();
-      if (!migrated() || state.uses[JUDGE_USE]) return false;
-      await mutate(s => { s.uses[JUDGE_USE] = PLUS_KEY_ID; });
-      await mirrorUse(JUDGE_USE);
-      await emit({ uses: [JUDGE_USE], autoPlus: true });
+      if (!migrated()) return false;
+      const uses = [JUDGE_USE, 'call:reply'].filter(use => !state.uses[use]);
+      if (!uses.length) return false;
+      await mutate(s => { for (const use of uses) s.uses[use] ??= PLUS_KEY_ID; });
+      if (uses.includes(JUDGE_USE)) await mirrorUse(JUDGE_USE);
+      await emit({ uses, autoPlus: uses.includes(JUDGE_USE) });
       return true;
     },
     /** 中継が credit_exhausted を返した月の状態（{ resetAt }。無ければ null）。過ぎた・上限未満に戻った値は返さない */

@@ -578,6 +578,14 @@
           "daily": "今日の bot の声の上限に達しました",
           "call": "この通話の bot の声の上限に達しました"
         },
+        "listening": "聞いています",
+        "fallback": "bot のエージェントで返しています",
+        "noKey": "通話の返事に使うキーがありません",
+        "limit": "Plus の今月の上限です（{{date}} に戻ります）",
+        "choose": "キーを選ぶ",
+        "hearing": "聞き取っています",
+        "speaking": "話しています",
+        "interrupted": "ここで読み上げを止めました",
         "thinking": "考え中",
         "error": "応答できません"
       },

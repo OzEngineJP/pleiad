@@ -415,6 +415,9 @@ export function createCallController(host, deps = {}) {
       case 'openChat':
         if (!deps[action]) fail('CALL_NEEDS_CONNECTION');
         return deps[action](h.hostId, s.live.chat, value, requestId);
+      case 'replySettings':
+        deps.onClose?.(h.hostId, s.ref.callId);
+        return deps.openReplySettings?.();
       case 'tab': s.tab = value; break;
       case 'close': deps.onClose?.(h.hostId, s.ref.callId); return;
       case 'restore':

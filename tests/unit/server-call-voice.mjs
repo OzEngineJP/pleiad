@@ -64,6 +64,12 @@ export default async function (t) {
     voice.frames(false, 3); voice.frames(true, 8); voice.frames(false, 16);
     t.ok('確定した発話が在席者の状態に届く', await waitFor(async () =>
       (await request('snapshot', { ...ref, afterSeq: 0 })).rows.some(row => row.phase === 'final')));
+    t.ok('音声の再生前は bot の文を記録しない', await waitFor(() => voice.json.some(m => m.t === 'seg.end'))
+      && !(await request('snapshot', { ...ref, afterSeq: 0 })).rows.some(row => row.speaker.kind === 'bot'));
+    for (const { id } of voice.json.filter(m => m.t === 'seg.end')) {
+      voice.send({ t: 'segstart', id });
+      voice.send({ t: 'segend', id });
+    }
     t.ok('確定行を受けた bot が同じ通話で返事をする', await waitFor(async () =>
       (await request('snapshot', { ...ref, afterSeq: 0 })).rows.some(row => row.speaker.kind === 'bot'), 5000));
     t.ok('bot を通話から外せる', !(await request('bot.remove', { ...botRef, requestId: 'remove' })).bots.length);

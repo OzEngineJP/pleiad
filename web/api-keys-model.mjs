@@ -6,7 +6,7 @@ export const PROVIDER_NAMES = Object.freeze({ openai: 'OpenAI', anthropic: 'Anth
 export const providerName = provider => PROVIDER_NAMES[provider] ?? '';
 
 /** 自動選択・wait_until の問いに割り当てられるキーのプロバイダー（どれも OpenRouter。自動選択の判定モデルは judge:routing のキーを使う） */
-export const USE_PROVIDER = Object.freeze({ 'judge:routing': 'openrouter', 'computer:decider': 'openrouter' });
+export const USE_PROVIDER = Object.freeze({ 'call:reply': 'openrouter', 'judge:routing': 'openrouter', 'computer:decider': 'openrouter' });
 
 const PRESET = /^[a-z0-9-]{1,32}$/;
 

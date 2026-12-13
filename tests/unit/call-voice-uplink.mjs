@@ -52,6 +52,18 @@ export default async function (t) {
     r.state.link.o.onJson({ t: 'ready' });
     r.state.link.o.onJson({ t: 'ready' });
     t.ok('新しい宛先を送り、ready が重なってもマイクを一本だけ使う', r.sent[0].target === target && r.state.captures === 1);
+    r.state.player.o.onEvent({ type: 'segstart', id: 1 });
+    const speak = () => r.state.capture.o.onFrame({ ...loud(), rms: 0.2 });
+    for (let i = 0; i < 12; i++) speak();
+    t.ok('短い音では止めない', !r.playerCalls.length);
+    speak();
+    speak();
+    r.state.link.o.onJson({ t: 'seg', id: 2, text: '残り' });
+    t.ok('声が250ms続いたら端末ですぐ止め、届いた続きも読まない', r.playerCalls.length === 1
+      && r.playerCalls[0][0] === 'cancel' && r.sent.filter(m => m.t === 'speech').length === 1);
+    r.state.link.o.onJson({ t: 'speech.ack' });
+    r.state.link.o.onJson({ t: 'seg', id: 3, text: '次' });
+    t.ok('次の返事は再生する', r.playerCalls.at(-1)[1] === 3);
     r.state.link.o.onJson({ t: 'error', code: 'cloud-voice-credit' });
     t.ok('残高不足は理由を出してマイクを残す', r.notices.includes(tr('voice.note.cloudVoiceCredit')) && !r.state.closed);
     r.up.stop();

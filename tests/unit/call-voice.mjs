@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { createCallVoice } from '../../core/voice/call-voice.mjs';
 import { createCallRoomsV2, SEAT_MS } from '../../core/call/room.mjs';
 import { createCallTranscript } from '../../core/call/transcript.mjs';
+import { callReply, createCallRoutes } from '../../core/bots/call-reply.mjs';
 import { createCallBots } from '../../core/bots/call-turn.mjs';
 import { createNotesSession } from '../../core/voice/notes-session.mjs';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
@@ -20,7 +21,14 @@ async function waitFor(fn, ms = 8000) { const end = Date.now() + ms; while (Date
 function fakeWs() {
   const ws = new EventEmitter();
   Object.assign(ws, { OPEN: 1, readyState: 1, json: [], audio: [], closedWith: null });
-  ws.send = (data, opts) => { if (opts?.binary) ws.audio.push(Buffer.from(data)); else ws.json.push(JSON.parse(data)); };
+  ws.send = (data, opts) => { if (opts?.binary) ws.audio.push(Buffer.from(data)); else {
+    const msg = JSON.parse(data);
+    ws.json.push(msg);
+    if (msg.t === 'seg.end' && !msg.partial && !ws.hold) queueMicrotask(() => {
+      ws.msg({ t: 'segstart', id: msg.id });
+      ws.msg({ t: 'segend', id: msg.id });
+    });
+  } };
   ws.close = (code) => { if (ws.readyState !== 1) return; ws.readyState = 3; ws.closedWith = code; ws.emit('close', code); };
   ws.hello = (target) => ws.emit('message', Buffer.from(JSON.stringify({ t: 'hello', target })), false);
   ws.msg = (o) => ws.emit('message', Buffer.from(JSON.stringify(o)), false);
@@ -211,7 +219,9 @@ async function testCallBots(t) {
   });
   const bot = { id: 'owl', name: 'Owl', backend: 'fake', dmChannelId: 'dm', dmSessionId: 'session' };
   const members = [bot.id];
+  let route;
   const turns = createCallBots({
+    replyRoute: () => route,
     rooms, transcript, voice, now: clock.now,
     channels: { post: args => posts.push(args), get: async ({ channelId }) => channelId === 'dm'
       ? { id: channelId, kind: 'dm', botId: bot.id } : { id: channelId, kind: 'channel', members } },
@@ -316,7 +326,8 @@ async function testCallBots(t) {
   fail = true;
   await human('failed');
   await human('failed');
-  t.ok('合成失敗と重複入力でも文は一行だけ残る', replies().length === 4 && turns.live(callId).bots[0].reason === 'tts');
+  t.ok('解除や合成失敗で読んでいない文は残さない', replies().length === 2 && turns.live(callId).bots[0].reason === 'tts');
+  fail = false;
   members.push('fox');
   await turns.run('call.bot.add', actor, { ...ref, requestId: '11', botId: 'fox' });
   result = { text: 'Owl can help.' };
@@ -336,10 +347,60 @@ async function testCallBots(t) {
     && turns.live(callId).bots[0].status === 'listening');
   result = { text: '[[no-reply]]' };
   await human('silent');
-  t.ok('沈黙の印は読み上げず記録しない', prompts.at(-1).prompt.includes(result.text) && replies().length === 5);
+  t.ok('沈黙の印は読み上げず記録しない', prompts.at(-1).prompt.includes(result.text) && replies().length === 3);
+  result = { text: 'One. Two.' };
+  sockets[1].msg({ t: 'spk', on: false });
+  sockets[1].hold = true;
+  const reading = human('interrupt');
+  await clock.flush();
+  const [first, second] = sockets[1].json.filter(m => m.t === 'seg.end').slice(-2);
+  sockets[1].msg({ t: 'segstart', id: first.id });
+  sockets[1].msg({ t: 'segend', id: first.id });
+  sockets[1].msg({ t: 'segstart', id: second.id });
+  t.ok('再生中の名札を保ち、読み終えた文だけを表示', turns.live(callId).bots[0].status === 'speaking'
+    && replies().at(-1).text === 'One.');
+  sockets[1].msg({ t: 'speech' });
+  await reading;
+  t.ok('割り込みで未再生の残りを捨てる', replies().at(-1).interrupted && replies().at(-1).text === 'One.'
+    && turns.live(callId).bots[0].status === 'hearing');
+  sockets[1].hold = false;
+  const resetAt = '2030-01-01T00:00:00Z';
+  let noted;
+  route = {
+    endpoint: { kind: 'plus', baseUrl: 'https://example.invalid', authorization: async () => '',
+      refreshAccount() {} },
+    noteLimit: date => { noted = date; },
+    fetchImpl: async () => new Response(JSON.stringify({ error: { code: 'credit_exhausted', resetAt } }), { status: 429 }),
+  };
+  result = { text: 'Fallback.' };
+  await human('limit');
+  const fallback = turns.live(callId).bots[0].fallback;
+  t.ok('中継の上限で同じ発言に一度だけエージェントが答え、戻る日を伝える',
+    noted === resetAt && fallback?.reason === 'limit' && fallback.resetAt === resetAt
+    && prompts.length === 11 && replies().at(-1).text === 'Fallback.');
+  let available;
+  route.modelAvailable = ok => { available = ok; };
+  route.fetchImpl = async () => new Response(JSON.stringify({ error: { code: 'model_unavailable' } }), { status: 503 });
+  await human('unavailable');
+  t.ok('503 model_unavailable もエージェントで答える', available === false && prompts.length === 12
+    && turns.live(callId).bots[0].fallback?.reason === 'key' && replies().at(-1).text === 'Fallback.');
+  let output;
+  const body = new ReadableStream({ start(controller) { output = controller; } });
+  route.fetchImpl = async () => new Response(body);
+  await turns.refreshReplies();
+  t.ok('返事のキーが使えるようになれば発言を待たずに表示を戻す', !turns.live(callId).bots[0].fallback);
+  const running = human('stream');
+  output.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"はい。"}}]}\n\n'));
+  await clock.flush();
+  t.ok('全文が届く前に最初の文を再生', replies().at(-1).text === 'はい。' && replies().at(-1).phase === 'partial');
+  output.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"次です。"}}]}\n\ndata: [DONE]\n\n'));
+  output.close();
+  await running;
+  t.ok('直接返せるときはエージェントを呼ばずに話す', available === true && prompts.length === 12 && !turns.live(callId).bots[0].fallback
+    && replies().at(-1).text === 'はい。次です。');
   rooms.close();
   await human('ended');
-  t.ok('終了後は起こさず投稿は常に0件', prompts.length === 9 && !posts.length);
+  t.ok('終了後は起こさず投稿は常に0件', prompts.length === 12 && !posts.length);
   await transcript.flush(callId);
   const dmRoom = { kind: 'dm', channelId: 'dm' };
   const dm = await rooms.run('call.join', actor, { ...join, channelId: 'dm', room: dmRoom });
@@ -353,6 +414,38 @@ async function testCallBots(t) {
 }
 
 export default async function (t) {
+  const routes = createCallRoutes({
+    apiKeys: { useEndpoint: async (use, tenantId) => use === 'call:reply' && { kind: 'plus', tenantId } },
+    plusKeyInfo: async () => ({}), changed() {},
+  });
+  const org = await routes.route('team');
+  const reset = new Date(Date.now() + 60_000).toISOString();
+  org.noteLimit(reset);
+  t.ok('通話の上限を支払い先ごとに記録し、設定に同じ日を返す',
+    (await routes.route('team')).fallback?.resetAt === reset && routes.settings('team')?.resetAt === reset
+    && !(await routes.route(null)).fallback && !(await routes.route('other')).fallback);
+  const personal = await routes.route(null);
+  personal.modelAvailable(false);
+  const retry = await routes.route(null);
+  t.ok('モデルが停止中でも次の発言で再試行する', !retry.fallback && retry.displayFallback?.reason === 'key'
+    && routes.settings(null)?.reason === 'key');
+  retry.modelAvailable(true);
+  t.ok('モデルが戻れば設定の理由が消える', !routes.settings(null));
+  for (const kind of ['openrouter', 'plus']) {
+    const endpoint = { kind, baseUrl: 'https://example.invalid', authorization: async () => '' };
+    const signal = new AbortController().signal;
+    const stream = await callReply({ endpoint, signal, prompt: 'Hi', fetchImpl: async (url, options) => {
+      const body = JSON.parse(options.body);
+      t.ok(kind + ' の送信先・学習利用の制限・上限', url.endsWith(kind === 'plus' ? '/v1/call/reply' : '/v1/chat/completions') && body.stream
+        && body.max_tokens === 768 && body.model === 'google/gemini-3.5-flash-lite' && body.reasoning.effort === 'minimal'
+        && body.provider.order.join() === 'google-ai-studio,google-vertex/global'
+        && body.provider.allow_fallbacks === false && body.provider.data_collection === 'deny'
+        && !('purpose' in body));
+      const data = ['はい。', '次です。'].map(content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] })).join('\n\n');
+      return new Response(data + '\n\ndata: [DONE]\n\n');
+    } });
+    t.ok(kind + ' の返事を順に取り出す', (await Array.fromAsync(stream)).join('|') === 'はい。|次です。');
+  }
   await testCallBots(t);
   await testTranscript(t);
 }

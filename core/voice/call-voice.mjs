@@ -23,6 +23,7 @@ const MAX_JSON_BYTES = 64 * 1024;
 export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, usage, sockets, log = () => {}, now = Date.now, clients = {}, cloudClients, reserve }) {
   /** callId → 部屋の声 */
   const voices = new Map();
+  let speech;
 
   const sendJson = (ws, o) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(o)); };
   const close = (ws) => { try { ws.close(1000); } catch { /* 閉じていた */ } };
@@ -50,7 +51,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
   function segmentDone(v, id, o, failed) {
     deliver(v, m => sendJson(m.ws, o), id);
     for (const m of v.members) m.segments?.delete(id);
-    v.finished?.(failed || !!v.limited);
+    v.playback?.finish(id, failed || !!v.limited);
   }
 
   /** 部屋に 1 つの読み上げ。参加時に準備する */
@@ -68,6 +69,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
         seg: (id, text, meta) => deliver(v, m => {
           sendJson(m.ws, { t: 'seg', id, text, ...meta });
           m.segments?.add(id);
+          v.playback?.track(id, text, m);
         }),
         chunk: (id, bytes) => {
           v.cloud?.activity();
@@ -82,7 +84,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
         fail: (id, reason, { code }) => {
           v.bytes.delete(id);
           if (!v.cloud || code !== 'credit_exhausted') return segmentDone(v, id, { t: 'seg.fail', id, reason }, true);
-          // 残高不足は通話が終わるまで読み上げだけを停止し、文字の応答を残す。
+          // 残高不足は通話が終わるまで読み上げを停止する。
           v.noCredit = true;
           v.cancel?.();
           for (const m of v.members) sendJson(m.ws, { t: 'error', code: 'cloud-voice-credit' });
@@ -130,6 +132,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       return usage.add({ callSeconds: delta / 1000 }).catch(() => {});
     }
     function detach() {
+      v?.playback?.detach(session);
       v?.members.delete(session);
       sockets.delete(session);
       if (!dmSession) return;
@@ -243,9 +246,14 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
         if (!parsed.success) return reject(msg?.t === 'hello' && msg.target?.version !== 2 ? 'CALL_UPDATE_REQUIRED' : 'INVALID');
         hello = true;
         setup(parsed.data.target).catch(() => reject('INVALID'));
+      } else if (msg?.t === 'speech' && !muted && v && session.receiving()) {
+        speech?.(v.callId);
+        sendJson(ws, { t: 'speech.ack' });
+      } else if ((msg?.t === 'segstart' || msg?.t === 'segend') && v && session.receiving()) {
+        v.playback?.ack(msg.id, session, msg.t);
       } else if (msg?.t === 'spk') {
         session.spkMuted = msg.on === true;
-        if (session.spkMuted) session.segments.clear();
+        if (session.spkMuted) { session.segments.clear(); v?.playback?.detach(session); }
       } else if (msg?.t === 'mute') {
         muted = msg.on === true;
         if (muted) input?.mute();
@@ -272,7 +280,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
   }
 
   // 1 回の合成を全席で共有。文の番号と時間の上限は通話を通じて保つ。
-  async function speakBot({ callId, text, signal }) {
+  async function speakBot({ callId, text, stream, signal, started, played }) {
     const v = voices.get(callId);
     if (!v?.members.size || signal.aborted || v.noCredit) return;
     const cloud = v.cloud;
@@ -286,12 +294,47 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       ensureSpeaker(v);
     }
     const done = Promise.withResolvers();
-    let remaining = 0, error = false;
-    v.finished = failed => {
-      error ||= failed;
-      if (--remaining === 0 || v.limited) done.resolve();
+    // 合成と再生は別々に終わる。文を受け取った席の再生通知だけを数える。
+    const segments = new Map();
+    let ended = false, error = false, speaking = false;
+    const complete = () => { if (ended && !segments.size) done.resolve(); };
+    const playback = {
+      track(id, sentence, member) {
+        if (!segments.has(id)) segments.set(id, { sentence, seats: new Set() });
+        segments.get(id).seats.add(member);
+      },
+      finish(id, failed) {
+        const part = segments.get(id);
+        error ||= failed;
+        if (failed || !played) segments.delete(id);
+        else if (part) part.ready = true;
+        complete();
+      },
+      ack(id, member, type) {
+        const part = segments.get(id);
+        if (!part?.seats.has(member)) return;
+        if (type === 'segstart') {
+          if (!speaking) started?.();
+          speaking = true;
+        } else if (part.ready) {
+          if (!part.heard) played?.(part.sentence);
+          part.heard = true;
+          part.seats.delete(member);
+          if (!part.seats.size) segments.delete(id);
+          complete();
+        }
+      },
+      detach(member) {
+        for (const [id, part] of segments) {
+          part.seats.delete(member);
+          if (!part.seats.size) segments.delete(id);
+        }
+        complete();
+      },
     };
+    v.playback = playback;
     const cancel = () => {
+      segments.clear();
       v.speaker.cancel();
       v.bytes.clear();
       for (const m of v.members) m.segments.clear();
@@ -303,15 +346,28 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     if (cloud) v.cancel = cancel;
     signal.addEventListener('abort', cancel, { once: true });
     v.detachPlayback = () => signal.removeEventListener('abort', cancel);
+    let timer;
     try {
       v.reader.reset();
-      v.reader.push(text);
+      if (stream) {
+        for await (const delta of stream) {
+          if (signal.aborted || v.noCredit || v.limited) return;
+          v.reader.push(delta);
+        }
+      } else v.reader.push(text);
+      if (signal.aborted) return;
       v.reader.end();
-      remaining = v.speaker.pending();
-      if (remaining) await done.promise;
+      ended = true;
+      complete();
+      timer = setTimeout(cancel, 90_000);
+      await done.promise;
       if (error) throw new Error('tts');
+    } catch (err) {
+      cancel();
+      throw err;
     } finally {
-      v.finished = null;
+      clearTimeout(timer);
+      v.playback = null;
     }
   }
 
@@ -323,6 +379,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
   }
 
   return {
+    onSpeech(listener) { speech = listener; },
     botReason: async (_channelId, callId, dm) => voices.get(callId)?.limited ?? (await botEndpoint(dm)).reason,
     speakBot,
     endBots(callId) {

@@ -38,7 +38,7 @@ export const VoiceHello = obj({ t: lit('hello'), target: z.union([
 ]) });
 
 const speaker = obj({ kind: z.enum(['person', 'bot']), id, ...face });
-export const Row = obj({ id, rev: n, at: n, speaker, text: z.string(), phase: z.enum(['partial', 'final']) });
+export const Row = obj({ id, rev: n, at: n, speaker, text: z.string(), interrupted: z.literal(true).optional(), phase: z.enum(['partial', 'final']) });
 export const Transcription = obj({
   status: z.enum(['starting', 'active', 'partial', 'off', 'error']),
   reason: id.optional(), activePeerIds: id.array(),
@@ -61,7 +61,7 @@ export const Missed = z.union([obj({ ...missed, room, anchorId: id }), obj(misse
 const rings = obj({ ringId: id, ...person.shape, status: z.enum(['ringing', 'noAnswer']) }).array();
 const bot = { botId: id, ...face, reason: id.optional() };
 const choices = obj({ ...bot, available: bool }).array();
-const bots = obj({ ...bot, generation: n, status: z.enum(['listening', 'thinking', 'speaking', 'error']) }).array();
+const bots = obj({ ...bot, generation: n, fallback: obj({ reason: z.enum(['key', 'limit']), resetAt: z.string().nullable() }).optional(), status: z.enum(['listening', 'hearing', 'thinking', 'speaking', 'error']) }).array();
 const botEdit = C.safeExtend({ botId: id, requestId: id });
 
 // 既存の交渉の検査を safeParse からも使えるようにする。
@@ -240,7 +240,7 @@ function controls(scope) {
     obj({ ...scope, ...request, action: lit('chatSend'), value: z.string().min(1) }),
     obj({ ...scope, ...request, action: lit('invite'), value: uid }),
     obj({ ...scope, ...request, action: z.enum(['botAdd', 'botRemove']), value: id }),
-    obj({ ...scope, ...request, action: z.enum(['openChat', 'restore', 'minimize', 'close', 'leave']), value: z.null() }),
+    obj({ ...scope, ...request, action: z.enum(['openChat', 'replySettings', 'restore', 'minimize', 'close', 'leave']), value: z.null() }),
   ]);
 }
 const host = { hostId: id };

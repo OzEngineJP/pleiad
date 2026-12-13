@@ -187,6 +187,7 @@ import { cloudVoiceReady } from './voice/cloud-models.mjs';
 import { createVoiceHost, VOICE_PATH } from './voice/host.mjs';
 import { voicesReferenceCheckOf } from './voice/notes-voices.mjs';
 import { cloudDmSession, cloudChatAllowed, voiceAllowed as voiceAccess, notesAllowed as notesAccess } from './voice/access.mjs';
+import { createCallRoutes } from './bots/call-reply.mjs';
 import { createCallHost } from './call/host.mjs';
 import { createCallRecords } from './call/records.mjs';
 import { createCallPages } from './call/pages.mjs';
@@ -1028,6 +1029,10 @@ apiKeys.init().catch(() => {});
 const callSockets = new Map();
 const callScreens = new Map();
 let calls;
+const callRoutes = createCallRoutes({ apiKeys, plusKeyInfo, changed() {
+  void calls?.refreshReplies();
+  emitGlobal({ type: 'apiKeysChanged', sessionId: null });
+} });
 function callActor(scope, connId, workspaceId, connected) {
   const owner = !isNonOwnerScope(scope);
   const uid = owner ? hostOwnerUid() : actorOf(scope)?.actorUid;
@@ -1231,6 +1236,8 @@ plusSession.onChange(({ type, status }) => {
   if (type === 'signedIn') apiKeys.plusSignedIn().catch(() => {});
   // セッションの出入り・アカウントの読み直しで送り先（useEndpoint）が変わりうるので、画面の状態を更新する
   if (type === 'signedIn' || type === 'signedOut' || type === 'account' || type === 'config') {
+    if (type === 'signedOut') callRoutes.clear();
+    void calls?.refreshReplies();
     emitGlobal({ type: 'delegationRoutingChanged', change: 'settings', sessionId: null });
   }
 });
@@ -2584,6 +2591,7 @@ function planPlyInstructions(action) {
 const routingEndpoint = (billing = null) => apiKeys.useEndpoint(JUDGE_USE, billing);
 /** API キー・割り当てが変わったとき（core/api-keys.mjs の onChange）。使う側の画面を更新する */
 async function apiKeysChanged(change = {}) {
+  if (change.uses?.includes('call:reply')) void calls?.refreshReplies();
   emitGlobal({ type: 'apiKeysChanged', autoPlus: change.autoPlus === true, sessionId: null });
   // API キーの値・一覧が変わった。伏せる値を読み直し、消したキーの使い道（環境変数）を外す
   secrets.invalidate();
@@ -9631,7 +9639,13 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     // 終わった通話を「この PC › 通話の記録」のページへ写す（core/call/pages.mjs。クラウドでは null）
     callPages,
     // 設定 › API キー（core/ops/api-keys.mjs）。キーの値は持たない。入れる・消す・割り当てるのは human-only の WS コマンド
-    apiKeys: { list: async () => ({ ...(await apiKeys.list()), plus: await plusKeyInfo() }), check: id => apiKeys.check(id) },
+    apiKeys: {
+      async list() {
+        const plus = await plusKeyInfo();
+        return { ...await apiKeys.list(), plus: { ...plus, callFallback: callRoutes.settings(workspaceId, plus) } };
+      },
+      check: id => apiKeys.check(id),
+    },
     // 設定 › 秘密情報と変数（core/ops/secrets.mjs）。値は返さない（変数の値だけ）
     secrets: secretsOps,
     // 組織ワークスペースの会話のターンが一覧で見てよい秘密情報・API キーの絞り（絞らないなら null）
@@ -10809,6 +10823,7 @@ bootStage('setup');
 botHost = makeBotHost();
 await botHost.loadBots();
 calls = createCallHost({
+  replyRoute: callRoutes.route,
   db: acquireDb(store.dataDir).db, botHost, voice: voiceHost.callVoice, hostInstance,
   ownerUid: hostOwnerUid, directory: ws => cardRoster.list(ws), policy: callRecords.policy, t,
   screens: () => [...callScreens.values()].map(actor => actor()),
