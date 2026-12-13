@@ -432,6 +432,8 @@ export default async function (t) {
       t.ok('サーバー（on）: 握手が通り、サーバーの pid・版が分かる', welcome.pid === info.pid && typeof welcome.appVersion === 'string' && welcome.appVersion.length > 0);
       const ready = await waitFor(() => seen.messages.find(m => m.type === 'ready'), 5000, 'ready');
       t.ok('サーバー（on）: つながった直後に最新の ready（port・token）が届く', ready.port === server.port && ready.token === server.token);
+      const resident1 = await waitFor(() => seen.messages.find(m => m.type === 'resident'), 5000, 'resident');
+      t.ok('サーバー（on）: つながった main に常駐の状態を送る', resident1.state?.remote === false && resident1.state.relay === 'disabled');
       client.postMessage({ type: 'running' });
       const running = await waitFor(() => seen.messages.find(m => m.type === 'running'), 5000, 'running');
       t.ok('サーバー（on）: running の往復（work の件数 0）', running.work?.count === 0);
@@ -461,6 +463,8 @@ export default async function (t) {
       await client.connect();
       const ready2 = await waitFor(() => seen.messages.find(m => m.type === 'ready'), 5000, 'ready 2');
       t.ok('サーバー（on）: main が付け直すと、同じサーバーが最新の ready をもう一度送る', ready2.port === server.port && client.pid === info.pid);
+      const resident2 = await waitFor(() => seen.messages.find(m => m.type === 'resident'), 5000, 'resident 2');
+      t.ok('サーバー（on）: main が付け直すと、同じ常駐の状態ももう一度送る', JSON.stringify(resident2.state) === JSON.stringify(resident1.state));
 
       // 古い秘密（別のサーバー）は通らない
       const wrong = await settled(createServerLink({ pipe: info.pipe, secret: 'stale-secret' }).connect());

@@ -103,8 +103,11 @@ export function createResidentPublisher({ mainPort, residentPrefs, getBotHost, g
     residentLast = key;
     mainPort.postMessage({ type: 'resident', state: signal });
   }
+  function reset() {
+    residentLast = '';
+  }
   function onEvent(event) {
     if (event.type === 'routinesChanged') void postResident();
   }
-  return { postResident, onEvent };
+  return { postResident, reset, onEvent };
 }

@@ -16230,7 +16230,7 @@ mainPort.on('connect', () => {
   orphanGuard?.connected();
   if (readyMessage) mainPort.postMessage(readyMessage);
   // 付いた main は常駐の状態を持っていない。同じ内容でも送り直す
-  residentLast = '';
+  residentPublisher.reset();
   void postResident();
 });
 

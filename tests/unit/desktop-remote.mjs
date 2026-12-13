@@ -263,6 +263,9 @@ export default async function (t) {
     t.ok('窓の接続が無くてもルーティンの変更を main へ届ける', sent.length === 2 && sent.at(-1).state.routines === 0);
     await context.postResident();
     t.ok('同じ状態は送り直さない', sent.length === 2);
+    context.reset();
+    await context.postResident();
+    t.ok('main の付け直しでは同じ状態も送り直す', sent.length === 3 && sent.at(-1).state.routines === 0);
     const reads = [];
     botHost = { opsDeps: () => ({ routines: { list: () => new Promise(resolve => reads.push(resolve)) } }) };
     const older = context.postResident();
@@ -271,12 +274,12 @@ export default async function (t) {
     await newer;
     reads[0]([]);
     await older;
-    t.ok('件数の読み込みが前後しても古い状態でトレイを消さない', sent.length === 3 && sent.at(-1).state.routines === 2);
+    t.ok('件数の読み込みが前後しても古い状態でトレイを消さない', sent.length === 4 && sent.at(-1).state.routines === 2);
     botHost = null;
     await context.postResident();
     t.ok('bots-host が無ければ従来どおり 0 件として送る', sent.at(-1).state.routines === 0);
     await publisher(createMainPort({})).postResident();
-    t.ok('通常のサーバー版にはデスクトップの通知を送らない', sent.length === 4);
+    t.ok('通常のサーバー版にはデスクトップの通知を送らない', sent.length === 5);
   }
 
   // ---------------------------------------------------------------- タスクバーの重ねアイコン（close で外す・複数窓の維持）
