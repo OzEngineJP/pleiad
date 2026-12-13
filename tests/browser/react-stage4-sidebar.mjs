@@ -83,6 +83,8 @@ try {
   await search.press('ArrowDown');
   assert(await search.getAttribute('aria-activedescendant'));
   await search.press('Escape');
+  // The list moves up when the search results header finishes closing.
+  await page.locator('#resHead').waitFor({ state: 'hidden' });
   await viewport.press('Home');
   await viewport.locator('.is-active').waitFor();
   const ordinaryRow = viewport.locator(`[data-session="${ordinary}"]`);
