@@ -168,6 +168,12 @@ export default async function (t) {
       status = 'ready';
       for (const fn of [...listeners]) fn();
       t.ok('個人のワークスペースでは作成を遅らせない', gate.active === false);
+      const localOnly = createWorkspaceHostGate({ enabled: () => true, includePersonal: true,
+        request: async () => { throw new Error('offline'); }, onChange: () => {}, target: null });
+      const loading = localOnly.load();
+      t.ok('個人のホスト一覧が届く前も手元に下書きを作れる', !localOnly.active);
+      await loading;
+      t.ok('個人のホスト一覧を読めなくても手元に下書きを作れる', !localOnly.active);
       const catalog = createWorkspaceHostGate({ request: async () => ({ workspaceId: null, hosts: [{ id: 'personal-cloud' }] }),
         enabled: () => true, includePersonal: true, onChange: () => {}, target: null });
       await catalog.load();
