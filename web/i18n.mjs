@@ -17,6 +17,7 @@ export const LOCALES = ['ja', 'en'];
 export const FALLBACK = 'en';
 export const STORE_KEY = 'pleiad-lang';
 export const STORE_SOURCE_KEY = 'pleiad-lang-source';
+const isPlusBrowser = (doc) => Boolean(doc?.querySelector?.('meta[name="pleiad-plus-startup"]'));
 const isNode = Boolean(globalThis.process?.versions?.node);
 
 const pickLang = (v) => (LOCALES.includes(v) ? v : null);
@@ -57,7 +58,15 @@ async function ensure(lng) {
   if (loaded.has(lng)) return;
   loaded.add(lng);
   await Promise.all(NAMESPACES.map(async (ns) => {
-    try { i18n.addResourceBundle(lng, ns, await readBundle(lng, ns), true, true); }
+    try {
+      const bundle = await readBundle(lng, ns);
+      i18n.addResourceBundle(lng, ns, bundle, true, true);
+      // Plus のブラウザー版だけ、設定のホストはクラウド。翻訳前に重ね、検索語や差し込む名前は加工しない。
+      // i18n-dynamic: ui:cloudSettings.
+      if (ns === 'ui' && isPlusBrowser(globalThis.document)) {
+        i18n.addResourceBundle(lng, ns, bundle.cloudSettings, true, true);
+      }
+    }
     catch (e) { console.warn(`辞書を読めない (${lng}/${ns}): ${e.message}`); }
   }));
 }
@@ -111,7 +120,7 @@ export async function setLanguage(lng) {
  * 別のホストにつなぐ画面は、ホストの言語が auto（未選択）なら見る側の言語のままにする
  */
 export function isRemoteLocaleClient(doc = globalThis.document, win = globalThis.window) {
-  if (doc?.querySelector?.('meta[name="pleiad-plus-startup"]')) return true;
+  if (isPlusBrowser(doc)) return true;
   if (/** @type {any} */ (win)?.plyRemote) return true;
   try {
     return Boolean(win && win.parent && win.parent !== win && new URLSearchParams(win.location?.search ?? '').has('__pleiad_remote'));
@@ -120,7 +129,7 @@ export function isRemoteLocaleClient(doc = globalThis.document, win = globalThis
 
 /** 見る側の画面が自分で決める言語（Plus の ?lang → ブラウザー・OS の navigator.language）。ja で始まれば ja、ほかは en */
 export function clientPreferredLang(doc = globalThis.document, nav = globalThis.navigator, loc = globalThis.location) {
-  if (doc?.querySelector?.('meta[name="pleiad-plus-startup"]')) {
+  if (isPlusBrowser(doc)) {
     const asked = new URLSearchParams(loc?.search ?? '').get('lang');
     if (asked === 'ja' || asked === 'en') return asked;
   }
