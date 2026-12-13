@@ -1,5 +1,6 @@
 // PR の速い検査: 出荷物を変える PR に、リリースノート断片（releases/unreleased/*.json）か「見える変更なし」の印があることを確かめる。
 //   node tests/lint-release-notes.mjs <base-sha> [head-sha]
+import './lib/source-read-guard.cjs';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
