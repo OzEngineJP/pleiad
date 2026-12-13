@@ -22,7 +22,7 @@ const displayMedia = load('./display-media.cjs');
 const desktopLogMock = { createDesktopLog: () => ({ info() {}, warn() {}, error() {} }) };
 const bridge = () => ({ close() {} });
 
-export async function bootDesktop({ linked = false, packaged = false, platform = 'linux', argv = [], execPath = 'Ply.exe' } = {}) {
+export async function bootDesktop({ linked = false, packaged = false, platform = 'linux', argv = [], execPath = 'Ply.exe', callToasts } = {}) {
   const env = { PLEIAD_HANDOVER: linked ? 'on' : 'off' };
   if (linked) env.PLEIAD_RUNTIME_RESOURCES = 'resources';
   const resourcesPath = 'resources';
@@ -43,6 +43,7 @@ export async function bootDesktop({ linked = false, packaged = false, platform =
   };
   utility.kill = () => { calls.killed = true; };
   const app = new EventEmitter();
+  calls.app = app;
   Object.assign(app, {
     setAppUserModelId: id => { calls.appId = id; }, isPackaged: packaged, exit: () => {}, quit: () => { calls.quit = true; }, setName: name => { calls.appName = name; }, getName: () => calls.appName || 'agent-host', relaunch: opts => { calls.relaunches.push(opts); }, whenReady: () => Promise.resolve(),
     requestSingleInstanceLock: () => {
@@ -62,6 +63,8 @@ export async function bootDesktop({ linked = false, packaged = false, platform =
       this.webContents.send = () => {};
     }
     isDestroyed() { return false; }
+    restore() {}
+    focus() {}
     removeMenu() {}
     setAppDetails() {}
     hide() { calls.hidden = true; }
@@ -137,7 +140,7 @@ export async function bootDesktop({ linked = false, packaged = false, platform =
     './legacy-cleanup.cjs': { removeLegacyUpdaterCache: () => false },
     './plus-link.cjs': plusLink,
     './call-window.cjs': { attachCallWindows() {} },
-    './call-toast.cjs': load('./call-toast.cjs'),
+    './call-toast.cjs': callToasts ? { createCallToasts: () => callToasts } : load('./call-toast.cjs'),
     './switch.cjs': {
       startSwitch: options => { const control = { replacing: false, cancelled: false, cancel() { this.cancelled = true; }, options }; calls.switches.push(control); return control; },
       incompatibleDialog: () => async () => 'later',

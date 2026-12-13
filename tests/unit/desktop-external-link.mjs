@@ -4,10 +4,8 @@ import { bootDesktop } from '../lib/desktop-boot.mjs';
 // 会話のリンク（md-link）は web/link-open.mjs が先に受けるが、設定・認証・PR の target=_blank の素のリンクは main の窓の開き口へ来る
 // 既定のブラウザーで開く全部の経路（本体の窓・画面のリンク（pleiad:open-external）・リモートの窓・OAuth の同意・HTML のファイル）は
 // main.cjs の external / frontVisibleBrowser に集まる。隠した Chrome の窓に URL が入らないよう、開く前に見える窓を前面にする
-import fs from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { mock } from 'node:test';
-import vm from 'node:vm';
 import { fixtures } from '../lib/call-contract.mjs';
 import { createRequire } from 'node:module';
 
@@ -18,11 +16,10 @@ const require = createRequire(import.meta.url);
 const { externalUrl } = require('../../desktop/external-url.cjs');
 const { createCallToasts } = require('../../desktop/call-toast.cjs');
 const { createWindowTrust } = require('../../desktop/window-trust.cjs');
-const plus = require('../../desktop/plus-link.cjs');
 const { createResident } = require('../../desktop/resident.cjs');
 
-function calls(t, main) {
-  const trust = createWindowTrust(), app = new EventEmitter(), notices = [], actions = [], plusActions = [];
+async function calls(t) {
+  const trust = createWindowTrust(), notices = [], actions = [];
   let now = 1000, tray, focused = 0, fallback = 0, flashing;
   const origin = 'https://example.org';
   const sender = new EventEmitter();
@@ -63,9 +60,8 @@ function calls(t, main) {
     return [...notices.at(-1).toastXml.matchAll(/arguments="([^"]+)"/g)].map(m => m[1]);
   };
   // main の実際の起動引数とイベントの入口を通す。
-  const context = { ...plus, app, callToasts, frontMainWindow: deps.frontMainWindow,
-    worker: { postMessage: msg => plusActions.push(msg.action) } };
-  vm.runInNewContext(main.slice(main.indexOf("app.on('open-url'"), main.indexOf("app.on('before-quit'", main.indexOf("app.on('open-url'"))), context);
+  const main = await bootDesktop({ callToasts });
+  const { app } = main;
   const open = url => app.emit('open-url', { preventDefault() {} }, url);
   const second = url => app.emit('second-instance', {}, ['app', url]);
   callToasts.update(event, 'other', data);
@@ -115,10 +111,10 @@ function calls(t, main) {
   now = data.expiresAt;
   open(expired);
   const before = fallback;
-  vm.runInNewContext(main.match(/callToasts\.handle\(process\.argv\);/)[0],
-    { process: { argv: ['app', stale] }, callToasts: createCallToasts(deps) });
+  await bootDesktop({ argv: ['app', stale], callToasts: createCallToasts(deps) });
   t.ok('再読込・期限切れ・本体の再起動後の初回引数は復帰だけ', actions.length === 2 && fallback === before + 1 && !tray);
   second('pleiad://plus/enable');
+  const plusActions = main.messages.filter(msg => msg.type === 'plus-entrance').map(msg => msg.action);
   t.ok('Plus の入口と外部リンクは従来の扱い', plusActions.join() === 'enable' && externalUrl(accept) === null);
   for (const platform of ['linux', 'darwin']) {
     const other = createCallToasts({ ...deps, platform });
@@ -128,6 +124,7 @@ function calls(t, main) {
     other.update(event, 'host', { kind: 'callClose', ringId: data.ringId });
     t.ok(platform + ' はボタンなしで所有画面に戻る', !('toastXml' in notice) && notice.closed && focused === count + 1 && actions.length === 2);
   }
+  return main;
 }
 
 export default async function (t) {
@@ -136,8 +133,7 @@ export default async function (t) {
   t.ok('資格情報つきは捨てる', externalUrl('https://user:pass@example.com/') === null && externalUrl('http://user@example.com/') === null);
   t.ok('ほかのスキーム・壊れた URL は捨てる', ['file:///C:/x.html', 'javascript:alert(1)', 'ms-settings:', 'data:text/html,x', 'not a url', ''].every(url => externalUrl(url) === null));
 
-  calls(t, fs.readFileSync(new URL('../../desktop/main.cjs', import.meta.url), 'utf8'));
-  const main = await bootDesktop();
+  const main = await calls(t);
   const url = 'https://example.org/private';
   const open = target => main.ipc['pleiad:open-external']({}, target);
   for (const target of ['file:///bad', 'https://user@example.org/']) await open(target);
