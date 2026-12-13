@@ -774,6 +774,7 @@ export async function switchBackend(id, source, target, { restart = false } = {}
 
 // ACP のライブの発言の id（liveUuid）は、記録の行（mergeMessages）と同じ形に直して渡す。通知の飛び先や画面の行の照合が記録の行に当たるように
 function hostEvent({ liveUuid, ...event }, id, nativeId, backend) {
+  if (event.type === 'text.end' && typeof liveUuid !== 'string') liveUuid = event.uuid;
   return { ...event,
     ...(typeof liveUuid === 'string' && nativeId ? { uuid: `${backend}:${nativeId}:${liveUuid}` } : {}),
     ...(['userMessage.delivered', 'userMessage.dropped'].includes(event.type) && typeof event.nativeId === 'string' && nativeId

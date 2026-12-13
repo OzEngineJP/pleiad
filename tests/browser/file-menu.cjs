@@ -1,5 +1,5 @@
-// Run after browser-unify-nochrome.cjs; exercises Pleiad's own shared menu.
-(async () => {
+// node tests/run-browser.mjs file-menu.mjs
+async () => {
   const check = (value, message) => { if (!value) throw Error(message); };
   const state = window.__b3, preview = state.preview;
   const rows = () => [...document.querySelectorAll('.pop.menu > button .lbl')].map(el => el.textContent);
@@ -28,4 +28,4 @@
   check(!rows().includes('既定のアプリで開く'), 'script extension not allowed');
   await preview.menu(320, 100, target);
   return { ok:true, checks:9 };
-})()
+}

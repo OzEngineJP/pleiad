@@ -1,20 +1,16 @@
-// playwright-cli run-code --filename=tests/browser/git-panel-load.cjs
+// node tests/run-browser.mjs git-panel-load.cjs
 // git パネルの読み込み（docs/design-system.md「git パネルの読み込み」）: 段ごとの表示（頭と変更の一覧が先・履歴と作業場所は後から骨組み → 入れ替え）・
 // 作業場所は開くまで中身を読まない（件数はタブの名前だけ）・動きを減らす設定。
 // 会話の始まり ⚑ と「この会話の間」の範囲は で消した（ターンごとの変更の記録をやめたため）ので、ここでは確かめない。
-// Open an isolated PLEIAD_BACKENDS=fake server first (token git-panel-test, port 7433, PLEIAD_LOCALE=ja). Never run against live data:
-//   node tests/browser/git-panel-load-seed.mjs <empty data dir> <empty repo dir>
-//   PLEIAD_BACKENDS=fake AGENT_HOST_DATA=<data dir> PLEIAD_PORT=7433 PLEIAD_TOKEN=git-panel-test PLEIAD_LOCALE=ja node core/server.mjs
 // 骨組みが見える時間を作るため、履歴・作業場所の問い合わせだけ WebSocket の上で遅らせる（画面から core への経路。core は触らない）。
 // SHOTS に絶対パスを書くと、確認した画面を保存する（空なら撮らない）。
-async (page) => {
+async (page, { url: URL }) => {
   const SHOTS = '';
-  const URL = 'http://127.0.0.1:7433/?token=git-panel-test';
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   const sent = [];
   const delay = { gitHistory: 1500, gitWorktrees: 1500 };
-  await page.routeWebSocket(/127\.0\.0\.1:7433/, (ws) => {
+  await page.routeWebSocket('**/*', (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       let d = null; try { d = JSON.parse(String(m)); } catch { /* 文字列でないものはそのまま */ }
@@ -42,7 +38,7 @@ async (page) => {
 
   // ---- 1. 段ごとの表示（gpl-far）
   await openPanel('gpl-far');
-  await page.locator('.gp .gp-br .bn').first().waitFor();   // 頭と変更の一覧（gitPanel light）が届いた印。履歴はまだ 1.5 秒遅れている
+  await page.locator('.gp-br .bn').first().waitFor();   // 頭と変更の一覧（gitPanel light）が届いた印。履歴はまだ 1.5 秒遅れている
   check(await page.locator('.gp .cg-row:not(.sk)').count() === 0, 'while history is loading, no commit rows yet');
   check(await page.locator('.gp .cg-row.sk').count() === 6, 'six skeleton rows stand in for the history');
   check(await page.locator('.gp .cg[aria-busy="true"]').count() === 1, 'the graph is marked busy while it fills');
