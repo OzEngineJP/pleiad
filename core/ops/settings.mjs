@@ -29,7 +29,7 @@ import { ACCESS_LEVELS, browserAccessOf, browserAccessWrites, browserSitesOf, br
 import { validProfileNotes, validProfileRef } from '../../web/chrome-profile-model.mjs';
 import { DEFAULT_CHROME_IDLE_CLOSE_MINUTES, MIN_CHROME_IDLE_CLOSE_MINUTES, MAX_CHROME_IDLE_CLOSE_MINUTES } from '../chrome/close-window.mjs';
 import { CHROME_WINDOW_REUSE, DEFAULT_CHROME_WINDOW_BACKGROUND, DEFAULT_CHROME_WINDOW_REUSE } from '../chrome/window-reuse.mjs';
-import { DEFAULTS as VOICE_DEFAULTS, LOCAL_QWEN, normalizeVoiceSettings, VoiceSettingsError } from '../voice/settings.mjs';
+import { DEFAULTS as VOICE_DEFAULTS, LOCAL_QWEN, LOCAL_STT_2B, normalizeVoiceSettings, VoiceSettingsError } from '../voice/settings.mjs';
 import { DEFAULT_PC_SETTINGS, normalizePcSettings } from '../notify/policy.mjs';
 import { ACCOUNT, DEFAULT, FIELD_KEYS, FOLDER, FOLDER_LIMIT, HOST, PER_BACKEND_KEYS, SCOPES, SCOPE_TABLE, allowedScopes, defaultScope, fieldSources, foldersAsRepoDefaults, layersOf, scoped, sourceOf, viewAt, withoutScopedValue } from '../settings-scope.mjs';
 import { routingVersion } from '../routing-history.mjs';
@@ -376,6 +376,9 @@ export const settings = [
       if (merged.ttsModel === LOCAL_QWEN && before.ttsModel !== LOCAL_QWEN && !(await ctx.voice?.status(true))?.tts?.supported) {
         throw invalid(ctx, 'ttsModel: unavailable');
       }
+      if (merged.sttModel === LOCAL_STT_2B && before.sttModel !== LOCAL_STT_2B && !(await ctx.voice?.status(true))?.stt?.supported) {
+        throw invalid(ctx, 'sttModel: unavailable');
+      }
       try { return { after: normalizeVoiceSettings(merged, { strict: true }) }; }
       catch (e) { throw invalid(ctx, e instanceof VoiceSettingsError ? e.message : String(e?.message ?? e)); }
     },
@@ -384,7 +387,7 @@ export const settings = [
       const stored = (await prefs(ctx)).voice;
       const kept = stored && typeof stored === 'object' && !Array.isArray(stored) ? Object.entries(stored).filter(([key]) => !Object.hasOwn(VOICE_DEFAULTS, key)) : [];
       await ctx.writes.pref('voice', { ...Object.fromEntries(kept), ...value });
-      if (input?.ttsModel === LOCAL_QWEN && before.ttsModel === LOCAL_QWEN) await ctx.voice?.retry?.();
+      if ((input?.ttsModel === LOCAL_QWEN && before.ttsModel === LOCAL_QWEN) || (input?.sttModel === LOCAL_STT_2B && before.sttModel === LOCAL_STT_2B)) await ctx.voice?.retry?.();
     } }),
   // OS にサインインしたら Pleiad を起動する（設定 › アップデートの「サインイン時に起動」）。持ち主は OS なので prefs には持たず、読むのも書くのも main（desktop/login-item.cjs）。
   // 常駐の入口を増やす設定なので guarded（束縛なしの agent は断られ、会話の承認モードで聞く）。使えない構成（開発起動・Store 版・Linux・main が居ない起動）でのオンは断る

@@ -17,11 +17,14 @@ import { createNotesSession } from './notes-session.mjs';
 import { createCallVoice } from './call-voice.mjs';
 import { createVoiceprint } from './voiceprint.mjs';
 import { createLocalStt } from './stt-local.mjs';
+import { createSpeechStt } from './stt-speech.mjs';
+import { createSttRouter } from './stt-router.mjs';
+import { createGpuProbe } from './speech-gpu.mjs';
 import { STT_MODEL } from './stt-model.mjs';
 import { createVoicesStore, voicesRefsIn } from './notes-voices.mjs';
 import { createVoiceUsage } from './usage.mjs';
 import { createQwenTts } from './tts-qwen.mjs';
-import { DEFAULTS, LOCAL_QWEN, normalizeVoiceSettings } from './settings.mjs';
+import { DEFAULTS, LOCAL_QWEN, LOCAL_STT_2B, normalizeVoiceSettings } from './settings.mjs';
 import { ACK_COUNT, TOOL_KINDS } from './wait-voice.mjs';
 import { createLocalTts } from './tts.mjs';
 import { pathToFileURL } from 'node:url';
@@ -60,14 +63,21 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
   const voiceprint = env.PLEIAD_VOICE_MODEL === 'off' ? null : createVoiceprint({ dir: path.join(dataDir, 'voice-models'), log, now });
   // 聞き取りは PC の中の 1 つの Nano を分け合う。通話・チャンネルの通話・ノートテイカーの 2 本が重なっても、推論はこの中で直列
   // PLEIAD_STT_RUNNER は試験用: モデルを取らず、決まった文字を返す子（tests/lib/fake-stt-runner.mjs）で読む
-  const localStt = clients.stt ?? createLocalStt({ dir: cloud ? CLOUD_MODEL_DIR : path.join(dataDir, 'voice-models'), download: !cloud, fetch: fetchImpl, log, now,
+  // GPU のある PC では、設定で Cohere Transcribe 2.0（2B）を選べる（speech.cpp の worker。stt-speech.mjs）。選ばれていて読めるときだけ 2B、
+  // それ以外（取得中・失敗・GPU 無し）は標準の Nano で読む（stt-router.mjs）。クラウドの通話・試験の差し替えは Nano だけ。
+  const speechExecutable = path.resolve(import.meta.dirname, process.platform === 'darwin' ? '../../../../Helpers/speech' : '../../bin/speech.exe');
+  const gpuProbe = cloud ? null : createGpuProbe({ executable: speechExecutable });
+  const nanoStt = clients.stt ?? createLocalStt({ dir: cloud ? CLOUD_MODEL_DIR : path.join(dataDir, 'voice-models'), download: !cloud, fetch: fetchImpl, log, now,
     ...(!cloud && env.PLEIAD_STT_RUNNER ? { runner: env.PLEIAD_STT_RUNNER, model: { ...STT_MODEL, files: [] } } : {}) });
+  const speech = clients.speechStt ?? (cloud || clients.stt || env.PLEIAD_STT_RUNNER ? null
+    : createSpeechStt({ dataDir: path.resolve(dataDir), executable: speechExecutable, gpu: gpuProbe, fetch: fetchImpl, log }));
+  const localStt = speech ? createSttRouter({ nano: nanoStt, speech, selected: () => settings.sttModel === LOCAL_STT_2B, log, now }) : nanoStt;
   const generate = cloud ? null : env.PLEIAD_TTS_RUNNER
     ? async (...args) => (await import(pathToFileURL(env.PLEIAD_TTS_RUNNER).href)).generate(...args)
     : createLocalTts({ dir: path.join(dataDir, 'voice-models'), fetch: fetchImpl, log });
   const qwen = clients.qwen ?? (cloud || clients.tts || env.PLEIAD_TTS_RUNNER ? null : createQwenTts({
-    dataDir: path.resolve(dataDir), fetch: fetchImpl,
-    executable: path.resolve(import.meta.dirname, process.platform === 'darwin' ? '../../../../Helpers/speech' : '../../bin/speech.exe'),
+    dataDir: path.resolve(dataDir), fetch: fetchImpl, gpuProbe,
+    executable: speechExecutable,
   }));
   let settings = DEFAULTS, revision = 0, closed = false, fallback, pending, stopping, preparing;
   const duringInstall = {
@@ -110,13 +120,21 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
       if (at === revision && fallback?.preparing) fallback = null;
     }
   }
+  // 聞き取りの 2B: 選ばれたら（または保存し直されたら）GPU を確かめて取得・読み込みを始める。外れたら worker を止めて GPU を放す。
+  // 起動時は GPU の確認だけ（取得は通話の始まりか、設定の保存から）。標準の Nano はいつも別に使える
+  function syncStt(startup) {
+    if (settings.sttModel !== LOCAL_STT_2B) void speech.stop();
+    else if (startup) void speech.probe();
+    else void speech.start({ refresh: true }).catch(() => {});
+  }
   function syncSettings(retry = false, startup = false) {
-    if (!qwen || closed) return;
+    if ((!qwen && !speech) || closed) return;
     const read = Promise.resolve().then(getPrefs).then(prefs => {
       if (closed || read !== pending) return;
       const previous = settings;
       settings = normalizeVoiceSettings(prefs.voice);
-      if (!retry && previous.ttsModel === settings.ttsModel) return;
+      if (speech && (retry || previous.sttModel !== settings.sttModel)) syncStt(startup);
+      if (!qwen || (!retry && previous.ttsModel === settings.ttsModel)) return;
       revision++;
       fallback = null;
       if (settings.ttsModel === LOCAL_QWEN && startup) void qwen.probe();
@@ -300,8 +318,9 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
     retry: () => syncSettings(true),
     async status(refresh = false) {
       await pending;
-      const gpu = await qwen?.probe({ refresh });
+      const [gpu, sttGpu] = await Promise.all([qwen?.probe({ refresh }), speech?.probe({ refresh })]);
       const model = qwen?.status();
+      const sttModel = speech?.status();
       const state = fallback ?? model;
       const supported = !!gpu?.supported;
       const activeModel = supported && settings.ttsModel === LOCAL_QWEN && state?.phase === 'ready' ? LOCAL_QWEN : DEFAULTS.ttsModel;
@@ -314,6 +333,14 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
           percent: state?.percent, reason: gpu?.reason ?? state?.reason,
           downloadBytes: model?.downloadBytes ?? 0,
           fallbackBytes: supported ? voiceClients.generate?.downloadBytes?.() ?? 0 : 0,
+        },
+        // 聞き取りの 2B（GPU のある PC だけ）。読めないあいだは標準の Nano で聞き取る（activeModel は今実際に読んでいる方）
+        stt: {
+          supported: !!sttGpu?.supported,
+          activeModel: speech?.ready && settings.sttModel === LOCAL_STT_2B ? LOCAL_STT_2B : DEFAULTS.sttModel,
+          phase: sttModel?.phase ?? 'idle', preparing: !!sttModel?.preparing,
+          percent: sttModel?.percent, reason: sttGpu?.supported === false ? sttGpu.reason : sttModel?.reason,
+          downloadBytes: sttModel?.downloadBytes ?? 0,
         },
       };
     },

@@ -214,13 +214,13 @@ export default async function (t) {
   // ---- 設定
   {
     const clean = normalizeVoiceSettings({});
-    t.ok('設定の既定: 残るのは読み上げ・声・言語・通話の記録だけ（聞き取りのモデル・予備は持たない）',
+    t.ok('設定の既定: 読み上げ・聞き取りのモデル（標準の Nano）・声・言語・通話の記録（聞き取りの予備は持たない）',
       clean.ttsModel === DEFAULTS.ttsModel && clean.ttsVoice === DEFAULTS.ttsVoice && clean.language === 'auto' && clean.callPages === true
-      && !('sttModel' in clean) && !('sttFallbackModel' in clean));
+      && clean.sttModel === 'cohere/transcribe-2-nano' && !('sttFallbackModel' in clean));
     const old = normalizeVoiceSettings({ sttModel: 'old/model', sttFallbackModel: 'old/fallback', language: 'en' });
-    t.ok('設定の読み込み: 廃止した聞き取りの欄は読まずに無視し、残った言語は使う', old.language === 'en' && !('sttModel' in old) && !('sttFallbackModel' in old));
+    t.ok('設定の読み込み: 前の版の聞き取りのモデル・廃止した予備の欄は標準に戻して無視し、残った言語は使う', old.language === 'en' && old.sttModel === 'cohere/transcribe-2-nano' && !('sttFallbackModel' in old));
     let rejected = null;
-    try { normalizeVoiceSettings({ sttModel: 'old/model' }, { strict: true }); } catch (error) { rejected = error; }
+    try { normalizeVoiceSettings({ sttFallbackModel: 'old/fallback' }, { strict: true }); } catch (error) { rejected = error; }
     t.ok('設定の書き込み: 廃止した欄・知らない欄は断る', rejected instanceof VoiceSettingsError && rejected.code === 'invalid');
     t.ok('設定: 既定は全部の欄がそろい、読み直しても変わらない', JSON.stringify(normalizeVoiceSettings(undefined)) === JSON.stringify(DEFAULTS) && JSON.stringify(normalizeVoiceSettings(DEFAULTS)) === JSON.stringify(DEFAULTS) && DEFAULTS.ttsModel === 'supertone/supertonic-3' && DEFAULTS.ttsVoice === 'M2');
     t.ok('設定: 読むときは不正な欄を既定に戻し、正しい欄は残す。前の版の廃止した欄は読み捨てる', (() => {
