@@ -8,8 +8,20 @@ const storageKey = 'pleiad-drafts-v1';
 const delay = 400;
 const unchanged = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+export function createDraftSessionExists(invoke) {
+  return async id => {
+    try {
+      await invoke('sessions.get', { sessionId: id, includeInternal: true });
+      return true;
+    } catch (error) {
+      if (error?.code === 'SESSION_NOT_FOUND') return false;
+      throw error;
+    }
+  };
+}
+
 /** Owns both the local recovery copy and the ordered writes for each conversation. */
-export function createConversationDrafts({ request, storage, randomId, changed, generation, notConnected }) {
+export function createConversationDrafts({ request, storage, randomId, changed, generation, notConnected, sessionExists }) {
   const drafts = new Map();
   try {
     for (const [id, draft] of JSON.parse(storage?.getItem(storageKey) ?? '[]')) drafts.set(id, draft);
@@ -90,7 +102,14 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
     if (drafts.delete(id)) store();
   }
 
+  async function missing(id) {
+    if (!sessionExists) return false;
+    try { return !(await sessionExists(id)); }
+    catch { return false; }
+  }
+
   return {
+    missing,
     get: id => drafts.get(id ?? ''),
     edit,
     replace,
@@ -103,7 +122,13 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
     flush() {
       const sessions = new Set([...drafts.keys(), ...writes.keys()]);
       sessions.delete('');
-      return Promise.all([...sessions].map(save));
+      return Promise.all([...sessions].map(async id => {
+        try { await save(id); }
+        catch (error) {
+          if (!(await missing(id))) throw error;
+          discard(id);
+        }
+      }));
     },
     restore(id, draft, atOpen) {
       const local = drafts.get(id);
@@ -157,6 +182,7 @@ export function mountMainConversationDrafts(ports) {
     randomId,
     generation: () => transport.generation,
     notConnected: () => t('app.notConnected'),
+    sessionExists: createDraftSessionExists((op, args) => transport.request('invoke', { op, args })),
     changed(id, status, draft) {
       if (status === 'saved') {
         const session = state.sessions.find(session => session.id === id);

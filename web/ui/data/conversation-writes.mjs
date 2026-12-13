@@ -9,7 +9,7 @@ import { ACTIVITY_LABEL } from '../../live-turn.mjs';
 import { commonPrefix } from '../../branches.mjs';
 import { createSaveOperation } from './save-operation.mjs';
 import { createSessionSettings, nextSettingsFields } from './session-settings.mjs';
-import { createConversationDrafts } from './conversation-drafts.mjs';
+import { createConversationDrafts, createDraftSessionExists } from './conversation-drafts.mjs';
 import { createAttachmentOperations } from '../../attachment-operations.mjs';
 import { requestConversationMessage } from '../../conversation-message-request.mjs';
 import { createConversationSelection, createSessionStore } from '../../session-store.mjs';
@@ -245,6 +245,7 @@ export function createConversationOperations({
   const drafts = createConversationDrafts({
     request: commands.saveDraft, storage, randomId,
     changed: (...args) => { if (!disposed) draftChanged(...args); }, generation, notConnected,
+    sessionExists: createDraftSessionExists(invoke),
   });
   const settings = createSessionSettings({
     request: args => request('setTurnSettings', args),
@@ -1287,7 +1288,13 @@ export function createMainUpdateFlush(ports) {
   return createConversationUpdateFlush({
     isLoading: () => ports.creatingSession || state.loadingSession,
     hasUnownedDraft: () => !state.current && ($('prompt').value || state.attached.length),
-    saveCurrentDraft: saveDraft,
+    saveCurrentDraft: async () => {
+      try { await saveDraft(); }
+      catch (error) {
+        if (state.current && await drafts.missing?.(state.current)) return drafts.discard(state.current);
+        throw error;
+      }
+    },
     pendingWrites: function* () { yield* settingsWrites.values(); yield* modeWrites.values(); },
     flushDrafts: drafts.flush,
     translate,
