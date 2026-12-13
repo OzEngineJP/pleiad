@@ -400,9 +400,19 @@ async function testCallBots(t, dir) {
   await human('late-again');
   t.ok('上限後に参加した人だけに一度知らせ、文字で返し続ける',
     replies().length === 12 && dailyNotices(newcomer) === 1 && dailyNotices() === 2);
+  newcomer.close(1006);
+  rooms.disconnect(late.connId);
+  const returning = { ...late, connId: 'c2' };
+  await rooms.run('call.join', returning, join);
+  const reconnected = connect(returning);
+  await clock.flush();
+  await human('rejoined');
+  t.ok('同じ人が別の接続で戻っても日次上限を重ねて知らせない',
+    reconnected.json.some(m => m.t === 'ready') && replies().length === 13
+    && dailyNotices(reconnected) === 0 && dailyNotices() === 2);
   rooms.close();
   await human('ended');
-  t.ok('終了後は起こさず投稿は常に0件', prompts.length === 16 && !posts.length);
+  t.ok('終了後は起こさず投稿は常に0件', prompts.length === 17 && !posts.length);
   await transcript.flush(callId);
   day++;
   prepared = false;

@@ -32,7 +32,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     let v = voices.get(callId);
     if (v) return v;
     v = {
-      callId, connections: new EventEmitter(), members: new Set(), env: null,
+      callId, connections: new EventEmitter(), members: new Set(), limitNotices: new Map(), env: null,
       speaker: null, reader: null, rate: TTS_SAMPLE_RATE, botMs: 0, todaySeconds: 0, bytes: new Map(),
     };
     voices.set(callId, v);
@@ -152,7 +152,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       slot?.release();
     }
     const session = {
-      ws, segments: new Set(), receiving: () => !closed && input.receiving(),
+      ws, uid: actor.uid, segments: new Set(), receiving: () => !closed && input.receiving(),
       close() {
         if (closed) return;
         closed = true;
@@ -282,8 +282,8 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     // 日次だけは台帳の日付が変われば、同じ通話でも再び知らせる。
     const notice = reason === 'daily' ? usage.todayKey() : reason;
     for (const m of v.members) {
-      if (notice === m.lastLimitNotice) continue;
-      m.lastLimitNotice = notice;
+      if (v.limitNotices.get(m.uid) === notice) continue;
+      v.limitNotices.set(m.uid, notice);
       sendJson(m.ws, v.noCredit
         ? { t: 'error', code: 'cloud-voice-credit' }
         : { t: 'limit', reason });
