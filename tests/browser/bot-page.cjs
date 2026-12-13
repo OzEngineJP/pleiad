@@ -7,9 +7,7 @@
 //   記憶の直す・忘れる・元に戻す・出どころ、360 幅で横にはみ出さない。
 //   作ると、その bot の DM が開いて入力欄に焦点がある。DM の見出しの名前から bot のページへ行ける。
 async page => {
-  // run-code は Node のモジュールも process も使えない。このリポジトリの絶対パスを書いてから実行する（フォルダーを足す確認に使う）
-  const ROOT = 'C:/path/to/ply';
-  if (ROOT.startsWith('C:/path/to/')) throw Error('ROOT をこのリポジトリの絶対パスに書き換えてください');
+  const ROOT = process.cwd().replaceAll('\\', '/');
   // 画面を撮るときだけ、撮影の置き場（絶対パス）を書く。書かなければ撮らない
   const SHOTS = 'C:/path/to/shots';
   const shot = async name => { if (!SHOTS.startsWith('C:/path/to/')) await page.screenshot({ path: `${SHOTS}/bots-w4-botpage-${name}.png` }); };
@@ -48,7 +46,7 @@ async page => {
     await page.locator('#botView .bp-ob-actions .btn-primary').click();
     if (persona) await page.locator('#botObPersona').fill(persona);
     await page.locator('#botView .bp-create').click();
-    await page.waitForFunction(() => Boolean(document.activeElement?.closest('#chFeed .ch-input')));
+    await page.waitForFunction(() => Boolean(document.activeElement?.closest('#chFeedPrompt')));
   };
   const waitBot = async (name, pred, label) => {
     for (let i = 0; i < 40; i++) { const b = await botOf(name); if (b && pred(b)) return b; await page.waitForTimeout(100); }
@@ -81,11 +79,11 @@ async page => {
   await page.locator('#botObPersona').fill('落ち着いた口調で、結論から短く。');
   await page.locator('#botView .bp-create').click();
   // 作ると、その bot の DM が開いて入力欄に焦点がある（bot のページには留まらない）
-  await page.waitForFunction(() => Boolean(document.activeElement?.closest('#chFeed .ch-input')));
+  await page.waitForFunction(() => Boolean(document.activeElement?.closest('#chFeedPrompt')));
   const owl = await waitBot('Owl', b => b.color === 5, '作った bot が選んだ色で保存される');
   check(owl.persona === '落ち着いた口調で、結論から短く。' && owl.dmChannelId, '作ると人格が保存され、DM のチャンネルができる');
   check(await page.locator('#botView').isHidden() && await page.locator('#channelsPageTitle .ch-nm').count() === 1 && (await page.locator('#channelsPageTitle .ch-nm').textContent()).includes('Owl'), '作ると、その bot の DM が開き、見出しに bot の名前が出る');
-  check(await page.locator('#chFeed .ch-input').evaluate(n => n === document.activeElement), '作った直後の DM は入力欄に焦点がある');
+  check(await page.locator('#chFeedPrompt').evaluate(n => n === document.activeElement), '作った直後の DM は入力欄に焦点がある');
   await shot('01b-dm');
   // 見出しの名前を押すと bot のページ（作った後の形）へ行く
   await page.locator('#channelsPageTitle .ch-nm').click();
@@ -182,11 +180,11 @@ async page => {
   const dm = (await call('bots.list')).bots.find(b => b.name === 'Owl2').dmChannelId;
   const post = await call('channels.post', { channelId: dm, text: 'ベンチマークは 3 回の中央値で比べて' });
   const botId = (await botOf('Owl2')).id;
-  await call('memory.write', { layer: botId, text: 'ベンチマークは 3 回の中央値で比べる', sources: [{ kind: 'post', channelId: dm, postId: post.id, quote: '3 回の中央値で比べて' }] });
+  await call('memory.write', { layer: botId, use: 'fact', text: 'ベンチマークは 3 回の中央値で比べる', sources: [{ kind: 'post', channelId: dm, postId: post.id, quote: '3 回の中央値で比べて' }] });
   const panel = page.locator('#botView .bp-memory');
-  check(await panel.locator('select.mem-control').count() === 0, '記憶の欄に層を切り替える選択は無い（bot の記憶だけを見せる）');
-  const note = panel.locator('[data-folder="note"]');
-  const pref = panel.locator('[data-folder="pref"]');
+  check(await panel.locator('select.mem-control:not(#botLearnAt):not(#botLearnBackend)').count() === 0, '記憶の欄に層を切り替える選択は無い（bot の記憶だけを見せる）');
+  const note = panel.locator('[data-folder="fact"]');
+  const pref = panel.locator('[data-folder="rule"]');
   const own = panel.locator('.mem').filter({ hasText: 'ベンチマーク' });
   const openNote = async () => { if (await note.getAttribute('aria-expanded') !== 'true') await note.click(); };
   await openNote();
@@ -220,7 +218,7 @@ async page => {
   await own.waitFor();
   const back = await call('memory.list', { layer: botId });
   check(back.length === 1 && back[0].sources.length === 1, '元に戻すと出どころごと戻る');
-  await call('memory.write', { layer: botId, text: '金曜に本番へ出さない', kind: 'pref' });
+  await call('memory.write', { layer: botId, text: '金曜に本番へ出さない', kind: 'pref', use: 'rule' });
   if (await pref.getAttribute('aria-expanded') !== 'true') await pref.click();
   await panel.getByText('金曜に本番へ出さない', { exact: true }).waitFor();
   check(true, '別の経路で書いた記憶が一覧に現れる');

@@ -44,7 +44,11 @@ export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'channels-threads-index-'));
   let clock = 1_000;
   const events = [];
-  const service = createChannelService({ dir: path.join(tmp, 'channels'), now: () => ++clock, emit: (e) => events.push(e), listBots: () => bots });
+  const member = { uid: 'u_member', name: '花子' };
+  const service = createChannelService({
+    dir: path.join(tmp, 'channels'), now: () => ++clock, emit: (e) => events.push(e),
+    listBots: () => bots, listPeople: () => [member], ownerUid: () => 'u_owner',
+  });
   try {
     await service.start();
     const a = (await service.create({ name: 'alpha' }, HUMAN)).id ?? (await service.list()).find((c) => c.name === 'alpha').id;
@@ -229,14 +233,15 @@ export default async function (t) {
     t.ok('A feed with every thread archived is empty and has no next page', !empty.posts.length && !empty.nextBefore);
 
     const channelId = (await service.create({ name: 'board' }, HUMAN)).id;
-    const threadId = await post(channelId, '@あなた 最初の投稿', null, BOT);
+    await service.update({ channelId, people: [{ uid: member.uid, addedBy: 'u_owner', addedAt: clock }] }, HUMAN);
+    const threadId = await post(channelId, '@あなた @花子 最初の投稿', null, BOT);
     await post(channelId, '返信', threadId, BOT);
     const counts = async (uid) => (await service.list({ uid })).find(c => c.id === channelId);
-    const readers = [[undefined, 'オーナー'], ['u_member', 'メンバー']];
+    const readers = [[undefined, 'オーナー'], [member.uid, 'メンバー']];
     for (const [uid, who] of readers) {
       const feedAt = await service.readPosition({ channelId, uid });
       const initial = await counts(uid);
-      t.ok(who + 'は読む前に最初の投稿と返信が未読', initial.unread === 2 && initial.directUnread === 1 && (uid || initial.mentions === 1));
+      t.ok(who + 'は読む前に最初の投稿と返信が未読でメンションが1件', initial.unread === 2 && initial.directUnread === 1 && initial.mentions === 1);
       await service.markRead({ channelId, threadId, uid, at: clock });
       const read = await counts(uid);
       t.ok(who + 'がボードでスレッドを読むと最初の投稿も既読になる', read.unread === 0 && read.directUnread === 0 && read.mentions === 0);
