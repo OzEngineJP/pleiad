@@ -1,7 +1,6 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 添付・一覧の書き込み・履歴の位置・行の接続メニュー・題・会話の一覧・分岐・通知の移動。
 // 元の client.mjs（分ける前）の L1499–1615 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
 import { hostAccessLost } from '../host-connection.mjs';
-import { t } from '../i18n.mjs';
 import { createHistoryLocation } from '../conversation-view.mjs';
 import { createHistoryTitle } from '../history/title.mjs';
 import { createHistoryBranches } from '../history/branches.mjs';
@@ -191,13 +190,27 @@ export function wireLists() {
       app.sessionList.invalidate();
     }
     lastState = state;
+    app.listLoaded.stoppedRetry = null;
     if (hostAccessLost(state)) {
       app.state.sessions = [];
       app.listLoaded.sessions = false;
       app.renderSessions();
     }
     if (local.canReadStopped) {
-      app.sessionList.refresh({ sessionsOnly: true }).catch(() => app.sideNote(t('app.noReply')));
+      const refresh = async () => {
+        if (!local.canReadStopped) return;
+        if (app.listLoaded.stoppedRetry) {
+          app.listLoaded.stoppedRetry = null;
+          app.renderSessions();
+        }
+        try { await app.sessionList.refresh({ sessionsOnly: true }); }
+        catch {
+          if (!local.canReadStopped) return;
+          app.listLoaded.stoppedRetry = refresh;
+          app.renderSessions();
+        }
+      };
+      void refresh();
     }
   };
   const offLocal = local.onState(syncLocal);

@@ -506,6 +506,14 @@ function BotPageInner({ host, mountPoints, bind }: {
 
     S.draft = null;
     setDraft(null);
+    if (host.hostStateOf?.(S.hostId) === 'cloud-stopped') {
+      S.bot = null;
+      S.gone = true;
+      setBot(null);
+      setGone(true);
+      setNoticeText(t('composer.place.cloudWake'));
+      return;
+    }
     const have = S.bots.get(id) ?? null;
     S.bot = have;
     setBot(have);
