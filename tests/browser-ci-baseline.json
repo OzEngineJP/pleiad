@@ -20,7 +20,6 @@
   "routine-sheet.cjs",
   "session-context-loading.mjs",
   "sidebar-scroll-offset.mjs",
-  "storage-banner.mjs",
   "usage-popover.cjs",
   "work-dialog-composer.mjs",
   "work-dialog-live-stream.mjs"
