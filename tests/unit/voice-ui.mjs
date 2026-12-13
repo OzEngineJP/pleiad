@@ -141,6 +141,13 @@ export default async function (t) {
 
   // ---- 再生キュー
   {
+    const events = [];
+    const player = createPlayer({ context: new FakeContext(), onEvent: e => events.push(e) });
+    player.seg(1, { text: '…' });
+    player.end(1);
+    t.ok('音のない文も合成完了で一度だけ再生完了を通知する', events.filter(e => e.type === 'segend' && e.id === 1).length === 1);
+  }
+  {
     const ctx = new FakeContext();
     const events = [];
     const player = createPlayer({ context: ctx, onEvent: (e) => events.push(e) });

@@ -77,8 +77,8 @@ export function createPlayer({ context, sampleRate = 24000, gapSec = 0.12, onEve
       flush(seg);
       if (!seg.complete) return;
       seg.state = 'scheduled';
-      // 最後の音源の ended が合成完了の通知より先に来た場合。
-      if (seg.samples && !seg.last) onEvent({ type: 'segend', id: seg.id });
+      // 音がない文、または最後の音源の ended が合成完了の通知より先に来た場合。
+      if (!seg.last) onEvent({ type: 'segend', id: seg.id });
     }
   }
 

@@ -361,7 +361,18 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       recorded = true;
       played?.(sentence);
     }
-    const complete = () => { if (ended && !segments.size) done.resolve(); };
+    function complete() {
+      // track は文番号順。並行合成で後の文が先に終わっても、先頭から確定する。
+      for (const [id, part] of segments) {
+        if (!part.ready || (part.received && !part.heard && part.seats.size)) break;
+        if (!part.recorded && (!part.received || part.heard)) {
+          record(part.sentence);
+          part.recorded = true;
+        }
+        if (!part.seats.size) segments.delete(id);
+      }
+      if (ended && !segments.size) done.resolve();
+    }
     const playback = {
       track(id, sentence) {
         segments.set(id, { sentence, seats: new Set() });
@@ -374,8 +385,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       finish(id, failed) {
         const part = segments.get(id);
         error ||= failed;
-        if (!failed && part && !part.received) record(part.sentence);
-        if (failed || !played || !part?.seats.size) segments.delete(id);
+        if (failed || !played || !part) segments.delete(id);
         else part.ready = true;
         complete();
       },
@@ -386,18 +396,13 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
           if (!speaking) started?.();
           speaking = true;
         } else if (part.ready) {
-          if (!part.heard) record(part.sentence);
           part.heard = true;
           part.seats.delete(member);
-          if (!part.seats.size) segments.delete(id);
           complete();
         }
       },
       detach(member) {
-        for (const [id, part] of segments) {
-          part.seats.delete(member);
-          if (part.ready && !part.seats.size) segments.delete(id);
-        }
+        for (const part of segments.values()) part.seats.delete(member);
         complete();
       },
     };
@@ -418,7 +423,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     v.cancel = cancel;
     signal.addEventListener('abort', cancel, { once: true });
     v.detachPlayback = () => signal.removeEventListener('abort', cancel);
-    let timer;
+    let timer, timedOut = false;
     try {
       v.reader.reset();
       let content = text ?? '';
@@ -437,10 +442,13 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       if (!cancelled) v.reader.end();
       ended = true;
       complete();
-      timer = setTimeout(cancel, 90_000);
+      timer = setTimeout(() => {
+        timedOut = true;
+        cancel();
+      }, 90_000);
       await done.promise;
       // 一度も声が出なかった場合だけ、途中まで届いた返事を含め全文を文字で返す。
-      if ((error || v.noCredit || limit(v)) && !signal.aborted && !speaking && !recorded && content) {
+      if ((error || timedOut || v.noCredit || limit(v)) && !signal.aborted && !speaking && !recorded && content) {
         record(content);
         return;
       }

@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { mock } from 'node:test';
 import os from 'node:os';
 import path from 'node:path';
 import { createVoiceUsage } from '../../core/voice/usage.mjs';
@@ -41,7 +42,7 @@ function fakeWs() {
       const id = data.readUInt32LE(1);
       if (!playing.has(id)) {
         playing.set(id, {});
-        queueMicrotask(() => ws.msg({ t: 'segstart', id }));
+        if (!ws.hold) queueMicrotask(() => ws.msg({ t: 'segstart', id }));
       }
       const part = playing.get(id);
       part.last = data;
@@ -252,7 +253,7 @@ async function testCallBots(t, dir) {
       generate: Object.assign(async ({ generationConfig }, signal) => {
         audio.push({ ...generationConfig, signal });
         if (fail) throw new Error();
-        await synthesis?.promise;
+        await synthesis?.();
         return { samples: new Float32Array(4410).fill(0.5), sampleRate: 44100 };
       }, {
         ready: () => prepared,
@@ -360,11 +361,12 @@ async function testCallBots(t, dir) {
   await answered(4);
   t.ok('解除で進行中・待機中を取り消し、再追加後に出さない', prompts[1].signal.aborted
     && prompts.length === 2 && replies().length === 1 && again.bots[0].generation === 2);
-  synthesis = Promise.withResolvers();
+  const blocked = Promise.withResolvers();
+  synthesis = () => blocked.promise;
   const speaking = human('speaking');
   await clock.flush();
   await edit('remove', '7');
-  synthesis.resolve();
+  blocked.resolve();
   await speaking;
   await clock.flush();
   t.ok('読み上げ中の解除は再生と遅い音声を止める', audio.at(-1).signal.aborted
@@ -479,15 +481,36 @@ async function testCallBots(t, dir) {
     && replies().length === prior + 1 && replies().at(-1).text === '続きですね。');
   route = undefined;
   sockets[1].msg({ t: 'spk', on: true });
-  result = { text: 'Muted.' };
-  await human('all-muted');
-  t.ok('全員消音でも合成済みの文を残す', replies().at(-1).text === result.text);
+  result = { text: '先です。後です。' };
+  const firstMuted = Promise.withResolvers();
+  let mutedCount = 0;
+  synthesis = () => ++mutedCount === 1 ? firstMuted.promise : undefined;
+  const muted = human('all-muted');
+  await clock.flush();
+  const waiting = mutedCount === 2 && replies().length === prior + 1;
+  synthesis = undefined;
+  firstMuted.resolve();
+  await muted;
+  t.ok('全員消音で後の文が先に合成されても先頭から記録する', waiting && replies().at(-1).text === result.text);
   sockets[1].msg({ t: 'spk', on: false });
+  sockets[1].hold = true;
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    result = { text: '再生待ちです。続きです。' };
+    const stalled = human('stalled');
+    await clock.flush();
+    mock.timers.tick(90_000);
+    await stalled;
+    t.ok('再生開始も完了も届かず待ち切れたら全文を残す', replies().at(-1).text === result.text);
+  } finally {
+    mock.timers.reset();
+    sockets[1].hold = false;
+  }
   for (const status of [401, 402, 403, 500, 0, 200]) {
     route = { endpoint: { kind: 'openrouter', authorization: async () => '', baseUrl: 'https://example.invalid' },
       fetchImpl: async () => {
         if (!status) throw new Error();
-        return new Response('data: {"error":{}}\\n\\n', { status });
+        return new Response('data: {"error":{}}\n\ndata: [DONE]\n\n', { status });
       } };
     result = { text: 'Retry ' + status + '.' };
     await human('retry-' + status);
