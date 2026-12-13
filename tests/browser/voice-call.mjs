@@ -15,7 +15,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
-import { startFakeOpenRouter } from '../lib/fake-openrouter.mjs';
+import { setupCallReply, startFakeOpenRouter } from '../lib/fake-openrouter.mjs';
 
 const require = createRequire(import.meta.url);
 const PW = process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core';
@@ -81,7 +81,7 @@ resetTranscript();
 let ttsStatus = 200;   // 読み上げの失敗の場面だけ 500 にする
 const api = await startFakeOpenRouter({ speechStatus: () => ttsStatus, ttsMsPerChar: 110, ttsFirstByteDelayMs: 150 });
 const server = await startServer({
-  env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url, PLEIAD_STT_REPLY_FILE: sttFile, PLEIAD_FAKE_VOICE_REPLY: replyFile, PLEIAD_LOCALE: 'ja', PLEIAD_FAKE_STEER_CONFIRM_MS: '1500' },
+  env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url, PLEIAD_OPENROUTER_API: api.url, PLEIAD_STT_REPLY_FILE: sttFile, PLEIAD_FAKE_VOICE_REPLY: replyFile, PLEIAD_LOCALE: 'ja', PLEIAD_FAKE_STEER_CONFIRM_MS: '1500' },
   dataDir: path.join(scratch, 'data'), timeoutMs: 60_000,
 });
 const URL_ = `http://127.0.0.1:${server.port}/?token=${server.token}`;
@@ -139,6 +139,7 @@ try {
   // ---- 準備: fake のログイン・設定
   await admin.cmd('authLogin', { backend: 'fake' }).catch(() => {});
   await admin.cmd('completeSetup', { backend: 'fake' });
+  await setupCallReply(admin);
 
   // 配信された画面から Plus の通信ポートまで通す。組織のホストはクラウド 1 台だけ。
   function cloudWorker(enabled) {
