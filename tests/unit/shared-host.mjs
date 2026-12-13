@@ -1623,11 +1623,20 @@ async function runServerIntegration(t) {
     const memList = await memWs.cmd('invoke', { op: 'channels.list', args: {} });
     t.ok('統合 B1-5: メンバーの channels.list に、オーナーの個人のチャンネル（名前も）は出ない',
       Array.isArray(memList?.channels) && !JSON.stringify(memList).includes('owner-only-b15'), JSON.stringify(memList));
-    t.ok('統合 B1-5: メンバーがオーナーのチャンネルを読む・書く・通話に入ると CHANNEL_NOT_FOUND',
-      Boolean(ownerChannel?.id)
-      && (await refuses(memWs.cmd('invoke', { op: 'channels.read', args: { channelId: ownerChannel.id } }))) === 'CHANNEL_NOT_FOUND'
-      && (await refuses(memWs.cmd('invoke', { op: 'channels.post', args: { channelId: ownerChannel.id, text: 'hi' } }))) === 'CHANNEL_NOT_FOUND'
-      && (await refuses(memWs.cmd('invoke', { op: 'call.join', args: { channelId: ownerChannel.id, media: { audio: true } } }))) === 'CALL_UPDATE_REQUIRED');
+    t.ok('統合 B1-5: オーナーのチャンネルを作成できる', Boolean(ownerChannel?.id));
+    const denied = async (op, args, expected) => {
+      const code = await refuses(memWs.cmd('invoke', { op, args: { channelId: ownerChannel.id, ...args } }));
+      const version = op === 'call.join' ? `（版 ${args.version ?? 'なし'}）` : '';
+      t.ok(`統合 B1-5: メンバーの ${op}${version} は ${expected}`, code === expected, code);
+    };
+    await denied('channels.read', {}, 'CHANNEL_NOT_FOUND');
+    await denied('channels.post', { text: 'hi' }, 'CHANNEL_NOT_FOUND');
+    await denied('call.join', { media: { audio: true } }, 'CALL_UPDATE_REQUIRED');
+    await denied('call.join', { version: 2, media: { audio: true } }, 'CALL_UPDATE_REQUIRED');
+    await denied('call.join', {
+      version: 3, room: { kind: 'channel', channelId: ownerChannel.id },
+      media: { audio: true, camera: false, screen: false }, intent: 'start', requestId: 'private-channel',
+    }, 'CHANNEL_NOT_FOUND');
     // B1-5: チャンネルの出来事は、メンバーの接続へは people に居るチャンネルのものだけ流す（core/remote/member-channel-events.mjs）。
     // オーナーの個人のチャンネルの作成・投稿は、オーナーの画面には今までどおり届き、メンバーの接続には名前も id も届かない
     await admin.cmd('invoke', { op: 'channels.post', args: { channelId: ownerChannel.id, text: 'owner-secret-post-b15' } });
@@ -1642,7 +1651,7 @@ async function runServerIntegration(t) {
       ticket: await makeMemberTicket(phoneKey, TENANT, callee) });
     const phone = await phoneConn.openAppWs();
     try {
-      const invoke = (client, id, args = {}) => client.cmd('invoke', { op: 'call.' + id, args: { version: 2, ...args } });
+      const invoke = (client, id, args = {}) => client.cmd('invoke', { op: 'call.' + id, args: { version: 3, ...args } });
       const room = { kind: 'channel', channelId: callChannel };
       const media = { audio: true, camera: false, screen: false };
       const start = { room, channelId: callChannel, media, intent: 'start', requestId: 'start' };

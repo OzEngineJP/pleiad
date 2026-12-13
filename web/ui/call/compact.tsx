@@ -6,7 +6,7 @@ import { DialogPanel } from '../components/Dialog';
 import { t } from '../../i18n.mjs';
 import { Aurora } from './CallWindow';
 import {
-  callName, callTitle, cameraProps, Ctrl, Elapsed, Icon, lastRow, micProps, PersonAv, RowAv, send, shareProps, Stack,
+  callName, callTitle, cameraProps, Ctrl, Elapsed, Icon, lastRow, micProps, PersonAv, RowAv, rowName, send, shareProps, Stack,
   useNarrow, useNow, type Dispatch,
 } from './parts';
 import { PersonTile, type StreamSource } from './stage';
@@ -27,7 +27,7 @@ function LastLine({ view, className }: { view: View; className: string }) {
   return <div className={className} aria-live="polite">
     {row && <><RowAv view={view} row={row} />
       <div className={`${className}-x`} data-partial={row.phase === 'partial' ? '' : undefined}>
-        <span className="cv-cap-w">{row.speaker.name}</span>{row.text}</div></>}
+        <span className="cv-cap-w">{rowName(view, row)}</span>{row.text}</div></>}
   </div>;
 }
 
@@ -94,7 +94,7 @@ export function CallCard({ view, dispatch, now: fixed }: Props) {
     <div className="cv-cc-h"><Icon name="phone" /><b>{title}</b><Elapsed view={view} now={now} /></div>
     <div className="cv-cc-cap">
       <Stack view={view} />
-      <span className="cv-ln" aria-live="polite">{row && <><b>{row.speaker.name}</b>{row.text}</>}</span>
+      <span className="cv-ln" aria-live="polite">{row && <><b>{rowName(view, row)}</b>{row.text}</>}</span>
     </div>
     <div className="cv-cc-op" role="toolbar" aria-label={t('channels:call.v2.control.bar')}>
       <Ctrl {...mic} className="cv-chc" tip={false} />
