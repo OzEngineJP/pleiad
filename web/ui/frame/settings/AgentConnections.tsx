@@ -175,8 +175,12 @@ function AgentRow({ backend, st, near, hasConns, open, source, t }: {
       </span>
     </div>
     <div className="ar2-a">
-      {bodyButton && <Button className={bodyButton.className} data-act={bodyButton.act} aria-label={bodyButton.aria}
-        onClick={event => { event.stopPropagation(); bodyButton.run(); }}>
+      {bodyButton && <Button key={bodyButton.act} className={bodyButton.className} data-act={bodyButton.act} aria-label={bodyButton.aria}
+        onClick={event => {
+          event.stopPropagation();
+          if (bodyButton.act === 'cancel') event.currentTarget.disabled = true;
+          bodyButton.run();
+        }}>
         {bodyButton.label}{bodyButton.act === 'reopen' && <ExternalIcon />}
       </Button>}
       {hasConns

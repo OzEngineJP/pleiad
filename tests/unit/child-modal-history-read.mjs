@@ -49,10 +49,11 @@ export default async function (t) {
         return restored ? { atEnd: true } : null;
       },
       finish() { order.push("finish"); },
+      setInstructions(list) { view.instructions = list; },
       setChild() { order.push("settle"); },
       liveTurn: { activity: { el: { isConnected: true } } },
     };
-    const owner = { item: { live: true } };
+    const owner = { item: { live: true, instructionRevision: 0 } };
     const mc = { view, id: "child-1", ready: true, owner };
     const ctx = {
       modalChild: mc, bg: { view: owner }, $: () => ({ open: true, querySelector: () => null }),
@@ -77,6 +78,21 @@ export default async function (t) {
   const makeGate = () => { let open; const p = new Promise(r => { open = r; }); return { wait: () => p, open }; };
 
   // ---------------------------------------------------------------- 1. 差分の読み直し
+  {
+    const r = build({ remote: [{ role: "user", uuid: "delivery", text: "first\n\nsecond" }] });
+    const gate = makeGate();
+    const instructions = ["first", "second"].map((text, i) => ({ id: String(i), text, state: "delivered", nativeId: "delivery" }));
+    r.mc.owner.item.instructionRevision = 2;
+    r.ctx.conversationSupport = { instructions: async () => { await gate.wait(); return { instructions }; } };
+    let planned;
+    r.view.planFor = () => { planned = r.view.instructions; return { keepItems: 0, items: [] }; };
+    const running = r.ctx.sync(r.view);
+    await settle();
+    t.ok("Delivery metadata must arrive before the saved history is painted", r.paints.length === 0);
+    gate.open();
+    await running;
+    t.ok("The history plan uses the delivered batch IDs, even when its response arrived first", same(planned, instructions) && r.paints.length === 1);
+  }
   {
     const remote = conv(42);
     const r = build({ remote });

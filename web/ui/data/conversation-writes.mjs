@@ -1226,6 +1226,8 @@ export function createMainConversationSelection(ports) {
       keep = Math.min(keep, retainedIndex + 1);
       const transition = row ? { key: row.dataset.key, snapshot: row.snapshot() } : null;
       if (state.current !== source) return;
+      // 枝の切り替えは select を通らない。以後の配信を新しい枝で受け取る。
+      ports.setCurrentHost?.(ports.currentHostId?.() ?? 'local', id);
       await paintSession(id, data, { keepUpTo: keep, transition, load });
       painted = true;
     } finally {

@@ -115,7 +115,7 @@ async page => {
 
   // ============ 5. 窓が戻る。止めた後・待機中も帯は出ない。ほかの会話の一時停止も出ない
   await page.evaluate((id) => window.__event({ type: 'chromeWindow', sessionId: id, windows: 1, operating: false }), sessionId);
-  await page.locator('#browserEntry').waitFor({ state: 'visible' });
+  await page.locator('#browserEntry:visible, #filePreview .bu-panel-close:visible').first().waitFor();
   // ビューアの無い端末では、窓が無くなったときにパネルも閉じる。窓が戻っても閉じたままなので、入口から開き直す
   if (await page.locator('#browserEntry').getAttribute('aria-expanded') !== 'true') await page.locator('#browserEntry').click();
   await page.locator('.cp-screen').waitFor({ state: 'visible' });
@@ -159,7 +159,11 @@ async page => {
 
   // 後片付け: パネルを閉じる
   await page.keyboard.press('Escape').catch(() => {});
-  if (await page.locator('#filePreview[data-panel="chrome-window"]').isVisible()) await page.locator('#browserEntry').click();
+  const panel = page.locator('#filePreview[data-panel="chrome-window"]');
+  if (await page.locator('#browserEntry').getAttribute('aria-expanded') === 'true') {
+    await page.locator('#browserEntry:visible, #filePreview .bu-panel-close:visible').first().click();
+  }
+  await panel.waitFor({ state: 'hidden' });
   // Unified components are mounted independently of the legacy panel assembly.
   const unified = await page.evaluate(async () => {
     const { createControlBadge } = await import('/chrome-control.mjs');
