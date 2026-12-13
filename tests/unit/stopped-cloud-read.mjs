@@ -157,7 +157,11 @@ export default async function (t) {
       local: plus, plus, localHostId: 'mine', stoppedRead: createStoppedCloudAccess({ read: stoppedRows.read }),
     });
     const router = createHostRouter({ localHostId: () => 'mine', hostConnections: hosts,
-      localRequestHost: async () => { throw new Error('must use stopped read'); } });
+      localRequestHost: async (command, payload) => ({ command, op: payload?.op }) });
+    const writes = ['channels.create', 'bots.create', 'bots.update'];
+    const replies = await Promise.all(writes.map(op => router.requestHost('invoke', { op, args: {} })));
+    t.ok('自分のクラウドが停止中でも書き込みは通常の要求として渡す',
+      replies.every((reply, i) => reply.command === 'invoke' && reply.op === writes[i]));
     const rows = await router.requestHost('listSessions');
     const channels = await router.requestHost('invoke', { op: 'channels.list', args: {} });
     t.ok('自分のクラウドも停止中のまま会話とチャンネルを読める',

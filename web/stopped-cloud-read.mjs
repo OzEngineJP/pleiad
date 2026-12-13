@@ -123,29 +123,37 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
   }
 
   async function request(hostId, op, args = {}, options = {}) {
-    if (op === 'channels.list') {
-      const lists = await readLists(hostId, options);
-      return { channels: lists.channels ?? [] };
-    }
-    if (op === 'channels.get') {
-      const lists = await readLists(hostId, options);
-      return (lists.channels ?? []).find(channel => channel?.id === args.channelId) ?? null;
-    }
-    if (op === 'channels.read') {
-      const page = await ready(hostId, 'channel', {
-        channelId: args.channelId,
-        ...(args.threadId ? { threadId: args.threadId } : {}),
-        ...(args.limit ? { limit: args.limit } : {}),
-        ...(args.before !== undefined && args.before !== null ? { before: args.before } : {}),
-      }, options);
-      return { posts: page.posts ?? [], total: page.total ?? 0, nextBefore: page.nextBefore ?? null };
-    }
-    // stopped-read はチャンネルの一覧を返すが、bot と状態の名簿は返さない。読めないことにして一覧全体を落とさない
-    if (op === 'bots.list') return { bots: [] };
-    if (op === 'statuses.list') return [];
-    if (op === 'statuses.renames') return { renames: [] };
+    const read = stoppedOps.get(op);
+    if (read) return read({ readLists, ready }, hostId, args, options);
     throw stoppedFailure(`${op} is not readable from a stopped cloud host`, 'unsupported-stopped-read');
   }
 
   return { command, request, read: ready };
 }
+
+// 振り分けと実行で同じ読み取り処理の表を使う。
+const stoppedOps = new Map([
+  ['channels.list', async ({ readLists }, hostId, args, options) => {
+    const lists = await readLists(hostId, options);
+    return { channels: lists.channels ?? [] };
+  }],
+  ['channels.get', async ({ readLists }, hostId, args, options) => {
+    const lists = await readLists(hostId, options);
+    return (lists.channels ?? []).find(channel => channel?.id === args.channelId) ?? null;
+  }],
+  ['channels.read', async ({ ready }, hostId, args, options) => {
+    const page = await ready(hostId, 'channel', {
+      channelId: args.channelId,
+      ...(args.threadId ? { threadId: args.threadId } : {}),
+      ...(args.limit ? { limit: args.limit } : {}),
+      ...(args.before !== undefined && args.before !== null ? { before: args.before } : {}),
+    }, options);
+    return { posts: page.posts ?? [], total: page.total ?? 0, nextBefore: page.nextBefore ?? null };
+  }],
+  // stopped-read はチャンネルの一覧を返すが、bot と状態の名簿は返さない。読めないことにして一覧全体を落とさない
+  ['bots.list', () => ({ bots: [] })],
+  ['statuses.list', () => ([])],
+  ['statuses.renames', () => ({ renames: [] })],
+]);
+
+export function canReadStoppedOp(op) { return stoppedOps.has(op); }
