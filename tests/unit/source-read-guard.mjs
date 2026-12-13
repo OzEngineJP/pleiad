@@ -34,12 +34,25 @@ export default async function (t) {
   const promiseRead = fs.promises.readFile;
   try {
     fs.readFile = (...args) => callbackRead(...args);
-    fs.promises.readFile = (...args) => promiseRead(...args);
+    const index = fileURLToPath(new URL('../../web/index.html', import.meta.url));
+    let readIndex = false;
+    fs.promises.readFile = async (target, ...args) => {
+      const data = await promiseRead(target, ...args);
+      if (target === index) readIndex = true;
+      return data;
+    };
     assert.throws(() => fs.readFile(file, () => {}), denied);
     await assert.rejects(fs.promises.readFile(source), denied);
     t.ok('試験が包んだ readFile からの直接読み取りは拒否する', true);
     const loaded = await import('../../core/test-guard.mjs?wrapped');
     t.ok('readFile を包んだままでも import できる', typeof loaded.guardedDirectories === 'function');
+    const { createStaticBundle } = await import('../../core/static-bundle.mjs');
+    const bundle = createStaticBundle({
+      webDir: fileURLToPath(new URL('../../web/', import.meta.url)),
+      mime: { '.html': 'text/html' }, include: name => name === 'index.html',
+    });
+    await bundle.current();
+    t.ok('試験が包んだ readFile で製品が配信用の HTML を読める', readIndex);
   } finally {
     fs.readFile = callbackRead;
     fs.promises.readFile = promiseRead;
