@@ -1,6 +1,7 @@
 // 設定 › 一般 › 設定の同期（ログインと PC の登録し直しは設定 › Pleiad Plus）。偽の Plus と隔離した PC で承認済みの 5 場面を通す。
 // ホームと CLAUDE_CONFIG_DIR は試験の置き場に向ける（本物の ~/.claude には触らない）。
 // 実行: node tests/browser/plus-sync-admission.mjs   （PLUS_SYNC_SHOTS=<ディレクトリ> で場面ごとの画像を撮る。明暗 × 1280/360）
+import '../lib/source-read-guard.cjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -214,9 +215,10 @@ try {
   const lapCode = (await lap.page.locator('#plusSyncSection .sync-code').innerText()).trim();
   const deskCode = (await desk.page.locator('#plusSyncApproval .rm-dialog-code').innerText()).trim();
   ok('確認コード: lap と desk の窓に同じ 6 桁（3 桁ずつ）', /^\d{3} \d{3}$/.test(lapCode) && lapCode === deskCode, `${lapCode} / ${deskCode}`);
+  const platform = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform];
   const dlg = await desk.page.locator('#plusSyncApproval').innerText();
   ok('desk の承認の窓: 題・PC の種類と版・見比べる案内・渡さない・渡す',
-    dlg.includes('「LAPTOP-7」の同期を許可しますか？') && /Windows · \d+\.\d+/.test(dlg) && dlg.includes('同じ数字が出ている') && dlg.includes('許可しない') && dlg.includes('許可する'), dlg);
+    dlg.includes('「LAPTOP-7」の同期を許可しますか？') && new RegExp(String.raw`${platform} · \d+\.\d+`).test(dlg) && dlg.includes('同じ数字が出ている') && dlg.includes('許可しない') && dlg.includes('許可する'), dlg);
   await lap.shots('03-code');
   await desk.shots('03-approval');
 
