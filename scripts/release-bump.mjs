@@ -1,6 +1,6 @@
 // 版上げを 1 本で行う: 版の書き換え → 原稿 → release:prepare → 原稿の検査 → 速い確認 → commit → タグ（→ --push のとき push）。
 //
-//   node scripts/release-bump.mjs <version> [--from <branch>] [--stable] [--notes <file>] [--subject <text>] [--trailer <text>]… [--push] [--dry-run] [--offline] [--skip-checks]
+//   node scripts/release-bump.mjs <version> [--from <branch>] [--stable] [--notes <file>] [--subject <text>] [--trailer <text>]… [--push] [--dry-run] [--offline] [--skip-checks] [--consume-notes-fragments]
 //   npm run release:bump -- <version> …
 //
 //   <version>         出す版（0.12.0-beta.10 / 0.12.0 / α の 0.12.1-alpha.1。先頭の v・alpha-v は付けても付けなくてもよい）。版は人が決める。このスクリプトは決めない
@@ -45,6 +45,7 @@ import { fileURLToPath } from 'node:url';
 import { compareVersions } from './release-info.mjs';
 import { formatErrors, protectionErrors, loadRulesets, alphaReleaseCountWarning } from './release-alpha-guard.mjs';
 import releaseChannel from '../desktop/release-channel.cjs';
+import { listFragmentFiles, readFragments } from './release-notes-fragments.mjs';
 
 export const VERSION_RE = /^\d+\.\d+\.\d+(?:-(?:beta|alpha)\.\d+)?$/;
 export const TEMPLATE_TITLE = '（見出しを書く）';
@@ -60,15 +61,16 @@ export function alphaCoreError(version, known) {
   return `α の版 ${version} の X.Y.Z が今までの β・安定版の最新（${base}）より新しくない。PATCH を上げる（例 ${major}.${minor}.${patch + 1}-alpha.1）`;
 }
 
-const USAGE = `usage: node scripts/release-bump.mjs <version> [--from <branch>] [--stable] [--notes <file>] [--subject <text>] [--trailer <text>]… [--push] [--dry-run] [--offline] [--skip-checks] [--docs-unchanged <理由>]
+const USAGE = `usage: node scripts/release-bump.mjs <version> [--from <branch>] [--stable] [--notes <file>] [--subject <text>] [--trailer <text>]… [--push] [--dry-run] [--offline] [--skip-checks] [--consume-notes-fragments] [--docs-unchanged <理由>]
   --stable  人から正式版の指示があるときに X.Y.Z と一緒に指定する。先行版 X.Y.Z-beta.N には付けない。
   --from    統合したブランチ（origin/main を含む）を main に早送りしてから版上げする。
+  --consume-notes-fragments  releases/unreleased/*.json を版の commit で消す（自動先行版が使う）。
   α         X.Y.Z-alpha.N を統合ブランチ（integ/*）の上で打つ。タグは alpha-v<version>、--push で公開まで起こす（--from・--stable は付けない）。`;
 
 export class UsageError extends Error {}
 
 export function parseArgs(argv) {
-  const o = { version: null, from: null, stable: false, notes: null, subject: null, trailers: [], push: false, dryRun: false, offline: false, skipChecks: false, docsUnchanged: null, help: false };
+  const o = { version: null, from: null, stable: false, notes: null, subject: null, trailers: [], push: false, dryRun: false, offline: false, skipChecks: false, consumeNotesFragments: false, docsUnchanged: null, help: false };
   const need = (i, key) => {
     const v = argv[i + 1];
     if (v === undefined || v.startsWith('--')) throw new UsageError(`${key} に値が無い`);
@@ -86,6 +88,7 @@ export function parseArgs(argv) {
       case '--dry-run': o.dryRun = true; break;
       case '--offline': o.offline = true; break;
       case '--skip-checks': o.skipChecks = true; break;
+      case '--consume-notes-fragments': o.consumeNotesFragments = true; break;
       case '--docs-unchanged': o.docsUnchanged = need(i, a); i++; break;
       case '--help': case '-h': o.help = true; break;
       default:
@@ -101,6 +104,7 @@ export function parseArgs(argv) {
   if (o.kind !== 'stable' && o.stable) throw new UsageError(o.kind === 'alpha' ? 'α には --stable を付けない' : '先行版には --stable を付けない');
   if (o.kind === 'stable' && !o.stable) throw new UsageError(`指示が無ければ先行版 ${o.version}-beta.1 で出す。正式版にするなら --stable を付ける。`);
   if (o.kind === 'alpha' && o.from) throw new UsageError('α に --from は使わない（統合ブランチ integ/* の上で、そのまま版を上げる）');
+  if (o.kind === 'alpha' && o.consumeNotesFragments) throw new UsageError('α に --consume-notes-fragments は使わない');
   if (o.push && o.dryRun) throw new UsageError('--push と --dry-run は一緒に使えない');
   if (o.kind === 'alpha' && o.push && o.offline) throw new UsageError('α の --push は --offline と一緒に使えない（GitHub の守りと形式の番号を確かめてから送る）');
   if (o.from === 'main') throw new UsageError('--from に main は指定できない（main の先にあるブランチを指定する）');
@@ -156,7 +160,7 @@ export function checkNotes(text, version, today) {
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-const EXPECTED_FILES = (version) => ['package.json', 'package-lock.json', `releases/${version}.json`, 'web/release-info.json', 'web/release-info-full.json'];
+const EXPECTED_FILES = (version, fragments = []) => ['package.json', 'package-lock.json', `releases/${version}.json`, 'web/release-info.json', 'web/release-info-full.json', ...fragments];
 
 /**
  * 版上げの本体。--from で main を動かしたあと、0 以外で終わる（前提の失敗・雛形を置いて止まる・書いた後の失敗・例外）ときは、
@@ -200,6 +204,13 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
   const errors = [];
   const warnings = [];
   const info = [];
+  const fragmentFiles = o.consumeNotesFragments ? listFragmentFiles(root) : [];
+  if (o.consumeNotesFragments) {
+    const r = readFragments(root);
+    errors.push(...r.errors);
+    if (fragmentFiles.length) info.push(`リリースノート断片: ${fragmentFiles.length} 件を版の commit で消す`);
+  }
+  const releaseFiles = (v) => EXPECTED_FILES(v, fragmentFiles);
   const branch = git(['rev-parse', '--abbrev-ref', 'HEAD']).out;
   if (alpha) {
     if (!ALPHA_BRANCH_RE.test(branch)) errors.push(`α は統合ブランチ（integ/*）の上で版を上げる（今は ${branch}）。main・β の流れには α を入れない`);
@@ -397,7 +408,7 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
   }
 
   // ---- 書く ----
-  const tracked = ['package.json', 'package-lock.json', 'web/release-info.json', 'web/release-info-full.json'];
+  const tracked = ['package.json', 'package-lock.json', 'web/release-info.json', 'web/release-info-full.json', ...fragmentFiles];
   const rollback = () => {
     git(['checkout', '--', ...tracked], { allowFail: true });
     if (importNotes) fs.rmSync(notesPath, { force: true });
@@ -405,6 +416,7 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
   };
   try {
     if (importNotes) fs.writeFileSync(notesPath, notesText);
+    for (const rel of fragmentFiles) fs.rmSync(path.join(root, ...rel.split('/')), { force: true });
     fs.writeFileSync(path.join(root, 'package.json'), bumpPackageJson(pkgRaw, current, version));
     const lockPath = path.join(root, 'package-lock.json');
     fs.writeFileSync(lockPath, bumpPackageLock(fs.readFileSync(lockPath, 'utf8'), current, version));
@@ -423,7 +435,7 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
       run(process.execPath, ['tests/run.mjs', 'release-ci-gate'], { inherit: true });
     }
     const changed = git(['status', '--porcelain', '--untracked-files=all']).raw.split(/\r?\n/).filter(Boolean).map((l) => l.slice(3));
-    const stray = changed.filter((f) => !EXPECTED_FILES(version).includes(f));
+    const stray = changed.filter((f) => !releaseFiles(version).includes(f));
     if (stray.length) throw new Error(`想定外のファイルが変わっている: ${stray.join(', ')}`);
   } catch (e) {
     err(`失敗: ${e.message}`);
@@ -439,7 +451,7 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
   const msgFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'release-bump-')), 'message.txt');
   fs.writeFileSync(msgFile, message);
   try {
-    git(['add', '--', ...EXPECTED_FILES(version)]);
+    git(['add', '--', ...releaseFiles(version)]);
     git(['commit', '-F', msgFile]);
   } catch (e) {
     err(`commit に失敗した: ${e.message}\n版と生成物は作業ツリーに残してある（直してから git commit。やり直すなら git checkout -- ${tracked.join(' ')}）${o.from ? `\nmain は --from で ${o.from} まで早送り済み（やめるなら git reset --hard origin/main）` : ''}`);

@@ -1,0 +1,43 @@
+// PR の速い検査: 出荷物を変える PR に、リリースノート断片（releases/unreleased/*.json）か「見える変更なし」の印があることを確かめる。
+//   node tests/lint-release-notes.mjs <base-sha> [head-sha]
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { isShippingPath, readFragments, UNRELEASED_DIR } from '../scripts/release-notes-fragments.mjs';
+
+const [base, head = 'HEAD'] = process.argv.slice(2);
+if (!/^[0-9a-f]{40}$/.test(base ?? '') || !(head === 'HEAD' || /^[0-9a-f]{40}$/.test(head))) {
+  console.error('usage: node tests/lint-release-notes.mjs <base-sha-40hex> [head-sha-40hex|HEAD]');
+  process.exit(2);
+}
+const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
+const rows = git('diff', '--no-renames', '--name-status', '-z', base, head, '--').split('\0').filter(Boolean);
+const changed = [];
+for (let i = 0; i + 1 < rows.length; i += 2) changed.push({ status: rows[i], file: rows[i + 1] });
+const shipping = changed.filter((c) => isShippingPath(c.file));
+const fragmentTouched = changed.some((c) => c.status === 'A' && c.file.startsWith(`${UNRELEASED_DIR}/`) && c.file.endsWith('.json'));
+
+const errors = [];
+if (shipping.length && !fragmentTouched) {
+  errors.push([
+    '出荷物（アプリに入るコード）を変える PR には、リリースノート断片が要る。',
+    `${UNRELEASED_DIR}/<この PR だけの名前>.json を足す。`,
+    '利用者に見える変更なら { "section": "ワークスペース", "items": ["利用者向けの説明"] }（items は 1〜2 行）。',
+    '見えない変更なら { "visible": false } だけを書く。対象: ' + shipping.slice(0, 8).map((c) => c.file).join(', ') + (shipping.length > 8 ? ' ほか' : ''),
+  ].join('\n'));
+}
+const { errors: fragmentErrors } = readFragments(process.cwd());
+errors.push(...fragmentErrors);
+
+// 公開の集約は *.json だけを読む。それ以外のファイルを置いても断片にはならないので、ここで止める
+const dir = path.join(process.cwd(), ...UNRELEASED_DIR.split('/'));
+if (fs.existsSync(dir)) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.json')) errors.push(`${UNRELEASED_DIR}/${entry.name}: 断片は *.json だけにする`);
+  }
+}
+if (errors.length) {
+  console.error(errors.map((e) => `- ${e}`).join('\n'));
+  process.exit(1);
+}
+console.log(shipping.length ? `release-notes: 出荷物の変更 ${shipping.length} 件に断片がある` : 'release-notes: 出荷物の変更は無い');

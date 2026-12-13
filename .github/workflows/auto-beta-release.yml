@@ -1,0 +1,62 @@
+name: Auto beta release
+
+# main への反映に加え、試験の再実行や前の公開が終わったときも最新の main を調べ直す。
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: [test, Evaluation release]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: none
+
+concurrency:
+  group: auto-beta-release
+  cancel-in-progress: false
+
+jobs:
+  idle:
+    if: github.event_name == 'push' || github.event.workflow_run.name == 'Evaluation release' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    outputs:
+      count: ${{ steps.check.outputs.count }}
+    steps:
+      # 公開中はタグを増やさず、その公開の完了通知に任せる。
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/evaluation-release.yml/runs?per_page=100" --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+  release:
+    needs: idle
+    if: needs.idle.outputs.count == '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - name: Create a token for the release app
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.PLY_AUTO_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PLY_AUTO_RELEASE_APP_PRIVATE_KEY }}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.16.0'
+          cache: npm
+      - run: npm ci
+      - name: Configure the release commit author
+        run: |
+          git config user.name "oz-pleiad-auto-release[bot]"
+          git config user.email "oz-pleiad-auto-release[bot]@users.noreply.github.com"
+      - name: Publish the next beta when main is green
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/release-auto-beta.mjs --repo "$GITHUB_REPOSITORY" --sha "$(git rev-parse HEAD)" --wait-minutes 45 --interval-seconds 30

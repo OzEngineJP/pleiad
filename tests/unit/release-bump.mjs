@@ -126,7 +126,7 @@ export default async function (t) {
     fs.mkdirSync(path.join(work, 'desktop'));
     git(work, 'init', '-q', '-b', 'main');
     for (const [k, v] of [['user.name', 'T'], ['user.email', 't@example.com'], ['core.autocrlf', 'false'], ['commit.gpgsign', 'false'], ['tag.gpgsign', 'false']]) git(work, 'config', k, v);
-    for (const f of ['release-info.mjs', 'release-bump.mjs', 'release-alpha-guard.mjs']) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(work, 'scripts', f));
+    for (const f of ['release-info.mjs', 'release-bump.mjs', 'release-alpha-guard.mjs', 'release-notes-fragments.mjs']) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(work, 'scripts', f));
     // 形式の番号のファイル（α の版上げが origin/main と比べる）。中身は番号の行だけ
     fs.mkdirSync(path.join(work, 'core'));
     const formatFiles = { 'core/data-schema.mjs': 'export const DATA_SCHEMA = 6;\n', 'core/protocol.mjs': 'export const PROTOCOL_VERSION = 4;\n', 'core/main-link.mjs': 'export const IPC_RANGE = [1, 1];\n', 'desktop/server-link.cjs': 'const IPC_RANGE = [1, 1];\n' };
@@ -140,6 +140,8 @@ export default async function (t) {
     fs.writeFileSync(path.join(work, 'package-lock.json'), LOCK('0.1.0-beta.2'));
     fs.writeFileSync(path.join(work, 'releases', '0.1.0-beta.1.json'), CRLF(notes('0.1.0-beta.1')));
     fs.writeFileSync(path.join(work, 'releases', '0.1.0-beta.2.json'), CRLF(notes('0.1.0-beta.2')));
+    fs.mkdirSync(path.join(work, 'releases', 'unreleased'), { recursive: true });
+    fs.writeFileSync(path.join(work, 'releases', 'unreleased', 'test-change.json'), JSON.stringify({ visible: false }) + '\n');
     fs.writeFileSync(path.join(work, 'other.txt'), 'x\n');
     git(work, 'add', '-A');
     git(work, 'commit', '-q', '-m', 'base');
@@ -235,9 +237,10 @@ export default async function (t) {
     // 版上げ 2 回目: 手で書いた原稿（未追跡）を使い、--push で main とタグが一緒に届く
     {
       fs.writeFileSync(path.join(work, 'releases', '0.1.0-beta.4.json'), CRLF(notes('0.1.0-beta.4')));
-      const r = bump(['0.1.0-beta.4', '--skip-checks', '--push']);
+      const r = bump(['0.1.0-beta.4', '--skip-checks', '--push', '--consume-notes-fragments']);
       const head = git(work, 'rev-parse', 'HEAD');
       t.ok('--push: main とタグ v<版> が origin に一緒に届く（push の命令は --atomic）', r.code === 0 && git(origin, 'rev-parse', 'main') === head && git(origin, 'rev-parse', 'v0.1.0-beta.4^{commit}') === head && r.out.includes('git push --atomic origin main v0.1.0-beta.4'), r.out);
+      t.ok('--consume-notes-fragments: 版の commit で releases/unreleased の断片を消す', files(head).includes('releases/unreleased/test-change.json') && !fs.existsSync(path.join(work, 'releases', 'unreleased', 'test-change.json')) && untouched(), `${files(head)}\n${r.out}`);
       t.ok('origin に届いた版上げ commit（beta.3 を含む 1 つ前も）が先に作ったタグ無しの commit を押し流さない', git(origin, 'rev-parse', 'main~1') === git(work, 'rev-parse', 'v0.1.0-beta.3^{commit}'));
     }
 
