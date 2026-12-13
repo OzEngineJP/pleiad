@@ -10,6 +10,11 @@ export const HOST_STATES = Object.freeze(['connecting', 'offline', 'cloud-stoppe
   'sign-in-required', 'no-access', 'update-required', 'error']);
 export const HOST_READY = 'ready';
 
+// 一時切断では直前の一覧を残す。認証や承認が必要になったら破棄する。
+export function hostAccessLost(state) {
+  return state === 'no-access' || state === 'sign-in-required' || state === 'approval-required';
+}
+
 // 元の状態の名前 → 8 分類（contract-multi-host.md §4 の表）。知らない名前は error
 const TABLES = Object.freeze({
   plus: {

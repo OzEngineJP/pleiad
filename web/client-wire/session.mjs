@@ -280,6 +280,10 @@ export function wireSession() {
     const release = holdWorkspaceSwitch('chat', event.detail?.workspaceId);
     void (async () => {
       // 切り替えた先で開き直す会話は小さい一覧に入っていないことがある。全部を頼む
+      app.sessionList.invalidate();
+      app.state.sessions = [];
+      app.listLoaded.sessions = false;
+      app.renderSessions();
       app.sessionList.widen({ refetch: false });
       await app.clientSessionList.refresh();
       if (mine !== workspaceSwitchRun) return;
