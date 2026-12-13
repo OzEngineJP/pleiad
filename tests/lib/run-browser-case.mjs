@@ -17,13 +17,14 @@ export async function runBrowserCase(file, options = {}) {
     seed: seed && (data => execFileSync(process.execPath, [seed, data, path.join(path.dirname(data), 'work')])),
   });
   try {
-    const { page, client, url } = rig;
+    const { page, client } = rig;
     page.setDefaultTimeout(12_000);
     for (const [key, value] of Object.entries(settings ?? {})) {
       await client.cmd('invoke', { op: 'settings.set', args: { key, value } });
     }
     if (root) await makeRoot(rig);
     const state = await beforeOpen?.(rig);
+    const { url } = rig;
     await page.goto(url);
     await page.waitForSelector('#groups .row[data-session]');
     await page.evaluate(() => document.getElementById('onboardingDialog')?.close());

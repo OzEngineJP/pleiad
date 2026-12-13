@@ -3,6 +3,7 @@
 // ⋮ はホバー中だけ出て印の位置は動かない／行のどこを押してもチャンネルを開く／
 // 名前は 1 行で省略（絞り込みの「長い名前をすべて表示」で全部）／360 幅のタッチでは 44px の行と常に出る ⋮。
 // 実行: node tests/browser/channel-sidebar-layout.mjs（PW_CORE・PW_CHROMIUM で替えられる）
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { startRig } from '../lib/child-modal-rig.mjs';
 
@@ -116,6 +117,11 @@ try {
     await phone.goto(rig.url + '#pleiad/channels/channel/' + encodeURIComponent(short.id));
     // チャンネルの面が出てからその頭の ≡ を押す（inert の中の ≡ は数えない。web/sidebar-drawer.mjs の visibleOpener と同じ）
     await phone.locator('#channelsView:not([inert]) #chOpenSidebar').tap();
+    // 引き出しの移動中は端の座標が端数になり、44px の幅も getBoundingClientRect ではずれる。
+    await phone.waitForFunction(() => {
+      const drawer = document.querySelector(':root.side-open #sidebar');
+      return drawer && drawer.getAnimations().length === 0;
+    });
     const phoneRow = key => phone.locator(`[data-key="${key}"][role="treeitem"]`);
     await phoneRow(`c:${channel.id}`).waitFor();
     m = await measure(phoneRow(`c:${channel.id}`));
