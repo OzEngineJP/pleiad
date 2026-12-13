@@ -100,6 +100,7 @@
   "satellite-approval.mjs": {"seconds": 7, "agentBrowser": true},
   "scheduled-send.cjs": 45,
   "screencast-sharp.mjs": 10,
+  "session-context-loading.mjs": 121,
   "session-delete.mjs": 24,
   "session-list-keys.mjs": 25,
   "session-menu-input.cjs": 21,

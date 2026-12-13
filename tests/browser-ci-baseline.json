@@ -18,7 +18,6 @@
   "missing-agent.mjs",
   "pages.cjs",
   "routine-sheet.cjs",
-  "session-context-loading.mjs",
   "sidebar-scroll-offset.mjs",
   "usage-popover.cjs",
   "work-dialog-composer.mjs",
