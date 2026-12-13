@@ -1,10 +1,11 @@
-// playwright-cli run-code --filename=tests/browser/browser-video-w3.cjs
+import '../lib/source-read-guard.cjs';
+import { openPage, startRig } from '../lib/child-modal-rig.mjs';
+
 // W3 映像の触り心地（web/screencast-frame.mjs + core の問い合わせの口）: マウスのドラッグは選択として送る・2・3 回押し・
 // 右クリックは点の下のものを聞いて手元にメニュー（コピー・リンクをコピー・リンクを開く・すべて選択）・Ctrl+A/C/X・Shift+矢印・
 // hover でカーソルを聞いて合わせる・ホイールはスクロール・貼り付けは入力として送る。
 // Chrome 本体は居ない（fake バックエンド）。browserScreencastInput の問い合わせは WS の送りを包んで応答を作る。
-// Open an isolated PLEIAD_BACKENDS=fake server first. Never run against live data.
-async page => {
+const run = async page => {
   const later = page.getByRole('button', { name: 'あとで', exact: true });
   if (await later.isVisible()) await later.click();
   const results = [];
@@ -56,6 +57,8 @@ async page => {
 
   // 窓があると知らせ、右の欄（一本化のパネル）を開く
   await page.evaluate((id) => window.__event({ type: 'chromeWindow', sessionId: id, windows: 1, operating: false }), sessionId);
+  await page.evaluate(id => window.__event({ type: 'tab:info', sessionId: id, reset: true,
+    tabs: [{ sessionId: id, targetId: 'T1', windowId: 1, title: 'Video', url: 'https://example.org/' }] }), sessionId);
   await page.locator('#browserEntry').click();
   await page.locator('.cp-screen').waitFor();
   check(true, 'the video panel opened');
@@ -76,6 +79,7 @@ async page => {
   await page.waitForFunction(() => document.querySelector('.cp-frame')?.naturalWidth === 800);
   const screen = page.locator('.cp-screen');
   // <img> は object-fit: contain — 画面の箱の内側で、映像が実際に並ぶ矩形（余白は入力にならない）
+  await screen.click({ trial: true });
   const ibox = await page.locator('.cp-frame').boundingBox();
   const imageScale = Math.min(ibox.width / 800, ibox.height / 500);
   const cw = 800 * imageScale, ch = 500 * imageScale;
@@ -113,7 +117,6 @@ async page => {
   await menuPanel.waitFor({ state: 'visible' });
   const menuText = await menuPanel.textContent();
   check(menuText.includes('コピー') && menuText.includes('リンクをコピー') && menuText.includes('リンクを開く') && menuText.includes('すべて選択'), 'the local menu has copy/copy-link/open-link/select-all');
-  await page.screenshot({ path: 'D:/dev/pleiad/temporary/screenshots/v8-w3/menu.png' });
   await menuPanel.getByText('リンクを開く').click();
   check((await sent('chromeNavigate'))[0]?.args?.input === 'http://127.0.0.1/target', 'open-link asks Chrome to navigate');
   // 選択の無い答えならコピーは押せない
@@ -173,4 +176,14 @@ async page => {
   check(true, 'paste sends the local text as input');
 
   return { results: results.length, pass: results };
-}
+};
+
+const rig = await startRig({
+  tag: 'browser-video-w3',
+  env: { PLEIAD_WORKTREES: 'off' },
+});
+try {
+  await openPage(rig);
+  await run(rig.page);
+  console.log('PASS browser-video-w3');
+} finally { await rig.close(); }

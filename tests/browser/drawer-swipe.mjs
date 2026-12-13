@@ -1,3 +1,4 @@
+import '../lib/source-read-guard.cjs';
 // 実行: node tests/browser/drawer-swipe.mjs（PW_CORE・PW_CHROMIUMでブラウザーを指定できる）。
 // 一時のデータ置き場・fakeだけを使い、360px幅の実タッチでパンとの競合を確かめる。
 import fs from 'node:fs';
@@ -64,6 +65,7 @@ try {
     const filler = document.createElement('div'); filler.style.height = '1800px'; filler.textContent = '縦にスクロールする本文';
     log.append(text, scroller, filler); log.scrollTop = 0;
   });
+  await page.locator('#swipeText').scrollIntoViewIfNeeded();
   const bounds = await page.locator('#swipeText').boundingBox();
   const y = bounds.y + 80;
   const width = await page.locator('#sidebar').evaluate(el => el.getBoundingClientRect().width);

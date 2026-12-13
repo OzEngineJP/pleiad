@@ -1,3 +1,4 @@
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { makeRoot, openPage, startRig } from '../lib/child-modal-rig.mjs';
 
@@ -71,6 +72,12 @@ try {
   await groups.locator('.chsec-head[data-key^="c:"]').first().waitFor();
   await scrollToBottom();
   await atBottomOfWindow();
+  await frames(page);
+  // 面を戻すと選択行を表示するので、末尾を選んでから位置を記録する。
+  const lastChannel = groups.locator('.thread-channel .chsec-head').last();
+  await lastChannel.click();
+  await lastChannel.and(groups.locator('.sel')).waitFor();
+  await scrollToBottom();
   await frames(page);
   const channelsBottom = await scrollTop();
   assert.ok(channelsBottom > 600, `the list must really be at the bottom (${channelsBottom})`);
