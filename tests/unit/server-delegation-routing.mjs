@@ -76,7 +76,7 @@ export default async function (t) {
     const gem = state.candidates.find(x => x.candidate === 'antigravity:gemini-4-neon-high');
     t.ok('候補ごとに今の使用量と使えるかどうかを返す（agy の使用量を定期的に取っている）', gem?.usable === true && gem.windows.length === 2 && gem.checkedAt
       && state.candidates.find(x => x.candidate === 'claude:opus').reason === 'unavailable', JSON.stringify(gem));
-    t.ok('今の一覧に無い候補・使えないバックエンドを知らせる', state.warnings.some(w => w.candidate === 'codex:gpt-6-sol' && w.reason === 'unavailable')
+    t.ok('今の一覧に無い候補・使えないバックエンドを知らせる', state.warnings.some(w => w.candidate === 'codex:gpt-6.3-astra' && w.reason === 'unavailable')
       && state.warnings.some(w => w.candidate === 'antigravity:claude-opus-5-5-high' && w.reason === 'model_unknown'), JSON.stringify(state.warnings));
     t.ok('キーは未登録（判定に使うキーは 1 つ）', state.key.hasKey === false);
 
