@@ -65,7 +65,6 @@ try {
     levels: [{ id: 't1', name: 'Primary' }], tiers: { t1: ['fake:smart'] }, efforts: {},
   } });
   await page.evaluate(id => { location.hash = '#pleiad/channels/bot/' + encodeURIComponent(id); }, bot.id);
-  await page.reload();
   await page.locator('#channelsView').waitFor();
   const row = page.locator('#botView .rt-cand-row[data-candidate="fake:smart"]');
   await row.waitFor();

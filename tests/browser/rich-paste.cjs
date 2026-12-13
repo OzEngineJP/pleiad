@@ -115,7 +115,6 @@ async page => {
   }), [op, args]);
   const ch = await rpc('channels.create', { name: 'paste' + String(Date.now()).slice(-5), purpose: '貼り付け' });
   await page.evaluate((id) => { location.hash = '#pleiad/channels/channel/' + encodeURIComponent(id); }, ch.id);
-  await page.reload();
   await page.locator('#chFeedPrompt').waitFor();
   const sel = '#chFeedPrompt';
   await paste(sel, { html: `<h3>手順</h3><p><strong>先に</strong>これ</p><ul><li>a</li><li>b</li></ul><p><img src="${imgs[0]}" alt="one"></p>`, text: '手順\n先にこれ\na\nb' });

@@ -120,7 +120,7 @@ async page => {
   const other = await rpc('channels.create', { name: 'md-other-' + suffix });
   const root = await rpc('channels.post', { channelId: ch.id, text: 'Markdown入力の確認' });
   await show(ch.id);
-  await page.reload(); await page.waitForSelector('#chFeedPrompt');
+  await page.waitForSelector('#chFeedPrompt');
   await page.waitForFunction(() => !document.querySelector('#chFeed .ch-loading'));
   const feed = await base('>', '#chFeedPrompt'); await K.type('b'); const feedTyped = await snap('チャンネル入力', '#chFeedPrompt');
   await page.waitForTimeout(700); await show(other.id); await page.waitForTimeout(350); await show(ch.id); await page.waitForTimeout(350);

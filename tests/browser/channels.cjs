@@ -71,7 +71,6 @@ async page => {
   const ch = await rpc('channels.create', { name, purpose: 'チェックアウトの p95 を 300ms 以下に戻す' });
   const members = ['b_owl', 'b_lynx', 'b_kit'];
   await page.evaluate((id) => { location.hash = '#pleiad/channels/channel/' + encodeURIComponent(id); }, ch.id);
-  await page.reload();
   await page.locator('#chFeed').waitFor();
   await page.waitForFunction(() => !document.querySelector('#chFeed .ch-loading'));
   await deliver({ type: 'channelsChanged', channel: { ...ch, members } });

@@ -364,12 +364,10 @@ async page => {
 
   // ---- 狭い画面: ボタンは入力欄の下の 2 段目。主が全幅。横にはみ出さない
   await page.setViewportSize({ width: 360, height: 780 });
-  await page.locator('#composer .cbox .crow + .erow.below').waitFor();
-  await page.locator('#composer').evaluate(el => Promise.all(el.getAnimations({ subtree: true }).filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished.catch(() => {}))));
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '狭い画面で横にはみ出さない');
   const box = async sel => page.locator(sel).first().boundingBox();
-  const primary = await box('.erow .btn-primary'), quiet = await box('.erow .btn-quiet'), cbox = await box('#composer .cbox'), crow = await box('#composer .cbox .crow'), field = await box('#prompt');
-  check(await page.locator('.erow.below').count() === 1 && primary.y >= field.y + field.height - 2 && primary.y + primary.height <= crow.y + 2 && primary.y + primary.height <= cbox.y + cbox.height + 2, '360px ではボタンが入力欄の下の 2 段目（枠の中）' + JSON.stringify({primary, field, crow, cbox}));
+  const primary = await box('.erow .btn-primary'), quiet = await box('.erow .btn-quiet'), cbox = await box('#composer .cbox'), crow = await box('#composer .cbox .crow');
+  check(await page.locator('.erow.below').count() === 1 && primary.y >= crow.y + crow.height - 2 && primary.y + primary.height <= cbox.y + cbox.height + 2, '360px ではボタンが入力欄の下の 2 段目（枠の中）');
   check(primary.width > quiet.width && primary.x + primary.width <= cbox.x + cbox.width + 2, '360px では主のボタンが残りの幅を取る');
   await shot('360');
   await page.keyboard.press('Escape');
