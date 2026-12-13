@@ -82,9 +82,10 @@ export default async function (t) {
   }
 
   // ---- 読み直しと確定
-  for (const [first, revised] of [['会議', '講義'], ['かいぎ', '会議']]) {
+  for (const [first, revised] of [['会議', '講義'], ['かいぎ', '会議'], ['それではお客様', 'お客様'], ['お客様', 'それではお客様']]) {
     const events = [];
-    const readings = [`${first}。`, `${first}は`, `${revised}は明日`, `${revised}は明日から`];
+    const readings = [`${first}。`, `${first}にお伝えする予定です。`, `${revised}にお伝えする予定ですが`, `${revised}にお伝えする予定ですが、明日`];
+    const expected = [...readings];
     let release;
     const client = {
       async transcribe() {
@@ -96,12 +97,54 @@ export default async function (t) {
     feed(stt, true, 8);
     t.ok('読み直し: 次の読みが始まる', Boolean(await waitFor(() => release)));
     const partials = () => events.filter(e => e.type === 'partial').map(e => e.text);
-    t.ok(`途中の文字: 1 回だけの読み直しでは「${first}」を保つ`, partials()[2]?.startsWith(first));
-    t.ok(`途中の文字: 2 回一致した「${revised}」に更新し、続きも残す`, partials().at(-1) === `${revised}は明日から`);
+    t.ok(`途中の文字: 「${first}」から「${revised}」に変わっても最新の全文を出す`, JSON.stringify(partials()) === JSON.stringify(expected));
     stt.finish();
-    release?.(`${revised}は明日からです`);
+    release?.(`${revised}にお伝えする予定ですが、明日からです`);
     await stt.drain();
-    t.ok('直前の読みを再利用して確定した後に途中の文字を出さない', events.some(e => e.type === 'final' && e.text === `${revised}は明日から`) && partials().length === 4);
+    t.ok('直前の読みを再利用して確定した後に途中の文字を出さない', events.some(e => e.type === 'final' && e.text === expected.at(-1)) && partials().length === 4);
+    stt.close();
+  }
+  for (const pause of [true, false]) {
+    const finals = [], frames = [];
+    const stt = createTranscriber({
+      client: { async transcribe() { return { text: '確認します' }; } },
+      keepPcm: true, emit: e => { if (e.type === 'final') finals.push(e); },
+    });
+    function push(voiced, count) {
+      for (let i = 0; i < count; i++) {
+        const frame = toneFrame(voiced, 320);
+        frames.push(frame);
+        stt.push(frame);
+      }
+    }
+    push(false, 5);
+    push(true, 100);
+    push(false, 8);
+    push(true, pause ? 247 : 387);
+    if (pause) push(false, 8);
+    push(true, pause ? 25 : 5); // 上限の直後に残った 100ms の語尾も読む
+    stt.finish();
+    await stt.drain();
+    const boundary = pause ? 7360 : 10000;
+    t.ok(`長い発話: ${boundary}ms で区切り、次の発話の開始時刻を引き継ぐ`,
+      finals.length === 2 && finals[0].reason === (pause ? 'silence' : 'max')
+      && finals[0].endMs === boundary && finals[1].startMs === boundary);
+    t.ok('区切りの前後で音が欠けたり重なったりしない', Buffer.concat(finals.map(e => e.pcm)).equals(Buffer.concat(frames)));
+    stt.close();
+  }
+  {
+    const events = [];
+    const stt = createTranscriber({
+      client: { async transcribe(pcm) { return { text: pcm.length === 32000 ? 'お客様にお伝えします' : 'お客様にお伝え' }; } },
+      cut: { maxUtteranceMs: 1000 }, emit: e => events.push(e),
+    });
+    stt.push(toneFrame(true, 14400));
+    await waitFor(() => events.some(e => e.type === 'partial'));
+    stt.push(toneFrame(true, 1600));
+    await stt.drain();
+    t.ok('上限の直前に読んだ途中の文で確定せず、最後の声まで読む',
+      events.some(e => e.type === 'partial' && e.text === 'お客様にお伝え')
+      && events.some(e => e.type === 'final' && e.text === 'お客様にお伝えします'));
     stt.close();
   }
   {
@@ -111,7 +154,7 @@ export default async function (t) {
       model: 'fake-local',
       async transcribe(pcm, kind) {
         reads.push({ kind, bytes: pcm.length });
-        // 読み直しのたびに少し伸びる文。2 回連続で同じ頭が来た所だけが確定の途中の文字になる
+        // 読み直しのたびに少し伸びる文
         const text = reads.length === 1 ? 'こんにちは' : reads.length === 2 ? 'こんにちは、皆' : 'こんにちは、皆さん';
         return { text, model: 'fake-local', tookMs: 1 };
       },
