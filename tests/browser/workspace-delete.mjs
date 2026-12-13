@@ -299,7 +299,8 @@ try {
       await page.locator('.side-rail > .workspace-trigger').click();   // ワークスペースは左のアイコンの列のボタンから（幅 360 では引き出しの中）
       await page.getByRole('menu', { name: 'ワークスペース' }).getByRole('menuitemradio', { name: /Partner/ }).click();
       await page.getByRole('menu', { name: 'ワークスペース' }).waitFor({ state: 'hidden' });
-      await page.locator('.side-rail > .workspace-trigger[title="Partner"]').waitFor({ state: 'attached' });
+      // 名前が替わった後も会話の読み直しで引き出しが閉じる。切り替えが揃ってから開く。
+      await page.locator('.side-rail > .workspace-trigger[title="Partner"][data-switch="closing"]').waitFor({ state: 'attached' });
       await showList();
       await list().getByRole('treeitem', { name: '案件', exact: true }).locator('> .wp-tree-row .wp-tree-open').click();
       await page.locator('.workspace-db[data-display=full]').waitFor();
