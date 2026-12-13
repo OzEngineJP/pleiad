@@ -1,5 +1,5 @@
 // CI のまとめジョブ（scripts/ci-summary.mjs）: PR では速い検査だけ、merge_group・push・手動では全部の検査を必要にする判定。
-import { evaluateNeeds, QUICK_SUCCESS_JOBS, QUICK_SKIPPED_JOBS, FULL_SUCCESS_JOBS, FULL_SKIPPED_JOBS } from '../../scripts/ci-summary.mjs';
+import { evaluateNeeds } from '../../scripts/ci-summary.mjs';
 
 export const name = 'ci-summary';
 export const title = 'CI のまとめは PR の速い検査と merge_group の全部の検査をイベントごとに確かめる';
@@ -8,8 +8,9 @@ const needs = (success, skipped) => Object.fromEntries([
   ...success.map(name => [name, { result: 'success' }]),
   ...skipped.map(name => [name, { result: 'skipped' }]),
 ]);
-const quick = () => needs(QUICK_SUCCESS_JOBS, QUICK_SKIPPED_JOBS);
-const full = () => needs(FULL_SUCCESS_JOBS, FULL_SKIPPED_JOBS);
+const heavy = ['test', 'safe-storage', 'browser', 'windows-revert', 'windows-forward'];
+const quick = () => needs(['decision-ledger', 'test-pr', 'ui'], heavy);
+const full = () => needs(['decision-ledger', 'ui', ...heavy], ['test-pr']);
 
 export default async function (t) {
   t.ok('PR: decision-ledger・test-pr・ui が success で、重いジョブが skipped なら通る', evaluateNeeds({ eventName: 'pull_request', needs: quick() }).length === 0);
@@ -33,5 +34,12 @@ export default async function (t) {
   fullPrRan['test-pr'] = { result: 'success' };
   t.ok('merge_group: PR 専用の test-pr が走れば落とす（同じ試験を重ねない）', evaluateNeeds({ eventName: 'merge_group', needs: fullPrRan }).some(x => x.includes('test-pr: expected skipped in merge_group, got success')));
   t.ok('schedule など未知のイベントは落とす', evaluateNeeds({ eventName: 'schedule', needs: full() }).some(x => x.startsWith('unsupported event')));
-  t.ok('needs に無いジョブは missing として落とす', evaluateNeeds({ eventName: 'merge_group', needs: {} }).some(x => x.includes('decision-ledger: expected success, got missing')));
+  t.ok('空の needs は落とす', evaluateNeeds({ eventName: 'merge_group', needs: {} }).length > 0);
+  for (const eventName of ['pull_request', 'merge_group']) {
+    const base = eventName === 'pull_request' ? quick() : full();
+    for (const result of ['success', 'failure', 'cancelled', 'skipped']) {
+      const errors = evaluateNeeds({ eventName, needs: { ...base, extra: { result } } });
+      t.ok(`${eventName}: 追加ジョブが ${result} のとき成功だけを通す`, result === 'success' ? !errors.length : errors.some(x => x.startsWith('extra:')));
+    }
+  }
 }

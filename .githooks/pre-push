@@ -5,7 +5,7 @@
 # 印（PLEIAD_GLOBAL_PRE_PUSH）が立っていればその往復なので、global へは戻らない。
 input=$(cat) || exit 1
 
-# main への直接の push は merge queue を飛ばし、どこでも全部の試験が回らないまま公開へ進める。
+# main への直接の push は merge queue を飛ばし、取り込み前の全試験を飛ばしてしまう。
 # release-bump.mjs が自分で動かす git にだけ付ける PLEIAD_MAIN_UPDATE=1 のときだけ通す（版の commit とタグの atomic push）。
 # ほかのブランチ・タグ・integ/* はここでは止めない。
 if [ "$PLEIAD_MAIN_UPDATE" != 1 ]; then
@@ -14,7 +14,7 @@ if [ "$PLEIAD_MAIN_UPDATE" != 1 ]; then
   done)
   if [ -n "$blocked" ]; then
     {
-      echo "main への直接の push を断りました。merge queue を通さない commit は、どこでも全部の試験が回りません。"
+      echo "main への直接の push を断りました。merge queue で取り込み前に全試験を通してください。"
       echo "代わりに作業ブランチを push して PR を出し、速い検査が通ったら merge queue に入れてください。"
       echo "  git push origin <branch>"
       echo "  gh pr create"

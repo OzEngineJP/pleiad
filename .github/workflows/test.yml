@@ -4,9 +4,8 @@ name: test
 
 on:
   push:
-    # main では流さない。main に入る commit は merge queue（merge_group）で全部の試験を通し、
-    # 緑になった同じ commit がそのまま main に入るので、push で同じ試験をもう一度流すと runner を二重に使う。
-    branches: ['integ/*']
+    # 移行中は main への push でも全試験を続ける。merge_group の必須検査が通るのを確認してから外す。
+    branches: [main, 'integ/*']
     # α のリリースのタグ。統合ブランチの commit は main の push の run を持たないので、タグの push でも同じ試験を回し、
     # release の ci-gate がその run（head_branch がタグの名前）を使い回す（docs/release-ci-reuse.md）
     tags: ['alpha-v[0-9]*']
@@ -23,7 +22,7 @@ permissions:
   contents: read
 
 # PR・統合ブランチ（integ/*）への push・同じ merge queue の仮ブランチは、続けて作り直したときに古い実行を止める（見たいのは先端の状態だけ）。
-# group は PR ごと・ブランチごと。全部の試験は統合ブランチと merge queue でまとめて回すので、続けて入れても重ねて走らせない。
+# main の push は commit ごとに実行し、移行中も検査結果を残す。
 # α のタグの push は止めない: タグを打った commit の run が後の push で取り消されると、リリースの ci-gate が CI の結果を使えず、
 # release の中で全部のテストを回し直す（約 28 分。docs/release-ci-reuse.md）。cancel-in-progress を切るだけでは、同じ group の待ちの run が
 # 次の push で取り消されるので、これらの push と手動の group はイベントと commit ごとに分ける。定期実行は cron ごとに分ける。
@@ -536,6 +535,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: node scripts/ci-summary.mjs
