@@ -19,6 +19,7 @@
    許す印: 行末か直前のコメントだけの行の `// wait: <何を守るか>`。数えない。理由の無い印は失敗。
    基準を上げる変更は lint-decisions が `Decision: policy/magic-number-limits raise` と Why を要求する。
    npm test からは tests/unit/magic-numbers-lint.mjs が lintRepo() と selftest() を直接呼ぶ。 */
+import './lib/source-read-guard.cjs';
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

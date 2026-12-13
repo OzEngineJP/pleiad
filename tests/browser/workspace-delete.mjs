@@ -3,6 +3,7 @@
 // 元に戻す、親の本文に残る子ページのリンク、データベースのページ、スマホ幅。
 // データベースの行も同じ（表の行の右クリック・「…」・開いた行の「…」→ 削除 → 元に戻す）。ゲスト（作る・消す権限なし）には出さない。
 // PLEIAD_TEST_DELETE_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';

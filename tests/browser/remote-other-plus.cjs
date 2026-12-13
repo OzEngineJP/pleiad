@@ -1,3 +1,4 @@
+require('../lib/source-read-guard.cjs');
 // playwright-cli run-code --filename=tests/browser/remote-other-plus.cjs
 // または node tests/browser/remote-other-plus.cjs
 // 設定 › ホストと端末「ほかの PC へ」の Plus ホスト（issue B6）:

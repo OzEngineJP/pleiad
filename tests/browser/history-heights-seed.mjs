@@ -1,6 +1,7 @@
 // tests/browser/history-heights.cjs の種。長い会話（240 件、実寸は仮の高さ 160px より大きいものも小さいものもある）を、
 // 切り替え済みの会話の保存分として fake のデータ置き場に置く（fake の会話は起動ごとに消えるが、保存分は残る）。
 // 使い方: node tests/browser/history-heights-seed.mjs <空のデータ置き場> <作業ディレクトリ>
+import '../lib/source-read-guard.cjs';
 import fs from "node:fs";
 import path from "node:path";
 

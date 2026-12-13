@@ -4,6 +4,7 @@
 //   - 実座標のクリックで「広げる」（その場で広げる）と「ページで開く」（右の欄へ）を別々に確かめる
 //   - キーボード（フォーカス + Enter）も変わらず動く
 // 実行: node tests/browser/visualize-card-mouse.mjs
+import '../lib/source-read-guard.cjs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';

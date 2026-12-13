@@ -14,6 +14,7 @@
 //    PLEIAD_SERVER_LOG でテストのサーバーの出力がインストール版の server.log へ流れて起動の合図が見えなくなる。
 //    CI（これらが無い）と同じ条件にそろえる。テストが自分で渡す値（子プロセスの env へ明示するもの）は、ここより後なので影響を受けない。
 //    tests/run.mjs の子プロセス worker も、最初にこのファイルを読むので同じ。
+import './source-read-guard.cjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

@@ -8,6 +8,7 @@
    当たったキーは tests/wait-text-baseline.json に区分（debt / aria / state / human / refusal）と理由があるときだけ通す。
    debt は既存の債務。置き換えたら基準から外す（増やす方向は失敗）。 */
 
+import './lib/source-read-guard.cjs';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

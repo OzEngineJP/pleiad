@@ -1,5 +1,6 @@
 // node tests/browser/sidebar-rail.mjs
 // PLEIAD_TEST_FRAME_SHOTS にディレクトリを指定すると、比較用の画像も保存する。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
