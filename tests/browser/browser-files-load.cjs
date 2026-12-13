@@ -332,9 +332,10 @@ async (page, { url, work: REPO }) => {
   await until(samePos({ x: 0, y: 4000 }), '追っている間に読み直しが重なっても、最初の位置（0, 4000）へ追いつく', 10000);
   await settle(500);
   // ホイール: 追っている間に上へ戻すと、そのあと高さが届いても目的地へは引き戻さない
-  await rewrite('page.html', lateBody('l2'));
-  await address(HTML);
-  await until(seen(/l2/), 'l2 の表示');
+  // 内容を変えると250ms後のファイル監視でも読み直され、送った入力ごと文書が入れ替わる。
+  // ここは準備済みの文書を読み直し、位置を追っている同じ文書へホイールを送る。
+  await Promise.all([live().waitForNavigation({ waitUntil: 'load' }), reloadBtn.click()]);
+  check((await pos(live())).maxY < 4500, 'ホイールの前提: 読み直した文書はまだ低く、目的地に届いていない');
   // 読み直した枠が入力を受ける位置で安定してから、本物のホイールを送る。
   const wheelFrame = live();
   await wheelFrame.evaluate(() => {
