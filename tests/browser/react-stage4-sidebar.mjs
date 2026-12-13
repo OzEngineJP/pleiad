@@ -89,6 +89,15 @@ try {
   await ordinaryRow.click();
   await ordinaryRow.and(viewport.locator('.sel')).waitFor();
   const ungrouped = viewport.locator('[data-side-key="group:"]');
+  await viewport.evaluate((list) => {
+    window.__sidebarDragTrace = [];
+    for (const type of ['dragstart', 'dragover', 'drop', 'dragend']) {
+      list.addEventListener(type, event => window.__sidebarDragTrace.push({
+        type, target: event.target.closest('[data-side-key]')?.dataset.sideKey ?? null,
+        row: list.querySelector('.sel')?.parentElement?.dataset.sideKey ?? null,
+      }), true);
+    }
+  });
   await ordinaryRow.dragTo(ungrouped.locator('.grp-head'));
   await ungrouped.locator(`[data-session="${ordinary}"]`).waitFor();
   await page.locator('#faceChannels').click();
@@ -116,6 +125,8 @@ try {
     return { id, active: active?.textContent, bottom: active?.getBoundingClientRect().bottom,
       selected: list.querySelector('.sel')?.dataset.key,
       first: list.querySelector('.row')?.dataset.session,
+      rowGroup: list.querySelector('.sel')?.parentElement?.dataset.sideKey,
+      dragTrace: window.__sidebarDragTrace,
       viewport: list.getBoundingClientRect().bottom, top: list.scrollTop, height: list.scrollHeight, client: list.clientHeight };
   }));
   throw error;
