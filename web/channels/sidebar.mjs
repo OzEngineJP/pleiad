@@ -254,7 +254,8 @@ export function createSidebar(host, getTabs) {
   let reloadTimer = 0, loading = null, disposed = false;
   function publishDirectory() {
     const answers = S.hosts.map(h => answersByHost.get(h.id)).filter(Boolean);
-    const merged = mergeHostScoped(answers.map(a => a.previous ?? a), { locale: navigator.language });
+    // Firefox のリモート画面では navigator.language が文字列 "undefined" になることがあるため、Intl の既定の言語で並べる。
+    const merged = mergeHostScoped(answers.map(a => a.previous ?? a));
     S.channels = merged.channels;
     const hostKey = ({ hostId }) => hostId === 'local' ? host.ownHostId?.() || hostId : hostId;
     S.direct = answers.filter(a => a.candidates?.length).sort((a, b) => hostKey(a).localeCompare(hostKey(b), 'en'))[0];
