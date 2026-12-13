@@ -18,12 +18,16 @@ export default async function (t) {
     const visible = () => [...document.querySelectorAll('.th-shell:not([hidden]) code')].map(node => node.textContent).join();
     pane.onEvent({ type: 'shell.start', sessionId: 's1', runId: 'r1', command: 'first' });
     t.ok('実行したスレッドにシェルの行が出る', visible() === 'first');
-    Object.assign(thread, { threadId: 'Q', sessions: { owl: 's2' } });
-    await pane.openThread('c1', 'Q');
-    t.ok('別のスレッドには前のシェルの行が出ない', visible() === '');
-    pane.onEvent({ type: 'shell.start', sessionId: 's2', runId: 'r2', command: 'second' });
+    pane.onEvent({ type: 'channelThread', channelId: 'c1', threadId: 'P', thread: { ...thread, sessions: { owl: 's2' } } });
+    t.ok('同じスレッドで bot の会話が替わっても前の行が残る', visible() === 'first');
+    thread.threadId = 'Q';
+    const opening = pane.openThread('c1', 'Q');
+    t.ok('別のスレッドを読み込んでいる間も前の行が出ない', visible() === '');
+    await opening;
+    t.ok('元の会話と同じ ID を持つ分岐先にも前の行が出ない', visible() === '');
+    pane.onEvent({ type: 'shell.start', sessionId: 's1', runId: 'r2', command: 'second' });
     t.ok('移動先ではそこで実行した行だけが出る', visible() === 'second');
-    Object.assign(thread, { threadId: 'P', sessions: { owl: 's1' } });
+    Object.assign(thread, { threadId: 'P', sessions: { owl: 's2' } });
     await pane.openThread('c1', 'P');
     t.ok('元のスレッドに戻ると元のシェルの行だけが出る', visible() === 'first');
   }, { thread, posts: ['P', 'Q'].map(id => ({ id, channelId: 'c1', author: { kind: 'human' }, text: id, at: 1 })),
