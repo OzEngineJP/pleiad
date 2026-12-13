@@ -218,10 +218,6 @@ export default async function (t) {
       && !shellAllowsCallCamera({ hostId: 'h', shell: 'mobile', call: '2' })
       && shellAllowsCallCamera({ hostId: 'h', shell: 'mobile', call: 2 }) && shellAllowsCallCamera({ hostId: 'h', shell: 'mobile', call: 3 })
       && shellAllowsCallCamera({ hostId: 'h', shell: 'desktop' }) && shellAllowsCallCamera(undefined));
-  const controller = read('web/ui/call/controller.mjs');
-  t.ok('カメラを入れる前に古いモバイルアプリを見分け、更新を案内して戻る（channel-call-engine で動きを見る）',
-    controller.includes('if (value && !shellAllowsCallCamera())')
-      && controller.includes("deps.notify?.(t('channels:call.notice.cameraUpdate'))"));
 
   // ---- 平文はループバックだけ・バックアップしない
   const network = xml(read(APP + '/res/xml/network_security_config.xml'));
