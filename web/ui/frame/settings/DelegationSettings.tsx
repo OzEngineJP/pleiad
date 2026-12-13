@@ -167,6 +167,8 @@ function RoutingLevels({ source, data, root, save, refresh, modelsRevision, leve
       workingDirectory={source.workingDirectory}
       portalContainer={root.current}
       modelsRevision={modelsRevision}
+      allowDefault
+      contextKind="delegation"
       levelReset={levelReset}
     />
     <div className="visually-hidden" role="status" aria-atomic="true">{status}</div>

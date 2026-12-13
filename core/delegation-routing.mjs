@@ -55,12 +55,12 @@ export const DEFAULTS = Object.freeze({
   kinds: DEFAULT_KINDS,
   avoidPercent: 80,
   paceLimit: 1.2,
-  // レベルごとの候補（レベルの id → backend:model・backend@account:model の並び）。クリエイティブの段にあった候補は最後のレベルの末尾へ
+  // レベルごとの候補（レベルの id → backend:model・backend@account:model の並び）。モデル名は持たず、エージェントの既定のモデルに任せる
   tiers: Object.freeze({
-    t1: Object.freeze(['antigravity:gemini-4-neon-high', 'claude:haiku']),
-    t2: Object.freeze(['antigravity:gemini-4-neon-high', 'codex:gpt-6.3-astra', 'antigravity:claude-opus-5-5-high', 'claude:sonnet']),
-    t3: Object.freeze(['codex:gpt-6.3-astra', 'claude:sonnet']),
-    t4: Object.freeze(['claude:opus', 'claude:fable', 'codex:gpt-6.3-astra']),
+    t1: Object.freeze(['antigravity:', 'claude:']),
+    t2: Object.freeze(['antigravity:', 'codex:', 'claude:']),
+    t3: Object.freeze(['codex:', 'claude:']),
+    t4: Object.freeze(['claude:', 'codex:']),
   }),
   // 作業の種類の id → [低, 中, 高] のレベルの id
   table: Object.freeze({
@@ -129,7 +129,7 @@ export const newLevelId = settings => { const taken = new Set(levelOrder(setting
 export function tierAccounts(settings, backend) {
   const out = new Set();
   for (const list of Object.values(settings?.tiers ?? {})) for (const c of list) {
-    const parsed = parseCandidate(c);
+    const parsed = parseCandidate(c, { allowDefault: true });
     if (parsed?.backend === backend && !parsed.endpoint) out.add(parsed.account ?? '');
   }
   return out;
@@ -139,7 +139,7 @@ export function tierAccounts(settings, backend) {
 export function tierEndpoints(settings, backend = null) {
   const out = new Set();
   for (const list of Object.values(settings?.tiers ?? {})) for (const c of list) {
-    const parsed = parseCandidate(c);
+    const parsed = parseCandidate(c, { allowDefault: true });
     if (parsed?.endpoint && (backend == null || parsed.backend === backend)) out.add(parsed.endpoint);
   }
   return out;
@@ -270,7 +270,7 @@ export function normalizeSettings(raw, { strict = false } = {}) {
     if (!isPlain(src.tiers)) fail('notObject', { key: 'tiers' });
     else for (const [level, list] of Object.entries(src.tiers)) {
       if (!levelIds.has(level)) { fail('unknownLevel', { level }); continue; }
-      if (!Array.isArray(list) || list.length > 20 || list.some(c => !parseCandidate(c)) || new Set(list).size !== list.length) { fail('badCandidates', { level }); continue; }
+      if (!Array.isArray(list) || list.length > 20 || list.some(c => !parseCandidate(c, { allowDefault: true })) || new Set(list).size !== list.length) { fail('badCandidates', { level }); continue; }
       out.tiers[level] = [...list];
     }
   }
@@ -291,7 +291,7 @@ export function normalizeSettings(raw, { strict = false } = {}) {
       const next = { ...(DEFAULTS.efforts[level] ?? {}) };
       for (const [key, value] of Object.entries(row)) {
         // 保存では形だけを見る。そのモデルが持つ強さかは、子を作るときに合わせる（モデルの一覧は場所・ログインで変わる）
-        if (key !== '*' && !parseCandidate(key)) { fail('badEffortKey', { level, key: key.slice(0, 80) }); continue; }
+        if (key !== '*' && !parseCandidate(key, { allowDefault: true })) { fail('badEffortKey', { level, key: key.slice(0, 80) }); continue; }
         if (value !== '' && !EFFORT_LEVELS.includes(value)) { fail('badEffort', { level, value: String(value).slice(0, 40) }); continue; }
         next[key] = value;
       }
@@ -306,7 +306,7 @@ export function normalizeSettings(raw, { strict = false } = {}) {
       if (!isPlain(row) || Object.keys(row).length > 40) { fail('badContexts', { level }); continue; }
       const next = {};
       for (const [key, value] of Object.entries(row)) {
-        if (!parseCandidate(key)) { fail('badEffortKey', { level, key: key.slice(0, 80) }); continue; }
+        if (!parseCandidate(key, { allowDefault: true })) { fail('badEffortKey', { level, key: key.slice(0, 80) }); continue; }
         if (!validContextLimit(value)) { fail('badContext', { level, value: String(value).slice(0, 40) }); continue; }
         next[key] = value;
       }
@@ -467,12 +467,13 @@ const WINDOW_MATCHERS = {
     return list.filter(w => !w.model || (family && claudeFamily(w.model) === family));
   },
   codex(model, list) {
-    const matches = name => Boolean(name) && (squash(model).includes(name) || name.includes(squash(model)));
+    const matches = name => Boolean(model && name) && (squash(model).includes(name) || name.includes(squash(model)));
     // 主の枠の limitId（core/usage.mjs の CODEX_PRIMARY_LIMIT_ID。Codex のプロトコルの値）
     const primary = w => !w.limitId || w.limitId === 'codex'; // backend-allow: Codex の主の枠の limitId の値で、エージェントの分岐ではない
     return list.filter(w => primary(w) || matches(squash(w.limitName || w.limitId)));
   },
   antigravity(model, list) {
+    if (!model) return list; // 既定の系統が分からない間は全グループを確認する
     const modelWords = new Set(words(model));
     const family = AGY_FAMILIES.find(f => modelWords.has(f));
     if (!family) return [];
@@ -495,6 +496,8 @@ const WINDOW_MATCHERS = {
  * 費用が分からない（読めなかった・一覧に印が無い）モデルは、使うものとして枠で見る。使わないモデルには、アカウントの枠も古さも当てない
  */
 const isFree = (entry, model) => entry?.freeModels?.[model ?? ''] === true;
+/** 候補が既定のモデル（model が null）なら、使用量の取り置きが一覧から覚えたそのアカウントの既定の id */
+const usageModel = (entry, parsed) => parsed.model ?? entry?.defaultModels?.[parsed.account ?? ''] ?? null;
 
 export function windowsFor(backend, model, windows = []) {
   const list = Array.isArray(windows) ? windows : [];
@@ -502,7 +505,6 @@ export function windowsFor(backend, model, windows = []) {
     const provider = String(model ?? '').split('/')[0];
     return list.filter(w => !w.provider || w.provider === provider);
   }
-  // モデルごとに枠を持つエージェントだけを絞る
   return Object.hasOwn(WINDOW_MATCHERS, backend) ? WINDOW_MATCHERS[backend](model, list) : list;
 }
 
@@ -580,16 +582,17 @@ export function sameIdentity(a, b) {
  *   { reason: 'retry_waiting' | 'recently_limited', until? }（until は戻る見込みの時刻 ms）を返せば、その枠は使えない
  */
 export function checkCandidate(candidate, { usage, settings, now, blocked = () => null, endpoints = [], limitsOnly = false }) {
-  const parsed = parseCandidate(candidate, { allowDefault: limitsOnly });
+  const parsed = parseCandidate(candidate, { allowDefault: true });
   const entry = parsed ? usage?.[parsed.backend] : null;
+  const modelForUsage = parsed ? usageModel(entry, parsed) : null;
   if (limitsOnly && parsed && !parsed.endpoint) {
     const account = parsed.account ?? (entry?.accountable || Array.isArray(entry?.accounts) ? '' : null);
     const row = Array.isArray(entry?.accounts) ? entry.accounts.find(a => a.account === account) : entry;
-    const held = blocked(parsed.backend, parsed.model, account);
+    const held = blocked(parsed.backend, modelForUsage, account);
     if (held) return { ok: false, ...held, account };
     const checkedAt = row && Object.hasOwn(row, 'checkedAt') ? row.checkedAt : entry?.checkedAt;
     const accountLabel = row?.label ?? null;
-    const windows = isFree(entry, parsed.model) ? [] : windowsFor(parsed.backend, parsed.model, row ? row.windows : entry?.windows);
+    const windows = isFree(entry, parsed.model) ? [] : windowsFor(parsed.backend, modelForUsage, row ? row.windows : entry?.windows);
     const limited = checkedAt != null && now - checkedAt <= STALE_MS && windows.find(w => usedNow(w, now) >= 100);
     if (limited) return { ok: false, reason: 'quota_high', window: brief(limited, usedNow(limited, now)), account, accountLabel, checkedAt };
     if (entry?.available === false || (parsed.account && Array.isArray(entry?.accounts) && !row) || row?.runnable === false)
@@ -609,15 +612,15 @@ export function checkCandidate(candidate, { usage, settings, now, blocked = () =
     const row = entry.accounts.find(a => a.account === (parsed.account ?? ''));
     if (!row) return { ok: false, reason: 'unavailable', detail: 'no_account', account: parsed.account ?? '', accountLabel: null, checkedAt };
     const labelled = { account: row.account, accountLabel: row.label ?? null };
-    return { ...labelled, ...assessRow(parsed.backend, parsed.model, row, { checkedAt, policy, settings, now, blocked, free: isFree(entry, parsed.model) }) };
+    return { ...labelled, ...assessRow(parsed.backend, modelForUsage, row, { checkedAt, policy, settings, now, blocked, free: isFree(entry, parsed.model) }) };
   }
   // 登録が無い（または持てない）エージェントに、アカウントを書いた候補
   if (parsed.account) return { ok: false, reason: 'unavailable', detail: 'no_account', account: parsed.account, accountLabel: null, checkedAt };
   const staleReason = checkedAt == null ? 'usage_unknown' : now - checkedAt > STALE_MS ? 'usage_stale' : null;
-  const held = blocked(parsed.backend, parsed.model, entry.accountable ? '' : null);
+  const held = blocked(parsed.backend, modelForUsage, entry.accountable ? '' : null);
   if (held) return { ok: false, reason: held.reason, ...(held.until ? { until: held.until } : {}), account: entry.accountable ? '' : null, checkedAt };
   const free = isFree(entry, parsed.model);
-  const windows = free ? [] : windowsFor(parsed.backend, parsed.model, entry.windows);
+  const windows = free ? [] : windowsFor(parsed.backend, modelForUsage, entry.windows);
   const check = free ? { ok: true } : selectable(staleReason ? { ok: false, reason: staleReason } : judgeWindows(windows, policy));
   // アカウントを持てるエージェントは、登録が無ければログイン中のアカウント（''）。持てないエージェントは null
   return { ...check, account: entry.accountable ? '' : null, checkedAt, ...(free ? { free: true } : {}),
@@ -680,7 +683,8 @@ export function pickAccount({ backend, model = null, accounts, usage, settings, 
   const policy = { now, avoidPercent: settings.avoidPercent, paceLimit: settings.paceLimit };
   const rows = list.map((account, i) => {
     const row = entry.accounts.find(a => a.account === account);
-    return { account, i, check: row ? assessRow(backend, model ?? '', row, { checkedAt: entry.checkedAt ?? null, policy, settings, now, blocked, free: isFree(entry, model) }) : { ok: false } };
+    const rowModel = model ?? entry.defaultModels?.[account] ?? null;
+    return { account, i, check: row ? assessRow(backend, rowModel, row, { checkedAt: entry.checkedAt ?? null, policy, settings, now, blocked, free: isFree(entry, model) }) : { ok: false } };
   }).filter(r => r.check.ok);
   rows.sort((a, b) => Number(Boolean(a.check.deferred)) - Number(Boolean(b.check.deferred)) || pressure(a.check, b.check, now) || a.i - b.i);
   return rows[0]?.account ?? list[0];
@@ -738,7 +742,7 @@ export function effortTierFor({ settings, candidate, preferred = null }) {
  * 判定はしていないので judge などは null。check は checkCandidate の結果（使える候補だけを渡す）
  */
 export function manualRouting({ kind, candidate, check, of, from, effortTier = null }) {
-  const { backend, model } = parseCandidate(candidate);
+  const { backend, model } = parseCandidate(candidate, { allowDefault: true });
   return { mode: 'manual', kind, judge: null, signals: null, probabilities: null, difficulty: null, tier: null,
     target: { backend, model, account: check.account ?? null, ...(check.accountLabel ? { accountLabel: check.accountLabel } : {}), ...endpointFields(check) }, skipped: [],
     usageAt: check.checkedAt == null ? null : new Date(check.checkedAt).toISOString(), fallback: null,
@@ -795,7 +799,7 @@ export function routeFromLevel({ kind = null, judged = {}, difficulty = null, di
   const inspect = (tier, chooseSoft) => {
     const localSoft = [];
     for (const candidate of settings.tiers[tier] ?? []) {
-      const parsed = parseCandidate(candidate, { allowDefault: limitsOnly });
+      const parsed = parseCandidate(candidate, { allowDefault: true });
       const assessed = checkCandidate(candidate, { usage, settings, now, blocked, endpoints, limitsOnly });
       const check = Object.hasOwn(rejected, candidate) ? { ok: false, reason: rejected[candidate], checkedAt: assessed.checkedAt,
         account: assessed.account, accountLabel: assessed.accountLabel ?? null, ...endpointFields(assessed) } : assessed;
@@ -820,7 +824,7 @@ export function routeFromLevel({ kind = null, judged = {}, difficulty = null, di
     const { tier, candidate, check } = rows[0];
     const at = skipped.findIndex(s => s.tier === tier && s.candidate === candidate);
     if (at >= 0) skipped.splice(at, 1);
-    const { backend, model } = parseCandidate(candidate);
+    const { backend, model } = parseCandidate(candidate, { allowDefault: true });
     return { tier, backend, model, ...check };
   };
   for (const tier of order.slice(index)) {
@@ -836,7 +840,7 @@ export function routeFromLevel({ kind = null, judged = {}, difficulty = null, di
 }
 
 const modelKnownInUsage = (entry, parsed) => {
-  if (!entry || !parsed) return true;
+  if (!entry || !parsed || parsed.model == null) return true;
   const acctMap = entry.accountModels?.[parsed.account ?? ''];
   if (acctMap) return acctMap[parsed.model] === true;
   return entry.models?.[parsed.model] === true;
@@ -851,7 +855,7 @@ export function candidateStates({ settings, usage, now = Date.now(), blocked, en
   const order = levelOrder(settings);
   const ids = [...new Set(order.flatMap(level => settings.tiers[level] ?? []))];
   return ids.map(candidate => {
-    const parsed = parseCandidate(candidate, { allowDefault: limitsOnly });
+    const parsed = parseCandidate(candidate, { allowDefault: true });
     const check = checkCandidate(candidate, { usage, settings, now, blocked, endpoints, limitsOnly });
     // 互換の接続先の候補: 使用量は読めない（windows は空）。画面は「使用量は読めない」と出す
     if (parsed?.endpoint) {
@@ -874,7 +878,7 @@ export function candidateStates({ settings, usage, now = Date.now(), blocked, en
       ...(check.window ? { window: check.window } : {}),
       ...(parsed && isFree(entry, parsed.model) ? { free: true } : {}),
       checkedAt: at ? new Date(at).toISOString() : null,
-      windows: parsed && !isFree(entry, parsed.model) && (!scoped || row) ? windowsFor(parsed.backend, parsed.model, row ? row.windows : entry?.windows).map(w => brief(w, usedNow(w, now))) : [] };
+      windows: parsed && !isFree(entry, parsed.model) && (!scoped || row) ? windowsFor(parsed.backend, usageModel(entry, parsed), row ? row.windows : entry?.windows).map(w => brief(w, usedNow(w, now))) : [] };
   });
 }
 
@@ -897,7 +901,7 @@ export function formatSkippedCandidates(skipped) {
 export function settingsWarnings({ settings, usage }) {
   const out = [];
   for (const candidate of [...new Set(Object.values(settings.tiers ?? {}).flat())]) {
-    const parsed = parseCandidate(candidate);
+    const parsed = parseCandidate(candidate, { allowDefault: true });
     const entry = usage?.[parsed.backend];
     // 互換の接続先の候補は、エージェントが使えるかだけ（接続先の状態は候補の行に出す。モデルは接続先が決める）
     if (parsed.endpoint) { if (!entry?.available) out.push({ candidate, reason: 'unavailable' }); continue; }

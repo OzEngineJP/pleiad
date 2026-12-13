@@ -190,7 +190,7 @@ procway-code への対応をやめる代わりに、Claude Code と Codex それ
 
 ## タイトル生成（2026-09-15）
 
-明示操作のタイトル候補生成は、会話のモデル・エフォートを引き継がず、生成側の軽量モデルを使う。Claude は `haiku`、Codex は `gpt-5.6-luna` / `low`。Codex は `model/list` から選び、`gpt-5.6-luna` が無ければ名前に luna / mini / nano / spark を含むもの（この順）、それも無ければ model を渡さず codex の既定（config.toml / isDefault。会話のモデルではない）に任せる。`low` は選んだモデルが対応する（または段が分からない）ときだけ渡す。一覧に無いモデルを名指しして生成ごと落ちるのを避けるため。生成は内部呼び出し（下「内部呼び出し」、`kind: 'title'`）で行い、Pleiad の会話にも接続先の会話履歴にも残さない。分離して呼べないエージェント（能力の印 `internalCall` が `impossible`）では生成せず `UNSUPPORTED` で断る（通常会話への切り替えはしない）。モデル選定: https://learn.chatgpt.com/docs/models 。
+明示操作のタイトル候補生成は会話のモデル・エフォートを引き継がない。Claude は haiku、Codex はモデル名を渡さず Codex の既定を使う。Codex は既定のモデルが low に対応するか、段が分からないときに low を渡す。生成は内部呼び出し（下「内部呼び出し」、`kind: 'title'`）で行い、Pleiad の会話にも接続先の会話履歴にも残さない。分離して呼べないエージェント（能力の印 `internalCall` が `impossible`）では生成せず `UNSUPPORTED` で断る（通常会話への切り替えはしない）。
 
 
 ## 使用量（2026-09-14）

@@ -140,8 +140,11 @@ export default async function (t) {
     const unknownModel = await eps.check(input);
     t.ok('知らないモデルのエラーでも URL とキーが通れば成功にする', unknownModel.ok && unknownModel.lines.some(l => l.includes('URL とキーは通っています')));
     api.set({ knownModels: [], models: null });
-    const noModels = await eps.check(input);
-    t.ok('モデルの一覧が取れなくても失敗にしない', noModels.ok && noModels.models.length === 0 && noModels.lines.some(l => l.includes('取れませんでした')));
+    const withoutProbe = { ...input, roles: { ...input.roles, main: '' } };
+    const probeRequests = api.requests.filter(r => r.method === 'POST' && r.path === '/v1/messages').length;
+    const noModels = await rejects(() => eps.check(withoutProbe));
+    t.ok('モデルの一覧が取れずモデルも決まっていなければ、その旨の失敗にする', noModels?.code === 'models' && noModels.message.includes('モデルの一覧'));
+    t.ok('モデルが決まっていなければ仮の名前で確認のリクエストを送らない', api.requests.filter(r => r.method === 'POST' && r.path === '/v1/messages').length === probeRequests);
     api.set({ models: ['fake-large', 'vendor/fake-small'], redirect: true });
     const redirected = await rejects(() => eps.check(input));
     t.ok('リダイレクトは追わない（キーを別の宛先へ送らない）', redirected?.code === 'redirect');
@@ -181,10 +184,10 @@ export default async function (t) {
     t.ok('Codex はモデルが無ければ一覧の先頭で確かめる', subqPost?.body?.model === 'subq-savant-1.4'
       && subqCalls[0]?.method === 'GET' && subq.models.includes('subq-savant-latest'));
     const fbCalls = [];
-    const fb = await checkEndpoint({ agent: 'codex', preset: 'custom', baseUrl: 'https://subq.example/v1', authMode: 'bearer', key: KEY },
-      { fetchImpl: fakeCompatFetch(fbCalls, { models: null }) });
-    t.ok('仮の名前への 403 model_not_allowed はキー違いにしない', fb.models.length === 0
-      && fb.lines.some(l => l.includes('gpt-probe') && l.includes('受け付けられませんでした')));
+    const fb = await rejects(() => checkEndpoint({ agent: 'codex', preset: 'custom', baseUrl: 'https://subq.example/v1', authMode: 'bearer', key: KEY },
+      { fetchImpl: fakeCompatFetch(fbCalls, { models: null }) }));
+    t.ok('一覧が取れなければ仮の名前では試さず、モデルの一覧が取れない失敗にする', fb?.code === 'models'
+      && !fbCalls.some(r => r.method === 'POST' && r.path === '/v1/responses'));
     const e401 = await rejects(() => checkEndpoint({ agent: 'codex', preset: 'custom', baseUrl: 'https://subq.example/v1', authMode: 'bearer', key: KEY },
       { fetchImpl: fakeCompatFetch([], { postStatus: 401, postBody: () => ({ error: { message: 'invalid api key' } }) }) }));
     t.ok('素の 401 は今までどおりキー違い', e401?.code === 'auth');

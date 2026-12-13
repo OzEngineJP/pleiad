@@ -148,25 +148,16 @@ export default async function (t) {
       ids(models) === "new" && ids(again) === "new", `${ids(models)} / ${ids(again)}`);
 
     // ---- タイトル生成のモデル（純関数）
-    const m = (entries) => Object.fromEntries([["", { label: "既定に従う" }], ...entries]);
+    const m = (entries, def = {}) => Object.fromEntries([["", { label: "既定に従う", ...def }], ...entries]);
     const low = { efforts: ["low", "medium"] };
-    t.ok("gpt-5.6-luna があればそれを low で",
-      JSON.stringify(titleModel(m([["gpt-6", low], ["gpt-5.4-mini", low], ["gpt-5.6-luna", low]])))
-        === JSON.stringify({ model: "gpt-5.6-luna", effort: "low" }));
-    t.ok("Luna の別の版は mini より先",
-      titleModel(m([["gpt-5.4-mini", low], ["gpt-5.7-luna", low]])).model === "gpt-5.7-luna");
-    t.ok("Luna が無ければ mini / nano / spark の順",
-      titleModel(m([["gpt-5.3-codex-spark", low], ["gpt-5-nano", low], ["gpt-5.4-mini", low]])).model === "gpt-5.4-mini"
-        && titleModel(m([["gpt-5.3-codex-spark", low], ["gpt-5-nano", low]])).model === "gpt-5-nano");
-    t.ok("表示名でも探す", titleModel(m([["x-small", { label: "GPT-5 Mini", ...low }]])).model === "x-small");
-    t.ok("語の一部（minimal / gemini）では当てない",
-      !titleModel(m([["gpt-minimal", low], ["gemini-pro", low]])).model);
-    t.ok("軽いモデルが無ければ model を渡さず codex の既定に任せる（段が分からなければ low）",
-      JSON.stringify(titleModel(m([["gpt-6", low]]))) === JSON.stringify({ effort: "low" }));
-    t.ok("選んだモデルが low を持たなければ effort を渡さない",
-      JSON.stringify(titleModel(m([["gpt-5.4-mini", { efforts: ["medium", "high"] }]]))) === JSON.stringify({ model: "gpt-5.4-mini" })
-        && JSON.stringify(titleModel({ "": { efforts: ["high"] } })) === "{}");
-    t.ok("一覧が空・無しでも落ちない", JSON.stringify(titleModel(null)) === JSON.stringify({ effort: "low" }));
+    t.ok("軽いモデル名があっても model は渡さず、codex の既定を low で使う",
+      JSON.stringify(titleModel(m([["gpt-6", low], ["gpt-5.4-mini", low], ["gpt-5.6-luna", low]], low)))
+        === JSON.stringify({ effort: "low" }));
+    t.ok("既定のモデルが low を持たなければ effort を渡さない",
+      JSON.stringify(titleModel(m([["gpt-6", { efforts: ["medium", "high"] }]], { efforts: ["medium", "high"] }))) === "{}");
+    t.ok("段が分からなければ low、一覧が空・無しでも落ちない",
+      JSON.stringify(titleModel(m([["gpt-6", low]]))) === JSON.stringify({ effort: "low" })
+        && JSON.stringify(titleModel(null)) === JSON.stringify({ effort: "low" }));
 
     // suggestTitle が一覧から選んだものを runTurn に渡す（一覧に無いモデルを名指ししない）
     forgetModels();
