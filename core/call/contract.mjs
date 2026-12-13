@@ -1,4 +1,4 @@
-// 通話 v3 の境界。形だけを検査する。本人・所属・現在の席は必ずホストが照合する。
+// 通話の境界。形だけを検査する。本人・所属・現在の席は必ずホストが照合する。
 import { z } from 'zod';
 import { checkCandidate, checkSdp } from './signal.mjs';
 
@@ -16,7 +16,7 @@ const uid = id.nullable(); // ローカル所有者
 const n = z.int().nonnegative();
 const positive = z.int().positive();
 const bool = z.boolean();
-export const CALL_VERSION = 3;
+export const CALL_VERSION = 4;
 const version = lit(CALL_VERSION);
 const face = { name: z.string(), avatarVersion: positive.nullable() };
 const person = obj({ uid, ...face });

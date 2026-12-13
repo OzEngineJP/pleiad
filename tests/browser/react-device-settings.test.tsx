@@ -83,7 +83,12 @@ test('device settings read on entry and preserve resident, appearance, computer 
   expect(screen.getByRole('link', { name: 'voice.settings.models.restrictions' }).getAttribute('href')).toContain('LICENSE#L174');
   const reply = await screen.findByRole('group', { name: 'apiKeys.call.title' });
   expect(within(reply).getByRole('radio', { name: /OpenRouter/ })).toBeDefined();
-  expect(screen.getByText('apiKeys.call.missing')).toBeDefined();
+  const notice = reply.previousElementSibling!;
+  expect(notice.textContent).toContain('⚠');
+  expect(notice.textContent).toContain('apiKeys.call.missing');
+  expect(notice.querySelector('a')?.textContent).toContain('channels:call.v2.bot.choose');
+  fireEvent.click(notice.querySelector('a')!);
+  expect(document.activeElement).toBe(reply);
   fireEvent.change(language, { target: { value: 'en' } });
   expect(request).toHaveBeenCalledWith('invoke', { op: 'settings.set', args: { key: 'voice', value: { language: 'en' } } }, undefined);
   route();

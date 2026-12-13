@@ -26,14 +26,40 @@ async function waitFor(fn, ms = 8000) { const end = Date.now() + ms; while (Date
 function fakeWs() {
   const ws = new EventEmitter();
   Object.assign(ws, { OPEN: 1, CLOSING: 2, readyState: 1, json: [], audio: [], closedWith: null });
-  ws.send = (data, opts) => { if (opts?.binary) ws.audio.push(Buffer.from(data)); else {
+  // 音を受け取った席だけが再生する。合成と仮の音源の両方が終わるまで通知しない。
+  const playing = new Map();
+  function finish(id) {
+    const part = playing.get(id);
+    if (part?.ended && part.complete && !ws.hold) {
+      playing.delete(id);
+      ws.msg({ t: 'segend', id });
+    }
+  }
+  ws.send = (data, opts) => {
+    if (opts?.binary) {
+      ws.audio.push(Buffer.from(data));
+      const id = data.readUInt32LE(1);
+      if (!playing.has(id)) {
+        playing.set(id, {});
+        queueMicrotask(() => ws.msg({ t: 'segstart', id }));
+      }
+      const part = playing.get(id);
+      part.last = data;
+      setImmediate(() => {
+        if (part.last !== data) return;
+        part.ended = true;
+        finish(id);
+      });
+      return;
+    }
     const msg = JSON.parse(data);
     ws.json.push(msg);
-    if (msg.t === 'seg.end' && !msg.partial && !ws.hold) queueMicrotask(() => {
-      ws.msg({ t: 'segstart', id: msg.id });
-      ws.msg({ t: 'segend', id: msg.id });
-    });
-  } };
+    if (msg.t === 'cancel') playing.clear();
+    if (msg.t === 'seg.end' && !msg.partial && playing.has(msg.id)) {
+      playing.get(msg.id).complete = true;
+      queueMicrotask(() => finish(msg.id));
+    }
+  };
   ws.close = (code) => { if (ws.readyState !== 1) return; ws.readyState = 3; ws.closedWith = code; ws.emit('close', code); };
   ws.hello = (target) => ws.emit('message', Buffer.from(JSON.stringify({ t: 'hello', target })), false);
   ws.msg = (o) => ws.emit('message', Buffer.from(JSON.stringify(o)), false);
@@ -63,7 +89,7 @@ async function testTranscript(t) {
   const join = actor => rooms.run('call.join', actor, fixtures.requests['call.join']);
   const { callId, room } = await join(owner);
   await join(other);
-  const target = { kind: 'call', version: 3, callId, room, peer: owner.connId };
+  const target = { kind: 'call', version: 4, callId, room, peer: owner.connId };
   const results = [];
   const clients = { stt: { transcribe: () => results.shift() } };
   const voice = createCallVoice({
@@ -134,7 +160,7 @@ async function testTranscript(t) {
   const delayed = Promise.withResolvers();
   results.push(delayed.promise);
   b.frames(true, 8);
-  const ref = { version: 3, callId, room, channelId: room.channelId };
+  const ref = { version: 4, callId, room, channelId: room.channelId };
   await rooms.run('call.leave', owner, ref);
   await rooms.run('call.leave', other, ref);
   const ending = transcript.flush(callId);
@@ -176,7 +202,12 @@ async function testTranscript(t) {
   t.ok('2秒を超えた認識結果は破棄', gaps.at(-1) === timed.callId && calls('appendFinal').length === 4);
   const last = await join(owner);
   const expired = await connect(owner, { ...target, callId: last.callId });
+  const spoken = { id: 'b'.repeat(64), at: 1, rev: 1, phase: 'partial', text: 'Heard.',
+    speaker: { kind: 'bot', name: 'Owl', id: 'owl', avatarVersion: null } };
+  transcript.botPartial({ callId: last.callId, row: spoken });
   await clock.advance(SEAT_MS);
+  const finalize = id => transcript.botFinal({ callId: last.callId, row: { ...spoken, id, rev: 2, phase: 'final' } });
+  t.ok('最後の退出後も既存の途中行だけ確定できる', finalize(spoken.id) && !finalize('c'.repeat(64)));
   await transcript.flush(last.callId);
   t.ok('席切れで入力を閉じる。投稿は0件', expired.readyState === 3 && !sockets.size && !posts.length);
   rooms.close();
@@ -257,12 +288,12 @@ async function testCallBots(t, dir) {
   const join = fixtures.requests['call.join'];
   const { room, callId } = await rooms.run('call.join', actor, join);
   await rooms.run('call.join', other, join);
-  const ref = { version: 3, channelId: room.channelId, room, callId };
+  const ref = { version: 4, channelId: room.channelId, room, callId };
   await turns.start(actor, ref);
   const connect = person => {
     const ws = fakeWs();
     voice.connect(ws, person);
-    ws.hello({ version: 3, kind: 'call', room, callId, peer: person.connId });
+    ws.hello({ version: 4, kind: 'call', room, callId, peer: person.connId });
     return ws;
   };
   const sockets = [actor, other].map(connect);
@@ -354,7 +385,7 @@ async function testCallBots(t, dir) {
   fail = true;
   await human('failed');
   await human('failed');
-  t.ok('解除や合成失敗で読んでいない文は残さない', replies().length === 2 && turns.live(callId).bots[0].reason === 'tts');
+  t.ok('合成に失敗した返事も文字で残す', replies().length === 3 && replies().at(-1).text === 'First sentence. Second sentence.');
   fail = false;
   members.push('fox');
   t.ok('最後に投稿した参加可能な bot が先頭', (await turns.run('call.bot.list', actor, ref)).bots[0].botId === 'fox');
@@ -376,7 +407,7 @@ async function testCallBots(t, dir) {
     && turns.live(callId).bots[0].status === 'listening');
   result = { text: '[[no-reply]]' };
   await human('silent');
-  t.ok('沈黙の印は読み上げず記録しない', prompts.at(-1).prompt.includes(result.text) && replies().length === 3);
+  t.ok('沈黙の印は読み上げず記録しない', prompts.at(-1).prompt.includes(result.text) && replies().length === 4);
   result = { text: 'One. Two.' };
   sockets[1].msg({ t: 'spk', on: false });
   sockets[1].hold = true;
@@ -447,6 +478,23 @@ async function testCallBots(t, dir) {
     && requests[1].includes('最初の言葉') && requests[1].includes('その続き') && !requests[1].includes('まだ途中')
     && replies().length === prior + 1 && replies().at(-1).text === '続きですね。');
   route = undefined;
+  sockets[1].msg({ t: 'spk', on: true });
+  result = { text: 'Muted.' };
+  await human('all-muted');
+  t.ok('全員消音でも合成済みの文を残す', replies().at(-1).text === result.text);
+  sockets[1].msg({ t: 'spk', on: false });
+  for (const status of [401, 402, 403, 500, 0, 200]) {
+    route = { endpoint: { kind: 'openrouter', authorization: async () => '', baseUrl: 'https://example.invalid' },
+      fetchImpl: async () => {
+        if (!status) throw new Error();
+        return new Response('data: {"error":{}}\\n\\n', { status });
+      } };
+    result = { text: 'Retry ' + status + '.' };
+    await human('retry-' + status);
+    t.ok('最初の文字より前の失敗を代行 ' + status, replies().at(-1).text === result.text &&
+      turns.live(callId).bots[0].fallback?.reason === ([401, 402, 403].includes(status) ? 'key' : undefined));
+  }
+  route = undefined;
   const previous = replies().length;
   await usage.add({ callSeconds: DAILY_LIMIT_MINUTES * 60 });
   result = { text: 'Text only.' };
@@ -510,6 +558,19 @@ async function testCallBots(t, dir) {
   t.ok('閉じかけの接続に送れなかった上限通知は復帰後の最初の返事で一度だけ届く',
     dailyNotices(reconnected) === 0 && firstNotice === 1 && dailyNotices(reopened) === 1
     && dailyNotices() === 3 && replies().length === previous + 11);
+  await turns.run('call.bot.add', other, { ...ref, requestId: '15', botId: 'fox' });
+  result = { text: '[[no-reply]]' };
+  answer = Promise.withResolvers();
+  const owlFirst = human('owl-first');
+  await clock.flush();
+  sockets[1].msg({ t: 'speech' });
+  const second = human('fox-next', { text: 'Fox?' });
+  sockets[1].msg({ t: 'speech' });
+  const follow = human('without-name', { text: 'more' });
+  answer.resolve();
+  await Promise.all([owlFirst, second, follow]);
+  t.ok('名指しを変えた後は最後の bot だけが続きを聞く',
+    prompts.filter(p => p.prompt.endsWith('more')).map(p => p.botId).join() === 'fox');
   const promptCount = prompts.length;
   rooms.close();
   await human('ended');
@@ -542,9 +603,10 @@ async function testCallBots(t, dir) {
 }
 
 export default async function (t) {
+  let credit;
   const routes = createCallRoutes({
-    apiKeys: { useEndpoint: async (use, tenantId) => use === 'call:reply' && { kind: 'plus', tenantId } },
-    plusKeyInfo: async () => ({}), changed() {},
+    apiKeys: { useEndpoint: async (use, tenantId) => use === 'call:reply' && { kind: 'plus', tenantId, noteCredit(date) { credit = date; } } },
+    plusKeyInfo: async () => ({ limitReached: !!credit, resetAt: credit }), changed() {},
   });
   const org = await routes.route('team');
   const reset = new Date(Date.now() + 60_000).toISOString();
@@ -553,6 +615,10 @@ export default async function (t) {
     (await routes.route('team')).fallback?.resetAt === reset && routes.settings('team')?.resetAt === reset
     && !(await routes.route(null)).fallback && !(await routes.route('other')).fallback);
   const personal = await routes.route(null);
+  personal.noteLimit(reset);
+  t.ok('個人の上限はキー管理の判定を共有する', credit === reset && (await routes.route(null)).fallback?.resetAt === reset);
+  credit = null;
+  t.ok('個人の枠が増えれば月の途中でも復帰', !(await routes.route(null)).fallback && !routes.settings(null));
   personal.modelAvailable(false);
   const retry = await routes.route(null);
   t.ok('モデルが停止中でも次の発言で再試行する', !retry.fallback && retry.displayFallback?.reason === 'key'

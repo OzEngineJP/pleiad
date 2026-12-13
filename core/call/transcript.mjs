@@ -186,7 +186,9 @@ export function createCallTranscript({
     },
     botFinal({ callId, row }) {
       const c = calls.get(callId);
-      if (!c?.peers.length || c.ending || c.rows.get(row.id)?.phase === 'final') return false;
+      if (!c || c.ending) return false;
+      const previous = c.rows.get(row.id);
+      if (previous?.phase === 'final' || (!c.peers.length && previous?.speaker.kind !== 'bot')) return false;
       if (row.speaker.kind !== 'bot' || row.phase !== 'final' || !row.text.trim()) return false;
       publish(c, Row.parse(row));
       return true;

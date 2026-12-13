@@ -26,7 +26,7 @@ export const TASK_LIMIT = 8000;
 const MAX_BODY = 256 * 1024;
 
 class JudgeError extends Error {
-  constructor(code, { resetAt } = {}) { super(code); this.code = code; if (resetAt) this.resetAt = resetAt; }
+  constructor(code, { resetAt, status } = {}) { super(code); this.code = code; if (status) this.status = status; if (resetAt) this.resetAt = resetAt; }
 }
 
 /** キーの形。空・空白や制御文字を含む・長すぎるものは断る（中身は確かめない。外へ送るのは委譲のときだけ） */
@@ -64,16 +64,16 @@ export async function postOpenRouter(endpoint, url, body, fetchImpl, timeoutMs, 
   catch (e) { throw new JudgeError(e?.name === 'TimeoutError' || e?.name === 'AbortError' ? 'timeout' : 'network'); }
   if (plus && res.status === 401) {
     const err = await plusError(res);
-    if (err.code !== 'unauthenticated' && err.code !== 'ticket_expired') throw new JudgeError(err.code ?? 'unauthenticated', { resetAt: err.resetAt });
+    if (err.code !== 'unauthenticated' && err.code !== 'ticket_expired') throw new JudgeError(err.code ?? 'unauthenticated', { resetAt: err.resetAt, status: res.status });
     try { authorization = await endpoint.authorization({ force: true, model: body.model, signal }); }
     catch { throw new JudgeError('unauthenticated'); }
     try { res = await send(authorization); }
     catch (e) { throw new JudgeError(e?.name === 'TimeoutError' || e?.name === 'AbortError' ? 'timeout' : 'network'); }
   }
   if (!res.ok) {
-    if (plus) { const err = await plusError(res); throw new JudgeError(err.code ?? `http_${res.status}`, { resetAt: err.resetAt }); }
+    if (plus) { const err = await plusError(res); throw new JudgeError(err.code ?? `http_${res.status}`, { resetAt: err.resetAt, status: res.status }); }
     await res.body?.cancel?.().catch(() => {});
-    throw new JudgeError(`http_${res.status}`);
+    throw new JudgeError(`http_${res.status}`, { status: res.status });
   }
   if (body.stream) return res;
   let text;

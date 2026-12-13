@@ -232,6 +232,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
         if (content && !signal.aborted) reply = { id, speaker, at: Math.max(0, now() - c.startedAt), text: content, rev: 0 };
       }
     } finally {
+      await stream?.return();
       signal.removeEventListener('abort', finish);
       finish();
     }
@@ -269,13 +270,15 @@ You have no tools. Never assert unverified facts about code or data. When verifi
           route.modelAvailable?.(true);
           member.view.fallback = undefined;
         } catch (error) {
-          if (signal.aborted || route.endpoint.kind !== 'plus' || !['credit_exhausted', 'unauthenticated', 'not_plus', 'model_unavailable', 'no_key'].includes(error.code)) throw error;
+          if (signal.aborted) return;
           const limit = error.code === 'credit_exhausted';
+          const key = [401, 402, 403].includes(error.status) ||
+            ['unauthenticated', 'not_plus', 'model_unavailable', 'no_key'].includes(error.code);
           if (limit) route.noteLimit(error.resetAt);
           if (error.code === 'model_unavailable') route.modelAvailable(false);
-          member.view.fallback = { reason: limit ? 'limit' : 'key', resetAt: error.resetAt ?? null };
+          member.view.fallback = limit || key ? { reason: limit ? 'limit' : 'key', resetAt: error.resetAt ?? null } : undefined;
           announce(callId);
-          if (error.code !== 'model_unavailable') void route.endpoint.refreshAccount();
+          if ((limit || key) && error.code !== 'model_unavailable') void route.endpoint.refreshAccount?.();
         }
       }
       if (!stream) {
@@ -345,6 +348,7 @@ You have no tools. Never assert unverified facts about code or data. When verifi
       member.latest = null;
       remember(member, row);
       if (matched && !matched.has(member.view.name) && (matched.size || !continued)) {
+        member.addressed = false;
         member.view.status = 'listening';
         announce(callId);
         continue;

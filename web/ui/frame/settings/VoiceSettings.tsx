@@ -23,6 +23,7 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
   const keyPage = useDeviceSettingsPage(source.keys, () => source.keys.listKeys().catch(() => null), source.unavailable === undefined);
   const keys = keyPage.value;
   const reply = useRef<HTMLDivElement>(null);
+  const [replyFocused, setReplyFocused] = useState(false);
   const showReply = !!keys && !!value?.status;
   useEffect(() => {
     if (!focusReply || !showReply) return;
@@ -116,13 +117,20 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
           href="https://huggingface.co/Supertone/supertonic-3/blob/3cadd1ee6394adea1bd021217a0e650ede09a323/LICENSE#L174">{t('voice.settings.models.restrictions')}</a></p>
       </div></section>
       {keys && <>
-        <div tabIndex={-1} ref={reply} aria-label={t('apiKeys.call.title')} role="group"
-          style={focusReply ? { outline: '2px solid var(--line-blue)', outlineOffset: '4px', borderRadius: 'var(--r-m)' } : undefined}>
+        {unavailable && <p className="mp-note" role="status">
+          <span aria-hidden="true">⚠ </span>{limit
+            ? t('apiKeys.call.limit', { date: resetAt ? new Date(resetAt).toLocaleDateString() : t('apiKeys.call.nextMonth') })
+            : t('apiKeys.call.missing')}{' '}
+          <a className="md-link" href="#call-reply-key" onClick={event => {
+            event.preventDefault();
+            reply.current?.focus();
+          }}>{t('channels:call.v2.bot.choose')}</a>
+        </p>}
+        <div id="call-reply-key" tabIndex={-1} ref={reply} aria-label={t('apiKeys.call.title')} role="group"
+          onFocus={() => setReplyFocused(true)} onBlur={() => setReplyFocused(false)}
+          style={focusReply || replyFocused ? { outline: '2px solid var(--line-blue)', outlineOffset: '4px', borderRadius: 'var(--r-m)' } : undefined}>
           <OpenRouterSettings call source={source.keys} keys={keys} refresh={keyPage.refresh} t={t} />
         </div>
-        {unavailable && <p className="rm-err" role="status">{limit
-          ? t('apiKeys.call.limit', { date: resetAt ? new Date(resetAt).toLocaleDateString() : t('apiKeys.call.nextMonth') })
-          : t('apiKeys.call.missing')}</p>}
       </>}
       {/* 終わったチャンネルの通話を「この PC › 通話の記録」のページに残すか（web/call/pages.mjs・core/call/pages.mjs） */}
       <section className="nf-section"><div className="nf-card">

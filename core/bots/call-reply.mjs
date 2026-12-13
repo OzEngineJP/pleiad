@@ -28,8 +28,7 @@ export function createCallRoutes({ apiKeys, plusKeyInfo, changed }) {
   }
   function limit(key, info) {
     if (!key && info?.limitReached && !(Date.parse(info.resetAt) <= Date.now())) {
-      if (!limits.has(key)) noteLimit(key, info.resetAt);
-      return { reason: 'limit', resetAt: limits.get(key) ?? info.resetAt };
+      return { reason: 'limit', resetAt: info.resetAt };
     }
     const resetAt = limits.get(key);
     if (Date.parse(resetAt) > Date.now()) return { reason: 'limit', resetAt };
@@ -49,7 +48,11 @@ export function createCallRoutes({ apiKeys, plusKeyInfo, changed }) {
       return {
         endpoint, fallback,
         displayFallback: fallback ?? (unavailable.has(key) ? { reason: 'key', resetAt: null } : undefined),
-        noteLimit(date) { noteLimit(key, date); changed(); },
+        noteLimit(date) {
+          if (key) noteLimit(key, date);
+          else endpoint.noteCredit(date);
+          changed();
+        },
         modelAvailable(ok) {
           if (ok === !unavailable.has(key)) return;
           if (ok) unavailable.delete(key); else unavailable.add(key);
@@ -64,7 +67,19 @@ export async function callReply({ endpoint, prompt, signal, fetchImpl = fetch })
   const body = { ...CALL_REPLY, stream: true, messages: [{ role: 'user', content: prompt }] };
   const path = endpoint.kind === 'plus' ? PLUS_CALL_PATH : '/v1/chat/completions';
   const response = await postOpenRouter(endpoint, endpoint.baseUrl + path, body, fetchImpl, 60_000, signal);
-  return deltas(response.body);
+  // 最初の文字までの失敗だけは、同じ発言をエージェントでやり直せる。
+  const source = deltas(response.body);
+  let first = await source.next();
+  return {
+    [Symbol.asyncIterator]() { return this; },
+    next() {
+      if (!first) return source.next();
+      const result = first;
+      first = null;
+      return Promise.resolve(result);
+    },
+    return() { return source.return(); },
+  };
 }
 
 async function* deltas(body) {
@@ -94,4 +109,5 @@ async function* deltas(body) {
       }
     }
   }
+  throw new Error('incomplete_stream');
 }
