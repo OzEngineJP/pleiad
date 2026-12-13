@@ -204,8 +204,17 @@ try {
       const database = `#pleiad/pages/${fixture.database}`;
       for (const name of ['ヘルプの更新', 'オンボーディング改善', '公開チェック']) await dbRow(name).waitFor();
       // 表の見出しは、列の名前が行の文字と同じ左端・同じ余白に並ぶ（崩れの直し）
-      const headingLeft = await db.getByRole('columnheader', { name: '案件名', exact: true }).locator('.workspace-db-column').evaluate(element => element.getBoundingClientRect().left + parseFloat(getComputedStyle(element).paddingLeft));
-      const cellLeft = await dbRow('ヘルプの更新').evaluate(element => element.getBoundingClientRect().left + parseFloat(getComputedStyle(element).paddingLeft));
+      const headingLeft = await db.getByRole('columnheader', { name: '案件名', exact: true }).locator('.workspace-db-column').evaluate(element => {
+        const range = document.createRange();
+        range.selectNodeContents([...element.childNodes].find(node => node.textContent === '案件名'));
+        return range.getBoundingClientRect().left;
+      });
+      // PC の「開く」は行名の横の別ボタン。タッチ画面では行名自体がボタンになる。
+      const title = width === 1280
+        ? db.locator('.workspace-db-title-cell input[value="ヘルプの更新"]')
+        : dbRow('ヘルプの更新');
+      assert.equal(width === 1280 ? await title.inputValue() : await title.textContent(), 'ヘルプの更新');
+      const cellLeft = await title.evaluate(element => element.getBoundingClientRect().left + parseFloat(getComputedStyle(element).paddingLeft));
       assert.ok(Math.abs(headingLeft - cellLeft) < 1.5, `heading text starts at ${headingLeft}, row text at ${cellLeft}`);
 
       // 右クリック（広い画面）か「…」（狭い画面）→ 削除 → 知らせ → 元に戻す
@@ -257,7 +266,8 @@ try {
       await noticeIs('「公開チェック」を元に戻しました');
       assert.equal(await detail.count(), 0);          // 元に戻しても、閉じた行の画面は開き直さない
       assert.equal(await page.evaluate(() => location.hash), database);
-      assert.deepEqual(await db.getByRole('table').locator('tbody .workspace-db-row-link').allTextContents().then(names => names.sort()),
+      assert.deepEqual(await db.getByRole('table').locator('tbody .workspace-db-title-cell').evaluateAll(cells =>
+        cells.map(cell => cell.querySelector('input')?.value ?? cell.querySelector('.workspace-db-row-link').textContent).sort()),
         ['オンボーディング改善', '公開チェック', 'ヘルプの更新'].sort());
       assert.deepEqual(errors, []);
 
@@ -293,6 +303,8 @@ try {
       await page.locator('.side-rail > .workspace-trigger').click();   // ワークスペースは左のアイコンの列のボタンから（幅 360 では引き出しの中）
       await page.getByRole('menu', { name: 'ワークスペース' }).getByRole('menuitemradio', { name: /Partner/ }).click();
       await page.getByRole('menu', { name: 'ワークスペース' }).waitFor({ state: 'hidden' });
+      await page.locator('.side-rail > .workspace-trigger[title="Partner"]').waitFor({ state: 'attached' });
+      await showList();
       await list().getByRole('treeitem', { name: '案件', exact: true }).locator('> .wp-tree-row .wp-tree-open').click();
       await page.locator('.workspace-db[data-display=full]').waitFor();
       await hideList();

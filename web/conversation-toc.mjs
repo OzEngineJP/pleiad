@@ -403,9 +403,20 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     onOpen?.();
     focusFrame = requestAnimationFrame(() => {
       if (!opened) return;
-      input.focus({ preventScroll: true });
-      input.select();
+      // ブラウザーから切り替えると、前の面が消えるまで検索欄の親は hidden のまま。
+      const hidden = input.closest('[hidden]');
+      if (!hidden) return focusInput();
+      focusObserver = new MutationObserver(() => {
+        if (hidden.hidden) return;
+        focusObserver.disconnect();
+        if (opened) focusInput();
+      });
+      focusObserver.observe(hidden, { attributes: true, attributeFilter: ['hidden'] });
     });
+  }
+  function focusInput() {
+    input.focus({ preventScroll: true });
+    input.select();
   }
   function close() {
     if (!opened) return;
@@ -421,6 +432,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   function cleanup() {
     if (!opened) return;
     opened = false;
+    focusObserver?.disconnect();
     carried = false;
     clearMarks();
     if (presentEntry) presentEntry({ expanded: false });
@@ -479,12 +491,13 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   if (!presentEntry) button?.addEventListener('click', onEntry);
 
   // 会話が変わった（発言の増減・ターンの終わり）とき、開いていれば一覧を取り直す。閉じていれば次に開くときに作る
-  let refreshTimer = 0, scrollTimer = 0, focusFrame = 0;
+  let refreshTimer = 0, scrollTimer = 0, focusFrame = 0, focusObserver;
   function clearPending() {
     clearTimeout(typing);
     clearTimeout(refreshTimer);
     clearTimeout(scrollTimer);
     cancelAnimationFrame(focusFrame);
+    focusObserver?.disconnect();
   }
   /** 検索を取り直す。一覧の読んでいる位置と、フォーカスのある行は今のまま（検索語を打ち直したときとは違い、跳ばさない） */
   const reapply = () => {

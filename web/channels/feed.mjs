@@ -117,6 +117,8 @@ export function createFeed(host) {
   // 使用量の札は入力欄の上の帯（#chFeedContextStrip の #chFeedUsageChip）。会話を持たないので文脈のメーターは出ない
   const usageChip = composer.work.usageChip;
   if (composer.work.wrap) composer.work.wrap.hidden = true;
+  // 待ち一覧の初回描画後に作業ボタンを隠すので、空になった帯もここで閉じる。
+  composer.syncStripVisible();
   const usage = host.composerUsage?.({ chip: usageChip, column: root, onVisibility: () => composer.syncStripVisible() });
   // ボード（docs/design-system.md「チャンネルのボード」）。投稿の列・入力欄と同じ #chFeed の中に置き、root.dataset.view で入れ替える（CSS）
   const board = createChannelBoard();

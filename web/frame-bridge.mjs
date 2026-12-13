@@ -7,6 +7,7 @@ import { shortcutLabel } from './keyboard.mjs';
 import { currentFrameRoute, frameHash, frameMessageTarget, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
 import { readLegacyFrameRoute } from './view-address.mjs';
 import { enterWorkspace } from './current-workspace.mjs';
+import { workspaceSwitchSnapshot } from './workspace-switch-gate.mjs';
 import { plusSettingsDestination } from './plus-settings-destination.mjs';
 import { externalUrl, plusEntryCategory, plusSectionEntryId } from './plus-settings-contract.mjs';
 import { signOutPlus } from './plus-account.mjs';
@@ -308,6 +309,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     const tab = nativeTab();
     selectedNative = nativeRoutes[tab] = routeForNativeView(address, tab);
     const host = frame().route.area;
+    // ワークスペース切り替えに伴う裏の会話の復元で、切り替え先のページ一覧から離れない。
+    if (host === 'pages' && workspaceSwitchSnapshot().phase === 'loading') return;
     // 通知の画面にいるあいだは、右の画面が変わっても通知の領域の住所のまま（領域を離れない）
     if (hostedArea(host)) {
       if (!changingNative && !body.classList.contains('settings')) commit(hostRoute(host, selectedNative), { replace: !nativeReady });
