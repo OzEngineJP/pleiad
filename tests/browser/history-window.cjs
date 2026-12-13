@@ -7,7 +7,7 @@
 //   node tests/browser/history-window-seed.mjs <空のデータ置き場> <作業ディレクトリ>
 //   PLEIAD_BACKENDS=fake PLEIAD_FAKE_SUBAGENTS=<データ置き場>/fake-subagents.json AGENT_HOST_DATA=<データ置き場> PLEIAD_PORT=7434 PLEIAD_TOKEN=history-window-test PLEIAD_LOCALE=ja node core/server.mjs
 // 起動した fake ホストに authLogin { backend: 'fake' } と completeSetup { backend: 'fake' } を送ってから流す（child-open-routes.mjs と同じ準備）。
-async (page, HOME = 'http://127.0.0.1:7434/?token=history-window-test') => {
+async (page, { url: HOME = 'http://127.0.0.1:7434/?token=history-window-test' } = {}) => {
   const ID = 'history-window';
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
