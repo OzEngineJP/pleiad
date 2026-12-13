@@ -14,7 +14,7 @@ async (page, { url, work: REPO }) => {
   await page.route(/\/api\/(git|recent|preview)/, async (route) => {
     const kind = /\/api\/(\w+)/.exec(route.request().url())[1];
     if (kind === 'preview') { asked.preview++; if (delay.previewAbort) return route.abort(); }
-    if (delay[kind]) await page.waitForTimeout(delay[kind]);
+    if (delay[kind]) await new Promise(resolve => setTimeout(resolve, delay[kind]));
     await route.continue().catch(() => {});
   });
   await page.setViewportSize({ width: 1280, height: 860 });

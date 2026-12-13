@@ -198,7 +198,7 @@ try {
   await searchTerm('GRANDMARK', [kidRow.sessionId, grandRow.sessionId, third.sessionId, thirdKidRow.sessionId]);
   // 出発点: 別の根をメインに（モーダルは閉じる）
   const goThird = async () => {
-    if ((await modal()).open) { ab('press', 'Escape'); await wait(async () => !(await modal()).open, 'close modal before starting'); }
+    if ((await modal()).open) { evaluate(() => document.querySelector('#workDialog [data-close]').click()); await wait(async () => !(await modal()).open, 'close modal before starting'); }
     await wait(async () => (await results()).includes(third.sessionId), 'results are back');
     pressResults([[third.sessionId, 0]]);
     await wait(async () => (await current()) === third.sessionId, 'the other root is in main');
@@ -255,7 +255,7 @@ try {
   // ---- 9. 通知の画面（レールの 🔔）: あなた待ちの子・孫
   const bellRows = () => evaluate(() => [...document.querySelectorAll('.nlist .row[data-n]')].map((n) => n.textContent.replace(/\s+/g, ' ').trim()));
   const openBell = async () => {
-    if ((await modal()).open) { ab('press', 'Escape'); await wait(async () => !(await modal()).open, 'close modal before the bell'); }
+    if ((await modal()).open) { evaluate(() => document.querySelector('#workDialog [data-close]').click()); await wait(async () => !(await modal()).open, 'close modal before the bell'); }
     evaluate(() => { if (!document.querySelector('.nlist')) document.getElementById('faceNotifications').click(); });
     await wait(async () => (await bellRows()).length > 0, 'the notifications screen lists notifications');
   };

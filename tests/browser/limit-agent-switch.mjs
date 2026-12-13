@@ -42,8 +42,8 @@ try {
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
   await page.addInitScript(() => localStorage.setItem('pleiad-lang', 'ja'));
-  await page.goto('http://127.0.0.1:' + server.port + '/?token=' + server.token);
-  await page.locator('#groups .row[data-session="' + sessionId + '"]').evaluate(row => row.click());
+  // 起動時の会話選択と競合しないよう、最初から上限に達した会話を開く。
+  await page.goto('http://127.0.0.1:' + server.port + '/?token=' + server.token + '&open=' + sessionId);
   const resume = page.locator('#resume');
   const note = page.locator('#resumeNote');
   const prompt = page.locator('#prompt');
