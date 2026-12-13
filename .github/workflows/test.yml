@@ -207,6 +207,8 @@ jobs:
       - run: node tests/browser/visualize-keep-state.mjs
       - run: node tests/browser/code-label-narrow.mjs
       - run: node tests/browser/workspace-switch-isolation.mjs
+      - run: node tests/browser/workspace-plus-switch.mjs
+      - run: node tests/browser/workspace-delete.mjs
       - run: node tests/browser/long-press-scroll.mjs
       - run: node tests/browser/message-ref-preview.mjs
       - run: node tests/browser/composer-link-chip.mjs
@@ -346,11 +348,11 @@ jobs:
           path: temporary/react-perf/comparison/*.json
 
   # スレッドと空間モデルを本物の画面で通す（tests/browser/thread-deck.mjs が thread-deck.cjs を流す）。
-  # 78 項目あって PR の ui の仕事（10 分）には重いので、毎晩ここで流す。ui-perf と分けるのは、
+  # PR でも毎晩でも、ui の制限時間（10 分）に収まるよう別のジョブで流す。ui-perf と分けるのは、
   # ここが落ちても性能の基準の探し方（ui-perf の成功を見る）を巻き込まないため。
   ui-thread-deck:
     needs: decision-ledger
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

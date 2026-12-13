@@ -84,7 +84,7 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   const ch = (await rpc('channels.list')).channels?.find((c) => c.name === chName) ?? await rpc('channels.create', { name: chName, purpose: 'p95 を 300ms 以下に戻す', members: [owl.id, lynx.id] });
   const readThread = (threadId) => rpc('channels.read', { channelId: ch.id, threadId });
   const turnPosts = async (threadId, state) => (await readThread(threadId)).posts.filter((p) => p.turn && (!state || p.state === state));
-  const ROOT = '@Owl v2.14.0 から /api/checkout の p95 が 480ms に上がってる。原因を調べて直して';
+  const ROOT = 'v2.14.0 から /api/checkout の p95 が 480ms に上がってる。原因を調べて直して';
   // ファイルのリンクは、サーバーの OS のパスで書き、実在するファイルを指す（Windows は POSIX のパスを「ドライブ名がありません」と断り、無いファイルは開けない）。
   // 試験のサーバーはこのブラウザーと同じ PC なので、OS にもともとある小さな文書を使う（リンクの表示名は promotions.ts のまま）
   const FILE = (await page.evaluate(() => /Windows/i.test(navigator.userAgent))) ? 'C:/Windows/win.ini' : '/etc/hosts';
@@ -102,11 +102,10 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
     { text: '回しました。' },
   ] });
   // A は、bot がまだ話していないうちに人の返信を足してログを長くし（@ の無い人の投稿は、そのスレッドで最後に話した bot を起こすので）、最後の返信の @Owl で起こす
-  const A = await rpc('channels.post', { channelId: ch.id, text: ROOT.replace(/^@Owl /, '') });
+  const A = await rpc('channels.post', { channelId: ch.id, text: ROOT });
   for (let i = 0; i < 28; i++) await rpc('channels.post', { channelId: ch.id, threadId: A.id, text: `追加の確認 ${i + 1}: 負荷試験の結果を見て、キャッシュの効き方も確かめたい。` });
   const askA = await rpc('channels.post', { channelId: ch.id, threadId: A.id, text: `@Owl steps:${JSON.stringify(DONE)}` });
   await until(async () => (await turnPosts(A.id, 'done')).length, 'A done');
-  await rpc('channels.edit', { channelId: ch.id, postId: A.id, text: ROOT });
   await rpc('channels.edit', { channelId: ch.id, postId: askA.id, text: '@Owl 原因を調べて直して' });
   // スレッドの題は、最初の返答の後に AI が付ける（偽の裏側では「応答: …」）。見出しの検査は題が決まっている前提なので、人が付けた題（AI の題より優先される）で固定する
   const titleOf = (id, text) => rpc('channels.setThreadTitle', { channelId: ch.id, threadId: id, title: text.replace(/^@\w+ /, '') });
@@ -197,6 +196,9 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   check(selectedBg !== 'rgba(0, 0, 0, 0)', 'the selected card has a background');
 
   // ---- スレッドの中身
+  // 初回は末尾だけを読む。先頭まで戻って、最初の返信が描かれてから全件を数える。
+  await page.locator('#chThread .th-log').evaluate(log => { log.scrollTop = 0; });
+  await page.locator('#chThread .post-body').filter({ hasText: '追加の確認 1:' }).first().waitFor();
   const body = await page.evaluate(() => ({
     posts: [...document.querySelectorAll('#chThread .post')].map((n) => n.dataset.postId),
     rdiv: document.querySelector('.th-rdiv').textContent,
