@@ -198,12 +198,11 @@ jobs:
           export AGENT_BROWSER_EXECUTABLE_PATH="$PW_CHROMIUM"
           node tests/run-browser.mjs ${{ matrix.shard }}/${{ strategy.job-total }}
 
-  ui:
+  ui-web:
     needs: decision-ledger
     if: github.event_name != 'schedule'
     # Playwright 1.60 の Chromium は Ubuntu 26.04 の ubuntu-latest で準備できないため固定する。
     runs-on: ubuntu-24.04
-    # WSL で機能検査とセットアップは約 4 分以内。共有ランナーでの取得と再試行に余裕を持たせる。
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -218,39 +217,29 @@ jobs:
       - run: npm run test:web
         env:
           PLEIAD_TEST_UI_LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+
+  ui-browser:
+    needs: decision-ledger
+    if: github.event_name != 'schedule'
+    # Playwright 1.60 の Chromium は Ubuntu 26.04 の ubuntu-latest で準備できないため固定する。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.16.0'
+          cache: npm
+      - run: npm ci
+      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
       - run: npm run build:web
-      - run: node tests/browser/react-stage1-drafts.mjs
-      - run: node tests/browser/checkbox.mjs
-      - run: node tests/browser/post-hover-bar.mjs
-      - run: node tests/browser/sidebar-rail.mjs
-      - run: node tests/browser/drawer-narrow-text.mjs
-      - run: node tests/browser/plus-host-language.mjs
-      - run: node tests/browser/usage-bar.mjs
-      - run: node tests/browser/channels-thread-reads.mjs
-      - run: node tests/browser/channels-thread-older.mjs
-      - run: node tests/browser/channels-thread-msg-link.mjs
-      - run: node tests/browser/channels-thread-worklog-cards.mjs
-      - run: node tests/browser/channels-send-clears.mjs
-      - run: node tests/browser/channels-preview-tools.mjs
-      - run: node tests/browser/channels-edit-delete.mjs
-      - run: node tests/browser/channels-board-new-thread.mjs
-      - run: node tests/browser/thread-deck-hscroll.mjs
-      - run: node tests/browser/emoji-picker.mjs
-      - run: node tests/browser/thread-open-latest.mjs
-      - run: node tests/browser/thread-visualize-widen.mjs
-      - run: node tests/browser/visualize-keep-state.mjs
-      - run: node tests/browser/code-label-narrow.mjs
-      - run: node tests/browser/workspace-switch-isolation.mjs
-      - run: node tests/browser/workspace-plus-switch.mjs
-      - run: node tests/browser/workspace-delete.mjs
-      - run: node tests/browser/long-press-scroll.mjs
-      - run: node tests/browser/message-ref-preview.mjs
-      - run: node tests/browser/composer-link-chip.mjs
-      - run: node tests/browser/remote-visible-history.mjs
-      - run: node tests/browser/nav-history-titles.mjs
-      # ホスト 2 台と画面 1 つ（#427）。手元で約 35〜50 秒
-      - run: node tests/browser/multi-host-screen.mjs
+      - run: node tests/run-browser.mjs --list pr ${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Open a conversation
+        if: matrix.shard == 1
         run: |
           log=$(mktemp)
           trap 'rm -f "$log"' EXIT
@@ -263,6 +252,14 @@ jobs:
             echo '::warning::Chromium の通信経路が変わったため会話を開く試験を 1 回やり直す'
             node tests/browser/session-open.mjs
           fi
+
+  ui:
+    needs: [decision-ledger, ui-web, ui-browser]
+    if: always() && github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: test "${{ needs.decision-ledger.result }}" = success && test "${{ needs.ui-web.result }}" = success && test "${{ needs.ui-browser.result }}" = success
 
   # 毎晩の速さの比べ（compare:web）。1 本では約 31 分かかるので、block で 3 つに分けて並べて測り（ui-perf-measure）、
   # 3 つがそろってから ui-perf が 1 本で測ったときと同じ判定をする（scripts/compare-react-perf.mjs --shard・--judge。evaluation-release.yml の release-tests と同じ分け方）。
@@ -526,10 +523,10 @@ jobs:
 
   # イベントごとに必要なジョブが全部通ったことを、1 つの名前にまとめる。リリースの ci-gate（scripts/release-ci-gate.mjs）が必須とするのはこのジョブだけで、
   # shard の数や matrix を変えても ci-gate は直さなくてよい。merge queue ではこの名前を必須の検査にして、全部の試験が main に入る直前にそろったことを見る。
-  # PR では test-pr・ui・decision-ledger が通り重いジョブが飛ばされたこと、merge_group・push・手動ではその逆を scripts/ci-summary.mjs が確かめる。
+  # PR では test-pr・ui-web・ui-browser・ui・decision-ledger が通り重いジョブが飛ばされたこと、merge_group・push・手動ではその逆を scripts/ci-summary.mjs が確かめる。
   # needs の結果が failure でも起きるように !cancelled() を入れる（入れなければ依存の失敗で summary 自身が走らず、fail か skipped かを区別しにくい）。
   test-summary:
-    needs: [decision-ledger, test-pr, test, safe-storage, ui, browser, windows-revert, windows-forward]
+    needs: [decision-ledger, test-pr, test, safe-storage, ui-web, ui-browser, ui, browser, windows-revert, windows-forward]
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

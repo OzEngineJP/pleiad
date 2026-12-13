@@ -1,8 +1,18 @@
-// node tests/run-browser.mjs 1/4 または node tests/run-browser.mjs <ファイル名>
+// node tests/run-browser.mjs [--list pr] [--dry-run] 1/4 または node tests/run-browser.mjs <ファイル名>
 import './lib/source-read-guard.cjs';
 import { spawnSync } from 'node:child_process';
-import weights from './browser-ci.json' with { type: 'json' };
+import { parseArgs } from 'node:util';
+import ci from './browser-ci.json' with { type: 'json' };
+import pr from './browser-pr.json' with { type: 'json' };
 
+const { values, positionals } = parseArgs({
+  options: { list: { type: 'string', default: 'ci' }, 'dry-run': { type: 'boolean' } },
+  allowPositionals: true,
+});
+if (!['ci', 'pr'].includes(values.list) || positionals.length !== 1) {
+  throw Error('Expected [--list ci|pr] [--dry-run] <shard or file>');
+}
+const weights = values.list === 'pr' ? pr : ci;
 const seconds = file => weights[file].seconds ?? weights[file];
 
 function select(arg) {
@@ -18,7 +28,14 @@ function select(arg) {
   return groups[index - 1].files;
 }
 
-for (const file of select(process.argv[2])) {
+const selected = select(positionals[0]);
+if (values['dry-run']) {
+  console.log(selected.join('\n'));
+  console.log(selected.reduce((sum, file) => sum + seconds(file), 0), 's');
+  process.exit(0);
+}
+
+for (const file of selected) {
   const { suite, node, env, agentBrowser } = weights[file];
   const direct = node || file.endsWith('.mjs');
   const session = agentBrowser && process.env.CI ? 'ci-' + file.split('.')[0] : null;

@@ -9,11 +9,11 @@ const needs = (success, skipped) => Object.fromEntries([
   ...skipped.map(name => [name, { result: 'skipped' }]),
 ]);
 const heavy = ['test', 'safe-storage', 'browser', 'windows-revert', 'windows-forward'];
-const quick = () => needs(['decision-ledger', 'test-pr', 'ui'], heavy);
-const full = () => needs(['decision-ledger', 'ui', ...heavy], ['test-pr']);
+const quick = () => needs(['decision-ledger', 'test-pr', 'ui-web', 'ui-browser', 'ui'], heavy);
+const full = () => needs(['decision-ledger', 'ui-web', 'ui-browser', 'ui', ...heavy], ['test-pr']);
 
 export default async function (t) {
-  t.ok('PR: decision-ledger・test-pr・ui が success で、重いジョブが skipped なら通る', evaluateNeeds({ eventName: 'pull_request', needs: quick() }).length === 0);
+  t.ok('PR: decision-ledger・test-pr・ui-web・ui-browser・ui が success で、重いジョブが skipped なら通る', evaluateNeeds({ eventName: 'pull_request', needs: quick() }).length === 0);
   for (const eventName of ['push', 'merge_group', 'workflow_dispatch']) {
     t.ok(`${eventName}: 全部の重いジョブが success で、test-pr が skipped なら通る`, evaluateNeeds({ eventName, needs: full() }).length === 0, JSON.stringify(evaluateNeeds({ eventName, needs: full() })));
   }
