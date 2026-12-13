@@ -17,6 +17,7 @@
   "limit-agent-switch.mjs",
   "login-cancel-card.mjs",
   "markdown-editing-insertions.cjs",
+  "missing-agent.mjs",
   "pages.cjs",
   "plus-avatar.mjs",
   "plus-sync.mjs",

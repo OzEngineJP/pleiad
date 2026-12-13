@@ -66,7 +66,6 @@
   "message-quote-bar.cjs": 2,
   "message-ref-figure.mjs": 23,
   "messages.cjs": 29,
-  "missing-agent.mjs": 202.517,
   "mobile-boot.cjs": {"seconds": 7, "seed": "tests/lib/search-seed.mjs"},
   "mobile-conversation.mjs": 28,
   "mobile-size-scale.mjs": 29,
