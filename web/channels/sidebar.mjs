@@ -166,6 +166,7 @@ export function createSidebar(host, getTabs) {
       const [c, b, st, rn, direct] = await withTimeout(Promise.all([
         invokeAt(h.id, 'channels.list', {}),
         invokeAt(h.id, 'bots.list', {}).catch(error => {
+          if (error?.code === 'bots-unavailable') return { unavailable: true };
           if (error?.code === 'SESSION_NOT_FOUND') return null;
           throw error;
         }),
@@ -175,6 +176,7 @@ export function createSidebar(host, getTabs) {
       ]));
       return {
         hostId: h.id,
+        ...(b?.unavailable ? { partial: true, unreached: { state: 'error' } } : {}),
         channels: c?.channels ?? [], candidates: direct?.candidates ?? [],
         bots: b?.bots ?? (c?.channels ?? []).filter(ch => ch.kind === 'dm' && ch.botId).map(botFromDm),
         statuses: Array.isArray(st) ? st : st?.statuses ?? [],
@@ -295,15 +297,15 @@ export function createSidebar(host, getTabs) {
           if (pending.get(h.id) === request) pending.delete(h.id);
           if (!current()) return;
           const last = answersByHost.get(h.id);
-          if (answer.unreached && !hostAccessLost(answer.unreached.state) && last) {
-            answer.previous = last.unreached ? last.previous : last;
+          if (answer.unreached && !answer.partial && !hostAccessLost(answer.unreached.state) && last) {
+            answer.previous = last.previous ?? last;
           }
           answersByHost.set(h.id, answer);
           publishDirectory();
         }));
         if (!current()) return;
         const answers = S.hosts.map(h => answersByHost.get(h.id));
-        S.loaded = answers.some(a => !a.unreached);
+        S.loaded = answers.some(a => !a.unreached || a.partial);
         const recovered = collectRecovered(answers);
         if (S.loaded && wantDefault && getTabs?.()?.tab === 'channels' && !S.view) openDefault({ onDestination: typeof wantDefault === 'function' ? wantDefault : undefined });
         repairStatuses(answers, recovered);

@@ -106,6 +106,11 @@ export default async function (t) {
   }
   // ---- defaultMainHost
   {
+    const hosts = [{ id: 'shared', kind: 'cloud', mine: false }, { id: 'own', kind: 'cloud', status: 'stopped' }];
+    t.ok('他人の共有クラウドが先頭でも、自分の停止中のクラウドを選ぶ',
+      defaultMainHost(hosts, { localId: 'local', workspace: { hosts } }) === 'own');
+  }
+  {
     const list = pickerHosts({ local: { id: 'local' }, workspace: ORG });
     t.ok('組織の既定は、使える組織のホストの先頭', defaultMainHost(list, { localId: 'local', workspace: ORG }) === 'pc-org');
     t.ok('前に選んだホストが使えればそれ', defaultMainHost(pickerHosts({ local: { id: 'local' }, workspace: { ...ORG, hosts: [...ORG.hosts, { id: 'pc-2', kind: 'pc', status: 'online' }] } }), { localId: 'local', workspace: ORG, preferred: 'pc-2' }) === 'pc-2');
@@ -163,8 +168,13 @@ export default async function (t) {
       status = 'ready';
       for (const fn of [...listeners]) fn();
       t.ok('個人のワークスペースでは作成を遅らせない', gate.active === false);
+      const catalog = createWorkspaceHostGate({ request: async () => ({ workspaceId: null, hosts: [{ id: 'personal-cloud' }] }),
+        enabled: () => true, includePersonal: true, onChange: () => {}, target: null });
+      await catalog.load();
+      t.ok('個人のクラウドも一覧に出す', catalog.personalHosts?.[0]?.id === 'personal-cloud' && !catalog.active);
       selected = 'org-1';
       for (const fn of [...listeners]) fn();
+      t.ok('組織に切り替えた直後から個人の一覧を使わない', catalog.personalHosts === null);
       t.ok('組織では、ホストの答えが届く前から作成を遅らせる', gate.active === true && gate.value === null);
       for (const kind of ['chat', 'bot', 'channel']) {
         t.ok(kind + ' は絞り込みより組織のクラウドが優先', creationDefaults({ host: 'pc-added' }, { defaultHost: 'cloud-1' }, kind).hostId === 'cloud-1');

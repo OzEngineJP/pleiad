@@ -35,6 +35,7 @@ export default async function (tAssert) {
 
   const up = cloudFromApi({ signedIn: true, accountStatus: 'plus', status: 200, body: running });
   ok('動いているホストは中継の材料を main に残す', up.state === 'running' && up.relayHostId === HOST && up.relayHostKey === KEY && up.relayUrl === RELAY);
+  ok('WebSocket の中継 URL でも接続できる', nextCloudAction(cloudFromApi({ signedIn: true, accountStatus: 'plus', body: { ...running, relayUrl: 'wss://relay.example.test' } })).action === 'open');
   const screen = cloudForScreen(up);
   ok('画面へは中継の URL と鍵を渡さない', screen.visible === true && screen.state === 'running' && !('relayHostId' in screen) && !('relayHostKey' in screen) && !('relayUrl' in screen) && !('pending' in screen));
   ok('隠すときは画面にも出さない', cloudForScreen(pending).visible === false && !('pending' in cloudForScreen(pending)));

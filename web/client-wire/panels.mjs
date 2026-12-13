@@ -148,6 +148,7 @@ export function wirePanels() {
     desktop: () => Boolean(globalThis.plyDesktop),
     // 作る入口の初期値（web/new-item-defaults.mjs）と、組織につないでいないホスト（web/workspace-place.mjs）
     workspace: () => app.mainControls?.workspace?.(),
+    desktopHosts: () => app.mainControls?.plusHosts?.(),
     workspaceHostsSettled: () => app.mainControls?.workspaceHostsSettled?.(),
     defaultHost: () => (app.defaultHost ? app.defaultHost() : 'local'),
     blockedHost: (hostId) => Boolean(app.blockedHost?.(hostId)),

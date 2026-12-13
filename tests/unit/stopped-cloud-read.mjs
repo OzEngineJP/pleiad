@@ -73,7 +73,13 @@ export default async function (t) {
     t.ok('restoring の間は読み直して、戻ったら一覧を返す', rows[0]?.id === 'after' && src.calls.length === 3);
     t.ok('retryAfter 秒後に読み直す', waits.join() === '3000,7000');
   }
-  // ---- restore_failed: 戻る見込みが無いので、読み直さずに読めない扱い（空）で返す
+  {
+    const src = scripted([{ state: 'ready', sessions: [], channels: [], bots: [{ id: 'b' }] }, { state: 'ready', sessions: [], channels: [] }, { state: 'ready', reason: 'encrypted' }]);
+    const access = createStoppedCloudAccess({ read: src.read });
+    t.ok('停止中の bot を返す', (await access.request('h', 'bots.list')).bots[0]?.id === 'b');
+    t.ok('旧版の bot 未対応を区別する', await access.request('h', 'bots.list').catch(e => e.code) === 'bots-unavailable');
+    t.ok('読めない一覧は失敗', await access.request('h', 'channels.list').catch(e => e.code) === 'stopped-read');
+  }
   {
     const waits = [];
     const src = scripted([{ state: 'restore_failed', retryAfter: 5 }]);

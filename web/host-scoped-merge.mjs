@@ -56,7 +56,7 @@ export function mergeHostScoped(hosts, { locale } = {}) {
     seenHosts.add(hostId);
     if (host.unreached) {
       unreached.push({ hostId, state: stateOf(host.unreached.state), ...(host.unreached.reason ? { reason: String(host.unreached.reason) } : {}) });
-      continue;
+      if (!host.partial) continue;
     }
     for (const channel of host.channels ?? []) {
       const key = `${hostId}\0${channel?.id}`;
