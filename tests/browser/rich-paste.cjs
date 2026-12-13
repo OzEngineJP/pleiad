@@ -4,8 +4,7 @@
 // 取りに行けない https の画像（私設アドレス。ホストが断る）は取り込み中の札が静かに消える・Ctrl+Z で貼り付けごと戻る・Channels でも同じ。
 // Open an isolated PLEIAD_BACKENDS=fake server first (PLEIAD_PORT=7497 PLEIAD_TOKEN=a11a-test PLEIAD_LOCALE=ja、別のデータ置き場). Never run against live data.
 // ホストが画像を取りに行く守りは tests/unit/image-import.mjs、https の画像が取れて札が替わる所は、PLEIAD_TEST_IMAGE_IMPORT_ORIGIN を渡した確認（docs/dev-verification.md）。
-async page => {
-  const URL = 'http://127.0.0.1:7497/?token=a11a-test';
+async (page, { url: URL = 'http://127.0.0.1:7497/?token=a11a-test' } = {}) => {
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   const later = page.getByRole('button', { name: 'あとで', exact: true });

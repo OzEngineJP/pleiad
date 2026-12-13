@@ -15,14 +15,7 @@ import { createHtmlKeys } from '../../core/html-keys.mjs';
 import { collectBundle } from '../../core/viz-bundle.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
-
-async function chromiumPath() {
-  if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
-  const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-  const dirs = (await fs.readdir(base)).filter(n => n.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
-  return path.join(base, dirs[0], 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
-}
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 
 let failures = 0;
 const ok = (name, cond, extra = '') => { console.log(`  ${cond ? 'OK' : 'NG'}  ${name}${cond ? '' : `  — ${extra}`}`); if (!cond) failures++; };
@@ -72,7 +65,7 @@ parent.postMessage({type:'result',...r},'*')})()</script></body></html>`;
   isolated = await startIsolatedServer({ routes });
   const src = `http://localhost:${isolated.port}/viz/${bundle.hash}/chart.html?embed=conversation&theme=light`;
 
-  browser = await chromium.launch({ executablePath: await chromiumPath() });
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));

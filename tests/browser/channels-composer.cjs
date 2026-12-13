@@ -4,8 +4,7 @@
 // 投稿の応答が届く前に別のチャンネルへ移っても、移った先の字・添付・チャンネルはそのまま（送り先と片付ける下書きは押した時のもの）。
 // Open an isolated PLEIAD_BACKENDS=fake server first (PLEIAD_PORT=7497 PLEIAD_TOKEN=a11a-test PLEIAD_LOCALE=ja、別のデータ置き場). Never run against live data.
 // 書き込みは本物のサーバー（channels.create / post・attachStart …）を通す。bot は fake では作れないので、@ の宛先・bot の受け取りは tests/unit/bot-dispatch.mjs が確かめる。
-async page => {
-  const URL = 'http://127.0.0.1:7497/?token=a11a-test';
+async (page, { url: URL = 'http://127.0.0.1:7497/?token=a11a-test' } = {}) => {
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   const later = page.getByRole('button', { name: 'あとで', exact: true });

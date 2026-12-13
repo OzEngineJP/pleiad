@@ -4,8 +4,7 @@
 // 書き込みは本物のサーバー（channels.create / post / react / update）を通す。bot の定義（bots.list）はまだ本物の操作が無い版でも動くよう、ページの中で答える。
 // bot の投稿・リアクション・スレッドの状態は、サーバーから届く形の出来事（channelPost ほか）をページの WebSocket へ流して確かめる（人は bot の名前で書けないため）。
 // 狭い幅（360px）の画面は新しいセッションの + が引き出しの中なので、広い幅で作ってから setViewportSize で狭める。
-async page => {
-  const URL = 'http://127.0.0.1:7433/?token=channels-test';
+async (page, { url: URL = 'http://127.0.0.1:7433/?token=channels-test' } = {}) => {
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   const later = page.getByRole('button', { name: 'あとで', exact: true });
