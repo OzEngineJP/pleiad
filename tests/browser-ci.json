@@ -116,6 +116,7 @@
   "shell-satellite.mjs": {"seconds": 2, "agentBrowser": true},
   "sidebar-bot-tab-first-open.mjs": 5,
   "sidebar-create.mjs": 31,
+  "sidebar-scroll-offset.mjs": 4,
   "sidebar-tree.mjs": 33,
   "slow-submit-diagnostics.mjs": 10,
   "subagent-window.mjs": 5,
