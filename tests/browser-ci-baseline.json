@@ -1,14 +1,12 @@
 [
   "abort-confirm.mjs",
   "agent-conn-panel.mjs",
-  "api-keys.mjs",
   "branch-visibility.cjs",
   "branches.cjs",
   "browser-files-load.cjs",
   "browser-unify-nochrome.cjs",
   "child-open-routes.mjs",
   "chrome-control.cjs",
-  "computer-wait-until-plus.mjs",
   "delegate-card.mjs",
   "delegation-compat.mjs",
   "file-menu.cjs",
@@ -19,17 +17,11 @@
   "markdown-editing-insertions.cjs",
   "missing-agent.mjs",
   "pages.cjs",
-  "plus-avatar.mjs",
-  "plus-sync.mjs",
   "routine-sheet.cjs",
   "session-context-loading.mjs",
   "sidebar-scroll-offset.mjs",
   "storage-banner.mjs",
   "usage-popover.cjs",
   "work-dialog-composer.mjs",
-  "work-dialog-live-stream.mjs",
-  "workspace-app.mjs",
-  "workspace-pages-browser.mjs",
-  "workspace-plus-editor.mjs",
-  "workspace-plus-live.mjs"
+  "work-dialog-live-stream.mjs"
 ]

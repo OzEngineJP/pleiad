@@ -334,7 +334,7 @@ export function mountNotificationNavigation(ports) {
     // 端末の承認待ちは 設定 › リモート
     ports.onboarding.open(page);
   }
-  // 会話の行の「設定 › コンピューターの操作 を開く」（web/computer-use.mjs）
+  // 会話の「未確認」から操作の権限を開く（ToolLog.tsx）
   document.addEventListener('pleiad-open-settings', e => {
     if (e.detail?.page) ports.onboarding.open(e.detail.page);
   });

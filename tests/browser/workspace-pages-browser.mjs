@@ -133,8 +133,8 @@ async function runBrowser(url, blockId) {
   assert.equal(await title.evaluate(input => input === document.activeElement), true);
   await tree.getByRole('treeitem', { name: '新規ページ', exact: true }).waitFor();
   await title.fill('操作の試験');
-  await tree.getByRole('treeitem', { name: '操作の試験', exact: true }).waitFor();
   await title.press('Enter');
+  await tree.getByRole('treeitem', { name: '操作の試験', exact: true }).waitFor();
   const body = page.locator('.wp-blocks');
   const field = body.getByRole('textbox', { name: 'テキスト', exact: true });
   await field.waitFor();
