@@ -1,7 +1,9 @@
-// Isolated fake server only. Seed 18/50 sessions (at least 6 with the same status), 4/10 channels whose threads a bot has answered
-// (post "@<bot> ..." in each), and one chat whose title contains サイドバー.
-// Run with the existing dedicated browser; this test never launches a browser or reads real data.
-async (page, { url = page.url() } = {}) => {
+import '../lib/source-read-guard.cjs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { openPage, startRig } from '../lib/child-modal-rig.mjs';
+
+const run = async (page, { url = page.url() } = {}) => {
   const results = [];
   const check = (ok, text) => { if (!ok) throw Error(text); results.push(text); };
   await page.evaluate(() => { localStorage.removeItem('pleiad-side'); localStorage.removeItem('pleiad-side-routines-open'); });
@@ -160,4 +162,18 @@ async (page, { url = page.url() } = {}) => {
   check(await groups.isVisible() && await groups.locator('.grp').count() >= 2, '390px drawer uses the same tree');
   check(await page.locator('#sideFace').isVisible(), '390px drawer has the same face switch');
   return { passed: true, results };
-}
+};
+
+const env = { PLEIAD_WORKTREES: 'off', PLEIAD_FAKE_USAGE: '1' };
+const rig = await startRig({ tag: 'sidebar-tree', env, seed(data) {
+  execFileSync(process.execPath, ['tests/lib/search-seed.mjs', data, path.join(path.dirname(data), 'work')]);
+} });
+try {
+  const invoke = (op, args) => rig.client.cmd('invoke', { op, args });
+  await invoke('settings.set', { key: 'botEnabled', value: true });
+  const bot = await invoke('bots.create', { name: 'TestBot', backend: 'fake' });
+  for (const name of ['Z', 'A', 'C', 'B']) await invoke('channels.create', { name, cwd: rig.work, members: [bot.id] });
+  await openPage(rig);
+  await run(rig.page);
+  console.log('PASS sidebar-tree');
+} finally { await rig.close(); }

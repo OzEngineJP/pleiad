@@ -2570,7 +2570,8 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .branch-tip{transform:translateX(-12px)}
   .branch-ring{margin-left:4px}
   .cbox{padding-left:2px;padding-right:2px}
-  /* タッチの「16px 以上」（!important）より後で、本文と同じ役割の大きさにする */
+  /* タッチの「16px 以上」（!important）より後で、題名と本文それぞれの大きさに戻す */
+  #menuTitleEdit{font-size:var(--fs-title)!important}
   #prompt{font-size:var(--fs-body)!important;line-height:1.5;padding-left:8px;padding-right:8px}
 }
 
