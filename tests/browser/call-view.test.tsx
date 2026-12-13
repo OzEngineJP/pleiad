@@ -562,26 +562,53 @@ test('つなぎ: 外した後は View が届いても描かない（subscribe �
   expect(screen.queryByRole('region')).toBeNull();
 });
 
-test('別窓を開けないときは本体で選び、取り消し後に届いた一覧は表示しない', async () => {
+async function setupShare(callWindow: unknown, sources: () => Promise<unknown[]>) {
   const { createChannelCall } = await import('../../web/call/index.mjs');
-  const late = Promise.withResolvers<unknown[]>();
-  const { sources } = fixtures.windows['callWindow.picker'];
   const arm = vi.fn(() => true);
-  vi.stubGlobal('plyDesktop', {
-    callWindow: { open: async () => null, listen: vi.fn() },
-    callShare: { sources: vi.fn().mockReturnValueOnce(late.promise).mockResolvedValue(sources), arm },
-  });
+  vi.stubGlobal('plyDesktop', { callWindow, callShare: { sources, arm } });
+  const setHidden = vi.fn();
   const pick = vi.fn();
   const controller = createCallFakes();
   let options!: { prepareShare(): Promise<boolean>; onEnd(): void };
   const page = document.createElement('div');
   const calls = createChannelCall({
     callOptions: { page, createAttention: () => ({ dispose: vi.fn() }) },
-  }, { displays: () => ({ render: vi.fn(), pick, dispose: vi.fn() }), requestId: () => crypto.randomUUID() },
+  }, { getSelfPerson: vi.fn(), displays: () => ({ render: vi.fn(), pick, dispose: vi.fn() }), requestId: () => crypto.randomUUID() },
   (_host: unknown, deps: typeof options) => {
     options = deps;
-    return { controller, dispose: vi.fn() };
+    return { controller, setHidden, dispose: vi.fn() };
   }, {});
+  return { calls, options, page, pick, arm, setHidden };
+}
+
+test('通話の窓を閉じた後はカードの共有ボタンから本体で選んだ画面を許可する', async () => {
+  const ref = fixtures.windows['callWindow.ready'];
+  const { sources } = fixtures.windows['callWindow.picker'];
+  let receive!: (source: typeof ref, type: string) => void;
+  const { calls, options, pick, arm, setHidden } = await setupShare({
+    open: async () => ref, listen: (fn: typeof receive) => { receive = fn; },
+  }, async () => sources);
+  await Promise.resolve();
+  receive(ref, 'closed');
+  expect(setHidden).toHaveBeenCalledWith(true);
+  render(<CallCard view={fixtures.view as View} now={NOW} dispatch={({ action, value }) => {
+    if (action === 'share' && value) return options.prepareShare();
+  }} />);
+  press('画面を共有する');
+  await vi.waitFor(() => expect(pick).toHaveBeenLastCalledWith(expect.objectContaining({ sources })));
+  pick.mock.calls.at(-1)![0].onPick(sources[0]);
+  await vi.waitFor(() => expect(arm).toHaveBeenCalledWith(sources[0].id));
+  expect(pick).toHaveBeenLastCalledWith(null);
+  calls.dispose();
+});
+
+test('別窓を開けないときは本体で選び、取り消し後に届いた一覧は表示しない', async () => {
+  const late = Promise.withResolvers<unknown[]>();
+  const { sources } = fixtures.windows['callWindow.picker'];
+  const { calls, options, page, pick, arm } = await setupShare(
+    { open: async () => null, listen: vi.fn() },
+    vi.fn().mockReturnValueOnce(late.promise).mockResolvedValue(sources),
+  );
   await vi.waitFor(() => expect(page.dataset.mode).toBe(fixtures.view.mode));
   const first = options.prepareShare();
   const second = options.prepareShare();

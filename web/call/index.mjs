@@ -14,8 +14,8 @@ export function createChannelCall(host, ui, createConversationCalls, sidebar) {
   let cancel, android, view, closed = false, page = true;
   async function prepareShare() {
     cancel?.();
-    if (closed || !view) return false;
-    const target = page ? display : desktop;
+    if (!view) return false;
+    const target = page || closed ? display : desktop;
     const requestId = ui.requestId();
     const { promise, resolve } = Promise.withResolvers();
     const onCancel = cancel = () => {
