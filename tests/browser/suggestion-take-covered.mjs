@@ -3,8 +3,9 @@
 //   - 設定を開くと消え、どのページ（エージェント設定・使用量・プラグインなど）でも設定の上に浮かない。戻るとまた出る
 //   - 入力欄にフォーカスがあるまま設定へ移ったときも同じ
 //   - スマホの幅（360px）と、タッチの広い幅（1280px）の両方
-// 実行: node tests/browser/suggestion-take-covered.mjs   （playwright-core は playwright-cli 同梱のもの。PW_CORE・PW_CHROMIUM で替えられる）
+// 実行: node tests/browser/suggestion-take-covered.mjs   （playwright-core は リポジトリ同梱のもの。PW_CORE・PW_CHROMIUM で替えられる）
 // 本物のサーバー（fake のバックエンド・一時のデータ置き場・別ポート）だけと話す。fake は返答の「suggest:…」を候補にする
+import '../lib/source-read-guard.cjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,16 +13,10 @@ import { createRequire } from 'node:module';
 import { startServer } from '../lib/server.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 const results = [];
 const check = (ok, label, detail) => { if (!ok) throw new Error(`${label}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); results.push(label); };
 
-function chromiumPath() {
-  if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
-  const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-  const dirs = fs.readdirSync(base).filter(n => n.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
-  return path.join(base, dirs[0], 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
-}
 
 // ボタンが見えていて、その中心で一番上にあるのがボタン自身か（覆われていれば false）
 const take = (page) => page.evaluate(() => {
@@ -40,7 +35,7 @@ try {
   fs.mkdirSync(path.join(scratch, 'data'));
   fs.writeFileSync(path.join(scratch, 'data', 'prefs.json'), JSON.stringify({ memoryLearnPaused: true, composerSuggestions: true }));
   server = await startServer({ dataDir: path.join(scratch, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
-  browser = await chromium.launch({ executablePath: chromiumPath() });
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
 
   for (const [name, viewport, isMobile] of [['スマホ', { width: 360, height: 760 }, true], ['広い幅', { width: 1280, height: 900 }, false]]) {
     const ctx = await browser.newContext({ viewport, hasTouch: true, isMobile, locale: 'ja-JP' });
@@ -49,12 +44,11 @@ try {
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(`http://127.0.0.1:${server.port}/?token=${server.token}`, { waitUntil: 'load' });
     await page.locator('#prompt').waitFor();
-    await page.waitForTimeout(1500);
-    await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
+    await page.locator('html[data-agent-gate]').waitFor();
+    if (await page.locator('#onboardingDialog').isVisible()) await page.keyboard.press('Escape');
     // 新しい会話（狭い幅の ⚙・＋ は引き出しの中なので、押す代わりに click を呼ぶ）
     await page.evaluate(() => document.getElementById('newSession').click());
-    await page.waitForTimeout(700);
-    await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
+    await page.locator('html[data-agent-gate="off"]').waitFor();
     check(await page.evaluate(() => matchMedia('(pointer:coarse)').matches), `${name}: タッチの画面として開く`);
 
     // 候補を出す: 画面から送り、返答の候補が空の欄に出るのを待つ
