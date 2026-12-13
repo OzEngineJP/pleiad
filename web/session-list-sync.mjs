@@ -65,7 +65,7 @@ export function createSessionListRefresh({
     }
   }
 
-  function startRefresh() {
+  function startRefresh(sessionsOnly) {
     const version = ++generation;
     const current = () => !disposed && generation === version;
     const snapshot = list.beginSnapshot();
@@ -86,7 +86,7 @@ export function createSessionListRefresh({
     const listed = rows.catch(() => {}).finally(() => {
       if (active === run) active = null;
     });
-    const auxiliary = [
+    const auxiliary = sessionsOnly ? [] : [
       deliver(actions.listStatuses, [], publishStatuses),
       deliver(actions.loadPrefs, {}, publishPrefs),
       hasBackends() ? null : deliver(actions.listBackends, [], publishBackends),
@@ -100,15 +100,17 @@ export function createSessionListRefresh({
     return run;
   }
 
-  function refresh({ sharePending = false, listedOnly = false } = {}) {
+  function refresh({ sharePending = false, listedOnly = false, sessionsOnly = false } = {}) {
     if (disposed) return Promise.resolve();
     let run = active;
     if (queued && !sharePending) run = queued;
-    else if (!run) run = startRefresh();
+    else if (!run) run = startRefresh(sessionsOnly);
     else if (!sharePending) {
+      const previous = generation;
       const next = run.listed.then(() => {
+        if (previous !== generation) return null;
         queued = null;
-        return disposed ? null : active ?? startRefresh();
+        return disposed ? null : active ?? startRefresh(sessionsOnly);
       });
       run = queued = Object.assign(next.then(pass => pass), {
         listed: next.then(pass => pass?.listed).catch(() => {}),
@@ -150,6 +152,12 @@ export function createSessionListRefresh({
     partial: () => list.partial?.() ?? false,
     trimmed: () => list.trimmed?.() ?? list.partial?.() ?? false,
     reconnected: () => list.reconnected?.(),
+    invalidate() {
+      generation++;
+      active = null;
+      queued = null;
+      list.reset();
+    },
     patch: list.patch,
     loadMoreExternal,
     externalState: () => ({ more: list.externalMore?.() ?? false, loading: externalLoading }),
@@ -376,6 +384,7 @@ export function mountSessionSidebar(ports) {
     // 脇に出す行だけを頼む（親が一覧にある委譲された子は remoteRowsOf が外すので、送らせない）
     createSync: () => createSessionListSync({ listed: true }),
     publish: (hostId, rows) => side.setRemoteRows(hostId, rows),
+    onError: host => sideNote(host.name + ' — ' + t('app.noReply')),
   });
   /** ほかのホストの行の右クリック（読み取り系だけ。開く・作業場所と ID のコピー） */
   const remoteRowMenu = (s, x, y) => ports.showSidebarMenu(x, y, [
@@ -436,7 +445,6 @@ export function mountSessionSidebar(ports) {
     onSettings: () => ports.openSettings(),
     // 一覧の終わりまで来た（Pleiad の外で作った古い会話を読み足す）
     onMoreExternal: () => ports.loadMoreExternal?.(),
-    defaultHost: ports.defaultHost,
     visible: listVisible,
     onVisible: () => ports.widenList?.(),
   });

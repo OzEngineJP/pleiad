@@ -224,7 +224,7 @@ export default async function (t) {
     await h.flush();
     t.ok('同じ ready の繰り返し（能力の読み込みなど）は取り直しにならない', commandsOf(conn).length === 1 && h.queue.length === 0);
     conn.set('offline');
-    t.ok('切れたら、そのホストの行を消す', !h.published.has('studio') && h.publishLog.at(-1)[0] === 'studio' && h.publishLog.at(-1)[1] === null);
+    t.ok('切れても、そのホストの行を保つ', h.published.get('studio')?.length === 3 && h.publishLog.at(-1)[1]?.length === 3);
     conn.set('ready');
     await h.flush();
     t.ok('つなぎ直したら、全部から取り直す', commandsOf(conn).length === 2 && !('since' in commandsOf(conn)[1].args) && h.published.get('studio')?.length === 3);
@@ -235,10 +235,10 @@ export default async function (t) {
     const h = harness({ hosts: [LOCAL, STUDIO, MAC] });
     await h.lists.refresh({ force: true });
     t.ok('2 つのホストを取る', h.published.size === 2 && h.lists.size === 2);
-    h.hosts = [LOCAL, STUDIO, { ...MAC, askable: false, state: 'offline' }];
+    h.hosts = [LOCAL, STUDIO, { ...MAC, askable: false, state: 'no-access' }];
     h.lists.onHostsChanged();
     await h.flush();
-    t.ok('届かなくなったホストの行を消し、口の聞き手も外す', !h.published.has('mac') && h.published.has('studio') && h.connections.mac.listenerCount() === 0 && !h.lists.has('mac'));
+    t.ok('権限を失ったホストの行を消し、口の聞き手も外す', !h.published.has('mac') && h.published.has('studio') && h.connections.mac.listenerCount() === 0 && !h.lists.has('mac'));
     h.hosts = [LOCAL];
     h.lists.onHostsChanged();
     await h.flush();
