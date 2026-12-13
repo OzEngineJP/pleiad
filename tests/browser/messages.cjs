@@ -1,7 +1,10 @@
 // Run on an authenticated, isolated fake backend with onboarding completed.
 async page => {
   await page.locator('.row[data-session]').first().waitFor();
-  const target = await page.evaluate(() => localStorage.getItem('ply-test-session'));
+  await page.locator('#prompt').fill('echo:送信元の会話');
+  await page.locator('#prompt').press('Control+Enter');
+  await page.locator('#thread .m.ai').first().waitFor();
+  const target = await page.locator('.row.sel').getAttribute('data-session');
   await page.locator(`.row[data-session="${target}"]`).click();
   await page.waitForFunction(id => document.querySelector('.row.sel')?.dataset.session === id && document.querySelector('#cwdChip').dataset.value, target);
   await page.locator('#newSession').click();
