@@ -102,11 +102,12 @@ try {
   const to = await ungrouped.locator('.grp-head').boundingBox();
   assert(from && to, 'both drag endpoints must be visible');
   const start = { x: from.x + from.width / 2, y: from.y + from.height / 2 };
-  const end = { x: to.x + to.width / 2, y: to.y + to.height / 2 };
+  const end = { x: to.x + Math.min(20, to.width / 2), y: to.y + to.height / 2 };
   await page.evaluate(points => { window.__sidebarDragEndpoints = points; }, { start, end });
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
-  await page.mouse.move(start.x + 8, start.y + 8, { steps: 4 });
+  // Start the native drag inside the row before crossing the nearby group header.
+  await page.mouse.move(start.x - 30, start.y, { steps: 8 });
   await page.mouse.move(end.x, end.y, { steps: 16 });
   await page.mouse.up();
   await ungrouped.locator(`[data-session="${ordinary}"]`).waitFor();
