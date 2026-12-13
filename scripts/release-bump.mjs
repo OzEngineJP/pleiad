@@ -176,6 +176,14 @@ export async function main(argv, opts = {}) {
   return code;
 }
 
+// 手元のタグは用意済みなので origin を直接読む。通信障害は競合として扱わない。
+export function releaseRace(git, parent, tag) {
+  const refs = git(['ls-remote', 'origin', 'refs/heads/main', `refs/tags/${tag}`]).out.split(/\r?\n/);
+  const main = refs.find(ref => ref.endsWith('\trefs/heads/main'));
+  if (!main) throw new Error('origin/main を確認できない');
+  return main !== `${parent}\trefs/heads/main` || refs.some(ref => ref.endsWith(`\trefs/tags/${tag}`));
+}
+
 async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), out = (s) => console.log(s), err = (s) => console.error(s), today = localDate() } = {}, state = {}) {
   let o;
   try { o = parseArgs(argv); } catch (e) {
@@ -191,11 +199,16 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
   const notesPath = path.join(root, notesRel);
 
   const { PLY_RELEASE_PUSH_TOKEN: pushToken, ...childEnv } = process.env;
+  if (pushToken && (!o.pushExisting || o.kind !== 'beta')) {
+    err('送信用トークンは準備済みの先行版を --push-existing で送るときだけ使える');
+    return 1;
+  }
   const run = (cmd, args, { allowFail = false, inherit = false } = {}) => {
+    if (pushToken && cmd !== 'git') throw new Error('先行版の送信中に実行できるのは git だけです');
     // この git だけが main を origin に無い位置へ動かしてよい（.githooks/reference-transaction）。npm など git 以外の子には渡さない
     const env = cmd === 'git' ? { ...childEnv, PLEIAD_MAIN_UPDATE: '1' } : childEnv;
     // 認証情報は push のプロセスだけに渡し、コマンド行や .git/config には書かない。
-    if (cmd === 'git' && args[0] === 'push' && pushToken && o.kind === 'beta') {
+    if (cmd === 'git' && args[0] === 'push' && pushToken) {
       env.GIT_CONFIG_COUNT = '1';
       env.GIT_CONFIG_KEY_0 = 'http.https://github.com/.extraheader';
       env.GIT_CONFIG_VALUE_0 = 'AUTHORIZATION: basic ' + Buffer.from('x-access-token:' + pushToken).toString('base64');
@@ -229,9 +242,13 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
   if (dirty.length) errors.push(`作業ツリーが clean でない（原稿 ${notesRel} だけ未追跡でよい）:\n    ${dirty.join('\n    ')}`);
 
   const retry = `node scripts/release-bump.mjs ${version}${o.stable ? ' --stable' : ''} --push-existing`;
-  const send = () => {
+  const send = (parent) => {
+    const raced = () => pushToken && releaseRace(git, parent, tag);
+    const skip = () => { out('先に main かタグが更新されたため、この版は送らない'); return 0; };
+    if (raced()) return skip();
     out(`git push --atomic origin main ${tag}`);
     const r = git(['push', '--atomic', 'origin', 'main', tag], { allowFail: true, inherit: true });
+    if (!r.ok && raced()) return skip();
     if (!r.ok) { err(`push に失敗した。commit とタグはローカルに残っている。直してから ${retry}`); return 1; }
     out('送った。Evaluation release が CI を確認して公開する。見る: gh run list -w evaluation-release.yml -L 3');
     return 0;
@@ -245,7 +262,7 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
       err('作業ツリーが clean で、main の先頭が指定したタグと同じ版上げの commit のときだけ送れる');
       return 1;
     }
-    return send();
+    return send(release.parent);
   }
 
   // --from: 統合したブランチを main に早送りする（以降の検査は、早送りした後の main の内容に対して行う）。

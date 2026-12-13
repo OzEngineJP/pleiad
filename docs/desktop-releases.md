@@ -22,8 +22,9 @@ Pleiad の画面・サーバー・Electron を一つの `package.json.version` �
 
 ### 先行版は main が緑になったら自動で出す
 
-main への push で `Auto beta release`（`.github/workflows/auto-beta-release.yml`）が起きる。対象の commit が main の先端で、最後の β・安定版のタグより先にあり、出荷物（アプリに入るコード。`core/`・`web/`・`desktop/`・`mobile/`・`relay/`・`bin/`・`packages/`・`skills/`・`build/`・`assets/`、配布の設定と依存）が変わっていて、ci-gate と同じ判定で緑なら、`scripts/release-auto-beta.mjs` が次の先行版を作って main とタグを `--atomic` で送る。docs・tests・`.github`・scripts・site だけの変更では出さない。
-番号は機械的に決める。最新が `X.Y.Z-beta.N` なら `X.Y.Z-beta.(N+1)`、最新が正式版 `X.Y.Z` なら `X.Y.(Z+1)-beta.1`。人や bot が先に版を切った（タグがある）・main が先に進んだ・push が断られたときは、何も出さずに終わり、次の push の実行に任せる。走っている公開は取り消さない。
+main への push で `Auto beta release`（`.github/workflows/auto-beta-release.yml`）が起きる。対象の commit が main の先端で、最後の β・安定版のタグより先にあり、出荷物（アプリに入るコード。`core/`・`web/`・`desktop/`・`mobile/`・`relay/`・`bin/`・`packages/`・`skills/`・`build/`・`assets/`、配布の設定と依存）が変わっていて、ci-gate と同じ判定で緑なら、`scripts/release-auto-beta.mjs` が次の先行版の commit とタグを手元に作る。docs・tests・`.github`・scripts・site だけの変更では出さない。
+番号は機械的に決める。最新が `X.Y.Z-beta.N` なら `X.Y.Z-beta.(N+1)`、最新が正式版 `X.Y.Z` なら `X.Y.(Z+1)-beta.1`。人や bot が先に版を切った（タグがある）・main が先に進んだときは、何も出さずに終わり、次の push の実行に任せる。走っている公開は取り消さない。
+原稿の生成と試験まで終えて版番号が出たときだけ、GitHub App のトークンを発行する。トークンは送信専用のステップに渡す。そこで `node scripts/release-bump.mjs <版> --push-existing` が Git だけを動かし、main とタグを一括で送る。競合による見送りと区別するため、通信や権限のエラーは失敗として扱う。
 自動先行版の push には GitHub App `oz-pleiad-auto-release` の installation token を使う。App には Contents: write だけを与え、repository secret `PLY_AUTO_RELEASE_APP_PRIVATE_KEY` と variable `PLY_AUTO_RELEASE_APP_CLIENT_ID` に置く。`GITHUB_TOKEN` の push ではほかの workflow が起きないためで、値はログに出さない。App は ruleset「protect main」と「release tags」の bypass にだけ入れ、`PLY_RELEASE_ACTORS` にも足す（`Evaluation release` の actor 検査を通すため）。
 
 公開中は次のタグを作らない。`Evaluation release` の完了時に最新の main を調べ、待っていた変更を次の 1 版にまとめる。

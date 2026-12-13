@@ -239,7 +239,7 @@ export default async function (t) {
       t.ok('作成済みの版とタグだけを後から送れる', sent.code === 0 && git(origin, 'rev-parse', 'main') === head && git(origin, 'rev-parse', 'v0.1.0-beta.3^{commit}') === head, sent.out);
     }
 
-    // 版上げ 2 回目: 手で書いた原稿（未追跡）を使い、--push で main とタグが一緒に届く
+    // 版上げ 2 回目: 断片を消して手元で用意し、別のプロセスで作成済みの版だけを送る
     {
       fs.writeFileSync(path.join(work, 'releases', '0.1.0-beta.4.json'), CRLF(notes('0.1.0-beta.4')));
       // 自動先行版と同じ経路で、push だけに認証設定があり、main の更新が許可されることを確かめる。
@@ -248,14 +248,28 @@ export default async function (t) {
       git(work, 'config', 'core.hooksPath', hooks);
       fs.writeFileSync(path.join(hooks, 'pre-commit'), '#!/bin/sh\ntest -z "$PLY_RELEASE_PUSH_TOKEN" && test -z "$GIT_CONFIG_VALUE_0"\n', { mode: 0o755 });
       fs.writeFileSync(path.join(hooks, 'pre-push'), '#!/bin/sh\ntest "$PLEIAD_MAIN_UPDATE" = 1 && test -n "$GIT_CONFIG_VALUE_0" && test -z "$PLY_RELEASE_PUSH_TOKEN" && touch .git/push-checked\n', { mode: 0o755 });
+      const parent = git(origin, 'rev-parse', 'main');
+      const prepare = ['0.1.0-beta.4', '--skip-checks', '--consume-notes-fragments'];
+      const send = ['0.1.0-beta.4', '--push-existing'];
+      const prepared = bump(prepare);
+      t.ok('用意の段階では main とタグを送らない', prepared.code === 0 && git(origin, 'rev-parse', 'main') === parent && !git(origin, 'tag', '-l', 'v0.1.0-beta.4'), prepared.out);
       env.PLY_RELEASE_PUSH_TOKEN = 'fixture';
-      const r = bump(['0.1.0-beta.4', '--skip-checks', '--push', '--consume-notes-fragments']);
+      t.ok('トークン付きでは版の用意を拒む', bump(prepare).out.includes('送信用トークン'));
+      git(origin, 'tag', 'v0.1.0-beta.4', parent);
+      const taken = bump(send);
+      t.ok('タグが先にできたら何も送らず成功で終わる', taken.code === 0 && taken.out.includes('送らない') && git(origin, 'rev-parse', 'main') === parent, taken.out);
+      git(origin, 'tag', '-d', 'v0.1.0-beta.4');
+      git(origin, 'update-ref', 'refs/heads/main', baseSha);
+      const moved = bump(send);
+      t.ok('main が準備時の親と違えば何も送らず成功で終わる', moved.code === 0 && moved.out.includes('送らない') && !git(origin, 'tag', '-l', 'v0.1.0-beta.4'), moved.out);
+      git(origin, 'update-ref', 'refs/heads/main', parent);
+      const r = bump(send);
       delete env.PLY_RELEASE_PUSH_TOKEN;
       git(work, 'config', '--unset', 'core.hooksPath');
       const head = git(work, 'rev-parse', 'HEAD');
       t.ok('自動先行版の push フックには main の更新許可と一時的な認証設定が届く', fs.existsSync(path.join(work, '.git', 'push-checked')), r.out);
       t.ok('断片を削除した版も親の検査結果を使える', releaseCommitParent(head, work)?.parent === git(work, 'rev-parse', 'HEAD~1'));
-      t.ok('--push: main とタグ v<版> が origin に一緒に届く（push の命令は --atomic）', r.code === 0 && git(origin, 'rev-parse', 'main') === head && git(origin, 'rev-parse', 'v0.1.0-beta.4^{commit}') === head && r.out.includes('git push --atomic origin main v0.1.0-beta.4'), r.out);
+      t.ok('--push-existing: main とタグ v<版> が origin に一緒に届く（push の命令は --atomic）', r.code === 0 && git(origin, 'rev-parse', 'main') === head && git(origin, 'rev-parse', 'v0.1.0-beta.4^{commit}') === head && r.out.includes('git push --atomic origin main v0.1.0-beta.4'), r.out);
       t.ok('--consume-notes-fragments: 版の commit で releases/unreleased の断片を消す', files(head).includes('releases/unreleased/test-change.json') && !fs.existsSync(path.join(work, 'releases', 'unreleased', 'test-change.json')) && untouched(), `${files(head)}\n${r.out}`);
       t.ok('origin に届いた版上げ commit（beta.3 を含む 1 つ前も）が先に作ったタグ無しの commit を押し流さない', git(origin, 'rev-parse', 'main~1') === git(work, 'rev-parse', 'v0.1.0-beta.3^{commit}'));
     }

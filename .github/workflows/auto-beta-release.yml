@@ -49,14 +49,21 @@ jobs:
         run: |
           git config user.name "oz-pleiad-auto-release[bot]"
           git config user.email "oz-pleiad-auto-release[bot]@users.noreply.github.com"
+      - name: Prepare the next beta when main is green
+        id: prepare
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/release-auto-beta.mjs --repo "$GITHUB_REPOSITORY" --sha "$(git rev-parse HEAD)" --wait-minutes 45 --interval-seconds 30
       - name: Create a token for the release app
+        if: steps.prepare.outputs.version != ''
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.PLY_AUTO_RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.PLY_AUTO_RELEASE_APP_PRIVATE_KEY }}
-      - name: Publish the next beta when main is green
+      - name: Push the prepared beta
+        if: steps.prepare.outputs.version != ''
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.prepare.outputs.version }}
           PLY_RELEASE_PUSH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: node scripts/release-auto-beta.mjs --repo "$GITHUB_REPOSITORY" --sha "$(git rev-parse HEAD)" --wait-minutes 45 --interval-seconds 30
+        run: node scripts/release-bump.mjs "$VERSION" --push-existing

@@ -20,10 +20,17 @@ export default async function (t) {
   const checkout = steps.find(s => s.uses?.startsWith('actions/checkout@'));
   const install = steps.findIndex(s => s.run === 'npm ci');
   const issue = steps.findIndex(s => s.uses?.startsWith('actions/create-github-app-token@'));
-  const publish = steps.findIndex(s => s.run?.includes('scripts/release-auto-beta.mjs'));
-  t.ok('checkout は認証情報を残さず、npm ci の後で公開用トークンを発行する',
-    checkout.with['persist-credentials'] === false && !checkout.with.token && install >= 0 && install < issue && issue < publish);
-  t.ok('公開用トークンの受け渡しは自動先行版の実行ステップだけ',
+  const prepare = steps.findIndex(s => s.run?.includes('scripts/release-auto-beta.mjs'));
+  const publish = steps.findIndex(s => s.env?.PLY_RELEASE_PUSH_TOKEN);
+  t.ok('checkout は認証情報を残さず、npm ci → 用意 → 発行 → 送信の順に実行する',
+    checkout.with['persist-credentials'] === false && !checkout.with.token && install >= 0 &&
+    install < prepare && prepare < issue && issue < publish);
+  t.ok('版の準備ができたときだけトークンを発行して送る',
+    steps[prepare].id === 'prepare' && steps[issue].if === "steps.prepare.outputs.version != ''" &&
+    steps[publish].if === steps[issue].if && steps[publish].env.VERSION === '${{ steps.prepare.outputs.version }}');
+  t.ok('送信ステップは作成済みの版を送るコマンドだけで、npm や試験を直接呼ばない',
+    steps[publish].run === 'node scripts/release-bump.mjs "$VERSION" --push-existing');
+  t.ok('公開用トークンの受け渡しは送信ステップだけ',
     steps[publish].env.PLY_RELEASE_PUSH_TOKEN === '${{ steps.app-token.outputs.token }}' &&
     steps.every((s, i) => i === publish || !JSON.stringify(s).includes('steps.app-token.outputs.token')));
 

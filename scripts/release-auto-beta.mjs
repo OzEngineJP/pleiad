@@ -4,7 +4,7 @@
 //   node scripts/release-auto-beta.mjs --repo owner/repo --sha <40hex> [--wait-minutes 45] [--interval-seconds 30] [--dry-run]
 //
 // 流れ: main の先端か → 最後の v* タグより先で出荷物が変わったか → ci-gate と同じ判定で緑か →
-// releases/unreleased の断片を集約 → release-bump --push で版の commit とタグを作り、main とタグを atomic に送る。
+// 断片を集約 → 版の commit とタグを手元に作る。送信は別の step の --push-existing に任せる。
 // タグが先にあった・main が先に進んだときは何も出さず 0 で終わる（次の push の実行に任せる）。
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import releaseChannel from '../desktop/release-channel.cjs';
 import { compareVersions } from './release-info.mjs';
-import { VERSION_RE, localDate } from './release-bump.mjs';
+import { VERSION_RE, localDate, releaseRace } from './release-bump.mjs';
 import { aggregateNotes, isShippingPath, readFragments } from './release-notes-fragments.mjs';
 import { githubRequest, parseDuration, waitForCommitCi } from './release-ci-gate.mjs';
 
@@ -88,9 +88,8 @@ export async function main(argv, io = {}) {
     return 2;
   }
   if (o.help) { out('usage: node scripts/release-auto-beta.mjs --repo owner/repo --sha <40hex> [--wait-minutes 45] [--interval-seconds 30] [--dry-run]'); return 0; }
-  // App のトークンは版上げ処理にだけ引き継ぐ。公開リポジトリの取得には認証不要。
-  const { PLY_RELEASE_PUSH_TOKEN, ...readEnv } = process.env;
-  const git = (args, opts = {}) => run('git', args, { cwd: root, env: readEnv, ...opts });
+  if (process.env.PLY_RELEASE_PUSH_TOKEN) throw new Error('版の準備には送信用トークンを渡さない');
+  const git = (args, opts = {}) => run('git', args, { cwd: root, ...opts });
   const skip = (reason) => { out(`auto-beta: 出さない: ${reason}`); return 0; };
 
   git(['fetch', 'origin', 'main', '--tags']);
@@ -144,15 +143,14 @@ export async function main(argv, io = {}) {
   if (git(['tag', '--list', tag]).out) return skip(`${tag} は作成済み`);
   git(['checkout', '-B', 'main', o.sha]);
   fs.writeFileSync(path.join(root, 'releases', `${state.plan.version}.json`), JSON.stringify(notes, null, 2) + '\n', { flag: 'wx' });
-  const bump = run(process.execPath, ['scripts/release-bump.mjs', state.plan.version, '--consume-notes-fragments', '--push'], { cwd: root, allowFail: true, inherit: true });
+  const bump = run(process.execPath, ['scripts/release-bump.mjs', state.plan.version, '--consume-notes-fragments'], { cwd: root, allowFail: true, inherit: true });
+  if (releaseRace(git, o.sha, tag)) return skip('先に main かタグが更新された');
   if (bump.ok) {
-    out(`auto-beta: ${state.plan.version} を main とタグ ${tag} に送った。Evaluation release が公開を進める`);
+    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${state.plan.version}\n`);
+    out(`auto-beta: ${tag} を用意した。送信は次のステップで行う`);
     return 0;
   }
-  // 版上げの前提検査中にも競合しうる。手元のタグと衝突しないよう、リモートを直接読む。
-  const refs = git(['ls-remote', 'origin', 'refs/heads/main', `refs/tags/${tag}`]).out;
-  if (refs.includes(`refs/tags/${tag}`) || !refs.includes(`${o.sha}\trefs/heads/main`)) return skip('先に main かタグが更新された');
-  err(`release-bump が失敗した（exit ${bump.code}）。版上げと push のログを確かめる`);
+  err(`release-bump が失敗した（exit ${bump.code}）。版上げのログを確かめる`);
   return 1;
 }
 

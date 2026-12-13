@@ -250,6 +250,11 @@ export default async function (t) {
     t.ok('jobs は run の最新の attempt の番号で読む', calls.includes(`/repos/${REPO}/actions/runs/${r.id}/attempts/2/jobs?per_page=100`));
     t.ok('別の commit の run の jobs は読まない', !calls.some(p => p.includes('/runs/5/')));
     t.ok('読んだ状態の判定は reuse', evaluate(s).verdict === 'reuse');
+    const mainPush = await waitForCommitCi({
+      request: async p => p === `/repos/${REPO}/actions/runs/${r.id}` ? r : request(p),
+      repo: REPO, sha: SHA, deadlineMs: 0, intervalMs: 1,
+    });
+    t.ok('移行中の自動先行版は main の push だけでも成功を使う', mainPush.verdict === 'reuse' && mainPush.run.id === r.id, mainPush.reason);
     const queued = queueRun();
     const queueResponses = {
       [`/repos/${REPO}/actions/workflows/test.yml`]: WORKFLOW,
