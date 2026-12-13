@@ -780,22 +780,69 @@ export default async function (t) {
             o.done && o.result?.ok === true && wakes.length === 1 && wakes[0].t >= 20 * S, JSON.stringify({ result: o.result, calls }));
         } finally { r.h.cleanup(); }
       }
-      // 組織のホストが理由つきで止まり、retryAt が先: 起こしを送り直さず、その理由で止める
+      // 組織のホストが理由つきで止まり（前の起動の失敗の直後など）、retryAt が先: その時刻まで待ってから 1 回だけ起こす
       {
         const calls = [];
         const tenantId = 'workspace-a';
         const retryAt = new Date(BASE + 15 * S).toISOString();
-        const w = async (kind, args) => {
+        const w = async (kind, args, clock) => {
           if (kind === 'plus-hosts') return { ok: true, tenantId, hosts: [{ hostId: hostId1, tenantId, kind: 'cloud' }] };
           if (kind !== 'plus-cloud') return null;
-          calls.push(args.op);
+          calls.push({ op: args.op, t: clock.t });
+          if (args.op === 'wake') return { cloud: runningCloud };
           return { cloud: { visible: true, state: 'stopped', reason: 'capacity', retryAt } };
         };
         const r = rig({ workerRequest: w });
         try {
           const o = r.open(); await settle();
-          t.ok('a workspace host stopped with a reason and a future retryAt is not woken again before retryAt',
-            o.done && o.result?.ok === false && o.result?.reason === 'capacity' && !calls.includes('wake'), JSON.stringify({ result: o.result, calls }));
+          await r.advanceTo(14 * S);
+          const early = calls.filter(c => c.op === 'wake').length;
+          const doneEarly = o.done;
+          await r.advanceTo(30 * S); await settle();
+          const wakes = calls.filter(c => c.op === 'wake');
+          t.ok('a workspace host stopped with a reason and a retryAt 15 seconds ahead is not woken before retryAt, then woken once and opened',
+            early === 0 && !doneEarly && o.done && o.result?.ok === true && wakes.length === 1 && wakes[0].t >= 15 * S,
+            JSON.stringify({ early, doneEarly, result: o.result, calls }));
+        } finally { r.h.cleanup(); }
+      }
+      // retryAt が期限（180 秒）より後: 待たず、起こさずに、その理由で止める
+      {
+        const calls = [];
+        const tenantId = 'workspace-a';
+        const retryAt = new Date(BASE + 200 * S).toISOString();
+        const w = async (kind, args, clock) => {
+          if (kind === 'plus-hosts') return { ok: true, tenantId, hosts: [{ hostId: hostId1, tenantId, kind: 'cloud' }] };
+          if (kind !== 'plus-cloud') return null;
+          calls.push({ op: args.op, t: clock.t });
+          return { cloud: { visible: true, state: 'stopped', reason: 'capacity', retryAt } };
+        };
+        const r = rig({ workerRequest: w });
+        try {
+          const o = r.open(); await settle();
+          t.ok('a workspace host stopped with a reason and a retryAt after the deadline fails at once with that reason, without a wake',
+            o.done && o.result?.ok === false && o.result?.reason === 'capacity' && !calls.some(c => c.op === 'wake') && calls.every(c => c.t === 0),
+            JSON.stringify({ result: o.result, calls }));
+        } finally { r.h.cleanup(); }
+      }
+      // 起こした後の返事が理由つきの止まり: 待ち直さず、その理由で止める（起こしは 1 回だけ）
+      {
+        const calls = [];
+        const tenantId = 'workspace-a';
+        const retryAt = new Date(BASE + 15 * S).toISOString();
+        const w = async (kind, args, clock) => {
+          if (kind === 'plus-hosts') return { ok: true, tenantId, hosts: [{ hostId: hostId1, tenantId, kind: 'cloud' }] };
+          if (kind !== 'plus-cloud') return null;
+          calls.push({ op: args.op, t: clock.t });
+          if (args.op === 'wake') return { cloud: { visible: true, state: 'stopped', reason: 'capacity', retryAt: new Date(BASE + clock.t + 30 * S).toISOString() } };
+          return { cloud: { visible: true, state: 'stopped', reason: 'capacity', retryAt } };
+        };
+        const r = rig({ workerRequest: w });
+        try {
+          const o = r.open(); await settle();
+          await r.advanceTo(60 * S); await settle();
+          t.ok('a stopped-with-reason answer after the wake fails at once with that reason (one wake only)',
+            o.done && o.result?.ok === false && o.result?.reason === 'capacity' && calls.filter(c => c.op === 'wake').length === 1
+            && calls.at(-1).op === 'wake', JSON.stringify({ result: o.result, calls }));
         } finally { r.h.cleanup(); }
       }
     }

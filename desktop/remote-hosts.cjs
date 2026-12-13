@@ -353,8 +353,17 @@ function createRemoteHosts(deps) {
         cloud = await inspectCloud({ ...scope, fresh: true }, deadline);
         continue;
       }
-      // Plus が retryAt を返している間は、起こしを送り直さない（理由つきで止まったワークスペースのホストも同じ）
-      const retryPending = Date.parse(cloud.retryAt ?? '') > now();
+      // Plus が retryAt を返している間は、起こしを送り直さない。理由つきで止まったワークスペースのホスト
+      // （前の起動の失敗の直後など）は、retryAt が期限内なら、その時刻まで待ってから 1 回だけ起こす。
+      // retryAt が期限より後なら待たず、その理由で止める。起こした後の理由つきの止まり（wakes >= 1）は待ち直さない
+      const retryAtMs = Date.parse(cloud.retryAt ?? '');
+      const retryPending = retryAtMs > now();
+      if (wake && retryPending && wakes === 0 && cloud.state === 'stopped' && scope.tenantId && retryAtMs <= deadline) {
+        const { cloudDelay } = await cloudDesktop();
+        await pauseCloud(cloudDelay(cloud.retryAt, now()));
+        cloud = await inspectCloud({ ...scope, fresh: true }, deadline);
+        continue;
+      }
       if (wake && !retryPending && (action.action === 'wake' || (wakes === 0 && cloud.state === 'stopped' && scope.tenantId))) {
         wakes += 1;
         cloud = await inspectCloud({ ...scope, fresh: true, wake: true }, deadline);
