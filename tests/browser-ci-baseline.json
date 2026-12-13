@@ -80,9 +80,11 @@
   "visualize-widen.cjs",
   "wait-strip.cjs",
   "work-dialog-composer.mjs",
+  "work-dialog-keep-open.mjs",
   "work-dialog-live-stream.mjs",
   "work-dialog-search-menu.mjs",
   "workspace-app.mjs",
+  "workspace-database.mjs",
   "workspace-pages-browser.mjs",
   "workspace-plus-editor.mjs",
   "workspace-plus-live.mjs"
