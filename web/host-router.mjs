@@ -298,6 +298,10 @@ export function createHostRouter({
         }
         return sendPrepared(local, localRequestHost, Boolean(waiting));
       }
+      if (command === 'listSessions' || command === 'loadSession' || command === 'invoke') {
+        const local = hostConnections.hostConnection('local');
+        if (local.canReadStopped) return local.command(command, payload, options);
+      }
       return localRequestHost(command, payload, options);
     }
     const connection = hostConnections.hostConnection(targetHost);

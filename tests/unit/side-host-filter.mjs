@@ -1,4 +1,4 @@
-// 脇の木の「ホストで絞る」（U-4-3）。既定（どの端末もこの端末のホスト = local）・端末ごとの保存・
+// 脇の木の「ホストで絞る」（U-4-3）。既定（すべて）・端末ごとの保存・
 // 行に添えるホスト名・絞っているときの届かないホストの 1 行を、web/side.mjs を dom-stub で描いて確かめる。
 import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
 import { workspaceHostsFromPlus } from '../../web/workspace-hosts.mjs';
@@ -113,15 +113,15 @@ function mountFilter(seen) {
 }
 
 export default async function (t) {
-  // ---- ブラウザー・携帯: PC と同じ既定（この端末がつないでいるホスト "local"）。行の添え字は絞っていないときだけ
+  // ---- ブラウザー・携帯: PC と同じ既定（すべて）。行の添え字は絞っていないときだけ
   const browser = installDom();
   try {
     const seen = {};
     const side = createSide({ mountSidebarFilter: mountFilter(seen) });
     side.setDirectory({ hosts: HOSTS, channels: CHANNELS, bots: BOTS });
-    t.ok('ブラウザーでも既定でこの端末のホストだけを通す', side.hostPass('local') && !side.hostPass('studio'));
-    t.ok('まだ選んでいなくても、既定のホストを絞り込みの条件に出す',
-      side.filter.host === undefined && seen.value.value.some((c) => c.kind === 'host' && c.values[0] === 'local'));
+    t.ok('ブラウザーの既定はすべて', side.hostPass('local') && side.hostPass('studio'));
+    t.ok('未選択ならホストの条件は出さない',
+      side.filter.host === undefined && !seen.value.value.some((c) => c.kind === 'host'));
     t.ok('2 つ以上のホストがあるときだけ、絞り込みの選択肢にホストが加わる', seen.value.kinds.some((k) => k.id === 'host'));
     side.setFace('channels');
     side.render([], { statuses: [{ status: 'A' }], threads: [] });
@@ -131,8 +131,8 @@ export default async function (t) {
       remote: find(root, (n) => n.classList.contains('grp-name') && n.textContent === 'design'),
     });
     const before = titles();
-    t.ok('既定ではこの端末のホストの行だけを描き、その行に札を付けない',
-      Boolean(before.local) && !before.local.dataset.host && !before.remote,
+    t.ok('既定では両方を描いてほかのホストに札を付ける',
+      Boolean(before.local) && !before.local.dataset.host && before.remote?.dataset.host === 'Studio',
       `${before.local?.dataset.host} / ${before.remote?.dataset.host}`);
     seen.value.onChange([]);   // ホストの条件を外して「すべて」に戻す
     side.render([], { statuses: [{ status: 'A' }], threads: [] });
@@ -155,15 +155,16 @@ export default async function (t) {
     const seen = {};
     const side = createSide({ mountSidebarFilter: mountFilter(seen) });
     side.setDirectory({ hosts: HOSTS, channels: CHANNELS, bots: BOTS });
-    t.ok('デスクトップでは既定でこの PC だけを通す', side.hostPass('local') && !side.hostPass('studio'));
-    t.ok('既定のこの PC も、絞り込みの条件として出す',
-      seen.value.value.some((c) => c.kind === 'host' && c.values[0] === 'local'), JSON.stringify(seen.value.value));
+    t.ok('デスクトップの既定もすべて', side.hostPass('local') && side.hostPass('studio'));
+    t.ok('未選択ならホストの条件は出さない',
+      !seen.value.value.some((c) => c.kind === 'host'), JSON.stringify(seen.value.value));
     side.setFace('channels');
     side.render([], { statuses: [{ status: 'A' }], threads: [] });
     const root = desktop.els.get('groups');
     const localTitle = find(root, (n) => n.classList.contains('grp-name') && n.textContent === 'dev');
     t.ok('この PC の行には、ホスト名を添えない', Boolean(localTitle) && !localTitle.dataset.host);
-    t.ok('ほかのホストの行は描かない', !find(root, (n) => n.classList.contains('grp-name') && n.textContent === 'design'));
+    seen.value.onChange([{ kind: 'host', values: ['local'] }]);
+    t.ok('この PC に絞るとほかのホストの行は描かない', !find(root, (n) => n.classList.contains('grp-name') && n.textContent === 'design'));
     t.ok('ほかのホストの bot の行も描かない', !find(root, (n) => n.classList.contains('host-suffix')));
 
     // 人がホストを選ぶ・ほかの条件を変える・ホストの条件を外す
@@ -323,7 +324,7 @@ export default async function (t) {
     const archivedRemote = { id: 'c3', kind: 'channel', name: 'old-design', hostId: 'studio', archivedAt: 100 };
     side.setDirectory({ hosts: HOSTS, channels: [...CHANNELS, archivedRemote], bots: BOTS });
     side.setFace('channels');
-    seen.value.onChange([]);   // ほかのホストの行も描く（既定はこの端末のホストだけ）
+    seen.value.onChange([]);
     side.render([], { statuses: [], threads: [] });
     const root = menuEnv.els.get('groups');
     const triggerMenu = (label) => {
@@ -655,7 +656,7 @@ export default async function (t) {
     searchHostEnv.els.get('q').value = 'gateway';
     side.render([], { statuses: [], threads: [] });
     await waitAsked();
-    t.ok('既定のこの PC の絞り込みでは、検索はこの PC へだけ問い合わせる', asked.join() === 'local', JSON.stringify(asked));
+    t.ok('既定の検索は両方に問い合わせる', asked.sort().join() === 'local,studio', JSON.stringify(asked));
 
     asked.length = 0;
     seen.value.onChange([{ kind: 'host', values: ['studio'] }]);

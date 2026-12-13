@@ -4,7 +4,7 @@
 import { t } from './i18n.mjs';
 
 // wait: R2 から戻している間の読み直しの上限。画面が見なくなった後まで読み続けないための歯止めで、
-// 1 回の待ちは retryAfter（最長 RESTORE_WAIT_MAX_S 秒）。尽きたら読めない扱い（空）で返し、次の更新・開き直しで読み直す
+// 1 回の待ちは retryAfter（最長 RESTORE_WAIT_MAX_S 秒）。尽きたら読み取りを打ち切り、次の更新・開き直しで読み直す
 const RESTORE_POLL_LIMIT = 20;
 const RESTORE_WAIT_MAX_S = 10;
 const EMPTY_REASONS = new Set(['not_found', 'unsupported_backend', 'encrypted', 'too_large']);
@@ -25,7 +25,8 @@ export function stoppedCloudPath({ tenantId, hostId = null, kind, params = {} })
 }
 
 function emptyPage(kind) {
-  if (kind === 'lists') return { sessions: [], channels: [], moreSessions: 0, moreChannels: 0 };
+  // 読めなかった一覧で前回の成功分を上書きしない。
+  if (kind === 'lists') throw stoppedFailure(t('app.noReply'));
   if (kind === 'chat') return { messages: [], total: 0, nextBefore: null };
   return { posts: [], total: 0, nextBefore: null };
 }
@@ -47,7 +48,7 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
       signal?.throwIfAborted();
       const body = await read(hostId, kind, params, signal);
       signal?.throwIfAborted();
-      // 戻せなかった（restore_failed）ものは待っても戻らない。読めない理由と同じに、空で返す
+      // 戻せなかった（restore_failed）ものは待っても戻らない。一覧は失敗、本文は空で返す
       if (body?.state === 'restore_failed') return emptyPage(kind);
       if (body?.state === 'restoring') {
         if (polls >= RESTORE_POLL_LIMIT) return emptyPage(kind);

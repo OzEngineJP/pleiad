@@ -219,6 +219,47 @@ export default async function (t) {
   });
 
   await withPage(async () => {
+    const slow = Promise.withResolvers();
+    let directory, fail = false, localReads = 0;
+    const states = { local: 'cloud-stopped', studio: 'connecting' };
+    const listeners = new Map();
+    const connections = Object.fromEntries(Object.keys(states).map(id => [id, {
+      onState(fn) { listeners.set(id, fn); return () => listeners.delete(id); },
+    }]));
+    const sidebar = createSidebar({
+      side: { setDirectory(data) { directory = data; }, refreshChannelExtras() {} },
+      hostConnections: { hostConnection: id => connections[id] },
+      hostStateOf: id => states[id],
+      plusHosts: () => [{ id: 'studio', status: 'online' }],
+      async invokeOn(id, op) {
+        if (op === 'channels.list' && id === 'local') { localReads++; return slow.promise; }
+        if (op === 'channels.list' && fail) throw new Error('timeout');
+        if (op === 'channels.list') return { channels: [{ id: 'news', name: 'news', kind: 'channel' }] };
+        if (op === 'bots.list' && id === 'studio') return { bots: [{ id: 'owl', name: 'owl' }] };
+        return {};
+      },
+    }, () => ({ tab: 'chats', setDot() {} }));
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('接続前は一覧を確定しない', !directory.channels.length && !directory.bots.length);
+      states.studio = 'ready';
+      listeners.get('studio')('ready');
+      await new Promise(resolve => setImmediate(resolve));
+      const visible = () => directory.channels[0]?.id === 'news' && directory.bots[0]?.id === 'owl';
+      t.ok('同じホストが接続したら、停止中の自分の返事を待たずにチャンネルと bot を出す', visible());
+      t.ok('接続が変わらないホストに同じ要求を重ねない', localReads === 1);
+      slow.resolve({ channels: [] });
+      await sidebar.load();
+      fail = true;
+      await sidebar.load();
+      t.ok('一時的な失敗では表示を保ち、読めなかったことも伝える', visible() && directory.unreached.some(h => h.hostId === 'studio'));
+      states.studio = 'no-access';
+      listeners.get('studio')('no-access');
+      t.ok('権限を失えばすぐに両方消す', !directory.channels.length && !directory.bots.length);
+    } finally { slow.resolve({ channels: [] }); sidebar.dispose(); }
+  });
+
+  await withPage(async () => {
     let reads = 0;
     const pending = Promise.withResolvers();
     const opened = [];

@@ -7,6 +7,7 @@
 // 検索は Chats と同じ欄（#q）で両方を横断する（side.connectChannels。結果の行に「Chats」「#チャンネル」）。
 // 読むのは channels.list・bots.list・channels.search・routines.list（routine-store.mjs）、更新は出来事 channelsChanged・channelPost・channelRead・channelThread・botsChanged・routinesChanged。
 // 開く操作は Channels の公開口へ渡す。
+import { hostAccessLost } from '../host-connection.mjs';
 import { personFace } from '../generated/react.mjs';
 import { el, icon } from '../dom.mjs';
 import { sideAddRow, sideDisclosure } from '../side.mjs';
@@ -96,26 +97,49 @@ export function createSidebar(host, getTabs) {
   const localHostName = () => host.localHost?.()?.name ?? '';
   const hostList = () => channelHosts(host);
   const hostName = id => id === 'local' && !currentWorkspaceId() ? localHostName() : S.hosts.find(h => h.id === id)?.name ?? id;
-  const hostIdsOf = (rows) => (rows ?? []).map((h) => h.id).sort();
-  const sameHostIds = (a, b) => a.length === b.length && a.every((id, i) => id === b[i]);
-  let loadingHostIds = null;
-  // running の放送・Plus の一覧の後に呼ぶ。id の集まりが変わったときだけ読み直す（running は作業中 1 秒に 1 回届く）
-  function hostsChanged() {
-    const now = hostIdsOf(hostList());
-    if (currentWorkspaceId() && S.hosts.some(h => !now.includes(h.id))) {
-      S.hosts = S.hosts.filter(h => now.includes(h.id));
-      S.bots = S.bots.filter(b => now.includes(b.hostId ?? 'local'));
-      S.channels = S.channels.filter(c => now.includes(c.hostId ?? 'local'));
-      S.unreached = S.unreached.filter(h => now.includes(h.hostId));
-      if (!now.includes(S.createHost)) S.creating = false;
-      useRoutineStores();
-      paint();
-      reloadSoon();
-      return;
-    }
-    if (sameHostIds(now, hostIdsOf(S.hosts)) || sameHostIds(now, loadingHostIds ?? [])) return;
-    reloadSoon();
+  const answersByHost = new Map();
+  const watched = new Map();
+  const pending = new Map();
+  let generation = 0;
+  const signature = rows => JSON.stringify(rows.map(h => [h.id, h.state, h.askable]));
+
+  function forget(id) {
+    answersByHost.delete(id);
+    pending.delete(id);
+    unreachedHosts.delete(id);
+    watched.get(id)?.off();
+    watched.delete(id);
   }
+
+  function hostsChanged() {
+    const hosts = hostList();
+    if (signature(hosts) === signature(S.hosts)) return;
+    // 古い返事を無効にする。別のホストのタイムアウトを待たずに読み直す。
+    generation++;
+    loading = null;
+    for (const h of S.hosts) {
+      const next = hosts.find(row => row.id === h.id);
+      if (!next) forget(h.id);
+      else {
+        if (next.state !== h.state) pending.delete(h.id);
+        if (hostAccessLost(next.state)) answersByHost.delete(h.id);
+      }
+    }
+    if (!hosts.some(h => h.id === S.createHost)) S.creating = false;
+    S.hosts = hosts;
+    publishDirectory();
+    void load();
+  }
+
+  function watch(h) {
+    if (!host.hostConnections || h.id.startsWith('cloud:') || (h.id !== 'local' && !h.askable && h.state !== 'cloud-stopped')) return;
+    const connection = host.hostConnections.hostConnection(h.id);
+    if (!connection?.onState || watched.get(h.id)?.connection === connection) return;
+    watched.get(h.id)?.off();
+    const off = connection.onState(hostsChanged);
+    watched.set(h.id, { connection, off });
+  }
+
   const offPlusHosts = host.plusHost?.subscribeHosts?.(() => hostsChanged()) ?? null;
   // ワークスペースを切り替えている間（web/workspace-switch-gate.mjs）は、遅いホストを短い待ちで切り上げて、先に出す。切り上げたホストの行は、
   // 覆いが外れた後の読み直し（cutShort）で後から足す
@@ -134,7 +158,7 @@ export function createSidebar(host, getTabs) {
   async function fetchHost(h) {
     const state = h.state === 'ready' ? 'error' : h.state;
     if (h.id.startsWith('cloud:')) return { hostId: h.id, unreached: { state } };
-    if ((!h.askable && h.state !== 'cloud-stopped') || (!currentWorkspaceId() && h.id !== 'local' && h.state !== 'ready' && h.state !== 'cloud-stopped')) return { hostId: h.id, unreached: { state } };
+    if (h.state !== 'ready' && h.state !== 'cloud-stopped') return { hostId: h.id, unreached: { state } };
     try {
       // 状態の一覧と改名の記録は、古い版のホストには無い（無くても一覧は出す）
       // ワークスペースの一覧を読み終えるまでは、ほかのホストへは送らない（scope の無い相手は未指定を個人として扱う）。手元は送ってよい
@@ -156,8 +180,8 @@ export function createSidebar(host, getTabs) {
         statuses: Array.isArray(st) ? st : st?.statuses ?? [],
         renames: rn?.renames ?? [],
       };
-    } catch {
-      return { hostId: h.id, unreached: { state } };
+    } catch (error) {
+      return { hostId: h.id, unreached: { state: error?.state ?? state } };
     }
   }
   // 改名に間に合わなかったホストが「届かない」から「届く」に変わったときだけ、旧名を改名の記録に合わせて直す（手元の PC は対象外）。
@@ -226,8 +250,19 @@ export function createSidebar(host, getTabs) {
 
   // ---------------------------------------------------------------- 読み込み
   let reloadTimer = 0, loading = null, disposed = false;
-  // 読みの進行中にワークスペースの一覧が ready になった（ready 由来の読み直し）。終わったら必ずもう 1 回読む
-  let reloadAfterReady = false;
+  function publishDirectory() {
+    const answers = S.hosts.map(h => answersByHost.get(h.id)).filter(Boolean);
+    const merged = mergeHostScoped(answers.map(a => a.previous ?? a), { locale: navigator.language });
+    S.channels = merged.channels;
+    const hostKey = ({ hostId }) => hostId === 'local' ? host.ownHostId?.() || hostId : hostId;
+    S.direct = answers.filter(a => a.candidates?.length).sort((a, b) => hostKey(a).localeCompare(hostKey(b), 'en'))[0];
+    S.bots = merged.bots.map(x => shownBot(x, t));
+    S.statusHeadings = merged.statusHeadings;
+    S.unreached = answers.filter(a => a.unreached).map(a => ({ hostId: a.hostId, ...a.unreached }));
+    useRoutineStores();
+    paint();
+  }
+
   function reloadSoon() {
     if (disposed) return;
     S.stale = true;
@@ -239,53 +274,45 @@ export function createSidebar(host, getTabs) {
     clearTimeout(reloadTimer);
     if (loading) { S.stale = true; return loading; }
     S.stale = false;
+    const run = ++generation;
+    const workspaceId = currentWorkspaceId();
+    const current = () => !disposed && run === generation && currentWorkspaceId() === workspaceId;
     loading = (async () => {
       try {
-        const workspaceId = currentWorkspaceId();
-        // 切り替え直後のホストの回答待ちを「bot が 0 件」として新規作成へ進めない。
-        if (workspaceId) await host.workspaceHostsSettled?.();
-        if (disposed || currentWorkspaceId() !== workspaceId) return;
+        await host.workspaceHostsSettled?.();
+        if (!current()) return;
         const hosts = hostList();
-        loadingHostIds = hostIdsOf(hosts);
-        const answers = await Promise.all(hosts.map(fetchHost));
-        if (disposed || currentWorkspaceId() !== workspaceId || !sameHostIds(loadingHostIds, hostIdsOf(hostList()))) return;
-        S.hosts = hosts;
-        useRoutineStores();
-        // 今の PC の口がまだ答えない（つながっていない）ときは、持っている一覧を消さない。つながったら読み直す
-        if (!workspaceId && answers.find((a) => a.hostId === 'local')?.unreached) {
-          S.stale = true;
-          if (!S.loaded) paint();
-          return;
-        }
-        const merged = mergeHostScoped(answers, { locale: navigator.language });
-        S.channels = merged.channels;
-        // 両者が同じ共有ホストを選ぶよう、手元のホストも実際の ID で比べる。
-        const hostKey = ({ hostId }) => hostId === 'local' ? host.ownHostId?.() || hostId : hostId;
-        S.direct = answers.filter(a => a.candidates?.length).sort((a, b) => hostKey(a).localeCompare(hostKey(b), 'en'))[0];
-        S.bots = merged.bots.map((x) => shownBot(x, t));
-        S.statusHeadings = merged.statusHeadings;
-        S.unreached = merged.unreached;
-        S.loaded = true;
-        paint();
+        for (const id of watched.keys()) if (!hosts.some(h => h.id === id)) forget(id);
+        for (const id of answersByHost.keys()) if (!hosts.some(h => h.id === id)) forget(id);
+        for (const h of hosts) watch(h);
+        S.hosts = hostList();
+        publishDirectory();
+        await Promise.all(S.hosts.map(async h => {
+          // 別のホストの接続が変わっても、進行中の読み取りを重ねない。
+          const request = pending.get(h.id) ?? fetchHost(h);
+          pending.set(h.id, request);
+          const answer = await request;
+          if (pending.get(h.id) === request) pending.delete(h.id);
+          if (!current()) return;
+          const last = answersByHost.get(h.id);
+          if (answer.unreached && !hostAccessLost(answer.unreached.state) && last) {
+            answer.previous = last.unreached ? last.previous : last;
+          }
+          answersByHost.set(h.id, answer);
+          publishDirectory();
+        }));
+        if (!current()) return;
+        const answers = S.hosts.map(h => answersByHost.get(h.id));
+        S.loaded = answers.some(a => !a.unreached);
         const recovered = collectRecovered(answers);
-        if (wantDefault && getTabs?.()?.tab === 'channels' && !S.view) openDefault({ onDestination: typeof wantDefault === 'function' ? wantDefault : undefined });
+        if (S.loaded && wantDefault && getTabs?.()?.tab === 'channels' && !S.view) openDefault({ onDestination: typeof wantDefault === 'function' ? wantDefault : undefined });
         repairStatuses(answers, recovered);
       } catch {
-        // まだつながっていない・切れている。次の出来事（つながると一覧の出来事が届く）で読み直す
-        S.stale = true;
-        if (!disposed && !S.loaded) paint();
+        if (current()) S.stale = true;
       } finally {
-        const hostIdsDrifted = loadingHostIds && !sameHostIds(hostIdsOf(hostList()), loadingHostIds);
-        loadingHostIds = null;
-        loading = null;
-        if (hostIdsDrifted) reloadSoon();
-        if (cutShort) {
-          cutShort = false;
-          reloadSoon();
-        }
-        if (reloadAfterReady) {
-          reloadAfterReady = false;
-          if (!disposed) load();
+        if (current()) {
+          loading = null;
+          if (cutShort) { cutShort = false; reloadSoon(); }
         }
       }
     })();
@@ -296,6 +323,12 @@ export function createSidebar(host, getTabs) {
   // 切り替えたときも同じ（ホストの一覧はワークスペースで絞る）
   const offWorkspaceReady = onCurrentWorkspace(() => {
     if (!currentWorkspaceReady()) return;
+    generation++;
+    loading = null;
+    for (const id of watched.keys()) forget(id);
+    pending.clear();
+    answersByHost.clear();
+    unreachedHosts.clear();
     S.hosts = [];
     S.bots = [];
     S.channels = [];
@@ -307,8 +340,6 @@ export function createSidebar(host, getTabs) {
     useRoutineStores();
     paint();
     S.stale = true;
-    // 進行中の読みは ready 前の答えを返す（load は同じ promise を返すだけ）。終わったら読み直すよう覚える
-    if (loading) { reloadAfterReady = true; return; }
     load();
   });
 
@@ -682,6 +713,7 @@ export function createSidebar(host, getTabs) {
     const channel = S.channels.find(c => local(c) && c.kind === 'channel' && !c.home && !c.archivedAt)
       ?? S.channels.find(c => local(c) && c.kind === 'channel' && !c.home)
       ?? S.channels.find(c => c.kind === 'direct');
+    if (!first && !channel && S.unreached.some(row => row.hostId === at)) return;
     return first?.dmChannelId ? { kind: 'channel', id: first.dmChannelId, ...detail }
       : channel ? viewAt(channel, { kind: 'channel', id: channel.id })
         : first ? { kind: 'bot', id: first.id, ...detail } : { kind: 'bot', id: 'new' };
@@ -696,6 +728,7 @@ export function createSidebar(host, getTabs) {
     if (!S.loaded) { wantDefault = onDestination ?? true; return; }
     wantDefault = false;
     const destination = defaultDestination();
+    if (!destination) { wantDefault = onDestination ?? true; return; }
     onDestination?.(destination);
     navigate(destination);
   }
@@ -747,7 +780,7 @@ export function createSidebar(host, getTabs) {
     for (let tries = 0; tries < 3; tries += 1) {
       await load();
       if (disposed) return false;
-      if (!S.stale) return true;
+      if (!S.stale) return S.loaded;
     }
     return false;
   }
@@ -798,6 +831,7 @@ export function createSidebar(host, getTabs) {
       disposed = true;
       offWorkspaceReady();
       offPlusHosts?.();
+      for (const id of watched.keys()) forget(id);
       clearTimeout(reloadTimer);
       for (const entry of routineStores.values()) entry.off();
       routineStores.clear();
