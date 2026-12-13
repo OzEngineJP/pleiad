@@ -103,5 +103,10 @@
   "work-dialog-stop.mjs": {"seconds": 10, "agentBrowser": true},
   "work-dialog-use-file.mjs": {"seconds": 18, "agentBrowser": true},
   "workspace-database.mjs": 58,
-  "workspace-plus-newer-block.mjs": 7
+  "workspace-plus-newer-block.mjs": 7,
+  "work-dialog-keep-open.mjs": {"seconds": 30, "agentBrowser": true},
+  "visualize-card-mouse.mjs": 30,
+  "missing-agent.mjs": 60,
+  "browser-video-w3.cjs": {"seconds": 30, "root": true},
+  "work-dialog-search-menu.mjs": {"seconds": 60, "agentBrowser": true}
 }
