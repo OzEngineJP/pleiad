@@ -8,9 +8,16 @@ const { syncBuiltinESMExports } = require('node:module');
 const exceptions = require('./source-read-allow.json');
 const root = path.resolve(__dirname, '../..');
 const code = /\.(?:[cm]?[jt]sx?|css|html|sh|ps1|kt|swift)$/i;
+const dependency = /(?:^|\/)node_modules\//i;
 
 function relative(file) {
   return path.relative(root, file).split(path.sep).join('/');
+}
+
+// 読み取り先とスタックの両方で、リポジトリ内の製品コードだけを対象にする。
+function isProductCode(file) {
+  return code.test(file) && !path.isAbsolute(file) && !dependency.test(file)
+    && !/^(?:\.\.\/|tests\/|docs\/)|(?:^|\/)\.git\//i.test(file);
 }
 
 function check(file) {
@@ -19,7 +26,7 @@ function check(file) {
   if (typeof file === 'string' && file.startsWith('file:')) file = fileURLToPath(file);
   if (typeof file !== 'string' || !code.test(file)) return;
   const target = relative(file);
-  if (/^(?:\.\.\/|tests\/|docs\/)|(?:^|\/)(?:node_modules|\.git)\//i.test(target) || path.isAbsolute(target)) return;
+  if (!isProductCode(target)) return;
 
   // Node 22 の読み込み器は試験が包んだ readFile を呼ぶため、呼び出し元より先に調べる。
   const frames = getCallSites(32).slice(2);
@@ -27,16 +34,16 @@ function check(file) {
   let caller;
   for (const { scriptName } of frames) {
     if (!scriptName || scriptName.startsWith('node:')) continue;
-    const source = relative(scriptName.startsWith('file:') ? fileURLToPath(scriptName) : scriptName);
+    const script = scriptName.startsWith('file:') ? fileURLToPath(scriptName) : scriptName;
+    if (!path.isAbsolute(script)) continue;
+    const source = relative(script);
     // readFile が内部で open を呼ぶ場合は外側で検査済み。
-    if (scriptName === __filename) return;
-    if (source.includes('/node_modules/')) {
-      if (!caller) return;
-      continue;
-    }
+    if (script === __filename) return;
+    // ライブラリ自身の読み取りは通す。試験を呼んだ Vitest などは読み飛ばす。
+    if (!caller && dependency.test(source)) return;
     // 試験が fs を包んでいても、その先に製品の呼び出し元があれば通す。
-    if (!source.startsWith('tests/')) return;
-    caller ??= source;
+    if (isProductCode(source)) return;
+    if (source.startsWith('tests/')) caller ??= source;
   }
   if (!caller || exceptions.some(([test, pattern]) => test === caller && path.posix.matchesGlob(target, pattern))) return;
   throw Object.assign(new Error(caller + ' から ' + target + ' を直接読めません。製品を動かして確かめてください。'),
