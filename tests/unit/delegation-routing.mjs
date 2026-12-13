@@ -825,8 +825,8 @@ export default async function (t) {
 
   // ---- 子の思考の強さ
   const strictFails = (raw, code) => { try { normalizeSettings(raw, { strict: true }); return false; } catch (e) { return e instanceof RoutingSettingsError && e.code === code; } };
-  t.ok('強さの既定: 段 1 low・段 2 medium（Codex は low）・段 3 medium・段 4 high', JSON.stringify(settings.efforts)
-    === '{"t1":{"*":"low"},"t2":{"*":"medium","codex:gpt-6.3-astra":"low"},"t3":{"*":"medium"},"t4":{"*":"high"}}' && JSON.stringify(DEFAULTS.efforts) === JSON.stringify(settings.efforts));
+  t.ok('強さの既定: 段 1 low・段 2 medium・段 3 medium・段 4 high', JSON.stringify(settings.efforts)
+    === '{"t1":{"*":"low"},"t2":{"*":"medium"},"t3":{"*":"medium"},"t4":{"*":"high"}}' && JSON.stringify(DEFAULTS.efforts) === JSON.stringify(settings.efforts));
   t.ok('強さの語彙は弱い順に low・medium・high・xhigh・max', EFFORT_LEVELS.join() === 'low,medium,high,xhigh,max');
   const withTiers = normalizeSettings({ tiers: { t3: ['claude:sonnet', 'codex:gpt-6-sol'] }, efforts: { t3: { '*': 'high', 'claude:sonnet': 'low', 'codex:gpt-6-sol': '' } } }, { strict: true });
   t.ok('段の既定と候補の id ごとの上書きを読む（空は会話の既定に従う）。書かなかった段は既定のまま', withTiers.efforts.t3['*'] === 'high' && withTiers.efforts.t3['claude:sonnet'] === 'low'

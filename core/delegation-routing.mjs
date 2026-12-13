@@ -71,7 +71,7 @@ export const DEFAULTS = Object.freeze({
   }),
   // レベルごとの子の思考の強さ。'*' はレベルの既定、候補の id（backend:model）はその候補だけの上書き。'' は会話の既定に従う
   efforts: Object.freeze({
-    t1: Object.freeze({ '*': 'low' }), t2: Object.freeze({ '*': 'medium', 'codex:gpt-6.3-astra': 'low' }), t3: Object.freeze({ '*': 'medium' }),
+    t1: Object.freeze({ '*': 'low' }), t2: Object.freeze({ '*': 'medium' }), t3: Object.freeze({ '*': 'medium' }),
     t4: Object.freeze({ '*': 'high' }),
   }),
 });
