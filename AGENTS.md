@@ -44,6 +44,7 @@ core/（サーバー。backends/ はエージェント 1 種類 1 ファイル�
 - サーバーはいつ落ちてもよい作りにする: 続きに要る状態は DB か保持役の記録に置き、通常の起動で復元する。
 - データ置き場の保存は決定台帳に従う。DB の形を変えるときは形式番号を上げ、`core/schema-migration.mjs` の形で移行を足す（`docs/desktop-releases.md`「適用とデータ保護」）。
 - リリースは `docs/desktop-releases.md`。
+- 出荷物（アプリに入るコード。`docs/desktop-releases.md`「リリースノート断片」の範囲）を変える PR には、`releases/unreleased/<その PR だけの名前>.json` を足す。利用者に見える変更は `{ "section": "<短い見出し>", "items": ["<利用者向けの 1 行>"] }`（items は 1〜2 行）、見えない変更は `{ "visible": false }` だけ。1 PR 1 ファイルにして、並行する PR と競合させない。公開のときに機械が `releases/<version>.json` へまとめて断片を消す。
 
 ## 使い捨てのもの
 
