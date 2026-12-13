@@ -48,7 +48,7 @@ async page => {
     await page.locator('#botView .bp-ob-actions .btn-primary').click();
     if (persona) await page.locator('#botObPersona').fill(persona);
     await page.locator('#botView .bp-create').click();
-    await page.waitForFunction(() => Boolean(document.activeElement?.closest('#chFeed .ch-input')));
+    await page.waitForFunction(() => Boolean(document.activeElement?.closest('#chFeedPrompt')));
   };
   const waitBot = async (name, pred, label) => {
     for (let i = 0; i < 40; i++) { const b = await botOf(name); if (b && pred(b)) return b; await page.waitForTimeout(100); }
@@ -81,11 +81,11 @@ async page => {
   await page.locator('#botObPersona').fill('落ち着いた口調で、結論から短く。');
   await page.locator('#botView .bp-create').click();
   // 作ると、その bot の DM が開いて入力欄に焦点がある（bot のページには留まらない）
-  await page.waitForFunction(() => Boolean(document.activeElement?.closest('#chFeed .ch-input')));
+  await page.waitForFunction(() => Boolean(document.activeElement?.closest('#chFeedPrompt')));
   const owl = await waitBot('Owl', b => b.color === 5, '作った bot が選んだ色で保存される');
   check(owl.persona === '落ち着いた口調で、結論から短く。' && owl.dmChannelId, '作ると人格が保存され、DM のチャンネルができる');
   check(await page.locator('#botView').isHidden() && await page.locator('#channelsPageTitle .ch-nm').count() === 1 && (await page.locator('#channelsPageTitle .ch-nm').textContent()).includes('Owl'), '作ると、その bot の DM が開き、見出しに bot の名前が出る');
-  check(await page.locator('#chFeed .ch-input').evaluate(n => n === document.activeElement), '作った直後の DM は入力欄に焦点がある');
+  check(await page.locator('#chFeedPrompt').evaluate(n => n === document.activeElement), '作った直後の DM は入力欄に焦点がある');
   await shot('01b-dm');
   // 見出しの名前を押すと bot のページ（作った後の形）へ行く
   await page.locator('#channelsPageTitle .ch-nm').click();

@@ -43,7 +43,9 @@ function holdTimers() {
 export default async function (t) {
   {
     const s = setup({ list: [{ text: 'b' }, { text: 'a' }] });
+    t.ok('閉じた履歴はキーボードの移動先に入らない', s.r.row.inert === true);
     await s.up();
+    t.ok('開いた履歴ではボタンに移動できる', s.r.row.inert === false);
     t.ok('最初の ↑ で読み、いちばん新しいものが入る', s.loads.length === 1 && s.prompt.value === 'b' && s.pos() === '1 / 2');
     const timers = holdTimers();
     try {
@@ -52,6 +54,7 @@ export default async function (t) {
       timers.flush();
       t.ok('先読みの時刻が過ぎても読みに行かない', s.loads.length === 1);
     } finally { timers.restore(); }
+    t.ok('送信後は再び履歴のボタンに移動できない', s.r.row.inert === true);
     t.ok('送ったら呼び出しは終わり（行を消す）', !s.r.active && !s.r.row.classList.contains('on'));
     s.prompt.value = '';
     await s.up();
