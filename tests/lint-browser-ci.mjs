@@ -11,20 +11,23 @@ const files = dir => fs.readdirSync(dir, { recursive: true }).map(f => f.replace
 const entries = new Set(files('tests/browser').filter(f =>
   !f.startsWith('fixtures/') && /\.[cm]?[jt]sx?$/.test(f)));
 const registered = new Set();
+// 未登録は全ワークフロー、一覧との重複は test.yml 内だけで調べる。
+const testYmlFiles = new Set();
 const runs = [];
 for (const workflow of files('.github/workflows').filter(f => /\.ya?ml$/.test(f))) {
   for (const job of Object.values(parse(read('.github/workflows/' + workflow)).jobs)) {
     for (const { run } of job.steps ?? []) {
-      // リリースでも下書きを再検査する。PR 側の登録をこの呼び出しで代用しない。
-      if (workflow === 'evaluation-release.yml' && Object.hasOwn(pr, 'react-stage1-drafts.mjs') && run === 'node tests/browser/react-stage1-drafts.mjs') continue;
-      if (run) runs.push(run.replace(/^\s*#.*$/gm, ''));
+      if (!run) continue;
+      const command = run.replace(/^\s*#.*$/gm, '');
+      runs.push(command);
+      for (const [, file] of command.matchAll(/\bnode\s+tests\/browser\/([\w./-]+)/g)) {
+        registered.add(file);
+        if (workflow === 'test.yml') testYmlFiles.add(file);
+      }
     }
   }
 }
 const commands = runs.join('\n');
-for (const [, file] of commands.matchAll(/\bnode\s+tests\/browser\/([\w./-]+)/g)) {
-  registered.add(file);
-}
 // ui-perf の測定役は scripts/ 内にあり、試験からそのソースは読まない。
 if (/\bnode scripts\/compare-react-perf\.mjs .*--shard\b/.test(commands)) {
   registered.add('react-migration-perf.mjs');
@@ -41,7 +44,8 @@ for (const option of ['', '--list pr ']) {
 for (const [file, entry] of [...Object.entries(weights), ...Object.entries(pr)]) {
   const seconds = entry?.seconds ?? entry;
   if (!entries.has(file) || !(Number.isFinite(seconds) && seconds > 0)) errors.push('ファイル名か秒数が不正 ' + file);
-  if (registered.has(file)) errors.push('既存のジョブと重複 ' + file);
+  if (testYmlFiles.has(file)) errors.push('test.yml 内で重複 ' + file);
+  testYmlFiles.add(file);
   registered.add(file);
 }
 
