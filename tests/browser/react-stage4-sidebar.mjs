@@ -98,7 +98,17 @@ try {
       }), true);
     }
   });
-  await ordinaryRow.dragTo(ungrouped.locator('.grp-head'));
+  const from = await ordinaryRow.boundingBox();
+  const to = await ungrouped.locator('.grp-head').boundingBox();
+  assert(from && to, 'both drag endpoints must be visible');
+  const start = { x: from.x + from.width / 2, y: from.y + from.height / 2 };
+  const end = { x: to.x + to.width / 2, y: to.y + to.height / 2 };
+  await page.evaluate(points => { window.__sidebarDragEndpoints = points; }, { start, end });
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 8, start.y + 8, { steps: 4 });
+  await page.mouse.move(end.x, end.y, { steps: 16 });
+  await page.mouse.up();
   await ungrouped.locator(`[data-session="${ordinary}"]`).waitFor();
   await page.locator('#faceChannels').click();
   // チャンネルは 1 行だけ。スレッドの行は脇に出さない（チャンネルの画面の投稿・ボードで見る）
@@ -127,6 +137,7 @@ try {
       first: list.querySelector('.row')?.dataset.session,
       rowGroup: list.querySelector('.sel')?.parentElement?.dataset.sideKey,
       dragTrace: window.__sidebarDragTrace,
+      dragEndpoints: window.__sidebarDragEndpoints,
       viewport: list.getBoundingClientRect().bottom, top: list.scrollTop, height: list.scrollHeight, client: list.clientHeight };
   }));
   throw error;
