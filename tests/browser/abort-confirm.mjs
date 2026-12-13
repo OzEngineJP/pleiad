@@ -23,25 +23,28 @@ const DIALOG = 'dialog.abort-confirm[open]';
 
 const rig = await startRig({ tag: 'abort-confirm' });
 const { page } = rig;
-page.on('console', m => { if(m.text().startsWith('TRACE')) console.log(m.text()); });
-// 画面へ届く「出来事」（kind: 'event'）だけを止めておける道。応答（kind: 'response'）は止めない。
+// 画面へ届く出来事と問い合わせの返事を止める。通知だけを止めても、発行済みの running などの返事で
+// 画面が終了・入れ替わりを知り、正しく確認を閉じてしまう。確認を押した後の返事（読み直しを含む）は通す。
 // 止めている間に応答が入れ替われば、画面はまだ古い応答が走っていると思ったまま「中断する」を押す（画面とサーバーの食い違いの再現）
 const held = [];
 const commands = new Map();
 let hold = false;
+let stopSubmitted = false;
 let failNextAbort = false;
 let pageSocket = null;
-let pendingRunning = null;
+let parkRunning = false;
+const pendingRunning = [];
 await page.routeWebSocket((url) => url.pathname === '/ws', (browserSocket) => {
   pageSocket = browserSocket;
   const serverSocket = browserSocket.connectToServer();
   browserSocket.onMessage((raw) => {
     const frame = JSON.parse(String(raw));
     if (frame.kind === 'command') commands.set(frame.id, frame.command);
-    if (process.env.ABORT_CONFIRM_PROBE && hold && frame.command === 'running') {
-      pendingRunning = () => serverSocket.send(raw);
+    if (parkRunning && frame.command === 'running') {
+      pendingRunning.push(() => serverSocket.send(raw));
       return;
     }
+    if (hold && (frame.command === 'abort' || (frame.command === 'invoke' && frame.args?.op === 'channels.stopThread'))) stopSubmitted = true;
     // 中断の要求だけをサーバーへ届けず、返事が失敗したことにする（server には届かないので、止まらない失敗を再現できる）
     if (failNextAbort && frame.kind === 'command' && frame.command === 'abort') {
       failNextAbort = false;
@@ -51,12 +54,15 @@ await page.routeWebSocket((url) => url.pathname === '/ws', (browserSocket) => {
     serverSocket.send(raw);
   });
   serverSocket.onMessage((raw) => {
-    if (hold) console.log('TRACE wire', Date.now(), commands.get(JSON.parse(String(raw)).id) ?? '', String(raw).slice(0, 500));
-    if (hold && JSON.parse(String(raw)).kind === 'event') { held.push(raw); return; }
+    const frame = JSON.parse(String(raw));
+    if (hold && (frame.kind === 'event' || (frame.kind === 'response' && !stopSubmitted))) {
+      held.push({ raw, command: commands.get(frame.id), frame });
+      return;
+    }
     browserSocket.send(raw);
   });
 });
-const releaseHeld = () => { hold = false; for (const raw of held.splice(0)) pageSocket.send(raw); };
+const releaseHeld = () => { hold = false; stopSubmitted = false; for (const { raw } of held.splice(0)) pageSocket.send(raw); };
 try {
   const invoke = (op, args) => rig.client.cmd('invoke', { op, args });
 
@@ -258,16 +264,21 @@ try {
   await page.waitForFunction(() => { const a = document.getElementById('abort'); return a && !a.hidden && a.offsetParent !== null; }, null, { timeout: 20_000 });
   await page.click('#abort');
   await dialogOpen('chat dialog before the response is replaced');
-  hold = true;                                   // ここから画面へ出来事が届かない（開いた応答が走っていると思ったまま）
-  if (process.env.ABORT_CONFIRM_PROBE) {
-    pageSocket.send(JSON.stringify({ kind: 'event', event: { type: 'sessionsChanged' } }));
-    await waitUntil(() => pendingRunning, 'an in-flight running request');
-  }
+  // 保留の直前に一覧の再取得が始まり、その running の返事が入れ替わり後に来る順序を固定する。
+  parkRunning = true;
+  pageSocket.send(JSON.stringify({ kind: 'event', event: { type: 'sessionsChanged' } }));
+  await waitUntil(() => pendingRunning.length, 'an in-flight running request');
+  hold = true;                                   // ここから画面は開いた応答が走っていると思ったまま
+  parkRunning = false;
   const swapMark = rig.client.mark();
   await rig.client.cmd('abort', { sessionId: swapped });
   await waitUntil(() => turnEnds(swapped, swapMark).length === 1, 'the first response ended behind the dialog', 20_000);
-  if (pendingRunning) { pendingRunning(); pendingRunning = null; await sleep(150); }
   await startSlowTurn(swapped);                  // 次の応答（別のターン）が走り始める
+  const nextTurn = (await rig.client.cmd('running')).turns.find(turn => turn.sessionId === swapped);
+  assert.ok(nextTurn, 'the replacement response is running');
+  pendingRunning.splice(0).forEach(send => send());
+  await waitUntil(() => held.some(({ command, frame }) => command === 'running' && frame.result?.turns?.some(turn =>
+    turn.sessionId === swapped && turn.startedAt === nextTurn.startedAt)), 'the replacement running snapshot is held');
   await sleep(400);
   assert.ok(await look(), 'the dialog is still open (the page does not know about the new response)');
   const noticeAt = Date.now();
