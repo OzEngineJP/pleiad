@@ -106,6 +106,8 @@ try {
   await page.locator('#faceChannels[aria-pressed="true"]').waitFor();
   await page.fill('#q', '3');
   await page.waitForFunction(() => document.querySelectorAll('#groups .side-search-result').length > 0);
+  // 手元の候補に続いて本文検索の結果が増える。件数の読み上げが確定してから面を戻す。
+  await page.waitForFunction(() => document.querySelector('#resLive')?.textContent.trim());
   await chats.click();
   await page.locator('#faceChats[aria-pressed="true"]').waitFor();
   await page.waitForFunction(() => document.querySelectorAll('#groups .side-search-result').length > 0);
