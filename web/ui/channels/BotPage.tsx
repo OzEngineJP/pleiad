@@ -353,6 +353,13 @@ function BotPageInner({ host, mountPoints, bind }: {
     }
   }, [applyBot, host]);
 
+  const applyRoutingVersion = useCallback((version: string) => {
+    const S = stateRef.current;
+    if (!S.routingData) return;
+    S.routingData = { ...S.routingData, version };
+    setRoutingData(S.routingData);
+  }, []);
+
   const update = useCallback(async (patch: Loose) => {
     const S = stateRef.current;
     if (S.draft || !S.id) return;
@@ -361,7 +368,10 @@ function BotPageInner({ host, mountPoints, bind }: {
     await queue(async () => {
       try {
         const updated = await host.invoke('bots.update', { botId: id, ...patch });
-        if (S.id === id) applyBot(updated);
+        if (S.id !== id) return;
+        applyBot(updated);
+        if (updated.updatedAt != null) applyRoutingVersion(String(updated.updatedAt));
+        else await refreshRouting();
       } catch (e) {
         if (S.id === id) {
           setErrorText(t('channels:bot.saveFailed', { error: messageOf(e) }));
@@ -373,7 +383,7 @@ function BotPageInner({ host, mountPoints, bind }: {
         }
       }
     });
-  }, [applyBot, host, queue]);
+  }, [applyBot, applyRoutingVersion, host, queue, refreshRouting]);
 
   const setMode = useCallback(async (mode: string) => {
     const S = stateRef.current;
@@ -406,11 +416,7 @@ function BotPageInner({ host, mountPoints, bind }: {
         const version = S.routingData?.version;
         const result = await host.invoke('bots.setRouting', { botId: id, settings: { levels, tiers, efforts, ...(contexts && Object.keys(contexts).length ? { contexts } : {}) }, ...(version ? { version } : {}) });
         const { routingVersion, ...updatedBot } = result;
-        if (routingVersion && S.id === id) {
-          const withVersion = { ...S.routingData, version: routingVersion };
-          S.routingData = withVersion;
-          setRoutingData(withVersion);
-        }
+        if (routingVersion && S.id === id) applyRoutingVersion(routingVersion);
         if (S.id === id) applyBot(updatedBot);
       } catch (e) {
         if ((e as Loose)?.code === 'STALE_SETTINGS') {
@@ -425,7 +431,7 @@ function BotPageInner({ host, mountPoints, bind }: {
       }
       if (serial === S.routingSerial && S.id === id) await refreshRouting();
     });
-  }, [applyBot, host, queue, refreshRouting]);
+  }, [applyBot, applyRoutingVersion, host, queue, refreshRouting]);
 
   const loadChannels = useCallback(async () => {
     try {
