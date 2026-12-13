@@ -1,4 +1,5 @@
 {
+  "api-keys.mjs": 27,
   "bot-memory-todo.mjs": 12,
   "bot-model-pick.mjs": 3,
   "bot-thread-cwd.mjs": 7,
@@ -21,6 +22,7 @@
   "child-modal-tail-scroll.mjs": 8,
   "chrome-downloads.cjs": {"seconds": 2, "suite": "chrome-downloads-ui", "env": {"B1_BROWSER_TEST": "1"}},
   "claude-background-output.mjs": 16,
+  "computer-wait-until-plus.mjs": 18,
   "conversation-menus.mjs": 3,
   "conversation-support-flow.mjs": 5,
   "delegation-plus.mjs": 6,
@@ -42,9 +44,11 @@
   "notification-inbox.cjs": 18,
   "page-scroll-chase-input.mjs": 11,
   "pleiad-agent-picker.cjs": {"seconds": 4, "node": true},
+  "plus-avatar.mjs": 9,
   "plus-host-transport.mjs": 1,
   "plus-served-pages-write.mjs": 1,
   "plus-settings.mjs": 47,
+  "plus-sync.mjs": 33,
   "react-stage3a-saves.mjs": 5,
   "react-stage3b-writes.mjs": 3,
   "react-stage4-sidebar.mjs": 3,
@@ -88,5 +92,9 @@
   "work-dialog-resume.mjs": {"seconds": 13, "agentBrowser": true},
   "work-dialog-stop.mjs": {"seconds": 10, "agentBrowser": true},
   "work-dialog-use-file.mjs": {"seconds": 18, "agentBrowser": true},
+  "workspace-app.mjs": 12,
+  "workspace-pages-browser.mjs": 38,
+  "workspace-plus-editor.mjs": 41,
+  "workspace-plus-live.mjs": 11,
   "workspace-plus-newer-block.mjs": 7
 }
