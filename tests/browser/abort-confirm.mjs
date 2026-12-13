@@ -31,12 +31,17 @@ const commands = new Map();
 let hold = false;
 let failNextAbort = false;
 let pageSocket = null;
+let pendingRunning = null;
 await page.routeWebSocket((url) => url.pathname === '/ws', (browserSocket) => {
   pageSocket = browserSocket;
   const serverSocket = browserSocket.connectToServer();
   browserSocket.onMessage((raw) => {
     const frame = JSON.parse(String(raw));
     if (frame.kind === 'command') commands.set(frame.id, frame.command);
+    if (process.env.ABORT_CONFIRM_PROBE && hold && frame.command === 'running') {
+      pendingRunning = () => serverSocket.send(raw);
+      return;
+    }
     // 中断の要求だけをサーバーへ届けず、返事が失敗したことにする（server には届かないので、止まらない失敗を再現できる）
     if (failNextAbort && frame.kind === 'command' && frame.command === 'abort') {
       failNextAbort = false;
@@ -254,9 +259,14 @@ try {
   await page.click('#abort');
   await dialogOpen('chat dialog before the response is replaced');
   hold = true;                                   // ここから画面へ出来事が届かない（開いた応答が走っていると思ったまま）
+  if (process.env.ABORT_CONFIRM_PROBE) {
+    pageSocket.send(JSON.stringify({ kind: 'event', event: { type: 'sessionsChanged' } }));
+    await waitUntil(() => pendingRunning, 'an in-flight running request');
+  }
   const swapMark = rig.client.mark();
   await rig.client.cmd('abort', { sessionId: swapped });
   await waitUntil(() => turnEnds(swapped, swapMark).length === 1, 'the first response ended behind the dialog', 20_000);
+  if (pendingRunning) { pendingRunning(); pendingRunning = null; await sleep(150); }
   await startSlowTurn(swapped);                  // 次の応答（別のターン）が走り始める
   await sleep(400);
   assert.ok(await look(), 'the dialog is still open (the page does not know about the new response)');
