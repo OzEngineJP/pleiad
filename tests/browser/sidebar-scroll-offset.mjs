@@ -1,3 +1,4 @@
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { makeRoot, openPage, startRig } from '../lib/child-modal-rig.mjs';
 
@@ -72,6 +73,17 @@ try {
   await scrollToBottom();
   await atBottomOfWindow();
   await frames(page);
+  // 選択行を見せるだけでは下端に届かないよう、末尾から4行目を選ぶ。
+  const channel = groups.locator('.thread-channel .chsec-head').nth(-4);
+  await channel.click();
+  await channel.and(groups.locator('.sel')).waitFor();
+  await scrollToBottom();
+  await frames(page);
+  assert.ok(await channel.evaluate(row => {
+    const list = row.closest('#groups').getBoundingClientRect();
+    const rect = row.getBoundingClientRect();
+    return rect.top >= list.top && rect.bottom < list.bottom;
+  }), 'the selected channel must be visible above the bottom edge');
   const channelsBottom = await scrollTop();
   assert.ok(channelsBottom > 600, `the list must really be at the bottom (${channelsBottom})`);
   await chats.click();
