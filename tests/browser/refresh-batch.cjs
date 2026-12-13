@@ -1,7 +1,7 @@
 // playwright-cli -s=refresh-batch --raw run-code --filename=tests/browser/refresh-batch.cjs
 // tests/lib/search-seed.mjs のデータを使う隔離した fake サーバー（port 7498、token refresh-batch-test）で流す。
-async (page) => {
-  const url = 'http://127.0.0.1:7498/?token=refresh-batch-test';
+async (page, { url = 'http://127.0.0.1:7498/?token=refresh-batch-test' } = {}) => {
+  const token = new URL(url).searchParams.get('token');
   const check = (value, label) => { if (!value) throw Error(label); return label; };
   const checks = [];
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -22,8 +22,8 @@ async (page) => {
   if (await page.locator('#onboardingDialog[open]').count()) await page.locator('#closeOnboarding').click();
   checks.push(check(await page.evaluate(() => window.startupListCalls) === 1, '起動時の一覧取得は 1 回'));
 
-  const command = (name, args) => page.evaluate(({ name, args }) => new Promise((resolve, reject) => {
-    const ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws?token=refresh-batch-test`);
+  const command = (name, args) => page.evaluate(({ name, args, token }) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws?token=${encodeURIComponent(token)}`);
     ws.onmessage = (event) => {
       const message = JSON.parse(event.data);
       if (message.kind === 'ready') ws.send(JSON.stringify({ kind: 'command', id: '1', command: name, args }));
@@ -33,7 +33,7 @@ async (page) => {
       }
     };
     ws.onerror = reject;
-  }), { name, args });
+  }), { name, args, token });
 
   await page.evaluate(() => { window.stableRow = document.querySelector('#groups .row[data-session="ss-nightly"]'); });
   await page.evaluate(() => document.querySelector('#groups .row[data-session="ss-paid"]').click());
@@ -97,9 +97,10 @@ async (page) => {
   await page.waitForTimeout(650);
   checks.push(check(await page.evaluate(() => window.settingsMutations === 0), '設定画面では隠れた一覧を描かない'));
   await page.evaluate(() => document.getElementById('backToChat').click());
-  checks.push(check(await page.evaluate((expected) => !document.body.classList.contains('settings') &&
-    document.querySelector('#groups .row[data-session="ss-nightly"] .row-t')?.textContent === expected, settingsTitle),
-    '会話へ戻ると最新の題を描く'));
+  // 設定を閉じた後、一覧の描画が終わって対象の行に新しい題が入るまで待つ。
+  await page.waitForFunction((expected) => !document.body.classList.contains('settings') &&
+    document.querySelector('#groups .row[data-session="ss-nightly"] .row-t')?.textContent === expected, settingsTitle);
+  checks.push('会話へ戻ると最新の題を描く');
   await page.evaluate(() => window.settingsObserver.disconnect());
 
   await page.setViewportSize({ width: 390, height: 844 });
