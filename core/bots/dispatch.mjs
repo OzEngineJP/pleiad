@@ -1139,20 +1139,13 @@ ${text}`;
       return (await bots.ensureDmSession({ botId: bot.id, selection })).sessionId;
     }
     const key = `${threadKeyOf(channel.id, threadId)}/${bot.id}`;
-    // フォルダーの拒否後も通常の投稿は既定の場所で続ける。通話の依頼は配達しない。
-    // 同時に作成を待つ投稿ごとに判断する。
-    const sessionForPost = async entry => {
-      const id = await entry.work;
-      return entry.denied && post?.clientId?.startsWith('calltask:') ? undefined : id;
-    };
     const running = creating.get(key);
     if (running) {
       if (onApproval) void running.approval.then(onApproval);
-      return sessionForPost(running);
+      return running.work;
     }
     const { promise: approval, resolve: requestApproval } = Promise.withResolvers();
     const controller = new AbortController();
-    const entry = { approval, controller, denied: false };
     if (onApproval) void approval.then(onApproval);
     const work = (async () => {
       const th = await channels.threads.get(channel.id, threadId);
@@ -1181,7 +1174,6 @@ ${text}`;
             else if (host.approveThreadCwd && !controller.signal.aborted) {
               const approved = await host.approveThreadCwd({ channelId: channel.id, threadId, bot: current, cwd: suggested,
                 signal: controller.signal, onOpen: requestApproval });
-              entry.denied = !approved;
               if (controller.signal.aborted) return;
               const latest = await channels.get({ channelId: channel.id }).catch(() => null);
               const source = post && await channels.getPost({ channelId: channel.id, postId: post.id }).catch(() => null);
@@ -1244,9 +1236,8 @@ ${text}`;
       }
       return made.sessionId;
     })().finally(() => creating.delete(key));
-    entry.work = work;
-    creating.set(key, entry);
-    return sessionForPost(entry);
+    creating.set(key, { work, approval, controller });
+    return work;
   }
 
   /**

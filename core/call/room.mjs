@@ -100,7 +100,6 @@ export function createCallRoomsV2({
   function snapshot(r, p, data = live(r.callId)) {
     return {
       seq: r.seq, sharing: r.sharing,
-      ...(p.guestRef ? { rows: (data.rows ?? []).filter(row => row.task).map(guestRow) } : {}),
       peers: [...r.peers.values()].filter(other => other !== p).map(other => other.view),
       bots: data.bots ?? [], rings: p.guestRef ? [] : data.rings ?? [],
       transcription: data.transcription ?? { status: 'off', activePeerIds: [] },
@@ -227,8 +226,7 @@ export function createCallRoomsV2({
     }
     if (op === 'call.snapshot') {
       const data = live(r.callId);
-      const current = snapshot(r, p, data);
-      return p.guestRef ? current : { ...current, rows: data.rows ?? [] };
+      return { ...snapshot(r, p, data), rows: guestRef ? [] : data.rows ?? [] };
     }
     if (op === 'call.signal') {
       const target = r.peers.get(input.to);

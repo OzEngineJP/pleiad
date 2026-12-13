@@ -153,10 +153,13 @@ export default async function (t) {
         }
         w.turns.clear();
         const approval = Promise.withResolvers();
+        let created;
         if (scenario === 'deny' || scenario === 'approve') {
           (await w.d.bots.get({ botId: 'b_1' })).folders = [{ path: process.cwd() }];
           w.threads['c_1/p_root'].sessions = {};
           w.threads['c_1/p_root'].initialCwd = await fs.realpath(tmp);
+          const createSession = w.d.bots.createSession;
+          w.d.bots.createSession = args => { created = args; return createSession(args); };
           w.host.approveThreadCwd = ({ onOpen }) => { onOpen(); return approval.promise; };
         }
         const translate = i18n.getFixedT('ja');
@@ -200,23 +203,19 @@ export default async function (t) {
           await w.d.recheckResting({ refresh: true });
         }
         approval.resolve(scenario === 'approve');
-        if (scenario === 'deny') {
-          await until(() => states.includes('failed'), { label: '通話の依頼を拒否' });
-          t.ok('拒否後は配達せず発話が終わるまで待つ', !w.started.length && spoken.length === 1);
-        } else {
-          await until(() => states.includes('working'), { label: scenario + ' 通話の依頼を配達' });
-          const turn = { ...w.turn, info: { sessionId: w.started[0].args.sessionId } };
-          if (scenario === 'attachment') w.posts.find(p => p.turn).attachments = [{ name: 'report.txt' }];
-          else w.d.onTurnEvent(turn, scenario === 'image' ? { type: 'present', kind: 'image', by: 'ai', path: '/tmp/result.png' }
-            : { type: 'text.delta', text: 'Report ready.' });
-          await w.d.onTurnEnd(turn, { outcome: 'ok' });
-          t.ok(scenario + ' 保存した投稿で完了し発話中は待つ', states.join() === 'accepted,working,done' && spoken.length === 1
-            && (!filesOnly || w.posts.some(p => p.state === 'done' && !p.text && (p.presents?.length || p.attachments?.length))));
-        }
+        await until(() => states.includes('working'), { label: scenario + ' 通話の依頼を配達' });
+        const turn = { ...w.turn, info: { sessionId: w.started[0].args.sessionId } };
+        if (scenario === 'attachment') w.posts.find(p => p.turn).attachments = [{ name: 'report.txt' }];
+        else w.d.onTurnEvent(turn, scenario === 'image' ? { type: 'present', kind: 'image', by: 'ai', path: '/tmp/result.png' }
+          : { type: 'text.delta', text: 'Report ready.' });
+        await w.d.onTurnEnd(turn, { outcome: 'ok' });
+        t.ok(scenario + ' 保存した投稿で完了し発話中は待つ', states.join() === 'accepted,working,done' && spoken.length === 1
+          && (!filesOnly || w.posts.some(p => p.state === 'done' && !p.text && (p.presents?.length || p.attachments?.length))));
+        if (scenario === 'deny') t.ok('フォルダーを拒否しても既定の場所で配達する', created && !created.cwd);
+        if (scenario === 'approve') t.ok('承認したフォルダーで配達する', created?.cwd === await fs.realpath(tmp));
         call.onHumanDrop('call');
         await new Promise(setImmediate);
-        const expected = scenario === 'deny' ? translate('channels:call.v2.task.handoffFailed')
-          : filesOnly ? translate('channels:call.v2.task.resultPosted', { title: 'Report' }) : 'Finished.';
+        const expected = filesOnly ? translate('channels:call.v2.task.resultPosted', { title: 'Report' }) : 'Finished.';
         t.ok(scenario + ' 区切りで結果を一度だけ話す', spoken.length === 2 && spoken[1] === expected, JSON.stringify(spoken));
         call.end('call');
         await w.d.stop();

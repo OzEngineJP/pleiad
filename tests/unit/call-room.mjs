@@ -171,9 +171,8 @@ async function testRoomsV2(t) {
   rows.push(previous, work);
   const invited = await run('call.join', actor(9), { ...guestRef, media, requestId: 'r', intent: 'accept', ringId: 'ring' });
   const history = await run('call.snapshot', actor(9), { ...guestRef, afterSeq: 0 });
-  t.ok('途中入室のゲストには投稿先のない札だけを返す', invited.rows?.length === 1
-    && !('target' in invited.rows[0].task) && history.rows.length === 1
-    && history.rows[0].task?.title === task.title && !('target' in history.rows[0].task));
+  t.ok('ゲストの入室・再取得では過去の発言も作業の札も返さない',
+    !('rows' in invited) && history.rows.length === 0);
   rooms.publishRow({ callId: a.callId, row: { ...work, rev: 2, task: { ...task, status: 'working' } } });
   const guestEvent = conns.of(invited.self).at(-1);
   const memberEvent = conns.of(a.self).at(-1);

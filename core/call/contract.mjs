@@ -136,8 +136,6 @@ export function parseCallInput(op, value) {
 const sharing = id.nullable();
 const live = { seq: n, peers: peer.array(), sharing, bots, rings, transcription: Transcription };
 const seat = { self: id, seatMs: positive, renewMs: positive };
-// ゲストが再取得できるのは投稿先を伏せた作業の札だけ。
-const guestRows = Row.extend({ text: lit(''), task: Task.omit({ target: true }) }).array();
 const joined = { ...live, ...seat, version, hostInstance: id, callId: id, startedAt: n, max: positive, ice };
 function chatMatches(place, destination) {
   if (destination.channelId !== place.channelId) return false;
@@ -160,7 +158,7 @@ export const outputs = {
   }).array() }),
   'call.join': z.union([
     obj({ ...joined, room, chat }).refine(v => chatMatches(v.room, v.chat)),
-    obj({ ...joined, guestRef: id, rings: z.tuple([]), rows: guestRows.optional() }),
+    obj({ ...joined, guestRef: id, rings: z.tuple([]) }),
   ]),
   'call.state': obj({ ...seat, media, sharing, ice: ice.optional() }),
   'call.signal': obj({ sent: lit(true) }),
@@ -177,7 +175,8 @@ export const outputs = {
   'call.ended': obj({ calls: ended.array() }),
   'call.transcript': obj({ callId: id, selfId: id, posts, nextOffset: n.nullable() }),
 };
-export const GuestSnapshot = outputs['call.snapshot'].extend({ rings: z.tuple([]), rows: guestRows });
+// 招待前の行を再取得させない。ゲストには入室後の配信だけを渡す。
+export const GuestSnapshot = outputs['call.snapshot'].extend({ rings: z.tuple([]), rows: z.tuple([]) });
 // 要求との対応まで検査する場合はこちらを使う。nextOffset は返した件数だけ進める。
 export function parseCallOutput(op, input, value) {
   const request = parseCallInput(op, input);
