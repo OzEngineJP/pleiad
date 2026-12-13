@@ -93,20 +93,33 @@ export function setupRefPreview(input, { off = () => false } = {}) {
   const failed = new Map();
   let composing = false, frame = 0, first = true;
 
-  const rows = () => [...input.children].filter((r) => r.classList.contains('md-b') && r.dataset.k !== 'code' && r.dataset.k !== 'att');
+  function* rows() {
+    for (const line of input.editor.markdownRows()) {
+      const kind = line.row.dataset.k;
+      if (kind !== 'code' && kind !== 'att') yield line;
+    }
+  }
+
+  // 行ごとに Markdown と解析結果だけを覚える。✕ の編集位置はその場で今の DOM から取る。
+  const parsed = new WeakMap();
+  function rowRefs(row, raw) {
+    const cached = parsed.get(row);
+    if (cached && cached.raw === raw) return cached.refs;
+    const refs = rowLinks(row).filter(link => !link.nocard).map(link => parseMessageLink(link.href)).filter(ref => ref?.card);
+    parsed.set(row, { raw, refs });
+    return refs;
+  }
 
   /** 札を出すリンク: [{ row, refs }]（文書の順。数え方は送った後のカードと同じ） */
   function plan() {
     const seen = new Set();
     const out = [];
     if (off()) return out;
-    for (const row of rows()) {
+    for (const { row, raw } of rows()) {
       const refs = [];
-      for (const link of rowLinks(row)) {
+      for (const ref of rowRefs(row, raw)) {
         if (seen.size >= MAX_CARDS) break;
-        if (link.nocard) continue;
-        const ref = parseMessageLink(link.href);
-        if (!ref?.card || seen.has(ref.key)) continue;
+        if (seen.has(ref.key)) continue;
         seen.add(ref.key);
         if ((failed.get(ref.key) ?? 0) > Date.now() - RETRY_MS) continue;
         refs.push(ref);
@@ -182,7 +195,7 @@ export function setupRefPreview(input, { off = () => false } = {}) {
   /** ✕: そのリンク（同じ発言を指すものすべて）を <URL> の書き方にする。編集欄は DOM を読み直して履歴に積む（input） */
   function unref(key) {
     const hits = [];
-    for (const row of rows()) {
+    for (const { row } of rows()) {
       for (const link of rowLinks(row)) if (!link.nocard && parseMessageLink(link.href)?.key === key) hits.push(link);
     }
     if (!hits.length) return;

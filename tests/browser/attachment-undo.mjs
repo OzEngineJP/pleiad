@@ -301,6 +301,7 @@ try {
       const copy = withCopy.find(item => !fixture.order.includes(item));
       assert.ok(copy, '複製したブロックが出ない');
       assert.equal(withCopy.indexOf(copy), withCopy.indexOf(blockId.image) + 1, '複製は元の直後に入る');
+      await page.locator('img.wp-image').nth(1).waitFor();
       assert.equal(await page.locator('img.wp-image').count(), 2, '複製の画像が出ていない');
       await until(() => plusOrder().includes(copy));
       blockId.copy = copy;
