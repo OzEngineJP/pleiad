@@ -50,8 +50,13 @@ async page => {
   });
   await page.reload();
   await page.setViewportSize({ width: 1280, height: 820 });
+  // 再読み込みで開いた会話と、新しく作った会話を区別する。作成中の仮の行には送らない。
+  const previous = await page.locator('#groups .row.sel[data-session]').getAttribute('data-session');
   await page.locator('#newSession').click();
-  await wait(800);
+  await page.waitForFunction(before => {
+    const id = document.querySelector('#groups .row.sel')?.dataset.session;
+    return id && id !== before && !id.startsWith('pending-');
+  }, previous);
   await page.locator('#prompt').fill('slow');
   await page.locator('#send').click();
   await page.waitForFunction(() => document.querySelector('.row.sel .run'));
