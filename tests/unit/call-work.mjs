@@ -13,26 +13,44 @@ export default async function (t) {
     const ref = { version: 5, channelId: 'ch', room, callId: 'call' };
     const bot = { id: 'owl', name: 'Owl', backend: 'fake', dmChannelId: 'ch' };
     const events = [], rows = [], posts = [];
-    let speech, summarySignal;
+    let speech, summarySignal, reads = 0;
+    const prompts = [];
+    const background = Promise.withResolvers();
+    const source = { kind: 'post', channelId: 'ch', postId: 'existing', quote: 'Friday' };
+    const entry = { tier: 'always', text: 'private note', sources: [source] };
     const host = {
       botEnablement: { allowed: () => true },
-      getBackend: () => ({ capabilities: { internalCall: true }, internalTurn() {} }),
-      internalCall: async ({ prompt }) => ({ text: prompt.startsWith('Summarize')
-        ? 'Finished.' : '[[task]] Check dates\nI will check.' }),
     };
     const translate = i18n.getFixedT(kind === 'thread' ? 'ja' : 'en');
     const turns = createCallBots({
-      replyRoute: () => kind === 'thread' ? {
+      replyRoute: () => ({
         endpoint: { kind: 'openrouter', authorization: async () => '', baseUrl: 'https://example.invalid' },
         fetchImpl: async (_url, options) => {
-          const chunks = options.body.includes('Summarize') ? ['Finished.'] : ['[[ta', 'sk]] Check dates', '\nI will check.'];
+          const prompt = JSON.parse(options.body).messages[0].content;
+          prompts.push(prompt);
+          let chunks = ['[[ta', 'sk]] Check dates', '\nI will check.'];
+          if (prompt.startsWith('Extract')) chunks = [await background.promise];
+          if (prompt.startsWith('Summarize')) chunks = ['Finished.'];
+          if (prompt.endsWith('Send it')) chunks = ['Send the report to Sam?'];
+          if (prompt.endsWith('Yes')) chunks = ['[[task]] Send report to Sam\nOK.'];
           return new Response(chunks.map(content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n').join('') + 'data: [DONE]\n');
         },
-      } : undefined,
+      }),
       host, t: translate, now: () => 0,
       bots: { list: async () => [bot], get: async () => bot },
       rooms: { onlyPerson: () => true, publishBots() {}, voiceSeat: async () => ({ startedAt: 0, valid: () => true }) },
+      memory: { async list({ layer }) {
+        reads++;
+        if (layer !== bot.id) throw new Error('wrong layer');
+        return [entry, { ...entry, tier: 'archive' }, { ...entry, tier: 'workspace', workspace: 'elsewhere' },
+          { ...entry, sources: [source, { kind: 'message', quote: 'private' }] },
+          { ...entry, sources: [{ ...source, quote: 'removed' }] }];
+      } },
       channels: {
+        read: async () => ({ posts: kind === 'thread' ? [
+          { id: 'existing', text: 'Friday' }, { threadId: 'existing', text: 'Report due' },
+          { threadId: 'another', text: 'private' }, { threadId: 'existing', deletedAt: 1, text: 'removed' },
+        ] : [] }),
         get: async () => ({ id: 'ch', kind: room.kind === 'dm' ? 'dm' : 'channel', botId: bot.id, members: [bot.id] }),
         async post(args, author) {
           posts.push({ ...args, author });
@@ -44,7 +62,8 @@ export default async function (t) {
       voice: {
         botReason: async () => null, botReady: () => true, prepareBot: async () => {}, endBots() {},
         onSpeech(fn) { speech = fn; },
-        async speakBot({ text, signal, played, started }) {
+        async speakBot({ text, stream, signal, played, started }) {
+          if (stream) text = (await Array.fromAsync(stream)).join('');
           started();
           played(text);
           events.push(text);
@@ -86,6 +105,22 @@ export default async function (t) {
       await new Promise(setImmediate);
       speech('call');
       t.ok(kind + ' 区切りで話し割り込みで止まる。終了後は話さない', kind === 'dm' ? !summarySignal : summarySignal?.aborted);
+    }
+    if (kind === 'thread') {
+      t.ok('要点が未完成でも即答でき、同じ場所に残る記憶の引用だけで要点を作る',
+        prompts[0].includes('"quotes":["Friday"]') && prompts[0].includes('Report due')
+        && !/private|removed/.test(prompts[0]) && !prompts[1].includes('Shared notes'));
+      background.resolve('Friday deadline');
+      await new Promise(setImmediate);
+      const say = text => turns.onHumanFinal({ ...input, row: { ...input.row, id: text, text } });
+      await say('Send it');
+      t.ok('変更の対象と内容を確認する指示があり、確認中は渡さない',
+        prompts.at(-1).includes('restate the target and content') && prompts.at(-1).includes('requester explicitly confirms')
+        && events.at(-1) === 'Send the report to Sam?' && posts.length === 1);
+      await say('Yes');
+      t.ok('肯定と確認のやり取りを添えて依頼を渡す', posts.length === 2 && posts[1].text.includes('Send report to Sam')
+        && posts[1].text.includes('Send the report to Sam?') && posts[1].text.includes('A: Yes'));
+      t.ok('参加時の要点を読み直さず毎回使う', reads === 1 && prompts.slice(-2).every(p => p.includes('Friday deadline')));
     }
     turns.end('call');
   }

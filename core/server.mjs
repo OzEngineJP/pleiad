@@ -3860,9 +3860,10 @@ const localPages = BOOT_ENV.PLEIAD_KIND === 'cloud' ? null : () => openWorkspace
 const pinVoicesForPlus = (_operation, input) => { voiceHost.pinVoicesIn(input); };
 const pageMoves = localPages ? createPageMoves({ session: plusSession, openLocal: localPages, onPlusWrite: pinVoicesForPlus }) : undefined;
 // 終わった通話を「この PC › 通話の記録」のページに残す（docs/specs/host.md「終わった通話をページに残す」）。この PC のページなのでクラウドには無い
+const callPagesEnabled = async () => normalizeVoiceSettings((await store.getPrefs())?.voice).callPages !== false;
 const callPages = localPages ? createCallPages({
   file: path.join(store.dataDir, 'call-pages.json'), openLocal: localPages,
-  enabled: async () => normalizeVoiceSettings((await store.getPrefs())?.voice).callPages !== false,
+  enabled: callPagesEnabled,
   t: (key, params) => agentT(currentLocale(), key, params),
   log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
 }) : null;
@@ -10837,7 +10838,7 @@ bootStage('setup');
 botHost = makeBotHost();
 await botHost.loadBots();
 calls = createCallHost({
-  replyRoute: callRoutes.route,
+  replyRoute: callRoutes.route, enabled: callPagesEnabled,
   db: acquireDb(store.dataDir).db, botHost, voice: voiceHost.callVoice, hostInstance,
   ownerUid: hostOwnerUid, directory: ws => cardRoster.list(ws), policy: callRecords.policy, t,
   screens: () => [...callScreens.values()].map(actor => actor()),

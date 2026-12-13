@@ -1,3 +1,4 @@
+import { fakeCallRoute } from '../lib/fake-openrouter.mjs';
 // bot を起こす・配る（S4。、docs/specs/host.md「起こし方」）。fake バックエンドのサーバー越しに通す。LLM もネットワークも使わない。
 //   「チャンネルに @Owl やって」→ Owl の会話がターンを走らせ、返事がスレッドの投稿になる → Owl が返事で @Lynx と書くと Lynx が起きる → ［止める］で止まる。
 //   途中送信（Claude・Codex の形）と、途中送信できない形（Antigravity と同じ。承認待ちの間）のたまった出来事・DM・暗黙では起こさない・再起動での戻し。
@@ -143,6 +144,21 @@ export default async function (t) {
       const tick = () => sleep(60);
 
       // 通話の入口から本物の配達・投稿確定までつなぐ。音声とモデルだけは固定する。
+      {
+        const w = world('none', { realStart: true, modes: {} });
+        w.turns.delete('s1');
+        w.channel.members = ['b_1'];
+        const summary = await w.channels.post({ channelId: 'c_1', threadId: 'p_root', text: '金曜に決定' }, { kind: 'system' });
+        await w.d.onPosted(summary, w.channel);
+        t.ok('通話のまとめだけでは起きない', !w.started.length && !(await w.d.inbox.list({ sessionId: 's1' })).length);
+        const request = { ...w.posts[1], id: 'p_next', mentions: ['b_1'], text: '@Owl いつ？' };
+        w.posts.push(request);
+        await w.d.onPosted(request, w.channel);
+        await until(() => w.started.length, { label: 'まとめの後の発言' });
+        t.ok('次の依頼時に通話のまとめが履歴に入る', w.started[0].args.prompt.includes(summary.text));
+        await w.d.stop();
+      }
+
       for (const scenario of ['rest', 'deny', 'approve', 'image', 'attachment', 'lastReply']) {
         const filesOnly = scenario === 'image' || scenario === 'attachment';
         const w = world('none', { realStart: true, modes: {} });
@@ -160,6 +176,8 @@ export default async function (t) {
           w.threads['c_1/p_root'].initialCwd = await fs.realpath(tmp);
           const createSession = w.d.bots.createSession;
           w.d.bots.createSession = args => { created = args; return createSession(args); };
+          // スレッドのフォルダー選択が有効なホスト。保存済みの候補を使うので再判定は不要。
+          w.host.internalCall = () => { throw new Error('unexpected internal call'); };
           w.host.approveThreadCwd = ({ onOpen }) => { onOpen(); return approval.promise; };
         }
         const translate = i18n.getFixedT('ja');
@@ -168,14 +186,14 @@ export default async function (t) {
         w.channel.members = ['b_1'];
         Object.assign(w.host, {
           botEnablement: { allowed: () => true },
-          getBackend: () => ({ capabilities: { internalCall: true }, internalTurn() {}, modes: () => ({ default: {} }) }),
-          internalCall: async ({ prompt }) => {
-            if (!prompt.startsWith('Summarize')) return { text: '[[task]] Report\nOK.' };
-            summaryPrompt = prompt;
-            return { text: 'Finished.' };
-          },
+          getBackend: () => ({ modes: () => ({ default: {} }) }),
         });
         const call = createCallBots({
+          replyRoute: () => fakeCallRoute(prompt => {
+            if (!prompt.startsWith('Summarize')) return '[[task]] Report\nOK.';
+            summaryPrompt = prompt;
+            return 'Finished.';
+          }),
           host: w.host, t: translate, bots: w.d.bots, now: () => 0,
           rooms: { onlyPerson: () => true, publishBots() {}, voiceSeat: async () => ({ startedAt: 0, valid: () => true }) },
           channels: { ...w.channels, async post(args, author) {

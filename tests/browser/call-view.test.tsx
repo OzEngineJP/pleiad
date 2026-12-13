@@ -277,7 +277,7 @@ test('bot の小窓: 帯の bot のボタンで開き、追加は botAdd。使�
   expect(screen.queryByRole('button', { name: 'bot を追加' })).toBeNull();
 });
 
-test('通話の返事をエージェントが代わる間だけ理由とキーへの案内を表示する', () => {
+test('通話で bot が返事できない間だけ理由とキーへの案内を表示する', () => {
   const bot = inCall('listening');
   const { fakes, update } = mount({ bots: [{ ...bot, fallback: { reason: 'key', resetAt: null } }] });
   fireEvent.click(screen.getByRole('button', { name: /通話の返事に使うキーがありません/ }));
@@ -285,7 +285,7 @@ test('通話の返事をエージェントが代わる間だけ理由とキー�
   update({ bots: [{ ...bot, fallback: { reason: 'limit', resetAt: '2030-01-01T00:00:00Z' } }] });
   expect(screen.getByRole('button', { name: /Plus の今月の上限.*戻ります/ })).toBeTruthy();
   update({ bots: [bot] });
-  expect(screen.queryByText('返事は bot のエージェントが担当')).toBeNull();
+  expect(screen.queryByText('通話で bot が返事できません')).toBeNull();
 });
 
 test('舞台: bot（考え中）・呼び出し中・応答なしの枠。応答なしのもう一度呼ぶは invite', () => {

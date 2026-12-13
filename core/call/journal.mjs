@@ -155,6 +155,11 @@ export function createCallJournal({ db, writeNotice, policy, t, canRead, channel
         s.status = 'ending';
         table.save([...changes, put(s)]);
         await end(s);
+        // done に移した一度だけ返す。記録を残せるときだけ確定行を読む。
+        if (keep && s.size) return {
+          channelId: s.room.channelId, threadId: chatThread(s), workspaceId: s.workspaceId,
+          rows: () => Array.from({ length: s.size }, (_, i) => table.get(ROW, rowKey(callId, i))),
+        };
       });
     },
 
