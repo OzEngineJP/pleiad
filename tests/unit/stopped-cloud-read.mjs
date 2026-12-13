@@ -83,9 +83,9 @@ export default async function (t) {
     const waits = [];
     const src = scripted([{ state: 'restore_failed', retryAfter: 5 }]);
     const access = createStoppedCloudAccess({ read: src.read, wait: async (ms) => { waits.push(ms); } });
-    const error = await access.command('h', 'listSessions', {}).catch(e => e.code);
+    const failure = await access.command('h', 'listSessions', {}).then(() => null, error => error);
     const chat = await access.command('h', 'loadSession', { sessionId: 's1' });
-    t.ok('restore_failed は一覧の取得失敗', error === 'stopped-read');
+    t.ok('restore_failed は一覧を失敗として返す', failure?.code === 'stopped-read');
     t.ok('restore_failed の会話は空の会話（エラーにしない）', chat.messages.length === 0 && chat.total === 0);
     t.ok('restore_failed は待たず・読み直さない（読み 1 回ずつ）', waits.length === 0 && src.calls.length === 2);
   }
@@ -94,8 +94,8 @@ export default async function (t) {
     const waits = [];
     const src = scripted([{ state: 'restoring', retryAfter: 999 }]);
     const access = createStoppedCloudAccess({ read: src.read, wait: async (ms) => { waits.push(ms); } });
-    const error = await access.command('h', 'listSessions', {}).catch(e => e.code);
-    t.ok('restoring のままでも、上限で読み直しをやめて失敗', error === 'stopped-read' && src.calls.length > 1 && src.calls.length <= 50, `calls=${src.calls.length}`);
+    const failure = await access.command('h', 'listSessions', {}).then(() => null, error => error);
+    t.ok('restoring のままでも、上限で読み直しをやめて一覧の失敗を返す', failure?.code === 'stopped-read' && src.calls.length > 1 && src.calls.length <= 50, `calls=${src.calls.length}`);
     t.ok('retryAfter が大きくても 1 回の待ちは 10 秒まで', waits.length > 0 && waits.every((ms) => ms <= 10_000));
   }
   // ---- 画面が見なくなったら（signal が中止されたら）、restoring の読み直しをやめる
@@ -157,6 +157,23 @@ export default async function (t) {
   const stoppedRows = scripted([({ kind }) => kind === 'chat'
     ? { state: 'ready', messages: [{ text: 'saved message' }], total: 1 }
     : { state: 'ready', sessions: [{ id: 's1' }], channels: [{ id: 'c1' }] }]);
+  {
+    const plus = { connected: false, status: { state: 'cloud-stopped', host: { id: 'mine', kind: 'cloud' } } };
+    const hosts = createHostConnections({
+      local: plus, plus, localHostId: 'mine', stoppedRead: createStoppedCloudAccess({ read: stoppedRows.read }),
+    });
+    const router = createHostRouter({ localHostId: () => 'mine', hostConnections: hosts,
+      localRequestHost: async (command, payload) => ({ command, op: payload?.op }) });
+    const writes = ['channels.create', 'bots.create', 'bots.update'];
+    const replies = await Promise.all(writes.map(op => router.requestHost('invoke', { op, args: {} })));
+    t.ok('自分のクラウドが停止中でも書き込みは通常の要求として渡す',
+      replies.every((reply, i) => reply.command === 'invoke' && reply.op === writes[i]));
+    const rows = await router.requestHost('listSessions');
+    const channels = await router.requestHost('invoke', { op: 'channels.list', args: {} });
+    t.ok('自分のクラウドも停止中のまま会話とチャンネルを読める',
+      rows[0]?.id === 's1' && channels.channels[0]?.id === 'c1' && hosts.hostConnection('local').state === 'cloud-stopped');
+    hosts.closeAll();
+  }
   const rawSent = [];
   const peer = {
     state: 'cloud-stopped', ready: null, generation: 1,

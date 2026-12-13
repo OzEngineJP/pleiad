@@ -16,6 +16,10 @@ import { splitPost } from './record-format.mjs';
 const ref = id => id.length <= NOTETAKER_LIMITS.ref ? id : createHash('sha256').update(id).digest('hex');
 const pageKey = (hostId, callId) => JSON.stringify([hostId, callId]);
 
+function recordName(author, selfId, selfName) {
+  return author.kind === 'person' && author.id === selfId && selfName ? selfName : author.name;
+}
+
 // 確定行は不変。再同期では未反映の末尾だけを加え、話者の編集・メモ・要約を保つ。
 function appendBlocks(store, page, attrs, { call, posts, selfId, selfName }) {
   const blocks = page.blocks.filter(b => b.type === 'notetaker' && b.attrs.origin?.call === ref(call.callId));
@@ -49,7 +53,7 @@ function appendBlocks(store, page, attrs, { call, posts, selfId, selfName }) {
       rows = [];
       transcript = emptyTranscript();
     }
-    const name = known?.name ?? (part.author.name || (part.author.id === selfId ? selfName : ''));
+    const name = known?.name ?? (recordName(part.author, selfId, selfName) || '');
     const author = { ...part.author, id: speaker, name };
     transcript = addPost({ ...transcript, rows: [] }, { ...part, id, author }, ref(selfId));
     if (!transcript.rows.length) throw Object.assign(new Error('INVALID'), { code: 'INVALID' });
@@ -75,7 +79,7 @@ const missing = (error) => error?.code === 'NOT_FOUND';
 
 /**
  * 投稿を写した書き起こし。now の行のうち、もう無い投稿の行は外し、ある投稿は足すか差し替える。
- * 名前の無い話し手は、自分なら selfName、ほかは今の名前のまま（無ければ空 = 画面の既定の名前）
+ * 自分は表示名を優先する。名前が無ければ画面の既定の名前を使う。
  * @param {object|null} transcript 今の書き起こし
  * @param {Array<{ id: string, at: number, author: { kind: string, id: string, name: string|null }, text: string }>} posts
  */
@@ -85,7 +89,7 @@ export function transcriptOf(transcript, posts, selfId, selfName = null) {
   for (const row of out.rows) if (row.post && !keep.has(row.post)) out = removePost(out, row.post);
   for (const p of posts) {
     const known = Object.values(out.speakers ?? {}).find((s) => s.ref === p.author.id)?.name;
-    const name = p.author.name || (p.author.id === selfId ? selfName : null) || known || '';
+    const name = recordName(p.author, selfId, selfName) || known || '';
     out = addPost(out, { ...p, author: { ...p.author, name } }, selfId);
   }
   return out;

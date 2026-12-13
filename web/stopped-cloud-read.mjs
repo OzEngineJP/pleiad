@@ -4,7 +4,7 @@
 import { t } from './i18n.mjs';
 
 // wait: R2 から戻している間の読み直しの上限。画面が見なくなった後まで読み続けないための歯止めで、
-// 1 回の待ちは retryAfter（最長 RESTORE_WAIT_MAX_S 秒）。尽きたら読み取り失敗で返し、次の更新・開き直しで読み直す
+// 1 回の待ちは retryAfter（最長 RESTORE_WAIT_MAX_S 秒）。尽きたら読み取りを打ち切り、次の更新・開き直しで読み直す
 const RESTORE_POLL_LIMIT = 20;
 const RESTORE_WAIT_MAX_S = 10;
 const EMPTY_REASONS = new Set(['not_found', 'unsupported_backend', 'encrypted', 'too_large']);
@@ -25,6 +25,7 @@ export function stoppedCloudPath({ tenantId, hostId = null, kind, params = {} })
 }
 
 function emptyPage(kind) {
+  // 読めなかった一覧で前回の成功分を上書きしない。
   if (kind === 'lists') throw stoppedFailure(t('app.noReply'));
   if (kind === 'chat') return { messages: [], total: 0, nextBefore: null };
   return { posts: [], total: 0, nextBefore: null };
@@ -47,7 +48,7 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
       signal?.throwIfAborted();
       const body = await read(hostId, kind, params, signal);
       signal?.throwIfAborted();
-      // 一覧の復元失敗と、正常に読めた 0 件は区別する。
+      // 戻せなかった（restore_failed）ものは待っても戻らない。一覧は失敗、本文は空で返す
       if (body?.state === 'restore_failed') return emptyPage(kind);
       if (body?.state === 'restoring') {
         if (polls >= RESTORE_POLL_LIMIT) return emptyPage(kind);
@@ -124,32 +125,40 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
   }
 
   async function request(hostId, op, args = {}, options = {}) {
-    if (op === 'channels.list') {
-      const lists = await readLists(hostId, options);
-      return { channels: lists.channels ?? [] };
-    }
-    if (op === 'channels.get') {
-      const lists = await readLists(hostId, options);
-      return (lists.channels ?? []).find(channel => channel?.id === args.channelId) ?? null;
-    }
-    if (op === 'channels.read') {
-      const page = await ready(hostId, 'channel', {
-        channelId: args.channelId,
-        ...(args.threadId ? { threadId: args.threadId } : {}),
-        ...(args.limit ? { limit: args.limit } : {}),
-        ...(args.before !== undefined && args.before !== null ? { before: args.before } : {}),
-      }, options);
-      return { posts: page.posts ?? [], total: page.total ?? 0, nextBefore: page.nextBefore ?? null };
-    }
-    if (op === 'bots.list') {
-      const lists = await readLists(hostId, options);
-      if (!Array.isArray(lists.bots)) throw stoppedFailure(t('app.noReply'), 'bots-unavailable');
-      return { bots: lists.bots };
-    }
-    if (op === 'statuses.list') return [];
-    if (op === 'statuses.renames') return { renames: [] };
+    const read = stoppedOps.get(op);
+    if (read) return read({ readLists, ready }, hostId, args, options);
     throw stoppedFailure(`${op} is not readable from a stopped cloud host`, 'unsupported-stopped-read');
   }
 
   return { command, request, read: ready };
 }
+
+// 振り分けと実行で同じ読み取り処理の表を使う。
+const stoppedOps = new Map([
+  ['channels.list', async ({ readLists }, hostId, args, options) => {
+    const lists = await readLists(hostId, options);
+    return { channels: lists.channels ?? [] };
+  }],
+  ['channels.get', async ({ readLists }, hostId, args, options) => {
+    const lists = await readLists(hostId, options);
+    return (lists.channels ?? []).find(channel => channel?.id === args.channelId) ?? null;
+  }],
+  ['channels.read', async ({ ready }, hostId, args, options) => {
+    const page = await ready(hostId, 'channel', {
+      channelId: args.channelId,
+      ...(args.threadId ? { threadId: args.threadId } : {}),
+      ...(args.limit ? { limit: args.limit } : {}),
+      ...(args.before !== undefined && args.before !== null ? { before: args.before } : {}),
+    }, options);
+    return { posts: page.posts ?? [], total: page.total ?? 0, nextBefore: page.nextBefore ?? null };
+  }],
+  ['bots.list', async ({ readLists }, hostId, args, options) => {
+    const lists = await readLists(hostId, options);
+    if (!Array.isArray(lists.bots)) throw stoppedFailure(t('app.noReply'), 'bots-unavailable');
+    return { bots: lists.bots };
+  }],
+  ['statuses.list', () => ([])],
+  ['statuses.renames', () => ({ renames: [] })],
+]);
+
+export function canReadStoppedOp(op) { return stoppedOps.has(op); }

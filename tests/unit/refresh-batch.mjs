@@ -52,6 +52,19 @@ export default async function (t) {
   oldPrefs.resolve({ backend: 'old' });
   await tick();
   assert.deepEqual(prefs, [{ backend: 'new' }]);
+  const stopped = sync.refresh({ sessionsOnly: true });
+  const delayed = take('listSessions');
+  const before = calls.length;
+  sync.invalidate();
+  const fresh = sync.refresh({ sessionsOnly: true });
+  assert.equal(calls.length, before + 1);
+  take('listSessions').resolve([{ id: 'new' }]);
+  await fresh;
+  delayed.resolve([{ id: 'old' }]);
+  await stopped;
+  assert.deepEqual(published.at(-1), [{ id: 'new' }]);
+  t.ok('停止中は会話だけを読み、切り替え前の遅い応答では上書きしない', true);
+
   const queued = sync.scheduleRefresh();
   assert.equal(sync.scheduleRefresh(), queued);
   sync.dispose();
