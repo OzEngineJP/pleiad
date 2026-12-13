@@ -14,7 +14,7 @@ module.exports = async function browserUnifyTabs({ browser, check, screenshots, 
 <link rel="stylesheet" href="/web/tokens.css"><link rel="stylesheet" href="/web/style.css"><link rel="stylesheet" href="/web/pages/pages.css"><link rel="stylesheet" href="/web/pages/content.css">
 <style>body{display:flex;min-height:100vh;background:var(--surface-0)}#conversation{flex:1;min-width:0;padding:36px;font-size:14px}#panel{width:560px;flex:none;min-width:0;background:var(--surface-paper);height:100vh;display:flex;flex-direction:column;overflow:hidden}#page{overflow:auto;flex:1}#page main{padding:16px 28px}#page .metadata{font-size:11px}#tree{display:none}.i{width:18px;height:18px}#menu{position:fixed;z-index:50;background:var(--surface-paper);box-shadow:0 4px 16px var(--shadow);padding:6px;border-radius:8px}#menu button{display:block;width:100%;text-align:left}#menu[hidden]{display:none}@media(max-width:600px){#conversation{display:none}#panel{width:100%}#page main{padding:16px 20px}}</style>
 <section id="conversation"><h3>ブラウザーの一本化</h3><p>確認のために、計画と実際のページを開いてください。</p><div id="chromeBanner"><div class="cc-banner">一時停止中</div></div><div id="composer"></div></section>
-<header id="top"><button type="button" class="btn btn-icon" id="browserEntry" hidden></button></header>
+<header id="workHead"><button type="button" class="btn btn-icon" id="workBrowserEntry" hidden></button></header>
 <aside id="panel"><div id="page"><aside id="tree" hidden></aside><main id="content"></main></div></aside><div id="menu" hidden></div>
 <script type="module">import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserTreeFrame, mountAddressSuggestions, mountAddressLocation, mountAddressToolbar, mountBrowserPageStatus, mountBrowserControlBadge, createSideToolOperations, mountBrowserOverview, mountDownloadRows, mountBrowserEntry } from '/web/generated/react.mjs';
 
@@ -39,7 +39,7 @@ showMenu(x,y,items){const menu=document.querySelector('#menu');menu.hidden=false
 window.resetRows=()=>ui.onEvent({type:'tab:info',sessionId:'one',reset:true,tabs:rows});resetRows();
 window.enable=()=>ui.capsChanged({browserUnify:true});
 // 頭の行の入口（web/header-entries.mjs と本物と同じ配線。スマホの [N] は openEntry → browser-unify の openEntry）
-const entryButton=document.querySelector('#browserEntry');
+const entryButton=document.querySelector('#workBrowserEntry');
 window.entry=setupBrowserEntry({button:entryButton,present:mountBrowserEntry(entryButton),bindClick:true,chrome:()=>chromeFixture,windows:{has:()=>false,operating:()=>window.agentOperating===true},getSessionId:()=>window.entrySid||'one',chromeAvailable:()=>true,getChromeState:()=>window.agentState||'idle',humanHeld:id=>holderStore.anyHuman(id),mobile:()=>matchMedia('(max-width:600px)').matches,tabs:id=>ui.tabsOf(id),openEntry:id=>ui.openEntry(id)});
 holderStore.onChange(()=>window.entry?.paint());
 matchMedia('(max-width:600px)').addEventListener('change',()=>window.entry?.paint());
@@ -198,17 +198,17 @@ window.ready=true;
     await page.evaluate(() => { chromeFixture.opened = false; ui.onEvent({ type:'tab:info', sessionId:'one', targetId:'web2', title:'Third again' }); entry.paint(); });
     // スマホの頭の行の [N]（承認済み 2026-11-08）: 入力欄の上の帯はやめ、タブの数の四角が入口
     check('no browser strip above the composer', await page.locator('.bu-phone-strip,.b2-strip').count() === 0);
-    check('the header shows the tab count as a square', await page.locator('#browserEntry').isVisible() && (await page.locator('#browserEntry .entry-tabn').textContent()) === '4',
-      `entry=${await page.locator('#browserEntry').isVisible()} tabn=${await page.locator('#browserEntry .entry-tabn').textContent()} tabs=${await page.evaluate(() => ui.tabsOf('one').length)}`);
-    check('the header count carries the paused mark while a human holds a tab', await page.locator('#browserEntry .entry-paused').count() === 1);
+    check('the header shows the tab count as a square', await page.locator('#workBrowserEntry').isVisible() && (await page.locator('#workBrowserEntry .entry-tabn').textContent()) === '4',
+      `entry=${await page.locator('#workBrowserEntry').isVisible()} tabn=${await page.locator('#workBrowserEntry .entry-tabn').textContent()} tabs=${await page.evaluate(() => ui.tabsOf('one').length)}`);
+    check('the header count carries the paused mark while a human holds a tab', await page.locator('#workBrowserEntry .entry-paused').count() === 1);
     check('the held row hides while a tab nobody holds is on screen', await page.locator('.b2-control').isHidden());
-    await page.locator('#browserEntry').click();
+    await page.locator('#workBrowserEntry').click();
     await page.waitForFunction(() => window.sent.some(c => c.command === 'chromePinWindow' && c.args?.tabId === 'web'), null, { timeout:3000 });
     check('the header count opens the human-held tab first', true);
     check('the held row shows II + 「あなたが操作中」 + 「AI に戻す」 under the address bar',
       await page.locator('.b2-control').isVisible() && await page.locator('.b2-control .b2-pause').count() === 1 && (await page.locator('.b2-control').textContent()).includes('あなたが操作中'));
     await page.evaluate(() => { document.documentElement.dataset.theme='light'; ui.envChanged({theme:'light'}); });
-    const badges = await page.evaluate(() => ['#browserEntry .entry-tabn', '.bu-count'].map(selector => {
+    const badges = await page.evaluate(() => ['#workBrowserEntry .entry-tabn', '.bu-count'].map(selector => {
       const element = document.querySelector(selector), rect = element.querySelector('svg rect');
       const box = element.getBoundingClientRect(), style = getComputedStyle(element);
       return { width:box.width, height:box.height, color:style.color, stroke:rect.getAttribute('stroke'), strokeWidth:rect.getAttribute('stroke-width'), radius:rect.getAttribute('rx') };
@@ -224,8 +224,8 @@ window.ready=true;
     check('the held row returns control to the AI', (await page.evaluate(() => window.sent)).some(c => c.command === 'chromeResume' && c.args.sessionId === 'one'));
     await page.evaluate(() => { ui.onEvent({ type:'tab:holder', sessionId:'one', targetId:'web', holder:'ai' }); });
     await page.locator('.b2-control').waitFor({ state:'hidden' });
-    await page.locator('#browserEntry .entry-paused').waitFor({ state:'detached' });
-    check('the row and the mark go away once no human tab remains', await page.locator('.b2-control').isHidden() && await page.locator('#browserEntry .entry-paused').count() === 0);
+    await page.locator('#workBrowserEntry .entry-paused').waitFor({ state:'detached' });
+    check('the row and the mark go away once no human tab remains', await page.locator('.b2-control').isHidden() && await page.locator('#workBrowserEntry .entry-paused').count() === 0);
     await page.setViewportSize({ width:1280, height:720 });
     await page.evaluate(() => ui.onEvent({ type:'tab:info', sessionId:'one', targetId:'web2', title:'Third again' }));
     check('badge goes away once no human tab remains', await page.locator('.b2-control').isHidden());
@@ -357,12 +357,12 @@ window.ready=true;
     check('a closed pane adds no empty tab when the conversation changes', !(await page.evaluate(() => window.sent.some(c => c.command === 'pageOpen'))) && (await page.evaluate(() => ui.tabsOf('two').length)) === 0,
       `sent=${JSON.stringify(await page.evaluate(() => window.sent.map(c => c.command)))} tabs=${await page.evaluate(() => ui.tabsOf('two').length)}`);
     await page.evaluate(() => window.entry.paint());
-    check('the header count stays 0 for a conversation with no tabs', (await page.locator('#browserEntry .entry-tabn').textContent()) === '0');
+    check('the header count stays 0 for a conversation with no tabs', (await page.locator('#workBrowserEntry .entry-tabn').textContent()) === '0');
     // 欄を開いていれば、watchSession の返事のあと空のタブが 1 つ立つ
     await page.evaluate(() => { chromeFixture.opened = true; ui.sessionChanged('two'); });
     await page.evaluate(() => new Promise(r => setTimeout(r, 80)));
-    check('an open pane makes one empty tab when the conversation changes', (await page.evaluate(() => ui.tabsOf('two').length)) === 1 && (await page.locator('#browserEntry .entry-tabn').textContent()) === '1',
-      `tabs=${await page.evaluate(() => ui.tabsOf('two').length)} tabn=${await page.locator('#browserEntry .entry-tabn').textContent()}`);
+    check('an open pane makes one empty tab when the conversation changes', (await page.evaluate(() => ui.tabsOf('two').length)) === 1 && (await page.locator('#workBrowserEntry .entry-tabn').textContent()) === '1',
+      `tabs=${await page.evaluate(() => ui.tabsOf('two').length)} tabn=${await page.locator('#workBrowserEntry .entry-tabn').textContent()}`);
     await page.evaluate(() => { window.st.current = 'one'; window.entrySid = null; chromeFixture.sessionId = 'one'; chromeFixture.tabId = 'c1'; window.sent.length = 0; ui.sessionChanged('one'); window.entry.paint(); });
     await page.setViewportSize({ width:1280, height:720 });
     await shot('1280-light-conv-chips');

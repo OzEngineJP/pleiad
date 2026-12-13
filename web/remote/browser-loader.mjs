@@ -58,7 +58,22 @@ export function startHostLoader({ shellOrigin, view, status, entry = '/', messag
   }
 
   async function activeWorker() {
-    await navigator.serviceWorker.register(serviceWorker, { type: 'module', scope: '/' });
+    const previous = await navigator.serviceWorker.getRegistration();
+    const registered = await navigator.serviceWorker.register(serviceWorker, { type: 'module', scope: '/', updateViaCache: 'none' });
+    // After unregister(), an open tab can keep the retiring worker active while its replacement installs.
+    if (!previous && registered.active && !registered.installing) await registered.update();
+    const next = registered.installing ?? registered.waiting;
+    if (!previous && next && registered.active) {
+      await new Promise(resolve => {
+        const changed = () => {
+          if (next.state !== 'activated' && next.state !== 'redundant') return;
+          next.removeEventListener('statechange', changed);
+          resolve();
+        };
+        next.addEventListener('statechange', changed);
+        changed();
+      });
+    }
     // A remounted loader can register its route with an already active worker.
     // The worker controls the nested view when that view navigates into scope.
     const registration = await navigator.serviceWorker.ready;

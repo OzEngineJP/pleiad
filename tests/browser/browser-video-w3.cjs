@@ -56,6 +56,8 @@ async page => {
 
   // 窓があると知らせ、右の欄（一本化のパネル）を開く
   await page.evaluate((id) => window.__event({ type: 'chromeWindow', sessionId: id, windows: 1, operating: false }), sessionId);
+  await page.evaluate(id => window.__event({ type: 'tab:info', sessionId: id, reset: true,
+    tabs: [{ sessionId: id, targetId: 'T1', windowId: 1, title: 'Video', url: 'https://example.org/' }] }), sessionId);
   await page.locator('#browserEntry').click();
   await page.locator('.cp-screen').waitFor();
   check(true, 'the video panel opened');
@@ -76,6 +78,7 @@ async page => {
   await page.waitForFunction(() => document.querySelector('.cp-frame')?.naturalWidth === 800);
   const screen = page.locator('.cp-screen');
   // <img> は object-fit: contain — 画面の箱の内側で、映像が実際に並ぶ矩形（余白は入力にならない）
+  await screen.click({ trial: true });
   const ibox = await page.locator('.cp-frame').boundingBox();
   const imageScale = Math.min(ibox.width / 800, ibox.height / 500);
   const cw = 800 * imageScale, ch = 500 * imageScale;
@@ -113,7 +116,6 @@ async page => {
   await menuPanel.waitFor({ state: 'visible' });
   const menuText = await menuPanel.textContent();
   check(menuText.includes('コピー') && menuText.includes('リンクをコピー') && menuText.includes('リンクを開く') && menuText.includes('すべて選択'), 'the local menu has copy/copy-link/open-link/select-all');
-  await page.screenshot({ path: 'D:/dev/pleiad/temporary/screenshots/v8-w3/menu.png' });
   await menuPanel.getByText('リンクを開く').click();
   check((await sent('chromeNavigate'))[0]?.args?.input === 'http://127.0.0.1/target', 'open-link asks Chrome to navigate');
   // 選択の無い答えならコピーは押せない
