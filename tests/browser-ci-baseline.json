@@ -1,6 +1,5 @@
 [
   "abort-confirm.mjs",
-  "agent-conn-panel.mjs",
   "api-keys.mjs",
   "approval-options.cjs",
   "attachment-undo.mjs",
