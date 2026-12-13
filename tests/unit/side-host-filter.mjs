@@ -149,6 +149,24 @@ export default async function (t) {
     browser.restore();
   }
 
+  const partial = installDom({}, { desktop: true });
+  try {
+    const side = createSide({});
+    side.setDirectory({
+      hosts: [HOSTS[0], { id: 'cloud', name: 'Cloud box', state: 'cloud-stopped' }],
+      channels: [], bots: [BOTS[0]], unreached: [{ hostId: 'cloud', state: 'error' }],
+    });
+    side.setFace('channels');
+    side.render([], { statuses: [], threads: [] });
+    const root = partial.els.get('groups');
+    const bot = find(root, n => n.classList.contains('chsec-name') && n.textContent === 'Owl');
+    const notice = find(root, n => n.classList.contains('empty') && n.textContent === 'Cloud box — ' + translate('composer.place.status.error'));
+    t.ok('手元の bot の行と停止中のクラウドの取得失敗を同時に描く', Boolean(bot && notice),
+      JSON.stringify({ bot: Boolean(bot), notice: Boolean(notice) }));
+  } finally {
+    partial.restore();
+  }
+
   // ---- デスクトップ版（plyDesktop）でも同じ既定。この PC の行にはホスト名を添えない
   const desktop = installDom({}, { desktop: true });
   try {
