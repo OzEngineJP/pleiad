@@ -17,8 +17,6 @@
   "child-open-routes.mjs",
   "chrome-control.cjs",
   "closed-questions.mjs",
-  "composer-editor.cjs",
-  "computer-use.cjs",
   "computer-wait-until-plus.mjs",
   "delegate-card.mjs",
   "delegation-compat.mjs",
