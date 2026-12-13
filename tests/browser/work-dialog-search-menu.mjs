@@ -208,12 +208,13 @@ try {
   await wait(() => menuItems(), 'child user menu');
   let menu = menuItems();
   assert.ok(menu.inDialog && menu.onTop, `menu is above the dialog: ${JSON.stringify(menu)}`);
-  assert.deepEqual(menu.items.map(x => x.replace(/\s+/g, '')), ['コピー', 'エージェントに渡した原文を見る'], `user menu items: ${menu.items}`);
+  // 2ee77c759: 発言へのリンクは子の会話でもコピーできる。
+  assert.deepEqual(menu.items.map(x => x.replace(/\s+/g, '')), ['リンクをコピー', 'コピー', 'エージェントに渡した原文を見る'], `user menu items: ${menu.items}`);
   await closeMenu();
   contextOn(aiSel);
   await wait(() => menuItems(), 'child ai menu');
   menu = menuItems();
-  assert.deepEqual(menu.items, ['返答をコピー', '不適切な AI の内容を報告'], `ai menu items: ${menu.items}`);
+  assert.deepEqual(menu.items, ['リンクをコピー', '返答をコピー', '不適切な AI の内容を報告'], `ai menu items: ${menu.items}`);
   await closeMenu();
   // ⋮ のボタンからも同じ
   evaluate(s => document.querySelector(`${s} .who-more`).click(), userSel);
@@ -221,7 +222,7 @@ try {
   assert.ok(menuItems().items.every(x => !/分岐|編集|再送信/.test(x)), 'no fork/edit/resend from the ⋮ button');
   if (shots) ab('screenshot', path.join(shots, 'modal-message-menu-1280.png'));
   await closeMenu();
-  console.log('PASS: child message menu has copy/source/report only');
+  console.log('PASS: child message menu has link/copy/source/report only');
 
   // ---- 4. リンクの右クリックとファイルのメニュー ----
   contextOn('#workBody a.file-link[data-file-path="child-note.md"]');
