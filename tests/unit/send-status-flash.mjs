@@ -105,7 +105,7 @@ export default async function (t) {
     worktreeNextText: () => null,
     capsOf: () => ({}),
     conversationRequests: { applyTurnSettingsNow: async () => {} },
-    syncTopbar: () => { syncs.push(state.current); return Promise.resolve(); },
+    syncTopbar: () => { syncs.push(structuredClone(state.sessions.find(s => s.id === state.current))); return Promise.resolve(); },
     syncWorkResume: () => {},
     applySessionListDelta: sessionList.applySessionListDelta,
     shellComposer: { sync: () => {} },
@@ -146,7 +146,13 @@ export default async function (t) {
   state.work = { turns: [{ sessionId: 's1', phase: 'running' }] };
   paintSettingsNotice();
   t.ok('予約を消す知らせは、取り直しを待たずに行へ載る', clearedNow, JSON.stringify(state.sessions[0].nextSettings));
-  t.ok('消す知らせではチップを描き直さない（選んだモデルが一瞬戻らない）', syncs.length === 0, JSON.stringify(syncs));
+  // nextSettingsFields publishes the applied values before the chip refresh. Check
+  // those values, rather than preventing the refresh needed after switching agents.
+  const shown = syncs[0];
+  t.ok('Applied settings refresh the chip once with the new agent and model, never the old values',
+    syncs.length === 1 && shown?.nextSettings == null && shown.backend === 'codex'
+    && shown.model === 'new-model' && shown.effort === 'high' && shown.mode === 'plan'
+    && shown.cwd === 'D:/other' && shown.claudeAccount === 'acc-2' && shown.compatEndpoint === 'ep-2', JSON.stringify(syncs));
   t.ok('止まっている会話から送った瞬間、帯は一度も出ない', notice.hidden === true && !seen.includes(false), JSON.stringify(seen));
 
   // 新しい会話を作っている間に選んで、最初に送る（sendDraftSettings の予約が同じ知らせで消える）
