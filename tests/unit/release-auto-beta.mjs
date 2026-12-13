@@ -1,4 +1,6 @@
 // 自動先行版の判定とリリースノート断片: 番号の進め方・出荷物の範囲・断片の形と集約
+import { readFile } from 'node:fs/promises';
+import { parse } from 'yaml';
 import { parseArgs, latestReleaseVersion, nextBetaVersion, shippingChanges, UsageError } from '../../scripts/release-auto-beta.mjs';
 import { aggregateNotes, isShippingPath, validateFragment } from '../../scripts/release-notes-fragments.mjs';
 
@@ -10,6 +12,21 @@ const visible = (extra = {}) => JSON.stringify({ section: '通話とチャット
 const internal = () => JSON.stringify({ visible: false });
 
 export default async function (t) {
+  const workflow = parse(await readFile(new URL('../../.github/workflows/auto-beta-release.yml', import.meta.url), 'utf8'));
+  t.ok('main への反映と公開完了だけで起動する', JSON.stringify(workflow.on) === JSON.stringify({
+    push: { branches: ['main'] }, workflow_run: { workflows: ['Evaluation release'], types: ['completed'] },
+  }));
+  const steps = workflow.jobs.release.steps;
+  const checkout = steps.find(s => s.uses?.startsWith('actions/checkout@'));
+  const install = steps.findIndex(s => s.run === 'npm ci');
+  const issue = steps.findIndex(s => s.uses?.startsWith('actions/create-github-app-token@'));
+  const publish = steps.findIndex(s => s.run?.includes('scripts/release-auto-beta.mjs'));
+  t.ok('checkout は認証情報を残さず、npm ci の後で公開用トークンを発行する',
+    checkout.with['persist-credentials'] === false && !checkout.with.token && install >= 0 && install < issue && issue < publish);
+  t.ok('公開用トークンの受け渡しは自動先行版の実行ステップだけ',
+    steps[publish].env.PLY_RELEASE_PUSH_TOKEN === '${{ steps.app-token.outputs.token }}' &&
+    steps.every((s, i) => i === publish || !JSON.stringify(s).includes('steps.app-token.outputs.token')));
+
   // ---- 版の番号 ----
   t.ok('最新のタグは semver で選ぶ（beta.9 < beta.10。alpha-v は混ぜない）', latestReleaseVersion(['v0.1.0-beta.9', 'v0.1.0-beta.10', 'alpha-v0.1.1-alpha.3', 'v0.0.9']) === '0.1.0-beta.10');
   t.ok('正式版と β が並ぶときは semver の新しいほうを選ぶ', latestReleaseVersion(['v0.2.0-beta.3', 'v0.2.0']) === '0.2.0');

@@ -190,9 +190,16 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
   const notesRel = `releases/${version}.json`;
   const notesPath = path.join(root, notesRel);
 
+  const { PLY_RELEASE_PUSH_TOKEN: pushToken, ...childEnv } = process.env;
   const run = (cmd, args, { allowFail = false, inherit = false } = {}) => {
     // この git だけが main を origin に無い位置へ動かしてよい（.githooks/reference-transaction）。npm など git 以外の子には渡さない
-    const env = cmd === 'git' ? { ...process.env, PLEIAD_MAIN_UPDATE: '1' } : process.env;
+    const env = cmd === 'git' ? { ...childEnv, PLEIAD_MAIN_UPDATE: '1' } : childEnv;
+    // 認証情報は push のプロセスだけに渡し、コマンド行や .git/config には書かない。
+    if (cmd === 'git' && args[0] === 'push' && pushToken && o.kind === 'beta') {
+      env.GIT_CONFIG_COUNT = '1';
+      env.GIT_CONFIG_KEY_0 = 'http.https://github.com/.extraheader';
+      env.GIT_CONFIG_VALUE_0 = 'AUTHORIZATION: basic ' + Buffer.from('x-access-token:' + pushToken).toString('base64');
+    }
     const r = spawnSync(cmd, args, { cwd: root, env, encoding: 'utf8', stdio: inherit ? 'inherit' : ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' && cmd === 'npm' });
     if (r.error) { if (allowFail) return { ok: false, out: '', err: String(r.error.message) }; throw r.error; }
     const raw = String(r.stdout ?? '');

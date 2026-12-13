@@ -8,7 +8,7 @@ import http from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
-import { evaluate, readState, waitForCi, resolveTagCommit, gateTarget, githubRequest, parseArgs, parseDuration, oneLine, REQUIRED_JOBS, SKIPPED_ON_PUSH, WORKFLOW_PATH, MERGE_QUEUE_BRANCH_PREFIX } from '../../scripts/release-ci-gate.mjs';
+import { evaluate, readState, waitForCi, waitForCommitCi, resolveTagCommit, gateTarget, githubRequest, parseArgs, parseDuration, oneLine, REQUIRED_JOBS, SKIPPED_ON_PUSH, WORKFLOW_PATH, MERGE_QUEUE_BRANCH_PREFIX } from '../../scripts/release-ci-gate.mjs';
 
 export const name = 'release-ci-gate';
 export const title = 'リリースは同じ commit の main の CI の完全な成功だけを使い、赤なら公開しない・揃わなければ全部回す';
@@ -250,6 +250,17 @@ export default async function (t) {
     t.ok('jobs は run の最新の attempt の番号で読む', calls.includes(`/repos/${REPO}/actions/runs/${r.id}/attempts/2/jobs?per_page=100`));
     t.ok('別の commit の run の jobs は読まない', !calls.some(p => p.includes('/runs/5/')));
     t.ok('読んだ状態の判定は reuse', evaluate(s).verdict === 'reuse');
+    const queued = queueRun();
+    const queueResponses = {
+      [`/repos/${REPO}/actions/workflows/test.yml`]: WORKFLOW,
+      [`/repos/${REPO}/actions/workflows/${WORKFLOW.id}/runs?head_sha=${SHA}&event=merge_group&per_page=100`]: { total_count: 1, workflow_runs: [queued] },
+      [`/repos/${REPO}/actions/runs/${queued.id}/attempts/${queued.run_attempt}/jobs?per_page=100`]: { total_count: jobs(queued).length, jobs: jobs(queued) },
+      [`/repos/${REPO}/actions/runs/${queued.id}`]: queued,
+    };
+    const result = await waitForCommitCi({
+      request: async p => queueResponses[p] ?? null, repo: REPO, sha: SHA, deadlineMs: 0, intervalMs: 1,
+    });
+    t.ok('自動先行版の待ち判定は main の push が無くても同じ commit の merge_group の成功を使う', result.verdict === 'reuse' && result.run.id === queued.id, result.reason);
     // α は API の branch の絞り込みに頼らず（タグ名での絞り込みの動きに依存しない）、同じ commit の push の run を全部読んで、evaluate が head_branch を 1 件ずつ確かめる
     const alphaTag = 'alpha-v1.2.5-alpha.1';
     const alphaCalls = [];

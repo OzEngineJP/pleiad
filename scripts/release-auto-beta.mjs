@@ -88,7 +88,9 @@ export async function main(argv, io = {}) {
     return 2;
   }
   if (o.help) { out('usage: node scripts/release-auto-beta.mjs --repo owner/repo --sha <40hex> [--wait-minutes 45] [--interval-seconds 30] [--dry-run]'); return 0; }
-  const git = (args, opts = {}) => run('git', args, { cwd: root, ...opts });
+  // App のトークンは版上げ処理にだけ引き継ぐ。公開リポジトリの取得には認証不要。
+  const { PLY_RELEASE_PUSH_TOKEN, ...readEnv } = process.env;
+  const git = (args, opts = {}) => run('git', args, { cwd: root, env: readEnv, ...opts });
   const skip = (reason) => { out(`auto-beta: 出さない: ${reason}`); return 0; };
 
   git(['fetch', 'origin', 'main', '--tags']);
