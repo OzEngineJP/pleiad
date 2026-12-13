@@ -368,6 +368,8 @@ async (page, { url }) => {
   await page.locator('.ch-routines').click();
   await page.locator('.pop.menu .li', { hasText: 'ルーティンを作る' }).click();
   await sheet.waitFor({ state: 'visible' });
+  // 開く途中の translate は境界の浮動小数点誤差を含む。最終の寸法を測る。
+  await sheet.evaluate(async el => { await Promise.all(el.getAnimations().map(a => a.finished)); });
   const box = await sheet.boundingBox();
   check(box.width === 360 && box.height === 740, '360 幅ではシートが全画面');
   check(await page.evaluate(() => { const d = document.getElementById('routineSheet'); return d.scrollWidth <= d.clientWidth + 1 && d.querySelector('.rs-body').scrollWidth <= d.querySelector('.rs-body').clientWidth + 1; }), '360 幅で横にはみ出さない');
