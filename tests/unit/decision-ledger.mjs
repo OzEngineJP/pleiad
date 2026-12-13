@@ -432,6 +432,14 @@ export default function (t) {
     expect('決まった文書を変えて決まった形の Decision を書けば --commit-msg で通る', null, '--commit-msg', msgFile);
     git('rm', '-q', '-f', '--cached', 'docs/decisions/commit-msg.md');
     rmSync(join(cwd, 'docs/decisions/commit-msg.md'));
+
+    write(limitFile, '{}\n');
+    const oldBase = commit('Introduce document limits');
+    write(limitFile, '{"host":{"decisions":2,"specBytes":500}}\n');
+    commit('Update document limits\n\nDecision: policy/limits edit\nWhy: Record the new allowance.');
+    rmSync(join(cwd, limitFile));
+    const retired = commit('Retire document limits');
+    expect('旧上限ファイルの変更に付いた印を履歴で許し、削除時には要求しない', null, '--range', oldBase, retired);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

@@ -364,6 +364,9 @@ function expectedTrailers(delta, parent, commit, fail) {
 function checkTrailers(delta, parent, commit, message, fail, combined = new Map()) {
   const expected = expectedTrailers(delta, parent, commit, fail);
   const allowed = new Set([...expected, ...expectedTrailers(combined, parent, commit, () => {})]);
+  // Older commits and automatic merges carried a trailer for the retired limits file.
+  const oldLimits = 'docs/decision-limits.json';
+  if (commit && (delta.has(oldLimits) || combined.has(oldLimits))) allowed.add('Decision: policy/limits edit');
   const trailers = parsedTrailers(message);
   const tracked = trailers.filter(line => decisionTrailer.test(line));
   const missing = [...expected].filter(line => !tracked.includes(line));
