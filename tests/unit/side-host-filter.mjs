@@ -1,6 +1,7 @@
 // 脇の木の「ホストで絞る」（U-4-3）。既定（すべて）・端末ごとの保存・
 // 行に添えるホスト名・絞っているときの届かないホストの 1 行を、web/side.mjs を dom-stub で描いて確かめる。
 import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
+import { createClientRuntime } from '../../web/client-runtime.mjs';
 import { workspaceHostsFromPlus } from '../../web/workspace-hosts.mjs';
 import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
@@ -789,13 +790,17 @@ export default async function (t) {
     if (!globalThis.navigator) Object.defineProperty(globalThis, 'navigator', { value: { language: 'ja' }, configurable: true });
     const listeners = new Set();
     const plusHost = {
-      status: { hosts: [] },
+      status: { host: { id: 'own-pc', kind: 'cloud', name: 'Pleiad Cloud' }, hosts: [] },
       subscribeHosts(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     };
+    const runtime = createClientRuntime({
+      isConnected: () => true, browserScoped: true, plusHost,
+      onHostNameChanged: () => chSide.hostsChanged(),
+    });
     const sidebarHost = {
       side,
       navigate() {}, openRoutine() {}, showMenu() {},
-      localHost: () => ({ id: 'local', name: 'Cloud box' }),
+      localHost: () => ({ id: 'local', name: runtime.hostName }),
       remoteHosts: () => null,
       plusHost,
       plusHosts: () => plusHost.status.hosts,
@@ -820,6 +825,13 @@ export default async function (t) {
     plusHost.status.hosts = [{ id: 'mac', name: 'MacBook', status: 'online' }];
     for (const listener of listeners) listener();
     t.ok('最初の読み込みの後に Plus のホストが届いても、絞り込みにホストが出る', await waitFor(hostFilterShown));
+    const localLabel = () => seen.value.kinds.find(k => k.id === 'host')?.options.find(o => o.value === 'local')?.label;
+    t.ok('接続先が応答する前から Plus のクラウド名を出す', localLabel() === 'Pleiad Cloud', localLabel());
+    plusHost.status.host.name = 'Personal cloud';
+    for (const listener of listeners) listener();
+    t.ok('Plus の一覧の名前だけが変わっても反映する', localLabel() === 'Personal cloud', localLabel());
+    runtime.receiveCapabilities({ hostName: 'Cloud box' });
+    t.ok('接続状態が変わらず名前だけ届いても、送信なしで候補を更新する', localLabel() === 'Cloud box', localLabel());
     plusHost.status.hosts = [];
     for (const listener of listeners) listener();
     t.ok('Plus のホストが消えたら、絞り込みからも消える', await waitFor(() => !hostFilterShown()));

@@ -537,7 +537,7 @@ export function mountClientChannels(ports) {
     openTocSheet, createTocRowsPresentation, renderOutbox,
     botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, createBotPage, createDeleteConfirmation, createThreadComposer, initialTab: initialNativeRoute?.area,
     conversationOnly: () => runtime.conversationOnly,
-    localHost: () => ({ id: 'local', name: remoteHostDisplay(window.plyRemote, runtime.hostCaps?.hostName) }),
+    localHost: () => ({ id: 'local', name: remoteHostDisplay(window.plyRemote, runtime.hostName) }),
     remoteHosts: () => state.work?.remoteHosts ?? null,
     plusHost,
     plusHosts: () => plusHost?.status?.hosts ?? desktopHosts?.() ?? null,

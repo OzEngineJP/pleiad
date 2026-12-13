@@ -113,7 +113,14 @@ export function createSidebar(host, getTabs) {
 
   function hostsChanged() {
     const hosts = hostList();
-    if (signature(hosts) === signature(S.hosts)) return;
+    if (signature(hosts) === signature(S.hosts)) {
+      // 名前だけなら一覧を取り直さず、絞り込みの候補を更新する。
+      if (host.plusHost && hosts.some((h, i) => h.name !== S.hosts[i].name)) {
+        S.hosts = hosts;
+        paint();
+      }
+      return;
+    }
     // 古い返事を無効にする。別のホストのタイムアウトを待たずに読み直す。
     generation++;
     loading = null;
