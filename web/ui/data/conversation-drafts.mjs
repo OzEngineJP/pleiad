@@ -8,7 +8,6 @@ const storageKey = 'pleiad-drafts-v1';
 const delay = 400;
 const unchanged = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-/** sessions.get で会話の有無を確かめる。見つからないときだけ false、確かめられなければ投げる */
 export function createDraftSessionExists(invoke) {
   return async id => {
     try {
@@ -103,7 +102,14 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
     if (drafts.delete(id)) store();
   }
 
+  async function missing(id) {
+    if (!sessionExists) return false;
+    try { return !(await sessionExists(id)); }
+    catch { return false; }
+  }
+
   return {
+    missing,
     get: id => drafts.get(id ?? ''),
     edit,
     replace,
@@ -119,13 +125,7 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
       return Promise.all([...sessions].map(async id => {
         try { await save(id); }
         catch (error) {
-          // 消えた会話の下書きはどこにも保存できない。更新・再起動の前だけ、有無を確かめて無ければ捨てる
-          let missing = false;
-          if (sessionExists) {
-            try { missing = !(await sessionExists(id)); }
-            catch { missing = false; }
-          }
-          if (!missing) throw error;
+          if (!(await missing(id))) throw error;
           discard(id);
         }
       }));

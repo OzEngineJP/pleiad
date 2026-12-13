@@ -93,6 +93,17 @@ export default async function (t) {
   t.ok('保存できない下書きは捨てる', drafts.get('gone') === undefined);
   draftsSaved.length = 0;
 
+  const missingCurrent = createMainUpdateFlush({
+    ...context,
+    state: { ...state, current: 'gone' },
+    saveDraft: async () => {
+      drafts.replace('gone', { text: '開いている消えた会話の下書き', attached: [], dirty: true });
+      throw new Error('セッションが見つかりません');
+    },
+  });
+  t.ok('開いている会話もサーバーに無ければ更新を止めない', (await throws(missingCurrent())) === null);
+  t.ok('開いていた保存できない下書きも捨てる', drafts.get('gone') === undefined);
+
   // ---- 先に始まった下書き保存は、書き直さずに結果を待つ
   const running = throws(drafts.write('d2', { text: '編集中', revision: 'revised', dirty: true }));
   const update = throws(flush());

@@ -1284,7 +1284,13 @@ export function createMainUpdateFlush(ports) {
   return createConversationUpdateFlush({
     isLoading: () => ports.creatingSession || state.loadingSession,
     hasUnownedDraft: () => !state.current && ($('prompt').value || state.attached.length),
-    saveCurrentDraft: saveDraft,
+    saveCurrentDraft: async () => {
+      try { await saveDraft(); }
+      catch (error) {
+        if (state.current && await drafts.missing?.(state.current)) return drafts.discard(state.current);
+        throw error;
+      }
+    },
     pendingWrites: function* () { yield* settingsWrites.values(); yield* modeWrites.values(); },
     flushDrafts: drafts.flush,
     translate,
