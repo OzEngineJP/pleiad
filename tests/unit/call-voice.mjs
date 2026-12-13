@@ -249,12 +249,13 @@ async function testCallBots(t, dir) {
   await rooms.run('call.join', other, join);
   const ref = { version: 3, channelId: room.channelId, room, callId };
   await turns.start(actor, ref);
-  const sockets = [actor, other].map(person => {
+  const connect = person => {
     const ws = fakeWs();
     voice.connect(ws, person);
     ws.hello({ version: 3, kind: 'call', room, callId, peer: person.connId });
     return ws;
-  });
+  };
+  const sockets = [actor, other].map(connect);
   await clock.flush();
   const edit = (action, requestId, who = actor) => turns.run('call.bot.' + action, who, { ...ref, requestId, botId: bot.id });
   const error = promise => promise.then(() => null, e => e);
@@ -368,7 +369,7 @@ async function testCallBots(t, dir) {
   await usage.add({ callSeconds: DAILY_LIMIT_MINUTES * 60 });
   result = { text: 'Text only.' };
   const before = audio.length;
-  const dailyNotices = () => sockets[1].json.filter(m => m.t === 'limit' && m.reason === 'daily').length;
+  const dailyNotices = (ws = sockets[1]) => ws.json.filter(m => m.t === 'limit' && m.reason === 'daily').length;
   await human('limited');
   t.ok('日次上限後も文字で返し、理由を通知する', replies().at(-1).text === result.text && audio.length === before
     && dailyNotices() === 1);
@@ -391,9 +392,17 @@ async function testCallBots(t, dir) {
   await human('next-limit-again');
   t.ok('翌日の上限でも文字の返事は続き、追加の通知は一度だけ', replies().length === 10
     && sockets[1].audio.length === received + 1 && dailyNotices() === 2);
+  const late = { ...other, uid: 'c', connId: 'c' };
+  await rooms.run('call.join', late, join);
+  const newcomer = connect(late);
+  await clock.flush();
+  await human('late');
+  await human('late-again');
+  t.ok('上限後に参加した人だけに一度知らせ、文字で返し続ける',
+    replies().length === 12 && dailyNotices(newcomer) === 1 && dailyNotices() === 2);
   rooms.close();
   await human('ended');
-  t.ok('終了後は起こさず投稿は常に0件', prompts.length === 14 && !posts.length);
+  t.ok('終了後は起こさず投稿は常に0件', prompts.length === 16 && !posts.length);
   await transcript.flush(callId);
   day++;
   prepared = false;
