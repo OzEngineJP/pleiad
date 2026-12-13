@@ -164,6 +164,29 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  browser:
+    needs: decision-ledger
+    if: github.event_name != 'schedule' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.16.0'
+          cache: npm
+      - run: npm ci
+      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - run: npm run build:web
+      - run: |
+          export PW_CHROMIUM="$(find "$HOME/.cache/ms-playwright" -type f -name chrome-headless-shell -print -quit)"
+          test -x "$PW_CHROMIUM"
+          node tests/run-browser.mjs ${{ matrix.shard }}/${{ strategy.job-total }}
+
   ui:
     needs: decision-ledger
     if: github.event_name != 'schedule'
@@ -494,7 +517,7 @@ jobs:
   # shard の数や matrix を変えても ci-gate は直さなくてよい。`needs` が全部 success のときだけ走るので、落ちた・飛ばされた shard があればこのジョブは走らない。
   # needs の一覧は、push で回るほかのジョブ全部と一致させる（tests/unit/release-ci-gate.mjs が突き合わせる）
   test-summary:
-    needs: [decision-ledger, test, safe-storage, ui, windows-revert, windows-forward]
+    needs: [decision-ledger, test, safe-storage, ui, browser, windows-revert, windows-forward]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
