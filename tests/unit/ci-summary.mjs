@@ -18,6 +18,19 @@ export default async function (t) {
     t.ok(`${eventName}: 全部の重いジョブが success で、test-pr が skipped なら通る`, evaluateNeeds({ eventName, needs: full() }).length === 0, JSON.stringify(evaluateNeeds({ eventName, needs: full() })));
   }
 
+  for (const eventName of ['pull_request', 'push', 'merge_group', 'workflow_dispatch']) {
+    const base = eventName === 'pull_request' ? quick() : full();
+    for (const [name, job] of Object.entries(base)) {
+      if (job.result !== 'success') continue;
+      const partial = { ...base };
+      delete partial[name];
+      const errors = evaluateNeeds({ eventName, needs: partial });
+      t.ok(`${eventName}: 必須の ${name} が needs に無ければ落とす`, errors.includes(`${name}: missing`), JSON.stringify(errors));
+    }
+  }
+  const ledgerOnly = evaluateNeeds({ eventName: 'pull_request', needs: needs(['decision-ledger'], []) });
+  t.ok('PR: decision-ledger だけでは test-pr と ui の両方が不足する', ledgerOnly.includes('test-pr: missing') && ledgerOnly.includes('ui: missing'), JSON.stringify(ledgerOnly));
+
   const prHeavyRan = quick();
   prHeavyRan.test = { result: 'success' };
   const prFailures = evaluateNeeds({ eventName: 'pull_request', needs: prHeavyRan });
