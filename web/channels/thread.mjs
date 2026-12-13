@@ -1172,6 +1172,7 @@ export function createThread(host) {
     told = { id: null, names: '' }; toldSeq++; fading.clear();
     toolCache.clear(); cards.clear(); tools.forget(); streams.forget(); childHosts.clear();
     perms.replaceChildren();
+    syncShellRows();
     firstPost.show(); replyPosts.show();
     for (const row of replies.querySelectorAll('.th-branch')) row.remove();
     activity.replaceChildren(); rdiv.textContent = '';
@@ -1216,6 +1217,7 @@ export function createThread(host) {
       S.posts = maskPending((page.posts ?? []).filter((p) => p.id === threadId || !vanishedTurnPost(p)));
       S.index = new Map(S.posts.map((p) => [p.id, p]));
       S.thread = (page.threads ?? []).find((th) => th.threadId === threadId) ?? null;
+      syncShellRows();
       S.nextBefore = page.nextBefore ?? null;
       S.branches = page.branches ?? null;
       for (const q of Object.values(page.quotes ?? {})) S.quotes.set(q.id, q);
@@ -1610,6 +1612,12 @@ export function createThread(host) {
   // ---------------------------------------------------------------- `!` の行（宛先の bot の会話のシェル。Chats と同じ行の部品）
   const shells = el('div', 'th-shells col-lane');
   perms.after(shells);   // 投稿の列の末尾の目印（会話の移動の部品）より前に置く
+  // 別のスレッドを見ている間も shellHistory が出力と終了を反映できるよう、行は外さない。
+  function syncShellRows() {
+    if (!shells.childElementCount) return;
+    const sessions = sessionIds();
+    for (const row of shells.children) row.hidden = !sessions.has(row.dataset.sessionId);
+  }
   function onShellStart(ev) {
     if (!Object.values(S.thread?.sessions ?? {}).includes(ev.sessionId) || !host.shellRow) return;
     const bot = S.bots.get(Object.entries(S.thread.sessions).find(([, sid]) => sid === ev.sessionId)?.[0]);
@@ -1617,6 +1625,7 @@ export function createThread(host) {
       runId: ev.runId, pending: true, running: true, live: true });
     if (!node) return;
     const wrap = el('div', 'th-shell');
+    wrap.dataset.sessionId = ev.sessionId;
     if (bot) wrap.append(el('p', 'th-shell-where', t('channels:thread.shellWhere', { name: bot.name })));
     wrap.append(node);
     shells.append(wrap);
@@ -1881,6 +1890,7 @@ export function createThread(host) {
       const retitled = (S.thread?.title ?? '') !== (ev.thread.title ?? '');
       const placeChanged = JSON.stringify(S.thread?.placeChoice ?? null) !== JSON.stringify(ev.thread.placeChoice ?? null);
       S.thread = { autoTitle: S.thread?.autoTitle, ...ev.thread };
+      syncShellRows();
       // 選びが変わったら取り直す。会話が新しくなった（スレッドの sessions が動いた）ときは、まだ読んでいない会話だけ読む（描画の中では取らない）
       ensureChildHosts(receiverSession()?.sessionId, { force: placeChanged });
       paintRdiv();
