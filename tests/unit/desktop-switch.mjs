@@ -128,7 +128,7 @@ export default async function (t) {
   {
     // やり直しのロックの応答を待つ間に終了確認などが始まった（canRetry が false に変わった）ら、通っても旧サーバーを止めずロックを返す
     let allowed = true;
-    const { control, calls, waits, elapse, effects } = machine({ locks: [{ ok: false, reason: 'busy' }, { ok: true }], canRetry: () => allowed });
+    const { control, calls, waits, elapse, effects } = machine({ locks: [{ ok: false, reason: '承認を待つ会話があります', sessions: [{ sessionId: 's1', title: 'a' }] }, { ok: true }], canRetry: () => allowed });
     const run = control.run();
     await until(() => waits.length === 1);
     let answer = null;
@@ -143,6 +143,8 @@ export default async function (t) {
     await until(() => waits.length === 2);
     t.ok('応答の前に canRetry が false になったら、unlock して stopOld に進まず、waiting に戻って次の間隔を待つ',
       control.snapshot().state === 'waiting' && control.snapshot().attempts === 2 && calls.includes('unlock') && !calls.includes('stopOld'), calls.join(' '));
+    t.ok('そのときの理由と止めている会話は前の回の断りを引き継ぎ、画面に出る文に固定の英文を足さない',
+      control.snapshot().error === '承認を待つ会話があります' && control.snapshot().blockers[0]?.sessionId === 's1', JSON.stringify(control.snapshot()));
     effects.lock = first;
     allowed = true;
     elapse();

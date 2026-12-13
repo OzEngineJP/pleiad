@@ -136,7 +136,8 @@ function createSwitch({ server, target, effects, log = () => {}, now = () => Dat
       // ロックを返して待ちに戻る（応答が通っても、その人の答えを待たずに旧サーバーを止めない）
       if (lock?.ok && snap.attempts > 0 && effects.canRetry && !effects.canRetry()) {
         effects.unlock();
-        lock = { ok: false, reason: 'an update, restart or exit is in progress' };
+        // 理由は前の回の断りを引き継ぐ（画面に出る文に、ここで固定の文を足さない）
+        lock = { ok: false, reason: snap.error, sessions: snap.blockers };
       }
       if (lock?.ok) {
         emit({ error: null, blockers: [], attempts: 0, nextRetryAt: null });
@@ -146,7 +147,7 @@ function createSwitch({ server, target, effects, log = () => {}, now = () => Dat
       // 理由は state の行（desktop/main.cjs の logStates）で毎回 updater.log に残る
       const attempts = snap.attempts + 1;
       const wait = retryDelays[Math.min(attempts - 1, retryDelays.length - 1)];
-      emit({ state: 'waiting', error: lock?.reason ?? 'update lock is unavailable', blockers: Array.isArray(lock?.sessions) ? lock.sessions : [], attempts, nextRetryAt: now() + wait });
+      emit({ state: 'waiting', error: lock?.reason ?? null, blockers: Array.isArray(lock?.sessions) ? lock.sessions : [], attempts, nextRetryAt: now() + wait });
       await waitToRetry(wait);
       // 利用者の更新・再起動・main の終了が走っている間は、重ならないように次の間隔まで待つ
       while (!cancelled && effects.canRetry && !effects.canRetry()) {
