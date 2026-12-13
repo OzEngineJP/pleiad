@@ -24,7 +24,7 @@ async function waitFor(fn, ms = 8000) { const end = Date.now() + ms; while (Date
 /** ws の代わり: 送った JSON とバイナリを溜める。close で 'close' を出す */
 function fakeWs() {
   const ws = new EventEmitter();
-  Object.assign(ws, { OPEN: 1, readyState: 1, json: [], audio: [], closedWith: null });
+  Object.assign(ws, { OPEN: 1, CLOSING: 2, readyState: 1, json: [], audio: [], closedWith: null });
   ws.send = (data, opts) => { if (opts?.binary) ws.audio.push(Buffer.from(data)); else ws.json.push(JSON.parse(data)); };
   ws.close = (code) => { if (ws.readyState !== 1) return; ws.readyState = 3; ws.closedWith = code; ws.emit('close', code); };
   ws.hello = (target) => ws.emit('message', Buffer.from(JSON.stringify({ t: 'hello', target })), false);
@@ -410,9 +410,25 @@ async function testCallBots(t, dir) {
   t.ok('同じ人が別の接続で戻っても日次上限を重ねて知らせない',
     reconnected.json.some(m => m.t === 'ready') && replies().length === 13
     && dailyNotices(reconnected) === 0 && dailyNotices() === 2);
+  day++;
+  await usage.add({ callSeconds: DAILY_LIMIT_MINUTES * 60 });
+  reconnected.readyState = reconnected.CLOSING;
+  await human('closing');
+  reconnected.emit('close', 1006);
+  rooms.disconnect(returning.connId);
+  const back = { ...late, connId: 'c3' };
+  await rooms.run('call.join', back, join);
+  const reopened = connect(back);
+  await clock.flush();
+  await human('back');
+  const firstNotice = dailyNotices(reopened);
+  await human('back-again');
+  t.ok('閉じかけの接続に送れなかった上限通知は復帰後の最初の返事で一度だけ届く',
+    dailyNotices(reconnected) === 0 && firstNotice === 1 && dailyNotices(reopened) === 1
+    && dailyNotices() === 3 && replies().length === 16);
   rooms.close();
   await human('ended');
-  t.ok('終了後は起こさず投稿は常に0件', prompts.length === 17 && !posts.length);
+  t.ok('終了後は起こさず投稿は常に0件', prompts.length === 20 && !posts.length);
   await transcript.flush(callId);
   day++;
   prepared = false;

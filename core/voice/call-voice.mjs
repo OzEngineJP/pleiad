@@ -25,7 +25,11 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
   /** callId → 部屋の声 */
   const voices = new Map();
 
-  const sendJson = (ws, o) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(o)); };
+  const sendJson = (ws, o) => {
+    if (ws.readyState !== ws.OPEN) return false;
+    ws.send(JSON.stringify(o));
+    return true;
+  };
   const close = (ws) => { try { ws.close(1000); } catch { /* 閉じていた */ } };
 
   function voiceOf(callId) {
@@ -283,10 +287,10 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     const notice = reason === 'daily' ? usage.todayKey() : reason;
     for (const m of v.members) {
       if (v.limitNotices.get(m.uid) === notice) continue;
-      v.limitNotices.set(m.uid, notice);
-      sendJson(m.ws, v.noCredit
+      const sent = sendJson(m.ws, v.noCredit
         ? { t: 'error', code: 'cloud-voice-credit' }
         : { t: 'limit', reason });
+      if (sent) v.limitNotices.set(m.uid, notice);
     }
   }
 
