@@ -45,7 +45,7 @@ async (page, { url, work: REPO }) => {
   // selector の再試行間隔を初回描画の時間に含めず、描画フレームごとに可視性を観測する。
   await nf.waitForFunction(() => ['git', 'plugins'].every(kind => {
     const link = document.querySelector(`a.shortcut[data-kind="${kind}"]`);
-    return link && getComputedStyle(link).visibility !== 'hidden' && link.getBoundingClientRect().width > 0 && link.getBoundingClientRect().height > 0;
+    return link && getComputedStyle(link).visibility === 'visible' && link.getBoundingClientRect().width > 0 && link.getBoundingClientRect().height > 0;
   }));
   const firstPaint = Date.now() - t0;
   check(firstPaint < 1000, `[変更]・[プラグイン] は git を待たずに出る（${firstPaint}ms < git の遅れ 1500ms）`);
