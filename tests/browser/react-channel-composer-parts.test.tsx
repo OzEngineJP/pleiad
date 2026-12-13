@@ -77,6 +77,23 @@ test('the @ list keeps the original DOM: head, options, bot colour bar, avatar, 
   expect(items[1].querySelector('.lbl')!.textContent).toBe('Mira');
 });
 
+test('the @ list follows the expanding composer before the resize callback returns', () => {
+  let resize!: () => void;
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { resize = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  try {
+    const { list, input, api } = mention('@', people);
+    input.getBoundingClientRect = () => new DOMRect(7.4375, 653.5, 345, 80);
+    resize();
+    expect(list.style.left).toBe('7.4375px');
+    expect(list.style.bottom).toBe(`${window.innerHeight - 653.5 + 6}px`);
+    api.close();
+  } finally { vi.unstubAllGlobals(); }
+});
+
 test('arrows wrap, Enter inserts @name and closes, Escape closes, other keys pass', () => {
   const { list, input, api, onChange } = mention('hi @', people);
   expect(api.keydown(key('ArrowUp'))).toBe(true);
