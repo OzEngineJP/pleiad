@@ -29,10 +29,15 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
+const keys = {
+  listKeys: async () => ({ keys: [] }), onChange: () => () => {},
+  choose: vi.fn(), register: vi.fn(), openKeys: vi.fn(), loginPlus: vi.fn(),
+};
+
 test('voice settings name every field in words and link to the model license', async () => {
   const save = vi.fn(async () => ({}));
   const source = {
-    unavailable: undefined,
+    keys, unavailable: undefined,
     read: async () => ({ settings: normalizeVoiceSettings({}) }),
     save,
     onChange: () => () => {},
@@ -59,7 +64,7 @@ test('voice settings allow switching back to Supertonic when the GPU becomes una
     return {};
   });
   const read = async () => ({ settings, tts: { supported: false, phase: 'idle', preparing: false } });
-  render(<VoiceSettings source={{ unavailable: undefined, read, save, onChange: () => () => {} }} t={translate} />);
+  render(<VoiceSettings source={{ keys, unavailable: undefined, read, save, onChange: () => () => {} }} t={translate} />);
   expect((await screen.findByRole('alert')).textContent).toContain('対応する GPU が見つかりません');
   const engine = screen.getByRole('combobox', { name: '読み上げ' });
   fireEvent.change(engine, { target: { value: 'supertone/supertonic-3' } });
@@ -77,12 +82,12 @@ test('voice settings poll during preparation and retry only on request', async (
   }));
   read.mockResolvedValueOnce({ settings: normalizeVoiceSettings({ ttsModel }),
     tts: { supported: true, phase: 'downloading', reason: '', preparing: true, percent: 42 } });
-  render(<VoiceSettings source={{ unavailable: undefined, read, save, onChange: () => () => {} }} t={translate} />);
+  render(<VoiceSettings source={{ keys, unavailable: undefined, read, save, onChange: () => () => {} }} t={translate} />);
   expect(await screen.findByText(/取り込み中 42%/)).toBeDefined();
   expect(screen.getByRole('combobox', { name: '読み上げ' })).toBeDefined();
   expect(screen.getByRole('option', { name: 'ono_anna' })).toBeDefined();
   expect(screen.getByRole('link', { name: 'Apache License 2.0' })).toBeDefined();
-  const retry = await screen.findByRole('button', {}, { timeout: 3000 });
+  const retry = await screen.findByRole('button', { name: translate('pending.retry') }, { timeout: 3000 });
   expect(read).toHaveBeenCalledTimes(2);
   expect(save).not.toHaveBeenCalled();
   fireEvent.click(retry);

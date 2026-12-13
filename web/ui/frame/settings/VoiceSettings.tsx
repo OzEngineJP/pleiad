@@ -8,18 +8,33 @@ import { Switch } from '../../components/Switch';
 import { DatabaseSelect as Select } from '../../components/WorkspaceDatabaseControls';
 import { SettingRow } from '../../patterns/SettingRow';
 import type { Translate } from '../types';
-import { useDeviceSettingsPage } from './OpenRouterSettings';
+import { OpenRouterSettings, useDeviceSettingsPage } from './OpenRouterSettings';
 
 const PROGRESS_MS = 1000;
 type Defaults = ReturnType<typeof normalizeVoiceSettings>;
 type Settings = { [Key in keyof Defaults]: Defaults[Key] extends string ? string : Defaults[Key] extends boolean ? boolean : number };
 type VoicePatch = { [Key in keyof Settings]?: Settings[Key] | null };
-export function VoiceSettings({ source, t }: { source: ReturnType<typeof createDeviceSettings>['voice']; t: Translate }) {
+export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean; source: ReturnType<typeof createDeviceSettings>['voice']; t: Translate }) {
   const [message, setMessage] = useState('');
   const [retrying, setRetrying] = useState(false);
   const busy = useRef(false);
   const { value, refresh } = useDeviceSettingsPage(source, () =>
     source.read().then(status => ({ status, error: '' }), error => ({ status: null, error: String(error?.message || error) })), source.unavailable === undefined);
+  const keyPage = useDeviceSettingsPage(source.keys, () => source.keys.listKeys().catch(() => null), source.unavailable === undefined);
+  const keys = keyPage.value;
+  const reply = useRef<HTMLDivElement>(null);
+  const [replyFocused, setReplyFocused] = useState(false);
+  const showReply = !!keys && !!value?.status;
+  useEffect(() => {
+    if (!focusReply || !showReply) return;
+    reply.current?.focus({ preventScroll: true });
+    reply.current?.scrollIntoView({ block: 'center' });
+  }, [focusReply, showReply]);
+  const selectedKey = keys?.uses?.['call:reply'];
+  const plus = selectedKey === 'plus' ? keys?.plus : null;
+  const limit = plus?.callFallback?.reason === 'limit';
+  const resetAt = plus?.callFallback?.resetAt;
+  const unavailable = plus ? !plus.signedIn || plus.status !== 'plus' || plus.state === 'maintenance' || !!plus.callFallback : !selectedKey;
   const tts = value?.status?.tts;
   useEffect(() => {
     if (!tts?.preparing) return;
@@ -101,6 +116,22 @@ export function VoiceSettings({ source, t }: { source: ReturnType<typeof createD
         <p className="mp-note">{t('voice.settings.models.tts')} · <a className="md-link" target="_blank" rel="noopener noreferrer"
           href="https://huggingface.co/Supertone/supertonic-3/blob/3cadd1ee6394adea1bd021217a0e650ede09a323/LICENSE#L174">{t('voice.settings.models.restrictions')}</a></p>
       </div></section>
+      {keys && <>
+        {unavailable && <p className="mp-note" role="status">
+          <span aria-hidden="true">⚠ </span>{limit
+            ? t('apiKeys.call.limit', { date: resetAt ? new Date(resetAt).toLocaleDateString() : t('apiKeys.call.nextMonth') })
+            : t('apiKeys.call.missing')}{' '}
+          <a className="md-link" href="#call-reply-key" onClick={event => {
+            event.preventDefault();
+            reply.current?.focus();
+          }}>{t('apiKeys.call.choose')}</a>
+        </p>}
+        <div id="call-reply-key" tabIndex={-1} ref={reply} aria-label={t('apiKeys.call.title')} role="group"
+          onFocus={() => setReplyFocused(true)} onBlur={() => setReplyFocused(false)}
+          style={focusReply || replyFocused ? { outline: '2px solid var(--line-blue)', outlineOffset: '4px', borderRadius: 'var(--r-m)' } : undefined}>
+          <OpenRouterSettings call source={source.keys} keys={keys} refresh={keyPage.refresh} t={t} />
+        </div>
+      </>}
       {/* 終わったチャンネルの通話を「この PC › 通話の記録」のページに残すか（web/call/pages.mjs・core/call/pages.mjs） */}
       <section className="nf-section"><div className="nf-card">
         <SettingRow className="nf-row" label={t('voice.settings.callPages')} description={t('voice.settings.callPagesHint')}>

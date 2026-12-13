@@ -17,6 +17,10 @@
       "kind": "state",
       "reason": "待ちではなく、bot が今この通話に入っているという今の状態（参加者のタブの Bots の行の添え書き。外すボタンと並ぶ）"
     },
+    "channels:call.v2.bot.speaking": {
+      "kind": "state",
+      "reason": "通話の名札で、bot の声を再生し始めてから再生が終わるまで、今の話者を示す"
+    },
     "channels:call.v2.bot.thinking": {
       "kind": "aria",
       "reason": "読み上げにだけ使う（bot が考えている間は、枠の右上の縁を点が 1 つ回る印の role=\"status\" の名前。画面に字は出さない）"

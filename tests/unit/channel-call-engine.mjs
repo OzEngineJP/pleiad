@@ -166,7 +166,7 @@ async function controllerTests(t) {
   let n = 0;
   const act = (action, value = null) => ui.dispatch({ action, value, requestId: 'ui-' + ++n });
   const event = (w, data) => w.link.listener({ kind: 'event', event: {
-    type: 'call', sessionId: null, version: 3, room, callId, hostInstance, ...data,
+    type: 'call', sessionId: null, version: 4, room, callId, hostInstance, ...data,
   } });
   await c.refresh('other');
   const accepted = await act('accept', { hostId: localHostId, ringId });

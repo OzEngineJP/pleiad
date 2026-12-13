@@ -1153,7 +1153,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "a515a5488df3"
+      "input": "47566c1e3c15"
     },
     {
       "id": "call.bot.list",
@@ -1168,7 +1168,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "a60d8130270a"
+      "input": "13a76df89b82"
     },
     {
       "id": "call.bot.remove",
@@ -1183,7 +1183,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "a515a5488df3"
+      "input": "47566c1e3c15"
     },
     {
       "id": "call.cancel",
@@ -1198,7 +1198,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "ad811fc0b54e"
+      "input": "1468ffe1dc00"
     },
     {
       "id": "call.candidates",
@@ -1213,7 +1213,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "4655a0ad0f2e"
+      "input": "3a720c94e4e6"
     },
     {
       "id": "call.decline",
@@ -1228,7 +1228,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "44b0517b3e6f"
+      "input": "96a8f4ffa1bb"
     },
     {
       "id": "call.ended",
@@ -1243,7 +1243,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "d503d6bc34e7"
+      "input": "b493dd18511f"
     },
     {
       "id": "call.invite",
@@ -1258,7 +1258,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "ce664d7400f1"
+      "input": "7dff677d9242"
     },
     {
       "id": "call.join",
@@ -1273,7 +1273,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "38fe0a17c9c6"
+      "input": "c4cff5dd22e7"
     },
     {
       "id": "call.leave",
@@ -1288,7 +1288,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "64227b3f5d40"
+      "input": "4dd28a1c1ca2"
     },
     {
       "id": "call.pagesPolicy",
@@ -1318,7 +1318,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "e56f00911ebc"
+      "input": "77f3f46de541"
     },
     {
       "id": "call.rooms",
@@ -1333,7 +1333,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "e56f00911ebc"
+      "input": "77f3f46de541"
     },
     {
       "id": "call.setPagesPolicy",
@@ -1363,7 +1363,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "932203d097fe"
+      "input": "b93d8c1a18bd"
     },
     {
       "id": "call.snapshot",
@@ -1378,7 +1378,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "0dc2a558ee3c"
+      "input": "be82bee80a40"
     },
     {
       "id": "call.state",
@@ -1393,7 +1393,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "eb19fa095c03"
+      "input": "908b8c05e040"
     },
     {
       "id": "call.transcript",
@@ -1408,7 +1408,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "bb5468e0d3d6"
+      "input": "431c4a00e043"
     },
     {
       "id": "callPages.info",

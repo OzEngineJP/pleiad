@@ -93,9 +93,9 @@ export function createDeviceSettings({ transport, connection, initialLocale, ini
     listKeys: () => apiKeyList(request),
     loginPlus: connection.operations.plusLogin,
     openKeys: () => connection.openSettings('apiKeys'),
-    /** @param {'computer:decider'} use @param {string|null} id */
+    /** @param {'computer:decider'|'call:reply'} use @param {string|null} id */
     choose: (use, id) => request('setApiKeyUse', { use, id }),
-    /** @param {'computer:decider'} use @param {string} key */
+    /** @param {'computer:decider'|'call:reply'} use @param {string} key */
     async register(use, key) {
       const { id } = await request('setApiKey', { provider: 'openrouter', label: '', key });
       await keys.choose(use, id);
@@ -163,6 +163,7 @@ export function createDeviceSettings({ transport, connection, initialLocale, ini
       },
     },
     voice: {
+      keys,
       unavailable: voiceUnavailable,
       /** @param {(event: any) => void} listener */
       onChange: listener => transport.subscribe(frame => {

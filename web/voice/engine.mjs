@@ -35,6 +35,9 @@ const REPLY_WAIT_MAX_MS = 30 * 60_000;
 const VOICE_THRESHOLD = 0.012;
 export const BARGE_THRESHOLD = VOICE_THRESHOLD * 3;   // 読み上げ中の閾値。スピーカーの音が回り込んでも（エコー除去のあと）超えない高さ
 export const BARGE_MS = 250;                           // この長さ（声の区間の積算）で割り込みとみなす。1 フレーム（約 85ms）の途切れは次の声で取り戻せる
+export function advanceBarge(ms, frame, threshold = BARGE_THRESHOLD) {
+  return frame.rms >= threshold ? ms + frame.ms : Math.max(0, ms - frame.ms);
+}
 const BARGE_RING_MS = 600;                             // 止める前に持っておく長さ（止めたら頭から送る）
 const TURN_TICK_MS = 100;
 
@@ -95,7 +98,7 @@ export function createCallEngine({ token, now = () => performance.now(), AudioCo
     bargeRing.push(frame);
     let ringMs = bargeRing.reduce((sum, f) => sum + f.ms, 0);
     while (bargeRing.length > 1 && ringMs - bargeRing[0].ms >= BARGE_RING_MS) ringMs -= bargeRing.shift().ms;
-    bargeMs = frame.rms >= BARGE_THRESHOLD ? bargeMs + frame.ms : Math.max(0, bargeMs - frame.ms);
+    bargeMs = advanceBarge(bargeMs, frame);
     if (bargeMs >= BARGE_MS) fireBarge(t);
   }
 
