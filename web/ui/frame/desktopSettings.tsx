@@ -162,7 +162,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     id: 'voice', group: 'application', get label() { return t('settings.nav.voice'); },
     loadBody: async () => {
       const { VoiceSettings } = await import('./settings/VoiceSettings');
-      return () => <VoiceSettings source={device.voice} t={t} />;
+      return ({ path }) => <VoiceSettings source={device.voice} t={t} focusReply={path[0] === 'reply'} />;
     },
   });
   if (updates) entries.push({

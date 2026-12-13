@@ -6,7 +6,7 @@ export function createCallPip({ host = window, controller, renderMini, onMode, s
   const media = host.navigator?.mediaSession;
 
   function dispatch(input) {
-    if (input.action === 'restore' || input.action === 'openChat') host.focus();
+    if (input.action === 'restore' || input.action === 'openChat' || input.action === 'replySettings') host.focus();
     return controller.dispatch(input);
   }
   function paint() {

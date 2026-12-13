@@ -24,6 +24,7 @@ const MAX_JSON_BYTES = 64 * 1024;
 export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, usage, sockets, log = () => {}, now = Date.now, clients = {}, cloudClients, reserve }) {
   /** callId → 部屋の声 */
   const voices = new Map();
+  let speech;
 
   const sendJson = (ws, o) => {
     if (ws.readyState !== ws.OPEN) return false;
@@ -55,7 +56,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
   function segmentDone(v, id, o, failed) {
     deliver(v, m => sendJson(m.ws, o), id);
     for (const m of v.members) m.segments?.delete(id);
-    v.finished?.(failed || !!limit(v));
+    v.playback?.finish(id, failed || !!limit(v));
   }
 
   /** 部屋に 1 つの読み上げ。参加時に準備する */
@@ -70,10 +71,14 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     v.speaker = createSpeaker({
       tts, log,
       send: {
-        seg: (id, text, meta) => deliver(v, m => {
-          sendJson(m.ws, { t: 'seg', id, text, ...meta });
-          m.segments?.add(id);
-        }),
+        seg: (id, text, meta) => {
+          v.playback?.track(id, text);
+          deliver(v, m => {
+            if (!sendJson(m.ws, { t: 'seg', id, text, ...meta })) return;
+            m.segments.add(id);
+            v.playback?.receive(id, m);
+          });
+        },
         chunk: (id, bytes) => {
           v.cloud?.activity();
           v.bytes.set(id, (v.bytes.get(id) ?? 0) + bytes.length);
@@ -87,7 +92,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
         fail: (id, reason, { code }) => {
           v.bytes.delete(id);
           if (!v.cloud || code !== 'credit_exhausted') return segmentDone(v, id, { t: 'seg.fail', id, reason }, true);
-          // 残高不足は通話が終わるまで読み上げだけを停止し、文字の応答を残す。
+          // 残高不足は通話が終わるまで読み上げを停止する。
           v.noCredit = true;
           v.cancel?.();
           notifyLimit(v);
@@ -114,8 +119,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     usage.add({ callSeconds: ms / 1000 }).catch(() => {});
     const reason = limit(v);
     if (reason) {
-      v.speaker?.cancel();
-      everyone(v, { t: 'cancel' });
+      v.cancel?.();
       notifyLimit(v);
       log('voice.call_limit', { reason });
     }
@@ -140,6 +144,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       return usage.add({ callSeconds: delta / 1000 }).catch(() => {});
     }
     function detach() {
+      v?.playback?.detach(session);
       v?.members.delete(session);
       sockets.delete(session);
       if (!dmSession) return;
@@ -254,9 +259,14 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
         if (!parsed.success) return reject(msg?.t === 'hello' && msg.target?.version !== CALL_VERSION ? 'CALL_UPDATE_REQUIRED' : 'INVALID');
         hello = true;
         setup(parsed.data.target).catch(() => reject('INVALID'));
+      } else if (msg?.t === 'speech' && !muted && v && session.receiving()) {
+        speech?.(v.callId);
+        sendJson(ws, { t: 'speech.ack' });
+      } else if ((msg?.t === 'segstart' || msg?.t === 'segend') && v && session.receiving()) {
+        v.playback?.ack(msg.id, session, msg.t);
       } else if (msg?.t === 'spk') {
         session.spkMuted = msg.on === true;
-        if (session.spkMuted) session.segments.clear();
+        if (session.spkMuted) { session.segments.clear(); v?.playback?.detach(session); }
       } else if (msg?.t === 'mute') {
         muted = msg.on === true;
         if (muted) input?.mute();
@@ -324,26 +334,94 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
   }
 
   // 1 回の合成を全席で共有。文の番号と時間の上限は通話を通じて保つ。
-  async function speakBot({ callId, text, signal }) {
+  async function speakBot({ callId, text, stream, signal, started, played, onStopped }) {
     const v = voices.get(callId);
-    if (!v?.members.size || signal.aborted || v.noCredit) return;
+    if (signal.aborted) return;
+    if (!v?.members.size || v.noCredit) return 'textOnly';
     const cloud = v.cloud;
-    if (cloud && !await cloud.recheck()) return;
-    if (!v.speaker) await prepareBot(callId, !!cloud, signal);
-    else v.todaySeconds = (await usage.today()).callSeconds;
-    if (signal.aborted || voices.get(callId) !== v || v.cloud !== cloud) return;
+    try {
+      if (cloud && !await cloud.recheck()) return 'textOnly';
+      if (!v.speaker) await prepareBot(callId, !!cloud, signal);
+      else v.todaySeconds = (await usage.today()).callSeconds;
+    } catch {
+      return 'textOnly';
+    }
+    if (signal.aborted) return;
+    if (voices.get(callId) !== v || v.cloud !== cloud || !v.members.size) return 'textOnly';
     if (limit(v)) {
       notifyLimit(v);
-      return;
+      return 'textOnly';
     }
-    if (!v.speaker) return;
+    if (!v.speaker) return 'textOnly';
     const done = Promise.withResolvers();
-    let remaining = 0, error = false;
-    v.finished = failed => {
-      error ||= failed;
-      if (--remaining === 0 || limit(v)) done.resolve();
+    // 合成と再生は別々に終わる。文を受け取った席の再生通知だけを数える。
+    const segments = new Map();
+    let ended = false, error = false, speaking = false, recorded = false;
+    function record(sentence) {
+      recorded = true;
+      played?.(sentence);
+    }
+    function complete() {
+      // track は文番号順。並行合成で後の文が先に終わっても、先頭から確定する。
+      for (const [id, part] of segments) {
+        if (!part.ready || (part.received && !part.heard && part.seats.size)) break;
+        if (!part.recorded && (!part.received || part.heard)) {
+          record(part.sentence);
+          part.recorded = true;
+        }
+        if (!part.seats.size) segments.delete(id);
+      }
+      if (ended && !segments.size) done.resolve();
+    }
+    const playback = {
+      track(id, sentence) {
+        segments.set(id, { sentence, seats: new Set() });
+      },
+      receive(id, member) {
+        const part = segments.get(id);
+        part.received = true;
+        part.seats.add(member);
+      },
+      finish(id, failed) {
+        const part = segments.get(id);
+        error ||= failed;
+        if (failed || !played || !part) segments.delete(id);
+        else part.ready = true;
+        complete();
+      },
+      ack(id, member, type) {
+        const part = segments.get(id);
+        if (!part?.seats.has(member)) return;
+        if (type === 'segstart') {
+          if (!speaking) started?.();
+          speaking = true;
+        } else if (part.ready) {
+          part.heard = true;
+          part.seats.delete(member);
+          complete();
+        }
+      },
+      detach(member) {
+        for (const part of segments.values()) part.seats.delete(member);
+        complete();
+      },
     };
+    v.playback = playback;
+    let cancelled = false, timedOut = false;
+    let content = text ?? '';
     const cancel = () => {
+      if (cancelled) return;
+      cancelled = true;
+      // 割り込みでは先の文を待っていた再生済みの文だけ、時間切れでは残りも文字で残す。
+      if (timedOut && !recorded && content) record(content);
+      else {
+        for (const part of segments.values()) {
+          if (!part.recorded && (timedOut || part.heard)) record(part.sentence);
+        }
+      }
+      segments.clear();
+      // DM の最後の音声接続は、通話の abort より先に切れることがある。
+      onStopped?.();
       v.speaker.cancel();
       v.bytes.clear();
       for (const m of v.members) m.segments.clear();
@@ -352,18 +430,45 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     };
     // 合成が終わっても端末には未再生の音がある。次の応答に移るまで解除で止められるようにする。
     v.detachPlayback?.();
-    if (cloud) v.cancel = cancel;
+    v.cancel = cancel;
     signal.addEventListener('abort', cancel, { once: true });
     v.detachPlayback = () => signal.removeEventListener('abort', cancel);
+    let timer;
     try {
       v.reader.reset();
-      v.reader.push(text);
-      v.reader.end();
-      remaining = v.speaker.pending();
-      if (remaining) await done.promise;
+      if (stream) {
+        for await (const delta of stream) {
+          if (signal.aborted) return;
+          if (!recorded) content += delta;
+          if (cancelled) {
+            if (speaking || recorded) return;
+            continue;
+          }
+          v.reader.push(delta);
+        }
+      } else v.reader.push(text);
+      if (signal.aborted) return;
+      if (!cancelled) v.reader.end();
+      ended = true;
+      complete();
+      // wait: 端末の再生完了が届かなくても次の発言を無期限に待たせない。
+      timer = setTimeout(() => {
+        timedOut = true;
+        cancel();
+      }, 90_000);
+      await done.promise;
+      // 一度も声が出なかった場合だけ、途中まで届いた返事を含め全文を文字で返す。
+      if ((error || v.noCredit || limit(v)) && !signal.aborted && !speaking && !recorded && content) {
+        record(content);
+        return;
+      }
       if (error) throw new Error('tts');
+    } catch (err) {
+      cancel();
+      throw err;
     } finally {
-      v.finished = null;
+      clearTimeout(timer);
+      v.playback = null;
     }
   }
 
@@ -375,6 +480,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
   }
 
   return {
+    onSpeech(listener) { speech = listener; },
     botReason,
     prepareBot,
     botReady: () => clients.generate?.ready?.() === true,

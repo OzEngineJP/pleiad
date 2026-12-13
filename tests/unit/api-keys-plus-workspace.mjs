@@ -43,15 +43,17 @@ export default async function (t) {
     await apiKeys.init();
     await apiKeys.setUse('judge:routing', 'plus');
     await apiKeys.setUse('computer:decider', 'plus');
+    await apiKeys.setUse('call:reply', 'plus');
 
     // 個人の作業場所（billing を付けない・tenantId null）は今までどおり ID トークンで /v1/proxy。券の口は呼ばない
     const personal = await apiKeys.useEndpoint('judge:routing', { tenantId: null, purpose: 'judge', source: 'conversation' });
     t.ok('個人: /v1/proxy/openrouter', personal.baseUrl === `${API}/v1/proxy/openrouter` && !personal.headers);
     t.ok('個人: ID トークンを使い、モデルの券は取らない', (await personal.authorization()) === 'Bearer id-token' && issued.length === 0);
 
-    // 組織: 2 つの用途はそれぞれの purpose で券を取り、/v2/proxy と X-Pleiad-Tenant を返す
+    // 組織: 各用途はそれぞれの purpose で券を取り、/v2/proxy と X-Pleiad-Tenant を返す
     const cases = [
       ['judge:routing', 'judge', 'typesafe/jev-1.13', `${API}/v2/proxy/openrouter`],
+      ['call:reply', 'call', 'test/model', `${API}/v2/proxy/openrouter`],
       ['computer:decider', 'computer', 'perplexity/pplx-decider-v1.2', `${API}/v2/proxy/openrouter`],
     ];
     for (const [use, purpose, model, base] of cases) {
@@ -61,7 +63,7 @@ export default async function (t) {
       const row = issued.at(-1);
       t.ok(`${use}: 券にはモデル・用途・ワークスペース・使った人が載る`, row.model === model && row.billing.tenantId === ORG && row.billing.purpose === purpose && row.billing.actorUid === 'member-2');
     }
-    t.ok('2 回とも個人の ID トークンではなく券を取った', issued.length === 2);
+    t.ok('全用途で個人の ID トークンを使わず券を取った', issued.length === cases.length);
 
     // ticket_expired の取り直し（force）は、使った券だけを捨てて新しい券を取る
     const judge = await apiKeys.useEndpoint('judge:routing', { tenantId: ORG, purpose: 'judge', source: 'conversation' });
@@ -76,7 +78,7 @@ export default async function (t) {
     try { await unavailable.authorization({ model: 'test/model' }); } catch (e) { code = e?.code; }
     t.ok('workspace_unavailable: /v1 へ落とさず止まる', code === 'workspace_unavailable' && issued.length === before + 1);
 
-    // 会話の記録が読めず tenantId が null の unavailable でも、2 用途とも /v1/proxy（ID トークン）へは行かない
+    // 会話の記録が読めず tenantId が null の unavailable でも、全用途で /v1/proxy（ID トークン）へは行かない
     for (const [use, purpose, model] of cases.map(([use, purpose, model]) => [use, purpose, model])) {
       const ep = await apiKeys.useEndpoint(use, { tenantId: null, purpose, source: 'conversation', unavailable: true });
       let nullCode = null;

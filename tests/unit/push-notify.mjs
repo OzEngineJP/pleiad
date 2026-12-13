@@ -10,6 +10,7 @@ import { createPresence } from '../../core/notify/presence.mjs';
 import { notifyPairedUid } from '../../core/remote/connector.mjs';
 import { createPushNotifier } from '../../core/notify/notifier.mjs';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
+import { CALL_VERSION } from '../../core/call/contract.mjs';
 import { bindAndroidCalls } from '../../web/ui/call/android.mjs';
 import { createNotifySettings } from '../../core/notify/settings.mjs';
 import { createCompletionNotices } from '../../core/completion-notices.mjs';
@@ -350,6 +351,6 @@ export default async function (t) {
   await receive();
   unbind();
   t.ok('毎回本人の未応答一覧を確認し、終了済み・期限切れには応答しない', requests.length === 4
-    && requests.every(([id, op, version]) => id === HOST && op === 'call.pending' && version === 3)
+    && requests.every(([id, op, version]) => id === HOST && op === 'call.pending' && version === CALL_VERSION)
     && fake.calls.map(c => c.args.action).join() === 'accept,decline');
 }
