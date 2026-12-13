@@ -311,6 +311,7 @@ export function createCallController(host, deps = {}) {
           }
           s.ref = ref;
           s.live = got;
+          for (const row of got.rows ?? []) append(s.rows, row);
           s.backlog.length = 0;
           if (resume) void recover(s);
           return got;

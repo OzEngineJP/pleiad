@@ -11,6 +11,8 @@ import { createInboxStore } from '../../core/bots/inbox.mjs';
 import { applyThreadPatch } from '../../core/channels/threads.mjs';
 import { createDispatcher, PLACEHOLDER, PROGRESS_MIN_CHARS, progressBody } from '../../core/bots/dispatch.mjs';
 import { createDevinMapper } from '../../core/backends/devin-normalize.mjs';
+import { createCallBots } from '../../core/bots/call-turn.mjs';
+import { i18n } from '../../core/i18n.mjs';
 import { createResting } from '../../core/bots/resting.mjs';
 import { createGrokMapper } from '../../core/backends/grok-normalize.mjs';
 
@@ -139,6 +141,86 @@ export default async function (t) {
       };
       const statusOf = async (w, postId) => (await w.d.inbox.list({})).find((i) => i.postId === postId)?.status;
       const tick = () => sleep(60);
+
+      // 通話の入口から本物の配達・投稿確定までつなぐ。音声とモデルだけは固定する。
+      for (const scenario of ['rest', 'deny', 'approve', 'image', 'attachment']) {
+        const filesOnly = scenario === 'image' || scenario === 'attachment';
+        const w = world('none', { realStart: true, modes: {} });
+        if (scenario === 'rest') {
+          await w.d.turnExtras(w.turn);
+          const resetsAt = Date.now() + 3 * 3600_000;
+          await w.d.onTurnEnd(w.turn, { outcome: 'limited', interrupted: { reason: 'limit', resetsAt } });
+        }
+        w.turns.clear();
+        const approval = Promise.withResolvers();
+        if (scenario === 'deny' || scenario === 'approve') {
+          (await w.d.bots.get({ botId: 'b_1' })).folders = [{ path: process.cwd() }];
+          w.threads['c_1/p_root'].sessions = {};
+          w.threads['c_1/p_root'].initialCwd = await fs.realpath(tmp);
+          w.host.approveThreadCwd = ({ onOpen }) => { onOpen(); return approval.promise; };
+        }
+        const translate = i18n.getFixedT('ja');
+        const spoken = [], states = [];
+        let speech;
+        w.channel.members = ['b_1'];
+        Object.assign(w.host, {
+          botEnablement: { allowed: () => true },
+          getBackend: () => ({ capabilities: { internalCall: true }, internalTurn() {}, modes: () => ({ default: {} }) }),
+          internalCall: async ({ prompt }) => ({ text: prompt.startsWith('Summarize') ? 'Finished.' : '[[task]] Report\nOK.' }),
+        });
+        const call = createCallBots({
+          host: w.host, t: translate, bots: w.d.bots, now: () => 0,
+          rooms: { onlyPerson: () => true, publishBots() {}, voiceSeat: async () => ({ startedAt: 0, valid: () => true }) },
+          channels: { ...w.channels, async post(args, author) {
+            const post = { ...args, author, id: 'p_call', at: 4000, reactions: {} };
+            w.posts.push(post);
+            await w.d.onPosted(post, w.channel);
+            return post;
+          } },
+          voice: {
+            botReason: async () => null, botReady: () => true, prepareBot: async () => {}, endBots() {},
+            onSpeech(fn) { speech = fn; },
+            async speakBot({ text, played, started }) { started(); played(text); spoken.push(text); },
+          },
+          transcript: { task: ({ row }) => states.push(row.task.status), botPartial() {}, botFinal: () => true },
+        });
+        const actor = { connId: 'a', workspaceId: null };
+        const room = { kind: 'thread', channelId: 'c_1', threadId: 'p_root' };
+        const ref = { version: 5, channelId: room.channelId, room, callId: 'call' };
+        await call.start(actor, ref);
+        await call.run('call.bot.add', actor, { ...ref, requestId: 'add', botId: 'b_1' });
+        spoken.length = 0;
+        await call.onHumanFinal({ callId: 'call', row: { id: 'one', at: 0, phase: 'final', text: 'Report',
+          speaker: { kind: 'person', id: 'user', name: 'A' } } });
+        t.ok(scenario + ' 通話で受け付けてから話す', spoken.join() === 'OK.' && states[0] === 'accepted'
+          && (filesOnly || states.length === 1), JSON.stringify({ states, spoken }));
+        speech('call');
+        if (scenario === 'rest') {
+          w.host.botSlots = { next: async () => ({ target: { backend: 'fake', model: '' } }) };
+          await w.d.recheckResting({ refresh: true });
+        }
+        approval.resolve(scenario === 'approve');
+        if (scenario === 'deny') {
+          await until(() => states.includes('failed'), { label: '通話の依頼を拒否' });
+          t.ok('拒否後は配達せず発話が終わるまで待つ', !w.started.length && spoken.length === 1);
+        } else {
+          await until(() => states.includes('working'), { label: scenario + ' 通話の依頼を配達' });
+          const turn = { ...w.turn, info: { sessionId: w.started[0].args.sessionId } };
+          if (scenario === 'attachment') w.posts.find(p => p.turn).attachments = [{ name: 'report.txt' }];
+          else w.d.onTurnEvent(turn, scenario === 'image' ? { type: 'present', kind: 'image', by: 'ai', path: '/tmp/result.png' }
+            : { type: 'text.delta', text: 'Report ready.' });
+          await w.d.onTurnEnd(turn, { outcome: 'ok' });
+          t.ok(scenario + ' 保存した投稿で完了し発話中は待つ', states.join() === 'accepted,working,done' && spoken.length === 1
+            && (!filesOnly || w.posts.some(p => p.state === 'done' && !p.text && (p.presents?.length || p.attachments?.length))));
+        }
+        call.onHumanDrop('call');
+        await new Promise(setImmediate);
+        const expected = scenario === 'deny' ? translate('channels:call.v2.task.handoffFailed')
+          : filesOnly ? translate('channels:call.v2.task.resultPosted', { title: 'Report' }) : 'Finished.';
+        t.ok(scenario + ' 区切りで結果を一度だけ話す', spoken.length === 2 && spoken[1] === expected, JSON.stringify(spoken));
+        call.end('call');
+        await w.d.stop();
+      }
 
       for (const entry of ['onPosted', 'wake']) {
         for (const kind of ['channel', 'direct']) {

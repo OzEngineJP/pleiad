@@ -66,6 +66,7 @@ export default async function (t) {
     const body = translate('channels:call.v2.task.request', { title: 'Check dates', transcript: 'A: Check dates' });
     t.ok(kind + ' 一発言一件で発言者名と文脈を渡す', posts.length === 1 && posts[0].author.uid === 'user'
       && posts[0].text === `@Owl\n\n${body}` && rows.length === 1);
+    t.ok(kind + ' 投稿本文に話者と発言が残る', posts[0]?.text.includes('A: Check dates'));
     if (kind === 'failure') {
       t.ok('届かなければ受け付けの声を出さない', rows[0]?.task.status === 'failed'
         && events.at(-1) === translate('channels:call.v2.task.handoffFailed'));
@@ -76,6 +77,7 @@ export default async function (t) {
       host.callTaskState(['other'], 'done', 'Unrelated');
       host.callTaskState(['item'], 'working');
       host.callTaskState(['item'], 'done', 'Checked dates.');
+      host.callTaskState(['item'], 'failed');
       await new Promise(setImmediate);
       t.ok(kind + ' 同じ札だけを更新し発話中は待つ', !summarySignal && rows.map(r => r.task.status).join() === 'accepted,working,done'
         && new Set(rows.map(r => r.id)).size === 1);

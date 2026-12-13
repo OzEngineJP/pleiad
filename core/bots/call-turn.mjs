@@ -94,6 +94,9 @@ async function resolveTarget(host, bot) {
 
 export function createCallBots({ rooms, transcript, voice, host, replyRoute, channels, bots, t, now = Date.now }) {
   const calls = new Map();
+  const byClient = new Map();
+  const byPost = new Map();
+  const byItem = new Map();
   const live = callId => ({ bots: [...(calls.get(callId)?.members.values() ?? [])].map(m => m.view) });
   const announce = callId => rooms.publishBots({ callId, ...live(callId) });
 
@@ -177,7 +180,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
     const seat = await rooms.voiceSeat(actor, { ...input, peer: actor.connId });
     if (!seat || calls.has(callId)) return;
     const c = { callId, channelId, room, dm: room.kind === 'dm', workspaceId: actor.workspaceId, startedAt: seat.startedAt,
-      members: new Map(), generations: new Map(), seen: new Set(), requests: new Set(), claimed: new Set(), tasks: new Map(), tail: Promise.resolve(), turn: 0 };
+      members: new Map(), generations: new Map(), seen: new Set(), requests: new Set(), claimed: new Set(), tasks: new Set(), summaries: [], tail: Promise.resolve(), turn: 0 };
     calls.set(callId, c);
     if (room.kind !== 'dm') return;
     const bot = (await roster(channelId, actor.workspaceId)).find(b => b.dmChannelId === channelId
@@ -265,43 +268,70 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
     const threadId = c.room.kind === 'thread' ? c.room.threadId : null;
     const clientId = 'calltask:' + createHash('sha256').update(JSON.stringify([c.callId, row.id])).digest('hex');
     if (member.current?.signal.aborted || member.controller.signal.aborted) return;
-    c.tasks.set(clientId, task);
+    task.clientId = clientId;
+    c.tasks.add(task);
+    byClient.set(clientId, { c, task });
     await channels.post({ channelId: c.channelId, threadId, text, clientId, mentions: [bot.id],
       actorWorkspaceId: c.workspaceId, actorProofRef }, author);
     if (!task.postId || task.status === 'failed') throw new Error('handoffFailed');
+    task.accepted = true;
   }
 
-  // 通常投稿が実際に届いた受信箱の項目で追う。同じスレッドの別の返事とは混ぜない。
+  function forgetTask(c, task) {
+    c.tasks.delete(task);
+    byClient.delete(task.clientId);
+    byPost.delete(task.postId);
+    byItem.delete(task.itemId);
+  }
+
+  // 承認・休憩中は投稿、配達後は受信箱の項目で追う。
   host.callTaskQueued = (post, botId, itemId) => {
-    for (const c of calls.values()) {
-      const task = c.tasks.get(post.clientId);
-      if (!task || task.botId !== botId || task.itemId) continue;
-      task.itemId = itemId;
-      if (task.postId) continue;
+    const entry = byPost.get(post.id) ?? byClient.get(post.clientId);
+    if (!entry || entry.task.botId !== botId) return;
+    const { c, task } = entry;
+    if (!task.postId) {
+      byClient.delete(task.clientId);
       task.channelId = post.channelId;
       task.threadId = c.room.kind === 'channel' ? post.id : post.threadId;
       task.postId = post.id;
+      byPost.set(post.id, entry);
       publishTask(c, task.member, task);
+    }
+    if (itemId) {
+      task.itemId = itemId;
+      byPost.delete(post.id);
+      byItem.set(itemId, entry);
     }
   };
 
-  host.callTaskRejected = (post, botId) => {
-    for (const c of calls.values()) {
-      const task = c.tasks.get(post.clientId);
-      if (!task || task.botId !== botId || task.itemId || !task.postId) continue;
-      task.status = 'failed';
-      publishTask(c, task.member, task);
+  function failTask(c, task) {
+    forgetTask(c, task);
+    task.status = 'failed';
+    publishTask(c, task.member, task);
+    if (task.accepted) {
+      c.summaries.push({ task, summary: t('channels:call.v2.task.handoffFailed') });
+      void drainTaskSummaries(c);
     }
+  }
+
+  host.callTaskRejected = (postId, botId) => {
+    const entry = byPost.get(postId);
+    if (entry?.task.botId === botId) failTask(entry.c, entry.task);
   };
 
   host.callTaskState = (ids, status, replyText) => {
-    if (!ids.length) return;
-    for (const c of calls.values()) for (const task of c.tasks.values()) {
-      if (!task.itemId || !ids.includes(task.itemId) || task.status === status
-        || task.status === 'done' || task.status === 'failed') continue;
+    for (const id of ids) {
+      const entry = byItem.get(id);
+      if (!entry || entry.task.status === status) continue;
+      const { c, task } = entry;
+      if (status === 'failed') {
+        failTask(c, task);
+        continue;
+      }
       task.status = status;
       publishTask(c, task.member, task);
       if (status === 'done') {
+        forgetTask(c, task);
         task.replyText = replyText;
         void prepareTaskCompletion(c, task);
       }
@@ -315,7 +345,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
 
   async function summarizeTask(c, member, task) {
     const source = String(task.replyText ?? '').trim();
-    if (!source) return plainSummary(task.title);
+    if (!source) return t('channels:call.v2.task.resultPosted', { title: plainSummary(task.title) });
     const prompt = `Summarize the following bot reply for a live voice call in one to three short spoken sentences. Use the same language as the reply. Do not use Markdown, lists or URLs.\n\n${source.slice(0, 6000)}`;
     try {
       const route = await routeFor(c);
@@ -351,12 +381,9 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
     try {
       for (;;) {
         if (calls.get(c.callId) !== c || !tasksQuiet(c)) return;
-        const task = [...c.tasks.values()].find(x => x.pendingSummary && !x.announced);
-        if (!task) return;
-        task.announced = true;
+        if (!c.summaries.length) return;
+        const { task, summary } = c.summaries.shift();
         const member = c.members.get(task.botId);
-        const summary = task.pendingSummary;
-        task.pendingSummary = null;
         if (member !== task.member || member.inactive || !summary) continue;
         const current = new AbortController();
         const signal = AbortSignal.any([member.controller.signal, current.signal]);
@@ -380,18 +407,12 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
   }
 
   async function prepareTaskCompletion(c, task) {
-    if (task.summaryPreparing) return;
-    task.summaryPreparing = true;
-    try {
-      const member = c.members.get(task.botId);
-      if (member !== task.member || member.inactive || calls.get(c.callId) !== c) return;
-      const summary = await summarizeTask(c, member, task);
-      if (!summary || calls.get(c.callId) !== c || c.members.get(task.botId) !== member) return;
-      task.pendingSummary = summary;
-    } finally {
-      task.summaryPreparing = false;
-      void drainTaskSummaries(c);
-    }
+    const member = c.members.get(task.botId);
+    if (member !== task.member || member.inactive || calls.get(c.callId) !== c) return;
+    const summary = await summarizeTask(c, member, task);
+    if (!summary || calls.get(c.callId) !== c || c.members.get(task.botId) !== member) return;
+    c.summaries.push({ task, summary });
+    void drainTaskSummaries(c);
   }
 
   async function speak(c, member, turnId, { text, stream, signal }) {
@@ -498,10 +519,7 @@ When asked to perform work (create, fix, investigate, write, send or similar), o
         try {
           await delegateTask(c, member, row, task, actorProofRef, guest);
         } catch {
-          if (task.status !== 'failed') {
-            task.status = 'failed';
-            publishTask(c, member, task);
-          }
+          if (task.status !== 'failed') failTask(c, task);
           prepared.text = t('channels:call.v2.task.handoffFailed');
           prepared.stream = null;
         }
@@ -580,6 +598,7 @@ When asked to perform work (create, fix, investigate, write, send or similar), o
   function end(callId) {
     const c = calls.get(callId);
     calls.delete(callId);
+    for (const task of c?.tasks ?? []) forgetTask(c, task);
     for (const member of c?.members.values() ?? []) member.controller.abort();
     voice.endBots(callId);
   }

@@ -656,7 +656,6 @@ ${text}`;
           .catch((e) => { log(`${botId} could not be woken:`, errText(e)); return null; });
         const wokenItem = unique.length > 1 ? await untilApproval(deliver, onApproval) : await deliver(onApproval);
         if (wokenItem) woken.add(botId);
-        else if (post.clientId) host.callTaskRejected?.(post, botId);
         if (heard.length) addressed = wokenItem;
       }
       if (heard.length) await overhear({ addressed, heard, channel, threadId, post, talkingTo: heardNow ? null : targets[0] ?? null, immediate: heardNow, actor: kind === 'human' ? extra.actor : undefined });
@@ -914,7 +913,7 @@ ${text}`;
     for (const plan of plans) {
       const pending = await inbox.list({ sessionId: plan.sessionId });
       const drop = pending.filter((i) => i.status === 'pending' || i.status === 'delivering').map((i) => i.id);
-      if (drop.length) await inbox.remove(drop);
+      if (drop.length) await discardPending(drop);
       if (!plan.cut) {
         if (host.sessionBusy?.(plan.sessionId)) await host.abortSessions?.({ sessionId: plan.sessionId, reason: 'user' }).catch(() => {});
         leave.push(plan.botId);
@@ -957,13 +956,22 @@ ${text}`;
     }
     return { items: [...byPost.values()].filter((x) => x.pending).map(({ postId, botIds, resting, until }) => ({ postId, botIds, ...(resting ? { resting: true, until: until ?? null } : {}) })) };
   }
+  async function discardPending(ids) {
+    await inbox.remove(ids);
+    host.callTaskState?.(ids, 'failed');
+  }
+
+  function discardWaiting(items) {
+    for (const item of resting.unqueue(items.map(w => w.id))) host.callTaskRejected?.(item.postId, item.botId);
+  }
+
   /** 送信待ちの投稿を取り下げる（［取り消し］・［編集］）。どの bot にもまだ届け始めていないときだけ。届ける前の出来事も捨てる */
   async function withdrawPending({ channelId, postId }) {
     const items = (await inbox.list({ channelId })).filter((i) => i.postId === postId && !i.reaction);
     const queued = resting.waiting({ channelId }).filter((w) => w.postId === postId);
     if ((!items.length && !queued.length) || items.some((i) => i.status !== 'pending')) throw Object.assign(new Error('the post is already on its way to a bot'), { code: 'INVALID' });
-    if (items.length) await inbox.remove(items.map((i) => i.id));
-    if (queued.length) resting.unqueue(queued.map((w) => w.id));
+    if (items.length) await discardPending(items.map((i) => i.id));
+    if (queued.length) discardWaiting(queued);
     await channels.withdraw({ channelId, postIds: [postId] });
     return { withdrawn: true };
   }
@@ -1131,13 +1139,20 @@ ${text}`;
       return (await bots.ensureDmSession({ botId: bot.id, selection })).sessionId;
     }
     const key = `${threadKeyOf(channel.id, threadId)}/${bot.id}`;
+    // フォルダーの拒否後も通常の投稿は既定の場所で続ける。通話の依頼は配達しない。
+    // 同時に作成を待つ投稿ごとに判断する。
+    const sessionForPost = async entry => {
+      const id = await entry.work;
+      return entry.denied && post?.clientId?.startsWith('calltask:') ? undefined : id;
+    };
     const running = creating.get(key);
     if (running) {
       if (onApproval) void running.approval.then(onApproval);
-      return running.work;
+      return sessionForPost(running);
     }
     const { promise: approval, resolve: requestApproval } = Promise.withResolvers();
     const controller = new AbortController();
+    const entry = { approval, controller, denied: false };
     if (onApproval) void approval.then(onApproval);
     const work = (async () => {
       const th = await channels.threads.get(channel.id, threadId);
@@ -1166,6 +1181,7 @@ ${text}`;
             else if (host.approveThreadCwd && !controller.signal.aborted) {
               const approved = await host.approveThreadCwd({ channelId: channel.id, threadId, bot: current, cwd: suggested,
                 signal: controller.signal, onOpen: requestApproval });
+              entry.denied = !approved;
               if (controller.signal.aborted) return;
               const latest = await channels.get({ channelId: channel.id }).catch(() => null);
               const source = post && await channels.getPost({ channelId: channel.id, postId: post.id }).catch(() => null);
@@ -1228,8 +1244,9 @@ ${text}`;
       }
       return made.sessionId;
     })().finally(() => creating.delete(key));
-    creating.set(key, { work, approval, controller });
-    return work;
+    entry.work = work;
+    creating.set(key, entry);
+    return sessionForPost(entry);
   }
 
   /**
@@ -1243,11 +1260,22 @@ ${text}`;
   async function wake({ botId, channel, threadId, post, bySession = null, returnCallers = null, approved = false, heard = false, talkingTo = null, nextAction = false, mode = null, kind = null, routineId = null, replyFrom = null, fromChannelId = null, onApproval, onSession = null, actor = undefined }) {
     if (channel.kind === 'direct') return;
     const args = { botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, replyFrom, fromChannelId, onApproval, onSession, actor };
-    if (bots.withActivity) return bots.withActivity(botId, () => wakeOwned(args));
-    return wakeOwned(args);
+    let deferred = false;
+    args.onRest = () => {
+      deferred = true;
+      if (post?.clientId) host.callTaskQueued?.(post, botId, null);
+    };
+    let result;
+    try {
+      result = await (bots.withActivity ? bots.withActivity(botId, () => wakeOwned(args)) : wakeOwned(args));
+      return result;
+    } finally {
+      // untilApproval は先に返る。配達の成否は承認の返事まで待ってから通知する。
+      if (!result?.itemId && !deferred && post?.clientId) host.callTaskRejected?.(post.id, botId);
+    }
   }
 
-  async function wakeOwned({ botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, replyFrom, fromChannelId, onApproval, onSession, actor }) {
+  async function wakeOwned({ botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, replyFrom, fromChannelId, onApproval, onSession, actor, onRest }) {
     if (closed || !await allowed() || await threadStopped(channel.id, threadId)) return null;
     const bot = await getBot(botId);
     if (!bot) return null;
@@ -1261,7 +1289,10 @@ ${text}`;
     if (resting.until(bot)) {
       if (heard) return null;
       // 見直している間に休みが明けていたら（restingWake が false）、積まずにそのまま会話へ配る（落とさない）
-      if (!await recheckRest(bot, { refresh: true }) && await restingWake(bot, channel, threadId, post, paid)) return null;
+      if (!await recheckRest(bot, { refresh: true }) && await restingWake(bot, channel, threadId, post, paid)) {
+        onRest();
+        return null;
+      }
     }
     const sessionBot = mode ? { ...bot, mode } : bot;
     const sessionId = await sessionFor({ bot: sessionBot, channel, threadId, post, bySession, ...(kind ? { kind } : {}), ...(routineId ? { routineId } : {}), onApproval });
@@ -1270,7 +1301,7 @@ ${text}`;
     if (!sessionId) {
       if (!heard) {
         await limitReached({ botId, channelId: channel.id, threadId });
-        await restingWake(bot, channel, threadId, post, { ...(replyFrom ? { replyFrom } : {}), ...(fromChannelId ? { fromChannelId } : {}), ...paid });
+        if (await restingWake(bot, channel, threadId, post, { ...(replyFrom ? { replyFrom } : {}), ...(fromChannelId ? { fromChannelId } : {}), ...paid })) onRest();
       }
       return null;
     }
@@ -1348,7 +1379,7 @@ ${text}`;
     const live = [];
     const dropped = [];
     for (const item of pending) ((enablement && item.at < enablement.since()) || await threadStopped(item.channelId, item.threadId) ? dropped : live).push(item);
-    if (dropped.length) await inbox.remove(dropped.map((i) => i.id));
+    if (dropped.length) await discardPending(dropped.map((i) => i.id));
     // 起こさないリアクション（reaction.quiet）だけなら配らない。次に起きたときに一緒に渡す
     if (!live.some((i) => !i.reaction?.quiet)) { updateDeferred.delete(sessionId); return; }
     if (host.updating?.()) { deferForUpdate(sessionId, seen); return; }
@@ -1376,10 +1407,10 @@ ${text}`;
     const sb = stored && !rec.committed ? { ...stored, postCursor: rec.cursor ?? stored.postCursor ?? null, changesAt: rec.changesAt ?? stored.changesAt } : stored;
     for (const group of groupByThread(items)) {
       const channel = await channels.get({ channelId: group[0].channelId }).catch(() => null);
-      if (!channel) { await inbox.remove(group.map((i) => i.id)); continue; }
+      if (!channel) { await discardPending(group.map((i) => i.id)); continue; }
       const ids = group.map((i) => i.id);
       const built = await buildPrompt({ sessionId, sb, channel, threadId: group[0].threadId, items: group, lng: await lngOf(sessionId) });
-      if (!built.triggers.length && !built.reactions) { await inbox.remove(ids); continue; }
+      if (!built.triggers.length && !built.reactions) { await discardPending(ids); continue; }
       // Pleiad Agent の途中送信は添付を受けない（core/backends/pleiad-agent.mjs が添付つきを断る）。本文の [添付] パスの行は残すので、そこは今までどおりパスで渡す
       const steerAttachments = target.control?.steerAttachments === false ? [] : built.attachments;
       const message = { id: `channel-${group[0].id}`, args: { prompt: built.prompt, ...(steerAttachments.length ? { attachments: steerAttachments } : {}) } };
@@ -1492,7 +1523,7 @@ ${text}`;
     const channel = sb ? await channels.get({ channelId: items[0].channelId }).catch(() => null) : null;
     if (!channel || channel.archivedAt) {
       updateDeferred.delete(sessionId);
-      await inbox.remove(items.map((i) => i.id));   // アーカイブされたチャンネルには、ターンの投稿も作れない
+      await discardPending(items.map((i) => i.id));   // アーカイブされたチャンネルには、ターンの投稿も作れない
       return;
     }
     const threadId = items[0].threadId;
@@ -1507,7 +1538,7 @@ ${text}`;
     const lng = await lngOf(sessionId);
     const built = await buildPrompt({ sessionId, sb, channel, threadId, items, lng });
     const ids = items.map((i) => i.id);
-    if (!built.triggers.length && !built.inner && !built.reactions && !built.notices) { updateDeferred.delete(sessionId); await inbox.remove(ids); return; }
+    if (!built.triggers.length && !built.inner && !built.reactions && !built.notices) { updateDeferred.delete(sessionId); await discardPending(ids); return; }
     // 配達中の印を保存してから、サーバーがターンを確保するまで更新のリースを取らせない
     const release = host.reserveBotStart ? host.reserveBotStart() : () => {};
     if (!release) { deferForUpdate(sessionId, seen); return; }
@@ -1659,9 +1690,11 @@ ${text}`;
       if (closed) return;
       if (!resting.unqueue([item.id]).length) continue;
       const post = await channels.getPost({ channelId: item.fromChannelId ?? item.channelId, postId: item.postId }).catch(() => null);
-      if (!post || post.deletedAt) continue;
       const channel = await channels.get({ channelId: item.channelId }).catch(() => null);
-      if (!channel || channel.archivedAt) continue;
+      if (!post || post.deletedAt || !channel || channel.archivedAt) {
+        host.callTaskRejected?.(item.postId, botId);
+        continue;
+      }
       // 払い手は積んだときのもの（item.actor が正。人の投稿でも、書いた人やオーナーの今の値から決め直さない）
       await wake({ botId: item.botId, channel, threadId: item.threadId, post, actor: item.actor ?? null,
         ...(item.replyFrom ? { replyFrom: item.replyFrom } : {}), ...(item.fromChannelId ? { fromChannelId: item.fromChannelId } : {}) });
@@ -1906,7 +1939,7 @@ ${text}`;
               }
             }
           }
-          if (dropped.length) await inbox.remove(dropped.map((i) => i.id));
+          if (dropped.length) await discardPending(dropped.map((i) => i.id));
         }
       } catch (e) { log('could not attach pending quiet reactions:', errText(e)); }
     }
@@ -2438,8 +2471,14 @@ ${text}`;
       if (key && !rec.superseded) { if (state === 'failed') failedKeys.add(key); else failedKeys.delete(key); }
     } catch (e) { log('could not finalize the turn post:', errText(e)); }
     finally {
-      if (!retry) host.callTaskState?.([...rec.itemIds, ...(rec.steeredIds ?? [])],
-        reply && outcome === 'ok' && !interrupted && !rec.stopped ? 'done' : 'failed', reply?.text);
+      if (!retry) {
+        // 本文のない提示・添付も保存済みなら成果物。bot 間の返答先を決める reply とは別に扱う。
+        const saved = post ?? rec.priorPost ?? rec.explicit;
+        const text = saved?.text === PLACEHOLDER ? '' : saved?.text?.trim();
+        const published = text || saved?.presents?.length || saved?.attachments?.length;
+        host.callTaskState?.([...rec.itemIds, ...(rec.steeredIds ?? [])],
+          published && outcome === 'ok' && !interrupted && !rec.stopped ? 'done' : 'failed', text);
+      }
       // 次のターンの記録が先にできていたら、それは消さない
       if (active.get(sessionId) === rec) active.delete(sessionId);
       // 渡った合図が来ないまま終わった途中送信は、読まれたか分からない。次のターンで送り直す
@@ -2628,7 +2667,8 @@ ${text}`;
     // 使用量の上限で終わったターンは、bot の発言に「止めました」も上限の文も書かない（知らせは Pleiad の投稿）。bot が書いた分は残す
     // 何も言わずに終わった（文章を書かずにリアクションだけ・黙ってやめる）・上限で何も書けなかった: 投稿は残さない。
     // 消す（remove）と「削除された投稿」の行が残るので、取り下げる（withdraw。流れ・スレッド・bot の文脈のどれからも消える）
-    if (!text && !bodyByBot && !rec.presents.length && (state === 'done' || limited)) { await channels.withdraw({ channelId: rec.channelId, postIds: [rec.postId] }); return none; }
+    const hasFiles = rec.presents.length || current.presents?.length || current.attachments?.length;
+    if (!text && !bodyByBot && !hasFiles && (state === 'done' || limited)) { await channels.withdraw({ channelId: rec.channelId, postIds: [rec.postId] }); return none; }
     const edit = { channelId: rec.channelId, postId: rec.postId, state };
     if (state === 'failed' && hasBody) edit.failedWithBody = true;
     // 返事の無い失敗: 理由は投稿の failure に持つ。画面は本文でなく「✕ 失敗 · 理由」と［やり直す］を返事の場所に出す（本文の失敗文は、画面の外の読み手のために残す）
@@ -2636,7 +2676,7 @@ ${text}`;
     // bot がこのターンの投稿に付けた「要確認」（channels.post の state: 'checking'。ルーティンの実行の状態になる）は、終わりで done に戻さない
     if (state === 'done' && current.state === 'checking') edit.state = 'checking';
     // 文章が無く提示だけで終わったら、待ちの印「…」を空にする（提示があれば本文は空でよい）。何も書けずに止めた投稿は「…」のまま残し、画面が「■ 中断しました」を出す（空の本文は channels.edit が断る）
-    if (text) edit.text = text; else if (!bodyByBot && current.text === PLACEHOLDER && rec.presents.length) edit.text = '';
+    if (text) edit.text = text; else if (!bodyByBot && current.text === PLACEHOLDER && hasFiles) edit.text = '';
     if (rec.presents.length) edit.presents = rec.presents;
     const saved = await channels.edit(edit, botAuthor(rec.botId));
     const deliver = (ok || state === 'failed') && !rec.stopped && !limited && hasBody;
@@ -2707,7 +2747,7 @@ ${text}`;
     try {
       // 保留中の出来事を取り消す（渡している最中のものは、止めるターンの中で扱う）
       const pending = (await inbox.list({ channelId, threadId, status: 'pending' })).map((i) => i.id);
-      if (pending.length) await inbox.remove(pending);
+      if (pending.length) await discardPending(pending);
       const running = [...active.values()].filter((rec) => rec.channelId === channelId && rec.threadId === threadId && !rec.ended);
       for (const rec of running) rec.stopped = true;
       // 走っているターンの有無にかかわらず、このスレッドの bot の会話を止める。abortSessions はその会話が委譲（pleiad_delegate）で作った子のタスクも取り消す。
@@ -2785,9 +2825,9 @@ ${text}`;
     },
     async cleanupBot(botId) {
       const rows = (await inbox.list()).filter(x => x.botId === botId);
-      if (rows.length) await inbox.remove(rows.map(x => x.id));
+      if (rows.length) await discardPending(rows.map(x => x.id));
       // 休みと送信待ち（resting.json）も残さない。消した bot の分は、配る相手が居ないまま残る
-      resting.unqueue(resting.waiting({ botId }).map((w) => w.id));
+      discardWaiting(resting.waiting({ botId }));
       resting.clear({ id: botId }, { announce: false });
     },
     channels, bots, memory, host, emit, now, inbox,

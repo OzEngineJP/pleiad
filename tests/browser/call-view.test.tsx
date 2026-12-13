@@ -380,6 +380,8 @@ test('書き起こしの作業の札は同じ場所で更新し、スレッド�
     update({ rows, tab: null });
     expect(document.querySelector('.cv-task-in')?.textContent).toContain('調査');
   }
+  update({ rows: [{ ...row('guest', 1, 'final', ''), task: { status: 'working', title: '調査' } }] });
+  expect(screen.queryByRole('button', { name: 'スレッドで開く' })).toBeNull();
   const dm = { ...target, threadId: null };
   update({ rows: [{ ...row('dm', 1, 'final', ''), task: { status: 'done', title: '返事', target: dm } }] });
   press('スレッドで開く');

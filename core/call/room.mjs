@@ -40,10 +40,17 @@ export function createCallRoomsV2({
     } catch { /* 通知の失敗で席を残さない */ }
   }
 
+  function guestRow(row) {
+    if (!row.task?.target) return row;
+    const { target, ...task } = row.task;
+    return { ...row, task };
+  }
+
   function deliver(r, p, event) {
     try {
       send(p.id, { type: 'call', sessionId: null, version: CALL_VERSION, hostInstance, callId: r.callId,
-        ...route(r, p), ...event });
+        ...route(r, p), ...event,
+        ...(p.guestRef && event.signal === 'transcript' ? { row: guestRow(event.row) } : {}) });
       return true;
     } catch { return false; }
   }
@@ -93,6 +100,7 @@ export function createCallRoomsV2({
   function snapshot(r, p, data = live(r.callId)) {
     return {
       seq: r.seq, sharing: r.sharing,
+      ...(p.guestRef ? { rows: (data.rows ?? []).filter(row => row.task).map(guestRow) } : {}),
       peers: [...r.peers.values()].filter(other => other !== p).map(other => other.view),
       bots: data.bots ?? [], rings: p.guestRef ? [] : data.rings ?? [],
       transcription: data.transcription ?? { status: 'off', activePeerIds: [] },
@@ -219,7 +227,8 @@ export function createCallRoomsV2({
     }
     if (op === 'call.snapshot') {
       const data = live(r.callId);
-      return { ...snapshot(r, p, data), rows: guestRef ? [] : data.rows ?? [] };
+      const current = snapshot(r, p, data);
+      return p.guestRef ? current : { ...current, rows: data.rows ?? [] };
     }
     if (op === 'call.signal') {
       const target = r.peers.get(input.to);
