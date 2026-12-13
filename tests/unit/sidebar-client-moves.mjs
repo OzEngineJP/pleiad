@@ -29,6 +29,7 @@ export default async function (t) {
   const context = vm.createContext({
     settleAll,
     cmd: async (command, args = {}) => {
+      if (command === 'deleteUnsentSession') t.ok('手元の行の削除は、開いているホストにかかわらず手元に送る', args.hostId === 'local');
       calls.push(`${command}:${args.sessionId}${args.status !== undefined ? `=${args.status}` : ''}`);
       const hold = holds.get(`${command}:${args.sessionId}`);
       const value = hold ? await hold.promise : {};
@@ -90,6 +91,11 @@ export default async function (t) {
   await deleting;
   t.ok('移動の保存が終わった後に削除する', calls.join() === 'setStatus:a=完了,deleteSession:a', calls.join());
   t.ok('削除が済んだ行は一覧から消える', !state.sessions.some((row) => row.id === 'a') && !writes.pendingRows.has('a'));
+
+  reset();
+  context.rowA = state.sessions[0];
+  await run("deleteSessionRow(rowA)");
+  t.ok('未送信の下書きも消える', calls.includes('deleteUnsentSession:a') && !state.sessions.some(row => row.id === 'a'));
 
   // ---- 失敗の札: 全対象が後続の移動に覆われるときだけ静かにする ----
   // 全部覆われる: 先行（単体 a）が失敗、後続が同じ行に居る

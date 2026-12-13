@@ -25,7 +25,10 @@ export function subscribeRuntimeHost(onHostMessage) {
 
 export function wireRuntime() {
   app.readStorage = readLocalStorage();
-  app.runtime = createClientRuntime({ isConnected: () => app.transport.connected, browserScoped: Boolean(app.plusBrowser) || browserEmbedded, plusHost: app.plusHost });
+  app.runtime = createClientRuntime({
+    isConnected: () => app.transport.connected, browserScoped: Boolean(app.plusBrowser) || browserEmbedded,
+    plusHost: app.plusHost, onHostNameChanged: () => app.channelsUi?.hostsChanged?.(),
+  });
   ({ whenOnline: app.whenOnline } = app.runtime);
   ({ readCompletions: app.readCompletions, displayed: app.displayed, acknowledgeDisplayed: app.acknowledgeDisplayed, noteShown: app.noteShown } = createConversationReadState({
     readStorage: app.readStorage,

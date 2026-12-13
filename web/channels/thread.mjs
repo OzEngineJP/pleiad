@@ -163,7 +163,7 @@ export function createThread(host) {
     botOf: (id) => S.bots.get(id),
     candidates: () => candidates(),
     blockBots: () => (S.channel?.kind === 'channel' ? allBots() : []),
-    blockPeople: () => blockPeopleOf(S.people, getSelfPerson().uid ?? null),
+    blockPeople: () => blockPeopleOf(S.people, getSelfPerson().uid ?? null, t('channels:feed.you')),
     suggest: () => suggestion(),
     wakePreview: (text) => host.invoke('channels.wakePreview', { channelId: S.channelId, threadId: S.threadId, text }),
     backendLabel: (id) => host.state?.backends?.find((b) => b.id === id)?.label ?? id,
@@ -1172,6 +1172,7 @@ export function createThread(host) {
     told = { id: null, names: '' }; toldSeq++; fading.clear();
     toolCache.clear(); cards.clear(); tools.forget(); streams.forget(); childHosts.clear();
     perms.replaceChildren();
+    syncShellRows();
     firstPost.show(); replyPosts.show();
     for (const row of replies.querySelectorAll('.th-branch')) row.remove();
     activity.replaceChildren(); rdiv.textContent = '';
@@ -1610,13 +1611,26 @@ export function createThread(host) {
   // ---------------------------------------------------------------- `!` の行（宛先の bot の会話のシェル。Chats と同じ行の部品）
   const shells = el('div', 'th-shells col-lane');
   perms.after(shells);   // 投稿の列の末尾の目印（会話の移動の部品）より前に置く
+  // shellHistory が出力・終了を受け取れるよう、別のスレッドの結果も文書につなぎ、枠から外して列の直下に保管する。
+  const shellRows = new Map();
+  let currentShellRows = [];
+  function syncShellRows() {
+    for (const { wrap, node } of currentShellRows) wrap.replaceWith(node);
+    currentShellRows = shellRows.get(threadDraftKey(S.channelId, S.threadId)) ?? [];
+    for (const { wrap, node } of currentShellRows) {
+      wrap.append(node);
+      shells.append(wrap);
+    }
+  }
   function onShellStart(ev) {
-    if (!Object.values(S.thread?.sessions ?? {}).includes(ev.sessionId) || !host.shellRow) return;
+    if (!S.threadId || !Object.values(S.thread?.sessions ?? {}).includes(ev.sessionId) || !host.shellRow) return;
     const bot = S.bots.get(Object.entries(S.thread.sessions).find(([, sid]) => sid === ev.sessionId)?.[0]);
     const node = host.shellRow({ role: 'user', kind: 'shell', text: `! ${ev.command}`, command: ev.command, stdout: '', stderr: '', at: ev.at, backend: ev.backend,
       runId: ev.runId, pending: true, running: true, live: true });
     if (!node) return;
     const wrap = el('div', 'th-shell');
+    currentShellRows.push({ wrap, node });
+    shellRows.set(threadDraftKey(S.channelId, S.threadId), currentShellRows);
     if (bot) wrap.append(el('p', 'th-shell-where', t('channels:thread.shellWhere', { name: bot.name })));
     wrap.append(node);
     shells.append(wrap);

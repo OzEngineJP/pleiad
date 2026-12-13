@@ -121,9 +121,9 @@ export function wireSession() {
     hosts() {
       return channelHosts({
         workspace: () => app.mainControls?.workspace?.(),
-        localHost: () => ({ name: app.runtime?.hostCaps?.hostName ?? '' }),
+        localHost: () => ({ name: app.runtime?.hostName ?? '' }),
         ownHostId: app.ownHostId,
-        plusHosts: () => app.plusHost?.status?.hosts,
+        plusHosts: () => app.plusHost?.status?.hosts ?? app.mainControls?.plusHosts?.(),
         remoteHosts: () => app.state?.work?.remoteHosts,
         hostStateOf: id => id === 'local' ? (app.transport?.connected ? 'ready' : 'connecting') : app.hostConnections?.hostStateIfOpen?.(id),
       });
@@ -276,10 +276,15 @@ export function wireSession() {
       lastWorkspaceSwitchId = switchId;
     }
     const mine = ++workspaceSwitchRun;
+    app.resetDesktopHosts?.();
     // 読み直しと開き直しが終わるまで、前のワークスペースの画面を帯で覆っておく（web/workspace-switch-gate.mjs）。次の切り替えに替わったら外す
     const release = holdWorkspaceSwitch('chat', event.detail?.workspaceId);
     void (async () => {
       // 切り替えた先で開き直す会話は小さい一覧に入っていないことがある。全部を頼む
+      app.sessionList.invalidate();
+      app.state.sessions = [];
+      app.listLoaded.sessions = false;
+      app.renderSessions();
       app.sessionList.widen({ refetch: false });
       await app.clientSessionList.refresh();
       if (mine !== workspaceSwitchRun) return;

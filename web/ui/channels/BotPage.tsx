@@ -506,6 +506,14 @@ function BotPageInner({ host, mountPoints, bind }: {
 
     S.draft = null;
     setDraft(null);
+    if (host.hostStateOf?.(S.hostId) === 'cloud-stopped') {
+      S.bot = null;
+      S.gone = true;
+      setBot(null);
+      setGone(true);
+      setNoticeText(t('composer.place.cloudWake'));
+      return;
+    }
     const have = S.bots.get(id) ?? null;
     S.bot = have;
     setBot(have);
@@ -851,7 +859,12 @@ function BotPageInner({ host, mountPoints, bind }: {
       onKeyDown={e => {
         if (isComposingKey(e.nativeEvent)) return;
         if (e.key === 'Enter') { e.preventDefault(); nameRef.current?.blur(); }
-        if (e.key === 'Escape') { e.preventDefault(); setNameDraft(bot?.name ?? ''); nameRef.current?.blur(); }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          // blur が古い下書きを保存する前に、取り消した名前を反映する。
+          flushSync(() => setNameDraft(bot?.name ?? ''));
+          nameRef.current?.blur();
+        }
       }}
       onBlur={() => { void commitName(); }} />
     {!bot?.plain && <Button ref={moreRef} type="button" className="btn btn-icon bp-more"

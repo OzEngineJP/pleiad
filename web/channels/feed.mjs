@@ -100,7 +100,7 @@ export function createFeed(host) {
     botOf: (id) => S.bots.get(id),
     candidates: () => candidates(),
     blockBots: () => (S.channel?.kind === 'channel' ? allBots() : []),
-    blockPeople: () => blockPeopleOf(S.people, getSelfPerson().uid ?? null),
+    blockPeople: () => blockPeopleOf(S.people, getSelfPerson().uid ?? null, t('channels:feed.you')),
     suggest: () => suggestion(),
     skills: feedSkills,
     wakePreview: (text) => host.invoke('channels.wakePreview', { channelId: S.id, text }),

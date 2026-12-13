@@ -62,6 +62,20 @@ export default async function (t) {
   try {
     // ---------------------------------------------------------------- 1. createDesktopHostConnection
     {
+      const reasons = [];
+      const conn = createDesktopHostConnection('cloud', {
+        bridge: { async open(id, { wake }) {
+          return wake ? { ok: false, code: 'cloud-unavailable', reason: 'tenant_host_limit' } : { ok: false, code: 'cloud-stopped' };
+        } },
+        onWakeFailure: reason => reasons.push(reason), createTransport, message: k => k, protocolVersion: 4,
+      });
+      await settle();
+      const failed = await conn.wake();
+      t.ok('上限で起動できないときは理由を通知して待たずに返し、停止中の読み取りを保つ',
+        failed === false && reasons.join() === 'tenant_host_limit' && conn.state === 'cloud-stopped');
+      conn.close();
+    }
+    {
       const { FakeWebSocket: WS, sockets } = createFakeWsFactory();
       const statusListeners = new Set();
       const httpCalls = [];
@@ -620,9 +634,10 @@ export default async function (t) {
           command: async (command, args) => { sent.push({ command, args }); return { sessionId: 'cloud-new' }; } };
         const setTimer = (fn, ms) => { const entry = { fn, ms, cleared: false }; timers.push(entry); return entry; };
         const clearTimer = entry => { if (entry) entry.cleared = true; };
+        const now = () => 0;
         const router = limit === undefined
-          ? createHostRouter({ localRequestHost: async () => ({}), hostConnections: { hostConnection: () => c }, setTimer, clearTimer })
-          : createHostRouter({ localRequestHost: async () => ({}), hostConnections: { hostConnection: () => c }, wakeReadyLimitMs: limit, setTimer, clearTimer });
+          ? createHostRouter({ localRequestHost: async () => ({}), hostConnections: { hostConnection: () => c }, setTimer, clearTimer, now })
+          : createHostRouter({ localRequestHost: async () => ({}), hostConnections: { hostConnection: () => c }, wakeReadyLimitMs: limit, setTimer, clearTimer, now });
         return { c, sent, timers, router,
           readyAfter() { c.state = 'ready'; for (const fn of [...listeners]) fn('ready'); },
           expire() { for (const entry of timers) if (!entry.cleared) entry.fn(); } };
@@ -633,7 +648,7 @@ export default async function (t) {
       const pending = long.router.requestHost('newSession', { hostId: 'cloud-x', cwd: '/c' });
       await tick();
       const timer = long.timers.find(entry => !entry.cleared);
-      t.ok('the wake wait is 120 seconds (longer than the desktop main process 90 seconds)', timer?.ms === 120000);
+      t.ok('the wake wait is 210 seconds (the desktop main process 180 seconds plus 30 seconds to connect)', timer?.ms === 210000);
       long.readyAfter();
       const made = await pending;
       t.ok('a wake that takes 31 seconds still delivers the message after the host is ready',
@@ -649,6 +664,129 @@ export default async function (t) {
       t.ok('with the old 30 second limit a 31 second wake fails and the message is not sent',
         error?.hostId === 'cloud-x' && short.sent.length === 0);
     }
+    // ---------------------------------------------------------------- 11c. the start wait is one 210 second budget counted from the send (fake clock)
+    {
+      const S = 1000;
+      const flush = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); };
+      function rig(c) {
+        const clock = { t: 0, timers: [] };
+        const setTimer = (fn, ms) => { const entry = { fn, at: clock.t + ms, cleared: false, fired: false }; clock.timers.push(entry); return entry; };
+        const clearTimer = entry => { if (entry) entry.cleared = true; };
+        async function advanceTo(ms) {
+          for (;;) {
+            const due = clock.timers.filter(e => !e.cleared && !e.fired && e.at <= ms).sort((a, b) => a.at - b.at)[0];
+            if (!due) break;
+            due.fired = true; clock.t = due.at; due.fn(); await flush();
+          }
+          clock.t = ms; await flush();
+        }
+        const router = createHostRouter({
+          localRequestHost: async () => ({}), hostConnections: { hostConnection: () => c },
+          setTimer, clearTimer, now: () => clock.t,
+        });
+        const send = () => {
+          const o = { done: false, error: null, result: null };
+          o.promise = router.requestHost('newSession', { hostId: 'cloud-x', cwd: '/c' }).then(v => { o.done = true; o.result = v; }, e => { o.done = true; o.error = e; });
+          return o;
+        };
+        return { advanceTo, send };
+      }
+      function stoppedCloud({ kind = 'base', state = 'cloud-stopped' } = {}) {
+        const listeners = new Set();
+        const c = {
+          hostId: 'cloud-x', kind, cloud: true, state, generation: 1, wakes: 0, sent: [], wakeDone: [],
+          onState(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+          wake() { c.wakes += 1; return new Promise(resolve => c.wakeDone.push(resolve)); },
+          command: async (command) => { c.sent.push(command); return { sessionId: 'cloud-new' }; },
+          become(next) { c.state = next; for (const fn of [...listeners]) fn(next); },
+        };
+        return c;
+      }
+
+      // wake() が 150 秒かかり、そのあと ready にならない: 待ちは送りから 210 秒で終わる（wake の後にもう 210 秒を足さない）
+      {
+        const c = stoppedCloud(); const r = rig(c);
+        const s = r.send(); await flush();
+        await r.advanceTo(150 * S); c.wakeDone[0](true); await flush();
+        await r.advanceTo(210 * S - 100);
+        t.ok('a wake that returns at 150 seconds and never gets ready is still waiting just before 210 seconds', !s.done);
+        await r.advanceTo(210 * S); await flush();
+        t.ok('the wait ends 210 seconds after the send (not 210 seconds after wake returned); nothing is sent',
+          s.done && s.error?.hostId === 'cloud-x' && s.error?.state === 'cloud-stopped' && c.sent.length === 0, JSON.stringify({ done: s.done, state: s.error?.state }));
+      }
+
+      // wake() が返ってこない: 210 秒で失敗にし、あとで ready になっても自動では送らない（下書きは呼び出し側に残る）
+      {
+        const c = stoppedCloud(); const r = rig(c);
+        const s = r.send(); await flush();
+        await r.advanceTo(210 * S - 100);
+        const early = s.done;
+        await r.advanceTo(210 * S); await flush();
+        c.wakeDone[0](true); c.become('ready'); await flush();
+        t.ok('a wake that never returns fails at 210 seconds, and a later ready does not send it by itself',
+          !early && s.done && s.error?.hostId === 'cloud-x' && c.sent.length === 0 && c.wakes === 1, JSON.stringify({ early, sent: c.sent.length, wakes: c.wakes }));
+      }
+
+      // 92・97・145・180・209 秒で ready になれば、1 回だけ届く。210 秒を過ぎた ready では届かない
+      for (const readyAt of [92, 97, 145, 180, 209]) {
+        const c = stoppedCloud(); const r = rig(c);
+        const s = r.send(); await flush();
+        await r.advanceTo(readyAt * S); c.wakeDone[0](true); await flush();
+        c.become('ready'); await flush(); await flush();
+        await r.advanceTo(400 * S);
+        t.ok(`ready at ${readyAt} seconds delivers the message exactly once`, s.result?.sessionId === 'cloud-new' && c.sent.length === 1 && c.wakes === 1, JSON.stringify({ sent: c.sent.length, wakes: c.wakes }));
+      }
+      {
+        const c = stoppedCloud(); const r = rig(c);
+        const s = r.send(); await flush();
+        await r.advanceTo(211 * S); await flush();
+        c.become('ready'); await flush(); await r.advanceTo(400 * S);
+        t.ok('ready at 211 seconds is too late: the send failed and is not delivered afterwards', s.error?.state === 'cloud-stopped' && c.sent.length === 0);
+      }
+
+      // つなぎ直し（connecting → cloud-stopped）でも、上限を足し直さない
+      {
+        const c = stoppedCloud({ kind: 'desktop', state: 'connecting' }); const r = rig(c);
+        const s = r.send(); await flush();
+        await r.advanceTo(100 * S); c.become('cloud-stopped'); await flush();
+        await r.advanceTo(120 * S); c.wakeDone[0](true); await flush();
+        await r.advanceTo(210 * S - 100);
+        const early = s.done;
+        await r.advanceTo(210 * S); await flush();
+        t.ok('a reconnect that falls back to cloud-stopped at 100 seconds shares the same 210 seconds (one wake, no new budget)',
+          !early && s.done && s.error?.state === 'cloud-stopped' && c.wakes === 1 && c.sent.length === 0, JSON.stringify({ early, wakes: c.wakes }));
+      }
+
+      // 複数のタブ（同じ口への送りが重なる）: あとの送りも最初の送りから数える。ready になれば、それぞれ 1 回だけ届く
+      {
+        const c = stoppedCloud(); const r = rig(c);
+        const first = r.send(); await flush();
+        await r.advanceTo(100 * S);
+        const second = r.send(); await flush();
+        await r.advanceTo(210 * S); await flush();
+        t.ok('a second send that joins at 100 seconds still ends at 210 seconds from the first send',
+          first.error?.state === 'cloud-stopped' && second.error?.state === 'cloud-stopped' && c.sent.length === 0);
+      }
+      {
+        const c = stoppedCloud(); const r = rig(c);
+        const first = r.send(); await flush();
+        await r.advanceTo(100 * S);
+        const second = r.send(); await flush();
+        await r.advanceTo(150 * S); for (const done of c.wakeDone) done(true);
+        c.become('ready'); await flush(); await flush();
+        t.ok('two overlapping sends are each delivered exactly once when the host becomes ready', c.sent.length === 2 && first.result && second.result);
+      }
+      // 期限が過ぎたあとの新しい送りは、新しい 210 秒を持つ（前の送りの終わりで数え始めが消える）
+      {
+        const c = stoppedCloud(); const r = rig(c);
+        const first = r.send(); await flush();
+        await r.advanceTo(210 * S); await flush();
+        const next = r.send(); await flush();
+        await r.advanceTo(300 * S); c.wakeDone.at(-1)(true); c.become('ready'); await flush(); await flush();
+        t.ok('a new send after the first one gave up gets its own wait', next.result?.sessionId === 'cloud-new' && c.sent.length === 1);
+      }
+    }
+
     // ---------------------------------------------------------------- 12. 子のホストの ID の名前空間（デスクトップの 'local' ↔ 実 ID ownHostId）
     {
       const savedByHost = new Map();
@@ -963,7 +1101,8 @@ export default async function (t) {
       // 15b2. 起こせなかった（wake が false）ときは、ready を上限まで待たずにすぐ失敗にする
       {
         const listeners = new Set();
-        let timers = 0;
+        // 待ちのために張った（まだ外していない）タイマーの数。wake() の待ちを切るタイマーは、wake() が返れば外れる
+        const armed = new Set();
         const conn = {
           hostId: 'cloud-n', kind: 'base', cloud: true, state: 'cloud-stopped',
           onState(fn) { listeners.add(fn); return () => listeners.delete(fn); },
@@ -973,11 +1112,13 @@ export default async function (t) {
         const router = createHostRouter({
           localRequestHost: async () => ({ ok: true }),
           hostConnections: { hostConnection: () => conn },
-          setTimer: (fn, ms) => { timers += 1; return setTimeout(fn, ms); },
+          setTimer: (fn, ms) => { const id = setTimeout(fn, ms); armed.add(id); return id; },
+          clearTimer: (id) => { armed.delete(id); clearTimeout(id); },
         });
         const error = await router.requestHost('sendMessage', { hostId: 'cloud-n', sessionId: 's1', prompt: 'hi' }).then(() => null, e => e);
         t.ok('起こせなかったクラウドへ送ると、待たずに cloud-stopped の失敗になる',
-          error?.state === 'cloud-stopped' && timers === 0, JSON.stringify({ state: error?.state, timers }));
+          error?.state === 'cloud-stopped' && armed.size === 0, JSON.stringify({ state: error?.state, armed: armed.size }));
+        for (const id of armed) clearTimeout(id);
       }
 
       // 15c. 起動の途中（connecting）のクラウドの口へ続きを送る: 起こさず、ready の後に 1 回だけ届く

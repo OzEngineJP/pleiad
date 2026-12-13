@@ -379,6 +379,20 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     ? send(res, 200, { tenants: [...workspaces.values()].map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, plan: 'plus',
       role: item.role, generation: 1, ...(item.deleteAt && { deleteAt: item.deleteAt }) })) })
     : send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } }));
+  // PC 版が読むワークスペース別の一覧。GET /v1/hosts と同じ登録から、ここにつないだ PC だけを返す。
+  plus.route('GET', new RegExp('^/v1/tenants/[^/]+/host-catalog$'), (req, res, url) => {
+    if (!bearer(req)) return send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } });
+    const found = workspaces.get(decodeURIComponent(url.pathname.split('/')[3]));
+    if (!found || found.role === 'guest') return send(res, 404, { error: { code: 'not_found', message: 'tenant' } });
+    const hosts = [];
+    for (const host of Object.values(plus.state.hosts)) {
+      const link = host.workspaces?.find(w => w.tenantId === found.tenantId);
+      if (!link || (host.uid !== state.session.uid && !link.shared)) continue;
+      hosts.push({ id: host.hostId, name: host.name, kind: 'pc', status: host.online ? 'ready' : 'offline',
+        publicKey: host.publicKey, workspaces: [{ tenantId: found.tenantId, shared: link.shared === true }] });
+    }
+    return send(res, 200, { hosts, updatesRequired: [] });
+  });
   // 組織の名簿（本物の Plus の GET /v1/tenants/{id}/directory）。ホストが bot の管理の関所（core/plus/org-roles.mjs）で読む。
   // 偽のアカウント（session.uid）だけが、足したときの role で並ぶ。本物と同じく、ゲスト・所属の無い組織は 404
   plus.route('GET', new RegExp('^/v1/tenants/[^/]+/directory$'), (req, res, url) => {

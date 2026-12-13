@@ -273,24 +273,13 @@ function modelList({ refresh = false } = {}) {
 }
 
 /**
- * タイトル生成に使う軽いモデル（先にあるほど優先）。id か表示名に語として含むものを探す。
- * luna は docs/design.md の選定。無い版・アカウントでは同じ系統の軽いものへ、それも無ければ codex の既定
- */
-const TITLE_MODELS = ["gpt-5.6-luna", "luna", "mini", "nano", "spark"];
-
-/**
- * models（modelList / models() の形）からタイトル生成の `{ model?, effort? }` を選ぶ。
- * model が無ければ codex の既定に任せる。effort は選んだモデルが low を持つ（段が分からない）ときだけ low
+ * models（modelList / models() の形）からタイトル生成の `{ effort? }` を選ぶ。
+ * モデル名は持たず codex の既定に任せる。effort は既定のモデルが low を持つ（段が分からない）ときだけ low
  */
 function titleModel(models) {
-  const ids = Object.keys(models ?? {}).filter((id) => id && !models[id]?.hidden);
-  const word = (w) => new RegExp(`(^|[^a-z0-9])${w.replaceAll(".", "\\.")}([^a-z0-9]|$)`, "i");
-  const find = (w) => ids.find((id) => id === w)
-    ?? ids.find((id) => word(w).test(id) || word(w).test(models[id].label ?? ""));
-  const model = TITLE_MODELS.map(find).find(Boolean) ?? null;
-  const efforts = models?.[model ?? ""]?.efforts;
+  const efforts = models?.[""]?.efforts;
   const low = !efforts?.length || efforts.includes("low");
-  return { ...(model ? { model } : {}), ...(low ? { effort: "low" } : {}) };
+  return low ? { effort: "low" } : {};
 }
 
 /**
@@ -2357,7 +2346,7 @@ const backend = {
     const workdir = cwd || os.tmpdir();
     let text = "", error = null, usage = null, nativeId = null, limit = null;
     try {
-      // モデル・段が来なければ軽いものを選ぶ（一覧に無いモデルを名指しすると落ちる）。
+      // モデル・段の指定が無ければ Codex の既定のモデルを low で使う。
       // 互換の接続先はその接続先の既定のモデルで段を送らずに作る（公式の model/list は互換の先のモデルを知らない）
       const base = endpoint ? { model: endpoint.roles?.main || undefined, effort: '' } : titleModel(await backend.models(workdir));
       const pick = { model: model || base.model, effort: effort ?? base.effort };

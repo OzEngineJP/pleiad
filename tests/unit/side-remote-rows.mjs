@@ -1,6 +1,7 @@
 // 脇のチャット一覧に出す、この PC 以外のホストの会話の行（U-5-1。web/side.mjs の setRemoteRows・remoteRow）。
 // 同じ id の会話が複数のホストにあっても選ばれる行は 1 つ・クリックは行のホストで開く・鍵はホスト付き・印も書き込みも付けない、を
 // web/side.mjs を dom-stub で描いて確かめる。
+import { t as translate } from '../../web/i18n.mjs';
 import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
 import { remoteListTargets } from '../../web/remote-session-lists.mjs';
@@ -121,7 +122,18 @@ export default async function (t) {
     side.setDirectory({ hosts: HOSTS, channels: [], bots: [] });
     side.setFace('chats');
     const paint = (currentId, currentHostId) => side.render(LOCAL_ROWS, { statuses: [], threads: [], currentId, currentHostId });
-    seen.value.onChange([]);   // 既定はこの端末のホスト。ほかのホストの行を確かめるため絞り込みを外す
+    seen.value.onChange([]);
+
+    side.skeleton();
+    let retries = 0;
+    side.render([], { statuses: [], threads: [], stoppedRetry: () => retries++ });
+    const retry = findAll(root, n => n.dataset.key === 'stopped-retry')[0];
+    t.ok('停止中の一覧に失敗と再試行を残し、読み込みの帯を外す', retry?.textContent === translate('pending.retry')
+      && textOf(root).includes(translate('app.noReply')) && !textOf(root).includes(translate('sidebar.empty')) && !root.dataset.loading, textOf(root));
+    retry?.onclick();
+    t.ok('再試行を押すと再取得する', retries === 1);
+    paint('s1', 'local');
+    t.ok('取得後は再試行が消える', !findAll(root, n => n.dataset.key === 'stopped-retry').length);
 
     // ---- ほかのホストの行を足す前: この PC の行だけ・今までと同じ
     paint('s1', 'local');
@@ -229,19 +241,26 @@ export default async function (t) {
     env.restore();
   }
 
-  // ---- 既定（この端末のホスト = local だけ）: ほかのホストの行は出ず、取りに行く門も閉じている
+  // 自分の一覧がまだ届かなくても、読めるホストから表示する。
   const desktop = installDom({ desktop: true });
   try {
-    const side = createSide({ onOpen() {} });
+    const seen = {};
+    const side = createSide({ mountSidebarFilter: () => props => { seen.value = props; }, onOpen() {} });
     const root = desktop.els.get('groups');
     side.setDirectory({ hosts: HOSTS, channels: [], bots: [] });
     side.setFace('chats');
+    side.skeleton();
+    const pending = side.listView();
+    t.ok('自分の一覧を待つ間もほかのホストを取れる', remoteListTargets({ ...pending, view: pending }).length === 2);
     side.setRemoteRows('studio', STUDIO_ROWS);
+    t.ok('自分の一覧を待たずにほかの会話を描く', chatRows(root).length === 2);
     side.render(LOCAL_ROWS, { statuses: [], threads: [], currentId: 's1', currentHostId: 'local' });
-    t.ok('既定では、ほかのホストの行を出さない', chatRows(root).length === 2 && chatRows(root).every((r) => r.dataset.remoteSession === undefined));
-    t.ok('既定では、この PC の行にホスト名を添えない', findAll(root, (n) => n.classList.contains('row-src')).length === 0);
+    t.ok('既定ですべての会話を表示する', chatRows(root).length === 4);
+    seen.value.onChange([{ kind: 'host', values: ['local'] }]);
+    t.ok('この PC を選ぶとほかのホストの行を出さない', chatRows(root).length === 2 && chatRows(root).every((r) => r.dataset.remoteSession === undefined));
+    t.ok('この PC に絞ると、この PC の行にホスト名を添えない', findAll(root, (n) => n.classList.contains('row-src')).length === 0);
     const view = side.listView();
-    t.ok('既定では、取りに行く門が閉じている（問い合わせ 0）',
+    t.ok('この PC に絞ると、取りに行く門が閉じている（問い合わせ 0）',
       !view.hostPass('studio') && remoteListTargets({ hosts: view.hosts, hostPass: view.hostPass, view }).length === 0);
     t.ok('（同じ状態で、絞り込みを外せば門が開く）', remoteListTargets({ hosts: HOSTS, hostPass: () => true, view }).length === 2);
   } finally {
@@ -256,7 +275,7 @@ export default async function (t) {
     const root = searching.els.get('groups');
     side.setDirectory({ hosts: HOSTS, channels: [], bots: [] });
     side.setFace('chats');
-    seen.value.onChange([]);   // 既定はこの端末のホスト。ほかのホストの行を確かめるため絞り込みを外す
+    seen.value.onChange([]);
     side.render(LOCAL_ROWS, { statuses: [], threads: [], currentId: 's1' });
     side.setRemoteRows('studio', STUDIO_ROWS);
     t.ok('（準備）検索していなければ、ほかのホストの行が出る', chatRows(root).length === 4);

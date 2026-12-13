@@ -1,3 +1,5 @@
+import { fakeCallRoute } from '../lib/fake-openrouter.mjs';
+import { postCallSummary } from '../../core/bots/call-reply.mjs';
 import { OWNER as RECORD_OWNER } from '../../core/call/record-format.mjs';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
@@ -28,6 +30,7 @@ const SUMMARY = { v: 1, model: 'm', at: new Date(0).toISOString(), sections: [{ 
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'call-pages-'));
 const pageT = (full, params, key = full.replace(/^agent:/, '')) => ({ 'callPages.parent': '通話の記録', 'callPages.channel': 'チャンネル' }[key]
+  ?? (key === 'channels:call.v2.task.record' ? params.title + ' ' + params.status : undefined)
   ?? (key === 'callPages.title' ? `${params.channel}の通話 ${params.date} ${params.time}` : key));
 
 function withStore(dir, fn) {
@@ -78,7 +81,7 @@ async function journalTests(t, dir) {
     const added = events.filter(e => e.op === 'add' && e.post?.notice?.call === 'silent');
     t.ok('無言でも開始と終了が各一つ、親にも重複を除いた人数', added.length === 2 &&
       added[1].post.threadId === startId && root.callEnd.count === 2 && root.notice.kind === 'callStarted');
-    const read = (callId, offset = 0) => ({ version: 4, callId, offset, limit: 1 });
+    const read = (callId, offset = 0) => ({ version: 5, callId, offset, limit: 1 });
     t.ok('チャットは記録に含めない', !(await journal.transcript(read('silent'), viewer)).posts.length);
 
     const notices = [];
@@ -104,6 +107,28 @@ async function journalTests(t, dir) {
       (await j.transcript(read('one', 1), viewer)).posts[0].text === 'late' &&
       !(await j.transcript(read('two'), viewer)).posts.length && notices.length === 4 &&
       notices.every(p => p.threadId === startId && !p.text.includes(row.text)));
+    const work = { ...row, id: 'work', text: '', speaker: { ...row.speaker, kind: 'bot' } };
+    for (const [rev, status] of [[1, 'accepted'], [3, 'done'], [2, 'working']]) {
+      await j.appendFinal({ callId: 'two', row: { ...work, rev, task: { title: 'Report', status } } });
+    }
+    const record = await j.transcript(read('two'), viewer);
+    t.ok('作業の札は最新の状態で一行だけ保存する', record.posts[0]?.text === 'Report channels:call.v2.task.status.done' && !record.nextOffset);
+    const recap = { ...begin, room: thread, callId: 'recap' };
+    await journal.begin(recap);
+    await journal.appendFinal({ callId: recap.callId, row: { ...row, text: 'Discuss Friday' } });
+    await journal.appendFinal({ callId: recap.callId, row: { ...work, rev: 1, task: { title: 'Report', status: 'done' } } });
+    let generated = 0, prompt;
+    const deps = { channels, policy: opts.policy, enabled: async () => true,
+      replyRoute: () => fakeCallRoute(input => { generated++; prompt = input; return 'Friday agreed'; }) };
+    const close = () => journal.finish({ ...finish, callId: recap.callId });
+    const records = (await Promise.all([close(), close()])).filter(Boolean);
+    await postCallSummary(records[0], { ...deps, enabled: async () => false });
+    t.ok('通話を残さない設定なら生成しない', !generated);
+    for (const data of records) await postCallSummary(data, deps);
+    const recaps = (await channels.read(chat)).posts.filter(p => p.text === 'Friday agreed');
+    t.ok('確定発言と依頼の状態から元スレッドにシステム投稿を一度だけ残す',
+      generated === 1 && prompt.includes('Discuss Friday') && prompt.includes('Report channels:call.v2.task.status.done')
+      && recaps.length === 1 && recaps[0].author.kind === 'system' && !recaps[0].mentions.length);
     const dm = { ...begin, callId: 'dm', room: { kind: 'dm', channelId: 'dm-channel' } };
     await j.begin(dm);
     j.remember({ callId: 'dm', uid: MEMBER, guest: true });
@@ -191,7 +216,7 @@ async function journalTests(t, dir) {
     keep = false;
     await j.appendFinal({ callId: 'off', row: { ...row, id: 'blocked' } });
     t.ok('組織の設定で停止中は新たに行を貯めない', Object.keys(table.ofKind('call.v2.row', '["off"]:')).length === 1);
-    await j.finish({ ...finish, callId: 'off' });
+    t.ok('組織が保存を止めたらまとめの材料を返さない', !await j.finish({ ...finish, callId: 'off' }));
     t.ok('終了時に停止していたら本文と重複判定の情報を消し、終了行にも反映する',
       !notices.at(-1).notice.keep && !Object.keys(table.ofKind('call.v2.row', '["off"]:')).length &&
       !Object.keys(table.ofKind('call.v2.final', '["off"]:')).length);
@@ -206,7 +231,7 @@ async function journalTests(t, dir) {
       await assert.rejects(j.transcript(read(callId), viewer), { code: 'CALL_PAGES_POLICY_DENIED' });
     }
     t.ok('停止した通話の本文は保存せず、会話や記憶の履歴に書き込まない',
-      Object.keys(table.ofKind('call.v2.row')).length === 4 && !JSON.stringify(table.ofKind('memory.log')).includes(row.text));
+      ['off', 'disabled'].every(id => !Object.keys(table.ofKind('call.v2.row', JSON.stringify([id]) + ':')).length) && !JSON.stringify(table.ofKind('memory.log')).includes(row.text));
     await j.begin({ ...dm, callId: 'resumed' });
     keep = false;
     await j.appendFinal({ callId: 'resumed', row });

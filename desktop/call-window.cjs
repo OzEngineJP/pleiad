@@ -26,7 +26,7 @@ function displaySession(session) {
       const links = fs.readFileSync(path.join(root, 'generated/styles.links'), 'utf8');
       return new Response(`<!doctype html><meta charset="utf-8"><title>Pleiad</title>
         <link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/style.css">
-        <link rel="stylesheet" href="/voice.css">${links}
+        <link rel="stylesheet" href="/voice.css"><link rel="stylesheet" href="/call.css">${links}
         <script nonce="${nonce}" type="importmap">{"imports":{"i18next":"/vendor/i18next.mjs","@tanstack/query-core":"/generated/query.mjs"}}</script>
         <script nonce="${nonce}" type="module">
           import { mountCallWindow } from '/generated/react.mjs';
@@ -91,6 +91,7 @@ function attachCallWindows({ ipcMain, BrowserWindow, screen, session, trust, fil
     };
     let current;
     function resize(next) {
+      if (state.picker) next = 'full';
       if (current === next) return;
       if (child.isMinimized()) child.restore();
       const mini = next === 'mini';
@@ -112,6 +113,7 @@ function attachCallWindows({ ipcMain, BrowserWindow, screen, session, trust, fil
     const state = { ref, owner, contents, child, hostId, notify, resize, timeout, view: null, faceBytes: 0 };
     active.set(contents, state);
     child.on('minimize', () => {
+      if (state.picker) return child.restore();
       resize('mini');
       notify('action', { ...ref, requestId: randomUUID(), action: 'minimize', value: null });
     });
@@ -145,10 +147,14 @@ function attachCallWindows({ ipcMain, BrowserWindow, screen, session, trust, fil
 
   ipcMain.on('callWindow.child', (event, ref, type, data) => {
     const s = route(event, ref, true);
-    if (!s || !['ready', 'action', 'media'].includes(type)) return;
+    if (!s || !['ready', 'action', 'media', 'picked'].includes(type)) return;
     const message = parse(type, data);
     if (!message || message.windowId !== ref.windowId || message.callId !== ref.callId) return;
     if (type === 'media' && !videoOnly(message, 'answer')) return s.child.close();
+    if (type === 'picked') {
+      if (message.requestId !== s.picker?.requestId || (message.id !== null && !s.picker.ids.has(message.id))) return;
+      s.picker.ids.clear();
+    }
     if (type === 'ready') s.view = null;
     s.notify(type, message);
   });
@@ -173,6 +179,23 @@ function attachCallWindows({ ipcMain, BrowserWindow, screen, session, trust, fil
       s.resize(view.mode);
       send(type, patch ? Object.fromEntries(Object.keys(data).map(k => [k, view[k]])) : view);
       if (!s.child.isVisible()) s.child.showInactive();
+      return;
+    }
+    if (type === 'picker') {
+      const picker = parse(type, data);
+      if (picker === undefined || (picker && !s.view)) {
+        if (s.picker) s.notify('picked', { ...s.ref, requestId: s.picker.requestId, id: null });
+        return;
+      }
+      const opening = picker && picker.requestId !== s.picker?.requestId;
+      s.picker = picker && { requestId: picker.requestId, ids: new Set(picker.sources?.map(source => source.id)) };
+      if (s.view) s.resize(s.view.mode);
+      if (opening) {
+        if (s.child.isMinimized()) s.child.restore();
+        s.child.show();
+        s.child.focus();
+      }
+      send(type, picker);
       return;
     }
     if (type === 'faces') {

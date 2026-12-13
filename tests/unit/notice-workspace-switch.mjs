@@ -3,7 +3,7 @@
 // 開いたまま返信・リアクション・既読にしても断られないよう、web/current-workspace.mjs の enterWorkspace が切り替え、
 // web/notifications.mjs の createNotificationNavigation が切り替えられたときだけ開く。本物の画面での流れは tests/browser/workspace-switch-isolation.mjs の 6。
 import { createNotificationNavigation, mountNotificationNavigation } from '../../web/notifications.mjs';
-import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
+import { watchCurrentWorkspace, workspaceClaim } from '../../web/current-workspace.mjs';
 
 export const name = 'notice-workspace-switch';
 export const title = '通知から別のワークスペースを開く: 先にその所へ切り替え、切り替えられなければ開かない';
@@ -122,6 +122,7 @@ export default async function (t) {
     nav.dispose();
   }
 
+  const { workspaceId: previous } = workspaceClaim();
   const sw = fakeSwitcher();
   const stop = watchCurrentWorkspace(sw);
   const before = globalThis.document;
@@ -140,6 +141,8 @@ export default async function (t) {
     t.ok('通知のチャンネルの所属先を取得し、その組織でスレッドを開く',
       JSON.stringify(calls) === JSON.stringify([['invoke', 'channels.get', 'dev'], ['tenant-b', 'thread']]), JSON.stringify(calls));
   } finally {
+    // 監視を外しても選択は残るので、未読み込み・個人・組織の別も含めて先に戻す。
+    sw.set({ status: previous === undefined ? 'loading' : 'ready', current: previous ?? 'personal-id' });
     stop();
     if (before === undefined) delete globalThis.document;
     else globalThis.document = before;

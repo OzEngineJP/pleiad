@@ -42,7 +42,7 @@ class Updates extends EventEmitter {
     this.offer = null;
     this.authenticated = false;
     this.saved = {};
-    this.state = { version, enabled, store, phase: enabled ? 'idle' : 'unavailable', channel: defaultChannel(version), autoCheck: true, autoDownload: true, notice: false, lastChecked: null, previousVersion: null, releases: [] };
+    this.state = { version, enabled, store, phase: enabled ? 'idle' : 'unavailable', channel: defaultChannel(version), autoCheck: true, autoDownload: true, notice: false, lastChecked: null, previousVersion: null, releases: [], serverSwitch: null };
     this.busy = false;
     updater.autoDownload = false;
     updater.autoInstallOnAppQuit = false;

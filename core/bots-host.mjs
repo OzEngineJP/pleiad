@@ -245,7 +245,7 @@ export function createBotHost(deps) {
   return {
     enablement,
     currentSessionOf,
-    createCallBots: options => createCallBots({ ...options, host, channels, bots }),
+    createCallBots: options => createCallBots({ ...options, host, channels, bots, memory }),
     async withPost(args, author, fn) {
       await requirePost(args, author);
       return withPost(args, author, async () => { await requirePost(args, author); return fn(); });

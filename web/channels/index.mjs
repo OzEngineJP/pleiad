@@ -516,7 +516,7 @@ export function mountClientChannels(ports) {
     watchSessions, backgroundItems, channelTaskListeners, openWork, linkDelegateCard,
     channelRoots, paintDelegateCards, setSidebar, conversationSupport, labelOf,
     commandMsg, showMenu, closeMenu, showChannelMenu, showMessageSource, historyPresent,
-    hostConnections, ownHostId, hostStateOf, desktop, workspace, workspaceHostsSettled, defaultHost, blockedHost, defaultBackend,
+    hostConnections, ownHostId, hostStateOf, desktop, workspace, desktopHosts, workspaceHostsSettled, defaultHost, blockedHost, defaultBackend,
   } = ports;
 
   let chatsRepainted = false;
@@ -537,10 +537,10 @@ export function mountClientChannels(ports) {
     openTocSheet, createTocRowsPresentation, renderOutbox,
     botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, createBotPage, createDeleteConfirmation, createThreadComposer, initialTab: initialNativeRoute?.area,
     conversationOnly: () => runtime.conversationOnly,
-    localHost: () => ({ id: 'local', name: remoteHostDisplay(window.plyRemote, runtime.hostCaps?.hostName) }),
+    localHost: () => ({ id: 'local', name: remoteHostDisplay(window.plyRemote, runtime.hostName) }),
     remoteHosts: () => state.work?.remoteHosts ?? null,
     plusHost,
-    plusHosts: () => plusHost?.status?.hosts ?? null,
+    plusHosts: () => plusHost?.status?.hosts ?? desktopHosts?.() ?? null,
     // ほかのホストの一覧・操作（U-4-3）。hostStateOf は既に張ってある口の状態（web/sidebar-search.mjs の searchHostList と同じ）
     hostConnections, ownHostId: () => ownHostId?.() ?? '', hostStateOf, desktop: () => Boolean(desktop?.()),
     // 作る入口の初期値（脇の絞り込みを引き継ぐ。web/new-item-defaults.mjs）

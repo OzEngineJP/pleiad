@@ -65,7 +65,7 @@ export function createSessionListRefresh({
     }
   }
 
-  function startRefresh() {
+  function startRefresh(sessionsOnly) {
     const version = ++generation;
     const current = () => !disposed && generation === version;
     const snapshot = list.beginSnapshot();
@@ -86,7 +86,7 @@ export function createSessionListRefresh({
     const listed = rows.catch(() => {}).finally(() => {
       if (active === run) active = null;
     });
-    const auxiliary = [
+    const auxiliary = sessionsOnly ? [] : [
       deliver(actions.listStatuses, [], publishStatuses),
       deliver(actions.loadPrefs, {}, publishPrefs),
       hasBackends() ? null : deliver(actions.listBackends, [], publishBackends),
@@ -100,15 +100,17 @@ export function createSessionListRefresh({
     return run;
   }
 
-  function refresh({ sharePending = false, listedOnly = false } = {}) {
+  function refresh({ sharePending = false, listedOnly = false, sessionsOnly = false } = {}) {
     if (disposed) return Promise.resolve();
     let run = active;
     if (queued && !sharePending) run = queued;
-    else if (!run) run = startRefresh();
+    else if (!run) run = startRefresh(sessionsOnly);
     else if (!sharePending) {
+      const previous = generation;
       const next = run.listed.then(() => {
+        if (previous !== generation) return null;
         queued = null;
-        return disposed ? null : active ?? startRefresh();
+        return disposed ? null : active ?? startRefresh(sessionsOnly);
       });
       run = queued = Object.assign(next.then(pass => pass), {
         listed: next.then(pass => pass?.listed).catch(() => {}),
@@ -150,6 +152,12 @@ export function createSessionListRefresh({
     partial: () => list.partial?.() ?? false,
     trimmed: () => list.trimmed?.() ?? list.partial?.() ?? false,
     reconnected: () => list.reconnected?.(),
+    invalidate() {
+      generation++;
+      active = null;
+      queued = null;
+      list.reset();
+    },
     patch: list.patch,
     loadMoreExternal,
     externalState: () => ({ more: list.externalMore?.() ?? false, loading: externalLoading }),
@@ -376,6 +384,7 @@ export function mountSessionSidebar(ports) {
     // 脇に出す行だけを頼む（親が一覧にある委譲された子は remoteRowsOf が外すので、送らせない）
     createSync: () => createSessionListSync({ listed: true }),
     publish: (hostId, rows) => side.setRemoteRows(hostId, rows),
+    onError: host => sideNote(host.name + ' — ' + t('app.noReply')),
   });
   /** ほかのホストの行の右クリック（読み取り系だけ。開く・作業場所と ID のコピー） */
   const remoteRowMenu = (s, x, y) => ports.showSidebarMenu(x, y, [
@@ -436,13 +445,12 @@ export function mountSessionSidebar(ports) {
     onSettings: () => ports.openSettings(),
     // 一覧の終わりまで来た（Pleiad の外で作った古い会話を読み足す）
     onMoreExternal: () => ports.loadMoreExternal?.(),
-    defaultHost: ports.defaultHost,
     visible: listVisible,
     onVisible: () => ports.widenList?.(),
   });
 
   // ---- 脇のスレッドの行（channels.threads の索引。web/side.mjs の置き場所の木）
-  const listLoaded = { sessions: false };
+  const listLoaded = { sessions: false, stoppedRetry: null };
   let threadRowsChanged = false;
   const threadIndex = createThreadIndex({
     loadThreadIndex: channelActions.loadThreadIndex,
@@ -476,6 +484,8 @@ export function mountSessionSidebar(ports) {
     const draft = first && !first.sessionId && !state.draft?.created && !state.current
       ? { title: (first.prompt ?? '').trim().split('\n')[0], status: state.draft?.status, cwd: state.draft?.cwd || 'workspace' } : null;
     paintSidebar({
+      stoppedRetry: listLoaded.stoppedRetry,
+      stopped: ports.remoteConnection?.('local')?.canReadStopped,
       draft, freshCloud, side, frame, t, reads: readCompletions, rows: ports.visibleSessionRows(), statuses: ports.sidebarWrites.visibleStatuses(),
       sessions: state.sessions, threadIndex: state.threadIndex, sessionsLoaded: Boolean(draft || freshCloud || (listLoaded.sessions && !ports.listPartial?.())), threadsLoaded: freshCloud || Boolean(draft) || threadIndex.loaded,
       currentId: state.current, currentHostId: ports.currentHostId?.() ?? 'local', route: surface(), address: surface() === 'channels' ? ports.nativeAddress : null,
@@ -535,6 +545,7 @@ export function createClientSessionList(ports) {
         $("prompt").disabled = false;
         composerWait.idle();
       }
+      listLoaded.stoppedRetry = null;
       listLoaded.sessions = true;
       renderSessions();
       ports.onSessionsRefreshed?.();

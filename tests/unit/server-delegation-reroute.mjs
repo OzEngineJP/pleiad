@@ -70,7 +70,8 @@ export default async function (t) {
   };
   // 子の会話のメタデータ（delegation.superseded など）。一覧は操作の一覧（sessions.list）で見る
   const sessionMeta = async id => (await c.cmd('invoke', { op: 'sessions.list', args: {} })).find(s => s.id === id);
-  const setTiers = async t1 => c.cmd('setDelegationRouting', { settings: { table: { trivial: ['t1', 't1', 't1'] }, tiers: { t1 } } });
+  // 上の段でも別の 2 モデルを順に試し、断られた後の振り分けを確かめる。
+  const setTiers = async t1 => c.cmd('setDelegationRouting', { settings: { table: { trivial: ['t1', 't1', 't1'] }, tiers: { t1, t2: ['antigravity:gemini-4-neon-high', 'antigravity:claude-opus-5-5-high'] } } });
   try {
     // 使用量が取れて agy の候補が使えるようになるまで待つ（判定は 3 レベル同じ段なので送らない。fallback: same_level）
     let state;

@@ -1,3 +1,4 @@
+import { hostAccessLost } from "./host-connection.mjs";
 import { createSidebarTree, placeSidebarChildren } from "./sidebar-window.mjs";
 import { isComposingKey, shortcutLabel, shortcutAria } from "./keyboard.mjs";
 import { openEmojiPicker, closeEmojiPicker } from "./emoji-picker.mjs";
@@ -271,7 +272,6 @@ function loadRecentSearches() {
  * @param {(session: object, root: object) => void} [o.onJoinGroup]  そのグループへ入れる（状態も根に揃える）
  * @param {(root: object, status: string) => void} [o.onMoveGroup]  グループごと別の状態へ移す
  * @param {(x: number, y: number) => void} [o.onListContext]  一覧の空白の右クリック
- * @param {() => string} [o.defaultHost] 新規チャットの既定のホスト
  * @param {(channelId: string) => void} [o.onOpenChannel]  置き場所の木の見出しの名前を押した（流れを開く）
  * @param {() => Element[]} [o.channelExtras]  置き場所の木に差し込む節（data-sec が routines は先頭、channels は一時チャットのすぐ下。web/channels/sidebar.mjs が描く）
  */
@@ -296,7 +296,7 @@ function sameInput(snap, v) {
 }
 
 export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, onGroupContext, onFamilyContext,
-                             onSetGrouped, onJoinGroup, onMoveGroup, onListContext, onSettings, onSearch, defaultHost, visible: isVisible = () => true,
+                             onSetGrouped, onJoinGroup, onMoveGroup, onListContext, onSettings, onSearch, visible: isVisible = () => true,
                              onOpenChannel, onNewBot, onNavigate, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch, mountSidebarFilter, searchHosts = null, onHostsChanged, onShown, onRemoteContext, onMoreExternal, onVisible }) {
   const $ = (id) => document.getElementById(id);
   const root = $("groups");
@@ -547,7 +547,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   // ---- ホスト（U-4-3）-----------------------------------------------------
   // 複数のホストの持ち物を 1 つの一覧に混ぜて出す。絞り込みの値は端末ごとに覚える。
-  // filter.host: undefined = 人がまだ選んでいない（組織の既定はすべて、個人は手元）・null = すべて・文字列 = そのホスト
+  // filter.host: undefined = 人がまだ選んでいない（既定はすべて）・null = すべて・文字列 = そのホスト
   const remoteStore = new Map();   // hostId -> 行（hostId 付き。この PC の一覧とは別の入れ物）
   let remoteGen = 0;
   const hostsNow = () => directory.hosts ?? [];
@@ -559,7 +559,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   function hostFilter() {
     const hosts = hostsNow();
     if (hosts.length < 2) return null;      // ホストが 1 つなら絞っても見た目が変わらない
-    const wanted = filter.host === undefined ? (statusWorkspace ? null : defaultHost ? defaultHost() : "local") : filter.host;
+    const wanted = filter.host ?? null;
     const cache = hostFilterCache;
     if (cache.gen === directoryGen && cache.wanted === wanted && cache.sessions === last.sessions && cache.remoteGen === remoteGen) return cache.value;
     const value = wanted == null ? null : hosts.some((h) => h.id === wanted) ? wanted : null;   // 消えたホストは「すべて」に戻す
@@ -623,6 +623,13 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     wait = { target: list, label: t("sidebar.search.searching"), count: key ? 3 : 8 };
     return list;
   }
+  const emptyRow = (message = t("sidebar.empty")) => el("div", "empty", message);
+  function noticeButton(label, action) {
+    const button = el("button", "btn", label);
+    button.type = "button";
+    button.onclick = action;
+    return button;
+  }
   let skeletal = false;
   /** 最後に一覧を組み直したときの入力の写し（同じ入力の呼び出しを飛ばす） */
   let painted = null;
@@ -635,8 +642,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     hostsSig = sig;
     onHostsChanged?.();
   }
+  // チャンネルと bot の行は、会話の一覧を待たずに描ける。
+  const hasDirectoryRows = () => face === 'channels' && (directory.channels.size || directory.bots.size);
   function render() {
-    if (skeletal) return;
+    if (skeletal && !hasDirectoryRows()) return;
+    skeletal = false;
     if (!isVisible() || frame?.active === false) { dirty = true; shownPending = true; return; }
     if (root.dataset.loading) { delete root.dataset.loading; root.removeAttribute("aria-busy"); }
     const q = $("q").value.trim();
@@ -646,6 +656,14 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const activeGroup = logicalByKey.get(activeKey)?.path?.at(-1)?.dataset.sideKey;
     wait = null;
     plan = createSidebarTree();
+    if (last.stoppedRetry) {
+      const retry = noticeButton(t("pending.retry"), last.stoppedRetry);
+      retry.classList.add("btn-quiet");
+      retry.dataset.key = "stopped-retry";
+      const error = keyed(emptyRow(t("app.noReply")), "stopped-error");
+      error.append(retry);
+      addTo(plan.tree, error);
+    }
     buildPlaces(plan.tree);
     if (last.threadsPending) addTo(plan.tree, sideSkeleton('thread-index-wait'));
     else if (last.externalLoading) addTo(plan.tree, sideSkeleton('external-wait'));
@@ -670,7 +688,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   /** チャットの面の状態ごとのフォルダー（1 段目）。ドラッグは従来と同じ。remoteRows はほかのホストの行（根として出す。ドラッグ・印の対象にしない） */
   function buildHomeStatuses(wanted, homeRows, remoteRows = []) {
-    const emptyRow = () => el("div", "empty", t("sidebar.empty"));
+    if (last.stoppedRetry && !last.draft && !homeRows.length && !remoteRows.length) return;
     if (last.freshCloud && !last.draft && !homeRows.length && !remoteRows.length && !filtering()) {
       addTo(wanted, emptyRow());
       return;
@@ -1082,7 +1100,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       },
     });
     if (!botGroup.closed) {
-      if (!bots.length) addTo(botGroup.children, el("div", "empty", t("channels:side.botsEmpty")));
+      const missed = directory.unreached.filter(h => hostPass(h.hostId));
+      if (missed.length || !bots.length) {
+        const message = missed.map(h => hostName(h.hostId) + " — " + hostStateWord(h.state)).join(" / ");
+        addTo(botGroup.children, el("div", "empty", message || t("channels:side.botsEmpty")));
+      }
       for (const [b, rows] of matches) addTo(botGroup.children, deferred(`bot:${dirKey(b.hostId, b.id)}`, 32,
         () => botSection(b, rows), { key: `b:${dirKey(b.hostId, b.id)}`, title: b.name, level: 2,
           selected: directory.selected?.id === b.id && (directory.selected?.hostId ?? 'local') == (b.hostId ?? 'local') }));
@@ -1393,10 +1415,15 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   function row(s, level, { disclosure, branch = false } = {}) {
     if (isRemoteRow(s)) return remoteRow(s, level);
     const key = `session:${level}:${s.id ?? ''}`;
+    const pendingRow = last.pendingRows.get(s.id);
+    const markState = rowMarkState(s, last);
+    // 分をまたいでも、行に出す相対時刻が同じなら DOM を再利用する。
+    const whenText = pendingRow?.visible || markState.sendAt || markState.missed
+      ? null : s.id == null ? fmt.justNow() : relTime(s.lastModified);
     const signature = JSON.stringify([s, level, branch,
       disclosure && [disclosure.open, disclosure.here, disclosure.list.map(s => s.id), disclosure.summary?.innerHTML], isCurrentRow(s), last.runningIds.has(s.id), last.waitingIds.has(s.id), last.chromeWaitIds.has(s.id), last.answerWaitIds.has(s.id),
       last.bgWaiting.get(s.id), last.unreadIds.has(s.id), last.interrupted.get(s.id), last.schedules.get(s.id),
-      last.pendingRows.get(s.id), last.backendLabels, document.documentElement.lang, Math.floor(Date.now() / 60000),
+      pendingRow, last.backendLabels, document.documentElement.lang, whenText,
       s.bot ? [directory.bots.get(s.bot.botId), s.bot.channelId ? directory.channels.get(s.bot.channelId) : null] : null]);
     const cached = renderedRows.get(key);
     if (cached?.signature === signature && cached.node.isConnected) {
@@ -1406,7 +1433,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const open = s.id == null ? Boolean(last.draft?.title) : isCurrentRow(s);
     const r = rowShell("row side-chat-row" + (open ? " sel" : "") + (disclosure ? " fam-root" : branch ? " fam-branch" : ""), key);
     nextRows.set(key, { signature, node: r });
-    const pendingRow = last.pendingRows.get(s.id);
     const interactive = s.id != null && pendingRow?.kind !== 'new';
     if (pendingRow) r.classList.add('pending-row', `pending-${pendingRow.kind ?? 'move'}`);
     // 開いている会話は白い面（.sel）と aria-selected・aria-current。指している項目（キーボード）とは別に示す
@@ -1436,10 +1462,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (menu) title.push(rowMenuPart(t("session.rowMore", { title: titleOf(s) || t("session.untitled") }), menu));
     const meta = [];
     // 行の印は共通の判定（web/sidebar-marks.mjs）。中断・送信予定の理由の字はこの行の今の見た目のまま残す
-    const markState = rowMarkState(s, last);
     const stopped = markState.stopped;
     const moving = Boolean(markState.running || markState.behind);
-    const sendAt = markState.sendAt;
     const missed = markState.missed;
     const activityMark = activityMarkNode(markState);
     if (activityMark) meta.push(activityMark);
@@ -1457,8 +1481,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (s.delegation?.remote) meta.push(el("span", "row-remote", t("session.remoteOrigin.badge", { device: s.delegation.remote.deviceName || "" })));
     if (markState.waiting) meta.push(markNode(markState, { waiting: 'text', waitingLabel: waitingLabel(s.id) }));
     if (pendingRow?.visible) meta.push(pendingLabel(pendingRow.text, pendingRow.queued));
-    const when = !pendingRow?.visible && !sendAt && !missed
-      ? el("span", "row-when", s.id == null ? fmt.justNow() : relTime(s.lastModified)) : null;
+    const when = whenText == null ? null : el("span", "row-when", whenText);
     if (when && !disclosure) meta.push(when);
     if (last.backendLabels && s.backend) meta.push(backendLogo(s.backend, agentTitle(s.backend)));
     const cwd = el("span", "row-cwd");
@@ -1623,6 +1646,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   // 絞り込みの候補は、一覧のデータが変わらない間（面の切り替えなど）は同じ。行ごとに数え直さない。
   let filterKindsCache = null;
+  function hostHint(h) {
+    const missed = directory.unreached.find(u => u.hostId === h.id);
+    return missed ? hostStateWord(missed.state) : h.askable ? undefined : hostStateWord(h.state);
+  }
   function filterKinds() {
     const cache = filterKindsCache;
     const hosts = hostsNow();
@@ -1648,7 +1675,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       ] }] : []),
       // ホストの絞り込みは 2 つ以上のホストがあるときだけ。1 つなら出さない（U-4-3）
       ...(hostsNow().length >= 2 ? [{ id: "host", label: t("sidebar.filter.host"), allLabel: t("sidebar.filter.allHosts"),
-        options: hostsNow().map((h) => ({ value: h.id, label: hostName(h.id), hint: h.id === "local" || h.askable ? undefined : hostStateWord(h.state) })) }] : []),
+        options: hostsNow().map((h) => ({ value: h.id, label: hostName(h.id), hint: hostHint(h) })) }] : []),
       { id: "speaker", label: t("sidebar.filter.speaker"), requiresQuery: true, allLabel: t("sidebar.filter.all"), options: [
         { value: "user", label: t("sidebar.filter.speakerUser") },
         { value: "assistant", label: t("sidebar.filter.speakerAssistant") },
@@ -2161,7 +2188,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
      * 見えていなくても置く（数本の行だけで軽い）。次の render が行に置き換える
      */
     skeleton() {
+      if (remoteStore.size || hasDirectoryRows()) { this.render([], last); return; }
       if (skeletal) return;
+      last.sessions = [];
       skeletal = true;
       setSearchResults?.([], "");
       root.dataset.loading = "1";
@@ -2230,6 +2259,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         threads: o.threads ?? [],
         // bot の DM の会話の行（索引に入らない。裏の作業の衛星だけを Bots の行へ渡す。web/sidebar-rows.mjs）
         dmRows: o.dmRows ?? [],
+        stoppedRetry: o.stoppedRetry ?? null,
         threadsPending: o.threadsPending ?? false,
         // Pleiad の外で作った古い会話が、まだ読み足せるか・今読んでいるか（一覧の終わりの骨組み）
         externalMore: o.externalMore ?? false,
@@ -2274,12 +2304,19 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     /** チャンネルと bot の一覧（bot の会話の行の印・検索のチャンネル名）。Channels の脇が読むたびに渡す */
     setDirectory({ choosePeer = directory.choosePeer, personFace = directory.personFace, channels = [], bots = [], statusHeadings = directory.statusHeadings ?? [], hosts = directory.hosts ?? [],
       unreached = directory.unreached ?? [], stateOf = directory.stateOf, botMenu = directory.botMenu, selected = directory.selected } = {}) {
+      // 個人の PC 版では、チャンネルの読み込み中も検索と同じ最新のホストで絞り込む。
+      if (globalThis.plyDesktop && !statusWorkspace && searchHosts) hosts = searchHosts.hosts();
       // 一時チャット（home: true）の保存の名前は home。脇・行の出どころでは画面の名前で書く。
       // ほかのホストの持ち物は id が重なりうるので鍵にホストを付ける（この PC は素の id。U-4-3）
       directory = { choosePeer, personFace, channels: new Map(channels.map((c) => [dirKey(c.hostId, c.id), c.home ? { ...c, name: t("channels:side.home") } : c])),
         bots: new Map(bots.map((b) => [dirKey(b.hostId, b.id), b])),
         hosts, statusHeadings, unreached, stateOf, botMenu, selected: selected ?? null };
       directoryGen += 1;
+      filterKindsCache = null;
+      for (const id of remoteStore.keys()) {
+        const row = hosts.find(h => h.id === id);
+        if (!row || hostAccessLost(row.state)) { remoteStore.delete(id); remoteGen++; }
+      }
       if (remote) remote.sig = null;   // 検索中ならチャンネルの当たりも取り直す
       render();
       noteHosts();
@@ -2300,7 +2337,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     /** 脇の面（'chats' = チャット、'channels' = bot。web/channels/side-tabs.mjs が切り替えのたびに渡す） */
     setFace(next, { repaint } = {}) {
       if (next === face) return;
-      offsets.set(face, { scrollTop: scrollTopNow, activeKey, height: viewport.height?.(), count: logicalItems.length });
+      offsets.set(face, { scrollTop: scrollTopNow, activeKey });
       face = next;
       if ($("newSession")) setShownOnChange($("newSession"), face !== "channels", { kind: "fast" });
       const saved = offsets.get(face);
@@ -2309,23 +2346,17 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       renderedRows.clear();
       // 面の切り替えで一覧を 1 回だけ描く。repaint があれば render の代わりに呼ぶ（続けて render すると 2 回描く）
       // repaint は、いま持っている一覧（last）でこの面を描いてよいなら false を返す（選んでいる行が変わっていないとき）
-      const drew = !repaint || repaint(skeletal ? undefined : last.currentId) === false;
-      if (drew) render();
-      // 面を離れている間に一覧が短くなっていると、ブラウザーは保存位置を下端に詰める。
-      // 詰めた後の値を写しにも入れる（virtualizer へ詰める前の値を渡さない）。
-      // 詰めた後の値を写しにも入れ、virtualizer にも先に知らせる（reveal が古い位置を元に動かないように）。
+      if (!repaint || repaint(skeletal ? undefined : last.currentId) === false) render();
       if (saved) {
-        // Clamp only when the list really shrank and this face's list was just rendered.
-        // The virtualizer total underestimates the browser content (group chrome is not a
-        // virtual item), so clamping an unchanged list pulls a real bottom position up.
-        const shrunk = drew && logicalItems.length < (saved.count ?? Infinity);
-        const top = shrunk ? Math.min(saved.scrollTop, viewport.maxScroll?.(saved.height) ?? saved.scrollTop) : saved.scrollTop;
-        root.scrollTop = top;
-        // ブラウザーが実際に詰めた位置を、写しと virtualizer に渡す（切り替えの最後に 1 回だけ読む。
-        // 位置が 0 のときは詰まらないので読まない）。短い一覧が古い位置を渡されたまま、
-        // 先頭の行を描かずに空きだけ残すのを防ぐ。
-        const actual = top > 0 ? root.scrollTop : top;
-        scrollTopNow = actual; viewport.syncScroll?.(actual);
+        root.scrollTop = saved.scrollTop;
+        scrollTopNow = saved.scrollTop ? root.scrollTop : 0;
+        // 下端に詰まったときだけ、末尾の行を実測してから同じ保存位置を戻す。
+        if (scrollTopNow < saved.scrollTop) {
+          viewport.syncScroll?.(scrollTopNow, true);
+          root.scrollTop = saved.scrollTop;
+          scrollTopNow = root.scrollTop;
+        }
+        viewport.syncScroll?.(scrollTopNow);
       }
       // 戻ってきたら選択行を見える所へ（位置の復元で、render の中の reveal は打ち消される）
       let revealed;
@@ -2350,12 +2381,14 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
      */
     setRemoteRows(hostId, rows) {
       if (!hostId || hostId === "local") return;
+      const source = hostsNow().find(h => h.id === hostId);
+      if (rows && (!source || hostAccessLost(source.state))) return;
       const next = (rows ?? []).filter((s) => s && s.id != null && !s.bot).map((s) => ({ ...s, hostId }));
       const prev = remoteStore.get(hostId) ?? [];
       if (prev.length === next.length && JSON.stringify(prev) === JSON.stringify(next)) return;
       if (next.length) remoteStore.set(hostId, next); else remoteStore.delete(hostId);
       remoteGen++;
-      if (skeletal) return;
+      if (skeletal && next.length) skeletal = false;
       if ($("q")?.value.trim()) { dirty = true; return; }   // 検索中は結果の一覧を描き直さない（終わったときに描く）
       render();
     },
@@ -2363,7 +2396,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     listView() {
       return {
         face,
-        visible: !skeletal && isVisible() && frame?.active !== false,
+        visible: isVisible() && frame?.active !== false,
         searching: Boolean($("q")?.value.trim()),
         hosts: hostsNow(),
         hostPass,
@@ -2422,10 +2455,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if (!text) { hideEl(box); return; }
       box.append(el("span", "side-undo-text", text));
       if (fn) {
-        const b = el("button", "btn", retry ? t('pending.retry') : t("sidebar.undo"));
-        b.type = "button";
-        b.onclick = () => { hide(); fn(); };
-        box.append(b);
+        box.append(noticeButton(retry ? t('pending.retry') : t("sidebar.undo"), () => { hide(); fn(); }));
       }
       box.classList.toggle('failed', retry);
       // 待たずに消したい人のための×。取り消しはせず、この一行を閉じるだけ

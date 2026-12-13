@@ -26,9 +26,9 @@ async function request(host, op, args = { version }) {
 
 function append(rows, row) {
   const prev = rows.get(row.id);
-  if (prev === null || prev?.phase === 'final' || (prev && row.rev <= prev.rev)) return;
+  if (prev === null || (prev?.phase === 'final' && !(prev.task && row.task)) || (prev && row.rev <= prev.rev)) return;
   // 取り消した発話は id だけ残し、遅れた途中行や再取得で復活させない。
-  rows.set(row.id, row.phase === 'final' && row.text === '' ? null : row);
+  rows.set(row.id, row.phase === 'final' && row.text === '' && !row.task ? null : row);
 }
 
 function playAudio(stream) {
@@ -393,7 +393,7 @@ export function createCallController(host, deps = {}) {
     }
     if (s.engine?.state !== 'live') fail('CALL_NOT_JOINED');
     const h = s.host;
-    if (s.ref.guestRef && (['retry', 'cancel', 'invite', 'botAdd', 'botRemove', 'chatSend', 'openChat'].includes(action)
+    if (s.ref.guestRef && (['retry', 'cancel', 'invite', 'botAdd', 'botRemove', 'chatSend', 'openChat', 'openTask'].includes(action)
       || (action === 'tab' && value === 'chat'))) fail('CALL_NOT_MEMBER');
     const args = { ...s.ref, requestId };
     switch (action) {
@@ -414,6 +414,9 @@ export function createCallController(host, deps = {}) {
       case 'openChat':
         if (!deps[action]) fail('CALL_NEEDS_CONNECTION');
         return deps[action](h.hostId, s.live.chat, value, requestId);
+      case 'openTask':
+        if (!deps.openChat) fail('CALL_NEEDS_CONNECTION');
+        return deps.openChat(h.hostId, value, null, requestId);
       case 'replySettings':
         deps.onClose?.(h.hostId, s.ref.callId);
         return deps.openReplySettings?.();
@@ -426,6 +429,7 @@ export function createCallController(host, deps = {}) {
         break;
       default: {
         const key = { mic: 'audio', camera: 'camera', share: 'screen' }[action];
+        if (action === 'share') deps.cancelShare?.();
         if (s.engine.snapshot().media[key] === value) return;
         if (action === 'mic') await s.engine.setAudio(value);
         if (action === 'camera') {

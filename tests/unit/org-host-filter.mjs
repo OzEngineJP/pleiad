@@ -5,6 +5,8 @@
 //   - newDraft（web/channels/bot-model.mjs）: bot の下書きに絞り込みの初期値を入れる
 import { creationDefaults } from '../../web/new-item-defaults.mjs';
 import { readdirSync, readFileSync } from 'node:fs';
+import { mock } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { workspaceHosts, channelHosts, pickerHosts, defaultMainHost, workspaceHostsFromPlus } from '../../web/workspace-hosts.mjs';
@@ -106,6 +108,11 @@ export default async function (t) {
   }
   // ---- defaultMainHost
   {
+    const hosts = [{ id: 'shared', kind: 'cloud', mine: false }, { id: 'own', kind: 'cloud', status: 'stopped' }];
+    t.ok('他人の共有クラウドが先頭でも、自分の停止中のクラウドを選ぶ',
+      defaultMainHost(hosts, { localId: 'local', workspace: { hosts } }) === 'own');
+  }
+  {
     const list = pickerHosts({ local: { id: 'local' }, workspace: ORG });
     t.ok('組織の既定は、使える組織のホストの先頭', defaultMainHost(list, { localId: 'local', workspace: ORG }) === 'pc-org');
     t.ok('前に選んだホストが使えればそれ', defaultMainHost(pickerHosts({ local: { id: 'local' }, workspace: { ...ORG, hosts: [...ORG.hosts, { id: 'pc-2', kind: 'pc', status: 'online' }] } }), { localId: 'local', workspace: ORG, preferred: 'pc-2' }) === 'pc-2');
@@ -160,12 +167,57 @@ export default async function (t) {
       let desktop = true;
       const gate = createWorkspaceHostGate({ request: () => new Promise(() => {}), enabled: () => desktop, onChange: () => {}, target: null });
       t.ok('選択が読めるまでは、組織かもしれないので作成を遅らせる', gate.active === true);
+      const { createMainControls } = await import('../../web/composer/main-controls.mjs');
+      const startup = (request) => createMainControls({
+        transport: { request }, runtime: {}, sessions: [], hostConnections: { hostConnection: () => null },
+      }).deferDraftSettled();
+      const cloud = Promise.withResolvers();
+      const delayed = startup(() => cloud.promise);
       status = 'ready';
       for (const fn of [...listeners]) fn();
+      await new Promise(resolve => setTimeout(resolve, 10));
+      cloud.resolve({ workspaceId: null, hosts: [{ id: 'cloud', kind: 'cloud' }] });
+      t.ok('起動時に個人の一覧が遅れて届いてもクラウドがあれば手元に下書きを作らない', await delayed);
+      const noReply = () => new Promise(() => {});
+      mock.timers.enable({ apis: ['setTimeout'] });
+      try {
+        status = 'loading';
+        for (const fn of [...listeners]) fn();
+        let result;
+        void startup(noReply).then(value => { result = value; });
+        mock.timers.tick(500);
+        status = 'ready';
+        for (const fn of [...listeners]) fn();
+        await setImmediate();
+        mock.timers.tick(999);
+        await setImmediate();
+        t.ok('個人の一覧を待つ間は合計 1499 ms ではまだ決めない', result === undefined);
+        mock.timers.tick(1);
+        await setImmediate();
+        t.ok('個人の一覧が届かなければ合計 1500 ms で手元に下書きを作る', result === false);
+      } finally {
+        mock.timers.reset();
+      }
       t.ok('個人のワークスペースでは作成を遅らせない', gate.active === false);
+      const localOnly = createWorkspaceHostGate({ enabled: () => true, includePersonal: true,
+        request: async () => { throw new Error('offline'); }, onChange: () => {}, target: null });
+      const loading = localOnly.load();
+      t.ok('個人のホスト一覧が届く前も手元に下書きを作れる', !localOnly.active);
+      await loading;
+      t.ok('個人のホスト一覧を読めなくても手元に下書きを作れる', !localOnly.active);
+      const catalog = createWorkspaceHostGate({ request: async () => ({ workspaceId: null, hosts: [{ id: 'personal-cloud' }] }),
+        enabled: () => true, includePersonal: true, onChange: () => {}, target: null });
+      await catalog.load();
+      t.ok('個人のクラウドも一覧に出す', catalog.personalHosts?.[0]?.id === 'personal-cloud' && catalog.active);
+      const refreshing = catalog.load();
+      t.ok('個人の一覧の再取得中もクラウドを絞り込める', catalog.personalHosts?.[0]?.id === 'personal-cloud');
+      await refreshing;
       selected = 'org-1';
       for (const fn of [...listeners]) fn();
+      t.ok('組織に切り替えた直後から個人の一覧を使わない', catalog.personalHosts === null);
       t.ok('組織では、ホストの答えが届く前から作成を遅らせる', gate.active === true && gate.value === null);
+      const immediate = await Promise.race([startup(noReply), setImmediate()]);
+      t.ok('組織では一覧が返らなくても次のイベントループを待たずに作成の保留を返す', immediate === true);
       for (const kind of ['chat', 'bot', 'channel']) {
         t.ok(kind + ' は絞り込みより組織のクラウドが優先', creationDefaults({ host: 'pc-added' }, { defaultHost: 'cloud-1' }, kind).hostId === 'cloud-1');
       }

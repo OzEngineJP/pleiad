@@ -43,7 +43,7 @@ function shape(body, state, reason) {
     retryAt: typeof body?.retryAt === 'string' ? body.retryAt : null,
   };
   if (state === 'running' && !reason && HOST_ID.test(body?.relayHostId ?? '')
-    && HOST_KEY.test(body?.relayHostKey ?? '') && /^https?:\/\//.test(body?.relayUrl ?? '')) {
+    && HOST_KEY.test(body?.relayHostKey ?? '') && /^(?:https?|wss?):\/\//.test(body?.relayUrl ?? '')) {
     out.relayHostId = body.relayHostId;
     out.relayHostKey = body.relayHostKey;
     out.relayUrl = body.relayUrl;
@@ -74,6 +74,7 @@ export function cloudDelay(retryAt, now = Date.now()) {
 /**
  * 開くループの次の一手。wakes は、この開きで既に起こした回数。
  * 止まっていて理由が無ければ 2 回まで起こす。unknown は起こさない。
+ * 止まっていて retryAt が先なら、その時刻まで起こしを送り直さず待つ（Plus が「この時刻まで待って」と返したとき）。
  */
 export function nextCloudAction(cloud, { wakes = 0, now = Date.now() } = {}) {
   if (!cloud?.visible) return { action: 'hide' };
@@ -81,7 +82,10 @@ export function nextCloudAction(cloud, { wakes = 0, now = Date.now() } = {}) {
     return { action: 'open', hostId: cloud.relayHostId, hostPublicKey: cloud.relayHostKey, relayUrl: cloud.relayUrl };
   }
   if (cloud.state === 'starting' || cloud.state === 'stopping') return { action: 'wait', waitMs: cloudDelay(cloud.retryAt, now) };
-  if (cloud.state === 'stopped' && !cloud.reason && wakes < 2) return { action: 'wake' };
+  if (cloud.state === 'stopped' && !cloud.reason && wakes < 2) {
+    if (Date.parse(cloud.retryAt ?? '') > now) return { action: 'wait', waitMs: cloudDelay(cloud.retryAt, now) };
+    return { action: 'wake' };
+  }
   if (cloud.state === 'stopped' && !cloud.reason) return { action: 'fail', reason: 'stopped' };
   return { action: 'fail', reason: cloud.reason || 'unavailable' };
 }

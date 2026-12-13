@@ -68,7 +68,8 @@ export function createSidebarActions(request, hostTargets = () => []) {
     setGrouped: args => request('setGrouped', args),
     search: args => request('invoke', { op: 'sessions.search', args }),
     setIcon: (status, icon) => fanout('setStatusIcon', { status, icon }, () => statusRequest('setStatusIcon', { status, icon })),
-    deleteSession: (sessionId, command) => request(command, { sessionId }),
+    // 削除メニューを持つのは手元の一覧の行だけ。開いている会話の古い宛先を使わない。
+    deleteSession: (sessionId, command) => request(command, { sessionId, hostId: 'local' }),
     lineage: sessionId => request('lineage', { sessionId }),
     compact: sessionId => request('compactConversation', { sessionId }),
     setAutoCompaction: (sessionId, off) => request('setConversationAutoCompaction', { sessionId, off }),

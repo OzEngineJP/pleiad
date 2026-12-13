@@ -36,16 +36,17 @@ test('BotFace draws the same DOM as botIcon for every size', () => {
 
 function mention(text: string, candidates: object[]) {
   const host = place();
+  const box = place();
+  box.className = 'cbox';
   const input = document.createElement('textarea');
-  document.body.append(input);
-  hosts.push(input);
+  box.append(input);
   const { list, attach } = mountMentionList(createRoot(host), { id: 'thMentions', label: 'label' });
   const onChange = vi.fn();
   const api = attach({ input, candidates: () => candidates as never, idPrefix: 'th-mention', onChange });
   input.value = text;
   input.setSelectionRange(text.length, text.length);
   input.dispatchEvent(new Event('input'));
-  return { list, input, api, onChange };
+  return { list, box, input, api, onChange };
 }
 const key = (name: string) => new KeyboardEvent('keydown', { key: name, cancelable: true });
 const people = [
@@ -75,6 +76,24 @@ test('the @ list keeps the original DOM: head, options, bot colour bar, avatar, 
   expect((items[2] as HTMLElement).dataset.bot).toBeUndefined();
   expect(items[1].querySelector('.hint')!.textContent).toBe('hint');
   expect(items[1].querySelector('.lbl')!.textContent).toBe('Mira');
+});
+
+test('the @ list follows the expanding composer before the resize callback returns', () => {
+  const callbacks = new Map<Element, () => void>();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly callback: () => void) {}
+    observe(target: Element) { callbacks.set(target, this.callback); }
+    disconnect() { callbacks.clear(); }
+  });
+  try {
+    const { list, box, api } = mention('@', people);
+    expect(callbacks.has(box)).toBe(true);
+    box.getBoundingClientRect = () => new DOMRect(7.4375, 653.5, 345, 80);
+    callbacks.get(box)?.();
+    expect(list.style.left).toBe('7.4375px');
+    expect(list.style.bottom).toBe(`${window.innerHeight - 653.5 + 6}px`);
+    api.close();
+  } finally { vi.unstubAllGlobals(); }
 });
 
 test('arrows wrap, Enter inserts @name and closes, Escape closes, other keys pass', () => {

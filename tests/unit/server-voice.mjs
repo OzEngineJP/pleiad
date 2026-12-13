@@ -16,7 +16,7 @@ import path from 'node:path';
 import WebSocket from 'ws';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
-import { startFakeOpenRouter, toneFrame } from '../lib/fake-openrouter.mjs';
+import { fakeCallRoute, startFakeOpenRouter, toneFrame } from '../lib/fake-openrouter.mjs';
 import { startPleiadAgentFixture } from '../lib/pleiad-agent-fixture.mjs';
 import { BINARY_AUDIO } from '../../core/voice/session.mjs';
 import { voiceAllowed } from '../../core/voice/access.mjs';
@@ -72,11 +72,10 @@ async function cloudCalls(t, dataDir, creditTest = false) {
     }, getPrefs: async () => ({}),
     uiLang: () => 'ja', t: key => key, resolveThread: async () => null,
     clients: { generate, stt: { transcribe: async () => ({ text: 'hello' }), begin: ({ onStatus }) => onStatus({ status: 'ready' }) } } });
-  const turns = createCallBots({ t: i18n.getFixedT('ja'), rooms, transcript, channels, bots, voice: host.callVoice, host: {
-    botEnablement: { allowed: () => true },
-    getBackend: () => ({ capabilities: { internalCall: true }, internalTurn() {} }),
-    internalCall: async () => ({ text: 'こんにちは。' }),
-  } });
+  const turns = createCallBots({ t: i18n.getFixedT('ja'), rooms, transcript, channels, bots, voice: host.callVoice,
+    replyRoute: () => fakeCallRoute(() => 'こんにちは。'),
+    host: { botEnablement: { allowed: () => true } },
+  });
   const screens = createVoiceScreens();
   const runtime = { uid: 'u', tenantId: 'org', generation: 1 };
   const scope = { deviceKind: 'browser', workspaceKind: 'organization', hostKind: 'cloud',
@@ -119,10 +118,10 @@ async function cloudCalls(t, dataDir, creditTest = false) {
       await call.closed;
 
       const { callId } = await rooms.run('call.join', actor, { ...fixtures.requests['call.join'], room, channelId: 'dm' });
-      await turns.start(actor, { version: 4, room, channelId: 'dm', callId });
+      await turns.start(actor, { version: 5, room, channelId: 'dm', callId });
       const dm = async (targetRoom = room, peer = actor.connId) => {
         const c = await voiceSocket({ port: server.address().port, token: 'fixture', query: '&mode=call' });
-        c.send({ t: 'hello', target: { version: 4, kind: 'call', room: targetRoom, callId, peer } });
+        c.send({ t: 'hello', target: { version: 5, kind: 'call', room: targetRoom, callId, peer } });
         await waitFor(() => c.json.length);
         return c;
       };
@@ -167,7 +166,7 @@ async function cloudCalls(t, dataDir, creditTest = false) {
       speak();
       await waitFor(() => member.json.some(m => m.code === 'cloud-voice-credit'));
       const edit = action => turns.run('call.bot.' + action, actor, {
-        version: 4, room, channelId: 'dm', callId, requestId: action, botId: bot.id,
+        version: 5, room, channelId: 'dm', callId, requestId: action, botId: bot.id,
       });
       await edit('remove');
       await edit('add');
@@ -260,14 +259,14 @@ export default async function (t) {
     // ---- ホストが対応していることと、キー
     t.ok('ready: この PC の画面には voice: 1（通話に対応）を伝える', c.ready.voice === 1);
     const s0 = await c.cmd('invoke', { op: 'voice.status' });
-    t.ok('voice.status: キー・料金の欄なし・今日の使用は 0・設定は既定（キーそのものの欄は無い）', Object.keys(s0).sort().join() === 'active,settings,today,tts' && !s0.tts.supported && s0.tts.activeModel === s0.settings.ttsModel && s0.today.callSeconds === 0 && s0.settings.ttsVoice === 'M2' && s0.active === 0 && !JSON.stringify(s0).includes('key"'));
+    t.ok('voice.status: キー・料金の欄なし・今日の使用は 0・設定は既定（キーそのものの欄は無い）', Object.keys(s0).sort().join() === 'active,settings,stt,today,tts' && !s0.tts.supported && !s0.stt.supported && s0.stt.activeModel === s0.settings.sttModel && s0.tts.activeModel === s0.settings.ttsModel && s0.today.callSeconds === 0 && s0.settings.ttsVoice === 'M2' && s0.active === 0 && !JSON.stringify(s0).includes('key"'));
 
 
     // ---- 設定（settings.set の voice）
     const denied = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ttsModel: 'local/qwen3-tts-1.7b-q8_0' } } }).catch(e => e);
     t.ok('非対応ホストでは Qwen の新規選択を拒否する', denied.code === 'INVALID');
     const set1 = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ttsVoice: 'F1' } } });
-    t.ok('settings.set voice: 渡した欄だけ重ねて保存する（人は承認なし）', set1.changed === true && set1.value.ttsVoice === 'F1' && !('sttModel' in set1.value) && !('maxCallMinutes' in set1.value));
+    t.ok('settings.set voice: 渡した欄だけ重ねて保存する（人は承認なし）', set1.changed === true && set1.value.ttsVoice === 'F1' && set1.value.sttModel === 'cohere/transcribe-2-nano' && !('sttFallbackModel' in set1.value) && !('maxCallMinutes' in set1.value));
     const invalid = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { maxCallMinutes: 0 } } }).catch((e) => e);
     t.ok('settings.set voice: 範囲外・形の違う値・知らない欄は INVALID', invalid.code === 'INVALID' && (await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { surprise: 1 } } }).catch((e) => e)).code === 'INVALID');
     t.ok('settings.set voice: key を含めようとしても受けない（キーは human-only の別の口）', (await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { apiKey: KEY } } }).catch((e) => e)).code === 'INVALID');

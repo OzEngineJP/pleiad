@@ -118,9 +118,13 @@ try {
   await page.locator('.ch-next-primary:visible').waitFor();
   await input.press('Escape');
   await until(async () => (await read(where)).suggestions.length === 1, 'Escape discards only the selected candidate');
+  // During consume the entire strip is hidden. Shift+Tab must land on the remaining choices button.
+  const remaining = page.locator('.ch-next-more:visible');
+  await remaining.waitFor();
   assert.equal(await input.evaluate((node) => node.value), '');
   assert.equal(await page.locator('.composer-ghost.on:visible').count(), 0);
   await input.press('Shift+Tab');
+  assert.equal(await remaining.evaluate(node => node === document.activeElement), true);
   assert.equal(await page.locator('.ch-next-primary:visible').count(), 0);
   await page.evaluate(() => document.activeElement.blur());
   const last = page.locator('.ch-next-primary:visible');

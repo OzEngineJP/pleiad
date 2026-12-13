@@ -500,6 +500,9 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
   const defaultBackendId = (prefs) => prefs.backend || host.listBackends()[0]?.id || '';
   const backendOfBot = (prefs, botId = null) => (prefs.learnBots ? (botId ? prefs.learnBots.get(botId)?.backend : '') || '' : prefs.memoryLearnBackend || '');
   const backendIdOf = (prefs, botId = null) => backendOfBot(prefs, botId) || defaultBackendId(prefs);
+  // 自動切り替えは bot ごとに候補が違う。払い先の断り・旧カーソルの鍵は変えず、整理する組だけ分ける。
+  const switches = (prefs, botId) => host.botSlots && prefs.learnBots && !backendOfBot(prefs, botId);
+  const groupIdOf = (prefs, botId, key) => switches(prefs, botId) ? key + '\0auto\0' + botId : key;
 
   async function botBilling(botId, learnBots = null, cache = new Map()) {
     if (!cache.has(botId)) {
@@ -571,17 +574,72 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       const backend = backendOfBot(prefs, botId);
       const backendId = backend || defaultBackendId(prefs);
       const key = refusalKey(payerKey, backendId);
+      const id = groupIdOf(prefs, botId, key);
       botPayer.set(botId, payerKey);
-      botGroup.set(botId, key);
+      botGroup.set(botId, id);
       if (!payers.has(payerKey)) payers.set(payerKey, { key: payerKey, billing });
-      if (!groups.has(key)) groups.set(key, { key, payerKey, billing, backend, backendId, botIds: [] });
-      groups.get(key).botIds.push(botId);
+      if (!groups.has(id)) groups.set(id, { id, key, payerKey, billing, backend, backendId, botIds: [] });
+      groups.get(id).botIds.push(botId);
       payerBackends.add(key);
     }
     return { payers, groups, payerBackends, botPayer, botGroup };
   }
 
-  async function collect(scope = null, { cursor = state.cursor, groupKey = null, groupBots = null, botGroup = null, botCursors = null, sessionsList = null, channelList = null } = {}) {
+  function postOffsets(channelId, size, botIds, botCursors, cursor) {
+    const offset = raw => raw > size ? 0 : raw ?? 0;
+    const offsets = new Map(botIds.map(id => [id, offset(botCursors[id]?.postOffsets?.[channelId])]));
+    const from = offsets.size ? Math.min(...offsets.values()) : offset(cursor.postOffsets?.[channelId]);
+    return { offsets, from };
+  }
+
+  // 同じ払い先・接続先の追記は一番手前の未読位置から一度だけ読み、宛先の組ごとに分ける。
+  // 読み進める位置はここでは確定しない。束の上限・呼び出しの成否は bot ごとに異なる。
+  async function readPostLog(channel, botIds, botCursors, cursor, botGroup) {
+    const file = path.join(channels.dir, `${channel.id}.jsonl`);
+    let stat;
+    try { stat = await fs.stat(file); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+    const { offsets, from } = postOffsets(channel.id, stat.size, botIds, botCursors, cursor);
+    const log = { size: stat.size, end: from, rows: new Map(), last: null };
+    if (from === stat.size) return log;
+    const handle = await fs.open(file, 'r');
+    let text;
+    try {
+      const bytes = Buffer.alloc(Math.max(0, stat.size - from));
+      let read = 0;
+      while (read < bytes.length) {
+        const chunk = await handle.read(bytes, read, bytes.length - read, from + read);
+        if (!chunk.bytesRead) break;
+        read += chunk.bytesRead;
+      }
+      text = bytes.subarray(0, read).toString('utf8');
+    }
+    finally { await handle.close(); }
+    for (const line of text.split('\n').slice(0, -1)) {
+      let op;
+      try { op = JSON.parse(line); } catch { break; }
+      log.end += Buffer.byteLength(line) + 1;
+      if (op.op !== 'post') continue;
+      const post = op.post;
+      const row = { post, lineEnd: log.end };
+      log.last = row;
+      if (post?.author?.kind !== 'human' || post.taint || post.deletedAt || !post.text?.trim()) continue;
+      const targets = new Set();
+      if (!botGroup) targets.add(null);
+      else {
+        const ids = post?.mentions ?? [];
+        for (const id of channel.kind === 'dm' ? [channel.botId, ...ids] : ids) {
+          if (offsets.has(id) && offsets.get(id) < row.lineEnd) targets.add(botGroup.get(id));
+        }
+      }
+      for (const key of targets) {
+        if (!log.rows.has(key)) log.rows.set(key, []);
+        log.rows.get(key).push(row);
+      }
+    }
+    return log;
+  }
+
+  async function collect(scope = null, { cursor = state.cursor, groupKey = null, groupBots = null, botGroup = null, botCursors = null, sessionsList = null, channelList = null, postLogs = null } = {}) {
     const items = [];
     let chars = 0;
     const full = () => items.length >= BATCH_ITEMS || chars >= BATCH_CHARS;
@@ -649,58 +707,19 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       for (const channel of channelIndex) {
         if (channel.kind === 'direct') continue;
         if (channelScope && !channelScope.has(channel.id)) continue;
-        const file = path.join(channels.dir, `${channel.id}.jsonl`);
-        let stat;
-        try { stat = await fs.stat(file); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
-        let from;
-        let botOffsets = null;
-        if (groupKey !== null) {
-          if (!groupBots?.length) continue;
-          botOffsets = new Map();
-          for (const id of groupBots) {
-            const raw = botCursors?.[id]?.postOffsets?.[channel.id] ?? 0;
-            botOffsets.set(id, raw > stat.size ? 0 : raw);
-          }
-          from = Math.min(...botOffsets.values());
-        } else {
-          const storedOffset = next.postOffsets?.[channel.id] ?? 0;
-          from = storedOffset > stat.size ? 0 : storedOffset;
+        const cache = postLogs?.channels;
+        let log = cache?.get(channel.id);
+        if (!cache?.has(channel.id)) {
+          log = await readPostLog(channel, postLogs?.botIds ?? groupBots ?? [], botCursors, next, botGroup);
+          cache?.set(channel.id, log);
         }
-        if (from === stat.size) continue;
-        // 追記ログのバイト位置を補助カーソルに持つ。posts の正本カーソルは最後に見た postId。
-        const handle = await fs.open(file, 'r');
-        let text;
-        try {
-          const bytes = Buffer.alloc(Math.max(0, stat.size - from));
-          let read = 0;
-          while (read < bytes.length) {
-            const chunk = await handle.read(bytes, read, bytes.length - read, from + read);
-            if (!chunk.bytesRead) break;
-            read += chunk.bytesRead;
-          }
-          text = bytes.subarray(0, read).toString('utf8');
-        }
-        finally { await handle.close(); }
-        let consumed = 0;
-        for (const line of text.split('\n').slice(0, -1)) {
-          if (full()) break;
-          let op;
-          try { op = JSON.parse(line); } catch { break; }
-          consumed += Buffer.byteLength(line) + 1;
-          const lineEnd = from + consumed;
-          if (op.op !== 'post') continue;
-          if (groupKey !== null) {
-            for (const id of groupBots) {
-              if (botOffsets.get(id) < lineEnd) {
-                botPatch[id] ??= emptyBotCursor();
-                botPatch[id].posts[channel.id] = op.post?.id;
-              }
-            }
-          } else {
-            next.posts[channel.id] = op.post?.id;
-          }
-          const p = op.post;
-          if (p?.author?.kind !== 'human' || p.taint || p.deletedAt || !p.text?.trim()) continue;
+        if (!log) continue;
+        const { offsets: botOffsets, from } = postOffsets(channel.id, log.size, groupBots ?? [], botCursors, next);
+        if (from === log.size) continue;
+        let reached = log.end, last = log.last;
+        for (const row of log.rows.get(groupKey) ?? []) {
+          const { post: p, lineEnd } = row;
+          if (lineEnd <= from) continue;
           if (timeOf(p.at) && timeOf(p.at) < since) continue;   // 読む範囲より古い投稿
           const rawDirect = channel.kind === 'dm' ? channel.botId : null;
           const rawMentions = p.mentions ?? [];
@@ -725,10 +744,15 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
           take({ kind: 'post', channelId: channel.id, postId: p.id, threadId: p.threadId,
             ...(direct ? { botId: direct } : groupKey === null ? { botId: null } : {}), botIds: mentions, text: p.text, at: p.at ?? 0,
             ...(aiContext ? { aiContext } : {}) });
+          if (full()) { reached = lineEnd; last = row; break; }
         }
-        const reached = from + consumed;
+        // 宛先のない投稿でも最後に読んだ投稿 ID は進める。束が満杯ならその投稿まで。
         if (groupKey !== null) {
           for (const id of groupBots) {
+            if (botOffsets.get(id) < last?.lineEnd) {
+              botPatch[id] ??= emptyBotCursor();
+              botPatch[id].posts[channel.id] = last.post?.id;
+            }
             const nextOffset = Math.max(botOffsets.get(id), reached);
             const prevRaw = botCursors?.[id]?.postOffsets?.[channel.id];
             if (nextOffset !== prevRaw) {
@@ -737,6 +761,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
             }
           }
         } else {
+          if (last) next.posts[channel.id] = last.post?.id;
           next.postOffsets ??= {};
           next.postOffsets[channel.id] = reached;
         }
@@ -1080,6 +1105,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const human = posts.filter((p) => p.author?.kind === 'human' && !p.taint && !p.deletedAt && p.text?.trim());
     if (!human.length) return null;
     const billing = await botBilling(botId, prefs.learnBots ?? null);
+    const groupId = prefs.learnBots && !switches(prefs, botId) ? refusalKey(billingKey(billing), backendIdOf(prefs, botId)) : null;
+    if (groupId && state.status.groupLimits?.[groupId]?.retryAt > now()) return null;
     const items = human.map((p) => ({ kind: 'post', channelId, threadId, postId: p.id, text: p.text, at: p.at ?? 0 }));
     const existing = (await memory.list()).filter((e) => e.layer === botId && e.tier !== 'archive');
     const transcript = posts.filter((p) => !p.taint && !p.deletedAt && p.state !== 'working' && p.text?.trim()
@@ -1101,7 +1128,15 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       if (e?.stopped) return null;
       // 払い先が理由のときは、この bot の要約だけを飛ばす（learner と共有の halted は立てない）
       if (isBillingStop(e)) return null;
-      if (genOf(await readPrefs()) === gen) await recordFailure(e, gen);   // 夜の整理と同じ停止状態へ（許可リスト以外は即 halted）
+      // 使用量の上限はその bot の組だけの待ちにする（1 つの組の上限で、夜の整理・ほかの組の要約を止めない）
+      if (genOf(await readPrefs()) === gen) {
+        if (prefs.learnBots && e?.message === LIMITED) {
+          if (groupId) {
+            noteGroupLimit(groupId, e, prefs.memoryLearnAt);
+            await save();
+          }
+        } else await recordFailure(e, gen);
+      }
       throw e;
     }
     return {
@@ -1138,6 +1173,11 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const retryAt = count < MAX_FAILURES ? Math.max(at + retryDelay(count), reset ?? 0)
       : reset ?? nextFireAt({ kind: 'daily', at: cleanTime(time) }, at);
     return { at, message: LIMITED, count, retryAt, limited: true };
+  }
+
+  function noteGroupLimit(id, error, time) {
+    const waits = state.status.groupLimits ??= {};
+    waits[id] = limitFailure(error, waits[id], time);
   }
 
   /** 失敗の記録（learner・エピソード共通の停止状態）。許可リストの一時エラーだけ有限再試行、それ以外は 1 回で halted。
@@ -1243,7 +1283,10 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
           const waits = state.status.groupLimits ??= {};
           for (const key of Object.keys(waits)) if (!resolved.groups.has(key)) delete waits[key];
           const active = [...resolved.groups.values()].map(g => ({
-            ...g, done: (retryOnly && !waits[g.key]) || waits[g.key]?.retryAt > startedAt, hadItems: false,
+            ...g, hadItems: false,
+            // 全組が待っていた場合、待ちの無い組は設定変更で増えた組。自動切り替えの可否は候補の選択時に判定する。
+            done: (retryOnly && !state.status.allLimited && !waits[g.id])
+              || ((retryOnly || g.id === g.key) && waits[g.id]?.retryAt > startedAt),
           }));
           // 新しく見えた bot のチャンネル位置だけ、旧形式（PR #488 の組ごと → 同じ払い先の組の遅い方 → 払い先だけ → 共有カーソル）から引き継ぐ
           const seedChannelCursor = (payerKey, groupKey) => {
@@ -1285,21 +1328,29 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
           if (missingBots.length) {
             const nextBotCursors = { ...state.botCursors };
             for (const botId of missingBots) {
-              nextBotCursors[botId] = seedChannelCursor(resolved.botPayer.get(botId), resolved.botGroup.get(botId));
+              nextBotCursors[botId] = seedChannelCursor(resolved.botPayer.get(botId), resolved.groups.get(resolved.botGroup.get(botId)).key);
             }
             state = { ...state, botCursors: nextBotCursors };
+          }
+          const logsByKey = new Map();
+          for (const group of active) {
+            if (group.done) continue;
+            if (!logsByKey.has(group.key)) logsByKey.set(group.key, { botIds: [], channels: new Map() });
+            logsByKey.get(group.key).botIds.push(...group.botIds);
           }
           let firstBillingError = null;
           while (!stopped && calls < MAX_CALLS && active.some((g) => !g.done)) {
             for (const group of active) {
               if (group.done || stopped || calls >= MAX_CALLS) continue;
-              const previousLimit = waits[group.key];
-              delete waits[group.key];
+              const previousLimit = waits[group.id];
+              if (group.id === group.key && previousLimit?.retryAt > now()) { group.done = true; continue; }
+              delete waits[group.id];
               const sessionsList = await getSessions();
               const channelList = await getChannels();
               const batch = await collect(scope, {
                 cursor: state.cursor,
-                groupKey: group.key,
+                groupKey: group.id,
+                postLogs: logsByKey.get(group.key),
                 groupBots: group.botIds,
                 botGroup: resolved.botGroup,
                 botCursors: state.botCursors,
@@ -1373,7 +1424,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
                 } catch (e) {
                   if (e?.message === LIMITED && !e.stopped) {
                     if (!(await mayWrite(gen))) { stopped = true; break; }
-                    waits[group.key] = limitFailure(e, previousLimit, prefs.memoryLearnAt);
+                    waits[group.id] = limitFailure(e, previousLimit, prefs.memoryLearnAt);
                     group.done = true;
                     limitError ??= e;
                     await save();
@@ -1454,14 +1505,15 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       if (!scope && !retryOnly) state.lastRunAt = startedAt;
       const latestPrefs = resolved ? await readPrefs() : null;
       const latestResolved = latestPrefs ? await resolvePayers(latestPrefs.learnBots ?? null, latestPrefs) : null;
-      // halted はラッチ（明示解除まで戻さない）。実行中にエピソード側が記録した停止・失敗（一時エラーの回数・retryAt）を、この成功で消さない
+      const allLimited = Boolean(resolved?.groups.size && [...resolved.groups.keys()].every(id => state.status.groupLimits?.[id]));
+      // 実行中に要約側が記録した停止・失敗を消さない
       state.status = { lastResult: result, runId, skip: scope ? state.status.skip : null,
         failure: state.status.failure === failureAtStart ? null : state.status.failure,
-        groupLimits: resolved ? state.status.groupLimits : null,
+        groupLimits: resolved ? state.status.groupLimits : null, allLimited,
         halted: state.status.halted ?? null,
         billingSkips: nextBillingSkips({ refused, learnRefused, learnVisited, visited, resolved: latestResolved, scope, stopped, more }) };
       await save();
-      if (limitError && Object.keys(state.status.groupLimits).length === resolved.groups.size) throw limitError;
+      if (limitError && allLimited) throw limitError;
       return { read, changed, retiered, sorted, forgotten, deferred: deferred.size, ...(more ? { more: true } : {}) };
     })().finally(() => { running = null; });
     return running;
@@ -1520,7 +1572,12 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const floor = Math.max(state.lastRunAt || 0, floorOf(prefs));
     const retryDue = Object.values(state.status.groupLimits ?? {}).some(wait => wait.retryAt <= now());
     const retryOnly = Boolean(floor && floor >= due);
-    if (retryOnly && !retryDue) return { skipped: 'notDue' };
+    // 全部の組が待ちだったあとに設定で組が増えた（別の接続先へ替えた・bot を足した）ときは、古い組の解除を待たずにその組だけ走らせる
+    if (retryOnly && !retryDue) {
+      if (!state.status.allLimited) return { skipped: 'notDue' };
+      const current = await resolvePayers(prefs.learnBots, prefs);
+      if (!current || ![...current.groups.keys()].some(id => !state.status.groupLimits[id])) return { skipped: 'notDue' };
+    }
     // 旧キーの「止める」（memoryLearnPaused）は別の理由で残す。主スイッチが OFF なら off
     if (prefs.memoryLearnPaused === true) return noteSkip(due, 'paused');
     if (!autoLearnAllowed(prefs)) return noteSkip(due, 'off');
@@ -1619,7 +1676,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     if (running) return { skipped: 'running' };   // 実行中の回に相乗りしない（結果を待ち合わせると、呼び出し側が別の実行の結果を受け取る）
     if (state.status.halted || state.status.failure || state.status.groupLimits) {
       const before = state.status;
-      state.status = { ...state.status, halted: null, failure: null, groupLimits: null };
+      state.status = { ...state.status, halted: null, failure: null, groupLimits: null, allLimited: false };
       try { await save(); } catch (e) { state.status = before; throw e; }
       if (before.halted) clearHaltNotice();
     }
@@ -1757,12 +1814,14 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const billingCache = new Map();
     let currentPrefs = prefs;
     let learnBots = currentPrefs.learnBots ?? null;
-    const entryKey = async (entry) => {
+    const refusedPayers = new Set(refused?.keys() ?? []);
+    const limitedGroups = new Set();   // この晩の振り分けで上限に当たった組だけ
+    const blocked = async (entry) => {
       const billing = await botBilling(entry.layer, learnBots, billingCache);
-      return refusalKey(billingKey(billing), backendIdOf(currentPrefs, entry.layer));
+      const key = refusalKey(billingKey(billing), backendIdOf(currentPrefs, entry.layer));
+      const id = groupIdOf(currentPrefs, entry.layer, key);
+      return refusedPayers.has(key) || limitedGroups.has(id) || state.status.groupLimits?.[id]?.retryAt > now();
     };
-    // 断られた組と上限待ちの組には、振り分けでも送らない。
-    const refusedPayers = new Set([...(refused?.keys() ?? []), ...Object.keys(state.status.groupLimits ?? {})]);
     let streak = 0, reviewed = 0;
     try {
       await memory.archiveLegacyPromises();   // 先に既存の約束の保存段を整理する（何度行っても同じ）
@@ -1772,16 +1831,17 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
         learnBots = currentPrefs.learnBots ?? null;
         const allWaiting = (await memory.list()).filter((entry) => reviewable(entry, learnBots));
         const waiting = allWaiting.filter((entry) => !attempted.has(entry.id));
+        const hasBlocks = refusedPayers.size || limitedGroups.size || Object.keys(state.status.groupLimits ?? {}).length;
         const open = [];
         for (const entry of waiting) {
-          if (!refusedPayers.size || !refusedPayers.has(await entryKey(entry))) open.push(entry);
+          if (!hasBlocks || !(await blocked(entry))) open.push(entry);
         }
         if (!open.length) {
-          // 断られた払い先×接続先の記憶（この晩に試した分も含む）がラベルなしのまま残っているときは、見直しきった（done）にしない。次の晩に続きから
+          // 断られた払い先×接続先・上限待ちの記憶（この晩に試した分も含む）がラベルなしのまま残っているときは、見直しきった（done）にしない。次の晩に続きから
           let refusedLeft = false;
-          if (refusedPayers.size) {
+          if (hasBlocks) {
             for (const entry of allWaiting) {
-              if (refusedPayers.has(await entryKey(entry))) { refusedLeft = true; break; }
+              if (await blocked(entry)) { refusedLeft = true; break; }
             }
           }
           if (refusedLeft) {
@@ -1824,6 +1884,14 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
             refusedPayers.add(key);
             refused?.set(key, code);
             bundle--;   // 断られた束は数えない（払い先×接続先は有限で、断られた組は 1 晩に 1 回だけ呼ぶ）
+            continue;
+          }
+          if (e?.message === LIMITED) {
+            // 使用量の上限は失敗の連続に数えない。その組の待ちへ入れ、今夜は同じ組へもう一度送らず、ほかの組の束へ進む
+            const groupId = groupIdOf(currentPrefs, layer, key);
+            limitedGroups.add(groupId);
+            if (learnBots && groupId === key) noteGroupLimit(groupId, e, currentPrefs.memoryLearnAt);
+            bundle--;
             continue;
           }
           log('sort batch failed:', String(e?.message ?? e).slice(0, ERROR_MAX));

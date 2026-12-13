@@ -21,7 +21,8 @@ import { createNativeNavigation } from '../../web/view-address.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 import { setReducedMotion } from '../../web/motion.mjs';
 import { parseTerms } from '../../web/session-find.mjs';
-import { sidebarRows } from '../../web/sidebar-rows.mjs';
+import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
+import { paintSidebar, sidebarRows } from '../../web/sidebar-rows.mjs';
 import { groupMarkState } from '../../web/sidebar-marks.mjs';
 import { N, installDomStub } from '../lib/dom-stub.mjs';
 
@@ -30,6 +31,35 @@ export const title = '脇の Channels: 並べ方・bot の状態・タブの点�
 
 
 export default async function (t) {
+  for (const kind of ['personal', 'organization']) await withPage(async () => {
+    const cloud = creationCloud(kind);
+    const access = createStoppedCloudAccess({ read: async () => ({
+      state: 'ready', sessions: [], bots: [{ id: 'owl', name: 'Owl' }],
+      channels: [{ id: 'news', name: 'News', kind: 'channel' }, { id: 'dm', kind: 'dm', botId: 'owl' }],
+    }) });
+    let directory, pending;
+    const sidebar = createSidebar({
+      ...cloud.host, hostConnections: undefined,
+      side: { setDirectory(data) { directory = data; }, refreshChannelExtras() {} },
+      plusHosts: () => kind === 'personal' ? [{ id: 'pc', status: 'online' }] : [],
+      hostStateOf: id => id === 'pc' ? 'ready' : 'cloud-stopped',
+      invokeOn: async (id, op, args) => id === 'pc'
+        ? { channels: [{ id: 'desk', name: 'Desk', kind: 'channel' }], bots: [] }
+        : access.request(id, op, args),
+    }, () => ({ tab: 'channels', setDot() {} }));
+    try {
+      await sidebar.loadFresh();
+      t.ok(kind + ' 停止中のチャンネルと併設したホストの行を表示する',
+        directory.channels.some(c => c.id === 'news') && directory.channels.some(c => c.id === 'desk') === (kind === 'personal'), JSON.stringify(directory));
+      t.ok(kind + ' 起動せずに最初の bot の会話を開く', (await sidebar.defaultView())?.id === 'dm' && !cloud.events.length);
+      paintSidebar({
+        side: { render(_, options) { pending = options.threadsPending; } },
+        t: key => key, frame: { attention() {}, syncList() {} }, sessions: [], rows: [], runningIds: new Set(), waitingIds: new Set(),
+        bgWaiting: new Map(), sessionsLoaded: true, threadsLoaded: false, stopped: true,
+      });
+      t.ok(kind + ' 停止中に取得しないスレッド一覧を待たない', pending === false);
+    } finally { sidebar.dispose(); cloud.dispose(); }
+  });
   const requests = [];
   const received = [];
   let ready = 0;
@@ -216,6 +246,202 @@ export default async function (t) {
       t.ok(kind + ' は確定で一度起こしてからチャンネルを作る',
         cloud.events.join() === 'wake,ready,bots.enabled,channels.create', cloud.events.join());
     } finally { sidebar.dispose(); cloud.dispose(); }
+  });
+
+  await withPage(async () => {
+    const settled = Promise.withResolvers();
+    const reply = Promise.withResolvers();
+    const studio = Promise.withResolvers();
+    let studioState = 'connecting';
+    let hosts = [];
+    const opened = [];
+    const sidebar = createSidebar({
+      side: { setDirectory() {}, refreshChannelExtras() {} },
+      workspaceHostsSettled: () => settled.promise,
+      plusHosts: () => hosts,
+      hostStateOf: id => id === 'studio' ? studioState : 'ready',
+      navigate: view => opened.push(view),
+      async invokeOn(id, op) {
+        if (id === 'local' && op === 'bots.list') return reply.promise;
+        if (id === 'studio' && op === 'bots.list') return studio.promise;
+        return {};
+      },
+    }, () => ({ tab: 'channels', setDot() {} }));
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      const fresh = sidebar.loadFresh();
+      hosts = [{ id: 'studio', status: 'online' }];
+      sidebar.hostsChanged();
+      settled.resolve();
+      await new Promise(resolve => setImmediate(resolve));
+      studioState = 'ready';
+      sidebar.hostsChanged();
+      reply.resolve({ bots: [{ id: 'owl', name: 'owl', dmChannelId: 'first' }] });
+      await new Promise(resolve => setImmediate(resolve));
+      studio.resolve({ bots: [] });
+      t.ok('ホスト一覧の確定と別ホストの接続で続けて読み込みが差し替わっても、最後の一覧を待つ', await fresh);
+      await sidebar.openDefault();
+      t.ok('差し替え後の最初の bot の会話を開く', opened[0]?.id === 'first', JSON.stringify(opened));
+    } finally { sidebar.dispose(); }
+  });
+
+  await withPage(async () => {
+    let connected = false, listReads = 0;
+    const routine = { kind: 'routine', id: 'saved' };
+    const sidebar = createSidebar({
+      side: { setDirectory() {}, refreshChannelExtras() {} },
+      async invoke(op) {
+        if (op === 'routines.list') {
+          listReads += 1;
+          if (!connected) throw new Error('offline');
+          return { routines: [{ id: routine.id, name: 'Daily' }] };
+        }
+        if (op === 'routines.get') return routine;
+        return { channels: [], bots: [] };
+      },
+    }, () => ({ tab: 'channels', setDot() {} }));
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('起動時にルーティンの一覧だけ読めなければ所属は不明', await sidebar.belongsToWorkspace(routine) === null);
+      connected = true;
+      t.ok('接続前の空の一覧で再読み込みしたルーティンを閉じない', await sidebar.belongsToWorkspace(routine) === true);
+      t.ok('読めた一覧に無いルーティンは復元しない', await sidebar.belongsToWorkspace({ ...routine, id: 'other' }) === false);
+      const before = listReads;
+      connected = false;
+      t.ok('タブに戻るときに一覧の取得ができなくてもルーティンを復元する', await sidebar.validView(routine));
+      t.ok('同じワークスペースで取得済みの一覧を取り直さない', listReads === before, `${before} → ${listReads}`);
+      await sidebar.forgetWorkspace();
+      t.ok('切り替え先の一覧を読めなければルーティンの所属は不明', await sidebar.belongsToWorkspace(routine) === null);
+    } finally { sidebar.dispose(); }
+  });
+
+  for (const hostId of ['local', 'studio']) await withPage(async () => {
+    const routine = { kind: 'routine', id: 'created-offline', hostId };
+    const nextList = Promise.withResolvers();
+    let reads = 0, onState;
+    const connection = { state: 'ready', onState(fn) { onState = fn; } };
+    const notify = state => { connection.state = state; onState(state); };
+    const invokeOn = async (id, op) => {
+      if (op === 'routines.get') return routine;
+      if (op === 'routines.list' && id === hostId && ++reads > 1) return nextList.promise;
+      return { channels: [], bots: [], routines: [] };
+    };
+    const sidebar = createSidebar({
+      side: { setDirectory() {}, refreshChannelExtras() {} },
+      hostConnections: { hostConnection: id => id === 'studio' ? connection : null },
+      invoke: op => invokeOn('local', op), invokeOn,
+    }, () => ({ tab: 'chats', setDot() {} }));
+    try {
+      t.ok(`${hostId}: 切断前の一覧にはまだルーティンが無い`, !await sidebar.validView(routine));
+      if (hostId === 'local') sidebar.reconnected();
+      else { notify('offline'); notify('ready'); }
+      t.ok(`${hostId}: 再接続で脇の一覧を読み直す`, reads === 2);
+      const restored = sidebar.validView(routine);
+      await new Promise(resolve => setImmediate(resolve));
+      if (hostId === 'studio') {
+        notify('ready');
+        t.ok('能力の取得で ready が続けて届いても、再接続後の一覧は一度だけ読む', reads === 2);
+      }
+      nextList.resolve({ routines: [{ id: routine.id, name: 'New' }] });
+      t.ok(`${hostId}: 再接続後の一覧を待ち、切断中に作られたルーティンを復元する`, await restored && reads === 2);
+      if (hostId === 'studio') {
+        sidebar.show(routine);
+        const before = reads;
+        sidebar.reconnected();
+        t.ok('手元の再接続では購読中の別ホストの一覧を読み直さない', await sidebar.validView(routine) && reads === before);
+      }
+    } finally { sidebar.dispose(); }
+  });
+
+  await withPage(async () => {
+    const routine = { kind: 'routine', id: 'saved' };
+    const lists = [];
+    const sidebar = createSidebar({
+      side: { setDirectory() {}, refreshChannelExtras() {} },
+      async invoke(op) {
+        if (op === 'routines.list') {
+          const request = Promise.withResolvers();
+          lists.push(request);
+          return request.promise;
+        }
+        if (op === 'routines.get') return routine;
+        return { channels: [], bots: [] };
+      },
+    }, () => ({ tab: 'chats', setDot() {} }));
+    try {
+      const initial = sidebar.validView(routine);
+      await new Promise(resolve => setImmediate(resolve));
+      sidebar.reconnected();
+      t.ok('最初の ready は起動時の一覧の読み込みに合流する', lists.length === 1);
+      for (const request of lists) request.resolve({ routines: [routine] });
+      t.ok('起動時に ready が届いてもルーティンを復元する', await initial);
+
+      sidebar.reconnected();
+      const pending = lists.at(-1);
+      const restored = sidebar.validView(routine);
+      await new Promise(resolve => setImmediate(resolve));
+      sidebar.reconnected();
+      const latest = lists.at(-1);
+      pending.resolve({ routines: [] });
+      await new Promise(resolve => setImmediate(resolve));
+      latest.resolve({ routines: [routine] });
+      t.ok('復元を待つ途中で再接続したら、新しい一覧を待って復元する', latest !== pending && await restored);
+
+      sidebar.reconnected();
+      const failed = sidebar.inCurrentWorkspace(routine);
+      const count = lists.length;
+      lists.at(-1).reject(new Error('offline'));
+      t.ok('今の一覧の取得が失敗したら、その場で再試行せず所属は不明', await failed === null && lists.length === count);
+    } finally { sidebar.dispose(); }
+  });
+
+  await withPage(async () => {
+    const slow = Promise.withResolvers();
+    let directory, fail = false, botsUnavailable = false, localReads = 0;
+    const states = { local: 'cloud-stopped', studio: 'connecting' };
+    const listeners = new Map();
+    const connections = Object.fromEntries(Object.keys(states).map(id => [id, {
+      onState(fn) { listeners.set(id, fn); return () => listeners.delete(id); },
+    }]));
+    const sidebar = createSidebar({
+      side: { setDirectory(data) { directory = data; }, refreshChannelExtras() {} },
+      hostConnections: { hostConnection: id => connections[id] },
+      hostStateOf: id => states[id],
+      plusHosts: () => [{ id: 'studio', status: 'online' }],
+      async invokeOn(id, op) {
+        if (op === 'channels.list' && id === 'local') { localReads++; return slow.promise; }
+        if (op === 'channels.list' && fail) throw new Error('timeout');
+        if (botsUnavailable && op === 'channels.list') return { channels: [{ id: 'latest', name: 'latest', kind: 'channel' }] };
+        if (botsUnavailable && op === 'bots.list' && id === 'studio') throw Object.assign(new Error(), { code: 'bots-unavailable' });
+        if (op === 'channels.list') return { channels: [{ id: 'news', name: 'news', kind: 'channel' }] };
+        if (op === 'bots.list' && id === 'studio') return { bots: [{ id: 'owl', name: 'owl' }] };
+        return {};
+      },
+    }, () => ({ tab: 'chats', setDot() {} }));
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('接続前は一覧を確定しない', !directory.channels.length && !directory.bots.length);
+      states.studio = 'ready';
+      listeners.get('studio')('ready');
+      await new Promise(resolve => setImmediate(resolve));
+      const visible = () => directory.channels[0]?.id === 'news' && directory.bots[0]?.id === 'owl';
+      t.ok('同じホストが接続したら、停止中の自分の返事を待たずにチャンネルと bot を出す', visible());
+      t.ok('接続が変わらないホストに同じ要求を重ねない', localReads === 1);
+      slow.reject(new Error('timeout'));
+      t.ok('別のホストだけ読めたときは、起動時のチャンネルの所属は不明',
+        await sidebar.belongsToWorkspace({ kind: 'channel', id: 'saved' }) === null);
+      fail = true;
+      await sidebar.load();
+      t.ok('一時的な失敗では表示を保ち、読めなかったことも伝える', visible() && directory.unreached.some(h => h.hostId === 'studio'));
+      fail = false;
+      botsUnavailable = true;
+      await sidebar.load();
+      t.ok('bot だけ読めないときは最新のチャンネルと取得失敗を一緒に出す',
+        directory.channels[0]?.id === 'latest' && directory.unreached.some(h => h.hostId === 'studio'));
+      states.studio = 'no-access';
+      listeners.get('studio')('no-access');
+      t.ok('権限を失えばすぐに両方消す', !directory.channels.length && !directory.bots.length);
+    } finally { slow.resolve({ channels: [] }); sidebar.dispose(); }
   });
 
   await withPage(async () => {

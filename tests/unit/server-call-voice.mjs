@@ -4,12 +4,11 @@ import path from 'node:path';
 import WebSocket from 'ws';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
-import { startFakeOpenRouter, toneFrame } from '../lib/fake-openrouter.mjs';
+import { setupCallReply, startFakeOpenRouter, toneFrame } from '../lib/fake-openrouter.mjs';
 
 export const name = 'server-call-voice';
 export const title = 'サーバーで旧通話の拒否、音声の認可、bot の参加・応答、投稿と分けた通話記録を確かめる';
 
-const KEY = 'sk-or-v1-0123456789abcdef0123456789abcdef';
 // wait: 偽の OpenRouter・fake の bot の非同期の結果を待つ（出来事の口が無いので、条件を短い間隔で見る）
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, ms = 15000) { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await sleep(20); } return fn(); }
@@ -30,12 +29,13 @@ export default async function (t) {
   // 聞き取りの偽の子（tests/lib/fake-stt-runner.mjs）が返す文字は、このファイルの中身
   const replyFile = path.join(scratch, 'stt-reply.txt');
   await fs.writeFile(replyFile, spoken);
-  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url, PLEIAD_LOCALE: 'ja', PLEIAD_STT_REPLY_FILE: replyFile }, dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url, PLEIAD_OPENROUTER_API: api.url, PLEIAD_LOCALE: 'ja', PLEIAD_STT_REPLY_FILE: replyFile }, dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
   const a = await open({ port: server.port, token: server.token });
   const b = await open({ port: server.port, token: server.token });
   const sockets = [];
   try {
     await a.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
+    const KEY = await setupCallReply(a);
     const owl = await a.cmd('invoke', { op: 'bots.create', args: { name: 'Owl', icon: '🦉', backend: 'fake', persona: '短く答える' } });
     const ch = await a.cmd('invoke', { op: 'channels.create', args: { name: 'standup', purpose: '朝会', members: [owl.id] } });
     const read = async (threadId) => (await a.cmd('invoke', { op: 'channels.read', args: { channelId: ch.id, ...(threadId ? { threadId } : {}) } })).posts ?? [];
@@ -48,7 +48,7 @@ export default async function (t) {
     early.send({ t: 'hello', target: { kind: 'call', channelId: ch.id, peer: 'not-joined' } });
     t.ok('/voice-ws?mode=call: 旧形式のhello は CALL_UPDATE_REQUIRED で閉じる',
       await waitFor(() => early.json.some((m) => m.t === 'error' && m.code === 'CALL_UPDATE_REQUIRED' && m.fatal)) && (await early.closed) === 1000);
-    const request = (op, args) => a.cmd('invoke', { op: 'call.' + op, args: { version: 4, ...args } });
+    const request = (op, args) => a.cmd('invoke', { op: 'call.' + op, args: { version: 5, ...args } });
     const room = { kind: 'channel', channelId: ch.id };
     const media = { audio: true, camera: false, screen: false };
     const joined = await request('join', { channelId: ch.id, room, media, intent: 'start', requestId: 'start' });
@@ -59,7 +59,7 @@ export default async function (t) {
     t.ok('選んだ bot が通話に加わる', (await request('bot.add', { ...botRef, requestId: 'add' })).bots[0]?.botId === owl.id);
     const voice = await voiceSocket({ port: server.port, token: server.token });
     sockets.push(voice);
-    voice.send({ t: 'hello', target: { version: 4, kind: 'call', peer: joined.self, room, callId: joined.callId } });
+    voice.send({ t: 'hello', target: { version: 5, kind: 'call', peer: joined.self, room, callId: joined.callId } });
     t.ok('新方式の音声も同じ接続先で受ける', await waitFor(() => voice.json.some(m => m.t === 'ready')));
     const segments = () => voice.json.filter(m => m.t === 'seg.end');
     function play({ id }) {
@@ -85,6 +85,8 @@ export default async function (t) {
       (await request('ended', { since: 0 })).calls.some(c => c.callId === joined.callId)));
     const saved = await request('transcript', { callId: joined.callId, offset: 0, limit: 10 });
     t.ok('発話は記録にだけ残す', saved.posts.length === 3 && !(await read(joined.chat.threadId)).some(p => p.author.kind === 'human'));
+    t.ok('開始投稿のスレッドにまとめを一度だけ残す', await waitFor(async () =>
+      (await read(joined.chat.threadId)).filter(p => p.author.kind === 'system' && p.text === '通話のまとめです。').length === 1));
     t.ok('鍵: サーバーのログにキーが出ない', !server.tail(2000).includes(KEY));
   } finally {
     for (const s of sockets) s.ws.close();

@@ -117,7 +117,7 @@ async function start({ env = {}, packaged = false, primaryInstance = true, choic
   };
   const modules = {
     './lifecycle.cjs': { createLifecycle: options => { calls.lifecycle = options; return calls.lifecycleState = { reconcile: async () => {} }; } },
-    './updates.cjs': { Updates: class { constructor(options) { calls.updates = options; this.enabled = false; this.state = { phase: 'idle' }; } on() {} async init() {} snapshot() { return {}; } }, isStoreBuild: () => false, updaterEnabled: () => false },
+    './updates.cjs': { Updates: class { constructor(options) { calls.updates = options; calls.updatesInstance = this; this.enabled = false; this.state = { phase: 'idle' }; } on() {} patch(value) { Object.assign(this.state, value); } async init() {} snapshot() { return {}; } }, isStoreBuild: () => false, updaterEnabled: () => false },
     './msix.cjs': { packagedIdentity: () => false, stableLauncher: () => 'C:\\inst\\Ply.exe' },
     './update-auth.cjs': { prepareUpdateCheck: () => {} },
     './update-log.cjs': { createUpdateLog: () => ({}) },
@@ -163,8 +163,17 @@ async function start({ env = {}, packaged = false, primaryInstance = true, choic
     './legacy-cleanup.cjs': { removeLegacyUpdaterCache: () => false },
     './plus-link.cjs': plusLink,
     './switch.cjs': {
-      startSwitch: options => { const control = { replacing: false, cancelled: false, cancel() { this.cancelled = true; }, options }; calls.switches.push(control); return control; },
+      startSwitch: options => {
+        const listeners = new Set();
+        const control = { replacing: false, cancelled: false, cancel() { this.cancelled = true; }, options, retries: 0, retryResult: false,
+          retry() { this.retries++; return this.retryResult; },
+          onState(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+          emit(snap) { for (const listener of [...listeners]) listener(snap); } };
+        calls.switches.push(control);
+        return control;
+      },
       incompatibleDialog: () => async () => 'later',
+      pendingNotice: snap => snap?.state === 'waiting' ? { state: 'waiting', reason: snap.error ?? null, blockers: snap.blockers ?? [], nextRetryAt: snap.nextRetryAt ?? null, retryable: true } : null,
     },
     'electron-updater': { autoUpdater },
     '../core/legacy-names.mjs': { adoptLegacyEnv: () => [], legacyBootEnv: env => env },
@@ -598,6 +607,33 @@ export default async function (t) {
     link.exitReason = 'closing';
     link.emit('exit', 0);
     await stop;
+  }
+  {
+    // 本体とサーバーの版が違う間（切り替えが断られて待っている）の行き止まりを作らない
+    const { calls } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true });
+    const control = calls.switches[0];
+    control.retryResult = true;
+    const retried = await calls.lifecycle.lock('lease').then(() => '', error => error.message);
+    t.ok('版が違う間の再起動・更新は、切り替えの待ちを切り上げてやり直し、その旨を伝える（行き止まりにしない）',
+      retried === 'lifecycle.serverVersionRetry' && control.retries === 1 && !calls.messages.some(message => message.type === 'update-lock'), retried);
+    control.emit({ state: 'waiting', error: 'busy', blockers: [{ sessionId: 's1' }], nextRetryAt: 5 });
+    const shown = calls.updatesInstance.state.serverSwitch;
+    t.ok('切り替えが待っている理由・止めている会話を、更新の状態に載せて画面へ送る',
+      shown?.state === 'waiting' && shown.reason === 'busy' && shown.blockers[0]?.sessionId === 's1' && shown.retryable === true, JSON.stringify(shown));
+    control.emit({ state: 'current' });
+    t.ok('切り替えが済んだら、載せた知らせを消す', calls.updatesInstance.state.serverSwitch === null);
+    t.ok('自動のやり直しは、利用者の更新・再起動が動いていない間だけ', control.options.canRetry() === true && (calls.lifecycleState.busy = true) && control.options.canRetry() === false);
+    calls.lifecycleState.busy = false;
+    const snapshot = await calls.updateIPC({}, 'switch').then(() => 'ok', error => error.message);
+    t.ok('画面の「今すぐ切り替える」（switch）は切り替えのやり直しを頼む', snapshot === 'ok' && control.retries === 2, snapshot);
+    control.retryResult = false;
+    const idle = await calls.updateIPC({}, 'switch').then(() => 'ok', error => error.message);
+    t.ok('待っていない切り替えの switch は断り、理由を updater.log に 1 行残す',
+      idle === 'update.switchNotWaiting' && calls.logs.some(line => line.includes('switch refused (screen)') && line.includes('update.switchNotWaiting')), calls.logs.slice(-3).join(' | '));
+    calls.lifecycleState.busy = true;
+    await calls.updateIPC({}, 'install').then(() => '', () => '');
+    t.ok('更新の適用を断ったときも updater.log に 1 行残す', calls.logs.some(line => line.includes('install refused (screen)') && line.includes('update.busy')), calls.logs.slice(-3).join(' | '));
+    calls.lifecycleState.busy = false;
   }
   {
     const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true });

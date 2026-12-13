@@ -529,6 +529,7 @@
       "later": "あとで",
       "blockers": "止めている会話",
       "blockerUntitled": "無題の会話",
+      "switchNow": "今すぐ切り替える",
       "channel": "配布チャネル",
       "channelStable": "正式版",
       "channelBeta": "ベータ",
@@ -4109,6 +4110,16 @@
       "more": "さらに表示",
       "current": "現在のバージョン"
     },
+    "switch": {
+      "reason": "（{{reason}}）",
+      "waiting": "サーバーの切り替えを待っています{{reason}}",
+      "held": "サーバーの切り替えを保留しています{{reason}}",
+      "incompatible": "サーバーを新しい版へ切り替えられるか確認が必要です{{reason}}",
+      "failed": "サーバーの切り替えが止まりました{{reason}}",
+      "done": "サーバーは前の版で動いています{{reason}}",
+      "next": "動いている作業が終わると自動で切り替えます。次の確認は {{when}} ごろです。急ぐときは「今すぐ切り替える」を押してください。",
+      "hint": "動いている作業が終わると自動で切り替えます。急ぐときは「今すぐ切り替える」を押してください。"
+    },
     "lastChecked": "最終確認：{{when}}",
     "retry": "再試行",
     "settingsHasUpdate": "設定・更新があります",
@@ -4569,9 +4580,9 @@
   "apiKeys": {
     "call": {
       "title": "通話の返事に使うキー",
-      "note": "bot の設定と通話の書き起こしを OpenRouter に送ります。Pleiad Plus を選ぶと Plus のサーバーを経由します。",
-      "missing": "通話の返事に使えるキーがないため、bot のエージェントで返します（返事が遅くなります）。",
-      "limit": "今月の Plus の上限に達したため、{{date}} まで bot のエージェントで返します。",
+      "note": "bot の設定、スレッドやチャンネルの最近の投稿、通話の書き起こしを OpenRouter に送ります。Pleiad Plus を選ぶと Plus のサーバーを経由します。",
+      "missing": "通話の返事に使えるキーがないため、bot が通話で返事できません。",
+      "limit": "今月の Plus の上限に達したため、{{date}} まで bot が通話で返事できません。",
       "choose": "キーを選ぶ",
       "nextMonth": "来月"
     },
@@ -4663,7 +4674,7 @@
     },
     "effect": {
       "endpoint": "選んでいる会話は選び直しが必要になります",
-      "call": "通話では bot のエージェントで返します",
+      "call": "通話で bot が返事できません",
       "computer": "wait_until の問いは使われず、画面の差分だけで待ちます",
       "judge": "委譲先の自動選択では使われなくなります"
     },
@@ -5704,7 +5715,7 @@
       "saved": "保存しました",
       "failed": "保存できませんでした: {{error}}",
       "callPages": "終わった通話をページに残す",
-      "callPagesHint": "チャンネルの通話が終わったら、書き起こしを「この PC › 通話の記録」のページに残します",
+      "callPagesHint": "書き起こしを「この PC › 通話の記録」に残します。この PC が通話を管理するときは、通話のまとめもスレッドに投稿します",
       "models": {
         "engine": "読み上げ",
         "standard": "Supertonic 3（標準）",
@@ -5722,6 +5733,12 @@
         "startFailed": "Qwen3-TTS を準備できませんでした。",
         "tts": "読み上げ · Supertonic 3 · BigScience OpenRAIL-M",
         "restrictions": "利用制限（Attachment A）",
+        "sttEngine": "聞き取りのモデル",
+        "sttStandard": "標準（Nano）",
+        "sttHigh": "高精度（2B・GPU）",
+        "sttDownload": "高精度（2B・GPU）（初回 約 {{size}}）",
+        "sttFallback": "現在は標準（Nano）で聞き取ります。",
+        "sttStartFailed": "高精度（2B）のモデルを準備できませんでした。",
         "voice": "声",
         "language": "聞き取りと読み上げの言語",
         "auto": "自動（画面の言語）",

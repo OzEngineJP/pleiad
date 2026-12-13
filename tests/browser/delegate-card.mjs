@@ -65,28 +65,33 @@ try {
   const C = await delegate('C: follow up A and B', `echo:Compare ${A.taskId} and ${B.taskId}`);
   const ids = [A.taskId, B.taskId, C.taskId];
   const readCards = () => evaluate(sel => [...document.querySelectorAll(sel)].map(card => ({
-    id: card.dataset.taskId, result: JSON.parse(card.querySelector('.tc-output pre').textContent).taskId,
+    id: card.dataset.taskId, result: card.dataset.taskId && JSON.parse(card.querySelector('.tc-output pre').textContent).taskId,
     arrows: card.querySelectorAll(':scope > .tc-delegate-action > button[aria-label]').length,
     state: card.querySelector('.tc-head').getAttribute('aria-label'),
   })), selector);
-  await wait(() => evaluate(sel => document.querySelectorAll(`${sel}[data-task-id]`).length === 3, selector), 'three linked cards');
+  // Tool results bind the ids before agentTasks supplies the states used by the headings.
+  const checkCards = async phase => {
+    let rows;
+    try {
+      await wait(async () => {
+        rows = await readCards();
+        return rows.length === 3 && rows.every(row => row.id)
+          && rows[0].state?.includes('停止済み') && rows.slice(1).every(row => row.state?.includes('完了'));
+      }, `${phase} delegate card states`);
+      assert.deepEqual(rows.map(row => row.id), ids);
+      assert.ok(rows.every(row => row.id === row.result && row.arrows === 1));
+    } finally {
+      console.log(phase, JSON.stringify(rows));
+    }
+  };
+  await checkCards('live:');
   const pending = await evaluate(() => window.__delegateBeforeResult);
   assert.ok(pending.length, 'observed tool starts before their results');
   assert.ok(pending.every(row => row.id === null && !row.go), 'no task binding before result');
-  const checkCards = async () => {
-    const rows = await readCards();
-    assert.deepEqual(rows.map(row => row.id), ids);
-    assert.ok(rows.every(row => row.id === row.result && row.arrows === 1));
-    assert.ok(rows[0].state.includes('停止済み'));
-    assert.ok(rows.slice(1).every(row => row.state.includes('完了')));
-    return rows;
-  };
-  console.log('live:', JSON.stringify(await checkCards()));
   if (shots) { fs.mkdirSync(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, 'delegate-card-fix-live.png') }); }
 
   await page.reload();
-  await wait(() => evaluate(sel => document.querySelectorAll(`${sel}[data-task-id]`).length === 3, selector), 'history cards');
-  console.log('history:', JSON.stringify(await checkCards()));
+  await checkCards('history:');
   // The arrow must select B's child, even though B's request contains A's id.
   await evaluate(sel => {
     const card = document.querySelectorAll(sel)[1];

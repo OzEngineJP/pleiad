@@ -8,14 +8,27 @@ import { TabPanel, Tabs } from '../components/Tabs';
 import { useOverlay } from '../components/useOverlay';
 import { t } from '../../i18n.mjs';
 import {
-  BotAv, botReason, callTitle, clock, Icon, Level, PersonAv, RowAv, rowName, rowClock, send, shownRows, TileAv,
-  type Dispatch, type Panel,
+  BotAv, botReason, callTitle, clock, Icon, Level, PersonAv, RowAv, rowName, rowClock, send, shownRows, TaskIcon, taskStatus, TileAv,
+  type Dispatch, type Panel, type Row as TranscriptRow,
 } from './parts';
 
 const NEAR_BOTTOM = 24;
 
+/** 書き起こしの流れに置く作業の札。開く先ができる前に失敗したときは、状態だけを出す */
+function TaskCard({ row, dispatch }: { row: TranscriptRow; dispatch: Dispatch }) {
+  const task = row.task;
+  if (!task) return null;
+  const target = task.target;
+  return <div className="cv-task" data-status={task.status}>
+    <span className="cv-task-ic"><TaskIcon status={task.status} /></span>
+    <span className="cv-task-b"><b>{task.title}</b><span>{taskStatus(task.status)}</span></span>
+    {target && <Button className="cv-pill cv-sm" onClick={() => send(dispatch, 'openTask', target)}>
+      {t('channels:call.v2.task.openThread')}</Button>}
+  </div>;
+}
+
 /** 書き起こし。下にいる間は新しい行に付いていき、読み返している間は「最新へ」を出す */
-function Transcript({ view }: { view: View }) {
+function Transcript({ view, dispatch }: { view: View; dispatch: Dispatch }) {
   const rows = shownRows(view.rows);
   const scroller = useRef<HTMLDivElement>(null);
   const [follow, setFollow] = useState(true);
@@ -43,15 +56,16 @@ function Transcript({ view }: { view: View }) {
         aria-label={t('channels:call.v2.transcript.startingNote')}><span className="cv-band" aria-hidden="true" /></p>}
       {!rows.length && (status === 'active' || status === 'partial') && <p className="cv-note">{t('channels:call.v2.transcript.empty')}</p>}
       <div className="cv-txl" role="log" aria-label={t('channels:call.v2.tab.transcript')}>
-        {rows.map(row => <div key={row.id} className="cv-txr" data-partial={row.phase === 'partial' ? '' : undefined}>
-          <RowAv view={view} row={row} />
-          <div>
-            <div className="cv-txh"><b>{rowName(view, row)}</b><span className="cv-tm">{rowClock(view, row)}</span></div>
-            {row.text ? <div className="cv-txt">{row.text}</div>
-              : <span className="cv-band" role="img" aria-label={t('channels:call.v2.transcript.speaking')} />}
-            {row.interrupted && <div className="cv-tm">{t('channels:call.v2.bot.interrupted')}</div>}
-          </div>
-        </div>)}
+        {rows.map(row => row.task ? <TaskCard key={row.id} row={row} dispatch={dispatch} />
+          : <div key={row.id} className="cv-txr" data-partial={row.phase === 'partial' ? '' : undefined}>
+            <RowAv view={view} row={row} />
+            <div>
+              <div className="cv-txh"><b>{rowName(view, row)}</b><span className="cv-tm">{rowClock(view, row)}</span></div>
+              {row.text ? <div className="cv-txt">{row.text}</div>
+                : <span className="cv-band" role="img" aria-label={t('channels:call.v2.transcript.speaking')} />}
+              {row.interrupted && <div className="cv-tm">{t('channels:call.v2.bot.interrupted')}</div>}
+            </div>
+          </div>)}
       </div>
     </div>
     {!follow && <Button className="cv-latest" onClick={() => setFollow(true)}>
@@ -215,7 +229,7 @@ export function CallPanel({ view, dispatch, hostId }: { view: View; dispatch: Di
         <Icon name="close" /></Button>
     </div>
     <TabPanel id={panelId} aria-labelledby={`${panelId}-tab-${tab}`} className="cv-pn-tp">
-      {tab === 'transcript' && <Transcript view={view} />}
+      {tab === 'transcript' && <Transcript view={view} dispatch={dispatch} />}
       {tab === 'chat' && <Chat view={view} dispatch={dispatch} />}
       {tab === 'people' && <People view={view} dispatch={dispatch} hostId={hostId} />}
     </TabPanel>

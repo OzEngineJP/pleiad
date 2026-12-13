@@ -106,6 +106,8 @@ try {
   await page.locator('#faceChannels[aria-pressed="true"]').waitFor();
   await page.fill('#q', '3');
   await page.waitForFunction(() => document.querySelectorAll('#groups .side-search-result').length > 0);
+  // 手元の候補に続いて本文検索の結果が増える。件数の読み上げが確定してから面を戻す。
+  await page.waitForFunction(() => document.querySelector('#resLive')?.textContent.trim());
   await chats.click();
   await page.locator('#faceChats[aria-pressed="true"]').waitFor();
   await page.waitForFunction(() => document.querySelectorAll('#groups .side-search-result').length > 0);
@@ -114,9 +116,8 @@ try {
   const shrunkTop = await scrollTop();
   assert.ok(chatsBottom > shrunkMax + 100, `the list must really shrink (${chatsBottom} -> ${shrunkMax})`);
   assert.ok(shrunkMax > 100, `the filtered list must still scroll (${shrunkMax})`);
-  assert.ok(shrunkTop <= shrunkMax + 1, `the clamped position must not pass the browser bottom (${shrunkTop} vs ${shrunkMax})`);
   assert.ok(shrunkTop < chatsBottom - 100, `the saved position must be clamped down (${shrunkTop} vs ${chatsBottom})`);
-  assert.ok(shrunkMax - shrunkTop < 400, `the estimate clamp must stay near the browser bottom (${shrunkTop} vs ${shrunkMax})`);
+  assert.ok(Math.abs(shrunkMax - shrunkTop) <= 1, `the restored position must reach the browser bottom (${shrunkTop} vs ${shrunkMax})`);
   const spacer = await groups.evaluate(node => node.firstElementChild?.matches('.side-window-spacer')
     ? node.firstElementChild.getBoundingClientRect().height : 0);
   assert.ok(spacer <= shrunkTop + 1, `the window must not be left behind the position (${spacer} vs ${shrunkTop})`);

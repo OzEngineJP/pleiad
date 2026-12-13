@@ -219,7 +219,7 @@
       "notifyOn": "Get notifications from this channel",
       "notifyHint": "When off, completion, failure and @you notifications (notification list, phone, this PC) are not sent. Approval and question waits and unread marks remain.",
       "callPagesOn": "Keep this org’s calls on the pages of the people in them",
-      "callPagesHint": "When off, call transcripts stay only in the thread and are not kept in “This PC › Call records” for the people in the call.",
+      "callPagesHint": "Turn off to disable call records and thread recaps.",
       "callPagesAdminOnly": "Only an org owner or admin can change this.",
       "save": "Save",
       "failed": "Couldn't save: {{error}}"
@@ -587,7 +587,7 @@
           "call": "This call’s bot voice limit is reached"
         },
         "listening": "Listening",
-        "fallback": "Replying with the bot’s agent",
+        "fallback": "The bot can’t reply in this call",
         "noKey": "No key for call replies",
         "limit": "Pleiad Plus monthly limit reached (resets {{date}})",
         "hearing": "Hearing you",
@@ -595,6 +595,20 @@
         "interrupted": "Playback stopped here",
         "thinking": "Thinking",
         "error": "Can’t respond"
+      },
+      "task": {
+        "status": {
+          "accepted": "Accepted",
+          "working": "Working",
+          "done": "Done",
+          "failed": "Couldn’t hand off"
+        },
+        "openThread": "Open in thread",
+        "request": "[Request from a call] {{title}}\n\nRecent transcript:\n{{transcript}}\n\nThis request was handed off from a call.",
+        "record": "Task: {{title}} · {{status}}",
+        "acceptedSpoken": "Got it. I’ll take care of it.",
+        "resultPosted": "I posted the result for {{title}} in the thread.",
+        "handoffFailed": "I couldn’t pass it to the thread."
       },
       "tile": {
         "muted": "Mic off"

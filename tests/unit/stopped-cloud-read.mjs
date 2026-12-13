@@ -4,6 +4,7 @@
 //   - createHostConnections: 止まったクラウドの口は、読み取りだけ stopped-read が答え、ほかの口は今までどおり止める
 //   - createHostRouter: 止まったクラウドへの listSessions・loadSession・invoke(channels.*) は起こさず、送る（sendMessage）だけ起こす
 //   - resolveConversation 用の口の状態: 止まったクラウドの会話も開ける（「止まっています」の案内へ行かない）
+import { isDeepStrictEqual } from 'node:util';
 import { mock } from 'node:test';
 import { createStoppedCloudAccess, stoppedCloudPath } from '../../web/stopped-cloud-read.mjs';
 import { createHostConnections } from '../../web/host-connection.mjs';
@@ -72,14 +73,20 @@ export default async function (t) {
     t.ok('restoring の間は読み直して、戻ったら一覧を返す', rows[0]?.id === 'after' && src.calls.length === 3);
     t.ok('retryAfter 秒後に読み直す', waits.join() === '3000,7000');
   }
-  // ---- restore_failed: 戻る見込みが無いので、読み直さずに読めない扱い（空）で返す
+  {
+    const src = scripted([{ state: 'ready', sessions: [], channels: [], bots: [{ id: 'b' }] }, { state: 'ready', sessions: [], channels: [] }, { state: 'ready', reason: 'encrypted' }]);
+    const access = createStoppedCloudAccess({ read: src.read });
+    t.ok('停止中の bot を返す', (await access.request('h', 'bots.list')).bots[0]?.id === 'b');
+    t.ok('旧版の bot 未対応を区別する', await access.request('h', 'bots.list').catch(e => e.code) === 'bots-unavailable');
+    t.ok('読めない一覧は失敗', await access.request('h', 'channels.list').catch(e => e.code) === 'stopped-read');
+  }
   {
     const waits = [];
     const src = scripted([{ state: 'restore_failed', retryAfter: 5 }]);
     const access = createStoppedCloudAccess({ read: src.read, wait: async (ms) => { waits.push(ms); } });
-    const rows = await access.command('h', 'listSessions', {});
+    const failure = await access.command('h', 'listSessions', {}).then(() => null, error => error);
     const chat = await access.command('h', 'loadSession', { sessionId: 's1' });
-    t.ok('restore_failed は一覧を空で返す', Array.isArray(rows) && rows.length === 0);
+    t.ok('restore_failed は一覧を失敗として返す', failure?.code === 'stopped-read');
     t.ok('restore_failed の会話は空の会話（エラーにしない）', chat.messages.length === 0 && chat.total === 0);
     t.ok('restore_failed は待たず・読み直さない（読み 1 回ずつ）', waits.length === 0 && src.calls.length === 2);
   }
@@ -88,8 +95,8 @@ export default async function (t) {
     const waits = [];
     const src = scripted([{ state: 'restoring', retryAfter: 999 }]);
     const access = createStoppedCloudAccess({ read: src.read, wait: async (ms) => { waits.push(ms); } });
-    const rows = await access.command('h', 'listSessions', {});
-    t.ok('restoring のままでも、上限で読み直しをやめて空で返す', rows.length === 0 && src.calls.length > 1 && src.calls.length <= 50, `calls=${src.calls.length}`);
+    const failure = await access.command('h', 'listSessions', {}).then(() => null, error => error);
+    t.ok('restoring のままでも、上限で読み直しをやめて一覧の失敗を返す', failure?.code === 'stopped-read' && src.calls.length > 1 && src.calls.length <= 50, `calls=${src.calls.length}`);
     t.ok('retryAfter が大きくても 1 回の待ちは 10 秒まで', waits.length > 0 && waits.every((ms) => ms <= 10_000));
   }
   // ---- 画面が見なくなったら（signal が中止されたら）、restoring の読み直しをやめる
@@ -151,6 +158,27 @@ export default async function (t) {
   const stoppedRows = scripted([({ kind }) => kind === 'chat'
     ? { state: 'ready', messages: [{ text: 'saved message' }], total: 1 }
     : { state: 'ready', sessions: [{ id: 's1' }], channels: [{ id: 'c1' }] }]);
+  {
+    const plus = { connected: false, status: { state: 'cloud-stopped', host: { id: 'mine', kind: 'cloud' } } };
+    const hosts = createHostConnections({
+      local: plus, plus, localHostId: 'mine', stoppedRead: createStoppedCloudAccess({ read: stoppedRows.read }),
+    });
+    const router = createHostRouter({ localHostId: () => 'mine', hostConnections: hosts,
+      localRequestHost: async (command, payload) => ({ command, payload }) });
+    const writes = [
+      { op: 'channels.create', args: { name: 'news' } },
+      { op: 'bots.create', args: { name: 'Owl', backend: 'fake' } },
+      { op: 'bots.update', args: { botId: 'b1', name: 'Fox' } },
+    ];
+    const replies = await Promise.all(writes.map(payload => router.requestHost('invoke', structuredClone(payload))));
+    t.ok('自分のクラウドが停止中でも書き込みは引数を保って通常の要求として渡す',
+      replies.every((reply, i) => reply.command === 'invoke' && isDeepStrictEqual(reply.payload, writes[i])));
+    const rows = await router.requestHost('listSessions');
+    const channels = await router.requestHost('invoke', { op: 'channels.list', args: {} });
+    t.ok('自分のクラウドも停止中のまま会話とチャンネルを読める',
+      rows[0]?.id === 's1' && channels.channels[0]?.id === 'c1' && hosts.hostConnection('local').state === 'cloud-stopped');
+    hosts.closeAll();
+  }
   const rawSent = [];
   const peer = {
     state: 'cloud-stopped', ready: null, generation: 1,

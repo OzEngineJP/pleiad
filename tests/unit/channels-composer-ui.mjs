@@ -1,4 +1,5 @@
 import { withChannel } from '../lib/channels-page.mjs';
+import { createShellHistory } from '../../web/shell-history.mjs';
 // チャンネル・スレッドの入力欄を Chats の入力欄に揃えた部分の、画面を持たない判定:
 // 送る本文（文中の添付の印・文末に付く添付・順番）・書きかけの保存の形と上限・添付つきの投稿の本文の描き方・配線。
 // 画面の打鍵（貼り付け・ドロップ・一覧・下書きの復元・スレッド）は tests/browser/channels-composer.cjs（実ブラウザー）。
@@ -13,6 +14,36 @@ export const title = 'チャンネルの入力欄（Chats に揃えた分）: �
 
 
 export default async function (t) {
+  const thread = { threadId: 'P', sessions: { owl: 's1' } };
+  const history = createShellHistory({ currentSession: () => null, atBottom: () => false });
+  await withChannel(async ({ pane }) => {
+    const visible = () => [...document.querySelectorAll('.th-shell:not([hidden]) code')].map(node => node.textContent).join();
+    pane.onEvent({ type: 'shell.start', sessionId: 's1', runId: 'r1', command: 'first' });
+    t.ok('実行したスレッドにシェルの行が出る', visible() === 'first');
+    pane.onEvent({ type: 'channelThread', channelId: 'c1', threadId: 'P', thread: { ...thread, sessions: { owl: 's2' } } });
+    t.ok('同じスレッドで bot の会話が替わっても前の行が残る', visible() === 'first');
+    thread.threadId = 'Q';
+    const opening = pane.openThread('c1', 'Q');
+    t.ok('別のスレッドを読み込んでいる間も前の行が出ない', visible() === '');
+    await opening;
+    t.ok('元の会話と同じ ID を持つ分岐先にも前の行が出ない', visible() === '');
+    history.receive({ type: 'shell.output', sessionId: 's1', runId: 'r1', stream: 'stderr', text: 'error' });
+    history.receive({ type: 'shell.done', sessionId: 's1', runId: 'r1', exitCode: 127 });
+    pane.onEvent({ type: 'shell.start', sessionId: 's1', runId: 'r2', command: 'second' });
+    t.ok('移動先ではそこで実行した行だけが出る', visible() === 'second');
+    Object.assign(thread, { threadId: 'P', sessions: { owl: 's2' } });
+    await pane.openThread('c1', 'P');
+    t.ok('元のスレッドに戻ると元のシェルの行だけが出る', visible() === 'first');
+    t.ok('別のスレッドを見ていた間の出力と終了も元の行に反映される',
+      document.querySelector('.th-shell code')?.title === 'error 127');
+  }, { thread, posts: ['P', 'Q'].map(id => ({ id, channelId: 'c1', author: { kind: 'human' }, text: id, at: 1 })),
+    services: { shellRow(message) {
+      const node = document.createElement('code');
+      node.textContent = message.command;
+      history.register(message, node, () => { node.title = `${message.stderr} ${message.exitCode}`; });
+      return node;
+    } } });
+
   // ---- 送る本文（web/client.mjs の submit と同じ決まり）
   const a = { path: 'C:\\up\\a.png', name: 'a.png', mime: 'image/png' }, b = { path: '/up/b.txt', name: 'b.txt' }, c = { path: '/up/c.pdf', name: 'c.pdf', mime: 'application/pdf' };
   t.ok('文中の印はそのまま。文中に無い添付だけ、末尾に印の行を足す（日本語の印）', (() => {

@@ -164,13 +164,14 @@ function createRemoteWindows(deps) {
   async function createHostWindow(hostId, sessionId = null, { cloud = false } = {}) {
     const d = await hosts.device();
     // クラウドと分かるときだけ起こす。自前の中継や Plus の PC では Plus のクラウド状態を尋ねず、失敗や遅さで窓開きを邪魔しない
-    if (cloud || hosts.isCloudHost(hostId)) await hosts.ensureCloudHost(hostId, { wake: true });
-    const proxy = await d.open(hostId);
+    const scope = (cloud || hosts.isCloudHost(hostId)) && await hosts.ensureCloudHost(hostId, { wake: true });
+    const proxy = await d.open(hostId, scope?.tenantId ? scope : null);
     const via = proxy.link.via ?? 'own';
     const closeProxy = () => (hosts.hasEmbeddedOwner(hostId) ? Promise.resolve() : d.close(hostId).catch(() => {}));
     let rec;
     try { rec = (await d.list()).find(h => h.hostId === hostId && (h.via ?? 'own') === via); }
     catch (e) { await closeProxy(); throw e; }
+    if (!rec && scope?.tenantId) rec = { hostId, hostName: scope.name, relayUrl: scope.relayUrl };
     if (!rec) { await closeProxy(); throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' }); }
     const name = displayName(rec);
     const origin = `http://127.0.0.1:${proxy.port}`;

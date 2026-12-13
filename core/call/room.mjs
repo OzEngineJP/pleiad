@@ -40,10 +40,17 @@ export function createCallRoomsV2({
     } catch { /* 通知の失敗で席を残さない */ }
   }
 
+  function guestRow(row) {
+    if (!row.task?.target) return row;
+    const { target, ...task } = row.task;
+    return { ...row, task };
+  }
+
   function deliver(r, p, event) {
     try {
       send(p.id, { type: 'call', sessionId: null, version: CALL_VERSION, hostInstance, callId: r.callId,
-        ...route(r, p), ...event });
+        ...route(r, p), ...event,
+        ...(p.guestRef && event.signal === 'transcript' ? { row: guestRow(event.row) } : {}) });
       return true;
     } catch { return false; }
   }

@@ -15,7 +15,7 @@ import { createNotesSession } from '../../core/voice/notes-session.mjs';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
 import { fakeClock } from '../lib/fake-clock.mjs';
 import { DAILY_LIMIT_MINUTES, LOCAL_QWEN } from '../../core/voice/settings.mjs';
-import { toneFrame } from '../lib/fake-openrouter.mjs';
+import { fakeCallRoute, toneFrame } from '../lib/fake-openrouter.mjs';
 
 export const name = 'call-voice';
 export const title = '通話の書き起こし、bot の呼びかけと読み上げ、利用上限を確かめる';
@@ -90,7 +90,7 @@ async function testTranscript(t) {
   const join = actor => rooms.run('call.join', actor, fixtures.requests['call.join']);
   const { callId, room } = await join(owner);
   await join(other);
-  const target = { kind: 'call', version: 4, callId, room, peer: owner.connId };
+  const target = { kind: 'call', version: 5, callId, room, peer: owner.connId };
   const results = [];
   const clients = { stt: { transcribe: () => results.shift() } };
   const voice = createCallVoice({
@@ -161,7 +161,7 @@ async function testTranscript(t) {
   const delayed = Promise.withResolvers();
   results.push(delayed.promise);
   b.frames(true, 8);
-  const ref = { version: 4, callId, room, channelId: room.channelId };
+  const ref = { version: 5, callId, room, channelId: room.channelId };
   await rooms.run('call.leave', owner, ref);
   await rooms.run('call.leave', other, ref);
   const ending = transcript.flush(callId);
@@ -266,7 +266,13 @@ async function testCallBots(t, dir) {
   });
   const bot = { id: 'owl', name: 'Owl', backend: 'fake', dmChannelId: 'dm', dmSessionId: 'session' };
   const members = [bot.id];
-  let route;
+  let agents = 0;
+  const normal = fakeCallRoute(async (prompt, signal) => {
+    prompts.push({ prompt, signal, botId: prompt.includes('You are Fox') ? 'fox' : 'owl' });
+    await answer?.promise;
+    return result?.text ?? 'First sentence. Second sentence.';
+  });
+  let route = normal;
   const translate = i18n.getFixedT('en');
   const createTurns = voice => createCallBots({
     t: translate,
@@ -277,24 +283,19 @@ async function testCallBots(t, dir) {
     bots: { list: async () => [bot, { ...bot, id: 'other', dmSessionId: 'other' }, { ...bot, id: 'fox', name: 'Fox' }] },
     host: {
       botEnablement: { allowed: () => true },
-      getBackend: () => ({ capabilities: { internalCall: true }, internalTurn() {} }),
-      async internalCall(args) {
-        prompts.push(args);
-        await answer?.promise;
-        return result ?? { text: 'First sentence. Second sentence.' };
-      },
+      internalCall() { agents++; },
     },
   });
   let turns = createTurns(voice);
   const join = fixtures.requests['call.join'];
   const { room, callId } = await rooms.run('call.join', actor, join);
   await rooms.run('call.join', other, join);
-  const ref = { version: 4, channelId: room.channelId, room, callId };
+  const ref = { version: 5, channelId: room.channelId, room, callId };
   await turns.start(actor, ref);
   const connect = person => {
     const ws = fakeWs();
     voice.connect(ws, person);
-    ws.hello({ version: 4, kind: 'call', room, callId, peer: person.connId });
+    ws.hello({ version: 5, kind: 'call', room, callId, peer: person.connId });
     return ws;
   };
   const sockets = [actor, other].map(connect);
@@ -401,13 +402,9 @@ async function testCallBots(t, dir) {
     && prompts[6].prompt.includes('Fox: Owl can help.'));
   await turns.run('call.bot.remove', actor, { ...ref, requestId: '12', botId: 'fox' });
   rooms.disconnect('a');
-  result = { aborted: true, reason: 'timeout' };
   await Promise.all([human('stale', { text: 'previous' }), human('latest', { text: 'next' })]);
   t.ok('1人なら呼びかけ不要で古い要求は文脈だけに残す', prompts.length === 8
     && prompts.at(-1).prompt.endsWith('B: previous\n> B: next') && !prompts.at(-1).prompt.includes('Owl pending'));
-  t.ok('生成は60秒まで、時間切れでは聞き取りに戻る', prompts.at(-1).timeoutMs === 60_000
-    && turns.live(callId).bots[0].status === 'listening');
-  result = { text: '[[no-reply]]' };
   await human('silent');
   t.ok('沈黙の印は読み上げず記録しない', prompts.at(-1).prompt.includes(result.text) && replies().length === 4);
   result = { text: 'One. Two.' };
@@ -436,18 +433,18 @@ async function testCallBots(t, dir) {
     noteLimit: date => { noted = date; },
     fetchImpl: async () => new Response(JSON.stringify({ error: { code: 'credit_exhausted', resetAt } }), { status: 429 }),
   };
-  result = { text: 'Fallback.' };
+  const beforeFailure = replies().length;
   await human('limit');
   const fallback = turns.live(callId).bots[0].fallback;
-  t.ok('中継の上限で同じ発言に一度だけエージェントが答え、戻る日を伝える',
+  t.ok('中継の上限では発言せず、戻る日を伝える',
     noted === resetAt && fallback?.reason === 'limit' && fallback.resetAt === resetAt
-    && prompts.length === 11 && replies().at(-1).text === 'Fallback.');
+    && !agents && replies().length === beforeFailure);
   let available;
   route.modelAvailable = ok => { available = ok; };
   route.fetchImpl = async () => new Response(JSON.stringify({ error: { code: 'model_unavailable' } }), { status: 503 });
   await human('unavailable');
-  t.ok('503 model_unavailable もエージェントで答える', available === false && prompts.length === 12
-    && turns.live(callId).bots[0].fallback?.reason === 'key' && replies().at(-1).text === 'Fallback.');
+  t.ok('モデル停止中もエージェントを起こさない', available === false && !agents
+    && turns.live(callId).bots[0].fallback?.reason === 'key' && replies().length === beforeFailure);
   let output;
   const body = new ReadableStream({ start(controller) { output = controller; } });
   route.fetchImpl = async () => new Response(body);
@@ -460,7 +457,7 @@ async function testCallBots(t, dir) {
   output.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"次です。"}}]}\n\ndata: [DONE]\n\n'));
   output.close();
   await running;
-  t.ok('直接返せるときはエージェントを呼ばずに話す', available === true && prompts.length === 12 && !turns.live(callId).bots[0].fallback
+  t.ok('直接返せるときはエージェントを呼ばずに話す', available === true && !agents && !turns.live(callId).bots[0].fallback
     && replies().at(-1).text === 'はい。次です。');
   const requests = [];
   const prior = replies().length;
@@ -479,7 +476,7 @@ async function testCallBots(t, dir) {
   t.ok('受信中の続きを含めて一度だけ作り直し、未再生の文は履歴に残さない', requests.length === 2
     && requests[1].includes('最初の言葉') && requests[1].includes('その続き') && !requests[1].includes('まだ途中')
     && replies().length === prior + 1 && replies().at(-1).text === '続きですね。');
-  route = undefined;
+  route = normal;
   sockets[1].msg({ t: 'spk', on: true });
   result = { text: '先です。後です。' };
   const firstMuted = Promise.withResolvers();
@@ -520,7 +517,7 @@ async function testCallBots(t, dir) {
   turns.onHumanDrop(callId);
   joined.close(1006);
   rooms.disconnect(listener.connId);
-  route = undefined;
+  route = normal;
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
     result = { text: '再生待ちです。続きです。' };
@@ -549,12 +546,13 @@ async function testCallBots(t, dir) {
         if (!status) throw new Error();
         return new Response('data: {"error":{}}\n\ndata: [DONE]\n\n', { status });
       } };
-    result = { text: 'Retry ' + status + '.' };
+    const count = replies().length;
     await human('retry-' + status);
-    t.ok('最初の文字より前の失敗を代行 ' + status, replies().at(-1).text === result.text &&
-      turns.live(callId).bots[0].fallback?.reason === ([401, 402, 403].includes(status) ? 'key' : undefined));
+    const fallback = turns.live(callId).bots[0].fallback;
+    t.ok('生成失敗時にエージェントを起こさない ' + status, !agents && replies().length === count &&
+      ([401, 402, 403].includes(status) ? fallback?.reason === 'key' : fallback === undefined));
   }
-  route = undefined;
+  route = normal;
   const previous = replies().length;
   await usage.add({ callSeconds: DAILY_LIMIT_MINUTES * 60 });
   result = { text: 'Text only.' };
@@ -666,7 +664,7 @@ async function testCallBots(t, dir) {
   const ws = fakeWs();
   cloudVoice.connect(ws, { ...actor, dmSession: async () => 'session', check: async () => true,
     screen: { signal: new AbortController().signal, live: () => true } });
-  ws.hello({ version: 4, kind: 'call', room: dmRoom, callId: leaving, peer: actor.connId });
+  ws.hello({ version: 5, kind: 'call', room: dmRoom, callId: leaving, peer: actor.connId });
   await clock.flush();
   const pendingReply = turns.onHumanFinal({ callId: leaving, row: { id: 'dm-question', rev: 1, at: 10,
     phase: 'final', speaker: { kind: 'person', name: 'A', id: 'owner' }, text: 'Owl?' } });
@@ -685,7 +683,7 @@ async function testCallBots(t, dir) {
   feed.close();
   await pendingReply;
   cloudVoice.close();
-  route = undefined;
+  route = normal;
 
   await usage.add({ callSeconds: DAILY_LIMIT_MINUTES * 60 });
   turns = createTurns(createCallVoice({ usage, cloudClients: () => ({}) }));

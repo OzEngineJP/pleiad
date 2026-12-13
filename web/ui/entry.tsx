@@ -22,7 +22,7 @@ import { mountWaitsBar } from './composer/WaitsBar';
 import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
 import { mountSendingRow } from './channels/SendingRow';
 import { contentsHost, plainHost, createComposerNotices as mountComposerNotices, createThreadComposer as mountThreadComposer } from './channels/ChannelComposer';
-import { getSelfPerson, PersonFaceView, subscribeSelfPerson, type PersonFaceProps } from './parts/PersonFace';
+import { getSelfPerson, personSrc, PersonFaceView, subscribeSelfPerson, type PersonFaceProps } from './parts/PersonFace';
 import { ReactionAddButton, ReactionRow } from './channels/Reactions';
 import { ThreadFoot } from './channels/ThreadFoot';
 import { ChannelBoard, type ChannelBoardProps } from './channels/ChannelBoard';
@@ -262,8 +262,8 @@ export function renderReactions(post: Parameters<typeof ReactionRow>[0]['post'],
   return host;
 }
 
-/** 今の自分（ホストのオーナーの名前・uid。web/ui/parts/PersonFace.tsx） */
-export { getSelfPerson };
+/** 今の自分（ホストのオーナーの名前・uid。web/ui/parts/PersonFace.tsx）と、人の顔の画像の URL（宛先の塊の顔が使う） */
+export { getSelfPerson, personSrc };
 
 // 人の顔の取り付け（投稿の行・チャンネルの頭のメンバー）。投稿の行は mjs が描き直すたびに作り直し、外した根を unmount しない。
 // 根ごとに自分の知らせを受けると捨てた行が残り続けるので、器は弱い参照で持ち、自分が替わったときは画面にある器だけを描き直す。
