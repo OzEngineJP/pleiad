@@ -13,6 +13,7 @@ type Props = {
   labelledBy?: string;
   onClose?: () => void;
   opener?: OverlayOpener;
+  onKeyDown?: ComponentProps<'dialog'>['onKeyDown'];
   initialFocus?: RefObject<HTMLElement | null>;
   dismissOutside?: boolean;
   /** Asked first when Esc is pressed; returning false keeps the dialog open (something inside took the key back instead). */
@@ -21,7 +22,7 @@ type Props = {
   children: ReactNode;
 };
 
-export function Dialog({ id, label, labelledBy, onClose, opener, initialFocus, dismissOutside = true, escape, className = '', children }: Props) {
+export function Dialog({ id, label, labelledBy, onClose, opener, initialFocus, onKeyDown, dismissOutside = true, escape, className = '', children }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const previous = useRef<HTMLElement | null>(null);
@@ -50,7 +51,7 @@ export function Dialog({ id, label, labelledBy, onClose, opener, initialFocus, d
   };
   useOverlay(surface, dismiss, opener ?? (() => previous.current), initialFocus, dismissOutside && Boolean(onClose), true, escape);
   return createPortal(<dialog ref={dialog} id={id} aria-label={label} aria-labelledby={labelledBy} className={`shared-dialog ${className}`}
-    onCancel={event => { event.preventDefault(); dismiss(); }}>
+    onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); dismiss(); }}>
     <div ref={surface} className="shared-dialog-content" tabIndex={-1}>
       <OverlayContainer.Provider value={container}>{children}</OverlayContainer.Provider>
     </div>
