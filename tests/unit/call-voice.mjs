@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { createCallVoice } from '../../core/voice/call-voice.mjs';
 import { createCallRoomsV2, SEAT_MS } from '../../core/call/room.mjs';
 import { createCallTranscript } from '../../core/call/transcript.mjs';
+import { i18n } from '../../core/i18n.mjs';
 import { createCallBots } from '../../core/bots/call-turn.mjs';
 import { createNotesSession } from '../../core/voice/notes-session.mjs';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
@@ -219,6 +220,7 @@ async function testCallBots(t) {
   const bot = { id: 'owl', name: 'Owl', backend: 'fake', dmChannelId: 'dm', dmSessionId: 'session' };
   const members = [bot.id];
   const turns = createCallBots({
+    t: i18n.getFixedT('en'),
     rooms, transcript, voice, now: clock.now,
     channels: { lastBot: async (_channelId, choices) => choices.has('fox') ? 'fox' : null, post: args => posts.push(args), get: async ({ channelId }) => channelId === 'dm'
       ? { id: channelId, kind: 'dm', botId: bot.id } : { id: channelId, kind: 'channel', members } },

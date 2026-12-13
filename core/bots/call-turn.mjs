@@ -52,7 +52,7 @@ async function resolveTarget(host, bot) {
   return { backend, accountId, endpoint };
 }
 
-export function createCallBots({ rooms, transcript, voice, host, channels, bots, now = Date.now }) {
+export function createCallBots({ rooms, transcript, voice, host, channels, bots, t, now = Date.now }) {
   const calls = new Map();
   const live = callId => ({ bots: [...(calls.get(callId)?.members.values() ?? [])].map(m => m.view) });
   const announce = callId => rooms.publishBots({ callId, ...live(callId) });
@@ -95,7 +95,7 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
         announce(c.callId);
         return;
       }
-      const text = host.currentLocale?.() === 'ja' ? `はい、${bot.name}です。` : `Hi, this is ${bot.name}.`;
+      const text = t('channels:call.v2.bot.greeting', { name: bot.name });
       try {
         await speak(c, member, ++c.turn, text);
       } catch {

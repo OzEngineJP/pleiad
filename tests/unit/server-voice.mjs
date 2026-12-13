@@ -2,6 +2,7 @@
 import http from 'node:http';
 import { EventEmitter } from 'node:events';
 import { createVoiceHost } from '../../core/voice/host.mjs';
+import { i18n } from '../../core/i18n.mjs';
 import { createCallBots } from '../../core/bots/call-turn.mjs';
 import { createCallRoomsV2 } from '../../core/call/room.mjs';
 import { createCallAdmission } from '../../core/call/admission.mjs';
@@ -71,7 +72,7 @@ async function cloudCalls(t, dataDir, creditTest = false) {
     }, getPrefs: async () => ({}),
     uiLang: () => 'ja', t: key => key, resolveThread: async () => null,
     clients: { generate, stt: { transcribe: async () => ({ text: 'hello' }), begin: ({ onStatus }) => onStatus({ status: 'ready' }) } } });
-  const turns = createCallBots({ rooms, transcript, channels, bots, voice: host.callVoice, host: {
+  const turns = createCallBots({ t: i18n.getFixedT('ja'), rooms, transcript, channels, bots, voice: host.callVoice, host: {
     botEnablement: { allowed: () => true },
     getBackend: () => ({ capabilities: { internalCall: true }, internalTurn() {} }),
     internalCall: async () => ({ text: 'こんにちは。' }),
@@ -151,7 +152,8 @@ async function cloudCalls(t, dataDir, creditTest = false) {
         member.send({ t: 'mute', on: true });
         member.send({ t: 'mute', on: false });
       };
-      t.ok('通話者の券で Plus が最初の挨拶を合成する', await waitFor(() => member.audio.length) && tickets.length === 2 &&
+      t.ok('通話者の券で Plus が最初の挨拶を合成する', await waitFor(() => member.audio.length) && transcript.live(callId).rows[0]?.text === 'はい、Botです。'
+        && tickets.length === 2 &&
         tickets.at(-1).actorUid === 'u' && tickets.at(-1).purpose === 'voice' && !generated);
       speech = false;
       speak();
