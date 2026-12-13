@@ -42,7 +42,7 @@ try {
 
   async function scenario(state, width, theme = 'light') {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 1000 }, colorScheme: theme, locale: 'ja-JP' });
-    const commands = new Map(), held = [], counts = {};
+    const commands = new Map(), held = [], pendingRequests = [], counts = {};
     let downstream;
     const behavior = { hold: new Set(), fail: new Set(), replace: {} };
     if (['pending', 'report-race'].includes(state)) behavior.hold.add('sessionContext');
@@ -64,7 +64,8 @@ try {
       ws.onMessage(raw => {
         const m = JSON.parse(String(raw));
         if (m.kind === 'command') { commands.set(m.id, m.command); counts[m.command] = (counts[m.command] ?? 0) + 1; }
-        upstream.send(raw);
+        if (state === 'report-race' && m.command === 'sessionContext') pendingRequests.push(() => upstream.send(raw));
+        else upstream.send(raw);
       });
       upstream.onMessage(raw => {
         const m = JSON.parse(String(raw));
@@ -113,6 +114,10 @@ try {
     const expectText = async text => { await page.waitForFunction(text => document.querySelector('.scx')?.innerText.includes(text), text); };
     if (state === 'report-race') {
       await page.waitForFunction(() => document.querySelector('.scx')?.innerText.includes('読み込み中'));
+      // Force loading to precede the response on every platform, rather than relying on network speed.
+      assert.equal(held.length, 0, 'the sessionContext request has not reached the server yet');
+      await waitUntil(() => pendingRequests.length, 'sessionContext request');
+      pendingRequests.splice(0).forEach(send => send());
       // Loading is painted when the request starts, before its response reaches this proxy.
       // Wait for the held response, then still require its report (do not wait away a missing report).
       const response = await waitUntil(() => held.find(r => r.name === 'sessionContext'), 'held sessionContext response');
