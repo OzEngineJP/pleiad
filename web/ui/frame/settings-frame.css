@@ -52,8 +52,6 @@
   background:transparent;box-shadow:none;border-radius:0;padding-inline:0}
 .settings-lane :is(.agent-card,.rt-cand-row,.cx-list,.cx-note){background:transparent}
 /* 接続先の行は、札にせず 1 行ずつ並べる（左端は見出しに揃える） */
-/* 文字ボタンが右へ出る 12px も透明なカードの内側に含める。行の幅と右端は保つ。 */
-.settings-lane .conn-panel .mp-acct.cc{padding-right:12px;margin-right:-12px}
 .settings-lane .agent-list{gap:0;padding-block:0}
 .settings-lane .agent-card{padding:var(--sp-1) 0}
 .settings-lane .rt-table :is(th,td){background:transparent}
