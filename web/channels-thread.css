@@ -63,6 +63,7 @@
 /* 設定のチップのアイコン（Chats の入力欄と同じ線画） */
 .th-composer .crow > .chip > svg.i,.wk-composer .crow > .chip > svg.i{width:14px;height:14px;flex:none}
 /* 送信待ち・`!` の行。`!` の行は Chats の .m.cmd をそのまま入れ、上に「〜の作業場所で実行」 */
+.th-shell-store{display:none}
 .th-shell-where{margin:8px 0 2px 46px;font-size:var(--fs-xs);color:var(--ink-weak)}
 /* 分岐: 枝の頭の「分岐元」の一行。分けた投稿の直後の行は Chats の .branch-row */
 .th-branch-from{margin:6px 0 2px 46px;font-size:var(--fs-xs);color:var(--ink-weak)}
