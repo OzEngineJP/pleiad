@@ -1,18 +1,14 @@
-// playwright-cli run-code --filename=tests/browser/git-panel.cjs
+// node tests/run-browser.mjs git-panel.cjs
 // git パネル（docs/design-system.md「git の動き」）: Ctrl+Shift+G・タブ（線画 + 語）・コミットの行を開く箱（同時に 1 つ・Esc）・
 // 差分（左右は常に折り返す・新規のファイルは 1 列）・キーボード。
-// Open an isolated PLEIAD_BACKENDS=fake server first (token git-panel-test, port 7433, PLEIAD_LOCALE=ja). Never run against live data.
 // 「コミットしていない分」の一覧はグラフの下に出さず、「未コミットの変更」の行の箱にまとめる（作業場所に未コミットの変更があれば、その箱を初めから開く。
 // 無いと、その節は「変更が無い」の 1 行を確かめる。両方を通すなら、REPO に未コミットの変更（ステージ済みと変更の両方）がある状態と無い状態で 1 回ずつ流す）。
 // tests/lib/git-panel-seed.mjs で用意した専用のリポジトリを使う。変更なしの回だけ GIT_PANEL_CLEAN=1 を指定する。
-async (page) => {
-  // run-code は Node のモジュールも process も使えない。試験用の作業場所の絶対パスを書いてから実行する。
-  const REPO = '';
-  if (!REPO) throw Error('tests/lib/git-panel-seed.mjs の作業場所を指定してください');
+async (page, { url, work: REPO }) => {
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   await page.setViewportSize({ width: 1280, height: 860 });
-  await page.goto('http://127.0.0.1:7433/?token=git-panel-test');
+  await page.goto(url);
   await page.waitForTimeout(800);
   if (await page.locator('#onboardingDialog[open]').count()) await page.locator('#closeOnboarding').click();
   await page.locator('#cwdChip').click();
