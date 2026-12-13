@@ -14,23 +14,32 @@ export function createChannelCall(host, ui, createConversationCalls, sidebar) {
   let cancel, android, view, closed = false, page = true;
   async function prepareShare() {
     cancel?.();
+    if (!view) return false;
+    const target = page || closed ? display : desktop;
+    const requestId = ui.requestId();
     const { promise, resolve } = Promise.withResolvers();
-    const onCancel = cancel = () => resolve(null);
+    const onCancel = cancel = () => {
+      if (cancel !== onCancel) return;
+      cancel = null;
+      target.pick(null);
+      resolve(null);
+    };
     const onPick = source => resolve(source);
-    display.pick({ sources: null, onPick, onCancel });
+    target.pick({ requestId, sources: null, onPick, onCancel });
     share.sources().then(sources => {
-      if (cancel === onCancel) display.pick({ sources, onPick, onCancel });
+      if (cancel === onCancel) target.pick({ requestId, sources, onPick, onCancel });
     }, onCancel);
     const pick = await promise;
     if (cancel !== onCancel) return false;
     cancel = null;
-    display.pick(null);
+    target.pick(null);
     return pick ? share.arm(pick.id) : false;
   }
 
   const calls = createConversationCalls(host, {
     openReplySettings: host.openReplySettings,
     self, notify, prepareShare: share ? prepareShare : undefined,
+    cancelShare: () => cancel?.(),
     onRooms(at, info) {
       uids.set(at, info.selfUid);
       options.refreshVoice?.();
@@ -105,6 +114,7 @@ export function createChannelCall(host, ui, createConversationCalls, sidebar) {
     });
   }
   function close() {
+    cancel?.();
     closed = true;
     calls.setHidden(true);
     paint();
@@ -127,7 +137,6 @@ export function createChannelCall(host, ui, createConversationCalls, sidebar) {
     unsubscribe();
     offVoice?.();
     cancel?.();
-    cancel = null;
     android?.();
     attention.dispose();
     pip?.dispose();

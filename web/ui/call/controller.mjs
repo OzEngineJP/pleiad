@@ -429,6 +429,7 @@ export function createCallController(host, deps = {}) {
         break;
       default: {
         const key = { mic: 'audio', camera: 'camera', share: 'screen' }[action];
+        if (action === 'share') deps.cancelShare?.();
         if (s.engine.snapshot().media[key] === value) return;
         if (action === 'mic') await s.engine.setAudio(value);
         if (action === 'camera') {
