@@ -4,7 +4,7 @@ import { POLICY_FILE } from '../../core/remote/shared-host-policy.mjs';
 // 共有は、デスクトップの口（plyDesktop.callShare）と getDisplayMedia を試験の中で差し替える（キャンバスの映像）。
 // 実行: node tests/browser/channel-call.mjs   （CHANNEL_CALL_SHOTS=<ディレクトリ> で 1280・360 のライトとダーク を撮る。PW_CORE・PW_CHROMIUM で替えられる）
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・空きポート）だけと話す。実データには触れない。
-import { startFakeOpenRouter } from '../lib/fake-openrouter.mjs';
+import { setupCallReply, startFakeOpenRouter } from '../lib/fake-openrouter.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -94,7 +94,7 @@ try {
     const people = ['alice', 'bob', 'carol'].slice(0, id === dm ? 2 : 3).map(uid => ({ uid, addedAt: Date.now() }));
     await store().saveChannel({ id, name, kind: id === dm ? 'direct' : 'channel', workspaceId: tenant, people, members: [], createdAt: Date.now() });
   }
-  server = await startServer({ entry: path.join(ROOT, 'tests/lib/call-members.mjs'), env: { TEST_TENANT: tenant, PLEIAD_VOICE_API: api.url, PLEIAD_STT_REPLY_FILE: reply, PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' }, dataDir, timeoutMs: 60_000 });
+  server = await startServer({ entry: path.join(ROOT, 'tests/lib/call-members.mjs'), env: { TEST_TENANT: tenant, PLEIAD_VOICE_API: api.url, PLEIAD_OPENROUTER_API: api.url, PLEIAD_STT_REPLY_FILE: reply, PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' }, dataDir, timeoutMs: 60_000 });
   admin = await open({ port: server.port, token: server.token });
   await admin.cmd('authLogin', { backend: 'fake' }).catch(() => {});
   await admin.cmd('completeSetup', { backend: 'fake' });
@@ -285,6 +285,8 @@ try {
     await shots(reader, 'record-human');
     await reader.context.close();
   } finally { member.close(); }
+  await setupCallReply(admin);
+  const recap = '通話のまとめです。';
   const owl = await invoke('bots.create', { name: 'Owl', backend: 'fake', persona: 'echo:了解です' });
   const local = await invoke('channels.create', { name: 'standup', members: [owl.id] });
   const owner = await person('', { hash: feedHash(local.id) });
@@ -323,10 +325,16 @@ try {
   await owner.page.evaluate(hash => { location.hash = hash; }, feedHash(local.id));
   await owner.page.getByText(L.history.record, { exact: true }).waitFor({ timeout: WAIT_MS });
   await shots(owner, 'lines-record');
+  const [startPost] = await store().snapshot(local.id);
+  await owner.page.evaluate(hash => { location.hash = hash; }, feedHash(local.id) + '/' + startPost.id);
+  await owner.page.locator('#chThread').getByText(recap, { exact: true }).waitFor({ timeout: WAIT_MS });
   const localPosts = await store().snapshot(local.id);
+  check(localPosts.length === 3 && localPosts[1].notice?.kind === 'callEnded'
+    && localPosts[2].author.kind === 'system' && localPosts[2].text === recap && localPosts[2].threadId === startPost.id,
+  '開始と終了のほかは開始スレッドに通話のまとめが一度だけ届く');
   const tx = await invoke('call.transcript', { version: 5, callId: localPosts[0].notice.call, offset: 0, limit: 10 });
   const [hello, question, answer, after] = tx.posts;
-  check(localPosts.length === 2 && tx.posts.length === 4
+  check(tx.posts.length === 4
     && hello.author.kind === 'bot' && hello.text.includes(owl.name)
     && question.author.kind === 'person' && answer.author.kind === 'bot' && answer.text.includes('了解です')
     && after.author.kind === 'person' && after.text.includes('次の確認'),

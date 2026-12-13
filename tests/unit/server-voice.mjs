@@ -16,7 +16,7 @@ import path from 'node:path';
 import WebSocket from 'ws';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
-import { startFakeOpenRouter, toneFrame } from '../lib/fake-openrouter.mjs';
+import { fakeCallRoute, startFakeOpenRouter, toneFrame } from '../lib/fake-openrouter.mjs';
 import { startPleiadAgentFixture } from '../lib/pleiad-agent-fixture.mjs';
 import { BINARY_AUDIO } from '../../core/voice/session.mjs';
 import { voiceAllowed } from '../../core/voice/access.mjs';
@@ -72,11 +72,10 @@ async function cloudCalls(t, dataDir, creditTest = false) {
     }, getPrefs: async () => ({}),
     uiLang: () => 'ja', t: key => key, resolveThread: async () => null,
     clients: { generate, stt: { transcribe: async () => ({ text: 'hello' }), begin: ({ onStatus }) => onStatus({ status: 'ready' }) } } });
-  const turns = createCallBots({ t: i18n.getFixedT('ja'), rooms, transcript, channels, bots, voice: host.callVoice, host: {
-    botEnablement: { allowed: () => true },
-    getBackend: () => ({ capabilities: { internalCall: true }, internalTurn() {} }),
-    internalCall: async () => ({ text: 'こんにちは。' }),
-  } });
+  const turns = createCallBots({ t: i18n.getFixedT('ja'), rooms, transcript, channels, bots, voice: host.callVoice,
+    replyRoute: () => fakeCallRoute(() => 'こんにちは。'),
+    host: { botEnablement: { allowed: () => true } },
+  });
   const screens = createVoiceScreens();
   const runtime = { uid: 'u', tenantId: 'org', generation: 1 };
   const scope = { deviceKind: 'browser', workspaceKind: 'organization', hostKind: 'cloud',

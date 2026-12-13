@@ -4,12 +4,11 @@ import path from 'node:path';
 import WebSocket from 'ws';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
-import { startFakeOpenRouter, toneFrame } from '../lib/fake-openrouter.mjs';
+import { setupCallReply, startFakeOpenRouter, toneFrame } from '../lib/fake-openrouter.mjs';
 
 export const name = 'server-call-voice';
 export const title = 'サーバーで旧通話の拒否、音声の認可、bot の参加・応答、投稿と分けた通話記録を確かめる';
 
-const KEY = 'sk-or-v1-0123456789abcdef0123456789abcdef';
 // wait: 偽の OpenRouter・fake の bot の非同期の結果を待つ（出来事の口が無いので、条件を短い間隔で見る）
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, ms = 15000) { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await sleep(20); } return fn(); }
@@ -36,8 +35,7 @@ export default async function (t) {
   const sockets = [];
   try {
     await a.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
-    const key = await a.cmd('setApiKey', { provider: 'openrouter', key: KEY });
-    await a.cmd('setApiKeyUse', { use: 'call:reply', id: key.id });
+    const KEY = await setupCallReply(a);
     const owl = await a.cmd('invoke', { op: 'bots.create', args: { name: 'Owl', icon: '🦉', backend: 'fake', persona: '短く答える' } });
     const ch = await a.cmd('invoke', { op: 'channels.create', args: { name: 'standup', purpose: '朝会', members: [owl.id] } });
     const read = async (threadId) => (await a.cmd('invoke', { op: 'channels.read', args: { channelId: ch.id, ...(threadId ? { threadId } : {}) } })).posts ?? [];

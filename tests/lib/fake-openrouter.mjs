@@ -87,6 +87,13 @@ export function toneFrame(voiced, samples = 1365) {
   return out;
 }
 
+export async function setupCallReply(admin) {
+  const KEY = 'sk-or-v1-0123456789abcdef0123456789abcdef';
+  const key = await admin.cmd('setApiKey', { provider: 'openrouter', key: KEY });
+  await admin.cmd('setApiKeyUse', { use: 'call:reply', id: key.id });
+  return KEY;
+}
+
 function callStream(content) {
   return 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\ndata: [DONE]\n';
 }
