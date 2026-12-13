@@ -217,7 +217,12 @@ export function CompatEndpointsPanel({ store }: { store: Store }) {
     const n: number = result?.models?.length ?? 0;
     // ④ モデル（確認が通ったあと。編集では保存済みの割り当てを最初から見せる）
     let models: ReactNode = null;
-    if (form.phase === 'ok' || editing) {
+    if (!editing && form.phase === 'fail' && result?.code === 'models') {
+      const label = claude ? CLAUDE_ROLES[0].label : t('compat.form.defaultModel');
+      models = <div className="mp-grid"><Field label={label}>
+        {modelCombo('main', form.roles.main ?? '', v => store.updateRole('main', v), label)}
+      </Field></div>;
+    } else if (form.phase === 'ok' || editing) {
       if (claude) {
         models = <>
           <div className="mp-grid">{CLAUDE_ROLES.map((r: { key: string; label: string }) =>

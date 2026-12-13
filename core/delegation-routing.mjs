@@ -584,11 +584,12 @@ export function sameIdentity(a, b) {
 export function checkCandidate(candidate, { usage, settings, now, blocked = () => null, endpoints = [], limitsOnly = false }) {
   const parsed = parseCandidate(candidate, { allowDefault: true });
   const entry = parsed ? usage?.[parsed.backend] : null;
+  // 使用率の窓だけ既定のモデル名を解決する。上限の記録・解除は実行時の指定（既定なら空）で行う。
   const modelForUsage = parsed ? usageModel(entry, parsed) : null;
   if (limitsOnly && parsed && !parsed.endpoint) {
     const account = parsed.account ?? (entry?.accountable || Array.isArray(entry?.accounts) ? '' : null);
     const row = Array.isArray(entry?.accounts) ? entry.accounts.find(a => a.account === account) : entry;
-    const held = blocked(parsed.backend, modelForUsage, account);
+    const held = blocked(parsed.backend, parsed.model, account);
     if (held) return { ok: false, ...held, account };
     const checkedAt = row && Object.hasOwn(row, 'checkedAt') ? row.checkedAt : entry?.checkedAt;
     const accountLabel = row?.label ?? null;
@@ -612,12 +613,12 @@ export function checkCandidate(candidate, { usage, settings, now, blocked = () =
     const row = entry.accounts.find(a => a.account === (parsed.account ?? ''));
     if (!row) return { ok: false, reason: 'unavailable', detail: 'no_account', account: parsed.account ?? '', accountLabel: null, checkedAt };
     const labelled = { account: row.account, accountLabel: row.label ?? null };
-    return { ...labelled, ...assessRow(parsed.backend, modelForUsage, row, { checkedAt, policy, settings, now, blocked, free: isFree(entry, parsed.model) }) };
+    return { ...labelled, ...assessRow(parsed.backend, parsed.model, row, { modelForUsage, checkedAt, policy, settings, now, blocked, free: isFree(entry, parsed.model) }) };
   }
   // 登録が無い（または持てない）エージェントに、アカウントを書いた候補
   if (parsed.account) return { ok: false, reason: 'unavailable', detail: 'no_account', account: parsed.account, accountLabel: null, checkedAt };
   const staleReason = checkedAt == null ? 'usage_unknown' : now - checkedAt > STALE_MS ? 'usage_stale' : null;
-  const held = blocked(parsed.backend, modelForUsage, entry.accountable ? '' : null);
+  const held = blocked(parsed.backend, parsed.model, entry.accountable ? '' : null);
   if (held) return { ok: false, reason: held.reason, ...(held.until ? { until: held.until } : {}), account: entry.accountable ? '' : null, checkedAt };
   const free = isFree(entry, parsed.model);
   const windows = free ? [] : windowsFor(parsed.backend, modelForUsage, entry.windows);
@@ -654,12 +655,12 @@ function checkEndpoint(parsed, { endpoints, blocked }) {
 export const endpointSlot = id => `endpoint:${id}`;
 
 /** 登録したアカウントの 1 行を見る（checkCandidate・pickAccount）。行ごとの取得時刻が古ければ、枠より先にそれで後回しにする */
-function assessRow(backend, model, row, { checkedAt, policy, settings, now, blocked, free = false }) {
+function assessRow(backend, model, row, { modelForUsage, checkedAt, policy, settings, now, blocked, free = false }) {
   if (!row.runnable) return { ok: false, reason: 'unavailable', detail: 'no_token', checkedAt };
   const held = blocked(backend, model, row.account);
   if (held) return { ok: false, reason: held.reason, ...(held.until ? { until: held.until } : {}), checkedAt };
   if (free) return { ok: true, free: true, checkedAt: Object.hasOwn(row, 'checkedAt') ? row.checkedAt : checkedAt, maxUsed: 0, weeklyRate: 0, windows: [] };
-  const windows = windowsFor(backend, model, row.windows);
+  const windows = windowsFor(backend, modelForUsage, row.windows);
   const verdict = judgeWindows(windows, policy);
   const rowAt = Object.hasOwn(row, 'checkedAt') ? row.checkedAt : checkedAt;
   const rowStale = rowAt == null ? 'usage_unknown' : now - rowAt > STALE_MS ? 'usage_stale' : null;
@@ -684,7 +685,7 @@ export function pickAccount({ backend, model = null, accounts, usage, settings, 
   const rows = list.map((account, i) => {
     const row = entry.accounts.find(a => a.account === account);
     const rowModel = model ?? entry.defaultModels?.[account] ?? null;
-    return { account, i, check: row ? assessRow(backend, rowModel, row, { checkedAt: entry.checkedAt ?? null, policy, settings, now, blocked, free: isFree(entry, model) }) : { ok: false } };
+    return { account, i, check: row ? assessRow(backend, model, row, { modelForUsage: rowModel, checkedAt: entry.checkedAt ?? null, policy, settings, now, blocked, free: isFree(entry, model) }) : { ok: false } };
   }).filter(r => r.check.ok);
   rows.sort((a, b) => Number(Boolean(a.check.deferred)) - Number(Boolean(b.check.deferred)) || pressure(a.check, b.check, now) || a.i - b.i);
   return rows[0]?.account ?? list[0];

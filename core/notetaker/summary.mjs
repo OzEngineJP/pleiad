@@ -102,6 +102,11 @@ export class SummaryError extends Error {
   constructor(code, until = null) { super(code); this.name = 'SummaryError'; this.code = code; this.until = until; }
 }
 
+// 自動要約でモデルの指定がなくても、表示と使用枠には解決済みの名前を使う。
+export function summaryModels(light, fallback) {
+  return { slotModel: light?.model ?? fallback, model: light ? light.model : fallback };
+}
+
 // quota_high の候補だけ、判定に使った使用量から要約の案内用に解除時刻を読む。
 export function summaryResetAt(candidate, usage, now = Date.now()) {
   const target = parseCandidate(candidate, { allowDefault: true });
@@ -152,7 +157,7 @@ export async function createSummary(host, input, { signal, now = Date.now, choic
     const resolved = await host.resolve(target).catch(() => null);
     const agent = (resolved?.backend.label ?? host.label(target.backend)).slice(0, 120);
     if (!resolved) { fallback ??= { agent }; continue; }
-    const { backend, model, accountId, endpoint, modelLabel } = resolved;
+    const { backend, slotModel: model = resolved.model, accountId, endpoint, modelLabel } = resolved;
     const slot = { backend: backend.id, model, account: accountId, endpoint: endpoint?.id ?? '' };
     const key = JSON.stringify(slot);
     if (attempted.has(key)) continue;

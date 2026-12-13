@@ -182,7 +182,7 @@ import { CODEX_LABEL_KIND, hasHeldCodexThread, stopHeldAppServer } from './backe
 import { preserveHeldProcessesForRestart as preserveClaudeProcessesForRestart, cliVersion } from './backends/claude-held.mjs';
 import { stopHeldOpencode, sweepOpencodeEnvFiles } from './backends/opencode-held.mjs';
 import { stopHeldAgy, sweepIdleAtStart } from './backends/antigravity.mjs';
-import { summaryResetAt } from './notetaker/summary.mjs';
+import { summaryModels, summaryResetAt } from './notetaker/summary.mjs';
 import { cloudVoiceReady } from './voice/cloud-models.mjs';
 import { createVoiceHost, VOICE_PATH } from './voice/host.mjs';
 import { voicesReferenceCheckOf } from './voice/notes-voices.mjs';
@@ -2970,7 +2970,8 @@ async function resolveSummaryTarget(target) {
   const automatic = target.light || (target.candidate && !target.model && !endpoint);
   const light = automatic ? await scoped.summaryDefaults?.(models) : null;
   const defaultModel = endpoint?.roles?.main || models['']?.resolvesTo || Object.keys(models)[0] || '';
-  const model = light?.model ?? (target.model || defaultModel);
+  const selection = summaryModels(light, target.model || defaultModel);
+  const model = selection.slotModel;
   if (target.model && !await validModel(scoped, target.model, cwd, target.endpoint)) return null;
   const effort = light?.effort ?? (automatic ? undefined : await resolveEffort(null, target.effort, scoped, model, cwd, await endpointRow(target.endpoint)));
   const display = model || defaultModel;
@@ -2983,7 +2984,8 @@ async function resolveSummaryTarget(target) {
     if (state.reason === 'unavailable') return null;
     if (state.reason === 'quota_high') return { backend, accountId, model, held: { until: summaryResetAt(candidate, usage) } };
   }
-  return { backend, accountId, endpoint, model, modelLabel, effort, cwd, locale: currentLocale() };
+  return { backend, accountId, endpoint, ...selection,
+    modelLabel, effort, cwd, locale: currentLocale() };
 }
 
 async function delegationRoutingState(bot = null) {

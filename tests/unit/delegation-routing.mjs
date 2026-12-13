@@ -2,6 +2,7 @@
 // 自動選択のモデルは偽の fetch とだけ話す（本物の OpenRouter へは送らない）。LLM は呼ばない
 import { buildAgyModels } from '../../core/backends/antigravity-models.mjs';
 import { effortCapability } from '../../core/effort.mjs';
+import { createSlotLimits } from '../../core/slot-limits.mjs';
 import { KINDS, SIGNALS, DEFAULTS, DEFAULT_JUDGE, DECISION_THRESHOLD, levelOrder, kindOrder, EFFORT_LEVELS, normalizeSettings, migrateLegacySettings, pruneEfforts, fitEffort, decideEffort, effortTierFor, RoutingSettingsError, difficultyOf, judgeWindows, windowsFor, checkCandidate, pickAccount, sameIdentity, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, candidateId,
   route, routeFromLevel, pinnedRouting, manualRouting, candidateStates, settingsWarnings, parseCandidate, elapsedPercent, formatSkippedCandidates } from '../../core/delegation-routing.mjs';
 import { askJudge, judgeDifficulty, normalizeKey, TASK_LIMIT, JUDGE_USE, JUDGE_SERVICE } from '../../core/delegation-judges.mjs';
@@ -223,6 +224,17 @@ export default async function (t) {
   t.ok('取得間隔の 3 倍（STALE_MS）を超えた使用量は usage_stale で飛ばし、次の候補（Claude）へ', target(st) === 'claude:null@main' && st.routing.skipped[0].reason === 'usage_stale');
   t.ok('usageAt は選んだ候補の取得時刻（飛ばした古い候補の時刻ではない）。飛ばした候補には各自の取得時刻', st.routing.usageAt === new Date(NOW - 60_000).toISOString()
     && st.routing.skipped[0].checkedAt === new Date(NOW - STALE_MS - 60_000).toISOString());
+  {
+    const limits = createSlotLimits({ now: () => NOW });
+    const usage = { ...S1, antigravity: { ...S1.antigravity, defaultModels: { '': 'gemini-4-neon-high' } } };
+    const blocked = (...args) => limits.get(...args) && { reason: 'recently_limited' };
+    const check = limitsOnly => checkCandidate('antigravity:', { usage, settings, now: NOW, blocked, limitsOnly });
+    limits.record({ backend: 'antigravity', model: '' });
+    t.ok('既定のモデル名が分かっても通常・上限のみの両方で停止中の枠を飛ばす',
+      check(false).reason === 'recently_limited' && check(true).reason === 'recently_limited');
+    limits.clear('antigravity', '', null);
+    t.ok('既定の枠の解除後は両方で選べる', check(false).ok && check(true).ok);
+  }
   const again = route({ kind: 'trivial', judged: { judge: DEFAULT_JUDGE, signals: zero }, settings, usage: S1, now: NOW, rejected: { 'antigravity:': 'model_unknown' } });
   t.ok('選んだ後の確かめで落ちた候補（rejected）は理由を付けて飛ばし、次の候補へ', target(again) === 'claude:null@main' && again.routing.skipped[0].reason === 'model_unknown');
   const rejectedClaude = route({ kind: 'design', judged: { judge: DEFAULT_JUDGE, signals: byDifficulty.high }, settings: withOz, usage: S1, now: NOW,
