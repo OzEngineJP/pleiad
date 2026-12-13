@@ -91,7 +91,7 @@
   "mobile-skill-tap-bot-switch.mjs": 44,
   "model-picker-scroll.mjs": 20,
   "motion-switch.mjs": {"seconds": 5, "suite": "motion-switch-browser", "env": {"B1_BROWSER_TEST": "1"}},
-  "notification-inbox.cjs": 18,
+  "notification-inbox.cjs": {"seconds": 18, "unsent": true},
   "page-scroll-chase-input.mjs": 11,
   "pages.cjs": {"seconds": 60, "suite": "pages-routes", "env": {"BROWSER_PAGES_TEST": "1"}},
   "pleiad-agent-picker.cjs": {"seconds": 4, "node": true},

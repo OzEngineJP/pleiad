@@ -23,6 +23,8 @@ export async function runBrowserCase(file, options = {}) {
       await client.cmd('invoke', { op: 'settings.set', args: { key, value } });
     }
     if (root) await makeRoot(rig);
+    // Provide a sidebar row without completing a turn (the inbox must start empty).
+    if (options.unsent) await client.cmd('newSession', { backend: 'fake', cwd: rig.work });
     const state = await beforeOpen?.(rig);
     const { url } = rig;
     await page.goto(url);

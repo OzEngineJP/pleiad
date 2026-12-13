@@ -752,13 +752,14 @@ export function createSidebar(host, getTabs) {
       }
     } catch { return false; }
     // bots.get・channels.get・routines.get はワークスペースで絞らない。覚えていた場所（前のワークスペースで開いたもの）を開き直さないよう、今の所の一覧にあるかも見る
-    return inCurrentWorkspace(view);
+    return await inCurrentWorkspace(view) === true;
   }
   async function inCurrentWorkspace(view) {
     if (!S.loaded) await load();
     if (view?.kind === 'routine') {
       const store = getRoutineStore(host, view.hostId ?? 'local');
-      if (!store.loaded) await store.refresh();
+      await store.waitForCurrentList();
+      if (!store.hasCurrentList) return null;
     }
     return inWorkspace(view);
   }
@@ -830,13 +831,13 @@ export function createSidebar(host, getTabs) {
       // ほかのホストの成功や前回の一覧では、手元の場所の所属は判定できない。
       const answer = answersByHost.get('local');
       if (!answer || answer.unreached) return null;
-      if (view.kind === 'routine') {
-        const store = getRoutineStore(host, 'local');
-        if (!store.loaded) await store.refresh();
-      }
-      return disposed ? null : inWorkspace(view);
+      const belongs = await inCurrentWorkspace(view);
+      return disposed ? null : belongs;
     },
     load, loadFresh, hostsChanged,
+    reconnected() {
+      routineStores.get('local')?.store.invalidate();
+    },
     /** ルーティンの見出しを開く（閉じたレールの時計から。中身は次の描き直しで出る） */
     openRoutines() { setRoutinesOpen(true); },
     dispose() {
