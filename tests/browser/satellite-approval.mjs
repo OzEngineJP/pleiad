@@ -1,6 +1,7 @@
 // Run: node tests/browser/satellite-approval.mjs
 // Uses the conversation's agent-browser window and an isolated fake server.
 // SATELLITE_SHOTS optionally keeps screenshots inside the worktree.
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
