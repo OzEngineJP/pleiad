@@ -6,13 +6,13 @@
 // 種を入れた fake サーバーを別ポート・別のデータ置き場で立ててから流す（実データには向けない）:
 //   node tests/browser/visualize-widen-seed.mjs <空のデータ置き場> <作業ディレクトリ>
 //   PLEIAD_BACKENDS=fake AGENT_HOST_DATA=<データ置き場> PLEIAD_PORT=7439 PLEIAD_TOKEN=visualize-widen-test PLEIAD_LOCALE=ja node core/server.mjs
-async (page) => {
-  const HOME = 'http://127.0.0.1:7439/?token=visualize-widen-test';
+async (page, { url: HOME = 'http://127.0.0.1:7439/?token=visualize-widen-test' } = {}) => {
   const ID = 'visualize-widen';
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   const near = (a, b, d = 1.5) => Math.abs(a - b) <= d;
-  await page.setViewportSize({ width: 1280, height: 800 });
+  // 脇の幅が 368px でも本文を 40px より大きく広げられる窓で測る。
+  await page.setViewportSize({ width: 1440, height: 800 });
   await page.goto(HOME);
   await page.locator(`.row[data-session="${ID}"]`).waitFor();
   // 初めての案内は少し遅れて開くことがある
@@ -77,10 +77,12 @@ async (page) => {
   await settle();
   if ((await geo()).widened) { await button.focus(); await page.keyboard.press('Enter'); await settle(); }
   await page.locator('#browserEntry').click();
-  await page.waitForTimeout(600);
+  await page.locator('body.file-preview-open #filePreview').waitFor();
   await button.focus();
   await page.keyboard.press('Enter');
-  await page.locator('#filePreview .visualize-fill').waitFor();
+  const title = page.frameLocator('#filePreview .bu-local-page:visible').locator('h1#title');
+  await title.waitFor();
+  check(await title.textContent() === 'chart', '右の欄に同じ可視化の本文が出る');
   const inPane = await geo();
   check(!inPane.widened, `右の欄を開いている間は、列の中では広げずに右の欄に映す（${JSON.stringify(inPane)}）`);
   return { passed: true, checks: results };

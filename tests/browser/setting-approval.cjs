@@ -5,7 +5,7 @@
 // 稼働表示に「承認を待っている」を出さない）→ 許可で設定が変わってカードが 1 行に畳まれ、結果の通知（「設定の変更の結果（変更した）」の 1 行）が会話に届く。拒否も同じ。
 // 設定のほかの guarded の操作も同じカードで、見出し・項目名・許可のボタン・畳んだ 1 行が操作の言葉になる: 送り手より確認の少ない会話への送信
 // （sessions.send。「送信」「…別の会話にメッセージを送ろうとしています」「送信を許可」）と、会話のシェルでのコマンド（shell.run。「コマンド」「…コマンドを実行しようとしています」「実行を許可」）。
-// 認証済みで、案内を閉じた fake の会話（新しいセッション）から始める。サーバーは prefs.json に confirmAgentSites: true を入れておく
+// 認証済みで、案内を閉じた fake の会話（新しいセッション）から始める。サイト確認は開始時に有効にする
 // （PLEIAD_BACKENDS=fake AGENT_HOST_DATA=<一時ディレクトリ> PLEIAD_PORT=<空きポート> PLEIAD_LOCALE=ja node core/server.mjs）。
 async page => {
   const later = page.locator('#closeOnboarding');
@@ -37,6 +37,8 @@ async page => {
   await page.reload();
   await later.click({ timeout: 5000 }).catch(() => {});
 
+  await page.waitForFunction(() => window.__ws?.readyState === WebSocket.OPEN);
+  await page.evaluate(() => window.__cmd('invoke', { op: 'settings.set', args: { key: 'confirmAgentSites', value: true } }));
   const call = (args) => 'control:' + JSON.stringify({ name: 'set_setting', arguments: args });
   const callOp = (op, args) => 'control:' + JSON.stringify({ name: 'call_op', arguments: { op, args } });
   // 今の会話に送る
@@ -123,6 +125,7 @@ async page => {
   await idle();
   await pendingText('設定「エージェントがサイトを使う前に確認」', '操作「settings.set」');
   await shot('setting-pending');
+  await page.locator('#abort').waitFor({ state: 'hidden' });
   const card = await page.evaluate(() => {
     const m = document.querySelector('.mw.card');
     const q = (s) => m.querySelector(s);
