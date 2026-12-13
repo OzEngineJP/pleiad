@@ -305,8 +305,7 @@ try {
   await inviteBot.click();
   const tile = card(owner).locator('.cv-stage [data-kind="bot"]');
   await tile.waitFor();
-  const greeting = /^(はい、Owlです。|Hi, this is Owl\.)$/;
-  await card(owner).locator('.cv-txr:not([data-partial]) .cv-txt').filter({ hasText: greeting }).waitFor({ timeout: WAIT_MS });
+  await card(owner).locator('.cv-txr:not([data-partial]) .cv-txt').first().filter({ hasText: owl.name }).waitFor({ timeout: WAIT_MS });
   await owner.page.evaluate(() => window.speak());
   await card(owner).locator('.cv-txr:not([data-partial]) .cv-txt').filter({ hasText: '了解です' }).waitFor({ timeout: WAIT_MS });
   await shots(owner, 'window-bot');
@@ -328,7 +327,7 @@ try {
   const tx = await invoke('call.transcript', { version: 3, callId: localPosts[0].notice.call, offset: 0, limit: 10 });
   const [hello, question, answer, after] = tx.posts;
   check(localPosts.length === 2 && tx.posts.length === 4
-    && hello.author.kind === 'bot' && greeting.test(hello.text)
+    && hello.author.kind === 'bot' && hello.text.includes(owl.name)
     && question.author.kind === 'person' && answer.author.kind === 'bot' && answer.text.includes('了解です')
     && after.author.kind === 'person' && after.text.includes('次の確認'),
   '挨拶と返事が一度ずつあり、解除後の発言には返事がなく、書き起こしは投稿にしない');

@@ -1,3 +1,7 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createVoiceUsage } from '../../core/voice/usage.mjs';
 import { generate } from '../lib/fake-tts-runner.mjs';
 import { EventEmitter } from 'node:events';
 import { createCallVoice } from '../../core/voice/call-voice.mjs';
@@ -171,13 +175,16 @@ async function testTranscript(t) {
   voice.close();
 }
 
-async function testCallBots(t) {
+async function testCallBots(t, dir) {
+  let day = 1;
+  const usage = createVoiceUsage({ file: path.join(dir, 'usage.json'), now: () => new Date(2026, 0, day).getTime() });
+  await usage.add({ callSeconds: DAILY_LIMIT_MINUTES * 60 });
   const clock = fakeClock();
   const fakes = createCallFakes();
   const actor = { authenticated: true, owner: true, uid: null, workspaceId: null, connId: 'a' };
   const other = { ...actor, owner: false, uid: 'b', connId: 'b' };
   const sent = [], posts = [], prompts = [], audio = [];
-  let allowed = true, seconds = DAILY_LIMIT_MINUTES * 60, answer, synthesis, fail = false, result, qwenPhase = 'loading';
+  let allowed = true, answer, synthesis, fail = false, result, qwenPhase = 'loading';
   const qwenVoices = [];
   let prepared = false, preparationFails = false;
   const rooms = createCallRoomsV2({
@@ -193,7 +200,7 @@ async function testCallBots(t) {
   });
   const voice = createCallVoice({
     transcript, sockets: new Map(), now: clock.now, uiLang: () => 'en', phrases: () => ({}),
-    usage: { today: async () => ({ callSeconds: seconds }), add: async delta => { seconds += delta.callSeconds; } },
+    usage,
     getPrefs: () => ({ voice: { ttsModel: LOCAL_QWEN, ttsVoice: 'aiden', supertonicVoice: 'F2' } }),
     clients: {
       supertonicVoice: 'F2',
@@ -219,8 +226,9 @@ async function testCallBots(t) {
   });
   const bot = { id: 'owl', name: 'Owl', backend: 'fake', dmChannelId: 'dm', dmSessionId: 'session' };
   const members = [bot.id];
-  const turns = createCallBots({
-    t: i18n.getFixedT('en'),
+  const translate = i18n.getFixedT('en');
+  const createTurns = voice => createCallBots({
+    t: translate,
     rooms, transcript, voice, now: clock.now,
     channels: { lastBot: async (_channelId, choices) => choices.has('fox') ? 'fox' : null, post: args => posts.push(args), get: async ({ channelId }) => channelId === 'dm'
       ? { id: channelId, kind: 'dm', botId: bot.id } : { id: channelId, kind: 'channel', members } },
@@ -235,6 +243,7 @@ async function testCallBots(t) {
       },
     },
   });
+  let turns = createTurns(voice);
   const join = fixtures.requests['call.join'];
   const { room, callId } = await rooms.run('call.join', actor, join);
   await rooms.run('call.join', other, join);
@@ -251,7 +260,7 @@ async function testCallBots(t) {
   const error = promise => promise.then(() => null, e => e);
   const choices = await turns.run('call.bot.list', actor, ref);
   t.ok('1 日の上限でも文字で話せる bot を選べる', choices.bots.length === 1 && choices.bots[0].available);
-  seconds = 0;
+  day++;
   t.ok('キーなしで手元の読み上げを使える', !(await voice.botReason(room.channelId, callId)));
   t.ok('読み上げの実装がなければ音声を使えない', await createCallVoice({}).botReason(room.channelId, callId) === 'tts');
   allowed = false;
@@ -267,8 +276,10 @@ async function testCallBots(t) {
   t.ok('準備中は呼び出し中', first.bots[0].status === 'ringing');
   const answered = count => waitFor(() => sockets[0].audio.length === count
     && turns.live(callId).bots[0]?.status === 'listening');
-  t.ok('参加直後に一度だけ挨拶し、返事の生成は呼ばない', await answered(1) && !prompts.length
-    && transcript.live(callId).rows[0]?.text === 'Hi, this is Owl.' && audio.length === 1);
+  const heard = await answered(1);
+  const greeting = transcript.live(callId).rows[0];
+  t.ok('参加直後に一度だけ挨拶し、返事の生成は呼ばない', heard && !prompts.length
+    && greeting?.speaker.kind === 'bot' && greeting.text.includes(bot.name) && audio.length === 1);
   await human('before');
   t.ok('参加を全員に同じ連番で送る', sent.filter(e => e.signal === 'botState' && e.seq === sent.at(-1).seq).length === 2);
   await human('old', { at: 1 });
@@ -279,14 +290,15 @@ async function testCallBots(t) {
   t.ok('2人の会話では名前を呼ぶまで起こさない', !prompts.length);
   sockets[0].speak();
   await clock.flush();
-  const replies = () => transcript.live(callId).rows.filter(r => r.speaker.kind === 'bot' && !r.text.startsWith('Hi, this is '));
+  const replies = () => transcript.live(callId).rows.filter(r => r.speaker.kind === 'bot'
+    && r.text !== translate('channels:call.v2.bot.greeting', { name: r.speaker.name }));
   t.ok('呼ばれなかった発言も残し、参加前・空・途中の行を除く', prompts[0]?.prompt.includes('B: a bowl Owl-2')
     && !/B: (Owl (before|old|partial)|\s*$)/m.test(prompts[0].prompt));
   t.ok('人の新しい確定だけで応答し、複数文を1行に保存', prompts.length === 1 && prompts[0].prompt.endsWith('question')
     && replies().length === 1 && replies()[0].text.includes('Second') && replies()[0].phase === 'final'
     && fakes.calls.filter(c => c.method === 'appendFinal').length === 3);
   t.ok('手元のモデルに言語と声を渡し、音声の時間を席数によらず計上', audio[0]?.extra.lang === 'en'
-    && audio[0].sid === 1 && Math.abs(seconds - 0.3) < 0.001);
+    && audio[0].sid === 1 && Math.abs((await usage.today()).callSeconds - 0.3) < 0.001);
   t.ok('各文は一度合成し2席に同じ番号で送る', audio.length === 3 && sockets.every(ws => ws.audio.length === 3
     && ws.json.filter(m => m.t === 'seg.end').length === 3
     && ws.json.filter(m => m.t === 'seg').every((m, i) => ws.audio[i].readUInt32LE(1) === m.id)));
@@ -353,7 +365,7 @@ async function testCallBots(t) {
   result = { text: '[[no-reply]]' };
   await human('silent');
   t.ok('沈黙の印は読み上げず記録しない', prompts.at(-1).prompt.includes(result.text) && replies().length === 5);
-  seconds = DAILY_LIMIT_MINUTES * 60;
+  await usage.add({ callSeconds: DAILY_LIMIT_MINUTES * 60 });
   result = { text: 'Text only.' };
   const before = audio.length;
   await human('limited');
@@ -364,10 +376,17 @@ async function testCallBots(t) {
   await human('limited-again');
   t.ok('上限後に再追加しても挨拶と返事は文字だけで残る', replies().length === 7 && audio.length === before
     && turns.live(callId).bots[0].status === 'listening');
-  seconds = 0;
+  day++;
+  fail = false;
+  sockets[1].msg({ t: 'spk', on: false });
+  const received = sockets[1].audio.length;
+  result = { text: 'Good morning.' };
+  await human('next-day');
+  t.ok('日付が変わると同じ通話で読み上げが戻る', replies().at(-1).text === result.text
+    && sockets[1].audio.length === received + 1 && (await usage.today()).callSeconds > 0);
   rooms.close();
   await human('ended');
-  t.ok('終了後は起こさず投稿は常に0件', prompts.length === 11 && !posts.length);
+  t.ok('終了後は起こさず投稿は常に0件', prompts.length === 12 && !posts.length);
   await transcript.flush(callId);
   prepared = false;
   preparationFails = true;
@@ -381,10 +400,21 @@ async function testCallBots(t) {
     await waitFor(() => turns.live(dm.callId).bots[0]?.reason === 'prepare') && !transcript.live(dm.callId).rows.length);
   rooms.close();
   await transcript.flush(dm.callId);
+
+  await usage.add({ callSeconds: DAILY_LIMIT_MINUTES * 60 });
+  turns = createTurns(createCallVoice({ usage, cloudClients: () => ({}) }));
+  const cloudDm = await rooms.run('call.join', actor, { ...join, channelId: 'dm', room: dmRoom });
+  await turns.start(actor, { ...ref, room: dmRoom, channelId: 'dm', callId: cloudDm.callId }, 'session');
+  t.ok('クラウドの DM は音声接続を待たずに参加時に日次上限を返す',
+    turns.live(cloudDm.callId).bots[0]?.reason === 'daily');
+  rooms.close();
+  await transcript.flush(cloudDm.callId);
   voice.close();
+  await usage.flush();
 }
 
 export default async function (t) {
-  await testCallBots(t);
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'call-voice-'));
+  try { await testCallBots(t, dir); } finally { await fs.rm(dir, { recursive: true, force: true }); }
   await testTranscript(t);
 }

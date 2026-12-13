@@ -152,7 +152,9 @@ async function cloudCalls(t, dataDir, creditTest = false) {
         member.send({ t: 'mute', on: true });
         member.send({ t: 'mute', on: false });
       };
-      t.ok('通話者の券で Plus が最初の挨拶を合成する', await waitFor(() => member.audio.length) && transcript.live(callId).rows[0]?.text === 'はい、Botです。'
+      const heard = await waitFor(() => member.audio.length);
+      const greeting = transcript.live(callId).rows[0];
+      t.ok('通話者の券で Plus が最初の挨拶を合成する', heard && greeting?.speaker.kind === 'bot' && greeting.text.includes(bot.name)
         && tickets.length === 2 &&
         tickets.at(-1).actorUid === 'u' && tickets.at(-1).purpose === 'voice' && !generated);
       speech = false;

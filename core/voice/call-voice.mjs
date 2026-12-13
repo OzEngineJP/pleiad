@@ -33,7 +33,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     if (v) return v;
     v = {
       callId, connections: new EventEmitter(), members: new Set(), env: null,
-      speaker: null, reader: null, rate: TTS_SAMPLE_RATE, botMs: 0, todayAtStart: 0, limited: null, bytes: new Map(),
+      speaker: null, reader: null, rate: TTS_SAMPLE_RATE, botMs: 0, todaySeconds: 0, bytes: new Map(),
     };
     voices.set(callId, v);
     return v;
@@ -51,7 +51,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
   function segmentDone(v, id, o, failed) {
     deliver(v, m => sendJson(m.ws, o), id);
     for (const m of v.members) m.segments?.delete(id);
-    v.finished?.(failed || !!v.limited);
+    v.finished?.(failed || !!limit(v));
   }
 
   /** 部屋に 1 つの読み上げ。参加時に準備する */
@@ -94,17 +94,22 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     return v.speaker;
   }
 
+  // 当日分は発言ごとに台帳から読み直し、合成中は文ごとに加算する。
+  function limit(v) {
+    if (v.botMs >= CALL_LIMIT_MINUTES * 60_000) return 'call';
+    return v.todaySeconds >= DAILY_LIMIT_MINUTES * 60 ? 'daily' : null;
+  }
+
   /** bot が話した音の長さ（流したバイトから。途中で切れた文も流した分だけ）を、使った時間と上限に足す */
   function spoke(v, id) {
     const ms = ((v.bytes.get(id) ?? 0) / 2 / v.rate) * 1000;
     v.bytes.delete(id);
     if (!ms || v.cloud) return; // クラウドは通話の経過時間で計上する。
     v.botMs += ms;
+    v.todaySeconds += ms / 1000;
     usage.add({ callSeconds: ms / 1000 }).catch(() => {});
-    const reason = v.botMs >= CALL_LIMIT_MINUTES * 60_000 ? 'call'
-      : v.todayAtStart + v.botMs / 1000 >= DAILY_LIMIT_MINUTES * 60 ? 'daily' : null;
-    if (reason && !v.limited) {
-      v.limited = reason;
+    const reason = limit(v);
+    if (reason) {
       v.speaker?.cancel();
       everyone(v, { t: 'cancel' });
       notifyLimit(v);
@@ -113,7 +118,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
   }
 
   function say(v, text, info) {
-    if (v.limited || !v.speaker) return;
+    if (limit(v) || !v.speaker) return;
     v.speaker.speak(text, { first: info.first, ...(info.skip ? { skip: info.skip } : {}) });
   }
 
@@ -173,7 +178,6 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       };
     }
     async function setup(target) {
-      let today;
       // クラウドは画面と同じ DM を再検査し、許可を待つ間は枠を取らない。
       async function allowed() {
         return !closed && actor.screen.live() && (await dmSession(target)) === id && await actor.check(id);
@@ -192,7 +196,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
         actor.screen.signal.addEventListener('abort', disconnect, { once: true });
         id = await dmSession(target);
         if (!id || !actor.screen.live() || !await actor.check(id)) return reject('voice-target');
-        today = (await usage.today()).callSeconds;
+        const today = (await usage.today()).callSeconds;
         if (closed) return;
         if (today >= DAILY_LIMIT_MINUTES * 60) return reject('daily-limit');
         slot = reserve(cloudClients(actor.actor));
@@ -209,15 +213,16 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       v = voiceOf(target.callId);
       if (dmSession) {
         clearTimeout(deadline);
-        const started = now();
-        lastTick = lastActivity = started;
+        lastTick = lastActivity = now();
         v.callMs ??= 0;
         if (v.callMs >= CALL_LIMIT_MINUTES * 60_000) return reject('call-limit');
         v.cloud = { clients: slot.clients, activity, recheck };
-        poll = setInterval(() => {
-          account();
+        poll = setInterval(async () => {
+          await account();
+          const today = await usage.today();
+          if (closed) return;
           const reason = v.callMs >= CALL_LIMIT_MINUTES * 60_000 ? 'call'
-            : today + (lastTick - started) / 1000 >= DAILY_LIMIT_MINUTES * 60 ? 'daily'
+            : today.callSeconds >= DAILY_LIMIT_MINUTES * 60 ? 'daily'
             : lastTick - lastActivity >= IDLE_END_MS ? 'idle' : null;
           if (reason) {
             sendJson(ws, { t: 'limit', reason });
@@ -268,13 +273,14 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
 
   async function botReason(_channelId, _callId, dm) {
     // bot は音声接続より先に参加する。Plus の券は認可後にだけ取る。
-    return !clients.tts && !clients.generate && !(cloudClients && dm) ? 'tts' : undefined;
+    if (dm && cloudClients) return (await usage.today()).callSeconds >= DAILY_LIMIT_MINUTES * 60 ? 'daily' : undefined;
+    return !clients.tts && !clients.generate ? 'tts' : undefined;
   }
 
   function notifyLimit(v) {
     for (const m of v.members) sendJson(m.ws, v.noCredit
       ? { t: 'error', code: 'cloud-voice-credit' }
-      : { t: 'limit', reason: v.limited });
+      : { t: 'limit', reason: limit(v) });
   }
 
   // DM では席が先にできる。手元のモデルは並行して開き、クラウドは認可済みの接続を待つ。
@@ -287,14 +293,13 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     const [{ callSeconds: today }, prefs] = await Promise.all([usage.today(), v.speaker ? null : getPrefs()]);
     signal.throwIfAborted();
     if (voices.get(callId) !== v) throw new Error('tts');
-    if (today >= DAILY_LIMIT_MINUTES * 60) v.limited ??= 'daily';
-    if (v.noCredit || v.limited) {
+    v.todaySeconds = today;
+    if (v.noCredit || limit(v)) {
       await connected();
-      notifyLimit(v);
+      if (v.noCredit) notifyLimit(v);
       return;
     }
     if (!v.speaker) {
-      v.todayAtStart = today;
       v.env = { settings: normalizeVoiceSettings(prefs.voice), lng: uiLang() };
       ensureSpeaker(v);
     }
@@ -310,23 +315,22 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
   // 1 回の合成を全席で共有。文の番号と時間の上限は通話を通じて保つ。
   async function speakBot({ callId, text, signal }) {
     const v = voices.get(callId);
-    if (!v?.members.size || signal.aborted || v.noCredit || v.limited) return;
+    if (!v?.members.size || signal.aborted || v.noCredit) return;
     const cloud = v.cloud;
     if (cloud && !await cloud.recheck()) return;
-    if (!v.speaker) {
-      await prepareBot(callId, !!cloud, signal);
-      if (!v.speaker) return;
-    } else if ((await usage.today()).callSeconds >= DAILY_LIMIT_MINUTES * 60) {
-      v.limited = 'daily';
+    if (!v.speaker) await prepareBot(callId, !!cloud, signal);
+    else v.todaySeconds = (await usage.today()).callSeconds;
+    if (signal.aborted || voices.get(callId) !== v || v.cloud !== cloud) return;
+    if (limit(v)) {
       notifyLimit(v);
       return;
     }
-    if (signal.aborted || voices.get(callId) !== v || v.cloud !== cloud) return;
+    if (!v.speaker) return;
     const done = Promise.withResolvers();
     let remaining = 0, error = false;
     v.finished = failed => {
       error ||= failed;
-      if (--remaining === 0 || v.limited) done.resolve();
+      if (--remaining === 0 || limit(v)) done.resolve();
     };
     const cancel = () => {
       v.speaker.cancel();
