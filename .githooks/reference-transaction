@@ -17,8 +17,8 @@ while read -r old new ref; do
   {
     echo "main の更新を断りました: $new は origin/main に無いコミットです。"
     echo "main は push の直前にだけ動かします。作業は worktree のブランチで行い、"
-    echo "  git push origin HEAD:main   (worktree のブランチから出す)"
-    echo "  git pull --ff-only          (そのあと main を origin/main に追いつかせる)"
+    echo "  git push origin <branch>    (worktree のブランチを出して PR を作る)"
+    echo "  git pull --ff-only          (PR が main に入ったあと main を origin/main に追いつかせる)"
     echo "リリースは node scripts/release-bump.mjs <版> [--from <ブランチ>] [--push]。"
     echo "意図して動かすときだけ PLEIAD_MAIN_UPDATE=1 を付ける（push せずに置かない）。"
   } >&2

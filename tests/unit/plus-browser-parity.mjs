@@ -9,14 +9,17 @@ import { createConversationRepository } from '../../web/repository-status.mjs';
 export const name = 'plus-browser-parity';
 export const title = 'Plus のブラウザー版: 起動で新しい会話を作らず最後の会話を開く・確かめられない worktree の警告を出さない';
 
-async function boot({ openNewest, rows, initialAddress = null, current = null, hostId = 'local', listed = false, channels = false, deleted = null }) {
+async function boot({ openNewest, rows, initialAddress = null, current = null, hostId = 'local', listed = false, channels = false, deleted = null, duringWait }) {
   const calls = { select: [], startNew: 0 };
   await restoreConversationAtStartup({
     wanted: null, initialRoute: initialAddress ? { area: 'chats' } : null, initialAddress,
     currentId: () => current, currentHostId: () => hostId, sessions: () => rows, listReady: () => listed,
     openGate: { checkpoint: () => ({ stale: () => false }) },
     isDelegated: async () => false, onFirstList: () => {}, refreshList: async () => { rows = rows.filter(row => row.id !== deleted); }, loadThreadIndex: () => {},
-    mobile: () => openNewest, lazyNew: async () => openNewest, chatsVisible: () => !channels,
+    mobile: () => openNewest, lazyNew: async () => {
+      if (duringWait) current = await duringWait();
+      return openNewest;
+    }, chatsVisible: () => !channels,
     newest: (listed = rows) => listed[0] ?? null,
     select: async (id, options) => { calls.select.push(id); calls.options = options; current = id; },
     startNew: async options => { calls.startNew++; calls.lazy = options.lazy; current = 'new'; },
@@ -78,6 +81,8 @@ export default async function (t) {
     t.ok('PC の窓（前の会話を覚えていない）は今まで通り新しい会話から始める', desktop.startNew === 1 && desktop.select.length === 0);
     t.ok('Plus の空の一覧では送信するまで会話の作成を遅らせる', empty.startNew === 1 && empty.lazy === true);
     t.ok('デスクトップでは従来どおり作成する', desktop.lazy === false);
+    const chosen = await boot({ openNewest: false, rows, duringWait: async () => 'older' });
+    t.ok('起動でワークスペースを待つ間に選んだ会話を、新しい欄で上書きしない', chosen.startNew === 0);
   }
 
   // ---- worktree の確かめ

@@ -341,7 +341,7 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
   useEffect(() => {
     if (folderMissing) return;
     const unsubscribe = operations.subscribe((change?: string) => void refresh(change === 'usage' || change === 'endpoints'));
-    void refresh();
+    void refresh(false, true);
     return () => { readKeysVersion.current++; unsubscribe(); };
   }, [operations, refresh, folderMissing]);
 

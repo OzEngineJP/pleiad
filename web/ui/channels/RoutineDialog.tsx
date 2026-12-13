@@ -15,7 +15,7 @@ type Labels = {
 };
 
 type Actions = {
-  dismiss: () => void;
+  escape: () => boolean;
   cancel: () => void;
   save: () => void;
   tryRun: () => void;
@@ -93,7 +93,7 @@ export function openRoutineDialog(createRoot: MountRoot, labels: Labels, isNew: 
     ['notify', labels.notify, <><div className="row2" id="rsNotifyRow" /><p className="nt" id="rsNotifyNote" /></>],
   ] as const;
   flushSync(() => root.render(
-    <Dialog label={labels.title} className="routine-sheet" dismissOutside={false} onClose={actions.dismiss}>
+    <Dialog label={labels.title} className="routine-sheet" dismissOutside={false} escape={actions.escape} onClose={actions.cancel}>
       <form className="rs-form" noValidate method="dialog" ref={node => { form = node; }}
         onSubmit={event => { event.preventDefault(); actions.save(); }}>
         <h3 id="rsTitle" className="rs-title">

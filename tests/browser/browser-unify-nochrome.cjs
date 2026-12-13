@@ -16,7 +16,7 @@ async page => {
       const { createFileTreePresentation, createMenuPresentation, createSideToolOperations, createThreadPresentation, mountFilePreviewPane, mountFilePreviewState } = await import('/generated/react.mjs');
       const { renderMarkdown, renderToolCall } = await import('/render.mjs');
       const { userBodyHtml } = await import('/user-message.mjs');
-      const { configureIsolatedOrigin } = await import('/visualize-frame.mjs');
+      const { configureIsolatedOrigin, loadVisualizationFrame } = await import('/visualize-frame.mjs');
       // 会話のリンクの click を受ける口。画面では client.mjs が（link-menu.mjs を通して）読み込む
       await import('/link-open.mjs');
       document.documentElement.classList.add('side-closed');
@@ -32,7 +32,15 @@ async page => {
         if (state.pendingResolve) await new Promise(resolve => { state.finishResolve = resolve; });
         return { path:args.path, cwd:'D:/work', kind:args.path.endsWith('/docs') ? 'directory' : 'file', defaultAppAllowed:args.path.endsWith('.md') };
       };
-      const preview = setupFilePreview({ createFileTreePresentation, mountPane:mountFilePreviewPane, mountPreviewState:mountFilePreviewState, getContext:() => ({ sessionId:state.sessionId }), fileOperations: createSideToolOperations({ request: cmd }).files, useFile:() => {}, osActions:() => state.host,
+      const mountVisualization = (host, props) => {
+        const frame = document.createElement('iframe');
+        frame.className = 'visualize-frame visualize-fill';
+        host.replaceChildren(frame);
+        const update = ({ content, bundle }) => loadVisualizationFrame(frame, content, { bundle });
+        update(props);
+        return { update, dispose: () => frame.remove() };
+      };
+      const preview = setupFilePreview({ mountVisualization, createFileTreePresentation, mountPane:mountFilePreviewPane, mountPreviewState:mountFilePreviewState, getContext:() => ({ sessionId:state.sessionId }), fileOperations: createSideToolOperations({ request: cmd }).files, useFile:() => {}, osActions:() => state.host,
         showMenu:(...args) => menu.open(...args) });
       preview.configureBrowserUnify({ pageOpen:args => cmd('pageOpen', args), resolvePath:args => cmd('resolvePath', args),
         caps:() => ({ pages:8124 }), connected:() => state.connected, tabs:() => state.tabs,

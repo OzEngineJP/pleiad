@@ -31,6 +31,8 @@ async page => {
     await page.waitForFunction(() => !document.querySelector('.sched'));
   };
   await ready();
+  await page.locator('#groups .row[data-session^="fake-"]').click();
+  await page.waitForSelector('#cwdChip .git-br:not([hidden])');
   await reset('echo:ready'); await K.press('Control+Enter');
   await page.waitForFunction(() => !!document.querySelector('#log .m.user'));
   await page.waitForFunction(() => !document.querySelector('#send').disabled);
