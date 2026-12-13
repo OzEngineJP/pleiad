@@ -1,4 +1,4 @@
-// node tests/run-browser.mjs 1/8 または node tests/run-browser.mjs mobile-boot.cjs
+// node tests/run-browser.mjs 1/4 または node tests/run-browser.mjs mobile-boot.cjs
 import './lib/source-read-guard.cjs';
 import { spawnSync } from 'node:child_process';
 import weights from './browser-ci.json' with { type: 'json' };
