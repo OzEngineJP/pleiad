@@ -3,12 +3,12 @@
 //   - スレッドの頭の ToDo の入口は、そのスレッドの bot の会話ができてから出る。件数は入口の名前に出て、押すとスレッドの上に Chats と同じ浮く面が開く。
 //   - 中身はスレッドごと（別のスレッドへ移ると替わる）。bot が（ここでは操作で）ToDo を足すと、開いていなくても入口の名前の件数が変わる。
 //   - DM の頭の入口は、DM の会話（bot の dmSessionId）ができてから出る。bot ページ・ほかの面へ集計は出さない。
-//   - 狭い画面（360px）のスレッドの頭は、検索の虫眼鏡と ⋮ と ✕ だけ。ToDo は ⋮ のメニューの先頭「ToDo · n/m 完了」から、下からのシートで開く。入力欄の案内は「スレッドに返信」だけ。
+//   - 狭い画面（360px）のスレッドの頭は、☰・通話・⋮・✕。ToDo は ⋮ のメニューの「ToDo · n/m 完了」から、下からのシートで開く。入力欄の案内は「スレッドに返信」だけ。
 // Open an isolated PLEIAD_BACKENDS=fake server first (port 7436, token thread-deck-test):
 //   PLEIAD_BACKENDS=fake PLEIAD_FAKE_USAGE=1 PLEIAD_WORKTREES=off PLEIAD_LOCALE=ja PLEIAD_TOKEN=thread-deck-test PLEIAD_PORT=7436 AGENT_HOST_DATA=<一時の置き場> node core/server.mjs
 // Never run against live data（新しい置き場で。bot・チャンネル・スレッドは本物の操作で作る）。
-async page => {
-  const URL = 'http://127.0.0.1:7436/?token=thread-deck-test';
+async (page, { url } = {}) => {
+  const URL = url ?? 'http://127.0.0.1:7436/?token=thread-deck-test';
   const results = [];
   const check = (ok, label, detail) => { if (!ok) throw Error(label + (detail === undefined ? '' : ' ' + JSON.stringify(detail))); results.push(label); };
   const later = page.getByRole('button', { name: 'あとで', exact: true });
@@ -138,9 +138,9 @@ async page => {
   await page.locator('#chThread .post').first().waitFor();
   await until(async () => /\d\/\d/.test(await entry.getAttribute('aria-label')), 'the thread ToDo is loaded at 360px');
   const shown = await page.evaluate(() => [...document.querySelectorAll('#chThread .th-top button')]
-    .filter((b) => b.getClientRects().length && !b.closest('.th-crumb')).map((b) => b.className.split(' ').find((c) => /^th-/.test(c)) ?? b.id).join());
-  // 700px 以下の頭は ☰・⋮・✕ だけ。検索・ブラウザー・ToDo はチャットと同じく ⋮ のメニューへ移る
-  check(shown === 'th-side,thMore,th-close', 'at 360px the head has only ☰, ⋮ and ✕', shown);
+    .filter((b) => b.getClientRects().length && !b.closest('.th-crumb')).map((b) => b.className.split(' ').find((c) => /^th-/.test(c)) ?? (b.id || b.getAttribute('aria-label'))).join());
+  // 700px 以下の頭は ☰・通話・⋮・✕ だけ。検索・ブラウザー・ToDo はチャットと同じく ⋮ のメニューへ移る
+  check(shown === 'th-side,通話を始める,thMore,th-close', 'at 360px the head has only ☰, call, ⋮ and ✕', shown);
   check(await page.locator('#thPrompt').getAttribute('placeholder') === 'スレッドに返信', 'at 360px the input hint is just 「スレッドに返信」', await page.locator('#thPrompt').getAttribute('placeholder'));
   const menu = page.locator('.pop.menu:not([hidden]):not(.context-meter-pop)');
   await page.locator('#chThread #thMore').click();
