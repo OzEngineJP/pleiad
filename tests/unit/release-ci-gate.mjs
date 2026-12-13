@@ -1,3 +1,4 @@
+import { releaseCommitParent } from '../../scripts/release-files.mjs';
 // タグのリリースが main の CI の結果を使う判定（scripts/release-ci-gate.mjs、docs/release-ci-reuse.md）。
 // GitHub は呼ばない。run・jobs は API の形の fixture（2026-10-04 の run 37186441550 の形）で与え、CLI は手元の HTTP サーバーへ向ける。
 import fs from 'node:fs/promises';
@@ -7,7 +8,7 @@ import http from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
-import { evaluate, readState, waitForCi, resolveTagCommit, gateTarget, githubRequest, parseArgs, parseDuration, oneLine, REQUIRED_JOBS, SKIPPED_ON_PUSH, WORKFLOW_PATH } from '../../scripts/release-ci-gate.mjs';
+import { evaluate, readState, waitForCi, resolveTagCommit, gateTarget, githubRequest, parseArgs, parseDuration, oneLine, REQUIRED_JOBS, SKIPPED_ON_PUSH, WORKFLOW_PATH, MERGE_QUEUE_BRANCH_PREFIX } from '../../scripts/release-ci-gate.mjs';
 
 export const name = 'release-ci-gate';
 export const title = 'リリースは同じ commit の main の CI の完全な成功だけを使い、赤なら公開しない・揃わなければ全部回す';
@@ -23,6 +24,7 @@ function run(over = {}) {
     status: 'completed', conclusion: 'success', run_attempt: 2, html_url: 'https://github.com/tekalu1/pleiad/actions/runs/37186441550',
     repository: { full_name: REPO }, head_repository: { full_name: REPO }, ...over };
 }
+const queueRun = (over = {}) => run({ id: 37186441551, event: 'merge_group', head_branch: `${MERGE_QUEUE_BRANCH_PREFIX}pr-123-${SHA}`, ...over });
 // test.yml が main の push で回すジョブの形（shard に分けた test と safe-storage。実物は test.yml）。ci-gate が必須とするのは test-summary だけで、ほかは「必須でないジョブ」として見る
 const PUSH_JOBS = ['decision-ledger', 'test (ubuntu-latest, 22.16, 1/2)', 'test (windows-latest, 22.16, 1/6)', 'safe-storage (linux-no-keyring)', 'ui'];
 function jobs(r = run(), over = {}) {
@@ -50,8 +52,16 @@ export default async function (t) {
     t.ok('test.yml の名前が変わった workflow は使わない', renamed.verdict === 'fallback' && renamed.reason.startsWith('workflow-path'));
     t.ok('止めた workflow（disabled）は使わない', evaluate({ ...state([run()]), workflow: { ...WORKFLOW, state: 'disabled_manually' } }).verdict === 'fallback');
     t.ok('test.yml が見つからなければ fallback', evaluate({ ...state([]), workflow: null }).reason === 'workflow-missing');
-    t.ok('PR・手動の起動は使わない（main への push だけ）', evaluate(state([run({ event: 'pull_request' })])).verdict === 'fallback' && evaluate(state([run({ event: 'workflow_dispatch' })])).verdict === 'fallback');
+    t.ok('PR・手動の起動は使わない（main への push か merge_group だけ）', evaluate(state([run({ event: 'pull_request' })])).verdict === 'fallback' && evaluate(state([run({ event: 'workflow_dispatch' })])).verdict === 'fallback');
     t.ok('main 以外の枝は使わない', evaluate(state([run({ head_branch: 'feat/x' })])).verdict === 'fallback');
+    const queueAccepted = evaluate(state([queueRun()]));
+    t.ok('merge queue: gh-readonly-queue/main/… の merge_group の成功は reuse', queueAccepted.verdict === 'reuse' && queueAccepted.run.event === 'merge_group', JSON.stringify(queueAccepted));
+    t.ok('merge queue: 別の base の仮ブランチ・main ではない merge_group・push に見せた仮ブランチは使わない',
+      evaluate(state([queueRun({ head_branch: 'gh-readonly-queue/develop/pr-123-x' })])).verdict === 'fallback'
+      && evaluate(state([queueRun({ head_branch: 'main' })])).verdict === 'fallback'
+      && evaluate(state([run({ head_branch: `${MERGE_QUEUE_BRANCH_PREFIX}pr-123-x` })])).verdict === 'fallback');
+    const queueRed = evaluate(state([run(), queueRun({ conclusion: 'failure' })]));
+    t.ok('merge queue: 同じ commit に移行中の成功と queue の赤があれば公開しない', queueRed.verdict === 'fail', JSON.stringify(queueRed));
     // α（統合ブランチの commit）: 同じ commit の、同じタグ（alpha-v…）の push の run だけを、β と同じ規則で使う
     const TAG = 'alpha-v1.2.5-alpha.1';
     const alphaState = runs => ({ ...state(runs), branch: TAG });
@@ -315,7 +325,10 @@ export default async function (t) {
     git('commit', '-q', '--allow-empty', '-m', 'a');
     const first = git('rev-parse', 'HEAD');
     git('tag', '-a', 'v1.2.3', '-m', 'release');
-    git('commit', '-q', '--allow-empty', '-m', 'b');
+    await fs.writeFile(path.join(dir, 'package.json'), '{"version":"1.2.4-beta.1"}\n');
+    await fs.writeFile(path.join(dir, 'package-lock.json'), '{"version":"1.2.4-beta.1","packages":{"":{"version":"1.2.4-beta.1"}}}\n');
+    git('add', 'package.json', 'package-lock.json');
+    git('commit', '-q', '-m', 'b');
     git('tag', 'v1.2.4-beta.1');
     const tagObject = git('rev-parse', 'refs/tags/v1.2.3');
     t.ok('注釈つきのタグは、タグのオブジェクトではなく指す commit', resolveTagCommit('v1.2.3', dir) === first && tagObject !== first, `${tagObject} → ${first}`);
@@ -335,6 +348,40 @@ export default async function (t) {
     const alphaTarget = gateTarget('alpha-v1.2.5-alpha.1');
     t.ok('α のタグは、同じタグの push の run を読む（head_branch がタグの名前。API の branch では絞らない）', alphaTarget.branch === 'alpha-v1.2.5-alpha.1' && alphaTarget.filterBranch === false, JSON.stringify(alphaTarget));
     t.ok('β・安定版のタグは今までどおり main の push の run を読む（API も branch=main で絞る）', ['v1.2.3', 'v1.2.4-beta.1'].every(tag => { const g = gateTarget(tag); return g.branch === 'main' && g.filterBranch === true; }), JSON.stringify([gateTarget('v1.2.3'), gateTarget('v1.2.4-beta.1')]));
+
+    // 版の commit: 親が 1 つで、変えたのが版上げのファイルだけなら、ci-gate は親の CI を読む
+    const releaseParent = git('rev-parse', 'HEAD');
+    await fs.writeFile(path.join(dir, 'package.json'), '{"version":"1.2.4-beta.2"}\n');
+    await fs.writeFile(path.join(dir, 'package-lock.json'), '{"version":"1.2.4-beta.2","packages":{"":{"version":"1.2.4-beta.2"}}}\n');
+    await fs.mkdir(path.join(dir, 'releases', 'unreleased'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'releases', '1.2.4-beta.2.json'), '{"version":"1.2.4-beta.2"}\n');
+    await fs.writeFile(path.join(dir, 'releases', 'unreleased', 'piece.json'), '{}\n');
+    await fs.mkdir(path.join(dir, 'web'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'web', 'release-info.json'), '{}\n');
+    await fs.writeFile(path.join(dir, 'web', 'release-info-full.json'), '{}\n');
+    git('add', '.');
+    git('commit', '-q', '-m', '1.2.4-beta.2');
+    const releaseSha = git('rev-parse', 'HEAD');
+    git('tag', 'v1.2.4-beta.2');
+    const detected = releaseCommitParent(releaseSha, dir);
+    t.ok('版の commit は、親が 1 つで package・releases/・release-info だけなら親の commit を返す', detected?.parent === releaseParent && detected.files.includes('releases/unreleased/piece.json'), JSON.stringify(detected));
+    await fs.writeFile(path.join(dir, 'src.txt'), 'product change\n');
+    await fs.writeFile(path.join(dir, 'package.json'), '{"version":"1.2.4-beta.3"}');
+    git('add', 'src.txt', 'package.json');
+    git('commit', '-q', '-m', 'release plus product change');
+    const mixedSha = git('rev-parse', 'HEAD');
+    git('tag', 'v1.2.4-beta.3');
+    t.ok('一覧の外のファイルが 1 つでも変わっていれば版の commit とみなさない', releaseCommitParent(mixedSha, dir) === null);
+    for (const [file, extra] of [
+      ['package.json', { scripts: { test: 'changed' } }],
+      ['package.json', { version: '1.2.4-beta.5', scripts: { test: 'changed' }, dependencies: { lib: '2' } }],
+      ['package-lock.json', { packages: { '': { version: '1.2.4-beta.4' }, 'node_modules/lib': { version: '2' } } }],
+    ]) {
+      await fs.writeFile(path.join(dir, file), JSON.stringify({ version: '1.2.4-beta.4', ...extra }));
+      git('add', file);
+      git('commit', '-q', '-m', 'change package metadata');
+      t.ok(`${file}: 版番号に加えてスクリプトや依存を変えた場合には親の検査を使わない`, releaseCommitParent(git('rev-parse', 'HEAD'), dir) === null);
+    }
 
     // ===== CLI（手元の HTTP サーバーを GitHub の API の代わりにする）=====
     const sha = first;
@@ -396,6 +443,17 @@ export default async function (t) {
     t.ok('CLI: α のタグの CI が赤なら終了コード 1、decision を出さない（公開しない）', alphaRed.code === 1 && !alphaRed.output.includes('decision=') && /tag CI is red/.test(alphaRed.log), JSON.stringify(alphaRed.log + alphaRed.output));
     const alphaCancelled = await cli(api(() => [run({ head_sha: alphaSha, head_branch: ALPHA_TAG, conclusion: 'cancelled' })], r => jobs(r, { 'test (ubuntu-latest, 22.16, 1/2)': { conclusion: 'cancelled' } })), [], alphaArgs);
     t.ok('CLI: α のタグの CI が cancelled なら decision=fallback（release の中で全部のテストを回す）', alphaCancelled.code === 0 && alphaCancelled.output.endsWith('decision=fallback\n'), JSON.stringify(alphaCancelled.output));
+    // 版の commit（v1.2.4-beta.2）で変えたのが版上げのファイルだけなら、親の merge_group / main push の成功を使う
+    const betaArgs = { args: ['--tag', 'v1.2.4-beta.2', ...BASE.slice(2)] };
+    const betaQueue = await cli(api(() => [queueRun({ head_sha: releaseParent })]), [], betaArgs);
+    t.ok('CLI: 版だけの commit では親の merge_group の成功で decision=reuse。sha はタグの commit', betaQueue.code === 0 && betaQueue.output.includes(`sha=${releaseSha}\n`) && betaQueue.output.endsWith('decision=reuse\n'), JSON.stringify(betaQueue.log + betaQueue.output));
+    t.ok('CLI: 版だけの commit の問い合わせは親の commitへ向く（タグの commit の run は探さない）', betaQueue.hits.some(h => h.url.includes(`head_sha=${releaseParent}`) && h.url.includes('event=merge_group')) && !betaQueue.hits.some(h => h.url.includes(`head_sha=${releaseSha}`)), JSON.stringify(betaQueue.hits.map(h => h.url)));
+    const betaPush = await cli(api(() => [run({ head_sha: releaseParent })]), [], betaArgs);
+    t.ok('CLI: 版だけの commit では、移行中の main push の成功でも decision=reuse', betaPush.code === 0 && betaPush.output.endsWith('decision=reuse\n'), JSON.stringify(betaPush.log + betaPush.output));
+    const mixedArgs = { args: ['--tag', 'v1.2.4-beta.3', ...BASE.slice(2)] };
+    const mixed = await cli(api(() => []), [], mixedArgs);
+    t.ok('CLI: 版以外のファイルを含む commit では親を見ず、自分の run が無ければ decision=fallback', mixed.code === 0 && mixed.output.includes(`sha=${mixedSha}\n`) && mixed.output.includes('reason=no-run\n') && mixed.output.endsWith('decision=fallback\n'), JSON.stringify(mixed.log + mixed.output));
+
     // --sha（evaluation-release の source のジョブが解いた commit）: タグがまだそこを指していれば今までどおり、動いていれば判定を出さずに止める
     const pinned = await cli(api(s => [run({ head_sha: s })]), ['--sha', sha]);
     t.ok('CLI: --sha がタグの commit と同じなら、今までどおり decision=reuse', pinned.code === 0 && pinned.output.includes('decision=reuse\n') && pinned.output.includes(`sha=${sha}\n`), JSON.stringify(pinned.log + pinned.output));
@@ -466,7 +524,10 @@ export default async function (t) {
     const uiIf = "always() && github.event_name != 'schedule'";
     t.ok('ui は定期実行を除き Web とブラウザー試験の結果を待つ', ui?.if === uiIf &&
       JSON.stringify(ui.needs) === JSON.stringify(['decision-ledger', 'ui-web', 'ui-browser']));
-    const onPush = job => (job === ui && job.if === uiIf) || job.if == null || job.if === "github.event_name != 'schedule'" || job.if === PUSH_ONLY_IF;
+    const SUMMARY_IF = "${{ !cancelled() && github.event_name != 'schedule' }}";
+    t.ok('ui-web と ui-browser は PR と merge_group を含む定期実行以外のイベントで走る',
+      ['ui-web', 'ui-browser'].every(id => testYml.jobs[id]?.if === "github.event_name != 'schedule'"));
+    const onPush = job => (job === ui && job.if === uiIf) || job.if == null || job.if === "github.event_name != 'schedule'" || job.if === PUSH_ONLY_IF || job.if === SUMMARY_IF;
     const scheduledOrManual = cron => `github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '${cron}')`;
     // 毎晩の画面計測は、直前版の決定・3 つの shard の測定・判定の 3 つのジョブが同じ cron で走る。スレッドの画面試験（ui-thread-deck）も同じ cron
     const schedules = new Map([['safe-storage-macos', '17 21 * * 0'], ['ui-perf-reference', '47 21 * * *'], ['ui-perf-measure', '47 21 * * *'], ['ui-perf', '47 21 * * *'], ['ui-thread-deck', '47 21 * * *']]);
@@ -517,18 +578,24 @@ export default async function (t) {
         && lookup.includes('select(.name == "ui-perf" and .conclusion == "success")') && (judge?.name ?? 'ui-perf') === 'ui-perf'
         && JSON.stringify(reference.permissions) === JSON.stringify({ actions: 'read' }), lookup);
     }
-    // ci-gate が必須とするのは test-summary 1 つ。test-summary は push で回るほかのジョブ全部を needs に持ち、全部 success のときだけ走る（if なし）。
-    // shard や matrix を変えても ci-gate は変えずに済み、ジョブを足して needs に入れ忘れたときはここで落ちる
+    // ci-gate が必須とするのは test-summary 1 つ。test-summary は PR の速い検査と full CI の両方を needs に持ち、
+    // scripts/ci-summary.mjs がイベントごとの success / skipped を確かめる。shard や matrix を変えても ci-gate は変えずに済む。
     const summary = testYml.jobs['test-summary'];
-    const pushIds = Object.entries(testYml.jobs).filter(([id, job]) => onPush(job) && id !== 'test-summary').map(([id]) => id);
+    const SUMMARY_NEEDS = ['decision-ledger', 'test-pr', 'test', 'safe-storage', 'ui-web', 'ui-browser', 'ui', 'browser', 'windows-revert', 'windows-forward'];
+    const checkoutIndex = summary.steps.findIndex(step => step.uses?.startsWith('actions/checkout@'));
+    const runIndex = summary.steps.findIndex(step => step.run === 'node scripts/ci-summary.mjs');
+    t.ok('test-summary は集計スクリプトの実行前に checkout する', checkoutIndex >= 0 && checkoutIndex < runIndex);
     t.ok('REQUIRED_JOBS は test.yml の test-summary 1 つ', JSON.stringify(REQUIRED_JOBS) === JSON.stringify(['test-summary']) && summary && onPush(summary) && (summary.name ?? 'test-summary') === 'test-summary');
-    t.ok('test-summary は main の push で回るほかのジョブ全部を待ち、if を持たない（落ちた・飛ばされた・取り消された shard があれば走らない）', JSON.stringify([...(summary?.needs ?? [])].sort()) === JSON.stringify([...pushIds].sort()) && summary.if == null, JSON.stringify([summary?.needs, summary?.if, pushIds]));
+    t.ok('test-summary は PR の速い検査と full CI の全部を待ち、cancelled 以外では起きて ci-summary.mjs が結果を判定する',
+      JSON.stringify([...(summary?.needs ?? [])].sort()) === JSON.stringify([...SUMMARY_NEEDS].sort()) && summary.if === SUMMARY_IF
+      && summary.steps?.some(step => step.run === 'node scripts/ci-summary.mjs' && step.env?.NEEDS_JSON === '${{ toJSON(needs) }}'), JSON.stringify([summary?.needs, summary?.if, summary?.steps]));
     // npm test の shard は (os, node) ごとに 1..N が欠けず・重ならず揃う（全 suite がちょうど 1 つの shard に入ることは runner-contract が確かめる。ここは matrix の書き間違いを防ぐ）
     const groups = new Map();
     for (const m of testYml.jobs.test.strategy.matrix.include) groups.set(`${m.os} / node ${m.node}`, [...(groups.get(`${m.os} / node ${m.node}`) ?? []), m]);
     const broken = [...groups].filter(([, ms]) => ms.some(m => m.shards !== ms.length) || JSON.stringify(ms.map(m => m.shard).sort((a, b) => a - b)) !== JSON.stringify(ms.map((_, i) => i + 1))).map(([k]) => k);
     t.ok('test の shard は (os, node) ごとに 1..shards が揃い、重ならない', groups.size > 0 && broken.length === 0, broken.join(', ') || [...groups.keys()].join(' | '));
-    t.ok('test.yml は main と統合ブランチ（integ/*）の push で走る', JSON.stringify(testYml.on.push.branches) === JSON.stringify(['main', 'integ/*']), JSON.stringify(testYml.on.push.branches));
+    t.ok('test.yml は移行中は main と統合ブランチの push、main 向け merge_group で走る',
+      JSON.stringify(testYml.on.push.branches) === JSON.stringify(['main', 'integ/*']) && testYml.on.merge_group?.types?.[0] === 'checks_requested' && JSON.stringify(testYml.on.merge_group.branches) === JSON.stringify(['main']), JSON.stringify([testYml.on.push.branches, testYml.on.merge_group]));
     const prTest = testYml.jobs['test-pr'];
     const prSteps = prTest?.steps.map(s => s.run).filter(Boolean) ?? [];
     t.ok('PR の test-pr は PR だけで走る ubuntu の 1/6 shard 1 本で、名前を固定する', prTest?.if === PR_ONLY_IF && prTest?.name === 'test-pr' && prTest?.['runs-on'] === 'ubuntu-latest' && !prTest?.strategy
@@ -537,15 +604,15 @@ export default async function (t) {
     // α（統合ブランチの commit）は main の push の run を持たないので、α のタグ（alpha-v…）の push でも同じ試験を回し、ci-gate がその run を使い回す。β・正式版のタグでは回さない（main の run を使う）
     t.ok('test.yml は α のタグ（alpha-v…）の push でも走る。v のタグ（β・正式版）では走らない', JSON.stringify(testYml.on.push.tags) === JSON.stringify(['alpha-v[0-9]*']), JSON.stringify(testYml.on.push));
     const mainGuard = ledger?.steps.find(step => /release-main-guard\.mjs/.test(step.run ?? ''));
-    t.ok('main に α の版を入れない検査は、main の push と main 向けの PR だけ（α のタグの push では回さない。α の版を持つ commit だから）', mainGuard?.if === "(github.event_name == 'push' && github.ref == 'refs/heads/main') || github.base_ref == 'main'", String(mainGuard?.if));
+    t.ok('main に α の版を入れない検査は、main の push・main 向けの PR・main 向け merge_group（α のタグの push では回さない）', mainGuard?.if === "(github.event_name == 'push' && github.ref == 'refs/heads/main') || github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main'", String(mainGuard?.if));
     // 落ちた suite だけを 1 回流し直した run も、ジョブが success で終わる（注釈は結論を変えない）ので、evaluate はそのまま reuse と読む。流し直しの設定が外れていないことをここで固める
     const testSteps = testYml.jobs.test.steps.map(s => s.run).filter(Boolean);
     t.ok('test.yml の npm test の脚は、落ちた suite だけを 1 回流し直す（--retry-failed 1）', testSteps.some(r => /^node tests\/run\.mjs.*--retry-failed 1/.test(r)), testSteps.join(' | '));
     t.ok('test.yml の npm test の脚は、自分の shard だけを走らせる（--shard matrix.shard/matrix.shards）', testSteps.some(r => /^node tests\/run\.mjs .*--shard \$\{\{ matrix\.shard \}\}\/\$\{\{ matrix\.shards \}\}/.test(r)), testSteps.join(' | '));
     const conc = testYml.concurrency;
-    const SUPERSEDABLE = "github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/'))";
-    t.ok('test.yml: 後の push で取り消すのは PR と統合ブランチ（integ/*）の push だけ（main・α のタグは取り消さない）', String(conc['cancel-in-progress']) === `\${{ ${SUPERSEDABLE} }}`, String(conc['cancel-in-progress']));
-    t.ok('test.yml: PR は PR ごと・統合ブランチの push はブランチごと・ほかの push と手動はイベントと commit ごと・定期実行は cron ごと', conc.group === `test-\${{ github.event_name }}-\${{ github.event.schedule || ((${SUPERSEDABLE}) && github.ref) || github.sha }}`, String(conc.group));
+    const SUPERSEDABLE = "github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/'))";
+    t.ok('test.yml: 作り直しで取り消すのは PR・統合ブランチ（integ/*）の push・同じ merge queue の仮ブランチ（α のタグは取り消さない）', String(conc['cancel-in-progress']) === `\${{ ${SUPERSEDABLE} }}`, String(conc['cancel-in-progress']));
+    t.ok('test.yml: PR は PR ごと・統合ブランチと merge queue の仮ブランチはブランチごと・ほかの push と手動はイベントと commit ごと・定期実行は cron ごと', conc.group === `test-\${{ github.event_name }}-\${{ github.event.schedule || ((${SUPERSEDABLE}) && github.ref) || github.sha }}`, String(conc.group));
     const skipped = Object.entries(testYml.jobs).filter(([, job]) => !onPush(job)).map(([id, job]) => job.name ?? id);
     t.ok('SKIPPED_ON_PUSH は test.yml が push で飛ばすジョブと一致', JSON.stringify(skipped.sort()) === JSON.stringify([...SKIPPED_ON_PUSH].sort()), skipped.join(' | '));
 
