@@ -623,6 +623,13 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     wait = { target: list, label: t("sidebar.search.searching"), count: key ? 3 : 8 };
     return list;
   }
+  const emptyRow = (message = t("sidebar.empty")) => el("div", "empty", message);
+  function noticeButton(label, action) {
+    const button = el("button", "btn", label);
+    button.type = "button";
+    button.onclick = action;
+    return button;
+  }
   let skeletal = false;
   /** 最後に一覧を組み直したときの入力の写し（同じ入力の呼び出しを飛ばす） */
   let painted = null;
@@ -650,11 +657,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     wait = null;
     plan = createSidebarTree();
     if (last.stoppedRetry) {
-      const retry = el("button", "btn btn-quiet", t("pending.retry"));
-      retry.type = "button";
+      const retry = noticeButton(t("pending.retry"), last.stoppedRetry);
+      retry.classList.add("btn-quiet");
       retry.dataset.key = "stopped-retry";
-      retry.onclick = last.stoppedRetry;
-      const error = keyed(el("div", "empty", t("app.noReply")), "stopped-error");
+      const error = keyed(emptyRow(t("app.noReply")), "stopped-error");
       error.append(retry);
       addTo(plan.tree, error);
     }
@@ -683,7 +689,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   /** チャットの面の状態ごとのフォルダー（1 段目）。ドラッグは従来と同じ。remoteRows はほかのホストの行（根として出す。ドラッグ・印の対象にしない） */
   function buildHomeStatuses(wanted, homeRows, remoteRows = []) {
     if (last.stoppedRetry && !last.draft && !homeRows.length && !remoteRows.length) return;
-    const emptyRow = () => el("div", "empty", t("sidebar.empty"));
     if (last.freshCloud && !last.draft && !homeRows.length && !remoteRows.length && !filtering()) {
       addTo(wanted, emptyRow());
       return;
@@ -2447,10 +2452,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if (!text) { hideEl(box); return; }
       box.append(el("span", "side-undo-text", text));
       if (fn) {
-        const b = el("button", "btn", retry ? t('pending.retry') : t("sidebar.undo"));
-        b.type = "button";
-        b.onclick = () => { hide(); fn(); };
-        box.append(b);
+        box.append(noticeButton(retry ? t('pending.retry') : t("sidebar.undo"), () => { hide(); fn(); }));
       }
       box.classList.toggle('failed', retry);
       // 待たずに消したい人のための×。取り消しはせず、この一行を閉じるだけ
