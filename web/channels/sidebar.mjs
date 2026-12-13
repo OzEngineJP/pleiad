@@ -18,7 +18,8 @@ import { getRoutineStore, normalizeRoutineHost, routineHostUnavailable } from '.
 import { sortForSide, lastFailed } from './routine-model.mjs';
 import { whenText, stateText } from './routine-entry.mjs';
 import { mergeHostScoped } from '../host-scoped-merge.mjs';
-import { channelHosts } from '../workspace-hosts.mjs';
+import { channelHosts, creationWait } from '../workspace-hosts.mjs';
+import { requestCreation } from '../bot-enablement.mjs';
 import { planStatusRepair } from '../status-rename-repair.mjs';
 import { currentWorkspaceId, currentWorkspaceReady, onCurrentWorkspace, workspaceClaim } from '../current-workspace.mjs';
 import { switchHostWaitMs } from '../workspace-switch-gate.mjs';
@@ -480,12 +481,16 @@ export function createSidebar(host, getTabs) {
 
   // ---------------------------------------------------------------- チャンネルを作る（＋ → その場の名前の欄）
   let createOpener;
+  let deferredEnablement;
   async function startCreate(anchor, reveal) {
     const fromTree = document.activeElement?.id === 'groups';
+    const wait = creationWait(host.plusHost?.status, host.defaultHost?.() ?? 'local');
+    if (wait === 'blocked') return;
+    deferredEnablement = wait === 'wait';
     if (currentWorkspaceId()) {
       if (!host.defaultHost?.()) return;
       S.hosts = hostList();
-    } else if (host.botEnablement && !await host.botEnablement.request(anchor)) return;
+    } else if (!deferredEnablement && host.botEnablement && !await host.botEnablement.request(anchor)) return;
     const openerId = fromTree ? 'groups' : anchor.id;
     createOpener = () => document.getElementById(openerId)?.focus();
     reveal();
@@ -584,10 +589,9 @@ export function createSidebar(host, getTabs) {
       try {
         const at = S.createHost;
         const workspaceId = currentWorkspaceId();
-        if (workspaceId) {
+        if (workspaceId || deferredEnablement || creationWait(host.plusHost?.status, at)) {
           if (!channelHosts(host, 'create').some(h => h.id === at && h.askable)) throw new Error(t('channels:bot.hostUnavailable'));
-          const enablement = host.botEnablementOn?.(at);
-          if (enablement && !await enablement.request(input, { throwOnError: true })) return;
+          if (!await requestCreation(host, at, input)) return;
         }
         if (!S.creating || workspaceId !== currentWorkspaceId() || at !== S.createHost) return;
         if (host.blockedHost?.(at)) throw new Error(t('channels:bot.hostUnavailable'));

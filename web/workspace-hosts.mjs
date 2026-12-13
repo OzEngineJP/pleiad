@@ -1,6 +1,7 @@
 // 入力欄の「作業場所」ポップ（web/ui/composer/WorkspacePlacePop.tsx）に渡すホストの一覧と、メイン変更の連動。画面のない純粋な関数。
 // ホストの状態は web/host-connection.mjs の 8 分類（と ready）で受け取り、元の状態の名前では分けない。
 import { t } from './i18n.mjs';
+import { noticeOf } from './plus-host-link.mjs';
 import { searchHostList, plusHostState } from './sidebar-search.mjs';
 import { currentWorkspaceId, currentWorkspaceName, hostInWorkspace } from './current-workspace.mjs';
 // i18n-dynamic: ui:composer.place.status.
@@ -115,6 +116,13 @@ export function workspaceHosts(options, purpose = 'place') {
   });
 }
 
+/** ブラウザーの土台が停止・起動中の既存クラウドなら、作成時に起動を待てるかを返す。 */
+export function creationWait(status, at) {
+  if (at !== 'local' || status?.host?.kind !== 'cloud' || status.freshCloud ||
+      !['cloud-stopped', 'cloud-starting', 'cloud-unavailable', 'connecting'].includes(status.state)) return null;
+  return status.readOnly || noticeOf(status) ? 'blocked' : 'wait';
+}
+
 /** チャンネル、bot、スレッドで使う接続先。土台の実 ID は一覧を作ってから local に戻す。 */
 export function channelHosts(host, purpose = 'directory') {
   const workspace = workspaceScope(host.workspace?.());
@@ -127,6 +135,11 @@ export function channelHosts(host, purpose = 'directory') {
     remoteHosts: host.remoteHosts?.(), plusHosts: host.plusHosts?.(),
     stateOf: purpose === 'place' ? undefined : id => host.hostStateOf?.(id),
   }, purpose);
+  if (purpose === 'create') {
+    const wait = creationWait(host.plusHost?.status, 'local');
+    const baseRow = rows.find(row => row.id === 'local');
+    if (wait && baseRow) baseRow.askable = wait === 'wait';
+  }
   if (!workspace || purpose !== 'place') return rows;
   // スレッドでは、そのチャンネルがあるホストが固定のメイン（先頭）。
   const main = host.viewHostId?.() || 'local';

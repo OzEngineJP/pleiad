@@ -8,6 +8,7 @@ import { childRoute } from './child-route.mjs';
 import { desktopHost } from './link-open.mjs';
 import { workspaceSwitchDetail } from './workspace-switch.mjs';
 import { creationDefaults } from './new-item-defaults.mjs';
+import { creationWait } from './workspace-hosts.mjs';
 // 会話の一覧を差分で受けて組み立てる（core/session-list-delta.mjs の受け手）。DOM を触らない。
 // 受けた行は手元の写し（base）に持ち、画面には行ごとの浅い写しを渡す（画面は行を直に書き換える。sidebarChange）。
 
@@ -403,7 +404,9 @@ export function mountSessionSidebar(ports) {
     // ほかのホストのチャンネルは住所（URL）に載らないので hostId を添えて native の道へ（U-4-3）
     onOpenChannel: (channelId, hostId) => ports.nativeNavigation.open({ channelId, ...(hostId ? { hostId } : {}) }),
     onNewBot: async (anchor) => {
-      if (await ports.botEnablement.request(anchor)) ports.nativeNavigation.open({ kind: 'bot', id: 'new' });
+      const wait = creationWait(ports.cloudStatus, ports.defaultHost?.());
+      if (wait === 'blocked') return;
+      if (wait || await ports.botEnablement.request(anchor)) ports.nativeNavigation.open({ kind: 'bot', id: 'new' });
     },
     channelExtras: () => channelExtraNodes,
     // 本文まで探す。画面は新しい WS コマンドを足さず、操作の一覧の sessions.search を汎用の invoke で呼ぶ（core/ops/sessions.mjs）

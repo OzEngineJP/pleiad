@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent } from '@testing-library/react';
 import { botConsent } from './remote-bot-enablement';
+import { creationCloud } from '../lib/creation-cloud.mjs';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { MemoryOrganizer } from '../../web/ui/channels/MemoryOrganizer';
@@ -106,6 +107,25 @@ function submitNewBot(method: string) {
   return { name: 'Owl', persona };
 }
 
+test.each(['personal', 'organization'])('bot creation waits for the stopped %s cloud once', async kind => {
+  const cloud = creationCloud(kind);
+  const { host } = fakeHost(bot());
+  Object.assign(host, cloud.host);
+  const page = createBotPage(createRoot, host, { body, getTop: () => view.querySelector<HTMLElement>('.top'), getChannelsView: () => view });
+  try {
+    page.show({ kind: 'bot', id: 'new' });
+    await vi.waitFor(() => expect(body.querySelector('#botObName')).not.toBeNull());
+    expect(cloud.events).toEqual([]);
+    submitNewBot('click');
+    await vi.waitFor(() => expect(cloud.events).toEqual(['wake']));
+    cloud.ready();
+    await vi.waitFor(() => expect(cloud.events).toEqual(['wake', 'ready', 'bots.enabled', 'bots.create']));
+  } finally {
+    page.dispose();
+    cloud.dispose();
+  }
+});
+
 test.each(['click', 'Enter'])('bot creation advances with %s and saves the entered persona', async method => {
   const { host } = fakeHost(bot());
   const page = createBotPage(createRoot, host, {
@@ -115,7 +135,7 @@ test.each(['click', 'Enter'])('bot creation advances with %s and saves the enter
     page.show({ kind: 'bot', id: 'new' });
     await vi.waitFor(() => expect(body.querySelector('#botObName')).not.toBeNull());
     const input = submitNewBot(method);
-    expect(host.invoke).toHaveBeenCalledWith('bots.create', expect.objectContaining(input));
+    await vi.waitFor(() => expect(host.invoke).toHaveBeenCalledWith('bots.create', expect.objectContaining(input)));
   } finally {
     page.dispose();
   }

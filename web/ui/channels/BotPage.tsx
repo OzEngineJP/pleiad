@@ -9,6 +9,7 @@ import { folderBrowser, isDanger, resolvedModel } from '../../composer-controls.
 import { defaultModeOf } from '../../mode-defaults.mjs';
 import { compatModelLabel } from '../../compat-models.mjs';
 import { channelHosts } from '../../workspace-hosts.mjs';
+import { requestCreation } from '../../bot-enablement.mjs';
 import { currentWorkspaceId } from '../../current-workspace.mjs';
 import { createMemoryList } from '../../channels/memory-list.mjs';
 import { botIcon as botIconNode } from '../../channels/bot-icon.mjs';
@@ -734,8 +735,7 @@ function BotPageInner({ host, mountPoints, bind }: {
       const at = d.hostId ?? 'local';
       if (currentWorkspaceId() && !createHosts().some(h => h.id === at && h.askable)) throw new Error(t('channels:bot.hostUnavailable'));
       // 「bot を使う」の確認も作るホストの設定で（ほかのホストに作るとき、この PC の bot を ON にしない）
-      const enablement = host.botEnablementOn ? host.botEnablementOn(at) : host.botEnablement;
-      if (enablement && !await enablement.request(undefined, { throwOnError: true })) return;
+      if (!await requestCreation(host, at)) return;
       if (stateRef.current.draft !== d || at !== d.hostId) return;
       if (host.blockedHost?.(at)) throw new Error(t('channels:bot.hostUnavailable'));
       // エージェントは脇で絞り込んだもの（無ければ既定）

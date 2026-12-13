@@ -171,14 +171,6 @@ export function createPlusHostLink({ plusHost, connStatus, offline, online, vers
 
   const stopStatus = plusHost.subscribeStatus(apply);
 
-  async function openWorkspace() {
-    await plusHost.connect();
-    const status = plusHost.status;
-    // 組織では送信より前にチャンネルや bot を作る。既存のクラウドだけ初回接続時に起こす。
-    if (status.tenant?.kind === 'organization' && !status.freshCloud && status.state === 'cloud-stopped'
-      && !noticeOf(status) && canWake(status, now())) await act('start');
-  }
-
   return {
     /**
      * 会話・Channels の画面に入ったとき。未接続なら始め、つなげていない状態（エラー・PC が起きていない…）なら 1 回やり直す。
@@ -186,7 +178,7 @@ export function createPlusHostLink({ plusHost, connStatus, offline, online, vers
      */
     enter() {
       const { state } = plusHost.status;
-      if (state === 'idle') { void openWorkspace().catch(console.error); return; }
+      if (state === 'idle') { void plusHost.connect().catch(console.error); return; }
       if (!RETRY_ON_ENTER.has(state) || now() - lastRetry < retryGapMs) return;
       lastRetry = now();
       void plusHost.retry().catch(console.error);

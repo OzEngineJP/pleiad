@@ -1,11 +1,12 @@
 // Plus のブラウザーのホストの接続（web/plus-host-transport.mjs の plusHost）→ 入口の案内（web/plus-host-link.mjs・web/connection-status.mjs）。
 // 運用の PC が無く、クラウドのホストが止まっているアカウントで、会話やボットを選ぶと「接続が切れました。再接続しています…」のまま戻らなかった不具合の試験。
 //   - 状態ごとに文言と次の一手が替わる。「接続が切れました」は本当に切れた（reconnecting）ときだけ
-//   - 組織の既存クラウドは開くと起こす。個人は送信まで待つ
+//   - 止まっているクラウドのホストは、開いただけでは起こさない。人が「起動する」を押したときだけ起こす（起動中 → 接続）
 //   - 起動できない理由（空きが無い・クレジット・ホストの上限）と、使えるホストが無いことを、理由と次の一手つきで出す
 //   - つながっていない状態で画面に入ったら、やり直す（待ちの間は何もしない）。1.5 秒ごとの空回りはしない
 import { createConnectionStatus } from '../../web/connection-status.mjs';
 import { createPlusHostLink, noticeOf } from '../../web/plus-host-link.mjs';
+import { requestCreation } from '../../web/bot-enablement.mjs';
 
 export const name = 'plus-host-link';
 export const title = 'Plus のホストの接続 → 入口の案内（クラウドの自動起動・理由と次の一手・やり直し）';
@@ -101,14 +102,23 @@ export default async function (t) {
     }
   }
 
-  for (const [kind, freshCloud, expected] of [['organization', false, 1], ['personal', false, 0], ['organization', true, 0]]) {
+  for (const [reason, notice] of [['capacity', 'capacity'], ['tenant_credit_exhausted', 'credit'],
+    ['tenant_host_limit', 'hostLimit'], [undefined, 'cloudOff']]) {
+    const s = setup({ cloudEnabled: Boolean(reason) });
+    s.host.publish({ state: reason === 'capacity' ? 'cloud-unavailable' : 'cloud-stopped', reason, host: { kind: 'cloud' } });
+    const allowed = await requestCreation({ plusHost: s.host }, 'local');
+    t.ok(`作成時も ${notice} の案内を残して起こさない`, !allowed && s.view.id === notice && s.count('wake') === 0);
+    s.link.dispose();
+  }
+
+  for (const [kind, freshCloud] of [['organization', false], ['personal', false], ['organization', true], ['personal', true]]) {
     const s = setup();
     s.host.connect = async () => s.host.publish({ state: 'cloud-stopped', tenant: { kind }, freshCloud });
     s.link.enter();
     await tick();
     s.link.enter();
     await tick();
-    t.ok(`${kind} の${freshCloud ? '未作成' : '停止中'}のクラウドを開いたときの起動回数`, s.count('wake') === expected);
+    t.ok(`${kind} の${freshCloud ? '未作成' : '停止中'}のクラウドを開いたときの起動回数`, s.count('wake') === 0);
     s.link.dispose();
   }
 
