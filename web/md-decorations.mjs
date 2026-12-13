@@ -112,14 +112,66 @@ function mentionPill(doc, bot, text) {
   return pill;
 }
 
+/** 顔に出す名前の 1 字（web/ui/parts/PersonFace.tsx の accountInitial と同じ。空なら ?） */
+const initialOf = (name) => Array.from(String(name ?? '').trim())[0]?.toUpperCase() || '?';
+
+/**
+ * 人の宛先の塊の顔の丸（入力欄の .mp・送った投稿の .mention.mtp。web/channels/mention-blocks.mjs も使う）。PersonFace と同じ見た目（画像が読めれば画像、無いときは名前の 1 字）。
+ * 1 字は CSS（::before と data-initial）で描き、文書の字（Range.toString・textContent）に混ぜない。塊の中の字は `@名前` だけで、
+ * コピーすると `@名前` になり、web/md-editor.mjs の選択位置の数えもずれない。大きさ・地の色・字は web/channels-feed.css の .pc-face が決める。
+ * @param {Document} doc
+ * @param {{ name?: string, src?: string }} who src … 画像の URL（無ければ 1 字のまま。読み込み中と読めなかったときも 1 字のまま）
+ * @param {string} [cls] 足すクラス
+ */
+export function personChipFace(doc, { name, src } = {}, cls = '') {
+  const face = doc.createElement('span');
+  face.className = `mention-av pc-face${cls ? ` ${cls}` : ''}`;
+  face.dataset.initial = initialOf(name);
+  face.setAttribute('aria-hidden', 'true');
+  if (src) {
+    const img = doc.createElement('img');
+    img.className = 'pc-face-img';
+    img.dataset.pending = '';
+    img.alt = '';
+    img.draggable = false;
+    img.decoding = 'async';
+    img.addEventListener('load', () => img.removeAttribute('data-pending'));
+    img.addEventListener('error', () => img.remove());
+    img.src = src;
+    face.append(img);
+  }
+  return face;
+}
+
+/** 送った投稿の人の宛先（自分あての「あなた」も）: 顔＋名前の塊（bot の .mt と同じ形。面は surface の族。web/channels-feed.css の .mtp） */
+function personPill(doc, person, text) {
+  const pill = doc.createElement('span');
+  pill.className = 'mention mtp';
+  pill.dataset.person = person.uid ?? '';
+  const face = personChipFace(doc, { name: person.faceName ?? person.name, src: person.src }, 'mtp-face');
+  const marker = doc.createElement('span');
+  marker.className = 'mt-at';
+  marker.textContent = text[0];
+  const name = doc.createElement('span');
+  name.className = 'mp-nm';
+  name.textContent = text.slice(1);
+  pill.append(face, marker, name);
+  return pill;
+}
+
 /**
  * bot の名前を、@ の呼びかけとして色付けする。コード（code・pre）と、すでにリンクの中は触らない。
  * 発言へのリンクの部品（引用カード・行き先の名前。React の部品が描く）の中も触らない（カードの本文は字のまま）
- * bots（宛先になった bot の定義）に当たる名前は、顔＋名前の塊にする。それ以外（@あなた・人の @<表示名>。第 2 段 A4）は字の色だけ（.mention の青）
+ * bots（宛先になった bot の定義）に当たる名前は、顔＋名前の塊にする。people（宛先になった人。@あなた・人の @<表示名>。第 2 段 A4）に当たる名前も、
+ * 顔＋名前の塊にする（承認 2026-12-14）。どちらにも当たらない名前（@here・@everyone など）は字の色だけ（.mention の青）
+ * @param {Element} root @param {string[]} names
+ * @param {{ id?: string, name?: string, color?: number }[]} [bots]
+ * @param {{ uid?: string, name?: string, faceName?: string, src?: string }[]} [people] 顔の 1 字は faceName（無ければ name）、画像は src
  */
-export function highlightMentions(root, names, bots = []) {
+export function highlightMentions(root, names, bots = [], people = []) {
   const doc = root.ownerDocument;
   const byName = new Map((bots ?? []).filter((b) => b?.name).map((b) => [foldName(b.name), b]));
+  const byPerson = new Map((people ?? []).filter((p) => p?.name).map((p) => [foldName(p.name), p]));
   const list = [...new Set(names.filter(Boolean))].sort((a, b) => b.length - a.length);
   if (!list.length) return;
   const escaped = list.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
@@ -144,8 +196,9 @@ export function highlightMentions(root, names, bots = []) {
       const before = m.index > 0 ? text[m.index - 1] : '';
       if (/[A-Za-z0-9_]/.test(before)) continue;
       const bot = byName.get(foldName(m[1]));
-      const mention = bot ? mentionPill(doc, bot, m[0]) : doc.createElement('span');
-      if (!bot) {
+      const person = bot ? undefined : byPerson.get(foldName(m[1]));
+      const mention = bot ? mentionPill(doc, bot, m[0]) : person ? personPill(doc, person, m[0]) : doc.createElement('span');
+      if (!bot && !person) {
         mention.className = 'mention';
         mention.textContent = m[0];
       }

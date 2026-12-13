@@ -1,5 +1,6 @@
 // 入力欄の bot の宛先の塊。本文の `@名前` のうち、今の bot の名前に当たるものを、顔＋名前の 1 つの塊（span.mb）に見せる。
-// 人の宛先（第 2 段 A4。people を渡したときだけ）は、顔も × も無い青い字の塊（span.mp）。消し方は bot の塊と同じ。
+// 人の宛先（第 2 段 A4。people を渡したときだけ。自分あての「あなた」も）は、bot と同じ形の顔＋名前＋×の塊（span.mp。承認 2026-12-14）。
+// 顔の 1 字は CSS で描く（web/md-decorations.mjs の personChipFace）ので、塊の中の字は bot の塊と同じ `@名前` だけ。消し方も bot の塊と同じ。
 // 文書（Markdown）は `@名前` のまま変えない。塊は contenteditable=false の span で、中の字（隠した `@` と名前）は
 // web/md-editor.mjs の読みではただの字として数える（span・button は書式の印ではないので透ける。walk・Range.toString）。
 // 塊の中にキャレットは置かない（md-editor の posToDom が手前か後ろへ寄せる）。
@@ -7,6 +8,7 @@
 // 打っている途中（キャレットが名前の直後）と、変換の途中は塊にしない。コードの行・コード・リンクの中も塊にしない。
 import { el, icon } from '../dom.mjs';
 import { botIcon, botColorVar } from './bot-icon.mjs';
+import { personChipFace } from '../md-decorations.mjs';
 import { isComposingKey } from '../keyboard.mjs';
 import { t } from '../i18n.mjs';
 
@@ -57,12 +59,32 @@ function blockShell(cls, key, id, name, text) {
   return b;
 }
 
-/** 人の宛先（第 2 段 A4）。顔も × も付けない青い字（送った投稿の .mention と同じ色）。塊ごと消える（Backspace / Delete） */
-export function personBlock(person, text) {
-  return blockShell('mp', 'person', person.uid, person.name, text);
+const X_PATH = 'M7 7l10 10M17 7L7 17';
+
+/** 塊の中の `@` と名前（bot の .mb-at / .mb-nm・人の .mp-at / .mp-nm で共通）。`@` は視覚だけ隠して字として残す */
+const atAndName = (atCls, nameCls, text) => [el('span', atCls, text.slice(0, 1)), el('span', nameCls, text.slice(1))];
+
+/** 塊の末尾の ×（「宛先から外す」。bot の塊・人の塊で同じもの） */
+function removeButton() {
+  const x = el('button', 'mx');
+  x.type = 'button';
+  x.tabIndex = -1;
+  x.dataset.act = 'unmention';
+  x.setAttribute('aria-label', t('channels:feed.mention.remove'));
+  x.append(icon(X_PATH));
+  return x;
 }
 
-const X_PATH = 'M7 7l10 10M17 7L7 17';
+/**
+ * 人の宛先（第 2 段 A4）。bot の塊と同じ、顔＋名前＋×。塊ごと消える（Backspace / Delete・×）。
+ * person.src があれば顔は画像、無ければ名前の 1 字
+ */
+export function personBlock(person, text) {
+  const b = blockShell('mp', 'person', person.uid, person.name);
+  b.append(personChipFace(document, { name: person.faceName ?? person.name, src: person.src }, 'mp-face'),
+    ...atAndName('mp-at', 'mp-nm', text), removeButton());
+  return b;
+}
 
 /** 塊の要素。text は文書の字（`@名前`）。そのまま中に持つ */
 export function mentionBlock(bot, text) {
@@ -70,13 +92,7 @@ export function mentionBlock(bot, text) {
   b.style.setProperty('--bot-color', botColorVar(bot));
   const face = botIcon(bot, 'mention-av mb-face');
   face.setAttribute('aria-hidden', 'true');
-  const x = el('button', 'mx');
-  x.type = 'button';
-  x.tabIndex = -1;
-  x.dataset.act = 'unmention';
-  x.setAttribute('aria-label', t('channels:feed.mention.remove'));
-  x.append(icon(X_PATH));
-  b.append(face, el('span', 'mb-at', text.slice(0, 1)), el('span', 'mb-nm', text.slice(1)), x);
+  b.append(face, ...atAndName('mb-at', 'mb-nm', text), removeButton());
   return b;
 }
 
@@ -84,7 +100,8 @@ export function mentionBlock(bot, text) {
  * @param {object} o
  * @param {HTMLElement} o.input 編集欄（web/md-editor.mjs。value・selectionStart / End・setSelectionRange を持つ）
  * @param {() => { id: string, name: string, color?: number }[]} o.bots 塊にする bot（毎回呼ぶ）
- * @param {() => { uid: string, name: string }[]} [o.people] 青い字にする人（第 2 段 A4。毎回呼ぶ。無ければ人の @ は字のまま）
+ * @param {() => { uid: string, name: string, faceName?: string, src?: string }[]} [o.people] 塊にする人（第 2 段 A4。毎回呼ぶ。無ければ人の @ は字のまま）。
+ *   faceName … 顔の 1 字に使う名前（無ければ name。「あなた」は自分の名前）、src … 顔の画像の URL
  * @returns {{ decorate: () => void, keydown: (e: KeyboardEvent) => boolean }}
  */
 export function setupMentionBlocks({ input, bots, people = () => [] }) {
@@ -181,12 +198,12 @@ export function setupMentionBlocks({ input, bots, people = () => [] }) {
   input.addEventListener('compositionend', () => { composing = false; setTimeout(decorate, 0); });
   input.addEventListener('input', decorate);
   // × は押してもキャレットを動かさない（mousedown を止める）。click で外す
-  input.addEventListener('mousedown', (e) => { if (e.target.closest?.('.mb .mx')) e.preventDefault(); });
+  input.addEventListener('mousedown', (e) => { if (e.target.closest?.(':is(.mb, .mp) .mx')) e.preventDefault(); });
   input.addEventListener('click', (e) => {
-    const x = e.target.closest?.('.mb .mx');
+    const x = e.target.closest?.(':is(.mb, .mp) .mx');
     if (!x || !input.contains(x)) return;
     e.preventDefault();
-    remove(x.closest('.mb'));
+    remove(x.closest('.mb, .mp'));
   });
 
   return { decorate, keydown };
