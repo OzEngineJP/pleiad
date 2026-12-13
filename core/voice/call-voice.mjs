@@ -334,7 +334,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
   }
 
   // 1 回の合成を全席で共有。文の番号と時間の上限は通話を通じて保つ。
-  async function speakBot({ callId, text, stream, signal, started, played }) {
+  async function speakBot({ callId, text, stream, signal, started, played, onInterrupted }) {
     const v = voices.get(callId);
     if (signal.aborted) return;
     if (!v?.members.size || v.noCredit) return 'textOnly';
@@ -407,11 +407,20 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       },
     };
     v.playback = playback;
-    let cancelled = false;
+    let cancelled = false, timedOut = false;
+    let content = text ?? '';
     const cancel = () => {
       if (cancelled) return;
       cancelled = true;
+      // 割り込みでは先の文を待っていた再生済みの文だけ、時間切れでは残りも文字で残す。
+      if (timedOut && !recorded && content) record(content);
+      else {
+        for (const part of segments.values()) {
+          if (!part.recorded && (timedOut || part.heard)) record(part.sentence);
+        }
+      }
       segments.clear();
+      if (signal.aborted) onInterrupted?.();
       v.speaker.cancel();
       v.bytes.clear();
       for (const m of v.members) m.segments.clear();
@@ -423,14 +432,13 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     v.cancel = cancel;
     signal.addEventListener('abort', cancel, { once: true });
     v.detachPlayback = () => signal.removeEventListener('abort', cancel);
-    let timer, timedOut = false;
+    let timer;
     try {
       v.reader.reset();
-      let content = text ?? '';
       if (stream) {
         for await (const delta of stream) {
           if (signal.aborted) return;
-          if (!speaking && !recorded) content += delta;
+          if (!recorded) content += delta;
           if (cancelled) {
             if (speaking || recorded) return;
             continue;
@@ -448,7 +456,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       }, 90_000);
       await done.promise;
       // 一度も声が出なかった場合だけ、途中まで届いた返事を含め全文を文字で返す。
-      if ((error || timedOut || v.noCredit || limit(v)) && !signal.aborted && !speaking && !recorded && content) {
+      if ((error || v.noCredit || limit(v)) && !signal.aborted && !speaking && !recorded && content) {
         record(content);
         return;
       }

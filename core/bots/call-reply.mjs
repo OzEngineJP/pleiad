@@ -12,29 +12,32 @@ const CALL_REPLY = {
 
 // 上限は支払い先ごとに覚える。モデルの一時停止は次の発言で再試行する。
 export function createCallRoutes({ apiKeys, plusKeyInfo, changed }) {
-  const limits = new Map();
+  const resets = new Map();
   const unavailable = new Set();
-  function noteLimit(key, date) {
-    if (!(Date.parse(date) > Date.now()) || limits.get(key) === date) return;
-    limits.set(key, date);
+  function scheduleReset(key, date) {
+    if (!(Date.parse(date) > Date.now()) || resets.get(key) === date) return;
+    resets.set(key, date);
     const refresh = () => {
-      if (limits.get(key) !== date) return;
+      if (resets.get(key) !== date) return;
       const left = Date.parse(date) - Date.now();
       if (left > 0) return setTimeout(refresh, Math.min(left, 2_147_483_647)).unref();
-      limits.delete(key);
+      resets.delete(key);
       changed();
     };
     refresh();
   }
   function limit(key, info) {
-    if (!key && info?.limitReached && !(Date.parse(info.resetAt) <= Date.now())) {
+    // 個人の日時は画面の更新にだけ使う。利用枠の判定はキー管理に任せる。
+    if (!key) {
+      if (!info?.limitReached || Date.parse(info.resetAt) <= Date.now()) return;
+      scheduleReset(key, info.resetAt);
       return { reason: 'limit', resetAt: info.resetAt };
     }
-    const resetAt = limits.get(key);
+    const resetAt = resets.get(key);
     if (Date.parse(resetAt) > Date.now()) return { reason: 'limit', resetAt };
   }
   return {
-    clear() { limits.clear(); unavailable.clear(); },
+    clear() { resets.clear(); unavailable.clear(); },
     settings(workspaceId, info) {
       const key = workspaceId ?? null;
       return limit(key, info) ?? (unavailable.has(key) ? { reason: 'key', resetAt: null } : undefined);
@@ -49,8 +52,8 @@ export function createCallRoutes({ apiKeys, plusKeyInfo, changed }) {
         endpoint, fallback,
         displayFallback: fallback ?? (unavailable.has(key) ? { reason: 'key', resetAt: null } : undefined),
         noteLimit(date) {
-          if (key) noteLimit(key, date);
-          else endpoint.noteCredit(date);
+          if (!key) endpoint.noteCredit(date);
+          scheduleReset(key, date);
           changed();
         },
         modelAvailable(ok) {

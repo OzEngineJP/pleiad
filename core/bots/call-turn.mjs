@@ -206,7 +206,6 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
     const speaker = { kind: 'bot', id: botId, name: member.view.name, avatarVersion: member.view.avatarVersion };
     let reply;
     function played(sentence) {
-      if (signal.aborted) return;
       reply ??= { id, speaker, at: Math.max(0, now() - c.startedAt), text: '', rev: 0 };
       reply.text += (/[.!?]$/.test(reply.text) ? ' ' : '') + sentence;
       transcript.botPartial({ callId, row: { ...reply, rev: ++reply.rev, phase: 'partial' } });
@@ -219,9 +218,8 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
         for (const listener of c.members.values()) if (!listener.inactive) remember(listener, final);
       }
     }
-    signal.addEventListener('abort', finish, { once: true });
     try {
-      const mode = await voice.speakBot({ callId, text, stream, signal, played, started: () => {
+      const mode = await voice.speakBot({ callId, text, stream, signal, played, onInterrupted: finish, started: () => {
         if (signal.aborted) return;
         member.view.status = 'speaking';
         announce(callId);
@@ -233,7 +231,6 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
       }
     } finally {
       await stream?.return();
-      signal.removeEventListener('abort', finish);
       finish();
     }
   }

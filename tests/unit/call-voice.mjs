@@ -494,6 +494,32 @@ async function testCallBots(t, dir) {
   t.ok('全員消音で後の文が先に合成されても先頭から記録する', waiting && replies().at(-1).text === result.text);
   sockets[1].msg({ t: 'spk', on: false });
   sockets[1].hold = true;
+  let feed;
+  route = { endpoint: { kind: 'openrouter', authorization: async () => '', baseUrl: 'https://example.invalid' },
+    fetchImpl: async () => new Response(new ReadableStream({ start(controller) { feed = controller; } })) };
+  const sendSentence = content => feed.enqueue(new TextEncoder().encode('data: ' +
+    JSON.stringify({ choices: [{ delta: { content } }] }) + '\n\n'));
+  const interrupted = human('late-listener');
+  await clock.flush();
+  sendSentence('再生中です。');
+  await clock.flush();
+  sockets[1].msg({ t: 'segstart', id: sockets[1].json.findLast(m => m.t === 'seg.end').id });
+  const listener = { ...other, uid: 'listener', connId: 'listener' };
+  await rooms.run('call.join', listener, join);
+  const joined = connect(listener);
+  await clock.flush();
+  sendSentence('聞きました。');
+  feed.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
+  feed.close();
+  await clock.flush();
+  sockets[1].msg({ t: 'speech' });
+  await interrupted;
+  t.ok('途中参加者だけが二文目を聞き終えた後の割り込みで二文目だけ残す',
+    joined.audio.length === 1 && replies().at(-1).text === '聞きました。' && replies().at(-1).interrupted);
+  turns.onHumanDrop(callId);
+  joined.close(1006);
+  rooms.disconnect(listener.connId);
+  route = undefined;
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
     result = { text: '再生待ちです。続きです。' };
@@ -502,6 +528,16 @@ async function testCallBots(t, dir) {
     mock.timers.tick(90_000);
     await stalled;
     t.ok('再生開始も完了も届かず待ち切れたら全文を残す', replies().at(-1).text === result.text);
+    result = { text: '最初です。残りです。' };
+    const partial = human('partial-timeout');
+    await clock.flush();
+    const [head] = sockets[1].json.filter(m => m.t === 'seg.end').slice(-2);
+    sockets[1].msg({ t: 'segstart', id: head.id });
+    sockets[1].msg({ t: 'segend', id: head.id });
+    const heardFirst = replies().at(-1).text === '最初です。';
+    mock.timers.tick(90_000);
+    await partial;
+    t.ok('一文目の再生後に待ち切れたら残りも一度だけ記録する', heardFirst && replies().at(-1).text === result.text);
   } finally {
     mock.timers.reset();
     sockets[1].hold = false;
@@ -627,9 +663,10 @@ async function testCallBots(t, dir) {
 
 export default async function (t) {
   let credit;
+  let changes = 0;
   const routes = createCallRoutes({
     apiKeys: { useEndpoint: async (use, tenantId) => use === 'call:reply' && { kind: 'plus', tenantId, noteCredit(date) { credit = date; } } },
-    plusKeyInfo: async () => ({ limitReached: !!credit, resetAt: credit }), changed() {},
+    plusKeyInfo: async () => ({ limitReached: !!credit, resetAt: credit }), changed() { changes++; },
   });
   const org = await routes.route('team');
   const reset = new Date(Date.now() + 60_000).toISOString();
@@ -648,6 +685,19 @@ export default async function (t) {
     && routes.settings(null)?.reason === 'key');
   retry.modelAvailable(true);
   t.ok('モデルが戻れば設定の理由が消える', !routes.settings(null));
+  mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  try {
+    credit = new Date(Date.now() + 1000).toISOString();
+    const before = changes;
+    await routes.route(null);
+    await routes.route(null);
+    mock.timers.tick(999);
+    const pending = changes === before;
+    mock.timers.tick(1);
+    t.ok('個人の枠が戻る時刻に一度だけ通話の表示を更新する', pending && changes === before + 1 && !(await routes.route(null)).fallback);
+  } finally {
+    mock.timers.reset();
+  }
   for (const kind of ['openrouter', 'plus']) {
     const endpoint = { kind, baseUrl: 'https://example.invalid', authorization: async () => '' };
     const signal = new AbortController().signal;
