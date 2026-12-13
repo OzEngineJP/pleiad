@@ -10,6 +10,8 @@ import { createBotPage } from '../../web/ui/channels/BotPage';
 import { createDeleteConfirmation } from '../../web/ui/channels/BotDeleteDialog';
 import { createChannelPosts } from '../../web/ui/channels/ChannelPosts';
 import { createRoutineSheet } from '../../web/channels/routine-sheet.mjs';
+import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
+import { createSidebar } from '../../web/channels/sidebar.mjs';
 import { createFeed } from '../../web/channels/feed.mjs';
 import { openRoutineDialog } from '../../web/ui/channels/RoutineDialog';
 import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
@@ -540,6 +542,42 @@ function stubComposer() {
   };
   return new Proxy(base, { get: (o, k) => (k in o ? o[k as string] : () => {}) });
 }
+
+test('停止中の Channels タブで bot の既存の投稿を起動なしで表示する', async () => {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true, value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  });
+  const cloud = creationCloud('organization');
+  view.querySelector('.top')!.append(Object.assign(document.createElement('span'), { id: 'channelsPageTitle' }));
+  view.append(Object.assign(document.createElement('div'), { id: 'channelsSide' }));
+  const access = createStoppedCloudAccess({ read: async (_id: string, kind: string, args: Loose) => {
+    if (kind === 'lists') return { state: 'ready', sessions: [], bots: [bot()],
+      channels: [{ id: 'dm', kind: 'dm', botId: 'b1' }] };
+    if (kind !== 'channel' || args.channelId !== 'dm') throw new Error('unexpected history');
+    return { state: 'ready', total: 1, posts: [{ id: 'p1', channelId: 'dm', threadId: null,
+      author: { kind: 'bot', botId: 'b1' }, at: 1000, text: 'Existing bot message' }] };
+  } });
+  const host: Loose = {
+    ...cloud.host, state: { sessions: [], backends: [] }, loadModes: async () => ({}),
+    renderAssistantMarkdown: (text: string) => text, projectTool: { attachmentControl() {} },
+    side: { setDirectory() {}, refreshChannelExtras() {} },
+    invokeOn: (id: string, op: string, args: Loose) => access.request(id, op, args),
+    invoke: (op: string, args: Loose) => access.request('local', op, args),
+    createThreadComposer: () => stubComposer(),
+    createChannelPosts: (el: HTMLElement, fill: any) => createChannelPosts(createRoot, el, fill),
+    navigate: vi.fn(), openRoutine: vi.fn(), showChannelMenu: vi.fn(),
+  };
+  const sidebar = createSidebar(host, () => ({ tab: 'channels', setDot() {} }));
+  const feed = createFeed(host);
+  try {
+    await sidebar.loadFresh();
+    const first = await sidebar.defaultView();
+    expect(first).toMatchObject({ kind: 'channel', id: 'dm' });
+    await feed.show(first);
+    await vi.waitFor(() => expect(body.textContent).toContain('Existing bot message'));
+    expect(cloud.events).toEqual([]);
+  } finally { feed.hide(); sidebar.dispose(); cloud.dispose(); }
+});
 
 test('remote and local channel feeds both show the routines heading button', async () => {
   Object.defineProperty(window, 'matchMedia', {

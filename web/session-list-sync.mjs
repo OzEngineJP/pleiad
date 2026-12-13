@@ -450,7 +450,7 @@ export function mountSessionSidebar(ports) {
   });
 
   // ---- 脇のスレッドの行（channels.threads の索引。web/side.mjs の置き場所の木）
-  const listLoaded = { sessions: false, stoppedFailed: false };
+  const listLoaded = { sessions: false, stoppedRetry: null };
   let threadRowsChanged = false;
   const threadIndex = createThreadIndex({
     loadThreadIndex: channelActions.loadThreadIndex,
@@ -484,9 +484,10 @@ export function mountSessionSidebar(ports) {
     const draft = first && !first.sessionId && !state.draft?.created && !state.current
       ? { title: (first.prompt ?? '').trim().split('\n')[0], status: state.draft?.status, cwd: state.draft?.cwd || 'workspace' } : null;
     paintSidebar({
+      stoppedRetry: listLoaded.stoppedRetry,
       stopped: ports.remoteConnection?.('local')?.canReadStopped,
       draft, freshCloud, side, frame, t, reads: readCompletions, rows: ports.visibleSessionRows(), statuses: ports.sidebarWrites.visibleStatuses(),
-      sessions: state.sessions, threadIndex: state.threadIndex, sessionsLoaded: Boolean(draft || freshCloud || listLoaded.stoppedFailed || (listLoaded.sessions && !ports.listPartial?.())), threadsLoaded: freshCloud || Boolean(draft) || threadIndex.loaded,
+      sessions: state.sessions, threadIndex: state.threadIndex, sessionsLoaded: Boolean(draft || freshCloud || (listLoaded.sessions && !ports.listPartial?.())), threadsLoaded: freshCloud || Boolean(draft) || threadIndex.loaded,
       currentId: state.current, currentHostId: ports.currentHostId?.() ?? 'local', route: surface(), address: surface() === 'channels' ? ports.nativeAddress : null,
       runningIds: state.runningIds, waitingIds: state.waitingIds, bgWaiting: state.bgWaiting,
       chromeWaitIds: state.chromeWaitIds, answerWaitIds: state.answerWaitIds, backendLabels: backendLabels(),
@@ -544,7 +545,7 @@ export function createClientSessionList(ports) {
         $("prompt").disabled = false;
         composerWait.idle();
       }
-      listLoaded.stoppedFailed = false;
+      listLoaded.stoppedRetry = null;
       listLoaded.sessions = true;
       renderSessions();
       ports.onSessionsRefreshed?.();

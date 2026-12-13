@@ -1,6 +1,7 @@
 // 脇のチャット一覧に出す、この PC 以外のホストの会話の行（U-5-1。web/side.mjs の setRemoteRows・remoteRow）。
 // 同じ id の会話が複数のホストにあっても選ばれる行は 1 つ・クリックは行のホストで開く・鍵はホスト付き・印も書き込みも付けない、を
 // web/side.mjs を dom-stub で描いて確かめる。
+import { t as translate } from '../../web/i18n.mjs';
 import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
 import { remoteListTargets } from '../../web/remote-session-lists.mjs';
@@ -122,6 +123,17 @@ export default async function (t) {
     side.setFace('chats');
     const paint = (currentId, currentHostId) => side.render(LOCAL_ROWS, { statuses: [], threads: [], currentId, currentHostId });
     seen.value.onChange([]);
+
+    side.skeleton();
+    let retries = 0;
+    side.render([], { statuses: [], threads: [], stoppedRetry: () => retries++ });
+    const retry = findAll(root, n => n.dataset.key === 'stopped-retry')[0];
+    t.ok('停止中の一覧に失敗と再試行を残し、読み込みの帯を外す', retry?.textContent === translate('pending.retry')
+      && textOf(root).includes(translate('app.noReply')) && !textOf(root).includes(translate('sidebar.empty')) && !root.dataset.loading, textOf(root));
+    retry?.onclick();
+    t.ok('再試行を押すと再取得する', retries === 1);
+    paint('s1', 'local');
+    t.ok('取得後は再試行が消える', !findAll(root, n => n.dataset.key === 'stopped-retry').length);
 
     // ---- ほかのホストの行を足す前: この PC の行だけ・今までと同じ
     paint('s1', 'local');

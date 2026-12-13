@@ -649,6 +649,15 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const activeGroup = logicalByKey.get(activeKey)?.path?.at(-1)?.dataset.sideKey;
     wait = null;
     plan = createSidebarTree();
+    if (last.stoppedRetry) {
+      const retry = el("button", "btn btn-quiet", t("pending.retry"));
+      retry.type = "button";
+      retry.dataset.key = "stopped-retry";
+      retry.onclick = last.stoppedRetry;
+      const error = keyed(el("div", "empty", t("app.noReply")), "stopped-error");
+      error.append(retry);
+      addTo(plan.tree, error);
+    }
     buildPlaces(plan.tree);
     if (last.threadsPending) addTo(plan.tree, sideSkeleton('thread-index-wait'));
     else if (last.externalLoading) addTo(plan.tree, sideSkeleton('external-wait'));
@@ -673,6 +682,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   /** チャットの面の状態ごとのフォルダー（1 段目）。ドラッグは従来と同じ。remoteRows はほかのホストの行（根として出す。ドラッグ・印の対象にしない） */
   function buildHomeStatuses(wanted, homeRows, remoteRows = []) {
+    if (last.stoppedRetry && !last.draft && !homeRows.length && !remoteRows.length) return;
     const emptyRow = () => el("div", "empty", t("sidebar.empty"));
     if (last.freshCloud && !last.draft && !homeRows.length && !remoteRows.length && !filtering()) {
       addTo(wanted, emptyRow());
@@ -2243,6 +2253,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         threads: o.threads ?? [],
         // bot の DM の会話の行（索引に入らない。裏の作業の衛星だけを Bots の行へ渡す。web/sidebar-rows.mjs）
         dmRows: o.dmRows ?? [],
+        stoppedRetry: o.stoppedRetry ?? null,
         threadsPending: o.threadsPending ?? false,
         // Pleiad の外で作った古い会話が、まだ読み足せるか・今読んでいるか（一覧の終わりの骨組み）
         externalMore: o.externalMore ?? false,
