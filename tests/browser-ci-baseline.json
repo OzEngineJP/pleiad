@@ -39,7 +39,6 @@
   "preferences.cjs",
   "refresh-batch.cjs",
   "rich-paste.cjs",
-  "routine-sheet.cjs",
   "scheduled-send.cjs",
   "session-context-loading.mjs",
   "session-menu-input.cjs",

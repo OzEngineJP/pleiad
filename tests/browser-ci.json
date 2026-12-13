@@ -71,6 +71,7 @@
   "remote-other-plus.cjs": {"seconds": 8, "node": true},
   "remote-voice.mjs": 36,
   "remote-workspace-pages.mjs": 5,
+  "routine-sheet.cjs": {"seconds": 19, "settings": {"botEnabled": true}},
   "right-panel-motion-cost.mjs": {"seconds": 93, "suite": "right-panel-motion-cost", "env": {"B1_BROWSER_TEST": "1"}},
   "right-panel-tabs.mjs": {"seconds": 57, "suite": "right-panel-tabs", "env": {"B1_BROWSER_TEST": "1"}},
   "running-tools-replay.cjs": 89,
