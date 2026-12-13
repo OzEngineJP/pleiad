@@ -103,7 +103,7 @@ try {
   const url = `http://127.0.0.1:${server.port}/?token=${server.token}`;
   const feedHash = (id) => `#pleiad/channels/channel/${encodeURIComponent(id)}`;
 
-  browser = await chromium.launch({ executablePath: chromiumPath(), args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] });
+  browser = await chromium.launch({ executablePath: chromiumPath(), args: ['--mute-audio', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] });
   async function person(name, { hash = feedHash(channel) } = {}) {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'ja-JP', permissions: ['microphone', 'camera'] });
     await context.addInitScript(initScript);
@@ -271,7 +271,7 @@ try {
   // 共有ホストから参加者本人の PC へ、画面の同期と同じ形で記録を写す。
   const member = await open({ port: server.port, token: server.token, headers: { cookie: 'member=alice' } });
   try {
-    const read = (op, args) => member.cmd('invoke', { op, args: { version: 2, ...args } });
+    const read = (op, args) => member.cmd('invoke', { op, args: { version: 3, ...args } });
     const { calls } = await read('call.ended', { since: 0 });
     const call = calls.find(c => c.callId === humanId);
     const tx = await read('call.transcript', { callId: humanId, offset: 0, limit: 10 });
@@ -301,9 +301,11 @@ try {
     await owner.page.locator('.cv-pop').getByRole('button', { name: label, exact: true }).click();
     await owner.page.keyboard.press('Escape');
   };
-  await pickBot(L.v2.bot.add);
+  const inviteBot = card(owner).locator('.cv-stage').getByRole('button', { name: L.v2.people.call });
+  await inviteBot.click();
   const tile = card(owner).locator('.cv-stage [data-kind="bot"]');
   await tile.waitFor();
+  await card(owner).locator('.cv-txr:not([data-partial]) .cv-txt').first().filter({ hasText: owl.name }).waitFor({ timeout: WAIT_MS });
   await owner.page.evaluate(() => window.speak());
   await card(owner).locator('.cv-txr:not([data-partial]) .cv-txt').filter({ hasText: '了解です' }).waitFor({ timeout: WAIT_MS });
   await shots(owner, 'window-bot');
@@ -313,7 +315,7 @@ try {
     await owner.page.keyboard.press('Escape');
   }
   await pickBot(L.v2.bot.remove);
-  await tile.waitFor({ state: 'detached' });
+  await inviteBot.waitFor();
   fs.writeFileSync(reply, 'Owl 次の確認をお願いします');
   await owner.page.evaluate(() => window.speak());
   await card(owner).locator('.cv-txr:not([data-partial]) .cv-txt').filter({ hasText: '次の確認' }).waitFor();
@@ -322,8 +324,13 @@ try {
   await owner.page.getByText(L.history.record, { exact: true }).waitFor({ timeout: WAIT_MS });
   await shots(owner, 'lines-record');
   const localPosts = await store().snapshot(local.id);
-  const tx = await invoke('call.transcript', { version: 2, callId: localPosts[0].notice.call, offset: 0, limit: 10 });
-  check(localPosts.length === 2 && tx.posts.length === 3, '追加後だけ返事をし、3発言とも投稿にしない');
+  const tx = await invoke('call.transcript', { version: 3, callId: localPosts[0].notice.call, offset: 0, limit: 10 });
+  const [hello, question, answer, after] = tx.posts;
+  check(localPosts.length === 2 && tx.posts.length === 4
+    && hello.author.kind === 'bot' && hello.text.includes(owl.name)
+    && question.author.kind === 'person' && answer.author.kind === 'bot' && answer.text.includes('了解です')
+    && after.author.kind === 'person' && after.text.includes('次の確認'),
+  '挨拶と返事が一度ずつあり、解除後の発言には返事がなく、書き起こしは投稿にしない');
   await owner.page.evaluate(hash => { location.hash = hash; }, feedHash(owl.dmChannelId));
   await owner.page.locator('.ch-top').filter({ hasText: 'Owl' }).waitFor();
   await start(owner);
