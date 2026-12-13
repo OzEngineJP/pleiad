@@ -143,7 +143,7 @@ export default async function (t) {
       const tick = () => sleep(60);
 
       // 通話の入口から本物の配達・投稿確定までつなぐ。音声とモデルだけは固定する。
-      for (const scenario of ['rest', 'deny', 'approve', 'image', 'attachment']) {
+      for (const scenario of ['rest', 'deny', 'approve', 'image', 'attachment', 'lastReply']) {
         const filesOnly = scenario === 'image' || scenario === 'attachment';
         const w = world('none', { realStart: true, modes: {} });
         if (scenario === 'rest') {
@@ -164,12 +164,16 @@ export default async function (t) {
         }
         const translate = i18n.getFixedT('ja');
         const spoken = [], states = [];
-        let speech;
+        let speech, summaryPrompt;
         w.channel.members = ['b_1'];
         Object.assign(w.host, {
           botEnablement: { allowed: () => true },
           getBackend: () => ({ capabilities: { internalCall: true }, internalTurn() {}, modes: () => ({ default: {} }) }),
-          internalCall: async ({ prompt }) => ({ text: prompt.startsWith('Summarize') ? 'Finished.' : '[[task]] Report\nOK.' }),
+          internalCall: async ({ prompt }) => {
+            if (!prompt.startsWith('Summarize')) return { text: '[[task]] Report\nOK.' };
+            summaryPrompt = prompt;
+            return { text: 'Finished.' };
+          },
         });
         const call = createCallBots({
           host: w.host, t: translate, bots: w.d.bots, now: () => 0,
@@ -196,7 +200,7 @@ export default async function (t) {
         await call.onHumanFinal({ callId: 'call', row: { id: 'one', at: 0, phase: 'final', text: 'Report',
           speaker: { kind: 'person', id: 'user', name: 'A' } } });
         t.ok(scenario + ' 通話で受け付けてから話す', spoken.join() === 'OK.' && states[0] === 'accepted'
-          && (filesOnly || states.length === 1), JSON.stringify({ states, spoken }));
+          && (filesOnly || scenario === 'lastReply' || states.length === 1), JSON.stringify({ states, spoken }));
         speech('call');
         if (scenario === 'rest') {
           w.host.botSlots = { next: async () => ({ target: { backend: 'fake', model: '' } }) };
@@ -205,7 +209,14 @@ export default async function (t) {
         approval.resolve(scenario === 'approve');
         await until(() => states.includes('working'), { label: scenario + ' 通話の依頼を配達' });
         const turn = { ...w.turn, info: { sessionId: w.started[0].args.sessionId } };
-        if (scenario === 'attachment') w.posts.find(p => p.turn).attachments = [{ name: 'report.txt' }];
+        if (scenario === 'lastReply') {
+          const mine = { channelId: 'c_1', threadId: 'p_root', botId: 'b_1', sessionId: turn.info.sessionId };
+          const first = w.d.claimPost(mine);
+          await w.channels.edit({ channelId: mine.channelId, postId: first.postId, text: '調査中です' });
+          w.d.claimPost(mine);
+          const last = await w.channels.post({ ...mine, text: '原因は設定 A でした' });
+          await w.d.onPosted(last, w.channel, { bySession: mine.sessionId });
+        } else if (scenario === 'attachment') w.posts.find(p => p.turn).attachments = [{ name: 'report.txt' }];
         else w.d.onTurnEvent(turn, scenario === 'image' ? { type: 'present', kind: 'image', by: 'ai', path: '/tmp/result.png' }
           : { type: 'text.delta', text: 'Report ready.' });
         await w.d.onTurnEnd(turn, { outcome: 'ok' });
@@ -215,6 +226,8 @@ export default async function (t) {
         if (scenario === 'approve') t.ok('承認したフォルダーで配達する', created?.cwd === await fs.realpath(tmp));
         call.onHumanDrop('call');
         await new Promise(setImmediate);
+        if (scenario === 'lastReply') t.ok('途中経過を含めず最後の返事を要約する',
+          summaryPrompt?.includes('原因は設定 A でした') && !summaryPrompt.includes('調査中です'));
         const expected = filesOnly ? translate('channels:call.v2.task.resultPosted', { title: 'Report' }) : 'Finished.';
         t.ok(scenario + ' 区切りで結果を一度だけ話す', spoken.length === 2 && spoken[1] === expected, JSON.stringify(spoken));
         call.end('call');

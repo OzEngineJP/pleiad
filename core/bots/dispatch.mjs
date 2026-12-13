@@ -2468,7 +2468,7 @@ ${text}`;
         const text = saved?.text === PLACEHOLDER ? '' : saved?.text?.trim();
         const published = text || saved?.presents?.length || saved?.attachments?.length;
         host.callTaskState?.([...rec.itemIds, ...(rec.steeredIds ?? [])],
-          published && outcome === 'ok' && !interrupted && !rec.stopped ? 'done' : 'failed', text);
+          published && outcome === 'ok' && !interrupted && !rec.stopped ? 'done' : 'failed', reply?.text?.trim() || text);
       }
       // 次のターンの記録が先にできていたら、それは消さない
       if (active.get(sessionId) === rec) active.delete(sessionId);
