@@ -83,13 +83,35 @@ try {
   await search.press('ArrowDown');
   assert(await search.getAttribute('aria-activedescendant'));
   await search.press('Escape');
+  // The list moves up when the search results header finishes closing.
+  await page.locator('#resHead').waitFor({ state: 'hidden' });
   await viewport.press('Home');
   await viewport.locator('.is-active').waitFor();
   const ordinaryRow = viewport.locator(`[data-session="${ordinary}"]`);
   await ordinaryRow.click();
   await ordinaryRow.and(viewport.locator('.sel')).waitFor();
   const ungrouped = viewport.locator('[data-side-key="group:"]');
-  await ordinaryRow.dragTo(ungrouped.locator('.grp-head'));
+  await viewport.evaluate((list) => {
+    window.__sidebarDragTrace = [];
+    for (const type of ['dragstart', 'dragover', 'drop', 'dragend']) {
+      list.addEventListener(type, event => window.__sidebarDragTrace.push({
+        type, target: event.target.closest('[data-side-key]')?.dataset.sideKey ?? null,
+        row: list.querySelector('.sel')?.parentElement?.dataset.sideKey ?? null,
+      }), true);
+    }
+  });
+  const from = await ordinaryRow.boundingBox();
+  const to = await ungrouped.locator('.grp-head').boundingBox();
+  assert(from && to, 'both drag endpoints must be visible');
+  const start = { x: from.x + from.width / 2, y: from.y + from.height / 2 };
+  const end = { x: to.x + Math.min(20, to.width / 2), y: to.y + to.height / 2 };
+  await page.evaluate(points => { window.__sidebarDragEndpoints = points; }, { start, end });
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  // Start the native drag inside the row before crossing the nearby group header.
+  await page.mouse.move(start.x - 30, start.y, { steps: 8 });
+  await page.mouse.move(end.x, end.y, { steps: 16 });
+  await page.mouse.up();
   await ungrouped.locator(`[data-session="${ordinary}"]`).waitFor();
   await page.locator('#faceChannels').click();
   // チャンネルは 1 行だけ。スレッドの行は脇に出さない（チャンネルの画面の投稿・ボードで見る）
@@ -116,6 +138,9 @@ try {
     return { id, active: active?.textContent, bottom: active?.getBoundingClientRect().bottom,
       selected: list.querySelector('.sel')?.dataset.key,
       first: list.querySelector('.row')?.dataset.session,
+      rowGroup: list.querySelector('.sel')?.parentElement?.dataset.sideKey,
+      dragTrace: window.__sidebarDragTrace,
+      dragEndpoints: window.__sidebarDragEndpoints,
       viewport: list.getBoundingClientRect().bottom, top: list.scrollTop, height: list.scrollHeight, client: list.clientHeight };
   }));
   throw error;
