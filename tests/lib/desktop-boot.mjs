@@ -93,7 +93,7 @@ export async function bootDesktop({ linked = false, packaged = false, platform =
   };
   const modules = {
     './lifecycle.cjs': { claimQueuedResume: async () => null, createLifecycle: options => { calls.lifecycle = options; return calls.lifecycleState = { reconcile: async () => {} }; } },
-    './updates.cjs': { Updates: class { constructor(options) { calls.updates = options; this.enabled = false; this.state = { phase: 'idle' }; } on() {} async init() {} snapshot() { return {}; } }, isStoreBuild: () => false, updaterEnabled: () => false },
+    './updates.cjs': { Updates: class { constructor(options) { calls.updates = options; this.enabled = false; this.state = { phase: 'idle' }; } on() {} patch(value) { Object.assign(this.state, value); } async init() {} snapshot() { return {}; } }, isStoreBuild: () => false, updaterEnabled: () => false },
     './msix.cjs': { packagedIdentity: () => false, stableLauncher: () => 'C:\\inst\\Ply.exe' },
     './update-auth.cjs': { prepareUpdateCheck: () => {} },
     './update-log.cjs': { createUpdateLog: () => ({}) },
@@ -142,8 +142,16 @@ export async function bootDesktop({ linked = false, packaged = false, platform =
     './call-window.cjs': { attachCallWindows() {} },
     './call-toast.cjs': callToasts ? { createCallToasts: () => callToasts } : load('./call-toast.cjs'),
     './switch.cjs': {
-      startSwitch: options => { const control = { replacing: false, cancelled: false, cancel() { this.cancelled = true; }, options }; calls.switches.push(control); return control; },
+      // 本物（desktop/switch.cjs の createSwitch）と同じ形: onState は購読を外す関数を返し、retry は断られた切り替えのやり直し（待っていなければ false）
+      startSwitch: options => {
+        const listeners = new Set();
+        const control = { replacing: false, cancelled: false, cancel() { this.cancelled = true; }, options,
+          onState(listener) { listeners.add(listener); return () => listeners.delete(listener); }, retry() { return false; } };
+        calls.switches.push(control);
+        return control;
+      },
       incompatibleDialog: () => async () => 'later',
+      pendingNotice: () => null,
     },
     'electron-updater': { autoUpdater },
     '../core/legacy-names.mjs': { adoptLegacyEnv: () => [], legacyBootEnv: env => env },
