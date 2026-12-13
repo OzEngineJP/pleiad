@@ -14,7 +14,7 @@ import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { agentBrowser } from '../lib/agent-browser-sync.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
@@ -23,7 +23,7 @@ const base = fs.mkdtempSync(path.join(ROOT, 'temporary', 'work-dialog-search-men
 const work = path.join(base, 'work');
 fs.mkdirSync(work);
 const shots = process.env.WORK_DIALOG_SEARCH_SHOTS;
-const ab = (...args) => execFileSync(process.env.AGENT_BROWSER_BIN || 'agent-browser', args, { encoding: 'utf8', timeout: 60_000 });
+const ab = agentBrowser(base);
 const evaluate = (fn, arg) => {
   const code = `(${fn.toString()})(${JSON.stringify(arg) ?? ''})`;
   return JSON.parse(ab('eval', '--json', '--base64', Buffer.from(code).toString('base64'))).data.result;

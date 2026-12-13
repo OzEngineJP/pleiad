@@ -10,9 +10,12 @@ export function dismissPopup({ doc = document, isOpen, surfaces, opener, exempt 
   stacked = false }) {
   const stack = foreground.get(doc) ?? [];
   foreground.set(doc, stack);
-  const layer = { isOpen };
+  const layer = { isOpen, contains: node => surfaces().some(root => root?.contains(node)) };
   if (stacked) stack.push(layer);
-  const isFront = () => (stack.findLast(entry => entry.isOpen()) ?? layer) === layer;
+  const isFront = (keyboard = false) => {
+    const front = stack.findLast(entry => entry.isOpen());
+    return !front || front === layer || (keyboard && !stacked && surfaces().some(node => node && front.contains(node)));
+  };
   const resolve = element => typeof element === 'function' ? element() : element;
   const target = () => resolve(opener);
   const finish = () => { close(); target()?.focus({ preventScroll: true }); };
@@ -35,7 +38,7 @@ export function dismissPopup({ doc = document, isOpen, surfaces, opener, exempt 
   };
   const up = e => { if (swallowClick) consume(e); };
   const key = e => {
-    if (!captureEscape || !isOpen() || !isFront() || e.key !== 'Escape' || isComposingKey(e)) return;
+    if (!captureEscape || !isOpen() || !isFront(true) || e.key !== 'Escape' || isComposingKey(e)) return;
     consume(e);
     if (!escape || escape(e) !== false) finish();
   };

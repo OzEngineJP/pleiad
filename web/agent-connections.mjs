@@ -460,7 +460,11 @@ export function createConnectionChoices(dependencies) {
     connChoices;
 
   // Claude のアカウントの設定（web/ui/data/connections/claude-accounts-store.mjs）。入力欄のチップが候補を引くので、controls より先に作る
-  const openSettings = () => { if ($('onboardingDialog').open) $('onboardingDialog').close(); dependencies.onboarding.open(); };
+  const openSettings = () => {
+    if (dependencies.onboarding.isOpen() && $('setupTab').getAttribute('aria-pressed') === 'true') return;
+    if ($('onboardingDialog').open) $('onboardingDialog').close();
+    dependencies.onboarding.open();
+  };
   const claudeAccounts = createClaudeAccountsStore({ cmd: requestHost, requests: sessionStore.connections.claude, openSettings,
     onChange: () => { forgetVocab(claudeAccounts.agent); agentConnections.invalidate(); renderAuth(); },
     isDefault: (id) => connIsDefault(claudeAccounts.agent, 'account', id),

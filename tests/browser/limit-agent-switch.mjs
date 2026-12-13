@@ -1,3 +1,4 @@
+import '../lib/source-read-guard.cjs';
 // Run with Playwright installed. PLAYWRIGHT_MODULE may point to an existing installation.
 // LIMIT_SWITCH_SHOTS and LIMIT_SWITCH_MOCK optionally capture the verification views.
 import assert from 'node:assert/strict';
@@ -11,7 +12,7 @@ import { claudeAccountServerEnv, seedClaudeAccount } from '../lib/claude-account
 import { open } from '../lib/ws-client.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const temporary = path.join(ROOT, 'temporary');
 await fs.mkdir(temporary, { recursive: true });
 const scratch = await fs.mkdtemp(path.join(temporary, 'limit-switch-'));
@@ -41,8 +42,8 @@ try {
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
   await page.addInitScript(() => localStorage.setItem('pleiad-lang', 'ja'));
-  await page.goto('http://127.0.0.1:' + server.port + '/?token=' + server.token);
-  await page.locator('#groups .row[data-session="' + sessionId + '"]').evaluate(row => row.click());
+  // 起動時の会話選択と競合しないよう、最初から上限に達した会話を開く。
+  await page.goto('http://127.0.0.1:' + server.port + '/?token=' + server.token + '&open=' + sessionId);
   const resume = page.locator('#resume');
   const note = page.locator('#resumeNote');
   const prompt = page.locator('#prompt');
@@ -78,7 +79,7 @@ try {
   await choose('conn', 'account:');
   await waitResume(false);
 
-  // The fake provider advertises host compaction. Antigravity manages its own.
+  // Both providers support /compact. Confirm the selected agent as well as the command.
   await type('/compact');
   await page.locator('#skillList').getByText('/compact', { exact: true }).waitFor();
   await type('');
@@ -90,10 +91,11 @@ try {
   await waitResume(false);
   assert.equal((await tail.innerText()).trim(), fact);
   await type('/compact');
-  await page.locator('#skillList').getByText(/Antigravity/).waitFor();
+  await page.locator('#skillList').getByText('会話を圧縮', { exact: true }).waitFor();
+  await page.locator('#modelChip[data-backend=antigravity]').waitFor();
   await type('');
   await page.locator('#contextMeter').click();
-  await page.locator('#meterCompact:disabled').waitFor();
+  await page.locator('#meterCompact:enabled').waitFor();
   await page.keyboard.press('Escape');
   await note.waitFor({ state: 'hidden' });
 
@@ -102,7 +104,7 @@ try {
   if (mock) await mock.goto(pathToFileURL(mockPath).href);
   for (const [width, theme] of [[1280, 'light'], [1280, 'dark'], [360, 'light']]) {
     await page.setViewportSize({ width, height: 800 });
-    await page.locator('#themeSeg [data-theme="' + theme + '"]').evaluate(button => button.click());
+    await page.emulateMedia({ colorScheme: theme });
     await type('');
     await waitResume(false);
     assert.equal(await resume.getAttribute('aria-label'), '再開');

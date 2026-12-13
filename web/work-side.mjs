@@ -665,7 +665,27 @@ export function createClientWorkSupport(dependencies) {
   }
 
   function bindDialogClose() {
-    dependencies.$('workDialog').addEventListener('close', () => { dependencies.disposeModalChild(); dependencies.workComposer?.hide(); workSide.end(); childSubagents.close(); childTails?.disconnect(); childTails = null; bg.view?.command?.dispose(); clearTimeout(bg.view?.commandTimer); bg.view?.follow?.cancel(); dependencies.flushDetailSettled(bg.view); bg.view = null; bg.extra.clear(); bg.scope = null; dependencies.modalToc.reset(); dependencies.closeModalPane(); delete dependencies.$('workBody').dataset.paneKind; dependencies.syncModalWatch(); });
+    dependencies.$('workDialog').addEventListener('close', () => {
+      // close は次の子を開いた後にも届く。新しい表示は破棄しない。
+      if (dependencies.$('workDialog').open) return;
+      dependencies.disposeModalChild();
+      dependencies.workComposer?.hide();
+      workSide.end();
+      childSubagents.close();
+      childTails?.disconnect();
+      childTails = null;
+      bg.view?.command?.dispose();
+      clearTimeout(bg.view?.commandTimer);
+      bg.view?.follow?.cancel();
+      dependencies.flushDetailSettled(bg.view);
+      bg.view = null;
+      bg.extra.clear();
+      bg.scope = null;
+      dependencies.modalToc.reset();
+      dependencies.closeModalPane();
+      delete dependencies.$('workBody').dataset.paneKind;
+      dependencies.syncModalWatch();
+    });
   }
 
   let sessionTodo;

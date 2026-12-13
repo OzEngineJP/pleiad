@@ -1,27 +1,7 @@
 [
   "abort-confirm.mjs",
-  "agent-conn-panel.mjs",
-  "branch-visibility.cjs",
-  "branches.cjs",
-  "browser-files-load.cjs",
-  "browser-unify-nochrome.cjs",
-  "child-open-routes.mjs",
-  "chrome-control.cjs",
-  "delegate-card.mjs",
-  "delegation-compat.mjs",
-  "file-menu.cjs",
-  "git-panel-load.cjs",
-  "git-panel.cjs",
-  "limit-agent-switch.mjs",
-  "login-cancel-card.mjs",
-  "markdown-editing-insertions.cjs",
   "missing-agent.mjs",
-  "pages.cjs",
-  "routine-sheet.cjs",
   "session-context-loading.mjs",
   "sidebar-scroll-offset.mjs",
-  "storage-banner.mjs",
-  "usage-popover.cjs",
-  "work-dialog-composer.mjs",
-  "work-dialog-live-stream.mjs"
+  "storage-banner.mjs"
 ]

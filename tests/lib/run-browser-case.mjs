@@ -29,9 +29,8 @@ export async function runBrowserCase(file, options = {}) {
     await page.waitForSelector('#groups .row[data-session]');
     await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
     await afterOpen?.(rig, state);
-    const source = fs.readFileSync(new URL('../browser/' + file, import.meta.url), 'utf8');
-    const run = new Function('return (' + source.trim().replace(/;$/, '') + '\n)')();
-    const results = evaluate ? await page.evaluate(run) : await run(page, { url });
+    const run = browserExpression(file);
+    const results = evaluate ? await page.evaluate(run) : await run(page, { url, work: rig.work.replaceAll('\\', '/') });
     if (Array.isArray(results)) {
       for (const entry of results) assert.notEqual(entry?.ok, false, entry?.label ?? entry?.name);
     }
@@ -43,4 +42,9 @@ export async function runBrowserCase(file, options = {}) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const file = process.argv[2];
   await runBrowserCase(file, cases[file]);
+}
+
+export function browserExpression(file) {
+  const source = fs.readFileSync(new URL('../browser/' + file, import.meta.url), 'utf8');
+  return new Function('return (' + source.trim().replace(/;$/, '') + '\n)')();
 }
