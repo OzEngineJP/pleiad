@@ -594,7 +594,14 @@ startHostLoader({
       {
         const loader = page.frameLocator('#desk').locator('html');
         deliveryStopped = true;
-        await loader.evaluate(async () => { await (await navigator.serviceWorker.ready).update(); });
+        // The stand-in worker unregisters itself as soon as it activates. Firefox settles update() in the same
+        // millisecond as install and activation, so either order is possible: update() resolves, or it rejects
+        // because the registration was already uninstalled. Both mean the stand-in ran. The wait below decides.
+        await loader.evaluate(async () => {
+          await (await navigator.serviceWorker.ready).update().catch(error => {
+            if (!/registration has been uninstalled since the update was scheduled/.test(error.message)) throw error;
+          });
+        });
         await until(() => loader.evaluate(async () => !(await navigator.serviceWorker.getRegistration())), 'worker unregistered');
         deliveryStopped = false;
       }
