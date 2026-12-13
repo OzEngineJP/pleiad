@@ -34,8 +34,10 @@ function createSide(options) {
       }
     },
     reveal: (index) => { state.reveals.push(index); if (typeof state.revealResult === 'number') state.syncs.push(state.revealResult); return state.revealResult; },
-    syncScroll: (top) => state.syncs.push(top),
-    maxScroll: () => state.max,
+    syncScroll(top) {
+      state.syncs.push(top);
+      if (top === 760) state.max = 800;
+    },
     createLists: () => ({}),
     destroy: () => {},
   }) });
@@ -83,6 +85,11 @@ export default async function (t) {
     const state = { syncs: [], reveals: [], revealResult: undefined, max: Infinity };
     const side = createSide({ state });
     const root = env.els.get('groups');
+    let top = 0;
+    Object.defineProperty(root, 'scrollTop', {
+      get: () => top,
+      set: value => { top = Math.min(value, state.max); },
+    });
     side.setDirectory({ hosts: [{ id: 'local', name: 'この PC', state: 'ready' }], channels: [], bots: [] });
     const rows = Array.from({ length: 40 }, (_, i) => ({ id: `s${i}`, title: `会話 ${i}`, lastModified: 1000 - i }));
     const paint = (currentId = 's20') => side.render(rows, { statuses: [], threads: [], currentId, currentHostId: 'local' });
@@ -92,12 +99,12 @@ export default async function (t) {
     root.scrollTop = 5000;
     root.dispatchEvent({ type: 'scroll' });
 
-    // ---- 1: 面を離れている間に一覧が短くなった（下端が 800 になった）
-    state.max = 800;
+    // ---- 1: 短くなった一覧の下端をブラウザーが適用する。末尾の実測で下端が 760 から 800 に伸びる。
     side.setFace('channels');
     side.render(rows.slice(0, 10), { statuses: [], threads: [], currentId: 's20', currentHostId: 'local' });
+    state.max = 760;
     side.setFace('chats');
-    t.ok('下端を超える保存位置は、virtualizer の全体の高さで詰めてから渡す', root.scrollTop === 800 && state.syncs.at(-1) === 800,
+    t.ok('末尾の実測後も下端に戻し、実際の位置を virtualizer に渡す', root.scrollTop === 800 && state.syncs.at(-1) === 800,
       `scrollTop=${root.scrollTop} sync=${state.syncs.at(-1)}`);
 
     // ---- 2: 戻ったときに reveal が選択行まで動かした
@@ -114,13 +121,12 @@ export default async function (t) {
     side.setFace('chats');
     t.ok('reveal の位置が次の保存に使われる', state.syncs.at(-1) === 2400, String(state.syncs.at(-1)));
 
-    // ---- 3: an unchanged list keeps a position beyond the estimate limit
-    state.max = 800;
+    // ---- 3: 一覧の長さが変わらなければ元の位置を保つ
     root.scrollTop = 1000;
     root.dispatchEvent({ type: 'scroll' });
     side.setFace('channels');
     side.setFace('chats');
-    t.ok('an unchanged list keeps a position beyond the estimate limit', root.scrollTop === 1000 && state.syncs.at(-1) === 1000,
+    t.ok('一覧の長さが変わらなければ元の位置を保つ', root.scrollTop === 1000 && state.syncs.at(-1) === 1000,
       'scrollTop=' + root.scrollTop + ' sync=' + state.syncs.at(-1));
   } finally {
     env.restore();

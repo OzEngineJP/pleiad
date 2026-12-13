@@ -2300,7 +2300,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     /** 脇の面（'chats' = チャット、'channels' = bot。web/channels/side-tabs.mjs が切り替えのたびに渡す） */
     setFace(next, { repaint } = {}) {
       if (next === face) return;
-      offsets.set(face, { scrollTop: scrollTopNow, activeKey, count: logicalItems.length });
+      offsets.set(face, { scrollTop: scrollTopNow, activeKey });
       face = next;
       if ($("newSession")) setShownOnChange($("newSession"), face !== "channels", { kind: "fast" });
       const saved = offsets.get(face);
@@ -2309,19 +2309,17 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       renderedRows.clear();
       // 面の切り替えで一覧を 1 回だけ描く。repaint があれば render の代わりに呼ぶ（続けて render すると 2 回描く）
       // repaint は、いま持っている一覧（last）でこの面を描いてよいなら false を返す（選んでいる行が変わっていないとき）
-      const drew = !repaint || repaint(skeletal ? undefined : last.currentId) === false;
-      if (drew) render();
+      if (!repaint || repaint(skeletal ? undefined : last.currentId) === false) render();
       if (saved) {
-        // 仮想一覧の推定値は実際の下端より手前になることがある。
-        // 戻る面を描き直して行が減ったときだけ、描画済みの一覧の下端を測る。
-        const shrunk = drew && logicalItems.length < saved.count;
-        const top = shrunk && saved.scrollTop > 0 ? Math.min(saved.scrollTop, viewport.maxScroll?.() ?? saved.scrollTop) : saved.scrollTop;
-        root.scrollTop = top;
-        // ブラウザーが実際に詰めた位置を、写しと virtualizer に渡す（切り替えの最後に 1 回だけ読む。
-        // 位置が 0 のときは詰まらないので読まない）。短い一覧が古い位置を渡されたまま、
-        // 先頭の行を描かずに空きだけ残すのを防ぐ。
-        const actual = top > 0 ? root.scrollTop : top;
-        scrollTopNow = actual; viewport.syncScroll?.(actual);
+        root.scrollTop = saved.scrollTop;
+        scrollTopNow = saved.scrollTop ? root.scrollTop : 0;
+        // 下端に詰まったときだけ、末尾の行を実測してから同じ保存位置を戻す。
+        if (scrollTopNow < saved.scrollTop) {
+          viewport.syncScroll?.(scrollTopNow, true);
+          root.scrollTop = saved.scrollTop;
+          scrollTopNow = root.scrollTop;
+        }
+        viewport.syncScroll?.(scrollTopNow);
       }
       // 戻ってきたら選択行を見える所へ（位置の復元で、render の中の reveal は打ち消される）
       let revealed;

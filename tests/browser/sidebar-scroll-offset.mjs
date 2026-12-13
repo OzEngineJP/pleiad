@@ -116,9 +116,8 @@ try {
   const shrunkTop = await scrollTop();
   assert.ok(chatsBottom > shrunkMax + 100, `the list must really shrink (${chatsBottom} -> ${shrunkMax})`);
   assert.ok(shrunkMax > 100, `the filtered list must still scroll (${shrunkMax})`);
-  assert.ok(shrunkTop <= shrunkMax + 1, `the clamped position must not pass the browser bottom (${shrunkTop} vs ${shrunkMax})`);
   assert.ok(shrunkTop < chatsBottom - 100, `the saved position must be clamped down (${shrunkTop} vs ${chatsBottom})`);
-  assert.ok(shrunkMax - shrunkTop < 400, `the estimate clamp must stay near the browser bottom (${shrunkTop} vs ${shrunkMax})`);
+  assert.ok(Math.abs(shrunkMax - shrunkTop) <= 1, `the restored position must reach the browser bottom (${shrunkTop} vs ${shrunkMax})`);
   const spacer = await groups.evaluate(node => node.firstElementChild?.matches('.side-window-spacer')
     ? node.firstElementChild.getBoundingClientRect().height : 0);
   assert.ok(spacer <= shrunkTop + 1, `the window must not be left behind the position (${spacer} vs ${shrunkTop})`);

@@ -163,8 +163,7 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
   return {
     update: (layout: Layout) => flushSync(() => update(layout)),
     reveal: (index: number) => reveal(index),
-    syncScroll: (top?: number) => syncScroll?.(top),
-    maxScroll: () => scroll.scrollHeight - scroll.clientHeight,
+    syncScroll: (top: number, measure = false) => measure ? flushSync(() => syncScroll?.(top)) : syncScroll?.(top),
     destroy: () => root.unmount(),
     createLists: (connect: Parameters<typeof createSidebarListSections>[1], scrollTop?: () => number) => createSidebarListSections(scroll, connect, scrollTop),
   };
