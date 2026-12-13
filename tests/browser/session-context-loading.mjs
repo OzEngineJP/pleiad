@@ -1,8 +1,9 @@
 // 会話のプラグインの取得状態。別ポート・使い捨てデータと fake の応答だけを使う。
-// node tests/browser/session-context-loading.mjs。画像・確認結果は temporary/ に残す。
+// node tests/browser/session-context-loading.mjs。CONTEXT_OUT=<dir> を指定したときだけ画像・確認結果を残す。
 import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -12,9 +13,9 @@ import { waitUntil } from '../lib/child-modal-rig.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PW_CORE || 'playwright-core');
-const out = process.env.CONTEXT_OUT ?? path.join(ROOT, 'temporary/mockups/session-context-loading-impl');
-fs.mkdirSync(out, { recursive: true });
-const dataRoot = fs.mkdtempSync(path.join(out, 'data-'));
+const out = process.env.CONTEXT_OUT;
+if (out) fs.mkdirSync(out, { recursive: true });
+const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-context-loading-'));
 const cwd = path.join(dataRoot, 'work'); fs.mkdirSync(cwd);
 execFileSync('git', ['init', '--quiet', cwd]);
 fs.writeFileSync(path.join(cwd, 'AGENTS.md'), '# Working agreements\n\nRead the project instructions before editing files.\n');
@@ -94,6 +95,7 @@ try {
         panel: document.querySelector('.file-preview-content').scrollWidth > document.querySelector('.file-preview-content').clientWidth }));
       assert.equal(overflow.page, false, `${state}/${width}: page overflow`);
       assert.equal(overflow.panel, false, `${state}/${width}: panel overflow`);
+      if (!out) return;
       const name = `${state}-${width}-${theme}${suffix}`;
       await page.screenshot({ path: path.join(out, `${name}.png`), animations: 'allow' });
       evidence.push({ name, text: await page.locator('.scx').count() ? await page.locator('.scx').innerText() : '', overflow });
@@ -216,8 +218,10 @@ try {
       await shot('-retried');
     }
     } catch (error) {
-      await page.screenshot({ path: path.join(out, 'failure.png') });
-      fs.writeFileSync(path.join(out, 'failure.txt'), await page.locator('body').innerText());
+      if (out) {
+        await page.screenshot({ path: path.join(out, 'failure.png') });
+        fs.writeFileSync(path.join(out, 'failure.txt'), await page.locator('body').innerText());
+      }
       throw error;
     } finally { await ctx.close(); }
   }
@@ -229,11 +233,13 @@ try {
     }
   }
   assert.deepEqual(errors, [], 'no browser exceptions');
-  fs.writeFileSync(path.join(out, 'screenshots.txt'), evidence.map(r => path.join(out, r.name + '.png')).join('\n') + '\n');
-  console.log(`PASS ${evidence.length} screenshots`);
+  if (out) {
+    fs.writeFileSync(path.join(out, 'screenshots.txt'), evidence.map(r => path.join(out, r.name + '.png')).join('\n') + '\n');
+    console.log(`PASS ${evidence.length} screenshots`);
+  }
 } finally {
-  fs.writeFileSync(path.join(out, 'verification.json'), JSON.stringify({ evidence, errors }, null, 2));
+  if (out) fs.writeFileSync(path.join(out, 'verification.json'), JSON.stringify({ evidence, errors }, null, 2));
   await browser?.close(); client?.close(); await host?.stop();
-  assert.equal(path.dirname(path.resolve(dataRoot)), path.resolve(out));
+  assert.equal(path.dirname(path.resolve(dataRoot)), path.resolve(os.tmpdir()));
   fs.rmSync(dataRoot, { recursive: true, force: true });
 }
