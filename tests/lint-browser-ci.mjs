@@ -1,6 +1,5 @@
-// node tests/lint-browser-ci.mjs [PR の取り込み先の SHA]
+// node tests/lint-browser-ci.mjs
 import './lib/source-read-guard.cjs';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { parse } from 'yaml';
 import weights from './browser-ci.json' with { type: 'json' };
@@ -62,22 +61,8 @@ for (const file of entries) {
   }
 }
 
-const baseline = 'tests/browser-ci-baseline.json';
-const pending = JSON.parse(read(baseline));
-const missing = new Set([...entries].filter(f => !registered.has(f)));
-for (const file of pending) {
-  if (!missing.delete(file)) errors.push('登録済み・削除済み・重複を baseline から除いてください ' + file);
-}
-for (const file of missing) errors.push('CI に未登録 ' + file);
-
-// 導入時だけ比較元にファイルがない。
-if (process.argv[2]) {
-  const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-  const base = git('merge-base', process.argv[2], 'HEAD');
-  if (git('ls-tree', '--name-only', base, '--', baseline)) {
-    const previous = new Set(JSON.parse(git('show', base + ':' + baseline)));
-    for (const file of pending) if (!previous.has(file)) errors.push('baseline に追加できません ' + file);
-  }
+for (const file of entries) {
+  if (!registered.has(file)) errors.push('CI に未登録 ' + file);
 }
 if (errors.length) throw Error(errors.join('\n'));
-console.log('ブラウザー試験の未登録は整理中の ' + pending.length + ' 本だけです');
+console.log('ブラウザー試験はすべて CI に登録されています');
