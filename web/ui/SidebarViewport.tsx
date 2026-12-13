@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { observeElementOffset, useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
+import { elementScroll, observeElementOffset, useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
 import { createPortal, flushSync } from 'react-dom';
 import { SidebarSearchResult } from './conversation-support/SearchResults';
 import type { createUiStore } from './data/ui-store.mjs';
@@ -60,6 +60,7 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
   let update: (layout: Layout) => void;
   let reveal: (index: number) => number | undefined;
   let revealFrame = 0;
+  let revealTop = 0;
   let syncScroll: ((top?: number) => void) | undefined;
   let maxScroll: ((height?: number) => number) | undefined;
   let viewportHeight: (() => number) | undefined;
@@ -84,13 +85,21 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
     const virtual = useVirtualizer({
       count: entries?.length ?? 0,
       getScrollElement: () => scroll,
+      // 行の高さを測り直した分も含め、一覧自身が送った位置を覚える。
+      scrollToFn(offset, options, instance) {
+        revealTop = offset + (options.adjustments ?? 0);
+        elementScroll(offset, options, instance);
+      },
       observeElementOffset(instance, callback) {
         // tanstack は scrollend を使わず、最後の scroll の後に cb(その時の位置, false) を遅らせて呼ぶ
         // （isScrollingResetDelay）。面を切り替えた後にそれが届くと、前の面（長い一覧）の位置が
         // 短い一覧に渡り、先頭の行を描かず空きだけが残る。終わりの知らせは今の位置で渡し直す
         // （scroll の最中の値はそのまま。syncScroll は下の callback を直に呼ぶ）。
-        const stop = observeElementOffset(instance, (offset, isScrolling) =>
-          callback(isScrolling ? offset : scroll.scrollTop, isScrolling));
+        const stop = observeElementOffset(instance, (offset, isScrolling) => {
+          // Home などの後に利用者がスクロールしたら、次のフレームで元の行へ引き戻さない。
+          if (isScrolling && Math.abs(offset - revealTop) > 1) cancelAnimationFrame(revealFrame);
+          callback(isScrolling ? offset : scroll.scrollTop, isScrolling);
+        });
         // Moving the list between faces can reset scrollTop without a scroll event.
         // 一覧が短くなった後は、保存していた位置が下端を超える。ブラウザーに詰められた結果と
         // 写しがずれないよう、virtualizer が持っている全体の高さと窓の高さで詰めてから渡す。
@@ -138,6 +147,7 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
           }
           if (attempt < 3) revealFrame = requestAnimationFrame(() => move(attempt + 1));
         }
+        revealTop = virtual.scrollOffset ?? 0;
         move(0);
         return moved;
       };
