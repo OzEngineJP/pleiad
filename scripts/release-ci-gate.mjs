@@ -187,6 +187,15 @@ export async function waitForCi({ read, confirm, deadlineMs, intervalMs, missing
   }
 }
 
+/** ある commit の CI を ci-gate と同じ規則で待つ。release のタグ照合と自動先行版の両方から使う（判定を 2 か所に分けない） */
+export async function waitForCommitCi({ request, repo, sha, branch = BRANCH, filterBranch = true, deadlineMs, intervalMs, missingGraceMs = 0, log = () => {} }) {
+  return waitForCi({
+    read: () => readState({ request, repo, sha, branch, filterBranch }),
+    confirm: run => request(`/repos/${repo}/actions/runs/${run.id}`),
+    deadlineMs, intervalMs, missingGraceMs, log,
+  });
+}
+
 /** タグが指す commit（注釈つきのタグは剥がした先の commit）。 */
 export function resolveTagCommit(tag, cwd = process.cwd()) {
   if (!releaseChannel.versionOfTag(tag)) throw new Error('Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)');
@@ -289,9 +298,8 @@ async function main() {
   const ciSha = releaseOnly?.parent ?? sha;
   if (releaseOnly) say(`release-only commit; reading CI of parent ${ciSha} for ${sha}`);
   else say(`reading push runs of ${target.branch} for ${ciSha}`);
-  const result = await waitForCi({
-    read: () => readState({ request, repo, sha: ciSha, ...target }),
-    confirm: run => request(`/repos/${repo}/actions/runs/${run.id}`),
+  const result = await waitForCommitCi({
+    request, repo, sha: ciSha, ...target,
     deadlineMs, intervalMs, missingGraceMs,
     log: say,
   });
