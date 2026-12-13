@@ -5,7 +5,6 @@
   "branches.cjs",
   "browser-files-load.cjs",
   "browser-unify-nochrome.cjs",
-  "browser-video-w3.cjs",
   "child-open-routes.mjs",
   "chrome-control.cjs",
   "delegate-card.mjs",
@@ -20,13 +19,9 @@
   "pages.cjs",
   "routine-sheet.cjs",
   "session-context-loading.mjs",
-  "session-todo-improvements.mjs",
   "sidebar-scroll-offset.mjs",
   "storage-banner.mjs",
   "usage-popover.cjs",
-  "visualize-card-mouse.mjs",
   "work-dialog-composer.mjs",
-  "work-dialog-keep-open.mjs",
-  "work-dialog-live-stream.mjs",
-  "work-dialog-search-menu.mjs"
+  "work-dialog-live-stream.mjs"
 ]
