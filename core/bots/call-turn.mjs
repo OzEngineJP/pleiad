@@ -345,7 +345,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
       ['unauthenticated', 'not_plus', 'model_unavailable', 'no_key'].includes(error.code);
     if (limit) route.noteLimit(error.resetAt);
     if (error.code === 'model_unavailable') route.modelAvailable(false);
-    member.view.fallback = { reason: limit ? 'limit' : 'key', resetAt: error.resetAt ?? null };
+    member.view.fallback = limit || key ? { reason: limit ? 'limit' : 'key', resetAt: error.resetAt ?? null } : undefined;
     if ((limit || key) && error.code !== 'model_unavailable') void route?.endpoint?.refreshAccount?.();
   }
 
@@ -357,14 +357,16 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
     let route;
     try {
       route = await routeFor(c);
-      const summary = await callBrief(route, prompt, signal);
-      if (summary || signal.aborted) return plainSummary(summary);
+      const summary = plainSummary(await callBrief(route, prompt, signal));
+      if (signal.aborted) return;
+      if (summary) return summary;
       member.view.fallback = route?.fallback;
     } catch (error) {
       if (signal.aborted) return;
       replyFailed(member, route, error);
     }
     announce(c.callId);
+    return plainSummary(source);
   }
 
   function tasksQuiet(c) {

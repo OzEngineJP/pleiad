@@ -30,7 +30,10 @@ export default async function (t) {
           prompts.push(prompt);
           let chunks = ['[[ta', 'sk]] Check dates', '\nI will check.'];
           if (prompt.startsWith('Extract')) chunks = [await background.promise];
-          if (prompt.startsWith('Summarize')) chunks = ['Finished.'];
+          if (prompt.startsWith('Summarize')) {
+            if (posts.length === 2) return new Response(null, { status: 500 });
+            chunks = ['Finished.'];
+          }
           if (prompt.endsWith('Send it')) chunks = ['Send the report to Sam?'];
           if (prompt.endsWith('Yes')) chunks = ['[[task]] Send report to Sam\nOK.'];
           return new Response(chunks.map(content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n').join('') + 'data: [DONE]\n');
@@ -121,6 +124,10 @@ export default async function (t) {
       t.ok('肯定と確認のやり取りを添えて依頼を渡す', posts.length === 2 && posts[1].text.includes('Send report to Sam')
         && posts[1].text.includes('Send the report to Sam?') && posts[1].text.includes('A: Yes'));
       t.ok('参加時の要点を読み直さず毎回使う', reads === 1 && prompts.slice(-2).every(p => p.includes('Friday deadline')));
+      host.callTaskState(['item'], 'done', 'Sent. Delivered. Confirmed. More details.');
+      await new Promise(setImmediate);
+      t.ok('要約の一時的な失敗ではキーの案内を出さず本文の先頭を読む',
+        events.at(-1) === 'Sent. Delivered. Confirmed.' && turns.live('call').bots[0].fallback === undefined);
     }
     turns.end('call');
   }

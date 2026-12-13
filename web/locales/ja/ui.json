@@ -4569,7 +4569,7 @@
   "apiKeys": {
     "call": {
       "title": "通話の返事に使うキー",
-      "note": "bot の設定と通話の書き起こしを OpenRouter に送ります。Pleiad Plus を選ぶと Plus のサーバーを経由します。",
+      "note": "bot の設定、スレッドやチャンネルの最近の投稿、通話の書き起こしを OpenRouter に送ります。Pleiad Plus を選ぶと Plus のサーバーを経由します。",
       "missing": "通話の返事に使えるキーがないため、bot が通話で返事できません。",
       "limit": "今月の Plus の上限に達したため、{{date}} まで bot が通話で返事できません。",
       "choose": "キーを選ぶ",

@@ -548,8 +548,9 @@ async function testCallBots(t, dir) {
       } };
     const count = replies().length;
     await human('retry-' + status);
+    const fallback = turns.live(callId).bots[0].fallback;
     t.ok('生成失敗時にエージェントを起こさない ' + status, !agents && replies().length === count &&
-      turns.live(callId).bots[0].fallback?.reason === 'key');
+      ([401, 402, 403].includes(status) ? fallback?.reason === 'key' : fallback === undefined));
   }
   route = normal;
   const previous = replies().length;

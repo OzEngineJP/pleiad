@@ -4682,7 +4682,7 @@
   "apiKeys": {
     "call": {
       "title": "Key for call replies",
-      "note": "The bot instructions and transcript go to OpenRouter, via Pleiad Plus if selected.",
+      "note": "Bot instructions, recent thread or channel posts, and the call transcript go to OpenRouter, via Pleiad Plus if selected.",
       "missing": "No key is available for bot replies in calls.",
       "limit": "Plus monthly limit reached. The bot can’t reply in calls until {{date}}.",
       "choose": "Choose a key",
