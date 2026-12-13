@@ -125,6 +125,6 @@
   "visualize-card-mouse.mjs": 30,
   "missing-agent.mjs": 60,
   "browser-video-w3.cjs": {"seconds": 30, "root": true},
-  "work-dialog-search-menu.mjs": {"seconds": 60, "agentBrowser": true},
+  "work-dialog-search-menu.mjs": {"seconds": 60, "agentBrowser": true, "env": {"AGENT_BROWSER_ARGS": "--blink-settings=primaryHoverType=2"}},
   "session-todo-improvements.mjs": 60
 }

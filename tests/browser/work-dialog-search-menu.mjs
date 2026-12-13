@@ -384,6 +384,8 @@ try {
   assert.equal(scrollState().top, keep, 'Alt+ArrowUp does not act from the list');
   console.log('PASS: the latest button, Alt+Up/Down and End work in the dialog like main');
   // リンクの行き先の一行（デスクトップ版のホストのときだけ出る本体の規則と同じ。窓に plyDesktop が有るとき）
+  // dff2b4a38: hover:none では行き先を出さない。CI の起動引数でマウスのホバーを再現する。
+  assert.equal(evaluate(() => matchMedia('(hover: hover)').matches), true, 'desktop link preview requires a hover-capable browser');
   evaluate(() => { window.plyDesktop = { openExternal() {} }; });
   const statusOf = () => evaluate(() => { const b = document.querySelector('#workBodyFrame > .url-status'); if (!b) return null; const r = b.getBoundingClientRect(), f = document.getElementById('workBodyFrame').getBoundingClientRect(); return { on: b.classList.contains('on'), text: b.textContent.trim(), inFrame: r.left >= f.left && r.bottom <= f.bottom + 1 && r.top >= f.top, left: Math.round(r.left - f.left), bottomGap: Math.round(f.bottom - r.bottom), hover: matchMedia('(hover: hover)').matches, display: getComputedStyle(b).display, statusRect: r.toJSON(), frameRect: f.toJSON(), composerRects: [...document.querySelectorAll('#workDialog .wk-composer')].map(n => ({ hidden: n.hidden, rect: n.getBoundingClientRect().toJSON() })) }; });
   // 先にスクロールを終えてから乗せる（スクロールは一行を隠す。本体と同じ）
