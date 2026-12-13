@@ -4682,9 +4682,9 @@
   "apiKeys": {
     "call": {
       "title": "Key for call replies",
-      "note": "The bot instructions and transcript go to OpenRouter, via Pleiad Plus if selected.",
-      "missing": "No key is available. Replies from the bot’s agent may take longer.",
-      "limit": "Plus monthly limit reached. The bot’s agent will reply until {{date}}.",
+      "note": "Bot instructions, recent thread or channel posts, and the call transcript go to OpenRouter, via Pleiad Plus if selected.",
+      "missing": "No key is available for bot replies in calls.",
+      "limit": "Plus monthly limit reached. The bot can’t reply in calls until {{date}}.",
       "choose": "Choose a key",
       "nextMonth": "next month"
     },
@@ -4776,7 +4776,7 @@
     },
     "effect": {
       "endpoint": "Conversations that use it must choose again",
-      "call": "The bot’s agent will reply in calls",
+      "call": "The bot can’t reply in calls",
       "computer": "wait_until stops asking and waits by screen changes only",
       "judge": "No longer used for automatic delegate selection"
     },
@@ -5827,7 +5827,7 @@
       "saved": "Saved",
       "failed": "Could not save: {{error}}",
       "callPages": "Keep ended calls as pages",
-      "callPagesHint": "When a channel call ends, its transcript is kept as a page in “This PC › Call records”",
+      "callPagesHint": "Save transcripts in “This PC › Call records”. When this PC hosts the call, also post a recap in the thread.",
       "models": {
         "engine": "Text to speech",
         "standard": "Supertonic 3 (default)",

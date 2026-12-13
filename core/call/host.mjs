@@ -1,3 +1,4 @@
+import { postCallSummary } from '../bots/call-reply.mjs';
 import { randomUUID } from 'node:crypto';
 import { channelPeople, channelWorkspaceId, personNotify } from '../channels/types.mjs';
 import { CALL_VERSION } from './contract.mjs';
@@ -9,7 +10,7 @@ import { createCallTranscript } from './transcript.mjs';
 
 const face = ({ uid, name, avatarVersion }) => ({ uid, name: name ?? '', avatarVersion: avatarVersion || null });
 
-export function createCallHost({ db, botHost, replyRoute, voice, hostInstance, ownerUid, directory, policy, t,
+export function createCallHost({ db, botHost, replyRoute, enabled, voice, hostInstance, ownerUid, directory, policy, t,
   screens, send, push, callMissed, log, now = Date.now }) {
   const { channels } = botHost.opsDeps();
   const sessions = new Map();
@@ -103,7 +104,9 @@ export function createCallHost({ db, botHost, replyRoute, voice, hostInstance, o
       bots.end(callId);
       try { await transcript.flush(callId); }
       catch (err) { log(err); await journal.markGap({ callId }); }
-      await journal.finish({ callId, endedAt, people });
+      const record = await journal.finish({ callId, endedAt, people });
+      if (record) void postCallSummary(record, { channels, replyRoute, enabled, policy })
+        .catch(() => log('call.summary_failed'));
     }
   }
 

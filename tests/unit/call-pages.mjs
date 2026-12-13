@@ -1,3 +1,5 @@
+import { fakeCallRoute } from '../lib/fake-openrouter.mjs';
+import { postCallSummary } from '../../core/bots/call-reply.mjs';
 import { OWNER as RECORD_OWNER } from '../../core/call/record-format.mjs';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
@@ -111,6 +113,22 @@ async function journalTests(t, dir) {
     }
     const record = await j.transcript(read('two'), viewer);
     t.ok('作業の札は最新の状態で一行だけ保存する', record.posts[0]?.text === 'Report channels:call.v2.task.status.done' && !record.nextOffset);
+    const recap = { ...begin, room: thread, callId: 'recap' };
+    await journal.begin(recap);
+    await journal.appendFinal({ callId: recap.callId, row: { ...row, text: 'Discuss Friday' } });
+    await journal.appendFinal({ callId: recap.callId, row: { ...work, rev: 1, task: { title: 'Report', status: 'done' } } });
+    let generated = 0, prompt;
+    const deps = { channels, policy: opts.policy, enabled: async () => true,
+      replyRoute: () => fakeCallRoute(input => { generated++; prompt = input; return 'Friday agreed'; }) };
+    const close = () => journal.finish({ ...finish, callId: recap.callId });
+    const records = (await Promise.all([close(), close()])).filter(Boolean);
+    await postCallSummary(records[0], { ...deps, enabled: async () => false });
+    t.ok('通話を残さない設定なら生成しない', !generated);
+    for (const data of records) await postCallSummary(data, deps);
+    const recaps = (await channels.read(chat)).posts.filter(p => p.text === 'Friday agreed');
+    t.ok('確定発言と依頼の状態から元スレッドにシステム投稿を一度だけ残す',
+      generated === 1 && prompt.includes('Discuss Friday') && prompt.includes('Report channels:call.v2.task.status.done')
+      && recaps.length === 1 && recaps[0].author.kind === 'system' && !recaps[0].mentions.length);
     const dm = { ...begin, callId: 'dm', room: { kind: 'dm', channelId: 'dm-channel' } };
     await j.begin(dm);
     j.remember({ callId: 'dm', uid: MEMBER, guest: true });
@@ -198,7 +216,7 @@ async function journalTests(t, dir) {
     keep = false;
     await j.appendFinal({ callId: 'off', row: { ...row, id: 'blocked' } });
     t.ok('組織の設定で停止中は新たに行を貯めない', Object.keys(table.ofKind('call.v2.row', '["off"]:')).length === 1);
-    await j.finish({ ...finish, callId: 'off' });
+    t.ok('組織が保存を止めたらまとめの材料を返さない', !await j.finish({ ...finish, callId: 'off' }));
     t.ok('終了時に停止していたら本文と重複判定の情報を消し、終了行にも反映する',
       !notices.at(-1).notice.keep && !Object.keys(table.ofKind('call.v2.row', '["off"]:')).length &&
       !Object.keys(table.ofKind('call.v2.final', '["off"]:')).length);

@@ -30,12 +30,14 @@ export default async function (t) {
   // 聞き取りの偽の子（tests/lib/fake-stt-runner.mjs）が返す文字は、このファイルの中身
   const replyFile = path.join(scratch, 'stt-reply.txt');
   await fs.writeFile(replyFile, spoken);
-  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url, PLEIAD_LOCALE: 'ja', PLEIAD_STT_REPLY_FILE: replyFile }, dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url, PLEIAD_OPENROUTER_API: api.url, PLEIAD_LOCALE: 'ja', PLEIAD_STT_REPLY_FILE: replyFile }, dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
   const a = await open({ port: server.port, token: server.token });
   const b = await open({ port: server.port, token: server.token });
   const sockets = [];
   try {
     await a.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
+    const key = await a.cmd('setApiKey', { provider: 'openrouter', key: KEY });
+    await a.cmd('setApiKeyUse', { use: 'call:reply', id: key.id });
     const owl = await a.cmd('invoke', { op: 'bots.create', args: { name: 'Owl', icon: '🦉', backend: 'fake', persona: '短く答える' } });
     const ch = await a.cmd('invoke', { op: 'channels.create', args: { name: 'standup', purpose: '朝会', members: [owl.id] } });
     const read = async (threadId) => (await a.cmd('invoke', { op: 'channels.read', args: { channelId: ch.id, ...(threadId ? { threadId } : {}) } })).posts ?? [];
@@ -85,6 +87,8 @@ export default async function (t) {
       (await request('ended', { since: 0 })).calls.some(c => c.callId === joined.callId)));
     const saved = await request('transcript', { callId: joined.callId, offset: 0, limit: 10 });
     t.ok('発話は記録にだけ残す', saved.posts.length === 3 && !(await read(joined.chat.threadId)).some(p => p.author.kind === 'human'));
+    t.ok('開始投稿のスレッドにまとめを一度だけ残す', await waitFor(async () =>
+      (await read(joined.chat.threadId)).filter(p => p.author.kind === 'system' && p.text === '通話のまとめです。').length === 1));
     t.ok('鍵: サーバーのログにキーが出ない', !server.tail(2000).includes(KEY));
   } finally {
     for (const s of sockets) s.ws.close();
