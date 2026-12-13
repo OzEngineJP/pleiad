@@ -3212,8 +3212,14 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
     await call('channels.post', { channelId: dm.id, text: 'echo:もう 1 回' });
     await until(async () => botPost(await read(dm.id), owl, 'done').length === 2, { label: 'DM の 2 回目' });
     t.ok('2 回目も同じ会話', (await call('bots.get', { botId: owl.id })).dmSessionId === dmSession && turnEnds(dmSession, mF).length === 2);
+    // 別の送信が失敗したままでも、人が DM に書けば同じ会話で返事が始まる。
+    const failedId = 'message-dm-failed';
+    const dmQueue = () => c.cmd('listMessages', { sessionId: dmSession });
+    await c.cmd('sendMessage', { sessionId: dmSession, messageId: failedId, prompt: 'undelivered' });
+    await until(async () => (await dmQueue()).some(m => m.id === failedId && m.status === 'failed'), { label: 'DM の送信失敗' });
     await call('channels.post', { channelId: dm.id, text: 'echo:@Lynx 起きて' });
-    await until(async () => botPost(await read(dm.id), owl, 'done').length === 3, { label: 'DM の 3 回目' });
+    await until(async () => botPost(await read(dm.id), owl, 'done').length === 3, { label: '送信失敗後の DM の返事' });
+    t.ok('DM に返事をしても失敗した送信はそのまま残る', (await dmQueue()).some(m => m.id === failedId && m.status === 'failed'));
     await sleep(400);
     t.ok('DM の中の他の bot への @ は起こさない（DM は 1 対 1）', (await read(lynx.dmChannelId)).posts.length === 0 && !(await c.cmd('listSessions')).some((s) => s.bot?.botId === lynx.id && s.bot.kind === 'dm'));
 

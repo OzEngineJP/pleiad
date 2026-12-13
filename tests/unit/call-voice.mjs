@@ -1,9 +1,14 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createVoiceUsage } from '../../core/voice/usage.mjs';
 import { generate } from '../lib/fake-tts-runner.mjs';
 import { EventEmitter } from 'node:events';
 import { createCallVoice } from '../../core/voice/call-voice.mjs';
 import { createCallRoomsV2, SEAT_MS } from '../../core/call/room.mjs';
 import { createCallTranscript } from '../../core/call/transcript.mjs';
 import { callReply, createCallRoutes } from '../../core/bots/call-reply.mjs';
+import { i18n } from '../../core/i18n.mjs';
 import { createCallBots } from '../../core/bots/call-turn.mjs';
 import { createNotesSession } from '../../core/voice/notes-session.mjs';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
@@ -20,7 +25,7 @@ async function waitFor(fn, ms = 8000) { const end = Date.now() + ms; while (Date
 /** ws の代わり: 送った JSON とバイナリを溜める。close で 'close' を出す */
 function fakeWs() {
   const ws = new EventEmitter();
-  Object.assign(ws, { OPEN: 1, readyState: 1, json: [], audio: [], closedWith: null });
+  Object.assign(ws, { OPEN: 1, CLOSING: 2, readyState: 1, json: [], audio: [], closedWith: null });
   ws.send = (data, opts) => { if (opts?.binary) ws.audio.push(Buffer.from(data)); else {
     const msg = JSON.parse(data);
     ws.json.push(msg);
@@ -58,7 +63,7 @@ async function testTranscript(t) {
   const join = actor => rooms.run('call.join', actor, fixtures.requests['call.join']);
   const { callId, room } = await join(owner);
   await join(other);
-  const target = { kind: 'call', version: 2, callId, room, peer: owner.connId };
+  const target = { kind: 'call', version: 3, callId, room, peer: owner.connId };
   const results = [];
   const clients = { stt: { transcribe: () => results.shift() } };
   const voice = createCallVoice({
@@ -129,7 +134,7 @@ async function testTranscript(t) {
   const delayed = Promise.withResolvers();
   results.push(delayed.promise);
   b.frames(true, 8);
-  const ref = { version: 2, callId, room, channelId: room.channelId };
+  const ref = { version: 3, callId, room, channelId: room.channelId };
   await rooms.run('call.leave', owner, ref);
   await rooms.run('call.leave', other, ref);
   const ending = transcript.flush(callId);
@@ -178,14 +183,18 @@ async function testTranscript(t) {
   voice.close();
 }
 
-async function testCallBots(t) {
+async function testCallBots(t, dir) {
+  let day = 1;
+  const usage = createVoiceUsage({ file: path.join(dir, 'usage.json'), now: () => new Date(2026, 0, day).getTime() });
+  await usage.add({ callSeconds: DAILY_LIMIT_MINUTES * 60 });
   const clock = fakeClock();
   const fakes = createCallFakes();
   const actor = { authenticated: true, owner: true, uid: null, workspaceId: null, connId: 'a' };
   const other = { ...actor, owner: false, uid: 'b', connId: 'b' };
   const sent = [], posts = [], prompts = [], audio = [];
-  let allowed = true, seconds = DAILY_LIMIT_MINUTES * 60, answer, synthesis, fail = false, result, qwenPhase = 'loading';
+  let allowed = true, answer, synthesis, fail = false, result, qwenPhase = 'loading';
   const qwenVoices = [];
+  let prepared = false, preparationFails = false;
   const rooms = createCallRoomsV2({
     ...fakes, now: clock.now, setTimer: clock.setTimeout, clearTimer: clock.clearTimeout,
     canRead: () => allowed, send: (peer, event) => sent.push({ peer, ...event }),
@@ -199,7 +208,7 @@ async function testCallBots(t) {
   });
   const voice = createCallVoice({
     transcript, sockets: new Map(), now: clock.now, uiLang: () => 'en', phrases: () => ({}),
-    usage: { today: async () => ({ callSeconds: seconds }), add: async delta => { seconds += delta.callSeconds; } },
+    usage,
     getPrefs: () => ({ voice: { ttsModel: LOCAL_QWEN, ttsVoice: 'aiden', supertonicVoice: 'F2' } }),
     clients: {
       supertonicVoice: 'F2',
@@ -209,21 +218,29 @@ async function testCallBots(t) {
         synthesize: async (_, { voice, onChunk }) => { qwenVoices.push(voice); onChunk(Buffer.alloc(480)); },
       },
       stt: { transcribe: async () => ({ text: 'Ｏｗｌ question' }) },
-      async generate({ generationConfig }, signal) {
+      generate: Object.assign(async ({ generationConfig }, signal) => {
         audio.push({ ...generationConfig, signal });
         if (fail) throw new Error();
         await synthesis?.promise;
         return { samples: new Float32Array(4410).fill(0.5), sampleRate: 44100 };
-      },
+      }, {
+        ready: () => prepared,
+        prepare: async () => {
+          if (preparationFails) throw new Error('fixture');
+          prepared = true;
+        },
+      }),
     },
   });
   const bot = { id: 'owl', name: 'Owl', backend: 'fake', dmChannelId: 'dm', dmSessionId: 'session' };
   const members = [bot.id];
   let route;
-  const turns = createCallBots({
+  const translate = i18n.getFixedT('en');
+  const createTurns = voice => createCallBots({
+    t: translate,
     replyRoute: () => route,
     rooms, transcript, voice, now: clock.now,
-    channels: { post: args => posts.push(args), get: async ({ channelId }) => channelId === 'dm'
+    channels: { lastBot: async (_channelId, choices) => choices.has('fox') ? 'fox' : null, post: args => posts.push(args), get: async ({ channelId }) => channelId === 'dm'
       ? { id: channelId, kind: 'dm', botId: bot.id } : { id: channelId, kind: 'channel', members } },
     bots: { list: async () => [bot, { ...bot, id: 'other', dmSessionId: 'other' }, { ...bot, id: 'fox', name: 'Fox' }] },
     host: {
@@ -236,25 +253,25 @@ async function testCallBots(t) {
       },
     },
   });
+  let turns = createTurns(voice);
   const join = fixtures.requests['call.join'];
   const { room, callId } = await rooms.run('call.join', actor, join);
   await rooms.run('call.join', other, join);
-  const ref = { version: 2, channelId: room.channelId, room, callId };
+  const ref = { version: 3, channelId: room.channelId, room, callId };
   await turns.start(actor, ref);
-  const sockets = [actor, other].map(person => {
+  const connect = person => {
     const ws = fakeWs();
     voice.connect(ws, person);
-    ws.hello({ version: 2, kind: 'call', room, callId, peer: person.connId });
+    ws.hello({ version: 3, kind: 'call', room, callId, peer: person.connId });
     return ws;
-  });
+  };
+  const sockets = [actor, other].map(connect);
   await clock.flush();
   const edit = (action, requestId, who = actor) => turns.run('call.bot.' + action, who, { ...ref, requestId, botId: bot.id });
   const error = promise => promise.then(() => null, e => e);
   const choices = await turns.run('call.bot.list', actor, ref);
-  t.ok('1 日の上限は理由だけを返し、在席を保つ', choices.bots.length === 1 && !choices.bots[0].available
-    && choices.bots[0].reason === 'daily' && (await error(edit('add', '1')))?.params.reason === 'daily'
-    && sockets.every(ws => ws.readyState === ws.OPEN));
-  seconds = 0;
+  t.ok('1 日の上限でも文字で話せる bot を選べる', choices.bots.length === 1 && choices.bots[0].available);
+  day++;
   t.ok('キーなしで手元の読み上げを使える', !(await voice.botReason(room.channelId, callId)));
   t.ok('読み上げの実装がなければ音声を使えない', await createCallVoice({}).botReason(room.channelId, callId) === 'tts');
   allowed = false;
@@ -266,7 +283,14 @@ async function testCallBots(t) {
     speaker: { kind: 'person', name: 'B', id: 'b', avatarVersion: null }, text: 'Owl ' + id, ...patch } });
   await human('before');
   await clock.advance(10);
-  await edit('add', '4');
+  const first = await edit('add', '4');
+  t.ok('準備中は呼び出し中', first.bots[0].status === 'ringing');
+  const answered = count => waitFor(() => sockets[0].audio.length === count
+    && turns.live(callId).bots[0]?.status === 'listening');
+  const heard = await answered(1);
+  const greeting = transcript.live(callId).rows[0];
+  t.ok('参加直後に一度だけ挨拶し、返事の生成は呼ばない', heard && !prompts.length
+    && greeting?.speaker.kind === 'bot' && greeting.text.includes(bot.name) && audio.length === 1);
   await human('before');
   t.ok('参加を全員に同じ連番で送る', sent.filter(e => e.signal === 'botState' && e.seq === sent.at(-1).seq).length === 2);
   await human('old', { at: 1 });
@@ -277,16 +301,17 @@ async function testCallBots(t) {
   t.ok('2人の会話では名前を呼ぶまで起こさない', !prompts.length);
   sockets[0].speak();
   await clock.flush();
-  const replies = () => transcript.live(callId).rows.filter(r => r.speaker.kind === 'bot');
+  const replies = () => transcript.live(callId).rows.filter(r => r.speaker.kind === 'bot'
+    && r.text !== translate('channels:call.v2.bot.greeting', { name: r.speaker.name }));
   t.ok('呼ばれなかった発言も残し、参加前・空・途中の行を除く', prompts[0]?.prompt.includes('B: a bowl Owl-2')
     && !/B: (Owl (before|old|partial)|\s*$)/m.test(prompts[0].prompt));
   t.ok('人の新しい確定だけで応答し、複数文を1行に保存', prompts.length === 1 && prompts[0].prompt.endsWith('question')
     && replies().length === 1 && replies()[0].text.includes('Second') && replies()[0].phase === 'final'
-    && fakes.calls.filter(c => c.method === 'appendFinal').length === 2);
+    && fakes.calls.filter(c => c.method === 'appendFinal').length === 3);
   t.ok('手元のモデルに言語と声を渡し、音声の時間を席数によらず計上', audio[0]?.extra.lang === 'en'
-    && audio[0].sid === 1 && Math.abs(seconds - 0.2) < 0.001);
-  t.ok('各文は一度合成し2席に同じ番号で送る', audio.length === 2 && sockets.every(ws => ws.audio.length === 2
-    && ws.json.filter(m => m.t === 'seg.end').length === 2
+    && audio[0].sid === 1 && Math.abs((await usage.today()).callSeconds - 0.3) < 0.001);
+  t.ok('各文は一度合成し2席に同じ番号で送る', audio.length === 3 && sockets.every(ws => ws.audio.length === 3
+    && ws.json.filter(m => m.t === 'seg.end').length === 3
     && ws.json.filter(m => m.t === 'seg').every((m, i) => ws.audio[i].readUInt32LE(1) === m.id)));
   answer = Promise.withResolvers();
   const pending = human('pending');
@@ -298,8 +323,10 @@ async function testCallBots(t) {
   await edit('remove', '5');
   await human('removed');
   const again = await edit('add', '6');
+  t.ok('モデルが残っていれば呼び出しを挟まない', again.bots[0].status === 'listening');
   answer.resolve();
   await Promise.all([pending, queued]);
+  await answered(4);
   t.ok('解除で進行中・待機中を取り消し、再追加後に出さない', prompts[1].signal.aborted
     && prompts.length === 2 && replies().length === 1 && again.bots[0].generation === 2);
   synthesis = Promise.withResolvers();
@@ -310,18 +337,19 @@ async function testCallBots(t) {
   await speaking;
   await clock.flush();
   t.ok('読み上げ中の解除は再生と遅い音声を止める', audio.at(-1).signal.aborted
-    && sockets.every(ws => ws.json.at(-1).t === 'cancel' && ws.audio.length === 2));
+    && sockets.every(ws => ws.json.at(-1).t === 'cancel' && ws.audio.length === 4));
   await edit('add', '8');
   sockets[1].msg({ t: 'spk', on: true });
   await human('muted');
-  t.ok('スピーカーを切った席に音を送らない', sockets[0].audio.length === 4 && sockets[1].audio.length === 2);
+  t.ok('参加直後に話しかけたら挨拶を省き、スピーカーを切った席に音を送らない', sockets[0].audio.length === 6 && sockets[1].audio.length === 4);
   await edit('remove', '9');
   t.ok('端末の再生待ちも止め、追加要求の再送では戻さない', sockets[0].json.at(-1).t === 'cancel'
     && !(await edit('add', '8')).bots.length);
   await edit('add', '10');
+  await answered(7);
   qwenPhase = 'ready';
   await voice.speakBot({ callId, text: 'Qwen voice check.', signal: new AbortController().signal });
-  t.ok('チャンネル通話で選んだ Qwen の声を送る', qwenVoices.join() === 'aiden' && sockets[0].audio.length === 5);
+  t.ok('チャンネル通話で選んだ Qwen の声を送る', qwenVoices.join() === 'aiden' && sockets[0].audio.length === 8);
   qwenPhase = 'failed';
   fail = true;
   await human('failed');
@@ -329,6 +357,7 @@ async function testCallBots(t) {
   t.ok('解除や合成失敗で読んでいない文は残さない', replies().length === 2 && turns.live(callId).bots[0].reason === 'tts');
   fail = false;
   members.push('fox');
+  t.ok('最後に投稿した参加可能な bot が先頭', (await turns.run('call.bot.list', actor, ref)).bots[0].botId === 'fox');
   await turns.run('call.bot.add', actor, { ...ref, requestId: '11', botId: 'fox' });
   result = { text: 'Owl can help.' };
   await human('fox', { text: 'Fox?' });
@@ -353,16 +382,18 @@ async function testCallBots(t) {
   sockets[1].hold = true;
   const reading = human('interrupt');
   await clock.flush();
-  const [first, second] = sockets[1].json.filter(m => m.t === 'seg.end').slice(-2);
-  sockets[1].msg({ t: 'segstart', id: first.id });
-  sockets[1].msg({ t: 'segend', id: first.id });
-  sockets[1].msg({ t: 'segstart', id: second.id });
+  const [firstPart, secondPart] = sockets[1].json.filter(m => m.t === 'seg.end').slice(-2);
+  sockets[1].msg({ t: 'segstart', id: firstPart.id });
+  sockets[1].msg({ t: 'segend', id: firstPart.id });
+  sockets[1].msg({ t: 'segstart', id: secondPart.id });
   t.ok('再生中の名札を保ち、読み終えた文だけを表示', turns.live(callId).bots[0].status === 'speaking'
     && replies().at(-1).text === 'One.');
   sockets[1].msg({ t: 'speech' });
   await reading;
   t.ok('割り込みで未再生の残りを捨てる', replies().at(-1).interrupted && replies().at(-1).text === 'One.'
     && turns.live(callId).bots[0].status === 'hearing');
+  turns.onHumanDrop(callId);
+  t.ok('声が言葉にならなければ待ち受けに戻る', turns.live(callId).bots[0].status === 'listening');
   sockets[1].hold = false;
   const resetAt = '2030-01-01T00:00:00Z';
   let noted;
@@ -398,19 +429,116 @@ async function testCallBots(t) {
   await running;
   t.ok('直接返せるときはエージェントを呼ばずに話す', available === true && prompts.length === 12 && !turns.live(callId).bots[0].fallback
     && replies().at(-1).text === 'はい。次です。');
+  const requests = [];
+  const prior = replies().length;
+  route.fetchImpl = async (_, { signal, body }) => {
+    requests.push(JSON.parse(body).messages[0].content);
+    if (requests.length > 1) return new Response('data: {"choices":[{"delta":{"content":"続きですね。"}}]}\n\ndata: [DONE]\n\n');
+    return new Response(new ReadableStream({ start(controller) {
+      controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"まだ途中"}}]}\n\n'));
+      signal.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+    } }));
+  };
+  const stale = human('part-a', { text: '最初の言葉' });
+  await clock.flush();
+  sockets[1].msg({ t: 'speech' });
+  await Promise.all([stale, human('part-b', { text: 'その続き' }), human('part-b', { text: 'その続き' })]);
+  t.ok('受信中の続きを含めて一度だけ作り直し、未再生の文は履歴に残さない', requests.length === 2
+    && requests[1].includes('最初の言葉') && requests[1].includes('その続き') && !requests[1].includes('まだ途中')
+    && replies().length === prior + 1 && replies().at(-1).text === '続きですね。');
+  route = undefined;
+  const previous = replies().length;
+  await usage.add({ callSeconds: DAILY_LIMIT_MINUTES * 60 });
+  result = { text: 'Text only.' };
+  const before = audio.length;
+  const dailyNotices = (ws = sockets[1]) => ws.json.filter(m => m.t === 'limit' && m.reason === 'daily').length;
+  await human('limited');
+  t.ok('日次上限後も文字で返し、理由を通知する', replies().at(-1).text === result.text && audio.length === before
+    && dailyNotices() === 1);
+  await turns.run('call.bot.remove', other, { ...ref, requestId: '13', botId: bot.id });
+  await turns.run('call.bot.add', other, { ...ref, requestId: '14', botId: bot.id });
+  await waitFor(() => transcript.live(callId).rows.at(-1)?.text === greeting.text);
+  await human('limited-again');
+  t.ok('上限後に再追加しても挨拶と返事は文字だけで残る', replies().length === previous + 2 && audio.length === before
+    && transcript.live(callId).rows.at(-2)?.text === greeting.text
+    && turns.live(callId).bots[0].status === 'listening');
+  t.ok('再追加して文字で返し続けても日次上限の通知は一度だけ', dailyNotices() === 1);
+  day++;
+  fail = false;
+  sockets[1].msg({ t: 'spk', on: false });
+  const received = sockets[1].audio.length;
+  result = { text: 'Good morning.' };
+  await human('next-day');
+  t.ok('日付が変わると同じ通話で読み上げが戻る', replies().at(-1).text === result.text
+    && sockets[1].audio.length === received + 1 && (await usage.today()).callSeconds > 0);
+  await usage.add({ callSeconds: DAILY_LIMIT_MINUTES * 60 });
+  await human('next-limit');
+  await human('next-limit-again');
+  t.ok('翌日の上限でも文字の返事は続き、追加の通知は一度だけ', replies().length === previous + 5
+    && sockets[1].audio.length === received + 1 && dailyNotices() === 2);
+  const late = { ...other, uid: 'c', connId: 'c' };
+  await rooms.run('call.join', late, join);
+  const newcomer = connect(late);
+  await clock.flush();
+  await human('late');
+  await human('late-again');
+  t.ok('上限後に参加した人だけに一度知らせ、文字で返し続ける',
+    replies().length === previous + 7 && dailyNotices(newcomer) === 1 && dailyNotices() === 2);
+  newcomer.close(1006);
+  rooms.disconnect(late.connId);
+  const returning = { ...late, connId: 'c2' };
+  await rooms.run('call.join', returning, join);
+  const reconnected = connect(returning);
+  await clock.flush();
+  await human('rejoined');
+  t.ok('同じ人が別の接続で戻っても日次上限を重ねて知らせない',
+    reconnected.json.some(m => m.t === 'ready') && replies().length === previous + 8
+    && dailyNotices(reconnected) === 0 && dailyNotices() === 2);
+  day++;
+  await usage.add({ callSeconds: DAILY_LIMIT_MINUTES * 60 });
+  reconnected.readyState = reconnected.CLOSING;
+  await human('closing');
+  reconnected.emit('close', 1006);
+  rooms.disconnect(returning.connId);
+  const back = { ...late, connId: 'c3' };
+  await rooms.run('call.join', back, join);
+  const reopened = connect(back);
+  await clock.flush();
+  await human('back');
+  const firstNotice = dailyNotices(reopened);
+  await human('back-again');
+  t.ok('閉じかけの接続に送れなかった上限通知は復帰後の最初の返事で一度だけ届く',
+    dailyNotices(reconnected) === 0 && firstNotice === 1 && dailyNotices(reopened) === 1
+    && dailyNotices() === 3 && replies().length === previous + 11);
+  const promptCount = prompts.length;
   rooms.close();
   await human('ended');
-  t.ok('終了後は起こさず投稿は常に0件', prompts.length === 12 && !posts.length);
+  t.ok('終了後は起こさず投稿は常に0件', prompts.length === promptCount && !posts.length);
   await transcript.flush(callId);
+  day++;
+  prepared = false;
+  preparationFails = true;
   const dmRoom = { kind: 'dm', channelId: 'dm' };
   const dm = await rooms.run('call.join', actor, { ...join, channelId: 'dm', room: dmRoom });
   const start = () => turns.start(actor, { ...ref, room: dmRoom, channelId: 'dm', callId: dm.callId }, 'session');
   await Promise.all([start(), start()]);
   const states = sent.filter(e => e.callId === dm.callId && e.signal === 'botState');
   t.ok('DM は同名でも対応した相手だけを一度追加', states.length === 1 && states[0].bots[0].botId === bot.id);
+  t.ok('DM の準備失敗では挨拶を残さず応答できませんにする',
+    await waitFor(() => turns.live(dm.callId).bots[0]?.reason === 'prepare') && !transcript.live(dm.callId).rows.length);
   rooms.close();
   await transcript.flush(dm.callId);
+
+  await usage.add({ callSeconds: DAILY_LIMIT_MINUTES * 60 });
+  turns = createTurns(createCallVoice({ usage, cloudClients: () => ({}) }));
+  const cloudDm = await rooms.run('call.join', actor, { ...join, channelId: 'dm', room: dmRoom });
+  await turns.start(actor, { ...ref, room: dmRoom, channelId: 'dm', callId: cloudDm.callId }, 'session');
+  t.ok('クラウドの DM は音声接続を待たずに参加時に日次上限を返す',
+    turns.live(cloudDm.callId).bots[0]?.reason === 'daily');
+  rooms.close();
+  await transcript.flush(cloudDm.callId);
   voice.close();
+  await usage.flush();
 }
 
 export default async function (t) {
@@ -448,6 +576,7 @@ export default async function (t) {
     } });
     t.ok(kind + ' の返事を順に取り出す', (await Array.fromAsync(stream)).join('|') === 'はい。|次です。');
   }
-  await testCallBots(t);
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'call-voice-'));
+  try { await testCallBots(t, dir); } finally { await fs.rm(dir, { recursive: true, force: true }); }
   await testTranscript(t);
 }

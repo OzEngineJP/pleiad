@@ -63,8 +63,7 @@ export function createCallRoutes({ apiKeys, plusKeyInfo, changed }) {
 export async function callReply({ endpoint, prompt, signal, fetchImpl = fetch }) {
   const body = { ...CALL_REPLY, stream: true, messages: [{ role: 'user', content: prompt }] };
   const path = endpoint.kind === 'plus' ? PLUS_CALL_PATH : '/v1/chat/completions';
-  const response = await postOpenRouter(endpoint, endpoint.baseUrl + path, body, fetchImpl,
-    60_000, AbortSignal.any([signal, AbortSignal.timeout(60_000)]));
+  const response = await postOpenRouter(endpoint, endpoint.baseUrl + path, body, fetchImpl, 60_000, signal);
   return deltas(response.body);
 }
 

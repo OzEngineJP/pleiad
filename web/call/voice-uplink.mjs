@@ -62,9 +62,6 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
   function onJson(msg) {
     if (closed) return;
     switch (msg?.t) {
-      case 'tts-status':
-        if (msg.status === 'downloading') notify(t('voice.note.ttsDownloading', { percent: msg.percent }));
-        break;
       case 'ready':
         ready = true;
         // i18n-dynamic: channels:call.voice.limit.

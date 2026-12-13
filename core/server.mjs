@@ -91,7 +91,7 @@ import { parentIdOf, ROOTS_DEFAULT, ROOTS_MAX, ROOT_TEXT_MAX, SENT_DEFAULT, SENT
 import * as store from "./store.mjs";
 import * as history from "./history.mjs";
 import { createSuggestionJobs, suggestionGist, suggestionPrompt } from './prompt-suggestions.mjs';
-import { createMessageQueue } from "./message-queue.mjs";
+import { blocksNotice, createMessageQueue } from "./message-queue.mjs";
 import { createSchedule } from './schedule.mjs';
 import { limitResetsAt, limitScope, clockText } from './limit-resume.mjs';
 import { createSlotLimits, slotKey, slotAccount } from './slot-limits.mjs';
@@ -3872,8 +3872,9 @@ const workspacePagesBackend = createPlusWorkspacePages({ session: plusSession, o
     emitGlobal({ type: 'routinesChanged' });
     relearnWorkspaceKind();
   },
-  // 共同編集の知らせ: ホストが Plus の collab を聞き、画面へ SSE で流す。Origin はブラウザー版と同じ（collab が許す所）
-  connectCollab: () => new CollabSocket(process.env.PLEIAD_PLUS_COLLAB_URL || 'wss://app.pleiad.dev/collab',
+  // 共同編集の知らせ: ホストが Plus の collab を聞き、画面へ SSE で流す。接続先はブラウザー版と同じ collab.pleiad.dev
+  // （app.pleiad.dev は WebSocket を受けない）。Origin もブラウザー版と同じ（collab が許す所）
+  connectCollab: () => new CollabSocket(process.env.PLEIAD_PLUS_COLLAB_URL || 'wss://collab.pleiad.dev/collab',
     { headers: { origin: BOOT_ENV.PLEIAD_REMOTE_BROWSER_ORIGIN || 'https://app.pleiad.dev' }, perMessageDeflate: false }) });
 /**
  * この PC の画面（とその画面から作る会話・bot）が今いるワークスペース。会話・bot の workspaceId の値（個人は null）。
@@ -10914,8 +10915,8 @@ try { inbox.settleAllWaiting('cancelled', { except: [...adopting.flatMap(a => a.
 try { inbox.standing('syncInbox', null); } catch (e) { console.error(`  notifications: ${e.message}`); }
 // ToDo の人の返事待ちは ToDo の表が正本（起動時の決着から外してある）。今の返事待ちに通知の行と画面の印をそろえる
 refreshTodoWaits();
-// 親が走っている・裏の作業が残っている・送信待ちがあるときは完了通知を送らない（docs/specs/host.md「完了通知」）
-const noticeOccupied = async owner => sessionBusy(owner) || awaitedBackground(owner) || (await outbox.list(owner)).some(m => !['sent', 'cancelled'].includes(m.status));
+// 親が走っている・裏の作業が残っている・送信待ちの先頭が自動で進むときは完了通知を送らない（docs/specs/host.md「完了通知」）
+const noticeOccupied = async owner => sessionBusy(owner) || awaitedBackground(owner) || blocksNotice(await outbox.list(owner));
 // bot の会話が使用量の上限で休んでいる枠に乗っているときも渡さない（新しいターンを始めても上限の 1 文で終わるだけ。Issue #329）。
 // 休みが明けたら botHost の restingChanged が配り直す（agentTasks.wake・outbox の kick）。通知を落とさず、明けるまで待たせる
 const noticeBlocked = async owner => (await noticeOccupied(owner)) || Boolean(await botHost?.restingSession(owner));

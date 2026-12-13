@@ -48,7 +48,7 @@ export default async function (t) {
     early.send({ t: 'hello', target: { kind: 'call', channelId: ch.id, peer: 'not-joined' } });
     t.ok('/voice-ws?mode=call: 旧形式のhello は CALL_UPDATE_REQUIRED で閉じる',
       await waitFor(() => early.json.some((m) => m.t === 'error' && m.code === 'CALL_UPDATE_REQUIRED' && m.fatal)) && (await early.closed) === 1000);
-    const request = (op, args) => a.cmd('invoke', { op: 'call.' + op, args: { version: 2, ...args } });
+    const request = (op, args) => a.cmd('invoke', { op: 'call.' + op, args: { version: 3, ...args } });
     const room = { kind: 'channel', channelId: ch.id };
     const media = { audio: true, camera: false, screen: false };
     const joined = await request('join', { channelId: ch.id, room, media, intent: 'start', requestId: 'start' });
@@ -59,25 +59,32 @@ export default async function (t) {
     t.ok('選んだ bot が通話に加わる', (await request('bot.add', { ...botRef, requestId: 'add' })).bots[0]?.botId === owl.id);
     const voice = await voiceSocket({ port: server.port, token: server.token });
     sockets.push(voice);
-    voice.send({ t: 'hello', target: { version: 2, kind: 'call', peer: joined.self, room, callId: joined.callId } });
+    voice.send({ t: 'hello', target: { version: 3, kind: 'call', peer: joined.self, room, callId: joined.callId } });
     t.ok('新方式の音声も同じ接続先で受ける', await waitFor(() => voice.json.some(m => m.t === 'ready')));
-    voice.frames(false, 3); voice.frames(true, 8); voice.frames(false, 16);
-    t.ok('確定した発話が在席者の状態に届く', await waitFor(async () =>
-      (await request('snapshot', { ...ref, afterSeq: 0 })).rows.some(row => row.phase === 'final')));
-    t.ok('音声の再生前は bot の文を記録しない', await waitFor(() => voice.json.some(m => m.t === 'seg.end'))
-      && !(await request('snapshot', { ...ref, afterSeq: 0 })).rows.some(row => row.speaker.kind === 'bot'));
-    for (const { id } of voice.json.filter(m => m.t === 'seg.end')) {
+    const segments = () => voice.json.filter(m => m.t === 'seg.end');
+    function play({ id }) {
       voice.send({ t: 'segstart', id });
       voice.send({ t: 'segend', id });
     }
+    await waitFor(() => segments().length);
+    segments().forEach(play);
+    const greeting = segments().length;
+    t.ok('音声接続後、人が話す前に挨拶する', await waitFor(async () =>
+      (await request('snapshot', { ...ref, afterSeq: 0 })).rows.some(row => row.speaker.kind === 'bot' && row.text.includes('Owl')), 5000));
+    voice.frames(false, 3); voice.frames(true, 8); voice.frames(false, 16);
+    t.ok('確定した発話が在席者の状態に届く', await waitFor(async () =>
+      (await request('snapshot', { ...ref, afterSeq: 0 })).rows.some(row => row.phase === 'final')));
+    t.ok('音声の再生前は挨拶だけが残る', await waitFor(() => segments().length > greeting)
+      && (await request('snapshot', { ...ref, afterSeq: 0 })).rows.filter(row => row.speaker.kind === 'bot').length === 1);
+    segments().slice(greeting).forEach(play);
     t.ok('確定行を受けた bot が同じ通話で返事をする', await waitFor(async () =>
-      (await request('snapshot', { ...ref, afterSeq: 0 })).rows.some(row => row.speaker.kind === 'bot'), 5000));
+      (await request('snapshot', { ...ref, afterSeq: 0 })).rows.filter(row => row.speaker.kind === 'bot').length === 2, 5000));
     t.ok('bot を通話から外せる', !(await request('bot.remove', { ...botRef, requestId: 'remove' })).bots.length);
     await request('leave', ref);
     t.ok('終了後は参加者の記録に残る', await waitFor(async () =>
       (await request('ended', { since: 0 })).calls.some(c => c.callId === joined.callId)));
     const saved = await request('transcript', { callId: joined.callId, offset: 0, limit: 10 });
-    t.ok('発話は記録にだけ残す', saved.posts.length === 2 && !(await read(joined.chat.threadId)).some(p => p.author.kind === 'human'));
+    t.ok('発話は記録にだけ残す', saved.posts.length === 3 && !(await read(joined.chat.threadId)).some(p => p.author.kind === 'human'));
     t.ok('鍵: サーバーのログにキーが出ない', !server.tail(2000).includes(KEY));
   } finally {
     for (const s of sockets) s.ws.close();

@@ -99,7 +99,7 @@ async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', captu
   check(aligned(await position()), 'the subagent chip sits above the text box inside its width');
   const chipPaint = await page.evaluate(() => {
     const chip = document.querySelector('#thWorkEntryButton');
-    const strip = chip?.closest('.composer-strip');
+    const strip = chip.closest('#thContextStrip');
     const cs = getComputedStyle(chip); const ss = strip && getComputedStyle(strip);
     return { chipShadow: cs.boxShadow, chipColor: cs.color, stripBg: ss?.backgroundColor, stripShadow: ss?.boxShadow };
   });

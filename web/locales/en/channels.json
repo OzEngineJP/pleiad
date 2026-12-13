@@ -575,6 +575,7 @@
       },
       "bot": {
         "title": "Add a bot",
+        "greeting": "Hi, this is {{name}}.",
         "inCall": "In the call",
         "unavailable": "Not available now",
         "remove": "Remove",

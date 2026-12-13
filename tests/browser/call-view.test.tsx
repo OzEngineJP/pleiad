@@ -6,7 +6,6 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { connectCallDisplay } from '../../web/call/desktop-window.mjs';
-import { setSelfPerson } from '../../web/ui/parts/PersonFace';
 import type { Ring, View } from '../../web/call/contract';
 import { CallCard, CallScreen, HostUpdateNotice, IncomingCard, IncomingCards, shownRows, type CallWindowProps } from '../../web/ui/call';
 import { setSelfPerson } from '../../web/ui/parts/PersonFace';
@@ -302,6 +301,25 @@ test('舞台: bot（考え中）・呼び出し中・応答なしの枠。応答
   expect(sent(fakes)).toEqual([['invite', 'person-4']]);
   // 呼び出し中の人数は帯の左に出る
   expect(screen.getByRole('toolbar', { name: '通話の操作' }).textContent).toContain('1 人を呼び出し中');
+});
+
+test('一人の舞台から呼び、準備中は輪、失敗時は応答できませんを出す', () => {
+  const { fakes, update } = mount({ tiles: [fixtures.view.tiles[0]], botChoices: [helper] });
+  press('呼ぶ');
+  expect(sent(fakes)).toEqual([['botAdd', helper.botId]]);
+  update({ bots: [inCall('ringing')] });
+  expect(screen.getByRole('group', { name: 'Helper 呼び出し中' }).querySelector('.cv-ring')).toBeTruthy();
+  update({ bots: [{ ...inCall('error'), reason: 'prepare' }] });
+  expect(screen.getByRole('group', { name: 'Helper 応答できません' }).dataset.wait).toBe('noAnswer');
+});
+
+test('書き起こしでは名前が空でも自分の顔と名前を出す', () => {
+  act(() => setSelfPerson({ name: 'Alex', src: '/me.png' }));
+  const own = row('own', 1, 'final', 'Hello');
+  mount({ rows: [{ ...own, speaker: { ...own.speaker, id: 'owner', name: '' } }] });
+  const line = document.querySelector('.cv-txr')!;
+  expect(line.querySelector('b')?.textContent).toBe('あなた');
+  expect(line.querySelector('img')?.getAttribute('src')).toBe('/me.png');
 });
 
 test('舞台: 声が出せない bot の枠は、reason の訳語を 1 行出す（無ければ「応答できません」）', () => {

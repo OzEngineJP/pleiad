@@ -156,7 +156,7 @@
 .cv-tn>span{overflow:hidden;text-overflow:ellipsis}
 .cv-tn-st{display:none;font-weight:400;color:var(--ink-weak)}
 .cv-tn-st::before{content:'·';margin:0 4px}
-.cv-tile[data-kind=bot] .cv-tn-st{display:inline}
+.cv-tile[data-kind=bot]:not([data-wait=ringing]) .cv-tn-st{display:inline}
 .cv-ts{position:absolute;top:8px;right:8px;z-index:1;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:color-mix(in srgb,var(--surface-paper) 84%,transparent);color:var(--ink-weak)}
 .cv-ts svg.i{width:15px;height:15px}
 .cv-ts[data-lv]{opacity:0;transition:opacity var(--dur-fast) ease}
@@ -167,7 +167,7 @@
 @keyframes cv-think{to{transform:rotate(360deg)}}
 .cv-tl{font-size:var(--fs-ui);font-weight:600;color:var(--ink-weak)}
 .cv-tile[data-wait] .cv-tc{gap:max(16px,11cqh)}
-.cv-tile[data-wait=ringing] .cv-tc .cv-av{opacity:.62}
+.cv-tile .cv-callable .cv-av,.cv-tile[data-wait=ringing] .cv-tc .cv-av{opacity:.62}
 .cv-tile[data-wait=noAnswer] .cv-tc .cv-av{opacity:.45;filter:grayscale(.7)}
 @container (max-height:150px){
   .cv-tile[data-wait] :is(.cv-tl,.cv-pill){display:none}

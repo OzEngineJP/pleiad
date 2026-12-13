@@ -53,7 +53,7 @@ async function resolveTarget(host, bot) {
   return { backend, accountId, endpoint };
 }
 
-export function createCallBots({ rooms, transcript, voice, host, replyRoute, channels, bots, now = Date.now }) {
+export function createCallBots({ rooms, transcript, voice, host, replyRoute, channels, bots, t, now = Date.now }) {
   const calls = new Map();
   const live = callId => ({ bots: [...(calls.get(callId)?.members.values() ?? [])].map(m => m.view) });
   const announce = callId => rooms.publishBots({ callId, ...live(callId) });
@@ -94,9 +94,40 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
     const generation = c.generations.get(bot.id) ?? 1;
     c.generations.set(bot.id, generation);
     const view = { botId: bot.id, name: bot.name, avatarVersion: bot.avatarVersion ?? null, generation, fallback,
-      ...(reason ? { status: 'error', reason } : { status: 'listening' }) };
-    c.members.set(bot.id, { view, lines: [], since: now() - c.startedAt, controller: new AbortController(), inactive: !!reason });
+      ...(reason ? { status: 'error', reason } : { status: voice.botReady() ? 'listening' : 'ringing' }) };
+    const member = { view, lines: [], since: now() - c.startedAt, controller: new AbortController(), inactive: !!reason };
+    c.members.set(bot.id, member);
     announce(c.callId);
+    if (reason) return;
+    const { signal } = member.controller;
+    const ready = voice.prepareBot(c.callId, c.dm, signal).then(() => true, () => false);
+    c.tail = c.tail.then(async () => {
+      const ok = await ready;
+      if (signal.aborted) return;
+      if (!ok) {
+        member.inactive = true;
+        Object.assign(view, { status: 'error', reason: 'prepare' });
+        announce(c.callId);
+        return;
+      }
+      if (member.latest || member.view.status === 'hearing') return;
+      const current = new AbortController();
+      const greeting = AbortSignal.any([signal, current.signal]);
+      member.current = current;
+      const text = t('channels:call.v2.bot.greeting', { name: bot.name });
+      try {
+        await speak(c, member, ++c.turn, { text, signal: greeting });
+        if (greeting.aborted) return;
+        view.status = 'listening';
+        announce(c.callId);
+      } catch {
+        if (greeting.aborted) return;
+        Object.assign(view, { status: 'error', reason: 'tts' });
+        announce(c.callId);
+      } finally {
+        member.current = null;
+      }
+    });
   }
 
   // start は最初の席を確保した接続で呼ぶ。DM の会話が未作成でもチャンネルの対応はある。
@@ -147,6 +178,11 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
         return { botId: bot.id, name: bot.name, avatarVersion: bot.avatarVersion ?? null,
           available: !reason, ...(reason ? { reason } : {}) };
       }));
+      const available = new Set(choices.filter(b => b.available).map(b => b.botId));
+      if (available.size > 1) {
+        const last = await channels.lastBot(channelId, available);
+        if (last) choices.sort((a, b) => Number(b.botId === last) - Number(a.botId === last));
+      }
       valid();
       return { bots: choices };
     }
@@ -163,10 +199,48 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
     return live(callId);
   }
 
+  async function speak(c, member, turnId, { text, stream, signal }) {
+    const { callId } = c;
+    const { botId } = member.view;
+    const id = createHash('sha256').update(JSON.stringify([callId, botId, turnId])).digest('hex');
+    const speaker = { kind: 'bot', id: botId, name: member.view.name, avatarVersion: member.view.avatarVersion };
+    let reply;
+    function played(sentence) {
+      if (signal.aborted) return;
+      reply ??= { id, speaker, at: Math.max(0, now() - c.startedAt), text: '', rev: 0 };
+      reply.text += (/[.!?]$/.test(reply.text) ? ' ' : '') + sentence;
+      transcript.botPartial({ callId, row: { ...reply, rev: ++reply.rev, phase: 'partial' } });
+    }
+    function finish() {
+      if (!reply) return;
+      const final = { ...reply, ...(signal.aborted ? { interrupted: true } : {}), rev: reply.rev + 1, phase: 'final' };
+      reply = null;
+      if (transcript.botFinal({ callId, row: final })) {
+        for (const listener of c.members.values()) if (!listener.inactive) remember(listener, final);
+      }
+    }
+    signal.addEventListener('abort', finish, { once: true });
+    try {
+      const mode = await voice.speakBot({ callId, text, stream, signal, played, started: () => {
+        if (signal.aborted) return;
+        member.view.status = 'speaking';
+        announce(callId);
+      } });
+      // 読み上げの上限後は最初から文字で返す。再生中に切れた続きを補わない。
+      if (mode === 'textOnly' && !signal.aborted) {
+        const content = stream ? (await Array.fromAsync(stream)).join('') : text;
+        if (content && !signal.aborted) reply = { id, speaker, at: Math.max(0, now() - c.startedAt), text: content, rev: 0 };
+      }
+    } finally {
+      signal.removeEventListener('abort', finish);
+      finish();
+    }
+  }
+
   async function respond(c, member, { callId, botId, generation, turnId, row }) {
     const current = new AbortController();
     const signal = AbortSignal.any([member.controller.signal, current.signal]);
-    if (signal.aborted || generation !== member.view.generation || member.latest !== turnId) return;
+    if (member.inactive || signal.aborted || generation !== member.view.generation || member.latest !== turnId) return;
     member.current = current;
     function state(status, reason) {
       if (signal.aborted) return;
@@ -219,31 +293,8 @@ You have no tools. Never assert unverified facts about code or data. When verifi
         text = replyText([result.text]);
         if (!text) return state('listening');
       }
-      const id = createHash('sha256').update(JSON.stringify([callId, botId, turnId])).digest('hex');
-      const speaker = { kind: 'bot', id: botId, name: member.view.name, avatarVersion: member.view.avatarVersion };
-      let reply;
-      function played(sentence) {
-        if (signal.aborted) return;
-        reply ??= { id, speaker, at: Math.max(0, now() - c.startedAt), text: '', rev: 0 };
-        reply.text += (/[.!?]$/.test(reply.text) ? ' ' : '') + sentence;
-        transcript.botPartial({ callId, row: { ...reply, rev: ++reply.rev, phase: 'partial' } });
-      }
-      function finish() {
-        if (!reply) return;
-        const final = { ...reply, ...(signal.aborted ? { interrupted: true } : {}), rev: reply.rev + 1, phase: 'final' };
-        reply = null;
-        if (transcript.botFinal({ callId, row: final })) {
-          for (const listener of c.members.values()) if (!listener.inactive) remember(listener, final);
-        }
-      }
       failure = 'tts';
-      signal.addEventListener('abort', finish, { once: true });
-      try {
-        await voice.speakBot({ callId, text, stream, signal, played, started: () => state('speaking') });
-      } finally {
-        signal.removeEventListener('abort', finish);
-        finish();
-      }
+      await speak(c, member, turnId, { text, stream, signal });
       state('listening');
     } catch { state('error', failure); }
     finally {
@@ -267,6 +318,19 @@ You have no tools. Never assert unverified facts about code or data. When verifi
   }
   voice.onSpeech?.(hearing);
 
+  function onHumanDrop(callId) {
+    const c = calls.get(callId);
+    if (!c) return;
+    let changed = false;
+    for (const member of c.members.values()) {
+      if (member.view.status !== 'hearing' || member.latest) continue;
+      member.view.status = 'listening';
+      member.addressed = false;
+      changed = true;
+    }
+    if (changed) announce(callId);
+  }
+
   function onHumanFinal({ callId, row }) {
     const c = calls.get(callId);
     if (!c || row.phase !== 'final' || row.speaker.kind !== 'person' || !row.text.trim() || c.seen.has(row.id)) return;
@@ -276,7 +340,7 @@ You have no tools. Never assert unverified facts about code or data. When verifi
     const matched = alone ? null : calledNames(row.text, c.members.values());
     for (const member of c.members.values()) {
       if (member.inactive || row.at < member.since) continue;
-      const continued = member.current || member.view.status === 'hearing' && member.addressed;
+      const continued = member.addressed && (member.current || member.view.status === 'hearing');
       member.current?.abort();
       member.latest = null;
       remember(member, row);
@@ -300,5 +364,5 @@ You have no tools. Never assert unverified facts about code or data. When verifi
     for (const member of c?.members.values() ?? []) member.controller.abort();
     voice.endBots(callId);
   }
-  return { start, run, live, onHumanFinal, refreshReplies, end };
+  return { start, run, live, onHumanFinal, onHumanDrop, refreshReplies, end };
 }

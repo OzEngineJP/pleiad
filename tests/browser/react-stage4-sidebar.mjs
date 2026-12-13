@@ -95,6 +95,8 @@ try {
   // チャンネルは 1 行だけ。スレッドの行は脇に出さない（チャンネルの画面の投稿・ボードで見る）
   const channelSection = viewport.locator(`[data-side-key="chsec:${channel.id}"]`);
   await channelSection.waitFor();
+  // チャンネルの読み込みが終わると投稿欄にフォーカスが移る。その後で一覧に End を送る。
+  await page.locator('#chFeedPrompt:focus').waitFor();
   assert.equal(await channelSection.getByText('Fixture thread', { exact: true }).count(), 0);
   await viewport.press('End');
   // bot は作った時刻→id の文字の順（web/channels/bot-model.mjs）。同時刻の偽の bot では sidebar-bot-99 が最後

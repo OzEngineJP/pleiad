@@ -3,7 +3,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSPropert
 import type { View } from '../../call/contract';
 import { Button } from '../components/Button';
 import { t } from '../../i18n.mjs';
-import { BotAv, botReason, Icon, Level, PersonAv, RowAv, send, shownRows, TileAv, type Dispatch, type Tile } from './parts';
+import { BotAv, botReason, Icon, Level, PersonAv, RowAv, rowName, send, shownRows, TileAv, type Dispatch, type Tile } from './parts';
 
 /** つなぐ側が渡す、映像の流れを引く口（streamKey と種類から MediaStream）。無ければ顔で出す */
 export type StreamSource = (streamKey: string, kind: 'camera' | 'screen') => MediaStream | null | undefined;
@@ -59,12 +59,21 @@ export function PersonTile({ view, tile, stream, float, style }: {
 }
 
 export function BotTile({ bot, style }: { bot: View['bots'][number]; style?: CSSProperties }) {
-  const label = bot.status === 'error' ? (bot.reason ? botReason(bot.reason) : t('channels:call.v2.bot.error'))
+  if (bot.status === 'ringing') {
+    const label = t('channels:call.v2.ring.ringing');
+    return <Frame kind="bot" talk={false} mute={false} name={bot.name} status={{ label, wait: 'ringing' }} style={style}>
+      <div className="cv-tc">
+        <span className="cv-ring"><BotAv name={bot.name} /></span>
+        <span className="cv-tl" aria-hidden="true">{label}</span>
+      </div>
+    </Frame>;
+  }
+  const label = bot.status === 'error' ? (bot.reason && bot.reason !== 'prepare' ? botReason(bot.reason) : t('channels:call.v2.bot.error'))
     : bot.status === 'speaking' ? t('channels:call.v2.bot.speaking')
     : bot.status === 'thinking' ? t('channels:call.v2.bot.thinking')
     : bot.status === 'hearing' ? t('channels:call.v2.bot.hearing') : t('channels:call.v2.bot.listening');
   return <Frame kind="bot" talk={bot.status === 'speaking'} mute={false} name={bot.name}
-    status={label ? { label } : undefined} think={bot.status === 'thinking' ? t('channels:call.v2.bot.thinking') : undefined} style={style}>
+    status={label ? { label, wait: bot.reason === 'prepare' ? 'noAnswer' : undefined } : undefined} think={bot.status === 'thinking' ? t('channels:call.v2.bot.thinking') : undefined} style={style}>
     <div className="cv-tc"><BotAv name={bot.name} /></div>
   </Frame>;
 }
@@ -156,10 +165,21 @@ export function Stage({ view, dispatch, narrow, stream }: {
   const self = view.tiles.find(tile => tile.id === view.self);
   const others = view.tiles.filter(tile => tile.id !== view.self);
   const sharing = view.sharing !== null && view.tiles.some(tile => tile.id === view.sharing);
+  const choice = self && !sharing && !others.length && !view.bots.length && !view.rings.length && view.permissions.bots
+    ? view.botChoices?.find(bot => bot.available) : undefined;
   const total = view.tiles.length + view.bots.length + view.rings.length;
   const float = narrow && !sharing && total <= 2 && !!self;
   type Item = { key: string; render: (style?: CSSProperties) => ReactNode };
   const items: Item[] = [
+    ...(choice ? [{ key: 'invite-bot', render: (style?: CSSProperties) =>
+      <Frame kind="bot" talk={false} mute={false} name={choice.name} style={style}>
+        <div className="cv-tc cv-callable">
+          <BotAv name={choice.name} />
+          <Button className="cv-pill cv-sm cv-paper" onClick={() => send(dispatch, 'botAdd', choice.botId)}>
+            {t('channels:call.v2.people.call')}
+          </Button>
+        </div>
+      </Frame> }] : []),
     ...others.map(tile => ({ key: `t-${tile.id}`, render: (style?: CSSProperties) => <PersonTile view={view} tile={tile} stream={stream} style={style} /> })),
     ...view.bots.map(bot => ({ key: `b-${bot.botId}`, render: (style?: CSSProperties) => <BotTile bot={bot} style={style} /> })),
     ...view.rings.map(ring => ({ key: `r-${ring.ringId}`, render: (style?: CSSProperties) => <RingTile ring={ring} dispatch={dispatch} canInvite={view.permissions.invite} style={style} /> })),
@@ -185,7 +205,7 @@ export function Captions({ view }: { view: View }) {
   return <div className="cv-caps" role="log" aria-label={t('channels:call.v2.tab.transcript')} aria-live="polite">
     {rows.map(row => <div key={row.id} className="cv-cap" data-partial={row.phase === 'partial' ? '' : undefined}>
       <RowAv view={view} row={row} />
-      <div><span className="cv-cap-w">{row.speaker.name}</span>
+      <div><span className="cv-cap-w">{rowName(view, row)}</span>
         {row.text ? <span className="cv-cap-x">{row.text}</span>
           : <span className="cv-band" role="img" aria-label={t('channels:call.v2.transcript.speaking')} />}</div>
     </div>)}

@@ -23,7 +23,7 @@ async page => {
       const body = document.body, fp = document.querySelector('#filePreview'), flier = document.querySelector('.panel-flier');
       const seen = n => !!n && !n.hidden && getComputedStyle(n).display !== 'none' && n.getBoundingClientRect().width > 0;
       const still = !body.classList.contains('file-preview-moving') && !body.classList.contains('file-preview-leaving') && !fp.classList.contains('fp-leaving') && !seen(flier);
-      return still && body.classList.contains('file-preview-open') === open && seen(document.querySelector('#browserEntry')) === !open;
+      return still && body.classList.contains('file-preview-open') === open && seen(document.querySelector('#browserEntry')) === (!open && !matchMedia('(max-width: 700px)').matches);
     }, open, { timeout: 10_000 });
   };
   // 入力欄の高さ・#log の末尾の余白・末尾の行と、入力欄の見える部品の位置

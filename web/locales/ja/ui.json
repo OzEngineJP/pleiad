@@ -3653,7 +3653,7 @@
       "unverified": {
         "mark": "未確認",
         "count": "未確認 {{n}}",
-        "open": "設定 › コンピューターの操作 を開く",
+        "open": "設定 › {{page}} を開く",
         "reason": {
           "credit": "今月の Pleiad Plus の上限に達しているため、画面の差分だけで待ちました（{{date}} に戻ります）。",
           "creditError": "今月の Pleiad Plus の上限に達したため、問いを確かめられませんでした（{{date}} に戻ります）。",

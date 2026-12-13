@@ -50,8 +50,10 @@ async function plusError(res) {
  * endpoint は { kind, baseUrl, authorization }。authorization は送るたびに呼ぶ（plus の ID トークンは覚えない）。
  * plus で 401 unauthenticated のときは、ID トークンを 1 回だけ取り直して（authorization({ force: true })）送り直す
  */
-export async function postOpenRouter(endpoint, url, body, fetchImpl, timeoutMs, signal) {
-  const send = async (authorization) => fetchImpl(url, { method: 'POST', redirect: 'manual', signal: signal ?? AbortSignal.timeout(timeoutMs),
+export async function postOpenRouter(endpoint, url, body, fetchImpl, timeoutMs, parentSignal) {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout;
+  const send = async (authorization) => fetchImpl(url, { method: 'POST', redirect: 'manual', signal,
     headers: { ...(endpoint.headers?.() ?? {}), Authorization: authorization, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const plus = endpoint.kind === 'plus';
   let authorization;

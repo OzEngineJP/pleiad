@@ -1,7 +1,8 @@
 // Plus が配るブラウザー版（アカウントのログイン・クッキー・CSRF・配布された画面）で、ページを書く操作を確かめる。
 // 本物の Plus の API（services/api）がログイン・配布・GET /session を受け持ち、ページの中身（workspace-data・page-sync・添付）は
 // 偽の Plus（tests/lib/fake-plus-workspace.mjs）が持つ。ブラウザーから出る /session/... の書き込みは、本物の API の /session で
-// クッキーと CSRF を確かめてから偽の Plus へ渡す（本物のページのストア・コラボは使わない）。
+// クッキーと CSRF を確かめてから偽の Plus へ渡す（本物のページのストア・コラボは使わない）。共同編集の WebSocket
+// （wss://collab.pleiad.dev/collab）も偽の Plus の /collab へ渡し、本番の collab へはつながない。
 // 動かす条件: PLEIAD_APP_WORKSPACE_E2E=1・PLEIAD_APP_WEB_DIR（PLEIAD_WEB_OUTPUT=<dir> npm run build:web の出力）・
 // PLEIAD_PLUS_ROOT（Plus のワークツリー）。足りなければ何もせず終わる。
 // PLEIAD_TEST_PLUS_SERVED_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
@@ -15,6 +16,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright-core';
+import { WebSocket } from 'ws';
 import { blocksOf, createPageDocument } from '../../core/workspace-data/document.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
@@ -53,6 +55,35 @@ function seed(store) {
 // ブラウザーが /session/... に出す、ページの中身の口（web/transport.mjs が使う全部）
 const forwarded = /^\/session\/(?:workspace-data\/[A-Za-z]+|workspace-page-sync\/(?:authorize|exchange)|tenants\/[^/]+\/workspace|tenants\/[^/]+\/workspaces\/[^/]+\/pages\/[^/]+\/sharing\/attachments)$/;
 
+// ws が送れる閉じの番号（1005・1006 などは送れない）。それ以外は理由を付けずに閉じる
+const sendableClose = code => code === 1000 || (code >= 3000 && code < 5000) ? code : undefined;
+
+// ブラウザー版が開く共同編集（web/ui/data/plus-workspace.mjs の wss://collab.pleiad.dev/collab）を、偽の Plus の /collab へ渡す。
+// Plus が配る頁は CSP の connect-src が collab.pleiad.dev しか許さないので、頁の中で行き先を書き換えず、Playwright で受けて
+// Node の ws でつなぐ（CSP を通らない）。開く前に頁が送ったものは溜めて、開いてから渡す
+async function bridgeCollab(context, plus) {
+  const target = plus.url.replace(/^http/, 'ws') + '/collab';
+  await context.routeWebSocket('wss://collab.pleiad.dev/collab', route => {
+    const upstream = new WebSocket(target, { perMessageDeflate: false });
+    const pending = [];
+    route.onMessage(message => {
+      if (upstream.readyState === WebSocket.OPEN) upstream.send(message);
+      else if (upstream.readyState === WebSocket.CONNECTING) pending.push(message);
+    });
+    route.onClose((code, reason) => {
+      if (upstream.readyState === WebSocket.CONNECTING) upstream.terminate();
+      else if (upstream.readyState === WebSocket.OPEN) upstream.close(sendableClose(code), sendableClose(code) ? reason : undefined);
+    });
+    upstream.on('open', () => { for (const message of pending.splice(0)) upstream.send(message); });
+    upstream.on('message', (data, binary) => { try { route.send(binary ? data : data.toString()); } catch {} });
+    upstream.on('close', (code, reason) => {
+      const sendable = sendableClose(code);
+      route.close(sendable ? { code: sendable, reason: reason.toString() } : {}).catch(() => {});
+    });
+    upstream.on('error', () => {});
+  });
+}
+
 let shell, fake, browser;
 try {
   const releases = path.join(work, 'releases');
@@ -77,6 +108,7 @@ try {
       fake.state.operations.length = 0;
       const context = await browser.newContext({ viewport: { width, height: width === 360 ? 800 : 700 }, colorScheme: theme,
         locale: 'ja-JP', hasTouch: width === 360, reducedMotion: 'reduce' });
+      await bridgeCollab(context, plus);
       await context.addInitScript(() => localStorage.setItem('pleiad-lang', 'ja'));
       await stubFirebase(context, shell.idToken, undefined, true);
 

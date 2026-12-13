@@ -7,7 +7,7 @@ const FINAL_WAIT_MS = 2000;
 const RECENT_ROWS = 100;
 
 export function createCallTranscript({
-  voiceSeat, publishRow, publishTranscription, appendFinal, markGap, onHumanFinal,
+  voiceSeat, publishRow, publishTranscription, appendFinal, markGap, onHumanFinal, onHumanDrop,
   now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
 }) {
   const calls = new Map();
@@ -144,6 +144,7 @@ export function createCallTranscript({
         starts.delete(utt);
       }
       if (type === 'error' || type === 'drop' || e.degraded) {
+        onHumanDrop?.(callId);
         if (previous) discard(previous);
         if (type !== 'drop') {
           input.status = 'error';
@@ -158,7 +159,10 @@ export function createCallTranscript({
         speaker, text: e.text, phase: type,
       });
       if (type === 'partial') pending.set(utt, row);
-      if (type === 'final' && !row.text.trim()) return discard(row);
+      if (type === 'final' && !row.text.trim()) {
+        onHumanDrop?.(callId);
+        return discard(row);
+      }
       publish(c, row);
       if (type === 'final' && c.peers.length && !c.ending) onHumanFinal({ callId, row });
     }

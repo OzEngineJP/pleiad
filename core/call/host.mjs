@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { channelPeople, channelWorkspaceId, personNotify } from '../channels/types.mjs';
+import { CALL_VERSION } from './contract.mjs';
 import { authenticated, createCallAdmission } from './admission.mjs';
 import { CallError, CALL_MAX, createCallRoomsV2 } from './room.mjs';
 import { createCallInvites } from './invites.mjs';
@@ -27,7 +28,7 @@ export function createCallHost({ db, botHost, replyRoute, voice, hostInstance, o
     for (const actor of screens()) {
       if (!authenticated(actor) || actor.workspaceId !== s.workspaceId || !actor.connected()) continue;
       if (recipient === undefined ? !s.members.some(m => m.uid === actor.uid) : actor.uid !== recipient) continue;
-      try { send(actor.connId, { type: 'call', sessionId: null, version: 2, hostInstance, ...event }); }
+      try { send(actor.connId, { type: 'call', sessionId: null, version: CALL_VERSION, hostInstance, ...event }); }
       catch { /* 一つの切断で他の接続への配信を止めない */ }
     }
   }
@@ -93,7 +94,7 @@ export function createCallHost({ db, botHost, replyRoute, voice, hostInstance, o
     if (type === 'start') {
       s.seated.add(uid);
       const actor = screens().find(a => a.connId === connId);
-      if (actor) s.ready = bots.start(actor, { version: 2, channelId: room.channelId, room, callId }).catch(log);
+      if (actor) s.ready = bots.start(actor, { version: CALL_VERSION, channelId: room.channelId, room, callId }).catch(log);
       try { invites.ringForStart({ room, callId, fromUid: uid, startId: s.startId }); }
       finally { delete s.posts; }
     } else if (type === 'end') {
@@ -130,8 +131,8 @@ export function createCallHost({ db, botHost, replyRoute, voice, hostInstance, o
   });
   const transcript = createCallTranscript({ voiceSeat: rooms.voiceSeat, publishRow: rooms.publishRow,
     publishTranscription: rooms.publishTranscription, appendFinal: journal.appendFinal, markGap: journal.markGap,
-    onHumanFinal: row => bots.onHumanFinal(row) });
-  const bots = botHost.createCallBots({ rooms, transcript, voice, replyRoute });
+    onHumanFinal: row => bots.onHumanFinal(row), onHumanDrop: callId => bots.onHumanDrop(callId) });
+  const bots = botHost.createCallBots({ rooms, transcript, voice, replyRoute, t });
 
   async function list(ws) {
     const people = ws ? await Promise.resolve(directory(ws)).catch(() => null) : [];

@@ -1164,6 +1164,11 @@ export function createMarkdownEditor(root, o) {
   // ------------------------------------------------------------ 外から使う窓口
   const editor = {
     getState,
+    /** 行の要素と送信する Markdown。表示名が同じでも、リンク先やコードの印が違えば別の字になる。 */
+    *markdownRows() {
+      const divs = blockDivs();
+      for (const { b, raw } of layout().lines) yield { row: divs[b], raw };
+    },
     snapshotEditing() { return snapshotEditing(readDoc()); },
     restoreDraft(text, editing) { setValue(text, editing); },
     /** 打ち込み中の位置が、コードブロック・インラインコードの中か（スキル候補を出さない） */

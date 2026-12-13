@@ -46,7 +46,7 @@ const settle = () => new Promise((r) => setImmediate(r));   // wait: 約束の�
 export default async function (t) {
   {
     const { room, callId, self } = fixtures.responses['call.join'];
-    const target = { kind: 'call', version: 2, room, callId, peer: self };
+    const target = { kind: 'call', version: 3, room, callId, peer: self };
     const r = rig({ target });
     await r.connected;
     r.state.link.o.onJson({ t: 'ready' });
@@ -122,7 +122,7 @@ export default async function (t) {
     t.ok('鳴り終えたら speaking を下ろす', !r.up.speaking && r.changes() === 2);
     t.ok('partial・final は画面に出さない（知らせを増やさない）', (r.state.link.o.onJson({ t: 'partial', text: 'x' }), r.state.link.o.onJson({ t: 'final', text: 'x' }), r.notices.length === 0));
     r.state.link.o.onJson({ t: 'tts-status', status: 'downloading', percent: 50 });
-    t.ok('読み上げの準備は知らせる', r.notices[0] === tr('voice.note.ttsDownloading', { percent: 50 }));
+    t.ok('通話では読み上げの進捗を出さない', r.notices.length === 0);
 
     // 上限: bot の声の上限は知らせるだけ（書き起こしと通話はそのまま）
     r.state.link.o.onJson({ t: 'limit', reason: 'call' });

@@ -1,5 +1,6 @@
 // 設定 › 委譲「レベルごとの候補」の行を、取っ手で 2 つ以上先へ一度に引いて動かせることを実ブラウザーで確かめる。
 // 実行: node tests/browser/delegation-drag.mjs（PW_CORE・PW_CHROMIUMでブラウザーを指定できる）
+import '../lib/source-read-guard.cjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,10 +9,8 @@ import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
-const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-const version = fs.readdirSync(base).filter(n => n.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]))[0];
-const executablePath = process.env.PW_CHROMIUM || path.join(base, version, 'chrome-headless-shell-win64/chrome-headless-shell.exe');
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
+const executablePath = process.env.PW_CHROMIUM;
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-deleg-drag-'));
 fs.writeFileSync(path.join(dataDir, 'onboarding.json'), JSON.stringify({ seen: true, setupComplete: true, backend: 'fake', cwd: dataDir }));
 let server, browser, admin;
