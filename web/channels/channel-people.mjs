@@ -63,10 +63,16 @@ export function showsRequester(state, selfUid, turn) {
   return Boolean(turn.requesterUid && turn.requesterUid !== selfUid) || (state.people ?? []).some((p) => p?.uid && p.uid !== selfUid);
 }
 
-/** 入力欄の青い字の塊にする人（自分を除く、名前のある人） */
-export function blockPeopleOf(state, selfUid) {
-  if (!state?.enabled) return [];
-  return state.people.filter((p) => p?.uid && p.uid !== selfUid && typeof p.name === 'string' && p.name.trim()).map((p) => ({ uid: p.uid, name: p.name }));
+/**
+ * 入力欄の塊（顔＋名前＋×）にする人（自分を除く、名前のある人）。avatarVersion は顔の画像の版（名簿が持っていれば）。
+ * youName を渡すと、人が 1 人もいないとき（@ の一覧に「あなた」が出るとき）だけ、自分あての `@あなた`（you: true）も足す
+ */
+export function blockPeopleOf(state, selfUid, youName = '') {
+  const folks = state?.enabled
+    ? state.people.filter((p) => p?.uid && p.uid !== selfUid && typeof p.name === 'string' && p.name.trim())
+      .map((p) => ({ uid: p.uid, name: p.name, avatarVersion: typeof p.avatarVersion === 'number' ? p.avatarVersion : null }))
+    : [];
+  return !folks.length && youName ? [{ uid: 'you', name: youName, you: true }] : folks;
 }
 
 /**

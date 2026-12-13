@@ -8,7 +8,7 @@ import { runMark } from '../arc.mjs';
 import { durationText } from '../chrome-control.mjs';
 import { backendLogo, unreadMark } from '../side.mjs';
 import { paintUserBody, showAttachmentList, attachmentImageSrc, presentOf, attachedBodyHtml } from '../user-message.mjs';
-import { renderReactions, addReactionButton, threadFoot, personFace, getSelfPerson } from '../generated/react.mjs';
+import { renderReactions, addReactionButton, threadFoot, personFace, getSelfPerson, personSrc } from '../generated/react.mjs';
 import { clampPreview } from './preview-clamp.mjs';
 import { fitToolsOnHover } from './post-tools-fit.mjs';
 import { footTitle } from './foot-title.mjs';
@@ -130,8 +130,7 @@ export const nameOfAuthor = (author, ctx) => authorInfo(author, ctx).name;
 
 /**
  * 投稿の mentions の印 → 本文で色を付ける名前。'you'（ホストのオーナー）はオーナーの画面なら「あなた」、メンバーの画面ならオーナーの名前。
- * 人の印（person:<uid>。第 2 段 A4）は名簿（ctx.person）の名前、それ以外は bot の名前。名前が引けなければ undefined（色を付けない）。
- * 人の @ は字の色だけ（bot の顔＋名前の塊にはしない）
+ * 人の印（person:<uid>。第 2 段 A4）は名簿（ctx.person）の名前、それ以外は bot の名前。名前が引けなければ undefined（塊にしない）
  */
 export function mentionName(ctx, key) {
   const owner = key === 'you' ? authorInfo({ kind: 'human' }, ctx) : null;
@@ -139,6 +138,26 @@ export function mentionName(ctx, key) {
   const uid = owner ? owner.uid : mentionedPerson(key);
   if (uid) return ctx?.person?.(uid)?.name || undefined;
   return ctx?.bots?.get(key)?.name;
+}
+
+/**
+ * 投稿の mentions のうち、人の宛先（自分あての 'you'・person:<uid>）を、本文の塊にするための形にする（承認 2026-12-14。web/md-decorations.mjs の highlightMentions）。
+ * name は本文の `@名前` の名前（mentionName と同じ）、faceName は顔の 1 字に使う名前（「あなた」は自分の名前）、src は顔の画像（版があるときだけ）
+ * @returns {{ uid?: string, name: string, faceName: string, src?: string }[]}
+ */
+export function mentionPeople(ctx, mentions) {
+  const out = [];
+  for (const key of mentions ?? []) {
+    if (ctx?.bots?.get(key)) continue;
+    const name = mentionName(ctx, key);
+    if (!name) continue;
+    const owner = key === 'you' ? authorInfo({ kind: 'human' }, ctx) : null;
+    const uid = owner ? owner.uid : mentionedPerson(key);
+    if (!owner && !uid) continue;
+    const info = owner ?? authorInfo({ kind: 'human', uid }, ctx);
+    out.push({ uid: uid ?? undefined, name, faceName: info.name, src: personSrc(getSelfPerson(), info.you ? undefined : info.uid ?? undefined, info.avatarVersion) });
+  }
+  return out;
 }
 
 /** 自分（ホストのオーナー）の顔。投稿の顔と同じ人の顔の部品で、チャンネルの頭のメンバー・声の仮の行が使う */
@@ -464,7 +483,7 @@ export function fillPost(root, post, ctx, keep = null) {
     // 流れの先見せ（3 行で切る）では、吹き出しの「続きを読む」の畳みを使わない
     // ほかのホストの面の添付の画像は、そのホストの口から読む（web/host-media.mjs。手元はこれまでどおり）
     paintUserBody(body, post.text ?? '', (post.attachments ?? []).map(presentOf), { fold: !preview, media: postMedia(ctx) });
-    highlightMentions(body, (post.mentions ?? []).map((m) => mentionName(ctx, m)), (post.mentions ?? []).map((m) => ctx.bots.get(m)));
+    highlightMentions(body, (post.mentions ?? []).map((m) => mentionName(ctx, m)), (post.mentions ?? []).map((m) => ctx.bots.get(m)), mentionPeople(ctx, post.mentions));
   } else {
     // 通常の会話の Markdown（style.css の .body）に揃える（承認済み 2026-11-27）。システム行（.post.sys）は小さい字のまま
     if (info.kind !== 'system') body.classList.add('body');
@@ -475,7 +494,7 @@ export function fillPost(root, post, ctx, keep = null) {
       : ctx.host.renderAssistantMarkdown(post.text ?? '', undefined, refs), postMedia(ctx));
     const names = (post.mentions ?? []).map((m) => mentionName(ctx, m));
     if (post.mentions?.includes('you')) names.push('you');
-    highlightMentions(body, names, (post.mentions ?? []).map((m) => ctx.bots.get(m)));
+    highlightMentions(body, names, (post.mentions ?? []).map((m) => ctx.bots.get(m)), mentionPeople(ctx, post.mentions));
     if (post.turn) paintChecklist(body, post.state === 'working');
   }
   // 編集済みの印は本文の末尾（どこが直ったかを本文の近くで読む）。title は直した時刻

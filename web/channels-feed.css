@@ -233,18 +233,29 @@ body.channels #cbox .recall-open{display:none}
 .mention-av.you{background:var(--surface-3);font-size:9px;font-weight:600}
 .mention-list .lbl{font-weight:600}
 .mention-list .hint{margin-left:auto;padding-left:12px;color:var(--ink-weak);font-size:var(--fs-xs)}
-/* ---- 宛先の塊。入力欄では .mb（mention-blocks.mjs。末尾の × で塊ごと外す）、送った投稿では .mt（post.mjs）。
+/* ---- 宛先の塊。入力欄では .mb（bot）・.mp（人。mention-blocks.mjs。末尾の × で塊ごと外す）、送った投稿では .mt（bot）・.mtp（人。post.mjs）。
    bot の色（--c）の淡い面に、顔＋名前。文書は `@名前` のままなので、`@` は見えない字で残す（コピーすると `@名前`） */
 .md-b .mb,:is(.post-body,.md-content) .mention.mt{--bot-color:var(--bc1);display:inline-flex;align-items:center;gap:4px;height:22px;border-radius:6px;vertical-align:top;white-space:nowrap;font-weight:600;font-size:13px;color:var(--ink-strong);
   background:color-mix(in srgb,var(--bot-color) 16%,transparent)}
 .md-b .mb{padding:0 2px 0 4px;margin:0 1px;user-select:all;cursor:default}
 :is(.post-body,.md-content) .mention.mt{padding:0 6px 0 4px;margin-right:2px}
-.mb-at,.mt-at{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.mb .mx{width:16px;height:16px;padding:0;margin-left:1px;border:0;border-radius:4px;background:transparent;display:grid;place-items:center;color:var(--ink-weak);cursor:pointer}
+.mb-at,.mt-at,.mp-at{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+:is(.mb,.mp) .mx{width:16px;height:16px;padding:0;margin-left:1px;border:0;border-radius:4px;background:transparent;display:grid;place-items:center;color:var(--ink-weak);cursor:pointer}
 .mb .mx:hover{background:color-mix(in srgb,var(--bot-color) 26%,transparent);color:var(--ink-strong)}
-.mb .mx svg{width:10px;height:10px}
-/* 人の宛先（第 2 段 A4。mention-blocks.mjs の .mp）は塊の面を付けず、送った投稿の .mention と同じ青い字 */
-.md-b .mp{color:var(--ink-blue);font-weight:600;user-select:all;cursor:default}
+:is(.mb,.mp) .mx svg{width:10px;height:10px}
+/* 人の宛先（第 2 段 A4。入力欄の .mp・送った投稿の .mtp。自分あての「あなた」も。承認 2026-12-14）: bot の塊と同じ形（高さ・角丸・字・顔・×）で、
+   面は surface の族（--surface-sel）、顔の丸は --surface-paper、× のホバーは --surface-thumb。字は --ink-strong。bot の色は使わない */
+.md-b .mp,:is(.post-body,.md-content) .mention.mtp{display:inline-flex;align-items:center;gap:4px;height:22px;border-radius:6px;vertical-align:top;white-space:nowrap;font-weight:600;font-size:13px;color:var(--ink-strong);background:var(--surface-sel)}
+.md-b .mp{padding:0 2px 0 4px;margin:0 1px;user-select:all;cursor:default}
+:is(.post-body,.md-content) .mention.mtp{padding:0 6px 0 4px;margin-right:2px}
+.mp .mx:hover{background:var(--surface-thumb);color:var(--ink-strong)}
+/* 長い名前は人の塊だけ 14em で「…」と省く（bot の塊には当てない） */
+.mp-nm{min-inline-size:0;max-inline-size:14em;overflow:hidden;text-overflow:ellipsis}
+/* 人の顔（web/md-decorations.mjs の personChipFace）。1 字は CSS で描き（文書の字に混ぜない）、画像が読めたら上に重ねる */
+.pc-face{position:relative;overflow:hidden;background:var(--surface-paper);color:var(--ink-strong);font-size:9px;font-weight:600}
+.pc-face::before{content:attr(data-initial)}
+.pc-face-img{position:absolute;inset:0;inline-size:100%;block-size:100%;object-fit:cover;border-radius:50%}
+.pc-face-img[data-pending]{opacity:0}
 
 /* ---- メモ・設定（見出しの ⋯。追加・編集のシートと同じ白い dialog） */
 .ch-settings{position:fixed;inset:0;margin:auto;max-height:calc(100dvh - 48px);width:min(560px,calc(100vw - 32px));padding:24px;border:0;border-radius:var(--r-l);background:var(--surface-paper);color:var(--ink);box-shadow:0 8px 28px var(--shadow);overflow:auto}

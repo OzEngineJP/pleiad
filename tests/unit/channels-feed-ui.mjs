@@ -103,6 +103,58 @@ export default async function (t) {
     t.ok('ボードのカードは題を表示し添付の合計は出さない', row?.textContent.includes('Daily') && !/📎|987/.test(row.textContent));
   });
 
+  // ---- 人の宛先の塊（bot の塊と同じ顔＋名前＋×。文書は `@名前` のまま）
+  await withPage(async () => {
+    const { personBlock, setupMentionBlocks } = await import('../../web/channels/mention-blocks.mjs');
+    const { highlightMentions } = await import('../../web/md-decorations.mjs');
+    const { mentionPeople } = await import('../../web/channels/post.mjs');
+    const person = { uid: 'u_h', name: '花子' };
+    globalThis.InputEvent = window.InputEvent; // 共通の差し替えには無い。塊を消した後の input に使われる
+    const chip = personBlock(person, '@花子');
+    t.ok('人の塊: 顔の 1 字・@・名前・× の順。文書の字は `@名前` のまま（顔の 1 字は字にしない）',
+      chip.contentEditable === 'false' && chip.dataset.person === 'u_h' && chip.textContent === '@花子'
+      && chip.querySelector('.pc-face')?.dataset.initial === '花' && chip.querySelector('.pc-face')?.textContent === ''
+      && chip.querySelector('.mp-at')?.textContent === '@' && chip.querySelector('.mp-nm')?.textContent === '花子'
+      && Boolean(chip.querySelector('button.mx')?.getAttribute('aria-label')));
+    const withImg = personBlock({ ...person, src: '/p/u_h.png' }, '@花子');
+    t.ok('人の塊: 画像があれば顔は <img>（読み込みまでは透明）。「あなた」は faceName の 1 字',
+      withImg.querySelector('img.pc-face-img')?.hasAttribute('data-pending') && withImg.textContent === '@花子'
+      && personBlock({ uid: 'you', name: 'あなた', faceName: 'Kei' }, '@あなた').querySelector('.pc-face').dataset.initial === 'K');
+
+    const input = document.createElement('div');
+    input.contentEditable = 'true';
+    document.body.append(input);
+    const row = document.createElement('div');
+    row.className = 'md-b';
+    row.append(personBlock(person, '@花子'), document.createTextNode(' お願い'));
+    input.append(row);
+    const api = setupMentionBlocks({ input, bots: () => [], people: () => [person] });
+    input.querySelector('.mp .mx').click();
+    t.ok('人の塊: × で塊ごと消える（後ろの空白 1 つも）', !input.querySelector('.mp') && input.textContent === 'お願い');
+    row.replaceChildren(personBlock(person, '@花子'), document.createTextNode(' x'));
+    getSelection().setBaseAndExtent(row, 1, row, 1);
+    const key = new window.KeyboardEvent('keydown', { key: 'Backspace', cancelable: true });
+    t.ok('人の塊: Backspace で塊ごと消える', api.keydown(key) === true && key.defaultPrevented && !input.querySelector('.mp'));
+    input.remove();
+    delete globalThis.InputEvent;
+
+    // 送った後の投稿の塊
+    const root = document.createElement('div');
+    root.innerHTML = '<p>@花子 と @あなた と @here と <code>@花子</code></p>';
+    highlightMentions(root, ['花子', 'あなた', 'here'], [], [person, { uid: 'you', name: 'あなた' }]);
+    const chips = [...root.querySelectorAll('.mention.mtp')];
+    t.ok('投稿: 人と「あなた」は塊（顔＋@＋名前）、here は青い字のまま、コードの中は触らない',
+      chips.length === 2 && chips[0].dataset.person === 'u_h' && chips[0].textContent === '@花子' && chips[0].querySelector('.pc-face')
+      && root.querySelector('.mention:not(.mtp)')?.textContent === '@here' && root.querySelector('code').textContent === '@花子'
+      && root.querySelector('code .mtp') === null);
+    root.innerHTML = '<p>@花子</p>';
+    highlightMentions(root, ['花子'], [{ id: 'b', name: '花子' }], [person]);
+    t.ok('投稿: bot と同じ名前なら bot の塊を先にする', Boolean(root.querySelector('.mention[data-bot="b"]')) && !root.querySelector('.mtp'));
+    const ctx = { bots: new Map([['b_owl', { name: 'Owl' }]]), person: (uid) => (uid === 'u_h' ? { name: '花子' } : null) };
+    const folks = mentionPeople(ctx, ['b_owl', 'person:u_h', 'person:u_x', 'here']);
+    t.ok('投稿の人の宛先: bot・名簿に無い人・here は入れず、名簿の人だけを名前つきで返す', folks.length === 1 && folks[0].uid === 'u_h' && folks[0].name === '花子' && folks[0].faceName);
+  });
+
   const opened = [];
   await withChannel(({ feed }) => {
     const post = document.querySelector('#chFeed [data-post-id="chosen"]');

@@ -56,7 +56,7 @@ export default async function (t) {
   t.ok('@ の候補: 自分だけのチャンネルは今と同じ（bot が 0 体なら here・everyone は出さない）', alone.map((c) => c.id).join() === 'b1,you');
   t.ok('名前の引き方・入力欄の塊: 名簿の名前、名前の無い人と自分は塊にしない',
     personLookup(state)(OTHER)?.name === '鈴木' && personLookup(state)('u_noname') === null && personLookup(PEOPLE_OFF)(MEMBER) === null
-      && JSON.stringify(blockPeopleOf(state, OWNER)) === JSON.stringify([{ uid: MEMBER, name: '佐藤' }]) && blockPeopleOf(PEOPLE_OFF, OWNER).length === 0
+      && JSON.stringify(blockPeopleOf(state, OWNER)) === JSON.stringify([{ uid: MEMBER, name: '佐藤', avatarVersion: null }]) && blockPeopleOf(PEOPLE_OFF, OWNER).length === 0
       && personCandidates(state, MEMBER).map((c) => c.uid).join() === OWNER);
   {
     // 画面から見た人（uid の無い投稿・requesterUid の無いターンはホストのオーナー）
