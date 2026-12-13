@@ -190,7 +190,7 @@ for (const tapping of [false, true]) {
       const post = page.locator(selector);
       const target = url === feed ? post : post.locator('ul.ck');
       const text = post.locator('.post-body p').first();
-      await text.scrollIntoViewIfNeeded();
+      // 目次や作業履歴が届くと本文が差し替わる。スクロールは段落を取り直せる hover と tap に任せる。
       await page.mouse.move(1, 1);
       const before = await background(target);
       if (tapping) {
