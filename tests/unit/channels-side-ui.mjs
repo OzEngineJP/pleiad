@@ -290,6 +290,7 @@ export default async function (t) {
     const nextList = Promise.withResolvers();
     let reads = 0, onState;
     const connection = { state: 'ready', onState(fn) { onState = fn; } };
+    const notify = state => { connection.state = state; onState(state); };
     const invokeOn = async (id, op) => {
       if (op === 'routines.get') return routine;
       if (op === 'routines.list' && id === hostId && ++reads > 1) return nextList.promise;
@@ -303,12 +304,64 @@ export default async function (t) {
     try {
       t.ok(`${hostId}: 切断前の一覧にはまだルーティンが無い`, !await sidebar.validView(routine));
       if (hostId === 'local') sidebar.reconnected();
-      else onState();
+      else { notify('offline'); notify('ready'); }
       t.ok(`${hostId}: 再接続で脇の一覧を読み直す`, reads === 2);
       const restored = sidebar.validView(routine);
       await new Promise(resolve => setImmediate(resolve));
+      if (hostId === 'studio') {
+        notify('ready');
+        t.ok('能力の取得で ready が続けて届いても、再接続後の一覧は一度だけ読む', reads === 2);
+      }
       nextList.resolve({ routines: [{ id: routine.id, name: 'New' }] });
       t.ok(`${hostId}: 再接続後の一覧を待ち、切断中に作られたルーティンを復元する`, await restored && reads === 2);
+      if (hostId === 'studio') {
+        sidebar.show(routine);
+        const before = reads;
+        sidebar.reconnected();
+        t.ok('手元の再接続では購読中の別ホストの一覧を読み直さない', await sidebar.validView(routine) && reads === before);
+      }
+    } finally { sidebar.dispose(); }
+  });
+
+  await withPage(async () => {
+    const routine = { kind: 'routine', id: 'saved' };
+    const lists = [];
+    const sidebar = createSidebar({
+      side: { setDirectory() {}, refreshChannelExtras() {} },
+      async invoke(op) {
+        if (op === 'routines.list') {
+          const request = Promise.withResolvers();
+          lists.push(request);
+          return request.promise;
+        }
+        if (op === 'routines.get') return routine;
+        return { channels: [], bots: [] };
+      },
+    }, () => ({ tab: 'chats', setDot() {} }));
+    try {
+      const initial = sidebar.validView(routine);
+      await new Promise(resolve => setImmediate(resolve));
+      sidebar.reconnected();
+      t.ok('最初の ready は起動時の一覧の読み込みに合流する', lists.length === 1);
+      for (const request of lists) request.resolve({ routines: [routine] });
+      t.ok('起動時に ready が届いてもルーティンを復元する', await initial);
+
+      sidebar.reconnected();
+      const pending = lists.at(-1);
+      const restored = sidebar.validView(routine);
+      await new Promise(resolve => setImmediate(resolve));
+      sidebar.reconnected();
+      const latest = lists.at(-1);
+      pending.resolve({ routines: [] });
+      await new Promise(resolve => setImmediate(resolve));
+      latest.resolve({ routines: [routine] });
+      t.ok('復元を待つ途中で再接続したら、新しい一覧を待って復元する', latest !== pending && await restored);
+
+      sidebar.reconnected();
+      const failed = sidebar.inCurrentWorkspace(routine);
+      const count = lists.length;
+      lists.at(-1).reject(new Error('offline'));
+      t.ok('今の一覧の取得が失敗したら、その場で再試行せず所属は不明', await failed === null && lists.length === count);
     } finally { sidebar.dispose(); }
   });
 

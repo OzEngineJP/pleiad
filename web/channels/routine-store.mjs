@@ -116,17 +116,37 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
 
   // 切断中の変更を取り直す。脇の表示は残し、所属の判定だけ新しい一覧を待たせる。
   function invalidate({ reset = false } = {}) {
+    // 起動時の最初の ready では、まだ届いていない初回の一覧を捨てない。
+    if (!reset && listedGeneration === null) return loading ?? refresh();
     generation += 1;
     loading = null;
     if (reset) { rows = []; emit('reset'); }
     return refresh();
   }
 
+  // 復元中に代が進んだら、差し替わった読みを待つ。取得に失敗した代をここで再試行しない。
+  async function waitForCurrentList() {
+    if (listedGeneration === generation) return;
+    let pending = loading ?? refresh();
+    while (pending) {
+      const asked = generation;
+      await pending;
+      if (asked === generation) break;
+      pending = loading;
+    }
+  }
+
   // 口の状態が変わったら購読側を描き直し、つながり直したホストは読み直す（store は host ごとに画面と同じ寿命）
   if (at !== 'local') {
     try {
       const conn = host.hostConnections?.hostConnection?.(at);
-      conn?.onState?.(() => { if (conn.state === 'ready') invalidate(); emit('host-state'); });
+      let state = conn?.state;
+      conn?.onState?.(() => {
+        const previous = state;
+        state = conn.state;
+        if (previous !== 'ready' && state === 'ready') invalidate();
+        emit('host-state');
+      });
     } catch { /* 口を作れないホストは操作の応答に任せる */ }
   }
 
@@ -139,7 +159,7 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
     get loaded() { return loaded; },
     get hasCurrentList() { return listedGeneration === generation; },
     get hostId() { return at; },
-    refresh, invalidate,
+    refresh, invalidate, waitForCurrentList,
     /** ワークスペースを切り替えたときは前の一覧をすぐ捨てる。 */
     reload: () => invalidate({ reset: true }),
     /** 一覧が変わったら呼ぶ。返り値で外す。最初の購読で一覧を読みに行き、1 分ごとの tick も流す */
