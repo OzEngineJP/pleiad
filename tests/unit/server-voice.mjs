@@ -119,10 +119,10 @@ async function cloudCalls(t, dataDir, creditTest = false) {
       await call.closed;
 
       const { callId } = await rooms.run('call.join', actor, { ...fixtures.requests['call.join'], room, channelId: 'dm' });
-      await turns.start(actor, { version: 4, room, channelId: 'dm', callId });
+      await turns.start(actor, { version: 5, room, channelId: 'dm', callId });
       const dm = async (targetRoom = room, peer = actor.connId) => {
         const c = await voiceSocket({ port: server.address().port, token: 'fixture', query: '&mode=call' });
-        c.send({ t: 'hello', target: { version: 4, kind: 'call', room: targetRoom, callId, peer } });
+        c.send({ t: 'hello', target: { version: 5, kind: 'call', room: targetRoom, callId, peer } });
         await waitFor(() => c.json.length);
         return c;
       };
@@ -167,7 +167,7 @@ async function cloudCalls(t, dataDir, creditTest = false) {
       speak();
       await waitFor(() => member.json.some(m => m.code === 'cloud-voice-credit'));
       const edit = action => turns.run('call.bot.' + action, actor, {
-        version: 4, room, channelId: 'dm', callId, requestId: action, botId: bot.id,
+        version: 5, room, channelId: 'dm', callId, requestId: action, botId: bot.id,
       });
       await edit('remove');
       await edit('add');

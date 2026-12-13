@@ -46,7 +46,7 @@ const settle = () => new Promise((r) => setImmediate(r));   // wait: 約束の�
 export default async function (t) {
   {
     const { room, callId, self } = fixtures.responses['call.join'];
-    const target = { kind: 'call', version: 4, room, callId, peer: self };
+    const target = { kind: 'call', version: 5, room, callId, peer: self };
     const r = rig({ target });
     await r.connected;
     r.state.link.o.onJson({ t: 'ready' });

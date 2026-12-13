@@ -3,7 +3,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSPropert
 import type { View } from '../../call/contract';
 import { Button } from '../components/Button';
 import { t } from '../../i18n.mjs';
-import { BotAv, botReason, Icon, Level, PersonAv, RowAv, rowName, send, shownRows, TileAv, type Dispatch, type Tile } from './parts';
+import { BotAv, botReason, Icon, Level, PersonAv, RowAv, rowName, send, shownRows, TaskIcon, taskStatus, TileAv, type Dispatch, type Tile } from './parts';
 
 /** つなぐ側が渡す、映像の流れを引く口（streamKey と種類から MediaStream）。無ければ顔で出す */
 export type StreamSource = (streamKey: string, kind: 'camera' | 'screen') => MediaStream | null | undefined;
@@ -205,9 +205,10 @@ export function Captions({ view }: { view: View }) {
   return <div className="cv-caps" role="log" aria-label={t('channels:call.v2.tab.transcript')} aria-live="polite">
     {rows.map(row => <div key={row.id} className="cv-cap" data-partial={row.phase === 'partial' ? '' : undefined}>
       <RowAv view={view} row={row} />
-      <div><span className="cv-cap-w">{rowName(view, row)}</span>
-        {row.text ? <span className="cv-cap-x">{row.text}</span>
-          : <span className="cv-band" role="img" aria-label={t('channels:call.v2.transcript.speaking')} />}</div>
+      <div>{!row.task && <span className="cv-cap-w">{rowName(view, row)}</span>}
+        {row.task ? <span className="cv-cap-x"><span className="cv-task-in"><TaskIcon status={row.task.status} />{row.task.title} · {taskStatus(row.task.status)}</span></span>
+          : row.text ? <span className="cv-cap-x">{row.text}</span>
+            : <span className="cv-band" role="img" aria-label={t('channels:call.v2.transcript.speaking')} />}</div>
     </div>)}
   </div>;
 }

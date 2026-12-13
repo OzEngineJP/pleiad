@@ -366,6 +366,28 @@ test('共有: ほかの人の共有は大きな枠に出し、自分の共有ボ
   expect(sent(fakes)).toEqual([['share', false]]);
 });
 
+test('書き起こしの作業の札は同じ場所で更新し、スレッドと DM を開ける', () => {
+  const { fakes, update } = mount();
+  const target = { channelId: 'ch', threadId: 'root', postId: 'post' };
+  const labels = { accepted: '受け付けました', working: '作業中', done: '終わりました', failed: '渡せませんでした' };
+  for (const status of Object.keys(labels) as (keyof typeof labels)[]) {
+    const rows = [{ ...row('task', 1, 'final', ''), task: { status, title: '調査', target } }];
+    update({ rows });
+    const log = screen.getByRole('log', { name: '書き起こし' });
+    expect(log.querySelectorAll('.cv-task')).toHaveLength(1);
+    expect(log.textContent).toContain(labels[status]);
+    if (status === 'working') press('スレッドで開く');
+    update({ rows, tab: null });
+    expect(document.querySelector('.cv-task-in')?.textContent).toContain('調査');
+  }
+  update({ rows: [{ ...row('guest', 1, 'final', ''), task: { status: 'working', title: '調査' } }] });
+  expect(screen.queryByRole('button', { name: 'スレッドで開く' })).toBeNull();
+  const dm = { ...target, threadId: null };
+  update({ rows: [{ ...row('dm', 1, 'final', ''), task: { status: 'done', title: '返事', target: dm } }] });
+  press('スレッドで開く');
+  expect(sent(fakes)).toEqual([['openTask', target], ['openTask', dm]]);
+});
+
 test('書き起こしの行: 同じ id は rev の大きい 1 行。空の確定行は取り消しで、その id を出さない。空の途中行は話し始めの印', () => {
   const rows: Rows = [
     row('row-1', 1, 'partial', 'Hel', 1000),

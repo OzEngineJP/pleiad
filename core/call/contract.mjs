@@ -16,7 +16,7 @@ const uid = id.nullable(); // ローカル所有者
 const n = z.int().nonnegative();
 const positive = z.int().positive();
 const bool = z.boolean();
-export const CALL_VERSION = 4;
+export const CALL_VERSION = 5;
 const version = lit(CALL_VERSION);
 const face = { name: z.string(), avatarVersion: positive.nullable() };
 const person = obj({ uid, ...face });
@@ -39,7 +39,12 @@ export const VoiceHello = obj({ t: lit('hello'), target: z.union([
 ]) });
 
 const speaker = obj({ kind: z.enum(['person', 'bot']), id, ...face });
-export const Row = obj({ id, rev: n, at: n, speaker, text: z.string(), interrupted: z.literal(true).optional(), phase: z.enum(['partial', 'final']) });
+export const TaskTarget = obj({ channelId: id, threadId: id.nullable(), postId: id });
+export const Task = obj({
+  title: z.string().min(1).max(500), status: z.enum(['accepted', 'working', 'done', 'failed']),
+  target: TaskTarget.optional(),
+});
+export const Row = obj({ id, rev: n, at: n, speaker, text: z.string(), interrupted: z.literal(true).optional(), phase: z.enum(['partial', 'final']), task: Task.optional() });
 export const Transcription = obj({
   status: z.enum(['starting', 'active', 'partial', 'off', 'error']),
   reason: id.optional(), activePeerIds: id.array(),
@@ -244,6 +249,7 @@ function controls(scope) {
     obj({ ...scope, ...request, action: lit('invite'), value: uid }),
     obj({ ...scope, ...request, action: z.enum(['botAdd', 'botRemove']), value: id }),
     obj({ ...scope, ...request, action: z.enum(['openChat', 'replySettings', 'restore', 'minimize', 'close', 'leave']), value: z.null() }),
+    obj({ ...scope, ...request, action: lit('openTask'), value: TaskTarget }),
   ]);
 }
 const host = { hostId: id };

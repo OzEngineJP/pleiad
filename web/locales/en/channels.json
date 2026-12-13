@@ -596,6 +596,20 @@
         "thinking": "Thinking",
         "error": "Can’t respond"
       },
+      "task": {
+        "status": {
+          "accepted": "Accepted",
+          "working": "Working",
+          "done": "Done",
+          "failed": "Couldn’t hand off"
+        },
+        "openThread": "Open in thread",
+        "request": "[Request from a call] {{title}}\n\nRecent transcript:\n{{transcript}}\n\nThis request was handed off from a call.",
+        "record": "Task: {{title}} · {{status}}",
+        "acceptedSpoken": "Got it. I’ll take care of it.",
+        "resultPosted": "I posted the result for {{title}} in the thread.",
+        "handoffFailed": "I couldn’t pass it to the thread."
+      },
       "tile": {
         "muted": "Mic off"
       },

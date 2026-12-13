@@ -90,7 +90,7 @@ async function testTranscript(t) {
   const join = actor => rooms.run('call.join', actor, fixtures.requests['call.join']);
   const { callId, room } = await join(owner);
   await join(other);
-  const target = { kind: 'call', version: 4, callId, room, peer: owner.connId };
+  const target = { kind: 'call', version: 5, callId, room, peer: owner.connId };
   const results = [];
   const clients = { stt: { transcribe: () => results.shift() } };
   const voice = createCallVoice({
@@ -161,7 +161,7 @@ async function testTranscript(t) {
   const delayed = Promise.withResolvers();
   results.push(delayed.promise);
   b.frames(true, 8);
-  const ref = { version: 4, callId, room, channelId: room.channelId };
+  const ref = { version: 5, callId, room, channelId: room.channelId };
   await rooms.run('call.leave', owner, ref);
   await rooms.run('call.leave', other, ref);
   const ending = transcript.flush(callId);
@@ -289,12 +289,12 @@ async function testCallBots(t, dir) {
   const join = fixtures.requests['call.join'];
   const { room, callId } = await rooms.run('call.join', actor, join);
   await rooms.run('call.join', other, join);
-  const ref = { version: 4, channelId: room.channelId, room, callId };
+  const ref = { version: 5, channelId: room.channelId, room, callId };
   await turns.start(actor, ref);
   const connect = person => {
     const ws = fakeWs();
     voice.connect(ws, person);
-    ws.hello({ version: 4, kind: 'call', room, callId, peer: person.connId });
+    ws.hello({ version: 5, kind: 'call', room, callId, peer: person.connId });
     return ws;
   };
   const sockets = [actor, other].map(connect);
@@ -666,7 +666,7 @@ async function testCallBots(t, dir) {
   const ws = fakeWs();
   cloudVoice.connect(ws, { ...actor, dmSession: async () => 'session', check: async () => true,
     screen: { signal: new AbortController().signal, live: () => true } });
-  ws.hello({ version: 4, kind: 'call', room: dmRoom, callId: leaving, peer: actor.connId });
+  ws.hello({ version: 5, kind: 'call', room: dmRoom, callId: leaving, peer: actor.connId });
   await clock.flush();
   const pendingReply = turns.onHumanFinal({ callId: leaving, row: { id: 'dm-question', rev: 1, at: 10,
     phase: 'final', speaker: { kind: 'person', name: 'A', id: 'owner' }, text: 'Owl?' } });

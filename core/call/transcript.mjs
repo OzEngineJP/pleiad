@@ -164,7 +164,7 @@ export function createCallTranscript({
         return discard(row);
       }
       publish(c, row);
-      if (type === 'final' && c.peers.length && !c.ending) onHumanFinal({ callId, row });
+      if (type === 'final' && c.peers.length && !c.ending) onHumanFinal({ callId, row, actorProofRef: actor.actorProofRef, guest: !!target.guestRef });
     }
 
     c.inputs.set(peer, input);
@@ -190,6 +190,15 @@ export function createCallTranscript({
       const previous = c.rows.get(row.id);
       if (previous?.phase === 'final' || (!c.peers.length && previous?.speaker.kind !== 'bot')) return false;
       if (row.speaker.kind !== 'bot' || row.phase !== 'final' || !row.text.trim()) return false;
+      publish(c, Row.parse(row));
+      return true;
+    },
+    task({ callId, row }) {
+      const c = calls.get(callId);
+      if (!c || c.ending) return false;
+      const previous = c.rows.get(row.id);
+      if (previous?.phase === 'final' && previous.rev >= row.rev) return false;
+      if (row.speaker.kind !== 'bot' || row.phase !== 'final' || !row.task) return false;
       publish(c, Row.parse(row));
       return true;
     },

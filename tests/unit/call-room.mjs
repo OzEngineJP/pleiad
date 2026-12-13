@@ -96,8 +96,9 @@ async function testRoomsV2(t) {
   let fail = false;
   let interrupt = false;
   let guest = true;
+  const rows = [];
   const rooms = createCallRoomsV2({
-    ...clock, ...conns, ...fakes, canRead,
+    ...clock, ...conns, ...fakes, canRead, live: () => ({ rows }),
     begin(args) {
       if (fail) throw new Error('begin');
       if (interrupt) rooms.disconnect(owner.connId);
@@ -110,9 +111,9 @@ async function testRoomsV2(t) {
   const join = (who, place = room, extra = {}) => run('call.join', who,
     { ...start, room: place, channelId: place.channelId, ...extra });
   t.ok('部屋一覧は自分のホストのオーナーと共有先の本人を区別する',
-    (await run('call.rooms', owner, { version: 4 })).selfUid === null &&
-    (await run('call.rooms', member, { version: 4 })).selfUid === member.uid);
-  const list = async who => (await run('call.rooms', who, { version: 4 })).rooms;
+    (await run('call.rooms', owner, { version: 5 })).selfUid === null &&
+    (await run('call.rooms', member, { version: 5 })).selfUid === member.uid);
+  const list = async who => (await run('call.rooms', who, { version: 5 })).rooms;
   async function denied(promise, code) {
     try { await promise; } catch (e) { return (e.code ?? e.message) === code; }
     return false;
@@ -135,7 +136,7 @@ async function testRoomsV2(t) {
   const active = (await list(owner)).find(r => r.callId === a.callId);
   t.ok('部屋の参加者に人数と同じだけ顔の情報がある', active.count === 2 && active.people.length === active.count &&
     active.people.some(p => p.uid === member.uid && p.name === member.name && p.avatarVersion === member.avatarVersion));
-  const ref = { version: 4, channelId, room, callId: a.callId };
+  const ref = { version: 5, channelId, room, callId: a.callId };
   const share = { ...ref, media: { ...media, screen: true } };
   const signal = { ...fixtures.requests['call.signal'], ...ref };
   t.ok('同時開始は同じ回。チャンネルと二つのスレッドは別々の回',
@@ -163,9 +164,22 @@ async function testRoomsV2(t) {
   t.ok('DM に入れるのは当事者。所有者の一覧にも出ない', direct.chat.threadId === null
     && !(await list(owner)).some(e => e.callId === direct.callId));
   for (const n of [1, 2, 3]) rooms.disconnect(actor(n).connId);
-  const guestRef = { version: 4, callId: a.callId, guestRef: 'guest' };
-  await run('call.join', actor(9), { ...guestRef, media, requestId: 'r', intent: 'accept', ringId: 'ring' });
-  await run('call.snapshot', actor(9), { ...guestRef, afterSeq: 0 });
+  const guestRef = { version: 5, callId: a.callId, guestRef: 'guest' };
+  const previous = fixtures.responses['call.snapshot'].rows[0];
+  const task = { title: 'Report', status: 'accepted', target: { channelId, threadId: 'root', postId: 'post' } };
+  const work = { ...previous, id: 'work', text: '', task };
+  rows.push(previous, work);
+  const invited = await run('call.join', actor(9), { ...guestRef, media, requestId: 'r', intent: 'accept', ringId: 'ring' });
+  const history = await run('call.snapshot', actor(9), { ...guestRef, afterSeq: 0 });
+  t.ok('ゲストの入室・再取得では過去の発言も作業の札も返さない',
+    !('rows' in invited) && history.rows.length === 0);
+  rooms.publishRow({ callId: a.callId, row: { ...work, rev: 2, task: { ...task, status: 'working' } } });
+  const guestEvent = conns.of(invited.self).at(-1);
+  const memberEvent = conns.of(a.self).at(-1);
+  t.ok('同じ連番と版でゲストだけ投稿先を伏せる', memberEvent.row.task.target.postId === 'post'
+    && guestEvent.seq === memberEvent.seq && guestEvent.row.rev === memberEvent.row.rev
+    && guestEvent.row.task.title === task.title && guestEvent.row.task.status === 'working'
+    && !('target' in guestEvent.row.task));
   await run('call.leave', actor(9), guestRef);
   t.ok('招待の退出後は同じ招待で復帰できない', await denied(run('call.join', actor(9),
     { ...guestRef, media, requestId: 'again', intent: 'resume' }), 'CALL_NOT_MEMBER'));

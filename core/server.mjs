@@ -1036,7 +1036,7 @@ const callRoutes = createCallRoutes({ apiKeys, plusKeyInfo, changed() {
 function callActor(scope, connId, workspaceId, connected) {
   const owner = !isNonOwnerScope(scope);
   const uid = owner ? hostOwnerUid() : actorOf(scope)?.actorUid;
-  return { authenticated: owner || !!uid, uid, owner, workspaceId, connId, connected };
+  return { authenticated: owner || !!uid, uid, owner, workspaceId, connId, connected, actorProofRef: owner ? undefined : actorOf(scope)?.actorProofRef };
 }
 const callRecords = createCallRecords({
   file: path.join(store.dataDir, 'call-records.json'),
