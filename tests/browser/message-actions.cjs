@@ -2,9 +2,6 @@
 // 認証済みの、実データと分離した fake サーバーを開いてから実行する。
 // 発言の操作（コピー・⋯・編集して再送信・再送信・分岐して送る）。送り直しは同じ会話の中で、いつもの入力欄を「編集中」にして行う。
 async page => {
-  // run-code は Node のモジュールも process も使えない。このリポジトリの絶対パスを書いてから実行する。
-  const ROOT = 'C:/path/to/ply';
-  if (ROOT.startsWith('C:/path/to/')) throw Error('ROOT をこのリポジトリの絶対パスに書き換えてください');
   // 画面を撮るときだけ、撮影の置き場（絶対パス）を書く。書かなければ撮らない
   const SHOTS = 'C:/path/to/shots';
   const shot = async name => { if (!SHOTS.startsWith('C:/path/to/')) await page.screenshot({ path: `${SHOTS}/edit-resend-in-composer-impl-${name}.png` }); };
@@ -106,8 +103,10 @@ async page => {
     await page.keyboard.insertText(text);
   };
   try {
+  const previous = await current();
   await page.locator('#newSession').click();
-  await waitForSession(null);
+  await waitForSession(previous, false);
+  await ready();
   await send('echo:前提のコード\n```js\nconst greeting = "<こんにちは>";\nconsole.log(greeting);\n```');
   const source = await current();
   const code = page.locator('#thread .code-block').first();
@@ -117,10 +116,13 @@ async page => {
   await page.waitForFunction(() => document.querySelector('.code-copy')?.getAttribute('aria-label') === 'コピーしました');
   check((await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n') === await code.locator('code').textContent(), '本文のコードを元の文字列でコピー');
   check(await code.locator('.code-copy').getAttribute('aria-label') === 'コピーしました', 'コピー成功を表示');
-  await page.screenshot({ path: `${ROOT}/temporary/message-actions-attachment.png`, clip: { x: 0, y: 0, width: 16, height: 16 } });
+  const image = await page.screenshot({ clip: { x: 0, y: 0, width: 16, height: 16 } });
   // 添付は入力欄の文中（キャレットの位置）に札として入る。上の「添付 N 件」は入口だけ。本文を先に書いてから添える（fill は札も置き換えるので）
   await prompt.fill('echo:編集前の本文');
-  await page.locator('#fileIn').setInputFiles([`${ROOT}/README.md`, `${ROOT}/temporary/message-actions-attachment.png`]);
+  await page.locator('#fileIn').setInputFiles([
+    { name: 'README.md', mimeType: 'text/markdown', buffer: image.constructor.from('# Test') },
+    { name: 'message-actions-attachment.png', mimeType: 'image/png', buffer: image },
+  ]);
   await prompt.getByText('README.md').waitFor();
   await prompt.getByRole('img', { name: 'message-actions-attachment.png' }).waitFor();
   {
@@ -362,11 +364,12 @@ async page => {
 
   // ---- 狭い画面: ボタンは入力欄の下の 2 段目。主が全幅。横にはみ出さない
   await page.setViewportSize({ width: 360, height: 780 });
-  await page.waitForTimeout(300);
+  await page.locator('#composer .cbox .crow + .erow.below').waitFor();
+  await page.locator('#composer').evaluate(el => Promise.all(el.getAnimations({ subtree: true }).filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished.catch(() => {}))));
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '狭い画面で横にはみ出さない');
   const box = async sel => page.locator(sel).first().boundingBox();
-  const primary = await box('.erow .btn-primary'), quiet = await box('.erow .btn-quiet'), cbox = await box('#composer .cbox'), crow = await box('#composer .cbox .crow');
-  check(await page.locator('.erow.below').count() === 1 && primary.y >= crow.y + crow.height - 2 && primary.y + primary.height <= cbox.y + cbox.height + 2, '360px ではボタンが入力欄の下の 2 段目（枠の中）');
+  const primary = await box('.erow .btn-primary'), quiet = await box('.erow .btn-quiet'), cbox = await box('#composer .cbox'), crow = await box('#composer .cbox .crow'), field = await box('#prompt');
+  check(await page.locator('.erow.below').count() === 1 && primary.y >= field.y + field.height - 2 && primary.y + primary.height <= crow.y + 2 && primary.y + primary.height <= cbox.y + cbox.height + 2, '360px ではボタンが入力欄の下の 2 段目（枠の中）' + JSON.stringify({primary, field, crow, cbox}));
   check(primary.width > quiet.width && primary.x + primary.width <= cbox.x + cbox.width + 2, '360px では主のボタンが残りの幅を取る');
   await shot('360');
   await page.keyboard.press('Escape');

@@ -1,4 +1,5 @@
 // Run with node tests/browser/session-todo-improvements.mjs (Playwright and Chromium required).
+import '../lib/source-read-guard.cjs';
 import { cleanupTestData } from '../lib/test-env.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -355,6 +356,7 @@ try {
   assert.equal(await empty.isVisible(), false);
   assert.equal(await panel(mobileDark).getAttribute('data-view'), 'list');
   assert.equal(await switcher.locator('[data-v="list"]').getAttribute('aria-pressed'), 'true');
+  console.log('360px dark ToDo header', await panel(mobileDark).locator('.td-head').evaluate(el => ({ width: el.clientWidth, scrollWidth: el.scrollWidth, closeRight: el.querySelector('.td-close').getBoundingClientRect().right })));
   assert.equal(await panel(mobileDark).locator('.td-head').evaluate(el => el.scrollWidth <= el.clientWidth), true);
   // 題は畳むか全部見せるかのどちらか（途中で切れた「T」にしない）
   const headTitleFits = () => panel(mobileDark).locator('.td-ttl').evaluate(el => !el.offsetParent || el.scrollWidth <= el.clientWidth + 1);

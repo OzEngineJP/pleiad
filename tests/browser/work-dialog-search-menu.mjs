@@ -1,4 +1,3 @@
-import '../lib/source-read-guard.cjs';
 // 作業のダイアログ（子の会話のモーダル）の会話内検索・発言のメニュー・ファイルのメニュー（実ブラウザー）:
 //   1. Ctrl+F は最前面の面の会話を探す（ダイアログが開いている間は子の会話。閉じたら本体へ戻る）
 //   2. Esc は 1 枚ずつ閉じる（目次 → ダイアログ。右の欄 → ダイアログ）
@@ -11,6 +10,7 @@ import '../lib/source-read-guard.cjs';
 //   9. 狭い幅（760・360px）の目次: Esc 1 回は目次だけを閉じ、モーダルは残る
 // 実行: node tests/browser/work-dialog-search-menu.mjs   （会話の agent-browser の窓を使う）
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・別ポート）だけと話す。実データには触れない。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -208,6 +208,7 @@ try {
   await wait(() => menuItems(), 'child user menu');
   let menu = menuItems();
   assert.ok(menu.inDialog && menu.onTop, `menu is above the dialog: ${JSON.stringify(menu)}`);
+  // 2ee77c759: 発言へのリンクは子の会話でもコピーできる。
   assert.deepEqual(menu.items.map(x => x.replace(/\s+/g, '')), ['リンクをコピー', 'コピー', 'エージェントに渡した原文を見る'], `user menu items: ${menu.items}`);
   await closeMenu();
   contextOn(aiSel);
@@ -383,8 +384,10 @@ try {
   assert.equal(scrollState().top, keep, 'Alt+ArrowUp does not act from the list');
   console.log('PASS: the latest button, Alt+Up/Down and End work in the dialog like main');
   // リンクの行き先の一行（デスクトップ版のホストのときだけ出る本体の規則と同じ。窓に plyDesktop が有るとき）
+  // dff2b4a38: hover:none では行き先を出さない。CI の起動引数でマウスのホバーを再現する。
+  assert.equal(evaluate(() => matchMedia('(hover: hover)').matches), true, 'desktop link preview requires a hover-capable browser');
   evaluate(() => { window.plyDesktop = { openExternal() {} }; });
-  const statusOf = () => evaluate(() => { const b = document.querySelector('#workBodyFrame > .url-status'); if (!b) return null; const r = b.getBoundingClientRect(), f = document.getElementById('workBodyFrame').getBoundingClientRect(); return { on: b.classList.contains('on'), text: b.textContent.trim(), inFrame: r.left >= f.left && r.bottom <= f.bottom + 1 && r.top >= f.top, left: Math.round(r.left - f.left), bottomGap: Math.round(f.bottom - r.bottom) }; });
+  const statusOf = () => evaluate(() => { const b = document.querySelector('#workBodyFrame > .url-status'); if (!b) return null; const r = b.getBoundingClientRect(), f = document.getElementById('workBodyFrame').getBoundingClientRect(); return { on: b.classList.contains('on'), text: b.textContent.trim(), inFrame: r.left >= f.left && r.bottom <= f.bottom + 1 && r.top >= f.top, left: Math.round(r.left - f.left), bottomGap: Math.round(f.bottom - r.bottom), hover: matchMedia('(hover: hover)').matches, display: getComputedStyle(b).display, statusRect: r.toJSON(), frameRect: f.toJSON(), composerRects: [...document.querySelectorAll('#workDialog .wk-composer')].map(n => ({ hidden: n.hidden, rect: n.getBoundingClientRect().toJSON() })) }; });
   // 先にスクロールを終えてから乗せる（スクロールは一行を隠す。本体と同じ）
   evaluate(() => { [...document.querySelectorAll('#workBody a')].find(n => /example\.com/.test(n.href)).scrollIntoView({ block: 'center', behavior: 'instant' }); });
   await sleep(400);

@@ -1,7 +1,8 @@
-// 設定 › コンピューターの操作の「wait_until の問いに使うキー」（Pleiad Plus / OpenRouter / 使わない）と、
+// 設定 › 操作の権限の「wait_until の問いに使うキー」（Pleiad Plus / OpenRouter / 使わない）と、
 // 会話の行の「未確認」を実ブラウザーで確かめる（2026-11-13、docs/specs/desktop.md「wait_until の待ち方」）。
 // 偽の Plus（tests/lib/fake-plus.mjs）と fake のバックエンドだけと話す。データ置き場は一時ディレクトリ。
 // 実行: node tests/browser/computer-wait-until-plus.mjs   （WU_SHOTS=<ディレクトリ> で場面ごとの画像を撮る。明暗 × 1280/360）
+import '../lib/source-read-guard.cjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,14 +12,8 @@ import { startServer } from '../lib/server.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 
-function chromiumPath() {
-  if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
-  const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-  const dirs = fs.readdirSync(base).filter(n => n.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
-  return path.join(base, dirs[0], 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
-}
 const SHOTS = process.env.WU_SHOTS || '';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-wu-plus-'));
@@ -31,9 +26,9 @@ const PLUS_ACCOUNT = { uid: 'user-1', email: 'user@example.com', provider: 'goog
 
 try {
   server = await startServer({ dataDir, entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
-    env: { PLEIAD_BACKENDS: 'fake', PLEIAD_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: captureFile } });
+    env: { PLEIAD_BACKENDS: 'fake', PLEIAD_COMPUTER_DRIVER: 'fake', PLEIAD_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: captureFile } });
   const url = `http://127.0.0.1:${server.port}/?token=${server.token}`;
-  browser = await chromium.launch({ executablePath: chromiumPath() });
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 1000 }, colorScheme: 'light', locale: 'ja-JP' });
   const page = await ctx.newPage();
   const shot = async name => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `wu-${name}.png`) }); };
@@ -66,8 +61,16 @@ try {
     await page.waitForTimeout(300);
   }
   await page.waitForSelector('#settingsView', { state: 'visible' });
-  const openPage = async id => { await page.locator(`#${id}Tab`).click(); await page.waitForSelector(`#${id}Panel:not([hidden])`); };
-  const computerText = () => page.locator('#computerPanel').innerText();
+  const openPage = async id => {
+    if (id === 'plus') await page.locator('#settings-category-account').click();
+    else {
+      const category = page.locator('#settings-category-agents');
+      if (await category.getAttribute('aria-expanded') === 'false') await category.click();
+      await page.locator('#browserTab').click();
+    }
+    await page.waitForSelector(`#${id}Panel:not([hidden])`);
+  };
+  const computerText = () => page.locator('#browserPanel').innerText();
   plus.state.accounts['user-1'] = PLUS_ACCOUNT;
   await openPage('plus');
   await page.locator('#plusPanel button:has-text("ログイン")').first().click();
@@ -84,30 +87,31 @@ try {
   await ext.close();
   await page.waitForSelector('#plusPanel :text("user@example.com")', { timeout: 15_000 });
 
-  // ---- 設定 › コンピューターの操作: 3 行のラジオ
-  await openPage('computer');
-  await page.waitForSelector('#computerPanel [role=radiogroup]');
-  const group = page.locator('#computerPanel [role=radiogroup]').first();
+  // ---- 設定 › 操作の権限: 3 行のラジオ
+  await openPage('browser');
+  const operationAccess = (await page.locator('#browserTab').innerText()).trim();
+  await page.waitForSelector('#browserPanel [role=radiogroup]');
+  const group = page.locator('#browserPanel [role=radiogroup]').first();
   const names = async () => (await group.locator('[role=radio] .rm-nm').allInnerTexts());
   ok('3 行のラジオ: Pleiad Plus / OpenRouter / 使わない', JSON.stringify(await names()) === JSON.stringify(['Pleiad Plus', 'OpenRouter', '使わない']), JSON.stringify(await names()));
   ok('最初は「使わない」を選んでいる', (await group.locator('[role=radio][aria-checked=true] .rm-nm').innerText()) === '使わない');
   ok('送り先の説明に Pleiad Plus の経路を書く', (await computerText()).includes('Pleiad Plus を選んだときは、Pleiad Plus のサーバーを通ります'));
-  await shots('settings-none', '#computerPanel');
+  await shots('settings-none', '#browserPanel');
 
   // Pleiad Plus を選ぶ（クリック）
   await group.locator('[role=radio]:has-text("Pleiad Plus")').click();
-  await page.waitForFunction(() => document.querySelector('#computerPanel [role=radio][aria-checked=true] .rm-nm')?.textContent === 'Pleiad Plus');
+  await page.waitForFunction(() => document.querySelector('#browserPanel [role=radio][aria-checked=true] .rm-nm')?.textContent === 'Pleiad Plus');
   ok('Pleiad Plus を選べる（メールが 2 行目に出る）', (await computerText()).includes('user@example.com'));
-  await shots('settings-plus', '#computerPanel');
+  await shots('settings-plus', '#browserPanel');
 
   // キーボード: ↑↓ ではなく Tab で行へ → Space/Enter で選ぶ（行は tabindex=0 の radio）
   await group.locator('[role=radio]:has-text("使わない")').focus();
   await page.keyboard.press('Enter');
-  await page.waitForFunction(() => document.querySelector('#computerPanel [role=radio][aria-checked=true] .rm-nm')?.textContent === '使わない');
+  await page.waitForFunction(() => document.querySelector('#browserPanel [role=radio][aria-checked=true] .rm-nm')?.textContent === '使わない');
   ok('キーボード（Enter）で「使わない」を選べる', true);
   await group.locator('[role=radio]:has-text("Pleiad Plus")').focus();
   await page.keyboard.press('Space');
-  await page.waitForFunction(() => document.querySelector('#computerPanel [role=radio][aria-checked=true] .rm-nm')?.textContent === 'Pleiad Plus');
+  await page.waitForFunction(() => document.querySelector('#browserPanel [role=radio][aria-checked=true] .rm-nm')?.textContent === 'Pleiad Plus');
   ok('キーボード（Space）で Pleiad Plus を選べる', true);
 
   // 上限に達した
@@ -126,17 +130,18 @@ try {
     await page.waitForSelector('#plusPanel button:has-text("ログアウト")', { timeout: 15_000 });
     await e2.close();
   }
-  await page.waitForSelector('#plusPanel :text("上限に達しました")', { timeout: 15_000 });
-  await openPage('computer');
-  await page.waitForSelector('#computerPanel :text("上限に達しました")');
+  await page.locator('#settings-category-workspace').click();
+  await page.waitForSelector('#workspacePanel :text("上限に達しました")', { timeout: 15_000 });
+  await openPage('browser');
+  await page.waitForSelector('#browserPanel :text("上限に達しました")');
   ok('上限に達したときは 1 文と「アカウントを管理」', (await computerText()).includes('アカウントを管理'), await computerText());
   // モック 03: 1 文と「アカウントを管理」は灰色の枠（.nf-card）の中、Pleiad Plus の行のすぐ下（OpenRouter の行の上）
   const order = await page.evaluate(() => {
-    const g = document.querySelector('#computerPanel [role=radiogroup]');
+    const g = document.querySelector('#browserPanel [role=radiogroup]');
     return { card: !!g.closest('.nf-card') && g.closest('.nf-card').contains(g.querySelector('.rm-err')), kids: [...g.children].map(c => c.getAttribute('role') === 'radio' ? 'radio:' + c.querySelector('.rm-nm').textContent : c.className.split(' ')[0]) };
   });
   ok('1 文と「アカウントを管理」が枠の中・Pleiad Plus の行と OpenRouter の行の間', order.card && order.kids.join(',') === 'radio:Pleiad Plus,rm-err,rm-acts,radio:OpenRouter,radio:使わない', JSON.stringify(order));
-  await shots('settings-plus-limit', '#computerPanel');
+  await shots('settings-plus-limit', '#browserPanel');
 
   // ---- 会話の行の「未確認」（render.mjs を直に呼んで #thread に置く）
   await page.locator('#backToChat').click();
@@ -163,14 +168,17 @@ try {
   ok('未確認の行は 3 つ（使わない（no_key）には付けない）', (await page.locator('#thread .tc-unverified').count()) === 3, String(await page.locator('#thread .tc-unverified').count()));
   ok('右端に「未確認」', (await page.locator('#thread .tc-unv').first().innerText()) === '未確認');
   ok('理由と設定へのリンク', (await page.locator('#thread .tc-unv-line').first().innerText()).includes('今月の Pleiad Plus の上限に達しているため'));
-  await page.locator('#thread .tc-unv-open').first().scrollIntoViewIfNeeded();
+  const openSettings = page.locator('#thread .tc-unv-open').first();
+  const label = await openSettings.innerText();
+  ok('「未確認」のリンクに設定の列と同じページ名がある', operationAccess.length > 0 && label.includes(operationAccess), label);
+  await openSettings.scrollIntoViewIfNeeded();
   await shots('thread-unverified', '#thread');
-  // リンクで設定 › コンピューターの操作 が開く
+  // リンクで設定 › 操作の権限 が開く
   // 案内の窓の gate（fake のエージェントしか無い）が会話を inert にしているので、実際の押下は dispatchEvent で届ける
   await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
-  await page.locator('#thread .tc-unv-open').first().dispatchEvent('click');
-  await page.waitForSelector('#computerPanel:not([hidden])');
-  ok('「設定 › コンピューターの操作 を開く」で設定のそのページが開く', true);
+  await openSettings.dispatchEvent('click');
+  await group.waitFor();
+  ok('「未確認」のリンクで操作の権限のキー選択が開く', true);
 } catch (e) {
   console.log('  NG  例外', e?.stack ?? e);
   failures++;

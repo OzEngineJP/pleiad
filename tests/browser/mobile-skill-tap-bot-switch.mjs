@@ -1,3 +1,4 @@
+import '../lib/source-read-guard.cjs';
 // スマホ（幅 390・タッチ）の 2 つの不具合の実ブラウザーの確かめ:
 //   1. 入力欄で「/」を打って出る候補（スキル）をタップで選べる（チャット・DM の流れ・スレッドの返信欄）。
 //      箱の pointerdown で preventDefault すると、タッチでは mousedown が来ず、候補の mousedown の確定が動かなかった
@@ -66,8 +67,8 @@ try {
   const dm = `${base}#pleiad/channels/channel/${encodeURIComponent(bot.dmChannelId)}`;
   await page.goto(dm, { waitUntil: 'load' });
   await closeOnboarding();
-  await page.locator('#chFeedComposerInput').waitFor({ timeout: 15000 });
-  await tapSkill('DM の流れ', '#chFeedComposerInput', '#chFeedComposerSkills');
+  await page.locator('#chFeedPrompt').waitFor({ timeout: 15000 });
+  await tapSkill('DM の流れ', '#chFeedPrompt', '#chFeedSkillList');
   await page.goto(`${dm}/${encodeURIComponent(rootPost.id)}`, { waitUntil: 'load' });
   await closeOnboarding();
   await page.locator('#thPrompt').waitFor({ timeout: 15000 });

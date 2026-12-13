@@ -2,6 +2,7 @@
 // 本物の同期のエンジンを回して、状態ごとの中身・スイッチ・容量の上限（リセットの操作は出さない）を見る。
 // 偽の Plus は券の口の無い前の版の api のふり（noTickets）。鍵の受け渡しの承認（v2）の画面は tests/browser/plus-sync-admission.mjs が見る。
 // 実行: node tests/browser/plus-sync.mjs   （PLUS_SYNC_SHOTS=<ディレクトリ> で場面ごとの画像を撮る。明暗 × 1280/360）
+import '../lib/source-read-guard.cjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,14 +13,8 @@ import { startFakePlus } from '../lib/fake-plus.mjs';
 import { open as openWs } from '../lib/ws-client.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 
-function chromiumPath() {
-  if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
-  const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-  const dirs = fs.readdirSync(base).filter(n => n.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
-  return path.join(base, dirs[0], 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
-}
 /** 設定の列の項目を押す。たたまれた分類の中なら、先に分類を開く */
 async function openTab(page, tab) {
   const links = await page.locator(`#${tab}`).evaluate(el => el.closest('[id^="settings-category-"]')?.id ?? '');
@@ -77,7 +72,7 @@ try {
       HOME: dataDir, USERPROFILE: dataDir, CLAUDE_CONFIG_DIR: path.join(dataDir, 'claude'), CODEX_HOME: path.join(dataDir, 'codex') } });
   const url = `http://127.0.0.1:${server.port}/?token=${server.token}`;
   await signInToFakeAgent(server);
-  browser = await chromium.launch({ executablePath: chromiumPath() });
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
 
   const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `sync-${name}.png`) }); };
   const panelText = page => page.locator('#plusPanel').innerText().catch(() => '');
@@ -140,7 +135,9 @@ try {
   });
   const ext = await ctx.newPage();
   await ext.goto(loginUrl);
-  await page.waitForSelector('#plusPanel :text("無料")', { timeout: 15_000 });
+  await page.waitForSelector('#plusPanel button:has-text("ログアウト")', { timeout: 15_000 });
+  await page.locator('#settings-category-workspace').click();
+  await page.waitForSelector('#workspacePanel :text("無料")', { timeout: 15_000 });
   await ext.close();
   await openSync();
   ok('free: 「同期」のまとまりは出さず、Plus にログインすると使えると案内する',

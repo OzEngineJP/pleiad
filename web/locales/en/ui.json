@@ -3737,7 +3737,7 @@
       "unverified": {
         "mark": "Unverified",
         "count": "Unverified {{n}}",
-        "open": "Open Settings › Computer use",
+        "open": "Open Settings › {{page}}",
         "reason": {
           "credit": "Pleiad Plus reached this month's limit, so it waited on screen changes only (back on {{date}}).",
           "creditError": "Pleiad Plus reached this month's limit, so the question couldn't be checked (back on {{date}}).",
