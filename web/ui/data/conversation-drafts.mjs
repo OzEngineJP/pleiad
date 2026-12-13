@@ -8,8 +8,21 @@ const storageKey = 'pleiad-drafts-v1';
 const delay = 400;
 const unchanged = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+/** sessions.get で会話の有無を確かめる。見つからないときだけ false、確かめられなければ投げる */
+export function createDraftSessionExists(invoke) {
+  return async id => {
+    try {
+      await invoke('sessions.get', { sessionId: id, includeInternal: true });
+      return true;
+    } catch (error) {
+      if (error?.code === 'SESSION_NOT_FOUND') return false;
+      throw error;
+    }
+  };
+}
+
 /** Owns both the local recovery copy and the ordered writes for each conversation. */
-export function createConversationDrafts({ request, storage, randomId, changed, generation, notConnected }) {
+export function createConversationDrafts({ request, storage, randomId, changed, generation, notConnected, sessionExists }) {
   const drafts = new Map();
   try {
     for (const [id, draft] of JSON.parse(storage?.getItem(storageKey) ?? '[]')) drafts.set(id, draft);
@@ -103,7 +116,19 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
     flush() {
       const sessions = new Set([...drafts.keys(), ...writes.keys()]);
       sessions.delete('');
-      return Promise.all([...sessions].map(save));
+      return Promise.all([...sessions].map(async id => {
+        try { await save(id); }
+        catch (error) {
+          // 消えた会話の下書きはどこにも保存できない。更新・再起動の前だけ、有無を確かめて無ければ捨てる
+          let missing = false;
+          if (sessionExists) {
+            try { missing = !(await sessionExists(id)); }
+            catch { missing = false; }
+          }
+          if (!missing) throw error;
+          discard(id);
+        }
+      }));
     },
     restore(id, draft, atOpen) {
       const local = drafts.get(id);
@@ -157,6 +182,7 @@ export function mountMainConversationDrafts(ports) {
     randomId,
     generation: () => transport.generation,
     notConnected: () => t('app.notConnected'),
+    sessionExists: createDraftSessionExists((op, args) => transport.request('invoke', { op, args })),
     changed(id, status, draft) {
       if (status === 'saved') {
         const session = state.sessions.find(session => session.id === id);
