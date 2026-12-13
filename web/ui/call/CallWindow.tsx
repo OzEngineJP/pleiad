@@ -78,13 +78,13 @@ export function CallWindow({ view, dispatch, hostId, stream, frame = 'page', now
           onClick={() => toggle('people')}><Icon name="people" />{count}</Button>
       </div>}
       {fallback && <div className="cv-fbr">
-        <Button className="cv-pill cv-paper cv-fb" title={t('channels:call.v2.bot.choose')} onClick={() => send(dispatch, 'replySettings', null)}>
+        <Button className="cv-pill cv-paper cv-fb" title={t('apiKeys.call.choose')} onClick={() => send(dispatch, 'replySettings', null)}>
           <Icon name="alert" />
           <span className="cv-fb-text"><b>{t('channels:call.v2.bot.fallback')}</b>
             <span>{fallback.reason === 'key' ? t('channels:call.v2.bot.noKey')
               : t('channels:call.v2.bot.limit', { date: date || t('apiKeys.call.nextMonth') })}</span>
           </span>
-          {!narrow && <span>{t('channels:call.v2.bot.choose')}</span>}<Icon name="right" />
+          {!narrow && <span>{t('apiKeys.call.choose')}</span>}<Icon name="right" />
         </Button>
       </div>}
     </div>

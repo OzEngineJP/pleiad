@@ -583,7 +583,6 @@
         "fallback": "返事は bot のエージェントが担当",
         "noKey": "通話の返事に使うキーがありません",
         "limit": "Plus の今月の上限です（{{date}} に戻ります）",
-        "choose": "キーを選ぶ",
         "hearing": "聞き取っています",
         "speaking": "話しています",
         "interrupted": "ここで読み上げを止めました",

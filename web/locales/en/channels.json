@@ -590,7 +590,6 @@
         "fallback": "Replying with the bot’s agent",
         "noKey": "No key for call replies",
         "limit": "Pleiad Plus monthly limit reached (resets {{date}})",
-        "choose": "Choose a key",
         "hearing": "Hearing you",
         "speaking": "Speaking",
         "interrupted": "Playback stopped here",
