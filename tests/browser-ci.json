@@ -1,7 +1,7 @@
 {
-  "message-actions.cjs": 1,
-  "bot-page.cjs": {"seconds": 1, "env": {"PLEIAD_BACKENDS":"fake,codex,antigravity","PLEIAD_CODEX_BIN":"node tests/lib/fake-codex.mjs","PLEIAD_AGY_BIN":"node tests/lib/fake-agy.mjs"}},
-  "thread-subagents.cjs": 1,
+  "message-actions.cjs": 30,
+  "bot-page.cjs": {"seconds": 12, "env": {"PLEIAD_BACKENDS":"fake,codex,antigravity","PLEIAD_CODEX_BIN":"node tests/lib/fake-codex.mjs","PLEIAD_AGY_BIN":"node tests/lib/fake-agy.mjs"}},
+  "thread-subagents.cjs": 22,
   "bot-effort.mjs": 44,
   "bot-memory-todo.mjs": 12,
   "bot-model-pick.mjs": 3,
