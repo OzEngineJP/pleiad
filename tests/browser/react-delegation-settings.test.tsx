@@ -359,6 +359,39 @@ test('a candidate slider reads the model levels with the working folder, saves a
   expect(server.stored.efforts).toEqual(DEFAULTS.efforts);
 });
 
+test('a saved candidate keeps four usable effort levels when reopened', async () => {
+  const { loadEfforts } = await mount(createServer());
+  const slider = () => document.querySelector<HTMLElement>('.rt-picker .eslider');
+  fireEvent.click(chipAt(0));
+  await waitFor(() => expect(slider()?.children).toHaveLength(4));
+  fireEvent.keyDown(slider()!, { key: 'Escape' });
+  expect(slider()).toBeNull();
+
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  loadEfforts.mockImplementationOnce(async () => { await pending; return {}; });
+  fireEvent.click(chipAt(0));
+  const cached = slider();
+  expect(cached?.children).toHaveLength(4);
+  // jsdom には PointerEvent とレイアウトがないので、各段に幅を与えて中央を押す。
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  const barWidth = 20;
+  cached!.getBoundingClientRect = () => new DOMRect(0, 0, 4 * barWidth, 10);
+  const pick = async (index: number, value: string) => {
+    expect(slider()).toBe(cached);
+    expect(slider()!.children).toHaveLength(4);
+    fireEvent.pointerDown(slider()!.children[index], { clientX: (index + 0.5) * barWidth });
+    await waitFor(() => expect(slider()?.getAttribute('aria-valuetext')).toBe(value));
+  };
+  // 開き直したときのモデル一覧の反映まで進め、エフォートの応答はまだ返さない。
+  await act(async () => {});
+  expect(slider()?.getAttribute('aria-valuetext')).toBe('low');
+  await pick(2, 'high');
+  await act(async () => { release(); });
+  expect(slider()?.getAttribute('aria-valuetext')).toBe('high');
+  await pick(1, 'medium');
+});
+
 test('levels that arrive strongest-first (Grok) still draw bars that rise to the right: the rightmost bar is the strongest level', async () => {
   const server = createServer();
   const models = { ...MODELS, claude: { ...MODELS.claude, sonnet: { label: 'Sonnet', efforts: ['xhigh', 'high', 'medium', 'low'], defaultEffort: 'high' } } };

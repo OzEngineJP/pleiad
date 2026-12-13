@@ -1415,10 +1415,15 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   function row(s, level, { disclosure, branch = false } = {}) {
     if (isRemoteRow(s)) return remoteRow(s, level);
     const key = `session:${level}:${s.id ?? ''}`;
+    const pendingRow = last.pendingRows.get(s.id);
+    const markState = rowMarkState(s, last);
+    // 分をまたいでも、行に出す相対時刻が同じなら DOM を再利用する。
+    const whenText = pendingRow?.visible || markState.sendAt || markState.missed
+      ? null : s.id == null ? fmt.justNow() : relTime(s.lastModified);
     const signature = JSON.stringify([s, level, branch,
       disclosure && [disclosure.open, disclosure.here, disclosure.list.map(s => s.id), disclosure.summary?.innerHTML], isCurrentRow(s), last.runningIds.has(s.id), last.waitingIds.has(s.id), last.chromeWaitIds.has(s.id), last.answerWaitIds.has(s.id),
       last.bgWaiting.get(s.id), last.unreadIds.has(s.id), last.interrupted.get(s.id), last.schedules.get(s.id),
-      last.pendingRows.get(s.id), last.backendLabels, document.documentElement.lang, Math.floor(Date.now() / 60000),
+      pendingRow, last.backendLabels, document.documentElement.lang, whenText,
       s.bot ? [directory.bots.get(s.bot.botId), s.bot.channelId ? directory.channels.get(s.bot.channelId) : null] : null]);
     const cached = renderedRows.get(key);
     if (cached?.signature === signature && cached.node.isConnected) {
@@ -1428,7 +1433,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const open = s.id == null ? Boolean(last.draft?.title) : isCurrentRow(s);
     const r = rowShell("row side-chat-row" + (open ? " sel" : "") + (disclosure ? " fam-root" : branch ? " fam-branch" : ""), key);
     nextRows.set(key, { signature, node: r });
-    const pendingRow = last.pendingRows.get(s.id);
     const interactive = s.id != null && pendingRow?.kind !== 'new';
     if (pendingRow) r.classList.add('pending-row', `pending-${pendingRow.kind ?? 'move'}`);
     // 開いている会話は白い面（.sel）と aria-selected・aria-current。指している項目（キーボード）とは別に示す
@@ -1458,10 +1462,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (menu) title.push(rowMenuPart(t("session.rowMore", { title: titleOf(s) || t("session.untitled") }), menu));
     const meta = [];
     // 行の印は共通の判定（web/sidebar-marks.mjs）。中断・送信予定の理由の字はこの行の今の見た目のまま残す
-    const markState = rowMarkState(s, last);
     const stopped = markState.stopped;
     const moving = Boolean(markState.running || markState.behind);
-    const sendAt = markState.sendAt;
     const missed = markState.missed;
     const activityMark = activityMarkNode(markState);
     if (activityMark) meta.push(activityMark);
@@ -1479,8 +1481,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (s.delegation?.remote) meta.push(el("span", "row-remote", t("session.remoteOrigin.badge", { device: s.delegation.remote.deviceName || "" })));
     if (markState.waiting) meta.push(markNode(markState, { waiting: 'text', waitingLabel: waitingLabel(s.id) }));
     if (pendingRow?.visible) meta.push(pendingLabel(pendingRow.text, pendingRow.queued));
-    const when = !pendingRow?.visible && !sendAt && !missed
-      ? el("span", "row-when", s.id == null ? fmt.justNow() : relTime(s.lastModified)) : null;
+    const when = whenText == null ? null : el("span", "row-when", whenText);
     if (when && !disclosure) meta.push(when);
     if (last.backendLabels && s.backend) meta.push(backendLogo(s.backend, agentTitle(s.backend)));
     const cwd = el("span", "row-cwd");

@@ -325,11 +325,12 @@ function CandidatePickerPopover({
     if ((!loadingDone && loading) || (!model && !allowDefault) || duplicate(id)) return;
     const serial = ++requestRef.current;
     const selecting = adding || id !== currentRef.current;
-    setEffortPending(true);
-    setEffortFailed(false);
-    setEffortOptions(undefined);
     const cat = catOverride ?? catalogRef.current;
     const known = capabilityOf(id, cat);
+    // 保存済みの候補を開き直したとき、一覧に段があれば再取得中もスライダーを残す。
+    setEffortPending(selecting || !known?.levels.length);
+    setEffortFailed(false);
+    setEffortOptions(undefined);
     const fixed = known?.fixed ?? null;
     const options = fixed ? null
       : await loadEfforts(endpoint ? { backend, model, endpoint, cwd: workingDirectory() || undefined }
