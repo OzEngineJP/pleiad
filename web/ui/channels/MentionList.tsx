@@ -53,7 +53,8 @@ function useFrame(anchor: HTMLElement | null, open: boolean, paints: number) {
       return prev.left === next.left && prev.bottom === next.bottom && prev.width === next.width && prev.minWidth === next.minWidth && prev.maxWidth === next.maxWidth ? prev : next;
     });
     update();
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null;
+    // スマホで入力欄が広がる間は左端と上端が毎コマ動く。描画前の通知で候補も同じコマに合わせる。
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => flushSync(update)) : null;
     observer?.observe(anchor);
     window.addEventListener('resize', update);
     document.addEventListener('scroll', update, true);
