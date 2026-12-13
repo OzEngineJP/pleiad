@@ -13,6 +13,7 @@
   "branches.cjs": 35,
   "browser-handoff-ai-tab.cjs": 13,
   "browser-pages.cjs": {"seconds": 3, "suite": "browser-pages", "env": {"BROWSER_PAGES_TEST": "1"}},
+  "browser-files-load.cjs": {"seconds": 51, "seed": "tests/browser/browser-files-load-seed.mjs"},
   "browser-unify-nochrome.cjs": 16,
   "browser-unify-tabs.cjs": {"seconds": 28, "suite": "browser-unify-tabs", "env": {"B1_BROWSER_TEST": "1"}},
   "browser-video-w3.cjs": {"seconds": 9.288, "root": true},

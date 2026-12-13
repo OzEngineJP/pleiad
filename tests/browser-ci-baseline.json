@@ -1,6 +1,5 @@
 [
   "abort-confirm.mjs",
-  "browser-files-load.cjs",
   "missing-agent.mjs",
   "session-context-loading.mjs",
   "sidebar-scroll-offset.mjs",
