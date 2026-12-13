@@ -81,7 +81,9 @@ function createRemoteHosts(deps) {
   const { app, ipcMain, safeStorage, trust, workerRequest = null, desktopLog = null,
     maxHttpBytes = 36 * 1024 * 1024, httpTimeoutMs = 60_000,
     hasHostHold = () => false, onStatusChange = () => {}, onRenameHost = () => {},
-    onBeforeRemoveHost = () => {}, onDisablePlus = () => {} } = deps;
+    onBeforeRemoveHost = () => {}, onDisablePlus = () => {},
+    // クラウドの起動待ちの時計（試験で差し替える）
+    now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout } = deps;
   const platform = deps.platform ?? process.platform;
   const remoteDir = deps.dir || path.join(app.getPath('userData'), app.isPackaged ? 'remote-hosts' : 'remote-hosts-dev');
 
@@ -282,45 +284,59 @@ function createRemoteHosts(deps) {
     return cloudDesktopPromise;
   }
 
-  async function inspectCloud({ tenantId, sharedHost, uid, fresh = false, wake = false } = {}) {
+  /**
+   * 起動待ちの 1 回の worker の呼び出しを、開き始めに決めた期限（deadline）までで切る。期限が過ぎていれば呼ばない
+   * （期限のあとに起こしを送り直さない）。切れたら cloud-timeout で reject する
+   */
+  function untilDeadline(deadline, call) {
+    return new Promise((resolve, reject) => {
+      const left = deadline - now();
+      const expired = () => reject(Object.assign(new Error('cloud open deadline'), { code: 'cloud-timeout' }));
+      if (left <= 0) return expired();
+      const timer = setTimer(expired, left);
+      Promise.resolve().then(call).then(resolve, reject).finally(() => clearTimer(timer));
+    });
+  }
+
+  async function inspectCloud({ tenantId, sharedHost, uid, fresh = false, wake = false } = {}, deadline) {
     if (!workerRequest) return { visible: false };
     try {
-      const r = await workerRequest('plus-cloud', { tenantId, sharedHost, uid, op: wake ? 'wake' : 'inspect', fresh });
+      const r = await untilDeadline(deadline, () => workerRequest('plus-cloud', { tenantId, sharedHost, uid, op: wake ? 'wake' : 'inspect', fresh }));
       return r?.cloud ?? { visible: false };
     } catch { return { visible: true, state: 'unknown', reason: 'unavailable' }; }
   }
 
-  const pauseCloud = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const CLOUD_OPEN_LIMIT_MS = 90_000;
+  const pauseCloud = ms => new Promise(resolve => setTimer(resolve, ms));
+  // Plus が起動を待つ上限（受付から 180 秒）に合わせる。開き始めに 1 度だけ期限を決め、途中の呼び出しもこの残りで切る
+  const CLOUD_OPEN_LIMIT_MS = 180_000;
 
   /** クラウドのホストを、人が開こうとしたときだけ起こして許可を済ませる。inspect だけでは起こさない */
-  async function prepareCloudHost(hostId, { row, wake = false } = {}) {
+  async function prepareCloudHost(hostId, { row, wake = false, deadline } = {}) {
     const settings = readRemoteSettings(remoteDir);
     const scope = { tenantId: row?.tenantId, uid: row?.uid, sharedHost: row?.mine === false ? hostId : null };
-    const deadline = Date.now() + CLOUD_OPEN_LIMIT_MS;
     let wakes = 0;
     // 覚えていた cloudHostId が古い（クラウドが作り直された）ときに、別のクラウドを起こしてしまわない。
     // 一覧にクラウドの行があるのに、この hostId がその中に無ければ、起こさずに止める（一覧が読めない・空なら今までどおり進む）
     if (wake && !row?.tenantId && workerRequest) {
       let rows = null;
-      try { rows = (await workerRequest('plus-hosts', { fresh: true }))?.hosts; } catch {}
+      try { rows = (await untilDeadline(deadline, () => workerRequest('plus-hosts', { fresh: true })))?.hosts; } catch {}
       const clouds = (Array.isArray(rows) ? rows : []).filter(h => h?.kind === 'cloud');
       if (clouds.length && !clouds.some(h => h.hostId === hostId)) {
         rememberCloudHostId(rows);
         throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
       }
     }
-    let cloud = await inspectCloud({ ...scope, fresh: true });
+    let cloud = await inspectCloud({ ...scope, fresh: true }, deadline);
     while (cloud?.visible) {
       const { nextCloudAction } = await cloudDesktop();
-      const action = nextCloudAction(cloud, { wakes });
+      const action = nextCloudAction(cloud, { wakes, now: now() });
       if (action.action === 'open') {
         if (action.hostId !== hostId) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
         if (scope.tenantId) return workspaceConnection(row, action.relayUrl, action.hostPublicKey);
         const d = await device();
         const existing = await d.store.credentials(hostId, 'plus').catch(() => null);
         if (!existing) {
-          const tokRes = await workerRequest('plus-token', { force: false });
+          const tokRes = await untilDeadline(deadline, () => workerRequest('plus-token', { force: false }));
           if (!tokRes?.ok) throw Object.assign(new Error(tokRes?.error || 'not signed in'), { code: 'not-signed-in' });
           await d.admit({
             hostId, hostPublicKey: action.hostPublicKey, relayUrl: action.relayUrl,
@@ -332,14 +348,16 @@ function createRemoteHosts(deps) {
         pushHosts();
         return;
       }
-      if (action.action === 'wait' && Date.now() + action.waitMs <= deadline) {
+      if (action.action === 'wait' && now() + action.waitMs <= deadline) {
         await pauseCloud(action.waitMs);
-        cloud = await inspectCloud({ ...scope, fresh: true });
+        cloud = await inspectCloud({ ...scope, fresh: true }, deadline);
         continue;
       }
-      if (wake && (action.action === 'wake' || (wakes === 0 && cloud.state === 'stopped' && scope.tenantId))) {
+      // Plus が retryAt を返している間は、起こしを送り直さない（理由つきで止まったワークスペースのホストも同じ）
+      const retryPending = Date.parse(cloud.retryAt ?? '') > now();
+      if (wake && !retryPending && (action.action === 'wake' || (wakes === 0 && cloud.state === 'stopped' && scope.tenantId))) {
         wakes += 1;
-        cloud = await inspectCloud({ ...scope, fresh: true, wake: true });
+        cloud = await inspectCloud({ ...scope, fresh: true, wake: true }, deadline);
         continue;
       }
       if (['stopped', 'starting', 'stopping'].includes(cloud.state) && !wake) {
@@ -388,13 +406,15 @@ function createRemoteHosts(deps) {
   }
 
   async function ensureCloudHostOnce(hostId, { wake = false } = {}) {
+    // 期限は開き始めに 1 度だけ決める。名簿を読む時間も、起こす・待つ時間も、この中に数える
+    const deadline = now() + CLOUD_OPEN_LIMIT_MS;
     let catalog;
     if (workerRequest && readRemoteSettings(remoteDir).plus.use) {
-      try { catalog = await workerRequest('plus-hosts', { catalog: true, fresh: wake }); } catch {}
+      try { catalog = await untilDeadline(deadline, () => workerRequest('plus-hosts', { catalog: true, fresh: wake })); } catch {}
     }
     const row = catalog?.hosts?.find(h => h.hostId === hostId);
     rememberCloudHostId(catalog?.hosts);
-    if (row?.kind === 'cloud') return (await prepareCloudHost(hostId, { row, wake })) ?? true;
+    if (row?.kind === 'cloud') return (await prepareCloudHost(hostId, { row, wake, deadline })) ?? true;
     if (catalog?.tenantId) {
       if (isCloudHost(hostId)) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
       if (row?.publicKey && catalog.relayUrl && !(await (await device()).store.hosts()).some(h => h.hostId === hostId)) {
@@ -404,12 +424,12 @@ function createRemoteHosts(deps) {
     }
     if (knownClouds.get(hostId)?.tenantId) throw Object.assign(new Error('workspace unavailable'), { code: 'cloud-unavailable' });
     if (isCloudHost(hostId)) {
-      await prepareCloudHost(hostId, { wake });
+      await prepareCloudHost(hostId, { wake, deadline });
       return true;
     }
-    const cloud = await inspectCloud({ fresh: false });
+    const cloud = await inspectCloud({ fresh: false }, deadline);
     if (cloud?.visible && cloud.state === 'running' && cloud.relayHostId === hostId) {
-      await prepareCloudHost(hostId, { wake });
+      await prepareCloudHost(hostId, { wake, deadline });
       return true;
     }
     return false;

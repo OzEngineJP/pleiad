@@ -637,6 +637,169 @@ export default async function (t) {
           JSON.stringify(stale));
       } finally { h.cleanup(); }
     }
+    // 1a-4. 起動待ちの期限は 180 秒（Plus の受付からの期限）。開き始めに 1 度だけ決め、途中の呼び出しもその残りで切る（模擬の時計）
+    {
+      const BASE = Date.parse('2026-12-02T00:00:00.000Z');
+      const S = 1000;
+      const settle = async () => { for (let i = 0; i < 8; i += 1) await new Promise(resolve => setImmediate(resolve)); };
+      const runningCloud = { visible: true, state: 'running', relayHostId: hostId1, relayHostKey: 'K'.repeat(43), relayUrl: 'https://relay.example.net' };
+      function rig({ workerRequest, tenantRow = null }) {
+        const clock = { t: 0, timers: [] };
+        const deps = {
+          now: () => BASE + clock.t,
+          setTimer: (fn, ms) => { const entry = { fn, at: clock.t + ms, cleared: false, fired: false }; clock.timers.push(entry); return entry; },
+          clearTimer: entry => { if (entry) entry.cleared = true; },
+        };
+        const h = setupHarness({ cloudHostId: hostId1, extraDeps: deps, workerRequest: (kind, args) => workerRequest(kind, args, clock) });
+        async function advanceTo(ms) {
+          for (;;) {
+            const due = clock.timers.filter(e => !e.cleared && !e.fired && e.at <= ms).sort((a, b) => a.at - b.at)[0];
+            if (!due) break;
+            due.fired = true; clock.t = due.at; due.fn(); await settle();
+          }
+          clock.t = ms; await settle();
+        }
+        const open = () => {
+          const o = { done: false, result: null };
+          o.promise = h.invokeIpc('pleiad:host-connection-open', h.localWin, hostId1, { wake: true }).then(r => { o.done = true; o.result = r; });
+          return o;
+        };
+        return { h, clock, advanceTo, open };
+      }
+      // 受け付けたあと、ずっと starting（古い Plus と同じ、追加の項目の無い返事）。runningAt に達したら running
+      const startingForever = (calls, runningAt = Infinity) => async (kind, args, clock) => {
+        if (kind === 'plus-hosts') return { ok: true, hosts: [{ hostId: hostId1, kind: 'cloud', online: false }] };
+        if (kind === 'plus-token') return { ok: true, idToken: 'id-token', uid: 'u-1' };
+        if (kind !== 'plus-cloud') return null;
+        calls.push({ op: args.op, t: clock.t });
+        if (clock.t >= runningAt) return { cloud: runningCloud };
+        const woke = calls.some(c => c.op === 'wake');
+        return { cloud: woke ? { visible: true, state: 'starting', reason: null } : { visible: true, state: 'stopped', reason: null } };
+      };
+
+      // 90 秒（前の期限）・97 秒を過ぎても待ち、180 秒で止める
+      {
+        const calls = [];
+        const r = rig({ workerRequest: startingForever(calls) });
+        try {
+          const o = r.open(); await settle();
+          await r.advanceTo(92 * S);
+          const at92 = o.done;
+          await r.advanceTo(97 * S);
+          const at97 = o.done;
+          await r.advanceTo(180 * S - 100);
+          const before180 = o.done;
+          await r.advanceTo(180 * S); await settle();
+          t.ok('a cloud that stays starting is still awaited at 92 and 97 seconds and just before 180 seconds',
+            !at92 && !at97 && !before180, JSON.stringify({ at92, at97, before180 }));
+          t.ok('the wait ends at 180 seconds as cloud-unavailable (one wake, polling every 1.5 seconds without retryAt)',
+            o.done && o.result?.ok === false && o.result?.code === 'cloud-unavailable' && calls.filter(c => c.op === 'wake').length === 1
+            && calls.length > 100, JSON.stringify({ result: o.result, calls: calls.length }));
+          const after = calls.length;
+          await r.advanceTo(400 * S);
+          t.ok('nothing is polled or sent after the deadline', calls.length === after);
+        } finally { r.h.cleanup(); }
+      }
+      // 145 秒で running になれば開ける
+      {
+        const calls = [];
+        const r = rig({ workerRequest: startingForever(calls, 145 * S) });
+        try {
+          const o = r.open(); await settle();
+          await r.advanceTo(150 * S);
+          t.ok('a cloud that becomes running at 145 seconds is opened', o.done && o.result?.ok === true && r.h.admitted.some(input => input.hostId === hostId1), JSON.stringify(o.result));
+        } finally { r.h.cleanup(); }
+      }
+      // 呼び出しが戻ってこなくても、期限で切る（残りの時間で切るので、180 秒を越えて待たない）
+      {
+        const calls = [];
+        const hang = async (kind, args, clock) => (kind === 'plus-cloud' && clock.t >= 100 * S && args.op === 'inspect' ? new Promise(() => {}) : startingForever(calls)(kind, args, clock));
+        const r = rig({ workerRequest: hang });
+        try {
+          const o = r.open(); await settle();
+          await r.advanceTo(180 * S - 100);
+          const before = o.done;
+          await r.advanceTo(180 * S); await settle();
+          t.ok('a status call that never returns is cut off at 180 seconds from the start of the open',
+            !before && o.done && o.result?.ok === false && o.result?.code === 'cloud-unavailable', JSON.stringify({ before, result: o.result }));
+        } finally { r.h.cleanup(); }
+      }
+      // 名簿の読み込みが長引いても、その時間も同じ 180 秒に数える
+      {
+        const calls = [];
+        const slowList = async (kind, args, clock) => (kind === 'plus-hosts' && args?.catalog ? new Promise(() => {}) : startingForever(calls)(kind, args, clock));
+        const r = rig({ workerRequest: slowList });
+        try {
+          const o = r.open(); await settle();
+          await r.advanceTo(180 * S - 100);
+          const before = o.done;
+          await r.advanceTo(180 * S); await settle();
+          t.ok('a host list that never returns does not extend the 180 seconds, and no wake is sent after it',
+            !before && o.done && !calls.some(c => c.op === 'wake'), JSON.stringify({ before, done: o.done, calls }));
+        } finally { r.h.cleanup(); }
+      }
+      // 複数のタブ（同じホストへ重なった開き）: あとの開きは最初の開きの期限を共有する。起こすのは 1 回
+      {
+        const calls = [];
+        const r = rig({ workerRequest: startingForever(calls) });
+        try {
+          const first = r.open(); await settle();
+          await r.advanceTo(100 * S);
+          const second = r.open(); await settle();
+          await r.advanceTo(180 * S - 100);
+          const before = first.done || second.done;
+          await r.advanceTo(180 * S); await settle();
+          t.ok('a second tab that joins at 100 seconds ends together with the first, at 180 seconds, with a single wake',
+            !before && first.done && second.done && first.result?.ok === false && second.result?.ok === false
+            && calls.filter(c => c.op === 'wake').length === 1, JSON.stringify({ before, first: first.result, second: second.result }));
+          // 終わったあとの新しい開きは、新しい期限を持つ
+          const third = r.open(); await settle();
+          await r.advanceTo(190 * S);
+          t.ok('an open after the flight ended gets its own deadline (still waiting 10 seconds in)', !third.done);
+          await r.advanceTo(400 * S); await settle();
+        } finally { r.h.cleanup(); }
+      }
+      // retryAt: その時刻まで起こしを送り直さない
+      {
+        const calls = [];
+        const retryAt = new Date(BASE + 20 * S).toISOString();
+        const w = async (kind, args, clock) => {
+          if (kind === 'plus-hosts') return { ok: true, hosts: [{ hostId: hostId1, kind: 'cloud', online: false }] };
+          if (kind === 'plus-token') return { ok: true, idToken: 'id-token', uid: 'u-1' };
+          if (kind !== 'plus-cloud') return null;
+          calls.push({ op: args.op, t: clock.t });
+          if (args.op === 'wake') return { cloud: runningCloud };
+          return { cloud: { visible: true, state: 'stopped', reason: null, retryAt } };
+        };
+        const r = rig({ workerRequest: w });
+        try {
+          const o = r.open(); await settle();
+          await r.advanceTo(30 * S);
+          const wakes = calls.filter(c => c.op === 'wake');
+          t.ok('a stopped cloud with a retryAt 20 seconds ahead is not woken before retryAt, then woken once',
+            o.done && o.result?.ok === true && wakes.length === 1 && wakes[0].t >= 20 * S, JSON.stringify({ result: o.result, calls }));
+        } finally { r.h.cleanup(); }
+      }
+      // 組織のホストが理由つきで止まり、retryAt が先: 起こしを送り直さず、その理由で止める
+      {
+        const calls = [];
+        const tenantId = 'workspace-a';
+        const retryAt = new Date(BASE + 15 * S).toISOString();
+        const w = async (kind, args) => {
+          if (kind === 'plus-hosts') return { ok: true, tenantId, hosts: [{ hostId: hostId1, tenantId, kind: 'cloud' }] };
+          if (kind !== 'plus-cloud') return null;
+          calls.push(args.op);
+          return { cloud: { visible: true, state: 'stopped', reason: 'capacity', retryAt } };
+        };
+        const r = rig({ workerRequest: w });
+        try {
+          const o = r.open(); await settle();
+          t.ok('a workspace host stopped with a reason and a future retryAt is not woken again before retryAt',
+            o.done && o.result?.ok === false && o.result?.reason === 'capacity' && !calls.includes('wake'), JSON.stringify({ result: o.result, calls }));
+        } finally { r.h.cleanup(); }
+      }
+    }
+
     // 1b. 一覧の push は、開いている窓のホストを windowOpen 付きで送る（後でよいもの 3）
     {
       const sent = [];
