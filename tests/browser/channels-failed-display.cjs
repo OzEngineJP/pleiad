@@ -1,7 +1,7 @@
 // playwright-cli -s=channels-failed-display run-code --filename=tests/browser/channels-failed-display.cjs
 // Start an isolated fake server on port 7433 with PLEIAD_TOKEN=channels-test.
-async page => {
-  await page.goto('http://127.0.0.1:7433/?token=channels-test');
+async (page, { url = 'http://127.0.0.1:7433/?token=channels-test' } = {}) => {
+  await page.goto(url);
   await page.getByRole('button', { name: 'あとで', exact: true }).click({ timeout: 3000 }).catch(() => {});
   await page.locator('#faceChannels').click();
   const shown = await page.evaluate(async () => {

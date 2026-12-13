@@ -5,8 +5,7 @@
 //   - 接続する間は、覚えていた前の題と骨組みを出す（殻だけ）
 //   - 会話の一覧はスレッドの索引を待たずに出す。起動で自動に選んでも、利用者が開いた脇のパネルを閉じない
 //   - 開閉のタップでは印だけ。背後の inert は開き始めた後。行を押して選べば閉じる
-async (page) => {
-  const url = 'http://127.0.0.1:7496/?token=mobile-boot-test';
+async (page, { url = 'http://127.0.0.1:7496/?token=mobile-boot-test' } = {}) => {
   const checks = [];
   const check = (value, label) => { if (!value) throw Error(label); checks.push(label); };
   await page.setViewportSize({ width: 390, height: 844 });
@@ -73,15 +72,15 @@ async (page) => {
   }, s);
   const chatRoute = (id) => '#pleiad/chats' + (id ? '/' + encodeURIComponent(id) : '');
   const waitForChat = id => page.waitForFunction(hash => location.hash === hash, chatRoute(id));
-  const command = (name, args) => page.evaluate(({ name, args }) => new Promise((resolve, reject) => {
-    const ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws?token=mobile-boot-test`);
+  const command = (name, args) => page.evaluate(({ name, args, token }) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws?token=${encodeURIComponent(token)}`);
     ws.onmessage = (event) => {
       const message = JSON.parse(event.data);
       if (message.kind === 'ready') ws.send(JSON.stringify({ kind: 'command', id: '1', command: name, args }));
       else if (message.kind === 'response' && message.id === '1') { ws.close(); message.ok ? resolve(message.result) : reject(Error(message.error)); }
     };
     ws.onerror = reject;
-  }), { name, args });
+  }), { name, args, token: new URL(url).searchParams.get('token') });
   // 同じオリジンの storage を整えてから読み直す（初めの読み込みで入れた印は arrange が消す）
   const boot = async (settings) => {
     await page.goto(url);

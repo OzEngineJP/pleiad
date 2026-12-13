@@ -2,8 +2,8 @@
 // Start an isolated fake server on port 7433 with PLEIAD_TOKEN=channels-test.
 // bot の画面のエージェント・モデルの表示（承認済み 2026-12-01）: 返答の頭のロゴ・モデルは Post.turn から、
 // 使用量の上限の切り替えの行（Post.notice）は設定の跡と同じ形（ロゴつきの太字・時刻は右端）。ロジックは tests/unit/channels-agent-run.mjs
-async page => {
-  await page.goto('http://127.0.0.1:7433/?token=channels-test');
+async (page, { url = 'http://127.0.0.1:7433/?token=channels-test' } = {}) => {
+  await page.goto(url);
   await page.getByRole('button', { name: 'あとで', exact: true }).click({ timeout: 3000 }).catch(() => {});
   await page.locator('#faceChannels').click();
   const shown = await page.evaluate(async () => {
