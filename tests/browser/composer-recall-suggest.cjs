@@ -33,6 +33,7 @@ async page => {
     const row = document.querySelector('.recall-row'), prompt = document.querySelector('#prompt'), ghost = document.querySelector('.composer-ghost');
     return {
       value: prompt.value, row: row.classList.contains('on') ? row.innerText.replace(/\s+/g, ' ').trim() : null, loading: row.classList.contains('loading'),
+      loadingLabel: row.getAttribute('aria-label'), skeleton: vis('.recall-pos.rm-skel'),
       conv: vis('.recall-conv') && row.classList.contains('on') ? document.querySelector('.recall-conv').innerText : null,
       bump: document.querySelector('.recall-pos').classList.contains('bump'), esc: vis('.recall-esc'),
       ghost: ghost.hidden ? null : document.querySelector('.cg-text').textContent, ghostDy: ghost.hidden ? null : Math.round(ghost.getBoundingClientRect().top - prompt.getBoundingClientRect().top),
@@ -55,6 +56,18 @@ async page => {
     await p.waitForTimeout(700);
   };
 
+  // 共通の試験サーバーは候補を既定で無効にする。
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const socket = new WebSocket(location.origin.replace('http', 'ws') + '/ws' + location.search);
+    socket.onopen = () => socket.send(JSON.stringify({ kind: 'command', id: 'suggest', command: 'setPref', args: { key: 'composer.suggestions', value: true } }));
+    socket.onerror = () => reject(new Error('候補の設定に接続できません'));
+    socket.onmessage = event => {
+      const reply = JSON.parse(event.data);
+      if (reply.kind !== 'response' || reply.id !== 'suggest') return;
+      socket.close();
+      if (reply.ok) resolve(); else reject(new Error(reply.error));
+    };
+  }));
   await page.reload();
   await page.locator('.row[data-session]').first().waitFor().catch(() => {});
   await closeDialog(page);
@@ -120,7 +133,7 @@ async page => {
   await page.keyboard.press('ArrowUp');
   await page.waitForTimeout(400);
   s = await ui(page);
-  check('読み込み中は「読み込み中…」（Esc の印なし）', s.loading && s.row === '読み込み中…' && !s.esc, JSON.stringify(s));
+  check('読み込み中は骨組みと読み上げ用の「読み込み中…」（Esc の印なし）', s.loading && s.row === '' && s.skeleton && s.loadingLabel === '読み込み中…' && !s.esc, JSON.stringify(s));
   await page.screenshot({ path: `${shots}/3-loading.png` });
   await page.keyboard.type('打った字');
   await page.waitForTimeout(1800);
@@ -215,16 +228,16 @@ async page => {
   await touch.waitForTimeout(600);
   s = await ui(touch);
   check('タッチ: 欄が空で候補も無いときは履歴のボタン（面なし）', s.open && !s.take && s.openBg === 'rgba(0, 0, 0, 0)', JSON.stringify(s));
-  await touch.locator('.recall-open').tap();
+  await touch.locator('#composer .recall-open').tap();
   await touch.waitForTimeout(600);
   s = await ui(touch);
   check('タッチ: 押すと呼び出し、行に「前へ」「次へ」「下書きに戻す」（Esc の印なし）', s.value.length > 0 && JSON.stringify(s.rowBtns.map((b) => b.replace('(off)', ''))) === '["前へ","次へ","下書きに戻す"]' && !s.esc && !s.open, JSON.stringify(s));
   await touch.screenshot({ path: `${shots}/5-touch-recall.png` });
   const first = s.value;
-  await touch.locator('.recall-btn[aria-label="前へ"]').tap();
+  await touch.locator('#composer .recall-btn[aria-label="前へ"]').tap();
   await touch.waitForTimeout(400);
   check('タッチ: 「前へ」で古い方へ', (await ui(touch)).value !== first);
-  await touch.locator('.recall-btn[aria-label="下書きに戻す"]').tap();
+  await touch.locator('#composer .recall-btn[aria-label="下書きに戻す"]').tap();
   await touch.waitForTimeout(600);
   s = await ui(touch);
   check('タッチ: 「下書きに戻す」で空の欄に戻り、履歴のボタンがまた出る', s.value === '' && !s.row && s.open, JSON.stringify(s));
