@@ -655,7 +655,9 @@ export function createMainControls(ports) {
       let timer;
       const timeout = new Promise(resolve => { timer = setTimeout(resolve, limit); });
       try {
-        await Promise.race([workspaceReadyWithin(limit).then(gate.settled), timeout]);
+        await workspaceReadyWithin(limit);
+        if (deferDraft()) return true;
+        await Promise.race([gate.settled(), timeout]);
         return deferDraft();
       } finally {
         clearTimeout(timer);
