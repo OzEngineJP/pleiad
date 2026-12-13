@@ -5,8 +5,7 @@
 // Open an isolated PLEIAD_BACKENDS=fake server first (port 7461, token grand-test, fresh data dir). Never run against live data.
 //   PLEIAD_BACKENDS=fake PLEIAD_FAKE_USAGE=1 PLEIAD_WORKTREES=off PLEIAD_LOCALE=ja PLEIAD_TOKEN=grand-test PLEIAD_PORT=7461 AGENT_HOST_DATA=<一時の置き場> node core/server.mjs
 // 子の台本は fake の "bg <本数> <秒>"（Claude の Agent ツールと同じ形で、本数ぶんのサブエージェントを裏で走らせる。core/backends/fake.mjs）。
-async page => {
-  const URL = 'http://127.0.0.1:7461/?token=grand-test';
+async (page, { url: URL = 'http://127.0.0.1:7461/?token=grand-test' } = {}) => {
   const SHOT = ''; // 撮るなら絶対パス（例 D:/dev/…/temporary/screenshots/work-grandchildren.png）
   const results = [];
   const check = (ok, label, detail) => { if (!ok) throw Error(label + (detail === undefined ? '' : ' ' + JSON.stringify(detail))); results.push(label); };

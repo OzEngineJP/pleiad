@@ -177,7 +177,7 @@ export default async function (t) {
 
   // ---- 途中の文字（読み直し）: 話している間に partial を出し、確定の行（同じ source・utt）が来たら置き換える
   {
-    t.ok('NOTES_CUT: 会議の区切りは無音 900ms。読み直しの間は通話と同じく 400ms から', NOTES_CUT.endSilenceMs === 900 && NOTES_CUT.stepMs === 400);
+    t.ok('NOTES_CUT: 会議の区切りは無音 900ms。読み直しの間は通話と同じく 320ms から', NOTES_CUT.endSilenceMs === 900 && NOTES_CUT.stepMs === 320);
     const calls = [];
     const a = make({ clients: { stt: fakeStt(calls) } });
     await a.say({ t: 'hello', transcribe: true });

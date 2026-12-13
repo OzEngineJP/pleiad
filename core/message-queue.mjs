@@ -2,6 +2,13 @@
 // is never retried automatically: the original may already have been consumed.
 import { t } from './i18n.mjs';
 import { actorFromArgs, sameActor } from './remote/shared-host.mjs';
+const queueHead = items => items.find(m => !['sent', 'cancelled'].includes(m.status));
+
+// 通知は自動で進む送信を待つ。先頭が失敗・保留・結果不明なら、後続も順番待ちで進まない。
+export function blocksNotice(items) {
+  return ['queued', 'sending'].includes(queueHead(items)?.status);
+}
+
 // shared(id, item): メンバーの項目（actor 付き）を始めてよいか＝そのワークスペースが今も共有中と確かめられるか。
 // prepare（worktree の切り出しなど）より前に聞き、確かめられなければ prepare へ進まず hostRemoved の保留にする。Plus は持ち込まない（server が渡す）
 export function createMessageQueue({ store, active, start, changed, delivered, applyReserved = null, prepare = null, discard = null, shared = null }) {
@@ -46,7 +53,7 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
   async function drain(id) {
     for (;;) {
       const items = await list(id);
-      const item = items.find(m => !['sent', 'cancelled'].includes(m.status));
+      const item = queueHead(items);
       if (!item || item.status !== 'queued') {
         // 先頭が保留・失敗・結果不明なら、後ろの送信待ちは順序を守ってそれを待つ
         return setWait(id, items.some(m => m.status === 'queued') ? { reason: 'order' } : null);

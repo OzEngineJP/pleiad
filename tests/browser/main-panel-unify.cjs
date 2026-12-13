@@ -1,8 +1,8 @@
 // playwright-cli -s=main-panel-unify run-code --filename=tests/browser/main-panel-unify.cjs
 // fake を有効にした、実データと分離したサーバー（別ポート・使い捨ての置き場。PLEIAD_BACKENDS=fake）を開いてから実行する。// メインの頭を全部の面で 1 つの部品にした（docs/design-system.md「メインの頭」。承認済み 2026-11-26）ことを、
 // Chats・チャンネル・スレッド・DM・bot のページの 5 面で、1280・360・ダークの幅と配色ごとに測る:
-//   - 頭の行（見えている .top）の高さ: 広い画面 48px、700px 以下 60px
-//   - ≡（.side-opener）: 360 では面ごとにちょうど 1 つ見え、44px 四方・絵 20px・画面の左端から 8px・頭の縦の中央・aria-expanded を持つ。1280 では出ない（P の印が開閉を持つ）
+//   - 頭の行（見えている .top）の高さ: 広い画面 48px、狭い画面はチャットとスレッド 64px、ほかは 58px と表示切り替えの段
+//   - ≡（.side-opener）: 360 では面ごとにちょうど 1 つ見え、44px 四方・絵 20px・画面の左端から 8px・上端から 8px または 10px・aria-expanded を持つ。1280 では出ない（P の印が開閉を持つ）
 //   - 角: デスクトップの窓（.desktop）で、メインの左上の 1px が紙の色で塗られていない（中の面が角の外を塗らない）
 async page => {
   const results = [];
@@ -16,10 +16,10 @@ async page => {
   }
   if (await page.locator('#closeOnboarding:visible').count()) await page.locator('#closeOnboarding').click();
 
-  const call = (op, args = {}) => page.evaluate(({ op, args }) => new Promise((resolve, reject) => {
+  const send = (command, args) => page.evaluate(({ command, args }) => new Promise((resolve, reject) => {
     const token = new URL(location.href).searchParams.get('token') ?? '';
     const ws = new WebSocket(`ws://${location.host}/ws?token=${encodeURIComponent(token)}`);
-    ws.onopen = () => ws.send(JSON.stringify({ kind: 'command', command: 'invoke', id: 'mpu1', args: { op, args } }));
+    ws.onopen = () => ws.send(JSON.stringify({ kind: 'command', command, id: 'mpu1', args }));
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
       if (m.kind !== 'response' || m.id !== 'mpu1') return;
@@ -27,8 +27,12 @@ async page => {
       m.ok ? resolve(m.result) : reject(new Error(String(m.error)));
     };
     ws.onerror = () => reject(new Error('ws'));
-  }), { op, args });
-  const open = detail => page.evaluate(d => document.dispatchEvent(new CustomEvent('channels:show', { detail: d })), detail);
+  }), { command, args });
+  const call = (op, args = {}) => send('invoke', { op, args });
+  const { sessionId } = await send('newSession', { backend: 'fake' });
+  const open = detail => page.evaluate(({ d, sessionId }) => {
+    location.hash = d.id === 'home' ? '#pleiad/chats/' + sessionId : '#pleiad/channels/' + [d.kind, d.id, d.threadId].filter(Boolean).map(encodeURIComponent).join('/');
+  }, { d: detail, sessionId });
 
   // ---- 種: bot 1 体・チャンネルとスレッド・その bot の DM
   await call('settings.set', { key: 'botEnabled', value: true });
@@ -44,9 +48,9 @@ async page => {
   check(Boolean(dm), 'bot を作ると DM がある');
 
   const surfaces = {
-    chat: { detail: { kind: 'channel', id: 'home' }, ready: 'main > header.top #titleEdit' },
+    chat: { detail: { kind: 'channel', id: 'home' }, ready: 'body:not(.channels) > main > header.top' },
     channel: { detail: { kind: 'channel', id: ch.id }, ready: '#channelsView .ch-feed' },
-    thread: { detail: { kind: 'channel', id: ch.id, threadId: root.id }, ready: '#channelsView .th-top .th-title' },
+    thread: { detail: { kind: 'channel', id: ch.id, threadId: root.id }, ready: '#channelsView .th-top' },
     dm: { detail: { kind: 'channel', id: dm.id }, ready: '#channelsView .ch-feed' },
     botpage: { detail: { kind: 'bot', id: owl.id }, ready: '#channelsView .top.bot-top #botName' },
   };
@@ -59,11 +63,14 @@ async page => {
     const inChannels = document.body.classList.contains('channels');
     const scope = inChannels ? document.getElementById('channelsView') : document.querySelector('body > main');
     const tops = [...scope.querySelectorAll('.top')].filter(n => (inChannels || !n.closest('#channelsView')) && shown(n))
-      .map(n => ({ cls: n.className, ...box(n) }));
+      .map(n => {
+        const views = n.querySelector('.ch-view-seg');
+        return { cls: n.className, ...box(n), views: views && box(views) };
+      });
     const openers = [...document.querySelectorAll('.side-opener')].filter(shown).map(n => {
       const top = n.closest('.top'); const svg = n.querySelector('svg.i');
       return { id: n.id || n.className, ...box(n), svg: svg ? svg.getBoundingClientRect().width : 0, expanded: n.getAttribute('aria-expanded'),
-        topY: top ? top.getBoundingClientRect().y : null, topH: top ? top.getBoundingClientRect().height : null };
+        topY: top ? top.getBoundingClientRect().y : null };
     });
     const main = document.querySelector('body > main');
     return { tops, openers, main: box(main), paper: getComputedStyle(main).backgroundColor };
@@ -101,14 +108,23 @@ async page => {
       const m = await measure();
       const at = `${mode.name} の ${name}`;
       check(m.tops.length >= 1, `${at}: 頭の行が見えている`);
-      for (const t of m.tops) check(Math.round(t.h) === (narrow ? 60 : 48), `${at}: 頭の行（${t.cls}）の高さは ${narrow ? 60 : 48}px（${t.h}）`);
+      // 狭いチャットとスレッドは頭を浮かせる。チャンネルの「投稿｜ボード」は名前の次の段に置く。
+      const floating = name === 'chat' || name === 'thread';
+      for (const t of m.tops) {
+        let height = narrow ? (floating ? 64 : 58) : 48;
+        if (narrow && name === 'channel') {
+          check(t.views?.h > 0 && t.views.y - t.y === 62, `${at}: 投稿とボードの切り替えは 2 段目にある`);
+          height += 8 + t.views.h;
+        }
+        check(Math.round(t.h) === Math.round(height), `${at}: 頭の行（${t.cls}）の高さは ${height}px（${t.h}）`);
+      }
       if (narrow) {
         check(m.openers.length === 1, `${at}: ≡ はちょうど 1 つ（${m.openers.map(o => o.id).join(',')}）`);
         const o = m.openers[0];
         check(Math.round(o.w) === 44 && Math.round(o.h) === 44, `${at}: ≡ は 44px 四方（${o.w}×${o.h}）`);
         check(Math.round(o.svg) === 20, `${at}: ≡ の絵は 20px（${o.svg}）`);
         check(Math.round(o.x) === 8, `${at}: ≡ は画面の左端から 8px（${o.x}）`);
-        check(Math.abs(o.y + o.h / 2 - (o.topY + o.topH / 2)) <= 1.5, `${at}: ≡ は頭の縦の中央`);
+        check(o.y - o.topY === (floating ? 8 : 10), `${at}: ≡ は上端から ${floating ? 8 : 10}px（${o.y - o.topY}）`);
         check(o.expanded === 'false', `${at}: ≡ は aria-expanded="false" を持つ（${o.expanded}）`);
       } else {
         check(m.openers.length === 0, `${at}: 広い画面では ≡ を出さない（${m.openers.map(o => o.id).join(',')}）`);
@@ -128,8 +144,10 @@ async page => {
   await page.waitForFunction(() => document.documentElement.classList.contains('side-open'));
   const expanded = await page.evaluate(() => [...document.querySelectorAll('.side-opener')].map(b => b.getAttribute('aria-expanded')));
   check(expanded.length >= 3 && expanded.every(v => v === 'true'), `引き出しを開くと全部の ≡ が aria-expanded="true"（${expanded.join(',')}）`);
+  await page.waitForSelector('#closeSidebar:focus');
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.documentElement.classList.contains('side-open'));
+  await page.waitForSelector('#chThreadOpenSidebar:focus');
   check(await page.evaluate(() => document.activeElement?.id) === 'chThreadOpenSidebar', '閉じると押した ≡ に焦点が戻る');
 
   return `ok ${results.length} 項目`;

@@ -20,7 +20,7 @@
 //     markSessionRead(sessionId, at) … 会話の既読を at まで（completedAt に丸める）。core/server.mjs の conversations.markRead
 //     channels       … チャンネルの本体（markRead・markAllRead・readPosition）。bot の機能が無ければ null
 //     channelVisible … threadIndex の visible と同じ形（呼び出し元に見えるチャンネルか）。省けば全部
-//     uid            … オーナー以外の人（チャンネルの既読をその人の表で進める）。省けばオーナー
+//     uid            … オーナー以外の人（チャンネルの既読をその人の表で照合・更新する）。省けばオーナー
 //     now            … 時計（試験用）
 // 呼ぶ所: core/ops/notifications.mjs（notifications.markRead・list・count）。通知の画面を左のメニューの独立した画面にしても、この 2 つを呼べばよい
 import { isUnreadCompletion } from '../web/unread.mjs';
@@ -101,7 +101,7 @@ export function createReadMarks({ inbox, visibleInbox = inbox, sessions = null, 
 
     /**
      * 未読の通知の行を、指す先の既読の位置に揃える（読むときの判定。前の版の食い違いもここで直る）。揃えた行の数を返す。
-     * 会話の行は会話の readAt、チャンネルの行は readPosition（オーナーの位置。行はオーナーの受信箱のもの）で見る
+     * 会話の行は会話の readAt、チャンネルの行は受け手本人の readPosition（uid を省けばオーナー）で見る
      */
     async reconcile() {
       const rows = (await unreadRows(inbox)).filter((r) => r.target?.channelId || (r.target?.sessionId && SESSION_KINDS.has(r.kind)));
@@ -109,18 +109,24 @@ export function createReadMarks({ inbox, visibleInbox = inbox, sessions = null, 
       let n = 0;
       const seen = new Set();
       let readOf = null;
-      for (const row of rows) {
-        const { sessionId } = row.target;
-        const { channelId, threadId } = row.target.channelId ? channelPlace(row) : {};
-        const key = channelId ? `c\n${channelId}\n${threadId ?? ''}` : `s\n${sessionId}`;
-        if (seen.has(key)) continue;
+      async function reconcileChannel(channelId, threadId) {
+        const key = `c\n${channelId}\n${threadId ?? ''}`;
+        if (seen.has(key) || !channels?.readPosition) return;
         seen.add(key);
+        const pos = await channels.readPosition({ channelId, ...(threadId ? { threadId } : {}), ...(person ? { uid: person } : {}) });
+        if (Number.isFinite(pos) && pos > 0) n += inbox.markChannel(channelId, pos, threadId) ?? 0;
+      }
+      for (const row of rows) {
+        const { sessionId, channelId, threadId } = row.target;
         try {
           if (channelId) {
-            if (!channels?.readPosition) continue;
-            const pos = await channels.readPosition({ channelId, ...(threadId ? { threadId } : {}) });
-            if (Number.isFinite(pos) && pos > 0) n += inbox.markChannel(channelId, pos, threadId) ?? 0;
+            const place = channelPlace(row);
+            await reconcileChannel(channelId, place.threadId);
+            // 最初の投稿への @ は、そのスレッドを読んでも既読になる。
+            if (threadId && !place.threadId) await reconcileChannel(channelId, threadId);
           } else {
+            if (seen.has(sessionId)) continue;
+            seen.add(sessionId);
             if (!sessions?.list) continue;
             readOf ??= new Map(((await sessions.list()) ?? []).map((s) => [s.id, s.readAt]));
             const pos = readOf.get(sessionId);
