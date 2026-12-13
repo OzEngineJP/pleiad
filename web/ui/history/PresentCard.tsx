@@ -99,10 +99,20 @@ function VisualizationTools({ event, card, label }: { event: PresentEvent; card:
   const emit = (button: HTMLButtonElement, name: string, detail: object) => {
     button.dispatchEvent(new CustomEvent(name, { bubbles: true, detail }));
   };
+  const showInBrowser = (button: HTMLButtonElement) => {
+    void withContent(content => emit(button, 'pleiad-visualize-browser', { content, title: caption, bundle, path }));
+  };
   return <span className="present-tools" role="group" aria-label={t('filePreview.visual.actions')}>
     <span className="visualize-title">{label} · {caption}</span>
     <Button className="h-btn h-icon visualize-widen" title={widenLabel} aria-label={widenLabel}
-      onClick={() => setWide(value => !value)}>
+      onClick={click => {
+        if (!wide && card.ownerDocument.body.classList.contains('file-preview-open')) {
+          click.stopPropagation();
+          showInBrowser(click.currentTarget);
+          return;
+        }
+        setWide(value => !value);
+      }}>
       <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={wide
         ? 'M3 12h6.5M21 12h-6.5M6.5 8.5L10 12l-3.5 3.5M17.5 8.5L14 12l3.5 3.5'
         : 'M3.5 12h17M7.5 8l-4 4 4 4M16.5 8l4 4-4 4'} /></svg>
@@ -112,7 +122,7 @@ function VisualizationTools({ event, card, label }: { event: PresentEvent; card:
         click.stopPropagation();
         const button = click.currentTarget;
         if (!openVisualizationTab(bundle, button, caption, path)) {
-          void withContent(content => emit(button, 'pleiad-visualize-browser', { content, title: caption, bundle, path }));
+          showInBrowser(button);
         }
       }}>{icon(panelIcon)}</Button>
     {path && visualizationOsAllowed() && <Button className="h-btn h-icon visualize-external" title={t('browser.openExternal')}

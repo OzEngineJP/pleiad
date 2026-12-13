@@ -1,3 +1,4 @@
+import '../lib/source-read-guard.cjs';
 // 入力欄の「@」の候補（.mention-list）が、入力欄の箱（.cbox）の左端のすぐ上に隠れずに出て、マウスとキーで選べることを本物の Chrome で確かめる。
 // 直した不具合: 候補が箱から離れていた位置ずれ、箱の重なり・切り取りで隠れること、マウスで選べないこと（web/channels-feed.css・web/ui/channels/MentionList.tsx）。
 // 流れの入力欄（#chFeed…）・スレッドの入力欄（#th…）を、1800・1280・360 幅で、添付（入力欄の中の札）がある時とない時に測る。
@@ -31,6 +32,8 @@ for (const viewport of [{ width: 1800, height: 900 }, { width: 1280, height: 800
       const label = `${viewport.width}px ${scene}`;
       const prompt = page.locator(`#${prefix}Prompt`);
       await prompt.waitFor();
+      // 候補の位置は入力時に決まるので、スレッドが滑り終わってから入力する。
+      await page.locator('#chDeck:not(.moving)').waitFor();
       await prompt.focus();
       await page.keyboard.press('Control+A');
       await page.keyboard.press('Delete');
@@ -45,7 +48,7 @@ for (const viewport of [{ width: 1800, height: 900 }, { width: 1280, height: 800
       assert.ok(Math.abs(l.left - c.left) <= 1, `${label}: 候補の左端は入力欄の箱の左端にそろう（候補 ${l.left} / 箱 ${c.left}）`);
       assert.ok(l.right <= c.right + 1, `${label}: 候補は入力欄の箱の右端を越えない（候補 ${l.right} / 箱 ${c.right}）`);
       assert.ok(l.bottom <= c.top && c.top - l.bottom <= 8, `${label}: 候補は入力欄の箱のすぐ上（箱の上端 ${c.top} / 候補の下端 ${l.bottom}）`);
-      assert.ok(l.left >= 0 && l.top >= 0 && l.right <= box.width, `${label}: 候補は画面の中に収まる`);
+      assert.ok(l.left >= 0 && l.top >= 0 && l.right <= box.width, `${label}: 候補は画面の中に収まる ${JSON.stringify(box)}`);
       const hits = await page.evaluate((prefix) => {
         const list = document.getElementById(`${prefix}Mentions`);
         const r = list.getBoundingClientRect();

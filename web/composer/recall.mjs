@@ -80,6 +80,7 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
   let lastOther = false;  // 前に出した分がほかの会話のものだったか（札が入る動きは、移った 1 回目だけ）
 
   const row = el('div', 'recall-row');
+  row.inert = true;
   row.setAttribute('role', 'status');
   row.setAttribute('aria-live', 'polite');
   const pos = el('span', 'recall-pos');
@@ -132,6 +133,7 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
     pos.classList.remove('rm-skel');
     setShownOnChange(esc, !touchMode, { kind: 'fast' });
     for (const b of [older, newer, close]) setShownOnChange(b, touchMode, { kind: 'fast' });
+    row.inert = !item;
     row.classList.toggle('on', Boolean(item));
     if (!item) { lastOther = false; paintOpen(); return; }
     pos.textContent = `${idx + 1} / ${items.length}`;

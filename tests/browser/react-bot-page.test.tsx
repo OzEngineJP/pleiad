@@ -57,6 +57,7 @@ function fakeHost(current: Loose) {
     if (op === 'bots.get') return current;
     if (op === 'bots.update') return { ...current, ...args, memory: { ...current.memory, ...args.memory } };
     if (op === 'bots.routing') {
+      if (current.routing) return current.routing;
       const empty = { levels: {}, tiers: {}, efforts: {}, table: {}, avoidPercent: 90 };
       return { settings: empty, defaults: { ...empty, table: {} }, candidates: [], accounts: [], endpoints: [], conversationEfforts: {}, placeholder: '' };
     }
@@ -142,6 +143,25 @@ test.each(['click', 'Enter'])('bot creation advances with %s and saves the enter
 });
 
 // 辞書は vitest の中では読まれないので、画面の文言は鍵のまま出る。鍵と構造で見る
+test('saving the bot name advances the version used by the next routing change', async () => {
+  const models = ['fake:a', 'fake:b'];
+  const settings = { levels: [{ id: 't1', name: 'Main' }], tiers: { t1: models }, efforts: {}, table: {} };
+  const routing = {
+    version: '1', settings, defaults: settings, accounts: {}, endpoints: {}, conversationEfforts: {},
+    candidates: models.map(candidate => ({ candidate, backend: 'fake', model: candidate.slice(5), usable: true })),
+  };
+  const { page, host } = await opened(bot({ routing }));
+  try {
+    const name = view.querySelector('#botName')!;
+    host.invoke.mockResolvedValueOnce(bot({ name: 'Owl', updatedAt: 2 }));
+    fireEvent.change(name, { target: { value: 'Owl' } });
+    fireEvent.blur(name);
+    await vi.waitFor(() => expect(host.invoke).toHaveBeenCalledWith('bots.update', expect.objectContaining({ name: 'Owl' })));
+    fireEvent.click(body.querySelector('.rt-cand-actions .rt-move')!);
+    await vi.waitFor(() => expect(host.invoke).toHaveBeenCalledWith('bots.setRouting', expect.objectContaining({ version: '2' })));
+  } finally { page.dispose(); }
+});
+
 test('the bot page mounts into the body and hides again', async () => {
   const { page } = await opened(bot());
   expect(body.querySelector('#botView')).not.toBeNull();
