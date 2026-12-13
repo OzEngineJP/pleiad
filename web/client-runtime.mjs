@@ -6,7 +6,7 @@ export function readLocalStorage() {
 }
 
 // Plus reads the current screen connection directly. A late ready message cannot restore an old grant.
-export function createClientRuntime({ isConnected, browserScoped = false, plusHost = null }) {
+export function createClientRuntime({ isConnected, browserScoped = false, plusHost = null, onHostNameChanged }) {
   let homeDir = '';
   let serverStartedAt = null;
   let hostCaps;
@@ -28,6 +28,11 @@ export function createClientRuntime({ isConnected, browserScoped = false, plusHo
     get homeDir() { return homeDir; },
     get serverStartedAt() { return serverStartedAt; },
     get hostCaps() { return hostCaps; },
+    get hostName() {
+      // 停止中はホストの応答がない。初回起動前は Plus の一覧にもまだ名前がない。
+      const base = plusHost?.status?.host;
+      return hostCaps?.hostName || (base?.kind === 'cloud' ? base.name || 'Pleiad Cloud' : '');
+    },
     get osActions() { return osActions; },
     get hostTimeZone() { return hostTimeZone; },
     get voice() {
@@ -49,7 +54,11 @@ export function createClientRuntime({ isConnected, browserScoped = false, plusHo
       syncServerClock(ready.now);
     },
     receiveTimeZone(ready) { hostTimeZone = ready.hostTimeZone ?? null; },
-    receiveCapabilities(capabilities) { hostCaps = capabilities ?? null; },
+    receiveCapabilities(capabilities) {
+      const previous = hostCaps?.hostName;
+      hostCaps = capabilities ?? null;
+      if (plusHost?.status?.host?.kind === 'cloud' && previous !== hostCaps?.hostName) onHostNameChanged?.();
+    },
     receiveHostScreen(capabilities, remote) { osActions = capabilities?.osActions === true && !remote; },
     whenOnline,
     resumeOnline() { for (const wake of [...onlineWaiters]) wake(); },
