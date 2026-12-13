@@ -21,6 +21,7 @@ import { baseName } from './path-names.mjs';
  * @param {(sessionId: string) => string | null} [o.sessionHost] 既にある会話のホスト（手元は 'local'）。知らない会話は null。既存の会話のメインはここから毎回求める
  * @param {() => string} o.getCwd 今の作業場所
  * @param {(path: string) => void} o.setCwd 作業場所を変える（次のターンから適用）
+ * @param {(hostId: string, path: string) => void} [o.onDraftMainChange] 下書きのメイン変更を通知する。ホームが未取得ならパスは空
  * @param {() => { value: string }[]} [o.recent] 手元の最近のフォルダー
  * @param {() => string} [o.sessionId] 今の会話（まだ無ければ ''）
  * @param {() => readonly string[]} [o.getDraftChildHosts] 新しい会話の下書きに選んだ「子にも許可」を読む
@@ -40,6 +41,7 @@ export function createWorkspacePlace({
   sessionHost = () => null,
   getCwd,
   setCwd,
+  onDraftMainChange,
   recent = () => [],
   sessionId = () => '',
   getDraftChildHosts,
@@ -410,9 +412,11 @@ export function createWorkspacePlace({
       : Array.isArray(entries.get(sid)?.hosts) ? entries.get(sid).hosts : [];
     const next = changeMain({ mainHostId: from, childHostIds: currentChildren, cwd: getCwd(), nextMainId, firstFolder });
     if (!next.changed) return;
+    const changeFolder = next.cwd && next.cwd !== getCwd();
     if (!sid) {
       draftChosenMain = next.mainHostId;
       writeDraftChildren(next.childHostIds);
+      onDraftMainChange?.(next.mainHostId, next.cwd);
     } else {
       const entry = getOrCreateEntry(sid);
       entry.chosenMain = next.mainHostId;
@@ -421,7 +425,7 @@ export function createWorkspacePlace({
         void enqueueSave(sid, entry, next.mainHostId, next.childHostIds);
       }
     }
-    if (next.cwd && next.cwd !== getCwd()) setCwd(next.cwd);
+    if (changeFolder) setCwd(next.cwd);
     repaint();
   }
 

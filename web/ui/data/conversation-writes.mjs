@@ -565,14 +565,14 @@ export function createMainConversationSelection(ports) {
    * lazy: 起動で自動で開く新しい会話の欄（開くだけでは、サーバーに「未送信」の会話を作らない）。欄を整えるだけで作らず、
    * 最初の送信（chat-delivery の resolveSession が creatingSession ?? startNew() で作る）まで待つ。何も入れずに閉じれば何も残らない
    */
-  async function startNew({ status = null, cwd = "", backend, hostId, changes, childHosts, keepDrawer = false, retryRequest, lazy = false, onCreated } = {}) {
+  async function startNew({ status = null, cwd = "", backend, hostId, changes, childHosts, keepDrawer = false, retryRequest, lazy = false, keepInput = false, onCreated } = {}) {
     if (state.busy || ports.creatingSession) return ports.creatingSession;
     if (!keepDrawer) ports.setDrawer(false);   // keepDrawer: 起動で自動で作るとき（利用者が開いた脇のパネルを閉じない）
     ports.bootHold = null; uiStore.setState({ historyWait: null });
     ports.saveDraft().catch(() => {});
     const source = state.current;
     // 入力欄の作業ディレクトリと、それがどのホストのフォルダーか（chat-attachments の applyCwd が添える。元の会話が手元にあれば手元）
-    const composerCwd = state.cwd;
+    const composerCwd = keepInput ? '' : state.cwd;
     // （入力欄の値が下書きの値と違えば、どのホストのものか分からない: ほかのホストにはそのホストのホームで作る）
     const composerCwdHost = source ? (state.sessions.some((s) => s.id === source) ? 'local' : null)
       : state.draft.cwd === composerCwd ? state.draft.cwdHost ?? 'local' : null;
@@ -594,19 +594,21 @@ export function createMainConversationSelection(ports) {
     // hostId: 脇の絞り込みから引き継ぐメインのホスト（web/new-item-defaults.mjs）。渡されたときだけ下書きの選択を置き換える
     if (hostId !== undefined && !retryRequest) ports.presetDraftHost?.(hostId);
     // changes: 作っている間も集め続ける。created: できた会話の id（できた後の選び直しはその場で流す）
-    const previousRequest = !source ? ports.drafts.get('')?.creationRequest : null;
-    const creationHost = ports.mainHostId?.() ?? 'local';
+    const creationHost = retryRequest ? retryRequest.hostId ?? 'local' : ports.mainHostId?.() ?? 'local';
+    // 削除した会話の作成要求が空の欄に残っていても、別のホストへは持ち越さない。
+    const saved = !source ? ports.drafts.get('')?.creationRequest : null;
+    const previousRequest = retryRequest ?? ((saved?.hostId ?? 'local') === creationHost ? saved : null);
     const remoteCreation = Boolean(ports.hostAgents?.isRemote(creationHost));
     // ほかのホストに作るときは、そのホストのエージェント・フォルダーで作る（手元で選んだものがそのホストに無いことがある）
     const hostList = remoteCreation ? ports.hostAgents.listOn(creationHost) : null;
     const requestedCwd = newConversationCwd({ cwd, composerCwd, cwdHost: composerCwdHost, localHome: runtime.homeDir, host: remoteCreation ? creationHost : 'local',
       hostHome: remoteCreation ? ports.hostConnections?.hostConnection(creationHost)?.ready?.homeDir ?? '' : '' });
-    const carried = fitChangesToHost(draftChanges, hostList);
+    const carried = fitChangesToHost(lazy && backend ? [{ backend }, ...draftChanges] : draftChanges, hostList);
     const chosen = draftView(carried);
     const base = sourceRow && requestedCwd === (sourceRow.nextSettings?.cwd ?? sourceRow.cwd) && (!backend || backend === shownBackend)
       ? { backend: shownBackend, model: state.model ?? '', effort: state.effort ?? '', mode: state.mode, endpoint: state.endpoint ?? '', account: state.account ?? '' }
       : null;
-    const creationRequest = retryRequest ?? previousRequest ?? fitChoiceToHost({ requestId: randomId(), includeSession: true, sourceSessionId: source,
+    const creationRequest = previousRequest ?? fitChoiceToHost({ requestId: randomId(), includeSession: true, sourceSessionId: source,
       hostId: creationHost === 'local' ? undefined : creationHost,
       backend: backend ?? chosen.backend, cwd: requestedCwd, status,
       ...Object.fromEntries(['model', 'effort', 'mode', 'endpoint'].filter(k => chosen[k] !== undefined).map(k => [k, chosen[k]])) }, hostList);
@@ -626,7 +628,8 @@ export function createMainConversationSelection(ports) {
     // 入力欄は作っている間もずっと書ける（読み込むものが無い）。空にするのは別の会話から移ってきたときだけ。
     // もう新しい会話の欄にいる（作成に失敗してやり直す・最初の接続）なら、書いてある字と添付はそのまま新しい会話の下書きになる
     composerWait.idle();
-    if (source) {
+    if (keepInput) state.cwd = requestedCwd;
+    if (source && !keepInput) {
       ports.draftRevision = randomId();
       $('prompt').value = '';
       state.attached = [];
@@ -642,6 +645,7 @@ export function createMainConversationSelection(ports) {
     ports.creatingSession = (async () => {
       try {
         const result = await conversationWrites.create(creationRequest);
+        delete draft.creationRequest;
         onCreated?.(result.session);
         ports.noteSessionHost?.(result.sessionId, creationHost);
         side.keep(status);

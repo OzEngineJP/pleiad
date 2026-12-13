@@ -28,7 +28,8 @@ export function createWorkspaceHostGate({ request, enabled, onChange, onError, i
   async function refresh() {
     const mine = ++seq;
     const workspaceId = currentWorkspaceId();
-    personalHosts = null;
+    // 同じ個人ワークスペースの再取得中に、ほかの PC の接続通知でクラウドが一覧から消えないようにする。
+    if (workspaceId || !currentWorkspaceReady() || !enabled()) personalHosts = null;
     if ((!workspaceId && !(includePersonal && currentWorkspaceReady())) || !enabled()) {
       if (value !== null) { value = null; onChange(); }
       return;
@@ -38,7 +39,7 @@ export function createWorkspaceHostGate({ request, enabled, onChange, onError, i
     if (mine !== seq) return;
     if (!Array.isArray(answer?.hosts)) onError?.();
     // 読めなかったとき・別のワークスペースの答えは使わない（workspaceScope が組織の候補を空にする）
-    if (!workspaceId && !answer?.workspaceId && Array.isArray(answer?.hosts)) personalHosts = answer.hosts;
+    personalHosts = !workspaceId && !answer?.workspaceId && Array.isArray(answer?.hosts) ? answer.hosts : null;
     const same = workspaceId && typeof answer?.workspaceId === 'string' && answer.workspaceId.toLowerCase() === workspaceId.toLowerCase();
     value = same ? {
       id: workspaceId,
@@ -64,10 +65,11 @@ export function createWorkspaceHostGate({ request, enabled, onChange, onError, i
       }
     },
     /**
-     * この PC が手元で、組織のワークスペースを選んでいる（ホストの答えが届く前でも真）。
+     * 組織、または PC 版でほかのホストも選べるときは、初回送信まで会話を作らない。
      * 選択がまだ読めていない間も真（起動の直後。個人と分かるまでは組織かもしれないとして扱う）
      */
-    get active() { return enabled() && (!currentWorkspaceReady() || Boolean(currentWorkspaceId())); },
+    get active() { return enabled() && (!currentWorkspaceReady() || Boolean(currentWorkspaceId())
+      || (includePersonal && (personalHosts === null || personalHosts.length > 0))); },
     /** 今の組織のホスト（組織でない・読めていないときは null）。ワークスペースを切り替えた直後の古い値は返さない */
     get value() {
       const id = currentWorkspaceId();
