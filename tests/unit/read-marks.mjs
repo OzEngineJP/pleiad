@@ -90,8 +90,10 @@ export default async function (t) {
       row(4, 'done', 500, { channelId: 'c1', threadId: 'r2', postId: 'p2' }),
       row(5, 'mention', 150, { channelId: 'c2', threadId: 'r3', postId: 'r3' }),
       row(6, 'wait', 10, { sessionId: 's1' }),
+      row(7, 'mention', 200, { channelId: 'c2', threadId: 'r4', postId: 'r4' }),
+      row(8, 'mention', 200, { channelId: 'c2', threadId: 'r5', postId: 'r5' }),
     ]);
-    const positions = { 'c1:r1': 250, 'c1:r2': 400, 'c2:': 160 };
+    const positions = { 'c1:r1': 250, 'c1:r2': 400, 'c2:': 160, 'c2:r4': 210 };
     const marks = createReadMarks({
       inbox,
       sessions: { list: async () => [{ id: 's1', completedAt: 100, readAt: 100 }, { id: 's2', completedAt: 300, readAt: 100 }] },
@@ -100,7 +102,7 @@ export default async function (t) {
     const n = await marks.reconcile();
     const unreadIds = inbox.rows.filter((r) => r.readAt == null).map((r) => r.id).sort().join();
     t.ok('会話・スレッド・投稿一覧が既に行の時刻まで読まれていれば、行を既読に揃える（届いていない行・あなた待ちは残す）',
-      n === 3 && unreadIds === 'n2,n4,n6', `${n} ${unreadIds}`);
+      n === 4 && unreadIds === 'n2,n4,n6,n8', `${n} ${unreadIds}`);
   }
 
   const inbox = fakeInbox([row(1, 'done', 100, { sessionId: 'a' }), row(2, 'done', 200, { sessionId: 'b' })]);
