@@ -437,9 +437,10 @@ export default async function (t) {
     const stream = await callReply({ endpoint, signal, prompt: 'Hi', fetchImpl: async (url, options) => {
       const body = JSON.parse(options.body);
       t.ok(kind + ' の送信先・学習利用の制限・上限', url.endsWith(kind === 'plus' ? '/v1/call/reply' : '/v1/chat/completions') && body.stream
-        && body.max_tokens === 768 && body.model === 'google/gemini-3.5-flash-lite' && body.reasoning.effort === 'minimal'
-        && body.provider.order.join() === 'google-ai-studio,google-vertex/global'
-        && body.provider.allow_fallbacks === false && body.provider.data_collection === 'deny'
+        && body.max_tokens === 768 && body.model === 'deepseek/deepseek-v4.1-flash-1017'
+        && body.reasoning.effort === 'none' && body.reasoning.exclude === true
+        && body.provider.order.join() === 'fireworks'
+        && body.provider.allow_fallbacks === true && body.provider.data_collection === 'deny'
         && !('purpose' in body));
       const data = ['はい。', '次です。'].map(content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] })).join('\n\n');
       return new Response(data + '\n\ndata: [DONE]\n\n');

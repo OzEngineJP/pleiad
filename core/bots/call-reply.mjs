@@ -3,9 +3,9 @@ import { SILENT_MARK } from './silence.mjs';
 
 const PLUS_CALL_PATH = '/v1/call/reply';
 const CALL_REPLY = {
-  model: 'google/gemini-3.5-flash-lite',
-  reasoning: { effort: 'minimal' },
-  provider: { order: ['google-ai-studio', 'google-vertex/global'], allow_fallbacks: false, data_collection: 'deny' },
+  model: 'deepseek/deepseek-v4.1-flash-1017',
+  reasoning: { effort: 'none', exclude: true },
+  provider: { order: ['fireworks'], allow_fallbacks: true, data_collection: 'deny' },
   max_tokens: 768,
 };
 
