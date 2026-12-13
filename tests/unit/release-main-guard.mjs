@@ -1,6 +1,6 @@
 // main に入る版が α でないことの確かめ（scripts/release-main-guard.mjs、docs/desktop-releases.md「α 版」）。
 //   - 4 ファイル（package.json・package-lock.json・web/release-info.json・web/release-info-full.json）のどれかに α の版が入っていれば止める
-//   - test.yml は、base が main の PR と main への push のときだけ呼ぶ（統合ブランチ自身の PR は呼ばない）
+//   - test.yml は、base が main の PR・main 向けの merge_group・main への push のときだけ呼ぶ（統合ブランチ自身の PR は呼ばない）
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -56,13 +56,18 @@ export default async function (t) {
   const expected = mainAlphaErrors({ pkg: readHere('package.json'), lock: readHere('package-lock.json'), info: readHere('web/release-info.json'), fullInfo: readHere('web/release-info-full.json') }).length ? 1 : 0;
   t.ok('実物のリポジトリ: CLI の終了コードは mainAlphaErrors と一致する', here.status === expected, `${here.status} ${here.stderr}`);
 
-  // test.yml: decision-ledger の中の 1 ステップ。push と、base が main の PR だけで走る（統合ブランチ宛て・手動・定期は飛ばす）
+  // test.yml: decision-ledger の中の 1 ステップ。main への push・base が main の PR・main 向けの merge_group だけで走る（統合ブランチ宛て・手動・定期は飛ばす）
   const yml = parse(fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'test.yml'), 'utf8'));
   const step = yml.jobs['decision-ledger'].steps.find((s) => s.run === 'node scripts/release-main-guard.mjs');
   t.ok('test.yml の decision-ledger がこのスクリプトを呼ぶ', Boolean(step));
   const cond = step?.if ?? '';
-  const skips = (ctx) => !new Function('github', `return ${cond};`)(ctx);
+  // GitHub の式は、無いプロパティ（push の github.event.merge_group など）を null として読み、例外にしない。JS でも同じに読むため、github から辿る . を ?. にする
+  const expr = cond.replace(/\bgithub((?:\.[A-Za-z_][A-Za-z0-9_]*)+)/g, (_, chain) => `github${chain.replaceAll('.', '?.')}`);
+  const skips = (ctx) => !new Function('github', `return ${expr};`)(ctx);
   t.ok('条件: main への push と、base が main の PR では走る', !skips({ event_name: 'push', ref: 'refs/heads/main', base_ref: '', event: {} }) && !skips({ event_name: 'pull_request', base_ref: 'main', event: {} }), cond);
+  t.ok('条件: main 向けの merge_group では走り、統合ブランチ向けの merge_group では飛ばす',
+    !skips({ event_name: 'merge_group', ref: 'refs/heads/gh-readonly-queue/main/pr-1-abc', base_ref: '', event: { merge_group: { base_ref: 'refs/heads/main' } } })
+      && skips({ event_name: 'merge_group', ref: 'refs/heads/gh-readonly-queue/integ/stage2/pr-1-abc', base_ref: '', event: { merge_group: { base_ref: 'refs/heads/integ/stage2' } } }), cond);
   t.ok('条件: 統合ブランチへの push・base が integ/* の PR・手動・定期では飛ばす（統合ブランチ自身の CI を落とさない）',
     skips({ event_name: 'push', ref: 'refs/heads/integ/stage2', base_ref: '', event: {} }) && skips({ event_name: 'pull_request', base_ref: 'integ/stage2-beta1', event: {} }) && skips({ event_name: 'workflow_dispatch', base_ref: '', event: {} }) && skips({ event_name: 'schedule', base_ref: '', event: {} }), cond);
   // α のタグ（alpha-v…）の push でも test.yml は回る（release の ci-gate が使い回す）。その commit は α の版を持つので、ここは飛ばす
