@@ -121,7 +121,7 @@ export function wireSession() {
     hosts() {
       return channelHosts({
         workspace: () => app.mainControls?.workspace?.(),
-        localHost: () => ({ name: app.runtime?.hostCaps?.hostName ?? '' }),
+        localHost: () => ({ name: app.runtime?.hostName ?? '' }),
         ownHostId: app.ownHostId,
         plusHosts: () => app.plusHost?.status?.hosts ?? app.mainControls?.plusHosts?.(),
         remoteHosts: () => app.state?.work?.remoteHosts,

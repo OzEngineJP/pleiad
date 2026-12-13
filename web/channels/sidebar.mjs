@@ -115,7 +115,7 @@ export function createSidebar(host, getTabs) {
     const hosts = hostList();
     if (signature(hosts) === signature(S.hosts)) {
       // 名前だけなら一覧を取り直さず、絞り込みの候補を更新する。
-      if (host.plusHost && hosts.some((h, i) => h.name !== S.hosts[i].name)) {
+      if (hosts.some((h, i) => h.name !== S.hosts[i].name)) {
         S.hosts = hosts;
         paint();
       }
