@@ -1,4 +1,5 @@
 {
+  "api-keys.mjs": 27,
   "approval-options.cjs": {"seconds": 32, "env": {"PLEIAD_BACKENDS": "fake,codex", "PLEIAD_CODEX_BIN": "node tests/lib/fake-codex.mjs"}},
   "attachment-undo.mjs": 68,
   "bot-effort.mjs": 44,
@@ -41,6 +42,7 @@
   "composer-overlay.cjs": 22,
   "composer-recall-suggest.cjs": 36,
   "computer-use.cjs": 40,
+  "computer-wait-until-plus.mjs": 18,
   "conversation-menus.mjs": 3,
   "conversation-support-flow.mjs": 5,
   "conversation-view-independence.mjs": 28,
@@ -84,10 +86,12 @@
   "page-scroll-chase-input.mjs": 11,
   "pages.cjs": {"seconds": 60, "suite": "pages-routes", "env": {"BROWSER_PAGES_TEST": "1"}},
   "pleiad-agent-picker.cjs": {"seconds": 4, "node": true},
+  "plus-avatar.mjs": 9,
   "plus-host-transport.mjs": 1,
   "plus-served-pages-write.mjs": 1,
   "plus-settings.mjs": 47,
   "plus-sync-admission.mjs": 64,
+  "plus-sync.mjs": 33,
   "preferences.cjs": {"seconds": 28, "env": {"PLEIAD_BACKENDS": "fake,codex", "PLEIAD_CODEX_BIN": "node tests/lib/fake-codex.mjs"}},
   "react-stage3a-saves.mjs": 5,
   "react-stage3b-writes.mjs": 3,
@@ -153,6 +157,10 @@
   "work-dialog-search-menu.mjs": {"seconds": 34.662, "agentBrowser": true, "env": {"AGENT_BROWSER_ARGS": "--blink-settings=primaryHoverType=2"}},
   "work-dialog-stop.mjs": {"seconds": 10, "agentBrowser": true},
   "work-dialog-use-file.mjs": {"seconds": 18, "agentBrowser": true},
+  "workspace-app.mjs": 12,
   "workspace-database.mjs": 58,
+  "workspace-pages-browser.mjs": 38,
+  "workspace-plus-editor.mjs": 41,
+  "workspace-plus-live.mjs": 11,
   "workspace-plus-newer-block.mjs": 7
 }

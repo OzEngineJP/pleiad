@@ -147,6 +147,8 @@ try {
   await pair('3b-caught-up', a, b, `3. つなぎ直した: 右が ${timings.catchUp} ms で追いついた`);
 
   // 4. 読むだけの人の窓: 入力欄にならない。ほかの人の変更は届く
+  // 両方が編集者として再接続してから、閲覧者のために偽の Plus の権限を切り替える。
+  assert.ok(await until(() => plus.state.collab.sockets.size === 2) >= 0, '編集する窓が再接続していない');
   await b.close();
   assert.ok(await until(() => plus.state.collab.sockets.size === 1) >= 0, '閉じた窓の購読が残る');
   plus.state.stage = 'read';

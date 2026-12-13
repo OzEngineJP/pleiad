@@ -1,25 +1,17 @@
 [
   "abort-confirm.mjs",
   "agent-conn-panel.mjs",
-  "api-keys.mjs",
   "branches.cjs",
   "browser-files-load.cjs",
   "child-open-routes.mjs",
-  "computer-wait-until-plus.mjs",
   "delegation-compat.mjs",
   "limit-agent-switch.mjs",
   "login-cancel-card.mjs",
   "missing-agent.mjs",
-  "plus-avatar.mjs",
-  "plus-sync.mjs",
   "routine-sheet.cjs",
   "session-context-loading.mjs",
   "sidebar-scroll-offset.mjs",
   "storage-banner.mjs",
   "work-dialog-composer.mjs",
-  "work-dialog-live-stream.mjs",
-  "workspace-app.mjs",
-  "workspace-pages-browser.mjs",
-  "workspace-plus-editor.mjs",
-  "workspace-plus-live.mjs"
+  "work-dialog-live-stream.mjs"
 ]
