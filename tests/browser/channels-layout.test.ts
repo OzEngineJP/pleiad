@@ -51,6 +51,9 @@ beforeAll(async () => {
   const bot = await invoke('bots.create', { name: 'Fox', backend: 'fake' });
   dm = channel + bot.dmChannelId;
   await invoke('channels.post', { channelId: bot.dmChannelId, text: 'limit ' + (Date.now() + 600_000) });
+  // 同じ接続先で次の会話が成功すると上限の記録が消える。先に DM の上限通知が保存されるのを待つ。
+  await waitUntil(async () => (await invoke('channels.read', { channelId: bot.dmChannelId })).posts.some(
+    p => p.author.kind === 'system'), 'DM limit notice');
 
   mouse = rig.page;
   touch = await rig.browser.newPage({ viewport: viewport(390), hasTouch: true, locale: 'ja-JP' });
