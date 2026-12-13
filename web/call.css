@@ -1,83 +1,12 @@
-/* ==================== チャンネルの通話（C2。docs/design-system.md「チャンネルの通話」、モック cmh-tobe 06・08・09） ====================
-   部品は web/ui/channels/ChannelCall.tsx、組み立ては web/call/index.mjs。class は chc- で始める（cl- は変更の記録・git の面が使っている）。色は tokens.css のトークンだけ。
-   背景のオーロラは通話モードと同じ部品（web/voice/view.mjs の createGlow・voice.css の .vc-aurora）を #chFeed に差すだけで、ここでは描かない。
-   重ねる順は 地 → オーロラ → 映像・画面 → 札・操作。映像と共有の画面は不透明、声だけの枠は紙の色を 55% だけ混ぜた半透明（オーロラが透ける）。 */
-
-/* ---- 流れの先頭の器（行と舞台）。通話が無いときは空で高さ 0 ---- */
-.chc-block{flex:none;display:flex;flex-direction:column;gap:10px;padding:0 max(10px,calc((100% - var(--col)) / 2))}
-.chc-block:not(:empty){padding-top:10px;padding-bottom:4px}
-.ch-feed[data-view=board] .chc-block{display:none}
-
-/* ---- 今の通話の行 ---- */
-.chc-row{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:8px 12px;border-radius:var(--r-l);background:var(--surface-2);color:var(--ink);text-align:left;border:0}
-button.chc-row:hover{background:var(--surface-3)}
-.chc-row.on{background:color-mix(in srgb,var(--surface-paper) 55%,transparent);box-shadow:0 1px 4px var(--shadow)}
-.chc-ic{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--fill-primary);color:var(--on-fill)}
-.chc-ic .i{width:16px;height:16px}
-.chc-tx{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.3}
-.chc-tx b{font-size:var(--fs-s);font-weight:600}
-.chc-tx small{font-size:var(--fs-xs);color:var(--ink-weak);font-variant-numeric:tabular-nums}
-.chc-faces{flex:none;display:flex;align-items:center}
-.chc-faces .chc-av + .chc-av{margin-left:-6px}
-
-/* ---- 顔（人の顔の部品 AccountFace の大きさと地だけ決める） ---- */
-.chc-av{width:24px;height:24px;border-radius:50%;display:inline-grid;place-items:center;flex:none;background:var(--surface-3);color:var(--ink);font-size:var(--fs-xs);font-weight:600;line-height:1;box-shadow:0 0 0 2px var(--surface-paper)}
-.chc-av.chc-more{background:var(--surface-1);color:var(--ink-weak);font-weight:500;font-size:var(--fs-xs)}
-.chc-av.big{width:52px;height:52px;font-size:var(--fs-xl);box-shadow:none}
-/* 話している人は顔に輪（色は印の青。動きは付けない） */
-.chc-av.talk,.chc-tile.talk:not(.cam) .chc-av,.chc-tile.cam.talk{box-shadow:0 0 0 2px var(--surface-paper),0 0 0 4px var(--line-blue)}
-
-/* ---- 舞台: 枠の並び・共有の画面・下の小さな枠 ---- */
-.chc-stage{display:flex;flex-direction:column;gap:8px}
-.chc-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
-.chc-tile{position:relative;aspect-ratio:16/10;border-radius:var(--r-l);overflow:hidden;display:grid;place-items:center;background:color-mix(in srgb,var(--surface-paper) 55%,transparent)}
-.chc-tile.cam{background:var(--surface-3)}
-.chc-tile[data-conn=connecting] .chc-av.big{opacity:.6}
-.chc-tile[data-conn=lost]{outline:1px dashed var(--line-strong);outline-offset:-1px}
-.chc-vid,.chc-svid{display:block;width:100%;height:100%;object-fit:cover;background:var(--surface-3)}
-.chc-vid.self{transform:scaleX(-1)}
-.chc-name{position:absolute;left:8px;bottom:6px;max-width:calc(100% - 16px);display:inline-flex;align-items:center;gap:3px;padding:1px 7px;border-radius:var(--r-pill);font-size:var(--fs-xs);color:var(--ink);background:color-mix(in srgb,var(--surface-paper) 80%,transparent);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.chc-name .i{width:11px;height:11px;flex:none}
-.chc-screen{position:relative;border-radius:var(--r-l);overflow:hidden;background:var(--surface-3);aspect-ratio:16/9;max-height:60vh}
-.chc-svid{object-fit:contain}
-.chc-who{position:absolute;left:8px;top:8px;padding:2px 9px;border-radius:var(--r-pill);font-size:var(--fs-xs);color:var(--ink);background:color-mix(in srgb,var(--surface-paper) 85%,transparent)}
-.chc-strip{display:flex;gap:6px;overflow-x:auto}
-.chc-tile.small{flex:none;width:96px;aspect-ratio:16/10}
-.chc-tile.small .chc-av.big{width:34px;height:34px;font-size:var(--fs)}
-.chc-sharing{display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:var(--r-l);background:var(--surface-2);font-size:var(--fs-s);color:var(--ink)}
-.chc-sharing > span{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.chc-stop{flex:none;padding:3px 10px;border-radius:var(--r-pill);color:var(--ink-danger);font-size:var(--fs-xs);font-weight:600}
-.chc-stop:hover{background:var(--surface-3)}
-
-/* ---- 脇の下の札 ---- */
 #callCardHost:empty{display:none}
-.chc-card{display:flex;flex-direction:column;gap:8px;margin:6px 10px 10px;padding:10px 12px;border-radius:var(--r-l);background:var(--surface-paper);box-shadow:0 1px 4px var(--shadow);font-size:var(--fs-xs);color:var(--ink-weak)}
-.chc-card-hd{display:flex;align-items:center;gap:6px;width:100%;padding:0;background:transparent;border:0;color:var(--ink-weak);text-align:left;font-size:var(--fs-xs)}
-.chc-card-hd .i{width:14px;height:14px;flex:none;color:var(--ink)}
-.chc-card-hd b{color:var(--ink);font-weight:600}
-.chc-card-ch{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.chc-card-tm{flex:none;font-variant-numeric:tabular-nums}
-.chc-card-hd:hover .chc-card-ch{color:var(--ink)}
-.chc-card-faces{display:flex;flex-wrap:wrap;gap:6px}
-.chc-card-face{position:relative;display:inline-grid}
-.chc-card-face .chc-av{width:28px;height:28px;font-size:var(--fs-s)}
-.chc-mute{position:absolute;right:-3px;bottom:-3px;display:grid;place-items:center;width:14px;height:14px;border-radius:50%;background:var(--surface-paper);color:var(--ink-weak)}
-.chc-mute .i{width:10px;height:10px}
-.chc-card-ops{display:flex;align-items:center;gap:4px}
-.chc-op{width:30px;height:30px;padding:0;border-radius:50%;color:var(--ink)}
-.chc-op[aria-pressed=false]{color:var(--ink-weak)}
-.chc-op .i{width:16px;height:16px}
-.chc-leave{margin-left:auto;padding:4px 12px;border-radius:var(--r-pill);color:var(--ink-danger);font-size:var(--fs-xs);font-weight:600;background:transparent;border:0}
-.chc-leave:hover{background:var(--surface-2)}
-.chc-card audio{display:none}
-
-/* ---- 脇の行の印（電話と人数） ---- */
-.chc-mark{display:inline-flex;align-items:center;gap:2px;flex:none;font-size:var(--fs-xs);color:var(--ink-weak);font-variant-numeric:tabular-nums}
-.chc-mark .i{width:12px;height:12px}
-.chc-mark.on{color:var(--ink-blue)}
-
-/* ---- 共有する画面を選ぶ ---- */
-/* 枠は確かめの窓（.confirm-dialog）と同じ: 白い面・角丸・影・縁なし */
+#callPage[data-mode=full]>.cv-win{position:fixed;z-index:15}
+/* 通話窓の操作帯（最大 84px）の上に知らせを置く。 */
+body:has(#callPage[data-mode=full]>.cv-win)>.file-toast{bottom:96px}
+/* 狭い画面で右下に浮く自分の枠（128px）も避ける。 */
+@media (max-width:700px){
+  body:has(#callPage[data-mode=full]>.cv-win:not([data-panel]) .cv-tile[data-float])>.file-toast{bottom:min(224px,50dvh)}
+}
+#callPage[data-mode=mini]{position:fixed;right:16px;bottom:16px;z-index:15}
 .chc-pick{position:fixed;margin:auto;padding:0;border:0;border-radius:var(--r-l);background:var(--surface-paper);color:var(--ink);box-shadow:0 var(--sp-2) var(--sp-5) var(--shadow)}
 .chc-pick>.shared-dialog-content{box-sizing:border-box;width:min(480px,calc(100vw - 32px));max-block-size:calc(100dvh - 24px);display:flex;flex-direction:column;gap:12px;padding:18px 20px}
 .chc-pick>.shared-dialog-content:focus{outline:0}
@@ -98,8 +27,6 @@ button.chc-row:hover{background:var(--surface-3)}
 .chc-src-nm{font-size:var(--fs-xs);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .chc-pick-ft{display:flex;justify-content:flex-end;gap:8px}
 
-@media (max-width:600px){
-  .chc-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .chc-screen{max-height:40vh}
-}
-@media (pointer:coarse){.chc-op{width:36px;height:36px}}
+.chc-mark{display:inline-flex;align-items:center;gap:2px;flex:none;font-size:var(--fs-xs);color:var(--ink-weak);font-variant-numeric:tabular-nums}
+.chc-mark .i{width:12px;height:12px}
+.chc-mark.on{color:var(--ink-blue)}

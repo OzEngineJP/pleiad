@@ -116,7 +116,7 @@ export function createTtsClient({ config, model = DEFAULTS.ttsModel, voice = DEF
           bytes += chunk.length;
           onChunk(chunk);
         };
-        let trimmedLeadMs = 0;
+        let trimmedLeadMs = 0, generateRetried = false;
         const qwen = selected && config?.qwen;
         const phase = qwen && qwen.status().phase;
         const parts = language === 'ja' ? speechParts(text).map(reading) : [text];
@@ -142,8 +142,13 @@ export function createTtsClient({ config, model = DEFAULTS.ttsModel, voice = DEF
             joined.addEventListener('abort', abort, { once: true });
           });
           arm();
+          const trimmer = createLeadingSilenceTrimmer(sampleRate);
           const request = { text: part, generationConfig: { sid, numSteps: 8, extra: { lang: language } } };
           const audio = await Promise.race([stopped, config.generate(request, joined, event => {
+            if (event.pcm) {
+              emit(trimmer.push(event.pcm));
+              return joined.throwIfAborted();
+            }
             clearTimeout(timer);
             if (!joined.aborted) {
               if (event.status !== 'downloading') arm();
@@ -151,8 +156,8 @@ export function createTtsClient({ config, model = DEFAULTS.ttsModel, voice = DEF
             } else if (event.status === 'idle') onStatus(event);
           })]);
           joined.throwIfAborted();
-          const trimmer = createLeadingSilenceTrimmer(sampleRate);
-          emit(trimmer.push(pcmOf(audio, sampleRate)));
+          generateRetried ||= audio?.retried === true;
+          if (!audio?.streamed) emit(trimmer.push(pcmOf(audio, sampleRate)));
           joined.throwIfAborted();
           emit(trimmer.finish());
           joined.throwIfAborted();
@@ -161,7 +166,7 @@ export function createTtsClient({ config, model = DEFAULTS.ttsModel, voice = DEF
         }
         if (!bytes) throw new VoiceHttpError('no audio returned', 'permanent');
         const result = { firstChunkMs, tookMs: now() - startedAt, audioMs: Math.round(bytes * 500 / sampleRate), bytes, chars: text.length };
-        log('voice.tts.request', { model: useQwen ? LOCAL_QWEN : DEFAULTS.ttsModel, chars: text.length, firstChunkMs, tookMs: result.tookMs, audioMs: result.audioMs, trimmedLeadMs, retried: phase === 'ready' && !useQwen });
+        log('voice.tts.request', { model: selected && !useQwen ? DEFAULTS.ttsModel : model, chars: text.length, firstChunkMs, tookMs: result.tookMs, audioMs: result.audioMs, trimmedLeadMs, retried: generateRetried || (phase === 'ready' && !useQwen) });
         return result;
       } catch (cause) {
         const error = cause instanceof VoiceHttpError ? cause : new VoiceHttpError(signal?.aborted ? 'aborted' : 'synthesis interrupted',

@@ -80,6 +80,7 @@ import { ARCHIVE_STATUS, isReservedStatusName, restoreTargetOf, sameStatusName, 
 import { applyStatusAction, planStatusMigration, statusSetKey, THREAD_STATUS_VERSION } from './thread-statuses.mjs';
 import { authorKey, channelPeople, channelWorkspaceId, humanUid, isAuthor, isId, newId, normalizePeople, personReadFloor, POST_STATES } from './types.mjs';
 import { createChannelStore } from './store.mjs';
+import { Notice } from '../call/contract.mjs';
 import { createThreadStore, emptyThread, threadKey, threadTitle } from './threads.mjs';
 import { createPersonReads } from './reads-by.mjs';
 import { isBotMention, parseMentions, personMention, YOU } from './mentions.mjs';
@@ -97,6 +98,7 @@ const callEndedOf = (n) => (typeof n.call === 'string' && n.call && n.call.lengt
   && Number.isFinite(n.startedAt) && Number.isFinite(n.endedAt) && n.endedAt >= n.startedAt && typeof n.keep === 'boolean'
   ? { kind: 'callEnded', call: n.call, startedAt: n.startedAt, endedAt: n.endedAt, keep: n.keep } : null);
 function noticeOf(notice) {
+  if (notice?.kind === 'callStarted' || notice?.startId) return Notice.safeParse(notice).data ?? null;
   if (notice?.kind === 'initialCwd') return { kind: 'initialCwd' };
   if (notice?.kind === 'callEnded') return callEndedOf(notice);
   const from = runOfNotice(notice?.from), to = runOfNotice(notice?.to);
@@ -573,6 +575,20 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const channel = await store.channel(channelId);
       return channel && !deleting.has(channelId) ? save() : null;
     },
+    // 通話ホスト専用。中断後も開始投稿と返信を照合し、足りない書き込みだけを行う。
+    callHistory: channelId => store.snapshot(channelId),
+    async writeCallNotice({ channelId, threadId, text, notice }) {
+      Notice.parse(notice);
+      const all = await store.snapshot(channelId);
+      const existing = all.find(p => p.author.kind === 'system' && p.notice?.call === notice.call && p.notice.kind === notice.kind);
+      const root = notice.kind === 'callEnded' && all.find(p => p.id === notice.startId && p.notice?.call === notice.call);
+      if (root?.notice?.room?.kind === 'channel' && !root.callEnd && !root.deletedAt) {
+        const saved = await store.append(channelId, { op: 'edit', id: root.id, at: now(), callEnd: notice });
+        if (saved) emitEdit(channelId, saved);
+      }
+      return existing ?? service.post({ channelId, threadId, text, notice }, { kind: 'system' });
+    },
+
     async getPost({ channelId, postId }) {
       await need(channelId);
       return clone((await store.snapshot(channelId)).find((p) => p.id === postId) ?? null);
@@ -979,9 +995,10 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         }
       }
       const direct = channel.kind === 'direct';
-      if (direct && (author.kind !== 'human' || to || !channel.people.some(p => p.uid === author.uid))) throw invalid('invalid direct message author or target');
+      const callNotice = direct && author.kind === 'system' && Notice.safeParse(notice).success;
+      if (direct && !callNotice && (author.kind !== 'human' || to || !channel.people.some(p => p.uid === author.uid))) throw invalid('invalid direct message author or target');
       const peer = direct && channel.people.find(p => p.uid !== author.uid);
-      const resolved = direct ? [peer.uid === hostUid() ? YOU : personMention(peer.uid)] : mentions ?? await resolveMentions(text, author, channel, actorWorkspaceId);
+      const resolved = callNotice ? [] : direct ? [peer.uid === hostUid() ? YOU : personMention(peer.uid)] : mentions ?? await resolveMentions(text, author, channel, actorWorkspaceId);
       await hooks.requirePost?.({ turn }, author);
 
       // bot がターンの中で書く: 返事をターンの投稿に入れるかは、その会話のターンを持つ dispatch が決める（最初の 1 件だけ）。

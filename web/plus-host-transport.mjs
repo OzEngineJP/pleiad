@@ -360,7 +360,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
       ? active.socket?.signal : null;
   }
 
-  function openChatVoiceSocket() {
+  function openChatVoiceSocket(mode) {
     const signal = chatVoiceSignal();
     if (!signal || signal.aborted) throw new Error('Cloud chat voice unavailable');
     const socket = {
@@ -378,7 +378,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
       socket.onclose?.({ code });
     }
     const fail = () => finish(1006);
-    const stream = openStream(active.bus, 'ws', { path: '/voice-ws' }, ({ type, data }) => {
+    const stream = openStream(active.bus, 'ws', { path: mode === 'call' ? '/voice-ws?mode=call' : '/voice-ws' }, ({ type, data }) => {
       if (socket.readyState === WebSocket.CLOSED) return;
       if (type === 'open') {
         clearTimeout(deadline);

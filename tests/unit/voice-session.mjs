@@ -1,3 +1,4 @@
+import { createCloudVoice } from '../../core/voice/cloud.mjs';
 import { createLocalTts, createTtsClient } from '../../core/voice/tts.mjs';
 // 通話 1 本の状態（core/voice/session.mjs）。偽の聞き取り・読み上げ・時計で、プロトコルの一巡と限度・ミュート・止める・遅延の内訳・キーを出さないことを確かめる。
 import { BINARY_AUDIO, createVoiceSession } from '../../core/voice/session.mjs';
@@ -38,7 +39,84 @@ function harness({ generate, qwen, settings = {}, today = 0, withKey = true, cli
 }
 const types = (h) => h.sent.map((m) => m.t);
 
+async function cloudPreparation(t) {
+  const connect = createCloudVoice({ startMs: 100 });
+  function start({ begin, prepare, transcribe, check, id = 'one' } = {}) {
+    const frames = [], controller = new AbortController();
+    const generate = Object.assign(async () => {}, { prepare: prepare ?? (async () => {}) });
+    const screen = { live: () => !controller.signal.aborted, signal: controller.signal, isDraft: value => value === 'draft' };
+    const session = connect({
+      clients: { stt: { transcribe, begin: begin ?? (({ onStatus }) => onStatus({ status: 'ready' })) }, generate },
+      send: frame => frames.push(frame), sendBinary() {}, close() {},
+      hello: async () => ({ settings: normalizeVoiceSettings({}), uiLang: 'ja', phrases: PHRASES,
+        todayCallSeconds: 0, usage: { add: async () => {} } }),
+    }, { screen,
+      check: check ?? (async () => true) });
+    const done = session.onMessage(JSON.stringify({ t: 'hello', target: { kind: 'chat', sessionId: id } }), false);
+    return { session, frames, controller, done, screen };
+  }
+  for (const [code, options] of [
+    ['stt', { begin: ({ onStatus }) => onStatus({ status: 'unavailable' }) }],
+    ['tts', { prepare: async () => { throw new Error('failed'); } }],
+    ['timeout', { begin() {} }],
+  ]) {
+    const failed = start(options);
+    await waitFor(() => failed.frames.length > 0);
+    t.ok('準備の失敗は ready を送らず終了 ' + code, failed.frames.length === 1 &&
+      failed.frames[0]?.code === code && failed.frames[0]?.fatal);
+  }
+  const waiting = Promise.withResolvers();
+  const delayed = start({ check: () => waiting.promise });
+  await sleep(5);
+  delayed.controller.abort();
+  waiting.resolve(true);
+  await delayed.done;
+  t.ok('認可の途中で画面を閉じたら購読も応答もしない', !delayed.session.target && !delayed.frames.length);
+  const ready = Promise.withResolvers();
+  let report;
+  const after = start({ begin: ({ onStatus }) => { report = onStatus; }, prepare: () => ready.promise });
+  await waitFor(() => report);
+  report({ status: 'ready' });
+  await sleep(5);
+  t.ok('聞き取りだけ準備済みでも開始しない', !after.frames.length && !after.session.target);
+  ready.resolve();
+  await after.done;
+  t.ok('失敗と期限切れの後も両方そろえば開始', after.frames[0]?.t === 'ready');
+  after.session.close();
+
+  let reads = 0;
+  const checking = Promise.withResolvers();
+  let pending = false;
+  const lost = start({
+    check: () => pending ? checking.promise : true,
+    transcribe: async () => { reads++; return { text: '' }; },
+  });
+  await lost.done;
+  pending = true;
+  for (let i = 0; i < 8; i++) lost.session.onMessage(toneFrame(true), true);
+  const muted = lost.session.onMessage(JSON.stringify({ t: 'mute', on: true }), false);
+  // 確定の予約から推論開始までの間に画面だけが切れ、切断通知はまだ届いていない。
+  lost.screen.live = () => false;
+  await muted;
+  checking.resolve(true);
+  t.ok('画面が切れたら次の定期確認を待たず聞き取りを止める', lost.frames[0]?.t === 'ready' && reads === 0);
+  lost.session.close();
+
+  for (const sent of ['draft', 'other']) {
+    const fresh = start({ id: null });
+    await fresh.done;
+    await fresh.session.onMessage(JSON.stringify({ t: 'target', target: { kind: 'chat', sessionId: 'draft' } }), false);
+    t.ok('宛先が先に届いても画面の送信まで購読しない', !fresh.session.target.sessionId);
+    fresh.screen.onFirstSend(sent);
+    await waitFor(() => fresh.session.target?.sessionId || fresh.frames.at(-1)?.fatal);
+    t.ok('画面の送信先との照合 ' + sent, sent === 'draft' ? fresh.session.target?.sessionId === sent :
+      !fresh.session.target && fresh.frames.at(-1)?.code === 'voice-target');
+    fresh.session.close();
+  }
+}
+
 export default async function (t) {
+  await cloudPreparation(t);
   {
     const read = [];
     const qwen = { warmup: async () => {}, status: () => ({ phase: 'ready' }),

@@ -37,6 +37,27 @@ function nestedRootPaint() {
   return paint;
 }
 
+test('a channel call stays a card at the thread root without a reply summary', () => {
+  const room = { kind: 'channel', channelId: 'dev' } as const;
+  const start = { kind: 'callStarted', call: 'a', room, startedAt: 1 } as const;
+  const end = { kind: 'callEnded', call: 'a', startId: 'p0', startedAt: 1, endedAt: 1080001, count: 5, keep: true } as const;
+  const live = { room, joined: false, count: 2, startedAt: 1 };
+  let ended = false;
+  const rows = createChannelPosts<P>(createRoot, host, vi.fn(), p => {
+    if (p.id === 'p1') return { text: '', call: { end } };
+    return { text: '', call: { start, replies: 4, ...(ended ? { end, run: vi.fn() } : { live }) } };
+  });
+  rows.show({ posts: posts(1) });
+  expect(host.querySelector('.conversation-call[data-live]')).toBeTruthy();
+  expect(host.querySelector('.thread-summary')).toBeNull();
+  ended = true;
+  rows.show({ posts: posts(2) });
+  expect(host.querySelector('[data-post-id="p0"] .conversation-call button')).toBeTruthy();
+  expect(host.querySelector('.thread-summary')).toBeNull();
+  expect(host.querySelector('[data-post-id="p1"] .conversation-line')).toBeTruthy();
+  rows.show();
+});
+
 test('rows painted with a nested synchronous React render keep the whole list', () => {
   const rows = createChannelPosts<P>(createRoot, host, nestedRootPaint());
   rows.show({ posts: posts(3) });

@@ -8,6 +8,23 @@ ipcRenderer.on('pleiad:window-front-changed', (_event, value) => {
   for (const listener of [...frontListeners]) { try { listener(windowFront); } catch { /* 1 つの失敗で止めない */ } }
 });
 contextBridge.exposeInMainWorld('plyDesktop', {
+  callNotification: {
+    update: (hostId, data, labels, uid) => ipcRenderer.send('callNotification.update', hostId, data, labels, uid),
+    onAction: listener => {
+      const handler = (_event, data, uid) => listener(data, uid);
+      ipcRenderer.on('callNotification.action', handler);
+      return () => ipcRenderer.removeListener('callNotification.action', handler);
+    },
+  },
+  callWindow: {
+    open: request => ipcRenderer.invoke('callWindow.open', request),
+    send: (ref, type, data) => ipcRenderer.send('callWindow.owner', ref, type, data),
+    listen: listener => {
+      const handler = (_, ref, type, data) => listener(ref, type, data);
+      ipcRenderer.on('callWindow.event', handler);
+      return () => ipcRenderer.removeListener('callWindow.event', handler);
+    },
+  },
   windowFront: {
     get: () => windowFront,
     onChange: listener => { frontListeners.add(listener); return () => frontListeners.delete(listener); },

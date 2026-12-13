@@ -136,6 +136,8 @@ export async function bootDesktop({ linked = false, packaged = false, platform =
     './login-item.cjs': { ...loginItem, createLoginItem(options) { calls.login = options; return loginItem.createLoginItem(options); } },
     './legacy-cleanup.cjs': { removeLegacyUpdaterCache: () => false },
     './plus-link.cjs': plusLink,
+    './call-window.cjs': { attachCallWindows() {} },
+    './call-toast.cjs': load('./call-toast.cjs'),
     './switch.cjs': {
       startSwitch: options => { const control = { replacing: false, cancelled: false, cancel() { this.cancelled = true; }, options }; calls.switches.push(control); return control; },
       incompatibleDialog: () => async () => 'later',

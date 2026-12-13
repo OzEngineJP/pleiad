@@ -20,8 +20,10 @@ class NotifyHubRouteTest {
         saveNotifySettings(NotifySettings(enabled = true))
     }
 
+    private val received = mutableListOf<NotifyAction>()
+
     private fun hub(store: FileDeviceStore) = NotifyHub(store, Loop(), "kt-test", "kt-phone", object : NotifySink {
-        override fun act(actions: List<NotifyAction>, settings: NotifySettings) {}
+        override fun act(actions: List<NotifyAction>, settings: NotifySettings) { received.addAll(actions) }
     }, lineBackoff = Backoff(60_000, 60_000, 60_000), plusIdToken = { null })
 
     @Suppress("UNCHECKED_CAST")
@@ -31,6 +33,18 @@ class NotifyHubRouteTest {
     }
 
     private fun <T> using(hub: NotifyHub, fn: () -> T): T = try { hub.start(); fn() } finally { hub.stop() }
+
+    @Test fun ignoresOtherHostsAndInactivePairingsBeforePlanning() {
+        val hub = hub(store("plus"))
+        val close = PushNotice(1, 1, NoticeKind.CALL_CLOSE, hostId, "", "", "", null, null, ringId = "r")
+        using(hub) {
+            hub.receive(creds("own"), close)
+            hub.receive(creds("plus"), close.copy(hostId = "other"))
+            assertEquals(0, received.size)
+            hub.receive(creds("plus"), close)
+            assertEquals(NotifyAction.Close(NotifyPlanner.callKey(hostId, "r")), received.single())
+        }
+    }
 
     @Test fun aPlusOnlyHostGetsALineWithThePlusCredentials() {
         val hub = hub(store("plus"))

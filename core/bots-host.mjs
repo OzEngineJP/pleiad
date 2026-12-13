@@ -52,6 +52,7 @@ import { createBotEnablement } from './bots/enablement.mjs';
 import { createMemoryService } from './memory/service.mjs';
 import { createMemoryLearner } from './memory/learn.mjs';
 import { createDispatcher } from './bots/dispatch.mjs';
+import { createCallBots } from './bots/call-turn.mjs';
 import { createBotNextActions } from './bots/next-actions.mjs';
 import { createRoutineService } from './routines/service.mjs';
 import { clock as routinesClock } from './routines/clock.mjs';
@@ -244,6 +245,7 @@ export function createBotHost(deps) {
   return {
     enablement,
     currentSessionOf,
+    createCallBots: options => createCallBots({ ...options, host, channels, bots }),
     async withPost(args, author, fn) {
       await requirePost(args, author);
       return withPost(args, author, async () => { await requirePost(args, author); return fn(); });

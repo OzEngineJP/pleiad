@@ -1,0 +1,21 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/call_surface" />
+    <item>
+        <shape>
+            <gradient android:type="radial" android:centerX="15%" android:centerY="0%"
+                android:gradientRadius="140dp" android:startColor="@color/call_blue" android:endColor="@android:color/transparent" />
+        </shape>
+    </item>
+    <item>
+        <shape>
+            <gradient android:type="radial" android:centerX="93%" android:centerY="25%"
+                android:gradientRadius="124dp" android:startColor="@color/call_purple" android:endColor="@android:color/transparent" />
+        </shape>
+    </item>
+    <item>
+        <shape>
+            <gradient android:type="radial" android:centerX="50%" android:centerY="108%"
+                android:gradientRadius="110dp" android:startColor="@color/call_blue" android:endColor="@android:color/transparent" />
+        </shape>
+    </item>
+</layer-list>

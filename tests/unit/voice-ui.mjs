@@ -16,6 +16,7 @@ import { downsample, floatTo16BitPcm, rms, s16leToFloat32 } from '../../web/voic
 import { createPlayer } from '../../web/voice/player.mjs';
 import { createCallEngine } from '../../web/voice/engine.mjs';
 import { captureErrorReason } from '../../web/voice/capture.mjs';
+import { botCallEntry } from '../../web/call/conversations.mjs';
 import { createChatVoiceSender } from '../../web/voice/chat-send.mjs';
 import { normalizeSentence } from '../../web/voice/reading-mark.mjs';
 import { tokensOf } from '../../web/voice/live-bubble.mjs';
@@ -46,6 +47,16 @@ class FakeContext {
 const pcm = (samples) => new Uint8Array(samples * 2);
 
 export default async function (t) {
+  {
+    const peer = { dmSessionId: 'dm-session', dmChannelId: 'dm-channel' };
+    const sidebar = { dmBot: (at, id, session) => at === 'other' && session === peer.dmSessionId ? peer : null };
+    const calls = { entry: (at, room) => ({ at, room }) };
+    const entry = botCallEntry(sidebar, calls, 'other', 'dm-session');
+    t.ok('bot の会話は同じホストの DM だけを開く', entry.at === 'other' && entry.room.kind === 'dm'
+      && entry.room.channelId === peer.dmChannelId && botCallEntry(sidebar, calls, 'local', 'dm-session') === null);
+    t.ok('bot の一覧が遅れても通常チャットの通話へ戻さない',
+      Boolean(botCallEntry(sidebar, null, 'other', 'dm-session', { botId: 'a' })));
+  }
   {
     const row = { id: 'voice-chat', deletedBot: { id: 'gone', name: 'ソラ' } };
     const state = { current: row.id, sessions: [row], cwd: '', mode: 'default' };
@@ -411,7 +422,7 @@ export default async function (t) {
     t.ok('読み上げの失敗: 通話を終えても消える', tts.log.tts.join() === 'true,false,true,false');
 
     // (b) 通話の状態: 原因が解けたら・×・次の通話で消える。時間では消さない
-    const stateCodes = ['daily-limit', 'limit-daily', 'denied', 'no-device', 'busy', 'start', 'start-timeout', 'app-update'];
+    const stateCodes = ['cloud-voice-credit', 'daily-limit', 'limit-daily', 'denied', 'no-device', 'busy', 'start', 'start-timeout', 'app-update'];
     const endedCodes = ['limit-call', 'limit-idle', 'link'];
     t.ok('状態の表: 全部の code が辞書の語・設定を開く・種類・消える条件を持つ（文言は voice.note.*）', [...stateCodes, ...endedCodes].every((c) => STATUS_NOTES[c]?.key && typeof STATUS_NOTES[c].settings === 'boolean' && ['state', 'ended'].includes(STATUS_NOTES[c].tone) && Array.isArray(STATUS_NOTES[c].clears)));
     const clearedBy = (code, event) => { const x = rig(); x.n.showStatus(code, 'chat:s1'); return x.n.clear(event) && x.n.status === null; };

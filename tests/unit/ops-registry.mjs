@@ -19,8 +19,15 @@ const throws = (fn) => { try { fn(); return null; } catch (e) { return String(e.
 export default async function (t) {
   // ---- defineOp の検査
   t.ok('正しい定義は通り、input は strict になる', (() => { const op = defineOp(base('t.ok')); return op.kind === 'op' && op.scope === 'global' && op.modeGate === true && op.input.safeParse({ x: 1 }).success === false; })());
+  const nested = defineOp(base('t.group2.readAll'));
+  const [entry] = createRegistry({ ops: [nested] }).describe({ by: 'human', via: 'ui' }, 'ja');
+  t.ok('3 段の操作名を受け付け、CLI のパスに全段を残す', entry.cli.path.join('/') === 't/group2/readAll');
   const bad = [
-    ['id が <領域>.<動詞> でない', base('nodot')],
+    ['id が 1 段', base('nodot')],
+    ['id が 4 段', base('t.group.sub.read')],
+    ['領域が大文字始まり', base('T.group.read')],
+    ['中間の名前が大文字始まり', base('t.Group.read')],
+    ['動詞が大文字始まり', base('t.group.Read')],
     ['summary のキーが id と合わない', base('t.a', { summary: 'agent:ops.t.b.summary' })],
     ['秘密の出力をAIに公開できない', base('t.a', { humanSecretOutput: true })],
     ['risk が不正', base('t.a', { risk: 'admin' })],

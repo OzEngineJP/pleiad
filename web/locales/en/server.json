@@ -1625,10 +1625,6 @@
       "table": "The table is on the screen",
       "log": "The log is on the screen"
     },
-    "call": {
-      "shareOn": "(Started sharing the screen)",
-      "shareOff": "(Stopped sharing the screen)"
-    },
     "wait": {
       "ack": {
         "1": "Okay, let me check",

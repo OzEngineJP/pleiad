@@ -54,6 +54,11 @@
     "back": "Back"
   },
   "notifications": {
+    "callTitle": "Incoming call from {{name}}",
+    "callStarted": "Started a call in {{place}}",
+    "callPlain": "Started a call",
+    "decline": "Decline",
+    "accept": "Join",
     "completed": "Work finished",
     "failed": "Work failed",
     "waitingReply": "Waiting for your reply",

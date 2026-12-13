@@ -51,7 +51,7 @@ const targetOf = (raw) => {
  * @param {(line: string, fields?: object) => void} [d.log]
  * @param {{ stt?: object, tts?: object }} [d.clients]  テスト用の差し替え
  */
-export function createVoiceSession({ send, sendBinary, close, hello, log = () => {}, now = Date.now, clients = {}, idleEndMs = IDLE_END_MS, tickMs = VOICE_TICK_MS, waitTickMs = WAIT_TICK_MS, onTarget = () => {} }) {
+export function createVoiceSession({ prepare, send, sendBinary, close, hello, log = () => {}, now = Date.now, clients = {}, idleEndMs = IDLE_END_MS, tickMs = VOICE_TICK_MS, waitTickMs = WAIT_TICK_MS, onTarget = () => {} }) {
   let ctx = null;            // hello で引いたもの
   let stt = null, speaker = null, reader = null;
   let wait = null, waitTimer = null;   // 受け取りの一言・待ちの実況（設定でどちらもオフ・辞書が無ければ null）
@@ -69,12 +69,13 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
   const speak = (text, info) => {
     if (spkMuted || closed) return;
     if (halted) { if (held.length < HELD_MAX) held.push({ text, info }); return; }
-    turnSpoke = true;
     lastActivityAt = now();
     if (lat && !lat.firstSentenceAt) lat.firstSentenceAt = now();
     const id = speaker.speak(text, { first: info.first, ...(info.skip ? { skip: info.skip } : {}) });
-    if (id !== null && spoken.length < HELD_MAX * 2) spoken.push({ id, text, info });
-    if (id !== null) wait?.replySpoke(text);
+    if (id === null) return;
+    turnSpoke = true;
+    if (spoken.length < HELD_MAX * 2) spoken.push({ id, text, info });
+    wait?.replySpoke(text);
   };
 
   /**
@@ -137,9 +138,12 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
     const limit = DAILY_LIMIT_MINUTES * 60;
     if (ctx.todayCallSeconds >= limit) { send({ t: 'error', code: 'daily-limit', fatal: true }); close(); return; }
     const language = languageOf(settings, uiLang);
+    if (prepare) await prepare(language);
+    if (closed) return;
     const sttClient = clients.stt;
+    const ttsModel = clients.ttsModel ?? settings.ttsModel;
     const ttsClient = clients.tts ?? createTtsClient({ config: clients, language,
-      onStatus: event => send({ t: 'tts-status', ...event }), model: settings.ttsModel, voice: settings.ttsVoice, now, log });
+      onStatus: event => send({ t: 'tts-status', ...event }), model: ttsModel, voice: settings.ttsVoice, now, log });
     stt = createTranscriber({ client: sttClient, language, now, log, emit: onStt });
     // 受け取りの一言・待ちの実況（辞書が無い・どちらもオフなら作らない）。決まった文の音は通話の中で 1 回だけ合成して使い回す
     const waitPhrases = phrases?.wait;
@@ -159,7 +163,13 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
           sendBinary(frame);
         },
         end: (id, info) => send({ t: 'seg.end', id, ...info }),
-        fail: (id, reason) => send({ t: 'seg.fail', id, reason }),
+        fail: (id, reason, { code }) => {
+          if (code !== 'credit_exhausted' || !prepare) return send({ t: 'seg.fail', id, reason });
+          speaker.close();
+          turnSpoke = false;
+          send({ t: 'cancel' });
+          send({ t: 'error', code: 'cloud-voice-credit' });
+        },
       },
     });
     reader = createReplyReader({ say: speak, phrases });
@@ -174,11 +184,11 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
     timer = setInterval(tick, tickMs);
     timer.unref?.();
     onTarget(target);
-    send({ t: 'ready', sttModel: sttClient.model, ttsModel: settings.ttsModel, rate: ttsClient.sampleRate ?? TTS_SAMPLE_RATE,
+    send({ t: 'ready', sttModel: sttClient.model, ttsModel, rate: ttsClient.sampleRate ?? TTS_SAMPLE_RATE,
       turnHoldMs: TURN_HOLD_MS, bargeIn: BARGE_IN,
       limits: { callMinutes: CALL_LIMIT_MINUTES, dailyMinutes: DAILY_LIMIT_MINUTES, usedTodaySeconds: Math.round(ctx.todayCallSeconds) } });
-    ttsClient.warmup?.();
-    log('voice.start', { target: target?.kind ?? null, sttModel: sttClient.model ?? null, ttsModel: settings.ttsModel });
+    if (!prepare) ttsClient.warmup?.();
+    log('voice.start', { target: target?.kind ?? null, sttModel: sttClient.model ?? null, ttsModel });
   };
 
   const onStt = (ev) => {
@@ -276,7 +286,7 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
       }
     },
     /** この見ている先に、あとから加わった会話（新しい会話の id）の分を受けるため、見ている先を更新する */
-    setTarget(next) { target = targetOf(next) ?? target; onTarget(target); },
+    setTarget(next) { if (closed) return; target = targetOf(next) ?? target; onTarget(target); },
     close() { end(); },
     /** テスト・診断用 */
     get state() { return { muted, spkMuted, halted, callMs }; },

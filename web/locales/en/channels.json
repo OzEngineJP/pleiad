@@ -463,21 +463,28 @@
     "wake": "Woke at a reserved time"
   },
   "call": {
+    "history": {
+      "join": "Join",
+      "missed": "Missed call from {{name}}",
+      "unread": "Missed call",
+      "back": "Call back",
+      "ended": "Call ended · {{time}}",
+      "card": "Call · {{time}}",
+      "started": "{{name}} started a call",
+      "short": "Less than a minute",
+      "minutes": "{{count}} min",
+      "record": "Open record",
+      "thread": "Thread"
+    },
+    "updateRequired": "This host needs to be updated.",
     "title": "Call",
     "you": "You",
-    "lost": "{{name}} (not connected)",
-    "muted": "{{name}} (mic off)",
     "start": "Start a call",
-    "leave": "Leave the call",
     "leaveShort": "Leave",
     "join": "Join the call",
     "meta_one": "{{count}} person · {{time}}",
     "meta_other": "{{count}} people · {{time}}",
-    "count_one": "{{count}} person in the call",
-    "count_other": "{{count}} people in the call",
-    "sharingSelf": "Sharing “{{name}}”",
     "stopShare": "Stop sharing",
-    "sharingBy": "{{name}} is sharing their screen",
     "micOff": "Turn mic off",
     "micOn": "Turn mic on",
     "cameraOff": "Turn camera off",
@@ -485,7 +492,6 @@
     "share": "Share screen",
     "shareBusy": "Someone else is sharing their screen",
     "card": "Call in {{name}}",
-    "open": "Open the channel of this call",
     "pickTitle": "Choose what to share",
     "pickKind": "What to share",
     "pickScreen": "Entire screen",
@@ -493,30 +499,108 @@
     "pickNone": "Nothing to share",
     "cancel": "Cancel",
     "shareGo": "Share",
-    "kept": "The transcript is kept in the thread and on the pages of the people in the call",
-    "keptThreadOnly": "The transcript is kept in the thread. Your org’s rule keeps it out of pages",
     "saved": {
       "where": "This PC › Call records",
       "open": "Open"
-    },
-    "notice": {
-      "mic": "Your microphone isn’t available, so others can’t hear you. Check the microphone permission",
-      "camera": "Your camera isn’t available. Check the camera permission",
-      "cameraUpdate": "This phone’s Pleiad app is too old to use the camera in calls. Update Pleiad from the store (you can keep talking and watching others meanwhile)",
-      "share": "Couldn’t share your screen",
-      "shareBusy": "Someone else is sharing. Only one person can share at a time"
     },
     "error": {
       "full": "Calls are limited to {{max}} people. This one is full",
       "failed": "Couldn’t join the call",
       "removed": "You left the channel, so the call ended"
     },
+    "notice": {
+      "cameraUpdate": "This phone’s Pleiad app is too old to use the camera in calls. Update Pleiad from the store (you can keep talking and watching others meanwhile)"
+    },
     "voice": {
-      "transcribing": "Transcribing",
       "failed": "Couldn't start transcription. Voices still reach the call",
       "limit": {
         "call": "The bot reached its speaking limit for this call. Transcription continues",
         "daily": "The bot reached today's speaking limit. Transcription continues"
+      }
+    },
+    "v2": {
+      "elapsed": "Call time",
+      "panel": "Call panel",
+      "panelClose": "Close panel",
+      "hostUpdate": "This host needs an update",
+      "control": {
+        "minimize": "Minimize",
+        "close": "Close",
+        "restore": "Back to the call window",
+        "bar": "Call controls",
+        "more": "More"
+      },
+      "ring": {
+        "count_one": "Calling {{count}} person",
+        "count_other": "Calling {{count}} people",
+        "ringing": "Ringing",
+        "noAnswer": "No answer",
+        "again": "Call again"
+      },
+      "people": {
+        "count_one": "{{count}} person",
+        "count_other": "{{count}} people",
+        "search": "Search by name",
+        "inCall": "In the call",
+        "invite": "Can be invited",
+        "call": "Call"
+      },
+      "tab": {
+        "transcript": "Transcript",
+        "chat": "Chat",
+        "people": "People"
+      },
+      "transcription": {
+        "starting": "Preparing transcript",
+        "active": "Transcribing",
+        "partial": "Partly transcribing",
+        "off": "Transcript paused",
+        "error": "Can’t transcribe"
+      },
+      "transcript": {
+        "partialNote": "Only some people’s voices are being transcribed",
+        "offNote": "Transcription is paused. Voices still reach the call",
+        "errorNote": "Couldn’t start transcription. Voices still reach the call",
+        "startingNote": "Getting the transcript ready",
+        "empty": "Speak and the transcript appears here",
+        "speaking": "Started speaking",
+        "latest": "Jump to latest"
+      },
+      "chat": {
+        "thread": "Call thread",
+        "openMain": "Open in the main window",
+        "empty": "No messages yet",
+        "placeholder": "Reply in thread",
+        "send": "Send"
+      },
+      "bot": {
+        "title": "Add a bot",
+        "inCall": "In the call",
+        "unavailable": "Not available now",
+        "remove": "Remove",
+        "add": "Add",
+        "none": "No bots can join this call",
+        "reason": {
+          "noVoice": "Bot voice isn’t available on this host",
+          "daily": "Today’s bot voice limit is reached",
+          "call": "This call’s bot voice limit is reached"
+        },
+        "thinking": "Thinking",
+        "error": "Can’t respond"
+      },
+      "tile": {
+        "muted": "Mic off"
+      },
+      "share": {
+        "yours": "Your screen",
+        "whose": "{{name}}’s screen"
+      },
+      "incoming": {
+        "title": "Incoming call from {{name}}",
+        "started": "Started a call in {{place}}",
+        "startedPlain": "Started a call",
+        "decline": "Decline",
+        "accept": "Join"
       }
     }
   }

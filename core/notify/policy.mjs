@@ -36,7 +36,10 @@ export function normalizePcSettings(raw, base = DEFAULT_PC_SETTINGS) {
 /** 設定の項目名。approval・question・device はどれも「返事が要るとき」。 */
 export const settingOf = kind => ['approval', 'question', 'device'].includes(kind) ? 'reply' : ['failed', 'scheduleMissed'].includes(kind) ? 'failed' : kind === 'done' ? 'done' : null;
 
-export const ttlFor = kind => TTL_MS[kind] ?? TTL_MS.cancel;
+export function ttlFor(kind, remainingMs) {
+  if (kind === 'callRing' || kind === 'callClose') return Math.min(30_000, remainingMs ?? 30_000);
+  return TTL_MS[kind] ?? TTL_MS.cancel;
+}
 
 /**
  * スマホへ実際に届く道があるか。remote.status() の自前の中継（links.own）か Plus の中継（links.plus）の
