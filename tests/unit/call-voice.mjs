@@ -50,7 +50,7 @@ async function testTranscript(t) {
   const join = actor => rooms.run('call.join', actor, fixtures.requests['call.join']);
   const { callId, room } = await join(owner);
   await join(other);
-  const target = { kind: 'call', version: 2, callId, room, peer: owner.connId };
+  const target = { kind: 'call', version: 3, callId, room, peer: owner.connId };
   const results = [];
   const clients = { stt: { transcribe: () => results.shift() } };
   const voice = createCallVoice({
@@ -121,7 +121,7 @@ async function testTranscript(t) {
   const delayed = Promise.withResolvers();
   results.push(delayed.promise);
   b.frames(true, 8);
-  const ref = { version: 2, callId, room, channelId: room.channelId };
+  const ref = { version: 3, callId, room, channelId: room.channelId };
   await rooms.run('call.leave', owner, ref);
   await rooms.run('call.leave', other, ref);
   const ending = transcript.flush(callId);
@@ -220,7 +220,7 @@ async function testCallBots(t) {
   const members = [bot.id];
   const turns = createCallBots({
     rooms, transcript, voice, now: clock.now,
-    channels: { callHistory: async () => [{ author: { kind: 'bot', botId: 'fox' } }], post: args => posts.push(args), get: async ({ channelId }) => channelId === 'dm'
+    channels: { lastBot: async (_channelId, choices) => choices.has('fox') ? 'fox' : null, post: args => posts.push(args), get: async ({ channelId }) => channelId === 'dm'
       ? { id: channelId, kind: 'dm', botId: bot.id } : { id: channelId, kind: 'channel', members } },
     bots: { list: async () => [bot, { ...bot, id: 'other', dmSessionId: 'other' }, { ...bot, id: 'fox', name: 'Fox' }] },
     host: {
@@ -236,21 +236,19 @@ async function testCallBots(t) {
   const join = fixtures.requests['call.join'];
   const { room, callId } = await rooms.run('call.join', actor, join);
   await rooms.run('call.join', other, join);
-  const ref = { version: 2, channelId: room.channelId, room, callId };
+  const ref = { version: 3, channelId: room.channelId, room, callId };
   await turns.start(actor, ref);
   const sockets = [actor, other].map(person => {
     const ws = fakeWs();
     voice.connect(ws, person);
-    ws.hello({ version: 2, kind: 'call', room, callId, peer: person.connId });
+    ws.hello({ version: 3, kind: 'call', room, callId, peer: person.connId });
     return ws;
   });
   await clock.flush();
   const edit = (action, requestId, who = actor) => turns.run('call.bot.' + action, who, { ...ref, requestId, botId: bot.id });
   const error = promise => promise.then(() => null, e => e);
   const choices = await turns.run('call.bot.list', actor, ref);
-  t.ok('1 日の上限は理由だけを返し、在席を保つ', choices.bots.length === 1 && !choices.bots[0].available
-    && choices.bots[0].reason === 'daily' && (await error(edit('add', '1')))?.params.reason === 'daily'
-    && sockets.every(ws => ws.readyState === ws.OPEN));
+  t.ok('1 日の上限でも文字で話せる bot を選べる', choices.bots.length === 1 && choices.bots[0].available);
   seconds = 0;
   t.ok('キーなしで手元の読み上げを使える', !(await voice.botReason(room.channelId, callId)));
   t.ok('読み上げの実装がなければ音声を使えない', await createCallVoice({}).botReason(room.channelId, callId) === 'tts');
@@ -353,9 +351,21 @@ async function testCallBots(t) {
   result = { text: '[[no-reply]]' };
   await human('silent');
   t.ok('沈黙の印は読み上げず記録しない', prompts.at(-1).prompt.includes(result.text) && replies().length === 5);
+  seconds = DAILY_LIMIT_MINUTES * 60;
+  result = { text: 'Text only.' };
+  const before = audio.length;
+  await human('limited');
+  t.ok('日次上限後も文字で返し、理由を通知する', replies().at(-1).text === result.text && audio.length === before
+    && sockets[1].json.some(m => m.t === 'limit' && m.reason === 'daily'));
+  await turns.run('call.bot.remove', other, { ...ref, requestId: '13', botId: bot.id });
+  await turns.run('call.bot.add', other, { ...ref, requestId: '14', botId: bot.id });
+  await human('limited-again');
+  t.ok('上限後に再追加しても挨拶と返事は文字だけで残る', replies().length === 7 && audio.length === before
+    && turns.live(callId).bots[0].status === 'listening');
+  seconds = 0;
   rooms.close();
   await human('ended');
-  t.ok('終了後は起こさず投稿は常に0件', prompts.length === 9 && !posts.length);
+  t.ok('終了後は起こさず投稿は常に0件', prompts.length === 11 && !posts.length);
   await transcript.flush(callId);
   prepared = false;
   preparationFails = true;

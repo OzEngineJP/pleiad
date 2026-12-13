@@ -78,7 +78,7 @@ async function journalTests(t, dir) {
     const added = events.filter(e => e.op === 'add' && e.post?.notice?.call === 'silent');
     t.ok('無言でも開始と終了が各一つ、親にも重複を除いた人数', added.length === 2 &&
       added[1].post.threadId === startId && root.callEnd.count === 2 && root.notice.kind === 'callStarted');
-    const read = (callId, offset = 0) => ({ version: 2, callId, offset, limit: 1 });
+    const read = (callId, offset = 0) => ({ version: 3, callId, offset, limit: 1 });
     t.ok('チャットは記録に含めない', !(await journal.transcript(read('silent'), viewer)).posts.length);
 
     const notices = [];

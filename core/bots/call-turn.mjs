@@ -156,9 +156,8 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
       }));
       const available = new Set(choices.filter(b => b.available).map(b => b.botId));
       if (available.size > 1) {
-        const posts = await channels.callHistory(channelId);
-        const last = posts.findLast(p => !p.deletedAt && p.author.kind === 'bot' && available.has(p.author.botId));
-        if (last) choices.sort((a, b) => Number(b.botId === last.author.botId) - Number(a.botId === last.author.botId));
+        const last = await channels.lastBot(channelId, available);
+        if (last) choices.sort((a, b) => Number(b.botId === last) - Number(a.botId === last));
       }
       valid();
       return { bots: choices };

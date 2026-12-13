@@ -1642,7 +1642,7 @@ async function runServerIntegration(t) {
       ticket: await makeMemberTicket(phoneKey, TENANT, callee) });
     const phone = await phoneConn.openAppWs();
     try {
-      const invoke = (client, id, args = {}) => client.cmd('invoke', { op: 'call.' + id, args: { version: 2, ...args } });
+      const invoke = (client, id, args = {}) => client.cmd('invoke', { op: 'call.' + id, args: { version: 3, ...args } });
       const room = { kind: 'channel', channelId: callChannel };
       const media = { audio: true, camera: false, screen: false };
       const start = { room, channelId: callChannel, media, intent: 'start', requestId: 'start' };

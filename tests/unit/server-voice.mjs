@@ -118,10 +118,10 @@ async function cloudCalls(t, dataDir, creditTest = false) {
       await call.closed;
 
       const { callId } = await rooms.run('call.join', actor, { ...fixtures.requests['call.join'], room, channelId: 'dm' });
-      await turns.start(actor, { version: 2, room, channelId: 'dm', callId });
+      await turns.start(actor, { version: 3, room, channelId: 'dm', callId });
       const dm = async (targetRoom = room, peer = actor.connId) => {
         const c = await voiceSocket({ port: server.address().port, token: 'fixture', query: '&mode=call' });
-        c.send({ t: 'hello', target: { version: 2, kind: 'call', room: targetRoom, callId, peer } });
+        c.send({ t: 'hello', target: { version: 3, kind: 'call', room: targetRoom, callId, peer } });
         await waitFor(() => c.json.length);
         return c;
       };
@@ -156,9 +156,15 @@ async function cloudCalls(t, dataDir, creditTest = false) {
       speech = false;
       speak();
       await waitFor(() => member.json.some(m => m.code === 'cloud-voice-credit'));
+      const edit = action => turns.run('call.bot.' + action, actor, {
+        version: 3, room, channelId: 'dm', callId, requestId: action, botId: bot.id,
+      });
+      await edit('remove');
+      await edit('add');
+      t.ok('残高不足でも再追加した bot が聞き取れる', await waitFor(() => turns.live(callId).bots[0]?.status === 'listening'));
       speak();
       const replies = () => transcript.live(callId).rows.filter(row => row.speaker.kind === 'bot');
-      t.ok('残高不足後も聞き取りと文字の応答は有効', await waitFor(() => replies().length === 3) &&
+      t.ok('残高不足後も聞き取りと文字の応答は有効', await waitFor(() => replies().length === 4 && replies().at(-1).text === 'こんにちは。') &&
         rows.length === 2 && requests === 3 &&
         member.json.some(m => m.code === 'cloud-voice-credit' && !m.fatal));
       ws.emit('close');

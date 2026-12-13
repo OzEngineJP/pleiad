@@ -32,7 +32,7 @@ import { FoldRow, type FoldRowApi } from './channels/FoldRow';
 import { CallEntry, RoomMarks, ContinuedCall, type Entry } from './channels/ConversationCall';
 import { requestId } from './call/parts';
 import { createCallController } from './call/controller.mjs';
-import { PageChunk, POST_LIMIT, parseCallOutput } from '../../core/call/contract.mjs';
+import { CALL_VERSION, PageChunk, POST_LIMIT, parseCallOutput } from '../../core/call/contract.mjs';
 import { SharePicker, type CallPicker } from './channels/ChannelCall';
 import { CallScreen, IncomingCards, MiniWindow, type CallWindowProps } from './call';
 import { bindAndroidCalls } from './call/android.mjs';
@@ -397,7 +397,7 @@ export const conversationCallUI = {
       },
     };
   },
-  contract: { PageChunk, POST_LIMIT, parseCallOutput },
+  contract: { CALL_VERSION, PageChunk, POST_LIMIT, parseCallOutput },
   head() {
     const el = contentsHost();
     const root = createRoot(el);

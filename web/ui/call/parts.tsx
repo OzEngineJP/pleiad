@@ -248,7 +248,7 @@ export function RowAv({ view, row }: { view: View; row: Row }) {
   return <PersonAv uid={known ? known.uid : undefined} name={speaker.name} avatarVersion={speaker.avatarVersion} />;
 }
 
-/** 古い版のホスト（version:2 でない）では、通話の入口の代わりにこの 1 行だけ出す */
+/** 古い版のホストでは、通話の入口の代わりにこの 1 行だけ出す */
 export function HostUpdateNotice() {
   return <span className="cv-root cv-old" role="note">{t('channels:call.v2.hostUpdate')}</span>;
 }

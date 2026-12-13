@@ -1,7 +1,7 @@
 import { EventEmitter, once } from 'node:events';
 import { START_MS, RECHECK_MS } from './cloud.mjs';
 import { createTranscriber } from './stt.mjs';
-import { VoiceHello } from '../call/contract.mjs';
+import { CALL_VERSION, VoiceHello } from '../call/contract.mjs';
 import { createReplyReader } from './reply-reader.mjs';
 import { createSpeaker } from './speaker.mjs';
 import { createTtsClient, TTS_SAMPLE_RATE } from './tts.mjs';
@@ -86,7 +86,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
           // 残高不足は通話が終わるまで読み上げだけを停止し、文字の応答を残す。
           v.noCredit = true;
           v.cancel?.();
-          for (const m of v.members) sendJson(m.ws, { t: 'error', code: 'cloud-voice-credit' });
+          notifyLimit(v);
         },
       },
     });
@@ -107,7 +107,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       v.limited = reason;
       v.speaker?.cancel();
       everyone(v, { t: 'cancel' });
-      everyone(v, { t: 'limit', reason });
+      notifyLimit(v);
       log('voice.call_limit', { reason });
     }
   }
@@ -242,7 +242,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       try { msg = JSON.parse(data.toString()); } catch { return reject('INVALID'); }
       if (!hello) {
         const parsed = VoiceHello.safeParse(msg);
-        if (!parsed.success) return reject(msg?.t === 'hello' && msg.target?.version !== 2 ? 'CALL_UPDATE_REQUIRED' : 'INVALID');
+        if (!parsed.success) return reject(msg?.t === 'hello' && msg.target?.version !== CALL_VERSION ? 'CALL_UPDATE_REQUIRED' : 'INVALID');
         hello = true;
         setup(parsed.data.target).catch(() => reject('INVALID'));
       } else if (msg?.t === 'spk') {
@@ -266,11 +266,15 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     return receive;
   }
 
-  async function botEndpoint(dm = false) {
+  async function botReason(_channelId, _callId, dm) {
     // bot は音声接続より先に参加する。Plus の券は認可後にだけ取る。
-    if (!clients.tts && !clients.generate && !(cloudClients && dm)) return { reason: 'tts' };
-    const today = (await usage.today()).callSeconds;
-    return today >= DAILY_LIMIT_MINUTES * 60 ? { reason: 'daily' } : { today };
+    return !clients.tts && !clients.generate && !(cloudClients && dm) ? 'tts' : undefined;
+  }
+
+  function notifyLimit(v) {
+    for (const m of v.members) sendJson(m.ws, v.noCredit
+      ? { t: 'error', code: 'cloud-voice-credit' }
+      : { t: 'limit', reason: v.limited });
   }
 
   // DM では席が先にできる。手元のモデルは並行して開き、クラウドは認可済みの接続を待つ。
@@ -280,9 +284,15 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       signal: AbortSignal.any([signal, AbortSignal.timeout(START_MS)]),
     });
     if (dm && cloudClients) await connected();
-    const [{ today, reason }, prefs] = await Promise.all([botEndpoint(dm), v.speaker ? null : getPrefs()]);
+    const [{ callSeconds: today }, prefs] = await Promise.all([usage.today(), v.speaker ? null : getPrefs()]);
     signal.throwIfAborted();
-    if (reason || v.limited || v.noCredit || voices.get(callId) !== v) throw new Error('tts');
+    if (voices.get(callId) !== v) throw new Error('tts');
+    if (today >= DAILY_LIMIT_MINUTES * 60) v.limited ??= 'daily';
+    if (v.noCredit || v.limited) {
+      await connected();
+      notifyLimit(v);
+      return;
+    }
     if (!v.speaker) {
       v.todayAtStart = today;
       v.env = { settings: normalizeVoiceSettings(prefs.voice), lng: uiLang() };
@@ -300,11 +310,17 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
   // 1 回の合成を全席で共有。文の番号と時間の上限は通話を通じて保つ。
   async function speakBot({ callId, text, signal }) {
     const v = voices.get(callId);
-    if (!v?.members.size || signal.aborted || v.noCredit) return;
+    if (!v?.members.size || signal.aborted || v.noCredit || v.limited) return;
     const cloud = v.cloud;
     if (cloud && !await cloud.recheck()) return;
-    if (!v.speaker) await prepareBot(callId, !!cloud, signal);
-    else if (v.limited || (await botEndpoint(!!cloud)).reason) throw new Error('tts');
+    if (!v.speaker) {
+      await prepareBot(callId, !!cloud, signal);
+      if (!v.speaker) return;
+    } else if ((await usage.today()).callSeconds >= DAILY_LIMIT_MINUTES * 60) {
+      v.limited = 'daily';
+      notifyLimit(v);
+      return;
+    }
     if (signal.aborted || voices.get(callId) !== v || v.cloud !== cloud) return;
     const done = Promise.withResolvers();
     let remaining = 0, error = false;
@@ -344,7 +360,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
   }
 
   return {
-    botReason: async (_channelId, callId, dm) => voices.get(callId)?.limited ?? (await botEndpoint(dm)).reason,
+    botReason,
     prepareBot,
     botReady: () => clients.generate?.ready?.() === true,
     speakBot,

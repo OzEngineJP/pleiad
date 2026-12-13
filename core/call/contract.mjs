@@ -1,4 +1,4 @@
-// 通話 v2 の境界。形だけを検査する。本人・所属・現在の席は必ずホストが照合する。
+// 通話 v3 の境界。形だけを検査する。本人・所属・現在の席は必ずホストが照合する。
 import { z } from 'zod';
 import { checkCandidate, checkSdp } from './signal.mjs';
 
@@ -16,7 +16,8 @@ const uid = id.nullable(); // ローカル所有者
 const n = z.int().nonnegative();
 const positive = z.int().positive();
 const bool = z.boolean();
-const version = lit(2);
+export const CALL_VERSION = 3;
+const version = lit(CALL_VERSION);
 const face = { name: z.string(), avatarVersion: positive.nullable() };
 const person = obj({ uid, ...face });
 const media = obj({ audio: bool, camera: bool, screen: bool });
@@ -61,7 +62,8 @@ export const Missed = z.union([obj({ ...missed, room, anchorId: id }), obj(misse
 const rings = obj({ ringId: id, ...person.shape, status: z.enum(['ringing', 'noAnswer']) }).array();
 const bot = { botId: id, ...face, reason: id.optional() };
 const choices = obj({ ...bot, available: bool }).array();
-const bots = obj({ ...bot, generation: n, status: z.enum(['ringing', 'listening', 'thinking', 'speaking', 'error']) }).array();
+// 状態の追加で参加や配信全体を落とさない。画面は知っている状態だけを飾る。
+const bots = obj({ ...bot, generation: n, status: id }).array();
 const botEdit = C.safeExtend({ botId: id, requestId: id });
 
 // 既存の交渉の検査を safeParse からも使えるようにする。
@@ -114,7 +116,7 @@ export const inputs = {
 };
 
 export function parseCallInput(op, value) {
-  if (value?.version !== 2) {
+  if (value?.version !== CALL_VERSION) {
     throw Object.assign(new Error('CALL_UPDATE_REQUIRED'), { code: 'CALL_UPDATE_REQUIRED' });
   }
   const result = Object.hasOwn(inputs, op) && inputs[op].safeParse(value);
@@ -283,7 +285,7 @@ export const NotificationAction = obj({ hostId: id, ringId: id, action: z.enum([
 
 // 共有する最小の一回分。変更する試験は structuredClone して使う。
 const roomExample = { kind: 'channel', channelId: 'channel-1' };
-const ref = { version: 2, channelId: roomExample.channelId, room: roomExample };
+const ref = { version: CALL_VERSION, channelId: roomExample.channelId, room: roomExample };
 const call = { ...ref, callId: 'call-1' };
 const { callId } = call;
 const startedAt = 1_800_000_000_000;
@@ -295,7 +297,7 @@ const other = { uid: 'person-2', name: 'Sam', avatarVersion: 1 };
 const devices = { audio: true, camera: false, screen: false };
 const connection = { self: 'peer-1', seatMs: 5000, renewMs: 2000 };
 const remote = { ...other, id: 'peer-2', media: devices };
-const roomState = { version: 2, hostInstance: 'instance-1', self: connection.self, max: 6 };
+const roomState = { version: CALL_VERSION, hostInstance: 'instance-1', self: connection.self, max: 6 };
 const requestId = 'request-1';
 const ringId = 'ring-1';
 const invite = { ringId, expiresAt: startedAt + 30_000 };
@@ -315,25 +317,25 @@ const record = {
 };
 const edit = { ...call, requestId, botId: 'bot-1' };
 const botExample = { botId: edit.botId, name: 'Helper', avatarVersion: null };
-const page = { version: 2, callId, offset: 0, limit: POST_LIMIT };
+const page = { version: CALL_VERSION, callId, offset: 0, limit: POST_LIMIT };
 const transcript = { callId, selfId: 'owner', posts: [post], nextOffset: null };
 const ringAction = { ...call, requestId, ringId };
 const requests = {
-  'call.rooms': { version: 2 },
+  'call.rooms': { version: CALL_VERSION },
   'call.join': { ...ref, intent: 'start', requestId, media: devices },
   'call.state': { ...call, media: devices },
   'call.signal': { ...call, to: remote.id, kind: 'offer', sdp: 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n' },
   'call.leave': call,
   'call.snapshot': { ...call, afterSeq: 0 },
   'call.invite': { ...call, uid: other.uid, requestId },
-  'call.pending': { version: 2 },
+  'call.pending': { version: CALL_VERSION },
   'call.decline': ringAction,
   'call.cancel': ringAction,
   'call.candidates': { ...call, query: 'S' },
   'call.bot.list': call,
   'call.bot.add': edit,
   'call.bot.remove': edit,
-  'call.ended': { version: 2, since: 0 },
+  'call.ended': { version: CALL_VERSION, since: 0 },
   'call.transcript': page,
 };
 const responses = {
@@ -363,7 +365,7 @@ const exampleView = {
   label: incoming.label, transcription: caption, rows: [row], chatRows: [], people: [me, other],
   rings: [], bots: [], permissions: { chat: true, invite: true, bots: true }, tab: 'transcript',
 };
-const event = { type: 'call', sessionId: null, version: 2, hostInstance: roomState.hostInstance };
+const event = { type: 'call', sessionId: null, version: CALL_VERSION, hostInstance: roomState.hostInstance };
 const route = { ...event, room: roomExample, callId };
 const windowExample = { windowId: 'window-1', callId };
 const action = { requestId, action: 'mic', value: false };

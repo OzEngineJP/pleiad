@@ -48,7 +48,7 @@ export default async function (t) {
     early.send({ t: 'hello', target: { kind: 'call', channelId: ch.id, peer: 'not-joined' } });
     t.ok('/voice-ws?mode=call: 旧形式のhello は CALL_UPDATE_REQUIRED で閉じる',
       await waitFor(() => early.json.some((m) => m.t === 'error' && m.code === 'CALL_UPDATE_REQUIRED' && m.fatal)) && (await early.closed) === 1000);
-    const request = (op, args) => a.cmd('invoke', { op: 'call.' + op, args: { version: 2, ...args } });
+    const request = (op, args) => a.cmd('invoke', { op: 'call.' + op, args: { version: 3, ...args } });
     const room = { kind: 'channel', channelId: ch.id };
     const media = { audio: true, camera: false, screen: false };
     const joined = await request('join', { channelId: ch.id, room, media, intent: 'start', requestId: 'start' });
@@ -59,7 +59,7 @@ export default async function (t) {
     t.ok('選んだ bot が通話に加わる', (await request('bot.add', { ...botRef, requestId: 'add' })).bots[0]?.botId === owl.id);
     const voice = await voiceSocket({ port: server.port, token: server.token });
     sockets.push(voice);
-    voice.send({ t: 'hello', target: { version: 2, kind: 'call', peer: joined.self, room, callId: joined.callId } });
+    voice.send({ t: 'hello', target: { version: 3, kind: 'call', peer: joined.self, room, callId: joined.callId } });
     t.ok('新方式の音声も同じ接続先で受ける', await waitFor(() => voice.json.some(m => m.t === 'ready')));
     t.ok('音声接続後、人が話す前に挨拶する', await waitFor(async () =>
       (await request('snapshot', { ...ref, afterSeq: 0 })).rows.some(row => row.speaker.kind === 'bot' && row.text.includes('Owl')), 5000));
