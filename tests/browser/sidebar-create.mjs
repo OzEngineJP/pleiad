@@ -1,15 +1,12 @@
-// playwright-cli -s=sidebar-create run-code --filename=tests/browser/sidebar-create.cjs
-// 実データと分離したサーバー（PLEIAD_BACKENDS=fake・別ポート・使い捨ての置き場。ポート 7434・トークン sidebar-create）を開いてから実行する。
+import '../lib/source-read-guard.cjs';
+import { openPage, startRig } from '../lib/child-modal-rig.mjs';
+
 // 脇の作る入口（web/channels/sidebar.mjs・web/side.mjs・web/client.mjs）:
 //   「チャンネル ＋」の ＋ で名前の欄が出て、Enter で本物の channels.create が作り、木に出てそのチャンネルが開く・同じ名前は欄の下に理由が出て字が残る・Esc で閉じて ＋ へ戻る・
 //   見出しを押すか Enter で一覧を開閉し、末尾の追加行からも作る。
 //   チャットの一覧の先頭と Ctrl+Shift+O（macOS は ⌘⇧O）から新しく始める。bot の面では近道でチャットの面へ移る。
 //   どちらも絞り込みの条件（エージェントが 1 つ・状態・作業場所）を newSession に引き継ぐ・入力中の字（IME の変換中）では始めない。
-async page => {
-  const URL = 'http://127.0.0.1:7434/?token=sidebar-create';
-  // 画面を撮るときだけ、撮影の置き場（絶対パス）を書く。書かなければ撮らない
-  const SHOTS = 'C:/path/to/shots';
-  const shot = async name => { if (!SHOTS.startsWith('C:/path/to/')) await page.screenshot({ path: `${SHOTS}/sidebar-create-${name}.png` }); };
+const run = async page => {
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(`${label} （直前に通った項目: ${results.at(-1) ?? '無し'}）`); results.push(label); };
 
@@ -34,7 +31,7 @@ async page => {
     };
   });
   await page.setViewportSize({ width: 1280, height: 820 });
-  await page.goto(URL);
+  await page.goto(rig.url);
   await page.evaluate(() => { localStorage.removeItem('pleiad-side'); localStorage.removeItem('pleiad-side-routines-open'); });
   await page.reload();
   await page.locator('#onboardingDismiss').click({ timeout: 2000 }).catch(() => {});
@@ -57,7 +54,6 @@ async page => {
   const input = page.locator('#groups .cs-new-input');
   await input.waitFor();
   check(await input.evaluate(n => n === document.activeElement), '＋ を押すと名前の欄が出て、字を打てる');
-  await shot('01-field');
   const name = 'plan' + String(Date.now()).slice(-5);
   await input.fill(name);
   await input.press('Enter');
@@ -71,7 +67,6 @@ async page => {
     && await heading.locator('xpath=../..').locator('.channel-archive-head, .row[data-thread]').count() === 0
     && await channelHead.getAttribute('aria-expanded') === null,
     'チャンネルは 1 行で、開閉・スレッド・アーカイブの行は無い');
-  await shot('02-created');
 
   const channelKey = await channelHead.getAttribute('data-key');
   const waitForChannelControls = visible => page.waitForFunction(({ key, visible }) => {
@@ -211,7 +206,6 @@ async page => {
   await page.keyboard.press('Control+Shift+O');
   args = await waitNew(before);
   check(await page.locator('#faceChats').getAttribute('aria-pressed') === 'true' && args.backend === 'fake', 'bot の面でも近道でチャット面に移って新規チャットが始まる');
-  await shot('03-filtered');
   await page.evaluate(() => localStorage.removeItem('pleiad-side'));
 
   // ---- 360 幅: 引き出しの脇でも同じ入口があり、横にはみ出さない
@@ -224,6 +218,14 @@ async page => {
   await drawer('#chOpenSidebar');
   await label.waitFor({ state: 'visible' });
   check(await page.evaluate(() => { const s = document.getElementById('sidebar'); const f = document.getElementById('sideFace'); return s.scrollWidth <= s.clientWidth + 1 && f.scrollWidth <= f.clientWidth + 1; }), '360 幅でも脇と面の切り替えが横にはみ出さない');
-  await shot('04-360');
   return { passed: true, results };
-}
+};
+
+const env = { PLEIAD_WORKTREES: 'off', PLEIAD_FAKE_USAGE: '1' };
+const rig = await startRig({ tag: 'sidebar-create', env });
+try {
+  await rig.client.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
+  await openPage(rig);
+  await run(rig.page);
+  console.log('PASS sidebar-create');
+} finally { await rig.close(); }

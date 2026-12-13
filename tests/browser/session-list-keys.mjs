@@ -1,9 +1,9 @@
-// playwright-cli run-code --filename=tests/browser/session-list-keys.cjs
+import '../lib/source-read-guard.cjs';
+import { makeRoot, openPage, startRig } from '../lib/child-modal-rig.mjs';
+
 // 会話一覧のキー操作（docs/design-system.md §4.1「キーボード」）。一覧はひとつのツリーで、Tab 1 回で入って 1 回で抜ける。
-// Open an isolated PLEIAD_BACKENDS=fake server first (token list-keys-test, port 7432). Never run against live data.
 // 状態の付いた会話が 2 つ以上と、fork でできたグループ（器）が 1 つ要る。
-async (page) => {
-  const URL = 'http://127.0.0.1:7432/?token=list-keys-test';
+const run = async (page) => {
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   const state = () => page.evaluate(() => {
@@ -17,9 +17,9 @@ async (page) => {
       menu: [...document.querySelectorAll('.pop.menu .li .lbl')].map(n => n.textContent),
     };
   });
-  await page.goto(URL);
+  await page.goto(rig.url);
   await page.locator('#groups [role=treeitem]').first().waitFor();
-  if (await page.locator('#onboardingDialog[open]').count()) await page.locator('#closeOnboarding').click();
+  if (await page.locator('#onboardingDialog[open]').count()) await page.locator('#onboardingDismiss').click();
 
   const tree = await page.evaluate(() => { const g = document.getElementById('groups'); return { role: g.getAttribute('role'), tab: g.tabIndex, label: g.getAttribute('aria-label') }; });
   check(tree.role === 'tree' && tree.tab === 0 && tree.label, 'the list is one tree with one tab stop');
@@ -50,6 +50,7 @@ async (page) => {
 
   // Tab 1 回で抜け、Shift+Tab で戻ると同じ項目を指している
   await page.keyboard.press('Tab');
+  await page.locator('#keyHint').waitFor({ state: 'hidden' });
   s = await state();
   check(!s.inside && !s.hint, 'one Tab leaves the list and hides the key hint');
   await page.keyboard.press('Shift+Tab');
@@ -80,6 +81,7 @@ async (page) => {
 
   // 見出しの Shift+F10 に「この状態で新しいセッション」。Esc で一覧へ戻る
   await page.keyboard.press('Shift+F10');
+  await page.getByRole('menuitem').first().waitFor();
   s = await state();
   check(s.menu.includes('この状態で新しいセッション'), 'heading menu offers a new session in the status');
   await page.keyboard.press('Escape');
@@ -114,6 +116,7 @@ async (page) => {
   check(s.level === '3' && s.activeClass.includes('fam-branch'), 'ArrowDown points to a branch row');
   const target = s.active;
   await page.keyboard.press('Shift+F10');
+  await page.getByRole('menuitem').first().waitFor();
   s = await state();
   check(s.menu.includes('開く'), `row menu opens with Shift+F10 (${s.focused}; ${s.menu.join(', ')})`);
   await page.keyboard.press('Escape');
@@ -133,4 +136,16 @@ async (page) => {
   await page.waitForFunction(k => document.querySelector('#groups .row.sel')?.dataset.key === k, firstRow);
   check(true, 'Enter opens the pointed row');
   return { passed: true, results };
-}
+};
+
+const env = { PLEIAD_WORKTREES: 'off', PLEIAD_FAKE_USAGE: '1' };
+const rig = await startRig({ tag: 'session-list-keys', env });
+try {
+  const sessionId = await makeRoot(rig);
+  await rig.client.cmd('setStatus', { sessionId, status: '進行中' });
+  await rig.client.cmd('fork', { sessionId });
+  await rig.client.cmd('setStatus', { sessionId: await makeRoot(rig), status: '進行中' });
+  await openPage(rig);
+  await run(rig.page);
+  console.log('PASS session-list-keys');
+} finally { await rig.close(); }
