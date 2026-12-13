@@ -81,7 +81,9 @@ test('device settings read on entry and preserve resident, appearance, computer 
   const voices = screen.getByRole('combobox', { name: 'voice.settings.models.voice' });
   expect(within(voices).getAllByRole('option')).toHaveLength(10);
   expect(screen.getByRole('link', { name: 'voice.settings.models.restrictions' }).getAttribute('href')).toContain('LICENSE#L174');
-  expect(screen.queryByRole('radio', { name: /OpenRouter/ })).toBeNull();
+  const reply = await screen.findByRole('group', { name: 'apiKeys.call.title' });
+  expect(within(reply).getByRole('radio', { name: /OpenRouter/ })).toBeDefined();
+  expect(screen.getByText('apiKeys.call.missing')).toBeDefined();
   fireEvent.change(language, { target: { value: 'en' } });
   expect(request).toHaveBeenCalledWith('invoke', { op: 'settings.set', args: { key: 'voice', value: { language: 'en' } } }, undefined);
   route();
