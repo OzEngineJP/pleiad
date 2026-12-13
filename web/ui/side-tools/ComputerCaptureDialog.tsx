@@ -16,7 +16,15 @@ export function ComputerCaptureDialog({ captures, initialIndex, opener, close }:
   const capture = captures[index];
   const description = [capture.title, t('timeline.computer.shot.position', { at: index + 1, total: captures.length })];
   if (capture.width && capture.height) description.push(t('timeline.computer.shot.size', { w: capture.width, h: capture.height }));
-  const go = (direction: number) => setIndex(current => Math.max(0, Math.min(last, current + direction)));
+  const go = (direction: number) => {
+    const next = Math.max(0, Math.min(last, index + direction));
+    // 端で無効になるボタンにフォーカスがあると、次の矢印キーが窓の外に届いてしまう。
+    const active = document.activeElement;
+    if ((next === 0 && active?.matches('[data-act="prev"]')) || (next === last && active?.matches('[data-act="next"]'))) {
+      active.closest('dialog')?.focus({ preventScroll: true });
+    }
+    setIndex(next);
+  };
   return <Dialog className="tc-shot-dlg" label={t('timeline.computer.shot.dialog')} opener={opener} onClose={close}
     onKeyDown={event => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;

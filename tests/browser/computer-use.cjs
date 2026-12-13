@@ -133,6 +133,14 @@ async page => {
   await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft');
   d = await dlg();
   if (!d.ttl.includes('1/3')) throw Error('shot dialog clamp: ' + JSON.stringify(d));
+  await page.locator('.tc-shot-dlg [data-act="next"]').focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await page.locator('.tc-shot-dlg .ttl').filter({ hasText: '3/3' }).waitFor();
+  await page.locator('.tc-shot-dlg:focus-within').waitFor();
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  await page.locator('.tc-shot-dlg .ttl').filter({ hasText: '1/3' }).waitFor();
   await page.locator('.tc-shot-dlg .dialog-close').focus();
   await page.keyboard.press('ArrowRight');
   await page.locator('.tc-shot-dlg .ttl').filter({ hasText: '2/3' }).waitFor();
