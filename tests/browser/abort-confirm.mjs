@@ -8,7 +8,7 @@
 //   5. 確かめを開いている間に応答が入れ替わり、画面がまだそれを知らないまま「中断する」を押した（チャット・スレッド）:
 //      サーバーは何も止めない。黙って閉じず、入力欄の上に「応答が入れ替わりました。もう一度押すと今の応答を止めます」を出す。
 //      知らせの後でもう一度押せば、今の応答が止まる。知らせは 1280・360・ライト・ダークで、切れず窓の中に収まる
-//      （画面へ届く出来事だけを止めておく道を挟み、入れ替わりを画面が知る前に起こす）
+//      （画面へ届く出来事と問い合わせの返事を止め、入れ替わりを画面が知る前に起こす）
 // 実行: node tests/browser/abort-confirm.mjs   （ABORT_CONFIRM_SHOTS=<dir> で、1280・360・ダークの画面も撮る）
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・別ポート）だけと話す。実データには触れない。
 import '../lib/source-read-guard.cjs';
@@ -67,9 +67,11 @@ try {
   const invoke = (op, args) => rig.client.cmd('invoke', { op, args });
 
   // 開いているダイアログの様子（字・ボタンの大きさ・はみ出し）
-  const look = () => page.evaluate((sel) => {
+  const look = (settled = false) => page.evaluate(({ sel, settled }) => {
     const d = document.querySelector(sel);
     if (!d) return null;
+    // 狭い画面では開く途中の移動分だけ下端が窓を越える。位置と大きさは動きが終わった後に測る。
+    if (settled && d.getAnimations().some(a => a.playState !== 'finished')) return null;
     const box = (n) => { const r = n.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), l: Math.round(r.left), r: Math.round(r.right) }; };
     const msg = d.querySelector('.confirm-dialog-message');
     const dr = d.getBoundingClientRect();
@@ -78,13 +80,11 @@ try {
       message: msg?.innerText.replace(/\s+/g, ' ').trim(),
       messageCut: msg ? msg.scrollWidth > msg.clientWidth + 1 || msg.scrollHeight > msg.clientHeight + 1 : null,
       dialog: box(d), inWindow: dr.left >= 0 && dr.right <= innerWidth && dr.top >= 0 && dr.bottom <= innerHeight,
-      geometry: { rect: dr.toJSON(), width: innerWidth, height: innerHeight, transform: getComputedStyle(d).transform,
-        animations: d.getAnimations().map(a => ({ state: a.playState, time: a.currentTime, duration: a.effect.getTiming().duration })) },
       buttons: [...d.querySelectorAll('button')].map((b) => ({ text: b.textContent.trim(), label: b.getAttribute('aria-label'), danger: b.classList.contains('danger'), ...box(b) })),
       focus: document.activeElement?.textContent.trim(),
     };
-  }, DIALOG);
-  const dialogOpen = (label) => waitUntil(async () => (await look()), label, 8_000, 50);
+  }, { sel: DIALOG, settled });
+  const dialogOpen = (label) => waitUntil(() => look(true), label, 8_000, 50);
   const dialogGone = (label) => waitUntil(async () => !(await look()), label, 8_000, 50);
   const shot = async (name) => { if (shots) await page.screenshot({ path: path.join(shots, `${name}.png`) }); };
   const turnEnds = (sessionId, from) => rig.client.since(from).filter((e) => e.type === 'turnEnd' && e.sessionId === sessionId);
@@ -95,7 +95,7 @@ try {
     assert.ok(shape.message.startsWith('AI の応答を止めます。'), `body: ${shape.message}`);
     assert.equal(shape.message.includes('動いている子 1 件も止まります。'), children, `children line (${children}): ${shape.message}`);
     assert.equal(shape.messageCut, false, 'the body is not cut off');
-    assert.ok(shape.inWindow, `the dialog sits inside the window ${JSON.stringify(shape.geometry)}`);
+    assert.ok(shape.inWindow, `the dialog sits inside the window ${JSON.stringify(shape.dialog)}`);
     const yes = shape.buttons.find((b) => b.danger);
     assert.equal(yes?.text, '中断する', 'the danger button says 中断する');
     // 共有の ConfirmDialog の標準の大きさ（「中断する」は 75×31。どの幅でも同じで、ほかの確かめのダイアログと揃う）。
@@ -117,22 +117,6 @@ try {
     checkLook(await dialogOpen(`${name} dialog 1280`), { ...opts, width: 1280 });
     await shot(`${name}-1280`);
     await page.setViewportSize({ width: 360, height: 740 });
-    if (process.env.ABORT_GEOMETRY_PROBE) {
-      await page.evaluate(async () => {
-        const d = document.querySelector('dialog.abort-confirm[open]');
-        const { openDialog } = await import('/motion.mjs');
-        void openDialog(d);
-        for (const a of d.getAnimations()) { a.pause(); a.currentTime = 120; }
-      });
-      console.log('TRACE geometry during open', JSON.stringify(await look()));
-      await page.evaluate(async () => {
-        const animations = document.querySelector('dialog.abort-confirm[open]').getAnimations();
-        for (const a of animations) a.play();
-        await Promise.all(animations.map(a => a.finished));
-      });
-      console.log('TRACE geometry after open', JSON.stringify(await look()));
-    }
-    await sleep(250);
     checkLook(await dialogOpen(`${name} dialog 360`), { ...opts, width: 360 });
     await shot(`${name}-360`);
     await page.setViewportSize({ width: 1280, height: 800 });
