@@ -3,6 +3,7 @@
 // 承認カードを塊の最新の行に置く動き・止める・別の会話を待つ行・拡大は実ブラウザーで見る（tests/browser/computer-use.cjs）。
 //
 // DOM シムは tests/run.mjs が入口で入れている。
+import { t as translate } from "../../web/i18n.mjs";
 import { createHistoryApprovals } from "../../web/history-approvals.mjs";
 import { createHistoryApprovalCards } from "../../web/history-approval-cards.mjs";
 import { createHistoryEvents } from "../../web/conversation-view.mjs";
@@ -73,7 +74,7 @@ export default withReactHistory(async function (t) {
     const credit = mk({ status: "unverified", reason: "plus_credit", via: "plus", reset_at: "2099-12-01T12:00:00.000Z" });
     t.ok("行: 右端に弱い印「未確認」・理由の 1 文（戻る日付つき）・設定へのリンク・失敗にも止めたにもならない",
       text(credit.querySelector(".tc-res")) === "未確認" && /画面の差分だけで待ちました（.+に戻ります）/.test(text(credit.querySelector(".tc-reason")))
-      && text(credit.querySelector(".tc-unv-open")) === "設定 › コンピューターの操作 を開く" && credit.classList.contains("tc-unverified") && !credit.classList.contains("tc-error") && !credit.classList.contains("tc-stopped"));
+      && text(credit.querySelector(".tc-unv-open")) === `設定 › ${translate("settings.nav.operationAccess")} を開く` && credit.classList.contains("tc-unverified") && !credit.classList.contains("tc-error") && !credit.classList.contains("tc-stopped"));
     t.ok("理由の文: ログインなし・Plus でない・メンテ・OpenRouter のキー拒否・途中の上限",
       text(mk({ status: "unverified", reason: "plus_logged_out", via: "plus" }).querySelector(".tc-reason")).startsWith("Pleiad Plus にログインしていないため")
       && text(mk({ status: "unverified", reason: "plus_not_plus", via: "plus" }).querySelector(".tc-reason")).startsWith("Pleiad Plus を使っていないため")

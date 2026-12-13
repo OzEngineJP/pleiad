@@ -1,6 +1,7 @@
 // プロフィール画像（設定・変更・削除）。実ブラウザーでログイン → アカウントのメニューから画像を選び、位置を合わせて保存 →
 // 丸に出る → 設定 › Pleiad Plus の行・削除の確かめ・Google の写真、までを偽の Plus（tests/lib/fake-plus.mjs）だけと話して通す。
 // 実行: node tests/browser/plus-avatar.mjs   （PLUS_SHOTS=<ディレクトリ> で場面ごとの画像を撮る。明暗 × 1280/360）
+import '../lib/source-read-guard.cjs';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -31,7 +32,7 @@ try {
       HOME: dataDir, USERPROFILE: dataDir, CLAUDE_CONFIG_DIR: path.join(dataDir, '.claude'), CODEX_HOME: path.join(dataDir, '.codex') } });
   const client = await openWs(server);
   try { await client.cmd('authLogin', { backend: 'fake' }); } finally { client.ws.close(); }
-  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM || 'C:/Program Files/Google/Chrome/Application/chrome.exe' });
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'light', locale: 'ja-JP' });
   const page = await ctx.newPage();
   await page.goto(`http://127.0.0.1:${server.port}/?token=${server.token}`, { waitUntil: 'load' });
@@ -106,7 +107,7 @@ try {
   {
     const menu = await openMenu();
     const names = await menu.getByRole('menuitem').allTextContents();
-    ok('画像なし: 丸は 1 字で、メニューに画像の行がある', (await page.locator('#sideAvatar .side-av').innerText()).startsWith('U') && names.includes('プロフィール画像を変える'), names.join('|'));
+    ok('画像なし: 丸は 1 字で、メニューに画像の行がある', (await page.locator('#sideAvatar .side-av').innerText()) === ACCOUNT.displayName[0] && names.includes('プロフィール画像を変える'), names.join('|'));
     await shots('menu-none', async () => { if (await page.getByRole('menu').count() === 0) await openMenu(); });
     await closeMenu();
   }
