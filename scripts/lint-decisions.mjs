@@ -4,11 +4,11 @@ import { posix } from 'node:path';
 import { checkPages, comparePage, legalLimits, legalSpec, pages, rules } from './lint-legal-pages.mjs';
 
 const AREAS = 'docs/decision-areas.json';
-const LIMITS = 'docs/decision-limits.json';
 const MAGIC = 'docs/magic-number-limits.json';
 const SCHEMA = 'docs/decision-frontmatter.schema.json';
 const DECISIONS = 'docs/decisions/';
 const SPECS = 'docs/specs/';
+const REPOSITORY_SPEC = SPECS + 'repository.md';
 const LEGACY = ['docs', 'adr'].join('/') + '/';
 const SLUG = '[a-z][a-z0-9]*(?:-[a-z0-9]+)*';
 const slug = new RegExp('^' + SLUG + '$');
@@ -17,18 +17,6 @@ const SELF_EXEMPT = ['scripts/lint-decisions.mjs', 'tests/unit/decision-ledger.m
 const decisionHeadings = ['決定', '理由', '守り方'];
 const MAX_DECISION_LINES = 35;
 const MAX_DECISION_BYTES = 1600;
-const limitFields = ['decisions', 'specBytes'];
-// A raised limit keeps a little room so the next small change to the same area
-// does not rewrite the entry again: +2 decisions, and 2.5% of the spec bytes
-// rounded up to a multiple of 100.
-const DECISION_HEADROOM = 2;
-const SPEC_HEADROOM_PER_MILLE = 25;
-const SPEC_ROUNDING_BYTES = 100;
-const raisedLimit = {
-  decisions: used => used + DECISION_HEADROOM,
-  specBytes: used => Math.ceil(used * (1000 + SPEC_HEADROOM_PER_MILLE) / (1000 * SPEC_ROUNDING_BYTES)) * SPEC_ROUNDING_BYTES,
-};
-const limitsTrailer = 'Decision: policy/limits edit';
 const magicTrailer = 'Decision: policy/magic-number-limits raise';
 const legalTrailer = 'Decision: policy/legal-pages edit';
 const legalFiles = Object.values(pages);
@@ -73,25 +61,16 @@ function readJson(read, file) {
 
 function readPolicy(read) {
   const policy = readJson(read, AREAS);
-  const limits = readJson(read, LIMITS);
   const object = z => z && typeof z === 'object' && !Array.isArray(z);
-  if (!object(policy?.areas) || !Array.isArray(policy.allowedMarkdown) ||
-      Object.keys(policy).length !== 2 || !object(limits)) {
-    throw new Error('invalid area list or document limits');
+  if (!object(policy?.areas) || !Array.isArray(policy.allowedMarkdown) || Object.keys(policy).length !== 2) {
+    throw new Error('invalid area list');
   }
   const entries = Object.entries(policy.areas);
-  if (!entries.length || Object.keys(limits).length !== entries.length) {
-    throw new Error('every area needs exactly one limit entry');
-  }
+  if (!entries.length) throw new Error('expected at least one area');
   const roots = [];
   for (const [area, paths] of entries) {
     if (!slug.test(area) || !Array.isArray(paths) || !paths.length || !paths.every(repoPath)) {
       throw new Error('invalid area paths for ' + area);
-    }
-    if (!Object.hasOwn(limits, area) || !object(limits[area]) ||
-        Object.keys(limits[area]).length !== limitFields.length ||
-        !limitFields.every(field => Number.isSafeInteger(limits[area][field]) && limits[area][field] >= 0)) {
-      throw new Error('invalid document limits for ' + area);
     }
     for (const path of paths) {
       if (roots.some(([root]) => owns(root, path) || owns(path, root) ||
@@ -106,7 +85,7 @@ function readPolicy(read) {
     !repoPath(file) || !markdown.test(file) || managedPath(file) || file.startsWith(LEGACY))) {
     throw new Error('Markdown allowlist must contain unique paths outside the ledgers');
   }
-  return { roots, limits, allowed };
+  return { roots, allowed };
 }
 
 function frontmatter(text, parseDocument) {
@@ -199,14 +178,14 @@ async function checkTree(files, legacyFiles, readFile) {
     if (!files.has(file)) throw new Error('not in the repository tree');
     return readFile(file).replace(/\r\n/g, '\n');
   };
-  const { roots, limits, allowed } = readPolicy(read);
+  const { roots, allowed } = readPolicy(read);
+  const knownAreas = new Set(roots.map(([, area]) => area));
   const ajv = new Ajv({ allErrors: true });
   ajv.addSchema(readJson(read, SCHEMA), SCHEMA);
   const validators = {
     Decision: ajv.compile({ $ref: SCHEMA + '#/definitions/decision' }),
     Spec: ajv.compile({ $ref: SCHEMA + '#/definitions/spec' }),
   };
-  const usage = new Map(Object.keys(limits).map(area => [area, { decisions: 0, specBytes: 0 }]));
   const uncovered = new Set();
   for (const file of files) {
     const fail = message => errors.push(file + ': ' + message);
@@ -231,23 +210,18 @@ async function checkTree(files, legacyFiles, readFile) {
         continue;
       }
       const area = kind === 'Decision' ? meta.area : id;
-      const budget = usage.get(area);
-      if (!budget) {
+      if (!knownAreas.has(area)) {
         fail('unknown area ' + area);
         continue;
       }
       const bytes = Buffer.byteLength(source);
       if (kind === 'Decision') {
-        budget.decisions += 1;
         if (!decisionBody(body)) fail('expected only the non-empty sections 決定, 理由, 守り方, in order');
         if (bytes > MAX_DECISION_BYTES || source.replace(/\n$/, '').split('\n').length > MAX_DECISION_LINES) {
           fail('decision exceeds 35 lines or 1600 UTF-8 bytes');
         }
-      } else {
-        budget.specBytes = bytes;
-        if (!body.startsWith('## ') || !body.split('\n').some(line => line.trim() && !line.trimStart().startsWith('#'))) {
-          fail('spec must begin with a heading and describe current behavior');
-        }
+      } else if (!body.startsWith('## ') || !body.split('\n').some(line => line.trim() && !line.trimStart().startsWith('#'))) {
+        fail('spec must begin with a heading and describe current behavior');
       }
       if (/^ *(?:~~~|\x60{3}|[-=]{3,} *$)/m.test(body)) {
         fail('use plain Markdown without fenced code or setext headings');
@@ -265,29 +239,7 @@ async function checkTree(files, legacyFiles, readFile) {
     }
   }
   for (const folder of [...uncovered].sort()) errors.push('unassigned code folder: ' + folder);
-  const limitUpdates = [];
-  if (errors.length) return { errors, limitUpdates, usage, uncovered: uncovered.size };
-  // Limits are ceilings: usage at or below the limit passes, so parallel changes
-  // to one area do not all rewrite the same entry. Only an overflow fails.
-  const areas = Object.keys(limits);
-  for (const [i, area] of areas.entries()) {
-    const used = usage.get(area);
-    const raised = {};
-    let needsUpdate = false;
-    for (const field of limitFields) {
-      const limit = limits[area][field];
-      raised[field] = used[field] > limit ? raisedLimit[field](used[field]) : limit;
-      if (used[field] > limit) {
-        needsUpdate = true;
-        errors.push(area + ': ' + field + ' ' + used[field] + ' exceeds the limit ' + limit);
-      }
-    }
-    if (needsUpdate) {
-      const comma = i === areas.length - 1 ? '' : ',';
-      limitUpdates.push(`  "${area}": { "decisions": ${raised.decisions}, "specBytes": ${raised.specBytes} }${comma}`);
-    }
-  }
-  return { errors, limitUpdates, usage, uncovered: uncovered.size };
+  return { errors, uncovered: uncovered.size, areas: knownAreas };
 }
 
 function changes(parent, commit) {
@@ -305,6 +257,70 @@ function readAt(ref) {
   return file => git(['show', (ref ?? '') + ':' + file]);
 }
 
+function decisionIntent(spec) {
+  const section = spec.replace(/\r\n/g, '\n').split(/^## 決定台帳と分野の仕様 *$/m)[1]?.split(/^## /m)[0].trim();
+  if (!section) throw new Error(REPOSITORY_SPEC + ': 「決定台帳と分野の仕様」の節がありません');
+  const items = section.split('\n').map(line => /^- +(.+\S)\s*$/.exec(line)?.[1]).filter(Boolean);
+  if (items.length !== 3) throw new Error(REPOSITORY_SPEC + ': 「決定台帳と分野の仕様」に意図の箇条書き 3 件がありません');
+  return items;
+}
+
+function decisionIntentText(read) {
+  return '仕様・決定の変更の意図:\n' + decisionIntent(read(REPOSITORY_SPEC)).map(item => '- ' + item).join('\n');
+}
+
+function decisionCounts(ref, changed, touched, parseDocument) {
+  const counts = new Map();
+  const files = nulList(git(ref ? ['ls-tree', '-rz', '--name-only', ref, '--', DECISIONS]
+    : ['ls-files', '-z', '--cached', '--', DECISIONS])).filter(file => managedPath(file)?.id);
+  if (!files.length) return counts;
+  // Read all decisions in one Git process. Batch headers give byte lengths, not character counts.
+  const input = files.map(file => ref + ':' + file + '\n').join('');
+  const data = execFileSync('git', ['cat-file', '--batch'], { input });
+  let offset = 0;
+  for (const file of files) {
+    const start = data.indexOf(10, offset) + 1;
+    const size = Number(data.toString('ascii', offset, start).split(' ')[2]);
+    const [meta] = frontmatter(data.toString('utf8', start, start + size).replace(/\r\n/g, '\n'), parseDocument);
+    offset = start + size + 1;
+    counts.set(meta.area, (counts.get(meta.area) ?? 0) + 1);
+    if (changed.has(file)) touched.add(meta.area);
+  }
+  return counts;
+}
+
+function sizeLine(label, before, after, unit) {
+  const number = value => value.toLocaleString('en-US');
+  const sign = after >= before ? '+' : '';
+  return label + ' ' + number(before) + ' → ' + number(after) + ' ' + unit + '（' + sign + number(after - before) + '）';
+}
+
+async function ledgerSizeLines(delta) {
+  const lines = [];
+  const decisions = new Set();
+  for (const [file, status] of delta) {
+    const entry = managedPath(file);
+    if (!entry?.id) continue;
+    if (entry.kind === 'Decision') {
+      decisions.add(file);
+      continue;
+    }
+    const before = status === 'A' ? 0 : Buffer.byteLength(readAt('HEAD')(file));
+    const after = status === 'D' ? 0 : Buffer.byteLength(readAt(null)(file));
+    lines.push(sizeLine(entry.id + ' の仕様', before, after, 'バイト'));
+  }
+  if (decisions.size) {
+    const { parseDocument } = await import('yaml');
+    const touched = new Set();
+    const before = decisionCounts('HEAD', decisions, touched, parseDocument);
+    const after = decisionCounts('', decisions, touched, parseDocument);
+    for (const area of touched) {
+      lines.push(sizeLine(area + ' の決定', before.get(area) ?? 0, after.get(area) ?? 0, '件'));
+    }
+  }
+  return lines;
+}
+
 function expectedTrailers(delta, parent, commit, fail) {
   const expected = new Set();
   for (const [file, status] of delta) {
@@ -318,7 +334,6 @@ function expectedTrailers(delta, parent, commit, fail) {
       fail('invalid ledger path: ' + file);
     }
   }
-  if (delta.has(LIMITS)) expected.add(limitsTrailer);
   for (const [lang, file] of Object.entries(pages)) {
     if (!delta.has(file)) continue;
     if (delta.get(file) !== 'M' || comparePage(lang, readAt(commit), readAt(parent)).changed) {
@@ -362,6 +377,7 @@ function checkTrailers(delta, parent, commit, message, fail, combined = new Map(
   for (const [i, line] of tracked.entries()) {
     if (!allowed.has(line) || tracked.indexOf(line) !== i) fail('unexpected or duplicate trailer ' + line);
   }
+  return { missing: missing.length > 0, ledger: [...delta.keys()].some(file => managedPath(file)) };
 }
 
 const decisionTrailer = /^Decision:/i;
@@ -407,6 +423,7 @@ function stagedChanges() {
 
 function checkHistory(base, head) {
   const errors = [];
+  let ledgerMissing = false;
   const resolve = ref => git(['rev-parse', '--verify', '--end-of-options', ref + '^{commit}']).trim();
   const commits = git(['rev-list', '--reverse', '--topo-order', '--parents', resolve(base) + '..' + resolve(head)]).trim();
   for (const line of commits ? commits.split('\n') : []) {
@@ -414,24 +431,34 @@ function checkHistory(base, head) {
     const fail = message => errors.push(commit.slice(0, 12) + ': ' + message);
     const message = git(['show', '-s', '--format=%B', commit]);
     const { delta, combined } = newChanges(first, otherParents, commit);
-    checkTrailers(delta, first, commit, message, fail, combined);
+    const result = checkTrailers(delta, first, commit, message, fail, combined);
+    ledgerMissing ||= result.missing && result.ledger;
   }
-  return errors;
+  return { errors, ledgerMissing };
 }
 
 async function main(args) {
   if (args.length === 2 && args[0] === '--commit-msg') {
     const message = readFileSync(args[1], 'utf8');
     const delta = stagedChanges();
-    const policies = [AREAS, LIMITS, MAGIC, legalLimits, ...legalFiles];
+    const policies = [AREAS, MAGIC, legalLimits, ...legalFiles];
     const touchesDocuments = [...delta.keys()].some(file => managedPath(file) || policies.includes(file) || file.startsWith(LEGACY));
     // A Decision trailer in the message is checked even when no document changed,
     // so a free-form line fails here as it would in CI instead of passing locally.
     if (!touchesDocuments && !parsedTrailers(message).some(line => decisionTrailer.test(line))) return 0;
     const errors = [];
-    checkTrailers(delta, 'HEAD', null, message, error => errors.push(error));
+    const trailerCheck = checkTrailers(delta, 'HEAD', null, message, error => errors.push(error));
     for (const error of errors) console.error(error);
-    return errors.length ? 1 : 0;
+    if (errors.length) {
+      if (trailerCheck.missing && trailerCheck.ledger) console.error(decisionIntentText(readAt(null)));
+      return 1;
+    }
+    if (trailerCheck.ledger) {
+      console.log(decisionIntentText(readAt(null)));
+      const lines = await ledgerSizeLines(delta);
+      if (lines.length) console.log('大きさの増減（HEAD との比較）:\n' + lines.join('\n'));
+    }
+    return 0;
   }
   const staged = args.length === 1 && args[0] === '--staged';
   const range = args.length === 3 && args[0] === '--range';
@@ -447,8 +474,8 @@ async function main(args) {
   }
   const readFile = staged ? readAt(null) : file => readFileSync(file, 'utf8');
   const legacy = new Set(nulList(git(['ls-tree', '-rz', '--name-only', 'HEAD', '--', LEGACY])));
-  const { errors, limitUpdates, usage, uncovered } = await checkTree(files, legacy, readFile);
-  if (usage.has('public-site')) {
+  const { errors, uncovered, areas } = await checkTree(files, legacy, readFile);
+  if (areas.has('public-site')) {
     // PR checkout may be a synthetic merge. Compare the two ends of the PR itself.
     const [base, head] = range ? args.slice(1) : ['origin/main', 'HEAD'];
     const hasBase = range || spawnSync('git', ['rev-parse', '--verify', '--quiet', base]).status === 0;
@@ -460,19 +487,12 @@ async function main(args) {
   for (const hit of scanLegacyReferences(staged)) {
     errors.push(hit.file + ':' + hit.line + ': legacy ADR reference is banned (the retired term and numbers); write decisions in ' + DECISIONS + ' and current behavior in ' + SPECS);
   }
-  if (limitUpdates.length) {
-    const trailers = staged ? expectedTrailers(stagedChanges(), 'HEAD', null, () => {}) : new Set();
-    trailers.add(limitsTrailer);
-    errors.push('Replace these entries in ' + LIMITS + ':', ...limitUpdates,
-      'Add these Git trailers at the end of the commit message (write your reason in Why):', ...trailers, whyTemplate);
-  }
-  if (range) errors.push(...checkHistory(args[1], args[2]));
+  const history = range ? checkHistory(args[1], args[2]) : { errors: [], ledgerMissing: false };
+  errors.push(...history.errors);
   for (const error of errors) console.error(error);
+  if (history.ledgerMissing) console.error(decisionIntentText(readAt(args[2])));
   if (errors.length) return 1;
-  const totals = [...usage.values()];
-  console.log('Decision ledger: ' + totals.reduce((sum, area) => sum + area.decisions, 0) +
-    ' decisions, ' + totals.filter(area => area.specBytes).length + ' specifications, ' +
-    usage.size + ' areas, ' + uncovered + ' unassigned folders.');
+  console.log('Decision ledger: ' + areas.size + ' areas, ' + uncovered + ' unassigned folders.');
   return 0;
 }
 
