@@ -1,11 +1,9 @@
-// playwright-cli -s=routine-sheet run-code --filename=tests/browser/routine-sheet.cjs
-// 実データと分離したサーバー（PLEIAD_BACKENDS=fake・別ポート・使い捨ての置き場。ポート 7433・トークン routine-test）を開いてから実行する。
+// node tests/run-browser.mjs routine-sheet.cjs
 // ルーティンの編集のシート・脇のルーティンの節・チャンネルの見出しの［ルーティン n］・bot のページの節（web/channels/routine-sheet.mjs・routine-entry.mjs・sidebar.mjs）:
 //   作る（検査・種類ごとの欄・次の時刻・承認モード・期限）・試しに動かす（一時停止で作って dryRun で走らせ、取り消すと消す）・直して保存・一時停止/再開・削除（2 度押し）・
 //   脇は次の時刻の近い順に全部（件数で絞らない。一時停止は薄く、失敗は「✕ 失敗」）・出来事 routinesChanged で脇と見出しが更新される・360 幅は全画面で横にはみ出さない。
 // チャンネルは本物の channels.*。routines.*（R1 の操作）と bots.list / bots.get はページの中で答える（記録は window.__rcalls）。
-async page => {
-  const URL = 'http://127.0.0.1:7433/?token=routine-test';
+async (page, { url }) => {
   // 画面を撮るときだけ、撮影の置き場（絶対パス）を書く。書かなければ撮らない
   const SHOTS = 'C:/path/to/shots';
   const shot = async name => { if (!SHOTS.startsWith('C:/path/to/')) await page.screenshot({ path: `${SHOTS}/bots-w5-routine-sheet-${name}.png` }); };
@@ -14,7 +12,7 @@ async page => {
   const later = page.getByRole('button', { name: 'あとで', exact: true });
 
   await page.setViewportSize({ width: 1280, height: 820 });
-  await page.goto(URL);
+  await page.goto(url);
   // ---- 準備: WebSocket を包む（routines.*・bots.list・bots.get はページで答える。invoke を呼べる・出来事を流せる）
   await page.addInitScript(() => {
     if (window.__rtWrapped) return;
@@ -90,7 +88,8 @@ async page => {
   const deliver = event => page.evaluate(e => window.__deliver(e), event);
   const rpc = (op, args) => page.evaluate(([o, a]) => window.__rpc(o, a), [op, args]);
   const calls = op => page.evaluate(o => window.__rcalls.filter(c => c.op === o), op);
-  const showChannel = id => page.evaluate(i => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id: i } })), id);
+  const show = (kind, id) => page.evaluate(hash => { location.hash = hash; }, `#pleiad/channels/${kind}/${encodeURIComponent(id)}`);
+  const showChannel = id => show('channel', id);
   const sheet = page.locator('#routineSheet');
   const pick = async (chip, key) => { await page.locator(chip).click(); await page.locator(`.cpop:not([hidden]) [data-key="${key}"]`).click(); };
 
@@ -186,6 +185,7 @@ async page => {
   await sheet.waitFor({ state: 'hidden' });
   await page.waitForFunction(() => window.__rcalls.some(c => c.op === 'routines.delete'));
   check((await calls('routines.delete'))[0].args.routineId === 'r_1' && (await page.evaluate(() => window.__routines.length)) === 0, '取り消すと、試すために作った下書きを消す');
+  await page.locator('#groups .cs-sec[data-sec="routines"] .cs-row').first().waitFor({ state: 'detached' });
   check(await page.locator('#groups .cs-sec[data-sec="routines"] .cs-row').count() === 0, '消したら脇にも残らない');
 
   // ---- 試しの失敗
@@ -316,12 +316,12 @@ async page => {
   check(await page.locator('#groups .cs-row', { hasText: '夜の失敗の見回り' }).count() === 0, '別の所で消されたら、開いているシートも閉じて脇からも消える');
 
   // ---- bot のページの畳んだ行「ルーティン」（説明文は置かず、右に「なし」「n 件」）
-  await page.evaluate(() => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'bot', id: 'b_lynx' } })));
+  await show('bot', 'b_lynx');
   await page.waitForSelector('#botView:not([hidden]) #botRoutines:not([hidden])');
   const botRows = await page.locator('#botRoutines .bp-rt .bp-rt-name').allTextContents();
   check(botRows.join() === '', 'bot のページには、その bot のルーティンだけ（今は Lynx のものは作っていない）');
   check(await page.locator('#botRoutines').evaluate(d => d.tagName === 'DETAILS' && !d.open && d.parentElement.id === 'botRoutinesSlot') && await page.locator('#botRoutines .bp-frow-v').textContent() === 'なし', 'ルーティンは畳んだ行（閉じていて右に「なし」）');
-  await page.evaluate(() => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'bot', id: 'b_owl' } })));
+  await show('bot', 'b_owl');
   await page.waitForFunction(() => document.querySelectorAll('#botRoutines .bp-rt').length >= 2);
   const owlRows = await page.locator('#botRoutines .bp-rt .bp-rt-name').allTextContents();
   check(owlRows.includes('週次のまとめ') && owlRows.includes('依存の更新'), 'Owl のページに Owl のルーティンが並ぶ');
@@ -339,7 +339,7 @@ async page => {
   check(await page.locator('#rsBotChip .v').textContent().then(s => s.includes('Owl')), 'bot のページの［ルーティンを作る］はその bot が入る');
   await page.keyboard.press('Escape');
   await sheet.waitFor({ state: 'hidden' });
-  await page.evaluate(() => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'bot', id: 'new' } })));
+  await show('bot', 'new');
   await page.waitForSelector('#botView.is-new');
   check(await page.locator('#botRoutines').isHidden(), '作る画面（bot がまだ無い）にはルーティンの行を出さない');
   // 同じチャンネルへ戻る前に別のチャンネルを挟む（同じチャンネルへ戻ると見出しが空のままになる既知の挙動は feed.mjs の持ち主へ）
@@ -365,8 +365,11 @@ async page => {
 
   // ---- 狭い画面: 全画面で、横にはみ出さない。足は畳んで見える
   await page.setViewportSize({ width: 360, height: 740 });
-  await page.evaluate(() => document.dispatchEvent(new CustomEvent('channels:routine', { detail: {} })));
+  await page.locator('.ch-routines').click();
+  await page.locator('.pop.menu .li', { hasText: 'ルーティンを作る' }).click();
   await sheet.waitFor({ state: 'visible' });
+  // 開く途中の translate は境界の浮動小数点誤差を含む。最終の寸法を測る。
+  await sheet.evaluate(async el => { await Promise.all(el.getAnimations().map(a => a.finished)); });
   const box = await sheet.boundingBox();
   check(box.width === 360 && box.height === 740, '360 幅ではシートが全画面');
   check(await page.evaluate(() => { const d = document.getElementById('routineSheet'); return d.scrollWidth <= d.clientWidth + 1 && d.querySelector('.rs-body').scrollWidth <= d.querySelector('.rs-body').clientWidth + 1; }), '360 幅で横にはみ出さない');

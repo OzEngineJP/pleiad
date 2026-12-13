@@ -622,9 +622,9 @@ export const backend = {
     // 入力欄の `!` の結果（Claude の shouldQuery: false の行と同じく、返答を起こさずに履歴へ積む）
     for (const text of shellAppends) push(s, { role: "user", text });
     // 中断の後に Pleiad が添える文は、Claude の別の text ブロックをつないだ履歴と同じく、発言の前に置く
-    push(s, { role: "user", text: [...notes, String(prompt ?? "")].join("") });
+    const delivered = push(s, { role: "user", text: [...notes, String(prompt ?? "")].join("") });
     // silent: は渡った合図を出さないバックエンド（antigravity）の代わり。server は返答の中身で渡ったとみなす
-    if (plain || !scriptOf(prompt).startsWith("silent:")) onPromptDelivered?.();
+    if (plain || !scriptOf(prompt).startsWith("silent:")) onPromptDelivered?.(delivered.uuid);
     emit({ type: "activity", state: "thinking" });
 
     // PLEIAD_FAKE_VOICE_REPLY=<JSON ファイル>: { when, steps } の when と同じ本文の発言には steps の台本で返す（通話の確認用。声で話した言葉は台本の接頭辞を持てないため。docs/specs/web.md）

@@ -149,9 +149,10 @@ function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, 
     promptPlaceholder: t('channels:routines.prompt.placeholder'), mode: t('channels:routines.mode.label'),
     timeout: t('channels:routines.timeout.label'), notify: t('channels:routines.notify.label'),
   }, isNew, CLOCK, {
-    dismiss() {
-      if (modePanel.open) modePanel.hide();
-      else closeSheet();
+    escape() {
+      if (!modePanel.open) return true;
+      modePanel.hide();
+      return false;
     },
     cancel: closeSheet, save, tryRun, remove,
     editName() { fName.fe.hidden = true; },
