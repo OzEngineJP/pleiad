@@ -107,7 +107,7 @@ async function journalTests(t, dir) {
     const dm = { ...begin, callId: 'dm', room: { kind: 'dm', channelId: 'dm-channel' } };
     await j.begin(dm);
     j.remember({ callId: 'dm', uid: MEMBER, guest: true });
-    await j.appendFinal({ callId: 'dm', row: { ...row, text: 'あ'.repeat(TEXT_LIMIT - 1) + '🌸' } });
+    await j.appendFinal({ callId: 'dm', row: { ...row, speaker: { ...row.speaker, id: RECORD_OWNER, name: 'Me' }, text: 'あ'.repeat(TEXT_LIMIT - 1) + '🌸' } });
     await j.finish({ ...finish, callId: 'dm' });
     const denied = async (who, code) => {
       await assert.rejects(j.transcript(read('dm'), who), { code });
@@ -122,7 +122,7 @@ async function journalTests(t, dir) {
     const call = list.calls.find(c => c.callId === 'dm');
     t.ok('DMは本文に開始・終了を残す', call.threadId === null && notices.slice(-2).every(n => n.threadId === null));
     const pages = createCallPages({ file: path.join(dir, 'call-pages.json'), openLocal: () => openWorkspaceStore(dir), enabled: () => true, t: pageT });
-    const chunk = { hostId: 'host', call, selfId: RECORD_OWNER, selfName: 'Me', offset: 0, complete: false,
+    const chunk = { hostId: 'host', call, selfId: RECORD_OWNER, selfName: 'Alex', offset: 0, complete: false,
       posts: (await j.transcript(read('dm'), viewer)).posts };
     await pages.save(chunk);
     await pages.save(chunk);
@@ -130,6 +130,7 @@ async function journalTests(t, dir) {
     const tail = { ...chunk, offset: 1, complete: true, posts: (await j.transcript(read('dm', 1), viewer)).posts };
     const saved = await pages.save(tail);
     const block = blockOf(dir, saved.pageId);
+    t.ok('自分の記録は表示名を優先する', Object.values(block.attrs.transcript.speakers)[0].name === 'Alex');
     const info = (await pages.info(['dm']))[0];
     t.ok('DMの出所と分割した全文がページに残る', info.room.kind === 'dm' && info.threadId === null &&
       block.attrs.origin.dm === true && block.attrs.origin.thread === call.startId && block.attrs.transcript.rows.map(r => r.text).join('') === 'あ'.repeat(TEXT_LIMIT - 1) + '🌸');

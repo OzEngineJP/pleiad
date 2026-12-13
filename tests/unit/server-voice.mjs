@@ -151,8 +151,7 @@ async function cloudCalls(t, dataDir, creditTest = false) {
         member.send({ t: 'mute', on: true });
         member.send({ t: 'mute', on: false });
       };
-      speak();
-      t.ok('通話者の券で Plus が合成する', await waitFor(() => member.audio.length) && tickets.length === 2 &&
+      t.ok('通話者の券で Plus が最初の挨拶を合成する', await waitFor(() => member.audio.length) && tickets.length === 2 &&
         tickets.at(-1).actorUid === 'u' && tickets.at(-1).purpose === 'voice' && !generated);
       speech = false;
       speak();
@@ -160,7 +159,7 @@ async function cloudCalls(t, dataDir, creditTest = false) {
       speak();
       const replies = () => transcript.live(callId).rows.filter(row => row.speaker.kind === 'bot');
       t.ok('残高不足後も聞き取りと文字の応答は有効', await waitFor(() => replies().length === 3) &&
-        rows.length === 3 && requests === 3 &&
+        rows.length === 2 && requests === 3 &&
         member.json.some(m => m.code === 'cloud-voice-credit' && !m.fatal));
       ws.emit('close');
       await member.closed;

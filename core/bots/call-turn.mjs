@@ -79,9 +79,31 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
     const generation = c.generations.get(bot.id) ?? 1;
     c.generations.set(bot.id, generation);
     const view = { botId: bot.id, name: bot.name, avatarVersion: bot.avatarVersion ?? null, generation,
-      ...(reason ? { status: 'error', reason } : { status: 'listening' }) };
-    c.members.set(bot.id, { view, lines: [], since: now() - c.startedAt, controller: new AbortController(), inactive: !!reason });
+      ...(reason ? { status: 'error', reason } : { status: voice.botReady() ? 'listening' : 'ringing' }) };
+    const member = { view, lines: [], since: now() - c.startedAt, controller: new AbortController(), inactive: !!reason };
+    c.members.set(bot.id, member);
     announce(c.callId);
+    if (reason) return;
+    const { signal } = member.controller;
+    const ready = voice.prepareBot(c.callId, c.dm, signal).then(() => true, () => false);
+    c.tail = c.tail.then(async () => {
+      const ok = await ready;
+      if (signal.aborted) return;
+      if (!ok) {
+        member.inactive = true;
+        Object.assign(view, { status: 'error', reason: 'prepare' });
+        announce(c.callId);
+        return;
+      }
+      const text = host.currentLocale?.() === 'ja' ? `はい、${bot.name}です。` : `Hi, this is ${bot.name}.`;
+      try {
+        await speak(c, member, ++c.turn, text);
+      } catch {
+        if (signal.aborted) return;
+        Object.assign(view, { status: 'error', reason: 'tts' });
+        announce(c.callId);
+      }
+    });
   }
 
   // start は最初の席を確保した接続で呼ぶ。DM の会話が未作成でもチャンネルの対応はある。
@@ -132,6 +154,12 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
         return { botId: bot.id, name: bot.name, avatarVersion: bot.avatarVersion ?? null,
           available: !reason, ...(reason ? { reason } : {}) };
       }));
+      const available = new Set(choices.filter(b => b.available).map(b => b.botId));
+      if (available.size > 1) {
+        const posts = await channels.callHistory(channelId);
+        const last = posts.findLast(p => !p.deletedAt && p.author.kind === 'bot' && available.has(p.author.botId));
+        if (last) choices.sort((a, b) => Number(b.botId === last.author.botId) - Number(a.botId === last.author.botId));
+      }
       valid();
       return { bots: choices };
     }
@@ -148,9 +176,27 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
     return live(callId);
   }
 
+  async function speak(c, member, turnId, text) {
+    const { callId } = c;
+    const { botId } = member.view;
+    const { signal } = member.controller;
+    const id = createHash('sha256').update(JSON.stringify([callId, botId, turnId])).digest('hex');
+    const speaker = { kind: 'bot', id: botId, name: member.view.name, avatarVersion: member.view.avatarVersion };
+    const reply = { id, speaker, at: Math.max(0, now() - c.startedAt), text, rev: 1, phase: 'final' };
+    if (!transcript.botFinal({ callId, row: reply })) return;
+    for (const listener of c.members.values()) if (!listener.inactive) remember(listener, reply);
+    delete member.view.reason;
+    member.view.status = 'speaking';
+    announce(callId);
+    await voice.speakBot({ callId, channelId: c.channelId, text, signal });
+    if (signal.aborted) return;
+    member.view.status = 'listening';
+    announce(callId);
+  }
+
   async function respond(c, member, { callId, botId, generation, turnId, row }) {
     const { signal } = member.controller;
-    if (signal.aborted || generation !== member.view.generation || member.latest !== turnId) return;
+    if (member.inactive || signal.aborted || generation !== member.view.generation || member.latest !== turnId) return;
     function state(status, reason) {
       if (signal.aborted) return;
       member.view.status = status;
@@ -180,15 +226,8 @@ export function createCallBots({ rooms, transcript, voice, host, channels, bots,
       if (result.aborted) return state('error', failure);
       const text = replyText([result.text]);
       if (!text) return state('listening');
-      const id = createHash('sha256').update(JSON.stringify([callId, botId, turnId])).digest('hex');
-      const speaker = { kind: 'bot', id: botId, name: member.view.name, avatarVersion: member.view.avatarVersion };
-      const reply = { id, speaker, at: Math.max(0, now() - c.startedAt), text, rev: 1, phase: 'final' };
-      if (!transcript.botFinal({ callId, row: reply })) return;
-      for (const listener of c.members.values()) if (!listener.inactive) remember(listener, reply);
       failure = 'tts';
-      state('speaking');
-      await voice.speakBot({ callId, channelId: c.channelId, text, signal });
-      state('listening');
+      await speak(c, member, turnId, text);
     } catch { state('error', failure); }
   }
 

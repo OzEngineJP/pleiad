@@ -301,7 +301,8 @@ try {
     await owner.page.locator('.cv-pop').getByRole('button', { name: label, exact: true }).click();
     await owner.page.keyboard.press('Escape');
   };
-  await pickBot(L.v2.bot.add);
+  const inviteBot = card(owner).locator('.cv-stage').getByRole('button', { name: L.v2.people.call });
+  await inviteBot.click();
   const tile = card(owner).locator('.cv-stage [data-kind="bot"]');
   await tile.waitFor();
   await owner.page.evaluate(() => window.speak());
@@ -313,7 +314,7 @@ try {
     await owner.page.keyboard.press('Escape');
   }
   await pickBot(L.v2.bot.remove);
-  await tile.waitFor({ state: 'detached' });
+  await inviteBot.waitFor();
   fs.writeFileSync(reply, 'Owl 次の確認をお願いします');
   await owner.page.evaluate(() => window.speak());
   await card(owner).locator('.cv-txr:not([data-partial]) .cv-txt').filter({ hasText: '次の確認' }).waitFor();

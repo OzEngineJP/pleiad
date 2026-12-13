@@ -61,17 +61,19 @@ export default async function (t) {
     sockets.push(voice);
     voice.send({ t: 'hello', target: { version: 2, kind: 'call', peer: joined.self, room, callId: joined.callId } });
     t.ok('新方式の音声も同じ接続先で受ける', await waitFor(() => voice.json.some(m => m.t === 'ready')));
+    t.ok('音声接続後、人が話す前に挨拶する', await waitFor(async () =>
+      (await request('snapshot', { ...ref, afterSeq: 0 })).rows.some(row => row.speaker.kind === 'bot' && row.text.includes('Owl')), 5000));
     voice.frames(false, 3); voice.frames(true, 8); voice.frames(false, 16);
     t.ok('確定した発話が在席者の状態に届く', await waitFor(async () =>
       (await request('snapshot', { ...ref, afterSeq: 0 })).rows.some(row => row.phase === 'final')));
     t.ok('確定行を受けた bot が同じ通話で返事をする', await waitFor(async () =>
-      (await request('snapshot', { ...ref, afterSeq: 0 })).rows.some(row => row.speaker.kind === 'bot'), 5000));
+      (await request('snapshot', { ...ref, afterSeq: 0 })).rows.filter(row => row.speaker.kind === 'bot').length === 2, 5000));
     t.ok('bot を通話から外せる', !(await request('bot.remove', { ...botRef, requestId: 'remove' })).bots.length);
     await request('leave', ref);
     t.ok('終了後は参加者の記録に残る', await waitFor(async () =>
       (await request('ended', { since: 0 })).calls.some(c => c.callId === joined.callId)));
     const saved = await request('transcript', { callId: joined.callId, offset: 0, limit: 10 });
-    t.ok('発話は記録にだけ残す', saved.posts.length === 2 && !(await read(joined.chat.threadId)).some(p => p.author.kind === 'human'));
+    t.ok('発話は記録にだけ残す', saved.posts.length === 3 && !(await read(joined.chat.threadId)).some(p => p.author.kind === 'human'));
     t.ok('鍵: サーバーのログにキーが出ない', !server.tail(2000).includes(KEY));
   } finally {
     for (const s of sockets) s.ws.close();

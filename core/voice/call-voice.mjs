@@ -1,3 +1,4 @@
+import { EventEmitter, once } from 'node:events';
 import { START_MS, RECHECK_MS } from './cloud.mjs';
 import { createTranscriber } from './stt.mjs';
 import { VoiceHello } from '../call/contract.mjs';
@@ -31,7 +32,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     let v = voices.get(callId);
     if (v) return v;
     v = {
-      callId, members: new Set(), env: null,
+      callId, connections: new EventEmitter(), members: new Set(), env: null,
       speaker: null, reader: null, rate: TTS_SAMPLE_RATE, botMs: 0, todayAtStart: 0, limited: null, bytes: new Map(),
     };
     voices.set(callId, v);
@@ -59,8 +60,8 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     const { settings, lng } = v.env;
     const config = v.cloud?.clients ?? clients;
     const tts = config.tts ?? createTtsClient({ config, language: languageOf(settings, lng),
-      onStatus: event => everyone(v, { t: 'tts-status', ...event }), model: config.ttsModel ?? settings.ttsModel, voice: settings.ttsVoice, now, log });
-    tts.warmup?.();
+      model: config.ttsModel ?? settings.ttsModel, voice: settings.ttsVoice, now, log });
+    v.ready = tts.warmup?.();
     v.rate = tts.sampleRate ?? TTS_SAMPLE_RATE;
     v.speaker = createSpeaker({
       tts, log,
@@ -225,6 +226,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
         }, RECHECK_MS);
       }
       v.members.add(session);
+      v.connections.emit('connected');
       sendJson(ws, { t: 'ready', rate: TTS_SAMPLE_RATE, streamId: input.streamId });
     }
     sockets.set(session, ws);
@@ -271,20 +273,39 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     return today >= DAILY_LIMIT_MINUTES * 60 ? { reason: 'daily' } : { today };
   }
 
+  // DM では席が先にできる。手元のモデルは並行して開き、クラウドは認可済みの接続を待つ。
+  async function prepareBot(callId, dm, signal) {
+    const v = voiceOf(callId);
+    const connected = () => v.members.size ? undefined : once(v.connections, 'connected', {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(START_MS)]),
+    });
+    if (dm && cloudClients) await connected();
+    const [{ today, reason }, prefs] = await Promise.all([botEndpoint(dm), v.speaker ? null : getPrefs()]);
+    signal.throwIfAborted();
+    if (reason || v.limited || v.noCredit || voices.get(callId) !== v) throw new Error('tts');
+    if (!v.speaker) {
+      v.todayAtStart = today;
+      v.env = { settings: normalizeVoiceSettings(prefs.voice), lng: uiLang() };
+      ensureSpeaker(v);
+    }
+    if ((await v.ready) === false) {
+      v.speaker?.close();
+      v.speaker = null;
+      throw new Error('tts');
+    }
+    await connected();
+    if (!v.members.size) throw new Error('tts');
+  }
+
   // 1 回の合成を全席で共有。文の番号と時間の上限は通話を通じて保つ。
   async function speakBot({ callId, text, signal }) {
     const v = voices.get(callId);
     if (!v?.members.size || signal.aborted || v.noCredit) return;
     const cloud = v.cloud;
     if (cloud && !await cloud.recheck()) return;
-    const [{ today, reason }, prefs] = await Promise.all([botEndpoint(!!cloud), v.speaker ? null : getPrefs()]);
+    if (!v.speaker) await prepareBot(callId, !!cloud, signal);
+    else if (v.limited || (await botEndpoint(!!cloud)).reason) throw new Error('tts');
     if (signal.aborted || voices.get(callId) !== v || v.cloud !== cloud) return;
-    if (reason || v.limited) throw new Error('tts');
-    if (!v.speaker) {
-      v.todayAtStart = today;
-      v.env = { settings: normalizeVoiceSettings(prefs.voice), lng: uiLang() };
-      ensureSpeaker(v);
-    }
     const done = Promise.withResolvers();
     let remaining = 0, error = false;
     v.finished = failed => {
@@ -324,6 +345,8 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
 
   return {
     botReason: async (_channelId, callId, dm) => voices.get(callId)?.limited ?? (await botEndpoint(dm)).reason,
+    prepareBot,
+    botReady: () => clients.generate?.ready?.() === true,
     speakBot,
     endBots(callId) {
       const v = voices.get(callId);

@@ -61,7 +61,7 @@ export const Missed = z.union([obj({ ...missed, room, anchorId: id }), obj(misse
 const rings = obj({ ringId: id, ...person.shape, status: z.enum(['ringing', 'noAnswer']) }).array();
 const bot = { botId: id, ...face, reason: id.optional() };
 const choices = obj({ ...bot, available: bool }).array();
-const bots = obj({ ...bot, generation: n, status: z.enum(['listening', 'thinking', 'speaking', 'error']) }).array();
+const bots = obj({ ...bot, generation: n, status: z.enum(['ringing', 'listening', 'thinking', 'speaking', 'error']) }).array();
 const botEdit = C.safeExtend({ botId: id, requestId: id });
 
 // 既存の交渉の検査を safeParse からも使えるようにする。

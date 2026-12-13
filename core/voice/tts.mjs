@@ -16,7 +16,7 @@ export function createLocalTts({ dir, fetch, log, open, files = TTS_FILES }) {
   const root = path.join(dir, 'supertonic-3-int8');
   const file = name => path.join(root, name);
   const listeners = new Set();
-  let loading, progress, queue = Promise.resolve();
+  let ready = false, loading, progress, queue = Promise.resolve();
 
   async function load() {
     let opening = false;
@@ -51,7 +51,9 @@ export function createLocalTts({ dir, fetch, log, open, files = TTS_FILES }) {
     try {
       if (progress) notify(progress);
       loading ??= Promise.resolve().then(load).catch(error => { loading = null; throw error; });
-      return await loading;
+      const engine = await loading;
+      ready = true;
+      return engine;
     } finally { listeners.delete(listener); }
   }
 
@@ -68,6 +70,7 @@ export function createLocalTts({ dir, fetch, log, open, files = TTS_FILES }) {
   generate.downloadBytes = () => TTS_FILES.reduce((sum, entry) =>
     sum + (fs.statSync(file(entry.file), { throwIfNoEntry: false })?.size === entry.bytes ? 0 : entry.bytes), 0);
   generate.prepare = prepare;
+  generate.ready = () => ready;
   return generate;
 }
 
@@ -97,8 +100,13 @@ export function createTtsClient({ config, model = DEFAULTS.ttsModel, voice = DEF
     async warmup() {
       const qwen = selected && config?.qwen;
       if (qwen && qwen.status().phase !== 'failed') wake(qwen);
-      // 通話は止めず、準備に失敗した場合は最初の合成時に再試行する。
-      try { await config?.generate?.prepare?.(onStatus); } catch { log('voice.tts.prepare_failed', { model: DEFAULTS.ttsModel }); }
+      try {
+        await config?.generate?.prepare?.(onStatus);
+      } catch {
+        log('voice.tts.prepare_failed', { model: DEFAULTS.ttsModel });
+        return false;
+      }
+      return true;
     },
     async synthesize(text, { signal, onChunk }) {
       const startedAt = now();
