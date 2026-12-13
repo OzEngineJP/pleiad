@@ -100,6 +100,13 @@ async (page, { url, work: REPO }) => {
   // ---- 3. 待ちの見せ方（PC の幅）: 150ms 未満は何も出さない
   const SRC = `${REPO}/src/app.js`;
   delay.preview = 0;
+  // 初回のモジュール読込は 150ms を超えうる。速い応答の判定は、描画済みのファイルを
+  // 同じ住所から読み直して行う（API の問い合わせ・線と印の監視は省かない）。
+  await address(`${REPO}/data.csv`);
+  const quickFrame = await waitFrame(/data\.csv/);
+  await quickFrame.waitForSelector('#content[aria-busy="false"]');
+  await page.waitForFunction(() => document.querySelector('.bu-load')?.hidden && !document.querySelector('.bu-tab .bu-loading'));
+  const quickAsked = asked.preview;
   await page.evaluate(() => { window.__seen = { line: 0, mark: 0 }; new MutationObserver(() => {
     const line = document.querySelector('.bu-load'); if (line && !line.hidden) window.__seen.line++;
     if (document.querySelector('.bu-tab .bu-loading')) window.__seen.mark++;
@@ -108,6 +115,7 @@ async (page, { url, work: REPO }) => {
   await waitFrame(/data\.csv/);
   await page.waitForTimeout(700);
   const quick = await page.evaluate(() => window.__seen);
+  check(asked.preview > quickAsked, '速い読み直しでもプレビューを問い合わせる');
   check(quick.line === 0, 'すぐ届く読み込み（150ms 未満）では、読み込み線が出ない');
   check(quick.mark === 0, 'すぐ届く読み込みでは、タブの印の脈が出ない');
 
