@@ -1132,17 +1132,40 @@ let plusHostsCacheAt = 0;
 const PLUS_HOSTS_CACHE_TTL_MS = 30_000;
 // デスクトップの「ほかの PC」が開くクラウドのホスト。見るだけ（inspect）は 30 秒覚え、起こす（wake）は毎回取り直す。
 // 中継の URL とホストの鍵は worker の返事に残り、画面へは remote-windows が cloudForScreen で落としてから渡す。
-let cloudCache = null;
-let cloudCacheAt = 0;
+const cloudCache = new Map();
+const workspaceCatalogs = new Map();
 let cloudTenantId = null;
-// 名簿の外（403 cloud_hosts_pending）は、セッションが変わるまで隠したまま。見るためだけに起こさない
-let cloudHidePending = false;
 
 function clearCloudCache() {
-  cloudCache = null;
-  cloudCacheAt = 0;
+  cloudCache.clear();
+  workspaceCatalogs.clear();
   cloudTenantId = null;
-  cloudHidePending = false;
+}
+
+async function checkDesktopWorkspace({ uid, tenantId }) {
+  const current = (await desktopWorkspaceId({ wait: true })) ?? await cloudPersonalTenant();
+  if (uid !== plusSession.snapshot().uid || tenantId !== current) throw new Error('workspace changed');
+}
+
+async function desktopCatalog(tenantId, fresh = false) {
+  const uid = plusSession.snapshot().uid;
+  const cached = workspaceCatalogs.get(tenantId);
+  if (!fresh && cached && cached.uid === uid && Date.now() - cached.at < PLUS_HOSTS_CACHE_TTL_MS) return cached.hosts;
+  const path = '/v1/tenants/' + tenantId;
+  let result;
+  try { result = await plusSession.client.request('GET', path + '/host-catalog'); }
+  catch (error) {
+    // Plus の更新前も、停止中に変わらない中継の ID はワークスペースの管理用一覧にある。
+    if (error?.status !== 404) throw error;
+    result = await plusSession.client.request('GET', path + '/hosts');
+    result.hosts = result.hosts.filter(h => h.kind === 'cloud' || result.pcAllowed !== false)
+      .filter(h => h.mine || !h.updateRequired).map(h => ({
+        ...h, updateRequired: !h.mine && h.updateRequired, workspaces: [{ tenantId, shared: h.shared }],
+      }));
+  }
+  if (!Array.isArray(result?.hosts) || plusSession.snapshot().uid !== uid) throw new Error('workspace hosts unavailable');
+  workspaceCatalogs.set(tenantId, { uid, hosts: result.hosts, at: Date.now() });
+  return result.hosts;
 }
 
 /** 個人のワークスペース。取れなければ null（隠す。名簿の外とは別） */
@@ -1158,32 +1181,30 @@ async function cloudPersonalTenant() {
  * デスクトップがクラウドのホストを見る・起こす。画面には出さない欄（中継）も含む。
  * wake は POST …/wake（202 の起動中も成功）。名簿の外は pending を覚えて、次の inspect でも隠す。
  */
-async function getCloudDesktop({ fresh = false, wake = false } = {}) {
+async function getCloudDesktop({ tenant = null, sharedHost = null, fresh = false, wake = false } = {}) {
   const snap = plusSession.snapshot();
   const accountStatus = snap.account?.status ?? null;
   const base = { signedIn: Boolean(snap.signedIn), accountStatus };
   if (!base.signedIn || accountStatus !== 'plus') return cloudFromApi(base);
-  if (cloudHidePending) return cloudFromApi({ ...base, status: 403, code: 'cloud_hosts_pending' });
-  const now = Date.now();
-  if (!wake && !fresh && cloudCache && now - cloudCacheAt < PLUS_HOSTS_CACHE_TTL_MS) return cloudCache;
   let tenantId = null;
-  try { tenantId = await cloudPersonalTenant(); }
+  try { tenantId = tenant ?? await cloudPersonalTenant(); }
   catch (e) {
     return cloudFromApi({ ...base, status: e?.status ?? null, code: e?.code ?? 'unavailable', body: e?.body ?? null });
   }
   if (!tenantId) return cloudFromApi(base);
-  const path = `/v1/tenants/${tenantId}/cloud-host${wake ? '/wake' : ''}`;
+  const key = snap.uid + '/' + tenantId + '/' + (sharedHost ?? '');
+  const cached = cloudCache.get(key);
+  if (cached?.cloud.pending || (!wake && !fresh && cached && Date.now() - cached.at < PLUS_HOSTS_CACHE_TTL_MS)) return cached.cloud;
+  const basePath = '/v1/tenants/' + tenantId + '/cloud-host' + (sharedHost ? '/shared/' + encodeURIComponent(sharedHost) : '');
+  const path = `${basePath}${wake ? '/wake' : ''}`;
   try {
     const body = await plusSession.client.request(wake ? 'POST' : 'GET', path, wake ? { body: {} } : {});
     const cloud = cloudFromApi({ ...base, status: 200, body });
-    if (cloud.pending) cloudHidePending = true;
-    cloudCache = cloud;
-    cloudCacheAt = now;
+    cloudCache.set(key, { cloud, at: Date.now() });
     return cloud;
   } catch (e) {
     const cloud = cloudFromApi({ ...base, status: e?.status ?? null, code: e?.code ?? 'unavailable', body: e?.body ?? null });
-    if (cloud.pending) cloudHidePending = true;
-    if (!wake) { cloudCache = cloud; cloudCacheAt = now; }
+    if (!wake || cloud.pending) cloudCache.set(key, { cloud, at: Date.now() });
     return cloud;
   }
 }
@@ -14881,41 +14902,22 @@ wss.on("connection", (ws, req) => {
           }
         }
         case 'workspaceHosts': {
-          // 組織のワークスペースで使えるホスト（入力欄のホスト選択。web/workspace-hosts.mjs）。
-          // 「つないだ」は Plus がホストごとに返す workspaces（共有）で決め、この PC への接続の許可のスイッチでは決めない
           const workspaceId = await desktopWorkspaceId({ wait: true });
-          if (!workspaceId) return reply(true, { hosts: [], localShared: false, pcNotAllowed: false });
-          const wanted = workspaceId.toLowerCase();
-          // 自分のホストの ID は Plus の台帳に載せた ID（ほかの端末からの操作を切っていると、中継の身元はまだ読まれていない）
+          if (!plusSession.snapshot().signedIn) return reply(true, { workspaceId, hosts: [], localShared: false });
+          const wanted = workspaceId?.toLowerCase() ?? await cloudPersonalTenant();
+          if (!wanted || !/^[0-9a-f-]{36}$/i.test(wanted)) throw new Error('workspace unavailable');
           const ownHostId = plusHost.host()?.hostId ?? remote.hostInfo()?.hostId ?? null;
-          const signedIn = plusSession.snapshot().signedIn;
-          const [{ hosts }, ownRows, cloudBody] = await Promise.all([
-            getPlusHosts(),
-            signedIn && ownHostId ? plusSession.client.request('GET', `/v1/hosts/${ownHostId}/workspaces`).catch(() => null) : null,
-            signedIn && /^[0-9a-f-]{36}$/.test(wanted) ? plusSession.client.request('GET', `/v1/tenants/${wanted}/cloud-host`).then(
-              body => ({ status: 200, body }), e => ({ status: e?.status ?? null, code: e?.code ?? 'unavailable', body: e?.body ?? null })) : null,
+          const [catalog, ownRows] = await Promise.all([
+            desktopCatalog(wanted, true),
+            ownHostId ? plusSession.client.request('GET', '/v1/hosts/' + ownHostId + '/workspaces').catch(() => null) : null,
           ]);
           await plusHost.confirmWorkspaces();
-          const ownRow = ownRows?.workspaces?.find(w => typeof w?.id === 'string' && w.id.toLowerCase() === wanted);
-          const snap = plusSession.snapshot();
-          const cloud = cloudBody ? cloudFromApi({ ...cloudBody, signedIn: Boolean(snap.signedIn), accountStatus: snap.account?.status ?? null }) : null;
-          const rows = hosts.filter(host => host.hostId !== ownHostId && host.workspaces?.some(w => (w.shared === true || host.kind === 'cloud') && w.tenantId?.toLowerCase() === wanted))
-            .map(host => {
-              const ownerName = [host.ownerName, host.ownerDisplayName, host.owner?.displayName, host.owner?.name]
-                .find(value => typeof value === 'string' && value.trim());
-              return { id: host.hostId, name: host.name, kind: host.kind === 'cloud' ? 'cloud' : 'pc',
-                status: host.kind === 'cloud' ? host.status : host.online === false ? 'offline' : 'connecting', workspaces: host.workspaces,
-                ...(ownerName ? { ownerName: ownerName.trim() } : {}),
-                ...(host.mine === false ? { mine: false } : {}) };
-            });
-          // 組織のクラウド。一覧に無ければ cloud-host から足し、止まっていても行は出す（ID は動いているときだけ分かる）
-          if (cloud?.visible && !rows.some(row => row.kind === 'cloud')) {
-            rows.push({ id: cloud.relayHostId ?? `cloud:${wanted}`, name: '', kind: 'cloud',
-              status: cloud.state === 'running' ? 'ready' : 'stopped', workspaces: [{ tenantId: wanted, shared: true }] });
-          }
+          const ownRow = ownRows?.workspaces?.find(w => w.id?.toLowerCase() === wanted);
+          const rows = catalog.filter(h => h.id !== ownHostId).map(({ id, name, kind, status, workspaces, mine, ownerName, updateRequired }) =>
+            ({ id, name, kind, status: kind === 'cloud' && status === 'offline' ? 'stopped' : status, workspaces, mine, ownerName, updateRequired }));
           return reply(true, {
             workspaceId,
-            localShared: sharedTurns.isShared(wanted) && !sharedTurns.isRemoved(wanted),
+            localShared: catalog.some(h => h.id === ownHostId),
             pcNotAllowed: ownRow?.reason === 'pc_not_allowed',
             hosts: rows,
           });
@@ -15990,7 +15992,19 @@ mainPort.on("message", async ({ data }) => {
     try {
       if (!p) throw Object.assign(new Error('bad path'), { status: 400, code: 'bad_request' });
       if (!plusSession.snapshot().signedIn) throw Object.assign(new Error('not signed in'), { code: 'not_signed_in' });
-      const body = await plusTicketRequest('POST', p, data.body && typeof data.body === 'object' ? data.body : {});
+      let body;
+      if (data.tenantId) {
+        const { tenantId, hostId } = data;
+        await checkDesktopWorkspace(data);
+        const row = (await desktopCatalog(tenantId)).find(h => h.id === hostId);
+        if (!row) throw new Error('host outside workspace');
+        const origin = BOOT_ENV.PLEIAD_REMOTE_BROWSER_ORIGIN || 'https://app.pleiad.dev';
+        const path = '/v1/tenants/' + tenantId + '/hosts/' + encodeURIComponent(hostId) + '/ticket';
+        body = await plusSession.client.request('POST', path + (p.endsWith('/challenge') ? '/challenge' : ''), {
+          headers: { origin }, body: data.body,
+        });
+        body.origin = origin;
+      } else body = await plusTicketRequest('POST', p, data.body && typeof data.body === 'object' ? data.body : {});
       mainPort.postMessage({ type: 'plus-ticket', id: data.id, ok: true, body, admission });
     } catch (e) {
       mainPort.postMessage({ type: 'plus-ticket', id: data.id, ok: false, status: typeof e?.status === 'number' ? e.status : null,
@@ -16003,16 +16017,26 @@ mainPort.on("message", async ({ data }) => {
   }
   if (data?.type === 'plus-hosts') {
     try {
+      const { uid, signedIn } = plusSession.snapshot();
+      if (data.catalog && uid && signedIn) {
+        const relayUrl = (await plusConfig.get().catch(() => null))?.urls?.relay;
+        const tenantId = (await desktopWorkspaceId({ wait: true })) ?? await cloudPersonalTenant();
+        const hosts = tenantId ? await desktopCatalog(tenantId, data.fresh === true) : [];
+        mainPort.postMessage({ type: 'plus-hosts', id: data.id, ok: true, tenantId, relayUrl,
+          hosts: hosts.map(h => ({ ...h, hostId: h.id, tenantId, uid })) });
+        return;
+      }
       const res = await getPlusHosts({ fresh: data.fresh === true });
       mainPort.postMessage({ type: 'plus-hosts', id: data.id, ok: !res.error, ...res });
     } catch (e) {
       mainPort.postMessage({ type: 'plus-hosts', id: data.id, ok: false, error: String(e?.message ?? e), hosts: [] });
     }
   }
-  // デスクトップのクラウドのホスト（設定 › リモート › ほかの PC）。券の口（plus-ticket）は広げない
+  // デスクトップのクラウドのホスト。切り替え前に始まった起動や状態確認は続けない。
   if (data?.type === 'plus-cloud') {
     try {
-      const cloud = await getCloudDesktop({ fresh: data.fresh === true, wake: data.op === 'wake' });
+      if (data.tenantId) await checkDesktopWorkspace(data);
+      const cloud = await getCloudDesktop({ tenant: data.tenantId, sharedHost: data.sharedHost, fresh: data.fresh === true, wake: data.op === 'wake' });
       mainPort.postMessage({ type: 'plus-cloud', id: data.id, ok: true, cloud });
     } catch (e) {
       const cloud = cloudFromApi({ signedIn: true, accountStatus: 'plus', status: e?.status ?? null, code: e?.code ?? 'unavailable', body: e?.body ?? null });

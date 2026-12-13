@@ -62,7 +62,9 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
   }
 
   async function readLists(hostId, options) {
-    return ready(hostId, 'lists', { limit: 50 }, options);
+    const lists = await ready(hostId, 'lists', { limit: 50 }, options);
+    if (lists.reason || !Array.isArray(lists.channels) || !Array.isArray(lists.sessions)) throw stoppedFailure(t('app.noReply'));
+    return lists;
   }
 
   async function readChat(hostId, args = {}, options) {
@@ -150,8 +152,11 @@ const stoppedOps = new Map([
     }, options);
     return { posts: page.posts ?? [], total: page.total ?? 0, nextBefore: page.nextBefore ?? null };
   }],
-  // stopped-read はチャンネルの一覧を返すが、bot と状態の名簿は返さない。読めないことにして一覧全体を落とさない
-  ['bots.list', () => ({ bots: [] })],
+  ['bots.list', async ({ readLists }, hostId, args, options) => {
+    const lists = await readLists(hostId, options);
+    if (!Array.isArray(lists.bots)) throw stoppedFailure(t('app.noReply'), 'bots-unavailable');
+    return { bots: lists.bots };
+  }],
   ['statuses.list', () => ([])],
   ['statuses.renames', () => ({ renames: [] })],
 ]);
