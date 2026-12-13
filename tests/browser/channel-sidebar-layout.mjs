@@ -120,7 +120,7 @@ try {
     // 引き出しの移動中は端の座標が端数になり、44px の幅も getBoundingClientRect ではずれる。
     await phone.waitForFunction(() => {
       const drawer = document.querySelector(':root.side-open #sidebar');
-      return drawer && getComputedStyle(drawer).transform === 'none';
+      return drawer && drawer.getAnimations().length === 0;
     });
     const phoneRow = key => phone.locator(`[data-key="${key}"][role="treeitem"]`);
     await phoneRow(`c:${channel.id}`).waitFor();
