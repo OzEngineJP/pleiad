@@ -529,6 +529,7 @@
       "later": "あとで",
       "blockers": "止めている会話",
       "blockerUntitled": "無題の会話",
+      "switchNow": "今すぐ切り替える",
       "channel": "配布チャネル",
       "channelStable": "正式版",
       "channelBeta": "ベータ",
@@ -4108,6 +4109,16 @@
       "showMore_other": "ほか {{count}} バージョンを表示",
       "more": "さらに表示",
       "current": "現在のバージョン"
+    },
+    "switch": {
+      "reason": "（{{reason}}）",
+      "waiting": "サーバーの切り替えを待っています{{reason}}",
+      "held": "サーバーの切り替えを保留しています{{reason}}",
+      "incompatible": "サーバーを新しい版へ切り替えられるか確認が必要です{{reason}}",
+      "failed": "サーバーの切り替えが止まりました{{reason}}",
+      "done": "サーバーは前の版で動いています{{reason}}",
+      "next": "動いている作業が終わると自動で切り替えます。次の確認は {{when}} ごろです。急ぐときは「今すぐ切り替える」を押してください。",
+      "hint": "動いている作業が終わると自動で切り替えます。急ぐときは「今すぐ切り替える」を押してください。"
     },
     "lastChecked": "最終確認：{{when}}",
     "retry": "再試行",

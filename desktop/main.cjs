@@ -73,6 +73,8 @@ let chromePill = null;
 let chromeOs = null;   // Chrome の OS の層（boot が作る）。終了のときに、画面の外へ隠したエージェントの窓を片付けるために main が持つ
 // 無停止の更新で、付け直したサーバーが古い版のときの新しい版への切り替え（desktop/switch.cjs）
 let serverSwitch = null;
+// 切り替えが断られて待っている・止まっているあいだの知らせ（desktop/switch.cjs の pendingNotice）。updates が出来るまでは持っておく
+let switchNotice = null;
 // 最後に届いたサーバーの ready。サーバーが落ちたとき、同じトークン・ポート・版で起こし直す材料（desktop/server-restart.cjs）
 let serverReady = null;
 let updateRestartNotice = false;
@@ -84,6 +86,11 @@ let bootLogger = null;
 let desktopLog = null, crashReporting = null;
 const pendingServerLog = [];
 const log = line => { console.warn('[server]', line); if (bootLogger) bootLogger.info?.(`[server] ${line}`); else pendingServerLog.push(line); };
+/** 更新の適用・再起動・切り替えを断ったとき、理由を 1 行 updater.log に残す（画面にしか出ないと、後から原因が追えない） */
+function logRefusal(action, error, via) {
+  if (['status', 'prepare', 'check', 'download', 'dismiss', 'preferences'].includes(action)) return;
+  log(`${action} refused (${via}): ${error?.code ? `${error.code}: ` : ''}${String(error?.message ?? error).slice(0, 300)}`);
+}
 // サーバーの起こし方・付け直し。配布版の名前付きパイプ経路で使い、utilityProcess 経路も保持役と通常起動復元を使う。
 const serverBoot = () => require('./server-boot.cjs');
 // 配布物の resources\。開発の確認用に PLEIAD_RUNTIME_RESOURCES（desktop:pack の win-unpacked\resources など）で差し替えられる
@@ -534,9 +541,11 @@ async function restartFromCrashLoop() {
 
 /** 付け直したサーバーが古い版なら、保持役の子を残して通常停止・通常起動する（desktop/switch.cjs）。 */
 function startServerSwitch(ready, portFile, onServerExit) {
-  const { startSwitch, incompatibleDialog } = require('./switch.cjs');
+  const { startSwitch, incompatibleDialog, pendingNotice } = require('./switch.cjs');
   const control = startSwitch({ linked, ready, resourcesPath: runtimeResources(), execPath: process.execPath, dataDir: serverBoot().resolveDataDir(), systemLocale: systemLanguage(),
     cwd: app.getPath('home'), request: workerRequest, log: line => log(`switch: ${line}`),
+    // 断られた後のやり直しは、main の終了・クラッシュからの起こし直し・利用者の更新や再起動と重ならないときだけ
+    canRetry: () => !(quitting || exitInProgress || crashRestarting || updateInProgress || lifecycle?.busy || serverSwitch?.replacing),
     ask: info => incompatibleDialog({ dialog, getWindow: () => window, t })(info),
     // 同じ包みにつなぎ直したので、once('exit') の見張りを付け直す
     rearm: () => { if (!worker.listeners('exit').includes(onServerExit)) worker.once('exit', onServerExit); },
@@ -545,6 +554,13 @@ function startServerSwitch(ready, portFile, onServerExit) {
     restart: () => { quitting = true; app.relaunch({ args: relaunchArgs(process.argv) }); app.exit(0); },
     fallback: () => { void dialog.showMessageBox(window, { type: 'warning', title: 'Pleiad', message: t('switch.fallback') }).catch(() => {}); },
     failed: error => { quitting = true; return showFatalError('Pleiad', t('switch.failed', { detail: error?.message ?? '' })).catch(e => console.error(e)).finally(() => app.quit()); },
+  });
+  // 切り替えを待っている理由を設定の画面へ送る（「最新バージョンです」と出し続けないため）
+  control.onState(snap => {
+    const next = pendingNotice(snap);
+    if (JSON.stringify(next) === JSON.stringify(switchNotice)) return;
+    switchNotice = next;
+    updates?.patch({ serverSwitch: next });
   });
   return control;
 }
@@ -651,7 +667,7 @@ async function boot() {
       await reconciliation;
       let reply;
       try { reply = { ok: true, result: await lifecycle.request(message.action, message.args, message.owner) }; }
-      catch (error) { reply = { ok: false, error: message.action === 'prepare' && updates.state.phase === 'error'
+      catch (error) { logRefusal(message.action, error, 'server request'); reply = { ok: false, error: message.action === 'prepare' && updates.state.phase === 'error'
         ? updates.state.error || t('update.fetchFailed') : error.code ? t('lifecycle.failed') : error.message }; }
       worker.postMessage({ type: message.type, id: message.id, ...reply });
     });
@@ -905,6 +921,7 @@ async function boot() {
   updates.on('state', state => { if (!window.isDestroyed()) window.webContents.send('pleiad:update-state', state); });
   try { await updates.init(); }
   catch (e) { updates.enabled = false; updates.patch({ enabled: false, phase: 'unavailable', error: e.message }); }
+  if (switchNotice) updates.patch({ serverSwitch: switchNotice });
   lifecycle = createLifecycle({
     dir: lifecycleDir, updates,
     unsupported: () => updates.state.store ? t('lifecycle.store')
@@ -917,9 +934,12 @@ async function boot() {
       // 通ったとき・ほかの理由で断ったときは、前の回の会話を消す
       let blockers = [];
       try {
-        if (linked && serverReady?.appVersion !== app.getVersion()) throw new Error(t('lifecycle.serverVersionPending', {
-          desktop: app.getVersion(), server: serverReady?.appVersion || t('lifecycle.unknownVersion'),
-        }));
+        if (linked && serverReady?.appVersion !== app.getVersion()) {
+          // 切り替えが断られて待っているだけなら、待ちを切り上げてやり直す（行き止まりにしない）。結果は画面の serverSwitch に出る
+          const retrying = serverSwitch?.retry?.() === true;
+          const versions = { desktop: app.getVersion(), server: serverReady?.appVersion || t('lifecycle.unknownVersion') };
+          throw new Error(retrying ? t('lifecycle.serverVersionRetry', versions) : t('lifecycle.serverVersionPending', versions));
+        }
         if (quitting || exitInProgress || crashRestarting || serverSwitch?.replacing) throw new Error(t('update.busy'));
         const result = await workerRequest('update-lock', { leaseId, preserveTurns: Boolean(linked) });
         if (!result.ok) {
@@ -1028,9 +1048,17 @@ ipcMain.handle('pleiad:update', async (event, action, value) => {
   if (!updates) return { version: app.getVersion(), enabled: false, phase: 'unavailable', channel: defaultChannel(app.getVersion()) };
   // 前の回に更新を止めていた会話は、入れ直すときに消す（今回も止められたら lifecycle の lock が載せ直す）
   if (action === 'install' && updates.state.blockers?.length) updates.patch({ blockers: [] });
-  if (action !== 'status' && lifecycle?.busy)
-    throw new Error(lifecycle.stopping ? t('lifecycle.inProgress') : t('update.busy'));
+  if (action !== 'status' && lifecycle?.busy) {
+    const error = new Error(lifecycle.stopping ? t('lifecycle.inProgress') : t('update.busy'));
+    logRefusal(action, error, 'screen');
+    throw error;
+  }
   try {
+    if (action === 'switch') {
+      // サーバーの切り替えが断られて待っているとき、待ちを切り上げて今すぐやり直す（結果は state の serverSwitch で届く）
+      if (serverSwitch?.retry?.() !== true) throw new Error(t('update.switchNotWaiting'));
+      return updates.snapshot();
+    }
     if (action === 'install') {
       // Keep the existing settings screen waiting on preflight so it can show the reason for refusal.
       if (!lifecycle) throw new Error(t('update.busy'));
@@ -1039,7 +1067,10 @@ ipcMain.handle('pleiad:update', async (event, action, value) => {
     }
     return await updates.command(action, value);
   }
-  catch (e) { throw new Error(['check', 'download'].includes(action) ? updates.snapshot().error || t('update.fetchFailed') : e.message); }
+  catch (e) {
+    logRefusal(action, e, 'screen');
+    throw new Error(['check', 'download'].includes(action) ? updates.snapshot().error || t('update.fetchFailed') : e.message);
+  }
 });
 ipcMain.on('pleiad:update-drafts-flushed', (event, id, ok, error) => {
   try { trusted(event); } catch { return; }

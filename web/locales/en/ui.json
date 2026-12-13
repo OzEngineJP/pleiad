@@ -532,6 +532,7 @@
       "later": "Later",
       "blockers": "Conversations holding the update",
       "blockerUntitled": "Untitled conversation",
+      "switchNow": "Switch now",
       "channel": "Release channel",
       "channelStable": "Stable",
       "channelBeta": "Beta",
@@ -4209,6 +4210,16 @@
       "showMore_other": "Show {{count}} more versions",
       "more": "Show more",
       "current": "Current version"
+    },
+    "switch": {
+      "reason": " ({{reason}})",
+      "waiting": "Waiting to switch the server{{reason}}",
+      "held": "The server switch is on hold{{reason}}",
+      "incompatible": "Switching the server needs your confirmation{{reason}}",
+      "failed": "The server switch stopped{{reason}}",
+      "done": "The server is running the previous version{{reason}}",
+      "next": "Pleiad switches automatically once the running work finishes. It checks again around {{when}}. To switch sooner, press Switch now.",
+      "hint": "Pleiad switches automatically once the running work finishes. To switch sooner, press Switch now."
     },
     "lastChecked": "Last checked: {{when}}",
     "retry": "Retry",
