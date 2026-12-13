@@ -43,7 +43,7 @@ async (page, { url, work: REPO }) => {
   const t0 = Date.now();
   const nf = await waitFrame(/\/new(\?|$)/);
   // selector の再試行間隔を初回描画の時間に含めず、描画フレームごとに可視性を観測する。
-  await nf.waitForFunction(() => ['git', 'plugins'].every(kind => {
+  await nf.waitForFunction(() => document.querySelectorAll('h2').length === 4 && ['git', 'plugins'].every(kind => {
     const link = document.querySelector(`a.shortcut[data-kind="${kind}"]`);
     return link && getComputedStyle(link).visibility === 'visible' && link.getBoundingClientRect().width > 0 && link.getBoundingClientRect().height > 0;
   }));
