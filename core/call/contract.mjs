@@ -260,11 +260,20 @@ export const Action = z.union([
   obj({ ...request, action: z.enum(['accept', 'decline', 'cancel']), value: obj({ ...host, ringId: id }) }),
   obj({ ...request, action: lit('retry'), value: uid }),
 ]);
+const shareSource = obj({
+  id, name: z.string().max(200), kind: z.enum(['screen', 'window']),
+  thumbnail: z.string().max(512 * 1024).regex(/^(?:data:image\/png;base64,[A-Za-z0-9+/]+={0,2})?$/),
+});
+const shareSources = z.array(shareSource).max(128).refine(list =>
+  list.reduce((total, s) => total + s.thumbnail.length, 0) <= 16 * 1024 * 1024);
+
 export const windows = {
   'callWindow.open': obj({ ...host, callId: id, mode }),
   'callWindow.ready': obj(windowRef),
   'callWindow.view': obj({ ...view, ...windowRef }).refine(visible),
   'callWindow.action': controls(windowRef),
+  'callWindow.picker': obj({ ...request, sources: shareSources.nullable() }).nullable(),
+  'callWindow.picked': obj({ ...windowRef, ...request, id: id.nullable() }),
   'callWindow.result': z.union([
     obj({ ...request, ok: lit(true) }), obj({ ...request, ok: lit(false), errorCode: id }),
   ]),
@@ -400,6 +409,8 @@ export const fixtures = {
     'callWindow.ready': windowExample,
     'callWindow.view': { ...windowExample, ...exampleView },
     'callWindow.action': { ...windowExample, ...action },
+    'callWindow.picker': { requestId, sources: [{ id: 'screen:1:0', name: 'Screen', kind: 'screen', thumbnail: '' }] },
+    'callWindow.picked': { ...windowExample, requestId, id: 'screen:1:0' },
     'callWindow.result': { requestId, ok: true },
     'callWindow.media': { ...windowExample, streamKey: 'stream-1', candidate: { candidate: '' } },
     'callWindow.closed': windowExample,

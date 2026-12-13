@@ -76,13 +76,19 @@ async function verifyWindow(t) {
       });
     }
     setMinimumSize() {}
-    setBounds() {}
+    setBounds(bounds) { this.bounds = bounds; }
+    getNormalBounds() { return this.bounds; }
+    setContentSize() {}
+    getSize() { return [320, 318]; }
+    setPosition() {}
+    isMaximized() { return false; }
     setResizable() {}
     setMinimizable() {}
-    setAlwaysOnTop() {}
+    setAlwaysOnTop(value) { this.mini = value; }
+    show() { this.shown = true; }
     isVisible() { return true; }
     isMinimized() { return false; }
-    focus() {}
+    focus() { this.focused = true; }
     async loadURL() {}
     close() { this.destroy(); }
     destroy() { this.dead = true; this.emit('closed'); }
@@ -146,6 +152,35 @@ async function verifyWindow(t) {
   controller.emitView({ ...fixtures.view, revision: 4, permissions: { chat: false, invite: false, bots: false } });
   const hidden = messages.at(-1).data;
   t.ok('チャットを見られない参加者には本文を渡さない', !hidden.permissions.chat && !hidden.chatRows?.length);
+  const source = { id: 'screen:1:0', kind: 'screen', name: 'Screen', thumbnail: thumb.toDataURL() };
+  const picker = { requestId: 'pick', sources: [source] };
+  const picked = { ...ref, requestId: picker.requestId, id: source.id };
+  const sent = () => messages.filter(m => m.type === 'picker');
+  for (const sources of [
+    [{ ...source, thumbnail: 'data:image/svg+xml;base64,AAAA' }],
+    [{ ...source, id: 'x'.repeat(201) }], Array(129).fill(source),
+    Array(36).fill({ ...source, thumbnail: 'data:image/png;base64,' + 'A'.repeat(480000) }),
+  ]) bridge.send(ref, 'picker', { ...picker, sources });
+  t.ok('許可外の縮小画像、長すぎる識別子、件数・合計の上限超過を拒否', !sent().length);
+  controller.emitView({ ...fixtures.view, revision: 5, mode: 'mini' });
+  child.focused = false;
+  const answers = [];
+  const callbacks = { onPick: item => answers.push(item), onCancel: () => answers.push(null) };
+  display.pick({ ...picker, ...callbacks, sources: null });
+  t.ok('一覧を待つ間から通常サイズで前面に出す', child.shown && child.focused && !child.mini);
+  send('picked', picked);
+  display.pick({ ...picker, ...callbacks });
+  controller.emitView({ ...fixtures.view, revision: 6, mode: 'mini' });
+  send('picked', { ...picked, id: 'window:1:0' });
+  send('picked', { ...picked, requestId: 'old' });
+  t.ok('読み込み中、一覧外、前の選択への返事は無視し、更新でも縮めない', !answers.length && !child.mini);
+  send('picked', picked);
+  display.pick(null);
+  t.ok('一覧の候補だけを返し、閉じるとミニに戻す', answers[0] === source && child.mini && sent().at(-1).data === null);
+  display.pick({ ...picker, ...callbacks });
+  send('picked', { ...picked, id: null });
+  t.ok('取り消しを本体へ返す', answers[1] === null);
+  display.pick(null);
   const action = { ...fixtures.windows['callWindow.action'], ...ref };
   for (const bad of [{ ...ref, callId: 'other' }, { ...ref, windowId: 'other' }]) {
     ipcMain.emit('callWindow.child', event, bad, 'action', { ...action, ...bad });
@@ -159,7 +194,9 @@ async function verifyWindow(t) {
   send('action', action);
   await Promise.resolve();
   t.ok('再送は結果だけ返す', controller.calls.length === 1 && messages.filter(m => m.type === 'result').length === 2);
+  display.pick({ ...picker, ...callbacks });
   child.close();
+  t.ok('閉じた窓で待っていた選択を取り消す', answers[2] === null);
   t.ok('窓を閉じても退出しない', closed === 1 && controller.calls.length === 1);
   await display.open(request);
   display.end();
