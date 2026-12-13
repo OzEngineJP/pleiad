@@ -1,6 +1,6 @@
 # リリースでの main の CI の結果の使い方
 
-タグの `Evaluation release`（`.github/workflows/evaluation-release.yml`）は、同じ commit の CI（`.github/workflows/test.yml` の push の run。β・正式版は main、α は同じ α のタグ）が、必須のジョブを全部通していれば、その結果を使って release の中の `npm test` を省く。
+タグの `Evaluation release`（`.github/workflows/evaluation-release.yml`）は、同じ commit の CI（`.github/workflows/test.yml` の完了した run。β・正式版は main に入る直前の merge queue の `merge_group`、merge queue 導入前の commit では main への push、α は同じ α のタグへの push）が、必須のジョブを全部通していれば、その結果を使って release の中の `npm test` を省く。
 CI が赤ければ公開しない。使える成功が無ければ、今までどおり release の中で `npm test` を全部回す。
 
 ## 流れ
@@ -18,7 +18,7 @@ CI が赤ければ公開しない。使える成功が無ければ、今まで�
 対象にする run は次をすべて満たすものだけ。API の絞り込みに加えて、スクリプトでも 1 件ずつ確かめる。
 
 - workflow が `.github/workflows/test.yml`（名前で引いた workflow の id と path が一致し、`active`）
-- `head_sha` がタグの指す commit、`event` が `push`、`head_branch` が `main`（α は、そのタグの名前。下の「α のタグ」）、リポジトリ（fork でない）が同じ
+- `head_sha` がタグの指す commit、リポジトリ（fork でない）が同じ。β・正式版は `event` が `merge_group` で `head_branch` が `gh-readonly-queue/main/…`（merge queue が main 向けに作る仮ブランチ）、または移行前の `event` が `push`・`head_branch` が `main`。α は `event` が `push`・`head_branch` がそのタグの名前（下の「α のタグ」）
 - jobs は run の**最新の attempt**の番号で読み、各ジョブの `run_id`・`run_attempt`・`head_sha` も一致する
 
 | 状態 | 判定 |
@@ -45,18 +45,18 @@ CI が赤ければ公開しない。使える成功が無ければ、今まで�
 α の bump の commit は統合ブランチに直接入る（その push でも CI が回る）。タグの CI はタグを送った時に回る（`release-bump.mjs --push` が commit とタグを `--atomic` で一緒に送る）。
 使い回せるのは、`test.yml` が α のタグで起きる版（この変更が統合ブランチに入った後の commit）から。それより前の commit のタグには run が無く、5 分待って `fallback` になる（`release-tests` が全部回す）。
 
-必須のジョブ（`REQUIRED_JOBS`）は `test-summary` の 1 つだけ。test.yml の `test-summary` は `needs: [decision-ledger, test, safe-storage, ui, windows-revert, windows-forward]` で、push で回るほかのジョブが全部 `success` のときだけ走る（`if` を持たないので、落ちた・取り消された・飛ばされたジョブが 1 つでもあれば走らない）。
+必須のジョブ（`REQUIRED_JOBS`）は `test-summary` の 1 つだけ。test.yml の `test-summary` は、PR の速い検査（`decision-ledger`・`test-pr`・`ui`）と full CI（`decision-ledger`・`test`・`safe-storage`・`ui`・`browser`・`windows-revert`・`windows-forward`）の両方を `needs` に持ち、`scripts/ci-summary.mjs` がイベントごとの `success` / `skipped` を確かめる。PR では重いジョブが `skipped`、merge_group・push・手動では `test-pr` が `skipped` であることも検査する。
 `test` は `npm test` を shard ごとのジョブに分けている（Windows 6・ubuntu は Node の版ごとに 2）ので、shard の数や matrix を変えても `REQUIRED_JOBS` は直さなくてよい。
-PR では実行枠の取り合いを避けるため、`decision-ledger`・`ui`・ubuntu の 1/6 shard の `test-pr` だけを走らせ、全部の `test` shard・`safe-storage`・Windows の移行検査は push（`main`・`integ/*`・α のタグ）と手動に限る。
-週次の `safe-storage-macos` と毎晩の速さの比べ（`ui-perf-reference`・`ui-perf-measure`・`ui-perf`）・スレッドの検査（`ui-thread-deck`）は定期・手動だけ、`test-pr` は PR だけで、push では `skipped` になる。`skipped` を許すのはこれだけ（`SKIPPED_ON_PUSH`）。matrix の `ui-perf-measure` は、飛ばすと `name` の式が展開されないまま API に出るので、式を入れない名前にしてある。
-test.yml に push で回るジョブを足したら、`test-summary` の `needs` に入れる。`tests/unit/release-ci-gate.mjs` が test.yml を読んで、`needs` が push で回るほかのジョブ全部と一致するか、`test` の shard が (os, node) ごとに 1..N 欠けず揃うかを突き合わせるので、入れ忘れるとその commit の CI が赤くなり、そのままではリリースできない。
+PR では実行枠の取り合いを避けるため、`decision-ledger`・`ui`・ubuntu の 1/6 shard の `test-pr` だけを走らせ、全部の `test` shard・`safe-storage`・`browser`・Windows の移行検査は merge_group・push（`integ/*`・α のタグ）と手動に限る。main への push では同じ試験をもう一度流さない。queue で緑になった同じ commit がそのまま main に入るため。
+週次の `safe-storage-macos` と毎晩の速さの比べ（`ui-perf-reference`・`ui-perf-measure`・`ui-perf`）・スレッドの検査（`ui-thread-deck`）は定期・手動だけ、`test-pr` は PR だけで、merge_group・push では `skipped` になる。`skipped` を許すのはこれだけ（`SKIPPED_ON_PUSH`）。matrix の `ui-perf-measure` は、飛ばすと `name` の式が展開されないまま API に出るので、式を入れない名前にしてある。
+test.yml に full CI で回るジョブを足したら、`test-summary` の `needs` と `scripts/ci-summary.mjs` の一覧に入れる。`tests/unit/release-ci-gate.mjs` が test.yml を読んで形を突き合わせるので、入れ忘れるとその commit の CI が赤くなり、そのままではリリースできない。
 入れ忘れたジョブが `success` 以外で終わっても、`reuse` にはならない（上の表）。
 
 ## CI の流し直しと、取り消さない push
 
 - test.yml の `npm test` の脚（shard ごとの `node tests/run.mjs --jobs 2 --retry-failed 1 --shard k/N`）と、release の fallback の全部のテスト（`release-tests`。3 つの束に並べる。下の「環境の差」の shard の行）は、**落ちた suite だけを新しい worker で 1 回流し直す**。通ればそのジョブは success で終わるので、この照合は何も変えずに `reuse` と読む（ジョブの結論だけを見る。警告の注釈は結論を変えない）。2 回目も落ちたジョブは `failure` で、今までどおり赤。
 - 流し直したことは、ジョブの警告の注釈（`::warning`）とジョブのまとめ（step summary）に、どの suite が 1 回目のどの判定で落ちたかと一緒に残る。`test-timings-*` の成果物の `suites[].retried` にも入る。リリースの前後で気になったら、test.yml の run のまとめを見る。
-- test.yml の `concurrency` は、PR と統合ブランチ（`integ/*`）への push で古い run を止める。main と α のタグの push・手動の起動は、group を commit ごとに分けて取り消さない（タグを打った commit の run が後の push で `cancelled` になって `fallback` に落ち、release が全部のテストを回し直すのを避ける）。
+- test.yml の `concurrency` は、PR・統合ブランチ（`integ/*`）への push・同じ merge queue の仮ブランチで古い run を止める。α のタグの push・手動の起動は、group を commit ごとに分けて取り消さない（タグを打った commit の run が後の push で `cancelled` になって `fallback` に落ち、release が全部のテストを回し直すのを避ける）。main への push では test.yml を起こさない。
 - 統合ブランチは先端の commit の run だけを最後まで走らせるので、途中の commit には CI の結果が残らないことがある（α の `ci-gate` はタグの run を読むので影響しない）。古い commit の run を再実行すると同じ group になり、走っている先端の run が止まる。
 - `--shard` の分け方は、OS ごとの重みの表（`tests/suite-weights.win32.json`・`tests/suite-weights.linux.json`）で決まる。重みは分け方のためだけで、表が古くても全部の suite がちょうど 1 つの shard に入ることは変わらない（偏ると 1 つの shard が長くなるだけ。更新は [dev-verification.md](dev-verification.md)）。
 
@@ -107,4 +107,4 @@ test.yml に push で回るジョブを足したら、`test-summary` の `needs`
 ## 範囲
 
 - 手動の `desktop-release.yml` は変えていない。macOS も配る（test.yml は push で macOS を回さない）ので、同じ commit の CI だけでは代わりにならない。
-- main の ruleset に required check は無い。この照合が見るのはリリースだけで、main への merge は止めない。
+- main の ruleset では、merge queue を有効にするときに `test-summary`（必要なら `ui`・`decision-ledger` も）を required check にする。`test-pr` は PR 専用なので、merge_group では返らないまま required に残さない。この照合は release で使う CI の読み方で、queue への登録そのものは ruleset が止める。

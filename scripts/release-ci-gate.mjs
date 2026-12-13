@@ -1,5 +1,5 @@
-// タグのリリースが、同じ commit の CI（test.yml の push の run）の成功をそのまま使えるかを決める。
-// β・安定版は main の push の run、α（統合ブランチの commit）は同じタグ（alpha-v…）の push で起きた run を見る（gateTarget。docs/release-ci-reuse.md）。
+// タグのリリースが、同じ commit の CI（test.yml の完了した run）の成功をそのまま使えるかを決める。
+// β・安定版は main に入る直前の merge_group の run（移行前の commit では main の push の run）、α（統合ブランチの commit）は同じタグ（alpha-v…）の push で起きた run を見る（gateTarget。docs/release-ci-reuse.md）。
 //
 //   node scripts/release-ci-gate.mjs --tag v0.7.4 [--sha <40 桁>] --repo OzEngineJP/pleiad [--wait-minutes 40] [--interval-seconds 30] [--missing-grace-minutes 5] [--request-timeout-seconds 20]
 //   --sha: evaluation-release の source のジョブが解いた commit。タグがもう別の commit を指していたら、判定を出さずに止める（終了コード 2）
@@ -21,7 +21,9 @@ export const BRANCH = 'main';
 // test.yml が main の push で必ず回すジョブ。shard に分けた npm test と safe-storage の全部が success のときだけ走る test-summary 1 つにまとめてある
 // （shard の数や matrix を変えても、ここは変えずに済む。tests/unit/release-ci-gate.mjs が、test-summary の needs が push で回るほかのジョブ全部であることを突き合わせる）
 export const REQUIRED_JOBS = Object.freeze(['test-summary']);
-// test.yml にあって、main の push では if で飛ばすジョブ（定期・手動だけと、PR だけの test-pr）。skipped でよいのはこれだけ。
+// merge_group では、main の仮ブランチ gh-readonly-queue/main/… で全部の試験が回る。run の head_branch にだけ現れる。
+export const MERGE_QUEUE_BRANCH_PREFIX = `gh-readonly-queue/${BRANCH}/`;
+// test.yml にあって、merge_group・integ/*・α のタグの実行では if で飛ばすジョブ（定期・手動だけと、PR だけの test-pr）。skipped でよいのはこれだけ。
 // 名前は GitHub の API に出るジョブの名前（name か id）。matrix のジョブは、飛ばすと name の式を展開しないまま残るので、式を入れない名前にしてある（ui-perf-measure）
 export const SKIPPED_ON_PUSH = Object.freeze(['safe-storage-macos', 'ui-perf', 'ui-perf-measure', 'ui-perf-reference', 'ui-thread-deck', 'test-pr']);
 // main が赤いとみなす結論。これがあれば、ほかの run が成功していても公開しない
@@ -36,11 +38,16 @@ export function evaluate({ repo, sha, workflow, runs, jobsByRun, branch = BRANCH
   if (!workflow) return { verdict: 'fallback', reason: 'workflow-missing', notes };
   if (workflow.path !== WORKFLOW_PATH) return { verdict: 'fallback', reason: `workflow-path:${workflow.path}`, notes };
   if (workflow.state !== 'active') return { verdict: 'fallback', reason: `workflow-state:${workflow.state}`, notes };
-  // API の絞り込みに頼らず、自分でも同じ commit・同じ workflow・同じ ref（main、α はそのタグ）への push・同じリポジトリかを確かめる
+  // API の絞り込みに頼らず、自分でも同じ commit・同じ workflow・同じ対象の run・同じリポジトリかを確かめる。
+  // main 向けは merge_group（仮ブランチ gh-readonly-queue/main/…）か、merge queue 導入前の main への push。α は今までどおり同じタグへの push。
   const candidates = [];
   for (const run of runs ?? []) {
+    const acceptedRef = run.event === 'push'
+      ? run.head_branch === branch
+      : run.event === 'merge_group' && branch === BRANCH && typeof run.head_branch === 'string' && run.head_branch.startsWith(MERGE_QUEUE_BRANCH_PREFIX);
+    const acceptedEvent = run.event === 'push' || (run.event === 'merge_group' && branch === BRANCH);
     const why = run.head_sha !== sha ? 'sha' : run.workflow_id !== workflow.id ? 'workflow-id' : run.path !== WORKFLOW_PATH ? 'path'
-      : run.event !== 'push' ? 'event' : run.head_branch !== branch ? 'branch'
+      : !acceptedEvent ? 'event' : !acceptedRef ? 'branch'
       : run.repository?.full_name !== repo || run.head_repository?.full_name !== repo ? 'repository' : null;
     if (why) notes.push(`run ${run.id}: ignored (${why})`);
     else candidates.push(run);
@@ -97,10 +104,16 @@ export function gateTarget(tag) {
 export async function readState({ request, repo, sha, branch = BRANCH, filterBranch = true }) {
   const workflow = await request(`/repos/${repo}/actions/workflows/${WORKFLOW_PATH.split('/').pop()}`);
   if (!workflow) return { repo, sha, branch, workflow: null, runs: [], jobsByRun: {} };
-  const query = new URLSearchParams({ head_sha: sha, event: 'push', ...(filterBranch ? { branch } : {}), per_page: '100' });
-  const list = await request(`/repos/${repo}/actions/workflows/${workflow.id}/runs?${query}`);
-  const runs = list?.workflow_runs ?? [];
-  if ((list?.total_count ?? 0) > runs.length) throw new Error('Too many runs for one commit');
+  // main 向けは merge_group と移行前の push の両方を読む。merge_group の head_branch は仮ブランチなので branch= では絞らず、evaluate が確かめる。
+  const events = branch === BRANCH ? ['push', 'merge_group'] : ['push'];
+  const runs = [];
+  for (const event of events) {
+    const query = new URLSearchParams({ head_sha: sha, event, ...(event === 'push' && filterBranch ? { branch } : {}), per_page: '100' });
+    const list = await request(`/repos/${repo}/actions/workflows/${workflow.id}/runs?${query}`);
+    const pageRuns = list?.workflow_runs ?? [];
+    if ((list?.total_count ?? 0) > pageRuns.length) throw new Error('Too many runs for one commit');
+    runs.push(...pageRuns);
+  }
   const jobsByRun = {};
   for (const run of runs) {
     if (run.head_sha !== sha || run.workflow_id !== workflow.id) continue;

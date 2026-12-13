@@ -4,11 +4,16 @@ name: test
 
 on:
   push:
-    branches: [main, 'integ/*']
+    # main では流さない。main に入る commit は merge queue（merge_group）で全部の試験を通し、
+    # 緑になった同じ commit がそのまま main に入るので、push で同じ試験をもう一度流すと runner を二重に使う。
+    branches: ['integ/*']
     # α のリリースのタグ。統合ブランチの commit は main の push の run を持たないので、タグの push でも同じ試験を回し、
     # release の ci-gate がその run（head_branch がタグの名前）を使い回す（docs/release-ci-reuse.md）
     tags: ['alpha-v[0-9]*']
   pull_request:
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
   workflow_dispatch:
   schedule:
     - cron: '17 21 * * 0' # safe-storage-macos（週次）
@@ -17,14 +22,14 @@ on:
 permissions:
   contents: read
 
-# PR と統合ブランチ（integ/*）への push は、続けて押したときに古い実行を止める（見たいのは先端の状態だけ）。group は PR ごと・ブランチごと。
-# 全部の試験は統合ブランチでまとめて回すので、PR を続けて入れても重ねて走らせない。
-# main と α のタグの push は止めない: タグを打った commit の run が後の push で取り消されると、リリースの ci-gate が CI の結果を使えず、
+# PR・統合ブランチ（integ/*）への push・同じ merge queue の仮ブランチは、続けて作り直したときに古い実行を止める（見たいのは先端の状態だけ）。
+# group は PR ごと・ブランチごと。全部の試験は統合ブランチと merge queue でまとめて回すので、続けて入れても重ねて走らせない。
+# α のタグの push は止めない: タグを打った commit の run が後の push で取り消されると、リリースの ci-gate が CI の結果を使えず、
 # release の中で全部のテストを回し直す（約 28 分。docs/release-ci-reuse.md）。cancel-in-progress を切るだけでは、同じ group の待ちの run が
 # 次の push で取り消されるので、これらの push と手動の group はイベントと commit ごとに分ける。定期実行は cron ごとに分ける。
 concurrency:
-  group: test-${{ github.event_name }}-${{ github.event.schedule || ((github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/'))) && github.ref) || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/')) }}
+  group: test-${{ github.event_name }}-${{ github.event.schedule || ((github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/'))) && github.ref) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/')) }}
 
 jobs:
   decision-ledger:
@@ -41,7 +46,7 @@ jobs:
       # base が main の PR と main への push だけ。統合ブランチ（integ/*）自身の PR と、α のリリース（統合ブランチの commit から組む）は通す。
       # 統合ブランチを main に入れるとき、版の 3 ファイルを統合ブランチ側で解くと main が α の版のまま残る（docs/desktop-releases.md「α 版」）
       - name: Main must not carry an alpha version
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.base_ref == 'main'
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main'
         run: node scripts/release-main-guard.mjs
       - run: npm ci --ignore-scripts
       - name: Check test entry points and source read exceptions
@@ -52,8 +57,8 @@ jobs:
         run: node tests/lib/check-source-read-list.mjs "$BASE" "$PR_HEAD"
       - name: Check the document tree and Git trailers
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
         run: |
           if [ -n "$BASE" ]; then
             if [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
@@ -520,15 +525,19 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # push で回るジョブが全部通ったことを、1 つの名前にまとめる。リリースの ci-gate（scripts/release-ci-gate.mjs）が必須とするのはこのジョブだけで、
-  # shard の数や matrix を変えても ci-gate は直さなくてよい。`needs` が全部 success のときだけ走るので、落ちた・飛ばされた shard があればこのジョブは走らない。
-  # needs の一覧は、push で回るほかのジョブ全部と一致させる（tests/unit/release-ci-gate.mjs が突き合わせる）
+  # イベントごとに必要なジョブが全部通ったことを、1 つの名前にまとめる。リリースの ci-gate（scripts/release-ci-gate.mjs）が必須とするのはこのジョブだけで、
+  # shard の数や matrix を変えても ci-gate は直さなくてよい。merge queue ではこの名前を必須の検査にして、全部の試験が main に入る直前にそろったことを見る。
+  # PR では test-pr・ui・decision-ledger が通り重いジョブが飛ばされたこと、merge_group・push・手動ではその逆を scripts/ci-summary.mjs が確かめる。
+  # needs の結果が failure でも起きるように !cancelled() を入れる（入れなければ依存の失敗で summary 自身が走らず、fail か skipped かを区別しにくい）。
   test-summary:
-    needs: [decision-ledger, test, safe-storage, ui, browser, windows-revert, windows-forward]
+    needs: [decision-ledger, test-pr, test, safe-storage, ui, browser, windows-revert, windows-forward]
+    if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: echo "decision-ledger、test、safe-storage、ui、browser、windows-revert、windows-forward の全部のジョブが通った"
+      - env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: node scripts/ci-summary.mjs
 
   # macOS の Keychain 側。リリース時の検査に加え、週次と手動でも確かめる。
   safe-storage-macos:

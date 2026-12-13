@@ -61,7 +61,7 @@ export default async function (t) {
     {
       const r = commit(work, 'b.txt', 'b\n');
       t.ok('main への commit は断る（終了コード ≠ 0・main は動かない）', r.code !== 0 && head(work) === base, r.out);
-      t.ok('断る文は、何が起きたかと代わりの手順（worktree から push → main で pull --ff-only・release-bump・PLEIAD_MAIN_UPDATE）を出す', r.out.includes('main の更新を断りました') && r.out.includes('git push origin HEAD:main') && r.out.includes('git pull --ff-only') && r.out.includes('release-bump.mjs') && r.out.includes('PLEIAD_MAIN_UPDATE=1'), r.out);
+      t.ok('断る文は、何が起きたかと代わりの手順（worktree のブランチを push して PR → main で pull --ff-only・release-bump・PLEIAD_MAIN_UPDATE）を出す', r.out.includes('main の更新を断りました') && r.out.includes('git push origin <branch>') && r.out.includes('PR') && r.out.includes('git pull --ff-only') && r.out.includes('release-bump.mjs') && r.out.includes('PLEIAD_MAIN_UPDATE=1'), r.out);
       git(work, 'reset', '-q', '--hard', 'HEAD');   // 断られた commit の index を戻す
     }
     git(work, 'checkout', '-q', '-b', 'topic');
