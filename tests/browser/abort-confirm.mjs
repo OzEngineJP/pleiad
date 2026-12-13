@@ -23,6 +23,7 @@ const DIALOG = 'dialog.abort-confirm[open]';
 
 const rig = await startRig({ tag: 'abort-confirm' });
 const { page } = rig;
+page.on('console', m => { if(m.text().startsWith('TRACE')) console.log(m.text()); });
 // 画面へ届く「出来事」（kind: 'event'）だけを止めておける道。応答（kind: 'response'）は止めない。
 // 止めている間に応答が入れ替われば、画面はまだ古い応答が走っていると思ったまま「中断する」を押す（画面とサーバーの食い違いの再現）
 const held = [];
@@ -43,6 +44,7 @@ await page.routeWebSocket((url) => url.pathname === '/ws', (browserSocket) => {
     serverSocket.send(raw);
   });
   serverSocket.onMessage((raw) => {
+    if (hold) console.log('TRACE wire', String(raw).slice(0, 500));
     if (hold && JSON.parse(String(raw)).kind === 'event') { held.push(raw); return; }
     browserSocket.send(raw);
   });

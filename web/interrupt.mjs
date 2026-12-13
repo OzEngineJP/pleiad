@@ -461,7 +461,7 @@ export function createClientInterrupt(dependencies) {
     const stoppable = running || isWaitingHere();
     setShownOnChange(dependencies.$("abort"), stoppable, { kind: "fast" });
     // 応答が自然に終わった・別の会話に替わった・次の応答に入れ替わったら確かめも閉じる（止めるものが無い・開いた時のものと違うのに「中断する」を押せる状態を残さない）
-    if (abortConfirm?.open && (!stoppable || dependencies.state.current !== askedSession || (askedTurn && turnMarkHere() !== askedTurn))) abortConfirm.close();
+    if (abortConfirm?.open && (!stoppable || dependencies.state.current !== askedSession || (askedTurn && turnMarkHere() !== askedTurn))) { console.log('TRACE close', JSON.stringify({stoppable, current:dependencies.state.current, askedSession, askedTurn, now:turnMarkHere()})); abortConfirm.close(); }
     // 受け付けた中断は、止まり終えるまで押し直せない。
     dependencies.$("abort").disabled = running && stoppingHere();
     dependencies.syncWorkStop();
