@@ -4,11 +4,11 @@
 // Open an isolated PLEIAD_BACKENDS=fake server first (token git-panel-test, port 7433, PLEIAD_LOCALE=ja). Never run against live data.
 // 「コミットしていない分」の一覧はグラフの下に出さず、「未コミットの変更」の行の箱にまとめる（作業場所に未コミットの変更があれば、その箱を初めから開く。
 // 無いと、その節は「変更が無い」の 1 行を確かめる。両方を通すなら、REPO に未コミットの変更（ステージ済みと変更の両方）がある状態と無い状態で 1 回ずつ流す）。
-// git-panel-seed.mjs で用意した専用のリポジトリを使う。変更なしの回だけ GIT_PANEL_CLEAN=1 を指定する。
+// tests/lib/git-panel-seed.mjs で用意した専用のリポジトリを使う。変更なしの回だけ GIT_PANEL_CLEAN=1 を指定する。
 async (page) => {
   // run-code は Node のモジュールも process も使えない。試験用の作業場所の絶対パスを書いてから実行する。
   const REPO = '';
-  if (!REPO) throw Error('git-panel-seed.mjs の作業場所を指定してください');
+  if (!REPO) throw Error('tests/lib/git-panel-seed.mjs の作業場所を指定してください');
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   await page.setViewportSize({ width: 1280, height: 860 });

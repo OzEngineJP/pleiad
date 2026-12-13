@@ -82,7 +82,6 @@ try {
   await page.waitForSelector('#delegationPanel .rt-advanced', { state: 'attached' });
   const row = c => page.locator(`#delegationPanel .rt-cand-row[data-candidate="${c}"]`);
   await row(candA).waitFor();
-  await page.locator('#delegationPanel .rt-refresh').click();
   await row(candF).locator('.rt-recheck').waitFor();
   // ---- 1. 候補の行 ----
   {
