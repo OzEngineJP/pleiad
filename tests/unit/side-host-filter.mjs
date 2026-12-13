@@ -187,8 +187,14 @@ export default async function (t) {
   const desktop = installDom({}, { desktop: true });
   try {
     const seen = {};
-    const side = createSide({ mountSidebarFilter: mountFilter(seen) });
+    const cloud = { id: 'cloud', name: 'Personal cloud', state: 'ready', askable: true };
+    const side = createSide({ mountSidebarFilter: mountFilter(seen), searchHosts: { hosts: () => [...HOSTS, cloud] } });
     side.setDirectory({ hosts: HOSTS, channels: CHANNELS, bots: BOTS });
+    t.ok('チャンネルの一覧が古くても検索できるクラウドをチャットで絞り込める',
+      seen.value.kinds.find(k => k.id === 'host')?.options.some(o => o.value === cloud.id && o.label === cloud.name));
+    seen.value.onChange([{ kind: 'host', values: [cloud.id] }]);
+    t.ok('クラウドだけに絞れる', side.hostPass(cloud.id) && !side.hostPass('local') && !side.hostPass('studio'));
+    seen.value.onChange([]);
     t.ok('デスクトップの既定もすべて', side.hostPass('local') && side.hostPass('studio'));
     t.ok('未選択ならホストの条件は出さない',
       !seen.value.value.some((c) => c.kind === 'host'), JSON.stringify(seen.value.value));
@@ -768,6 +774,16 @@ export default async function (t) {
     t.ok('ホストの一覧が同じ running では読み直さない', listReads.length === readsAfterAppear,
       JSON.stringify(listReads));
 
+    let cloud = { id: 'cloud', kind: 'cloud', status: 'online', name: 'Cloud' };
+    sidebarHost.plusHosts = () => [cloud];
+    chSide.hostsChanged();
+    await waitFor(() => listReads.includes('cloud'));
+    cloud = { ...cloud, name: 'Personal cloud' };
+    chSide.hostsChanged();
+    const options = seen.value.kinds.find(k => k.id === 'host')?.options;
+    t.ok('PC と個人のクラウドが並ぶ一覧で Plus の名前で絞れる',
+      listReads.includes('cloud') && options?.some(o => o.value === 'cloud' && o.label === cloud.name), JSON.stringify(options));
+    sidebarHost.plusHosts = () => null;
     status.applyRunning(runningWith(null));
     t.ok('ホストが消えたら、絞り込みからも消える', await waitFor(() => !hostFilterShown()));
     chSide.dispose();

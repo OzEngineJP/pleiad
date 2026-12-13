@@ -87,7 +87,7 @@ export default withReactHistory(async function (t) {
   const refresh = () => { throw new Error('creation requested a list refresh'); };
 
   const uploading = [];
-  const state = { model: '', effort: '', switched: null, shownBackend: null, current: 'old', busy: false, loadingSession: null, drafts: new Map(), attached: [], sessions: [], messages: [], presents: [],
+  const state = { model: '', effort: '', switched: null, shownBackend: null, current: 'old', busy: false, loadingSession: null, attached: [], sessions: [], messages: [], presents: [],
     waitingCards: new Map(), cwd: '', homeDir: 'C:/home', backendId: 'fake', prefs: {}, draft: {}, mode: 'default', runningIds: new Set(), stopping: new Set(), worktree: {}, work: { turns: [] } };
   const storage = new Map();
   let restoredDraft = null;
@@ -972,6 +972,7 @@ export default withReactHistory(async function (t) {
       if (command === 'authStatus') return { supported: true, loggedIn: true };
       return cmd(command, args);
     } };
+    hostB.cloud = true;
     const hostConnections = { hostConnection: (id) => (id === 'host-b' ? hostB : ready(id, state.homeDir)) };
     const router = createHostRouter({ localHostId: () => 'host-local', localRequestHost: (command, args) => cmd(command, args), hostConnections });
     context.cmd = router.requestHost;
@@ -993,8 +994,29 @@ export default withReactHistory(async function (t) {
         hostCalls.length = 0;
       };
 
+      fresh({ cwd: 'C:/work/local', changes: [{ backend: 'codex', model: 'old-model', endpoint: 'cli' }] });
+      context.mainHostId = mainControls.mainHostId;
+      drafts.replace('', { text: '選び直す', creationRequest: { requestId: 'saved-local' } });
+      prompt.value = '選び直す';
+      on.mainHost('host-b');
+      t.ok('下書きの本文を残してホストを替え、同じエージェントでも元の設定を持ち込まない',
+        prompt.value === '選び直す' && state.draft.cwdHost === 'host-b' && state.draft.cwd !== 'C:/work/local'
+        && !state.draft.changes.length && !state.draft.base && !drafts.get('')?.creationRequest, JSON.stringify(state.draft));
+
+      state.sessions.push({ id: 'old-draft', unsent: true, cwd: 'C:/work/local' });
+      state.current = 'old-draft';
+      context.presetDraftHost = mainControls.presetDraftHost;
+      prompt.value = '以前の下書き';
+      await on.mainHost('host-b');
+      t.ok('作成済みでも未送信なら入力を残して別のホストの新規チャットに移れる',
+        !state.current && prompt.value === '以前の下書き' && mainControls.mainHostId() === 'host-b'
+        && state.draft.cwd === hostB.ready.homeDir && !state.draft.base, JSON.stringify(state.draft));
+      state.sessions.pop();
+      delete context.presetDraftHost;
+
       // 7-1. 手元で選んだエージェント（host-b に無い claude）と手元のフォルダーは持ち込まない
       fresh({ cwd: 'C:/work/local', changes: [{ backend: 'claude', model: 'opus' }] });
+      state.draft.creationRequest = { requestId: 'old-local', cwd: state.cwd };
       prompt.value = 'ほかのホストへ';
       const sending = context.submit();
       await reply('newSession', { sessionId: 's_remote_new' });
@@ -1012,6 +1034,7 @@ export default withReactHistory(async function (t) {
         sent?.prompt === 'ほかのホストへ' && sent.settings?.backend !== 'fake'
         && hostCalls.some(c => c.command === 'backends'), JSON.stringify(sent));
 
+      context.mainHostId = () => 'host-b';
       // 7-2. そのホストで選んだフォルダーとエージェントは、そのまま使う
       fresh({ cwd: '/home/b/repo', cwdHost: 'host-b', changes: [{ backend: 'codex', model: 'gpt-5' }] });
       const making = context.startNew();
@@ -1030,6 +1053,7 @@ export default withReactHistory(async function (t) {
       await reply('newSession', { sessionId: 's_local_new' });
       await reply('watchSession', { empty: true });
       await local;
+      t.ok('作成済みの下書きの要求を次の新規チャットへ持ち越さない', !state.draft.creationRequest);
       const localArgs = calls.find(c => c.command === 'newSession')?.args;
       t.ok('手元に作るときは、入力欄のフォルダーと選んだエージェントのまま（host-agents があっても変えない）',
         localArgs?.cwd === 'C:/work/local' && localArgs.backend === 'claude' && localArgs.model === 'opus' && !hostCalls.length, JSON.stringify(localArgs));

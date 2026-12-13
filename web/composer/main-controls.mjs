@@ -348,8 +348,14 @@ export function createMainControls(ports) {
       : ports.transport.request('workspaceHosts', {}),
     // 会話だけの接続でも Plus の一覧は読める。ホストへの管理用の問い合わせは送らない。
     enabled: () => ports.plusHost ? Boolean(baseHost()) : !ports.runtime?.conversationOnly,
-    onChange: () => { controls?.paint(); syncPlaceNotice(); ports.channelsUi?.hostsChanged?.(); if (!ports.plusHost) void ports.refreshHostSessions?.(); },
+    onChange: () => {
+      ports.channelsUi?.hostsChanged?.();
+      if (!ports.plusHost) void ports.refreshHostSessions?.();
+      controls?.paint();
+      syncPlaceNotice();
+    },
   });
+  const deferDraft = () => gate.active || (!ports.plusHost && Object.keys(ports.remoteHosts ?? {}).length > 0) || mainIsColdCloud();
   const plusHosts = () => ports.plusHost?.status?.hosts ?? gate.value?.hosts ?? gate.personalHosts;
   ports.plusHost?.subscribeHosts?.(() => { void gate.load(); });
   // 一覧の通知の後で土台が決まる。その時点で作成先の「手元」を結び直す。
@@ -416,6 +422,17 @@ export function createMainControls(ports) {
 
   /** 最後に描いたメインのホスト（手元は ''。place の repaint が選び直しを見分ける） */
   let paintedHost = '';
+  function savedDraft() {
+    if (ports.plusHost || !ports.current || ports.busy || ports.creatingSession || ports.receiptFor?.(ports.current)) return null;
+    const row = currentSession();
+    return row?.unsent ? row : null;
+  }
+
+  function resetHostSettings() {
+    ports.model = ports.effort = ports.account = ports.endpoint = '';
+    ports.switched = null;
+  }
+
   const place = createWorkspacePlace({
     connections,
     workspace: () => workspaceScope(gate.value),
@@ -428,14 +445,28 @@ export function createMainControls(ports) {
     ownHostId: () => ports.ownHostId?.() ?? '',
     // 最初の実行まではメインのホストを選べ、会話ができたら固定する（その会話のホストは変えられない）。
     // 会話がどのホストにあっても固定する（別のホストの会話は手元の一覧に無いので、ルーターが知っている会話も数える）
-    mainFixed: () => ports.current != null && ports.current !== ''
+    mainFixed: () => Boolean(ports.creatingSession) || Boolean(ports.current) && !savedDraft()
       && (ports.sessions.some(s => s.id === ports.current) || ports.sessionHost?.(ports.current) != null),
     // 既にある会話のメインは、その会話を持つホストから毎回求める（別のホストの会話を開いても手元へ戻らない）
     sessionHost: (id) => ports.sessionHost?.(id) ?? null,
     remoteHosts: () => ports.remoteHosts,
     plusHosts,
     getCwd: () => ports.cwd,
-    setCwd: (path) => ports.applyCwd(path),
+    setCwd: (path) => {
+      // メインを選び直したら、同じエージェントが両方にあっても前のホストの設定を引き継がない。
+      if (!ports.current && !ports.plusHost) {
+        ports.draft.changes = [];
+        ports.draft.base = null;
+        delete ports.draft.creationRequest;
+        const blank = ports.drafts.get('');
+        if (blank?.creationRequest) {
+          const { creationRequest: _, ...input } = blank;
+          ports.drafts.replace('', input);
+        }
+        resetHostSettings();
+      }
+      ports.applyCwd(path);
+    },
     recent: () => ports.cwdOptions(),
     sessionId: () => ports.current ?? '',
     getDraftChildHosts: () => ports.draft?.childHosts ?? [],
@@ -523,7 +554,14 @@ export function createMainControls(ports) {
       on: {
         cwd: ports.applyCwd,
         openPlace: () => { void place.refresh(); },
-        mainHost: (id) => place.selectMain(id),
+        mainHost: (id) => {
+          const draft = savedDraft();
+          if (!draft) return place.selectMain(id);
+          if (id === place.mainHostId || place.blockedHost(id)) return;
+          // 旧版で既に保存した未送信の行は元のホストに残し、本文と添付を新しい欄に引き継ぐ。
+          resetHostSettings();
+          return ports.startNew({ hostId: id, lazy: true, keepInput: true, changes: [], status: draft.status });
+        },
         childHost: (id, allowed) => place.toggleChild(id, allowed),
         connectHost: () => connectThisPc(),
         worktreeSplit: () => ports.startWorktree(),
@@ -604,12 +642,12 @@ export function createMainControls(ports) {
     defaultHost: () => place.defaultHostId,
     blockedHost: (hostId) => place.blockedHost(hostId),
     presetDraftHost: (hostId) => place.presetDraftMain(hostId),
-    // 組織では、新しい会話の欄を開くだけでサーバーに下書きを作らない（作るのは最初の送信。どのホストで作るかは送るときに決まり、
+    // 組織や複数のホストがある個人のワークスペースでは、新しい会話の欄を開くだけでサーバーに下書きを作らない（作るのは最初の送信。どのホストで作るかは送るときに決まり、
     // 先に手元へ作ると、つないでいない PC の「前の会話」に見えてしまう）
     // 止まっているクラウドがメインのときも同じ（作るのは newSession なので、欄を開いただけでクラウドを起こしてしまう）
-    deferDraft: () => gate.active || mainIsColdCloud(),
+    deferDraft,
     // 起動のとき: 個人か組織かが読めるまで少しだけ待って決める（読めなければ組織かもしれないので作らない）
-    deferDraftSettled: async () => (await workspaceReadyWithin(1500), gate.active || mainIsColdCloud()),
+    deferDraftSettled: async () => (await workspaceReadyWithin(1500), deferDraft()),
     warmHosts: () => place.warmHosts(),
     applyNewChildHosts: (sessionId, hosts, options) => place.applyNewSession(sessionId, hosts, options),
     settleChildHosts: (sessionId) => place.settle(sessionId),

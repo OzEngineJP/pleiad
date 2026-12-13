@@ -240,7 +240,10 @@ export function createChatDelivery(ports) {
       return;
     }
     const captured = pending ?? (!at && !compact ? chatSender.capture({ ...input, sessionId: target }) : null);
-    if (captured && !pending && !target && ports.draft.creationRequest) captured.creationRequest = ports.draft.creationRequest;
+    if (captured && !pending && !target && ports.draft.creationRequest
+        && (ports.draft.creationRequest.hostId ?? 'local') === (ports.mainHostId?.() ?? 'local')) {
+      captured.creationRequest = ports.draft.creationRequest;
+    }
     if (captured && !pending && ordered.length) ports.provisionalByMessage.set(captured.messageId, ordered.map(ports.provisionalPresent));
     // 押した瞬間に入力欄を空にする。送れなかった発言は入力欄へ戻さず、会話の中の吹き出しに残る（［再送する］は同じ発言を送り直す）
     if (captured && !retry) clearSentDraft(target, undefined, [], revision);
@@ -266,7 +269,7 @@ export function createChatDelivery(ports) {
           ports.dropBlankDraft();
         }
       } else {
-        id = await (ports.creatingSession ?? ports.startNew({ onCreated: session => { createdSession = session; } }));
+        id = await (ports.creatingSession ?? ports.startNew({ status: ports.draft.status, onCreated: session => { createdSession = session; } }));
       }
       if (captured?.settings) {
         // 作成中に画面に出ていなかったリポジトリの初期設定だけを補う。

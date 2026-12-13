@@ -421,7 +421,8 @@ export function createWorkspacePlace({
         void enqueueSave(sid, entry, next.mainHostId, next.childHostIds);
       }
     }
-    if (next.cwd && next.cwd !== getCwd()) setCwd(next.cwd);
+    // 同じパスやホームの取得前でも、下書きの作業場所のホストは変わる。
+    if ((!sid && localHost().id === 'local') || (next.cwd && next.cwd !== getCwd())) setCwd(next.cwd);
     repaint();
   }
 

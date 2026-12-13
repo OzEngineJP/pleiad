@@ -171,7 +171,10 @@ export default async function (t) {
       const catalog = createWorkspaceHostGate({ request: async () => ({ workspaceId: null, hosts: [{ id: 'personal-cloud' }] }),
         enabled: () => true, includePersonal: true, onChange: () => {}, target: null });
       await catalog.load();
-      t.ok('個人のクラウドも一覧に出す', catalog.personalHosts?.[0]?.id === 'personal-cloud' && !catalog.active);
+      t.ok('個人のクラウドも一覧に出す', catalog.personalHosts?.[0]?.id === 'personal-cloud' && catalog.active);
+      const refreshing = catalog.load();
+      t.ok('個人の一覧の再取得中もクラウドを絞り込める', catalog.personalHosts?.[0]?.id === 'personal-cloud');
+      await refreshing;
       selected = 'org-1';
       for (const fn of [...listeners]) fn();
       t.ok('組織に切り替えた直後から個人の一覧を使わない', catalog.personalHosts === null);
