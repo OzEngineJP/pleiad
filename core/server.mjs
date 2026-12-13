@@ -1152,17 +1152,7 @@ async function desktopCatalog(tenantId, fresh = false) {
   const cached = workspaceCatalogs.get(tenantId);
   if (!fresh && cached && cached.uid === uid && Date.now() - cached.at < PLUS_HOSTS_CACHE_TTL_MS) return cached.hosts;
   const path = '/v1/tenants/' + tenantId;
-  let result;
-  try { result = await plusSession.client.request('GET', path + '/host-catalog'); }
-  catch (error) {
-    // Plus の更新前も、停止中に変わらない中継の ID はワークスペースの管理用一覧にある。
-    if (error?.status !== 404) throw error;
-    result = await plusSession.client.request('GET', path + '/hosts');
-    result.hosts = result.hosts.filter(h => h.kind === 'cloud' || result.pcAllowed !== false)
-      .filter(h => h.mine || !h.updateRequired).map(h => ({
-        ...h, updateRequired: !h.mine && h.updateRequired, workspaces: [{ tenantId, shared: h.shared }],
-      }));
-  }
+  const result = await plusSession.client.request('GET', path + '/host-catalog');
   if (!Array.isArray(result?.hosts) || plusSession.snapshot().uid !== uid) throw new Error('workspace hosts unavailable');
   workspaceCatalogs.set(tenantId, { uid, hosts: result.hosts, at: Date.now() });
   return result.hosts;
