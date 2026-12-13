@@ -64,7 +64,11 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
   else if (applying) { status = stage; note = t('updates.hint.applying'); }
   else if (confirming) { status = t('settings.updates.confirmTitle'); strong = true; note = t('settings.updates.confirmBody'); }
   else if (downloading) status = stage;
-  else if (error) { status = error; strong = alert = true; note = lastChecked; refused = Boolean(failure) && failedAction === 'install'; }
+  else if (error) {
+    status = error; strong = alert = true; note = lastChecked; refused = Boolean(failure) && failedAction === 'install';
+    // 更新の確認などが失敗していても、サーバーの切り替えの待ち（理由・会話・「今すぐ切り替える」）は消さずに、補足の行へ出し続ける
+    if (pending) { switchShown = true; note = [pending.status, pending.note].filter(Boolean).join(' '); }
+  }
   else if (!state.enabled) status = source.desktop ? t('updates.hint.noAutoUpdate') : t('updates.phase.unavailable');
   else {
     // i18n-dynamic: updates.phase.

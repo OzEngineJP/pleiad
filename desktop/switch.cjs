@@ -130,8 +130,14 @@ function createSwitch({ server, target, effects, log = () => {}, now = () => Dat
     for (;;) {
       if (cancelled) return false;
       emit({ state: 'locking' });
-      const lock = await effects.lock().catch(error => ({ ok: false, reason: errorText(error) }));
+      let lock = await effects.lock().catch(error => ({ ok: false, reason: errorText(error) }));
       if (cancelled) { if (lock?.ok) effects.unlock(); return false; }
+      // やり直し（attempts > 0）のロックの応答を待つ間に、利用者の更新・再起動・main の終了確認が始まっていたら、
+      // ロックを返して待ちに戻る（応答が通っても、その人の答えを待たずに旧サーバーを止めない）
+      if (lock?.ok && snap.attempts > 0 && effects.canRetry && !effects.canRetry()) {
+        effects.unlock();
+        lock = { ok: false, reason: 'an update, restart or exit is in progress' };
+      }
       if (lock?.ok) {
         emit({ error: null, blockers: [], attempts: 0, nextRetryAt: null });
         return true;
@@ -259,6 +265,8 @@ function createSwitch({ server, target, effects, log = () => {}, now = () => Dat
     retry() {
       if (snap.state === 'waiting' && nudge) { nudge(); return true; }
       if (snap.state === 'held' && release) { release(); return true; }
+      // やり直しのロックを今頼んでいる最中: 「今すぐ」はもう始まっているので、断らず受け付けたことにする
+      if (snap.state === 'locking' && snap.attempts > 0) return true;
       const again = (snap.state === 'done' && snap.previous) || (snap.state === 'failed' && snap.retryable);
       if (!again) return false;
       emit({ state: 'idle', previous: false, error: null, reason: null, at: null, blockers: [], attempts: 0, nextRetryAt: null, retryable: false });
