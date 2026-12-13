@@ -20,6 +20,7 @@ export default async function (t) {
       internalCall: async ({ prompt }) => ({ text: prompt.startsWith('Summarize')
         ? 'Finished.' : '[[task]] Check dates\nI will check.' }),
     };
+    const translate = i18n.getFixedT(kind === 'thread' ? 'ja' : 'en');
     const turns = createCallBots({
       replyRoute: () => kind === 'thread' ? {
         endpoint: { kind: 'openrouter', authorization: async () => '', baseUrl: 'https://example.invalid' },
@@ -28,7 +29,7 @@ export default async function (t) {
           return new Response(chunks.map(content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n').join('') + 'data: [DONE]\n');
         },
       } : undefined,
-      host, t: i18n.getFixedT('en'), now: () => 0,
+      host, t: translate, now: () => 0,
       bots: { list: async () => [bot], get: async () => bot },
       rooms: { onlyPerson: () => true, publishBots() {}, voiceSeat: async () => ({ startedAt: 0, valid: () => true }) },
       channels: {
@@ -62,11 +63,12 @@ export default async function (t) {
       speaker: { kind: 'person', id: 'user', name: 'A' } } };
     await turns.onHumanFinal(input);
     await turns.onHumanFinal(input);
+    const body = translate('channels:call.v2.task.request', { title: 'Check dates', transcript: 'A: Check dates' });
     t.ok(kind + ' 一発言一件で発言者名と文脈を渡す', posts.length === 1 && posts[0].author.uid === 'user'
-      && posts[0].text.includes('@Owl') && posts[0].text.includes('A: Check dates') && rows.length === 1);
+      && posts[0].text === `@Owl\n\n${body}` && rows.length === 1);
     if (kind === 'failure') {
       t.ok('届かなければ受け付けの声を出さない', rows[0]?.task.status === 'failed'
-        && events.at(-1) === i18n.getFixedT('en')('channels:call.v2.task.handoffFailed'));
+        && events.at(-1) === translate('channels:call.v2.task.handoffFailed'));
     } else {
       t.ok(kind + ' 渡し先と受付の順序', rows[0]?.task.target.threadId === (kind === 'dm' ? null : kind === 'thread' ? 'existing' : 'root')
         && events.slice(-2).join() === 'queued,I will check.');

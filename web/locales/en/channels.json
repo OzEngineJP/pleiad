@@ -604,6 +604,7 @@
           "failed": "Couldn’t hand off"
         },
         "openThread": "Open in thread",
+        "request": "[Request from a call] {{title}}\n\nRecent transcript:\n{{transcript}}\n\nThis request was handed off from a call.",
         "record": "Task: {{title}} · {{status}}",
         "acceptedSpoken": "Got it. I’ll take care of it.",
         "handoffFailed": "I couldn’t pass it to the thread."

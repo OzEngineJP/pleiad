@@ -597,6 +597,7 @@
           "failed": "渡せませんでした"
         },
         "openThread": "スレッドで開く",
+        "request": "【通話からの依頼】{{title}}\n\n直前の書き起こし:\n{{transcript}}\n\nこの依頼は通話から渡されました。",
         "record": "作業: {{title}} · {{status}}",
         "acceptedSpoken": "わかりました。やります。",
         "handoffFailed": "スレッドに渡せませんでした。"

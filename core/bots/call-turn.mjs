@@ -258,11 +258,9 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
     if (guest) throw new CallError('CALL_NOT_JOINED');
     const bot = (await roster(c.channelId, c.workspaceId)).find(b => b.id === member.view.botId);
     if (!bot) throw new Error('botUnavailable');
-    const ja = /[\u3040-\u30ff\u3400-\u9fff]/.test(row.text);
     const context = member.lines.slice(-4).map(l => l.line).join('\n');
-    const text = ja
-      ? `@${bot.name}\n\n【通話からの依頼】${task.title}\n\n直前の書き起こし:\n${context}\n\nこの依頼は通話から渡されました。`
-      : `@${bot.name}\n\n[Request from a call] ${task.title}\n\nRecent transcript:\n${context}\n\nThis request was handed off from a call.`;
+    const body = t('channels:call.v2.task.request', { title: task.title, transcript: context });
+    const text = `@${bot.name}\n\n${body}`;
     const author = row.speaker.id === OWNER ? { kind: 'human' } : { kind: 'human', uid: row.speaker.id };
     const threadId = c.room.kind === 'thread' ? c.room.threadId : null;
     const clientId = 'calltask:' + createHash('sha256').update(JSON.stringify([c.callId, row.id])).digest('hex');

@@ -209,6 +209,7 @@ export type Row = View['rows'][number];
 export type CallTask = NonNullable<Row['task']>;
 
 export function taskStatus(status: CallTask['status']) {
+  // i18n-dynamic: channels:call.v2.task.status.
   return t(`channels:call.v2.task.status.${status}`);
 }
 
