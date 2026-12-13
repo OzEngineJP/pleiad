@@ -285,6 +285,33 @@ export default async function (t) {
     } finally { sidebar.dispose(); }
   });
 
+  for (const hostId of ['local', 'studio']) await withPage(async () => {
+    const routine = { kind: 'routine', id: 'created-offline', hostId };
+    const nextList = Promise.withResolvers();
+    let reads = 0, onState;
+    const connection = { state: 'ready', onState(fn) { onState = fn; } };
+    const invokeOn = async (id, op) => {
+      if (op === 'routines.get') return routine;
+      if (op === 'routines.list' && id === hostId && ++reads > 1) return nextList.promise;
+      return { channels: [], bots: [], routines: [] };
+    };
+    const sidebar = createSidebar({
+      side: { setDirectory() {}, refreshChannelExtras() {} },
+      hostConnections: { hostConnection: id => id === 'studio' ? connection : null },
+      invoke: op => invokeOn('local', op), invokeOn,
+    }, () => ({ tab: 'chats', setDot() {} }));
+    try {
+      t.ok(`${hostId}: 切断前の一覧にはまだルーティンが無い`, !await sidebar.validView(routine));
+      if (hostId === 'local') sidebar.reconnected();
+      else onState();
+      t.ok(`${hostId}: 再接続で脇の一覧を読み直す`, reads === 2);
+      const restored = sidebar.validView(routine);
+      await new Promise(resolve => setImmediate(resolve));
+      nextList.resolve({ routines: [{ id: routine.id, name: 'New' }] });
+      t.ok(`${hostId}: 再接続後の一覧を待ち、切断中に作られたルーティンを復元する`, await restored && reads === 2);
+    } finally { sidebar.dispose(); }
+  });
+
   await withPage(async () => {
     const slow = Promise.withResolvers();
     let directory, fail = false, botsUnavailable = false, localReads = 0;

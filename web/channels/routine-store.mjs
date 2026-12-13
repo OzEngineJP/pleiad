@@ -65,7 +65,7 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
   let rows = [];
   let loaded = false, stale = true, loading = null, timer = 0, ticker = 0;
   let fails = 0, lastTry = 0;
-  // 一覧の代（reload で 1 つ進む）。前の代で始めた読みの答えは、前のワークスペースの一覧なので当てない
+  // 再接続・ワークスペース切り替えの前に始めた読みの答えは当てない。
   let generation = 0;
   // loaded は空の表示を出すため失敗でも立つ。所属の判定には一覧を取得できた代を使う。
   let listedGeneration = null;
@@ -100,24 +100,33 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
         fails = 0;
         emit('load');
       } catch {
+        if (asked !== generation) return;
         // まだつながっていない・操作が無い。少し待って読み直す（回数に上限あり）。使い切ったら、待ちが明けてからの出来事で読み直す
         stale = true;
         if (fails < backoff.length) scheduleReload(backoff[fails]);
         fails += 1;
         if (!loaded) { loaded = true; emit('load'); }
       } finally {
-        loading = null;
+        if (asked === generation) loading = null;
       }
     })();
     return loading;
   }
   const refreshSoon = () => { stale = true; scheduleReload(RELOAD_WAIT_MS); };
 
+  // 切断中の変更を取り直す。脇の表示は残し、所属の判定だけ新しい一覧を待たせる。
+  function invalidate({ reset = false } = {}) {
+    generation += 1;
+    loading = null;
+    if (reset) { rows = []; emit('reset'); }
+    return refresh();
+  }
+
   // 口の状態が変わったら購読側を描き直し、つながり直したホストは読み直す（store は host ごとに画面と同じ寿命）
   if (at !== 'local') {
     try {
       const conn = host.hostConnections?.hostConnection?.(at);
-      conn?.onState?.(() => { if (conn.state === 'ready') refresh(); emit('host-state'); });
+      conn?.onState?.(() => { if (conn.state === 'ready') invalidate(); emit('host-state'); });
     } catch { /* 口を作れないホストは操作の応答に任せる */ }
   }
 
@@ -130,18 +139,9 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
     get loaded() { return loaded; },
     get hasCurrentList() { return listedGeneration === generation; },
     get hostId() { return at; },
-    refresh,
-    /**
-     * ワークスペースを切り替えた（サーバーの routines.list の絞りが替わる）。前の一覧をすぐ捨てて読み直す。
-     * 読んでいる途中の答えは前のワークスペースのものなので、当てずに終わりを待ってから読む
-     */
-    async reload() {
-      generation += 1;
-      rows = [];
-      emit('reset');
-      if (loading) await loading.catch(() => {});
-      return refresh();
-    },
+    refresh, invalidate,
+    /** ワークスペースを切り替えたときは前の一覧をすぐ捨てる。 */
+    reload: () => invalidate({ reset: true }),
     /** 一覧が変わったら呼ぶ。返り値で外す。最初の購読で一覧を読みに行き、1 分ごとの tick も流す */
     subscribe(fn) {
       listeners.add(fn);

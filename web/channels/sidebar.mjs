@@ -835,6 +835,9 @@ export function createSidebar(host, getTabs) {
       return disposed ? null : belongs;
     },
     load, loadFresh, hostsChanged,
+    reconnected() {
+      for (const { store } of routineStores.values()) store.invalidate();
+    },
     /** ルーティンの見出しを開く（閉じたレールの時計から。中身は次の描き直しで出る） */
     openRoutines() { setRoutinesOpen(true); },
     dispose() {
