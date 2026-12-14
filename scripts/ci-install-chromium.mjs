@@ -10,7 +10,9 @@
 // install-deps には timeout もやり直しも付けない。spawnSync の timeout は Playwright の CLI だけを止め、sudo の apt が lock を持ったまま残るため。
 // 遅い日の上限は job の timeout-minutes に任せる。
 import { spawnSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const CLI = path.join('node_modules', 'playwright-core', 'cli.js');
@@ -29,7 +31,27 @@ function missingPackages() {
   return [...output.matchAll(/^ {2}(\S+)$/gm)].map(match => match[1]).filter(name => !NOT_NEEDED.has(name));
 }
 
-function main() {
+// Azure のミラーが 70 kB/s まで落ちた回は 9 件で 299 秒。apt がまだ持っていない分だけ
+// Ubuntu 本家から並行して取り、apt の一覧と一致したものだけを置く。残りは通常の apt に任せる。
+export async function prefetchUbuntu(plan, save, request = fetch) {
+  const deb = /^'https?:\/\/azure\.archive\.ubuntu\.com(\/ubuntu\/pool\/[^'\s]+)' ([\w.+%~-]+\.deb) (\d+) SHA256:([a-f0-9]{64})$/gm;
+  const signal = AbortSignal.timeout(15_000);
+  await Promise.all(Array.from(plan.matchAll(deb), async ([, uri, name, size, sha]) => {
+    try {
+      const response = await request(`https://archive.ubuntu.com${uri}`, { signal, redirect: 'error' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = Buffer.from(await response.arrayBuffer());
+      if (data.length !== Number(size) || createHash('sha256').update(data).digest('hex') !== sha) {
+        throw new Error('サイズまたは SHA256 が不一致');
+      }
+      save(name, data);
+    } catch (error) {
+      console.warn(`${name}: ${error.message}。apt で取得します`);
+    }
+  }));
+}
+
+async function main() {
   const install = run(['install', '--only-shell', 'chromium']);
   if (install.status !== 0) process.exit(install.status ?? 1);
   if (process.platform !== 'linux') return;
@@ -48,8 +70,20 @@ function main() {
   console.log(`runner に足りない apt パッケージ（${missing.length}）: ${missing.join(' ')}`);
   const archives = process.env.PLEIAD_APT_ARCHIVES;
   const options = archives ? ['-o', `Dir::Cache::Archives=${path.resolve(archives)}`] : [];
-  if (archives) mkdirSync(archives, { recursive: true });
-  const install_ = () => apt(['install', '-y', '--no-install-recommends', ...options, ...missing]);
+  const args = ['install', '-y', '--no-install-recommends', ...options, ...missing];
+  if (archives) {
+    mkdirSync(archives, { recursive: true });
+    const plan = spawnSync('apt-get', ['--print-uris', '-o', 'Acquire::ForceHash=sha256', ...args], { encoding: 'utf8' });
+    if (plan.status === 0) {
+      let fetched = 0;
+      await prefetchUbuntu(plan.stdout, (name, data) => {
+        writeFileSync(path.join(archives, name), data, { flag: 'wx' });
+        fetched++;
+      });
+      console.log(`archive.ubuntu.com から先に取得して SHA256 を確認したパッケージ: ${fetched} 件`);
+    }
+  }
+  const install_ = () => apt(args);
   let result = install_();
   if (result.status !== 0) {
     // runner のパッケージ一覧が古く、置き場の .deb やミラーと合わないとき（404）は、一覧を取り直してもう 1 回
@@ -65,4 +99,4 @@ function main() {
   process.exit(result.status ?? 1);
 }
 
-main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) await main();
