@@ -11,15 +11,11 @@
 // ワークスペースごとの「前に開いていた会話」も、この PC に覚える（createLastConversations）。
 import fs from 'node:fs';
 import path from 'node:path';
+import { recordWorkspace, storedWorkspace, tenantWorkspace } from '../../web/workspace-key.mjs';
 
 const KINDS = new Set(['personal', 'organization']);
-/** 個人のワークスペースの、前の会話の覚え場所の鍵（会話の workspaceId が null の所） */
-export const PERSONAL_WORKSPACE_KEY = 'personal';
-
-/** 覚える種類。自分の個人の所だけ 'personal'。組織と、ゲストとして入っている所（ほかの人の個人の所を含む）は 'organization' */
-export const tenantKind = tenant => (tenant?.kind === 'personal' && tenant?.role !== 'guest' ? 'personal' : 'organization');
-/** その所で作る会話・bot の workspaceId（個人は null） */
-export const conversationWorkspaceOfTenant = tenant => (tenantKind(tenant) === 'personal' ? null : tenant.id);
+/** その所で作る会話・bot の workspaceId（自分の個人は null。組織と、guest として入っている所は tenant の id） */
+export const conversationWorkspaceOfTenant = tenant => storedWorkspace(tenantWorkspace(tenant));
 
 function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
@@ -86,14 +82,14 @@ export function createWorkspaceSelection({ file }) {
 }
 
 /**
- * ワークスペースごとの、前に開いていた会話（workspace-last.json）。鍵は会話の workspaceId（個人は PERSONAL_WORKSPACE_KEY）。
+ * ワークスペースごとの、前に開いていた会話（workspace-last.json）。鍵は会話の workspaceId（個人は 'personal'）。
  * ファイルが壊れていても止めない（前の会話を戻さないだけ）。消した会話の id が残っていても、画面は無い会話として扱う。
  * @param {object} o
  * @param {string} [o.file]
  */
 export function createLastConversations({ file }) {
   let cache; // Map<key, sessionId>
-  const keyOf = workspaceId => (typeof workspaceId === 'string' && workspaceId ? workspaceId : PERSONAL_WORKSPACE_KEY);
+  const keyOf = workspaceId => recordWorkspace({ workspaceId });
 
   function load() {
     if (cache) return cache;

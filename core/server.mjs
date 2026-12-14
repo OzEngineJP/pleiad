@@ -173,6 +173,7 @@ import { createIdTokenVerifier } from './plus/verify.mjs';
 import { createTicketIssuer, createTicketVerifier } from './plus/tickets.mjs';
 import { createPlusHost } from './plus/hosts.mjs';
 import { cloudFromApi, personalTenantId } from './plus/cloud-desktop.mjs';
+import { isPersonalKind, recordWorkspace, storedWorkspace } from '../web/workspace-key.mjs';
 import { createPlusSync } from './plus/sync/index.mjs';
 import { createSyncSettings } from './plus/sync/settings.mjs';
 import { createPlusLink } from './remote/plus-link.mjs';
@@ -1135,12 +1136,12 @@ const PLUS_HOSTS_CACHE_TTL_MS = 30_000;
 // 中継の URL とホストの鍵は worker の返事に残り、画面へは remote-windows が cloudForScreen で落としてから渡す。
 const cloudCache = new Map();
 const workspaceCatalogs = new Map();
-let cloudTenantId = null;
+let cloudTenant = null; // { uid, id }: ログインした人ごとの、自分の個人のワークスペース
 
 function clearCloudCache() {
   cloudCache.clear();
   workspaceCatalogs.clear();
-  cloudTenantId = null;
+  cloudTenant = null;
 }
 
 async function checkDesktopWorkspace({ uid, tenantId }) {
@@ -1159,12 +1160,13 @@ async function desktopCatalog(tenantId, fresh = false) {
   return result.hosts;
 }
 
-/** 個人のワークスペース。取れなければ null（隠す。名簿の外とは別） */
+/** 自分の個人のワークスペース（Plus の own）。取れなければ null（隠す。名簿の外とは別）。覚えるのはログインした人ごと */
 async function cloudPersonalTenant() {
-  if (cloudTenantId) return cloudTenantId;
+  const uid = plusSession.snapshot().uid;
+  if (cloudTenant && cloudTenant.uid === uid) return cloudTenant.id;
   const res = await plusSession.client.request('GET', '/v1/tenants');
   const id = personalTenantId(res);
-  if (id) cloudTenantId = id;
+  if (id && uid) cloudTenant = { uid, id };
   return id;
 }
 
@@ -1455,7 +1457,7 @@ async function sharedHostPolicyView() {
     try {
       const out = await plusSession.client.request('GET', `/v1/hosts/${hostId}/workspaces`);
       for (const w of Array.isArray(out?.workspaces) ? out.workspaces : []) {
-        if (!w || typeof w.id !== 'string' || w.kind === 'personal' || w.enabled === false) continue;
+        if (!w || typeof w.id !== 'string' || isPersonalKind(w.kind) || w.enabled === false) continue;
         rows.set(w.id.toLowerCase(), { id: w.id.toLowerCase(), name: typeof w.name === 'string' ? w.name : '' });
       }
     } catch (e) { workspacesError = e?.code ?? 'error'; }
@@ -7419,7 +7421,7 @@ async function renameStatusGroup(args, actor, workspaceId = null) {
   };
   const threadHits = [];
   for (const th of threadRows) {
-    if (th.status === from && (await workspaceOfChannel(th.channelId)) === (workspaceId ?? null)) threadHits.push(th);
+    if (th.status === from && (await workspaceOfChannel(th.channelId)) === storedWorkspace(workspaceId)) threadHits.push(th);
   }
   const total = hit.length + threadHits.length;
   let done = 0;
@@ -7571,7 +7573,7 @@ const workspaceOperations = createWorkspaceOperations({
   fileAccess: fileAccessFor,
   async workspaceOf(id) {
     if (!await resolveBackendForSession(id)) return null;
-    return await conversationWorkspaceId(id) ?? 'personal';
+    return recordWorkspace({ workspaceId: await conversationWorkspaceId(id) });
   },
 });
 
@@ -7809,7 +7811,7 @@ const opsStatusesFor = (workspaceId = null) => ({
     for (const th of rows) {
       if (!th.status) continue;
       if (!cache.has(th.channelId)) cache.set(th.channelId, await channels.workspaceOf(th.channelId).then((v) => v ?? null, () => null));
-      if (cache.get(th.channelId) === (workspaceId ?? null)) extra.push({ status: th.status, at: th.updatedAt });
+      if (cache.get(th.channelId) === storedWorkspace(workspaceId)) extra.push({ status: th.status, at: th.updatedAt });
     }
     return history.listStatuses(listBackends(), { list: backend => sessionView.statusRows(backend), extra,
       workspaceId, workspaceOf: (id) => sessionView.workspaceOf(id) });

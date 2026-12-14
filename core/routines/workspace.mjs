@@ -7,9 +7,11 @@
 // routineWorkspaceId(routine, { bot, channelWorkspace }) → Promise<string|null>
 //   bot(botId)               … bot の定義（{ plain?, workspaceId? }）。無ければ null
 //   channelWorkspace(chId)   … チャンネルの持ち主（string|null）。チャンネルが無ければ undefined
+import { storedWorkspace } from '../../web/workspace-key.mjs';
+
 export async function routineWorkspaceId(routine, { bot, channelWorkspace }) {
   const owner = typeof routine?.botId === 'string' && routine.botId ? await Promise.resolve(bot(routine.botId)).catch(() => null) : null;
-  if (owner && owner.plain !== true) return owner.workspaceId ?? null;
+  if (owner && owner.plain !== true) return storedWorkspace(owner.workspaceId);
   const ws = typeof routine?.channelId === 'string' && routine.channelId ? await Promise.resolve(channelWorkspace(routine.channelId)).catch(() => undefined) : undefined;
-  return ws ?? null;
+  return storedWorkspace(ws);
 }

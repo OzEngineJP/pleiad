@@ -8,6 +8,7 @@ import { notify } from './file-actions.mjs';
 import { enterWorkspace } from './current-workspace.mjs';
 import { createCallAttention } from './call/attention.mjs';
 import { createCallPip } from './call/pip.mjs';
+import { storedWorkspace } from './workspace-key.mjs';
 
 /** 人に見せない bot の会話（夜の整理・心拍。core/channels/types.mjs の HIDDEN_BOT_KINDS と同じ） */
 const HIDDEN_BOT_KINDS = new Set(['learner', 'pulse']);
@@ -320,7 +321,7 @@ export function mountNotificationNavigation(ports) {
         channel = await ports.transport.request('invoke', { op: 'channels.get', args: { channelId: target.channelId } });
       } catch { return true; }
       if (!channel || channel.home) return true;
-      return enterWorkspace(channel.workspaceId ?? null);
+      return enterWorkspace(storedWorkspace(channel.workspaceId));
     },
     openSettings: openNotificationSettings,
   });

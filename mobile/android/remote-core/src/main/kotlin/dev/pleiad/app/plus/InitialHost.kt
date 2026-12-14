@@ -8,7 +8,8 @@ import org.json.JSONObject
 data class InitialTarget(val hostId: String, val via: String)
 
 /** A workspace in Plus's /v1/tenants answer, reduced to what the phone's cloud rows need. */
-data class PlusTenant(val tenantId: String, val name: String, val kind: String, val role: String)
+/** own: Plus marks only the caller's own personal workspace (a guest's row of someone else's personal workspace is kind=personal too). */
+data class PlusTenant(val tenantId: String, val name: String, val kind: String, val role: String, val own: Boolean = false)
 
 /** The cloud host state the Plus api answers with, reduced to what booting needs. */
 data class MobileCloudHost(
@@ -28,13 +29,9 @@ object InitialHost {
      */
     fun cloudTicketTenants(rows: List<PlusTenant>): List<PlusTenant> {
         val usable = rows.filter { row ->
-            row.tenantId.isNotEmpty() && when (row.kind) {
-                "personal" -> row.role != "guest"
-                "organization" -> row.role == "owner" || row.role == "admin"
-                else -> false
-            }
+            row.tenantId.isNotEmpty() && (row.own || (row.kind == "organization" && (row.role == "owner" || row.role == "admin")))
         }
-        return usable.sortedWith(compareBy { if (it.kind == "personal") 0 else 1 })
+        return usable.sortedWith(compareBy { if (it.own) 0 else 1 })
     }
 
     /**

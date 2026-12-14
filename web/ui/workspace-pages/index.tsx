@@ -18,6 +18,7 @@ import { ShareDialog } from './sharing/ShareDialog';
 import { pageName, type Page } from './model';
 import { usePlaceChoice, type PlusEntrance } from './tree/PlaceDialogs';
 import { withPlace, type WorkspaceClient } from './workspace-client';
+import { isPersonalKind } from '../../workspace-key.mjs';
 import './pages.css';
 
 // Structural contract shared with AppFrame. The fixture uses the same entry points.
@@ -60,7 +61,7 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   const switcher = store.client.workspaces;
   const workspace = useSyncExternalStore(switcher?.subscribe ?? noSubscription, () => switcher?.subscribe ? switcher.getState() : undefined);
   const currentWorkspace = workspace?.items?.find(item => item.id === workspace.current);
-  const expiredPersonal = Boolean(currentWorkspace?.kind === 'personal' && currentWorkspace.deleteAt);
+  const expiredPersonal = Boolean(isPersonalKind(currentWorkspace?.kind) && currentWorkspace?.deleteAt);
   const expiredAt = expiredPersonal ? Date.parse(currentWorkspace?.deleteAt ?? '') : Number.NaN;
   const withoutContract = expiredPersonal && Number.isFinite(expiredAt) && expiredAt <= Date.now();
   const readOnlyUntil = expiredPersonal && !withoutContract

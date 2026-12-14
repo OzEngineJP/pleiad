@@ -10,6 +10,7 @@
 // ほかは NFKC と小文字に畳んだ部分一致。場所は作業ディレクトリのフォルダー名だけに当てる。
 import { isInternalConversationMeta } from './channels/types.mjs';
 import { openSearchIndex, termQuery, exactInIndex } from './session-search-index.mjs';
+import { inWorkspace } from '../web/workspace-key.mjs';
 
 const DAY_MS = 86_400_000;
 // 新しさの減点の上限（30 日で 1、3 まで = 90 日以上は同じ）
@@ -609,7 +610,7 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
     await start();
     const list = first ? rows : await refreshRows();
     const scope = list.filter((r) => !deleted.has(r.id) && passesFilters(r, f)
-      && (workspaceId === undefined || (r.workspaceId ?? null) === workspaceId));
+      && (workspaceId === undefined || inWorkspace(r, workspaceId)));
 
     // 探されている会話を先に読む。索引より新しい会話は少しだけ待って読み直す
     const pendingReads = [];
