@@ -29,6 +29,8 @@ export type ThreadFootProps = {
   chip: { name: string; icon?: string } | null;
   onOpen: () => void;
   onChip: (button: HTMLButtonElement) => void;
+  /** 返信 0 件でも足元を出す（進行中の通話の開始のカードの「スレッドを開く」。ほかの投稿は出さないので既定は false） */
+  showEmpty?: boolean;
 };
 
 /** ほかの面と同じ DOM の印を、そのまま差し込む */
@@ -66,16 +68,18 @@ export function StatusIcon({ icon }: { icon?: string }) {
   return icon ? <span className="ts-chip-icon" aria-hidden="true">{icon}</span> : <Glyph markup={folderIcon} className="ts-chip-icon" />;
 }
 
-export function ThreadFoot({ count, title = '', unread, status, chip, onOpen, onChip }: ThreadFootProps) {
+export function ThreadFoot({ count, title = '', unread, status, chip, onOpen, onChip, showEmpty = false }: ThreadFootProps) {
   const openChip = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     onChip(event.currentTarget);
   };
+  const empty = count === 0 && showEmpty;
   const line = <>
-    <span className="ts-count">{unread ? <Existing node={unread} /> : '💬 '}{t('channels:feed.replies', { count })}</span>
+    <span className="ts-count">{unread ? <Existing node={unread} /> : '💬 '}{empty ? t('channels:feed.openThreadEmpty') : t('channels:feed.replies', { count })}</span>
     <StatusText status={status} />
   </>;
   return <>
+    {empty && <Button className="thread-summary" aria-label={t('channels:feed.openThreadEmpty')} onClick={onOpen}>{line}</Button>}
     {count > 0 && (title
       ? <Button className="thread-summary titled" title={title} aria-label={t('channels:feed.openThreadTitled', { count, title })} onClick={onOpen}>
         <span className="ts-title">{title}</span>
