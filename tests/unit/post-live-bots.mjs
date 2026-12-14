@@ -23,6 +23,7 @@ export default async function (t) {
       const status = foot.querySelector('.ts-status.working')?.textContent;
       t.ok('待機中や状態不明の bot を作業中と表示しない', status && !status.includes('hana')
         && status.includes('mike') === (marks === live) && status.includes('taro') === (marks === live), status);
+      t.ok('どの bot が動いているか引けないあいだは、名前を出さず「作業中」だけにする（「不明な bot」と出さない）', marks === live || !status.includes('不明'), status);
     }
   });
 }
