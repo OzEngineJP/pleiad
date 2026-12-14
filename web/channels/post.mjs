@@ -386,7 +386,7 @@ export function renderSummary(post, ctx) {
     status = { kind: 'waiting', name: names || fallbackName, marks };
   } else if (running) {
     status = { kind: 'working', faces: live.slice(0, 2).map((bot) => botIcon(bot, 'ts-bot-icon')),
-      names: live.length ? names : fallbackName, marks: mark ? marks : [runMark(t('channels:feed.state.working'))] };
+      names: live.length ? names : (th?.deletedBot?.name || ''), marks: mark ? marks : [runMark(t('channels:feed.state.working'))] };
   } else if (mark ? mark.activityKind === 'stopped' && mark.stopped?.failed : th?.state === 'failed') {
     status = { kind: 'failed', marks };
   } else if (s?.lastAt) {
