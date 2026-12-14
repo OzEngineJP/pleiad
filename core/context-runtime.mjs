@@ -56,7 +56,7 @@ export function unstoppedMcp(report) {
 /**
  * 解いたコンテキストが、エージェント任せの道と同じ結果になるか（指示・Skills がエージェントそのまま、中継する MCP も止める名前も 0）。
  * true ならターンだけの口・中継を起こさず、エージェント任せの道で走らせる（core/server.mjs の runTurn。/ ）。
- * 名前ごとのモデルに触れていない種類は、旧い担当（owners）が 'ply' でない限りそのまま。試験（tests/unit/context-doc-main-equivalence.mjs）も同じ関数を使う
+ * 名前ごとのモデルに触れていない種類は、旧い担当（owners）が 'ply' でない限りそのまま。試験（tests/unit/context-doc-old-config.mjs）も同じ関数を使う
  */
 export function nativeEquivalentTurn(policy, resolvedContext) {
   if (!resolvedContext) return false;
