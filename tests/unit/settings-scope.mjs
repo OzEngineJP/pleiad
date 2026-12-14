@@ -18,7 +18,9 @@ import {
   ACCOUNT, HOST, FOLDER, DEFAULT, CONVERSATION, FOLDER_LIMIT, FOLDER_LIMIT_REACHED, SETTING_SCOPES, PER_BACKEND_KEYS, SCOPE_TABLE, TOP_KEYS, FIELD_KEYS,
   composeTop, effectiveTop, importTop, withScopedValue, withoutScopedValue, sourceOf, resolve, foldersAsRepoDefaults, layersOf, viewAt,
 } from '../../core/settings-scope.mjs';
-import { migrateSettingScopesOnce, DEVIN_ACP_CANDIDATES, formerStartingMode, startModePins } from '../../core/prefs-migrations.mjs';
+import { migrateSettingScopesOnce, formerStartingMode, startModePins } from '../../core/prefs-migrations.mjs';
+// 起動の順で先に済んでいる別の移行の印（settings-scopes の前に立つ）
+const EARLIER_MARK = 'retired-default-instructions';
 import { PRIOR_USE_FILES, priorUseOf } from '../../core/data-schema.mjs';
 import { knownMode, startingMode } from '../../core/modes.mjs';
 import paths from '../../core/paths.cjs';
@@ -109,7 +111,7 @@ function legacyCase(g, i) {
   const prefs = g.top();
   if (g.chance(0.3)) prefs.someFutureKey = g.value();
   if (g.chance(0.3)) prefs.linkOpen = 'internal';
-  if (g.chance(0.5)) prefs.migrations = g.chance(0.5) ? [DEVIN_ACP_CANDIDATES] : [];
+  if (g.chance(0.5)) prefs.migrations = g.chance(0.5) ? [EARLIER_MARK] : [];
   if (g.chance(0.7)) {
     const rows = {};
     const count = Math.floor(g.rand() * 61);
@@ -349,7 +351,7 @@ process.stdout.write(JSON.stringify(out) + '\\n', () => process.exit(0));
 // 起動 1 回分（子プロセス）: server.mjs と同じ順。置き場のロックを取り、前の版の跡（今までの利用者か）を、新しい置き場にも
 // 会話の記録の DB と形式番号を作る ensureDataSchema と、prefs.json を作る Devin の移行より前に見て、跡のあった人にだけモードの表を渡す。
 // 場合の前の版の置き場: prefs（prefs.json だけ）・records（前の版の起動が作る会話の記録の DB に会話が 1 つ。prefs.json は無い）・
-// legacy（形式番号の前の版の会話の記録 sessions.json だけ）・lock（この版の起動が先に作るロックとログだけ）・null（何も無い）・
+// lock（この版の起動が先に作るロックとログだけ）・null（何も無い）・
 // raw:<文字列>（その文字列の prefs.json。途中で切れた・壊れた設定）・dir（prefs.json がフォルダーで、I/O で読めない）。
 // 移行の失敗は server.mjs と同じくログだけで続ける（errors に残す）。got は起動の後に設定を読む口（getPrefs。resolveMode が読む）が返す値
 const modeBootScript = `
@@ -373,7 +375,7 @@ const boot = async dir => {
   try {
     const existed = schema.priorUseOf(dir);
     await schema.ensureDataSchema(dir);
-    await tryMigrate(mig.removeDevinCandidatesOnce);
+    await tryMigrate(mig.removeRetiredDefaultInstructionsOnce);
     if (existed) store.holdPrefsWhileUnreadable({ backends: Object.fromEntries(Object.entries(mig.startModePins({}, agentModes)).map(([id, mode]) => [id, { mode }])) });
     const result = await tryMigrate(prefs => mig.migrateSettingScopesOnce(prefs, { agentModes: existed ? agentModes : null }));
     await tryMigrate(prefs => scope.importTop(prefs));
@@ -394,8 +396,6 @@ const seed = async (dir, setup) => {
   } else if (setup === 'records') {
     const data = schema.openData(dir);
     try { sessionTable(data.db).writeAll('s1', { history: [], title: '前の版の会話', backend: 'claude' }); } finally { data.release(); }
-  } else if (setup === 'legacy') {
-    await fs.writeFile(path.join(dir, 'sessions.json'), JSON.stringify({ s1: { history: [], title: '前の版の会話', backend: 'claude' } }));
   } else if (setup === 'lock') {
     acquireDataLock(dir)();
     await fs.writeFile(path.join(dir, 'server.log'), 'boot\\n');
@@ -698,7 +698,7 @@ export default async function (t) {
       locale: 'ja', backend: 'claude', model: 'fast', confirmExternalLoads: true, instructionBudget: null, someFutureKey: { keep: true },
       backends: { claude: { model: 'fast', mode: 'default' }, codex: { model: null } },
       repoDefaults: { 'D:/r': { backend: 'claude', model: 'smart', at: 5 }, 'D:/s': { backend: 'codex', mode: 'ask', worktree: true, at: 3 } },
-      migrations: [DEVIN_ACP_CANDIDATES],
+      migrations: [EARLIER_MARK],
     };
     const options = { syncedKeys: ['locale', 'backend', 'model'], notifyPc: { done: false, reply: true, failed: true } };
     const r = await child(script, { ...process.env, TEST_ROOT: root, ORIGINAL: JSON.stringify(original), OPTIONS: JSON.stringify(options),
@@ -706,7 +706,7 @@ export default async function (t) {
 
     const file = r.first.file;
     t.ok('1 回目の起動: 層と印が立ち、効いている値は変わらない（notify.json の pc はアカウントの notifyEvents へ）',
-      !r.first.error && sameJson(file.migrations, [DEVIN_ACP_CANDIDATES, SETTING_SCOPES])
+      !r.first.error && sameJson(file.migrations, [EARLIER_MARK, SETTING_SCOPES])
         && sameJson(effectiveTop(file), effectiveTop({ ...original, notifyEvents: options.notifyPc })) && sameJson(composeTop(file), effectiveTop(file))
         && sameJson(file.scopes.account, { locale: 'ja', backend: 'claude', model: 'fast', notifyEvents: options.notifyPc })
         && sameJson(file.scopes.host, { confirmExternalLoads: true, backends: original.backends })
@@ -801,7 +801,7 @@ export default async function (t) {
     c.check('PC・何も保存していない: 試験のエージェントのほかを前の版の既定で書き残す（PC の Pleiad Agent は毎回確認）',
       sameJson(pcEmpty?.modes, withoutKeys(FORMER.pc, ['fake'])) && pcEmpty.prefs.backends['pleiad-agent'].mode === 'default'
         && sameJson(pcEmpty.prefs.scopes.host.backends, pcEmpty.prefs.backends) && sameJson(pcEmpty.host, ['backends']), () => canon(pcEmpty?.prefs));
-    const cloudEmpty = existingUser('cloud', { migrations: [DEVIN_ACP_CANDIDATES] }, 'クラウド・Devin の印だけ');
+    const cloudEmpty = existingUser('cloud', { migrations: [EARLIER_MARK] }, 'クラウド・先に済む移行の印だけ');
     c.check('クラウド・何も保存していない: Pleiad Agent は前の版も全部許可なので書き残さず、backends も作らない',
       sameJson(cloudEmpty?.modes, {}) && !Object.hasOwn(cloudEmpty.prefs, 'backends'), () => canon(cloudEmpty?.prefs));
     const picked = existingUser('pc', { locale: 'ja', backends: { claude: { model: 'smart', mode: 'plan' }, codex: { model: 'fast' } } }, 'PC・一部だけ選んだ');
@@ -826,7 +826,7 @@ export default async function (t) {
 
     // 新しく入れた人（起動の前にデータ置き場に前の版の跡が無い）: 表を渡さないので何も書き残さず、Bypass から始まる
     for (const kind of ['pc', 'cloud']) {
-      const fresh = migrateSettingScopesOnce({ migrations: [DEVIN_ACP_CANDIDATES] }, { agentModes: null })?.prefs;
+      const fresh = migrateSettingScopesOnce({ migrations: [EARLIER_MARK] }, { agentModes: null })?.prefs;
       c.check('新しく入れた人: backends を作らず、エージェント・ホストの種類ごとに Bypass から始まる（試験のエージェントのほか）',
         !!fresh && !Object.hasOwn(fresh, 'backends') && Object.entries(tables[kind]).every(([id, modes]) => startOf(fresh, id, modes, startingMode) === FRESH[kind][id]),
         () => canon(fresh));
@@ -857,21 +857,19 @@ export default async function (t) {
 
     // 起動（子プロセス。server.mjs と同じ順）: 前の版の跡があった人だけ書き残す・2 回目の起動は 1 バイトも変えない
     const brokenText = '{"backend":"claude","backends":{"claude":{"mode":"defa';
-    const cases = { existing: { locale: 'ja' }, saved: { backends: { claude: { mode: 'plan' } } }, records: 'records', legacy: 'legacy', lock: 'lock', fresh: null,
+    const cases = { existing: { locale: 'ja' }, saved: { backends: { claude: { mode: 'plan' } } }, records: 'records', lock: 'lock', fresh: null,
       broken: `raw:${brokenText}`, emptyFile: 'raw:', notObject: 'raw:[1,2]', unreadable: 'dir' };
     const boot = await child(modeBootScript, { ...process.env, TEST_ROOT: modesRoot, CASES: JSON.stringify(cases), AGENT_MODES: JSON.stringify(tables.pc),
       PATHS_URL: url('core/paths.cjs'), STORE_URL: url('core/store.mjs'), MIG_URL: url('core/prefs-migrations.mjs'), SCOPE_URL: url('core/settings-scope.mjs'),
       DATA_URL: url('core/data-schema.mjs'), DB_URL: url('core/db.mjs'), LOCK_URL: url('core/data-lock.mjs') });
     const startsOf = (file) => Object.fromEntries(Object.entries(tables.pc).map(([id, modes]) => [id, startOf(file, id, modes, startingMode)]));
     const kept = (r) => r.first.existed === true && sameJson(startsOf(r.file), FORMER.pc) && sameJson(r.file.scopes.host.backends, r.file.backends)
-      && sameJson(r.file.migrations, [DEVIN_ACP_CANDIDATES, SETTING_SCOPES]);
+      && sameJson(r.file.migrations, [EARLIER_MARK, SETTING_SCOPES]);
     t.ok('起動: 前から prefs.json がある人は、更新した後も前の版と同じモードから始まる（PC の Pleiad Agent は毎回確認）', kept(boot.existing), JSON.stringify(boot.existing));
     t.ok('起動: 選んで保存したモードはそのまま（claude の plan）、ほかは前の版の既定',
       sameJson(startsOf(boot.saved.file), { ...FORMER.pc, claude: 'plan' }) && !Object.hasOwn(boot.saved.first.modes, 'claude'), JSON.stringify(boot.saved));
     t.ok('起動: prefs.json が無く会話の記録（DB）だけがある人（設定を一度も保存していない）も、前の版と同じモードから始まる',
       !boot.records.seeded.includes('prefs.json') && boot.records.seeded.includes('pleiad.db') && kept(boot.records), JSON.stringify(boot.records));
-    t.ok('起動: 形式番号の前の版の会話の記録（sessions.json）だけがある人も、前の版と同じモードから始まる',
-      sameJson(boot.legacy.seeded, ['sessions.json']) && kept(boot.legacy), JSON.stringify(boot.legacy));
     const fresh = (r) => r.first.existed === false && sameJson(r.first.modes, {}) && !Object.hasOwn(r.file, 'backends') && sameJson(startsOf(r.file), FRESH.pc);
     t.ok('起動: 何も無い（新しく入れた）人は何も書き残さず、Bypass から始まる（ensureDataSchema が DB を、Devin の移行が prefs.json を作っても今までの利用者にしない）',
       sameJson(boot.fresh.seeded, []) && fresh(boot.fresh), JSON.stringify(boot.fresh));

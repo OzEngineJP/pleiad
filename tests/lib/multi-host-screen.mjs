@@ -12,12 +12,13 @@ import { execFileSync } from 'node:child_process';
 import WebSocket, { WebSocketServer } from 'ws';
 import { startServer } from './server.mjs';
 import { open } from './ws-client.mjs';
+import { writeConversationIndex, writeSessions } from './data-store.mjs';
 
 const CLOUD_HOST_ENTRY = fileURLToPath(new URL('./cloud-host-main.mjs', import.meta.url));
 const HOST_HTTP_PREFIX = '/_multi-host-http/';
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' };
 
-/** レガシー形式の会話を、起動前のデータ置き場へ入れる（サーバーの移行で DB へ載る） */
+/** 会話を、起動前のデータ置き場へ入れる（DB の行と会話ごとの本文のファイル） */
 export async function seedLegacyConversations(dataDir, rows, backend = 'fake') {
   const sessions = {};
   const conversations = {};
@@ -30,10 +31,10 @@ export async function seedLegacyConversations(dataDir, rows, backend = 'fake') {
     writes.push([path.join(dataDir, 'conversations', `${row.id}.json`), JSON.stringify({ messages: row.messages })]);
   }
   await fs.mkdir(path.join(dataDir, 'conversations'), { recursive: true });
+  writeSessions(dataDir, sessions);
+  writeConversationIndex(dataDir, conversations);
   await Promise.all([
     ...writes.map(([file, text]) => fs.writeFile(file, text)),
-    fs.writeFile(path.join(dataDir, 'sessions.json'), JSON.stringify(sessions)),
-    fs.writeFile(path.join(dataDir, 'conversations.json'), JSON.stringify(conversations)),
     fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ memoryAutoLearn: false, composerSuggestions: false, externalHistoryAutoDiscover: false })),
   ]);
 }

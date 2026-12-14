@@ -22,7 +22,6 @@
     "core/mcp-import.mjs": 11,
     "core/ops/settings.mjs": 1,
     "core/server.mjs": 12,
-    "core/usage-migrations.mjs": 1,
     "scripts/copy-data-dir.mjs": 1,
     "scripts/zero-downtime/stage1-7/s5-real-backend.mjs": 5,
     "web/agent-connections.mjs": 5,

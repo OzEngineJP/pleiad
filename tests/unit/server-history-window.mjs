@@ -12,6 +12,7 @@ import path from "node:path";
 import { startServer } from "../lib/server.mjs";
 import { open } from "../lib/ws-client.mjs";
 import { syncRequest, joinReply, joinOlder, messageSig, anchorSig, stubPresent, WINDOW_MESSAGES, WINDOW_BYTES } from "../../web/history-sync.mjs";
+import { writeConversationIndex, writeSessions } from "../lib/data-store.mjs";
 
 export const name = "server-history-window";
 export const title = "loadSession の窓: 末尾だけを運び、本文は印、遡りでつなぐと全量と同じ。本文は /present-body から";
@@ -35,14 +36,14 @@ async function seed(dir, cwd) {
   }
   const info = { sessionId: ID, title: "Window 300", cwd, createdAt: start, lastModified: Date.parse(messages.at(-1).at) };
   await fs.writeFile(path.join(dir, "conversations", `${ID}.json`), JSON.stringify({ messages }));
-  await fs.writeFile(path.join(dir, "conversations.json"), JSON.stringify({
+  writeConversationIndex(dir, {
     [ID]: { segments: [{ backend: "claude", nativeId: `n-${ID}` }], info, backend: "fake", nativeId: null, base: messages.length },
-  }));
-  await fs.writeFile(path.join(dir, "sessions.json"), JSON.stringify({
+  });
+  writeSessions(dir, {
     // 送信予定で送った発言の記録。窓の頭になる人の発言には、読み出しの経路によって scheduledFor の印が付く
     [ID]: { backend: "fake", title: info.title, cwd, createdAt: info.createdAt, lastModified: info.lastModified,
       scheduledSends: messages.filter(m => m.role === "user").map(m => ({ text: m.text, planned: Date.parse(m.at) - 1000 })) },
-  }));
+  });
   // 提示 13 件: 12 件は大きい本文（約 20KB）・1 件は小さい本文（印にしない）。メッセージ 24 件ごと（窓の外にも中にも）に置く
   const rows = Array.from({ length: 13 }, (_, i) => JSON.stringify({
     at: messages[i * 23 + 2].at, kind: "html", caption: `図 ${i}`, path: null, by: "ai",

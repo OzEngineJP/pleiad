@@ -7,6 +7,7 @@ import '../lib/source-read-guard.cjs';
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { writeConversationIndex, writeSessions } from "../lib/data-store.mjs";
 
 const [dir, repo] = process.argv.slice(2);
 if (!dir || !repo) throw new Error("usage: node git-panel-load-seed.mjs <data dir> <repo dir>");
@@ -57,6 +58,6 @@ const make = (id, title, at) => {
   sessions[id] = { backend: "fake", title, cwd: repo, createdAt: at, lastModified: at + 60_000 };
 };
 make("gpl-far", "Far start", day + 10 * 20 * 60_000);
-fs.writeFileSync(path.join(dir, "conversations.json"), JSON.stringify(conversations));
-fs.writeFileSync(path.join(dir, "sessions.json"), JSON.stringify(sessions));
+writeConversationIndex(dir, conversations);
+writeSessions(dir, sessions);
 console.log(`seeded 1 session in ${repo} (${hashes.length} commits, 3 worktrees)`);

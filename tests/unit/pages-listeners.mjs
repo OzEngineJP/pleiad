@@ -15,6 +15,7 @@ import { ENTER_PATH, MAX_TICKETS, createPageTickets } from '../../core/page-tick
 import { waitFor } from '../lib/holder-harness.mjs';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
+import { writeSessions } from '../lib/data-store.mjs';
 
 export const name = 'pages-listeners';
 export const title = 'ファイルのページと隔離のリスナー（Host・メソッド・::1・port の引き継ぎ・入口の認証）とサーバー';
@@ -223,7 +224,7 @@ async function hostChecks(t, scratch) {
   await fs.mkdir(path.join(work, 'sub'), { recursive: true });
   for (const name of ['doc.pdf', 'run.bat']) await fs.writeFile(path.join(work, name), 'x');
   await fs.mkdir(onDir);
-  await fs.writeFile(path.join(onDir, 'sessions.json'), JSON.stringify({ fixture: { cwd: work, backend: 'fake' } }));
+  writeSessions(onDir, { fixture: { cwd: work, backend: 'fake' } });
   const on = await startServer({ dataDir: onDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_OS_OPEN: 'dry' } });
   let client = null;
   try {
