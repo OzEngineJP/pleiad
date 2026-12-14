@@ -167,7 +167,8 @@ export default async function (t) {
   t.ok('見本: メンバーが居るチャンネルの people は、オーナーが先頭に並ぶ', byReader['alice@org_a'].people.c_shared.people?.[0]?.uid === OWNER, JSON.stringify(byReader['alice@org_a'].people.c_shared));
 
   let committed = null;
-  try { committed = await fs.readFile(FIXTURE, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  // Windows で CRLF にチェックアウトされた見本も同じに読む（tests/unit/ops-surface.mjs の snapshot と同じ）
+  try { committed = (await fs.readFile(FIXTURE, 'utf8')).replace(/\r\n/g, '\n'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
   if (process.env.UPDATE_STOPPED_READ_SAMPLES === '1') {
     await fs.mkdir(path.dirname(FIXTURE), { recursive: true });
     await fs.writeFile(FIXTURE, text);
