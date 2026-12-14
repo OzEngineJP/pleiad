@@ -60,7 +60,7 @@ import { createRoutineSheet } from './routine-sheet.mjs';
 import { normalizeRoutineHost } from './routine-store.mjs';
 
 /** チャンネルの出来事のうち、開いているチャンネル・スレッドの面（feed・thread）が、そのホストのものだけを受けるもの */
-const VIEW_SCOPED_EVENTS = new Set(['channelPost', 'channelReaction', 'channelThread', 'channelRead', 'channelsChanged', 'botsChanged']);
+const VIEW_SCOPED_EVENTS = new Set(['channelPost', 'channelReaction', 'channelThread', 'channelRead', 'channelsChanged', 'botsChanged', 'botNextActionsChanged']);
 
 /** 出来事が、見ている面（viewHostId。手元は null）とは別のホストのものか。hostId の無い出来事は手元のもの */
 export function isForeignChannelEvent(host, ev, viewHostId) {

@@ -34,6 +34,8 @@ const SEARCH_DELAY_MS = 250;
 // wait: 通知の変化が続けて届いたときに、一覧の読み直しを 1 回にまとめる
 const RELOAD_DELAY_MS = 120;
 
+const sum = (rows, key) => rows.reduce((total, row) => total + row[key], 0);
+
 /** 検索語を空白で分けた各語（全部を含む行だけ残す）。空白だけなら空 */
 export function searchTerms(query) {
   return String(query ?? '').split(/\s+/u).filter(Boolean);
@@ -50,10 +52,26 @@ export function railMark({ unread = 0, waiting = 0 } = {}) {
 
 /**
  * @param {{store: ReturnType<typeof import('./ui-store.mjs').createUiStore>, invoke: (op: string, args: object) => Promise<unknown>,
- *   openTarget: (target: any, notice?: InboxItem, options?: { keepDrawer?: boolean }) => unknown, narrow?: () => boolean}} options
+ *   openTarget: (target: any, notice?: InboxItem, options?: { keepDrawer?: boolean }) => unknown, narrow?: () => boolean,
+ *   invokeOn?: (hostId: string, op: string, args: object) => Promise<unknown>, hosts?: () => string[]}} options
+ *
+ * hosts / invokeOn: 手元（invoke）のほかに、今つながっているクラウドのホスト（組織の共有ホストなど）の通知も読む。
+ * 行には読んだホストの id（hostId。手元の行は付けない）を付け、既読・行き先はそのホストへ向ける。件数は全部のホストの合計
  */
-export function createNotificationInbox({ store, invoke, openTarget, narrow = () => false }) {
+export function createNotificationInbox({ store, invoke, openTarget, narrow = () => false, invokeOn = null, hosts = () => [] }) {
   const read = () => store.getState().notificationInbox;
+  /** 読む先（null = 手元）。手元が先 */
+  const sources = () => {
+    const extra = invokeOn ? [...new Set(hosts())].filter(id => id && id !== 'local') : [];
+    return [null, ...extra];
+  };
+  const call = (hostId, op, args) => (hostId ? invokeOn(hostId, op, args) : invoke(op, args));
+  const tagged = (hostId, rows) => (hostId ? rows.map(row => ({ ...row, hostId })) : rows);
+  const hostOf = row => row.hostId ?? null;
+  // ホストごとの「まだ先がある」。手元だけのときは hasMore と同じ
+  let moreBy = new Map();
+  const byNewest = (a, b) => (b.at - a.at) || (b.seq - a.seq);
+  const merge = rows => (sources().length > 1 ? [...rows].sort(byNewest) : rows);
   /** @param {Partial<InboxState>} patch */
   const update = patch => store.setState(state => {
     const notificationInbox = { ...state.notificationInbox, ...patch };
@@ -79,7 +97,15 @@ export function createNotificationInbox({ store, invoke, openTarget, narrow = ()
     if (!read().unreadOnly || !sticky.size) return fresh;
     const known = new Set(fresh.map(row => row.id));
     const kept = read().items.filter(row => sticky.has(row.id) && !known.has(row.id)).map(row => ({ ...row, unread: false }));
-    return kept.length ? [...fresh, ...kept].sort((a, b) => b.seq - a.seq) : fresh;
+    return kept.length ? [...fresh, ...kept].sort(sources().length > 1 ? byNewest : (a, b) => b.seq - a.seq) : fresh;
+  }
+  /** 全部のホストの一覧の 1 ページ目を読む。読めたホストだけ使い、1 つも読めなければ投げる */
+  async function readPages(extra = {}) {
+    const ids = sources();
+    const settled = await Promise.allSettled(ids.map(hostId => Promise.resolve(call(hostId, 'notifications.list', listArgs(extra(hostId)))).then(raw => ({ hostId, ...page.parse(raw) }))));
+    const ok = settled.filter(r => r.status === 'fulfilled').map(r => r.value);
+    if (!ok.length) throw settled[0].reason;
+    return ok;
   }
 
   async function load({ quiet = false } = {}) {
@@ -90,9 +116,12 @@ export function createNotificationInbox({ store, invoke, openTarget, narrow = ()
     const revision = countRevision;
     if (!quiet) update({ loading: true, failed: false });
     try {
-      const result = page.parse(await invoke('notifications.list', listArgs()));
+      const results = await readPages(() => ({}));
       if (generation !== request || !read().active) return;
-      const { items, hasMore, ...nextCounts } = result;
+      const items = merge(results.flatMap(r => tagged(r.hostId, r.items)));
+      moreBy = new Map(results.map(r => [r.hostId, r.hasMore]));
+      const hasMore = results.some(r => r.hasMore);
+      const nextCounts = { unread: sum(results, 'unread'), waiting: sum(results, 'waiting') };
       update({ items: keepSticky(items), hasMore, loaded: true, loading: false, failed: false, ...(revision === countRevision ? nextCounts : {}) });
     } catch {
       // 読めなかったときは、前の一覧を残す。まだ何も読めていなければ失敗を出す（つなぎ直しで読み直す）
@@ -101,16 +130,24 @@ export function createNotificationInbox({ store, invoke, openTarget, narrow = ()
   }
   async function loadMore() {
     const state = read();
-    const before = state.items.at(-1)?.seq;
-    if (!before || !state.active || !state.hasMore || pageRequest || listRequest) return;
+    // ホストごとに、そのホストの行のうち一番古い seq の手前から読む（seq はホストごとの番号）
+    const cursor = hostId => state.items.filter(row => hostOf(row) === hostId).reduce((min, row) => Math.min(min, row.seq), Infinity);
+    const wanted = sources().filter(hostId => (sources().length > 1 ? moreBy.get(hostId) : state.hasMore) && Number.isFinite(cursor(hostId)));
+    if (!wanted.length || !state.active || !state.hasMore || pageRequest || listRequest) return;
     const generation = ++request;
     pageRequest = generation;
     update({ loadingMore: true });
     try {
-      const result = page.parse(await invoke('notifications.list', listArgs({ before })));
+      const settled = await Promise.allSettled(wanted.map(hostId => Promise.resolve(call(hostId, 'notifications.list', listArgs({ before: cursor(hostId) })))
+        .then(raw => ({ hostId, ...page.parse(raw) }))));
+      const results = settled.filter(r => r.status === 'fulfilled').map(r => r.value);
       if (pageRequest !== generation || !read().active) return;
+      if (!results.length) return;
+      for (const r of results) moreBy.set(r.hostId, r.hasMore);
       const known = new Set(read().items.map(row => row.id));
-      update({ items: [...read().items, ...result.items.filter(row => !known.has(row.id))], hasMore: result.hasMore, loadingMore: false });
+      const added = results.flatMap(r => tagged(r.hostId, r.items)).filter(row => !known.has(row.id));
+      const hasMore = [...moreBy.values()].some(Boolean) || results.length < wanted.length;
+      update({ items: merge([...read().items, ...added]), hasMore, loadingMore: false });
     } catch { /* 今ある分を残し、末尾がまた見えたときにもう一度読む */ }
     finally { if (pageRequest === generation) { pageRequest = 0; update({ loadingMore: false }); } }
   }
@@ -125,8 +162,10 @@ export function createNotificationInbox({ store, invoke, openTarget, narrow = ()
     if (read().active) return load({ quiet: true });
     const revision = ++countRevision;
     try {
-      const result = counts.parse(await invoke('notifications.count', {}));
-      if (revision === countRevision) update(result);
+      const settled = await Promise.allSettled(sources().map(hostId => Promise.resolve(call(hostId, 'notifications.count', {})).then(raw => counts.parse(raw))));
+      const ok = settled.filter(r => r.status === 'fulfilled').map(r => r.value);
+      if (!ok.length) throw settled[0].reason;
+      if (revision === countRevision) update({ unread: sum(ok, 'unread'), waiting: sum(ok, 'waiting') });
     } catch { /* The next reconnect refreshes counts. */ }
   }
   /** @param {string} id */
@@ -138,7 +177,7 @@ export function createNotificationInbox({ store, invoke, openTarget, narrow = ()
     countRevision++;
     if (unreadOnly) sticky.add(id);
     update({ unread: Math.max(0, unread - 1), items: items.map(candidate => candidate.id === id ? { ...candidate, unread: false } : candidate) });
-    void invoke('notifications.markRead', { ids: [id] }).catch(reconnected).finally(() => marking.delete(id));
+    void Promise.resolve(call(hostOf(row), 'notifications.markRead', { ids: [id] })).catch(reconnected).finally(() => marking.delete(id));
   }
   return {
     /** 一覧の画面が出ている間だけ読む。出ていない間は件数（左の印）だけ追う */
@@ -179,7 +218,9 @@ export function createNotificationInbox({ store, invoke, openTarget, narrow = ()
     async markAllRead() {
       if (disposed) return;
       countRevision++;
-      try { await invoke('notifications.markRead', { all: true }); } catch { return; }
+      // 全部のホストで既読にする。1 つも通らなければ何もしない（届かなかったホストは未読のまま残り、次の読み直しで数が正に戻る）
+      const done = await Promise.allSettled(sources().map(hostId => Promise.resolve(call(hostId, 'notifications.markRead', { all: true }))));
+      if (!done.some(r => r.status === 'fulfilled')) return;
       sticky.clear();
       if (read().active) void load({ quiet: true });
       else void reconnected();
@@ -188,7 +229,9 @@ export function createNotificationInbox({ store, invoke, openTarget, narrow = ()
     visit(notice) {
       if (disposed) return;
       markOne(notice.id);
-      return openTarget(notificationTarget(notice), notice, { keepDrawer: !narrow() });
+      const target = notificationTarget(notice);
+      // ほかのホストの行は、そのホストの会話・チャンネルとして開く（hostId を行き先に添える）
+      return openTarget(notice.hostId ? { ...target, hostId: notice.hostId } : target, notice, { keepDrawer: !narrow() });
     },
     /** @param {unknown} event */
     onEvent(event) {

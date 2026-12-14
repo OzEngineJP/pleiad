@@ -483,17 +483,24 @@ export default async function (t) {
         // チャンネル・DM・スレッドの出来事は会話の id を持たないが、そのホストの画面を動かす。捨てず hostId を添えて渡す
         // （捨てると、クラウドのチャンネルで bot の返事が、開き直すまで画面に出ない）
         seen.length = 0;
-        const channelEvents = ['channelPost', 'channelReaction', 'channelThread', 'channelRead', 'channelsChanged', 'botsChanged'];
+        const channelEvents = ['channelPost', 'channelReaction', 'channelThread', 'channelRead', 'channelsChanged', 'botsChanged', 'botNextActionsChanged'];
         const forwarded = [];
         app.onEvent = (ev, replay, host) => { forwarded.push({ type: ev.type, hostId: ev.hostId, channelId: ev.channelId, host }); };
         for (const type of channelEvents) onRemoteHostMessage('cloud-org', { kind: 'event', event: { type, channelId: 'c1', op: 'add', post: { id: 'p1', threadId: 'th1' } } });
-        t.ok('ほかのホストのチャンネルの出来事（channelPost ほか）は捨てず、hostId を添えて onEvent へ渡す',
+        t.ok('ほかのホストのチャンネルの出来事（channelPost・botNextActionsChanged ほか）は捨てず、hostId を添えて onEvent へ渡す',
           forwarded.length === channelEvents.length
           && forwarded.every((ev, i) => ev.type === channelEvents[i] && ev.hostId === 'cloud-org' && ev.host === 'cloud-org' && ev.channelId === 'c1'),
           JSON.stringify(forwarded));
         forwarded.length = 0;
-        for (const type of ['botNextActionsChanged', 'memoryChanged', 'brainChanged', 'todosChanged']) onRemoteHostMessage('cloud-org', { kind: 'event', event: { type } });
+        for (const type of ['memoryChanged', 'brainChanged', 'todosChanged']) onRemoteHostMessage('cloud-org', { kind: 'event', event: { type } });
         t.ok('チャンネルの面を動かさないホスト全体の出来事は、今までどおり渡さない', forwarded.length === 0, JSON.stringify(forwarded));
+
+        // 通知の件数の変化も、そのホストの受信箱・あなた待ちが変わった印。捨てず hostId を添えて渡す
+        // （捨てると、組織のクラウドのホストの bot の完了・@ の知らせ・承認待ちが、ブラウザー版の受信箱・あなた待ちへ届かない）
+        forwarded.length = 0;
+        onRemoteHostMessage('cloud-org', { kind: 'event', event: { type: 'notificationsChanged', unread: 1, waiting: 1 } });
+        t.ok('ほかのホストの notificationsChanged は捨てず、hostId を添えて onEvent へ渡す',
+          forwarded.length === 1 && forwarded[0].type === 'notificationsChanged' && forwarded[0].hostId === 'cloud-org' && forwarded[0].host === 'cloud-org', JSON.stringify(forwarded));
 
         // 受ける側: 見ている面と別のホストの出来事は、開いているスレッド・チャンネルの面へ渡さない（同じチャンネル id でも）
         const { isForeignChannelEvent } = await import('../../web/channels/index.mjs');
@@ -779,6 +786,18 @@ export default async function (t) {
         await r.advanceTo(210 * S); await flush();
         t.ok('a reconnect that falls back to cloud-stopped at 100 seconds shares the same 210 seconds (one wake, no new budget)',
           !early && s.done && s.error?.state === 'cloud-stopped' && c.wakes === 1 && c.sent.length === 0, JSON.stringify({ early, wakes: c.wakes }));
+      }
+
+      // ブラウザーのほかの人のクラウド（peer の口）も、起動の途中の connecting が cloud-stopped に落ちたら、起こして待つ
+      {
+        const c = stoppedCloud({ kind: 'peer', state: 'connecting' }); const r = rig(c);
+        const s = r.send(); await flush();
+        await r.advanceTo(5 * S); c.become('cloud-stopped'); await flush();
+        await r.advanceTo(10 * S); c.wakeDone[0](true); await flush();
+        c.become('ready'); await flush(); await flush();
+        await r.advanceTo(400 * S);
+        t.ok('a shared cloud connection that falls from connecting to cloud-stopped is woken once and the message is delivered',
+          s.result?.sessionId === 'cloud-new' && c.wakes === 1 && c.sent.length === 1, JSON.stringify({ wakes: c.wakes, sent: c.sent.length, error: s.error?.state }));
       }
 
       // 複数のタブ（同じ口への送りが重なる）: あとの送りも最初の送りから数える。ready になれば、それぞれ 1 回だけ届く

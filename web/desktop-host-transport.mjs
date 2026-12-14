@@ -2,6 +2,8 @@
 // main（desktop/remote-windows.cjs）が信頼済みの窓にだけ返す URL とトークンで /ws へつなぎ、
 // HTTP は別オリジンになるため CORS を開けず main の橋（hostConnections.http）で取る。
 
+import { createLink as createVoiceLink } from './voice/link.mjs';
+
 const BULK_PATH = /^\/bulk\/[0-9a-f]{32}$/;
 const RETRY_BASE_MS = 1000;
 const RETRY_MAX_MS = 30_000;
@@ -24,6 +26,19 @@ function proxyWsUrl(pageUrl) {
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   url.pathname = '/ws';
   url.hash = '';
+  return url.href;
+}
+
+/** 通話の声の口（/voice-ws）。画面の /ws と同じプロキシ・同じトークンで張る（本人確認はプロキシの先のホストが同じ札で行う） */
+function proxyVoiceUrl(pageUrl, mode) {
+  const url = new URL(pageUrl);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.pathname = '/voice-ws';
+  url.hash = '';
+  const params = new URLSearchParams();
+  if (mode) params.set('mode', mode);
+  for (const [key, value] of url.searchParams) if (key !== 'mode') params.append(key, value);
+  url.search = params.toString();
   return url.href;
 }
 
@@ -59,6 +74,7 @@ export function createDesktopHostConnection(hostId, {
   let ready = null;
   let closed = false;
   let socket = null;
+  let proxyUrl = null;
   let run = 0;
   let retryTimer = null;
   let retryAttempt = 0;
@@ -171,6 +187,7 @@ export function createDesktopHostConnection(hostId, {
         return;
       }
       socket?.close?.();
+      proxyUrl = opened.url;
       socket = new WebSocketCtor(proxyWsUrl(opened.url));
       transport.attach(socket, {
         open() {},
@@ -192,8 +209,16 @@ export function createDesktopHostConnection(hostId, {
   }
   void start();
 
+  // ホストが ready で声を名乗る（組織のクラウドの cloudCallVoice、通話の口を持たない旧いクラウドの cloudChatVoice、中継越しの別の PC の voice）ときだけ開く。許すかどうかは先のホストが決める
+  function openVoiceSocket(mode) {
+    if (closed || !proxyUrl || !ready || (ready.cloudCallVoice !== 1 && ready.cloudChatVoice !== 1 && ready.voice !== 1)) throw new Error('Host voice unavailable');
+    return new WebSocketCtor(proxyVoiceUrl(proxyUrl, mode));
+  }
+
   return {
     request: transport.request,
+    /** 通話の声（web/voice/link.mjs）の口。通話の controller が手元以外のホストの声に使う */
+    createVoiceLink: options => createVoiceLink({ ...options, openChatVoiceSocket: openVoiceSocket }),
     /** command の出来事だけを渡す（ready はこの口の中で処理し、手元の ready の流れへ流さない） */
     subscribe(listener) {
       return transport.subscribe((frame, generation) => {

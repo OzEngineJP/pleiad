@@ -1,0 +1,2895 @@
+{
+  "digest": "8e28475113c55cc40f19cc78679bc1b143695e06ebd2c2dbdfe4ed6bc9a862c9",
+  "hostOwnerUid": "u_owner",
+  "rosters": {
+    "org_a": [
+      {
+        "uid": "u_owner",
+        "role": "owner",
+        "name": "Owner"
+      },
+      {
+        "uid": "u_alice",
+        "role": "member",
+        "name": "Alice"
+      },
+      {
+        "uid": "u_bob",
+        "role": "member",
+        "name": "Bob"
+      },
+      {
+        "uid": "u_carl",
+        "role": "member",
+        "name": "Carl"
+      }
+    ],
+    "org_b": [
+      {
+        "uid": "u_owner",
+        "role": "owner",
+        "name": "Owner"
+      },
+      {
+        "uid": "u_dan",
+        "role": "member",
+        "name": "Dan"
+      }
+    ]
+  },
+  "files": {
+    "bots.json": {
+      "version": 1,
+      "bots": [
+        {
+          "id": "b_owl",
+          "name": "Owl",
+          "icon": "",
+          "iconImage": "",
+          "persona": "",
+          "color": 1,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": true,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 1767225602000
+          },
+          "dmChannelId": "c_dm_owl",
+          "dmSessionId": null,
+          "createdAt": 1767225602000,
+          "updatedAt": 1767225604000,
+          "dmCreatorUid": "u_owner",
+          "workspaceId": "org_a"
+        },
+        {
+          "id": "b_fox",
+          "name": "Fox",
+          "icon": "",
+          "iconImage": "",
+          "persona": "",
+          "color": 2,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": true,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 1767225605000
+          },
+          "dmChannelId": "c_dm_fox",
+          "dmSessionId": null,
+          "createdAt": 1767225605000,
+          "updatedAt": 1767225607000,
+          "dmCreatorUid": "u_alice",
+          "workspaceId": "org_a"
+        },
+        {
+          "id": "b_bee",
+          "name": "Bee",
+          "icon": "",
+          "iconImage": "",
+          "persona": "",
+          "color": 3,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": true,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 1767225608000
+          },
+          "dmChannelId": "c_dm_bee",
+          "dmSessionId": null,
+          "createdAt": 1767225608000,
+          "updatedAt": 1767225610000,
+          "dmCreatorUid": "u_owner",
+          "workspaceId": "org_b"
+        },
+        {
+          "id": "b_cat",
+          "name": "Cat",
+          "icon": "",
+          "iconImage": "",
+          "persona": "",
+          "color": 4,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": true,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 1767225611000
+          },
+          "dmChannelId": "c_dm_cat",
+          "dmSessionId": null,
+          "createdAt": 1767225611000,
+          "updatedAt": 1767225613000
+        },
+        {
+          "id": "b_dove",
+          "name": "Dove",
+          "icon": "",
+          "iconImage": "",
+          "persona": "",
+          "color": 5,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": true,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 1767225614000
+          },
+          "dmChannelId": "c_dm_dove",
+          "dmSessionId": null,
+          "createdAt": 1767225614000,
+          "updatedAt": 1767225616000,
+          "dmCreatorUid": "u_dan",
+          "workspaceId": "org_b"
+        },
+        {
+          "id": "b_plain",
+          "name": "Agent",
+          "icon": "✦",
+          "iconImage": "",
+          "persona": "",
+          "color": null,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": false,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 0
+          },
+          "dmChannelId": "",
+          "dmSessionId": null,
+          "createdAt": 1767225617000,
+          "updatedAt": 1767225617000,
+          "plain": true
+        }
+      ]
+    },
+    "bots.workspaces.json": {
+      "version": 1,
+      "bots": {
+        "b_owl": "org_a",
+        "b_fox": "org_a",
+        "b_bee": "org_b",
+        "b_dove": "org_b"
+      }
+    },
+    "channels/index.json": {
+      "version": 1,
+      "channels": [
+        {
+          "id": "c_dm_owl",
+          "kind": "dm",
+          "name": "Owl",
+          "purpose": "",
+          "cwd": null,
+          "members": [
+            "b_owl"
+          ],
+          "memo": "",
+          "botId": "b_owl",
+          "createdBy": "u_owner",
+          "workspaceId": "org_a",
+          "createdAt": 1767225603000,
+          "lastPostAt": 1767225603000
+        },
+        {
+          "id": "c_dm_fox",
+          "kind": "dm",
+          "name": "Fox",
+          "purpose": "",
+          "cwd": null,
+          "members": [
+            "b_fox"
+          ],
+          "memo": "",
+          "botId": "b_fox",
+          "createdBy": "u_alice",
+          "workspaceId": "org_a",
+          "createdAt": 1767225606000,
+          "lastPostAt": 1767225606000
+        },
+        {
+          "id": "c_dm_bee",
+          "kind": "dm",
+          "name": "Bee",
+          "purpose": "",
+          "cwd": null,
+          "members": [
+            "b_bee"
+          ],
+          "memo": "",
+          "botId": "b_bee",
+          "createdBy": "u_owner",
+          "workspaceId": "org_b",
+          "createdAt": 1767225609000,
+          "lastPostAt": 1767225609000
+        },
+        {
+          "id": "c_dm_cat",
+          "kind": "dm",
+          "name": "Cat",
+          "purpose": "",
+          "cwd": null,
+          "members": [
+            "b_cat"
+          ],
+          "memo": "",
+          "botId": "b_cat",
+          "createdAt": 1767225612000,
+          "lastPostAt": 1767225612000
+        },
+        {
+          "id": "c_dm_dove",
+          "kind": "dm",
+          "name": "Dove",
+          "purpose": "",
+          "cwd": null,
+          "members": [
+            "b_dove"
+          ],
+          "memo": "",
+          "botId": "b_dove",
+          "createdBy": "u_dan",
+          "workspaceId": "org_b",
+          "createdAt": 1767225615000,
+          "lastPostAt": 1767225615000
+        },
+        {
+          "id": "c_general",
+          "kind": "channel",
+          "name": "general",
+          "purpose": "everyone",
+          "cwd": null,
+          "members": [
+            "b_owl"
+          ],
+          "memo": "",
+          "workspaceId": "org_a",
+          "createdBy": "u_owner",
+          "createdAt": 1767225618000,
+          "lastPostAt": 1767225618000
+        },
+        {
+          "id": "c_alpha",
+          "kind": "channel",
+          "name": "alpha",
+          "purpose": "",
+          "cwd": null,
+          "members": [
+            "b_fox"
+          ],
+          "memo": "",
+          "workspaceId": "org_a",
+          "createdBy": "u_alice",
+          "people": [
+            {
+              "uid": "u_alice",
+              "addedBy": "u_alice",
+              "addedAt": 1767225619000
+            }
+          ],
+          "createdAt": 1767225619000,
+          "lastPostAt": 1767225619000
+        },
+        {
+          "id": "c_beta",
+          "kind": "channel",
+          "name": "beta",
+          "purpose": "",
+          "cwd": null,
+          "members": [],
+          "memo": "",
+          "workspaceId": "org_a",
+          "createdBy": "u_owner",
+          "createdAt": 1767225620000,
+          "lastPostAt": 1767225620000,
+          "people": [
+            {
+              "uid": "u_bob",
+              "addedBy": "u_owner",
+              "addedAt": 1767225621000
+            }
+          ]
+        },
+        {
+          "id": "c_shared",
+          "kind": "channel",
+          "name": "shared",
+          "purpose": "",
+          "cwd": null,
+          "members": [],
+          "memo": "",
+          "workspaceId": "org_a",
+          "createdBy": "u_alice",
+          "people": [
+            {
+              "uid": "u_alice",
+              "addedBy": "u_alice",
+              "addedAt": 1767225622000
+            },
+            {
+              "uid": "u_bob",
+              "addedBy": "u_alice",
+              "addedAt": 1767225623000
+            }
+          ],
+          "createdAt": 1767225622000,
+          "lastPostAt": 1767225622000
+        },
+        {
+          "id": "c_old",
+          "kind": "channel",
+          "name": "old",
+          "purpose": "",
+          "cwd": null,
+          "members": [],
+          "memo": "",
+          "workspaceId": "org_a",
+          "createdBy": "u_owner",
+          "createdAt": 1767225624000,
+          "lastPostAt": 1767225624000,
+          "archivedAt": 1767225625000
+        },
+        {
+          "id": "c_direct_alice_bob",
+          "kind": "direct",
+          "workspaceId": "org_a",
+          "name": "DM",
+          "purpose": "",
+          "cwd": null,
+          "members": [],
+          "memo": "",
+          "people": [
+            {
+              "uid": "u_alice",
+              "name": "Alice",
+              "addedAt": 1767225626000,
+              "addedBy": "u_alice"
+            },
+            {
+              "uid": "u_bob",
+              "name": "Bob",
+              "addedAt": 1767225626000,
+              "addedBy": "u_alice"
+            }
+          ],
+          "createdAt": 1767225626000,
+          "lastPostAt": 1767225626000
+        },
+        {
+          "id": "c_hub",
+          "kind": "channel",
+          "name": "hub",
+          "purpose": "",
+          "cwd": null,
+          "members": [],
+          "memo": "",
+          "workspaceId": "org_b",
+          "createdBy": "u_owner",
+          "createdAt": 1767225627000,
+          "lastPostAt": 1767225627000,
+          "people": [
+            {
+              "uid": "u_dan",
+              "addedBy": "u_owner",
+              "addedAt": 1767225628000
+            }
+          ]
+        },
+        {
+          "id": "c_notes",
+          "kind": "channel",
+          "name": "notes",
+          "purpose": "",
+          "cwd": null,
+          "members": [],
+          "memo": "",
+          "createdBy": "u_owner",
+          "createdAt": 1767225629000,
+          "lastPostAt": 1767225629000
+        },
+        {
+          "id": "c_home",
+          "kind": "channel",
+          "home": true,
+          "name": "home",
+          "purpose": "",
+          "cwd": null,
+          "members": [],
+          "memo": "",
+          "createdAt": 1767225630000,
+          "lastPostAt": 1767225630000
+        }
+      ],
+      "reads": {}
+    }
+  },
+  "readers": [
+    {
+      "id": "owner@org_a",
+      "uid": "u_owner",
+      "owner": true,
+      "workspaceId": "org_a",
+      "bots": [
+        {
+          "id": "b_owl",
+          "name": "Owl",
+          "icon": "",
+          "iconImage": "",
+          "persona": "",
+          "color": 1,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": true,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 1767225602000
+          },
+          "dmChannelId": "c_dm_owl",
+          "dmSessionId": null,
+          "createdAt": 1767225602000,
+          "updatedAt": 1767225604000,
+          "dmCreatorUid": "u_owner",
+          "workspaceId": "org_a",
+          "state": "idle",
+          "rowState": "idle",
+          "restingUntil": null
+        },
+        {
+          "id": "b_fox",
+          "name": "Fox",
+          "icon": "",
+          "iconImage": "",
+          "persona": "",
+          "color": 2,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": true,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 1767225605000
+          },
+          "dmChannelId": "c_dm_fox",
+          "dmSessionId": null,
+          "createdAt": 1767225605000,
+          "updatedAt": 1767225607000,
+          "dmCreatorUid": "u_alice",
+          "workspaceId": "org_a",
+          "state": "idle",
+          "rowState": "idle",
+          "restingUntil": null
+        },
+        {
+          "id": "b_plain",
+          "name": "Agent",
+          "icon": "✦",
+          "iconImage": "",
+          "persona": "",
+          "color": null,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": false,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 0
+          },
+          "dmChannelId": "",
+          "dmSessionId": null,
+          "createdAt": 1767225617000,
+          "updatedAt": 1767225617000,
+          "plain": true,
+          "state": "idle",
+          "rowState": "idle",
+          "restingUntil": null
+        }
+      ],
+      "channels": [
+        {
+          "id": "c_dm_owl",
+          "kind": "dm",
+          "name": "Owl",
+          "purpose": "",
+          "cwd": null,
+          "members": [
+            "b_owl"
+          ],
+          "memo": "",
+          "botId": "b_owl",
+          "createdBy": "u_owner",
+          "createdAt": 1767225603000,
+          "lastPostAt": 1767225603000,
+          "workspaceId": "org_a",
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0
+        },
+        {
+          "id": "c_dm_fox",
+          "kind": "dm",
+          "name": "Fox",
+          "purpose": "",
+          "cwd": null,
+          "members": [
+            "b_fox"
+          ],
+          "memo": "",
+          "botId": "b_fox",
+          "createdBy": "u_alice",
+          "createdAt": 1767225606000,
+          "lastPostAt": 1767225606000,
+          "workspaceId": "org_a",
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0
+        },
+        {
+          "id": "c_general",
+          "kind": "channel",
+          "name": "general",
+          "purpose": "everyone",
+          "cwd": null,
+          "members": [
+            "b_owl"
+          ],
+          "memo": "",
+          "createdBy": "u_owner",
+          "createdAt": 1767225618000,
+          "lastPostAt": 1767225618000,
+          "threadStatuses": [],
+          "workspaceId": "org_a",
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0
+        },
+        {
+          "id": "c_alpha",
+          "kind": "channel",
+          "name": "alpha",
+          "purpose": "",
+          "cwd": null,
+          "members": [
+            "b_fox"
+          ],
+          "memo": "",
+          "createdBy": "u_alice",
+          "people": [
+            {
+              "uid": "u_alice",
+              "addedBy": "u_alice",
+              "addedAt": 1767225619000
+            }
+          ],
+          "createdAt": 1767225619000,
+          "lastPostAt": 1767225619000,
+          "threadStatuses": [],
+          "workspaceId": "org_a",
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0
+        },
+        {
+          "id": "c_beta",
+          "kind": "channel",
+          "name": "beta",
+          "purpose": "",
+          "cwd": null,
+          "members": [],
+          "memo": "",
+          "createdBy": "u_owner",
+          "createdAt": 1767225620000,
+          "lastPostAt": 1767225620000,
+          "people": [
+            {
+              "uid": "u_bob",
+              "addedBy": "u_owner",
+              "addedAt": 1767225621000
+            }
+          ],
+          "threadStatuses": [],
+          "workspaceId": "org_a",
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0
+        },
+        {
+          "id": "c_shared",
+          "kind": "channel",
+          "name": "shared",
+          "purpose": "",
+          "cwd": null,
+          "members": [],
+          "memo": "",
+          "createdBy": "u_alice",
+          "people": [
+            {
+              "uid": "u_alice",
+              "addedBy": "u_alice",
+              "addedAt": 1767225622000
+            },
+            {
+              "uid": "u_bob",
+              "addedBy": "u_alice",
+              "addedAt": 1767225623000
+            }
+          ],
+          "createdAt": 1767225622000,
+          "lastPostAt": 1767225622000,
+          "threadStatuses": [],
+          "workspaceId": "org_a",
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0
+        },
+        {
+          "id": "c_old",
+          "kind": "channel",
+          "name": "old",
+          "purpose": "",
+          "cwd": null,
+          "members": [],
+          "memo": "",
+          "createdBy": "u_owner",
+          "createdAt": 1767225624000,
+          "lastPostAt": 1767225624000,
+          "archivedAt": 1767225625000,
+          "threadStatuses": [],
+          "workspaceId": "org_a",
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0
+        }
+      ],
+      "people": {
+        "c_dm_owl": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_dm_fox": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_dm_bee": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_dm_cat": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_dm_dove": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_general": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225618000
+            }
+          ],
+          "candidates": [
+            {
+              "uid": "u_alice",
+              "name": "Alice"
+            },
+            {
+              "uid": "u_bob",
+              "name": "Bob"
+            },
+            {
+              "uid": "u_carl",
+              "name": "Carl"
+            }
+          ],
+          "canRemove": true,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_owner"
+        },
+        "c_alpha": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225619000
+            },
+            {
+              "uid": "u_alice",
+              "name": "Alice",
+              "addedBy": "u_alice",
+              "addedAt": 1767225619000
+            }
+          ],
+          "candidates": [
+            {
+              "uid": "u_bob",
+              "name": "Bob"
+            },
+            {
+              "uid": "u_carl",
+              "name": "Carl"
+            }
+          ],
+          "canRemove": true,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_owner"
+        },
+        "c_beta": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225620000
+            },
+            {
+              "uid": "u_bob",
+              "name": "Bob",
+              "addedBy": "u_owner",
+              "addedAt": 1767225621000
+            }
+          ],
+          "candidates": [
+            {
+              "uid": "u_alice",
+              "name": "Alice"
+            },
+            {
+              "uid": "u_carl",
+              "name": "Carl"
+            }
+          ],
+          "canRemove": true,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_owner"
+        },
+        "c_shared": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225622000
+            },
+            {
+              "uid": "u_alice",
+              "name": "Alice",
+              "addedBy": "u_alice",
+              "addedAt": 1767225622000
+            },
+            {
+              "uid": "u_bob",
+              "name": "Bob",
+              "addedBy": "u_alice",
+              "addedAt": 1767225623000
+            }
+          ],
+          "candidates": [
+            {
+              "uid": "u_carl",
+              "name": "Carl"
+            }
+          ],
+          "canRemove": true,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_owner"
+        },
+        "c_old": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225624000
+            }
+          ],
+          "candidates": [
+            {
+              "uid": "u_alice",
+              "name": "Alice"
+            },
+            {
+              "uid": "u_bob",
+              "name": "Bob"
+            },
+            {
+              "uid": "u_carl",
+              "name": "Carl"
+            }
+          ],
+          "canRemove": true,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_owner"
+        },
+        "c_direct_alice_bob": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_hub": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225627000
+            },
+            {
+              "uid": "u_dan",
+              "name": "Dan",
+              "addedBy": "u_owner",
+              "addedAt": 1767225628000
+            }
+          ],
+          "candidates": [],
+          "canRemove": true,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_owner"
+        },
+        "c_notes": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_home": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        }
+      }
+    },
+    {
+      "id": "owner@personal",
+      "uid": "u_owner",
+      "owner": true,
+      "workspaceId": null,
+      "bots": [
+        {
+          "id": "b_cat",
+          "name": "Cat",
+          "icon": "",
+          "iconImage": "",
+          "persona": "",
+          "color": 4,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": true,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 1767225611000
+          },
+          "dmChannelId": "c_dm_cat",
+          "dmSessionId": null,
+          "createdAt": 1767225611000,
+          "updatedAt": 1767225613000,
+          "state": "idle",
+          "rowState": "idle",
+          "restingUntil": null
+        },
+        {
+          "id": "b_plain",
+          "name": "Agent",
+          "icon": "✦",
+          "iconImage": "",
+          "persona": "",
+          "color": null,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": false,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 0
+          },
+          "dmChannelId": "",
+          "dmSessionId": null,
+          "createdAt": 1767225617000,
+          "updatedAt": 1767225617000,
+          "plain": true,
+          "state": "idle",
+          "rowState": "idle",
+          "restingUntil": null
+        }
+      ],
+      "channels": [
+        {
+          "id": "c_dm_cat",
+          "kind": "dm",
+          "name": "Cat",
+          "purpose": "",
+          "cwd": null,
+          "members": [
+            "b_cat"
+          ],
+          "memo": "",
+          "botId": "b_cat",
+          "createdAt": 1767225612000,
+          "lastPostAt": 1767225612000,
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0
+        },
+        {
+          "id": "c_notes",
+          "kind": "channel",
+          "name": "notes",
+          "purpose": "",
+          "cwd": null,
+          "members": [],
+          "memo": "",
+          "createdBy": "u_owner",
+          "createdAt": 1767225629000,
+          "lastPostAt": 1767225629000,
+          "threadStatuses": [],
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0
+        },
+        {
+          "id": "c_home",
+          "kind": "channel",
+          "home": true,
+          "name": "home",
+          "purpose": "",
+          "cwd": null,
+          "members": [],
+          "memo": "",
+          "createdAt": 1767225630000,
+          "lastPostAt": 1767225630000,
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0
+        }
+      ],
+      "people": {
+        "c_dm_owl": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_dm_fox": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_dm_bee": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_dm_cat": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_dm_dove": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_general": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225618000
+            }
+          ],
+          "candidates": [
+            {
+              "uid": "u_alice",
+              "name": "Alice"
+            },
+            {
+              "uid": "u_bob",
+              "name": "Bob"
+            },
+            {
+              "uid": "u_carl",
+              "name": "Carl"
+            }
+          ],
+          "canRemove": true,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_owner"
+        },
+        "c_alpha": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225619000
+            },
+            {
+              "uid": "u_alice",
+              "name": "Alice",
+              "addedBy": "u_alice",
+              "addedAt": 1767225619000
+            }
+          ],
+          "candidates": [
+            {
+              "uid": "u_bob",
+              "name": "Bob"
+            },
+            {
+              "uid": "u_carl",
+              "name": "Carl"
+            }
+          ],
+          "canRemove": true,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_owner"
+        },
+        "c_beta": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225620000
+            },
+            {
+              "uid": "u_bob",
+              "name": "Bob",
+              "addedBy": "u_owner",
+              "addedAt": 1767225621000
+            }
+          ],
+          "candidates": [
+            {
+              "uid": "u_alice",
+              "name": "Alice"
+            },
+            {
+              "uid": "u_carl",
+              "name": "Carl"
+            }
+          ],
+          "canRemove": true,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_owner"
+        },
+        "c_shared": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225622000
+            },
+            {
+              "uid": "u_alice",
+              "name": "Alice",
+              "addedBy": "u_alice",
+              "addedAt": 1767225622000
+            },
+            {
+              "uid": "u_bob",
+              "name": "Bob",
+              "addedBy": "u_alice",
+              "addedAt": 1767225623000
+            }
+          ],
+          "candidates": [
+            {
+              "uid": "u_carl",
+              "name": "Carl"
+            }
+          ],
+          "canRemove": true,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_owner"
+        },
+        "c_old": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225624000
+            }
+          ],
+          "candidates": [
+            {
+              "uid": "u_alice",
+              "name": "Alice"
+            },
+            {
+              "uid": "u_bob",
+              "name": "Bob"
+            },
+            {
+              "uid": "u_carl",
+              "name": "Carl"
+            }
+          ],
+          "canRemove": true,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_owner"
+        },
+        "c_direct_alice_bob": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_hub": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225627000
+            },
+            {
+              "uid": "u_dan",
+              "name": "Dan",
+              "addedBy": "u_owner",
+              "addedAt": 1767225628000
+            }
+          ],
+          "candidates": [],
+          "canRemove": true,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_owner"
+        },
+        "c_notes": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_home": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        }
+      }
+    },
+    {
+      "id": "owner@org_b",
+      "uid": "u_owner",
+      "owner": true,
+      "workspaceId": "org_b",
+      "bots": [
+        {
+          "id": "b_bee",
+          "name": "Bee",
+          "icon": "",
+          "iconImage": "",
+          "persona": "",
+          "color": 3,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": true,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 1767225608000
+          },
+          "dmChannelId": "c_dm_bee",
+          "dmSessionId": null,
+          "createdAt": 1767225608000,
+          "updatedAt": 1767225610000,
+          "dmCreatorUid": "u_owner",
+          "workspaceId": "org_b",
+          "state": "idle",
+          "rowState": "idle",
+          "restingUntil": null
+        },
+        {
+          "id": "b_dove",
+          "name": "Dove",
+          "icon": "",
+          "iconImage": "",
+          "persona": "",
+          "color": 5,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": true,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 1767225614000
+          },
+          "dmChannelId": "c_dm_dove",
+          "dmSessionId": null,
+          "createdAt": 1767225614000,
+          "updatedAt": 1767225616000,
+          "dmCreatorUid": "u_dan",
+          "workspaceId": "org_b",
+          "state": "idle",
+          "rowState": "idle",
+          "restingUntil": null
+        },
+        {
+          "id": "b_plain",
+          "name": "Agent",
+          "icon": "✦",
+          "iconImage": "",
+          "persona": "",
+          "color": null,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": false,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 0
+          },
+          "dmChannelId": "",
+          "dmSessionId": null,
+          "createdAt": 1767225617000,
+          "updatedAt": 1767225617000,
+          "plain": true,
+          "state": "idle",
+          "rowState": "idle",
+          "restingUntil": null
+        }
+      ],
+      "channels": [
+        {
+          "id": "c_dm_bee",
+          "kind": "dm",
+          "name": "Bee",
+          "purpose": "",
+          "cwd": null,
+          "members": [
+            "b_bee"
+          ],
+          "memo": "",
+          "botId": "b_bee",
+          "createdBy": "u_owner",
+          "createdAt": 1767225609000,
+          "lastPostAt": 1767225609000,
+          "workspaceId": "org_b",
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0
+        },
+        {
+          "id": "c_dm_dove",
+          "kind": "dm",
+          "name": "Dove",
+          "purpose": "",
+          "cwd": null,
+          "members": [
+            "b_dove"
+          ],
+          "memo": "",
+          "botId": "b_dove",
+          "createdBy": "u_dan",
+          "createdAt": 1767225615000,
+          "lastPostAt": 1767225615000,
+          "workspaceId": "org_b",
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0
+        },
+        {
+          "id": "c_hub",
+          "kind": "channel",
+          "name": "hub",
+          "purpose": "",
+          "cwd": null,
+          "members": [],
+          "memo": "",
+          "createdBy": "u_owner",
+          "createdAt": 1767225627000,
+          "lastPostAt": 1767225627000,
+          "people": [
+            {
+              "uid": "u_dan",
+              "addedBy": "u_owner",
+              "addedAt": 1767225628000
+            }
+          ],
+          "threadStatuses": [],
+          "workspaceId": "org_b",
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0
+        }
+      ],
+      "people": {
+        "c_dm_owl": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_dm_fox": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_dm_bee": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_dm_cat": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_dm_dove": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_general": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225618000
+            }
+          ],
+          "candidates": [
+            {
+              "uid": "u_alice",
+              "name": "Alice"
+            },
+            {
+              "uid": "u_bob",
+              "name": "Bob"
+            },
+            {
+              "uid": "u_carl",
+              "name": "Carl"
+            }
+          ],
+          "canRemove": true,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_owner"
+        },
+        "c_alpha": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225619000
+            },
+            {
+              "uid": "u_alice",
+              "name": "Alice",
+              "addedBy": "u_alice",
+              "addedAt": 1767225619000
+            }
+          ],
+          "candidates": [
+            {
+              "uid": "u_bob",
+              "name": "Bob"
+            },
+            {
+              "uid": "u_carl",
+              "name": "Carl"
+            }
+          ],
+          "canRemove": true,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_owner"
+        },
+        "c_beta": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225620000
+            },
+            {
+              "uid": "u_bob",
+              "name": "Bob",
+              "addedBy": "u_owner",
+              "addedAt": 1767225621000
+            }
+          ],
+          "candidates": [
+            {
+              "uid": "u_alice",
+              "name": "Alice"
+            },
+            {
+              "uid": "u_carl",
+              "name": "Carl"
+            }
+          ],
+          "canRemove": true,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_owner"
+        },
+        "c_shared": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225622000
+            },
+            {
+              "uid": "u_alice",
+              "name": "Alice",
+              "addedBy": "u_alice",
+              "addedAt": 1767225622000
+            },
+            {
+              "uid": "u_bob",
+              "name": "Bob",
+              "addedBy": "u_alice",
+              "addedAt": 1767225623000
+            }
+          ],
+          "candidates": [
+            {
+              "uid": "u_carl",
+              "name": "Carl"
+            }
+          ],
+          "canRemove": true,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_owner"
+        },
+        "c_old": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225624000
+            }
+          ],
+          "candidates": [
+            {
+              "uid": "u_alice",
+              "name": "Alice"
+            },
+            {
+              "uid": "u_bob",
+              "name": "Bob"
+            },
+            {
+              "uid": "u_carl",
+              "name": "Carl"
+            }
+          ],
+          "canRemove": true,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_owner"
+        },
+        "c_direct_alice_bob": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_hub": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225627000
+            },
+            {
+              "uid": "u_dan",
+              "name": "Dan",
+              "addedBy": "u_owner",
+              "addedAt": 1767225628000
+            }
+          ],
+          "candidates": [],
+          "canRemove": true,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_owner"
+        },
+        "c_notes": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_home": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        }
+      }
+    },
+    {
+      "id": "alice@org_a",
+      "uid": "u_alice",
+      "owner": false,
+      "workspaceId": "org_a",
+      "bots": [
+        {
+          "id": "b_owl",
+          "name": "Owl",
+          "icon": "",
+          "iconImage": "",
+          "persona": "",
+          "color": 1,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": true,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 1767225602000
+          },
+          "dmChannelId": "c_dm_owl",
+          "dmSessionId": null,
+          "createdAt": 1767225602000,
+          "updatedAt": 1767225604000,
+          "dmCreatorUid": "u_owner",
+          "workspaceId": "org_a",
+          "state": "idle",
+          "rowState": "idle",
+          "restingUntil": null
+        },
+        {
+          "id": "b_fox",
+          "name": "Fox",
+          "icon": "",
+          "iconImage": "",
+          "persona": "",
+          "color": 2,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": true,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 1767225605000
+          },
+          "dmChannelId": "c_dm_fox",
+          "dmSessionId": null,
+          "createdAt": 1767225605000,
+          "updatedAt": 1767225607000,
+          "dmCreatorUid": "u_alice",
+          "workspaceId": "org_a",
+          "state": "idle",
+          "rowState": "idle",
+          "restingUntil": null
+        },
+        {
+          "id": "b_plain",
+          "name": "Agent",
+          "icon": "✦",
+          "iconImage": "",
+          "persona": "",
+          "color": null,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": false,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 0
+          },
+          "dmChannelId": "",
+          "dmSessionId": null,
+          "createdAt": 1767225617000,
+          "updatedAt": 1767225617000,
+          "plain": true,
+          "state": "idle",
+          "rowState": "idle",
+          "restingUntil": null
+        }
+      ],
+      "channels": [
+        {
+          "id": "c_dm_fox",
+          "kind": "dm",
+          "name": "Fox",
+          "purpose": "",
+          "cwd": null,
+          "members": [
+            "b_fox"
+          ],
+          "memo": "",
+          "botId": "b_fox",
+          "createdBy": "u_alice",
+          "createdAt": 1767225606000,
+          "lastPostAt": 1767225606000,
+          "workspaceId": "org_a",
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0
+        },
+        {
+          "id": "c_alpha",
+          "kind": "channel",
+          "name": "alpha",
+          "purpose": "",
+          "cwd": null,
+          "members": [
+            "b_fox"
+          ],
+          "memo": "",
+          "createdBy": "u_alice",
+          "people": [
+            {
+              "uid": "u_alice",
+              "addedBy": "u_alice",
+              "addedAt": 1767225619000
+            }
+          ],
+          "createdAt": 1767225619000,
+          "lastPostAt": 1767225619000,
+          "threadStatuses": [],
+          "workspaceId": "org_a",
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0
+        },
+        {
+          "id": "c_shared",
+          "kind": "channel",
+          "name": "shared",
+          "purpose": "",
+          "cwd": null,
+          "members": [],
+          "memo": "",
+          "createdBy": "u_alice",
+          "people": [
+            {
+              "uid": "u_alice",
+              "addedBy": "u_alice",
+              "addedAt": 1767225622000
+            },
+            {
+              "uid": "u_bob",
+              "addedBy": "u_alice",
+              "addedAt": 1767225623000
+            }
+          ],
+          "createdAt": 1767225622000,
+          "lastPostAt": 1767225622000,
+          "threadStatuses": [],
+          "workspaceId": "org_a",
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0
+        },
+        {
+          "id": "c_direct_alice_bob",
+          "kind": "direct",
+          "name": "Bob",
+          "purpose": "",
+          "cwd": null,
+          "members": [],
+          "memo": "",
+          "people": [
+            {
+              "uid": "u_alice",
+              "name": "Alice",
+              "addedAt": 1767225626000,
+              "addedBy": "u_alice"
+            },
+            {
+              "uid": "u_bob",
+              "name": "Bob",
+              "addedAt": 1767225626000,
+              "addedBy": "u_alice"
+            }
+          ],
+          "createdAt": 1767225626000,
+          "lastPostAt": 1767225626000,
+          "workspaceId": "org_a",
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0,
+          "peerUid": "u_bob",
+          "viewerUid": "u_alice"
+        }
+      ],
+      "people": {
+        "c_dm_owl": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_dm_fox": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_dm_bee": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_dm_cat": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_dm_dove": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_general": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_alpha": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225619000
+            },
+            {
+              "uid": "u_alice",
+              "name": "Alice",
+              "addedBy": "u_alice",
+              "addedAt": 1767225619000
+            }
+          ],
+          "candidates": [
+            {
+              "uid": "u_bob",
+              "name": "Bob"
+            },
+            {
+              "uid": "u_carl",
+              "name": "Carl"
+            }
+          ],
+          "canRemove": true,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_alice"
+        },
+        "c_beta": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_shared": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225622000
+            },
+            {
+              "uid": "u_alice",
+              "name": "Alice",
+              "addedBy": "u_alice",
+              "addedAt": 1767225622000
+            },
+            {
+              "uid": "u_bob",
+              "name": "Bob",
+              "addedBy": "u_alice",
+              "addedAt": 1767225623000
+            }
+          ],
+          "candidates": [
+            {
+              "uid": "u_carl",
+              "name": "Carl"
+            }
+          ],
+          "canRemove": true,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_alice"
+        },
+        "c_old": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_direct_alice_bob": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_hub": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_notes": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_home": {
+          "error": "CHANNEL_NOT_FOUND"
+        }
+      }
+    },
+    {
+      "id": "bob@org_a",
+      "uid": "u_bob",
+      "owner": false,
+      "workspaceId": "org_a",
+      "bots": [
+        {
+          "id": "b_owl",
+          "name": "Owl",
+          "icon": "",
+          "iconImage": "",
+          "persona": "",
+          "color": 1,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": true,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 1767225602000
+          },
+          "dmChannelId": "c_dm_owl",
+          "dmSessionId": null,
+          "createdAt": 1767225602000,
+          "updatedAt": 1767225604000,
+          "dmCreatorUid": "u_owner",
+          "workspaceId": "org_a",
+          "state": "idle",
+          "rowState": "idle",
+          "restingUntil": null
+        },
+        {
+          "id": "b_fox",
+          "name": "Fox",
+          "icon": "",
+          "iconImage": "",
+          "persona": "",
+          "color": 2,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": true,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 1767225605000
+          },
+          "dmChannelId": "c_dm_fox",
+          "dmSessionId": null,
+          "createdAt": 1767225605000,
+          "updatedAt": 1767225607000,
+          "dmCreatorUid": "u_alice",
+          "workspaceId": "org_a",
+          "state": "idle",
+          "rowState": "idle",
+          "restingUntil": null
+        },
+        {
+          "id": "b_plain",
+          "name": "Agent",
+          "icon": "✦",
+          "iconImage": "",
+          "persona": "",
+          "color": null,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": false,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 0
+          },
+          "dmChannelId": "",
+          "dmSessionId": null,
+          "createdAt": 1767225617000,
+          "updatedAt": 1767225617000,
+          "plain": true,
+          "state": "idle",
+          "rowState": "idle",
+          "restingUntil": null
+        }
+      ],
+      "channels": [
+        {
+          "id": "c_beta",
+          "kind": "channel",
+          "name": "beta",
+          "purpose": "",
+          "cwd": null,
+          "members": [],
+          "memo": "",
+          "createdBy": "u_owner",
+          "createdAt": 1767225620000,
+          "lastPostAt": 1767225620000,
+          "people": [
+            {
+              "uid": "u_bob",
+              "addedBy": "u_owner",
+              "addedAt": 1767225621000
+            }
+          ],
+          "threadStatuses": [],
+          "workspaceId": "org_a",
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0
+        },
+        {
+          "id": "c_shared",
+          "kind": "channel",
+          "name": "shared",
+          "purpose": "",
+          "cwd": null,
+          "members": [],
+          "memo": "",
+          "createdBy": "u_alice",
+          "people": [
+            {
+              "uid": "u_alice",
+              "addedBy": "u_alice",
+              "addedAt": 1767225622000
+            },
+            {
+              "uid": "u_bob",
+              "addedBy": "u_alice",
+              "addedAt": 1767225623000
+            }
+          ],
+          "createdAt": 1767225622000,
+          "lastPostAt": 1767225622000,
+          "threadStatuses": [],
+          "workspaceId": "org_a",
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0
+        },
+        {
+          "id": "c_direct_alice_bob",
+          "kind": "direct",
+          "name": "Alice",
+          "purpose": "",
+          "cwd": null,
+          "members": [],
+          "memo": "",
+          "people": [
+            {
+              "uid": "u_alice",
+              "name": "Alice",
+              "addedAt": 1767225626000,
+              "addedBy": "u_alice"
+            },
+            {
+              "uid": "u_bob",
+              "name": "Bob",
+              "addedAt": 1767225626000,
+              "addedBy": "u_alice"
+            }
+          ],
+          "createdAt": 1767225626000,
+          "lastPostAt": 1767225626000,
+          "workspaceId": "org_a",
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0,
+          "peerUid": "u_alice",
+          "viewerUid": "u_bob"
+        }
+      ],
+      "people": {
+        "c_dm_owl": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_dm_fox": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_dm_bee": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_dm_cat": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_dm_dove": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_general": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_alpha": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_beta": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225620000
+            },
+            {
+              "uid": "u_bob",
+              "name": "Bob",
+              "addedBy": "u_owner",
+              "addedAt": 1767225621000
+            }
+          ],
+          "candidates": [
+            {
+              "uid": "u_alice",
+              "name": "Alice"
+            },
+            {
+              "uid": "u_carl",
+              "name": "Carl"
+            }
+          ],
+          "canRemove": false,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_bob"
+        },
+        "c_shared": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225622000
+            },
+            {
+              "uid": "u_alice",
+              "name": "Alice",
+              "addedBy": "u_alice",
+              "addedAt": 1767225622000
+            },
+            {
+              "uid": "u_bob",
+              "name": "Bob",
+              "addedBy": "u_alice",
+              "addedAt": 1767225623000
+            }
+          ],
+          "candidates": [
+            {
+              "uid": "u_carl",
+              "name": "Carl"
+            }
+          ],
+          "canRemove": false,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_bob"
+        },
+        "c_old": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_direct_alice_bob": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_hub": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_notes": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_home": {
+          "error": "CHANNEL_NOT_FOUND"
+        }
+      }
+    },
+    {
+      "id": "carl@org_a",
+      "uid": "u_carl",
+      "owner": false,
+      "workspaceId": "org_a",
+      "bots": [
+        {
+          "id": "b_owl",
+          "name": "Owl",
+          "icon": "",
+          "iconImage": "",
+          "persona": "",
+          "color": 1,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": true,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 1767225602000
+          },
+          "dmChannelId": "c_dm_owl",
+          "dmSessionId": null,
+          "createdAt": 1767225602000,
+          "updatedAt": 1767225604000,
+          "dmCreatorUid": "u_owner",
+          "workspaceId": "org_a",
+          "state": "idle",
+          "rowState": "idle",
+          "restingUntil": null
+        },
+        {
+          "id": "b_fox",
+          "name": "Fox",
+          "icon": "",
+          "iconImage": "",
+          "persona": "",
+          "color": 2,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": true,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 1767225605000
+          },
+          "dmChannelId": "c_dm_fox",
+          "dmSessionId": null,
+          "createdAt": 1767225605000,
+          "updatedAt": 1767225607000,
+          "dmCreatorUid": "u_alice",
+          "workspaceId": "org_a",
+          "state": "idle",
+          "rowState": "idle",
+          "restingUntil": null
+        },
+        {
+          "id": "b_plain",
+          "name": "Agent",
+          "icon": "✦",
+          "iconImage": "",
+          "persona": "",
+          "color": null,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": false,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 0
+          },
+          "dmChannelId": "",
+          "dmSessionId": null,
+          "createdAt": 1767225617000,
+          "updatedAt": 1767225617000,
+          "plain": true,
+          "state": "idle",
+          "rowState": "idle",
+          "restingUntil": null
+        }
+      ],
+      "channels": [],
+      "people": {
+        "c_dm_owl": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_dm_fox": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_dm_bee": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_dm_cat": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_dm_dove": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_general": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_alpha": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_beta": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_shared": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_old": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_direct_alice_bob": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_hub": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_notes": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_home": {
+          "error": "CHANNEL_NOT_FOUND"
+        }
+      }
+    },
+    {
+      "id": "dan@org_b",
+      "uid": "u_dan",
+      "owner": false,
+      "workspaceId": "org_b",
+      "bots": [
+        {
+          "id": "b_bee",
+          "name": "Bee",
+          "icon": "",
+          "iconImage": "",
+          "persona": "",
+          "color": 3,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": true,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 1767225608000
+          },
+          "dmChannelId": "c_dm_bee",
+          "dmSessionId": null,
+          "createdAt": 1767225608000,
+          "updatedAt": 1767225610000,
+          "dmCreatorUid": "u_owner",
+          "workspaceId": "org_b",
+          "state": "idle",
+          "rowState": "idle",
+          "restingUntil": null
+        },
+        {
+          "id": "b_dove",
+          "name": "Dove",
+          "icon": "",
+          "iconImage": "",
+          "persona": "",
+          "color": 5,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": true,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 1767225614000
+          },
+          "dmChannelId": "c_dm_dove",
+          "dmSessionId": null,
+          "createdAt": 1767225614000,
+          "updatedAt": 1767225616000,
+          "dmCreatorUid": "u_dan",
+          "workspaceId": "org_b",
+          "state": "idle",
+          "rowState": "idle",
+          "restingUntil": null
+        },
+        {
+          "id": "b_plain",
+          "name": "Agent",
+          "icon": "✦",
+          "iconImage": "",
+          "persona": "",
+          "color": null,
+          "backend": "fake",
+          "model": "",
+          "effort": "",
+          "mode": "default",
+          "account": "",
+          "endpoint": "",
+          "folders": [],
+          "sendToOthers": true,
+          "pulse": {
+            "on": true,
+            "everyMin": 10,
+            "backend": "",
+            "model": "",
+            "channelId": ""
+          },
+          "memory": {
+            "autoLearn": false,
+            "paused": false,
+            "at": "02:00",
+            "backend": "",
+            "since": 0
+          },
+          "dmChannelId": "",
+          "dmSessionId": null,
+          "createdAt": 1767225617000,
+          "updatedAt": 1767225617000,
+          "plain": true,
+          "state": "idle",
+          "rowState": "idle",
+          "restingUntil": null
+        }
+      ],
+      "channels": [
+        {
+          "id": "c_dm_dove",
+          "kind": "dm",
+          "name": "Dove",
+          "purpose": "",
+          "cwd": null,
+          "members": [
+            "b_dove"
+          ],
+          "memo": "",
+          "botId": "b_dove",
+          "createdBy": "u_dan",
+          "createdAt": 1767225615000,
+          "lastPostAt": 1767225615000,
+          "workspaceId": "org_b",
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0
+        },
+        {
+          "id": "c_hub",
+          "kind": "channel",
+          "name": "hub",
+          "purpose": "",
+          "cwd": null,
+          "members": [],
+          "memo": "",
+          "createdBy": "u_owner",
+          "createdAt": 1767225627000,
+          "lastPostAt": 1767225627000,
+          "people": [
+            {
+              "uid": "u_dan",
+              "addedBy": "u_owner",
+              "addedAt": 1767225628000
+            }
+          ],
+          "threadStatuses": [],
+          "workspaceId": "org_b",
+          "unread": 0,
+          "directUnread": 0,
+          "mentions": 0,
+          "threadsWorking": 0
+        }
+      ],
+      "people": {
+        "c_dm_owl": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_dm_fox": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_dm_bee": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_dm_cat": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_dm_dove": {
+          "enabled": false,
+          "people": [],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": null,
+          "viewerUid": null
+        },
+        "c_general": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_alpha": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_beta": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_shared": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_old": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_direct_alice_bob": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_hub": {
+          "enabled": true,
+          "people": [
+            {
+              "uid": "u_owner",
+              "name": "Owner",
+              "addedBy": null,
+              "addedAt": 1767225627000
+            },
+            {
+              "uid": "u_dan",
+              "name": "Dan",
+              "addedBy": "u_owner",
+              "addedAt": 1767225628000
+            }
+          ],
+          "candidates": [],
+          "canRemove": false,
+          "ownerUid": "u_owner",
+          "viewerUid": "u_dan"
+        },
+        "c_notes": {
+          "error": "CHANNEL_NOT_FOUND"
+        },
+        "c_home": {
+          "error": "CHANNEL_NOT_FOUND"
+        }
+      }
+    }
+  ]
+}
