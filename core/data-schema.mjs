@@ -218,9 +218,10 @@ export function checkDataSchemaReadOnly(directory, { readFile = null } = {}) {
  * データ置き場の DB を、置き場に一切書かずに読み取り専用で開く（pleiad.db と -wal を scratchDir へ写してから開く）。
  * ロック（pleiad.lock.db）・形式の移行・表の追加は一切行わない。DB が無ければ db: null で返す。
  */
-export function openDataReadOnly(directory, { scratchDir, readFile = null, copyFile = null } = {}) {
+export function openDataReadOnly(directory, { scratchDir, readFile = null, copyFile } = {}) {
   assertNotGuarded(directory, 'read');
   if (!scratchDir) throw new Error('openDataReadOnly: scratchDir is required');
+  if (typeof copyFile !== 'function') throw new Error('openDataReadOnly: copyFile is required');
   const check = checkDataSchemaReadOnly(directory, { readFile });
   if (!check.ok) return check;
   const sourceDb = dbPath(directory);
@@ -234,20 +235,14 @@ export function openDataReadOnly(directory, { scratchDir, readFile = null, copyF
   const cleanup = () => { try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* 掃除だけ */ } };
   const targetDb = dbPath(tempDir);
   const targetWal = `${targetDb}-wal`;
-  const copy = (from, to) => {
-    if (copyFile) return copyFile(from, to);
-    if (!fs.existsSync(from)) return false;
-    fs.copyFileSync(from, to);
-    return true;
-  };
   let db = null;
   try {
-    const copied = copy(sourceDb, targetDb);
+    const copied = copyFile(sourceDb, targetDb);
     if (!copied) {
       cleanup();
       return { ok: true, schema: check.schema, db: null, release() {} };
     }
-    copy(sourceWal, targetWal);
+    copyFile(sourceWal, targetWal);
     const reason = checkDb(targetDb);
     if (reason) {
       cleanup();

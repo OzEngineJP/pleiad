@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { buildSamples } from './stopped-read-samples.mjs';
 import { createStoppedReader } from '../../core/stopped-read/reader.mjs';
+import { parseCliArgs } from '../../core/stopped-read/cli.mjs';
 import { readAgentHistory, historyMessages } from '../../core/backends/pleiad-agent.mjs';
 import { acquire, conversationTable, sessionTable } from '../../core/db.mjs';
 import { conversationScope } from '../../core/conversations.mjs';
@@ -31,6 +32,11 @@ const json = (file, value) => fs.writeFile(file, JSON.stringify(value));
 const ids = rows => rows.map(r => r.id).sort();
 
 export default async function (t) {
+  assert.throws(() => parseCliArgs([], {}), /dataDir is required/);
+  assert.equal(parseCliArgs([], { PLEIAD_DATA: 'host' }).dataDir, 'host');
+  assert.equal(parseCliArgs([], { PLEIAD_DATA: 'host', STOPPED_READ_DATA_DIR: 'reader' }).dataDir, 'reader');
+  assert.equal(parseCliArgs(['--data-dir', 'explicit'], { STOPPED_READ_DATA_DIR: 'reader' }).dataDir, 'explicit');
+  t.ok('データ置き場は引数・読み取り専用の環境変数・ホストの環境変数の順で、未指定なら起動しない', true);
   await buildSamples(async ({ tmp, dataDir, answers, channelIds, aliases, owner, rosters, channels, ctxOf, belongings }) => {
     const agentDir = path.join(tmp, 'agent');
     const scratchDir = path.join(tmp, 'scratch');

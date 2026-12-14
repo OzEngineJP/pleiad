@@ -6,17 +6,18 @@
 //   node /app/core/stopped-read/cli.mjs --data-dir /data --agent-dir /agent --scratch-dir /tmp
 //
 // 環境変数（引数を省いたとき）:
-//   STOPPED_READ_DATA_DIR / AGENT_HOST_DATA   データ置き場（必須。既定で ~/.agent-host を開かない）
+//   STOPPED_READ_DATA_DIR / ホストのデータ置き場の環境変数（必須。既定の置き場は開かない）
 //   STOPPED_READ_AGENT_DIR                    pleiad-agent の HOME（既定: /agent）
 //   STOPPED_READ_SCRATCH_DIR / TMPDIR         SQLite コピー先の一時領域（既定: os.tmpdir()）
 //   PLEIAD_AGENT_BIN                          クラウドでは /opt/pleiad-agent/src/cli.mjs
 import os from 'node:os';
 import readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
+import { dataDirFromEnv } from '../paths.cjs';
 import { createStoppedReader } from './reader.mjs';
 
 export function parseCliArgs(argv = process.argv.slice(2), env = process.env) {
-  let dataDir = env.STOPPED_READ_DATA_DIR || env.AGENT_HOST_DATA || '';
+  let dataDir = env.STOPPED_READ_DATA_DIR || dataDirFromEnv(env);
   let agentDir = env.STOPPED_READ_AGENT_DIR || '/agent';
   let scratchDir = env.STOPPED_READ_SCRATCH_DIR || env.TMPDIR || os.tmpdir();
 
@@ -32,7 +33,7 @@ export function parseCliArgs(argv = process.argv.slice(2), env = process.env) {
     else throw new Error(`unknown argument: ${arg}`);
   }
   if (!dataDir) {
-    throw new Error('dataDir is required (--data-dir, STOPPED_READ_DATA_DIR, or AGENT_HOST_DATA)');
+    throw new Error('dataDir is required (--data-dir, STOPPED_READ_DATA_DIR, or host data environment variable)');
   }
   return { dataDir, agentDir, scratchDir };
 }
