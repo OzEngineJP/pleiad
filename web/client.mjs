@@ -231,8 +231,6 @@ function onHostMessage(m) {
       }
       app.approvals.connect(m.hostInstance);
       app.sessionStore.reconnect();
-      // 端末に残っている保存前の下書き（更新・再起動の前に送れなかった分）を、つながったホストへ送り直す
-      void app.drafts.flush();
       app.usageSource.reconnect();
       app.runtime.receiveClock(m);
       // 画面と違う言語なら読み直すので、ここで止める
