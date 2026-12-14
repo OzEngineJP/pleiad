@@ -628,6 +628,8 @@ delete process.env.AGENT_BROWSER_SESSION;
 addCliToPath(process.env);
 // このサーバーが起動した時刻。ready で配る。画面は、これより前の更新による中断だけを「更新の後」とみなす（web/interrupt.mjs の updateInterrupted）
 const SERVER_STARTED_AT = Date.now();
+/** 画面から届いた、人の最後の操作の時刻（app.userActive）。一度も届いていなければ null。保存しない（再起動の間の時計はランナーが持つ） */
+let lastUserActiveAt = null;
 const WEB = process.env.PLEIAD_WEB_DIR
   ? path.resolve(process.env.PLEIAD_WEB_DIR) : path.join(HERE, "..", "web");
 // 画面の言語（設定値と解決後）。起動時と設定を変えたときに決め直す。ready と prefs イベントで配る（docs/design.md「多言語対応」）。
@@ -6710,7 +6712,11 @@ const opsApp = {
     const items = await sessionSearch.sentMessages({ rows, first: sessionId ?? null, shell, limit: Math.min(limit, SENT_MAX), textMax: SENT_TEXT_MAX });
     return { items };
   },
-  status: async () => ({ version: APP_VERSION, protocolVersion: P.PROTOCOL_VERSION, startedAt: SERVER_STARTED_AT, locale: { ...locale }, running: (await runningWork()).count }),
+  status: async () => ({ version: APP_VERSION, protocolVersion: P.PROTOCOL_VERSION, startedAt: SERVER_STARTED_AT, locale: { ...locale }, running: (await runningWork()).count,
+    userIdleMs: lastUserActiveAt === null ? null : Math.max(0, Math.floor(Date.now() - lastUserActiveAt)) }),
+  // 画面が、人の操作（入力・送信・画面の切り替え）の印を知らせる。時刻をメモリに持つだけ（保存しない）。
+  // クラウドのホストを動かす側が、app.status の userIdleMs で「人が操作していない時間」を読む
+  userActive: () => { lastUserActiveAt = Date.now(); return { recorded: true }; },
   // Allow for 25 s to flush renderer drafts and 10 s to acquire the update lock, plus IPC and disk writes.
   lifecycle: createDesktopLifecycleClient({ port: mainPort, version: APP_VERSION, timeoutMs: 60_000 }),
   // 外の AI の MCP の設定に貼る pleiad mcp（app.cliSetup。core/cli-launcher.mjs）
