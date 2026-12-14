@@ -516,6 +516,8 @@ export function createConversationPanels(dependencies) {
       // 可視化を隔離の originの localhost で描く。隔離のリスナーはループバックだけで待つので、LAN のブラウザーの画面では使わず srcdoc で描く
       // （端末のアプリは端末の中のプロキシの port が来る）
       panels.capabilitiesChanged();
+      // ホストの caps が届いた（右の欄の部品はまだ読まれていないことがある）。スレッドの頭のブラウザーの入口が塗り直す
+      document.dispatchEvent(new CustomEvent('pleiad-browser-availability'));
       panels.osChanged();
       syncAttachButton();
       renderAttached();

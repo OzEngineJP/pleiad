@@ -2,7 +2,7 @@
 // 統合ブランチ（integ/*）の package.json・package-lock.json・web/release-info.json・web/release-info-full.json は α の版になっている。main の β の版と衝突して
 // 統合ブランチ側を取ると、main が α の版のまま残る。この 4 つを読み、α の版が入っていれば止める（依存は node の組み込みと release-channel だけ）。
 //   node scripts/release-main-guard.mjs [--root <dir>]
-// 終了コード: 0 通った / 1 止めた。test.yml が、base が main の PR と main への push のときだけ呼ぶ（統合ブランチ自身の CI と α のリリースは呼ばない）。
+// 終了コード: 0 通った / 1 止めた。test.yml が、base が main の PR と main 向けの merge_group のときだけ呼ぶ（統合ブランチ自身の CI と α のリリースは呼ばない）。
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

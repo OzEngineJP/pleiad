@@ -20,12 +20,12 @@ const OTHER = 'd0dbf70fae3bd6434b517a748421b7f8f91f72fb';
 const WORKFLOW = { id: 364722610, name: 'test', path: WORKFLOW_PATH, state: 'active' };
 
 function run(over = {}) {
-  return { id: 37186441550, name: 'test', path: WORKFLOW_PATH, workflow_id: WORKFLOW.id, head_sha: SHA, head_branch: 'main', event: 'push',
+  return { id: 37186441550, name: 'test', path: WORKFLOW_PATH, workflow_id: WORKFLOW.id, head_sha: SHA, head_branch: `${MERGE_QUEUE_BRANCH_PREFIX}pr-123-${SHA}`, event: 'merge_group',
     status: 'completed', conclusion: 'success', run_attempt: 2, html_url: 'https://github.com/tekalu1/pleiad/actions/runs/37186441550',
     repository: { full_name: REPO }, head_repository: { full_name: REPO }, ...over };
 }
 const queueRun = (over = {}) => run({ id: 37186441551, event: 'merge_group', head_branch: `${MERGE_QUEUE_BRANCH_PREFIX}pr-123-${SHA}`, ...over });
-// test.yml が main の push で回すジョブの形（shard に分けた test と safe-storage。実物は test.yml）。ci-gate が必須とするのは test-summary だけで、ほかは「必須でないジョブ」として見る
+// test.yml が merge_group で回すジョブの形（shard に分けた test と safe-storage。実物は test.yml）。ci-gate が必須とするのは test-summary だけで、ほかは「必須でないジョブ」として見る
 const PUSH_JOBS = ['decision-ledger', 'test (ubuntu-latest, 22.16, 1/2)', 'test (windows-latest, 22.16, 1/6)', 'safe-storage (linux-no-keyring)', 'ui'];
 function jobs(r = run(), over = {}) {
   const names = [...REQUIRED_JOBS, ...PUSH_JOBS, ...SKIPPED_ON_PUSH];
@@ -52,33 +52,34 @@ export default async function (t) {
     t.ok('test.yml の名前が変わった workflow は使わない', renamed.verdict === 'fallback' && renamed.reason.startsWith('workflow-path'));
     t.ok('止めた workflow（disabled）は使わない', evaluate({ ...state([run()]), workflow: { ...WORKFLOW, state: 'disabled_manually' } }).verdict === 'fallback');
     t.ok('test.yml が見つからなければ fallback', evaluate({ ...state([]), workflow: null }).reason === 'workflow-missing');
-    t.ok('PR・手動の起動は使わない（main への push か merge_group だけ）', evaluate(state([run({ event: 'pull_request' })])).verdict === 'fallback' && evaluate(state([run({ event: 'workflow_dispatch' })])).verdict === 'fallback');
+    t.ok('PR・手動の起動は使わない（merge_group だけ）', evaluate(state([run({ event: 'pull_request' })])).verdict === 'fallback' && evaluate(state([run({ event: 'workflow_dispatch' })])).verdict === 'fallback');
     t.ok('main 以外の枝は使わない', evaluate(state([run({ head_branch: 'feat/x' })])).verdict === 'fallback');
+    t.ok('main の push の成功は使わない', evaluate(state([run({ event: 'push', head_branch: 'main' })])).reason === 'no-run');
     const queueAccepted = evaluate(state([queueRun()]));
     t.ok('merge queue: gh-readonly-queue/main/… の merge_group の成功は reuse', queueAccepted.verdict === 'reuse' && queueAccepted.run.event === 'merge_group', JSON.stringify(queueAccepted));
     t.ok('merge queue: 別の base の仮ブランチ・main ではない merge_group・push に見せた仮ブランチは使わない',
       evaluate(state([queueRun({ head_branch: 'gh-readonly-queue/develop/pr-123-x' })])).verdict === 'fallback'
       && evaluate(state([queueRun({ head_branch: 'main' })])).verdict === 'fallback'
-      && evaluate(state([run({ head_branch: `${MERGE_QUEUE_BRANCH_PREFIX}pr-123-x` })])).verdict === 'fallback');
+      && evaluate(state([run({ event: 'push', head_branch: `${MERGE_QUEUE_BRANCH_PREFIX}pr-123-x` })])).verdict === 'fallback');
     const queueRed = evaluate(state([run(), queueRun({ conclusion: 'failure' })]));
-    t.ok('merge queue: 同じ commit に移行中の成功と queue の赤があれば公開しない', queueRed.verdict === 'fail', JSON.stringify(queueRed));
+    t.ok('merge queue: 同じ commit に別の成功と queue の赤があれば公開しない', queueRed.verdict === 'fail', JSON.stringify(queueRed));
     // α（統合ブランチの commit）: 同じ commit の、同じタグ（alpha-v…）の push の run だけを、β と同じ規則で使う
     const TAG = 'alpha-v1.2.5-alpha.1';
     const alphaState = runs => ({ ...state(runs), branch: TAG });
-    const alphaOk = evaluate(alphaState([run({ head_branch: TAG })]));
+    const alphaOk = evaluate(alphaState([run({ event: 'push', head_branch: TAG })]));
     t.ok('α: 同じタグの push の run が、揃った成功なら reuse', alphaOk.verdict === 'reuse', JSON.stringify(alphaOk));
-    const alphaMain = evaluate(alphaState([run({ head_branch: 'main' })]));
+    const alphaMain = evaluate(alphaState([run({ event: 'push', head_branch: 'main' })]));
     t.ok('α: main の run は使わない（head_branch がタグと違う）', alphaMain.verdict === 'fallback' && alphaMain.reason === 'no-run' && alphaMain.notes.some(n => n.includes('(branch)')), JSON.stringify(alphaMain));
-    const alphaOtherTag = evaluate(alphaState([run({ head_branch: 'alpha-v1.2.5-alpha.2' })]));
+    const alphaOtherTag = evaluate(alphaState([run({ event: 'push', head_branch: 'alpha-v1.2.5-alpha.2' })]));
     t.ok('α: 別のタグの run は、同じ commit でも使わない', alphaOtherTag.verdict === 'fallback' && alphaOtherTag.notes.some(n => n.includes('(branch)')), JSON.stringify(alphaOtherTag));
-    t.ok('α: 統合ブランチ・PR・手動・fork の run は使わない', ['integ/x', 'feat/x'].every(b => evaluate(alphaState([run({ head_branch: b })])).verdict === 'fallback')
+    t.ok('α: 統合ブランチ・PR・手動・fork の run は使わない', ['integ/x', 'feat/x'].every(b => evaluate(alphaState([run({ event: 'push', head_branch: b })])).verdict === 'fallback')
       && evaluate(alphaState([run({ head_branch: TAG, event: 'pull_request' })])).verdict === 'fallback'
       && evaluate(alphaState([run({ head_branch: TAG, event: 'workflow_dispatch' })])).verdict === 'fallback'
-      && evaluate(alphaState([run({ head_branch: TAG, head_repository: { full_name: 'someone/pleiad' } })])).verdict === 'fallback');
-    t.ok('α: 別の commit・別の workflow・test-summary の欠けた run も使わない（β と同じ）', evaluate(alphaState([run({ head_branch: TAG, head_sha: OTHER })])).verdict === 'fallback'
-      && evaluate(alphaState([run({ head_branch: TAG, workflow_id: 1 })])).verdict === 'fallback'
-      && evaluate({ ...alphaState([run({ head_branch: TAG })]), jobsByRun: { 37186441550: jobs(run()).filter(j => j.name !== 'test-summary') } }).verdict === 'fallback');
-    t.ok('α: タグの run が赤なら fail（β と同じ。公開しない）', evaluate(alphaState([run({ head_branch: TAG, conclusion: 'failure' })])).verdict === 'fail');
+      && evaluate(alphaState([run({ event: 'push', head_branch: TAG, head_repository: { full_name: 'someone/pleiad' } })])).verdict === 'fallback');
+    t.ok('α: 別の commit・別の workflow・test-summary の欠けた run も使わない（β と同じ）', evaluate(alphaState([run({ event: 'push', head_branch: TAG, head_sha: OTHER })])).verdict === 'fallback'
+      && evaluate(alphaState([run({ event: 'push', head_branch: TAG, workflow_id: 1 })])).verdict === 'fallback'
+      && evaluate({ ...alphaState([run({ event: 'push', head_branch: TAG })]), jobsByRun: { 37186441550: jobs(run()).filter(j => j.name !== 'test-summary') } }).verdict === 'fallback');
+    t.ok('α: タグの run が赤なら fail（β と同じ。公開しない）', evaluate(alphaState([run({ event: 'push', head_branch: TAG, conclusion: 'failure' })])).verdict === 'fail');
     t.ok('α: タグの run が無ければ fallback（no-run。release の中で全部のテストを回す）', evaluate(alphaState([])).reason === 'no-run');
     t.ok('別のリポジトリ（fork）の run は使わない', evaluate(state([run({ head_repository: { full_name: 'someone/pleiad' } })])).verdict === 'fallback');
 
@@ -133,15 +134,15 @@ export default async function (t) {
     const both = evaluate(state([done, other], { [done.id]: jobs(done), [other.id]: jobs(other, { 'test (windows-latest, 22.16, 1/6)': { status: 'in_progress', conclusion: null } }) }));
     t.ok('揃った成功と、別の id の走っている run が並べば、待つ', both.verdict === 'pending' && both.run.id === other.id, JSON.stringify(both.notes));
 
-    // 必須でないジョブ: push で飛ばすと決めたものの skipped と success だけを許す
-    t.ok('push で飛ばすジョブ（safe-storage-macos）の skipped は reuse を妨げない', evaluate(state([r])).verdict === 'reuse');
+    // 必須でないジョブ: merge_group と push で飛ばすと決めたものの skipped と success だけを許す
+    t.ok('merge_group と push で飛ばすジョブ（safe-storage-macos）の skipped は reuse を妨げない', evaluate(state([r])).verdict === 'reuse');
     const extra = (conclusion, name = 'test (windows-latest, 24)') => evaluate(state([r], { [r.id]: [...jobs(r), { ...jobs(r)[0], id: 9, name, conclusion }] }));
     t.ok('test.yml に足したジョブが success なら reuse を妨げない', extra('success').verdict === 'reuse');
     for (const conclusion of ['cancelled', 'skipped', 'neutral', null]) {
       const x = extra(conclusion);
       t.ok(`test.yml に足した必須でないジョブが ${conclusion} なら reuse にしない`, x.verdict === 'fallback' && x.reason === `job-${conclusion}:test (windows-latest, 24)`, x.reason);
     }
-    t.ok('push で飛ばすジョブでも cancelled なら reuse にしない', extra('cancelled', 'safe-storage-macos').verdict === 'fallback');
+    t.ok('merge_group と push で飛ばすジョブでも cancelled なら reuse にしない', extra('cancelled', 'safe-storage-macos').verdict === 'fallback');
   }
 
   // ===== 期限つきの待ち（waitForCi）=====
@@ -163,7 +164,7 @@ export default async function (t) {
     t.ok('期限までに終わらなければ fallback（pending-deadline）。reuse にはしない', late.verdict === 'fallback' && late.reason.startsWith('pending-deadline') && c.now() <= 120_000, `${late.reason} ${c.now()}`);
     c = clock();
     const appears = await waitForCi({ read: seq([state([]), state([]), state([run()])]), confirm: same, deadlineMs: 600_000, intervalMs: 30_000, missingGraceMs: 300_000, ...c });
-    t.ok('始めの猶予の間は run が無いのも待ち、現れた成功を使う（タグと main を同時に push したとき）', appears.verdict === 'reuse' && c.now() === 60_000, `${appears.verdict} ${c.now()}`);
+    t.ok('始めの猶予の間は run が無いのも待ち、現れた成功を使う（α のタグを送ったとき）', appears.verdict === 'reuse' && c.now() === 60_000, `${appears.verdict} ${c.now()}`);
     c = clock();
     const never = await waitForCi({ read: seq([state([])]), confirm: same, deadlineMs: 600_000, intervalMs: 30_000, missingGraceMs: 300_000, ...c });
     t.ok('猶予を過ぎても run が無ければ fallback（no-run）', never.verdict === 'fallback' && never.reason === 'no-run' && c.now() >= 300_000 && c.now() < 600_000, `${never.reason} ${c.now()}`);
@@ -241,20 +242,15 @@ export default async function (t) {
     const r = run();
     const responses = {
       [`/repos/${REPO}/actions/workflows/test.yml`]: WORKFLOW,
-      [`/repos/${REPO}/actions/workflows/${WORKFLOW.id}/runs?head_sha=${SHA}&event=push&branch=main&per_page=100`]: { total_count: 2, workflow_runs: [r, run({ id: 5, head_sha: OTHER })] },
+      [`/repos/${REPO}/actions/workflows/${WORKFLOW.id}/runs?head_sha=${SHA}&event=merge_group&per_page=100`]: { total_count: 2, workflow_runs: [r, run({ id: 5, head_sha: OTHER })] },
       [`/repos/${REPO}/actions/runs/${r.id}/attempts/2/jobs?per_page=100`]: { total_count: jobs(r).length, jobs: jobs(r) },
     };
     const request = async p => { calls.push(p); return p in responses ? responses[p] : null; };
     const s = await readState({ request, repo: REPO, sha: SHA });
-    t.ok('workflow を名前で引き、その id・commit・push・main で run を絞る', calls[1] === `/repos/${REPO}/actions/workflows/${WORKFLOW.id}/runs?head_sha=${SHA}&event=push&branch=main&per_page=100`, calls.join(' '));
+    t.ok('workflow を名前で引き、その id・commit・merge_group で run を絞る', calls[1] === `/repos/${REPO}/actions/workflows/${WORKFLOW.id}/runs?head_sha=${SHA}&event=merge_group&per_page=100`, calls.join(' '));
     t.ok('jobs は run の最新の attempt の番号で読む', calls.includes(`/repos/${REPO}/actions/runs/${r.id}/attempts/2/jobs?per_page=100`));
     t.ok('別の commit の run の jobs は読まない', !calls.some(p => p.includes('/runs/5/')));
     t.ok('読んだ状態の判定は reuse', evaluate(s).verdict === 'reuse');
-    const mainPush = await waitForCommitCi({
-      request: async p => p === `/repos/${REPO}/actions/runs/${r.id}` ? r : request(p),
-      repo: REPO, sha: SHA, deadlineMs: 0, intervalMs: 1,
-    });
-    t.ok('移行中の自動先行版は main の push だけでも成功を使う', mainPush.verdict === 'reuse' && mainPush.run.id === r.id, mainPush.reason);
     const queued = queueRun();
     const queueResponses = {
       [`/repos/${REPO}/actions/workflows/test.yml`]: WORKFLOW,
@@ -269,10 +265,10 @@ export default async function (t) {
     // α は API の branch の絞り込みに頼らず（タグ名での絞り込みの動きに依存しない）、同じ commit の push の run を全部読んで、evaluate が head_branch を 1 件ずつ確かめる
     const alphaTag = 'alpha-v1.2.5-alpha.1';
     const alphaCalls = [];
-    const alphaRun = run({ head_branch: alphaTag });
+    const alphaRun = run({ event: 'push', head_branch: alphaTag });
     const alphaResponses = {
       [`/repos/${REPO}/actions/workflows/test.yml`]: WORKFLOW,
-      [`/repos/${REPO}/actions/workflows/${WORKFLOW.id}/runs?head_sha=${SHA}&event=push&per_page=100`]: { total_count: 2, workflow_runs: [alphaRun, run({ id: 6, head_branch: 'main' })] },
+      [`/repos/${REPO}/actions/workflows/${WORKFLOW.id}/runs?head_sha=${SHA}&event=push&per_page=100`]: { total_count: 2, workflow_runs: [alphaRun, run({ id: 6, event: 'push', head_branch: 'main' })] },
       [`/repos/${REPO}/actions/runs/${alphaRun.id}/attempts/2/jobs?per_page=100`]: { total_count: jobs(alphaRun).length, jobs: jobs(alphaRun) },
       [`/repos/${REPO}/actions/runs/6/attempts/2/jobs?per_page=100`]: { total_count: jobs(run({ id: 6 })).length, jobs: jobs(run({ id: 6 })) },
     };
@@ -288,13 +284,13 @@ export default async function (t) {
     const rerunCalls = [];
     const rerunResponses = {
       [`/repos/${REPO}/actions/workflows/test.yml`]: WORKFLOW,
-      [`/repos/${REPO}/actions/workflows/${WORKFLOW.id}/runs?head_sha=${SHA}&event=push&branch=main&per_page=100`]: { total_count: 1, workflow_runs: [rerun] },
+      [`/repos/${REPO}/actions/workflows/${WORKFLOW.id}/runs?head_sha=${SHA}&event=merge_group&per_page=100`]: { total_count: 1, workflow_runs: [rerun] },
       [`/repos/${REPO}/actions/runs/${rerun.id}/attempts/1/jobs?per_page=100`]: { total_count: attempt1.length, jobs: attempt1 },
       [`/repos/${REPO}/actions/runs/${rerun.id}/attempts/2/jobs?per_page=100`]: { total_count: jobs(rerun).length, jobs: jobs(rerun) },
     };
     const rerunState = await readState({ request: async p => { rerunCalls.push(p); return p in rerunResponses ? rerunResponses[p] : null; }, repo: REPO, sha: SHA });
     t.ok('再実行: attempt 1 の失敗は読まず、最新の attempt 2 の jobs だけで reuse', evaluate(rerunState).verdict === 'reuse' && !rerunCalls.some(p => p.includes('/attempts/1/')) && rerunCalls.some(p => p.includes('/attempts/2/')), rerunCalls.join(' '));
-    const stillRed = { ...rerunResponses, [`/repos/${REPO}/actions/workflows/${WORKFLOW.id}/runs?head_sha=${SHA}&event=push&branch=main&per_page=100`]: { total_count: 1, workflow_runs: [run({ run_attempt: 1, conclusion: 'failure' })] } };
+    const stillRed = { ...rerunResponses, [`/repos/${REPO}/actions/workflows/${WORKFLOW.id}/runs?head_sha=${SHA}&event=merge_group&per_page=100`]: { total_count: 1, workflow_runs: [run({ run_attempt: 1, conclusion: 'failure' })] } };
     const redState = await readState({ request: async p => (p in stillRed ? stillRed[p] : null), repo: REPO, sha: SHA });
     t.ok('再実行の前（最新が attempt 1 の失敗）なら fail', evaluate(redState).verdict === 'fail' && evaluate(redState).reason === 'run-failure');
 
@@ -362,25 +358,27 @@ export default async function (t) {
     for (const tag of ['v1.2.5-alpha.1', 'alpha-v1.2.5-beta.1']) { try { resolveTagCommit(tag, dir); } catch { badAlpha += 1; } }
     t.ok('α の版に v のタグ・β の版に alpha-v のタグは、リリースのタグの形でないので例外（git にタグが有っても）', badAlpha === 2, badAlpha);
     const alphaTarget = gateTarget('alpha-v1.2.5-alpha.1');
-    t.ok('α のタグは、同じタグの push の run を読む（head_branch がタグの名前。API の branch では絞らない）', alphaTarget.branch === 'alpha-v1.2.5-alpha.1' && alphaTarget.filterBranch === false, JSON.stringify(alphaTarget));
-    t.ok('β・安定版のタグは今までどおり main の push の run を読む（API も branch=main で絞る）', ['v1.2.3', 'v1.2.4-beta.1'].every(tag => { const g = gateTarget(tag); return g.branch === 'main' && g.filterBranch === true; }), JSON.stringify([gateTarget('v1.2.3'), gateTarget('v1.2.4-beta.1')]));
+    t.ok('α のタグは、同じタグの push の run を読む（head_branch がタグの名前。API の branch では絞らない）', alphaTarget.branch === 'alpha-v1.2.5-alpha.1', JSON.stringify(alphaTarget));
+    t.ok('β・安定版のタグは main 向けの merge_group を読む', ['v1.2.3', 'v1.2.4-beta.1'].every(tag => { const g = gateTarget(tag); return g.branch === 'main'; }), JSON.stringify([gateTarget('v1.2.3'), gateTarget('v1.2.4-beta.1')]));
 
     // 版の commit: 親が 1 つで、変えたのが版上げのファイルだけなら、ci-gate は親の CI を読む
     const releaseParent = git('rev-parse', 'HEAD');
-    await fs.writeFile(path.join(dir, 'package.json'), '{"version":"1.2.4-beta.2"}\n');
-    await fs.writeFile(path.join(dir, 'package-lock.json'), '{"version":"1.2.4-beta.2","packages":{"":{"version":"1.2.4-beta.2"}}}\n');
+    await fs.writeFile(path.join(dir, 'package.json'), '{"version":"1.2.4"}\n');
+    await fs.writeFile(path.join(dir, 'package-lock.json'), '{"version":"1.2.4","packages":{"":{"version":"1.2.4"}}}\n');
     await fs.mkdir(path.join(dir, 'releases', 'unreleased'), { recursive: true });
-    await fs.writeFile(path.join(dir, 'releases', '1.2.4-beta.2.json'), '{"version":"1.2.4-beta.2"}\n');
+    await fs.writeFile(path.join(dir, 'releases', '1.2.4.json'), '{"version":"1.2.4"}\n');
     await fs.writeFile(path.join(dir, 'releases', 'unreleased', 'piece.json'), '{}\n');
     await fs.mkdir(path.join(dir, 'web'), { recursive: true });
     await fs.writeFile(path.join(dir, 'web', 'release-info.json'), '{}\n');
     await fs.writeFile(path.join(dir, 'web', 'release-info-full.json'), '{}\n');
+    await fs.mkdir(path.join(dir, 'scripts'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'scripts/release-beta-base.json'), JSON.stringify({ base: '1.2.5', anchor: 'v1.2.4', number: 0 }));
     git('add', '.');
-    git('commit', '-q', '-m', '1.2.4-beta.2');
+    git('commit', '-q', '-m', '1.2.4');
     const releaseSha = git('rev-parse', 'HEAD');
-    git('tag', 'v1.2.4-beta.2');
+    git('tag', 'v1.2.4');
     const detected = releaseCommitParent(releaseSha, dir);
-    t.ok('版の commit は、親が 1 つで package・releases/・release-info だけなら親の commit を返す', detected?.parent === releaseParent && detected.files.includes('releases/unreleased/piece.json'), JSON.stringify(detected));
+    t.ok('版の commit は、親が 1 つで package・releases/・release-info・次の先行版の起点だけなら親の commit を返す', detected?.parent === releaseParent && detected.files.includes('releases/unreleased/piece.json'), JSON.stringify(detected));
     await fs.writeFile(path.join(dir, 'src.txt'), 'product change\n');
     await fs.writeFile(path.join(dir, 'package.json'), '{"version":"1.2.4-beta.3"}');
     git('add', 'src.txt', 'package.json');
@@ -450,25 +448,23 @@ export default async function (t) {
     // α: タグの commit（統合ブランチ）の、同じタグの push の run を使う。run の head_branch がタグの名前
     const ALPHA_TAG = 'alpha-v1.2.5-alpha.1';
     const alphaArgs = { args: ['--tag', ALPHA_TAG, ...BASE.slice(2)] };
-    const alphaCli = await cli(api(() => [run({ head_sha: alphaSha, head_branch: ALPHA_TAG })]), [], alphaArgs);
+    const alphaCli = await cli(api(() => [run({ event: 'push', head_sha: alphaSha, head_branch: ALPHA_TAG })]), [], alphaArgs);
     t.ok('CLI: α のタグは、同じタグの push の run が揃った成功なら decision=reuse と α の commit を出す（release-tests は走らない）', alphaCli.code === 0 && alphaCli.output.includes(`sha=${alphaSha}\n`) && alphaCli.output.includes('reason=success\n') && alphaCli.output.endsWith('decision=reuse\n'), JSON.stringify(alphaCli.log + alphaCli.output));
     t.ok('CLI: α は一覧を branch= で絞らず、reuse の直前に run を読み直す', alphaCli.hits.some(h => h.url.includes('/runs?') && h.url.includes(`head_sha=${alphaSha}`) && h.url.includes('event=push') && !h.url.includes('branch=')) && alphaCli.hits.some(h => h.url === `/repos/${REPO}/actions/runs/37186441550`), JSON.stringify(alphaCli.hits.map(h => h.url)));
-    const alphaNoRun = await cli(api(() => [run({ head_sha: alphaSha, head_branch: 'main' })]), [], alphaArgs);
+    const alphaNoRun = await cli(api(() => [run({ event: 'push', head_sha: alphaSha, head_branch: 'main' })]), [], alphaArgs);
     t.ok('CLI: α は main の run しか無ければ decision=fallback（no-run。release の中で全部のテストを回す）', alphaNoRun.code === 0 && alphaNoRun.output.includes('reason=no-run\n') && alphaNoRun.output.endsWith('decision=fallback\n'), JSON.stringify(alphaNoRun.log + alphaNoRun.output));
-    const alphaRed = await cli(api(() => [run({ head_sha: alphaSha, head_branch: ALPHA_TAG, conclusion: 'failure' })]), [], alphaArgs);
+    const alphaRed = await cli(api(() => [run({ event: 'push', head_sha: alphaSha, head_branch: ALPHA_TAG, conclusion: 'failure' })]), [], alphaArgs);
     t.ok('CLI: α のタグの CI が赤なら終了コード 1、decision を出さない（公開しない）', alphaRed.code === 1 && !alphaRed.output.includes('decision=') && /tag CI is red/.test(alphaRed.log), JSON.stringify(alphaRed.log + alphaRed.output));
-    const alphaCancelled = await cli(api(() => [run({ head_sha: alphaSha, head_branch: ALPHA_TAG, conclusion: 'cancelled' })], r => jobs(r, { 'test (ubuntu-latest, 22.16, 1/2)': { conclusion: 'cancelled' } })), [], alphaArgs);
+    const alphaCancelled = await cli(api(() => [run({ event: 'push', head_sha: alphaSha, head_branch: ALPHA_TAG, conclusion: 'cancelled' })], r => jobs(r, { 'test (ubuntu-latest, 22.16, 1/2)': { conclusion: 'cancelled' } })), [], alphaArgs);
     t.ok('CLI: α のタグの CI が cancelled なら decision=fallback（release の中で全部のテストを回す）', alphaCancelled.code === 0 && alphaCancelled.output.endsWith('decision=fallback\n'), JSON.stringify(alphaCancelled.output));
-    // 版の commit（v1.2.4-beta.2）で変えたのが版上げのファイルだけなら、親の merge_group / main push の成功を使う
-    const betaArgs = { args: ['--tag', 'v1.2.4-beta.2', ...BASE.slice(2)] };
-    const betaQueue = await cli(api(() => [queueRun({ head_sha: releaseParent })]), [], betaArgs);
-    t.ok('CLI: 版だけの commit では親の merge_group の成功で decision=reuse。sha はタグの commit', betaQueue.code === 0 && betaQueue.output.includes(`sha=${releaseSha}\n`) && betaQueue.output.endsWith('decision=reuse\n'), JSON.stringify(betaQueue.log + betaQueue.output));
-    t.ok('CLI: 版だけの commit の問い合わせは親の commitへ向く（タグの commit の run は探さない）', betaQueue.hits.some(h => h.url.includes(`head_sha=${releaseParent}`) && h.url.includes('event=merge_group')) && !betaQueue.hits.some(h => h.url.includes(`head_sha=${releaseSha}`)), JSON.stringify(betaQueue.hits.map(h => h.url)));
-    const betaPush = await cli(api(() => [run({ head_sha: releaseParent })]), [], betaArgs);
-    t.ok('CLI: 版だけの commit では、移行中の main push の成功でも decision=reuse', betaPush.code === 0 && betaPush.output.endsWith('decision=reuse\n'), JSON.stringify(betaPush.log + betaPush.output));
-    const mixedArgs = { args: ['--tag', 'v1.2.4-beta.3', ...BASE.slice(2)] };
+    // 版の commit（v1.2.4）で変えたのが版上げのファイルだけなら、親の merge_group の成功を使う
+    const stableArgs = { args: ['--tag', 'v1.2.4', ...BASE.slice(2)] };
+    const stableQueue = await cli(api(() => [queueRun({ head_sha: releaseParent })]), [], stableArgs);
+    t.ok('CLI: 版だけの commit では親の merge_group の成功で decision=reuse。sha はタグの commit', stableQueue.code === 0 && stableQueue.output.includes(`sha=${releaseSha}\n`) && stableQueue.output.endsWith('decision=reuse\n'), JSON.stringify(stableQueue.log + stableQueue.output));
+    t.ok('CLI: 版だけの commit の問い合わせは親の commitへ向く（タグの commit の run は探さない）', stableQueue.hits.some(h => h.url.includes(`head_sha=${releaseParent}`) && h.url.includes('event=merge_group')) && !stableQueue.hits.some(h => h.url.includes(`head_sha=${releaseSha}`)), JSON.stringify(stableQueue.hits.map(h => h.url)));
+    const mixedArgs = { args: ['--tag', 'v1.2.4-beta.3', ...BASE.slice(2, -2)] };
     const mixed = await cli(api(() => []), [], mixedArgs);
-    t.ok('CLI: 版以外のファイルを含む commit では親を見ず、自分の run が無ければ decision=fallback', mixed.code === 0 && mixed.output.includes(`sha=${mixedSha}\n`) && mixed.output.includes('reason=no-run\n') && mixed.output.endsWith('decision=fallback\n'), JSON.stringify(mixed.log + mixed.output));
+    t.ok('CLI: 版以外のファイルを含む commit では親を見ず、自分の run が無ければ猶予を待たず decision=fallback', mixed.code === 0 && mixed.output.includes(`sha=${mixedSha}\n`) && mixed.output.includes('reason=no-run\n') && mixed.output.endsWith('decision=fallback\n'), JSON.stringify(mixed.log + mixed.output));
 
     // --sha（evaluation-release の source のジョブが解いた commit）: タグがまだそこを指していれば今までどおり、動いていれば判定を出さずに止める
     const pinned = await cli(api(s => [run({ head_sha: s })]), ['--sha', sha]);
@@ -534,8 +530,10 @@ export default async function (t) {
   // ===== test.yml・evaluation-release.yml との突き合わせ =====
   {
     const testYml = parse(await fs.readFile(path.join(ROOT, WORKFLOW_PATH), 'utf8'));
-    const PUSH_ONLY_IF = "github.event_name != 'schedule' && github.event_name != 'pull_request'";
+    const FULL_IF = "github.event_name != 'schedule' && github.event_name != 'pull_request'";
     const PR_ONLY_IF = "github.event_name == 'pull_request'";
+    // browser は merge_group・統合ブランチと α タグの push・手動で走り、PR でも Chromium の入れ方を変えたときだけ走る（decision-ledger が決める）
+    const BROWSER_IF = `(${FULL_IF}) || needs.decision-ledger.outputs.chromium-install-changed == 'true'`;
     const ui = testYml.jobs.ui;
     const uiIf = "always() && github.event_name != 'schedule'";
     t.ok('ui は定期実行を除き Web とブラウザー試験の結果を待つ', ui?.if === uiIf &&
@@ -543,17 +541,17 @@ export default async function (t) {
     const SUMMARY_IF = "${{ !cancelled() && github.event_name != 'schedule' }}";
     t.ok('ui-web と ui-browser は PR と merge_group を含む定期実行以外のイベントで走る',
       ['ui-web', 'ui-browser'].every(id => testYml.jobs[id]?.if === "github.event_name != 'schedule'"));
-    const onPush = job => (job === ui && job.if === uiIf) || job.if == null || job.if === "github.event_name != 'schedule'" || job.if === PUSH_ONLY_IF || job.if === SUMMARY_IF;
+    const onFullRun = job => (job === ui && job.if === uiIf) || job.if == null || job.if === "github.event_name != 'schedule'" || job.if === FULL_IF || job.if === BROWSER_IF || job.if === SUMMARY_IF;
     const scheduledOrManual = cron => `github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '${cron}')`;
     // 毎晩の画面計測は、直前版の決定・3 つの shard の測定・判定の 3 つのジョブが同じ cron で走る。スレッドの画面試験（ui-thread-deck）も同じ cron
     const schedules = new Map([['safe-storage-macos', '17 21 * * 0'], ['ui-perf-reference', '47 21 * * *'], ['ui-perf-measure', '47 21 * * *'], ['ui-perf', '47 21 * * *'], ['ui-thread-deck', '47 21 * * *']]);
     const unknown = Object.entries(testYml.jobs).filter(([id, job]) => {
       const cron = schedules.get(id);
-      if (!cron) return !onPush(job) && job.if !== PR_ONLY_IF;
+      if (!cron) return !onFullRun(job) && job.if !== PR_ONLY_IF;
       const expected = id === 'ui-thread-deck' ? `${PR_ONLY_IF} || ${scheduledOrManual(cron)}` : scheduledOrManual(cron);
       return job.if !== expected;
     }).map(([id]) => id);
-    t.ok('test.yml の各ジョブの if は、push で走るかを判定できる形', unknown.length === 0, unknown.join(', '));
+    t.ok('test.yml の各ジョブの if は、merge_group と push で走るかを判定できる形', unknown.length === 0, unknown.join(', '));
     const ledger = testYml.jobs['decision-ledger'];
     t.ok('文書と履歴の検査は全イベントで他のジョブを待たずに走る', ledger?.if == null && ledger?.needs == null &&
       ledger?.steps.some(step => step.run?.includes('lint:decisions -- --range')));
@@ -586,7 +584,7 @@ export default async function (t) {
         && judge.steps.indexOf(download) < judge.steps.indexOf(judgeRun), JSON.stringify([judge?.needs, judgeRun, download]));
       // 長い返事の重さ（perf:stream-reply）は分ける前と同じく ui-perf の中で、判定が落ちても走る。ui-perf の成功は両方が通ったこと
       const stream = judge?.steps?.find(s => s.run === 'npm run perf:stream-reply');
-      const setup = judge?.steps?.filter(s => s.run === 'npm ci' || /playwright-core\/cli\.js install/.test(s.run ?? '')) ?? [];
+      const setup = judge?.steps?.filter(s => s.run === 'npm ci' || s.uses === './.github/actions/install-chromium') ?? [];
       t.ok('長い返事の重さの検査は判定のジョブの中で、判定の後に always() で走る（画面を組むので npm ci と Chromium を入れる）',
         stream?.if === 'always()' && judge.steps.indexOf(judgeRun) < judge.steps.indexOf(stream) && setup.length === 2
         && setup.every(s => judge.steps.indexOf(s) < judge.steps.indexOf(stream)), JSON.stringify([stream, setup]));
@@ -597,11 +595,14 @@ export default async function (t) {
     // ci-gate が必須とするのは test-summary 1 つ。test-summary は PR の速い検査と full CI の両方を needs に持ち、
     // scripts/ci-summary.mjs がイベントごとの success / skipped を確かめる。shard や matrix を変えても ci-gate は変えずに済む。
     const summary = testYml.jobs['test-summary'];
-    const SUMMARY_NEEDS = ['decision-ledger', 'test-pr', 'test', 'safe-storage', 'ui-web', 'ui-browser', 'ui', 'browser', 'windows-revert', 'windows-forward'];
+    const fullJobs = Object.keys(testYml.jobs).filter(id => id !== 'test-summary' && onFullRun(testYml.jobs[id]));
+    const SUMMARY_NEEDS = [...fullJobs, 'test-pr'];
+    t.ok('merge_group の画面の検査は取り込み前の main との差を調べる',
+      testYml.jobs['ui-web'].steps.some(step => step.env?.PLEIAD_TEST_UI_LINT_BASE?.includes('github.event.merge_group.base_sha')));
     const checkoutIndex = summary.steps.findIndex(step => step.uses?.startsWith('actions/checkout@'));
     const runIndex = summary.steps.findIndex(step => step.run === 'node scripts/ci-summary.mjs');
     t.ok('test-summary は集計スクリプトの実行前に checkout する', checkoutIndex >= 0 && checkoutIndex < runIndex);
-    t.ok('REQUIRED_JOBS は test.yml の test-summary 1 つ', JSON.stringify(REQUIRED_JOBS) === JSON.stringify(['test-summary']) && summary && onPush(summary) && (summary.name ?? 'test-summary') === 'test-summary');
+    t.ok('REQUIRED_JOBS は test.yml の test-summary 1 つ', JSON.stringify(REQUIRED_JOBS) === JSON.stringify(['test-summary']) && summary && onFullRun(summary) && (summary.name ?? 'test-summary') === 'test-summary');
     t.ok('test-summary は PR の速い検査と full CI の全部を待ち、cancelled 以外では起きて ci-summary.mjs が結果を判定する',
       JSON.stringify([...(summary?.needs ?? [])].sort()) === JSON.stringify([...SUMMARY_NEEDS].sort()) && summary.if === SUMMARY_IF
       && summary.steps?.some(step => step.run === 'node scripts/ci-summary.mjs' && step.env?.NEEDS_JSON === '${{ toJSON(needs) }}'), JSON.stringify([summary?.needs, summary?.if, summary?.steps]));
@@ -610,18 +611,17 @@ export default async function (t) {
     for (const m of testYml.jobs.test.strategy.matrix.include) groups.set(`${m.os} / node ${m.node}`, [...(groups.get(`${m.os} / node ${m.node}`) ?? []), m]);
     const broken = [...groups].filter(([, ms]) => ms.some(m => m.shards !== ms.length) || JSON.stringify(ms.map(m => m.shard).sort((a, b) => a - b)) !== JSON.stringify(ms.map((_, i) => i + 1))).map(([k]) => k);
     t.ok('test の shard は (os, node) ごとに 1..shards が揃い、重ならない', groups.size > 0 && broken.length === 0, broken.join(', ') || [...groups.keys()].join(' | '));
-    t.ok('test.yml は移行中は main と統合ブランチの push、main 向け merge_group で走る',
-      JSON.stringify(testYml.on.push.branches) === JSON.stringify(['main', 'integ/*']) && testYml.on.merge_group?.types?.[0] === 'checks_requested' && JSON.stringify(testYml.on.merge_group.branches) === JSON.stringify(['main']), JSON.stringify([testYml.on.push.branches, testYml.on.merge_group]));
+    t.ok('test.yml は統合ブランチの push、main 向け merge_group で走る',
+      JSON.stringify(testYml.on.push.branches) === JSON.stringify(['integ/*']) && testYml.on.merge_group?.types?.[0] === 'checks_requested' && JSON.stringify(testYml.on.merge_group.branches) === JSON.stringify(['main']), JSON.stringify([testYml.on.push.branches, testYml.on.merge_group]));
     const prTest = testYml.jobs['test-pr'];
     const prSteps = prTest?.steps.map(s => s.run).filter(Boolean) ?? [];
     // --also desktop-main: main.cjs を偽の部品で動かす suite を shard にかかわらず足す（外すと、偽の部品のずれが main に入るまで落ちない。PR #1065 → #1067）
     t.ok('PR の test-pr は PR だけで走る ubuntu の 1/6 shard 1 本で、名前を固定する。main.cjs の偽の部品の suite は shard にかかわらず足す', prTest?.if === PR_ONLY_IF && prTest?.name === 'test-pr' && prTest?.['runs-on'] === 'ubuntu-latest' && !prTest?.strategy
       && prSteps.some(r => /^node tests\/run\.mjs --jobs 2 --retry-failed 1 --shard 1\/6 --also desktop-main --timings /.test(r)), JSON.stringify([prTest?.if, prTest?.name, prTest?.['runs-on'], prTest?.strategy, prSteps]));
-    t.ok('PR では全部の test shard・safe-storage・Windows の移行検査を走らせない（push と手動だけ）', ['test', 'safe-storage', 'windows-revert', 'windows-forward'].every(id => testYml.jobs[id]?.if === PUSH_ONLY_IF), JSON.stringify(['test', 'safe-storage', 'windows-revert', 'windows-forward'].map(id => [id, testYml.jobs[id]?.if])));
-    // α（統合ブランチの commit）は main の push の run を持たないので、α のタグ（alpha-v…）の push でも同じ試験を回し、ci-gate がその run を使い回す。β・正式版のタグでは回さない（main の run を使う）
+    t.ok('PR では全部の test shard・safe-storage・Windows の移行検査を走らせない（merge_group・push と手動だけ）', ['test', 'safe-storage', 'windows-revert', 'windows-forward'].every(id => testYml.jobs[id]?.if === FULL_IF), JSON.stringify(['test', 'safe-storage', 'windows-revert', 'windows-forward'].map(id => [id, testYml.jobs[id]?.if])));
     t.ok('test.yml は α のタグ（alpha-v…）の push でも走る。v のタグ（β・正式版）では走らない', JSON.stringify(testYml.on.push.tags) === JSON.stringify(['alpha-v[0-9]*']), JSON.stringify(testYml.on.push));
     const mainGuard = ledger?.steps.find(step => /release-main-guard\.mjs/.test(step.run ?? ''));
-    t.ok('main に α の版を入れない検査は、main の push・main 向けの PR・main 向け merge_group（α のタグの push では回さない）', mainGuard?.if === "(github.event_name == 'push' && github.ref == 'refs/heads/main') || github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main'", String(mainGuard?.if));
+    t.ok('main に α の版を入れない検査は、main 向けの PR・main 向け merge_group（α のタグの push では回さない）', mainGuard?.if === "github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main'", String(mainGuard?.if));
     // 落ちた suite だけを 1 回流し直した run も、ジョブが success で終わる（注釈は結論を変えない）ので、evaluate はそのまま reuse と読む。流し直しの設定が外れていないことをここで固める
     const testSteps = testYml.jobs.test.steps.map(s => s.run).filter(Boolean);
     t.ok('test.yml の npm test の脚は、落ちた suite だけを 1 回流し直す（--retry-failed 1）', testSteps.some(r => /^node tests\/run\.mjs.*--retry-failed 1/.test(r)), testSteps.join(' | '));
@@ -629,9 +629,9 @@ export default async function (t) {
     const conc = testYml.concurrency;
     const SUPERSEDABLE = "github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/'))";
     t.ok('test.yml: 作り直しで取り消すのは PR・統合ブランチ（integ/*）の push・同じ merge queue の仮ブランチ（α のタグは取り消さない）', String(conc['cancel-in-progress']) === `\${{ ${SUPERSEDABLE} }}`, String(conc['cancel-in-progress']));
-    t.ok('test.yml: PR は PR ごと・統合ブランチと merge queue の仮ブランチはブランチごと・ほかの push と手動はイベントと commit ごと・定期実行は cron ごと', conc.group === `test-\${{ github.event_name }}-\${{ github.event.schedule || ((${SUPERSEDABLE}) && github.ref) || github.sha }}`, String(conc.group));
-    const skipped = Object.entries(testYml.jobs).filter(([, job]) => !onPush(job)).map(([id, job]) => job.name ?? id);
-    t.ok('SKIPPED_ON_PUSH は test.yml が push で飛ばすジョブと一致', JSON.stringify(skipped.sort()) === JSON.stringify([...SKIPPED_ON_PUSH].sort()), skipped.join(' | '));
+    t.ok('test.yml: PR は PR ごと・統合ブランチと merge queue の仮ブランチはブランチごと・α のタグと手動はイベントと commit ごと・定期実行は cron ごと', conc.group === `test-\${{ github.event_name }}-\${{ github.event.schedule || ((${SUPERSEDABLE}) && github.ref) || github.sha }}`, String(conc.group));
+    const skipped = Object.entries(testYml.jobs).filter(([, job]) => !onFullRun(job)).map(([id, job]) => job.name ?? id);
+    t.ok('SKIPPED_ON_PUSH は test.yml が merge_group と push で飛ばすジョブと一致', JSON.stringify(skipped.sort()) === JSON.stringify([...SKIPPED_ON_PUSH].sort()), skipped.join(' | '));
 
     const rel = parse(await fs.readFile(path.join(ROOT, '.github/workflows/evaluation-release.yml'), 'utf8'));
     const gate = rel.jobs['ci-gate'];
@@ -724,7 +724,34 @@ export default async function (t) {
       && compareWarn != null && compareWarn.if === `always() && steps.${compareWeb.id}.outcome == 'failure' && startsWith(env.RELEASE_TAG, 'alpha-')`, JSON.stringify([compareWeb, measureShard, collect, compareWarn]));
     const macSmokeRuns = macSmoke.steps.map(s => s.run ?? '').join('\n');
     const macBuildRuns = mac.steps.map(s => s.run ?? '').join('\n');
-    t.ok('macOS の環境の検査（Release environment smoke・Keychain の検査）は mac-smoke に置き、mac のビルドには置かない', /require\('node-pty'\)/.test(macSmokeRuns) && /npm run test:safe-storage/.test(macSmokeRuns) && !/node-pty|test:safe-storage|tests\/run\.mjs/.test(macBuildRuns));
+    // 公開までの一番長い道だった Intel の runner（macos-15-intel）をやめ、x64 も Apple Silicon の runner で x64 の Node（Rosetta 2）で作る・確かめる
+    const stepRuns = job => job.steps.map(s => s.run ?? '').join('\n');
+    t.ok('mac と mac-smoke は両 CPU とも Apple Silicon の runner（macos-15）で、x64 は Rosetta 2 を確かめ、x64 の Node で回す（Intel の runner は使わない）',
+      [mac, macSmoke].every(job => job['runs-on'] === 'macos-15'
+        && job.steps.some(s => s.name === 'Ensure Rosetta 2' && s.if === "matrix.arch == 'x64'" && /arch -x86_64 \/usr\/bin\/true/.test(s.run ?? ''))
+        && job.steps.some(s => String(s.uses ?? '').startsWith('actions/setup-node') && s.with?.architecture === '${{ matrix.arch }}'))
+      && !/macos-\d+-intel/.test(JSON.stringify(rel)));
+    t.ok('Node の CPU が配布物の CPU と違えば、mac のビルドも mac-smoke も先に落とす', /process\.arch\)" = "\$PLY_MAC_ARCH"/.test(stepRuns(mac)) && /process\.arch\)" = "\$\{\{ matrix\.arch \}\}"/.test(stepRuns(macSmoke)));
+    const xcodeVersion = mac.steps.find(s => s.name === 'Xcode version');
+    const helperCache = mac.steps.find(s => String(s.uses ?? '').startsWith('actions/cache'));
+    const helperReuse = mac.steps.find(s => s.name === 'Check Swift helper reuse support');
+    const helperBuild = mac.steps.find(s => s.run === 'node scripts/build-computer-mac.cjs');
+    const macPack = mac.steps.find(s => /desktop:dist/.test(s.run ?? ''));
+    t.ok('Swift のヘルパーは、ソース・選択した Xcode・CPU が同じならキャッシュから戻し、無いときだけ CPU ごとに作る。electron-builder は置いてあるヘルパーを作り直さない',
+      xcodeVersion?.id != null && /xcodebuild -version/.test(xcodeVersion.run ?? '') && /key=\$version-\$build/.test(xcodeVersion.run ?? '') && mac.steps.indexOf(xcodeVersion) < mac.steps.indexOf(helperCache)
+      && helperCache?.with?.path === 'desktop/computer/mac/dist' && /\$\{\{ matrix\.arch \}\}/.test(helperCache.with.key) && /\$\{\{ steps\.xcode\.outputs\.key \}\}/.test(helperCache.with.key) && !/xcode\d+\.\d+/.test(helperCache.with.key)
+      && /hashFiles\('desktop\/computer\/mac\/Package\.swift', 'desktop\/computer\/mac\/Sources\/\*\*', 'scripts\/build-computer-mac\.cjs'\)/.test(helperCache.with.key)
+      && /grep -q 'PLY_COMPUTER_HELPER_PREBUILT' scripts\/build-computer-mac\.cjs/.test(helperReuse?.run ?? '')
+      && helperBuild?.if === `steps.${helperCache.id}.outputs.cache-hit != 'true' && steps.${helperReuse.id}.outputs.supported == 'true'`
+      && mac.steps.indexOf(helperBuild) < mac.steps.indexOf(macPack) && macPack.env?.PLY_COMPUTER_HELPER_PREBUILT === '1', JSON.stringify([xcodeVersion, helperCache, helperReuse, helperBuild]));
+    const packagedSmoke = mac.steps.find(s => s.name === 'Packaged UI startup smoke');
+    t.ok('古いタグの再ビルドでも、Rosetta の最初の起動を待てるよう、画面スモークの入口はワークフローの commit のものを使う（配布物とテスト素材はタグのもの）',
+      packagedSmoke?.['timeout-minutes'] === 8 && /cp release-prep\/scripts\/release-ui-smoke\.mjs scripts\/release-ui-smoke\.mjs\nnode scripts\/release-ui-smoke\.mjs/.test(packagedSmoke.run ?? ''), JSON.stringify(packagedSmoke));
+    t.ok('publish の準備は、履歴だけ全部（blob は checkout する commit の分だけ）取り、npm ci をせず yaml だけを入れる（setup-node の npm キャッシュも使わない）',
+      publishJob.steps.some(s => String(s.uses ?? '').startsWith('actions/checkout') && s.with?.['fetch-depth'] === 0 && s.with?.filter === 'blob:none')
+      && !publishJob.steps.some(s => /npm ci/.test(s.run ?? '') || s.with?.cache === 'npm')
+      && publishJob.steps.some(s => /npm install --prefix \$deps[^\n]*--ignore-scripts[^\n]*"yaml@\$version"/.test(s.run ?? '')));
+    t.ok('macOS の環境の検査（Release environment smoke・Keychain の検査）は mac-smoke に置き、mac のビルドには置かない',/require\('node-pty'\)/.test(macSmokeRuns) && /npm run test:safe-storage/.test(macSmokeRuns) && !/node-pty|test:safe-storage|tests\/run\.mjs/.test(macBuildRuns));
     // web/ の部品は npm run build:web が作る web/generated/（git に入れない）を読むので、web/ を読む suite を回す前に作る（0.47.0-beta.8 の mac-smoke はこれが無く web-account-models が落ちた）
     const buildsWebBeforeTests = job => {
       const at = re => job.steps.findIndex(s => re.test(s.run ?? ''));

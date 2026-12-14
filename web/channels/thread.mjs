@@ -881,13 +881,16 @@ export function createThread(host) {
     setEntry('header', { unsent: !activeSession() });
     paintBrowser();
   }
-  // ブラウザーの入口: チャットと同じ決まり（会話を開いていれば出す）。部品（web/browser-unify.mjs）がホストの caps を受けて
-  // 使えるようになってから出す（pleiad-browser-availability・body の browser-unify）。押されている印は右の欄の開け閉めに合わせる
+  // ブラウザーの入口: チャットと同じ決まり（会話を開いていれば出す）。ホストが右の欄（browserUnify）を返していれば出す。
+  // body の browser-unify は部品（web/browser-unify.mjs）が遅れて読み込まれてから付くので、それだけを待つと、
+  // 起動してチャットで欄を開かずにスレッドへ来たとき一度も出ない（host.browserAvailable がホストの caps を直接見る）。
+  // 押されている印は右の欄の開け閉めに合わせる
   function paintBrowser() {
     const detached = pageBody.classList.contains('side-panel-detached');
     const open = detached || Boolean(document.querySelector('#filePreview[data-panel=chrome-window]:not([hidden])'));
     const label = t(detached ? 'tabs:address.focusWindow' : open ? 'tabs:address.closePanel' : 'tabs:address.openPanel');
-    setEntry('browser', { hidden: !S.threadId || !pageBody.classList.contains('browser-unify'), expanded: open, label, title: label });
+    const available = pageBody.classList.contains('browser-unify') || Boolean(host.browserAvailable?.(host.viewHostId?.() ?? 'local'));
+    setEntry('browser', { hidden: !S.threadId || !available, expanded: open, label, title: label });
   }
   document.addEventListener('pleiad-browser-availability', paintBrowser);
   new MutationObserver(paintBrowser).observe(pageBody, { attributes: true, attributeFilter: ['class'] });

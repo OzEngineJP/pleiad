@@ -244,7 +244,7 @@ import { cardOf, restoreFields, promptHash, CARD_MAX_BYTES } from './turn-card.m
 import { readHolderSources, ADOPT_TURN_MARK } from './adopt.mjs';
 import { holderLink } from './holder/link.mjs';
 import { acquire as acquireDb, closeAll as closeDataDb } from './db.mjs';
-import { createApprovalIds } from './approval-id.mjs';
+import { createApprovalIds, approvalCardId } from './approval-id.mjs';
 import { createScreencastHub, screencastCommand } from './browser-screencast.mjs';
 import { createChromeConnection, autoAllowOf } from './chrome/connection.mjs';
 import { chromeLinkEnabled, openChromeLink, shutdownHolderIfIdle } from './chrome/link.mjs';
@@ -631,6 +631,8 @@ delete process.env.AGENT_BROWSER_SESSION;
 addCliToPath(process.env);
 // このサーバーが起動した時刻。ready で配る。画面は、これより前の更新による中断だけを「更新の後」とみなす（web/interrupt.mjs の updateInterrupted）
 const SERVER_STARTED_AT = Date.now();
+/** 画面から届いた、人の最後の操作の時刻（app.userActive）。一度も届いていなければ null。保存しない（再起動の間の時計はランナーが持つ） */
+let lastUserActiveAt = null;
 const WEB = process.env.PLEIAD_WEB_DIR
   ? path.resolve(process.env.PLEIAD_WEB_DIR) : path.join(HERE, "..", "web");
 // 画面の言語（設定値と解決後）。起動時と設定を変えたときに決め直す。ready と prefs イベントで配る（docs/design.md）。
@@ -6713,7 +6715,11 @@ const opsApp = {
     const items = await sessionSearch.sentMessages({ rows, first: sessionId ?? null, shell, limit: Math.min(limit, SENT_MAX), textMax: SENT_TEXT_MAX });
     return { items };
   },
-  status: async () => ({ version: APP_VERSION, protocolVersion: P.PROTOCOL_VERSION, startedAt: SERVER_STARTED_AT, locale: { ...locale }, running: (await runningWork()).count }),
+  status: async () => ({ version: APP_VERSION, protocolVersion: P.PROTOCOL_VERSION, startedAt: SERVER_STARTED_AT, locale: { ...locale }, running: (await runningWork()).count,
+    userIdleMs: lastUserActiveAt === null ? null : Math.max(0, Math.floor(Date.now() - lastUserActiveAt)) }),
+  // 画面が、人の操作（入力・送信・画面の切り替え）の印を知らせる。時刻をメモリに持つだけ（保存しない）。
+  // クラウドのホストを動かす側が、app.status の userIdleMs で「人が操作していない時間」を読む
+  userActive: () => { lastUserActiveAt = Date.now(); return { recorded: true }; },
   // Allow for 25 s to flush renderer drafts and 10 s to acquire the update lock, plus IPC and disk writes.
   lifecycle: createDesktopLifecycleClient({ port: mainPort, version: APP_VERSION, timeoutMs: 60_000 }),
   // 外の AI の MCP の設定に貼る pleiad mcp（app.cliSetup。core/cli-launcher.mjs）
@@ -10007,7 +10013,9 @@ function permissionNotice(id, payload, scoped = false) {
 
 function notifyWaiting(ws, scope = null) {
   for (const [id, w] of runtime.waiting) {
-    if (w.relay || w.notified || w.payload.thread) continue;
+    // 手元の子の承認を祖先へ複製したカード（relay && !remote）は元のカードで通知済みなので飛ばす。
+    // ほかのホストの子の承認の中継（relay && remote）はこの PC に元のカードが無いので通知する
+    if ((w.relay && !w.remote) || w.notified || w.payload.thread) continue;
     if (scope) {
       const card = { ...w.payload, remote: w.remote };
       void browserCanSeeCard(scope, card).then(visible => {
@@ -10030,6 +10038,40 @@ function notifyNewWaiting(id) {
   const w = runtime.waiting.get(id);
   if (!w || w.notified || w.payload.thread) return;
   w.notified = sendTo({ kind: P.EVENT, event: permissionNotice(id, w.payload) }, w);
+}
+
+/**
+ * 承認・質問のカードが開いたときの知らせ（bot のスレッド印・あなた待ち・スマホ通知・PC 通知）。
+ * 手元の askPermission と、ホストの子の承認の中継（remoteCards.open）が同じ道を通る。
+ * silent: 再起動で作り直した中継など、既に通知済みの承認は通知・受信箱の追加を重ねない。
+ * deferNotice: 会話の題を非同期で読んでから PC 通知を送る（同期の open のため）
+ */
+function announcePermissionOpened({ id, payload, askedAt, detached = false, via = null, recipientUid = null, silent = false, deferNotice = false }) {
+  botHost?.onPermission({ id, ...payload, sessionId: via || payload.sessionId, askedAt, detached: Boolean(detached) }, 'open', { silent });
+  if (silent) return;
+  // 通知の一覧のあなた待ち。委譲の子の承認は、カードが出ている依頼元の会話へ飛ぶ
+  if (payload.sessionId) void inboxSources.permissionOpened({ id, sessionId: payload.sessionId, kind: payload.kind, via, chrome: Boolean(payload.browserHandoff || payload.chromeWait), recipientUid });
+  // 離れたスマホへ（画面が居るかによらない。委譲の子の承認・質問は子の会話の分だけ。中継の複製は送らない）
+  // （会話名を読むあいだに決着していたら送らない。送ると取り消しが先に行ってしまい、通知が残る）
+  if (payload.sessionId) {
+    conversationTitleOf(payload.sessionId).then(title => {
+      const cur = runtime.waiting.get(id);
+      if (!cur) return;
+      if (title && !cur.payload.conversationTitle) cur.payload.conversationTitle = title;
+      pushNotifier.approval({ id, sessionId: payload.sessionId, kind: payload.kind, title });
+      if (deferNotice) notifyNewWaiting(id);
+    }).catch(() => { if (deferNotice) notifyNewWaiting(id); });
+  }
+  if (!deferNotice) notifyNewWaiting(id);
+}
+
+/** 承認・質問のカードが決着したときの後片付け（スマホ通知の取り消し・あなた待ちの決着・bot のスレッド印） */
+function announcePermissionSettled({ id, payload, answer, via = null, answeredBy = null }) {
+  // スマホに出ている承認・質問の通知を消す（どの端末で答えても、ターンが終わっても）
+  pushNotifier.approvalResolved({ id, sessionId: payload.sessionId });
+  // 通知の一覧のあなた待ちを決着させる（承認済み・回答済み・却下・取り消し）
+  void inboxSources.permissionSettled({ id, answer, kind: payload.kind, answeredBy });
+  botHost?.onPermission({ id, ...payload, sessionId: via || payload.sessionId }, 'settled');
 }
 
 function screenWork({ permissions, ...work }) { return work; }
@@ -10104,8 +10146,8 @@ async function runningWork() {
   // ターンの外で裏に残っている作業（Codex のバックグラウンド端末など）。
   // count には入れない: デスクトップは count > 0 の間は終了させないが、これは Pleiad から止める口が無い
   // held: 引き継ぎで止まらない作業（保持役の子の app-server の裏の端末。Codex。新しいサーバーが app-server に聞き直して数え直す。無停止の更新 段階 3）。切り替えは止まるものとして聞かない
-  const background = [...runtime.background.values()].map((b) => ({
-    kind: "background", ...b, tasks: b.tasks.map((x) => ({ ...x })), ...(getBackend(b.backend)?.holdsBackground?.() ? { held: true } : {}),
+  const background = [...runtime.background.values()].map(({ account, ...b }) => ({
+    kind: "background", ...b, tasks: b.tasks.map((x) => ({ ...x })), ...(getBackend(b.backend)?.holdsBackground?.({ account }) ? { held: true } : {}),
   }));
   // pleiad_shell の裏のジョブ。保持役の子なら held（引き継ぎで止まらない）
   for (const sessionId of shellBridge.sessionsWithJobs()) {
@@ -10551,13 +10593,9 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       remoteRelay?.end(answer?.messageKey === 'aborted' ? 'abort' : 'host', answer?.allow === true);
       // 呼び出し側へ生の答え（messageKey 付き）を渡す。操作待ち（core/chrome/handoff.mjs）が断る・中断を見分ける
       try { onSettle?.(answer); } catch (e) { console.error('  onSettle:', String(e?.message ?? e)); }
-      // スマホに出ている承認・質問の通知を消す（どの端末で答えても、ターンが終わっても）
-      pushNotifier.approvalResolved({ id: cards[0].id, sessionId: payload.sessionId });
-      // 通知の一覧のあなた待ちを決着させる（承認済み・回答済み・却下・取り消し）
-      void inboxSources.permissionSettled({ id: cards[0].id, answer, kind: payload.kind, answeredBy: answer?.answeredBy ?? null });
       // 人の回答以外（中断・ターンの終わり・ホスト不在）で閉じた質問は、理由と中身を会話に残す（Issue #231）
       if (answer?.allow !== true) noteClosedQuestion(cards[0].id, payload, answer?.messageKey);
-      botHost?.onPermission({ id: cards[0].id, ...payload }, 'settled');
+      announcePermissionSettled({ id: cards[0].id, payload, answer, via: ancestors[0] ?? null, answeredBy: answer?.answeredBy ?? null });
       signal?.removeEventListener?.("abort", onAbort);
       // answeredBy（答えた人の uid）は通知の行に残すだけで、エージェントへは渡さない
       const { messageKey, messageParams, answeredBy: _answeredBy, ...rest } = localize(answer);
@@ -10617,19 +10655,8 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
         },
       });
     }
-    botHost?.onPermission({ id: cards[0].id, ...payload, askedAt: restoredCards.get(cards[0].id)?.askedAt }, 'open');
-    // 通知の一覧のあなた待ち。委譲の子の承認は、カードが出ている依頼元の会話へ飛ぶ
-    if (payload.sessionId) void inboxSources.permissionOpened({ id: cards[0].id, sessionId: payload.sessionId, kind: payload.kind, via: ancestors[0] ?? null, chrome: Boolean(payload.browserHandoff || payload.chromeWait), recipientUid: requesterUid });
+    announcePermissionOpened({ id: cards[0].id, payload, askedAt: restoredCards.get(cards[0].id)?.askedAt, detached, via: ancestors[0] ?? null, recipientUid: requesterUid });
     signal?.addEventListener?.("abort", onAbort, { once: true });
-    // 離れたスマホへ（画面が居るかによらない。委譲の子の承認・質問は子の会話の分だけ。中継の複製は送らない）
-    // （会話名を読むあいだに決着していたら送らない。送ると取り消しが先に行ってしまい、通知が残る）
-    if (payload.sessionId) {
-      conversationTitleOf(payload.sessionId).then(title => {
-        if (runtime.waiting.has(cards[0].id)) pushNotifier.approval({ id: cards[0].id, sessionId: payload.sessionId, kind: payload.kind, title });
-      }).catch(() => {});
-    }
-
-    notifyNewWaiting(cards[0].id);
     if (!runtime.sockets.size && graceExpired()) return giveUp();
     permissionsChanged();
   });
@@ -11273,16 +11300,22 @@ const chromeWaitOf = bh => ({ reason: bh?.reason ?? null, state: bh?.state ?? nu
   message: typeof bh?.message === 'string' ? bh.message : null });
 const remoteCards = {
   open(c) {
-    const id = crypto.randomUUID();
+    // ホストと中継の id から決まる id。この PC の Pleiad が再起動してカードを作り直しても同じ id になり、
+    // 受信箱の行・PC 通知・スマホ通知を重ねない
+    const id = approvalCardId(`remote:${c.hostId}`, c.relayId);
     const child = c.childTitle || t('permission.childConversation');
     const remote = { hostId: c.hostId, hostName: c.hostName, relayId: c.relayId, taskId: c.taskId, online: c.online !== false, ...(c.hostOnly ? { hostOnly: true } : {}),
       ...(c.childSessionId ? { childSessionId: c.childSessionId } : {}) };
     const payload = { type: 'permission', kind: c.kind === 'question' ? 'question' : 'tool', toolName: c.toolName, input: c.input, sessionId: c.sessionId, toolUseID: undefined,
       title: c.title ? t('permission.relayTitleWith', { child, title: c.title }) : t('permission.relayTitle', { child }), conversationTitle: '',
       canAlways: false, remote, ...(c.kind === 'question' ? { questions: c.questions } : {}), ...(c.chromeWait ? { chromeWait: c.chromeWait } : {}) };
+    const askedAt = c.askedAt ?? new Date().toISOString();
+    // 同じ承認のあなた待ちが既に受信箱にあれば開き直すだけで、通知を重ねない（この PC の再起動で作り直したとき）
+    const reopened = Boolean(payload.sessionId) && inbox.reopen(`wait:${id}`);
     // settle は使わない（決着はホストの便りか、画面の人の答え。remoteDelegation が closeRelay で消す）
-    runtime.waiting.set(id, { settle: () => {}, payload, askedAt: c.askedAt ?? new Date().toISOString(), relay: true, notified: false, detached: false, remote });
+    runtime.waiting.set(id, { settle: () => {}, payload, askedAt, relay: true, notified: reopened, detached: false, remote });
     waitingChanged();
+    announcePermissionOpened({ id, payload, askedAt, silent: reopened, deferNotice: Boolean(payload.sessionId) });
     permissionsChanged();
     return id;
   },
@@ -11301,6 +11334,10 @@ const remoteCards = {
     runtime.waiting.delete(id);
     waitingChanged([{ id, sessionId: w.payload.sessionId, by: resolution?.by ?? null,
       allow: resolution?.allow ?? null, peer: resolution?.hostName ?? w.remote.hostName }]);
+    // この PC かホストで答えたときは allow をそのまま決着にし、中断・ホスト停止・離脱は取り消し（cancelled）
+    const answered = resolution?.by === 'device' || resolution?.by === 'host';
+    const answer = answered ? { allow: resolution.allow === true } : { allow: false, messageKey: 'aborted' };
+    announcePermissionSettled({ id, payload: w.payload, answer });
     permissionsChanged();
   },
   online(hostId, flag) {
@@ -12059,7 +12096,7 @@ for (const b of listBackends({ includeUnavailable: true })) {
       const valid = key.host ? key.host === url.host : url.origin === official && key.provider === protocol;
       return valid ? apiKeys.keyValue(key.id) : null;
     },
-    background: (sessionId, tasks) => setBackground(b, sessionId, tasks),
+    background: (sessionId, tasks, options) => setBackground(b, sessionId, tasks, options),
     event: (emit => (sessionId, event) => emit(event, sessionId))(contractEmit((event, sessionId) => emitOutsideTurn(sessionId, event), b.id, { outsideTurn: true })),
   });
 }
@@ -14063,7 +14100,7 @@ function awaitedBackground(sessionId) {
 /** 新しいサーバーへ引き継げない裏の作業（保持役に載っていない pleiad_shell のジョブと、保持しないバックエンドの裏の作業）がある会話か */
 function unheldBackground(sessionId) {
   const work = runtime.background.get(sessionId);
-  return shellBridge.jobs(sessionId).some(job => job.running && job.listed && !job.held) || Boolean(work && !getBackend(work.backend)?.holdsBackground?.());
+  return shellBridge.jobs(sessionId).some(job => job.running && job.listed && !job.held) || Boolean(work && !getBackend(work.backend)?.holdsBackground?.({ account: work.account }));
 }
 
 /**
@@ -14074,7 +14111,7 @@ function unheldBackground(sessionId) {
 function childWaitsOnHeldJobs(task) {
   const id = task.sessionId;
   if (!id || task.status !== 'running' || sessionBusy(id) || agentTasks.joining(task.taskId) || outbox.busySessions().includes(id)) return false;
-  if (runtime.background.has(id) || shellEndWaiting(id)) return false;
+  if (awaitedBackground(id) || shellEndWaiting(id)) return false;
   if (agentTasks.list(id).some(r => ['queued', 'running', 'cancelling'].includes(r.status) || ['pending', 'delivering'].includes(r.notification))) return false;
   const running = shellBridge.jobs(id).filter(job => job.running);
   return running.length > 0 && running.every(job => job.held);
@@ -14101,7 +14138,7 @@ function watchChildBackground(turn) {
  * 会話に紐づく、ターンの外で裏に残っている作業。バックエンドが全量で渡し、空で消える。
  * running の background に載り、web は一覧の行と稼働表示を衛星にする（design-system.md）。
  */
-function setBackground(backend, sessionId, tasks) {
+function setBackground(backend, sessionId, tasks, { account = null } = {}) {
   if (!sessionId) return;
   const list = (Array.isArray(tasks) ? tasks : [])
     .filter((x) => x && typeof x.id === "string" && x.id)
@@ -14118,7 +14155,8 @@ function setBackground(backend, sessionId, tasks) {
     runtime.background.delete(sessionId);
   } else {
     if (had && JSON.stringify(had.tasks) === JSON.stringify(list)) return;
-    runtime.background.set(sessionId, { sessionId, backend: backend.id, tasks: list, since: had?.since ?? new Date().toISOString() });
+    // account: 保持役を接続先ごとに見る（holdsBackground）ための印。画面へは出さない（runningWork が外す）
+    runtime.background.set(sessionId, { sessionId, backend: backend.id, tasks: list, since: had?.since ?? new Date().toISOString(), ...(account ? { account } : {}) });
   }
   syncRunningPoll();
   broadcastRunning();
@@ -15335,7 +15373,7 @@ wss.on("connection", (ws, req) => {
           const accepted = await acceptMessage(sessionId, messageId, args, { rewind });
           voiceScreen?.sent(sessionId);
           // 人の発言: 同じ会話の文字の質問と、リンクが指す質問に答えた（入力欄の上の「あなた待ち」から消す）。送った人が受け手の質問だけ（メンバーは actorUid、オーナーは null）
-          void inboxSources.humanSaid({ place: `s/${sessionId}`, text: prompt, answeredIn: `s/${sessionId}/${messageId}`, byUid: actorOf(browserScope)?.actorUid ?? null });
+          void inboxSources.humanSaid({ place: `s/${sessionId}`, waitId: msg.args.waitId, text: prompt, answeredIn: `s/${sessionId}/${messageId}`, byUid: actorOf(browserScope)?.actorUid ?? null });
           return reply(true, accepted);
         }
         // 入力欄の `!`（シェルの行）。人の操作なので承認モードは掛けない。送信待ちにも送り直しの控えにも積まない
@@ -16111,10 +16149,12 @@ mainPort.on("message", async ({ data }) => {
       return ctx?.taskId ?? ctx?.hooks?.taskId;
     }).filter(Boolean));
     // Native approvals are replayed from the holder. A server-side tool callback is not.
+    // 中継のカード（祖先の会話への複製と、ホストの子の承認の写し。どちらも relay: true）は数えない（runningWork と同じ）。
+    // 複製は元の承認が 1 件として数えられる。ホストのカードは表示用の写しで、つなぎ直したホストが中継の一覧を送り直して作り直す
     const stopping = wait => !wait.replayable || !preserved.has(wait.origin);
     // 人の答えを待つサーバー側の承認（withdrawable）は、ほかに止める理由が無いときだけ取り下げて更新を通す。ここでは数えない（取り下げは下、lock を取れた後）
     const withdrawing = wait => data.preserveTurns && wait.withdrawable === true;
-    const waits = blockingWaits().filter(wait => stopping(wait) && !withdrawing(wait));
+    const waits = blockingWaits().filter(wait => !wait.relay && stopping(wait) && !withdrawing(wait));
     // 委譲の子。返答を終えて保持役のジョブだけを待っている子は、新しいサーバーが引き継ぐので止めない（childWaitsOnHeldJobs）。
     // 残った子が全部、ターンの無いまま引き継げない裏の作業を待っているだけなら、理由は裏の作業と言う
     const blockers = agentTasks.restartBlockers({ preservedTasks, handover: childWaitsOnHeldJobs, preserve: Boolean(data.preserveTurns) });
@@ -16140,7 +16180,7 @@ mainPort.on("message", async ({ data }) => {
     if (ok) lifecycleLeaseId = data.leaseId ?? null;
     // lock が取れた（ほかの理由が無く、答えを送っている最中の承認も無い）ので、残る承認を取り下げる。lock 中の出し直しは askPermission が取り下げのまま返す。
     // 後で更新が別の理由で失敗しても元に戻さない（AI は同じ操作をもう一度求める）
-    const withdrawn = ok ? await withdrawApprovals(() => blockingWaits().filter(wait => stopping(wait) && withdrawing(wait))) : null;
+    const withdrawn = ok ? await withdrawApprovals(() => blockingWaits().filter(wait => !wait.relay && stopping(wait) && withdrawing(wait))) : null;
     // 題名は会話の題名、無ければ委譲の題名。読むのに手間取っても断りの返事は待たせない（UPDATE_LOCK_TITLE_MS で空のまま返す。画面は既定の名前で出す）
     const taskTitles = new Map(blockers.filter(b => !b.settling && b.sessionId && b.title).map(b => [b.sessionId, b.title]));
     const titleOf = sessionId => new Promise(resolve => {

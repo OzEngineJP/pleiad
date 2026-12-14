@@ -1205,7 +1205,7 @@ const noSuchMethod = (err) =>
 
 const report = (w) => {
   for (const x of w.tracker.list()) host?.event?.(w.sessionId, { type: "task.command", id: x.id, state: "background" });
-  host?.background?.(w.sessionId, w.tracker.list());
+  host?.background?.(w.sessionId, w.tracker.list(), { account });   // 保持役は接続先ごと（holdsBackground）
   syncReconcile();
   heldAppServer()?.touchLabel();   // 保持役の札の watch（裏の端末を数えているスレッド）
 };

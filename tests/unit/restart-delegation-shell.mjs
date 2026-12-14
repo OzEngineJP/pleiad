@@ -154,6 +154,45 @@ export default async function (t) {
     }
   }
 
+  // ---- 1b. 保持役のジョブに加えて、待たない端末（Codex。保持役に載る）が残った子も、門を止めない（終わりを待つのは保持役のジョブだけ）
+  {
+    const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-restart-delegation-shell-term-')));
+    const dataDir = path.join(scratch, 'data');
+    const root = path.join(scratch, 'runtime');
+    const gate = path.join(scratch, 'gate').replace(/\\/g, '/');
+    const env = { PLEIAD_BACKENDS: 'fake', PLEIAD_RUNTIME_ROOT: root, FAKE_HOLDS_ACCOUNT: 'registered' };
+    let holderPid = null, a = null, c = null, link = null;
+    try {
+      const found = await ensureHolder({ dataDir, root, idleMs: 60_000, timeoutMs: 20_000 });
+      holderPid = found.pid;
+      found.client.close();
+      a = await startServer({ env: { ...env, PLEIAD_HANDOVER: 'on' }, dataDir, timeoutMs: 30_000 });
+      link = await attachMain(dataDir, a);
+      c = await open({ port: a.port, token: a.token, autoAllow: true });
+      const { task } = await delegateWaitingChild(c, gate, '保持役のジョブと端末を待つ子').catch(error => { throw new Error(`${error.message}\n${a.tail(60)}`); });
+      // 子の会話に、保持役に載る端末（結果を待たない）を足す。子はまだジョブの終わりだけを待っている
+      await c.runTurn({ sessionId: task.sessionId, prompt: 'term account:registered 端末を残した' }, { ms: WAIT_MS });
+      await until(async () => !(await c.cmd('running')).turns?.some(row => row.sessionId === task.sessionId), WAIT_MS, '子のターンが終わる');
+      const terminal = (await c.cmd('running')).background?.find(row => row.sessionId === task.sessionId);
+      const lock = await link.lock();
+      t.ok('保持役のジョブと、待たない端末（保持役に載る）だけが残った子は、更新の門を止めない',
+        terminal?.held === true && lock.ok === true && lock.sessions.length === 0,
+        JSON.stringify({ terminal, ok: lock.ok, reason: lock.reason, sessions: lock.sessions, tail: lock.ok ? undefined : a.tail(20) }));
+    } finally {
+      c?.close();
+      link?.leave();
+      await a?.stop().catch(() => {});
+      await fs.writeFile(gate, 'open').catch(() => {});
+      if (holderPid && alive(holderPid)) {
+        const probe = await connectHolder({ dataDir, root }).catch(() => null);
+        probe?.shutdown();
+        probe?.close();
+        await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { try { process.kill(holderPid); } catch { /* 既に終わっている */ } });
+      }
+      await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
   // ---- 2. 保持役に載らないジョブを待つ子: 門は断り、理由は裏の作業、止めている会話（子）を返す
   {
     const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-restart-delegation-shell-off-')));
