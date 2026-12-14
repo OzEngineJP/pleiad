@@ -294,7 +294,7 @@ export default async function (t) {
       t.ok('画面の訳が両言語にある', labels.length > 10 && labels.every(key => dict.ja[key] && dict.en[key]));
     } finally { dom.window.close(); }
   }
-  // ---- プライバシーポリシーへのリンク（Google Play はアプリの中にも求める。docs/android-releases.md「Google Play」）
+  // ---- プライバシーポリシーへのリンク（Google Play はアプリの中にも求める。docs/android-releases.md）
   const page = (url) => url.match(/^https:\/\/pleiad\.dev\/(.*)$/)?.[1];
   t.ok('起動画面からプライバシーポリシーを開ける（言語ごとのサイトのページがある）',
     [dict.ja['hosts.privacyUrl'], dict.en['hosts.privacyUrl']].every(u => page(u) != null && fs.existsSync(path.join(ROOT, 'site', page(u), 'index.html')))

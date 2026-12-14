@@ -16,7 +16,7 @@ RELAY_ENROLL_SECRET=$(node -e "console.log(require('crypto').randomBytes(32).toS
 curl http://127.0.0.1:8080/healthz   # ok
 ```
 
-環境変数は [自前の中継の設定](../docs/specs/remote-relay.md#自前の中継の設定)のとおり。`RELAY_ENROLL_SECRET`（32 字以上）が無ければ起動しない。
+環境変数は [自前の中継の設定](../docs/specs/remote-relay.md)のとおり。`RELAY_ENROLL_SECRET`（32 字以上）が無ければ起動しない。
 
 ## Docker で置く
 

@@ -7,7 +7,7 @@
 // ログにパス・文・頼みの中身を書かない。
 import { inspectFile as defaultInspect } from './file-preview.mjs';
 
-/** 受ける頼みの種類（web/pages/README.md の「ホストへの操作要求」。commit は今のページが送らないので受けない） */
+/** 受ける頼みの種類（web/pages/README.md。commit は今のページが送らないので受けない） */
 export const REQUEST_TYPES = Object.freeze(['file-menu', 'use-file', 'use-text', 'jump', 'worktree', 'open-viz']);
 /** 作業場所の書き込みの頼みの action */
 export const WORKTREE_ACTIONS = Object.freeze(['keep', 'ask', 'unask', 'archive', 'discard', 'restore']);

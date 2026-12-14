@@ -1,4 +1,4 @@
-// プロフィールを選ぶメニューの中身（docs/specs/web.md「プロフィール」）。どこからでも呼べる部品で、web/ui/components/Menu.tsx の項目の形を返す。
+// プロフィールを選ぶメニューの中身（docs/specs/web.md）。どこからでも呼べる部品で、web/ui/components/Menu.tsx の項目の形を返す。
 // Chrome タブの道具の列への差し込みは呼び出し側が受け持つ。
 import { t as translate } from './i18n.mjs';
 import { parseProfileKey, profileKey, noteOf, browserLabel, profileLabel } from './chrome-profile-model.mjs';

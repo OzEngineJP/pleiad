@@ -1,4 +1,4 @@
-// 走っている印（docs/design-system.md §6 と同じ式。先端も尾も戻らない）。トップの模型・スマホの絵・ヒーローで使う
+// 走っている印（docs/design-system.md と同じ式。先端も尾も戻らない）。トップの模型・スマホの絵・ヒーローで使う
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const arcs = new Set();
 let arcLoop = 0;

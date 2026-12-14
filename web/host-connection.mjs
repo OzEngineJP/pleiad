@@ -15,7 +15,7 @@ export function hostAccessLost(state) {
   return state === 'no-access' || state === 'sign-in-required' || state === 'approval-required';
 }
 
-// 元の状態の名前 → 8 分類（contract-multi-host.md §4 の表）。知らない名前は error
+// 元の状態の名前 → 8 分類（contract-multi-host.md の表）。知らない名前は error
 const TABLES = Object.freeze({
   plus: {
     idle: 'connecting', connecting: 'connecting', reconnecting: 'connecting', 'loading-hosts': 'connecting',
@@ -60,7 +60,7 @@ export function failureOf(hostId, state, { code, message } = {}) {
 }
 
 /**
- * 会話の鍵 (hostId, sessionId) を解決する純粋な関数（contract-multi-host.md §2）。
+ * 会話の鍵 (hostId, sessionId) を解決する純粋な関数（contract-multi-host.md）。
  * 知らないホストや古い鍵ではほかのホストを探して回らず not-found を返す。
  * @param {{ hostId?: string | null, sessionId?: string | null }} key
  * @param {{

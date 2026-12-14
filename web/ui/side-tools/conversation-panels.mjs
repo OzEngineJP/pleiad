@@ -201,7 +201,7 @@ export function createConversationPanels(dependencies) {
     );
   }
 
-  // タイトル行の入口と、共通読み込みの会話に残る一行（docs/design-system.md §9）。
+  // タイトル行の入口と、共通読み込みの会話に残る一行（docs/design-system.md）。
   // 出所はどちらも sessionContext の記録で、ターンの開始に届く contextUsage で更新する。
 
   /**

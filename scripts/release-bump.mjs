@@ -23,7 +23,7 @@
 //   --docs-unchanged <理由>  見える機能が前の版から変わったのに site/docs が変わっていないときの逃げ道。
 //                     生成の一覧で足りるなど、ページを変えなくてよい理由を書くと通る（理由は出力に残る）
 //
-// α（X.Y.Z-alpha.N。docs/desktop-releases.md「α 版」）: 統合ブランチ（integ/*）の上で版を上げ、タグ alpha-v<version> を作る。
+// α（X.Y.Z-alpha.N。docs/desktop-releases.md）: 統合ブランチ（integ/*）の上で版を上げ、タグ alpha-v<version> を作る。
 //   X.Y.Z は今までの β・安定版の X.Y.Z より新しくする（PATCH を 1 つ上げる）。--from・--stable は使わない。統合ブランチは origin/main を
 //   含み、origin/<ブランチ> より遅れていないこと。--push は `git push --atomic origin <ブランチ> alpha-v<version>` の後に、
 //   `gh workflow run evaluation-release.yml --ref main -f tag=alpha-v<version>` で公開を起こす（alpha-v のタグの push では起きない）。
@@ -35,7 +35,7 @@
 // 前提: ブランチが main（α は integ/*）・作業ツリーが clean（原稿 releases/<version>.json だけ未追跡でよい）・origin より遅れていない・
 // 版が今までのどれより新しい・タグ v<version>（α は alpha-v<version>）がローカルにも origin にも無い。1 つでも外れたら何も書かずに止まる。
 // 書いた後に失敗したら、版と生成物は元に戻す。CRLF のファイルは CRLF のまま保つ（1 行ずつの書き換えで、改行には触れない）。
-// 手元の npm test 全部は走らせない: 赤い commit は CI の結果を読む ci-gate が公開を止める（docs/desktop-releases.md「バージョンと原稿」）。
+// 手元の npm test 全部は走らせない: 赤い commit は CI の結果を読む ci-gate が公開を止める（docs/desktop-releases.md）。
 // 終了コード: 0 できた / 1 前提か手順が失敗 / 2 引数が不正 / 3 原稿の雛形を置いた（書いてからもう一度）
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -533,7 +533,7 @@ export function githubRepoOf(url) {
 
 /**
  * α の push と公開の起動。alpha-v のタグの push では Evaluation release が起きない（push の起動は v[0-9]* のタグだけ）ので、
- * 統合ブランチとタグを一緒に送ったあと、main のワークフローを tag を渡して起こす（docs/desktop-releases.md「α 版」）
+ * 統合ブランチとタグを一緒に送ったあと、main のワークフローを tag を渡して起こす（docs/desktop-releases.md）
  */
 function pushAlpha({ o, git, run, out, err, branch, tag }) {
   const pushCmd = `git push --atomic origin ${branch} ${tag}`;

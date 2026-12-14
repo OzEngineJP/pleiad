@@ -352,7 +352,7 @@ export default async function (t) {
     let bad = 0;
     for (const tag of ['main', 'v1.2.3^{tree}', '--help', 'v9.9.9']) { try { resolveTagCommit(tag, dir); } catch { bad += 1; } }
     t.ok('リリースのタグの形でない・無いタグは例外', bad === 4, bad);
-    // α（統合ブランチの commit。docs/desktop-releases.md「α 版」）: タグは alpha-v<X.Y.Z-alpha.N> だけ。取り違えた形は例外
+    // α（統合ブランチの commit。docs/desktop-releases.md）: タグは alpha-v<X.Y.Z-alpha.N> だけ。取り違えた形は例外
     git('tag', 'alpha-v1.2.5-alpha.1');
     git('tag', 'v1.2.5-alpha.1');
     git('tag', 'alpha-v1.2.5-beta.1');
@@ -654,8 +654,8 @@ export default async function (t) {
     // サイトの組み直し（site/README.md）は秘密を使うので、書く権限を持つ publish から分け、publish が通ったときだけ走る
     const siteRebuild = rel.jobs['site-rebuild'];
     const SITE_REBUILD_IF = `\${{ !cancelled() && needs.publish.result == 'success' && ${ACTOR_IF} }}`;
-    // Plus への通知（docs/desktop-releases.md「Plus への通知」）もサイトの組み直しと同じ形: publish の後、秘密 1 つ、権限なし。
-    // ただし α（alpha-v のタグ）では起こさない（Plus のアプリは β・安定版だけを配る。docs/desktop-releases.md「α 版」）
+    // Plus への通知（docs/desktop-releases.md）もサイトの組み直しと同じ形: publish の後、秘密 1 つ、権限なし。
+    // ただし α（alpha-v のタグ）では起こさない（Plus のアプリは β・安定版だけを配る。docs/desktop-releases.md）
     const plusRelease = rel.jobs['plus-app-release'];
     const PLUS_RELEASE_IF = `\${{ !cancelled() && needs.publish.result == 'success' && !startsWith(inputs.tag || github.ref_name, 'alpha-') && ${ACTOR_IF} }}`;
     t.ok('ジョブはタグの解決・照合・テスト・速さの比べの判定・ビルド・macOS の検査・公開・サイトの組み直し・Plus への通知だけ（足したら下の権限・秘密・動かせる人の判定に入れる）', JSON.stringify(Object.keys(rel.jobs).sort()) === JSON.stringify(['ci-gate', 'mac', 'mac-smoke', 'plus-app-release', 'publish', 'release-tests', 'release-ui-perf', 'site-rebuild', 'source', 'windows']), JSON.stringify(Object.keys(rel.jobs)));
@@ -775,7 +775,7 @@ export default async function (t) {
     // α は source のジョブで、GitHub の守りとデータの形式の番号を確かめる（scripts/release-alpha-guard.mjs。読むだけの権限・秘密なし）
     const alphaGuard = sourceJob?.steps?.find(s => /release-alpha-guard\.mjs/.test(s.run ?? ''));
     t.ok('source のジョブは α のタグのときだけ release-alpha-guard.mjs を、source の commit と origin/main で回す', alphaGuard?.if === "startsWith(env.RELEASE_TAG, 'alpha-')" && /--tag "\$RELEASE_TAG" --sha "\$SOURCE_SHA" --repo "\$GITHUB_REPOSITORY" --base origin\/main/.test(alphaGuard.run) && alphaGuard.env?.GITHUB_TOKEN === '${{ github.token }}' && alphaGuard.env?.SOURCE_SHA === '${{ steps.resolve.outputs.sha }}', JSON.stringify(alphaGuard));
-    // α（docs/desktop-releases.md「α 版」）: v のタグは今までどおり main にある commit だけ。alpha-v のタグは main からの手動実行だけで、
+    // α（docs/desktop-releases.md）: v のタグは今までどおり main にある commit だけ。alpha-v のタグは main からの手動実行だけで、
     // origin の integ/* にある commit、かつ α を知るソース（desktop/release-channel.cjs がタグと package.json の版を照らす）だけ
     const sourceJobs = [releaseTests, uiPerf, windows, mac, macSmoke, publishJob];
     t.ok('どの「Validate release source」も、v のタグは main にあるか（merge-base --is-ancestor HEAD origin/main）を確かめる', sourceJobs.every(job => /'\^v\\d\+.*\(-beta\\\.\\d\+\)\?\$'|\^v\[0-9\]\+.*\(-beta\\\.\[0-9\]\+\)\?\$/.test(validateRun(job)) && /merge-base --is-ancestor HEAD origin\/main/.test(validateRun(job))), JSON.stringify(sourceJobs.map(validateRun)));

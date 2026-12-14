@@ -25,7 +25,7 @@ export function behindOfTasks(tasks, { waiting = false } = {}) {
   if (!live.length && !waiting) return null;
   return {
     n: Math.max(1, live.length),
-    // 委譲した Pleiad タスクも利用者から見ればサブエージェント。呼び分けない（docs/design-system.md「バックグラウンド」）
+    // 委譲した Pleiad タスクも利用者から見ればサブエージェント。呼び分けない（docs/design-system.md）
     label: live.every(x => x.kind === 'agent' || x.kind === 'task') ? t('timeline.behind.subagents')
       : live.every(x => x.kind === 'shell') ? t('timeline.behind.commands')
       : t('activity.waitingBackground'),
@@ -167,7 +167,7 @@ export function createClientWorkStatus(dependencies) {
     dependencies.syncRunState();
     dependencies.activity.sync();
     dependencies.paintSettingsNotice();
-    // 今更新すると引き継げない会話（ターンの updateStops）を、更新の促しと「入れて再起動」のそばの印へ（docs/specs/host.md「更新の前の知らせ」）
+    // 今更新すると引き継げない会話（ターンの updateStops）を、更新の促しと「入れて再起動」のそばの印へ（docs/specs/host.md）
     dependencies.updatesUi?.setRunningTurns?.(dependencies.state.work.turns ?? []);
     if (changed) dependencies.renderSessions();
     // バックグラウンドはこの会話の分だけ稼働表示に出す。他所の分は一覧の行に付く

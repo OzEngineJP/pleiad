@@ -1,4 +1,4 @@
-// resources/app を「実行場所」へ写す時間とディスクの量を測る（design.md §3.2）。
+// resources/app を「実行場所」へ写す時間とディスクの量を測る（design.md）。
 //   npm run desktop:pack の後に:
 //   node scripts/zero-downtime/runtime/runtime-copy.mjs [--old-revs v0.9.0,v0.8.1,v0.7.2] [--conc 16]
 // 測るもの: (1) そのまま写す（同期の逐次・非同期の並列） (2) 中身の SHA-256 の置き場（store）へ置いてハードリンクで app\<版> を組む

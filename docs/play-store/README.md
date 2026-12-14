@@ -1,6 +1,6 @@
 # Google Play の申請の資料
 
-Android 版を Google Play に出すときに Play Console へ入れるものの下書き。流れと Play Console での手順は [android-releases.md](../android-releases.md)「Google Play」にある。
+Android 版を Google Play に出すときに Play Console へ入れるものの下書き。流れと Play Console での手順は [android-releases.md](../android-releases.md)にある。
 
 | ファイル | 中身 |
 |---|---|

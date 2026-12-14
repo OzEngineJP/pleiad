@@ -1,4 +1,4 @@
-// OS にサインインしたら Pleiad を起動する設定（docs/desktop-releases.md「サインインで起動」）。
+// OS にサインインしたら Pleiad を起動する設定（docs/desktop-releases.md）。
 // 持ち主は OS（Windows は HKCU\...\Run、macOS はログイン項目）。Pleiad は設定を別に覚えず、画面の表示も毎回 OS から読む
 // （設定アプリ・タスクマネージャー・レジストリの削除で外されたら、画面もオフになる）。
 //

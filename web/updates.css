@@ -1,4 +1,4 @@
-/* 設定 › バージョンと更新（docs/design-system.md「アプリの更新」）。上の枠: 版・状態の 1 行・主ボタン 1 つ */
+/* 設定 › バージョンと更新（docs/design-system.md）。上の枠: 版・状態の 1 行・主ボタン 1 つ */
 .t-head { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:12px 16px; }
 .t-id { flex:1 1 200px; min-width:0; }
 .t-ver { margin:0; font-size:var(--fs-xl); font-weight:600; color:var(--ink-strong); line-height:1.4; }

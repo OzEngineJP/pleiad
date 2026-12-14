@@ -1,4 +1,4 @@
-// 更新の門（update-lock）と、返答を終えて pleiad_shell のジョブを待っている委譲の子（docs/specs/host.md「更新の前の知らせ」）。
+// 更新の門（update-lock）と、返答を終えて pleiad_shell のジョブを待っている委譲の子（docs/specs/host.md）。
 // 2026-12 の α6 で、ほかの会話の子 2 つが「再起動して更新」を断らせた（理由は委譲）。子の返答は終わっていて、
 // 残っていたのは保持役に載った pleiad_shell のジョブ（pnpm run dev・エミュレータ・flutter run）だけだった。
 //   1. 保持役に載ったジョブだけを待つ子は門を止めない。止めて起こし直したサーバーが子を running のまま付け直し、

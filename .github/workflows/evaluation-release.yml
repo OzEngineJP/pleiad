@@ -2,7 +2,7 @@ name: Evaluation release
 on:
   push:
     # v0.1.0（正式）と v0.2.0-beta.1（先行版）の両方。android-v... と alpha-v...（α）のタグでは発火しない。
-    # α は main から手動で起こし、tag に統合ブランチ（integ/*）の alpha-v のタグを渡す（scripts/release-bump.mjs <X.Y.Z-alpha.N> --push が送ってから起こす。docs/desktop-releases.md「α 版」）
+    # α は main から手動で起こし、tag に統合ブランチ（integ/*）の alpha-v のタグを渡す（scripts/release-bump.mjs <X.Y.Z-alpha.N> --push が送ってから起こす。docs/desktop-releases.md）
     tags: ['v[0-9]*']
   workflow_dispatch:
     inputs:
@@ -21,7 +21,7 @@ jobs:
   # α（alpha-v のタグ）は、ここで GitHub の守りとデータの形式の番号も確かめる（scripts/release-alpha-guard.mjs。読むだけの権限で足りる）
   source:
     # 出せるのは、リポジトリの持ち主と Repository Variable PLY_RELEASE_ACTORS（JSON の配列。例 ["tekalu1"]）にある人だけ。
-    # 組織のリポジトリでは持ち主が組織になり、人の push と一致しないので、出す人を変数で決める（docs/desktop-releases.md「自己署名の配布」）
+    # 組織のリポジトリでは持ち主が組織になり、人の push と一致しないので、出す人を変数で決める（docs/desktop-releases.md）
     if: (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -182,7 +182,7 @@ jobs:
           path: temporary/react-perf/comparison/*.json
   # 速さの比べ（compare:web）の判定。release-tests の 3 つの shard が測った block を集め、1 本で測ったときと同じ判定をする（scripts/compare-react-perf.mjs --judge）。
   # 測らないので Linux の小さな runner で足りる（npm ci も要らない）。試験の束が落ちても判定は出す（どこが遅いかを残す）。
-  # α では速さの判定の失敗は警告にとどめるが、測定の欠けは止める。β・正式版は今までどおり落ちたら止める（docs/desktop-releases.md「α 版」）
+  # α では速さの判定の失敗は警告にとどめるが、測定の欠けは止める。β・正式版は今までどおり落ちたら止める（docs/desktop-releases.md）
   release-ui-perf:
     needs: [source, ci-gate, release-tests]
     if: ${{ !cancelled() && needs.ci-gate.result == 'success' && needs.ci-gate.outputs.decision != 'reuse' && (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main') }}
@@ -308,7 +308,7 @@ jobs:
         env:
           SMOKE_EXPECT_ENCRYPTED: "1"
         run: npm run test:safe-storage
-  # macOS の配布（Developer ID の署名と公証。docs/desktop-releases.md「macOS の配布」）。リポジトリの変数 PLY_MAC_RELEASE が on のときだけ走る。
+  # macOS の配布（Developer ID の署名と公証。docs/desktop-releases.md）。リポジトリの変数 PLY_MAC_RELEASE が on のときだけ走る。
   # 時間の大半は Apple の公証の待ちなので、CPU ごとのジョブに分けて並べる（PLY_MAC_ARCH。scripts/release-signing.cjs の macArchTargets）。
   # ci-gate・windows のジョブとも並んで走り、publish のジョブが両方の配布物を同じ下書きに入れてから公開する（immutable releases なので、公開した後には足せない）。
   # どれかが落ちたら publish は走らず、Windows だけで公開しない
@@ -543,7 +543,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native modules failed to load' }
           node tests/run.mjs computer-native desktop-updates
           if ($LASTEXITCODE -ne 0) { throw 'Release smoke tests failed' }
-      # Windows の配布は、リポジトリの変数 PLY_WINDOWS_SIGNING で選ぶ（docs/desktop-releases.md「無署名への移り方」）。
+      # Windows の配布は、リポジトリの変数 PLY_WINDOWS_SIGNING で選ぶ（docs/desktop-releases.md）。
       # none でなければ、今までどおり自己署名で署名する。none なら署名の秘密を 1 つも渡さずに無署名で作る
       - name: Sign, verify and build
         if: vars.PLY_WINDOWS_SIGNING != 'none'
@@ -680,9 +680,9 @@ jobs:
           # BUILD-INFO.json の signing と、無署名のときの確かめ（windows のジョブの配布物と食い違えば止まる）
           PLY_WINDOWS_SIGNING: ${{ vars.PLY_WINDOWS_SIGNING == 'none' && 'none' || '' }}
         run: ./scripts/publish-evaluation.ps1 -Tag $env:RELEASE_TAG
-  # Pleiad の正式版・先行版が公開されたら、Plus の固定版の配信を定時を待たずに起こす。α（alpha-v のタグ）では起こさない（docs/desktop-releases.md「α 版」）。
+  # Pleiad の正式版・先行版が公開されたら、Plus の固定版の配信を定時を待たずに起こす。α（alpha-v のタグ）では起こさない（docs/desktop-releases.md）。
   # 版は名指ししない: 古いタグのやり直しで本番が後戻りしないよう、Plus 側が公開済みの最新を選ぶ。
-  # トークンは Plus の Actions の起動だけができるもの（docs/desktop-releases.md「Plus への通知」）。
+  # トークンは Plus の Actions の起動だけができるもの（docs/desktop-releases.md）。
   # 秘密を使うので site-rebuild と同じく publish から分け、権限も checkout も持たず、release の環境に置く。
   # 起こせなくても公開は済んでいて Plus の毎時の定時が拾うので、警告だけにする
   plus-app-release:

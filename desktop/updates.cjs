@@ -15,7 +15,7 @@ function defaultChannel(version) {
 
 /**
  * Microsoft Store の版か。Store 用の設定（electron-builder.store.cjs）が package.json に plyStore: true を焼き込む。
- * MSIX のパッケージとして動いていれば Electron の process.windowsStore も立つ（docs/microsoft-store.md「自動更新」）
+ * MSIX のパッケージとして動いていれば Electron の process.windowsStore も立つ（docs/microsoft-store.md）
  */
 function isStoreBuild({ pkg, windowsStore }) { return pkg?.plyStore === true || windowsStore === true; }
 /**

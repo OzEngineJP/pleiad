@@ -730,7 +730,7 @@ export const backend = {
         out.toolCalls = [{ id: callId, name: `mcp__pleiad_agents__${params.name}`, input: params.arguments, result: { text: out.text, isError: Boolean(result.isError) } }];
         await say(emit, out.text, out.uuid);
       } else if (text.startsWith('computer:') || text.startsWith('computer-hold:')) {
-        // pleiad_computer の呼び出し。表示は他のエージェントの正規化と同じく、印の行から images と computer を作る（docs/specs/desktop.md「正規化イベントと履歴」）
+        // pleiad_computer の呼び出し。表示は他のエージェントの正規化と同じく、印の行から images と computer を作る（docs/specs/desktop.md）
         if (!computerRuntime) out.text = 'computer: unavailable';
         else {
           out.toolCalls = []; const texts = [];

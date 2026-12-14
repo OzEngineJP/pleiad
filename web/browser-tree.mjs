@@ -6,7 +6,7 @@ import { setShownOnChange } from './ui/shown-state.mjs';
 /**
  * The explorer belongs to the pane, so navigating a page does not recreate it.
  * 読めなかったら欄の中に「読み込めませんでした」と「再試行」を出す（短い知らせは出さない）。同じパスは描き直しのたびに読み直さず、
- * パス・会話が替わったときと「再試行」を押したときだけ読み直す（docs/design-system.md「ファイルのツリーと更新」）
+ * パス・会話が替わったときと「再試行」を押したときだけ読み直す（docs/design-system.md）
  */
 export function createBrowserTree({ host, open, menu, createFileTreePresentation, mountFrame }) {
   const lifetime = new AbortController();
@@ -20,7 +20,7 @@ export function createBrowserTree({ host, open, menu, createFileTreePresentation
   host.append(root);
   // loaded は読み始めたパス（読めた・読んでいる・読めなかった、のどれでも）。同じパスの間は show() で読み直さない
   let sessionId, path, generation = 0, narrow = true, overlay = false, prefs = { open:false, width:208 }, loaded = null;
-  // 開け閉めは右パネルと同じばね（docs/design-system.md §8「動きの語彙」）。動きを減らす設定では端へ飛ぶ（motion.mjs が受け持つ）
+  // 開け閉めは右パネルと同じばね（docs/design-system.md）。動きを減らす設定では端へ飛ぶ（motion.mjs が受け持つ）
   let visible = false, treeWidth = 0;
   const reveal = createSpring(0, { preset:'smooth', epsilon:0.002, onUpdate:() => paint() });
   function paint() {
@@ -114,7 +114,7 @@ export function createBrowserTree({ host, open, menu, createFileTreePresentation
   }
   async function show(tab, id) {
     if (sessionId !== id) {
-      // 既定は閉じる。会話ごとに開け閉めを覚える（docs/design-system.md「ファイルのツリーと更新」）
+      // 既定は閉じる。会話ごとに開け閉めを覚える（docs/design-system.md）
       // 前の会話で読んでいる途中の結果は捨てる（generation を進める）
       sessionId = id; loaded = null; generation++; setFailed(false); overlay = false; prefs = { open:false, width:208 };
       try { const saved = JSON.parse(localStorage.getItem(key())); if (typeof saved?.open === 'boolean') prefs.open = saved.open; if (Number.isFinite(saved?.width)) prefs.width = saved.width; } catch {}

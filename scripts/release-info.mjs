@@ -9,7 +9,7 @@ export async function generateReleaseInfo({ requireNewNotes = false } = {}) {
   const pkg = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
   const files = (await fs.readdir(path.join(root, 'releases'))).filter(f => f.endsWith('.json'));
   const kind = releaseChannel.releaseKind(pkg.version);
-  // α の原稿（統合ブランチから main に入る）は、β・安定版の画面のノートに出さない。α の版は両方を持つ（docs/desktop-releases.md「α 版」）
+  // α の原稿（統合ブランチから main に入る）は、β・安定版の画面のノートに出さない。α の版は両方を持つ（docs/desktop-releases.md）
   const releases = (await Promise.all(files.map(async file => JSON.parse(await fs.readFile(path.join(root, 'releases', file), 'utf8')))))
     .filter(r => kind === 'alpha' || releaseChannel.releaseKind(r.version) !== 'alpha');
   const current = releases.find(r => r.version === pkg.version);

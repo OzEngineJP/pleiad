@@ -81,7 +81,7 @@ export default async function (t) {
     push(dlState);
     t.ok('Downloaded: the conversation shows the ready prompt and can defer it', notices.prompt.visible && !notices.prompt.progressing);
 
-    // ---- 更新の前の知らせ（docs/specs/host.md「更新の前の知らせ」）: running のターンの updateStops を数え、文字ではなく印（ラベルは読み上げと title）で出す
+    // ---- 更新の前の知らせ（docs/specs/host.md）: running のターンの updateStops を数え、文字ではなく印（ラベルは読み上げと title）で出す
     t.ok('Update stops: nothing is flagged without running turns that would stop', notices.prompt.stops === '');
     source.setRunningTurns([{ sessionId: 'a', updateStops: 'unheld' }, { sessionId: 'b' }, { sessionId: 'c', updateStops: 'card' }]);
     const turnsLabel = translate('updates.stopsTurns', { count: 2 });
@@ -186,7 +186,7 @@ export default async function (t) {
     push({ ...base, phase: 'current', releases: [] });
     t.ok('An explicit empty list drops it', found(nodes.releaseHistory, '.rn-title').every(n => n.textContent !== '新しい版'));
 
-    // ---- 更新を断ったときに止めていた会話（docs/specs/host.md「更新の前の知らせ」）: 断りの文の下に題名を並べ、押すとその会話を開く
+    // ---- 更新を断ったときに止めていた会話（docs/specs/host.md）: 断りの文の下に題名を並べ、押すとその会話を開く
     const blockers = [{ sessionId: 'child-1', title: 'エミュレータを待つ子' }, { sessionId: 'child-2' }];
     const reason = '委譲した作業か、その完了の知らせを親の会話へ届ける処理が終わっていません';
     push({ ...base, phase: 'downloaded', target: '1.1.0', blockers });

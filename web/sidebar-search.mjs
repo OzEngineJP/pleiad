@@ -3,7 +3,7 @@
 import { newHostPage, unreachedPage, fillHostPages, mergeSearchPage } from './session-search-merge.mjs';
 
 export const SIDEBAR_SEARCH_LIMIT = 50;
-/** 問い合わせを張ってよい口の状態。止まったクラウド・未承認・権限無しなどは張らず、最初から「届かなかった」側に回す（contract-multi-host.md §3） */
+/** 問い合わせを張ってよい口の状態。止まったクラウド・未承認・権限無しなどは張らず、最初から「届かなかった」側に回す（contract-multi-host.md） */
 const ASKABLE = new Set(['ready', 'connecting']);
 
 /** Plus のホストの一覧の 1 件 → 口の状態の 8 分類（または ready / connecting） */

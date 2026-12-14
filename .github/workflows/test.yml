@@ -43,7 +43,7 @@ jobs:
           node-version: '22.16.0'
           cache: npm
       # base が main の PR と main への push だけ。統合ブランチ（integ/*）自身の PR と、α のリリース（統合ブランチの commit から組む）は通す。
-      # 統合ブランチを main に入れるとき、版の 3 ファイルを統合ブランチ側で解くと main が α の版のまま残る（docs/desktop-releases.md「α 版」）
+      # 統合ブランチを main に入れるとき、版の 3 ファイルを統合ブランチ側で解くと main が α の版のまま残る（docs/desktop-releases.md）
       - name: Main must not carry an alpha version
         if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main'
         run: node scripts/release-main-guard.mjs
@@ -67,6 +67,7 @@ jobs:
           else
             npm run lint:decisions
           fi
+          npm run lint:doc-refs
 
   # 全部の suite を、重みで割った shard ごとのジョブに分けて並べる（tests/run.mjs --shard。重みは OS ごとの tests/suite-weights.<win32|linux>.json）。
   # 同じ (os, node) の shard は、1..shards が欠けず揃っていること（tests/unit/release-ci-gate.mjs が突き合わせる）。

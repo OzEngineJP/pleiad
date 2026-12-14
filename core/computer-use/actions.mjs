@@ -1,4 +1,4 @@
-// pleiad_computer の各ツールの中身（docs/specs/desktop.md「ツール」「入力の前のゲート」）。
+// pleiad_computer の各ツールの中身（docs/specs/desktop.md）。
 // 呼ばれる前にロックは取ってある（ロックを取らないツールを除く）。失敗は ToolFail を投げ、橋が印の行と文にする。
 import { agentT } from '../i18n.mjs';
 import { SHOT_LIMITS, toPhysical, toImage, inShot, regionToPhysical, displayAt } from './coords.mjs';

@@ -128,7 +128,7 @@ async function listEntries(dir, access, { offset = 0, pin = null } = {}) {
 /**
  * プレビューの横のツリー。根から開いたもの（target）の親までの各段は中身を必ず返し、ほかのフォルダーは lazy のまま。
  * 深さの上限は無い（件数は段数 × TREE_PAGE で収まる）。どの段もフォルダー名で除外せず、同じ listEntries で読む
- * （docs/design-system.md「右パネル」のツリー）
+ * （docs/design-system.mdのツリー）
  */
 async function buildTree(rootPath, target, access) {
   const root = { id: rootPath, name: path.basename(rootPath) || rootPath, kind: 'directory', open: true };
