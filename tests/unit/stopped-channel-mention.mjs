@@ -104,6 +104,46 @@ export default async function (t) {
     t.ok('持ち主なら members が無くても bot が候補に出る（枠は出る）', ownerRows.some((r) => r.endsWith(':Owl')) && ownerRows.some((r) => r.endsWith(':Fox')));
   }
   {
+    // 見出しのメンバーの顔の列: 自分 → ほかの人 → bot の並びで、顔と名前が出る。止まった組織のクラウドでも同じ
+    const headOf = async (services, channel = {}, after) => {
+      let seen = null;
+      await withChannel(async ({ feed }) => {
+        for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+        const read = () => {
+          const box = document.querySelector('.ch-members');
+          return box && { more: box.dataset.more, title: box.title, label: box.getAttribute('aria-label'), faces: [...box.children].map((n) => n.className) };
+        };
+        seen = { before: read() };
+        if (after) { await after(feed); for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve)); seen.after = read(); }
+        feed.hide();
+      }, { channel: { ...ROW, ...channel }, services });
+      return seen;
+    };
+    const s = stopped({ channels: [{ ...ROW, members: ['owl', 'fox'] }], bots: BOTS }, READY_PEOPLE);
+    const { before } = await headOf(s.services, { members: ['owl', 'fox'] });
+    t.ok('見出しの顔の列は 自分 → ほかの人 → bot の順（自分の 1 つ・持ち主・bot 2 体）', before?.faces.length === 4 && before.faces.slice(0, 2).every((c) => !c.includes('bot-face')) && before.faces.slice(2).every((c) => c.includes('bot-face')),JSON.stringify(before?.faces));
+    t.ok('見出しの title と aria-label に、ほかの人の名前も入る（自分は「あなた」の 1 回だけ）', before?.title.includes('持ち主') && !before.title.includes('自分') && before.label === before.title && before.title.indexOf('持ち主') < before.title.indexOf('Owl'), before?.title);
+    // 個人のワークスペース（enabled: false）・古い Plus（404）は今のまま（自分 + bot だけ）
+    const off = stopped({ channels: [{ ...ROW, members: ['owl', 'fox'] }], bots: BOTS }, { state: 'ready', enabled: false, people: [], candidates: [], canRemove: false, viewerUid: null });
+    t.ok('人を読まないとき（個人）は、今までどおり自分と bot だけ', (await headOf(off.services, { members: ['owl', 'fox'] })).before?.faces.length === 3);
+    const old = stopped({ channels: [{ ...ROW, members: ['owl', 'fox'] }], bots: BOTS }, () => { throw fail404(); });
+    t.ok('止まった古い Plus（people が 404）でも落ちず、自分と bot だけ', (await headOf(old.services, { members: ['owl', 'fox'] })).before?.faces.length === 3);
+    // 人が多いときは 5 人まで並べて残りは「+N」。名前の一覧は全員
+    const many = Array.from({ length: 8 }, (_, i) => ({ uid: `u${i}`, name: `人${i}`, addedBy: null, addedAt: i }));
+    const crowd = stopped({ channels: [{ ...ROW, members: ['owl'] }], bots: BOTS }, { ...READY_PEOPLE, people: [{ uid: 'me', name: '自分', addedBy: null, addedAt: 0 }, ...many] });
+    const wide = (await headOf(crowd.services, { members: ['owl'] })).before;
+    t.ok('人が多いときは 5 人 + 「+3」（data-more）で、名前の一覧には全員が入る', wide?.faces.length === 1 + 5 + 1 && wide.more === '+3' && wide.title.includes('人7'), JSON.stringify(wide));
+    t.ok('人が少ないときは「+N」を出さない', before?.more === undefined && (await headOf(off.services, { members: ['owl'] })).before?.more === undefined);
+    // 人が参加したとき（channelsChanged で顔ぶれが変わる）は、見出しを描き直す
+    let roster = [{ uid: 'me', name: '自分', addedBy: null, addedAt: 0 }];
+    const live2 = stopped({ channels: [{ ...ROW, members: ['owl'] }], bots: BOTS }, () => ({ ...READY_PEOPLE, people: roster }));
+    const moved = await headOf(live2.services, { members: ['owl'] }, async (feed) => {
+      roster = [...roster, { uid: 'newcomer', name: '新入り', addedBy: 'me', addedAt: 9 }];
+      feed.onEvent({ type: 'channelsChanged', channel: { ...ROW, members: ['owl'], people: [{ uid: 'me' }, { uid: 'newcomer' }] } });
+    });
+    t.ok('人が参加すると見出しの顔の列にその人が加わる', moved.before?.faces.length === 2 && moved.after?.faces.length === 3 && moved.after.title.includes('新入り'), JSON.stringify(moved));
+  }
+  {
     // lists に bots が無い（古い Plus）: bots.list が bots-unavailable で、bot の候補は出ない。画面は落ちない
     const s = stopped({ channels: [{ ...ROW, members: ['owl'] }] }, READY_PEOPLE);
     const rows = await candidatesOf(s.services);
