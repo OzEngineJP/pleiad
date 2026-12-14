@@ -10,7 +10,7 @@ import { WINDOW_MESSAGES, WINDOW_BYTES } from '../../history-sync.mjs';
  * @param {{ knownHostOf?: (sessionId: string) => string|null, currentHostId?: () => string }} [options]
  */
 export function createConversationSupportOperations(request, { knownHostOf, currentHostId } = {}) {
-  const invoke = (op, args = {}) => request('invoke', { op, args });
+  const invoke = (op, args = {}, options) => request('invoke', { op, args }, options);
   const routed = Boolean(knownHostOf && currentHostId);
   const known = sessionId => (typeof sessionId === 'string' && sessionId ? knownHostOf(sessionId) : null);
   /** 今開いている会話の作業の面に出る子の宛先 */

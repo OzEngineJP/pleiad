@@ -17,11 +17,11 @@ export function createChannelActions(request, { hostId } = {}) {
   };
   const requestOnHost = (command, args, options) => request(command, withHost(args), options);
   // extra: 操作の入力ではなく、送り先の接続に渡す外側の欄（状態の操作の workspaceId。core/remote/browser-workspace.mjs の resolveStatusWorkspace）
-  const invoke = (op, args = {}, extra = {}) => request('invoke', { ...extra, op, args });
+  const invoke = (op, args = {}, extra = {}, options) => request('invoke', { ...extra, op, args }, options);
   // ほかのホストの操作（U-4-3）。ルーターが外側の hostId で振り分け、送る前に外す（web/host-router.mjs）。'local' は今の口
-  const invokeOn = (hostId, op, args = {}, extra = {}) => (hostId && hostId !== 'local'
-    ? request('invoke', { ...extra, op, args, hostId })
-    : request('invoke', { ...extra, op, args }));
+  const invokeOn = (hostId, op, args = {}, extra = {}, options) => (hostId && hostId !== 'local'
+    ? request('invoke', { ...extra, op, args, hostId }, options)
+    : request('invoke', { ...extra, op, args }, options));
   const routing = {
     recheckEndpoint: id => request('compatEndpointRecheck', { id }),
     loadEfforts: args => request('efforts', withHost(args)),

@@ -6,7 +6,7 @@
 import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
 import { createHostConnections } from '../../web/host-connection.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
-import { backgroundFormEntries, stoppedPolicyOf } from '../../web/stopped-op-policy.mjs';
+import { backgroundFormEntries, backgroundReadEntries, stoppedPolicyOf } from '../../web/stopped-op-policy.mjs';
 import { registry } from '../../core/ops/index.mjs';
 
 export const name = 'stopped-cloud-wake';
@@ -45,8 +45,8 @@ function setup({ wakes }) {
 }
 const ARGS = { requestId: 'r1', channelId: 'c1' };
 // 同じ op を呼び分ける書く op（web/stopped-op-policy.mjs の裏の形）: 人が押す形の引数と、裏で回す形の引数
-const PRESSED = { 'channels.direct': { uid: 'u1' }, 'channels.nextActions': { consumeId: 'n1' }, 'statuses.rename': { from: 'a', to: 'b' }, 'todos.list': {}, 'todoLists.list': {} };
-const BACKGROUND = { 'channels.direct': {}, 'channels.nextActions': { channelId: 'c1' }, 'statuses.rename': { from: 'a', to: 'b', repair: true }, 'todos.list': { countsOnly: true }, 'todoLists.list': { countsOnly: true } };
+const PRESSED = { 'channels.direct': { uid: 'u1' }, 'channels.nextActions': { consumeId: 'n1' }, 'statuses.rename': { from: 'a', to: 'b' } };
+const BACKGROUND = { 'channels.direct': {}, 'channels.nextActions': { channelId: 'c1' }, 'statuses.rename': { from: 'a', to: 'b', repair: true } };
 
 const fail = (promise) => promise.then(() => null, (error) => error);
 
@@ -89,6 +89,22 @@ export default async function (t) {
       pressed.hosts.closeAll();
     }
     t.ok(`裏の形 ${forms.length} 個: 起こさず messageKey つきで失敗・人が押す形は 1 回起こして届ける`, bad.length === 0, bad.join(' '));
+  }
+
+  // ---- 読む op の裏の読み取り（transport の options）: 起こさず、人が開いた読み取りは起こす
+  {
+    const bad = [];
+    for (const op of backgroundReadEntries()) {
+      const idle = setup({ wakes: true });
+      const error = await fail(idle.router.requestHost('invoke', { hostId: 'cloud-1', op, args: {} }, { background: true }));
+      if (!(idle.woke === 0 && idle.sent.length === 0 && error?.code === 'stopped-unavailable' && error.messageKey === 'stopped.background')) bad.push(`${op}/裏で起こした`);
+      idle.hosts.closeAll();
+      const opened = setup({ wakes: true });
+      const sent = await fail(opened.router.requestHost('invoke', { hostId: 'cloud-1', op, args: {} }));
+      if (!(opened.woke === 1 && sent === null && opened.sent.some((x) => x.args.op === op))) bad.push(`${op}/開いても起こさない`);
+      opened.hosts.closeAll();
+    }
+    t.ok('todos.list・todoLists.list: options の裏の読み取りは起こさず、開いた読み取りは起こす', bad.length === 0, bad.join(' '));
   }
 
   // ---- 使えない操作: 起こさず、文言の鍵つきで失敗する

@@ -269,12 +269,12 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       /** 止まったクラウドでも、stopped-read が返せる読み取りなら答えられる */
       get canReadStopped() { return state === 'cloud-stopped' && stoppedRead !== null && this.cloud === true; },
       /** op を呼ぶ。つながっていなければ、状態に応じた失敗の形（contract §5）で reject する */
-      request(op, args = {}) {
+      request(op, args = {}, options) {
         if (state === 'cloud-stopped' && stoppedRead && this.cloud === true) return stoppedRead.request(hostId, op, args);
         if (state !== HOST_READY) {
           return Promise.reject(failureOf(hostId, state, kind === 'none' ? { code: 'no-transport' } : {}));
         }
-        return rawRequest('invoke', { op, args }).catch((error) => { throw commandFailure(hostId, error); });
+        return rawRequest('invoke', { op, args }, options).catch((error) => { throw commandFailure(hostId, error); });
       },
       /** op ではない command（hostCapabilities・newSession・loadSession 等）をそのまま送る */
       command(name, args = {}, options) {

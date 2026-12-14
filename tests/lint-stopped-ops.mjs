@@ -15,14 +15,14 @@
    3. 印との突き合わせ: 読める（READ）に入れられるのは risk が read の op だけ。書く op に「起こす」と書くのは既定と同じで余計
    4. 停止中に読める op は、stopped-read が実際に答える op（web/stopped-cloud-read.mjs の stoppedOps）と同じ
    5. 使えない op の文言の鍵が、ja・en の web/locales の ui.json にある
-   6. 裏の形（同じ op を引数で呼び分けるもの）は、見分ける引数が入力にある・表と二重でない。読む op は人が開く形が WAKE のものだけ
+   6. 裏の形（同じ書く op を引数で呼び分けるもの）は、書く op・見分ける引数が入力にある・表と二重でない。読む op の裏の読み取りは WAKE のものだけ
    7. 自己診断: 表に無い読む op は 1 で落ちる（検査が空振りしない）。数秒で終わる */
 import './lib/source-read-guard.cjs';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { registry } from '../core/ops/index.mjs';
-import { backgroundFormEntries, stoppedPolicyEntries, stoppedPolicyOf } from '../web/stopped-op-policy.mjs';
+import { backgroundFormEntries, backgroundReadEntries, stoppedPolicyEntries, stoppedPolicyOf } from '../web/stopped-op-policy.mjs';
 import { stoppedReaderOps } from '../web/stopped-cloud-read.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -69,20 +69,23 @@ export function lintRepo({ root = ROOT } = {}) {
     problems.push({ rule: 'stopped-op-reader', file: 'web/stopped-cloud-read.mjs', line: 0, message: `${op}: stopped-read が答えるが、表で「読める」になっていない` });
   }
 
-  // 裏の形（同じ op を引数で呼び分けるもの）: 見分ける引数が実際の入力にある。読む op は、人が開く形が WAKE のものだけ
+  // 裏の形（同じ書く op を引数で呼び分けるもの）: 書く op だけ。見分ける引数が実際の入力にある。表の分類と二重にしない
   for (const [op, form] of backgroundFormEntries()) {
     const def = ops.get(op);
-    const policy = stoppedPolicyOf(op);
     if (!def) problems.push({ rule: 'stopped-op-stale', file: TABLE, line: 0, message: `${op}: 裏の形に書いたが registry に無い op。外す` });
+    else if (def.risk === 'read') problems.push({ rule: 'stopped-op-background-form', file: TABLE, line: 0, message: `${op}: 読む op は裏の形にせず、transport の options の裏の読み取りか表に書く` });
     else if (!def.input?.shape?.[form.field]) problems.push({ rule: 'stopped-op-background-form', file: TABLE, line: 0, message: `${op}: 見分ける引数 ${form.field} が入力に無い` });
-    if (def?.risk === 'read' && policy?.kind !== 'wake') {
-      problems.push({ rule: 'stopped-op-background-form', file: TABLE, line: 0, message: `${op}: 読む op を裏の形に分けるときは、人が開く形を WAKE に書く` });
-    } else if (policy && policy.kind !== 'wake') {
-      problems.push({ rule: 'stopped-op-background-form', file: TABLE, line: 0, message: `${op}: 表の分類（${policy.kind}）と二重になっている。裏の形の op は、人が押す・開く形が起こすものだけにする` });
-    }
+    if (stoppedPolicyOf(op)) problems.push({ rule: 'stopped-op-background-form', file: TABLE, line: 0, message: `${op}: 表にも書いてある。裏の形の op は表に書かない` });
+  }
+  // transport の options で裏と示せる読む op: 読む op で、人が開く形が WAKE のものだけ
+  for (const op of backgroundReadEntries()) {
+    const def = ops.get(op);
+    if (!def) problems.push({ rule: 'stopped-op-stale', file: TABLE, line: 0, message: `${op}: 裏の読み取りに書いたが registry に無い op。外す` });
+    else if (def.risk !== 'read') problems.push({ rule: 'stopped-op-background-read', file: TABLE, line: 0, message: `${op}: 裏の読み取りに入れられるのは読む op だけ` });
+    if (stoppedPolicyOf(op)?.kind !== 'wake') problems.push({ rule: 'stopped-op-background-read', file: TABLE, line: 0, message: `${op}: 人が開く形を WAKE に書く` });
   }
 
-  const keys = [...new Set([...entries.filter(([, e]) => e.kind === 'unavailable').map(([, e]) => e.messageKey), ...(backgroundFormEntries().length ? ['stopped.background'] : [])])];
+  const keys = [...new Set([...entries.filter(([, e]) => e.kind === 'unavailable').map(([, e]) => e.messageKey), ...(backgroundFormEntries().length || backgroundReadEntries().length ? ['stopped.background'] : [])])];
   for (const lang of ['ja', 'en']) {
     const file = `web/locales/${lang}/ui.json`;
     const tree = JSON.parse(readFileSync(path.join(root, file), 'utf8'));

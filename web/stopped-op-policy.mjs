@@ -70,23 +70,22 @@ const UNAVAILABLE = {
   'composer.place.cloudWake': ['bots.get', 'brain.view'],
 };
 
-// 同じ op を「裏で回す形」と「人が押す・開く形」で呼び分けるもの。裏の形（引数で見分ける）だけ起こさない。
+// 書く op のうち、同じ op を「裏で回す形」と「人が押す形」で呼び分けるもの。裏の形（引数で見分ける）だけ起こさない。
 // 人が押す形（uid つきで DM を開く・候補を採る・修復でない改名）は、表に無い書く op と同じく起こしてから届ける。
-// 読む op は、人が開く形が WAKE に入っているものだけ。裏の形は起こさず、パネルを開いたときの読み取りは今までどおり起こす。
 //   op                     裏の形（when が true）
 //   channels.direct        uid なし = 開いたときの候補の一覧（DM は開かない）
 //   channels.nextActions   consumeId なし = スレッドを開いたときの次の候補の読み直し
 //   statuses.rename        repair: true = 届かなかったホストへの旧名の修復
-//   todos.list             countsOnly: true = パネルを閉じたまま件数だけ読む形（開けば全件を読む）
-//   todoLists.list         countsOnly: true = 同上（独立の ToDo リスト）
 // field は見分けに使う引数の名前（lint が、その op の入力にあることを registry と突き合わせる）
 const BACKGROUND_FORMS = {
   'channels.direct': { field: 'uid', when: (args) => !args?.uid },
   'channels.nextActions': { field: 'consumeId', when: (args) => !args?.consumeId },
   'statuses.rename': { field: 'repair', when: (args) => args?.repair === true },
-  'todos.list': { field: 'countsOnly', when: (args) => args?.countsOnly === true },
-  'todoLists.list': { field: 'countsOnly', when: (args) => args?.countsOnly === true },
 };
+
+// 読む op のうち、画面が transport の options で「裏の読み取り」と示すもの。サーバーの op の入力には出さず、返る中身も同じ。
+// 止まったクラウドでは起こさず失敗にする。人が開いた読み取り（options を付けない）は WAKE のとおり起こす。
+const BACKGROUND_READS = new Set(['todos.list', 'todoLists.list']);
 
 const table = new Map();
 const put = (op, entry) => {
@@ -108,15 +107,18 @@ export function readsWhileStopped(op) { return table.get(op)?.kind === 'read'; }
 /** 書く op の裏の形の一覧（試験用）: [op, { field, when }] */
 export function backgroundFormEntries() { return Object.entries(BACKGROUND_FORMS); }
 const isBackgroundForm = (op, args) => BACKGROUND_FORMS[op]?.when(args) === true;
-/** 送ると、止まったクラウドを起こしてから届ける op（表に無い op は書く op とみなして起こす。裏の形は起こさない） */
-export function wakesStopped(op, args) {
-  if (isBackgroundForm(op, args)) return false;
+const isBackgroundRead = (op, options) => options?.background === true && BACKGROUND_READS.has(op);
+/** transport の options で裏と示せる読む op の一覧（試験用） */
+export function backgroundReadEntries() { return [...BACKGROUND_READS]; }
+/** 送ると、止まったクラウドを起こしてから届ける op（表に無い op は書く op とみなして起こす。裏の読み取り・形は起こさない） */
+export function wakesStopped(op, args, options) {
+  if (isBackgroundForm(op, args) || isBackgroundRead(op, options)) return false;
   const entry = table.get(op);
   return entry ? entry.kind === 'wake' : true;
 }
 /** 止まっている間は使えない op の、画面に出す文言の鍵（それ以外は null） */
-export function stoppedUnavailableKey(op, args) {
-  if (isBackgroundForm(op, args)) return 'stopped.background';
+export function stoppedUnavailableKey(op, args, options) {
+  if (isBackgroundForm(op, args) || isBackgroundRead(op, options)) return 'stopped.background';
   const entry = table.get(op);
   return entry?.kind === 'unavailable' ? entry.messageKey : null;
 }
