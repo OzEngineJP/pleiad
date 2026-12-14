@@ -76,9 +76,14 @@ function pipesBusy(dir, platform) {
   ], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 2000 }).status !== 0);
 }
 
+// これより古い形式は、旧い置き場を読む 0.48.0 で先に更新する必要がある。
+const MIN_MOVE_SCHEMA = 6;
+
 function moveDataDir(pair, probes) {
   const { current, old } = pair;
   try {
+    const { schema } = JSON.parse(fs.readFileSync(path.join(old, 'data-schema.json'), 'utf8'));
+    if (!Number.isInteger(schema) || schema < MIN_MOVE_SCHEMA) return old;
     const stray = fs.existsSync(current);
     if (probes.some(probe => probe(old) || (stray && probe(current)))) return old;
     // ほかの起動が先に移していれば、その結果を使う。
@@ -174,7 +179,7 @@ function runtimeCandidates({ env = process.env, localAppData = env.LOCALAPPDATA,
 }
 
 module.exports = {
-  OLD_DATA_DIR_NAME, OLD_RUNTIME_DIR_NAME, OLD_USER_DATA_NAME, defaultDataDirs, usesOldDataDir, settleDataDir, relocatedPath, legacyDataRefs,
+  MIN_MOVE_SCHEMA, OLD_DATA_DIR_NAME, OLD_RUNTIME_DIR_NAME, OLD_USER_DATA_NAME, defaultDataDirs, usesOldDataDir, settleDataDir, relocatedPath, legacyDataRefs,
   DATA_DIR_NAME, DEV_DATA_DIR_NAME, RUNTIME_DIR_NAME, RUNTIME_FALLBACK_DIR, WORKSPACE_ATTACHMENTS_DIR_NAME, DATA_ENV_NAMES, RUNTIME_ENV_NAMES,
   dataDirFromEnv, dataDir, devDataDir, withDataDir, publishDataDir, isDefaultDataDir, workspaceAttachmentsDir, runtimeDirFromEnv, runtimeCandidates,
 };

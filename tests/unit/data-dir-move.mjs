@@ -7,13 +7,14 @@ import { once } from 'node:events';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { acquireDataLock } from '../../core/data-lock.mjs';
+import * as dataSchema from '../../core/data-schema.mjs';
 import { holderPipeName } from '../../core/holder/protocol.mjs';
 import { mainLinkPipeName } from '../../core/main-link.mjs';
 import { findLegacyPlyRefs } from '../../core/legacy-names.mjs';
 import { inspectFile, listTreeFolder } from '../../core/file-preview.mjs';
 import { applyWindowsIdentity, OLD_NAME } from '../../desktop/identity-move.cjs';
 import { dataDir, defaultDataDirs, settleDataDir, runtimeCandidates, relocatedPath, OLD_DATA_DIR_NAME,
-  RUNTIME_DIR_NAME, OLD_RUNTIME_DIR_NAME } from '../../core/paths.cjs';
+  MIN_MOVE_SCHEMA, RUNTIME_DIR_NAME, OLD_RUNTIME_DIR_NAME } from '../../core/paths.cjs';
 
 export const name = 'data-dir-move';
 export const title = '更新直後は旧版に引き継ぎ、次の起動でデータ置き場を移す';
@@ -34,7 +35,19 @@ export default async function (t) {
     t.ok('新規は新しい置き場を選ぶだけ', settle() === current && !fs.existsSync(current));
     for (const dir of [old, oldDev, runtime, oldProfile]) fs.mkdirSync(dir);
     fs.writeFileSync(path.join(oldProfile, 'Local State'), 'key');
-    fs.writeFileSync(path.join(old, 'data-schema.json'), '{}');
+    // #1134 の取り込み後は、起動時に受け付ける最低の形式と移動の境界を一致させる。
+    t.ok('移動の境界がデータ形式の定義と一致する', MIN_MOVE_SCHEMA <= dataSchema.DATA_SCHEMA
+      && (!dataSchema.MIN_SUPPORTED || MIN_MOVE_SCHEMA === dataSchema.MIN_SUPPORTED.dataSchema));
+    const schemaFile = path.join(old, 'data-schema.json');
+    for (const schema of [undefined, MIN_MOVE_SCHEMA - 1]) {
+      if (schema !== undefined) fs.writeFileSync(schemaFile, JSON.stringify({ schema }));
+      const dir = settle({ platform: 'win32', probes: [] });
+      applyWindowsIdentity({ app, dataDir: dir, home });
+      t.ok(`形式${schema ?? '未記録'} は旧版で更新できるように全て旧のまま`, dir === old && fs.existsSync(old)
+        && !fs.existsSync(current) && app.userData === oldProfile && candidates()[0] === runtime && fs.existsSync(runtime));
+    }
+    fs.writeFileSync(schemaFile, JSON.stringify({ schema: MIN_MOVE_SCHEMA }));
+    fs.writeFileSync(path.join(oldDev, 'data-schema.json'), JSON.stringify({ schema: dataSchema.DATA_SCHEMA }));
     t.ok('新旧どちらの変数を使っても移さない', settle({ env: { PLEIAD_DATA: current } }) === current
       && settle({ env: { AGENT_HOST_DATA: dev } }) === dev && fs.existsSync(old) && fs.existsSync(oldDev));
     t.ok('解決するだけでは移さない', dataDir({ home, env }) === old && candidates()[0] === runtime);
@@ -60,7 +73,7 @@ export default async function (t) {
     } finally { fs.renameSync = rename; }
     fs.mkdirSync(current);
     fs.writeFileSync(path.join(current, 'keep'), 'stray');
-    t.ok('次回の起動で移し、開発版と実行場所も切り替わる', settle() === current && !fs.existsSync(old)
+    t.ok(`形式${MIN_MOVE_SCHEMA} は次回の起動で移し、開発版と実行場所も切り替わる`, settle() === current && !fs.existsSync(old)
       && fs.existsSync(dev) && !fs.existsSync(oldDev) && candidates()[0] === path.join(home, RUNTIME_DIR_NAME)
       && fs.existsSync(runtime) === (process.platform !== 'win32'));
     t.ok('未完成の移動先を保全', fs.readdirSync(home).some(entry => entry.startsWith(path.basename(current) + '.stray-')
