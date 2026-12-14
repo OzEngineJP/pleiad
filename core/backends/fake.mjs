@@ -833,7 +833,7 @@ export const backend = {
       } else if (text.startsWith("held:")) {
         // 偽の CLI が出す出来事をそのまま流し、履歴に積む
         const held = await runHeld({ id, cwd, mode, model, notes, prompt: text.slice(5), userText: [...notes, String(prompt ?? "")].join(""),
-          record: (m) => push(s, m), emit, askPermission, signal, control });
+          record: (m) => push(s, m), emit, askPermission, signal, control, shellRuntime });
         return { sessionId: id };
       } else if (text.startsWith("steps:")) {
         // ツールの続き方（まとまり・入れ替わり・失敗・承認待ち）を画面で確かめるための台本

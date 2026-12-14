@@ -137,7 +137,9 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
     if (owner.mode?.autonomy === 'never') return;
     if (owner.sessionId && await isAlwaysAllowed(owner.sessionId)) return;
     const answer = await askPermission({ toolName: 'pleiad_shell', input: { command: args.command, cwd: args.cwd },
-      title: agentT(lng, 'shell.approvalTitle', { command: String(args.command).slice(0, 300) }), sessionId: owner.sessionId, signal, kind: 'tool', canAlways: true, locale: lng });
+      title: agentT(lng, 'shell.approvalTitle', { command: String(args.command).slice(0, 300) }), sessionId: owner.sessionId, signal, kind: 'tool', canAlways: true, locale: lng, withdrawable: true });
+    // 更新のために取り下げた依頼は、断られたのではないと読める文のまま返す
+    if (answer?.withdrawn) throw new Error(answer.message);
     if (!answer?.allow) throw new Error(answer?.message ? agentT(lng, 'shell.deniedWith', { message: answer.message }) : agentT(lng, 'shell.denied'));
     if ((answer.always || answer.scope === 'always') && owner.sessionId) await rememberAlwaysAllow(owner.sessionId);
   }
