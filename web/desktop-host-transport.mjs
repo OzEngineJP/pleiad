@@ -4,7 +4,7 @@
 
 import { createLink as createVoiceLink } from './voice/link.mjs';
 
-const BULK_PATH =/^\/bulk\/[0-9a-f]{32}$/;
+const BULK_PATH = /^\/bulk\/[0-9a-f]{32}$/;
 const RETRY_BASE_MS = 1000;
 const RETRY_MAX_MS = 30_000;
 
