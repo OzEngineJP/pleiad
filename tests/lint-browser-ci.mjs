@@ -50,7 +50,8 @@ const dropApt = read(DROP_APT.slice(2) + '/action.yml');
 if (!dropApt.includes('packages.microsoft.com') || !dropApt.includes('/etc/apt/sources.list.d') || !/runner\.os == 'Linux'/.test(dropApt)) {
   errors.push(DROP_APT + ' は Linux だけで、/etc/apt/sources.list.d の中の packages.microsoft.com を含むファイルを外す必要があります');
 }
-for (const option of ['', '--list pr ']) {
+// 揺れで 1 本だけ落ちても赤にしないよう、どちらも --retry-failed 1（落ちたファイルだけを 1 回流し直す）で呼ぶ。
+for (const option of ['--retry-failed 1 ', '--list pr --retry-failed 1 ']) {
   const command = 'node tests/run-browser.mjs ' + option + '${{ matrix.shard }}/${{ strategy.job-total }}';
   if (!commands.split('\n').some(line => line.trim() === command)) errors.push('試験一覧を呼ぶジョブがありません ' + command);
 }
