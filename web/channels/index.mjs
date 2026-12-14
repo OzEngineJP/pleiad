@@ -57,6 +57,15 @@ export const CHANNEL_EVENTS = new Set([
 ]);
 
 import { createRoutineSheet } from './routine-sheet.mjs';
+import { normalizeRoutineHost } from './routine-store.mjs';
+
+/** チャンネルの出来事のうち、開いているチャンネル・スレッドの面（feed・thread）が、そのホストのものだけを受けるもの */
+const VIEW_SCOPED_EVENTS = new Set(['channelPost', 'channelReaction', 'channelThread', 'channelRead', 'channelsChanged', 'botsChanged']);
+
+/** 出来事が、見ている面（viewHostId。手元は null）とは別のホストのものか。hostId の無い出来事は手元のもの */
+export function isForeignChannelEvent(host, ev, viewHostId) {
+  return VIEW_SCOPED_EVENTS.has(ev?.type) && normalizeRoutineHost(host, ev.hostId) !== normalizeRoutineHost(host, viewHostId);
+}
 
 export function setupChannels(services, { legacyEvents = true } = {}) {
   const host = { ...services };
@@ -315,7 +324,12 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     /** 出来事を部品へ渡す。この画面の出来事なら true（client.mjs の onEvent はそこで終わる） */
     onEvent(ev, replay = false) {
       if (signal.aborted) return false;
-      each('onEvent', ev, replay);
+      // 別のホストの出来事（ev.hostId）は、そのホストを見ている面（スレッド・チャンネル）へ渡さない。脇・通話・ルーティンなどは自分でホストを見分ける
+      const foreign = isForeignChannelEvent(host, ev, viewHostId);
+      for (const part of parts) {
+        if (foreign && (part === feed || part === thread)) continue;
+        part.onEvent?.(ev, replay);
+      }
       if (ev?.type === 'channelsChanged' && ev.removed) removeChannelDrafts(ev.removed);
       return CHANNEL_EVENTS.has(ev?.type);
     },
