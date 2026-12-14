@@ -84,9 +84,11 @@ export async function startServer({ env = {}, dataDir, timeoutMs = 90_000, entry
   // 次の発言の候補（core/prompt-suggestions.mjs）も止めておく（ターンのたびに候補を作る裏の 1 回が、ターンや保持役の数え方の試験に混ざる）。
   // 確かめるテスト（server-prompt-suggestions）は起動後に設定でオンにする
   // 本物のデータ置き場（PLEIAD_TEST_GUARD_HOME。tests/lib/test-env.mjs）には、prefs.json を置くことも、サーバーを立てることもしない
+  // env だけで置き場を渡す試験（審査用の初回起動など）は、設定を書かず空のまま起動する。
+  const seedPrefs = Boolean(dataDir);
   dataDir = dataDirFromEnv(env) ?? dataDir;
   if (dataDir) assertNotGuarded(dataDir, "start a test server on", { ...process.env, ...env });
-  if (dataDir) {
+  if (seedPrefs) {
     const file = path.join(dataDir, "prefs.json");
     let prefs = {};
     try { prefs = JSON.parse(fs.readFileSync(file, "utf8")); } catch { /* 無ければ空から */ }
