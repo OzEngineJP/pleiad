@@ -20,6 +20,7 @@ jobs:
           node-version: '22.16.0'
           cache: npm
       - run: npm ci
+      - uses: ./.github/actions/drop-microsoft-apt
       - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium firefox
       - id: build
         run: npm run build:web

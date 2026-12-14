@@ -14,9 +14,20 @@ const registered = new Set();
 // 未登録は全ワークフロー、一覧との重複は test.yml 内だけで調べる。
 const testYmlFiles = new Set();
 const runs = [];
+const errors = [];
+// GitHub の Linux ランナーに最初からある packages.microsoft.com の apt 配布元が 403 を返すと、apt-get update が落ちる（Playwright の --with-deps も同じ）。
+// apt を使う step は、同じジョブのそれより前の step で drop-microsoft-apt を使って、その配布元を外してからにする。
+const DROP_APT = './.github/actions/drop-microsoft-apt';
+const usesApt = run => /(^|[\s;&|(])(sudo\s+)?apt(-get)?\s|install-deps\b|--with-deps\b/.test(run);
 for (const workflow of files('.github/workflows').filter(f => /\.ya?ml$/.test(f))) {
-  for (const job of Object.values(parse(read('.github/workflows/' + workflow)).jobs)) {
-    for (const { run } of job.steps ?? []) {
+  for (const [jobId, job] of Object.entries(parse(read('.github/workflows/' + workflow)).jobs)) {
+    const steps = job.steps ?? [];
+    steps.forEach((step, index) => {
+      if (!step.run || !usesApt(step.run.replace(/^\s*#.*$/gm, ''))) return;
+      const guard = steps.slice(0, index).some(prior => prior.uses === DROP_APT && (prior.if === step.if || (prior.if === undefined && !/\b(always|failure|cancelled)\(\)/.test(String(step.if ?? '')))));
+      if (!guard) errors.push(workflow + ' の ' + jobId + ' は apt を使う step の前に ' + DROP_APT + '（packages.microsoft.com の配布元を外す。apt の step と同じ if か、always()・failure()・cancelled() を使わないなら if なし）が要ります: ' + step.run.trim().split('\n')[0]);
+    });
+    for (const { run } of steps) {
       if (!run) continue;
       const command = run.replace(/^\s*#.*$/gm, '');
       runs.push(command);
@@ -36,7 +47,10 @@ if (commands.includes('npm run test:web') && /vitest run --dir tests\/browser\b/
   for (const file of entries) if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(file)) registered.add(file);
 }
 
-const errors = [];
+const dropApt = read(DROP_APT.slice(2) + '/action.yml');
+if (!dropApt.includes('packages.microsoft.com') || !dropApt.includes('/etc/apt/sources.list.d') || !/runner\.os == 'Linux'/.test(dropApt)) {
+  errors.push(DROP_APT + ' は Linux だけで、/etc/apt/sources.list.d の中の packages.microsoft.com を含むファイルを外す必要があります');
+}
 for (const option of ['', '--list pr ']) {
   const command = 'node tests/run-browser.mjs ' + option + '${{ matrix.shard }}/${{ strategy.job-total }}';
   if (!commands.split('\n').some(line => line.trim() === command)) errors.push('試験一覧を呼ぶジョブがありません ' + command);

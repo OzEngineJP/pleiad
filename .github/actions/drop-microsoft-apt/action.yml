@@ -1,0 +1,23 @@
+name: Drop packages.microsoft.com from apt
+description: >-
+  GitHub の Linux ランナーに最初から登録されている Microsoft の apt 配布元が 403 を返すと、apt-get update が落ちる
+  （"The repository ... is no longer signed"、Playwright の install --with-deps も exit code 100 になる）。
+  Pleiad の試験は Microsoft の配布元から何も入れないので、apt を使う step の前にこの配布元を一覧から外す。
+  ランナーの版で microsoft-prod.list か .sources か変わるため、ファイル名ではなく中身（packages.microsoft.com）で選ぶ。
+  Linux 以外・該当するファイルが無いときは何もしない。apt を使う step の前に必ず置く（tests/lint-browser-ci.mjs が検査する）。
+runs:
+  using: composite
+  steps:
+    - name: Remove packages.microsoft.com apt sources
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        shopt -s nullglob
+        for file in /etc/apt/sources.list.d/*; do
+          [ -f "$file" ] || continue
+          if grep -qF 'packages.microsoft.com' "$file"; then
+            echo "Removing apt source: $file"
+            sudo rm -f -- "$file"
+          fi
+        done
+        exit 0
