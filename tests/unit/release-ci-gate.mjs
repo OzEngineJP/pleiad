@@ -724,7 +724,34 @@ export default async function (t) {
       && compareWarn != null && compareWarn.if === `always() && steps.${compareWeb.id}.outcome == 'failure' && startsWith(env.RELEASE_TAG, 'alpha-')`, JSON.stringify([compareWeb, measureShard, collect, compareWarn]));
     const macSmokeRuns = macSmoke.steps.map(s => s.run ?? '').join('\n');
     const macBuildRuns = mac.steps.map(s => s.run ?? '').join('\n');
-    t.ok('macOS の環境の検査（Release environment smoke・Keychain の検査）は mac-smoke に置き、mac のビルドには置かない', /require\('node-pty'\)/.test(macSmokeRuns) && /npm run test:safe-storage/.test(macSmokeRuns) && !/node-pty|test:safe-storage|tests\/run\.mjs/.test(macBuildRuns));
+    // 公開までの一番長い道だった Intel の runner（macos-15-intel）をやめ、x64 も Apple Silicon の runner で x64 の Node（Rosetta 2）で作る・確かめる
+    const stepRuns = job => job.steps.map(s => s.run ?? '').join('\n');
+    t.ok('mac と mac-smoke は両 CPU とも Apple Silicon の runner（macos-15）で、x64 は Rosetta 2 を確かめ、x64 の Node で回す（Intel の runner は使わない）',
+      [mac, macSmoke].every(job => job['runs-on'] === 'macos-15'
+        && job.steps.some(s => s.name === 'Ensure Rosetta 2' && s.if === "matrix.arch == 'x64'" && /arch -x86_64 \/usr\/bin\/true/.test(s.run ?? ''))
+        && job.steps.some(s => String(s.uses ?? '').startsWith('actions/setup-node') && s.with?.architecture === '${{ matrix.arch }}'))
+      && !/macos-\d+-intel/.test(JSON.stringify(rel)));
+    t.ok('Node の CPU が配布物の CPU と違えば、mac のビルドも mac-smoke も先に落とす', /process\.arch\)" = "\$PLY_MAC_ARCH"/.test(stepRuns(mac)) && /process\.arch\)" = "\$\{\{ matrix\.arch \}\}"/.test(stepRuns(macSmoke)));
+    const xcodeVersion = mac.steps.find(s => s.name === 'Xcode version');
+    const helperCache = mac.steps.find(s => String(s.uses ?? '').startsWith('actions/cache'));
+    const helperReuse = mac.steps.find(s => s.name === 'Check Swift helper reuse support');
+    const helperBuild = mac.steps.find(s => s.run === 'node scripts/build-computer-mac.cjs');
+    const macPack = mac.steps.find(s => /desktop:dist/.test(s.run ?? ''));
+    t.ok('Swift のヘルパーは、ソース・選択した Xcode・CPU が同じならキャッシュから戻し、無いときだけ CPU ごとに作る。electron-builder は置いてあるヘルパーを作り直さない',
+      xcodeVersion?.id != null && /xcodebuild -version/.test(xcodeVersion.run ?? '') && /key=\$version-\$build/.test(xcodeVersion.run ?? '') && mac.steps.indexOf(xcodeVersion) < mac.steps.indexOf(helperCache)
+      && helperCache?.with?.path === 'desktop/computer/mac/dist' && /\$\{\{ matrix\.arch \}\}/.test(helperCache.with.key) && /\$\{\{ steps\.xcode\.outputs\.key \}\}/.test(helperCache.with.key) && !/xcode\d+\.\d+/.test(helperCache.with.key)
+      && /hashFiles\('desktop\/computer\/mac\/Package\.swift', 'desktop\/computer\/mac\/Sources\/\*\*', 'scripts\/build-computer-mac\.cjs'\)/.test(helperCache.with.key)
+      && /grep -q 'PLY_COMPUTER_HELPER_PREBUILT' scripts\/build-computer-mac\.cjs/.test(helperReuse?.run ?? '')
+      && helperBuild?.if === `steps.${helperCache.id}.outputs.cache-hit != 'true' && steps.${helperReuse.id}.outputs.supported == 'true'`
+      && mac.steps.indexOf(helperBuild) < mac.steps.indexOf(macPack) && macPack.env?.PLY_COMPUTER_HELPER_PREBUILT === '1', JSON.stringify([xcodeVersion, helperCache, helperReuse, helperBuild]));
+    const packagedSmoke = mac.steps.find(s => s.name === 'Packaged UI startup smoke');
+    t.ok('古いタグの再ビルドでも、Rosetta の最初の起動を待てるよう、画面スモークの入口はワークフローの commit のものを使う（配布物とテスト素材はタグのもの）',
+      packagedSmoke?.['timeout-minutes'] === 8 && /cp release-prep\/scripts\/release-ui-smoke\.mjs scripts\/release-ui-smoke\.mjs\nnode scripts\/release-ui-smoke\.mjs/.test(packagedSmoke.run ?? ''), JSON.stringify(packagedSmoke));
+    t.ok('publish の準備は、履歴だけ全部（blob は checkout する commit の分だけ）取り、npm ci をせず yaml だけを入れる（setup-node の npm キャッシュも使わない）',
+      publishJob.steps.some(s => String(s.uses ?? '').startsWith('actions/checkout') && s.with?.['fetch-depth'] === 0 && s.with?.filter === 'blob:none')
+      && !publishJob.steps.some(s => /npm ci/.test(s.run ?? '') || s.with?.cache === 'npm')
+      && publishJob.steps.some(s => /npm install --prefix \$deps[^\n]*--ignore-scripts[^\n]*"yaml@\$version"/.test(s.run ?? '')));
+    t.ok('macOS の環境の検査（Release environment smoke・Keychain の検査）は mac-smoke に置き、mac のビルドには置かない',/require\('node-pty'\)/.test(macSmokeRuns) && /npm run test:safe-storage/.test(macSmokeRuns) && !/node-pty|test:safe-storage|tests\/run\.mjs/.test(macBuildRuns));
     // web/ の部品は npm run build:web が作る web/generated/（git に入れない）を読むので、web/ を読む suite を回す前に作る（0.47.0-beta.8 の mac-smoke はこれが無く web-account-models が落ちた）
     const buildsWebBeforeTests = job => {
       const at = re => job.steps.findIndex(s => re.test(s.run ?? ''));
