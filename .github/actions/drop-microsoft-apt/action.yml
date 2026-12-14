@@ -21,3 +21,9 @@ runs:
           fi
         done
         exit 0
+    # 取得の一時の失敗（接続切れ・ミラーの 5xx。apt の exit 100）を、apt 自身が 3 回までやり直すようにする。
+    # apt を使う step の前に必ずこの action を置く決まりなので、Playwright の --with-deps の中の apt-get にも効く
+    - name: Make apt retry downloads
+      if: runner.os == 'Linux'
+      shell: bash
+      run: echo 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/80-pleiad-retries > /dev/null

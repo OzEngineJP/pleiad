@@ -26,6 +26,10 @@ export default async function (t) {
     const state = await c.cmd('delegationRouting');
     t.ok('続けて組み立てても TTL の内は取り直さない', state.candidates.length > 0 && await listCalls() === 1, String(await listCalls()));
   } finally {
-    c.close(); await server.stop(); await fs.rm(scratch, { recursive: true, force: true });
+    c.close(); await server.stop();
+    // Windows では、止めた子（fake-devin の ACP）が data/devin/metadata-work を掴んだまま少し残り EBUSY になることがある（CI で 1 回目も 2 回目も落ちた）。
+    // 待ってやり直し、それでも消せなければ一時フォルダーが残るだけなので、警告だけにして試験は赤にしない
+    try { await fs.rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+    catch (e) { console.warn(`server-delegation-models-share: 一時フォルダーを消せなかった（警告だけ）: ${scratch}: ${e.code ?? e.message}`); }
   }
 }
