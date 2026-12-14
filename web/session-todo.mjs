@@ -168,7 +168,8 @@ export function createSessionTodo(o) {
   let artsShown = false, artsChecked = null;
   /** 書き込み中の会話（会話ごとに 1 本。A の更新中でも B は操作できる） */
   const busy = new Set();
-  const listFlights = new Map();
+  /** 今走っている読み込み（会話と token）。open() が、同じ会話の最新の読み込みを待つか判断するためだけに持つ */
+  let listFlight = null;
   const V = { x: 0, y: 0, z: 1, mode: 'home' };
   let flowCamera = null;
   const els = new Map(), edgeEls = new Map(), edges = new Map();
@@ -760,21 +761,17 @@ export function createSessionTodo(o) {
   async function reload() {
     const sid = S.session;
     if (!sid) return false;
-    const flying = listFlights.get(sid);
-    if (flying) return flying.promise;
     const token = ++S.loading;
-    const flight = { promise: null };
-    const promise = (async () => {
-      try {
-        return await readList(sid, token, !isOpen);
-      } finally {
-        if (listFlights.get(sid) === flight) listFlights.delete(sid);
-      }
-    })();
-    flight.promise = promise;
-    listFlights.set(sid, flight);
-    return promise;
+    const flight = { sid, token };
+    listFlight = flight;
+    try {
+      return await readList(sid, token, !isOpen);
+    } finally {
+      if (listFlight === flight) listFlight = null;
+    }
   }
+  /** 今の会話の、最新の読み込みが走っているか（古い会話・先に追い越された読み込みは数えない） */
+  const listInFlight = () => !!listFlight && listFlight.sid === S.session && listFlight.token === S.loading;
   async function readList(sid, token, background) {
     if (isOpen && S.rev < 0) nativeStatus.textContent = t('todoTabs.loading');
     try {
@@ -1316,7 +1313,7 @@ export function createSessionTodo(o) {
     if (!boardActive) {
       // 止まったクラウドで裏の読み取りが断られたときは、開いた操作として全件を読み直す。読めていれば今ある中身をそのまま出す
       if (S.rev < 0 || needsOpenReload) {
-        if (!listFlights.has(S.session)) void reload();
+        if (!listInFlight()) void reload();
         else if (S.rev < 0) nativeStatus.textContent = t('todoTabs.loading');
         refresh(false);
       }
