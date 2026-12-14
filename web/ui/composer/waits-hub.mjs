@@ -15,6 +15,7 @@ const FLASH_MS = 1200;
 const ports = {
   /** @type {null | { getState: () => any, subscribe: (fn: () => void) => () => void }} */ store: null,
   /** @type {null | ((op: string, args?: object) => Promise<any>)} */ invoke: null,
+  /** @type {null | ((hostId: string, op: string, args?: object) => Promise<any>)} 待ちの行を読んだホストへ送る口（手元以外のホストの行用） */ invokeOn: null,
   /** @type {(target: object) => (boolean | Promise<boolean>)} */ open: () => false,
   /** @type {(id: string, outcome?: string | null) => void} */ drop: () => {},
   /** @type {(sessionId: string) => string} */ titleOf: () => '',
@@ -171,8 +172,13 @@ function placeCaretEnd(input) {
 /** 質問した発言へのリンクの先（ほかの PC の会話・スレッドを見ているときは、そのホストを載せる） */
 function askedTargetOf(row) {
   const target = row.wait?.askedIn ? askedTarget(row.wait.askedIn) : null;
-  const hostId = ports.hostId?.() ?? 'local';
+  const hostId = row.hostId ?? ports.hostId?.() ?? 'local';
   return target && hostId && hostId !== 'local' ? { ...target, hostId } : target;
+}
+
+/** 行を読んだホストを行き先に添える（手元の行は添えない） */
+function withRowHost(row, target) {
+  return target && row?.hostId && !target.hostId ? { ...target, hostId: row.hostId } : target;
 }
 
 /** 質問した発言のリンクを入力欄に入れる。焦点があればカーソルの位置、無ければ頭に。もう入っていれば札を光らせる */
@@ -212,7 +218,7 @@ export function insertWaitLink(host, row) {
 export function goCard(id) {
   const row = findRow(id);
   if (!row) return false;
-  void ports.open(row.target ?? placeTarget(row.wait?.place?.id));
+  void ports.open(withRowHost(row, row.target ?? placeTarget(row.wait?.place?.id)));
   return true;
 }
 
@@ -224,7 +230,7 @@ export async function answer(id) {
   const place = row.wait.place.id;
   let host = hostAt(place);
   if (!host) {
-    const target = placeTarget(place) ?? row.target;
+    const target = withRowHost(row, placeTarget(place) ?? row.target);
     if (!target) return false;
     // 詳細は移った先の入力欄に付け替える（✕ を押すまで消さない）
     const opened = await ports.open(target);
@@ -246,8 +252,12 @@ export function answerTodo(itemId) {
 
 /** 「答えずに外す」 */
 export async function dismiss(id) {
+  const hostId = findRow(id)?.hostId;
   ports.drop(id, 'dismissed');
-  try { await ports.invoke?.('notifications.dismiss', { id }); } catch { /* 次の読み直しで一覧が正に戻る */ }
+  try {
+    if (hostId && ports.invokeOn) await ports.invokeOn(hostId, 'notifications.dismiss', { id });
+    else await ports.invoke?.('notifications.dismiss', { id });
+  } catch { /* 次の読み直しで一覧が正に戻る */ }
 }
 
 export function openDetail(id, host) {
