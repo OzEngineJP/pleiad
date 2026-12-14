@@ -700,6 +700,7 @@ export const channelOps = [
       confirmedWake: z.array(z.string()).optional().describe(D('post', 'confirmedWake')),
       to: z.string().min(1).max(80).optional().describe(D('post', 'to')),
       clientId: z.string().min(8).max(100).optional().describe(D('post', 'clientId')),
+      waitId: z.string().min(1).max(100).optional(),
       answerTo: z.string().min(1).max(100).optional().describe(D('post', 'answerTo')),
       status: z.string().trim().max(THREAD_STATUS_MAX).optional().describe(D('post', 'status')),
     }),

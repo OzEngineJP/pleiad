@@ -165,9 +165,15 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
    * byUid: 発言した人の uid（オーナーは null。オーナーの uid も null と同じ）。受け手（data.recipientUid。無ければオーナー）が一致する行だけを決着させる
    * （組織のチャンネルでメンバーが投稿しても、オーナー宛ての質問は答えたことにしない。逆も同じ）
    */
-  async function humanSaid({ place, text = '', answeredIn = null, byUid = null }) {
+  async function humanSaid({ place, waitId, text = '', answeredIn = null, byUid = null }) {
     const owner = ownerUid();
     const by = typeof byUid === 'string' && byUid && byUid !== owner ? byUid : null;
+    // 「OK と返す」は同じ発言を指す質問も区別する。古い ID やリンク未確定でも通常送信の一括処理には戻さない。
+    if (waitId !== undefined) {
+      const target = inbox.openWaits(TODO_WAIT_PREFIX).find(row => row.id === waitId && notificationRecipient(row.data) === by
+        && waitPlaceId({ sessionId: row.sessionId, channelId: row.channelId, threadId: row.data?.threadId ?? null }) === place);
+      return target ? releaseRows([target], 'answered', { answeredIn, by: { kind: 'user' } }) : 0;
+    }
     const linked = new Set();
     for (const href of String(text ?? '').match(/https?:\/\/[^\s<>()"'`]+/g) ?? []) {
       const ref = readMessageLink(href.replace(/[.,;:!?、。）」』]+$/u, ''));
@@ -283,7 +289,7 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
         // 人の投稿（足しただけ。直しは発言でない）は、同じ場所・リンクの指す文字の質問に答えたことにする
         if (event.op === 'add' && post.author?.kind === 'human' && post.channelId) {
           const at = { channelId: post.channelId, threadId: post.threadId ?? null };
-          void humanSaidChained({ place: waitPlaceId(at), text: post.text, answeredIn: `c/${at.channelId}/${at.threadId ?? ''}/${post.id}`, byUid: humanUid(post.author) });
+          void humanSaidChained({ place: waitPlaceId(at), waitId: event.waitId, text: post.text, answeredIn: `c/${at.channelId}/${at.threadId ?? ''}/${post.id}`, byUid: humanUid(post.author) });
         }
         const threadId = post.threadId ?? post.id;
         // ほかの人（チャンネルの people のオーナー以外）へは、その人の 3 段の設定（people[].notify）に従って 1 人 1 行

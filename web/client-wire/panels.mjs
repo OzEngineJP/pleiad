@@ -182,6 +182,7 @@ export function wirePanels() {
   configureWaitsHub({
     store: app.uiStore, invoke: app.conversationSupport.invoke, invokeOn: invokeOnHost,
     open: (target) => app.openNotificationTarget(target),
+    send: (hostId, args) => app.requestHost('sendMessage', { ...args, hostId }),
     drop: (id, outcome) => app.openWaits.drop(id, outcome),
     titleOf: (id) => { const title = app.state.sessions.find((s) => s.id === id)?.title; return title && title !== '(no title)' ? title : ''; },
     // 見ている会話・チャンネルのホスト（チャンネルの面はチャンネルのホスト、会話は会話のホスト）。ほかの PC なら質問した発言のリンクにそのホストを載せる
