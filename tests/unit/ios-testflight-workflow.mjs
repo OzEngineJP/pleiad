@@ -153,13 +153,16 @@ function fakeAscProvision({ publicKey, keyId, issuerId }) {
     if (req.method === 'GET' && url.pathname === '/v1/certificates') {
       return send(200, { data: state.certs.map((c) => ({ type: 'certificates', id: c.id, attributes: { certificateType: c.certificateType } })) });
     }
+    // 本物の ASC は GET /v1/profiles に filter[bundleId] を付けると 400 にする。App ID の下の一覧だけが引ける
     if (req.method === 'GET' && url.pathname === '/v1/profiles') {
-      const bid = url.searchParams.get('filter[bundleId]');
-      const name = url.searchParams.get('filter[name]');
-      const type = url.searchParams.get('filter[profileType]');
+      return send(400, { errors: [{ status: '400', code: 'PARAMETER_ERROR.ILLEGAL', detail: 'GET /v1/profiles is not used (use /v1/bundleIds/{id}/profiles)' }] });
+    }
+    const bundleProfilesMatch = url.pathname.match(/^\/v1\/bundleIds\/([^/]+)\/profiles$/);
+    if (req.method === 'GET' && bundleProfilesMatch) {
+      const bid = decodeURIComponent(bundleProfilesMatch[1]);
       return send(200, {
         data: state.profiles
-          .filter((r) => r.bundleId === bid && (!name || r.name === name) && (!type || r.profileType === type))
+          .filter((r) => r.bundleId === bid)
           .map((r) => ({ type: 'profiles', id: r.id, attributes: { name: r.name, profileType: r.profileType, profileState: r.profileState, expirationDate: r.expirationDate, profileContent: r.profileContent } })),
       });
     }
