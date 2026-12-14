@@ -6,7 +6,7 @@ import { mountConversationPresence } from '../../web/presence.mjs';
 import { createSidebar } from '../../web/channels/sidebar.mjs';
 import { forwardChannelEvent } from '../../web/session-list-sync.mjs';
 import { withPage } from '../lib/channels-page.mjs';
-import { creationCloud } from '../lib/creation-cloud.mjs';
+import { creationCloud, CLOUD_ID } from '../lib/creation-cloud.mjs';
 // 脇の Channels 側（web/channels/side-model.mjs・sidebar.mjs、web/side.mjs の bot の会話の行と検索の横断）の、画面を持たない判定と配線。
 // 描画・キー操作は tests/browser/session-list-keys.cjs（Chats の一覧）と目視（temporary/screenshots/bots-w1-side-*）。
 import { mountClientChannels, setupChannels } from '../../web/channels/index.mjs';
@@ -261,6 +261,40 @@ export default async function (t) {
       await new Promise(resolve => setImmediate(resolve));
       t.ok(kind + ' は確定で一度起こしてからチャンネルを作る',
         cloud.events.join() === 'wake,ready,bots.enabled,channels.create', cloud.events.join());
+    } finally { sidebar.dispose(); cloud.dispose(); }
+  });
+
+  await withPage(async () => {
+    const cloud = creationCloud('organization', { fresh: true });
+    let createdAt;
+    let directory;
+    let listCalls = 0;
+    const sidebar = createSidebar({
+      ...cloud.host,
+      side: { setDirectory(data) { directory = data; }, refreshChannelExtras() {} },
+      invokeOn: async (id, op) => {
+        if (op === 'channels.create') createdAt = id;
+        if (op === 'channels.list' || op === 'bots.list') { listCalls += 1; throw new Error('404'); }
+        return cloud.host.invoke(op);
+      },
+      navigate() {},
+    }, () => ({ tab: 'channels', setDot() {} }));
+    try {
+      await sidebar.loadFresh();
+      t.ok('組織の未作成クラウドでは停止中の一覧取得を呼ばず、届かなかった扱いにもしない',
+        listCalls === 0 && directory.channels.length === 0 && directory.bots.length === 0 && directory.unreached.length === 0,
+        JSON.stringify({ listCalls, directory }));
+      const form = document.querySelector('.cs-sec[data-sec="channels"]');
+      await form.startCreate(form, () => {});
+      const input = form.querySelector('input');
+      input.value = 'created';
+      input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await new Promise(resolve => setImmediate(resolve));
+      cloud.ready();
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('初回に作ったチャンネルは起動後の実 ID に一度だけ送る',
+        createdAt === CLOUD_ID && cloud.events.join() === 'wake,ready,bots.enabled,channels.create',
+        JSON.stringify({ createdAt, events: cloud.events }));
     } finally { sidebar.dispose(); cloud.dispose(); }
   });
 

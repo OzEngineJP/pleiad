@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { mock } from 'node:test';
 import { chatBodyNotice, createStoppedCloudAccess, stoppedCloudPath } from '../../web/stopped-cloud-read.mjs';
 import { createHostConnections } from '../../web/host-connection.mjs';
-import { createHostRouter } from '../../web/host-router.mjs';
+import { createHostRouter, settleForSend } from '../../web/host-router.mjs';
 import { remoteListTargets } from '../../web/remote-session-lists.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
 
@@ -253,6 +253,39 @@ export default async function (t) {
     t.ok('自分のクラウドが停止中でも書き込みは起こしてから、引数を保って通常の要求として渡す',
       replies.every((reply, i) => reply.command === 'invoke' && isDeepStrictEqual(reply.payload, writes[i]))
       && hosts.hostConnection('minezzzzzzzzzzzzzzzzzzzzzz').state === 'ready');
+    hosts.closeAll();
+  }
+  {
+    // まだ一度も作っていないクラウド（freshCloud）はディスクが無いので stopped-read を呼ばず、送信時には起こして作る
+    const subs = new Set();
+    let readCalls = 0;
+    let woke = 0;
+    const plus = {
+      connected: false,
+      request: async () => ({}),
+      status: { state: 'cloud-stopped', freshCloud: true, cloudEnabled: true, host: { id: 'cloud:new', kind: 'cloud' } },
+      subscribeStatus(fn) { subs.add(fn); return () => subs.delete(fn); },
+      wakeCloud: async () => {
+        woke += 1;
+        plus.connected = true;
+        plus.status = { state: 'ready', freshCloud: false, cloudEnabled: true, host: { id: 'createdcloud'.padEnd(26, 'z'), kind: 'cloud' } };
+        for (const fn of [...subs]) fn(plus.status);
+        return true;
+      },
+    };
+    const hosts = createHostConnections({
+      local: plus, plus, localHostId: () => plus.status.host.id,
+      stoppedRead: createStoppedCloudAccess({ read: async () => { readCalls += 1; throw new Error('404'); } }),
+    });
+    const router = createHostRouter({ localHostId: () => plus.status.host.id, hostConnections: hosts,
+      localRequestHost: async (command, payload) => ({ command, payload }) });
+    const conn = hosts.hostConnection(plus.status.host.id);
+    t.ok('未作成のクラウドは canReadStopped が false で、stopped-read を呼ばない',
+      conn.state === 'cloud-stopped' && conn.cloud === true && conn.canReadStopped === false && readCalls === 0);
+    await settleForSend(conn);
+    const created = await router.requestHost('newSession', { cwd: '' });
+    t.ok('未作成のクラウドでも送信（newSession）時は wakeCloud を呼んで起動し、作成後に届ける',
+      woke === 1 && !hosts.hostStateIfOpen(conn.hostId) && created.command === 'newSession' && readCalls === 0);
     hosts.closeAll();
   }
   const rawSent = [];

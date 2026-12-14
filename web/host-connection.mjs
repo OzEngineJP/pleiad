@@ -272,11 +272,14 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
         if (capabilities !== null) return Promise.resolve(capabilities);
         return loadCapabilities(rawRequest);
       },
-      /** 止まったクラウドでも、stopped-read が返せる読み取りなら答えられる */
-      get canReadStopped() { return state === 'cloud-stopped' && stoppedRead !== null && this.cloud === true; },
+      /** 止まったクラウドでも、stopped-read が返せる読み取りなら答えられる（まだ一度も作っていないクラウドはディスクが無いので読まない） */
+      get canReadStopped() {
+        return state === 'cloud-stopped' && stoppedRead !== null && this.cloud === true
+          && !(isBaseLink() && plus?.status?.freshCloud === true);
+      },
       /** op を呼ぶ。つながっていなければ、状態に応じた失敗の形（contract §5）で reject する */
       request(op, args = {}, options) {
-        if (state === 'cloud-stopped' && stoppedRead && this.cloud === true) return stoppedRead.request(hostId, op, args);
+        if (this.canReadStopped) return stoppedRead.request(hostId, op, args);
         if (state !== HOST_READY) {
           return Promise.reject(failureOf(hostId, state, kind === 'none' ? { code: 'no-transport' } : {}));
         }
@@ -284,7 +287,7 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       },
       /** op ではない command（hostCapabilities・newSession・loadSession 等）をそのまま送る */
       command(name, args = {}, options) {
-        if (state === 'cloud-stopped' && stoppedRead && this.cloud === true) return stoppedRead.command(hostId, name, args, options);
+        if (this.canReadStopped) return stoppedRead.command(hostId, name, args, options);
         if (state !== HOST_READY) {
           return Promise.reject(failureOf(hostId, state, kind === 'none' ? { code: 'no-transport' } : {}));
         }

@@ -116,6 +116,24 @@ export default async function (t) {
     s.link.dispose();
   }
 
+  for (const changed of [{ tenant: { id: 'other' } }, { accountId: 'other' }]) {
+    const initial = { host: { id: 'cloud:new' }, freshCloud: true, accountId: 'first', tenant: { id: 'org' } };
+    const plusHost = { status: initial };
+    const connection = {
+      cloud: true, state: 'cloud-stopped',
+      async wake() {
+        plusHost.status = { ...initial, ...changed, freshCloud: false, host: { id: OWN, kind: 'cloud' } };
+        connection.state = 'ready';
+        return true;
+      },
+    };
+    let checked = false;
+    const host = { plusHost, hostConnections: { hostConnection: () => connection },
+      botEnablement: { request() { checked = true; return true; } } };
+    const result = await requestCreation(host, initial.host.id).catch(error => error.code);
+    t.ok('初回起動中に組織かアカウントを切り替えたら設定も読まない', result === 'NO_HOST' && !checked);
+  }
+
   // PC 版の形: plusHost が無く、作成先の口（組織のクラウド）だけが cloud-stopped。口の状態で起こしてから bots.enabled を読む
   for (const wakes of [true, false]) {
     const events = [];
@@ -137,7 +155,7 @@ export default async function (t) {
     };
     const result = await requestCreation(host, 'org-cloud').then((v) => v, (e) => e);
     t.ok(wakes ? 'PC 版の形: 停止中のクラウドは、作成の確定で起こしてから bots.enabled を読む' : 'PC 版の形: 起こせなければ bots.enabled を読まず hostUnavailable で失敗する',
-      wakes ? result === 'on' && events.join() === 'wake,bots.enabled:ready'
+      wakes ? result === 'org-cloud' && events.join() === 'wake,bots.enabled:ready'
         : result instanceof Error && events.join() === 'wake', `${events.join()} / ${String(result)}`);
   }
 

@@ -7,7 +7,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { mountWaitsBar } from '../../web/ui/composer/WaitsBar';
-import { configureWaitsHub, placesChanged } from '../../web/ui/composer/waits-hub.mjs';
+import { configureWaitsHub, placesChanged, UNDO_MS } from '../../web/ui/composer/waits-hub.mjs';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
 
@@ -119,5 +119,58 @@ test('スレッド・投稿の入力欄は placesChanged で選び直す', async
   await settle();
   expect(strip.dataset.waits).toBe('1');
   expect(shownRows(strip)).toEqual(['b1']);
+  bar.destroy();
+});
+
+test('文字の質問だけを外し、一覧を閉じても取り消せる。期限後の通知で行を再表示しない', async () => {
+  const questions = items.slice(0, 2).map(r => ({ ...r, wait: { ...r.wait, ask: 'text' } }));
+  const rows = [...questions, row('card', 's/here', 1, 'card')];
+  const store = fakeStore({ current: 'here', openWaits: { items: rows, loaded: true } });
+  const { strip, bar } = mount(store, () => 's/here');
+  const invoke = vi.fn(async () => ({ dismissed: true }));
+  configureWaitsHub({ invoke, drop: (id: string) => store.set({ openWaits: { items: rows.filter(r => r.id !== id), loaded: true } }) });
+  const click = (selector: string) => flushSync(() => { fireEvent.click(document.querySelector(selector)!); });
+  await settle();
+  vi.useFakeTimers();
+  try {
+    click('.wbar');
+    expect(document.querySelectorAll('.wdel')).toHaveLength(2);
+    click('.wdel');
+    click('.wdel');
+    click('.wbar');
+    click('.file-toast-action');
+    click('.wbar');
+    expect(document.querySelectorAll('.wdel')).toHaveLength(2);
+    click('.wdel');
+    await vi.advanceTimersByTimeAsync(UNDO_MS - 1);
+    expect(invoke).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('notifications.dismiss', { id: 'a1' });
+    expect(strip.dataset.waits).toBe('1');
+    expect(document.querySelector('.wrow[data-id="a1"]')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+    bar.destroy();
+  }
+});
+
+test('スマホは文字の質問だけ行から詳細を開き、承認とフォームは回答するボタンを残す', async () => {
+  vi.mocked(window.matchMedia).mockImplementation(query => ({
+    matches: query === '(max-width:480px)', addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  } as unknown as MediaQueryList));
+  const rows = ['text', 'approval', 'form'].map(ask => {
+    const r = row(ask, 's/here', 1, ask);
+    r.wait.ask = ask;
+    return r;
+  });
+  const store = fakeStore({ current: 'here', openWaits: { items: rows, loaded: true } });
+  const { strip, bar } = mount(store, () => 's/here');
+  await settle();
+  flushSync(() => { fireEvent.click(chip(strip)!); });
+  expect(document.querySelectorAll('.wact')).toHaveLength(2);
+  expect(document.querySelector('[data-id="text"] .wact')).toBeNull();
+  expect(document.querySelectorAll('.wdel')).toHaveLength(1);
+  flushSync(() => { fireEvent.click(document.querySelector('[data-id="text"] .wmain')!); });
+  expect(document.querySelector('.wd.top .wd-ok')).not.toBeNull();
   bar.destroy();
 });

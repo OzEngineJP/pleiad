@@ -1,11 +1,11 @@
 // タグのリリースが、同じ commit の CI（test.yml の完了した run）の成功をそのまま使えるかを決める。
-// β・安定版は main に入る直前の merge_group の run（移行中の commit では main の push の run）、α（統合ブランチの commit）は同じタグ（alpha-v…）の push で起きた run を見る（gateTarget。docs/release-ci-reuse.md）。
+// β・安定版は main に入る直前の merge_group の run、α（統合ブランチの commit）は同じタグ（alpha-v…）の push で起きた run を見る（gateTarget。docs/release-ci-reuse.md）。
 //
 //   node scripts/release-ci-gate.mjs --tag v0.7.4 [--sha <40 桁>] --repo OzEngineJP/pleiad [--wait-minutes 40] [--interval-seconds 30] [--missing-grace-minutes 5] [--request-timeout-seconds 20]
 //   --sha: evaluation-release の source のジョブが解いた commit。タグがもう別の commit を指していたら、判定を出さずに止める（終了コード 2）
 //
 // 結果（GITHUB_OUTPUT の decision）:
-//   reuse    … 同じ commit の test.yml（push。β・安定版は main、α は同じタグ）の最新の attempt で、必須のジョブがすべて success。release の npm test を省ける
+//   reuse    … 同じ commit の test.yml（β・安定版は merge_group、α は同じタグ）の最新の attempt で、必須のジョブがすべて success。release の npm test を省ける
 //   fallback … 使える成功が無い（run が無い・cancelled・skipped・一部だけ・期限までに終わらない・API の失敗）。release の中で npm test を全部回す
 //   失敗の終了コード … 同じ commit の CI が赤い（failure・timed_out・action_required・startup_failure）。公開しない
 // 読むのは GitHub の API だけ（GET）。トークンは GITHUB_TOKEN（actions: read）。値はログに出さない。理由と規則は docs/release-ci-reuse.md
@@ -19,8 +19,8 @@ import { releaseCommitParent } from './release-files.mjs';
 
 export const WORKFLOW_PATH = '.github/workflows/test.yml';
 export const BRANCH = 'main';
-// test.yml が main の push で必ず回すジョブ。shard に分けた npm test と safe-storage の全部が success のときだけ走る test-summary 1 つにまとめてある
-// （shard の数や matrix を変えても、ここは変えずに済む。tests/unit/release-ci-gate.mjs が、test-summary の needs が push で回るほかのジョブ全部であることを突き合わせる）
+// test.yml が merge_group で必ず回すジョブ。shard に分けた npm test と safe-storage の全部が success のときだけ走る test-summary 1 つにまとめてある
+// （shard の数や matrix を変えても、ここは変えずに済む。tests/unit/release-ci-gate.mjs が、test-summary の needs が merge_group で回るほかのジョブ全部であることを突き合わせる）
 export const REQUIRED_JOBS = Object.freeze(['test-summary']);
 // merge_group では、main の仮ブランチ gh-readonly-queue/main/… で全部の試験が回る。run の head_branch にだけ現れる。
 export const MERGE_QUEUE_BRANCH_PREFIX = `gh-readonly-queue/${BRANCH}/`;
@@ -40,13 +40,12 @@ export function evaluate({ repo, sha, workflow, runs, jobsByRun, branch = BRANCH
   if (workflow.path !== WORKFLOW_PATH) return { verdict: 'fallback', reason: `workflow-path:${workflow.path}`, notes };
   if (workflow.state !== 'active') return { verdict: 'fallback', reason: `workflow-state:${workflow.state}`, notes };
   // API の絞り込みに頼らず、自分でも同じ commit・同じ workflow・同じ対象の run・同じリポジトリかを確かめる。
-  // main 向けは merge_group（仮ブランチ gh-readonly-queue/main/…）か、移行中の main への push。α は今までどおり同じタグへの push。
   const candidates = [];
   for (const run of runs ?? []) {
-    const acceptedRef = run.event === 'push'
-      ? run.head_branch === branch
-      : run.event === 'merge_group' && branch === BRANCH && typeof run.head_branch === 'string' && run.head_branch.startsWith(MERGE_QUEUE_BRANCH_PREFIX);
-    const acceptedEvent = run.event === 'push' || (run.event === 'merge_group' && branch === BRANCH);
+    const acceptedEvent = run.event === (branch === BRANCH ? 'merge_group' : 'push');
+    const acceptedRef = branch === BRANCH
+      ? typeof run.head_branch === 'string' && run.head_branch.startsWith(MERGE_QUEUE_BRANCH_PREFIX)
+      : run.head_branch === branch;
     const why = run.head_sha !== sha ? 'sha' : run.workflow_id !== workflow.id ? 'workflow-id' : run.path !== WORKFLOW_PATH ? 'path'
       : !acceptedEvent ? 'event' : !acceptedRef ? 'branch'
       : run.repository?.full_name !== repo || run.head_repository?.full_name !== repo ? 'repository' : null;
@@ -82,7 +81,7 @@ function evaluateRun(run, jobs, sha, requiredJobs, skippedOnPush) {
     if (same.length !== 1) return { verdict: 'fallback', reason: `${same.length ? 'job-duplicated' : 'job-missing'}:${name}` };
     if (same[0].conclusion !== 'success') return { verdict: 'fallback', reason: `job-${same[0].conclusion}:${name}` };
   }
-  // 必須でないジョブも、success か push で飛ばすと決めたものの skipped でなければ使わない（test.yml に足したジョブが cancelled・neutral でも reuse にしない）
+  // 必須でないジョブも、success か merge_group・α のタグで飛ばすと決めたものの skipped でなければ使わない（test.yml に足したジョブが cancelled・neutral でも reuse にしない）
   const loose = own.find(job => !requiredJobs.includes(job.name) && job.conclusion !== 'success' && !(job.conclusion === 'skipped' && skippedOnPush.includes(job.name)));
   if (loose) return { verdict: 'fallback', reason: `job-${loose.conclusion}:${loose.name}` };
   // 必須のジョブが全部 success でも、run の結論が success でなければ使わない（逆に run の success だけでも使わない）
@@ -91,30 +90,22 @@ function evaluateRun(run, jobs, sha, requiredJobs, skippedOnPush) {
 }
 
 /**
- * 判定に使う run の head_branch と、API でも branch を絞るか。
- * β・安定版は main への push の run（API でも branch=main で絞る）。α は統合ブランチの commit で、main の CI の run を持たない。
- * test.yml の on.push.tags が、α のタグ（alpha-v…）の push でも CI を回す。その run の head_branch はタグの名前なので、それと一致する run だけを使う
- * （α は API の branch の絞り込みに頼らない。タグの名前での絞り込みの動きに依存せず、evaluate が 1 件ずつ head_branch を確かめる）
+ * β・正式版は main 向けの仮ブランチ、α はタグ名を evaluate で照合する。
  */
 export function gateTarget(tag) {
   const alpha = releaseChannel.releaseKind(releaseChannel.versionOfTag(tag)) === 'alpha';
-  return alpha ? { branch: tag, filterBranch: false } : { branch: BRANCH, filterBranch: true };
+  return { branch: alpha ? tag : BRANCH };
 }
 
 /** GitHub の API から 1 回分の状態を読む。request(path) は JSON を返す（404 は null）。 */
-export async function readState({ request, repo, sha, branch = BRANCH, filterBranch = true }) {
+export async function readState({ request, repo, sha, branch = BRANCH }) {
   const workflow = await request(`/repos/${repo}/actions/workflows/${WORKFLOW_PATH.split('/').pop()}`);
   if (!workflow) return { repo, sha, branch, workflow: null, runs: [], jobsByRun: {} };
-  // main 向けは merge_group と移行中の push の両方を読む。merge_group の head_branch は仮ブランチなので branch= では絞らず、evaluate が確かめる。
-  const events = branch === BRANCH ? ['push', 'merge_group'] : ['push'];
-  const runs = [];
-  for (const event of events) {
-    const query = new URLSearchParams({ head_sha: sha, event, ...(event === 'push' && filterBranch ? { branch } : {}), per_page: '100' });
-    const list = await request(`/repos/${repo}/actions/workflows/${workflow.id}/runs?${query}`);
-    const pageRuns = list?.workflow_runs ?? [];
-    if ((list?.total_count ?? 0) > pageRuns.length) throw new Error('Too many runs for one commit');
-    runs.push(...pageRuns);
-  }
+  const event = branch === BRANCH ? 'merge_group' : 'push';
+  const query = new URLSearchParams({ head_sha: sha, event, per_page: '100' });
+  const list = await request(`/repos/${repo}/actions/workflows/${workflow.id}/runs?${query}`);
+  const runs = list?.workflow_runs ?? [];
+  if ((list?.total_count ?? 0) > runs.length) throw new Error('Too many runs for one commit');
   const jobsByRun = {};
   for (const run of runs) {
     if (run.head_sha !== sha || run.workflow_id !== workflow.id) continue;
@@ -147,7 +138,7 @@ function duration(name, value, { positive = false } = {}) {
 /**
  * 終わるまで期限つきで読み直す。期限までに終わらなければ fallback（release の中で全部回す）。
  * API の失敗が続いたときも fallback（テストを省く方には倒さない）。
- * タグと main を同時に push すると、release が test.yml の run より先に始まることがある。始めの missingGraceMs の間は、run が無いのも待つ。
+ * α だけはタグの push と公開が前後するので、始めの missingGraceMs の間は run が無くても待つ。
  * reuse と判定したら、その run を confirm(run) で読み直す。jobs を読んだ後に再実行が始まって attempt が変わっていれば、待ちに戻って新しい attempt を見る
  */
 export async function waitForCi({ read, confirm, deadlineMs, intervalMs, missingGraceMs = 0, now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), log = () => {}, maxErrors = 3 }) {
@@ -187,12 +178,12 @@ export async function waitForCi({ read, confirm, deadlineMs, intervalMs, missing
   }
 }
 
-/** ある commit の CI を ci-gate と同じ規則で待つ。release のタグ照合と自動先行版の両方から使う（判定を 2 か所に分けない） */
-export async function waitForCommitCi({ request, repo, sha, branch = BRANCH, filterBranch = true, deadlineMs, intervalMs, missingGraceMs = 0, log = () => {} }) {
+/** ある commit の CI を ci-gate と同じ規則で待つ。release のタグ照合から使う */
+export async function waitForCommitCi({ request, repo, sha, branch = BRANCH, deadlineMs, intervalMs, missingGraceMs = 0, log = () => {} }) {
   return waitForCi({
-    read: () => readState({ request, repo, sha, branch, filterBranch }),
+    read: () => readState({ request, repo, sha, branch }),
     confirm: run => request(`/repos/${repo}/actions/runs/${run.id}`),
-    deadlineMs, intervalMs, missingGraceMs, log,
+    deadlineMs, intervalMs, missingGraceMs: branch === BRANCH ? 0 : missingGraceMs, log,
   });
 }
 
@@ -293,11 +284,11 @@ async function main() {
   const request = githubRequest({ token, apiUrl: process.env.GITHUB_API_URL || undefined, timeoutMs });
   // α は統合ブランチ（integ/*）の commit で、main の CI の run が無い。同じタグの push の run（test.yml の on.push.tags）を β と同じ規則で読む（docs/desktop-releases.md「α 版」）
   const target = gateTarget(opt.tag);
-  // 変えたのが版上げのファイルだけなら、製品コードは親の commit と同じなので、親の merge_group / 移行中の main push の結果で判定する。
+  // 変えたのが版上げのファイルだけなら、製品コードは親の commit と同じなので、親の merge_group の結果で判定する。
   const releaseOnly = target.branch === BRANCH ? releaseCommitParent(sha) : null;
   const ciSha = releaseOnly?.parent ?? sha;
   if (releaseOnly) say(`release-only commit; reading CI of parent ${ciSha} for ${sha}`);
-  else say(`reading push runs of ${target.branch} for ${ciSha}`);
+  else say(`reading CI of ${target.branch} for ${ciSha}`);
   const result = await waitForCommitCi({
     request, repo, sha: ciSha, ...target,
     deadlineMs, intervalMs, missingGraceMs,

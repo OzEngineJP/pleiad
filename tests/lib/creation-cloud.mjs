@@ -8,15 +8,18 @@ import { ownHostIdOrNull, setOwnHostSource } from '../../web/host-ref.mjs';
 export const CLOUD_ID = 'cloudzzzzzzzzzzzzzzsuqzjlw';
 
 // wake が返った後、別の通知で ready になるクラウド。確定前の起動と、ready より早い問い合わせも記録する。
-export function creationCloud(kind) {
+export function creationCloud(kind, { fresh = false } = {}) {
   const current = kind === 'organization' ? 'org' : null;
   const off = watchCurrentWorkspace({ getState: () => ({ current, status: 'ready' }) });
   const events = [];
   const listeners = new Set();
-  const row = { id: CLOUD_ID, kind: 'cloud', name: 'Agent', status: 'offline', workspaces: [{ tenantId: 'org' }] };
+  const hostListeners = new Set();
+  const row = { id: fresh ? 'cloud:new' : CLOUD_ID, kind: 'cloud', name: 'Agent', status: 'offline', workspaces: [{ tenantId: 'org' }] };
   const plus = {
-    status: { state: 'cloud-stopped', host: row, tenant: { kind }, cloudEnabled: true },
+    status: { state: 'cloud-stopped', host: row, freshCloud: fresh, tenant: { id: current, kind }, cloudEnabled: true },
     hosts: [row],
+    request: async () => ({}),
+    subscribeHosts(fn) { hostListeners.add(fn); return () => hostListeners.delete(fn); },
     subscribeStatus(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     async wakeCloud() { events.push('wake'); publish('cloud-starting'); },
   };
@@ -43,7 +46,13 @@ export function creationCloud(kind) {
       botEnablement: createBotEnablement(invoke), invoke, invokeOn: (_id, op) => invoke(op),
     },
     events,
-    ready() { events.push('ready'); publish('ready'); },
+    ready() {
+      events.push('ready');
+      row.id = CLOUD_ID;
+      plus.status.freshCloud = false;
+      publish('ready');
+      if (fresh) for (const fn of hostListeners) fn(plus.hosts);
+    },
     dispose() { setOwnHostSource(() => previousOwn ?? ''); connections.closeAll(); off(); watchCurrentWorkspace(null)(); },
   };
 }

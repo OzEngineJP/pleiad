@@ -25,7 +25,7 @@ import { planStatusRepair } from '../status-rename-repair.mjs';
 import { currentWorkspaceId, currentWorkspaceReady, onCurrentWorkspace, workspaceClaim } from '../current-workspace.mjs';
 import { switchHostWaitMs } from '../workspace-switch-gate.mjs';
 import { creationDefaults } from '../new-item-defaults.mjs';
-import { hostOrOwn, hostOrOwnOrNull, isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
+import { hostOrOwn, hostOrOwnOrNull, isHostId, isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
 
 const ICONS = {
   clock: 'M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM12 7.5V12l3 2',
@@ -136,7 +136,12 @@ export function createSidebar(host, getTabs) {
         if (hostAccessLost(next.state)) answersByHost.delete(h.id);
       }
     }
-    if (!hosts.some(h => h.id === S.createHost)) S.creating = false;
+    if (S.creating && !hosts.some(h => h.id === S.createHost)) {
+      const cloud = host.plusHost?.status?.host;
+      if (S.createHost?.startsWith('cloud:') && cloud?.kind === 'cloud' && isOwnHost(cloud.id)
+          && hosts.some(h => h.id === cloud.id)) S.createHost = cloud.id;
+      else S.creating = false;
+    }
     S.hosts = hosts;
     publishDirectory();
     void load();
@@ -168,6 +173,9 @@ export function createSidebar(host, getTabs) {
   /** 1 ホストの一覧。届かない・つながっていないホストは読みに行かず「届かなかった」にする（一覧から消え、1 行で出る） */
   async function fetchHost(h) {
     const state = h.state === 'ready' ? 'error' : h.state;
+    if (host.plusHost?.status?.freshCloud && h.id === host.plusHost.status.host?.id) {
+      return { hostId: h.id, channels: [], candidates: [], bots: [], statuses: [], renames: [] };
+    }
     if (h.id.startsWith('cloud:')) return { hostId: h.id, unreached: { state } };
     if (h.state !== 'ready' && h.state !== 'cloud-stopped') return { hostId: h.id, unreached: { state } };
     try {
@@ -454,7 +462,10 @@ export function createSidebar(host, getTabs) {
   // #チャンネルは title と読み上げに入れる
   function hostOfView(view) { return hostOrOwnOrNull(view?.hostId); }
   const routineStores = new Map();
-  const routineTarget = () => currentWorkspaceId() ? host.defaultHost?.() : hostOfView(S.view);
+  const routineTarget = () => {
+    const id = currentWorkspaceId() ? host.defaultHost?.() : hostOfView(S.view);
+    return isHostId(id) ? id : null;
+  };
   function useRoutineStores() {
     const ids = currentWorkspaceId()
       ? hostList().filter(h => h.askable || (h.state === 'cloud-stopped' && !h.id.startsWith('cloud:'))).map(h => h.id)
@@ -579,7 +590,8 @@ export function createSidebar(host, getTabs) {
     // 組織の既定はクラウド。個人だけ脇の絞り込みを引き継ぐ。
     const wanted = creationDefaults({ host: side?.filteredHost ?? null },
       { defaultHost: host.defaultHost?.() ?? ownHostIdOrNull(), blockedHost: (id) => Boolean(host.blockedHost?.(id)) }, 'channel').hostId;
-    S.createHost = currentWorkspaceId() ? wanted : wanted && S.hosts.some((h) => h.id === wanted && h.askable !== false) ? wanted : ownHostIdOrNull();
+    S.createHost = currentWorkspaceId() || (deferredEnablement && wanted === host.defaultHost?.()) || S.hosts.some(h => h.id === wanted && h.askable !== false)
+      ? wanted : ownHostIdOrNull();
     S.createError = '';
     paintCreate();
     channelForm.querySelector('.cs-new input')?.focus();
@@ -668,13 +680,15 @@ export function createSidebar(host, getTabs) {
       if (!name) { endCreate(); return; }
       busy = true;
       try {
-        const at = S.createHost;
+        const selected = S.createHost;
+        let at = selected;
         const workspaceId = currentWorkspaceId();
         if (workspaceId || deferredEnablement || creationGate(host.hostConnections, host.plusHost?.status, at)) {
           if (!channelHosts(host, 'create').some(h => h.id === at && h.askable)) throw new Error(t('channels:bot.hostUnavailable'));
-          if (!await requestCreation(host, at, input)) return;
+          at = await requestCreation(host, selected, input);
+          if (!at) return;
         }
-        if (!S.creating || workspaceId !== currentWorkspaceId() || at !== S.createHost) return;
+        if (!S.creating || workspaceId !== currentWorkspaceId() || (selected !== S.createHost && at !== S.createHost)) return;
         if (host.blockedHost?.(at)) throw new Error(t('channels:bot.hostUnavailable'));
         const channel = await invokeAt(at, 'channels.create', { name });
         S.creating = false;

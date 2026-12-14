@@ -568,6 +568,8 @@ export function mountClientChannels(ports) {
     openTocSheet, createTocRowsPresentation, renderOutbox,
     botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, createBotPage, createDeleteConfirmation, createThreadComposer, initialTab: initialNativeRoute?.area,
     conversationOnly: () => runtime.conversationOnly,
+    // スレッドの頭のブラウザーの入口を出してよいか（そのホストが右の欄 browserUnify を返しているか。web/channels/thread.mjs の paintBrowser）
+    browserAvailable: (hostId) => ports.browserAvailable?.(hostId) ?? false,
     localHost: () => ({ id: ownHostIdOrNull(), name: remoteHostDisplay(window.plyRemote, runtime.hostName) }),
     remoteHosts: () => state.work?.remoteHosts ?? null,
     plusHost,

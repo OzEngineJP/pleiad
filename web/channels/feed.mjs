@@ -638,6 +638,30 @@ export function createFeed(host) {
     if (!S.summaries[id]?.count) return statusIdOfRow(id, r);
     return r ? [r.unread, r.statusId, r.title, r.autoTitle, r.cwd].join('\n') : '';
   };
+  /**
+   * 目次の行（channels.threads）の読みを、流れに読み込んだ根の返信の数・スレッドの状態へ当てる。
+   * 要約の行（N 件の返信・作業中）は出来事（channelPost・channelThread）で動くので、取りこぼした・順が前後した分が残る。
+   * 返信の数が 0 とそれ以外をまたいだら true（行ごと描き直す）
+   */
+  function adoptRow(id, r) {
+    if (!S.index.has(id)) return false;
+    const th = S.threads[id];
+    // 動いていないスレッドの行は live を持たない。出来事の写しに前の live が残ると「作業中」が消えない（{ ...row, ...th } は欠けた欄を足さない）
+    if (th && (th.state !== r.state || JSON.stringify(th.live ?? null) !== JSON.stringify(r.live ?? null))) {
+      const next = { ...th, state: r.state };
+      if (r.live) next.live = r.live; else { delete next.live; delete next.liveSince; }
+      S.threads[id] = next;
+    }
+    if (!Number.isFinite(r.count)) return false;
+    const s = S.summaries[id];
+    const was = s?.count ?? 0;
+    if (was === r.count) return false;
+    if (r.count > 0) S.summaries[id] = { count: r.count, lastAt: Math.max(s?.lastAt ?? 0, r.lastAt ?? 0), authors: s?.authors ?? [] };
+    else delete S.summaries[id];
+    if (!was || !r.count) return true;
+    repaint(id);
+    return false;
+  }
   async function loadRows() {
     clearTimeout(rowsTimer);
     if (!['channel', 'direct'].includes(S.channel?.kind)) { S.rows = new Map(); return; }
@@ -648,7 +672,14 @@ export function createFeed(host) {
       const prev = S.rows;
       S.rows = new Map((got?.threads ?? []).filter((r) => r.channelId === S.id).map((r) => [r.threadId, r]));
       pendingThreads = pendingThreads.filter((p) => !landed(p));
-      for (const [id, r] of S.rows) if (rowSig(id, prev.get(id)) !== rowSig(id, r) && postEls.has(id)) repaint(id);
+      // 目次は返信の数・状態・動いている bot の最新の読み。出来事を取りこぼした・順が前後した分は、ここで正す
+      const crossed = new Set();
+      for (const [id, r] of S.rows) {
+        if (adoptRow(id, r)) crossed.add(id);
+        if (rowSig(id, prev.get(id)) !== rowSig(id, r) && postEls.has(id)) repaint(id);
+      }
+      if (crossed.size) paintAll();
+      workChanged();
       paintBoard();
     } catch { /* 目次が読めなくても投稿は読める。札・未読の点を出さないだけ */ }
   }
@@ -664,7 +695,9 @@ export function createFeed(host) {
     const row = ['channel', 'direct'].includes(S.channel?.kind) ? S.rows.get(id) : null;
     const th = S.threads[id];
     if (!row && !th) return null;
-    return threadMarkState({ ...row, ...th, unread: row?.unread ?? false }, host.state ?? {}, { remote: Boolean(S.hostId) });
+    // 動いていないスレッドの写しは live を持たない。出来事の写し（th）が新しいので、欠けた live は行の古い値で埋めない
+    const live = th ? { live: th.live, liveSince: th.liveSince } : {};
+    return threadMarkState({ ...row, ...th, ...live, unread: row?.unread ?? false }, host.state ?? {}, { remote: Boolean(S.hostId) });
   }
   function cachedNodes(scope, id, state, make) {
     const sig = markSig(state);

@@ -823,6 +823,7 @@ test('organization channel creation keeps the name and shows the host refusal', 
     field.dispatchEvent(new Event('input'));
     field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
     await vi.waitFor(() => expect(request).toHaveBeenCalledWith(field, { throwOnError: true }));
+    await request.mock.results[0].value; // 最初の確認を取り消してから、もう一度確定する
     expect(host.botEnablementOn).toHaveBeenCalledWith(CLOUD);
     expect(host.invokeOn).not.toHaveBeenCalledWith(CLOUD, 'channels.create', expect.anything(), {});
     field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));

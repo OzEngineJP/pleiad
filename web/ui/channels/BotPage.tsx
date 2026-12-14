@@ -27,7 +27,7 @@ import { RoutingLevels } from './RoutingLevels';
 import { MemoryOrganizer, useBotsEnabled } from './MemoryOrganizer';
 import { MORE_PATH } from '../../icons.mjs';
 import { routineHostUnavailable } from '../../channels/routine-store.mjs';
-import { hostOrOwn, hostOrOwnOrNull, isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
+import { hostOrOwnOrNull, isHostId, isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
 
 type Loose = Record<string, any>;
 type BotDraft = { step: number; name: string; color: number; persona: string; hostId: string; folders: { path: string; access: string }[]; backend?: string };
@@ -446,7 +446,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     const S = stateRef.current;
     try {
       const at = S.draft?.hostId;
-      if (S.id === 'new' && currentWorkspaceId() && (!at || host.blockedHost?.(at))) return;
+      if (S.id === 'new' && (!isHostId(at) || (currentWorkspaceId() && host.blockedHost?.(at)))) return;
       const r = S.id === 'new' && currentWorkspaceId() && at && host.invokeOn ? await host.invokeOn(at, 'bots.list', {}) : await host.invoke('bots.list', {});
       for (const b of r?.bots ?? []) S.bots.set(b.id, b);
       if (S.id && S.id !== 'new' && S.bots.has(S.id)) {
@@ -747,11 +747,11 @@ function BotPageInner({ host, mountPoints, bind }: {
     setCreateBusy(true);
     try {
       // 作るホスト（U-4-3）。ほかのホストならその口へ（ホストをまたいで操作しない）
-      const at = hostOrOwn(d.hostId);
-      if (currentWorkspaceId() && !createHosts().some(h => h.id === at && h.askable)) throw new Error(t('channels:bot.hostUnavailable'));
+      const selected = d.hostId;
+      if (!selected || (currentWorkspaceId() && !createHosts().some(h => h.id === selected && h.askable))) throw new Error(t('channels:bot.hostUnavailable'));
       // 「bot を使う」の確認も作るホストの設定で（ほかのホストに作るとき、この PC の bot を ON にしない）
-      if (!await requestCreation(host, at)) return;
-      if (stateRef.current.draft !== d || at !== d.hostId) return;
+      const at = await requestCreation(host, selected);
+      if (!at || stateRef.current.draft !== d || (selected !== d.hostId && at !== d.hostId)) return;
       if (host.blockedHost?.(at)) throw new Error(t('channels:bot.hostUnavailable'));
       // エージェントは脇で絞り込んだもの（無ければ既定）
       const backend = backends().find(b => b.id === d.backend)?.id ?? backends().find(b => b.id === host.state?.backendId)?.id ?? backends()[0]?.id;

@@ -136,6 +136,50 @@ export default async function (t) {
     t.ok('個人のワークスペースは手元', defaultMainHost(pickerHosts({ local: { id: 'hostownzzzzzzzzzzzzl56od73' } }), { localId: 'hostownzzzzzzzzzzzzl56od73', workspace: null }) === 'hostownzzzzzzzzzzzzl56od73');
   }
 
+  // ---- 新しい組織のワークスペースの未作成クラウド（cloud:new）
+  {
+    const fresh = { id: 'cloud:new', kind: 'cloud', status: 'offline', workspaces: [{ tenantId: 'org-new', shared: false }] };
+    const local = { id: 'cloud:new', cloud: true, name: 'クラウド' };
+    const wsOnly = workspaceHostsFromPlus({ workspaceId: 'org-new', name: 'New Org', hosts: [fresh], localId: 'cloud:new' });
+    t.ok('未作成のクラウドは新しい組織のホスト一覧に含まれ、localShared になる',
+      wsOnly.localShared === true && wsOnly.hosts.length === 1 && wsOnly.hosts[0].id === 'cloud:new', wsOnly);
+    const listOnly = pickerHosts({ local, workspace: wsOnly, stateOf: () => 'cloud-stopped' });
+    t.ok('未作成のクラウドは組織の作業場所に 1 行出て、送ると起動する案内になる',
+      listOnly.length === 1 && listOnly[0].id === 'cloud:new' && listOnly[0].available === true && listOnly[0].status === tr('composer.place.cloudWake'), listOnly);
+    t.ok('未作成のクラウドだけの組織では cloud:new が既定になる',
+      defaultMainHost(listOnly, { localId: 'cloud:new', workspace: wsOnly }) === 'cloud:new');
+    const wsWithOthers = workspaceHostsFromPlus({
+      workspaceId: 'org-new', name: 'New Org', localId: 'cloud:new',
+      hosts: [
+        { id: 'pc-shared', name: 'Shared PC', kind: 'pc', status: 'ready', workspaces: [{ tenantId: 'org-new', shared: true }] },
+        { id: 'cloud-other', name: 'Others Cloud', kind: 'cloud', mine: false, status: 'ready', workspaces: [{ tenantId: 'org-new', shared: true }] },
+        fresh,
+      ],
+    });
+    const listWithOthers = pickerHosts({ local, workspace: wsWithOthers, stateOf: (id) => id === 'cloud:new' ? 'cloud-stopped' : 'ready' });
+    t.ok('共有 PC や他人のクラウドが先頭にあっても、自分の未作成クラウド（cloud:new）を既定にする',
+      defaultMainHost(listWithOthers, { localId: 'cloud:new', workspace: wsWithOthers }) === 'cloud:new', listWithOthers);
+    const cloudConn = { state: 'cloud-stopped', cloud: true, capabilities: null, onState: () => () => {} };
+    const freshPlace = createWorkspacePlace({
+      localHost: () => local,
+      connections: { hostConnection: () => cloudConn, hostStateIfOpen: () => 'cloud-stopped', hasTransport: () => true },
+      getCwd: () => '', setCwd: () => {}, repaint: () => {},
+      workspace: () => wsOnly,
+      plusHosts: () => [fresh],
+    });
+    t.ok('新しい組織で未作成クラウドがあるときはブロックせず、未作成のクラウドが既定になる',
+      freshPlace.defaultHostId === fresh.id && freshPlace.mainHostId === fresh.id && freshPlace.blockReason === null
+      && freshPlace.place().hosts.length === 1 && freshPlace.place().hosts[0].id === 'cloud:new', freshPlace.place());
+    const createRows = channelHosts({
+      workspace: () => wsOnly, ownHostId: () => 'cloud:new', localHost: () => local,
+      hostStateOf: () => 'cloud-stopped',
+      hostConnections: { hostConnection: () => cloudConn },
+      plusHost: { status: { state: 'cloud-stopped', freshCloud: true, cloudEnabled: true, host: fresh } },
+    }, 'create');
+    t.ok('新しい組織の未作成クラウドはチャンネル・bot の作成先として選べる',
+      createRows.length === 1 && createRows[0].id === fresh.id && createRows[0].askable === true, createRows);
+  }
+
   // ---- createWorkspacePlace
   {
     let ws = ORG;

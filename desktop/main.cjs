@@ -182,7 +182,10 @@ function workerRequest(type, extra = {}, { timeoutMs = 10000 } = {}) {
     const id = ++requestId;
     const done = message => {
       if (message.type !== type || message.id !== id) return;
-      clearTimeout(timer); messages.off('message', done); resolve(message);
+      clearTimeout(timer); messages.off('message', done);
+      // 更新のために承認の依頼を取り下げたとき、数と種類を updater.log に残す（取り下げは元に戻さない。後で更新が別の理由で失敗しても追えるように）
+      if (type === 'update-lock' && message.ok && message.withdrawn?.count > 0) log(`update-lock: withdrew ${message.withdrawn.count} approval request(s) (${message.withdrawn.kinds.join(', ')}); the AI is told to ask again after the update`);
+      resolve(message);
     };
     const timer = setTimeout(() => { messages.off('message', done); reject(new Error(t('errors.runningCheckFailed'))); }, timeoutMs);
     messages.on('message', done); worker.postMessage({ ...extra, type, id });

@@ -161,6 +161,9 @@ export function wirePanels() {
     defaultHost: () => (app.defaultHost ? app.defaultHost() : ownHostIdOrNull()),
     blockedHost: (hostId) => Boolean(app.blockedHost?.(hostId)),
     defaultBackend: () => app.state.backendId ?? null,
+    // 右の欄（browserUnify）を返すホストか。会話の側の getCapabilities（web/ui/side-tools/conversation-panels.mjs）と同じ読み方
+    browserAvailable: (hostId) => Boolean(hostId && (app.hostStartup?.capabilitiesFor?.(hostId)
+      ?? (isOwnHost(hostId) ? app.runtime.hostCaps : null))?.browserUnify),
     get lastChannelAddress() { return app.lastChannelAddress; }, get listLoaded() { return app.listLoaded; }, get openLightbox() { return app.openLightbox; },
     get channelPresence() { return app.channelPresence; }, get setupComposerUsage() { return app.setupComposerUsage; },
     // 開いて最新が見えるまでの印（web/history-open.mjs）。会話だけの窓は、ほかの印（recordWaiting）と同じく出さない
@@ -183,6 +186,7 @@ export function wirePanels() {
   configureWaitsHub({
     store: app.uiStore, invoke: app.conversationSupport.invoke, invokeOn: invokeOnHost,
     open: (target) => app.openNotificationTarget(target),
+    send: (hostId, args) => app.requestHost('sendMessage', { ...args, hostId }),
     drop: (id, outcome) => app.openWaits.drop(id, outcome),
     titleOf: (id) => { const title = app.state.sessions.find((s) => s.id === id)?.title; return title && title !== '(no title)' ? title : ''; },
     // 見ている会話・チャンネルのホスト（チャンネルの面はチャンネルのホスト、会話は会話のホスト）。ほかの PC なら質問した発言のリンクにそのホストを載せる
