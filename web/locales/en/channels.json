@@ -608,6 +608,7 @@
         "record": "Task: {{title}} · {{status}}",
         "acceptedSpoken": "Got it. I’ll take care of it.",
         "resultPosted": "I posted the result for {{title}} in the thread.",
+        "resultDone": "“{{title}}” is done.",
         "handoffFailed": "I couldn’t pass it to the thread."
       },
       "tile": {

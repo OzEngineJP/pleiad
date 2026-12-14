@@ -24,5 +24,8 @@ export function* splitPost(post, limit) {
   } while (offset < post.text.length);
 }
 
+/** 通話のチャットと bot の依頼が入るスレッド。チャンネルの通話は開始の投稿のスレッド、スレッド・DM はその会話。 */
+export const chatThread = ({ room, startId }) => room.kind === 'channel' ? startId ?? null : room.threadId ?? null;
+
 /** uid の無い人の投稿（ホストのオーナー。Plus でない PC）の話し手の id */
 export const OWNER = 'owner';
