@@ -665,7 +665,9 @@ export function createThread(host) {
     const before = JSON.stringify(S.people);
     S.people = got;
     S.personOf = personLookup(got);
-    if (S.ready && JSON.stringify(got) !== before) paintAll();
+    // paintAll は同じ投稿の行を描き直さない（web/ui/channels/ChannelPosts.tsx は投稿の同一性が変わったときだけ描く）ので、
+    // 名簿が後から届いたときは、並んでいる行を 1 つずつ描き直して、人のメンションを塊にする（流れの repaintAll と同じ）
+    if (S.ready && JSON.stringify(got) !== before) { for (const p of S.posts) repaint(p.id); paintAll(); }
   }
   /** 誰も @ していない文に勧める bot。作業中の bot が 1 体ならその bot に届くので勧めない。それ以外はこのスレッドで最後に返事をした bot */
   function suggestion() {
