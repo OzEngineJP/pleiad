@@ -208,10 +208,9 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 .combo>.cbadge{position:absolute;right:12px;top:50%;transform:translateY(-50%);margin:0;pointer-events:none}
 .combo.combo:has(>.cbadge:not([hidden]))>input{padding-right:48px}
 /* 入力欄の「/」の候補（web/slash-skills.mjs）。既存の .clist と同じ面を使い、1 件を 2 段にする */
-/* 入力欄の箱（.cbox）のすぐ上に、左右端を揃えて浮かせる。祖先の overflow（ボードの .bd-compose-in など）で切れないよう、
-   web/slash-skills.mjs が浮く層（dialog または body）へ移して position:fixed で座標と幅を箱に合わせる（@ の .mention-list と同じ）。
+/* 左右端は入力欄の箱（.cbox）に揃える（箱の中に置くので left:0 / right:0）。
    .clist の min-width:100%（親の幅）と max-width は外す */
-:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList){position:fixed;left:0;right:auto;width:auto;min-width:0;max-width:none;max-height:312px;white-space:normal;top:auto;bottom:auto}   /* 座標・幅・高さは slash-skills.mjs が .cbox と上に残っている分に合わせて決める */
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList){left:0;right:0;width:auto;min-width:0;max-width:none;max-height:312px;white-space:normal;top:auto;bottom:calc(100% + 6px)}   /* 入力欄の箱（.cbox）のすぐ上に浮かせる。高さは slash-skills.mjs が上に残っている分までにする */
 :is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .head{display:flex;gap:8px}
 :is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .head .n{margin-left:auto;font-family:var(--font-mono);letter-spacing:0}
 :is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) li.it{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;align-items:baseline;padding:6px 10px}

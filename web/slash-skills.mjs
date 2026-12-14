@@ -107,12 +107,11 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
   let failedKey = null, failedAt = 0;  // 最後に失敗した場所と時刻（失敗は一覧を「読めた」と見なさない。次に開いたとき取り直す）
   let announcing = null;               // 読み上げの更新の待ち（間引き）
   let items = [], activeKey = null, chosen = null, lastQ = null;
-  let inside = false, lockH = null, blurTimer = null;
+  let inside = false, lockH = null;
   const nodes = new Map();             // 行の key → 要素（出ている行は作り直さず、並べ替えと更新だけ）
   const timers = new Set();
   const later = (fn, ms) => { const h = clock.setTimeout(() => { timers.delete(h); fn(); }, ms); timers.add(h); return h; };
-  const cancelBlur = () => { if (blurTimer != null) { clock.clearTimeout(blurTimer); blurTimer = null; } };
-  const clearTimers = () => { for (const h of timers) clock.clearTimeout(h); timers.clear(); announcing = null; cancelBlur(); };
+  const clearTimers = () => { for (const h of timers) clock.clearTimeout(h); timers.clear(); announcing = null; };
 
   // 目に見えない読み上げの場所（読み込み中と、読めた件数）。一覧のすぐ後ろに置く
   const speaker = el("div", "visually-hidden");
@@ -144,35 +143,13 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
   const cacheKey = () => { const c = cwdVal(), b = backendVal(); return b ? `${c}\0${b}` : c; };
   const loading = () => Boolean(run && !run.done);
 
-  // 候補の位置決めに使う入力欄の箱（.cbox）。list は開くときに浮く層（dialog または body）へ移すので、最初の親を控えておく
-  const anchor = list.parentElement ?? null;
-  const GAP_PX = 6;
-  const TOP_MARGIN_PX = 8;
-  const MAX_HEIGHT_PX = 312;
-  const layerOf = () => anchor?.closest?.("dialog") ?? list.ownerDocument?.body ?? null;
-  const mountLayer = () => {
-    const layer = layerOf();
-    if (layer && list.parentNode !== layer) layer.append(list);
-  };
-
-  // 候補は入力欄の箱（.cbox）のすぐ上に浮かせる。祖先の overflow で切れないよう浮く層へ移し、
-  // 画面座標で箱の左右端と上端に合わせる。上に残っている高さまでにして、画面の外へ出さない
+  // 候補は入力欄のすぐ上（.cbox）に浮かせる。上に残っている高さまでにして、画面の外へ出さない
   // （「次のターンから適用」の帯が出ていても、その上に重ねる）
   const fit = () => {
-    mountLayer();
-    const r = anchor?.getBoundingClientRect?.();
-    if (!r || !Number.isFinite(r.top)) return;
-    if (r.width <= 0 && r.height <= 0) { if (isOpen()) close(); return; }
-    const docEl = list.ownerDocument?.documentElement;
-    const vh = globalThis.innerHeight || docEl?.clientHeight || 0;
-    const vw = globalThis.innerWidth || docEl?.clientWidth || 0;
-    if (r.width > 0 && vh > 0) {
-      const width = vw > 0 ? Math.min(r.width, Math.max(0, vw - r.left)) : r.width;
-      list.style.left = `${r.left}px`;
-      list.style.width = `${width}px`;
-      list.style.bottom = `${vh - r.top + GAP_PX}px`;
-    }
-    list.style.maxHeight = `${Math.max(0, Math.min(MAX_HEIGHT_PX, Math.round(r.top - GAP_PX - TOP_MARGIN_PX)))}px`;
+    const box = list.parentElement;
+    const top = box?.getBoundingClientRect?.().top;
+    if (!Number.isFinite(top)) return;
+    list.style.maxHeight = `${Math.max(0, Math.min(312, Math.round(top - 8)))}px`;
   };
 
   /** 見出しが上の端に留まっている（下に行が潜っている）間だけ .sk-stuck を付ける。自然な位置では見出しの影が前の行にかぶらない */
@@ -506,7 +483,6 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
 
   /** 入力が変わったら候補の出し入れと、選んだ直後の引数ヒントの後始末 */
   const sync = () => {
-    cancelBlur();
     // 入力欄がシェルの形の間は出さない（web/shell-composer.mjs。`/` はパスの一部）
     const q = off() ? null : query();
     if (q === null) return close();
@@ -532,7 +508,7 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
   input.addEventListener("keyup", e => {
     if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) sync();
   });
-  input.addEventListener("blur", () => { cancelBlur(); blurTimer = clock.setTimeout(() => { blurTimer = null; close(); }, 120); });
+  input.addEventListener("blur", () => { clock.setTimeout(close, 120); });
   // 一覧の上端の棒の下地は、スクロールしている間だけ濃くする（行の字が棒のすぐ下でぶつ切りに見えないように）
   list.addEventListener?.("scroll", () => { list.classList.toggle("scrolled", list.scrollTop > 0); syncStuck(); }, { passive: true });
   // マウスが乗っている間は一覧の高さを固定する（読み込みで行が増えても、指している行が動かない）。離れる・打ち直すと解く
@@ -541,15 +517,11 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
     if (isOpen() && (loading() || status()) && Number.isFinite(list.offsetHeight)) { lockH = list.offsetHeight; list.style.height = `${lockH}px`; }
   });
   list.addEventListener?.("pointerleave", () => { inside = false; if (lockH != null) unlock(); });
-  // 入力欄が伸びる・キーボードで画面が低くなる・帯が出る・スクロールや開閉で動く、で座標と上に残る高さが変わる
-  const onMove = () => { if (isOpen()) fit(); };
-  const doc = list.ownerDocument;
-  globalThis.addEventListener?.("resize", onMove);
-  doc?.addEventListener?.("scroll", onMove, { capture: true, passive: true });
-  doc?.addEventListener?.("transitionend", onMove, true);
-  const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(onMove) : null;
-  if (anchor) resize?.observe(anchor);
-  if (anchor?.parentElement) resize?.observe(anchor.parentElement);
+  // 入力欄が伸びる・キーボードで画面が低くなる・帯が出る、で上に残る高さが変わる
+  const onResize = () => { if (isOpen()) fit(); };
+  globalThis.addEventListener?.("resize", onResize);
+  const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(onResize) : null;
+  if (list.parentElement) resize?.observe(list.parentElement);
 
   /** 候補が開いている間のキーを取る。取ったら true（呼び出し側は以降を処理しない） */
   const keydown = (e) => {
@@ -578,14 +550,11 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
   };
 
   return { keydown, close, isOpen, destroy() {
-    globalThis.removeEventListener?.("resize", onMove);
-    doc?.removeEventListener?.("scroll", onMove, true);
-    doc?.removeEventListener?.("transitionend", onMove, true);
+    globalThis.removeEventListener?.("resize", onResize);
     resize?.disconnect();
     clearTimers();
     run = null;
     close();
-    if (anchor && list.parentNode && list.parentNode !== anchor) list.remove?.();
     speaker.remove?.();
   } };
 }

@@ -9,6 +9,8 @@ import path from 'node:path';
 import { startRig } from '../lib/child-modal-rig.mjs';
 
 const results = [];
+/** ボード切替で #chFeedPrompt が blur した直後の閉じる遅れ（slash-skills.mjs の 120ms）をやり過ごす */
+const BLUR_SETTLE_MS = 150;
 const rig = await startRig({ tag: 'slash-skill-list-position', viewport: { width: 1280, height: 800 } });
 try {
   for (const [name, desc] of [
@@ -121,23 +123,29 @@ try {
     await page.keyboard.press('Delete');
   };
 
-  // 1. チャンネルの流れ
+  // 1. チャンネルのボード（＋ から開く入力欄。閉じている間は overflow:hidden、開き終えたら切れない）
   const feedUrl = `${rig.url}#pleiad/channels/channel/${encodeURIComponent(channel.id)}`;
   await page.goto(feedUrl, { waitUntil: 'load' });
   await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
   await page.locator('#chDeck:not(.moving)').waitFor();
-  await verify('チャンネルの流れ', { promptId: 'chFeedPrompt', listId: 'chFeedSkillList', cboxId: 'chFeedCbox', clickPick: true });
-
-  // 2. チャンネルのボード（＋ から開く入力欄）
   await page.locator('#channelsView .top .ch-view-seg [data-view=board]').click();
+  await page.locator('.bd-host .bd-new').first().waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#chFeed .bd-compose-in').evaluate((n) => getComputedStyle(n).overflowY), 'hidden', 'ボード入力欄は閉じている間 overflow:hidden');
   await page.locator('.bd-host .bd-new').first().click();
   await page.locator('#chFeed .bd-compose.open').waitFor();
+  await page.waitForTimeout(BLUR_SETTLE_MS);
   await verify('チャンネルのボード', { promptId: 'chFeedPrompt', listId: 'chFeedSkillList', cboxId: 'chFeedCbox', clickPick: true });
 
-  // 3. スレッド
+  // 2. スレッド
   await page.goto(`${feedUrl}/${encodeURIComponent(post.id)}`, { waitUntil: 'load' });
   await page.locator('#chDeck:not(.moving)').waitFor();
   await verify('スレッド', { promptId: 'thPrompt', listId: 'thSkillList', cboxId: 'thCbox', clickPick: true });
+
+  // 3. チャンネルの流れ
+  await page.goto(feedUrl, { waitUntil: 'load' });
+  await page.locator('#chDeck:not(.moving)').waitFor();
+  await page.locator('#channelsView .top .ch-view-seg button').first().click();
+  await verify('チャンネルの流れ', { promptId: 'chFeedPrompt', listId: 'chFeedSkillList', cboxId: 'chFeedCbox', clickPick: true });
 
   // 4. メインの会話
   await page.goto(`${rig.url}#pleiad/chats/${encodeURIComponent(chat.sessionId)}`, { waitUntil: 'load' });
