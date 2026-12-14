@@ -18,7 +18,7 @@ export default async function (t) {
     const chat = room.kind === 'channel' ? 'start' : room.kind === 'thread' ? 'existing' : null;
     const ref = { version: 5, channelId: 'ch', room, callId: 'call' };
     const bot = { id: 'owl', name: 'Owl', backend: 'fake', dmChannelId: 'ch' };
-    const events = [], rows = [], posts = [], reads = [];
+    const events = [], rows = [], posts = [], reads = [], botRows = [];
     let speech, summarySignal, memoryReads = 0, fast = false;
     const prompts = [];
     const background = Promise.withResolvers();
@@ -43,8 +43,10 @@ export default async function (t) {
           if (prompt.endsWith('Send it')) chunks = ['Send the report to Sam?'];
           if (prompt.endsWith('Yes')) chunks = ['[[task]] Send report to Sam\nOK.'];
           if (prompt.endsWith('Mid')) chunks = ['Sure. Let me look. [[ta', 'sk]] Look at logs\nOn it.'];
+          if (prompt.endsWith('FailMid')) chunks = ['I will look. [[ta', 'sk]] Look at failure\nDo not say this.'];
           if (prompt.endsWith('Another')) chunks = ['[[task]] Check logs\nOK.'];
           if (prompt.endsWith('Fast')) chunks = ['[[task]] Quick one\nOK.'];
+          if (prompt.endsWith('Default')) chunks = ['[[task]] Default job'];
           if (prompt.endsWith('Empty')) chunks = ['Hello [[task]]\n'];
           if (prompt.endsWith('Status')) chunks = ['Working on it.'];
           return new Response(chunks.map(content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n').join('') + 'data: [DONE]\n');
@@ -94,7 +96,7 @@ export default async function (t) {
           }
         },
       },
-      transcript: { task: ({ row }) => rows.push(row), botPartial() {}, botFinal: () => true },
+      transcript: { task: ({ row }) => rows.push(row), botPartial() {}, botFinal({ row }) { botRows.push(row); return true; } },
     });
     const actor = { connId: 'a', workspaceId: null };
     await turns.start(actor, ref, null, chat && room.kind === 'channel' ? chat : null);
@@ -114,6 +116,11 @@ export default async function (t) {
         && events.at(-1) === translate('channels:call.v2.task.handoffFailed'));
       await say('Again');
       t.ok('渡せなかった依頼は作業の記録に失敗として残る', prompts.at(-1).includes('Task record: failed "Check dates"'));
+      const failMid = events.length;
+      await say('FailMid');
+      t.ok('印の前に文があっても引き渡しに失敗したら失敗の一言を読む',
+        events.slice(failMid).join('|') === 'I will look. |' + translate('channels:call.v2.task.handoffFailed')
+        && !events.slice(failMid).includes('Do not say this.'));
     } else {
       t.ok(kind + ' 通話のスレッドに渡し、受付の順序', posts[0].threadId === chat
         && rows[0]?.task.target.threadId === chat && rows[0].task.target.postId === 'root1'
@@ -162,8 +169,9 @@ export default async function (t) {
       // 印は文の途中・欠片の境目にあってもよく、前の文はふつうに話す。
       const mark = events.length;
       await say('Mid');
-      t.ok('印の前の文を話してから渡し、印は読み上げに出さず受け付けを話す',
-        posts.length === 3 && events.slice(mark).join('|') === 'Sure. Let me look. |queued|On it.');
+      t.ok('印の前に受け付けを話したら、印の後の受け付けは読まず書き起こしにも残さない',
+        posts.length === 3 && events.slice(mark).join('|') === 'Sure. Let me look. |queued'
+        && !botRows.some(row => row.text.includes('On it.')));
       await say('Empty');
       t.ok('題の無い印は依頼にせず、印を除いて話す', posts.length === 3 && events.at(-1) === 'Hello ');
 
@@ -186,7 +194,8 @@ export default async function (t) {
       t.ok('作業の記録（依頼した・作業中・終わった）が文脈に入り、事実だけを言う指示がある',
         last.includes('Task record: requested "Send report to Sam"') && last.includes('Task record: working on "Look at logs"')
         && last.includes('Task record: done "Check logs": Both finished.')
-        && last.includes('Task record:" are the only facts') && last.includes('MUST write the [[task]] marker'));
+        && last.includes('Task record:" are the only facts') && last.includes('MUST write the [[task]] marker')
+        && last.includes('never in both places') && last.includes('Sure. Let me look.') && !last.includes('On it.'));
 
       // 受け付けの一言より先に結果が出ていたら、受け付けは読まない。
       fast = true;
@@ -196,6 +205,12 @@ export default async function (t) {
       t.ok('受け付けより先に終わった依頼は受け付けを読まず、結果だけ話す',
         events.slice(start).join('|') === 'queued|' + translate('channels:call.v2.task.resultDone', { title: 'Quick one' }) + ' Quick.'
         && !prompts.slice(asked).some(p => p.startsWith('Summarize')));
+
+      fast = false;
+      const plain = events.length;
+      await say('Default');
+      t.ok('印の前が空で印の後の一言も無ければ、既定の受け付けを読む',
+        events.slice(plain).join('|') === 'queued|' + translate('channels:call.v2.task.acceptedSpoken'));
     }
     turns.end('call');
   }
