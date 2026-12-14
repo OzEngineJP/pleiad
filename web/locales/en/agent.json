@@ -885,6 +885,9 @@
         "unknown": "No result is available for this profile ID.",
         "busy": "A host CPU profile is already running."
       },
+      "userActive": {
+        "summary": "Tell the host that a person just operated the screen (typing, sending, opening or switching screens). Only the time is kept, in memory."
+      },
       "reportSlow": {
         "summary": "Append client-side slow-command and submit-wait diagnostic entries to the server log.",
         "entries": "Diagnostic entries to append.",
