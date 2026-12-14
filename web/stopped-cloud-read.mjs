@@ -28,6 +28,8 @@ function emptyPage(kind) {
   // 読めなかった一覧で前回の成功分を上書きしない。
   if (kind === 'lists') throw stoppedFailure(t('app.noReply'));
   if (kind === 'chat') return { messages: [], total: 0, nextBefore: null };
+  // 人を読めなかった・戻せなかったときは、人を出さない形（channels.people の enabled: false と同じ。呼び手は今までどおり人なしで動く）
+  if (kind === 'people') return { enabled: false, people: [], candidates: [], canRemove: false, ownerUid: null, viewerUid: null };
   return { posts: [], total: 0, nextBefore: null };
 }
 
@@ -151,6 +153,23 @@ const stoppedOps = new Map([
       ...(args.before !== undefined && args.before !== null ? { before: args.before } : {}),
     }, options);
     return { posts: page.posts ?? [], total: page.total ?? 0, nextBefore: page.nextBefore ?? null };
+  }],
+  // 止まっている間の人（channels.people と同じ形）。外す操作は起こしてからなので、ここでは canRemove を立てない。
+  // Plus が people を持たない（404 など）ときは read が失敗する。読み手（loadChannelPeople）が握りつぶして人なしにする
+  ['channels.people', async ({ ready }, hostId, args, options) => {
+    const page = await ready(hostId, 'people', { channelId: args.channelId }, options);
+    const enabled = page.enabled === true;
+    const people = Array.isArray(page.people) ? page.people : [];
+    // Plus は ownerUid を返さない。ホストの持ち主は people の先頭（実行中の channels.people と同じ ownerUid に写す）
+    const ownerUid = enabled ? page.ownerUid ?? people[0]?.uid ?? null : null;
+    return {
+      enabled,
+      people,
+      candidates: Array.isArray(page.candidates) ? page.candidates : [],
+      canRemove: false,
+      ownerUid,
+      viewerUid: typeof page.viewerUid === 'string' ? page.viewerUid : null,
+    };
   }],
   ['bots.list', async ({ readLists }, hostId, args, options) => {
     const lists = await readLists(hostId, options);

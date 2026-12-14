@@ -31,9 +31,10 @@ const TIMED_OUT = Symbol('timed-out');
 const settleFlights = new WeakMap();
 // 起動の途中とみなす状態（cloud-starting は cloud-stopped に畳まれて見える）。これ以外は待たずに結果が出たとみなす
 const STARTING_STATES = new Set(['connecting', 'cloud-stopped']);
-// 送る命令（会話を始める・続きを送る・チャンネルへ投稿する）。これらは止まったクラウドを起こして待ってから届ける
+// 送る命令（会話を始める・続きを送る・チャンネルへ投稿する・チャンネルの設定を保存する）。これらは止まったクラウドを起こして待ってから届ける。
+// 設定の保存（channels.update・call.setPagesPolicy）は、開くだけでは起こさないまま、押した保存の時に起こす（stopped-read は読み取りだけ）
 const SENDING = new Set(['newSession', 'sendMessage']);
-const SENDING_OPS = new Set(['channels.post', 'channels.resend', 'channels.branchThread']);
+const SENDING_OPS = new Set(['channels.post', 'channels.resend', 'channels.branchThread', 'channels.update', 'call.setPagesPolicy']);
 // connecting の間に待つのはクラウドの口だけ（PC の口は今までどおり、待たずに失敗させる）
 const CONNECTING_WAIT = new Set(['connecting']);
 // ホストのものを書く操作のうち、引数に会話（sessionId）を持たないことがあるもの。ほかのホストを開いているのに宛先（hostId・sessionId）が

@@ -62,6 +62,24 @@ export default async function (t) {
 
   // ---- restoring: 止まっている表示にせず、retryAfter 後に読み直す
   {
+    // 止まっている間の人: channels.people は生きているときと同じ形で返り、外す操作は出さない（canRemove: false）
+    const src = scripted([{ state: 'ready', enabled: true, people: [{ uid: 'u1', name: 'A' }], candidates: [{ uid: 'u2', name: 'B' }], viewerUid: 'u1', canRemove: true }]);
+    const access = createStoppedCloudAccess({ read: src.read });
+    const got = await access.request('h', 'channels.people', { channelId: 'c1' });
+    t.ok('止まっている間の人を読む', got.enabled === true && got.people[0]?.uid === 'u1' && got.candidates[0]?.uid === 'u2' && got.viewerUid === 'u1');
+    t.ok('止まっている間は外す操作を出さない', got.canRemove === false);
+    t.ok('持ち主は people の先頭（ownerUid は返らないので写す）', got.ownerUid === 'u1');
+    t.ok('人の読みはチャンネルを指して people の種類で読む', src.calls[0].kind === 'people' && src.calls[0].params?.channelId === 'c1');
+    const people = await import('../../web/channels/channel-people.mjs');
+    const host = { invokeOn: (hostId, op, args) => access.request(hostId, op, args) };
+    const channel = { id: 'c1', hostId: 'h', kind: 'channel', workspaceId: 'w' };
+    t.ok('loadChannelPeople が止まっている間の人を受け取る', (await people.loadChannelPeople(host, channel)).candidates.length === 1);
+    // Plus が people を持たない（404 など）とき: 今までどおり人なしに落とす
+    const old = createStoppedCloudAccess({ read: async () => { throw Object.assign(new Error('not found'), { status: 404 }); } });
+    const off = await people.loadChannelPeople({ invokeOn: (h, op, a) => old.request(h, op, a) }, channel);
+    t.ok('Plus が people を持たないなら人なしに落とす', off.enabled === false && off.candidates.length === 0 && off.canRemove === false);
+  }
+  {
     const waits = [];
     const src = scripted([
       { state: 'restoring', retryAfter: 3 },
@@ -236,7 +254,9 @@ export default async function (t) {
       request: async (command, args) => { sentRaw.push({ command, args }); return { sessionId: 'new' }; },
       subscribe: () => () => {},
     });
-    for (const [label, wakes, expectReady] of [['起こせたとき', true, true], ['起こせなかったとき', false, false]]) {
+    // 設定の保存（channels.update・call.setPagesPolicy）も送りと同じ。止まっていれば起こしてから届ける（開くだけでは起こさない）
+    const sendingOps = [['channels.post', { channelId: 'c1', text: 'hi' }], ['channels.update', { channelId: 'c1', memo: 'm' }], ['call.setPagesPolicy', { channelId: 'c1', keep: false }]];
+    for (const [op, opArgs, [label, wakes, expectReady]] of sendingOps.flatMap((o) => [['起こせたとき', true, true], ['起こせなかったとき', false, false]].map((c) => [...o, c]))) {
       sentRaw.length = 0;
       const p = stoppedPeer();
       const hosts = createHostConnections({
@@ -249,11 +269,11 @@ export default async function (t) {
       cloud.wake = async () => { woke += 1; if (wakes) { p.state = 'ready'; for (const fn of [...p.listeners]) fn({ state: 'ready' }); } return wakes; };
       const router = createHostRouter({ localRequestHost: async () => ({}), hostConnections: hosts, wakeReadyLimitMs: 50 });
       await router.requestHost('listSessions', { hostId: 'cloud-9' });
-      t.ok(`${label}: 読みは起こさない`, woke === 0);
-      const post = await router.requestHost('invoke', { hostId: 'cloud-9', op: 'channels.post', args: { channelId: 'c1', text: 'hi' } }).then(() => null, (error) => error);
-      t.ok(`${label}: チャンネルへの投稿は 1 回だけ起こす`, woke === 1);
-      if (expectReady) t.ok(`${label}: 起こした後にホストへ届く（stopped-read には回さない）`, post === null && sentRaw.some((x) => x.command === 'invoke' && x.args.op === 'channels.post'));
-      else t.ok(`${label}: cloud-stopped の失敗で、ホストへは届かない`, post?.state === 'cloud-stopped' && sentRaw.length === 0, String(post?.code));
+      t.ok(`${op} ${label}: 読みは起こさない`, woke === 0);
+      const post = await router.requestHost('invoke', { hostId: 'cloud-9', op, args: opArgs }).then(() => null, (error) => error);
+      t.ok(`${op} ${label}: 1 回だけ起こす`, woke === 1);
+      if (expectReady) t.ok(`${op} ${label}: 起こした後にホストへ届く（stopped-read には回さない）`, post === null && sentRaw.some((x) => x.command === 'invoke' && x.args.op === op));
+      else t.ok(`${op} ${label}: cloud-stopped の失敗で、ホストへは届かない`, post?.state === 'cloud-stopped' && sentRaw.length === 0, String(post?.code));
       hosts.closeAll();
     }
   }

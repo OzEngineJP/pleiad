@@ -789,6 +789,38 @@ export default async function (t) {
       t.ok('設定の候補は見ている面ではなく設定する行のホストから読む',
         remoteCalls.some(call => call.hostId === 'host-c' && call.args.op === 'bots.list'));
       settings.close();
+      // 止まっている組織のクラウドの設定: 押した瞬間（人の操作）に起こし、ダイアログはすぐ開く。起きる前は読まず、起きたら最新を読む。
+      // 起こさなくてよいホスト（ready）は今までどおり読んでから開く
+      for (const wakes of [true, false]) {
+        const seen = [];
+        let woke = 0;
+        const stoppedConnection = {
+          hostId: 'cloud-a', kind: 'cloud', cloud: true, state: 'cloud-stopped', onState() {},
+          async wake() { woke++; if (wakes) stoppedConnection.state = 'ready'; return wakes; },
+        };
+        const readyConnection = { hostId: 'cloud-b', kind: 'cloud', cloud: true, state: 'ready', onState() {}, async wake() { woke++; return true; } };
+        const ui2 = setupChannels({
+          invoke: async () => ({}),
+          invokeOn: async (hostId, op) => { seen.push({ hostId, op, state: stoppedConnection.state }); return op === 'bots.list' ? { bots: [] } : { id: 'c-s', kind: 'channel', name: 'fresh', members: [] }; },
+          hostConnections: { hostConnection: id => (id === 'cloud-a' ? stoppedConnection : id === 'cloud-b' ? readyConnection : null) },
+          createDeleteConfirmation: () => ({}), createBotPage: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {}, navigate() {},
+          side: {}, state: { sessions: [], backends: [] },
+        }, { legacyEvents: false });
+        const opened = await ui2.openChannelSettings({ id: 'c-s', kind: 'channel', name: 'stale', hostId: 'cloud-a' });
+        t.ok(`止まったクラウド（起こせる=${wakes}）: 設定はホストの応答を待たずに開き、起こすのは 1 回`, woke === 1 && Boolean(document.querySelector('dialog.ch-settings')));
+        await new Promise(resolve => setTimeout(resolve, 20));
+        const readAfterWake = seen.filter(call => call.op === 'channels.get' || call.op === 'bots.list');
+        t.ok(`止まったクラウド（起こせる=${wakes}）: ${wakes ? '起きてから最新のチャンネルと bot を読む（その前は読まない）' : '起きなければ読まない'}`,
+          wakes ? readAfterWake.length === 2 && readAfterWake.every(call => call.hostId === 'cloud-a' && call.state === 'ready') : readAfterWake.length === 0,
+          JSON.stringify(seen));
+        opened.close();
+        woke = 0;
+        seen.length = 0;
+        const direct = await ui2.openChannelSettings({ id: 'c-t', kind: 'channel', name: 'running', hostId: 'cloud-b' });
+        t.ok('起きているクラウドは起こさず、今までどおり bot を読んでから開く', woke === 0 && seen.some(call => call.hostId === 'cloud-b' && call.op === 'bots.list'));
+        direct.close();
+        ui2.dispose();
+      }
       document.dispatchEvent(new CustomEvent('pleiad:workspace-switched', { detail: { switchId: 1 } }));
       t.ok('ワークスペース切替で前の画面と記憶を消す', forgotten === 1 && !channelsHost.currentView() && !channelsHost.viewHostId());
       ui.dispose();

@@ -381,11 +381,14 @@ export default async function (t) {
       localItems.some((x) => x.label === translate('channels:side.channelSettings'))
       && localItems.some((x) => x.label === translate('channels:side.archiveChannel'))
       && localItems.length === 2);
-    t.ok('ほかのホストのチャンネルの見出しメニューは「開く」だけ（通常・アーカイブとも）',
-      remoteItems.length === 1 && remoteItems[0].label === translate('channels:routines.openChannel')
-      && remoteArchivedItems.length === 1 && remoteArchivedItems[0].label === translate('channels:routines.openChannel'));
-    remoteItems[0].onClick();
-    remoteArchivedItems[0].onClick();
+    const settingsLabel = translate('channels:side.channelSettings');
+    const openLabel = translate('channels:routines.openChannel');
+    t.ok('ほかのホストのチャンネルの見出しメニューは「チャンネルの設定」と「開く」だけ（通常・アーカイブとも。アーカイブ・削除は出さない）',
+      remoteItems.map((x) => x.label).join('|') === `${settingsLabel}|${openLabel}`
+      && remoteArchivedItems.map((x) => x.label).join('|') === `${settingsLabel}|${openLabel}`,
+      JSON.stringify([remoteItems, remoteArchivedItems].map((l) => l.map((x) => x.label))));
+    remoteItems.find((x) => x.label === openLabel).onClick();
+    remoteArchivedItems.find((x) => x.label === openLabel).onClick();
     t.ok('ほかのホストのチャンネルの「開く」は、そのホストで開く',
       opened.length === 2 && opened[0].id === 'c2' && opened[0].hostId === 'studio'
       && opened[1].id === 'c3' && opened[1].hostId === 'studio', JSON.stringify(opened));
