@@ -444,6 +444,53 @@ export default async function (t) {
     } finally { slow.resolve({ channels: [] }); sidebar.dispose(); }
   });
 
+  // 出来事の発生元のホストだけ読み直す（止まったクラウドの一覧を、ほかのホストの出来事のたびに読まない）
+  await withPage(async () => {
+    const states = { local: 'ready', A: 'ready', C: 'ready', B: 'cloud-stopped' };
+    const reads = [];
+    const sidebar = createSidebar({
+      side: { setDirectory() {}, refreshChannelExtras() {} },
+      hostConnections: { hostConnection: () => ({}) },
+      hostStateOf: id => states[id],
+      ownHostId: () => 'me',
+      plusHosts: () => ['A', 'B', 'C'].map(id => ({ id, status: 'online' })),
+      async invokeOn(id, op) {
+        if (op === 'channels.list') reads.push(id);
+        return {};
+      },
+    }, () => ({ tab: 'chats', setDot() {} }));
+    const settle = () => new Promise(resolve => setTimeout(resolve, 300));
+    const readBy = async (...events) => {
+      reads.length = 0;
+      for (const ev of events) sidebar.onEvent(ev);
+      await settle();
+      return [...new Set(reads)].sort().join();
+    };
+    try {
+      await sidebar.load();
+      t.ok('最初の読み込みは止まったクラウドも含む全ホスト', [...new Set(reads)].sort().join() === 'A,B,C,local', reads.join());
+      // 読み込み中に重ねた load() は「全ホストをもう一度」の控えを残す。控えを使い切ってから部分読みを確かめる
+      await settle();
+      reads.length = 0;
+      await sidebar.load();
+      t.ok('引数なしの load() は全ホストを読む', [...new Set(reads)].sort().join() === 'A,B,C,local', reads.join());
+      t.ok('ホスト A の出来事は A だけ読み直し、止まったクラウド B は読まない',
+        await readBy({ type: 'channelPost', op: 'edit', hostId: 'A' }) === 'A', reads.join());
+      t.ok('150 ms 以内に A と C から来たら A と C を読む（出来事の数だけ重ねない）',
+        await readBy({ type: 'channelPost', hostId: 'A' }, { type: 'channelPost', hostId: 'C' }, { type: 'channelRead', hostId: 'A' }) === 'A,C' && reads.length === 2, reads.join());
+      t.ok('hostId の無い出来事は全ホストを読む', await readBy({ type: 'channelPost' }) === 'A,B,C,local');
+      t.ok('知らない hostId の出来事は全ホストを読む', await readBy({ type: 'channelPost', hostId: 'unknown' }) === 'A,B,C,local');
+      t.ok('全ホストの出来事が混ざれば全ホストを読む', await readBy({ type: 'channelPost', hostId: 'A' }, { type: 'channelsChanged' }) === 'A,B,C,local');
+      t.ok('local の出来事は手元だけ読む', await readBy({ type: 'channelPost', hostId: 'local' }) === 'local');
+      t.ok('この PC 自身のホスト id の出来事も手元だけ読む', await readBy({ type: 'botsChanged', hostId: 'me' }) === 'local');
+      t.ok('local とこの PC のホスト id は同じホストとして 1 回だけ読む',
+        await readBy({ type: 'channelPost', hostId: 'local' }, { type: 'channelPost', hostId: 'me' }) === 'local' && reads.length === 1, reads.join());
+      reads.length = 0;
+      await sidebar.load();
+      t.ok('引数なしの load() は今までどおり全ホスト', [...new Set(reads)].sort().join() === 'A,B,C,local');
+    } finally { sidebar.dispose(); }
+  });
+
   await withPage(async () => {
     let reads = 0;
     const pending = Promise.withResolvers();
