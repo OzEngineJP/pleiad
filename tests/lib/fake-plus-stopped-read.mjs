@@ -18,7 +18,7 @@ const PATH = new RegExp(`^(?:/v1/tenants/[^/]+/cloud-host|/session/cloud-host/[^
  */
 export function installFakePlusStoppedRead(plus, { cloud, stopped = () => true, viewerUid = 'user-1' }) {
   const control = {
-    calls: [],       // { kind, query }
+    calls: [],       // { kind, query, shared }（shared: 持ち主でない人の共有の経路）
     override: null,  // (kind) => 本文 | undefined: 返すと、その本文を 200 で返す（restoring など）
   };
   plus.state.stoppedRead = control;
@@ -53,7 +53,7 @@ export function installFakePlusStoppedRead(plus, { cloud, stopped = () => true, 
     if (!/^Bearer .+/.test(req.headers.authorization ?? '') && !(req.headers.cookie ?? '').includes(plus.state.session?.cookie ?? '\0')) {
       return send(401, { error: { code: 'unauthenticated', message: 'sign in' } });
     }
-    control.calls.push({ kind, query: url.search });
+    control.calls.push({ kind, query: url.search, shared: url.pathname.includes('/shared/') });
     const replaced = control.override?.(kind);
     if (replaced !== undefined) return send(200, replaced);
     if (!stopped()) return send(409, { state: 'running' });

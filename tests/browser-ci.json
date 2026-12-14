@@ -171,6 +171,7 @@
   "work-dialog-resume.mjs": {"seconds": 13, "agentBrowser": true},
   "work-dialog-search-menu.mjs": {"seconds": 34.662, "agentBrowser": true, "env": {"AGENT_BROWSER_ARGS": "--blink-settings=primaryHoverType=2"}},
   "work-dialog-stop.mjs": {"seconds": 10, "agentBrowser": true},
+  "cloud-host-screen-flows.mjs": 20,
   "work-dialog-use-file.mjs": {"seconds": 18, "agentBrowser": true},
   "workspace-app.mjs": 12,
   "workspace-database.mjs": 58,
