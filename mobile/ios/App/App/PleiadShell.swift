@@ -76,14 +76,15 @@ enum PleiadShell {
             self.plus = plus
             self.device = device
             // 通知: ホストへの登録は E2E の中、APNs の結び付けは api の PUT /v1/push/apns。
-            // 届くのは Pleiad Plus の経路の組だけ（自分の中継だけの組は対象外）。
+            // 届くのは Pleiad Plus の経路の持ち主の PC だけ（自分の中継だけの組とクラウドの行は対象外）。接続は画面を開くときと同じ
+            // （同じ plusTicket・同じ ID トークンの取り方）。
             let registrar = NotifyRegistrar(loop: device.loop,
                                             keyFor: { creds in
                                                 try device.store.keyFor(creds.hostId, via: creds.via) ?? device.store.identity()
                                             },
                                             app: app, name: deviceName,
                                             log: { NSLog("Pleiad: %@", $0) },
-                                            plusIdToken: { plus.idToken() },
+                                            plusIdToken: { plus.currentIdToken() },
                                             plusTicket: device.plusTicket)
             #if DEBUG
             let apnsEnv = "sandbox"

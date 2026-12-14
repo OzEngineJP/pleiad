@@ -1,6 +1,6 @@
 // 離れている間の通知: アプリの設定画面（プラグイン）とホスト窓の帯が共有する状態と「入にする」流れ。
 // Android の NotifyControl。iOS は背面で WebSocket を保てないので、届くのは APNs だけ —— Pleiad Plus の経路で組んだ
-// ホストが対象（自分の中継だけのホストは対象外。state の plusOnly / targets が画面にそれを伝える）。
+// 持ち主の PC のホストが対象（自分の中継だけのホストと、クラウドの行は対象外。state の plusOnly / targets が画面にそれを伝える）。
 // 許可はインストール時に尋ねず、入れる操作のときだけ尋ねる。
 import Foundation
 import UIKit
@@ -19,8 +19,8 @@ enum NotifyControl {
         guard let device = PleiadShell.device else { return ["permission": granted ? "granted" : "missing"] }
         let store = device.store
         let s = store.notifySettings()
-        // iOS で届くのは Pleiad Plus の経路だけ: 有効な Plus の組が通知の対象になる
-        let targets = ((try? store.hosts()) ?? []).filter { $0.via == "plus" && HostRoute.usable($0) }.count
+        // iOS で届くのは Pleiad Plus の経路の PC だけ: 有効な Plus の組（クラウドの行を除く）が通知の対象になる
+        let targets = ((try? store.hosts()) ?? []).filter(HostRoute.pushTarget).count
         return ["settings": ["enabled": s.enabled, "reply": s.reply, "failed": s.failed, "done": s.done,
                              "lockNames": s.lockNames, "skipPc": s.skipPc],
                 "permission": granted ? "granted" : "missing",

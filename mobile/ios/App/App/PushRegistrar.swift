@@ -5,8 +5,10 @@
 //      通知線を通さない）。
 //   2. APNs の端末トークンを api の PUT /v1/push/apns に { hostId, deviceId, token, env, bundle } で結ぶ。
 //      api は中身を知らない —— 届くのはホストが暗号化した丸ごとの塊で、開けるのはこの端末だけ。
-// 条件が崩れた（設定を切・許可の剥奪・サインアウト）ときは DELETE /v1/push/apns で解く。自分の中継だけの組は
-// 対象外: 登録も api への結び付けもしない。
+// 条件が崩れた（設定を切・許可の剥奪・サインアウト）ときは DELETE /v1/push/apns で解く。対象は持ち主の PC の
+// Plus の組だけ（HostRoute.pushTarget）: 自分の中継だけの組と、クラウドの行（cloudTenantId のある行）は登録も
+// api への結び付けもしない —— 後者はつなぐのに止まっているクラウドを起こしてしまうので、クラウドへの登録は別に組む。
+// 登録の接続は、ホストの画面を開くときと同じ（device.plusTicket で券を取って Noise の線を張る）。
 import Foundation
 import UIKit
 import UserNotifications
@@ -78,7 +80,7 @@ final class PushRegistrar {
         guard let token else { return }   // トークンが届いたら apnsToken() からもう一度
         let key: Bytes
         do { key = try store.notifyKey() } catch { log("push: keychain: \(error)"); return }
-        for h in (try? store.hosts()) ?? [] where h.via == "plus" && HostRoute.usable(h) {
+        for h in (try? store.hosts()) ?? [] where HostRoute.pushTarget(h) {
             guard let creds = try? store.credentials(h.hostId, via: "plus") else { continue }
             switch registrar.register(creds: creds, key: key, settings: settings) {
             case .done(let enabled):
