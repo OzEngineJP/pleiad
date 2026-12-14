@@ -2,7 +2,7 @@
 // pleiad-agent の snapshot.json（/agent/.pleiad-agent/sessions/<nativeId>/）と
 // Pleiad 本体の conversations/<id>.json の両方を読む。ディスクへは一切書かない。
 import path from 'node:path';
-import { historyMessages, readAgentHistory } from '../backends/pleiad-agent.mjs';
+import { backend as pleiadAgent, historyMessages, readAgentHistory } from '../backends/pleiad-agent.mjs';
 import { sessionFilePath, coveredRowIds, mergeMessages } from '../conversations.mjs';
 import { applyRewindMark, nativeUuid } from '../rewind.mjs';
 import { READ_FILE_CAP, READ_INDEX_CAP, ReadTooLargeError, inspectFileSafeSync, readBufferOptionalSync } from './safe-fs.mjs';
@@ -200,7 +200,7 @@ export async function readSessionHistory({ st, dataDir, agentDir, who, sessionId
   if (stored.encrypted) return { state: 'ready', reason: 'encrypted' };
   const nativeId = record?.nativeId ?? null;
 
-  if (backend !== 'pleiad-agent') {
+  if (backend !== pleiadAgent.id) {
     // pleiad-agent 以外でも、nativeId が無く conversations/<id>.json に本文が保存されていれば読める
     if (!nativeId && stored.messages.length > 0) {
       return historyPage(stored.messages, limit, before);
