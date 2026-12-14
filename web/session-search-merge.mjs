@@ -119,7 +119,7 @@ export function mergeSearchPage(pages, { sort = 'recent', limit } = {}) {
     rows: out,
     pages: next,
     total: pages.reduce((sum, p) => sum + (Number.isFinite(p.total) ? p.total : 0), 0),
-    partial: pages.some((p) => p.partial === true || p.unreached),
+    partial: pages.some((p) => p.partial === true),   // 答えなかったホストは unreached に出す（partial は「写しを読み込み中」だけ。止まったホストで回り続けない）
     unreached: pages.filter((p) => p.unreached).map((p) => ({ hostId: p.hostId, ...p.unreached })),
     hasMore: next.some((p) => p.rows.length > 0 || (!p.unreached && p.nextCursor !== null)),
     needsFetch: out.length < limit ? next.filter((p) => !p.unreached && p.nextCursor !== null && p.rows.length === 0).map((p) => p.hostId) : [],

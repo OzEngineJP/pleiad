@@ -118,7 +118,7 @@ export default async function (t) {
     t.ok('答えなかったホストがあっても、答えたホストの行は出す', m.rows.map((r) => r.sessionId).join() === 'a2,a1');
     t.ok('届かなかったホストの一覧は { hostId, state, reason? }・行には入れない',
       JSON.stringify(m.unreached) === JSON.stringify([{ hostId: 'c', state: 'cloud-stopped' }, { hostId: 'd', state: 'error', reason: 'x' }]), JSON.stringify(m.unreached));
-    t.ok('答えなかったホストがあれば partial（画面は「以上」と出す）', m.partial === true && m.total === 2);
+    t.ok('答えなかったホストがあっても partial にしない（読み込み中ではない・unreached に出す）', m.partial === false && m.total === 2);
     t.ok('届かなかったホストの続きは取りに行かず、出し切れば hasMore は false', hostsToFetch([a, stopped], 5).length === 0 && m.hasMore === false && m.needsFetch.length === 0);
     const partialHost = appendHostResult(newHostPage('p'), { total: 1, partial: true, sessions: [row('p1', 1)] });
     t.ok('どれかのホストが partial なら全体も partial', mergeSearchPage([a, partialHost], { limit: 5 }).partial === true && mergeSearchPage([a], { limit: 5 }).partial === false);
@@ -195,7 +195,7 @@ export default async function (t) {
     t.ok('待ちすぎたホストは打ち切り、他を待たせない', Date.now() - t0 < 110, `${Date.now() - t0}ms`);
     const m = mergeSearchPage(pages, { sort: 'recent', limit: 5 });
     t.ok('打ち切ったホストは { state: error, reason: timeout } で unreached に出す・答えたホストの行は出す',
-      JSON.stringify(m.unreached) === JSON.stringify([{ hostId: 'slow', state: 'error', reason: 'timeout' }]) && m.rows.map((r) => r.sessionId).join() === 'f1' && m.partial === true);
+      JSON.stringify(m.unreached) === JSON.stringify([{ hostId: 'slow', state: 'error', reason: 'timeout' }]) && m.rows.map((r) => r.sessionId).join() === 'f1' && m.partial === false);
     await sleep(150);
     t.ok('打ち切ったあとに届いた答えはこの頁では使わない', pages.find((p) => p.hostId === 'slow').rows.length === 0 && pages.find((p) => p.hostId === 'slow').unreached.reason === 'timeout');
     t.ok('既定の打ち切りは検索の索引の待ち（1.5 秒）より長い', HOST_SEARCH_TIMEOUT_MS > 1500);
