@@ -383,7 +383,11 @@ export function mountSessionSidebar(ports) {
     connectionOf: hostId => ports.remoteConnection(hostId),
     // 脇に出す行だけを頼む（親が一覧にある委譲された子は remoteRowsOf が外すので、送らせない）
     createSync: () => createSessionListSync({ listed: true }),
-    publish: (hostId, rows) => side.setRemoteRows(hostId, rows),
+    publish: (hostId, rows) => {
+      side.setRemoteRows(hostId, rows);
+      // そのホストで開いている会話の見出しの題は、この行から読む（読み込みより一覧が後に届いたとき）
+      if (ports.currentHostId?.() === hostId) ports.syncTitleOnly?.();
+    },
     onError: host => sideNote(host.name + ' — ' + t('app.noReply')),
   });
   /** ほかのホストの行の右クリック（読み取り系だけ。開く・作業場所と ID のコピー） */
