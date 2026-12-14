@@ -93,7 +93,7 @@ export function settleForSend(connection, { wakeReadyLimitMs = WAKE_READY_LIMIT_
     if (connection.state === 'connecting' && connection.cloud) {
       // connecting が終わるまで待つ（cloud-stopped に落ちたら待ちをやめ、その状態の失敗にする）
       await awaitReady(connection, left(), { ...timers, waiting: CONNECTING_WAIT });
-      if (connection.kind === 'desktop' && connection.state === 'cloud-stopped') return settle();
+      if ((connection.kind === 'desktop' || connection.kind === 'peer') && connection.state === 'cloud-stopped') return settle();
     }
   };
   return settle().finally(() => { flight.refs -= 1; if (flight.refs === 0) settleFlights.delete(connection); });

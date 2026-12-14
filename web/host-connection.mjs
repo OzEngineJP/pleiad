@@ -150,7 +150,6 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
   };
   const isBaseHost = (hostId) => Boolean(plus && plus.status?.host?.id === hostId);
   const isCloudRow = (hostId) => Boolean(plus && !isBaseHost(hostId) && plus.hosts?.some?.((h) => h.id === hostId && h.kind === 'cloud'));
-  const cloudRowReady = (hostId) => Boolean(plus?.hosts?.some?.((h) => h.id === hostId && (h.status === 'ready' || h.status === 'online')));
 
   function build(hostId) {
     const listeners = new Set();
@@ -190,8 +189,6 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     const isBaseLink = () => kind === 'base' || (kind === 'local' && screenIsBase);
     const source = () =>(kind === 'peer' || kind === 'desktop' ? peer : kind === 'base' ? plus : kind === 'local' ? local : null);
     const rawRequest = (command, args, options) => {
-      // 別の人のクラウドへの要求を自分のクラウドへ送らない
-      if (isCloudRow(hostId)) return Promise.reject(failureOf(hostId, 'error', { code: 'not-base-host' }));
       const link = source();
       if (!link) return Promise.reject(failureOf(hostId, 'connecting'));
       return link.request(command, args, options);
@@ -208,13 +205,12 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       };
       sync();
       if (local.subscribeStatus) disposers.push(local.subscribeStatus(sync));
-    } else if (plus && (isBaseHost(hostId) || isCloudRow(hostId))) {
+    } else if (plus && isBaseHost(hostId)) {
       kind = 'base';
       const sync = (status = plus.status) => {
         protocolVersion = plus.ready?.protocolVersion ?? protocolVersion;
-        // 土台以外のクラウドは一覧の状態を見せる
-        set(isCloudRow(hostId) ? (cloudRowReady(hostId) ? HOST_READY : 'cloud-stopped') : classifyHostState('plus', status.state));
-        if (state === HOST_READY && !capabilities && !isCloudRow(hostId)) loadCapabilities(rawRequest);
+        set(classifyHostState('plus', status.state));
+        if (state === HOST_READY && !capabilities) loadCapabilities(rawRequest);
       };
       sync();
       disposers.push(plus.subscribeStatus(sync));
@@ -254,7 +250,9 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       /** この口がクラウドのホストか（止まったクラウドなら、送るときに起こして待つ） */
       get cloud() {
         if (kind === 'local') return Boolean(screenIsBase && plus?.status?.host?.kind === 'cloud');
-        if (kind === 'base') return Boolean(isCloudRow(hostId) || plus?.status?.host?.kind === 'cloud');
+        if (kind === 'base') return Boolean(plus?.status?.host?.kind === 'cloud');
+        // ほかの人のクラウドの行（共有）。PC の口と同じ peer で、起こす・止まったまま読むが、土台と同じ道に乗る
+        if (kind === 'peer') return isCloudRow(hostId);
         if (kind === 'desktop') return Boolean(isCloudHost?.(hostId));
         return false;
       },
@@ -296,6 +294,8 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
         if (typeof link?.http !== 'function') return Promise.reject(failureOf(hostId, 'error', { code: 'no-http' }));
         return link.http(path, options).catch((error) => { throw commandFailure(hostId, error); });
       },
+      /** 通話の声の口（デスクトップのプロキシ越しの口だけ持つ。無ければ undefined で、声は開かない） */
+      get createVoiceLink() { return kind === 'desktop' ? peer?.createVoiceLink : undefined; },
       subscribe(listener) {
         const link = source();
         if (!link?.subscribe) return () => {};
@@ -311,6 +311,7 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       async wake() {
         if (state !== 'cloud-stopped') return undefined;
         if (kind === 'desktop') return peer.wake?.();
+        if (kind === 'peer') return peer.wake?.() ?? false;
         if (!isBaseLink()) return false;
         return plus.wakeCloud();
       },

@@ -96,21 +96,35 @@ export default async function (t) {
     t.ok('閉じると購読を外す', listener === null);
   }
 
-  // ---- ほかの人のクラウドに対する操作を自分のクラウドへ送らない
+  // ---- ほかの人のクラウド（共有の行）は、PC と同じ自前の口（plus.openConnection）で開く。自分のクラウドへは送らない
   {
+    let onState = null;
+    const peer = fakeLink({ ready: { protocolVersion: 3 }, close() { peer.closed = true; },
+      wake() { peer.woke = (peer.woke ?? 0) + 1; return Promise.resolve(true); } });
     const plus = fakeLink({
       status: { state: 'ready', host: { id: 'mine', kind: 'cloud' } },
-      hosts: [{ id: 'mine', kind: 'cloud', status: 'online' }, { id: 'cloud1', kind: 'cloud', mine: false, status: 'online' }],
+      hosts: [{ id: 'mine', kind: 'cloud', status: 'online' }, { id: 'cloud1', kind: 'cloud', mine: false, status: 'offline' }],
       subscribeStatus: () => () => {},
+      openConnection(hostId, opts) { onState = opts.onState; return peer; },
     });
     const hosts = createHostConnections({ local: plus, plus });
     const cloud = hosts.hostConnection('cloud1');
-    t.ok('ほかの人の稼働中のクラウドの行は ready に見える（選べる）', cloud.state === HOST_READY);
+    t.ok('ほかの人のクラウドは、一覧の印ではなく自前の口の状態で始まる（connecting）', cloud.kind === 'peer' && cloud.state === 'connecting');
+    t.ok('クラウドとして扱う（止まっていれば送るときに起こす）', cloud.cloud === true);
+    onState({ state: 'cloud-stopped' });
+    t.ok('止まっていれば cloud-stopped', cloud.state === 'cloud-stopped' && cloud.canReadStopped === false);
+    await cloud.wake();
+    t.ok('wake は共有のクラウド自身の口で起こす（土台の wakeCloud ではない）', peer.woke === 1 && plus.woke === undefined);
+    onState({ state: 'ready' });
     await settle();
-    t.ok('土台でないクラウドの行は、capabilities を自分のクラウドから読まない', cloud.capabilities === null);
-    const e = await cloud.request('sessions.list', {}).then(() => null, (err) => err);
-    t.ok('土台でないクラウドの行への送りは失敗し、自分のクラウドに届かない',
-      e?.hostId === 'cloud1' && e.state === 'error' && e.code === 'not-base-host' && plus.sent.length === 0);
+    t.ok('起きると ready になり、capabilities をそのクラウドの口から読む', cloud.state === HOST_READY && cloud.capabilities?.features?.childHosts === true);
+    plus.sent.length = 0;
+    await cloud.request('sessions.list', {});
+    t.ok('送りはそのクラウドの口へ届き、自分のクラウドには届かない', peer.sent.some((s) => s.command === 'invoke') && plus.sent.length === 0);
+    onState({ state: 'cloud-unavailable' });
+    t.ok('使えない状態も cloud-stopped に分類される', cloud.state === 'cloud-stopped');
+    peer.wake = () => Promise.resolve(false);
+    t.ok('起こせなかったら false', (await cloud.wake()) === false);
     hosts.closeAll();
   }
 

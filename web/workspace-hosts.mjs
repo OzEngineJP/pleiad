@@ -170,6 +170,7 @@ export function hostOwnerName(host) {
 export function workspaceHostsFromPlus({ workspaceId, name = '', hosts = [], localId = '' }) {
   const rows = (hosts ?? []).filter((host) => host?.id && hostInWorkspace(host, workspaceId)).map((host) => ({
     id: host.id, name: host.name, kind: host.kind, status: host.status,
+    ...(host.mine === false ? { mine: false } : {}),
     ...(host.updateRequired === true ? { updateRequired: true } : {}),
     ...(hostOwnerName(host) ? { ownerName: hostOwnerName(host) } : {}),
     ...(Array.isArray(host.workspaces) ? { workspaces: host.workspaces } : {}),
