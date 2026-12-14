@@ -33,11 +33,12 @@ try {
 
   async function withScreen(options, run) {
     const fixture = await startCloudScreenFixture(options);
+    let context = null;
     try {
       const invoke = (op, args) => fixture.cloud.client.cmd('invoke', { op, args });
       const bot = await invoke('bots.create', { name: 'CloudOwl', icon: '🦉', backend: 'pleiad-agent', persona: 'cloud' });
       const channel = await invoke('channels.create', { name: 'cloud-channel', purpose: 'x', members: [bot.id] });
-      const context = await browser.newContext({ viewport: { width: 1360, height: 860 }, timezoneId: 'Asia/Tokyo' });
+      context = await browser.newContext({ viewport: { width: 1360, height: 860 }, timezoneId: 'Asia/Tokyo' });
       const page = await context.newPage();
       const pageErrors = [];
       page.on('pageerror', error => pageErrors.push(error.message));
@@ -54,8 +55,8 @@ try {
       }
       await run({ fixture, invoke, bot, channel, page, cloud, channelRow, open });
       assert.deepEqual(pageErrors, []);
-      await context.close();
     } finally {
+      await context?.close();
       await fixture.close();
     }
   }
