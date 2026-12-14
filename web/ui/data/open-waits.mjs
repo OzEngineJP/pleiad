@@ -46,21 +46,45 @@ function keepOutcomes(prev, add) {
   return next;
 }
 
-/** @param {{ store: { getState: () => any, setState: (fn: (s: any) => object) => void }, invoke: (op: string, args: object) => Promise<unknown>, onChange?: () => void }} options */
-export function createOpenWaits({ store, invoke, onChange = () => {} }) {
+/**
+ * hosts / invokeOn: 手元のほかに、今つながっているクラウドのホスト（組織の共有ホストなど）の待ちも読む。
+ * ほかのホストの行には、読んだホストの id（hostId）を付ける（開く・外すはそのホストへ向ける）。waiting は全部のホストの合計
+ * @param {{ store: { getState: () => any, setState: (fn: (s: any) => object) => void }, invoke: (op: string, args: object) => Promise<unknown>, onChange?: () => void,
+ *   invokeOn?: (hostId: string, op: string, args: object) => Promise<unknown>, hosts?: () => string[] }} options
+ */
+export function createOpenWaits({ store, invoke, onChange = () => {}, invokeOn = null, hosts = () => [] }) {
   const read = () => /** @type {OpenWaitsState} */ (store.getState().openWaits);
   let inFlight = false, again = false, disposed = false;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer;
+
+  /** 読む先（null = 手元）。手元が先 */
+  const sources = () => [null, ...(invokeOn ? [...new Set(hosts())].filter(id => id && id !== 'local') : [])];
+  async function readAll() {
+    const rows = read().items;
+    const settled = await Promise.allSettled(sources().map(hostId => {
+      // 前に見えていた、そのホストの行を渡し、決着した分の決着の言葉も受け取る（一覧の「◇ 回答済み」）
+      const known = rows.filter(x => (x.hostId ?? null) === hostId).map(x => x.id).slice(0, 100);
+      const args = known.length ? { known } : {};
+      return Promise.resolve(hostId ? invokeOn(hostId, 'notifications.waits', args) : invoke('notifications.waits', args))
+        .then(raw => { const next = result.parse(raw); return hostId ? { ...next, items: next.items.map(x => ({ ...x, hostId })) } : next; });
+    }));
+    const ok = settled.filter(r => r.status === 'fulfilled').map(r => r.value);
+    if (!ok.length) throw settled[0].reason;
+    // 読めなかったホストの行は、前の写しをそのまま残す（一時の切れ目で一覧から消さない）
+    const failed = new Set(sources().filter((_, i) => settled[i].status === 'rejected'));
+    const kept = rows.filter(x => failed.has(x.hostId ?? null));
+    // 並びは各ホストの並びのまま、手元の行の後にほかのホストの行を続ける
+    const items = [...ok.flatMap(r => r.items), ...kept];
+    return { items, waiting: ok.reduce((n, r) => n + r.waiting, kept.length), settled: ok.flatMap(r => r.settled ?? []) };
+  }
 
   async function load() {
     if (disposed) return;
     if (inFlight) { again = true; return; }
     inFlight = true;
     try {
-      // 前に見えていた行を渡し、決着した分の決着の言葉も受け取る（一覧の「◇ 回答済み」）
-      const known = read().items.map(x => x.id).slice(0, 100);
-      const next = result.parse(await invoke('notifications.waits', known.length ? { known } : {}));
+      const next = await readAll();
       if (disposed) return;
       const prev = read();
       if (prev.loaded && sameItems(prev.items, next.items)) return;

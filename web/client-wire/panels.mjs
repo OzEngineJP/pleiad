@@ -169,15 +169,18 @@ export function wirePanels() {
     // 終わった通話のページ（web/call/pages.mjs）: スレッドの「開く」の行が開く先と、写さない画面（Plus のブラウザー）
     openPage: (pageId) => app.frame?.navigate?.({ area: 'pages', path: [pageId] }), plusBrowser: Boolean(app.plusBrowser),
   }));
+  // 手元のほかに、つながっているクラウドのホスト（組織の共有ホストなど）の受信箱・あなた待ちも読む。送り先は外側の hostId でルーターが振り分ける
+  const notificationHosts = () => app.notificationHosts?.() ?? [];
+  const invokeOnHost = (hostId, op, args = {}) => app.requestHost('invoke', { op, args, hostId });
   ({ notificationInbox: app.notificationInbox } = mountClientNotificationInbox({
     uiStore: app.uiStore, conversationSupport: app.conversationSupport, openNotificationTarget: app.openNotificationTarget, state: app.state,
-    narrowView: app.narrowView, createNotificationInbox, registerNotificationArea,
+    narrowView: app.narrowView, createNotificationInbox, registerNotificationArea, hosts: notificationHosts, invokeOn: invokeOnHost,
   }));
   // 開いたあなた待ちの 1 つの元（入力欄の上の「あなた待ち」・脇の ◆・ToDo の ◆。web/ui/data/open-waits.mjs）
-  app.openWaits = createOpenWaits({ store: app.uiStore, invoke: app.conversationSupport.invoke,
+  app.openWaits = createOpenWaits({ store: app.uiStore, invoke: app.conversationSupport.invoke, hosts: notificationHosts, invokeOn: invokeOnHost,
     onChange: () => app.applyOpenWaits(app.uiStore.getState().openWaits.items) });
   configureWaitsHub({
-    store: app.uiStore, invoke: app.conversationSupport.invoke,
+    store: app.uiStore, invoke: app.conversationSupport.invoke, invokeOn: invokeOnHost,
     open: (target) => app.openNotificationTarget(target),
     drop: (id, outcome) => app.openWaits.drop(id, outcome),
     titleOf: (id) => { const title = app.state.sessions.find((s) => s.id === id)?.title; return title && title !== '(no title)' ? title : ''; },
