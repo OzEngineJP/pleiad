@@ -465,6 +465,15 @@ jobs:
       # 同梱する Swift のヘルパー（scripts/build-computer-mac.cjs）を computer-mac-helper.yml と同じ Xcode で作る
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_16.4.app
+      # キャッシュの鍵は、選んだ Xcode そのものから作る（Xcode を変えるときに鍵の文字列を別に直さない）
+      - name: Xcode version
+        id: xcode
+        run: |
+          xcode_version="$(xcodebuild -version)"
+          version="$(printf '%s\n' "$xcode_version" | sed -n 's/^Xcode //p')"
+          build="$(printf '%s\n' "$xcode_version" | sed -n 's/^Build version //p')"
+          [ -n "$version" ] && [ -n "$build" ] || { echo "Could not read xcodebuild -version"; exit 1; }
+          echo "key=$version-$build" >> "$GITHUB_OUTPUT"
       # x64 を Apple Silicon で作るには Rosetta 2 が要る（runner の image に入っていなければ入れる）
       - name: Ensure Rosetta 2
         if: matrix.arch == 'x64'
@@ -501,10 +510,19 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: desktop/computer/mac/dist
-          key: computer-helper-mac-${{ matrix.arch }}-xcode16.4-${{ hashFiles('desktop/computer/mac/Package.swift', 'desktop/computer/mac/Sources/**', 'scripts/build-computer-mac.cjs') }}
-      # Swift のヘルパーを持たない古いタグ（scripts/build-computer-mac.cjs が無い）のやり直しでは何もしない
+          key: computer-helper-mac-${{ matrix.arch }}-xcode${{ steps.xcode.outputs.key }}-${{ hashFiles('desktop/computer/mac/Package.swift', 'desktop/computer/mac/Sources/**', 'scripts/build-computer-mac.cjs') }}
+      # 先行ビルドで増やすのは、タグ側の beforePack が置いてあるヘルパーを再利用できるときだけ。
+      # PLY_COMPUTER_HELPER_PREBUILT を読まない古いタグでは、ここで作ると beforePack がもう一度作って遅くなるので、beforePack に任せる
+      - name: Check Swift helper reuse support
+        id: helper-reuse
+        run: |
+          if [ -f scripts/build-computer-mac.cjs ] && grep -q 'PLY_COMPUTER_HELPER_PREBUILT' scripts/build-computer-mac.cjs; then
+            echo 'supported=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'supported=false' >> "$GITHUB_OUTPUT"
+          fi
       - name: Build Swift helper
-        if: steps.helper.outputs.cache-hit != 'true' && hashFiles('scripts/build-computer-mac.cjs') != ''
+        if: steps.helper.outputs.cache-hit != 'true' && steps.helper-reuse.outputs.supported == 'true'
         run: node scripts/build-computer-mac.cjs
       # macOS 固有の実行環境の検査（Release environment smoke・credential storage smoke）は、別のジョブ mac-smoke に出した
       # App Store Connect の API キー（.p8）は中身を Secret に置き、electron-builder にはファイルの場所を渡す（scripts/release-signing.cjs）
@@ -575,10 +593,13 @@ jobs:
       - name: Remove notarization key
         if: always()
         run: rm -f "$RUNNER_TEMP/apple-api-key.p8"
-      # x64 は Rosetta 2 の下で動かすので、最初の Electron の起動に約 75 秒かかる（release-ui-smoke.mjs の windowTimeoutMs）
+      # x64 は Rosetta 2 の下で動かすので、最初の Electron の起動に約 75 秒かかる（release-ui-smoke.mjs の windowTimeoutMs）。
+      # 古いタグのスクリプトは 60 秒で止めるので、起動を待つ入口だけはワークフローの commit のものに付け替える。配布物とテスト素材はタグのものを使う
       - name: Packaged UI startup smoke
         timeout-minutes: 8
-        run: node scripts/release-ui-smoke.mjs
+        run: |
+          cp release-prep/scripts/release-ui-smoke.mjs scripts/release-ui-smoke.mjs
+          node scripts/release-ui-smoke.mjs
       # 組んだ commit の印。publish が source の commit と照らし、違えば公開しない（Release には載せない。publish-evaluation.ps1 は名前で選ぶ）
       - name: Record build commit
         run: git rev-parse HEAD > dist-desktop/source-commit.txt

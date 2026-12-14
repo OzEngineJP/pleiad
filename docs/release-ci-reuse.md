@@ -9,10 +9,10 @@ CI が赤ければ公開しない。使える成功が無ければ、今まで�
 
 1. `ci-gate` ジョブ（ubuntu、権限は `actions: read` と `contents: read` だけ）が `scripts/release-ci-gate.mjs` を走らせる。
    タグを commit に解き（注釈つきのタグは指す commit まで剥がす）、GitHub の API を読むだけ（GET）で判定する。トークンは `github.token` で、値はログに出さない。
-2. ビルド・署名・公証をする `windows`・`mac` ジョブと、macOS の検査をする `mac-smoke` ジョブは、`ci-gate` を待たずに並んで走る（時間を縮めるため）。macOS は x64・arm64 とも Apple Silicon の runner で作る（x64 は Rosetta 2 の下の x64 の Node。docs/desktop-releases.md「macOS の配布」）。`push` のときは、タグの指す commit（`$GITHUB_SHA^{commit}`）を checkout して作る。
+2. ビルド・署名・公証をする `windows`・`mac` ジョブと、macOS の検査をする `mac-smoke` ジョブは、`ci-gate` を待たずに並んで走る（時間を縮めるため）。`push` のときは、タグの指す commit（`$GITHUB_SHA^{commit}`）を checkout して作る。
 3. 判定が `reuse` 以外（`fallback`・空・想定外の値）なら、`release-tests` ジョブ（Windows）が `npm test` を全部回す。`reuse` なら走らない（`skipped`）。
 4. `publish` ジョブだけが、公開してよいかの判定を待つ。`ci-gate` が `success`（赤ならここで止まる）、`reuse` か `release-tests` が `success`、`windows`・`mac`・`mac-smoke` が `success`（`mac`・`mac-smoke` は macOS を配らないとき `skipped` でよい）のときだけ走る。
-   `publish` は、履歴は全部・ファイルの中身は commit の分だけ取る checkout（`filter: blob:none`）と、npm の依存は `yaml` だけの準備で始める（全部の `npm ci` はしない）。checkout した commit が `ci-gate` の照合した commit と同じか、`push` ではさらにそれがビルドに使ったタグの commit と同じかを確かめる。
+   `publish` は、checkout した commit が `ci-gate` の照合した commit と同じか、`push` ではさらにそれがビルドに使ったタグの commit と同じかを確かめる。
 5. 判定が「赤」のとき、先に走っていた `windows`・`mac` は最後まで走る。赤い commit は Apple の公証まで進むことがあるが、`publish` が走らないので公開はされない（下書きも作らない。配布物は artifact に 7 日残るだけ）。
 
 ## 判定の規則

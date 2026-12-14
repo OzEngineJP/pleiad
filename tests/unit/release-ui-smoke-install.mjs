@@ -13,7 +13,7 @@ export const title = 'リリースの起動の確かめ: インストールし�
 export default async function (t) {
   t.ok(windowTimeoutMs({ platform: 'darwin', arch: 'x64' }) === 240000 && windowTimeoutMs({ platform: 'darwin', arch: 'arm64' }) === 60000 && windowTimeoutMs({ platform: 'win32', arch: 'x64' }) === 60000,
     'macOS の x64（Rosetta 2 の下）だけ、最初の Electron の起動（約 75 秒）を待てる上限にする');
-  const dir =await fsp.mkdtemp(path.join(os.tmpdir(), 'pleiad-smoke-install-'));
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'pleiad-smoke-install-'));
   try {
     for (const file of ['Pleiad-1.2.3-win-x64.exe', 'Pleiad-1.2.3-win-arm64.exe', 'Pleiad-1.2.3-win-x64.exe.blockmap', 'beta.yml']) await fsp.writeFile(path.join(dir, file), '');
     t.ok(path.basename(await windowsInstaller(dir, 'x64')) === 'Pleiad-1.2.3-win-x64.exe', 'x64 の runner は x64 のインストーラーを選ぶ');
