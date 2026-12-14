@@ -1,9 +1,13 @@
 name: Evaluation release
 on:
   push:
-    # v0.1.0（正式）と v0.2.0-beta.1（先行版）の両方。android-v... と alpha-v...（α）のタグでは発火しない。
+    # v0.1.0（正式）のタグ。先行版（v0.2.0-beta.1）のタグは除く: 先行版は main の push で出し、publish がタグを App のトークンで作るので、
+    # そのタグで二重に走らせない（正式版のタグは人が打つ）。android-v... と alpha-v...（α）のタグでも発火しない。
     # α は main から手動で起こし、tag に統合ブランチ（integ/*）の alpha-v のタグを渡す（scripts/release-bump.mjs <X.Y.Z-alpha.N> --push が送ってから起こす。docs/desktop-releases.md）
-    tags: ['v[0-9]*']
+    tags: ['v[0-9]*', '!v[0-9]*-beta.*']
+    # main への push（出荷物が変わるもの）は、そのたびに先行版（β）を出す。版の commit は作らない（docs/desktop-releases.md）。
+    # 出すかどうか・版は plan のジョブが決める（scripts/release-version.mjs）。出荷物が変わらない push では何も動かない
+    branches: [main]
   workflow_dispatch:
     inputs:
       tag:
@@ -13,24 +17,74 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: desktop-release
+  # タグ・手動の run は 1 本ずつ順に（待ちの正式版が後から来た run に置き換えられないように）。main の push は commit ごとに別の群にして、互いを待たせない。
+  # 公開は 1 本ずつ・最新だけが待つ（publish のジョブの concurrency）
+  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('desktop-release-main-{0}', github.sha) || 'desktop-release' }}
   cancel-in-progress: false
 jobs:
+  # この run が何を出すかを決める。タグ・手動のときは渡されたタグをそのまま（mode=tag）、main の push のときは先行版にするかと版を決める（mode=auto。起点からの commit 数）。
+  # 出せるのは、タグ・手動のときはリポジトリの持ち主と Repository Variable PLY_RELEASE_ACTORS（JSON の配列。例 ["tekalu1"]）にある人だけ。
+  # 組織のリポジトリでは持ち主が組織になり、人の push と一致しないので、出す人を変数で決める（docs/desktop-releases.md）。
+  # main に入った commit は、レビューと CI を通ったものだけなので、人は問わない。ほかのジョブはここ（source）が動いたときだけ動く
+  plan:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || ((github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      tag: ${{ steps.plan.outputs.tag }}
+      mode: ${{ steps.plan.outputs.mode }}
+      since: ${{ steps.plan.outputs.since }}
+    steps:
+      # 起点のタグまで数えるので、履歴とタグを全部取る
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22.16"
+      - id: plan
+        name: Decide what to release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BEFORE_SHA: ${{ github.event.before }}
+          INPUT_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            echo 'mode=auto' >> "$GITHUB_OUTPUT"
+            node scripts/release-version.mjs plan --sha "$GITHUB_SHA" --before "$BEFORE_SHA"
+          else
+            { echo 'mode=tag'; echo 'release=true'; echo "tag=$INPUT_TAG"; echo 'since='; } >> "$GITHUB_OUTPUT"
+          fi
+      # 新しい先行版を出す run が始まったら、公開に入っていない古い main の run を取り消す（macOS の並列の枠を詰まらせない）。取り消せなくても公開は止めない
+      - name: Cancel older main runs
+        if: steps.plan.outputs.mode == 'auto' && steps.plan.outputs.release == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/release-version.mjs cancel-older --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" || true
   # タグを commit に解くのは、ここの 1 回だけ。ほかのジョブはこの commit（outputs.sha）で checkout し、タグがまだ同じ commit を指すかを確かめる
   # （途中でタグが動いても、別の commit を組んだり公開したりしない。push でも手動実行でも同じ）。
   # α（alpha-v のタグ）は、ここで GitHub の守りとデータの形式の番号も確かめる（scripts/release-alpha-guard.mjs。読むだけの権限で足りる）
+  # main の push（mode=auto）では、タグはまだ無い。commit は push された commit（GITHUB_SHA）で、タグは公開のジョブが作る
   source:
-    # 出せるのは、リポジトリの持ち主と Repository Variable PLY_RELEASE_ACTORS（JSON の配列。例 ["tekalu1"]）にある人だけ。
-    # 組織のリポジトリでは持ち主が組織になり、人の push と一致しないので、出す人を変数で決める（docs/desktop-releases.md）
-    if: (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main')
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
     env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+      RELEASE_MODE: ${{ needs.plan.outputs.mode }}
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
+      tag: ${{ needs.plan.outputs.tag }}
+      mode: ${{ needs.plan.outputs.mode }}
+      since: ${{ needs.plan.outputs.since }}
     steps:
       # 確かめのスクリプトはこのワークフローの commit のもの。タグと origin/main を読むため履歴とタグを取る
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -41,8 +95,15 @@ jobs:
         name: Resolve the release tag once
         run: |
           [[ "$RELEASE_TAG" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?|alpha-v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+)$ ]] || { echo 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)'; exit 1; }
-          sha="$(git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG^{commit}")" || { echo 'Release tag does not resolve to a commit'; exit 1; }
-          [ "$GITHUB_EVENT_NAME" != push ] || [ "$(git rev-parse "$GITHUB_SHA^{commit}")" = "$sha" ] || { echo 'Release tag does not match the pushed commit'; exit 1; }
+          if [ "$RELEASE_MODE" = auto ]; then
+            # main の push: 組むのは push された commit。タグはまだ無い（あれば、別の run が同じ版を出している）
+            [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]] || { echo 'Automatic releases are beta only'; exit 1; }
+            ! git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG" > /dev/null || { echo 'Release tag already exists'; exit 1; }
+            sha="$(git rev-parse "$GITHUB_SHA^{commit}")"
+          else
+            sha="$(git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG^{commit}")" || { echo 'Release tag does not resolve to a commit'; exit 1; }
+            [ "$GITHUB_EVENT_NAME" != push ] || [ "$(git rev-parse "$GITHUB_SHA^{commit}")" = "$sha" ] || { echo 'Release tag does not match the pushed commit'; exit 1; }
+          fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: startsWith(env.RELEASE_TAG, 'alpha-')
@@ -59,7 +120,6 @@ jobs:
   # ビルド（windows・mac）はこの判定を待たずに並んで走る。CI が赤ければここで止まり、publish が走らない（赤い commit は公開しない）
   ci-gate:
     needs: source
-    if: (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     # 待つ上限（--wait-minutes 40）より少し長く。test.yml のジョブの上限は 25 分（shard に分けた 1 ジョブは 6〜9 分。PR #234 の実測）
     timeout-minutes: 50
@@ -67,7 +127,9 @@ jobs:
       actions: read
       contents: read
     env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      RELEASE_TAG: ${{ needs.source.outputs.tag }}
+      RELEASE_MODE: ${{ needs.source.outputs.mode }}
+      RELEASE_SINCE: ${{ needs.source.outputs.since }}
       SOURCE_SHA: ${{ needs.source.outputs.sha }}
     outputs:
       decision: ${{ steps.gate.outputs.decision }}
@@ -81,6 +143,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22.16"
+      # main の push（mode=auto）では、タグがまだ無いので、ローカルに置いてから照合する（版は書かない。タグを置くだけで足りる）
+      - name: Place local release tag
+        if: env.RELEASE_MODE == 'auto'
+        run: git tag "$RELEASE_TAG" "$SOURCE_SHA"
       # --sha: タグが source の解いた commit から動いていたら止める（exit 2。publish は走らない）
       - id: gate
         name: Check CI result for the release commit
@@ -95,7 +161,7 @@ jobs:
   # test.yml と同じく、落ちた suite だけを 1 回流し直す（--retry-failed 1。流し直したことは注釈とまとめに残る）。PowerShell は `npm test -- …` の `--` を食べるので node を直に呼ぶ
   release-tests:
     needs: [source, ci-gate]
-    if: (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main') && needs.ci-gate.outputs.decision != 'reuse'
+    if: needs.ci-gate.outputs.decision != 'reuse'
     strategy:
       # 片方が落ちても残りを最後まで流す（どれが落ちたかを 1 回で見られるように）。publish はどれが落ちても公開しない
       fail-fast: false
@@ -123,7 +189,9 @@ jobs:
       run:
         shell: powershell
     env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      RELEASE_TAG: ${{ needs.source.outputs.tag }}
+      RELEASE_MODE: ${{ needs.source.outputs.mode }}
+      RELEASE_SINCE: ${{ needs.source.outputs.since }}
       SOURCE_SHA: ${{ needs.source.outputs.sha }}
       CI_SHA: ${{ needs.ci-gate.outputs.sha }}
     steps:
@@ -132,6 +200,13 @@ jobs:
           ref: ${{ needs.source.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
+      # main の push（mode=auto）では、版を作業ツリーにだけ書き、タグはローカルに置く（commit しない。scripts/release-version.mjs）。
+      # 下の検査（タグ = HEAD・package.json の版 = タグ・git status が clean）は変えずに通る
+      - name: Stamp beta version
+        if: env.RELEASE_MODE == 'auto'
+        run: |
+          node scripts/release-version.mjs stamp --tag $env:RELEASE_TAG --sha $env:SOURCE_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Could not stamp the beta version' }
       - name: Validate release source
         run: |
           if ($env:RELEASE_TAG -cmatch '^v\d+\.\d+\.\d+(-beta\.\d+)?$') {
@@ -185,13 +260,15 @@ jobs:
   # α では速さの判定の失敗は警告にとどめるが、測定の欠けは止める。β・正式版は今までどおり落ちたら止める（docs/desktop-releases.md）
   release-ui-perf:
     needs: [source, ci-gate, release-tests]
-    if: ${{ !cancelled() && needs.ci-gate.result == 'success' && needs.ci-gate.outputs.decision != 'reuse' && (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main') }}
+    if: ${{ !cancelled() && needs.ci-gate.result == 'success' && needs.ci-gate.outputs.decision != 'reuse' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
     env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      RELEASE_TAG: ${{ needs.source.outputs.tag }}
+      RELEASE_MODE: ${{ needs.source.outputs.mode }}
+      RELEASE_SINCE: ${{ needs.source.outputs.since }}
       SOURCE_SHA: ${{ needs.source.outputs.sha }}
       CI_SHA: ${{ needs.ci-gate.outputs.sha }}
     steps:
@@ -202,6 +279,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # release-tests と同じ確かめ（試験の束が落ちても判定は走るので、ここでも source の commit を自分で確かめる）
+      # main の push（mode=auto）では、版を作業ツリーにだけ書き、タグはローカルに置く（commit しない。scripts/release-version.mjs）。
+      # 下の検査（タグ = HEAD・package.json の版 = タグ・git status が clean）は変えずに通る
+      - name: Stamp beta version
+        if: env.RELEASE_MODE == 'auto'
+        run: node scripts/release-version.mjs stamp --tag "$RELEASE_TAG" --sha "$SOURCE_SHA"
       - name: Validate release source
         run: |
           if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]; then
@@ -248,7 +330,7 @@ jobs:
   # 署名・公証のビルド（mac）とは別のジョブにして並べ、ビルドを遅らせない。publish がこの結果を待つ
   mac-smoke:
     needs: source
-    if: (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main') && vars.PLY_MAC_RELEASE == 'on'
+    if: vars.PLY_MAC_RELEASE == 'on'
     strategy:
       # 片方が落ちたら公開しないので、もう片方を待たない
       fail-fast: true
@@ -260,7 +342,9 @@ jobs:
     permissions:
       contents: read
     env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      RELEASE_TAG: ${{ needs.source.outputs.tag }}
+      RELEASE_MODE: ${{ needs.source.outputs.mode }}
+      RELEASE_SINCE: ${{ needs.source.outputs.since }}
       SOURCE_SHA: ${{ needs.source.outputs.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -268,6 +352,11 @@ jobs:
           ref: ${{ needs.source.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
+      # main の push（mode=auto）では、版を作業ツリーにだけ書き、タグはローカルに置く（commit しない。scripts/release-version.mjs）。
+      # 下の検査（タグ = HEAD・package.json の版 = タグ・git status が clean）は変えずに通る
+      - name: Stamp beta version
+        if: env.RELEASE_MODE == 'auto'
+        run: node scripts/release-version.mjs stamp --tag "$RELEASE_TAG" --sha "$SOURCE_SHA"
       - name: Validate release source
         run: |
           if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]; then
@@ -316,7 +405,7 @@ jobs:
     # 署名・公証の Secrets は Environment「release」にだけ置く
     environment: release
     needs: source
-    if: (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main') && vars.PLY_MAC_RELEASE == 'on'
+    if: vars.PLY_MAC_RELEASE == 'on'
     strategy:
       # 片方が落ちたら公開しないので、もう片方の公証を待たない
       fail-fast: true
@@ -329,7 +418,9 @@ jobs:
     permissions:
       contents: read
     env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      RELEASE_TAG: ${{ needs.source.outputs.tag }}
+      RELEASE_MODE: ${{ needs.source.outputs.mode }}
+      RELEASE_SINCE: ${{ needs.source.outputs.since }}
       SOURCE_SHA: ${{ needs.source.outputs.sha }}
       PLY_MAC_ARCH: ${{ matrix.arch }}
     steps:
@@ -338,6 +429,11 @@ jobs:
           ref: ${{ needs.source.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
+      # main の push（mode=auto）では、版を作業ツリーにだけ書き、タグはローカルに置く（commit しない。scripts/release-version.mjs）。
+      # 下の検査（タグ = HEAD・package.json の版 = タグ・git status が clean）は変えずに通る
+      - name: Stamp beta version
+        if: env.RELEASE_MODE == 'auto'
+        run: node scripts/release-version.mjs stamp --tag "$RELEASE_TAG" --sha "$SOURCE_SHA"
       - name: Validate release source
         run: |
           if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]; then
@@ -459,7 +555,6 @@ jobs:
     # 署名・ストアの Secrets は Environment「release」にだけ置く（main と v* のタグからしか使えない）
     environment: release
     needs: source
-    if: (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main')
     runs-on: windows-latest
     timeout-minutes: 45
     permissions:
@@ -468,7 +563,9 @@ jobs:
       run:
         shell: powershell
     env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      RELEASE_TAG: ${{ needs.source.outputs.tag }}
+      RELEASE_MODE: ${{ needs.source.outputs.mode }}
+      RELEASE_SINCE: ${{ needs.source.outputs.since }}
       SOURCE_SHA: ${{ needs.source.outputs.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -476,6 +573,13 @@ jobs:
           ref: ${{ needs.source.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
+      # main の push（mode=auto）では、版を作業ツリーにだけ書き、タグはローカルに置く（commit しない。scripts/release-version.mjs）。
+      # 下の検査（タグ = HEAD・package.json の版 = タグ・git status が clean）は変えずに通る
+      - name: Stamp beta version
+        if: env.RELEASE_MODE == 'auto'
+        run: |
+          node scripts/release-version.mjs stamp --tag $env:RELEASE_TAG --sha $env:SOURCE_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Could not stamp the beta version' }
       - name: Validate release source
         run: |
           if ($env:RELEASE_TAG -cmatch '^v\d+\.\d+\.\d+(-beta\.\d+)?$') {
@@ -494,9 +598,10 @@ jobs:
         with:
           node-version: "22.16"
           cache: npm
+      # --require-new-notes は人が書き写す正式版・α 用。main の push（auto）の原稿は断片から作るので、見える変更が無い版（前の版と同じ「内部の改善」）も止めない
       - name: Validate release notes
         run: |
-          node scripts/release-info.mjs --require-new-notes
+          if ($env:RELEASE_MODE -eq 'auto') { node scripts/release-info.mjs } else { node scripts/release-info.mjs --require-new-notes }
           if ($LASTEXITCODE -ne 0) { throw 'Release notes are missing, invalid or unchanged' }
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           if ("v$version" -cne $env:RELEASE_TAG -and "alpha-v$version" -cne $env:RELEASE_TAG) { throw 'Tag must match package version' }
@@ -596,7 +701,7 @@ jobs:
   publish:
     needs: [source, ci-gate, release-tests, release-ui-perf, windows, mac, mac-smoke]
     environment: release
-    if: ${{ !cancelled() && needs.source.result == 'success' && needs.ci-gate.result == 'success' && (needs.ci-gate.outputs.decision == 'reuse' || (needs.release-tests.result == 'success' && needs.release-ui-perf.result == 'success')) && needs.windows.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') && (needs.mac-smoke.result == 'success' || needs.mac-smoke.result == 'skipped') && (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main') }}
+    if: ${{ !cancelled() && needs.source.result == 'success' && needs.ci-gate.result == 'success' && (needs.ci-gate.outputs.decision == 'reuse' || (needs.release-tests.result == 'success' && needs.release-ui-perf.result == 'success')) && needs.windows.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') && (needs.mac-smoke.result == 'success' || needs.mac-smoke.result == 'skipped') }}
     runs-on: windows-latest
     timeout-minutes: 20
     permissions:
@@ -604,8 +709,17 @@ jobs:
     defaults:
       run:
         shell: powershell
+    # 先行版の公開は 1 本ずつ。待ちは最新の 1 本だけ（古い待ちは置き換えられて取り消される）。置き換えられても、公開する前の guard が古い版を出さない。
+    # 正式版・α・手動のやり直しは run ごとの群にして、互いに置き換えない
+    concurrency:
+      group: ${{ needs.source.outputs.mode == 'auto' && 'desktop-publish-beta' || format('desktop-publish-{0}', github.run_id) }}
+      cancel-in-progress: false
+    outputs:
+      published: ${{ steps.guard.outputs.skip == 'true' && 'false' || 'true' }}
     env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      RELEASE_TAG: ${{ needs.source.outputs.tag }}
+      RELEASE_MODE: ${{ needs.source.outputs.mode }}
+      RELEASE_SINCE: ${{ needs.source.outputs.since }}
       SOURCE_SHA: ${{ needs.source.outputs.sha }}
       CI_SHA: ${{ needs.ci-gate.outputs.sha }}
     steps:
@@ -614,6 +728,13 @@ jobs:
           ref: ${{ needs.source.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
+      # main の push（mode=auto）では、版を作業ツリーにだけ書き、タグはローカルに置く（commit しない。scripts/release-version.mjs）。
+      # 下の検査（タグ = HEAD・package.json の版 = タグ・git status が clean）は変えずに通る
+      - name: Stamp beta version
+        if: env.RELEASE_MODE == 'auto'
+        run: |
+          node scripts/release-version.mjs stamp --tag $env:RELEASE_TAG --sha $env:SOURCE_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Could not stamp the beta version' }
       - name: Validate release source
         run: |
           if ($env:RELEASE_TAG -cmatch '^v\d+\.\d+\.\d+(-beta\.\d+)?$') {
@@ -638,7 +759,7 @@ jobs:
       # 下書きの本文（temporary/release-notes.md）を作る。中身の確かめは windows のジョブでも済んでいる
       - name: Release notes
         run: |
-          node scripts/release-info.mjs --require-new-notes
+          if ($env:RELEASE_MODE -eq 'auto') { node scripts/release-info.mjs } else { node scripts/release-info.mjs --require-new-notes }
           if ($LASTEXITCODE -ne 0) { throw 'Release notes are missing, invalid or unchanged' }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -671,7 +792,28 @@ jobs:
           $version = $env:RELEASE_TAG -creplace '^(alpha-)?v', ''
           node scripts/release-mac-merge.mjs (Join-Path $env:RUNNER_TEMP 'mac-release') $version (Join-Path $builds 'mac-x64') (Join-Path $builds 'mac-arm64')
           if ($LASTEXITCODE -ne 0) { throw 'macOS builds could not be merged' }
+      # main の push（mode=auto）の先行版だけ、公開の直前に確かめる: 同じかより新しい先行版（正式版も）が公開済みなら出さない（遅れて着いた古い版で戻さない）。
+      # 前の公開が途中で止まって残った下書きは消し、GitHub にタグを作る。タグが作れなければここで止まり、何も公開されない。
+      # リポジトリの守りがタグ（v*）の作成を App と管理者にしか許さないので、タグの作成だけ App のトークンで行う（下書きの掃除・Release は GITHUB_TOKEN）。
+      # 先行版のタグは on.push.tags から除いてあるので、App のトークンで作ってもこの workflow は二重に起きない
+      - id: app-token
+        name: Create a token for the release app (tag creation only)
+        if: env.RELEASE_MODE == 'auto'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.PLY_AUTO_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PLY_AUTO_RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - id: guard
+        name: Publish guard (newer beta already published?)
+        if: env.RELEASE_MODE == 'auto'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_TAG_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: node scripts/release-version.mjs publish-guard --tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --repo "$GITHUB_REPOSITORY"
       - name: Verify and publish
+        if: steps.guard.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PLY_WINDOWS_ASSETS: ${{ format('{0}/windows-release', runner.temp) }}
@@ -686,9 +828,9 @@ jobs:
   # 秘密を使うので site-rebuild と同じく publish から分け、権限も checkout も持たず、release の環境に置く。
   # 起こせなくても公開は済んでいて Plus の毎時の定時が拾うので、警告だけにする
   plus-app-release:
-    needs: publish
+    needs: [publish, source]
     environment: release
-    if: ${{ !cancelled() && needs.publish.result == 'success' && !startsWith(inputs.tag || github.ref_name, 'alpha-') && (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main') }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.published != 'false' && !startsWith(needs.source.outputs.tag, 'alpha-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -696,7 +838,7 @@ jobs:
       - name: Start Plus app-release
         env:
           GH_TOKEN: ${{ secrets.PLUS_ACTIONS_TOKEN }}
-          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          RELEASE_TAG: ${{ needs.source.outputs.tag }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
             echo "::warning::PLUS_ACTIONS_TOKEN is not set; Plus app-release was not started (its hourly schedule will pick the release up)"
@@ -713,7 +855,7 @@ jobs:
   site-rebuild:
     needs: publish
     environment: release
-    if: ${{ !cancelled() && needs.publish.result == 'success' && (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main') }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.published != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

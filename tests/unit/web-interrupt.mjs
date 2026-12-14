@@ -173,7 +173,7 @@ export default async function (t) {
     const steps = [];
     window.plyDesktop = { onUpdateDrafts: (save, done) => { flush = save; release = done; } };
     mountUpdateDraftFlush({ state: { current: 's' }, settingsWrites: new Map(), modeWrites: new Map(),
-      saveDraft: async () => { steps.push('save'); }, drafts: { flush: async () => { steps.push('flush'); } } });
+      saveDraft: async () => { steps.push('save'); }, drafts: { flush: async () => { steps.push('flush'); }, keep: () => true } });
     await flush('update');
     t.ok('更新前に入力を止めて下書きを保存する', document.body.inert && steps.join() === 'save,flush');
     release('update');

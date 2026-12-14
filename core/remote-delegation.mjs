@@ -577,6 +577,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     catch (e) { throw wrapped(e, host, lng); }
     if (res?.plan) {
       const answer = await askPermission({ plan: res.plan, host: host.name, title: permissionTitle?.(res.plan, host) });
+      if (answer?.withdrawn) throw new DelegationError(answer.message, 'WITHDRAWN');
       if (!answer?.allow) throw new DelegationError(agentT(lng, 'delegation.denied'), 'DENIED');
       try { res = await bridge.request(host.hostId, 'delegate', { ...clean, confirm: res.plan.key }, requester, { signal }); }
       catch (e) { throw wrapped(e, host, lng); }

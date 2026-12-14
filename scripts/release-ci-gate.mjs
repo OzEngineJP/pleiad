@@ -187,7 +187,7 @@ export async function waitForCi({ read, confirm, deadlineMs, intervalMs, missing
   }
 }
 
-/** ある commit の CI を ci-gate と同じ規則で待つ。release のタグ照合と自動先行版の両方から使う（判定を 2 か所に分けない） */
+/** ある commit の CI を ci-gate と同じ規則で待つ。release のタグ照合から使う */
 export async function waitForCommitCi({ request, repo, sha, branch = BRANCH, filterBranch = true, deadlineMs, intervalMs, missingGraceMs = 0, log = () => {} }) {
   return waitForCi({
     read: () => readState({ request, repo, sha, branch, filterBranch }),

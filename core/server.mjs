@@ -60,6 +60,7 @@ import { acquireDataLockWait, retryTransient, LOCK_WAIT_MS } from './data-lock.m
 import { localeInfo, setLocale, t, i18n, LOCALE_SETTINGS, agentT, agentLocaleOf, currentLocale } from './i18n.mjs';
 import { buildCompletionNotice } from './task-notice-events.mjs';
 import http from "node:http";
+import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -357,6 +358,7 @@ const HOST = BOOT_ENV.PLEIAD_BIND ?? "127.0.0.1";
 const testGateKnob = name => Number(process.env[name]) > 0 ? Number(process.env[name]) : undefined;
 const mcpGate = createBootGate({ holdMs: testGateKnob('PLEIAD_TEST_BOOT_HOLD_LIMIT_MS'), maxHeld: testGateKnob('PLEIAD_TEST_BOOT_HOLD_MAX') });
 let serving = false;
+const mcpReplies = new AsyncLocalStorage();
 let handleRequest = null;   // 要求の本体（下の「要求の本体」で定める）。門を通った要求だけが渡る
 const MCP_HELD_PATHS = [AGENTS_MCP_PATH, CONTEXT_MCP_PATH, COMPUTER_MCP_PATH, BROWSER_MCP_PATH, CONTROL_MCP_PATH, SHELL_MCP_PATH, OPENCODE_RELAY_PATH, OPS_PATH];
 const isHeldPath = (target = '') => { const pathname = target.split('?')[0]; return MCP_HELD_PATHS.some(p => pathname === p || pathname.startsWith(`${p}/`)); };
@@ -375,7 +377,8 @@ const server = http.createServer(async (req, res) => {
     }
   }
   if (!handleRequest) return startingReply(res);
-  return handleRequest(req, res);
+  // 道具の呼び出し（MCP）の応答の口を、承認の待ちから引けるようにする（更新が承認を取り下げた後、結果が CLI へ出てから止まるため。askPermission の withdrawable）
+  return isHeldPath(req.url) ? mcpReplies.run(res, () => handleRequest(req, res)) : handleRequest(req, res);
 });
 // Windows は Hyper-V / WSL が TCP ポート範囲を予約するため、固定ポートが EACCES で落ちることがある。
 // `netsh interface ipv4 show excludedportrange protocol=tcp` で確認できる。範囲は再起動で動く。
@@ -1946,8 +1949,8 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
   if (mutation && (decided?.escalation || unseen)) {
     // 何をどの強さで動かすことになるのかをカードに出す。委譲のたびではなく、この1回だけ聞く
     const title = decided ? t('permission.delegateEscalation', { agent: child.label, mode: child.modes()[decided.mode]?.label ?? decided.mode, modeId: decided.mode }) : undefined;
-    const answer = await askPermission({ toolName: name, input: args, title, sessionId: owner, signal: turn.ac.signal, kind: 'tool', canAlways: false, locale: lng });
-    if (!answer.allow) throw new Error(agentT(lng, 'delegation.denied'));
+    const answer = await askPermission({ toolName: name, input: args, title, sessionId: owner, signal: turn.ac.signal, kind: 'tool', canAlways: false, locale: lng, withdrawable: true });
+    if (!answer.allow) throw new Error(answer.withdrawn ? answer.message : agentT(lng, 'delegation.denied'));
     // 承認を待つ間に、タスクが止められた・子の設定が人や別の呼び出しで変わったなら、古い計画で書かずに断る
     if (settings) {
       const again = await taskSettingsPlan(owner, args, lng, turn);
@@ -2010,12 +2013,12 @@ async function callRemoteDelegate(owner, turn, args, lng) {
     throw error;
   }
   if (mcpApprovalByHost(turn.backend, turn.info.mode)) {
-    const answer = await askPermission({ toolName: 'pleiad_delegate', input: args, sessionId: owner, signal: turn.ac.signal, kind: 'tool', canAlways: false, locale: lng });
-    if (!answer.allow) throw new Error(agentT(lng, 'delegation.denied'));
+    const answer = await askPermission({ toolName: 'pleiad_delegate', input: args, sessionId: owner, signal: turn.ac.signal, kind: 'tool', canAlways: false, locale: lng, withdrawable: true });
+    if (!answer.allow) throw new Error(answer.withdrawn ? answer.message : agentT(lng, 'delegation.denied'));
   }
   return remoteDelegation.delegate({
     owner, turn, args, lng, signal: turn.ac.signal,
-    askPermission: ({ plan, host }) => askPermission({ toolName: 'pleiad_delegate', input: args, sessionId: owner, signal: turn.ac.signal, kind: 'tool', canAlways: false, locale: lng,
+    askPermission: ({ plan, host }) => askPermission({ toolName: 'pleiad_delegate', input: args, sessionId: owner, signal: turn.ac.signal, kind: 'tool', canAlways: false, locale: lng, withdrawable: true,
       title: t('permission.delegateEscalationHost', { host, agent: plan.agent, mode: plan.mode, modeId: plan.modeId }) }),
   });
 }
@@ -10226,6 +10229,38 @@ const blocksTurn = w => w.outlivesTurn ? liveTurn(w.origin) : !w.detached;
 /** ターンを止めている承認待ち */
 const blockingWaits = () => [...runtime.waiting.values()].filter(blocksTurn);
 
+/** 道具の応答が CLI へ出るのを待つ（finish か close。待ちすぎないよう ms で打ち切る） */
+const WITHDRAW_FLUSH_MS = 3000;
+const repliedOut = (res, ms = WITHDRAW_FLUSH_MS) => new Promise(resolve => {
+  if (!res || res.writableFinished || res.destroyed) return resolve();
+  const timer = setTimeout(done, ms);
+  function done() { clearTimeout(timer); res.off?.('finish', done); res.off?.('close', done); resolve(); }
+  res.once('finish', done); res.once('close', done);
+});
+/**
+ * 更新のために、人の答えを待つ承認（withdrawable）を取り下げる。道具の結果は「断られたのではない」と読める文で AI へ返り（approval.updateWithdrawn）、
+ * カード・あなた待ち・通知・会話の印は settle が消す。呼び出しの結果が CLI へ出てから返る（新しいサーバーが同じ道具の呼び出しを受けられるように、止める前に）。
+ * pick: 取り下げる待ちを返す関数（ログインの束ねた承認は、1 つ決着すると次の子のカードが前に出るので、残りが無くなるまで繰り返す）。
+ * 戻り値: { count, kinds }（updater.log に残す）
+ */
+async function withdrawApprovals(pick) {
+  const replies = new Set(), kinds = new Set();
+  let count = 0;
+  for (let round = 0; round < 5; round++) {
+    const settles = new Map();
+    for (const w of pick()) if (!settles.has(w.settle)) settles.set(w.settle, w);
+    if (!settles.size) break;
+    for (const [settle, w] of settles) {
+      count++;
+      kinds.add(w.payload?.browserHandoff ? 'chrome-handoff' : w.payload?.computerApp ? 'computer' : String(w.payload?.toolName ?? 'tool'));
+      if (w.reply) replies.add(w.reply);
+      settle({ allow: false, messageKey: 'updateWithdrawn', withdrawn: true });
+    }
+  }
+  await Promise.all([...replies].map(res => repliedOut(res)));
+  return { count, kinds: [...kinds] };
+}
+
 // ---- 人の回答以外で閉じた質問（Issue #231）
 // 中断・ホスト不在・ターンの終わり（失敗・保持役が落ちた）・再起動で答えを待たずに閉じた質問を、閉じた理由と中身ごと会話に残す。
 // 画面はそれを「答えられずに閉じた質問」として出し、答えを送る・もう一度聞く入口を付ける。答えた・人が断った質問は残さない
@@ -10377,7 +10412,7 @@ function chromeHandoffProfile(sessionId) {
   const dir = chromeRelay?.scope.windows?.(sessionId)?.find(window => window.windowId === windowId)?.profile;
   return dir ? { browser: 'chrome', dir } : null;
 }
-const askPermission = async ({ toolName, input, sessionId, toolUseID, title, signal, canAlways, kind, questions, editableField, locale, browserSite, computerApp, settingChange, secretRequest, thread, detached = false, outlivesTurn = false, onOpen, onSettle, browserHandoff, replayable = false }) => {
+const askPermission = async ({ toolName, input, sessionId, toolUseID, title, signal, canAlways, kind, questions, editableField, locale, browserSite, computerApp, settingChange, secretRequest, thread, detached = false, outlivesTurn = false, onOpen, onSettle, browserHandoff, replayable = false, withdrawable = false }) => {
   const { chain: ancestors, remote: remoteRoot } = sessionId ? await delegationRoot(sessionId) : { chain: [], remote: null };
   // 中継先の見出しは「どの会話の承認か」。委譲したときの info.title を使う
   const childTitle = ancestors.length || remoteRoot ? (await store.get(sessionId)).title || t('permission.childConversation') : "";
@@ -10404,6 +10439,8 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
   if (HIDDEN_BOT_KINDS.has(askingMeta?.bot?.kind)) return localize({ allow: false, messageKey: 'hiddenConversation' });
   // 祖先を読むあいだに中断されたなら、待たせずに返す（abort はもう来ない）
   if (signal?.aborted) return localize({ allow: false, messageKey: 'aborted' });
+  // 更新の準備に入った後（update-lock が取り下げた直後の出し直し）は、カードを出さずに取り下げのまま返す。新しいサーバーが同じ操作を受ける
+  if (withdrawable && updateGate.locked) return localize({ allow: false, messageKey: 'updateWithdrawn', withdrawn: true });
   const { group: loginGroup, joined: joinedLoginGroup } = chromeLoginGroups.prepare(groupKey);
   return new Promise((resolve) => {
     const payload = {
@@ -10529,7 +10566,9 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
     };
 
     // requesterUid: 承認を呼んだ人（メンバーのターン）。答えられる人を決める（第 2 段 A6。resolvePermission・sendWaitingCards）
-    for (const card of cards) runtime.waiting.set(card.id, { settle, payload: card.payload, askedAt: new Date().toISOString(), relay: card.relay, notified: false, detached, outlivesTurn, replayable, origin: sessionId ?? null, requesterUid });
+    // withdrawable: 更新の準備が、人の答えを待つこの承認を取り下げてよい（サーバー側の道具の承認。reply = この道具の呼び出しの応答の口）
+    const reply = withdrawable ? mcpReplies.getStore() ?? null : null;
+    for (const card of cards) runtime.waiting.set(card.id, { settle, payload: card.payload, askedAt: new Date().toISOString(), relay: card.relay, notified: false, detached, outlivesTurn, replayable, origin: sessionId ?? null, requesterUid, withdrawable, reply });
     // 続きに要る状態（カードの中身）を DB に置く。中継の複製は元のカードから作り直せるので置かない。
     // 起動で拾えなかった行は、取り下げを会話へ届ける（core/waiting-cards.mjs・withdrawRestoredCards）
     if (!thread) waitingCards.put({
@@ -10545,6 +10584,8 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       ids: cards.map(card => card.id),
       update: patch => updateCards(patch),
       settle: answer => settle(answer),
+      // 同じ承認を別の呼び出しが待ち直すとき（操作待ちの wait）、取り下げの結果を出す応答の口を今の呼び出しに替える
+      attach: () => { const res = mcpReplies.getStore(); if (res) for (const card of cards) { const w = runtime.waiting.get(card.id); if (w) w.reply = res; } },
     });
     opened = true;
     if (runtime.waiting.has(cards[0].id)) waitingChanged();
@@ -12659,7 +12700,11 @@ async function beginTurn(ctx) {
     progress: ({ current, total }) => emit({ type: 'activity', state: 'preparing', current, total }),
     activity: (state, name) => emit({ type: 'activity', state, ...(name ? { name } : {}) }),
     authorize: mcpApprovalByHost(backend, permissionMode)
-      ? async (serverName, toolName, input) => Boolean((await askPermission({ toolName: `${serverName} / ${toolName}`, input, sessionId: turn.info.sessionId, signal: turn.ac.signal, kind: 'tool', canAlways: false, locale: agentLocale }))?.allow)
+      ? async (serverName, toolName, input) => {
+        const answer = await askPermission({ toolName: `${serverName} / ${toolName}`, input, sessionId: turn.info.sessionId, signal: turn.ac.signal, kind: 'tool', canAlways: false, locale: agentLocale, withdrawable: true });
+        // 更新のために取り下げた依頼は、断りではなく取り下げの文を返す（core/context-bridge.mjs）
+        return answer?.withdrawn ? { withdrawn: answer.message } : Boolean(answer?.allow);
+      }
       : undefined });
   if (resolvedContext?.servers.length) emit({ type: 'activity', state: 'thinking' });
   // 再開なら id が分かっているので先に載せる。新規は session イベントで id が決まった瞬間に（makeEmit）
@@ -16066,7 +16111,10 @@ mainPort.on("message", async ({ data }) => {
       return ctx?.taskId ?? ctx?.hooks?.taskId;
     }).filter(Boolean));
     // Native approvals are replayed from the holder. A server-side tool callback is not.
-    const waits = blockingWaits().filter(wait => !wait.replayable || !preserved.has(wait.origin));
+    const stopping = wait => !wait.replayable || !preserved.has(wait.origin);
+    // 人の答えを待つサーバー側の承認（withdrawable）は、ほかに止める理由が無いときだけ取り下げて更新を通す。ここでは数えない（取り下げは下、lock を取れた後）
+    const withdrawing = wait => data.preserveTurns && wait.withdrawable === true;
+    const waits = blockingWaits().filter(wait => stopping(wait) && !withdrawing(wait));
     // 委譲の子。返答を終えて保持役のジョブだけを待っている子は、新しいサーバーが引き継ぐので止めない（childWaitsOnHeldJobs）。
     // 残った子が全部、ターンの無いまま引き継げない裏の作業を待っているだけなら、理由は裏の作業と言う
     const blockers = agentTasks.restartBlockers({ preservedTasks, handover: childWaitsOnHeldJobs, preserve: Boolean(data.preserveTurns) });
@@ -16090,6 +16138,9 @@ mainPort.on("message", async ({ data }) => {
       preservedTurns: data.preserveTurns ? turns.length : 0, owner: data.leaseId,
     });
     if (ok) lifecycleLeaseId = data.leaseId ?? null;
+    // lock が取れた（ほかの理由が無く、答えを送っている最中の承認も無い）ので、残る承認を取り下げる。lock 中の出し直しは askPermission が取り下げのまま返す。
+    // 後で更新が別の理由で失敗しても元に戻さない（AI は同じ操作をもう一度求める）
+    const withdrawn = ok ? await withdrawApprovals(() => blockingWaits().filter(wait => stopping(wait) && withdrawing(wait))) : null;
     // 題名は会話の題名、無ければ委譲の題名。読むのに手間取っても断りの返事は待たせない（UPDATE_LOCK_TITLE_MS で空のまま返す。画面は既定の名前で出す）
     const taskTitles = new Map(blockers.filter(b => !b.settling && b.sessionId && b.title).map(b => [b.sessionId, b.title]));
     const titleOf = sessionId => new Promise(resolve => {
@@ -16098,7 +16149,7 @@ mainPort.on("message", async ({ data }) => {
     });
     const blocking = ok ? [] : await Promise.all([...new Set(sessions.filter(id => typeof id === 'string' && id))].slice(0, 20)
       .map(async sessionId => ({ sessionId, title: (await titleOf(sessionId)) || taskTitles.get(sessionId) || '' })));
-    mainPort.postMessage({ type: 'update-lock', id: data.id, ok, reason: ok ? null : reason || t('updateLock.other'), sessions: blocking });
+    mainPort.postMessage({ type: 'update-lock', id: data.id, ok, reason: ok ? null : reason || t('updateLock.other'), sessions: blocking, ...(withdrawn?.count ? { withdrawn } : {}) });
   }
   if (data?.type === 'update-unlock') {
     updateGate.release(data.leaseId);

@@ -22,7 +22,7 @@ export const EXEMPT_MISSING = {
   'tests/unit/release-notes.mjs': 'リリースノートの変更ファイルの見本のパス',
   'tests/unit/react-ui-lint.mjs': '旧い置き場から読み替える見本のパス',
   'tests/unit/plus-entrance.mjs': '同期するファイルの見本のパス',
-  'tests/unit/release-auto-beta.mjs': 'リリースノートの変更ファイルの見本のパス',
+  'tests/unit/release-version.mjs': 'リリースノートの変更ファイルの見本のパス',
   'tests/browser/work-dialog-links.mjs': 'リンクの見本のパス',
   'tests/browser/work-dialog-list.mjs': '作業場所のファイルの見本のパス',
   'tests/browser/browser-files-load-seed.mjs': '作業場所のファイルの見本のパス',

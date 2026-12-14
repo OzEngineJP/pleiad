@@ -105,6 +105,7 @@ export function handToUserResult(locale, answer) {
     case 'waiting': return { isError: false, text: agentT(locale, 'browserBridge.handToUser.waiting', { minutes: Number.isFinite(answer.minutes) ? answer.minutes : 10 }) };
     case 'declined': return answer.skipped ? { isError: false, text: text('skipped') } : { isError: true, text: text('declined') };
     case 'aborted': return { isError: true, text: text('aborted') };
+    case 'withdrawn': return { isError: true, text: text('withdrawn') };
     default: return { isError: true, text: text('none') };
   }
 }
