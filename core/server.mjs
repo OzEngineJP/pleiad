@@ -243,7 +243,7 @@ import { cardOf, restoreFields, promptHash, CARD_MAX_BYTES } from './turn-card.m
 import { readHolderSources, ADOPT_TURN_MARK } from './adopt.mjs';
 import { holderLink } from './holder/link.mjs';
 import { acquire as acquireDb, closeAll as closeDataDb } from './db.mjs';
-import { createApprovalIds } from './approval-id.mjs';
+import { createApprovalIds, approvalCardId } from './approval-id.mjs';
 import { createScreencastHub, screencastCommand } from './browser-screencast.mjs';
 import { createChromeConnection, autoAllowOf } from './chrome/connection.mjs';
 import { chromeLinkEnabled, openChromeLink, shutdownHolderIfIdle } from './chrome/link.mjs';
@@ -10004,7 +10004,9 @@ function permissionNotice(id, payload, scoped = false) {
 
 function notifyWaiting(ws, scope = null) {
   for (const [id, w] of runtime.waiting) {
-    if (w.relay || w.notified || w.payload.thread) continue;
+    // 手元の子の承認を祖先へ複製したカード（relay && !remote）は元のカードで通知済みなので飛ばす。
+    // ほかのホストの子の承認の中継（relay && remote）はこの PC に元のカードが無いので通知する
+    if ((w.relay && !w.remote) || w.notified || w.payload.thread) continue;
     if (scope) {
       const card = { ...w.payload, remote: w.remote };
       void browserCanSeeCard(scope, card).then(visible => {
@@ -10027,6 +10029,40 @@ function notifyNewWaiting(id) {
   const w = runtime.waiting.get(id);
   if (!w || w.notified || w.payload.thread) return;
   w.notified = sendTo({ kind: P.EVENT, event: permissionNotice(id, w.payload) }, w);
+}
+
+/**
+ * 承認・質問のカードが開いたときの知らせ（bot のスレッド印・あなた待ち・スマホ通知・PC 通知）。
+ * 手元の askPermission と、ホストの子の承認の中継（remoteCards.open）が同じ道を通る。
+ * silent: 再起動で作り直した中継など、既に通知済みの承認は通知・受信箱の追加を重ねない。
+ * deferNotice: 会話の題を非同期で読んでから PC 通知を送る（同期の open のため）
+ */
+function announcePermissionOpened({ id, payload, askedAt, detached = false, via = null, recipientUid = null, silent = false, deferNotice = false }) {
+  botHost?.onPermission({ id, ...payload, sessionId: via || payload.sessionId, askedAt, detached: Boolean(detached) }, 'open', { silent });
+  if (silent) return;
+  // 通知の一覧のあなた待ち。委譲の子の承認は、カードが出ている依頼元の会話へ飛ぶ
+  if (payload.sessionId) void inboxSources.permissionOpened({ id, sessionId: payload.sessionId, kind: payload.kind, via, chrome: Boolean(payload.browserHandoff || payload.chromeWait), recipientUid });
+  // 離れたスマホへ（画面が居るかによらない。委譲の子の承認・質問は子の会話の分だけ。中継の複製は送らない）
+  // （会話名を読むあいだに決着していたら送らない。送ると取り消しが先に行ってしまい、通知が残る）
+  if (payload.sessionId) {
+    conversationTitleOf(payload.sessionId).then(title => {
+      const cur = runtime.waiting.get(id);
+      if (!cur) return;
+      if (title && !cur.payload.conversationTitle) cur.payload.conversationTitle = title;
+      pushNotifier.approval({ id, sessionId: payload.sessionId, kind: payload.kind, title });
+      if (deferNotice) notifyNewWaiting(id);
+    }).catch(() => { if (deferNotice) notifyNewWaiting(id); });
+  }
+  if (!deferNotice) notifyNewWaiting(id);
+}
+
+/** 承認・質問のカードが決着したときの後片付け（スマホ通知の取り消し・あなた待ちの決着・bot のスレッド印） */
+function announcePermissionSettled({ id, payload, answer, via = null, answeredBy = null }) {
+  // スマホに出ている承認・質問の通知を消す（どの端末で答えても、ターンが終わっても）
+  pushNotifier.approvalResolved({ id, sessionId: payload.sessionId });
+  // 通知の一覧のあなた待ちを決着させる（承認済み・回答済み・却下・取り消し）
+  void inboxSources.permissionSettled({ id, answer, kind: payload.kind, answeredBy });
+  botHost?.onPermission({ id, ...payload, sessionId: via || payload.sessionId }, 'settled');
 }
 
 function screenWork({ permissions, ...work }) { return work; }
@@ -10514,13 +10550,9 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       remoteRelay?.end(answer?.messageKey === 'aborted' ? 'abort' : 'host', answer?.allow === true);
       // 呼び出し側へ生の答え（messageKey 付き）を渡す。操作待ち（core/chrome/handoff.mjs）が断る・中断を見分ける
       try { onSettle?.(answer); } catch (e) { console.error('  onSettle:', String(e?.message ?? e)); }
-      // スマホに出ている承認・質問の通知を消す（どの端末で答えても、ターンが終わっても）
-      pushNotifier.approvalResolved({ id: cards[0].id, sessionId: payload.sessionId });
-      // 通知の一覧のあなた待ちを決着させる（承認済み・回答済み・却下・取り消し）
-      void inboxSources.permissionSettled({ id: cards[0].id, answer, kind: payload.kind, answeredBy: answer?.answeredBy ?? null });
       // 人の回答以外（中断・ターンの終わり・ホスト不在）で閉じた質問は、理由と中身を会話に残す（Issue #231）
       if (answer?.allow !== true) noteClosedQuestion(cards[0].id, payload, answer?.messageKey);
-      botHost?.onPermission({ id: cards[0].id, ...payload }, 'settled');
+      announcePermissionSettled({ id: cards[0].id, payload, answer, via: ancestors[0] ?? null, answeredBy: answer?.answeredBy ?? null });
       signal?.removeEventListener?.("abort", onAbort);
       // answeredBy（答えた人の uid）は通知の行に残すだけで、エージェントへは渡さない
       const { messageKey, messageParams, answeredBy: _answeredBy, ...rest } = localize(answer);
@@ -10576,19 +10608,8 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
         },
       });
     }
-    botHost?.onPermission({ id: cards[0].id, ...payload, askedAt: restoredCards.get(cards[0].id)?.askedAt }, 'open');
-    // 通知の一覧のあなた待ち。委譲の子の承認は、カードが出ている依頼元の会話へ飛ぶ
-    if (payload.sessionId) void inboxSources.permissionOpened({ id: cards[0].id, sessionId: payload.sessionId, kind: payload.kind, via: ancestors[0] ?? null, chrome: Boolean(payload.browserHandoff || payload.chromeWait), recipientUid: requesterUid });
+    announcePermissionOpened({ id: cards[0].id, payload, askedAt: restoredCards.get(cards[0].id)?.askedAt, detached, via: ancestors[0] ?? null, recipientUid: requesterUid });
     signal?.addEventListener?.("abort", onAbort, { once: true });
-    // 離れたスマホへ（画面が居るかによらない。委譲の子の承認・質問は子の会話の分だけ。中継の複製は送らない）
-    // （会話名を読むあいだに決着していたら送らない。送ると取り消しが先に行ってしまい、通知が残る）
-    if (payload.sessionId) {
-      conversationTitleOf(payload.sessionId).then(title => {
-        if (runtime.waiting.has(cards[0].id)) pushNotifier.approval({ id: cards[0].id, sessionId: payload.sessionId, kind: payload.kind, title });
-      }).catch(() => {});
-    }
-
-    notifyNewWaiting(cards[0].id);
     if (!runtime.sockets.size && graceExpired()) return giveUp();
     permissionsChanged();
   });
@@ -11232,16 +11253,22 @@ const chromeWaitOf = bh => ({ reason: bh?.reason ?? null, state: bh?.state ?? nu
   message: typeof bh?.message === 'string' ? bh.message : null });
 const remoteCards = {
   open(c) {
-    const id = crypto.randomUUID();
+    // ホストと中継の id から決まる id。この PC の Pleiad が再起動してカードを作り直しても同じ id になり、
+    // 受信箱の行・PC 通知・スマホ通知を重ねない
+    const id = approvalCardId(`remote:${c.hostId}`, c.relayId);
     const child = c.childTitle || t('permission.childConversation');
     const remote = { hostId: c.hostId, hostName: c.hostName, relayId: c.relayId, taskId: c.taskId, online: c.online !== false, ...(c.hostOnly ? { hostOnly: true } : {}),
       ...(c.childSessionId ? { childSessionId: c.childSessionId } : {}) };
     const payload = { type: 'permission', kind: c.kind === 'question' ? 'question' : 'tool', toolName: c.toolName, input: c.input, sessionId: c.sessionId, toolUseID: undefined,
       title: c.title ? t('permission.relayTitleWith', { child, title: c.title }) : t('permission.relayTitle', { child }), conversationTitle: '',
       canAlways: false, remote, ...(c.kind === 'question' ? { questions: c.questions } : {}), ...(c.chromeWait ? { chromeWait: c.chromeWait } : {}) };
+    const askedAt = c.askedAt ?? new Date().toISOString();
+    // 同じ承認のあなた待ちが既に受信箱にあれば開き直すだけで、通知を重ねない（この PC の再起動で作り直したとき）
+    const reopened = Boolean(payload.sessionId) && inbox.reopen(`wait:${id}`);
     // settle は使わない（決着はホストの便りか、画面の人の答え。remoteDelegation が closeRelay で消す）
-    runtime.waiting.set(id, { settle: () => {}, payload, askedAt: c.askedAt ?? new Date().toISOString(), relay: true, notified: false, detached: false, remote });
+    runtime.waiting.set(id, { settle: () => {}, payload, askedAt, relay: true, notified: reopened, detached: false, remote });
     waitingChanged();
+    announcePermissionOpened({ id, payload, askedAt, silent: reopened, deferNotice: Boolean(payload.sessionId) });
     permissionsChanged();
     return id;
   },
@@ -11260,6 +11287,10 @@ const remoteCards = {
     runtime.waiting.delete(id);
     waitingChanged([{ id, sessionId: w.payload.sessionId, by: resolution?.by ?? null,
       allow: resolution?.allow ?? null, peer: resolution?.hostName ?? w.remote.hostName }]);
+    // この PC かホストで答えたときは allow をそのまま決着にし、中断・ホスト停止・離脱は取り消し（cancelled）
+    const answered = resolution?.by === 'device' || resolution?.by === 'host';
+    const answer = answered ? { allow: resolution.allow === true } : { allow: false, messageKey: 'aborted' };
+    announcePermissionSettled({ id, payload: w.payload, answer });
     permissionsChanged();
   },
   online(hostId, flag) {

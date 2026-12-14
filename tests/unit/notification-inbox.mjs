@@ -88,6 +88,15 @@ export default async function (t) {
     t.ok('再起動（DB を開き直し）しても行・既読・決着が残る', inbox.list().items.map((x) => x.id).join() === before && inbox.list({ filter: 'wait' }).items.some((x) => x.outcome === 'allowed'));
     inbox.add({ kind: 'wait', dedupeKey: 'wait:old', sessionId: 's7', data: { ask: 'approval' } });
     t.ok('起動時に、決着していないあなた待ちを（既読のものも）取り消しで決着させる（承認はメモリにしか無い）', inbox.settleAllWaiting('cancelled') === 2 && inbox.counts().waiting === 0 && inbox.list({ filter: 'wait' }).items.find((x) => x.target.sessionId === 's7').outcome === 'cancelled');
+    // reopen: 再起動で作り直した中継の承認は、同じ行を未決着に戻す（無い鍵・待ち以外は false）
+    const waitRowsBeforeReopen = inbox.list({ filter: 'wait' }).items.length;
+    t.ok('reopen: 無い鍵や待ち以外の鍵は false、決着済みのあなた待ちは同じ行のまま未決着へ戻す（行は増えず waiting が 1 に戻る）',
+      inbox.reopen('wait:missing') === false && inbox.reopen('done:s1:100') === false
+      && inbox.reopen('wait:old') === true && inbox.counts().waiting === 1
+      && inbox.list({ filter: 'wait' }).items.length === waitRowsBeforeReopen
+      && (() => { const x = inbox.list({ filter: 'wait' }).items.find((r) => r.target.sessionId === 's7'); return x && x.resolvedAt == null && x.outcome === undefined; })());
+    t.ok('reopen: 既に開いているあなた待ちへ重ねて呼んでも true（二重にしない）', inbox.reopen('wait:old') === true && inbox.counts().waiting === 1);
+    inbox.settle('wait:old', 'allowed');
 
     // ---- 削除
     const n = inbox.counts();
@@ -186,6 +195,12 @@ export default async function (t) {
     const waitBefore = inbox.counts();
     await sources.permissionOpened({ id: 'card-hidden', sessionId: 'pulse', kind: 'tool' });
     t.ok('隠れた会話の承認は載せない', inbox.counts().waiting === waitBefore.waiting);
+    // permissionOpened の非同期完了より先に permissionSettled が来ても、未決着のまま残らない
+    const openFast = sources.permissionOpened({ id: 'card-race', sessionId: 'chat', kind: 'tool' });
+    await sources.permissionSettled({ id: 'card-race', answer: { allow: false, messageKey: 'aborted' }, kind: 'tool' });
+    await openFast;
+    t.ok('permissionOpened の途中で permissionSettled が届いても未決着のまま残らない', inbox.counts().waiting === waitBefore.waiting
+      && inbox.list({ filter: 'wait' }).items.find((x) => x.wait?.source?.card === 'card-race')?.outcome === 'cancelled');
 
     const post = (over = {}) => ({ type: 'channelPost', op: 'add', post: { id: 'p_m1', channelId: 'c_dev', threadId: 'p_root', at: clock + 100, author: { kind: 'bot', botId: 'b_kit' }, text: 'どうぞ @あなた', mentions: ['you'], ...over } });
     await sources.observe(post());

@@ -887,6 +887,16 @@ export function notificationTable(db) {
       prepared(db, 'UPDATE notifications SET resolved_at = ?, read_at = COALESCE(read_at, ?), data = ? WHERE id = ?').run(at, at, jsonOf({ ...JSON.parse(row.data), ...extra, outcome }), row.id);
       return true;
     },
+    /** 決着済みのあなた待ちを、同じ行のまま未決着へ戻す（再起動後にリモート中継の承認を作り直すとき）。戻したら true */
+    reopen(dedupeKey) {
+      const row = prepared(db, "SELECT id, resolved_at, data FROM notifications WHERE dedupe_key = ? AND kind = 'wait'").get(dedupeKey);
+      if (!row || row.resolved_at == null) return false;
+      const data = JSON.parse(row.data);
+      delete data.outcome;
+      delete data.answeredBy;
+      prepared(db, 'UPDATE notifications SET resolved_at = NULL, data = ? WHERE id = ?').run(jsonOf(data), row.id);
+      return true;
+    },
     /**
      * 決着していないあなた待ちを全部決着させる（起動時。承認はメモリにしか無く、再起動で消える）。except の dedupeKey の行は残す（付け直すターンの承認）。
      * 続いている状態の行（dedupe_key が standing: で始まる。手元のファイルが正本で、再起動で消えない）と、ToDo の返事待ちの行（todo: で始まる）も残す
