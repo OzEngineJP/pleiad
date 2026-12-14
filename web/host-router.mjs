@@ -1,7 +1,7 @@
 // 会話の鍵 (hostId, sessionId) に応じてコマンド・承認・HTTP を各ホストの口へ振り分けるルーター（U-1-0）。
 // 画面を配ったホストのサーバーへ、ほかのホストの会話や操作を中継しない（docs/decisions/single-screen-multi-host.md）。
 import { canReadStoppedOp } from './stopped-cloud-read.mjs';
-import { stoppedUnavailableKey, wakesStopped } from './stopped-op-policy.mjs';
+import { stoppedMessageKey, stoppedTreatment } from './stopped-treatment.mjs';
 import { failureOf, HOST_READY } from './host-connection.mjs';
 import { t } from './i18n.mjs';
 import { hostStatusText, keepsSourceSession } from './workspace-hosts.mjs';
@@ -34,7 +34,7 @@ const settleFlights = new WeakMap();
 // 起動の途中とみなす状態（cloud-starting は cloud-stopped に畳まれて見える）。これ以外は待たずに結果が出たとみなす
 const STARTING_STATES = new Set(['connecting', 'cloud-stopped']);
 // 送る命令（会話を始める・続きを送る・添付を始める）。止まったクラウドを起こして待ってから届ける。
-// op（invoke）のうち何を起こすかは、web/stopped-op-policy.mjs の分類（wake）が決める。ここに op の名前の表は持たない
+// op（invoke）のうち何を起こすかは、各 op の whenStopped（web/stopped-treatment.mjs）が決める。ここに op の名前の表は持たない
 const SENDING = new Set(['newSession', 'sendMessage', 'attachStart', 'uploadStart', 'attachImport']);
 // connecting の間に待つのはクラウドの口だけ（PC の口は今までどおり、待たずに失敗させる）
 const CONNECTING_WAIT = new Set(['connecting']);
@@ -309,9 +309,10 @@ export function createHostRouter({
       : clean;
     // 止まったクラウドへ送るときは、起こして起動の終わりまで待ってから届ける（送った文は失わない）。
     // 起動の途中なら、クラウドの口だけは待つ（起こしはしない）
-    const sending = SENDING.has(command) || (command === 'invoke' && wakesStopped(payload?.op, payload?.args, options));
+    const treatment = command === 'invoke' ? stoppedTreatment(payload?.op, payload?.args, options) : null;
+    const sending = SENDING.has(command) || treatment === 'wake';
     // 止まっている間は使えない操作（起こさない）。読めない・起こさない操作は、文言の鍵つきの失敗にする
-    const unavailableKey = command === 'invoke' ? stoppedUnavailableKey(payload?.op, payload?.args, options) : null;
+    const unavailableKey = stoppedMessageKey(treatment);
     async function sendPrepared(connection, send, waited) {
       if (command !== 'sendMessage' || !prepareSend) return send(command, payload, options);
       const generation = connection.generation;

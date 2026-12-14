@@ -196,6 +196,7 @@ async function redirectPromise(ctx, who, err, { text, sources }) {
 
 export const memoryOps = [
   defineOp({
+    whenStopped: 'wake',
     id: 'memory.list',
     summary: 'agent:ops.memory.list.summary',
     risk: 'read',
@@ -232,6 +233,7 @@ export const memoryOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'memory.search',
     summary: 'agent:ops.memory.search.summary',
     risk: 'read',
@@ -255,6 +257,7 @@ export const memoryOps = [
 
   // 会話の始まりに入りきらない記憶の件数（段なし・いつも・この作業場所で）。設定画面は出さない。bot は自分の層だけ。bot に束縛されない呼び出しは layer が要る
   defineOp({
+    whenStopped: 'wake',
     id: 'memory.coreFit',
     summary: 'agent:ops.memory.coreFit.summary',
     risk: 'read',
@@ -272,6 +275,7 @@ export const memoryOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'memory.write',
     summary: 'agent:ops.memory.write.summary',
     risk: 'write',
@@ -306,6 +310,7 @@ export const memoryOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'memory.edit',
     summary: 'agent:ops.memory.edit.summary',
     risk: 'write',
@@ -349,6 +354,7 @@ export const memoryOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'memory.forget',
     summary: 'agent:ops.memory.forget.summary',
     risk: 'guarded',
@@ -368,6 +374,7 @@ export const memoryOps = [
 
   // 夜の記憶の整理の様子（最後に走った時刻・結果・次の予定・飛ばした回数と理由・失敗）。bot のページの記憶の見出しに出す
   defineOp({
+    whenStopped: 'wake',
     id: 'memory.learnStatus',
     summary: 'agent:ops.memory.learnStatus.summary',
     risk: 'read',
@@ -378,6 +385,7 @@ export const memoryOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'memory.lastChanges',
     summary: 'agent:ops.memory.lastChanges.summary',
     risk: 'read',
@@ -389,6 +397,7 @@ export const memoryOps = [
 
   // 「今すぐ整理」/「もう一度」。停止（halted）を明示操作で解除してから 1 回走る。毎晩の整理が OFF のままでは動かない（skipped: 'off'）
   defineOp({
+    whenStopped: 'wake',
     id: 'memory.learnNow',
     summary: 'agent:ops.memory.learnNow.summary',
     risk: 'write',
@@ -403,6 +412,7 @@ export const memoryOps = [
   // 始める・止める口は無い（止め方は夜の整理のスイッチ 1 つ）。取り消しは画面だけに出す（設定 › bot。surfaces が ui だけなので AI・CLI からは見つからない）。
   // human-only は つだけなので使わず、たくさんの記憶を書き換える取り消しは guarded にする。様子は AI・CLI も読める
   defineOp({
+    whenStopped: 'background',
     id: 'memory.sortStatus',
     summary: 'agent:ops.memory.sortStatus.summary',
     risk: 'read',
@@ -413,6 +423,7 @@ export const memoryOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'memory.sortUndo',
     summary: 'agent:ops.memory.sortUndo.summary',
     risk: 'guarded',
@@ -427,6 +438,7 @@ export const memoryOps = [
 
   // 忘れた直後の「元に戻す」。画面の「元に戻す」の帯と、AI・CLI の両方に出す（全機能は AI も使える）。誰が戻したかは log.jsonl の by に残る
   defineOp({
+    whenStopped: 'wake',
     id: 'memory.unforget',
     summary: 'agent:ops.memory.unforget.summary',
     risk: 'write',

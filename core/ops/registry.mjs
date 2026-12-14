@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { agentT, i18n, agentLocaleOf, FALLBACK } from '../i18n.mjs';
 import { RISKS, decide, maxRisk } from './policy.mjs';
+import { treatmentsIn, whenStoppedProblem } from '../../web/stopped-when.mjs';
 
 const ID_RX = /^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*){1,2}$/;
 const KEY_RX = /^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)*$/;
@@ -36,6 +37,7 @@ const fail = (what, why) => { throw new Error(`ops: ${what}: ${why}`); };
 /**
  * 操作を定義する。欄の意味は docs/design.md「操作の一覧」。
  * 必須: id・summary・risk・input・surfaces・handler。read は output も。write は riskReason（なぜ guarded でないか）も。
+ * surfaces.ui の op は whenStopped（組織のクラウドが止まっている間の扱い。web/stopped-when.mjs）も。
  */
 export function defineOp(def) {
   const id = def?.id;
@@ -61,6 +63,13 @@ export function defineOp(def) {
     fail(id, 'legacyAliases must be an array of WS command names');
   if (def.uiHandler !== undefined && typeof def.uiHandler !== 'function') fail(id, 'uiHandler must be a function (ctx, args) => result');
   if (def.uiHandler && def.surfaces?.ui !== true) fail(id, 'uiHandler needs surfaces.ui: true');
+  // 組織のクラウドが止まっている間の扱い。画面から呼べる op は必ず決める（書き方は web/stopped-when.mjs）。画面から呼ばない op には持たせない
+  if (def.surfaces?.ui === true) {
+    const argNames = isZodObject(def.input) ? Object.keys(def.input.shape) : undefined;
+    const problem = def.whenStopped === undefined ? 'is required for a UI op (what happens while the organization cloud is stopped)' : whenStoppedProblem(def.whenStopped, argNames);
+    if (problem) fail(id, `whenStopped ${problem}`);
+    if (treatmentsIn(def.whenStopped).includes('read') && def.risk !== 'read') fail(id, 'whenStopped read is for a read op (the stopped cloud only answers reads)');
+  } else if (def.whenStopped !== undefined) fail(id, 'whenStopped is for an op with surfaces.ui: true');
   // 直に出すツールの入力から外す引数（毎ターン載る文の量を増やさない。list_ops の input と call_op では使える）。省ける引数だけ
   if (def.directOmit !== undefined) {
     if (def.surfaces?.mcp !== 'direct') fail(id, 'directOmit is for an op with surfaces.mcp: direct');

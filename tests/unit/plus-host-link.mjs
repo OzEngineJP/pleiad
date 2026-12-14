@@ -7,6 +7,7 @@
 import { createConnectionStatus } from '../../web/connection-status.mjs';
 import { createPlusHostLink, noticeOf } from '../../web/plus-host-link.mjs';
 import { requestCreation } from '../../web/bot-enablement.mjs';
+import { classifyHostState } from '../../web/host-connection.mjs';
 
 export const name = 'plus-host-link';
 export const title = 'Plus のホストの接続 → 入口の案内（クラウドの自動起動・理由と次の一手・やり直し）';
@@ -106,7 +107,7 @@ export default async function (t) {
     ['tenant_host_limit', 'hostLimit'], [undefined, 'cloudOff']]) {
     const s = setup({ cloudEnabled: Boolean(reason) });
     s.host.publish({ state: reason === 'capacity' ? 'cloud-unavailable' : 'cloud-stopped', reason, host: { kind: 'cloud' } });
-    const connection = { get state() { return s.host.status.state; }, cloud: true };
+    const connection = { get state() { return classifyHostState('plus', s.host.status.state); }, cloud: true };
     const allowed = await requestCreation({ plusHost: s.host, hostConnections: { hostConnection: () => connection } }, 'local');
     t.ok(`作成時も ${notice} の案内を残して起こさない`, !allowed && s.view.id === notice && s.count('wake') === 0);
     s.link.dispose();

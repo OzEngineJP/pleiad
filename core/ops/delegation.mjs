@@ -64,6 +64,7 @@ const row = z.object({ taskId: z.string(), title: z.string().nullable(), host: z
 
 export const delegationOps = [
   defineOp({
+    whenStopped: 'background',
     id: 'delegation.tasks',
     summary: 'agent:ops.delegation.tasks.summary',
     risk: 'read',
@@ -104,6 +105,7 @@ export const delegationOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'delegation.status',
     summary: 'agent:ops.delegation.status.summary',
     risk: 'read',
@@ -148,18 +150,19 @@ export const delegationOps = [
       effort: z.string().max(40).optional().describe(D('taskSend', 'effort')),
       account: z.string().min(1).max(200).optional().describe(D('taskSend', 'account')) }) },
     // 画面は、どの会話の委譲でも止められる（人の操作）。AI は自分が委譲した子だけ（pleiad_task_cancel）
-    { id: 'taskCancel', tool: 'pleiad_task_cancel', risk: 'write', modeGate: false, input: z.object({ taskId: z.string().min(1).describe(D('taskCancel', 'taskId')) }),
+    { id: 'taskCancel', tool: 'pleiad_task_cancel', risk: 'write', modeGate: false, whenStopped: 'unavailable', input: z.object({ taskId: z.string().min(1).describe(D('taskCancel', 'taskId')) }),
       legacyCommand: 'cancelAgentTask', ui: (ctx, { taskId }) => fromHost(() => ctx.delegation.cancel(taskId)) },
     { id: 'taskList', tool: 'pleiad_task_list', risk: 'read', input: z.object({}) },
     // 画面は、設定の「使用量」の 1 エージェント分（使用枠とこの PC での実績）。AI は委譲先を選ぶのに要る分だけ（pleiad_usage）
-    { id: 'usage', tool: 'pleiad_usage', risk: 'read', input: z.object({ backend: z.string().optional().describe(D('usage', 'backend')),
+    { id: 'usage', tool: 'pleiad_usage', risk: 'read', whenStopped: 'background', input: z.object({ backend: z.string().optional().describe(D('usage', 'backend')),
       host: z.string().max(200).optional().describe(D('usage', 'host')) }),
       // 画面（設定の「使用量」）はこの PC の分だけ。host は AI の口（pleiad_usage）で読む（黙って手元の値を返さない）
       legacyCommand: 'providerUsage', ui: (ctx, { backend, host }) => {
         if (host !== undefined) throw new OpError('INVALID', agentT(ctx.locale, 'delegation.remote.usageUiNoHost'));
         return fromHost(() => ctx.delegation.providerUsage(backend));
       } },
-  ].map(({ id, tool, risk, input, modeGate, legacyCommand, ui }) => defineOp({
+  ].map(({ id, tool, risk, input, modeGate, legacyCommand, ui, whenStopped }) => defineOp({
+    ...(ui ? { whenStopped } : {}),
     id: `delegation.${id}`, summary: D(id, 'summary'), risk,
     ...(risk === 'read' ? { output: z.unknown() } : { riskReason: id === 'taskCancel'
       ? 'Cancellation stops only a child owned by this conversation; it is allowed in read-only mode to let an agent stop its child.'
@@ -175,6 +178,7 @@ export const delegationOps = [
 
   // 子への追加の指示の履歴（本文は 1,000 字まで）。新しい順
   defineOp({
+    whenStopped: 'unavailable',
     id: 'delegation.instructions',
     summary: 'agent:ops.delegation.instructions.summary',
     risk: 'read',
@@ -206,6 +210,7 @@ export const delegationOps = [
   // ホストの口 /agent の view を、端末の main の橋で運ぶ。見せる範囲（この端末が任せた子とその子孫）の絞り込みはホストがする。
   // AI の道具（MCP・CLI）には出さない: 子の会話の中身は、AI には pleiad_task_status の結果の要約までしか渡さない
   defineOp({
+    whenStopped: 'unavailable',
     id: 'delegation.hostView',
     summary: 'agent:ops.delegation.hostView.summary',
     risk: 'read',
@@ -226,6 +231,7 @@ export const delegationOps = [
   // 設定の「使用量」の読み直し（人の操作）。読めない間に延ばした読む間隔と 1 分のキャッシュを待たず、すぐ全部を読み直す。
   // AI の道具には出さない（pleiad_usage は 1 分に 1 回までの共有の値を読む）
   defineOp({
+    whenStopped: 'unavailable',
     id: 'delegation.usageRefresh',
     summary: 'agent:ops.delegation.usageRefresh.summary',
     risk: 'read',
@@ -239,6 +245,7 @@ export const delegationOps = [
   // 別の候補で同じ依頼をやり直す（新しい子のタスクを作る）。AI は自分が委譲した子だけ。承認モードが強くなる（依頼元より強い子になる）ときの
   // 確認（approved）と、Claude のアカウントの選択（account）は人だけ: AI が渡すと、または確認が要ると NEEDS_UI で画面へ誘導する
   defineOp({
+    whenStopped: 'wake',
     id: 'delegation.retry',
     summary: 'agent:ops.delegation.retry.summary',
     risk: 'write',
@@ -268,6 +275,7 @@ export const delegationOps = [
 
   // 委譲先の自動選択の今の状態（設定・使える候補・警告）。自動選択に使うキーは持たない（登録の有無だけ）。設定を変えるのは settings.set の delegationRouting
   defineOp({
+    whenStopped: 'unavailable',
     id: 'delegation.routing',
     summary: 'agent:ops.delegation.routing.summary',
     risk: 'read',

@@ -13,7 +13,7 @@ import { DYNAMIC_EVENT_TYPE_SITES, EVENT_SCAN_EXCEPTIONS, KINDS, checkCoverage, 
 export const name = 'ops-coverage';
 export const title = '操作の一覧の載せ忘れ: WS のコマンド・prefs のキー・画面へ送る出来事の種類の網羅と、store.setPref を一覧の外から呼んでいないこと（ラチェット）';
 
-const op = (id, legacyCommand) => defineOp({ id, summary: `agent:ops.${id}.summary`, risk: 'read', input: z.object({}), output: z.object({}), surfaces: { ui: true, mcp: false, cli: false }, legacyCommand, handler: () => ({}) });
+const op = (id, legacyCommand) => defineOp({ id, summary: `agent:ops.${id}.summary`, risk: 'read', input: z.object({}), output: z.object({}), surfaces: { ui: true, mcp: false, cli: false }, whenStopped: 'wake', legacyCommand, handler: () => ({}) });
 const setting = (key, prefKeys) => defineSetting({ key, summary: `agent:settings.${key}`, risk: 'read', schema: z.string(), default: '', read: () => '', write: () => {}, ...(prefKeys ? { prefKeys } : {}) });
 const rules = (problems) => problems.map((p) => p.rule).sort().join(',');
 
@@ -83,7 +83,7 @@ export default async function (t) {
   t.ok('自己診断: 印が減ったら上限を下げさせる', check(good, { calls: [] }) === 'setpref-allowed-shrank');
 
   const checkFive = (b, { reg = empty, cmds = commands } = {}) => rules(checkCoverage({ baseline: b, commands: cmds, registry: reg, prefKeys: [], setPrefCalls: [call(true)], humanOnly: five }));
-  const humanOp = (id, legacyCommand) => defineOp({ id, summary: `agent:ops.${id}.summary`, risk: 'human-only', input: z.object({}), surfaces: { ui: true, mcp: false, cli: false }, legacyCommand, handler: () => ({}) });
+  const humanOp = (id, legacyCommand) => defineOp({ id, summary: `agent:ops.${id}.summary`, risk: 'human-only', input: z.object({}), surfaces: { ui: true, mcp: false, cli: false }, whenStopped: 'wake', legacyCommand, handler: () => ({}) });
   t.ok('自己診断: human-only が 5 つの一覧の中なら通る', checkFive(good) === '');
   t.ok('自己診断: 5 つに当たらないコマンドを human-only にすると落ちる', checkFive({ ...good, commands: { ...good.commands, b: 'human-only' } }) === 'human-only-outside');
   t.ok('自己診断: 5 つに当たるコマンドを todo のままにすると落ちる', checkFive({ ...good, commands: { ...good.commands, a: 'ui-internal', c: 'todo' }, todoMax: 1 }) === 'human-only-missing');

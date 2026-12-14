@@ -14,7 +14,8 @@
 //   relevance  score の高い順（ホストどうしの点数はそのまま比べる）。同じなら lastModified の新しい順、hostId・sessionId の昇順
 
 /** 口の状態の 8 分類（画面が見るのはこれだけ。元の名前では分けない） */
-export const HOST_STATES = Object.freeze(['connecting', 'offline', 'cloud-stopped', 'approval-required', 'sign-in-required', 'no-access', 'update-required', 'error']);
+import { HOST_STATES } from './host-connection.mjs';
+export { HOST_STATES };
 
 /** 1 ホストの問い合わせを待つ長さ。サーバーは索引が古いとき最長 1.5 秒待って答える（core/session-search.mjs の staleWaitMs）。中継を越える分を足した */
 export const HOST_SEARCH_TIMEOUT_MS = 10_000;

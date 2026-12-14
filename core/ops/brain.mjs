@@ -52,6 +52,7 @@ const loopInput = {
 
 export const brainOps = [
   defineOp({
+    whenStopped: 'cloudWake',
     id: 'brain.view',
     summary: D('view', 'summary'),
     risk: 'read',
@@ -76,6 +77,7 @@ export const brainOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'brain.loopAdd',
     summary: D('loopAdd', 'summary'),
     risk: 'write',
@@ -100,6 +102,7 @@ export const brainOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'brain.loopResolve',
     summary: D('loopResolve', 'summary'),
     risk: 'write',
@@ -120,6 +123,7 @@ export const brainOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'brain.wakeAdd',
     summary: D('wakeAdd', 'summary'),
     risk: 'write',
@@ -150,6 +154,7 @@ export const brainOps = [
   }),
 
   defineOp({
+    whenStopped: 'background',
     id: 'brain.wakeList',
     summary: D('wakeList', 'summary'),
     risk: 'read',
@@ -167,6 +172,7 @@ export const brainOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'brain.wakeCancel',
     summary: D('wakeCancel', 'summary'),
     risk: 'write',
@@ -187,6 +193,7 @@ export const brainOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'brain.pause',
     summary: D('pause', 'summary'),
     risk: 'write',
@@ -207,6 +214,7 @@ export const brainOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'brain.beat',
     summary: D('beat', 'summary'),
     risk: 'write',
@@ -227,6 +235,7 @@ export const brainOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'brain.clear',
     summary: D('clear', 'summary'),
     risk: 'guarded',

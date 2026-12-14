@@ -70,6 +70,7 @@ export const appOps = [
   }),
   ...stopOps,
   defineOp({
+    whenStopped: 'background',
     id: 'app.status',
     summary: 'agent:ops.app.status.summary',
     risk: 'read',
@@ -87,6 +88,7 @@ export const appOps = [
   }),
 
   defineOp({
+    whenStopped: 'background',
     id: 'app.running',
     summary: 'agent:ops.app.running.summary',
     risk: 'read',
@@ -106,6 +108,7 @@ export const appOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'app.cliSetup',
     summary: 'agent:ops.app.cliSetup.summary',
     risk: 'read',
@@ -159,6 +162,7 @@ export const appOps = [
   }),
 
   defineOp({
+    whenStopped: 'background',
     id: 'app.reportSlow',
     summary: 'agent:ops.app.reportSlow.summary',
     risk: 'write',

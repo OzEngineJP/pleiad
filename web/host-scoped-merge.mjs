@@ -17,9 +17,8 @@
 // ホストの状態（HOST_STATES）: 接続中・オフライン・クラウド停止中・承認待ち・サインインが必要・権限なし・更新が必要・エラー。
 // 画面が決める。この関数は届かなかった理由を並べるだけ（state が一覧に無ければ error にする）
 
-export const HOST_STATES = Object.freeze([
-  'connecting', 'offline', 'cloud-stopped', 'approval-required', 'sign-in-required', 'no-access', 'update-required', 'error',
-]);
+import { HOST_STATES } from './host-connection.mjs';
+export { HOST_STATES };
 
 /** 色は 1〜8（web/channels/bot-icon.mjs の BOT_COLOR_COUNT と同じ） */
 export const COLOR_COUNT = 8;

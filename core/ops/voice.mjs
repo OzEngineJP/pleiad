@@ -4,6 +4,7 @@ import { normalizeVoiceSettings } from '../voice/settings.mjs';
 
 export const voiceOps = [
   defineOp({
+    whenStopped: 'unavailable',
     id: 'voice.status',
     summary: 'agent:ops.voice.status.summary',
     risk: 'read',
