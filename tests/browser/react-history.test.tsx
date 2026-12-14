@@ -58,6 +58,7 @@ import { browserHandoffView } from '../lib/legacy-browser-handoff-card.mjs';
 import { chromeWaitView } from '../lib/legacy-chrome-wait-card.mjs';
 import { applyToolResult, renderAssistantMarkdown, renderToolCall } from '../../web/render.mjs';
 import { createConversationToc } from '../../web/conversation-toc.mjs';
+import { renderPresent } from '../lib/legacy-history-present.mjs';
 import { attachmentListItem, paintUserBody } from '../../web/user-message.mjs';
 import { createHistoryMessageActions } from '../../web/message-actions.mjs';
 import { createMessageOverlays } from '../../web/ui/components/MessageOverlays';
