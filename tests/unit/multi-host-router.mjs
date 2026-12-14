@@ -483,16 +483,16 @@ export default async function (t) {
         // チャンネル・DM・スレッドの出来事は会話の id を持たないが、そのホストの画面を動かす。捨てず hostId を添えて渡す
         // （捨てると、クラウドのチャンネルで bot の返事が、開き直すまで画面に出ない）
         seen.length = 0;
-        const channelEvents = ['channelPost', 'channelReaction', 'channelThread', 'channelRead', 'channelsChanged', 'botsChanged'];
+        const channelEvents = ['channelPost', 'channelReaction', 'channelThread', 'channelRead', 'channelsChanged', 'botsChanged', 'botNextActionsChanged'];
         const forwarded = [];
         app.onEvent = (ev, replay, host) => { forwarded.push({ type: ev.type, hostId: ev.hostId, channelId: ev.channelId, host }); };
         for (const type of channelEvents) onRemoteHostMessage('cloud-org', { kind: 'event', event: { type, channelId: 'c1', op: 'add', post: { id: 'p1', threadId: 'th1' } } });
-        t.ok('ほかのホストのチャンネルの出来事（channelPost ほか）は捨てず、hostId を添えて onEvent へ渡す',
+        t.ok('ほかのホストのチャンネルの出来事（channelPost・botNextActionsChanged ほか）は捨てず、hostId を添えて onEvent へ渡す',
           forwarded.length === channelEvents.length
           && forwarded.every((ev, i) => ev.type === channelEvents[i] && ev.hostId === 'cloud-org' && ev.host === 'cloud-org' && ev.channelId === 'c1'),
           JSON.stringify(forwarded));
         forwarded.length = 0;
-        for (const type of ['botNextActionsChanged', 'memoryChanged', 'brainChanged', 'todosChanged']) onRemoteHostMessage('cloud-org', { kind: 'event', event: { type } });
+        for (const type of ['memoryChanged', 'brainChanged', 'todosChanged']) onRemoteHostMessage('cloud-org', { kind: 'event', event: { type } });
         t.ok('チャンネルの面を動かさないホスト全体の出来事は、今までどおり渡さない', forwarded.length === 0, JSON.stringify(forwarded));
 
         // 受ける側: 見ている面と別のホストの出来事は、開いているスレッド・チャンネルの面へ渡さない（同じチャンネル id でも）

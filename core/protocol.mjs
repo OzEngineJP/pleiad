@@ -413,4 +413,21 @@ export const EVENTS = new Set([
   "page:changed",
   // { ports, previous } ページ・隔離の port が替わった（再起動・ポートの移り）。見ている画面は残ったタブの URL を付け替える
   "page:moved",
+  // ---- 上の一覧に載せ忘れていた種類（別のホストから届いたときの扱いは web/client-wire/remote-events.mjs が種類ごとに決める。足したら表にも足す）
+  "chromeProfile",      // 会話の Chrome のプロフィールが変わった（sessionId つき）
+  "codexCli",           // Codex CLI の取得の状態が変わった（sessionId は null）
+  "completionReady",    // 会話の完了の確認の準備ができた（sessionId つき）
+  "contextRebuild",     // 文脈の組み直しの進み（sessionId つき）
+  "contextUsage",       // 文脈の使用量の内訳（sessionId つき）
+  "notifyStatus",       // 通知の連携の状態（sessionId は null）
+  "plusStatus",         // Plus の接続の状態（sessionId は null）
+  "plusSyncStatus",     // Plus との同期の状態（sessionId は null）
+  "prefs",              // prefs.json の値が変わった（sessionId は null）
+  "schedules",          // 予約の一覧が変わった（sessionId は null）
+  "settingsChanged",    // 設定の一覧の値が変わった（sessionId は null）
+  "statusProgress",     // 起動・更新の進み具合（sessionId は null）
+  "todoListChanged",    // ToDo の一覧そのものが変わった（sessionId は null）
+  "workspaceHostsChanged", // 作業先のホストの一覧が変わった（sessionId は null）
+  "botEnablementChanged",  // bot の有効・無効が変わった（sessionId は null）
+  "shell.start", "shell.output", "shell.done", "shell.skip", "shell.handed", // 会話のシェルのコマンドの流れ（sessionId つき）
 ]);

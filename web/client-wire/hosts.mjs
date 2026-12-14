@@ -9,6 +9,7 @@ import { installHostMedia } from '../host-media.mjs';
 import { hostStatusText } from '../workspace-hosts.mjs';
 import { t } from '../i18n.mjs';
 import { savedEvent } from '../saved-text.mjs';
+import { remoteEventPolicy } from './remote-events.mjs';
 import { escText } from '../client-format.mjs';
 import { app } from '../client-app.mjs';
 import { createStoppedCloudAccess, stoppedCloudPath } from '../stopped-cloud-read.mjs';
@@ -225,13 +226,6 @@ function recordRemoteTurnMarks(hostId, turns) {
   for (const [id, mark] of marks) if (mark.hostId === hostId && !seen.has(id)) marks.delete(id);
 }
 
-/**
- * 会話の id を持たないが、そのホストのチャンネル・DM・スレッドの画面を動かす出来事（core/channels/service.mjs が出す）。
- * ホスト全体の出来事とは違い捨てず、hostId を添えて渡す（受ける側 web/channels/index.mjs は、見ているホストと違うものを開いている面へ渡さない）。
- * 捨てると、クラウドや別の PC のチャンネルで bot の返事が、開き直すまで画面に出ない
- */
-const REMOTE_CHANNEL_EVENTS = new Set(['channelsChanged', 'channelPost', 'channelReaction', 'channelThread', 'channelRead', 'botsChanged']);
-
 /** 手元以外のホストの口から届いたフレーム。ready は口の中で処理済みで、手元の画面のリロードや設定の上書きを起こさない */
 export function onRemoteHostMessage(hostId, m) {
   if (!m || m.kind === 'ready') return;
@@ -255,10 +249,12 @@ export function onRemoteHostMessage(hostId, m) {
       }
       return;
     }
-    if (ev.type === 'routinesChanged' || REMOTE_CHANNEL_EVENTS.has(ev.type)) return app.onEvent(savedEvent({ ...ev, hostId }), false, hostId);
-    // 手元へ渡すのは会話（sessionId を持つ）のイベントだけ。prefs・remotePairing・plusStatus・usageChanged などの
-    // ホスト全体のイベントは、相手のホストの値が手元の設定・承認の画面・通知を上書きするので捨てる
-    if (ev.type === 'sessionsChanged' || typeof ev.sessionId !== 'string' || !ev.sessionId) return;
+    // 種類ごとの扱いは remote-events.mjs の表が決める。channel は sessionId が無くても hostId を添えて渡す（受ける側 web/channels/index.mjs が
+    // 見ているホストと違う面へは渡さない。捨てると、別のホストのチャンネルで bot の返事が開き直すまで出ない）。host（prefs・remotePairing・
+    // plusStatus・usageChanged など）は、相手の値が手元の設定・承認の画面・通知を上書きするので、会話の id があっても捨てる
+    const policy = remoteEventPolicy(ev.type);
+    if (policy === 'channel') return app.onEvent(savedEvent({ ...ev, hostId }), false, hostId);
+    if (policy === 'host' || typeof ev.sessionId !== 'string' || !ev.sessionId) return;
     return app.onEvent(savedEvent(ev), false, hostId);
   }
   if (m.kind === 'error') app.sys(`error: ${escText(m.error)}`);
