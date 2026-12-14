@@ -759,9 +759,15 @@ export function createSessionTodo(o) {
     const sid = S.session;
     if (!sid) return;
     const token = ++S.loading;
+    const countsOnly = !isOpen;
     try {
-      const out = await nativeCall('list', sid);
+      const out = await nativeCall('list', sid, listArgs());
       if (S.session !== sid || token !== S.loading || !out?.items || out.rev < S.rev) return;
+      if (countsOnly) {
+        // 閉じたままの読み込みは件数だけ。項目を空に戻さず、開いたときに全件を読み直す
+        if (S.session === conversationId) { updateConversationCounts(out.counts, out.rev); paintDot(); }
+        return true;
+      }
       setItems(out.items, out.rev);
       refresh(isOpen ? undefined : false);
       if (isOpen && !boardActive) flashUnseen();
@@ -1285,7 +1291,11 @@ export function createSessionTodo(o) {
     placeTop();
     root.hidden = false; root.classList.remove('out'); root.classList.add('in');
     if (narrow.matches) veil.classList.add('on');
-    if (!boardActive) shown();
+    if (!boardActive) {
+      // 開いた読み取りは全件。閉じたままの件数だけの読み込みでは、止まったクラウドを起こさない
+      void reload();
+      shown();
+    }
     paintDot(); tabs.refresh();
     (edit ? editBtn : closeBtn).focus({ preventScroll: true });
   }
@@ -1382,6 +1392,13 @@ export function createSessionTodo(o) {
     conversationRev = rev;
     conversationStats = stats(items);
   }
+  function updateConversationCounts(counts, rev) {
+    if (!counts || rev < conversationRev) return;
+    conversationRev = rev;
+    conversationStats = { done: counts.done ?? 0, n: counts.total ?? 0 };
+  }
+  /** パネルを閉じたままの読み込みは件数だけ（止まったクラウドを起こさない印）。開いている読み取りは全件 */
+  const listArgs = () => (isOpen ? {} : { countsOnly: true });
   function showNative(scope, board) {
     closeMenu();
     if (edit) setEdit(false, false, false);
@@ -1433,9 +1450,10 @@ export function createSessionTodo(o) {
     if (isOpen) tabs.refresh();
     if (S.session === conversationId) return reload();
     const sid = conversationId;
-    if (sid) void nativeCall('list', sid).then(out => {
+    if (sid) void nativeCall('list', sid, listArgs()).then(out => {
       if (conversationId !== sid) return;
-      updateConversationStats(out.items, out.rev);
+      if (Array.isArray(out?.items) && out.items.length) updateConversationStats(out.items, out.rev);
+      else updateConversationCounts(out?.counts, out?.rev ?? -1);
       paintDot();
     }).catch(() => {});
     return reload();
@@ -1531,7 +1549,11 @@ export function createSessionTodo(o) {
     const req = peekTodoReveal();
     if (!req || !host.isConnected || !host.getClientRects().length) return;
     if (byId(req.itemId)) { takeTodoReveal(req); reveal(req.itemId); return; }
-    if (req.sessionId && req.sessionId === conversationId) tabs.showOwnTab(req.scope?.kind === 'bot' ? req.scope.id : null);
+    if (req.sessionId && req.sessionId === conversationId) {
+      tabs.showOwnTab(req.scope?.kind === 'bot' ? req.scope.id : null);
+      // 閉じたままの読み込みは件数だけなので、通知から開くときはパネルを開いて全件を読み直す
+      if (!isOpen) open();
+    }
   }
   onTodoReveal(tryReveal);
 

@@ -45,8 +45,8 @@ function setup({ wakes }) {
 }
 const ARGS = { requestId: 'r1', channelId: 'c1' };
 // 同じ op を呼び分ける書く op（web/stopped-op-policy.mjs の裏の形）: 人が押す形の引数と、裏で回す形の引数
-const PRESSED = { 'channels.direct': { uid: 'u1' }, 'channels.nextActions': { consumeId: 'n1' }, 'statuses.rename': { from: 'a', to: 'b' } };
-const BACKGROUND = { 'channels.direct': {}, 'channels.nextActions': { channelId: 'c1' }, 'statuses.rename': { from: 'a', to: 'b', repair: true } };
+const PRESSED = { 'channels.direct': { uid: 'u1' }, 'channels.nextActions': { consumeId: 'n1' }, 'statuses.rename': { from: 'a', to: 'b' }, 'todos.list': {}, 'todoLists.list': {} };
+const BACKGROUND = { 'channels.direct': {}, 'channels.nextActions': { channelId: 'c1' }, 'statuses.rename': { from: 'a', to: 'b', repair: true }, 'todos.list': { countsOnly: true }, 'todoLists.list': { countsOnly: true } };
 
 const fail = (promise) => promise.then(() => null, (error) => error);
 

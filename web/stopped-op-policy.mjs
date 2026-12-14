@@ -70,17 +70,22 @@ const UNAVAILABLE = {
   'composer.place.cloudWake': ['bots.get', 'brain.view'],
 };
 
-// 書く op のうち、同じ op を「裏で回す形」と「人が押す形」で呼び分けるもの。裏の形（引数で見分ける）だけ起こさない。
+// 同じ op を「裏で回す形」と「人が押す・開く形」で呼び分けるもの。裏の形（引数で見分ける）だけ起こさない。
 // 人が押す形（uid つきで DM を開く・候補を採る・修復でない改名）は、表に無い書く op と同じく起こしてから届ける。
+// 読む op は、人が開く形が WAKE に入っているものだけ。裏の形は起こさず、パネルを開いたときの読み取りは今までどおり起こす。
 //   op                     裏の形（when が true）
 //   channels.direct        uid なし = 開いたときの候補の一覧（DM は開かない）
 //   channels.nextActions   consumeId なし = スレッドを開いたときの次の候補の読み直し
 //   statuses.rename        repair: true = 届かなかったホストへの旧名の修復
+//   todos.list             countsOnly: true = パネルを閉じたまま件数だけ読む形（開けば全件を読む）
+//   todoLists.list         countsOnly: true = 同上（独立の ToDo リスト）
 // field は見分けに使う引数の名前（lint が、その op の入力にあることを registry と突き合わせる）
 const BACKGROUND_FORMS = {
   'channels.direct': { field: 'uid', when: (args) => !args?.uid },
   'channels.nextActions': { field: 'consumeId', when: (args) => !args?.consumeId },
   'statuses.rename': { field: 'repair', when: (args) => args?.repair === true },
+  'todos.list': { field: 'countsOnly', when: (args) => args?.countsOnly === true },
+  'todoLists.list': { field: 'countsOnly', when: (args) => args?.countsOnly === true },
 };
 
 const table = new Map();
