@@ -60,8 +60,8 @@ export const archiveStamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, 
 
 /**
  * 無視されたファイルのうち、消しても利用者の成果物にならないものか。
- * 依存（node_modules）とビルドの生成物だけ。temporary/ の下は利用者のメモや検証の出力が入るので残し、
- * リリースの作業が毎回作り直す temporary/release-notes.md だけ例外にする。
+ * 依存（node_modules）とビルドの生成物・キャッシュだけ。temporary/ の下は利用者のメモや検証の出力が入るので、これに当たらないものは
+ * 片付けで消す前に退避（隠し ref）へ含める（planIgnored）。リリースの作業が毎回作り直す temporary/release-notes.md だけ例外にする。
  */
 export const disposableIgnoredFile = (file) => {
   const p = slash(file).replace(/^\/+/, '');
@@ -83,7 +83,16 @@ export const disposableIgnoredFile = (file) => {
   if (['dist', '.vite', 'out', 'dist-desktop', '_site'].includes(parts[0])) return true;
   return p === 'web/generated' || p.startsWith('web/generated/');
 };
-const DISPOSABLE_DIRS = new Set(['__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.venv', '.next', '.turbo', '.svelte-kit', '.nuxt', '.parcel-cache', '.terraform', 'test-results']);
+// dist・.vite・.astro・.gradle・.task-npm-cache・_cacache も、どの深さにあっても道具が作り直す出力・キャッシュ（web/dist・site/docs/.astro・mobile/android/.gradle・子の npm のキャッシュ）
+const DISPOSABLE_DIRS = new Set(['__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.venv', '.next', '.turbo', '.svelte-kit', '.nuxt', '.parcel-cache', '.terraform', 'test-results',
+  'dist', '.vite', '.astro', '.gradle', '.task-npm-cache', '_cacache']);
+
+// 無視されているが作り直せるとは限らないファイル（temporary/ のメモ・検証の出力など）は、片付けを止める理由にせず、小さいものは退避（隠し ref）に含めて消す。
+// 1 つが大きすぎるもの・多すぎる分は含めない（人が手で置く大きさではなく、生成物・キャッシュ・動画など）。含めなかった名前は退避のコミットの本文に残す
+const IGNORED_FILE_MAX_BYTES = 2 * 1024 * 1024;
+const IGNORED_TOTAL_MAX_BYTES = 64 * 1024 * 1024;
+const IGNORED_FILES_MAX = 5000;
+const IGNORED_WALK_MAX = 50000;
 /** 自動で消せない無視された生成物（調べたパスをそのまま返す） */
 export const blockedIgnoredFiles = (files) => (files ?? []).filter((file) => !disposableIgnoredFile(file));
 
@@ -867,8 +876,21 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       }
       if (auto) stats.inspected++;
       const info = await inspect(entry, { auto, pr: prLookups });
-      const kind = classify(info);
+      let kind = classify(info);
       if (info.patch) await mutate((all) => { if (all[id]) all[id].patch = info.patch; });
+      // 取り込み済み・変更なしで、無視されたファイルだけが残っているもの。止める理由にはしない（Issue: 取り込み済みの worktree が消えずディスクを埋めた）:
+      // 空のフォルダーだけなら普通に消し、中身があれば（小さいものを）退避の隠し ref に含めてから消す。調べられない・撮れない・変わったときだけ残す（失敗の待ちが付く）
+      if (kind === 'artifacts' && owned(entry)) {
+        const plan = await planIgnored(entry.path);
+        if (plan && !plan.extra.length && !plan.skipped.length) kind = info.ahead === 0 ? 'empty' : 'merged';
+        else if (plan) {
+          const archived = await archiveAndRemove(entry, plan, { releasing, snapshot });
+          if (archived.action === 'removed') return { ...archived, kind: 'archived' };
+          if (archived.action === 'failed' && entries[id]?.state === 'ready') await setState(id, 'ready', { removeWhy: archived.why, ...failedMark(entry) });
+          await setState(id, 'ready', { holdReason: 'artifacts', artifactFiles: info.artifacts ?? [] });
+          return { ...archived, kind };
+        }
+      }
       if (kind === 'artifacts') await setState(id, 'ready', { holdReason: 'artifacts', artifactFiles: info.artifacts ?? [] });
       else if (entry.holdReason === 'artifacts') await setState(id, 'ready', { holdReason: undefined, artifactFiles: undefined });
       // コミットが未取り込みなら、未ステージのファイルだけが変わっても削除対象にはならない。
@@ -906,17 +928,57 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       const g = await guard(entry, releasing);
       if (g) return { action: 'kept', why: g };
       if (!await exists(entry.path)) return { action: 'failed', why: 'missing' };
-      const ignored = await wt.ignoredFiles(entry.path);
-      const artifacts = blockedIgnoredFiles(ignored ?? []);
-      if (ignored == null || artifacts.length) return { action: 'kept', why: 'artifacts', artifacts };
-      const shot = await wt.archiveWorktree(entry.path, entry.root, entry.id, archiveStamp(now()),
-        { id: entry.id, base: entry.base, baseBranch: entry.baseBranch, origin: entry.origin, purpose: entry.purpose, sessionId: entry.sessionId, parentSessionId: entry.parentSessionId, taskId: entry.taskId });
-      if (!shot) return { action: 'failed', why: 'archive' };
-      const [again, archivedTree] = await Promise.all([git.snapshotTree(entry.path), wt.treeOf(entry.root, shot.commit)]);
-      if (!again || again !== archivedTree) return { action: 'failed', why: 'changed' };
-      const result = await removeEntry(entry, { kind: 'archived', release: releasing, archived: shot });
-      return { ...result, ref: shot.ref };
+      const plan = await planIgnored(entry.path);
+      if (!plan) return { action: 'kept', why: 'artifacts', artifacts: [] };
+      return await archiveAndRemove(entry, plan, { releasing });
     } finally { busyIds.delete(id); }
+  }
+
+  /**
+   * .gitignore で無視されているファイルのうち、作り直せると決まっていないもの（blockedIgnoredFiles）を、退避に含めるものと含めないものに分ける。
+   * 空のフォルダーは失うものが無いので数えない。調べられなければ null（消さない）。ファイルは symlink を辿らず、1 つずつ相対パスで返す
+   */
+  async function planIgnored(dir) {
+    const ignored = await wt.ignoredFiles(dir);
+    if (ignored == null) return null;
+    const extra = [];
+    const skipped = [];
+    let total = 0;
+    let walked = 0;
+    let overflow = 0;
+    const take = (rel, size) => {
+      if (size > IGNORED_FILE_MAX_BYTES || total + size > IGNORED_TOTAL_MAX_BYTES || extra.length >= IGNORED_FILES_MAX) { skipped.push(rel); return; }
+      extra.push(rel); total += size;
+    };
+    const stack = blockedIgnoredFiles(ignored).map((p) => slash(p).replace(/\/+$/, ''));
+    while (stack.length) {
+      const rel = stack.pop();
+      // git は無視されたものだけを含む未追跡のフォルダー（mobile/ → mobile/android/ → …）を親ごと並べるので、中の作り直せるものはここで外す
+      if (disposableIgnoredFile(rel)) continue;
+      if (++walked > IGNORED_WALK_MAX) { overflow++; continue; }
+      const st = await io.lstat(path.join(dir, rel)).catch(() => null);
+      if (!st) continue;
+      if (st.isDirectory()) {
+        const names = await io.readdir(path.join(dir, rel)).catch(() => null);
+        if (names == null) { skipped.push(`${rel}/`); continue; }
+        for (const name of names) stack.push(`${rel}/${name}`);
+      } else take(rel, st.isSymbolicLink() ? 0 : st.size);
+    }
+    // 数え切れなかった分は名前を残せないので、含めなかったものとして印だけ付ける
+    if (overflow) skipped.push(`(${overflow} more)`);
+    return { extra, skipped };
+  }
+
+  /** 無視されたファイル（plan）も含めて退避の隠し ref に撮り、撮り直した tree が同じことを確かめてから消す。撮影のあとに変わっていたら消さない */
+  async function archiveAndRemove(entry, plan, { releasing = [], snapshot } = {}) {
+    const shot = await wt.archiveWorktree(entry.path, entry.root, entry.id, archiveStamp(now()),
+      { id: entry.id, base: entry.base, baseBranch: entry.baseBranch, origin: entry.origin, purpose: entry.purpose, sessionId: entry.sessionId, parentSessionId: entry.parentSessionId, taskId: entry.taskId },
+      { extra: plan.extra, skipped: plan.skipped });
+    if (!shot) return { action: 'failed', why: 'archive' };
+    const [again, archivedTree] = await Promise.all([git.snapshotTree(entry.path, { extra: plan.extra }), wt.treeOf(entry.root, shot.commit)]);
+    if (!again || again !== archivedTree) return { action: 'failed', why: 'changed' };
+    const result = await removeEntry(entry, { kind: 'archived', release: releasing, snapshot, archived: shot });
+    return { ...result, ref: shot.ref };
   }
 
   // ---------------------------------------------------------------- 台帳と git の突き合わせ

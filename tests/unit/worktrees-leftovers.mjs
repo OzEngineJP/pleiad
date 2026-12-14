@@ -132,7 +132,7 @@ export default async function (t) {
     t.ok('自動の片付けでも、手元だけのコミットは残る', await exists(b1.path) && await exists(b2.path));
 
     // ---- 広げた生成物の一覧: 消してよいのは広く使われる再生成できるものだけ
-    const yes = ['__pycache__/x.pyc', 'pkg/__pycache__/m.pyc', '.pytest_cache/v/x', '.venv/bin/python', '.next/cache/a', '.next-dev/x', '.turbo/x', 'test-results/x.json', 'tsconfig.tsbuildinfo', 'npm-debug.log', 'yarn-error.log', 'dist/a.js'];
+    const yes = ['__pycache__/x.pyc', 'pkg/__pycache__/m.pyc', '.pytest_cache/v/x', '.venv/bin/python', '.next/cache/a', '.next-dev/x', '.turbo/x', 'test-results/x.json', 'tsconfig.tsbuildinfo', 'npm-debug.log', 'yarn-error.log', 'dist/a.js', 'web/dist/a.js', 'site/docs/.astro/x', 'mobile/android/.gradle/x', 'temporary/p/.task-npm-cache/_cacache/content-v2/x'];
     const no = ['temporary/note.txt', '.cache/x', 'coverage/lcov.info', 'build/out', 'run.log', 'playwright-report/index.html', '.env', 'notes.md'];
     const wrongYes = yes.filter((f) => !disposableIgnoredFile(f));
     const wrongNo = no.filter((f) => disposableIgnoredFile(f));
@@ -146,7 +146,8 @@ export default async function (t) {
     await fs.mkdir(`${tmpKept.path}/temporary`, { recursive: true });
     await fs.writeFile(`${tmpKept.path}/temporary/keep.txt`, 'keep\n');
     const rk = await wts.settle(tmpKept.id);
-    t.ok('temporary/ の下は残す（生成物の理由で残し、作業のメモの置き場も残る）', rk.action === 'kept' && await exists(`${tmpKept.path}/temporary/keep.txt`) && await exists(`${tmpKept.path}.tmp`), JSON.stringify(rk));
+    t.ok('temporary/ の下は、止める理由にせず退避の隠し ref に撮ってから消える（作業のメモの置き場も一緒に消える）',
+      rk.action === 'removed' && rk.kind === 'archived' && sh(repo, 'show', `${rk.ref}:temporary/keep.txt`) === 'keep' && !(await exists(tmpKept.path)) && !(await exists(`${tmpKept.path}.tmp`)), JSON.stringify(rk));
 
     // ---- 台帳の外: 拾い直すが自動では消さない。人が押したときだけ、消してよいものを消す
     const place = `${scratch}/repo.pleiad`;
