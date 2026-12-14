@@ -10146,8 +10146,8 @@ async function runningWork() {
   // ターンの外で裏に残っている作業（Codex のバックグラウンド端末など）。
   // count には入れない: デスクトップは count > 0 の間は終了させないが、これは Pleiad から止める口が無い
   // held: 引き継ぎで止まらない作業（保持役の子の app-server の裏の端末。Codex。新しいサーバーが app-server に聞き直して数え直す。無停止の更新 段階 3）。切り替えは止まるものとして聞かない
-  const background = [...runtime.background.values()].map((b) => ({
-    kind: "background", ...b, tasks: b.tasks.map((x) => ({ ...x })), ...(getBackend(b.backend)?.holdsBackground?.() ? { held: true } : {}),
+  const background = [...runtime.background.values()].map(({ account, ...b }) => ({
+    kind: "background", ...b, tasks: b.tasks.map((x) => ({ ...x })), ...(getBackend(b.backend)?.holdsBackground?.({ account }) ? { held: true } : {}),
   }));
   // pleiad_shell の裏のジョブ。保持役の子なら held（引き継ぎで止まらない）
   for (const sessionId of shellBridge.sessionsWithJobs()) {
@@ -12096,7 +12096,7 @@ for (const b of listBackends({ includeUnavailable: true })) {
       const valid = key.host ? key.host === url.host : url.origin === official && key.provider === protocol;
       return valid ? apiKeys.keyValue(key.id) : null;
     },
-    background: (sessionId, tasks) => setBackground(b, sessionId, tasks),
+    background: (sessionId, tasks, options) => setBackground(b, sessionId, tasks, options),
     event: (emit => (sessionId, event) => emit(event, sessionId))(contractEmit((event, sessionId) => emitOutsideTurn(sessionId, event), b.id, { outsideTurn: true })),
   });
 }
@@ -14100,7 +14100,7 @@ function awaitedBackground(sessionId) {
 /** 新しいサーバーへ引き継げない裏の作業（保持役に載っていない pleiad_shell のジョブと、保持しないバックエンドの裏の作業）がある会話か */
 function unheldBackground(sessionId) {
   const work = runtime.background.get(sessionId);
-  return shellBridge.jobs(sessionId).some(job => job.running && job.listed && !job.held) || Boolean(work && !getBackend(work.backend)?.holdsBackground?.());
+  return shellBridge.jobs(sessionId).some(job => job.running && job.listed && !job.held) || Boolean(work && !getBackend(work.backend)?.holdsBackground?.({ account: work.account }));
 }
 
 /**
@@ -14111,7 +14111,7 @@ function unheldBackground(sessionId) {
 function childWaitsOnHeldJobs(task) {
   const id = task.sessionId;
   if (!id || task.status !== 'running' || sessionBusy(id) || agentTasks.joining(task.taskId) || outbox.busySessions().includes(id)) return false;
-  if (runtime.background.has(id) || shellEndWaiting(id)) return false;
+  if (awaitedBackground(id) || shellEndWaiting(id)) return false;
   if (agentTasks.list(id).some(r => ['queued', 'running', 'cancelling'].includes(r.status) || ['pending', 'delivering'].includes(r.notification))) return false;
   const running = shellBridge.jobs(id).filter(job => job.running);
   return running.length > 0 && running.every(job => job.held);
@@ -14138,7 +14138,7 @@ function watchChildBackground(turn) {
  * 会話に紐づく、ターンの外で裏に残っている作業。バックエンドが全量で渡し、空で消える。
  * running の background に載り、web は一覧の行と稼働表示を衛星にする（design-system.md §6.1）。
  */
-function setBackground(backend, sessionId, tasks) {
+function setBackground(backend, sessionId, tasks, { account = null } = {}) {
   if (!sessionId) return;
   const list = (Array.isArray(tasks) ? tasks : [])
     .filter((x) => x && typeof x.id === "string" && x.id)
@@ -14155,7 +14155,8 @@ function setBackground(backend, sessionId, tasks) {
     runtime.background.delete(sessionId);
   } else {
     if (had && JSON.stringify(had.tasks) === JSON.stringify(list)) return;
-    runtime.background.set(sessionId, { sessionId, backend: backend.id, tasks: list, since: had?.since ?? new Date().toISOString() });
+    // account: 保持役を接続先ごとに見る（holdsBackground）ための印。画面へは出さない（runningWork が外す）
+    runtime.background.set(sessionId, { sessionId, backend: backend.id, tasks: list, since: had?.since ?? new Date().toISOString(), ...(account ? { account } : {}) });
   }
   syncRunningPoll();
   broadcastRunning();
@@ -16148,10 +16149,12 @@ mainPort.on("message", async ({ data }) => {
       return ctx?.taskId ?? ctx?.hooks?.taskId;
     }).filter(Boolean));
     // Native approvals are replayed from the holder. A server-side tool callback is not.
+    // 中継のカード（祖先の会話への複製と、ホストの子の承認の写し。どちらも relay: true）は数えない（runningWork と同じ）。
+    // 複製は元の承認が 1 件として数えられる。ホストのカードは表示用の写しで、つなぎ直したホストが中継の一覧を送り直して作り直す
     const stopping = wait => !wait.replayable || !preserved.has(wait.origin);
     // 人の答えを待つサーバー側の承認（withdrawable）は、ほかに止める理由が無いときだけ取り下げて更新を通す。ここでは数えない（取り下げは下、lock を取れた後）
     const withdrawing = wait => data.preserveTurns && wait.withdrawable === true;
-    const waits = blockingWaits().filter(wait => stopping(wait) && !withdrawing(wait));
+    const waits = blockingWaits().filter(wait => !wait.relay && stopping(wait) && !withdrawing(wait));
     // 委譲の子。返答を終えて保持役のジョブだけを待っている子は、新しいサーバーが引き継ぐので止めない（childWaitsOnHeldJobs）。
     // 残った子が全部、ターンの無いまま引き継げない裏の作業を待っているだけなら、理由は裏の作業と言う
     const blockers = agentTasks.restartBlockers({ preservedTasks, handover: childWaitsOnHeldJobs, preserve: Boolean(data.preserveTurns) });
@@ -16177,7 +16180,7 @@ mainPort.on("message", async ({ data }) => {
     if (ok) lifecycleLeaseId = data.leaseId ?? null;
     // lock が取れた（ほかの理由が無く、答えを送っている最中の承認も無い）ので、残る承認を取り下げる。lock 中の出し直しは askPermission が取り下げのまま返す。
     // 後で更新が別の理由で失敗しても元に戻さない（AI は同じ操作をもう一度求める）
-    const withdrawn = ok ? await withdrawApprovals(() => blockingWaits().filter(wait => stopping(wait) && withdrawing(wait))) : null;
+    const withdrawn = ok ? await withdrawApprovals(() => blockingWaits().filter(wait => !wait.relay && stopping(wait) && withdrawing(wait))) : null;
     // 題名は会話の題名、無ければ委譲の題名。読むのに手間取っても断りの返事は待たせない（UPDATE_LOCK_TITLE_MS で空のまま返す。画面は既定の名前で出す）
     const taskTitles = new Map(blockers.filter(b => !b.settling && b.sessionId && b.title).map(b => [b.sessionId, b.title]));
     const titleOf = sessionId => new Promise(resolve => {
