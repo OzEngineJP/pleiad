@@ -11400,6 +11400,8 @@ agentTasks = await createAgentTasks({
   adopting: adopting.flatMap(a => a.ctx.taskId ? [a.ctx.taskId] : []),
   // 保持役のジョブだけを待っていた子も interrupted にしない（結果の確定は、pleiad_shell のジョブを引き取るところで引き継ぐ）
   adoptingSessions: heldWaitingSessions,
+  // ターンの途中で止まった会話は、孫が残っていても「返答を終えて孫を待っている」とは判じない
+  interruptedSessions: interruptedAtStart,
   stopUnconfirmed: taskStopUnconfirmed,
   reportUnconfirmedStop: task => recordTaskStops([{ ...task, stopUnconfirmed: true }], 'restart'),
   recoverNotice: async task => isRemoteOwner(task.parentSessionId) ? 'unknown'
@@ -14104,17 +14106,19 @@ function unheldBackground(sessionId) {
 }
 
 /**
- * 返答を終えて、保持役に載った pleiad_shell のジョブだけを待っている委譲の子か（更新・再起動を止めない。docs/specs/host.md「保持役と再起動」）。
- * finishChild が待つもののうち、ジョブのほかに残っているもの（ターン・合流・送信待ち・バックエンドの裏の作業・終わりの知らせ・孫）が無いときだけ true。
- * 新しいサーバーは起動で子を付け直し（agentTasks の adoptingSessions）、ジョブの終わりを子へ届けて結果を確定する
+ * 返答を終えた委譲の子が、委譲の孫を除けば新しいサーバーへ引き継げない待ちを残していないか（更新・再起動を止めない判定の一部。
+ * docs/specs/host.md「保持役と再起動」）。孫が引き継げるかは agentTasks.restartBlockers が再帰で見る。
+ * finishChild が待つもののうち、ターン・合流・送信待ち・バックエンドの裏の作業・終わりの知らせが無く、
+ * pleiad_shell のジョブは全部保持役に載っているときだけ true（待つものは、保持役のジョブか委譲の孫が要る）
  */
-function childWaitsOnHeldJobs(task) {
+function childWaitsOnHandover(task) {
   const id = task.sessionId;
   if (!id || task.status !== 'running' || sessionBusy(id) || agentTasks.joining(task.taskId) || outbox.busySessions().includes(id)) return false;
   if (awaitedBackground(id) || shellEndWaiting(id)) return false;
-  if (agentTasks.list(id).some(r => ['queued', 'running', 'cancelling'].includes(r.status) || ['pending', 'delivering'].includes(r.notification))) return false;
   const running = shellBridge.jobs(id).filter(job => job.running);
-  return running.length > 0 && running.every(job => job.held);
+  if (!running.every(job => job.held)) return false;
+  const children = agentTasks.list(id).some(r => ['queued', 'running', 'cancelling'].includes(r.status) || ['pending', 'delivering'].includes(r.notification));
+  return running.length > 0 || children;
 }
 
 /** 委譲の結果にする子の返答（agent-tasks.mjs の finalReply。Stop フックの続きの一言は飛ばす）。無ければ空文字 */
@@ -16155,9 +16159,9 @@ mainPort.on("message", async ({ data }) => {
     // 人の答えを待つサーバー側の承認（withdrawable）は、ほかに止める理由が無いときだけ取り下げて更新を通す。ここでは数えない（取り下げは下、lock を取れた後）
     const withdrawing = wait => data.preserveTurns && wait.withdrawable === true;
     const waits = blockingWaits().filter(wait => !wait.relay && stopping(wait) && !withdrawing(wait));
-    // 委譲の子。返答を終えて保持役のジョブだけを待っている子は、新しいサーバーが引き継ぐので止めない（childWaitsOnHeldJobs）。
+    // 委譲の子。返答を終えて保持役のジョブ・引き継げる孫だけを待っている子は、新しいサーバーが引き継ぐので止めない（childWaitsOnHandover）。
     // 残った子が全部、ターンの無いまま引き継げない裏の作業を待っているだけなら、理由は裏の作業と言う
-    const blockers = agentTasks.restartBlockers({ preservedTasks, handover: childWaitsOnHeldJobs, preserve: Boolean(data.preserveTurns) });
+    const blockers = agentTasks.restartBlockers({ preservedTasks, handover: childWaitsOnHandover, preserve: Boolean(data.preserveTurns) });
     const onBackground = blockers.length > 0 && blockers.every(b => !b.settling && b.sessionId && !sessionBusy(b.sessionId) && unheldBackground(b.sessionId));
     const steering = outbox.busySessions().filter(id => !preserved.has(id));
     const switchingIds = [...switching].filter(id => !runtime.turns.has(id));
