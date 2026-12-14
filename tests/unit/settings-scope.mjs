@@ -64,7 +64,7 @@ const BASE_KEYS = Object.freeze([
   'locale', 'composerHistoryRecall', 'composerSuggestions', 'notifyEvents', 'autoCompaction', 'primaryHost', 'delegationRouting', 'claudeAccount', 'backend', 'model',
   'effort', 'mode', 'account', 'backends', 'shellTool', 'contextRebuild', 'chromeIdleCloseMinutes', 'confirmAgentSites', 'confirmExternalLoads', 'agentSitePermissions',
   'externalSitePermissions', 'chromeProfileNotes', 'chromeNewProfile', 'browserAccess', 'chromeProfiles', 'computerUse', 'voice', 'botEnablement', 'plus',
-  'memoryLearnBackend', 'memoryLearnAt', 'memoryLearnPaused', 'memoryAutoLearn', 'memoryLearnFrom', 'plyInstructions', 'addedContext',
+  'memoryLearnBackend', 'memoryLearnAt', 'memoryLearnPaused', 'memoryAutoLearn', 'memoryLearnFrom', 'plyInstructions',
 ]);
 
 /** 表からアカウントの層を外したキー（この試験を書いた時点ではアカウントにも置けた）。乱数の例を作るときだけ、前の表と同じ数の値を引く */

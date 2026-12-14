@@ -1389,7 +1389,6 @@
       "computerUse": "Computer use",
       "delegationRouting": "Automatic delegate selection",
       "plyInstructions": "Pleiad's instructions",
-      "addedContext": "Delegation instruction switch (previous version)",
       "context": {
         "default": "Plugin defaults"
       }
@@ -2621,7 +2620,6 @@
     "computerUse": "Computer use settings (enabled, allow all apps, always-allowed apps). access is the permission (always: always allow, ask: ask first, off: don't use), derived from enabled and allowAllApps (off = enabled: false, always = allowAllApps: true, otherwise ask). Passing access sets both switches to match. Loosening needs the user's approval (except in a conversation in a mode with no confirmations and no limits).",
     "delegationRouting": "Automatic delegate selection (per-kind auto-select, tiers, candidates, per-tier thinking effort; no keys).",
     "plyInstructions": "The instruction items Pleiad adds to conversations.",
-    "addedContext": "The previous version's delegation-instruction switch (replaced by plyInstructions).",
     "context": {
       "default": "The default owner and scan settings for context (instructions, skills, MCP)."
     }

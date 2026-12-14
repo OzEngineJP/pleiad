@@ -54,7 +54,7 @@ export const SCOPE_TABLE = Object.freeze({
   browserAccess: H, chromeProfiles: H,
   computerUse: H, voice: H, botEnablement: H, plus: H,
   memoryLearnBackend: H, memoryLearnAt: H, memoryLearnPaused: H, memoryAutoLearn: H, memoryLearnFrom: H,
-  plyInstructions: H, addedContext: H,
+  plyInstructions: H,
 });
 
 /** 項目ごとに層を重ねるキー（オブジェクトの設定）。層には自分で変えた項目だけを置く */
