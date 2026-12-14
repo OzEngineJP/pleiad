@@ -20,7 +20,7 @@
 </header>
 <main class="legal">
 <h1>Privacy policy</h1>
-<p class="legal-meta">The policy was established on October 6, 2026.<br>Version 2.1 was revised and takes effect on December 12, 2026.</p>
+<p class="legal-meta">The policy was established on October 6, 2026.<br>Version 2.2 was revised and takes effect on December 14, 2026.</p>
 
 <p>Oz Engine Inc. (we or us) explains in this policy what information the Pleiad Android app (package name <code>dev.pleiad.android</code>), the Pleiad iOS app (bundle ID <code>dev.pleiad.app</code>), and the Pleiad Plus browser version, cloud hosts and integrations (the Service) handle and where it goes.</p>
 
@@ -30,21 +30,21 @@
 <p>The app sends what you do on the host’s screen (conversations, approvals, settings and so on), files you choose to send, your device’s name (on Android, the name in your device settings, or the manufacturer and model; on iOS, the device name) and the app version.</p>
 <h3>The relay you run</h3>
 <p>A relay you run yourself is operated by you (or the owner of the host), not by us. The relay cannot read the content, but to connect the two sides it can see the host and device identifiers, connection tokens, IP addresses, when and how long you connect, and how much data is sent.</p>
-<h3>Our servers (reading the Pleiad Plus configuration)</h3>
-<p>The app reads, from our servers, the configuration that says whether Pleiad Plus is available. It does this even when you are not signed in, sending connection information such as your IP address and the app’s kind and version.</p>
+<h3>Our servers (reading the Pleiad Plus configuration, including from Pleiad on PCs)</h3>
+<p>The app and Pleiad on PCs read, from our servers, the configuration that says whether Pleiad Plus is available. They do this even when you are not signed in, sending connection information such as your IP address and the app’s kind and version.</p>
 <h3>Google’s QR code scanner (Android)</h3>
 <p>On Android, pairing QR codes are read with the QR code scanner of Google Play services (ML Kit), and images are processed on the device. Google collects device and app information, performance metrics and similar data to diagnose and measure this feature (<a href="https://developers.google.com/ml-kit/android-data-disclosure">ML Kit data disclosure</a>, <a href="https://policies.google.com/privacy">Google Privacy Policy</a>). You can also pair by pasting the code. On iOS, QR codes are read on the device and are not sent anywhere.</p>
 <h3>Other websites</h3>
 <p>Links on the host’s screen open in another app, such as your browser. When something shown on the host’s screen loads images or scripts from another website, your device connects to that site directly, and the site sees connection information such as your IP address. Those sites handle data under their own policies.</p>
 
 <h2>2. When you sign in to Pleiad Plus</h2>
-<p>This section applies when users sign in to Pleiad Plus in the Service. Sign-in uses Google’s sign-in mechanism, and sign-in information is also sent to Google. If we offer single sign-on for an organization, its designated identity provider also processes sign-in information. We store sign-in records as an irreversible hash of the cookie value and keep up to 20 per person, removing the least recently used first.</p>
+<p>This section applies when users sign in to Pleiad Plus in the Service. You can sign in with a Google or Apple account. In either case, the sign-in mechanism uses Google’s authentication service, and sign-in information is sent to Google. When you sign in with Apple, it is also sent to Apple. If we offer single sign-on for an organization, its designated identity provider also processes sign-in information. We store sign-in records as an irreversible hash of the cookie value and keep up to 20 per person, removing the least recently used first.</p>
 <p>While signed in, our servers receive:</p>
 <ul>
   <li>Your email address, user ID and sign-in method</li>
   <li>Connection information: host and device identifiers, IP addresses, when you connect, and how much data is sent</li>
 </ul>
-<p>This information is used to provide the sign-in, relay and sync features. Refer to sections 3 and 4 for cloud hosts and workspaces.</p>
+<p>Refer to sections 3 and 4 for cloud hosts and workspaces.</p>
 <p>When you use Plus in Pleiad on your PC, our servers likewise receive the information above, and each feature sends the following:</p>
 <ul>
   <li>Host registration: to connect to the official relay, your PC’s identifier, name, OS type and Pleiad version are registered to your account.</li>
@@ -53,12 +53,12 @@
 </ul>
 
 <h2>3. Cloud host data</h2>
-<p>Cloud hosts store working files, AI conversations and settings on servers in Japan. Backups are encrypted and stored with Cloudflare (see section 9). During an incident, we may temporarily move this data to Google servers in Tokyo.</p>
+<p>Cloud hosts store working files, AI conversations and settings on servers in Japan. Backups are encrypted and stored with Cloudflare (see section 10). During an incident, we may temporarily move this data to Google servers in Tokyo.</p>
 <p>As the operator of the cloud host, we can access files stored on it. We read their contents only when necessary to troubleshoot an incident.</p>
 
 <h2>4. Workspaces and public sharing</h2>
 <p>Workspaces handle page content, database rows, attachments such as images, and information about who edited them and when. Data is encrypted at rest in a database on virtual private servers in Japan. Backups are stored with Cloudflare. We process workspace data in a form our servers can read to support collaboration and public sharing.</p>
-<p>Anyone with a <code>pub.pleiad.dev</code> link can view a public page without signing in. The link contains a 256-bit random value, which we store as an irreversible hash. The publisher can choose an expiry. A link stops working when it expires, when publishing is stopped or the link is regenerated, and when the publisher leaves the organization or loses permission to share. We ask search engines not to index public pages by default and allow indexing only for pages the publisher has opted in. Public pages do not use cookies. If organization owners or administrators turn off public sharing, all of the organization’s public links stop working. Anyone can use “Report” on a public page to send a reason (up to 1,000 characters) without signing in. We email the reason and an identifier of the publication to our operators. We do not ask for the reporter’s name or contact details, and we use the connecting IP address temporarily to limit the number of reports. Claims of infringement and similar requests can also be sent to the contact address in section 12.</p>
+<p>Anyone with a <code>pub.pleiad.dev</code> link can view a public page without signing in. The link contains a 256-bit random value, which we store as an irreversible hash. The publisher can choose an expiry. A link stops working when it expires, when publishing is stopped or the link is regenerated, and when the publisher leaves the organization or loses permission to share. We ask search engines not to index public pages by default and allow indexing only for pages the publisher has opted in. Public pages do not use cookies. If organization owners or administrators turn off public sharing, all of the organization’s public links stop working. Anyone can use “Report” on a public page to send a reason (up to 1,000 characters) without signing in. We email the reason and an identifier of the publication to our operators. We do not ask for the reporter’s name or contact details, and we use the connecting IP address temporarily to limit the number of reports. Claims of infringement and similar requests can also be sent to the contact address in section 13.</p>
 <p>You can invite people outside the organization to a page as guests. Our servers do not send the invitation email. Instead, your email app opens a draft with the recipient and the link. We store the recipient’s email address as an irreversible hash and in partly masked form. The guest signs in with a verified email address that matches the invitation. Guests can use the invited page and, if specified, its child pages. If organization owners or administrators turn off guest invitations, invitations not yet accepted stop working.</p>
 
 <h2>5. What organization owners and administrators can see</h2>
@@ -67,16 +67,27 @@
 
 <h2>6. Slack and Discord integrations</h2>
 <p>When you connect Slack or Discord, we process messages that mention @pleiad (up to 6,000 characters), the sender’s identifier, workspace or server, channel and thread identifiers, and timestamps. We use this data to deliver requests to the cloud host and post replies in the original thread. We do not receive attachments or read messages without an @pleiad mention. If the sender’s account is unlinked, we keep the encrypted message for up to ten minutes and discard it if the sender does not link the account within that time. We delete processing records other than message text after seven days. See section 7 for requests sent to AI models.</p>
-<p>To remove integration data, disconnect Slack or Discord in your Pleiad Plus account. We remove the account link and discard undelivered messages. Delivered messages remain in the cloud host’s conversation. Delete the conversation on the host to remove that copy. Replies already sent remain in the Slack or Discord thread. To remove them, use the deletion features and permissions of that service or ask the workspace or server administrator. You can request deletion of integration data we handle using the contact address in section 12.</p>
+<p>To remove integration data, disconnect Slack or Discord in your Pleiad Plus account. We remove the account link and discard undelivered messages. Delivered messages remain in the cloud host’s conversation. Delete the conversation on the host to remove that copy. Replies already sent remain in the Slack or Discord thread. To remove them, use the deletion features and permissions of that service or ask the workspace or server administrator. You can request deletion of integration data we handle using the contact address in section 13.</p>
 
 <h2>7. Sending data to AI model providers</h2>
-<p>Pleiad Plus AI features send your request and the context needed to process it, such as conversation history, excerpts of files read by the model and tool results, from our servers through OpenRouter (United States) to model providers. With every request, we instruct OpenRouter to use only providers that do not collect user data (that is, do not use it for training or retain it), and we do not send the request if no such provider is available. To calculate credit usage, we record the model, token count, cost and time. Our model usage logs and usage ledger exclude the text of requests and responses. Section 3 describes conversation history on the host.</p>
+<p>Pleiad Plus AI features send your request and the context needed to process it, such as conversation history, excerpts of files read by the model and tool results, from our servers through OpenRouter (United States) to model providers. With every request, we instruct OpenRouter to use only providers that do not collect user data (that is, do not use it for training or retain it), and we do not send the request if no such provider is available. In addition to work requested by the user, processing that the host performs in the background (such as organizing memories) is handled in the same way. To calculate credit usage, we record the model, token count, cost and time. Our model usage logs and usage ledger exclude the text of requests and responses. Section 3 describes conversation history on the host.</p>
 <p>Content sent on a host (your PC or a cloud host) to AI services that you use with your own accounts or keys, such as Claude Code or Codex, is governed by the provider’s policies.</p>
 
 <h2>8. Payments</h2>
-<p>Stripe processes payments for Individual Plus, organization fees, credit top-ups and additional storage. Stripe collects card numbers and other payment method details; we do not. With auto top-up, Stripe charges the card on file as you set it up. To manage subscriptions and allocations, we process the Stripe customer ID, email address, user ID, subscription and payment status, and auto top-up settings (the balance threshold, the amount to buy and the limit per billing period). For organization payments, we also process the organization ID. To treat an Individual Plus subscription as the same entitlement as an in-app purchase, we send the user ID and subscription ID to RevenueCat. We keep billing records (subscription, payment and refund records) for 7 years from the end of the fiscal year of the transaction (10 years for years whose losses are carried forward), as required by the Corporation Tax Act and other laws of Japan.</p>
+<p>Stripe processes payments made on the web for Individual Plus, organization fees, credit top-ups and additional storage. Stripe collects card numbers and other payment method details; we do not. With auto top-up, Stripe charges the card on file as you set it up. To manage subscriptions and allocations, we process the Stripe customer ID, email address, user ID, subscription and payment status, and auto top-up settings (the balance threshold, the amount to buy and the limit per billing period). For organization payments, we also process the organization ID. When you buy Individual Plus through in-app purchase, Apple processes payment on iOS and Google processes payment on Android, and we do not receive card numbers or other payment method details. To manage entitlements, we receive the store, product, subscription status and expiry through RevenueCat, and send the user ID and subscription ID to RevenueCat. Individual Plus purchased on the web is also sent to RevenueCat so that it is treated as the same entitlement. We keep billing records (subscription, payment and refund records) for 7 years from the end of the fiscal year of the transaction (10 years for years whose losses are carried forward), as required by the Corporation Tax Act and other laws of Japan.</p>
 
-<h2>9. Processing by providers outside Japan</h2>
+<h2>9. Purposes of use</h2>
+<p>We use the information described in this policy for the following purposes.</p>
+<ul>
+  <li>Providing the Service (sign-in, relay, synchronization, cloud hosts, workspaces, public sharing, integrations, and AI features)</li>
+  <li>Billing, granting and calculating credits, and managing subscriptions</li>
+  <li>Verifying identity, preventing and investigating abuse and attacks, and responding to incidents</li>
+  <li>Notifying users of changes to the terms or this policy, changes to or termination of the Service, deletion notices, and similar matters</li>
+  <li>Responding to inquiries, requests for disclosure and similar requests, reports, and claims of rights infringement</li>
+  <li>Keeping records required by law</li>
+</ul>
+
+<h2>10. Processing by providers outside Japan</h2>
 <p>Depending on the features used, we send or entrust information to the following providers. Cloud host and workspace data is stored mainly on virtual private servers in a data center in Japan, which is not one of the providers in the table below.</p>
 <div class="legal-table">
 <table>
@@ -84,28 +95,34 @@
     <tr><th>Provider</th><th>Information and purpose</th><th>Location</th></tr>
   </thead>
   <tbody>
+    <tr><td>Apple</td><td>Sign-in information for Apple and payment and subscription information for in-app purchases (section 8)</td><td>United States</td></tr>
     <tr><td>Cloudflare</td><td>Storage of encrypted backups, DNS and monitoring</td><td>US provider. Backups are stored in the Asia-Pacific (APAC) region (the region is a best-effort placement and the country is not guaranteed)</td></tr>
-    <tr><td>Google</td><td>Sign-in information and cloud host data during incident recovery</td><td>US provider. Recovery servers are in Tokyo</td></tr>
+    <tr><td>Google</td><td>Sign-in information, payment and subscription information for Google Play (section 8), and cloud host data during incident recovery</td><td>US provider. Recovery servers are in Tokyo</td></tr>
     <tr><td>OpenRouter and model providers</td><td>Requests and context described in section 7</td><td>United States and other countries</td></tr>
     <tr><td>Stripe</td><td>Payment and subscription information described in section 8</td><td>Our Stripe account is a Japanese account and the contracting entity is Stripe Japan, Inc. Data may be transferred to the United States and India</td></tr>
-    <tr><td>RevenueCat</td><td>User ID and subscription ID described in section 8</td><td>United States</td></tr>
+    <tr><td>RevenueCat</td><td>User ID, subscription ID, subscription status and expiry described in section 8</td><td>United States</td></tr>
     <tr><td>Resend</td><td>Recipients and content of notification email, such as credit usage, organization deletion and stopped host deletion notices, and the content of public page reports</td><td>United States</td></tr>
     <tr><td>Slack and Discord</td><td>Replies sent to the original thread as described in section 6</td><td>United States</td></tr>
   </tbody>
 </table>
 </div>
 
-<h2>10. Security measures</h2>
-<p>Conversation traffic between devices and hosts is encrypted end to end, and connections to relays and Pleiad Plus servers are also encrypted. Section 3 describes data on cloud hosts and section 4 describes workspaces.</p>
+<h2>11. Security measures</h2>
+<p>We take the following measures for the personal data we hold.</p>
+<ul>
+  <li>Physical measures: our servers are located in facilities operated by data center providers that control entry and exit.</li>
+  <li>Technical measures: conversation traffic between devices and hosts is encrypted end to end, and connections to relays and Pleiad Plus servers are also encrypted. Workspace data is encrypted at rest, and cloud host backups are encrypted for storage. When authorized staff read an organization page to troubleshoot an incident, we record the reason in the audit log (section 5).</li>
+  <li>Understanding the external environment: personal data is stored mainly in Japan. The information sent or entrusted to foreign providers and their countries are listed in the table in section 10. Backups are stored by Cloudflare (a US provider) in the Asia-Pacific region. We cannot identify the country because Cloudflare does not guarantee in which country within this region the data is placed.</li>
+</ul>
 
-<h2>11. Retention and deletion</h2>
+<h2>12. Retention and deletion</h2>
 <p>We keep the account-linked information in section 2 until the user leaves. Information stored on your device (paired hosts, keys and settings) is deleted when you remove a host from the list or uninstall the app. The records of a relay you run yourself and the host’s conversation history are kept by the users who run them, and they can delete them.</p>
 <p>When an individual leaves, we delete their account and the individual usage data we manage, including PC registrations, synced settings, usage records, personal workspaces and public links, personal cloud hosts and their stored data, and Slack and Discord account links. You can leave from the account page in the browser or from Manage account in the app. Organization pages stay with the organization. Audit logs are retained for up to 365 days. Records of deletion (when and what was deleted; for deletion by the user, the user ID is kept only in an irreversible form) are retained for 2 years, and billing records for the period in section 8.</p>
 <p>Cancelling Individual Plus does not by itself delete personal data; personal data is retained until you leave. When an organization is cancelled, once 30 days have passed after the end of the billing period, we delete its workspaces, including pages, databases and attachments, public links, cloud hosts and their stored data. We email owners and administrators 7 days and 1 day before deletion.</p>
-<p>We may delete a cloud host 90 days after it stops. If we do, we email the host owner’s account address 30 days, 7 days and 1 day before the deletion (if our systems were down and the notices are late, we may skip the 7-day notice). We do not delete a host until 30 days after the first notice. If you start a host during that period, the 90 days are counted again from the next time it stops.</p>
+<p>The retention period and deletion notices for stopped cloud hosts follow Article 7 of the Terms of Service.</p>
 <p>Data deleted from active storage, including when you leave or cancel or when we delete a stopped host, remains in our backups for up to 35 days after deletion and is then removed. We may be able to restore it on request during this period, subject to availability.</p>
 
-<h2>12. Operator and contact</h2>
+<h2>13. Operator and contact</h2>
 <p>Pleiad Plus is operated by Oz Engine Inc.</p>
 <p>Address: Shibuya Dogenzaka Tokyu Building 2F-C, 1-10-8 Dogenzaka, Shibuya-ku, Tokyo 150-0043, Japan</p>
 <p>Representative: Fumihiko Irimae, Representative Director</p>

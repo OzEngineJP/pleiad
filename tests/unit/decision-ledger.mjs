@@ -307,7 +307,7 @@ export default function (t) {
     const safe = add(ja, 'R20 Google Play 開発者サービス <span hidden>R2</span>');
     t.ok('別の単語の一部・非表示の名前は通る', !check(safe, en));
     for (const html of [ja, en]) {
-      const large = add(html, 'あ'.repeat(6000));
+      const large = add(html, 'あ'.repeat(config.bytes[html === ja ? 'ja' : 'en']));
       t.ok('日英それぞれの本文のバイト数に上限がある', check(html === ja ? large : ja, html === en ? large : en).includes('上限'));
     }
     for (const name of config.forbidden) {
