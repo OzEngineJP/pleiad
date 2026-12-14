@@ -50,6 +50,8 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
   // 人が答えた・外した項目の頭 → そのときの返事待ちの時刻（syncTodoWaits が載せ直さない間）。waitingAtOf は最後の集め直しで見た時刻
   const answered = new Map();
   const waitingAtOf = new Map();
+  // permissionOpened が sessionPlace を待つ間に permissionSettled が届いたら、行を足した直後に決着させる
+  const openingPermissions = new Map();
   const guard = (what, fn) => async (...args) => {
     try { return await fn(...args); } catch (e) { log(`notification inbox: ${what} failed: ${String(e?.message ?? e)}`); return null; }
   };
@@ -260,15 +262,29 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
     permissionOpened: guard('permission opened', async ({ id, sessionId, kind = 'tool', via = null, chrome = false, recipientUid = null }) => {
       const target = via || sessionId;
       if (!target || !id) return null;
-      const place = await sessionPlace(target);
-      if (place.sb && hiddenKinds.has(place.sb.kind)) return null;
-      return inbox.add({
-        kind: 'wait', dedupeKey: `wait:${id}`, sessionId: target, channelId: place.channelId, viewing: viewing(target),
-        data: { ask: chrome ? 'chrome' : kind === 'question' ? 'question' : 'approval', ...waitPlaceData(place),
-          ...(recipientUid ? { recipientUid } : {}) },
-      });
+      const pending = { settled: null };
+      openingPermissions.set(id, pending);
+      try {
+        const place = await sessionPlace(target);
+        if (place.sb && hiddenKinds.has(place.sb.kind)) return null;
+        const row = inbox.add({
+          kind: 'wait', dedupeKey: `wait:${id}`, sessionId: target, channelId: place.channelId, viewing: viewing(target),
+          data: { ask: chrome ? 'chrome' : kind === 'question' ? 'question' : 'approval', ...waitPlaceData(place),
+            ...(recipientUid ? { recipientUid } : {}) },
+        });
+        if (pending.settled) {
+          inbox.settle(`wait:${id}`, permissionOutcome(pending.settled.answer, { kind: pending.settled.kind ?? kind }), { answeredBy: pending.settled.answeredBy ?? null });
+        }
+        return row;
+      } finally {
+        if (openingPermissions.get(id) === pending) openingPermissions.delete(id);
+      }
     }),
-    permissionSettled: guard('permission settled', async ({ id, answer, kind = 'tool', answeredBy = null }) => inbox.settle(`wait:${id}`, permissionOutcome(answer, { kind }), { answeredBy })),
+    permissionSettled: guard('permission settled', async ({ id, answer, kind = 'tool', answeredBy = null }) => {
+      const pending = openingPermissions.get(id);
+      if (pending) pending.settled = { answer, kind, answeredBy };
+      return inbox.settle(`wait:${id}`, permissionOutcome(answer, { kind }), { answeredBy });
+    }),
 
     commandStuck: guard('command stuck', async ({ sessionId, id }) => {
       if (!sessionId || !id) return null;

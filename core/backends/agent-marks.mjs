@@ -44,6 +44,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     plyContext: 'turn',
     browser: true,
     computerUse: { images: 'inline', waitSliceMs: null },
+    handover: true,          // CLI を保持役に載せ、新しいサーバーが付け直す（pleiad-agent-held.mjs。接続先の turn は載せない）
   },
   claude: {
     // server の compactConversation が /compact を発言として送る（compact() は持たない）
