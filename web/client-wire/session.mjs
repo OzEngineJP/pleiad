@@ -174,7 +174,7 @@ export function wireSession() {
     get newGroupItem() { return app.newGroupItem; }, get openSettings() { return app.openSettings; },
     get narrowView() { return app.narrowView; }, get drawerOpen() { return app.drawerOpen; },
     get copy() { return app.copy; }, get workComposer() { return app.workComposer; },
-    get cloudStatus() { return app.plusHost?.status; },
+    get cloudStatus() { return app.plusHost?.status; }, get hostConnections() { return app.hostConnections; },
     get firstSend() { return app.submittingMessages?.has(null) ? app.receipts?.get('') : null; },
     get visibleSessionRows() { return app.visibleSessionRows; }, get sidebarWrites() { return app.sidebarWrites; },
     get nativeAddress() { return app.nativeAddress; }, get pendingRows() { return app.pendingRows; },

@@ -551,6 +551,23 @@ export default async function (t) {
       t.ok('チャットの状態一覧には通常の会話を出し、bot の会話を独立した行にしない', groups.textContent.includes('Ordinary') && !groups.textContent.includes('task'));
       const mark = groups.querySelector('.row-ch');
       t.ok('スレッドの行はチャンネル名を添え、状態へ移せる', mark?.textContent.includes('チャット') && Boolean(mark.closest('[draggable="true"]')), groups.textContent);
+      // PC 版の形（実際の配線）: 作成先が停止中の組織のクラウドなら、脇の「新しい bot」は bots.enabled を読まず bot の作成画面へ進む
+      const reads = [];
+      const navigated = [];
+      const stopped = { state: 'cloud-stopped', cloud: true, wake: async () => {}, onState: () => () => {}, request: async op => { reads.push(op); return {}; } };
+      const connectionOf = app.hostConnections.hostConnection;
+      app.hostConnections.hostConnection = () => stopped;
+      app.defaultHost = () => 'org-cloud';
+      app.botEnablement = { request: async () => { reads.push('bots.enabled'); return false; } };
+      app.nativeNavigation = { open: address => navigated.push(address) };
+      app.side.setFace('channels');
+      app.side.render([], {});
+      await new Promise(requestAnimationFrame);
+      document.getElementById('side-add-bots-heading')?.click();
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('PC 版の形: 停止中の組織のクラウドが作成先なら、脇の新しい bot は bots.enabled を読まず作成画面へ進む',
+        reads.length === 0 && JSON.stringify(navigated) === JSON.stringify([{ kind: 'bot', id: 'new' }]), JSON.stringify({ reads, navigated }));
+      app.hostConnections.hostConnection = connectionOf;
       await app.writeMode('away', 'plan');
       await app.readRunning('away');
       t.ok('本体の会話のモード変更と中断後の再確認は会話のホストへ送り、手元の稼働を残す',
