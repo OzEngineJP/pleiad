@@ -172,3 +172,104 @@ export function openData(directory) {
     return { db: handle.db, release() { handle.release(); unlock(); } };
   } catch (e) { unlock(); throw e; }
 }
+
+/** 止まったデータ置き場を、移行も書き込みもせずにそのまま読める形式番号の下限（6→7・7→8 は ToDo の行だけを変える） */
+export const READ_ONLY_MIN_SCHEMA = 6;
+
+/**
+ * 読み取り専用の形式確認。ロックも移行も書き込みも一切しない。
+ * data-schema.json が 6..DATA_SCHEMA なら ok: true。形式不明なら開かない。
+ */
+export function checkDataSchemaReadOnly(directory, { readFile = null } = {}) {
+  assertNotGuarded(directory, 'read');
+  const file = path.join(directory, 'data-schema.json');
+  let raw = null;
+  try {
+    raw = readFile ? readFile(file) : fs.readFileSync(file, 'utf8');
+  } catch (e) {
+    if (e?.code !== 'ENOENT') {
+      if (e?.code === 'UNSAFE_PATH' || e?.code === 'TOO_LARGE') throw e;
+      return { ok: false, reason: 'schema_unreadable', supportedRange: [READ_ONLY_MIN_SCHEMA, DATA_SCHEMA] };
+    }
+  }
+  if (raw !== null) {
+    let schema;
+    try {
+      schema = JSON.parse(raw).schema;
+      if (!Number.isInteger(schema)) throw new Error('Invalid schema');
+    } catch {
+      return { ok: false, reason: 'schema_unreadable', supportedRange: [READ_ONLY_MIN_SCHEMA, DATA_SCHEMA] };
+    }
+    if (schema < READ_ONLY_MIN_SCHEMA) {
+      return { ok: false, reason: 'schema_too_old', schema, supportedRange: [READ_ONLY_MIN_SCHEMA, DATA_SCHEMA] };
+    }
+    if (schema > DATA_SCHEMA) {
+      return { ok: false, reason: 'schema_too_new', schema, supportedRange: [READ_ONLY_MIN_SCHEMA, DATA_SCHEMA] };
+    }
+    return { ok: true, schema };
+  }
+  if (legacyFiles(directory).length) {
+    return { ok: false, reason: 'schema_too_old', schema: 1, supportedRange: [READ_ONLY_MIN_SCHEMA, DATA_SCHEMA] };
+  }
+  return { ok: false, reason: 'schema_unreadable' };
+}
+
+/**
+ * データ置き場の DB を、置き場に一切書かずに読み取り専用で開く（pleiad.db と -wal を scratchDir へ写してから開く）。
+ * ロック（pleiad.lock.db）・形式の移行・表の追加は一切行わない。DB が無ければ db: null で返す。
+ */
+export function openDataReadOnly(directory, { scratchDir, readFile = null, copyFile = null } = {}) {
+  assertNotGuarded(directory, 'read');
+  if (!scratchDir) throw new Error('openDataReadOnly: scratchDir is required');
+  const check = checkDataSchemaReadOnly(directory, { readFile });
+  if (!check.ok) return check;
+  const sourceDb = dbPath(directory);
+  const sourceWal = `${sourceDb}-wal`;
+  const scratch = fs.realpathSync(scratchDir);
+  const rel = path.relative(fs.realpathSync(directory), scratch);
+  if (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep)) {
+    throw new Error('scratchDir must be outside the data directory');
+  }
+  const tempDir = fs.mkdtempSync(path.join(scratch, 'pleiad-ro-'));
+  const cleanup = () => { try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* 掃除だけ */ } };
+  const targetDb = dbPath(tempDir);
+  const targetWal = `${targetDb}-wal`;
+  const copy = (from, to) => {
+    if (copyFile) return copyFile(from, to);
+    if (!fs.existsSync(from)) return false;
+    fs.copyFileSync(from, to);
+    return true;
+  };
+  let db = null;
+  try {
+    const copied = copy(sourceDb, targetDb);
+    if (!copied) {
+      cleanup();
+      return { ok: true, schema: check.schema, db: null, release() {} };
+    }
+    copy(sourceWal, targetWal);
+    const reason = checkDb(targetDb);
+    if (reason) {
+      cleanup();
+      return { ok: false, reason: 'db_invalid', supportedRange: [READ_ONLY_MIN_SCHEMA, DATA_SCHEMA] };
+    }
+    db = openRaw(targetDb, { readOnly: true });
+    db.exec('PRAGMA query_only = ON');
+    let released = false;
+    return {
+      ok: true,
+      schema: check.schema,
+      db,
+      release() {
+        if (released) return;
+        released = true;
+        try { db.close(); } catch { /* 閉じるだけ */ }
+        cleanup();
+      },
+    };
+  } catch (e) {
+    try { db?.close(); } catch { /* 閉じるだけ */ }
+    cleanup();
+    throw e;
+  }
+}

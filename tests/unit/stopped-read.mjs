@@ -1,0 +1,177 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { buildSamples } from './stopped-read-samples.mjs';
+import { createStoppedReader } from '../../core/stopped-read/reader.mjs';
+import { readAgentHistory, historyMessages } from '../../core/backends/pleiad-agent.mjs';
+import { acquire, conversationTable, sessionTable } from '../../core/db.mjs';
+import { conversationScope } from '../../core/conversations.mjs';
+import { DATA_SCHEMA } from '../../core/data-schema.mjs';
+import { registry } from '../../core/ops/index.mjs';
+import { createFixedScopeNarrow } from '../../core/ops/workspace-scope.mjs';
+import { sanitizeBotRow, sanitizeChannelRow } from '../../core/stopped-read/sanitize.mjs';
+
+export const name = 'stopped-read';
+export const title = '停止中の読み取りと実行中のホストの可視範囲・保存内容が一致する';
+
+async function snapshot(root) {
+  const files = {};
+  for (const rel of await fs.readdir(root, { recursive: true })) {
+    const file = path.join(root, rel);
+    const stat = await fs.stat(file, { bigint: true });
+    if (stat.isFile()) files[rel] = [stat.mtimeNs, createHash('sha256').update(await fs.readFile(file)).digest('hex')];
+  }
+  return files;
+}
+
+const json = (file, value) => fs.writeFile(file, JSON.stringify(value));
+const ids = rows => rows.map(r => r.id).sort();
+
+export default async function (t) {
+  await buildSamples(async ({ tmp, dataDir, answers, channelIds, aliases, owner, rosters, channels, ctxOf, belongings }) => {
+    const agentDir = path.join(tmp, 'agent');
+    const scratchDir = path.join(tmp, 'scratch');
+    const schema = path.join(dataDir, 'data-schema.json');
+    const options = { agentDir, dataDir, scratchDir };
+    await fs.mkdir(scratchDir);
+    await fs.mkdir(path.join(dataDir, 'conversations'));
+    await json(schema, { schema: DATA_SCHEMA });
+    const { db, release } = acquire(dataDir);
+    const backend = 'pleiad-agent';
+    const entries = {};
+    const dir = id => path.join(agentDir, '.pleiad-agent', 'sessions', id);
+    const saved = { role: 'assistant', uuid: 'kept', at: 12, ts: 12, text: 'stored' };
+    for (const [id, workspaceId, nativeId] of [
+      ['chat', 'org_a', 'native'], ['personal', null], ['stored', 'org_b'], ['missing', 'org_a', 'absent'],
+      ['locked', 'org_a', 'encrypted'], ['large', 'org_a', 'big'], ['empty', 'org_a'], ['other', 'org_a', 'other'],
+      ['bot', 'org_a'], ['broken', 'org_a', 'broken'],
+    ]) {
+      entries[id] = { backend, info: { workspaceId }, nativeId };
+      sessionTable(db).writeAll(id, { title: id, backend: id === 'other' ? 'fake' : backend, bot: id === 'bot', unsent: id === 'empty' });
+      if (!nativeId) await json(path.join(dataDir, 'conversations', id + '.json'), { messages: id === 'empty' ? [] : [{ ...saved, extra: 'hidden' }] });
+      else await fs.mkdir(dir(nativeId), { recursive: true });
+    }
+    conversationTable(db).save(Object.entries(entries).map(([id, record]) => [id, JSON.stringify(record)]));
+    release();
+    await json(path.join(dir('native'), 'meta.json'), { id: 'native' });
+    await json(path.join(dir('native'), 'snapshot.json'), { messages: ['user', 'assistant'].map((role, i) =>
+      ({ role, id: 'm' + i, createdAt: i, content: [{ kind: 'text', text: role }] })) });
+    await fs.writeFile(path.join(dir('encrypted'), 'snapshot.json'), 'PLEIADEA');
+    await fs.writeFile(path.join(dir('broken'), 'snapshot.json'), '{');
+    const big = await fs.open(path.join(dir('big'), 'snapshot.json'), 'w');
+    await big.truncate(64 * 1024 * 1024 + 1);
+    await big.close();
+    const general = channelIds.find(id => aliases.get(id) === 'c_general');
+    await channels.post({ channelId: general, text: 'first', presents: [{ html: 'hidden' }] }, { kind: 'human' });
+    await json(path.join(dataDir, 'statuses.json'), { version: 2, workspaces: { org_a: { sample: { createdAt: 1 } } } });
+    const nativeMessages = historyMessages((await readAgentHistory('native', agentDir)).messages);
+    const before = await snapshot(tmp);
+    assert.ok(before[path.join('data', 'pleiad.db-wal')]);
+    const reader = createStoppedReader(options);
+    const ownerA = { uid: owner, hostOwnerUid: owner, owner: true, workspaceId: 'org_a' };
+    try {
+      const bad = createStoppedReader({ ...options, scratchDir: dataDir });
+      await assert.rejects(bad.handle({ ...ownerA, kind: 'lists' }), /scratchDir/);
+      await bad.close();
+      assert.deepEqual(reader.allowedOps(), new Set(registry.ops.filter(op => op.whenStopped === 'read').map(op => op.id)));
+      for (const op of ['channels.post', 'bots.get', 'unknown']) assert.equal((await reader.handle({ op })).code, 'OP_NOT_ALLOWED');
+      assert.equal((await reader.handle({ command: 'deleteSession' })).code, 'COMMAND_NOT_ALLOWED');
+      const { access } = conversationScope(entries);
+      for (const { uid, workspaceId, owner: isOwner, bots, channels: listed, people } of answers) {
+        const who = { uid, workspaceId, owner: isOwner, hostOwnerUid: owner };
+        const ask = q => reader.handle({ ...who, ...q });
+        const live = { ...ctxOf({ uid: isOwner ? null : uid, workspaceId }),
+          narrow: createFixedScopeNarrow({ workspaceId, access, belongings, nonOwner: !isOwner, actorUid: uid, locale: 'ja' }) };
+        const lists = await ask({ kind: 'lists' });
+        assert.deepEqual(lists.bots, bots.map(sanitizeBotRow));
+        assert.deepEqual(ids(lists.channels), ids(listed));
+        assert.deepEqual((await ask({ kind: 'lists', offset: 1 })).channels, lists.channels.slice(1));
+        assert.deepEqual((await ask({ op: 'bots.list' })).result.bots, lists.bots);
+        assert.deepEqual(ids((await ask({ op: 'channels.list' })).result.channels), ids(listed));
+        assert.ok(!JSON.stringify(lists).match(/"(persona|folders|iconImage|memo|createdBy)":/));
+        for (const channelId of channelIds) {
+          const args = { channelId };
+          const get = await ask({ op: 'channels.get', args });
+          const read = await ask({ op: 'channels.read', args });
+          const channel = await ask({ kind: 'channel', channelId });
+          const members = await ask({ kind: 'people', channelId });
+          const visible = listed.find(c => c.id === channelId);
+          if (!visible) {
+            assert.equal(get.ok, false);
+            assert.equal(read.ok, false);
+            assert.equal(channel.reason, 'not_found');
+            assert.equal(members.reason, 'not_found');
+            continue;
+          }
+          const invoke = op => registry.invoke(live.principal, op, args, live);
+          const expectedChannel = sanitizeChannelRow((await invoke('channels.get')).result);
+          assert.deepEqual(get.result, expectedChannel);
+          assert.deepEqual(lists.channels.find(c => c.id === channelId), expectedChannel);
+          const posts = (await invoke('channels.read')).result.posts;
+          assert.deepEqual(channel.posts, posts.map(({ presents, ...post }) =>
+            presents?.length ? { ...post, presentsOmitted: true } : post));
+          assert.deepEqual(read.result.posts, channel.posts);
+          if (channelId === general) {
+            assert.equal(channel.posts[0].presentsOmitted, true);
+            assert.ok(!('presents' in channel.posts[0]));
+          }
+          const expected = people[channelId];
+          assert.deepEqual(members.people, expected.people.map(({ uid, addedBy, addedAt }) => ({ uid, addedBy, addedAt })));
+          assert.equal(members.enabled, expected.enabled);
+          const full = await ask({ op: 'channels.people', args, roster: rosters[workspaceId] });
+          assert.deepEqual(full.result, { ...expected, canRemove: false });
+        }
+        const visible = access(workspaceId);
+        assert.deepEqual(ids(lists.sessions), Object.keys(entries).filter(id => visible(id) && !['bot', 'empty'].includes(id)).sort());
+        assert.deepEqual((await ask({ command: 'listSessions' })).result.sessions, lists.sessions);
+        for (const sessionId of Object.keys(entries)) {
+          const chat = await ask({ kind: 'chat', sessionId, limit: 1 });
+          const load = await ask({ command: 'loadSession', args: { sessionId, limit: 1 } });
+          const reason = !visible(sessionId) || sessionId === 'bot' ? 'not_found' :
+            ({ missing: 'no_snapshot', locked: 'encrypted', large: 'too_large', broken: 'no_snapshot', other: 'unsupported_backend' })[sessionId];
+          assert.equal(chat.reason, reason, sessionId);
+          assert.equal(load.reason, reason);
+          if (reason) continue;
+          assert.deepEqual(chat, { state: 'ready', ...load.result });
+          if (sessionId === 'chat') {
+            assert.deepEqual(chat.messages, nativeMessages.slice(-1));
+            assert.equal(chat.messages[0].text, 'assistant');
+            assert.equal(chat.nextBefore, 1);
+            assert.equal((await ask({ kind: 'chat', sessionId, before: 1 })).messages[0].text, 'user');
+          } else assert.deepEqual(chat.messages, sessionId === 'empty' ? [] : [saved]);
+        }
+        const statuses = await ask({ op: 'statuses.list' });
+        assert.equal(statuses.ok, true);
+        assert.equal(JSON.stringify(statuses.result).includes('sample'), workspaceId === 'org_a');
+        assert.equal((await ask({ op: 'statuses.renames' })).ok, true);
+      }
+      t.ok('全閲覧者・全チャンネル・全 bot・全会話を照合', true);
+    } finally { await reader.close(); }
+    const cli = spawnSync(process.execPath, [fileURLToPath(new URL('../../core/stopped-read/cli.mjs', import.meta.url)),
+      '--data-dir', dataDir, '--scratch-dir', scratchDir, '--agent-dir', agentDir],
+    { encoding: 'utf8', input: ['{', JSON.stringify({ ...ownerA, kind: 'lists' }), JSON.stringify({ ...ownerA, kind: 'chat', sessionId: 'chat' })].join('\n') });
+    assert.equal(cli.status, 0, cli.stderr);
+    const replies = cli.stdout.trim().split('\n').map(line => JSON.parse(line));
+    assert.equal(replies[0].code, 'INVALID_JSON');
+    assert.equal(replies[1].sessions.length, 6);
+    assert.equal(replies[2].total, 2);
+    assert.deepEqual(await snapshot(tmp), before);
+    t.ok('読み取り前後で全ファイルの内容・更新時刻が同じで、一時コピーも残らない', true);
+    for (const version of [1, 5, 6, 7, 8, DATA_SCHEMA + 1]) {
+      await json(schema, { schema: version });
+      const r = createStoppedReader(options);
+      try {
+        const answer = await r.handle({ ...ownerA, kind: 'lists' });
+        if (version < 6 || version > DATA_SCHEMA) {
+          assert.equal(answer.state, 'unavailable');
+          assert.equal(answer.reason, version < 6 ? 'schema_too_old' : 'schema_too_new');
+        } else assert.equal(answer.sessions.length, 6);
+      } finally { await r.close(); }
+      assert.equal(JSON.parse(await fs.readFile(schema)).schema, version);
+    }
+    t.ok('形式 6・7・8 はそのまま読み、範囲外は拒否', true);
+  });
+}

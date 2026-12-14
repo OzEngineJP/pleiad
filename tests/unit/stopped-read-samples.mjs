@@ -46,7 +46,7 @@ const READERS = [
 const read = async (file) => { try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
 
 /** 本物の保存・op で世界を作り、読む人ごとの答えを取る。id は読みやすい別名に置き換える */
-export async function buildSamples() {
+export async function buildSamples(check) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'stopped-read-samples-'));
   const realNow = Date.now;
   let clock = Date.UTC(2026, 0, 1);
@@ -136,6 +136,7 @@ export async function buildSamples() {
       answers.push({ ...reader, bots: listed.bots ?? listed, channels: chans.channels ?? chans, people });
     }
 
+    if (check) await check({ tmp, dataDir, answers, channelIds, aliases, owner: OWNER, rosters: ROSTERS, channels, ctxOf, belongings });
     const files = {};
     for (const file of ['bots.json', 'bots.workspaces.json', path.join('channels', 'index.json')]) files[file.replace('\\', '/')] = await read(path.join(dataDir, file));
     // 画面の ctx が運ぶ別名の写しを、文字列のまま全部置き換える（id は乱数を含むので、見本には別名で残す）

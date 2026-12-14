@@ -502,6 +502,22 @@ async function writeStatusTable(all, key) {
   return writeStatusFiles({ organizations });
 }
 
+/** 読んだ JSON の中身からワークスペースの状態の表を組み直す（書き込み・移行なし。stopped-read 用） */
+export function readStatusesFromObjects(statusesRaw, workspacesRaw, workspaceId = null) {
+  let all;
+  if (isWorkspacesForm(statusesRaw)) {
+    const organizations = cleanOrganizationTables(statusesRaw);
+    const existing = cleanOrganizationTables(workspacesRaw);
+    for (const [workspace, table] of Object.entries(existing)) {
+      organizations[workspace] = { ...(organizations[workspace] ?? {}), ...table };
+    }
+    all = { [PERSONAL_WORKSPACE_KEY]: cleanStatusMap(statusesRaw.workspaces[PERSONAL_WORKSPACE_KEY]), ...organizations };
+  } else {
+    all = { [PERSONAL_WORKSPACE_KEY]: cleanStatusMap(statusesRaw), ...cleanOrganizationTables(workspacesRaw) };
+  }
+  return { ...(all[statusWorkspaceKey(workspaceId)] ?? {}) };
+}
+
 /** 状態 -> { icon?, createdAt? }。そのワークスペースの statuses.json にある状態は全部（空のグループも） */
 export async function getStatusEntries(workspaceId = null) {
   const all = await readStatusData();
@@ -584,12 +600,17 @@ const liveRenames = (list, now) => (Array.isArray(list) ? list : []).map(cleanRe
   .filter((r) => r && now - Date.parse(r.at) <= STATUS_RENAME_RETENTION_MS)
   .sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-STATUS_RENAME_MAX);
 
-/** 保持の中にある改名の記録（古い順）。workspaceId を渡すとそのワークスペースだけ。画面が各ホストから読んで、旧名のままのホストを直すのに使う */
-export async function getStatusRenames({ now = Date.now(), workspaceId } = {}) {
-  const rows = liveRenames((await statusRenames.read()).renames, now);
+/** 読んだ status-renames.json の中身から保持期間内の記録だけを返す（書き込みなし。stopped-read 用） */
+export function filterStatusRenames(raw, { now = Date.now(), workspaceId } = {}) {
+  const rows = liveRenames(raw?.renames, now);
   if (workspaceId === undefined) return rows;
   const wanted = typeof workspaceId === "string" && workspaceId ? workspaceId : null;
   return rows.filter((r) => r.workspaceId === wanted);
+}
+
+/** 保持の中にある改名の記録（古い順）。workspaceId を渡すとそのワークスペースだけ。画面が各ホストから読んで、旧名のままのホストを直すのに使う */
+export async function getStatusRenames({ now = Date.now(), workspaceId } = {}) {
+  return filterStatusRenames(await statusRenames.read(), { now, workspaceId });
 }
 
 /** 人の改名・削除を 1 件残す。to が空なら削除。AI の操作（by が human でない）は残さない */

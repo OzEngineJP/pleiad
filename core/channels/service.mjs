@@ -180,12 +180,13 @@ function checkText(text, { allowEmpty = false } = {}) {
   return text;
 }
 
-export function createChannelService({ dir, emit = () => {}, hooks = {}, now = Date.now, listBots = null, listPeople = null, wrapThreadStoreForTest = null, ownerUid = () => null } = {}) {
-  const store = createChannelStore({ dir, now });
+export function createChannelService({ dir, emit = () => {}, hooks = {}, now = Date.now, listBots = null, listPeople = null, wrapThreadStoreForTest = null, ownerUid = () => null, readOnly = false, db = null, readFile = null } = {}) {
+  const store = createChannelStore({ dir, now, readOnly, readFile });
   const deleting = new Set();
   // wrapThreadStoreForTest: 試験がスレッドの保存の失敗を混ぜる差し替え口（受け取った store を返す）
-  const threadStore = (wrapThreadStoreForTest ?? ((s) => s))(createThreadStore({ dir, now, beforeWrite: requireWritableChannel }));
-  const personReads = createPersonReads({ dataDir: path.dirname(dir) });
+  const threadStore = (wrapThreadStoreForTest ?? ((s) => s))(createThreadStore({ dir, now, beforeWrite: requireWritableChannel, readOnly, db }));
+  const personReads = createPersonReads({ dataDir: path.dirname(dir), readOnly, db });
+  const refuseWrite = () => { if (readOnly) throw new Error('channel service is read-only'); };
   const hostUid = () => { try { const uid = ownerUid?.(); return typeof uid === 'string' && uid ? uid : null; } catch { return null; } };
   /** オーナー以外の人の uid か（無い・オーナーの uid は null = オーナーの既読の所を使う） */
   const otherPerson = (uid) => (typeof uid === 'string' && uid && uid !== hostUid() ? uid : null);
@@ -361,6 +362,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
   /** 前の版のフォルダー・アーカイブ・スレッドの状態の名前を、状態の組とスレッドの statusId へ読み替える（1 回だけ。印は thread-statuses.json） */
   let migrating = null;
   function ensureStatuses() {
+    if (readOnly) return Promise.resolve();
     migrating ??= migrateStatuses().catch((e) => { migrating = null; throw e; });
     return migrating;
   }
@@ -481,6 +483,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
   async function ensureHome() {
     const known = await findHome();
     if (known) return known;
+    refuseWrite();
     const t = now();
     return saveChannel({ id: newId('channel', t), kind: 'channel', home: true, name: HOME_NAME, purpose: '', cwd: null, members: [], memo: '', createdAt: t, lastPostAt: t });
   }
@@ -1300,5 +1303,14 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     }
     return edit(args, author);
   };
+  if (readOnly) {
+    const writeMethods = ['openDirect', 'create', 'createDm', 'update', 'archive', 'deleteChannel', 'post', 'branchCopy',
+      'edit', 'withdraw', 'remove', 'react', 'completePost', 'markRead', 'markAllRead', 'stopThread', 'setThreadTitle',
+      'setThreadStatus', 'organizeThreads', 'writeCallNotice', 'saveDraft'];
+    for (const name of writeMethods) {
+      service[name] = async () => { refuseWrite(); };
+    }
+    service.threads.update = async () => { refuseWrite(); };
+  }
   return service;
 }

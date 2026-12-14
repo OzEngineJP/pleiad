@@ -65,24 +65,27 @@ function childEnvironment() {
   return { ...env, HOME: homeDir, USERPROFILE: homeDir, ELECTRON_RUN_AS_NODE: '1' };
 }
 
-async function saved(sessionId) {
+export async function readAgentHistory(sessionId, directory = homeDir) {
   const cli = cliPath();
   if (!cli) return null;
   const { readHistory } = await adapter(cli, 'history');
-  return readHistory({ homeDir, sessionId });
+  return readHistory({ homeDir: directory, sessionId });
 }
 
 function textOf(content = []) {
   return content.filter(block => block.kind === 'text').map(block => block.text).join('');
 }
 
-function historyMessages(messages) {
+export function historyMessages(messages) {
   const rows = [];
   const calls = new Map();
-  for (const message of messages) {
+  for (const message of Array.isArray(messages) ? messages : []) {
+    if (!message || typeof message !== 'object') continue;
     const { role, content, id: uuid, createdAt } = message;
+    const blocks = Array.isArray(content) ? content : [];
     if (role === 'tool') {
-      for (const block of content) {
+      for (const block of blocks) {
+        if (!block || typeof block !== 'object') continue;
         const call = calls.get(block.toolCallId);
         if (call && block.kind === 'tool_result') {
           call.result = block.result?.data ?? block.result?.summary ?? block.result;
@@ -96,13 +99,13 @@ function historyMessages(messages) {
       continue;
     }
     if (role !== 'user' && role !== 'assistant') continue;
-    const toolCalls = (content ?? []).filter(block => block.kind === 'tool_use').map(block => {
+    const toolCalls = blocks.filter(block => block && typeof block === 'object' && block.kind === 'tool_use').map(block => {
       const input = isComputerTool(block.name) ? computerToolInput(block.name, block.args) : block.args;
       const call = { id: block.toolCallId, name: block.name, input };
       calls.set(call.id, call);
       return call;
     });
-    const text = textOf(content);
+    const text = textOf(blocks.filter(Boolean));
     if (text || toolCalls.length) rows.push({ role, uuid, text, at: createdAt, ts: createdAt, ...(toolCalls.length ? { toolCalls } : {}) });
   }
   return rows;
@@ -644,11 +647,11 @@ export const backend = {
     return listHistory({ homeDir, limit });
   },
   async getSession(sessionId) {
-    const { meta } = (await saved(sessionId)) ?? {};
+    const { meta } = (await readAgentHistory(sessionId)) ?? {};
     return meta ? { ...meta, lastModified: meta.updatedAt } : null;
   },
   async getMessages(sessionId) {
-    return historyMessages((await saved(sessionId))?.messages ?? []);
+    return historyMessages((await readAgentHistory(sessionId))?.messages ?? []);
   },
   async getPendingDecision(sessionId) {
     const cli = cliPath();

@@ -160,7 +160,7 @@ export function applyThreadPatch(current, patch, now) {
   return next;
 }
 
-export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date.now, beforeWrite } = {}) {
+export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date.now, beforeWrite, readOnly = false, db = null } = {}) {
   // 保存は SQLite の channel_threads（1 スレッド 1 行。core/db.mjs）。更新したスレッドの行だけを書き、DB を先に書いてからメモリへ反映する
   // （書けなければ投げて、メモリは変えない）。読みは最初の 1 回で全部をメモリへ持つ。dataDir は DB のあるデータ置き場（既定は dir の 1 つ上）
   let handle = null;
@@ -171,6 +171,10 @@ export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date
 
   function load() {
     if (cache) return cache;
+    if (readOnly) {
+      table = db ? threadTable(db, { ensure: false }) : null;
+      return (cache = table ? table.loadAll() : {});
+    }
     handle = openData(dataDir);
     table = threadTable(handle.db);
     return (cache = table.loadAll());
@@ -183,6 +187,7 @@ export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date
     get: (channelId, threadId) => serial(async () => { const t = load()[threadKey(channelId, threadId)]; return t ? structuredClone(t) : null; }),
     list: (channelId) => serial(async () => Object.values(load()).filter((t) => !channelId || t.channelId === channelId).map((t) => structuredClone(t))),
     update: (channelId, threadId, patch) => serial(async () => {
+      if (readOnly) throw new Error('thread store is read-only');
       if (beforeWrite) await beforeWrite(channelId);
       const data = load();
       const key = threadKey(channelId, threadId);
@@ -194,6 +199,7 @@ export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date
       return structuredClone(next);
     }),
     removeChannel: (channelId) => serial(async () => {
+      if (readOnly) throw new Error('thread store is read-only');
       const data = load();
       table.removeChannel(channelId);
       for (const [key, thread] of Object.entries(data)) if (thread.channelId === channelId) delete data[key];

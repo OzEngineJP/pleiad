@@ -110,8 +110,10 @@ export function foldLines(text) {
 
 const emptyRead = () => ({ readAt: 0, mentionAt: 0 });
 
-export function createChannelStore({ dir, now = Date.now } = {}) {
+export function createChannelStore({ dir, now = Date.now, readOnly = false, readFile = null } = {}) {
   if (!dir) throw new Error('createChannelStore: dir is required');
+  const readText = (file, kind) => (readFile ? readFile(file, kind) : fs.readFile(file, 'utf8'));
+  const refuseWrite = () => { if (readOnly) throw new Error('channel store is read-only'); };
   const indexFile = path.join(dir, 'index.json');
   const chains = new Map();
   /** key ごとの直列化。前の失敗は次を止めない */
@@ -126,7 +128,7 @@ export function createChannelStore({ dir, now = Date.now } = {}) {
   async function loadIndex() {
     if (index) return index;
     let raw;
-    try { raw = await fs.readFile(indexFile, 'utf8'); }
+    try { raw = await readText(indexFile, 'index'); }
     catch (e) { if (e?.code === 'ENOENT') return (index = { version: 1, channels: [], reads: {} }); throw e; }
     let data;
     try { data = JSON.parse(raw); } catch (e) { throw new Error(`cannot read channels/index.json (${e.message}); check whether it is damaged: ${indexFile}`); }
@@ -141,7 +143,7 @@ export function createChannelStore({ dir, now = Date.now } = {}) {
   async function loadStatusSets() {
     if (statusSetsData) return statusSetsData;
     let raw;
-    try { raw = await fs.readFile(statusFile, 'utf8'); }
+    try { raw = await readText(statusFile, 'index'); }
     catch (e) { if (e?.code === 'ENOENT') return (statusSetsData = { sets: {}, version: 0 }); throw e; }
     let data;
     try { data = JSON.parse(raw); } catch (e) { throw new Error(`cannot read channels/thread-statuses.json (${e.message}); check whether it is damaged: ${statusFile}`); }
@@ -150,17 +152,20 @@ export function createChannelStore({ dir, now = Date.now } = {}) {
     return (statusSetsData = { sets, version: Number.isFinite(data.threadStatusVersion) ? data.threadStatusVersion : 0 });
   }
   async function saveStatusSets(next) {
+    refuseWrite();
     await fs.mkdir(dir, { recursive: true });
     await writeAtomic(statusFile, JSON.stringify({ version: 1, threadStatuses: next.sets, threadStatusVersion: next.version }, null, 2));
     statusSetsData = next;
   }
   async function saveIndex(next) {
+    refuseWrite();
     await fs.mkdir(dir, { recursive: true });
     await writeAtomic(indexFile, JSON.stringify(next, null, 2));
     index = next;
   }
   /** index.json の読み → 変更 → 保存。fn は index の写しを受け取って新しい index を返す */
   const mutateIndex = (fn) => serial('index', async () => {
+    refuseWrite();
     const current = await loadIndex();
     const next = fn(structuredClone(current));
     await saveIndex(next);
@@ -176,7 +181,7 @@ export function createChannelStore({ dir, now = Date.now } = {}) {
     let entry = folded.get(channelId);
     if (entry) return entry;
     let text = '';
-    try { text = await fs.readFile(logFile(channelId), 'utf8'); } catch (e) { if (e?.code !== 'ENOENT') throw e; }
+    try { text = await readText(logFile(channelId), 'log'); } catch (e) { if (e?.code !== 'ENOENT') throw e; }
     entry = foldLines(text);
     folded.set(channelId, entry);
     return entry;
@@ -217,6 +222,7 @@ export function createChannelStore({ dir, now = Date.now } = {}) {
     },
     /** 投稿の記録を先に消し、失敗したときはチャンネルを再度削除できるようにする */
     removeChannel: (id) => serial(`log:${id}`, async () => {
+      refuseWrite();
       await fs.rm(logFile(id), { force: true });
       folded.delete(id);
       await mutateIndex((idx) => {
@@ -230,6 +236,7 @@ export function createChannelStore({ dir, now = Date.now } = {}) {
     statusSets: () => serial('statuses', async () => structuredClone(await loadStatusSets())),
     /** 状態の組を読み → 変える → 保存する。fn は { sets, version } の写しを受け取り、新しい値（または undefined で保存しない）を返す */
     updateStatusSets: (fn) => serial('statuses', async () => {
+      refuseWrite();
       const cur = await loadStatusSets();
       const next = fn(structuredClone(cur));
       if (next) await saveStatusSets({ sets: next.sets, version: next.version });
@@ -251,6 +258,7 @@ export function createChannelStore({ dir, now = Date.now } = {}) {
     },
 
     append: (channelId, op) => serial(`log:${channelId}`, async () => {
+      refuseWrite();
       const file = logFile(channelId);
       if (!await serial('index', async () => (await loadIndex()).channels.some(c => c.id === channelId))) {
         throw new Error(`channel is missing: ${channelId}`);
