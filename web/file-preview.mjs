@@ -216,7 +216,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   /** ツリーの 1 フォルダーを読む（開いたとき・続き）。読める範囲はプレビューと同じ口（/file-preview の list=1）が決める */
   async function listFolder(node, offset = 0) {
     const params = new URLSearchParams({ path:node.id, list:'1', ...(offset ? { offset:String(offset) } : {}), ...(context.sessionId ? { sessionId:context.sessionId } : {}) });
-    const response = await fetchForSession(context.sessionId, `/file-preview?${params}`, { credentials:'same-origin' });
+    const response = await fetchForSession(context.sessionId, `/file-preview?${params}`, { credentials:'same-origin' }, { wake:true });
     if (response.status === 401) throw new Error(t('filePreview.error.auth'));
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error?.message || t('filePreview.treeLoadFailed'));
@@ -434,7 +434,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   }
   async function request(raw, base, signal = abort?.signal, resource = false) {
     const params = new URLSearchParams({ path:raw, ...(context.sessionId ? { sessionId:context.sessionId } : {}), ...(context.at ? { at:context.at } : {}), ...(base ? { base } : {}), ...(resource ? { resource:'1' } : {}) });
-    const response = await fetchForSession(context.sessionId, `/file-preview?${params}`, { signal, credentials:'same-origin' });
+    const response = await fetchForSession(context.sessionId, `/file-preview?${params}`, { signal, credentials:'same-origin' }, { wake:true });
     if (response.status === 401) throw new Error(t('filePreview.error.auth'));
     const data = await response.json();
     if (!response.ok) { const error = new Error(data.error?.message || t('filePreview.error.load')); error.path = data.path; throw error; }

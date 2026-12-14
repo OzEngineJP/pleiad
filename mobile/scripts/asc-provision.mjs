@@ -104,11 +104,17 @@ async function ensurePush(base, token, bundleId, identifier) {
   console.log(`Enabled Push Notifications on ${identifier}.`);
 }
 
-/** 配布証明書の id を全部（どの鍵で署名しても通るように） */
+/**
+ * iOS の App Store プロファイルに渡せる配布証明書の id を全部（どの鍵で署名しても通るように）。
+ * Mac の証明書（MAC_APP_DISTRIBUTION・MAC_INSTALLER_DISTRIBUTION など）は渡すと Apple が断るので入れない。期限が過ぎたものも除く
+ */
+const IOS_DISTRIBUTION_TYPES = new Set(['DISTRIBUTION', 'IOS_DISTRIBUTION']);
 async function distributionCerts(base, token) {
   const certs = await get(base, token, '/v1/certificates?limit=200');
+  const now = Date.now();
   const ids = (certs.data ?? [])
-    .filter((c) => /DISTRIBUTION|APP_STORE/.test(c.attributes?.certificateType ?? ''))
+    .filter((c) => IOS_DISTRIBUTION_TYPES.has(c.attributes?.certificateType ?? ''))
+    .filter((c) => !c.attributes?.expirationDate || Date.parse(c.attributes.expirationDate) > now)
     .map((c) => c.id);
   if (!ids.length) fail('No distribution certificate on App Store Connect. Create an "Apple Distribution" certificate first (docs/ios.md)');
   return ids;

@@ -245,9 +245,7 @@ export function createCallRoomsV2({
     if (!authenticated(actor) || !p || actor.uid !== p.uid || p.session.callId !== callId
         || actor.workspaceId !== p.session.workspaceId || guestRef !== p.guestRef
         || (!guestRef && key(room) !== key(p.session.room))) return null;
-    // クラウドで課金する声は、開始した画面が一人で参加している間だけ。
-    const valid = () => (!actor.dmSession || (actor.connId === peer && p.session.starter === peer && p.session.peers.size === 1))
-      && byConn.get(peer) === p && p.deadline > now() && actor.connected?.() !== false;
+    const valid = () => byConn.get(peer) === p && p.deadline > now() && actor.connected?.() !== false;
     if (!valid()) return null;
     const allowed = guestRef ? guestRoom(actor, guestRef, callId) : await canRead(actor, room);
     if (!allowed || !valid()) return null;

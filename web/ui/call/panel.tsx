@@ -135,9 +135,12 @@ function Row({ face, name, sub, wait, children }: {
 }
 
 /** 選べる bot の 1 行（通話中なら外す、使えないなら理由の 1 行と押せない追加） */
-function BotChoice({ view, dispatch, bot }: { view: View; dispatch: Dispatch; bot: NonNullable<View['botChoices']>[number] }) {
+function BotChoice({ view, dispatch, bot, shared }: {
+  view: View; dispatch: Dispatch; bot: NonNullable<View['botChoices']>[number]; shared: boolean;
+}) {
   const joined = view.bots.some(item => item.botId === bot.botId);
-  const sub = !bot.available ? botReason(bot.reason) : joined ? t('channels:call.v2.bot.inCall') : undefined;
+  // 理由が全員で同じなら、欄の先頭の 1 行にまとめてある（bot ごとには繰り返さない）
+  const sub = !bot.available ? (shared ? undefined : botReason(bot.reason)) : joined ? t('channels:call.v2.bot.inCall') : undefined;
   return <Row face={<BotAv name={bot.name} />} name={bot.name} sub={sub}>
     {joined
       ? <Button className="cv-pill cv-sm" onClick={() => send(dispatch, 'botRemove', bot.botId)}>{t('channels:call.v2.bot.remove')}</Button>
@@ -161,6 +164,10 @@ function People({ view, dispatch, hostId }: { view: View; dispatch: Dispatch; ho
   const choices = view.permissions.bots ? view.botChoices ?? [] : [];
   const extraBots = view.bots.filter(bot => !choices.some(choice => choice.botId === bot.botId));
   const bots = [...extraBots.map(bot => ({ ...bot, available: true })), ...choices].filter(bot => matches(bot.name, q));
+  // ホストや通話の事情で使えないときは、bot の数だけ並べず 1 行で知らせる
+  const blocked = choices.filter(bot => !bot.available);
+  const sharedReason = blocked.length > 0 && blocked.every(bot => bot.reason === blocked[0].reason)
+    ? botReason(blocked[0].reason) : undefined;
   return <>
     <label className="cv-psrch">
       <Icon name="search" />
@@ -202,7 +209,8 @@ function People({ view, dispatch, hostId }: { view: View; dispatch: Dispatch; ho
           </Row>)}
         </Section>}
         {(bots.length > 0 || view.permissions.bots) && <Section label={t('channels:side.sections.bots')}>
-          {bots.map(bot => <BotChoice key={bot.botId} view={view} dispatch={dispatch} bot={bot} />)}
+          {sharedReason && <p className="cv-note">{sharedReason}</p>}
+          {bots.map(bot => <BotChoice key={bot.botId} view={view} dispatch={dispatch} bot={bot} shared={Boolean(sharedReason)} />)}
           {view.permissions.bots && !bots.length && !q && <p className="cv-note">{t('channels:call.v2.bot.none')}</p>}
         </Section>}
       </div>
@@ -250,7 +258,7 @@ export function BotPicker({ view, dispatch, opener, onClose }: {
     <DialogPanel className="cv-pop" ref={ref} aria-label={t('channels:call.v2.bot.title')} tabIndex={-1}>
       <i className="cv-grab" aria-hidden="true" />
       <div className="cv-pop-h">{t('channels:call.v2.bot.title')}</div>
-      {list.map(bot => <BotChoice key={bot.botId} view={view} dispatch={dispatch} bot={bot} />)}
+      {list.map(bot => <BotChoice key={bot.botId} view={view} dispatch={dispatch} bot={bot} shared={false} />)}
       {!list.length && <p className="cv-note">{t('channels:call.v2.bot.none')}</p>}
     </DialogPanel>
   </>;

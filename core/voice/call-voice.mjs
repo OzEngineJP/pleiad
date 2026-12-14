@@ -39,6 +39,10 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     v = {
       callId, connections: new EventEmitter(), members: new Set(), limitNotices: new Map(), env: null,
       speaker: null, reader: null, rate: TTS_SAMPLE_RATE, botMs: 0, todaySeconds: 0, bytes: new Map(),
+      // 声の持ち主ごとの合成（クラウドは bot を入れた人、手元は LOCAL）と、今読んでいる持ち主。
+      engines: new Map(), tts: null, owner: null,
+      // クラウドの通話ごとの計量と枠（席は共有）。callMs は席が入れ替わっても通話を通じて積む。
+      cloud: null, callMs: 0, opened: false,
     };
     voices.set(callId, v);
     return v;
@@ -59,17 +63,28 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     v.playback?.finish(id, failed || !!limit(v));
   }
 
-  /** 部屋に 1 つの読み上げ。参加時に準備する */
-  function ensureSpeaker(v) {
-    if (v.speaker || !v.env) return v.speaker;
+  const LOCAL = Symbol('local');
+  const seatOf = (v, uid) => [...v.members].find(m => m.cloud && m.uid === uid);
+
+  /** 声の持ち主（クラウドは bot を入れた人の券、手元は 1 つ）ごとの合成。warmup は作ったときに 1 回 */
+  function engineOf(v, key, configOf) {
+    let e = v.engines.get(key);
+    if (e) return e;
+    const config = configOf();
     const { settings, lng } = v.env;
-    const config = v.cloud?.clients ?? clients;
     const tts = config.tts ?? createTtsClient({ config, language: languageOf(settings, lng),
       model: config.ttsModel ?? settings.ttsModel, voice: settings.ttsVoice, now, log });
-    v.ready = tts.warmup?.();
-    v.rate = tts.sampleRate ?? TTS_SAMPLE_RATE;
+    e = { tts, ready: tts.warmup?.(), noCredit: false };
+    v.engines.set(key, e);
+    return e;
+  }
+
+  /** 部屋に 1 つの読み上げ。合成は今の持ち主の engine に回す（文の番号は部屋で 1 つに保つ） */
+  function ensureSpeaker(v) {
+    if (v.speaker || !v.env) return v.speaker;
+    const { lng } = v.env;
     v.speaker = createSpeaker({
-      tts, log,
+      tts: { synthesize: (...args) => v.tts.synthesize(...args) }, log,
       send: {
         seg: (id, text, meta) => {
           v.playback?.track(id, text);
@@ -92,10 +107,11 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
         fail: (id, reason, { code }) => {
           v.bytes.delete(id);
           if (!v.cloud || code !== 'credit_exhausted') return segmentDone(v, id, { t: 'seg.fail', id, reason }, true);
-          // 残高不足は通話が終わるまで読み上げを停止する。
-          v.noCredit = true;
+          // 残高不足は、その人の声だけを通話が終わるまで停止する。
+          const e = v.engines.get(v.owner);
+          if (e) e.noCredit = true;
           v.cancel?.();
-          notifyLimit(v);
+          notifyCredit(v, v.owner);
         },
       },
     });
@@ -130,38 +146,87 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     v.speaker.speak(text, { first: info.first, ...(info.skip ? { skip: info.skip } : {}) });
   }
 
-  function connectTranscript(ws, actor) {
-    let input, hello = false, muted = false, closed = false;
-    const { dmSession } = actor;
-    let v, slot, deadline, poll, lastTick, lastActivity, id, checking;
-    const activity = () => { lastActivity = now(); };
-    const disconnect = () => session.close();
-    function account() {
-      const time = now();
-      const delta = Math.max(0, time - lastTick);
-      lastTick = time;
-      v.callMs += delta;
-      return usage.add({ callSeconds: delta / 1000 }).catch(() => {});
+  // ---- クラウドの通話ごとの計量。席が何人いても枠は 1 つ、経過時間は 1 通話ぶんだけ積む。
+  function account(v, m) {
+    const time = now();
+    const delta = Math.max(0, time - m.lastTick);
+    m.lastTick = time;
+    v.callMs += delta;
+    return usage.add({ callSeconds: delta / 1000 }).catch(() => {});
+  }
+
+  function openCloud(v, actor) {
+    const slot = reserve(cloudClients(actor.actor));
+    if (!slot) return null;
+    const m = v.cloud = { slot, seats: new Set(), lastTick: now(), lastActivity: now(),
+      activity() { m.lastActivity = now(); } };
+    m.poll = setInterval(() => void tick(v, m), RECHECK_MS);
+    return m;
+  }
+
+  async function tick(v, m) {
+    await account(v, m);
+    const today = await usage.today().then(r => r.callSeconds, () => 0);
+    if (v.cloud !== m) return;
+    const reason = v.callMs >= CALL_LIMIT_MINUTES * 60_000 ? 'call'
+      : today >= DAILY_LIMIT_MINUTES * 60 ? 'daily'
+      : m.lastTick - m.lastActivity >= IDLE_END_MS ? 'idle' : null;
+    for (const seat of [...m.seats]) {
+      if (!reason) void seat.recheck();
+      else {
+        sendJson(seat.ws, { t: 'limit', reason });
+        seat.close();
+      }
     }
+  }
+
+  // 最後の席が抜けたら、読み上げと枠を手放す。
+  function endCloud(v) {
+    const m = v.cloud;
+    v.cloud = null;
+    clearInterval(m.poll);
+    account(v, m).then(() => usage.flush?.()).catch(() => {});
+    v.cancel?.();
+    v.detachPlayback?.();
+    v.speaker?.close();
+    v.cancel = v.detachPlayback = v.speaker = null;
+    v.engines.clear();
+    m.slot.release();
+    // 参加に失敗しただけの空の通話は残さない。
+    // 拒まれた接続だけで作られた空の記録は消す。bot の準備が席を待っているなら残す。
+    if (!v.opened && !v.env && !v.members.size && !v.connections.listenerCount('connected')) voices.delete(v.callId);
+  }
+
+  function connectTranscript(ws, actor) {
+    let input, hello = false, muted = false, closed = false, joined = false;
+    // 組織クラウドの画面につながった席。声の課金・上限は通話ごと（v.cloud）に持ち、席は共有する。
+    const cloud = !!actor.screen;
+    let v, deadline, checking;
+    const disconnect = () => session.close();
     function detach() {
       v?.playback?.detach(session);
       v?.members.delete(session);
       sockets.delete(session);
-      if (!dmSession) return;
+      if (!cloud) return;
       clearTimeout(deadline);
-      clearInterval(poll);
       actor.screen.signal.removeEventListener('abort', disconnect);
-      if (lastTick != null) {
-        account().then(() => usage.flush?.()).catch(() => {});
-        v.cancel?.();
-        v.detachPlayback?.();
-        v.speaker?.close();
-        v.cancel = v.detachPlayback = v.speaker = v.cloud = null;
-      }
-      slot?.release();
+      if (v?.cloud?.seats.delete(session) && !v.cloud.seats.size) endCloud(v);
+    }
+    // 許可を待つ間は枠を取らない。席の画面が生きていて、今もこの部屋に書けるかを見る。
+    async function allowed() {
+      return !closed && actor.screen.live() && await actor.check();
+    }
+    async function recheck() {
+      if (checking) return checking;
+      checking = allowed().catch(() => false).then(ok => {
+        checking = null;
+        if (!closed && (!ok || (input && !input.receiving()))) reject('voice-target');
+        return !closed;
+      });
+      return checking;
     }
     const session = {
-      ws, uid: actor.uid, segments: new Set(), receiving: () => !closed && input.receiving(),
+      ws, uid: actor.uid, cloud, actor: actor.actor, recheck, segments: new Set(), receiving: () => !closed && input.receiving(),
       close() {
         if (closed) return;
         closed = true;
@@ -178,38 +243,27 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       const prefs = await getPrefs();
       const language = languageOf(normalizeVoiceSettings(prefs.voice), uiLang());
       return emit => {
-        const client = (slot?.clients ?? clients).stt;
+        const client = (v?.cloud?.slot.clients ?? clients).stt;
         if (!client.begin) emit({ type: 'status', status: 'ready' });
         return createTranscriber({ client, language, cut: NOTES_CUT, now, emit: event => {
-          if (dmSession && event.type === 'final') activity();
+          if (cloud && event.type === 'final') v.cloud?.activity();
           emit(event);
         } });
       };
     }
     async function setup(target) {
-      // クラウドは画面と同じ DM を再検査し、許可を待つ間は枠を取らない。
-      async function allowed() {
-        return !closed && actor.screen.live() && (await dmSession(target)) === id && await actor.check(id);
-      }
-      async function recheck() {
-        if (checking) return checking;
-        checking = allowed().catch(() => false).then(ok => {
-          checking = null;
-          if (!closed && (!ok || !input.receiving())) reject('voice-target');
-          return !closed;
-        });
-        return checking;
-      }
-      if (dmSession) {
+      if (cloud) {
         deadline = setTimeout(() => reject('timeout'), START_MS);
         actor.screen.signal.addEventListener('abort', disconnect, { once: true });
-        id = await dmSession(target);
-        if (!id || !actor.screen.live() || !await actor.check(id)) return reject('voice-target');
+        if (!actor.screen.live() || !await actor.check()) return reject('voice-target');
         const today = (await usage.today()).callSeconds;
         if (closed) return;
         if (today >= DAILY_LIMIT_MINUTES * 60) return reject('daily-limit');
-        slot = reserve(cloudClients(actor.actor));
-        if (!slot) return reject('voice-capacity');
+        v = voiceOf(target.callId);
+        if (v.callMs >= CALL_LIMIT_MINUTES * 60_000) return reject('call-limit');
+        // 枠は通話に 1 つ。同じ通話の席は共有し、別の通話や AI チャットとは分ける。
+        if (!v.cloud && !openCloud(v, actor)) return reject('voice-capacity');
+        v.cloud.seats.add(session);
       }
       const connection = { ...actor, connected: () => !closed && actor.connected?.() !== false };
       input = await transcript.open(connection, target, prepare, () => {
@@ -218,27 +272,10 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       });
       if (closed) return input?.abort();
       if (!input) return reject('CALL_NOT_JOINED');
-      if (dmSession && !await recheck()) return session.close();
-      v = voiceOf(target.callId);
-      if (dmSession) {
-        clearTimeout(deadline);
-        lastTick = lastActivity = now();
-        v.callMs ??= 0;
-        if (v.callMs >= CALL_LIMIT_MINUTES * 60_000) return reject('call-limit');
-        v.cloud = { clients: slot.clients, activity, recheck };
-        poll = setInterval(async () => {
-          await account();
-          const today = await usage.today();
-          if (closed) return;
-          const reason = v.callMs >= CALL_LIMIT_MINUTES * 60_000 ? 'call'
-            : today.callSeconds >= DAILY_LIMIT_MINUTES * 60 ? 'daily'
-            : lastTick - lastActivity >= IDLE_END_MS ? 'idle' : null;
-          if (reason) {
-            sendJson(ws, { t: 'limit', reason });
-            session.close();
-          } else void recheck();
-        }, RECHECK_MS);
-      }
+      if (cloud && !await recheck()) return session.close();
+      clearTimeout(deadline);
+      v ??= voiceOf(target.callId);
+      joined = v.opened = true;
       v.members.add(session);
       v.connections.emit('connected');
       sendJson(ws, { t: 'ready', rate: TTS_SAMPLE_RATE, streamId: input.streamId });
@@ -248,7 +285,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       if (closed) return;
       if (binary) {
         if (!hello) return reject('INVALID');
-        if (!muted && (!dmSession || v)) input?.push(new Uint8Array(data.buffer, data.byteOffset, data.length));
+        if (!muted && (!cloud || joined)) input?.push(new Uint8Array(data.buffer, data.byteOffset, data.length));
         return;
       }
       if (data.length > MAX_JSON_BYTES) return reject('INVALID');
@@ -259,10 +296,10 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
         if (!parsed.success) return reject(msg?.t === 'hello' && msg.target?.version !== CALL_VERSION ? 'CALL_UPDATE_REQUIRED' : 'INVALID');
         hello = true;
         setup(parsed.data.target).catch(() => reject('INVALID'));
-      } else if (msg?.t === 'speech' && !muted && v && session.receiving()) {
+      } else if (msg?.t === 'speech' && !muted && joined && session.receiving()) {
         speech?.(v.callId);
         sendJson(ws, { t: 'speech.ack' });
-      } else if ((msg?.t === 'segstart' || msg?.t === 'segend') && v && session.receiving()) {
+      } else if ((msg?.t === 'segstart' || msg?.t === 'segend') && joined && session.receiving()) {
         v.playback?.ack(msg.id, session, msg.t);
       } else if (msg?.t === 'spk') {
         session.spkMuted = msg.on === true;
@@ -277,7 +314,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       if (closed) return;
       closed = true;
       detach();
-      if (dmSession) return input?.abort();
+      if (cloud) return input?.abort();
       if (code === 1000) input?.finish();
       else input?.abort();
     });
@@ -285,74 +322,93 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     return receive;
   }
 
-  async function botReason(_channelId, _callId, dm) {
-    // bot は音声接続より先に参加する。Plus の券は認可後にだけ取る。
-    if (dm && cloudClients) return (await usage.today()).callSeconds >= DAILY_LIMIT_MINUTES * 60 ? 'daily' : undefined;
+  // 部屋・ホストに共通の理由だけを返す（bot ごとの理由ではない）。bot は音声接続より先に参加する。
+  async function botReason() {
+    if (cloudClients) {
+      const today = await usage.today().then(r => r.callSeconds, () => null);
+      if (today === null) return 'usage';
+      return today >= DAILY_LIMIT_MINUTES * 60 ? 'daily' : undefined;
+    }
     return !clients.tts && !clients.generate ? 'tts' : undefined;
   }
 
+  // 日次・通話の上限は全員に知らせる。日次だけは台帳の日付が変われば、同じ通話でも再び知らせる。
   function notifyLimit(v) {
-    const reason = v.noCredit ? 'credit' : limit(v);
-    // 日次だけは台帳の日付が変われば、同じ通話でも再び知らせる。
+    const reason = limit(v);
     const notice = reason === 'daily' ? usage.todayKey() : reason;
     for (const m of v.members) {
       if (v.limitNotices.get(m.uid) === notice) continue;
-      const sent = sendJson(m.ws, v.noCredit
-        ? { t: 'error', code: 'cloud-voice-credit' }
-        : { t: 'limit', reason });
-      if (sent) v.limitNotices.set(m.uid, notice);
+      if (sendJson(m.ws, { t: 'limit', reason })) v.limitNotices.set(m.uid, notice);
     }
   }
 
-  // DM では席が先にできる。手元のモデルは並行して開き、クラウドは認可済みの接続を待つ。
-  async function prepareBot(callId, dm, signal) {
+  // 残高不足は、その声の持ち主（bot を入れた人）にだけ知らせる。
+  function notifyCredit(v, uid) {
+    for (const m of v.members) {
+      if (!m.cloud || m.uid !== uid || v.limitNotices.get(m.uid) === 'credit') continue;
+      if (sendJson(m.ws, { t: 'error', code: 'cloud-voice-credit' })) v.limitNotices.set(m.uid, 'credit');
+    }
+  }
+
+  // 手元のモデルは並行して開く。クラウドは持ち主（bot を入れた人）の認可済みの接続を待つ。
+  async function prepareBot(callId, ownerUid, signal) {
     const v = voiceOf(callId);
-    const connected = () => v.members.size ? undefined : once(v.connections, 'connected', {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(START_MS)]),
-    });
-    if (dm && cloudClients) await connected();
-    const [{ callSeconds: today }, prefs] = await Promise.all([usage.today(), v.speaker ? null : getPrefs()]);
+    const key = cloudClients ? ownerUid : LOCAL;
+    const seated = () => cloudClients ? !!seatOf(v, ownerUid) : v.members.size > 0;
+    const arrived = async () => {
+      const stop = AbortSignal.any([signal, AbortSignal.timeout(START_MS)]);
+      while (!seated()) await once(v.connections, 'connected', { signal: stop });
+    };
+    if (cloudClients) await arrived();
+    const [{ callSeconds: today }, prefs] = await Promise.all([usage.today(), v.env ? null : getPrefs()]);
     signal.throwIfAborted();
     if (voices.get(callId) !== v) throw new Error('tts');
     v.todaySeconds = today;
-    if (v.noCredit || limit(v)) {
-      await connected();
-      if (v.noCredit) notifyLimit(v);
+    if (limit(v) || v.engines.get(key)?.noCredit) {
+      await arrived();
+      if (v.engines.get(key)?.noCredit) notifyCredit(v, ownerUid);
       return;
     }
-    if (!v.speaker) {
-      v.env = { settings: normalizeVoiceSettings(prefs.voice), lng: uiLang() };
-      ensureSpeaker(v);
-    }
-    if ((await v.ready) === false) {
-      v.speaker?.close();
-      v.speaker = null;
+    v.env ??= { settings: normalizeVoiceSettings(prefs.voice), lng: uiLang() };
+    ensureSpeaker(v);
+    const seat = seatOf(v, ownerUid);
+    if (cloudClients && !seat) throw new Error('tts');
+    const engine = engineOf(v, key, () => cloudClients ? v.cloud.slot.wrap(cloudClients(seat.actor)) : clients);
+    if ((await engine.ready) === false) {
+      v.engines.delete(key);
       throw new Error('tts');
     }
-    await connected();
-    if (!v.members.size) throw new Error('tts');
+    await arrived();
   }
 
   // 1 回の合成を全席で共有。文の番号と時間の上限は通話を通じて保つ。
-  async function speakBot({ callId, text, stream, signal, started, played, onStopped }) {
+  // ownerUid: bot を入れた人。クラウドは、その人が通話にいる間だけ、その人の残高で読む。
+  async function speakBot({ callId, ownerUid = null, text, stream, signal, started, played, onStopped }) {
     const v = voices.get(callId);
     if (signal.aborted) return;
-    if (!v?.members.size || v.noCredit) return 'textOnly';
-    const cloud = v.cloud;
+    if (!v?.members.size) return 'textOnly';
+    const key = cloudClients ? ownerUid : LOCAL;
+    if (cloudClients && !seatOf(v, ownerUid)) return 'ownerAway';
+    if (v.engines.get(key)?.noCredit) return 'textOnly';
     try {
-      if (cloud && !await cloud.recheck()) return 'textOnly';
-      if (!v.speaker) await prepareBot(callId, !!cloud, signal);
+      if (cloudClients && !await seatOf(v, ownerUid).recheck()) return 'textOnly';
+      if (!v.engines.get(key)) await prepareBot(callId, ownerUid, signal);
       else v.todaySeconds = (await usage.today()).callSeconds;
     } catch {
       return 'textOnly';
     }
     if (signal.aborted) return;
-    if (voices.get(callId) !== v || v.cloud !== cloud || !v.members.size) return 'textOnly';
+    if (voices.get(callId) !== v || !v.members.size) return 'textOnly';
+    if (cloudClients && !seatOf(v, ownerUid)) return 'ownerAway';
     if (limit(v)) {
       notifyLimit(v);
       return 'textOnly';
     }
-    if (!v.speaker) return 'textOnly';
+    const engine = v.engines.get(key);
+    if (!engine || engine.noCredit || !v.speaker) return 'textOnly';
+    v.tts = engine.tts;
+    v.rate = engine.tts.sampleRate ?? TTS_SAMPLE_RATE;
+    v.owner = key;
     const done = Promise.withResolvers();
     // 合成と再生は別々に終わる。文を受け取った席の再生通知だけを数える。
     const segments = new Map();
@@ -458,7 +514,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       }, 90_000);
       await done.promise;
       // 一度も声が出なかった場合だけ、途中まで届いた返事を含め全文を文字で返す。
-      if ((error || v.noCredit || limit(v)) && !signal.aborted && !speaking && !recorded && content) {
+      if ((error || engine.noCredit || limit(v)) && !signal.aborted && !speaking && !recorded && content) {
         record(content);
         return;
       }

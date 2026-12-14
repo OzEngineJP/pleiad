@@ -50,10 +50,13 @@ function hostPath(url, host, scope) {
   return `${url.slice(0, url.indexOf('?'))}?${query}`;
 }
 
-/** ホストの口から取る（返り値は fetch の Response と同じ形）。手元から読むものは null（呼び手がこれまでどおり fetch する） */
-export function fetchHostMedia(url, scope = {}, init = {}) {
+/**
+ * ホストの口から取る（返り値は fetch の Response と同じ形）。手元から読むものは null（呼び手がこれまでどおり fetch する）。
+ * wake: 人が押した保存・開く操作のときだけ true（止まったクラウドを起こしてから取る）。画像のインライン表示などの自動の取得は起こさない
+ */
+export function fetchHostMedia(url, scope = {}, init = {}, { wake = false } = {}) {
   const host = hostMediaTarget(url, scope);
-  return host ? router.fetchForHost(host, hostPath(url, host, scope), init) : null;
+  return host ? router.fetchForHost(host, hostPath(url, host, scope), init, { wake }) : null;
 }
 
 function release(hit) {
@@ -87,9 +90,9 @@ export function resolveHostMediaSrc(url, scope = {}) {
   return host ? readBlobUrl(host, hostPath(url, host, scope)) : Promise.resolve(url);
 }
 
-/** 保存（ダウンロード）用の URL。ほかのホストのものは取ってから blob の URL にする（覚えない。使い終えたら呼び手が放す） */
+/** 保存（ダウンロード）用の URL。ほかのホストのものは取ってから blob の URL にする（覚えない。使い終えたら呼び手が放す）。人が押した操作なので、止まったクラウドは起こす */
 export async function hostDownloadUrl(url, scope = {}) {
-  const res = await fetchHostMedia(url, scope);
+  const res = await fetchHostMedia(url, scope, {}, { wake: true });
   if (!res) return { url, release: () => {} };
   if (!res.ok) throw new Error(String(res.status));
   const blobUrl = URL.createObjectURL(await res.blob());

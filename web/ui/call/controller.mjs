@@ -130,9 +130,9 @@ export function createCallController(host, deps = {}) {
     if (!s.voice && !s.host.offline) {
       const { local } = s.host;
       const link = local ? host.voice?.callLink?.() : null;
-      // 組織クラウドの DM は画面と同じ中継で開き、PC のトークンを渡さない。
-      const cloud = local && s.ref.room?.kind === 'dm' &&
-        host.plusHost?.status?.tenant?.kind === 'organization' && host.plusHost.chatVoiceSignal;
+      // 組織クラウドの通話は画面と同じ中継で開き、PC のトークンを渡さない。
+      const cloud = local &&
+        host.plusHost?.status?.tenant?.kind === 'organization' && host.plusHost.callVoiceSignal;
       const createLink = cloud ? options => createVoiceLink({ ...options, openChatVoiceSocket: host.plusHost.openChatVoiceSocket })
         : local ? null : s.host.link.createVoiceLink?.bind(s.host.link);
       if (link?.token || createLink) {

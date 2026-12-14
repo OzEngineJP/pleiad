@@ -1,4 +1,8 @@
 {
+  "stopped": {
+    "unavailable": "停止中のため使えません。起動すると使えます",
+    "background": "停止中は更新されません。起動すると反映されます"
+  },
   "cloudSettings": {
     "pattern": {
       "scope": {

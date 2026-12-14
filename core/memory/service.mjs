@@ -49,6 +49,7 @@
 //         そのほかのターンでは、時刻と対象の記憶の差分を渡す。
 import path from 'node:path';
 import { agentT } from '../i18n.mjs';
+import { localDay } from '../local-day.mjs';
 import { canonicalWorkspace, slashPath } from '../git-root.mjs';
 import { createMemoryStore, fingerprintOf, isLayer, isTier, isWorkspace, oneLine, isUse, isOrg, isExpires, isRef, isScene, tierOfUse } from './store.mjs';
 import { createMemoryIndex } from './index.mjs';
@@ -68,8 +69,8 @@ const IMPORTANCE_REVERT_MIGRATION = 'memory-importance-revert';
 /** 保存だけの記憶か（会話・検索・夜の整理の AI へ渡さない。一覧には出る） */
 const archived = (entry) => entry?.tier === 'archive';
 
-/** 今日の日付（UTC。期日 expires と比べる） */
-const dayOf = (at) => new Date(at).toISOString().slice(0, 10);
+/** 今日の日付（この PC の時刻帯。期日 expires と比べる） */
+const dayOf = localDay;
 /** 期日を過ぎているか（期日の当日は過ぎていない） */
 const pastDue = (entry, at) => Boolean(entry.expires) && entry.expires < dayOf(at);
 

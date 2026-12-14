@@ -313,7 +313,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       // 組織のクラウドでは、今の画面で音声が使えるときだけ bot の通話ボタンを出す。
       const status = host.plusHost?.status;
       if (entry && status?.tenant?.kind === 'organization' && status.host?.kind === 'cloud' &&
-          !host.plusHost.chatVoiceSignal &&
+          !host.plusHost.callVoiceSignal &&
           (!at || at === 'local' || at === status.host.id)) return {};
       return entry;
     },
