@@ -194,6 +194,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm install --global agent-browser@0.39.1
+      - uses: ./.github/actions/drop-microsoft-apt
       - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
       - run: npm run build:web
       - run: |
@@ -217,6 +218,7 @@ jobs:
           node-version: '22.16.0'
           cache: npm
       - run: npm ci
+      - uses: ./.github/actions/drop-microsoft-apt
       - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
       - run: npm run test:web
         env:
@@ -239,6 +241,7 @@ jobs:
           node-version: '22.16.0'
           cache: npm
       - run: npm ci
+      - uses: ./.github/actions/drop-microsoft-apt
       - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
       - run: npm run build:web
       - run: node tests/run-browser.mjs --list pr ${{ matrix.shard }}/${{ strategy.job-total }}
@@ -327,6 +330,7 @@ jobs:
           node-version: '22.16.0'
           cache: npm
       - run: npm ci
+      - uses: ./.github/actions/drop-microsoft-apt
       - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
       - name: Measure UI performance (shard)
         env:
@@ -369,6 +373,8 @@ jobs:
         run: node scripts/compare-react-perf.mjs "$PERF_REFERENCE" --judge
       - if: always()
         run: npm ci
+      - uses: ./.github/actions/drop-microsoft-apt
+        if: always()
       - if: always()
         run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
       # 長い返事が流れている間のスマホ幅の重さ。基準の版との比べではなく、直した後の実測から決めた上限（tests/perf/stream-long-reply.mjs の LIMITS）で見る
@@ -401,6 +407,7 @@ jobs:
           node-version: '22.16.0'
           cache: npm
       - run: npm ci
+      - uses: ./.github/actions/drop-microsoft-apt
       - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
       - run: npm run build:web
       - run: node tests/browser/thread-deck.mjs
@@ -440,6 +447,7 @@ jobs:
       - name: Identity move (userData rename)
         if: runner.os == 'Windows'
         run: npm run test:identity-move
+      - uses: ./.github/actions/drop-microsoft-apt
       - name: Install xvfb and gnome-keyring
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y xvfb dbus-x11 gnome-keyring libsecret-1-0
