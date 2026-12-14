@@ -11,6 +11,7 @@
 // 「場面のふるまい」の作業場所は、コードが記憶の出どころから正規の作業場所を決められたときだけ付ける（決められなければ標準の段のまま）。
 import path from 'node:path';
 import { estimateTokens } from '../../web/token-estimate.mjs';
+import { localDay } from '../local-day.mjs';
 import { MEMORY_USES, MEMORY_ORGS, isExpires, isScene, oneLine } from './store.mjs';
 
 export const SORT_TAG = 'pleiad-memory-review';
@@ -28,7 +29,7 @@ const WHY_CHARS = 200;
 const NAME_MAX = 40;
 
 const chars = (text, max) => { const a = [...String(text ?? '')]; return a.length > max ? a.slice(0, max).join('') : a.join(''); };
-const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+const dayOf = localDay;
 
 /** 作業場所の短い名前（最後の階層。AI が「どのプロジェクトの話か」を掴むための手がかり。パス全体は渡さない） */
 export const workspaceNameOf = (workspace) => (typeof workspace === 'string' && workspace ? chars(path.posix.basename(workspace.replace(/\/+$/, '')) || workspace, NAME_MAX) : null);

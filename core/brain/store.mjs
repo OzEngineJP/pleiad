@@ -14,6 +14,7 @@
 //   emit({ type: 'brainChanged', botId }) を、行・気がかり・状態が変わったときに出す（画面の描き直し）
 import crypto from 'node:crypto';
 import { openData } from '../data-schema.mjs';
+import { localDay } from '../local-day.mjs';
 import { brainTable, memoryStateTable } from '../db.mjs';
 import { followUpTable } from './follow-ups.mjs';
 import { LOOP_TEXT_MAX } from './answer.mjs';
@@ -139,7 +140,7 @@ export function createBrainStore({ dataDir, todos, now = Date.now, emit = () => 
 
     expireConcerns() {
       open();
-      const runId = 'expiry-' + new Date(now()).toISOString().slice(0, 10);
+      const runId = 'expiry-' + localDay(now());
       const bots = followUps.expire(runId);
       for (const botId of bots) changed(botId, true);
     },

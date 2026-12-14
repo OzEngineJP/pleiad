@@ -46,6 +46,7 @@ import { INTERNAL_UNAVAILABLE } from '../internal-call.mjs';
 import { limitOf, markLimit } from '../backends/limit-error.mjs';
 import { prepareMessages } from '../history.mjs';
 import { agentT } from '../i18n.mjs';
+import { localDay } from '../local-day.mjs';
 import { canonicalWorkspace } from '../git-root.mjs';
 import { MemoryError } from './guard.mjs';
 import { isLayer } from './store.mjs';
@@ -309,7 +310,7 @@ function parseAnswer(raw) {
 }
 
 /** 付け直しの変更記録に残す名前（その日の夜の整理。記録から前後を辿って戻せる） */
-const nightlyMigration = (at) => `nightly:${new Date(at).toISOString().slice(0, 10)}`;
+const nightlyMigration = (at) => `nightly:${localDay(at)}`;
 
 export function createMemoryLearner({ dataDir, channels, bots, memory, brain = null, host, clock, readPrefs: storedPrefs = null,
   listSessions = null, readMessages = null, ask = null, now = () => clock.now(), cwdOf = null, workspaceOf = canonicalWorkspace,
@@ -1701,7 +1702,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
   const sortStateOf = (record) => !record ? 'none' : ['going', 'done', 'failed', 'undone'].includes(record.status) ? record.status : 'going';
   /** 1 束の問い合わせ。形の壊れた返りは 1 回だけ取り直す。ほかの失敗・中止はそのまま投げる */
   async function askSort(batch, prefs, mayContinue, billing = null, owner = null) {
-    const prompt = sortPrompt(batch, new Date(now()).toISOString().slice(0, 10));
+    const prompt = sortPrompt(batch, localDay(now()));
     for (let attempt = 0; ; attempt++) {
       if (!(await mayContinue())) throw stopped();
       const response = ask ? await ask(prompt, prefs) : await askBackend(prompt, prefs, mayContinue, 'sort', billing, owner);
@@ -1753,7 +1754,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       }
     }
     const effectiveAnswer = answer.drop && human
-      ? { ...answer, use: 'dated', expires: new Date(now()).toISOString().slice(0, 10), spec: false }
+      ? { ...answer, use: 'dated', expires: localDay(now()), spec: false }
       : answer;
     const labels = labelsOf(entry, effectiveAnswer);
     const sources = (entry.sources ?? []).slice(0, 8);
