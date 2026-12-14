@@ -9,7 +9,7 @@ enforced_by:
 
 ## 決定
 
-先行版（`X.Y.Z-beta.N`）は、main への push が出荷物を変えたとき、人を待たずに `Evaluation release` が公開する。版の commit は作らず、番号は git だけで決める（`scripts/release-beta-base.json` の起点の番号 + 起点のタグからの first-parent の commit 数）。正式版（`X.Y.Z`）と α は、これまでどおり人の指示でだけ出す。
+先行版（`X.Y.Z-beta.N`）は、main への push が出荷物を変えたとき、人を待たずに `Evaluation release` が公開する。版の commit は作らず、番号は git だけで決める（`scripts/release-beta-base.json` の起点の番号 + 起点のタグからの first-parent の commit 数）。正式版（`X.Y.Z`）と α は、人の指示でだけ出す。
 
 ## 理由
 
@@ -17,4 +17,4 @@ enforced_by:
 
 ## 守り方
 
-`plan` ジョブ（`scripts/release-version.mjs`）が出荷物の変更と番号を決め、ci-gate の緑・タグの重複・同じかより新しい版が公開済みでないことを確かめる。外れたときは何も出さずに終わる。起動は main への push だけで、タグは `GITHUB_TOKEN` で作る。正式版は `scripts/release-bump.mjs` で人が版を指定し、`--stable` を付けたときだけ出せる。リリースの手順やワークフローを変える PR では、この境目を配布担当者が確かめる。
+`plan` ジョブ（`scripts/release-version.mjs`）が出荷物の変更と番号を決め、ci-gate の緑・タグの重複・同じかより新しい版が公開済みでないことを確かめる。外れたら出さない。起動は main への push だけ。タグは App のトークンで作る（守りで App と管理者だけ）。正式版は `scripts/release-bump.mjs` で人が版を指定し、`--stable` を付けたときだけ出せる。リリースの手順やワークフローを変える PR では、この境目を配布担当者が確かめる。

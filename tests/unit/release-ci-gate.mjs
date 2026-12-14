@@ -672,7 +672,7 @@ export default async function (t) {
     t.ok('mac と mac-smoke は CPU ごとのジョブで、片方が落ちたらもう片方も止める', [mac, macSmoke].every(job => JSON.stringify(job.strategy?.matrix?.arch) === JSON.stringify(['x64', 'arm64']) && job.strategy['fail-fast'] === true && job['runs-on'] === mac['runs-on']) && mac.env.PLY_MAC_ARCH === '${{ matrix.arch }}');
     t.ok('書く権限は publish だけ（ほかのジョブは contents: read）', JSON.stringify(publishJob.permissions) === JSON.stringify({ contents: 'write' }) && [sourceJob, windows, mac, macSmoke, releaseTests, uiPerf].every(job => JSON.stringify(job.permissions) === JSON.stringify({ contents: 'read' })));
     t.ok('秘密を使うのはビルド（windows・mac）だけ。タグの解決・macOS の検査・全部のテスト・速さの比べの判定は秘密を使わない（release の環境も持たない）', [sourceJob, macSmoke, releaseTests, uiPerf].every(job => !JSON.stringify(job).includes('secrets.') && job.environment == null) && windows.environment === 'release' && mac.environment === 'release');
-    t.ok('publish は秘密を使わない', !JSON.stringify(publishJob).includes('secrets.'));
+    t.ok('publish が使う秘密は、タグを作る App の鍵（PLY_AUTO_RELEASE_APP_PRIVATE_KEY）だけ', [...JSON.stringify(publishJob).matchAll(/secrets\.[A-Z0-9_]+/g)].map(m => m[0]).every(n => n === 'secrets.PLY_AUTO_RELEASE_APP_PRIVATE_KEY'));
     t.ok('サイトの組み直しは publish だけを待ち、権限を何も持たず、checkout しない', siteRebuild?.needs === 'publish' && JSON.stringify(siteRebuild.permissions) === '{}' && !siteRebuild.steps.some(s => String(s.uses ?? '').startsWith('actions/checkout')), JSON.stringify(siteRebuild));
     t.ok('サイトの組み直しが使う秘密は CF_SITE_DEPLOY_HOOK だけ（publish と同じ release の環境）', JSON.stringify(JSON.stringify(siteRebuild).match(/secrets\.\w+/g)) === JSON.stringify(['secrets.CF_SITE_DEPLOY_HOOK']) && siteRebuild.environment === publishJob.environment, JSON.stringify(siteRebuild?.environment));
     const pubSteps = publishJob.steps;
@@ -788,7 +788,7 @@ export default async function (t) {
     }), JSON.stringify(sourceJobs.map(validateRun)));
     t.ok('全部の履歴を取り（integ/* のブランチも見えるように fetch-depth: 0）、source が解いた commit を checkout する', sourceJobs.every(job => job.steps.some(s => String(s.uses ?? '').startsWith('actions/checkout') && s.with?.['fetch-depth'] === 0 && s.with?.ref === '${{ needs.source.outputs.sha }}')));
     t.ok('source のジョブはワークフローの commit を全部の履歴とタグごと取る（タグと origin/main を読む）', sourceJob?.steps?.some(s => String(s.uses ?? '').startsWith('actions/checkout') && s.with?.['fetch-depth'] === 0 && s.with?.ref == null));
-    t.ok('タグの push の起動は v のタグだけ（alpha-v のタグの push では起きない）', JSON.stringify(rel.on.push.tags) === JSON.stringify(['v[0-9]*']), JSON.stringify(rel.on.push));
+    t.ok('タグの push の起動は正式版の v のタグだけ（先行版のタグは App のトークンで作るので、除かないと 2 本目が走る。alpha-v でも起きない）', JSON.stringify(rel.on.push.tags) === JSON.stringify(['v[0-9]*', '!v[0-9]*-beta.*']), JSON.stringify(rel.on.push));
     t.ok('main の push でも起動する（出すかどうかは plan が決める）', JSON.stringify(rel.on.push.branches) === JSON.stringify(['main']), JSON.stringify(rel.on.push));
     // main の push の run は commit ごとの群にして、待っているタグ・手動の run を置き換えない。タグ・手動は今までどおり 1 本ずつ
     t.ok('workflow の concurrency は、main の push は commit ごと・ほかは desktop-release の 1 群で、取り消さない', /format\('desktop-release-main-\{0\}', github\.sha\) \|\| 'desktop-release'/.test(String(rel.concurrency?.group)) && rel.concurrency['cancel-in-progress'] === false, JSON.stringify(rel.concurrency));
@@ -803,7 +803,22 @@ export default async function (t) {
     const publishIdx = publishJob.steps.findIndex(st => st.name === 'Verify and publish');
     t.ok('publish は、先行版（auto）だけ公開の直前に publish-guard を回し、公開済みの先行版が同じか新しければ公開しない（後続の通知も出さない）', guardIdx >= 0 && guardIdx < publishIdx && publishJob.steps[guardIdx].if === "env.RELEASE_MODE == 'auto'" && /release-version\.mjs publish-guard --tag "\$RELEASE_TAG" --sha "\$SOURCE_SHA" --repo "\$GITHUB_REPOSITORY"/.test(publishJob.steps[guardIdx].run) && publishJob.steps[publishIdx].if === "steps.guard.outputs.skip != 'true'" && /published/.test(JSON.stringify(publishJob.outputs)), JSON.stringify([publishJob.steps[guardIdx], publishJob.outputs]));
     t.ok('先行版の公開は 1 本ずつ（待ちは最新の 1 本）。取り消しで公開の途中を切らない', /desktop-publish-beta/.test(String(publishJob.concurrency?.group)) && publishJob.concurrency['cancel-in-progress'] === false, JSON.stringify(publishJob.concurrency));
-    t.ok('main の push の run は GitHub に先行版のタグを作る（GITHUB_TOKEN。App のトークンは使わない）。自動先行版の App の鍵は使わない', !/PLY_AUTO_RELEASE_APP/.test(JSON.stringify(rel)) && !(await fs.access(path.join(ROOT, '.github/workflows/auto-beta-release.yml')).then(() => true, () => false)) && !(await fs.access(path.join(ROOT, 'scripts/release-auto-beta.mjs')).then(() => true, () => false)));
+    // タグの作成は守り（ruleset release tags）が App と管理者にしか許さない。App のトークンは publish のタグ作成だけに渡す
+    const appStep = publishJob.steps.find(st => st.id === 'app-token');
+    const appUsers = Object.entries(rel.jobs).flatMap(([id, job]) => (job.steps ?? []).filter(st => /PLY_AUTO_RELEASE_APP|app-token|RELEASE_TAG_TOKEN/.test(JSON.stringify(st))).map(st => `${id}/${st.name ?? st.id}`)).sort();
+    t.ok('先行版のタグは publish の App のトークンだけで作る（auto のときだけ・contents: write だけ・SHA 固定）。トークンを受けるのは publish-guard の 1 step だけで、Release の作成・draft の掃除は GITHUB_TOKEN',
+      appStep?.if === "env.RELEASE_MODE == 'auto'" && /^actions\/create-github-app-token@[0-9a-f]{40}( |$)/.test(String(appStep.uses))
+      && appStep.with?.['client-id'] === '${{ vars.PLY_AUTO_RELEASE_APP_CLIENT_ID }}' && appStep.with?.['private-key'] === '${{ secrets.PLY_AUTO_RELEASE_APP_PRIVATE_KEY }}' && appStep.with?.['permission-contents'] === 'write'
+      && Object.keys(appStep.with).sort().join() === 'client-id,permission-contents,private-key'
+      && publishJob.environment === 'release' && publishJob.steps.findIndex(st => st.id === 'app-token') < guardIdx
+      && publishJob.steps[guardIdx].env?.RELEASE_TAG_TOKEN === '${{ steps.app-token.outputs.token }}' && publishJob.steps[guardIdx].env?.GITHUB_TOKEN === '${{ github.token }}'
+      && JSON.stringify(appUsers) === JSON.stringify([`publish/${appStep.name}`, `publish/${publishJob.steps[guardIdx].name}`].sort()),
+      JSON.stringify([appStep, appUsers, publishJob.environment]));
+    t.ok('自動先行版の別の workflow・script は無い（main の push の run が 1 本で出す）', !(await fs.access(path.join(ROOT, '.github/workflows/auto-beta-release.yml')).then(() => true, () => false)) && !(await fs.access(path.join(ROOT, 'scripts/release-auto-beta.mjs')).then(() => true, () => false)));
+    // 見える変更が無い先行版の原稿は前の版と同じ「内部の改善」になる。auto は --require-new-notes で止めない（手動の正式版・α は止める）
+    const notesRuns = Object.entries(rel.jobs).flatMap(([id, job]) => (job.steps ?? []).filter(st => /release-info\.mjs/.test(st.run ?? '')).map(st => [id, st.run]));
+    t.ok('原稿の検査（--require-new-notes）は、auto のときは掛けない（見えない断片だけの先行版を止めない）。手動のときは掛ける',
+      notesRuns.length >= 2 && notesRuns.every(([, run]) => /RELEASE_MODE -eq 'auto'/.test(run) && /else\s*\{\s*node scripts\/release-info\.mjs --require-new-notes/.test(run) && /if \(\$env:RELEASE_MODE -eq 'auto'\) \{ node scripts\/release-info\.mjs \}/.test(run)), JSON.stringify(notesRuns));
     const macArtifacts = mac.steps.find(s => String(s.uses ?? '').startsWith('actions/upload-artifact'))?.with?.path ?? '';
     t.ok('mac の配布物は、版の種類のフィード（latest-mac.yml か alpha-mac.yml）を *-mac.yml で拾う', /dist-desktop\/\*-mac\.yml/.test(macArtifacts) && !/latest-mac\.yml/.test(macArtifacts) && /compgen -G 'dist-desktop\/\*-mac\.yml'/.test(verifyMac.run), macArtifacts);
     const winNode = testYml.jobs.test.strategy.matrix.include.find(m => m.os === 'windows-latest').node;

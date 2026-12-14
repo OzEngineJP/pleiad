@@ -3,11 +3,12 @@
 //   node scripts/release-bump.mjs <version> [--from <branch>] [--stable] [--notes <file>] [--subject <text>] [--trailer <text>]… [--push] [--dry-run] [--offline] [--skip-checks] [--consume-notes-fragments]
 //   npm run release:bump -- <version> …
 //
-//   <version>         出す版（0.12.0-beta.10 / 0.12.0 / α の 0.12.1-alpha.1。先頭の v・alpha-v は付けても付けなくてもよい）。版は人が決める。このスクリプトは決めない
+//   <version>         出す版（正式版 0.12.0 は --stable を付ける / α の 0.12.1-alpha.1。先頭の v・alpha-v は付けても付けなくてもよい）。版は人が決める。このスクリプトは決めない
+//                     先行版（X.Y.Z-beta.N）は main に入ると Evaluation release が自動で出すので、ここでは打てない（docs/desktop-releases.md「先行版」）
 //   --from <branch>   統合したブランチ（origin/main を含むもの）を main に早送りしてから版上げする。fetch → そのブランチが origin/main を含み
 //                     main の先であることを確かめる → `git merge --ff-only` → 版の commit とタグ。途中で止まったら main は元の位置へ戻す。
 //                     dry-run では早送りしない（そのほかの検査は main の今の内容で行う）
-//   --stable         人から正式版の指示があるときに X.Y.Z と一緒に指定する。先行版には付けない
+//   --stable         人から正式版の指示があるときに X.Y.Z と一緒に指定する。正式版は --stable が無いと打てない
 //   --notes <file>    原稿の JSON を releases/<version>.json に取り込む。無ければ releases/<version>.json を使う。
 //                     どちらも無いときは雛形を置いて止める（書いてから、同じコマンドをもう一度）
 //   --subject <text>  commit の 1 行目。既定は `<version>: <原稿の見出し>`
@@ -63,8 +64,8 @@ export function alphaCoreError(version, known) {
 }
 
 const USAGE = `usage: node scripts/release-bump.mjs <version> [--from <branch>] [--stable] [--notes <file>] [--subject <text>] [--trailer <text>]… [--push] [--dry-run] [--offline] [--skip-checks] [--consume-notes-fragments] [--docs-unchanged <理由>]
-  --push-existing  作成済みの版の commit とタグを送る。版番号と正式版の --stable だけを一緒に指定する。
-  --stable  人から正式版の指示があるときに X.Y.Z と一緒に指定する。先行版 X.Y.Z-beta.N には付けない。
+  --push-existing  作成済みの正式版の commit とタグを送る。版番号と --stable だけを一緒に指定する。
+  --stable  人から正式版の指示があるときに X.Y.Z と一緒に指定する。先行版 X.Y.Z-beta.N は main に入ると自動で出るので打てない。
   --from    統合したブランチ（origin/main を含む）を main に早送りしてから版上げする。
   --consume-notes-fragments  releases/unreleased/*.json を版の commit で消す（正式版の版の commit で使う）。
   α         X.Y.Z-alpha.N を統合ブランチ（integ/*）の上で打つ。タグは alpha-v<version>、--push で公開まで起こす（--from・--stable は付けない）。`;
@@ -104,11 +105,12 @@ export function parseArgs(argv) {
   if (o.version === null) throw new UsageError('版を指定する（例 0.12.0-beta.10）。版は人が決める');
   if (!VERSION_RE.test(o.version)) throw new UsageError(`版の形が違う: ${o.version}（X.Y.Z・X.Y.Z-beta.N・X.Y.Z-alpha.N）`);
   o.kind = releaseChannel.releaseKind(o.version);
-  if (o.kind !== 'stable' && o.stable) throw new UsageError(o.kind === 'alpha' ? 'α には --stable を付けない' : '先行版には --stable を付けない');
-  if (o.kind === 'stable' && !o.stable) throw new UsageError(`指示が無ければ先行版 ${o.version}-beta.1 で出す。正式版にするなら --stable を付ける。`);
+  if (o.kind === 'beta') throw new UsageError(`先行版 ${o.version} は main に入ると自動で出る（Evaluation release）。手で打たない。正式版は X.Y.Z に --stable を付ける`);
+  if (o.kind === 'alpha' && o.stable) throw new UsageError('α には --stable を付けない');
+  if (o.kind === 'stable' && !o.stable) throw new UsageError(`正式版 ${o.version} には --stable を付ける（先行版は main に入ると自動で出る）`);
   if (o.kind === 'alpha' && o.from) throw new UsageError('α に --from は使わない（統合ブランチ integ/* の上で、そのまま版を上げる）');
   if (o.kind === 'alpha' && o.consumeNotesFragments) throw new UsageError('α に --consume-notes-fragments は使わない');
-  if (o.pushExisting && (o.kind === 'alpha' || argv.length !== (o.stable ? 3 : 2))) throw new UsageError('--push-existing には β・正式版の版番号と正式版の --stable だけを指定する');
+  if (o.pushExisting && (o.kind !== 'stable' || argv.length !== 3)) throw new UsageError('--push-existing には正式版の版番号と --stable だけを指定する');
   if (o.push && o.dryRun) throw new UsageError('--push と --dry-run は一緒に使えない');
   if (o.kind === 'alpha' && o.push && o.offline) throw new UsageError('α の --push は --offline と一緒に使えない（GitHub の守りと形式の番号を確かめてから送る）');
   if (o.from === 'main') throw new UsageError('--from に main は指定できない（main の先にあるブランチを指定する）');
@@ -164,14 +166,6 @@ export async function main(argv, opts = {}) {
   return code;
 }
 
-// 手元のタグは用意済みなので origin を直接読む。通信障害は競合として扱わない。
-export function releaseRace(git, parent, tag) {
-  const refs = git(['ls-remote', 'origin', 'refs/heads/main', `refs/tags/${tag}`]).out.split(/\r?\n/);
-  const main = refs.find(ref => ref.endsWith('\trefs/heads/main'));
-  if (!main) throw new Error('origin/main を確認できない');
-  return main !== `${parent}\trefs/heads/main` || refs.some(ref => ref.endsWith(`\trefs/tags/${tag}`));
-}
-
 async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), out = (s) => console.log(s), err = (s) => console.error(s), today = localDate() } = {}, state = {}) {
   let o;
   try { o = parseArgs(argv); } catch (e) {
@@ -186,21 +180,9 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
   const notesRel = `releases/${version}.json`;
   const notesPath = path.join(root, notesRel);
 
-  const { PLY_RELEASE_PUSH_TOKEN: pushToken, ...childEnv } = process.env;
-  if (pushToken && (!o.pushExisting || o.kind !== 'beta')) {
-    err('送信用トークンは準備済みの先行版を --push-existing で送るときだけ使える');
-    return 1;
-  }
   const run = (cmd, args, { allowFail = false, inherit = false } = {}) => {
-    if (pushToken && cmd !== 'git') throw new Error('先行版の送信中に実行できるのは git だけです');
     // この git だけが main を origin に無い位置へ動かしてよい（.githooks/reference-transaction）。npm など git 以外の子には渡さない
-    const env = cmd === 'git' ? { ...childEnv, PLEIAD_MAIN_UPDATE: '1' } : childEnv;
-    // 認証情報は push のプロセスだけに渡し、コマンド行や .git/config には書かない。
-    if (cmd === 'git' && args[0] === 'push' && pushToken) {
-      env.GIT_CONFIG_COUNT = '1';
-      env.GIT_CONFIG_KEY_0 = 'http.https://github.com/.extraheader';
-      env.GIT_CONFIG_VALUE_0 = 'AUTHORIZATION: basic ' + Buffer.from('x-access-token:' + pushToken).toString('base64');
-    }
+    const env = cmd === 'git' ? { ...process.env, PLEIAD_MAIN_UPDATE: '1' } : process.env;
     const r = spawnSync(cmd, args, { cwd: root, env, encoding: 'utf8', stdio: inherit ? 'inherit' : ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' && cmd === 'npm' });
     if (r.error) { if (allowFail) return { ok: false, out: '', err: String(r.error.message) }; throw r.error; }
     const raw = String(r.stdout ?? '');
@@ -232,13 +214,9 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
   if (dirty.length) errors.push(`作業ツリーが clean でない（原稿 ${notesRel} だけ未追跡でよい）:\n    ${dirty.join('\n    ')}`);
 
   const retry = `node scripts/release-bump.mjs ${version}${o.stable ? ' --stable' : ''} --push-existing`;
-  const send = (parent) => {
-    const raced = () => pushToken && releaseRace(git, parent, tag);
-    const skip = () => { out('先に main かタグが更新されたため、この版は送らない'); return 0; };
-    if (raced()) return skip();
+  const send = () => {
     out(`git push --atomic origin main ${tag}`);
     const r = git(['push', '--atomic', 'origin', 'main', tag], { allowFail: true, inherit: true });
-    if (!r.ok && raced()) return skip();
     if (!r.ok) { err(`push に失敗した。commit とタグはローカルに残っている。直してから ${retry}`); return 1; }
     out('送った。Evaluation release が CI を確認して公開する。見る: gh run list -w evaluation-release.yml -L 3');
     return 0;
@@ -252,7 +230,7 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
       err('作業ツリーが clean で、main の先頭が指定したタグと同じ版上げの commit のときだけ送れる');
       return 1;
     }
-    return send(release.parent);
+    return send();
   }
 
   // --from: 統合したブランチを main に早送りする（以降の検査は、早送りした後の main の内容に対して行う）。

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  betaVersion, cancelOlderRuns, commitDateJst, latestPublishedVersion, latestReleaseVersion, planBeta, publishGuard, shippingChanges, stampBeta,
+  betaVersion, cancelOlderRuns, commitDateJst, latestPublishedVersion, latestReleaseVersion, planBeta, priorBetaChain, publishGuard, shippingChanges, stampBeta,
 } from '../../scripts/release-version.mjs';
 import { betaBaseAfterStable, betaBaseText, readBetaBase } from '../../scripts/release-files.mjs';
 import { aggregateNotes, isShippingPath, validateFragment } from '../../scripts/release-notes-fragments.mjs';
@@ -156,6 +156,53 @@ export default async function (t) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
+  // ---- 更新履歴: 途中の先行版（原稿が commit に無い版）も、タグと履歴だけから組んで載せる ----
+  {
+    const { dir: hdir, first: hfirst } = makeRepo();
+    try {
+      const feature = (n, name, text, date) => { put(hdir, 'core/a.mjs', `export const a = ${n};\n`); put(hdir, `releases/unreleased/${name}.json`, text); return commit(hdir, `feature ${n}`, date); };
+      const c1 = feature(2, 'one', visible({ section: '節A', items: ['Aです。'] }), '2026-12-14T10:00:00+0900');                // beta.49
+      git(hdir, 'tag', 'v0.49.1-beta.49', c1);
+      put(hdir, 'releases/unreleased/bad.json', JSON.stringify({ section: '壊れた断片' })); // 形が正しくない断片は、途中の版では読み飛ばす
+      const c2 = feature(3, 'two', internal(), '2026-12-15T09:00:00+0900');                                                      // beta.50（見える変更なし）
+      git(hdir, 'tag', 'v0.49.1-beta.50', c2);
+      put(hdir, 'releases/0.49.1-beta.51.json', JSON.stringify({ version: '0.49.1-beta.51', date: '2026-12-15', title: '手で書いた見出し', sections: [{ title: '手書き', items: ['手で書いた原稿です。'] }] }, null, 2) + '\n');
+      const c3 = feature(4, 'three', visible({ section: '節B', items: ['Bです。'] }), '2026-12-15T10:00:00+0900');               // beta.51（原稿は commit にある）
+      git(hdir, 'tag', 'v0.49.1-beta.51', c3);
+      git(hdir, 'tag', 'v0.49.1-beta.9', hfirst);  // 起点（beta.48）以前の版は履歴の対象にしない
+      git(hdir, 'tag', 'alpha-v0.49.2-alpha.1', c3); // α は数えない
+      const c4 = feature(5, 'four', visible({ section: '節C', items: ['Cです。'] }), '2026-12-16T10:00:00+0900');               // beta.52（今回）
+      const plan = planBeta({ root: hdir, sha: c4, before: c3 });
+      t.ok('履歴: 今回の版は 52・前のタグは beta.51', plan.release === true && plan.version === '0.49.1-beta.52' && plan.since === 'v0.49.1-beta.51', JSON.stringify(plan));
+      const chain = priorBetaChain(hdir, c4, plan.version);
+      t.ok('履歴: 起点より後で sha に含まれる公開済みの β を昇順に並べ、前のタグを付ける（現在の版・起点以前・α は入らない）',
+        JSON.stringify(chain) === JSON.stringify([
+          { tag: 'v0.49.1-beta.49', version: '0.49.1-beta.49', since: 'v0.49.1-beta.48' },
+          { tag: 'v0.49.1-beta.50', version: '0.49.1-beta.50', since: 'v0.49.1-beta.49' },
+          { tag: 'v0.49.1-beta.51', version: '0.49.1-beta.51', since: 'v0.49.1-beta.50' },
+        ]), JSON.stringify(chain));
+      t.ok('履歴: sha に含まれないタグ（枝の先）は入らない', priorBetaChain(hdir, c2, '0.49.1-beta.51').map((e) => e.version).join() === '0.49.1-beta.49,0.49.1-beta.50' && priorBetaChain(hdir, hfirst, '0.49.1-beta.49').length === 0);
+      git(hdir, 'checkout', '-q', c4);
+      const stamped = stampBeta({ root: hdir, tag: plan.tag, sha: c4, since: plan.since });
+      const full = JSON.parse(fs.readFileSync(path.join(hdir, 'web/release-info-full.json'), 'utf8'));
+      const startup = JSON.parse(fs.readFileSync(path.join(hdir, 'web/release-info.json'), 'utf8'));
+      const versions = full.releases.map((r) => r.version).join();
+      t.ok('履歴: 更新履歴は今回の版を先頭に、途中の先行版も新しい順に並ぶ（今までと同じ形・順）', versions === '0.49.1-beta.52,0.49.1-beta.51,0.49.1-beta.50,0.49.1-beta.49,0.49.1-beta.48' && startup.releases.map((r) => r.version).join() === versions && full.version === '0.49.1-beta.52', versions);
+      const byVersion = (v) => full.releases.find((r) => r.version === v);
+      t.ok('履歴: 今回の版の原稿は前のタグ（beta.51）より後の断片だけ', stamped.notes.title === '節Cを変えた' && JSON.stringify(byVersion('0.49.1-beta.52').sections) === JSON.stringify([{ title: '節C', items: ['Cです。'] }]));
+      t.ok('履歴: 途中の版の原稿は、前のタグからそのタグまでに足された断片で作り、日付はそのタグの commit 日（JST）', JSON.stringify(byVersion('0.49.1-beta.49')) === JSON.stringify({ version: '0.49.1-beta.49', date: '2026-12-14', title: '節Aを変えた', sections: [{ title: '節A', items: ['Aです。'] }] }), JSON.stringify(byVersion('0.49.1-beta.49')));
+      t.ok('履歴: 見える断片が無い途中の版は「内部の改善」。壊れた断片は読み飛ばして止まらない', byVersion('0.49.1-beta.50').title === '内部の改善' && byVersion('0.49.1-beta.50').date === '2026-12-15');
+      t.ok('履歴: commit に原稿がある版（手で打った旧形式）は、その原稿のまま上書きしない', byVersion('0.49.1-beta.51').title === '手で書いた見出し' && git(hdir, 'status', '--porcelain', '--untracked-files=no') === '');
+      const untracked = git(hdir, 'status', '--porcelain', '--untracked-files=all').split('\n').filter((l) => !l.startsWith('?? temporary/')).sort();
+      t.ok('履歴: 途中の版の原稿も未追跡のファイルで、commit は増えない', untracked.join() === '?? releases/0.49.1-beta.49.json,?? releases/0.49.1-beta.50.json,?? releases/0.49.1-beta.52.json', untracked.join());
+      const firstFull = fs.readFileSync(path.join(hdir, 'web/release-info-full.json'), 'utf8');
+      stampBeta({ root: hdir, tag: plan.tag, sha: c4, since: plan.since });
+      t.ok('履歴: もう一度流しても同じ（どの job でも同じ結果）', fs.readFileSync(path.join(hdir, 'web/release-info-full.json'), 'utf8') === firstFull);
+    } finally {
+      fs.rmSync(hdir, { recursive: true, force: true });
+    }
+  }
+
   // ---- 公開の可否（gh を差し替える） ----
   const calls = [];
   const fakeGh = ({ releases = [], refs = [], failPost = false } = {}) => (args) => {
@@ -187,6 +234,16 @@ export default async function (t) {
     return same.skip === false && !calls.some((c) => c.includes('POST')) && prefix.skip === false && other !== null && annotated !== null;
   })());
   t.ok('guard: gh が失敗したら公開しない（例外）。形の違うタグも止める', throws(() => guard({ failPost: true })) !== null && throws(() => guard({}, 'alpha-v0.49.1-alpha.1')) !== null && throws(() => guard({}, 'latest')) !== null);
+  t.ok('guard: タグの作成だけ ghTag（App のトークン）で行う。ほかの呼び出しは gh（GITHUB_TOKEN）', (() => {
+    const tagCalls = [];
+    calls.length = 0;
+    const r = publishGuard({ tag: 'v0.49.1-beta.50', sha, repo: 'o/r', gh: fakeGh({ releases: [rel('v0.49.1-beta.50', true, 7)] }), ghTag: (args) => { tagCalls.push(args.join(' ')); return { ok: true, out: '{}', err: '' }; } });
+    return r.skip === false && tagCalls.join('|') === `api -X POST repos/o/r/git/refs -f ref=refs/tags/v0.49.1-beta.50 -f sha=${sha}` && !calls.some((c) => c.includes('POST')) && calls.some((c) => c.join(' ') === 'api -X DELETE repos/o/r/releases/7');
+  })());
+  t.ok('guard: ghTag が失敗したら（App のトークンが無い・権限が無い）公開しない（例外にタグ名と理由を出す）', (() => {
+    const e = throws(() => publishGuard({ tag: 'v0.49.1-beta.50', sha, repo: 'o/r', gh: fakeGh({}), ghTag: () => ({ ok: false, out: '', err: 'Resource not accessible' }) }));
+    return e !== null && e.message.includes('v0.49.1-beta.50') && e.message.includes('Resource not accessible');
+  })());
   t.ok('latestPublishedVersion: draft を除いて最新を選ぶ', latestPublishedVersion([rel('v0.49.1-beta.9'), rel('v0.49.1-beta.10'), rel('v0.49.1-beta.11', true)]) === '0.49.1-beta.10' && latestPublishedVersion([]) === null);
 
   // ---- 古い run の取り消し ----

@@ -1,4 +1,5 @@
-// 版上げのスクリプト（scripts/release-bump.mjs）: 引数・版の書き換え（CRLF を保つ）・原稿の検査と、一時の git リポジトリ（origin は bare）での一連の流れ。
+// 版上げのスクリプト（scripts/release-bump.mjs。正式版と α）: 引数・版の書き換え（CRLF を保つ）・原稿の検査と、一時の git リポジトリ（origin は bare）での一連の流れ。
+//   先行版（β）は手で打てない: main に入ると Evaluation release が自動で出す（scripts/release-version.mjs）
 //   - 前提が外れたら何も書かずに止まる（clean でない・版が古い・タグがある・origin より遅れている・原稿の雛形のまま）
 //   - 通れば package.json 1 か所・package-lock.json 2 か所・原稿・web/release-info.json・web/release-info-full.json の 5 ファイルだけを commit し、タグ v<版> を作る
 //   - push は --push のときだけ（`git push --atomic origin main v<版>` で main とタグが一緒に届く）。既定は次に打つ命令を出すだけ
@@ -18,7 +19,7 @@ import { parseArgs, UsageError, bumpPackageJson, bumpPackageLock, checkNotes, no
 import { FORMAT_RULE, FORMAT_MARKERS, readMarker, formatErrors, refPatternMatches, protectionErrors, loadRulesets, ALPHA_RELEASE_WARN, alphaReleaseCountWarning } from '../../scripts/release-alpha-guard.mjs';
 
 export const name = 'release-bump';
-export const title = '版上げのスクリプト: 前提の検査・版の書き換え（CRLF のまま）・commit とタグ・--push のときだけ atomic に送る';
+export const title = '版上げのスクリプト（正式版・α）: 先行版は打てない・前提の検査・版の書き換え（CRLF のまま）・commit とタグ・--push のときだけ atomic に送る';
 
 const throws = (fn) => { try { fn(); return null; } catch (e) { return e; } };
 const CRLF = (s) => s.replace(/\n/g, '\r\n');
@@ -42,15 +43,17 @@ const notes = (version, extra = {}) => JSON.stringify({ version, date: '2026-10-
 export default async function (t) {
   // ---- 引数 ---------------------------------------------------------------------------------------------------------
   {
-    const a = parseArgs(['v0.12.0-beta.10', '--notes', 'n.json', '--trailer', 'A: 1', '--trailer', 'B: 2', '--push', '--offline', '--skip-checks', '--subject', 'S']);
-    t.ok('引数: 版（先頭の v は外す）・--notes・--trailer（何回でも）・--push・--offline・--skip-checks・--subject', a.version === '0.12.0-beta.10' && a.notes === 'n.json' && a.trailers.join() === 'A: 1,B: 2' && a.push && a.offline && a.skipChecks && a.subject === 'S');
-    const p = parseArgs(['1.0.0-beta.1']);
-    t.ok('既定は push しない・dry-run でない・--from なし', p.version === '1.0.0-beta.1' && !p.stable && !p.push && !p.dryRun && !p.offline && !p.skipChecks && p.from === null);
-    t.ok('引数: --from <ブランチ>', parseArgs(['1.0.0-beta.1', '--from', 'integ/x']).from === 'integ/x');
-    const bad = [[[], '版が無い'], [['abc'], '版の形'], [['1.0'], '版の形'], [['1.0.0-rc.1'], 'beta 以外'], [['1.0.0', '1.0.1'], '版が 2 つ'], [['1.0.0', '--wat'], '知らないオプション'], [['1.0.0', '--notes'], '値が無い'], [['1.0.0', '--notes', '--push'], '値が無い（次が別のオプション）'], [['1.0.0-beta.1', '--push', '--dry-run'], '同時に使えない']];
+    const a = parseArgs(['v0.12.0', '--stable', '--notes', 'n.json', '--trailer', 'A: 1', '--trailer', 'B: 2', '--push', '--offline', '--skip-checks', '--subject', 'S']);
+    t.ok('引数: 版（先頭の v は外す）・--notes・--trailer（何回でも）・--push・--offline・--skip-checks・--subject', a.version === '0.12.0' && a.stable && a.notes === 'n.json' && a.trailers.join() === 'A: 1,B: 2' && a.push && a.offline && a.skipChecks && a.subject === 'S');
+    const p = parseArgs(['1.0.0', '--stable']);
+    t.ok('既定は push しない・dry-run でない・--from なし', p.version === '1.0.0' && p.stable && !p.push && !p.dryRun && !p.offline && !p.skipChecks && p.from === null);
+    t.ok('引数: --from <ブランチ>', parseArgs(['1.0.0', '--stable', '--from', 'integ/x']).from === 'integ/x');
+    const bad = [[[], '版が無い'], [['abc'], '版の形'], [['1.0'], '版の形'], [['1.0.0-rc.1'], 'beta 以外'], [['1.0.0', '--stable', '1.0.1'], '版が 2 つ'], [['1.0.0', '--stable', '--wat'], '知らないオプション'], [['1.0.0', '--stable', '--notes'], '値が無い'], [['1.0.0', '--stable', '--notes', '--push'], '値が無い（次が別のオプション）'], [['1.0.0', '--stable', '--push', '--dry-run'], '同時に使えない'], [['1.0.0'], '正式版に --stable が無い'], [['1.0.0-beta.1'], '先行版は手で打たない'], [['1.0.0-beta.1', '--stable'], '先行版は --stable でも打てない'], [['1.0.0-beta.1', '--push-existing'], '先行版は --push-existing でも送れない'], [['0.12.1-alpha.1', '--push-existing'], 'α に --push-existing']];
     for (const [argv, why] of bad) t.ok(`不正な引数は UsageError: ${argv.join(' ')}（${why}）`, throws(() => parseArgs(argv)) instanceof UsageError);
+    const beta = throws(() => parseArgs(['0.12.0-beta.1']));
+    t.ok('先行版（X.Y.Z-beta.N）は「main に入ると自動で出る」と案内して止まる', beta instanceof UsageError && beta.message.includes('main に入ると自動で出る') && beta.message.includes('0.12.0-beta.1'), beta?.message);
     const al = parseArgs(['alpha-v0.12.1-alpha.2']);
-    t.ok('α: 版（先頭の alpha-v も外す）は --stable なしで通り、種類は alpha', al.version === '0.12.1-alpha.2' && al.kind === 'alpha' && parseArgs(['0.12.1-alpha.1']).kind === 'alpha' && parseArgs(['0.12.0-beta.1']).kind === 'beta');
+    t.ok('α: 版（先頭の alpha-v も外す）は --stable なしで通り、種類は alpha（正式版は stable）', al.version === '0.12.1-alpha.2' && al.kind === 'alpha' && parseArgs(['0.12.1-alpha.1']).kind === 'alpha' && parseArgs(['0.12.0', '--stable']).kind === 'stable');
     for (const [argv, why] of [[['0.12.1-alpha.1', '--stable'], 'α に --stable'], [['0.12.1-alpha.1', '--from', 'integ/x'], 'α に --from'], [['0.12.1-alpha.1', '--push', '--offline'], 'α の --push に --offline（守りと形式を確かめずに送らない）']]) t.ok(`不正な引数は UsageError: ${argv.join(' ')}（${why}）`, throws(() => parseArgs(argv)) instanceof UsageError);
     t.ok('α の X.Y.Z: β・安定版の最新より新しくなければ、PATCH を上げた版を案内する', alphaCoreError('0.12.0-alpha.1', ['0.12.0-beta.3', '0.11.0']).includes('0.12.1-alpha.1') && alphaCoreError('0.11.9-alpha.1', ['0.12.0']).includes('0.12.1-alpha.1'));
     t.ok('α の X.Y.Z: β・安定版の最新より新しければ通る（ほかの α は比べない）', alphaCoreError('0.12.1-alpha.2', ['0.12.0-beta.3', '0.12.1-alpha.1']) === null && alphaCoreError('0.13.0-alpha.1', ['0.12.0']) === null);
@@ -158,10 +161,10 @@ export default async function (t) {
 
     // 原稿が無い: 雛形を置いて 3 で止まる。書き換えない。雛形のまま打ち直しても止まる
     {
-      const r = bump(['0.1.0-beta.3', '--skip-checks']);
-      const tpl = path.join(work, 'releases', '0.1.0-beta.3.json');
-      t.ok('原稿が無いと、雛形（CRLF のリポジトリでは CRLF）を置いて終了コード 3・版は書き換えない', r.code === 3 && fs.existsSync(tpl) && noLoneLf(fs.readFileSync(tpl, 'utf8')) && fs.readFileSync(path.join(work, 'package.json'), 'utf8') === PKG('0.1.0-beta.2') && untouched(['?? releases/0.1.0-beta.3.json']), `${r.code} ${r.out}`);
-      const again = bump(['0.1.0-beta.3', '--skip-checks']);
+      const r = bump(['0.1.0', '--stable', '--skip-checks']);
+      const tpl = path.join(work, 'releases', '0.1.0.json');
+      t.ok('原稿が無いと、雛形（CRLF のリポジトリでは CRLF）を置いて終了コード 3・版は書き換えない', r.code === 3 && fs.existsSync(tpl) && noLoneLf(fs.readFileSync(tpl, 'utf8')) && fs.readFileSync(path.join(work, 'package.json'), 'utf8') === PKG('0.1.0-beta.2') && untouched(['?? releases/0.1.0.json']), `${r.code} ${r.out}`);
+      const again = bump(['0.1.0', '--stable', '--skip-checks']);
       t.ok('雛形のまま打ち直すと、何も書かずに止まる（終了コード 1・版は元のまま）', again.code === 1 && again.out.includes('雛形のまま') && fs.readFileSync(path.join(work, 'package.json'), 'utf8') === PKG('0.1.0-beta.2'), again.out);
       fs.rmSync(tpl);
     }
@@ -170,15 +173,15 @@ export default async function (t) {
     {
       const check = (label, r, needle) => t.ok(`前提: ${label}は止まる（終了コード 1・何も書かない）`, r.code === 1 && r.out.includes(needle) && fs.readFileSync(path.join(work, 'package.json'), 'utf8') === PKG('0.1.0-beta.2'), `${r.code} ${r.out}`);
       fs.writeFileSync(path.join(work, 'other.txt'), 'changed\n');
-      check('作業ツリーが clean でない', bump(['0.1.0-beta.3', '--offline', '--dry-run']), 'clean でない');
+      check('作業ツリーが clean でない', bump(['0.1.0', '--stable', '--offline', '--dry-run']), 'clean でない');
       git(work, 'checkout', '--', 'other.txt');
-      check('版が今までの最新と同じか古い', bump(['0.1.0-beta.2', '--offline', '--dry-run']), '新しくない');
+      check('版が今までの最新より古い（0.0.1）', bump(['0.0.1', '--stable', '--offline', '--dry-run']), '新しくない');
       check('最新より古い版（0.0.9）', bump(['0.0.9', '--stable', '--offline', '--dry-run']), '新しくない');
-      git(work, 'tag', 'v0.1.0-beta.3');
-      check('タグがローカルにもう有る', bump(['0.1.0-beta.3', '--offline', '--dry-run']), 'ローカルにもう有る');
-      git(work, 'tag', '-d', 'v0.1.0-beta.3');
+      git(work, 'tag', 'v0.1.0');
+      check('タグがローカルにもう有る', bump(['0.1.0', '--stable', '--offline', '--dry-run']), 'ローカルにもう有る');
+      git(work, 'tag', '-d', 'v0.1.0');
       git(work, 'checkout', '-q', '-b', 'topic');
-      check('ブランチが main でない', bump(['0.1.0-beta.3', '--offline', '--dry-run']), 'main でない');
+      check('ブランチが main でない', bump(['0.1.0', '--stable', '--offline', '--dry-run']), 'main でない');
       git(work, 'checkout', '-q', 'main');
       git(work, 'branch', '-q', '-D', 'topic');
       // origin に別の commit・タグがある
@@ -187,22 +190,24 @@ export default async function (t) {
       fs.writeFileSync(path.join(other, 'ahead.txt'), 'a\n');
       git(other, 'add', '-A');
       git(other, 'commit', '-q', '-m', 'ahead');
-      git(other, 'tag', 'v0.1.0-beta.3');
-      git(other, 'push', '-q', 'origin', 'main', 'v0.1.0-beta.3');
-      check('タグが origin にもう有る', bump(['0.1.0-beta.3', '--dry-run']), 'origin にもう有る');
-      const tagsGone = sh('git', ['push', '-q', 'origin', ':refs/tags/v0.1.0-beta.3'], other);
-      check('main が origin/main より遅れている', bump(['0.1.0-beta.3', '--dry-run']), '遅れている');
+      git(other, 'tag', 'v0.1.0');
+      git(other, 'push', '-q', 'origin', 'main', 'v0.1.0');
+      check('タグが origin にもう有る', bump(['0.1.0', '--stable', '--dry-run']), 'origin にもう有る');
+      const tagsGone = sh('git', ['push', '-q', 'origin', ':refs/tags/v0.1.0'], other);
+      check('main が origin/main より遅れている', bump(['0.1.0', '--stable', '--dry-run']), '遅れている');
       t.ok('（準備）origin のタグを消せた', tagsGone.code === 0, tagsGone.out);
       git(work, 'pull', '-q', '--ff-only', 'origin', 'main');
-      sh('git', ['tag', '-d', 'v0.1.0-beta.3'], work);   // pull が、消す前に origin にあったタグを取ってくることがある
+      sh('git', ['tag', '-d', 'v0.1.0'], work);   // pull が、消す前に origin にあったタグを取ってくることがある
     }
 
-    // 正式版を明示する引数は、版や原稿を書き換える前に検査する。
+    // 先行版は手で打たない（main に入ると自動で出る）。正式版は --stable を明示する。引数は版や原稿を書き換える前に検査する。
     {
       const head = git(work, 'rev-parse', 'HEAD');
       for (const [args, message] of [
-        [['0.2.0'], '指示が無ければ先行版 0.2.0-beta.1 で出す。正式版にするなら --stable を付ける'],
-        [['0.2.0-beta.1', '--stable'], '先行版には --stable を付けない'],
+        [['0.2.0'], '正式版 0.2.0 には --stable を付ける'],
+        [['0.2.0-beta.1'], '先行版 0.2.0-beta.1 は main に入ると自動で出る'],
+        [['0.2.0-beta.1', '--stable'], '先行版 0.2.0-beta.1 は main に入ると自動で出る'],
+        [['0.2.0-beta.1', '--push-existing'], '先行版 0.2.0-beta.1 は main に入ると自動で出る'],
       ]) {
         const rejected = bump(args);
         t.ok(`引数: ${args.join(' ')} は案内を出して何も書かずに止まる`,
@@ -213,74 +218,61 @@ export default async function (t) {
 
     // dry-run は何も書かない
     {
-      const r = bump(['0.1.0-beta.3', '--dry-run']);
-      t.ok('--dry-run: 原稿が無くても雛形を置かない・何も変えない（終了コード 0）', r.code === 0 && untouched() && !fs.existsSync(path.join(work, 'releases', '0.1.0-beta.3.json')), `${r.code} ${r.out}`);
+      const r = bump(['0.1.0', '--stable', '--dry-run']);
+      t.ok('--dry-run: 原稿が無くても雛形を置かない・何も変えない（終了コード 0）', r.code === 0 && untouched() && !fs.existsSync(path.join(work, 'releases', '0.1.0.json')), `${r.code} ${r.out}`);
     }
 
     // 版上げ 1 回目: --notes で取り込み、push しない
     {
-      const src = path.join(tmp, 'notes-3.json');
-      fs.writeFileSync(src, notes('0.1.0-beta.3'));
-      const r = bump(['0.1.0-beta.3', '--notes', src, '--skip-checks', '--trailer', 'Co-Authored-By: Someone <s@example.com>']);
+      const src = path.join(tmp, 'notes-0.1.0.json');
+      fs.writeFileSync(src, notes('0.1.0'));
+      const r = bump(['0.1.0', '--stable', '--notes', src, '--skip-checks', '--trailer', 'Co-Authored-By: Someone <s@example.com>']);
       const head = git(work, 'rev-parse', 'HEAD');
       const pkg = fs.readFileSync(path.join(work, 'package.json'), 'utf8');
       const lock = fs.readFileSync(path.join(work, 'package-lock.json'), 'utf8');
-      t.ok('実際の版上げの変更一覧が許可一覧と一致し、公開前の検査が親を選ぶ', files(head).join() === releaseBumpFiles('0.1.0-beta.3').sort().join() && releaseCommitParent(head, work)?.parent === git(work, 'rev-parse', 'HEAD~1'));
-      t.ok('版上げ: commit は版・原稿・生成物の 5 ファイルだけ（package.json・package-lock.json・releases/<版>.json・web/release-info.json）', r.code === 0 && head !== baseSha && files(head).join() === ['package-lock.json', 'package.json', 'releases/0.1.0-beta.3.json', 'web/release-info-full.json', 'web/release-info.json'].join(), `${r.code} ${files(head)} ${r.out}`);
-      t.ok('package.json は 1 行・package-lock.json は 2 行だけが変わり、CRLF のまま', pkg === PKG('0.1.0-beta.3') && lock === LOCK('0.1.0-beta.3') && git(work, 'diff', '--numstat', 'HEAD~1', 'HEAD', '--', 'package.json').startsWith('1\t1') && git(work, 'diff', '--numstat', 'HEAD~1', 'HEAD', '--', 'package-lock.json').startsWith('2\t2') && noLoneLf(pkg) && noLoneLf(lock));
-      t.ok('commit の題は `<版>: <原稿の見出し>`・末尾に --trailer', git(work, 'log', '-1', '--format=%s').startsWith('0.1.0-beta.3: 0.1.0-beta.3 の見出し') && git(work, 'log', '-1', '--format=%B').includes('\n\nCo-Authored-By: Someone <s@example.com>'));
-      t.ok('タグ v<版> が commit に付く', git(work, 'rev-parse', 'v0.1.0-beta.3^{commit}') === head);
+      t.ok('実際の版上げの変更一覧が許可一覧と一致し、公開前の検査が親を選ぶ', files(head).join() === releaseBumpFiles('0.1.0').sort().join() && releaseCommitParent(head, work)?.parent === git(work, 'rev-parse', 'HEAD~1'));
+      t.ok('版上げ: commit は版・原稿・生成物の 5 ファイルだけ（package.json・package-lock.json・releases/<版>.json・web/release-info.json）', r.code === 0 && head !== baseSha && files(head).join() === ['package-lock.json', 'package.json', 'releases/0.1.0.json', 'web/release-info-full.json', 'web/release-info.json'].join(), `${r.code} ${files(head)} ${r.out}`);
+      t.ok('package.json は 1 行・package-lock.json は 2 行だけが変わり、CRLF のまま', pkg === PKG('0.1.0') && lock === LOCK('0.1.0') && git(work, 'diff', '--numstat', 'HEAD~1', 'HEAD', '--', 'package.json').startsWith('1\t1') && git(work, 'diff', '--numstat', 'HEAD~1', 'HEAD', '--', 'package-lock.json').startsWith('2\t2') && noLoneLf(pkg) && noLoneLf(lock));
+      t.ok('commit の題は `<版>: <原稿の見出し>`・末尾に --trailer', git(work, 'log', '-1', '--format=%s').startsWith('0.1.0: 0.1.0 の見出し') && git(work, 'log', '-1', '--format=%B').includes('\n\nCo-Authored-By: Someone <s@example.com>'));
+      t.ok('タグ v<版> が commit に付く', git(work, 'rev-parse', 'v0.1.0^{commit}') === head);
       const web = JSON.parse(fs.readFileSync(path.join(work, 'web', 'release-info.json'), 'utf8'));
-      t.ok('web/release-info.json は新しい版の原稿を先頭に持つ', web.version === '0.1.0-beta.3' && web.releases[0].version === '0.1.0-beta.3');
-      t.ok('既定では push しない（origin の main もタグも動かない）・次に打つ命令を出す', git(origin, 'rev-parse', 'main') !== head && sh('git', ['rev-parse', '-q', '--verify', 'refs/tags/v0.1.0-beta.3'], origin).code !== 0 && r.out.includes('node scripts/release-bump.mjs 0.1.0-beta.3 --push-existing') && r.out.includes('まだ push していない'), r.out);
+      t.ok('web/release-info.json は新しい版の原稿を先頭に持つ', web.version === '0.1.0' && web.releases[0].version === '0.1.0');
+      t.ok('既定では push しない（origin の main もタグも動かない）・次に打つ命令を出す', git(origin, 'rev-parse', 'main') !== head && sh('git', ['rev-parse', '-q', '--verify', 'refs/tags/v0.1.0'], origin).code !== 0 && r.out.includes('node scripts/release-bump.mjs 0.1.0 --stable --push-existing') && r.out.includes('まだ push していない'), r.out);
       t.ok('作業ツリーは clean', untouched());
-      t.ok('別の版のタグでは送らない', bump(['0.1.0-beta.2', '--push-existing']).code !== 0 && git(origin, 'rev-parse', 'main') !== head);
-      const sent = bump(['0.1.0-beta.3', '--push-existing']);
-      t.ok('作成済みの版とタグだけを後から送れる', sent.code === 0 && git(origin, 'rev-parse', 'main') === head && git(origin, 'rev-parse', 'v0.1.0-beta.3^{commit}') === head, sent.out);
+      t.ok('別の版のタグでは送らない', bump(['0.0.9', '--stable', '--push-existing']).code !== 0 && git(origin, 'rev-parse', 'main') !== head);
+      t.ok('先行版は --push-existing でも送れない（手で打つ道が無い）', bump(['0.1.0-beta.2', '--push-existing']).code === 2 && git(origin, 'rev-parse', 'main') !== head);
+      const sent = bump(['0.1.0', '--stable', '--push-existing']);
+      t.ok('作成済みの版とタグだけを後から送れる', sent.code === 0 && git(origin, 'rev-parse', 'main') === head && git(origin, 'rev-parse', 'v0.1.0^{commit}') === head, sent.out);
     }
 
     // 版上げ 2 回目: 断片を消して手元で用意し、別のプロセスで作成済みの版だけを送る
     {
-      fs.writeFileSync(path.join(work, 'releases', '0.1.0-beta.4.json'), CRLF(notes('0.1.0-beta.4')));
-      // 自動先行版と同じ経路で、push だけに認証設定があり、main の更新が許可されることを確かめる。
+      fs.writeFileSync(path.join(work, 'releases', '0.1.1.json'), CRLF(notes('0.1.1')));
+      // 送るときだけ git が main の更新を許される（PLEIAD_MAIN_UPDATE）ことを、push のフックで確かめる
       const hooks = path.join(tmp, 'push-hooks');
       fs.mkdirSync(hooks);
       git(work, 'config', 'core.hooksPath', hooks);
-      fs.writeFileSync(path.join(hooks, 'pre-commit'), '#!/bin/sh\ntest -z "$PLY_RELEASE_PUSH_TOKEN" && test -z "$GIT_CONFIG_VALUE_0"\n', { mode: 0o755 });
-      fs.writeFileSync(path.join(hooks, 'pre-push'), '#!/bin/sh\ntest "$PLEIAD_MAIN_UPDATE" = 1 && test -n "$GIT_CONFIG_VALUE_0" && test -z "$PLY_RELEASE_PUSH_TOKEN" && touch .git/push-checked\n', { mode: 0o755 });
+      fs.writeFileSync(path.join(hooks, 'pre-push'), '#!/bin/sh\ntest "$PLEIAD_MAIN_UPDATE" = 1 && touch .git/push-checked\n', { mode: 0o755 });
       const parent = git(origin, 'rev-parse', 'main');
-      const prepare = ['0.1.0-beta.4', '--skip-checks', '--consume-notes-fragments'];
-      const send = ['0.1.0-beta.4', '--push-existing'];
-      const prepared = bump(prepare);
-      t.ok('用意の段階では main とタグを送らない', prepared.code === 0 && git(origin, 'rev-parse', 'main') === parent && !git(origin, 'tag', '-l', 'v0.1.0-beta.4'), prepared.out);
-      env.PLY_RELEASE_PUSH_TOKEN = 'fixture';
-      t.ok('トークン付きでは版の用意を拒む', bump(prepare).out.includes('送信用トークン'));
-      git(origin, 'tag', 'v0.1.0-beta.4', parent);
-      const taken = bump(send);
-      t.ok('タグが先にできたら何も送らず成功で終わる', taken.code === 0 && taken.out.includes('送らない') && git(origin, 'rev-parse', 'main') === parent, taken.out);
-      git(origin, 'tag', '-d', 'v0.1.0-beta.4');
-      git(origin, 'update-ref', 'refs/heads/main', baseSha);
-      const moved = bump(send);
-      t.ok('main が準備時の親と違えば何も送らず成功で終わる', moved.code === 0 && moved.out.includes('送らない') && !git(origin, 'tag', '-l', 'v0.1.0-beta.4'), moved.out);
-      git(origin, 'update-ref', 'refs/heads/main', parent);
-      const r = bump(send);
-      delete env.PLY_RELEASE_PUSH_TOKEN;
+      const prepared = bump(['0.1.1', '--stable', '--skip-checks', '--consume-notes-fragments']);
+      t.ok('用意の段階では main とタグを送らない', prepared.code === 0 && git(origin, 'rev-parse', 'main') === parent && !git(origin, 'tag', '-l', 'v0.1.1'), prepared.out);
+      const r = bump(['0.1.1', '--stable', '--push-existing']);
       git(work, 'config', '--unset', 'core.hooksPath');
       const head = git(work, 'rev-parse', 'HEAD');
-      t.ok('自動先行版の push フックには main の更新許可と一時的な認証設定が届く', fs.existsSync(path.join(work, '.git', 'push-checked')), r.out);
+      t.ok('送るときの push フックには main の更新許可が届く', fs.existsSync(path.join(work, '.git', 'push-checked')), r.out);
       t.ok('断片を削除した版も親の検査結果を使える', releaseCommitParent(head, work)?.parent === git(work, 'rev-parse', 'HEAD~1'));
-      t.ok('--push-existing: main とタグ v<版> が origin に一緒に届く（push の命令は --atomic）', r.code === 0 && git(origin, 'rev-parse', 'main') === head && git(origin, 'rev-parse', 'v0.1.0-beta.4^{commit}') === head && r.out.includes('git push --atomic origin main v0.1.0-beta.4'), r.out);
+      t.ok('--push-existing: main とタグ v<版> が origin に一緒に届く（push の命令は --atomic）', r.code === 0 && git(origin, 'rev-parse', 'main') === head && git(origin, 'rev-parse', 'v0.1.1^{commit}') === head && r.out.includes('git push --atomic origin main v0.1.1'), r.out);
       t.ok('--consume-notes-fragments: 版の commit で releases/unreleased の断片を消す', files(head).includes('releases/unreleased/test-change.json') && !fs.existsSync(path.join(work, 'releases', 'unreleased', 'test-change.json')) && untouched(), `${files(head)}\n${r.out}`);
-      t.ok('origin に届いた版上げ commit（beta.3 を含む 1 つ前も）が先に作ったタグ無しの commit を押し流さない', git(origin, 'rev-parse', 'main~1') === git(work, 'rev-parse', 'v0.1.0-beta.3^{commit}'));
+      t.ok('origin に届いた版上げ commit（0.1.0 を含む 1 つ前も）が押し流されない', git(origin, 'rev-parse', 'main~1') === git(work, 'rev-parse', 'v0.1.0^{commit}'));
     }
 
     // 失敗したら元に戻す: 前の版と同じ原稿は release:prepare の検査（--require-new-notes）で落ちる
     {
       const headBefore = git(work, 'rev-parse', 'HEAD');
-      fs.writeFileSync(path.join(work, 'releases', '0.1.0-beta.5.json'), notes('0.1.0-beta.5', { title: '0.1.0-beta.4 の見出し', sections: [{ title: '変わったこと', items: ['0.1.0-beta.4 で変わったこと'] }] }));
-      const r = bump(['0.1.0-beta.5', '--skip-checks', '--offline']);
-      t.ok('前の版と同じ原稿は検査で落ち、版と生成物を元に戻す（commit もタグも作らない。手で書いた原稿は残す）', r.code === 1 && r.out.includes('元に戻した') && git(work, 'rev-parse', 'HEAD') === headBefore && sh('git', ['rev-parse', '-q', '--verify', 'refs/tags/v0.1.0-beta.5'], work).code !== 0 && fs.readFileSync(path.join(work, 'package.json'), 'utf8') === PKG('0.1.0-beta.4') && untouched(['?? releases/0.1.0-beta.5.json']), `${r.code} ${r.out}`);
-      fs.rmSync(path.join(work, 'releases', '0.1.0-beta.5.json'));
+      fs.writeFileSync(path.join(work, 'releases', '0.1.2.json'), notes('0.1.2', { title: '0.1.1 の見出し', sections: [{ title: '変わったこと', items: ['0.1.1 で変わったこと'] }] }));
+      const r = bump(['0.1.2', '--stable', '--skip-checks', '--offline']);
+      t.ok('前の版と同じ原稿は検査で落ち、版と生成物を元に戻す（commit もタグも作らない。手で書いた原稿は残す）', r.code === 1 && r.out.includes('元に戻した') && git(work, 'rev-parse', 'HEAD') === headBefore && sh('git', ['rev-parse', '-q', '--verify', 'refs/tags/v0.1.2'], work).code !== 0 && fs.readFileSync(path.join(work, 'package.json'), 'utf8') === PKG('0.1.1') && untouched(['?? releases/0.1.2.json']), `${r.code} ${r.out}`);
+      fs.rmSync(path.join(work, 'releases', '0.1.2.json'));
     }
 
     // 人が正式版を明示すれば、同じ番号の先行版タグが無くても版上げできる。
@@ -288,7 +280,7 @@ export default async function (t) {
       const version = '0.2.0';
       fs.writeFileSync(path.join(work, 'releases', `${version}.json`), notes(version));
       // 先行版の番号の起点（scripts/release-beta-base.json）。正式版の commit だけがこれを次の起点に書き換える
-      fs.writeFileSync(path.join(work, 'scripts', 'release-beta-base.json'), JSON.stringify({ base: '0.1.0', anchor: 'v0.1.0-beta.4', number: 4 }, null, 2) + '\n');
+      fs.writeFileSync(path.join(work, 'scripts', 'release-beta-base.json'), JSON.stringify({ base: '0.1.2', anchor: 'v0.1.1', number: 4 }, null, 2) + '\n');
       git(work, 'add', '--', 'scripts/release-beta-base.json');
       git(work, 'commit', '-q', '-m', 'beta base');
       const r = bump([version, '--stable', '--offline', '--skip-checks']);
@@ -325,44 +317,44 @@ export default async function (t) {
       t.ok('（準備）フックが効いている: main への直接の commit は断られる', guard.code !== 0 && git(work, 'rev-parse', 'HEAD') === mainBefore, guard.out);
 
       const integ = branchFrom('integ', 'main', 'integ.txt');
-      const dry = bump(['0.3.0-beta.1', '--from', 'integ', '--dry-run']);
+      const dry = bump(['0.3.0', '--stable', '--from', 'integ', '--dry-run']);
       t.ok('--from + --dry-run: main を動かさず、早送りの予定を出す（終了コード 0）', dry.code === 0 && git(work, 'rev-parse', 'HEAD') === mainBefore && dry.out.includes('integ') && dry.out.includes('早送りする') && untouched(), dry.out);
 
-      const tpl = bump(['0.3.0-beta.1', '--from', 'integ', '--skip-checks']);
+      const tpl = bump(['0.3.0', '--stable', '--from', 'integ', '--skip-checks']);
       t.ok('--from + 原稿が無い（雛形を置いて終了コード 3）: 早送りした main を元の位置へ戻す', tpl.code === 3 && git(work, 'rev-parse', 'HEAD') === mainBefore && tpl.out.includes('main を'), tpl.out);
-      fs.rmSync(path.join(work, 'releases', '0.3.0-beta.1.json'), { force: true });
+      fs.rmSync(path.join(work, 'releases', '0.3.0.json'), { force: true });
 
       // 前提が外れたら、main は動かさない
       const stale = branchFrom('stale', 'main~1', 'stale.txt');
-      const rs = bump(['0.3.0-beta.1', '--from', 'stale', '--skip-checks']);
+      const rs = bump(['0.3.0', '--stable', '--from', 'stale', '--skip-checks']);
       t.ok('--from のブランチが origin/main を含まないときは止まる（main は動かない）', rs.code === 1 && rs.out.includes('origin/main を含んでいない') && git(work, 'rev-parse', 'HEAD') === mainBefore && stale !== mainBefore, rs.out);
-      const none = bump(['0.3.0-beta.1', '--from', 'no-such-branch', '--skip-checks']);
+      const none = bump(['0.3.0', '--stable', '--from', 'no-such-branch', '--skip-checks']);
       t.ok('--from のブランチが無いときは止まる', none.code === 1 && none.out.includes('見つからない') && git(work, 'rev-parse', 'HEAD') === mainBefore, none.out);
-      t.ok('--from main は引数の検査で止まる', throws(() => parseArgs(['0.3.0-beta.1', '--from', 'main'])) instanceof UsageError && throws(() => parseArgs(['0.3.0-beta.1', '--from'])) instanceof UsageError);
+      t.ok('--from main は引数の検査で止まる', throws(() => parseArgs(['0.3.0', '--stable', '--from', 'main'])) instanceof UsageError && throws(() => parseArgs(['0.3.0', '--stable', '--from'])) instanceof UsageError);
 
       // 通る: 早送り → 版の commit とタグ。push しないときは大きく警告する
-      fs.writeFileSync(path.join(work, 'releases', '0.3.0-beta.1.json'), notes('0.3.0-beta.1'));
-      const r = bump(['0.3.0-beta.1', '--from', 'integ', '--skip-checks']);
+      fs.writeFileSync(path.join(work, 'releases', '0.3.0.json'), notes('0.3.0'));
+      const r = bump(['0.3.0', '--stable', '--from', 'integ', '--skip-checks']);
       const head = git(work, 'rev-parse', 'HEAD');
-      t.ok('--from: integ を main に早送りし、その上に版の commit とタグを作る（フックの上でも通る）', r.code === 0 && git(work, 'rev-parse', 'HEAD~1') === integ && git(work, 'rev-parse', 'v0.3.0-beta.1^{commit}') === head && git(work, 'rev-parse', 'HEAD:integ.txt') !== '', r.out);
-      t.ok('push しないで終わるときは、main が origin/main より進んでいることを大きく警告し、送る命令とやめる手順を出す（origin は動かない）', r.out.includes('!!!! まだ push していない !!!!') && r.out.includes('2 commit 進んでいる') && r.out.includes('node scripts/release-bump.mjs 0.3.0-beta.1 --push-existing') && r.out.includes('git reset --hard origin/main') && r.out.includes('--from で入れた integ') && git(origin, 'rev-parse', 'main') === mainBefore, r.out);
+      t.ok('--from: integ を main に早送りし、その上に版の commit とタグを作る（フックの上でも通る）', r.code === 0 && git(work, 'rev-parse', 'HEAD~1') === integ && git(work, 'rev-parse', 'v0.3.0^{commit}') === head && git(work, 'rev-parse', 'HEAD:integ.txt') !== '', r.out);
+      t.ok('push しないで終わるときは、main が origin/main より進んでいることを大きく警告し、送る命令とやめる手順を出す（origin は動かない）', r.out.includes('!!!! まだ push していない !!!!') && r.out.includes('2 commit 進んでいる') && r.out.includes('node scripts/release-bump.mjs 0.3.0 --stable --push-existing') && r.out.includes('git reset --hard origin/main') && r.out.includes('--from で入れた integ') && git(origin, 'rev-parse', 'main') === mainBefore, r.out);
       const reset = sh('git', ['reset', '--hard', 'origin/main'], work);
       t.ok('警告どおり、origin/main への reset --hard でやめられる（フックは追いつきを通す）', reset.code === 0 && git(work, 'rev-parse', 'HEAD') === mainBefore, reset.out);
-      git(work, 'tag', '-d', 'v0.3.0-beta.1');
+      git(work, 'tag', '-d', 'v0.3.0');
 
       // --from + --push: 早送り・版の commit・タグが一緒に届く
-      fs.writeFileSync(path.join(work, 'releases', '0.3.0-beta.1.json'), notes('0.3.0-beta.1'));
-      const pushed = bump(['0.3.0-beta.1', '--from', 'integ', '--skip-checks', '--push']);
+      fs.writeFileSync(path.join(work, 'releases', '0.3.0.json'), notes('0.3.0'));
+      const pushed = bump(['0.3.0', '--stable', '--from', 'integ', '--skip-checks', '--push']);
       const headAfter = git(work, 'rev-parse', 'HEAD');
-      t.ok('--from + --push: 早送りした commit も版の commit も、タグと一緒に origin に届く（警告は出ない）', pushed.code === 0 && git(origin, 'rev-parse', 'main') === headAfter && git(origin, 'rev-parse', 'v0.3.0-beta.1^{commit}') === headAfter && git(origin, 'rev-parse', 'main~1') === integ && !pushed.out.includes('まだ push していない'), pushed.out);
+      t.ok('--from + --push: 早送りした commit も版の commit も、タグと一緒に origin に届く（警告は出ない）', pushed.code === 0 && git(origin, 'rev-parse', 'main') === headAfter && git(origin, 'rev-parse', 'v0.3.0^{commit}') === headAfter && git(origin, 'rev-parse', 'main~1') === integ && !pushed.out.includes('まだ push していない'), pushed.out);
       t.ok('（フックの上でも）スクリプトを使わない main への commit は、版上げのあとも断られる', sh('git', ['commit', '--allow-empty', '-q', '-m', 'direct'], work).code !== 0);
     }
 
-    // α: 統合ブランチ（integ/*）の上でだけ打てる。タグは alpha-v<版>。main の β は、統合のあとどの α より新しくする
+    // α: 統合ブランチ（integ/*）の上でだけ打てる。タグは alpha-v<版>。main の正式版は、統合のあとどの α より新しくする
     {
-      const mainTip = git(work, 'rev-parse', 'HEAD');   // 0.3.0-beta.1（origin/main と同じ）
+      const mainTip = git(work, 'rev-parse', 'HEAD');   // 0.3.0（origin/main と同じ）
       const pkgNow = () => fs.readFileSync(path.join(work, 'package.json'), 'utf8');
-      const stop = (label, r, needle, version = '0.3.0-beta.1') => t.ok(`α の前提: ${label}は止まる（終了コード 1・何も書かない）`, r.code === 1 && r.out.includes(needle) && pkgNow() === PKG(version), `${r.code} ${r.out}`);
+      const stop = (label, r, needle, version = '0.3.0') => t.ok(`α の前提: ${label}は止まる（終了コード 1・何も書かない）`, r.code === 1 && r.out.includes(needle) && pkgNow() === PKG(version), `${r.code} ${r.out}`);
       stop('main の上で α', bump(['0.3.1-alpha.1', '--dry-run']), '統合ブランチ（integ/*）');
       git(work, 'branch', '-q', '-D', 'integ');   // integ/* の名前と重なる（--from の試験で使った）
       git(work, 'checkout', '-q', '-b', 'integ/a', 'main');
@@ -371,11 +363,11 @@ export default async function (t) {
       git(work, 'commit', '-q', '-m', 'feature alpha');
       git(work, 'push', '-q', '-u', 'origin', 'integ/a');
       const integTip = git(work, 'rev-parse', 'HEAD');
-      stop('統合ブランチの上で β', bump(['0.3.1-beta.1', '--dry-run']), 'main でない');
-      stop('X.Y.Z が β・安定版の最新（0.3.0-beta.1）と同じ', bump(['0.3.0-alpha.1', '--dry-run']), '0.3.1-alpha.1');
+      stop('統合ブランチの上で正式版', bump(['0.3.1', '--stable', '--dry-run']), 'main でない');
+      stop('X.Y.Z が β・安定版の最新（0.3.0）と同じ', bump(['0.3.0-alpha.1', '--dry-run']), '0.3.1-alpha.1');
       git(work, 'checkout', '-q', '-b', 'integ/local');
       stop('origin に無い統合ブランチ', bump(['0.3.1-alpha.1', '--dry-run']), 'origin に integ/local が無い');
-      git(work, 'checkout', '-q', '-b', 'integ/old', 'main~1');   // 0.3.0-beta.1 の版上げの前（版は 0.2.0）
+      git(work, 'checkout', '-q', '-b', 'integ/old', 'main~1');   // 0.3.0 の版上げの前（版は 0.2.0）
       stop('origin/main を含まない統合ブランチ', bump(['0.3.1-alpha.1', '--dry-run']), 'origin/main を含んでいない', '0.2.0');
       git(work, 'checkout', '-q', 'integ/a');
       git(work, 'branch', '-q', '-D', 'integ/local', 'integ/old');
@@ -447,7 +439,7 @@ export default async function (t) {
       t.ok('α: 形式の番号が origin/main と同じなら通ると知らせ、origin が GitHub でなければ GitHub の守りの確かめは飛ばす', r.out.includes('origin/main を超えていない') && r.out.includes('GitHub の守りの確かめは飛ばす'), r.out);
       t.ok('α を push しないときは、統合ブランチとタグを送る命令・公開を起こす命令・やめる手順を出す（origin は動かない）', r.out.includes('git push --atomic origin integ/a alpha-v0.3.1-alpha.1') && r.out.includes('gh workflow run evaluation-release.yml --ref main -f tag=alpha-v0.3.1-alpha.1') && r.out.includes('git reset --hard origin/integ/a') && git(origin, 'rev-parse', 'integ/a') === integTip && git(origin, 'rev-parse', 'main') === mainTip, r.out);
       const web = JSON.parse(fs.readFileSync(path.join(work, 'web', 'release-info.json'), 'utf8'));
-      t.ok('α の画面のノートは α の版を先頭に、β の原稿も持つ', web.version === '0.3.1-alpha.1' && web.releases[0].version === '0.3.1-alpha.1' && web.releases.some((x) => x.version === '0.3.0-beta.1'));
+      t.ok('α の画面のノートは α の版を先頭に、β の原稿も持つ', web.version === '0.3.1-alpha.1' && web.releases[0].version === '0.3.1-alpha.1' && web.releases.some((x) => x.version === '0.3.0'));
 
       // --push: 統合ブランチとタグが一緒に届く。origin が GitHub でないので公開は起こさず、起こす命令を出して 1
       git(work, 'tag', '-d', 'alpha-v0.3.1-alpha.1');
@@ -458,16 +450,14 @@ export default async function (t) {
       t.ok('α --push: 統合ブランチとタグ alpha-v<版> が origin に一緒に届き、main は動かない', git(origin, 'rev-parse', 'integ/a') === pushedHead && git(origin, 'rev-parse', 'alpha-v0.3.1-alpha.1^{commit}') === pushedHead && git(origin, 'rev-parse', 'main') === mainTip && pushed.out.includes('git push --atomic origin integ/a alpha-v0.3.1-alpha.1'), pushed.out);
       t.ok('α --push: origin が GitHub でなければ公開を起こさず、起こす命令を出して終了コード 1', pushed.code === 1 && pushed.out.includes('GitHub でない') && pushed.out.includes('gh workflow run evaluation-release.yml --ref main -f tag=alpha-v0.3.1-alpha.1'), `${pushed.code} ${pushed.out}`);
 
-      // 統合のあとの β（main）: どの α より新しくする。β の画面のノートには α の原稿を出さない
+      // 統合のあとの正式版（main）: どの α より新しくする。β の画面のノートには α の原稿を出さない
       git(work, 'checkout', '-q', 'main');
-      fs.writeFileSync(path.join(work, 'releases', '0.3.0-beta.2.json'), notes('0.3.0-beta.2'));
-      const low = bump(['0.3.0-beta.2', '--from', 'integ/a', '--skip-checks']);
-      t.ok('統合のあとの β が α（0.3.1-alpha.1）より古いと止まり、main を戻す', low.code === 1 && low.out.includes('0.3.1-alpha.1') && low.out.includes('新しくない') && git(work, 'rev-parse', 'HEAD') === mainTip, `${low.code} ${low.out}`);
-      fs.rmSync(path.join(work, 'releases', '0.3.0-beta.2.json'));
-      fs.writeFileSync(path.join(work, 'releases', '0.3.1-beta.1.json'), notes('0.3.1-beta.1'));
-      const merged = bump(['0.3.1-beta.1', '--from', 'integ/a', '--skip-checks']);
+      const low = bump(['0.3.0', '--stable', '--from', 'integ/a', '--skip-checks']);
+      t.ok('統合のあとの正式版が α（0.3.1-alpha.1）より古いと止まり、main を戻す', low.code === 1 && low.out.includes('0.3.1-alpha.1') && low.out.includes('新しくない') && git(work, 'rev-parse', 'HEAD') === mainTip, `${low.code} ${low.out}`);
+      fs.writeFileSync(path.join(work, 'releases', '0.3.1.json'), notes('0.3.1'));
+      const merged = bump(['0.3.1', '--stable', '--from', 'integ/a', '--skip-checks']);
       const betaWeb = JSON.parse(fs.readFileSync(path.join(work, 'web', 'release-info.json'), 'utf8'));
-      t.ok('統合のあとの β（0.3.1-beta.1）は通り、タグは v<版>。β の画面のノートに α の原稿は出ない', merged.code === 0 && git(work, 'rev-parse', 'HEAD~1') === pushedHead && git(work, 'rev-parse', 'v0.3.1-beta.1^{commit}') === git(work, 'rev-parse', 'HEAD') && betaWeb.version === '0.3.1-beta.1' && !betaWeb.releases.some((x) => x.version.includes('alpha')) && betaWeb.releases.some((x) => x.version === '0.3.0-beta.1'), `${merged.code} ${merged.out}`);
+      t.ok('統合のあとの正式版（0.3.1）は通り、タグは v<版>。画面のノートに α の原稿は出ない', merged.code === 0 && git(work, 'rev-parse', 'HEAD~1') === pushedHead && git(work, 'rev-parse', 'v0.3.1^{commit}') === git(work, 'rev-parse', 'HEAD') && betaWeb.version === '0.3.1' && !betaWeb.releases.some((x) => x.version.includes('alpha')) && betaWeb.releases.some((x) => x.version === '0.3.0'), `${merged.code} ${merged.out}`);
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

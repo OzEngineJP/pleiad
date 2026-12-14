@@ -6,7 +6,7 @@
 //   node scripts/release-version.mjs stamp --tag v<版> --sha <40hex> --since <タグ>
 //       ビルドする job の作業ツリーだけに版を書く（commit しない）。ローカルのタグ・原稿・package*.json・release-info*.json
 //   node scripts/release-version.mjs publish-guard --tag v<版> --sha <40hex> --repo owner/repo
-//       公開の直前。より新しい先行版が公開済みなら skip=true。古い draft を消し、タグを GitHub に作る（GITHUB_TOKEN。App は使わない）
+//       公開の直前。より新しい先行版が公開済みなら skip=true。古い draft を消し、タグを GitHub に作る。タグを作れるのは App だけなので、タグの作成だけ環境変数 RELEASE_TAG_TOKEN（App のトークン）で行う
 //   node scripts/release-version.mjs cancel-older --repo owner/repo --run-id <id>
 //       公開に入っていない古い main の run を取り消す（macOS の並列枠を詰まらせない）。失敗しても公開を止めない
 //
@@ -113,9 +113,10 @@ export function fragmentsAddedSince(root, since, sha) {
   const errors = [];
   const fragments = [];
   for (const rel of added.filter((f) => f.endsWith('.json')).sort((a, b) => a.localeCompare(b, 'en'))) {
-    const abs = path.join(root, ...rel.split('/'));
-    if (!fs.existsSync(abs)) continue; // 足された後に消えた（正式版の commit が消す）
-    const text = fs.readFileSync(abs, 'utf8');
+    // 作業ツリーでなく sha の木から読む。足された後に消えたもの（正式版の commit が消す）は無い
+    const shown = git(root, ['show', `${sha}:${rel}`], { allowFail: true });
+    if (!shown.ok) continue;
+    const text = shown.raw;
     const errs = validateFragment(rel, text);
     errors.push(...errs);
     if (!errs.length) fragments.push({ file: rel, ...JSON.parse(text) });
@@ -128,6 +129,32 @@ export function betaNotes({ root = defaultRoot, version, since, sha }) {
   const { fragments, errors } = fragmentsAddedSince(root, since, sha);
   if (errors.length) throw new Error(`リリースノートの断片が正しくない:\n${errors.join('\n')}`);
   return aggregateNotes({ version, date: commitDateJst(root, sha), fragments });
+}
+
+/**
+ * 起点より後で sha までに公開済みの β のタグ（現在の版は除く）を版の昇順に。since は 1 つ前のタグ（β・安定版）。
+ * git のタグと履歴だけで決まるので、どの job でも同じになる
+ */
+export function priorBetaChain(root, sha, currentVersion) {
+  const anchorVersion = versionOfTag(readBetaBase(root).anchor);
+  const tags = git(root, ['tag', '--merged', sha, '--list', 'v*']).out.split(/\r?\n/).filter(Boolean)
+    .filter((t) => isBetaOrStable(versionOfTag(t)))
+    .sort((a, b) => compareVersions(versionOfTag(a), versionOfTag(b)));
+  const chain = [];
+  for (let i = 1; i < tags.length; i++) {
+    const version = versionOfTag(tags[i]);
+    if (releaseChannel.releaseKind(version) !== 'beta') continue;
+    if (compareVersions(version, anchorVersion) <= 0 || compareVersions(version, currentVersion) >= 0) continue;
+    chain.push({ tag: tags[i], version, since: tags[i - 1] });
+  }
+  return chain;
+}
+
+/** 途中の β の原稿。そのタグまでに（前のタグより後に）足された断片で作る。正しくない断片は読み飛ばす（今の公開を止めない） */
+export function priorBetaNotes({ root = defaultRoot, entry }) {
+  const rev = `${entry.tag}^{commit}`;
+  const { fragments } = fragmentsAddedSince(root, entry.since, rev);
+  return aggregateNotes({ version: entry.version, date: commitDateJst(root, rev), fragments });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -149,6 +176,12 @@ export function stampBeta({ root = defaultRoot, tag, sha, since = '' }) {
 
   const notes = betaNotes({ root, version, since: since || null, sha });
   fs.writeFileSync(path.join(root, 'releases', `${version}.json`), JSON.stringify(notes, null, 2) + '\n');
+  // 手で出した旧形式の β は原稿が commit にある。それより後に自動で出した途中の β は原稿が無いので、ここで組み立てて更新履歴に載せる
+  for (const entry of priorBetaChain(root, sha, version)) {
+    const file = path.join(root, 'releases', `${entry.version}.json`);
+    if (fs.existsSync(file)) continue;
+    fs.writeFileSync(file, JSON.stringify(priorBetaNotes({ root, entry }), null, 2) + '\n');
+  }
 
   const pkgPath = path.join(root, 'package.json');
   const lockPath = path.join(root, 'package-lock.json');
@@ -173,9 +206,10 @@ export function latestPublishedVersion(releases) {
 
 /**
  * 公開の直前の判定。gh(args) は { ok, out, err } を返す（試験では差し替える）。
- * 返り値の skip が true なら公開しない（同じかより新しい先行版が公開済み）。draft の掃除とタグの作成はここで行う
+ * 返り値の skip が true なら公開しない（同じかより新しい先行版が公開済み）。draft の掃除とタグの作成はここで行う。
+ * タグの作成だけ ghTag（App のトークン）で行う。リポジトリの守りが、タグの作成を App と管理者以外に許さない
  */
-export function publishGuard({ tag, sha, repo, gh }) {
+export function publishGuard({ tag, sha, repo, gh, ghTag = gh }) {
   const version = versionOfTag(tag);
   if (!isBetaOrStable(version)) throw new UsageError(`--tag の形が違う: ${tag}`);
   const run = (args, { allowFail = false } = {}) => {
@@ -197,12 +231,14 @@ export function publishGuard({ tag, sha, repo, gh }) {
     if (target.type !== 'commit' || target.sha !== sha) throw new Error(`タグ ${tag} が GitHub で別の物を指している（${target.type} ${String(target.sha).slice(0, 8)}）`);
     return { skip: false, reason: `タグ ${tag} は GitHub にある` };
   }
-  run(['api', '-X', 'POST', `repos/${repo}/git/refs`, '-f', `ref=refs/tags/${tag}`, '-f', `sha=${sha}`]);
+  const created = ghTag(['api', '-X', 'POST', `repos/${repo}/git/refs`, '-f', `ref=refs/tags/${tag}`, '-f', `sha=${sha}`]);
+  if (!created.ok) throw new Error(`タグ ${tag} を作れなかった${created.err ? `\n${created.err}` : ''}`);
   return { skip: false, reason: `タグ ${tag} を GitHub に作った` };
 }
 
-const ghRunner = (args) => {
-  const r = spawnSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+const ghRunner = (args, token = '') => {
+  const env = token ? { ...process.env, GH_TOKEN: token, GITHUB_TOKEN: token } : process.env;
+  const r = spawnSync('gh', args, { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
   if (r.error) return { ok: false, out: '', err: String(r.error.message) };
   return { ok: r.status === 0, out: String(r.stdout ?? '').trim(), err: String(r.stderr ?? '').trim() };
 };
@@ -270,7 +306,11 @@ export async function main(argv) {
     if (o.command === 'publish-guard') {
       if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(o.repo ?? '')) throw new UsageError('--repo owner/repo が要る');
       if (!SHA_RE.test(o.sha ?? '')) throw new UsageError('--sha に 40 桁の commit を指定する');
-      const r = publishGuard({ tag: o.tag, sha: o.sha, repo: o.repo, gh: ghRunner });
+      const tagToken = process.env.RELEASE_TAG_TOKEN ?? '';
+      const ghTag = tagToken
+        ? (args) => ghRunner(args, tagToken)
+        : () => ({ ok: false, out: '', err: 'RELEASE_TAG_TOKEN（App のトークン）が無い。タグは App だけが作れる（Environment release の PLY_AUTO_RELEASE_APP_*）' });
+      const r = publishGuard({ tag: o.tag, sha: o.sha, repo: o.repo, gh: ghRunner, ghTag });
       console.log(`release-version: ${r.skip ? '公開しない: ' : ''}${r.reason}`);
       writeOutputs({ skip: r.skip ? 'true' : 'false' });
       return 0;
