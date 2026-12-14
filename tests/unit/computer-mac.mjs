@@ -202,4 +202,26 @@ export default async function(t) {
     service.dispose();
     t.ok('アプリの特定を待つ間にターンが終わっても、後から入力を始めない', true);
   }
+  {
+    // リリースのジョブがキャッシュから戻したヘルパー（PLY_COMPUTER_HELPER_PREBUILT=1）は、CPU が合うときだけ作り直さない
+    const { prebuilt } = require('../../scripts/build-computer-mac.cjs');
+    const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-prebuilt-'));
+    try {
+      const calls = [];
+      const run = (command, args) => { calls.push([command, ...args]); };
+      const env = { PLY_COMPUTER_HELPER_PREBUILT: '1' };
+      assert.equal(prebuilt({ root, macArch: 'x64', env, run }), false, 'ヘルパーが無ければ作る');
+      const dist = path.join(root, 'desktop', 'computer', 'mac', 'dist');
+      fs.mkdirSync(dist, { recursive: true }); fs.writeFileSync(path.join(dist, 'pleiad-computer-helper'), '');
+      assert.equal(prebuilt({ root, macArch: 'x64', env, run }), true);
+      assert.deepEqual(calls.at(-1).slice(0, 1).concat(calls.at(-1).slice(2)), ['lipo', '-verify_arch', 'x86_64']);
+      assert.equal(prebuilt({ root, macArch: 'arm64', env, run }), true);
+      assert.deepEqual(calls.at(-1).slice(2), ['-verify_arch', 'arm64']);
+      assert.equal(prebuilt({ root, macArch: 'x64', env: {}, run }), false, '印が無ければ今までどおり作る');
+      assert.equal(prebuilt({ root, macArch: undefined, env, run }), false, 'CPU の指定が無い（universal）ときは作る');
+      assert.equal(prebuilt({ root, macArch: 'x64', env, run: () => { throw new Error('Architecture mismatch'); } }), false, 'CPU が違えば作り直す');
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    t.ok('キャッシュから戻したヘルパーは CPU が合うときだけ使い、合わなければ作り直す', true);
+  }
 }
