@@ -4,18 +4,18 @@
    宛先が分からないときに黙って手元へ倒れ、同じ 4 桁の会話 ID を持つ別のホストの操作が手元へ届く（#798 の監査の C1〜C31・H1〜H19 の根）。
    自分のホストの ID は接続の hello で知り、分からないときは NO_HOST で失敗する（docs: workspace-architecture 段 2）。
 
-     node tests/lint-host-ref.mjs
+     node scripts/lint-host-ref.mjs
 
    web/ の JS・TS から、次を見つけたら落ちる（コメントは数えない）:
      - 文字列 'local' / "local"（`?? 'local'`・`=== 'local'`・`return 'local'` を含む）。設定の値の出どころの印（kind: 'local'）は ID ではないので通す
      - 消した仕組みの名前: normalizeHost（宛先の推測）・onUnrouted（宛先の無い返事を記録だけして捨てる経路）
    許す所は EXCEPTIONS に、ファイルと形と理由で固定する（増やさない）。
    npm test からは tests/unit/host-ref-lint.mjs が lintRepo() と selftest() を直接呼ぶ。 */
-import './lib/source-read-guard.cjs';
+import '../tests/lib/source-read-guard.cjs';
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { stripComments } from './lint-data-paths.mjs';
+import { stripComments } from '../tests/lint-data-paths.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 

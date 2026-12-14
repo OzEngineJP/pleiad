@@ -1,5 +1,5 @@
-// 宛先の別名（'local'）の lint（tests/lint-host-ref.mjs）を npm test からも通す。
-import { lintRepo, selftest } from '../lint-host-ref.mjs';
+// 宛先の別名（'local'）の lint（scripts/lint-host-ref.mjs）を npm test からも通す。
+import { lintRepo, selftest } from '../../scripts/lint-host-ref.mjs';
 
 export const name = 'host-ref-lint';
 export const title = '宛先の lint — web/ に手元の別名 \'local\'・宛先の推測が残っていない';
