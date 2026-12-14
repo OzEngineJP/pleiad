@@ -39,7 +39,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { openData } from '../data-schema.mjs';
 import { memoryStateTable } from '../db.mjs';
-import { nextFireAt } from '../routines/schedule.mjs';
+import { nextFireAt } from '../../web/channels/routine-schedule.mjs';
 import { narrowestMode } from '../modes.mjs';
 import { capabilityValue } from '../backends/capability-marks.mjs';
 import { INTERNAL_UNAVAILABLE } from '../internal-call.mjs';

@@ -7,7 +7,7 @@
 //
 // 欄の書き方: `*`・`a`・`a-b`・`a,b,c`・`*/n`・`a-b/n`・`a/n`（a から最後まで n おき）。月と曜日は英語の 3 字（jan〜dec・sun〜sat）も読める。
 // 日と曜日の両方を絞ったときは、cron の習わしどおり「どちらかに当たれば」（片方が `*` なら、もう片方だけで決まる）。
-import { DAY_MS, dayResolver, hostZone, wallClock } from './zone.mjs';
+import { DAY_MS, dayResolver, hostZone, wallClock } from './routine-zone.mjs';
 
 export class CronError extends Error {
   constructor(detail) { super(detail); this.name = 'CronError'; this.detail = detail; }

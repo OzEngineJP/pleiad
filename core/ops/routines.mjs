@@ -18,7 +18,7 @@ import { defineOp, OpError } from './registry.mjs';
 import { authorOf } from './channels.mjs';
 import { RoutineError, describeTrigger } from '../routines/service.mjs';
 import { RoutineStoreError, NAME_MAX, PROMPT_MAX, APPROVAL_TIMEOUT_MAX_MIN, ROUTINE_NOTIFY, ROUTINE_NOTIFY_DEFAULT } from '../routines/store.mjs';
-import { INTERVAL_MAX_MINUTES } from '../routines/schedule.mjs';
+import { INTERVAL_MAX_MINUTES } from '../../web/channels/routine-schedule.mjs';
 
 const D = (id, key) => `agent:ops.routines.${id}.${key}`;
 const routineId = (id) => z.string().min(1).max(100).describe(D(id, 'routineId'));

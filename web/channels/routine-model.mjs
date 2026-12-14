@@ -5,7 +5,7 @@
 // 「次は …」の見積もりはここで計算する（編集中の式にも出すため）。保存済みのルーティンの nextAt は routines.list / get が返す値が正で、これは目安。
 // 時刻は、トリガの timeZone（IANA の名前）の壁時計。新しく作るルーティンは、作る人の端末の時刻帯（deviceZone）を持つ。
 // 曜日は 0=日 … 6=土（Date#getDay と cron の曜日）。
-import { nextFireAt, isTimed } from '../../core/routines/schedule.mjs';
+import { nextFireAt, isTimed } from './routine-schedule.mjs';
 
 /** この端末の時刻帯（IANA の名前） */
 export const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -162,7 +162,7 @@ export function parseCron(expr) {
   return { minute: sets[0], hour: sets[1], dom: sets[2], month: sets[3], dow, domAny: f[2].startsWith('*'), dowAny: f[4].startsWith('*') };
 }
 
-/** 式に合う次の時刻（after より後）。zone はトリガの時刻帯（省くとこの端末の時刻帯）。無ければ null。数え方はサーバーと同じ部品（core/routines/cron.mjs） */
+/** 式に合う次の時刻（after より後）。zone はトリガの時刻帯（省くとこの端末の時刻帯）。無ければ null。数え方はサーバーと同じ部品（web/channels/routine-cron.mjs） */
 export function nextCron(expr, after, zone = deviceZone()) {
   try { return nextFireAt({ kind: 'cron', expr, timeZone: zone }, after); } catch { return null; }
 }
