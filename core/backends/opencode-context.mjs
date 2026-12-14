@@ -56,7 +56,7 @@ export function mergeConfig(base, next) {
 /**
  * 専用のサーバーに渡す担当（指示・Skills・MCP のどれを OpenCode に読ませないか）。名前ごとのモデルで触れた種類は、
  * OpenCode 自身の分を止める名前があるときだけ 'ply'（OpenCode は全部まとめてしか止められない）。触れていない種類は旧い担当のまま。
- * core/backends/opencode.mjs と試験（tests/lib/context-doc-fixture.mjs）が同じ関数を使う
+ * core/backends/opencode.mjs と試験（tests/unit/context-doc-old-config.mjs）が同じ関数を使う
  */
 export function effectiveOpencodeOwners(contextRuntime) {
   const owners = contextRuntime?.owners ?? { instruction: 'native', skill: 'native', mcp: 'native' };
