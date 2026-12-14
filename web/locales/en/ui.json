@@ -1,4 +1,8 @@
 {
+  "stopped": {
+    "unavailable": "Unavailable while the cloud is stopped. Available once it starts.",
+    "background": "Not updated while the cloud is stopped. Updates once it starts."
+  },
   "cloudSettings": {
     "pattern": {
       "scope": {

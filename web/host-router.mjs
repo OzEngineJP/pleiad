@@ -1,7 +1,9 @@
 // 会話の鍵 (hostId, sessionId) に応じてコマンド・承認・HTTP を各ホストの口へ振り分けるルーター（U-1-0）。
 // 画面を配ったホストのサーバーへ、ほかのホストの会話や操作を中継しない（docs/decisions/single-screen-multi-host.md）。
 import { canReadStoppedOp } from './stopped-cloud-read.mjs';
+import { stoppedUnavailableKey, wakesStopped } from './stopped-op-policy.mjs';
 import { failureOf, HOST_READY } from './host-connection.mjs';
+import { t } from './i18n.mjs';
 import { hostStatusText, keepsSourceSession } from './workspace-hosts.mjs';
 
 function makeResponse(reply) {
@@ -31,10 +33,9 @@ const TIMED_OUT = Symbol('timed-out');
 const settleFlights = new WeakMap();
 // 起動の途中とみなす状態（cloud-starting は cloud-stopped に畳まれて見える）。これ以外は待たずに結果が出たとみなす
 const STARTING_STATES = new Set(['connecting', 'cloud-stopped']);
-// 送る命令（会話を始める・続きを送る・チャンネルへ投稿する・チャンネルの設定を保存する）。これらは止まったクラウドを起こして待ってから届ける。
-// 設定の保存（channels.update・call.setPagesPolicy）は、開くだけでは起こさないまま、押した保存の時に起こす（stopped-read は読み取りだけ）
-const SENDING = new Set(['newSession', 'sendMessage']);
-const SENDING_OPS = new Set(['channels.post', 'channels.resend', 'channels.branchThread', 'channels.update', 'call.setPagesPolicy']);
+// 送る命令（会話を始める・続きを送る・添付を始める）。止まったクラウドを起こして待ってから届ける。
+// op（invoke）のうち何を起こすかは、web/stopped-op-policy.mjs の分類（wake）が決める。ここに op の名前の表は持たない
+const SENDING = new Set(['newSession', 'sendMessage', 'attachStart', 'uploadStart', 'attachImport']);
 // connecting の間に待つのはクラウドの口だけ（PC の口は今までどおり、待たずに失敗させる）
 const CONNECTING_WAIT = new Set(['connecting']);
 // ホストのものを書く操作のうち、引数に会話（sessionId）を持たないことがあるもの。ほかのホストを開いているのに宛先（hostId・sessionId）が
@@ -126,6 +127,12 @@ const UPLOAD_FOLLOW_UPS = {
   attachChunk: 'attach', attachFinish: 'attach', attachCancel: 'attach',
   uploadChunk: 'folder', uploadFinish: 'folder', uploadCancel: 'folder',
 };
+
+/** 止まっている間は使えない操作の失敗。画面に出す文言の鍵（messageKey）を付ける（黙って握りつぶさない） */
+function stoppedUnavailable(hostId, key) {
+  // message も同じ文言にする: 失敗の message をそのまま画面に出す既存の場所（読み込み失敗・反応の失敗など）が、握りつぶさずに案内を出す
+  return Object.assign(failureOf(hostId, 'cloud-stopped', { code: 'stopped-unavailable', message: t(key) }), { messageKey: key });
+}
 
 function ambiguousId(kind, hosts) {
   return Object.assign(new Error(`${kind} id is held by more than one host`), { code: 'ambiguous-id', hosts });
@@ -302,7 +309,9 @@ export function createHostRouter({
       : clean;
     // 止まったクラウドへ送るときは、起こして起動の終わりまで待ってから届ける（送った文は失わない）。
     // 起動の途中なら、クラウドの口だけは待つ（起こしはしない）
-    const sending = SENDING.has(command) || (command === 'invoke' && SENDING_OPS.has(payload?.op));
+    const sending = SENDING.has(command) || (command === 'invoke' && wakesStopped(payload?.op));
+    // 止まっている間は使えない操作（起こさない）。読めない・起こさない操作は、文言の鍵つきの失敗にする
+    const unavailableKey = command === 'invoke' ? stoppedUnavailableKey(payload?.op) : null;
     async function sendPrepared(connection, send, waited) {
       if (command !== 'sendMessage' || !prepareSend) return send(command, payload, options);
       const generation = connection.generation;
@@ -331,13 +340,21 @@ export function createHostRouter({
         const local = hostConnections.hostConnection('local');
         if (local.canReadStopped) return local.command(command, payload, options);
       }
+      if (unavailableKey) {
+        const local = hostConnections.hostConnection('local');
+        if (local.state === 'cloud-stopped') throw stoppedUnavailable('local', unavailableKey);
+      }
       return localRequestHost(command, payload, options);
     }
     const connection = hostConnections.hostConnection(targetHost);
     const waiting = sending && settleForSend(connection, { wakeReadyLimitMs, setTimer, clearTimer, now });
     if (waiting) await waiting;
-    if (!sending && connection.kind === 'desktop' && connection.state === 'connecting') {
+    // 起動を待っていない口（読み取り・PC への送り）だけ、デスクトップの connecting を待つ（クラウドへの送りは上で待った）
+    if (!waiting && connection.kind === 'desktop' && connection.state === 'connecting') {
       await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer, waiting: CONNECTING_WAIT });
+    }
+    if (unavailableKey && connection.state === 'cloud-stopped') {
+      throw stoppedUnavailable(targetHost, unavailableKey);
     }
     // 止まったクラウドでも、読み取りは stopped-read が答える（起こさない）。送りは上で起こしてから届く
     if (connection.state !== HOST_READY && !(connection.canReadStopped && !sending)) {
@@ -383,17 +400,20 @@ export function createHostRouter({
   }
 
   /** 会話のホストの口から HTTP を取得する（ファイルプレビュー・ページ・可視化等） */
-  async function fetchForSession(sessionId, path, init = {}) {
-    return fetchForHost(hostOfSession(sessionId), path, init);
+  async function fetchForSession(sessionId, path, init = {}, options = {}) {
+    return fetchForHost(hostOfSession(sessionId), path, init, options);
   }
 
   /** ホストの口から HTTP を取得する（会話を持たない面: ほかのホストのチャンネルの投稿の添付など） */
-  async function fetchForHost(hostId, path, init = {}) {
+  async function fetchForHost(hostId, path, init = {}, { wake = false } = {}) {
     const targetHost = normalizeHost(hostId);
     if (targetHost === 'local') {
       return send(path, { credentials: 'same-origin', ...init });
     }
     const connection = hostConnections.hostConnection(targetHost);
+    // 人が押した保存・プレビュー（wake）は、止まったクラウドを起こしてから取る。画像のインライン表示などの自動の取得は起こさない
+    const waiting = wake && settleForSend(connection, { wakeReadyLimitMs, setTimer, clearTimer, now });
+    if (waiting) await waiting;
     if (connection.state !== HOST_READY) {
       throw failureOf(targetHost, connection.state, { message: statusMessage(connection.state) });
     }
