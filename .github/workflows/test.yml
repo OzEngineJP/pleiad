@@ -33,6 +33,10 @@ jobs:
   decision-ledger:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      # PR が Chromium の入れ方（scripts/ci-install-chromium.mjs・install-chromium と drop-microsoft-apt の action・test.yml の Playwright の入れ方）を変えたか。
+      # browser は PR では外している（通常は merge_group で流す）が、入れ方が変わると描画（フォント）が変わりうるので、そのときだけ PR でも流す
+      chromium-install-changed: ${{ steps.chromium-install.outputs.changed }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -41,6 +45,13 @@ jobs:
         with:
           node-version: '22.16.0'
           cache: npm
+      - name: Detect a change of the Chromium install
+        id: chromium-install
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci-chromium-install-changed.mjs
       # base が main の PR と main 向けの merge_group だけ。統合ブランチ（integ/*）自身の PR と、α のリリース（統合ブランチの commit から組む）は通す。
       # 統合ブランチを main に入れるとき、版の 4 ファイルを統合ブランチ側で解くと main が α の版のまま残る（docs/desktop-releases.md「α 版」）
       - name: Main must not carry an alpha version
@@ -192,7 +203,8 @@ jobs:
 
   browser:
     needs: decision-ledger
-    if: github.event_name != 'schedule' && github.event_name != 'pull_request'
+    # PR では外す。ただし Chromium の入れ方を変える PR は、フォントなどの描画が変わりうるので、merge queue まで待たずここでも流す
+    if: (github.event_name != 'schedule' && github.event_name != 'pull_request') || needs.decision-ledger.outputs.chromium-install-changed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -207,8 +219,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm install --global agent-browser@0.39.1
-      - uses: ./.github/actions/drop-microsoft-apt
-      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - uses: ./.github/actions/install-chromium
       - run: npm run build:web
       - run: |
           export PW_CHROMIUM="$(find "$HOME/.cache/ms-playwright" -type f -name chrome-headless-shell -print -quit)"
@@ -231,8 +242,7 @@ jobs:
           node-version: '22.16.0'
           cache: npm
       - run: npm ci
-      - uses: ./.github/actions/drop-microsoft-apt
-      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - uses: ./.github/actions/install-chromium
       - run: npm run test:web
         env:
           PLEIAD_TEST_UI_LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.event.merge_group.base_sha }}
@@ -254,8 +264,7 @@ jobs:
           node-version: '22.16.0'
           cache: npm
       - run: npm ci
-      - uses: ./.github/actions/drop-microsoft-apt
-      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - uses: ./.github/actions/install-chromium
       - run: npm run build:web
       - run: node tests/run-browser.mjs --list pr --retry-failed 1 ${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Open a conversation
@@ -343,8 +352,7 @@ jobs:
           node-version: '22.16.0'
           cache: npm
       - run: npm ci
-      - uses: ./.github/actions/drop-microsoft-apt
-      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - uses: ./.github/actions/install-chromium
       - name: Measure UI performance (shard)
         env:
           PERF_REFERENCE: ${{ needs.ui-perf-reference.outputs.sha }}
@@ -386,10 +394,8 @@ jobs:
         run: node scripts/compare-react-perf.mjs "$PERF_REFERENCE" --judge
       - if: always()
         run: npm ci
-      - uses: ./.github/actions/drop-microsoft-apt
+      - uses: ./.github/actions/install-chromium
         if: always()
-      - if: always()
-        run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
       # 長い返事が流れている間のスマホ幅の重さ。基準の版との比べではなく、直した後の実測から決めた上限（tests/perf/stream-long-reply.mjs の LIMITS）で見る
       - name: Check long reply streaming on a phone
         if: always()
@@ -420,8 +426,7 @@ jobs:
           node-version: '22.16.0'
           cache: npm
       - run: npm ci
-      - uses: ./.github/actions/drop-microsoft-apt
-      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - uses: ./.github/actions/install-chromium
       - run: npm run build:web
       - run: node tests/browser/thread-deck.mjs
 

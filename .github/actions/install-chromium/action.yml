@@ -1,0 +1,18 @@
+name: install-chromium
+description: Playwright の Chromium（headless shell）を、--with-deps と同じ共有ライブラリ・フォントで入れる。足りない apt パッケージだけを入れ、.deb は cache に置く（詳細は scripts/ci-install-chromium.mjs）
+
+runs:
+  using: composite
+  steps:
+    # apt を使う前に、遅い・つながらない Microsoft の source を外し、apt のやり直しを設定する
+    - uses: ./.github/actions/drop-microsoft-apt
+    - name: Cache apt packages for Chromium
+      if: runner.os == 'Linux'
+      # v6.1.0
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/pleiad-apt-archives
+        key: playwright-apt-${{ runner.os }}-${{ hashFiles('node_modules/playwright-core/package.json') }}
+    - name: Install Chromium
+      shell: bash
+      run: PLEIAD_APT_ARCHIVES="$HOME/.cache/pleiad-apt-archives" node scripts/ci-install-chromium.mjs
