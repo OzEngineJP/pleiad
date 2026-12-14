@@ -17,6 +17,7 @@ import dev.pleiad.app.remote.PairingCodec
 import dev.pleiad.app.remote.HostCreds
 import dev.pleiad.app.remote.HostRoute
 import dev.pleiad.app.plus.InitialHost
+import dev.pleiad.app.plus.MobileCloudHost
 import dev.pleiad.app.plus.PlusAdmission
 import dev.pleiad.app.plus.PlusApiError
 import dev.pleiad.app.plus.PlusHost
@@ -400,6 +401,80 @@ class PleiadRemotePlugin : Plugin() {
                 return@bg
             }
             call.resolve(cloudResult)
+        }
+    }
+
+    /** Cloud workspaces the phone may open. Inspecting rows never wakes their hosts. */
+    @PluginMethod
+    fun clouds(call: PluginCall) = bg(call) {
+        val app = context.applicationContext as PleiadApp
+        val state = app.plus.stateJson()
+        val plusVisible = state.optString("plus") == "on" && state.optString("login") == "in" && state.optString("status") == "plus"
+        val arr = JSArray()
+        if (plusVisible && app.plus.cloudPhoneTicketsEnabled()) {
+            for (tenant in app.plus.cloudTenants()) {
+                val cloud = try {
+                    InitialHost.cloudFromApi(200, app.plus.cloudInspect(tenant.tenantId))
+                } catch (e: PlusApiError) {
+                    val mapped = InitialHost.cloudFromApi(e.status, e.body)
+                    if (mapped.pending || (e.status == 403 && e.code == "cloud_host_role")) continue
+                    if (e.status != 404 && e.status != 429 && e.status != 503) {
+                        MobileCloudHost("unknown", reason = e.code.ifEmpty { "unavailable" })
+                    } else mapped
+                }
+                arr.put(JSObject()
+                    .put("tenantId", tenant.tenantId)
+                    .put("tenantName", tenant.name)
+                    .put("kind", tenant.kind)
+                    .put("role", tenant.role)
+                    .put("state", cloud.state)
+                    .put("reason", cloud.reason ?: org.json.JSONObject.NULL)
+                    .put("retryAt", cloud.retryAt ?: org.json.JSONObject.NULL))
+            }
+        }
+        call.resolve(JSObject().put("clouds", arr))
+    }
+
+    /** Open one cloud workspace. The row tap is the explicit action that may wake its stopped host. */
+    @PluginMethod(returnType = PluginMethod.RETURN_PROMISE)
+    fun openCloud(call: PluginCall) {
+        val tenantId = call.getString("tenantId") ?: return call.reject("tenantId", "unknown-host")
+        val wakeCloud = call.getBoolean("wakeCloud") == true
+        val app = context.applicationContext as PleiadApp
+        if (app.hostWindowOpen) {
+            call.resolve(JSObject().put("status", "opened"))
+            return
+        }
+        bg(call) {
+            if (app.hostWindowOpen) {
+                call.resolve(JSObject().put("status", "opened"))
+                return@bg
+            }
+            val state = app.plus.stateJson()
+            val plusVisible = state.optString("plus") == "on" && state.optString("login") == "in" && state.optString("status") == "plus"
+            if (!plusVisible) {
+                call.resolve(JSObject().put("status", if (state.optString("login") == "in") "no-host" else "signed-out"))
+                return@bg
+            }
+            if (!app.plus.cloudPhoneTicketsEnabled()) {
+                call.resolve(JSObject().put("status", "unavailable").put("code", "plus-no-relay"))
+                return@bg
+            }
+            val tenant = try {
+                app.plus.cloudTenants().find { it.tenantId == tenantId }
+            } catch (e: PlusApiError) {
+                if ((e.status == 401 || e.status == 403) && e.code == "reauth_required") {
+                    call.resolve(JSObject().put("status", "reauth-required"))
+                    return@bg
+                }
+                call.resolve(JSObject().put("status", "unavailable").put("code", e.code.ifEmpty { "unavailable" }))
+                return@bg
+            }
+            if (tenant == null) {
+                call.resolve(JSObject().put("status", "no-host"))
+                return@bg
+            }
+            call.resolve(bootCloud(tenant.tenantId, wakeCloud))
         }
     }
 
