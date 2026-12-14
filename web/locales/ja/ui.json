@@ -4146,6 +4146,9 @@
     "promptAvailable": "Pleiad {{target}} を利用できます",
     "stopsTurns_other": "更新で引き継げない会話が {{count}} 件動いています。終わるまで更新できません",
     "stopsTruncated_other": "長いターンの記録が上限を超え、更新で引き継げない会話が {{count}} 件動いています。ターンが終わるまで更新できません",
+    "stopsApprovals_other": "更新で引き継げない承認待ちが {{count}} 件あります。答えるか取り下げるまで更新できません",
+    "stopsDelegation_other": "更新で引き継げない委譲の作業が {{count}} 件あります。終わるまで更新できません",
+    "stopsBackground_other": "更新で引き継げないバックグラウンド作業が {{count}} 件あります。終わるまで更新できません",
     "notesFailed": "リリースノートを読み込めませんでした。",
     "restartedForUpdate": "更新のため音声通話・コンピューター操作・ビューアーの接続が切れました。必要に応じて再接続してください。"
   },

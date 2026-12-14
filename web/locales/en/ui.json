@@ -4249,6 +4249,12 @@
     "stopsTurns_other": "{{count}} running conversations can't carry over an update. You can update after they finish",
     "stopsTruncated_one": "{{count}} running conversation can't carry over an update because its long turn outgrew the record limit. You can update after the turn ends",
     "stopsTruncated_other": "{{count}} running conversations can't carry over an update because their long turns outgrew the record limit. You can update after the turns end",
+    "stopsApprovals_one": "{{count}} approval request can't carry over an update. Answer or withdraw it before updating",
+    "stopsApprovals_other": "{{count}} approval requests can't carry over an update. Answer or withdraw them before updating",
+    "stopsDelegation_one": "{{count}} delegated task can't carry over an update. You can update after it finishes",
+    "stopsDelegation_other": "{{count}} delegated tasks can't carry over an update. You can update after they finish",
+    "stopsBackground_one": "{{count}} background task can't carry over an update. You can update after it finishes",
+    "stopsBackground_other": "{{count}} background tasks can't carry over an update. You can update after they finish",
     "notesFailed": "Couldn't load the release notes.",
     "restartedForUpdate": "The update disconnected voice calls, computer use, and viewers. Reconnect if needed."
   },
