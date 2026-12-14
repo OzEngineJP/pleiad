@@ -1,7 +1,7 @@
 // 発言の前に足す指示（Pleiad の指示・委譲の説明・作業場所の指示ファイル）を毎ターンは送らず、要る回だけ送ることを、別プロセスで確かめる。
 // 送る回: この agy でまだ送っていない・内容が変わった・圧縮の後・送ってから 10 ターン目。中断・失敗したターンは送った記録を確定しない。
 // Visualize の説明は発言ではなく起動時のシステムプロンプトに入る。
-// バックエンドは置き場（AGENT_HOST_DATA）を掃除・書き込みするので、置き場を一時ディレクトリにしてから読み込む。
+// バックエンドは置き場（PLEIAD_DATA）を掃除・書き込みするので、置き場を一時ディレクトリにしてから読み込む。
 // 判定は { label, pass, detail } の配列を JSON で stdout に出す（tests/unit/antigravity-instruction-resend.mjs が t.ok にする）
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-agy-resend-")));
-process.env.AGENT_HOST_DATA = scratch;
+process.env.PLEIAD_DATA = scratch;
 process.env.PLEIAD_AGY_BIN = `node "${path.join(ROOT, "tests", "lib", "fake-agy.mjs")}"`;
 process.env.FAKE_AGY_PID_FILE = path.join(scratch, "pids.json");
 process.env.FAKE_AGY_ANNOUNCE_FIRST = "1";   // /compact のコマンドの一覧を先に知らせる

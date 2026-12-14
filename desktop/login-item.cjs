@@ -4,7 +4,7 @@
 //
 // 登録するのは版に依らない起動用の exe（process.execPath = $INSTDIR\Pleiad.exe）と --hidden。
 //   - main は更新（無停止の引き継ぎ を含む）の後も、インストーラーが置いた $INSTDIR\Pleiad.exe から起動する。
-//     版ごとの実行場所（%LOCALAPPDATA%\agent-host-runtime\app\<版>\…）で走るのはサーバーだけで、main の exe ではない
+//     版ごとの実行場所（%LOCALAPPDATA%\pleiad-runtime\app\<版>\…）で走るのはサーバーだけで、main の exe ではない
 //   - なので更新しても登録は無効にならず、書き直しも要らない。それでも入れ先を変えた再インストールなどで古いパスが残ったら、
 //     起動のたびに reconcile が今の exe へ直す（登録が無い人には何も書かない）
 // Microsoft Store の版（MSIX）は Run を使えない（スタートアップはパッケージの宣言で決まる）ので対象外。開発起動は electron.exe を登録してしまうので対象外。

@@ -56,6 +56,15 @@ function lockDatabase(file) {
   }
 }
 
+// 改名の直前にだけ使う。表示用 PID を書かず、開けなければ作り直さず移動を見送る。
+// Windows では自分が開いたままでも改名できないので直ちに閉じる。
+export function dataDirBusy(dir) {
+  assertNotGuarded(dir, 'lock');
+  if (held.has(path.resolve(dir))) return true;
+  lockDatabase(path.join(dir, LOCK_DB_FILE)).close();
+  return false;
+}
+
 /**
  * 取る。戻り値は離す関数（何度呼んでも 1 回として数える）。pid はテストが表示用の持ち主を差し替えるためのもの
  */

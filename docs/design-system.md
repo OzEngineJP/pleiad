@@ -1402,7 +1402,7 @@ React の共通 `Dialog`（`web/ui/components/Dialog.tsx`）は、本文と操�
 
 - 状態は SDK の tag（自由文字列）。**既定のアイコンはフォルダ**（インライン SVG、線幅 1.6、弱い色。触れると本文色）
 - グループごとに絵文字を設定できる（見出しのアイコンを押して選ぶ、§4.2）
-- アイコンは SDK に無いので sidecar `~/.agent-host/statuses.json` に `{ [statusId]: { icon } }` で持つ。
+- アイコンは SDK に無いので sidecar `~/.pleiad/statuses.json` に `{ [statusId]: { icon } }` で持つ。
   人間が選んでも AI が渡しても同じ場所に入る（design.md §2.2）。改名で移り、削除で捨てる
 - 「走っている」は状態ではなく事実なので、状態のアイコンは動かない。走っている印はセッションの行に付く
 
@@ -1495,7 +1495,7 @@ React の共通 `Dialog`（`web/ui/components/Dialog.tsx`）は、本文と操�
 // バックエンド（正本）
 session: { id, title, status /* tag。自由文字列 or null */, cwd, lastModified, parent }
 
-// sidecar ~/.agent-host
+// sidecar ~/.pleiad
 statuses.json: { "進行中": { "icon": "◐", "createdAt": "…" } }   // 状態のアイコンと、人が作った時刻。既定はフォルダ
 会話の記録（pleiad.db の sessions / session_fields）: { [id]: { statusChangedAt, history, parent, ungrouped, … } }   // ungrouped = 人がグループから外した印
 

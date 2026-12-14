@@ -18,6 +18,9 @@
 export const DB_ONLY = ['sessions.json', 'agent-tasks.json', 'usage.json', 'conversations.json'];
 
 export const DATA_WRITES = [
+  { file: 'core/paths.cjs', sites: 2, targets: [
+    { name: '既定のデータ置き場の改名と未完成の移動先の退避', limit: '通常版・開発版に各 1 回。コピーなし', reason: '以前の版の利用者が起動したときに、同じホーム内でデータを引き継ぐ' },
+  ] },
   { file: 'core/store.mjs', sites: 8, targets: [
     { name: 'prefs.json', limit: '設定。computerUse.alwaysAllowed は COMPUTER_APP_LIMIT=500。agentSitePermissions だけ上限が無い（エージェント×origin）', reason: '設定。読むのは起動時と変更時だけで、通常は数 KB', unbounded: true },
     { name: 'statuses.json', limit: '個人の会話の状態グループ（古い版と同じ平らな表）。ユーザーが数個作る', reason: '台帳。数十行以下。version・workspaces は入れない（古い版が状態の名前として読むため）' },
@@ -378,7 +381,7 @@ export const DATA_WRITES = [
     { name: 'agent-browser-bin/agent-browser(.exe)', limit: '同梱の実行ファイル 1 つ。大きさが違うときだけ写し直す', reason: '開発時（未パッケージ）に実行ファイルを置き場へ写す。書き換えない成果物' },
   ] },
   { file: 'desktop/runtime.cjs', sites: 13, targets: [
-    { name: '(置き場の外) %LOCALAPPDATA%/agent-host-runtime の store/<sha256>・app/<版>（store へのハードリンク）・node/<版>/pleiad-node.exe・agent-browser/<版>', limit: '今の版を含む 3 版（KEEP_TREES）。2 版目からは変わった分だけ増える（約 107 MB・4,000 ファイルが 1 版目、変わった分は数 MB）。使われなくなった版・どの木にもリンクされない実体は掃除（cleanup）が消す', reason: '無停止の更新で、更新に止められない版ごとの実行場所を組む。中身のハッシュで 1 度だけ置き、書き換えない成果物（置いてから rename）。データ置き場には書かない' },
+    { name: '(置き場の外) %LOCALAPPDATA%/pleiad-runtime の store/<sha256>・app/<版>（store へのハードリンク）・node/<版>/pleiad-node.exe・agent-browser/<版>', limit: '今の版を含む 3 版（KEEP_TREES）。2 版目からは変わった分だけ増える（約 107 MB・4,000 ファイルが 1 版目、変わった分は数 MB）。使われなくなった版・どの木にもリンクされない実体は掃除（cleanup）が消す', reason: '無停止の更新で、更新に止められない版ごとの実行場所を組む。中身のハッシュで 1 度だけ置き、書き換えない成果物（置いてから rename）。データ置き場には書かない' },
     { name: '(置き場の外) 実行場所の app/<版>/.runtime.json・runtime-node.txt', limit: '固定の小ささ（版・ビルド・組んだ時刻・Node の置き場の名前）。版ごとに 1 組', reason: '組み終えた木の印と、起動口（bin/pleiad.cmd）が読む Node の置き場の名前。組み立ての最後に書く' },
     { name: '(置き場の外) 実行場所の cli/pleiad-node.exe・pleiad-cli.mjs・cli-current.txt', limit: '固定 Node と起動スクリプト 1 組・1 行の版ポインター', reason: '外の AI の MCP・CLI 設定が更新で止まらない固定起動口を参照する。起動口は中身が変わった時だけ一時ファイルから置き換え、pointer はサーバー起動後に置き換える' },
   ] },
@@ -426,7 +429,7 @@ export const DATA_WRITES = [
   ] },
   { file: 'desktop/identity-move.cjs', sites: 6, targets: [
     { name: '(置き場の外) Electron の appData/Pleiad の legacy-app・bridge（mac の橋の置き場）の退避と戻し', limit: '移行時に 2 回の rename（退避 1 回・戻し 1 回。中身は増やさない）', reason: '#134 mac の橋の旧い版・作業場所が、中途半端な新フォルダーの退避（.stray-）に巻き込まれないように、移動の間だけ脇に置く' },
-    { name: '(置き場の外) Electron の appData/Pleiad（agent-host からの移動）と Pleiad.stray-<時刻>（中途半端なフォルダーの退避）', limit: '移行時に rename 1 回（退避は中途半端な新フォルダーがあったときだけ 1 回。元のフォルダーを動かすだけで増やさない）', reason: 'userData を旧い名前（agent-host）から新しい名前（Pleiad）へ移す。SQLite DB 起動前の冷えた起動時に実行するため DB の行にはできず、中途半端なフォルダーも壊さないよう退避する' },
+    { name: '(置き場の外) Electron の appData/Pleiad（旧フォルダーからの移動）と Pleiad.stray-<時刻>（中途半端なフォルダーの退避）', limit: '移行時に rename 1 回（退避は中途半端な新フォルダーがあったときだけ 1 回。元のフォルダーを動かすだけで増やさない）', reason: 'userData を旧い名前（agent-host）から新しい名前（Pleiad）へ移す。SQLite DB 起動前の冷えた起動時に実行するため DB の行にはできず、中途半端なフォルダーも壊さないよう退避する' },
     { name: '(置き場の外) Electron の userData/pleiad-identity.json', limit: '固定の小ささ（{ movedFrom, at, version } の 1 件、数百バイト以下）', reason: 'userData の移行完了と出来上がりの印。SQLite DB 起動前の冷えた起動時に参照するため DB の行には置けない。移行時に 1 回だけ書く' },
     { name: '(置き場の外) Electron の userData/pleiad-move-retry.json', limit: '固定の小ささ（{ code, at, version } の 1 件、数百バイト以下）', reason: 'rename が EPERM・EBUSY 等で失敗したときに旧い userData に残す再試行の印。SQLite DB 起動前の冷えた起動時の処理のため DB の行には置けず、移行成功後に削除する' },
   ] },

@@ -1,6 +1,6 @@
 @echo off
 rem pleiad CLI launcher. In the desktop app this file is resources\app\bin\pleiad.cmd and runs
-rem bin\pleiad.mjs with the Node built into Pleiad.exe. In a per-version runtime copy (%LOCALAPPDATA%\agent-host-runtime\app\<version>\bin,
+rem bin\pleiad.mjs with the Node built into Pleiad.exe. In a per-version runtime copy (%LOCALAPPDATA%\pleiad-runtime\app\<version>\bin,
 rem docs/specs/desktop.md 1-3) it runs the pleiad-node.exe that ..\runtime-node.txt names. In the repository it runs node.
 setlocal
 set "PLEIAD_NODE="

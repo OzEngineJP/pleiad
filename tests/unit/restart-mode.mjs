@@ -3,7 +3,7 @@
 //   1. Claude のターン（fake の held: で代用）: ツールの実行中に止めて起こし直すと、ターンは最後まで流れ、turnEnd・完了時刻・使用量が 1 回。
 //      履歴の本文とツールの結果も 1 回ずつ（記録の再生と続きが重ならない）
 //   2. pleiad_shell の start のジョブ: ジョブを始め、止めて起こし直した後に list と output で読む。保持役の子に載っているので残る
-// サーバーは試験用のデータ置き場で起こす（利用者の ~/.agent-host には触れない）。
+// サーバーは試験用のデータ置き場で起こす（利用者の ~/.pleiad には触れない）。
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';

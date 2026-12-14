@@ -53,7 +53,7 @@ export default async function (t) {
       console.log(JSON.stringify({ signedOut, signedIn, afterSignOut: read() }));
     `;
     const readRegistry = (ids, { legacy = false } = {}) => new Promise((resolve, reject) => {
-      const env = { ...process.env, AGENT_HOST_DATA: path.join(scratch, 'data') };
+      const env = { ...process.env, PLEIAD_DATA: path.join(scratch, 'data') };
       delete env.PLEIAD_KIND;
       delete env.PLEIAD_BACKENDS;
       delete env.AGENT_HOST_BACKENDS; // legacy-name-ok

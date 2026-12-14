@@ -15,7 +15,7 @@
 // 画面とサーバーの言語は日本語に固定する（テストは日本語の文言に依存している。CI の OS の言語で変わらないように）。
 // 英語のケースは i18n のテストが明示的に切り替えて見る。起動するサーバーにも環境変数で引き継がれる。
 process.env.PLEIAD_LOCALE ||= "ja";
-// データ置き場を一時ディレクトリへ向け、本物（~/.agent-host）を開こうとしたら例外にする。実行元の制御用の環境変数も外す。**どの import よりも前**（最初の import）。理由は tests/lib/test-env.mjs
+// データ置き場を一時ディレクトリへ向け、本物（~/.pleiad）を開こうとしたら例外にする。実行元の制御用の環境変数も外す。**どの import よりも前**（最初の import）。理由は tests/lib/test-env.mjs
 import * as testEnv from "./lib/test-env.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

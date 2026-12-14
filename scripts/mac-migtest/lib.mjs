@@ -66,11 +66,11 @@ export function realIdentity(root = repoRoot, options = {}) {
     newId: 'dev.pleiad.desktop',
     productNames: ['Pleiad', 'Ply'],
     keychainServices: ['Pleiad Safe Storage', 'agent-host Safe Storage', 'Pleiad Dev Safe Storage'],
-    pathNames: [dataDir, devDataDir, runtimeDir, '.pleiad', 'pleiad-runtime'],
+    pathNames: [dataDir, devDataDir, runtimeDir],
   });
 }
 const REAL = realIdentity();
-const [REAL_DATA_DIR, , REAL_RUNTIME_DIR] = REAL.pathNames;
+const [REAL_DATA_DIR, REAL_DEV_DATA_DIR, REAL_RUNTIME_DIR] = REAL.pathNames;
 
 /** 試験用の識別子・名前・置き場が本物と重ならないこと。重なれば投げる（CI が本物のデータ・Keychain に触れないための関所）。real は試験が差し替える */
 export function assertMacMigtestIsolated(names = MIGTEST, real = REAL) {
@@ -111,6 +111,10 @@ export function patchMigtestSource(root = repoRoot) {
   patches.push(patchFile(root, 'core/paths.cjs', text => {
     let out = replaceOnce(text, `const DATA_DIR_NAME = '${REAL_DATA_DIR}';`, `const DATA_DIR_NAME = '${MIGTEST.dataDirName}';`, 'data dir name');
     out = replaceOnce(out, `const RUNTIME_DIR_NAME = '${REAL_RUNTIME_DIR}';`, `const RUNTIME_DIR_NAME = '${MIGTEST.runtimeDirName}';`, 'runtime dir name');
+    // 旧い置き場の検索・移動も試験用の名前の中に閉じ込め、開発版を含め本物を拾わない。
+    out = out.replace(/^const OLD_DATA_DIR_NAME = '[^']+';/m, `const OLD_DATA_DIR_NAME = '${MIGTEST.dataDirName}-old';`);
+    if (!out.includes(`const OLD_DATA_DIR_NAME = '${MIGTEST.dataDirName}-old';`)) throw new Error('old data dir name');
+    out = replaceOnce(out, `const DEV_DATA_DIR_NAME = '${REAL_DEV_DATA_DIR}';`, `const DEV_DATA_DIR_NAME = '${MIGTEST.dataDirName}-dev';`, 'dev data dir name');
     // macOS には LOCALAPPDATA が無い。open から起こしても環境変数を渡せないので、試験用ビルドでは専用の実行場所を焼き込む
     out = replaceOnce(out,
       '  return localAppData ? [path.join(localAppData, RUNTIME_DIR_NAME), path.join(localAppData, RUNTIME_FALLBACK_DIR)] : [];',

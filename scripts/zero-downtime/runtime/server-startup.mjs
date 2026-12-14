@@ -5,7 +5,7 @@
 // --server-root は別の場所（core/ の親）のサーバーを起動する。--fresh-copy-from <app ディレクトリ> は、実行ごとに新しく写した直後のその写しから起動する
 // （書いたばかりのファイルの最初の読みの遅さ込みの起動時間。実行場所への写しの直後にサーバーを起こす流れの確認）。既定はこのリポジトリ
 //
-// 写しは `node scripts/copy-data-dir.mjs temporary/data-copy` で作る（元の ~/.agent-host は読むだけ）。測り終えたら写しを消す。
+// 写しは `node scripts/copy-data-dir.mjs temporary/data-copy` で作る（元の ~/.pleiad は読むだけ）。測り終えたら写しを消す。
 // 本物のエージェントを起こさないよう、claude / codex / agy の実行ファイルを存在しないパスにし、git の撮影・worktree は止める。
 // 時刻は全部この測るプロセスの Date.now()（ミリ秒）。ロックを取った時刻だけは、サーバーが pleiad.lock に書く startedAt（同じ時計）を使う。
 import fs from 'node:fs';
@@ -35,7 +35,7 @@ function startServer() {
   const missing = path.join(os.tmpdir(), 'zdprobe-no-such-binary.exe');
   const child = spawn(process.execPath, [path.join(serverRoot, 'core', 'server.mjs')], {
     cwd: os.homedir(), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
-    env: { ...process.env, AGENT_HOST_DATA: dataDir, PLEIAD_PORT: String(port), PLEIAD_BIND: '127.0.0.1', PLEIAD_TOKEN: TOKEN,
+    env: { ...process.env, PLEIAD_DATA: dataDir, PLEIAD_PORT: String(port), PLEIAD_BIND: '127.0.0.1', PLEIAD_TOKEN: TOKEN,
       PLEIAD_CLAUDE_BIN: missing, PLEIAD_CODEX_BIN: missing, PLEIAD_AGY_BIN: missing, PLEIAD_WORKTREES: 'off', PLEIAD_LOCALE: 'ja' },
   });
   const server = { child, t0, out: '', exited: null, listenAt: null, listenPort: null };

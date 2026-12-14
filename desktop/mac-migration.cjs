@@ -1,7 +1,7 @@
 // mac の bundle id 移行の N+1（#134 PR-6 の mac の部分。計画 §1.4・§1.5・§5.2）。
 // 新しい id（dev.pleiad.desktop）のアプリが、最初の起動で次の 3 つをする。呼ぶのは desktop/main.cjs だけ（小さい関数に分けてある）。
 //
-//   1. applyMacIdentity  アプリの名前を Pleiad にし（鍵束の項目は "Pleiad Safe Storage"）、userData を <appData>/agent-host → <appData>/Pleiad へ移す（identity-move.cjs）
+//   1. applyMacIdentity  アプリの名前を Pleiad にし（鍵束の項目は "Pleiad Safe Storage"）、userData を 旧フォルダー → <appData>/Pleiad へ移す（identity-move.cjs）
 //   2. migrateSecretKeys 旧い鍵（"agent-host Safe Storage"）で暗号化された秘密を、新しい鍵で書き直す
 //   3. cleanupOldIdentity 旧い id が残した物（Caches・Preferences）を片付ける
 //

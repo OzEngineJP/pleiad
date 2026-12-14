@@ -45,7 +45,7 @@ export function seedSearchData(dir, cwdRoot) {
       a("本文だけなら 813 万字で、全件を走査しても 1 回 4〜7ms でした。今はインデックスを作らず、メモリに持って都度探すのを推します。", 1, "10:22"),
     ] },
     "ss-count": { title: "実データの量を数える", cwd: cwds.pleiad, status: null, delegation: { parentSessionId: "ss-search" }, messages: [
-      u("~/.agent-host の会話の数と大きさを数えて（読み取りだけ）", 1, "10:16"),
+      u("~/.pleiad の会話の数と大きさを数えて（読み取りだけ）", 1, "10:16"),
       a("812 件・386MB。発言の本文は 813 万字で、残りの大半はツールの出力でした。", 1, "10:18"),
     ] },
     "ss-release": { title: "リリースノート beta.73", cwd: cwds.pleiad, status: "進行中", messages: [

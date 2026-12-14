@@ -10,12 +10,12 @@ export const title = '状態グループの保存: statuses.json は個人の平
 
 let instance = 0;
 async function openStore(dir) {
-  const previous = process.env.AGENT_HOST_DATA;
-  process.env.AGENT_HOST_DATA = dir;
+  const previous = process.env.PLEIAD_DATA;
+  process.env.PLEIAD_DATA = dir;
   try { return await import(`../../core/store.mjs?statuses-workspaces=${++instance}`); }
   finally {
-    if (previous === undefined) delete process.env.AGENT_HOST_DATA;
-    else process.env.AGENT_HOST_DATA = previous;
+    if (previous === undefined) delete process.env.PLEIAD_DATA;
+    else process.env.PLEIAD_DATA = previous;
   }
 }
 const readJson = async (dir, file) => JSON.parse(await fs.readFile(path.join(dir, file), 'utf8'));

@@ -1,6 +1,6 @@
 // 段階 1 の 1-7 の実機の確認（本物のインストーラーで更新する）の共通の部品。
-// 試験用のアプリは、利用者のインストール版（appId jp.ply.desktop・%LOCALAPPDATA%\Programs\Ply・~/.agent-host・
-// %LOCALAPPDATA%\agent-host-runtime・%APPDATA%\agent-host）と、名前・場所・ポートの全部が重ならない（docs/specs/desktop.md）。
+// 試験用のアプリは、利用者のインストール版（appId dev.pleiad.desktop・%LOCALAPPDATA%\Programs\Pleiad・~/.pleiad・
+// %LOCALAPPDATA%\pleiad-runtime・%APPDATA%\Pleiad）と、名前・場所・ポートの全部が重ならない（docs/specs/desktop.md）。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,11 +30,11 @@ export const zdPaths = home => ({
 
 /** 利用者のインストール版の場所（触れない。重ならないことの確認に使う） */
 export const USER_INSTALL = {
-  installDir: path.join(LOCAL, 'Programs', 'Ply'),
+  installDir: path.join(LOCAL, 'Programs', 'Pleiad'),
   data: dataDir({ env: {} }),
   runtime: runtimeCandidates({ env: {}, localAppData: LOCAL })[0],
-  userData: path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'agent-host'),
-  appId: 'jp.ply.desktop',
+  userData: path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Pleiad'),
+  appId: 'dev.pleiad.desktop',
   port: 7420,
 };
 

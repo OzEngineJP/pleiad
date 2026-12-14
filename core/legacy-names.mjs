@@ -1,3 +1,5 @@
+import { legacyDataRefs } from './paths.cjs';
+
 // 旧名（agent-host・AGENT_HOST_*・ply・PLY_*）を読む・受けるための窓口（#134 S1/S2。plan-v2 §3.2 D6）。
 // 本体のコードは新しい名前（PLEIAD_*・pleiad_*）だけを読み、旧名の読み替えはこの 1 ファイルに閉じ込める。
 // Node の組み込みだけで書き、top-level await を使わない（desktop/*.cjs から同期 require でも、bin/pleiad.mjs や holder からも読める）。
@@ -358,10 +360,10 @@ export const LEGACY_STORAGE_PREFIXES = Object.freeze({
 /** 利用者の指示・Skill ファイルから旧 MCP 名（ply_*）を検出する正規表現（context-scan 用） */
 export const LEGACY_USER_FILE_PLY_RE = /\b(?:mcp__ply_(?:computer|browser|control|shell|agents|context)__[a-zA-Z0-9_]+|mcp_ply_(?:computer|browser|control|shell|agents|context)_[a-zA-Z0-9_]+|ply_(?:computer|browser|control|shell|agents|context|delegate|task_(?:status|wait|send|cancel|list)|usage)\b)/g;
 
-/** テキスト中にある旧 MCP 名の一覧（重複なし・順不同→ソート済み）を返す */
+/** 利用者の指示にある旧 MCP 名とデータ置き場を報告する。パスの利用者名は出さない。 */
 export function findLegacyPlyRefs(text) {
-  if (typeof text !== 'string' || !text.includes('ply_')) return [];
-  const found = new Set();
+  if (typeof text !== 'string') return [];
+  const found = new Set(legacyDataRefs(text));
   for (const m of text.matchAll(LEGACY_USER_FILE_PLY_RE)) found.add(m[0]);
   return [...found].sort();
 }

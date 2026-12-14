@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-rewind-"));
-process.env.AGENT_HOST_DATA = scratch;
+process.env.PLEIAD_DATA = scratch;
 const { wrapBackend, conversation } = await import("../../core/conversations.mjs");
 const { recordPresent, readPresents } = await import("../../core/history.mjs");
 const store = await import("../../core/store.mjs");

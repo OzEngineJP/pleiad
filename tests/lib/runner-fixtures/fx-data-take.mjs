@@ -8,13 +8,13 @@ export const title = "試験用: 自分の置き場を指して store を読み�
 
 export default async function (t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pleiad-fx-data-"));
-  const saved = process.env.AGENT_HOST_DATA;
-  process.env.AGENT_HOST_DATA = dir;
+  const saved = process.env.PLEIAD_DATA;
+  process.env.PLEIAD_DATA = dir;
   try {
     await import("../../../core/store.mjs");
     t.ok("store を読んだ", true);
   } finally {
-    process.env.AGENT_HOST_DATA = saved;
+    process.env.PLEIAD_DATA = saved;
     await fs.rm(dir, { recursive: true, force: true });
   }
 }

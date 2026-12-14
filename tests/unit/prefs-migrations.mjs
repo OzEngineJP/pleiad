@@ -48,7 +48,7 @@ const place = async prefs => {
 const text = dir => fs.readFile(path.join(dir, 'prefs.json'), 'utf8').catch(() => null);
 const parsed = async dir => JSON.parse(await text(dir));
 const boot = async dir => {
-  process.env.AGENT_HOST_DATA = dir;
+  process.env.PLEIAD_DATA = dir;
   const store = await import(process.env.STORE_URL + '?boot=' + n++);
   const mig = await import(process.env.MIG_URL);
   let result = null, error = null;
@@ -126,7 +126,7 @@ out.many = { count: manyFiles.length, texts: manyTexts.sort() };
 const accountRouting = { enabled: false, paceLimit: 2 };
 const moving = await place({ migrations: ['settings-scopes'], scopes: { account: { delegationRouting: accountRouting }, host: {}, folders: {} }, delegationRouting: accountRouting });
 const movingBoot = async () => {
-  process.env.AGENT_HOST_DATA = moving;
+  process.env.PLEIAD_DATA = moving;
   const store = await import(process.env.STORE_URL + '?boot=' + n++);
   const mig = await import(process.env.MIG_URL);
   return { store, result: await store.migratePrefs(mig.moveRoutingAccountToHostOnce) };

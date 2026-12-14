@@ -1,6 +1,6 @@
 // pleiad CLI の起動口と配り方。LLM は呼ばない。
 //   - PATH の先頭に bin/ を足す（Windows の Path のキー・重ねて足さない）
-//   - 外の AI に渡す MCP の設定の形（Electron なら ELECTRON_RUN_AS_NODE・既定でないデータ置き場なら AGENT_HOST_DATA・claude mcp add の形）
+//   - 外の AI に渡す MCP の設定の形（Electron なら ELECTRON_RUN_AS_NODE・既定でないデータ置き場なら PLEIAD_DATA・claude mcp add の形）
 //   - 起動口の改行（sh は LF、.cmd は CRLF）と、デスクトップ版の同梱（electron-builder.yml の files）
 //   - サーバー越し: 会話の `!` の行で pleiad が起動口から動く・画面の app.cliSetup
 import fs from 'node:fs/promises';
@@ -32,26 +32,26 @@ export default async function (t) {
 
   // ---- 外の AI の MCP の設定
   const home = path.join(os.tmpdir(), 'home');
-  const desktop = mcpSetup({ execPath: 'C:\\Users\\me\\AppData\\Local\\Programs\\Pleiad\\Ply.exe', electron: true, dataDir: path.join(home, '.agent-host'), home,
-    script: 'C:\\Users\\me\\AppData\\Local\\Programs\\Pleiad\\resources\\app\\bin\\pleiad.mjs' });
+  const desktop = mcpSetup({ execPath: 'C:\\Local\\Programs\\Pleiad\\Ply.exe', electron: true, dataDir: path.join(home, '.pleiad'), home,
+    script: 'C:\\Local\\Programs\\Pleiad\\resources\\app\\bin\\pleiad.mjs' });
   const server = JSON.parse(desktop.json).mcpServers?.pleiad;
   t.ok('デスクトップ版: command は実行ファイル、args は [pleiad.mjs, mcp]、env は ELECTRON_RUN_AS_NODE だけ',
     server?.command.endsWith('Ply.exe') && server.args.length === 2 && server.args[0].endsWith('pleiad.mjs') && server.args[1] === 'mcp'
     && JSON.stringify(server.env) === '{"ELECTRON_RUN_AS_NODE":"1"}', desktop.json);
   t.ok('デスクトップ版: claude mcp add は -e で env を付け、\\ を含むパスは " で囲む（重ねない）',
-    desktop.claude === 'claude mcp add --scope user pleiad -e ELECTRON_RUN_AS_NODE=1 -- "C:\\Users\\me\\AppData\\Local\\Programs\\Pleiad\\Ply.exe" "C:\\Users\\me\\AppData\\Local\\Programs\\Pleiad\\resources\\app\\bin\\pleiad.mjs" mcp', desktop.claude);
+    desktop.claude === 'claude mcp add --scope user pleiad -e ELECTRON_RUN_AS_NODE=1 -- "C:\\Local\\Programs\\Pleiad\\Ply.exe" "C:\\Local\\Programs\\Pleiad\\resources\\app\\bin\\pleiad.mjs" mcp', desktop.claude);
   const repo = mcpSetup({ execPath: '/usr/bin/node', electron: false, dataDir: '/tmp/pleiad-data', home, script: '/src/pleiad/bin/pleiad.mjs' });
-  t.ok('npm start・別のデータ置き場: ELECTRON_RUN_AS_NODE は付けず、AGENT_HOST_DATA を付ける',
-    JSON.stringify(JSON.parse(repo.json).mcpServers.pleiad) === JSON.stringify({ command: '/usr/bin/node', args: ['/src/pleiad/bin/pleiad.mjs', 'mcp'], env: { AGENT_HOST_DATA: '/tmp/pleiad-data' } })
-    && repo.claude === 'claude mcp add --scope user pleiad -e AGENT_HOST_DATA=/tmp/pleiad-data -- /usr/bin/node /src/pleiad/bin/pleiad.mjs mcp', `${repo.json}\n${repo.claude}`);
-  const plain = mcpSetup({ execPath: '/usr/bin/node', electron: false, dataDir: path.join(home, '.agent-host'), home });
+  t.ok('npm start・別のデータ置き場: ELECTRON_RUN_AS_NODE は付けず、PLEIAD_DATA を付ける',
+    JSON.stringify(JSON.parse(repo.json).mcpServers.pleiad) === JSON.stringify({ command: '/usr/bin/node', args: ['/src/pleiad/bin/pleiad.mjs', 'mcp'], env: { PLEIAD_DATA: '/tmp/pleiad-data' } })
+    && repo.claude === 'claude mcp add --scope user pleiad -e PLEIAD_DATA=/tmp/pleiad-data -- /usr/bin/node /src/pleiad/bin/pleiad.mjs mcp', `${repo.json}\n${repo.claude}`);
+  const plain = mcpSetup({ execPath: '/usr/bin/node', electron: false, dataDir: path.join(home, '.pleiad'), home });
   t.ok('既定のデータ置き場の npm start: env を付けない・script は bin/pleiad.mjs',
     !('env' in JSON.parse(plain.json).mcpServers.pleiad) && plain.args[0] === CLI_SCRIPT, plain.json);
 
   // ---- 実行場所で走るサーバー（無停止の更新 1-3）: 外の AI に貼る設定は版に依らない起動口を指す
   t.ok('stableCli: env が無ければ null（npm start・今のデスクトップ版は変わらない）', stableCli({}) === null && stableCli({ PLEIAD_CLI_EXEC: 'x' }) === null);
-  const stableEnv = { PLEIAD_CLI_EXEC: 'C:/Users/me/AppData/Local/agent-host-runtime/cli/pleiad-node.exe', PLEIAD_CLI_SCRIPT: 'C:/Users/me/AppData/Local/agent-host-runtime/cli/pleiad-cli.mjs', PLEIAD_CLI_ELECTRON: '' };
-  const stable = mcpSetup({ stable: stableCli(stableEnv), dataDir: path.join(home, '.agent-host'), home });
+  const stableEnv = { PLEIAD_CLI_EXEC: 'C:/Local/pleiad-runtime/cli/pleiad-node.exe', PLEIAD_CLI_SCRIPT: 'C:/Local/pleiad-runtime/cli/pleiad-cli.mjs', PLEIAD_CLI_ELECTRON: '' };
+  const stable = mcpSetup({ stable: stableCli(stableEnv), dataDir: path.join(home, '.pleiad'), home });
   const stableEntry = JSON.parse(stable.json).mcpServers.pleiad;
   t.ok('NSIS 版: MCP 設定はインストール先の外にある Node と固定 .mjs を直接指す',
     stable.command === stableEnv.PLEIAD_CLI_EXEC && JSON.stringify(stable.args) === JSON.stringify([stableEnv.PLEIAD_CLI_SCRIPT, 'mcp'])
@@ -95,7 +95,7 @@ export default async function (t) {
     }
   } finally { await fs.rm(fixedRoot, { recursive: true, force: true }); }
   const storeEnv = { PLEIAD_CLI_EXEC: 'C:/Users/me/AppData/Local/Microsoft/WindowsApps/Ply.exe', PLEIAD_CLI_SCRIPT: '', PLEIAD_CLI_ELECTRON: '1', PLEIAD_CLI_STORE: '1' };
-  const store = mcpSetup({ stable: stableCli(storeEnv), dataDir: path.join(home, '.agent-host'), home });
+  const store = mcpSetup({ stable: stableCli(storeEnv), dataDir: path.join(home, '.pleiad'), home });
   const storeEntry = JSON.parse(store.json).mcpServers.pleiad;
   t.ok('Store 版: JSON と Claude コマンドは App Execution Alias を起こし、現在の版のスクリプトを実行時に探す',
     storeEntry.command === storeEnv.PLEIAD_CLI_EXEC && JSON.stringify(storeEntry.args) === JSON.stringify(['-e', STORE_CLI_ENTRY, 'mcp'])
@@ -147,8 +147,8 @@ export default async function (t) {
 
     const setup = await c.cmd('invoke', { op: 'app.cliSetup', args: {} });
     const entry = JSON.parse(setup.json).mcpServers.pleiad;
-    t.ok('画面の app.cliSetup: このサーバーの実行ファイル・bin/pleiad.mjs・別のデータ置き場の AGENT_HOST_DATA',
-      entry.command === process.execPath && entry.args[0] === CLI_SCRIPT && entry.args[1] === 'mcp' && entry.env?.AGENT_HOST_DATA === dataDir, setup.json);
+    t.ok('画面の app.cliSetup: このサーバーの実行ファイル・bin/pleiad.mjs・別のデータ置き場の PLEIAD_DATA',
+      entry.command === process.execPath && entry.args[0] === CLI_SCRIPT && entry.args[1] === 'mcp' && entry.env?.PLEIAD_DATA === dataDir, setup.json);
   } finally {
     c.close();
     await running.stop();

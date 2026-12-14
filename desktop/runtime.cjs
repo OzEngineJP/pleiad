@@ -119,7 +119,7 @@ function collidesWithInstall(root, installDir, { win = process.platform === 'win
 
 /**
  * 実行場所の置き場。環境変数 AGENT_HOST_RUNTIME_DIR・PLEIAD_RUNTIME_DIR（テスト・ハーネス用）があればそれだけを候補にし、
- * 無ければ %LOCALAPPDATA%\agent-host-runtime、$INSTDIR と前方一致するなら %LOCALAPPDATA%\jp.ply.desktop\runtime。
+ * 無ければ %LOCALAPPDATA%\pleiad-runtime、$INSTDIR と前方一致するなら %LOCALAPPDATA%\Pleiad\runtime。
  * どれも $INSTDIR と前方一致するなら、更新で止められない場所が無いので RuntimeError（code: 'runtime-root'）
  */
 function resolveRuntimeRoot({ installDir, env = process.env, localAppData = env.LOCALAPPDATA, win = process.platform === 'win32' } = {}) {

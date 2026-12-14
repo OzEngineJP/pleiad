@@ -1,22 +1,22 @@
 #!/usr/bin/env node
 /* ==================== 置き場の直書きの lint ====================
    データ置き場・実行場所の既定の場所は core/paths.cjs だけが決める（#134）。置き場の名前を変える版は、そのファイル 1 つを直せば済む。
-   ほかのファイルが `.agent-host`・`agent-host-runtime` を直に書いたり、AGENT_HOST_DATA・PLEIAD_DATA に ?? / || で既定を足したりすると、
+   ほかのファイルが `.pleiad`・`pleiad-runtime` を直に書いたり、AGENT_HOST_DATA・PLEIAD_DATA に ?? / || で既定を足したりすると、
    名前を変えたときに取り残される（保持役の鍵はデータ置き場の道から作るので、取り残されると古い置き場を見続ける）。
 
      node tests/lint-data-paths.mjs [--json]
 
-   core/・desktop/・bin/・scripts/・web/ の JS・TS を検査する。コメントは数えない。自己診断も行う。tests/ は対象外
-   （試験は本物の置き場を守る・使い捨ての置き場へ向ける側で、名前を知っている必要がある）。
+   core/・desktop/・bin/・scripts/・web/ の JS・TS を検査する。旧名はコメントと tests/ も検査する。
    npm test からは tests/unit/data-paths-lint.mjs が lintRepo() と selftest() を直接呼ぶ。 */
 import './lib/source-read-guard.cjs';
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
+import { DATA_DIR_NAME, OLD_DATA_DIR_NAME, RUNTIME_DIR_NAME, OLD_RUNTIME_DIR_NAME, OLD_USER_DATA_NAME } from '../core/paths.cjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-const SCAN_DIRS = ['core', 'desktop', 'bin', 'scripts', 'web'];
+const SCAN_DIRS = ['core', 'desktop', 'bin', 'scripts', 'web', 'tests'];
 const SKIP_DIRS = new Set(['node_modules', 'generated', 'locales']);
 const CODE_EXT = new Set(['.mjs', '.js', '.cjs', '.ts', '.tsx']);
 /** 置き場の既定を決めてよい唯一のファイル */
@@ -26,9 +26,12 @@ export const EXCEPTIONS = Object.freeze({});
 
 /** 直書きの形。name は報告に使う */
 export const RULES = Object.freeze([
-  { name: 'データ置き場の名前（.agent-host）', pattern: /\.agent-host/ },
-  { name: '実行場所の名前（agent-host-runtime）', pattern: /agent-host-runtime/ },
+  { name: 'データ置き場の名前', pattern: new RegExp(String.raw`['"\x60\\/]${DATA_DIR_NAME.replace('.', '[.]')}(?:-dev)?(?=['"\x60\\/])`) },
+  { name: '実行場所の名前', pattern: new RegExp(RUNTIME_DIR_NAME) },
   { name: 'データ置き場の環境変数への既定の足し込み', pattern: /\b(?:AGENT_HOST_DATA|PLEIAD_DATA)\b\s*(?:\?\?|\|\|)/ },
+  { name: '旧データ置き場の名前', pattern: new RegExp(OLD_DATA_DIR_NAME.replace('.', '[.]'), 'i'), legacy: true },
+  { name: '旧実行場所の名前', pattern: new RegExp(OLD_RUNTIME_DIR_NAME, 'i'), legacy: true },
+  { name: '旧 userData の名前', pattern: new RegExp(String.raw`(?:appData['"]?,\s*['"]|appData%?[\\/]+)${OLD_USER_DATA_NAME}(?![\w-])`, 'i'), legacy: true },
 ]);
 
 /** コメントを空白に置き換える（行番号は保つ）。行末の // は、前が空白で後ろも空白のものだけ（URL の // は消さない） */
@@ -40,11 +43,12 @@ export function stripComments(text) {
 }
 
 /** 1 つのファイルの直書き。[{ rule, line }] */
-export function findHardcoded(text) {
+export function findHardcoded(text, tests = false) {
+  const original = text.split('\n');
   const code = stripComments(String(text));
   const hits = [];
   code.split('\n').forEach((lineText, index) => {
-    for (const rule of RULES) if (rule.pattern.test(lineText)) hits.push({ rule: rule.name, line: index + 1 });
+    for (const rule of RULES) if (rule.legacy ? rule.pattern.test(original[index]) : !tests && rule.pattern.test(lineText)) hits.push({ rule: rule.name, line: index + 1 });
   });
   return hits;
 }
@@ -69,7 +73,7 @@ export function scanRepo(root = ROOT) {
   const found = {};
   for (const file of listFiles(root)) {
     if (file === OWNER) continue;
-    const hits = findHardcoded(readFileSync(path.join(root, file), 'utf8'));
+    const hits = findHardcoded(readFileSync(path.join(root, file), 'utf8'), file.startsWith('tests/'));
     if (hits.length) found[file] = hits;
   }
   return found;
@@ -91,16 +95,19 @@ export function selftest() {
   const fails = [];
   const check = (label, actual, want) => { if (JSON.stringify(actual) !== JSON.stringify(want)) fails.push(`${label}: ${JSON.stringify(actual)} / ${JSON.stringify(want)}`); };
   const names = (text) => findHardcoded(text).map((hit) => hit.rule);
-  check('.agent-host の直書き', names("path.join(os.homedir(), '.agent-host')"), [RULES[0].name]);
-  check('.agent-host-dev の直書き', names("const DEV = '.agent-host-dev';"), [RULES[0].name]);
-  check('実行場所の名前', names("path.join(local, 'agent-host-runtime')"), [RULES[1].name]);
+  check('.pleiad の直書き', names("path.join(os.homedir(), '.pleiad')"), [RULES[0].name]);
+  check('.pleiad-dev の直書き', names("const DEV = '.pleiad-dev';"), [RULES[0].name]);
+  check('実行場所の名前', names("path.join(local, 'pleiad-runtime')"), [RULES[1].name]);
+  check('試験の旧名', findHardcoded(`// ~/${OLD_DATA_DIR_NAME}-dev`, true).map(hit => hit.rule), [RULES[3].name]);
+  check('旧実行場所', names(OLD_RUNTIME_DIR_NAME), [RULES[4].name]);
+  check('旧 userData', names(`path.join(appData, '${OLD_USER_DATA_NAME}')`), [RULES[5].name]);
   check('?? の既定', names('const d = env.AGENT_HOST_DATA ?? fallback;'), [RULES[2].name]);
   check('|| の既定', names('const d = process.env.PLEIAD_DATA || fallback;'), [RULES[2].name]);
   check('読むだけは通る', names('if (!process.env.AGENT_HOST_DATA) return null;'), []);
-  check('行頭のコメントは数えない', names("// 既定は ~/.agent-host\n/* .agent-host */"), []);
-  check('行末のコメントは数えない', names('const x = 1; // ~/.agent-host に置く'), []);
-  check('URL の // は消さない', names("const u = 'https://example.test/.agent-host';"), [RULES[0].name]);
-  check('行番号', findHardcoded("a\n\nconst x = '.agent-host';").map((hit) => hit.line), [3]);
+  check('行頭のコメントは数えない', names("// 既定は ~/.pleiad\n/* .pleiad */"), []);
+  check('行末のコメントは数えない', names('const x = 1; // ~/.pleiad に置く'), []);
+  check('URL の // は消さない', names("const u = 'https://example.test/.pleiad';"), [RULES[0].name]);
+  check('行番号', findHardcoded("a\n\nconst x = '.pleiad';").map((hit) => hit.line), [3]);
   check('唯一の口は走査しない', OWNER, 'core/paths.cjs');
   return fails;
 }

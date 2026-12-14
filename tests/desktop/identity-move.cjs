@@ -9,6 +9,7 @@
 //   E 中のファイルが開いている（共有に Delete を含めずに開いた）と rename は EPERM になり、旧い場所のまま動いて秘密も読める。閉じたあとの起動で移る
 // 結果は 1 行の JSON。終了コードは 0 = 全部通った、1 = 落ちた、2 = 途中で止まった。一時のフォルダーしか使わない。
 require('../lib/source-read-guard.cjs');
+const { OLD_NAME } = require('../../desktop/identity-move.cjs');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -86,7 +87,7 @@ async function main() {
   if (!electron) { process.stdout.write(`${JSON.stringify({ ok: false, error: 'electron is not installed' })}\n`); return 2; }
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-identity-move-'));
-  const appData = path.join(tmp, 'AppData'); const oldDir = path.join(appData, 'agent-host'); const newDir = path.join(appData, 'Pleiad');
+  const appData = path.join(tmp, 'AppData'); const oldDir = path.join(appData, OLD_NAME); const newDir = path.join(appData, 'Pleiad');
   const cipher = path.join(tmp, 'cipher.txt');
   fs.mkdirSync(appData);
   const base = { IM_APPDATA: appData, IM_FILE: cipher };
@@ -95,7 +96,7 @@ async function main() {
 
   try {
     // A: 旧い名前・旧い場所で暗号化（今の配布版の代わり）
-    const enc = await run(electron, { ...base, IM_ROLE: 'enc', IM_NAME: 'agent-host', IM_UD: oldDir }, 'enc');
+    const enc = await run(electron, { ...base, IM_ROLE: 'enc', IM_NAME: OLD_NAME, IM_UD: oldDir }, 'enc');
     check('A: old name encrypts at the old location', enc.ok && enc.available && fs.existsSync(path.join(oldDir, 'Local State')));
 
     // B: 冷えた起動
@@ -112,7 +113,7 @@ async function main() {
 
     // D: 旧い版が動いている間は何も移さない
     fs.renameSync(newDir, oldDir);
-    const holder = launch(electron, { ...base, IM_ROLE: 'lock', IM_NAME: 'agent-host', IM_UD: oldDir });
+    const holder = launch(electron, { ...base, IM_ROLE: 'lock', IM_NAME: OLD_NAME, IM_UD: oldDir });
     try {
       const locked = await holder.waitFor((line) => line.op === 'lock');
       check('D: the stand-in old instance holds the lock', locked.got === true);

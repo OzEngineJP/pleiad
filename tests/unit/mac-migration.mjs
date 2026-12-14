@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
+const { OLD_NAME } = require('../../desktop/identity-move.cjs');
 const mig = require('../../desktop/mac-migration.cjs');
 const { FLAG } = require('../../desktop/legacy-secrets.cjs');
 
@@ -369,15 +370,15 @@ export default async function (t) {
           requestSingleInstanceLock() { if (state.locks.has(state.userData)) return false; state.locks.add(state.userData); state.mine = state.userData; return true; },
           releaseSingleInstanceLock() { state.locks.delete(state.mine); state.mine = null; } };
       };
-      const caseDir = () => { const appData = path.join(tmp, `identity-${n++}`); fs.mkdirSync(path.join(appData, 'agent-host'), { recursive: true }); fs.writeFileSync(path.join(appData, 'agent-host', 'Local State'), 'OLD'); return appData; };
+      const caseDir = () => { const appData = path.join(tmp, `identity-${n++}`); fs.mkdirSync(path.join(appData, OLD_NAME), { recursive: true }); fs.writeFileSync(path.join(appData, OLD_NAME, 'Local State'), 'OLD'); return appData; };
       const base = { pkg: {}, argv: ['Pleiad'], execPath: exec, platform: 'darwin', now: () => 1700000000000, version: '9.9.9' };
       const NEW_ID = 'dev.pleiad.desktop';
       let app = fakeApp(); let appData = caseDir();
-      t.ok('配布版の新しい id: 名前を Pleiad にし、userData を agent-host から Pleiad へ移す', (() => {
+      t.ok('配布版の新しい id: 名前を Pleiad にし、userData を旧フォルダーから Pleiad へ移す', (() => {
         const result = mig.applyMacIdentity({ ...base, app, appData: () => appData, fs: idFs(NEW_ID) });
-        return result?.quit === false && app.state.names.join() === 'Pleiad' && result.action === 'moved' && path.basename(result.userData) === 'Pleiad' && fs.readFileSync(path.join(appData, 'Pleiad', 'Local State'), 'utf8') === 'OLD' && !fs.existsSync(path.join(appData, 'agent-host'));
+        return result?.quit === false && app.state.names.join() === 'Pleiad' && result.action === 'moved' && path.basename(result.userData) === 'Pleiad' && fs.readFileSync(path.join(appData, 'Pleiad', 'Local State'), 'utf8') === 'OLD' && !fs.existsSync(path.join(appData, OLD_NAME));
       })());
-      t.ok('データ置き場（~/.agent-host）は動かさない（userData だけ）', !mig.DATA_SECRET_FILES.some(name => name.includes('Pleiad/')));
+      t.ok('データ置き場（~/.pleiad）は動かさない（userData だけ）', !mig.DATA_SECRET_FILES.some(name => name.includes('Pleiad/')));
       app = fakeApp(); appData = caseDir();
       const noop = overrides => mig.applyMacIdentity({ ...base, app, appData: () => appData, fs: idFs(NEW_ID), ...overrides });
       t.ok('mac 以外は何もしない', noop({ platform: 'win32' }) === null && app.state.names.length === 0);
@@ -385,11 +386,11 @@ export default async function (t) {
       t.ok('開発（配布でない）の起動は何もしない', mig.applyMacIdentity({ ...base, app, appData: () => appData, fs: idFs(NEW_ID) }) === null && app.state.names.length === 0);
       app = fakeApp();
       t.ok('旧い id の版は何もしない（N までは agent-host のまま）', noop({ fs: idFs('jp.ply.desktop') }) === null && app.state.names.length === 0); // legacy-name-ok
-      t.ok('通し試験のビルド（pkg.migtest）は本物のデータへ触れない', noop({ pkg: { migtest: true } }) === null && app.state.names.length === 0 && fs.existsSync(path.join(appData, 'agent-host')));
-      t.ok('--pleiad-legacy-secrets の子は名前も userData も替えない（旧い鍵のまま復号する）', noop({ argv: ['Pleiad', FLAG] }) === null && app.state.names.length === 0 && fs.existsSync(path.join(appData, 'agent-host')));
-      app = fakeApp([path.join(appData, 'agent-host')]);
+      t.ok('通し試験のビルド（pkg.migtest）は本物のデータへ触れない', noop({ pkg: { migtest: true } }) === null && app.state.names.length === 0 && fs.existsSync(path.join(appData, OLD_NAME)));
+      t.ok('--pleiad-legacy-secrets の子は名前も userData も替えない（旧い鍵のまま復号する）', noop({ argv: ['Pleiad', FLAG] }) === null && app.state.names.length === 0 && fs.existsSync(path.join(appData, OLD_NAME)));
+      app = fakeApp([path.join(appData, OLD_NAME)]);
       const alive = mig.applyMacIdentity({ ...base, app, appData: () => appData, fs: idFs(NEW_ID) });
-      t.ok('旧い版が動いている間は移さず quit（旧い版に second-instance が届く）', alive.quit === true && alive.action === 'old-alive' && fs.existsSync(path.join(appData, 'agent-host', 'Local State')));
+      t.ok('旧い版が動いている間は移さず quit（旧い版に second-instance が届く）', alive.quit === true && alive.action === 'old-alive' && fs.existsSync(path.join(appData, OLD_NAME, 'Local State')));
     }
 
     // ---- 片付け（§1.5）----

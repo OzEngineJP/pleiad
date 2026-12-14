@@ -1,32 +1,24 @@
-// 置き場の決め方の唯一の口（#134 S1 PR-1）。
-// データ置き場（既定 ~/.agent-host）・実行場所（%LOCALAPPDATA%\agent-host-runtime）・開発版のデータ置き場の名前は、ここだけが知る。
-// 置き場の名前を変える版（N+1）は、この 1 つのファイルだけを直す。ほかのファイルは、既定の場所を自分で組み立てない
-// （tests/lint-data-paths.mjs が、`.agent-host` の直書きをこのファイルの外で見つけたら落とす）。
-//
-// 環境変数: 旧名 AGENT_HOST_DATA・AGENT_HOST_RUNTIME_DIR を先に読み、無ければ新名 PLEIAD_DATA・PLEIAD_RUNTIME_DIR を読む。
-// 旧名を先にするのは、継承された実物の PLEIAD_DATA が、試験が渡した一時の AGENT_HOST_DATA を上書きしないため。
-// main は決めた場所を、子へ両方の名前で渡す（desktop/dev-identity.cjs・desktop/main.cjs）。
-// 空文字は未設定として扱う（以前は ?? と || が混ざっていた。空文字を意図して渡す呼び出しは無い）。
-//
-// 組み込みだけを使う（desktop/runtime.cjs の「Node の組み込みだけ」の約束を守る）。ESM からも CJS からも読める。
+// データ置き場と実行場所の新旧の名前はここだけが持つ。利用者が何版飛ばして更新しても移せるようにする。
+// 名前の解決は読み取りだけ。移動は desktop と直接起動のサーバーの入口に限る。
+const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-/** 既定のデータ置き場の、ホーム直下の名前 */
-const DATA_DIR_NAME = '.agent-host';
-/** 開発版（パッケージ版でない起動）の既定のデータ置き場の、ホーム直下の名前 */
-const DEV_DATA_DIR_NAME = '.agent-host-dev';
-/** 実行場所の、%LOCALAPPDATA% 直下の名前 */
-const RUNTIME_DIR_NAME = 'agent-host-runtime';
-/** $INSTDIR と前方一致してしまうときに実行場所を移す先（%LOCALAPPDATA% の下。userData と同じ appId の名前） */
-const RUNTIME_FALLBACK_DIR = path.join('jp.ply.desktop', 'runtime');
+const DATA_DIR_NAME = '.pleiad';
+const DEV_DATA_DIR_NAME = '.pleiad-dev';
+const RUNTIME_DIR_NAME = 'pleiad-runtime';
+const RUNTIME_FALLBACK_DIR = path.join('Pleiad', 'runtime');
+const OLD_DATA_DIR_NAME = '.agent-host'; // legacy-name-ok
+const OLD_RUNTIME_DIR_NAME = 'agent-host-runtime'; // legacy-name-ok
+const OLD_RUNTIME_FALLBACK_DIR = path.join('jp.ply.desktop', 'runtime'); // legacy-name-ok
+const OLD_USER_DATA_NAME = 'agent-host'; // legacy-name-ok
 
 /** データ置き場の中の、手元（PC）のページの添付ファイルの置き場の名前（中身は SHA-256 の名前のファイル。ページとの対応は pleiad.db の行） */
 const WORKSPACE_ATTACHMENTS_DIR_NAME = 'workspace-attachments';
 
-/** 環境変数の名前。旧名が先 */
-const DATA_ENV_NAMES = Object.freeze(['AGENT_HOST_DATA', 'PLEIAD_DATA']);
-const RUNTIME_ENV_NAMES = Object.freeze(['AGENT_HOST_RUNTIME_DIR', 'PLEIAD_RUNTIME_DIR']);
+/** 環境変数の名前。新名が先。空文字は未設定 */
+const DATA_ENV_NAMES = Object.freeze(['PLEIAD_DATA', 'AGENT_HOST_DATA']);
+const RUNTIME_ENV_NAMES = Object.freeze(['PLEIAD_RUNTIME_DIR', 'AGENT_HOST_RUNTIME_DIR']);
 
 const firstSet = (env, names) => {
   for (const name of names) if (env?.[name]) return env[name];
@@ -38,19 +30,110 @@ function dataDirFromEnv(env = process.env) {
   return firstSet(env, DATA_ENV_NAMES);
 }
 
-/**
- * データ置き場。環境変数があればそれ、無ければ <home>/.agent-host。
- * absolute: true なら path.resolve した絶対パスにする（既定は値そのまま。サーバー本体の store は値そのままを使ってきた）
- */
-function dataDir({ env = process.env, home = os.homedir(), absolute = false } = {}) {
-  const fromEnv = dataDirFromEnv(env);
-  if (fromEnv) return absolute ? path.resolve(fromEnv) : fromEnv;
-  return absolute ? path.resolve(home, DATA_DIR_NAME) : path.join(home, DATA_DIR_NAME);
+function locations(home, dev, paths = path) {
+  return {
+    current: paths.join(home, dev ? DEV_DATA_DIR_NAME : DATA_DIR_NAME),
+    old: paths.join(home, OLD_DATA_DIR_NAME + (dev ? '-dev' : '')),
+  };
 }
 
-/** 開発版の既定のデータ置き場（<home>/.agent-host-dev） */
+// 同じ家の新旧・開発版をすべて守る（更新や旧版への戻しで両方ある場合を含む）。
+function defaultDataDirs(home = os.homedir()) {
+  return [false, true].flatMap(dev => Object.values(locations(home, dev)));
+}
+
+// 完成した新があれば旧は見ない。旧もあるときだけ、空の新を移動先と取り違えないようにする。
+function selected({ current, old }) {
+  return fs.existsSync(path.join(current, 'data-schema.json')) || !fs.existsSync(old) ? current : old;
+}
+
+function dataDir({ env = process.env, home = os.homedir(), absolute = false } = {}) {
+  const dir = dataDirFromEnv(env) ?? selected(locations(home, false));
+  return absolute ? path.resolve(dir) : dir;
+}
+
 function devDataDir({ home = os.homedir() } = {}) {
-  return path.join(home, DEV_DATA_DIR_NAME);
+  return selected(locations(home, true));
+}
+
+function usesOldDataDir(dir, home = os.homedir()) {
+  return [false, true].some(dev => path.relative(locations(home, dev).old, dir) === '');
+}
+
+function pipesBusy(dir, platform) {
+  const { holderPipeName } = require('./holder/protocol.mjs');
+  const { mainLinkPipeName } = require('./main-link.mjs');
+  const pipes = [holderPipeName(dir, { platform }), mainLinkPipeName(dir, { platform })];
+  if (platform === 'win32') {
+    // 名前付きパイプはファイルとして開かない。生きている名前は OS の一覧にだけある。
+    const names = new Set(fs.readdirSync('\\\\.\\pipe\\'));
+    return pipes.some(pipe => names.has(path.win32.basename(pipe)));
+  }
+  // 異常終了後の Unix ソケットは残る。同期起動中なので、存在するときだけ子で接続を確認する。
+  return pipes.some(pipe => fs.existsSync(pipe) && require('node:child_process').spawnSync(process.execPath, [
+    '-e', `require('node:net').connect(process.argv[1]).once('connect', () => process.exit(1))
+      .once('error', e => process.exit(['ENOENT', 'ECONNREFUSED'].includes(e.code) ? 0 : 1))`, pipe,
+  ], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 2000 }).status !== 0);
+}
+
+function moveDataDir(pair, probes) {
+  const { current, old } = pair;
+  try {
+    const stray = fs.existsSync(current);
+    if (probes.some(probe => probe(old) || (stray && probe(current)))) return old;
+    // ほかの起動が先に移していれば、その結果を使う。
+    if (selected(pair) === current) return current;
+    if (stray) fs.renameSync(current, `${current}.stray-${Date.now()}`);
+    fs.renameSync(old, current);
+    return current;
+  } catch {
+    // 使用中・権限不足・調査不能ならコピーせず次回再試行。競合で既に移っていれば新を選ぶ。
+    return selected(pair);
+  }
+}
+
+function settleDataDir({ env = process.env, home = os.homedir(), dev = false, platform = process.platform,
+  probes = [dir => pipesBusy(dir, platform), dir => require('./data-lock.mjs').dataDirBusy(dir)] } = {}) {
+  const explicit = dataDirFromEnv(env);
+  if (explicit) return explicit;
+  const pair = locations(home, dev);
+  const pending = selected(pair) === pair.old;
+  const dir = pending ? moveDataDir(pair, probes) : pair.current;
+  // 開発版からはインストール版に触らない。旧のままなら実行場所も保持役のキーも一緒に残す。
+  if (dev || dir === pair.old) return dir;
+  const development = locations(home, true);
+  const devPending = selected(development) === development.old;
+  if (devPending && moveDataDir(development, probes) === development.old) return dir;
+  if ((pending || devPending) && platform === 'win32' && env.LOCALAPPDATA && !runtimeDirFromEnv(env)) {
+    for (const name of [OLD_RUNTIME_DIR_NAME, OLD_RUNTIME_FALLBACK_DIR]) {
+      const root = path.join(env.LOCALAPPDATA, name);
+      try {
+        if (fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory() && !require('./runtime-use.mjs').isRuntimeInUse({ root })) {
+          fs.rmSync(root, { recursive: true, force: true });
+        }
+      } catch { /* 展開した写しの片付けだけ */ }
+    }
+  }
+  return dir;
+}
+
+// realpath が ENOENT のときだけ呼ぶ。既定の新旧の同じ組の中だけで読み替える。
+function relocatedPath(file, dir, { home = os.homedir(), platform = process.platform } = {}) {
+  if (!dir) return null;
+  const paths = platform === 'win32' ? path.win32 : path.posix;
+  for (const dev of [false, true]) {
+    const { old, current } = locations(home, dev, paths);
+    if (paths.relative(current, dir) !== '') continue;
+    const rel = paths.relative(old, file);
+    if (rel === '..' || rel.startsWith('..' + paths.sep) || paths.isAbsolute(rel)) return null;
+    return paths.join(current, rel);
+  }
+  return null;
+}
+
+const oldReference = new RegExp(String.raw`(?:^|[\\/])([.]${OLD_DATA_DIR_NAME.slice(1)}(?:-dev)?)(?![\w.-])`, 'gi');
+function legacyDataRefs(text) {
+  return Array.from(text.matchAll(oldReference), match => match[1]);
 }
 
 /** 子へ渡す環境にデータ置き場を書く。旧名・新名の両方（旧名だけを読む古い子にも届く） */
@@ -67,7 +150,7 @@ function publishDataDir(dir, env = process.env) {
 
 /** home の既定の置き場と同じ場所か（子へ渡す env に書く必要があるかの判断に使う） */
 function isDefaultDataDir(dir, { home = os.homedir() } = {}) {
-  return path.resolve(dir) === path.resolve(home, DATA_DIR_NAME);
+  return path.relative(dir, selected(locations(home, false))) === '';
 }
 
 /** データ置き場 dir の中の、手元のページの添付ファイルの置き場（core/workspace-data・控えの作成が使う） */
@@ -81,13 +164,17 @@ function runtimeDirFromEnv(env = process.env) {
 }
 
 /** 実行場所の候補（先頭が本命）。上書きがあればそれだけ、無ければ %LOCALAPPDATA% の下の 2 つ、LOCALAPPDATA が無ければ空 */
-function runtimeCandidates({ env = process.env, localAppData = env.LOCALAPPDATA } = {}) {
+function runtimeCandidates({ env = process.env, localAppData = env.LOCALAPPDATA, home = os.homedir() } = {}) {
   const override = runtimeDirFromEnv(env);
   if (override) return [path.resolve(override)];
+  if (localAppData && usesOldDataDir(dataDir({ env, home }), home)) {
+    return [path.join(localAppData, OLD_RUNTIME_DIR_NAME), path.join(localAppData, OLD_RUNTIME_FALLBACK_DIR)];
+  }
   return localAppData ? [path.join(localAppData, RUNTIME_DIR_NAME), path.join(localAppData, RUNTIME_FALLBACK_DIR)] : [];
 }
 
 module.exports = {
+  OLD_DATA_DIR_NAME, OLD_RUNTIME_DIR_NAME, OLD_USER_DATA_NAME, defaultDataDirs, usesOldDataDir, settleDataDir, relocatedPath, legacyDataRefs,
   DATA_DIR_NAME, DEV_DATA_DIR_NAME, RUNTIME_DIR_NAME, RUNTIME_FALLBACK_DIR, WORKSPACE_ATTACHMENTS_DIR_NAME, DATA_ENV_NAMES, RUNTIME_ENV_NAMES,
   dataDirFromEnv, dataDir, devDataDir, withDataDir, publishDataDir, isDefaultDataDir, workspaceAttachmentsDir, runtimeDirFromEnv, runtimeCandidates,
 };

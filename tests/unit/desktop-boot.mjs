@@ -127,7 +127,7 @@ async function start({ env = {}, packaged = false, primaryInstance = true, choic
     './update-signature.cjs': { installUpdateSignatureVerifier: () => false },
     './server-port.cjs': { savedPort: () => 7499, rememberPort: (_file, port) => { calls.remembered = port; } },
     './dev-identity.cjs': devIdentity,
-    '../core/paths.cjs': paths,
+    '../core/paths.cjs': { ...paths, settleDataDir: options => paths.settleDataDir({ ...options, home: path.join(os.tmpdir(), 'desktop-boot-fixture') }) },
     './secret-bridge.cjs': { attachSecretBridge: listens(calls, 'secretBridge'), warmSecretStorage: () => { calls.bootSteps.push('secret-warm'); return true; } },
     './mac-bridge.cjs': { createMacBridge: () => null, appPathOf: () => null, bridgeConfig: () => ({}), isNewIdApp: () => false },
     './mac-migration.cjs': { applyMacIdentity: () => null },
@@ -262,8 +262,8 @@ export default async function (t) {
     t.ok('off: サーバーの出力を userData の logs/server-dev.log へ向ける（開発版。core/server-log.mjs がサーバーの中で書く）', calls.forkOptions?.env?.PLEIAD_SERVER_LOG === path.join('test-user', 'logs', 'server-dev.log'));
     // 開発版はインストール版と別のアプリとして起こす（desktop/dev-identity.cjs。#126）
     t.ok('開発版: アプリの名前を Pleiad Dev にする（キーチェーンの項目と userData をインストール版と分ける）', calls.appName === 'Pleiad Dev', calls.appName);
-    const expectedDev = path.resolve(paths.devDataDir());
-    t.ok('開発版: 既定のデータ置き場は ~/.agent-host-dev（AGENT_HOST_DATA と PLEIAD_DATA の両方をサーバーへ渡す）',
+    const expectedDev = path.resolve(paths.devDataDir({ home: path.join(os.tmpdir(), 'desktop-boot-fixture') }));
+    t.ok('開発版: 既定のデータ置き場は ~/.pleiad-dev（AGENT_HOST_DATA と PLEIAD_DATA の両方をサーバーへ渡す）',
       calls.forkOptions?.env?.AGENT_HOST_DATA === expectedDev && calls.forkOptions?.env?.PLEIAD_DATA === expectedDev,
       JSON.stringify({ old: calls.forkOptions?.env?.AGENT_HOST_DATA, next: calls.forkOptions?.env?.PLEIAD_DATA, expectedDev }));
     // 前の版の内蔵ブラウザーの保存領域の掃除（desktop/browser-partition-cleanup.cjs）は userData と session を渡して、待たずに走らせる
@@ -286,7 +286,7 @@ export default async function (t) {
       JSON.stringify({ old: calls.forkOptions?.env?.AGENT_HOST_DATA, next: calls.forkOptions?.env?.PLEIAD_DATA }));
   }
   {
-    const expectedDefault = paths.dataDir({ env: {}, absolute: true });
+    const expectedDefault = paths.dataDir({ env: {}, home: path.join(os.tmpdir(), 'desktop-boot-fixture'), absolute: true });
     const { calls, utility } = await start({ env: { PLEIAD_HANDOVER: 'off' }, packaged: true });
     t.ok('パッケージ版: アプリの名前は変えず、既定のデータ置き場を AGENT_HOST_DATA・PLEIAD_DATA の両方で渡す',
       calls.appName === undefined && calls.forkOptions?.env?.AGENT_HOST_DATA === expectedDefault && calls.forkOptions?.env?.PLEIAD_DATA === expectedDefault,
