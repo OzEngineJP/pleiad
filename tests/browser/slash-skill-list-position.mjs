@@ -9,8 +9,6 @@ import path from 'node:path';
 import { startRig } from '../lib/child-modal-rig.mjs';
 
 const results = [];
-/** ボード切替で #chFeedPrompt が blur した直後の閉じる遅れ（slash-skills.mjs の 120ms）をやり過ごす */
-const BLUR_SETTLE_MS = 150;
 const rig = await startRig({ tag: 'slash-skill-list-position', viewport: { width: 1280, height: 800 } });
 try {
   for (const [name, desc] of [
@@ -133,7 +131,6 @@ try {
   assert.equal(await page.locator('#chFeed .bd-compose-in').evaluate((n) => getComputedStyle(n).overflowY), 'hidden', 'ボード入力欄は閉じている間 overflow:hidden');
   await page.locator('.bd-host .bd-new').first().click();
   await page.locator('#chFeed .bd-compose.open').waitFor();
-  await page.waitForTimeout(BLUR_SETTLE_MS);
   await verify('チャンネルのボード', { promptId: 'chFeedPrompt', listId: 'chFeedSkillList', cboxId: 'chFeedCbox', clickPick: true });
 
   // 2. スレッド
