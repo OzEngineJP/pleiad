@@ -370,7 +370,7 @@ export default async function (t) {
     t.ok('期日が過ぎた AI の行は、夜の整理の掃除で消える。人が書いた期日つきの行は消さない', fEntry(pastBot.id) === undefined && fEntry(pastHuman.id)?.use === 'dated', JSON.stringify({ runF, past: fEntry(pastHuman.id) }));
     t.ok('drop: true の AI の行は、期日が無くても見直しの中で消す（墓石は残さず、理由は expired）', fEntry(dropBot.id) === undefined && !f.memory.store.isTombstoned(fingerprintOf(dropBot.text))
       && f.memory.store.recordsSince(0).some((r) => r.id === dropBot.id && r.op === 'forget' && r.reason === 'expired'), JSON.stringify(f.memory.store.recordsSince(0).filter((r) => r.id === dropBot.id)));
-    t.ok('drop: true の人の行は消さず、今日の日付（UTC）の expires を持つ dated にする', fEntry(dropHuman.id)?.use === 'dated' && fEntry(dropHuman.id)?.expires === '2026-12-10' && fEntry(dropHuman.id)?.by.kind === 'human', JSON.stringify(fEntry(dropHuman.id)));
+    t.ok('drop: true の人の行は消さず、今日の日付（ホストの時刻帯）の expires を持つ dated にする', fEntry(dropHuman.id)?.use === 'dated' && fEntry(dropHuman.id)?.expires === '2026-12-10' && fEntry(dropHuman.id)?.by.kind === 'human', JSON.stringify(fEntry(dropHuman.id)));
     at.value = Date.parse('2026-12-11T12:00:00Z');
     const forgettable = await f.memory.forgettable({ layers: ['b_owl12345'] });
     t.ok('drop: true の人の行は、期日を過ぎても自動では消さず kept に数える', !forgettable.forget.some((x) => x.id === dropHuman.id) && forgettable.kept >= 2, JSON.stringify(forgettable));
