@@ -94,7 +94,7 @@ export function CallLine({ line }: { line: HistoryLine }) {
         {live && run && <Button className="btn btn-primary" onClick={run}><Icon name="phone" />
           {live.joined ? label(live) : t('channels:call.history.join')}</Button>}
       </div>
-      {reply && <ThreadFoot count={replies ?? 0} unread={null} chip={null} onOpen={reply} onChip={() => {}}
+      {reply && <ThreadFoot count={replies ?? 0} unread={null} chip={null} onOpen={reply} onChip={() => {}} showEmpty={Boolean(live) && !end}
         status={line.lastAt ? { kind: 'last', when: clock(line.lastAt), marks: [] } : null} />}
     </div>
   </div>;

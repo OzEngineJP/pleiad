@@ -719,9 +719,11 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
           if (root.threadId !== null || root.deletedAt || root.withdrawnAt) continue;
           const th = byKey.get(`${channel.id}\n${root.id}`) ?? null;
           const r = replies.get(root.id);
-          if (!r && !th && !(everyRoot && channelId)) continue;
+          // 進行中のチャンネルの通話の開始の投稿（終了の知らせが付くまで）は、返信が無くても通話のスレッドとして出す
+          const liveCall = root.author?.kind === 'system' && root.notice?.kind === 'callStarted' && root.notice.room?.kind === 'channel' && !root.callEnd;
+          if (!r && !th && !liveCall && !(everyRoot && channelId)) continue;
           // システムの知らせ（Pleiad の投稿）はスレッドにしない
-          if (!r && !th && root.author?.kind === 'system') continue;
+          if (!r && !th && !liveCall && root.author?.kind === 'system') continue;
           const lastAt = Math.max(root.at, r?.lastAt ?? 0);
           const readAt = Math.max(channelRead, threadReadOf(th, root.id));
           // autoTitle: 根の投稿の 1 行目から作る題。流れの投稿の下は、題がこれと違うときだけ題を出す（web/channels/foot-title.mjs）

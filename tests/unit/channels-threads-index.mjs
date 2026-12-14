@@ -73,6 +73,21 @@ export default async function (t) {
     t.ok('channelId でそのチャンネルだけ', (await service.threadIndex({ channelId: b })).threads.map((x) => x.threadId).join() === bRoot);
     t.ok('知らないチャンネルは断る', await codeOf(() => service.threadIndex({ channelId: 'c_nope' })) === 'CHANNEL_NOT_FOUND');
 
+    // ---- 進行中の通話の開始の投稿は、返信が無くてもスレッドとして出る（終わったら外れる。ほかの system の投稿は今までどおり出ない）
+    const g = (await service.create({ name: 'gamma' }, HUMAN)).id ?? (await service.list()).find((c) => c.name === 'gamma').id;
+    const room = { kind: 'channel', channelId: g };
+    const startedAt = 1_000;
+    const callStart = (call) => ({ kind: 'callStarted', call, room, startedAt });
+    const live = await service.writeCallNotice({ channelId: g, threadId: null, text: '通話が始まりました', notice: callStart('call-live') });
+    const done = await service.writeCallNotice({ channelId: g, threadId: null, text: '通話が始まりました', notice: callStart('call-done') });
+    await service.writeCallNotice({ channelId: g, threadId: done.id, text: '通話が終わりました',
+      notice: { kind: 'callEnded', call: 'call-done', startId: done.id, startedAt, endedAt: 2_000, keep: false, count: 1 } });
+    const plain = await service.post({ channelId: g, text: '知らせ' }, { kind: 'system' });
+    const gammaRows = (await service.threadIndex({ channelId: g, all: true })).threads;
+    t.ok('進行中の通話の開始の投稿は返信 0 件でもスレッドの一覧に出る', gammaRows.some((x) => x.threadId === live.id && x.count === 0));
+    t.ok('終わった通話は一覧に出る（リカップが返信）が、ほかの system の投稿は出ない', gammaRows.some((x) => x.threadId === done.id && x.count === 1) && !gammaRows.some((x) => x.threadId === plain.id));
+    t.ok('進行中の通話の投稿は全チャンネルの一覧にも出る', (await service.threadIndex({ all: true })).threads.some((x) => x.channelId === g && x.threadId === live.id));
+
     // ---- 状態（チャンネルのスレッドはチャンネルの状態の組。会話の状態とは別）
     const st = await service.setThreadStatus({ channelId: a, threadId: roots[2], status: 'レビュー' }, HUMAN);
     const statusIdOfRow = async (threadId, channelId = a) => (await service.threadIndex({ channelId, all: true })).threads.find((x) => x.threadId === threadId)?.statusId;
