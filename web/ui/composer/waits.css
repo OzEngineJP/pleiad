@@ -37,8 +37,14 @@
 .waits-list .nt{font-size:var(--fs-body);font-weight:500;line-height:1.45;color:var(--ink-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .waits-list .nm{font-size:var(--fs-meta);color:var(--ink-weak);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* 行の右の「詳細を見る」「回答する ↗」: 面の無い字のボタン */
-.waits-list .wact{flex:none;display:inline-flex;align-items:center;gap:4px;height:28px;margin-right:4px;padding:0 10px;border-radius:var(--r-pill);background:none;color:var(--ink-weak);font-size:var(--fs-ui);white-space:nowrap}
+.waits-list .wact{flex:none;display:inline-flex;align-items:center;gap:4px;height:28px;margin-right:0;padding:0 10px;border-radius:var(--r-pill);background:none;color:var(--ink-weak);font-size:var(--fs-ui);white-space:nowrap}
 .waits-list .wact:hover{background:var(--surface-2);color:var(--ink)}
+.waits-list .wdel,.waits-list .wsp{flex:none;width:28px;height:28px;margin-right:4px}
+.waits-list .wdel{color:var(--ink-weak)}
+.waits-list .wdel:hover{background:var(--surface-2);color:var(--ink)}
+@media (max-width:480px),(hover:none){
+  .waits-list .wdel,.waits-list .wsp{width:var(--hit);height:var(--hit)}
+}
 .waits-list .wact svg{width:12px;height:12px}
 .waits-list .ns,.wd .ns{flex:none;margin-right:12px;font-size:var(--fs-meta);color:var(--ink-weak);animation:wait-fade-in var(--dur) var(--ease-out)}
 .wrow.leaving .nk{color:var(--ink-weak)}
@@ -62,7 +68,7 @@
 .wd-t .mk{flex:none;color:var(--ink-mark);font-size:.6em;transform:translateY(-.15em)}
 .wd.done .wd-t .mk{color:var(--ink-weak)}
 .wd-b{flex:1 1 auto;min-height:0;overflow:auto;padding:6px 16px 12px;font-size:var(--fs-body);line-height:1.75;scrollbar-width:thin;overscroll-behavior:contain}
-.wd-f{flex:none;display:flex;align-items:center;gap:6px;padding:2px 10px 10px}
+.wd-f{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:2px 10px 10px}
 .wd-f .grow{flex:1}
 .wd-f .ns{margin:0 6px}
 .wd-f .wd-dismiss{background:none;color:var(--ink-weak)}
