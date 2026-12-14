@@ -586,7 +586,7 @@ export default async function (t) {
         && judge.steps.indexOf(download) < judge.steps.indexOf(judgeRun), JSON.stringify([judge?.needs, judgeRun, download]));
       // 長い返事の重さ（perf:stream-reply）は分ける前と同じく ui-perf の中で、判定が落ちても走る。ui-perf の成功は両方が通ったこと
       const stream = judge?.steps?.find(s => s.run === 'npm run perf:stream-reply');
-      const setup = judge?.steps?.filter(s => s.run === 'npm ci' || /playwright-core\/cli\.js install/.test(s.run ?? '')) ?? [];
+      const setup = judge?.steps?.filter(s => s.run === 'npm ci' || /playwright-core\/cli\.js install|scripts\/ci-install-chromium\.mjs/.test(s.run ?? '')) ?? [];
       t.ok('長い返事の重さの検査は判定のジョブの中で、判定の後に always() で走る（画面を組むので npm ci と Chromium を入れる）',
         stream?.if === 'always()' && judge.steps.indexOf(judgeRun) < judge.steps.indexOf(stream) && setup.length === 2
         && setup.every(s => judge.steps.indexOf(s) < judge.steps.indexOf(stream)), JSON.stringify([stream, setup]));

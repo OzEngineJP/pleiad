@@ -209,7 +209,7 @@ jobs:
       - run: npm ci
       - run: npm install --global agent-browser@0.39.1
       - uses: ./.github/actions/drop-microsoft-apt
-      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - run: node scripts/ci-install-chromium.mjs
       - run: npm run build:web
       - run: |
           export PW_CHROMIUM="$(find "$HOME/.cache/ms-playwright" -type f -name chrome-headless-shell -print -quit)"
@@ -233,7 +233,7 @@ jobs:
           cache: npm
       - run: npm ci
       - uses: ./.github/actions/drop-microsoft-apt
-      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - run: node scripts/ci-install-chromium.mjs
       - run: npm run test:web
         env:
           PLEIAD_TEST_UI_LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -256,7 +256,7 @@ jobs:
           cache: npm
       - run: npm ci
       - uses: ./.github/actions/drop-microsoft-apt
-      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - run: node scripts/ci-install-chromium.mjs
       - run: npm run build:web
       - run: node tests/run-browser.mjs --list pr --retry-failed 1 ${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Open a conversation
@@ -345,7 +345,7 @@ jobs:
           cache: npm
       - run: npm ci
       - uses: ./.github/actions/drop-microsoft-apt
-      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - run: node scripts/ci-install-chromium.mjs
       - name: Measure UI performance (shard)
         env:
           PERF_REFERENCE: ${{ needs.ui-perf-reference.outputs.sha }}
@@ -390,7 +390,7 @@ jobs:
       - uses: ./.github/actions/drop-microsoft-apt
         if: always()
       - if: always()
-        run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+        run: node scripts/ci-install-chromium.mjs
       # 長い返事が流れている間のスマホ幅の重さ。基準の版との比べではなく、直した後の実測から決めた上限（tests/perf/stream-long-reply.mjs の LIMITS）で見る
       - name: Check long reply streaming on a phone
         if: always()
@@ -422,7 +422,7 @@ jobs:
           cache: npm
       - run: npm ci
       - uses: ./.github/actions/drop-microsoft-apt
-      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - run: node scripts/ci-install-chromium.mjs
       - run: npm run build:web
       - run: node tests/browser/thread-deck.mjs
 

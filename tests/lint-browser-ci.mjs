@@ -15,9 +15,10 @@ const testYmlFiles = new Set();
 const runs = [];
 const errors = [];
 // GitHub の Linux ランナーに最初からある packages.microsoft.com の apt 配布元が 403 を返すと、apt-get update が落ちる（Playwright の --with-deps も同じ）。
+// scripts/ci-install-chromium.mjs は、runner に足りない lib があるときだけ apt（install-deps）を使うので、apt を使う step と同じに数える。
 // apt を使う step は、同じジョブのそれより前の step で drop-microsoft-apt を使って、その配布元を外してからにする。
 const DROP_APT = './.github/actions/drop-microsoft-apt';
-const usesApt = run => /(^|[\s;&|(])(sudo\s+)?apt(-get)?\s|install-deps\b|--with-deps\b/.test(run);
+const usesApt = run => /(^|[\s;&|(])(sudo\s+)?apt(-get)?\s|install-deps\b|--with-deps\b|ci-install-chromium\b/.test(run);
 for (const workflow of files('.github/workflows').filter(f => /\.ya?ml$/.test(f))) {
   for (const [jobId, job] of Object.entries(parse(read('.github/workflows/' + workflow)).jobs)) {
     const steps = job.steps ?? [];
