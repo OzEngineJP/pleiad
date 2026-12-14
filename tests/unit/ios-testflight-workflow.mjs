@@ -106,7 +106,7 @@ function fakeAscProvision({ publicKey, keyId, issuerId }) {
     bundleIds: [],            // {id, identifier, name}
     caps: {},                 // bundleId -> [capabilityType]
     profiles: [],             // {id, name, bundleId, profileState, profileContent, expirationDate}
-    certs: [{ id: 'cert-1', certificateType: 'DISTRIBUTION' }, { id: 'cert-2', certificateType: 'APPLE_DISTRIBUTION' }],
+    certs: [{ id: 'cert-1', certificateType: 'DISTRIBUTION' }, { id: 'cert-2', certificateType: 'IOS_DISTRIBUTION' }],
     forbidden: false,
   };
   const created = { bundleIds: [], capabilities: [], profiles: [] };
