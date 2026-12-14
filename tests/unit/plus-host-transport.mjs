@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { createClientTransport, createTransport } from '../../web/transport.mjs';
 import { createPlusHostTransport } from '../../web/plus-host-transport.mjs';
 import { createHostMemory } from '../../web/plus-host-memory.mjs';
+import { workspaceHostsFromPlus, pickerHosts, defaultMainHost } from '../../web/workspace-hosts.mjs';
 
 export const name = 'plus-host-transport';
 export const title = 'Plus 固定版とホストの通信契約（土台はクラウドのホスト・PC は窓の接続）';
@@ -773,12 +774,24 @@ scenario('a never-started cloud is offered as stopped, without asking Plus for i
   await transport.connect();
   assert.equal(transport.status.state, 'cloud-stopped');
   assert.equal(transport.status.host.id, freshCloud);
+  assert.deepEqual(transport.status.host.workspaces, [{ tenantId: 'team', shared: false }]);
   assert.deepEqual(transport.status.hosts.map(host => [host.id, host.kind]), [[freshCloud, 'cloud']]);
+  assert.deepEqual(transport.status.hosts[0].workspaces, [{ tenantId: 'team', shared: false }]);
   assert.equal(requests.some(request => request.path === '/session/cloud-host/team'), false);
+  const ws = workspaceHostsFromPlus({ workspaceId: 'team', name: 'Team', hosts: transport.hosts, localId: transport.status.host.id });
+  assert.equal(ws.localShared, true);
+  assert.deepEqual(ws.hosts.map(host => host.id), [freshCloud]);
+  const local = { id: transport.status.host.id, cloud: true, name: 'クラウド' };
+  const list = pickerHosts({ local, workspace: ws, stateOf: () => 'cloud-stopped' });
+  assert.equal(defaultMainHost(list, { localId: local.id, workspace: ws }), freshCloud);
+  await transport.refreshHosts();
+  assert.deepEqual(transport.hosts.map(host => host.id), [freshCloud], 'refreshHosts keeps the never-started cloud in the workspace list');
+  assert.deepEqual(transport.hosts[0].workspaces, [{ tenantId: 'team', shared: false }]);
   const waking = transport.wakeCloud();
   assert.equal(transport.status.host.id, freshCloud);
   await waking;
   assert.equal(transport.status.host.id, cloud.id, 'waking creates the cloud and connects to the real host');
+  assert.deepEqual(transport.hosts.map(host => host.id), [cloud.id], 'real cloud replaces cloud:new without duplicating');
 });
 
 scenario('wakeCloud reports false when the cloud is still stopped afterwards, so callers do not wait for ready', async t => {

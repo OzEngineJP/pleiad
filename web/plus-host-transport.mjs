@@ -304,6 +304,10 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     }
   }
 
+  function freshCloudHost(tenant) {
+    return { ...NEW_CLOUD, ...(tenant?.id && { workspaces: [{ tenantId: tenant.id, shared: false }] }) };
+  }
+
   /**
    * ホストの一覧を読み、持つ側（土台の接続）の hosts・updatesRequired に写す。PC には、このブラウザーを許可済みかの印を付ける。
    * 窓の接続が呼んだときは、窓が見ている PC のものだけでなく、一覧全体を更新する（脇の PC の一覧が、同じ一覧を見る）
@@ -313,8 +317,12 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     const approved = new Set(hostMemory.read(...remembered(connection)).approved);
     const target = sharedOf(connection);
     if (target) {
-      target.hosts = listed.hosts.map(host => ({ ...hostSummary(host),
+      const hosts = listed.hosts.map(host => ({ ...hostSummary(host),
         ...(host.kind === 'pc' && approved.has(host.id) && { approved: true }) }));
+      if (target.cloudEnabled && !listed.hosts.some(host => host.kind === 'cloud' && host.mine !== false)) {
+        hosts.push(hostSummary(freshCloudHost(target.tenant)));
+      }
+      target.hosts = hosts;
       target.updatesRequired = listed.updatesRequired ?? [];
       notifyHosts(target);
     }
@@ -332,9 +340,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     const cloud = listed.hosts.filter(host => host.mine !== false).find(host => host.kind === 'cloud');
     if (cloud) return cloud;
     if (!connection.cloudEnabled) return undefined;
-    const fresh = { ...NEW_CLOUD };
-    connection.hosts = [...(connection.hosts ?? []), hostSummary(fresh)];
-    return fresh;
+    return freshCloudHost(connection.tenant);
   }
 
   // ほかの人のクラウド（窓の接続が開く共有の行）は、そのホストの relay id を付けた共有の道を通る
