@@ -116,10 +116,13 @@ export function workspaceHosts(options, purpose = 'place') {
   });
 }
 
+/** クラウドの口がまだ ready でなく、作成の確定時に起こして待つ状態。 */
+export const CLOUD_SETTLING_STATES = ['cloud-stopped', 'cloud-starting', 'cloud-unavailable', 'connecting'];
+
 /** ブラウザーの土台が停止・起動中の既存クラウドなら、作成時に起動を待てるかを返す。 */
 export function creationWait(status, at) {
   if (at !== 'local' || status?.host?.kind !== 'cloud' || status.freshCloud ||
-      !['cloud-stopped', 'cloud-starting', 'cloud-unavailable', 'connecting'].includes(status.state)) return null;
+      !CLOUD_SETTLING_STATES.includes(status.state)) return null;
   return status.readOnly || noticeOf(status) ? 'blocked' : 'wait';
 }
 
