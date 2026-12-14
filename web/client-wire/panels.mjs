@@ -160,6 +160,9 @@ export function wirePanels() {
     defaultHost: () => (app.defaultHost ? app.defaultHost() : 'local'),
     blockedHost: (hostId) => Boolean(app.blockedHost?.(hostId)),
     defaultBackend: () => app.state.backendId ?? null,
+    // 右の欄（browserUnify）を返すホストか。会話の側の getCapabilities（web/ui/side-tools/conversation-panels.mjs）と同じ読み方
+    browserAvailable: (hostId) => Boolean((app.hostStartup?.capabilitiesFor?.(hostId ?? 'local')
+      ?? (!hostId || hostId === 'local' ? app.runtime.hostCaps : null))?.browserUnify),
     get lastChannelAddress() { return app.lastChannelAddress; }, get listLoaded() { return app.listLoaded; }, get openLightbox() { return app.openLightbox; },
     get channelPresence() { return app.channelPresence; }, get setupComposerUsage() { return app.setupComposerUsage; },
     // 開いて最新が見えるまでの印（web/history-open.mjs）。会話だけの窓は、ほかの印（recordWaiting）と同じく出さない
