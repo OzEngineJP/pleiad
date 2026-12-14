@@ -17,6 +17,8 @@
 // ホストの状態（HOST_STATES）: 接続中・オフライン・クラウド停止中・承認待ち・サインインが必要・権限なし・更新が必要・エラー。
 // 画面が決める。この関数は届かなかった理由を並べるだけ（state が一覧に無ければ error にする）
 
+import { placeKey } from './host-ref.mjs';
+
 export const HOST_STATES = Object.freeze([
   'connecting', 'offline', 'cloud-stopped', 'approval-required', 'sign-in-required', 'no-access', 'update-required', 'error',
 ]);
@@ -59,13 +61,13 @@ export function mergeHostScoped(hosts, { locale } = {}) {
       if (!host.partial) continue;
     }
     for (const channel of host.channels ?? []) {
-      const key = `${hostId}\0${channel?.id}`;
+      const key = placeKey(hostId, channel?.id);
       if (!channel?.id || seenChannels.has(key)) continue;
       seenChannels.add(key);
       channels.push({ ...channel, hostId });
     }
     for (const bot of host.bots ?? []) {
-      const key = `${hostId}\0${bot?.id}`;
+      const key = placeKey(hostId, bot?.id);
       if (!bot?.id || seenBots.has(key)) continue;
       seenBots.add(key);
       bots.push({ ...bot, hostId });
@@ -92,8 +94,8 @@ export function mergeHostScoped(hosts, { locale } = {}) {
 
   // 色: (hostId, botId) の順に 1〜8 を順に割り当てる。並びの順（作った順）とは独立（並びが変わっても色は変わらない）
   const colored = bots.filter((b) => !b.plain).sort((a, b) => byText(a.hostId, b.hostId) || byText(a.id, b.id));
-  const colorOf = new Map(colored.map((b, i) => [`${b.hostId}\0${b.id}`, (i % COLOR_COUNT) + 1]));
-  const botRows = bots.map((b) => (b.plain ? b : { ...b, hostColor: b.color ?? null, color: colorOf.get(`${b.hostId}\0${b.id}`) }));
+  const colorOf = new Map(colored.map((b, i) => [placeKey(b.hostId, b.id), (i % COLOR_COUNT) + 1]));
+  const botRows = bots.map((b) => (b.plain ? b : { ...b, hostColor: b.color ?? null, color: colorOf.get(placeKey(b.hostId, b.id)) }));
   botRows.sort((a, b) => timeOf(a.createdAt) - timeOf(b.createdAt) || byText(a.hostId, b.hostId) || byText(a.id, b.id));
 
   // 見出しは既出順（いちばん早い firstUsedAt）。時刻が無いものは後ろ・同じなら名前

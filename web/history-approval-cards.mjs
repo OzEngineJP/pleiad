@@ -1,3 +1,4 @@
+import { isOwnHost } from './host-ref.mjs';
 import { t } from './i18n.mjs';
 import { el } from './dom.mjs';
 import { show } from './motion.mjs';
@@ -456,7 +457,7 @@ export function createHistoryApprovalCards({
       return host;
     };
     const paint = () => project({ handoff, settled, busy, copied, status, remote: Boolean(window.plyRemote),
-      canOpenScreen: true, onHostScreen: cardHost() === 'local', agent: handoff.agent || chromeAgentName(target()), choose, copy });
+      canOpenScreen: true, onHostScreen: isOwnHost(cardHost()), agent: handoff.agent || chromeAgentName(target()), choose, copy });
     async function choose(action) {
       if (busy || settled) return;
       const id = target();

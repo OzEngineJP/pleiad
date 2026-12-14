@@ -2,6 +2,7 @@
 import { createRequire } from 'node:module';
 import { createPlusBrowserTransport, PLUS_WORKSPACE_KEY } from '../../web/transport.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 import { createClientNativeRoutes, readAddress, writeAddress, VIEW_KEY } from '../../web/view-address.mjs';
 import { currentFrameRoute, nativeViewForRoute, readFrameRoute } from '../../web/frame-routes.mjs';
 import { setupMobileNotify } from '../../web/mobile-notify.mjs';
@@ -259,6 +260,8 @@ export default async function (t) {
     const { createMainControls } = await import('../../web/composer/main-controls.mjs');
     const { watchCurrentWorkspace } = await import('../../web/current-workspace.mjs');
     const stop = watchCurrentWorkspace({ getState: () => ({ status: 'ready', current: null }) });
+    // 自分のクラウドの ID（hello で分かったもの）。分からないうちは、どのホストが冷えたクラウドかも決められない
+    setOwnHostSource(() => 'ownhostownhostownhostownh');
     try {
       const conn = { cloud: true };
       const controls = createMainControls({ runtime: { conversationOnly: true },
@@ -269,7 +272,7 @@ export default async function (t) {
         t.ok(state + ' の下書き保留を復元の前後で揃える',
           controls.deferDraft() === expected && await controls.deferDraftSettled() === expected);
       }
-    } finally { stop(); }
+    } finally { stop(); setOwnHostSource(null); }
   }
   {
     const linkHost = {

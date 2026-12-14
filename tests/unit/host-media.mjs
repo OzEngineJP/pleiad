@@ -7,9 +7,14 @@ import { withReactHistory, historyBodies } from '../lib/history-react.mjs';
 import { paintUserBody } from '../../web/user-message.mjs';
 import { fetchPresentBody } from '../../web/present-lazy.mjs';
 import { openAttachmentList } from '../../web/attachment-list.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'host-media';
 export const title = 'ほかのホストの会話の画像・本文を、その会話のホストの口から読む（手元は変えない）';
+
+// 自分のホストの実 ID（手元を表す別名は持たない）
+const OWN = 'ownhostownhostownhostownh';
+setOwnHostSource(() => OWN);
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
 // 直す前のコードには web/host-media.mjs が無い。そのときも振る舞いの確かめは流し、どこが手元へ読みに行くかを出す
@@ -20,10 +25,9 @@ function fakeRouter() {
   const calls = [];
   const router = {
     calls,
-    currentHostId: 'local',
+    currentHostId: OWN,
     currentSessionId: null,
-    normalizeHost: id => id || 'local',
-    knownHostOfSession: id => ({ 's-remote': 'host-b', 's-local': 'local' })[id] ?? null,
+    knownHostOfSession: id => ({ 's-remote': 'host-b', 's-local': OWN })[id] ?? null,
     async fetchForHost(hostId, path) {
       calls.push({ hostId, path });
       return { ok: true, status: 200, blob: async () => new Blob(['png']), text: async () => `body from ${hostId}` };
@@ -56,7 +60,7 @@ export default withReactHistory(async function (t) {
       target(img('D:/up/a.png')) === null && target(img('D:/up/a.png'), { sessionId: 's-local' }) === null);
     t.ok('/local-file・/present-body でない URL は、ほかのホストの会話でも手元のまま',
       target('data:image/png;base64,AAAA', { hostId: 'host-b' }) === null && target('https://example.com/a.png', { hostId: 'host-b' }) === null);
-    t.ok('手元を明示したら手元', target(img('D:/up/a.png'), { hostId: 'local' }) === null);
+    t.ok('手元を明示したら手元', target(img('D:/up/a.png'), { hostId: OWN }) === null);
 
     // ---- 描く前の HTML（添付の仮の枠は、会話の sessionId を付けてそのホストを書く。手元の HTML は 1 字も変えない）
     const shape = media.hostMediaHtml ?? ((html) => html);

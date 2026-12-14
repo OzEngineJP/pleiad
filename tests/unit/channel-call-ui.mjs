@@ -3,6 +3,7 @@ import * as contract from '../../core/call/contract.mjs';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
 import { callMinutes, conversationRoom, createConversationCalls } from '../../web/call/conversations.mjs';
 import { createCallPagesSync } from '../../web/call/pages.mjs';
+import { placeKey, setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'channel-call-ui';
 export const title = 'チャンネルの通話の組み立て: オーロラは 1 つの面に 1 つだけ足し、dispose で外す・チャットの通話を始めたらチャンネルの通話を出る・古いスマホのアプリはカメラの代わりに更新を案内する';
@@ -11,6 +12,7 @@ export default async function (t) {
 }
 
 async function conversationTests(t) {
+  setOwnHostSource(() => 'host-own');
   const { responses, notices } = fixtures;
   const live = { ...responses['call.rooms'].rooms[0], joined: false };
   const { channelId } = live.room;
@@ -38,9 +40,9 @@ async function conversationTests(t) {
     },
   }, { contract, requestId: () => 'request', card: () => v => { card = v; } });
   await Promise.resolve();
-  hooks.onRooms('local', { available: true, rooms: [live, { ...live, room: thread, callId: 'thread-call' }] });
+  hooks.onRooms('host-own', { available: true, rooms: [live, { ...live, room: thread, callId: 'thread-call' }] });
   hooks.onRooms('remote', { available: true, rooms: [live] });
-  t.ok('脇の同じチャンネルの二部屋と別ホストの一部屋を区別', marks.size === 2 && marks.get(channelId).calls.length === 2);
+  t.ok('脇の同じチャンネルの二部屋と別ホストの一部屋を区別', marks.size === 2 && marks.get(placeKey('host-own', channelId)).calls.length === 2);
   const chat = responses['call.join'].chat;
   await hooks.chatSend('remote', chat, 'hello', 'request-1');
   t.ok('通話の手書きの投稿は入室時のホストと開始行へ', sent.at === 'remote' && sent.threadId === chat.threadId && sent.clientId === 'request-1');
@@ -57,20 +59,20 @@ async function conversationTests(t) {
     restart.value.room.kind === 'thread' && restart.value.room.threadId === 'parent');
   await calls.threadEntry('remote', channel, 'parent', { notice: notices[0], callEnd: notices[1] }).run();
   t.ok('終了が先に届けば部屋一覧が更新される前でもスレッドで開始', fake.calls.at(-1).args.value.room.kind === 'thread');
-  await calls.entry('local', thread).run();
+  await calls.entry('host-own', thread).run();
   t.ok('既存のスレッドからはその部屋だけに参加', fake.calls.at(-1).args.value.callId === 'thread-call');
-  const personal = calls.personal('local', dm, [{ id: 'parent', at: 1 }]);
+  const personal = calls.personal('host-own', dm, [{ id: 'parent', at: 1 }]);
   t.ok('不在だけを DM 本人の行にする', personal.length === 2);
   const alert = { ...notice, target: { channelId, postId: 'parent' } };
   t.ok('ベルからチャンネルの開始行の返信か DM 本文へ', notificationTarget({ ...alert, room: live.room }).threadId === 'parent'
     && !notificationTarget(alert).threadId);
   const feed = [{ id: 'parent' }];
-  t.ok('チャンネルの不在は開始投稿の返信にだけ出す', calls.personal('local', parent, feed) === feed
-    && calls.personal('local', parent, [], 'parent')[0]?.missed?.id === 'channel-miss');
-  await calls.describe('local', personal[1]).call.run();
-  t.ok('本人の不在を既読にして DM に折り返す', read === 'local' && fake.calls.at(-1).args.action === 'start' && fake.calls.at(-1).args.value.room.kind === 'dm');
-  hooks.onRooms('local', { available: false, rooms: [] });
-  t.ok('旧版は更新案内のみ', calls.entry('local', dm).update && !calls.entry('local', dm).run);
+  t.ok('チャンネルの不在は開始投稿の返信にだけ出す', calls.personal('host-own', parent, feed) === feed
+    && calls.personal('host-own', parent, [], 'parent')[0]?.missed?.id === 'channel-miss');
+  await calls.describe('host-own', personal[1]).call.run();
+  t.ok('本人の不在を既読にして DM に折り返す', read === 'host-own' && fake.calls.at(-1).args.action === 'start' && fake.calls.at(-1).args.value.room.kind === 'dm');
+  hooks.onRooms('host-own', { available: false, rooms: [] });
+  t.ok('旧版は更新案内のみ', calls.entry('host-own', dm).update && !calls.entry('host-own', dm).run);
   hooks.onClose();
   t.ok('閉じたら同じ通話のカード', card?.callId === fixtures.view.callId);
   hooks.onMode();
@@ -79,7 +81,7 @@ async function conversationTests(t) {
 
   const record = { ...responses['call.ended'].calls[0], room: dm, threadId: null };
   const page = { ...record, pageId: 'page', hostId: 'remote' };
-  const pages = [{ ...page, pageId: 'other', hostId: 'local', startId: 'different' }];
+  const pages = [{ ...page, pageId: 'other', hostId: 'host-own', startId: 'different' }];
   const offsets = [];
   host.conversationCalls = calls;
   host.openPage = id => { opened = id; };
@@ -87,7 +89,7 @@ async function conversationTests(t) {
     if (op === 'call.ended') return { calls: [record] };
     if (op === 'call.transcript') return { ...responses[op], nextOffset: args.offset ? null : 1 };
     if (op === 'callPages.info') return { pages };
-    if (op === 'callPages.save' && at === 'local') {
+    if (op === 'callPages.save' && at === 'host-own') {
       offsets.push(args.offset);
       if (!args.complete) return { nextOffset: 1 };
       pages.push(page);

@@ -1,10 +1,24 @@
 // 改名の時に届かなかったホストの旧名を、各ホストの改名の記録から後で揃える純粋な関数（web/status-rename-repair.mjs）
 import { planStatusRepair } from '../../web/status-rename-repair.mjs';
+import { ownHostIdOrNull, setOwnHostSource } from '../../web/host-ref.mjs';
+
+// 自分のホストの実 ID（hello で分かる。別名 'local' は無い）
+const OWN = 'ownhostownhostownhostownh';
 
 export const name = 'status-rename-repair';
 export const title = '改名の補正: 旧名が残るホストだけ・新しい記録が勝つ・削除も直す・作り直した名前は直さない・届かないホストは直さない';
 
 export default async function (t) {
+  const previousOwn = ownHostIdOrNull();
+  setOwnHostSource(() => OWN);
+  try {
+    await body(t);
+  } finally {
+    setOwnHostSource(() => previousOwn ?? '');
+  }
+}
+
+async function body(t) {
   const T = (d) => `2026-03-${String(d).padStart(2, '0')}T00:00:00Z`;
   const rec = (from, to, day, by = 'human') => ({ from, to, at: T(day), by });
   const key = (a) => a.map((x) => `${x.hostId}:${x.from}>${x.to}`).join('|');
@@ -59,12 +73,12 @@ export default async function (t) {
     key(historyOnly.actions) === 'C:旧>新|D:旧>新', key(historyOnly.actions));
 
   const skipSelfAndLocal = planStatusRepair([
-    { hostId: 'local', statuses: [{ status: '旧', currentCount: 1, activeAt: T(2) }], renames: [] },
+    { hostId: OWN, statuses: [{ status: '旧', currentCount: 1, activeAt: T(2) }], renames: [] },
     { hostId: 'A', statuses: [{ status: '旧', currentCount: 1, activeAt: T(2) }], renames: [rec('旧', '新', 5)] },
     { hostId: 'B', statuses: [{ status: '旧', currentCount: 1, activeAt: T(2) }], renames: [{ from: '旧', to: '新', at: '2026-03-05T00:00:05Z', by: 'human' }] },
     { hostId: 'C', statuses: [{ status: '旧', currentCount: 1, activeAt: T(2) }], renames: [] },
   ]);
-  t.ok('手元の PC（local）と、その記録を持つホスト自身（fanout 先を含む）には送らない',
+  t.ok('手元の PC（自分のホスト）と、その記録を持つホスト自身（fanout 先を含む）には送らない',
     key(skipSelfAndLocal.actions) === 'C:旧>新', key(skipSelfAndLocal.actions));
 
   const targeted = planStatusRepair([

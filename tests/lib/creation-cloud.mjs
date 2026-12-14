@@ -2,6 +2,7 @@ import { createHostConnections } from '../../web/host-connection.mjs';
 import { createBotEnablement } from '../../web/bot-enablement.mjs';
 import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
 import { workspaceHostsFromPlus } from '../../web/workspace-hosts.mjs';
+import { ownHostIdOrNull, setOwnHostSource } from '../../web/host-ref.mjs';
 
 // wake が返った後、別の通知で ready になるクラウド。確定前の起動と、ready より早い問い合わせも記録する。
 export function creationCloud(kind) {
@@ -20,6 +21,9 @@ export function creationCloud(kind) {
     plus.status.state = state;
     for (const fn of listeners) fn(plus.status);
   }
+  // 土台のクラウドがこの画面を配ったホスト（手元）。実 ID の行として出る
+  const previousOwn = ownHostIdOrNull();
+  setOwnHostSource(() => row.id);
   const connections = createHostConnections({ localHostId: () => row.id, local: plus, plus });
   async function invoke(op) {
     if (['bots.enabled', 'bots.create', 'channels.create'].includes(op)) events.push(op);
@@ -30,13 +34,13 @@ export function creationCloud(kind) {
   }
   return {
     host: {
-      plusHost: plus, hostConnections: connections, ownHostId: () => row.id, defaultHost: () => 'local',
+      plusHost: plus, hostConnections: connections, ownHostId: () => row.id, defaultHost: () => row.id,
       hostStateOf: id => connections.hostConnection(id).state,
       workspace: () => current && workspaceHostsFromPlus({ workspaceId: current, hosts: plus.hosts, localId: row.id }),
       botEnablement: createBotEnablement(invoke), invoke, invokeOn: (_id, op) => invoke(op),
     },
     events,
     ready() { events.push('ready'); publish('ready'); },
-    dispose() { connections.closeAll(); off(); watchCurrentWorkspace(null)(); },
+    dispose() { setOwnHostSource(() => previousOwn ?? ''); connections.closeAll(); off(); watchCurrentWorkspace(null)(); },
   };
 }

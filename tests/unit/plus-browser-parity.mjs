@@ -5,11 +5,14 @@
 //     リモートと同じ接続（個人のワークスペースなど）は確かめる（tests/unit/plus-browser-access.mjs）
 import { restoreConversationAtStartup } from '../../web/conversation-startup.mjs';
 import { createConversationRepository } from '../../web/repository-status.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'plus-browser-parity';
 export const title = 'Plus のブラウザー版: 起動で新しい会話を作らず最後の会話を開く・確かめられない worktree の警告を出さない';
 
-async function boot({ openNewest, rows, initialAddress = null, current = null, hostId = 'local', listed = false, channels = false, deleted = null, duringWait }) {
+const OWN = 'ownhostownhostownhostownh';
+
+async function boot({ openNewest, rows, initialAddress = null, current = null, hostId = OWN, listed = false, channels = false, deleted = null, duringWait }) {
   const calls = { select: [], startNew: 0 };
   await restoreConversationAtStartup({
     wanted: null, initialRoute: initialAddress ? { area: 'chats' } : null, initialAddress,
@@ -45,6 +48,7 @@ function repository({ plusBrowser }) {
 }
 
 export default async function (t) {
+  setOwnHostSource(() => OWN);
   // ---- 起動で開く会話
   {
     const rows = [{ id: 'recent' }, { id: 'older' }];
@@ -60,7 +64,7 @@ export default async function (t) {
     ]) {
       const result = await boot({ openNewest: true, rows, initialAddress, current: 'reading', listed: true, ...changes });
       t.ok(`${label}でも再接続は今の会話だけを読み直す`,
-        result.select.join() === 'reading' && result.options.reload && result.options.hostId === (changes.hostId ?? 'local') && !result.startNew);
+        result.select.join() === 'reading' && result.options.reload && result.options.hostId === (changes.hostId ?? OWN) && !result.startNew);
     }
     const removed = await boot({ openNewest: true, rows, current: 'older', listed: true, deleted: 'older' });
     t.ok('切断中に今の会話が削除され、履歴が読めず新しい一覧にも無ければ最近の会話を開く',

@@ -18,6 +18,7 @@ import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
 import { workspaceHostsFromPlus } from '../../web/workspace-hosts.mjs';
 import { createHostMemoryPageOperations } from '../../web/ui/data/memory-page-settings.mjs';
 import { createBotEnablement } from '../../web/bot-enablement.mjs';
+import { ownHostIdOrNull, setOwnHostSource } from '../../web/host-ref.mjs';
 
 vi.mock('../../web/plus-host-transport.mjs', () => ({ createPlusHostTransport: () => ({}) }));
 
@@ -39,9 +40,13 @@ const bot = (extra: Loose = {}): Loose => ({
   memory: { autoLearn: false }, published: false, ...extra,
 });
 
+// 自分のホストは実 id で扱う（'local' は id ではない）
+const OWN = 'host-own';
+const previousOwn = ownHostIdOrNull();
 let view: HTMLElement;
 let body: HTMLElement;
 beforeEach(() => {
+  setOwnHostSource(() => OWN);
   view = document.createElement('div');
   view.id = 'channelsView';
   const top = document.createElement('div');
@@ -51,7 +56,7 @@ beforeEach(() => {
   view.append(top, body);
   document.body.append(view);
 });
-afterEach(() => { view.remove(); vi.restoreAllMocks(); });
+afterEach(() => { view.remove(); vi.restoreAllMocks(); setOwnHostSource(() => previousOwn ?? ''); });
 
 function fakeHost(current: Loose) {
   const calls: Array<[string, Loose]> = [];
@@ -430,16 +435,16 @@ test('delete confirmation routes by row hostId even when host.invoke targets ano
     t: (k: string) => k,
     invokeBase,
     invokeOn: (hostId: string | undefined, op: string, args: Loose = {}) => (
-      hostId && hostId !== 'local' ? invokeBase(op, { ...args, hostId }) : invokeBase(op, args)
+      hostId && hostId !== OWN ? invokeBase(op, { ...args, hostId }) : invokeBase(op, args)
     ),
     invoke: (op: string, args: Loose = {}) => (
-      viewHostId && viewHostId !== 'local' ? invokeBase(op, { ...args, hostId: viewHostId }) : invokeBase(op, args)
+      viewHostId && viewHostId !== OWN ? invokeBase(op, { ...args, hostId: viewHostId }) : invokeBase(op, args)
     ),
   };
   const delCtrl = createDeleteConfirmation(createRoot, delHost);
 
   // ほかのホスト（studio）を表示中でも、手元の bot・チャンネル削除は手元（hostId なし）へ送る
-  delHost.deleteBot({ id: 'b_local', name: 'Owl', hostId: 'local' });
+  delHost.deleteBot({ id: 'b_local', name: 'Owl', hostId: OWN });
   await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('.bot-delete-confirm button[type="submit"]')?.disabled).toBe(false));
   document.querySelector<HTMLButtonElement>('.bot-delete-confirm button[type="submit"]')!.click();
   await vi.waitFor(() => expect(document.querySelector('.bot-delete-confirm')).toBeNull());
@@ -449,7 +454,7 @@ test('delete confirmation routes by row hostId even when host.invoke targets ano
   ]);
 
   calls.length = 0;
-  delHost.deleteChannel({ id: 'c_local', name: 'dev', archivedAt: 1, hostId: 'local' });
+  delHost.deleteChannel({ id: 'c_local', name: 'dev', archivedAt: 1, hostId: OWN });
   await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('.bot-delete-confirm button[type="submit"]')).not.toBeNull());
   document.querySelector<HTMLButtonElement>('.bot-delete-confirm button[type="submit"]')!.click();
   await vi.waitFor(() => expect(document.querySelector('.bot-delete-confirm')).toBeNull());
@@ -562,7 +567,7 @@ test('停止中の Channels タブで bot の既存の投稿を起動なしで�
     renderAssistantMarkdown: (text: string) => text, projectTool: { attachmentControl() {} },
     side: { setDirectory() {}, refreshChannelExtras() {} },
     invokeOn: (id: string, op: string, args: Loose) => access.request(id, op, args),
-    invoke: (op: string, args: Loose) => access.request('local', op, args),
+    invoke: (op: string, args: Loose) => access.request(cloud.host.ownHostId(), op, args),
     createThreadComposer: () => stubComposer(),
     createChannelPosts: (el: HTMLElement, fill: any) => createChannelPosts(createRoot, el, fill),
     navigate: vi.fn(), openRoutine: vi.fn(), showChannelMenu: vi.fn(),
@@ -618,7 +623,7 @@ test('remote and local channel feeds both show the routines heading button', asy
   expect(view.querySelector('.top .ch-routines')).not.toBeNull();
 
   viewHostId = null;
-  await feed.show({ kind: 'channel', id: 'c1', hostId: 'local' });
+  await feed.show({ kind: 'channel', id: 'c1', hostId: OWN });
   await vi.waitFor(() => expect(view.querySelector('.top .ch-routines')).not.toBeNull());
 
   feed.hide();
@@ -643,7 +648,7 @@ test('routine sheet operations for a remote routine reach that host', async () =
     if (op === 'routines.delete') return { ok: true };
     return {};
   };
-  const invokeBase = vi.fn(async (op: string, args: Loose = {}) => { calls.push({ at: 'local', op, args }); return answer(op, args); });
+  const invokeBase = vi.fn(async (op: string, args: Loose = {}) => { calls.push({ at: OWN, op, args }); return answer(op, args); });
   const host: Loose = {
     invokeBase,
     invokeOn: vi.fn((at: string, op: string, args: Loose = {}) => { calls.push({ at, op, args }); return Promise.resolve(answer(op, args)); }),
@@ -690,7 +695,7 @@ test('routine sheet operations for a remote routine reach that host', async () =
     const matches = calls.filter(c => c.op === op);
     expect(matches.length).toBe(1);
     expect(matches[0].at).toBe('studio');
-    expect(calls.filter(c => c.op === op && c.at === 'local')).toHaveLength(0);
+    expect(calls.filter(c => c.op === op && c.at === OWN)).toHaveLength(0);
   }
   expect(calls.find(c => c.op === 'routines.run')!.args.dryRun).toBe(true);
   expect(calls.find(c => c.op === 'routines.update')!.args.name).toBe('Renamed remotely');
@@ -768,7 +773,8 @@ test('offline remote routine entries stay visible but disabled with a hover reas
 test('the create-bot host picker shows the local host by name, falling back to thisPc only when nameless', async () => {
   const mount = async (localName?: string) => {
     const { host } = fakeHost(bot());
-    host.localHost = () => ({ id: 'local', name: localName ?? '' });
+    host.ownHostId = () => OWN;
+    host.localHost = () => ({ id: OWN, name: localName ?? '' });
     host.remoteHosts = () => ({ studio: { name: 'Studio', online: true } });
     const page = createBotPage(createRoot, host, {
       body,
@@ -842,9 +848,10 @@ test.each(['private', 'cloud'])('bot creation shows the only organization cloud 
   const { host } = fakeHost(bot());
   const rows = [{ id: 'cloud', kind: 'cloud', name: 'Agent', status: 'ready', workspaces: [{ tenantId: 'org' }] }];
   host.ownHostId = () => own;
-  host.defaultHost = () => own === 'cloud' ? 'local' : 'cloud';
+  setOwnHostSource(() => own);
+  host.defaultHost = () => 'cloud';
   host.workspace = () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: rows, localId: own });
-  host.localHost = () => ({ id: 'local', name: 'Base' });
+  host.localHost = () => ({ id: own, name: 'Base' });
   host.remoteHosts = () => ({ private: { name: 'Private' } });
   const member = own === 'cloud';
   host.conversationOnly = () => member;

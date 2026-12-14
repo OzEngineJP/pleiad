@@ -7,12 +7,15 @@ import { createWorkspaceClient } from '../../web/ui/workspace-pages/workspace-cl
 import { createWorkspaceSwitcher, type WorkspaceItem, type WorkspaceSwitcher } from '../../web/ui/workspace-pages/workspaces';
 import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
 import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 // The dictionaries are read from disk by the browser build; here the key stands for its text
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); setOwnHostSource(() => ''); });
 
+/** 自分のホストの実 ID（hello で分かる。別名 'local' は無い） */
+const OWN = 'ownhostownhostownhostownh';
 const personal: WorkspaceItem = { id: 'me', name: 'Personal', kind: 'personal', role: 'owner', group: 'personal', writable: true };
 const acme: WorkspaceItem = { id: 'acme', name: 'Acme', kind: 'organization', role: 'member', group: 'organization', writable: true };
 const shared: WorkspaceItem = { id: 'ext', name: 'Partner', kind: 'organization', role: 'guest', group: 'shared', writable: false };
@@ -597,13 +600,14 @@ test('a rail that started while Plus was unreachable tries again when the networ
   };
   const store = createWorkspaceSwitcher(transport);
   const stop = watchCurrentWorkspace(store);
+  setOwnHostSource(() => OWN);
   try {
     const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
     const actions = createSidebarActions((command: string, args: Record<string, unknown>) => {
       calls.push({ command, args });
       // 手元の直接コマンドは、実際に書いたワークスペースを返す（この場面では個人）
       return Promise.resolve(args.hostId ? {} : { workspaceId: null });
-    }, () => [{ id: 'local' }, { id: 'peer', workspaces: [{ tenantId: 'acme' }] }]);
+    }, () => [{ id: OWN }, { id: 'peer', workspaces: [{ tenantId: 'acme' }] }]);
     const view = rail(store);
     await act(async () => { await store.ready(); });
     expect(store.getState()).toMatchObject({ fallback: 'unreachable', current: 'me' });

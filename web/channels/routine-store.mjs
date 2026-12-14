@@ -4,6 +4,7 @@
 // routines.* の操作が無い版（R1 より前）や接続の前は、読めなくても黙って空のまま（次の出来事で読み直す）。
 import { listOf, applyChange } from './routine-model.mjs';
 import { hostStatusText } from '../workspace-hosts.mjs';
+import { hostOrOwn, isOwnHost } from '../host-ref.mjs';
 
 const stores = new WeakMap();
 const RELOAD_WAIT_MS = 250;      // 出来事が続けて来たら 1 回にまとめて読み直す（nextAt は読み直しで新しくなる）
@@ -11,17 +12,15 @@ const ROUTINE_LABEL_TICK_MS = 60_000;          // 「今日 23:00」「明日 9:
 // 読めなかったときの待ち（ms）。操作が無い版・まだつながっていない間に、出来事のたびに呼び続けないため。使い切ったら最後の長さの間は出来事でも読み直さない
 const BACKOFF_MS = Object.freeze([300, 1000, 2000, 4000, 8000, 16000, 30000]);
 
-/** 画面で使うホスト ID を store の鍵に揃える。手元の実 ID と 'local' は同じ鍵 */
-export function normalizeRoutineHost(host, hostId) {
-  if (!hostId || hostId === 'local') return 'local';
-  const own = typeof host?.ownHostId === 'function' ? host.ownHostId() : host?.ownHostId;
-  return own && hostId === own ? 'local' : hostId;
+/** 画面で使うホスト ID を store の鍵に揃える。ホストを持たない（自分のホスト自身の）ものは自分のホストの ID。host は使わない（呼び手を変えないための引数） */
+export function normalizeRoutineHost(_host, hostId) {
+  return hostOrOwn(hostId);
 }
 
 /** routines.* と、その一覧に必要な channels/bots の読み込みを、指定したホストへ送る */
 export function invokeRoutineHost(host, hostId, op, args = {}) {
   const at = normalizeRoutineHost(host, hostId);
-  if (at === 'local') return (host.invokeBase ?? host.invoke)(op, args);
+  if (isOwnHost(at)) return (host.invokeBase ?? host.invoke)(op, args);
   if (typeof host.invokeOn === 'function') return host.invokeOn(at, op, args);
   if (host.hostConnections) return host.hostConnections.hostConnection(at).request(op, args);
   return Promise.reject(new Error(`No remote transport for host "${at}"`));
@@ -30,7 +29,7 @@ export function invokeRoutineHost(host, hostId, op, args = {}) {
 /** ホストの口の状態（手元は画面全体の接続が持つので、ここでは ready とみなす） */
 export function routineHostState(host, hostId) {
   const at = normalizeRoutineHost(host, hostId);
-  if (at === 'local') return 'ready';
+  if (isOwnHost(at)) return 'ready';
   const state = host.hostStateOf?.(at) ?? host.hostConnections?.hostStateIfOpen?.(at);
   if (state) return state;
   // 状態を読む口の無い呼び出し側（テスト・古い部品）は、届くかどうかを操作の応答に任せる
@@ -43,7 +42,7 @@ export function routineHostUnavailable(host, hostId) {
   return state === 'ready' ? '' : hostStatusText(state);
 }
 
-export function getRoutineStore(host, hostId = 'local') {
+export function getRoutineStore(host, hostId) {
   const at = normalizeRoutineHost(host, hostId);
   let byHost = stores.get(host);
   if (!byHost) stores.set(host, byHost = new Map());
@@ -52,7 +51,7 @@ export function getRoutineStore(host, hostId = 'local') {
   return store;
 }
 
-/** 出来事を、届いたホストの store だけへ渡す。hostId の無い出来事は手元 */
+/** 出来事を、届いたホストの store だけへ渡す。hostId の無い出来事は自分のホスト */
 export function routineStoreEvent(host, ev) {
   if (!ev) return;
   const at = normalizeRoutineHost(host, ev.hostId);
@@ -60,7 +59,7 @@ export function routineStoreEvent(host, ev) {
 }
 
 /** @param {{ now?: () => number, backoff?: number[], hostId?: string }} [opts]  テストが時計と待ちを差し替える */
-export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS, hostId = 'local' } = {}) {
+export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS, hostId } = {}) {
   const at = normalizeRoutineHost(host, hostId);
   let rows = [];
   let loaded = false, stale = true, loading = null, timer = 0, ticker = 0;
@@ -137,7 +136,7 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
   }
 
   // 口の状態が変わったら購読側を描き直し、つながり直したホストは読み直す（store は host ごとに画面と同じ寿命）
-  if (at !== 'local') {
+  if (!isOwnHost(at)) {
     try {
       const conn = host.hostConnections?.hostConnection?.(at);
       let state = conn?.state;

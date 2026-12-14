@@ -1,3 +1,4 @@
+import { noHost } from './host-ref.mjs';
 import { t } from './i18n.mjs';
 import { settleForSend } from './host-router.mjs';
 import { creationGate } from './workspace-hosts.mjs';
@@ -117,7 +118,7 @@ export function createBotEnablement(invoke) {
 }
 
 /**
- * ホストごとの「bot を使う」の確認（botEnabled はホストごとの設定）。手元は local をそのまま返し、ほかのホストはそのホストの口で読み書きする。
+ * ホストごとの「bot を使う」の確認（botEnabled はホストごとの設定）。自分のホストは local をそのまま返し、ほかのホストはそのホストの口で読み書きする。
  * ほかの PC に作る bot・ルーティンや、ほかの PC のチャンネルへの投稿で、この PC の bot を ON にしない
  * @param {ReturnType<typeof createBotEnablement>|null|undefined} local
  * @param {(hostId: string, op: string, args?: object) => Promise<any>} invokeOn
@@ -128,7 +129,8 @@ export function createHostBotEnablements(local, invokeOn, { ownHostId = () => nu
   const byHost = new Map();
   return (hostId) => {
     if (!local) return null;
-    if (!hostId || hostId === 'local' || hostId === ownHostId()) return local;
+    if (!hostId) throw noHost('botEnablement');
+    if (hostId === ownHostId()) return local;
     if (!byHost.has(hostId)) byHost.set(hostId, create((op, args) => invokeOn(hostId, op, args)));
     return byHost.get(hostId);
   };

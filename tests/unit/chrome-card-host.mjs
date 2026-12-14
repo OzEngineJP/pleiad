@@ -8,11 +8,14 @@ import { createHistoryApprovals } from '../../web/history-approvals.mjs';
 import { createHistoryApprovalCards } from '../../web/history-approval-cards.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
 import { createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 import { t } from '../../web/i18n.mjs';
 import { flushSync, historyBodies, withReactHistory } from '../lib/history-react.mjs';
 
 export const name = 'chrome-card-host';
 export const title = 'Chrome の接続のカード: ほかのホストのカードは持ち主へ送り、ホスト専用のボタンは出さない';
+
+const OWN = 'ownhostownhostownhostownh';
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
@@ -20,7 +23,7 @@ function rig() {
   const localSent = [];
   const remoteSent = [];
   const router = createHostRouter({
-    localHostId: () => 'host-local',
+    localHostId: () => OWN,
     localRequestHost: async (command, args) => { localSent.push({ command, args }); return {}; },
     hostConnections: {
       hostConnection: id => ({
@@ -60,7 +63,7 @@ function cardsFor(approvals, router) {
   });
 }
 
-async function show(ev, { hostId = 'local', register = true, hostOf } = {}) {
+async function show(ev, { hostId = OWN, register = true, hostOf } = {}) {
   const { router, localSent, remoteSent } = rig();
   const approvals = approvalsWith(ev, hostId);
   if (hostOf) approvals.hostOf = hostOf;
@@ -82,6 +85,7 @@ const has = (container, label) => [...container.querySelectorAll('button')].some
 const handoff = (id, extra) => ({ id, sessionId: 's-b', browserHandoff: { reason: 'connect', agent: 'Agent', ...extra } });
 
 export default withReactHistory(async function (t_) {
+  setOwnHostSource(() => OWN);
   // ほかのホストのカード: enable は持ち主のホストへ送る
   {
     const { card, localSent, remoteSent } = await show(handoff('perm-enable-b', { state: 'setup', enable: true }), { hostId: 'host-b' });

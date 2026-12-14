@@ -3,6 +3,7 @@
 import { windowRows, WINDOW_MAX } from '../../core/session-list-window.mjs';
 import { createListRowsEnsure, createSessionListSync, LIST_WINDOW, localListKeep } from '../../web/session-list-sync.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'session-list-window';
 export const title = '会話の一覧の window: 先頭・未読・今の会話とその親子だけ返す・見えている間は全部頼む・つなぎ直したら小さく戻る';
@@ -10,6 +11,8 @@ export const title = '会話の一覧の window: 先頭・未読・今の会話�
 const make = (count, extra = {}) => Array.from({ length: count }, (_, i) => ({ id: `s${i}`, title: `t${i}`, ...(extra[`s${i}`] ?? {}) }));
 
 export default async function (t) {
+  setOwnHostSource(() => 'pc-own');
+  t.after?.(() => setOwnHostSource(null));
   const ids = rows => rows.map(row => row.id);
 
   // ---- 返す行
@@ -136,15 +139,15 @@ export default async function (t) {
   const router = createHostRouter({ localHostId: () => 'pc-own', localRequestHost: async () => ({}), hostConnections: {} });
   router.setCurrent('pc-other', 'remote-current');
   router.noteSessionHost('remote-row', 'pc-other');
-  router.noteSessionHost('own-row', 'local');
-  router.noteSessionHost('twice', 'local');
+  router.noteSessionHost('own-row', 'pc-own');
+  router.noteSessionHost('twice', 'pc-own');
   router.noteSessionHost('twice', 'pc-other');
   const remoteOpen = localListKeep([
     'remote-current', { id: 'boot-remote', hostId: 'pc-other' }, { id: 'boot-own', hostId: 'pc-own' },
-    'remote-row', 'own-row', 'unknown-row', { id: 'notified', hostId: 'local' }, 'twice', 'own-row', '', null, { id: undefined },
+    'remote-row', 'own-row', 'unknown-row', { id: 'notified', hostId: 'pc-own' }, 'twice', 'own-row', '', null, { id: undefined },
   ], router);
-  t.ok('ほかのホストの会話を開いている間は、その会話・ほかのホストの行・宛先がほかのホストの行き先を keep に入れない', remoteOpen.join() === 'boot-own,own-row,unknown-row,notified', remoteOpen.join());
-  router.setCurrent('local', 'local-current');
+  t.ok('ほかのホストの会話を開いている間は、その会話・ほかのホストの行・宛先がほかのホストの行き先・ホストが分からない行を keep に入れない', remoteOpen.join() === 'boot-own,own-row,notified', remoteOpen.join());
+  router.setCurrent('pc-own', 'local-current');
   const localOpen = localListKeep(['local-current', { id: 'boot-remote', hostId: 'pc-other' }, 'remote-row'], router);
   t.ok('手元の会話を開いている間は、その会話を keep に入れる（ほかのホストの行は入れない）', localOpen.join() === 'local-current', localOpen.join());
 }

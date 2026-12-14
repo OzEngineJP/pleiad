@@ -4,6 +4,7 @@ import { createCallEngine, parseIce, CAMERA, TALK_LEVEL, SLOTS } from '../../web
 import { t as translate } from '../../web/i18n.mjs';
 import { createCallController } from '../../web/ui/call/controller.mjs';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'channel-call-engine';
 export const title = 'チャンネルの通話は後から入った側が全員へ出し、カメラは 360p・0.5 Mbps まで、切れたら restartIce を 1 回・TURN があれば relay、TURN の鍵はホストの合図で受けて取り替え、共有は 1 人ずつ';
@@ -128,8 +129,8 @@ async function controllerTests(t) {
   const { responses, view } = fixtures;
   const { room, callId, hostInstance, renewMs } = responses['call.join'];
   const { ringId } = responses['call.pending'].rings[0];
-  const hostId = 'local';
-  const localHostId = 'host-self';
+  const hostId = 'host-self';
+  setOwnHostSource(() => hostId);
   const local = world(), other = world();
   for (const w of [local, other]) {
     for (const [op, reply] of Object.entries(responses)) w.handlers.set(op, () => reply);
@@ -142,7 +143,7 @@ async function controllerTests(t) {
     type: 'offer', sdp: fixtures.requests['call.signal'].sdp,
   });
   const c = createCallController({
-    hostConnections: { hostConnection: id => id === hostId || id === localHostId ? local.link : other.link },
+    hostConnections: { hostConnection: id => id === hostId ? local.link : other.link },
     voice: { callLink: () => ({ token: 'fake' }) },
   }, {
     media: local.media,
@@ -169,9 +170,9 @@ async function controllerTests(t) {
     type: 'call', sessionId: null, version: 5, room, callId, hostInstance, ...data,
   } });
   await c.refresh('other');
-  const accepted = await act('accept', { hostId: localHostId, ringId });
+  const accepted = await act('accept', { hostId, ringId });
   await c.refresh(hostId);
-  t.ok('通知のホスト ID と local で購読を共有する', local.link.subscriptions === 1);
+  t.ok('通知のホスト ID と手元の接続で購読を共有する', local.link.subscriptions === 1);
   t.ok('通知からの応答でも手元の callLink のトークンで音声を 1 本送る',
     voices.length === 1 && voices[0].options.token === 'fake');
   const join = local.sent.find(s => s.op === 'call.join')?.args;

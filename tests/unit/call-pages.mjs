@@ -16,6 +16,7 @@ import { createCallRecords } from '../../core/call/records.mjs';
 import { createCallPages } from '../../core/call/pages.mjs';
 import { openWorkspaceStore } from '../../core/workspace-data/index.mjs';
 import { createCallPagesSync } from '../../web/call/pages.mjs';
+import { ownHostIdOrNull, setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'call-pages';
 export const title = '終わった通話をページに残す: 控えと終わりの行・ページを作る・組織が止めると作らない・投稿の直し/消しが行に写る・消したページ・設定 OFF・操作・画面の同期';
@@ -159,6 +160,9 @@ async function journalTests(t, dir) {
     const info = (await pages.info(['dm']))[0];
     t.ok('DMの出所と分割した全文がページに残る', info.room.kind === 'dm' && info.threadId === null &&
       block.attrs.origin.dm === true && block.attrs.origin.thread === call.startId && block.attrs.transcript.rows.map(r => r.text).join('') === 'あ'.repeat(TEXT_LIMIT - 1) + '🌸');
+    // 画面の同期は自分のホストの ID（hello で分かる）で自分の PC の操作を呼ぶ
+    const previousOwn = ownHostIdOrNull();
+    setOwnHostSource(() => 'host-own');
     for (const kind of ['channel', 'thread', 'dm']) {
       const room = { kind, channelId: call.channelId, ...(kind === 'thread' && { threadId: 'original' }) };
       const record = { ...call, callId: 'op-' + kind, room, threadId: kind === 'dm' ? null : room.threadId ?? call.startId };
@@ -183,6 +187,7 @@ async function journalTests(t, dir) {
         page.startId === record.startId && opened === page.pageId && blockOf(dir, opened).attrs.transcript.rows.map(r => r.text).join('') === chunk.posts[0].text + tail.posts[0].text);
       sync.dispose();
     }
+    setOwnHostSource(() => previousOwn ?? '');
     const other = await pages.save({ ...chunk, hostId: 'other', complete: true });
     t.ok('別ホストの同じ通話IDは別ページ', other.pageId !== saved.pageId);
     withStore(dir, store => {

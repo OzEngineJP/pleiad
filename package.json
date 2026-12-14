@@ -24,6 +24,7 @@
     "test:delivery": "node tests/delivery-cli.mjs",
     "lint:i18n": "node tests/lint-i18n.mjs",
     "lint:ops": "node tests/lint-ops.mjs",
+    "lint:host": "node tests/lint-host-ref.mjs",
     "lint:decisions": "node scripts/lint-decisions.mjs",
     "lint:magic": "node tests/lint-magic-numbers.mjs",
     "lint:motion": "node tests/lint-motion.mjs",

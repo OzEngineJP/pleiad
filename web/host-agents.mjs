@@ -2,6 +2,7 @@
 // tests/unit/remote-composer-host.mjs から直接呼ぶ）。
 // 入力欄はメインのホスト（開いている会話のホスト・新しい会話の欄で選んだホスト）のエージェントとモデルを出す。手元の一覧（app.state.backends）は
 // 手元のホストのもので、ほかのホストには入っていないエージェントもある（そのまま出すと、そのホストに無いエージェントで会話を作ってしまう）。
+import { isOwnHost } from './host-ref.mjs';
 import { createRowKit } from './agent-row-core.mjs';
 
 /** 読めなかったホストを読み直すまでの間（描き直しのたびに問い合わせを重ねない） */
@@ -43,23 +44,22 @@ export function fitChangesToHost(changes, list) {
  * ほかのホストに作るときは、入力欄の cwd がそのホストで選んだものならそれ、違えばそのホストのホーム（読めていなければ '' で、
  * サーバーがそのホストのホームにする）。手元のパスを、ほかのホストに無いフォルダーとして送らない
  */
-export function newConversationCwd({ cwd = '', composerCwd = '', cwdHost = 'local', localHome = '', host = 'local', hostHome = '' }) {
+export function newConversationCwd({ cwd = '', composerCwd = '', cwdHost = '', localHome = '', host = '', hostHome = '' }) {
   if (cwd) return cwd;
-  if (!host || host === 'local') return composerCwd || localHome || '';
+  if (!host || isOwnHost(host)) return composerCwd || localHome || '';
   return (composerCwd && cwdHost === host ? composerCwd : hostHome) || '';
 }
 
 /**
- * @param {{ request: (command: string, args: object) => Promise<any>, normalizeHost?: (hostId: string) => string,
- *   onChange?: (hostId: string) => void, now?: () => number }} options
+ * @param {{ request: (command: string, args: object) => Promise<any>, onChange?: (hostId: string) => void, now?: () => number }} options
  *   request は hostId を付けた問い合わせをそのホストへ送る口（web/host-router.mjs の requestHost）
  */
-export function createHostAgents({ request, normalizeHost = h => (!h || h === 'local' ? 'local' : h), onChange = () => {}, now = () => Date.now() }) {
+export function createHostAgents({ request, onChange = () => {}, now = () => Date.now() }) {
   /** hostId -> { backends, preferred, prefs, auth: Map, failedAt } */
   const entries = new Map();
   const loads = new Map();
   const rowKits = new Map();
-  const remoteOf = (hostId) => { const host = normalizeHost(hostId); return host === 'local' ? null : host; };
+  const remoteOf = (hostId) => (!hostId || isOwnHost(hostId) ? null : hostId);
 
   async function readAuth(host, backends) {
     const auth = new Map();

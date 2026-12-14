@@ -52,8 +52,8 @@ export default async function (t) {
   {
     const local = fakeLink({ connected: true, ready: { protocolVersion: 3 }, subscribeStatus: () => () => {} });
     const hosts = createHostConnections({ localHostId: 'relay-local', local });
-    const a = hosts.hostConnection('local');
-    t.ok('手元は同じ口（local でも手元の ID でも）', a === hosts.hostConnection('relay-local'));
+    const a = hosts.hostConnection('relay-local');
+    t.ok('手元は手元の実 ID の口（kind は own）。手元の別名（local）は口を持たない', a.kind === 'own' && a === hosts.hostConnection('relay-local') && hosts.hostConnection('local') !== a);
     t.ok('つながっていれば ready・protocolVersion を持つ', a.state === HOST_READY && a.protocolVersion === 3);
     await settle();
     t.ok('ready になると hostCapabilities を読む', a.capabilities?.features?.childHosts === true);
@@ -63,10 +63,22 @@ export default async function (t) {
   }
   {
     const local = fakeLink({ connected: false });
-    const hosts = createHostConnections({ local });
-    const rejected = await hosts.hostConnection('local').request('x').then(() => null, (e) => e);
-    t.ok('つながる前の request は connecting の失敗の形', rejected?.state === 'connecting' && rejected.hostId === 'local');
+    const hosts = createHostConnections({ localHostId: 'relay-local', local });
+    const rejected = await hosts.hostConnection('relay-local').request('x').then(() => null, (e) => e);
+    t.ok('つながる前の request は connecting の失敗の形', rejected?.state === 'connecting' && rejected.hostId === 'relay-local');
     t.ok('送っていない', local.sent.length === 0);
+    for (const empty of ['', null, undefined]) {
+      let thrown = null;
+      try { hosts.hostConnection(empty); } catch (error) { thrown = error; }
+      t.ok(`宛先が空（${String(empty)}）の hostConnection は NO_HOST で失敗する（手元へ倒さない）`, thrown?.code === 'NO_HOST');
+    }
+    // 自分のホストの ID は関数でも渡せ、hello が届く前（空）は手元の口を張らない
+    let helloId = '';
+    const late = createHostConnections({ localHostId: () => helloId, local: fakeLink({ connected: true }) });
+    t.ok('hello の前は、手元の ID を名乗る口は手元の口にならない', late.hostConnection('relay-late').kind !== 'own');
+    helloId = 'relay-late2';
+    t.ok('hello が届いたあと、その ID の口は手元の口（own）', late.hostConnection('relay-late2').kind === 'own');
+    late.closeAll();
   }
 
   // ---- 土台のクラウド

@@ -1,7 +1,8 @@
 // 1 つの画面から複数ホストの会話を開き、始め、承認・取り消し・能力・HTTP を切り替える契約（U-1-0 / U-3-2b）の試験。
 //   - createDesktopHostConnection: /ws 接続・ready の protocolVersion 判定（不一致は update-required、version/build 違いでは読み直さない）・revoked 停止・bulk/HTTP
 //   - createHostConnections (desktop): source()・capabilities のホスト分離・ready の遮断・http
-//   - resolveConversation: (hostId, sessionId) の解決・local・古いリンク・知らないホスト・非 ready
+//   - resolveConversation: (hostId, sessionId) の解決・自分のホストの実 ID・古いリンク（宛先不明は NO_HOST）・知らないホスト・非 ready
+// 手元（自分のホスト）は 'local' の別名ではなく、hello の hostId に当たる実 ID（下の OWN）で呼ぶ（docs: workspace-architecture §5.2）
 //   - createHostStartupOperations: ホストごとの hostCapabilities 保持
 //   - createHistoryApprovals: ホストごとの waitingCards 分離（互いを消さない）
 //   - createHostRouter: newSession（非 ready 時の 8 分類拒否・cloud-stopped の wake・sourceSessionId 非継承）・loadSession・sendMessage・abort・messageAction・resolvePermission・同名 sessionId の混線防止・HTTP プレビュー中継
@@ -17,6 +18,10 @@ import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 import { createSettingsOperations } from '../../web/settings-operations.mjs';
 import { createRemoteSettings } from '../../web/remote-settings-source.mjs';
 import { registry as opsRegistry } from '../../core/ops/index.mjs';
+import { setOwnHostSource, NO_HOST } from '../../web/host-ref.mjs';
+
+// 自分のホスト（この画面を配ったホスト）の実 ID。中継の ID と同じ形（/^[a-z2-7]{26}$/）
+const OWN = 'ownhost2'.padEnd(26, 'a');
 
 export const name = 'multi-host-router';
 export const title = '複数ホストの口切替・デスクトップ口・解決・承認分離・HTTP 中継・作業場所の canOpen';
@@ -59,6 +64,7 @@ export default async function (t) {
   const prevWS = globalThis.WebSocket;
   const { FakeWebSocket } = createFakeWsFactory();
   globalThis.WebSocket = FakeWebSocket;
+  setOwnHostSource(() => OWN);
   try {
     // ---------------------------------------------------------------- 1. createDesktopHostConnection
     {
@@ -160,7 +166,7 @@ export default async function (t) {
         subscribeStatus: () => () => {},
       };
       const hostConnections = createHostConnections({
-        localHostId: 'local-relay-id',
+        localHostId: OWN,
         local,
         desktop: {
           create: hostId => createDesktopHostConnection(hostId, {
@@ -172,8 +178,11 @@ export default async function (t) {
           }),
         },
       });
-      const localConn = hostConnections.hostConnection('local');
+      const localConn = hostConnections.hostConnection(OWN);
       const remoteConn = hostConnections.hostConnection('host-b');
+      const emptyErr = (() => { try { hostConnections.hostConnection(''); return null; } catch (e) { return e; } })();
+      t.ok('自分のホストの実 ID の口は own、宛先の無い口は張らず NO_HOST で失敗する（手元へ倒さない）',
+        localConn.kind === 'own' && emptyErr?.code === NO_HOST && !hostConnections.openHosts().includes('local'));
       await settle();
       sockets[0].open();
       sockets[0].receive({ kind: 'ready', protocolVersion: 4, hostInstance: 'inst-b', homeDir: '/home/b' });
@@ -189,12 +198,12 @@ export default async function (t) {
         && localConn.capabilities?.hostName === 'LocalPC');
 
       // createHostStartupOperations がホストごとに能力を保持する
-      const startup = createHostStartupOperations({ request: local.request, transport: local, hostConnections });
+      const startup = createHostStartupOperations({ request: local.request, transport: local, hostConnections, ownHostId: () => OWN });
       let localApplied = null;
-      await startup.hostCapabilities(c => { localApplied = c; }, 'local');
+      await startup.hostCapabilities(c => { localApplied = c; }, OWN);
       t.ok('hostStartup はローカルと別ホストの能力を独立に返す',
         localApplied?.hostName === 'LocalPC'
-        && startup.capabilitiesFor('local')?.hostName === 'LocalPC'
+        && startup.capabilitiesFor(OWN)?.hostName === 'LocalPC'
         && startup.capabilitiesFor('host-b')?.hostName === 'RemotePC');
 
       // http が desktop の口から取れる
@@ -207,18 +216,21 @@ export default async function (t) {
     // ---------------------------------------------------------------- 3. resolveConversation (contract §2)
     {
       const known = new Set(['host-b', 'host-off']);
-      const states = { local: 'ready', 'host-b': 'ready', 'host-off': 'offline' };
-      const ctx = { localHostId: 'host-local', knownHosts: known, stateOf: id => states[id] };
+      const states = { [OWN]: 'ready', 'host-b': 'ready', 'host-off': 'offline' };
+      const ctx = { localHostId: OWN, knownHosts: known, stateOf: id => states[id] };
       t.ok('既知のホストで ready → open',
         resolveConversation({ hostId: 'host-b', sessionId: 's1' }, ctx).kind === 'open');
-      t.ok('local も localHostId も手元へ解決',
-        resolveConversation({ hostId: 'local', sessionId: 's1' }, ctx).hostId === 'local'
-        && resolveConversation({ hostId: 'host-local', sessionId: 's1' }, ctx).hostId === 'local');
+      const own = resolveConversation({ hostId: OWN, sessionId: 's1' }, ctx);
+      t.ok('自分のホストの実 ID は既知の一覧に無くても開け、実 ID のまま返す（別名へ写さない）',
+        own.kind === 'open' && own.hostId === OWN);
+      t.ok('\'local\' はもう手元の別名ではなく、知らないホストとして not-found',
+        resolveConversation({ hostId: 'local', sessionId: 's1' }, ctx).kind === 'not-found');
       t.ok('知らないホスト（鍵作り直し後の古い鍵等）→ not-found（探して回らない）',
         resolveConversation({ hostId: 'host-unknown', sessionId: 's1' }, ctx).kind === 'not-found');
-      t.ok('hostId 無しの古いリンク → issuerHostId、無ければ local',
+      const noHostErr = (() => { try { resolveConversation({ sessionId: 's1' }, ctx); return null; } catch (e) { return e; } })();
+      t.ok('hostId 無しの古いリンク → issuerHostId、それも無ければ手元へ倒さず NO_HOST で失敗する',
         resolveConversation({ sessionId: 's1' }, { ...ctx, issuerHostId: 'host-b' }).hostId === 'host-b'
-        && resolveConversation({ sessionId: 's1' }, ctx).hostId === 'local');
+        && noHostErr?.code === NO_HOST);
       const unavail = resolveConversation({ hostId: 'host-off', sessionId: 's1' }, ctx);
       t.ok('知っているホストだが offline → unavailable（8 分類付き）',
         unavail.kind === 'unavailable' && unavail.hostId === 'host-off' && unavail.state === 'offline');
@@ -227,20 +239,21 @@ export default async function (t) {
     // ---------------------------------------------------------------- 4. createHistoryApprovals（ホスト分離）
     {
       const changed = [];
-      const approvals = createHistoryApprovals({ onChange: (ev, hostId) => changed.push({ hostId, rev: ev.revision }) });
-      approvals.connectHost('local', 'inst-local');
+      const approvals = createHistoryApprovals({ ownHostId: () => OWN, onChange: (ev, hostId) => changed.push({ hostId, rev: ev.revision }) });
+      approvals.connectHost(OWN, 'inst-local');
       approvals.connectHost('host-b', 'inst-b');
-      approvals.apply({ type: 'waitingCards', hostInstance: 'inst-local', revision: 1, cards: [{ id: 'perm-local', sessionId: 'same-sid', tool: 'Bash' }] }, 'local');
+      approvals.apply({ type: 'waitingCards', hostInstance: 'inst-local', revision: 1, cards: [{ id: 'perm-local', sessionId: 'same-sid', tool: 'Bash' }] }, OWN);
       approvals.apply({ type: 'waitingCards', hostInstance: 'inst-b', revision: 1, cards: [{ id: 'perm-remote', sessionId: 'same-sid', tool: 'Write' }] }, 'host-b');
       t.ok('両ホストの waitingCards が互いを消さずに保持される',
         approvals.cards.has('perm-local') && approvals.cards.has('perm-remote')
-        && approvals.isReady('local') && approvals.isReady('host-b'));
-      t.ok('hostOf と forSession(sid, hostId) で同名 sessionId でもホストごとに分離される',
-        approvals.hostOf('perm-local') === 'local' && approvals.hostOf('perm-remote') === 'host-b'
-        && approvals.forSession('same-sid', 'local').map(c => c.id).join() === 'perm-local'
-        && approvals.forSession('same-sid', 'host-b').map(c => c.id).join() === 'perm-remote');
+        && approvals.isReady(OWN) && approvals.isReady('host-b'));
+      t.ok('hostOf と forSession(sid, hostId) で同名 sessionId でもホストごとに分離される（自分のホストも実 ID で返す）',
+        approvals.hostOf('perm-local') === OWN && approvals.hostOf('perm-remote') === 'host-b'
+        && approvals.forSession('same-sid', OWN).map(c => c.id).join() === 'perm-local'
+        && approvals.forSession('same-sid', 'host-b').map(c => c.id).join() === 'perm-remote'
+        && changed.map(c => c.hostId).join() === `${OWN},host-b`);
       // ローカル側で承認が解決しても、host-b の承認カードは残る
-      approvals.apply({ type: 'waitingCards', hostInstance: 'inst-local', revision: 2, cards: [], resolutions: [{ id: 'perm-local', by: 'user', allow: true }] }, 'local');
+      approvals.apply({ type: 'waitingCards', hostInstance: 'inst-local', revision: 2, cards: [], resolutions: [{ id: 'perm-local', by: 'user', allow: true }] }, OWN);
       t.ok('片方のホストの更新で別ホストの承認カードは消えない',
         !approvals.cards.has('perm-local') && approvals.cards.has('perm-remote'));
     }
@@ -288,7 +301,7 @@ export default async function (t) {
         },
       };
       const router = createHostRouter({
-        localHostId: () => 'host-local',
+        localHostId: () => OWN,
         localRequestHost: async (command, args) => { localCalls.push({ command, args }); return { ok: true, host: 'local', command, args }; },
         hostConnections: connections,
         localGeneration: () => 3,
@@ -296,7 +309,7 @@ export default async function (t) {
       });
 
       // 非ローカルホストで会話を始める（sourceSessionId がローカルのものなら引き継がない）
-      router.setCurrent('local', 'local-src');
+      router.setCurrent(OWN, 'local-src');
       const created = await router.requestHost('newSession', { hostId: 'host-b', cwd: '/work/b', sourceSessionId: 'local-src' });
       t.ok('非ローカルホストでの会話開始はそのホストの口へ送られ、ローカルに中継せず、別ホストの sourceSessionId を落とす',
         created.sessionId === 'remote-s1' && localCalls.length === 0
@@ -336,14 +349,52 @@ export default async function (t) {
 
       // 同じ sessionId が 2 台のホストにある場合でも混線しない
       router.setCurrent('host-b', 'shared-sid');
-      router.recordEvent('local', { type: 'text.delta', sessionId: 'shared-sid', delta: 'from-local' });
+      router.recordEvent(OWN, { type: 'text.delta', sessionId: 'shared-sid', delta: 'from-local' });
       t.ok('別ホストから同名 sessionId のイベントが届いても現在開いているホストを上書きせず、matchesCurrent は false',
         router.hostOfSession('shared-sid') === 'host-b'
         && router.matchesCurrent('host-b', 'shared-sid') === true
-        && router.matchesCurrent('local', 'shared-sid') === false);
+        && router.matchesCurrent(OWN, 'shared-sid') === false);
       await router.requestHost('sendMessage', { sessionId: 'shared-sid', prompt: 'to-b' });
       t.ok('同名 sessionId への送信も現在開いている host-b へ届く',
         localCalls.length === 0 && remoteCalls.at(-1).args.prompt === 'to-b');
+
+      // 宛先の分からない会話・ホストのものを書く操作は、手元（自分のホスト）へ倒さず NO_HOST で失敗する
+      const unknownSession = (() => { try { router.hostOfSession('never-seen'); return null; } catch (e) { return e; } })();
+      const unknownSend = await router.requestHost('sendMessage', { sessionId: 'never-seen', prompt: 'x' }).then(() => null, e => e);
+      const unroutedWrite = await router.requestHost('worktreeDiscard', { path: '/w' }).then(() => null, e => e);
+      const unroutedOp = await router.requestHost('invoke', { op: 'brain.wakeCancel', args: {} }).then(() => null, e => e);
+      t.ok('知らない会話・宛先の無いホストのものを書く操作は NO_HOST で失敗し、手元にもほかのホストにも送らない',
+        unknownSession?.code === NO_HOST && unknownSend?.code === NO_HOST && unroutedWrite?.code === NO_HOST && unroutedOp?.code === NO_HOST
+        && router.knownHostOfSession('never-seen') === null
+        && localCalls.length === 0 && remoteCalls.at(-1).args.prompt === 'to-b',
+        JSON.stringify({ unknownSession: unknownSession?.code, unknownSend: unknownSend?.code, unroutedWrite: unroutedWrite?.code, unroutedOp: unroutedOp?.code }));
+    }
+
+    // 自分のホストの会話は登録せず、ownHasSession（自分の一覧）で持ち主が分かる。hello 前（自分の ID が空）は NO_HOST
+    {
+      const calls = [];
+      let own = '';
+      const router = createHostRouter({
+        localHostId: () => own,
+        ownHasSession: id => id === 's-own',
+        localRequestHost: async (command, args) => { calls.push({ command, args }); return { ok: true }; },
+        hostConnections: { hostConnection: id => ({ hostId: id, kind: 'none', state: 'error', generation: 0 }) },
+      });
+      const beforeHello = await router.requestHost('sendMessage', { sessionId: 's-own', prompt: 'x' }).then(() => null, e => e);
+      const settingsBefore = await router.requestHost('listSessions', {}).then(() => null, e => e);
+      t.ok('hello 前（自分の ID が分からない）は、自分の一覧にある会話も宛先無しの操作も NO_HOST で失敗し、送らない',
+        beforeHello?.code === NO_HOST && settingsBefore?.code === NO_HOST && calls.length === 0 && router.currentHostId === null);
+      own = OWN;
+      await router.requestHost('sendMessage', { sessionId: 's-own', prompt: 'y' });
+      t.ok('hello の後は、自分の一覧にある会話は自分のホストの実 ID に解決して手元の口へ送る',
+        router.hostOfSession('s-own') === OWN && router.knownHostOfSession('s-own') === OWN && router.currentHostId === OWN
+        && calls.length === 1 && calls[0].args.prompt === 'y');
+      router.noteSessionHost('s-own', 'host-b');
+      const dupOwn = await router.requestHost('sendMessage', { sessionId: 's-own', prompt: 'z' }).then(() => null, e => e);
+      t.ok('自分の一覧にある会話と同じ id をほかのホストも持てば、どちらへも送らず ambiguous-id',
+        dupOwn?.code === 'ambiguous-id' && dupOwn.hosts.join() === `host-b,${OWN}` && calls.length === 1);
+      const setEmpty = (() => { try { router.setCurrent('', 's1'); return null; } catch (e) { return e; } })();
+      t.ok('setCurrent に空の宛先を渡すと NO_HOST（手元へ倒さない）', setEmpty?.code === NO_HOST);
     }
 
     // ---------------------------------------------------------------- 6. createWorkspacePlace（口が ready で canOpen=true）
@@ -353,8 +404,8 @@ export default async function (t) {
       let repaints = 0;
       const connections = {
         hasTransport: () => true,
-        hostStateIfOpen: id => (id === 'local' ? 'ready' : remoteState),
-        hostConnection: id => (id === 'local'
+        hostStateIfOpen: id => (id === OWN ? 'ready' : remoteState),
+        hostConnection: id => (id === OWN
           ? { state: 'ready', capabilities: {}, request: async () => ({}) }
           : {
               get state() { return remoteState; },
@@ -367,7 +418,7 @@ export default async function (t) {
       let cwd = '/home/local';
       const place = createWorkspacePlace({
         connections,
-        localHost: () => ({ id: 'local', name: 'Local' }),
+        localHost: () => ({ id: OWN, name: 'Local' }),
         remoteHosts: () => ({ 'host-b': { name: 'Remote B', online: true } }),
         getCwd: () => cwd,
         setCwd: next => { cwd = next; },
@@ -384,12 +435,14 @@ export default async function (t) {
         place.mainHostId === 'host-b' && place.place().folderUnavailable === false && cwd === '/home/remote-b');
     }
 
-    // ---------------------------------------------------------------- 7. Plus の土台は実 ID の 1 行（'local' と二重にしない）・mainFixed
-    {
+    // ---------------------------------------------------------------- 7. Plus の土台は実 ID の 1 行（手元の別名を持たない）・mainFixed
+    // Plus のブラウザーでは、自分のホスト＝土台のクラウド（cloud1）
+    setOwnHostSource(() => 'cloud1');
+    try {
       const cloud = { id: 'cloud1', name: 'Cloud', kind: 'cloud', status: 'ready' };
       const pc = { id: 'pc1', name: 'PC One', kind: 'pc', status: 'online', approved: true };
       let current = '';
-      const hostOf = new Map();   // 会話 ID -> ホスト（ルーターが知っている出所。手元は 'local'）
+      const hostOf = new Map();   // 会話 ID -> ホスト（ルーターが知っている出所。手元も土台の実 ID）
       const conn = { state: 'ready', capabilities: {}, request: async () => ({}), onState() { return () => {}; } };
       const connections = {
         hasTransport: () => true,
@@ -409,37 +462,41 @@ export default async function (t) {
         repaint: () => {},
       });
       const shown = place.place();
-      t.ok('土台のクラウドは実 ID の 1 行だけ（local と二重にしない）',
+      t.ok('土台のクラウドは実 ID の 1 行だけ（手元の別名の行を足さない）',
         shown.hosts.filter(h => h.id === 'cloud1').length === 1 && !shown.hosts.some(h => h.id === 'local') && shown.hosts.length === 2);
-      t.ok('メインは実 ID で見せ、画面の外へ渡す鍵は local（会話の作成が手元の印に使う）',
-        shown.mainHostId === 'cloud1' && place.mainHostId === 'local' && shown.localHostId === 'cloud1');
+      t.ok('メインも画面の外へ渡す鍵も土台の実 ID（手元の別名へ写さない）',
+        shown.mainHostId === 'cloud1' && place.mainHostId === 'cloud1' && shown.localHostId === 'cloud1');
       t.ok('最初の実行まではメインを選べる', shown.mainFixed === false);
       place.selectMain('pc1');
       t.ok('始まる前なら別のホストをメインに変えられる', place.mainHostId === 'pc1');
       // 別の PC（pc1）にある会話を開く。手元の一覧に無くても、ルーターが知っていれば固定する
       hostOf.set('s-remote', 'pc1');
-      hostOf.set('s-local', 'local');
+      hostOf.set('s-local', 'cloud1');
       current = 's-remote';
       t.ok('別の PC の会話を開くと、メインはその PC（エラーにならない）', place.mainHostId === 'pc1' && place.place().mainHostId === 'pc1');
       t.ok('別の PC の会話は mainFixed が立つ', place.place().mainFixed === true);
       place.selectMain('cloud1');
       t.ok('別の PC の会話でメインを手元へ変えようとしても断る', place.mainHostId === 'pc1' && cwd === '/srv/work');
       current = 's-local';
-      t.ok('手元の会話へ移ると、メインは手元（local）', place.mainHostId === 'local' && place.place().mainHostId === 'cloud1');
+      t.ok('手元の会話へ移ると、メインは手元（土台の実 ID）', place.mainHostId === 'cloud1' && place.place().mainHostId === 'cloud1');
       current = 's-remote';
       t.ok('別の PC の会話へ戻っても、メインはその PC のまま（保存した値が捨てられて手元へ戻らない）', place.mainHostId === 'pc1');
       t.ok('メインが別の PC のとき、チップは PC の名前', place.chipText().startsWith('PC One'), place.chipText());
       current = 's-local';
       t.ok('メインが手元のとき、チップは「この PC」（土台の実 ID の名前ではない）', place.chipText().startsWith('この PC') && !place.chipText().includes('Cloud'), place.chipText());
       current = '';
-      t.ok('新しい会話の欄（会話なし）に戻ると、また選べる（メインは手元から始め直す）', place.place().mainFixed === false && place.mainHostId === 'local');
+      t.ok('新しい会話の欄（会話なし）に戻ると、また選べる（メインは手元から始め直す）', place.place().mainFixed === false && place.mainHostId === 'cloud1');
 
-      // 口の入れ物: 土台の実 ID と local は 1 つの口
+      // 口の入れ物: 土台の実 ID の口は手元の口（own）で、1 つだけ
       const status = { state: 'ready', host: { id: 'cloud1' } };
       const plus = { status, hosts: [cloud], connected: true, request: async () => ({}), subscribe: () => () => {}, subscribeStatus: () => () => {} };
       const hosts = createHostConnections({ localHostId: () => plus.status.host?.id ?? '', local: plus, plus });
-      t.ok('Plus のブラウザーでは土台の実 ID と local が同じ口', hosts.hostConnection('local') === hosts.hostConnection('cloud1') && hosts.openHosts().length === 1);
+      const baseConn = hosts.hostConnection('cloud1');
+      t.ok('Plus のブラウザーでは土台の実 ID の口が手元の口（own）で、同じ ID は同じ口',
+        baseConn.kind === 'own' && hosts.hostConnection('cloud1') === baseConn && hosts.openHosts().join() === 'cloud1');
       hosts.closeAll();
+    } finally {
+      setOwnHostSource(() => OWN);
     }
 
     // ---------------------------------------------------------------- 8. ほかのホストのホスト全体のイベントは手元の画面へ渡さない
@@ -451,7 +508,7 @@ export default async function (t) {
       const prevApp = { ...app };
       Object.assign(app, {
         onEvent: (ev, replay, host) => { seen.push({ type: ev.type, sessionId: ev.sessionId, host }); },
-        hostRouter: { recordEvent: (host, ev) => recorded.push({ host, type: ev.type }), currentHostId: 'local' },
+        hostRouter: { recordEvent: (host, ev) => recorded.push({ host, type: ev.type }), currentHostId: OWN },
         approvals: { apply: () => false },
         state: { current: null, runningIds: new Set() },
         sys: () => {},
@@ -504,8 +561,9 @@ export default async function (t) {
 
         // 受ける側: 見ている面と別のホストの出来事は、開いているスレッド・チャンネルの面へ渡さない（同じチャンネル id でも）
         const { isForeignChannelEvent } = await import('../../web/channels/index.mjs');
-        const view = { ownHostId: () => 'pc-own' };
-        t.ok('手元の面で、手元の出来事（hostId なし・自分の実 ID）は受ける', !isForeignChannelEvent(view, { type: 'channelPost' }, null) && !isForeignChannelEvent(view, { type: 'channelPost', hostId: 'pc-own' }, null) && !isForeignChannelEvent(view, { type: 'channelPost', hostId: 'local' }, 'pc-own'));
+        const view = { ownHostId: () => OWN };
+        t.ok('手元の面で、手元の出来事（hostId なし・自分の実 ID）は受ける', !isForeignChannelEvent(view, { type: 'channelPost' }, null) && !isForeignChannelEvent(view, { type: 'channelPost', hostId: OWN }, null) && !isForeignChannelEvent(view, { type: 'channelPost' }, OWN));
+        t.ok('\'local\' を名乗る出来事は手元の別名とみなさない（自分の面へ渡さない）', isForeignChannelEvent(view, { type: 'channelPost', hostId: 'local' }, OWN));
         t.ok('クラウドを見ている面で、そのクラウドの出来事は受ける', !isForeignChannelEvent(view, { type: 'channelPost', hostId: 'cloud-org' }, 'cloud-org'));
         t.ok('クラウドを見ている面で、手元・別のホストの出来事は渡さない', isForeignChannelEvent(view, { type: 'channelPost' }, 'cloud-org') && isForeignChannelEvent(view, { type: 'channelPost', hostId: 'pc-b' }, 'cloud-org'));
         t.ok('手元の面で、クラウドの出来事は渡さない', isForeignChannelEvent(view, { type: 'channelPost', hostId: 'cloud-org' }, null));
@@ -523,34 +581,35 @@ export default async function (t) {
       const conns = { 'host-a': conn('host-a'), 'host-b': conn('host-b') };
       const local = [];
       const router = createHostRouter({
+        localHostId: () => OWN,
         localRequestHost: async (command, args) => { local.push({ command, args }); return { ok: true }; },
         hostConnections: { hostConnection: id => conns[id] },
       });
-      router.recordEvent('local', { type: 'waitingCards', cards: [{ id: 'dup-perm', sessionId: 's-l', secretRequest: { requestId: 'dup-sec' } }, { id: 'only-local' }] });
+      router.recordEvent(OWN, { type: 'waitingCards', cards: [{ id: 'dup-perm', sessionId: 's-l', secretRequest: { requestId: 'dup-sec' } }, { id: 'only-local' }] });
       router.recordEvent('host-a', { type: 'permission', id: 'only-a', sessionId: 's-a' });
-      t.ok('持ち主が 1 つの承認は、そのホストへ届く（local も別のホストも）',
-        router.hostForRequest('resolvePermission', { id: 'only-local' }) === 'local'
+      t.ok('持ち主が 1 つの承認は、そのホストへ届く（自分のホストも別のホストも）',
+        router.hostForRequest('resolvePermission', { id: 'only-local' }) === OWN
         && router.hostForRequest('resolvePermission', { id: 'only-a' }) === 'host-a');
-      // host-a が local と同じ id を名乗る
+      // host-a が自分のホストと同じ id を名乗る
       router.recordEvent('host-a', { type: 'waitingCards', cards: [{ id: 'dup-perm', sessionId: 's-a', secretRequest: { requestId: 'dup-sec' } }] });
       const approveErr = await router.requestHost('resolvePermission', { id: 'dup-perm', allow: true }).then(() => null, e => e);
       t.ok('同じ承認 id を 2 つのホストが持つと、どちらへも送らず ambiguous-id で断る（後に名乗ったホストへ渡さない）',
-        approveErr?.code === 'ambiguous-id' && approveErr.hosts.join() === 'local,host-a' && local.length === 0 && sent.length === 0);
+        approveErr?.code === 'ambiguous-id' && approveErr.hosts.join() === `${OWN},host-a` && local.length === 0 && sent.length === 0);
       const secretErr = await router.requestHost('invoke', { op: 'secrets.answerRequest', args: { requestId: 'dup-sec', value: 'x' } }).then(() => null, e => e);
       t.ok('同じ秘密の依頼 id も、どちらのホストへも送らず断る', secretErr?.code === 'ambiguous-id' && local.length === 0 && sent.length === 0);
       t.ok('持ち主の決まる別の承認は、衝突があっても影響を受けない',
-        router.hostForRequest('resolvePermission', { id: 'only-local' }) === 'local' && router.hostForRequest('resolvePermission', { id: 'only-a' }) === 'host-a');
+        router.hostForRequest('resolvePermission', { id: 'only-local' }) === OWN && router.hostForRequest('resolvePermission', { id: 'only-a' }) === 'host-a');
       await router.requestHost('resolvePermission', { id: 'dup-perm', allow: true, hostId: 'host-a' });
       t.ok('hostId を明示すれば、衝突している id でもそのホストへ送れる（hostId は送る内容から外す）',
         sent.length === 1 && sent[0].hostId === 'host-a' && !('hostId' in sent[0].args));
-      t.ok('知らない id は今までどおり今のホスト', router.hostForRequest('resolvePermission', { id: 'unknown' }) === 'local');
+      t.ok('知らない id は、自分のホストを開いている間は今のホスト（自分のホストの実 ID）', router.hostForRequest('resolvePermission', { id: 'unknown' }) === OWN);
 
       // shell の runId は呼び出し側が決められる。今のホストが持っていればそれ、無ければ断る
-      router.recordEvent('local', { type: 'shell.started', runId: 'build', sessionId: 's-l' });
+      router.recordEvent(OWN, { type: 'shell.started', runId: 'build', sessionId: 's-l' });
       router.recordEvent('host-a', { type: 'shell.started', runId: 'build', sessionId: 's-a' });
       router.recordEvent('host-a', { type: 'shell.started', runId: 'only-a-run', sessionId: 's-a' });
       router.recordEvent('host-b', { type: 'shell.started', runId: 'b-run', sessionId: 's-b' });
-      router.recordEvent('local', { type: 'shell.started', runId: 'b-run', sessionId: 's-l' });
+      router.recordEvent(OWN, { type: 'shell.started', runId: 'b-run', sessionId: 's-l' });
       router.setCurrent('host-a', 's-a');
       t.ok('shell の runId が衝突したとき、今のホストが持っていればそのホストへ止めを送る',
         router.hostForRequest('stopShell', { runId: 'build' }) === 'host-a' && router.hostForRequest('stopShell', { runId: 'only-a-run' }) === 'host-a');
@@ -558,11 +617,11 @@ export default async function (t) {
       t.ok('今のホストが持たない衝突した runId は、どちらへも送らず断る', stopErr?.code === 'ambiguous-id');
 
       // 同じ sessionId が 2 つのホストにある場合: 開いている間は今のホスト、別の会話へ移った後は hostId なしで黙って片方へ振らない
-      router.recordEvent('local', { type: 'text.delta', sessionId: 'dup-s', delta: 'from-local' });
+      router.recordEvent(OWN, { type: 'text.delta', sessionId: 'dup-s', delta: 'from-local' });
       router.recordEvent('host-a', { type: 'text.delta', sessionId: 'dup-s', delta: 'from-a' });
-      router.setCurrent('local', 'dup-s');
-      t.ok('同じ sessionId が 2 ホストにあっても、現在開いている会話は currentHostId を返す', router.hostOfSession('dup-s') === 'local');
-      router.setCurrent('local', 'other-s');
+      router.setCurrent(OWN, 'dup-s');
+      t.ok('同じ sessionId が 2 ホストにあっても、現在開いている会話は currentHostId を返す', router.hostOfSession('dup-s') === OWN && router.currentHostId === OWN);
+      router.setCurrent(OWN, 'other-s');
       const dupSendErr = await router.requestHost('sendMessage', { sessionId: 'dup-s', prompt: 'x' }).then(() => null, e => e);
       const dupFetchErr = await router.fetchForSession('dup-s', '/file-preview?path=a.txt').then(() => null, e => e);
       t.ok('別の会話に移ったあと、2 ホストが持つ sessionId へ hostId なしで送ろうとすると ambiguous-id で断る',
@@ -573,19 +632,19 @@ export default async function (t) {
 
     // ---------------------------------------------------------------- 10. createHistoryApprovals は同じ id を別のホストが持っても差し替え・先着選びをしない
     {
-      const approvals = createHistoryApprovals({});
-      approvals.connectHost('local', 'inst-local');
+      const approvals = createHistoryApprovals({ ownHostId: () => OWN });
+      approvals.connectHost(OWN, 'inst-local');
       approvals.connectHost('host-b', 'inst-b');
-      approvals.apply({ type: 'waitingCards', hostInstance: 'inst-local', revision: 1, cards: [{ id: 'dup', sessionId: 's-l', tool: 'Bash' }] }, 'local');
+      approvals.apply({ type: 'waitingCards', hostInstance: 'inst-local', revision: 1, cards: [{ id: 'dup', sessionId: 's-l', tool: 'Bash' }] }, OWN);
       approvals.apply({ type: 'waitingCards', hostInstance: 'inst-b', revision: 1, cards: [{ id: 'dup', sessionId: 's-b', tool: 'Write' }, { id: 'b-only', sessionId: 's-b' }] }, 'host-b');
       t.ok('同じ id の承認を後のホストが持っても、先のホストのカードを差し替えない',
         approvals.cards.get('dup')?.tool === 'Bash' && approvals.cards.has('b-only'));
       t.ok('hostsOf は持ち主をすべて返し、hostOf は決まらない id では null（先に見つけたホストを選ばない）',
-        approvals.hostsOf('dup').join() === 'local,host-b' && approvals.hostOf('dup') === null
+        approvals.hostsOf('dup').join() === `${OWN},host-b` && approvals.hostOf('dup') === null
         && approvals.hostOf('b-only') === 'host-b' && approvals.hostOf('nothing') === null);
       t.ok('forSession(sid, hostId) は衝突した id でもホストごとに分かれる',
         approvals.forSession('s-b', 'host-b').filter(c => c.id === 'dup').map(c => c.tool).join() === 'Write'
-        && approvals.forSession('s-l', 'local').map(c => c.tool).join() === 'Bash');
+        && approvals.forSession('s-l', OWN).map(c => c.tool).join() === 'Bash');
     }
 
     // ---------------------------------------------------------------- 11. cloud-stopped の newSession は wake() のあと ready を待つ（上限つき）
@@ -830,7 +889,7 @@ export default async function (t) {
       }
     }
 
-    // ---------------------------------------------------------------- 12. 子のホストの ID の名前空間（デスクトップの 'local' ↔ 実 ID ownHostId）
+    // ---------------------------------------------------------------- 12. 子のホストの ID は画面でも相手でも同じ実 ID（手元の別名へ写し合わない）
     {
       const savedByHost = new Map();
       const sentOps = [];
@@ -853,8 +912,8 @@ export default async function (t) {
       };
       const localConn = {
         state: 'ready',
-        capabilities: { hostId: 'host-local', features: { childHosts: true } },
-        readCapabilities: async () => ({ hostId: 'host-local', features: { childHosts: true } }),
+        capabilities: { hostId: OWN, features: { childHosts: true } },
+        readCapabilities: async () => ({ hostId: OWN, features: { childHosts: true } }),
         request: async () => ({}),
         onState: () => () => {},
       };
@@ -865,8 +924,8 @@ export default async function (t) {
           hostStateIfOpen: () => 'ready',
           hostConnection: (id) => (id === 'host-b' ? hostBConn : localConn),
         },
-        localHost: () => ({ id: 'local', name: 'This PC' }),
-        ownHostId: () => 'host-local',
+        localHost: () => ({ id: OWN, name: 'This PC' }),
+        ownHostId: () => OWN,
         remoteHosts: () => ({ 'host-b': { name: 'Host B', online: true }, 'host-c': { name: 'Host C', online: true } }),
         sessionId: () => sid,
         sessionHost: (id) => (id ? 'host-b' : null),
@@ -877,25 +936,26 @@ export default async function (t) {
       });
 
       const place1 = makePlace();
-      savedByHost.set('remote-s1', ['host-local', 'host-c', 'host-b']);
+      const ownJson = JSON.stringify([OWN]);
+      savedByHost.set('remote-s1', [OWN, 'host-c', 'host-b']);
       await place1.refresh();
-      t.ok('別ホストから読んだ ownHostId はデスクトップの手元の行 ID（local）へ写し、相手自身の ID は除く',
-        JSON.stringify(place1.childHostIds) === '["local","host-c"]', JSON.stringify(place1.childHostIds));
+      t.ok('別ホストから読んだ子のホストは、手元の実 ID をそのまま画面の行 ID に使い、相手自身の ID は除く',
+        JSON.stringify(place1.childHostIds) === JSON.stringify([OWN, 'host-c']), JSON.stringify(place1.childHostIds));
 
       place1.toggleChild('host-c', false);
       await place1.settle('remote-s1');
-      t.ok('別ホストへ送るとき、デスクトップの local は手元の実 ID（host-local）へ写して送る',
-        JSON.stringify(savedByHost.get('remote-s1')) === '["host-local"]' && JSON.stringify(place1.childHostIds) === '["local"]',
+      t.ok('別ホストへ送るとき、手元は実 ID のまま送り、画面も同じ実 ID を保つ',
+        JSON.stringify(savedByHost.get('remote-s1')) === ownJson && JSON.stringify(place1.childHostIds) === ownJson,
         JSON.stringify({ saved: savedByHost.get('remote-s1'), ui: place1.childHostIds }));
 
-      // 新規作成でメインを別ホスト・子に local を選んだ場合も host-local へ写して送る
+      // 新規作成でメインを別ホスト・子に手元を選んだ場合も、手元の実 ID を送る
       sid = '';
       const place2 = makePlace();
       place2.selectMain('host-b');
-      place2.toggleChild('local', true);
-      await place2.applyNewSession('remote-new-1', ['local'], { hostId: 'host-b' });
-      t.ok('新規会話で別ホストをメイン・local を子に選んでも、相手には host-local を送り画面は local を保つ',
-        JSON.stringify(savedByHost.get('remote-new-1')) === '["host-local"]' && JSON.stringify(place2.place().childHostIds) === '["local"]',
+      place2.toggleChild(OWN, true);
+      await place2.applyNewSession('remote-new-1', [OWN], { hostId: 'host-b' });
+      t.ok('新規会話で別ホストをメイン・手元を子に選ぶと、相手にも画面にも手元の実 ID が残る',
+        JSON.stringify(savedByHost.get('remote-new-1')) === ownJson && JSON.stringify(place2.place().childHostIds) === ownJson,
         JSON.stringify({ saved: savedByHost.get('remote-new-1'), ui: place2.place().childHostIds }));
     }
 
@@ -907,27 +967,28 @@ export default async function (t) {
         command: async (command, args) => { calls.push({ target: 'host-b', command, args }); return { sessionId: 'b-new' }; },
       };
       const router = createHostRouter({
-        localHostId: () => 'host-local',
+        localHostId: () => OWN,
         localRequestHost: async (command, args) => { calls.push({ target: 'local', command, args }); return { sessionId: 'l-new' }; },
         hostConnections: { hostConnection: (id) => (id === 'host-b' ? hostB : { hostId: id, kind: 'none', state: 'error', generation: 0 }) },
       });
-      router.setCurrent('local', 'local-src');
+      router.setCurrent(OWN, 'local-src');
       router.noteSessionHost('remote-src', 'host-b');
 
       await router.requestHost('newSession', { hostId: 'host-b', cwd: '/b', sourceSessionId: 'local-src' });
       await router.requestHost('newSession', { cwd: '/a', sourceSessionId: 'remote-src' });
       await router.requestHost('newSession', { hostId: 'host-b', cwd: '/b', sourceSessionId: 'remote-src' });
 
-      t.ok('異なるホストの sourceSessionId は local←→host-b のどちら向きでも落とし、同じホストのときだけ残す',
+      t.ok('異なるホストの sourceSessionId は手元←→host-b のどちら向きでも落とし、同じホストのときだけ残す',
         calls[0].args.sourceSessionId === null
-        && calls[1].args.sourceSessionId === null
+        && calls[1].target === 'local' && calls[1].args.sourceSessionId === null
         && calls[2].args.sourceSessionId === 'remote-src',
         JSON.stringify(calls));
-      t.ok('keepsSourceSession も host-router と同じ結果になる（異ホストは false、同ホストは true）',
+      t.ok('keepsSourceSession も host-router と同じ結果になる（異ホストは false、同ホストは true、宛先が空なら false）',
         keepsSourceSession('local-src', 'host-b', { sessionHost: router.knownHostOfSession }) === false
-        && keepsSourceSession('remote-src', 'local', { sessionHost: router.knownHostOfSession }) === false
+        && keepsSourceSession('remote-src', OWN, { sessionHost: router.knownHostOfSession }) === false
         && keepsSourceSession('remote-src', 'host-b', { sessionHost: router.knownHostOfSession }) === true
-        && keepsSourceSession('local-src', 'local', { sessionHost: router.knownHostOfSession }) === true);
+        && keepsSourceSession('local-src', OWN, { sessionHost: router.knownHostOfSession }) === true
+        && keepsSourceSession('local-src', '', { sessionHost: router.knownHostOfSession }) === false);
     }
 
     // ---------------------------------------------------------------- 14. U-4-3 チャンネル操作の invoke 振り分け・op 引数 hostId の保持・承認/秘密/shell の別ホスト迂回防止
@@ -940,7 +1001,7 @@ export default async function (t) {
       });
       const conns = { 'host-a': makeConn('host-a'), 'host-b': makeConn('host-b') };
       const router = createHostRouter({
-        localHostId: () => 'host-local',
+        localHostId: () => OWN,
         localRequestHost: async (command, args) => { localCalls.push({ command, args }); return { ok: true, host: 'local' }; },
         hostConnections: { hostConnection: (id) => conns[id] ?? { hostId: id, kind: 'none', state: 'error', generation: 0 } },
       });
@@ -959,13 +1020,13 @@ export default async function (t) {
         && remoteCalls[2].args.op === 'channels.organizeThreads' && remoteCalls[2].args.args.name === 'A',
         JSON.stringify({ localCalls, remoteCalls }));
 
-      // 手元のチャンネル操作（hostId なし・'local'・localHostId と一致）は手元へ届き、hostId は残らない
+      // 手元のチャンネル操作（hostId なし・空・自分のホストの実 ID）は手元へ届き、hostId は残らない
       localCalls.length = 0;
       remoteCalls.length = 0;
       await actions.invoke('channels.archive', { channelId: 'c-local-1', on: true });
-      await actions.invokeOn('local', 'channels.archive', { channelId: 'c-local-2', on: false });
-      await actions.invokeOn('host-local', 'channels.archive', { channelId: 'c-local-3', on: true });
-      t.ok('手元のチャンネル操作（hostId なし・local・手元の実 ID）は手元へ届き、外側・内側とも hostId を残さない',
+      await actions.invokeOn(null, 'channels.archive', { channelId: 'c-local-2', on: false });
+      await actions.invokeOn(OWN, 'channels.archive', { channelId: 'c-local-3', on: true });
+      t.ok('手元のチャンネル操作（hostId なし・空・手元の実 ID）は手元へ届き、外側・内側とも hostId を残さない',
         remoteCalls.length === 0
         && localCalls.length === 3
         && localCalls.every((c) => c.command === 'invoke' && !('hostId' in c.args) && !('hostId' in (c.args.args ?? {})))
@@ -997,8 +1058,8 @@ export default async function (t) {
       // 承認・秘密の回答・shell 停止は、外側や内側の hostId を付けても持ち主以外のホストへ回せない
       localCalls.length = 0;
       remoteCalls.length = 0;
-      router.setCurrent('local', 's-local');
-      router.recordEvent('local', {
+      router.setCurrent(OWN, 's-local');
+      router.recordEvent(OWN, {
         type: 'waitingCards',
         cards: [
           { id: 'only-local-perm', sessionId: 's-local', secretRequest: { requestId: 'only-local-sec' } },
@@ -1035,10 +1096,10 @@ export default async function (t) {
       localCalls.length = 0;
       remoteCalls.length = 0;
       router.setCurrent('host-b', 's-b');
-      const unknownPermLocalHost = await router.requestHost('resolvePermission', { id: 'unknown-perm-remote', allow: true, hostId: 'local' }).then(() => null, (e) => e);
+      const unknownPermLocalHost = await router.requestHost('resolvePermission', { id: 'unknown-perm-remote', allow: true, hostId: OWN }).then(() => null, (e) => e);
       const unknownPermNoHost = await router.requestHost('resolvePermission', { id: 'unknown-perm-remote', allow: true }).then(() => null, (e) => e);
       const unknownSecNoHost = await router.requestHost('invoke', { op: 'secrets.answerRequest', args: { requestId: 'unknown-sec-remote', value: 'top-secret' } }).then(() => null, (e) => e);
-      const unknownSecLocalHost = await router.requestHost('invoke', { op: 'secrets.answerRequest', hostId: 'local', args: { requestId: 'unknown-sec-remote', value: 'top-secret' } }).then(() => null, (e) => e);
+      const unknownSecLocalHost = await router.requestHost('invoke', { op: 'secrets.answerRequest', hostId: OWN, args: { requestId: 'unknown-sec-remote', value: 'top-secret' } }).then(() => null, (e) => e);
       t.ok('今のホストがほかのホスト（host-b）のとき、記録の無い承認・秘密の id は送らずに unknown-id で失敗する',
         unknownPermLocalHost?.code === 'unknown-id'
         && unknownPermNoHost?.code === 'unknown-id'
@@ -1052,7 +1113,7 @@ export default async function (t) {
       remoteCalls.length = 0;
       await router.requestHost('resolvePermission', { id: 'dup-perm-2', allow: true, hostId: 'host-a' });
       await router.requestHost('invoke', { op: 'secrets.answerRequest', hostId: 'host-a', args: { requestId: 'dup-sec-2', value: 'secret-a' } });
-      await router.requestHost('resolvePermission', { id: 'dup-perm-2', allow: false, hostId: 'local' });
+      await router.requestHost('resolvePermission', { id: 'dup-perm-2', allow: false, hostId: OWN });
       t.ok('持ち主が 2 つある id でも、明示の hostId がその片方ならそのホストへ送り hostId は外す',
         remoteCalls.length === 2
         && remoteCalls[0].hostId === 'host-a' && remoteCalls[0].command === 'resolvePermission' && !('hostId' in remoteCalls[0].args)
@@ -1063,14 +1124,14 @@ export default async function (t) {
       // 3) 承認・秘密の要求の sessionId が別ホスト（手元）の会話でも、持ち主のホスト（host-b）へ送る
       localCalls.length = 0;
       remoteCalls.length = 0;
-      router.noteSessionHost('s-local', 'local');
-      router.setCurrent('local', 's-local');
+      router.noteSessionHost('s-local', OWN);
+      router.setCurrent(OWN, 's-local');
       router.recordEvent('host-b', {
         type: 'waitingCards',
         cards: [{ id: 'perm-on-b', sessionId: 's-b', secretRequest: { requestId: 'sec-on-b' } }],
       });
-      await router.requestHost('resolvePermission', { id: 'perm-on-b', allow: true, hostId: 'local', sessionId: 's-local' });
-      await router.requestHost('invoke', { op: 'secrets.answerRequest', hostId: 'local', sessionId: 's-local', args: { requestId: 'sec-on-b', sessionId: 's-local', value: 'secret-b' } });
+      await router.requestHost('resolvePermission', { id: 'perm-on-b', allow: true, hostId: OWN, sessionId: 's-local' });
+      await router.requestHost('invoke', { op: 'secrets.answerRequest', hostId: OWN, sessionId: 's-local', args: { requestId: 'sec-on-b', sessionId: 's-local', value: 'secret-b' } });
       t.ok('承認・秘密の要求に別ホストの sessionId や hostId が付いていても、持ち主の host-b へ送る',
         localCalls.length === 0
         && remoteCalls.length === 2
@@ -1283,6 +1344,8 @@ export default async function (t) {
           Object.assign(app, prevApp);
           globalThis.window = prevWindow;
           globalThis.addEventListener = prevAddEventListener;
+          // wireHosts は自分のホストの出どころを差し替える（Plus の土台 cloud1）。後の試験のために戻す
+          setOwnHostSource(() => OWN);
         }
       }
     }
@@ -1305,7 +1368,7 @@ export default async function (t) {
       });
       const conns = { 'host-a': makeConn('host-a'), 'host-b': makeConn('host-b') };
       const router = createHostRouter({
-        localHostId: () => 'host-local',
+        localHostId: () => OWN,
         localRequestHost: async (command, args) => { localCalls.push({ command, args }); return reply('local', command, args); },
         hostConnections: { hostConnection: (id) => conns[id] ?? { hostId: id, kind: 'none', state: 'error', generation: 0 } },
       });
@@ -1351,7 +1414,7 @@ export default async function (t) {
         JSON.stringify(hostsOf()));
 
       // 手元で始めた添付は、送っている間にほかのホストへ切り替えても手元へ続ける
-      router.setCurrent('local', 's-local');
+      router.setCurrent(OWN, 's-local');
       reset();
       const local = await router.requestHost('attachStart', { sessionId: 's-local', name: 'l.png', size: 4 });
       router.setCurrent('host-b', 's-b');
@@ -1407,5 +1470,6 @@ export default async function (t) {
 
   } finally {
     globalThis.WebSocket = prevWS;
+    setOwnHostSource(null);
   }
 }

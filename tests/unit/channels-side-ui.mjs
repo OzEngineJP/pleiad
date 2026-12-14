@@ -259,11 +259,12 @@ export default async function (t) {
     const sidebar = createSidebar({
       side: { setDirectory() {}, refreshChannelExtras() {} },
       workspaceHostsSettled: () => settled.promise,
+      ownHostId: () => 'host-own',
       plusHosts: () => hosts,
       hostStateOf: id => id === 'studio' ? studioState : 'ready',
       navigate: view => opened.push(view),
       async invokeOn(id, op) {
-        if (id === 'local' && op === 'bots.list') return reply.promise;
+        if (id === 'host-own' && op === 'bots.list') return reply.promise;
         if (id === 'studio' && op === 'bots.list') return studio.promise;
         return {};
       },
@@ -291,6 +292,7 @@ export default async function (t) {
     const routine = { kind: 'routine', id: 'saved' };
     const sidebar = createSidebar({
       side: { setDirectory() {}, refreshChannelExtras() {} },
+      ownHostId: () => 'host-own',
       async invoke(op) {
         if (op === 'routines.list') {
           listReads += 1;
@@ -316,7 +318,7 @@ export default async function (t) {
     } finally { sidebar.dispose(); }
   });
 
-  for (const hostId of ['local', 'studio']) await withPage(async () => {
+  for (const hostId of ['host-own', 'studio']) await withPage(async () => {
     const routine = { kind: 'routine', id: 'created-offline', hostId };
     const nextList = Promise.withResolvers();
     let reads = 0, onState;
@@ -329,12 +331,13 @@ export default async function (t) {
     };
     const sidebar = createSidebar({
       side: { setDirectory() {}, refreshChannelExtras() {} },
+      ownHostId: () => 'host-own',
       hostConnections: { hostConnection: id => id === 'studio' ? connection : null },
-      invoke: op => invokeOn('local', op), invokeOn,
+      invoke: op => invokeOn('host-own', op), invokeOn,
     }, () => ({ tab: 'chats', setDot() {} }));
     try {
       t.ok(`${hostId}: 切断前の一覧にはまだルーティンが無い`, !await sidebar.validView(routine));
-      if (hostId === 'local') sidebar.reconnected();
+      if (hostId === 'host-own') sidebar.reconnected();
       else { notify('offline'); notify('ready'); }
       t.ok(`${hostId}: 再接続で脇の一覧を読み直す`, reads === 2);
       const restored = sidebar.validView(routine);
@@ -359,6 +362,7 @@ export default async function (t) {
     const lists = [];
     const sidebar = createSidebar({
       side: { setDirectory() {}, refreshChannelExtras() {} },
+      ownHostId: () => 'host-own',
       async invoke(op) {
         if (op === 'routines.list') {
           const request = Promise.withResolvers();
@@ -399,7 +403,7 @@ export default async function (t) {
   await withPage(async () => {
     const slow = Promise.withResolvers();
     let directory, fail = false, botsUnavailable = false, localReads = 0;
-    const states = { local: 'cloud-stopped', studio: 'connecting' };
+    const states = { 'host-own': 'cloud-stopped', studio: 'connecting' };
     const listeners = new Map();
     const connections = Object.fromEntries(Object.keys(states).map(id => [id, {
       onState(fn) { listeners.set(id, fn); return () => listeners.delete(id); },
@@ -408,9 +412,10 @@ export default async function (t) {
       side: { setDirectory(data) { directory = data; }, refreshChannelExtras() {} },
       hostConnections: { hostConnection: id => connections[id] },
       hostStateOf: id => states[id],
+      ownHostId: () => 'host-own',
       plusHosts: () => [{ id: 'studio', status: 'online' }],
       async invokeOn(id, op) {
-        if (op === 'channels.list' && id === 'local') { localReads++; return slow.promise; }
+        if (op === 'channels.list' && id === 'host-own') { localReads++; return slow.promise; }
         if (op === 'channels.list' && fail) throw new Error('timeout');
         if (botsUnavailable && op === 'channels.list') return { channels: [{ id: 'latest', name: 'latest', kind: 'channel' }] };
         if (botsUnavailable && op === 'bots.list' && id === 'studio') throw Object.assign(new Error(), { code: 'bots-unavailable' });
@@ -447,13 +452,13 @@ export default async function (t) {
 
   // 出来事の発生元のホストだけ読み直す（止まったクラウドの一覧を、ほかのホストの出来事のたびに読まない）
   await withPage(async () => {
-    const states = { local: 'ready', A: 'ready', C: 'ready', B: 'cloud-stopped' };
+    const states = { 'host-own': 'ready', A: 'ready', C: 'ready', B: 'cloud-stopped' };
     const reads = [];
     const sidebar = createSidebar({
       side: { setDirectory() {}, refreshChannelExtras() {} },
       hostConnections: { hostConnection: () => ({}) },
       hostStateOf: id => states[id],
-      ownHostId: () => 'me',
+      ownHostId: () => 'host-own',
       plusHosts: () => ['A', 'B', 'C'].map(id => ({ id, status: 'online' })),
       async invokeOn(id, op) {
         if (op === 'channels.list') reads.push(id);
@@ -469,23 +474,22 @@ export default async function (t) {
     };
     try {
       await sidebar.load();
-      t.ok('最初の読み込みは止まったクラウドも含む全ホスト', [...new Set(reads)].sort().join() === 'A,B,C,local', reads.join());
+      t.ok('最初の読み込みは止まったクラウドも含む全ホスト', [...new Set(reads)].sort().join() === 'A,B,C,host-own', reads.join());
       // 読み込み中に重ねた load() は「全ホストをもう一度」の控えを残す。控えを使い切ってから部分読みを確かめる
       await settle();
       reads.length = 0;
       await sidebar.load();
-      t.ok('引数なしの load() は全ホストを読む', [...new Set(reads)].sort().join() === 'A,B,C,local', reads.join());
+      t.ok('引数なしの load() は全ホストを読む', [...new Set(reads)].sort().join() === 'A,B,C,host-own', reads.join());
       t.ok('ホスト A の出来事は A だけ読み直し、止まったクラウド B は読まない',
         await readBy({ type: 'channelPost', op: 'edit', hostId: 'A' }) === 'A', reads.join());
       t.ok('150 ms 以内に A と C から来たら A と C を読む（出来事の数だけ重ねない）',
         await readBy({ type: 'channelPost', hostId: 'A' }, { type: 'channelPost', hostId: 'C' }, { type: 'channelRead', hostId: 'A' }) === 'A,C' && reads.length === 2, reads.join());
-      t.ok('hostId の無い出来事は全ホストを読む', await readBy({ type: 'channelPost' }) === 'A,B,C,local');
-      t.ok('知らない hostId の出来事は全ホストを読む', await readBy({ type: 'channelPost', hostId: 'unknown' }) === 'A,B,C,local');
-      t.ok('全ホストの出来事が混ざれば全ホストを読む', await readBy({ type: 'channelPost', hostId: 'A' }, { type: 'channelsChanged' }) === 'A,B,C,local');
-      t.ok('local の出来事は手元だけ読む', await readBy({ type: 'channelPost', hostId: 'local' }) === 'local');
-      t.ok('この PC 自身のホスト id の出来事も手元だけ読む', await readBy({ type: 'botsChanged', hostId: 'me' }) === 'local');
-      t.ok('local とこの PC のホスト id は同じホストとして 1 回だけ読む',
-        await readBy({ type: 'channelPost', hostId: 'local' }, { type: 'channelPost', hostId: 'me' }) === 'local' && reads.length === 1, reads.join());
+      t.ok('hostId の無い出来事は全ホストを読む', await readBy({ type: 'channelPost' }) === 'A,B,C,host-own');
+      t.ok('知らない hostId の出来事は全ホストを読む', await readBy({ type: 'channelPost', hostId: 'unknown' }) === 'A,B,C,host-own');
+      t.ok('全ホストの出来事が混ざれば全ホストを読む', await readBy({ type: 'channelPost', hostId: 'A' }, { type: 'channelsChanged' }) === 'A,B,C,host-own');
+      t.ok('この PC 自身のホスト id の出来事は手元だけ読む', await readBy({ type: 'botsChanged', hostId: 'host-own' }) === 'host-own');
+      t.ok('手元の出来事が重なっても 1 回だけ読む',
+        await readBy({ type: 'channelPost', hostId: 'host-own' }, { type: 'channelPost', hostId: 'host-own' }) === 'host-own' && reads.length === 1, reads.join());
       // 手元の出来事は hostId を持たない。受けた接続（sourceHost）が渡ったときだけ、それを発生元にする
       const readFrom = async (ev, sourceHost) => {
         reads.length = 0;
@@ -493,29 +497,29 @@ export default async function (t) {
         await settle();
         return [...new Set(reads)].sort().join();
       };
-      t.ok('hostId の無い手元の出来事は、受けた接続 local だけ読む（止まったクラウドを読まない）',
-        await readFrom({ type: 'channelPost', op: 'edit' }, 'local') === 'local');
+      t.ok('hostId の無い手元の出来事は、受けた接続 host-own だけ読む（止まったクラウドを読まない）',
+        await readFrom({ type: 'channelPost', op: 'edit' }, 'host-own') === 'host-own');
       t.ok('出来事の hostId があれば、受けた接続より hostId を取る',
-        await readFrom({ type: 'channelPost', hostId: 'A' }, 'local') === 'A');
+        await readFrom({ type: 'channelPost', hostId: 'A' }, 'host-own') === 'A');
       t.ok('受けた接続が渡らなければ、hostId の無い出来事は今までどおり全ホスト',
-        await readFrom({ type: 'channelPost' }, undefined) === 'A,B,C,local');
-      t.ok('知らない接続が渡ったときも全ホスト', await readFrom({ type: 'channelPost' }, 'unknown') === 'A,B,C,local');
+        await readFrom({ type: 'channelPost' }, undefined) === 'A,B,C,host-own');
+      t.ok('知らない接続が渡ったときも全ホスト', await readFrom({ type: 'channelPost' }, 'unknown') === 'A,B,C,host-own');
       reads.length = 0;
       await sidebar.load();
-      t.ok('引数なしの load() は今までどおり全ホスト', [...new Set(reads)].sort().join() === 'A,B,C,local');
+      t.ok('引数なしの load() は今までどおり全ホスト', [...new Set(reads)].sort().join() === 'A,B,C,host-own');
     } finally { sidebar.dispose(); }
   });
 
   // 受けた接続は、onChannelEvent → channelsUi.onEvent → setupChannels → 脇まで通る。出来事の中身に hostId は書き足さない
   await withPage(async ui => {
     const reads = [];
-    const states = { local: 'ready', A: 'ready', B: 'cloud-stopped' };
+    const states = { 'host-own': 'ready', A: 'ready', B: 'cloud-stopped' };
     const channels = setupChannels({
       ...ui, botEnablement: { check: async () => 'on', request: async () => 'on' },
       hostConnections: { hostConnection: () => ({ state: 'ready', onState: () => () => {} }) },
-      hostStateOf: id => states[id], ownHostId: () => 'me',
+      hostStateOf: id => states[id], ownHostId: () => 'host-own',
       plusHosts: () => ['A', 'B'].map(id => ({ id, status: 'online' })),
-      invoke: async op => { if (op === 'channels.list') reads.push('local'); return {}; },
+      invoke: async op => { if (op === 'channels.list') reads.push('host-own'); return {}; },
       invokeOn: async (id, op) => { if (op === 'channels.list') reads.push(id); return {}; },
       forgetViews() {}, createDeleteConfirmation: () => ({}), createBotPage: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {},
       navigate() {}, openSession() {}, side: { setDirectory() {}, refreshChannelExtras() {} }, state: { sessions: [], backends: [] },
@@ -527,10 +531,10 @@ export default async function (t) {
     const seen = [];
     const probe = { onEvent: (e, replay, sourceHost) => { seen.push({ e, replay, sourceHost }); return true; } };
     try {
-      forwardChannelEvent(threadIndex, probe, ev, false, 'local');
+      forwardChannelEvent(threadIndex, probe, ev, false, 'host-own');
       forwardChannelEvent(threadIndex, probe, ev, false);
       t.ok('onChannelEvent は受けた接続を channelsUi へ渡し、渡らなければ渡さない',
-        seen.length === 2 && seen[0].sourceHost === 'local' && seen[1].sourceHost === undefined && indexed.length === 2
+        seen.length === 2 && seen[0].sourceHost === 'host-own' && seen[1].sourceHost === undefined && indexed.length === 2
         && seen[0].e === ev && !('hostId' in ev), JSON.stringify(seen));
       // 起動の読み込みが終わり、全ホストの答えが揃うまで待つ（受けた接続を渡さない出来事は全ホストを読む）
       await settle();
@@ -538,12 +542,12 @@ export default async function (t) {
       channels.onEvent(ev, false);
       await settle();
       t.ok('受けた接続を渡さない呼び出し（承認の履歴など）は今までどおり全ホストを読む',
-        [...new Set(reads)].sort().join() === 'A,B,local', reads.join());
+        [...new Set(reads)].sort().join() === 'A,B,host-own', reads.join());
       reads.length = 0;
-      channels.onEvent(ev, false, 'local');
+      channels.onEvent(ev, false, 'host-own');
       await settle();
       t.ok('setupChannels の onEvent は受けた接続を脇へ渡し、手元の出来事は手元だけ読む',
-        [...new Set(reads)].sort().join() === 'local' && reads.length === 1 && !('hostId' in ev), reads.join());
+        [...new Set(reads)].sort().join() === 'host-own' && reads.length === 1 && !('hostId' in ev), reads.join());
     } finally { channels.dispose?.(); }
   });
 
@@ -558,6 +562,7 @@ export default async function (t) {
       side: { connectChannels(api) { search = api; }, setDirectory(data) { directory = data; }, refreshChannelExtras() {} },
       showSidebarMenu(_x, _y, entries) { menu = entries; },
       navigate: view => opened.push(view),
+      ownHostId: () => 'host-own',
       async invoke(op, args) {
         if (op === 'channels.search') {
           searchQuery = args.query;
@@ -615,7 +620,7 @@ export default async function (t) {
     const local = [];
     try {
       app.state = { runningIds: new Set(['here']), stopping: new Set() };
-      app.transport = { request: (...args) => local.push(args) };
+      app.transport = { helloHostId: 'host-own', request: (...args) => local.push(args) };
       app.requestHost = app.transport.request;
       wireHosts({ protocolVersion: 1 });
       app.hostConnections.hostConnection = hostId => ({
@@ -747,7 +752,7 @@ export default async function (t) {
       const localCalls = [];
       const remoteCalls = [];
       const router = createHostRouter({
-        localHostId: () => 'host-local',
+        localHostId: () => 'host-own',
         localRequestHost: async (command, args) => { localCalls.push({ command, args }); return { ok: true }; },
         hostConnections: {
           hostConnection: (id) => ({
@@ -832,6 +837,8 @@ export default async function (t) {
       await ui.show({ kind: 'channel', id: 'c-local' });
       localCalls.length = 0;
       remoteCalls.length = 0;
+      router.noteSessionHost('s-local', 'host-own');
+      router.noteSessionHost('c-local', 'host-own');
       await channelsHost.runShell({ sessionId: 's-local', runId: 'r-local', command: 'pwd' });
       await channelsHost.requestAttachment('attachStart', { sessionId: 'c-local', name: 'x.png', size: 1 });
       t.ok('手元の面では channelActions は今までどおり手元へ送る（hostId を付けない）',

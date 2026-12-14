@@ -10,6 +10,8 @@ import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { N, installDomStub } from '../lib/dom-stub.mjs';
 import { createSidebar } from '../../web/channels/sidebar.mjs';
+// 自分のホストの実 ID（hello で分かる。別名 OWN は無い）
+const OWN = 'ownhostownhostownhostownh';
 import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
 
 export const name = 'server-status-repair';
@@ -52,19 +54,19 @@ export default async function (t) {
     let studioState = 'ready';
     let triggerRender = null;
     const host = {
-      invokeBase: (op, args = {}) => invokeOnHost('local', op, args),
-      invoke: (op, args = {}) => invokeOnHost('local', op, args),
+      invokeBase: (op, args = {}) => invokeOnHost(OWN, op, args),
+      invoke: (op, args = {}) => invokeOnHost(OWN, op, args),
       invokeOn: async (hostId, op, args = {}) => {
-        if (op.startsWith('statuses.')) statusCalls.push({ hostId: hostId ?? 'local', op });
-        if (op === 'statuses.rename') renameCalls.push({ hostId: hostId ?? 'local', args });
-        if (slowLocalChannels && op === 'channels.list' && hostId === 'local') await sleep(200);
+        if (op.startsWith('statuses.')) statusCalls.push({ hostId: hostId ?? OWN, op });
+        if (op === 'statuses.rename') renameCalls.push({ hostId: hostId ?? OWN, args });
+        if (slowLocalChannels && op === 'channels.list' && hostId === OWN) await sleep(200);
         return invokeOnHost(hostId, op, args);
       },
-      localHost: () => ({ id: 'local', name: 'この PC' }),
+      localHost: () => ({ id: OWN, name: 'この PC' }),
       ownHostId: () => 'host-a',
       plusHosts: () => [{ id: 'studio', name: 'Studio', online: studioState === 'ready' }],
       remoteHosts: () => ({}),
-      hostStateOf: (id) => (id === 'local' ? 'ready' : studioState),
+      hostStateOf: (id) => (id === OWN ? 'ready' : studioState),
       side: {
         setDirectory() {},
         setFace() {},

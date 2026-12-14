@@ -5,6 +5,7 @@ import { resolvedModel } from '../../composer-controls.mjs';
 import { compatModelText } from '../../compat-models.mjs';
 import { createSaveOperation } from './save-operation.mjs';
 import { setShownOnChange } from '../shown-state.mjs';
+import { hostOrOwn } from '../../host-ref.mjs';
 
 /** 予約の帯と、その中の札の出し隠し。描き直しのたびに呼ばれるので、変わるときだけ短く動かす（Issue #184） */
 const showNote = (node, on) => setShownOnChange(node, on, { kind: 'fast' });
@@ -169,7 +170,7 @@ export function mountMainSessionSettings(ports) {
    * できた会話へ、作っている間に選んだ設定を流す（作業場所 → 選んだ順の変更）。newSession の引数に載せた分（持ち越した設定）も、
    * 覚える印（rememberModel など）とエージェントの切り替えに伴う既定への戻りは予約を通すのが正本なので、もう一度流す（同じ値なら予約は変わらない）
    */
-  function sendDraftSettings(draft, sessionId, requestedCwd, { inherited = false, hostId = 'local' } = {}) {
+  function sendDraftSettings(draft, sessionId, requestedCwd, { inherited = false, hostId } = {}) {
     const chosenCwd = draft.cwd;
     if (chosenCwd && chosenCwd !== requestedCwd) reserveSettings({ cwd: chosenCwd }, sessionId);
     for (const patch of draft.changes ?? []) reserveSettings(patch, sessionId);
@@ -178,7 +179,7 @@ export function mountMainSessionSettings(ports) {
     const explicit = Array.isArray(draft.childHosts);
     if (!explicit && inherited) return Promise.resolve();
     const childHosts = explicit ? draft.childHosts : [];
-    return Promise.resolve(ports.applyNewChildHosts?.(sessionId, childHosts, { hostId })).catch(() => {});
+    return Promise.resolve(ports.applyNewChildHosts?.(sessionId, childHosts, { hostId: hostOrOwn(hostId) })).catch(() => {});
   }
   /**
    * 設定を保存できなかった会話では、入力欄の上に理由と「再試行」「選び直す」（作業ディレクトリのとき）「取り消す」を出し、

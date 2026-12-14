@@ -16,6 +16,8 @@ import { open } from './ws-client.mjs';
 const CLOUD_HOST_ENTRY = fileURLToPath(new URL('./cloud-host-main.mjs', import.meta.url));
 const HOST_HTTP_PREFIX = '/_multi-host-http/';
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' };
+/** 手元のサーバーの実 ID の代わり。画面は接続の hello（ready フレームの hostId）でこれを自分のホストの ID として知る（別名 'local' は無い） */
+export const OWN_HOST_ID = 'ownhostownhostownhostownh';
 
 /** レガシー形式の会話を、起動前のデータ置き場へ入れる（サーバーの移行で DB へ載る） */
 export async function seedLegacyConversations(dataDir, rows, backend = 'fake') {
@@ -84,7 +86,7 @@ function remoteHostEntries(remoteHosts) {
   }]));
 }
 
-/** 画面のオリジン。通常の HTTP は手元へ、/ws は token で手元・ほかのホストへ分ける */
+/** 画面のオリジン。通常の HTTP は手元へ、/ws は token で手元・ほかのホストへ分ける。local.hostId があれば、手元の hello（ready）の hostId をそれにする */
 export async function startMultiHostProxy({ local, remoteHosts }) {
   const hosts = Object.fromEntries(remoteHosts.map(host => [host.hostId, host]));
   const byToken = new Map([[local.token, ['local', local]], ...remoteHosts.map(host => [host.token, [host.hostId, host]])]);
@@ -116,7 +118,9 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
       if (key === 'local') {
         try {
           const frame = JSON.parse(String(data));
-          if (frame.kind === 'event' && frame.event?.type === 'running') {
+          if (frame.kind === 'ready' && local.hostId) {
+            data = Buffer.from(JSON.stringify({ ...frame, hostId: local.hostId }));
+          } else if (frame.kind === 'event' && frame.event?.type === 'running') {
             frame.event.remoteHosts = { ...(frame.event.remoteHosts ?? {}), ...remoteHostEntries(remoteHosts) };
             data = Buffer.from(JSON.stringify(frame));
           } else if (frame.kind === 'response' && runningResponses.delete(frame.id) && frame.ok) {
@@ -227,14 +231,14 @@ export async function startMultiHostScreenFixture({ root = os.tmpdir(), remoteCo
     await client.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
     // 画面が行へ付ける hostId は、サーバーが名乗る値ではなく、デスクトップの main が返すホスト一覧の id。
     // この fixture はその一覧の役も持つので、ほかのホストの id を明示して bridge と running 注入の両方に同じ値を使う。
-    const hostId = name === 'local' ? 'local' : `fixture-host-${name}`;
+    const hostId = name === 'local' ? OWN_HOST_ID : `fixture-host-${name}`;
     return { name, dir, dataDir, cwd, server, client, sharedId, hostId, cloud: cloud && { ...cloud, state: cloud.startAs ?? 'ready' } };
   };
   const local = localHost = await make('local', 0, localOptions);
   const remotes = [];
   for (let i = 0; i < remoteCount; i++) remotes.push(await make(`remote-${i + 1}`, i + 1, remoteOptions[i]));
   const proxy = await startMultiHostProxy({
-    local: { port: local.server.port, token: local.server.token },
+    local: { port: local.server.port, token: local.server.token, hostId: local.hostId },
     remoteHosts: remotes.map(host => ({ hostId: host.hostId, name: host.name, port: host.server.port, token: host.server.token,
       ...(host.cloud ? { cloud: true, online: host.cloud.state === 'ready', ...(host.cloud.mine === false ? { mine: false } : {}) } : {}) })),
   });

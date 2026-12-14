@@ -6,9 +6,14 @@ import { configureMessageRefs, messageLink, parseMessageLink, shortAddress, MAX_
 import { absoluteAppLink, isAppLink, isLoopback } from '../../web/message-link.mjs';
 import { frameMessageTarget, readFrameRoute } from '../../web/frame-routes.mjs';
 import { renderMarkdown } from '../../web/md-render.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'message-refs';
 export const title = '発言へのリンク: 今の住所 + ?msg= で作り、読み戻せる / ループバック・ワークスペース・別の Pleiad・古い返信の見分け';
+
+// 自分のホストの実 ID（手元を表す別名は持たない）
+const OWN = 'ownhostownhostownhostownh';
+setOwnHostSource(() => OWN);
 
 const ORIGIN = 'http://127.0.0.1:7777';
 const loc = (search = '') => ({ origin: ORIGIN, pathname: '/', search });
@@ -214,7 +219,7 @@ export default async function (t) {
 const text = (s) => ({ type: 'text', text: s });
 const para = (s) => ({ type: 'paragraph', content: [text(s)] });
 const item = (s) => ({ type: 'listItem', content: [para(s)] });
-const LOCAL_VIEW = () => ({ hostId: 'local', sessionId: null });
+const LOCAL_VIEW = () => ({ hostId: OWN, sessionId: null });
 
 /** ページへのリンク（#pleiad/pages/<id>）: カードにし、画面に映ったらページの頭を読み、押すとアプリの中で開く */
 async function pageLinks(t) {
@@ -316,7 +321,7 @@ async function pageLinks(t) {
   const card = await resolveMessageRef(pageRef).promise;
   t.ok('ページのカード: 題・置き場所（この PC）・頭の数段・右の画像', card.state === 'ok' && card.page === true && card.kind === 'page' && card.name === '設計メモ'
     && card.where === 'pc' && card.peek?.length === 6 && card.image === 'data:image/png;base64,iVBOR' && card.view === false, JSON.stringify(card));
-  t.ok('この PC から読み、画像は使える最初の 1 枚だけ読む', isDeepStrictEqual(pageReads[0], { pageId: 'pg-1', place: 'pc', hostId: 'local', sessionId: null })
+  t.ok('この PC から読み、画像は使える最初の 1 枚だけ読む', isDeepStrictEqual(pageReads[0], { pageId: 'pg-1', place: 'pc', hostId: OWN, sessionId: null })
     && thumbReads.length === 1 && thumbReads[0].attachmentId === 'ok', JSON.stringify({ pageReads, thumbReads }));
   t.ok('読んだ中身は覚え、次のカードは映るのを待たずに出す', cachedMessageRef(pageRef)?.name === '設計メモ');
   await resolveMessageRef(at('pg-1')).promise;
@@ -343,7 +348,7 @@ async function pageLinks(t) {
   const loosePage = parseMessageLink(ORIGIN.replace(':7777', ':8888') + '/#pleiad/pages/pg-missing', ORIGIN);
   t.ok('番号の違うループバックで見つからないページは、消えたと言わず別の Pleiad の札', (await resolveMessageRef(loosePage).promise).state === 'ext');
   t.ok('別の Pleiad のページは読みに行かない', (await resolveMessageRef(parseMessageLink('https://other.example/#pleiad/pages/pg-1', ORIGIN)).promise).state === 'ext'
-    && !pageReads.some((read) => read.pageId === 'pg-1' && read.hostId !== 'local'));
+    && !pageReads.some((read) => read.pageId === 'pg-1' && read.hostId !== OWN));
   t.ok('大きすぎる画像・画像でない添付は右に出さない', (await resolveMessageRef(at('pg-huge')).promise).image === null
     && (await resolveMessageRef(at('pg-html')).promise).image === null);
 

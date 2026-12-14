@@ -275,7 +275,7 @@ try {
     const { calls } = await read('call.ended', { since: 0 });
     const call = calls.find(c => c.callId === humanId);
     const tx = await read('call.transcript', { callId: humanId, offset: 0, limit: 10 });
-    const saved = await invoke('callPages.save', { hostId: 'local', call, selfId: tx.selfId,
+    const saved = await invoke('callPages.save', { hostId: 'ownhostownhostownhostownh', call, selfId: tx.selfId,
       selfName: 'alice', posts: tx.posts, offset: 0, complete: true });
     check(Boolean(saved.pageId), '人との通話を保存できる');
     const reader = await person('', { hash: '#pleiad/pages/' + saved.pageId });

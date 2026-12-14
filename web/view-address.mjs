@@ -5,6 +5,7 @@
 //   会話（一時チャットのスレッド）は channelId 'home' と sessionId。発言へ送るなら uuid。
 //   スレッドは channelId と threadId。投稿へ送るなら postId。bot のページは botId、ルーティンは routineId。
 // web/view-state.mjs（バックグラウンドの詳細の開閉の引き継ぎ）とは別物。
+import { isOtherHost } from './host-ref.mjs';
 import { frameHash, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
 
 export const HOME = 'home';
@@ -129,7 +130,7 @@ export function createNativeNavigation({ navigate, setTab, openSession, openChan
       const address = toAddress(input);
       if (!address) return;
       // ほかのホストの場所は URL の経路に載せない（読み直しには保存値を使う）。URL を通さず、ホストを添えて直接開く
-      if (address.hostId && address.hostId !== 'local') {
+      if (isOtherHost(address.hostId)) {
         const opened = openHostView?.(address);
         if (opened !== undefined) return opened;
         // ほかのホストの会話も URL を通さない（URL の経路はホストを持たず、手元の同じ id の会話を開いてしまう）
@@ -195,7 +196,7 @@ export function createClientNativeRoutes(ports) {
     const address = ports.nativeAddress;
     const area = readFrameRoute(location.hash)?.area;
     // 他のホストの会話では URL に前の場所が残る。読み直す直前にだけ外し、保存した会話から開く。
-    if (state.current && address?.sessionId === state.current && address.hostId && address.hostId !== 'local' && (!location.hash || area === 'chats' || area === 'channels')) {
+    if (state.current && address?.sessionId === state.current && isOtherHost(address.hostId) && (!location.hash || area === 'chats' || area === 'channels')) {
       const storage = getStorage();
       const options = { workspaceId: workspaceIdOf() };
       writeAddress(storage, address, options);
@@ -209,7 +210,7 @@ export function createClientNativeRoutes(ports) {
   function noteNativeAddress(view) {
     const address = toAddress(view);
     ports.nativeAddress = address;
-    const remote = Boolean(address?.hostId && address.hostId !== 'local');
+    const remote = isOtherHost(address?.hostId);
     const storage = getStorage();
     const workspaceId = workspaceIdOf();
     if (address && storage) {
@@ -351,7 +352,7 @@ export function createViewAddress({ storage, openSession, openChannels, location
     /** 見ている場所が替わった（開いた側が知らせる）。残す */
     note(input) {
       const a = toAddress(input);
-      if (!a || (a.hostId && a.hostId !== 'local') || sameAddress(a, current)) return;
+      if (!a || isOtherHost(a.hostId) || sameAddress(a, current)) return;
       current = storedAddress(a);
       const hash = addressHash(current);
       const previous = addressFromHash(location.hash);

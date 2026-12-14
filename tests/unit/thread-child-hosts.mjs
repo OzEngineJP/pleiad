@@ -10,7 +10,7 @@ export const title = 'スレッドの「子にも許可」: 描画で取得し�
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 export default async function (t) {
-  const hosts = [{ id: 'local' }, { id: 'h2' }, { id: 'h3' }];
+  const hosts = [{ id: 'host-own' }, { id: 'h2' }, { id: 'h3' }];
   const session = { sessionId: 's1' };
   const make = (handler) => {
     const calls = [];
@@ -104,7 +104,7 @@ export default async function (t) {
     w.cache.store('s1', ['h3']);
     t.ok('保存した結果はそのまま入れ物に入る（取得は増えない）', JSON.stringify(w.view().childHostIds) === '["h3"]' && w.calls.length === 1, JSON.stringify({ view: w.view(), calls: w.calls.length }));
     const fresh = childHostsView({ cache: w.cache, session: {}, hosts, hasThread: true, savedHosts: undefined });
-    const saved = childHostsView({ cache: w.cache, session: {}, hosts, hasThread: true, savedHosts: ['h2', 'local'] });
+    const saved = childHostsView({ cache: w.cache, session: {}, hosts, hasThread: true, savedHosts: ['h2', 'host-own'] });
     t.ok('会話が無い新しいスレッドは、未選択なら []（0 台）。選んでいれば保存した一覧（メインを除く）', fresh.childHostIds.length === 0 && saved.childHostIds.join() === 'h2', JSON.stringify({ fresh, saved }));
     t.ok('ホストが 1 台だけなら触れない', childHostsView({ cache: w.cache, session, hosts: [hosts[0]], hasThread: true }).childDisabled === true);
   }

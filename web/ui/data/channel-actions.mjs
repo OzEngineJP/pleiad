@@ -1,11 +1,12 @@
+import { isOwnHost } from '../../host-ref.mjs';
 /** Create the operations shared by the Channels body and sidebar. */
 export function createChannelActions(request, { hostId } = {}) {
-  // hostId を渡して作った口は、その面を見ている間だけ有効な束縛。'local'・null は手元（hostId を付けない）
+  // hostId を渡して作った口は、その面を見ている間だけ有効な束縛。自分のホストの ID・null は手元（hostId を付けない）
   const bound = hostId !== undefined;
   const hostNow = typeof hostId === 'function' ? hostId : () => hostId;
   const hostFor = (explicit) => {
     const at = explicit !== undefined ? explicit : (bound ? hostNow() : null);
-    return at && at !== 'local' ? at : null;
+    return at && !isOwnHost(at) ? at : null;
   };
   // 宛先は外側の hostId。ルーターが送る前に外すので、サーバーの操作の入力には残らない
   const withHost = (args = {}, explicit) => {
@@ -18,8 +19,8 @@ export function createChannelActions(request, { hostId } = {}) {
   const requestOnHost = (command, args, options) => request(command, withHost(args), options);
   // extra: 操作の入力ではなく、送り先の接続に渡す外側の欄（状態の操作の workspaceId。core/remote/browser-workspace.mjs の resolveStatusWorkspace）
   const invoke = (op, args = {}, extra = {}, options) => request('invoke', { ...extra, op, args }, options);
-  // ほかのホストの操作（U-4-3）。ルーターが外側の hostId で振り分け、送る前に外す（web/host-router.mjs）。'local' は今の口
-  const invokeOn = (hostId, op, args = {}, extra = {}, options) => (hostId && hostId !== 'local'
+  // ほかのホストの操作（U-4-3）。ルーターが外側の hostId で振り分け、送る前に外す（web/host-router.mjs）。自分のホストの ID・空は今の口
+  const invokeOn = (hostId, op, args = {}, extra = {}, options) => (hostId && !isOwnHost(hostId)
     ? request('invoke', { ...extra, op, args, hostId }, options)
     : request('invoke', { ...extra, op, args }, options));
   const routing = {

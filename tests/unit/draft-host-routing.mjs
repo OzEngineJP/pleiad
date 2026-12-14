@@ -2,7 +2,7 @@
 //   - 保存も「会話があるか」の確かめも、下書きのホストへ送る（画面を開き直して会話のホストをルーターが忘れても、手元へ送らない）
 //   - 捨てるのは、そのホスト自身が「会話が無い」と答えたときだけ（本当に消した会話）
 //   - ホストの口が使えない（止まったクラウド・切れている）ときは、起こさず・待たず・捨てず、更新は止めない
-//   - ホストを持たない下書き（前の版が残したもの）は、「無い」と返っても捨てない。その会話を開いて書けば、ホストを持つ
+//   - ホストを持たない下書き（前の版が残したもの）は、どこへも送らず（NO_HOST）、捨てない。その会話を開いて書けば、ホストを持つ
 //   - 手元のホストだけを使う人の動きは変えない（手元の会話は手元へ送り、手元が「無い」と答えれば捨てる）
 import { createHostRouter } from '../../web/host-router.mjs';
 import { createConversationDrafts, createDraftSessionExists } from '../../web/ui/data/conversation-drafts.mjs';
@@ -10,6 +10,7 @@ import { createConversationDrafts, createDraftSessionExists } from '../../web/ui
 export const name = 'draft-host-routing';
 export const title = '下書きの宛先: 保存も確かめも下書きのホストへ・そのホストが「無い」と答えたときだけ捨てる・使えないホストは待たずに残す';
 
+const OWN = 'ownhostownhostownhostownh';
 const throws = async (promise) => { try { await promise; return null; } catch (e) { return e.message; } };
 const notFound = () => Object.assign(new Error('session not found'), { code: 'SESSION_NOT_FOUND' });
 const stopped = () => Object.assign(new Error('cloud-stopped'), { hostId: 'org', state: 'cloud-stopped' });
@@ -28,7 +29,7 @@ function rig() {
     return {};
   };
   const newRouter = () => createHostRouter({
-    localHostId: () => 'host-local',
+    localHostId: () => OWN,
     localRequestHost: answer('local'),
     hostConnections: {
       hostConnection: id => ({ hostId: id, kind: 'desktop', state: 'ready', generation: 1, command: answer('org') }),
@@ -132,7 +133,8 @@ export default async function (t) {
     reply.local.exists = () => { throw notFound(); };
     const app = open();
     app.drafts.replace('s-old', { text: '前の版の下書き', attached: [], dirty: true });
-    t.ok('ホストを持たない下書きは、「無い」と返っても更新を止めない', (await throws(app.drafts.flush())) === null);
+    const failed = await throws(app.drafts.flush());
+    t.ok('ホストを持たない下書きは、手元へ送らず宛先なし（NO_HOST）で失敗する', /NO_HOST/.test(failed ?? '') && log.local.length === 0 && log.org.length === 0, JSON.stringify({ failed, log }));
     t.ok('ホストを持たない下書きは捨てない（別のホストの会話かもしれない）', app.drafts.get('s-old')?.text === '前の版の下書き');
     clear();
     reply.org.save = () => ({});
@@ -146,11 +148,11 @@ export default async function (t) {
   {
     const { log, reply, open, clear } = rig();
     const app = open();
-    app.router.setCurrent('local', 's1');
+    app.router.setCurrent(OWN, 's1');
     await app.drafts.edit('s1', { text: '手元の書きかけ', attached: [] }, { debounce: false });
-    t.ok('手元の会話は手元へ送る', log.local.length === 1 && log.org.length === 0 && app.drafts.get('s1')?.hostId === 'local' && app.drafts.get('s1')?.dirty === false, JSON.stringify(log));
+    t.ok('手元の会話は手元へ送る', log.local.length === 1 && log.org.length === 0 && app.drafts.get('s1')?.hostId === OWN && app.drafts.get('s1')?.dirty === false, JSON.stringify(log));
     clear();
-    app.drafts.replace('s-del', { text: '消した手元の会話', attached: [], dirty: true, hostId: 'local' });
+    app.drafts.replace('s-del', { text: '消した手元の会話', attached: [], dirty: true, hostId: OWN });
     reply.local.save = () => { throw new Error('セッションが見つかりません'); };
     reply.local.exists = () => { throw notFound(); };
     t.ok('手元が「無い」と答えても更新は止めない', (await throws(app.drafts.flush())) === null);

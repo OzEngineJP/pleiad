@@ -11,6 +11,7 @@ import { createHostAgents, fitChoiceToHost, fitChangesToHost, newConversationCwd
 import { createClientRuntime } from '../../web/client-runtime.mjs';
 import { createSessionSettings } from '../../web/ui/data/session-settings.mjs';
 import { endpointOf } from '../../web/agent-connections.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'remote-composer-host';
 export const title = '別の PC から使うホストの入力欄: エージェント・モデル・既定・フォルダーを、手元ではなく会話のホストから取る';
@@ -19,16 +20,18 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 const settle = async () => { for (let i = 0; i < 8; i++) await tick(); };
 
 export default async function (t) {
+  setOwnHostSource(() => 'host-own');
+  t.after?.(() => setOwnHostSource(null));
   // ---- 一覧の鍵と問い合わせ: ほかのホストはホストを足して分ける。手元は今までと同じ形 ----
   {
     const local = vocabKey({ backend: 'codex', account: '', cwd: '/w' });
     t.ok('手元の鍵は今までと同じ形（エージェント・アカウント・作業場所の 3 つ）', local === JSON.stringify(['codex', '', '/w'])
-      && vocabKey({ backend: 'codex', cwd: '/w', hostId: 'local' }) === local && vocabKey({ backend: 'codex', cwd: '/w', hostId: '' }) === local);
+      && vocabKey({ backend: 'codex', cwd: '/w', hostId: 'host-own' }) === local && vocabKey({ backend: 'codex', cwd: '/w', hostId: '' }) === local);
     t.ok('ほかのホストの鍵は、同じエージェント・作業場所でも手元の鍵と違い、ホストごとにも違う',
       vocabKey({ backend: 'codex', cwd: '/w', hostId: 'host-b' }) !== local
       && vocabKey({ backend: 'codex', cwd: '/w', hostId: 'host-b' }) !== vocabKey({ backend: 'codex', cwd: '/w', hostId: 'host-c' }));
     t.ok('モデルの一覧の問い合わせは、ほかのホストならホストを付ける（手元は付けない）',
-      modelsRequest({ backend: 'codex', hostId: 'host-b' }).hostId === 'host-b' && !('hostId' in modelsRequest({ backend: 'codex', hostId: 'local' })));
+      modelsRequest({ backend: 'codex', hostId: 'host-b' }).hostId === 'host-b' && !('hostId' in modelsRequest({ backend: 'codex', hostId: 'host-own' })));
     t.ok('エフォートの問い合わせと段の鍵も、ほかのホストならホストを付けて分ける',
       effortRequest({ backend: 'codex', model: 'm', hostId: 'host-b' }).hostId === 'host-b' && !('hostId' in effortRequest({ backend: 'codex', model: 'm' }))
       && effortsKeyOf({ backend: 'codex', model: 'm', hostId: 'host-b' }) !== effortsKeyOf({ backend: 'codex', model: 'm' }));
@@ -78,11 +81,11 @@ export default async function (t) {
     t.ok('手元に作るときは今までどおり（入力欄のフォルダー → 手元のホーム）',
       newConversationCwd({ composerCwd: 'C:/w', localHome: 'C:/home' }) === 'C:/w' && newConversationCwd({ localHome: 'C:/home' }) === 'C:/home');
     t.ok('ほかのホストに作るとき、入力欄のフォルダーが手元のものなら、そのホストのホーム',
-      newConversationCwd({ composerCwd: 'C:/w', cwdHost: 'local', host: 'host-b', hostHome: '/home/b', localHome: 'C:/home' }) === '/home/b');
+      newConversationCwd({ composerCwd: 'C:/w', cwdHost: 'host-own', host: 'host-b', hostHome: '/home/b', localHome: 'C:/home' }) === '/home/b');
     t.ok('そのホストで選んだフォルダーなら、それを使う',
       newConversationCwd({ composerCwd: '/home/b/repo', cwdHost: 'host-b', host: 'host-b', hostHome: '/home/b' }) === '/home/b/repo');
     t.ok('そのホストのホームが分からなければ空（サーバーがそのホストのホームにする）。手元のパスは送らない',
-      newConversationCwd({ composerCwd: 'C:/w', cwdHost: 'local', host: 'host-b', localHome: 'C:/home' }) === '');
+      newConversationCwd({ composerCwd: 'C:/w', cwdHost: 'host-own', host: 'host-b', localHome: 'C:/home' }) === '');
     t.ok('明示の cwd はどのホストでも優先', newConversationCwd({ cwd: '/given', composerCwd: 'C:/w', host: 'host-b', hostHome: '/home/b' }) === '/given');
   }
 
@@ -105,7 +108,7 @@ export default async function (t) {
       },
     });
     t.ok('手元は扱わない（一覧は null で、呼ぶ側が手元の一覧を使う）',
-      !agents.isRemote('local') && !agents.isRemote('') && agents.listOn('local') === null && agents.defaultOn('local') === null && agents.rowsOn('local') === null);
+      !agents.isRemote('host-own') && !agents.isRemote('') && agents.listOn('host-own') === null && agents.defaultOn('host-own') === null && agents.rowsOn('host-own') === null);
     t.ok('まだ読めていないホストは null（手元の一覧で代わりにしない）', agents.listOn('host-b') === null && agents.defaultOn('host-b') === null);
     const first = agents.load('host-b');
     t.ok('読んでいる間の呼び出しは同じ約束に相乗りする', agents.load('host-b') === first);
@@ -205,7 +208,7 @@ async function openRemoteConversation(t) {
     const ready = (id, homeDir) => ({ hostId: id, state: 'ready', generation: 1, ready: { homeDir }, capabilities: {}, onState() {} });
     const hostConnections = {
       hasTransport: () => true, hostStateIfOpen: () => 'ready',
-      hostConnection: (id) => (id === 'host-b' ? ready('host-b', '/home/b') : ready('local', 'C:/home')),
+      hostConnection: (id) => (id === 'host-b' ? ready('host-b', '/home/b') : ready('host-own', 'C:/home')),
     };
     const effortCmd = async () => ({ '': {}, high: {} });
     const effortsLoader = createEffortsLoader({ cmd: effortCmd });
@@ -314,7 +317,7 @@ async function mainControlsOnRemoteHost(t) {
       generation: 1, ready: { homeDir }, capabilities: {}, onState() {} });
     const hostConnections = {
       hasTransport: () => true, hostStateIfOpen: () => 'ready',
-      hostConnection: (id) => (id === 'host-b' ? ready('host-b', '/home/b') : ready('local', 'C:/home')),
+      hostConnection: (id) => (id === 'host-b' ? ready('host-b', '/home/b') : ready('host-own', 'C:/home')),
     };
     const effortCmd = async (command, args) => { effortReads.push(args); return { '': {} }; };
     const effortsLoader = createEffortsLoader({ cmd: effortCmd });
@@ -380,7 +383,7 @@ async function mainControlsOnRemoteHost(t) {
 
     // 手元に戻す
     ports.draft.changes = [{ backend: 'claude', model: 'opus' }];
-    controls.presetDraftHost('local');
+    controls.presetDraftHost('host-own');
     choice = controls.composerSelection();
     t.ok('手元に戻すと、手元で選んだエージェントとモデルに戻る', choice.backend === 'claude' && choice.model === 'opus' && !choice.hostId, JSON.stringify(choice));
     t.ok('描き直しを頼んでいる', paints > 0);

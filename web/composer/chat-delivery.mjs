@@ -4,6 +4,7 @@ import { t, lang as uiLang } from '../i18n.mjs';
 import { createSender } from './sender.mjs';
 import { attachmentLine } from '../timeline.mjs';
 import { keepsSourceSession } from '../workspace-hosts.mjs';
+import { hostOrOwn, isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
 
 export function createChatDelivery(ports) {
   let delivery, outboxes, receipts, saveReceipts, refreshOutbox, settleReceipt, cancelReceipt, receiptFor, sendingIds, unsentLocal, conversationWrites, chatSender;
@@ -162,7 +163,7 @@ export function createChatDelivery(ports) {
   async function refreshSendSettings(request, read, { retry, cold, waited, createdSession }) {
     const { sessionId, settings } = request;
     // ほかのホストの会話: 押した時の設定がそのホストで使えるか、毎回そのホストの一覧で確かめる（手元の一覧で選んだものを送らない）
-    const host = ports.hostOfSession?.(sessionId) ?? 'local';
+    const host = ports.hostOfSession?.(sessionId) ?? ownHostIdOrNull();
     if (ports.hostAgents?.isRemote(host)) return settings?.backend ? remoteSendSettings(settings, await read('backends', {}), host) : settings;
     if (!retry && !cold && !waited && (!settings || settings.backend)) return settings;
     const backends = await read('backends', {});
@@ -230,7 +231,7 @@ export function createChatDelivery(ports) {
     ports.slashSkills.close();
     const revision = ports.draftRevision;
     const settings = pending ? pending.settings : captureSendSettings();
-    const creationHost = !target && ports.hostConnections?.hostConnection(pending?.creationRequest?.hostId ?? ports.mainHostId?.() ?? 'local');
+    const creationHost = !target && ports.hostConnections?.hostConnection(hostOrOwn(pending?.creationRequest?.hostId ?? ports.mainHostId?.()));
     const cold = creationHost?.cloud && creationHost.state !== 'ready';
     const input = pending ? null : { text, ordered, at, agentLang: ports.sessions.find(s => s.id === target)?.agentLocale ?? uiLang,
       inDoc: ports.composerEditor.attachmentKeys(), attachedKey: ports.attachedKey, attachmentLine, cwd: settings?.cwd, mode: settings?.mode, settings, revision };
@@ -241,7 +242,7 @@ export function createChatDelivery(ports) {
     }
     const captured = pending ?? (!at && !compact ? chatSender.capture({ ...input, sessionId: target }) : null);
     if (captured && !pending && !target && ports.draft.creationRequest
-        && (ports.draft.creationRequest.hostId ?? 'local') === (ports.mainHostId?.() ?? 'local')) {
+        && hostOrOwn(ports.draft.creationRequest.hostId) === hostOrOwn(ports.mainHostId?.())) {
       captured.creationRequest = ports.draft.creationRequest;
     }
     if (captured && !pending && ordered.length) ports.provisionalByMessage.set(captured.messageId, ordered.map(ports.provisionalPresent));
@@ -256,12 +257,12 @@ export function createChatDelivery(ports) {
         const result = await conversationWrites.create(pending.creationRequest);
         id = result.sessionId;
         createdSession = result.session;
-        const creationHost = pending.creationRequest.hostId ?? 'local';
+        const creationHost = hostOrOwn(pending.creationRequest.hostId);
         ports.noteSessionHost?.(id, creationHost);
         const inherited = keepsSourceSession(pending.creationRequest.sourceSessionId, creationHost, ports);
         const chosen = Array.isArray(ports.draft?.childHosts) ? ports.draft.childHosts : null;
         if (chosen !== null || !inherited) await Promise.resolve(ports.applyNewChildHosts?.(id, chosen ?? [], { hostId: creationHost })).catch(() => {});
-        if (result.session && creationHost === 'local' && ports.applySessionListDelta({ rows: [result.session], insertOnly: true })) ports.renderSessions();
+        if (result.session && isOwnHost(creationHost) && ports.applySessionListDelta({ rows: [result.session], insertOnly: true })) ports.renderSessions();
         const blank = ports.drafts.get('');
         if (blank?.creationRequest?.requestId === pending.creationRequest.requestId) {
           const { creationRequest: _, ...value } = blank;

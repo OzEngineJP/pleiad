@@ -33,11 +33,14 @@ import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 import { createSideToolOperations, startConversationWorktree } from '../../web/ui/data/side-tools.mjs';
 import { mountMainConversationDrafts } from '../../web/ui/data/conversation-drafts.mjs';
 import { createConversationDelivery, createConversationRequests, createConversationSchedules, createConversationWrites, createMainConversationSelection } from '../../web/ui/data/conversation-writes.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'composer-new-session';
 export const title = '新しい会話を作っている間に書いた字が消えない・作成中の送信の予約・作成中の作業場所と設定の反映・読み込み失敗で欄が戻る';
 
 export default withReactHistory(async function (t) {
+  setOwnHostSource(() => 'host-local');
+  t.after?.(() => setOwnHostSource(null));
   const noop = () => {};
   const els = new Map();
   const $ = (id) => { if (!els.has(id)) { const n = new N(id === 'prompt' ? 'textarea' : 'div'); n.id = id; if (id === 'prompt') n.value = ''; els.set(id, n); } return els.get(id); };
@@ -899,8 +902,8 @@ export default withReactHistory(async function (t) {
       applyNewChildHosts: context.applyNewChildHosts,
     };
     context.mainHostId = () => 'host-b';
-    context.sessionHost = (sid) => (sid === 'host-b-src' ? 'host-b' : sid === a.id ? 'local' : null);
-    context.hostOfSession = (sid) => context.sessionHost(sid) ?? 'local';
+    context.sessionHost = (sid) => (sid === 'host-b-src' ? 'host-b' : sid === a.id ? 'host-local' : null);
+    context.hostOfSession = (sid) => context.sessionHost(sid) ?? 'host-local';
     context.noteSessionHost = noop;
     context.applyNewChildHosts = (sid, hosts, opts) => {
       savedCalls.push({ sid, hosts, hostId: opts?.hostId });
@@ -978,7 +981,7 @@ export default withReactHistory(async function (t) {
     context.cmd = router.requestHost;
     context.hostConnections = hostConnections;
     context.mainHostId = () => 'host-b';
-    context.sessionHost = (sid) => router.hostOfSession(sid);
+    context.sessionHost = (sid) => router.knownHostOfSession(sid);
     context.hostOfSession = (sid) => router.hostOfSession(sid);
     context.noteSessionHost = (sid, hostId) => router.noteSessionHost(sid, hostId);
     context.applyNewChildHosts = () => Promise.resolve();
@@ -1046,7 +1049,7 @@ export default withReactHistory(async function (t) {
         kept?.cwd === '/home/b/repo' && kept.backend === 'codex' && kept.model === 'gpt-5', JSON.stringify(kept));
 
       // 7-3. 手元に作るとき（mainHostId が local）は、今までどおり入力欄のフォルダーと選んだエージェントで作る
-      context.mainHostId = () => 'local';
+      context.mainHostId = () => 'host-local';
       calls.length = 0;
       fresh({ cwd: 'C:/work/local', changes: [{ backend: 'claude', model: 'opus' }] });
       const local = context.startNew();
@@ -1071,6 +1074,7 @@ export default withReactHistory(async function (t) {
     const hostCalls = [];
     let sendError;
     const router = createHostRouter({
+      localHostId: () => 'host-local',
       hostConnections: { hostConnection: () => cloud },
       localRequestHost: (command, args) => {
         hostCalls.push({ command, args, state: cloud.state });
@@ -1080,8 +1084,12 @@ export default withReactHistory(async function (t) {
     });
     const previousCmd = context.cmd;
     const previousSelection = context.composerSelection;
+    const previousHostPorts = { noteSessionHost: context.noteSessionHost, setCurrentHost: context.setCurrentHost, currentHostId: context.currentHostId };
     context.cmd = router.requestHost;
     context.hostConnections = { hostConnection: () => cloud };
+    context.noteSessionHost = (id, hostId) => router.noteSessionHost(id, hostId);
+    context.setCurrentHost = (hostId, id) => router.setCurrent(hostId, id);
+    context.currentHostId = () => router.currentHostId;
     context.composerSelection = () => ({ ...previousSelection(), backend: state.sessions.find(s => s.id === state.current)?.backend ?? null });
     try {
       state.current = null;
@@ -1124,6 +1132,7 @@ export default withReactHistory(async function (t) {
     } finally {
       context.cmd = previousCmd;
       context.composerSelection = previousSelection;
+      Object.assign(context, previousHostPorts);
       delete context.hostConnections;
     }
   }
@@ -1137,7 +1146,8 @@ export default withReactHistory(async function (t) {
     const routed = [];
     const router = createHostRouter({
       localHostId: () => 'host-local',
-      localRequestHost: async (command, args) => { routed.push({ host: 'local', command, sessionId: args.sessionId }); return {}; },
+      ownHasSession: id => state.sessions.some(row => row.id === id),
+      localRequestHost: async (command, args) => { routed.push({ host: 'host-local', command, sessionId: args.sessionId }); return {}; },
       hostConnections: { hostConnection: (id) => ({ hostId: id, kind: 'desktop', state: 'ready', generation: 1,
         command: async (command, args) => { routed.push({ host: id, command, sessionId: args.sessionId }); return {}; } }) },
     });
@@ -1146,17 +1156,17 @@ export default withReactHistory(async function (t) {
     context.setCurrentHost = (hostId, id) => router.setCurrent(hostId, id);
     context.noteSessionHost = (id, hostId) => router.noteSessionHost(id, hostId);
     try {
-      // 6-1. 別のホストが 1 度名乗った手元の会話を、一覧の行（hostId 'local' を渡す）から開くと手元へ行く
+      // 6-1. 別のホストが 1 度名乗った手元の会話を、一覧の行（hostId 'host-local' を渡す）から開くと手元へ行く
       router.recordEvent('host-b', { type: 'status', sessionId: 's_local_dup' });
       await switchTo(a.id);
-      const opening = context.openFromSearch('s_local_dup', null, 'local');
+      const opening = context.openFromSearch('s_local_dup', null, 'host-local');
       await reply('loadSession', { messages: [] });
       await opening;
       await settle();
       await router.requestHost('sendMessage', { sessionId: 's_local_dup', prompt: 'x' });
       t.ok('別のホストが名乗った手元の会話を、hostId local で開くと手元の会話になり、以後の送信も手元へ行く',
-        state.current === 's_local_dup' && router.currentHostId === 'local'
-        && routed.at(-1)?.host === 'local' && routed.at(-1)?.command === 'sendMessage', JSON.stringify({ current: state.current, routed }));
+        state.current === 's_local_dup' && router.currentHostId === 'host-local'
+        && routed.at(-1)?.host === 'host-local' && routed.at(-1)?.command === 'sendMessage', JSON.stringify({ current: state.current, routed }));
 
       // 6-2. 2 つのホストが持つ ID を hostId なしで開くと、どちらへも振らず、失敗の一言を出す（黙って何も開かない状態にしない）
       router.recordEvent('host-b', { type: 'status', sessionId: 's_both' });

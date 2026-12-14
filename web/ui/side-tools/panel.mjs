@@ -10,6 +10,7 @@ import { createSideToolOperations, createPageRequestHandler, startConversationWo
 import { createFilePreviewPane, createFileTreePresentation, mountFilePreviewState, mountPreviewConfirmationNotice, mountVisualizationFrame } from './filePresentation';
 import { createBrowserDestinationMemory } from './browser-destination-memory.mjs';
 import { pageCapsForHost, panelHostKey } from './panel-host.mjs';
+import { ownHostIdOrNull } from '../../host-ref.mjs';
 
 /**
  * Own the right panel shared by the main conversation and the work dialog.
@@ -18,7 +19,7 @@ import { pageCapsForHost, panelHostKey } from './panel-host.mjs';
  */
 export function mountConversationSideTools({
   createRoot, mountLinkStatus, request, connectPanelDocument, panelTitle = () => document.title, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
-  jump, showMenu: openMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => 'local',
+  jump, showMenu: openMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => ownHostIdOrNull(),
   worktrees, browserOptions = {}, gitOptions, contextOptions, previewConfirmation, onBrowserState = () => {}, onPanelChange = () => {},
 }) {
   const lifetime = new AbortController();

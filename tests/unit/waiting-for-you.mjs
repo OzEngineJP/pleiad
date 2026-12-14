@@ -19,6 +19,9 @@ import {
 import { askMarks } from '../../web/ui/composer/ask-marks.mjs';
 import { paintAskMarks as paintMarks } from '../../web/md-decorations.mjs';
 import { JSDOM } from 'jsdom';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
+
+const OWN = 'ownhostownhostownhostownh';
 
 export const name = 'waiting-for-you';
 export const title = 'あなた待ち: サーバーの開いた待ちの一覧が 1 つの元・文字の質問の決着（発言・リンク・外す・後の項目）・入力欄の上の一覧の操作';
@@ -29,6 +32,7 @@ const settleTick = () => new Promise((resolve) => setImmediate(resolve));
 const inboxForOpsLike = (inbox, uid) => inboxForRecipient({ ...inbox, dismiss: async () => true }, uid);
 
 export default async function (t) {
+  setOwnHostSource(() => OWN);
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'waiting-for-you-'));
   const inbox = createNotifications({ dataDir: dir });
   try {
@@ -256,7 +260,7 @@ export default async function (t) {
   t.ok('リモートの入力欄でも「回答する」は質問した発言のリンクを入れる（ホスト付き）', (await answer('nr')) === true
     && remote.input.value.includes('host=host-b') && parseMessageLink(remote.input.value.trim())?.hostId === 'host-b', remote.input.value);
   offRemote();
-  configureWaitsHub({ hostId: () => 'local' });
+  configureWaitsHub({ hostId: () => OWN });
   configureMessageRefs({ local: () => true, workspace: () => null });
   state = { openWaits: { items, waiting: 2, loaded: true } };
 

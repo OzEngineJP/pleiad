@@ -9,6 +9,7 @@ import { desktopHost } from './link-open.mjs';
 import { workspaceSwitchDetail } from './workspace-switch.mjs';
 import { creationDefaults } from './new-item-defaults.mjs';
 import { creationGate } from './workspace-hosts.mjs';
+import { isOwnHost, ownHostIdOrNull } from './host-ref.mjs';
 // 会話の一覧を差分で受けて組み立てる（core/session-list-delta.mjs の受け手）。DOM を触らない。
 // 受けた行は手元の写し（base）に持ち、画面には行ごとの浅い写しを渡す（画面は行を直に書き換える。sidebarChange）。
 
@@ -216,17 +217,17 @@ export function createListRowsEnsure({ remember, partial, has, refresh }) {
  * 手元の一覧（listSessions）に添える keep を、手元のホストの会話だけにする。ほかのホストの会話の id は手元へ送らない
  * （docs/decisions/single-screen-multi-host.md）。ほかのホストの一覧（remoteLists）は keep を添えないので、そちらへ回す id も無い。
  * entries: 会話の id か { id, hostId }（hostId は通知・起動の行き先が持つ宛先）。
- * hostOfSession / normalizeHost: web/host-router.mjs の同じ名前のもの。宛先が決まらない会話（hostOfSession が投げる）は外す。
+ * hostOfSession: web/host-router.mjs の同じ名前のもの。宛先が決まらない会話（hostOfSession が投げる）は外す。
  * 同じ id は 1 度だけ、先に来た順で返す（サーバーは keep を先頭から受ける）
  */
-export function localListKeep(entries, { hostOfSession, normalizeHost }) {
+export function localListKeep(entries, { hostOfSession }) {
   const ids = [];
   for (const entry of entries) {
     const { id, hostId = null } = typeof entry === 'string' ? { id: entry } : (entry ?? {});
     if (typeof id !== 'string' || !id || ids.includes(id)) continue;
     let host;
-    try { host = hostId ? normalizeHost(hostId) : hostOfSession(id); } catch { continue; }
-    if (host === 'local') ids.push(id);
+    try { host = hostId || hostOfSession(id); } catch { continue; }
+    if (isOwnHost(host)) ids.push(id);
   }
   return ids;
 }
@@ -425,7 +426,7 @@ export function mountSessionSidebar(ports) {
     onNew: (o = {}) => {
       ports.channelsUi.setTab('chats');
       const preset = creationDefaults({ ...side.filter, host: side.filteredHost },
-        { defaultHost: ports.defaultHost?.() ?? 'local', defaultBackend: ports.defaultBackend?.() ?? null, blockedHost: ports.blockedHost }, 'chat');
+        { defaultHost: ports.defaultHost?.() ?? ownHostIdOrNull(), defaultBackend: ports.defaultBackend?.() ?? null, blockedHost: ports.blockedHost }, 'chat');
       // 組織では欄を開くだけにし、会話は最初の送信で作る（web/composer/main-controls.mjs の deferDraft）
       return ports.startNew({ ...preset, status: preset.status ?? null, lazy: Boolean(ports.deferDraft?.()), ...o });
     },
@@ -485,10 +486,10 @@ export function mountSessionSidebar(ports) {
       ? { title: (first.prompt ?? '').trim().split('\n')[0], status: state.draft?.status, cwd: state.draft?.cwd || 'workspace' } : null;
     paintSidebar({
       stoppedRetry: listLoaded.stoppedRetry,
-      stopped: ports.remoteConnection?.('local')?.canReadStopped,
+      stopped: ownHostIdOrNull() ? ports.remoteConnection?.(ownHostIdOrNull())?.canReadStopped : undefined,
       draft, freshCloud, side, frame, t, reads: readCompletions, rows: ports.visibleSessionRows(), statuses: ports.sidebarWrites.visibleStatuses(),
       sessions: state.sessions, threadIndex: state.threadIndex, sessionsLoaded: Boolean(draft || freshCloud || (listLoaded.sessions && !ports.listPartial?.())), threadsLoaded: freshCloud || Boolean(draft) || threadIndex.loaded,
-      currentId: state.current, currentHostId: ports.currentHostId?.() ?? 'local', route: surface(), address: surface() === 'channels' ? ports.nativeAddress : null,
+      currentId: state.current, currentHostId: ports.currentHostId?.() ?? null, route: surface(), address: surface() === 'channels' ? ports.nativeAddress : null,
       runningIds: state.runningIds, waitingIds: state.waitingIds, bgWaiting: state.bgWaiting,
       chromeWaitIds: state.chromeWaitIds, answerWaitIds: state.answerWaitIds, backendLabels: backendLabels(),
       pendingRows: ports.pendingRows, pendingStatuses: ports.pendingStatuses, schedules: ports.schedules.sidebar(),

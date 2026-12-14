@@ -4,6 +4,7 @@ import { t } from './i18n.mjs';
 import { noticeOf } from './plus-host-link.mjs';
 import { searchHostList, plusHostState } from './sidebar-search.mjs';
 import { currentWorkspaceId, currentWorkspaceName, hostInWorkspace } from './current-workspace.mjs';
+import { isOwnHost } from './host-ref.mjs';
 // i18n-dynamic: ui:composer.place.status.
 
 const STATUS_KEY = Object.freeze({
@@ -99,9 +100,9 @@ export function workspaceScope(value) {
   return value ?? (currentWorkspaceId() ? { name: currentWorkspaceName(), localShared: false, hosts: [] } : null);
 }
 
-/** 一覧の入口。作業場所は実 ID、検索と作成は接続先の手元を local と呼ぶ。 */
+/** 一覧の入口。どの用途でも、ホストは実 ID で呼ぶ。 */
 export function workspaceHosts(options, purpose = 'place') {
-  const { workspace, local, ownHostId, stateOf } = options;
+  const { workspace, local, stateOf } = options;
   if (!workspace) return purpose === 'place' ? pickerHosts(options) : searchHostList(options);
   const rows = pickerHosts(options);
   if (purpose === 'place') return rows;
@@ -109,7 +110,7 @@ export function workspaceHosts(options, purpose = 'place') {
     const source = workspace.hosts?.find(h => h.id === id);
     const state = id === local.id ? local.state ?? 'ready' : stateOf?.(id) ?? plusHostState(source);
     return {
-      id: id === ownHostId ? 'local' : id, name, state,
+      id, name, state,
       askable: !id.startsWith('cloud:') && (state === 'ready' || state === 'connecting' || (purpose === 'create' && state === 'cloud-stopped')),
       kind: source?.kind, workspaces: source?.workspaces,
     };
@@ -128,32 +129,30 @@ export const CLOUD_SETTLING_STATES = ['cloud-stopped', 'cloud-starting', 'cloud-
 export function creationGate(connections, status, at) {
   const connection = at ? connections?.hostConnection(at) : null;
   if (connection?.cloud !== true || !CLOUD_SETTLING_STATES.includes(connection.state)) return null;
-  const guarded = at === 'local' && status && !status.freshCloud;
+  const guarded = isOwnHost(at) && status && !status.freshCloud;
   return guarded && (status.readOnly || noticeOf(status)) ? 'blocked' : 'wait';
 }
 
-/** チャンネル、bot、スレッドで使う接続先。土台の実 ID は一覧を作ってから local に戻す。 */
+/** チャンネル、bot、スレッドで使う接続先。自分のホストも実 ID の行で出す。 */
 export function channelHosts(host, purpose = 'directory') {
   const workspace = workspaceScope(host.workspace?.());
   const ownHostId = host.ownHostId?.() ?? '';
-  const local = host.localHost?.() ?? { id: 'local', name: '' };
-  const base = workspace?.localShared && workspace.hosts?.some(h => h.id === ownHostId);
+  const local = host.localHost?.() ?? { name: '' };
   const rows = workspaceHosts({
-    workspace, ownHostId,
-    local: { ...local, id: base ? ownHostId : 'local', state: host.hostStateOf?.('local') ?? 'ready' },
+    workspace,
+    local: { ...local, id: ownHostId, state: host.hostStateOf?.(ownHostId) ?? 'ready' },
     remoteHosts: host.remoteHosts?.(), plusHosts: host.plusHosts?.(),
     stateOf: purpose === 'place' ? undefined : id => host.hostStateOf?.(id),
   }, purpose);
   if (purpose === 'create') {
-    const wait = creationGate(host.hostConnections, host.plusHost?.status, 'local');
-    const baseRow = rows.find(row => row.id === 'local');
+    const wait = creationGate(host.hostConnections, host.plusHost?.status, ownHostId);
+    const baseRow = rows.find(row => row.id === ownHostId);
     if (wait && baseRow) baseRow.askable = wait === 'wait';
   }
   if (!workspace || purpose !== 'place') return rows;
   // スレッドでは、そのチャンネルがあるホストが固定のメイン（先頭）。
-  const main = host.viewHostId?.() || 'local';
-  return rows.map(row => row.id === ownHostId ? { ...row, id: 'local' } : row)
-    .sort((a, b) => Number(b.id === main) - Number(a.id === main));
+  const main = host.viewHostId?.() || ownHostId;
+  return [...rows].sort((a, b) => Number(b.id === main) - Number(a.id === main));
 }
 
 /** Plus のホストの行に載る持ち主の表示名（Plus の版で名前が違っても読む）。無ければ '' */
@@ -231,15 +230,14 @@ export function placeLabel({ hostName, folderName }) {
  * newSession で sourceSessionId を引き継ぎ元として残せるか（作る先のホストが元の会話のホストと同じか）。
  * host-router が別のホストへ送るとき sourceSessionId を落とす判定と、作成側の「子にも許可」引き継ぎ判定を揃える。
  */
-export function keepsSourceSession(sourceSessionId, targetHost = 'local', { sessionHost, hostOfSession } = {}) {
-  if (!sourceSessionId) return false;
-  const target = targetHost || 'local';
+export function keepsSourceSession(sourceSessionId, targetHost, { sessionHost, hostOfSession } = {}) {
+  if (!sourceSessionId || !targetHost) return false;
   if (sessionHost) {
     const known = sessionHost(sourceSessionId);
-    return known === target || (target === 'local' && known === null);
+    return known === targetHost || (known === null && isOwnHost(targetHost));
   }
   if (hostOfSession) {
-    try { return (hostOfSession(sourceSessionId) ?? 'local') === target; } catch { return false; }
+    try { return hostOfSession(sourceSessionId) === targetHost; } catch { return false; }
   }
-  return target === 'local';
+  return isOwnHost(targetHost);
 }

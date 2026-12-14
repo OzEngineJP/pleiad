@@ -3,6 +3,7 @@
 // （<データ置き場>/uploads/<チャンネル id>/）・持ち主は下書きの key・出どころは「この端末」だけ。
 // 出どころを選ばせる口（ホストのファイル・フォルダー）は持たない: Chats の作業ディレクトリに結び付いているため。
 import { createComposerAttachments } from '../composer/attachments.mjs';
+import { hostOrOwnOrNull } from '../host-ref.mjs';
 
 /**
  * @param {{ requestAttachment: Function, whenOnline?: Function, openImage?: Function, filePreview?: object, viewHostId?: () => string|null }} host
@@ -10,7 +11,7 @@ import { createComposerAttachments } from '../composer/attachments.mjs';
  */
 export function channelAttachmentHost({ requestAttachment, whenOnline, openImage, filePreview, viewHostId }) {
   return { cmd: requestAttachment, whenOnline, openImage, filePreview,
-    ...(typeof viewHostId === 'function' ? { mediaHost: () => viewHostId() ?? 'local' } : {}) };
+    ...(typeof viewHostId === 'function' ? { mediaHost: () => hostOrOwnOrNull(viewHostId()) } : {}) };
 }
 
 /**

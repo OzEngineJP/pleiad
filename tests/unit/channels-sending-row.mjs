@@ -17,7 +17,7 @@ export default async function (t) {
       async wake() { order.push('wake'); this.state = 'ready'; return true; },
       async command(command, args) { order.push(command, args.op); return {}; },
     };
-    const router = createHostRouter({ localHostId: () => 'local', hostConnections: { hostConnection: () => connection } });
+    const router = createHostRouter({ localHostId: () => 'host-own', hostConnections: { hostConnection: () => connection } });
     await router.requestHost('invoke', { hostId: 'remote', op, args: {} });
     t.ok(op + ' は起動してから送る', order.join() === 'wake,invoke,' + op);
   }

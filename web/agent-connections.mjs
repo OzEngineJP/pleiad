@@ -1,3 +1,4 @@
+import { isOtherHost } from './host-ref.mjs';
 import { notify } from './file-actions.mjs';
 import { usableReport } from './agent-usable.mjs';
 import { createRowKit } from './agent-row-core.mjs';
@@ -258,7 +259,9 @@ export function createAgentAuthentication(dependencies) {
     const before = auth.mode === 'cli' ? auth.email ?? state.auth.get(ev.backend)?.account ?? null : null;
     const accountName = auth.accountId ? accountList(ev.backend).find(a => a.id === auth.accountId)?.name ?? '' : '';
     // 別のホストの会話の失敗: ログインもアカウントの開き直しもそのホストの PC のこと。この PC のログインを始めず、設定の行も触らない
-    const elsewhere = Boolean(ev.sessionId) && (dependencies.hostOfSession?.(ev.sessionId) ?? 'local') !== 'local';
+    let sessionHost = null;
+    try { sessionHost = ev.sessionId ? dependencies.hostOfSession?.(ev.sessionId) ?? null : null; } catch { /* 持ち主が分からない会話は、この PC のものとして扱わない（別のホストとも決めない） */ }
+    const elsewhere = isOtherHost(sessionHost);
     const row = paintAuthFailure(node, {
       auth, pristine, agent, accountName, before, remote: Boolean(window.plyRemote) || !b, elsewhere,
       login: () => authLogin(b, { fromRow: true }),

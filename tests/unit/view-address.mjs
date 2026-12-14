@@ -1,5 +1,6 @@
 // いま見ている場所のアドレス（web/view-address.mjs）。通知の一覧・検索・脇の行が渡す行き先の形を 1 つにし、見ている場所を 1 つで残す。
-import { toAddress, toShowDetail, storedAddress, sameAddress, readAddress, createViewAddress, channelAddressForPath, HOME, VIEW_KEY } from '../../web/view-address.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
+import { toAddress,toShowDetail, storedAddress, sameAddress, readAddress, createViewAddress, channelAddressForPath, HOME, VIEW_KEY } from '../../web/view-address.mjs';
 import { createNativeNavigation, createClientNativeRoutes, readLegacyFrameRoute } from '../../web/view-address.mjs';
 
 export const name = 'view-address';
@@ -10,7 +11,10 @@ const memoryStorage = (init = {}) => {
   return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), map: m };
 };
 
+const OWN = 'ownhostownhostownhostownh';
+
 export default async function (t) {
+  setOwnHostSource(() => OWN);
   const events = [];
   const opening = Promise.withResolvers();
   const nav = createNativeNavigation({
@@ -34,17 +38,17 @@ export default async function (t) {
   nav.dispose();
   t.ok('解除した移動口を呼んでも表示しない', await nav.applyRoute({ area: 'chats', path: [] }) === false);
   t.ok('旧版の会話を枠の経路へ復元できる', readLegacyFrameRoute(memoryStorage({ 'pleiad-current': 's9' })).path[0] === 's9');
-  // 枠の navigate(path, { hostId }) の hostId は、会話を開く口（openSession）まで届く（一覧の行は 'local' を渡す）
+  // 枠の navigate(path, { hostId }) の hostId は、会話を開く口（openSession）まで届く（一覧の行は自分のホスト ID を渡す）
   const hostSeen = [];
   const hostNav = createNativeNavigation({
     navigate: () => {}, setTab: () => {}, openChannels: () => true, onDisplayed: () => {},
     openSession: address => { hostSeen.push(address); },
   });
-  await hostNav.applyRoute({ area: 'chats', path: ['s_dup'] }, { hostId: 'local' });
+  await hostNav.applyRoute({ area: 'chats', path: ['s_dup'] }, { hostId: OWN });
   await hostNav.applyRoute({ area: 'chats', path: ['s_plain'] });
   hostNav.dispose();
   t.ok('枠の移動で渡した hostId を、会話を開く口へそのまま渡す（渡さなければ付けない）',
-    hostSeen[0]?.sessionId === 's_dup' && hostSeen[0]?.hostId === 'local'
+    hostSeen[0]?.sessionId === 's_dup' && hostSeen[0]?.hostId === OWN
     && hostSeen[1]?.sessionId === 's_plain' && !('hostId' in hostSeen[1]), JSON.stringify(hostSeen));
   // ---- 形をまとめる
   const j =(v) => JSON.stringify(v);
@@ -193,7 +197,7 @@ export default async function (t) {
       && searched[0].jump === null && searched[1].jump?.uuid === 'u_1',
       j({ frameNavigated, tabs, searched }));
     routes.nativeNavigation.open({ sessionId: 's_local', uuid: 'u_2' });
-    routes.nativeNavigation.open({ sessionId: 's_own', hostId: 'local' });
+    routes.nativeNavigation.open({ sessionId: 's_own', hostId: OWN });
     t.ok('手元の会話は今までどおり URL の経路で開く（ホストの口を使わない）',
       searched.length === 2 && frameNavigated.length === 2
       && frameNavigated[0].r.area === 'chats' && frameNavigated[0].r.path.join('/') === 's_local' && frameNavigated[0].d.uuid === 'u_2'

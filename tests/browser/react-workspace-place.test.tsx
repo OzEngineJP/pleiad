@@ -62,7 +62,7 @@ const mounted: Array<{ dispose: () => void }> = [];
 afterEach(() => { delete (window as Loose).plyDesktop; for (const view of mounted.splice(0)) view.dispose(); cleanup(); document.body.replaceChildren(); });
 
 const hostRows = [
-  { id: 'local', name: 'この PC', status: 'オンライン', available: true, permitted: true },
+  { id: 'host-own', name: 'この PC', status: 'オンライン', available: true, permitted: true },
   { id: 'mac', name: 'MacBook', status: 'オンライン', available: true, permitted: true },
   { id: 'cloud', name: 'クラウドホスト', status: '停止中', available: false, permitted: true },
   { id: 'gone', name: '田中の PC', status: 'オフライン', available: false, permitted: true },
@@ -70,7 +70,7 @@ const hostRows = [
 ];
 
 function place(extra: Loose = {}): Loose {
-  return { hosts: hostRows, mainHostId: 'local', childHostIds: ['mac'], host: 'この PC', ...extra };
+  return { hosts: hostRows, mainHostId: 'host-own', childHostIds: ['mac'], host: 'この PC', ...extra };
 }
 
 function mount(target: Loose = {}, on: Loose = {}, options: Loose = {}) {
@@ -194,7 +194,7 @@ test('main-host change links the child allowance, the folder and the chip text (
   const repaint = vi.fn();
   const controller = createWorkspacePlace({
     connections,
-    localHost: () => ({ id: 'local', name: '' }),
+    localHost: () => ({ id: 'host-own', name: '' }),
     plusHosts: () => [{ id: 'mac', name: 'MacBook', kind: 'pc', status: 'online' }, { id: 'mini', name: 'Mac mini', kind: 'pc', status: 'online' }],
     canOpen: () => true,
     getCwd: () => state.cwd,
@@ -212,8 +212,8 @@ test('main-host change links the child allowance, the folder and the chip text (
   expect(controller.place().host).toBe('MacBook');
   expect(state.cwd).toBe('D:\\work\\app');
   // 戻すと、手元で最後に使ったフォルダーに戻る
-  controller.selectMain('local');
-  expect(controller.mainHostId).toBe('local');
+  controller.selectMain('host-own');
+  expect(controller.mainHostId).toBe('host-own');
   expect(repaint).toHaveBeenCalled();
 });
 
@@ -223,7 +223,7 @@ test('shows unrestricted note for legacy null conversations separately from 0-ho
   const req = vi.fn(async (op: string) => (op === 'sessions.childHosts' ? { sessionId: sid, hosts: null } : { sessionId: sid, hosts: ['mac'], changed: true }));
   const ctrl = createWorkspacePlace({
     connections: { hostConnection: () => ({ state: 'ready', capabilities: { features: { childHosts: true } }, request: req, wake: vi.fn(), onState: () => () => {} }) },
-    localHost: () => ({ id: 'local', name: 'この PC' }),
+    localHost: () => ({ id: 'host-own', name: 'この PC' }),
     remoteHosts: () => ({ mac: { name: 'MacBook', online: true } }),
     getCwd: () => 'D:\\work\\app',
     setCwd: () => {},
@@ -240,7 +240,7 @@ test('shows unrestricted note for legacy null conversations separately from 0-ho
   // 2. 古いホスト（features.childHosts なし）: チェック無効で保存できない旨が出る
   const oldCtrl = createWorkspacePlace({
     connections: { hostConnection: () => ({ state: 'ready', capabilities: { osActions: true }, request: vi.fn(), wake: vi.fn(), onState: () => () => {} }) },
-    localHost: () => ({ id: 'local', name: 'この PC' }),
+    localHost: () => ({ id: 'host-own', name: 'この PC' }),
     remoteHosts: () => ({ mac: { name: 'MacBook', online: true } }),
     getCwd: () => 'D:\\work\\app',
     setCwd: () => {},
@@ -271,7 +271,7 @@ test('re-runs refresh when capabilities arrive while the pop stays open after re
         onState: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); },
       }),
     },
-    localHost: () => ({ id: 'local', name: 'この PC' }),
+    localHost: () => ({ id: 'host-own', name: 'この PC' }),
     remoteHosts: () => ({ mac: { name: 'MacBook', online: true } }),
     getCwd: () => 'D:\\work\\app',
     setCwd: () => {},
@@ -315,7 +315,7 @@ test('a cloud-stopped main host shows how to start it instead of "loading", and 
         onState: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); },
       }),
     },
-    localHost: () => ({ id: 'local', name: 'この PC' }),
+    localHost: () => ({ id: 'host-own', name: 'この PC' }),
     remoteHosts: () => ({ mac: { name: 'MacBook', online: true } }),
     getCwd: () => 'D:\\work\\app',
     setCwd: () => {},
@@ -350,7 +350,7 @@ test('choose folder opens FolderBrowser instead of the local OS dialog when main
   const remoteList = vi.fn(async (path: string) => ({ path, dirs: ['repo'], parent: '/srv/work' }));
   const onRemoteCwd = vi.fn();
   const { pop, view } = mount(
-    { cwd: '/srv/work/app', place: place({ mainHostId: 'mac', localHostId: 'local', host: 'MacBook' }) },
+    { cwd: '/srv/work/app', place: place({ mainHostId: 'mac', localHostId: 'host-own', host: 'MacBook' }) },
     { cwd: onRemoteCwd },
     { listFolders: remoteList },
   );
@@ -365,7 +365,7 @@ test('choose folder opens FolderBrowser instead of the local OS dialog when main
   const localList = vi.fn(async (path: string) => ({ path, dirs: [], parent: null }));
   const onLocalCwd = vi.fn();
   mount(
-    { cwd: 'D:\\work\\app', place: place({ mainHostId: 'local', localHostId: 'local' }) },
+    { cwd: 'D:\\work\\app', place: place({ mainHostId: 'host-own', localHostId: 'host-own' }) },
     { cwd: onLocalCwd },
     { listFolders: localList },
   );
@@ -380,7 +380,7 @@ test('hides the local recent folders section when main host is remote, and shows
   const { pop, view } = mount({
     cwd: '/srv/work/app',
     recent: recents,
-    place: place({ mainHostId: 'mac', localHostId: 'local', host: 'MacBook' }),
+    place: place({ mainHostId: 'mac', localHostId: 'host-own', host: 'MacBook' }),
   });
   expect(pop.querySelector('.chead')).toBeNull();
   expect(screen.queryByText('最近')).toBeNull();
@@ -389,7 +389,7 @@ test('hides the local recent folders section when main host is remote, and shows
   view.paint({
     cwd: 'D:\\work\\app',
     recent: recents,
-    place: place({ mainHostId: 'local', localHostId: 'local' }),
+    place: place({ mainHostId: 'host-own', localHostId: 'host-own' }),
   });
   expect(screen.getByText('最近')).toBeTruthy();
   expect(screen.getByText('D:\\work\\app')).toBeTruthy();

@@ -21,6 +21,8 @@ export const HOST_SEARCH_TIMEOUT_MS = 10_000;
 /** 1 回のまとめで、足りないホストへ取りに行く回数の上限（頁の途中で行が重なって捨てられたときだけ 2 回目以降が要る） */
 export const FILL_ROUNDS_MAX = 4;
 
+import { placeKey } from './host-ref.mjs';
+
 const TIMEOUT = Symbol('timeout');
 const rowIdOf = (row) => row?.sessionId ?? row?.id;
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -28,7 +30,7 @@ const modifiedOf = (row) => (Number.isFinite(row?.lastModified) ? row.lastModifi
 const scoreOf = (row) => (Number.isFinite(row?.score) ? row.score : 0);
 
 /** 行の同一は (hostId, sessionId)。画面が「出した行」を覚えるときの鍵にも使う */
-export const rowKey = (hostId, sessionId) => `${hostId}\u0000${sessionId}`;
+export const rowKey = placeKey;
 
 const settle = (page) => ({ ...page, done: page.nextCursor === null && page.rows.length === 0 });
 

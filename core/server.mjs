@@ -30,7 +30,7 @@ import { createComputerLock } from './computer-use/lock.mjs';
 import { createShots as createComputerShots } from './computer-use/shots.mjs';
 import { parentPortComputer, fakeComputerDriver } from './computer-use/driver.mjs';
 import { normalizeComputerUse } from './computer-use/policy.mjs';
-import { appendFileSync, statSync } from 'node:fs';
+import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { gzip as gzipCallback } from 'node:zlib';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, contextLimitFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
@@ -1337,6 +1337,20 @@ const remote = createRemoteHost({ dataDir: store.dataDir, cipher: secretCipher, 
     void plusHost?.maybeRegister();
   },
   log: line => console.log(`  ${line}`) });
+// このホスト自身の ID。画面は ready（hello）でこれを受け取り、宛先に使う（web/host-ref.mjs）。
+// リモートを有効にしたホストは中継の ID（ほかの画面もこれで指す）。有効にしていないホストは、データの置き場に 1 度だけ作る安定した ID
+// （鍵は作らない。リモートの「無効のうちは鍵もファイルも作らない」を守る）。読み書きできないときだけ hello に載せない
+const OWN_HOST_ID_FILE = path.join(store.dataDir, 'own-host-id');
+const ownStableHostId = (() => {
+  try {
+    const saved = readFileSync(OWN_HOST_ID_FILE, 'utf8').trim();
+    if (/^[a-z2-7]{26}$/.test(saved)) return saved;
+  } catch { /* まだ無い */ }
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+  const made = Array.from(crypto.randomBytes(26), (byte) => alphabet[byte % 32]).join('');
+  try { writeFileSync(OWN_HOST_ID_FILE, `${made}\n`, { mode: 0o600 }); return made; } catch { return null; }
+})();
+const ownHostIdNow = () => remote.hostInfo()?.hostId ?? ownStableHostId;
 /**
  * 新しい端末が PC の画面の承認を待っている。通知の一覧の「あなた待ち」と承認済みのスマホへ知らせ、決着したら消す。
  * OS の通知は画面（web/notifications.mjs）が出す。許可は PC の画面だけ
@@ -14577,6 +14591,8 @@ wss.on("connection", (ws, req) => {
     version: APP_VERSION,
     build: BUILD,
     hostInstance,
+    // このホスト自身の ID。画面は 'local' のような別名を持たず、これを自分のホストの宛先にする
+    ...(ownHostIdNow() ? { hostId: ownHostIdNow() } : {}),
     homeDir: os.homedir(),
     resumedTurn: (!browserScope || browserRemote) && resumed,
     // Plus のブラウザーの接続だけ。画面は 'conversation' のとき、ホストが答えない確かめ（git・worktree）をしない
@@ -15536,10 +15552,10 @@ wss.on("connection", (ws, req) => {
         // ホストで開く・検査済みのパスを画面へ返す操作は遠隔から断る。開けるのは HTML だけ
         case "hostCapabilities": {
           // hostName は添付の「ホストから <ホスト名>」の見出し（リモートの印の無いブラウザーで使う）
-          // hostId はこのホストの実 ID（デスクトップ版で別ホストへ childHosts を送受するとき 'local' と写し合う）
+          // hostId はこのホストの実 ID（hello の hostId と同じ）
           // chromeWindow: 会話の Chrome の窓の映像を見られるか（リモートの端末も。見るだけ）
           // features.childHosts: この接続で会話ごとの「子にも許可」（sessions.childHosts / sessions.setChildHosts）を読み書きできるか
-          const ownHostId = remote.hostInfo()?.hostId ?? null;
+          const ownHostId = ownHostIdNow();
           const childHosts = (!browserScope || browserRemote)
             && Boolean(opsRegistry.get('sessions.childHosts')?.surfaces?.ui && opsRegistry.get('sessions.setChildHosts')?.surfaces?.ui);
           return reply(true, { osActions: local, hostName: remote.hostInfo()?.hostName ?? os.hostname(), ...(ownHostId ? { hostId: ownHostId } : {}), ...(isReviewMode() ? { reviewMode: true } : {}), chromeWindow: Boolean(chromeScreencast),

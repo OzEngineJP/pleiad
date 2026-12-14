@@ -1,4 +1,5 @@
 // Live completions only: replayed history must never produce desktop alerts.
+import { isOtherHost } from './host-ref.mjs';
 import { t } from './i18n.mjs';
 import { savedTitle } from './saved-text.mjs';
 import { approvalApps, approvalNotice } from './computer-use.mjs';
@@ -168,7 +169,7 @@ export function createNotificationNavigation({ openSession, jumpToMessage, openS
     let target = typeof value === 'string'
       ? value.startsWith(SETTINGS_TARGET) ? { settings: value.slice(SETTINGS_TARGET.length) } : channelNoticeAddress(value) ?? { sessionId: value }
       : value;
-    if (!target.settings && !target.channelId && target.sessionId && (!target.hostId || target.hostId === 'local')) {
+    if (!target.settings && !target.channelId && target.sessionId && !isOtherHost(target.hostId)) {
       const place = resolveSession(target.sessionId);
       const asking = !place && !listed ? ensureSession(target.sessionId) : null;
       if (asking) return Promise.resolve(asking).then(() => open(value, { ...options, listed: true }));
@@ -314,7 +315,7 @@ export function mountNotificationNavigation(ports) {
     // このホストのチャンネルの持ち主（channels.get はワークスペースで絞らない。DM は bot の持ち主）へ画面の選択を合わせる。
     // ほかのホストの行と、読めなかったときは今までどおり開く（書けなければ、書いたときにサーバーが断る）
     enterWorkspaceOf: async target => {
-      if (target.hostId && target.hostId !== 'local') return true;
+      if (isOtherHost(target.hostId)) return true;
       let channel;
       try {
         channel = await ports.transport.request('invoke', { op: 'channels.get', args: { channelId: target.channelId } });

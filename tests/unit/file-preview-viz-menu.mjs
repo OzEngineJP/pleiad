@@ -125,9 +125,9 @@ export default async function (t) {
     t.ok('ホストが衝突した会話ではページに送らずパネルで開く',
       pageTabs.length === 0 && fetched.some(call => call.sessionId === 'dup'));
     t.ok('開くときにホストを特定できなくても会話の鍵を作れる',
-      changes[0]?.[0] === '?\ndup' && changes[0][1] === 'file', JSON.stringify(changes));
+      changes[0]?.[0] === '?\u0000dup' && changes[0][1] === 'file', JSON.stringify(changes));
     t.ok('閉じるときも同じ鍵で状態を通知する',
-      changes[1]?.[0] === '?\ndup' && changes[1][1] === 'closed', JSON.stringify(changes));
+      changes[1]?.[0] === '?\u0000dup' && changes[1][1] === 'closed', JSON.stringify(changes));
 
     currentSession = 'remote-session';
     preview.open({ path: 'remote.txt' }, null, { sessionId: currentSession });

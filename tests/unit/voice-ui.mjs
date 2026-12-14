@@ -53,7 +53,7 @@ export default async function (t) {
     const calls = { entry: (at, room) => ({ at, room }) };
     const entry = botCallEntry(sidebar, calls, 'other', 'dm-session');
     t.ok('bot の会話は同じホストの DM だけを開く', entry.at === 'other' && entry.room.kind === 'dm'
-      && entry.room.channelId === peer.dmChannelId && botCallEntry(sidebar, calls, 'local', 'dm-session') === null);
+      && entry.room.channelId === peer.dmChannelId && botCallEntry(sidebar, calls, 'host-own', 'dm-session') === null);
     t.ok('bot の一覧が遅れても通常チャットの通話へ戻さない',
       Boolean(botCallEntry(sidebar, null, 'other', 'dm-session', { botId: 'a' })));
   }

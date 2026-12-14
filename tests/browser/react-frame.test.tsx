@@ -354,14 +354,14 @@ test('a list row can pass the destination host to the route change, and omits it
     route: { area: 'chats', path: [] },
     areas: [{ id: 'chats', label: 'Chats', icon: null,
       List: ({ navigate }: FrameSectionProps) => <>
-        <button onClick={() => navigate(['s_dup'], { hostId: 'local' })}>Open local</button>
+        <button onClick={() => navigate(['s_dup'], { hostId: 'host-own' })}>Open local</button>
         <button onClick={() => navigate(['s_plain'])}>Open plain</button>
       </>,
       Body: ({ path }: FrameSectionProps) => <p>{path[0]}</p>,
     }],
   });
   fireEvent.click(screen.getByRole('button', { name: 'Open local' }));
-  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'chats', path: ['s_dup'] }, { hostId: 'local' });
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'chats', path: ['s_dup'] }, { hostId: 'host-own' });
   fireEvent.click(screen.getByRole('button', { name: 'Open plain' }));
   expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'chats', path: ['s_plain'] });
 });

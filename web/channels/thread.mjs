@@ -61,6 +61,7 @@ import { agentLogo } from '../side.mjs';
 import { startHistoryOpen } from '../history-open.mjs';
 import { createScrollFollow } from '../scroll-follow.mjs';
 import { createHeightSettler } from '../history-heights.mjs';
+import { hostOrOwnOrNull, ownHostIdOrNull } from '../host-ref.mjs';
 
 const PAGE = 50;
 /** 開く最初の 1 回に読む返信の数。最初の画面に要る分だけ（手前は上へ戻ったときに PAGE ずつ足す） */
@@ -228,7 +229,7 @@ export function createThread(host) {
       unlimitedFolders: places.isUnlimited(bot),
       place: {
         hosts,
-        mainHostId: hosts[0]?.id ?? 'local',
+        mainHostId: hosts[0]?.id ?? ownHostIdOrNull(),
         childHostIds: child.childHostIds,
         mainLocked: true,
         childDisabled: child.childDisabled,
@@ -988,7 +989,7 @@ export function createThread(host) {
           if (item.kind === 'text') {
             const text = el('div', 'th-log-text');
             // ほかのホストの面の Markdown の画像は、そのホストの口から読む（web/host-media.mjs。手元はこれまでどおり）
-            setHostHtml(text, host.renderAssistantMarkdown(item.text), { hostId: host.viewHostId?.() ?? 'local' });
+            setHostHtml(text, host.renderAssistantMarkdown(item.text), { hostId: hostOrOwnOrNull(host.viewHostId?.()) });
             box.append(text);
             continue;
           }
@@ -997,7 +998,7 @@ export function createThread(host) {
             projectTool: host.projectTool,
             subagentTools: host.state?.backends?.find((b) => b.id === backend)?.subagentTools,
             // hostId: 見ているチャンネルのホスト（カードのやり直しをそのホストへ送る。web/history/delegate-cards.mjs）
-            link: (card, c) => host.background?.link(card, c.input, c.result, { scope, sessionId: w.sessionId, backend, hostId: host.viewHostId?.() || 'local' }) });
+            link: (card, c) => host.background?.link(card, c.input, c.result, { scope, sessionId: w.sessionId, backend, hostId: hostOrOwnOrNull(host.viewHostId?.()) }) });
           const group = el('div', 'th-tools');
           group.append(...built.nodes);
           box.append(group);

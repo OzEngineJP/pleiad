@@ -11,6 +11,7 @@
 //  - 行は noteSessionHost に登録しない（会話の id はホストをまたいで一意でない。web/host-router.mjs の ambiguous-id）
 
 import { hostAccessLost } from './host-connection.mjs';
+import { isOwnHost } from './host-ref.mjs';
 /** 1 ホストから出す行の数（listSessions には limit が無いので、取ったあとに切る） */
 export const REMOTE_LIST_ROWS = 50;
 /** 同じホストを取り直す最短の間隔 */
@@ -29,7 +30,7 @@ const READY = 'ready';
  */
 export function remoteListTargets({ hosts = [], hostPass = () => true, view } = {}) {
   if (!view || view.face !== 'chats' || !view.visible || view.searching) return [];
-  return hosts.filter((h) => h?.id && h.id !== 'local' && (h.askable === true || h.state === 'cloud-stopped') && hostPass(h.id));
+  return hosts.filter((h) => h?.id && !isOwnHost(h.id) && (h.askable === true || h.state === 'cloud-stopped') && hostPass(h.id));
 }
 
 /**
@@ -190,7 +191,7 @@ export function createRemoteSessionLists({
     const seen = view();
     const hosts = seen?.hosts ?? [];
     // 一覧から消えた・問い合わせてはいけなくなったホストは、行ごと忘れる
-    const keep = new Set(hosts.filter(h => h?.id && h.id !== 'local' && !hostAccessLost(h.state) && (h.askable || ['cloud-stopped', 'offline', 'error', 'connecting'].includes(h.state))).map(h => h.id));
+    const keep = new Set(hosts.filter(h => h?.id && !isOwnHost(h.id) && !hostAccessLost(h.state) && (h.askable || ['cloud-stopped', 'offline', 'error', 'connecting'].includes(h.state))).map(h => h.id));
     for (const slot of [...slots.values()]) if (!keep.has(slot.hostId)) dropSlot(slot);
     const targets = remoteListTargets({ hosts, hostPass: seen?.hostPass, view: seen });
     return Promise.all(targets.map((host) => fetchHost(host, options))).then(() => {});

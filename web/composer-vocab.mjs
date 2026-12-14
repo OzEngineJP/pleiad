@@ -2,6 +2,7 @@
 // エージェント・アカウントを切り替えた直後は、前のエージェントの一覧を出さない。同じ取得の鍵なら、取得中も取得済みも 1 本に相乗りする。
 import { isCancelledError } from '@tanstack/query-core';
 import { createCandidateQueries } from './candidate-queries.mjs';
+import { isOwnHost } from './host-ref.mjs';
 
 /** モデルの一覧の問い合わせ（接続先を選んでいるときはアカウントを送らない）。
  *  作業場所を付ける —— Claude はその場所のプロジェクト設定が一覧を変える（場所が違うと別の版しか出ないことがある） */
@@ -9,8 +10,8 @@ export const modelsRequest = ({ backend, account = '', endpoint = '', cwd = '', 
   backend, ...(endpoint ? {} : account ? { account } : {}), ...(cwd ? { cwd } : {}), ...(remoteHost(hostId) ? { hostId } : {}),
 });
 
-/** 手元以外のホストか（'' と 'local' は手元。手元の鍵と問い合わせは今までと同じ形のまま） */
-export const remoteHost = (hostId) => Boolean(hostId) && hostId !== 'local';
+/** 自分のホスト以外か（'' と自分の ID は自分のホスト。自分の鍵と問い合わせは今までと同じ形のまま） */
+export const remoteHost = (hostId) => Boolean(hostId) && !isOwnHost(hostId);
 
 /** モデルの一覧の鍵。一覧はエージェントと（公式の接続先のときの）アカウント・作業場所で決まる。
  *  ほかのホストの一覧は、そのホストのエージェント・モデルなので、鍵にホストを足して手元の一覧と分ける */

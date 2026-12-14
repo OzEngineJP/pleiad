@@ -14,6 +14,7 @@ import { createSidebarMenus } from '../../web/sidebar-menus.mjs';
 import { mergeHostScoped } from '../../web/host-scoped-merge.mjs';
 import { createClientWorkStatus } from '../../web/work-status.mjs';
 import { t as translate } from '../../web/i18n.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'side-host-filter';
 export const title = '脇の木: ホストで絞る（既定・保存・行の添え字・届かないホスト）';
@@ -96,7 +97,7 @@ const walk = (node, fn) => { fn(node); for (const c of node.children ?? []) if (
 const find = (root, pred) => { let out = null; walk(root, (n) => { if (!out && pred(n)) out = n; }); return out; };
 
 const HOSTS = [
-  { id: 'local', name: 'この PC', state: 'ready', askable: true },
+  { id: 'host-own', name: 'この PC', state: 'ready', askable: true },
   { id: 'studio', name: 'Studio', state: 'ready', askable: true },
 ];
 const CHANNELS = [
@@ -114,6 +115,8 @@ function mountFilter(seen) {
 }
 
 export default async function (t) {
+  setOwnHostSource(() => 'host-own');
+  t.after?.(() => setOwnHostSource(null));
   const pending = installDom();
   try {
     const side = createSide({});
@@ -135,7 +138,7 @@ export default async function (t) {
     const seen = {};
     const side = createSide({ mountSidebarFilter: mountFilter(seen) });
     side.setDirectory({ hosts: HOSTS, channels: CHANNELS, bots: BOTS });
-    t.ok('ブラウザーの既定はすべて', side.hostPass('local') && side.hostPass('studio'));
+    t.ok('ブラウザーの既定はすべて', side.hostPass('host-own') && side.hostPass('studio'));
     t.ok('未選択ならホストの条件は出さない',
       side.filter.host === undefined && !seen.value.value.some((c) => c.kind === 'host'));
     t.ok('2 つ以上のホストがあるときだけ、絞り込みの選択肢にホストが加わる', seen.value.kinds.some((k) => k.id === 'host'));
@@ -193,9 +196,9 @@ export default async function (t) {
     t.ok('チャンネルの一覧が古くても検索できるクラウドをチャットで絞り込める',
       seen.value.kinds.find(k => k.id === 'host')?.options.some(o => o.value === cloud.id && o.label === cloud.name));
     seen.value.onChange([{ kind: 'host', values: [cloud.id] }]);
-    t.ok('クラウドだけに絞れる', side.hostPass(cloud.id) && !side.hostPass('local') && !side.hostPass('studio'));
+    t.ok('クラウドだけに絞れる', side.hostPass(cloud.id) && !side.hostPass('host-own') && !side.hostPass('studio'));
     seen.value.onChange([]);
-    t.ok('デスクトップの既定もすべて', side.hostPass('local') && side.hostPass('studio'));
+    t.ok('デスクトップの既定もすべて', side.hostPass('host-own') && side.hostPass('studio'));
     t.ok('未選択ならホストの条件は出さない',
       !seen.value.value.some((c) => c.kind === 'host'), JSON.stringify(seen.value.value));
     side.setFace('channels');
@@ -203,21 +206,21 @@ export default async function (t) {
     const root = desktop.els.get('groups');
     const localTitle = find(root, (n) => n.classList.contains('grp-name') && n.textContent === 'dev');
     t.ok('この PC の行には、ホスト名を添えない', Boolean(localTitle) && !localTitle.dataset.host);
-    seen.value.onChange([{ kind: 'host', values: ['local'] }]);
+    seen.value.onChange([{ kind: 'host', values: ['host-own'] }]);
     t.ok('この PC に絞るとほかのホストの行は描かない', !find(root, (n) => n.classList.contains('grp-name') && n.textContent === 'design'));
     t.ok('ほかのホストの bot の行も描かない', !find(root, (n) => n.classList.contains('host-suffix')));
 
     // 人がホストを選ぶ・ほかの条件を変える・ホストの条件を外す
     const onChange = seen.value.onChange;
     onChange([{ kind: 'host', values: ['studio'] }]);
-    t.ok('選んだホストだけを通し、端末の好みに残す', side.filter.host === 'studio' && side.hostPass('studio') && !side.hostPass('local'));
+    t.ok('選んだホストだけを通し、端末の好みに残す', side.filter.host === 'studio' && side.hostPass('studio') && !side.hostPass('host-own'));
     onChange([{ kind: 'host', values: ['studio'] }, { kind: 'status', values: ['A'] }]);
     t.ok('ほかの条件を変えても、選んだホストは残る', side.filter.host === 'studio');
     onChange([{ kind: 'status', values: ['A'] }]);
-    t.ok('ホストの条件を外すと、すべてに戻る', side.filter.host === null && side.hostPass('local') && side.hostPass('studio'));
+    t.ok('ホストの条件を外すと、すべてに戻る', side.filter.host === null && side.hostPass('host-own') && side.hostPass('studio'));
     onChange([{ kind: 'host', values: ['studio'] }]);
     desktop.els.get('clearFilterOutside').onclick();
-    t.ok('「絞り込みを解除」でホストの絞り込みも外れる', side.filter.host === null && side.hostPass('local') && side.hostPass('studio'), String(side.filter.host));
+    t.ok('「絞り込みを解除」でホストの絞り込みも外れる', side.filter.host === null && side.hostPass('host-own') && side.hostPass('studio'), String(side.filter.host));
   } finally {
     desktop.restore();
   }
@@ -228,12 +231,12 @@ export default async function (t) {
     const seen = {};
     const side = createSide({ mountSidebarFilter: mountFilter(seen) });
     side.setDirectory({
-      hosts: [{ id: 'local', name: 'Cloud box', state: 'ready', askable: true },
+      hosts: [{ id: 'host-own', name: 'Cloud box', state: 'ready', askable: true },
         { id: 'studio', name: 'Studio', state: 'ready', askable: true }],
       channels: [], bots: [],
     });
     const hostKind = seen.value.kinds.find((k) => k.id === 'host');
-    const localOption = hostKind?.options.find((o) => o.value === 'local');
+    const localOption = hostKind?.options.find((o) => o.value === 'host-own');
     t.ok('local の札も、一覧のホスト名（固定の「この PC」ではない）で出す', localOption?.label === 'Cloud box', localOption?.label);
   } finally {
     named.restore();
@@ -244,7 +247,7 @@ export default async function (t) {
   try {
     const side = createSide({});
     side.setDirectory({ hosts: HOSTS, channels: CHANNELS, bots: BOTS });
-    t.ok('前の回に選んだホストで始まる', side.filter.host === 'studio' && side.hostPass('studio') && !side.hostPass('local'));
+    t.ok('前の回に選んだホストで始まる', side.filter.host === 'studio' && side.hostPass('studio') && !side.hostPass('host-own'));
   } finally {
     saved.restore();
   }
@@ -255,7 +258,7 @@ export default async function (t) {
     const seen = {};
     const side = createSide({ mountSidebarFilter: mountFilter(seen) });
     side.setDirectory({ hosts: [HOSTS[0]], channels: CHANNELS, bots: BOTS });
-    t.ok('ホストが 1 つなら絞らない（すべて通す）', side.hostPass('local') && side.hostPass('studio'));
+    t.ok('ホストが 1 つなら絞らない（すべて通す）', side.hostPass('host-own') && side.hostPass('studio'));
     t.ok('ホストが 1 つなら、絞り込みの選択肢にホストを出さない', !seen.value.kinds.some((k) => k.id === 'host'));
     side.setFace('channels');
     side.render([], { statuses: [{ status: 'A' }], threads: [] });
@@ -339,7 +342,7 @@ export default async function (t) {
     side.render([], { statuses: [], threads: [], currentId: 'typed' });   // 入力の変わった描き直し（打つと input イベントが同じ道を通る）
     for (let i = 0; i < 40 && !asked.length; i++) await new Promise((resolve) => setTimeout(resolve, 25));
     await new Promise((resolve) => setTimeout(resolve, 50));
-    t.ok('（準備）検索は手元へ問い合わせ、届かないホストへは問い合わせない', asked.length === 1 && asked[0] === 'local', JSON.stringify(asked));
+    t.ok('（準備）検索は手元へ問い合わせ、届かないホストへは問い合わせない', asked.length === 1 && asked[0] === 'host-own', JSON.stringify(asked));
     t.ok('（準備）結果の見出し（件数）は出ている', !searching.els.get('resHead').hidden && Boolean(searching.els.get('resCount').textContent));
     const texts = [];
     for (const el of searching.els.values()) walk(el, (n) => { if (typeof n.textContent === 'string') texts.push(n.textContent); });
@@ -419,14 +422,14 @@ export default async function (t) {
     const host = {
       invokeBase: actionsForHost.invoke,
       invokeOn: actionsForHost.invokeOn,
-      invoke: (op, args = {}) => (viewHostId && viewHostId !== 'local'
+      invoke: (op, args = {}) => (viewHostId && viewHostId !== 'host-own'
         ? actionsForHost.invokeOn(viewHostId, op, args)
         : actionsForHost.invoke(op, args)),
     };
     // チャンネルの設定（DM）の保存: studio 表示中に手元 DM を保存 → hostId なし（手元）へ送る。逆も
     {
       const dmForm = (channel) => ({ name: channel.name, purpose: '', cwd: '', members: [], memo: channel.memo, notify: true });
-      const localDm = { id: 'dm1', kind: 'dm', name: 'Owl', hostId: 'local', memo: '' };
+      const localDm = { id: 'dm1', kind: 'dm', name: 'Owl', hostId: 'host-own', memo: '' };
       await saveChannelSettings(host, localDm, channelSettingsArgs(localDm, dmForm(localDm)));
       viewHostId = null;
       const remoteDm = { id: 'dm2', kind: 'dm', name: 'Fox', hostId: 'studio', memo: '' };
@@ -472,7 +475,7 @@ export default async function (t) {
       navigate() {},
       openRoutine(detail) { openedRoutines.push(detail); },
       showMenu(_x, _y, items) { shownRoutineMenu = items; },
-      localHost: () => ({ id: 'local', name: 'この PC' }),
+      localHost: () => ({ id: 'host-own', name: 'この PC' }),
       hostStateOf: () => 'ready',
     };
     const chSide = createChannelsSidebar(sidebarHost, () => ({ tab: 'channels', setDot() {} }));
@@ -506,7 +509,7 @@ export default async function (t) {
       JSON.stringify({ remote: remoteRow?.dataset, local: localRow?.dataset }));
     await searchLink.searchPosts('hello');
     chSide.dispose();
-    const routineStore = getRoutineStore(sidebarHost, 'local');
+    const routineStore = getRoutineStore(sidebarHost, 'host-own');
     const paintsBefore = routinePaints;
     routineStore.put({ id: 'r_after_dispose', name: 'after dispose' });
     t.ok('脇を畳むとルーティンの購読も外れ、後の出来事で描き直さない', routinePaints === paintsBefore, `${routinePaints - paintsBefore} 回`);
@@ -555,7 +558,7 @@ export default async function (t) {
 
     // 複数ホスト（Studio は今の件数 3 件を読めた・MacBook はオフライン）
     const mergedWithCounts = mergeHostScoped([
-      { hostId: 'local', statuses: [{ status: '作業中', count: 5, currentCount: 2 }] },
+      { hostId: 'host-own', statuses: [{ status: '作業中', count: 5, currentCount: 2 }] },
       { hostId: 'studio', statuses: [{ status: '作業中', count: 9, currentCount: 3 }] },
       { hostId: 'mac', unreached: { state: 'offline' } },
     ]);
@@ -572,7 +575,7 @@ export default async function (t) {
 
     // ほかのホストがどれも件数未読（オフライン or 旧版で currentCount なし）
     const mergedLegacy = mergeHostScoped([
-      { hostId: 'local', statuses: [{ status: '作業中', count: 5 }] },
+      { hostId: 'host-own', statuses: [{ status: '作業中', count: 5 }] },
       { hostId: 'studio', statuses: [{ status: '作業中', count: 9 }] },
       { hostId: 'mac', unreached: { state: 'offline' } },
     ]);
@@ -596,7 +599,7 @@ export default async function (t) {
     const seen = {};
     const side = createSide({ mountSidebarFilter: mountFilter(seen) });
     const merged = mergeHostScoped([
-      { hostId: 'local', statuses: [
+      { hostId: 'host-own', statuses: [
         { status: '作業中', count: 1, currentCount: 1, firstUsedAt: '2026-01-02T00:00:00Z' },
         { status: '手元の器', count: 0, currentCount: 0, kept: true, firstUsedAt: '2026-01-03T00:00:00Z' },
       ] },
@@ -609,7 +612,7 @@ export default async function (t) {
     side.setDirectory({ hosts: HOSTS, channels: [], bots: [], statusHeadings: merged.statusHeadings });
     side.setFace('chats');
     side.render([
-      { id: 's1', status: '作業中', hostId: 'local', lastModified: 2 },
+      { id: 's1', status: '作業中', hostId: 'host-own', lastModified: 2 },
     ], { statuses: [{ status: '作業中' }, { status: '手元の器', kept: true }], threads: [] });
     side.setRemoteRows('studio', [{ id: 'r1', status: '検証中', lastModified: 1 }]);
     const root = statusesEnv.els.get('groups');
@@ -645,14 +648,14 @@ export default async function (t) {
       const seen = {};
       const side = createSide({ mountSidebarFilter: mountFilter(seen) });
       const merged = mergeHostScoped([
-        { hostId: 'local', statuses: [{ status: '作業中', count: 1, currentCount: 1, firstUsedAt: '2026-01-02T00:00:00Z' }] },
+        { hostId: 'host-own', statuses: [{ status: '作業中', count: 1, currentCount: 1, firstUsedAt: '2026-01-02T00:00:00Z' }] },
         { hostId: 'studio', statuses: [{ status: 'レビュー待ち', count: 0, currentCount: 0, kept: true, firstUsedAt: '2026-01-04T00:00:00Z' }] },
       ]);
       side.setDirectory({ hosts: HOSTS, channels: [], bots: [], statusHeadings: unread ? [] : merged.statusHeadings });
       side.setFace('chats');
       // 「手元の新しい器」はこの PC で使い始めたばかりで、まだ statusHeadings に無い
       side.render([
-        { id: 's1', status: '作業中', hostId: 'local', lastModified: 2 },
+        { id: 's1', status: '作業中', hostId: 'host-own', lastModified: 2 },
       ], { statuses: [{ status: '作業中' }, { status: '手元の新しい器', kept: true }], threads: [] });
       side.setRemoteRows('studio', []);
       const root = unreadEnv.els.get('groups');
@@ -668,7 +671,7 @@ export default async function (t) {
         !names().includes('手元の新しい器'), JSON.stringify(names()));
       t.ok('そのときも「状態なし」は出る', names().includes(translate('session.status.none')), JSON.stringify(names()));
 
-      seen.value.onChange([{ kind: 'host', values: ['local'] }]);
+      seen.value.onChange([{ kind: 'host', values: ['host-own'] }]);
       t.ok(unread ? '見出しの一覧が空でも、この PC に絞れば、この PC の 0 件の器は出る'
         : '見出しの一覧に無い、この PC で使い始めた状態は、この PC に絞れば出る',
         names().includes('手元の新しい器'), JSON.stringify(names()));
@@ -699,7 +702,7 @@ export default async function (t) {
     searchHostEnv.els.get('q').value = 'gateway';
     side.render([], { statuses: [], threads: [] });
     await waitAsked();
-    t.ok('既定の検索は両方に問い合わせる', asked.sort().join() === 'local,studio', JSON.stringify(asked));
+    t.ok('既定の検索は両方に問い合わせる', asked.sort().join() === 'host-own,studio', JSON.stringify(asked));
 
     asked.length = 0;
     seen.value.onChange([{ kind: 'host', values: ['studio'] }]);
@@ -732,13 +735,13 @@ export default async function (t) {
     const sidebarHost = {
       side,
       navigate() {}, openRoutine() {}, showMenu() {},
-      localHost: () => ({ id: 'local', name: 'この PC' }),
+      localHost: () => ({ id: 'host-own', name: 'この PC' }),
       remoteHosts: () => workState.work?.remoteHosts ?? null,
       plusHosts: () => null,
-      ownHostId: () => 'own-pc',
+      ownHostId: () => 'host-own',
       blockedHost: () => false,
       hostStateOf: () => 'ready',
-      invokeBase: async (op) => { if (op === 'channels.list') listReads.push('local'); return {}; },
+      invokeBase: async (op) => { if (op === 'channels.list') listReads.push('host-own'); return {}; },
       invokeOn: async (hostId, op) => { if (op === 'channels.list') listReads.push(hostId); return {}; },
       invoke: async () => ({}),
       hostConnections: { hostConnection: () => ({ request: async () => ({}) }) },
@@ -809,7 +812,7 @@ export default async function (t) {
     if (!globalThis.navigator) Object.defineProperty(globalThis, 'navigator', { value: { language: 'ja' }, configurable: true });
     const listeners = new Set();
     const plusHost = {
-      status: { host: { id: 'own-pc', kind: 'cloud', name: 'Pleiad Cloud' }, hosts: [] },
+      status: { host: { id: 'host-own', kind: 'cloud', name: 'Pleiad Cloud' }, hosts: [] },
       subscribeHosts(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     };
     const runtime = createClientRuntime({
@@ -819,11 +822,11 @@ export default async function (t) {
     const sidebarHost = {
       side,
       navigate() {}, openRoutine() {}, showMenu() {},
-      localHost: () => ({ id: 'local', name: runtime.hostName }),
+      localHost: () => ({ id: 'host-own', name: runtime.hostName }),
       remoteHosts: () => null,
       plusHost,
       plusHosts: () => plusHost.status.hosts,
-      ownHostId: () => 'own-pc',
+      ownHostId: () => 'host-own',
       blockedHost: () => false,
       hostStateOf: () => 'ready',
       invokeBase: async () => ({}), invokeOn: async () => ({}), invoke: async () => ({}),
@@ -844,7 +847,7 @@ export default async function (t) {
     plusHost.status.hosts = [{ id: 'mac', name: 'MacBook', status: 'online' }];
     for (const listener of listeners) listener();
     t.ok('最初の読み込みの後に Plus のホストが届いても、絞り込みにホストが出る', await waitFor(hostFilterShown));
-    const localLabel = () => seen.value.kinds.find(k => k.id === 'host')?.options.find(o => o.value === 'local')?.label;
+    const localLabel = () => seen.value.kinds.find(k => k.id === 'host')?.options.find(o => o.value === 'host-own')?.label;
     t.ok('接続先が応答する前から Plus のクラウド名を出す', localLabel() === 'Pleiad Cloud', localLabel());
     plusHost.status.host.name = 'Personal cloud';
     for (const listener of listeners) listener();
@@ -874,7 +877,8 @@ export default async function (t) {
     const sidebarHost = {
       side: { setDirectory() {}, setFace() {}, refreshChannelExtras() {}, connectChannels() { return () => {}; }, onRender() { return () => {}; } },
       navigate() {}, openRoutine() {}, showMenu() {},
-      localHost: () => ({ id: 'local', name: 'Cloud box' }),
+      localHost: () => ({ id: 'host-own', name: 'Cloud box' }),
+      ownHostId: () => 'host-own',
       remoteHosts: () => ({ studio: { name: 'Studio', online: true } }),
       hostStateOf: () => 'ready',
       invokeBase: async () => ({}), invokeOn: async () => ({}), invoke: async () => ({}),
@@ -902,7 +906,7 @@ export default async function (t) {
           await pending.promise;
         }
         if (id === 'studio' && op === 'statuses.list') return [{ status: '旧名', currentCount: 1 }];
-        if (id === 'local' && op === 'statuses.renames') return { renames: [{ from: '旧名', to: '新名', at: '2026-01-01T00:00:00Z' }] };
+        if (id === 'host-own' && op === 'statuses.renames') return { renames: [{ from: '旧名', to: '新名', at: '2026-01-01T00:00:00Z' }] };
         return {};
       };
       const sidebar = createChannelsSidebar({ ...sidebarHost, invokeOn }, () => ({ tab: 'channels', setDot() {} }));
@@ -946,7 +950,7 @@ export default async function (t) {
           const calls = [];
           let online = true;
           const read = async (id, op, args, claim) => {
-            calls.push([id === 'local' ? own : id, op, claim, args]);
+            calls.push([id, op, claim, args]);
             if (id === 'studio' && !online) throw new Error('offline');
             if (id === 'studio' && op === 'statuses.list') return [{ status: '旧名', currentCount: 1 }];
             if (id !== 'studio' && op === 'statuses.renames') return { renames: [
@@ -956,8 +960,8 @@ export default async function (t) {
           };
           const host = { ...sidebarHost, ownHostId: () => own, plusHosts: () => rows,
             workspace: () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: rows, localId: own }),
-            defaultHost: () => own === 'cloud' ? 'local' : 'cloud',
-            invokeOn: read, invokeBase: op => read('local', op) };
+            defaultHost: () => own === 'cloud' ? own : 'cloud',
+            invokeOn: read, invokeBase: op => read(own, op) };
           const sidebar = createChannelsSidebar(host, () => ({ tab: 'channels', setDot() {} }));
           try {
             await sidebar.loadFresh();

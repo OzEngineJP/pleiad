@@ -10,6 +10,7 @@ import { chatBodyNotice, createStoppedCloudAccess, stoppedCloudPath } from '../.
 import { createHostConnections } from '../../web/host-connection.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
 import { remoteListTargets } from '../../web/remote-session-lists.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'stopped-cloud-read';
 export const title = '止まったクラウドの一覧・履歴を起こさず読む（stopped-read の写し・restoring の読み直し・口とルーターの切り替え）';
@@ -247,11 +248,11 @@ export default async function (t) {
     const rows = await router.requestHost('listSessions');
     const channels = await router.requestHost('invoke', { op: 'channels.list', args: {} });
     t.ok('自分のクラウドも停止中のまま会話とチャンネルを読める',
-      rows[0]?.id === 's1' && channels.channels[0]?.id === 'c1' && hosts.hostConnection('local').state === 'cloud-stopped');
+      rows[0]?.id === 's1' && channels.channels[0]?.id === 'c1' && hosts.hostConnection('mine').state === 'cloud-stopped');
     const replies = await Promise.all(writes.map(payload => router.requestHost('invoke', structuredClone(payload))));
     t.ok('自分のクラウドが停止中でも書き込みは起こしてから、引数を保って通常の要求として渡す',
       replies.every((reply, i) => reply.command === 'invoke' && isDeepStrictEqual(reply.payload, writes[i]))
-      && hosts.hostConnection('local').state === 'ready');
+      && hosts.hostConnection('mine').state === 'ready');
     hosts.closeAll();
   }
   const rawSent = [];
@@ -337,9 +338,10 @@ export default async function (t) {
 
   // ---- 一覧の問い合わせ先: 止まったクラウドも含める（取り込みは 1 回の lists）
   {
+    setOwnHostSource(() => 'mine');
     const view = { face: 'chats', visible: true, searching: false };
     const targets = remoteListTargets({
-      hosts: [{ id: 'local' }, { id: 'cloud-1', state: 'cloud-stopped', askable: false }, { id: 'pc', state: 'offline', askable: false }],
+      hosts: [{ id: 'mine', askable: true }, { id: 'cloud-1', state: 'cloud-stopped', askable: false }, { id: 'pc', state: 'offline', askable: false }],
       view,
     });
     t.ok('止まったクラウドは一覧の対象、ほかの届かないホストは対象外', targets.length === 1 && targets[0].id === 'cloud-1');

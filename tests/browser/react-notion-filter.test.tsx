@@ -29,7 +29,7 @@ const folders = ['web', 'api', 'docs', 'mobile', 'infra', 'design-system', 'scri
 const kinds: NotionFilterKind[] = [
   {
     id: 'host', label: 'ホスト', multi: true, selectAllLabel: 'すべてのホスト', options: [
-      { value: 'local', label: 'この PC', hint: '8' },
+      { value: 'host-own', label: 'この PC', hint: '8' },
       { value: 'mac', label: 'MacBook', hint: '5' },
       { value: 'cloud', label: 'クラウド', hint: '2' },
     ],
@@ -158,7 +158,7 @@ test('上下・Home・End が検索欄と候補の間を巡回し、Enter で候
 test('開いているチップを押し直すと閉じ、別のチップではその値の一覧へ切り替わる', () => {
   render(filter({
     defaultValue: [
-      { kind: 'host', values: ['local'] },
+      { kind: 'host', values: ['host-own'] },
       { kind: 'status', values: ['running'] },
     ],
   }));
@@ -172,7 +172,7 @@ test('開いているチップを押し直すと閉じ、別のチップでは�
 });
 
 test('値を全部外すとチップは消え、開いている間だけ空のチップが残る', () => {
-  render(filter({ defaultValue: [{ kind: 'host', values: ['local'] }] }));
+  render(filter({ defaultValue: [{ kind: 'host', values: ['host-own'] }] }));
   fireEvent.click(screen.getByRole('button', { name: 'ホスト のフィルター: この PC' }));
   fireEvent.click(screen.getByRole('checkbox', { name: 'この PC' }));
   expect(screen.getByRole('button', { name: 'ホスト のフィルター' })).toBeTruthy();
@@ -183,7 +183,7 @@ test('値を全部外すとチップは消え、開いている間だけ空の�
 test('ごみ箱はその条件だけを消し、チップに × を付けず「閉じる」「キャンセル」の文字ボタンも出さない', () => {
   render(filter({
     defaultValue: [
-      { kind: 'host', values: ['local'] },
+      { kind: 'host', values: ['host-own'] },
       { kind: 'status', values: ['running'] },
     ],
   }));
@@ -199,11 +199,11 @@ test('ごみ箱はその条件だけを消し、チップに × を付けず「�
 
 test('制御モードでは確定した条件だけが onChange に出て、ワークスペース切り替え後の空の値でチップが消える', () => {
   const onChange = vi.fn();
-  const value: NotionFilterCondition[] = [{ kind: 'host', values: ['local'] }];
+  const value: NotionFilterCondition[] = [{ kind: 'host', values: ['host-own'] }];
   const { rerender } = render(<NotionFilter kinds={kinds} value={value} onChange={onChange} />);
   fireEvent.click(screen.getByRole('button', { name: 'ホスト のフィルター: この PC' }));
   fireEvent.click(screen.getByRole('checkbox', { name: 'MacBook' }));
-  expect(onChange).toHaveBeenLastCalledWith([{ kind: 'host', values: ['local', 'mac'] }]);
+  expect(onChange).toHaveBeenLastCalledWith([{ kind: 'host', values: ['host-own', 'mac'] }]);
   for (const conditions of onChange.mock.calls.map(call => call[0]) as NotionFilterCondition[][]) {
     expect(conditions.every(condition => condition.values.length > 0)).toBe(true);
   }
@@ -215,17 +215,17 @@ test('制御モードでは確定した条件だけが onChange に出て、ワ�
 test('検索語が消えると語が要る条件は外れ、以外の条件は残る', () => {
   const onChange = vi.fn();
   const value: NotionFilterCondition[] = [
-    { kind: 'host', values: ['local'] },
+    { kind: 'host', values: ['host-own'] },
     { kind: 'speaker', values: ['user'] },
   ];
   const { rerender } = render(<NotionFilter kinds={kinds} query="エラー" value={value} onChange={onChange} />);
   expect(screen.getByRole('button', { name: '発言者 のフィルター: 自分' })).toBeTruthy();
   rerender(<NotionFilter kinds={kinds} query="" value={value} onChange={onChange} />);
-  expect(onChange).toHaveBeenCalledWith([{ kind: 'host', values: ['local'] }]);
+  expect(onChange).toHaveBeenCalledWith([{ kind: 'host', values: ['host-own'] }]);
 });
 
 test('「＋ フィルター」から種類を足せて、ARIA の開閉状態が追従する', () => {
-  render(filter({ defaultValue: [{ kind: 'host', values: ['local'] }] }));
+  render(filter({ defaultValue: [{ kind: 'host', values: ['host-own'] }] }));
   const add = screen.getByRole('button', { name: 'フィルターを追加' });
   expect(add.textContent).toContain('フィルター');
   expect(add.getAttribute('aria-expanded')).toBe('false');
@@ -265,7 +265,7 @@ test('面の位置を直しても、操作中のチェックボックスから�
     return { x: 0, y: 0, left: 0, top: 0, right: 0, bottom, width: 0, height: 0, toJSON: () => ({}) } as DOMRect;
   });
   try {
-    render(filter({ defaultValue: [{ kind: 'host', values: ['local'] }] }));
+    render(filter({ defaultValue: [{ kind: 'host', values: ['host-own'] }] }));
     fireEvent.click(screen.getByRole('button', { name: 'ホスト のフィルター: この PC' }));
     const mac = screen.getByRole('checkbox', { name: 'MacBook' });
     mac.focus();
@@ -311,7 +311,7 @@ test('kinds に無い種類の条件は、ほかの条件を変えても onChang
   const onChange = vi.fn();
   const value: NotionFilterCondition[] = [
     { kind: 'later', values: ['x'] },
-    { kind: 'host', values: ['local'] },
+    { kind: 'host', values: ['host-own'] },
   ];
   render(<NotionFilter kinds={kinds} value={value} onChange={onChange} />);
   expect(screen.queryByRole('button', { name: /later/ })).toBeNull();
@@ -319,7 +319,7 @@ test('kinds に無い種類の条件は、ほかの条件を変えても onChang
   fireEvent.click(screen.getByRole('checkbox', { name: 'MacBook' }));
   expect(onChange).toHaveBeenLastCalledWith([
     { kind: 'later', values: ['x'] },
-    { kind: 'host', values: ['local', 'mac'] },
+    { kind: 'host', values: ['host-own', 'mac'] },
   ]);
 });
 
@@ -333,7 +333,7 @@ test('親が語の要る条件を持ち続けても、onChange は同じ値で�
 });
 
 test('チップや「＋」から開いた面は、Esc で開いた元のボタンへ焦点を返す', () => {
-  render(filter({ defaultValue: [{ kind: 'host', values: ['local'] }] }));
+  render(filter({ defaultValue: [{ kind: 'host', values: ['host-own'] }] }));
   const chip = screen.getByRole('button', { name: 'ホスト のフィルター: この PC' });
   fireEvent.click(chip);
   fireEvent.keyDown(screen.getByRole('checkbox', { name: 'この PC' }), { key: 'Escape' });
@@ -358,7 +358,7 @@ test('ArrowUp は末尾へ巡回し、Home は先頭へ戻る', () => {
 });
 
 test('無効のときは漏斗もチップも「＋」も押せない', () => {
-  render(filter({ disabled: true, defaultValue: [{ kind: 'host', values: ['local'] }] }));
+  render(filter({ disabled: true, defaultValue: [{ kind: 'host', values: ['host-own'] }] }));
   for (const name of ['絞り込み', 'ホスト のフィルター: この PC', 'フィルターを追加']) {
     expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
   }
@@ -372,7 +372,7 @@ test('制御モードで親が onChange の値を返しても面は開いたま�
       <button type="button" onClick={() => setValue([{ kind: 'status', values: ['waiting'] }])}>入れ替え</button>
     </>;
   }
-  render(<Host initial={[{ kind: 'host', values: ['local'] }]} />);
+  render(<Host initial={[{ kind: 'host', values: ['host-own'] }]} />);
   fireEvent.click(screen.getByRole('button', { name: 'ホスト のフィルター: この PC' }));
   fireEvent.click(screen.getByRole('checkbox', { name: 'MacBook' }));
   expect(screen.getByRole('dialog', { name: 'ホスト' })).toBeTruthy();

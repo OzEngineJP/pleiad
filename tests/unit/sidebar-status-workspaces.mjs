@@ -2,7 +2,11 @@
 import { watchCurrentWorkspace, hostInWorkspace } from '../../web/current-workspace.mjs';
 import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
 import { planStatusRepair } from '../../web/status-rename-repair.mjs';
+import { ownHostIdOrNull, setOwnHostSource } from '../../web/host-ref.mjs';
 import { statusPrefsOf, withStatusPrefs, migrateStatusPrefs, SIDE_STORE_KEY } from '../../web/side-status-prefs.mjs';
+
+// 自分のホストの実 ID（hello で分かる。別名 'local' は無い）
+const OWN = 'ownhostownhostownhostownh';
 
 export const name = 'sidebar-status-workspaces';
 export const title = '脇の状態のワークスペース: fanout は同じ組織のホストだけ・絞り込みと畳みはワークスペースごと';
@@ -10,6 +14,8 @@ export const title = '脇の状態のワークスペース: fanout は同じ組�
 export default async function (t) {
   const state = { status: 'ready', current: 'tenant-a', items: [{ id: 'tenant-a', kind: 'organization' }, { id: 'personal', kind: 'personal' }] };
   const listeners = new Set();
+  const previousOwn = ownHostIdOrNull();
+  setOwnHostSource(() => OWN);
   const stop = watchCurrentWorkspace({
     getState: () => state,
     subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
@@ -29,7 +35,7 @@ export default async function (t) {
     const calls = [];
     const request = (command, args) => { calls.push({ command, args }); return Promise.resolve({}); };
     const actions = createSidebarActions(request, () => [
-      { id: 'local' },
+      { id: OWN },
       { id: 'same', kind: 'pc', workspaces: [{ tenantId: 'tenant-a', shared: true }] },
       { id: 'cloud', kind: 'cloud', workspaces: [{ tenantId: 'tenant-a' }] },
       { id: 'mine', kind: 'pc', workspaces: [{ tenantId: 'tenant-a', shared: false }] },
@@ -83,5 +89,6 @@ export default async function (t) {
     state.current = 'personal';
     for (const fn of [...listeners]) fn();
     stop();
+    setOwnHostSource(() => previousOwn ?? '');
   }
 }

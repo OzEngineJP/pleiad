@@ -466,7 +466,8 @@ export const DATA_WRITES = [
   { file: 'core/image-import.mjs', sites: 1, targets: [
     { name: 'uploads/<会話>/<時刻>_<名前>.(png|jpg|gif|webp|avif)', limit: '1 枚 IMPORT_MAX_BYTES=10MiB・同時 IMPORT_MAX_ACTIVE=6 件・1 回の貼り付けで 20 枚（貼る側）。先頭のバイトを確かめた画像だけ', reason: '貼り付けた HTML の画像の写し。添付と同じ置き場で、書き換えない（同名は枝番）' },
   ] },
-  { file: 'core/server.mjs', sites: 5, targets: [
+  { file: 'core/server.mjs', sites: 6, targets: [
+    { name: 'own-host-id', limit: '固定（26 文字 1 つ・初回だけ書く）', reason: 'このホストの ID。画面へ hello で渡す宛先の型（Remote を使わない手元でも宛先を決められるように）' },
     { name: 'compaction-schedule.json', limit: '予約中の会話の数。猶予 8 分で捨てる一時のもの', reason: '自動圧縮の予約の台帳' },
     { name: 'onboarding.json', limit: '固定', reason: '初回表示済みの印とセットアップ結果' },
     { name: 'uploads/<会話>/<時刻>_<名前>', limit: '添付 1 つ 1 ファイル（ATTACH_MAX_BYTES=100MiB）', reason: '成果物（書き換えない）' },

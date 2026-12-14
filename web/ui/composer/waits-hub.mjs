@@ -6,6 +6,7 @@
 // 入力欄（会話・bot の DM・チャンネルのスレッド・チャンネルの投稿）は registerWaitsHost で自分の場所を名乗る。
 // 部品（web/ui/composer/WaitsBar.tsx・入力欄の札 web/ui/history/MessageRefs.tsx）は subscribeWaits / waitsSnapshot で読む。
 import { messageLink, parseMessageLink } from '../../message-refs.mjs';
+import { isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
 
 /** 移った先の入力欄が名乗り出るのを待つコマ数（画面の切り替えは数コマで終わる。それより長ければ入れずにあきらめる） */
 const HOST_WAIT_FRAMES = 90;
@@ -19,7 +20,7 @@ const ports = {
   /** @type {(target: object) => (boolean | Promise<boolean>)} */ open: () => false,
   /** @type {(id: string, outcome?: string | null) => void} */ drop: () => {},
   /** @type {(sessionId: string) => string} */ titleOf: () => '',
-  /** @type {() => string} 今見ている会話・スレッドのホスト（手元は 'local'。ほかの PC は、リンクにそのホストを載せる） */ hostId: () => 'local',
+  /** @type {() => string} 今見ている会話・スレッドのホスト（自分のホストの ID か空。ほかの PC は、リンクにそのホストを載せる） */ hostId: () => ownHostIdOrNull() ?? '',
 };
 
 /** 画面の口をつなぐ（web/client-wire/panels.mjs） */
@@ -172,8 +173,8 @@ function placeCaretEnd(input) {
 /** 質問した発言へのリンクの先（ほかの PC の会話・スレッドを見ているときは、そのホストを載せる） */
 function askedTargetOf(row) {
   const target = row.wait?.askedIn ? askedTarget(row.wait.askedIn) : null;
-  const hostId = row.hostId ?? ports.hostId?.() ?? 'local';
-  return target && hostId && hostId !== 'local' ? { ...target, hostId } : target;
+  const hostId = row.hostId ?? ports.hostId?.() ?? null;
+  return target && hostId && !isOwnHost(hostId) ? { ...target, hostId } : target;
 }
 
 /** 行を読んだホストを行き先に添える（手元の行は添えない） */
