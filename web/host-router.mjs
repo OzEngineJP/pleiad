@@ -349,8 +349,8 @@ export function createHostRouter({
     const connection = hostConnections.hostConnection(targetHost);
     const waiting = sending && settleForSend(connection, { wakeReadyLimitMs, setTimer, clearTimer, now });
     if (waiting) await waiting;
-    // 起動を待っていない口（読み取り・PC への送り）だけ、デスクトップの connecting を待つ（クラウドへの送りは上で待った）
-    if (!waiting && connection.kind === 'desktop' && connection.state === 'connecting') {
+    // 起動を待っていない口の op だけ、デスクトップの connecting を待つ（クラウドへの送りは上で待った。PC への会話の送りは今までどおり待たずに失敗させる）
+    if (!waiting && !SENDING.has(command) && connection.kind === 'desktop' && connection.state === 'connecting') {
       await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer, waiting: CONNECTING_WAIT });
     }
     if (unavailableKey && connection.state === 'cloud-stopped') {
