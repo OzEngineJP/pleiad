@@ -14,6 +14,7 @@
   "channels-preview-tools.mjs": 9,
   "channels-edit-delete.mjs": 70,
   "channels-board-new-thread.mjs": 7,
+  "slash-skill-list-position.mjs": 5,
   "thread-deck-hscroll.mjs": 3,
   "emoji-picker.mjs": 13,
   "thread-open-latest.mjs": 6,
