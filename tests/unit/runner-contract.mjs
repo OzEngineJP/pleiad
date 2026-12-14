@@ -17,7 +17,7 @@ import { ROOT } from "../lib/server.mjs";
 import { ownedDescendants, reapOwned, killTagged, WORKER_TAG_ENV } from "../lib/process-reap.mjs";
 import { Suite } from "../lib/harness.mjs";
 import { isRetryable, buildRetryEntry, reportRetriesToCi } from "../lib/runner-retry.mjs";
-import { ArgError, DEFAULT_JOBS, parseArgs, extractSuiteName, loadRegistry, loadWeights, assignShards, heaviestFirst, weightOf, suiteLimitMs, readTimeoutEnv, SUITE_LIMIT_FLOOR_MS, SUITE_LIMIT_FACTOR, PROGRESS_MS } from "../lib/runner-plan.mjs";
+import { ArgError, DEFAULT_JOBS, parseArgs, extractSuiteName, extractSuiteTraits, loadRegistry, loadWeights, assignShards, heaviestFirst, weightOf, suiteLimitMs, readTimeoutEnv, SUITE_LIMIT_FLOOR_MS, SUITE_LIMIT_FACTOR, PROGRESS_MS } from "../lib/runner-plan.mjs";
 import { snapshotGlobals, restoreGlobals, formatReport, createGlobalGuard, defaultTargets, globalsModeFromEnv, KEEP_GLOBALS, KEEP_ENV, RUNNER_OWNED_GLOBALS } from "../lib/global-restore.mjs";
 import { RESTART_GLOBAL_KEY } from "../lib/restart.mjs";
 
@@ -60,8 +60,8 @@ export default async function (t) {
       t.ok("-jN・-j N の形", parseArgs(["-j4"]).jobs === 4 && parseArgs(["-j", "5"]).jobs === 5);
       // 手元の既定は 4（CPU が少なければそれ）・CI（環境変数 CI）は利用可能な CPU 数（最大 12）。環境は引数で渡して、この試験を動かす環境の CI に左右されない
       t.ok("既定は手元 4（CPU が少なければそれ）・CI は利用可能な CPU 数（最大 12）・shard なし・絞り込みなし・鍵は取る", DEFAULT_JOBS === Math.min(12, Math.max(1, os.availableParallelism()))
-        && same(parseArgs([], {}), { names: [], jobs: Math.min(4, DEFAULT_JOBS), shard: null, timings: null, weights: null, retryFailed: 0, list: false, json: false, noLock: false, help: false })
-        && same(parseArgs([], { CI: "true" }), { names: [], jobs: DEFAULT_JOBS, shard: null, timings: null, weights: null, retryFailed: 0, list: false, json: false, noLock: false, help: false })
+        && same(parseArgs([], {}), { names: [], jobs: Math.min(4, DEFAULT_JOBS), shard: null, also: null, timings: null, weights: null, retryFailed: 0, list: false, json: false, noLock: false, help: false })
+        && same(parseArgs([], { CI: "true" }), { names: [], jobs: DEFAULT_JOBS, shard: null, also: null, timings: null, weights: null, retryFailed: 0, list: false, json: false, noLock: false, help: false })
         && parseArgs(["--jobs", "7"], {}).jobs === 7 && parseArgs(["--jobs", "7"], { CI: "true" }).jobs === 7);
       t.ok("--retry-failed n・--retry-failed=n（0 か 1）。値は suite 名にならない。既定は 0", parseArgs(["--retry-failed", "1", "x"]).retryFailed === 1 && same(parseArgs(["--retry-failed", "1", "x"]).names, ["x"]) && parseArgs(["--retry-failed=0"]).retryFailed === 0 && parseArgs([]).retryFailed === 0);
       t.ok("-- の後ろは全部 suite 名（npm test -- … の形）", same(parseArgs(["--", "--jobs", "2"]).names, ["--jobs", "2"]));
@@ -77,6 +77,12 @@ export default async function (t) {
 
     // ---- 登録の検査 ---------------------------------------------------------------------------------------------------
     {
+      t.ok("extractSuiteTraits: 本文が main.cjs か lib/desktop-boot.mjs に触れる suite は desktop-main・宣言した suite も・無関係な suite は空",
+        same(extractSuiteTraits("import { bootDesktop } from '../lib/desktop-boot.mjs';"), ["desktop-main"])
+        && same(extractSuiteTraits("fs.readFileSync(new URL('../../desktop/" + "main.cjs', import.meta.url), 'utf8')"), ["desktop-main"])
+        && same(extractSuiteTraits("export const traits = ['desktop-main'];\nconst x = 1;"), ["desktop-main"])
+        && same(extractSuiteTraits("export const name = 'x'; const m = 'domain.cjsx';"), []));
+      t.ok("parseArgs: --also は 1 回だけ・知っている性質だけ", parseArgs(["--also", "desktop-main"]).also === "desktop-main" && throws(() => parseArgs(["--also", "zzz"])) instanceof ArgError && throws(() => parseArgs(["--also", "desktop-main", "--also", "desktop-main"])) instanceof ArgError && throws(() => parseArgs(["--also"])) instanceof ArgError);
       t.ok("extractSuiteName: 通常の形・コメントの中は静的には見分けない（実行時に export と突き合わせる）", extractSuiteName('export const name = "a-b";') === "a-b" && extractSuiteName("export const name = 'x'") === "x" && extractSuiteName("export const name = foo;") === null);
       const base = path.join(tmp, "reg");
       const unit = path.join(base, "unit");
@@ -162,6 +168,21 @@ export default async function (t) {
       t.ok("実際の run.mjs: 不正な引数は 2 で終わり、suite 名の一覧も出さない", bad.every((r) => r.code === 2 && !r.stdout.includes("\t")), bad.map((r) => r.code).join());
       const none = await spawnNode([RUN, "--list", "no-such-suite-zzz"], { AGENT_HOST_DATA: undefined, PLEIAD_DATA: undefined });
       t.ok("該当する suite が無いと 1（従来どおり）", none.code === 1 && none.stdout.includes("該当するテストが無い"));
+      // --also: shard の分け方にかかわらず、性質の suite を足す。shard にあるものは二重にしない（PR の速い検査が main.cjs を偽の部品で動かす suite を必ず流すため）
+      const traitNames = all.doc.suites.map((s) => s.name).filter((n) => {
+        const src = fs.readFileSync(path.join(ROOT, "tests", "unit", all.doc.suites.find((x) => x.name === n).file.replace(/^.*\//, "")), "utf8");
+        return extractSuiteTraits(src).includes("desktop-main");
+      });
+      t.ok("desktop-main の性質: 偽の部品で main を起動する suite（bootDesktop・main.cjs の読み込み）と、名乗った desktop-switch が入る",
+        ["desktop-boot", "desktop-exit-dialog", "desktop-renderer-recovery", "desktop-switch", "secret-warmup", "computer-native", "desktop-external-link", "desktop-login-item", "desktop-remote", "server-boot-env", "voice-ui"].every((n) => traitNames.includes(n)), traitNames.join(","));
+      const also = await Promise.all([1, 2, 3, 4, 5, 6].map((k) => list(["--shard", `${k}/6`, "--also", "desktop-main"])));
+      const plain = await Promise.all([1, 2, 3, 4, 5, 6].map((k) => list(["--shard", `${k}/6`])));
+      t.ok("--also desktop-main: どの shard でも、性質の suite が全部入り、同じ suite が 2 回入らない",
+        also.every((s) => s.code === 0 && traitNames.every((n) => s.doc.suites.some((x) => x.name === n)) && new Set(s.doc.suites.map((x) => x.name)).size === s.doc.suites.length));
+      t.ok("--also desktop-main: 足すのは性質の suite だけ（元の shard の suite は消えず、それ以外は増えない）",
+        also.every((s, i) => plain[i].doc.suites.every((x) => s.doc.suites.some((y) => y.name === x.name)) && s.doc.suites.every((y) => plain[i].doc.suites.some((x) => x.name === y.name) || traitNames.includes(y.name))));
+      const unknownAlso = await spawnNode([RUN, "--list", "--also", "no-such-trait"], { AGENT_HOST_DATA: undefined, PLEIAD_DATA: undefined });
+      t.ok("--also に知らない性質を渡すと 2", unknownAlso.code === 2, String(unknownAlso.code));
       const emptyShard = await spawnNode([RUN, "--list", "markdown-xss", "--shard", "2/3"], { AGENT_HOST_DATA: undefined, PLEIAD_DATA: undefined });
       t.ok("選んだ suite より shard が多くて空の shard は 2（黙って 0 本で成功しない）", emptyShard.code === 2, `${emptyShard.code} ${emptyShard.stderr.slice(0, 120)}`);
     }
