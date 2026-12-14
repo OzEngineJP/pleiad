@@ -44,11 +44,14 @@ public enum NotifyCrypto {
     }
 
     /// For tests (the host seals; a device never does). Writes the keys in core/notify/crypto.mjs normalizeNotice's
-    /// order, so a shared vector (tests/remote/notify-vectors.json) seals back to the same blob.
+    /// order (the call kinds carry ringId / callId / fromName / label / expiresAt after title, and no id / cancel),
+    /// so a shared vector (tests/remote/notify-vectors.json) seals back to the same blob. The receiving side
+    /// ([open]) still returns nil for callRing / callClose: PushNotice.from does not know those kinds yet.
     static func seal(key: Bytes, hostId: String, deviceId: String, notice o: JSON, nonce: Bytes? = nil) throws -> String {
         var body = "{"
         var first = true
-        for k in ["v", "seq", "at", "kind", "hostId", "host", "session", "title", "id", "cancel"] {
+        for k in ["v", "seq", "at", "kind", "hostId", "host", "session", "title",
+                  "ringId", "callId", "fromName", "label", "expiresAt", "id", "cancel"] {
             guard let v = o[k], v != .null else { continue }
             if !first { body += "," }
             first = false
