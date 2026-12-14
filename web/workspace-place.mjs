@@ -92,9 +92,13 @@ export function createWorkspacePlace({
   const watched = new Set();
 
   const isLocalId = (hostId) => hostId !== '' && hostId === localHost().id;
-  const hasTransport = (hostId) => isLocalId(hostId) || Boolean(connections.hasTransport?.(hostId));
-  const resolveOwnId = () => (typeof ownHostId === 'function' ? ownHostId() : ownHostId)
-    || connections.hostConnection(localHost().id)?.capabilities?.hostId || '';
+  const hasTransport = (hostId) => Boolean(hostId) && (isLocalId(hostId) || Boolean(connections.hasTransport?.(hostId)));
+  const resolveOwnId = () => {
+    const own = typeof ownHostId === 'function' ? ownHostId() : ownHostId;
+    if (own) return own;
+    const id = localHost().id;
+    return id ? connections.hostConnection(id)?.capabilities?.hostId ?? '' : '';
+  };
 
   /** 画面上のホスト ID の一覧から、送り先 main のホストから見て要らないもの（main 自身・自分）を除く */
   function toHostIds(list, main, connection) {
@@ -163,6 +167,8 @@ export function createWorkspacePlace({
 
   // すでに張ってある口の状態を優先。メインに選んだホストと手元は必ず口を見る
   const stateOf = (hostId, main = mainId()) => {
+    // 画面は接続時の ID が届く前にも描かれる。空の ID で接続を開かない。
+    if (!hostId) return 'connecting';
     if (isLocalId(hostId) || hostId === main) return connections.hostConnection(hostId).state;
     return connections.hostStateIfOpen?.(hostId);
   };
@@ -304,9 +310,9 @@ export function createWorkspacePlace({
     // 組織では手元の行が無いこともあるので ID で引く
     const local = localHost().id;
     const main = isLocalId(mainRaw) ? local : mainRaw;
-    const connection = connections.hostConnection(main);
+    const connection = main ? connections.hostConnection(main) : null;
     const browserCloud = main === local && localHost().cloud;
-    const caps = connection.capabilities;
+    const caps = connection?.capabilities ?? null;
     const capsKnown = caps !== null;
     const supported = Boolean(caps?.features?.childHosts);
     const entry = sid ? entries.get(sid) : null;
@@ -325,14 +331,14 @@ export function createWorkspacePlace({
       // hostCapabilities の読み込み前・未接続: 能力が分かるまでチェックを止める
       childHostIds = sid ? [] : readDraftChildren();
       childDisabled = true;
-      if (connection.state === 'cloud-stopped' && connection.cloud === true && !browserCloud) {
+      if (connection?.state === 'cloud-stopped' && connection.cloud === true && !browserCloud) {
         // 止まっているクラウドは能力を読めない（読み取りは止まった側の応答だけ）。読み込み中に見せず、起こす方法を出す
         // （画面を開いただけでは起こさない。送る・作るときに起こす: web/host-router.mjs の settleForSend）
         summaryNote = t('composer.place.childStoppedSummary');
         explanation = t('composer.place.childStopped');
       } else {
         summaryNote = sid && entry?.status === 'loading' ? t('composer.place.childLoadingSummary') : undefined;
-        explanation = browserCloud && connection.state === 'cloud-stopped' ? t('composer.place.mainFixed') : t('composer.place.childLoading');
+        explanation = browserCloud && connection?.state === 'cloud-stopped' ? t('composer.place.mainFixed') : t('composer.place.childLoading');
       }
     } else if (!sid) {
       // 新しい会話: 0 台（[]）から始まり、最初の送信の前に選んだ一覧を保存する
@@ -369,7 +375,7 @@ export function createWorkspacePlace({
       childDisabled,
       ...(summaryNote ? { summaryNote } : {}),
       ...(explanation ? { explanation } : {}),
-      folderUnavailable: !openable(main) || (!isLocalId(main) && stateOf(main, main) !== 'ready'),
+      folderUnavailable: !main || !openable(main) || (!isLocalId(main) && stateOf(main, main) !== 'ready'),
       host: nameOf(main, list),
       ...(browserCloud ? { defaultFolder: 'workspace' } : {}),
       localHostId: local,
@@ -523,6 +529,7 @@ export function createWorkspacePlace({
     warmHosts();
     const sid = syncSession();
     const main = mainId(sid);
+    if (!main) return;
     const connection = connections.hostConnection(main);
     watchHost(main);
     if (!sid) {

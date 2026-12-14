@@ -46,14 +46,15 @@ export default async function (tt) {
       canSend: () => true,
       fetchBulk: async () => { throw new Error('unused'); },
     });
-    connections = createHostConnections({ localHostId: OWN, local: transport });
+    let localId = '';
+    connections = createHostConnections({ localHostId: () => localId, local: transport });
     let currentSid = 'legacy-a';
     let cwd = work;
     let repaints = 0;
     const remoteHosts = { h1: { name: 'Studio', online: true }, h2: { name: 'Mini', online: true }, h3: { name: 'Lab', online: true } };
     const makeController = () => createWorkspacePlace({
       connections,
-      localHost: () => ({ id: OWN, name: 'This PC' }),
+      localHost: () => ({ id: localId, name: 'This PC' }),
       remoteHosts: () => remoteHosts,
       getCwd: () => cwd,
       setCwd: (p) => { cwd = p; },
@@ -61,6 +62,11 @@ export default async function (tt) {
       repaint: () => { repaints++; },
     });
     const place = makeController();
+    const pending = place.place();
+    await place.refresh();
+    tt.ok('接続先の ID を受け取る前は作業場所を表示しても接続を作らない',
+      pending.childDisabled && pending.folderUnavailable && !pending.mainHostId && !connections.openHosts().length);
+    localId = OWN;
     // 接続前に 1 度呼ぶ（起動時の mountControls と同じ）
     const beforeConnect = place.place();
     tt.ok('接続前は childDisabled: true（能力が届くまで操作できない）', beforeConnect.childDisabled === true);
