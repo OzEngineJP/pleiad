@@ -209,11 +209,22 @@ export default async function (t) {
       }
       t.ok('個人のワークスペースでは作成を遅らせない', gate.active === false);
       const localOnly = createWorkspaceHostGate({ enabled: () => true, includePersonal: true,
-        request: async () => { throw new Error('offline'); }, onChange: () => {}, target: null });
+        request: async () => { throw new Error('offline'); }, onChange: () => {}, target: null, retryMs: [] });
       const loading = localOnly.load();
       t.ok('個人のホスト一覧が届く前も手元に下書きを作れる', !localOnly.active);
       await loading;
       t.ok('個人のホスト一覧を読めなくても手元に下書きを作れる', !localOnly.active);
+      {
+        // 個人では、読めない（ホスト自身の画面だけ等の恒久の断り）も正しい空の答えも、読み直さない
+        for (const [label, answer] of [['読めない', new Error('This can only be done on the host\'s own screen')], ['空の正しい答え', { workspaceId: null, hosts: [] }]]) {
+          let calls = 0;
+          const personal = createWorkspaceHostGate({ enabled: () => true, includePersonal: true,
+            request: async () => { calls++; if (answer instanceof Error) throw answer; return answer; }, onChange: () => {}, target: null, retryMs: [1, 1, 1] });
+          await personal.load();
+          await new Promise(resolve => setTimeout(resolve, 30)); // wait: 読み直しが起きないことを確かめる（試験。ref 付きなので Node は生きている）
+          t.ok('個人では' + label + 'とき読み直さない', calls === 1, String(calls));
+        }
+      }
       const catalog = createWorkspaceHostGate({ request: async () => ({ workspaceId: null, hosts: [{ id: 'personal-cloud' }] }),
         enabled: () => true, includePersonal: true, onChange: () => {}, target: null });
       await catalog.load();
@@ -230,12 +241,50 @@ export default async function (t) {
       for (const kind of ['chat', 'bot', 'channel']) {
         t.ok(kind + ' は絞り込みより組織のクラウドが優先', creationDefaults({ host: 'pc-added' }, { defaultHost: 'cloud-1' }, kind).hostId === 'cloud-1');
       }
+      // 起動の直後: 種類が分からないうちは個人と答える → 後で組織と分かる。一覧は出来事なしでも読み直して出る
+      {
+        const answers = [{ workspaceId: null, hosts: [] }, new Error('offline'), { workspaceId: 'ORG-1', hosts: [{ id: 'cloud-1', kind: 'cloud' }] }];
+        let calls = 0;
+        const shown = Promise.withResolvers();
+        const retrying = createWorkspaceHostGate({
+          request: async () => { const a = answers[Math.min(calls++, answers.length - 1)]; if (a instanceof Error) throw a; return a; },
+          enabled: () => true, onChange: () => { if (retrying.value?.hosts.length) shown.resolve(); }, target: null, retryMs: [1, 1, 1] });
+        await retrying.load();
+        t.ok('組織の違う答え（個人）は捨てて、一覧は空のまま', retrying.value === null && calls === 1);
+        // 読み直しの待ち時間は unref なので、試験の間だけ Node を生かしておく
+        const keepAlive = setInterval(() => {}, 1000); // wait: 試験の間プロセスを生かす
+        await shown.promise;
+        clearInterval(keepAlive);
+        t.ok('種類が分かった後の読み直しで、組織のホストの一覧が出る', retrying.value?.hosts[0]?.id === 'cloud-1' && calls === 3, String(calls));
+        await new Promise(resolve => setTimeout(resolve, 20)); // wait: 読み直しが止まったことを確かめる（試験）
+        t.ok('組織の答えが読めたら読み直しをやめる', calls === 3, String(calls));
+      }
+      {
+        let calls = 0;
+        const never = createWorkspaceHostGate({ request: async () => { calls++; return { workspaceId: null, hosts: [] }; },
+          enabled: () => true, onChange: () => {}, target: null, retryMs: [1, 1] });
+        await never.load();
+        await new Promise(resolve => setTimeout(resolve, 30)); // wait: 上限で止まることを確かめる（試験。ref 付きなので Node は生きている）
+        t.ok('読み直しは上限の回数で止まる（最初の 1 回 + 2 回）', calls === 3 && never.value === null, String(calls));
+      }
+      {
+        // サーバーが種類を覚え直したときの出来事（workspaceHostsChanged）でも読み直す
+        const handlers = [];
+        let answer = { workspaceId: null, hosts: [] };
+        const evented = createWorkspaceHostGate({ request: async () => answer, enabled: () => true, onChange: () => {}, retryMs: [],
+          target: { addEventListener: (type, fn) => { if (type === 'pleiad:workspace-hosts-changed') handlers.push(fn); } } });
+        await evented.load();
+        answer = { workspaceId: 'org-1', hosts: [{ id: 'cloud-1' }] };
+        for (const fn of handlers) fn();
+        await evented.settled();
+        t.ok('ホストの一覧が変わった出来事で組織の一覧を読み直す', evented.value?.hosts[0]?.id === 'cloud-1');
+      }
       desktop = false;
       t.ok('ブラウザー版（土台がクラウド）では今のまま', gate.active === false);
 
       // 問い合わせが同期で投げても（transport がまだ無い等）、load は reject せず、絞らない（null）
       let changed = 0;
-      const throwing = createWorkspaceHostGate({ request: () => { throw new TypeError('no transport'); }, enabled: () => true, onChange: () => { changed++; }, target: null });
+      const throwing = createWorkspaceHostGate({ request: () => { throw new TypeError('no transport'); }, enabled: () => true, onChange: () => { changed++; }, target: null, retryMs: [] });
       const settled = await throwing.load().then(() => 'resolved', (error) => `rejected: ${error?.message}`);
       t.ok('問い合わせが同期で投げても load は reject せず、ホストを絞らない', settled === 'resolved' && throwing.value === null && changed === 1, JSON.stringify({ settled, changed }));
     } finally {

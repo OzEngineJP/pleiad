@@ -205,6 +205,7 @@ function navigation(state: CardState) {
 
 function TopView({ state, render }: { state: CardState; render: () => void }) {
   const d = state.target, autoValue = t('composer.autoPick.value');
+  if (d.cloudStopped) return <p className="pnote" role="status">{t('composer.model.cloudStopped')}</p>;
   const { automatic, conn, mode, canOpen } = navigation(state);
   const open = (view: Exclude<View, 'top'>) => canOpen[view] ? () => {
     state.view = view;
@@ -367,6 +368,8 @@ export function AgentCardPop({ state, render }: { state: CardState; render: () =
 }
 
 function AgentCardChip({ target: d }: { target: Loose }) {
+  // 止まっているクラウド: エージェント・モデルを読めない。読み込み中の印（◇ …）でなく、止まっていることを出す
+  if (d.cloudStopped) return <><span className="v split"><span className="mn">{t('composer.model.cloudStoppedChip')}</span></span><Glyph paths={[CARET]} className="i caret" /></>;
   const row = d.endpoint?.row;
   const epModel = row ? compatModelLabel(d.model || row.roles?.main || '') : null;
   const label = modelChipLabel(d.models, d.model, d.efforts, d.effort), { head: modelHead, tail: modelTail } = splitChipLabel(label);

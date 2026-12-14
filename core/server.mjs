@@ -3916,7 +3916,12 @@ function relearnWorkspaceKind() {
   if (!uid || !workspaceSelection.unknownKind(uid)) return null;
   const before = desktopWorkspaceNow();
   kindRelearn = workspacePagesBackend.run('workspaces', {}).catch(() => null)
-    .then(() => { if (desktopWorkspaceNow() !== before) emitGlobal({ type: 'sessionsChanged', sessionId: null }); })
+    .then(() => {
+      if (desktopWorkspaceNow() === before) return;
+      emitGlobal({ type: 'sessionsChanged', sessionId: null });
+      // 起動の直後の workspaceHosts は、種類が分からないまま個人として答えている。組織と分かった今、ホストの一覧も取り直させる
+      emitGlobal({ type: 'workspaceHostsChanged', sessionId: null });
+    })
     .catch(error => console.error('  plus: could not announce the workspace kind:', String(error?.message ?? error)))
     .finally(() => { kindRelearn = null; });
   return kindRelearn;

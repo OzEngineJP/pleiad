@@ -1185,7 +1185,7 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
     const m = d.modesPending ? null : d.modes?.[d.mode];
     const danger = isDanger(m);
     chips.model.dataset.mode = d.mode ?? "";
-    const baseLabel = autoPickOn(d) ? t("composer.autoPick.chip") : epLabel ? epLabel.full : label;
+    const baseLabel = d.cloudStopped ? t("composer.model.cloudStoppedChip") : autoPickOn(d) ? t("composer.autoPick.chip") : epLabel ? epLabel.full : label;
     chips.model.setAttribute("aria-label", t("composer.model.chipTitle", { label: baseLabel }));
     chips.model.title = epLabel ? t("composer.model.chipTitle", { label: epLabel.full }) : "";
     if (m) {

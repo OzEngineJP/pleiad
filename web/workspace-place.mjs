@@ -341,8 +341,15 @@ export function createWorkspacePlace({
       // hostCapabilities の読み込み前・未接続: 能力が分かるまでチェックを止める
       childHostIds = sid ? [] : readDraftChildren();
       childDisabled = true;
-      summaryNote = sid && entry?.status === 'loading' ? t('composer.place.childLoadingSummary') : undefined;
-      explanation = browserCloud && connection.state === 'cloud-stopped' ? t('composer.place.mainFixed') : t('composer.place.childLoading');
+      if (connection.state === 'cloud-stopped' && connection.cloud === true && !browserCloud) {
+        // 止まっているクラウドは能力を読めない（読み取りは止まった側の応答だけ）。読み込み中に見せず、起こす方法を出す
+        // （画面を開いただけでは起こさない。送る・作るときに起こす: web/host-router.mjs の settleForSend）
+        summaryNote = t('composer.place.childStoppedSummary');
+        explanation = t('composer.place.childStopped');
+      } else {
+        summaryNote = sid && entry?.status === 'loading' ? t('composer.place.childLoadingSummary') : undefined;
+        explanation = browserCloud && connection.state === 'cloud-stopped' ? t('composer.place.mainFixed') : t('composer.place.childLoading');
+      }
     } else if (!sid) {
       // 新しい会話: 0 台（[]）から始まり、最初の送信の前に選んだ一覧を保存する
       childHostIds = readDraftChildren();

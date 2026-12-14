@@ -34,6 +34,8 @@ vi.mock('../../web/i18n.mjs', () => ({
     'composer.place.childUnsupported': 'このホストは古い版のため、「子にも許可」を保存できません。ホストを更新してください',
     'composer.place.childLoadingSummary': '読み込み中…',
     'composer.place.childLoading': '許可の一覧を読み込んでいます…',
+    'composer.place.childStoppedSummary': '止まっています',
+    'composer.place.childStopped': 'クラウドが止まっています · 送ると起動します。起動したあとで、「子にも許可」を選べます',
     'composer.place.childLoadFailedSummary': '読み込みに失敗',
     'composer.place.childLoadFailed': '「子にも許可」の一覧を読み込めませんでした。もう一度開いて確かめてください',
     'composer.place.childSaveFailed': '「子にも許可」を保存できませんでした',
@@ -293,6 +295,51 @@ test('re-runs refresh when capabilities arrive while the pop stays open after re
     expect(box.checked).toBe(true);
   });
   expect(req).toHaveBeenCalledWith('sessions.childHosts', { sessionId: 's1' });
+});
+
+test('a cloud-stopped main host shows how to start it instead of "loading", and returns to the normal list once ready', async () => {
+  let state = 'cloud-stopped';
+  let capabilities: Record<string, any> | null = null;
+  const listeners = new Set<() => void>();
+  const req = vi.fn(async (op: string) => (op === 'sessions.childHosts' ? { sessionId: 's1', hosts: ['mac'] } : {}));
+  let viewRef: { paint: (target: Loose) => void } | null = null;
+  const ctrl = createWorkspacePlace({
+    connections: {
+      hostConnection: () => ({
+        cloud: true,
+        get state() { return state; },
+        get capabilities() { return capabilities; },
+        readCapabilities: async () => capabilities,
+        request: req,
+        wake: vi.fn(),
+        onState: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); },
+      }),
+    },
+    localHost: () => ({ id: 'local', name: 'この PC' }),
+    remoteHosts: () => ({ mac: { name: 'MacBook', online: true } }),
+    getCwd: () => 'D:\\work\\app',
+    setCwd: () => {},
+    sessionId: () => 's1',
+    repaint: () => { viewRef?.paint({ cwd: 'D:\\work\\app', recent: [], place: ctrl.place() }); },
+  });
+  await ctrl.refresh();
+  const stopped = ctrl.place();
+  expect(stopped.summaryNote).toBe('止まっています');
+  expect(stopped.explanation).toContain('送ると起動します');
+  const { view } = mount({ place: stopped });
+  viewRef = view;
+  fireEvent.click(screen.getByRole('button', { name: /ホスト.*この PC/ }));
+  expect(screen.queryByText(/読み込んでいます/)).toBeNull();
+  expect(screen.queryByText('読み込み中…')).toBeNull();
+  expect(screen.getByText(/送ると起動します/)).toBeTruthy();
+
+  state = 'ready';
+  capabilities = { features: { childHosts: true } };
+  for (const fn of listeners) fn();
+  await waitFor(() => {
+    expect((screen.getByRole('checkbox', { name: 'MacBook を子にも許可' }) as HTMLInputElement).disabled).toBe(false);
+  });
+  expect(screen.queryByText(/送ると起動します/)).toBeNull();
 });
 
 test('choose folder opens FolderBrowser instead of the local OS dialog when main host is remote, and verifies local dialog picks', async () => {

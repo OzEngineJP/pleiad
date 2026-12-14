@@ -25,10 +25,23 @@ export function stoppedCloudPath({ tenantId, hostId = null, kind, params = {} })
   return text ? `${base}?${text}` : base;
 }
 
-function emptyPage(kind) {
+// i18n-dynamic: chat.sys.bodyReason.
+// チャットの本文を読めなかった理由のうち、文言を持つもの。ここに無い reason（Plus が新しく返すもの）も、同じ案内を総称の理由で出す
+const CHAT_REASON_KEYS = new Set([
+  'not_found', 'unsupported_backend', 'encrypted', 'too_large', 'restore_failed', 'restoring', 'no_snapshot',
+]);
+
+/** 「本文を読み込めません」の案内の文。reason は stopped-read が返した理由（知らないものは総称） */
+export function chatBodyNotice(reason) {
+  const key = CHAT_REASON_KEYS.has(reason) ? reason : 'unknown';
+  return t('chat.sys.bodyUnavailable', { reason: t(`chat.sys.bodyReason.${key}`) });
+}
+
+function emptyPage(kind, reason = null) {
   // 読めなかった一覧で前回の成功分を上書きしない。
   if (kind === 'lists') throw stoppedFailure(t('app.noReply'));
-  if (kind === 'chat') return { messages: [], total: 0, nextBefore: null };
+  // 理由つきで空のチャットは、空の会話ではなく案内を出させる（bodyReason に理由を載せ、readChat が案内の文にする）
+  if (kind === 'chat') return { messages: [], total: 0, nextBefore: null, ...(reason ? { bodyReason: reason } : {}) };
   // 人を読めなかった・戻せなかったときは、人を出さない形（channels.people の enabled: false と同じ。呼び手は今までどおり人なしで動く）
   if (kind === 'people') return { enabled: false, people: [], candidates: [], canRemove: false, ownerUid: null, viewerUid: null };
   return { posts: [], total: 0, nextBefore: null };
@@ -52,14 +65,14 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
       const body = await read(hostId, kind, params, signal);
       signal?.throwIfAborted();
       // 戻せなかった（restore_failed）ものは待っても戻らない。一覧は失敗、本文は空で返す
-      if (body?.state === 'restore_failed') return emptyPage(kind);
+      if (body?.state === 'restore_failed') return emptyPage(kind, 'restore_failed');
       if (body?.state === 'restoring') {
-        if (polls >= RESTORE_POLL_LIMIT) return emptyPage(kind);
+        if (polls >= RESTORE_POLL_LIMIT) return emptyPage(kind, 'restoring');
         await wait(Math.min(RESTORE_WAIT_MAX_S, Math.max(1, Number(body.retryAfter) || 1)) * 1000);
         continue;
       }
       if (body?.state !== 'ready') throw stoppedFailure(`cloud host is ${body?.state ?? 'unavailable'}`, 'host-not-stopped');
-      if (EMPTY_REASONS.has(body.reason)) return emptyPage(kind);
+      if (EMPTY_REASONS.has(body.reason)) return emptyPage(kind, body.reason);
       return body;
     }
   }
@@ -92,10 +105,16 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
     const messages = Array.isArray(page.messages) ? page.messages : [];
     const total = Number.isInteger(page.total) ? page.total : messages.length;
     chatTotals.set(key, total);
+    // 理由つきで本文が空なら、空の会話ではなく「本文を読み込めません」の案内を運ぶ（reason の無い空の messages は今までどおり空の会話）。
+    // ready が空にしたもの（bodyReason）のほか、Plus が新しく返す reason（空の messages つき）も同じ案内にする
+    const bodyReason = messages.length === 0
+      ? page.bodyReason ?? (typeof page.reason === 'string' && page.reason ? page.reason : null)
+      : null;
     return {
       messages, presents: [], compactions: [], rebuilds: [],
       base: Math.max(0, total - messages.length), total,
       presentBase: 0, presentTotal: 0,
+      ...(bodyReason ? { bodyNotice: chatBodyNotice(bodyReason) } : {}),
     };
   }
 
