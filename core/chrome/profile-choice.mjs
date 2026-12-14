@@ -39,9 +39,12 @@ export function createProfileChoice({ list, peek, save, getPrefs, control = null
     const [profiles, prefs] = await Promise.all([list(), getPrefs()]);
     allowed = allowedProfileKeys(prefs);
     installed = Array.isArray(profiles) ? profiles : [];
+    loaded = true;
     return { profiles: installed, prefs };
   }
   const allowedRef = ref => profileAllowed(allowed, ref);
+  const noteOf = (prefs, p) => (Array.isArray(prefs.chromeProfileNotes) ? prefs.chromeProfileNotes : []).find(row => row && profileKey(row) === profileKey(p))?.note ?? '';
+  let loaded = false;          // installed を一度でも読めたか（ターンごとの指示の一覧は、読み直さずに最後に読んだものを使う）
   /**
    * 一覧の外の選択の代わり: PC にある使ってよいプロフィールの最初のもの（一覧をまだ読めていなければ、設定の並びの最初）。
    * 窓を開けるのは Chrome だけなので、Chrome のものを先に選ぶ（Edge を選ぶと、範囲に Chrome があっても窓を開けない）
@@ -102,14 +105,23 @@ export function createProfileChoice({ list, peek, save, getPrefs, control = null
      */
     async list({ sessionId = null, by = 'human', all = false } = {}) {
       const { profiles, prefs } = await read();
-      const notes = Array.isArray(prefs.chromeProfileNotes) ? prefs.chromeProfileNotes : [];
-      const noteOf = p => notes.find(row => row && profileKey(row) === profileKey(p))?.note ?? '';
-      const rows = profiles.map(p => ({ ...p, note: noteOf(p), allowed: allowedRef(p) }));
+      const rows = profiles.map(p => ({ ...p, note: noteOf(prefs, p), allowed: allowedRef(p) }));
       return {
         profiles: all && by !== 'agent' ? rows : rows.filter(p => p.allowed),
         current: sessionId ? effective(sessionId) : null,
         busy: sessionId ? busyOf(sessionId, by) : null,
       };
+    },
+    /**
+     * エージェントの指示（ブラウザーの指示）に載せる一覧: 使ってよいプロフィールの { name, dir, note }（Chrome のものだけ）。
+     * ターンごとに呼ぶので PC のプロフィールは読み直さず、最後に読んだ一覧（起動と使ってよい範囲の保存で読む。一覧・切り替えの呼び出しでも更新）を使う。
+     * まだ読んでいなければ一度だけ読む。使ってよい範囲とメモは、ここで設定から読み直す（設定を変えた次のターンから効く）
+     */
+    async forInstructions() {
+      if (!loaded) await read();
+      const prefs = await getPrefs();
+      const range = allowedProfileKeys(prefs);
+      return installed.filter(p => p?.browser === 'chrome' && profileAllowed(range, p)).map(p => ({ name: p.name, dir: p.dir, note: noteOf(prefs, p) }));
     },
     /**
      * 会話のプロフィールを切り替える。by: 'agent' のときは agent（表示名）を会話の行に載せる。
