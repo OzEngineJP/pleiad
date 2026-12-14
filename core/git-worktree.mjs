@@ -187,12 +187,14 @@ export async function ignoredFiles(dir) {
 }
 
 /** 退避の隠し ref を作る（作業ツリー全体の撮影。親は worktree の HEAD なので、ブランチを消してもコミットは辿れる）。失敗は null */
-export async function archiveWorktree(worktreeDir, root, id, stamp, meta = {}) {
-  const tree = await snapshotTree(worktreeDir);
+export async function archiveWorktree(worktreeDir, root, id, stamp, meta = {}, { extra = null, skipped = null } = {}) {
+  // extra: .gitignore で無視されているが退避に含めるファイル。skipped: 大きすぎて含めなかったもの（名前だけ本文に残す）
+  const tree = await snapshotTree(worktreeDir, { extra });
   if (!tree) return null;
   const parent = await headCommit(worktreeDir);
   // 作り直し（restore）に要る控えをコミットの本文に残す（台帳が消えた後も、退避だけで元に戻せる）
-  const body = Object.entries(meta).filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k}: ${String(v).replace(/\s+/g, ' ')}`).join('\n');
+  const body = [...Object.entries(meta).filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k}: ${String(v).replace(/\s+/g, ' ')}`),
+    ...(skipped?.length ? [`skipped-ignored: ${skipped.length}`, ...skipped.slice(0, 50).map((p) => `  ${String(p).replace(/\s+/g, ' ')}`)] : [])].join('\n');
   const commit = await commitTree(worktreeDir, tree, parent, `pleiad worktree archive\n\n${body}`);
   if (!commit) return null;
   const ref = `${ARCHIVE_PREFIX}${refSession(id)}/${stamp}`;
