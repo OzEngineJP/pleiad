@@ -168,6 +168,8 @@ export function createSessionTodo(o) {
   let artsShown = false, artsChecked = null;
   /** 書き込み中の会話（会話ごとに 1 本。A の更新中でも B は操作できる） */
   const busy = new Set();
+  /** 今走っている読み込み（会話と token）。open() が、同じ会話の最新の読み込みを待つか判断するためだけに持つ */
+  let listFlight = null;
   const V = { x: 0, y: 0, z: 1, mode: 'home' };
   let flowCamera = null;
   const els = new Map(), edgeEls = new Map(), edges = new Map();
@@ -758,13 +760,24 @@ export function createSessionTodo(o) {
   }
   async function reload() {
     const sid = S.session;
-    if (!sid) return;
+    if (!sid) return false;
     const token = ++S.loading;
-    const background = !isOpen;
-    const firstOpen = isOpen && S.rev < 0;
+    const flight = { sid, token };
+    listFlight = flight;
+    try {
+      return await readList(sid, token, !isOpen);
+    } finally {
+      if (listFlight === flight) listFlight = null;
+    }
+  }
+  /** 今の会話の、最新の読み込みが走っているか（古い会話・先に追い越された読み込みは数えない） */
+  const listInFlight = () => !!listFlight && listFlight.sid === S.session && listFlight.token === S.loading;
+  async function readList(sid, token, background) {
+    if (isOpen && S.rev < 0) nativeStatus.textContent = t('todoTabs.loading');
     try {
       const out = await nativeCall('list', sid, {}, background ? { background: true } : undefined);
-      if (S.session !== sid || token !== S.loading || !out?.items || out.rev < S.rev) return;
+      if (S.session !== sid || token !== S.loading || !out?.items || out.rev < S.rev) return false;
+      const firstOpen = isOpen && S.rev < 0;
       needsOpenReload = false;
       setItems(out.items, out.rev);
       refresh(isOpen ? undefined : false);
@@ -774,13 +787,15 @@ export function createSessionTodo(o) {
       }
       if (peekTodoReveal()) tryReveal();
       return true;
-    } catch {
-      if (S.session === sid && token === S.loading) {
-        if (background) needsOpenReload = true;
-        if (isOpen) {
-          nativeStatus.textContent = t('todoTabs.listFailed');
-          refresh(false);
-        }
+    } catch (error) {
+      if (S.session !== sid || token !== S.loading) return false;
+      if (background) {
+        needsOpenReload = true;
+        if (isOpen && error?.messageKey === 'stopped.background') return readList(sid, token, false);
+      }
+      if (isOpen) {
+        nativeStatus.textContent = t('todoTabs.listFailed');
+        refresh(false);
       }
       return false;
     }
@@ -1297,7 +1312,11 @@ export function createSessionTodo(o) {
     if (narrow.matches) veil.classList.add('on');
     if (!boardActive) {
       // 止まったクラウドで裏の読み取りが断られたときは、開いた操作として全件を読み直す。読めていれば今ある中身をそのまま出す
-      if (S.rev < 0 || needsOpenReload) { void reload(); refresh(false); }
+      if (S.rev < 0 || needsOpenReload) {
+        if (!listInFlight()) void reload();
+        else if (S.rev < 0) nativeStatus.textContent = t('todoTabs.loading');
+        refresh(false);
+      }
       else shown();
     }
     paintDot(); tabs.refresh();

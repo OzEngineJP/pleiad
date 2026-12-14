@@ -102,7 +102,8 @@ try {
   await mobile.getByRole('menuitem', { name: /ToDo/ }).click();
   const panel = mobile.locator('body > main > .todo-pop');
   const items = panel.locator('.td-item:not(.td-meas)');
-  await panel.getByText('ToDo はありません', { exact: true }).waitFor();
+  await panel.getByText('読み込み中…', { exact: true }).waitFor();
+  assert.equal(listCount, 1, 'opening the panel waits for the in-flight list instead of sending another one');
   function within(promise, failure) {
     return Promise.race([promise, mobile.waitForTimeout(10_000).then(() => assert.fail(failure))]);
   }
