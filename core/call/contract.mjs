@@ -68,7 +68,8 @@ const rings = obj({ ringId: id, ...person.shape, status: z.enum(['ringing', 'noA
 const bot = { botId: id, ...face, reason: id.optional() };
 const choices = obj({ ...bot, available: bool }).array();
 // 状態の追加で参加や配信全体を落とさない。画面は知っている状態だけを飾る。
-const bots = obj({ ...bot, generation: n,
+// silent: 声を出さない理由（owner: bot を入れた人が通話にいない）
+const bots = obj({ ...bot, generation: n, silent: id.optional(),
   fallback: obj({ reason: z.enum(['key', 'limit']), resetAt: z.string().nullable() }).optional(), status: id }).array();
 const botEdit = C.safeExtend({ botId: id, requestId: id });
 

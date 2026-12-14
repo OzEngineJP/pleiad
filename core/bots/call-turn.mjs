@@ -162,23 +162,24 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
   async function check(bot, c) {
     const route = await routeFor(c);
     if (bot.workspaceUnavailable || !await host.botEnablement.allowed()) return { reason: 'botUnavailable' };
-    const reason = await voice.botReason(c.channelId, c.callId, c.dm).catch(() => 'tts');
+    const reason = await voice.botReason(c.channelId, c.callId);
     return { reason, route, fallback: route?.displayFallback ?? route?.fallback };
   }
 
-  function add(c, bot, reason, fallback, route) {
+  // owner: bot を通話に入れた人（クラウドの声はこの人の残高で読む）。
+  function add(c, bot, reason, fallback, route, owner) {
     if (c.members.has(bot.id)) return;
     const generation = c.generations.get(bot.id) ?? 1;
     c.generations.set(bot.id, generation);
     const view = { botId: bot.id, name: bot.name, avatarVersion: bot.avatarVersion ?? null, generation, fallback,
       ...(reason ? { status: 'error', reason } : { status: voice.botReady() ? 'listening' : 'ringing' }) };
-    const member = { view, lines: [], since: now() - c.startedAt, controller: new AbortController(), inactive: !!reason };
+    const member = { view, owner, lines: [], since: now() - c.startedAt, controller: new AbortController(), inactive: !!reason };
     c.members.set(bot.id, member);
     announce(c.callId);
     if (reason) return;
     const { signal } = member.controller;
     void prepareContext(c, member, channels, memory, route).catch(() => {});
-    const ready = voice.prepareBot(c.callId, c.dm, signal).then(() => true, () => false);
+    const ready = voice.prepareBot(c.callId, owner, signal).then(() => true, () => false);
     c.tail = c.tail.then(async () => {
       const ok = await ready;
       if (signal.aborted) return;
@@ -215,7 +216,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
     const { callId, room, channelId } = input;
     const seat = await rooms.voiceSeat(actor, { ...input, peer: actor.connId });
     if (!seat || calls.has(callId)) return;
-    const c = { callId, channelId, room, thread: chatThread({ room, startId }), dm: room.kind === 'dm', workspaceId: actor.workspaceId, startedAt: seat.startedAt,
+    const c = { callId, channelId, room, thread: chatThread({ room, startId }), workspaceId: actor.workspaceId, startedAt: seat.startedAt,
       members: new Map(), generations: new Map(), seen: new Set(), requests: new Set(), claimed: new Set(), tasks: new Set(), summaries: [], tail: Promise.resolve(), turn: 0 };
     calls.set(callId, c);
     if (room.kind !== 'dm') return;
@@ -223,7 +224,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
       && (!dmSessionId || b.dmSessionId === dmSessionId));
     if (!bot) return;
     const { reason, fallback, route } = await check(bot, c);
-    if (calls.get(callId) === c && seat.valid() && !c.generations.has(bot.id)) add(c, bot, reason, fallback, route);
+    if (calls.get(callId) === c && seat.valid() && !c.generations.has(bot.id)) add(c, bot, reason, fallback, route, actor.uid);
   }
 
   async function run(op, actor, raw) {
@@ -273,7 +274,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
       if (reason) throw new CallError('INVALID', { reason });
       c.requests.add(request);
       if (c.members.get(botId)?.inactive) c.members.delete(botId);
-      add(c, bot, null, fallback, route);
+      add(c, bot, null, fallback, route, actor.uid);
     }
     return live(callId);
   }
@@ -495,13 +496,20 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
       }
     }
     try {
-      const mode = await voice.speakBot({ callId, text, stream, signal, played, onStopped: finish, started: () => {
+      const mode = await voice.speakBot({ callId, ownerUid: member.owner, text, stream, signal, played, onStopped: finish, started: () => {
         if (signal.aborted) return;
         member.view.status = 'speaking';
         announce(callId);
       } });
+      // bot を入れた人が通話にいない間は声を出さない。理由は画面に出す。
+      const away = mode === 'ownerAway';
+      if (!!member.view.silent !== away && !signal.aborted) {
+        if (away) member.view.silent = 'owner';
+        else delete member.view.silent;
+        announce(callId);
+      }
       // 読み上げの上限後は最初から文字で返す。再生中に切れた続きを補わない。
-      if (mode === 'textOnly' && !signal.aborted) {
+      if ((mode === 'textOnly' || away) && !signal.aborted) {
         const content = stream ? (await Array.fromAsync(stream)).join('') : text;
         if (content && !signal.aborted) reply = { id, speaker, at: Math.max(0, now() - c.startedAt), text: content, rev: 0 };
       }

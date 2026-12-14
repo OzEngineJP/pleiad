@@ -360,8 +360,14 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
       ? active.socket?.signal : null;
   }
 
+  // 通話の声は組織のメンバー全員に開く（AI チャットの声は持ち主だけ）。
+  function callVoiceSignal() {
+    return active?.host?.kind === 'cloud' && baseLink.ready?.cloudCallVoice === 1
+      ? active.socket?.signal : null;
+  }
+
   function openChatVoiceSocket(mode) {
-    const signal = chatVoiceSignal();
+    const signal = mode === 'call' ? callVoiceSignal() : chatVoiceSignal();
     if (!signal || signal.aborted) throw new Error('Cloud chat voice unavailable');
     const socket = {
       readyState: WebSocket.CONNECTING,
@@ -684,6 +690,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     get connected() { return baseLink.ready !== null; },
     get ready() { return baseLink.ready; },
     get chatVoiceSignal() { return chatVoiceSignal(); },
+    get callVoiceSignal() { return callVoiceSignal(); },
     openChatVoiceSocket,
     get status() { return status; },
     subscribeStatus(listener) {

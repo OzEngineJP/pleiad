@@ -8,7 +8,7 @@ import { createCallRoomsV2 } from '../../core/call/room.mjs';
 import { createCallAdmission } from '../../core/call/admission.mjs';
 import { createCallTranscript } from '../../core/call/transcript.mjs';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
-import { cloudDmSession, cloudChatAllowed } from '../../core/voice/access.mjs';
+import { cloudChatAllowed } from '../../core/voice/access.mjs';
 import { createVoiceScreens } from '../../core/remote/browser-workspace.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -44,7 +44,9 @@ async function cloudCalls(t, dataDir, creditTest = false) {
   const tickets = [], rows = [];
   const room = { kind: 'dm', channelId: 'dm' };
   const actor = { uid: 'u', workspaceId: 'org', authenticated: true, connId: 'screen', name: 'Member' };
-  const channels = { get: async ({ channelId }) => ({ id: channelId, kind: 'dm', workspaceId: 'org', botId: 'bot' }) };
+  const channels = { get: async ({ channelId }) => channelId === 'general'
+    ? { id: channelId, kind: 'channel', workspaceId: 'org', people: [{ uid: 'u' }, { uid: 'm' }], members: ['bot'] }
+    : { id: channelId, kind: 'dm', workspaceId: 'org', botId: 'bot' } };
   const bot = { id: 'bot', name: 'Bot', workspaceId: 'org', dmChannelId: 'dm', dmSessionId: 'chat' };
   const bots = { get: async () => bot, list: async () => [bot] };
   const fakes = createCallFakes();
@@ -83,12 +85,26 @@ async function cloudCalls(t, dataDir, creditTest = false) {
   const ws = Object.assign(new EventEmitter(), { readyState: 1, OPEN: 1 });
   const screen = screens.open(scope, ws);
   t.ok('同一人物でも別の中継接続の画面は使えない', !screens.get({ ...scope }));
+  // 持ち主でないメンバー（owner:false。別の uid）と、同じ組織だがチャンネルに入っていない人
+  const memberScope = { deviceKind: 'browser', workspaceKind: 'organization', hostKind: 'cloud', owner: false,
+    tenantId: 'org', uid: 'm', cloudGeneration: 1, workspaceRole: 'member' };
+  const memberActor = { uid: 'm', workspaceId: 'org', authenticated: true, connId: 'member-screen', name: 'Member M' };
+  const outsider = { ...memberActor, uid: 'x', connId: 'outsider-screen', name: 'Outsider' };
+  const memberWs = Object.assign(new EventEmitter(), { readyState: 1, OPEN: 1 });
+  const memberScreen = screens.open(memberScope, memberWs);
   const server = http.createServer();
-  server.on('upgrade', (req, socket, head) => host.upgrade(req, socket, head, {
-    ...(req.url.includes('mode=call') && { ...actor, call: true, dmSession: target => cloudDmSession(target, { channels, bots }) }),
-    screen, actor: { actorUid: scope.uid }, check: async id => cloudChatAllowed(scope, runtime, false, () => true) &&
-      allowed && [null, 'chat', 'new'].includes(id),
-  }));
+  server.on('upgrade', (req, socket, head) => {
+    const call = req.url.includes('mode=call');
+    const who = req.url.includes('who=x') ? outsider : req.url.includes('who=m') ? memberActor : actor;
+    const asMember = who !== actor;
+    const whoScope = asMember ? memberScope : scope;
+    return host.upgrade(req, socket, head, {
+      ...(call && { ...who, call: true }),
+      screen: asMember ? memberScreen : screen, actor: { actorUid: whoScope.uid },
+      check: async id => cloudChatAllowed(whoScope, runtime, false, () => true, call) &&
+        allowed && (call || [null, 'chat', 'new'].includes(id)),
+    });
+  });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const connect = async (sessionId, kind = 'chat') => {
     const c = await voiceSocket({ port: server.address().port, token: 'fixture' });
@@ -125,7 +141,7 @@ async function cloudCalls(t, dataDir, creditTest = false) {
         await waitFor(() => c.json.length);
         return c;
       };
-      for (const diff of [{ cloudGeneration: 0 }, { tenantId: 'wrong' }, { workspaceRole: 'guest' }, { uid: 'other' }]) {
+      for (const diff of [{ cloudGeneration: 0 }, { tenantId: 'wrong' }, { workspaceRole: 'guest' }]) {
         const original = { ...scope };
         Object.assign(scope, diff);
         t.ok('組織クラウドの DM で署名の不一致を拒否 ' + Object.keys(diff)[0], (await dm()).json[0]?.code === 'voice-target');
@@ -136,7 +152,8 @@ async function cloudCalls(t, dataDir, creditTest = false) {
       allowed = false;
       const hidden = await dm();
       allowed = true;
-      t.ok('チャンネル・別の DM・書けない会話を拒否', [denied, other, hidden].every(c => c.json[0]?.code === 'voice-target'));
+      t.ok('入っていない部屋・別の DM は席で拒否し、書けない会話は認可で拒否',
+        [denied, other].every(c => c.json[0]?.code === 'CALL_NOT_JOINED') && hidden.json[0]?.code === 'voice-target');
       t.ok('別の席での接続は拒否', (await dm(room, 'other')).json[0]?.code === 'CALL_NOT_JOINED');
       const chat = await connect('chat');
       t.ok('チャット使用中は DM を拒否', (await dm()).json[0]?.code === 'voice-capacity');
@@ -180,6 +197,38 @@ async function cloudCalls(t, dataDir, creditTest = false) {
       await member.closed;
       turns.end(callId);
       rooms.disconnect(actor.connId);
+
+      // チャンネルの通話: 持ち主でないメンバーが bot を入れ、その人の券で読む。声は誰のものも聞く。
+      const channelRoom = { kind: 'channel', channelId: 'general' };
+      const general = await rooms.run('call.join', memberActor, { ...fixtures.requests['call.join'], room: channelRoom, channelId: 'general' });
+      const generalRef = { version: 5, room: channelRoom, channelId: 'general', callId: general.callId };
+      await turns.start(memberActor, generalRef);
+      const channelCall = async (who, query) => {
+        const c = await voiceSocket({ port: server.address().port, token: 'fixture', query: '&mode=call&who=' + query });
+        c.send({ t: 'hello', target: { version: 5, kind: 'call', room: channelRoom, callId: general.callId, peer: who.connId } });
+        await waitFor(() => c.json.length);
+        return c;
+      };
+      const stranger = await channelCall(outsider, 'x');
+      t.ok('チャンネルに入っていない人の声は断る', stranger.json[0]?.code === 'CALL_NOT_JOINED');
+      speech = true;
+      const ticketsBefore = tickets.length;
+      const memberCall = await channelCall(memberActor, 'm');
+      t.ok('持ち主でないメンバーの声を組織クラウドでも受ける', memberCall.json[0]?.t === 'ready');
+      const picked = await turns.run('call.bot.list', memberActor, generalRef);
+      t.ok('チャンネルの通話でも bot の声を使える', picked.bots[0]?.available && !picked.bots[0].reason);
+      await turns.run('call.bot.add', memberActor, { ...generalRef, requestId: 'add', botId: bot.id });
+      t.ok('チャンネルの bot は追加した人の券で Plus が読む',
+        await waitFor(() => memberCall.audio.length && memberCall.json.some(m => m.t === 'seg.end')) &&
+        tickets.length > ticketsBefore && tickets.slice(ticketsBefore).every(who => who.actorUid === 'm' && who.purpose === 'voice'));
+      memberCall.frames(true, 8);
+      memberCall.send({ t: 'mute', on: true });
+      t.ok('持ち主でないメンバーの発言を書き起こす',
+        await waitFor(() => transcript.live(general.callId).rows.some(row => row.speaker.kind === 'person' && row.speaker.id === 'm')));
+      memberCall.ws.close();
+      turns.end(general.callId);
+      rooms.disconnect(memberActor.connId);
+      memberWs.emit('close');
       return;
     }
     for (const role of ['owner', 'admin', 'member']) {

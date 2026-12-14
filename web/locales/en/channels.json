@@ -583,10 +583,12 @@
         "add": "Add",
         "none": "No bots can join this call",
         "reason": {
-          "noVoice": "Bot voice isn’t available on this host",
-          "daily": "Today’s bot voice limit is reached",
-          "call": "This call’s bot voice limit is reached"
+          "noVoice": "To use bot voices, turn on reading aloud in the voice settings",
+          "usage": "Can’t check today’s usage. Wait a moment and reopen this",
+          "daily": "Today’s bot voice limit is reached. It works again tomorrow",
+          "call": "This call’s bot voice limit is reached. It works again in a new call"
         },
+        "ownerAway": "The voice resumes when the person who added the bot is back in the call",
         "listening": "Listening",
         "fallback": "The bot can’t reply in this call",
         "noKey": "No key for call replies",
