@@ -1,7 +1,7 @@
 // 通話ホスト専用。公開操作と本人・所属の解決は呼び出し側で行う。
 import { memoryStateTable } from '../db.mjs';
 import { Notice, Row, parseCallInput, TEXT_LIMIT } from './contract.mjs';
-import { OWNER, RECORDS_MAX, callNoticeText, splitPost } from './record-format.mjs';
+import { OWNER, RECORDS_MAX, callNoticeText, chatThread, splitPost } from './record-format.mjs';
 
 const SESSION = 'call.v2.session';
 const ROW = 'call.v2.row';
@@ -10,7 +10,6 @@ const RETENTION = 14 * 86400_000;
 const key = id => JSON.stringify([id]);
 const rowKey = (id, index) => key(id) + ':' + index;
 const fail = code => { throw Object.assign(new Error(code), { code }); };
-const chatThread = ({ room, startId }) => room.kind === 'channel' ? startId : room.threadId ?? null;
 
 /**
  * writeNotice は channels.writeCallNotice。t はホストの言語の翻訳関数。

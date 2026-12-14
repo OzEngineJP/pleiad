@@ -602,6 +602,7 @@
         "record": "作業: {{title}} · {{status}}",
         "acceptedSpoken": "わかりました。やります。",
         "resultPosted": "{{title}}の結果をスレッドに出しました。",
+        "resultDone": "「{{title}}」が終わりました。",
         "handoffFailed": "スレッドに渡せませんでした。"
       },
       "tile": {

@@ -2,18 +2,24 @@ import { createCallBots, splitTaskMarker } from '../../core/bots/call-turn.mjs';
 import { i18n } from '../../core/i18n.mjs';
 
 export const name = 'call-work';
-export const title = '通話の依頼を通常投稿に渡し、同じ投稿の結果だけを区切りで話す';
+export const title = '通話の依頼を通話のスレッドの通常投稿に渡し、同じ投稿の結果だけを区切りで話す';
+
+const LONG = 'Checked dates. '.repeat(20);
 
 export default async function (t) {
-  t.ok('先頭行だけを印として取り除く', !splitTaskMarker('Hi\n[[task]] Title') &&
-    splitTaskMarker('[[task]] Title\r\nOK').text === 'OK');
+  const found = splitTaskMarker('Sure. [[task]] Title\r\nOK');
+  t.ok('印は返事のどこにあっても拾い、前の文・題・受け付けに分ける', found?.before === 'Sure. ' && found.title === 'Title'
+    && found.text === 'OK' && splitTaskMarker('[[task]]\nTitle\nOK')?.text === 'OK');
+  t.ok('印が無い・題が空なら依頼にしない', !splitTaskMarker('Hi there') && !splitTaskMarker('Hi [[task]]\n'));
   for (const kind of ['channel', 'thread', 'dm', 'failure']) {
     const room = { kind: kind === 'failure' ? 'channel' : kind, channelId: 'ch',
       ...(kind === 'thread' ? { threadId: 'existing' } : {}) };
+    // 通話のスレッド: チャンネルの通話は開始の投稿、スレッドの通話はそのスレッド、DM は無し。
+    const chat = room.kind === 'channel' ? 'start' : room.kind === 'thread' ? 'existing' : null;
     const ref = { version: 5, channelId: 'ch', room, callId: 'call' };
     const bot = { id: 'owl', name: 'Owl', backend: 'fake', dmChannelId: 'ch' };
-    const events = [], rows = [], posts = [];
-    let speech, summarySignal, reads = 0;
+    const events = [], rows = [], posts = [], reads = [];
+    let speech, summarySignal, memoryReads = 0, fast = false;
     const prompts = [];
     const background = Promise.withResolvers();
     const source = { kind: 'post', channelId: 'ch', postId: 'existing', quote: 'Friday' };
@@ -36,6 +42,11 @@ export default async function (t) {
           }
           if (prompt.endsWith('Send it')) chunks = ['Send the report to Sam?'];
           if (prompt.endsWith('Yes')) chunks = ['[[task]] Send report to Sam\nOK.'];
+          if (prompt.endsWith('Mid')) chunks = ['Sure. Let me look. [[ta', 'sk]] Look at logs\nOn it.'];
+          if (prompt.endsWith('Another')) chunks = ['[[task]] Check logs\nOK.'];
+          if (prompt.endsWith('Fast')) chunks = ['[[task]] Quick one\nOK.'];
+          if (prompt.endsWith('Empty')) chunks = ['Hello [[task]]\n'];
+          if (prompt.endsWith('Status')) chunks = ['Working on it.'];
           return new Response(chunks.map(content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n').join('') + 'data: [DONE]\n');
         },
       }),
@@ -43,23 +54,30 @@ export default async function (t) {
       bots: { list: async () => [bot], get: async () => bot },
       rooms: { onlyPerson: () => true, publishBots() {}, voiceSeat: async () => ({ startedAt: 0, valid: () => true }) },
       memory: { async list({ layer }) {
-        reads++;
+        memoryReads++;
         if (layer !== bot.id) throw new Error('wrong layer');
         return [entry, { ...entry, tier: 'archive' }, { ...entry, tier: 'workspace', workspace: 'elsewhere' },
           { ...entry, sources: [source, { kind: 'message', quote: 'private' }] },
           { ...entry, sources: [{ ...source, quote: 'removed' }] }];
       } },
       channels: {
-        read: async () => ({ posts: kind === 'thread' ? [
-          { id: 'existing', text: 'Friday' }, { threadId: 'existing', text: 'Report due' },
-          { threadId: 'another', text: 'private' }, { threadId: 'existing', deletedAt: 1, text: 'removed' },
-        ] : [] }),
+        read: async args => {
+          reads.push(args);
+          if (!chat || args.threadId !== chat) return { posts: [] };
+          return { posts: [
+            { id: chat, text: kind === 'thread' ? 'Friday' : 'Call started', ...(kind === 'thread' ? {} : { notice: { kind: 'callStarted' } }) },
+            { threadId: chat, text: kind === 'thread' ? 'Report due' : 'Chat in call thread' },
+            { threadId: 'another', text: 'private' }, { threadId: chat, deletedAt: 1, text: 'removed' },
+          ] };
+        },
         get: async () => ({ id: 'ch', kind: room.kind === 'dm' ? 'dm' : 'channel', botId: bot.id, members: [bot.id] }),
         async post(args, author) {
           posts.push({ ...args, author });
           if (kind === 'failure') return;
-          host.callTaskQueued({ ...args, id: 'root' }, bot.id, 'item');
+          const n = posts.length;
+          host.callTaskQueued({ ...args, id: 'root' + n }, bot.id, 'item' + n);
           events.push('queued');
+          if (fast) host.callTaskState(['item' + n], 'done', 'Quick.');
         },
       },
       voice: {
@@ -70,7 +88,7 @@ export default async function (t) {
           started();
           played(text);
           events.push(text);
-          if (text === 'Finished.') {
+          if (text.endsWith(' Finished.')) {
             summarySignal = signal;
             await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
           }
@@ -79,35 +97,47 @@ export default async function (t) {
       transcript: { task: ({ row }) => rows.push(row), botPartial() {}, botFinal: () => true },
     });
     const actor = { connId: 'a', workspaceId: null };
-    await turns.start(actor, ref);
+    await turns.start(actor, ref, null, chat && room.kind === 'channel' ? chat : null);
     if (kind !== 'dm') await turns.run('call.bot.add', actor, { ...ref, requestId: 'add', botId: bot.id });
     const input = { callId: 'call', row: { id: 'one', at: 0, phase: 'final', text: 'Check dates',
       speaker: { kind: 'person', id: 'user', name: 'A' } } };
+    const say = text => turns.onHumanFinal({ ...input, row: { ...input.row, id: text, text } });
     await turns.onHumanFinal(input);
     await turns.onHumanFinal(input);
     const body = translate('channels:call.v2.task.request', { title: 'Check dates', transcript: 'A: Check dates' });
     t.ok(kind + ' 一発言一件で発言者名と文脈を渡す', posts.length === 1 && posts[0].author.uid === 'user'
       && posts[0].text === `@Owl\n\n${body}` && rows.length === 1);
     t.ok(kind + ' 投稿本文に話者と発言が残る', posts[0]?.text.includes('A: Check dates'));
+    t.ok(kind + ' 割れた印は読み上げにも出さない', !events.some(e => e.includes('[[') || e.includes('task]]')));
     if (kind === 'failure') {
       t.ok('届かなければ受け付けの声を出さない', rows[0]?.task.status === 'failed'
         && events.at(-1) === translate('channels:call.v2.task.handoffFailed'));
+      await say('Again');
+      t.ok('渡せなかった依頼は作業の記録に失敗として残る', prompts.at(-1).includes('Task record: failed "Check dates"'));
     } else {
-      t.ok(kind + ' 渡し先と受付の順序', rows[0]?.task.target.threadId === (kind === 'dm' ? null : kind === 'thread' ? 'existing' : 'root')
+      t.ok(kind + ' 通話のスレッドに渡し、受付の順序', posts[0].threadId === chat
+        && rows[0]?.task.target.threadId === chat && rows[0].task.target.postId === 'root1'
         && events.slice(-2).join() === 'queued,I will check.');
       speech('call');
       host.callTaskState(['other'], 'done', 'Unrelated');
-      host.callTaskState(['item'], 'working');
-      host.callTaskState(['item'], 'done', 'Checked dates.');
-      host.callTaskState(['item'], 'failed');
+      host.callTaskState(['item1'], 'working');
+      host.callTaskState(['item1'], 'done', LONG);
+      host.callTaskState(['item1'], 'failed');
       await new Promise(setImmediate);
       t.ok(kind + ' 同じ札だけを更新し発話中は待つ', !summarySignal && rows.map(r => r.task.status).join() === 'accepted,working,done'
         && new Set(rows.map(r => r.id)).size === 1);
       if (kind === 'dm') turns.end('call');
       turns.onHumanDrop('call');
       await new Promise(setImmediate);
+      t.ok(kind + ' 長い結果は要約し、何の結果かの前置きを付けて話す（終了後は話さない）',
+        kind === 'dm' || events.at(-1) ===translate('channels:call.v2.task.resultDone', { title: 'Check dates' }) + ' Finished.');
       speech('call');
       t.ok(kind + ' 区切りで話し割り込みで止まる。終了後は話さない', kind === 'dm' ? !summarySignal : summarySignal?.aborted);
+    }
+    if (kind === 'channel') {
+      t.ok('チャンネルの通話も通話のスレッドを読み、親の投稿は読まない', reads[0]?.threadId === chat
+        && prompts[0].includes('Chat in call thread') && !prompts[0].includes('Call started'));
+      background.resolve('Call chat');
     }
     if (kind === 'thread') {
       t.ok('要点が未完成でも即答でき、同じ場所に残る記憶の引用だけで要点を作る',
@@ -115,7 +145,6 @@ export default async function (t) {
         && !/private|removed/.test(prompts[0]) && !prompts[1].includes('Shared notes'));
       background.resolve('Friday deadline');
       await new Promise(setImmediate);
-      const say = text => turns.onHumanFinal({ ...input, row: { ...input.row, id: text, text } });
       await say('Send it');
       t.ok('変更の対象と内容を確認する指示があり、確認中は渡さない',
         prompts.at(-1).includes('restate the target and content') && prompts.at(-1).includes('requester explicitly confirms')
@@ -123,11 +152,50 @@ export default async function (t) {
       await say('Yes');
       t.ok('肯定と確認のやり取りを添えて依頼を渡す', posts.length === 2 && posts[1].text.includes('Send report to Sam')
         && posts[1].text.includes('Send the report to Sam?') && posts[1].text.includes('A: Yes'));
-      t.ok('参加時の要点を読み直さず毎回使う', reads === 1 && prompts.slice(-2).every(p => p.includes('Friday deadline')));
-      host.callTaskState(['item'], 'done', 'Sent. Delivered. Confirmed. More details.');
+      t.ok('参加時の要点を読み直さず毎回使う', memoryReads === 1 && prompts.slice(-2).every(p => p.includes('Friday deadline')));
+      host.callTaskState(['item2'], 'done', 'Sent. Delivered. Confirmed. ' + 'More details. '.repeat(20));
       await new Promise(setImmediate);
       t.ok('要約の一時的な失敗ではキーの案内を出さず本文の先頭を読む',
-        events.at(-1) === 'Sent. Delivered. Confirmed.' && turns.live('call').bots[0].fallback === undefined);
+        events.at(-1) === translate('channels:call.v2.task.resultDone', { title: 'Send report to Sam' }) + ' Sent. Delivered. Confirmed.'
+        && turns.live('call').bots[0].fallback === undefined);
+
+      // 印は文の途中・欠片の境目にあってもよく、前の文はふつうに話す。
+      const mark = events.length;
+      await say('Mid');
+      t.ok('印の前の文を話してから渡し、印は読み上げに出さず受け付けを話す',
+        posts.length === 3 && events.slice(mark).join('|') === 'Sure. Let me look. |queued|On it.');
+      await say('Empty');
+      t.ok('題の無い印は依頼にせず、印を除いて話す', posts.length === 3 && events.at(-1) === 'Hello ');
+
+      // 同じ通話のスレッドで 2 件続けて頼み、走っている作業への追加として一緒に終わる。
+      await say('Another');
+      t.ok('2 件目の依頼も同じ通話のスレッドに出る', posts.length === 4 && posts[2].threadId === 'existing'
+        && posts[3].threadId === 'existing' && !posts.some(p => p.text.includes('Task record')));
+      const before = events.length;
+      host.callTaskState(['item3', 'item4'], 'working');
+      host.callTaskState(['item3', 'item4'], 'done', 'Both finished.');
+      host.callTaskState(['item3'], 'done', 'Both finished.');
+      await new Promise(setImmediate);
+      const statuses = title => rows.filter(r => r.task.title === title).map(r => r.task.status).join();
+      t.ok('追加で渡した 2 件を両方追い、同じ結果を一度だけ話す',
+        statuses('Look at logs') === 'accepted,working,done' && statuses('Check logs') === 'accepted,working,done'
+        && events.slice(before).join('|') === translate('channels:call.v2.task.resultDone', { title: 'Look at logs、Check logs' }) + ' Both finished.');
+
+      await say('Status');
+      const last = prompts.at(-1);
+      t.ok('作業の記録（依頼した・作業中・終わった）が文脈に入り、事実だけを言う指示がある',
+        last.includes('Task record: requested "Send report to Sam"') && last.includes('Task record: working on "Look at logs"')
+        && last.includes('Task record: done "Check logs": Both finished.')
+        && last.includes('Task record:" are the only facts') && last.includes('MUST write the [[task]] marker'));
+
+      // 受け付けの一言より先に結果が出ていたら、受け付けは読まない。
+      fast = true;
+      const start = events.length, asked = prompts.length;
+      await say('Fast');
+      await new Promise(setImmediate);
+      t.ok('受け付けより先に終わった依頼は受け付けを読まず、結果だけ話す',
+        events.slice(start).join('|') === 'queued|' + translate('channels:call.v2.task.resultDone', { title: 'Quick one' }) + ' Quick.'
+        && !prompts.slice(asked).some(p => p.startsWith('Summarize')));
     }
     turns.end('call');
   }

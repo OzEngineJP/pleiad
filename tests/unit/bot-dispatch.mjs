@@ -244,9 +244,11 @@ export default async function (t) {
         if (scenario === 'approve') t.ok('承認したフォルダーで配達する', created?.cwd === await fs.realpath(tmp));
         call.onHumanDrop('call');
         await new Promise(setImmediate);
-        if (scenario === 'lastReply') t.ok('途中経過を含めず最後の返事を要約する',
-          summaryPrompt?.includes('原因は設定 A でした') && !summaryPrompt.includes('調査中です'));
-        const expected = filesOnly ? translate('channels:call.v2.task.resultPosted', { title: 'Report' }) : 'Finished.';
+        // 短い返事は要約せず、何の結果かの前置きを付けてそのまま読む。途中経過は含めない。
+        if (scenario === 'lastReply') t.ok('途中経過を含めず最後の返事を読む', !summaryPrompt && !spoken[1].includes('調査中です'));
+        const lead = translate('channels:call.v2.task.resultDone', { title: 'Report' });
+        const expected = filesOnly ? translate('channels:call.v2.task.resultPosted', { title: 'Report' })
+          : `${lead} ${scenario === 'lastReply' ? '原因は設定 A でした' : 'Report ready.'}`;
         t.ok(scenario + ' 区切りで結果を一度だけ話す', spoken.length === 2 && spoken[1] === expected, JSON.stringify(spoken));
         call.end('call');
         await w.d.stop();

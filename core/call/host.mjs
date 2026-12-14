@@ -95,7 +95,7 @@ export function createCallHost({ db, botHost, replyRoute, enabled, voice, hostIn
     if (type === 'start') {
       s.seated.add(uid);
       const actor = screens().find(a => a.connId === connId);
-      if (actor) s.ready = bots.start(actor, { version: CALL_VERSION, channelId: room.channelId, room, callId }).catch(log);
+      if (actor) s.ready = bots.start(actor, { version: CALL_VERSION, channelId: room.channelId, room, callId }, null, s.startId).catch(log);
       try { invites.ringForStart({ room, callId, fromUid: uid, startId: s.startId }); }
       finally { delete s.posts; }
     } else if (type === 'end') {
