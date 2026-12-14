@@ -1,6 +1,6 @@
 # リリースでの main の CI の結果の使い方
 
-タグの `Evaluation release`（`.github/workflows/evaluation-release.yml`）は、同じ commit の CI（`.github/workflows/test.yml` の完了した run。β・正式版は main に入る直前の merge queue の `merge_group`、移行中は main への push、α は同じ α のタグへの push）が、必須のジョブを全部通していれば、その結果を使って release の中の `npm test` を省く。β・正式版でタグの commit が版上げだけの commit（`release-bump.mjs` が直接 main へ送るもの）なら、親の commit の run を同じ規則で読む。
+`Evaluation release`（`.github/workflows/evaluation-release.yml`。β は main への push、正式版・α はタグの push で起きる。β のタグは公開のジョブが作るので、ここでの「タグの指す commit」は β では push された commit）は、同じ commit の CI（`.github/workflows/test.yml` の完了した run。β・正式版は main に入る直前の merge queue の `merge_group`、移行中は main への push、α は同じ α のタグへの push）が、必須のジョブを全部通していれば、その結果を使って release の中の `npm test` を省く。正式版でタグの commit が版上げだけの commit（`release-bump.mjs` が直接 main へ送るもの）なら、親の commit の run を同じ規則で読む。β は版の commit を作らないので、push された commit 自身の run を読む。その commit の run が無ければ（merge queue が作った commit と main に入った commit が違うときなど）`fallback` になり、release の中で `npm test` を全部回す。
 CI が赤ければ公開しない。使える成功が無ければ、今までどおり release の中で `npm test` を全部回す。
 
 移行中は main への push でも全試験を続ける。merge queue を有効にして `merge_group` の必須検査が通ったことを確認してから、別のプルリクエストで main の push を起動条件から外す。
@@ -29,7 +29,7 @@ CI が赤ければ公開しない。使える成功が無ければ、今まで�
 | run かジョブ（必須でないものも）が `failure`・`timed_out`・`action_required`・`startup_failure` | **赤**。公開しない。走っている途中でも、終わったジョブが赤ければ待たずに止める。同じ commit の run が複数あり、どれかが赤ければ止める |
 | run・ジョブが終わっていない | 待つ（下記） |
 | run が無い（`site/**` だけの変更・まとめて push した途中の commit など） | `fallback` |
-| β・正式版のタグの commit が版上げだけの commit（親が 1 つで、変えたのが `package.json` の `version`・`package-lock.json` の `version` と `packages[""].version`・`web/release-info.json`・`web/release-info-full.json`・`releases/` の下だけ） | 親の commit の merge queue / 移行中の main push の run を同じ規則で読む。スクリプトや依存など、これ以外の変更があれば、その commit 自身の run だけを見る |
+| 正式版のタグの commit が版上げだけの commit（親が 1 つで、変えたのが `package.json` の `version`・`package-lock.json` の `version` と `packages[""].version`・`web/release-info.json`・`web/release-info-full.json`・`releases/` の下だけ） | 親の commit の merge queue / 移行中の main push の run を同じ規則で読む。スクリプトや依存など、これ以外の変更があれば、その commit 自身の run だけを見る |
 | `cancelled`（PR の古い run が次の push に取り消された、または手動で取り消した）・`skipped`・`neutral` など | `fallback`（main への push の run は後の push で取り消さない。下記） |
 | 必須のジョブの欠け・重複・一部だけの成功、必須でないジョブの `cancelled`・`skipped`・`neutral`、run の総合の `success` だけ、jobs を読めない | `fallback` |
 | 別の commit・別の workflow・PR・手動の起動・別の枝の成功しか無い | `fallback` |

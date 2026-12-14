@@ -43,7 +43,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compareVersions } from './release-info.mjs';
-import { releaseBumpFiles, releaseCommitParent } from './release-files.mjs';
+import { BETA_BASE_FILE, betaBaseAfterStable, betaBaseText, bumpPackageJson, bumpPackageLock, releaseBumpFiles, releaseCommitParent } from './release-files.mjs';
 import { formatErrors, protectionErrors, loadRulesets, alphaReleaseCountWarning } from './release-alpha-guard.mjs';
 import releaseChannel from '../desktop/release-channel.cjs';
 import { listFragmentFiles, readFragments } from './release-notes-fragments.mjs';
@@ -66,7 +66,7 @@ const USAGE = `usage: node scripts/release-bump.mjs <version> [--from <branch>] 
   --push-existing  作成済みの版の commit とタグを送る。版番号と正式版の --stable だけを一緒に指定する。
   --stable  人から正式版の指示があるときに X.Y.Z と一緒に指定する。先行版 X.Y.Z-beta.N には付けない。
   --from    統合したブランチ（origin/main を含む）を main に早送りしてから版上げする。
-  --consume-notes-fragments  releases/unreleased/*.json を版の commit で消す（自動先行版が使う）。
+  --consume-notes-fragments  releases/unreleased/*.json を版の commit で消す（正式版の版の commit で使う）。
   α         X.Y.Z-alpha.N を統合ブランチ（integ/*）の上で打つ。タグは alpha-v<version>、--push で公開まで起こす（--from・--stable は付けない）。`;
 
 export class UsageError extends Error {}
@@ -118,20 +118,8 @@ export function parseArgs(argv) {
 // ---------------------------------------------------------------------------------------------------------------------
 // 版の書き換え（行の中だけを置き換える。改行・字下げには触れない）
 
-const TOP_VERSION = /^(  "version": ")([^"\r\n]*)(")/m;
-const LOCK_ROOT_VERSION = /("packages": \{\r?\n    "": \{\r?\n(?:      [^\r\n]*\r?\n)*?      "version": ")([^"\r\n]*)(")/;
-
-function replaceOnce(raw, re, from, to, what) {
-  const m = re.exec(raw);
-  if (!m) throw new Error(`${what}: version の行が見つからない`);
-  if (m[2] !== from) throw new Error(`${what}: version が ${from} でない（${m[2]}）`);
-  return raw.slice(0, m.index) + m[1] + to + m[3] + raw.slice(m.index + m[0].length);
-}
-
-/** package.json の version（1 か所）を from から to に */
-export const bumpPackageJson = (raw, from, to) => replaceOnce(raw, TOP_VERSION, from, to, 'package.json');
-/** package-lock.json の version（先頭と packages[""] の 2 か所）を from から to に */
-export const bumpPackageLock = (raw, from, to) => replaceOnce(replaceOnce(raw, TOP_VERSION, from, to, 'package-lock.json（先頭）'), LOCK_ROOT_VERSION, from, to, 'package-lock.json（packages[""]）');
+// 版の行の書き換え（bumpPackageJson・bumpPackageLock）は release-files.mjs。先行版のビルドの印付け（release-version.mjs）と共用する
+export { bumpPackageJson, bumpPackageLock };
 
 // ---------------------------------------------------------------------------------------------------------------------
 // 原稿
@@ -232,7 +220,9 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
     errors.push(...r.errors);
     if (fragmentFiles.length) info.push(`リリースノート断片: ${fragmentFiles.length} 件を版の commit で消す`);
   }
-  const releaseFiles = [...releaseBumpFiles(version), ...fragmentFiles];
+  // 正式版の commit だけが先行版の番号の起点を書き換える
+  const resetBase = o.kind === 'stable' && fs.existsSync(path.join(root, ...BETA_BASE_FILE.split('/')));
+  const releaseFiles = [...releaseBumpFiles(version), ...(resetBase ? [BETA_BASE_FILE] : []), ...fragmentFiles];
   const branch = git(['rev-parse', '--abbrev-ref', 'HEAD']).out;
   if (alpha) {
     if (!ALPHA_BRANCH_RE.test(branch)) errors.push(`α は統合ブランチ（integ/*）の上で版を上げる（今は ${branch}）。main・β の流れには α を入れない`);
@@ -454,7 +444,7 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
   }
 
   // ---- 書く ----
-  const tracked = ['package.json', 'package-lock.json', 'web/release-info.json', 'web/release-info-full.json', ...fragmentFiles];
+  const tracked = ['package.json', 'package-lock.json', 'web/release-info.json', 'web/release-info-full.json', ...(resetBase ? [BETA_BASE_FILE] : []), ...fragmentFiles];
   const rollback = () => {
     git(['checkout', '--', ...tracked], { allowFail: true });
     if (importNotes) fs.rmSync(notesPath, { force: true });
@@ -471,6 +461,12 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
       if (get(j) !== version) throw new Error(`${f} の version が ${version} にならなかった`);
     }
     out(`版: ${current} → ${version}（package.json 1 か所・package-lock.json 2 か所）`);
+    // 正式版は先行版の番号の起点を次の X.Y.(Z+1) に戻す（先行版は main への push ごとに自動で出る。docs/desktop-releases.md）
+    if (resetBase) {
+      const next = betaBaseAfterStable(version);
+      fs.writeFileSync(path.join(root, ...BETA_BASE_FILE.split('/')), betaBaseText(next));
+      out(`先行版の起点: ${next.base}-beta.1 から（${BETA_BASE_FILE}）`);
+    }
 
     out('npm run release:prepare');
     run('npm', ['run', 'release:prepare'], { inherit: true });

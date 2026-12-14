@@ -287,10 +287,17 @@ export default async function (t) {
     {
       const version = '0.2.0';
       fs.writeFileSync(path.join(work, 'releases', `${version}.json`), notes(version));
+      // 先行版の番号の起点（scripts/release-beta-base.json）。正式版の commit だけがこれを次の起点に書き換える
+      fs.writeFileSync(path.join(work, 'scripts', 'release-beta-base.json'), JSON.stringify({ base: '0.1.0', anchor: 'v0.1.0-beta.4', number: 4 }, null, 2) + '\n');
+      git(work, 'add', '--', 'scripts/release-beta-base.json');
+      git(work, 'commit', '-q', '-m', 'beta base');
       const r = bump([version, '--stable', '--offline', '--skip-checks']);
       t.ok('--stable 付きの正式版は版を更新し、正式版のタグを作る',
         r.code === 0 && untouched() && fs.readFileSync(path.join(work, 'package.json'), 'utf8') === PKG(version)
         && git(work, 'rev-parse', 'refs/tags/v0.2.0^{commit}') === git(work, 'rev-parse', 'HEAD'), r.out);
+      t.ok('正式版の commit は先行版の番号の起点を次の X.Y.(Z+1)・正式版のタグ・番号 0 にし、親の検査を使える版の commit のまま',
+        JSON.stringify(JSON.parse(fs.readFileSync(path.join(work, 'scripts', 'release-beta-base.json'), 'utf8'))) === JSON.stringify({ base: '0.2.1', anchor: 'v0.2.0', number: 0 })
+        && files('HEAD').includes('scripts/release-beta-base.json') && releaseCommitParent(git(work, 'rev-parse', 'HEAD'), work) !== null);
     }
 
     // --from: 統合したブランチを main に早送りしてから版上げする。手元の main を動かさせないフック（.githooks/reference-transaction）を入れた上で、

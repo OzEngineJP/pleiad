@@ -20,28 +20,28 @@ Pleiad の画面・サーバー・Electron を一つの `package.json.version` �
 `releases/<version>.json` がリリースノートの正本。バージョン・公開日・見出し・利用者への影響を記載する。
 `npm run release:prepare` はアプリ内の `web/release-info.json`（起動で読む最初の 5 版）・`web/release-info-full.json`（設定を開いたときに読む全版）と公開用 `temporary/release-notes.md` を生成する。
 
-### 先行版は main が緑になったら自動で出す
+### 先行版は main に入った出荷物の変更ごとに出す
 
-main への push で `Auto beta release`（`.github/workflows/auto-beta-release.yml`）が起きる。対象の commit が main の先端で、最後の β・安定版のタグより先にあり、出荷物（アプリに入るコード。`core/`・`web/`・`desktop/`・`mobile/`・`relay/`・`bin/`・`packages/`・`skills/`・`build/`・`assets/`、配布の設定と依存）が変わっていて、ci-gate と同じ判定で緑なら、`scripts/release-auto-beta.mjs` が次の先行版の commit とタグを手元に作る。docs・tests・`.github`・scripts・site だけの変更では出さない。
-番号は機械的に決める。最新が `X.Y.Z-beta.N` なら `X.Y.Z-beta.(N+1)`、最新が正式版 `X.Y.Z` なら `X.Y.(Z+1)-beta.1`。人や bot が先に版を切った（タグがある）・main が先に進んだときは、何も出さずに終わり、次の push の実行に任せる。走っている公開は取り消さない。
-原稿の生成と試験まで終えて版番号が出たときだけ、準備ジョブから送信ジョブへ版の commit とタグを Git bundle で渡す。送信ジョブは別の仮想マシンで動き、依存をインストールしない。元の main のコードで親と変更範囲を確かめてから GitHub App のトークンを発行し、`node scripts/release-bump.mjs <版> --push-existing` で main とタグを一括で送る。競合による見送りと区別するため、通信や権限のエラーは失敗として扱う。
-自動先行版の push には GitHub App `oz-pleiad-auto-release` の installation token を使う。App には Contents: write だけを与え、repository secret `PLY_AUTO_RELEASE_APP_PRIVATE_KEY` と variable `PLY_AUTO_RELEASE_APP_CLIENT_ID` に置く。`GITHUB_TOKEN` の push ではほかの workflow が起きないためで、値はログに出さない。App は ruleset「protect main」と「release tags」の bypass にだけ入れ、`PLY_RELEASE_ACTORS` にも足す（`Evaluation release` の actor 検査を通すため）。
-
-公開中は次のタグを作らない。`Evaluation release` の完了時に最新の main を調べ、待っていた変更を次の 1 版にまとめる。
+main への push で `Evaluation release`（`.github/workflows/evaluation-release.yml`）が起きる。最初の `plan` ジョブが `scripts/release-version.mjs plan` で出すかを決める。出荷物（アプリに入るコード。`core/`・`web/`・`desktop/`・`mobile/`・`relay/`・`bin/`・`packages/`・`skills/`・`build/`・`assets/`、配布の設定と依存）が、この push の範囲（push 前の先端から push された commit まで）で変わっていれば出す。docs・tests・`.github`・scripts・site だけの変更では出さない。版の commit は作らない。
+番号は git だけで決まる。`<X.Y.Z>-beta.<N>` の N は、起点の番号 + 起点のタグから push された commit までの first-parent の commit 数。起点は `scripts/release-beta-base.json`（`base` = X.Y.Z、`anchor` = 起点のタグ、`number` = 起点の番号）に書く。番号に飛びがあるのは構わず、戻る・重複することは許さない。`plan` は、決めた版が今あるタグの最新以下なら止まる。正式版を出すとき `release-bump.mjs --stable` がこのファイルを `{base: X.Y.(Z+1), anchor: 正式版のタグ, number: 0}` に書き換える。
+版は、ビルドする各ジョブの作業ツリーにだけ書く（`release-version.mjs stamp`。package.json・package-lock.json・`web/release-info.json`・`web/release-info-full.json`・`releases/<版>.json`。commit しない）。タグはローカルに置き、GitHub には公開のジョブが作る。公開のジョブが GitHub のタグを作るのは `GITHUB_TOKEN` で、ほかの workflow は起きない。
+ビルドは commit ごとに並ぶ。新しい run が始まると、`plan` が公開に入っていない古い main の run を取り消す（macOS の並列の枠を詰まらせない）。公開は 1 本ずつ（`desktop-publish-beta`）で、待ちは最新の 1 本だけ。公開の直前に `publish-guard` が、同じかより新しい先行版（正式版も）が公開済みなら何も出さずに終える。前の公開が途中で止まって残った同じタグの下書きは、ここで消して作り直す。
+タグの push（正式版）と手動実行は今までどおり、渡されたタグをそのまま出す。版の commit だけの push（正式版の `--stable`）は、起点がその正式版のタグなので出さない（タグの run が出す）。
+アプリ内の履歴（`web/release-info.json`）は、ビルドのときに `releases/` の原稿から組む。途中の先行版（原稿が commit に無い版）は、その履歴には載らない。
 
 #### リリースノート断片
 
 利用者向けの文は、公開の直前に人が書くのではなく、PR ごとに `releases/unreleased/<その PR だけの名前>.json` に足す。ファイル名は小写字母・数字・ハイフン。並行する PR が同じファイルを書き換えて競合しないように、1 PR 1 ファイルにする。
 - 利用者に見える変更: `{ "section": "通話とチャット", "items": ["利用者向けの説明"] }`。`items` は 1〜2 行。section は 40 字以内の短い見出し。
 - 利用者に見える変更が無い: `{ "visible": false }` だけ。
-出荷物を変える PR で断片が無いときは、PR の速い検査（`tests/lint-release-notes.mjs`）が落ちる。この仕組みを入れる前の変更だけで断片が 1 件も無いときは、利用者向けの文を機械的に作れないので自動公開は出さずに終わる。公開するときはファイル名順に読み、同じ section ごとにまとめ、重複した項目は除く。見出しは、節が 1 つなら `<節>を変えた`、2 つなら `<節>と<節>を変えた`、3 つ以上なら最初の 2 つに `など`を付ける。見える断片が無ければ「内部の改善」とし、「利用者に見える変更はありません」の 1 行にする。版の commit で断片は消える。
+出荷物を変える PR で断片が無いときは、PR の速い検査（`tests/lint-release-notes.mjs`）が落ちる。先行版の本文は、直前に公開した先行版のタグより後に足された断片だけをファイル名順に読み、同じ section ごとにまとめ、重複した項目は除く。見出しは、節が 1 つなら `<節>を変えた`、2 つなら `<節>と<節>を変えた`、3 つ以上なら最初の 2 つに `など`を付ける。見える断片が無ければ「内部の改善」とし、「利用者に見える変更はありません」の 1 行にする。断片は先行版では消さない。正式版の版の commit（`release-bump.mjs --stable`）で、そこまでの断片をまとめて消す。
 
-### 予備: 人が先行版・正式版を切る手順
+### 正式版を切る手順
 
-自動が止まったときや正式版を出すときは、版上げを **`node scripts/release-bump.mjs <版>`（`npm run release:bump -- <版>`）の 1 本**で行う。正式版は人の指示で `--stable` を付ける。番号は package.json の 1 か所と package-lock.json の 2 か所（先頭と `packages[""]`）。
+正式版を出すときは、版上げを **`node scripts/release-bump.mjs <版>`（`npm run release:bump -- <版>`）の 1 本**で行う。正式版は人の指示で `--stable` を付ける（先行版は main の push が出すので、人は切らない）。番号は package.json の 1 か所と package-lock.json の 2 か所（先頭と `packages[""]`）。
 1. `releases/<version>.json` の原稿を書く。無ければスクリプトが雛形を置いて止まる。別の場所で書いた原稿は `--notes <file>` で取り込む。
 2. `node scripts/release-bump.mjs <版>` を打つ。前提の検査（ブランチ・clean・版の新しさ・タグの重複など）、版の書き換え、`release:prepare`、原稿の検査、速い確認、版の commit とタグを行う。`--from <ブランチ>` は統合ブランチを main に早送りしてから版を上げる。
-3. 作成済みの版を送るには `node scripts/release-bump.mjs <版> --push-existing` を打つ（正式版には `--stable` も付ける）。作成と同時に送るには `--push` を付ける。`Evaluation release` は、版上げと断片の削除だけの commit なら親の commit の検査結果を使う。
+3. 作成済みの版を送るには `node scripts/release-bump.mjs <版> --push-existing` を打つ（正式版には `--stable` も付ける）。作成と同時に送るには `--push` を付ける。`Evaluation release` は、版上げと断片の削除だけの commit なら親の commit の検査結果を使う。`--stable` は `scripts/release-beta-base.json` も次の起点に書き換えて同じ commit に入れる。
 `--dry-run` は前提の検査だけ（何も書かない）。`--offline` は origin を見ない（一時の clone での練習用）。
 
 **手元の main は、push の直前にだけ動かす。** `.githooks/reference-transaction` が、origin/main に無いコミットへの main の更新（commit・merge・早送り・reset・rebase）を断る。通るのは、origin/main への追いつき（`git pull --ff-only`・`git reset --hard origin/main`）、環境変数 `PLEIAD_MAIN_UPDATE=1` を付けたとき、origin/main の無いリポジトリ。`release-bump.mjs` は自分が動かす git にだけ `PLEIAD_MAIN_UPDATE=1` を付ける。統合したブランチの出し方は 2 通り。
@@ -410,7 +410,7 @@ Claude の CLI は既定で保持役に載るので（無停止の更新）、�
 ### 自己署名の配布（現在の運用。無署名へ移るまで）
 
 `Evaluation release` は GitHub-hosted `windows-latest` で動く。このPCの常駐プロセス、ログイン状態、self-hosted runnerには依存しない。
-`main` に含まれる `vX.Y.Z`（正式）または `vX.Y.Z-beta.N`（先行版）のタグをpushすると、[同一 commit の main CI の検証結果](release-ci-reuse.md)を確認し、x64/ARM64ビルド・署名・署名検証を行い、そのリポジトリの Releases に配布する（Android のタグ `android-v…` では動かない）。成功を再利用できる場合はリリース環境の短い検査を行い、結果が揃わなければ通常テストを全部回す。main CI の失敗が確認された場合は公開しない。
+`main` への push（出荷物が変わるとき。先行版）と、`main` に含まれる `vX.Y.Z`（正式）または `vX.Y.Z-beta.N` のタグの push で、[同一 commit の main CI の検証結果](release-ci-reuse.md)を確認し、x64/ARM64ビルド・署名・署名検証を行い、そのリポジトリの Releases に配布する（Android のタグ `android-v…` では動かない）。成功を再利用できる場合はリリース環境の短い検査を行い、結果が揃わなければ通常テストを全部回す。main CI の失敗が確認された場合は公開しない。
 正式な版は Latest、先行版は Pre-release として公開する。手動実行（`workflow_dispatch`）でも同じ形のタグを受け付ける。
 α（`alpha-vX.Y.Z-alpha.N`）はタグの push では動かない（push の起動は `v[0-9]*` だけ）。main からの手動実行に統合ブランチ（`integ/*`）のタグを渡し、Pre-release として公開する（下の「α 版」）。
 下書きへアップロードした全ファイルを再取得してSHA-256を照合した後、100%配信で公開する。失敗時は公開へ進まない。既存リリースのバイナリは上書きしない。
@@ -484,7 +484,7 @@ macOS 版の初回の公開の前に、実機で、新規インストール（Ga
    配信率は自動で上げない。障害・問い合わせの確認に基づき判断する。
    ただし、リポジトリは 2026-10-14 から immutable releases を有効にしている。公開済みのリリースの資産は差し替えられないので、公開後に `latest.yml` を上げ直す `rollout` は失敗する。段階配信が要るときは、下書きのうちに配信率を決めて `publish` する（公開後に率を変えるなら、immutable releases を外すか、次の版で行う）。
 
-先行版は main の検査に通った変更から自動で作る。正式版は人が指示したときだけ作る。`release-bump.mjs` は `--push` または `--push-existing` を付けたときだけ送信する。
+先行版は main に入った出荷物の変更ごとに自動で出す。正式版は人が指示したときだけ出す。`release-bump.mjs` は `--push` または `--push-existing` を付けたときだけ送信する。
 既存の `Desktop packages` は未署名の評価用生成として残す。
 
 ## 配信停止と先行版
