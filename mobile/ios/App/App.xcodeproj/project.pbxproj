@@ -521,7 +521,7 @@ E17400000000000000000305 = {isa = XCBuildConfiguration; buildSettings = {BUNDLE_
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1;
+				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PLEIAD_NSE_BUNDLE)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -547,7 +547,7 @@ E17400000000000000000305 = {isa = XCBuildConfiguration; buildSettings = {BUNDLE_
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1;
+				MARKETING_VERSION = 0.1.0;
 				PLEIAD_NSE_CODE_SIGN_IDENTITY = "iPhone Developer";
 				PLEIAD_NSE_CODE_SIGN_STYLE = Automatic;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PLEIAD_NSE_BUNDLE)";
