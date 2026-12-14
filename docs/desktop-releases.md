@@ -45,7 +45,7 @@ main への push で `Evaluation release`（`.github/workflows/evaluation-releas
 `--dry-run` は前提の検査だけ（何も書かない）。`--offline` は origin を見ない（一時の clone での練習用）。
 
 **手元の main は、push の直前にだけ動かす。** `.githooks/reference-transaction` が、origin/main に無いコミットへの main の更新（commit・merge・早送り・reset・rebase）を断る。通るのは、origin/main への追いつき（`git pull --ff-only`・`git reset --hard origin/main`）、環境変数 `PLEIAD_MAIN_UPDATE=1` を付けたとき、origin/main の無いリポジトリ。`release-bump.mjs` は自分が動かす git にだけ `PLEIAD_MAIN_UPDATE=1` を付ける。統合したブランチの出し方は 2 通り。
-- worktree のブランチで検証が通ったら、そのブランチを push して PR を出し、PR の速い検査の後に merge queue へ入れる。入れた後は `node scripts/pr-wait.mjs <番号>` で main への反映か queue から外れた理由を確かめ、main で `git pull --ff-only` する（main は追いつくだけ）。merge queue が有効になるまでの移行期間も直接 `HEAD:main` へは push しない。
+- worktree のブランチで検証が通ったら、そのブランチを push して PR を出し、PR の速い検査の後に merge queue へ入れる。入れた後は `node scripts/pr-wait.mjs <番号>` で main への反映か queue から外れた理由を確かめ、main で `git pull --ff-only` する（main は追いつくだけ）。直接 `HEAD:main` へは push しない。
 - 版上げと一緒に出すときは、統合ブランチを `node scripts/release-bump.mjs <版> --from <ブランチ> --push` に渡す（早送り・版の commit・タグ・push を 1 回で行う）。
 
 α は main を動かさず、統合ブランチ（`integ/*`）の上で `node scripts/release-bump.mjs <X.Y.Z-alpha.N> --push` を打つ（下の「α 版」）。
@@ -410,7 +410,7 @@ Claude の CLI は既定で保持役に載るので（無停止の更新）、�
 ### 自己署名の配布（現在の運用。無署名へ移るまで）
 
 `Evaluation release` は GitHub-hosted `windows-latest` で動く。このPCの常駐プロセス、ログイン状態、self-hosted runnerには依存しない。
-`main` への push（出荷物が変わるとき。先行版）と、`main` に含まれる `vX.Y.Z`（正式）のタグの push で、[同一 commit の main CI の検証結果](release-ci-reuse.md)を確認し、x64/ARM64ビルド・署名・署名検証を行い、そのリポジトリの Releases に配布する（Android のタグ `android-v…` では動かない）。成功を再利用できる場合はリリース環境の短い検査を行い、結果が揃わなければ通常テストを全部回す。main CI の失敗が確認された場合は公開しない。
+`main` への push（出荷物が変わるとき。先行版）と、`main` に含まれる `vX.Y.Z`（正式）のタグの push で、[merge queue の検証結果（正式版の版上げだけなら親の結果）](release-ci-reuse.md)を確認し、x64/ARM64ビルド・署名・署名検証を行い、そのリポジトリの Releases に配布する（Android のタグ `android-v…` では動かない）。成功を再利用できる場合はリリース環境の短い検査を行い、結果が揃わなければ通常テストを全部回す。main CI の失敗が確認された場合は公開しない。
 正式な版は Latest、先行版は Pre-release として公開する。手動実行（`workflow_dispatch`）でも同じ形のタグを受け付ける。
 α（`alpha-vX.Y.Z-alpha.N`）はタグの push では動かない（push の起動は `v[0-9]*` だけ）。main からの手動実行に統合ブランチ（`integ/*`）のタグを渡し、Pre-release として公開する（下の「α 版」）。
 下書きへアップロードした全ファイルを再取得してSHA-256を照合した後、100%配信で公開する。失敗時は公開へ進まない。既存リリースのバイナリは上書きしない。
@@ -535,7 +535,7 @@ betaから安定版へ戻しても古い版へ戻さず、現在より新しい�
 - 統合ブランチを main に入れた後の β は、α と同じ X.Y.Z の `-beta.1`（`0.49.1-beta.1`）にする。semver では `alpha` < `beta` なので、どの α より新しく、α の利用者もそのまま β へ移る。
 - α の原稿（`releases/<版>.json`）は統合ブランチと一緒に main に入るが、β・安定版のアプリ内のリリースノート（`web/release-info.json`・`web/release-info-full.json`）には載せない。統合後の β の原稿で、α で入った変更をまとめる。
 - α 自身の `web/release-info.json`・`web/release-info-full.json`（α の画面で見る「新しいこと」）には、α の原稿が入る（`scripts/release-info.mjs` が、版が α のときだけ α の原稿を含める）。統合ブランチの `package.json`・`package-lock.json`・`web/release-info.json`・`web/release-info-full.json` は、どれも α の版になっている。
-- **統合ブランチを main に入れるときは、この 4 ファイルは main 側を取る。** 衝突を統合ブランチ側で解くと、main の版が α のまま残り、`web/release-info.json`・`web/release-info-full.json` にも α の原稿が残る。main 側を取ったうえで、`npm run release:prepare` などの既存の手順で作り直し、統合ブランチの版を持ち込まない（`release-bump.mjs --from integ/*` の β は、版上げが作り直すので起きない）。漏れは `scripts/release-main-guard.mjs` が止める。`test.yml` の `decision-ledger` が、base が main の PR と main への push のときだけ呼ぶ（統合ブランチ自身の CI と α のリリースは呼ばない）。
+- **統合ブランチを main に入れるときは、この 4 ファイルは main 側を取る。** 衝突を統合ブランチ側で解くと、main の版が α のまま残り、`web/release-info.json`・`web/release-info-full.json` にも α の原稿が残る。main 側を取ったうえで、`npm run release:prepare` などの既存の手順で作り直し、統合ブランチの版を持ち込まない（`release-bump.mjs --from integ/*` の β は、版上げが作り直すので起きない）。漏れは `scripts/release-main-guard.mjs` が止める。`test.yml` の `decision-ledger` が、base が main の PR と main 向けの merge_group のときだけ呼ぶ（統合ブランチ自身の CI と α のリリースは呼ばない）。
 
 ### 出す前の確かめ
 
