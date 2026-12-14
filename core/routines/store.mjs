@@ -15,7 +15,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { writeAtomic } from '../atomic-file.mjs';
 import { isAuthor, POST_STATES } from '../channels/types.mjs';
-import { validateTrigger, TriggerError } from './schedule.mjs';
+import { validateTrigger, TriggerError } from '../../web/channels/routine-schedule.mjs';
 
 export const ROUTINES_VERSION = 1;
 export const APPROVAL_TIMEOUT_DEFAULT_MIN = 30;

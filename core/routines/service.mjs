@@ -33,7 +33,7 @@ import { strongerMode, looserThanDefault } from '../bots/approval.mjs';
 import { clock as defaultClock } from './clock.mjs';
 import { createRoutineStore, RoutineStoreError, nameProblem, promptProblem, timeoutProblem, APPROVAL_TIMEOUT_DEFAULT_MIN, ROUTINE_NOTIFY, ROUTINE_NOTIFY_DEFAULT } from './store.mjs';
 import { routineNoticeQuiet } from './notice.mjs';
-import { validateTrigger, TriggerError, isTimed, nextFireAt, firesPerWeek, zoneOf, withZone } from './schedule.mjs';
+import { validateTrigger, TriggerError, isTimed, nextFireAt, firesPerWeek, zoneOf, withZone } from '../../web/channels/routine-schedule.mjs';
 import { eventOfOutcome, fromBotSide, matchingRoutines } from './events.mjs';
 import { createRunner, RunnerError } from './runner.mjs';
 import { routineWorkspaceId } from './workspace.mjs';

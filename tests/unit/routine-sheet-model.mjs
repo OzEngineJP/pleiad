@@ -6,7 +6,7 @@ import {
   KINDS, DISABLED_KINDS, deviceZone, defaultTrigger, defaultRoutineMode, validRoutineMode, newDraft, fromRoutine, switchKind, fieldsOf, sameDraft, validate,
   parseCron, nextCron, describeCron, nextRun, dayKind, sortForSide, lastFailed, listOf, applyChange, minutesText, triggerText, daysText, timeText,
 } from '../../web/channels/routine-model.mjs';
-import { nextFireAt } from '../../core/routines/schedule.mjs';
+import { nextFireAt } from '../../web/channels/routine-schedule.mjs';
 import { createRoutineStore, getRoutineStore, routineStoreEvent } from '../../web/channels/routine-store.mjs';
 
 export const name = 'routine-sheet-model';

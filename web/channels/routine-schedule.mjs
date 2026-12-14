@@ -9,8 +9,8 @@
 //
 // 間隔（interval）は「前に動いた時刻から minutes 後」。時間帯（window）つきなら、その時刻が帯の外のとき次の帯の頭（from）へ寄せる。
 // baseline は、予定を数え始める時刻（作った・再開した・トリガを変えた・前に動いた時刻のうち、いちばん後ろ。core/routines/service.mjs の baselineOf）。
-import { parseCron, nextCron, CronError } from './cron.mjs';
-import { hostZone, isZone, wallClock, wallToInstant } from './zone.mjs';
+import { parseCron, nextCron, CronError } from './routine-cron.mjs';
+import { hostZone, isZone, wallClock, wallToInstant } from './routine-zone.mjs';
 
 export class TriggerError extends Error {
   constructor(detail) { super(detail); this.name = 'TriggerError'; this.detail = detail; }
