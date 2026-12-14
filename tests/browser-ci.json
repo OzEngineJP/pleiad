@@ -41,6 +41,7 @@
   "chrome-downloads.cjs": {"seconds": 2, "suite": "chrome-downloads-ui", "env": {"B1_BROWSER_TEST": "1"}},
   "claude-background-output.mjs": 16,
   "closed-questions.mjs": 37,
+  "cloud-host-screen-flows.mjs": 20,
   "composer-editor.cjs": 44,
   "composer-fit.cjs": 19,
   "composer-loading.cjs": 33,

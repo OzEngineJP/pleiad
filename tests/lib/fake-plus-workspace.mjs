@@ -203,6 +203,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     // restoreFail に { status, body } を入れると、戻す口の次の 1 回がその誤り（容量が足りない 413 workspace_storage_limit など）
     storage: { usage: { usedBytes: 0, limitBytes: 1_000_000_000, filesBytes: 0, hostsBytes: null, hostsKnown: false, canAddCapacity: false },
       usageFail: null, trashed: new Map(), restoreFail: null, trashPurged: null },
+    cloudHosts: [],    // 組織のホスト一覧（host-catalog）へ載せるクラウドのホストの行。tests/lib/cloud-host-screen.mjs が足す
     hiddenReferences: new Set(), // 在るが書く人が読めないことにする id（添付・ページ・データベース）。getPage の references では null になる
     newerDocs: new Map(),// pageId → Y.Doc: 先に新しい種類のブロックを持った Plus の本文（この版のストアは受けないので、同期だけがこの文書を読み書きする）
     // ブラウザー版のセッション。cookie は Cookie ヘッダーに入れる 1 組（name=value）、csrf は X-CSRF-Token。enabled を false にするとログイン切れ（401）
@@ -390,6 +391,12 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       if (!link || (host.uid !== state.session.uid && !link.shared)) continue;
       hosts.push({ id: host.hostId, name: host.name, kind: 'pc', status: host.online ? 'ready' : 'offline',
         publicKey: host.publicKey, workspaces: [{ tenantId: found.tenantId, shared: link.shared === true }] });
+    }
+    // 組織のクラウドのホスト（state.cloudHosts の行: { id, name, status, mine?, ownerName?, tenantId }）。tenantId が合う組織の一覧にだけ載る
+    for (const row of state.cloudHosts) {
+      if (row.tenantId !== found.tenantId) continue;
+      const { tenantId, ...rest } = row;
+      hosts.push({ kind: 'cloud', mine: true, ...rest, workspaces: [{ tenantId, shared: true }] });
     }
     return send(res, 200, { hosts, updatesRequired: [] });
   });
