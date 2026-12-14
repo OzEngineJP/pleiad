@@ -146,20 +146,31 @@ test('a draft edit made before history arrives survives restoration and saves on
   operations.dispose();
 });
 
-test('updating is blocked while opening or before a new draft belongs to a conversation', async () => {
+test('updating is not blocked while opening or by a draft that belongs to no conversation; the draft stays on the device', async () => {
   const history = deferred();
+  const store = new Map();
+  const storage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
   const operations = createConversationOperations({
-    transport: { request: () => history.promise }, randomId: () => 'revision',
+    transport: { request: () => history.promise }, randomId: () => 'revision', storage,
   });
   const opening = operations.openConversation('a');
-  await assert.rejects(operations.flushBeforeUpdate());
+  await operations.flushBeforeUpdate();
   history.resolve({ messages: [] });
   await opening;
   await operations.closeConversation();
   await operations.editDraft(null, { text: 'unsaved', attached: [] });
-  await assert.rejects(operations.flushBeforeUpdate());
-  await operations.editDraft(null, { text: '', attached: [] });
   await operations.flushBeforeUpdate();
+  assert.equal(new Map(JSON.parse(store.get('pleiad-drafts-v1'))).get('').text, 'unsaved');
+  operations.dispose();
+});
+
+test('updating is refused only when the draft cannot be kept on the device', async () => {
+  const operations = createConversationOperations({
+    transport: { request: async () => ({}) }, randomId: () => 'revision',
+    storage: { getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); } },
+  });
+  await operations.editDraft(null, { text: 'unsaved', attached: [] });
+  await assert.rejects(operations.flushBeforeUpdate());
   operations.dispose();
 });
 
