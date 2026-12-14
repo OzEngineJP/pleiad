@@ -36,15 +36,17 @@
 //   - 投稿の本文の明示的な @ だけで起こす（自分自身への @ は、書いた会話のスレッドの中では数えない。別のスレッドへ書いたものは、そのスレッドの自分の会話を起こす）。
 //     チャンネルの流れの投稿で @ されたら、その投稿を根にスレッドを作る。
 //   - DM は人の投稿がすべてその bot 宛て（@ 不要）。スレッドは作らず、会話は bot ごとに 1 本（Bot.dmSessionId）。DM の中の他の bot への @ は起こさない。
-//   - スレッドで @ の無い人の投稿は、宛先の 1 体が受ける: 投稿の `>` の引用がスレッドの bot の投稿と一致すればその bot、
+//   - スレッドで何も @ していない人の投稿は、宛先の 1 体が受ける: 投稿の `>` の引用がスレッドの bot の投稿と一致すればその bot、
 //     当たらなければ、今作業中（始めかけを含む）の bot が 1 体だけならそれ、そうでなければそのスレッドで最後に話した bot
 //     （いちばん新しい bot の投稿の bot）、bot の投稿がまだ無ければスレッドの会話を持つ bot が 1 体だけならそれ。
 //     スレッドの会話を持つほかの bot には、聞こえた投稿（包みに heard="true"）として届く。宛先がこの投稿で新しいターンを始めたら、その返事が
 //     書き終わってから、返事も添えて届ける。返事をするかは各 bot が決め、文章を書かずに終えたら投稿は残らない（聞こえただけのターンは、見せるものができるまで「…」を作らない）。
 //     休憩中の bot には知らせずに届けない。
 //     聞こえた投稿の包みには、誰との話の続きかを to="<宛先の bot の名前>" で付ける（引用した bot か、最後に話した bot）。
-//     足すのは bot の名前だけ（bot の思考は渡さない）。@ のある投稿は @ の相手が受け、引用では宛先を変えない。
-//     ただし @ のある人の投稿が、@ の相手でない bot の投稿を引用しているなら、引用元の bot に聞こえた投稿として、宛先のターンを待たずにすぐ届ける（to は付けない。docs/decisions/quoted-bot-hears-mentioned-post.md）。
+//     足すのは bot の名前だけ（bot の思考は渡さない）。
+//     人だけを @ した人の投稿（bot の @ も宛先の指定 `to` も無い）は、どの bot も宛先にせず、スレッドの会話を持つ bot 全員に聞こえた投稿としてすぐ届ける（to は付けない）。
+//     bot の @ がある投稿は @ の相手が受け、引用では宛先を変えない。
+//     ただし bot の @ がある人の投稿が、@ の相手でない bot の投稿を引用しているなら、引用元の bot に聞こえた投稿として、宛先のターンを待たずにすぐ届ける（to は付けない。docs/decisions/quoted-bot-hears-mentioned-post.md）。
 //     bot・Chats の AI の @ の無い投稿は誰も起こさない（暗黙の宛先は人の投稿だけ。bot 同士が起こし合わない）。
 //   - ThreadState.stopped があれば、人が次に書くまで起こさない。ThreadState.calls は数えるだけ。
 //   - bot の投稿へのリアクションは、その bot の会話へ渡す（包みに reaction="👍"）。人が付けたものは、絵文字・投稿の中身によらずその bot を起こす
@@ -574,8 +576,8 @@ ${text}`;
       const ownBot = kind === 'bot' ? post.author.botId : null;
       let threadId = post.threadId;
       let targets = [];
-      let heard = [];                                          // 宛先のほかに、聞こえた投稿として届ける bot（@ の無い人の投稿。@ のある投稿では、引用された @ の相手でない bot）
-      let heardNow = false;                                    // 聞こえた投稿を、宛先のターンの終わりを待たず、to も付けずに届ける（@ のある投稿の引用元）
+      let heard = [];                                          // 宛先のほかに、聞こえた投稿として届ける bot（@ の無い人の投稿・人だけを @ した人の投稿。bot の @ がある投稿では、引用された @ の相手でない bot）
+      let heardNow = false;                                    // 聞こえた投稿を、宛先のターンの終わりを待たず、to も付けずに届ける（bot の @ がある投稿の引用元・人だけを @ した投稿）
       let origin = null;
       if (channel.kind === 'dm') {
         if (kind === 'bot') return;
@@ -603,13 +605,16 @@ ${text}`;
             const quoted = kind === 'human' ? await quotedBot(channel.id, post.threadId, post) : null;
             if (quoted && !mentioned.includes(quoted)) { heard = [quoted]; heardNow = true; }
           } else if (kind === 'human' && !groupRequested) {
-            // @ の無い人の投稿は、`>` で引用した投稿の bot が受ける。引用が当たらなければ、そのスレッドで最後に話した bot が受ける
+            // 人だけを @ した投稿（bot の @ も宛先の指定も無い）は、どの bot も宛先にせず、スレッドにいる bot 全員に聞こえた投稿としてすぐ届ける（to は付けない）。
+            // 何も @ していない人の投稿は、`>` で引用した投稿の bot が受ける。引用が当たらなければ、そのスレッドで最後に話した bot が受ける
             // （作業中なら途中送信、そうでなければ新しいターン）。スレッドにいるほかの bot にも、聞こえた投稿として届く（返事をするかは各 bot が決める。
             // 包みの to に宛先の名前を付ける）。bot・AI の @ の無い投稿は誰も起こさない
-            const botId = chosen ?? (await quotedBot(channel.id, post.threadId, post)) ?? await conversingBot(channel.id, post.threadId, post.id);
+            const personOnly = !chosen && (post.mentions ?? []).some(isPersonMention);
+            const botId = personOnly ? null : (chosen ?? (await quotedBot(channel.id, post.threadId, post)) ?? await conversingBot(channel.id, post.threadId, post.id));
             heard = (await threadBots(channel.id, post.threadId)).filter((id) => id !== botId);
             if (!botId && !heard.length) return;
             targets = botId ? [botId] : [];
+            if (personOnly) heardNow = true;
           } else return;
         }
       }
@@ -670,10 +675,10 @@ ${text}`;
   }
 
   /**
-   * @ の無い人の投稿を、宛先でない bot（heard）に聞こえた投稿として届ける。宛先の bot がこの投稿で新しいターンを始めたなら、
+   * @ の無い人の投稿・人だけを @ した投稿を、宛先でない bot（heard）に聞こえた投稿として届ける。宛先の bot がこの投稿で新しいターンを始めたなら、
    * そのターンが終わってから届ける（宛先の返事も見たうえで、付け足すことがあるかを決められる。全員が同じことを言わない）。
    * 宛先が無い・作業中で途中送信した・起こせなかったときは、すぐ届ける。talkingTo = 誰との話の続きか（包みの to。受け取る bot 自身には付けない）。
-   * immediate = 宛先のターンを待たずにすぐ届ける（@ のある投稿を引用された bot）
+   * immediate = 宛先のターンを待たずにすぐ届ける（bot の @ がある投稿を引用された bot・人だけを @ した投稿）
    */
   async function overhear({ addressed, heard, channel, threadId, post, talkingTo = null, immediate = false, actor = undefined }) {
     const deliver = async () => {

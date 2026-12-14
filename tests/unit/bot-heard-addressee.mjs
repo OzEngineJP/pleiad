@@ -41,6 +41,9 @@ export default async function (t) {
 
   // ================================================================ 本物のチャンネルのサービスと身代わりの会話
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bot-heard-'));
+  const OWNER = 'u_owner';
+  const MEMBER = 'u_sato';
+  const PEOPLE = [{ uid: OWNER, name: 'オーナー' }, { uid: MEMBER, name: '佐藤' }];
   const human = { kind: 'human' };
   const BOTS = [
     { id: 'b_mike', name: 'Michael', icon: '🦁', dmChannelId: null, dmSessionId: null },
@@ -53,7 +56,7 @@ export default async function (t) {
   const turns = new Map();
   let d = null;
   const channels = createChannelService({
-    dir: path.join(tmp, 'channels'), listBots: async () => BOTS,
+    dir: path.join(tmp, 'channels'), ownerUid: () => OWNER, listBots: async () => BOTS, listPeople: async () => PEOPLE,
     hooks: { posted: (...a) => d.onPosted(...a), reacted: (...a) => d.onReacted(...a), stopThread: (...a) => d.stopThread(...a), botPost: (a) => d.claimPost(a) },
   });
   const host = {
@@ -241,6 +244,76 @@ export default async function (t) {
         && mikeAfter.prompt.includes('こちらもお願いします') && toAttr(mikeAfter.prompt) === null
         && started.slice(mark2).every((r) => r.sessionId === taro11.sessionId || r.sessionId === mikeBusy.sessionId),
       JSON.stringify({ runs: mikeRuns.length, items: mikeItems.length, sessions: started.slice(mark2).map((r) => r.sessionId) }));
+
+    // ---- 人だけを @ した投稿・何も @ しない投稿・人と bot の両方を @ した投稿
+    await channels.update({ channelId: channel.id, people: [{ uid: MEMBER, addedBy: OWNER, addedAt: 1 }] }, human);
+
+    // 1. 人だけを @ した投稿: どの bot も宛先にせず、スレッドの bot 全員に to 無しの聞こえた投稿としてすぐ届く（ターンの投稿も作らない）
+    const turnPostsBefore = (await channels.read({ channelId: channel.id, threadId: root.id, limit: 100 })).posts.filter((p) => p.turn && !p.deletedAt).length;
+    mark = started.length;
+    const personOnlyPost = await channels.post({ channelId: channel.id, threadId: root.id, text: '@佐藤 この件どう思いますか' }, human);
+    const mikeP = await runOf('b_mike', mark, '人だけ @ の Michael');
+    const taroP = await runOf('b_taro', mark, '人だけ @ の Taro');
+    const hanaP = await runOf('b_hana', mark, '人だけ @ の Hanako');
+    const turnPostsDuring = (await channels.read({ channelId: channel.id, threadId: root.id, limit: 100 })).posts.filter((p) => p.turn && !p.deletedAt).length;
+    t.ok('人だけを @ した投稿: どの bot も宛先にせず（ターンの投稿を作らず）、スレッドの bot 全員に heard="true"・to なしですぐ届く',
+      personOnlyPost.mentions?.includes(`person:${MEMBER}`)
+      && turnPostsDuring === turnPostsBefore
+      && [mikeP, taroP, hanaP].every((r) => /<pleiad-channel [^>]*heard="true"/.test(r.prompt) && toAttr(r.prompt) === null && !/<pleiad-channel [^>]* to="/.test(r.prompt) && r.prompt.includes('この件どう思いますか')),
+      JSON.stringify({ mentions: personOnlyPost.mentions, turnPostsBefore, turnPostsDuring, prompts: [mikeP.prompt, taroP.prompt, hanaP.prompt] }));
+    await finish(mikeP, []);
+    await finish(taroP, []);
+    await finish(hanaP, []);
+
+    // 人だけを @ した投稿（bot の投稿を引用していても、どの bot も宛先にしない）
+    mark = started.length;
+    await channels.post({ channelId: channel.id, threadId: root.id, text: `> ${said.b_mike}\n@あなた こちら確認お願いします` }, { kind: 'human', uid: MEMBER });
+    const mikeYou = await runOf('b_mike', mark, '@あなた の Michael');
+    const taroYou = await runOf('b_taro', mark, '@あなた の Taro');
+    const hanaYou = await runOf('b_hana', mark, '@あなた の Hanako');
+    t.ok('オーナーへの @ だけ（bot 引用あり）でも、どの bot も宛先にせず全員に heard="true"・to なしですぐ届く',
+      [mikeYou, taroYou, hanaYou].every((r) => /<pleiad-channel [^>]*heard="true"/.test(r.prompt) && toAttr(r.prompt) === null && !/<pleiad-channel [^>]* to="/.test(r.prompt)),
+      JSON.stringify([mikeYou.prompt, taroYou.prompt, hanaYou.prompt]));
+    await finish(mikeYou, []);
+    await finish(taroYou, []);
+    await finish(hanaYou, []);
+
+    // 2. 何も @ しない人の投稿（退行）: 今までどおり最後に話した bot（Michael。直前で作業完了した順）が宛先
+    const lastSpokeId = (await channels.read({ channelId: channel.id, threadId: root.id, limit: 100 })).posts.findLast((p) => !p.deletedAt && p.author?.kind === 'bot' && p.author.botId)?.author.botId;
+    mark = started.length;
+    await channels.post({ channelId: channel.id, threadId: root.id, text: '何も @ しない続きの投稿です' }, human);
+    const plainTarget = await runOf(lastSpokeId, mark, '何も @ しない宛先');
+    t.ok('何も @ しない人の投稿（退行）: 今までどおり最後に話した bot が宛先になる', !plainTarget.prompt.includes('heard="true"') && plainTarget.prompt.includes('何も @ しない続きの投稿です'), plainTarget.prompt);
+    await finish(plainTarget, []);
+    for (const id of ['b_mike', 'b_taro', 'b_hana'].filter((x) => x !== lastSpokeId)) {
+      const other = await runOf(id, mark, `何も @ しない聞こえた ${id}`);
+      t.ok(`何も @ しない人の投稿: ${id} は to="${label(lastSpokeId)}" で聞こえた投稿を受ける`, toAttr(other.prompt) === label(lastSpokeId), other.prompt);
+      await finish(other, []);
+    }
+
+    // 3. 人と bot の両方を @ した投稿（退行）: bot の @ の相手（Taro）が宛先になり、ほかの bot には届かない
+    mark = started.length;
+    await channels.post({ channelId: channel.id, threadId: root.id, text: '@佐藤 @Taro 両方を呼んで確認します' }, human);
+    const taroBoth = await runOf('b_taro', mark, '人と bot 両方 @ の Taro');
+    await finish(taroBoth, []);
+    await sleep(200);
+    t.ok('人と bot の両方を @ した投稿（退行）: bot の @ の相手（Taro）だけが宛先で受ける',
+      !taroBoth.prompt.includes('heard="true"') && taroBoth.prompt.includes('両方を呼んで確認します')
+      && started.slice(mark).every((r) => r.sessionId === taroBoth.sessionId),
+      JSON.stringify({ prompt: taroBoth.prompt, sessions: started.slice(mark).map((r) => r.sessionId) }));
+
+    // 4. to（画面で宛先を選んだ）があり、人だけを @ した投稿（退行）: to の bot が宛先のまま
+    mark = started.length;
+    await channels.post({ channelId: channel.id, threadId: root.id, to: 'b_mike', text: '@佐藤 宛先チップで選んだ共有です' }, human);
+    const mikeChosen = await runOf('b_mike', mark, 'to 指定の Michael');
+    t.ok('人の投稿で to があるときは、人だけを @ していても to の bot（Michael）が宛先になる',
+      !mikeChosen.prompt.includes('heard="true"') && mikeChosen.prompt.includes('宛先チップで選んだ共有です'), mikeChosen.prompt);
+    await finish(mikeChosen, []);
+    for (const id of ['b_taro', 'b_hana']) {
+      const other = await runOf(id, mark, `to 指定の聞こえた ${id}`);
+      t.ok(`to 指定の聞こえた投稿: ${id} には to="${label('b_mike')}" が付く`, toAttr(other.prompt) === label('b_mike'), other.prompt);
+      await finish(other, []);
+    }
 
     const items = await d.inbox.list({});
     t.ok('出来事の heardTo は聞こえた投稿にだけ残り、受け取る bot 自身の id は残さない', items.filter((i) => i.heardTo).every((i) => i.heard && i.heardTo !== i.botId)
