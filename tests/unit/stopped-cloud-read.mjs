@@ -177,7 +177,18 @@ export default async function (t) {
     ? { state: 'ready', messages: [{ text: 'saved message' }], total: 1 }
     : { state: 'ready', sessions: [{ id: 's1' }], channels: [{ id: 'c1' }] }]);
   {
-    const plus = { connected: false, status: { state: 'cloud-stopped', host: { id: 'mine', kind: 'cloud' } } };
+    // 書き込みは、止まっていれば起こしてから届く（起きたら ready になる）
+    const subs = new Set();
+    const plus = {
+      connected: false, status: { state: 'cloud-stopped', host: { id: 'mine', kind: 'cloud' } },
+      subscribeStatus(fn) { subs.add(fn); return () => subs.delete(fn); },
+      wakeCloud: async () => {
+        plus.connected = true;
+        plus.status = { state: 'ready', host: { id: 'mine', kind: 'cloud' } };
+        for (const fn of [...subs]) fn(plus.status);
+        return true;
+      },
+    };
     const hosts = createHostConnections({
       local: plus, plus, localHostId: 'mine', stoppedRead: createStoppedCloudAccess({ read: stoppedRows.read }),
     });
@@ -188,13 +199,14 @@ export default async function (t) {
       { op: 'bots.create', args: { name: 'Owl', backend: 'fake' } },
       { op: 'bots.update', args: { botId: 'b1', name: 'Fox' } },
     ];
-    const replies = await Promise.all(writes.map(payload => router.requestHost('invoke', structuredClone(payload))));
-    t.ok('自分のクラウドが停止中でも書き込みは引数を保って通常の要求として渡す',
-      replies.every((reply, i) => reply.command === 'invoke' && isDeepStrictEqual(reply.payload, writes[i])));
     const rows = await router.requestHost('listSessions');
     const channels = await router.requestHost('invoke', { op: 'channels.list', args: {} });
     t.ok('自分のクラウドも停止中のまま会話とチャンネルを読める',
       rows[0]?.id === 's1' && channels.channels[0]?.id === 'c1' && hosts.hostConnection('local').state === 'cloud-stopped');
+    const replies = await Promise.all(writes.map(payload => router.requestHost('invoke', structuredClone(payload))));
+    t.ok('自分のクラウドが停止中でも書き込みは起こしてから、引数を保って通常の要求として渡す',
+      replies.every((reply, i) => reply.command === 'invoke' && isDeepStrictEqual(reply.payload, writes[i]))
+      && hosts.hostConnection('local').state === 'ready');
     hosts.closeAll();
   }
   const rawSent = [];

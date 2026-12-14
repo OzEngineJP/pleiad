@@ -183,6 +183,7 @@ export function createSidebar(host, getTabs) {
       ]));
       return {
         hostId: h.id,
+        ...(h.state === 'cloud-stopped' ? { stopped: true } : {}),
         ...(b?.unavailable ? { partial: true, unreached: { state: 'error' } } : {}),
         channels: c?.channels ?? [], candidates: direct?.candidates ?? [],
         bots: b?.bots ?? (c?.channels ?? []).filter(ch => ch.kind === 'dm' && ch.botId).map(botFromDm),
@@ -201,6 +202,8 @@ export function createSidebar(host, getTabs) {
     for (const a of answers) {
       if (!a?.hostId || a.hostId === 'local') continue;
       if (a.unreached) unreachedHosts.add(a.hostId);
+      // 止まっているクラウドは一覧を読めただけ（起こさない）。修復は起動して ready になってから（今は旧名の修復を送れない）
+      else if (a.stopped) continue;
       else if (unreachedHosts.delete(a.hostId)) recovered.add(a.hostId);
     }
     return recovered;

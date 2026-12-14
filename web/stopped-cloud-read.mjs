@@ -2,6 +2,7 @@
 // 画面の部品は実行中のホストと同じ命令を使い、ここで stopped-read の形に寄せる。
 
 import { t } from './i18n.mjs';
+import { readsWhileStopped } from './stopped-op-policy.mjs';
 
 // wait: R2 から戻している間の読み直しの上限。画面が見なくなった後まで読み続けないための歯止めで、
 // 1 回の待ちは retryAfter（最長 RESTORE_WAIT_MAX_S 秒）。尽きたら読み取りを打ち切り、次の更新・開き直しで読み直す
@@ -182,4 +183,8 @@ const stoppedOps = new Map([
   ['statuses.renames', () => ({ renames: [] })],
 ]);
 
-export function canReadStoppedOp(op) { return stoppedOps.has(op); }
+// 止まっていても読めるかは web/stopped-op-policy.mjs の分類（read）が決める。ここ（stoppedOps）は読み方だけ持ち、
+// 分類の read と同じ op が並ぶことは tests/unit/stopped-op-policy.mjs が確かめる
+export function canReadStoppedOp(op) { return readsWhileStopped(op) && stoppedOps.has(op); }
+/** 読み方を持つ op（試験用） */
+export function stoppedReaderOps() { return [...stoppedOps.keys()]; }
