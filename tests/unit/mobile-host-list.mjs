@@ -1,4 +1,5 @@
-// モバイルの起動（mobile/www）: 起動画面にホスト一覧は無く、最初の使えるホストへ進む。
+// モバイルの起動（mobile/www）: 起動画面に PC のホスト一覧は無く、最初の使えるホストへ進む。
+// 組織のクラウドは個人のクラウドと同じ形の行で選び、行を開いたときだけ起こす。
 // 未ログイン時は「ログイン」「自分の中継サーバーにつなぐ」、QR・貼り付け・ペアリンク確認、再認証・非重複 boot() を確かめる。
 import { mobilePage } from '../lib/mobile-page.mjs';
 import fs from 'node:fs';
@@ -7,7 +8,7 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 export const name = 'mobile-host-list';
-export const title = 'モバイルの起動: 一覧なし・二重起動しない・未ログイン導線・再認証・QR とペアリンク';
+export const title = 'モバイルの起動: 組織クラウドの行・二重起動しない・未ログイン導線・再認証・QR とペアリンク';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
@@ -26,7 +27,7 @@ function element(tag = 'div') {
   };
 }
 
-async function runShell({ bootResults = [], plusState = null, pairLink = null } = {}) {
+async function runShell({ bootResults = [], plusState = null, pairLink = null, clouds = null, openCloudResults = [] } = {}) {
   const nodes = new Map();
   const docListeners = new Map();
   const plusListeners = new Map();
@@ -55,6 +56,13 @@ async function runShell({ bootResults = [], plusState = null, pairLink = null } 
     parse: async ({ payload }) => ({ hostId: 'host1234567890abcdef123456', hostName: 'DeskPC', relayUrl: 'https://relay.example', known: false, payload }),
     pair: async ({ payload }) => { calls.push(['pair', payload]); return { host: { hostId: 'host1234567890abcdef123456', via: 'own' } }; },
     open: async opts => { calls.push(['open', opts]); },
+    ...(clouds ? {
+      clouds: async () => { calls.push(['clouds']); return { clouds }; },
+      openCloud: async opts => {
+        calls.push(['openCloud', opts]);
+        return openCloudResults.length ? openCloudResults.shift() : { status: 'opened' };
+      },
+    } : {}),
     cancelPair: async () => { calls.push(['cancelPair']); },
     addListener(ev, fn) { (remoteListeners.get(ev) ?? remoteListeners.set(ev, []).get(ev)).push(fn); },
     info: async () => ({ encrypted: true }),
@@ -67,7 +75,7 @@ async function runShell({ bootResults = [], plusState = null, pairLink = null } 
     addListener(ev, fn) { (plusListeners.get(ev) ?? plusListeners.set(ev, []).get(ev)).push(fn); },
   };
   const window = {
-    shellI18n: { t: key => key, apply() {}, ago: () => '', lang: 'ja' },
+    shellI18n: { t: (key, params = {}) => key === 'cloud.orgName' ? `${params.name} のクラウド` : key, apply() {}, ago: () => '', lang: 'ja' },
     Capacitor: { getPlatform: () => 'android', Plugins: { PleiadRemote: Remote, PleiadPlus: Plus } },
     scrollY: 0, innerWidth: 360, addEventListener() {},
   };
@@ -81,7 +89,7 @@ async function runShell({ bootResults = [], plusState = null, pairLink = null } 
   const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r)); };
   await flush();
   return {
-    nodes, calls, document,
+    nodes, calls, document, flush,
     emitPlus: s => { curPlus = s; for (const fn of plusListeners.get('state') ?? []) fn(s); return flush(); },
     emitRemote: (ev, data = {}) => { for (const fn of remoteListeners.get(ev) ?? []) fn(data); return flush(); },
     emitVisibility: hidden => { document.hidden = hidden; for (const fn of docListeners.get('visibilitychange') ?? []) fn(); return flush(); },
@@ -91,7 +99,7 @@ async function runShell({ bootResults = [], plusState = null, pairLink = null } 
 export default async function (t) {
   const { window, calls } = await mobilePage();
   const doc = window.document;
-  t.ok('起動画面にホスト一覧や一覧操作を戻さない', !doc.querySelector('#hosts, #list, #add') && calls.length === 0);
+  t.ok('起動画面に PC のホスト一覧や一覧操作を戻さない', !doc.querySelector('#hosts, #list, #add') && calls.length === 0);
   t.ok('ログイン・自前中継・ペアリングの要素を持つ',
     ['boot', 'bootStatus', 'bootRetry', 'bootCancel', 'bootSignIn', 'bootOwnRelay', 'pair', 'pairConfirm', 'scan', 'usePaste']
       .every(id => doc.getElementById(id)));
@@ -159,4 +167,29 @@ export default async function (t) {
   r.nodes.get('bootRetry').click();
   await new Promise(resolve => setImmediate(resolve));
   t.ok('止まっている表示でなくなったあとの「もう一度」は起こさない', JSON.stringify(bootArgs()) === '[false,false,true,false]', JSON.stringify(r.calls));
+
+  // 7. 組織のクラウドは個人のクラウドと同じ形の行で出す。一覧を出すだけでは開かず・起こさず、行を開いたときだけ openCloud(wakeCloud: true) で進む
+  const cloudRows = [
+    { tenantId: 'personal-1', tenantName: '自分のワークスペース', kind: 'personal', role: 'owner', state: 'running' },
+    { tenantId: 'org-1', tenantName: 'Oz Engine', kind: 'organization', role: 'owner', state: 'stopped' },
+  ];
+  r = await runShell({ bootResults: [{ status: 'unavailable', code: 'cloud-offline' }], clouds: cloudRows });
+  await r.flush();
+  t.ok('クラウドの一覧を読む', r.calls.some(c => c[0] === 'clouds'), JSON.stringify(r.calls));
+  t.ok('一覧を出すだけではクラウドを開かない（起こさない）', !r.calls.some(c => c[0] === 'openCloud'), JSON.stringify(r.calls));
+  const cloudList = r.nodes.get('clouds');
+  t.ok('クラウドの行を起動画面に出す', cloudList?.hidden === false && cloudList.children.length === 2,
+    `hidden=${cloudList?.hidden} rows=${cloudList?.children?.length}`);
+  const orgRow = cloudList?.children?.[1];
+  const orgButton = orgRow?.children?.[0];
+  t.ok('組織の行は個人と同じ host/open/nm/st の形で「Oz Engine のクラウド」',
+    orgRow?.className === 'host' && orgButton?.className === 'open'
+      && orgButton?.children?.[0]?.className === 'nm' && orgButton?.children?.[0]?.textContent === 'Oz Engine のクラウド'
+      && orgButton?.children?.[1]?.className === 'st',
+    JSON.stringify({ row: orgRow?.className, button: orgButton?.className, name: orgButton?.children?.[0]?.textContent }));
+  orgButton?.click();
+  await r.flush();
+  t.ok('組織の行を開くと、その tenant で起こしてよい印付きの券取得・接続へ進む',
+    JSON.stringify(r.calls.filter(c => c[0] === 'openCloud')) === JSON.stringify([['openCloud', { tenantId: 'org-1', wakeCloud: true }]]),
+    JSON.stringify(r.calls));
 }

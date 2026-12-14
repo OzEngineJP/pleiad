@@ -428,6 +428,15 @@ final class PlusManager {
         return nil
     }
 
+    /// Personal first, then organizations whose role can receive a cloud phone ticket.
+    func cloudTenants() throws -> [PlusTenant] {
+        let rows = try getPlus("/v1/tenants")["tenants"]?.array ?? []
+        return InitialHost.cloudTicketTenants(rows.map {
+            PlusTenant(tenantId: $0["id"]?.string ?? "", name: $0["name"]?.string ?? "",
+                       kind: $0["kind"]?.string ?? "", role: $0["role"]?.string ?? "")
+        })
+    }
+
     func cloudInspect(_ tenantId: String) throws -> JSON {
         try getPlus("/v1/tenants/\(tenantId)/cloud-host")
     }

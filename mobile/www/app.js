@@ -45,6 +45,9 @@
   let reauthNeeded = false;
   let reauthRetried = false;
   let bootWaitingApproval = false;
+  let cloudRows = [];
+  let cloudsRequest = 0;
+  let cloudOpening = false;
 
   function bootText(key, { code = '', error = '', retry = false, cancel = false, signIn = false, signInKey = 'plus.signin', ownRelay = false } = {}) {
     const status = $('bootStatus');
@@ -85,9 +88,129 @@
     reauthNeeded = false;
     reauthRetried = false;
     bootWaitingApproval = false;
+    refreshClouds();
     if (isShown($('pair'))) return;
     show('boot');
     paintClosedBoot();
+  }
+
+  function plusReady() {
+    return pstate?.plus === 'on' && pstate?.login === 'in' && pstate?.status === 'plus';
+  }
+
+  function presentBootResult(result) {
+    const status = result?.status ?? 'unavailable';
+    lastBootStatus = status;
+    lastBootCode = result?.code ?? null;
+    bootWaitingApproval = false;
+    if (status === 'opened') {
+      reauthNeeded = false;
+      reauthRetried = false;
+      bootText('boot.connecting', { retry: true });
+    } else if (status === 'cloud-starting') {
+      bootText('boot.cloudStarting', { retry: true });
+    } else if (status === 'approval') {
+      bootWaitingApproval = true;
+      bootText('boot.approval', { code: formatCode(result?.code), cancel: true });
+    } else if (status === 'signed-out') {
+      reauthNeeded = false;
+      bootText('boot.signIn', { signIn: true, ownRelay: true });
+      paintBootControls();
+    } else if (status === 'reauth-required') {
+      reauthNeeded = true;
+      bootText('boot.reauth', { signIn: true, signInKey: 'plus.reauth', retry: true });
+      paintBootControls();
+    } else if (status === 'no-host') {
+      bootText('boot.noHost', { retry: true, ownRelay: true });
+    } else {
+      const code = t(`err.${result?.code}`) ? result.code : 'unavailable';
+      bootText('', { error: errorText({ code }), retry: true });
+    }
+  }
+
+  function presentBootError(e) {
+    lastBootStatus = 'error';
+    lastBootCode = e?.code ?? null;
+    bootWaitingApproval = false;
+    if (e?.code === 'aborted') {
+      bootText('err.aborted', { retry: true, ownRelay: true });
+    } else {
+      bootText('', { error: errorText(e), retry: true });
+    }
+  }
+
+  function cloudName(row) {
+    return row.kind === 'organization' ? t('cloud.orgName', { name: row.tenantName || '' }) : t('cloud.personal');
+  }
+
+  function cloudStateText(row) {
+    if (row.state === 'running') return t('cloud.running');
+    if (row.state === 'stopped') return t('cloud.stopped');
+    if (row.state === 'starting' || row.state === 'stopping') return t('cloud.starting');
+    return t(`err.${row.reason}`) || t('cloud.unavailable');
+  }
+
+  function paintClouds() {
+    const list = $('clouds');
+    list.replaceChildren();
+    const rows = plusReady() ? cloudRows : [];
+    for (const row of rows) {
+      const item = document.createElement('div');
+      item.className = 'host';
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'open';
+      open.disabled = booting || cloudOpening;
+      const name = document.createElement('span');
+      name.className = 'nm';
+      name.textContent = cloudName(row);
+      const state = document.createElement('span');
+      state.className = 'st';
+      const dot = document.createElement('span');
+      dot.className = row.state === 'running' ? 'dot on' : 'dot';
+      state.append(dot, document.createTextNode(cloudStateText(row)));
+      open.append(name, state);
+      open.onclick = () => openCloud(row);
+      item.append(open);
+      list.append(item);
+    }
+    setShown(list, rows.length > 0);
+  }
+
+  async function refreshClouds() {
+    const mine = ++cloudsRequest;
+    if (!Remote?.clouds || !plusReady()) {
+      cloudRows = [];
+      paintClouds();
+      return;
+    }
+    try {
+      const result = await Remote.clouds();
+      if (mine !== cloudsRequest) return;
+      cloudRows = Array.isArray(result?.clouds) ? result.clouds.filter(row => typeof row?.tenantId === 'string' && row.tenantId) : [];
+    } catch {
+      if (mine !== cloudsRequest) return;
+      cloudRows = [];
+    }
+    paintClouds();
+  }
+
+  async function openCloud(row) {
+    if (!Remote?.openCloud || booting || cloudOpening) return;
+    cloudOpening = true;
+    paintClouds();
+    hostClosedIdle = false;
+    bootWaitingApproval = false;
+    bootText('boot.connecting');
+    try {
+      presentBootResult(await Remote.openCloud({ tenantId: row.tenantId, wakeCloud: true }));
+    } catch (e) {
+      presentBootError(e);
+    } finally {
+      cloudOpening = false;
+      paintClouds();
+      refreshClouds();
+    }
   }
 
   async function boot({ wakeCloud = false } = {}) {
@@ -104,46 +227,14 @@
     hostClosedIdle = false;
     bootWaitingApproval = false;
     bootText('boot.connecting');
+    paintClouds();
     try {
-      const result = await Remote.boot({ wakeCloud });
-      const status = result?.status ?? 'unavailable';
-      lastBootStatus = status;
-      lastBootCode = result?.code ?? null;
-      bootWaitingApproval = false;
-      if (status === 'opened') {
-        reauthNeeded = false;
-        reauthRetried = false;
-        bootText('boot.connecting', { retry: true });
-      } else if (status === 'cloud-starting') {
-        bootText('boot.cloudStarting', { retry: true });
-      } else if (status === 'approval') {
-        bootWaitingApproval = true;
-        bootText('boot.approval', { code: formatCode(result?.code), cancel: true });
-      } else if (status === 'signed-out') {
-        reauthNeeded = false;
-        bootText('boot.signIn', { signIn: true, ownRelay: true });
-        paintBootControls();
-      } else if (status === 'reauth-required') {
-        reauthNeeded = true;
-        bootText('boot.reauth', { signIn: true, signInKey: 'plus.reauth', retry: true });
-        paintBootControls();
-      } else if (status === 'no-host') {
-        bootText('boot.noHost', { retry: true, ownRelay: true });
-      } else {
-        const code = t(`err.${result?.code}`) ? result.code : 'unavailable';
-        bootText('', { error: errorText({ code }), retry: true });
-      }
+      presentBootResult(await Remote.boot({ wakeCloud }));
     } catch (e) {
-      lastBootStatus = 'error';
-      lastBootCode = e?.code ?? null;
-      bootWaitingApproval = false;
-      if (e?.code === 'aborted') {
-        bootText('err.aborted', { retry: true, ownRelay: true });
-      } else {
-        bootText('', { error: errorText(e), retry: true });
-      }
+      presentBootError(e);
     } finally {
       booting = false;
+      paintClouds();
       if (bootAgain && !isShown($('pair')) && lastBootStatus !== 'opened') boot({ wakeCloud: bootAgainWakeCloud });
       else bootAgainWakeCloud = false;
     }
@@ -391,6 +482,7 @@
     if (pstate?.uid !== next.uid) faceCache.clear();
     pstate = next;
     loadFace();
+    refreshClouds();
     if (next.billing?.state === 'pending' || contractStates.includes(next.billing?.state)) billingWaiting = false;
     paintPlus();
     paintBootControls();
