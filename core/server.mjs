@@ -14665,7 +14665,6 @@ wss.on("connection", (ws, req) => {
   // 「新しい方に付け替える」と互いに閉じ合って永久に落ち着かなくなる。
   // タブが複数あってもよい設計にして、イベントは全部に配る（流れの出来事だけは開いている会話の分。sendTo）。
   const resumed = runtime.turns.size > 0;
-  attach(ws);
   // ready はこの接続にだけ返す。全部に配ると、受けた側のクライアントは初期化し直す
   // （一覧と開いている会話を読み込み直す）ので、別の端末がつながるたびに他の画面が揺れる（issue #11）。
   ws.send(JSON.stringify({
@@ -14699,6 +14698,8 @@ wss.on("connection", (ws, req) => {
     slow: slowLog.clientConfig(),
     waitingTrace,
   }));
+  // 切断中の通知を受けた画面が一覧を取り直せるよう、宛先の hostId を送ってから通知を再送する。
+  attach(ws);
   waitingConnections.set(ws, { id: crypto.randomUUID(), sent: -1, visible: new Set() });
   deliverWaiting(ws);
   if (!browserScope || browserRemote) notifyWaiting(ws, browserScope);

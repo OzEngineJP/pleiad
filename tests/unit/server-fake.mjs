@@ -554,6 +554,7 @@ async function graceCase(t, scratch) {
 
     const back = await open({ port: server.port, token: server.token });
     try {
+      t.ok("切断中の通知より先に接続先のホスト ID が届く", Boolean(back.ready.hostId));
       await back.waitFor((e) => e.type === "turnEnd" && e.sessionId === started.sessionId, { ms: 20_000 });
       t.ok("猶予切れでターンが終わる", true, started.sessionId);
       const said = back.events.filter((e) => e.type === "text.delta").map((e) => e.text).join("");
