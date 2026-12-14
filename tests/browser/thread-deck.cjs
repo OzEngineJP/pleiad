@@ -184,9 +184,12 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   check(true, 'while you read at the bottom, the opened thread is marked read up to its last reply');
   const fold = await page.evaluate(() => {
     const row = document.querySelector('#chFeedComposer .crow');
-    return { row: getComputedStyle(row).display, h: document.getElementById('chFeedComposer').getBoundingClientRect().height };
+    const composer = document.getElementById('chFeedComposer');
+    return { row: getComputedStyle(row).display, h: composer.getBoundingClientRect().height, deck: document.getElementById('chDeck').dataset.deck,
+      moving: document.getElementById('chDeck').classList.contains('moving'), focusWithin: composer.matches(':focus-within'), active: document.activeElement?.id ?? null };
   });
-  check(fold.row === 'none' && fold.h < 70, 'the feed composer folds to one line while the thread is open (it opens only when you click it)');
+  // 落ちたときに、畳まれなかった理由（焦点が流れの入力欄へ移った・動きの途中・高さ）が分かるように、見た状態を添える
+  check(fold.row === 'none' && fold.h < 70, 'the feed composer folds to one line while the thread is open (it opens only when you click it)', fold);
   await page.locator('#chFeedPrompt').click();
   check(await page.locator('#chFeedComposer .crow').isVisible(), 'clicking the folded feed composer opens it');
   await page.locator('#thPrompt').click();
@@ -199,12 +202,16 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   // 初回は末尾だけを読む。先頭まで戻って、最初の返信が描かれてから全件を数える。
   await page.locator('#chThread .th-log').evaluate(log => { log.scrollTop = 0; });
   await page.locator('#chThread .post-body').filter({ hasText: '追加の確認 1:' }).first().waitFor();
-  const body = await page.evaluate(() => ({
+  // 返信の数・並びは、手前の頁を足して描き直した後の値。最初の返信の本文が見えた時点で一度だけ見ず、画面がその状態になるのを待つ（20 秒）。ならなければ、最後に見た状態を添えて落ちる
+  const readBody = () => page.evaluate(() => ({
     posts: [...document.querySelectorAll('#chThread .post')].map((n) => n.dataset.postId),
-    rdiv: document.querySelector('.th-rdiv').textContent,
+    rdiv: document.querySelector('.th-rdiv')?.textContent ?? null,
     open: [...document.querySelectorAll('#chThread .th-open')].length,
   }));
-  check(body.posts[0] === A.id && body.rdiv === '30 件の返信' && body.open === 0, 'the thread shows the root post first, then the replies, with the reply count (no「会話を開く →」under the reply: the thread is the conversation)');
+  const bodyOk = (b) => b.posts[0] === A.id && b.rdiv === '30 件の返信' && b.open === 0;
+  let body = await readBody();
+  for (const end = Date.now() + 20000; !bodyOk(body) && Date.now() < end;) { await sleep(80); body = await readBody(); }
+  check(body.posts[0] === A.id && body.rdiv === '30 件の返信' && body.open === 0, 'the thread shows the root post first, then the replies, with the reply count (no「会話を開く →」under the reply: the thread is the conversation)', { ...body, root: A.id, n: body.posts.length });
   // 道具の行は返事の下の畳んだ「作業ログ」の中。最初は閉じていて、見出しに道具の数が出る
   await page.waitForFunction(() => document.querySelector('#chThread .th-worklog .th-worklog-head'));
   const log = await page.evaluate(() => { const d = document.querySelector('#chThread .th-worklog'); const body = d.closest('.post-main').querySelector('.post-body'); return { open: d.open, head: d.querySelector('.th-worklog-head').textContent, below: !!(body.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
@@ -314,7 +321,11 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   await page.keyboard.type('途中の書き足し');
   await page.keyboard.press('Control+Enter');
   await page.waitForFunction(() => [...document.querySelectorAll('#chThread .post-body')].some((n) => n.textContent.includes('途中の書き足し')));
-  check(await page.evaluate(() => document.getElementById('thPrompt').value) === '' && await page.evaluate(() => !document.getElementById('thAbort').hidden), 'a reply typed while the bot works is posted (steer) and the bot keeps working');
+  // 投稿の行が出た後の入力欄（空になる）と ■（出たまま）は、画面がその状態になるのを待って見る（出来事と応答の届く順で、行が先に出ることがある）
+  const steerState = () => page.evaluate(() => ({ value: document.getElementById('thPrompt').value, abortHidden: document.getElementById('thAbort').hidden }));
+  let steered0 = await steerState();
+  for (const end = Date.now() + 20000; !(steered0.value === '' && !steered0.abortHidden) && Date.now() < end;) { await sleep(80); steered0 = await steerState(); }
+  check(steered0.value === '' && !steered0.abortHidden, 'a reply typed while the bot works is posted (steer) and the bot keeps working', steered0);
   const steered = (await readThread(C.id)).posts.find((p) => p.text === '途中の書き足し');
   check(steered?.author.kind === 'human' && steered.threadId === C.id, 'the reply is saved in the thread through channels.post');
   await deliver({ type: 'channelPost', channelId: ch.id, op: 'add', post: { ...turnC, deletedAt: undefined, withdrawnAt: undefined, state: 'working', text: '洗い出します。\n\n- [x] cart サービスの呼び出しを数える\n- [x] pricing.quote() を探す\n- [ ] 一括見積もりの形を決める\n- [ ] 移行する', editedAt: Date.now() } });
