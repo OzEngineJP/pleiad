@@ -594,6 +594,32 @@ export default async function (t) {
     channelsUi.hide();
   });
 
+  // PC 版の形（plusHost が無く、作成先の組織のクラウドの口だけが cloud-stopped）: タブを開くだけでは bots.enabled を読まず、起こさない
+  await withPage(async ui => {
+    const calls = [];
+    const connection = { state: 'cloud-stopped', cloud: true, wake: async () => { calls.push('wake'); }, onState: () => () => {} };
+    const enabledOn = [];
+    const botEnablement = { check: async () => { calls.push('local-check'); return 'on'; }, request: async () => 'on' };
+    // タブの札は React の枠が描くので、ここでは同じ印の札だけ置く
+    const faces = document.createElement('div');
+    faces.id = 'sideFace';
+    faces.innerHTML = '<button data-face="chats"></button><button data-face="channels"></button>';
+    document.body.append(faces);
+    const channels = setupChannels({
+      ...ui, botEnablement, hostConnections: { hostConnection: () => connection },
+      workspace: () => ({ name: 'org', localShared: false, hosts: [{ id: 'org-cloud', name: 'Agent', kind: 'cloud', status: 'offline' }] }),
+      defaultHost: () => 'org-cloud', blockedHost: () => false, ownHostId: () => 'pc-own',
+      invoke: async () => ({}), invokeOn: async (_id, op) => { enabledOn.push(op); return { value: true }; },
+      forgetViews() {}, createDeleteConfirmation: () => ({}), createBotPage: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {},
+      navigate() {}, openSession() {}, side: {}, state: { sessions: [], backends: [] },
+    }, { legacyEvents: false });
+    faces.querySelector('[data-face="channels"]').click();
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    t.ok('PC 版の形: 停止中の組織のクラウドで bot のタブを開いても、bots.enabled を読まず起こさない',
+      channels && faces.querySelector('[data-face="channels"]') && enabledOn.length === 0 && !calls.length, JSON.stringify({ enabledOn, calls }));
+  });
+
   // ---- 配線（setupChannels に偽の request とルーターを渡して動かして見る）
   {
     await withPage(async () => {

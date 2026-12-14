@@ -106,7 +106,8 @@ export default async function (t) {
     ['tenant_host_limit', 'hostLimit'], [undefined, 'cloudOff']]) {
     const s = setup({ cloudEnabled: Boolean(reason) });
     s.host.publish({ state: reason === 'capacity' ? 'cloud-unavailable' : 'cloud-stopped', reason, host: { kind: 'cloud' } });
-    const allowed = await requestCreation({ plusHost: s.host }, 'local');
+    const connection = { get state() { return s.host.status.state; }, cloud: true };
+    const allowed = await requestCreation({ plusHost: s.host, hostConnections: { hostConnection: () => connection } }, 'local');
     t.ok(`作成時も ${notice} の案内を残して起こさない`, !allowed && s.view.id === notice && s.count('wake') === 0);
     s.link.dispose();
   }

@@ -119,11 +119,17 @@ export function workspaceHosts(options, purpose = 'place') {
 /** クラウドの口がまだ ready でなく、作成の確定時に起こして待つ状態。 */
 export const CLOUD_SETTLING_STATES = ['cloud-stopped', 'cloud-starting', 'cloud-unavailable', 'connecting'];
 
-/** ブラウザーの土台が停止・起動中の既存クラウドなら、作成時に起動を待てるかを返す。 */
-export function creationWait(status, at) {
-  if (at !== 'local' || status?.host?.kind !== 'cloud' || status.freshCloud ||
-      !CLOUD_SETTLING_STATES.includes(status.state)) return null;
-  return status.readOnly || noticeOf(status) ? 'blocked' : 'wait';
+/**
+ * 作成先 at の口がクラウドで、まだ ready でないときの作成の扱い（PC 版・ブラウザー版・土台以外のクラウドで同じ基準）。
+ * 'wait': 設定の確認を作成の確定まで延ばし、確定で起こして待つ。 'blocked': 案内つきの停止・readOnly なので起こさず止める。null: 普通に確かめる。
+ * @param {{ hostConnection(id: string): any }|null|undefined} connections host.hostConnections
+ * @param {object|null|undefined} status ブラウザーの土台の状態（host.plusHost?.status）。案内つきの停止かの判定にだけ使う
+ */
+export function creationGate(connections, status, at) {
+  const connection = at ? connections?.hostConnection(at) : null;
+  if (connection?.cloud !== true || !CLOUD_SETTLING_STATES.includes(connection.state)) return null;
+  const guarded = at === 'local' && status && !status.freshCloud;
+  return guarded && (status.readOnly || noticeOf(status)) ? 'blocked' : 'wait';
 }
 
 /** チャンネル、bot、スレッドで使う接続先。土台の実 ID は一覧を作ってから local に戻す。 */
@@ -139,7 +145,7 @@ export function channelHosts(host, purpose = 'directory') {
     stateOf: purpose === 'place' ? undefined : id => host.hostStateOf?.(id),
   }, purpose);
   if (purpose === 'create') {
-    const wait = creationWait(host.plusHost?.status, 'local');
+    const wait = creationGate(host.hostConnections, host.plusHost?.status, 'local');
     const baseRow = rows.find(row => row.id === 'local');
     if (wait && baseRow) baseRow.askable = wait === 'wait';
   }

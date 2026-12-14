@@ -19,7 +19,7 @@ import { getRoutineStore, normalizeRoutineHost, routineHostUnavailable } from '.
 import { sortForSide, lastFailed } from './routine-model.mjs';
 import { whenText, stateText } from './routine-entry.mjs';
 import { mergeHostScoped } from '../host-scoped-merge.mjs';
-import { channelHosts, creationWait } from '../workspace-hosts.mjs';
+import { channelHosts, creationGate } from '../workspace-hosts.mjs';
 import { requestCreation } from '../bot-enablement.mjs';
 import { planStatusRepair } from '../status-rename-repair.mjs';
 import { currentWorkspaceId, currentWorkspaceReady, onCurrentWorkspace, workspaceClaim } from '../current-workspace.mjs';
@@ -525,7 +525,7 @@ export function createSidebar(host, getTabs) {
   let deferredEnablement;
   async function startCreate(anchor, reveal) {
     const fromTree = document.activeElement?.id === 'groups';
-    const wait = creationWait(host.plusHost?.status, host.defaultHost?.() ?? 'local');
+    const wait = creationGate(host.hostConnections, host.plusHost?.status, host.defaultHost?.() ?? 'local');
     if (wait === 'blocked') return;
     deferredEnablement = wait === 'wait';
     if (currentWorkspaceId()) {
@@ -630,7 +630,7 @@ export function createSidebar(host, getTabs) {
       try {
         const at = S.createHost;
         const workspaceId = currentWorkspaceId();
-        if (workspaceId || deferredEnablement || creationWait(host.plusHost?.status, at)) {
+        if (workspaceId || deferredEnablement || creationGate(host.hostConnections, host.plusHost?.status, at)) {
           if (!channelHosts(host, 'create').some(h => h.id === at && h.askable)) throw new Error(t('channels:bot.hostUnavailable'));
           if (!await requestCreation(host, at, input)) return;
         }
