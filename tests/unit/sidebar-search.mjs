@@ -54,7 +54,7 @@ export default async function (t) {
   t.ok('同じ sessionId が 2 台にあっても 2 行とも残る（(hostId, sessionId) で別）', result.sessions.filter((r) => r.sessionId === 'same').length === 2);
   t.ok('委譲の子は、子のホストの行として出て、依頼元の会話の id を持つ', result.sessions.find((r) => r.sessionId === 'kid')?.hostId === 'child' && result.sessions.find((r) => r.sessionId === 'kid')?.parentSessionId === 'a');
   t.ok('届かなかったホストは理由の状態つきで返る', JSON.stringify(result.unreached.map((u) => [u.hostId, u.state])) === JSON.stringify([['cloud', 'cloud-stopped'], ['locked', 'no-access']]), JSON.stringify(result.unreached));
-  t.ok('届かなかったホストがあるあいだ partial', result.partial === true);
+  t.ok('届かなかったホストがあっても partial にしない（回り続けない）', result.partial === false);
   t.ok('ホスト名の対応を返す', result.hostNames.mac === 'Mac' && result.hostNames.local === 'この PC');
 
   // 1 ホストが失敗しても、ほかのホストの結果は出す
