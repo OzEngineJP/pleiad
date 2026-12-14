@@ -309,9 +309,9 @@ export function createHostRouter({
       : clean;
     // 止まったクラウドへ送るときは、起こして起動の終わりまで待ってから届ける（送った文は失わない）。
     // 起動の途中なら、クラウドの口だけは待つ（起こしはしない）
-    const sending = SENDING.has(command) || (command === 'invoke' && wakesStopped(payload?.op));
+    const sending = SENDING.has(command) || (command === 'invoke' && wakesStopped(payload?.op, payload?.args));
     // 止まっている間は使えない操作（起こさない）。読めない・起こさない操作は、文言の鍵つきの失敗にする
-    const unavailableKey = command === 'invoke' ? stoppedUnavailableKey(payload?.op) : null;
+    const unavailableKey = command === 'invoke' ? stoppedUnavailableKey(payload?.op, payload?.args) : null;
     async function sendPrepared(connection, send, waited) {
       if (command !== 'sendMessage' || !prepareSend) return send(command, payload, options);
       const generation = connection.generation;

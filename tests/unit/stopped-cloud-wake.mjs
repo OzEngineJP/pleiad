@@ -6,7 +6,7 @@
 import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
 import { createHostConnections } from '../../web/host-connection.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
-import { stoppedPolicyOf } from '../../web/stopped-op-policy.mjs';
+import { backgroundFormEntries, stoppedPolicyOf } from '../../web/stopped-op-policy.mjs';
 import { registry } from '../../core/ops/index.mjs';
 
 export const name = 'stopped-cloud-wake';
@@ -44,6 +44,9 @@ function setup({ wakes }) {
   return { router, hosts, sent, get woke() { return woke; } };
 }
 const ARGS = { requestId: 'r1', channelId: 'c1' };
+// 同じ op を呼び分ける書く op（web/stopped-op-policy.mjs の裏の形）: 人が押す形の引数と、裏で回す形の引数
+const PRESSED = { 'channels.direct': { uid: 'u1' }, 'channels.nextActions': { consumeId: 'n1' }, 'statuses.rename': { from: 'a', to: 'b' } };
+const BACKGROUND = { 'channels.direct': {}, 'channels.nextActions': { channelId: 'c1' }, 'statuses.rename': { from: 'a', to: 'b', repair: true } };
 
 const fail = (promise) => promise.then(() => null, (error) => error);
 
@@ -59,7 +62,7 @@ export default async function (t) {
     for (const [op] of kinds('wake')) {
       for (const wakes of [true, false]) {
         const s = setup({ wakes });
-        const error = await fail(s.router.requestHost('invoke', { hostId: 'cloud-1', op, args: { ...ARGS } }));
+        const error = await fail(s.router.requestHost('invoke', { hostId: 'cloud-1', op, args: { ...ARGS, ...PRESSED[op] } }));
         const delivered = s.sent.some((x) => x.command === 'invoke' && x.args.op === op);
         const ok = s.woke === 1 && (wakes ? error === null && delivered : error?.state === 'cloud-stopped' && !delivered);
         if (!ok) bad.push(`${op}/${wakes ? '起こせる' : '起こせない'}`);
@@ -67,6 +70,25 @@ export default async function (t) {
       }
     }
     t.ok(`起こす操作 ${kinds('wake').length} 個: 止まっていれば 1 回起こして届ける・起きなければ届けない`, bad.length === 0, bad.slice(0, 8).join(' '));
+  }
+
+  // ---- 同じ書く op の裏の形（開いたとき・スレッドを開いたとき・修復）は起こさず、人が押す形は起こす
+  {
+    const forms = backgroundFormEntries();
+    const bad = [];
+    t.ok('裏の形の試験が、表の裏の形の op を全部覆う', forms.map(([op]) => op).sort().join() === Object.keys(BACKGROUND).sort().join(), forms.map(([op]) => op).join());
+    for (const [op, form] of forms) {
+      if (!form.when(BACKGROUND[op]) || form.when(PRESSED[op])) { bad.push(`${op}/見分けが合わない`); continue; }
+      const idle = setup({ wakes: true });
+      const error = await fail(idle.router.requestHost('invoke', { hostId: 'cloud-1', op, args: { ...BACKGROUND[op] } }));
+      if (!(idle.woke === 0 && idle.sent.length === 0 && error?.code === 'stopped-unavailable' && error.messageKey === 'stopped.background')) bad.push(`${op}/裏で起こした`);
+      idle.hosts.closeAll();
+      const pressed = setup({ wakes: true });
+      const sent = await fail(pressed.router.requestHost('invoke', { hostId: 'cloud-1', op, args: { ...ARGS, ...PRESSED[op] } }));
+      if (!(pressed.woke === 1 && sent === null && pressed.sent.some((x) => x.args.op === op))) bad.push(`${op}/人が押しても起こさない`);
+      pressed.hosts.closeAll();
+    }
+    t.ok(`裏の形 ${forms.length} 個: 起こさず messageKey つきで失敗・人が押す形は 1 回起こして届ける`, bad.length === 0, bad.join(' '));
   }
 
   // ---- 使えない操作: 起こさず、文言の鍵つきで失敗する

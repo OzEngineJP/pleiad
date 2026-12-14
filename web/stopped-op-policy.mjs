@@ -70,6 +70,19 @@ const UNAVAILABLE = {
   'composer.place.cloudWake': ['bots.get', 'brain.view'],
 };
 
+// 書く op のうち、同じ op を「裏で回す形」と「人が押す形」で呼び分けるもの。裏の形（引数で見分ける）だけ起こさない。
+// 人が押す形（uid つきで DM を開く・候補を採る・修復でない改名）は、表に無い書く op と同じく起こしてから届ける。
+//   op                     裏の形（when が true）
+//   channels.direct        uid なし = 開いたときの候補の一覧（DM は開かない）
+//   channels.nextActions   consumeId なし = スレッドを開いたときの次の候補の読み直し
+//   statuses.rename        repair: true = 届かなかったホストへの旧名の修復
+// field は見分けに使う引数の名前（lint が、その op の入力にあることを registry と突き合わせる）
+const BACKGROUND_FORMS = {
+  'channels.direct': { field: 'uid', when: (args) => !args?.uid },
+  'channels.nextActions': { field: 'consumeId', when: (args) => !args?.consumeId },
+  'statuses.rename': { field: 'repair', when: (args) => args?.repair === true },
+};
+
 const table = new Map();
 const put = (op, entry) => {
   if (table.has(op)) throw new Error(`stopped-op-policy: ${op} is classified twice`);
@@ -87,13 +100,18 @@ export function stoppedPolicyOf(op) { return table.get(op); }
 export function stoppedPolicyEntries() { return [...table]; }
 /** 止まっていても読める op（stopped-read が答える） */
 export function readsWhileStopped(op) { return table.get(op)?.kind === 'read'; }
-/** 送ると、止まったクラウドを起こしてから届ける op（表に無い op は書く op とみなして起こす） */
-export function wakesStopped(op) {
+/** 書く op の裏の形の一覧（試験用）: [op, { field, when }] */
+export function backgroundFormEntries() { return Object.entries(BACKGROUND_FORMS); }
+const isBackgroundForm = (op, args) => BACKGROUND_FORMS[op]?.when(args) === true;
+/** 送ると、止まったクラウドを起こしてから届ける op（表に無い op は書く op とみなして起こす。裏の形は起こさない） */
+export function wakesStopped(op, args) {
+  if (isBackgroundForm(op, args)) return false;
   const entry = table.get(op);
   return entry ? entry.kind === 'wake' : true;
 }
 /** 止まっている間は使えない op の、画面に出す文言の鍵（それ以外は null） */
-export function stoppedUnavailableKey(op) {
+export function stoppedUnavailableKey(op, args) {
+  if (isBackgroundForm(op, args)) return 'stopped.background';
   const entry = table.get(op);
   return entry?.kind === 'unavailable' ? entry.messageKey : null;
 }
