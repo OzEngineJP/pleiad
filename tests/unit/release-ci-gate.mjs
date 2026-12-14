@@ -532,6 +532,8 @@ export default async function (t) {
     const testYml = parse(await fs.readFile(path.join(ROOT, WORKFLOW_PATH), 'utf8'));
     const FULL_IF = "github.event_name != 'schedule' && github.event_name != 'pull_request'";
     const PR_ONLY_IF = "github.event_name == 'pull_request'";
+    // browser は merge_group・統合ブランチと α タグの push・手動で走り、PR でも Chromium の入れ方を変えたときだけ走る（decision-ledger が決める）
+    const BROWSER_IF = `(${FULL_IF}) || needs.decision-ledger.outputs.chromium-install-changed == 'true'`;
     const ui = testYml.jobs.ui;
     const uiIf = "always() && github.event_name != 'schedule'";
     t.ok('ui は定期実行を除き Web とブラウザー試験の結果を待つ', ui?.if === uiIf &&
@@ -539,7 +541,7 @@ export default async function (t) {
     const SUMMARY_IF = "${{ !cancelled() && github.event_name != 'schedule' }}";
     t.ok('ui-web と ui-browser は PR と merge_group を含む定期実行以外のイベントで走る',
       ['ui-web', 'ui-browser'].every(id => testYml.jobs[id]?.if === "github.event_name != 'schedule'"));
-    const onFullRun = job => (job === ui && job.if === uiIf) || job.if == null || job.if === "github.event_name != 'schedule'" || job.if === FULL_IF || job.if === SUMMARY_IF;
+    const onFullRun = job => (job === ui && job.if === uiIf) || job.if == null || job.if === "github.event_name != 'schedule'" || job.if === FULL_IF || job.if === BROWSER_IF || job.if === SUMMARY_IF;
     const scheduledOrManual = cron => `github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '${cron}')`;
     // 毎晩の画面計測は、直前版の決定・3 つの shard の測定・判定の 3 つのジョブが同じ cron で走る。スレッドの画面試験（ui-thread-deck）も同じ cron
     const schedules = new Map([['safe-storage-macos', '17 21 * * 0'], ['ui-perf-reference', '47 21 * * *'], ['ui-perf-measure', '47 21 * * *'], ['ui-perf', '47 21 * * *'], ['ui-thread-deck', '47 21 * * *']]);
@@ -582,7 +584,7 @@ export default async function (t) {
         && judge.steps.indexOf(download) < judge.steps.indexOf(judgeRun), JSON.stringify([judge?.needs, judgeRun, download]));
       // 長い返事の重さ（perf:stream-reply）は分ける前と同じく ui-perf の中で、判定が落ちても走る。ui-perf の成功は両方が通ったこと
       const stream = judge?.steps?.find(s => s.run === 'npm run perf:stream-reply');
-      const setup = judge?.steps?.filter(s => s.run === 'npm ci' || /playwright-core\/cli\.js install/.test(s.run ?? '')) ?? [];
+      const setup = judge?.steps?.filter(s => s.run === 'npm ci' || s.uses === './.github/actions/install-chromium') ?? [];
       t.ok('長い返事の重さの検査は判定のジョブの中で、判定の後に always() で走る（画面を組むので npm ci と Chromium を入れる）',
         stream?.if === 'always()' && judge.steps.indexOf(judgeRun) < judge.steps.indexOf(stream) && setup.length === 2
         && setup.every(s => judge.steps.indexOf(s) < judge.steps.indexOf(stream)), JSON.stringify([stream, setup]));
