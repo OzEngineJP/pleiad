@@ -27,8 +27,6 @@ export const CANCELS = Object.freeze(['approval', 'seen', 'device']);
 const TITLE_MAX = 120;
 const HOST_MAX = 48;
 
-export function generateNotifyKey() { return crypto.randomBytes(KEY_BYTES); }
-
 const aad = ({ hostId, deviceId }) => Buffer.from(`${AAD_PREFIX}${hostId}\n${deviceId}`, 'utf8');
 const clip = (value, max) => [...String(value ?? '')].slice(0, max).join('');
 
@@ -92,22 +90,6 @@ export function sealNotice(key, ids, notice, { nonce = crypto.randomBytes(NONCE_
   cipher.setAAD(aad(ids));
   const body = Buffer.concat([cipher.update(pack(notice)), cipher.final()]);
   return Buffer.concat([nonce, body, cipher.getAuthTag()]).toString('base64url');
-}
-
-/** 復号（試験と、端末の代わりのクライアント用）。開けない・形が違うものは null。 */
-export function openNotice(key, ids, blob) {
-  try {
-    const raw = Buffer.from(String(blob), 'base64url');
-    if (raw.length !== BLOB_BYTES) return null;
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, raw.subarray(0, NONCE_BYTES), { authTagLength: TAG_BYTES });
-    decipher.setAAD(aad(ids));
-    decipher.setAuthTag(raw.subarray(raw.length - TAG_BYTES));
-    const plain = Buffer.concat([decipher.update(raw.subarray(NONCE_BYTES, raw.length - TAG_BYTES)), decipher.final()]);
-    const len = plain.readUInt16BE(0);
-    if (len < 2 || len > PLAIN_BYTES - 2) return null;
-    const notice = JSON.parse(plain.subarray(2, 2 + len).toString('utf8'));
-    return notice?.v === NOTICE_VERSION ? notice : null;
-  } catch { return null; }
 }
 
 /** 登録で受け取る通知鍵（base64url の 32 バイト）を Buffer に。形が違えば null。 */

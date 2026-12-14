@@ -55,7 +55,7 @@ export default async function (t) {
     const rec = await within(paired, 20_000, 'ペアリング');
     await dev.closeAll();
     const hostId = rec.hostId;
-    const devices = await hostCmd('remoteDevices');
+    const devices = (await hostCmd('remoteStatus')).devices;
     const deviceId = devices[0].id;
     // 端末のサーバーを起こす前にホストの許可を切っておく（切っている間は中継から離れ、端末の線は ready にならない）
     await hostCmd('setRemoteSettings', { enabled: false });

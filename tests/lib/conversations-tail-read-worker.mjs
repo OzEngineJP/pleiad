@@ -88,9 +88,9 @@ function makeNative(label, { tail = true, reuseIds = null } = {}) {
       // ターンの途中に会話を読む: 'mid-tool' はツールの結果がまだ無いところ（ツールの後に本文が続く行。返答の行の形でも起点にしない）、
       // 'mid-text' は返答を書いている途中
       if (prompt === 'mid-tool') {
-        row({ role: 'assistant', uuid: id('t'), text: 'checking', tools: ['Bash'], toolCalls: [call], textAfterTools: true });
+        row({ role: 'assistant', uuid: id('t'), text: 'checking', toolCalls: [call], textAfterTools: true });
         await native.midTurn?.();
-      } else row({ role: 'assistant', uuid: id('t'), text: '', tools: ['Bash'], toolCalls: [call] });
+      } else row({ role: 'assistant', uuid: id('t'), text: '', toolCalls: [call] });
       call.result = { text: `ok ${prompt}` };
       if (prompt === 'mid-text') {
         const partial = row({ role: 'assistant', uuid: id('p'), text: 'partial te' });

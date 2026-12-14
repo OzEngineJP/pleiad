@@ -37,7 +37,7 @@ export const HUMAN_ONLY = Object.freeze({
   mode: { commands: ['setMode', 'resolvePermission'], settings: ['mode', 'botEnabled'], ops: ['bots.setMode', 'bots.wake'] },
   // 秘密の値を入れる・消す・認可する・割り当てる（API キー: 入れる・差し替える・消す・自動選択に使うキーを選ぶ・移行の案内の答え。互換の接続先のキー・MCP の OAuth。古い口の委譲の自動選択のキー）。秘密情報と変数: 人の項目の秘密の値・パスワードを入れる・差し替える・.env の取り込み・入力のカードへの答え。
   // チャンネルの通話に入る・席を延ばす（call.join・call.state）も、返りに TURN の鍵（秘密の値）を載せるので人の画面だけ（humanSecretOutput）
-  secrets: { commands: ['setApiKey', 'deleteApiKey', 'setApiKeyUse', 'resolveApiKeyGuide', 'setDelegationRoutingKey', 'deleteDelegationRoutingKey', 'compatEndpointCheck', 'compatEndpointSave', 'mcpAuthStart', 'mcpAuthLogout'], settings: [], ops: ['routines.rotateSecret', 'secrets.save', 'secrets.import', 'secrets.answerRequest', 'call.join', 'call.state'] },
+  secrets: { commands: ['setApiKey', 'deleteApiKey', 'setApiKeyUse', 'resolveApiKeyGuide', 'compatEndpointCheck', 'compatEndpointSave', 'mcpAuthStart', 'mcpAuthLogout'], settings: [], ops: ['routines.rotateSecret', 'secrets.save', 'secrets.import', 'secrets.answerRequest', 'call.join', 'call.state'] },
   // アカウント（契約・課金の主体）。一覧も含む。契約の主体として、提供元の規約に同意する操作（Claude Agent SDK の取得）もここ。
   // bot が動くアカウント（bots.setAccount）も同じ: どの契約の枠で動くかを AI が自分で選び直せない
   accounts: { commands: ['saveClaudeAccount', 'deleteClaudeAccount', 'claudeLoginStart', 'claudeLoginCode', 'claudeLoginCancel', 'authLogin', 'authLogout', 'authSubmit', 'authCancel', 'claudeAccounts',
@@ -51,7 +51,7 @@ export const HUMAN_ONLY = Object.freeze({
   endpointDefault: { commands: ['compatEndpointDefault'], settings: [] },
   // リモートのペアリングと外に開く設定（端末の一覧を含む）。
   // 共有ホストの同意と、ワークスペースごとに使ってよい秘密情報・作業フォルダー（設定 › 共有。core/remote/shared-host-policy.mjs）も外に開く設定
-  remotePairing: { commands: ['remotePairingStart', 'remotePairingCancel', 'remotePairingApprove', 'remotePairingDeny', 'remoteRevoke', 'remoteRevokedHide', 'remotePlusRequestsResume', 'remoteDevices', 'remotePcWorkspaces', 'setRemoteSettings', 'setRemoteDeviceAgent', 'plusHostRebind',
+  remotePairing: { commands: ['remotePairingStart', 'remotePairingCancel', 'remotePairingApprove', 'remotePairingDeny', 'remoteRevoke', 'remoteRevokedHide', 'remotePlusRequestsResume', 'remotePcWorkspaces', 'setRemoteSettings', 'plusHostRebind',
     'sharedHostPolicy', 'sharedHostPolicySet'], settings: [] },
 });
 /**

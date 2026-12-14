@@ -117,7 +117,7 @@ export function readWindow(messages, { messageId, before = READ_SIDE_DEFAULT, af
     const full = String(m.text ?? '');
     const text = full.slice(0, Math.min(maxChars, budget));
     budget -= text.length;
-    const tools = Array.isArray(m.toolCalls) ? m.toolCalls.map((c) => c?.name).filter(Boolean) : Array.isArray(m.tools) ? m.tools.filter((x) => typeof x === 'string') : [];
+    const tools = Array.isArray(m.toolCalls) ? m.toolCalls.map((c) => c?.name).filter(Boolean) : [];
     out.push({ index: i, uuid: m.uuid ?? null, role: m.role, at: m.at ?? null, text, truncated: text.length < full.length, ...(tools.length ? { tools } : {}) });
   }
   return { total: list.length, from: lo, to: out.length ? out[out.length - 1].index : lo, messages: out, hasMoreBefore: lo > 0, hasMoreAfter: (stoppedAt ?? hi + 1) < list.length };

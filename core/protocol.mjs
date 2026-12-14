@@ -53,8 +53,6 @@ export const COMMANDS = new Set([
   'deleteApiKey',       // { id } -> { id, affected }。使っていた自動選択・wait_until の問いは「使わない」に、接続先はキー無しになる
   'setApiKeyUse',       // { use: judge:routing|computer:decider, id|null } -> { use, id }。使うキーを選んだときから外部へ送り始める
   'resolveApiKeyGuide', // { keep: id|null } -> { merged }。移行の案内への答え（まとめる / このままにする）
-  'setDelegationRoutingKey',    // { service: openrouter, key } -> 同上。登録が自動選択への外部送信の同意になる
-  'deleteDelegationRoutingKey', // { service } -> 同上
   'providerUsage', // { backend } -> subscription quota + locally recorded usage（Claude はアカウントを登録していれば quota.accounts にアカウントごと）
   'codexCliStatus', 'codexCliProbe', 'codexCliSelect', 'codexCliSwitchNow', // Codex の実行ファイルの選択（設定 › エージェント設定）
   // Claude のアカウント（会話ごとに選ぶ。アカウントごとの専用フォルダのログイン。core/claude-accounts.mjs）
@@ -86,7 +84,7 @@ export const COMMANDS = new Set([
   'plusAvatarGoogle',     // {} -> { avatarVersion }。Google の写真を 1 回だけ写して置く（無ければ conflict）。人だけ
   'plusAvatarDelete',     // {} -> { avatarVersion: null }。プロフィール画像を消す。人だけ
   'plusProfileSet',       // { displayName: string | null } -> { displayName }。表示名を変える（null・空で初期値に戻す）。人だけ
-  'remotePcWorkspaces',   // { pcHostId, tenantId?, enabled? } -> { workspaces } (互換: hostId)
+  'remotePcWorkspaces',   // { pcHostId, tenantId?, enabled? } -> { workspaces }
   'workspaceHosts',       // {} -> { workspaceId, localShared, pcNotAllowed, hosts }（組織のワークスペースで使えるホスト。ホストの画面だけ）
   'sharedHostPolicy',     // {} -> { cloud, consented, consentAt, workspacesError, workspaces: [{ id, name, folders, secrets }] }（設定 › 共有。ホストの画面の人だけ）
   'sharedHostPolicySet',  // { consent? } | { tenantId, folders, secrets } -> sharedHostPolicy と同じ形。同意と、ワークスペースごとに使ってよい作業フォルダー・秘密情報の id
@@ -101,13 +99,11 @@ export const COMMANDS = new Set([
   'remotePairingCancel',   // {} -> RemoteStatus。入場券を取り下げる
   'remotePairingApprove',  // { id } -> 追加した端末 { id, name, platform, app, createdAt, lastSeenAt, connected, connections }
   'remotePairingDeny',     // { id } -> RemoteStatus
-  'remoteDevices',         // {} -> 端末の一覧（RemoteStatus の devices と同じ）
   'remoteRevoke',          // { id } -> RemoteStatus。鍵を取り消した鍵に書き、一覧と中継から消し、つながり中のチャネルを切る。この端末が許可した端末も一緒に取り消す（端末からもできる）
   'remoteRevokedHide',     // { key } -> RemoteStatus。取り消した端末を一覧から消す（鍵は通さないまま）
   'remotePlusRequestsResume', // {} -> RemoteStatus。続けて断ったので止めていた、公式の中継からの申し込みを再開する（RemoteStatus.plus.paused を消す）。ホストの PC の画面だけ
   'plusCloudStoppedRead',  // { tenantId|null, hostId?, kind, params? } -> 止まったクラウドの読み取り（Plus stopped-read の本文。起こさない）
   'plusHostRebind',        // {} -> RemoteStatus。この PC の hostId がほかのアカウントに取られているとき、ホストの鍵を作り直して端末を全部取り消し、Plus へ登録し直す。人だけ
-  'setRemoteDeviceAgent',  // { id, stopAll? } -> 端末の行（agent を含む）。この端末から任された作業をすべて止める。docs/specs/remote-relay.md（端末ごとの許可は で無くした）
   'setRemoteResident',     // { sleep?: 'working'|'off' } -> RemoteStatus。常駐の設定（§6.3。RemoteStatus.resident に { available, keepRunning（いつも true）, sleep }）。前の版の keepRunning は受けて捨てる
   'contextSettings', // { cwd? } -> { defaults, places: [{ id, path, kinds: { <kind>: { value, override, from } }, roots, overrides, current }] } 種類ごとの設定と継承（core/context-settings.mjs）
   'slashSkills',     // { cwd } -> 入力欄「/」の候補。コンテキスト画面と同じ探索結果からのスキル一覧（説明文付き）

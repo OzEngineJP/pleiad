@@ -160,7 +160,6 @@ export const botOps = [
       effort: z.string().max(40).optional().describe(D('update', 'effort')),
       folders: z.array(folder).max(20).optional().describe(D('update', 'folders')),
       sendToOthers: z.boolean().optional().describe(D('update', 'sendToOthers')),
-      sendTargets: z.array(z.string().min(1).max(200)).max(100).optional().describe(D('update', 'sendTargets')).meta({ deprecated: true }),
       pulse: z.object({
         on: z.boolean().optional().describe(D('update', 'pulseOn')),
         everyMin: z.number().int().min(5).max(60).optional().describe(D('update', 'pulseEveryMin')),

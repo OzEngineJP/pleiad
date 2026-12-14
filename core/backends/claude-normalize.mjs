@@ -506,15 +506,13 @@ function extract(entry, fullResults = false) {
   return {
     text,
     thinking: thinking || null,
-    // tools は名前だけの旧形。後方互換のため残す
-    tools: toolCalls.length ? toolCalls.map((c) => c.name) : null,
     toolCalls: toolCalls.length ? toolCalls : null,
   };
 }
 
 /**
  * Claude Code の transcript エントリ配列 -> NormalizedMessage[]。
- *   { role, text, uuid, at, thinking?, tools?, toolCalls?: [{id,name,input,result}] }
+ *   { role, text, uuid, at, thinking?, toolCalls?: [{id,name,input,result}] }
  *
  * @param entries getSessionMessages / getSubagentMessages が返す生のエントリ
  * @param includeNested サブエージェント側のメッセージ（parent_tool_use_id 付き）も含めるか。
@@ -553,7 +551,6 @@ export function transcriptToMessages(entries, { includeNested = false, fullResul
     // ツール呼び出しは1ブロック1エントリで並ぶ。連続する分は1件にまとめる
     const last = messages[messages.length - 1];
     if (got.toolCalls && !got.text && !got.thinking && last && last.role === "assistant" && !last.text && last.toolCalls) {
-      last.tools.push(...got.tools);
       last.toolCalls.push(...got.toolCalls);
       last.at = at ?? last.at;
       continue;
@@ -564,7 +561,6 @@ export function transcriptToMessages(entries, { includeNested = false, fullResul
     const model = role === "assistant" ? entry.message?.model : null;
     if (model && model !== "<synthetic>") msg.model = model;
     if (got.thinking) msg.thinking = got.thinking;
-    if (got.tools) msg.tools = got.tools;
     if (got.toolCalls) msg.toolCalls = got.toolCalls;
     // Stop フックに止められて書いた、中身の仕事をしていない続き（stopHookFollowUps）。委譲の結果はこれを飛ばす
     if (role === "assistant" && followUps?.has(entry.uuid)) msg.stopHookFollowUp = true;

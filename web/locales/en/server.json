@@ -1423,10 +1423,6 @@
       "badEffort": "Invalid thinking effort for \"{{level}}\" (low, medium, high, xhigh, max, or empty to follow the conversation default): {{value}}",
       "stale": "Changed on another screen, so not saved"
     },
-    "key": {
-      "unknownService": "Unknown service for automatic delegate selection: {{service}}",
-      "invalid": "Invalid key (up to 500 characters without spaces)."
-    },
     "retry": {
       "badCandidate": "Invalid candidate (backend:model).",
       "same": "This is the same delegate as before. Choose another candidate.",

@@ -774,7 +774,7 @@ export const backend = {
       ...(sent === null || retracted ? [] : [{ role: 'user', text: sent, uuid: userUuid(), at: new Date(sentAt).toISOString() }]),
       ...(text || toolCalls.length ? [{
         role: 'assistant', text, uuid: `${conversationId}:a${sentAt}`, at: new Date(at).toISOString(),
-        ...(toolCalls.length ? { tools: toolCalls.map((c) => c.name), toolCalls: [...toolCalls] } : {}),
+        ...(toolCalls.length ? { toolCalls: [...toolCalls] } : {}),
       }] : []),
     ];
     const save = ({ last = false } = {}) => {

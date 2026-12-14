@@ -43,7 +43,7 @@ function recorder(record, { user }) {
   let text = '', calls = [];
   const starts = new Map();
   const flush = extra => {
-    record({ role: 'assistant', text, ...(calls.length ? { tools: calls.map(call => call.name), toolCalls: calls } : {}), ...extra });
+    record({ role: 'assistant', text, ...(calls.length ? { toolCalls: calls } : {}), ...extra });
     text = '';
     calls = [];
   };

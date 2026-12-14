@@ -67,8 +67,7 @@ function presentFile(sessionId) {
  * セッションが無くても throw しない（{messages: [], presents: []} を返す）。
  *
  * messages はバックエンドが返す NormalizedMessage:
- *   { role, text, uuid, at, thinking?, tools?, toolCalls? }
- *   tools     … 名前だけの配列（旧形。後方互換で残している）
+ *   { role, text, uuid, at, thinking?, toolCalls? }
  *   toolCalls … [{ id, name, input, result: { text, isError, truncated } | null,
  *                  at?, startedAt?, endAt? }]
  *   at / startedAt … 呼び出しの始まり（バックエンドが記録を持つときだけ。時計はバックエンドのまま。
