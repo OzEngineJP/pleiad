@@ -84,7 +84,9 @@ jobs:
           - { os: ubuntu-latest, node: "22.16", shard: 1, shards: 2 }
           - { os: ubuntu-latest, node: "22.16", shard: 2, shards: 2 }
           - { os: ubuntu-latest, node: "24", shard: 1, shards: 2 }
-          - { os: ubuntu-latest, node: "24", shard: 2, shards: 2 }
+          # 時刻帯は 1 本だけ日本（Asia/Tokyo）にし、残りは runner の UTC のまま流す。ホストと利用者の時刻帯がずれた形（クラウドのホストは UTC、利用者は日本）は、
+          # 時刻帯の指定が CI のどこにも無かった #1080（ルーティンの時刻が 9 時間ずれた）が試験をすり抜けたので、全 shard が流れる main 後に両方の時刻帯で試す。増やすジョブは無い。
+          - { os: ubuntu-latest, node: "24", shard: 2, shards: 2, tz: Asia/Tokyo }
           # Windows は (os, node) を 1 本だけ残す。Windows 固有の経路（パス・ファイルの掴み合い・疑似端末など）を
           # push と手動で自動で通すのはこのジョブだけ（evaluation-release.yml も Windows で npm test を回すが、
           # 発火はリリースのタグ v* のみ）。PR では実行枠の取り合いを避けるため外す。
@@ -109,6 +111,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build:web
+      # tz を持つ shard だけ、以降の手順の TZ をその時刻帯にする（ほかは runner の UTC のまま。Windows には tz を持たせない）
+      - name: Set the time zone of this shard
+        if: matrix.tz
+        run: echo "TZ=${{ matrix.tz }}" >> "$GITHUB_ENV"
       # 本物の Electron を起こす検査は Windows の 1 本目の shard だけで回す（npm test の suite は Electron の実体を使わない）
       - name: Prepare verified Electron
         if: matrix.os == 'windows-latest' && matrix.shard == 1
@@ -160,7 +166,10 @@ jobs:
       # --also desktop-main: desktop/main.cjs を偽の部品（switch.cjs・updates.cjs など）で動かす suite は、shard の分け方にかかわらず必ず足す。
       # shard 1/6 に入っているものは二重に流さない。どの suite が対象かは suite の本文から機械が拾う（tests/lib/runner-plan.mjs の TRAITS。一覧は workflow に書かない）。
       # 偽の部品が本物の形から離れても、shard に入らないと main に入るまで落ちなかった（PR #1065 の onState・retry → main の試験が落ちてベータが 2 回止まった）
+      # PR の 1 本は日本の時刻帯（TZ=Asia/Tokyo）で流す。main 後の test の 1 shard も同じで、残りは UTC（時刻帯のずれは日本で試さないと見えない。#1080）。時間は増えない
       - run: node tests/run.mjs --jobs 2 --retry-failed 1 --shard 1/6 --also desktop-main --timings temporary/test-timings.json
+        env:
+          TZ: Asia/Tokyo
       # 待ちの文言の lint は軽く、shard の分け方に依存させず PR の速い検査で必ず通す
       - run: node tests/run.mjs --jobs 1 wait-text-lint
       # 翻訳漏れの検査は軽いので、shard の分け方にかかわらず PR で必ず実行する
