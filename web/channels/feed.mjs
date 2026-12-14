@@ -46,6 +46,8 @@ import { hostOrOwn, hostOrOwnOrNull, isOwnHost } from '../host-ref.mjs';
 
 const PAGE = 50;
 const NEAR_BOTTOM = 80;
+/** 見出しの顔の列に並べるほかの人の数（これより多い分は「+N」） */
+const MEMBER_FACE_MAX = 5;
 const authorSame = (a, b) => JSON.stringify([a?.kind, a?.botId, a?.sessionId, a?.routineId]) === JSON.stringify([b?.kind, b?.botId, b?.sessionId, b?.routineId]);
 
 export function createFeed(host) {
@@ -232,7 +234,7 @@ export function createFeed(host) {
     const before = JSON.stringify(S.people);
     S.people = got;
     S.personOf = personLookup(got);
-    if (S.ready && JSON.stringify(got) !== before) repaintAll();
+    if (S.ready && JSON.stringify(got) !== before) { repaintAll(); paintHead(); }   // 見出しの顔の列も人の顔ぶれで描き直す
   }
   /** 誰も呼ばれていない文に勧める bot。この流れで最後に返事をした bot、無ければ先頭のメンバー（メンバーがいなければ先頭の bot） */
   function suggestion() {
@@ -339,11 +341,16 @@ export function createFeed(host) {
     if (boards) x(viewSwitch.layout);
     paintView();
     const members = el('span', 'ch-members');
-    const who = [t('channels:feed.you'), ...memberBots().map((b) => b.name)];
+    // 並びは 自分 → ほかの人（channels.people。人を読まないチャンネル・読めないときは空）→ bot。人は多いと見出しからはみ出すので数個まで、残りは「+N」
+    const folks = blockPeopleOf(S.people, viewSides(S.people, getSelfPerson().uid ?? null).selfUid);
+    const who = [t('channels:feed.you'), ...folks.map((p) => p.name), ...memberBots().map((b) => b.name)];
     members.title = t('channels:feed.members', { names: who.join(t('channels:feed.reactionSep')) });
     members.setAttribute('role', 'img');
     members.setAttribute('aria-label', members.title);
-    members.append(selfFace('ch-av you'), ...memberBots().map((b) => botIcon(b, 'ch-av')));
+    members.append(selfFace('ch-av you'), ...folks.slice(0, MEMBER_FACE_MAX).map((p) => personFace({ uid: p.uid, name: p.name, avatarVersion: p.avatarVersion ?? undefined, className: 'ch-av you' })));
+    // 「+N」は要素を足さず、data-more を CSS の ::before で出す（自分と人の顔の後・bot の前に並ぶ。web/channels-feed.css）
+    if (folks.length > MEMBER_FACE_MAX) members.dataset.more = `+${folks.length - MEMBER_FACE_MAX}`;
+    members.append(...memberBots().map((b) => botIcon(b, 'ch-av')));
     if (ch.kind !== 'direct') x(members);
     // チャンネルとダイレクトメッセージの通話
     if (calls) x(updateCall());
