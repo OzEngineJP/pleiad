@@ -17,7 +17,7 @@ import { holdWorkspaceSwitch } from '../workspace-switch-gate.mjs';
 // web/client.mjs が持つのはここの setupChannels(host) の 1 つの口だけ。各パッケージは自分のファイルを書き、
 // 下の「部品の一覧」へ 1 か所ずつ足す（client.mjs には触らない）。
 //
-//   setupChannels(host) → { onEvent(ev, replay), show(view), hide(), sideTabChanged(tab), contextForPanel(anchor), tab, setTab(tab), tabs }
+//   setupChannels(host) → { onEvent(ev, replay, sourceHost?), show(view), hide(), sideTabChanged(tab), contextForPanel(anchor), tab, setTab(tab), tabs }
 //
 //   host（client.mjs が渡す道具の束）:
 //     invoke(op, args)              … 操作の一覧（失敗は throw）
@@ -322,13 +322,13 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     panelSession: () => (thread.state?.threadId ? thread.panelSession?.() : feed.panelSession?.()) ?? null,
     foregroundChanged: () => each('foregroundChanged'),
     /** 出来事を部品へ渡す。この画面の出来事なら true（client.mjs の onEvent はそこで終わる） */
-    onEvent(ev, replay = false) {
+    onEvent(ev, replay = false, sourceHost) {
       if (signal.aborted) return false;
       // 別のホストの出来事（ev.hostId）は、そのホストを見ている面（スレッド・チャンネル）へ渡さない。脇・通話・ルーティンなどは自分でホストを見分ける
       const foreign = isForeignChannelEvent(host, ev, viewHostId);
       for (const part of parts) {
         if (foreign && (part === feed || part === thread)) continue;
-        part.onEvent?.(ev, replay);
+        part.onEvent?.(ev, replay, sourceHost);
       }
       if (ev?.type === 'channelsChanged' && ev.removed) removeChannelDrafts(ev.removed);
       return CHANNEL_EVENTS.has(ev?.type);

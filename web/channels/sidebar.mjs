@@ -276,16 +276,49 @@ export function createSidebar(host, getTabs) {
     paint();
   }
 
-  function reloadSoon() {
+  // 読み直すホストの控え。reloadAll は全ホスト。出来事の発生元が分かるときだけ、そのホストを reloadHosts に足す
+  // （止まっているクラウドは中身が変わらないので、ほかのホストの出来事のたびに読み直さない）
+  let reloadAll = false;
+  const reloadHosts = new Set();
+  /** 出来事の hostId を、一覧の行の id に寄せる（'local' とこの PC 自身の id は同じホスト。channelHosts が行の id を決める）。分からなければ null（全ホスト） */
+  function rowIdOf(hostId) {
+    if (!hostId || typeof hostId !== 'string') return null;
+    const own = host.ownHostId?.() || '';
+    const rows = hostList();
+    if (hostId === 'local' || hostId === own) return rows.find(h => h.id === 'local' || (own && h.id === own))?.id ?? null;
+    return rows.some(h => h.id === hostId) ? hostId : null;
+  }
+  function want(hostId) {
+    const id = rowIdOf(hostId);
+    if (id === null) reloadAll = true;
+    else reloadHosts.add(id);
+  }
+  /** 溜めた控えを取り出す。全ホストなら undefined */
+  function takeWanted() {
+    const ids = reloadAll || !reloadHosts.size ? undefined : [...reloadHosts];
+    reloadAll = false;
+    reloadHosts.clear();
+    return ids;
+  }
+  /** hostId = 出来事の発生元。無い・知らないときは全ホストを読み直す */
+  function reloadSoon(hostId) {
     if (disposed) return;
     S.stale = true;
+    want(hostId);
     clearTimeout(reloadTimer);
-    reloadTimer = setTimeout(load, RELOAD_WAIT_MS);
+    reloadTimer = setTimeout(() => load(takeWanted()), RELOAD_WAIT_MS);
   }
-  async function load() {
+  /** hostIds を渡すと、そのホストだけ読み直す（前回の答えが全ホストにあるときだけ。無ければ全部）。省くと全ホスト */
+  async function load(hostIds) {
     if (disposed) return;
     clearTimeout(reloadTimer);
-    if (loading) { S.stale = true; return loading; }
+    if (loading) {
+      S.stale = true;
+      if (hostIds) for (const id of hostIds) reloadHosts.add(id);
+      else reloadAll = true;
+      return loading;
+    }
+    if (!hostIds) { reloadAll = false; reloadHosts.clear(); }
     S.stale = false;
     const run = ++generation;
     const workspaceId = currentWorkspaceId();
@@ -300,7 +333,10 @@ export function createSidebar(host, getTabs) {
         for (const h of hosts) watch(h);
         S.hosts = hostList();
         publishDirectory();
-        await Promise.all(S.hosts.map(async h => {
+        // 一部のホストだけ読むのは、前回の答えが全ホストにあり、指されたホストが一覧にあるときだけ。それ以外は今までどおり全ホスト
+        const only = hostIds?.length && hostIds.every(id => S.hosts.some(h => h.id === id)) && S.hosts.every(h => answersByHost.has(h.id))
+          ? new Set(hostIds) : null;
+        await Promise.all(S.hosts.filter(h => !only || only.has(h.id)).map(async h => {
           // 別のホストの接続が変わっても、進行中の読み取りを重ねない。
           const request = pending.get(h.id) ?? fetchHost(h);
           pending.set(h.id, request);
@@ -321,7 +357,7 @@ export function createSidebar(host, getTabs) {
         if (S.loaded && wantDefault && getTabs?.()?.tab === 'channels' && !S.view) openDefault({ onDestination: typeof wantDefault === 'function' ? wantDefault : undefined });
         repairStatuses(answers, recovered);
       } catch {
-        if (current()) S.stale = true;
+        if (current()) { S.stale = true; reloadAll = true; }
       } finally {
         if (current()) {
           loading = null;
@@ -706,7 +742,7 @@ export function createSidebar(host, getTabs) {
     open: (row) => navigate({ ...showDetail(row), ...(row.hostId ? { hostId: row.hostId } : {}) }),
   });
   // Chats の一覧が描き直されたら（走る・待つ・既読が動いた）、bot の状態とタブの点を合わせる
-  const disconnectRender = side?.onRender?.(() => { if (S.stale && !loading) load(); else paintDots(); });
+  const disconnectRender = side?.onRender?.(() => { if (S.stale && !loading) load(takeWanted()); else paintDots(); });
 
   // タブは setupChannels が部品を並べた直後に作る。それを待ってから描く
   queueMicrotask(() => {
@@ -807,13 +843,14 @@ export function createSidebar(host, getTabs) {
 
   const RELOAD_ON = new Set(['channelsChanged', 'channelPost', 'channelRead', 'channelThread', 'botsChanged']);
   return {
-    onEvent(ev) {
-      if (RELOAD_ON.has(ev?.type)) reloadSoon();
-      else if (S.stale && !loading) load();
+    /** sourceHost = 出来事を受けた接続。出来事に hostId が無いとき（手元の出来事）の発生元。渡らなければ全ホスト */
+    onEvent(ev, replay, sourceHost) {
+      if (RELOAD_ON.has(ev?.type)) reloadSoon(ev.hostId ?? sourceHost);
+      else if (S.stale && !loading) load(takeWanted());
     },
     show(view) { S.view = view ?? null; useRoutineStores(); paint(); },
     hide() { S.view = null; useRoutineStores(); paint(); },
-    sideTabChanged(tab) { side?.setFace?.(tab, tab === 'chats' && host.repaintChats ? { repaint: host.repaintChats } : undefined);paintDots(); if (S.stale) load(); },
+    sideTabChanged(tab) { side?.setFace?.(tab, tab === 'chats' && host.repaintChats ? { repaint: host.repaintChats } : undefined);paintDots(); if (S.stale) load(takeWanted()); },
     /** bot の面へ切り替えたが、その面で開いたものが無い（web/channels/index.mjs） */
     reloadSoon, defaultView, openDefault, validView, inWorkspace, inCurrentWorkspace,
     callChannel: (at, id) => S.channels.find(c => c.id === id && (c.hostId ?? 'local') === at),
