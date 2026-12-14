@@ -83,11 +83,20 @@ export function wireHosts({ protocolVersion }) {
       return app.localRequestHost('plusCloudStoppedRead', { tenantId, hostId: shared ? hostId : null, kind, params });
     },
   });
+  const isCloudHost = hostId => app.state?.work?.remoteHosts?.[hostId]?.cloud === true
+    || app.mainControls?.plusHosts?.()?.some(h => h.id === hostId && h.kind === 'cloud') === true;
+  /**
+   * 受信箱・あなた待ちが、手元のほかに読むホスト: 今つながっている（ready）クラウドのホスト（組織の共有ホストなど）。
+   * 組織のホストで起きた bot の完了・@ の知らせ・承認待ちは、そのホストの受信箱にある。手元の受信箱だけでは見えない
+   */
+  app.notificationHosts = () => (app.hostConnections?.openHosts?.() ?? [])
+    .filter(id => id && id !== 'local' && id !== ownHostId()
+      && (isCloudHost(id) || (app.plusHost?.status?.hosts ?? []).some(h => h?.id === id && h.kind === 'cloud'))
+      && app.hostConnections.hostConnection(id).state === 'ready');
   app.hostConnections = createHostConnections({
     localHostId: ownHostId, local: app.transport, plus: app.plusHost ?? null, desktop: desktopHostBridge,
     // デスクトップの口がクラウドかは、main が一覧に付けた印で分かる（止まったクラウドは送るときに起こす）
-    isCloudHost: hostId => app.state?.work?.remoteHosts?.[hostId]?.cloud === true
-      || app.mainControls?.plusHosts?.()?.some(h => h.id === hostId && h.kind === 'cloud') === true,
+    isCloudHost,
     stoppedRead,
     onOpen(hostId, connection) {
       if (connection.kind === 'local' || connection.kind === 'base') return;
@@ -100,6 +109,9 @@ export function wireHosts({ protocolVersion }) {
           app.hostStartup?.hostCapabilities?.(null, hostId).catch(() => {});
           // つなぎ直したホストのエージェントの一覧は読み直す（入れた・直したエージェントを入力欄に出す。web/host-agents.mjs）
           app.hostAgents?.forget(hostId);
+          // つながったクラウドのホストの受信箱・あなた待ちを、手元の分と合わせて読み直す（切れている間の分も拾う）
+          void app.notificationInbox?.reconnected();
+          void app.openWaits?.reconnected();
           declareMainWatch(hostId, (command, args) => connection.command(command, args));
         } else if (state !== 'ready' && prevState === 'ready') {
           app.approvals?.disconnectHost?.(hostId);

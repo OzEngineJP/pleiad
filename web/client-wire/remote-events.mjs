@@ -4,7 +4,7 @@
 // 気づかれずに生まれる。チャンネルの bot の返事が開き直すまで出なかった不具合の原因）。
 // 使うのは web/client-wire/hosts.mjs の onRemoteHostMessage だけ（判定を別の場所で繰り返さない）。
 //
-//   channel … 会話の id を持たないが、そのホストのチャンネル・DM・スレッド・ルーティンの画面を動かす。hostId を添えて渡す
+//   channel … 会話の id を持たないが、そのホストのチャンネル・DM・スレッド・ルーティン・受信箱の画面を動かす。hostId を添えて渡す
 //             （受ける側 web/channels/index.mjs は、見ているホストと違うものを開いている面へ渡さない）
 //   special … onRemoteHostMessage が種類ごとに処理する（承認の札・稼働の一覧）。手元の状態を上書きしない
 //   session … 会話の出来事。sessionId があれば、出所のホストを添えて手元へ渡す。無ければ捨てる（そのホスト全体の値で手元を上書きしない）
@@ -13,6 +13,7 @@ const POLICY_GROUPS = {
   channel: [
     'channelsChanged', 'channelPost', 'channelReaction', 'channelThread', 'channelRead', 'botsChanged', 'routinesChanged',
     'botNextActionsChanged',   // 入力欄の bot の候補。bot の返事のあとに変わる
+    'notificationsChanged',   // 受信箱・あなた待ちの件数が変わった印。受ける側（web/notifications.mjs inboxChanged）は届いた数ではなく、手元とつながっているクラウドのホストを読み直して数える
   ],
   special: ['waitingCards', 'running'],
   session: [
@@ -33,7 +34,7 @@ const POLICY_GROUPS = {
     'agentAccountsChanged', 'claudeAccountsChanged', 'claudeSdk', 'claudeLogin', 'compatEndpointsChanged', 'apiKeysChanged', 'secretsChanged',
     'delegationRoutingChanged', 'usageChanged', 'autoCompactionSettings', 'codexCli', 'prefs', 'settingsChanged', 'schedules', 'mcpAuth',
     'notifyStatus', 'plusStatus', 'plusSyncStatus', 'remoteStatus', 'remotePairing', 'workspaceHostsChanged', 'statusProgress', 'chromeBrowser',
-    'botEnablementChanged', 'notificationsChanged', 'todoWaits',   // 通知・ToDo の待ちの一覧は手元のもの
+    'botEnablementChanged', 'todoWaits',   // ToDo の待ちの一覧は手元のもの
     'call',   // 通話の合図は通話の部品が口のフレームを直接読む（web/call/engine.mjs）
     'memoryChanged', 'brainChanged', 'todoListChanged', 'worktreesChanged', 'agentTaskChanged', 'read', 'statusIcon',
   ],
