@@ -82,7 +82,7 @@ const WITH_LINK = {
   references: {},
 };
 /** 自分のホストの実 ID（hello で分かる。別名 'local' は無い） */
-const OWN = 'ownhostownhostownhostownh';
+const OWN = 'ownhostownhostownhoqgp5zic';
 const refuse = (code: string) => Object.assign(new Error(code), { code });
 
 let readPage: ReturnType<typeof vi.fn>;
@@ -271,12 +271,12 @@ test('消えたページ・見る権限の無いページは札にし、読め�
 });
 
 test('ほかの PC の会話の中のページは、その PC から読み、見るだけ（押しても開かない）', async () => {
-  configure({ viewHost: () => ({ hostId: 'host-b', sessionId: 'sess-b' }), hostName: () => '家の PC' });
+  configure({ viewHost: () => ({ hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', sessionId: 'sess-b' }), hostName: () => '家の PC' });
   const host = place('msg-ref-card', pageUrl('pg-1'));
   expect(host.textContent).toContain('家の PC');
   show();
   await screen.findByText('設計メモ');
-  expect(readPage).toHaveBeenCalledWith({ pageId: 'pg-1', place: 'pc', hostId: 'host-b', sessionId: 'sess-b' });
+  expect(readPage).toHaveBeenCalledWith({ pageId: 'pg-1', place: 'pc', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', sessionId: 'sess-b' });
   const card = host.querySelector<HTMLElement>('.page-ref')!;
   expect(card.getAttribute('role')).toBeNull();
   fireEvent.click(card);
@@ -311,7 +311,7 @@ test('本文のページのリンクは Ctrl で外のブラウザーで開き�
   fireEvent.click(bodyLink('#pleiad/pages/pg-1'), { ctrlKey: true });
   expect(openExternalLink).toHaveBeenLastCalledWith(pageUrl('pg-1'));
 
-  configure({ viewHost: () => ({ hostId: 'host-b', sessionId: 'sess-b' }) });
+  configure({ viewHost: () => ({ hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', sessionId: 'sess-b' }) });
   const remote = bodyLink('#pleiad/pages/pg-1');
   const ctrl = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true });
   const middle = new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 });

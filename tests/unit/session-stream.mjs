@@ -146,7 +146,7 @@ async function selectionTest(t) {
     context.applyWaitingCards({ type: 'waitingCards', hostInstance, revision, cards });
   const css = globalThis.CSS;
   globalThis.CSS ??= window.CSS ?? { escape: String };
-  setOwnHostSource(() => 'host-own');
+  setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73');
   try {
     deliver(event("先頭", 1)); // Not viewing this session yet.
     const selection = context.select('target');

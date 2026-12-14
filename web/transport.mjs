@@ -1,3 +1,4 @@
+import { isHostId } from './host-ref.mjs';
 import { createSlowClient } from './slow-client.mjs';
 import { createPlusHostTransport } from './plus-host-transport.mjs';
 
@@ -239,10 +240,11 @@ export function createHostStartupOperations({ request, transport, hostConnection
  *   message: (key: string) => string,
  *   canSend: (command: string, args: Record<string, unknown>) => boolean,
  *   fetchBulk: (url: string, noteBytes?: (bytes: number) => void) => Promise<unknown>,
+ *   onHostChanged?: () => void,
  *   onReply?: (reply: { command: string, args: Record<string, any>, ms: number, bytes: number, bulk: boolean }) => void
  * }} options
  */
-export function createTransport({ message, canSend, fetchBulk, onReply = null }) {
+export function createTransport({ message, canSend, fetchBulk, onHostChanged, onReply = null }) {
   let connection = null;
   let readyFrame = null;
   let helloHostId = null; // 接続の hello が名乗った、つないだホスト自身の ID。つなぎ直しの間も覚えておく
@@ -281,7 +283,16 @@ export function createTransport({ message, canSend, fetchBulk, onReply = null })
     if (connection !== opened) return;
     const frame = JSON.parse(data);
     if (frame.kind !== 'response') {
-      if (frame.kind === 'ready') { readyFrame = frame; if (typeof frame.hostId === 'string' && frame.hostId) helloHostId = frame.hostId; }
+      if (frame.kind === 'ready') {
+        // 自分の ID が変わったら、古い持ち主・未読・パネルの表へ新しい接続の出来事を流さない。
+        if (onHostChanged && helloHostId && isHostId(frame.hostId) && helloHostId !== frame.hostId) {
+          disconnect();
+          onHostChanged();
+          return;
+        }
+        readyFrame = frame;
+        if (isHostId(frame.hostId)) helloHostId = frame.hostId;
+      }
       for (const listener of listeners) listener(frame, opened.generation);
       if (frame.kind === 'ready') notifyStatus();
       return;
@@ -383,8 +394,9 @@ export function createClientTransport({ document = globalThis.document, location
   // 起動は必ず入口（web/client-wire/frame.mjs の enterPlus）を通るので、入口の判定まで quiet でない読み込みを待たせる
   const plusBrowser = startup ? createPlusBrowserTransport(startup.content, location, send, { entrance: true }) : null;
   const watched = (opts) => createTransport({ ...opts, onReply: notifyReply });
-  const plusHost = plusBrowser ? createPlusHostTransport({ createTransport: watched, plusBrowser, protocolVersion, fetch: send, ...options }) : null;
-  const transport = plusHost ?? watched({ ...options, fetchBulk });
+  const onHostChanged = () => location.reload();
+  const plusHost = plusBrowser ? createPlusHostTransport({ createTransport: watched, onHostChanged, plusBrowser, protocolVersion, fetch: send, ...options }) : null;
+  const transport = plusHost ?? watched({ ...options, fetchBulk, onHostChanged });
   replyWatch.relay = Boolean(plusHost) || Boolean(globalThis.window?.plyRemote);
   const slowClient = createSlowClient({
     isConnected: () => transport.connected,

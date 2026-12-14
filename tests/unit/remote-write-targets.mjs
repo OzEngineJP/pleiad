@@ -28,7 +28,7 @@ export const name = 'remote-write-targets';
 export const title = 'ほかのホストの会話の操作を、そのホストへ送る（手元のデータを書き換えない）';
 
 // 自分のホストの実 ID（hello の hostId の形）。手元を表す別名は持たない
-const OWN = 'ownhostownhostownhostownh';
+const OWN = 'ownhostownhostownhoqgp5zic';
 
 /** 添付の送り（attachStart → attachChunk → attachFinish）に、どちらの口でも答える */
 function attachReply(command, args) {
@@ -45,13 +45,13 @@ function twoHosts() {
   const local = [];
   const remote = [];
   const remoteConn = {
-    hostId: 'host-b', kind: 'desktop', state: 'ready', generation: 1,
-    command: async (command, args) => { remote.push({ command, args }); return { from: 'host-b', ...attachReply(command, args) }; },
+    hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', kind: 'desktop', state: 'ready', generation: 1,
+    command: async (command, args) => { remote.push({ command, args }); return { from: 'hostbzzzzzzzzzzzzzzq4kuqxt', ...attachReply(command, args) }; },
   };
   const router = createHostRouter({
     localHostId: () => OWN,
     localRequestHost: async (command, args) => { local.push({ command, args }); return { from: 'local', ...attachReply(command, args) }; },
-    hostConnections: { hostConnection: id => (id === 'host-b' ? remoteConn : { hostId: id, kind: 'none', state: 'error', generation: 0 }) },
+    hostConnections: { hostConnection: id => (id === 'hostbzzzzzzzzzzzzzzq4kuqxt' ? remoteConn : { hostId: id, kind: 'none', state: 'error', generation: 0 }) },
   });
   return { router, local, remote };
 }
@@ -63,7 +63,7 @@ export default async function (t) {
   // ---------------------------------------------------------------- P1: worktree の残す・退避・捨てる
   {
     const { router, local, remote } = twoHosts();
-    router.setCurrent('host-b', 'remote-sid');
+    router.setCurrent('hostbzzzzzzzzzzzzzzq4kuqxt', 'remote-sid');
     const { worktrees } = createSideToolOperations({ request: router.requestHost });
     await worktrees.discard({ id: 'ab12' }, 'remote-sid');
     await worktrees.archive({ id: 'ab12' }, 'remote-sid');
@@ -75,7 +75,7 @@ export default async function (t) {
   {
     // 右パネルのページ（git の面・ブラウザーの面）からの頼み。頼んだ会話（scope.sessionId）のホストへ送る
     const { router, local, remote } = twoHosts();
-    router.setCurrent('host-b', 'remote-sid');
+    router.setCurrent('hostbzzzzzzzzzzzzzzq4kuqxt', 'remote-sid');
     const operations = createSideToolOperations({ request: router.requestHost });
     const handle = createPageRequestHandler({
       operations, currentSession: () => 'remote-sid', knownSession: () => true, worktrees: operations.worktrees,
@@ -104,7 +104,7 @@ export default async function (t) {
     const { router, local, remote } = twoHosts();
     router.setCurrent(OWN, null);
     const { worktrees } = createSideToolOperations({ request: router.requestHost });
-    const draft = { cwd: 'D:/dev/repo', cwdHost: 'host-b' };
+    const draft = { cwd: 'D:/dev/repo', cwdHost: 'hostbzzzzzzzzzzzzzzq4kuqxt' };
     const applied = [];
     const ok = await startConversationWorktree({
       split: worktrees.split, sessionId: null, cwd: draft.cwd, hostId: draft.cwdHost, draft,
@@ -137,7 +137,7 @@ export default async function (t) {
   {
     // ほかのホストの会話を開いている。作業の面の子（child-1）はまだルーターが知らない
     const { router, local, remote } = twoHosts();
-    router.setCurrent('host-b', 'remote-sid');
+    router.setCurrent('hostbzzzzzzzzzzzzzzq4kuqxt', 'remote-sid');
     const support = supportOn(router);
     await support.cancelTask('task-1', 'child-1');
     await support.abort('child-1');
@@ -149,7 +149,7 @@ export default async function (t) {
   }
   {
     const { router, local, remote } = twoHosts();
-    router.setCurrent('host-b', 'remote-sid');
+    router.setCurrent('hostbzzzzzzzzzzzzzzq4kuqxt', 'remote-sid');
     const support = supportOn(router);
     await support.retryTask('task-1', { backend: 'codex' }, {});
     t.ok('C19: ほかのホストの会話のカードのやり直しは、そのホストへ送る', local.length === 0
@@ -160,12 +160,12 @@ export default async function (t) {
     const { router, local, remote } = twoHosts();
     router.setCurrent(OWN, 'local-sid');
     const support = supportOn(router);
-    await support.retryTask('task-2', {}, { sessionId: 'thread-sid', hostId: 'host-b' });
+    await support.retryTask('task-2', {}, { sessionId: 'thread-sid', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
     t.ok('C19: ほかのホストのチャンネルのカードのやり直しは、チャンネルのホストへ送る', local.length === 0 && remote.length === 1, JSON.stringify({ local, remote }));
   }
   {
     const { router, local, remote } = twoHosts();
-    router.setCurrent('host-b', 'remote-sid');
+    router.setCurrent('hostbzzzzzzzzzzzzzzq4kuqxt', 'remote-sid');
     const support = supportOn(router);
     await support.markCompletionsRead([['remote-sid', 5], ['local-row', 3]]);
     t.ok('S2: 既読は会話のホストごとに分けて送る（ほかのホストの会話の既読を手元へ送らない）',
@@ -174,7 +174,7 @@ export default async function (t) {
   }
   {
     const { router, local, remote } = twoHosts();
-    router.setCurrent('host-b', 'remote-sid');
+    router.setCurrent('hostbzzzzzzzzzzzzzzq4kuqxt', 'remote-sid');
     const support = supportOn(router);
     await support.invokeFor('remote-sid', 'brain.wakeCancel', { botId: 'bot-1', id: 'wake-1' });
     t.ok('C44: ほかのホストの会話のボードから bot の起こしを取り消すと、その会話のホストへ送る（手元の bot の起こしを消さない）',
@@ -199,7 +199,7 @@ export default async function (t) {
   // ---------------------------------------------------------------- P4: 見直しの依頼の新しい会話
   {
     const { router, local, remote } = twoHosts();
-    router.setCurrent('host-b', 'remote-sid');
+    router.setCurrent('hostbzzzzzzzzzzzzzzq4kuqxt', 'remote-sid');
     const state = { current: 'remote-sid', sessions: [], busy: false, loadingSession: null, cwd: 'D:/repo' };
     const selection = createMainConversationSelection({
       state, runtime: { homeDir: 'C:/home' }, html: { t: key => key }, sys: () => ({}),
@@ -223,7 +223,7 @@ export default async function (t) {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'write-targets-'));
     const servers = [], clients = [];
     try {
-      for (const id of ['local', 'host-b']) {
+      for (const id of ['local', 'hostbzzzzzzzzzzzzzzq4kuqxt']) {
         const server = await startServer({ dataDir: path.join(root, id), env: { PLEIAD_BACKENDS: 'fake' } });
         servers.push(server);
         const client = await openWs({ port: server.port, token: server.token });
@@ -232,32 +232,32 @@ export default async function (t) {
       const [local, remote] = clients;
       const router = createHostRouter({
         localHostId: () => OWN, localRequestHost: local.cmd,
-        hostConnections: { hostConnection: id => id === 'host-b'
+        hostConnections: { hostConnection: id => id === 'hostbzzzzzzzzzzzzzzq4kuqxt'
           ? { hostId: id, kind: 'desktop', state: 'ready', generation: 1, command: remote.cmd } : null },
       });
       const session = client => client.cmd('newSession', { backend: 'fake', cwd: root });
       const home = await session(local), away = await session(remote);
       router.setCurrent(OWN, home.sessionId);
-      router.noteSessionHost(away.sessionId, 'host-b');
+      router.noteSessionHost(away.sessionId, 'hostbzzzzzzzzzzzzzzq4kuqxt');
       const actions = createChannelActions(router.requestHost);
       const here = createBotEnablement((op, args) => local.cmd('invoke', { op, args }));
       const on = createHostBotEnablements(here, actions.invokeOn, { ownHostId: () => OWN });
       t.ok('H2: 自分のホストの実 ID は手元の確認を使う', on(OWN) === here);
       t.ok('H2: 宛先が空なら、手元へ倒さず NO_HOST で失敗する', [null, ''].every((id) => { try { on(id); return false; } catch (error) { return error?.code === 'NO_HOST'; } }));
-      const there = on('host-b');
-      t.ok('H2: ほかのホストの確認はホストごとに保つ', there !== here && on('host-b') === there);
-      t.ok('H2: 手元に確認がなければ作らない', createHostBotEnablements(null, actions.invokeOn)('host-b') === null);
+      const there = on('hostbzzzzzzzzzzzzzzq4kuqxt');
+      t.ok('H2: ほかのホストの確認はホストごとに保つ', there !== here && on('hostbzzzzzzzzzzzzzzq4kuqxt') === there);
+      t.ok('H2: 手元に確認がなければ作らない', createHostBotEnablements(null, actions.invokeOn)('hostbzzzzzzzzzzzzzzq4kuqxt') === null);
       await there.write(true);
       t.ok('H2: 作成先だけで bot が有効になり、手元はオフのまま',
         await there.read() === true && await here.read() === false &&
         (await remote.cmd('invoke', { op: 'bots.enabled', args: {} })).value === true);
-      const bot = await actions.invokeOn('host-b', 'bots.create', { name: 'helper', backend: 'fake' });
-      const channel = await actions.invokeOn('host-b', 'channels.create', { name: 'ops' });
-      const routine = await invokeRoutineHost(actions, 'host-b', 'routines.create', {
+      const bot = await actions.invokeOn('hostbzzzzzzzzzzzzzzq4kuqxt', 'bots.create', { name: 'helper', backend: 'fake' });
+      const channel = await actions.invokeOn('hostbzzzzzzzzzzzzzzq4kuqxt', 'channels.create', { name: 'ops' });
+      const routine = await invokeRoutineHost(actions, 'hostbzzzzzzzzzzzzzzq4kuqxt', 'routines.create', {
         name: 'daily', botId: bot.id, channelId: channel.id, prompt: 'echo:hello',
         trigger: { kind: 'daily', at: '03:00', weekdaysOnly: false },
       });
-      const run = await invokeRoutineHost(actions, 'host-b', 'routines.run', { routineId: routine.id });
+      const run = await invokeRoutineHost(actions, 'hostbzzzzzzzzzzzzzzq4kuqxt', 'routines.run', { routineId: routine.id });
       await supportOn(router).invokeFor(away.sessionId, 'todos.add', { sessionId: away.sessionId, items: [{ title: 'remote task' }] });
       for (const client of clients) {
         const read = (op, args = {}) => client.cmd('invoke', { op, args });
@@ -297,7 +297,7 @@ export default async function (t) {
       };
     }
     // チャンネルの置き場（sessionId はチャンネルの id で、ルーターは会話として知らない）。見ている面のホストを宛先にする
-    const done = await sendAttachment({ cmd: router.requestHost, file, sessionId: 'channel-1', hostId: 'host-b' });
+    const done = await sendAttachment({ cmd: router.requestHost, file, sessionId: 'channel-1', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
     const ownRemote = remote.length;
     const localBeforeOwn = local.length;
     // 自分のホストのチャンネル（面のホストは自分の実 ID）は、手元へ置く
@@ -321,7 +321,7 @@ export default async function (t) {
       const pasted = createPasteImages({
         cmd: router.requestHost,
         editor: () => ({ forgetPending: async () => {} }),
-        entry: base => ({ sent: 0, bucket: 'channel-1', hostId: base.name === 'remote' ? 'host-b' : OWN, cancelled: false, failed: null, placed: true, ...base }),
+        entry: base => ({ sent: 0, bucket: 'channel-1', hostId: base.name === 'remote' ? 'hostbzzzzzzzzzzzzzzq4kuqxt' : OWN, cancelled: false, failed: null, placed: true, ...base }),
         bucketOf: u => u.bucket,
         hostOf: u => u.hostId ?? null,
         uploadFile: async () => true, finished: async () => {}, dropped: () => {},
@@ -396,7 +396,7 @@ export default async function (t) {
   {
     // ほかのホストを開いているのに、ホストのものを書く操作に宛先が無ければ、どちらへも送らず NO_HOST で失敗する
     const { router, local, remote } = twoHosts();
-    router.setCurrent('host-b', 'remote-sid');
+    router.setCurrent('hostbzzzzzzzzzzzzzzq4kuqxt', 'remote-sid');
     const { worktrees } = createSideToolOperations({ request: router.requestHost });
     const error = await worktrees.discard({ id: 'ab12' }).then(() => null, e => e);
     t.ok('宛先の無い worktree の捨てるは NO_HOST で失敗し、どちらへも送らない',
@@ -420,7 +420,7 @@ export default async function (t) {
     const { worktrees } = createSideToolOperations({ request: router.requestHost });
     router.setCurrent(OWN, 'local-sid');
     await worktrees.discard({ id: 'ab12' }, 'local-sid');
-    router.setCurrent('host-b', 'remote-sid');
+    router.setCurrent('hostbzzzzzzzzzzzzzzq4kuqxt', 'remote-sid');
     await worktrees.discard({ id: 'ab12' }, 'remote-sid');
     await router.requestHost('markRead', { reads: [], hostId: OWN });
     await router.requestHost('invoke', { op: 'settings.get', args: { key: 'k' } });

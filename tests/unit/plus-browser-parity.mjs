@@ -10,7 +10,7 @@ import { setOwnHostSource } from '../../web/host-ref.mjs';
 export const name = 'plus-browser-parity';
 export const title = 'Plus のブラウザー版: 起動で新しい会話を作らず最後の会話を開く・確かめられない worktree の警告を出さない';
 
-const OWN = 'ownhostownhostownhostownh';
+const OWN = 'ownhostownhostownhoqgp5zic';
 
 async function boot({ openNewest, rows, initialAddress = null, current = null, hostId = OWN, listed = false, channels = false, deleted = null, duringWait }) {
   const calls = { select: [], startNew: 0 };

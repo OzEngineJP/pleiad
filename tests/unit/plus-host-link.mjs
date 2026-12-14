@@ -9,7 +9,7 @@ import { createPlusHostLink, noticeOf } from '../../web/plus-host-link.mjs';
 import { requestCreation } from '../../web/bot-enablement.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
 
-const OWN = 'ownhostownhostownhostownh';
+const OWN = 'ownhostownhostownhoqgp5zic';
 
 export const name = 'plus-host-link';
 export const title = 'Plus のホストの接続 → 入口の案内（クラウドの自動起動・理由と次の一手・やり直し）';

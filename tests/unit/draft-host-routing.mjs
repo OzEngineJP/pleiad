@@ -2,7 +2,7 @@
 //   - 保存も「会話があるか」の確かめも、下書きのホストへ送る（画面を開き直して会話のホストをルーターが忘れても、手元へ送らない）
 //   - 捨てるのは、そのホスト自身が「会話が無い」と答えたときだけ（本当に消した会話）
 //   - ホストの口が使えない（止まったクラウド・切れている）ときは、起こさず・待たず・捨てず、更新は止めない
-//   - ホストを持たない下書き（前の版が残したもの）は、どこへも送らず（NO_HOST）、捨てない。その会話を開いて書けば、ホストを持つ
+//   - ホストを持たない下書き（前の版が残したもの）は、どこへも送らず、捨てない。その会話を開いて書けば、ホストを持つ
 //   - 手元のホストだけを使う人の動きは変えない（手元の会話は手元へ送り、手元が「無い」と答えれば捨てる）
 import { createHostRouter } from '../../web/host-router.mjs';
 import { createConversationDrafts, createDraftSessionExists } from '../../web/ui/data/conversation-drafts.mjs';
@@ -10,10 +10,12 @@ import { createConversationDrafts, createDraftSessionExists } from '../../web/ui
 export const name = 'draft-host-routing';
 export const title = '下書きの宛先: 保存も確かめも下書きのホストへ・そのホストが「無い」と答えたときだけ捨てる・使えないホストは待たずに残す';
 
-const OWN = 'ownhostownhostownhostownh';
+const OWN = 'ownhostownhostownhoqgp5zic';
+// 組織のホストの ID（中継の ID と同じ形 /^[a-z2-7]{26}$/）
+const HOST_ORG = 'hostorgzzzzzzzzzzzzzzzzzzz';
 const throws = async (promise) => { try { await promise; return null; } catch (e) { return e.message; } };
 const notFound = () => Object.assign(new Error('session not found'), { code: 'SESSION_NOT_FOUND' });
-const stopped = () => Object.assign(new Error('cloud-stopped'), { hostId: 'org', state: 'cloud-stopped' });
+const stopped = () => Object.assign(new Error('cloud-stopped'), { hostId: HOST_ORG, state: 'cloud-stopped' });
 
 function rig() {
   const log = { local: [], org: [] };
@@ -61,12 +63,12 @@ export default async function (t) {
     const { log, reply, open, clear, store } = rig();
     reply.org.save = () => { throw stopped(); };
     const first = open();
-    first.router.setCurrent('org', 's-org');
+    first.router.setCurrent(HOST_ORG, 's-org');
     await throws(first.drafts.edit('s-org', { text: '組織の書きかけ', attached: [] }, { debounce: false }));
     const kept = first.drafts.get('s-org');
-    t.ok('下書きにその会話のホストを持たせる', kept?.hostId === 'org' && kept.dirty === true, JSON.stringify(kept));
+    t.ok('下書きにその会話のホストを持たせる', kept?.hostId === HOST_ORG && kept.dirty === true, JSON.stringify(kept));
     t.ok('普段の保存は会話のホストへ送る（手元へは送らない）', log.org.length === 1 && log.org[0].args.sessionId === 's-org' && log.local.length === 0, JSON.stringify(log));
-    t.ok('端末に残る下書きもホストを持つ', JSON.parse(store.get('pleiad-drafts-v1'))[0][1].hostId === 'org');
+    t.ok('端末に残る下書きもホストを持つ', JSON.parse(store.get('pleiad-drafts-v1'))[0][1].hostId === HOST_ORG);
 
     // ---- 画面を開き直す。ルーターは会話のホストを忘れているが、下書きが覚えている
     clear();
@@ -76,14 +78,14 @@ export default async function (t) {
     await second.drafts.flush();
     t.ok('開き直した後の保存も、下書きのホストへ送る（手元へ送らない）', log.org.length === 1 && log.org[0].args.sessionId === 's-org' && log.local.length === 0, JSON.stringify(log));
     t.ok('ホストへ送る宛先の印は、ホストへは渡さない', !('hostId' in log.org[0].args));
-    t.ok('保存できた下書きは、保存済みになる', second.drafts.get('s-org')?.dirty === false && second.drafts.get('s-org')?.hostId === 'org');
+    t.ok('保存できた下書きは、保存済みになる', second.drafts.get('s-org')?.dirty === false && second.drafts.get('s-org')?.hostId === HOST_ORG);
   }
 
   // ---- ホストの口が使えないときは、起こさず・待たず・捨てず、更新は止めない
   {
     const { log, open } = rig();
-    const away = open({ ready: id => id !== 'org' });
-    away.drafts.replace('s-org', { text: '組織の書きかけ', attached: [], dirty: true, hostId: 'org' });
+    const away = open({ ready: id => id !== HOST_ORG });
+    away.drafts.replace('s-org', { text: '組織の書きかけ', attached: [], dirty: true, hostId: HOST_ORG });
     const run = await throws(away.drafts.flush());
     t.ok('使えないホストの下書きは保存も確かめも試さない', log.org.length === 0 && log.local.length === 0, JSON.stringify(log));
     t.ok('使えないホストがあっても更新は止めない', run === null);
@@ -96,7 +98,7 @@ export default async function (t) {
     reply.org.save = () => { throw stopped(); };
     reply.org.exists = () => { throw stopped(); };
     const app = open();
-    app.drafts.replace('s-org', { text: '組織の書きかけ', attached: [], dirty: true, hostId: 'org' });
+    app.drafts.replace('s-org', { text: '組織の書きかけ', attached: [], dirty: true, hostId: HOST_ORG });
     t.ok('保存の途中で止まったクラウドは、更新を止めない', (await throws(app.drafts.flush())) === null);
     t.ok('止まったクラウドの下書きは残る', app.drafts.get('s-org')?.text === '組織の書きかけ');
   }
@@ -107,7 +109,7 @@ export default async function (t) {
     reply.org.save = () => { throw new Error('セッションが見つかりません'); };
     reply.org.exists = () => { throw notFound(); };
     const app = open();
-    app.drafts.replace('s-gone', { text: '消した会話の下書き', attached: [], dirty: true, hostId: 'org' });
+    app.drafts.replace('s-gone', { text: '消した会話の下書き', attached: [], dirty: true, hostId: HOST_ORG });
     t.ok('ホストが「無い」と答えても更新は止めない', (await throws(app.drafts.flush())) === null);
     t.ok('「無い」と確かめたのは、下書きのホスト（手元ではない）', log.org.some(e => e.command === 'invoke' && e.args.op === 'sessions.get') && log.local.length === 0, JSON.stringify(log));
     t.ok('そのホストが「無い」と答えた下書きは捨てる', app.drafts.get('s-gone') === undefined);
@@ -121,7 +123,7 @@ export default async function (t) {
     const { reply, open } = rig();
     reply.org.save = () => { throw new Error('disk'); };
     const app = open();
-    app.drafts.replace('s-org', { text: '組織の書きかけ', attached: [], dirty: true, hostId: 'org' });
+    app.drafts.replace('s-org', { text: '組織の書きかけ', attached: [], dirty: true, hostId: HOST_ORG });
     t.ok('会話があるのに保存できなければ更新を止める', (await throws(app.drafts.flush())) === 'disk');
     t.ok('止めたときも下書きは残る', app.drafts.get('s-org')?.text === '組織の書きかけ');
   }
@@ -134,14 +136,14 @@ export default async function (t) {
     const app = open();
     app.drafts.replace('s-old', { text: '前の版の下書き', attached: [], dirty: true });
     const failed = await throws(app.drafts.flush());
-    t.ok('ホストを持たない下書きは、手元へ送らず宛先なし（NO_HOST）で失敗する', /NO_HOST/.test(failed ?? '') && log.local.length === 0 && log.org.length === 0, JSON.stringify({ failed, log }));
+    t.ok('ホストを持たない下書きは、どこへも送らず更新を止めない', failed === null && log.local.length === 0 && log.org.length === 0, JSON.stringify({ failed, log }));
     t.ok('ホストを持たない下書きは捨てない（別のホストの会話かもしれない）', app.drafts.get('s-old')?.text === '前の版の下書き');
     clear();
     reply.org.save = () => ({});
-    app.router.setCurrent('org', 's-old');
+    app.router.setCurrent(HOST_ORG, 's-old');
     await app.drafts.edit('s-old', { text: '前の版の下書き', attached: [], dirty: false }, { debounce: false });
     t.ok('会話を開いて保存すれば、その会話のホストへ送る', log.org.length === 1 && log.local.length === 0, JSON.stringify(log));
-    t.ok('保存するとホストを持つ', app.drafts.get('s-old')?.hostId === 'org' && app.drafts.get('s-old')?.dirty === false);
+    t.ok('保存するとホストを持つ', app.drafts.get('s-old')?.hostId === HOST_ORG && app.drafts.get('s-old')?.dirty === false);
   }
 
   // ---- 手元のホストだけを使う人: 手元の会話は手元へ送り、手元が「無い」と答えたら捨てる。保存できれば何も変わらない

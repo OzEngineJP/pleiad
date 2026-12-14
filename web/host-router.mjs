@@ -242,7 +242,7 @@ export function createHostRouter({
   }
 
   function hostForRequest(command, args = {}) {
-    const explicitHost = typeof args?.hostId === 'string' && args.hostId ? args.hostId : null;
+    const explicitHost = args?.hostId ? hostIdOf(args.hostId, command) : null;
     // 承認・秘密の回答・シェルの止めは、明示の hostId があっても持ち主のホストにだけ送る（ほかのホストへ渡さない）
     if (command === 'resolvePermission') return hostOfId(approvalHosts, args?.id, 'approval', { explicitHost });
     if (command === 'invoke' && args?.op === 'secrets.answerRequest') {

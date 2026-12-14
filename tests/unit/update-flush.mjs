@@ -22,6 +22,7 @@ export default async function (t) {
   const state = { current: 's1', loadingSession: null, attached: [] };
   const draftsSaved = [];
   const existingSessions = new Set(['s1', 'd1', 'd2']);
+  const hostId = 'a'.repeat(26);
   const drafts = createConversationDrafts({
     generation: () => 0,
     changed: () => {},
@@ -68,7 +69,7 @@ export default async function (t) {
   t.ok('両方が終われば進む', done);
 
   // ---- 汚れた下書きは保存し直し、失敗は止める（書きかけを失うおそれ）
-  drafts.replace('d1', { text: 'かきかけ', attached: [], dirty: true });
+  drafts.replace('d1', { hostId, text: 'かきかけ', attached: [], dirty: true });
   drafts.replace('d2', { text: '保存済み', attached: [], dirty: false });
   drafts.replace('', { text: '仮置き', dirty: true });   // 会話の無い下書きは保存しない
   const failingDraft = flush();
@@ -85,19 +86,9 @@ export default async function (t) {
 
   // ---- サーバーに無い会話の下書きは保存できないので、更新を止めない（捨てずに端末に残す）
   drafts.replace('gone', { text: '消えた会話の下書き', attached: [], dirty: true });
-  const missingDraft = flush();
-  await settle();
-  t.ok('消えた会話の下書きも保存を試す', draftsSaved.length === 1 && draftsSaved[0].id === 'gone', JSON.stringify(draftsSaved.map(d => d.id)));
-  draftsSaved[0].reject(new Error('セッションが見つかりません'));
-  t.ok('会話が無ければ保存の失敗で更新を止めない', (await throws(missingDraft)) === null);
-  // 「いま繋がっているホストに無い」は、消した会話と、別のワークスペース（組織）の会話を区別できない。書きかけは端末に残す
-  t.ok('保存できない下書きは端末に残す（別のワークスペースの会話かもしれない）', drafts.get('gone')?.text === '消えた会話の下書き' && drafts.get('gone')?.dirty === true);
-  draftsSaved.length = 0;
-  const again = flush();
-  await settle();
-  draftsSaved[0].reject(new Error('セッションが見つかりません'));
-  t.ok('残した下書きがあっても次の更新も止まらない', (await throws(again)) === null);
-  draftsSaved.length = 0;
+  t.ok('ホストの印がない下書きは送らず、更新を止めない', (await throws(flush())) === null && draftsSaved.length === 0);
+  t.ok('送れない下書きは端末に残す', drafts.get('gone')?.text === '消えた会話の下書き' && drafts.get('gone')?.dirty === true);
+  t.ok('残した下書きがあっても次の更新も止まらない', (await throws(flush())) === null);
 
   const missingCurrent = createMainUpdateFlush({
     ...context,
@@ -109,14 +100,12 @@ export default async function (t) {
   });
   const missingCurrentRun = throws(missingCurrent());
   await settle();
-  // 開いている会話の下書きは、残りの下書きの保存（flushDrafts）でも保存を試す。どちらもサーバーには無い
-  while (draftsSaved.length) draftsSaved.shift().reject(new Error('セッションが見つかりません'));
   t.ok('開いている会話もサーバーに無ければ更新を止めない', (await missingCurrentRun) === null);
   t.ok('開いていた保存できない下書きも端末に残す', drafts.get('gone')?.text === '開いている消えた会話の下書き');
   drafts.discard('gone');   // 以降の場面に持ち込まない
 
   // ---- 先に始まった下書き保存は、書き直さずに結果を待つ
-  const running = throws(drafts.write('d2', { text: '編集中', revision: 'revised', dirty: true }));
+  const running = throws(drafts.write('d2', { hostId, text: '編集中', revision: 'revised', dirty: true }));
   const update = throws(flush());
   await settle();
   t.ok('走っている下書きの保存を重複させない', draftsSaved.length === 1);

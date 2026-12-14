@@ -21,7 +21,8 @@ import { paintAskMarks as paintMarks } from '../../web/md-decorations.mjs';
 import { JSDOM } from 'jsdom';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
 
-const OWN = 'ownhostownhostownhostownh';
+const OWN = 'ownhostownhostownhoqgp5zic';
+const HOST_B = 'hostbzzzzzzzzzzzzzzq4kuqxt'; // 別のホストの実 ID（/^[a-z2-7]{26}$/）
 
 export const name = 'waiting-for-you';
 export const title = 'あなた待ち: サーバーの開いた待ちの一覧が 1 つの元・文字の質問の決着（発言・リンク・外す・後の項目）・入力欄の上の一覧の操作';
@@ -255,10 +256,10 @@ export default async function (t) {
   state = { openWaits: { items: [remoteRow], waiting: 1, loaded: true } };
   configureMessageRefs({ local: (target) => !target?.sessionId, workspace: () => null });
   const remote = { place: () => 's/chat', input: fakeInput(), form: { contains: () => false, querySelectorAll: () => [] }, visible: () => true };
-  configureWaitsHub({ hostId: () => 'host-b' });
+  configureWaitsHub({ hostId: () => HOST_B });
   const offRemote = registerWaitsHost(/** @type {any} */ (remote));
   t.ok('リモートの入力欄でも「回答する」は質問した発言のリンクを入れる（ホスト付き）', (await answer('nr')) === true
-    && remote.input.value.includes('host=host-b') && parseMessageLink(remote.input.value.trim())?.hostId === 'host-b', remote.input.value);
+    && remote.input.value.includes(`host=${HOST_B}`) && parseMessageLink(remote.input.value.trim())?.hostId === HOST_B, remote.input.value);
   offRemote();
   configureWaitsHub({ hostId: () => OWN });
   configureMessageRefs({ local: () => true, workspace: () => null });

@@ -14,7 +14,7 @@ import { t } from '../../web/i18n.mjs';
 export const name = 'workspace-place-roundtrip';
 export const title = '本物の hostCapabilities 経由の childHosts 往復・古いホスト表示・新規 0 台・会話ごとの状態分離';
 
-const OWN = 'ownhostownhostownhostownh';
+const OWN = 'ownhostownhostownhoqgp5zic';
 
 const waitFor = async (fn, timeoutMs = 5000, label = 'condition') => {
   const deadline = Date.now() + timeoutMs;

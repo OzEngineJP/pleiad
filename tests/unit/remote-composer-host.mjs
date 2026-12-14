@@ -20,21 +20,21 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 const settle = async () => { for (let i = 0; i < 8; i++) await tick(); };
 
 export default async function (t) {
-  setOwnHostSource(() => 'host-own');
+  setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73');
   t.after?.(() => setOwnHostSource(null));
   // ---- 一覧の鍵と問い合わせ: ほかのホストはホストを足して分ける。手元は今までと同じ形 ----
   {
     const local = vocabKey({ backend: 'codex', account: '', cwd: '/w' });
     t.ok('手元の鍵は今までと同じ形（エージェント・アカウント・作業場所の 3 つ）', local === JSON.stringify(['codex', '', '/w'])
-      && vocabKey({ backend: 'codex', cwd: '/w', hostId: 'host-own' }) === local && vocabKey({ backend: 'codex', cwd: '/w', hostId: '' }) === local);
+      && vocabKey({ backend: 'codex', cwd: '/w', hostId: 'hostownzzzzzzzzzzzzl56od73' }) === local && vocabKey({ backend: 'codex', cwd: '/w', hostId: '' }) === local);
     t.ok('ほかのホストの鍵は、同じエージェント・作業場所でも手元の鍵と違い、ホストごとにも違う',
-      vocabKey({ backend: 'codex', cwd: '/w', hostId: 'host-b' }) !== local
-      && vocabKey({ backend: 'codex', cwd: '/w', hostId: 'host-b' }) !== vocabKey({ backend: 'codex', cwd: '/w', hostId: 'host-c' }));
+      vocabKey({ backend: 'codex', cwd: '/w', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' }) !== local
+      && vocabKey({ backend: 'codex', cwd: '/w', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' }) !== vocabKey({ backend: 'codex', cwd: '/w', hostId: 'hostczzzzzzzzzzzzzzbt5w52p' }));
     t.ok('モデルの一覧の問い合わせは、ほかのホストならホストを付ける（手元は付けない）',
-      modelsRequest({ backend: 'codex', hostId: 'host-b' }).hostId === 'host-b' && !('hostId' in modelsRequest({ backend: 'codex', hostId: 'host-own' })));
+      modelsRequest({ backend: 'codex', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' }).hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && !('hostId' in modelsRequest({ backend: 'codex', hostId: 'hostownzzzzzzzzzzzzl56od73' })));
     t.ok('エフォートの問い合わせと段の鍵も、ほかのホストならホストを付けて分ける',
-      effortRequest({ backend: 'codex', model: 'm', hostId: 'host-b' }).hostId === 'host-b' && !('hostId' in effortRequest({ backend: 'codex', model: 'm' }))
-      && effortsKeyOf({ backend: 'codex', model: 'm', hostId: 'host-b' }) !== effortsKeyOf({ backend: 'codex', model: 'm' }));
+      effortRequest({ backend: 'codex', model: 'm', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' }).hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && !('hostId' in effortRequest({ backend: 'codex', model: 'm' }))
+      && effortsKeyOf({ backend: 'codex', model: 'm', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' }) !== effortsKeyOf({ backend: 'codex', model: 'm' }));
   }
 
   // ---- 一覧の控え（session-store）: ほかのホストの一覧はそのホストへ問い合わせ、手元の一覧と混ぜない ----
@@ -45,21 +45,21 @@ export default async function (t) {
       if (command === 'modes') return { [args.hostId ? 'remote-mode' : 'local-mode']: {} };
       return { [args.hostId ? 'remote-model' : 'local-model']: {} };
     } });
-    const remoteKey = vocabKey({ backend: 'codex', cwd: '/home/b', hostId: 'host-b' });
+    const remoteKey = vocabKey({ backend: 'codex', cwd: '/home/b', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
     const localKey = vocabKey({ backend: 'codex', cwd: 'C:/w' });
     const remote = await store.vocab.get(remoteKey);
     const local = await store.vocab.get(localKey);
     t.ok('ほかのホストのモデル・モードの一覧は、hostId を付けてそのホストへ問い合わせる',
-      reads.some(r => r.command === 'models' && r.args.hostId === 'host-b' && r.args.cwd === '/home/b')
-      && reads.some(r => r.command === 'modes' && r.args.hostId === 'host-b'), JSON.stringify(reads));
+      reads.some(r => r.command === 'models' && r.args.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && r.args.cwd === '/home/b')
+      && reads.some(r => r.command === 'modes' && r.args.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt'), JSON.stringify(reads));
     t.ok('手元のモデル・モードの問い合わせには hostId を付けない（今までと同じ）',
       reads.filter(r => !r.args.hostId).length === 2 && reads.some(r => r.command === 'modes' && r.args.backend === 'codex' && Object.keys(r.args).length === 1));
     t.ok('ほかのホストの一覧と手元の一覧は別に持つ',
       'remote-model' in remote.models && 'remote-mode' in remote.modes && 'local-model' in local.models && 'local-mode' in local.modes);
     t.ok('手元の一覧を探すときに、ほかのホストの一覧を手元の代わりにしない',
       'local-model' in (store.vocab.find('codex', '', false)?.models ?? {}));
-    await store.refreshVocab('codex', '', '/home/b', 'host-b');
-    t.ok('読み直しもそのホストへ問い合わせる', reads.filter(r => r.command === 'models' && r.args.hostId === 'host-b').length === 2);
+    await store.refreshVocab('codex', '', '/home/b', 'hostbzzzzzzzzzzzzzzq4kuqxt');
+    t.ok('読み直しもそのホストへ問い合わせる', reads.filter(r => r.command === 'models' && r.args.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt').length === 2);
   }
 
   // ---- そのホストに合わせる（選んだエージェント・持ち越す変更・フォルダー） ----
@@ -81,12 +81,12 @@ export default async function (t) {
     t.ok('手元に作るときは今までどおり（入力欄のフォルダー → 手元のホーム）',
       newConversationCwd({ composerCwd: 'C:/w', localHome: 'C:/home' }) === 'C:/w' && newConversationCwd({ localHome: 'C:/home' }) === 'C:/home');
     t.ok('ほかのホストに作るとき、入力欄のフォルダーが手元のものなら、そのホストのホーム',
-      newConversationCwd({ composerCwd: 'C:/w', cwdHost: 'host-own', host: 'host-b', hostHome: '/home/b', localHome: 'C:/home' }) === '/home/b');
+      newConversationCwd({ composerCwd: 'C:/w', cwdHost: 'hostownzzzzzzzzzzzzl56od73', host: 'hostbzzzzzzzzzzzzzzq4kuqxt', hostHome: '/home/b', localHome: 'C:/home' }) === '/home/b');
     t.ok('そのホストで選んだフォルダーなら、それを使う',
-      newConversationCwd({ composerCwd: '/home/b/repo', cwdHost: 'host-b', host: 'host-b', hostHome: '/home/b' }) === '/home/b/repo');
+      newConversationCwd({ composerCwd: '/home/b/repo', cwdHost: 'hostbzzzzzzzzzzzzzzq4kuqxt', host: 'hostbzzzzzzzzzzzzzzq4kuqxt', hostHome: '/home/b' }) === '/home/b/repo');
     t.ok('そのホストのホームが分からなければ空（サーバーがそのホストのホームにする）。手元のパスは送らない',
-      newConversationCwd({ composerCwd: 'C:/w', cwdHost: 'host-own', host: 'host-b', localHome: 'C:/home' }) === '');
-    t.ok('明示の cwd はどのホストでも優先', newConversationCwd({ cwd: '/given', composerCwd: 'C:/w', host: 'host-b', hostHome: '/home/b' }) === '/given');
+      newConversationCwd({ composerCwd: 'C:/w', cwdHost: 'hostownzzzzzzzzzzzzl56od73', host: 'hostbzzzzzzzzzzzzzzq4kuqxt', localHome: 'C:/home' }) === '');
+    t.ok('明示の cwd はどのホストでも優先', newConversationCwd({ cwd: '/given', composerCwd: 'C:/w', host: 'hostbzzzzzzzzzzzzzzq4kuqxt', hostHome: '/home/b' }) === '/given');
   }
 
   // ---- ホストごとのエージェントの一覧・既定・ログインの状態（createHostAgents） ----
@@ -108,38 +108,38 @@ export default async function (t) {
       },
     });
     t.ok('手元は扱わない（一覧は null で、呼ぶ側が手元の一覧を使う）',
-      !agents.isRemote('host-own') && !agents.isRemote('') && agents.listOn('host-own') === null && agents.defaultOn('host-own') === null && agents.rowsOn('host-own') === null);
-    t.ok('まだ読めていないホストは null（手元の一覧で代わりにしない）', agents.listOn('host-b') === null && agents.defaultOn('host-b') === null);
-    const first = agents.load('host-b');
-    t.ok('読んでいる間の呼び出しは同じ約束に相乗りする', agents.load('host-b') === first);
+      !agents.isRemote('hostownzzzzzzzzzzzzl56od73') && !agents.isRemote('') && agents.listOn('hostownzzzzzzzzzzzzl56od73') === null && agents.defaultOn('hostownzzzzzzzzzzzzl56od73') === null && agents.rowsOn('hostownzzzzzzzzzzzzl56od73') === null);
+    t.ok('まだ読めていないホストは null（手元の一覧で代わりにしない）', agents.listOn('hostbzzzzzzzzzzzzzzq4kuqxt') === null && agents.defaultOn('hostbzzzzzzzzzzzzzzq4kuqxt') === null);
+    const first = agents.load('hostbzzzzzzzzzzzzzzq4kuqxt');
+    t.ok('読んでいる間の呼び出しは同じ約束に相乗りする', agents.load('hostbzzzzzzzzzzzzzzq4kuqxt') === first);
     await first;
     t.ok('そのホストへ hostId を付けて一覧・prefs・ログインの状態を問い合わせる',
-      asked.filter(a => a.command === 'backends').length === 1 && asked.every(a => a.args.hostId === 'host-b')
+      asked.filter(a => a.command === 'backends').length === 1 && asked.every(a => a.args.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt')
       && asked.filter(a => a.command === 'authStatus').length === 2, JSON.stringify(asked));
     t.ok('そのホストの一覧・既定（そのホストの prefs）・prefs・能力を返す',
-      agents.listOn('host-b').map(b => b.id).join() === 'codex,devin' && agents.defaultOn('host-b') === 'devin'
-      && agents.prefsOn('host-b').backends.devin.model === 'swe' && agents.capsOn('host-b', 'codex').accounts === false);
-    t.ok('ログインの状態はホストごと', agents.authOn('host-b', 'devin')?.loggedIn === true && agents.authOn('host-b', 'codex')?.loggedIn === false
-      && agents.authOn('host-c', 'devin') === undefined);
+      agents.listOn('hostbzzzzzzzzzzzzzzq4kuqxt').map(b => b.id).join() === 'codex,devin' && agents.defaultOn('hostbzzzzzzzzzzzzzzq4kuqxt') === 'devin'
+      && agents.prefsOn('hostbzzzzzzzzzzzzzzq4kuqxt').backends.devin.model === 'swe' && agents.capsOn('hostbzzzzzzzzzzzzzzq4kuqxt', 'codex').accounts === false);
+    t.ok('ログインの状態はホストごと', agents.authOn('hostbzzzzzzzzzzzzzzq4kuqxt', 'devin')?.loggedIn === true && agents.authOn('hostbzzzzzzzzzzzzzzq4kuqxt', 'codex')?.loggedIn === false
+      && agents.authOn('hostczzzzzzzzzzzzzzbt5w52p', 'devin') === undefined);
     t.ok('読めたら描き直しを頼む', changes >= 2);
-    t.ok('エージェントの行の部品はホストごとに 1 つ', agents.rowsOn('host-b') === agents.rowsOn('host-b') && agents.rowsOn('host-b') !== agents.rowsOn('host-c'));
+    t.ok('エージェントの行の部品はホストごとに 1 つ', agents.rowsOn('hostbzzzzzzzzzzzzzzq4kuqxt') === agents.rowsOn('hostbzzzzzzzzzzzzzzq4kuqxt') && agents.rowsOn('hostbzzzzzzzzzzzzzzq4kuqxt') !== agents.rowsOn('hostczzzzzzzzzzzzzzbt5w52p'));
 
     failBackends = true;
     asked.length = 0;
-    await agents.load('host-c');
-    t.ok('読めなかったホストは null のまま', agents.listOn('host-c') === null);
+    await agents.load('hostczzzzzzzzzzzzzzbt5w52p');
+    t.ok('読めなかったホストは null のまま', agents.listOn('hostczzzzzzzzzzzzzzbt5w52p') === null);
     const afterFail = asked.length;
-    agents.listOn('host-c'); await settle();
+    agents.listOn('hostczzzzzzzzzzzzzzbt5w52p'); await settle();
     t.ok('読めなかったホストは、間を置くまで読み直さない（描き直しのたびに問い合わせを重ねない）', asked.length === afterFail);
     failBackends = false;
     clock += 60_000;
-    agents.listOn('host-c'); await settle();
-    t.ok('間を置いたら読み直す', agents.listOn('host-c')?.length === 2);
+    agents.listOn('hostczzzzzzzzzzzzzzbt5w52p'); await settle();
+    t.ok('間を置いたら読み直す', agents.listOn('hostczzzzzzzzzzzzzzbt5w52p')?.length === 2);
 
-    agents.forget('host-b');
+    agents.forget('hostbzzzzzzzzzzzzzzq4kuqxt');
     asked.length = 0;
-    agents.listOn('host-b'); await settle();
-    t.ok('つなぎ直したホストは読み直す', asked.some(a => a.command === 'backends' && a.args.hostId === 'host-b'));
+    agents.listOn('hostbzzzzzzzzzzzzzzq4kuqxt'); await settle();
+    t.ok('つなぎ直したホストは読み直す', asked.some(a => a.command === 'backends' && a.args.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt'));
   }
 
   await mainControlsOnRemoteHost(t);
@@ -156,26 +156,26 @@ async function openRemoteRow(t) {
     request: (command, args) => { asked.push({ command, args }); return new Promise((resolve) => pending.set(args.args.sessionId, resolve)); },
     changed: (id) => changed.push(id),
   });
-  t.ok('まだ読めていなければ null', held.rowOf('r1', 'host-b') === null);
-  held.rowOf('r1', 'host-b'); held.rowOf('r1', 'host-b');
+  t.ok('まだ読めていなければ null', held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt') === null);
+  held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt'); held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt');
   t.ok('そのホストへ hostId を付けて sessions.get を 1 回だけ問い合わせる（描き直しのたびに重ねない）',
-    asked.length === 1 && asked[0].command === 'invoke' && asked[0].args.op === 'sessions.get' && asked[0].args.args.sessionId === 'r1' && asked[0].args.hostId === 'host-b',
+    asked.length === 1 && asked[0].command === 'invoke' && asked[0].args.op === 'sessions.get' && asked[0].args.args.sessionId === 'r1' && asked[0].args.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt',
     JSON.stringify(asked));
   pending.get('r1')({ id: 'r1', backend: 'devin', model: 'swe', nextSettings: null });
   await settle();
-  t.ok('読めたら行を返し、描き直しを頼む', held.rowOf('r1', 'host-b')?.backend === 'devin' && changed.join() === 'r1');
-  t.ok('予約の知らせを開いている会話の行に重ねる', held.patch('r1', { nextSettings: { backend: 'codex' } }) && held.rowOf('r1', 'host-b').nextSettings.backend === 'codex'
+  t.ok('読めたら行を返し、描き直しを頼む', held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt')?.backend === 'devin' && changed.join() === 'r1');
+  t.ok('予約の知らせを開いている会話の行に重ねる', held.patch('r1', { nextSettings: { backend: 'codex' } }) && held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt').nextSettings.backend === 'codex'
     && held.patch('other', { nextSettings: {} }) === false);
 
   // 読んでいる間に別の会話へ移ったら、前の会話の応答は使わない
-  held.rowOf('r2', 'host-b');
-  held.rowOf('r3', 'host-b');
+  held.rowOf('r2', 'hostbzzzzzzzzzzzzzzq4kuqxt');
+  held.rowOf('r3', 'hostbzzzzzzzzzzzzzzq4kuqxt');
   pending.get('r2')({ id: 'r2', backend: 'codex' });
   await settle();
   t.ok('移った後に届いた前の会話の応答は捨てる', held.peek('r2') === null && held.peek('r3') === null && !changed.includes('r2'));
   t.ok('手元の会話・新しい会話の欄に移ったら持っている行を捨てる', held.rowOf('r3', '') === null && held.peek('r3') === null);
   const before = asked.length;
-  held.rowOf('r1', 'host-b');
+  held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt');
   t.ok('開き直したら読み直す（古い行を出し続けない）', asked.length === before + 1);
   pending.get('r1')(null);
   await settle();
@@ -208,7 +208,7 @@ async function openRemoteConversation(t) {
     const ready = (id, homeDir) => ({ hostId: id, state: 'ready', generation: 1, ready: { homeDir }, capabilities: {}, onState() {} });
     const hostConnections = {
       hasTransport: () => true, hostStateIfOpen: () => 'ready',
-      hostConnection: (id) => (id === 'host-b' ? ready('host-b', '/home/b') : ready('host-own', 'C:/home')),
+      hostConnection: (id) => (id === 'hostbzzzzzzzzzzzzzzq4kuqxt' ? ready('hostbzzzzzzzzzzzzzzq4kuqxt', '/home/b') : ready('hostownzzzzzzzzzzzzl56od73', 'C:/home')),
     };
     const effortCmd = async () => ({ '': {}, high: {} });
     const effortsLoader = createEffortsLoader({ cmd: effortCmd });
@@ -236,13 +236,13 @@ async function openRemoteConversation(t) {
       chatComposer: { useControls: () => ({ paint() {} }), useSlash: () => ({}) },
       conversationRequests: {}, loadAccounts: async () => [], compatEndpoints: { load: async () => [] },
       hostConnections, hostAgents, remoteHosts: [], cwdOptions: () => [], ownHostId: () => '',
-      sessionHost: (id) => (id.startsWith('remote-') ? 'host-b' : null), openRemote,
+      sessionHost: (id) => (id.startsWith('remote-') ? 'hostbzzzzzzzzzzzzzzq4kuqxt' : null), openRemote,
       usageSource: { get: () => null }, accountList: () => [], repository: {}, worktreeBusyPlan: () => null, worktreeCheckState: () => null,
       labelOf: id => id, switched: null, models: {}, modes: {},
     };
     controls = createMainControls(ports);
     controls.mountControls();
-    await hostAgents.load('host-b');
+    await hostAgents.load('hostbzzzzzzzzzzzzzzq4kuqxt');
     await settle();
 
     // 手元の会話は今までどおり（一覧の行のエージェント・モデル。ほかのホストへ問い合わせない・使用量の札を出す）
@@ -260,14 +260,14 @@ async function openRemoteConversation(t) {
     await controls.syncTopbar({ list: false });
     await settle();
     choice = controls.composerSelection();
-    t.ok('ほかのホストの会話は、そのホストの既定（codex）ではなく、その会話のエージェント・モデル', choice.hostId === 'host-b'
+    t.ok('ほかのホストの会話は、そのホストの既定（codex）ではなく、その会話のエージェント・モデル', choice.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt'
       && choice.backend === 'devin' && choice.model === 'swe-2', JSON.stringify(choice));
     t.ok('その会話のエフォート・モード・作業場所を入力欄に出す', ports.effort === 'high' && ports.mode === 'plan' && ports.cwd === '/home/b/repo',
       JSON.stringify({ effort: ports.effort, mode: ports.mode, cwd: ports.cwd }));
     t.ok('モデルの一覧は、その会話のエージェント・作業場所でそのホストへ問い合わせる',
-      vocabReads.some(r => r.backend === 'devin' && r.hostId === 'host-b' && r.cwd === '/home/b/repo'), JSON.stringify(vocabReads));
+      vocabReads.some(r => r.backend === 'devin' && r.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && r.cwd === '/home/b/repo'), JSON.stringify(vocabReads));
     t.ok('読むのは開いている会話の分だけ（sessions.get を 1 回、hostId 付き）',
-      sessionReads.length === 1 && sessionReads[0].op === 'sessions.get' && sessionReads[0].args.sessionId === 'remote-1' && sessionReads[0].hostId === 'host-b',
+      sessionReads.length === 1 && sessionReads[0].op === 'sessions.get' && sessionReads[0].args.sessionId === 'remote-1' && sessionReads[0].hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt',
       JSON.stringify(sessionReads));
     t.ok('送るときは、そのホストに保存済みの設定で送る印（remote）を付ける', choice.remote === true);
     t.ok('使用量の札は手元の PC のものしか出せないので隠す', usage.length > 0 && usage.every(u => u.hidden === true), JSON.stringify(usage));
@@ -313,11 +313,11 @@ async function mainControlsOnRemoteHost(t) {
     } });
     // host-b の状態は試験の最後で止まっているクラウドに変える
     let hostBState = 'ready';
-    const ready = (id, homeDir) => ({ hostId: id, get state() { return id === 'host-b' ? hostBState : 'ready'; }, cloud: id === 'host-b' && hostBState !== 'ready',
+    const ready = (id, homeDir) => ({ hostId: id, get state() { return id === 'hostbzzzzzzzzzzzzzzq4kuqxt' ? hostBState : 'ready'; }, cloud: id === 'hostbzzzzzzzzzzzzzzq4kuqxt' && hostBState !== 'ready',
       generation: 1, ready: { homeDir }, capabilities: {}, onState() {} });
     const hostConnections = {
       hasTransport: () => true, hostStateIfOpen: () => 'ready',
-      hostConnection: (id) => (id === 'host-b' ? ready('host-b', '/home/b') : ready('host-own', 'C:/home')),
+      hostConnection: (id) => (id === 'hostbzzzzzzzzzzzzzzq4kuqxt' ? ready('hostbzzzzzzzzzzzzzzq4kuqxt', '/home/b') : ready('hostownzzzzzzzzzzzzl56od73', 'C:/home')),
     };
     const effortCmd = async (command, args) => { effortReads.push(args); return { '': {} }; };
     const effortsLoader = createEffortsLoader({ cmd: effortCmd });
@@ -354,9 +354,9 @@ async function mainControlsOnRemoteHost(t) {
 
     // 新しい会話の欄で host-b を選ぶ（手元で claude / opus を選んでいた）
     ports.draft.changes = [{ backend: 'claude', model: 'opus' }];
-    controls.presetDraftHost('host-b');
+    controls.presetDraftHost('hostbzzzzzzzzzzzzzzq4kuqxt');
     choice = controls.composerSelection();
-    t.ok('ほかのホストを選ぶと、ホストを付ける', choice.hostId === 'host-b');
+    t.ok('ほかのホストを選ぶと、ホストを付ける', choice.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt');
     await settle();
     choice = controls.composerSelection();
     t.ok('そのホストに無いエージェント（手元で選んだ claude）ではなく、そのホストの既定（prefs）のエージェントを出す',
@@ -370,10 +370,10 @@ async function mainControlsOnRemoteHost(t) {
     await controls.syncTopbar({ list: false });
     await settle();
     t.ok('モデル・モードの一覧は、そのホストのエージェントで、そのホストのホームを作業場所にしてそのホストへ問い合わせる',
-      vocabReads.some(r => r.backend === 'codex' && r.hostId === 'host-b' && r.cwd === '/home/b') && !vocabReads.some(r => r.backend === 'claude'),
+      vocabReads.some(r => r.backend === 'codex' && r.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && r.cwd === '/home/b') && !vocabReads.some(r => r.backend === 'claude'),
       JSON.stringify(vocabReads));
     t.ok('既定のモデルはそのホストの prefs（手元の prefs ではない）', ports.model === 'gpt-host', ports.model);
-    t.ok('エフォートの問い合わせもそのホストへ', effortReads.length > 0 && effortReads.every(r => r.hostId === 'host-b'), JSON.stringify(effortReads));
+    t.ok('エフォートの問い合わせもそのホストへ', effortReads.length > 0 && effortReads.every(r => r.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt'), JSON.stringify(effortReads));
     t.ok('入力欄のフォルダーは、手元のフォルダーではなくそのホストのホーム', ports.cwd === '/home/b', ports.cwd);
 
     // そのホストのエージェントを選んだ変更は残す
@@ -383,7 +383,7 @@ async function mainControlsOnRemoteHost(t) {
 
     // 手元に戻す
     ports.draft.changes = [{ backend: 'claude', model: 'opus' }];
-    controls.presetDraftHost('host-own');
+    controls.presetDraftHost('hostownzzzzzzzzzzzzl56od73');
     choice = controls.composerSelection();
     t.ok('手元に戻すと、手元で選んだエージェントとモデルに戻る', choice.backend === 'claude' && choice.model === 'opus' && !choice.hostId, JSON.stringify(choice));
     t.ok('描き直しを頼んでいる', paints > 0);
@@ -391,16 +391,16 @@ async function mainControlsOnRemoteHost(t) {
       hostRequests.filter(r => r.command === 'backends').length === 1);
 
     // 止まっているクラウド（一覧を読めない）: 読み込み中の印にせず、止まっていることを出す。ready になれば普段の欄に戻る
-    hostAgents.forget('host-b');
+    hostAgents.forget('hostbzzzzzzzzzzzzzzq4kuqxt');
     hostBState = 'cloud-stopped';
     ports.draft.changes = [];
-    controls.presetDraftHost('host-b');
+    controls.presetDraftHost('hostbzzzzzzzzzzzzzzq4kuqxt');
     const stoppedBefore = mounted.get();
     t.ok('止まっているクラウドでは、一覧が未取得でもモデル・エフォート・モードを読み込み中にしない',
       stoppedBefore.cloudStopped === true && stoppedBefore.modelsPending === false && stoppedBefore.effortsPending === false && stoppedBefore.modesPending === false,
       JSON.stringify({ cloudStopped: stoppedBefore.cloudStopped, m: stoppedBefore.modelsPending, e: stoppedBefore.effortsPending, d: stoppedBefore.modesPending }));
     hostBState = 'ready';
-    hostAgents.forget('host-b');
+    hostAgents.forget('hostbzzzzzzzzzzzzzzq4kuqxt');
     await controls.syncTopbar({ list: false });
     await settle();
     const readyAgain = mounted.get();

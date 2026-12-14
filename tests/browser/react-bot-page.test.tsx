@@ -41,7 +41,10 @@ const bot = (extra: Loose = {}): Loose => ({
 });
 
 // 自分のホストは実 id で扱う（'local' は id ではない）
-const OWN = 'host-own';
+const STUDIO = 'studio'.padEnd(26, 'z');
+const PRIVATE_PC = 'private'.padEnd(26, 'z');
+const CLOUD = 'cloud'.padEnd(26, 'z');
+const OWN = 'hostownzzzzzzzzzzzzl56od73';
 const previousOwn = ownHostIdOrNull();
 let view: HTMLElement;
 let body: HTMLElement;
@@ -240,7 +243,7 @@ async function openedOnStudio(link: ReturnType<typeof studioLink>) {
     getTop: () => view.querySelector<HTMLElement>('.top'),
     getChannelsView: () => view,
   });
-  page.show({ kind: 'bot', id: 'b_remote', hostId: 'studio' });
+  page.show({ kind: 'bot', id: 'b_remote', hostId: STUDIO });
   await vi.waitFor(() => expect(view.querySelector<HTMLInputElement>('#botName')?.value).toBe('Fox'));
   return { host, page };
 }
@@ -298,7 +301,7 @@ test('a remote bot page reads, retries and undoes on that host, never on this on
   const link = studioLink();
   const { host, page } = await openedOnStudio(link);
   await vi.waitFor(() => expect(memoryButton('settings.memory.act.retry')?.disabled).toBe(false));
-  expect(host.memoryOpsFor).toHaveBeenCalledWith('studio');
+  expect(host.memoryOpsFor).toHaveBeenCalledWith(STUDIO);
   // 手元を開く入口は出さない
   expect(memoryButton('settings.memory.act.login')).toBeUndefined();
   memoryButton('settings.memory.act.retry')!.click();
@@ -425,7 +428,7 @@ test('a bot in a full-scope mode shows all folders and disables the folder contr
 
 test('delete confirmation routes by row hostId even when host.invoke targets another host', async () => {
   const calls: Array<{ op: string; args: Loose }> = [];
-  let viewHostId: string | null = 'studio';
+  let viewHostId: string | null = STUDIO;
   const invokeBase = vi.fn(async (op: string, args: Loose = {}) => {
     calls.push({ op, args });
     if (op === 'bots.get') return { id: args.botId, name: args.botId, deletion: { conversations: 0, routines: 0 } };
@@ -465,22 +468,22 @@ test('delete confirmation routes by row hostId even when host.invoke targets ano
   // 逆に手元を表示中でも、studio の bot・チャンネル削除は studio へ送る
   viewHostId = null;
   calls.length = 0;
-  delHost.deleteBot({ id: 'b_remote', name: 'Fox', hostId: 'studio' });
+  delHost.deleteBot({ id: 'b_remote', name: 'Fox', hostId: STUDIO });
   await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('.bot-delete-confirm button[type="submit"]')?.disabled).toBe(false));
   document.querySelector<HTMLButtonElement>('.bot-delete-confirm button[type="submit"]')!.click();
   await vi.waitFor(() => expect(document.querySelector('.bot-delete-confirm')).toBeNull());
   expect(calls).toEqual([
-    { op: 'bots.get', args: { botId: 'b_remote', hostId: 'studio' } },
-    { op: 'bots.delete', args: { botId: 'b_remote', hostId: 'studio' } },
+    { op: 'bots.get', args: { botId: 'b_remote', hostId: STUDIO } },
+    { op: 'bots.delete', args: { botId: 'b_remote', hostId: STUDIO } },
   ]);
 
   calls.length = 0;
-  delHost.deleteChannel({ id: 'c_remote', name: 'design', archivedAt: 1, hostId: 'studio' });
+  delHost.deleteChannel({ id: 'c_remote', name: 'design', archivedAt: 1, hostId: STUDIO });
   await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('.bot-delete-confirm button[type="submit"]')).not.toBeNull());
   document.querySelector<HTMLButtonElement>('.bot-delete-confirm button[type="submit"]')!.click();
   await vi.waitFor(() => expect(document.querySelector('.bot-delete-confirm')).toBeNull());
   expect(calls).toEqual([
-    { op: 'channels.deleteChannel', args: { channelId: 'c_remote', hostId: 'studio' } },
+    { op: 'channels.deleteChannel', args: { channelId: 'c_remote', hostId: STUDIO } },
   ]);
   delCtrl.dispose();
 });
@@ -494,12 +497,12 @@ test('remote bot page passes its hostId when invoking deleteBot', async () => {
     getTop: () => view.querySelector<HTMLElement>('.top'),
     getChannelsView: () => view,
   });
-  page.show({ kind: 'bot', id: 'b_remote', hostId: 'studio' });
+  page.show({ kind: 'bot', id: 'b_remote', hostId: STUDIO });
   await vi.waitFor(() => expect(view.querySelector<HTMLInputElement>('#botName')?.value).toBe('Fox'));
   view.querySelector<HTMLButtonElement>('.bp-more')!.click();
   const menuItems = host.showMenu.mock.calls.at(-1)?.[2] as Loose[];
   menuItems[0].onClick();
-  expect(deleted[0]?.hostId).toBe('studio');
+  expect(deleted[0]?.hostId).toBe(STUDIO);
   page.dispose();
 });
 
@@ -519,8 +522,8 @@ test('remote and local bot pages both show the routine block and publish row', a
   await vi.waitFor(() => expect(view.querySelector<HTMLElement>('#botRoutines')?.hidden).toBe(false));
   expect(view.querySelector('.bp-publish')).not.toBeNull();
 
-  page.show({ kind: 'bot', id: 'b_remote', hostId: 'studio' });
-  routines.show({ kind: 'bot', id: 'b_remote', hostId: 'studio' });
+  page.show({ kind: 'bot', id: 'b_remote', hostId: STUDIO });
+  routines.show({ kind: 'bot', id: 'b_remote', hostId: STUDIO });
   await vi.waitFor(() => expect(view.querySelector('.bp-publish')).not.toBeNull());
   await vi.waitFor(() => expect(view.querySelector<HTMLElement>('#botRoutines')?.hidden).toBe(false));
 
@@ -617,8 +620,8 @@ test('remote and local channel feeds both show the routines heading button', asy
   await feed.show({ kind: 'channel', id: 'c1' });
   await vi.waitFor(() => expect(view.querySelector('.top .ch-routines')).not.toBeNull());
 
-  viewHostId = 'studio';
-  await feed.show({ kind: 'channel', id: 'c2', hostId: 'studio' });
+  viewHostId = STUDIO;
+  await feed.show({ kind: 'channel', id: 'c2', hostId: STUDIO });
   await vi.waitFor(() => expect(title.textContent).toContain('design'));
   expect(view.querySelector('.top .ch-routines')).not.toBeNull();
 
@@ -664,22 +667,22 @@ test('routine sheet operations for a remote routine reach that host', async () =
   };
   const routines = createRoutineSheet(host, { onClose: vi.fn() });
 
-  await routines.open({ channelId: 'c_remote', hostId: 'studio' });
+  await routines.open({ channelId: 'c_remote', hostId: STUDIO });
   await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('#rsName')).not.toBeNull());
   document.querySelector<HTMLInputElement>('#rsName')!.value = 'Remote routine';
   document.querySelector<HTMLTextAreaElement>('#rsPrompt')!.value = 'work on the remote host';
   document.querySelector<HTMLButtonElement>('#rsSave')!.click();
   await vi.waitFor(() => expect(calls.some(c => c.op === 'routines.create')).toBe(true));
   const create = calls.find(c => c.op === 'routines.create')!;
-  expect(create.at).toBe('studio');
-  expect([...host.enabled]).toEqual(['studio']);
+  expect(create.at).toBe(STUDIO);
+  expect([...host.enabled]).toEqual([STUDIO]);
   expect(create.args.channelId).toBe('c_remote');
   expect(calls.filter(c => c.op === 'routines.create')).toHaveLength(1);
 
   calls.length = 0;
-  await routines.open({ routineId: 'r_remote', hostId: 'studio' });
+  await routines.open({ routineId: 'r_remote', hostId: STUDIO });
   await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('[data-state="off"]')).not.toBeNull());
-  expect(calls.some(c => c.op === 'routines.get' && c.at === 'studio')).toBe(true);
+  expect(calls.some(c => c.op === 'routines.get' && c.at === STUDIO)).toBe(true);
 
   document.querySelector<HTMLButtonElement>('[data-state="off"]')!.click();
   await vi.waitFor(() => expect(calls.some(c => c.op === 'routines.pause')).toBe(true));
@@ -694,7 +697,7 @@ test('routine sheet operations for a remote routine reach that host', async () =
   for (const op of ['routines.pause', 'routines.resume', 'routines.run', 'routines.update']) {
     const matches = calls.filter(c => c.op === op);
     expect(matches.length).toBe(1);
-    expect(matches[0].at).toBe('studio');
+    expect(matches[0].at).toBe(STUDIO);
     expect(calls.filter(c => c.op === op && c.at === OWN)).toHaveLength(0);
   }
   expect(calls.find(c => c.op === 'routines.run')!.args.dryRun).toBe(true);
@@ -702,14 +705,14 @@ test('routine sheet operations for a remote routine reach that host', async () =
   await vi.waitFor(() => expect(document.querySelector('#rsName')).toBeNull());   // 保存したシートが閉じるのを待つ
 
   calls.length = 0;
-  await routines.open({ routineId: 'r_remote', hostId: 'studio' });
+  await routines.open({ routineId: 'r_remote', hostId: STUDIO });
   await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('#rsDelete')).not.toBeNull());
   const del = document.querySelector<HTMLButtonElement>('#rsDelete')!;
   del.click();
   del.click();
   await vi.waitFor(() => expect(calls.some(c => c.op === 'routines.delete')).toBe(true));
   const deletion = calls.find(c => c.op === 'routines.delete')!;
-  expect(deletion.at).toBe('studio');
+  expect(deletion.at).toBe(STUDIO);
   expect(deletion.args.routineId).toBe('r_remote');
   routines.hide();
 });
@@ -731,7 +734,7 @@ test('offline remote routine entries stay visible but disabled with a hover reas
   });
   const host: Loose = {
     invokeBase,
-    invoke: (op: string, args: Loose = {}) => invokeBase(op, { ...args, hostId: 'studio' }),
+    invoke: (op: string, args: Loose = {}) => invokeBase(op, { ...args, hostId: STUDIO }),
     hostStateOf: () => 'offline',
     state: { backends: [], sessions: [] },
     createThreadComposer: () => stubComposer(),
@@ -741,7 +744,7 @@ test('offline remote routine entries stay visible but disabled with a hover reas
     showChannelMenu: vi.fn(),
   };
   const feed = createFeed(host);
-  await feed.show({ kind: 'channel', id: 'c2', hostId: 'studio' });
+  await feed.show({ kind: 'channel', id: 'c2', hostId: STUDIO });
   await vi.waitFor(() => expect(view.querySelector<HTMLButtonElement>('.top .ch-routines')).not.toBeNull());
   const heading = view.querySelector<HTMLButtonElement>('.top .ch-routines')!;
   expect(heading.disabled).toBe(true);
@@ -757,8 +760,8 @@ test('offline remote routine entries stay visible but disabled with a hover reas
     getChannelsView: () => view,
   });
   const routines = createRoutineSheet(botHost, { onClose: vi.fn() });
-  page.show({ kind: 'bot', id: 'b_remote', hostId: 'studio' });
-  routines.show({ kind: 'bot', id: 'b_remote', hostId: 'studio' });
+  page.show({ kind: 'bot', id: 'b_remote', hostId: STUDIO });
+  routines.show({ kind: 'bot', id: 'b_remote', hostId: STUDIO });
   await vi.waitFor(() => expect(view.querySelector<HTMLInputElement>('#botName')?.value).toBe('Fox'));
   const publish = view.querySelector<HTMLButtonElement>('.bp-publish-btn');
   expect(publish).not.toBeNull();
@@ -775,7 +778,7 @@ test('the create-bot host picker shows the local host by name, falling back to t
     const { host } = fakeHost(bot());
     host.ownHostId = () => OWN;
     host.localHost = () => ({ id: OWN, name: localName ?? '' });
-    host.remoteHosts = () => ({ studio: { name: 'Studio', online: true } });
+    host.remoteHosts = () => ({ [STUDIO]: { name: 'Studio', online: true } });
     const page = createBotPage(createRoot, host, {
       body,
       getTop: () => view.querySelector<HTMLElement>('.top'),
@@ -798,9 +801,9 @@ test('the create-bot host picker shows the local host by name, falling back to t
 test('organization channel creation keeps the name and shows the host refusal', async () => {
   const { createSidebar } = await import('../../web/channels/sidebar.mjs');
   const { host } = fakeHost(bot());
-  const rows = [{ id: 'cloud', kind: 'cloud', name: 'Agent', status: 'ready', workspaces: [{ tenantId: 'org' }] }];
-  host.defaultHost = () => 'cloud';
-  host.workspace = () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: rows, localId: 'private' });
+  const rows = [{ id: CLOUD, kind: 'cloud', name: 'Agent', status: 'ready', workspaces: [{ tenantId: 'org' }] }];
+  host.defaultHost = () => CLOUD;
+  host.workspace = () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: rows, localId: PRIVATE_PC });
   const request = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
   host.botEnablementOn = vi.fn(() => ({ request }));
   host.invokeOn = vi.fn(async () => { throw new Error('Membership could not be verified'); });
@@ -820,12 +823,12 @@ test('organization channel creation keeps the name and shows the host refusal', 
     field.dispatchEvent(new Event('input'));
     field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
     await vi.waitFor(() => expect(request).toHaveBeenCalledWith(field, { throwOnError: true }));
-    expect(host.botEnablementOn).toHaveBeenCalledWith('cloud');
-    expect(host.invokeOn).not.toHaveBeenCalledWith('cloud', 'channels.create', expect.anything(), {});
+    expect(host.botEnablementOn).toHaveBeenCalledWith(CLOUD);
+    expect(host.invokeOn).not.toHaveBeenCalledWith(CLOUD, 'channels.create', expect.anything(), {});
     field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
     await vi.waitFor(() => expect(form.querySelector('[role=alert]')?.textContent).toContain('Membership could not be verified'));
     expect(form.querySelector('input')?.value).toBe('team');
-    expect(host.invokeOn).toHaveBeenCalledWith('cloud', 'channels.create', { name: 'team' }, {});
+    expect(host.invokeOn).toHaveBeenCalledWith(CLOUD, 'channels.create', { name: 'team' }, {});
     const unavailable = createBotEnablement(async () => { throw new Error('Cannot read bot setting'); });
     host.botEnablementOn = () => unavailable;
     form.querySelector('input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
@@ -835,7 +838,7 @@ test('organization channel creation keeps the name and shows the host refusal', 
       if (op === 'channels.list') return { channels: [{ kind: 'dm', id: 'dm2', botId: 'b2', name: 'New bot' }] };
       return {};
     });
-    expect(await sidebar.defaultView({ refresh: true })).toEqual({ kind: 'channel', id: 'dm2', hostId: 'cloud' });
+    expect(await sidebar.defaultView({ refresh: true })).toEqual({ kind: 'channel', id: 'dm2', hostId: CLOUD });
   } finally {
     sidebar.dispose?.();
     panel.remove();
@@ -844,16 +847,16 @@ test('organization channel creation keeps the name and shows the host refusal', 
   }
 });
 
-test.each(['private', 'cloud'])('bot creation shows the only organization cloud on %s', async own => {
+test.each([PRIVATE_PC, CLOUD])('bot creation shows the only organization cloud on %s', async own => {
   const { host } = fakeHost(bot());
-  const rows = [{ id: 'cloud', kind: 'cloud', name: 'Agent', status: 'ready', workspaces: [{ tenantId: 'org' }] }];
+  const rows = [{ id: CLOUD, kind: 'cloud', name: 'Agent', status: 'ready', workspaces: [{ tenantId: 'org' }] }];
   host.ownHostId = () => own;
   setOwnHostSource(() => own);
-  host.defaultHost = () => 'cloud';
+  host.defaultHost = () => CLOUD;
   host.workspace = () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: rows, localId: own });
   host.localHost = () => ({ id: own, name: 'Base' });
-  host.remoteHosts = () => ({ private: { name: 'Private' } });
-  const member = own === 'cloud';
+  host.remoteHosts = () => ({ [PRIVATE_PC]: { name: 'Private' } });
+  const member = own === CLOUD;
   host.conversationOnly = () => member;
   const consent = botConsent();
   Object.assign(host, consent);
@@ -871,7 +874,7 @@ test.each(['private', 'cloud'])('bot creation shows the only organization cloud 
     expect(host.invokeOn).toHaveBeenCalledWith(host.defaultHost(), 'bots.list', {});
     expect(Boolean(body.querySelector('.bp-ob-folders'))).toBe(!member);
     submitNewBot('click');
-    await vi.waitFor(() => expect(host.navigate).toHaveBeenCalledWith({ kind: 'channel', id: 'dm2', ...(!member ? { hostId: 'cloud' } : {}) }));
+    await vi.waitFor(() => expect(host.navigate).toHaveBeenCalledWith({ kind: 'channel', id: 'dm2', ...(!member ? { hostId: CLOUD } : {}) }));
     expect([...consent.enabled]).toEqual([host.defaultHost()]);
     if (member) expect(host.invoke).not.toHaveBeenCalledWith('bots.update', expect.anything());
   } finally {

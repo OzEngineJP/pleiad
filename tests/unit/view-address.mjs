@@ -11,7 +11,10 @@ const memoryStorage = (init = {}) => {
   return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), map: m };
 };
 
-const OWN = 'ownhostownhostownhostownh';
+const OWN = 'ownhostownhostownhoqgp5zic';
+// 別のホストの実 ID（/^[a-z2-7]{26}$/）
+const HOST_B = 'hostbzzzzzzzzzzzzzzq4kuqxt';
+const STUDIO = 'hoststudiozzzzzzzzzzzzzzzz';
 
 export default async function (t) {
   setOwnHostSource(() => OWN);
@@ -57,8 +60,8 @@ export default async function (t) {
   t.ok('channels:show の detail（チャンネル・スレッド・投稿）', j(toAddress({ kind: 'channel', id: 'c_1', threadId: 'p_0', postId: 'p_2' })) === j({ channelId: 'c_1', threadId: 'p_0', postId: 'p_2' }));
   t.ok('channels:show の detail（bot のページ・ルーティン）', j(toAddress({ kind: 'bot', id: 'b_1' })) === j({ botId: 'b_1' }) && j(toAddress({ kind: 'routine', id: 'r_1' })) === j({ routineId: 'r_1' }));
   t.ok('わからない形・空は null', toAddress(null) === null && toAddress({}) === null && toAddress({ kind: 'channel' }) === null && toAddress('x') === null);
-  t.ok('hostId は行き先に残る（複数のホストの画面の通知・URL 以外の行き先）', toAddress({ sessionId: 's1', hostId: 'host-b' })?.hostId === 'host-b'
-    && toAddress({ channelId: 'c_1', hostId: 'host-b' })?.hostId === 'host-b' && !('hostId' in toAddress({ channelId: 'c_1' })));
+  t.ok('hostId は行き先に残る（複数のホストの画面の通知・URL 以外の行き先）', toAddress({ sessionId: 's1', hostId: HOST_B })?.hostId === HOST_B
+    && toAddress({ channelId: 'c_1', hostId: HOST_B })?.hostId === HOST_B && !('hostId' in toAddress({ channelId: 'c_1' })));
   t.ok('空の threadId・postId は持たない', j(toAddress({ channelId: 'c_1', threadId: null, postId: '' })) === j({ channelId: 'c_1' }));
 
   // ---- channels:show へ戻す
@@ -144,7 +147,7 @@ export default async function (t) {
   const beforeRemoteHash = location.hash;
   const beforeRemoteCount = entries.length;
   const beforeRemoteBot = routed.lastBot;
-  routed.note({ kind: 'channel', id: 'c_remote', hostId: 'studio' });
+  routed.note({ kind: 'channel', id: 'c_remote', hostId: STUDIO });
   t.ok('createViewAddress.note は、ほかのホストの画面で URL・履歴・lastBot を変えない',
     location.hash === beforeRemoteHash && entries.length === beforeRemoteCount && j(routed.lastBot) === j(beforeRemoteBot));
 
@@ -178,9 +181,9 @@ export default async function (t) {
     routes.noteNativeAddress({ kind: 'channel', id: 'c_local' });
     t.ok('手元のチャンネルでは lastChannelAddress と frame.noteNative を更新する',
       ports.lastChannelAddress?.id === 'c_local' && frameNoted.length === 1 && frameNoted[0].channelId === 'c_local');
-    routes.nativeNavigation.open({ kind: 'channel', id: 'c_remote', hostId: 'studio' });
+    routes.nativeNavigation.open({ kind: 'channel', id: 'c_remote', hostId: STUDIO });
     t.ok('ほかのホストを開いても frame.navigate・frame.noteNative を呼ばず、lastChannelAddress も変えない',
-      shownChannels.length === 1 && shownChannels[0].id === 'c_remote' && shownChannels[0].hostId === 'studio'
+      shownChannels.length === 1 && shownChannels[0].id === 'c_remote' && shownChannels[0].hostId === STUDIO
       && frameNavigated.length === 0 && frameNoted.length === 1
       && ports.lastChannelAddress?.id === 'c_local',
       j({ shownChannels, frameNavigated, frameNoted, lastChannelAddress: ports.lastChannelAddress }));
@@ -189,11 +192,11 @@ export default async function (t) {
     const tabs = [];
     ports.openFromSearch = (id, jump, hostId) => { searched.push({ id, jump, hostId }); };
     ports.channelsUi.setTab = (tab) => tabs.push(tab);
-    routes.nativeNavigation.open({ sessionId: 's_remote', hostId: 'studio' });
-    routes.nativeNavigation.open({ sessionId: 's_remote', uuid: 'u_1', hostId: 'studio' });
+    routes.nativeNavigation.open({ sessionId: 's_remote', hostId: STUDIO });
+    routes.nativeNavigation.open({ sessionId: 's_remote', uuid: 'u_1', hostId: STUDIO });
     t.ok('ほかのホストの会話は URL を通さず、Chats の面へ移してホストを添えて開く（発言の位置も渡す）',
       frameNavigated.length === 0 && tabs.join(',') === 'chats,chats'
-      && searched.length === 2 && searched.every(s => s.id === 's_remote' && s.hostId === 'studio')
+      && searched.length === 2 && searched.every(s => s.id === 's_remote' && s.hostId === STUDIO)
       && searched[0].jump === null && searched[1].jump?.uuid === 'u_1',
       j({ frameNavigated, tabs, searched }));
     routes.nativeNavigation.open({ sessionId: 's_local', uuid: 'u_2' });

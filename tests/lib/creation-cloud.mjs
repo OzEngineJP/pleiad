@@ -4,13 +4,16 @@ import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
 import { workspaceHostsFromPlus } from '../../web/workspace-hosts.mjs';
 import { ownHostIdOrNull, setOwnHostSource } from '../../web/host-ref.mjs';
 
+// 偽のホスト ID（HostId の形 [a-z2-7]{26}）
+export const CLOUD_ID = 'cloudzzzzzzzzzzzzzzsuqzjlw';
+
 // wake が返った後、別の通知で ready になるクラウド。確定前の起動と、ready より早い問い合わせも記録する。
 export function creationCloud(kind) {
   const current = kind === 'organization' ? 'org' : null;
   const off = watchCurrentWorkspace({ getState: () => ({ current, status: 'ready' }) });
   const events = [];
   const listeners = new Set();
-  const row = { id: 'cloud1', kind: 'cloud', name: 'Agent', status: 'offline', workspaces: [{ tenantId: 'org' }] };
+  const row = { id: CLOUD_ID, kind: 'cloud', name: 'Agent', status: 'offline', workspaces: [{ tenantId: 'org' }] };
   const plus = {
     status: { state: 'cloud-stopped', host: row, tenant: { kind }, cloudEnabled: true },
     hosts: [row],

@@ -162,7 +162,7 @@ async function journalTests(t, dir) {
       block.attrs.origin.dm === true && block.attrs.origin.thread === call.startId && block.attrs.transcript.rows.map(r => r.text).join('') === 'あ'.repeat(TEXT_LIMIT - 1) + '🌸');
     // 画面の同期は自分のホストの ID（hello で分かる）で自分の PC の操作を呼ぶ
     const previousOwn = ownHostIdOrNull();
-    setOwnHostSource(() => 'host-own');
+    setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73');
     for (const kind of ['channel', 'thread', 'dm']) {
       const room = { kind, channelId: call.channelId, ...(kind === 'thread' && { threadId: 'original' }) };
       const record = { ...call, callId: 'op-' + kind, room, threadId: kind === 'dm' ? null : room.threadId ?? call.startId };

@@ -13,12 +13,12 @@ export default async function (t) {
   for (const op of ['channels.post', 'channels.resend', 'channels.branchThread']) {
     const order = [];
     const connection = {
-      state: 'cloud-stopped', cloud: true, hostId: 'remote',
+      state: 'cloud-stopped', cloud: true, hostId: 'remotezzzzzzzzzzzzzzzzzzzz',
       async wake() { order.push('wake'); this.state = 'ready'; return true; },
       async command(command, args) { order.push(command, args.op); return {}; },
     };
-    const router = createHostRouter({ localHostId: () => 'host-own', hostConnections: { hostConnection: () => connection } });
-    await router.requestHost('invoke', { hostId: 'remote', op, args: {} });
+    const router = createHostRouter({ localHostId: () => 'hostownzzzzzzzzzzzzl56od73', hostConnections: { hostConnection: () => connection } });
+    await router.requestHost('invoke', { hostId: 'remotezzzzzzzzzzzzzzzzzzzz', op, args: {} });
     t.ok(op + ' は起動してから送る', order.join() === 'wake,invoke,' + op);
   }
 

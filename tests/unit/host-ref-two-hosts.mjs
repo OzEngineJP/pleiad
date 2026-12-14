@@ -19,8 +19,8 @@ import { setOwnHostSource, ownHostIdOrNull, ownHostId, hostOrOwn, isOwnHost, isN
 export const name = 'host-ref-two-hosts';
 export const title = '同じ 4 桁の会話 id を 2 つのホストが持っても、操作は正しいホストへ届く・宛先が無ければ NO_HOST（hello の hostId・placeKey）';
 
-const OWN = 'ownhostownhostownhostownh';
-const OTHER = 'otherhostotherhostotherho';
+const OWN = 'ownhostownhostownhoqgp5zic';
+const OTHER = 'otherhostotherhostotherhoz';
 const SAME = 'ab12'; // 2 つのホストが持つ同じ 4 桁の会話 id
 
 const failure = async (run) => { try { await run(); return null; } catch (error) { return error; } };

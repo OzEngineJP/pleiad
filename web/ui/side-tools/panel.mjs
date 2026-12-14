@@ -39,7 +39,6 @@ export function mountConversationSideTools({
   let mountedChild = null;
   let browserLoad, gitLoad, contextLoad, browser, git, contextPanel;
   let parentBrowser = null;
-  const browserDestinationMemory = createBrowserDestinationMemory(currentSession() ?? null);
   let browserRouteNoise = 0;
   let connected = true;
   let environment;
@@ -47,6 +46,7 @@ export function mountConversationSideTools({
   const PANEL_MEMORY_SESSIONS = 8;   // 右パネルをメモリに持つ直近の会話の数（読み直しはまたがない）
   const panelMemory = new Map();     // `${hostId}\n${sessionId}` -> 開いていたパネルの印
   const panelKey = id => id ? panelHostKey(hostOfSession(id), id) : null;
+  const browserDestinationMemory = createBrowserDestinationMemory(panelKey(currentSession()));
   let memoryQuiet = 0;               // 会話の切り替えで閉じる間は、閉じたことを記憶へ書かない
   const rememberPanelState = state => {
     if (memoryQuiet) return;

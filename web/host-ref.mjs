@@ -9,6 +9,15 @@
 
 export const NO_HOST = 'NO_HOST';
 
+const HOST_ID_PATTERN = /^[a-z2-7]{26}$/;
+
+/**
+ * 実際のホストの ID の形か。形に合わないもの（前の版が手元の印として保存した 'local' など）は「ホストの印が無い」ものとして扱う
+ * @param {unknown} value
+ * @returns {value is HostId}
+ */
+export const isHostId = (value) => typeof value === 'string' && HOST_ID_PATTERN.test(value);
+
 /** 宛先のホストが分からない失敗。呼んだ側が宛先を渡す（手元へ倒さない） */
 export function noHost(detail = '') {
   return Object.assign(new Error(`${NO_HOST}${detail ? `: ${detail}` : ''}`), { code: NO_HOST });
@@ -18,14 +27,14 @@ export function noHost(detail = '') {
 export const isNoHost = (error) => /** @type {any} */ (error)?.code === NO_HOST;
 
 /**
- * 空でない文字列を HostId とみなす。空・文字列でないものは NO_HOST で失敗する
+ * HostId の形の文字列だけを HostId とみなす。それ以外は NO_HOST で失敗する
  * @param {unknown} value
  * @param {string} [detail]
  * @returns {HostId}
  */
 export function hostIdOf(value, detail = '') {
-  if (typeof value !== 'string' || value === '') throw noHost(detail);
-  return /** @type {HostId} */ (value);
+  if (!isHostId(value)) throw noHost(detail);
+  return value;
 }
 
 /**
@@ -49,7 +58,7 @@ export function channelRef(hostId, channelId) {
 const SEPARATOR = '\u0000';
 
 /**
- * 画面が覚える鍵（受領・未読・開き閉じ・下書き・持ち主の表）の唯一の形。同じ id を別のホストが名乗っても混ざらない。
+ * 画面が覚える鍵（受領・未読・開き閉じ）の唯一の形。同じ id を別のホストが名乗っても混ざらない。
  * @param {unknown} hostId
  * @param {string} id
  * @returns {string}
@@ -67,7 +76,8 @@ export function parsePlaceKey(key) {
   if (typeof key !== 'string') return null;
   const at = key.indexOf(SEPARATOR);
   if (at <= 0) return null;
-  return { hostId: /** @type {HostId} */ (key.slice(0, at)), id: key.slice(at + 1) };
+  const hostId = key.slice(0, at);
+  return isHostId(hostId) ? { hostId, id: key.slice(at + 1) } : null;
 }
 
 // この画面が最初につないだホスト（自分のホスト）の ID の出どころ。hello が届くまで空
@@ -85,7 +95,7 @@ export function setOwnHostSource(source) {
 /** 自分のホストの ID。まだ分からなければ null */
 export function ownHostIdOrNull() {
   const id = ownSource();
-  return typeof id === 'string' && id !== '' ? /** @type {HostId} */ (id) : null;
+  return isHostId(id) ? id : null;
 }
 
 /** 自分のホストの ID。hello が届く前など分からなければ NO_HOST で失敗する */
@@ -102,7 +112,7 @@ export function ownHostId() {
  * @returns {HostId}
  */
 export function hostOrOwn(hostId) {
-  return typeof hostId === 'string' && hostId !== '' ? /** @type {HostId} */ (hostId) : ownHostId();
+  return isHostId(hostId) ? hostId : ownHostId();
 }
 
 /**
@@ -111,7 +121,7 @@ export function hostOrOwn(hostId) {
  * @returns {HostId | null}
  */
 export function hostOrOwnOrNull(hostId) {
-  return typeof hostId === 'string' && hostId !== '' ? /** @type {HostId} */ (hostId) : ownHostIdOrNull();
+  return isHostId(hostId) ? hostId : ownHostIdOrNull();
 }
 
 /**
@@ -128,5 +138,5 @@ export function isOwnHost(hostId) {
  * @param {unknown} hostId
  */
 export function isOtherHost(hostId) {
-  return typeof hostId === 'string' && hostId !== '' && !isOwnHost(hostId);
+  return isHostId(hostId) && !isOwnHost(hostId);
 }

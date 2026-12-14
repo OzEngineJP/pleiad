@@ -152,7 +152,7 @@ async function loadHostCaches() {
  * Connect a pinned Plus browser release to its base host (the cloud host) using the existing host command protocol.
  * Other hosts (PCs) open as windows: openWindow() runs an independent connection that fills one iframe.
  */
-export function createPlusHostTransport({ createTransport, plusBrowser, protocolVersion, message, canSend = () => true,
+export function createPlusHostTransport({ createTransport, onHostChanged, plusBrowser, protocolVersion, message, canSend = () => true,
   fetch: send = globalThis.fetch.bind(globalThis), mountHost = mountBrowserHost, wait = pause, hostMemory = createHostMemory() }) {
   const statusListeners = new Set();
   const hostListeners = new Set();
@@ -164,7 +164,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
   /** 接続ごとの「ready の知らせ」と command の口。土台は 1 つ、ほかのホストの接続（openConnection）は 1 本ずつ持つ */
   const baseLink = { ready: null, transport: null };
   const transport = baseLink.transport = createTransport({
-    message,
+    message, onHostChanged,
     canSend: (command, args) => baseLink.ready !== null && canSend(command, args),
     fetchBulk: path => readBulk(active.bus, path, active.socket.signal),
   });
@@ -717,6 +717,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     get generation() { return transport.generation; },
     get connected() { return baseLink.ready !== null; },
     get ready() { return baseLink.ready; },
+    get helloHostId() { return transport.helloHostId; },
     get chatVoiceSignal() { return chatVoiceSignal(); },
     get callVoiceSignal() { return callVoiceSignal(); },
     openChatVoiceSocket,

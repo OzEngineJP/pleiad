@@ -15,7 +15,7 @@ vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
 afterEach(() => { cleanup(); setOwnHostSource(() => ''); });
 
 /** 自分のホストの実 ID（hello で分かる。別名 'local' は無い） */
-const OWN = 'ownhostownhostownhostownh';
+const OWN = 'ownhostownhostownhoqgp5zic';
 const personal: WorkspaceItem = { id: 'me', name: 'Personal', kind: 'personal', role: 'owner', group: 'personal', writable: true };
 const acme: WorkspaceItem = { id: 'acme', name: 'Acme', kind: 'organization', role: 'member', group: 'organization', writable: true };
 const shared: WorkspaceItem = { id: 'ext', name: 'Partner', kind: 'organization', role: 'guest', group: 'shared', writable: false };

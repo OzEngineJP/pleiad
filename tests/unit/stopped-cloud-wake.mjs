@@ -31,7 +31,7 @@ function setup({ wakes }) {
     isCloudHost: () => true,
     stoppedRead: createStoppedCloudAccess({ read: stoppedLists.read }),
   });
-  const cloud = hosts.hostConnection('cloud-1');
+  const cloud = hosts.hostConnection('cloudzzzzzzzzzzzzzzsuqzjlw');
   let woke = 0;
   cloud.wake = async () => {
     woke += 1;
@@ -40,7 +40,7 @@ function setup({ wakes }) {
   };
   const router = createHostRouter({ localRequestHost: async () => ({}), hostConnections: hosts, wakeReadyLimitMs: 50 });
   // secrets.answerRequest は、頼みを出したホスト（イベントで覚える）にだけ送る。ほかの操作と同じ呼び方で試せるよう、頼みを 1 つ覚えさせておく
-  router.recordEvent('cloud-1', { type: 'permission', id: 'a1', secretRequest: { requestId: 'r1' } });
+  router.recordEvent('cloudzzzzzzzzzzzzzzsuqzjlw', { type: 'permission', id: 'a1', secretRequest: { requestId: 'r1' } });
   return { router, hosts, sent, get woke() { return woke; } };
 }
 const ARGS = { requestId: 'r1', channelId: 'c1' };
@@ -62,7 +62,7 @@ export default async function (t) {
     for (const [op] of kinds('wake')) {
       for (const wakes of [true, false]) {
         const s = setup({ wakes });
-        const error = await fail(s.router.requestHost('invoke', { hostId: 'cloud-1', op, args: { ...ARGS, ...PRESSED[op] } }));
+        const error = await fail(s.router.requestHost('invoke', { hostId: 'cloudzzzzzzzzzzzzzzsuqzjlw', op, args: { ...ARGS, ...PRESSED[op] } }));
         const delivered = s.sent.some((x) => x.command === 'invoke' && x.args.op === op);
         const ok = s.woke === 1 && (wakes ? error === null && delivered : error?.state === 'cloud-stopped' && !delivered);
         if (!ok) bad.push(`${op}/${wakes ? '起こせる' : '起こせない'}`);
@@ -80,11 +80,11 @@ export default async function (t) {
     for (const [op, form] of forms) {
       if (!form.when(BACKGROUND[op]) || form.when(PRESSED[op])) { bad.push(`${op}/見分けが合わない`); continue; }
       const idle = setup({ wakes: true });
-      const error = await fail(idle.router.requestHost('invoke', { hostId: 'cloud-1', op, args: { ...BACKGROUND[op] } }));
+      const error = await fail(idle.router.requestHost('invoke', { hostId: 'cloudzzzzzzzzzzzzzzsuqzjlw', op, args: { ...BACKGROUND[op] } }));
       if (!(idle.woke === 0 && idle.sent.length === 0 && error?.code === 'stopped-unavailable' && error.messageKey === 'stopped.background')) bad.push(`${op}/裏で起こした`);
       idle.hosts.closeAll();
       const pressed = setup({ wakes: true });
-      const sent = await fail(pressed.router.requestHost('invoke', { hostId: 'cloud-1', op, args: { ...ARGS, ...PRESSED[op] } }));
+      const sent = await fail(pressed.router.requestHost('invoke', { hostId: 'cloudzzzzzzzzzzzzzzsuqzjlw', op, args: { ...ARGS, ...PRESSED[op] } }));
       if (!(pressed.woke === 1 && sent === null && pressed.sent.some((x) => x.args.op === op))) bad.push(`${op}/人が押しても起こさない`);
       pressed.hosts.closeAll();
     }
@@ -96,11 +96,11 @@ export default async function (t) {
     const bad = [];
     for (const op of backgroundReadEntries()) {
       const idle = setup({ wakes: true });
-      const error = await fail(idle.router.requestHost('invoke', { hostId: 'cloud-1', op, args: {} }, { background: true }));
+      const error = await fail(idle.router.requestHost('invoke', { hostId: 'cloudzzzzzzzzzzzzzzsuqzjlw', op, args: {} }, { background: true }));
       if (!(idle.woke === 0 && idle.sent.length === 0 && error?.code === 'stopped-unavailable' && error.messageKey === 'stopped.background')) bad.push(`${op}/裏で起こした`);
       idle.hosts.closeAll();
       const opened = setup({ wakes: true });
-      const sent = await fail(opened.router.requestHost('invoke', { hostId: 'cloud-1', op, args: {} }));
+      const sent = await fail(opened.router.requestHost('invoke', { hostId: 'cloudzzzzzzzzzzzzzzsuqzjlw', op, args: {} }));
       if (!(opened.woke === 1 && sent === null && opened.sent.some((x) => x.args.op === op))) bad.push(`${op}/開いても起こさない`);
       opened.hosts.closeAll();
     }
@@ -112,7 +112,7 @@ export default async function (t) {
     const bad = [];
     for (const [op, entry] of kinds('unavailable')) {
       const s = setup({ wakes: true });
-      const error = await fail(s.router.requestHost('invoke', { hostId: 'cloud-1', op, args: { ...ARGS } }));
+      const error = await fail(s.router.requestHost('invoke', { hostId: 'cloudzzzzzzzzzzzzzzsuqzjlw', op, args: { ...ARGS } }));
       if (!(s.woke === 0 && s.sent.length === 0 && error?.state === 'cloud-stopped' && error.code === 'stopped-unavailable' && error.messageKey === entry.messageKey)) bad.push(op);
       s.hosts.closeAll();
     }
@@ -124,7 +124,7 @@ export default async function (t) {
     const bad = [];
     for (const [op] of kinds('read')) {
       const s = setup({ wakes: true });
-      const error = await fail(s.router.requestHost('invoke', { hostId: 'cloud-1', op, args: { channelId: 'c1' } }));
+      const error = await fail(s.router.requestHost('invoke', { hostId: 'cloudzzzzzzzzzzzzzzsuqzjlw', op, args: { channelId: 'c1' } }));
       if (!(s.woke === 0 && s.sent.length === 0 && (error === null || error.code !== 'stopped-unavailable'))) bad.push(op);
       s.hosts.closeAll();
     }
@@ -134,7 +134,7 @@ export default async function (t) {
   // ---- 添付（命令）: 始めは人が押したときなので起こす。続きは始めを受けたホストへ（起きた後）
   for (const command of ['attachStart', 'uploadStart', 'attachImport']) {
     const s = setup({ wakes: true });
-    const error = await fail(s.router.requestHost(command, { hostId: 'cloud-1', name: 'a.png', importId: 'i1' }));
+    const error = await fail(s.router.requestHost(command, { hostId: 'cloudzzzzzzzzzzzzzzsuqzjlw', name: 'a.png', importId: 'i1' }));
     t.ok(`${command}: 止まったクラウドを起こして届ける`, error === null && s.woke === 1 && s.sent.some((x) => x.command === command), String(error?.code ?? error?.state));
     s.hosts.closeAll();
   }
@@ -142,13 +142,13 @@ export default async function (t) {
   // ---- 添付・ファイルの HTTP: 人が押したときだけ起こす（wake を付けたとき）。付けなければ起こさず今までどおり失敗
   {
     const s = setup({ wakes: true });
-    const auto = await fail(s.router.fetchForHost('cloud-1', '/files/a.png'));
+    const auto = await fail(s.router.fetchForHost('cloudzzzzzzzzzzzzzzsuqzjlw', '/files/a.png'));
     t.ok('自動の表示（wake なし）は起こさず cloud-stopped', auto?.state === 'cloud-stopped' && s.woke === 0 && s.sent.length === 0);
-    const pressed = await s.router.fetchForHost('cloud-1', '/files/a.png', {}, { wake: true }).then((r) => r, (e) => e);
+    const pressed = await s.router.fetchForHost('cloudzzzzzzzzzzzzzzsuqzjlw', '/files/a.png', {}, { wake: true }).then((r) => r, (e) => e);
     t.ok('人が押した保存・プレビュー（wake あり）は起こしてから取る', pressed?.status === 200 && s.woke === 1 && s.sent.some((x) => x.http === '/files/a.png'));
     s.hosts.closeAll();
     const dead = setup({ wakes: false });
-    const failed = await fail(dead.router.fetchForHost('cloud-1', '/files/a.png', {}, { wake: true }));
+    const failed = await fail(dead.router.fetchForHost('cloudzzzzzzzzzzzzzzsuqzjlw', '/files/a.png', {}, { wake: true }));
     t.ok('起こせなかったときは cloud-stopped の失敗', failed?.state === 'cloud-stopped' && dead.woke === 1 && dead.sent.length === 0);
     dead.hosts.closeAll();
   }
@@ -158,18 +158,18 @@ export default async function (t) {
     const make = ({ wakes }) => {
       const subs = new Set();
       const plus = {
-        connected: false, status: { state: 'cloud-stopped', host: { id: 'mine', kind: 'cloud' } },
+        connected: false, status: { state: 'cloud-stopped', host: { id: 'mine'.padEnd(26, 'z'), kind: 'cloud' } },
         subscribeStatus(fn) { subs.add(fn); return () => subs.delete(fn); },
         wakeCloud: async () => {
           plus.woke += 1;
-          if (wakes) { plus.connected = true; plus.status = { state: 'ready', host: { id: 'mine', kind: 'cloud' } }; for (const fn of [...subs]) fn(plus.status); }
+          if (wakes) { plus.connected = true; plus.status = { state: 'ready', host: { id: 'mine'.padEnd(26, 'z'), kind: 'cloud' } }; for (const fn of [...subs]) fn(plus.status); }
           return wakes;
         },
         woke: 0, request: async () => ({}), subscribe: () => () => {},
       };
-      const hosts = createHostConnections({ local: plus, plus, localHostId: 'mine', stoppedRead: createStoppedCloudAccess({ read: stoppedLists.read }) });
+      const hosts = createHostConnections({ local: plus, plus, localHostId: 'mine'.padEnd(26, 'z'), stoppedRead: createStoppedCloudAccess({ read: stoppedLists.read }) });
       const delivered = [];
-      const router = createHostRouter({ localHostId: () => 'mine', hostConnections: hosts, wakeReadyLimitMs: 50,
+      const router = createHostRouter({ localHostId: () => 'mine'.padEnd(26, 'z'), hostConnections: hosts, wakeReadyLimitMs: 50,
         localRequestHost: async (command, payload) => { delivered.push({ command, payload }); return { ok: true }; } });
       return { plus, hosts, router, delivered };
     };

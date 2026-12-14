@@ -11,7 +11,7 @@ import { open } from '../lib/ws-client.mjs';
 import { N, installDomStub } from '../lib/dom-stub.mjs';
 import { createSidebar } from '../../web/channels/sidebar.mjs';
 // 自分のホストの実 ID（hello で分かる。別名 OWN は無い）
-const OWN = 'ownhostownhostownhostownh';
+const OWN = 'ownhostownhostownhoqgp5zic';
 import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
 
 export const name = 'server-status-repair';
@@ -47,7 +47,7 @@ export default async function (t) {
   let sidebar = null;
   let offWorkspace = null;
   try {
-    const invokeOnHost = (hostId, op, args = {}) => (hostId === 'studio' ? cB : cA).cmd('invoke', { op, args });
+    const invokeOnHost = (hostId, op, args = {}) => (hostId === 'studiozzzzzzzzzzzzzzzzzzzz' ? cB : cA).cmd('invoke', { op, args });
     const renameCalls = [];
     const statusCalls = [];
     let slowLocalChannels = false;
@@ -63,8 +63,8 @@ export default async function (t) {
         return invokeOnHost(hostId, op, args);
       },
       localHost: () => ({ id: OWN, name: 'この PC' }),
-      ownHostId: () => 'host-a',
-      plusHosts: () => [{ id: 'studio', name: 'Studio', online: studioState === 'ready' }],
+      ownHostId: () => OWN,
+      plusHosts: () => [{ id: 'studiozzzzzzzzzzzzzzzzzzzz', name: 'Studio', online: studioState === 'ready' }],
       remoteHosts: () => ({}),
       hostStateOf: (id) => (id === OWN ? 'ready' : studioState),
       side: {
@@ -106,7 +106,7 @@ export default async function (t) {
     await sleep(300);
     await reloadSidebar();
     t.ok('切り替えを登録する前は、ほかのホストへ statuses.list・statuses.renames を送らない',
-      !statusCalls.some((x) => x.hostId === 'studio'), JSON.stringify(statusCalls));
+      !statusCalls.some((x) => x.hostId === 'studiozzzzzzzzzzzzzzzzzzzz'), JSON.stringify(statusCalls));
     t.ok('切り替えを登録する前は、修復の rename も送らない', renameCalls.length === 0, JSON.stringify(renameCalls));
     sidebar.dispose();
 
@@ -122,13 +122,13 @@ export default async function (t) {
     statusCalls.length = 0;
     sidebar = createSidebar(host, () => ({ tab: 'chats', setDot() {} }));
     await sleep(50);
-    t.ok('読みの進行中（loading）は、ほかのホストへ状態の読みを送らない', !statusCalls.some((x) => x.hostId === 'studio'), JSON.stringify(statusCalls));
+    t.ok('読みの進行中（loading）は、ほかのホストへ状態の読みを送らない', !statusCalls.some((x) => x.hostId === 'studiozzzzzzzzzzzzzzzzzzzz'), JSON.stringify(statusCalls));
     setWorkspace({ status: 'ready', current: 'personal', items: [{ id: 'personal', kind: 'personal' }] });
     await sleep(700);
     slowLocalChannels = false;
     t.ok('初回の読みの間に ready になると、終わってからもう 1 回読み、ほかのホストへ statuses.list と statuses.renames が届く',
-      statusCalls.some((x) => x.hostId === 'studio' && x.op === 'statuses.list')
-      && statusCalls.some((x) => x.hostId === 'studio' && x.op === 'statuses.renames'), JSON.stringify(statusCalls));
+      statusCalls.some((x) => x.hostId === 'studiozzzzzzzzzzzzzzzzzzzz' && x.op === 'statuses.list')
+      && statusCalls.some((x) => x.hostId === 'studiozzzzzzzzzzzzzzzzzzzz' && x.op === 'statuses.renames'), JSON.stringify(statusCalls));
     t.ok('改名して読み直しても statuses.rename を送らない', renameCalls.length === 0, JSON.stringify(renameCalls));
 
     // ---- 2) 旧名を付け直しても変わらない（手元でも、オフラインから復帰した別ホストでも）
@@ -176,7 +176,7 @@ export default async function (t) {
     const sBOldAfter = (await cB.cmd('listSessions')).find((s) => s.id === sBOld.sessionId);
     const renamesOnB = (await cB.cmd('invoke', { op: 'statuses.renames', args: {} })).renames;
     t.ok('オフラインだったホストがつながると 1 回だけ repair: true で rename を送り、旧名が直る',
-      renameCalls.length === 1 && renameCalls[0].hostId === 'studio'
+      renameCalls.length === 1 && renameCalls[0].hostId === 'studiozzzzzzzzzzzzzzzzzzzz'
       && renameCalls[0].args.from === '旧タスク' && renameCalls[0].args.to === '新タスク' && renameCalls[0].args.repair === true
       && sBOldAfter?.status === '新タスク',
       JSON.stringify({ renameCalls, status: sBOldAfter?.status }));

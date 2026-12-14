@@ -3,7 +3,7 @@ import { planStatusRepair } from '../../web/status-rename-repair.mjs';
 import { ownHostIdOrNull, setOwnHostSource } from '../../web/host-ref.mjs';
 
 // 自分のホストの実 ID（hello で分かる。別名 'local' は無い）
-const OWN = 'ownhostownhostownhostownh';
+const OWN = 'ownhostownhostownhoqgp5zic';
 
 export const name = 'status-rename-repair';
 export const title = '改名の補正: 旧名が残るホストだけ・新しい記録が勝つ・削除も直す・作り直した名前は直さない・届かないホストは直さない';

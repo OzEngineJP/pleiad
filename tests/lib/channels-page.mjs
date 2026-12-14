@@ -10,7 +10,7 @@ import { ownHostIdOrNull, setOwnHostSource } from '../../web/host-ref.mjs';
 export async function withPage(run) {
   // 自分のホストの ID（hello で分かる）。'local' の別名は無い
   const previousOwn = ownHostIdOrNull();
-  setOwnHostSource(() => 'host-own');
+  setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73');
   const { window } = await JSDOM.fromFile(fileURLToPath(new URL('../../web/index.html', import.meta.url)),
     { url: 'https://example.test/', pretendToBeVisual: true });
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });

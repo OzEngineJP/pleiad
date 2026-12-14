@@ -129,7 +129,7 @@ async function controllerTests(t) {
   const { responses, view } = fixtures;
   const { room, callId, hostInstance, renewMs } = responses['call.join'];
   const { ringId } = responses['call.pending'].rings[0];
-  const hostId = 'host-self';
+  const hostId = 'hostselfzzzzzzzzzzzzzzzzzz';
   setOwnHostSource(() => hostId);
   const local = world(), other = world();
   for (const w of [local, other]) {
@@ -169,7 +169,7 @@ async function controllerTests(t) {
   const event = (w, data) => w.link.listener({ kind: 'event', event: {
     type: 'call', sessionId: null, version: 5, room, callId, hostInstance, ...data,
   } });
-  await c.refresh('other');
+  await c.refresh('otherzzzzzzzzzzzzzzzzzzzzz');
   const accepted = await act('accept', { hostId, ringId });
   await c.refresh(hostId);
   t.ok('通知のホスト ID と手元の接続で購読を共有する', local.link.subscriptions === 1);
@@ -246,7 +246,7 @@ async function controllerTests(t) {
 
   const started = Promise.withResolvers(), delayed = Promise.withResolvers();
   other.handlers.set('call.join', () => { started.resolve(); return delayed.promise; });
-  const joining = act('join', { hostId: 'other', room, callId });
+  const joining = act('join', { hostId: 'otherzzzzzzzzzzzzzzzzzzzzz', room, callId });
   await started.promise;
   await act('leave');
   delayed.resolve(responses['call.join']);
@@ -254,8 +254,8 @@ async function controllerTests(t) {
   t.ok('遅れた入室はそのホストで退出し手元の音声を送らない', !late.ok && other.sent.at(-1).op === 'call.leave'
     && local.made.at(-1).stopped && !c.media() && voices.length === 2);
   other.handlers.set('call.rooms', () => ({ version: 2, rooms: [] }));
-  const old = await c.refresh('other');
-  const rejected = await act('start', { hostId: 'other', room });
+  const old = await c.refresh('otherzzzzzzzzzzzzzzzzzzzzz');
+  const rejected = await act('start', { hostId: 'otherzzzzzzzzzzzzzzzzzzzzz', room });
   t.ok('旧版は更新案内だけで入室しない', !old.available && old.message && !old.rooms.length
     && rejected.errorCode === 'CALL_UPDATE_REQUIRED' && other.sent.at(-1).op === 'call.rooms' && local.gum.length === 2);
   const dm = { kind: 'dm', channelId: 'dm-1' };
@@ -334,7 +334,7 @@ export default async function (t) {
     w.frame({ signal: 'ice', from: 'a', candidate: { candidate: 'candidate:1', sdpMid: '0', sdpMLineIndex: 0 } });
     await flush();
     t.ok('mesh: 候補はその相手の接続に足す', w.pcs[0].candidates.length === 1);
-    w.frame({ signal: 'offer', from: 'a', sdp: 'x', channelId: 'other' });
+    w.frame({ signal: 'offer', from: 'a', sdp: 'x', channelId: 'otherzzzzzzzzzzzzzzzzzzzzz' });
     await flush();
     t.ok('合図: ほかのチャンネルの合図は見ない', w.pcs.length === 2);
 

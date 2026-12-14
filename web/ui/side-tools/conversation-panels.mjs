@@ -59,10 +59,7 @@ export function createConversationPanels(dependencies) {
     },
     useText: (text, id) => dependencies.dialogPanelId === id ? dependencies.workComposer?.insert({ text }) : useGitText(text),
     jump: jumpToConversation, showMenu, notify,
-    hostOfSession: id => {
-      const hostId = dependencies.hostOfSession?.(id);
-      return hostId === undefined ? hostOrOwnOrNull(dependencies.currentHostId?.()) : hostId;
-    },
+    hostOfSession: id => dependencies.hostOfSession?.(id) ?? null,
     getCapabilities: id => {
       const hostId = id ? dependencies.hostOfSession?.(id) : dependencies.currentHostId?.();
       const host = hostOrOwnOrNull(hostId);

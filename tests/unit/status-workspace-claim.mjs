@@ -15,7 +15,7 @@ const PERSONAL_SCOPE = { workspaceKind: 'personal', tenantId: 'tenant-personal',
 const ORG_SCOPE = { workspaceKind: 'organization', tenantId: 'tenant-a', uid: 'user-1' };
 const refused = { ok: false, code: WORKSPACE_MISMATCH };
 // 自分のホストの実 ID（hello で分かる。別名 'local' は無い）
-const OWN = 'ownhostownhostownhostownh';
+const OWN = 'ownhostownhostownhoqgp5zic';
 const same = (actual, expected) => JSON.stringify(actual) === JSON.stringify(expected);
 
 export default async function (t) {

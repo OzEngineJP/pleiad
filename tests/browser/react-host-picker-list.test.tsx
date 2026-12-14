@@ -22,13 +22,13 @@ vi.mock('../../web/i18n.mjs', () => ({
 afterEach(cleanup);
 
 const hosts = [
-  { id: 'host-own', name: 'この PC', status: 'オンライン' },
+  { id: 'hostownzzzzzzzzzzzzl56od73', name: 'この PC', status: 'オンライン' },
   { id: 'mac', name: 'MacBook', status: 'オンライン' },
   { id: 'cloud', name: 'クラウドホスト', status: '停止中', available: false },
 ];
 
 function picker(extra = {}) {
-  return <HostPickerList hosts={hosts} mainHostId="host-own" childHostIds={['mac']} {...extra} />;
+  return <HostPickerList hosts={hosts} mainHostId="hostownzzzzzzzzzzzzl56od73" childHostIds={['mac']} {...extra} />;
 }
 
 test('the closed row summarizes the main host and allowed children, then opens with focus', () => {
@@ -79,7 +79,7 @@ test('locked and permission states are exposed without a main radio when fixed',
   render(picker({
     defaultOpen: true,
     mainLocked: true,
-    hosts: [{ id: 'host-own', name: 'この PC', status: '利用権なし', permitted: false }],
+    hosts: [{ id: 'hostownzzzzzzzzzzzzl56od73', name: 'この PC', status: '利用権なし', permitted: false }],
     explanation: 'bot のメインはこの PC に固定されています',
   }));
   expect(screen.queryByRole('radio')).toBeNull();

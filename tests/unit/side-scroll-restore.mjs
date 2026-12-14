@@ -3,7 +3,7 @@
 import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
 // 自分のホストの実 ID（hello で分かる。別名 'local' は無い）
-const OWN = 'ownhostownhostownhostownh';
+const OWN = 'ownhostownhostownhoqgp5zic';
 
 export const name = 'side-scroll-restore';
 export const title = '脇の一覧: 面を戻したときのスクロール位置（下端を超える保存位置を詰める・reveal を古い位置で上書きしない）';

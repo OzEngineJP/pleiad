@@ -6,7 +6,7 @@ import { ownHostIdOrNull, setOwnHostSource } from '../../web/host-ref.mjs';
 import { statusPrefsOf, withStatusPrefs, migrateStatusPrefs, SIDE_STORE_KEY } from '../../web/side-status-prefs.mjs';
 
 // 自分のホストの実 ID（hello で分かる。別名 'local' は無い）
-const OWN = 'ownhostownhostownhostownh';
+const OWN = 'ownhostownhostownhoqgp5zic';
 
 export const name = 'sidebar-status-workspaces';
 export const title = '脇の状態のワークスペース: fanout は同じ組織のホストだけ・絞り込みと畳みはワークスペースごと';

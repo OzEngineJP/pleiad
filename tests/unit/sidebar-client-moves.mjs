@@ -19,7 +19,7 @@ function gate() {
 }
 
 export default async function (t) {
-  setOwnHostSource(() => 'host-own');
+  setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73');
   t.after?.(() => setOwnHostSource(null));
   const calls = [];
   const holds = new Map();   // `${command}:${sessionId}` → 手で終わらせる保存
@@ -32,7 +32,7 @@ export default async function (t) {
   const context = vm.createContext({
     settleAll,
     cmd: async (command, args = {}) => {
-      if (command === 'deleteUnsentSession') t.ok('手元の行の削除は、開いているホストにかかわらず手元に送る', args.hostId === 'host-own');
+      if (command === 'deleteUnsentSession') t.ok('手元の行の削除は、開いているホストにかかわらず手元に送る', args.hostId === 'hostownzzzzzzzzzzzzl56od73');
       calls.push(`${command}:${args.sessionId}${args.status !== undefined ? `=${args.status}` : ''}`);
       const hold = holds.get(`${command}:${args.sessionId}`);
       const value = hold ? await hold.promise : {};
