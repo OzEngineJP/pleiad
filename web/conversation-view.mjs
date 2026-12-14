@@ -157,6 +157,12 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     return w;
   }
 
+  /** 筋の直下の key 付きの案内の行を、node で置き直す（node が無ければ消すだけ）。読み直しで重ならない */
+  function setNote(key, node) {
+    for (const old of thread.children) if (old.dataset?.key === key) old.remove();
+    return node ? append(node, key) : null;
+  }
+
   // ---------------------------------------------------------------- 部品
 
   const liveTurn = createLiveTurn({
@@ -1042,7 +1048,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     apply, messageRow, markDelivery, ensureMessageRow, paintUnsentRow, syncOutboxRows, settleSending, clearDeliveryTimer,
     userWord, historyRowOptions, skipsPresent, instructionRow, activityRow,
     childState, childItems, setChild, setInstructions, syncInstructions, isInstructionEvent, dispose,
-    atBottom, followBottom, scrollToEnd, relayoutBranches, wrap, place, append,
+    atBottom, followBottom, scrollToEnd, relayoutBranches, wrap, place, append, setNote,
   };
 }
 

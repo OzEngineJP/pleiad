@@ -1093,8 +1093,7 @@ export function createMainConversationSelection(ports) {
     const retired = data?.retired ?? null;
     if (retired) { sys(escText(retired)); $("prompt").disabled = true; $("prompt").placeholder = retired; }
     // 止まっているクラウドの本文が、理由つきで空だった。空の会話に見せず、末尾に理由を出す（読み直しで重ねない。入力欄は閉じない: 送れば起こす）
-    thread.querySelector(':scope > .mw[data-key="note:body-unavailable"]')?.remove();
-    if (data?.bodyNotice) mainView.append(sys(escText(data.bodyNotice), { mount: false }), 'note:body-unavailable');
+    mainView.setNote('note:body-unavailable', data?.bodyNotice ? sys(escText(data.bodyNotice), { mount: false }) : null);
     syncResume();
     mainView.finish(res, { keepUpTo, quiet });
     ports.restorePastSubagents(id);
