@@ -458,7 +458,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     if (adoptable.has(r.taskId) || r.host) return true;
     if (resumeQueued && r.status === 'queued') return true;
     if (!ACTIVE.has(r.status) && ['pending', 'delivering'].includes(r.notification)) return true;
-    if (r.status !== 'running' || !r.sessionId || r.heldQuit || interruptedSessions.has(r.sessionId) || trail.has(r.taskId)) return false;
+    if (r.status !== 'running' || !r.sessionId || r.heldQuit || interruptedSessions.has(r.sessionId) || trail.has(r.taskId) || Object.keys(r.unheldShellJobs ?? {}).length) return false;
     const children = index.childrenOf(r.sessionId).filter(busyChild);
     if (!children.length) return adoptingSessions.has(r.sessionId);
     const next = new Set(trail);
@@ -468,7 +468,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // 保持役のジョブか引き継げる孫だけを待っていた子は interrupted にしない。ジョブや孫の終わりで子の会話が続き、その返答で結果が決まる
   const waitingAdopted = [];
   for (const r of Object.values(records)) {
-    if (adoptable.has(r.taskId) || r.host || r.heldQuit || r.status !== 'running' || !r.sessionId || interruptedSessions.has(r.sessionId) || !continuable(r)) continue;
+    if (adoptable.has(r.taskId) || r.host || r.heldQuit || r.status !== 'running' || !r.sessionId || interruptedSessions.has(r.sessionId) || Object.keys(r.unheldShellJobs ?? {}).length || !continuable(r)) continue;
     adoptable.set(r.taskId, new AbortController());
     waitingAdopted.push({ taskId: r.taskId, sessionId: r.sessionId });
   }
@@ -1266,10 +1266,10 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
      * settling: true は完了通知などを渡している最中の行（引き継ぐ前に終わるのを待つ）、false は動いている子の行。
      * preserve: 走っているターンを新しいサーバーが付け直す更新（preservedTasks はそのターンが持つ子）。false なら付け直さない更新で、まだ渡していない通知（pending）も数える。
      * handover({ taskId, sessionId, status }): 返答を終えた子が、委譲の孫を除けば新しいサーバーへ引き継げない待ち（ターン・引き継げない裏の作業など）を残していないか。
-     * 孫はここで再帰的に判じる: preservedTasks に入るローカル孫・queued の孫・ホストに任せた孫・結果が保存済みで通知だけ残った孫は引き継げる。
+     * 孫はここで再帰的に判じる: preservedTasks に入るローカル孫・次のサーバーが復元する queued の孫・ホストに任せた孫・結果が保存済みで通知だけ残った孫は引き継げる。
      * それ以外のローカル孫も、handover が true で、その孫の待つ先が全部引き継げるなら引き継げる（循環は引き継げない）
      */
-    restartBlockers({ preservedTasks = new Set(), handover = () => false, preserve = true } = {}) {
+    restartBlockers({ preservedTasks = new Set(), handover = () => false, preserve = true, resumeQueued = false } = {}) {
       const out = new Map();
       const add = (taskId, settling) => {
         if (out.get(taskId)?.settling) return;
@@ -1284,7 +1284,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         : live.has(r.taskId) || (!r.host && ACTIVE.has(r.status));
       const busyChild = r => ACTIVE.has(r.status) || ['pending', 'delivering'].includes(r.notification);
       const continuable = (r, trail = new Set()) => {
-        if (r.host || r.status === 'queued' || preservedTasks.has(r.taskId)) return true;
+        if (r.host || (resumeQueued && r.status === 'queued') || preservedTasks.has(r.taskId)) return true;
         if (!ACTIVE.has(r.status) && ['pending', 'delivering'].includes(r.notification)) return true;
         if (!r.sessionId || trail.has(r.taskId) || !handover({ taskId: r.taskId, sessionId: r.sessionId ?? null, status: r.status })) return false;
         const children = index.childrenOf(r.sessionId).filter(busyChild);
@@ -1561,6 +1561,21 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       const r = bySession.get(sessionId);
       if (!r || JSON.stringify(r.compaction ?? null) === JSON.stringify(plan ?? null)) return null;
       await record(r.taskId, row => { if (plan) row.compaction = structuredClone(plan); else delete row.compaction; }, 'compaction');
+      return r.taskId;
+    },
+    /**
+     * 委譲の子で始まった pleiad_shell のジョブの置き場を記録する。保持役に載らないジョブは出力と終わりの知らせを
+     * サーバーのメモリだけに持つので、1 度でも載らないまま走った子はクラッシュ後の「孫待ち」復元に入れない。
+     * ジョブは始まった時点で未保持として記録し、保持役に載ったものだけ外す（終わっても消さない。出力を取り込んだかをここでは判じない）。
+     */
+    async shellJob(sessionId, jobId, { unheld }) {
+      const r = bySession.get(sessionId);
+      if (!r || r.host || typeof jobId !== 'string' || !jobId) return null;
+      await record(r.taskId, row => {
+        const jobs = { ...(row.unheldShellJobs ?? {}) };
+        if (unheld) jobs[jobId] = true; else delete jobs[jobId];
+        if (Object.keys(jobs).length) row.unheldShellJobs = jobs; else delete row.unheldShellJobs;
+      }, 'shell.unheld');
       return r.taskId;
     },
     instructions(taskId) { const r = records[taskId]; return r ? { taskId, revision: r.instructionRevision ?? 0, instructions: structuredClone(r.instructions) } : null; },

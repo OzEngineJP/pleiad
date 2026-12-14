@@ -228,7 +228,7 @@ export default async function (t) {
       a = await startServer({ env: { ...env, PLEIAD_HANDOVER: 'on' }, dataDir, timeoutMs: 30_000 });
       link = await attachMain(dataDir, a);
       c = await open({ port: a.port, token: a.token, autoAllow: true });
-      const { child, grandchild } = await delegateWaitingGrandchild(c, {
+      const { parent, child, grandchild } = await delegateWaitingGrandchild(c, {
         childTitle: '孫を待つ子',
         grandchildTitle: '保持される孫',
         grandchildTask: `held:steps:${JSON.stringify({ steps: [{ tool: 'Read', input: { path: 'x' }, result: 'done', ms: 10_000 }, { text: 'grandchild finished' }] })}`,
@@ -261,6 +261,12 @@ export default async function (t) {
       t.ok('再起動後も子と孫の行が残り、interrupted にならない',
         childRow && grandchildRow && !childRow.error && !grandchildRow.error,
         JSON.stringify({ child: childRow?.status, childError: childRow?.error, grandchild: grandchildRow?.status, grandchildError: grandchildRow?.error }));
+      const textOf = loaded => loaded.messages.flatMap(m => [m.text, ...(m.toolCalls ?? []).map(call => call.result?.text)]).filter(Boolean).join('\n');
+      const childLoaded = await d.cmd('loadSession', { sessionId: child.sessionId });
+      const parentLoaded = await d.cmd('loadSession', { sessionId: parent });
+      t.ok('再起動後、子へ孫の結果（grandchild finished）が届き、親へ子の完了が届く',
+        textOf(childLoaded).includes('grandchild finished') && /completed|完了|保持される孫/.test(textOf(parentLoaded)),
+        JSON.stringify({ child: textOf(childLoaded).slice(-500), parent: textOf(parentLoaded).slice(-500) }));
     } finally {
       d?.close();
       c?.close();

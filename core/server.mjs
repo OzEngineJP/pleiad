@@ -3390,6 +3390,7 @@ const shellBridge = createShellBridge({
   rememberAlwaysAllow: async sessionId => store.setSessionData(sessionId, 'shellAlwaysAllow', true),
   holder: shellJobHolder,
   onJobStart: (sessionId, job) => {
+    void agentTasks?.shellJob(sessionId, job.jobId, { unheld: true }).catch(() => {});
     sessionCommands?.track(sessionId, { id: job.jobId, command: job.command, cwd: job.cwd, startedAt: job.startedAt });
     // ジョブはエージェントの道具の呼び出しの中で始まる: その会話の走っているターンの払い手を控える（台帳の値が正。無ければ turn.actor）
     const live = shellJobsRestoring ? null : runtime.turns.get(sessionId);
@@ -3398,6 +3399,8 @@ const shellBridge = createShellBridge({
   },
   // 待っている run が裏の一覧に出始めた・run が待ちを過ぎて裏へ移った
   onJobChange: (sessionId) => shellJobsChanged(sessionId),
+  // 保持役に載ったジョブは、始まった時点の保守的な印を外す。載らなかったものは印を残し、クラッシュ後の復元で誤って完了にしない
+  onJobPlacement: (sessionId, job, held) => { if (held) void agentTasks?.shellJob(sessionId, job.jobId, { unheld: false }).catch(() => {}); },
   onJobEnd: (sessionId, job, tail) => {
     sessionCommands?.untrack(sessionId, job.jobId);
     shellJobsChanged(sessionId);
@@ -16161,7 +16164,7 @@ mainPort.on("message", async ({ data }) => {
     const waits = blockingWaits().filter(wait => !wait.relay && stopping(wait) && !withdrawing(wait));
     // 委譲の子。返答を終えて保持役のジョブ・引き継げる孫だけを待っている子は、新しいサーバーが引き継ぐので止めない（childWaitsOnHandover）。
     // 残った子が全部、ターンの無いまま引き継げない裏の作業を待っているだけなら、理由は裏の作業と言う
-    const blockers = agentTasks.restartBlockers({ preservedTasks, handover: childWaitsOnHandover, preserve: Boolean(data.preserveTurns) });
+    const blockers = agentTasks.restartBlockers({ preservedTasks, handover: childWaitsOnHandover, preserve: Boolean(data.preserveTurns), resumeQueued: Boolean(data.preserveTurns && data.resumeQueued) });
     const onBackground = blockers.length > 0 && blockers.every(b => !b.settling && b.sessionId && !sessionBusy(b.sessionId) && unheldBackground(b.sessionId));
     const steering = outbox.busySessions().filter(id => !preserved.has(id));
     const switchingIds = [...switching].filter(id => !runtime.turns.has(id));

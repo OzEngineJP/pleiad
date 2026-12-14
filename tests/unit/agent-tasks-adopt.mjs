@@ -28,7 +28,9 @@ export default async function(t) {
     prepare: async (_owner, a) => ({ sessionId: `child-${++seq}`, backend: a.backend }),
     execute: async (task, prompt, signal) => {
       executed.push([task.taskId, prompt]);
-      return execute ? execute(task, prompt, signal) : new Promise(resolve => {
+      if (execute) return execute(task, prompt, signal);
+      if (signal.aborted) return { outcome: 'aborted' };
+      return new Promise(resolve => {
         hands.set(task.taskId, () => {});
         signal.addEventListener('abort', () => resolve({ outcome: 'aborted' }), { once: true });
       });
@@ -270,6 +272,36 @@ export default async function(t) {
     t.ok('引き継げないローカル孫を待つ子は更新を止める', blockers12.includes(id12) && blockers12.includes(grandchild12), JSON.stringify(blockers12));
     await a.close();
     a = null;
+
+    // ---- 次のサーバーが待ち行列を復元するときだけ、queued の孫は引き継げる
+    let canStart13 = true;
+    a = await open({ canStart: () => canStart13 });
+    const id13 = await start(a, 'waits queued grandchild');
+    const session13 = a.get(id13).sessionId;
+    canStart13 = false;
+    const grandchild13 = (await a.call(session13, 'pleiad_delegate', { backend: 'fake', task: 'queued grandchild' })).taskId;
+    await until(() => a.get(grandchild13)?.status === 'queued');
+    t.ok('queued の孫を復元しない更新では、待つ子は門を止める',
+      a.restartBlockers({ handover: task => task.taskId === id13 }).some(x => x.taskId === id13), JSON.stringify(a.restartBlockers({ handover: task => task.taskId === id13 })));
+    t.ok('queued の孫を復元する更新では、待つ子は門を止めない',
+      !a.restartBlockers({ handover: task => task.taskId === id13, resumeQueued: true }).some(x => x.taskId === id13 || x.taskId === grandchild13), JSON.stringify(a.restartBlockers({ handover: task => task.taskId === id13, resumeQueued: true })));
+    await a.close();
+    a = null;
+
+    // ---- 保持役に載らない pleiad_shell のジョブが 1 度でも走った子は、クラッシュ後の孫待ち復元に入れない
+    a = await open({});
+    const id14 = await start(a, 'shell and remote grandchild');
+    const session14 = a.get(id14).sessionId;
+    await a.shellJob(session14, 'sh-unheld', { unheld: true });
+    const remote14 = `ply-task-${randomUUID()}`;
+    await a.adopt({ taskId: remote14, parentSessionId: session14, host: { hostId: 'h1', name: 'host' }, title: 'remote grandchild', task: 'remote', status: 'running' }, 'ja');
+    await a.close();
+    a = null;
+    b = await open({ execute: async () => { throw new Error('execute は呼ばれない'); } });
+    t.ok('未保持のシェルジョブの印がある子は、ホスト孫がいても復元せず interrupted になる',
+      b.get(id14).status === 'interrupted' && !b.waitingAdoptions().some(x => x.taskId === id14), JSON.stringify({ child: b.get(id14), waiting: b.waitingAdoptions() }));
+    await b.close();
+    b = null;
   } finally {
     await a?.close().catch(() => {});
     await b?.close().catch(() => {});
