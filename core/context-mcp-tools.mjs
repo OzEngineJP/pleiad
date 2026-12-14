@@ -23,7 +23,6 @@ export const DEFAULT_DIRECT_TOOL_BUDGET = Object.freeze({
 export const DEFAULT_SEARCH_LIMIT = 10;
 export const MAX_SEARCH_LIMIT = 25;
 export const MAX_SEARCH_RESPONSE_BYTES = 64_000;
-export const GENERIC_MCP_TOOLS = Object.freeze(['mcp_search', 'mcp_call']);
 
 const SEARCH_ALLOWED_KEYS = new Set(['query', 'server', 'limit']);
 const CALL_ALLOWED_KEYS = new Set(['tool', 'server', 'name', 'arguments']);

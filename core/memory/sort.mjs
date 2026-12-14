@@ -22,8 +22,6 @@ export const SORT_BATCH_TOKENS = 8000;
 export const SORT_REASON_MAX = 40;
 /** 書き直した本文の長さ（字。MEMORY_TEXT_MAX と同じ） */
 export const SORT_BODY_MAX = 300;
-/** 場面が決まらなかったときに記録へ残す固定の理由 */
-export const WORKSPACE_UNKNOWN = 'workspace unknown';
 /** 1 件の理由・本文の送る長さ（字） */
 const WHY_CHARS = 200;
 const NAME_MAX = 40;

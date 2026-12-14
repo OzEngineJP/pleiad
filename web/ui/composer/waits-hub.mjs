@@ -280,10 +280,6 @@ export function closeDetail() {
   detail = null;
   changed();
 }
-export function toggleDetail(id, host) {
-  if (detail?.id === id) closeDetail();
-  else openDetail(id, host);
-}
 /** 札の「詳細を見る」を押したとき（同じ札の詳細が開いていれば閉じる） */
 export function toggleRefDetail(href, host) {
   if (detail && detail.href === href && detail.host === host) closeDetail();

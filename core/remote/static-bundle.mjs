@@ -64,4 +64,3 @@ export function decodeBundle(buf) {
   return { key: head.key, files };
 }
 
-export const validBundleKey = key => typeof key === 'string' && KEY_RE.test(key);

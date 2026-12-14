@@ -26,7 +26,6 @@ export const kindText = (kind, name = null) => name || known('routing.kind', kin
 export const difficultyText = d => known('routing.difficulty', d);
 // レベル（旧「段」）の見せ方は name（設定のレベルの名前。新しい記録に乗る routing.tierName / baseTierName）→ 辞書 → id
 export const tierText = (tier, name = null) => name || known('routing.tier', tier);
-export const tierShortText = (tier, name = null) => name || known('routing.tierShort', tier);
 /** 記録のレベルの見せ方（routing.tierName は新しい記録、無い古い記録は辞書→id） */
 export const recordTierText = (routing, key = 'tier') => tierText(routing?.[key], routing?.[`${key}Name`] ?? null);
 export const judgeText = judge => known('routing.judge', judge);

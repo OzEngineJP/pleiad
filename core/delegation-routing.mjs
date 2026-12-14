@@ -121,9 +121,6 @@ export const levelOrder = settings => (settings?.levels ?? DEFAULTS.levels).map(
 export const kindOrder = settings => (settings?.kinds ?? DEFAULTS.kinds).map(k => k.id);
 /** 作業の種類の設定行。無ければ null */
 export const kindAt = (settings, id) => (settings?.kinds ?? []).find(k => k.id === id) ?? null;
-/** 新しい id（衝突しない形。画面が種類・レベルを足すときに使う） */
-export const newKindId = settings => { const taken = new Set(kindOrder(settings)); let id; do { id = `k_${Math.random().toString(36).slice(2, 8)}`; } while (taken.has(id)); return id; };
-export const newLevelId = settings => { const taken = new Set(levelOrder(settings)); let id; do { id = `l_${Math.random().toString(36).slice(2, 8)}`; } while (taken.has(id)); return id; };
 
 /** レベルに入っているアカウント（backend ごとの Set。ログイン中は ''）。アカウントを持てるエージェントの、自動の選択の対象 */
 export function tierAccounts(settings, backend) {

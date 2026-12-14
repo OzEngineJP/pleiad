@@ -100,14 +100,6 @@ export const autoLearnAllowed = (p) => p?.memoryAutoLearn === true && p?.memoryL
 /** 会話の要約が許されるか（自動整理の配下の別スイッチ） */
 export const episodeSummaryAllowed = (p) => autoLearnAllowed(p) && p?.memoryEpisodeSummary === true;
 /**
- * 自動の会話要約が許される対象か。スイッチに加えて、スレッドの最新の対象発言・更新（latestAt）が
- * ON にした時刻（memoryLearnFrom）より後のものだけ。OFF の間に静かになったスレッドを、ON にした直後の
- * 起動時の再予約や残ったタイマーでまとめて要約しない（夜の整理の floor と同じ考え方）。
- * latestAt を渡さない呼び出しはスイッチだけを見る
- */
-export const episodeSummaryAllowedAt = (p, latestAt = null) => episodeSummaryAllowed(p)
-  && (latestAt == null || latestAt > timeOf(p?.memoryLearnFrom));
-/**
  * 自動再試行してよい確証のある一時エラー（許可リスト。これ以外は halted）。
  * `learner turn: limited` は使用量の上限（outcome から確定的に読める）。`learner returned …` は自分の返答の形の失敗
  * （取り直せばよい）。backend などから来た『JSON』を含む未知の失敗を取り違えないよう、自分が投げた形だけを名指しする

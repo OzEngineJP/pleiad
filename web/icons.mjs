@@ -18,9 +18,6 @@ export const fileIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><
 export const tableIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM3 10h18M3 15h18M10 5v14"/></svg>';
 export const monitorIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v11H3zM9 20h6M12 16v4"/></svg>';
 export const cloudIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .6-7.96A5.5 5.5 0 0 0 7.2 9.2 4.4 4.4 0 0 0 7 18z"/></svg>';
-// プレビューのツリーの見出し: 開いているファイルを表示（照準）・すべて折りたたむ（上下から閉じる）
-export const locateIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg>';
-export const collapseAllIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l5 5 5-5M7 20l5-5 5 5"/></svg>';
 // 操作のメニューを開く「…」は、どこでも縦の 3 点（⋮。docs/design-system.md「「…」の形」）。点は太めの線で打つ
 export const MORE_PATH = 'M12 5v.01M12 12v.01M12 19v.01';
 export const moreIcon = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${MORE_PATH}" stroke-width="2.6"/></svg>`;
@@ -40,7 +37,6 @@ export const TERMINAL_PATHS = ['M4 5h16v14H4z', 'M7.5 10l2.5 2.5-2.5 2.5', 'M12.
 export const BRANCH_CIRCLES = [[6.75, 5.4], [6.75, 18.6], [17.25, 8.1]];
 export const BRANCH_PATH = 'M6.75 7.8v8.4M17.25 10.5c0 3.3-2.4 4.35-5.4 4.8-2.85.45-5.1 1.05-5.1 2.1';
 export const branchIcon = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${BRANCH_CIRCLES.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="2.4"/>`).join('')}<path d="${BRANCH_PATH}"/></svg>`;
-export const commitIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.6"/><path d="M2.25 12h6.15M15.6 12h6.15"/></svg>';
 export const prIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.75" cy="5.4" r="2.4"/><circle cx="6.75" cy="18.6" r="2.4"/><circle cx="17.25" cy="18.6" r="2.4"/><path d="M6.75 7.8v8.4M17.25 16.2v-5.85c0-1.95-1.2-3.15-3.15-3.15h-1.8M14.4 4.65 12 7.05l2.4 2.4"/></svg>';
 export const jumpIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.75 5.25v6a3 3 0 0 1-3 3H5.25M9.75 9l-4.5 5.25 4.5 5.25"/></svg>';
 export const chevRightIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
@@ -48,7 +44,6 @@ export const chevRightIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="tr
 export const archiveIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5h17v4h-17zM5 9v10h14V9M10 13h4"/></svg>';
 export const LINK_PATH = 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1';
 export const linkIcon = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${LINK_PATH}"/></svg>`;
-export const lockIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
 // 画像だけの発言の印（引用の札・カードの「画像」）
 export const imageIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M4 16l5-5 4 4 2-2 5 5"/><path d="M15.5 9.5h.01"/></svg>';
 // 図（visualize）だけの発言の印（引用の札）: 棒グラフ

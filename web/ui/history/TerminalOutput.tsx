@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { elapsedText, shellFailed } from '../../system-messages.mjs';
 import { t } from './history-text';
 import { Button } from '../components/Button';
@@ -151,13 +151,3 @@ export function ShellHeading({ label, skip }: { label: string; skip?: { skipped:
   return <>{' · '}<span className="handed">{label}</span>{skip && <ShellSkipAction {...skip} />}</>;
 }
 
-export function CommandHistoryRow({ message, heading, stop, now, toggleStream }: {
-  message: CommandMessage; heading: ReactNode; stop?: () => void; now?: number; toggleStream?: StreamToggle;
-}) {
-  const failed = shellFailed(message);
-  const output = <CommandOutput message={message} stop={stop} now={now} toggleStream={toggleStream} />;
-  return <div className={failed ? 'm user cmd failed' : 'm user cmd'} data-role="user" data-at={message.at || undefined}
-    data-uuid={message.uuid} data-run-id={message.runId}>
-    {heading}{failed ? <div className="cmd-box">{output}</div> : output}
-  </div>;
-}

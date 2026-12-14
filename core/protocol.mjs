@@ -34,8 +34,6 @@ export function eventFrame(event) {
   return { kind: EVENT, event };
 }
 export const ERROR = "error";
-// エージェントの Chrome の窓の画面（browserScreencast で見ている接続だけへ）。{ source: 'chrome', type: frame|state|ended|mark|video, sessionId, seq?, data?（JPEG の base64）, metadata?, state?, reason? }
-export const SCREENCAST = "screencast";
 
 // client -> server
 export const COMMAND = "command";

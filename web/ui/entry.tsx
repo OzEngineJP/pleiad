@@ -96,7 +96,6 @@ import { AddressLocation, type AddressLocationProps } from './side-tools/Address
 import { mountBrowserPageStatus as presentBrowserPageStatus } from './side-tools/BrowserPageStatus';
 import { mountAddressToolbar as presentAddressToolbar } from './side-tools/AddressToolbar';
 import { PdfPreview, type PdfPreviewProps } from './side-tools/PdfPreview';
-import { GitDiffContent } from './side-tools/GitDiffContent';
 import { GitDiffView, type GitDiffViewProps } from './side-tools/GitDiffView';
 import { GitCommitGraph, type GitCommitGraphProps } from './side-tools/GitCommitGraph';
 import { GitChangeBox, type GitChangeBoxProps } from './side-tools/GitChangeBox';
@@ -637,8 +636,6 @@ export function mountFilePreviewPane(container: HTMLElement, actions: FilePrevie
 export const mountPdfPreview = (container: HTMLElement, props: PdfPreviewProps) =>
   mountContent(container, PdfPreview, props, true);
 
-export const mountGitDiffContent = (container: HTMLElement, props: Parameters<typeof GitDiffContent>[0]) =>
-  mountContent(container, GitDiffContent, props);
 export const mountFilePreviewState = (element: HTMLElement, props: Parameters<typeof presentFilePreviewState>[2]) =>
   presentFilePreviewState(createRoot, element, props);
 

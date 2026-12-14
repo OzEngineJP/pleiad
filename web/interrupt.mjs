@@ -169,9 +169,6 @@ export function stopMark() {
   return svg;
 }
 
-/** 再開の再生の三角（24×24、既存のアイコンと同じ線画） */
-export const PLAY_PATH = "M8.5 6.2v11.6a.8.8 0 0 0 1.2.7l9-5.8a.8.8 0 0 0 0-1.4l-9-5.8a.8.8 0 0 0-1.2.7z";
-
 /** 中断で保留になった未送信の数（再開はこれを送る） */
 export const pausedCount = (messages) => (messages ?? []).filter((m) => m?.status === "paused").length;
 

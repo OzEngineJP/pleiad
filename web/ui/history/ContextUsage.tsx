@@ -48,14 +48,6 @@ export function ContextUsage({ info }: { info: ContextInfo }) {
   </section>;
 }
 
-export function ContextMeter({ percent }: { percent: number | null }) {
-  if (percent == null || !Number.isFinite(percent)) return null;
-  return <span className="hint conversation-menu-meter">
-    <span className="usage-mini" aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(100, percent))}%` }} /></span>
-    <span>{`${Math.min(Math.round(percent), percent < 100 ? 99 : 100)}%`}</span>
-  </span>;
-}
-
 export function ContextStripMeter({ amounts, narrow, scheduled, time, readOnly = false, subject, id, label }: {
   amounts: { rate: number; used: string; window: string } | null;
   narrow: boolean; scheduled: boolean; time: string;

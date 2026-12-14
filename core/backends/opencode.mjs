@@ -1366,5 +1366,3 @@ export const backend = {
 
 /** 試験用: 共有のサーバーを止める（tests/unit/server-opencode.mjs） */
 export const stopOpencodeServer = () => Promise.all([server, ...accountServers.values()].map(s => s.stop()));
-/** 中継の口に結び付けるサーバー名（試験が見る） */
-export const OPENCODE_RELAY_SERVERS = Object.keys(RELAY_SERVERS);

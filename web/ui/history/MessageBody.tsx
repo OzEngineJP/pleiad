@@ -1,4 +1,4 @@
-import { useCallback, type ReactNode } from 'react';
+import { useCallback } from 'react';
 import { mountRenderedMarkdown } from '../../render.mjs';
 import { renderMarkdown } from '../../md-render.mjs';
 import { withoutVisualizeReferences } from '../../visualize-reference.mjs';
@@ -50,11 +50,3 @@ export function AttachmentListControl({ attachments, openList }: {
   </Button>;
 }
 
-export function HistoryMessage({ role, at, uuid, hitUuid, className, heading, children }: {
-  role: 'user' | 'assistant'; at?: string; uuid?: string; hitUuid?: string; className?: string;
-  heading?: ReactNode; children: ReactNode;
-}) {
-  const type = role === 'user' ? 'user' : 'ai';
-  return <div className={['m', type, className].filter(Boolean).join(' ')} data-role={role}
-    data-at={at || undefined} data-uuid={uuid} data-hit-uuid={hitUuid}>{heading}{children}</div>;
-}
