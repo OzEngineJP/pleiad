@@ -8,13 +8,14 @@ const slash = (p) => String(p ?? '').replaceAll('\\', '/');
 const BRANCH_RE = /^pleiad\/[a-z0-9][a-z0-9-]{1,30}$/;
 export const isPleiadBranch = (b) => BRANCH_RE.test(String(b ?? ''));
 
-/** `git worktree list --porcelain` → [{ path, head, branch, detached, locked, prunable }]。path は / 区切り */
+/** `git worktree list --porcelain` → [{ path, head, branch, detached, locked, prunable, bare }]。path は / 区切り */
 export function parseWorktreeList(text) {
   const list = [];
   let cur = null;
   for (const line of String(text ?? '').split('\n')) {
-    if (line.startsWith('worktree ')) { cur = { path: slash(line.slice(9).trim()), head: null, branch: null, detached: false, locked: false, prunable: false }; list.push(cur); }
+    if (line.startsWith('worktree ')) { cur = { path: slash(line.slice(9).trim()), head: null, branch: null, detached: false, locked: false, prunable: false, bare: false }; list.push(cur); }
     else if (!cur) continue;
+    else if (line.trim() === 'bare') cur.bare = true;
     else if (line.startsWith('HEAD ')) cur.head = line.slice(5).trim();
     else if (line.startsWith('branch ')) cur.branch = line.slice(7).trim().replace(/^refs\/heads\//, '');
     else if (line === 'detached') cur.detached = true;

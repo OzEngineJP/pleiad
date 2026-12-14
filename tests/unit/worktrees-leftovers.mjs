@@ -170,7 +170,7 @@ export default async function (t) {
     t.ok('作業のメモの置き場（<id>.tmp）は台帳の外に数えない', !ids.some((id) => id.endsWith('.tmp')));
     const report = await wts.reconcile();
     await wts.sweep();
-    t.ok('突き合わせ・自動の片付けでは台帳の外を消さない', report.strays.includes('ply-abc1')
+    t.ok('突き合わせ・自動の片付けでは台帳の外を消さない（作ったばかりのものは、取り込み済み・変更なしでも 3 日は残る。消す条件は worktrees-strays）', report.strays.includes('ply-abc1')
       && await exists(`${place}/ply-abc1/sub/left.txt`) && await exists(`${place}/ply-abc3`) && await exists(`${place}/loose-note.txt`), JSON.stringify(report.strays));
     t.ok('置き場の直下のファイルは数だけ記録に残し、消さない', (await readLog(dataDir)).some((e) => e.ev === 'stray-files' && e.count >= 1) && await exists(`${place}/loose-note.txt`));
     const r1 = await wts.cleanupStray('ply-abc1');
