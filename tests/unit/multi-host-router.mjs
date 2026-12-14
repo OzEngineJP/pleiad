@@ -495,6 +495,13 @@ export default async function (t) {
         for (const type of ['botNextActionsChanged', 'memoryChanged', 'brainChanged', 'todosChanged']) onRemoteHostMessage('cloud-org', { kind: 'event', event: { type } });
         t.ok('チャンネルの面を動かさないホスト全体の出来事は、今までどおり渡さない', forwarded.length === 0, JSON.stringify(forwarded));
 
+        // 通知の件数の変化も、そのホストの受信箱・あなた待ちが変わった印。捨てず hostId を添えて渡す
+        // （捨てると、組織のクラウドのホストの bot の完了・@ の知らせ・承認待ちが、ブラウザー版の受信箱・あなた待ちへ届かない）
+        forwarded.length = 0;
+        onRemoteHostMessage('cloud-org', { kind: 'event', event: { type: 'notificationsChanged', unread: 1, waiting: 1 } });
+        t.ok('ほかのホストの notificationsChanged は捨てず、hostId を添えて onEvent へ渡す',
+          forwarded.length === 1 && forwarded[0].type === 'notificationsChanged' && forwarded[0].hostId === 'cloud-org' && forwarded[0].host === 'cloud-org', JSON.stringify(forwarded));
+
         // 受ける側: 見ている面と別のホストの出来事は、開いているスレッド・チャンネルの面へ渡さない（同じチャンネル id でも）
         const { isForeignChannelEvent } = await import('../../web/channels/index.mjs');
         const view = { ownHostId: () => 'pc-own' };
