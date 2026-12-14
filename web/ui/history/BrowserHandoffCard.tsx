@@ -137,18 +137,6 @@ type ChromeWaitProps = {
   openDetail?: () => void;
 };
 
-export function ChromeWaitCard(props: ChromeWaitProps) {
-  const { online, settled, title = '' } = props;
-  const done = settled !== undefined;
-  const mark = t('chat.browserHandoff.headingMark');
-  return <div className={done ? 'm card done' : 'm card'}>
-    <div className={['card cw-card', done && 'done', !online && 'relay-offline'].filter(Boolean).join(' ')}
-      role="group" aria-label={`${mark} ${title}`.trim()}>
-      <ChromeWaitContents {...props} />
-    </div>
-  </div>;
-}
-
 export function ChromeWaitContents({ wait, host, online, title = '', now, busy, settled, status, details, skip, ownSettlement, openDetail }: ChromeWaitProps) {
   const state = waitState(wait);
   const minutes = waitedMinutes(wait.since, now);

@@ -1005,10 +1005,6 @@
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
-    "ui:settings.computer.allowedAll": {
-      "kind": "debt",
-      "reason": "既存の待ちの文言。置き換えるまで残す"
-    },
     "ui:settings.memory.changes.status.open": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"

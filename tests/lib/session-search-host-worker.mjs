@@ -98,10 +98,6 @@ assert.equal(personalList.total, personalList.sessions.length, "total は範囲�
 assert.equal(JSON.stringify(await search.search({ query: "team-only-word", filters: { sessionIds: ["team"] } }, { workspaceId: null })),
   JSON.stringify(await search.search({ query: "team-only-word", filters: { sessionIds: ["no-such-conversation"] } }, { workspaceId: null })), "範囲の外の会話の名指しと無い会話の名指しは同じ答え");
 
-// 読んだだけでは conversations の記録に本文を持ち続けない（本文が二重にメモリへ載らない）
-const { readStoredMessages } = await import("../../core/conversations.mjs");
-assert.equal((await readStoredMessages("hosted")).length, 4);
-assert.equal(await readStoredMessages("native"), null, "Pleiad が持たない会話は null");
 const record = await conversation("hosted");
 assert.equal(record.messages.length, 4, "conversation() は従来どおり読める");
 

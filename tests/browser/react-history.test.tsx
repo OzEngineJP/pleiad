@@ -6,10 +6,10 @@ import { createHistoryBodies } from '../../web/ui/history/HistoryBodies';
 import { TerminalOutput, CommandOutput, ShellSkip } from '../../web/ui/history/TerminalOutput';
 import { WorkCommandDetail } from '../../web/ui/conversation-support/WorkCommandDetail';
 import { mountWorkCommand } from '../../web/ui/conversation-support/mountWorkCommand';
-import { CompactionBoundary, CompactionControls, ContextStripStatus, ContextUsage, RebuildBoundaryContents } from '../../web/ui/history/ContextUsage';
+import { CompactionBoundaryContents, CompactionControls, ContextStripStatus, ContextUsage, RebuildBoundaryContents } from '../../web/ui/history/ContextUsage';
 import { MarkdownBody, UserMessageBody } from '../../web/ui/history/MessageBody';
 import { AuthFailure, AuthFailureContents } from '../../web/ui/history/AuthFailure';
-import { BrowserHandoffCard, ChromeWaitCard } from '../../web/ui/history/BrowserHandoffCard';
+import { BrowserHandoffCard, ChromeWaitContents } from '../../web/ui/history/BrowserHandoffCard';
 import { ComputerApprovalBody, PermissionCard } from '../../web/ui/history/PermissionCard';
 import { approvalApps, approvalHeading, lockWaitBox } from '../../web/computer-use.mjs';
 import { QuestionCard } from '../../web/ui/history/QuestionCard';
@@ -793,12 +793,12 @@ test('live and stored messages use the same attachment list trigger', () => {
 test('the compaction boundary shows the token change, summary and failure retry', () => {
   const retry = vi.fn();
   const entry = { phase: 'complete', trigger: 'manual', beforeTokens: 9500, afterTokens: 2200, summary: '<summary>' } as const;
-  const view = render(<CompactionBoundary entry={entry} retry={retry} open />);
+  const view = render(<CompactionBoundaryContents entry={entry} retry={retry} open />);
   expect(view.getByText(t('compaction.done'))).toBeTruthy();
   expect(view.getByText(t('compaction.tokenChange', { before: '10k', after: '2k' }))).toBeTruthy();
   expect(view.getByText('<summary>').closest('details')?.open).toBe(true);
   const failed = { phase: 'failed', reason: 'Timed out' } as const;
-  view.rerender(<CompactionBoundary entry={failed} retry={retry} />);
+  view.rerender(<CompactionBoundaryContents entry={failed} retry={retry} />);
   expect(view.getByText(t('compaction.failed'))).toBeTruthy();
   expect(view.getByText('Timed out')).toBeTruthy();
   fireEvent.click(view.getByRole('button', { name: t('compaction.retry') }));
@@ -810,7 +810,7 @@ test('the compaction boundary fetches a summary that the open reply left out onl
   vi.stubGlobal('fetch', fetchMock);
   try {
     const entry = { id: 'boundary-lazy', phase: 'complete', trigger: 'auto', hasSummary: true } as const;
-    const view = render(<CompactionBoundary entry={entry} sessionId="session-lazy" />);
+    const view = render(<CompactionBoundaryContents entry={entry} sessionId="session-lazy" />);
     // 閉じている間は取らない（開く返答に本文は無い）。待ちの文字は出さない
     expect(fetchMock).not.toHaveBeenCalled();
     const details = view.getByText(t('compaction.showSummary')).closest('details') as HTMLDetailsElement;
@@ -822,7 +822,7 @@ test('the compaction boundary fetches a summary that the open reply left out onl
     expect((fetchMock.mock.calls[0] as unknown[])[0]).toBe('/compaction-summary?sessionId=session-lazy&id=boundary-lazy');
     // 描き直し（開いたまま作り直す）でも同じ区切りは取り直さない
     view.unmount();
-    const again = render(<CompactionBoundary entry={entry} sessionId="session-lazy" open />);
+    const again = render(<CompactionBoundaryContents entry={entry} sessionId="session-lazy" open />);
     expect(await again.findByText('the summary body')).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   } finally {
@@ -852,11 +852,11 @@ test('remote Chrome wait has the old body, disables skip offline and forwards sk
   const old = chromeWaitView({ id: 'permission', chromeWait: wait, remote: { hostName: 'desk', online: false } },
     { el, t, request: vi.fn() });
   const skip = vi.fn();
-  const view = render(<ChromeWaitCard wait={wait} host="desk" online={false} now={0} skip={skip} />);
+  const view = render(<ChromeWaitContents wait={wait} host="desk" online={false} now={0} skip={skip} />);
   expect(view.container.querySelector('.cw-body')).toEqual(old.body);
   fireEvent.click(view.getByRole('button'));
   expect(skip).not.toHaveBeenCalled();
-  view.rerender(<ChromeWaitCard wait={wait} host="desk" online now={0} skip={skip} />);
+  view.rerender(<ChromeWaitContents wait={wait} host="desk" online now={0} skip={skip} />);
   fireEvent.click(view.getByRole('button'));
   expect(skip).toHaveBeenCalledTimes(1);
 });

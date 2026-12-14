@@ -5,13 +5,6 @@
  *  Codex の「全部自動」(full) は sandbox が作業場所に書き込みを限るので、限れる扱いのまま（実際の動きと表示を合わせる。計画 §7.2-2） */
 export const foldersUnlimited = (mode) => mode?.scope === 'full';
 
-/** 承認モードの id が語彙に無いとき、その語彙の既定（default があれば default、無ければ先頭） */
-export function validMode(modes, id) {
-  const ids = Object.keys(modes ?? {});
-  if (id in (modes ?? {})) return id;
-  return ids.includes('default') ? 'default' : ids[0] ?? '';
-}
-
 /** 承認モードが 1 つしか選べないバックエンドか（今の Antigravity は 5 つ持つので該当しない）。その 1 つの id を返す。複数あれば null */
 export function onlyMode(modes) {
   const ids = Object.keys(modes ?? {});
@@ -38,27 +31,6 @@ export function shortTime(at, now = Date.now()) {
 export function restTime(at, now = Date.now()) {
   if (!(Number(at) > 0)) return '';
   return shortDate(at, now) ?? shortTime(at, now);
-}
-
-/**
- * 夜の記憶の整理の様子（memory.learnStatus の返り）を、記憶の見出しの下の 1 行の材料にする。
- * 返りは辞書の部品の並び [{ key, params }]（channels:memory.learn.<key>）と、目立たせるか（warn: 失敗・飛ばした）。null は出さない
- */
-export function learnStatusView(status, now = Date.now()) {
-  if (!status) return null;
-  const parts = [];
-  const result = status.lastResult;
-  if (status.running) parts.push({ key: 'running' });
-  else if (status.lastRunAt && result) parts.push({ key: result.changed ? 'ran' : 'ranNone', params: { when: shortTime(result.at ?? status.lastRunAt, now), n: result.changed } });
-  else if (!status.lastRunAt) parts.push({ key: 'never' });
-  if (result?.retiered) parts.push({ key: 'retiered', params: { n: result.retiered } });   // 段を付け直した数（夜の整理は増やすだけでなく選び直す）
-  if (result?.more) parts.push({ key: 'more' });
-  if (result?.deferred) parts.push({ key: 'deferred', params: { n: result.deferred } });
-  if (status.failure) parts.push({ key: 'failed', params: { error: status.failure.message } });
-  if (status.skip?.count) parts.push({ key: 'skipped', params: { n: status.skip.count, reasonKey: status.skip.reason } });
-  if (status.paused) parts.push({ key: 'paused' });
-  else if (status.nextAt) parts.push({ key: 'next', params: { when: shortTime(status.nextAt, now) } });
-  return { parts, warn: Boolean(status.failure || status.skip?.count) };
 }
 
 /** 記憶の出どころ 1 件の行き先と、字の材料。

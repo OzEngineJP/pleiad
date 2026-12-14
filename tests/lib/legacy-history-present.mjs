@@ -3,11 +3,43 @@ import { fileReference, baseName } from '../../web/file-reference.mjs';
 import { langFromPath, esc, fileAnchor } from '../../web/md-render.mjs';
 import { codeBlock, presentImg, withCsp } from '../../web/render.mjs';
 import { loadVisualizationFrame, openVisualizationTab, visualizationBundleNotice, visualizationOsAllowed, visualizationUnavailableNotice } from '../../web/visualize-frame.mjs';
-import { el } from "../../web/dom.mjs";
+import { el, chevron } from "../../web/dom.mjs";
 import { t } from "../../web/i18n.mjs";
 import { moreIcon, panelIcon, openInBrowserIcon } from '../../web/icons.mjs';
 import { isLazy, presentBodyUrl, fetchPresentBody, whenNear } from '../../web/present-lazy.mjs';
-import { renderSettingsChangeLine } from '../../web/settings-trace.mjs';
+import { settingsTraceParts, settingsTraceHandoff } from '../../web/settings-trace.mjs';
+import { localTime, toolTimeShort } from '../../web/server-clock.mjs';
+
+// 作業中に設定を変えた跡の行の前の描画（docs/design-system.md「作業中の設定の変更」）。値は太字、エージェントの切り替えだけ開ける行
+function settingsChangeNodes(change) {
+  return settingsTraceParts(change).map(part => {
+    if (typeof part === 'string') return document.createTextNode(part);
+    const b = el('b', 'st-v');
+    b.append(document.createTextNode(part.value));
+    return b;
+  });
+}
+
+function renderSettingsChangeLine(ev) {
+  const change = ev?.settingsChange ?? {};
+  const agent = (change.changes ?? []).find((c) => c?.field === 'backend');
+  const text = el('span', 'st-line-t');
+  text.append(...settingsChangeNodes(change));
+  const time = el('span', 'st-line-time', toolTimeShort(localTime(ev?.at)));
+  if (!agent) {
+    const row = el('div', 'st-line');
+    row.append(text, time);
+    return row;
+  }
+  const box = el('details', 'st-line st-line-more');
+  const summary = el('summary', 'st-line-sum');
+  const chev = el('span', 'st-line-chev'); chev.setAttribute('aria-hidden', 'true'); chev.append(chevron());
+  summary.append(chev, text, time);
+  const list = el('dl', 'st-line-dl');
+  for (const [k, v] of settingsTraceHandoff(agent)) list.append(el('dt', '', k), el('dd', '', v));
+  box.append(summary, list);
+  return box;
+}
 
 // iframe の中身の高さは sandbox かつスクリプト無しでは測れない。
 // 妥協案として固定高 + 縦スクロールにし、段階的に高さを選べるようにする。

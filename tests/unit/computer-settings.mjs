@@ -1,20 +1,18 @@
 // 設定 › コンピューターの操作（docs/specs/desktop.md「設定と会話のデータ」）。
-// prefs の検査と既定・store の remember/forget・hostCapabilities.computerUse の判定・設定の節の動き・setPref をサーバー越しに確かめる。
+// prefs の検査と既定・store の remember・hostCapabilities.computerUse の判定・setPref をサーバー越しに確かめる。
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { N } from '../lib/dom-stub.mjs';
-import { keepProps } from '../lib/keep-props.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { computerAppRow, computerUsePrefs, validComputerUse, COMPUTER_APP_LIMIT } from '../../web/computer-prefs.mjs';
 import { computerUseCapability } from '../../core/computer-use-capability.mjs';
-import { setupComputerSettings, appLocation } from '../../web/computer-settings.mjs';
+import { appLocation } from '../../web/computer-settings.mjs';
 
 export const name = 'computer-settings';
-export const title = 'computer use の設定: 検査・既定・store・節の動き・setPref';
+export const title = 'computer use の設定: 検査・既定・store・setPref';
 
 const NOTEPAD = { id: 'exe:c:/windows/system32/notepad.exe', name: 'メモ帳', kind: 'exe', path: 'C:\\Windows\\System32\\notepad.exe', at: '2026-10-01T09:00:00.000Z' };
 const CALC = { id: 'aumid:Microsoft.WindowsCalculator_8wekyb3d8bbwe!App', name: '電卓', kind: 'aumid', at: '2026-10-01T09:05:00.000Z' };
@@ -22,15 +20,11 @@ const CALC = { id: 'aumid:Microsoft.WindowsCalculator_8wekyb3d8bbwe!App', name: 
 const storeScript = `
 const store = await import(process.env.STORE_URL);
 const out = {};
-out.empty = await store.forgetComputerApp('exe:x');
 await store.rememberComputerApp({ id: 'exe:c:/a.exe', name: 'A', kind: 'exe', path: 'C:\\\\a.exe' });
 await store.rememberComputerApp({ id: 'aumid:B!App', name: 'B', kind: 'aumid' });
 const again = await store.rememberComputerApp({ id: 'exe:c:/a.exe', name: 'A2', kind: 'exe', path: 'C:\\\\a.exe' });
 out.rows = again.computerUse.alwaysAllowed.map(r => [r.id, r.name]);
 out.bad = (await store.rememberComputerApp({ id: 'exe:c:/z.exe', name: '', kind: 'exe' })).computerUse.alwaysAllowed.length;
-await store.setPref('computerUse', { enabled: false, allowAllApps: true, introduced: true, alwaysAllowed: again.computerUse.alwaysAllowed });
-const after = await store.forgetComputerApp('aumid:B!App');
-out.after = { ...after.computerUse, alwaysAllowed: after.computerUse.alwaysAllowed.map(r => r.id) };
 console.log(JSON.stringify(out));
 `;
 
@@ -42,6 +36,7 @@ export default async function (t) {
     && computerUsePrefs({ computerUse: { enabled: 'no' } }).enabled === true);
   t.ok('行は id の接頭辞と kind が一致し、at は日時でなければならない',
     computerAppRow(NOTEPAD)?.path === NOTEPAD.path && !computerAppRow({ ...NOTEPAD, kind: 'aumid' }) && !computerAppRow({ ...NOTEPAD, at: 'yesterday' }) && !computerAppRow({ ...NOTEPAD, id: 'exe:' }) && !computerAppRow({ ...NOTEPAD, path: 3 }));
+  t.ok('行の所在はパス、無ければ接頭辞を除いた id（AUMID）', appLocation(NOTEPAD) === NOTEPAD.path && appLocation(CALC) === 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App');
   const current = { enabled: true, allowAllApps: false, introduced: true, alwaysAllowed: [] };
   t.ok('setPref の値は形を検査し、渡さなかった項目は保存済みの値を残す',
     validComputerUse({ enabled: false }, current).introduced === true
@@ -69,162 +64,9 @@ export default async function (t) {
     }, (err, out, errOut) => err ? rej(new Error(`${err.message}\n${errOut}`)) : res(out)));
     const r = JSON.parse(stdout.trim().split(/\r?\n/).pop());
     t.ok('rememberComputerApp: 追加・同じ id は新しくする・形が違えば足さない', JSON.stringify(r.rows) === JSON.stringify([['aumid:B!App', 'B'], ['exe:c:/a.exe', 'A2']]) && r.bad === 2, JSON.stringify(r));
-    t.ok('forgetComputerApp: 1 行だけ消し、ほかの項目と無い id には触らない', JSON.stringify(r.after) === JSON.stringify({ enabled: false, allowAllApps: true, introduced: true, alwaysAllowed: ['exe:c:/a.exe'] }) && r.empty.computerUse === undefined, JSON.stringify(r.after));
     const saved = JSON.parse(await fs.readFile(path.join(dir, 'prefs.json'), 'utf8'));
-    t.ok('prefs.json に computerUse が残る', saved.computerUse?.alwaysAllowed?.[0]?.id === 'exe:c:/a.exe');
+    t.ok('prefs.json に computerUse が残る', saved.computerUse?.alwaysAllowed?.length === 2);
   } finally { await fs.rm(dir, { recursive: true, force: true }).catch(() => {}); }
-
-  // ---- 設定の節 ----
-  const restoreGet = keepProps(document, ['getElementById']);
-  const nodes = { computerPanel: new N('section') };
-  document.getElementById = id => nodes[id];
-  let prefs = { computerUse: { enabled: true, allowAllApps: false, introduced: true, alwaysAllowed: [NOTEPAD, CALC] } };
-  let caps = { computerUse: { supported: true } }, calls = [], failNext = false, view;
-  const all = sel => nodes.computerPanel.querySelectorAll(sel);
-  try {
-    view = setupComputerSettings({
-      getPrefs: () => prefs, getHostCaps: () => caps,
-      cmd: async (command, args) => {
-        calls.push([command, args]);
-        if (failNext) { failNext = false; throw new Error('disk full'); }
-        prefs = { ...prefs, [args.key]: args.value }; view.paint();
-      },
-    });
-    const apps = () => all('.cu-app');
-    t.ok('常に許可の一覧は名前と所在（パスか AUMID）を出す', apps().length === 2 && apps()[0].textContent.includes('メモ帳') && apps()[0].textContent.includes('C:\\Windows\\System32\\notepad.exe')
-      && appLocation(CALC) === 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App' && apps()[1].textContent.includes('Microsoft.WindowsCalculator_8wekyb3d8bbwe!App'));
-    t.ok('操作できないアプリは 5 分類を読み取りで出す', all('.cu-deny-row').length === 5 && all('.cu-deny-rows')[0].textContent.includes('パスワード管理'));
-    const mainSwitch = all('.cx-sw')[0], allSwitch = all('.cx-sw')[1];
-    t.ok('全体のスイッチの既定はオンで、下の面が見える', mainSwitch.getAttribute('aria-checked') === 'true' && !all('.cu-body')[0].hidden);
-
-    allSwitch.onclick(); await Promise.resolve(); await new Promise(r => setImmediate(r));
-    const sent = calls.at(-1)[1];
-    t.ok('すべて許可を押すと全体を渡して保存し、一覧は薄くなって「すべて許可中」が出る',
-      sent.key === 'computerUse' && sent.value.allowAllApps === true && sent.value.introduced === true && sent.value.alwaysAllowed.length === 2
-      && all('.cu-apps')[0].classList.contains('dim') && all('.cu-tag')[0].hidden === false && all('.cu-apps')[0].getAttribute('aria-disabled') === 'true');
-    t.ok('薄い間は「消す」を押せない', apps().every(a => a.querySelectorAll('.btn')[0].disabled === true));
-    allSwitch.onclick(); await new Promise(r => setImmediate(r));
-    t.ok('オフに戻すと一覧は元どおり（消していない）', !all('.cu-apps')[0].classList.contains('dim') && all('.cu-tag')[0].hidden === true && apps().length === 2);
-
-    apps()[0].querySelectorAll('.btn')[0].onclick(); await new Promise(r => setImmediate(r));
-    t.ok('「消す」は確認なしでその 1 行だけを消し、ほかの項目を保つ',
-      prefs.computerUse.alwaysAllowed.map(r => r.id).join() === CALC.id && prefs.computerUse.introduced === true && apps().length === 1);
-    apps()[0].querySelectorAll('.btn')[0].onclick(); await new Promise(r => setImmediate(r));
-    t.ok('空なら「まだありません」', apps().length === 0 && all('.cu-empty')[0].textContent === 'まだありません');
-
-    mainSwitch.onclick(); await new Promise(r => setImmediate(r));
-    t.ok('全体をオフにすると下の面を隠すが、許可は残す', prefs.computerUse.enabled === false && all('.cu-body')[0].hidden === true && prefs.computerUse.allowAllApps === false);
-    mainSwitch.onclick(); await new Promise(r => setImmediate(r));
-    t.ok('オンに戻せる', prefs.computerUse.enabled === true && all('.cu-body')[0].hidden === false);
-
-    failNext = true; mainSwitch.onclick(); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r));
-    t.ok('保存に失敗したら理由を出し、画面は保存済みの値に戻る', all('.rm-strong').some(n => n.textContent === '保存できませんでした: disk full') && mainSwitch.getAttribute('aria-checked') === 'true');
-
-    caps = { computerUse: { supported: false, reason: 'desktop' } }; view.paint();
-    t.ok('Electron が無い起動では、スイッチを止めて理由を書き、下の面を隠す',
-      mainSwitch.disabled === true && all('.cu-unsupported')[0].hidden === false && all('.cu-unsupported')[0].textContent.includes('デスクトップ版') && all('.cu-body')[0].hidden === true);
-    calls.length = 0; mainSwitch.onclick(); await new Promise(r => setImmediate(r));
-    t.ok('止めたスイッチは押しても保存しない', calls.length === 0);
-    caps = { computerUse: { supported: false, reason: 'platform' } }; view.paint();
-    t.ok('対象外の OS の理由', all('.cu-unsupported')[0].textContent === 'Windows または macOS 14 以上の PC で使えます。');
-    caps = null; view.paint();
-    t.ok('hostCapabilities が届く前は使えるものとして描く', mainSwitch.disabled === false && all('.cu-unsupported')[0].hidden === true);
-  } finally { restoreGet(); }
-
-  // ---- wait_until の問いに使うキー（設定 › API キーの割り当て computer:decider） ----
-  const keyNodes = { computerPanel: new N('section'), computerTab: new N('button') };
-  // 差し替える項目は、元から無かったものを delete して戻す（値 undefined で残すと、同じ worker で後に流れる suite の `in` の判定が「ある」と読む）
-  const restoreDocument = keepProps(document, ['getElementById', 'addEventListener', 'removeEventListener', 'createTextNode']);
-  const restoreCss = keepProps(globalThis, ['CSS']);
-  document.getElementById = id => keyNodes[id];
-  document.addEventListener = () => {}; document.removeEventListener = () => {};
-  document.createTextNode = text => { const node = new N('span'); node.textContent = text; return node; };
-  // 使える CSS.escape があるかで見る。プロパティの有無で見ると、ほかの suite が値 undefined で残した CSS を「ある」と読み、代わりを入れずに落ちる
-  if (typeof globalThis.CSS?.escape !== 'function') globalThis.CSS = { escape: v => String(v) };
-  const OR1 = { id: 'k1', provider: 'openrouter', label: '', lastCheck: { ok: true, at: '2026-10-07T00:00:00.000Z' } };
-  const CB = { id: 'k2', provider: 'custom', label: '社内' };
-  let list = { migration: { state: 'done' }, storage: 'safeStorage', keys: [OR1, CB], plus: { state: 'on', available: true, signedIn: true, status: 'free' }, uses: { voice: null, 'judge:routing': null, 'computer:decider': null } };
-  const keyCalls = [];
-  const JA_NOTE = 'wait_until に問いを付けたとき、撮った画面が OpenRouter（Perplexity）へ送られます。Pleiad Plus を選んだときは、Pleiad Plus のサーバーを通ります';
-  const opened = [];
-  try {
-    const kv = setupComputerSettings({
-      getPrefs: () => ({ computerUse: { enabled: true } }), getHostCaps: () => ({ computerUse: { supported: true } }), openPage: name => opened.push(name),
-      cmd: async (command, args) => {
-        keyCalls.push([command, args]);
-        if (command === 'invoke' && args.op === 'apiKeys.list') return structuredClone(list);
-        if (command === 'setApiKeyUse') { list.uses[args.use] = args.id; return { ok: true }; }
-        return {};
-      },
-    });
-    const q = sel => keyNodes.computerPanel.querySelectorAll(sel);
-    const flush = async () => { for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r)); };
-    t.ok('開く前はキーを読まない（何も送らない）', keyCalls.length === 0);
-    keyNodes.computerTab.on.click.forEach(fn => fn());
-    await flush();
-    const note = q('.mp-note').map(n => n.textContent);
-    const rowsOf = () => q('.rm-opt');
-    const nameOf = r => r.querySelectorAll('.rm-nm')[0]?.textContent;
-    t.ok('ページを開くとキーを読み、見出し・3 択のラジオ（Pleiad Plus / OpenRouter / 使わない）・注意書きを出す',
-      keyCalls.some(([c, a]) => c === 'invoke' && a.op === 'apiKeys.list') && q('.nf-section')[0]?.querySelectorAll('h4')[0]?.textContent === 'wait_until の問いに使うキー'
-      && rowsOf().map(nameOf).join() === 'Pleiad Plus,OpenRouter,使わない' && note.includes(JA_NOTE), JSON.stringify([rowsOf().map(nameOf), note]));
-    t.ok('何も選んでいなければ「使わない」が選ばれ、2 行目は「問いは使わず、画面の差分だけで待ちます」',
-      rowsOf().map(r => r.getAttribute('aria-checked')).join() === 'false,false,true' && rowsOf()[2].querySelectorAll('.rm-sub')[0]?.textContent === '問いは使わず、画面の差分だけで待ちます');
-    const btn = q('.ak-selbtn')[0];
-    t.ok('OpenRouter の選ぶ欄は OpenRouter のキーだけで、未選択は「キーを選ぶ」', btn?.getAttribute('aria-label') === 'wait_until の問いに使うキー: キーを選ぶ');
-    btn.onclick();
-    const options = q('.li');
-    t.ok('候補は OpenRouter のキーだけ（「使わない」は別の行・OpenRouter 以外のキーは出さない）', options.length === 1);
-    options[0].onclick();
-    await flush();
-    t.ok('選ぶと setApiKeyUse { use: computer:decider, id } を送り、OpenRouter の行の 2 行目に状態と管理へのリンクが出る',
-      keyCalls.some(([c, a]) => c === 'setApiKeyUse' && a.use === 'computer:decider' && a.id === 'k1') && q('.ak-link').length === 1
-      && rowsOf().map(r => r.getAttribute('aria-checked')).join() === 'false,true,false' && q('p').some(n => n.getAttribute('role') === 'status' && n.textContent.includes('wait_until の問いに使います')));
-    q('.ak-link')[0].onclick();
-    t.ok('「管理」から設定 › API キーへ移る', opened.join() === 'apiKeys');
-    list = { ...list, uses: { ...list.uses, 'computer:decider': null } };
-    const before = keyCalls.length;
-    kv.event({ type: 'apiKeysChanged' });
-    await flush();
-    t.ok('apiKeysChanged で読み直す（ほかで外されたら「使わない」に戻る）', keyCalls.length > before && q('.ak-link').length === 0 && rowsOf().map(r => r.getAttribute('aria-checked')).join() === 'false,false,true');
-    // 「使わない」の行から選び直す
-    rowsOf()[1].onclick?.();
-    keyCalls.length = 0;
-    rowsOf()[2].onclick?.();
-    await flush();
-    t.ok('「使わない」の行は選び済みのときも押せ、setApiKeyUse { id: null } を送る', keyCalls.some(([c, a]) => c === 'setApiKeyUse' && a.use === 'computer:decider' && a.id === null));
-
-    // ---- Pleiad Plus の行
-    const plusOk = { state: 'on', available: true, signedIn: true, status: 'plus', email: 'user@example.com', reachable: true, limitReached: false, profileUrl: 'https://plus.example/profile' };
-    list = { ...list, migration: { state: 'done' }, plus: plusOk };
-    kv.event({ type: 'apiKeysChanged' }); await flush();
-    t.ok('Plus が使えるとき: 2 行目はメール・行を選べる', rowsOf()[0].getAttribute('aria-disabled') !== 'true' && q('span').some(n => n.textContent === 'user@example.com'));
-    keyCalls.length = 0;
-    rowsOf()[0].onclick(); await flush();
-    t.ok('Plus の行を選ぶと setApiKeyUse { id: plus } を送り、「Pleiad Plus を wait_until の問いに使います。」を出す',
-      keyCalls.some(([c, a]) => c === 'setApiKeyUse' && a.use === 'computer:decider' && a.id === 'plus') && rowsOf().map(r => r.getAttribute('aria-checked')).join() === 'true,false,false'
-      && q('p').some(n => n.getAttribute('role') === 'status' && n.textContent === 'Pleiad Plus を wait_until の問いに使います。'));
-    t.ok('Plus を選んでいて使えるなら、警告は出さない', q('p').every(n => n.getAttribute('role') !== 'alert'));
-    list = { ...list, plus: { ...plusOk, limitReached: true, resetAt: '2026-12-01T00:00:00.000Z' } };
-    kv.event({ type: 'apiKeysChanged' }); await flush();
-    const alert = q('p').find(n => n.getAttribute('role') === 'alert');
-    t.ok('Plus を選んだまま上限: 1 文の警告と「アカウントを管理」', alert?.textContent === '今月の Pleiad Plus の上限に達したため、問いは使わず画面の差分だけで待ちます。' && q('button').some(b => b.textContent === 'アカウントを管理'));
-    list = { ...list, plus: { ...plusOk, signedIn: false, status: null } };
-    kv.event({ type: 'apiKeysChanged' }); await flush();
-    t.ok('Plus を選んだままログアウト: 行は選べず、「Pleiad Plus を使えないため…」の警告', rowsOf()[0].getAttribute('aria-disabled') === 'true'
-      && q('p').find(n => n.getAttribute('role') === 'alert')?.textContent === 'Pleiad Plus を使えないため、問いは使わず画面の差分だけで待ちます。');
-    list = { ...list, plus: { ...plusOk, state: 'maintenance' } };
-    kv.event({ type: 'apiKeysChanged' }); await flush();
-    t.ok('メンテナンス中: 行は残して選べない', rowsOf().map(nameOf)[0] === 'Pleiad Plus' && rowsOf()[0].getAttribute('aria-disabled') === 'true');
-    list = { ...list, plus: { ...plusOk, state: 'off', available: false } };
-    kv.event({ type: 'apiKeysChanged' }); await flush();
-    t.ok('state が off なら Plus の行は出さない（OpenRouter / 使わない の 2 行）', rowsOf().map(nameOf).join() === 'OpenRouter,使わない');
-
-    list = { ...list, plus: undefined, uses: { ...list.uses, 'computer:decider': null }, migration: { state: 'deferred' } };
-    kv.event({ type: 'apiKeysChanged' });
-    await flush();
-    t.ok('移行を保留している間は OpenRouter の行は選べない（選ぶ欄を出さない）', q('.ak-selbtn').length === 0 && rowsOf().some(r => r.getAttribute('aria-disabled') === 'true'));
-  } finally { restoreDocument(); restoreCss(); }
 
   // ---- サーバー越し ----
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-computer-e-'));

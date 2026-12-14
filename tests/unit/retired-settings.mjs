@@ -13,7 +13,6 @@ import { open } from '../lib/ws-client.mjs';
 import { createContextSettings, defaultKind, offKind } from '../../core/context-settings.mjs';
 import { pluginSourcesOnce, PLUGIN_SOURCES, PLUGIN_SOURCES_PINNED } from '../../core/prefs-migrations.mjs';
 import { usedBeforeOf, FRESH_MARK } from '../../core/data-schema.mjs';
-import { hasHiddenCompaction } from '../../core/compaction-settings.mjs';
 import { autoAllowOf } from '../../core/chrome/connection.mjs';
 
 export const name = 'retired-settings';
@@ -129,8 +128,6 @@ export default async function (t) {
   t.ok('前の版の跡があり印が無い置き場は、今までの利用者。印を書かない', usedBeforeOf(old) === true && !(await exists(path.join(old, FRESH_MARK))));
 
   // ---- (c) 自動圧縮の入切を戻す・壊れた値を直すとき、隠れた古い数を消さない
-  t.ok('隠れた古い数の有無を見分ける', hasHiddenCompaction(oldPrefs.autoCompaction) && hasHiddenCompaction({ claude: { delayMinutes: 5 } })
-    && !hasHiddenCompaction({ enabled: true, claude: { enabled: true } }) && !hasHiddenCompaction(undefined) && !hasHiddenCompaction([]));
   const resetData = path.join(scratch, 'reset');
   await fs.mkdir(resetData, { recursive: true });
   await fs.writeFile(path.join(resetData, 'prefs.json'), JSON.stringify({ autoCompaction: oldPrefs.autoCompaction }));

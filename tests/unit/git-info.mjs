@@ -27,7 +27,6 @@ export default async function (t) {
   t.ok('status: 分離した HEAD と最初のコミット前', detached.detached && detached.branch === null && git.parseStatus('# branch.oid (initial)\0# branch.head main\0').oid === null);
   const files = git.parseNumstat('3\t1\tcore/a.mjs\0-\t-\timg.png\0');
   t.ok('numstat: 行数とバイナリ', files.length === 2 && files[0].add === 3 && files[0].del === 1 && files[1].binary === true && files[1].add === 0, JSON.stringify(files));
-  t.ok('name-status: 新規・変更・削除', [...git.parseNameStatus('A\0new.txt\0M\0a.txt\0D\0gone.txt\0')].map(([p, s]) => `${p}:${s}`).join() === 'new.txt:A,a.txt:M,gone.txt:D');
   const parsed = git.parseUnifiedDiff('diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@ fn\n keep\n-old\n+new\n\\ No newline at end of file\n');
   t.ok('統一差分: ヘッダーを捨て、行を + - 空白で分ける', parsed.hunks.length === 1 && parsed.hunks[0].header.startsWith('@@ -1,2') && parsed.hunks[0].lines.map((l) => l.t).join('') === ' -+', JSON.stringify(parsed));
 

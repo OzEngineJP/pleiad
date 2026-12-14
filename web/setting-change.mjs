@@ -1,12 +1,11 @@
 // 設定の変更の承認カード（permission の settingChange。、docs/design-system.md「設定の変更の承認カード」）の中身。
 // 型は computer use の承認カード（web/computer-use.mjs の approvalBody）と同じ: 「承認を待っている」の見出し・太字の一文・弱い字・理由・⚠ と強い字の一言・「拒否」と塗りのボタン。
 // 項目と値は、設定画面と同じ名前（辞書）と値の言い方（オン/オフ・サイトの一覧）で出す。設定のキーは出さない（辞書に無い設定だけ、名前の代わりに等幅で出す）。
-// 「常に許可」は出さない（設定の変更は、その 1 回の内容を見て決める）。置き場とボタンの動きは web/client.mjs の settingChangeApproval。ここは数え方（純粋）と中身の DOM。
+// 「常に許可」は出さない（設定の変更は、その 1 回の内容を見て決める）。置き場とボタンの動きは web/client.mjs の settingChangeApproval。ここは数え方（純粋）と画面に出す形（settingApprovalPresentation）。
 // 設定の変更のほかの guarded の操作（別の会話への送信・コマンドの実行・削除など）も同じカードに出る。見出し・項目名・許可のボタン・畳んだ 1 行・⚠・通知は、
 // 操作の言葉の組（defineOp の approvalWords → payload の words。辞書 chat.opApproval.<組>）で言い分け、組に無い欄は共通の言葉（op）にする。
 //
 // i18n-dynamic: chat.opApproval.
-import { el } from "./dom.mjs";
 import { has, t } from "./i18n.mjs";
 import { browserLabel } from "./chrome-profile-model.mjs";
 
@@ -191,7 +190,7 @@ export function settingApprovalPresentation(change) {
       const code = command && row.before === null && row.after !== null ? String(readJson(row.after).value ?? row.after) : null;
       const changes = [["added", row.list?.added], ["removed", row.list?.removed]]
         .filter(([, items]) => items?.length)
-        .map(([key, items]) => ({ tag: String(t(key === "added" ? "chat.settingApproval.added" : "chat.settingApproval.removed")), value: listText(items) }));
+        .map(([key, items]) => ({ tag: String(key === "added" ? t("chat.settingApproval.added") : t("chat.settingApproval.removed")), value: listText(items) }));
       const arrow = `${before} → ${after}`;
       const description = code ?? (changes.length ? changes.map(({ tag, value }) => tag + value).join(" / ") : arrow);
       return { name: command ? "" : row.name, section: section ? "" : where(row.section), mono: row.mono,
@@ -199,69 +198,4 @@ export function settingApprovalPresentation(change) {
         label: `${command && row.before === null ? t("chat.opApproval.shell.label") : row.name}: ${description}` };
     }),
   };
-}
-
-/** 前後の 1 行。前は取り消し線の弱い字、後ろが現在。無かった値は「未設定」 */
-function changeLine(row) {
-  const unset = t("chat.settingApproval.unset");
-  const line = el("div", `sub ap-chg${row.mono ? " mono" : ""}`);
-  line.append(
-    el("span", `ap-was${row.before === null ? " ap-unset" : ""}`, row.before ?? unset),
-    el("span", "ap-arrow", "→"),
-    el("span", `ap-now${row.after === null ? " ap-unset" : ""}`, row.after ?? unset),
-  );
-  return line;
-}
-
-/** 一覧の増減の行（追加・削除）。items は言い方の配列 */
-function listLine(tag, items) {
-  const line = el("div", "sub ap-chg");
-  line.append(el("span", "ap-tag", tag), el("span", "ap-now", listText(items)));
-  return line;
-}
-
-/** 1 項目の行: 名前・前後（一覧は追加・削除）。節が項目ごとに違うときだけ、節の行を添える（同じなら見出しの下に 1 度） */
-function changeRow(row, withWhere) {
-  const box = el("div", "ap-row");
-  const name = el("div", `sub ap-key${row.mono ? " mono" : ""}`, row.name);
-  if (row.path !== 'shell.command') box.append(name);
-  if (withWhere && row.section) box.append(el("div", "sub", t("chat.settingApproval.where", { section: row.section })));
-  const lines = [];
-  if (row.path === 'shell.command' && row.before === null && row.after !== null) {
-    const code = el('code', 'ap-now mono', readJson(row.after).value ?? row.after);
-    const line = el('div', 'sub ap-chg');
-    line.append(code);
-    lines.push(line);
-  }
-  if (row.list) {
-    if (row.list.added.length) lines.push(listLine(t("chat.settingApproval.added"), row.list.added));
-    if (row.list.removed.length) lines.push(listLine(t("chat.settingApproval.removed"), row.list.removed));
-  }
-  if (!lines.length) lines.push(changeLine(row));
-  box.append(...lines);
-  const was = row.before ?? t("chat.settingApproval.unset"), now = row.after ?? t("chat.settingApproval.unset");
-  box.setAttribute("role", "group");
-  box.setAttribute("aria-label", row.path === 'shell.command' && row.before === null ? `${t('chat.opApproval.shell.label')}: ${lines[0].textContent}`
-    : row.list ? `${row.name}: ${lines.map((l) => l.textContent).join(" / ")}` : `${row.name}: ${was} → ${now}`);
-  return box;
-}
-
-/** 承認カードの中身（見出しの一文・設定の節・項目と前後の値・理由・⚠）。extra は見出しの下の 1 行（中継元の会話）。置き場は呼び出し側 */
-export function changeBody(change, extra = "") {
-  const box = el("div", "cu-ap");
-  const ln = el("div", "ln");
-  ln.append(el("span", "lbl", changeWord(change, "label")));
-  const q = el("span", "q");
-  q.append(el("span", "qt", changeHeading(change)));
-  ln.append(q);
-  box.append(ln);
-  if (extra) box.append(el("div", "sub", extra));
-  const sections = [...new Set(change.rows.map((r) => r.section))];
-  const together = sections.length === 1 && sections[0];
-  if (together) box.append(el("div", "sub", t("chat.settingApproval.where", { section: together })));
-  for (const row of change.rows) box.append(changeRow(row, !together));
-  if (change.note) box.append(el("div", "sub", change.note));
-  if (change.reason) box.append(el("div", "sub", t("chat.settingApproval.reason", { reason: change.reason })));
-  if (change.loosens) box.append(el("div", "warn", changeWord(change, "warn")));
-  return box;
 }

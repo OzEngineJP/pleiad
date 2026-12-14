@@ -1073,12 +1073,9 @@
     "computer": {
       "access": "Computer use",
       "enable": "Let agents operate apps on this PC",
-      "enableNote": "Works in Claude, Codex and Antigravity conversations. While an agent is operating, it uses your mouse and keyboard. Press Esc to stop it.",
       "allowAll": "Allow all apps",
-      "allowAllNote": "Lets agents operate any app without asking. The apps under “Apps agents can’t operate” (terminals, password managers, security software, agents themselves, and so on) stay off limits even when this is on.",
       "antigravity": "In Antigravity conversations with the “Fully automatic” approval mode, apps are operated without asking, except those that can’t be operated. In other modes, it asks for approval like the other agents.",
       "allowedTitle": "Always-allowed apps",
-      "allowedAll": "All allowed",
       "empty": "None yet",
       "remove": "Remove",
       "removeApp": "Remove “{{name}}” from always allowed",
@@ -1918,19 +1915,8 @@
       "pickSaveNote": "Saved as this folder's settings when you first change something.",
       "fromParent": "{{name}} settings",
       "reverted": "Returned to {{from}}",
-      "tabChanges": "{{n}} changed",
-      "revert": "Revert",
-      "revertToGlobalAria": "Return {{name}} to the global settings",
-      "revertToParentAria": "Return {{name}} to the {{parent}} settings",
-      "tipAria": "About {{name}}",
       "mark": {
-        "changed": "Changed",
-        "added": "Added",
-        "from": "{{name}} settings",
-        "fromAria": "Open the {{name}} settings",
-        "elsewhereOne": "Different in {{name}}",
-        "elsewhereMany_one": "Different in {{count}} place",
-        "elsewhereMany_other": "Different in {{count}} places"
+        "changed": "Changed"
       },
       "sec": {
         "plyInstruction": "Pleiad instructions",
@@ -1977,8 +1963,7 @@
         "on": "turn on"
       },
       "aria": "{{name}} ({{state}}). Press to {{next}}",
-      "ariaState": "{{name}} ({{state}})",
-      "reasonName": "Why it can't be turned off"
+      "ariaState": "{{name}} ({{state}})"
     },
     "matrix": {
       "tokensTotal": "~{{n}} tokens",

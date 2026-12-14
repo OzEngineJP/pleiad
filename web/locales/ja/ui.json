@@ -1066,12 +1066,9 @@
     "computer": {
       "access": "コンピューターの操作",
       "enable": "エージェントに PC のアプリを操作させる",
-      "enableNote": "Claude・Codex・Antigravity の会話で使えます。操作の間は、マウスとキーボードをエージェントが使います。Esc で止められます。",
       "allowAll": "すべてのアプリを許可",
-      "allowAllNote": "承認を聞かずに、どのアプリも操作させます。ただし下の「操作できないアプリ」（ターミナル・パスワード管理・セキュリティソフト・エージェント自身など）は、オンでも操作できません。",
       "antigravity": "Antigravity は、承認モードが「全部自動」の会話では承認を聞かず、操作できないアプリ以外は承認なしで操作します。ほかのモードでは、ほかのエージェントと同じく承認を聞きます。",
       "allowedTitle": "常に許可したアプリ",
-      "allowedAll": "すべて許可中",
       "empty": "まだありません",
       "remove": "消す",
       "removeApp": "「{{name}}」を常に許可から消す",
@@ -1881,18 +1878,8 @@
       "pickSaveNote": "最初に変えたときに、このフォルダーの設定として保存します。",
       "fromParent": "{{name}} の設定",
       "reverted": "{{from}}に戻しました",
-      "tabChanges": "変更 {{n}}",
-      "revert": "戻す",
-      "revertToGlobalAria": "{{name}} を全体の設定に戻す",
-      "revertToParentAria": "{{name}} を {{parent}} の設定に戻す",
-      "tipAria": "{{name}}について",
       "mark": {
-        "changed": "変更",
-        "added": "追加",
-        "from": "{{name}} の設定",
-        "fromAria": "{{name}} の設定を開く",
-        "elsewhereOne": "{{name}} で別の設定",
-        "elsewhereMany_other": "{{count}} か所で別の設定"
+        "changed": "変更"
       },
       "sec": {
         "plyInstruction": "Pleiad の指示",
@@ -1933,8 +1920,7 @@
         "on": "使う"
       },
       "aria": "{{name}}（{{state}}）。押すと「{{next}}」",
-      "ariaState": "{{name}}（{{state}}）",
-      "reasonName": "止められない理由"
+      "ariaState": "{{name}}（{{state}}）"
     },
     "matrix": {
       "tokensTotal": "約 {{n}} トークン",

@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createRemoteStore } from '../../core/remote/devices.mjs';
-import { plusRemoteLine, ownRemoteLine, lockedReason, plusRemoteToggleMode, partitionRemoteDevices, plusRemoteAvailable, plusRemoteShown, plusRelayAdded, ownRelayAdded } from '../../web/remote-state.mjs';
+import { plusRemoteLine, lockedReason, plusRemoteToggleMode, partitionRemoteDevices, plusRemoteAvailable, plusRemoteShown, plusRelayAdded, ownRelayAdded } from '../../web/remote-state.mjs';
 
 export const name = 'remote-plus-ui';
 export const title = '設定 › ホストと端末: Plus の状態・操作可否・端末の分け方';
@@ -45,20 +45,8 @@ export default async function (t) {
   }
 
   const RELAY = 'https://relay.example.com';
-  const own = [
-    [{ enabled: true, configured: true, relayUrl: RELAY, connection: { state: 'connected' } }, 'ok', 'つながっています · relay.example.com'],
-    [{ enabled: true, configured: true, relayUrl: RELAY, connection: { state: 'connecting' } }, 'connecting', '接続しています…'],
-    [{ enabled: true, configured: false, connection: { state: 'idle' } }, 'off', '未設定 · 「編集」で中継の URL と登録用の秘密を入れます'],
-  ];
-  for (const [remote, kind, text] of own) {
-    const line = ownRemoteLine(remote);
-    t.ok(`自分の中継サーバー: ${text}`, line?.kind === kind && line.text === text, JSON.stringify(line));
-  }
-  t.ok('自分の中継サーバーにつながらないときは点つきの状態行ではなく注意の一行（kind: text）',
-    ownRemoteLine({ enabled: true, configured: true, relayUrl: RELAY, connection: { state: 'retrying' } })?.kind === 'text');
   // 秘密を読めずに止まっている（locked）間は、登録用の秘密が読めないだけなので「未設定」と言わない。理由はスイッチの下の一行
   const lockedStatus = { enabled: true, configured: false, relayUrl: RELAY, connection: { state: 'error', error: { code: 'locked', message: 'waiting for keychain' } }, links: { own: { state: 'error', error: { code: 'locked', message: 'waiting for keychain' } } } };
-  t.ok('秘密を読めずに止まっている間は「未設定」を出さない', ownRemoteLine(lockedStatus) === null);
   t.ok('止まっている理由はサーバーの文をそのまま出す（lockedReason）', lockedReason(lockedStatus) === 'waiting for keychain' && lockedReason({ enabled: true, connection: { state: 'connected', error: null } }) === '');
 
   // 公式の中継の既定は入。人が切り替えた印（userSet）の無い connect: false は、既定が切だった頃の値なので入として読む

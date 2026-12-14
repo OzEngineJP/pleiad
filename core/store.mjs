@@ -400,18 +400,6 @@ export async function markComputerIntroduced() {
   });
 }
 
-/** 「常に許可」から 1 行消す。次にそのアプリを触るとまた聞かれる */
-export async function forgetComputerApp(id) {
-  return exclusive(async () => {
-    const read = await prefs.read();
-    const current = computerUsePrefs(read);
-    if (!current.alwaysAllowed.some(r => r.id === id)) return { ...read };
-    const all = imported({ ...read, computerUse: { ...current, alwaysAllowed: current.alwaysAllowed.filter(r => r.id !== id) } });
-    await prefs.write(all);
-    return { ...all };
-  });
-}
-
 // ---- 状態グループ（statuses.json） ------------------------------------------
 // 状態は SDK の tag（自由文字列）で、事前定義もアイコンも SDK には無い。
 // 使われた状態はここに無くても存在する（§6）が、**ここにある限り、セッションが 0 件でもグループとして存在する**（人が作った空のグループ）。

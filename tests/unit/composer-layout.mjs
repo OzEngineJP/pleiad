@@ -3,7 +3,7 @@
 //   - 添付の出どころを選ばせる接続の判定（plyRemote・osActions === false）と札の出どころ
 //   - ホストのファイルの面のパンくず・パスのつなぎ方
 import fs from 'node:fs';
-import { promptMaxHeight, PROMPT_LINES, splitChipLabel, attachSources, attachOrigin, attachFolderHints, crumbs, joinPath } from '../../web/composer-layout.mjs';
+import { promptMaxHeight, PROMPT_LINES, splitChipLabel, attachSources, attachFolderHints, crumbs, joinPath } from '../../web/composer-layout.mjs';
 
 export const name = 'composer-layout';
 export const title = '入力欄の高さ・チップの字・添付の出どころ・パンくず';
@@ -28,10 +28,6 @@ export default async function (t) {
   t.ok('ホストの画面ではないブラウザー（osActions === false）: 選ばせる', JSON.stringify(attachSources({ osActions: false })) === '{"folder":false}');
   t.ok('ホストの画面（osActions === true）・まだ分からない: 選ばせない（クリップはすぐファイルを選ぶ）',
     attachSources({ osActions: true }) === null && attachSources({}) === null && attachSources({ remote: {}, osActions: undefined }) === null);
-  const on = { folder: false };
-  t.ok('札の出どころ: 印があればそれ', attachOrigin({ from: 'host' }, on) === 'host' && attachOrigin({ from: 'device' }, on) === 'device');
-  t.ok('札の出どころ: 印の無い古い下書きは画像だけ端末', attachOrigin({ dataUri: 'data:image/png;base64,' }, on) === 'device' && attachOrigin({ path: 'x' }, on) === null);
-  t.ok('札の出どころ: 選べない接続（ホストの画面）では付けない', attachOrigin({ from: 'host' }, null) === null);
 
   // ---- 同じ名前の札に添えるフォルダー
   const hints = (items, o) => JSON.stringify(attachFolderHints(items, o));

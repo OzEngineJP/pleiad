@@ -22,36 +22,6 @@ const SAVE_WAIT_MS = 400;
 /** モーダルでは使わない部品（メインでだけ出る）。中断は setStop、帯の文脈は setContext で出し入れする */
 const UNUSED = ['armedChip', 'draftSaved', 'armedNote', 'draftFail', 'connNote', 'workEntry'];
 
-/** Mount the child input with the same draft, receipt and send operations as Chats. */
-export function mountChildComposer(operations, view) {
-  return createWorkComposer({
-    ...view,
-    operations,
-    attachHost: { ...view.attachHost, operations: operations.attachments },
-    adopt: operations.adoptAttachment,
-    drafts: { get: operations.getDraft, set: operations.saveDraft },
-    send: {
-      ...view.send,
-      randomId: operations.randomId,
-      receipts: { get: operations.getReceipt },
-      sending: operations.sending,
-      local: operations.local,
-      settle: operations.settleReceipt,
-    },
-    submitting: operations.submitting,
-    settled: operations.settingsSettled,
-    listFolders: operations.listFolders,
-    slashSkills: operations.slashSkills,
-    editQueued: operations.editQueued,
-    outbox: {
-      schedules: operations.getSchedules,
-      cancelSchedule: operations.cancelSchedule,
-      sendScheduledNow: operations.sendScheduledNow,
-    },
-    environment: () => operations.scheduleEnvironment(view.hostZone()),
-  });
-}
-
 /**
  * @param {object} h 呼び出し側（web/client.mjs）が渡す持ち分
  * @param {HTMLElement} h.slot 入力欄を置く場所（#workComposerSlot）
