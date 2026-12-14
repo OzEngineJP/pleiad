@@ -2,7 +2,7 @@
   "name": "agent-host",
   "private": true,
   "license": "Apache-2.0",
-  "version": "0.49.1-beta.47",
+  "version": "0.49.1-beta.48",
   "type": "module",
   "engines": {
     "node": ">=22.16.0"
