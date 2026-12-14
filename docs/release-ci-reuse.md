@@ -50,7 +50,7 @@ CI が赤ければ公開しない。使える成功が無ければ、今まで�
 
 必須のジョブ（`REQUIRED_JOBS`）は `test-summary` の 1 つだけ。test.yml の `test-summary` は、PR の速い検査（`decision-ledger`・`test-pr`・`ui`）と full CI（`decision-ledger`・`test`・`safe-storage`・`ui`・`browser`・`windows-revert`・`windows-forward`）の両方を `needs` に持ち、`scripts/ci-summary.mjs` がイベントごとの `success` / `skipped` を確かめる。PR では重いジョブが `skipped`、merge_group・push・手動では `test-pr` が `skipped` であることも検査する。
 `test` は `npm test` を shard ごとのジョブに分けている（Windows 6・ubuntu は Node の版ごとに 2）ので、shard の数や matrix を変えても `REQUIRED_JOBS` は直さなくてよい。
-PR では実行枠の取り合いを避けるため、`decision-ledger`・`ui`・ubuntu の 1/6 shard の `test-pr` だけを走らせ、全部の `test` shard・`safe-storage`・`browser`・Windows の移行検査は `merge_group`・push（移行中の `main`・`integ/*`・α のタグ）と手動で実行する。
+PR では実行枠の取り合いを避けるため、`decision-ledger`・`ui`・ubuntu の 1/6 shard の `test-pr` だけを走らせる（`test-pr` は `--also desktop-main` で、`desktop/main.cjs` を偽の部品で動かす suite も shard にかかわらず流す。対象は suite の本文から機械が拾う: `tests/lib/runner-plan.mjs` の `TRAITS`）。全部の `test` shard・`safe-storage`・`browser`・Windows の移行検査は `merge_group`・push（移行中の `main`・`integ/*`・α のタグ）と手動で実行する。
 週次の `safe-storage-macos` と毎晩の速さの比べ（`ui-perf-reference`・`ui-perf-measure`・`ui-perf`）・スレッドの検査（`ui-thread-deck`）は定期・手動だけ、`test-pr` は PR だけで、merge_group・push では `skipped` になる。`skipped` を許すのはこれだけ（`SKIPPED_ON_PUSH`）。matrix の `ui-perf-measure` は、飛ばすと `name` の式が展開されないまま API に出るので、式を入れない名前にしてある。
 test.yml に full CI で回るジョブを足したら、`test-summary` の `needs` と `scripts/ci-summary.mjs` の一覧に入れる。`tests/unit/release-ci-gate.mjs` が test.yml を読んで形を突き合わせるので、入れ忘れるとその commit の CI が赤くなり、そのままではリリースできない。
 入れ忘れたジョブが `success` 以外で終わっても、`reuse` にはならない（上の表）。

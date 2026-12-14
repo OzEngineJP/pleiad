@@ -6,6 +6,8 @@ const sw = require('../../desktop/switch.cjs');
 
 export const name = 'desktop-switch';
 export const title = 'サーバー更新: ロック・通常停止・通常起動・失敗時の復旧';
+// desktop/main.cjs が使う switch.cjs の control の形の契約。PR の速い検査で、shard にかかわらず main.cjs の偽の部品の suite と一緒に流す（tests/lib/runner-plan.mjs の TRAITS）
+export const traits = ['desktop-main'];
 
 const OLD = { appVersion: '1.0.0', build: 'aaaaaaaaaaaa' };
 const NEW = { appVersion: '1.0.1', build: 'bbbbbbbbbbbb' };

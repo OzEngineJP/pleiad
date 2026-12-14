@@ -450,7 +450,7 @@ function buildTimings({ args, weights, selected, totalCount, records, workers, e
     node: process.version,
     platform: process.platform,
     arch: process.arch,
-    args: { jobs: args.jobs, shard: args.shard, filter: args.names, retryFailed: args.retryFailed },
+    args: { jobs: args.jobs, shard: args.shard, also: args.also, filter: args.names, retryFailed: args.retryFailed },
     planHash: plan.hash,
     selected: selected.length,
     registered: totalCount,
@@ -526,6 +526,17 @@ async function runMain({ suites: files, baseDir, unitDir = null, argv, root, wei
       return 2;
     }
   }
+  // --also: shard の分け方にかかわらず、その性質の suite を足す。shard に入っていれば足さない（二重に流さない）。並びは登録の順
+  let alsoAdded = [];
+  if (args.also) {
+    if (!entries.some((e) => e.traits.includes(args.also))) {
+      console.error(`--also ${args.also}: その性質の suite が 1 本も無い（判定が古くなって、何も足していない恐れ。tests/lib/runner-plan.mjs の TRAITS）`);
+      return 2;
+    }
+    const have = new Set(selected.map((e) => e.name));
+    alsoAdded = pick(entries, args.names).filter((e) => e.traits.includes(args.also) && !have.has(e.name));
+    if (alsoAdded.length) selected = [...selected, ...alsoAdded].sort((x, y) => x.order - y.order);
+  }
   let timeoutEnv;
   try { timeoutEnv = readTimeoutEnv(); } catch (e) {
     if (!(e instanceof ArgError)) throw e;
@@ -556,7 +567,7 @@ async function runMain({ suites: files, baseDir, unitDir = null, argv, root, wei
   if (globalsMode !== "on") console.log(`  ${GLOBALS_ENV}=${globalsMode}: ${globalsMode === "off" ? "suite の後に global を戻さない" : "suite ごとに global の変化を全部出す"}`);
   if (args.jobs > 1 || args.shard) {
     const unweighted = selected.filter((e) => !isWeighted(weights, e.name)).length;
-    console.log(`  ${args.shard ? `shard ${args.shard.index}/${args.shard.total}（重み ${(shardSumMs / 1000).toFixed(0)} 秒）` : "全体"}: ${selected.length} 本 / worker ${jobs} 本${jobs !== args.jobs ? `（--jobs ${args.jobs} は本数に合わせて減らした）` : ""}${unweighted ? ` / 重みの無い ${unweighted} 本は ${weights.defaultMs}ms で数えた` : ""}`);
+    console.log(`  ${args.shard ? `shard ${args.shard.index}/${args.shard.total}（重み ${(shardSumMs / 1000).toFixed(0)} 秒）` : "全体"}${args.also ? `（--also ${args.also} で ${alsoAdded.length} 本を足した）` : ""}: ${selected.length} 本 / worker ${jobs} 本${jobs !== args.jobs ? `（--jobs ${args.jobs} は本数に合わせて減らした）` : ""}${unweighted ? ` / 重みの無い ${unweighted} 本は ${weights.defaultMs}ms で数えた` : ""}`);
     if (jobs > 1 && testEnv.testDataOwned === false) console.log("  AGENT_HOST_DATA は worker へ渡さない（worker ごとに一時ディレクトリを作る）");
   }
 
