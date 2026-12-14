@@ -2812,6 +2812,17 @@
       "unknownReason": "unknown reason",
       "modeSaveFailed": "Couldn't save the approval mode: {{error}}",
       "historyFailed": "Couldn't load the history: {{error}}",
+      "bodyUnavailable": "Can't load the conversation body: {{reason}} · Sending starts the cloud",
+      "bodyReason": {
+        "not_found": "the cloud has no record of this conversation",
+        "unsupported_backend": "this agent's conversations can't be read while the cloud is stopped",
+        "encrypted": "encrypted conversations can't be read while the cloud is stopped",
+        "too_large": "the record is too large to read while the cloud is stopped",
+        "restore_failed": "the record couldn't be restored from the cloud",
+        "restoring": "restoring the record hasn't finished",
+        "no_snapshot": "the cloud has no saved record yet",
+        "unknown": "the cloud record couldn't be read"
+      },
       "sessionNotFound": "Conversation not found"
     },
     "model": {
@@ -3837,6 +3848,8 @@
       "childUnsupported": "This host needs an update to save child host permissions",
       "childLoadingSummary": "Loading…",
       "childLoading": "Loading child host permissions…",
+      "childStoppedSummary": "Stopped",
+      "childStopped": "The cloud is stopped · It starts when you send a message. Once it is running, you can choose which child hosts to allow.",
       "childLoadFailedSummary": "Failed to load",
       "childLoadFailed": "Could not load child host permissions. Open this menu again to retry",
       "childSaveFailed": "Could not save child host permissions",
@@ -3902,6 +3915,8 @@
       "other": "Other models",
       "notListed": "Not in the list. Press Enter to use this ID as is.",
       "noList": "No list available. Enter an ID.",
+      "cloudStopped": "The cloud is stopped · It starts when you send a message. Once it is running, you can choose the agent and model.",
+      "cloudStoppedChip": "Cloud stopped",
       "chipTitle": "{{label}} (agent, model, effort; applies from the next turn)",
       "switchedTitle": "{{model}} is answering because of a safeguard",
       "loading": "Loading the model list",

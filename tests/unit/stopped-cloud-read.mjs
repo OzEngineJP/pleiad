@@ -6,7 +6,7 @@
 //   - resolveConversation 用の口の状態: 止まったクラウドの会話も開ける（「止まっています」の案内へ行かない）
 import { isDeepStrictEqual } from 'node:util';
 import { mock } from 'node:test';
-import { createStoppedCloudAccess, stoppedCloudPath } from '../../web/stopped-cloud-read.mjs';
+import { chatBodyNotice, createStoppedCloudAccess, stoppedCloudPath } from '../../web/stopped-cloud-read.mjs';
 import { createHostConnections } from '../../web/host-connection.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
 import { remoteListTargets } from '../../web/remote-session-lists.mjs';
@@ -133,6 +133,51 @@ export default async function (t) {
     const chat = await access.command('h', 'loadSession', { sessionId: 's1' });
     const posts = await access.request('h', 'channels.read', { channelId: 'c1' });
     t.ok(`${reason}: 空の会話・空のチャンネルで返す`, chat.messages.length === 0 && chat.total === 0 && posts.posts.length === 0);
+    // 空の会話でも、理由つきなら「本文を読み込めません」と理由を運ぶ（チャンネルは今までどおり案内なしの空）
+    t.ok(`${reason}: チャットは本文を読み込めない案内を運び、理由の文言を持つ`,
+      chat.bodyNotice === chatBodyNotice(reason) && chat.bodyNotice.includes('本文を読み込めません') && !chat.bodyNotice.includes('bodyReason'), String(chat.bodyNotice));
+    t.ok(`${reason}: チャンネルの空は案内なしのまま`, !('bodyNotice' in posts));
+  }
+  // ---- 理由の文言は、知っている reason ごとに分かれ、知らない reason は同じ案内を総称の理由で出す
+  {
+    const known = ['not_found', 'unsupported_backend', 'encrypted', 'too_large', 'restore_failed', 'restoring', 'no_snapshot'];
+    const wordings = new Set(known.map(chatBodyNotice));
+    t.ok('知っている reason は、それぞれ別の理由の文言', wordings.size === known.length);
+    const src = scripted([{ state: 'ready', reason: 'something_new', messages: [], total: 0 }]);
+    const access = createStoppedCloudAccess({ read: src.read });
+    const chat = await access.command('h', 'loadSession', { sessionId: 's1' });
+    t.ok('知らない reason も、本文を読み込めない案内にする（総称の理由）',
+      chat.messages.length === 0 && chat.bodyNotice === chatBodyNotice('something_new') && !wordings.has(chat.bodyNotice) && chat.bodyNotice.includes('本文を読み込めません'), String(chat.bodyNotice));
+    t.ok('知らない reason の生の名前は利用者に出さない', !chat.bodyNotice.includes('something_new'));
+    const noSnapshot = await createStoppedCloudAccess({ read: scripted([{ state: 'ready', reason: 'no_snapshot' }]).read })
+      .command('h', 'loadSession', { sessionId: 's1' });
+    t.ok('no_snapshot（Plus の新しい reason）も案内にする', noSnapshot.bodyNotice === chatBodyNotice('no_snapshot') && wordings.has(noSnapshot.bodyNotice));
+    // restore_failed・復元が終わらない: 一覧は失敗のまま、チャットだけ案内
+    const failed = await createStoppedCloudAccess({ read: scripted([{ state: 'restore_failed' }]).read })
+      .command('h', 'loadSession', { sessionId: 's1' });
+    t.ok('restore_failed のチャットは案内つきの空', failed.messages.length === 0 && failed.bodyNotice === chatBodyNotice('restore_failed'));
+    const stuck = await createStoppedCloudAccess({ read: scripted([{ state: 'restoring', retryAfter: 1 }]).read, wait: async () => {} })
+      .command('h', 'loadSession', { sessionId: 's1' });
+    t.ok('復元が終わらないチャットも案内つきの空', stuck.messages.length === 0 && stuck.bodyNotice === chatBodyNotice('restoring'));
+  }
+  // ---- reason の無い空の messages は、今までどおり空の会話（案内なし）。本文があれば reason があっても本文を出す
+  {
+    const empty = await createStoppedCloudAccess({ read: scripted([{ state: 'ready', messages: [], total: 0 }]).read })
+      .command('h', 'loadSession', { sessionId: 's1' });
+    t.ok('reason の無い空の messages は空の会話（案内なし）', empty.messages.length === 0 && !('bodyNotice' in empty));
+    const noMessages = await createStoppedCloudAccess({ read: scripted([{ state: 'ready' }]).read })
+      .command('h', 'loadSession', { sessionId: 's1' });
+    t.ok('messages の無い本文も案内なし', noMessages.messages.length === 0 && !('bodyNotice' in noMessages));
+    const withBody = await createStoppedCloudAccess({ read: scripted([{ state: 'ready', reason: 'something_new', messages: [{ role: 'user', text: 'hi' }], total: 1 }]).read })
+      .command('h', 'loadSession', { sessionId: 's1' });
+    t.ok('本文があれば reason があっても本文を出し、案内にしない', withBody.messages.length === 1 && !('bodyNotice' in withBody));
+    // 古い側の読み足し・チャンネル・一覧は変えない
+    const older = await createStoppedCloudAccess({ read: scripted([{ state: 'ready', reason: 'not_found' }]).read })
+      .command('h', 'loadSession', { sessionId: 's1', older: { before: 5, count: 50 } });
+    t.ok('古い側の読み足しは案内を足さない', older.older === true && !('bodyNotice' in older));
+    const lists = await createStoppedCloudAccess({ read: scripted([{ state: 'ready', reason: 'not_found' }]).read })
+      .command('h', 'listSessions', {}).then(() => null, error => error);
+    t.ok('一覧は今までどおり失敗', lists?.code === 'stopped-read');
   }
 
   // ---- 動いているホストは stopped-read で読まない

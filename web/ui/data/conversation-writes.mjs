@@ -1092,6 +1092,9 @@ export function createMainConversationSelection(ports) {
     // 対応を終えたエージェントの会話は読むだけ。入力欄を閉じ、理由を末尾に出す（送信はサーバーも断る）
     const retired = data?.retired ?? null;
     if (retired) { sys(escText(retired)); $("prompt").disabled = true; $("prompt").placeholder = retired; }
+    // 止まっているクラウドの本文が、理由つきで空だった。空の会話に見せず、末尾に理由を出す（読み直しで重ねない。入力欄は閉じない: 送れば起こす）
+    thread.querySelector(':scope > .mw[data-key="note:body-unavailable"]')?.remove();
+    if (data?.bodyNotice) mainView.append(sys(escText(data.bodyNotice), { mount: false }), 'note:body-unavailable');
     syncResume();
     mainView.finish(res, { keepUpTo, quiet });
     ports.restorePastSubagents(id);

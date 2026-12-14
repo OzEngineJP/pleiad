@@ -2760,6 +2760,17 @@
       "unknownReason": "理由不明",
       "modeSaveFailed": "承認モードを保存できませんでした: {{error}}",
       "historyFailed": "履歴を読めなかった: {{error}}",
+      "bodyUnavailable": "本文を読み込めません: {{reason}} · 送ると起動します",
+      "bodyReason": {
+        "not_found": "クラウドにこの会話の記録がありません",
+        "unsupported_backend": "このエージェントの会話は、止まっている間は読めません",
+        "encrypted": "暗号化された会話は、止まっている間は読めません",
+        "too_large": "記録が大きすぎて、止まっている間は読めません",
+        "restore_failed": "クラウドから記録を戻せませんでした",
+        "restoring": "記録を戻す処理が終わっていません",
+        "no_snapshot": "クラウドに保存された記録がまだありません",
+        "unknown": "クラウドの記録を読めませんでした"
+      },
       "sessionNotFound": "会話が見つかりません"
     },
     "model": {
@@ -3749,6 +3760,8 @@
       "childUnsupported": "このホストは古い版のため、「子にも許可」を保存できません。ホストを更新してください",
       "childLoadingSummary": "読み込み中…",
       "childLoading": "許可の一覧を読み込んでいます…",
+      "childStoppedSummary": "止まっています",
+      "childStopped": "クラウドが止まっています · 送ると起動します。起動したあとで、「子にも許可」を選べます",
       "childLoadFailedSummary": "読み込みに失敗",
       "childLoadFailed": "「子にも許可」の一覧を読み込めませんでした。もう一度開いて確かめてください",
       "childSaveFailed": "「子にも許可」を保存できませんでした",
@@ -3814,6 +3827,8 @@
       "other": "ほかのモデル",
       "notListed": "一覧にありません。Enter でこの ID をそのまま使います。",
       "noList": "一覧がありません。ID を入力してください。",
+      "cloudStopped": "クラウドが止まっています · 送ると起動します。起動したあとで、エージェントとモデルを選べます",
+      "cloudStoppedChip": "クラウド停止",
       "chipTitle": "{{label}}（エージェント・モデル・エフォート。次のターンから適用）",
       "switchedTitle": "安全装置で {{model}} が答えています",
       "loading": "モデルの一覧を読み込んでいます",

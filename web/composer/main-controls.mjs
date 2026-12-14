@@ -505,7 +505,12 @@ export function createMainControls(ports) {
           cwd: vocabCwd(choice.session, choice.draft), hostId: host });
         const modelsReady = vocabReady(ports.vocabKey, wanted), effortsReady = modelsReady && ports.effortsView.ready(effortSelection());
         const placeView = place.place();
+        // 止まっているクラウドは、エージェント・モデル・モードの一覧を答えない（読み取りは止まった側の応答だけ）。読み込み中のままにせず、
+        // 起こす方法を出す。ready になれば hostAgents が読み直し（web/client-wire/hosts.mjs）、普段の欄に戻る
+        const hostConn = host ? connections.hostConnection(host) : null;
+        const cloudStopped = !modelsReady && hostConn?.state === 'cloud-stopped' && hostConn.cloud === true;
         return {
+          ...(cloudStopped ? { cloudStopped: true } : {}),
           cwd: ports.cwd, recent: placeView.mainHostId === placeView.localHostId ? ports.cwdOptions() : [],
           // ホストの口を持つ欄（チップは「ホスト名 / フォルダー名」、ポップの先頭にホストの一覧）
           place: placeView,
@@ -525,19 +530,19 @@ export function createMainControls(ports) {
             return hostRows ? hostRows.condensed({ id: b.id, label: b.label, capabilities: b.capabilities }) : ports.agentRows.condensed(ports.rowAgent(b));
           },
           agentHint: null,
-          models: modelsReady ? ports.models : {}, modelsPending: !modelsReady && (Boolean(host) || !ports.plusHost?.status?.freshCloud), model: ports.model,
+          models: modelsReady ? ports.models : {}, modelsPending: !modelsReady && !cloudStopped && (Boolean(host) || !ports.plusHost?.status?.freshCloud), model: ports.model,
           // 安全装置で切り替わったモデル（選んだモデルの札に「⇄ X」を添える）
           switched: ports.switched && ports.switched.sessionId === ports.current && !ports.answeredByChosen(ports.switched.model) ? { label: modelDisplayName(ports.models ?? {}, ports.switched.model) } : null,
-          efforts: effortsReady ? ports.efforts : {}, effortsPending: !effortsReady, effort: ports.effort, effortDisabled: !effortsReady || ports.effortDisabled,
+          efforts: effortsReady ? ports.efforts : {}, effortsPending: !effortsReady && !cloudStopped, effort: ports.effort, effortDisabled: !effortsReady || ports.effortDisabled,
           // コンテキスト（自動圧縮の線）。選んだ値は会話の contextLimit（予約を通さない。web/context-limit.mjs）
           context: contextTarget({
             kind: "conversation", key: `conversation:${ports.current ?? "draft"}`, agent: backends.find((b) => b.id === bid), models: modelsReady ? ports.models : {}, model: ports.model,
-            measured: ports.current ? ports.contextWindow?.windowTokens : null, known: endpointView(bid)?.row?.options?.contextTokens ?? null, loading: !modelsReady,
+            measured: ports.current ? ports.contextWindow?.windowTokens : null, known: endpointView(bid)?.row?.options?.contextTokens ?? null, loading: !modelsReady && !cloudStopped,
             value: choice.draft && Object.hasOwn(choice.draft, "contextLimit") ? choice.draft.contextLimit : choice.session?.contextLimit,
           }),
           accounts: ports.accountShown ? accountOptions(ports.usageSource.get(bid)?.quota) : null, account: ports.account,
           endpoint: endpointView(bid),
-          modes: modelsReady ? ports.modes : {}, modesPending: !modelsReady, mode: ports.mode,
+          modes: modelsReady ? ports.modes : {}, modesPending: !modelsReady && !cloudStopped, mode: ports.mode,
           // 普通のチャットは bot を選ばない（bot の仕事は bot の面の DM から）。エージェントの名前と「使用量」の口だけ
           destination: {
             // ほかのホストにしか無いエージェントは、手元の名前の一覧に無い（そのホストの一覧の名前を使う）

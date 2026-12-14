@@ -23,6 +23,8 @@ vi.mock('../../web/i18n.mjs', () => ({
     'composer.model.notListed': '一覧にありません',
     'composer.model.candidates': 'モデルの候補',
     'composer.model.noList': '一覧がありません',
+    'composer.model.cloudStopped': 'クラウドが止まっています · 送ると起動します。起動したあとで、エージェントとモデルを選べます',
+    'composer.model.cloudStoppedChip': 'クラウド停止',
     'composer.usage': '使用量',
     'composer.endpoint.manage': '接続先を管理…',
     'settings.agents.claudeSdk.terms': '利用規約',
@@ -119,6 +121,26 @@ test('all five approval modes offered by the backend can be chosen', () => {
     fireEvent.click(rows.find(row => row.dataset.key === `mode:${id}`)!);
   }
   expect(chosen).toEqual(Object.keys(modes));
+});
+
+test('a stopped cloud shows how to start it instead of the loading marks, and the normal rows return once it is ready', () => {
+  const stopped = { backend: '', backends: [], models: {}, efforts: {}, modes: {}, backendSwitchable: false,
+    destination: { backendLabel: (id: string) => id }, cloudStopped: true };
+  const { chip, pop, card } = mount(stopped, {});
+  expect(chip.textContent).toContain('クラウド停止');
+  expect(chip.textContent).not.toContain('◇');
+  expect(chip.textContent).not.toContain('…');
+  expect(chip.querySelector('.row-be')).toBeNull();
+  expect(pop.textContent).toContain('送ると起動します');
+  expect(pop.textContent).not.toContain('読み込んでいます');
+  expect(pop.querySelector('.rm-skel')).toBeNull();
+  expect(pop.querySelector('[data-key="nav:model"]')).toBeNull();
+
+  card.paint(target());
+  expect(chip.textContent).toContain('Sonnet 5');
+  expect(chip.textContent).not.toContain('クラウド停止');
+  expect(pop.textContent).not.toContain('送ると起動します');
+  expect(pop.querySelector('[data-key="nav:model"]')).not.toBeNull();
 });
 
 test('bot and delegated composers do not show the automatic-selection switch', () => {

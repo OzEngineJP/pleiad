@@ -308,7 +308,10 @@ async function mainControlsOnRemoteHost(t) {
       if (command === 'prefs') return { backend: 'codex', backends: { codex: { model: 'gpt-host' } } };
       return { supported: true, loggedIn: true };
     } });
-    const ready = (id, homeDir) => ({ hostId: id, state: 'ready', generation: 1, ready: { homeDir }, capabilities: {}, onState() {} });
+    // host-b の状態は試験の最後で止まっているクラウドに変える
+    let hostBState = 'ready';
+    const ready = (id, homeDir) => ({ hostId: id, get state() { return id === 'host-b' ? hostBState : 'ready'; }, cloud: id === 'host-b' && hostBState !== 'ready',
+      generation: 1, ready: { homeDir }, capabilities: {}, onState() {} });
     const hostConnections = {
       hasTransport: () => true, hostStateIfOpen: () => 'ready',
       hostConnection: (id) => (id === 'host-b' ? ready('host-b', '/home/b') : ready('local', 'C:/home')),
@@ -383,6 +386,23 @@ async function mainControlsOnRemoteHost(t) {
     t.ok('描き直しを頼んでいる', paints > 0);
     t.ok('手元に戻した後は、ほかのホストへ問い合わせを増やさない（一覧は読み終えている）',
       hostRequests.filter(r => r.command === 'backends').length === 1);
+
+    // 止まっているクラウド（一覧を読めない）: 読み込み中の印にせず、止まっていることを出す。ready になれば普段の欄に戻る
+    hostAgents.forget('host-b');
+    hostBState = 'cloud-stopped';
+    ports.draft.changes = [];
+    controls.presetDraftHost('host-b');
+    const stoppedBefore = mounted.get();
+    t.ok('止まっているクラウドでは、一覧が未取得でもモデル・エフォート・モードを読み込み中にしない',
+      stoppedBefore.cloudStopped === true && stoppedBefore.modelsPending === false && stoppedBefore.effortsPending === false && stoppedBefore.modesPending === false,
+      JSON.stringify({ cloudStopped: stoppedBefore.cloudStopped, m: stoppedBefore.modelsPending, e: stoppedBefore.effortsPending, d: stoppedBefore.modesPending }));
+    hostBState = 'ready';
+    hostAgents.forget('host-b');
+    await controls.syncTopbar({ list: false });
+    await settle();
+    const readyAgain = mounted.get();
+    t.ok('ready になったら止まっている印を外し、そのホストのエージェントの一覧に戻る',
+      readyAgain.cloudStopped === undefined && readyAgain.backends.map(b => b.id).join() === 'codex', JSON.stringify({ c: readyAgain.cloudStopped, b: readyAgain.backends }));
   } finally {
     globalThis.document = globals.document;
     globalThis.window = globals.window;
