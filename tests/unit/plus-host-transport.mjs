@@ -825,6 +825,73 @@ scenario('with only a cloud host that is not mine, the base is my never-started 
   assert.equal(cannotStart.mounts.length, 0);
 });
 
+// ---- ほかの人のクラウド（共有の行）は、PC と同じ自前の口で開く。起こす・つなぐは Plus の共有の道（/shared/{hostId}）を通る
+const sharedPath = '/session/cloud-host/team/shared/' + othersCloud.id;
+const othersRunning = { ...cloudRunning, relayHostId: othersCloud.id, origin: othersCloud.origin };
+
+scenario('a shared cloud row opens as a stopped connection without waking; waking goes through the shared path and then mounts it', async t => {
+  let awake = false;
+  const { transport, mounts, requests } = fixture(t, { hosts: [cloud, { ...othersCloud, status: 'offline' }],
+    send({ path, method }) {
+      if (path === sharedPath + '/wake') { awake = true; return json(othersRunning); }
+      if (path === sharedPath) return json(awake ? othersRunning : { state: 'stopped' });
+    } });
+  await transport.connect();
+  assert.equal(mounts.length, 1, 'only my own cloud is mounted');
+  const states = [];
+  const peer = transport.openConnection(othersCloud.id, { onState: event => states.push(event) });
+  await until(() => states.some(event => event.state === 'cloud-stopped'));
+  assert.equal(states.at(-1).host.mine, false, 'the row keeps the not-mine mark');
+  assert.equal(mounts.length, 1, 'opening a stopped shared cloud mounts nothing');
+  assert.equal(requests.some(request => request.path.endsWith('/wake')), false, 'opening never wakes');
+  assert.equal(requests.some(request => request.path.startsWith('/session/cloud-host/team/shared/') && request.method !== 'GET'), false);
+
+  assert.equal(await peer.wake(), true);
+  assert.equal(requests.filter(request => request.path === sharedPath + '/wake').length, 1);
+  assert.equal(requests.some(request => request.path === '/session/cloud-host/team/wake'), false, 'my own cloud is not woken');
+  assert.equal(mounts.length, 2);
+  assert.equal(mounts[1].options.hostId, othersCloud.id);
+  assert.equal(mounts[1].options.hostOrigin, othersCloud.origin);
+  assert.equal('iframe' in mounts[1].options, false);
+  await mounts[1].tickets();
+  const socket = await open(mounts[1]);
+  socket.frame(hostReady);
+  await until(() => peer.connected);
+  assert.equal(states.at(-1).state, 'ready');
+  assert.equal(transport.status.host.id, cloud.id, 'the base is untouched');
+});
+
+scenario('a shared cloud row that is already running connects when opened, and one that stays stopped after a wake reports false', async t => {
+  const running = fixture(t, { hosts: [cloud, othersCloud], send({ path }) { if (path === sharedPath) return json(othersRunning); } });
+  await running.transport.connect();
+  running.transport.openConnection(othersCloud.id, { onState() {} });
+  await until(() => running.mounts.length === 2);
+  assert.equal(running.mounts[1].options.hostId, othersCloud.id);
+  assert.equal(running.requests.some(request => request.path.endsWith('/wake')), false);
+
+  const stuck = fixture(t, { hosts: [cloud, { ...othersCloud, status: 'offline' }],
+    send({ path }) { if (path.startsWith(sharedPath)) return json({ state: 'stopped', reason: 'runtime_exited' }); } });
+  await stuck.transport.connect();
+  const states = [];
+  const peer = stuck.transport.openConnection(othersCloud.id, { onState: event => states.push(event.state) });
+  await until(() => states.includes('cloud-stopped'));
+  assert.equal(await peer.wake(), false);
+  assert.equal(states.at(-1), 'cloud-stopped');
+  assert.equal(stuck.mounts.length, 1);
+});
+
+scenario('a PC connection has no wake, and my own cloud row is never opened as a shared connection', async t => {
+  const { transport } = fixture(t, { hosts: [cloud, otherPc] });
+  await transport.connect();
+  const states = [];
+  const pcPeer = transport.openConnection(otherPc.id, { onState() {} });
+  assert.equal(await pcPeer.wake(), false);
+  const own = transport.openConnection(cloud.id, { onState: event => states.push(event) });
+  await until(() => states.some(event => event.state === 'access-denied'));
+  assert.equal(states.at(-1).reason, 'host_removed');
+  assert.equal(await own.wake(), false);
+});
+
 for (const tenant of [personal, team]) {
   scenario(tenant.kind + ': approved online PCs never replace the cloud', async t => {
     const online = { ...pc, status: 'online' };
