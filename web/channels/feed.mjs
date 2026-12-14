@@ -285,7 +285,13 @@ export function createFeed(host) {
   // DM の使用量の札: bot の定義ではなく、その bot とのいまの会話（実際に動いている先）を読む（チャットと同じ読み方。web/channels/agent-run.mjs）。
   // 上限で次の候補に替わると、bot の定義と会話が食い違う
   const vocab = runVocab(host);
-  vocab.onChange(() => { if (S.ready && !root.hidden) { syncUsage(); repaintAll(); } });
+  vocab.onChange(() => {
+    if (!S.ready || root.hidden) return;
+    syncUsage();
+    for (const p of S.posts) {
+      if (p.author?.kind === 'bot' || (p.notice?.from?.backend && p.notice?.to?.backend)) repaint(p.id);
+    }
+  });
   const syncUsage = () => {
     const bot = !root.hidden && document.body.classList.contains('channels') && S.channel?.kind === 'dm' ? S.bots.get(S.channel.botId) : null;
     const sessionId = bot ? bot.dmSessionId ?? S.threads.null?.sessions?.[bot.id] ?? null : null;
