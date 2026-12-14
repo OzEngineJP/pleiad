@@ -542,6 +542,36 @@ export default async function (t) {
       w.service.stop();
     }
 
+    // ================================================================ 時刻帯（trigger.timeZone）
+    {
+      const w = await world();
+      await w.service.start();
+      const hostTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const wall = (ms, timeZone) => new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(ms);
+      const bad = (input) => w.service.create(input, { kind: 'human' }).then(() => null, (e) => (e instanceof RoutineError ? e.code : e.message));
+      const dailyAt9 = { kind: 'daily', at: '09:00', weekdaysOnly: false };
+      const tokyo = await w.service.create(base(w, { name: '東京の朝', trigger: { ...dailyAt9, timeZone: 'Asia/Tokyo' } }), { kind: 'human' });
+      t.ok('時刻帯: 時刻帯つきで作ると trigger に残り、行の timeZone と次の実行（nextAt）がその時刻帯の 9:00（サーバーの OS の時刻帯ではない）',
+        tokyo.trigger.timeZone === 'Asia/Tokyo' && tokyo.timeZone === 'Asia/Tokyo' && wall(tokyo.nextAt, 'Asia/Tokyo') === '09:00', JSON.stringify(tokyo));
+      const ny = await w.service.create(base(w, { name: 'NY の朝', trigger: { ...dailyAt9, timeZone: 'America/New_York' } }), { kind: 'human' });
+      t.ok('時刻帯: 同じ「9:00」でも時刻帯が違えば次の実行の瞬間が違い、どちらも自分の時刻帯で 9:00', ny.nextAt !== tokyo.nextAt && wall(ny.nextAt, 'America/New_York') === '09:00');
+      const legacy = await w.service.create(base(w, { name: '前の版の行', trigger: dailyAt9 }), { kind: 'human' });
+      t.ok('時刻帯: 時刻帯の無いトリガ（前の版のルーティン・時刻帯を書かない bot の依頼）は保存を変えず、OS の時刻帯で読む（行の timeZone = OS・nextAt もその 9:00）',
+        legacy.trigger.timeZone === undefined && legacy.timeZone === hostTz && wall(legacy.nextAt, hostTz) === '09:00', JSON.stringify(legacy));
+      const ev = await w.service.create(base(w, { name: '出来事', trigger: { kind: 'event', on: 'failed', scope: 'all' } }), { kind: 'human' });
+      t.ok('時刻帯: 出来事のトリガの行は timeZone: null', ev.timeZone === null);
+      t.ok('時刻帯: 読めない時刻帯の名前は INVALID', await bad(base(w, { trigger: { ...dailyAt9, timeZone: 'Mars/Olympus' } })) === 'INVALID');
+      const plan = (patch, id) => w.service.planUpdate({ routineId: id, ...patch });
+      t.ok('更新: 前の版のルーティンに今の OS の時刻帯を明示しても「変更なし」（発火の時刻が変わらないので差分に出さない）',
+        (await plan({ trigger: { ...dailyAt9, timeZone: hostTz } }, legacy.id)).rows.length === 0);
+      t.ok('更新: 時刻帯を書かない更新は、持っている時刻帯を引き継ぐ（bot が時刻だけ直しても東京の朝のまま）', (await w.service.update({ routineId: tokyo.id, trigger: { ...dailyAt9, at: '10:00' } }, { kind: 'human' })).trigger.timeZone === 'Asia/Tokyo');
+      const moved = await plan({ trigger: { ...dailyAt9, timeZone: 'America/New_York' } }, tokyo.id);
+      t.ok('更新: 時刻帯だけを変えるのは変更として差分に出る（前後の読み下しに時刻帯が付く）', moved.rows.some((r) => r.path === 'trigger' && String(r.before).includes('Asia/Tokyo') && String(r.after).includes('America/New_York')), JSON.stringify(moved.rows));
+      const restamped = await w.service.update({ routineId: legacy.id, trigger: { ...dailyAt9, at: '08:00', timeZone: 'Asia/Tokyo' } }, { kind: 'human' });
+      t.ok('更新: 時刻帯を明示して直すと、そのルーティンは以後その時刻帯で動く（nextAt はその時刻帯の 8:00）', restamped.timeZone === 'Asia/Tokyo' && wall(restamped.nextAt, 'Asia/Tokyo') === '08:00');
+      w.service.stop();
+    }
+
     // ================================================================ 実行の知らせを出さないか（noticeQuiet）
     {
       const w = await world();

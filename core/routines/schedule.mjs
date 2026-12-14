@@ -1,6 +1,8 @@
-// ルーティンのトリガの検査と「次の発火」の計算（R1）。時刻は PC の現地時刻。純粋な部品（SDK も DOM も import しない）。
+// ルーティンのトリガの検査と「次の発火」の計算（R1）。時刻はトリガの timeZone（IANA の名前）の壁時計で読む。
+// timeZone を持たないトリガ（昔のルーティン・時刻帯を言わずに作ったもの）は、このプロセスの OS の時刻帯（zoneOf）。純粋な部品（SDK も DOM も import しない）。
 //
-//   validateTrigger(trigger) → 整えたトリガ                  … 形が違えば TriggerError（detail に理由）。余計な欄は落とす
+//   validateTrigger(trigger) → 整えたトリガ                  … 形が違えば TriggerError（detail に理由）。余計な欄は落とす。timeZone は時刻で動くトリガだけ持てる
+//   zoneOf(trigger)・withZone(trigger)                      … 時刻を読む時刻帯・それを明示した形（同じ内容かの比べ用）
 //   isTimed(trigger) → boolean                              … 時刻で動くトリガ（daily・weekly・interval・cron）か。event・webhook は予約しない
 //   nextFireAt(trigger, baseline) → ms | null               … baseline（ms）より後の、次の発火。時刻で動かないトリガ・当たりが無い式は null
 //   firesPerWeek(trigger) → number | null                   … 頻度の目安（1 週間の発火の回数。基準の週を固定して数える）。時刻で動かないトリガは null。update が「頻度を上げる」かの判定に使う
@@ -8,6 +10,7 @@
 // 間隔（interval）は「前に動いた時刻から minutes 後」。時間帯（window）つきなら、その時刻が帯の外のとき次の帯の頭（from）へ寄せる。
 // baseline は、予定を数え始める時刻（作った・再開した・トリガを変えた・前に動いた時刻のうち、いちばん後ろ。core/routines/service.mjs の baselineOf）。
 import { parseCron, nextCron, CronError } from './cron.mjs';
+import { hostZone, isZone, wallClock, wallToInstant } from './zone.mjs';
 
 export class TriggerError extends Error {
   constructor(detail) { super(detail); this.name = 'TriggerError'; this.detail = detail; }
@@ -29,14 +32,21 @@ const ids = (field, value) => {
   return [...new Set(value)];
 };
 
+/** 時刻で動くトリガの時刻帯（IANA の名前）。無ければ持たない。読めない名前は TriggerError */
+function zoneField(trigger) {
+  if (trigger.timeZone === undefined || trigger.timeZone === null) return {};
+  if (!isZone(trigger.timeZone)) throw new TriggerError('timeZone must be an IANA time zone name (e.g. Asia/Tokyo)');
+  return { timeZone: trigger.timeZone };
+}
+
 export function validateTrigger(trigger) {
   if (!trigger || typeof trigger !== 'object' || Array.isArray(trigger)) throw new TriggerError('trigger must be an object');
   switch (trigger.kind) {
     case 'daily':
-      return { kind: 'daily', at: time('at', trigger.at), weekdaysOnly: trigger.weekdaysOnly === true };
+      return { kind: 'daily', at: time('at', trigger.at), weekdaysOnly: trigger.weekdaysOnly === true, ...zoneField(trigger) };
     case 'weekly': {
       if (!Array.isArray(trigger.days) || !trigger.days.length || trigger.days.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) throw new TriggerError('days must be a non-empty array of 0-6 (0 is Sunday)');
-      return { kind: 'weekly', days: [...new Set(trigger.days)].sort((a, b) => a - b), at: time('at', trigger.at) };
+      return { kind: 'weekly', days: [...new Set(trigger.days)].sort((a, b) => a - b), at: time('at', trigger.at), ...zoneField(trigger) };
     }
     case 'interval': {
       const { minutes } = trigger;
@@ -45,11 +55,12 @@ export function validateTrigger(trigger) {
       if (trigger.window !== undefined && trigger.window !== null) {
         out.window = { from: time('window.from', trigger.window?.from), to: time('window.to', trigger.window?.to) };
         if (out.window.from === out.window.to) throw new TriggerError('window.from and window.to must differ');
+        Object.assign(out, zoneField(trigger));    // 時刻帯は時間帯（window）の読みにだけ効く
       }
       return out;
     }
     case 'cron': {
-      try { return { kind: 'cron', expr: parseCron(trigger.expr).expr }; }
+      try { return { kind: 'cron', expr: parseCron(trigger.expr).expr, ...zoneField(trigger) }; }
       catch (e) { if (e instanceof CronError) throw new TriggerError(`expr: ${e.detail}`); throw e; }
     }
     case 'event': {
@@ -83,30 +94,37 @@ function cronOf(trigger) {
   }
 }
 
-/** local の分の位置（0〜1439）が時間帯の中か。from を含み、to も含む（分の単位）。from > to は夜をまたぐ */
-function inWindow(at, window) {
-  const d = new Date(at);
-  const md = d.getHours() * 60 + d.getMinutes();
+/** zone の壁時計の分の位置（0〜1439）が時間帯の中か。from を含み、to も含む（分の単位）。from > to は夜をまたぐ */
+function inWindow(at, window, zone) {
+  const p = wallClock(at, zone);
+  const md = p.hour * 60 + p.minute;
   const from = minutesOf(window.from), to = minutesOf(window.to);
   return from <= to ? md >= from && md <= to : md >= from || md <= to;
 }
 
-function nextWindowStart(at, window) {
-  const d = new Date(at);
-  const md = d.getHours() * 60 + d.getMinutes();
+function nextWindowStart(at, window, zone) {
+  const p = wallClock(at, zone);
+  const md = p.hour * 60 + p.minute;
   const from = minutesOf(window.from);
-  const day = md < from ? d.getDate() : d.getDate() + 1;
-  return new Date(d.getFullYear(), d.getMonth(), day, Math.floor(from / 60), from % 60, 0, 0).getTime();
+  const day = md < from ? p.day : p.day + 1;
+  return wallToInstant(Date.UTC(p.year, p.month - 1, day, Math.floor(from / 60), from % 60), zone).at;
 }
+
+/** ルーティンが時刻を読む時刻帯。トリガが持っていなければ、このプロセスの OS の時刻帯（時刻帯を持たない昔のルーティンはこちらで、動く時刻は変わらない） */
+export const zoneOf = (trigger) => trigger?.timeZone ?? hostZone();
+
+/** 時刻で動くトリガなら、時刻帯を明示した形にする（持っていなければ OS の時刻帯を入れる）。同じ内容かの比べに使う */
+export const withZone = (trigger) => (isTimed(trigger) && !trigger.timeZone ? { ...trigger, timeZone: hostZone() } : trigger);
 
 export function nextFireAt(trigger, baseline) {
   if (!isTimed(trigger) || !Number.isFinite(baseline)) return null;
+  const zone = zoneOf(trigger);
   if (trigger.kind === 'interval') {
     const candidate = baseline + trigger.minutes * 60_000;
-    if (!trigger.window || inWindow(candidate, trigger.window)) return candidate;
-    return nextWindowStart(candidate, trigger.window);
+    if (!trigger.window || inWindow(candidate, trigger.window, zone)) return candidate;
+    return nextWindowStart(candidate, trigger.window, zone);
   }
-  return nextCron(parseCron(cronOf(trigger)), baseline);
+  return nextCron(parseCron(cronOf(trigger)), baseline, zone);
 }
 
 // 頻度の目安を数える基準の週（月曜 0 時から 7 日。夏時間の影響を受けにくい冬の週）

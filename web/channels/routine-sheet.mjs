@@ -12,6 +12,7 @@
 import { el } from '../dom.mjs';
 import { t } from '../i18n.mjs';
 import { remoteInfo } from '../remote-shell.mjs';
+import { hostTimeText } from '../schedule-times.mjs';
 import { runMark } from '../arc.mjs';
 import { backendLogo } from '../side.mjs';
 import { panel, renderMode, isDanger } from '../composer-controls.mjs';
@@ -360,16 +361,21 @@ function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, 
   const syncKinds = () => { for (const b of kindSeg.querySelectorAll('button')) { const on = b.dataset.when === D.trigger.kind; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } };
 
   // ---- いつ（種類ごとの欄）
+  // 次の時刻は、動く時刻を見ている端末の時刻帯で出す（サイドバーと同じ）。ルーティンの時刻帯がこの端末と違うときは、その時刻帯での時刻も添える
+  const nextWhen = (tr, next) => {
+    const there = hostTimeText(next, tr.timeZone);
+    return t('channels:routines.next', { when: whenText(next) }) + (there ? ` (${there})` : '');
+  };
   function nextText(tr) {
     if (tr.kind === 'cron') {
       if (!M.parseCron(tr.expr)) return t('channels:routines.cron.hint');
       const described = M.describeCron(tr.expr);
       const next = M.nextRun(tr);
-      return [described ? cronText(described) : '', next ? t('channels:routines.next', { when: whenText(next) }) : t('channels:routines.nextNone')].filter(Boolean).join(' · ');
+      return [described ? cronText(described) : '', next ? nextWhen(tr, next) : t('channels:routines.nextNone')].filter(Boolean).join(' · ');
     }
     if (tr.kind === 'daily' || tr.kind === 'weekly') {
       const next = M.nextRun(tr);
-      return next ? t('channels:routines.next', { when: whenText(next) }) : '';
+      return next ? nextWhen(tr, next) : '';
     }
     if (tr.kind === 'interval') return t('channels:routines.interval.hint');
     if (tr.kind === 'event') return t(`channels:routines.event.hint.${tr.on}`);   // i18n-dynamic: channels:routines.event.hint.
@@ -379,8 +385,9 @@ function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, 
     : d.kind === 'weekdays' ? t('channels:routines.cron.weekdays', { time: M.timeText(d.at) })
       : t('channels:routines.cron.weekly', { days: M.daysText(d.days, t), time: M.timeText(d.at) }));
 
+  // 時刻・曜日・式などを直したら、入れた時刻はこの端末の時刻帯で読む（直さない限り、ルーティンの今の時刻帯のまま）
   function updateTrigger(fields) {
-    Object.assign(D.trigger, fields);
+    Object.assign(D.trigger, fields, { timeZone: M.deviceZone() });
     paintTrigger();
   }
 
@@ -421,6 +428,7 @@ function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, 
       items = [
         { key: 'allday', main: t('channels:routines.interval.allDay'), on: !tr.window, pick: () => {
           delete D.trigger.window;
+          D.trigger.timeZone = M.deviceZone();
           paintTrigger();
         } },
         { key: 'window', main: t('channels:routines.interval.window'), on: Boolean(tr.window),

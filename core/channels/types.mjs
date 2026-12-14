@@ -152,10 +152,10 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
 
 /** @typedef {{
  *   id: string, name: string, botId: string, channelId: string, prompt: string,
- *   trigger: { kind: 'daily', at: string, weekdaysOnly: boolean }
- *          | { kind: 'weekly', days: number[], at: string }
- *          | { kind: 'interval', minutes: number, window?: { from: string, to: string } }
- *          | { kind: 'cron', expr: string }                // 5 欄。秒は持たない
+ *   trigger: { kind: 'daily', at: string, weekdaysOnly: boolean, timeZone?: string }   // timeZone = 時刻を読む IANA の名前（時刻で動く種類だけ。
+ *          | { kind: 'weekly', days: number[], at: string, timeZone?: string }          //  無ければホストの OS の時刻帯。core/routines/schedule.mjs の zoneOf）
+ *          | { kind: 'interval', minutes: number, window?: { from: string, to: string }, timeZone?: string }   // timeZone は window の読みにだけ効く
+ *          | { kind: 'cron', expr: string, timeZone?: string }   // 5 欄。秒は持たない
  *          | { kind: 'event', on: 'done'|'failed'|'waiting', scope: 'all' | { sessionIds: string[] } }
  *          | { kind: 'webhook', hookId: string },         // P3
  *   mode: string, approvalTimeoutMin: number,             // 既定 30

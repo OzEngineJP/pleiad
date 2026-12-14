@@ -36,11 +36,12 @@ async function run(ctx, fn) {
   }
 }
 
+const timeZone = z.string().min(1).max(64).optional();
 const trigger = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('daily'), at: hhmm, weekdaysOnly: z.boolean().optional() }),
-  z.object({ kind: z.literal('weekly'), days: z.array(z.number().int().min(0).max(6)).min(1).max(7), at: hhmm }),
-  z.object({ kind: z.literal('interval'), minutes: z.number().int().min(1).max(INTERVAL_MAX_MINUTES), window: z.object({ from: hhmm, to: hhmm }).optional() }),
-  z.object({ kind: z.literal('cron'), expr: z.string().min(1).max(100) }),
+  z.object({ kind: z.literal('daily'), at: hhmm, weekdaysOnly: z.boolean().optional(), timeZone }),
+  z.object({ kind: z.literal('weekly'), days: z.array(z.number().int().min(0).max(6)).min(1).max(7), at: hhmm, timeZone }),
+  z.object({ kind: z.literal('interval'), minutes: z.number().int().min(1).max(INTERVAL_MAX_MINUTES), window: z.object({ from: hhmm, to: hhmm }).optional(), timeZone }),
+  z.object({ kind: z.literal('cron'), expr: z.string().min(1).max(100), timeZone }),
   z.object({ kind: z.literal('event'), on: z.enum(['done', 'failed', 'waiting']), scope: z.union([z.literal('all'), z.object({ sessionIds: z.array(z.string().min(1)).min(1).max(100) })]).optional() }),
   z.object({ kind: z.literal('webhook'), hookId: z.string().max(100).optional() }),
 ]).describe('agent:ops.routines.create.trigger');
@@ -49,7 +50,7 @@ const lastShape = z.object({ at: z.number(), runId: z.string(), state: z.string(
 const routineRow = z.object({
   id: z.string(), name: z.string(), botId: z.string(), channelId: z.string(), prompt: z.string(), trigger: z.unknown(),
   mode: z.string(), approvalTimeoutMin: z.number(), notify: z.enum(ROUTINE_NOTIFY), paused: z.boolean(), createdBy: z.unknown(), createdAt: z.number(),
-  armedAt: z.number().optional(), last: lastShape.optional(), nextAt: z.number().nullable(),
+  armedAt: z.number().optional(), last: lastShape.optional(), nextAt: z.number().nullable(), timeZone: z.string().nullable(),
 });
 
 const clip = (s, n = 80) => { const a = [...String(s ?? '').replace(/\s+/g, ' ').trim()]; return a.length > n ? `${a.slice(0, n - 1).join('')}…` : a.join(''); };

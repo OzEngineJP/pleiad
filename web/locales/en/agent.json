@@ -2376,7 +2376,7 @@
         "botId": "The id of the bot that runs it (bots.list).",
         "channelId": "The id of the channel where run threads are made (not a DM).",
         "prompt": "The instruction given to the bot (this text is sent every run).",
-        "trigger": "When it runs. daily (at: HH:MM, weekdaysOnly), weekly (days: 0=Sun…6=Sat, at), interval (minutes, window: { from, to }), cron (expr: 5 fields \"minute hour day month weekday\"), event (on: done / failed / waiting, scope: all or { sessionIds }; conversations of bots and routines are ignored) or webhook (hookId). Times are this PC's local time.",
+        "trigger": "When it runs. daily (at: HH:MM, weekdaysOnly), weekly (days: 0=Sun…6=Sat, at), interval (minutes, window: { from, to }), cron (expr: 5 fields \"minute hour day month weekday\"), event (on: done / failed / waiting, scope: all or { sessionIds }; conversations of bots and routines are ignored) or webhook (hookId). Times are read in timeZone (an IANA name such as Asia/Tokyo; pass the user's own when known). Without it, they are the host's OS time zone (a cloud host is UTC).",
         "mode": "The approval mode id the run uses (one of the bot's agent). Omit for the bot's current mode. It runs unattended, so an unanswered approval is cancelled after approvalTimeoutMin.",
         "approvalTimeoutMin": "How long to wait for an approval, in minutes (default 30). After that the turn is stopped and reported in the thread.",
         "notify": "Which runs notify you (inbox, this PC, phone). all = every run (default), attention = only needs-checking, failed, waiting for you and @you, off = only waiting for you. Once a person writes in the thread, it notifies as usual.",

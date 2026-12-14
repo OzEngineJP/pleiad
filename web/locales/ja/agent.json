@@ -2375,7 +2375,7 @@
         "botId": "実行する bot の id（bots.list）。",
         "channelId": "実行のスレッドを立てるチャンネルの id（DM は不可）。",
         "prompt": "bot への指示（毎回この文が渡る）。",
-        "trigger": "いつ動くか。daily（at: HH:MM・weekdaysOnly）・weekly（days: 0=日〜6=土・at）・interval（minutes・window: {from, to} の時間帯）・cron（expr: 5 欄「分 時 日 月 曜日」）・event（on: done / failed / waiting・scope: all か { sessionIds }。bot・ルーティンの会話は対象外）・webhook（hookId）。時刻は PC の現地時刻。",
+        "trigger": "いつ動くか。daily（at: HH:MM・weekdaysOnly）・weekly（days: 0=日〜6=土・at）・interval（minutes・window: {from, to} の時間帯）・cron（expr: 5 欄「分 時 日 月 曜日」）・event（on: done / failed / waiting・scope: all か { sessionIds }。bot・ルーティンの会話は対象外）・webhook（hookId）。時刻は timeZone（Asia/Tokyo などの IANA の名前。分かるときは使う人のものを渡す）で読む。省くとホストの OS の時刻帯（クラウドのホストは UTC）。",
         "mode": "実行の承認モードの id（bot のエージェントのもの）。省略は bot の今のモード。無人で動くので、承認待ちは approvalTimeoutMin で取り消される。",
         "approvalTimeoutMin": "承認待ちの期限（分。既定 30）。過ぎるとターンを止め、スレッドに報告する。",
         "notify": "実行の知らせ（受信箱・この PC・スマホ）。all = 毎回（既定）・attention = 要確認・失敗・あなた待ち・@あなただけ・off = あなた待ちだけ。人がスレッドに書いた後は毎回知らせる。",
