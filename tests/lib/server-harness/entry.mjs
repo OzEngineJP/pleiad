@@ -7,7 +7,7 @@ import { remoteOwnerId } from '../../../core/remote/agent-protocol.mjs';
 
 const ready = start();
 let release, entered;
-let card, answer, relay, updated;
+let card, answer, relay, updated, childAnswer;
 async function run({ action, sessionId, extra }) {
   const { askPermission, remoteAgentPort, steerNotice, claudeAccounts, claudeAccountConnectors, restoreTurn } = await ready;
   switch (action) {
@@ -48,6 +48,12 @@ async function run({ action, sessionId, extra }) {
       await setSessionData(sessionId, 'delegation', { parentSessionId: extra, taskId: 'ply-task-' + crypto.randomUUID() });
       askPermission({ sessionId, locale: 'ja', toolName: 'Bash', input: {}, toolUseID: 'fixture-tool' }).catch(() => {});
       return true;
+    case 'localChildWithdrawableCard':
+      await setSessionData(sessionId, 'delegation', { parentSessionId: extra, taskId: 'ply-task-' + crypto.randomUUID() });
+      childAnswer = askPermission({ sessionId, locale: 'ja', toolName: 'pleiad_shell', input: {}, toolUseID: 'fixture-withdrawable', withdrawable: true })
+        .catch(error => ({ error: String(error?.message ?? error) }));
+      return true;
+    case 'childAnswer': return childAnswer ?? null;
     case 'handoff': return Boolean(ports.handoffs.ask(sessionId, { reason: 'login', message: 'login' }));
     case 'current': return ports.handoffs.current(sessionId);
     case 'receive': return ports.cards.open({ ...relay.payload, sessionId, hostId: 'other', hostName: 'Other',

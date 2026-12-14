@@ -39,6 +39,24 @@ export default async function (t) {
   });
 
   await withServer(async (client, run) => {
+    const { sessionId: parent } = await client.cmd('newSession', { backend: 'fake', cwd: process.cwd() });
+    const { sessionId: child } = await client.cmd('newSession', { backend: 'fake', cwd: process.cwd() });
+    const remoteId = await run('remoteCard', parent);
+    await run('localChildWithdrawableCard', child, parent);
+    await client.waitFor(e => e.type === 'waitingCards' && e.cards.some(c => c.id === remoteId)
+      && e.cards.some(c => c.sessionId === child) && e.cards.some(c => c.sessionId === parent && c.targetSessionId === child), { ms: 5000 });
+    const from = client.mark();
+    const lock = await run('lockInfo');
+    t.ok('取り下げ対象の承認と中継の写しがあっても、門は通り、取り下げは元の承認 1 件',
+      lock.ok === true && lock.withdrawn?.count === 1 && lock.withdrawn.kinds.includes('pleiad_shell'), JSON.stringify(lock));
+    await client.waitFor(e => e.type === 'waitingCards' && e.cards.length === 1 && e.cards[0].id === remoteId, { ms: 5000, from });
+    const answer = await run('childAnswer');
+    t.ok('元の承認には取り下げの答えが返り、ホストの写しは取り下げられず残る',
+      answer?.withdrawn === true && answer?.allow === false && client.waitingCards.length === 1 && client.waitingCards[0].id === remoteId,
+      JSON.stringify({ answer, cards: client.waitingCards }));
+  });
+
+  await withServer(async (client, run) => {
     const mine = (await client.cmd('newSession', { backend: 'fake', cwd: process.cwd() })).sessionId;
     const other = (await client.cmd('newSession', { backend: 'fake', cwd: process.cwd() })).sessionId;
     const idle = () => until(async () => !(await client.cmd('running')).turns?.length, 10_000, 'ターンが終わる');
