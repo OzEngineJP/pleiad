@@ -24,7 +24,14 @@ type Loose = Record<string, any>;
 type WhereRow = { bot: Loose; cwd: string; outside: boolean };
 type Person = { uid: string; name: string | null };
 type PeopleState = { enabled: boolean; people: Person[]; candidates: Person[]; canRemove: boolean };
-export type ChannelSettingsRequest = { host: Loose; channel: Loose; bots: Loose[]; returnTo?: HTMLElement | null };
+/**
+ * pending: 止まったクラウドのホストを起こしている間の待ち。起きて最新のチャンネルと bot の一覧が取れたら解け、
+ * 起きなければ（口が ready にならなければ）Error で落ちる。渡されたら、ダイアログはすぐ開き、解けるまで中身を骨組みにして保存を押させない
+ */
+export type ChannelSettingsRequest = {
+  host: Loose; channel: Loose; bots: Loose[]; returnTo?: HTMLElement | null;
+  pending?: Promise<{ channel: Loose; bots: Loose[] }>;
+};
 
 const botIcon = botIconNode as (bot: unknown, className: string, size?: number) => Node;
 const RECENT_MAX = 6;
@@ -44,14 +51,24 @@ function BotFace({ bot, className, size }: { bot: Loose; className: string; size
 const callOp = (host: Loose, channel: Loose, op: string, args: Loose) =>
   (channel.hostId && host.invokeOn ? host.invokeOn(channel.hostId, op, args) : host.invoke(op, args));
 
-function ChannelSettingsDialog({ host, channel, bots, returnTo, onClose }: ChannelSettingsRequest & { onClose: () => void }) {
+/** 読み込み中の骨組みの 1 片（.history-line の光。大きさ・並びは本物の部品と同じ） */
+function Sk({ className }: { className: string }) {
+  return <span className={`history-line cs-sk ${className}`} aria-hidden="true">&nbsp;</span>;
+}
+
+function ChannelSettingsDialog({ host, channel: first, bots: firstBots, returnTo, pending, onClose }: ChannelSettingsRequest & { onClose: () => void }) {
+  const [channel, setChannel] = useState<Loose>(first);
+  const [bots, setBots] = useState<Loose[]>(firstBots);
+  // 止まったホストを起こす間（pending）は、まだ最新のチャンネルを読んでいない。一覧の行の値（無いものがある）を保存で書き戻さないよう、
+  // 起きて読み直すまでは全部の欄を骨組みにして保存を止める
+  const [live, setLive] = useState(!pending);
+  const [unavailable, setUnavailable] = useState('');
   const isDm = channel.kind === 'dm';
-  const initialNotify = channel.notify !== false;
   const [name, setName] = useState<string>(channel.name ?? '');
   const [purpose, setPurpose] = useState<string>(channel.purpose ?? '');
   const [memo, setMemo] = useState<string>(channel.memo ?? '');
   const [members, setMembers] = useState(() => new Set<string>(channel.members ?? []));
-  const [notify, setNotify] = useState(initialNotify);
+  const [notify, setNotify] = useState(channel.notify !== false);
   const [cwd, setCwd] = useState(() => String(channel.cwd ?? '').trim());
   const [where, setWhere] = useState<WhereRow[]>([]);
   const [popOpen, setPopOpen] = useState(false);
@@ -72,13 +89,32 @@ function ChannelSettingsDialog({ host, channel, bots, returnTo, onClose }: Chann
   popOpenRef.current = popOpen;
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
+  // ホストが起きたら、最新のチャンネルで全部の欄を入れ直して見せる。起きなければ、作成のときと同じ「ホストが使えない」を出す
+  useEffect(() => {
+    if (!pending) return;
+    let current = true;
+    pending.then((got) => {
+      if (!current) return;
+      const fresh = got.channel;
+      setChannel(fresh);
+      setBots(got.bots);
+      setName(fresh.name ?? '');
+      setPurpose(fresh.purpose ?? '');
+      setMemo(fresh.memo ?? '');
+      setMembers(new Set<string>(fresh.members ?? []));
+      setNotify(fresh.notify !== false);
+      setCwd(String(fresh.cwd ?? '').trim());
+      setLive(true);
+    }, () => { if (current) setUnavailable(t('channels:bot.hostUnavailable')); });
+    return () => { current = false; };
+  }, [pending]);
   const places = useMemo(() => createWorkPlaces({ host }), [host]);
   // 人（第 2 段 A5）。組織のチャンネルで、ホストが同意した PC・クラウドのときだけ読んで出す。同意の無い PC・個人のチャンネル・DM は今の画面のまま
   const [peopleState, setPeopleState] = useState<PeopleState | null>(null);
   const [people, setPeople] = useState<string[]>([]);
   const [query, setQuery] = useState('');
   useEffect(() => {
-    if (!hasPeople(channel)) return;
+    if (!live || !hasPeople(channel)) return;
     let current = true;
     void loadChannelPeople(host, channel).then((got: PeopleState) => {
       if (!current || !got.enabled) return;
@@ -86,12 +122,12 @@ function ChannelSettingsDialog({ host, channel, bots, returnTo, onClose }: Chann
       setPeople(got.people.map(p => p.uid));
     });
     return () => { current = false; };
-  }, [host, channel]);
+  }, [host, channel, live]);
   // 組織の「通話をページに残す」の決まり（call.pagesPolicy）。組織のチャンネルだけ。変えられるのは組織の owner・admin（canEdit）
   const [pagesPolicy, setPagesPolicy] = useState<{ keep: boolean; canEdit: boolean } | null>(null);
   const [keepPages, setKeepPages] = useState(true);
   useEffect(() => {
-    if (!hasPeople(channel)) return;
+    if (!live || !hasPeople(channel)) return;
     let current = true;
     void callOp(host, channel, 'call.pagesPolicy', { channelId: channel.id }).then((got: Loose) => {
       if (!current || !got?.org) return;
@@ -99,7 +135,7 @@ function ChannelSettingsDialog({ host, channel, bots, returnTo, onClose }: Chann
       setKeepPages(got.keep !== false);
     }, () => {});
     return () => { current = false; };
-  }, [host, channel]);
+  }, [host, channel, live]);
   const selfUid = getSelfPerson().uid ?? null;
   const directory = useMemo(() => new Map([...(peopleState?.people ?? []), ...(peopleState?.candidates ?? [])].map(p => [p.uid, p])), [peopleState]);
   const matches: Person[] = peopleState ? matchPeople(peopleState.candidates.concat(peopleState.people), people, query) : [];
@@ -111,12 +147,12 @@ function ChannelSettingsDialog({ host, channel, bots, returnTo, onClose }: Chann
 
   // 各 bot の動く場所。モードの表が取れてから描く（範囲を限れないモードは cwd をそのまま使うので、取る前に描くと違う場所を見せる）
   useEffect(() => {
-    if (isDm) return;
+    if (isDm || !live) return;
     let current = true;
     const picked = bots.filter(bot => members.has(bot.id) && !bot.plain);
     void places.ensure(picked).then(() => { if (current) setWhere(whereRows(places, picked, cwd)); });
     return () => { current = false; };
-  }, [bots, members, cwd, places, isDm]);
+  }, [bots, members, cwd, places, isDm, live]);
 
   const recent: { value: string }[] = popOpen ? (host.recentCwds?.() ?? []).slice(0, RECENT_MAX) : [];
   const setMsg = (text: string) => { if (msg.current) msg.current.textContent = text; };
@@ -222,23 +258,30 @@ function ChannelSettingsDialog({ host, channel, bots, returnTo, onClose }: Chann
     initialFocus={isDm ? memoInput : nameInput} onClose={onClose}
     // Esc は、作業フォルダーの面が開いていればその面だけ閉じる（ダイアログは閉じない）
     escape={() => { if (!popOpenRef.current) return true; closePop(true); return false; }}>
-    <form className="cs-form" method="dialog" onSubmit={event => { event.preventDefault(); void save(); }}>
+    <form className="cs-form" method="dialog" aria-busy={live ? undefined : true} data-failed={unavailable ? '' : undefined}
+      onSubmit={event => { event.preventDefault(); if (live) void save(); }}>
       <h2 className="cs-title" id="chSettingsTitle">{title}</h2>
       {!isDm && <>
         <label className="cs-field">
           <span className="cs-label">{t('channels:feed.settings.name')}</span>
-          <Input ref={nameInput} className="cs-input" type="text" maxLength={60} value={name} onChange={event => setName(event.target.value)} />
+          {live
+            ? <Input ref={nameInput} className="cs-input" type="text" maxLength={60} value={name} onChange={event => setName(event.target.value)} />
+            : <Sk className="cs-sk-line" />}
         </label>
         <label className="cs-field">
           <span className="cs-label">{t('channels:feed.settings.purpose')}</span>
-          <Input className="cs-input" type="text" maxLength={300} value={purpose} onChange={event => setPurpose(event.target.value)} />
+          {live
+            ? <Input className="cs-input" type="text" maxLength={300} value={purpose} onChange={event => setPurpose(event.target.value)} />
+            : <Sk className="cs-sk-line" />}
         </label>
         <div className="cs-field">
           <span className="cs-label" id="csCwdLabel">{t('channels:feed.settings.cwd')}</span>
           <div className="folder-row">
-            <span className={`cs-input cpath${cwd ? '' : ' empty'}`} id="csCwdPath" role="textbox" aria-readonly="true"
-              aria-labelledby="csCwdLabel" title={cwd}>{cwd || t('channels:feed.settings.cwdNone')}</span>
-            <Button ref={pick} className="btn btn-quiet cs-pick" aria-expanded={popOpen} aria-controls="csCwdPop"
+            {live
+              ? <span className={`cs-input cpath${cwd ? '' : ' empty'}`} id="csCwdPath" role="textbox" aria-readonly="true"
+                aria-labelledby="csCwdLabel" title={cwd}>{cwd || t('channels:feed.settings.cwdNone')}</span>
+              : <Sk className="cs-sk-line cs-sk-path" />}
+            <Button ref={pick} className="btn btn-quiet cs-pick" disabled={!live} aria-expanded={popOpen} aria-controls="csCwdPop"
               onClick={() => (popOpenRef.current ? closePop(true) : openPop())}>{t('composer.cwd.choose')}</Button>
             <div ref={pop} className="cs-pop" id="csCwdPop" hidden={!popOpen} role="group"
               aria-label={t('channels:feed.settings.cwdPicker')} onKeyDown={moveInPop}>
@@ -309,26 +352,29 @@ function ChannelSettingsDialog({ host, channel, bots, returnTo, onClose }: Chann
             </div>}
           </div>}
           <div className="cs-members">
-            {bots.map(bot => <label key={bot.id} className="cs-member">
+            {!live && [0, 1, 2].map(n => <Sk key={n} className="cs-sk-member" />)}
+            {live && bots.map(bot => <label key={bot.id} className="cs-member">
               <Checkbox checked={members.has(bot.id)} onChange={event => toggleMember(bot.id, event.target.checked)} />
               <BotFace bot={bot} className="cs-member-icon" />
               <span className="cs-member-name">{bot.name}</span>
             </label>)}
-            {!bots.length && <span className="cs-hint">{t('channels:feed.settings.noBots')}</span>}
+            {live && !bots.length && <span className="cs-hint">{t('channels:feed.settings.noBots')}</span>}
           </div>
           <span className="cs-hint">{t('channels:feed.settings.membersHint')}</span>
         </div>
       </>}
       <label className="cs-field">
         <span className="cs-label">{t('channels:feed.settings.memo')}</span>
-        <Textarea ref={memoInput} className="cs-input cs-memo" rows={5} maxLength={4000}
-          value={memo} onChange={event => setMemo(event.target.value)} />
+        {live
+          ? <Textarea ref={memoInput} className="cs-input cs-memo" rows={5} maxLength={4000}
+            value={memo} onChange={event => setMemo(event.target.value)} />
+          : <Sk className="cs-sk-memo" />}
         <span className="cs-hint">{t('channels:feed.settings.memoHint')}</span>
       </label>
       {/* 通知: 切ると完了・失敗・@あなた の知らせ（通知の一覧・スマホ・この PC）が止まる。承認・質問の待ちと未読の印は残る。DM でも同じ */}
       <label className="cs-field cs-check">
         <span className="cs-label">{t('channels:feed.settings.notifyOn')}</span>
-        <Checkbox checked={notify} onChange={event => setNotify(event.target.checked)} />
+        {live ? <Checkbox checked={notify} onChange={event => setNotify(event.target.checked)} /> : <Sk className="cs-sk-check" />}
         <span className="cs-hint">{t('channels:feed.settings.notifyHint')}</span>
       </label>
       {/* 組織の決まり: 切ると、この組織の通話は入った人のページに残さない（スレッドの書き起こしは残る）。owner・admin でなければ見るだけ */}
@@ -337,9 +383,9 @@ function ChannelSettingsDialog({ host, channel, bots, returnTo, onClose }: Chann
         <Checkbox checked={keepPages} disabled={!pagesPolicy.canEdit} onChange={event => setKeepPages(event.target.checked)} />
         <span className="cs-hint">{pagesPolicy.canEdit ? t('channels:feed.settings.callPagesHint') : t('channels:feed.settings.callPagesAdminOnly')}</span>
       </label>}
-      <p className="cs-error" role="alert">{error}</p>
+      <p className="cs-error" role="alert">{error || unavailable}</p>
       <div className="cs-actions">
-        <Button className="btn btn-primary" type="submit" disabled={saving}>{t('channels:feed.settings.save')}</Button>
+        <Button className="btn btn-primary" type="submit" disabled={saving || !live}>{t('channels:feed.settings.save')}</Button>
       </div>
     </form>
     <Button className="btn btn-icon dialog-close dialog-close-corner" aria-label={t('dialog.close')} title={t('dialog.closeEsc')} onClick={onClose}>

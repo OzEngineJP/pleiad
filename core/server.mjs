@@ -14877,7 +14877,7 @@ wss.on("connection", (ws, req) => {
         case 'plusCloudStoppedRead': {
           // 止まったクラウドの読み取りだけを Plus へ中継する。起こす口（wake）ではない
           const { tenantId = null, hostId = null, kind, params = {} } = msg.args ?? {};
-          if (!['lists', 'chat', 'channel'].includes(kind)) return reply(false, 'invalid stopped-read kind');
+          if (!['lists', 'chat', 'channel', 'people'].includes(kind)) return reply(false, 'invalid stopped-read kind');
           if (hostId !== null && typeof hostId !== 'string') return reply(false, 'invalid stopped-read host');
           const tenant = typeof tenantId === 'string' && /^[0-9a-f-]{36}$/i.test(tenantId) ? tenantId : await cloudPersonalTenant();
           if (!tenant) return reply(false, t('plus.notSignedIn'));

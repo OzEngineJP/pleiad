@@ -291,6 +291,14 @@ body.channels #cbox .recall-open{display:none}
 .cs-error{margin:0;min-height:0;color:var(--ink-strong);font-size:var(--fs-s);font-weight:600}
 .cs-error:empty{display:none}
 .cs-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+/* 止まったホストを起こしている間の骨組み（ChannelSettingsDialog.tsx の Sk。光は .history-line）。欄ごとに本物の入力欄・札・チェックと同じ位置・同じ大きさ。新しい色・動きは足さない */
+.cs-sk{color:transparent;user-select:none}
+.cs-sk-line{display:block;width:100%;padding:7px 12px;font:inherit;border-radius:var(--r-m)}
+.folder-row .cs-sk-path{flex:1;min-width:0;width:auto;font-size:13px}
+.cs-sk-memo{height:calc(5 * 1.6em + 14px);min-height:96px;border-radius:var(--r-m)}
+.cs-sk-member{display:inline-block;width:84px;height:30px;border-radius:var(--r-pill)}
+.cs-sk-check{display:inline-block;width:16px;height:16px;border-radius:var(--r-s)}
+.cs-form[data-failed] .cs-sk{animation:none}
 /* 既定の作業フォルダー（web/ui/channels/ChannelSettingsDialog.tsx）。パスの表示 + ［フォルダーを選ぶ…］ + 浮かぶ候補（.cs-pop）、その下に bot ごとの動く場所（.where）。
    bot のページの「フォルダーを足す」の部品（.cpath・.caction・.cbrowse）を使う */
 .folder-row{display:flex;gap:8px;align-items:center;position:relative}

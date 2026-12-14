@@ -92,3 +92,45 @@ test('作業フォルダーの面: 最近から選ぶとパスに入り、Esc �
   expect(dialog()?.open).toBe(true);
   expect(document.activeElement).toBe(shown.querySelector('.cs-pick'));
 });
+
+// 止まっているクラウドのチャンネル: すぐ開き、ホストを起こしている間は同じ場所・同じ形の骨組みを出す。
+// 起きる前に保存・読み込み（places.ensure・people）はしない。起きたら本物の値に差し替え、起きなければ「ホストが使えない」を出す
+const stoppedRow = { id: 'c1', kind: 'channel', name: '', purpose: '', memo: '', members: [], cwd: '' };
+
+test('起こしている間は骨組みを出して保存を止め、起きたら本物の値に替える', async () => {
+  const host = fakeHost();
+  let wake!: (value: { channel: Loose; bots: Loose[] }) => void;
+  const pending = new Promise<{ channel: Loose; bots: Loose[] }>((resolve) => { wake = resolve; });
+  act(() => { openChannelSettings(createRoot, { host, channel: stoppedRow, bots: [], pending }); });
+  await settle();
+  const shown = dialog()!;
+  expect(shown.open).toBe(true);
+  expect(shown.querySelector('form.cs-form')?.getAttribute('aria-busy')).toBe('true');
+  expect(shown.querySelectorAll('.cs-sk').length).toBeGreaterThan(0);
+  expect(shown.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(true);
+  expect(shown.querySelector('input.cs-input')).toBeNull();
+  await submit();
+  expect(host.invoke).not.toHaveBeenCalledWith('channels.update', expect.anything());
+  expect(host.invoke.mock.calls.map(([op]) => op)).not.toContain('places.ensure');
+  expect(host.invoke.mock.calls.map(([op]) => op)).not.toContain('channels.people');
+  await act(async () => { wake({ channel: { ...stoppedRow, name: 'dev', members: ['b1'] }, bots }); });
+  await settle();
+  expect(shown.querySelectorAll('.cs-sk').length).toBe(0);
+  expect(shown.querySelector('form.cs-form')?.getAttribute('aria-busy')).toBeNull();
+  expect(shown.querySelector<HTMLInputElement>('input.cs-input')!.value).toBe('dev');
+  expect([...shown.querySelectorAll<HTMLInputElement>('.cs-members input[type=checkbox]')].map(box => box.checked)).toEqual([true, false]);
+  expect(shown.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(false);
+});
+
+test('起こせなかったら「ホストが使えない」を出し、保存はできないまま', async () => {
+  const host = fakeHost();
+  const pending = Promise.reject(new Error('down'));
+  act(() => { openChannelSettings(createRoot, { host, channel: stoppedRow, bots: [], pending }); });
+  await settle();
+  const shown = dialog()!;
+  expect(shown.querySelector('.cs-error')?.textContent).toBe('channels:bot.hostUnavailable');
+  expect(shown.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(true);
+  expect(shown.querySelector('form.cs-form')?.hasAttribute('data-failed')).toBe(true);
+  await submit();
+  expect(host.invoke).not.toHaveBeenCalledWith('channels.update', expect.anything());
+});

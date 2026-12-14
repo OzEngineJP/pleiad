@@ -2,6 +2,8 @@ import { creationWait } from '../workspace-hosts.mjs';
 import { createBotEnablement, createHostBotEnablements } from '../bot-enablement.mjs';
 import { mountChannelHistory } from '../conversation-presentation.mjs';
 import { t } from '../i18n.mjs';
+import { settleForSend } from '../host-router.mjs';
+import { HOST_READY } from '../host-connection.mjs';
 import { el } from '../dom.mjs';
 import { removeChannelDrafts } from './ch-drafts.mjs';
 import { createSessionTodo, originTitle } from '../session-todo.mjs';
@@ -111,8 +113,22 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   const { signal } = controller;
   const parts = [];
   parts.push((host.createDeleteConfirmation ?? defaultCreateDeleteConfirmation)(host));
+  // 止まったクラウドのチャンネルの設定は、押したのが人の操作なので起こしてよい（送信・作成と同じ settleForSend）。
+  // ダイアログはすぐ開き、起きて最新のチャンネルと bot を読み終えるまで骨組み（pending）。起きなければ「ホストが使えない」を出す
   host.openChannelSettings = async (channel, returnTo) => {
-    const got = channel.kind === 'dm' ? null : await host.invokeOn(channel?.hostId, 'bots.list', {});
+    const at = channel?.hostId && channel.hostId !== 'local' ? channel.hostId : null;
+    const connection = at ? host.hostConnections?.hostConnection(at) : null;
+    const waking = connection ? settleForSend(connection) : null;
+    const botsOf = () => (channel.kind === 'dm' ? null : host.invokeOn(at ?? channel?.hostId, 'bots.list', {}));
+    if (waking) {
+      const pending = Promise.resolve(waking).then(async () => {
+        if (connection.state !== HOST_READY) throw new Error(t('channels:bot.hostUnavailable'));
+        const [fresh, got] = await Promise.all([host.invokeOn(at, 'channels.get', { channelId: channel.id }), botsOf()]);
+        return { channel: { ...fresh, hostId: at }, bots: got?.bots ?? [] };
+      });
+      return defaultOpenChannelSettings({ host, channel, bots: [], returnTo, pending });
+    }
+    const got = await botsOf();
     return defaultOpenChannelSettings({ host, channel, bots: got?.bots ?? [], returnTo });
   };
   // 会話を開く口。ほかのホストの面（bot のページの記憶など）から開くときは、そのホストを添える（添えないと手元の同じ id の会話を開く）
