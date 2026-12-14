@@ -154,8 +154,8 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                     "kind": tenant.kind,
                     "role": tenant.role,
                     "state": cloud.state,
-                    "reason": cloud.reason ?? NSNull(),
-                    "retryAt": cloud.retryAt ?? NSNull(),
+                    "reason": cloud.reason.map { $0 as Any } ?? NSNull(),
+                    "retryAt": cloud.retryAt.map { $0 as Any } ?? NSNull(),
                 ])
             }
             call.resolve(["clouds": arr])

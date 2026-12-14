@@ -149,6 +149,14 @@
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
+    "mobile:cloud.starting": {
+      "kind": "state",
+      "reason": "待ちではなく、起動画面のクラウドの行に添える、そのクラウドの今の状態（行を押すと起こす）"
+    },
+    "mobile:cloud.stopped": {
+      "kind": "state",
+      "reason": "待ちではなく、起動画面のクラウドの行に添える、そのクラウドの今の状態（行を押すと起こす）"
+    },
     "mobile:err.plus-connecting": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
