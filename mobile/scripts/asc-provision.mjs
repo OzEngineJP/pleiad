@@ -24,6 +24,7 @@ import path from 'node:path';
 import {
   DEFAULT_BASE,
   ascErrorSummary,
+  ascHttpError,
   ascToken,
   ascUnreachableError,
   readAscCredentials,
@@ -54,8 +55,31 @@ async function get(base, token, pathAndQuery) {
     err.status = r.status;
     throw err;
   }
-  if (!r.ok) fail(`App Store Connect API returned HTTP ${r.status} for ${pathAndQuery.split('?')[0]}`);
+  // 400 などは Apple の errors（code・detail）を載せる。問い合わせの形の誤りを記録から特定できるように
+  if (!r.ok) fail(ascHttpError(pathAndQuery, r));
   return r.json;
+}
+
+/**
+ * 一覧を最後のページまで集める（links.next を辿る）。Apple の一覧は、引数で件数を絞れないもの・ページに分かれるものがある。
+ * links.next は同じ API の絶対 URL なので、base と同じ origin のものだけ辿る
+ */
+async function getAll(base, token, pathAndQuery) {
+  const rows = [];
+  let next = pathAndQuery;
+  for (let page = 0; next && page < 20; page++) {
+    const json = await get(base, token, next);
+    rows.push(...(json.data ?? []));
+    next = null;
+    const link = json.links?.next;
+    if (link) {
+      try {
+        const url = new URL(link);
+        if (url.origin === new URL(base).origin) next = `${url.pathname}${url.search}`;
+      } catch { /* 辿れない link は止める */ }
+    }
+  }
+  return rows;
 }
 
 async function post(base, token, pathAndQuery, body) {
@@ -92,8 +116,9 @@ async function ensureBundleId(base, token, identifier, name) {
 
 /** Push 通知の capability を付ける。付いていれば触らない */
 async function ensurePush(base, token, bundleId, identifier) {
-  const caps = await get(base, token, `/v1/bundleIds/${encodeURIComponent(bundleId)}/bundleIdCapabilities?limit=200`);
-  if ((caps.data ?? []).some((c) => c.attributes?.capabilityType === 'PUSH_NOTIFICATIONS')) return;
+  // 引数は付けない（この一覧に limit を付けると Apple は 400 を返した。App ID の capability は 1 ページに収まる数）
+  const caps = await getAll(base, token, `/v1/bundleIds/${encodeURIComponent(bundleId)}/bundleIdCapabilities`);
+  if (caps.some((c) => c.attributes?.capabilityType === 'PUSH_NOTIFICATIONS')) return;
   await post(base, token, '/v1/bundleIdCapabilities', {
     data: {
       type: 'bundleIdCapabilities',
@@ -120,12 +145,19 @@ async function distributionCerts(base, token) {
   return ids;
 }
 
+/**
+ * その App ID の iOS App Store プロファイル。`GET /v1/profiles` には filter[bundleId] が無い（Apple の文書の
+ * filter は id・name・profileState・profileType だけで、付けると 400）ので、App ID の下の一覧を引いて種類だけ絞る
+ */
+async function bundleProfiles(base, token, bundleId) {
+  const rows = await getAll(base, token, `/v1/bundleIds/${encodeURIComponent(bundleId)}/profiles`);
+  return rows.filter((p) => !p.attributes?.profileType || p.attributes.profileType === 'IOS_APP_STORE');
+}
+
 /** 名前つきの有効な App Store プロファイル。期限切れ・無効は作り直す */
 async function ensureProfile(base, token, bundleId, identifier, certIds) {
   const name = profileName(identifier);
-  const list = await get(base, token,
-    `/v1/profiles?filter[bundleId]=${encodeURIComponent(bundleId)}&filter[profileType]=IOS_APP_STORE&filter[name]=${encodeURIComponent(name)}&limit=200`);
-  const mine = (list.data ?? []).filter((p) => p.attributes?.name === name);
+  const mine = (await bundleProfiles(base, token, bundleId)).filter((p) => p.attributes?.name === name);
   const fresh = mine.find((p) => p.attributes?.profileState === 'ACTIVE'
     && (!p.attributes?.expirationDate || Date.parse(p.attributes.expirationDate) > Date.now() + 7 * 86400_000));
   if (fresh) return fresh;
@@ -147,9 +179,8 @@ async function ensureProfile(base, token, bundleId, identifier, certIds) {
 /** 名前で既存のプロファイルを取る（作らない）。無ければ null */
 async function fetchProfile(base, token, bundleId, identifier) {
   const name = profileName(identifier);
-  const list = await get(base, token,
-    `/v1/profiles?filter[bundleId]=${encodeURIComponent(bundleId)}&filter[profileType]=IOS_APP_STORE&filter[name]=${encodeURIComponent(name)}&limit=200`);
-  const mine = (list.data ?? []).filter((p) => p.attributes?.name === name && p.attributes?.profileState === 'ACTIVE');
+  const mine = (await bundleProfiles(base, token, bundleId))
+    .filter((p) => p.attributes?.name === name && p.attributes?.profileState === 'ACTIVE');
   return mine[0] ?? null;
 }
 

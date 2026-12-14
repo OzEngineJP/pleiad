@@ -21,10 +21,21 @@ const cert = (id, certificateType, expiresInDays) => ({
   attributes: { certificateType, expirationDate: new Date(Date.now() + expiresInDays * DAY).toISOString() },
 });
 
-/** 状態を持つ App Store Connect API の偽物。作ったプロファイルは created に残す */
-function fakeAsc({ certificates, bundleIds = [], profiles = [] }) {
+/**
+ * Apple の文書にある引数だけを受ける。文書に無い引数は本物と同じく 400 で断る
+ * （2026-12-14 の本物の 400 は、bundleIdCapabilities の一覧に付けた引数。GET /v1/profiles に filter[bundleId] は無い）。
+ * 作ったプロファイルは created に残す。profilePageSize を付けると App ID の下のプロファイル一覧を links.next で分ける
+ */
+const ALLOWED_PARAMS = {
+  bundleIds: ['filter[identifier]', 'limit'],
+  bundleIdCapabilities: [],
+  bundleIdProfiles: [],
+  certificates: ['limit'],
+};
+function fakeAsc({ certificates, bundleIds = [], profiles = [], profilePageSize = 0 }) {
   const created = [];
   const deleted = [];
+  const requests = [];
   const ids = bundleIds.map((identifier, i) => ({ type: 'bundleIds', id: `bid-${i}`, attributes: { identifier } }));
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
@@ -33,7 +44,22 @@ function fakeAsc({ certificates, bundleIds = [], profiles = [] }) {
     req.on('data', (d) => { raw += d; });
     req.on('end', () => {
       const p = url.pathname;
-      if (req.method === 'GET' && p === '/v1/bundleIds') {
+      const route = req.method !== 'GET' ? '' : p === '/v1/bundleIds' ? 'bundleIds'
+        : /^\/v1\/bundleIds\/[^/]+\/bundleIdCapabilities$/.test(p) ? 'bundleIdCapabilities'
+          : /^\/v1\/bundleIds\/[^/]+\/profiles$/.test(p) ? 'bundleIdProfiles'
+            : p === '/v1/certificates' ? 'certificates' : '';
+      requests.push(`${req.method} ${p}${url.search}`);
+      if (route) {
+        const bad = [...url.searchParams.keys()].filter((k) => !ALLOWED_PARAMS[route].includes(k) && k !== 'page');
+        if (bad.length) {
+          return send(400, { errors: [{ status: '400', code: 'PARAMETER_ERROR.ILLEGAL', title: 'A parameter has an invalid value',
+            detail: `The parameter ${bad[0]} is not allowed on ${p}` }] });
+        }
+      }
+      if (req.method === 'GET' && p === '/v1/profiles') {
+        return send(400, { errors: [{ status: '400', code: 'PARAMETER_ERROR.ILLEGAL', detail: 'GET /v1/profiles is not used (use /v1/bundleIds/{id}/profiles)' }] });
+      }
+      if (route === 'bundleIds') {
         const want = url.searchParams.get('filter[identifier]');
         return send(200, { data: ids.filter((b) => b.attributes.identifier === want) });
       }
@@ -43,13 +69,17 @@ function fakeAsc({ certificates, bundleIds = [], profiles = [] }) {
         ids.push(row);
         return send(201, { data: row });
       }
-      if (req.method === 'GET' && /^\/v1\/bundleIds\/[^/]+\/bundleIdCapabilities$/.test(p)) {
+      if (route === 'bundleIdCapabilities') {
         return send(200, { data: [{ type: 'bundleIdCapabilities', id: 'cap', attributes: { capabilityType: 'PUSH_NOTIFICATIONS' } }] });
       }
-      if (req.method === 'GET' && p === '/v1/certificates') return send(200, { data: certificates });
-      if (req.method === 'GET' && p === '/v1/profiles') {
-        const want = url.searchParams.get('filter[name]');
-        return send(200, { data: profiles.filter((x) => x.attributes.name === want) });
+      if (route === 'certificates') return send(200, { data: certificates });
+      if (route === 'bundleIdProfiles') {
+        const all = profiles.filter((x) => x.bundleId === undefined || x.bundleId === p.split('/')[3]).map(({ bundleId, ...row }) => row);
+        if (!profilePageSize) return send(200, { data: all });
+        const page = Number(url.searchParams.get('page') ?? 0);
+        const slice = all.slice(page * profilePageSize, (page + 1) * profilePageSize);
+        const more = (page + 1) * profilePageSize < all.length;
+        return send(200, { data: slice, links: more ? { next: `http://127.0.0.1:${server.address().port}${p}?page=${page + 1}` } : {} });
       }
       if (req.method === 'DELETE' && p.startsWith('/v1/profiles/')) { deleted.push(p.split('/').pop()); res.writeHead(204); return res.end(); }
       if (req.method === 'POST' && p === '/v1/profiles') {
@@ -63,7 +93,7 @@ function fakeAsc({ certificates, bundleIds = [], profiles = [] }) {
     });
   });
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({
-    server, created, deleted, ids, base: `http://127.0.0.1:${server.address().port}`,
+    server, created, deleted, ids, requests, base: `http://127.0.0.1:${server.address().port}`,
   })));
 }
 
@@ -124,7 +154,7 @@ export default async function (t) {
 
   // ===== 冪等: 有効なプロファイルがあれば作り直さない =====
   const valid = (n) => ({ type: 'profiles', id: `have-${n}`, attributes: {
-    name: n, profileState: 'ACTIVE', expirationDate: new Date(Date.now() + 300 * DAY).toISOString(), profileContent: Buffer.from('x').toString('base64'),
+    name: n, profileType: 'IOS_APP_STORE', profileState: 'ACTIVE', expirationDate: new Date(Date.now() + 300 * DAY).toISOString(), profileContent: Buffer.from('x').toString('base64'),
   } });
   const again = await fakeAsc({
     certificates: [cert('ios-dist', 'IOS_DISTRIBUTION', 300)],
@@ -134,6 +164,43 @@ export default async function (t) {
   const second = await run(['--bundle-id', BUNDLE], env(again.base));
   again.server.close();
   t.ok('すでに整っていれば何も作らず消さない', second.code === 0 && again.created.length === 0 && again.deleted.length === 0, second.log);
+
+  // ===== プロファイルは App ID の下の一覧から引く（GET /v1/profiles の filter[bundleId] は Apple に無く 400） =====
+  const paged = await fakeAsc({
+    certificates: [cert('ios-dist', 'IOS_DISTRIBUTION', 300)],
+    bundleIds: [BUNDLE, `${BUNDLE}.notify`],
+    profiles: [
+      { ...valid('Other'), id: 'o1' }, { ...valid('Other 2'), id: 'o2' },
+      valid(`Pleiad ${BUNDLE}`), valid(`Pleiad ${BUNDLE}.notify`),
+    ],
+    profilePageSize: 2,
+  });
+  const third = await run(['--bundle-id', BUNDLE], env(paged.base));
+  paged.server.close();
+  t.ok('プロファイルの一覧が複数ページでも、後ろのページの有効なプロファイルを見つけて作り直さない',
+    third.code === 0 && paged.created.length === 0 && paged.deleted.length === 0, third.log);
+  t.ok('問い合わせは Apple の文書にある形だけ（GET /v1/profiles も、capabilities への引数も使わない）',
+    paged.requests.every((r) => !r.startsWith('GET /v1/profiles') && !/bundleIdCapabilities\?/.test(r)), paged.requests.join('\n'));
+
+  // ===== 400 のとき、Apple の errors の code・detail を記録に出す =====
+  const refused = await fakeAsc({ certificates: [], bundleIds: [BUNDLE, `${BUNDLE}.notify`] });
+  const badQuery = await run(['--bundle-id', BUNDLE, '--fetch'], { ...env(refused.base), ASC_API_BASE: `${refused.base}` });
+  refused.server.close();
+  t.ok('--fetch は通る形の問い合わせで、App ID の下の一覧まで届く', refused.requests.some((r) => /^GET \/v1\/bundleIds\/bid-0\/profiles$/.test(r)), refused.requests.join('\n'));
+  t.ok('（プロファイルが無いので終了コード 1・理由は「見つからない」）', badQuery.code === 1 && badQuery.log.includes('are missing'), badQuery.log);
+
+  const rejecting = await new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      res.writeHead(400, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ errors: [{ status: '400', code: 'PARAMETER_ERROR.ILLEGAL', detail: 'The parameter limit is not allowed' }] }));
+    });
+    server.listen(0, '127.0.0.1', () => resolve({ server, base: `http://127.0.0.1:${server.address().port}` }));
+  });
+  const refusedRun = await run(['--bundle-id', BUNDLE], env(rejecting.base));
+  rejecting.server.close();
+  t.ok('GET が 400 のとき、Apple の errors の code と detail を終了の文に載せる',
+    refusedRun.code === 1 && refusedRun.log.includes('HTTP 400') && refusedRun.log.includes('PARAMETER_ERROR.ILLEGAL')
+      && refusedRun.log.includes('The parameter limit is not allowed'), refusedRun.log);
 
   // ===== --fetch は作らない =====
   const fetched = await fakeAsc({ certificates: [], bundleIds: [BUNDLE, `${BUNDLE}.notify`], profiles: [] });
