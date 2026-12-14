@@ -235,17 +235,18 @@ export function createConversationOperations({
   draftChanged = () => {}, settingsChanged = () => {}, patchRow = () => {},
   sessionCreated = () => {}, adoptUploads = () => {}, outboxChanged = () => {}, schedulesChanged = () => {},
   compact, conversationOnly = false, queryClient, notConnected = () => 'Not connected', sessionStore, route,
+  hostOf, hostReady,
 }) {
   const request = (name, args, options) => transport.request(name, args, options);
   const generation = () => transport.generation;
-  const invoke = (op, args = {}) => request('invoke', { op, args });
+  const invoke = (op, args = {}, hostId) => request('invoke', { op, args, ...(hostId ? { hostId } : {}) });
   let disposed = false;
   const reads = sessionStore ?? createSessionStore({ cmd: request, conversationOnly, queryClient });
   const commands = createConversationRequests(request);
   const drafts = createConversationDrafts({
     request: commands.saveDraft, storage, randomId,
     changed: (...args) => { if (!disposed) draftChanged(...args); }, generation, notConnected,
-    sessionExists: createDraftSessionExists(invoke),
+    sessionExists: createDraftSessionExists(invoke), hostOf, hostReady,
   });
   const settings = createSessionSettings({
     request: args => request('setTurnSettings', args),
@@ -1291,8 +1292,8 @@ export function createMainUpdateFlush(ports) {
     saveCurrentDraft: async () => {
       try { await saveDraft(); }
       catch (error) {
-        // 繋がっているホストに無い会話の下書きは、更新を止めずに端末へ残す（drafts.flush と同じ）
-        if (state.current && await drafts.missing?.(state.current)) return;
+        // ホストの口が使えない・ホスト自身が「会話が無い」と答えた下書きは、更新を止めない（drafts.flush と同じ判断）
+        if (state.current && await drafts.settleFailure?.(state.current, error)) return;
         throw error;
       }
     },

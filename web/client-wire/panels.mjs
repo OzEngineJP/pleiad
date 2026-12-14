@@ -70,6 +70,13 @@ export function wirePanels() {
   app.mainConversationDrafts = mountMainConversationDrafts({
     state: app.state, conversationRequests: app.conversationRequests, transport: app.hostTransport, composerEditor: app.composerEditor, chatEdit: app.chatEdit,
     $: app.$, chatAttach: app.chatAttach, editTarget: app.editTarget,
+    // 下書きを、その会話のホストへ送る。会話のホスト（知らなければ null）と、手元以外のホストの口が今使えるか
+    // （開いていない口は張らない・止まったクラウドは起こさない。更新の前の保存がそれを待たないため）
+    hostOfSession: id => app.hostRouter?.knownHostOfSession(id) ?? null,
+    hostReady: hostId => {
+      const id = app.hostRouter.normalizeHost(hostId);
+      return id === 'local' || (app.hostConnections.openHosts().includes(id) && app.hostConnections.hostConnection(id).state === 'ready');
+    },
     get draftRevision() { return app.draftRevision; }, set draftRevision(value) { app.draftRevision = value; }, get openingDraft() { return app.openingDraft; },
     get shellComposer() { return app.shellComposer; }, get fitPrompt() { return app.fitPrompt; },
     get renderAttached() { return app.renderAttached; }, get attachMenu() { return app.attachMenu; },
