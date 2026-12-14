@@ -54,14 +54,19 @@ export default async function (t) {
   const unlisted = [];
   const outsideWeb = [];
   const reads = [];
+  // vite が束ねた web/ の元ファイル（npm run build:web が web/generated/bundled-sources.json に出す）。束ねたものは chunk の中に入るので、
+  // 画面は元のファイルを読まない（リモートの束にも入らない。core/static-bundle-omit.mjs）。だから ../core/ を import してよい。束ねていない生のファイルだけが web/ の外を読めない
+  const bundledList = (() => { try { return JSON.parse(fs.readFileSync(path.join(WEB, 'generated', 'bundled-sources.json'), 'utf8')); } catch { return null; } })();
+  t.ok('web/generated/bundled-sources.json がある（無ければ npm run build:web が先）', Array.isArray(bundledList) && bundledList.length > 0);
+  const bundled = new Set(bundledList ?? []);
   // 配る ui のモジュールが ui/ から読むものも同じ（配る側から読まれるものが 404 だと、画面が半分しか出ない）
   for (const rel of [...rawServedModules(), ...SERVED_UI_MODULES]) {
     // 型だけの参照（JSDoc の import('./ui/…')）は実行時に読まないので、コメントを外して数える
     const source = fs.readFileSync(path.join(WEB, rel), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-    for (const m of source.matchAll(/\bfrom\s+['"](\.{1,2}\/[^'"]*)['"]|\bimport\(\s*['"](\.{1,2}\/[^'"]*)['"]\s*\)/g)) {
-      const target = path.posix.normalize(path.posix.join(path.posix.dirname(rel), m[1] ?? m[2]));
+    for (const m of source.matchAll(/\bfrom\s+['"](\.{1,2}\/[^'"]*)['"]|\bimport\(\s*['"](\.{1,2}\/[^'"]*)['"]\s*\)|^\s*import\s+['"](\.{1,2}\/[^'"]*)['"]/gm)) {
+      const target = path.posix.normalize(path.posix.join(path.posix.dirname(rel), m[1] ?? m[2] ?? m[3]));
       // plus-workspace.mjs のように core/ を読む配る ui のモジュールもある（ブラウザーでは読まれない）ので、web/ の外は生の .mjs だけ見る
-      if (target.startsWith('../') && !SERVED_UI_MODULES.includes(rel)) outsideWeb.push(`${rel} → ${target}`);
+      if (target.startsWith('../') && !SERVED_UI_MODULES.includes(rel) && !bundled.has(rel)) outsideWeb.push(`${rel} → ${target}`);
       if (!/^ui\//.test(target)) continue;
       reads.push(`${rel} → ${target}`);
       if (!publishedWebFile(target)) unlisted.push(`${rel} → ${target}`);
@@ -69,7 +74,23 @@ export default async function (t) {
   }
   t.ok('web/ の生の .mjs が ui/ から読むものは、全部配る範囲の中', reads.length >= SERVED_UI_MODULES.length && unlisted.length === 0, unlisted.join('\n') || String(reads.length));
 
-  t.ok('web/ の生の .mjs が web/ の外を実行時に読まない', outsideWeb.length === 0, outsideWeb.join('\n'));
+  t.ok('web/ の生の .mjs（vite が束ねていないもの）が web/ の外を実行時に読まない', outsideWeb.length === 0, outsideWeb.join('\n'));
+
+  // 束ねたものが web/ の外を読むなら、束ねた chunk の中に入って（inline されて）いなければならない。
+  // chunk が相対 import で core/ などを指したまま残ると、画面は /core/… を取りに行って 404 になり、その画面ごと止まる（配るのは web/ だけ）
+  const danglingImports = [];
+  const assets = path.join(WEB, 'generated', 'assets');
+  const chunks = fs.existsSync(assets) ? fs.readdirSync(assets).filter(f => f.endsWith('.mjs')) : [];
+  for (const file of chunks) {
+    const source = fs.readFileSync(path.join(assets, file), 'utf8');
+    for (const m of source.matchAll(/\bfrom\s*['"](\.{1,2}\/[^'"]*)['"]|\bimport\s*\(\s*['"](\.{1,2}\/[^'"]*)['"]\s*\)|\bimport\s*['"](\.{1,2}\/[^'"]*)['"]/g)) {
+      const spec = m[1] ?? m[2] ?? m[3];
+      const target = path.posix.normalize(path.posix.join('generated/assets', spec));
+      if (target.startsWith('../') || !fs.existsSync(path.join(WEB, target))) danglingImports.push(`generated/assets/${file} → ${spec}`);
+    }
+  }
+  t.ok('束ねた chunk が、web/ の外・無いファイルを相対 import で残していない（core/ を読む束ねたソースは chunk に inline される）', chunks.length > 0 && danglingImports.length === 0,
+    danglingImports.join('\n') || 'chunk が無い（npm run build:web が先）');
 
   // サーバー側（core・desktop・bin）が web/ui/ の生のファイルを直接 import するなら、それも例外の中（無ければ、配布物でサーバーが起動前に落ちる）
   const serverReads = [];
