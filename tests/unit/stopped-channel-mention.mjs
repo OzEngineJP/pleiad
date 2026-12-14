@@ -111,7 +111,7 @@ export default async function (t) {
         for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
         const read = () => {
           const box = document.querySelector('.ch-members');
-          return box && { title: box.title, label: box.getAttribute('aria-label'), faces: [...box.children].map((n) => n.className) };
+          return box && { more: box.dataset.more, title: box.title, label: box.getAttribute('aria-label'), faces: [...box.children].map((n) => n.className) };
         };
         seen = { before: read() };
         if (after) { await after(feed); for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve)); seen.after = read(); }
@@ -132,7 +132,8 @@ export default async function (t) {
     const many = Array.from({ length: 8 }, (_, i) => ({ uid: `u${i}`, name: `人${i}`, addedBy: null, addedAt: i }));
     const crowd = stopped({ channels: [{ ...ROW, members: ['owl'] }], bots: BOTS }, { ...READY_PEOPLE, people: [{ uid: 'me', name: '自分', addedBy: null, addedAt: 0 }, ...many] });
     const wide = (await headOf(crowd.services, { members: ['owl'] })).before;
-    t.ok('人が多いときは 5 人 + 「+3」で、名前の一覧には全員が入る', wide?.faces.length === 1 + 5 + 1 + 1 && wide.faces[6].includes('ch-av-more') && wide.title.includes('人7'), JSON.stringify(wide?.faces));
+    t.ok('人が多いときは 5 人 + 「+3」（data-more）で、名前の一覧には全員が入る', wide?.faces.length === 1 + 5 + 1 && wide.more === '+3' && wide.title.includes('人7'), JSON.stringify(wide));
+    t.ok('人が少ないときは「+N」を出さない', before?.more === undefined && (await headOf(off.services, { members: ['owl'] })).before?.more === undefined);
     // 人が参加したとき（channelsChanged で顔ぶれが変わる）は、見出しを描き直す
     let roster = [{ uid: 'me', name: '自分', addedBy: null, addedAt: 0 }];
     const live2 = stopped({ channels: [{ ...ROW, members: ['owl'] }], bots: BOTS }, () => ({ ...READY_PEOPLE, people: roster }));

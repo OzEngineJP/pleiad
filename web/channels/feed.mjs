@@ -347,7 +347,8 @@ export function createFeed(host) {
     members.setAttribute('role', 'img');
     members.setAttribute('aria-label', members.title);
     members.append(selfFace('ch-av you'), ...folks.slice(0, MEMBER_FACE_MAX).map((p) => personFace({ uid: p.uid, name: p.name, avatarVersion: p.avatarVersion ?? undefined, className: 'ch-av you' })));
-    if (folks.length > MEMBER_FACE_MAX) members.append(el('span', 'ch-av ch-av-more', `+${folks.length - MEMBER_FACE_MAX}`));
+    // 「+N」は要素を足さず、data-more を CSS の ::before で出す（自分と人の顔の後・bot の前に並ぶ。web/channels-feed.css）
+    if (folks.length > MEMBER_FACE_MAX) members.dataset.more = `+${folks.length - MEMBER_FACE_MAX}`;
     members.append(...memberBots().map((b) => botIcon(b, 'ch-av')));
     if (ch.kind !== 'direct') x(members);
     // チャンネルとダイレクトメッセージの通話
