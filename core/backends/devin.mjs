@@ -168,7 +168,10 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
     wanted.unshift(id);
     await new Promise(resolve => { const list = waiters.get(id) ?? []; list.push(resolve); waiters.set(id, list); });
   }
+  // 夜の整理（sweepStorage）が DB を作り直す間は、新しい Devin を起こさない（排他ロックを取れずに整理が空振りするのと、起動が DB の入れ替えに当たるのを避ける）
+  let maintenance = null;
   async function openClient(cwd, handlers = {}, extraEnv = null, { held = null, adopt = null, launch = null } = {}) {
+    while (maintenance) await maintenance.catch(() => {});
     launch ??= await prepareDevinLaunch({ command: argv(), cwd, dataDir, env: extraEnv ? { ...process.env, ...extraEnv } : process.env });
     const Client = Acp ?? (await import('./devin-acp.mjs')).DevinAcp;
     const client = new Client({ ...launch, ...handlers, held, adopt, onRequest: handlers.onRequest ?? (async method => {
@@ -780,6 +783,27 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
       return liveControls.get(handle?.sessionId)?.setMode(mode) ?? false;
     },
     async releaseConversation(id) { const client = active.get(id); if (client) await client.close(); cache.delete(id); },
+    /**
+     * Devin CLI は記録の保持も削除もしないので、Pleiad が夜の整理で古い会話を `devin rm` で消し、空きをファイルから返す（devin-retention.mjs）。
+     * 走っているターン（active）の会話は消さず、縮める（DB の入れ替え）のは走っているターンが無いときだけ
+     */
+    async sweepStorage({ now = Date.now(), ...options } = {}) {
+      if (maintenance) return null;
+      const retention = await import('./devin-retention.mjs');
+      let release;
+      const job = retention.sweepDevinSessions({ dataDir, command, now, protect: [...active.keys()], canShrink: () => active.size === 0 && !maintenance, ...options,
+        shrink: async args => {
+          maintenance = new Promise(resolve => { release = resolve; });
+          try { return await (options.shrink ?? retention.shrinkDevinDb)(args); } finally { maintenance = null; release(); }
+        } });
+      return job;
+    },
+    /** 会話の記録（Devin の sessions.db の行）が消えていれば true（core/conversations.mjs が、再開の前に記録から新しい会話へ引き継ぐ）。不明は null */
+    async transcriptFileMissing(sessionId, { hasMessages = true } = {}) {
+      // Devin は最初の発言を送るまで sessions の行を作らない（session/new だけでは `devin rm` も「無い」と答える）。発言の無い会話は消えたとは言えない
+      if (!hasMessages || active.has(sessionId)) return false;
+      return (await import('./devin-retention.mjs')).devinSessionMissing({ dataDir, sessionId });
+    },
     /** サーバーの終了時に、履歴を読むためだけに起こした CLI を残さない。走っているターン（active）はここでは止めない。 */
     async shutdown() { await historyCloses.shutdown(); },
 

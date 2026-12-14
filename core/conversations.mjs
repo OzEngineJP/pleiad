@@ -1399,11 +1399,11 @@ export function wrapBackend(native) {
           await store.setSessionData(id, 'bot', { ...bot, workNotesVersion: WORK_NOTES_VERSION }, { durable: true });
         }
       }
-      // 存在しない nativeId を resume し続ける会話の救済。Claude Code は transcript の無い id の resume を `No conversation found with session ID` で断る。
-      // 失敗の文面には頼らず、resume の前に transcript があるか確かめる。Pleiad 側の記録に本文が残る会話は、使えない会話の作り直し（recover）と同じ道で
-      // 記録から組み立て直して新しい会話へ引き継ぐ。読めなかった・無いと言い切れないときは外さない
-      // backend-allow: transcript の無い id の resume を断るのは Claude Code だけの事情で、古い会話の救済（能力の印にする意味が無い）
-      if (r.nativeId && native.id === "claude" && await nativeTranscriptMissing(r.nativeId)) {
+      // 存在しない nativeId を resume し続ける会話の救済。Claude Code は transcript の無い id の resume を `No conversation found with session ID` で断り、
+      // Devin は夜の整理（core/backends/devin-retention.mjs）が古い会話を消す。失敗の文面には頼らず、resume の前に記録があるか確かめる
+      // （確かめる口 transcriptFileMissing を持つ接続先だけ。持たなければ何もしない）。Pleiad 側の記録に本文が残る会話は、使えない会話の作り直し（recover）と
+      // 同じ道で記録から組み立て直して新しい会話へ引き継ぐ。読めなかった・無いと言い切れないときは外さない
+      if (r.nativeId && await nativeTranscriptMissing(r.nativeId, r.messages.length > 0)) {
         // i18n-ignore: サーバーのログ
         console.error("  conversations: transcript の無い nativeId を外して新しく始める:", r.nativeId);
         if (r.messages.length) await wrapped.markForRebuild(id, { kind: 'recover' });
@@ -1420,9 +1420,10 @@ export function wrapBackend(native) {
     }
   };
   // resume の前に、nativeId の transcript のファイルが無いと言い切れるか。読めなかった・不明なときは「ある」側に倒す（外すと履歴が消えたように見える）
-  async function nativeTranscriptMissing(nativeId) {
+  // hasMessages: Pleiad 側の記録に発言があるか（Devin は最初の発言を送るまで記録の行を作らないので、発言の無い会話は「消えた」と見なさない）
+  async function nativeTranscriptMissing(nativeId, hasMessages = true) {
     if (typeof native.transcriptFileMissing !== "function") return false;
-    return await native.transcriptFileMissing(nativeId).catch(() => null) === true;
+    return await native.transcriptFileMissing(nativeId, { hasMessages }).catch(() => null) === true;
   }
   async function runOnce(args) {
     const id = args.sessionId;

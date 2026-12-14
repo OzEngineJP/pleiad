@@ -128,6 +128,20 @@ function writeBoundary(session, summary) {
     db.close();
   } catch { /* fixture */ }
 }
+// 実機は最初の発言を送ると sessions に行を作る（session/new だけでは作らない）。Pleiad の夜の整理が「行が無い会話は消えた会話」と見るので、同じ動きにする
+function recordSessionRow(session) {
+  if (!stateDir) return;
+  try {
+    const dir = path.join(stateDir, 'cli');
+    fs.mkdirSync(dir, { recursive: true });
+    const db = new DatabaseSync(path.join(dir, 'sessions.db'));
+    db.exec(`create table if not exists sessions (id TEXT PRIMARY KEY, working_directory TEXT NOT NULL, backend_type TEXT, model TEXT, agent_mode TEXT, created_at INTEGER NOT NULL, last_activity_at INTEGER NOT NULL, title TEXT, main_chain_id INTEGER)`);
+    const now = Math.floor(Date.now() / 1000);
+    db.prepare('insert into sessions (id, working_directory, created_at, last_activity_at) values (?,?,?,?) on conflict(id) do update set last_activity_at = excluded.last_activity_at')
+      .run(session.sessionId, session.cwd ?? '', now, now);
+    db.close();
+  } catch { /* fixture */ }
+}
 const ask = (method, params) => new Promise((resolve, reject) => { const id = `fixture-request-${++seq}`; pending.set(id, { resolve, reject, sessionId: params.sessionId }); write({ id, method, params }); });
 function replay(session) {
   for (const message of session.messages) {
@@ -253,7 +267,7 @@ readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line
         const token = { cancelled: false, stubborn: text.includes('[stubborn]') }; running.set(session.sessionId, token);
         // [disable-compact]: この会話の /compact を「圧縮するものが無い」側にする。[auto-compact]: ターンの途中で内部の自動圧縮の合図を出す
         if (text.includes('[disable-compact]')) { session.noCompact = true; }
-        session.messages.push({ role: 'user', text }); persist(session);
+        session.messages.push({ role: 'user', text }); persist(session); recordSessionRow(session);
         update(session.sessionId, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
         if (text.includes('[kill]')) process.exit(17);
         // [fail]: このターンの session/prompt を JSON-RPC のエラーで終える（共通の契約のエラーの試験。tests/unit/backend-common.mjs）
