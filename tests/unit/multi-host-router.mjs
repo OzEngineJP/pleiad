@@ -479,6 +479,30 @@ export default async function (t) {
         onRemoteHostMessage('pc-b', { kind: 'event', event: { type: 'running', turns: [{ sessionId: 'r3' }] } });
         t.ok('印の無い行は覚えない（印なし = 今までどおり今の応答を止める）', !app.state.remoteTurnMarks.has('r3'), marks());
         t.ok('running は手元の onEvent へ渡さない', seen.length === 1);
+
+        // チャンネル・DM・スレッドの出来事は会話の id を持たないが、そのホストの画面を動かす。捨てず hostId を添えて渡す
+        // （捨てると、クラウドのチャンネルで bot の返事が、開き直すまで画面に出ない）
+        seen.length = 0;
+        const channelEvents = ['channelPost', 'channelReaction', 'channelThread', 'channelRead', 'channelsChanged', 'botsChanged'];
+        const forwarded = [];
+        app.onEvent = (ev, replay, host) => { forwarded.push({ type: ev.type, hostId: ev.hostId, channelId: ev.channelId, host }); };
+        for (const type of channelEvents) onRemoteHostMessage('cloud-org', { kind: 'event', event: { type, channelId: 'c1', op: 'add', post: { id: 'p1', threadId: 'th1' } } });
+        t.ok('ほかのホストのチャンネルの出来事（channelPost ほか）は捨てず、hostId を添えて onEvent へ渡す',
+          forwarded.length === channelEvents.length
+          && forwarded.every((ev, i) => ev.type === channelEvents[i] && ev.hostId === 'cloud-org' && ev.host === 'cloud-org' && ev.channelId === 'c1'),
+          JSON.stringify(forwarded));
+        forwarded.length = 0;
+        for (const type of ['botNextActionsChanged', 'memoryChanged', 'brainChanged', 'todosChanged']) onRemoteHostMessage('cloud-org', { kind: 'event', event: { type } });
+        t.ok('チャンネルの面を動かさないホスト全体の出来事は、今までどおり渡さない', forwarded.length === 0, JSON.stringify(forwarded));
+
+        // 受ける側: 見ている面と別のホストの出来事は、開いているスレッド・チャンネルの面へ渡さない（同じチャンネル id でも）
+        const { isForeignChannelEvent } = await import('../../web/channels/index.mjs');
+        const view = { ownHostId: () => 'pc-own' };
+        t.ok('手元の面で、手元の出来事（hostId なし・自分の実 ID）は受ける', !isForeignChannelEvent(view, { type: 'channelPost' }, null) && !isForeignChannelEvent(view, { type: 'channelPost', hostId: 'pc-own' }, null) && !isForeignChannelEvent(view, { type: 'channelPost', hostId: 'local' }, 'pc-own'));
+        t.ok('クラウドを見ている面で、そのクラウドの出来事は受ける', !isForeignChannelEvent(view, { type: 'channelPost', hostId: 'cloud-org' }, 'cloud-org'));
+        t.ok('クラウドを見ている面で、手元・別のホストの出来事は渡さない', isForeignChannelEvent(view, { type: 'channelPost' }, 'cloud-org') && isForeignChannelEvent(view, { type: 'channelPost', hostId: 'pc-b' }, 'cloud-org'));
+        t.ok('手元の面で、クラウドの出来事は渡さない', isForeignChannelEvent(view, { type: 'channelPost', hostId: 'cloud-org' }, null));
+        t.ok('チャンネルの出来事でないもの（permission など）は見分けない', !isForeignChannelEvent(view, { type: 'permission', hostId: 'cloud-org' }, null));
       } finally {
         for (const key of Object.keys(app)) delete app[key];
         Object.assign(app, prevApp);
