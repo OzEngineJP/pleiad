@@ -70,10 +70,10 @@ function pipesBusy(dir, platform) {
     return pipes.some(pipe => names.has(path.win32.basename(pipe)));
   }
   // 異常終了後の Unix ソケットは残る。同期起動中なので、存在するときだけ子で接続を確認する。
-  return pipes.some(pipe => fs.existsSync(pipe) && require('node:child_process').spawnSync(process.execPath, [
+  return pipes.some(pipe => fs.existsSync(pipe) && require('./process.mjs').runSync(process.execPath, [
     '-e', `require('node:net').connect(process.argv[1]).once('connect', () => process.exit(1))
       .once('error', e => process.exit(['ENOENT', 'ECONNREFUSED'].includes(e.code) ? 0 : 1))`, pipe,
-  ], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 2000 }).status !== 0);
+  ], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeoutMs: 2000 }).exitCode !== 0);
 }
 
 // これより古い形式は、旧い置き場を読む 0.48.0 で先に更新する必要がある。
