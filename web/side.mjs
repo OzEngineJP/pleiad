@@ -2397,6 +2397,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if ($("q")?.value.trim()) { dirty = true; return; }   // 検索中は結果の一覧を描き直さない（終わったときに描く）
       render();
     },
+    /** 脇の一覧が持つ、ほかのホストの会話の行（無ければ null）。開いている会話の見出しの題など、読むだけの用 */
+    remoteRow: (hostId, id) => (remoteStore.get(hostId) ?? []).find((r) => r.id === id) ?? null,
     /** ほかのホストの会話を取ってよいかの材料（web/remote-session-lists.mjs の門）。一覧が見えていて検索中でないか・ホストの一覧・絞り込み */
     listView() {
       return {

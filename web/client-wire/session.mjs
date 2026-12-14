@@ -181,6 +181,7 @@ export function wireSession() {
     get nativeAddress() { return app.nativeAddress; }, get pendingRows() { return app.pendingRows; },
     get pendingStatuses() { return app.pendingStatuses; }, get schedules() { return app.schedules; },
     get syncResumeStrip() { return app.syncResumeStrip; }, get syncResume() { return app.syncResume; },
+    get syncTitleOnly() { return app.syncTitleOnly; },
     // Pleiad の外で作った会話の読み足し（一覧の終わりまで来たとき）。一覧の受け手（app.sessionList）は後で作る
     externalState: () => app.sessionList?.externalState(),
     loadMoreExternal: () => app.sessionList?.loadMoreExternal(),
