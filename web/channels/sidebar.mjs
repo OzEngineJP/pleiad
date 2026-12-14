@@ -843,8 +843,9 @@ export function createSidebar(host, getTabs) {
 
   const RELOAD_ON = new Set(['channelsChanged', 'channelPost', 'channelRead', 'channelThread', 'botsChanged']);
   return {
-    onEvent(ev) {
-      if (RELOAD_ON.has(ev?.type)) reloadSoon(ev.hostId);
+    /** sourceHost = 出来事を受けた接続。出来事に hostId が無いとき（手元の出来事）の発生元。渡らなければ全ホスト */
+    onEvent(ev, replay, sourceHost) {
+      if (RELOAD_ON.has(ev?.type)) reloadSoon(ev.hostId ?? sourceHost);
       else if (S.stale && !loading) load(takeWanted());
     },
     show(view) { S.view = view ?? null; useRoutineStores(); paint(); },

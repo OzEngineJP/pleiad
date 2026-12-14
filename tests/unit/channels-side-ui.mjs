@@ -4,6 +4,7 @@ import { wireHosts } from '../../web/client-wire/hosts.mjs';
 import { installHostMedia } from '../../web/host-media.mjs';
 import { mountConversationPresence } from '../../web/presence.mjs';
 import { createSidebar } from '../../web/channels/sidebar.mjs';
+import { forwardChannelEvent } from '../../web/session-list-sync.mjs';
 import { withPage } from '../lib/channels-page.mjs';
 import { creationCloud } from '../lib/creation-cloud.mjs';
 // 脇の Channels 側（web/channels/side-model.mjs・sidebar.mjs、web/side.mjs の bot の会話の行と検索の横断）の、画面を持たない判定と配線。
@@ -485,10 +486,65 @@ export default async function (t) {
       t.ok('この PC 自身のホスト id の出来事も手元だけ読む', await readBy({ type: 'botsChanged', hostId: 'me' }) === 'local');
       t.ok('local とこの PC のホスト id は同じホストとして 1 回だけ読む',
         await readBy({ type: 'channelPost', hostId: 'local' }, { type: 'channelPost', hostId: 'me' }) === 'local' && reads.length === 1, reads.join());
+      // 手元の出来事は hostId を持たない。受けた接続（sourceHost）が渡ったときだけ、それを発生元にする
+      const readFrom = async (ev, sourceHost) => {
+        reads.length = 0;
+        sidebar.onEvent(ev, false, sourceHost);
+        await settle();
+        return [...new Set(reads)].sort().join();
+      };
+      t.ok('hostId の無い手元の出来事は、受けた接続 local だけ読む（止まったクラウドを読まない）',
+        await readFrom({ type: 'channelPost', op: 'edit' }, 'local') === 'local');
+      t.ok('出来事の hostId があれば、受けた接続より hostId を取る',
+        await readFrom({ type: 'channelPost', hostId: 'A' }, 'local') === 'A');
+      t.ok('受けた接続が渡らなければ、hostId の無い出来事は今までどおり全ホスト',
+        await readFrom({ type: 'channelPost' }, undefined) === 'A,B,C,local');
+      t.ok('知らない接続が渡ったときも全ホスト', await readFrom({ type: 'channelPost' }, 'unknown') === 'A,B,C,local');
       reads.length = 0;
       await sidebar.load();
       t.ok('引数なしの load() は今までどおり全ホスト', [...new Set(reads)].sort().join() === 'A,B,C,local');
     } finally { sidebar.dispose(); }
+  });
+
+  // 受けた接続は、onChannelEvent → channelsUi.onEvent → setupChannels → 脇まで通る。出来事の中身に hostId は書き足さない
+  await withPage(async ui => {
+    const reads = [];
+    const states = { local: 'ready', A: 'ready', B: 'cloud-stopped' };
+    const channels = setupChannels({
+      ...ui, botEnablement: { check: async () => 'on', request: async () => 'on' },
+      hostConnections: { hostConnection: () => ({ state: 'ready', onState: () => () => {} }) },
+      hostStateOf: id => states[id], ownHostId: () => 'me',
+      plusHosts: () => ['A', 'B'].map(id => ({ id, status: 'online' })),
+      invoke: async op => { if (op === 'channels.list') reads.push('local'); return {}; },
+      invokeOn: async (id, op) => { if (op === 'channels.list') reads.push(id); return {}; },
+      forgetViews() {}, createDeleteConfirmation: () => ({}), createBotPage: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {},
+      navigate() {}, openSession() {}, side: { setDirectory() {}, refreshChannelExtras() {} }, state: { sessions: [], backends: [] },
+    }, { legacyEvents: false });
+    const settle = () => new Promise(resolve => setTimeout(resolve, 300));
+    const indexed = [];
+    const threadIndex = { onEvent: ev => indexed.push(ev) };
+    const ev = { type: 'channelPost', op: 'edit' };
+    const seen = [];
+    const probe = { onEvent: (e, replay, sourceHost) => { seen.push({ e, replay, sourceHost }); return true; } };
+    try {
+      forwardChannelEvent(threadIndex, probe, ev, false, 'local');
+      forwardChannelEvent(threadIndex, probe, ev, false);
+      t.ok('onChannelEvent は受けた接続を channelsUi へ渡し、渡らなければ渡さない',
+        seen.length === 2 && seen[0].sourceHost === 'local' && seen[1].sourceHost === undefined && indexed.length === 2
+        && seen[0].e === ev && !('hostId' in ev), JSON.stringify(seen));
+      // 起動の読み込みが終わり、全ホストの答えが揃うまで待つ（受けた接続を渡さない出来事は全ホストを読む）
+      await settle();
+      reads.length = 0;
+      channels.onEvent(ev, false);
+      await settle();
+      t.ok('受けた接続を渡さない呼び出し（承認の履歴など）は今までどおり全ホストを読む',
+        [...new Set(reads)].sort().join() === 'A,B,local', reads.join());
+      reads.length = 0;
+      channels.onEvent(ev, false, 'local');
+      await settle();
+      t.ok('setupChannels の onEvent は受けた接続を脇へ渡し、手元の出来事は手元だけ読む',
+        [...new Set(reads)].sort().join() === 'local' && reads.length === 1 && !('hostId' in ev), reads.join());
+    } finally { channels.dispose?.(); }
   });
 
   await withPage(async () => {

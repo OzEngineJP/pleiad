@@ -503,11 +503,14 @@ export function mountSessionSidebar(ports) {
   return {
     sidebarActions, channelActions, overlays, side, listLoaded, threadIndex,
     loadThreadIndex, renderSessions, remoteLists, listVisible,
-    onChannelEvent(ev, replay) {
-      threadIndex.onEvent(ev);
-      return ports.channelsUi.onEvent(ev, replay);
-    },
+    onChannelEvent: (ev, replay, sourceHost) => forwardChannelEvent(threadIndex, ports.channelsUi, ev, replay, sourceHost),
   };
+}
+
+/** sourceHost = 出来事を受けた接続（client.mjs の onEvent の 3 つ目）。無ければ渡さない（脇は全ホストを読む） */
+export function forwardChannelEvent(threadIndex, channelsUi, ev, replay, sourceHost) {
+  threadIndex.onEvent(ev);
+  return channelsUi.onEvent(ev, replay, sourceHost);
 }
 
 export function createClientSessionList(ports) {
