@@ -1291,7 +1291,8 @@ export function createMainUpdateFlush(ports) {
     saveCurrentDraft: async () => {
       try { await saveDraft(); }
       catch (error) {
-        if (state.current && await drafts.missing?.(state.current)) return drafts.discard(state.current);
+        // 繋がっているホストに無い会話の下書きは、更新を止めずに端末へ残す（drafts.flush と同じ）
+        if (state.current && await drafts.missing?.(state.current)) return;
         throw error;
       }
     },
