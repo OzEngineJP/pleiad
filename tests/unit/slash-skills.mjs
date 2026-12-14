@@ -243,8 +243,30 @@ export default async function (t) {
   await m3.settle();
   t.ok("古くなったら取り直す（編集中に足したスキルを拾う）", m3.calls.length === 2, m3.calls.join());
 
+  // ---- 外れた（blur）あとの閉じる遅れ（120ms）。戻って開き直した一覧を、前の外れの閉じるが閉じない
+  const mb = mount();
+  mb.type("/");
+  await mb.settle();
+  mb.input.dispatchEvent({ type: "blur" });
+  await vclock.advance(60);
+  t.ok("外れて 120ms 経つ前は閉じない", mb.slash.isOpen() === true);
+  mb.input.dispatchEvent({ type: "focus" });
+  mb.type("/dai");
+  await mb.settle();
+  await vclock.advance(200);
+  t.ok("外れてすぐ戻って打ち直したら、前の外れの閉じるで閉じない", mb.slash.isOpen() === true && mb.list.hidden === false);
+  mb.input.dispatchEvent({ type: "blur" });
+  await vclock.advance(130);
+  t.ok("外れたままなら 120ms 後に閉じる", mb.slash.isOpen() === false);
+  mb.type("/");
+  await mb.settle();
+  mb.input.dispatchEvent({ type: "blur" });
+  mb.type("/d");
+  await vclock.advance(200);
+  t.ok("外れた後に打ち直した（focus の無い）ときも、前の外れの閉じるで閉じない", mb.slash.isOpen() === true);
+
   // ---- 取得できないとき
-  const m4 = mount({ load: async () => { throw new Error("落ちた"); } });
+  const m4 =mount({ load: async () => { throw new Error("落ちた"); } });
   m4.type("/");
   await m4.settle();
   t.ok("取れなかったことを出して、閉じない", m4.list.querySelector(".none").textContent === "スキル一覧を取得できませんでした"

@@ -496,19 +496,27 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
     open(q);
   };
 
+  // 外れた（blur）あとの閉じる遅れ。リンクや候補を押す間に外れても、すぐには閉じない。
+  // 120ms の間に入力欄へ戻った・打ち直した場合は、前の外れの閉じるを取り消す（戻ってから開いた一覧を、古い閉じるが閉じないように）
+  let blurTimer = null;
+  const cancelBlur = () => { if (blurTimer != null) { clock.clearTimeout(blurTimer); blurTimer = null; } };
   input.addEventListener("input", () => {
+    cancelBlur();
     if (chosen && chosen.value !== input.value) {
       chosen = null;
       if (hint) hint.textContent = "";
     }
     sync();
   });
-  input.addEventListener("focus", sync);
+  input.addEventListener("focus", () => { cancelBlur(); sync(); });
   input.addEventListener("click", sync);
   input.addEventListener("keyup", e => {
     if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) sync();
   });
-  input.addEventListener("blur", () => { clock.setTimeout(close, 120); });
+  input.addEventListener("blur", () => {
+    cancelBlur();
+    blurTimer = clock.setTimeout(() => { blurTimer = null; close(); }, 120);
+  });
   // 一覧の上端の棒の下地は、スクロールしている間だけ濃くする（行の字が棒のすぐ下でぶつ切りに見えないように）
   list.addEventListener?.("scroll", () => { list.classList.toggle("scrolled", list.scrollTop > 0); syncStuck(); }, { passive: true });
   // マウスが乗っている間は一覧の高さを固定する（読み込みで行が増えても、指している行が動かない）。離れる・打ち直すと解く
@@ -552,6 +560,7 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
   return { keydown, close, isOpen, destroy() {
     globalThis.removeEventListener?.("resize", onResize);
     resize?.disconnect();
+    cancelBlur();
     clearTimers();
     run = null;
     close();
