@@ -5,7 +5,7 @@
 //   NEEDS_JSON='{"decision-ledger":{"result":"success"},"test-pr":{"result":"success"},"ui-web":{"result":"success"},"ui-browser":{"result":"success"},"ui":{"result":"success"}}' GITHUB_EVENT_NAME=pull_request node scripts/ci-summary.mjs
 //
 // PR では速い検査（decision-ledger・test-pr・ui-web・ui-browser・ui）だけが通ったことを確かめ、重いジョブが skipped であることも確かめる。
-// merge_group・push（移行中の main・integ/* と α のタグ）・workflow_dispatch では、その逆に全部の重いジョブが通り、PR 専用の test-pr が skipped であることを確かめる。
+// merge_group・push（integ/* と α のタグ）・workflow_dispatch では、その逆に全部の重いジョブが通り、PR 専用の test-pr が skipped であることを確かめる。
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 

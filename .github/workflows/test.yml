@@ -4,9 +4,9 @@ name: test
 
 on:
   push:
-    # 移行中は main への push でも全試験を続ける。merge_group の必須検査が通るのを確認してから外す。
-    branches: [main, 'integ/*']
-    # α のリリースのタグ。統合ブランチの commit は main の push の run を持たないので、タグの push でも同じ試験を回し、
+    # main は取り込み前の merge_group で全試験を通す。
+    branches: ['integ/*']
+    # α は同じタグの push で全試験を回し、
     # release の ci-gate がその run（head_branch がタグの名前）を使い回す（docs/release-ci-reuse.md）
     tags: ['alpha-v[0-9]*']
   pull_request:
@@ -22,10 +22,9 @@ permissions:
   contents: read
 
 # PR・統合ブランチ（integ/*）への push・同じ merge queue の仮ブランチは、続けて作り直したときに古い実行を止める（見たいのは先端の状態だけ）。
-# main の push は commit ごとに実行し、移行中も検査結果を残す。
 # α のタグの push は止めない: タグを打った commit の run が後の push で取り消されると、リリースの ci-gate が CI の結果を使えず、
 # release の中で全部のテストを回し直す（約 28 分。docs/release-ci-reuse.md）。cancel-in-progress を切るだけでは、同じ group の待ちの run が
-# 次の push で取り消されるので、これらの push と手動の group はイベントと commit ごとに分ける。定期実行は cron ごとに分ける。
+# 次の push で取り消されるので、α のタグの push と手動の group はイベントと commit ごとに分ける。定期実行は cron ごとに分ける。
 concurrency:
   group: test-${{ github.event_name }}-${{ github.event.schedule || ((github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/'))) && github.ref) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/')) }}
@@ -36,7 +35,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       # PR が Chromium の入れ方（scripts/ci-install-chromium.mjs・install-chromium と drop-microsoft-apt の action・test.yml の Playwright の入れ方）を変えたか。
-      # browser は PR では外している（重いので main 後に流す）が、入れ方が変わると描画（フォント）が変わりうるので、そのときだけ PR でも流す
+      # browser は PR では外している（通常は merge_group で流す）が、入れ方が変わると描画（フォント）が変わりうるので、そのときだけ PR でも流す
       chromium-install-changed: ${{ steps.chromium-install.outputs.changed }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -53,10 +52,10 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: node scripts/ci-chromium-install-changed.mjs
-      # base が main の PR と main への push だけ。統合ブランチ（integ/*）自身の PR と、α のリリース（統合ブランチの commit から組む）は通す。
-      # 統合ブランチを main に入れるとき、版の 3 ファイルを統合ブランチ側で解くと main が α の版のまま残る（docs/desktop-releases.md「α 版」）
+      # base が main の PR と main 向けの merge_group だけ。統合ブランチ（integ/*）自身の PR と、α のリリース（統合ブランチの commit から組む）は通す。
+      # 統合ブランチを main に入れるとき、版の 4 ファイルを統合ブランチ側で解くと main が α の版のまま残る（docs/desktop-releases.md「α 版」）
       - name: Main must not carry an alpha version
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main'
+        if: github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main'
         run: node scripts/release-main-guard.mjs
       - run: npm ci --ignore-scripts
       - name: Check test entry points and source read exceptions
@@ -96,10 +95,10 @@ jobs:
           - { os: ubuntu-latest, node: "22.16", shard: 2, shards: 2 }
           - { os: ubuntu-latest, node: "24", shard: 1, shards: 2 }
           # 時刻帯は 1 本だけ日本（Asia/Tokyo）にし、残りは runner の UTC のまま流す。ホストと利用者の時刻帯がずれた形（クラウドのホストは UTC、利用者は日本）は、
-          # 時刻帯の指定が CI のどこにも無かった #1080（ルーティンの時刻が 9 時間ずれた）が試験をすり抜けたので、全 shard が流れる main 後に両方の時刻帯で試す。増やすジョブは無い。
+          # 時刻帯の指定が CI のどこにも無かった #1080（ルーティンの時刻が 9 時間ずれた）が試験をすり抜けたので、全 shard が流れる merge_group で両方の時刻帯で試す。増やすジョブは無い。
           - { os: ubuntu-latest, node: "24", shard: 2, shards: 2, tz: Asia/Tokyo }
           # Windows は (os, node) を 1 本だけ残す。Windows 固有の経路（パス・ファイルの掴み合い・疑似端末など）を
-          # push と手動で自動で通すのはこのジョブだけ（evaluation-release.yml も Windows で npm test を回すが、
+          # merge_group・push と手動で自動で通すのはこのジョブだけ（evaluation-release.yml も Windows で npm test を回すが、
           # 発火はリリースのタグ v* のみ）。PR では実行枠の取り合いを避けるため外す。
           # node 24 ではなく下限（22.16）を残す理由: リリースは node 22、開発機は node 24 なので、
           # 下限 × Windows はここを外すとどこでも検証されなくなる。
@@ -152,7 +151,7 @@ jobs:
           retention-days: 30
 
   # PR の速い検査。ubuntu の 1/2 shard は実測 10〜12 分なので、PR では 1/6 shard 1 本に絞る。
-  # 全 suite は同じ PR が統合ブランチ・main に入った push と、手動の workflow_dispatch で回す。
+  # 全 suite は merge_group、統合ブランチ・α タグの push、手動で回す。
   test-pr:
     needs: decision-ledger
     if: github.event_name == 'pull_request'
@@ -177,7 +176,7 @@ jobs:
       # --also desktop-main: desktop/main.cjs を偽の部品（switch.cjs・updates.cjs など）で動かす suite は、shard の分け方にかかわらず必ず足す。
       # shard 1/6 に入っているものは二重に流さない。どの suite が対象かは suite の本文から機械が拾う（tests/lib/runner-plan.mjs の TRAITS。一覧は workflow に書かない）。
       # 偽の部品が本物の形から離れても、shard に入らないと main に入るまで落ちなかった（PR #1065 の onState・retry → main の試験が落ちてベータが 2 回止まった）
-      # PR の 1 本は日本の時刻帯（TZ=Asia/Tokyo）で流す。main 後の test の 1 shard も同じで、残りは UTC（時刻帯のずれは日本で試さないと見えない。#1080）。時間は増えない
+      # PR の 1 本は日本の時刻帯（TZ=Asia/Tokyo）で流す。merge_group の test の 1 shard も同じで、残りは UTC（時刻帯のずれは日本で試さないと見えない。#1080）。時間は増えない
       - run: node tests/run.mjs --jobs 2 --retry-failed 1 --shard 1/6 --also desktop-main --timings temporary/test-timings.json
         env:
           TZ: Asia/Tokyo
@@ -246,7 +245,7 @@ jobs:
       - uses: ./.github/actions/install-chromium
       - run: npm run test:web
         env:
-          PLEIAD_TEST_UI_LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PLEIAD_TEST_UI_LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.event.merge_group.base_sha }}
 
   ui-browser:
     needs: decision-ledger
