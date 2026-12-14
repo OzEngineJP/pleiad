@@ -28,5 +28,6 @@
   "composer-link-chip.mjs": 8,
   "remote-visible-history.mjs": 18,
   "nav-history-titles.mjs": 5,
-  "multi-host-screen.mjs": 15
+  "multi-host-screen.mjs": 15,
+  "cloud-host-screen.mjs": 15
 }
