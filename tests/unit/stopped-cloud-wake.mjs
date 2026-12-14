@@ -6,7 +6,8 @@
 import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
 import { createHostConnections } from '../../web/host-connection.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
-import { stoppedPolicyEntries } from '../../web/stopped-op-policy.mjs';
+import { stoppedPolicyOf } from '../../web/stopped-op-policy.mjs';
+import { registry } from '../../core/ops/index.mjs';
 
 export const name = 'stopped-cloud-wake';
 export const title = '止まったクラウドへの人の操作: 起こして届ける・使えないは文言つきで失敗・読み取りは起こさない';
@@ -47,7 +48,9 @@ const ARGS = { requestId: 'r1', channelId: 'c1' };
 const fail = (promise) => promise.then(() => null, (error) => error);
 
 export default async function (t) {
-  const entries = stoppedPolicyEntries();
+  // 画面から呼べる op 全部（registry）。表に無い op は書く op とみなして起こす（表に無い読み取りは lint が落とす）
+  const entries = registry.list({ by: 'human', via: 'ui', local: true })
+    .map((op) => [op.id, stoppedPolicyOf(op.id) ?? { kind: 'wake' }]);
   const kinds = (kind) => entries.filter(([, entry]) => entry.kind === kind);
 
   // ---- 起こす操作: 全部。起こせたら届く（1 回だけ起こす）・起こせなければ届かず cloud-stopped

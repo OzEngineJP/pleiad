@@ -15,8 +15,6 @@
   ["tests/lint-magic-numbers.mjs","{core,desktop,relay,web}/**/*.{cjs,mjs,ts,tsx}","待ち時間の記述規約"],
   ["tests/lint-motion.mjs","{mobile,web}/**/*.{js,mjs,ts,tsx}","動きの記述規約"],
   ["tests/lint-ops.mjs","core/**/*.mjs","設定保存の呼び出し規約"],
-  ["tests/lint-stopped-ops.mjs","web/**/*.{js,mjs,ts,tsx}","web/ が呼ぶ op の分類の載せ忘れの検査"],
-  ["tests/lint-stopped-ops.mjs","web/locales/*/ui.json","使えない op の文言の鍵の検査"],
   ["tests/lint-wait-text.mjs","{bin,core,desktop,mobile,web}/**/*.{cjs,css,html,js,mjs,ts,tsx}","待ち文言の記述規約"],
   ["tests/unit/agents-lint.mjs","core/backends/*.mjs","識別子と文書の整合"],
   ["tests/unit/backend-contract.mjs","core/backends/*.mjs","宣言の記述規約"],
