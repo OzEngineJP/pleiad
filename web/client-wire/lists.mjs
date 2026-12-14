@@ -143,6 +143,8 @@ export function wireLists() {
   // つなぎ直したら、見えていない一覧は小さい一覧から頼み直す。通知で開く会話（取り出して返す）は、その一覧に必ず入れる
   app.reconnectListWindow = () => {
     app.sessionList.reconnected();
+    // 端末に残っている保存前の下書き（更新・再起動の前に送れなかった分）も、つながったホストへ送り直す
+    void app.drafts.flush();
     const wanted = app.mobileNotify.takeOpenTarget();
     app.rememberListKeep(typeof wanted === 'string' ? wanted : wanted?.sessionId, typeof wanted === 'string' ? null : wanted?.hostId);
     return wanted;

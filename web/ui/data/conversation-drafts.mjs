@@ -54,8 +54,18 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
   const writes = new Map();
   const saves = new Map();
 
+  /** 端末に書く。書けて読み戻せたら true（ストレージがいっぱい・無いときは false。サーバーへの保存の結果とは別に扱う） */
   function store() {
-    try { storage?.setItem(storageKey, JSON.stringify([...drafts])); } catch { /* Report the host result. */ }
+    try {
+      const text = JSON.stringify([...drafts]);
+      storage.setItem(storageKey, text);
+      return storage.getItem(storageKey) === text;
+    } catch { return false; }
+  }
+
+  /** 保存の済んでいない下書きが、いま端末に残っているか（無ければ残すものが無いので true）。更新の前に、断るかどうかの唯一の確かめ */
+  function keep() {
+    return ![...drafts.values()].some(value => value.dirty) || store();
   }
 
   function save(id) {
@@ -167,15 +177,20 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
       return save(id);
     },
     save,
-    flush() {
+    keep,
+    /**
+     * 端末に残した下書きを、そのホストへ送る。更新の前と、再起動・つなぎ直しの後に呼ぶ。失敗は投げない
+     * （送れなかった分は端末に dirty のまま残り、次の機会に送り直す。ホストが「無い」と答えた会話の分だけ捨てる）
+     */
+    async flush() {
       const sessions = new Set([...drafts.keys(), ...writes.keys()]);
       sessions.delete('');
-      return Promise.all([...sessions].map(async id => {
+      await Promise.all([...sessions].map(async id => {
         const value = drafts.get(id);
-        // 使えないホストの会話の下書きは、起こさず・待たずに端末に残す（更新は止めない）
+        // 使えないホストの会話の下書きは、起こさず・待たずに端末に残す
         if (value?.dirty && value.hostId && !hostReady(value.hostId)) return;
         try { await save(id); }
-        catch (error) { if (!(await settleFailure(id, error, value))) throw error; }
+        catch (error) { await settleFailure(id, error, value).catch(() => {}); }
       }));
     },
     restore(id, draft, atOpen) {

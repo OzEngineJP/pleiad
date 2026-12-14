@@ -118,14 +118,37 @@ export default async function (t) {
     t.ok('捨てた下書きは、次の更新で試さない', log.org.length === 0 && log.local.length === 0);
   }
 
-  // ---- ホストが「ある」のに保存できない（ディスクなど）なら、書きかけを失うおそれがあるので止める
+  // ---- ホストが「ある」のに保存できない（ディスクなど）でも、更新は止めない。端末に残し、開き直した後に送り直す
   {
-    const { reply, open } = rig();
+    const { log, reply, open, clear, store } = rig();
     reply.org.save = () => { throw new Error('disk'); };
     const app = open();
     app.drafts.replace('s-org', { text: '組織の書きかけ', attached: [], dirty: true, hostId: HOST_ORG });
-    t.ok('会話があるのに保存できなければ更新を止める', (await throws(app.drafts.flush())) === 'disk');
-    t.ok('止めたときも下書きは残る', app.drafts.get('s-org')?.text === '組織の書きかけ');
+    t.ok('会話があるのに保存できなくても更新は止めない', (await throws(app.drafts.flush())) === null);
+    t.ok('保存できなかった下書きは端末に書かれ、dirty のまま残る', app.drafts.keep() && JSON.parse(store.get('pleiad-drafts-v1'))[0][1].dirty === true);
+    clear();
+    reply.org.save = () => ({});
+    const reopened = open();
+    t.ok('開き直した後も、端末の下書きがそのまま読める', reopened.drafts.get('s-org')?.text === '組織の書きかけ' && reopened.drafts.get('s-org')?.dirty === true);
+    await reopened.drafts.flush();
+    t.ok('開き直した後に、下書きのホストへ送り直す', log.org.length === 1 && log.org[0].args.text === '組織の書きかけ' && reopened.drafts.get('s-org')?.dirty === false, JSON.stringify(log));
+  }
+
+  // ---- 端末に書けたことを確かめられないときだけ、残せない（keep が false）
+  {
+    const { open } = rig();
+    const full = open();
+    full.drafts.replace('s-full', { text: '書きかけ', attached: [], dirty: true });
+    t.ok('端末に書けた下書きは残せる', full.drafts.keep() === true);
+    const broken = createConversationDrafts({
+      storage: { getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); } },
+      randomId: () => 'r', changed: () => {}, generation: () => 0, notConnected: () => 'x', request: async () => ({}),
+    });
+    t.ok('保存するものが無ければ、書けなくても残せる', broken.keep() === true);
+    broken.replace('s-full', { text: '書きかけ', attached: [], dirty: true });
+    t.ok('端末がいっぱいで書けないときは残せない', broken.keep() === false);
+    broken.replace('s-full', { text: '書きかけ', attached: [], dirty: false });
+    t.ok('保存済みになれば、書けなくても残せる', broken.keep() === true);
   }
 
   // ---- ホストを持たない下書き（前の版が残したもの）: 「無い」と返っても捨てない。会話を開いて書けばホストを持つ

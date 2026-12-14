@@ -218,8 +218,11 @@ async function abortAll(reason, onProgress) {
   }
 }
 
+/** 画面は端末に下書きを残し、サーバーへは 2〜3 秒だけ試す（web/ui/data/conversation-writes.mjs）。返事が来ないのは、端末に書けたか確かめられないときだけ */
+const DRAFT_REPLY_MS = 8_000;
 async function flushLifecycleDrafts() {
-  if (!window || window.isDestroyed() || window.webContents.isLoadingMainFrame()) throw new Error(t('lifecycle.drafts'));
+  // 窓が無い・読み込み中なら、画面の中に保存していない入力は無い
+  if (!window || window.isDestroyed() || window.webContents.isLoadingMainFrame()) return () => {};
   const contents = window.webContents;
   const id = randomUUID();
   const release = () => {
@@ -228,7 +231,7 @@ async function flushLifecycleDrafts() {
   };
   try {
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(t('lifecycle.drafts'))), 25_000);
+      const timer = setTimeout(() => reject(new Error(t('lifecycle.drafts'))), DRAFT_REPLY_MS);
       draftReply = { id, finish: (ok, error) => {
         clearTimeout(timer);
         if (ok) resolve();

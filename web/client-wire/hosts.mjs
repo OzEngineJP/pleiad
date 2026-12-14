@@ -117,6 +117,7 @@ export function wireHosts({ protocolVersion }) {
           // つながったクラウドのホストの受信箱・あなた待ちを、手元の分と合わせて読み直す（切れている間の分も拾う）
           void app.notificationInbox?.reconnected();
           void app.openWaits?.reconnected();
+          void app.drafts?.flush();   // このホストの会話の保存前の下書きを送り直す
           declareMainWatch(hostId, (command, args) => connection.command(command, args));
         } else if (state !== 'ready' && prevState === 'ready') {
           app.approvals?.disconnectHost?.(hostId);
