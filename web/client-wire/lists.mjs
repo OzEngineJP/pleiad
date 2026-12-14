@@ -76,7 +76,7 @@ export function wireLists() {
   });
 
   ({
-    titleSaves: app.titleSaves, syncTitleControls: app.syncTitleControls, selectedMode: app.historySelectedMode, commitTitle: app.saveHistoryTitle,
+    titleSaves: app.titleSaves, syncTitle: app.syncTitleOnly, syncTitleControls: app.syncTitleControls, selectedMode: app.historySelectedMode, commitTitle: app.saveHistoryTitle,
     openMainConversationMenu: app.openMainConversationMenu, conversationContext: app.conversationContext,
     suggestTitle: app.suggestTitle,
   } = createHistoryTitle({
@@ -84,6 +84,11 @@ export function wireLists() {
     canCompactHere: app.canCompactHere, capsOf: app.capsOf, composerError: app.composerError, contextMenu: app.contextMenu, labelOf: app.labelOf, narrowView: app.narrowView, openConversationMenu: app.openConversationMenu,
     paintHeaderEntries: app.paintHeaderEntries, rowMenu: app.rowMenu, selectedBackend: app.selectedBackend, get sessionTodo() { return app.sessionTodo; }, sideNote: app.sideNote, state: app.state,
     transport: app.hostTransport, uiStore: app.uiStore, updateHeaderEntry: app.updateHeaderEntry,
+    // ほかのホスト（止まったクラウドを含む）で開いている会話の題。開いたホストから読んだ行（実行中）か、脇の一覧が持つ行
+    remoteTitle: id => {
+      const host = app.hostRouter?.currentHostId ?? 'local';
+      return host === 'local' ? null : app.openRemote?.peek(id)?.title ?? app.side?.remoteRow(host, id)?.title ?? null;
+    },
   }));
   app.bootHold = null; app.rememberedTitle = "";
   ({ inMobileShell: app.inMobileShell, rememberTitle: app.rememberTitle, readBootTitle: app.readBootTitle } = createConversationBootTitle({
