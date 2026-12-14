@@ -99,7 +99,7 @@ export function notificationTarget(n) {
 
 export function mountClientNotificationInbox({
   uiStore, conversationSupport, openNotificationTarget, state, narrowView,
-  createNotificationInbox, registerNotificationArea,
+  createNotificationInbox, registerNotificationArea, hosts, invokeOn,
 }) {
   // 通知の画面（web/ui/data/notification-inbox.mjs が件数と一覧、web/ui/conversation-support/NotificationList.tsx が左の一覧）
   // ToDo の返事待ちの行は、会話・スレッドを開き終えたら、開いた先の ToDo にその項目を見せてもらう（web/todo-reveal.mjs）
@@ -112,7 +112,7 @@ export function mountClientNotificationInbox({
     return opened;
   };
   const notificationInbox = createNotificationInbox({ store: uiStore,
-    invoke: conversationSupport.invoke, openTarget, narrow: () => narrowView.matches });
+    invoke: conversationSupport.invoke, openTarget, narrow: () => narrowView.matches, hosts, invokeOn });
   registerNotificationArea({
     store: uiStore, actions: notificationInbox, t, relTime,
     titleOf: id => { const title = state.sessions.find(s => s.id === id)?.title; return title && title !== '(no title)' ? title : ''; },

@@ -106,6 +106,15 @@ export default async function (t) {
       org.hosts.map((h) => h.id).join() === 'cloud-1,pc-added' && org.hosts[1].ownerName === '田中' && org.localShared === false, org);
     t.ok('新しい会話の既定は組織のクラウド（組織の PC が先に並んでいても）', defaultMainHost(pickerHosts({ local: { id: 'x' }, workspace: { ...org, hosts: [org.hosts[1], org.hosts[0]] } }), { localId: 'x', workspace: org }) === 'cloud-1');
   }
+  {
+    // ブラウザーが組む組織の行も、ほかの人のクラウドの印（mine: false）を保つ。落とすと、既定が他人のクラウドになり、止まったときの読みが自分の側へ向く
+    const shared = [{ id: 'others', kind: 'cloud', mine: false, workspaces: [{ tenantId: 'org-1', shared: true }] },
+      { id: 'own', kind: 'cloud', workspaces: [{ tenantId: 'org-1' }] }];
+    const org = workspaceHostsFromPlus({ workspaceId: 'org-1', hosts: shared });
+    t.ok('workspaceHostsFromPlus は mine: false だけを残す', org.hosts[0].mine === false && !('mine' in org.hosts[1]), org);
+    t.ok('他人のクラウドが先頭でも、自分のクラウドを既定にする',
+      defaultMainHost(pickerHosts({ local: { id: 'x' }, workspace: org }), { localId: 'x', workspace: org }) === 'own');
+  }
   // ---- defaultMainHost
   {
     const hosts = [{ id: 'shared', kind: 'cloud', mine: false }, { id: 'own', kind: 'cloud', status: 'stopped' }];
