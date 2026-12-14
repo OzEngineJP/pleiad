@@ -4,7 +4,7 @@
 // routines.* の操作が無い版（R1 より前）や接続の前は、読めなくても黙って空のまま（次の出来事で読み直す）。
 import { listOf, applyChange } from './routine-model.mjs';
 import { hostStatusText } from '../workspace-hosts.mjs';
-import { hostOrOwn, isOwnHost } from '../host-ref.mjs';
+import { hostOrOwn, hostOrOwnOrNull, isOwnHost } from '../host-ref.mjs';
 
 const stores = new WeakMap();
 const RELOAD_WAIT_MS = 250;      // 出来事が続けて来たら 1 回にまとめて読み直す（nextAt は読み直しで新しくなる）
@@ -54,8 +54,9 @@ export function getRoutineStore(host, hostId) {
 /** 出来事を、届いたホストの store だけへ渡す。hostId の無い出来事は自分のホスト */
 export function routineStoreEvent(host, ev) {
   if (!ev) return;
-  const at = normalizeRoutineHost(host, ev.hostId);
-  stores.get(host)?.get(at)?.onEvent(ev);
+  // 接続先がまだ分からない間は、どのホストの一覧にも反映しない。
+  const at = hostOrOwnOrNull(ev.hostId);
+  if (at) stores.get(host)?.get(at)?.onEvent(ev);
 }
 
 /** @param {{ now?: () => number, backoff?: number[], hostId?: string }} [opts]  テストが時計と待ちを差し替える */

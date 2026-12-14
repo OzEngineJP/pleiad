@@ -5,7 +5,7 @@
 //   - ブラウザー（Plus）のほかの PC: plusHost.openConnection(hostId) が張る PC ごとの口（iframe 無し）。
 //   - デスクトップの手元以外のホスト: main が信頼済みの窓にだけ渡す端末内プロキシの URL とトークンで張る口。
 
-import { hostIdOf, noHost } from './host-ref.mjs';
+import { hostIdOf, isHostId, noHost } from './host-ref.mjs';
 
 /** 口の状態の 8 分類（会話・一覧・作業場所の表示はこれだけを見る）。つながっているときの ready は、その外の 1 つ */
 export const HOST_STATES = Object.freeze(['connecting', 'offline', 'cloud-stopped', 'approval-required',
@@ -154,7 +154,8 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
   const isBaseHost = (hostId) => Boolean(plus && plus.status?.host?.id === hostId);
   const isCloudRow = (hostId) => Boolean(plus && !isBaseHost(hostId) && plus.hosts?.some?.((h) => h.id === hostId && h.kind === 'cloud'));
 
-  const checked = (hostId) => hostIdOf(hostId, 'hostConnection');
+  // 初回の起動前だけ、まだ実 ID のない Plus の画面自身の接続で状態を読み、起動を待つ。
+  const isFreshCloud = hostId => screenIsBase && plus.status?.freshCloud && hostId && isBaseHost(hostId);
 
   function build(hostId) {
     const listeners = new Set();
@@ -340,11 +341,18 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     },
     /** hostId の口（無ければ張る）。宛先が空なら NO_HOST（手元へ倒さない） */
     hostConnection(hostId) {
-      const key = checked(hostId);
+      const fresh = isFreshCloud(hostId);
+      const key = fresh ? hostId : hostIdOf(hostId, 'hostConnection');
       let entry = entries.get(key);
       if (!entry) {
         entries.set(key, entry = build(key));
-        onOpen?.(key, entry);
+        if (fresh) {
+          entry.onState(state => {
+            if (state !== HOST_READY) return;
+            entries.delete(key);
+            entry.close();
+          });
+        } else onOpen?.(key, entry);
       }
       return entry;
     },
@@ -357,7 +365,7 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       return entries.get(hostId)?.capabilities ?? null;
     },
     /** 開いているすべての口 */
-    openHosts() { return [...entries.keys()]; },
+    openHosts() { return [...entries.keys()].filter(isHostId); },
     /** 口を閉じる（状態の覚えは呼び出し側が持つ） */
     closeHost(hostId) {
       entries.get(hostId)?.close();

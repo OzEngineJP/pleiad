@@ -93,6 +93,30 @@ export default async function (t) {
     late.closeAll();
   }
 
+  // ---- 初回起動までの仮の接続先を、実在するホストとして残さない
+  {
+    let sync;
+    const first = 'cloud:new';
+    const plus = fakeLink({
+      status: { state: 'cloud-stopped', freshCloud: true, host: { id: first, kind: 'cloud' } },
+      subscribeStatus(fn) { sync = fn; return () => { sync = null; }; },
+      async wakeCloud() {
+        plus.connected = true;
+        plus.status = { state: 'ready', host: { id: HOST_CLOUD, kind: 'cloud' } };
+        sync();
+      },
+    });
+    const hosts = createHostConnections({ local: plus, plus });
+    const initial = hosts.hostConnection(first);
+    t.ok('起動前の口は実在するホストの一覧に出ない', initial.cloud && !hosts.openHosts().length);
+    await initial.wake();
+    t.ok('起動後は仮の口の購読と記録が消える', !sync && !hosts.hostStateIfOpen(first));
+    let error;
+    try { hosts.hostConnection(first); } catch (e) { error = e; }
+    t.ok('起動後は実 ID だけで接続できる', error?.code === 'NO_HOST' && hosts.hostConnection(HOST_CLOUD).state === HOST_READY);
+    hosts.closeAll();
+  }
+
   // ---- 土台のクラウド
   {
     let listener = null;

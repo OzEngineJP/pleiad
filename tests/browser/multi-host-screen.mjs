@@ -135,8 +135,8 @@ try {
 
   // スレッドを開くと手元へ届く、直っていない口（報告書の F の束）
   // （H5 の watchSession・H7 の loadSession は #798 で直った）
-  const threadLeaks = leakGroup('ほかのホストのスレッドを開いても', ['presence', 'agentTasks'],
-    'H19（在席の presence）・H20（任せた子の agentTasks）');
+  const threadLeaks = leakGroup('ほかのホストのスレッドを開いても', ['agentTasks'],
+    'H20（任せた子の agentTasks）');
 
   await scenario('ほかのホストのチャンネルのスレッドを開く', async () => {
     await channelRow.click();

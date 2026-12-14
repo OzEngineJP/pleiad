@@ -4,7 +4,9 @@ import { t, lang as uiLang } from '../i18n.mjs';
 import { createSender } from './sender.mjs';
 import { attachmentLine } from '../timeline.mjs';
 import { keepsSourceSession } from '../workspace-hosts.mjs';
-import { hostOrOwn, isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
+import { hostOrOwn, isOwnHost, noHost, ownHostIdOrNull } from '../host-ref.mjs';
+import { settleForSend } from '../host-router.mjs';
+import { failureOf } from '../host-connection.mjs';
 
 export function createChatDelivery(ports) {
   let delivery, outboxes, receipts, saveReceipts, refreshOutbox, settleReceipt, cancelReceipt, receiptFor, sendingIds, unsentLocal, conversationWrites, chatSender;
@@ -231,7 +233,10 @@ export function createChatDelivery(ports) {
     ports.slashSkills.close();
     const revision = ports.draftRevision;
     const settings = pending ? pending.settings : captureSendSettings();
-    const creationHost = !target && ports.hostConnections?.hostConnection(hostOrOwn(pending?.creationRequest?.hostId ?? ports.mainHostId?.()));
+    const destination = !target && (pending?.creationRequest?.hostId ?? ports.mainHostId?.());
+    const status = ports.plusHost?.status;
+    const fresh = status?.freshCloud && destination === status.host?.id;
+    const creationHost = !target && ports.hostConnections?.hostConnection(fresh ? destination : hostOrOwn(destination));
     const cold = creationHost?.cloud && creationHost.state !== 'ready';
     const input = pending ? null : { text, ordered, at, agentLang: ports.sessions.find(s => s.id === target)?.agentLocale ?? uiLang,
       inDoc: ports.composerEditor.attachmentKeys(), attachedKey: ports.attachedKey, attachmentLine, cwd: settings?.cwd, mode: settings?.mode, settings, revision };
@@ -252,6 +257,14 @@ export function createChatDelivery(ports) {
     let sessionId = target;
     let createdSession;
     const resolveSession = async () => {
+      // 初回は起動すると初めて実 ID が届く。仮の宛先で会話や再送用の要求を作らない。
+      if (fresh && creationHost) {
+        await settleForSend(creationHost);
+        if (creationHost.state !== 'ready') throw failureOf(creationHost.hostId, creationHost.state);
+        const current = ports.plusHost.status;
+        if (current.tenant?.id !== status.tenant?.id || current.accountId !== status.accountId ||
+            !isOwnHost(current.host?.id) || !isOwnHost(ports.mainHostId?.())) throw noHost('first cloud');
+      }
       let id;
       if (pending?.creationRequest && !ports.creatingSession) {
         const result = await conversationWrites.create(pending.creationRequest);

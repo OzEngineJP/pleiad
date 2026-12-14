@@ -42,6 +42,12 @@ export function createConversationPanels(dependencies) {
   });
   let modalEntry = null, browserEntry = null, chromeLink = null;
   const paintBrowserEntries = () => { browserEntry?.paint(); modalEntry?.paint(); };
+  // 会話を指定しないパネル操作は、いま見ている面の接続先で判定する。
+  const hostOfSession = id => {
+    const channels = dependencies.channelsUi;
+    if (channels?.tab === 'channels' && (!id || id === channels.panelSession?.())) return channels.mediaHost();
+    return (id ? dependencies.hostOfSession?.(id) : dependencies.currentHostId?.()) ?? null;
+  };
   const panels = mountConversationSideTools({
     createRoot, mountLinkStatus, request: requestHost,
     currentSession: () => state.current,
@@ -59,9 +65,9 @@ export function createConversationPanels(dependencies) {
     },
     useText: (text, id) => dependencies.dialogPanelId === id ? dependencies.workComposer?.insert({ text }) : useGitText(text),
     jump: jumpToConversation, showMenu, notify,
-    hostOfSession: id => dependencies.hostOfSession?.(id) ?? null,
+    hostOfSession,
     getCapabilities: id => {
-      const hostId = id ? dependencies.hostOfSession?.(id) : dependencies.currentHostId?.();
+      const hostId = hostOfSession(id);
       const host = hostOrOwnOrNull(hostId);
       return hostStartup?.capabilitiesFor?.(host) ?? (host && !isOwnHost(host) ? null : runtime.hostCaps);
     },
