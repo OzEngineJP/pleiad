@@ -1,17 +1,18 @@
 import { t } from './i18n.mjs';
 import { settleForSend } from './host-router.mjs';
-import { creationWait } from './workspace-hosts.mjs';
+import { creationGate } from './workspace-hosts.mjs';
 import { openDialog, closeDialog } from './motion.mjs';
 
 const READ_TIMEOUT_MS = 3000; // wait: 設定の読み取りが返らなくても、bot の面の一覧を押せないままにしない
 
-// 停止中は bots.enabled も読めない。作成の確定時に送信と同じ順で起こしてから、作成先の設定を確認する。
+// 停止中は bots.enabled も読めない。作成の確定時に、作成先の口の状態を見て、送信と同じ順で起こしてから設定を確認する。
+// 案内つきの停止（blocked）は、起こさずに止める。
 export function requestCreation(host, at, anchor = undefined) {
-  const wait = creationWait(host.plusHost?.status, at);
-  if (wait === 'blocked') return false;
+  const gate = creationGate(host.hostConnections, host.plusHost?.status, at);
+  if (gate === 'blocked') return false;
   const enablement = host.botEnablementOn ? host.botEnablementOn(at) : host.botEnablement;
   const check = () => !enablement || enablement.request(anchor, { throwOnError: true });
-  if (!wait) return check();
+  if (!gate) return check();
   const connection = host.hostConnections.hostConnection(at);
   return Promise.resolve(settleForSend(connection)).then(() => {
     if (connection.state !== 'ready') throw new Error(t('channels:bot.hostUnavailable'));

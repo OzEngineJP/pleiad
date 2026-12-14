@@ -106,12 +106,38 @@ export default async function (t) {
     ['tenant_host_limit', 'hostLimit'], [undefined, 'cloudOff']]) {
     const s = setup({ cloudEnabled: Boolean(reason) });
     s.host.publish({ state: reason === 'capacity' ? 'cloud-unavailable' : 'cloud-stopped', reason, host: { kind: 'cloud' } });
-    const allowed = await requestCreation({ plusHost: s.host }, 'local');
+    const connection = { get state() { return s.host.status.state; }, cloud: true };
+    const allowed = await requestCreation({ plusHost: s.host, hostConnections: { hostConnection: () => connection } }, 'local');
     t.ok(`作成時も ${notice} の案内を残して起こさない`, !allowed && s.view.id === notice && s.count('wake') === 0);
     s.link.dispose();
   }
 
-  for (const [kind, freshCloud] of [['organization', false], ['personal', false], ['organization', true], ['personal', true]]) {
+  // PC 版の形: plusHost が無く、作成先の口（組織のクラウド）だけが cloud-stopped。口の状態で起こしてから bots.enabled を読む
+  for (const wakes of [true, false]) {
+    const events = [];
+    const listeners = new Set();
+    const connection = {
+      state: 'cloud-stopped', cloud: true,
+      onState: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+      async wake() {
+        events.push('wake');
+        if (!wakes) return false;
+        connection.state = 'ready';
+        for (const fn of listeners) fn({ state: 'ready' });
+        return true;
+      },
+    };
+    const host = {
+      hostConnections: { hostConnection: (id) => (id === 'org-cloud' ? connection : null) },
+      botEnablement: { request: async () => { events.push(`bots.enabled:${connection.state}`); return 'on'; } },
+    };
+    const result = await requestCreation(host, 'org-cloud').then((v) => v, (e) => e);
+    t.ok(wakes ? 'PC 版の形: 停止中のクラウドは、作成の確定で起こしてから bots.enabled を読む' : 'PC 版の形: 起こせなければ bots.enabled を読まず hostUnavailable で失敗する',
+      wakes ? result === 'on' && events.join() === 'wake,bots.enabled:ready'
+        : result instanceof Error && events.join() === 'wake', `${events.join()} / ${String(result)}`);
+  }
+
+  for (const [kind, freshCloud] of [['organization', false],['personal', false], ['organization', true], ['personal', true]]) {
     const s = setup();
     s.host.connect = async () => s.host.publish({ state: 'cloud-stopped', tenant: { kind }, freshCloud });
     s.link.enter();

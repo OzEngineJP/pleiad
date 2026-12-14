@@ -551,6 +551,23 @@ export default async function (t) {
       t.ok('チャットの状態一覧には通常の会話を出し、bot の会話を独立した行にしない', groups.textContent.includes('Ordinary') && !groups.textContent.includes('task'));
       const mark = groups.querySelector('.row-ch');
       t.ok('スレッドの行はチャンネル名を添え、状態へ移せる', mark?.textContent.includes('チャット') && Boolean(mark.closest('[draggable="true"]')), groups.textContent);
+      // PC 版の形（実際の配線）: 作成先が停止中の組織のクラウドなら、脇の「新しい bot」は bots.enabled を読まず bot の作成画面へ進む
+      const reads = [];
+      const navigated = [];
+      const stopped = { state: 'cloud-stopped', cloud: true, wake: async () => {}, onState: () => () => {}, request: async op => { reads.push(op); return {}; } };
+      const connectionOf = app.hostConnections.hostConnection;
+      app.hostConnections.hostConnection = () => stopped;
+      app.defaultHost = () => 'org-cloud';
+      app.botEnablement = { request: async () => { reads.push('bots.enabled'); return false; } };
+      app.nativeNavigation = { open: address => navigated.push(address) };
+      app.side.setFace('channels');
+      app.side.render([], {});
+      await new Promise(requestAnimationFrame);
+      document.getElementById('side-add-bots-heading')?.click();
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('PC 版の形: 停止中の組織のクラウドが作成先なら、脇の新しい bot は bots.enabled を読まず作成画面へ進む',
+        reads.length === 0 && JSON.stringify(navigated) === JSON.stringify([{ kind: 'bot', id: 'new' }]), JSON.stringify({ reads, navigated }));
+      app.hostConnections.hostConnection = connectionOf;
       await app.writeMode('away', 'plan');
       await app.readRunning('away');
       t.ok('本体の会話のモード変更と中断後の再確認は会話のホストへ送り、手元の稼働を残す',
@@ -592,6 +609,32 @@ export default async function (t) {
     t.ok('投稿画像を拡大すると表示中のホストと画像のパスが渡る',
       opened?.hostId === 'host-b' && opened.path === '/work/x.png' && opened.origin === image);
     channelsUi.hide();
+  });
+
+  // PC 版の形（plusHost が無く、作成先の組織のクラウドの口だけが cloud-stopped）: タブを開くだけでは bots.enabled を読まず、起こさない
+  await withPage(async ui => {
+    const calls = [];
+    const connection = { state: 'cloud-stopped', cloud: true, wake: async () => { calls.push('wake'); }, onState: () => () => {} };
+    const enabledOn = [];
+    const botEnablement = { check: async () => { calls.push('local-check'); return 'on'; }, request: async () => 'on' };
+    // タブの札は React の枠が描くので、ここでは同じ印の札だけ置く
+    const faces = document.createElement('div');
+    faces.id = 'sideFace';
+    faces.innerHTML = '<button data-face="chats"></button><button data-face="channels"></button>';
+    document.body.append(faces);
+    const channels = setupChannels({
+      ...ui, botEnablement, hostConnections: { hostConnection: () => connection },
+      workspace: () => ({ name: 'org', localShared: false, hosts: [{ id: 'org-cloud', name: 'Agent', kind: 'cloud', status: 'offline' }] }),
+      defaultHost: () => 'org-cloud', blockedHost: () => false, ownHostId: () => 'pc-own',
+      invoke: async () => ({}), invokeOn: async (_id, op) => { enabledOn.push(op); return { value: true }; },
+      forgetViews() {}, createDeleteConfirmation: () => ({}), createBotPage: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {},
+      navigate() {}, openSession() {}, side: {}, state: { sessions: [], backends: [] },
+    }, { legacyEvents: false });
+    faces.querySelector('[data-face="channels"]').click();
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    t.ok('PC 版の形: 停止中の組織のクラウドで bot のタブを開いても、bots.enabled を読まず起こさない',
+      channels && faces.querySelector('[data-face="channels"]') && enabledOn.length === 0 && !calls.length, JSON.stringify({ enabledOn, calls }));
   });
 
   // ---- 配線（setupChannels に偽の request とルーターを渡して動かして見る）

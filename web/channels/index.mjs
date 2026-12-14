@@ -1,4 +1,4 @@
-import { creationWait } from '../workspace-hosts.mjs';
+import { creationGate } from '../workspace-hosts.mjs';
 import { createBotEnablement, createHostBotEnablements } from '../bot-enablement.mjs';
 import { mountChannelHistory } from '../conversation-presentation.mjs';
 import { t } from '../i18n.mjs';
@@ -230,7 +230,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     }
     const enablement = organization ? host.botEnablementOn(target) : host.botEnablement;
     // 停止中の設定確認は作成の確定時まで延ばす。タブを開くだけでは起こさない。
-    try { answer = creationWait(host.plusHost?.status, target) === 'wait' ? 'deferred' : await enablement.check(button, current); }
+    try { answer = creationGate(host.hostConnections, host.plusHost?.status, target) === 'wait' ? 'deferred' : await enablement.check(button, current); }
     catch (error) { attempt.checking = false; unreadable(attempt, button, error); return; }
     try {
       if (!current()) return;
