@@ -83,6 +83,10 @@ const BACKGROUND_FORMS = {
   'statuses.rename': { field: 'repair', when: (args) => args?.repair === true },
 };
 
+// 読む op のうち、画面が transport の options で「裏の読み取り」と示すもの。サーバーの op の入力には出さず、返る中身も同じ。
+// 止まったクラウドでは起こさず失敗にする。人が開いた読み取り（options を付けない）は WAKE のとおり起こす。
+const BACKGROUND_READS = new Set(['todos.list', 'todoLists.list']);
+
 const table = new Map();
 const put = (op, entry) => {
   if (table.has(op)) throw new Error(`stopped-op-policy: ${op} is classified twice`);
@@ -103,15 +107,18 @@ export function readsWhileStopped(op) { return table.get(op)?.kind === 'read'; }
 /** 書く op の裏の形の一覧（試験用）: [op, { field, when }] */
 export function backgroundFormEntries() { return Object.entries(BACKGROUND_FORMS); }
 const isBackgroundForm = (op, args) => BACKGROUND_FORMS[op]?.when(args) === true;
-/** 送ると、止まったクラウドを起こしてから届ける op（表に無い op は書く op とみなして起こす。裏の形は起こさない） */
-export function wakesStopped(op, args) {
-  if (isBackgroundForm(op, args)) return false;
+const isBackgroundRead = (op, options) => options?.background === true && BACKGROUND_READS.has(op);
+/** transport の options で裏と示せる読む op の一覧（試験用） */
+export function backgroundReadEntries() { return [...BACKGROUND_READS]; }
+/** 送ると、止まったクラウドを起こしてから届ける op（表に無い op は書く op とみなして起こす。裏の読み取り・形は起こさない） */
+export function wakesStopped(op, args, options) {
+  if (isBackgroundForm(op, args) || isBackgroundRead(op, options)) return false;
   const entry = table.get(op);
   return entry ? entry.kind === 'wake' : true;
 }
 /** 止まっている間は使えない op の、画面に出す文言の鍵（それ以外は null） */
-export function stoppedUnavailableKey(op, args) {
-  if (isBackgroundForm(op, args)) return 'stopped.background';
+export function stoppedUnavailableKey(op, args, options) {
+  if (isBackgroundForm(op, args) || isBackgroundRead(op, options)) return 'stopped.background';
   const entry = table.get(op);
   return entry?.kind === 'unavailable' ? entry.messageKey : null;
 }

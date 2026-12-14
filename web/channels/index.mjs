@@ -85,15 +85,15 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   const invokeOnBase = typeof host.invokeOn === 'function' ? host.invokeOn : null;
   host.invokeBase = invokeBase;
   // extra: 送り先の接続に渡す外側の欄（状態の操作の workspaceId）。host の口が受けない形（hostConnections の request）には載せない
-  host.invokeOn = (hostId, op, args = {}, extra = {}) => {
-    if (!hostId || hostId === 'local') return invokeBase(op, args, extra);
-    if (invokeOnBase) return invokeOnBase(hostId, op, args, extra);
-    if (host.hostConnections) return host.hostConnections.hostConnection(hostId).request(op, args);
+  host.invokeOn = (hostId, op, args = {}, extra = {}, options) => {
+    if (!hostId || hostId === 'local') return invokeBase(op, args, extra, options);
+    if (invokeOnBase) return invokeOnBase(hostId, op, args, extra, options);
+    if (host.hostConnections) return host.hostConnections.hostConnection(hostId).request(op, args, options);
     throw new Error(`No remote transport for host "${hostId}"`);
   };
-  host.invoke = (op, args = {}) => (viewHostId && viewHostId !== 'local'
-    ? host.invokeOn(viewHostId, op, args)
-    : invokeBase(op, args));
+  host.invoke = (op, args = {}, options) => (viewHostId && viewHostId !== 'local'
+    ? host.invokeOn(viewHostId, op, args, {}, options)
+    : invokeBase(op, args, {}, options));
   // 今見ている面がほかのホストのものなら、そのホストの id（手元なら null）。部品が「手元の索引・手元の状態を読んでよいか」を決めるのに使う
   host.viewHostId = () => viewHostId;
   // 「bot を使う」の確認は、その操作が書くホストの設定で行う（ほかのホストに作る bot・ルーティン、ほかのホストのチャンネルへの投稿）
@@ -115,7 +115,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     host.todo = (o) => todoBase({
       ...o,
       hostId: () => (viewHostId && viewHostId !== 'local' ? viewHostId : null),
-      invokeOn: (hostId, op, args) => host.invokeOn(hostId, op, args),
+      invokeOn: (hostId, op, args, extra, options) => host.invokeOn(hostId, op, args, extra, options),
     });
   }
   const controller = new AbortController();
@@ -679,9 +679,9 @@ export function mountClientChannels(ports) {
         sessionTitle: (sessionId) => (remoteHost() ? '' : originTitle(state, sessionId)),
         ensureRows: (ids) => (remoteHost() ? Promise.resolve(false) : ensureListRows(ids)),
         ...o,
-        invoke: (op, args) => {
+        invoke: (op, args, options) => {
           const at = remoteHost();
-          return at && o.invokeOn ? o.invokeOn(at, op, args) : conversationSupport.invoke(op, args);
+          return at && o.invokeOn ? o.invokeOn(at, op, args, {}, options) : conversationSupport.invoke(op, args, options);
         },
         login: conversationSupport.plusLogin, notify, labelOf, logo: (backend) => backendLogo(backend, ''),
         // 要素の無い呼び出しは Chats の今の会話に落ちるので、右クリックのメニューと同じく ToDo が開いている会話を渡す
