@@ -33,7 +33,7 @@ import { strongerMode, looserThanDefault } from '../bots/approval.mjs';
 import { clock as defaultClock } from './clock.mjs';
 import { createRoutineStore, RoutineStoreError, nameProblem, promptProblem, timeoutProblem, APPROVAL_TIMEOUT_DEFAULT_MIN, ROUTINE_NOTIFY, ROUTINE_NOTIFY_DEFAULT } from './store.mjs';
 import { routineNoticeQuiet } from './notice.mjs';
-import { validateTrigger, TriggerError, isTimed, nextFireAt, firesPerWeek } from './schedule.mjs';
+import { validateTrigger, TriggerError, isTimed, nextFireAt, firesPerWeek, zoneOf, withZone } from './schedule.mjs';
 import { eventOfOutcome, fromBotSide, matchingRoutines } from './events.mjs';
 import { createRunner, RunnerError } from './runner.mjs';
 import { routineWorkspaceId } from './workspace.mjs';
@@ -57,11 +57,12 @@ const invalid = (detail) => new RoutineError('INVALID', { detail }, `INVALID ${d
 
 /** トリガの 1 行の言い方（承認カード・記録用。言語を持たない短い印） */
 export function describeTrigger(trigger) {
+  const zone = trigger?.timeZone ? ` (${trigger.timeZone})` : '';
   switch (trigger?.kind) {
-    case 'daily': return `daily ${trigger.at}${trigger.weekdaysOnly ? ' weekdays' : ''}`;
-    case 'weekly': return `weekly ${trigger.days.join(',')} ${trigger.at}`;
-    case 'interval': return `every ${trigger.minutes} min${trigger.window ? ` ${trigger.window.from}-${trigger.window.to}` : ''}`;
-    case 'cron': return `cron ${trigger.expr}`;
+    case 'daily': return `daily ${trigger.at}${trigger.weekdaysOnly ? ' weekdays' : ''}${zone}`;
+    case 'weekly': return `weekly ${trigger.days.join(',')} ${trigger.at}${zone}`;
+    case 'interval': return `every ${trigger.minutes} min${trigger.window ? ` ${trigger.window.from}-${trigger.window.to}${zone}` : ''}`;
+    case 'cron': return `cron ${trigger.expr}${zone}`;
     case 'event': return `on ${trigger.on} (${trigger.scope === 'all' ? 'all conversations' : `${trigger.scope.sessionIds.length} conversation(s)`})`;
     case 'webhook': return 'webhook';
     default: return String(trigger?.kind ?? '');
@@ -82,7 +83,12 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
   const gate = host?.botEnablement;
   const enabled = () => gate?.enabled() ?? true;
   const baselineOf = (r) => Math.max(r.armedAt ?? r.createdAt ?? 0, r.last?.at ?? 0, gate?.since() ?? 0);
-  const withNext = (r) => ({ ...r, nextAt: !enabled() || r.paused || !isTimed(r.trigger) ? null : nextFireAt(r.trigger, baselineOf(r)) });
+  // timeZone: トリガの時刻を読む時刻帯（持たない昔のルーティンはこのホストの OS の時刻帯）。画面が「次は …」を同じ時刻帯で数えるために返す
+  const withNext = (r) => ({
+    ...r,
+    nextAt: !enabled() || r.paused || !isTimed(r.trigger) ? null : nextFireAt(r.trigger, baselineOf(r)),
+    timeZone: isTimed(r.trigger) ? zoneOf(r.trigger) : null,
+  });
   const send = (event) => { try { emit(event); } catch (e) { log('emit failed:', errText(e)); } };
   const changed = (r) => send({ type: 'routinesChanged', routine: withNext(r) });
 
@@ -228,7 +234,10 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
     }
     if (input.trigger !== undefined) {
       const trigger = checkTrigger(input.trigger?.kind === 'webhook' ? { kind: 'webhook', hookId: cur.trigger.kind === 'webhook' ? cur.trigger.hookId : newId('hook', clk.now()) } : input.trigger);
-      if (describeTrigger(trigger) !== describeTrigger(cur.trigger)) {
+      // 時刻帯を言わない直しは、今の時刻帯のまま（言わなかったからといって、ホストの OS の時刻帯へ戻さない）
+      if (isTimed(trigger) && !trigger.timeZone && cur.trigger.timeZone) trigger.timeZone = cur.trigger.timeZone;
+      // 比べるのは時刻帯を明示した形どうし（時刻帯を持たない昔のルーティンは、ホストの時刻帯で動いているので、同じ内容なら変更ではない）
+      if (describeTrigger(withZone(trigger)) !== describeTrigger(withZone(cur.trigger))) {
         next.trigger = trigger; change('trigger', describeTrigger(cur.trigger), describeTrigger(trigger));
         reasons.push(...triggerLoosens(cur.trigger, trigger));
       }

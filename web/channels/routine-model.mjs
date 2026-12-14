@@ -3,7 +3,12 @@
 // i18n-dynamic: channels:routines.text.event.
 // 画面の部品は routine-sheet.mjs・routine-store.mjs。型の正本は core/channels/types.mjs の Routine。
 // 「次は …」の見積もりはここで計算する（編集中の式にも出すため）。保存済みのルーティンの nextAt は routines.list / get が返す値が正で、これは目安。
-// 時刻は PC の現地時刻。曜日は 0=日 … 6=土（Date#getDay と cron の曜日）。
+// 時刻は、トリガの timeZone（IANA の名前）の壁時計。新しく作るルーティンは、作る人の端末の時刻帯（deviceZone）を持つ。
+// 曜日は 0=日 … 6=土（Date#getDay と cron の曜日）。
+import { nextFireAt, isTimed } from '../../core/routines/schedule.mjs';
+
+/** この端末の時刻帯（IANA の名前） */
+export const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export const KINDS = Object.freeze(['daily', 'weekly', 'interval', 'cron', 'event', 'webhook']);
 /** シートに並べる曜日（月 … 日）。値は 0=日 … 6=土 */
@@ -26,14 +31,15 @@ const minutesOf = (s) => { const m = HHMM.exec(s); return m ? Number(m[1]) * 60 
 
 // ---------------------------------------------------------------- 下書き
 
-/** 種類ごとの既定のトリガ。prev があれば引き継げる欄（時刻）を保つ */
+/** 種類ごとの既定のトリガ。prev があれば引き継げる欄（時刻）を保つ。時刻で動く種類は、入れた時刻を、入れた人のこの端末の時刻帯で読む */
 export function defaultTrigger(kind, prev) {
   const at = isHHMM(prev?.at) ? prev.at : '09:00';
+  const timeZone = deviceZone();
   switch (kind) {
-    case 'daily': return { kind, at, weekdaysOnly: false };
-    case 'weekly': return { kind, days: [1], at };
-    case 'interval': return { kind, minutes: 30 };
-    case 'cron': return { kind, expr: '0 9 * * 1-5' };
+    case 'daily': return { kind, at, weekdaysOnly: false, timeZone };
+    case 'weekly': return { kind, days: [1], at, timeZone };
+    case 'interval': return { kind, minutes: 30, timeZone };
+    case 'cron': return { kind, expr: '0 9 * * 1-5', timeZone };
     case 'event': return { kind, on: 'failed', scope: 'all' };
     case 'webhook': return { kind, hookId: '' };
     default: return defaultTrigger('daily', prev);
@@ -59,10 +65,13 @@ export function newDraft({ botId = '', channelId = '', mode = '' } = {}) {
   return { id: null, name: '', botId, channelId, prompt: '', trigger: defaultTrigger('daily'), mode, approvalTimeoutMin: DEFAULT_TIMEOUT, notify: DEFAULT_NOTIFY, paused: false };
 }
 
+/** 保存済みのルーティン（routines.list / get の行）から下書き。時刻帯を持たない昔のルーティンは、行の timeZone（動いている時刻帯）を明示して開く（保存しても動く時刻は変わらない） */
 export function fromRoutine(r) {
+  const trigger = JSON.parse(JSON.stringify(r.trigger ?? defaultTrigger('daily')));
+  if (isTimed(trigger) && !trigger.timeZone && r.timeZone) trigger.timeZone = r.timeZone;
   return {
     id: r.id, name: r.name ?? '', botId: r.botId ?? '', channelId: r.channelId ?? '', prompt: r.prompt ?? '',
-    trigger: JSON.parse(JSON.stringify(r.trigger ?? defaultTrigger('daily'))),
+    trigger,
     mode: r.mode ?? '', approvalTimeoutMin: Number(r.approvalTimeoutMin) || DEFAULT_TIMEOUT,
     notify: NOTIFY_LEVELS.includes(r.notify) ? r.notify : DEFAULT_NOTIFY, paused: Boolean(r.paused),
   };
@@ -74,11 +83,12 @@ export function switchKind(trigger, kind) {
 }
 
 function cleanTrigger(tr) {
+  const zone = tr.timeZone ? { timeZone: tr.timeZone } : {};
   switch (tr.kind) {
-    case 'daily': return { kind: 'daily', at: tr.at, weekdaysOnly: Boolean(tr.weekdaysOnly) };
-    case 'weekly': return { kind: 'weekly', days: WEEK_ORDER.filter((d) => tr.days?.includes(d)).sort((a, b) => a - b), at: tr.at };
-    case 'interval': return { kind: 'interval', minutes: Number(tr.minutes), ...(tr.window?.from && tr.window?.to ? { window: { from: tr.window.from, to: tr.window.to } } : {}) };
-    case 'cron': return { kind: 'cron', expr: String(tr.expr ?? '').trim().replace(/\s+/g, ' ') };
+    case 'daily': return { kind: 'daily', at: tr.at, weekdaysOnly: Boolean(tr.weekdaysOnly), ...zone };
+    case 'weekly': return { kind: 'weekly', days: WEEK_ORDER.filter((d) => tr.days?.includes(d)).sort((a, b) => a - b), at: tr.at, ...zone };
+    case 'interval': return { kind: 'interval', minutes: Number(tr.minutes), ...(tr.window?.from && tr.window?.to ? { window: { from: tr.window.from, to: tr.window.to }, ...zone } : {}) };
+    case 'cron': return { kind: 'cron', expr: String(tr.expr ?? '').trim().replace(/\s+/g, ' '), ...zone };
     case 'event': return { kind: 'event', on: tr.on, scope: tr.scope ?? 'all' };
     default: return { ...tr };
   }
@@ -152,32 +162,9 @@ export function parseCron(expr) {
   return { minute: sets[0], hour: sets[1], dom: sets[2], month: sets[3], dow, domAny: f[2].startsWith('*'), dowAny: f[4].startsWith('*') };
 }
 
-const dayMatches = (c, d) => {
-  const byDom = c.dom.has(d.getDate()), byDow = c.dow.has(d.getDay());
-  if (c.domAny || c.dowAny) return (c.domAny || byDom) && (c.dowAny || byDow);
-  return byDom || byDow;
-};
-
-/** 式に合う次の時刻（after より後。1 年先まで）。無ければ null */
-export function nextCron(expr, after) {
-  const c = typeof expr === 'string' ? parseCron(expr) : expr;
-  if (!c) return null;
-  const start = new Date(after);
-  start.setSeconds(0, 0);
-  start.setMinutes(start.getMinutes() + 1);
-  for (let dayOffset = 0; dayOffset <= 366; dayOffset++) {
-    const day = new Date(start.getFullYear(), start.getMonth(), start.getDate() + dayOffset);
-    if (!c.month.has(day.getMonth() + 1) || !dayMatches(c, day)) continue;
-    for (let h = 0; h < 24; h++) {
-      if (!c.hour.has(h)) continue;
-      for (let m = 0; m < 60; m++) {
-        if (!c.minute.has(m)) continue;
-        const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m).getTime();
-        if (at >= start.getTime()) return at;
-      }
-    }
-  }
-  return null;
+/** 式に合う次の時刻（after より後）。zone はトリガの時刻帯（省くとこの端末の時刻帯）。無ければ null。数え方はサーバーと同じ部品（core/routines/cron.mjs） */
+export function nextCron(expr, after, zone = deviceZone()) {
+  try { return nextFireAt({ kind: 'cron', expr, timeZone: zone }, after); } catch { return null; }
 }
 
 /** 式の読み下し。よくある形（毎日・平日・曜日の指定で、時刻が 1 つ）だけ。それ以外は null */
@@ -193,25 +180,14 @@ export function describeCron(expr) {
 
 // ---------------------------------------------------------------- 次の時刻の見積もり
 
-function atOnDay(day, hhmm) {
-  const [h, m] = hhmm.split(':').map(Number);
-  return new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m).getTime();
-}
-
-/** 次に動く時刻（ms）。毎日・毎週・cron だけ（間隔は前回からなので見積もらない。イベント・webhook は時刻を持たない） */
+/**
+ * 次に動く時刻（ms）。毎日・毎週・cron だけ（間隔は前回からなので見積もらない。イベント・webhook は時刻を持たない）。
+ * 時刻はトリガの timeZone で読む（無ければこの端末の時刻帯）。サーバーが実際に動かす時刻と同じ計算
+ */
 export function nextRun(trigger, after = Date.now()) {
-  if (trigger?.kind === 'cron') return nextCron(trigger.expr, after);
+  if (trigger?.kind === 'cron') return nextCron(trigger.expr, after, trigger.timeZone);
   if ((trigger?.kind !== 'daily' && trigger?.kind !== 'weekly') || !isHHMM(trigger.at)) return null;
-  const from = new Date(after);
-  for (let i = 0; i <= 8; i++) {
-    const day = new Date(from.getFullYear(), from.getMonth(), from.getDate() + i);
-    const wd = day.getDay();
-    if (trigger.kind === 'daily' && trigger.weekdaysOnly && (wd === 0 || wd === 6)) continue;
-    if (trigger.kind === 'weekly' && !trigger.days?.includes(wd)) continue;
-    const at = atOnDay(day, trigger.at);
-    if (at > after) return at;
-  }
-  return null;
+  try { return nextFireAt({ ...trigger, timeZone: trigger.timeZone ?? deviceZone() }, after); } catch { return null; }
 }
 
 /** 今日・明日・それ以外のどれか。画面が「今日 23:00」「明日 9:00」「10/6（月）9:00」に整える */

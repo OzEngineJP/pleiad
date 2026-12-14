@@ -1,12 +1,14 @@
 // 5 欄の cron 式（分 時 日 月 曜日）の解析と、次に当たる時刻の計算（R1）。依存を足さず、秒は持たない。
-// 時刻は PC の現地時刻（Date の getHours など）。SDK も DOM も import しない純粋な部品。
+// 時刻は時刻帯（zone。省くとこのプロセスの OS の時刻帯）の壁時計。SDK も DOM も import しない純粋な部品。
 //
 //   parseCron(expr) → { expr, minute, hour, dom, month, dow, domAny, dowAny }   … 各欄は値の Set。曜日は 0〜6（日曜が 0。7 も日曜）。解析できなければ CronError
 //   cronProblem(expr) → string | null                                           … 検査だけ（画面・ops の INVALID の理由）
-//   nextCron(spec, after) → ms | null                                           … after（ms）より後の、いちばん早い一致の時刻（秒以下は 0）。8 年探して無ければ null（2 月 30 日など）
+//   nextCron(spec, after, zone?) → ms | null                                    … after（ms）より後の、いちばん早い一致の時刻（秒以下は 0）。8 年探して無ければ null（2 月 30 日など）
 //
 // 欄の書き方: `*`・`a`・`a-b`・`a,b,c`・`*/n`・`a-b/n`・`a/n`（a から最後まで n おき）。月と曜日は英語の 3 字（jan〜dec・sun〜sat）も読める。
 // 日と曜日の両方を絞ったときは、cron の習わしどおり「どちらかに当たれば」（片方が `*` なら、もう片方だけで決まる）。
+import { DAY_MS, dayResolver, hostZone, wallClock } from './zone.mjs';
+
 export class CronError extends Error {
   constructor(detail) { super(detail); this.name = 'CronError'; this.detail = detail; }
 }
@@ -78,32 +80,36 @@ export function cronProblem(expr) {
   try { parseCron(expr); return null; } catch (e) { if (e instanceof CronError) return e.detail; throw e; }
 }
 
-const dayMatches = (spec, date) => {
-  if (!spec.month.has(date.getMonth() + 1)) return false;
-  const dom = spec.dom.has(date.getDate());
-  const dow = spec.dow.has(date.getDay());
+const dayMatches = (spec, month, date, weekday) => {
+  if (!spec.month.has(month)) return false;
+  const dom = spec.dom.has(date);
+  const dow = spec.dow.has(weekday);
   if (spec.domAny && spec.dowAny) return true;
   if (spec.domAny) return dow;
   if (spec.dowAny) return dom;
   return dom || dow;
 };
 
-/** after（ms）より後の、いちばん早い一致。夏時間で存在しない時刻は飛ばす。見つからなければ null */
-export function nextCron(spec, after) {
-  const base = new Date(after);
+/**
+ * after（ms）より後の、いちばん早い一致。式は zone（IANA の名前。省くとこのプロセスの OS の時刻帯）の壁時計で読む。
+ * 夏時間で存在しない時刻は飛ばす。見つからなければ null
+ */
+export function nextCron(spec, after, zone = hostZone()) {
+  const base = wallClock(after, zone);
   const hours = [...spec.hour].sort((a, b) => a - b);
   const minutes = [...spec.minute].sort((a, b) => a - b);
-  const end = new Date(base.getFullYear() + SEARCH_YEARS, base.getMonth(), base.getDate()).getTime();
-  for (let day = new Date(base.getFullYear(), base.getMonth(), base.getDate()); day.getTime() <= end; day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)) {
-    if (!dayMatches(spec, day)) continue;
-    // 探し始めの日は、基準の時より前の時は見なくてよい（毎分の式を何千回も数えるときの無駄を省く）
-    const sameDay = day.getTime() === new Date(base.getFullYear(), base.getMonth(), base.getDate()).getTime();
+  const first = Date.UTC(base.year, base.month - 1, base.day);
+  for (let i = 0; i <= SEARCH_YEARS * 366; i++) {
+    const dayW = first + i * DAY_MS;      // 壁時計の日の 0:00（暦の計算だけなので UTC の欄で読む）
+    const day = new Date(dayW);
+    if (!dayMatches(spec, day.getUTCMonth() + 1, day.getUTCDate(), day.getUTCDay())) continue;
+    const resolve = dayResolver(dayW, zone);
     for (const h of hours) {
-      if (sameDay && h < base.getHours()) continue;
+      // 探し始めの日は、基準の時より前の時は見なくてよい（毎分の式を何千回も数えるときの無駄を省く）
+      if (i === 0 && h < base.hour) continue;
       for (const m of minutes) {
-        const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m, 0, 0);
-        if (at.getHours() !== h || at.getMinutes() !== m) continue;   // 夏時間の隙間
-        if (at.getTime() > after) return at.getTime();
+        const { at, exact } = resolve(h, m);
+        if (exact && at > after) return at;     // exact でないのは夏時間の隙間
       }
     }
   }

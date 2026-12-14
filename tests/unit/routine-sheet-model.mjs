@@ -3,9 +3,10 @@ import { withPage } from '../lib/channels-page.mjs';
 // ルーティンの編集のシート・脇・見出しの決まりごと（web/channels/routine-model.mjs・routine-store.mjs。DOM に触れない）と、入口の配線。
 // 画面の打鍵は tests/browser/routine-sheet.cjs。
 import {
-  KINDS, DISABLED_KINDS, defaultTrigger, defaultRoutineMode, validRoutineMode, newDraft, fromRoutine, switchKind, fieldsOf, sameDraft, validate,
+  KINDS, DISABLED_KINDS, deviceZone, defaultTrigger, defaultRoutineMode, validRoutineMode, newDraft, fromRoutine, switchKind, fieldsOf, sameDraft, validate,
   parseCron, nextCron, describeCron, nextRun, dayKind, sortForSide, lastFailed, listOf, applyChange, minutesText, triggerText, daysText, timeText,
 } from '../../web/channels/routine-model.mjs';
+import { nextFireAt } from '../../core/routines/schedule.mjs';
 import { createRoutineStore, getRoutineStore, routineStoreEvent } from '../../web/channels/routine-store.mjs';
 
 export const name = 'routine-sheet-model';
@@ -72,7 +73,7 @@ export default async function (t) {
   t.ok('cron: 平日の 9:00 の次は、土曜からなら月曜 10/5', fmtTime(nextCron('0 9 * * 1-5', at(2026, 10, 3, 10, 0))) === '10/5 9:00', fmtTime(nextCron('0 9 * * 1-5', at(2026, 10, 3, 10, 0))));
   t.ok('cron: 今ちょうどの分は含めない（その次）', fmtTime(nextCron('30 9 * * *', at(2026, 10, 5, 9, 30))) === '10/6 9:30' && fmtTime(nextCron('30 9 * * *', at(2026, 10, 5, 9, 29))) === '10/5 9:30');
   t.ok('cron: 日と曜日の両方を指定したときはどちらかに合えばよい（OR）', fmtTime(nextCron('0 0 1 * 1', at(2026, 10, 3, 0, 0))) === '10/5 0:00' && fmtTime(nextCron('0 0 1 * 1', at(2026, 10, 30, 12, 0))) === '11/1 0:00');
-  t.ok('cron: 月の指定・うるう日（2/29）を見る。1 年先までに無ければ null', fmtTime(nextCron('0 12 29 2 *', at(2027, 12, 1))) === '2/29 12:00' && nextCron('0 12 31 2 *', at(2026, 3, 1)) === null && nextCron('0 12 29 2 *', at(2026, 3, 1)) === null);
+  t.ok('cron: 月の指定・うるう日（2/29）を見る。サーバーと同じ探索（数年先まで）でも無ければ null', fmtTime(nextCron('0 12 29 2 *', at(2027, 12, 1))) === '2/29 12:00' && nextCron('0 12 31 2 *', at(2026, 3, 1)) === null && nextCron('0 12 29 2 *', at(2026, 3, 1)) === at(2028, 2, 29, 12, 0));
   t.ok('cron: 読めない式は null', nextCron('x', 0) === null);
   t.ok('cron の読み下し: 毎日・平日・曜日の指定。それ以外は null', JSON.stringify(describeCron('0 9 * * *')) === '{"kind":"daily","at":"09:00"}'
     && JSON.stringify(describeCron('30 7 * * 1-5')) === '{"kind":"weekdays","at":"07:30"}' && JSON.stringify(describeCron('0 9 * * 1,4')) === '{"kind":"weekly","at":"09:00","days":[1,4]}'
@@ -213,4 +214,30 @@ export default async function (t) {
     t.ok('試しに動かす操作は保存先を指定して試行だけを頼む', trials[0]?.routineId === 'r1' && trials[0].dryRun === true);
     sheet.dismiss();
   });
+
+  // ---- 時刻帯: 画面で入れた時刻 = サーバーが動かす時刻。入力は端末の時刻帯で読み、見積もりもサーバーと同じ式で出す
+  {
+    const dev = deviceZone();
+    const wallIn = (ms, timeZone) => new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(ms);
+    t.ok('時刻帯: 新しいトリガ（毎日・毎週・間隔・cron）は作る人の端末の時刻帯を持つ。出来事・webhook は持たない',
+      ['daily', 'weekly', 'interval', 'cron'].every((k) => defaultTrigger(k).timeZone === dev) && !('timeZone' in defaultTrigger('event')) && !('timeZone' in defaultTrigger('webhook')));
+    const legacyRow = { id: 'r_1', name: '朝', botId: 'b_owl', channelId: 'c_daily', prompt: 'p', trigger: { kind: 'daily', at: '09:00', weekdaysOnly: false }, mode: 'default', approvalTimeoutMin: 30, paused: false, timeZone: 'Etc/UTC' };
+    const opened = fromRoutine(legacyRow);
+    t.ok('時刻帯: 時刻帯の無い前の版のルーティンを開くと、いま動いている時刻帯（行の timeZone）が入る。直さず保存しても発火の時刻は変わらない',
+      opened.trigger.timeZone === 'Etc/UTC' && fieldsOf(opened).trigger.timeZone === 'Etc/UTC');
+    t.ok('時刻帯: 時刻帯を持つトリガはそのまま開く（行の timeZone で上書きしない）', fromRoutine({ ...legacyRow, trigger: { ...legacyRow.trigger, timeZone: 'Asia/Tokyo' } }).trigger.timeZone === 'Asia/Tokyo');
+    t.ok('時刻帯: 間隔（時間帯なし）は時刻帯を保存しない・時間帯ありなら保存する',
+      !('timeZone' in fieldsOf({ ...base(), trigger: { kind: 'interval', minutes: 30, timeZone: dev } }).trigger)
+      && fieldsOf({ ...base(), trigger: { kind: 'interval', minutes: 30, window: { from: '09:00', to: '18:00' }, timeZone: dev } }).trigger.timeZone === dev);
+    // 画面の見積もり = サーバーの nextFireAt（同じ関数）。クラウドのホスト（UTC）に PC（JST）から作っても、入れた時刻が実際の時刻
+    const after = Date.UTC(2026, 11, 14, 0, 0);
+    const tokyoCron = { kind: 'cron', expr: '0 9 28 * *', timeZone: 'Asia/Tokyo' };
+    t.ok('時刻帯: 見積もり（nextRun）は、トリガの時刻帯で数える（`0 9 28 * *` の Asia/Tokyo は 12/28 00:00Z = 9:00 JST）。UTC なら 09:00Z',
+      nextRun(tokyoCron, after) === Date.UTC(2026, 11, 28, 0, 0) && nextRun({ ...tokyoCron, timeZone: 'UTC' }, after) === Date.UTC(2026, 11, 28, 9, 0) && wallIn(nextRun(tokyoCron, after), 'Asia/Tokyo') === '09:00');
+    t.ok('時刻帯: 毎日・毎週・cron の見積もりも、サーバー（nextFireAt）と同じ瞬間になる（間隔は画面で見積もらない）', [
+      { kind: 'daily', at: '09:00', weekdaysOnly: false, timeZone: 'Asia/Tokyo' }, { kind: 'daily', at: '09:00', weekdaysOnly: true, timeZone: 'America/New_York' }, { kind: 'weekly', days: [1], at: '07:00', timeZone: 'Asia/Tokyo' },
+      { kind: 'cron', expr: '*/15 9-17 * * 1-5', timeZone: 'Europe/London' },
+    ].every((tr) => nextRun(tr, after) === nextFireAt(tr, after) && nextRun(tr, after) !== null));
+    t.ok('時刻帯: 見積もりの時刻帯を省けば端末の時刻帯（画面の入力はそれで読む）', nextCron('0 9 * * *', after) === nextCron('0 9 * * *', after, dev));
+  }
 }
