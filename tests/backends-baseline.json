@@ -15,7 +15,7 @@
     "core/effort.mjs": 3,
     "core/hook-adapter.mjs": 33,
     "core/hooks-config.mjs": 52,
-    "core/hooks-copy.mjs": 51,
+    "core/hooks-copy.mjs": 48,
     "core/hooks-plan.mjs": 13,
     "core/hooks-unify.mjs": 10,
     "core/mcp-config.mjs": 8,
