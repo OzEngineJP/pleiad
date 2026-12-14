@@ -21,7 +21,11 @@
       絞り、それ以外の store.setPref( の呼び出しは、同じ行に `ops-allow-setpref: 理由` の印を付けたものだけ。印の数（setPrefAllowed）は増やせない。
    4. human-only は 5 つに限る。基準の human-only・操作の risk: human-only（検査用の probe.* を除く）・設定の risk: human-only は、
       core/ops/policy.mjs の HUMAN_ONLY にあるもの（操作は legacyCommand か、WS のコマンドを持たない操作の id）だけ。逆に HUMAN_ONLY にあるものは human-only のまま（todo や write にしない）。
-   5. 自己診断（npm test でも回す）。 */
+   5. 画面へ送る出来事の網羅。core/ が画面へ送る出来事の type（emitGlobal({ type: 'x' })・emit({ … })・{ kind: P.EVENT, event: { type: 'x' } }・const event = { type: 'x' }）は、
+      core/protocol.mjs の EVENTS か core/backends/contract.mjs の BACKEND_EVENTS にある（別のホストから届いたときの扱いを表で決める元になる）。
+      type を式で組み立てて読めない送り口は DYNAMIC_EVENT_TYPE_SITES に理由付きで載せる。画面へは行かない内部の message は EVENT_SCAN_EXCEPTIONS に理由付きで載せる。
+      既存の出来事をそのまま渡す中継（emitGlobal(event)・{ ...event }）は、組み立てた所で読むので対象にしない。desktop/ は tests/lib/source-read-allow.json の許可が無いので読まない。
+   6. 自己診断（npm test でも回す）。 */
 import './lib/source-read-guard.cjs';
 import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -62,6 +66,128 @@ export function scanSetPrefCalls(root = ROOT) {
     });
   }
   return calls;
+}
+
+/* ==================== 画面へ送る出来事の種類の静的な走査 ==================== */
+
+/** 画面へ送る出来事に見えるが、画面へは行かないもの（別の経路の message）。[ファイル, 種類, 理由] */
+export const EVENT_SCAN_EXCEPTIONS = Object.freeze([
+  ['core/chrome/input.mjs', 'fields', 'Chrome の入力の補助へ渡す内部の message。WS の出来事ではない'],
+  ['core/chrome/input.mjs', 'dialog', 'Chrome の入力の補助へ渡す内部の message。WS の出来事ではない'],
+  ['core/chrome/input.mjs', 'dismiss', 'Chrome の入力の補助へ渡す内部の message。WS の出来事ではない'],
+  ['core/chrome/input.mjs', 'file', 'Chrome の入力の補助へ渡す内部の message。WS の出来事ではない'],
+  ['core/chrome/input.mjs', 'keyboard', 'Chrome の入力の補助へ渡す内部の message。WS の出来事ではない'],
+  ['core/voice/stt.mjs', 'speaking', '音声認識の内部の通知（stt の購読者へ渡す）。WS の出来事ではない'],
+  ['core/voice/stt.mjs', 'busy', '音声認識の内部の通知（stt の購読者へ渡す）。WS の出来事ではない'],
+  ['core/voice/stt.mjs', 'partial', '音声認識の内部の通知（stt の購読者へ渡す）。WS の出来事ではない'],
+]);
+
+/** type をリテラルで読めない送り口。[ファイル, type の式の先頭, 理由]。増やすときは理由を書く */
+export const DYNAMIC_EVENT_TYPE_SITES = Object.freeze([]);
+
+function stripEventComments(text) {
+  return text
+    .replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
+    .replace(/^(\s*)\/\/.*$/gm, '$1');
+}
+
+const EVENT_OBJECT_OPENERS = [
+  /\b(?:emitGlobal|emit)\(\s*(?=\{)/g, // emitGlobal({ type: '…' }) / emit({ … })
+  /\bevent:\s*(?=\{)/g, // { kind: P.EVENT, event: { type: '…' } }
+  /\b(?:const|let|var)\s+(?:event|evt|frame|payload)\s*=\s*(?=\{)/g, // const event = { type: '…' }
+];
+
+/** text[start] の `{` から、最上位の項目（, 区切り）を返す。文字列と入れ子の括弧の中の , では切らない */
+function topLevelProps(text, start) {
+  const props = [];
+  let depth = 0;
+  let from = start + 1;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      for (i++; i < text.length && text[i] !== ch; i++) if (text[i] === '\\') i++;
+      continue;
+    }
+    if (ch === '{' || ch === '[' || ch === '(') depth++;
+    else if (ch === '}' || ch === ']' || ch === ')') {
+      depth--;
+      if (depth === 0) { props.push(text.slice(from, i)); return props; }
+    } else if (ch === ',' && depth === 1) { props.push(text.slice(from, i)); from = i + 1; }
+  }
+  return props;
+}
+
+/** type の式から文字列のリテラルを取り出す。三項の「? a : b」は a と b。読めなければ null */
+function literalTypes(expr) {
+  const q = expr.search(/\?(?![.?])/); // 三項の ?（?. と ?? ではない）
+  const body = q >= 0 ? expr.slice(q + 1) : expr;
+  const lits = [...body.matchAll(/(['"])([A-Za-z][\w.:-]*)\1/g)].map((m) => m[2]);
+  const rest = body.replace(/(['"])([A-Za-z][\w.:-]*)\1/g, '').replace(/[\s?:()]/g, '');
+  return lits.length && !rest ? lits : null;
+}
+
+/**
+ * core/ の中で、画面へ送る出来事に type として載せているリテラルを集める。
+ * 形: emitGlobal({ type: 'x' }) / emit({ type: 'x' }) / `event: { type: 'x' }`（{ kind: P.EVENT, event }）/ `const event = { type: 'x' }`。
+ * 戻り: { types: [{ type, file, line }], dynamic: [{ file, line, expr }] }（dynamic は type をリテラルで読めなかった送り口）
+ * 読めない形（既存の出来事を { ...event } や emitGlobal(event) でそのまま渡す中継）は、組み立てた所で読むので拾わない。
+ */
+export function scanEmittedEventTypes(root = ROOT) {
+  const types = [];
+  const dynamic = [];
+  for (const file of walk(path.join(root, 'core'))) {
+    const rel = path.relative(root, file).replace(/\\/g, '/');
+    const text = stripEventComments(readFileSync(file, 'utf8'));
+    for (const opener of EVENT_OBJECT_OPENERS) {
+      for (const m of text.matchAll(opener)) {
+        const start = m.index + m[0].length;
+        const line = text.slice(0, start).split('\n').length;
+        for (const prop of topLevelProps(text, start)) {
+          const typed = /^\s*type\s*(?::\s*([\s\S]+?))?\s*$/.exec(prop);
+          if (!typed) continue;
+          const expr = typed[1] === undefined ? 'type' : typed[1].trim();
+          const lits = typed[1] === undefined ? null : literalTypes(expr);
+          if (lits) for (const type of lits) types.push({ type, file: rel, line });
+          else dynamic.push({ file: rel, line, expr });
+        }
+      }
+    }
+  }
+  return { types, dynamic };
+}
+
+/**
+ * 画面へ送る出来事の種類が、WS の出来事の一覧（EVENTS ∪ BACKEND_EVENTS）に載っている。
+ * 載っていない種類は、別のホストから届いたときの扱い（web/client-wire/remote-events.mjs の表）も決められない。
+ * @param scanned  scanEmittedEventTypes() の結果
+ * @param wire     EVENTS と BACKEND_EVENTS の種類の集合（Set）
+ * @param exceptions / dynamicSites  上の 2 つの許可の一覧（試験で差し替える）
+ */
+export function checkEmittedEvents({ scanned, wire, exceptions = EVENT_SCAN_EXCEPTIONS, dynamicSites = DYNAMIC_EVENT_TYPE_SITES }) {
+  const problems = [];
+  const add = (rule, message) => problems.push({ rule, message });
+  const excepted = new Set(exceptions.map(([file, type]) => `${file}\u0000${type}`));
+  const seen = new Set();
+  for (const { type, file, line } of scanned.types) {
+    if (wire.has(type)) continue;
+    if (excepted.has(`${file}\u0000${type}`)) { seen.add(`${file}\u0000${type}`); continue; }
+    add('event-undeclared', `${file}:${line} が画面へ送る種類 '${type}' が、core/protocol.mjs の EVENTS にも core/backends/contract.mjs の BACKEND_EVENTS にも無い。EVENTS に足し、web/client-wire/remote-events.mjs の表で別のホストから届いたときの扱いも決める（画面へ送らないものなら tests/lint-ops.mjs の EVENT_SCAN_EXCEPTIONS に理由を書く）`);
+  }
+  for (const [file, type, reason] of exceptions) {
+    if (!reason) add('event-exception-reason', `EVENT_SCAN_EXCEPTIONS の ${file} ${type} に理由が無い`);
+    else if (wire.has(type)) add('event-exception-stale', `EVENT_SCAN_EXCEPTIONS の ${file} ${type} は EVENTS にある。許可から外す`);
+    else if (!seen.has(`${file}\u0000${type}`)) add('event-exception-stale', `EVENT_SCAN_EXCEPTIONS の ${file} ${type} は、もうそのファイルに無い。許可から外す`);
+  }
+  const allowedDynamic = new Set();
+  for (const d of scanned.dynamic) {
+    const hit = dynamicSites.find(([file, head]) => file === d.file && d.expr.startsWith(head));
+    if (hit && hit[2]) allowedDynamic.add(hit);
+    else add('event-dynamic', `${d.file}:${d.line} は type を式（${d.expr.slice(0, 50)}）で組み立てていて、リテラルで読めない。リテラルに直すか、tests/lint-ops.mjs の DYNAMIC_EVENT_TYPE_SITES に理由付きで載せる`);
+  }
+  for (const site of dynamicSites) {
+    if (!allowedDynamic.has(site)) add('event-dynamic-stale', `DYNAMIC_EVENT_TYPE_SITES の ${site[0]} ${site[1]} は、もう読めない形として現れない。許可から外す`);
+  }
+  return problems;
 }
 
 /* ==================== 検査 ==================== */
@@ -157,7 +283,9 @@ async function main() {
     console.log('tests/ops-baseline.json を縮めた（足すことはしない）。');
     return;
   }
-  const problems = checkCoverage(inputs);
+  const { EVENTS } = await import(pathToFileURL(path.join(ROOT, 'core', 'protocol.mjs')).href);
+  const { BACKEND_EVENTS } = await import(pathToFileURL(path.join(ROOT, 'core', 'backends', 'contract.mjs')).href);
+  const problems = [...checkCoverage(inputs), ...checkEmittedEvents({ scanned: scanEmittedEventTypes(), wire: new Set([...EVENTS, ...Object.keys(BACKEND_EVENTS)]) })];
   for (const p of problems) console.log(`NG ${p.rule}: ${p.message}`);
   if (problems.length) process.exit(1);
   console.log('OK');
