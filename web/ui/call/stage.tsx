@@ -68,7 +68,8 @@ export function BotTile({ bot, style }: { bot: View['bots'][number]; style?: CSS
       </div>
     </Frame>;
   }
-  const label = bot.status === 'error' ? (bot.reason && bot.reason !== 'prepare' ? botReason(bot.reason) : t('channels:call.v2.bot.error'))
+  const label = bot.silent === 'owner' ? t('channels:call.v2.bot.ownerAway')
+    : bot.status === 'error' ? (bot.reason && bot.reason !== 'prepare' ? botReason(bot.reason) : t('channels:call.v2.bot.error'))
     : bot.status === 'speaking' ? t('channels:call.v2.bot.speaking')
     : bot.status === 'thinking' ? t('channels:call.v2.bot.thinking')
     : bot.status === 'hearing' ? t('channels:call.v2.bot.hearing') : t('channels:call.v2.bot.listening');

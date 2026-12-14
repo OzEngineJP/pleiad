@@ -186,7 +186,7 @@ import { summaryModels, summaryResetAt } from './notetaker/summary.mjs';
 import { cloudVoiceReady } from './voice/cloud-models.mjs';
 import { createVoiceHost, VOICE_PATH } from './voice/host.mjs';
 import { voicesReferenceCheckOf } from './voice/notes-voices.mjs';
-import { cloudDmSession, cloudChatAllowed, voiceAllowed as voiceAccess, notesAllowed as notesAccess } from './voice/access.mjs';
+import { cloudChatAllowed, voiceAllowed as voiceAccess, notesAllowed as notesAccess } from './voice/access.mjs';
 import { createCallRoutes } from './bots/call-reply.mjs';
 import { createCallHost } from './call/host.mjs';
 import { createCallRecords } from './call/records.mjs';
@@ -3978,9 +3978,13 @@ const voiceScreens = createVoiceScreens();
 // イメージは読み取り専用。音声の各断片を送るたびにファイルを調べない。
 const voiceImageReady = sharedHostCloud && cloudVoiceReady();
 const cloudVoiceAvailable = scope => cloudChatAllowed(scope, cloudRuntime, isReviewMode(), () => voiceImageReady);
+// 通話の声は AI チャットと違い、ホストの持ち主以外のメンバーも使う（課金はそれぞれの人）。部屋への権限は通話の席で見る。
+const cloudCallAvailable = scope => cloudChatAllowed(scope, cloudRuntime, isReviewMode(), () => voiceImageReady, true);
+const roleCurrent = async scope => await orgRoles.roleOf(scope.tenantId, scope.uid) === scope.workspaceRole;
+const checkVoiceCall = async scope => cloudCallAvailable(scope) && await roleCurrent(scope);
 
 async function checkVoiceChat(scope, id, ownerUid = hostOwnerUid()) {
-  if (!cloudVoiceAvailable(scope) || await orgRoles.roleOf(scope.tenantId, scope.uid) !== scope.workspaceRole) return false;
+  if (!cloudVoiceAvailable(scope) || !await roleCurrent(scope)) return false;
   if (id === null) return true;
   for (const command of ['watchSession', 'sendMessage']) {
     if (browserCommandTarget(command, { sessionId: id }, browserLevel(scope)) !== id) return false;
@@ -4280,15 +4284,13 @@ server.on("upgrade", (req, socket, head) => {
     if (sharedHostCloud && (cloudRuntime.tenantId || browserScope?.workspaceKind === 'organization') &&
         modes.length === 1 && modes[0] === 'call') {
       const caller = voiceScreens.get(browserScope);
-      if (!caller?.live() || !cloudVoiceAvailable(browserScope)) {
+      if (!caller?.live() || !cloudCallAvailable(browserScope)) {
         socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); return socket.destroy();
       }
       return voiceHost.upgrade(req, socket, head, {
         call: true, ...callActor(browserScope, caller.connId, browserWorkspaceKey(browserScope), caller.live),
-        // PC のサインインがないホストでは、照合済みの起動者が DM の所有者。
-        screen: caller, check: id => checkVoiceChat(browserScope, id, hostOwnerUid() ?? cloudRuntime.uid),
+        screen: caller, check: () => checkVoiceCall(browserScope),
         actor: actorOf(browserScope) ?? { actorUid: browserScope.uid },
-        dmSession: target => cloudDmSession(target, botHost.opsDeps()),
       });
     }
     const allowed = !cloudChat && modes.length <= 1 && (!modes.length || ['call', 'notes'].includes(modes[0])) &&
@@ -14534,7 +14536,7 @@ wss.on("connection", (ws, req) => {
   if (browserHandle !== undefined && !browserScope) return ws.close(1008);
   if (isNonOwnerScope(browserScope) && sharedTurns.isRemoved(browserWorkspaceKey(browserScope))) return ws.close(4401, 'account');
   if (browserScope) browserConnections.set(ws, browserScope);
-  const voiceScreen = cloudVoiceAvailable(browserScope) ? voiceScreens.open(browserScope, ws) : null;
+  const voiceScreen = cloudCallAvailable(browserScope) ? voiceScreens.open(browserScope, ws) : null;
   if (isNonOwnerScope(browserScope)) {
     sharedWsConnections.add(ws);
     sharedRecheck.watch();
@@ -14580,7 +14582,9 @@ wss.on("connection", (ws, req) => {
     // 通話モード（/voice-ws）に対応している。この PC の画面・中継越しのペアリング済み端末（スマホ・リモートの窓）・ブラウザー範囲が remote の画面。
     // 鍵はホストが持ったまま（音声だけが中継を通る）。ブラウザー範囲が conversation の画面には出さない（docs/specs/web.md）
     voice: voiceAllowed({ local, via, browserScope }) ? 1 : 0,
-    ...(voiceScreen ? { cloudChatVoice: 1 } : {}),
+    // クラウドの声: チャットはホストの持ち主だけ、通話は組織のメンバー全員（それぞれの券で読む）
+    ...(voiceScreen && cloudVoiceAvailable(browserScope) ? { cloudChatVoice: 1 } : {}),
+    ...(voiceScreen ? { cloudCallVoice: 1 } : {}),
     // 画面の言語。setting は設定値（auto|ja|en）、lang は実際に使う言語（ja|en）、explicit は利用者か環境変数で明示的に選ばれているか
     locale,
     // 送信予定の時刻をこの PC の時刻でも添えるため（見ている端末と時刻帯が違うとき）

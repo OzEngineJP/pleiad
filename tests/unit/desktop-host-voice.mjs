@@ -1,6 +1,6 @@
 // PC 版（デスクトップ）から、手元以外のホスト（組織のクラウド・中継越しの別の PC）の通話の声の口（/voice-ws?mode=call）を開く契約の試験。
 //   - 声の口は画面と同じ端末内プロキシ（/ws を張ったのと同じ URL とトークン）の /voice-ws へつなぐ。ホストの本人確認（署名つきの札・組織・世代）はプロキシの先でそのまま掛かる
-//   - ホストが ready で声を名乗らない（voice も cloudChatVoice も無い）ときは開かない
+//   - ホストが ready で声を名乗らない（voice も cloudCallVoice も cloudChatVoice も無い）ときは開かない
 //   - 部屋の種類（DM・チャンネル・スレッド）で口の開け方は変わらない
 import { createTransport } from '../../web/transport.mjs';
 import { createDesktopHostConnection } from '../../web/desktop-host-transport.mjs';
@@ -59,6 +59,18 @@ export default async function (t) {
     await connected;
     link?.send({ t: 'hello' });
     t.ok('開いたあとは JSON を送れる', ws?.sent.length === 1);
+    link?.close();
+    conn.close();
+  }
+
+  // 通話の口を返す組織のクラウド（ready.cloudCallVoice だけ。持ち主でないメンバーはこれだけが返る）: 同じ口で開く
+  {
+    const { conn, sockets } = await rig({ cloudCallVoice: 1, voice: 0 });
+    const link = conn.createVoiceLink?.({ mode: 'call', onJson() {}, onAudio() {}, onClose() {} });
+    const connected = link?.connect();
+    t.ok('ready.cloudCallVoice だけを返す組織のクラウドにも、同じ口で開く', sockets[1]?.url === 'ws://127.0.0.1:52010/voice-ws?mode=call&token=tok');
+    sockets[1]?.open();
+    await connected;
     link?.close();
     conn.close();
   }

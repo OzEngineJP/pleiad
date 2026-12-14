@@ -209,9 +209,9 @@ export function createDesktopHostConnection(hostId, {
   }
   void start();
 
-  // ホストが ready で声を名乗る（組織のクラウドの cloudChatVoice・中継越しの別の PC の voice）ときだけ開く。許すかどうかは先のホストが決める
+  // ホストが ready で声を名乗る（組織のクラウドの cloudCallVoice、通話の口を持たない旧いクラウドの cloudChatVoice、中継越しの別の PC の voice）ときだけ開く。許すかどうかは先のホストが決める
   function openVoiceSocket(mode) {
-    if (closed || !proxyUrl || !ready || (ready.cloudChatVoice !== 1 && ready.voice !== 1)) throw new Error('Host voice unavailable');
+    if (closed || !proxyUrl || !ready || (ready.cloudCallVoice !== 1 && ready.cloudChatVoice !== 1 && ready.voice !== 1)) throw new Error('Host voice unavailable');
     return new WebSocketCtor(proxyVoiceUrl(proxyUrl, mode));
   }
 

@@ -102,6 +102,7 @@ export function BotAv({ name }: { name: string }) {
 export function botReason(reason: string | undefined) {
   switch (reason) {
     case 'tts': return t('channels:call.v2.bot.reason.noVoice');
+    case 'usage': return t('channels:call.v2.bot.reason.usage');
     case 'daily': return t('channels:call.v2.bot.reason.daily');
     case 'call': return t('channels:call.v2.bot.reason.call');
     default: return t('channels:call.v2.bot.unavailable');

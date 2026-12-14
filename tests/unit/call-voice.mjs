@@ -6,6 +6,7 @@ import { createVoiceUsage } from '../../core/voice/usage.mjs';
 import { generate } from '../lib/fake-tts-runner.mjs';
 import { EventEmitter } from 'node:events';
 import { createCallVoice } from '../../core/voice/call-voice.mjs';
+import { createVoiceSlot } from '../../core/voice/cloud.mjs';
 import { createCallRoomsV2, SEAT_MS } from '../../core/call/room.mjs';
 import { createCallTranscript } from '../../core/call/transcript.mjs';
 import { callReply, createCallRoutes } from '../../core/bots/call-reply.mjs';
@@ -651,7 +652,7 @@ async function testCallBots(t, dir) {
   // 最後の画面が先に切れ、返事のストリームを開いたまま通話記録を閉じる。
   const cloudVoice = createCallVoice({
     transcript, usage, sockets: new Map(), now: clock.now, getPrefs: async () => ({}),
-    uiLang: () => 'en', phrases: () => ({}), reserve: clients => ({ clients, release() {} }),
+    uiLang: () => 'en', phrases: () => ({}), reserve: clients => ({ clients, wrap: own => own, release() {} }),
     cloudClients: () => ({ stt: {}, tts: { async synthesize(_, { onChunk }) {
       onChunk(Buffer.alloc(480));
       return { audioMs: 10 };
@@ -662,7 +663,7 @@ async function testCallBots(t, dir) {
   const { callId: leaving } = await rooms.run('call.join', actor, { ...join, channelId: 'dm', room: dmRoom });
   await turns.start(actor, { ...ref, room: dmRoom, channelId: 'dm', callId: leaving }, 'session');
   const ws = fakeWs();
-  cloudVoice.connect(ws, { ...actor, dmSession: async () => 'session', check: async () => true,
+  cloudVoice.connect(ws, { ...actor, actor: { actorUid: 'owner' }, check: async () => true,
     screen: { signal: new AbortController().signal, live: () => true } });
   ws.hello({ version: 5, kind: 'call', room: dmRoom, callId: leaving, peer: actor.connId });
   await clock.flush();
@@ -693,6 +694,65 @@ async function testCallBots(t, dir) {
     turns.live(cloudDm.callId).bots[0]?.reason === 'daily');
   rooms.close();
   await transcript.flush(cloudDm.callId);
+
+  // 組織クラウドのチャンネルの通話: bot は追加した人の券で読み、その人が抜ければ読まない。声は誰のものも聞く。
+  day++;
+  const spent = [];
+  const cloudChannel = createCallVoice({
+    transcript, usage, sockets: new Map(), now: clock.now, getPrefs: async () => ({}), uiLang: () => 'en',
+    phrases: () => ({}), reserve: createVoiceSlot(),
+    cloudClients: who => ({ stt: { transcribe: async () => ({ text: 'Owl hello' }) },
+      tts: { async synthesize(_, { onChunk }) {
+        spent.push(who.actorUid);
+        onChunk(Buffer.alloc(480));
+        return { audioMs: 10 };
+      } } }),
+  });
+  turns = createTurns(cloudChannel);
+  const channel = await rooms.run('call.join', actor, join);
+  await rooms.run('call.join', other, join);
+  const channelRef = { version: 5, channelId: channel.room.channelId, room: channel.room, callId: channel.callId };
+  const seat = (person, uid, callRef = channelRef) => {
+    const ws = fakeWs();
+    cloudChannel.connect(ws, { ...person, actor: { actorUid: uid }, check: async () => true,
+      screen: { signal: new AbortController().signal, live: () => true } });
+    ws.hello({ version: 5, kind: 'call', room: callRef.room, callId: callRef.callId, peer: person.connId });
+    return ws;
+  };
+  await turns.start(actor, channelRef);
+  const hostSeat = seat(actor, 'host');
+  const memberSeat = seat(other, 'b');
+  await clock.flush();
+  t.ok('組織クラウドのチャンネルでも、持ち主でない人の声を聞き取る',
+    memberSeat.json[0]?.t === 'ready' && hostSeat.json[0]?.t === 'ready');
+  const channelChoices = await turns.run('call.bot.list', other, channelRef);
+  t.ok('組織クラウドのチャンネルの bot は声を使える（理由を返さない）',
+    channelChoices.bots[0].available && !channelChoices.bots[0].reason && !(await cloudChannel.botReason(channel.room.channelId, channel.callId)));
+  await turns.run('call.bot.add', other, { ...channelRef, requestId: 'c1', botId: bot.id });
+  t.ok('追加した人の券で挨拶を読み、全員の席へ流す', await waitFor(() => spent.length && memberSeat.audio.length && hostSeat.audio.length
+    && turns.live(channel.callId).bots[0]?.status === 'listening') && spent.every(who => who === 'b'));
+  result = { text: 'Owl heard you. Second sentence.' };
+  memberSeat.speak();
+  await clock.flush();
+  t.ok('持ち主でない人の発言を書き起こし、bot が返事を読む',
+    await waitFor(() => transcript.live(channel.callId).rows.some(r => r.speaker.kind === 'person' && r.speaker.id === 'b')
+      && spent.length > 1) && spent.every(who => who === 'b'));
+  const spentBefore = spent.length;
+  memberSeat.close(1000);
+  await clock.flush();
+  hostSeat.speak();
+  await clock.flush();
+  t.ok('追加した人が抜けたら声を止め、理由を残す（返事は文字で残る）',
+    await waitFor(() => turns.live(channel.callId).bots[0]?.silent === 'owner')
+    && spent.length === spentBefore && transcript.live(channel.callId).rows.some(r => r.speaker.kind === 'person' && r.speaker.id === 'owner'));
+  const third = { ...actor, uid: 'c', connId: 'c' };
+  const another = await rooms.run('call.join', third, { ...join, channelId: 'another', room: { kind: 'channel', channelId: 'another' } });
+  const refused = seat(third, 'c', { room: another.room, callId: another.callId });
+  await clock.flush();
+  t.ok('別の通話は枠が埋まっていて断る', refused.json[0]?.code === 'voice-capacity');
+  rooms.close();
+  await transcript.flush(channel.callId);
+  cloudChannel.close();
   voice.close();
   await usage.flush();
 }

@@ -325,7 +325,7 @@ test('書き起こしでは名前が空でも自分の顔と名前を出す', ()
 
 test('舞台: 声が出せない bot の枠は、reason の訳語を 1 行出す（無ければ「応答できません」）', () => {
   const { update } = mount({ tab: null, bots: [{ ...inCall('error'), reason: 'tts' }] });
-  expect(screen.getByRole('group', { name: 'Helper このホストでは bot の声を使えません' })).toBeTruthy();
+  expect(screen.getByRole('group', { name: 'Helper bot の声を使うには、音声の設定で読み上げを使える状態にしてください' })).toBeTruthy();
   update({ bots: [inCall('error')] });
   expect(screen.getByRole('group', { name: 'Helper 応答できません' })).toBeTruthy();
 });

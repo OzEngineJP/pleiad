@@ -211,7 +211,7 @@ scenario('cloud chat streams audio independently and cancels opening on screen d
   const screen = await open(mounts[0]);
   assert.throws(() => transport.openChatVoiceSocket());
   assert.throws(() => transport.openChatVoiceSocket('call'));
-  screen.frame({ ...hostReady, cloudChatVoice: 1 });
+  screen.frame({ ...hostReady, cloudChatVoice: 1, cloudCallVoice: 1 });
   await waitForStatus(transport, 'ready');
   const pending = mounts[0].stream();
   const voice = transport.openChatVoiceSocket();
@@ -245,11 +245,13 @@ scenario('cloud chat streams audio independently and cancels opening on screen d
   mounts[0].report({ state: 'disconnected' });
   await cancel;
   assert.equal(next.readyState, WebSocket.CLOSED);
-  screen.frame({ ...hostReady, cloudChatVoice: 1 });
+  screen.frame({ ...hostReady, cloudChatVoice: 1, cloudCallVoice: 1 });
   const second = await open(mounts[0]);
-  second.frame({ ...hostReady, voice: 1 });
+  // 通話の声だけ開く画面（組織のメンバー）: AI チャットの声は開かない
+  second.frame({ ...hostReady, voice: 1, cloudCallVoice: 1 });
   await waitForStatus(transport, 'ready');
   assert.throws(() => transport.openChatVoiceSocket());
+  assert.ok(transport.callVoiceSignal && !transport.chatVoiceSignal);
 });
 
 scenario('reconnect advances the generation and cancels pending requests and bulk from the prior connection', async t => {

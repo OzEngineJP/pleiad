@@ -1,22 +1,17 @@
 import { inputs as callInputs } from '../call/contract.mjs';
 
-// クラウドの音声は通話の席と別に、bot の現在の DM の閲覧・送信権限を確かめる。
-export async function cloudDmSession({ room }, { channels, bots }) {
-  if (room?.kind !== 'dm') return null;
-  const { channelId } = room;
-  const channel = await channels.get({ channelId });
-  if (channel?.kind !== 'dm' || !channel.botId || channel.archivedAt || channel.deletedAt) return null;
-  const bot = await bots.get({ botId: channel.botId });
-  return bot?.dmChannelId === channelId ? bot.dmSessionId : null;
-}
-
-/** 署名を検証したブラウザーの接続と、このホストの起動情報を照合する。 */
-export function cloudChatAllowed(scope, runtime, review, ready = () => false) {
-  return !review && scope?.deviceKind === 'browser' && scope.owner !== false &&
+/**
+ * 署名を検証したブラウザーの接続と、このホストの起動情報を照合する。
+ * AI チャットの声はホストの持ち主だけ。anyMember（通話）は、この組織のどのメンバーの接続でも受ける
+ * （話してよい部屋かは通話の席と部屋の権限が決める）
+ */
+export function cloudChatAllowed(scope, runtime, review, ready = () => false, anyMember = false) {
+  return !review && scope?.deviceKind === 'browser' && (anyMember || scope.owner !== false) &&
     scope.workspaceKind === 'organization' && scope.hostKind === 'cloud' &&
     ['owner', 'admin', 'member'].includes(scope.workspaceRole) &&
     typeof runtime?.tenantId === 'string' && !!runtime.tenantId && scope.tenantId === runtime.tenantId.toLowerCase() &&
-    typeof runtime.uid === 'string' && !!runtime.uid && scope.uid === runtime.uid &&
+    (anyMember ? typeof scope.uid === 'string' && !!scope.uid
+      : typeof runtime.uid === 'string' && !!runtime.uid && scope.uid === runtime.uid) &&
     Number.isSafeInteger(runtime.generation) && runtime.generation >= 0 && scope.cloudGeneration === runtime.generation &&
     ready() === true;
 }

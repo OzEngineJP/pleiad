@@ -21,11 +21,16 @@ export function createVoiceSlot() {
       task.then(done, done);
       return task;
     }
-    const generate = (...args) => track(() => clients.generate(...args));
-    generate.prepare = clients.generate?.prepare;
-    const stt = { ...clients.stt, transcribe: (...args) => track(() => clients.stt.transcribe(...args)) };
+    // 推論の実体を追跡する。同じ枠を使う別の利用者の clients も wrap で同じ追跡に載せる。
+    function wrap(own) {
+      const generate = (...args) => track(() => own.generate(...args));
+      generate.prepare = own.generate?.prepare;
+      const stt = { ...own.stt, transcribe: (...args) => track(() => own.stt.transcribe(...args)) };
+      return { ...own, stt, generate };
+    }
     return {
-      clients: { ...clients, stt, generate },
+      clients: wrap(clients),
+      wrap,
       release() {
         if (released) return;
         released = true;
