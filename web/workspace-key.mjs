@@ -6,7 +6,7 @@
 //
 // 自分の個人は、Plus が行に付ける own（personal_uid が自分）で決める。kind==='personal' は他人の個人に入った guest の行にも付くので、
 // kind や並び順では決めない。own の無い行（Plus が付ける前の返り値）は、自分の個人が無いものとして扱う。他人の個人へは倒れない。
-// lint（tests/lint-workspace-key.mjs）が、この module の外での kind==='personal' の比べ・?? 'personal'・ワークスペースの null の既定値を止める。
+// lint（scripts/lint-workspace-key.mjs）が、この module の外での kind==='personal' の比べ・?? 'personal'・ワークスペースの null の既定値を止める。
 
 /** 個人のワークスペースの鍵（持ち主の個人だけを指す） */
 export const PERSONAL = 'personal';

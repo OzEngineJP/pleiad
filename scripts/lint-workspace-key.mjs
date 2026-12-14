@@ -9,11 +9,10 @@
 
    意図して書く場所は、その行の末尾に `// workspace-key: 理由` を付ける（ワークスペースの個人ではない比較など）。
 
-     node tests/lint-workspace-key.mjs [--json]
+     node scripts/lint-workspace-key.mjs [--json]
 
    core/・web/ の JS・TS を検査する。コメントは数えない。自己診断も行う。
    npm test からは tests/unit/workspace-key-lint.mjs が lintRepo() と selftest() を直接呼ぶ。 */
-import './lib/source-read-guard.cjs';
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

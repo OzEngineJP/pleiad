@@ -1,6 +1,6 @@
-// ワークスペースの鍵の lint（tests/lint-workspace-key.mjs）と、その自己診断。
+// ワークスペースの鍵の lint（scripts/lint-workspace-key.mjs）と、その自己診断。
 // 「個人」の書き方と「自分の個人」の決め方は web/workspace-key.mjs だけが持つ。
-import { lintRepo, selftest, MOUTH } from '../lint-workspace-key.mjs';
+import { lintRepo, selftest, MOUTH } from '../../scripts/lint-workspace-key.mjs';
 
 export const name = 'workspace-key-lint';
 export const title = '個人の書き方と自分の個人の決め方は鍵の口だけが持つ';
