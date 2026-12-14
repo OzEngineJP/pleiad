@@ -125,8 +125,9 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
       return Promise.all([...sessions].map(async id => {
         try { await save(id); }
         catch (error) {
+          // 繋がっているホストに無い会話は、消した会話か、別のワークスペース（組織）の会話かを区別できない。
+          // 更新は止めず、書きかけは端末に残す（捨てると、組織の会話の書きかけを黙って失う）
           if (!(await missing(id))) throw error;
-          discard(id);
         }
       }));
     },
