@@ -16198,21 +16198,29 @@ mainPort.on("message", async ({ data }) => {
     const UPDATE_LOCK_DRAIN_POLL_MS = 50;
     const uniq = list => [...new Set(list.filter(id => typeof id === 'string' && id))];
     const drainSleep = () => new Promise(resolve => setTimeout(resolve, UPDATE_LOCK_DRAIN_POLL_MS));   // wait: ドレイン中の状態変化を見る間隔
+    const blockerDef = id => {
+      const def = UPDATE_BLOCKER_REASONS[id];
+      if (!def) throw new Error(`undeclared update blocker reason: ${String(id)}`);
+      return def;
+    };
     const reasonText = (id, params = {}) => {
-      const key = UPDATE_BLOCKER_REASONS[id]?.i18nKey ?? UPDATE_BLOCKER_REASONS.other.i18nKey;
+      const key = blockerDef(id).i18nKey;
       // i18n-dynamic: updateLock.
       return t(key.replace(/^server:/, ''), params);
     };
     const reasonEntry = (id, sessionIds = [], params = {}, extra = {}) => {
-      const def = UPDATE_BLOCKER_REASONS[id] ?? UPDATE_BLOCKER_REASONS.other;
+      const def = blockerDef(id);
       return { id, reason: reasonText(id, params), sessionIds: uniq(sessionIds), preNotice: def.preNotice, handover: def.handover, retryable: def.retryable, ...extra };
     };
     const collect = async ({ probe = true } = {}) => {
       const truncated = new Set();
-      if (data.preserveTurns && probe) {
-        await Promise.all([...runtime.turns.values()].map(async turn => { if (await probeRecord(turn, { fresh: true }) === false) truncated.add(turn); }));
-      }
       const turns = [...runtime.turns.values()];
+      if (data.preserveTurns) {
+        // probe は保持役へ読み直すが、欠けの判定は確定済みの recordProbe.lost だけを見る。
+        // ドレイン中の再収集で truncated を空に作り直し、確定済みの欠けを ok にすり替えない。
+        if (probe) await Promise.all(turns.map(turn => probeRecord(turn, { fresh: true })));
+        for (const turn of turns) if (turn.recordProbe?.lost === true) truncated.add(turn);
+      }
       const nonResumable = turns.filter(turn => !data.preserveTurns || truncated.has(turn) || !heldTurn(turn) ||
         !turn.backend?.adoptTurn || !writeTurnCard(turn, undefined, { requireRestorable: true }));
       const preserved = new Set(data.preserveTurns ? turns.filter(turn => !nonResumable.includes(turn)).map(turn => turn.info.sessionId) : []);
@@ -16297,10 +16305,14 @@ mainPort.on("message", async ({ data }) => {
         // forceAcquire より前の collect と lease の間に始まった操作を取りこぼさないよう、新規着手を止めてから必ず読み直す
         state = await collect({ probe: false });
         const deadline = Date.now() + UPDATE_LOCK_DRAIN_MS;
+        let drained = false;
         while (hasDrainWork(state) && Date.now() < deadline) {
+          drained = true;
           await drainSleep();
           state = await collect({ probe: false });
         }
+        // ドレイン中に記録が欠けたときも取りこぼさない。最後に 1 回だけ保持役へ読み直す
+        if (drained) state = await collect();
         reasons = reasonsFrom(state, { includeTransient: true });
       }
     }

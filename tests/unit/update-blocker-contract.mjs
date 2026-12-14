@@ -32,8 +32,8 @@ function sessionContract(lock) {
 
 export default async function (t) {
   const lint = lintRepo().problems;
-  t.ok('lint: 正本・配線・辞書に問題が無い', lint.length === 0, lint.map(x => `${x.rule}:${x.message}`).join('\n'));
-  t.ok('lint の自己診断が通る（見えない止め方・表外の理由・kind 無しを落とす）', selftest(() => {}) === 0);
+  t.ok('lint: 正本と辞書に問題が無い', lint.length === 0, lint.map(x => `${x.rule}:${x.message}`).join('\n'));
+  t.ok('lint の自己診断が通る（見えない止め方・必須項目の欠け・kind の表の欠落を落とす）', selftest(() => {}) === 0);
   t.ok('WAITING_CARD_POLICY は必要な 8 種別を持ち、blocksUpdate の種別は開ける場所を持つ',
     ['nativeReplayable', 'serverMcpTool', 'chromeHandoff', 'detachedSetting', 'detachedSecret', 'detachedThreadCwd', 'localRelay', 'remoteRelay']
       .every(kind => WAITING_CARD_POLICY[kind]) &&
