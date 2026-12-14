@@ -12,7 +12,8 @@ final class PlusManager {
     private let store = PlusStore()
     private let session: PlusSession
     private let clientTag: String
-    private let apiBase: String
+    /// 画面に出さない口（PushRegistrar の api 宛て）。
+    let apiBase: String
     private let log: (String) -> Void
 
     private let worker = DispatchQueue(label: "dev.pleiad.plus.session", qos: .userInitiated)
@@ -52,6 +53,10 @@ final class PlusManager {
         changedListeners.removeValue(forKey: token)
     }
     var cloudPhoneTicketsEnabled: Bool { config?.cloudPhoneTickets == true }
+    /// 画面以外の同期（APNs の登録合わせ = PushRegistrar）。onChanged と並んで emit から呼ぶ。
+    var onSync: (() -> Void)?
+    /// サインアウトの直前（ID トークンがまだ使えるうち）に呼ぶ。APNs の登録の解除が使う。
+    var onSignOut: (() -> Void)?
 
     init(apiBase: String = "https://api.pleiad.dev", log: @escaping (String) -> Void = { _ in }) {
         self.apiBase = apiBase
@@ -173,6 +178,7 @@ final class PlusManager {
 
     func logout() {
         worker.async { [self] in
+            onSignOut?()   // APNs の登録は ID トークンが要る: 捨てる前に解除する
             session.signOut()
             store.clearPending()
             flowError = nil
@@ -605,6 +611,7 @@ final class PlusManager {
         let list = Array(changedListeners.values)
         lock.unlock()
         for fn in list { fn() }
+        onSync?()
     }
     private func now() -> Int64 { Int64((Date().timeIntervalSince1970 * 1000).rounded()) }
 }

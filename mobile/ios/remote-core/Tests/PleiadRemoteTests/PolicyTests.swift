@@ -47,6 +47,26 @@ final class LinkPolicyTests: XCTestCase {
     }
 }
 
+/// The APNs registration reaches the owner's PC on the Plus route and never a cloud row.
+final class PushTargetTests: XCTestCase {
+    private func row(via: String, cloud: String? = nil, revokedAt: Int64? = nil, deviceId: String = "dev") -> HostRecord {
+        HostRecord(hostId: "h", hostName: "pc", label: "", relayUrl: "https://relay.example", hostPublicKey: "key",
+                   deviceId: deviceId, port: 0, pairedAt: 1, lastConnectedAt: 2, revokedAt: revokedAt,
+                   via: via, uid: via == "plus" ? "u" : nil, cloudTenantId: cloud)
+    }
+
+    func testOnlyAUsablePlusPcIsATarget() {
+        XCTAssertTrue(HostRoute.pushTarget(row(via: "plus")))
+        XCTAssertFalse(HostRoute.pushTarget(row(via: "own")))
+        XCTAssertFalse(HostRoute.pushTarget(row(via: "plus", revokedAt: 5)))
+        XCTAssertFalse(HostRoute.pushTarget(row(via: "plus", deviceId: "")))
+    }
+
+    func testACloudRowIsNotATarget() {
+        XCTAssertFalse(HostRoute.pushTarget(row(via: "plus", cloud: "07e2684e-5f8e-4a90-831a-2f63cc0d9823")))
+    }
+}
+
 /// The same cases as ResumePolicyTest.kt.
 final class ResumePolicyTests: XCTestCase {
     private func host(_ id: String, revokedAt: Int64? = nil) -> HostRecord {

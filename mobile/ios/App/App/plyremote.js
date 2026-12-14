@@ -46,6 +46,12 @@
       set: (displayName) => ask('account.profile.set', { displayName: displayName == null ? null : String(displayName) }),
     }),
   });
+  // 離れている間の通知: ページが帯を出し、殻が入にする（Android の remoteScript と同じ口）
+  const notify = Object.freeze({
+    state: () => ask('notify.state'),
+    enable: () => ask('notify.enable'),
+    dismiss: () => post('notify.dismiss'),
+  });
   const api = Object.freeze({
     hostId: info.hostId, hostName: info.hostName, relay: info.relay, device: info.device, shell: 'mobile',
     // This app's proxy carries a call's audio (/voice-ws, DeviceProxy.swift). Older apps lack it, and web/remote-shell.mjs
@@ -61,6 +67,7 @@
     closeWindow: () => post('back'),
     setTheme: (dark, colors) => post('theme', { dark: dark === true, top: String((colors && colors.top) || ''), bottom: String((colors && colors.bottom) || '') }),
     account,
+    notify,
     openPair: () => { post('pair.open'); return Promise.resolve(); },
   });
   Object.defineProperty(window, 'plyRemote', { value: api, writable: false, configurable: false, enumerable: false });

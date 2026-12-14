@@ -12,8 +12,8 @@
 //
 //   node mobile/scripts/asc-provision.mjs --bundle-id dev.pleiad.app --fetch --out-dir profiles
 //
-// --fetch は名前で既存のプロファイル 2 つを取ってくるだけ（作成はしない）。TestFlight のビルドが使う。
-// 終了コード: 0 = 取れた、1 = 無い。
+// --fetch は名前で既存のプロファイル 2 つを取ってくるだけ（作成はしない）。ビルドのたびに
+// ios-testflight.sh が呼び、取れなければ Secrets のプロファイルに戻る。終了コード: 0 = 取れた、1 = 無い。
 //
 // 環境変数: ASC_KEY_ID・ASC_ISSUER_ID・ASC_PRIVATE_KEY_BASE64（.p8 の Base64）。ASC_API_BASE は試験の偽物用
 // （https か、loopback の http だけ）。秘密はログに出さない。

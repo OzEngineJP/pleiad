@@ -2,8 +2,8 @@
 # 整える（docs/ios.md「TestFlight への自動の配布」、mobile/scripts/asc-provision.mjs）。
 #
 # iOS の APNs 対応で通知拡張（NotifyService）が加わり、プロファイルは本体と拡張の 2 つ要る。
-# 手動の起動（workflow_dispatch）でだけ動く。出来上がった .mobileprovision は成果物に上げる。プロファイルは
-# 名前（"Pleiad <bundle>"）で付けるので、TestFlight のビルドは ASC API でその名前で取れる
+# 手動の起動（workflow_dispatch）でだけ動く。出来上がった .mobileprovision は成果物に上げるが、通常は
+# ios-testflight.yml がビルドのたびに ASC API で名前（"Pleiad <bundle>"）で取り直すので Secrets に入れなくてよい
 # （API が取れないときだけ IOS_PROVISION_PROFILE_BASE64・IOS_NSE_PROVISION_PROFILE_BASE64 に入れる）。
 name: iOS provisioning
 on:

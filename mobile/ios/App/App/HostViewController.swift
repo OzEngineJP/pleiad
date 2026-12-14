@@ -43,6 +43,8 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private var dark = false
     private var statusToken: Int?
     private var left = false
+    /// 通知のタップで開く会話。ページが立つまで覚えておき、load で ?open= に乗せる（開いたあと開き直しにも効く）。
+    private var pendingOpen: String?
 
     init(hostId: String, via: String = "own", device: RemoteDevice) {
         self.hostId = hostId
@@ -216,7 +218,13 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
         load(px)
     }
     private func load(_ px: DeviceProxy, open: ShellBridge.HostOpenTarget? = nil) {
-        guard let w = web, let url = ShellBridge.hostPageUrl(px.url, current: w.url, open: open) else { return }
+        // 通知のタップは会話を名指す: ページが立つ前に来たものは、読み直しより先にここで 1 回だけ ?open= に乗せる
+        var target = open
+        if let s = pendingOpen {
+            pendingOpen = nil
+            target = ShellBridge.HostOpenTarget(sessionId: s)
+        }
+        guard let w = web, let url = ShellBridge.hostPageUrl(px.url, current: w.url, open: target) else { return }
         errorPanel?.removeFromSuperview()
         errorPanel = nil
         origin = "http://127.0.0.1:\(px.port)"
@@ -287,6 +295,14 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
     func enterBackground() {
         web?.evaluateJavaScript("window.dispatchEvent(new Event('plyremote:stop'))")
+    }
+
+    /// 通知のタップが名指した会話を開く: ページが立っていれば出来事で、まだなら load の ?open= に回す。
+    func openSession(_ sessionId: String) {
+        if sessionId.isEmpty { return }
+        guard let w = web else { pendingOpen = sessionId; return }
+        let quoted = JSON.string(sessionId).serialized
+        w.evaluateJavaScript("window.dispatchEvent(new CustomEvent('plyremote:open', { detail: { sessionId: \(quoted) } }))")
     }
 
     // 戻ったシーンだけを復帰させる。ポートが移った場合は新しい URL を開く。
@@ -399,7 +415,30 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
             }
         case "pair.open":
             onOpenPair?()
+        // 通知の帯（web/mobile-notify.mjs）: 帯が殻に状態を聞き、入にする（許可はここで初めて尋ねる）
+        case "notify.state": replyAsync(reqId) { done in NotifyControl.state(done) }
+        case "notify.enable": replyAsync(reqId) { done in NotifyControl.enable(done) }
+        case "notify.dismiss": NotifyControl.dismissBand()
         default: break
+        }
+    }
+
+    /// ページの ask に、あとから返る答え（Foundation の辞書）で答える（replyTo と同じ { kind: "reply" } の形）。
+    private func replyAsync(_ id: Int?, _ body: (@escaping ([String: Any]) -> Void) -> Void) {
+        body { [weak self] result in
+            DispatchQueue.main.async { self?.replyTo(id, HostViewController.jsonObject(result)) }
+        }
+    }
+
+    /// Foundation の辞書を remote-core の JSON に（NSNumber は真偽と数を分ける）。
+    private static func jsonObject(_ v: Any) -> JSON {
+        switch v {
+        case let n as NSNumber where CFGetTypeID(n) == CFBooleanGetTypeID(): return .bool(n.boolValue)
+        case let n as NSNumber: return n.doubleValue.rounded() == n.doubleValue ? .int(n.int64Value) : .double(n.doubleValue)
+        case let s as String: return .string(s)
+        case let a as [Any]: return .array(a.map(jsonObject))
+        case let o as [String: Any]: return .object(o.mapValues(jsonObject))
+        default: return .null
         }
     }
     private func applyBars(_ dark: Bool, _ top: UIColor, _ bottom: UIColor) {
