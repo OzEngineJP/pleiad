@@ -10,7 +10,7 @@ permissions:
 jobs:
   remote-browser:
     # Playwright 1.60 の Chromium は Ubuntu 26.04 の ubuntu-latest で準備できないため固定する。
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     # Windows で準備と両ブラウザーの試験を合わせて約 2 分 51 秒。
     timeout-minutes: 7
     steps:

@@ -615,7 +615,7 @@ export default async function (t) {
     const prTest = testYml.jobs['test-pr'];
     const prSteps = prTest?.steps.map(s => s.run).filter(Boolean) ?? [];
     // --also desktop-main: main.cjs を偽の部品で動かす suite を shard にかかわらず足す（外すと、偽の部品のずれが main に入るまで落ちない。PR #1065 → #1067）
-    t.ok('PR の test-pr は PR だけで走る ubuntu の 1/6 shard 1 本で、名前を固定する。main.cjs の偽の部品の suite は shard にかかわらず足す', prTest?.if === PR_ONLY_IF && prTest?.name === 'test-pr' && prTest?.['runs-on'] === 'ubuntu-latest' && !prTest?.strategy
+    t.ok('PR の test-pr は PR だけで走る ubuntu の 1/6 shard 1 本で、名前を固定する。main.cjs の偽の部品の suite は shard にかかわらず足す', prTest?.if === PR_ONLY_IF && prTest?.name === 'test-pr' && prTest?.['runs-on'] === 'blacksmith-2vcpu-ubuntu-2404' && !prTest?.strategy
       && prSteps.some(r => /^node tests\/run\.mjs --jobs 2 --retry-failed 1 --shard 1\/6 --also desktop-main --timings /.test(r)), JSON.stringify([prTest?.if, prTest?.name, prTest?.['runs-on'], prTest?.strategy, prSteps]));
     t.ok('PR では全部の test shard・safe-storage・Windows の移行検査を走らせない（push と手動だけ）', ['test', 'safe-storage', 'windows-revert', 'windows-forward'].every(id => testYml.jobs[id]?.if === PUSH_ONLY_IF), JSON.stringify(['test', 'safe-storage', 'windows-revert', 'windows-forward'].map(id => [id, testYml.jobs[id]?.if])));
     // α（統合ブランチの commit）は main の push の run を持たないので、α のタグ（alpha-v…）の push でも同じ試験を回し、ci-gate がその run を使い回す。β・正式版のタグでは回さない（main の run を使う）

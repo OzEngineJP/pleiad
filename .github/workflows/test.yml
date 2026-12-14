@@ -32,7 +32,7 @@ concurrency:
 
 jobs:
   decision-ledger:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -81,12 +81,13 @@ jobs:
         # shard の数は、重みの合計（Windows 約 61 分・ubuntu 約 33 分。worker 2 本）から、1 ジョブが 5〜8 分になるように決めた。
         include:
           # 下限（engines の node>=22.16。node:sqlite の FTS5 が使える最初の版）と最新。プラットフォーム非依存の壊れ方は実績上ここで捕まる
-          - { os: ubuntu-latest, node: "22.16", shard: 1, shards: 2 }
-          - { os: ubuntu-latest, node: "22.16", shard: 2, shards: 2 }
-          - { os: ubuntu-latest, node: "24", shard: 1, shards: 2 }
+          # job 名（test (ubuntu-latest, ...)）と成果物名を変えないため os は ubuntu-latest のまま残し、実行先だけ runner で Blacksmith に向ける
+          - { os: ubuntu-latest, runner: blacksmith-2vcpu-ubuntu-2404, node: "22.16", shard: 1, shards: 2 }
+          - { os: ubuntu-latest, runner: blacksmith-2vcpu-ubuntu-2404, node: "22.16", shard: 2, shards: 2 }
+          - { os: ubuntu-latest, runner: blacksmith-2vcpu-ubuntu-2404, node: "24", shard: 1, shards: 2 }
           # 時刻帯は 1 本だけ日本（Asia/Tokyo）にし、残りは runner の UTC のまま流す。ホストと利用者の時刻帯がずれた形（クラウドのホストは UTC、利用者は日本）は、
           # 時刻帯の指定が CI のどこにも無かった #1080（ルーティンの時刻が 9 時間ずれた）が試験をすり抜けたので、全 shard が流れる main 後に両方の時刻帯で試す。増やすジョブは無い。
-          - { os: ubuntu-latest, node: "24", shard: 2, shards: 2, tz: Asia/Tokyo }
+          - { os: ubuntu-latest, runner: blacksmith-2vcpu-ubuntu-2404, node: "24", shard: 2, shards: 2, tz: Asia/Tokyo }
           # Windows は (os, node) を 1 本だけ残す。Windows 固有の経路（パス・ファイルの掴み合い・疑似端末など）を
           # push と手動で自動で通すのはこのジョブだけ（evaluation-release.yml も Windows で npm test を回すが、
           # 発火はリリースのタグ v* のみ）。PR では実行枠の取り合いを避けるため外す。
@@ -100,7 +101,7 @@ jobs:
           - { os: windows-latest, node: "22.16", shard: 5, shards: 6 }
           - { os: windows-latest, node: "22.16", shard: 6, shards: 6 }
     name: test (${{ matrix.os }}, ${{ matrix.node }}, ${{ matrix.shard }}/${{ matrix.shards }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner || matrix.os }}
     # 1 shard は worker 2 本で Windows が 5〜8 分・ubuntu が 8 分ほど。止まったときに枠を占有し続けないための上限
     timeout-minutes: 25
     steps:
@@ -146,7 +147,7 @@ jobs:
     needs: decision-ledger
     if: github.event_name == 'pull_request'
     name: test-pr
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -194,7 +195,7 @@ jobs:
   browser:
     needs: decision-ledger
     if: github.event_name != 'schedule' && github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -221,7 +222,7 @@ jobs:
     needs: decision-ledger
     if: github.event_name != 'schedule'
     # Playwright 1.60 の Chromium は Ubuntu 26.04 の ubuntu-latest で準備できないため固定する。
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -242,7 +243,7 @@ jobs:
     needs: decision-ledger
     if: github.event_name != 'schedule'
     # Playwright 1.60 の Chromium は Ubuntu 26.04 の ubuntu-latest で準備できないため固定する。
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -277,7 +278,7 @@ jobs:
   ui:
     needs: [decision-ledger, ui-web, ui-browser]
     if: always() && github.event_name != 'schedule'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 2
     steps:
       - run: test "${{ needs.decision-ledger.result }}" = success && test "${{ needs.ui-web.result }}" = success && test "${{ needs.ui-browser.result }}" = success
@@ -289,7 +290,7 @@ jobs:
   ui-perf-reference:
     needs: decision-ledger
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 10
     permissions:
       actions: read
@@ -332,7 +333,7 @@ jobs:
     # 名前に matrix の式を入れない（push で飛ばしたジョブは式を展開しない名前で残り、SKIPPED_ON_PUSH と照らすため）
     name: ui-perf-measure
     # Playwright 1.60 の Chromium は Ubuntu 26.04 の ubuntu-latest で準備できないため固定する。
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -363,7 +364,7 @@ jobs:
     needs: [decision-ledger, ui-perf-reference, ui-perf-measure]
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
     # Playwright 1.60 の Chromium は Ubuntu 26.04 の ubuntu-latest で準備できないため固定する。
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 20
     steps:
       # 直前版を git で照らすので、履歴ごと取る
@@ -408,7 +409,7 @@ jobs:
   ui-thread-deck:
     needs: decision-ledger
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 15
     permissions:
       contents: read
@@ -438,8 +439,8 @@ jobs:
         include:
           # macOS の鍵束はリリース時と週次・手動の safe-storage-macos で確かめる。
           - { os: windows-latest, name: windows-dpapi, expect: "1" }
-          - { os: ubuntu-latest, name: linux-gnome-keyring, keyring: true, expect: "1" }
-          - { os: ubuntu-latest, name: linux-no-keyring, keyring: false, expect: "0" }
+          - { os: blacksmith-2vcpu-ubuntu-2404, name: linux-gnome-keyring, keyring: true, expect: "1" }
+          - { os: blacksmith-2vcpu-ubuntu-2404, name: linux-no-keyring, keyring: false, expect: "0" }
     name: safe-storage (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     # 鍵束や D-Bus が常駐して終わらなくなったときに、実行枠を占有し続けないための上限
@@ -554,7 +555,7 @@ jobs:
   test-summary:
     needs: [decision-ledger, test-pr, test, safe-storage, ui-web, ui-browser, ui, browser, windows-revert, windows-forward]
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

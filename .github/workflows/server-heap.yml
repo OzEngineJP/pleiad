@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   server-heap:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     # 偽の置き場を作る数秒と、見張る 150 秒、npm ci。止まったときに枠を占有し続けないための上限
     timeout-minutes: 15
     steps:
