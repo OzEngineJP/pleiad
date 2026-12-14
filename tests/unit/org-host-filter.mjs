@@ -214,6 +214,17 @@ export default async function (t) {
       t.ok('個人のホスト一覧が届く前も手元に下書きを作れる', !localOnly.active);
       await loading;
       t.ok('個人のホスト一覧を読めなくても手元に下書きを作れる', !localOnly.active);
+      {
+        // 個人では、読めない（ホスト自身の画面だけ等の恒久の断り）も正しい空の答えも、読み直さない
+        for (const [label, answer] of [['読めない', new Error('This can only be done on the host\'s own screen')], ['空の正しい答え', { workspaceId: null, hosts: [] }]]) {
+          let calls = 0;
+          const personal = createWorkspaceHostGate({ enabled: () => true, includePersonal: true,
+            request: async () => { calls++; if (answer instanceof Error) throw answer; return answer; }, onChange: () => {}, target: null, retryMs: [1, 1, 1] });
+          await personal.load();
+          await new Promise(resolve => setTimeout(resolve, 30)); // wait: 読み直しが起きないことを確かめる（試験。ref 付きなので Node は生きている）
+          t.ok('個人では' + label + 'とき読み直さない', calls === 1, String(calls));
+        }
+      }
       const catalog = createWorkspaceHostGate({ request: async () => ({ workspaceId: null, hosts: [{ id: 'personal-cloud' }] }),
         enabled: () => true, includePersonal: true, onChange: () => {}, target: null });
       await catalog.load();

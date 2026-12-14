@@ -67,7 +67,8 @@ export function createWorkspaceHostGate({ request, enabled, onChange, onError, i
       hosts: Array.isArray(answer.hosts) ? answer.hosts : [],
     } : null;
     onChange();
-    if (!Array.isArray(answer?.hosts) || (workspaceId && !same)) scheduleRetry(attempt);
+    // 読み直すのは組織を開いているときだけ。個人では「読めない」が恒久の断り（ホスト自身の画面だけ等）のことがあり、読み直しても変わらない
+    if (workspaceId && (!Array.isArray(answer?.hosts) || !same)) scheduleRetry(attempt);
   }
 
   onCurrentWorkspace(() => { void load(); });
