@@ -6,6 +6,21 @@ public struct InitialTarget: Equatable {
     public var via: String
 }
 
+/// A workspace in Plus's /v1/tenants answer, reduced to what the phone's cloud rows need.
+public struct PlusTenant: Equatable {
+    public var tenantId: String
+    public var name: String
+    public var kind: String
+    public var role: String
+
+    public init(tenantId: String, name: String, kind: String, role: String) {
+        self.tenantId = tenantId
+        self.name = name
+        self.kind = kind
+        self.role = role
+    }
+}
+
 /// The cloud host state the Plus api answers with, reduced to what booting needs.
 public struct MobileCloudHost: Equatable {
     public var state: String
@@ -30,6 +45,16 @@ public struct MobileCloudHost: Equatable {
 }
 
 public enum InitialHost {
+    /// Workspaces whose cloud host a phone may ask a ticket for. Plus refuses an organization's member/guest
+    /// (cloud_host_role), so listing them as openable would wake a host the phone cannot enter.
+    public static func cloudTicketTenants(_ rows: [PlusTenant]) -> [PlusTenant] {
+        let usable = rows.filter { row in
+            !row.tenantId.isEmpty && ((row.kind == "personal" && row.role != "guest") ||
+                (row.kind == "organization" && (row.role == "owner" || row.role == "admin")))
+        }
+        return usable.filter { $0.kind == "personal" } + usable.filter { $0.kind == "organization" }
+    }
+
     /// The first usable PC in the account ledger's order. Offline ledger PCs do not keep the cloud host asleep.
     public static func choose(_ saved: [HostRecord], _ listed: [PlusHost], skip: Set<String> = []) -> InitialTarget? {
         if let online = listed.first(where: { $0.online && !$0.publicKey.isEmpty && !skip.contains($0.hostId) }) {

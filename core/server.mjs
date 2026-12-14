@@ -12761,8 +12761,9 @@ async function beginTurn(ctx) {
     // 新しい会話は設定の chromeNewProfile で始まる（id が決まったら rebind で会話のメタに書く）
     if (!sessionId) await chromeProfiles?.startNew(turn.key).catch(error => console.error('  chrome-profile: the new conversation profile was not applied:', String(error?.message ?? error)));
     chromeHandoffs?.turnChanged(sessionId || turn.key, true);
-    // i18n-dynamic: agent:browser.instructions
-    runArgs.browserInstructions = browserInstruction(runArgs.browserEnv, agentLocale, agentT);
+    // 使ってよいプロフィールが 2 つ以上なら、選び方と一覧（メモ付き）を足す。読めなければ一覧なしで始める（ターンを止めない）
+    const instructionProfiles = await chromeProfiles?.forInstructions().catch(error => { console.error('  chrome-profile: the instruction list was not built:', String(error?.message ?? error)); return []; }) ?? [];
+    runArgs.browserInstructions = browserInstruction(runArgs.browserEnv, agentLocale, agentT, instructionProfiles);
     runArgs.browserRuntime = browserRuntimeFor(turn);
   }
   // 秘密情報と変数。この会話の場所に渡す環境変数（シェルにだけ入る）と、名前だけの一覧の文。圧縮のターンには渡さない
