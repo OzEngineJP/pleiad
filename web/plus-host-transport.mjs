@@ -196,10 +196,12 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
   }
 
   // updateRequired: Plus が「このブラウザーで開けない古い版の PC」と印を付けたもの
-  function hostSummary({ id, name, kind, status, updateRequired, workspaces, ownerName, ownerDisplayName, owner }) {
+  // mine: false は、ほかの人のクラウドの印（共有の道・止まっているときの読みの道が、自分のものと分かれる）
+  function hostSummary({ id, name, kind, status, mine, updateRequired, workspaces, ownerName, ownerDisplayName, owner }) {
     const displayName = [ownerName, ownerDisplayName, owner?.displayName, owner?.name]
       .find((value) => typeof value === 'string' && value.trim());
-    return { id, name, kind, status, ...(updateRequired === true && { updateRequired: true }),
+    return { id, name, kind, status, ...(mine === false && { mine: false }),
+      ...(updateRequired === true && { updateRequired: true }),
       ...(displayName && { ownerName: displayName.trim() }),
       ...(Array.isArray(workspaces) && { workspaces }) };
   }
@@ -335,7 +337,9 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     return fresh;
   }
 
-  const cloudPath = connection => '/session/cloud-host/' + encodeURIComponent(connection.tenant.id);
+  // ほかの人のクラウド（窓の接続が開く共有の行）は、そのホストの relay id を付けた共有の道を通る
+  const cloudPath = connection => '/session/cloud-host/' + encodeURIComponent(connection.tenant.id)
+    + (connection.sharedCloud ? '/shared/' + encodeURIComponent(connection.hostId) : '');
   const inspectCloud = connection => api(connection, cloudPath(connection), { cloud: true });
   const cloudDelay = host => Math.max(1000, Math.min(10_000, Date.parse(host.retryAt) - Date.now() || 1500));
 
@@ -343,7 +347,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     let rewoken = false;
     while (cloud.state === 'starting' || cloud.state === 'stopping') {
       connection.signal.throwIfAborted();
-      publish('cloud-starting', { cloudState: cloud.state, reason: cloud.reason, retryAt: cloud.retryAt });
+      emit(connection, 'cloud-starting', { cloudState: cloud.state, reason: cloud.reason, retryAt: cloud.retryAt });
       await wait(cloudDelay(cloud), connection.signal);
       cloud = await inspectCloud(connection);
       if (waking && !rewoken && cloud.state === 'stopped' && !cloud.reason) {
@@ -540,7 +544,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
   function mountCloud(connection, cloud) {
     connection.signal.throwIfAborted();
     if (cloud.state !== 'running' || cloud.reason || !cloud.relayHostId || !cloud.relayHostKey || !cloud.origin || !cloud.relayUrl) {
-      publish(cloud.state === 'stopped' ? 'cloud-stopped' : 'cloud-unavailable',
+      emit(connection, cloud.state === 'stopped' ? 'cloud-stopped' : 'cloud-unavailable',
         { cloudState: cloud.state, reason: cloud.reason, retryAt: cloud.retryAt });
       return;
     }
@@ -649,16 +653,40 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
         const listed = await listHosts(connection);
         abort.signal.throwIfAborted();
         if (mine !== run) return;
-        const host = connection.host = listed.hosts.find(item => item.id === hostId && item.kind === 'pc');
+        // PC と、ほかの人のクラウド（共有の行）。自分のクラウドは土台なので、窓にも自前の口にも開かない
+        const host = connection.host = listed.hosts.find(item => item.id === hostId
+          && (item.kind === 'pc' || (item.kind === 'cloud' && item.mine === false)));
         if (!host) return connection.emit('access-denied', { reason: 'host_removed', httpStatus: 404 });
+        connection.sharedCloud = host.kind === 'cloud';
         if (host.updateRequired) connection.emit('update-required', { name: host.name });
-        else if (host.status === 'offline') connection.emit('host-offline');
+        // 止まっているクラウドの行は offline で届く。起こすのは wake の仕事で、開いただけでは起こさない
+        else if (connection.sharedCloud) {
+          const cloud = await awaitCloud(connection, await inspectCloud(connection));
+          if (mine === run) mountCloud(connection, cloud);
+        } else if (host.status === 'offline') connection.emit('host-offline');
         else mount(connection, host);
       } catch (error) { if (mine === run) failure(connection, error); }
+    }
+    // ほかの人のクラウドを起こして、つなぐ（土台の wakeCloud と同じ手順）。起こしても動かなかったら false
+    async function wake() {
+      if (!connection.sharedCloud || abort.signal.aborted) return false;
+      if (last === 'cloud-starting') return undefined;
+      const mine = ++run;
+      closeRemote(connection);
+      connection.emit('cloud-starting');
+      try {
+        const path = cloudPath(connection);
+        const cloud = await awaitCloud(connection, await api(connection, path + '/wake', { post: true, cloud: true }), true);
+        const inspected = cloud.state === 'running' && !cloud.reason ? await inspectCloud(connection) : cloud;
+        if (mine !== run) return false;
+        mountCloud(connection, inspected);
+        return !['cloud-stopped', 'cloud-unavailable'].includes(last);
+      } catch (error) { if (mine === run) failure(connection, error); return false; }
     }
     void start();
     return {
       retry: options => start(options),
+      wake,
       approve() {
         if (last !== 'approval-required' || !connection.host) return;
         try { mount(connection, connection.host, true); } catch (error) { failure(connection, error); }

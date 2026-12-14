@@ -781,6 +781,18 @@ export default async function (t) {
           !early && s.done && s.error?.state === 'cloud-stopped' && c.wakes === 1 && c.sent.length === 0, JSON.stringify({ early, wakes: c.wakes }));
       }
 
+      // ブラウザーのほかの人のクラウド（peer の口）も、起動の途中の connecting が cloud-stopped に落ちたら、起こして待つ
+      {
+        const c = stoppedCloud({ kind: 'peer', state: 'connecting' }); const r = rig(c);
+        const s = r.send(); await flush();
+        await r.advanceTo(5 * S); c.become('cloud-stopped'); await flush();
+        await r.advanceTo(10 * S); c.wakeDone[0](true); await flush();
+        c.become('ready'); await flush(); await flush();
+        await r.advanceTo(400 * S);
+        t.ok('a shared cloud connection that falls from connecting to cloud-stopped is woken once and the message is delivered',
+          s.result?.sessionId === 'cloud-new' && c.wakes === 1 && c.sent.length === 1, JSON.stringify({ wakes: c.wakes, sent: c.sent.length, error: s.error?.state }));
+      }
+
       // 複数のタブ（同じ口への送りが重なる）: あとの送りも最初の送りから数える。ready になれば、それぞれ 1 回だけ届く
       {
         const c = stoppedCloud(); const r = rig(c);
