@@ -58,7 +58,8 @@ export default async function (t) {
 
     // ---- 実行
     let clock = 5000;
-    const channels = createChannelService({ dir: path.join(tmp, 'channels'), now: () => (clock += 10), listBots: async () => [{ id: 'b_owl', name: 'Owl' }, { id: 'b_lynx', name: 'Lynx' }] });
+    const events = [];
+    const channels = createChannelService({ emit: event => events.push(event), dir: path.join(tmp, 'channels'), now: () => (clock += 10), listBots: async () => [{ id: 'b_owl', name: 'Owl' }, { id: 'b_lynx', name: 'Lynx' }] });
     await channels.start();
     const bound = { s_bot: { botId: 'b_owl', kind: 'thread' } };
     const modes = { s_ro: { scope: 'readonly', autonomy: 'ask' }, s_plan: { scope: 'readonly', autonomy: 'ask' } };
@@ -69,7 +70,9 @@ export default async function (t) {
     const cid = made.result.id;
     const groupChannel = await run(HUMAN, 'channels.create', { name: 'group', members: ['b_owl', 'b_lynx'] });
     const gid = groupChannel.result.id;
-    const root = await run(HUMAN, 'channels.post', { channelId: gid, text: '集団宛てのスレッド' });
+    const root = await run(HUMAN, 'channels.post', { channelId: gid, text: '集団宛てのスレッド', waitId: 'n_question' });
+    t.ok('質問の ID は追加の通知まで渡し、保存する投稿には載せない', events.some(e => e.type === 'channelPost'
+      && e.op === 'add' && e.post.id === root.result.id && e.waitId === 'n_question') && !root.result.waitId);
     const emptyHere = await run(HUMAN, 'channels.wakePreview', { channelId: gid, threadId: root.result.id, text: '@here まだ誰もいない' });
     t.ok('まだ bot が話していないスレッドの @here は 0 体。起こす bot がいないので確認も要らない', emptyHere.ok && !emptyHere.result.required && emptyHere.result.botIds.length === 0);
     t.ok('0 体の @here は確認なしで投稿できる', (await run(HUMAN, 'channels.post', { channelId: gid, threadId: root.result.id, text: '@here まだ誰もいない' })).ok);

@@ -200,7 +200,8 @@ export function defaultMainHost(list, { localId, workspace, preferred = null }) 
   const usable = list.filter(item => item.available !== false);
   if (preferred && usable.some(item => item.id === preferred)) return preferred;
   // 組織の既定はクラウド。止まっていても選ぶ（送れば起こす）。ただし実 ID の無い仮の行（cloud:<組織>）は開けないので選ばない
-  const clouds = (workspace.hosts ?? []).filter(host => host.kind === 'cloud' && !host.id.startsWith('cloud:'));
+  const clouds = (workspace.hosts ?? []).filter(host => host.kind === 'cloud'
+    && (!host.id.startsWith('cloud:') || (host.id === localId && usable.some(item => item.id === host.id))));
   const cloud = clouds.find(host => host.mine !== false) ?? clouds[0];
   return cloud?.id ?? usable[0]?.id ?? null;
 }

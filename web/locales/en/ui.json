@@ -3325,8 +3325,7 @@
       "progress": "Update progress",
       "view": "View update",
       "later": "Later",
-      "loading": "Update after the conversation finishes loading.",
-      "draftNoSession": "Open a conversation to save the draft to, then update."
+      "draftNotKept": "Could not save your unsaved draft on this device (check free disk space). The update was stopped so the draft is not lost."
     },
     "connLost": "Disconnected",
     "connLostRelay": "Can't reach the relay",
@@ -4425,7 +4424,11 @@
       "details": "View details",
       "answer": "Answer",
       "dismiss": "Dismiss without answering",
-      "reply": "Answer in the conversation",
+      "reply": "Write a reply",
+      "ok": "Reply OK",
+      "okText": "OK",
+      "removed": "Removed from Waiting for you",
+      "failed": "That didn’t work. Please try again.",
       "close": "Close",
       "closeEsc": "Close (Esc)",
       "askMark": "This message is waiting for your answer",

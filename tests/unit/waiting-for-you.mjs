@@ -14,7 +14,7 @@ import { textWaitSessions } from '../../web/work-status.mjs';
 import { configureMessageRefs, messageLink, parseMessageLink } from '../../web/message-refs.mjs';
 import {
   configureWaitsHub, waitsSnapshot, subscribeWaits, placesChanged, registerWaitsHost, waitsAt, plainKey, askedTarget, placeTarget, linkKeysIn, textWaitOfKey,
-  answer, answerTodo, dismiss, openDetail, closeDetail, openRefDetail,
+  answer, answerTodo, quickReply, dismiss, openDetail, closeDetail, openRefDetail,
 } from '../../web/ui/composer/waits-hub.mjs';
 import { askMarks } from '../../web/ui/composer/ask-marks.mjs';
 import { paintAskMarks as paintMarks } from '../../web/md-decorations.mjs';
@@ -40,14 +40,15 @@ export default async function (t) {
     };
     const busy = new Set();
     const cleared = [];
+    let linked = true;
     const channels = {
       get: async ({ channelId }) => (channelId === 'd_kit' ? { id: channelId, kind: 'dm' } : { id: channelId, kind: 'channel', name: 'dev' }),
       getPost: async ({ postId }) => ({ id: postId, text: '根' }),
-      read: async ({ channelId }) => ({ posts: channelId === 'c_dev' ? [{ id: 'p_ask', turn: { sessionId: 'bot' } }] : [] }),
+      read: async ({ channelId }) => ({ posts: linked && channelId === 'c_dev' ? [{ id: 'p_ask', turn: { sessionId: 'bot' } }] : [] }),
     };
     const sources = createNotificationSources({
       inbox, store: { get: async (id) => sessions[id] ?? {} }, channels: () => channels, bots: () => ({ get: async () => ({ name: 'Kit' }) }),
-      isBusy: (id) => busy.has(id), lastUuid: (id) => (id === 'chat' ? 'u-ask' : id === 'other' ? 'u-other' : null),
+      isBusy: (id) => busy.has(id), lastUuid: (id) => (!linked ? null : id === 'chat' ? 'u-ask' : id === 'other' ? 'u-other' : null),
       clearTodoWaits: async (refs) => { cleared.push(...refs.map((r) => r.id)); },
     });
     const flush = () => sources.humanSaid({ place: 'nowhere' });
@@ -160,6 +161,31 @@ export default async function (t) {
       withKnown.settled?.length === 1 && withKnown.settled[0].id === approval.id && withKnown.settled[0].outcome === 'approved');
     const dmRow = rowOf((r) => r.wait.source.todo?.id === 'todo_dm');
     t.ok('notifications.dismiss: 文字の質問を外す', (await op('notifications.dismiss').handler(ctx, { id: dmRow.id })).dismissed === true && !rowOf((r) => r.id === dmRow.id));
+
+    for (const session of ['chat', 'bot']) {
+      for (const hasLink of [true, false]) {
+        linked = hasLink;
+        const prefix = `${session}-${hasLink}`;
+        await sources.todoWaits(['a', 'b'].map(key => w(prefix + key, session)));
+        const [first, second] = ['a', 'b'].map(key => rowOf(r => r.wait.source.todo?.id === prefix + key));
+        t.ok(`${prefix}: 2 件は同じ質問元または両方リンク未確定`, first.wait.askedIn === second.wait.askedIn && Boolean(first.wait.askedIn) === hasLink);
+        const path = session === 'chat' ? 'chats/chat?msg=u-ask' : 'channels/channel/c_dev/p_root?msg=p_ask';
+        const text = hasLink ? `${ORIGIN}/#pleiad/${path} OK です` : 'OK です';
+        const say = async (waitId) => {
+          if (session === 'chat') await sources.humanSaid({ place: 's/chat', text, waitId });
+          else await sources.observe({ type: 'channelPost', op: 'add', waitId, post: {
+            id: prefix, channelId: 'c_dev', threadId: 'p_root', author: { kind: 'human' }, text,
+          } });
+          await flush();
+        };
+        await say(second.id);
+        await say(second.id);
+        t.ok(`${prefix}: OK の再送でも選んだ質問だけ回答済み`, inbox.settled([second.id])[0]?.wait.outcome === 'answered'
+          && Boolean(rowOf(r => r.id === first.id)));
+        await say(undefined);
+        t.ok(`${prefix}: 通常送信では残りも回答済み`, !rowOf(r => r.id === first.id));
+      }
+    }
   } finally {
     inbox.close();
     await fs.rm(dir, { recursive: true, force: true });
@@ -276,11 +302,34 @@ export default async function (t) {
   openRefDetail(askLink, there);
   t.ok('入力欄の札の「詳細を見る」: 開いた文字の質問のリンクならその待ちの詳細', waitsSnapshot().detail?.id === 'n1' && waitsSnapshot().detail?.href === askLink);
   closeDetail();
+  const sends = [];
+  configureWaitsHub({ send: async (_host, args) => {
+    sends.push(args);
+    if (sends.length === 1) throw new Error('offline');
+  } });
+  openDetail('n1', there);
+  there.input.value = '書きかけ';
+  await quickReply('n1', 'OK です').catch(() => {});
+  t.ok('失敗後は詳細が残り、再試行できる', waitsSnapshot().detail?.id === 'n1' && !waitsSnapshot().sending.size);
+  const results = await Promise.all([quickReply('n1', 'OK です'), quickReply('n1', 'OK です')]);
+  t.ok('連打は 1 発言。再試行は同じ ID でリンクと OK だけを送り、下書きと詳細は残す',
+    results.join() === 'true,false' && sends.length === 2 && sends[0].messageId === sends[1].messageId && sends[1].waitId === 'n1'
+    && sends[1].prompt === `${askLink} OK です` && !sends[1].attachments && there.input.value === '書きかけ' && waitsSnapshot().detail?.id === 'n1');
+  closeDetail();
   await dismiss('n1');
   t.ok('「答えずに外す」: すぐ一覧から外し（dismissed）、notifications.dismiss を呼ぶ', dropped.at(-1)?.join() === 'n1,dismissed'
     && calls.some(([id, args]) => id === 'notifications.dismiss' && args.id === 'n1'));
   await settleTick();
   if (!hadFrame) delete globalThis.requestAnimationFrame;
+  const thread = { kind: 'thread', id: 'c/c1/t1' };
+  const threadQuestions = ['n_1', 'n_2'].map(id => row(id, { wait: { ask: 'text', place: thread, askedIn: 'c/c1/t1/p1' } }));
+  store.setState(() => ({ openWaits: { items: threadQuestions, waiting: 2, loaded: true } }));
+  await quickReply('n_2', 'OK です');
+  const [posted, args] = calls.at(-1);
+  t.ok('スレッドへの OK は同じ発言を指す 2 件から選んだ ID とリンクを送る', posted === 'channels.post'
+    && args.channelId === 'c1' && args.threadId === 't1' && args.waitId === 'n_2'
+    && args.text === `${messageLink({ channelId: 'c1', threadId: 't1', postId: 'p1' })} OK です` && !args.attachments);
+  store.setState(() => ({ openWaits: { items, waiting: 2, loaded: true } }));
 
   // ---- 画面: 会話・スレッドの中の質問した発言の ◆／◇ 回答済み（ask-marks）
   const seen = new Map();

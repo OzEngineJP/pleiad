@@ -20,32 +20,32 @@ Pleiad の画面・サーバー・Electron を一つの `package.json.version` �
 `releases/<version>.json` がリリースノートの正本。バージョン・公開日・見出し・利用者への影響を記載する。
 `npm run release:prepare` はアプリ内の `web/release-info.json`（起動で読む最初の 5 版）・`web/release-info-full.json`（設定を開いたときに読む全版）と公開用 `temporary/release-notes.md` を生成する。
 
-### 先行版は main が緑になったら自動で出す
+### 先行版は main に入った出荷物の変更ごとに出す
 
-main への push で `Auto beta release`（`.github/workflows/auto-beta-release.yml`）が起きる。対象の commit が main の先端で、最後の β・安定版のタグより先にあり、出荷物（アプリに入るコード。`core/`・`web/`・`desktop/`・`mobile/`・`relay/`・`bin/`・`packages/`・`skills/`・`build/`・`assets/`、配布の設定と依存）が変わっていて、ci-gate と同じ判定で緑なら、`scripts/release-auto-beta.mjs` が次の先行版の commit とタグを手元に作る。docs・tests・`.github`・scripts・site だけの変更では出さない。
-番号は機械的に決める。最新が `X.Y.Z-beta.N` なら `X.Y.Z-beta.(N+1)`、最新が正式版 `X.Y.Z` なら `X.Y.(Z+1)-beta.1`。人や bot が先に版を切った（タグがある）・main が先に進んだときは、何も出さずに終わり、次の push の実行に任せる。走っている公開は取り消さない。
-原稿の生成と試験まで終えて版番号が出たときだけ、準備ジョブから送信ジョブへ版の commit とタグを Git bundle で渡す。送信ジョブは別の仮想マシンで動き、依存をインストールしない。元の main のコードで親と変更範囲を確かめてから GitHub App のトークンを発行し、`node scripts/release-bump.mjs <版> --push-existing` で main とタグを一括で送る。競合による見送りと区別するため、通信や権限のエラーは失敗として扱う。
-自動先行版の push には GitHub App `oz-pleiad-auto-release` の installation token を使う。App には Contents: write だけを与え、repository secret `PLY_AUTO_RELEASE_APP_PRIVATE_KEY` と variable `PLY_AUTO_RELEASE_APP_CLIENT_ID` に置く。`GITHUB_TOKEN` の push ではほかの workflow が起きないためで、値はログに出さない。App は ruleset「protect main」と「release tags」の bypass にだけ入れ、`PLY_RELEASE_ACTORS` にも足す（`Evaluation release` の actor 検査を通すため）。
-
-公開中は次のタグを作らない。`Evaluation release` の完了時に最新の main を調べ、待っていた変更を次の 1 版にまとめる。
+main への push で `Evaluation release`（`.github/workflows/evaluation-release.yml`）が起きる。最初の `plan` ジョブが `scripts/release-version.mjs plan` で出すかを決める。出荷物（アプリに入るコード。`core/`・`web/`・`desktop/`・`mobile/`・`relay/`・`bin/`・`packages/`・`skills/`・`build/`・`assets/`、配布の設定と依存）が、この push の範囲（push 前の先端から push された commit まで）で変わっていれば出す。docs・tests・`.github`・scripts・site だけの変更では出さない。版の commit は作らない。
+番号は git だけで決まる。`<X.Y.Z>-beta.<N>` の N は、起点の番号 + 起点のタグから push された commit までの first-parent の commit 数。起点は `scripts/release-beta-base.json`（`base` = X.Y.Z、`anchor` = 起点のタグ、`number` = 起点の番号）に書く。番号に飛びがあるのは構わず、戻る・重複することは許さない。`plan` は、決めた版が今あるタグの最新以下なら止まる。正式版を出すとき `release-bump.mjs --stable` がこのファイルを `{base: X.Y.(Z+1), anchor: 正式版のタグ, number: 0}` に書き換える。
+版は、ビルドする各ジョブの作業ツリーにだけ書く（`release-version.mjs stamp`。package.json・package-lock.json・`web/release-info.json`・`web/release-info-full.json`・`releases/<版>.json`。commit しない）。タグはローカルに置き、GitHub には公開のジョブが作る。リポジトリの守り（ruleset `release tags`）が `v*` のタグの作成を App `oz-pleiad-auto-release` と管理者にしか許さないので、タグの作成だけ App のトークンで行う（`actions/create-github-app-token`。Environment `release` の Variable `PLY_AUTO_RELEASE_APP_CLIENT_ID` と Secret `PLY_AUTO_RELEASE_APP_PRIVATE_KEY`、権限は `contents: write` だけ。ほかの API は `GITHUB_TOKEN`）。App のトークンで作ったタグは push のイベントを起こすので、`on.push.tags` から先行版のタグ（`!v[0-9]*-beta.*`）を除き、同じ版を二重に出さない。
+ビルドは commit ごとに並ぶ。新しい run が始まると、`plan` が公開に入っていない古い main の run を取り消す（macOS の並列の枠を詰まらせない）。公開は 1 本ずつ（`desktop-publish-beta`）で、待ちは最新の 1 本だけ。公開の直前に `publish-guard` が、同じかより新しい先行版（正式版も）が公開済みなら何も出さずに終える。前の公開が途中で止まって残った同じタグの下書きは、ここで消して作り直す。
+タグの push（正式版）と手動実行は今までどおり、渡されたタグをそのまま出す。版の commit だけの push（正式版の `--stable`）は、起点がその正式版のタグなので出さない（タグの run が出す）。先行版を `release-bump.mjs` で手に打つ道は無い（`X.Y.Z-beta.N` を渡すと、main に入ると自動で出ると言って止まる）。
+アプリ内の履歴（`web/release-info.json`）は、ビルドのときに `releases/` の原稿から組む。起点より後の途中の先行版は原稿が commit に無いので、`stamp` が git のタグと履歴だけから組み立てて足す（公開済みのタグで sha に含まれるものごとに、前のタグからそのタグまでに足された断片で作る。現在の版を含み、どのジョブでも同じ結果になる）。公開が途中で止まってタグだけ残った版も公開済みと同じに数えるので、その版の断片は次の版の本文には入らず、履歴にその版の項目として載る。
 
 #### リリースノート断片
 
 利用者向けの文は、公開の直前に人が書くのではなく、PR ごとに `releases/unreleased/<その PR だけの名前>.json` に足す。ファイル名は小写字母・数字・ハイフン。並行する PR が同じファイルを書き換えて競合しないように、1 PR 1 ファイルにする。
 - 利用者に見える変更: `{ "section": "通話とチャット", "items": ["利用者向けの説明"] }`。`items` は 1〜2 行。section は 40 字以内の短い見出し。
 - 利用者に見える変更が無い: `{ "visible": false }` だけ。
-出荷物を変える PR で断片が無いときは、PR の速い検査（`tests/lint-release-notes.mjs`）が落ちる。この仕組みを入れる前の変更だけで断片が 1 件も無いときは、利用者向けの文を機械的に作れないので自動公開は出さずに終わる。公開するときはファイル名順に読み、同じ section ごとにまとめ、重複した項目は除く。見出しは、節が 1 つなら `<節>を変えた`、2 つなら `<節>と<節>を変えた`、3 つ以上なら最初の 2 つに `など`を付ける。見える断片が無ければ「内部の改善」とし、「利用者に見える変更はありません」の 1 行にする。版の commit で断片は消える。
+出荷物を変える PR で断片が無いときは、PR の速い検査（`tests/lint-release-notes.mjs`）が落ちる。先行版の本文は、直前に公開した先行版のタグより後に足された断片だけをファイル名順に読み、同じ section ごとにまとめ、重複した項目は除く。見出しは、節が 1 つなら `<節>を変えた`、2 つなら `<節>と<節>を変えた`、3 つ以上なら最初の 2 つに `など`を付ける。見える断片が無ければ「内部の改善」とし、「利用者に見える変更はありません」の 1 行にする。断片は先行版では消さない。正式版の版の commit（`release-bump.mjs --stable`）で、そこまでの断片をまとめて消す。
 
-### 予備: 人が先行版・正式版を切る手順
+### 正式版を切る手順
 
-自動が止まったときや正式版を出すときは、版上げを **`node scripts/release-bump.mjs <版>`（`npm run release:bump -- <版>`）の 1 本**で行う。正式版は人の指示で `--stable` を付ける。番号は package.json の 1 か所と package-lock.json の 2 か所（先頭と `packages[""]`）。
+正式版を出すときは、版上げを **`node scripts/release-bump.mjs <版>`（`npm run release:bump -- <版>`）の 1 本**で行う。正式版は人の指示で `--stable` を付ける（先行版は main の push が出すので、人は切らない。打つと止まる）。番号は package.json の 1 か所と package-lock.json の 2 か所（先頭と `packages[""]`）。
 1. `releases/<version>.json` の原稿を書く。無ければスクリプトが雛形を置いて止まる。別の場所で書いた原稿は `--notes <file>` で取り込む。
 2. `node scripts/release-bump.mjs <版>` を打つ。前提の検査（ブランチ・clean・版の新しさ・タグの重複など）、版の書き換え、`release:prepare`、原稿の検査、速い確認、版の commit とタグを行う。`--from <ブランチ>` は統合ブランチを main に早送りしてから版を上げる。
-3. 作成済みの版を送るには `node scripts/release-bump.mjs <版> --push-existing` を打つ（正式版には `--stable` も付ける）。作成と同時に送るには `--push` を付ける。`Evaluation release` は、版上げと断片の削除だけの commit なら親の commit の検査結果を使う。
+3. 作成済みの正式版を送るには `node scripts/release-bump.mjs <版> --stable --push-existing` を打つ（push が失敗したときのやり直しもこれ）。作成と同時に送るには `--push` を付ける。`Evaluation release` は、版上げと断片の削除だけの commit なら親の commit の検査結果を使う。`--stable` は `scripts/release-beta-base.json` も次の起点に書き換えて同じ commit に入れる。
 `--dry-run` は前提の検査だけ（何も書かない）。`--offline` は origin を見ない（一時の clone での練習用）。
 
 **手元の main は、push の直前にだけ動かす。** `.githooks/reference-transaction` が、origin/main に無いコミットへの main の更新（commit・merge・早送り・reset・rebase）を断る。通るのは、origin/main への追いつき（`git pull --ff-only`・`git reset --hard origin/main`）、環境変数 `PLEIAD_MAIN_UPDATE=1` を付けたとき、origin/main の無いリポジトリ。`release-bump.mjs` は自分が動かす git にだけ `PLEIAD_MAIN_UPDATE=1` を付ける。統合したブランチの出し方は 2 通り。
-- worktree のブランチで検証が通ったら、そのブランチを push して PR を出し、PR の速い検査の後に merge queue へ入れる。入れた後は `node scripts/pr-wait.mjs <番号>` で main への反映か queue から外れた理由を確かめ、main で `git pull --ff-only` する（main は追いつくだけ）。merge queue が有効になるまでの移行期間も直接 `HEAD:main` へは push しない。
+- worktree のブランチで検証が通ったら、そのブランチを push して PR を出し、PR の速い検査の後に merge queue へ入れる。入れた後は `node scripts/pr-wait.mjs <番号>` で main への反映か queue から外れた理由を確かめ、main で `git pull --ff-only` する（main は追いつくだけ）。直接 `HEAD:main` へは push しない。
 - 版上げと一緒に出すときは、統合ブランチを `node scripts/release-bump.mjs <版> --from <ブランチ> --push` に渡す（早送り・版の commit・タグ・push を 1 回で行う）。
 
 α は main を動かさず、統合ブランチ（`integ/*`）の上で `node scripts/release-bump.mjs <X.Y.Z-alpha.N> --push` を打つ（下の「α 版」）。
@@ -98,7 +98,7 @@ release 設定（`electron-builder.release.cjs`）だけが `plyRelease: true` �
 | 準備完了 | 脇に「更新準備ができました」。設定に「再起動して更新」 |
 | あとで | 同じ版・同じ状態の通知はウィンドウ内で再表示しない。設定の更新マークは残す |
 | 再起動を選択 | 保存・再起動の確認を表示する。適用後、更新ロック → 旧サーバーの通常停止 → 新サーバーの通常起動を行い、保持役の子を復元する |
-| 作業・承認待ち | 新しいサーバーが引き取れる作業は、実行中でも更新を進められる。復元できない作業や決着を待つ承認があるときは、停止前に理由を表示する |
+| 作業・承認待ち | 新しいサーバーが引き取れる作業は、実行中でも更新を進められる。復元できない作業や決着を待つ承認があるときは、停止前に理由を表示する。人の答えを待つサーバー側の承認（pleiad_delegate・pleiad_shell・外部 MCP・Chrome の操作待ち・PC の操作）だけが残るときは、依頼を取り下げて通す（AI は更新の後に同じ操作をもう一度求める） |
 | 切り替えの待ち | 本体とサーバーの版が違い、サーバーの切り替えがロックで断られている間（`serverSwitch` の `waiting`）は、設定の更新に「最新バージョンです」とは出さず、「サーバーの切り替えを待っています（理由）」・止めている会話・次の自動のやり直しの時刻・「今すぐ切り替える」を出す。「再起動して更新」・再起動を版が違う間に押したときも、待ちを切り上げて切り替えをやり直す（`lifecycle.serverVersionRetry`）。行き止まりにしない |
 | ロック・停止の失敗 | 更新ロックを取れない場合は切り替えを始めない。旧サーバーが停止要求に応じない場合は旧サーバーへ再接続する。新サーバーを起動できなければ旧版を通常起動し直して知らせる |
 | 非互換の版 | データ形式・IPC の互換性検査に失敗したときだけ、あとで切り替えるか確認する |
@@ -113,7 +113,7 @@ release 設定（`electron-builder.release.cjs`）だけが `plyRelease: true` �
 
 更新を適用すると Electron main はサーバーのロックを取り、旧サーバーを通常停止し、新しい版を通常起動する。保持役の子プロセスは止めず、通常起動の復元で続ける。
 更新ロックは保存などの書き込みが終わるまで取得できない。操作の定義で読み取り専用と確定している WebSocket の依頼（会話一覧など）は、その応答待ちで更新を止めない。危険度が引数で変わる操作と未知のコマンドは書き込み側として扱い、ロック取得後は読み取りを含め新しい依頼を断る。
-切り替えのロック（`desktop/switch.cjs`）は `update-lock` に `preserveTurns: true` を付けるので、新サーバーが引き取れる（再開できる）実行中の会話は切り替えを止めない。再開できない会話・承認待ち・委譲・背景ジョブ・保存中は、今までどおりサーバーの判定で断られる。断られたときは `failed` にせず `waiting` に入り、30 秒・60 秒・120 秒・300 秒（以後 300 秒）の間隔で自動でやり直す。やり直しは、前のやり直し・main の終了・ほかの切り替え・利用者の更新や再起動と重ならない（`canRetry`。ロックを頼む前に加え、やり直しのロックが通った後にも見て、false ならロックを返して待ちに戻る。終了確認のダイアログの答えを待たずに旧サーバーを止めないため）。やり直しのロックを頼んでいる最中の「今すぐ切り替える」は、断らず受け付ける。更新の確認が失敗しても、切り替えの待ちの案内（理由・会話・ボタン）は消さない。画面の「今すぐ切り替える」と版が違う間の再起動・更新は、待ちを切り上げてすぐやり直す。
+切り替えのロック（`desktop/switch.cjs`）は `update-lock` に `preserveTurns: true` を付けるので、新サーバーが引き取れる（再開できる）実行中の会話は切り替えを止めない。再開できない会話・承認待ち・委譲・背景ジョブ・保存中は、今までどおりサーバーの判定で断られる（人の答えを待つサーバー側の承認 — pleiad_delegate・pleiad_shell・外部 MCP の確認、Chrome の操作待ち、PC の操作の許可 — だけが残るときは、サーバーが依頼を取り下げて通す。AI には「断られたのではない。更新の後にもう一度求めてほしい」と返し、取り下げた数と種類は updater.log に `update-lock: withdrew N approval request(s)` で残る。ほかの理由があれば取り下げずに断る。詳細は `docs/specs/host.md`「更新の前の知らせ」）。断られたときは `failed` にせず `waiting` に入り、30 秒・60 秒・120 秒・300 秒（以後 300 秒）の間隔で自動でやり直す。やり直しは、前のやり直し・main の終了・ほかの切り替え・利用者の更新や再起動と重ならない（`canRetry`。ロックを頼む前に加え、やり直しのロックが通った後にも見て、false ならロックを返して待ちに戻る。終了確認のダイアログの答えを待たずに旧サーバーを止めないため）。やり直しのロックを頼んでいる最中の「今すぐ切り替える」は、断らず受け付ける。更新の確認が失敗しても、切り替えの待ちの案内（理由・会話・ボタン）は消さない。画面の「今すぐ切り替える」と版が違う間の再起動・更新は、待ちを切り上げてすぐやり直す。
 更新の適用・再起動・切り替えを断った（preflight・保存・ロック・`update.busy`・ダウンロード前・版の変化・切り替えの待ち）ときは、画面からでも会話からでも、理由を `updater.log` に 1 行残す（`install refused (screen)` / `switch refused (…)` など。以前は画面にだけ出て記録が無く、適用を押したのに何も起きなかった原因を後から追えなかった）。
 更新では作業の中断確認を出さない。長く生きる子は保持役に残り、新サーバーが通常起動で DB と保持役の記録から復元する。旧サーバーが停止しない場合は再接続し、新版が起動しない場合は旧版を起こし直す。
 
@@ -410,7 +410,7 @@ Claude の CLI は既定で保持役に載るので（無停止の更新）、�
 ### 自己署名の配布（現在の運用。無署名へ移るまで）
 
 `Evaluation release` は GitHub-hosted `windows-latest` で動く。このPCの常駐プロセス、ログイン状態、self-hosted runnerには依存しない。
-`main` に含まれる `vX.Y.Z`（正式）または `vX.Y.Z-beta.N`（先行版）のタグをpushすると、[同一 commit の main CI の検証結果](release-ci-reuse.md)を確認し、x64/ARM64ビルド・署名・署名検証を行い、そのリポジトリの Releases に配布する（Android のタグ `android-v…` では動かない）。成功を再利用できる場合はリリース環境の短い検査を行い、結果が揃わなければ通常テストを全部回す。main CI の失敗が確認された場合は公開しない。
+`main` への push（出荷物が変わるとき。先行版）と、`main` に含まれる `vX.Y.Z`（正式）のタグの push で、[merge queue の検証結果（正式版の版上げだけなら親の結果）](release-ci-reuse.md)を確認し、x64/ARM64ビルド・署名・署名検証を行い、そのリポジトリの Releases に配布する（Android のタグ `android-v…` では動かない）。成功を再利用できる場合はリリース環境の短い検査を行い、結果が揃わなければ通常テストを全部回す。main CI の失敗が確認された場合は公開しない。
 正式な版は Latest、先行版は Pre-release として公開する。手動実行（`workflow_dispatch`）でも同じ形のタグを受け付ける。
 α（`alpha-vX.Y.Z-alpha.N`）はタグの push では動かない（push の起動は `v[0-9]*` だけ）。main からの手動実行に統合ブランチ（`integ/*`）のタグを渡し、Pre-release として公開する（下の「α 版」）。
 下書きへアップロードした全ファイルを再取得してSHA-256を照合した後、100%配信で公開する。失敗時は公開へ進まない。既存リリースのバイナリは上書きしない。
@@ -432,14 +432,14 @@ GitHub用の自己署名証明書を作成し、暗号化PFXのBase64を `WIN_CS
 #### macOS の配布
 
 Repository Variable `PLY_MAC_RELEASE` が `on` のとき、`Evaluation release` は macOS 版も作る。`on` でなければ今までどおり Windows だけ。
-- ジョブは `ci-gate` を待たずに並んで走る: `windows`（ビルド・署名。配布物を artifact `windows-release` に置く）と、`mac (x64)`（`macos-15-intel`）・`mac (arm64)`（`macos-15`。CPU ごとに 1 つ）、macOS の検査の `mac-smoke (x64)`・`mac-smoke (arm64)`（実行環境の確かめと Keychain。署名・公証のビルドを遅らせないよう別のジョブにした）。`ci-gate` の判定が `reuse` 以外のときだけ、全部のテストを回す `release-tests`（Windows）が `ci-gate` の後に走る。最後に `publish` が、`ci-gate`・`release-tests`・`windows`・`mac`・`mac-smoke` の結果を待ち、全部を 1 つの下書きに入れて公開する。赤い commit はビルド・公証まで進むことがあるが、`publish` が走らないので公開はされない（[release-ci-reuse.md](release-ci-reuse.md)）。書く権限（`contents: write`）は `publish` だけが持ち、秘密は使わない。公開が通ったら、`site-rebuild`（権限も checkout も持たない）がサイトを組み直す（秘密 `CF_SITE_DEPLOY_HOOK` だけを使う。`site/README.md`）。
-- `mac` のジョブは CPU ごとに分け、署名と公証の待ちを重ねる。`PLY_MAC_ARCH`（`x64`・`arm64`）で `electron-builder.release.cjs` の target を 1 つの CPU に絞る（`scripts/release-signing.cjs` の `macArchTargets`）。同梱する Swift のヘルパー（`scripts/build-computer-mac.cjs`）も同じ変数で、その CPU の分だけを 1 回作る（`swift build --arch`。変数が無いときは今までどおり両 CPU 向けの universal）。署名は Mach-O だけを 1 つずつ行う（`electron-builder.yml` の `mac.signIgnore`）。@electron/osx-sign は `.pak`・`.bcmap` などのデータも 1 つずつ署名してタイムスタンプを取りに行き、921 個で約 6.7 分かかっていた。データは `.app` の署名（CodeResources）の封に入る。2026-10-17 の手元（Apple Silicon）の測定で、1 つの CPU の署名・公証・dmg・zip が約 10 分から約 4.5 分になり、2 つの CPU を並べても約 4.5 分。
+- ジョブは `ci-gate` を待たずに並んで走る: `windows`（ビルド・署名。配布物を artifact `windows-release` に置く）と、`mac (x64)`・`mac (arm64)`（どちらも Apple Silicon の `macos-15`。CPU ごとに 1 つ。x64 は x64 の Node（Rosetta 2）で回す）、macOS の検査の `mac-smoke (x64)`・`mac-smoke (arm64)`（実行環境の確かめと Keychain。署名・公証のビルドを遅らせないよう別のジョブにした）。`ci-gate` の判定が `reuse` 以外のときだけ、全部のテストを回す `release-tests`（Windows）が `ci-gate` の後に走る。最後に `publish` が、`ci-gate`・`release-tests`・`windows`・`mac`・`mac-smoke` の結果を待ち、全部を 1 つの下書きに入れて公開する。赤い commit はビルド・公証まで進むことがあるが、`publish` が走らないので公開はされない（[release-ci-reuse.md](release-ci-reuse.md)）。書く権限（`contents: write`）は `publish` だけが持ち、秘密は使わない。公開が通ったら、`site-rebuild`（権限も checkout も持たない）がサイトを組み直す（秘密 `CF_SITE_DEPLOY_HOOK` だけを使う。`site/README.md`）。
+- `mac` のジョブは CPU ごとに分け、署名と公証の待ちを重ねる。x64 も Apple Silicon の runner で作る（Intel の `macos-15-intel` は遅く台数も少なく、公開までの一番長い道だった）。`actions/setup-node` の `architecture: x64` で x64 の Node を入れ、`npm ci`・`prepare-electron`・electron-builder を Rosetta 2 の下で回すので、Electron・ネイティブ依存（koffi・sherpa-onnx・node-pty・canvas）・app-builder は x64 のものが入る（arm64 の物を x64 の配布物に混ぜない。`Build CPU` の手順が Node の CPU と `PLY_MAC_ARCH` の一致を確かめ、`lipo` が配布物の CPU を確かめる）。Rosetta が runner に無ければ `softwareupdate --install-rosetta` で入れる。Rosetta の下の最初の Electron の起動は変換のため約 75 秒かかる（2 回目からは約 6 秒。2026-12-14 の測定）ので、組んだ後の画面の起動の確かめ（`release-ui-smoke.mjs`）は x64 の窓の待ちの上限を 4 分にしている。古いタグのやり直しでは、待つ入口だけ workflow の commit の `scripts/release-ui-smoke.mjs` を使う（配布物とテスト素材はタグのもの）。x64 の画面の確かめは毎回の beta で残し、公開を待たせる検査のまま Intel の runner を使わない。`PLY_MAC_ARCH`（`x64`・`arm64`）で `electron-builder.release.cjs` の target を 1 つの CPU に絞る（`scripts/release-signing.cjs` の `macArchTargets`）。同梱する Swift のヘルパー（`scripts/build-computer-mac.cjs`）も同じ変数で、その CPU の分だけを 1 回作る（`swift build --arch`。変数が無いときは今までどおり両 CPU 向けの universal）。ヘルパーは `actions/cache` に、`desktop/computer/mac` のソースと `scripts/build-computer-mac.cjs`・選択した Xcode（`xcodebuild -version`）・CPU を鍵にして置き、同じなら作り直さない（`PLY_COMPUTER_HELPER_PREBUILT=1` のとき beforePack は、置いてあるヘルパーが CPU に合えば `swift build` を飛ばす）。キャッシュは main の先行版の実行が作ったものが次の main の実行で効く。`PLY_COMPUTER_HELPER_PREBUILT` を読まない古いタグのやり直しでは先行ビルドをせず、beforePack に任せる。署名は Mach-O だけを 1 つずつ行う（`electron-builder.yml` の `mac.signIgnore`）。@electron/osx-sign は `.pak`・`.bcmap` などのデータも 1 つずつ署名してタイムスタンプを取りに行き、921 個で約 6.7 分かかっていた。データは `.app` の署名（CodeResources）の封に入る。2026-10-17 の手元（Apple Silicon）の測定で、1 つの CPU の署名・公証・dmg・zip が約 10 分から約 4.5 分になり、2 つの CPU を並べても約 4.5 分。
 - `mac` のジョブは Developer ID Application の証明書で署名し（hardened runtime）、App Store Connect の API キーで公証する。公証は electron-builder 任せにせず `afterSign`（`scripts/notarize-mac.cjs`）で行う（`mac.notarize: false`）。@electron/notarize の既定の再試行は合計数秒しか待たず、Apple 側の一時的な接続断（`xcrun stapler staple` が NSURLError -1005 などで落ちる）を拾えずジョブごと失敗したため。提出から数回・長い間隔でやり直す（`PLY_NOTARIZE_ATTEMPTS`・`PLY_NOTARIZE_DELAY_MS` で変えられる。既定 5 回・90 秒間隔）。`.app` を `codesign --verify --deep --strict`・`xcrun stapler validate`・`spctl --assess` と `lipo`（CPU）で確かめる。`stapler`・`spctl` は Apple のサーバーへ出るので、一時的な切れ（`NSURLErrorDomain`・終了コード 68・`CloudKit query` の失敗など）だけを `verify_apple` が試し直す（最大 5 回。待ちは 30・60・120・240 秒で、試し直すたびに `::warning::` を残す。署名が無い・公証が無い失敗は試し直さない）。1 つの呼び出しの最悪の待ちは 450 秒で、`stapler` と `spctl` の 2 つで 900 秒（15 分）。ビルドのやり直しの待ち（下）の 360 秒と合わせても、ジョブの上限（45 分）に収まる。
 - ビルド（`Build, sign and notarize`）は `scripts/retry-on-codesign-timestamp.mjs` を通して呼ぶ。electron-builder の署名（codesign）が Apple のタイムスタンプのサーバーに届かず `The timestamp service is not available.` で落ちたときだけ、`::warning::` を出し、作りかけの `dist-desktop` を消して、120 秒・240 秒あけて最大 2 回やり直す（合計 3 回まで）。ほかの失敗は、やり直さずに同じ終了コードで落とす。別のタイムスタンプのサーバーは使えない（macOS が受け付けるのは `timestamp.apple.com` だけ）。署名は公証（`afterSign`）より前なので、やり直しで公証を二重に出さない。署名・鍵の検査・公証の手順は変えない（electron-builder の `mac.sign` のフックを使うと、鍵が無いときにビルドですぐ止まる検査が外れるため使わない）。古いタグのやり直しでも動くよう、`mac` のジョブは包みを準備スクリプトと同じく `release-prep/scripts/` から呼ぶ。`Desktop signed release` の macOS のビルドも同じ包みを通し、`verify_apple` は同じ形（5 回・30〜240 秒）。落ちたジョブの自動の再実行はしない（人が見てから `rerun --failed` する）。
 - 確かめた後、dmg・zip・blockmap・mac のフィード（β・安定版は `latest-mac.yml`、α は `alpha-mac.yml`）を artifact `mac-x64`・`mac-arm64` に置く。
-- `publish` のジョブは、CPU ごとの mac のフィードを `scripts/release-mac-merge.mjs` で 1 つにまとめ（名前は版の種類から `feedFile` で決め、別のチャンネルの名前のフィードは受け付けない）（版・名前・checksum が合わない、CPU が欠ける・重なると止まる）、`scripts/publish-evaluation.ps1 -WindowsAssets … -MacAssets …` で Windows の配布物と同じ下書きに入れ、`platforms=all` で照合してから一緒に公開する（`RELEASE-PLATFORMS.json`・`BUILD-INFO.json` の `platforms`）。immutable releases なので、公開した後に macOS の分を足せない。`windows` のジョブは同じスクリプトを `-BuildOnly` で呼ぶ。
+- `publish` のジョブは、履歴は全部・ファイルの中身は checkout する commit の分だけ取り（`filter: blob:none`。途中の先行版の原稿を組む `git show` は足りない blob をその場で取る）、npm の依存は照合に使う `yaml` だけを入れて始める（`node_modules` は追跡外なので、`publish-evaluation.ps1` の `git status` の検査は変わらない）。CPU ごとの mac のフィードを `scripts/release-mac-merge.mjs` で 1 つにまとめ（名前は版の種類から `feedFile` で決め、別のチャンネルの名前のフィードは受け付けない）（版・名前・checksum が合わない、CPU が欠ける・重なると止まる）、`scripts/publish-evaluation.ps1 -WindowsAssets … -MacAssets …` で Windows の配布物と同じ下書きに入れ、`platforms=all` で照合してから一緒に公開する（`RELEASE-PLATFORMS.json`・`BUILD-INFO.json` の `platforms`）。immutable releases なので、公開した後に macOS の分を足せない。`windows` のジョブは同じスクリプトを `-BuildOnly` で呼ぶ。
 - `ci-gate`・`release-tests`・`windows`・`mac`・`mac-smoke` のどれかが落ちる・取り消されると、`publish` のジョブは走らない（macOS を欠いた版を Windows だけで公開しない）。`mac`・`mac-smoke` は片方の CPU が落ちたらもう片方も止める。macOS を出さずに急ぐときは、`PLY_MAC_RELEASE` を外して手動実行し直す。
-- main の通常 CI は Windows と Linux の全件を受け持つ。`mac-smoke` のジョブ（`mac` のビルドとは別）は node-pty、配布、アカウント管理・使用枠、Devin とバックエンド契約の関連試験、および本物の Electron / Keychain の暗号化を公開前に確かめる。関連試験では偽の CLI を使い、実サービスの認証やモデルは呼ばない。ビルドの CPU 指定と試験を実行する Node の CPU は別なので、実行環境もログに残す。
+- main の通常 CI は Windows と Linux の全件を受け持つ。`mac-smoke` のジョブ（`mac` のビルドとは別）は node-pty、配布、アカウント管理・使用枠、Devin とバックエンド契約の関連試験、および本物の Electron / Keychain の暗号化を公開前に確かめる。関連試験では偽の CLI を使い、実サービスの認証やモデルは呼ばない。試験はその CPU の Node で実行し、実行環境もログに残す。
 - macOS の自動更新は electron-updater（Squirrel.Mac）で、zip と `latest-mac.yml` を使う。macOS には `LOCALAPPDATA` が無く、版ごとの実行場所を決められないので、無停止の更新は使わず `utilityProcess` の流れ（作業が無いのを確かめてから入れ替えて起動し直す）になる。Squirrel.Mac は更新後のアプリの署名が今のアプリと同じ Developer ID であることを求めるので、署名の無い macOS 版は自動更新できない。
 
 初回設定（Apple Developer Program の管理者）:
@@ -484,7 +484,7 @@ macOS 版の初回の公開の前に、実機で、新規インストール（Ga
    配信率は自動で上げない。障害・問い合わせの確認に基づき判断する。
    ただし、リポジトリは 2026-10-14 から immutable releases を有効にしている。公開済みのリリースの資産は差し替えられないので、公開後に `latest.yml` を上げ直す `rollout` は失敗する。段階配信が要るときは、下書きのうちに配信率を決めて `publish` する（公開後に率を変えるなら、immutable releases を外すか、次の版で行う）。
 
-先行版は main の検査に通った変更から自動で作る。正式版は人が指示したときだけ作る。`release-bump.mjs` は `--push` または `--push-existing` を付けたときだけ送信する。
+先行版は main に入った出荷物の変更ごとに自動で出す。正式版は人が指示したときだけ出す。`release-bump.mjs`（正式版と α）は `--push` または `--push-existing` を付けたときだけ送信する。
 既存の `Desktop packages` は未署名の評価用生成として残す。
 
 ## 配信停止と先行版
@@ -501,7 +501,7 @@ macOS 版の初回の公開の前に、実機で、新規インストール（Ga
 
 ### 公開前の画面起動検査
 
-`Evaluation release` の Windows・macOS 各ジョブと `Desktop signed release` は、ビルド後、artifact のアップロード前に `node scripts/release-ui-smoke.mjs` を必ず通す。main の通常テストを再利用できた場合も省略しない。macOS の評価版は x64 を Intel、arm64 を Apple Silicon の runner で作る。
+`Evaluation release` の Windows・macOS 各ジョブと `Desktop signed release` は、ビルド後、artifact のアップロード前に `node scripts/release-ui-smoke.mjs` を必ず通す。main の通常テストを再利用できた場合も省略しない。macOS の評価版は x64・arm64 とも Apple Silicon の runner（`macos-15`）で作り、x64 は x64 の Node（Rosetta 2）で回す。
 
 検査は実行中の runner の OS・CPU に合う展開済みパッケージを見つけ、その `core/server.mjs` と `web/` を使う。パッケージが見つからない場合は失敗する。非表示の Electron の Chromium で、本物の HTML と ESM を実行し、未処理の例外・Promise の拒否、renderer の終了、会話一覧・操作可能な入力欄の表示を確かめる。実データ・実エージェントは使わず、fake と一時データで初回起動、会話の保存、サーバー再起動後の既存会話表示を確認する。失敗時は診断と画面を一時ディレクトリに残す。
 
@@ -535,7 +535,7 @@ betaから安定版へ戻しても古い版へ戻さず、現在より新しい�
 - 統合ブランチを main に入れた後の β は、α と同じ X.Y.Z の `-beta.1`（`0.49.1-beta.1`）にする。semver では `alpha` < `beta` なので、どの α より新しく、α の利用者もそのまま β へ移る。
 - α の原稿（`releases/<版>.json`）は統合ブランチと一緒に main に入るが、β・安定版のアプリ内のリリースノート（`web/release-info.json`・`web/release-info-full.json`）には載せない。統合後の β の原稿で、α で入った変更をまとめる。
 - α 自身の `web/release-info.json`・`web/release-info-full.json`（α の画面で見る「新しいこと」）には、α の原稿が入る（`scripts/release-info.mjs` が、版が α のときだけ α の原稿を含める）。統合ブランチの `package.json`・`package-lock.json`・`web/release-info.json`・`web/release-info-full.json` は、どれも α の版になっている。
-- **統合ブランチを main に入れるときは、この 4 ファイルは main 側を取る。** 衝突を統合ブランチ側で解くと、main の版が α のまま残り、`web/release-info.json`・`web/release-info-full.json` にも α の原稿が残る。main 側を取ったうえで、`npm run release:prepare` などの既存の手順で作り直し、統合ブランチの版を持ち込まない（`release-bump.mjs --from integ/*` の β は、版上げが作り直すので起きない）。漏れは `scripts/release-main-guard.mjs` が止める。`test.yml` の `decision-ledger` が、base が main の PR と main への push のときだけ呼ぶ（統合ブランチ自身の CI と α のリリースは呼ばない）。
+- **統合ブランチを main に入れるときは、この 4 ファイルは main 側を取る。** 衝突を統合ブランチ側で解くと、main の版が α のまま残り、`web/release-info.json`・`web/release-info-full.json` にも α の原稿が残る。main 側を取ったうえで、`npm run release:prepare` などの既存の手順で作り直し、統合ブランチの版を持ち込まない（`release-bump.mjs --from integ/*` の β は、版上げが作り直すので起きない）。漏れは `scripts/release-main-guard.mjs` が止める。`test.yml` の `decision-ledger` が、base が main の PR と main 向けの merge_group のときだけ呼ぶ（統合ブランチ自身の CI と α のリリースは呼ばない）。
 
 ### 出す前の確かめ
 
@@ -568,7 +568,7 @@ betaから安定版へ戻しても古い版へ戻さず、現在より新しい�
 |---|---|
 | 新規インストール | 両OS/CPUの起動、公式CLIの検出、オンボーディング |
 | 旧版→新版 | 会話・下書き・設定・CLI認証が残り、更新後の会話を開ける |
-| ターン/承認/ログイン/保存中 | 無停止の更新（既定）: ターンは待たずに切り替える。保持役の CLI は走ったまま残り、新サーバーが付け直して、ターンが中断されずに更新をまたいで終わる（切り替えの間に届く MCP の呼び出しは、新サーバーがデータ置き場の鍵を待つより前から待ち受け、旧サーバーがポートを手放した直後に取って保留し、準備の後に答える。保留は 120 秒・同時 256 件まで。鍵が取れなければポートをすぐ手放して旧サーバーへ戻す。`core/boot-gate.mjs`。手で起こしたサーバーは、固定のポートが塞がっていると最長 10 秒待つ）。承認待ちは新しい版の main で答えられる。再開できるターンは切り替えを止めない（`preserveTurns`）。再開できないターン・保存中・ログイン中は切り替えのロックが断り、`waiting` で理由を画面に出して自動でやり直す（30・60・120・300 秒）。`off`・合わない版: 適用を拒否し、処理を失わない |
+| ターン/承認/ログイン/保存中 | 無停止の更新（既定）: ターンは待たずに切り替える。保持役の CLI は走ったまま残り、新サーバーが付け直して、ターンが中断されずに更新をまたいで終わる（切り替えの間に届く MCP の呼び出しは、新サーバーがデータ置き場の鍵を待つより前から待ち受け、旧サーバーがポートを手放した直後に取って保留し、準備の後に答える。保留は 120 秒・同時 256 件まで。鍵が取れなければポートをすぐ手放して旧サーバーへ戻す。`core/boot-gate.mjs`。手で起こしたサーバーは、固定のポートが塞がっていると最長 10 秒待つ）。承認待ちは新しい版の main で答えられる。再開できるターンは切り替えを止めない（`preserveTurns`）。再開できないターン・保存中・ログイン中は切り替えのロックが断り（人の答えを待つサーバー側の承認だけが残るときは、取り下げて通す）、`waiting` で理由を画面に出して自動でやり直す（30・60・120・300 秒）。`off`・合わない版: 適用を拒否し、処理を失わない |
 | 更新で実行場所のプロセスが止まらない | 旧版→新版の更新の間、実行場所の `pleiad-node.exe`（サーバー）が止まらず、新しい main が付け直す（`$INSTDIR` の前方一致・中に実行場所が無いこと）。署名した旧版→新版で確かめる（試験用のインストーラーでの確認は下） |
 | インストールした木が manifest と一致 | インストール後の `resources\app` が `manifest.json` の全ファイルと一致する（NSIS が黙って落としたファイルが無い。無いと実行場所を組めず `utilityProcess` に落ち、次の更新で子を止める）。Windows のリリースの CI は `release-ui-smoke.mjs` が runner の CPU のインストーラーを一時の場所へ黙って入れ、`desktop/runtime.cjs` の `install` で実行場所を組めることを確かめ、組めなければ失敗する。x64 のパッケージに ARM64 の `.exe`・`.dll` が残れば afterPack（`pack-runtime.cjs`）がその場で失敗する（その CPU では読まないうえに大きい。0.49.1-beta.7・beta.8 は、別途 sherpa-onnx-win-arm64 の DLL を NSIS が落としていた） |
 | 新しいサーバーが立たない版 | 前の版のサーバーで動き続け、その旨が出る |
