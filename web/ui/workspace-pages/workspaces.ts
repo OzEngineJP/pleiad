@@ -169,7 +169,7 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
   /** The host switched (to a chosen workspace or one it just made): show it now, then read the list again. */
   async function switched(answer: Switched, fallback: string, made?: WorkspaceItem) {
     if (answer?.reload === true) return; // the browser loads the page again in the other workspace
-    if (typeof answer.switchId === 'number' && answer.switchId < latestSwitch) return;
+    if (typeof answer?.switchId === 'number' && answer.switchId < latestSwitch) return;
     if (typeof answer?.key === 'string') key = answer.key;
     const current = typeof answer?.current === 'string' ? answer.current : fallback;
     const lastSessionId = typeof answer?.lastSessionId === 'string' && answer.lastSessionId ? answer.lastSessionId : null;

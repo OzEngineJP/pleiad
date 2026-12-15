@@ -26,6 +26,7 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
     window.__tdWrapped = true;
     window.__sockets = [];
     window.__sent = [];
+    window.__withdrawn = new Set();
     window.__calls = new Map();
     const Orig = WebSocket;
     window.WebSocket = class extends Orig {
@@ -34,6 +35,7 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
         super.onmessage = fn && ((e) => {
           try {
             const m = JSON.parse(e.data);
+            if (m.kind === 'event' && m.event?.type === 'channelPost' && m.event.op === 'withdraw') window.__withdrawn.add(m.event.post.id);
             const call = m.kind === 'response' ? window.__calls.get(m.id) : null;
             if (call) { window.__calls.delete(m.id); if (m.ok) call.res(m.result); else call.rej(new Error(String(m.error))); return; }
           } catch {}
@@ -328,6 +330,8 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   check(steered0.value === '' && !steered0.abortHidden, 'a reply typed while the bot works is posted (steer) and the bot keeps working', steered0);
   const steered = (await readThread(C.id)).posts.find((p) => p.text === '途中の書き足し');
   check(steered?.author.kind === 'human' && steered.threadId === C.id, 'the reply is saved in the thread through channels.post');
+  // 保存の応答より取り下げが遅いと、同じ投稿に流す進捗まで消える。画面がこの投稿の通知を受け取ってから流す。
+  await page.waitForFunction(id => window.__withdrawn.has(id), turnC.id, { timeout: 5000 });
   await deliver({ type: 'channelPost', channelId: ch.id, op: 'add', post: { ...turnC, deletedAt: undefined, withdrawnAt: undefined, state: 'working', text: '洗い出します。\n\n- [x] cart サービスの呼び出しを数える\n- [x] pricing.quote() を探す\n- [ ] 一括見積もりの形を決める\n- [ ] 移行する', editedAt: Date.now() } });
   await page.waitForFunction(() => document.querySelector('#chThread ul.ck li'), null, { timeout: 5000 }).catch(() => {});
   const ck = await page.evaluate(() => ({ items: [...document.querySelectorAll('#chThread ul.ck li')].map((li) => li.className), run: document.querySelectorAll('#chThread ul.ck li.cur .run').length, text: document.querySelector('#chThread ul.ck li')?.textContent ?? '' }));
