@@ -45,11 +45,11 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
       onFrame: frame => {
         if (micMuted || capture !== mine) return;
         const now = deps.now?.() ?? performance.now();
-        const playing = speaking || player?.busy?.();
+        const playing = speaking; // cancel で speaking が下がる前の状態で送る音を決める
         if (playing) {
           if (!bargeRing.length) { voiced = 0; hearing = false; gate.reset(); }
           bufferBargeFrame(bargeRing, frame);
-          if (speaking) echoUntil = now + ECHO_TAIL_MS;
+          echoUntil = now + ECHO_TAIL_MS;
         } else {
           if (bargeRing.length) { bargeRing = []; voiced = 0; }
           if (now < echoUntil) return;
@@ -60,7 +60,7 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
         if (voiced >= BARGE_MS && !hearing) {
           hearing = true;
           link?.send({ t: 'speech' });
-          if (playing) {
+          if (player?.busy?.() || playing) {
             interrupted = true;
             player?.cancel();
             echoUntil = 0;

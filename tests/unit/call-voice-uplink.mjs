@@ -32,7 +32,7 @@ function rig({ muted = false, connectFails = false, target } = {}) {
     createCapture: (o) => { state.captures++; state.capture = { o, started: false, stopped: false, async start() { this.started = true; }, async stop() { this.stopped = true; } }; return state.capture; },
     createPlayer: (o) => {
       state.player = { o, seg: (...a) => playerCalls.push(['seg', ...a]), chunk: (...a) => playerCalls.push(['chunk', ...a]), end: (...a) => playerCalls.push(['end', ...a]), fail: (...a) => playerCalls.push(['fail', ...a]), close: () => playerCalls.push(['close']) };
-      state.player.cancel = () => { playerCalls.push(['cancel']); o.onEvent({ type: 'cancel' }); };
+      state.player.cancel = () => { state.busy = false; playerCalls.push(['cancel']); o.onEvent({ type: 'cancel' }); };
       state.player.busy = () => state.busy;
       return state.player;
     },
@@ -51,13 +51,26 @@ export default async function (t) {
     const r = rig();
     await r.connected;
     r.state.link.o.onJson({ t: 'ready' });
+    r.state.busy = true;
+    const { onFrame } = r.state.capture.o;
+    const voice = () => ({ ...quiet(), rms: VAD_THRESHOLD * 2 });
+    onFrame(voice());
+    t.ok('再生待ちでは普通の声を最初から送る', r.audio.length === 1);
+    for (let i = 0; i < 12; i++) onFrame(voice());
+    t.ok('再生待ちでは普通の声で発話開始を知らせて読み上げを止める',
+      r.audio.length === 13 && r.sent.filter(m => m.t === 'speech').length === 1 && r.playerCalls.at(-1)?.[0] === 'cancel');
+    r.up.stop();
+  }
+  {
+    const r = rig();
+    await r.connected;
+    r.state.link.o.onJson({ t: 'ready' });
     const { onFrame } = r.state.capture.o;
     const echo = () => ({ ...quiet(), rms: VAD_THRESHOLD * 2 });
     r.state.busy = true;
-    onFrame(echo());
     r.state.player.o.onEvent({ type: 'segstart', id: 1 });
     for (let i = 0; i < 50; i++) onFrame(echo());
-    t.ok('再生待ちと再生中の回り込みは送らない', !r.audio.length && !r.sent.some(m => m.t === 'speech'), String(r.audio.length));
+    t.ok('再生中の回り込みは送らない', !r.audio.length && !r.sent.some(m => m.t === 'speech'), String(r.audio.length));
     r.state.busy = false;
     r.state.player.o.onEvent({ type: 'idle' });
     r.state.time = 299;
