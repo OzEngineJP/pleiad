@@ -94,6 +94,10 @@ export default async function (t) {
   t.ok("指示文: Claude は共通の文だけ、Codex は遅延ロードと image() の渡し方を足す", computerPrompt(runtime, { locale: "ja", agent: "claude" }) === runtime.instructions
     && /tool_search/.test(computerPrompt(runtime, { locale: "ja", agent: "codex" })) && /image\(r\.content\[1\]\)/.test(computerPrompt(runtime, { locale: "en", agent: "codex" }))
     && computerPrompt(null, { locale: "ja", agent: "codex" }) === null);
+  for (const locale of ["ja", "en"]) {
+    const prompt = computerPrompt(runtime, { locale, agent: "codex", compat: true });
+    t.ok("互換の Codex に関数名を伝える " + locale, prompt.includes("pleiad_computer__screenshot") && !prompt.includes("tool_search"));
+  }
 
   const alone = await relayAlone([
     { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } },
@@ -163,6 +167,9 @@ export default async function (t) {
   const typeItem = { type: "mcpToolCall", id: "mcp-2", server: "pleiad_computer", tool: "type", status: "completed", arguments: { title: "入力", text: "password=hunter2" },
     result: { content: [{ type: "text", text: "止めました\n[pleiad_computer] {\"v\":1,\"tool\":\"type\",\"state\":\"stopped\",\"reason\":\"escape\",\"title\":\"入力\"}" }], isError: true } };
   const otherItem = { type: "mcpToolCall", id: "mcp-3", server: "other", tool: "screenshot", status: "completed", arguments: {}, result: { content: [{ type: "text", text: SHOT_TEXT }] } };
+  const dynamicShot = { type: "dynamicToolCall", id: "dy-1", tool: "pleiad_computer__screenshot", arguments: computerItem.arguments,
+    status: "completed", success: true, contentItems: [{ type: "inputText", text: SHOT_TEXT }, { type: "inputImage", imageUrl: "data:image/jpeg;base64," + IMAGE }] };
+  const shell = { ...dynamicShot, id: "dy-2", tool: "pleiad_shell__run", arguments: { command: "echo" }, success: false };
   const originals = { request: rpc.request, attach: rpc.attach, claimOrphan: rpc.claimOrphan };
   const requests = [];
   let handlers;
@@ -174,7 +181,7 @@ export default async function (t) {
     if (method === "mcpServerStatus/list") return { data: [{ name: "pleiad_computer", tools: {} }] };
     if (method !== "turn/start") throw new Error(method);
     queueMicrotask(() => {
-      for (const item of [computerItem, typeItem, otherItem]) {
+      for (const item of [computerItem, typeItem, otherItem, dynamicShot, shell]) {
         handlers.onNotification("item/started", { item: { ...item, status: "inProgress", result: null }, turnId: "t" });
         handlers.onNotification("item/completed", { item, turnId: "t" });
       }
@@ -199,6 +206,13 @@ export default async function (t) {
     t.ok("Codex: 止められた結果は isError で、理由は computer に残る", results[1]?.isError === true && results[1]?.computer?.reason === "escape", JSON.stringify(results[1]));
     t.ok("Codex: 他のサーバーの結果は今までどおり JSON を切ったもの", results[2]?.text?.startsWith("{") && !results[2].images, JSON.stringify(results[2]).slice(0, 200));
 
+    t.ok("互換のライブ表示も同じ撮影カードと MCP の引数・失敗状態を出し、画像データを含めない",
+      starts[3]?.name === starts[0].name && starts[3]?.input?.title === starts[0].input.title
+      && results[3]?.images?.[0]?.shot === SHOT && results[3].text === results[0].text
+      && starts[4]?.name === "mcpToolCall" && starts[4].input.server === "pleiad_shell"
+      && starts[4].input.tool === "run" && starts[4].input.arguments.command === "echo" && results[4].isError
+      && !JSON.stringify(results).includes(IMAGE.slice(0, 40)));
+
     requests.length = 0;
     await codex.runTurn({ prompt: "fixture", cwd: process.cwd(), mode: "default", locale: "ja", emit: () => {} });
     const plain = requests.find((r) => r.method === "thread/start")?.params;
@@ -213,6 +227,17 @@ export default async function (t) {
     JSON.stringify(messages[0]?.toolCalls ?? null).slice(0, 300));
   const full = threadToMessages({ turns: [{ id: "t", items: [computerItem, { type: "agentMessage", id: "a", text: "done" }] }] }, { fullResults: true });
   t.ok("Codex 履歴（全文）: 画像の base64 を入れず、印を除いた本文", full[0]?.toolCalls?.[0]?.result?.text === "ディスプレイ 1 / 1・1460×821", JSON.stringify(full[0]?.toolCalls?.[0]?.result ?? null).slice(0, 200));
+
+  for (const fullResults of [false, true]) {
+    const history = threadToMessages({ turns: [{ id: "t", items: [dynamicShot, shell,
+      { ...dynamicShot, id: "dy-3", tool: "pleiad_computer__type", arguments: typeItem.arguments, contentItems: null, status: "inProgress", success: null },
+    ] }] }, { fullResults });
+    const [picture, command, typing] = history[0].toolCalls;
+    t.ok("互換の履歴で画像データを除き、撮影カード・失敗・進行中の入力の伏せ字を保つ " + fullResults,
+      picture.name === c1.name && picture.result.text === c1.result.text && picture.result.images[0].shot === SHOT
+      && command.input.server === "pleiad_shell" && command.result.isError && typing.result === null
+      && !JSON.stringify(history).includes("hunter2") && !JSON.stringify(history).includes(IMAGE.slice(0, 40)));
+  }
 
   // ---- Antigravity（別プロセス）
   const { stdout } = await promisify(execFile)(process.execPath, [path.join(ROOT, "tests/lib/agy-computer-worker.mjs")], { timeout: 120_000 });

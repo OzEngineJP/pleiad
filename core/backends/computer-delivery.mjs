@@ -26,10 +26,11 @@ export const isComputerTool = name => typeof name === 'string' && (name.startsWi
  * エージェントに渡す指示文。3 つに共通の文（橋の instructions）に、そのエージェントでの呼び方を足す。
  * agent は codex / antigravity（Claude は足す文が無い）
  */
-export function computerPrompt(runtime, { locale, agent } = {}) {
+export function computerPrompt(runtime, { locale, agent, compat = false } = {}) {
   if (!runtime?.instructions) return null;
   // i18n-dynamic: agent:computerDelivery.
-  const extra = agent === 'codex' || agent === 'antigravity' ? agentT(locale, `computerDelivery.${agent}`) : null;
+  const key = agent === 'codex' && compat ? 'codexCompat' : agent;
+  const extra = agent === 'codex' || agent === 'antigravity' ? agentT(locale, `computerDelivery.${key}`) : null;
   return [runtime.instructions, extra].filter(Boolean).join('\n');
 }
 

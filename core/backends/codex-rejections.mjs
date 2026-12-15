@@ -221,26 +221,29 @@ async function linesFrom(file, from) {
   } finally { await fh.close(); }
 }
 
-/**
- * このターンの拒否を rollout から読む。出力の行がまだ書かれていなければ少し待って読み直す。
- * 読めない・形が違うときは診断ログに記録して [] を返す（ターンの結果は変えない）。
- */
-async function rolloutVersion(file) {
-  const fh = await fs.open(file, 'r');
+// 先頭の session_meta にバージョンと dynamic_tools がある。ツールの定義だけで 64 KiB を超えることがある。
+export async function rolloutMeta(file) {
+  if (!file) return null;
+  const fh = await fs.open(file, 'r').catch(() => null);
+  if (!fh) return null;
   try {
-    const buf = Buffer.alloc(64 * 1024);
-    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
-    const first = buf.subarray(0, bytesRead).toString('utf8').split('\n')[0];
-    const row = JSON.parse(first);
-    return row?.type === 'session_meta' ? row.payload?.cli_version ?? null : null;
+    for await (const first of fh.readLines({ end: MAX_BYTES - 1 })) {
+      const row = JSON.parse(first);
+      return row?.type === 'session_meta' ? row.payload : null;
+    }
+    return null;
   } catch { return null; }
   finally { await fh.close(); }
 }
 
+/**
+ * このターンの拒否を rollout から読む。出力の行がまだ書かれていなければ少し待って読み直す。
+ * 読めない・形が違うときは診断ログに記録して [] を返す（ターンの結果は変えない）。
+ */
 export async function readTurnRejections({ file, from, turnId, waits = WAITS, dataDir = null }) {
   if (!file || !Number.isFinite(from) || !turnId) return [];
   try {
-    const version = await rolloutVersion(file);
+    const version = (await rolloutMeta(file))?.cli_version;
     if (!version) await recordBackendShapeMismatch({ dataDir, backend: 'codex', kind: 'rollout-session-meta', detectedVersion: null });
     for (let i = 0; ; i++) {
       const got = rejectionsFromRollout(await linesFrom(file, from), turnId);
