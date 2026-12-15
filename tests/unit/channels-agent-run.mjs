@@ -96,6 +96,16 @@ export default async function (t) {
   const sw = noticeParts({ kind: 'limitSwitched', botId: 'b_owl', from: { backend: 'claude', model: 'claude-opus-5-5' }, to: { backend: 'codex', model: 'gpt-5' } }, { botName: 'Owl', modelsOf, backendLabel: label });
   t.ok('切り替えの文: 「使用量の上限のため {{from}} から {{to}} に切り替えました」（値はモデルの名前）', noticeText(sw.parts) === '使用量の上限のため Opus 5.5 から gpt-5 に切り替えました', noticeText(sw.parts));
   t.ok('値は { logo, value }・地の文は文字列', sw.parts.filter((p) => typeof p !== 'string').map((p) => `${p.logo}:${p.value}`).join() === 'claude:Opus 5.5,codex:gpt-5' && sw.kind === 'limitSwitched');
+  const from = { backend: 'claude', model: 'claude-opus-5-5', account: 'a', accountLabel: 'A' };
+  for (const [to, expected] of [
+    [{ ...from, account: 'b', accountLabel: 'B' }, 'Opus 5.5（A） から Opus 5.5（B）'],
+    [{ backend: 'claude', model: from.model }, 'Opus 5.5（A） から Opus 5.5（既定）'],
+    [{ backend: 'claude', model: 'other', account: 'b' }, 'Opus 5.5 から other'],
+    [{ backend: 'codex', model: from.model }, 'Opus 5.5 から Opus 5.5'],
+  ]) {
+    const result = noticeParts({ kind: 'limitSwitched', from, to }, { modelsOf, backendLabel: label });
+    t.ok('切り替えの文: ' + expected, noticeText(result.parts) === '使用量の上限のため ' + expected + ' に切り替えました', noticeText(result.parts));
+  }
   const noModel = noticeParts({ kind: 'limitSwitched', from: { backend: 'claude' }, to: { backend: 'codex' } }, { modelsOf, backendLabel: label });
   t.ok('モデルが無い側はエージェントの名前', noticeText(noModel.parts) === '使用量の上限のため Claude Code から Codex に切り替えました', noticeText(noModel.parts));
   const stopped = noticeParts({ kind: 'limitStopped', botId: 'b_owl', from: { backend: 'claude', model: 'claude-opus-5-5' }, to: { backend: 'codex', model: 'gpt-5' } }, { botName: 'Owl', modelsOf, backendLabel: label });

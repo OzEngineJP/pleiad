@@ -69,6 +69,7 @@
 //   開いているスレッドの画面の書きかけとして流す。
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { onlyAccountChanged } from '../../web/channels/switch-labels.mjs';
 import { agentT } from '../i18n.mjs';
 import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope, POSTING_BOT_KINDS, HIDDEN_BOT_KINDS, isChannelThreadConversation, isThreadOrDmConversation, humanUid } from '../channels/types.mjs';
 import { actorArgs, actorFromArgs, sameActor } from '../remote/shared-host.mjs';
@@ -2549,8 +2550,22 @@ ${text}`;
       const lng = locale();
       if (switched) {
         const { from, to } = switched;
-        if (retry) await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.resting.switchedLine', { from: runLabel(from), to: runLabel(to) }), undefined, undefined, { kind: 'limitSwitched', botId: rec.botId, from, to });
-        else await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.resting.switched', { bot: botLabel(await getBot(rec.botId)), from: runLabel(from, { agent: true }), to: runLabel(to) }), undefined, undefined, { kind: 'limitStopped', botId: rec.botId, from, to });
+        if (retry) {
+          const showAccounts = onlyAccountChanged(from, to);
+          if (showAccounts) {
+            // 通知を別の端末でも同じ名前で読めるように、切り替え時の登録名を残す。
+            const rows = await host.accountRows(host.getBackend(from.backend)).catch(() => []);
+            for (const run of [from, to]) {
+              const name = rows.find(row => row.id === run.account)?.name;
+              if (name) run.accountLabel = name;
+            }
+          }
+          const label = run => showAccounts ? agentT(lng, 'channel.resting.withAccount', {
+            name: runLabel(run),
+            account: run.account ? run.accountLabel || agentT(lng, 'channel.resting.unknownAccount') : agentT(lng, 'channel.resting.defaultAccount'),
+          }) : runLabel(run);
+          await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.resting.switchedLine', { from: label(from), to: label(to) }), undefined, undefined, { kind: 'limitSwitched', botId: rec.botId, from, to });
+        } else await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.resting.switched', { bot: botLabel(await getBot(rec.botId)), from: runLabel(from, { agent: true }), to: runLabel(to) }), undefined, undefined, { kind: 'limitStopped', botId: rec.botId, from, to });
       }
       await movePending(sessionId, nextSession);
     }

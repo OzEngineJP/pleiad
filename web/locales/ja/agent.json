@@ -2479,6 +2479,9 @@
       "limited": "{{bot}} は使用量の上限に達したので、{{time}} ごろまで休みます。",
       "limitedNoTime": "{{bot}} は使用量の上限に達したので、しばらく答えられません。",
       "switched": "{{bot}} は {{from}} の使用量の上限に達したため、この応答を止めました。次の応答から {{to}} を使います。",
+      "withAccount": "{{name}}（{{account}}）",
+      "defaultAccount": "既定",
+      "unknownAccount": "不明なアカウント",
       "switchedLine": "使用量の上限のため {{from}} から {{to}} に切り替えました",
       "resumed": "{{bot}} は再開しました。"
     },

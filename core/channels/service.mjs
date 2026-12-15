@@ -92,7 +92,8 @@ const FAILURE_MAX = 300;
 /** 上限で別の候補へ替わった知らせ（Post.notice）の形を整える。形が合わなければ付けない（text だけの知らせになる） */
 const NOTICE_KINDS = ['limitSwitched', 'limitStopped'];
 const runOfNotice = (run) => (typeof run?.backend === 'string' && run.backend
-  ? { backend: run.backend, ...(typeof run.model === 'string' && run.model ? { model: run.model } : {}), ...(typeof run.account === 'string' && run.account ? { account: run.account } : {}) }
+  ? { backend: run.backend, ...(typeof run.model === 'string' && run.model ? { model: run.model } : {}), ...(typeof run.account === 'string' && run.account ? { account: run.account } : {}),
+      ...(run.account && typeof run.accountLabel === 'string' && run.accountLabel ? { accountLabel: run.accountLabel } : {}) }
   : null);
 /** 通話が終わった知らせ（core/call/records.mjs）。通話の id・始まりと終わり（ms）・ページに残すか（keep。組織が止めると false） */
 const callEndedOf = (n) => (typeof n.call === 'string' && n.call && n.call.length <= 120
