@@ -210,10 +210,15 @@ export default async function (t) {
     && defJa.includes("# Pleiad のコンテキスト") && defJa.includes("Pleiad はこのエージェント定義を C:/h に作った。") && /description: "Pleiad がこの会話のために作ったエージェント/.test(defJa));
 
   // ---- タイトル生成のプロンプト（claude・codex は LLM を呼ぶので文だけを見る）
-  t.ok("タイトル生成: ja は以前の文（日本語のタイトル）、en は英語のタイトルを求める",
-    agentT("ja", "title.claude").includes("タイトルを1つ、1行で返してください")
-    && agentT("ja", "title.codex").includes("ツールは使わず") && agentT("en", "title.claude").includes("Return one title on one line")
-    && agentT("en", "title.codex").includes("Do not use tools"));
+  for (const backend of ["claude", "codex", "internal"]) {
+    const ja = agentT("ja", "title." + backend), en = agentT("en", "title." + backend);
+    t.ok(backend + ": 一覧の題は会話の言語で短く、20文字以内の1行",
+      ja.includes("短い日本語のタイトル（20文字以内）を1つ、1行") && en.includes("one short English title of at most 20 characters on one line"));
+    if (backend !== "claude") t.ok(backend + ": タイトル生成はツールを使わない", ja.includes("ツールは使わず") && en.includes("Do not use tools"));
+  }
+  const dryJa = agentT("ja", "routine.dryRunNote"), dryEn = agentT("en", "routine.dryRunNote");
+  t.ok("ルーティンの試しの実行は、実行内容と結果を会話に返すよう求める",
+    dryJa.includes("何をするか") && dryJa.includes("結果を、この会話の返事") && dryEn.includes("Reply in this conversation") && dryEn.includes("would do") && dryEn.includes("results"));
 
   // ---- 添付の印（web/timeline.mjs）。付けるのは会話の言語、読み戻しはどちらも
   t.ok("添付の印は会話の言語で付け、どちらの印も読み戻す", attachmentLine("ja", "C:/a.png") === "[添付] C:/a.png" && attachmentLine("en", "C:/a.png") === "[Attachment] C:/a.png"
