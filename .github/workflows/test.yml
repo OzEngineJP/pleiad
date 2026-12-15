@@ -21,7 +21,8 @@ on:
 permissions:
   contents: read
 
-# PR・統合ブランチ（integ/*）への push・同じ merge queue の仮ブランチは、続けて作り直したときに古い実行を止める（見たいのは先端の状態だけ）。
+# PR・統合ブランチ（integ/*）への push は、続けて作り直したときに古い実行を止める（見たいのは先端の状態だけ）。
+# merge queue の仮ブランチは組み直しで名前が変わるのでここでは一致せず、消えた仮ブランチの古い test run は merge-queue-cleanup.yml が止める。
 # α のタグの push は止めない: タグを打った commit の run が後の push で取り消されると、リリースの ci-gate が CI の結果を使えず、
 # release の中で全部のテストを回し直す（約 28 分。docs/release-ci-reuse.md）。cancel-in-progress を切るだけでは、同じ group の待ちの run が
 # 次の push で取り消されるので、α のタグの push と手動の group はイベントと commit ごとに分ける。定期実行は cron ごとに分ける。
