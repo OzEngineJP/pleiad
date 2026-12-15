@@ -71,7 +71,7 @@ export default async function (t) {
     const check = async (list, options) => {
       requested.length = 0;
       const result = await provider(list, options).getLatestVersion();
-      return { version: result.version, feed: result.file, notes: (result.plyReleases ?? []).map(r => r.version), requested: [...requested] };
+      return { version: result.version, feed: result.file, notes: (result.pleiadReleases ?? []).map(r => r.version), requested: [...requested] };
     };
     // GitHub の一覧はタグ名の文字列順に近い。α の版は β より新しく見える（0.49.1-alpha.* > 0.49.0-beta.4）
     const list = [

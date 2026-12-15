@@ -934,7 +934,7 @@ async function boot() {
   lifecycle = createLifecycle({
     dir: lifecycleDir, updates,
     unsupported: () => updates.state.store ? t('lifecycle.store')
-      : !app.isPackaged || !pkg.plyRelease ? t('lifecycle.distribution')
+      : !app.isPackaged || !pkg.pleiadRelease ? t('lifecycle.distribution')
       : !linked ? t('lifecycle.independent')
       : null,
     flush: flushLifecycleDrafts,

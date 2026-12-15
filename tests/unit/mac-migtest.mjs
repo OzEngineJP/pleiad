@@ -159,6 +159,7 @@ export default async function (t) {
 
     // electron-builder の設定
     const config = lib.builderConfig(dir, VARIANTS.new200, path.join(dir, 'out'));
+    t.ok('移行前後の全版が自動更新対象の配布版', Object.values(VARIANTS).every(v => lib.builderConfig(dir, v, 'out').extraMetadata.pleiadRelease === true));
     t.ok('設定は試験用の id・製品名・arm64 だけの zip と dmg・公証つきの署名', config.appId === MIGTEST.newId && config.productName === MIGTEST.productName
       && config.mac.target.every(target => target.arch.length === 1 && target.arch[0] === 'arm64') && config.mac.hardenedRuntime === true && config.forceCodeSigning === true
       && config.afterSign.endsWith('notarize-mac.cjs') && !config.win && !config.nsis);

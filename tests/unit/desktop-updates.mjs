@@ -253,7 +253,7 @@ export default async function(t) {
     // downloading / installing 中は preferences を拒否し、downloaded 中は channel 切替だけ待機をクリアする
     let finishDownload, finishInstall;
     class ControllableUpdater extends EventEmitter {
-      async checkForUpdates() { this.emit('update-available', { version: '0.2.0', releaseNotes: 'notes', plyReleases: [{ version: '0.2.0', date: '2026-11-01', title: 'v0.2.0', body: 'body' }] }); }
+      async checkForUpdates() { this.emit('update-available', { version: '0.2.0', releaseNotes: 'notes', pleiadReleases: [{ version: '0.2.0', date: '2026-11-01', title: 'v0.2.0', body: 'body' }] }); }
       async downloadUpdate() { this.onDownload?.(); await new Promise(resolve => { finishDownload = resolve; }); this.emit('update-downloaded'); }
     }
     const ctrlUpdater = new ControllableUpdater();

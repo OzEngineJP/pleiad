@@ -3,6 +3,7 @@
 //   - パッケージの識別子と版に依らない起動口（desktop/msix.cjs）
 //   - Store 用の設定（electron-builder.store.cjs）と manifest（build/appx-manifest.xml）・タイルの画像（build/appx/）
 import fs from 'node:fs';
+import { requireWithStubs } from '../lib/require-with-stubs.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -29,12 +30,14 @@ function loadStoreConfig(env) {
 export default async function (t) {
   // ---------------------------------------------------------------- 自動更新の分岐
   const feed = { packaged: true, feed: true };
-  t.ok('release 設定の配布版は自動更新する', updaterEnabled({ ...feed, pkg: { plyRelease: true }, windowsStore: false }) === true);
-  t.ok('plyStore を焼き込んだ版は、フィードがあっても自動更新しない', updaterEnabled({ ...feed, pkg: { plyRelease: true, plyStore: true }, windowsStore: false }) === false);
-  t.ok('MSIX のパッケージとして動いていれば、plyStore が無くても自動更新しない', updaterEnabled({ ...feed, pkg: { plyRelease: true }, windowsStore: true }) === false);
+  const release = requireWithStubs('electron-builder.release.cjs', { 'release-signing': { releaseSigning: () => ({}) } });
+  t.ok('配布設定の同梱情報で自動更新が有効になる', updaterEnabled({ ...feed, pkg: release.extraMetadata, windowsStore: false }));
+  t.ok('release 設定の配布版は自動更新する', updaterEnabled({ ...feed, pkg: { pleiadRelease: true }, windowsStore: false }) === true);
+  t.ok('pleiadStore を焼き込んだ版は、フィードがあっても自動更新しない', updaterEnabled({ ...feed, pkg: { pleiadRelease: true, pleiadStore: true }, windowsStore: false }) === false);
+  t.ok('MSIX のパッケージとして動いていれば、pleiadStore が無くても自動更新しない', updaterEnabled({ ...feed, pkg: { pleiadRelease: true }, windowsStore: true }) === false);
   t.ok('開発起動・フィードの無い版は今までどおり自動更新しない',
-    updaterEnabled({ packaged: false, feed: true, pkg: { plyRelease: true } }) === false && updaterEnabled({ packaged: true, feed: false, pkg: { plyRelease: true } }) === false);
-  t.ok('Store の版の見分け', isStoreBuild({ pkg: { plyStore: true } }) && isStoreBuild({ pkg: {}, windowsStore: true }) && !isStoreBuild({ pkg: { plyRelease: true }, windowsStore: undefined }));
+    updaterEnabled({ packaged: false, feed: true, pkg: { pleiadRelease: true } }) === false && updaterEnabled({ packaged: true, feed: false, pkg: { pleiadRelease: true } }) === false);
+  t.ok('Store の版の見分け', isStoreBuild({ pkg: { pleiadStore: true } }) && isStoreBuild({ pkg: {}, windowsStore: true }) && !isStoreBuild({ pkg: { pleiadRelease: true }, windowsStore: undefined }));
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-store-test-'));
   try {
@@ -56,18 +59,19 @@ export default async function (t) {
   // ---------------------------------------------------------------- 識別子と起動口
   const store = { platform: 'win32', windowsStore: true, execPath: 'C:\\Program Files\\WindowsApps\\Pleiad_0.9.2.0_x64__abc\\app\\Ply.exe' };
   const plain = { platform: 'win32', execPath: 'C:\\Users\\u\\AppData\\Local\\Programs\\Pleiad\\Ply.exe' };
-  const alias = 'C:\\Users\\u\\AppData\\Local\\Microsoft\\WindowsApps\\Ply.exe';
+  const launcherEnv = { LOCALAPPDATA: 'C:\\Fixture\\Local' };
+  const alias = 'C:\\Fixture\\Local\\Microsoft\\WindowsApps\\Ply.exe';
   t.ok('識別子は Windows の windowsStore だけで決まる', packagedIdentity(store) && !packagedIdentity(plain) && !packagedIdentity({ platform: 'darwin', windowsStore: true }));
-  t.ok('Store の版の起動口は App Execution Alias', stableLauncher({ proc: store, env: { LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local' } }) === alias);
-  t.ok('識別子が付かなくても plyStore 版はエイリアスを指す', stableLauncher({ proc: { ...store, windowsStore: false }, env: { LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local' }, store: true }) === alias);
+  t.ok('Store の版の起動口は App Execution Alias', stableLauncher({ proc: store, env: launcherEnv }) === alias);
+  t.ok('識別子が付かなくても pleiadStore 版はエイリアスを指す', stableLauncher({ proc: { ...store, windowsStore: false }, env: launcherEnv, store: true }) === alias);
   t.ok('LOCALAPPDATA が無いときも版ごとのパスは貼らない', stableLauncher({ proc: store, env: {} }) === 'Ply.exe');
-  t.ok('NSIS の版は今までどおり実行ファイル', stableLauncher({ proc: plain, env: { LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local' } }) === plain.execPath);
+  t.ok('NSIS の版は今までどおり実行ファイル', stableLauncher({ proc: plain, env: launcherEnv }) === plain.execPath);
 
   // ---------------------------------------------------------------- Store 用の設定
   const placeholder = loadStoreConfig({ PLY_STORE_IDENTITY_NAME: undefined, PLY_STORE_PUBLISHER: undefined, PLY_STORE_REQUIRE_IDENTITY: undefined });
   const base = require('yaml').parse(fs.readFileSync(path.join(ROOT, 'electron-builder.yml'), 'utf8'));
   t.ok('Store 用は appx だけを作り、更新フィードを入れない', JSON.stringify(placeholder.win.target) === JSON.stringify([{ target: 'appx', arch: ['x64', 'arm64'] }]) && placeholder.publish === null);
-  t.ok('Store 用は plyStore を焼き込み、plyRelease は入れない', placeholder.extraMetadata.plyStore === true && placeholder.extraMetadata.plyRelease === undefined);
+  t.ok('Store 用は pleiadStore を焼き込み、pleiadRelease は入れない', placeholder.extraMetadata.pleiadStore === true && placeholder.extraMetadata.pleiadRelease === undefined);
   t.ok('識別子（appId・実行ファイル名・package の name）は NSIS と同じ',
     placeholder.appId === base.appId && placeholder.appId === 'dev.pleiad.desktop' && placeholder.win.executableName === base.win.executableName && placeholder.win.executableName === 'Pleiad' && placeholder.extraMetadata.name === undefined && base.win.target[0].target === 'nsis');
   t.ok('Store が割り当てる値が無ければ仮の値', placeholder.appx.identityName === 'PleiadPlaceholder.Pleiad' && /^CN=0{8}-/.test(placeholder.appx.publisher));

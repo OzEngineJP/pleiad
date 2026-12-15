@@ -1,6 +1,6 @@
 // Microsoft Store に出す MSIX（appx ターゲット）の設定（docs/microsoft-store.md）。
 // GitHub Releases の NSIS（electron-builder.yml・electron-builder.release.cjs）とは別にする。Store が署名して配るので、ここでは署名しない。
-// 自動更新は Store が行う。plyStore: true を焼き込み、更新フィード（publish・app-update.yml）は入れない（desktop/updates.cjs の updaterEnabled）
+// 自動更新は Store が行う。pleiadStore: true を焼き込み、更新フィード（publish・app-update.yml）は入れない（desktop/updates.cjs の updaterEnabled）
 const fs = require('node:fs');
 const path = require('node:path');
 const { parse } = require('yaml');
@@ -39,6 +39,6 @@ module.exports = {
     // 中身は appx と同じ形式。Store はどちらの拡張子も受け付ける
     artifactName: 'Pleiad-${version}-store-${arch}.msix',
   },
-  extraMetadata: { plyStore: true },
+  extraMetadata: { pleiadStore: true },
   publish: null,
 };
