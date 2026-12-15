@@ -435,6 +435,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       ? entry.items.map(item => ({ index: entry.index, item }))
       : entry.item ? [entry] : []);
     logicalByKey = new Map(logicalItems.map(entry => [entry.item.key, entry]));
+    paintPlan();
+  }
+
+  function paintPlan() {
     viewport.update({ entries: plan.entries, paint: paintWindow, wait,
       afterPaint(top) {
         scrollTopNow = top;
@@ -653,7 +657,19 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   }
   // チャンネルと bot の行は、会話の一覧を待たずに描ける。
   const hasDirectoryRows = () => face === 'channels' && (directory.channels.size || directory.bots.size);
-  function render() {
+  // 親子の選択では器も開閉する。単独の会話なら、木と索引を保ったまま表示範囲を描き直せる。
+  function moveSelection(previous) {
+    if (face !== 'chats' || isRemoteHost(last.currentHostId) || filtering() || last.draft
+        || !last.currentId || inFamily.has(previous) || inFamily.has(last.currentId)) return false;
+    const next = logicalByKey.get(`s:${last.currentId}`);
+    if (!next?.item.row) return false;
+    const old = logicalByKey.get(`s:${previous}`);
+    if (old) old.item.selected = false;
+    next.item.selected = true;
+    return true;
+  }
+
+  function render(selectionOnly = false) {
     if (skeletal && !hasDirectoryRows()) return;
     skeletal = false;
     if (!isVisible() || frame?.active === false) { dirty = true; shownPending = true; return; }
@@ -663,6 +679,27 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (q) { dirty = true; shownPending = true; return renderResults(q); }
     resetRemote();
     const activeGroup = logicalByKey.get(activeKey)?.path?.at(-1)?.dataset.sideKey;
+    if (selectionOnly && moveSelection(painted.input.currentId)) paintPlan();
+    else buildPlan();
+    // 一覧が短くて終わりが初めから見えているときも読み足す（描いた後の配置が決まってから見る）
+    if (last.externalMore && !last.externalLoading) requestAnimationFrame(moreExternalAtEnd);
+    const selection = logicalItems.find(entry => entry.item.selected);
+    if (selection && selection.item.key !== lastSelection) reveal(selection);
+    else {
+      const active = logicalByKey.get(activeKey);
+      if (activeGroup && active?.path?.at(-1)?.dataset.sideKey !== activeGroup && active?.item.row) reveal(active);
+    }
+    lastSelection = selection?.item.key ?? null;
+    dirty = false;
+    painted = { face, minute: Math.floor(Date.now() / 60000), input: Object.fromEntries(Object.entries(last).map(([k, v]) => [k, snapshotInput(v)])) };
+
+    renderChips();
+    paintActive();
+    noteHosts();
+    if (shownPending) { shownPending = false; onShown?.(); }
+  }
+
+  function buildPlan() {
     wait = null;
     plan = createSidebarTree();
     if (last.stoppedRetry) {
@@ -677,22 +714,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (last.threadsPending) addTo(plan.tree, sideSkeleton('thread-index-wait'));
     else if (last.externalLoading) addTo(plan.tree, sideSkeleton('external-wait'));
     showPlan();
-    // 一覧が短くて終わりが初めから見えているときも読み足す（描いた後の配置が決まってから見る）
-    if (last.externalMore && !last.externalLoading) requestAnimationFrame(moreExternalAtEnd);
-    const selection = logicalItems.find(entry => entry.item.selected);
-    if (selection && selection.item.key !== lastSelection) reveal(selection);
-    else {
-      const active = logicalByKey.get(activeKey);
-      if (activeGroup && active?.path?.at(-1)?.dataset.sideKey !== activeGroup && active?.item.row) reveal(active);
-    }
-    lastSelection = selection?.item.key ?? null;
-    dirty = false;
-    painted = { minute: Math.floor(Date.now() / 60000), input: Object.fromEntries(Object.entries(last).map(([k, v]) => [k, snapshotInput(v)])) };
-
-    renderChips();
-    paintActive();
-    noteHosts();
-    if (shownPending) { shownPending = false; onShown?.(); }
   }
 
   /** チャットの面の状態ごとのフォルダー（1 段目）。ドラッグは従来と同じ。remoteRows はほかのホストの行（根として出す。ドラッグ・印の対象にしない） */
@@ -2277,7 +2298,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       // 会話が増えた・更新された（ターンの終わりなど）。語があるなら、本文まで探した結果も取り直す
       listSig = `${last.sessions.length}:${last.sessions.reduce((m, s) => Math.max(m, s.lastModified ?? 0), 0)}`;
       // 同じ入力で何度も呼ばれる（作成・送信の間に、行の公開・状態の公開・既読・見出しの描き直しが続けて呼ぶ）。描いた入力と同じで、隠れて溜めた描き直しも無いなら、組み直さない
-      if (!(painted && !dirty && isVisible() && frame?.active !== false && painted.minute === Math.floor(Date.now() / 60000) && Object.keys(last).every((k) => sameInput(painted.input[k], last[k])))) render();
+      const sameList = painted && painted.face === face && !dirty && isVisible() && frame?.active !== false
+        && painted.minute === Math.floor(Date.now() / 60000)
+        && Object.keys(last).every(k => k === 'currentId' || sameInput(painted.input[k], last[k]));
+      if (!sameList) render();
+      else if (painted.input.currentId !== last.currentId) render(true);
       for (const fn of rendered) fn();
     },
     /** 持っている一覧のまま、選んでいる会話だけ替える（Channels の面から Chats の面へ戻るとき、一覧を組み直さずに済む） */
