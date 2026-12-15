@@ -2480,6 +2480,9 @@
       "limited": "{{bot}} hit its usage limit and is resting until about {{time}}.",
       "limitedNoTime": "{{bot}} hit its usage limit and cannot answer for a while.",
       "switched": "{{bot}} stopped this response after {{from}} hit its usage limit. Its next response will use {{to}}.",
+      "withAccount": "{{name}} ({{account}})",
+      "defaultAccount": "Default",
+      "unknownAccount": "Unknown account",
       "switchedLine": "Switched from {{from}} to {{to}} because of the usage limit",
       "resumed": "{{bot}} has resumed."
     },

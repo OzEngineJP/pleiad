@@ -51,7 +51,7 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
 }
 
 /** 返答を書いた会話の、動かし方の写し（投稿の turn と notice に載る）
- * @typedef {{ backend: string, model?: string, account?: string }} Run */
+ * @typedef {{ backend: string, model?: string, account?: string, accountLabel?: string }} Run */
 
 /** @typedef {{
  *   id: string, channelId: string,

@@ -2775,16 +2775,22 @@ export default async function (t) {
           written?.turn.backend === 'claude' && written.turn.model === 'opus-4.8' && ('account' in written.turn) === !endpoint, JSON.stringify(written));
       }
       // 上限で別候補に替える際、未着手の依頼だけ新しい会話に渡し直す。
-      for (const startedTool of [false, true]) {
+      for (const [startedTool, target, expected] of [
+        [true], [false],
+        [false, { backend: 'claude', model: 'opus-4.8', claudeAccount: 'acct_b' }, 'opus-4.8（A） から opus-4.8（B）'],
+        [false, { backend: 'claude', model: 'opus-4.8' }, 'opus-4.8（A） から opus-4.8（既定）'],
+        [false, { backend: 'claude', model: 'sonnet', claudeAccount: 'acct_b' }, 'opus-4.8 から sonnet'],
+      ]) {
         const w = world('none', { realStart: true });
         const bot = await w.d.bots.get({ botId: 'b_1' });
         bot.routing = { levels: [{ id: 'level_1' }], tiers: { level_1: ['fake:', 'fake:other'] } };
         w.d.bots.routeSession = async ({ limited }) => limited ? { candidate: 'fake:other' } : { keep: true };
-        // 会話の実際の動かし方（返答の投稿の turn・切り替えの知らせに写る）。s1 は Claude の Opus、替わった先 s2 は Antigravity の Flash
+        // 会話の実際の動かし方（返答の投稿の turn・切り替えの知らせに写る）。s1 は Claude の Opus、替わった先 s2 は指定がなければ Antigravity の Flash
+        w.host.accountRows = async () => [{ id: 'acct_a', name: 'A' }, { id: 'acct_b', name: 'B' }];
         w.sessions.s1.backend = 'claude'; w.sessions.s1.model = 'opus-4.8'; w.sessions.s1.claudeAccount = 'acct_a';
         w.host.getBackend = (id) => ({ claude: { label: 'Claude Code' }, antigravity: { label: 'Antigravity' } })[id];
         w.d.bots.createSession = async () => {
-          w.sessions.s2 = { backend: 'antigravity', model: 'gemini-3.8-flash', bot: { ...w.sessions.s1.bot, postCursor: null, delivered: [] } };
+          w.sessions.s2 = { backend: 'antigravity', model: 'gemini-3.8-flash', ...target, bot: { ...w.sessions.s1.bot, postCursor: null, delivered: [] } };
           return { sessionId: 's2' };
         };
         w.turns.delete('s1');
@@ -2798,6 +2804,12 @@ export default async function (t) {
           w.threads['c_1/p_root'].sessions.b_1 === 's2' && item?.sessionId === (startedTool ? 's1' : 's2')
           && w.started.filter(({ args }) => args.sessionId === 's2').length === (startedTool ? 0 : 1)
           && Boolean(line) === true, JSON.stringify({ item, posts: w.posts }));
+        if (target) {
+          t.ok('bot: 同じモデルでアカウントだけ替えたときに登録名を添える ' + expected,
+            line.text === '使用量の上限のため ' + expected + ' に切り替えました', JSON.stringify(line));
+          await w.d.onTurnEnd({ ...w.turn, info: { sessionId: 's2' } }, { outcome: 'ok' });
+          continue;
+        }
         // 承認済み（2026-12-01）: 切り替わりは 1 行残る。黙ってやり直す（retry）場面でも残り、止まったものと替えた先が写る
         t.ok(startedTool ? 'bot: 途中で止めたときの知らせに、止まったエージェントと替えた先を入れる（notice: limitStopped）' : 'bot: 黙ってやり直すときも、切り替わりの 1 行を残す（notice: limitSwitched）',
           line.notice.kind === (startedTool ? 'limitStopped' : 'limitSwitched') && line.notice.botId === 'b_1'

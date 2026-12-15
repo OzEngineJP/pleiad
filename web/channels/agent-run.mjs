@@ -4,6 +4,7 @@
 //   - 返答の頭のロゴ・モデル … その返答の記録（Post.turn の backend・model・account）→ 会話の行 → bot の定義（記録の無い古い投稿のため）
 //   - 使用量の上限での切り替えの行 … 投稿の記録（Post.notice の from・to）。チャットの設定の跡（web/settings-trace.mjs）と同じ書き方
 // run を決める関数・文を組む関数は DOM を触らない（tests/unit/channels-agent-run.mjs が直接呼ぶ）。DOM を触るのは paint…・noticeNodes だけ。
+import { onlyAccountChanged } from './switch-labels.mjs';
 import { el } from '../dom.mjs';
 import { t } from '../i18n.mjs';
 import { agentLogo } from '../side.mjs';
@@ -163,10 +164,15 @@ export function openBotRun(host, botId) {
  * @param {{ botName: string, modelsOf?: (run: object) => object|null, backendLabel: (id: string) => string }} o
  * @returns {{ kind: string, parts: (string | { logo: string, value: string })[] } | null}
  */
-export function noticeParts(notice, { botName = '', modelsOf = () => null, backendLabel }) {
+export function noticeParts(notice, { botName = '', modelsOf = () => null, backendLabel, accountLabel = () => null }) {
   if (!notice?.from?.backend || !notice?.to?.backend) return null;
-  const value = (run, agent = false) => traceMark(!agent && run.model
-    ? modelDisplayName(modelsOf(run) ?? {}, run.model) : backendLabel(run.backend), run.backend);
+  const showAccounts = notice.kind === 'limitSwitched' && onlyAccountChanged(notice.from, notice.to);
+  const value = (run, agent = false) => {
+    const name = !agent && run.model ? modelDisplayName(modelsOf(run) ?? {}, run.model) : backendLabel(run.backend);
+    if (!showAccounts) return traceMark(name, run.backend);
+    const account = run.account ? run.accountLabel || accountLabel(run) || t('channels:agentRun.unknownAccount') : t('channels:agentRun.defaultAccount');
+    return traceMark(t('channels:agentRun.withAccount', { name, account }), run.backend);
+  };
   const template = notice.kind === 'limitStopped'
     ? t('channels:agentRun.limitStopped', { bot: botName, from: value(notice.from, true), to: value(notice.to) })
     : t('channels:agentRun.limitSwitched', { from: value(notice.from), to: value(notice.to) });
@@ -193,6 +199,7 @@ export function postNoticeParts(post, ctx) {
   const vocab = runVocab(ctx.host);
   for (const run of [post.notice.from, post.notice.to]) if (run?.model) vocab.want({ ...run, endpoint: '' });
   return noticeParts(post.notice, {
+    accountLabel: run => ctx.host.conn?.accounts(run.backend, run.account)?.find(a => a.value === run.account && !a.gone)?.label,
     botName: ctx.bots?.get(post.notice.botId)?.name ?? '',
     modelsOf: (run) => vocab.models({ ...run, endpoint: '' }),
     backendLabel: (id) => backendLabelOf(ctx.host, id),
