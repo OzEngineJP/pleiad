@@ -6,11 +6,15 @@ import { WorkspaceRail } from '../../web/ui/frame/WorkspaceRail';
 import { createWorkspaceClient } from '../../web/ui/workspace-pages/workspace-client';
 import { createWorkspaceSwitcher, type WorkspaceItem, type WorkspaceSwitcher } from '../../web/ui/workspace-pages/workspaces';
 import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
+import { createTransport } from '../../web/transport.mjs';
+import { announceWorkspaceSwitch, wireWorkspaceReconnect } from '../../web/workspace-switch.mjs';
+import { holdWorkspaceSwitch, resetWorkspaceSwitch, SWITCH_SETTLE_LIMIT_MS } from '../../web/workspace-switch-gate.mjs';
 import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 // The dictionaries are read from disk by the browser build; here the key stands for its text
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
+vi.mock('../../web/plus-host-transport.mjs', () => ({ createPlusHostTransport: () => ({}) }));
 
 afterEach(() => { cleanup(); setOwnHostSource(() => ''); });
 
@@ -459,19 +463,79 @@ async function ask() {
   await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.createWorkspace' })); });
   return dialog;
 }
-test('creation closes the dialog before reconnect and reports a later switch failure', async () => {
-  const ready = Promise.withResolvers<void>();
-  const hold = (event: Event) => { (event as CustomEvent).detail.ready = ready.promise; };
-  document.addEventListener('pleiad:workspace-reconnect', hold, { once: true });
-  notify.mockClear();
-  const store = createWorkspaceSwitcher(host([personal]).transport);
-  rail(store);
-  await ask();
-  expect(store.getState().current).toBe('made-1');
-  expect(screen.queryByRole('dialog')).toBeNull();
-  await act(async () => { ready.reject(new Error('connection failed')); });
-  expect(notify).toHaveBeenCalledWith('app.frame.switchWorkspaceFailed');
-  expect(notify).toHaveBeenCalledTimes(1);
+test.each(['close', 'timeout', 'superseded'])('creation closes before reconnect and handles %s', async failure => {
+  resetWorkspaceSwitch();
+  const controller = new AbortController();
+  const transport = createTransport({ message: String, canSend: () => true });
+  let socket: WebSocket;
+  function attach() {
+    socket = { close() {} } as WebSocket;
+    transport.attach(socket, { open() {}, close: () => connected.disconnected() });
+  }
+  const connected = wireWorkspaceReconnect({
+    doc: document, signal: controller.signal,
+    hold(...args: Parameters<typeof holdWorkspaceSwitch>) {
+      if (!vi.isFakeTimers()) vi.useFakeTimers();
+      return holdWorkspaceSwitch(...args);
+    },
+    reconnectPeers() {}, reconnect() { transport.retire(); attach(); },
+  });
+  transport.subscribe(frame => { if (frame.kind === 'ready') connected(frame.workspaceSwitch); });
+  const shown: string[] = [];
+  document.addEventListener('pleiad:workspace-switched', event => {
+    shown.push((event as CustomEvent).detail.workspaceId);
+  }, { signal: controller.signal });
+  try {
+    notify.mockClear();
+    const fake = host([personal]);
+    const store = createWorkspaceSwitcher(fake.transport);
+    rail(store);
+    await ask();
+    expect(store.getState().current).toBe('made-1');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(notify).not.toHaveBeenCalled();
+    if (failure === 'superseded') {
+      const previous = socket!;
+      const change = { workspaceId: personal.id, switchId: 3 };
+      fake.state.current = personal.id;
+      await act(async () => {
+        void announceWorkspaceSwitch(change);
+        void announceWorkspaceSwitch(change);
+        void announceWorkspaceSwitch({ workspaceId: 'made-1', switchId: 2 });
+        previous.onclose!(new CloseEvent('close'));
+        previous.onmessage!(new MessageEvent('message', { data: JSON.stringify({ kind: 'ready' }) }));
+        socket.onmessage!(new MessageEvent('message', { data: JSON.stringify({ kind: 'ready', workspaceSwitch: change }) }));
+        await vi.advanceTimersByTimeAsync(SWITCH_SETTLE_LIMIT_MS);
+      });
+      expect(transport.generation).toBe(2);
+      expect(shown).toEqual([personal.id]);
+      expect(store.getState().current).toBe(personal.id);
+      expect(notify).not.toHaveBeenCalled();
+      return;
+    }
+    if (failure === 'close') {
+      await act(async () => { socket.onclose!(new CloseEvent('close')); });
+      expect.soft(notify).toHaveBeenCalledTimes(1);
+      attach();
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(SWITCH_SETTLE_LIMIT_MS + 1); });
+    expect.soft(document.documentElement.dataset.wsVeil).toBe('chat');
+    expect.soft(notify).toHaveBeenCalledWith('app.frame.switchWorkspaceFailed');
+    expect.soft(notify).toHaveBeenCalledTimes(1);
+    expect(shown).toEqual([]);
+    await act(async () => {
+      socket.onmessage!(new MessageEvent('message', { data: JSON.stringify({ kind: 'ready' }) }));
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(shown).toEqual(['made-1']);
+    expect(document.documentElement.dataset.wsVeil).toBeUndefined();
+    expect(notify).toHaveBeenCalledTimes(1);
+  } finally {
+    controller.abort();
+    transport.retire();
+    resetWorkspaceSwitch();
+    vi.useRealTimers();
+  }
 });
 
 const buttons = (dialog: HTMLElement) => within(dialog).getAllByRole('button').map(node => node.textContent || node.getAttribute('aria-label'));

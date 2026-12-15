@@ -98,6 +98,7 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
   let key: string | undefined;
   let pending: Promise<void> | undefined;
   let chosen = 0;
+  let latestSwitch = 0;
   /** The workspace the latest switch asks for, while the host has not answered it */
   let asked: string | undefined;
   const listeners = new Set<() => void>();
@@ -148,9 +149,27 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
     return pending;
   }
 
+  // 別の窓からの切替も、同じ失敗通知と復帰の扱いにする。
+  function reconnecting(event: Event) {
+    const { switchId } = (event as CustomEvent).detail.change;
+    if (typeof switchId === 'number') {
+      if (switchId <= latestSwitch) return;
+      latestSwitch = switchId;
+    }
+    if (state.failed) set({ failed: false });
+  }
+  function disconnected() { set({ failed: true }); }
+  function connected(event: Event) {
+    const { switchId, workspaceId } = (event as CustomEvent).detail;
+    if (typeof switchId === 'number') latestSwitch = Math.max(latestSwitch, switchId);
+    if (state.failed) set({ failed: false });
+    if (workspaceId !== state.current) void refresh();
+  }
+
   /** The host switched (to a chosen workspace or one it just made): show it now, then read the list again. */
   async function switched(answer: Switched, fallback: string, made?: WorkspaceItem) {
     if (answer?.reload === true) return; // the browser loads the page again in the other workspace
+    if (typeof answer.switchId === 'number' && answer.switchId < latestSwitch) return;
     if (typeof answer?.key === 'string') key = answer.key;
     const current = typeof answer?.current === 'string' ? answer.current : fallback;
     const lastSessionId = typeof answer?.lastSessionId === 'string' && answer.lastSessionId ? answer.lastSessionId : null;
@@ -160,7 +179,8 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
     set({ current, items });
     advance();
     workspaceSwitchAnswered();
-    await announceWorkspaceSwitch({ workspaceId: current, lastSessionId, ...(switchId !== undefined && { switchId }) });
+    const ready = await announceWorkspaceSwitch({ workspaceId: current, lastSessionId, ...(switchId !== undefined && { switchId }) });
+    if (ready === false) return;
     await pending; // a read started before the switch answers the old list
     void refresh();
   }
@@ -209,6 +229,7 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
       throw Object.assign(error as Error, { payment: true, ...(made && { made: made.id }) }) as CreateFailure;
     }
     if (typeof answer?.current !== 'string' && answer?.reload !== true) throw new Error('No workspace was made');
+    if (mine !== chosen) return;
     // Until the list is read again, the new one shows under the name typed (the person made it, so it is theirs to write in)
     // 作成は完了済み。接続の復帰を待たずにダイアログを閉じ、切替の失敗は通常の通知で知らせる。
     void switched(answer, '', { id: '', name: name.trim(), kind: 'organization', role: 'owner', group: 'organization', writable: true })
@@ -217,7 +238,20 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
 
   return {
     getState: () => state,
-    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    subscribe(listener) {
+      listeners.add(listener);
+      const doc = globalThis.document;
+      doc?.addEventListener('pleiad:workspace-reconnect', reconnecting);
+      doc?.addEventListener('pleiad:workspace-reconnect-failed', disconnected);
+      doc?.addEventListener('pleiad:workspace-switched', connected);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size) return;
+        doc?.removeEventListener('pleiad:workspace-reconnect', reconnecting);
+        doc?.removeEventListener('pleiad:workspace-reconnect-failed', disconnected);
+        doc?.removeEventListener('pleiad:workspace-switched', connected);
+      };
+    },
     scope: {
       getSnapshot: () => epoch,
       subscribe(listener) { scopeListeners.add(listener); return () => { scopeListeners.delete(listener); }; },

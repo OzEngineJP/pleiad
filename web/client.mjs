@@ -210,7 +210,12 @@ function connect() {
   if (plusLink) return plusLink.enter();
   app.transport.attach(createHostSocket(`ws://${location.host}/ws?token=${encodeURIComponent(app.token)}${workspace.query}`), {
     open() { app.thread.classList.remove("activity-offline"); app.connStatus.opened(); },
-    close() { app.approvals.disconnect(); app.thread.classList.add("activity-offline"); app.connStatus.closed(); },
+    close() {
+      workspace.disconnected();
+      app.approvals.disconnect();
+      app.thread.classList.add("activity-offline");
+      app.connStatus.closed();
+    },
   });
 }
 

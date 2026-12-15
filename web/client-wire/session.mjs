@@ -41,6 +41,7 @@ export function wireWorkspaceConnection(desktop) {
   });
   return {
     get query() { return switched ? '&workspaceEvents=1' : ''; },
+    disconnected() { if (connected) connected.disconnected(); },
     receive(change) {
       // 手元の切り替えは旧接続の一覧処理より先に受け取る。
       if (!connected || !change || !(switched || desktopHost() || window.plyRemote)) return false;
