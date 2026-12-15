@@ -35,15 +35,22 @@ async page => {
   const show = (id, threadId) => page.evaluate(([id, threadId]) => { location.hash = '#pleiad/channels/channel/' + [id, threadId].filter(Boolean).map(encodeURIComponent).join('/'); }, [id, threadId]);
   await page.evaluate(() => { if (document.body.classList.contains('channels')) document.querySelector('#groups .row[data-session]:not([data-thread])')?.click(); });
   await ready();
+  // 履歴の読み直しでも行数は増える。今回送った本文が末尾に届いてから、段落と入れ子を調べる。
+  const sendAndWait = async raw => {
+    const count = await page.evaluate(() => document.querySelectorAll('#log .m.user .body').length);
+    await K.press('Control+Enter');
+    await page.waitForFunction(({ count, raw }) => {
+      const bodies = document.querySelectorAll('#log .m.user .body');
+      return bodies.length > count && bodies[bodies.length - 1].dataset.raw === raw;
+    }, { count, raw });
+  };
   for (const mark of ['>', '-', '1.']) {
     const empty = await base(mark);
     await page.waitForTimeout(1900); await page.reload(); await ready();
     assertRestored(mark + ' 空の解除行をローカル保存から復元', empty, await snap('空行再読込'));
     await page.evaluate(() => { const p = document.querySelector('#prompt'); p.focus(); p.setSelectionRange(p.value.length, p.value.length); });
     await K.type('b'); const typed = await snap('送信直前');
-    const count = await page.evaluate(() => document.querySelectorAll('#log .m.user .body').length);
-    await K.press('Control+Enter');
-    await page.waitForFunction(n => document.querySelectorAll('#log .m.user .body').length > n, count);
+    await sendAndWait(typed.raw);
     const sent = await page.evaluate(() => {
       const body = [...document.querySelectorAll('#log .m.user .body')].at(-1);
       const p = [...body.querySelectorAll('p')].find(p => p.textContent === 'b');
@@ -59,9 +66,7 @@ async page => {
     await page.evaluate(text => { const p = document.querySelector('#prompt'); p.value = text; p.focus(); p.setSelectionRange(text.length, text.length); }, seed);
     await K.press('Enter'); await K.press('Enter'); await K.type('c');
     const typed = await snap(seed + ' 解除後の送信');
-    const count = await page.evaluate(() => document.querySelectorAll('#log .m.user .body').length);
-    await K.press('Control+Enter');
-    await page.waitForFunction(n => document.querySelectorAll('#log .m.user .body').length > n, count);
+    await sendAndWait(typed.raw);
     const sent = await page.evaluate(() => {
       const body = [...document.querySelectorAll('#log .m.user .body')].at(-1);
       const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
