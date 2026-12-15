@@ -84,7 +84,7 @@ if (app.plusBrowser) {
 } else {
   connect();
 }
-function onEvent(ev, replay = false, sourceHost = 'local') {
+function onEvent(ev, replay = false, sourceHost = app.ownHostId?.() || null) {
   if (ev.sessionId && ev.sessionId === app.state.current && app.hostRouter && !app.hostRouter.matchesCurrent(sourceHost, ev.sessionId)) return;
   if (ev.type === 'brainChanged') app.sessionTodo.onEvent(ev);
   if (app.conversationPanels.browserEvent(ev)) return;
@@ -275,9 +275,9 @@ function onHostMessage(m) {
 
     // 保存される文言（変更の理由・添付の見出し）を今の言語に（web/saved-text.mjs）
     if (m.kind === "event") {
-      app.hostRouter.recordEvent('local', m.event);
+      const own = app.ownHostId?.() || null; if (own) app.hostRouter.recordEvent(own, m.event); // hello 前は宛先を推測せず覚えさせない
       if (m.event?.type === 'waitingCards') return app.applyWaitingCards(m.event);
-      return onEvent(savedEvent(m.event), false, 'local');
+      return onEvent(savedEvent(m.event), false, own);
     }
     // PC の内蔵ブラウザーの画面（見ている接続にだけ届く）
     if (m.kind === "screencast") return m.source === 'chrome' ? app.panels.onEvent(m) : undefined;

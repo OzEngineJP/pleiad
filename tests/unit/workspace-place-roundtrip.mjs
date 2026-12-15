@@ -15,6 +15,8 @@ import { writeSessions } from '../lib/data-store.mjs';
 export const name = 'workspace-place-roundtrip';
 export const title = '本物の hostCapabilities 経由の childHosts 往復・古いホスト表示・新規 0 台・会話ごとの状態分離';
 
+const OWN = 'ownhostownhostownhoqgp5zic';
+
 const waitFor = async (fn, timeoutMs = 5000, label = 'condition') => {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -45,14 +47,15 @@ export default async function (tt) {
       canSend: () => true,
       fetchBulk: async () => { throw new Error('unused'); },
     });
-    connections = createHostConnections({ local: transport });
+    let localId = '';
+    connections = createHostConnections({ localHostId: () => localId, local: transport });
     let currentSid = 'legacy-a';
     let cwd = work;
     let repaints = 0;
     const remoteHosts = { h1: { name: 'Studio', online: true }, h2: { name: 'Mini', online: true }, h3: { name: 'Lab', online: true } };
     const makeController = () => createWorkspacePlace({
       connections,
-      localHost: () => ({ id: 'local', name: 'This PC' }),
+      localHost: () => ({ id: localId, name: 'This PC' }),
       remoteHosts: () => remoteHosts,
       getCwd: () => cwd,
       setCwd: (p) => { cwd = p; },
@@ -60,17 +63,22 @@ export default async function (tt) {
       repaint: () => { repaints++; },
     });
     const place = makeController();
+    const pending = place.place();
+    await place.refresh();
+    tt.ok('接続先の ID を受け取る前は作業場所を表示しても接続を作らない',
+      pending.childDisabled && pending.folderUnavailable && !pending.mainHostId && !connections.openHosts().length);
+    localId = OWN;
     // 接続前に 1 度呼ぶ（起動時の mountControls と同じ）
     const beforeConnect = place.place();
     tt.ok('接続前は childDisabled: true（能力が届くまで操作できない）', beforeConnect.childDisabled === true);
 
-    // 実 WS を接続する → subscribeStatus で hostConnection('local') が ready になり、本物の hostCapabilities を取る
+    // 実 WS を接続する → subscribeStatus で手元の口（OWN） が ready になり、本物の hostCapabilities を取る
     let readyFrame = null;
     transport.subscribe((frame) => { if (frame.kind === 'ready') readyFrame = frame; });
     const socket = new WebSocket(`ws://127.0.0.1:${server.port}/ws?token=${encodeURIComponent(server.token)}`);
     transport.attach(socket, { open() {}, close() {} });
     await waitFor(() => readyFrame !== null, 5000, 'ws ready');
-    const localConn = connections.hostConnection('local');
+    const localConn = connections.hostConnection(OWN);
     await waitFor(() => localConn.state === HOST_READY && localConn.capabilities !== null, 5000, 'hostCapabilities');
     tt.ok('本物の hostCapabilities が features.childHosts: true を返す', localConn.capabilities?.features?.childHosts === true, JSON.stringify(localConn.capabilities));
 
@@ -196,7 +204,7 @@ export default async function (tt) {
       };
       const ctrl = createWorkspacePlace({
         connections: { hostConnection: () => fakeConn },
-        localHost: () => ({ id: 'local', name: 'PC' }),
+        localHost: () => ({ id: OWN, name: 'PC' }),
         remoteHosts: () => remoteHosts,
         getCwd: () => work,
         setCwd: () => {},
@@ -226,7 +234,7 @@ export default async function (tt) {
       };
       const ctrl = createWorkspacePlace({
         connections: { hostConnection: () => oldConn },
-        localHost: () => ({ id: 'local', name: 'OldPC' }),
+        localHost: () => ({ id: OWN, name: 'OldPC' }),
         remoteHosts: () => remoteHosts,
         getCwd: () => work,
         setCwd: () => {},
@@ -269,7 +277,7 @@ export default async function (tt) {
       };
       const ctrl = createWorkspacePlace({
         connections: { hostConnection: () => flakyConn },
-        localHost: () => ({ id: 'local', name: 'PC' }),
+        localHost: () => ({ id: OWN, name: 'PC' }),
         remoteHosts: () => remoteHosts,
         getCwd: () => work,
         setCwd: () => {},
@@ -299,7 +307,7 @@ export default async function (tt) {
       };
       const ctrl2 = createWorkspacePlace({
         connections: { hostConnection: () => brokenConn },
-        localHost: () => ({ id: 'local', name: 'PC' }),
+        localHost: () => ({ id: OWN, name: 'PC' }),
         remoteHosts: () => remoteHosts,
         getCwd: () => work,
         setCwd: () => {},
@@ -339,7 +347,7 @@ export default async function (tt) {
       };
       const ctrl = createWorkspacePlace({
         connections: { hostConnection: () => reconnectingConn },
-        localHost: () => ({ id: 'local', name: 'PC' }),
+        localHost: () => ({ id: OWN, name: 'PC' }),
         remoteHosts: () => remoteHosts,
         getCwd: () => work,
         setCwd: () => {},

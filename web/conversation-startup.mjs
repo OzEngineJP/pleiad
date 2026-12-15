@@ -1,6 +1,7 @@
 import { remoteInfo } from './remote-shell.mjs';
 import { childRoute, restoredSession } from './child-route.mjs';
 import { channelNoticeAddress } from './view-address.mjs';
+import { isOwnHost } from './host-ref.mjs';
 
 /** Restore the requested conversation without waiting for the sidebar when its root is known. */
 export function restoreConversationAtStartup({
@@ -16,10 +17,10 @@ export function restoreConversationAtStartup({
   const address = startup && !channels ? initialAddress : null;
   const restore = current ?? address?.sessionId;
   const restoreHost = current ? currentHostId() : address?.hostId;
-  const remote = restoreHost && restoreHost !== 'local';
+  const remote = restoreHost && !isOwnHost(restoreHost);
   const restored = restore && (remote ? restore : restoredSession(restore, sessions()));
   const notification = openGate.checkpoint();
-  const wantedRemote = typeof wanted === 'object' && wanted !== null && Boolean(wanted.hostId && wanted.hostId !== 'local');
+  const wantedRemote = typeof wanted === 'object' && wanted !== null && Boolean(wanted.hostId && !isOwnHost(wanted.hostId));
   const channelNotice = typeof wanted === 'string' && channelNoticeAddress(wanted);
   async function openWanted() {
     if (!wantedRemote && !channelNotice && !listReady()) {

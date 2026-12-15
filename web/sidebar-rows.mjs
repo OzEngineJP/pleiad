@@ -115,7 +115,7 @@ export function paintSidebar({
     return;
   }
   side.render(listed, {
-    stoppedRetry, statuses, currentId: selected ?? null, currentHostId: currentHostId ?? 'local', runningIds: projection.runningIds, waitingIds: projection.waitingIds,
+    stoppedRetry, statuses, currentId: selected ?? null, currentHostId: currentHostId ?? null, runningIds: projection.runningIds, waitingIds: projection.waitingIds,
     chromeWaitIds, answerWaitIds: projection.answerWaitIds, threads: threadRows, dmRows: projection.dmRows, threadsPending: !stopped && !threadsLoaded, bgWaiting: projection.bgWaiting,
     unreadIds, interrupted: new Map(listed.filter(isInterrupted).map(row =>
       [row.id, { ...row.interrupted, unread: interruptUnread(row, reads.readAt(row.id)) }])),

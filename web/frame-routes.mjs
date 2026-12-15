@@ -1,3 +1,4 @@
+import { isOtherHost } from './host-ref.mjs';
 const PREFIX = '#pleiad/';
 export const frameId = /^[a-z][a-z0-9-]*$/;
 
@@ -48,12 +49,12 @@ export function frameMessageTarget(hash) {
 }
 
 export function routeForNativeView(address, tab) {
-  if (tab === 'chats') return { area: tab, path: address?.sessionId ? [...(address.hostId && address.hostId !== 'local' ? [address.hostId] : []), address.sessionId] : [] };
+  if (tab === 'chats') return { area: tab, path: address?.sessionId ? [...(isOtherHost(address.hostId) ? [address.hostId] : []), address.sessionId] : [] };
   if (address?.botId) return { area: tab, path: ['bot', address.botId] };
   if (address?.routineId) return { area: tab, path: ['routine', address.routineId] };
   if (address?.channelId && address.channelId !== 'home') {
     const channel = ['channel', address.channelId, ...(address.threadId ? [address.threadId] : [])];
-    return { area: tab, path: address.hostId && address.hostId !== 'local' ? ['host', address.hostId, ...channel] : channel };
+    return { area: tab, path: isOtherHost(address.hostId) ? ['host', address.hostId, ...channel] : channel };
   }
   return { area: tab, path: [] };
 }

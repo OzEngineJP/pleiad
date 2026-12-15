@@ -266,7 +266,7 @@ export default withReactHistory(async function (t) {
     const localSent = [];
     const remoteSent = [];
     const router = createHostRouter({
-      localHostId: () => 'host-local',
+      localHostId: () => 'hostlocalzzzzzzzzzzuqtvcue',
       localRequestHost: async (command, args) => { localSent.push({ command, args }); return {}; },
       hostConnections: {
         hostConnection: id => ({
@@ -275,7 +275,7 @@ export default withReactHistory(async function (t) {
         }),
       },
     });
-    router.setCurrent('host-b', 's-b');
+    router.setCurrent('hostbzzzzzzzzzzzzzzq4kuqxt', 's-b');
     const unrecordedApprovals = createHistoryApprovals();
     const unrecordedCards = createHistoryApprovalCards({
       approvals: unrecordedApprovals,

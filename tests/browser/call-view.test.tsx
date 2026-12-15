@@ -541,11 +541,11 @@ test('着信が同時に来たら重ねずに積む。押した方の hostId と
   const ring = fixtures.responses['call.pending'].rings[0] as Ring;
   const other = { ...ring, ringId: 'ring-2', from: { uid: null, name: 'guest@example.com', avatarVersion: null }, label: '' };
   const { container, rerender } = render(<IncomingCards dispatch={fakes.dispatch}
-    items={[{ ring, hostId: HOST }, { ring: other, hostId: 'host-2' }]} />);
+    items={[{ ring, hostId: HOST }, { ring: other, hostId: 'host2zzzzzzzzzzzzzzkmxz64u' }]} />);
   const cards = screen.getAllByRole('dialog');
   expect(cards.map(card => card.getAttribute('aria-label'))).toEqual(['Alex からの着信', 'guest@example.com からの着信']);
   fireEvent.click(within(cards[1]).getByRole('button', { name: '参加' }));
-  expect(sent(fakes)).toEqual([['accept', { hostId: 'host-2', ringId: 'ring-2' }]]);
+  expect(sent(fakes)).toEqual([['accept', { hostId: 'host2zzzzzzzzzzzzzzkmxz64u', ringId: 'ring-2' }]]);
   rerender(<IncomingCards dispatch={fakes.dispatch} items={[]} />);
   expect(container.innerHTML).toBe('');
 });

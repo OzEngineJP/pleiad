@@ -2,21 +2,30 @@ import { createCardRoll } from './card-roll.mjs';
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
 
-/** Per-host approval snapshots shared by the conversation surfaces (U-1-0). */
-export function createHistoryApprovals({ onChange, canPrune = () => true } = {}) {
+// 自分のホストの枠の内部の鍵（ホストの ID ではない。外へは出さず、ownHostId() の実 ID に直して返す）
+const OWN = Symbol('own host');
+
+/**
+ * Per-host approval snapshots shared by the conversation surfaces (U-1-0).
+ * @param {{ onChange?: Function, canPrune?: () => boolean, ownHostId?: () => string }} [o] ownHostId は自分のホストの実 ID（hello で分かる。分かるまでは空）
+ */
+export function createHistoryApprovals({ onChange, canPrune = () => true, ownHostId = () => '' } = {}) {
+  // 宛先の無い呼び出し（自分のホストの便り）と、自分の実 ID の呼び出しは同じ枠
+  const slotKey = (hostId) => (!hostId || hostId === ownHostId() ? OWN : hostId);
+  const hostIdOfKey = (key) => (key === OWN ? (ownHostId() || null) : key);
   const open = createCardRoll();
   // 応答を送り続けるまま一覧から消えたカードの畳み方（web/card-roll.mjs は決着の fold を送信中のカードに保留する）。
   // 決着の便りの後に届く waitingCards には resolutions が載らない（core/server.mjs の waitingChanged は差分で渡す）ので、
   // 応答が戻ったときに通知のときと同じ決着で畳めるよう、ここに取っておく（history-approval-cards.mjs の foldIfResolved が引く）
   const deferredFolds = new Map();
   const hosts = new Map(); // hostId -> { host, revision, ready, cards }
-  const ensureHost = (hostId = 'local') => {
-    const key = hostId || 'local';
+  const ensureHost = (hostId = null) => {
+    const key = slotKey(hostId);
     let slot = hosts.get(key);
     if (!slot) hosts.set(key, slot = { host: undefined, revision: -1, ready: false, cards: new Map() });
     return slot;
   };
-  const localSlot = ensureHost('local');
+  const localSlot = ensureHost(null);
 
   function mergedCards() {
     if (hosts.size === 1) return localSlot.cards;
@@ -30,7 +39,7 @@ export function createHistoryApprovals({ onChange, canPrune = () => true } = {})
 
   function hostsOf(id) {
     const holders = [];
-    for (const [hostId, slot] of hosts) if (slot.cards.has(id)) holders.push(hostId);
+    for (const [key, slot] of hosts) if (slot.cards.has(id)) holders.push(hostIdOfKey(key));
     return holders;
   }
 
@@ -51,14 +60,14 @@ export function createHistoryApprovals({ onChange, canPrune = () => true } = {})
     slot.ready = false;
   }
 
-  function connect(hostInstance) { connectHost('local', hostInstance); }
+  function connect(hostInstance) { connectHost(null, hostInstance); }
 
-  function disconnectHost(hostId = 'local') {
-    const slot = hosts.get(hostId || 'local');
+  function disconnectHost(hostId = null) {
+    const slot = hosts.get(slotKey(hostId));
     if (slot) slot.ready = false;
   }
 
-  function apply(event, hostId = 'local') {
+  function apply(event, hostId = null) {
     const slot = ensureHost(hostId);
     if (event.type !== 'waitingCards' || event.hostInstance !== slot.host
       || !Number.isSafeInteger(event.revision) || !Array.isArray(event.cards)
@@ -96,19 +105,19 @@ export function createHistoryApprovals({ onChange, canPrune = () => true } = {})
     const all = mergedCards();
     // 一覧に戻った・名簿から外れたカードの取り置きは落とす
     for (const id of deferredFolds.keys()) if (all.has(id) || !open.has(id)) deferredFolds.delete(id);
-    onChange?.(event, hostId || 'local');
+    onChange?.(event, hostIdOfKey(slotKey(hostId)));
     return true;
   }
 
   return {
-    connect, connectHost, disconnect: () => disconnectHost('local'), disconnectHost, apply, open,
+    connect, connectHost, disconnect: () => disconnectHost(null), disconnectHost, apply, open,
     /** 応答待ちのまま一覧から消えたカードの、通知時の畳み方を引き取る（無ければ undefined） */
     takeDeferredFold: id => {
       const how = deferredFolds.get(id);
       deferredFolds.delete(id);
       return how;
     },
-    isReady: (hostId = 'local') => Boolean(hosts.get(hostId || 'local')?.ready),
+    isReady: (hostId = null) => Boolean(hosts.get(slotKey(hostId))?.ready),
     /** その id を持っているホストすべて（通常は 1 つ）。(hostId, id) の組で数える */
     hostsOf,
     /** 持ち主が 1 つに決まるときだけ返す。複数のホストが同じ id を持つとき・無いときは null（最初に見つけたホストを選ばない） */
@@ -122,7 +131,7 @@ export function createHistoryApprovals({ onChange, canPrune = () => true } = {})
     get cards() { return mergedCards(); },
     forSession: (sessionId, hostId = null) => {
       if (hostId) {
-        const slot = hosts.get(hostId);
+        const slot = hosts.get(slotKey(hostId));
         return slot ? Array.from(slot.cards.values()).filter(card => card.sessionId === sessionId) : [];
       }
       return Array.from(mergedCards().values()).filter(card => card.sessionId === sessionId);
@@ -135,7 +144,7 @@ export function createHistoryApprovals({ onChange, canPrune = () => true } = {})
       localSlot.revision = -1;
       localSlot.ready = false;
       localSlot.cards = new Map();
-      hosts.set('local', localSlot);
+      hosts.set(OWN, localSlot);
     },
   };
 }

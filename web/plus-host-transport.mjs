@@ -155,7 +155,7 @@ async function loadHostCaches() {
  * Connect a pinned Plus browser release to its base host (the cloud host) using the existing host command protocol.
  * Other hosts (PCs) open as windows: openWindow() runs an independent connection that fills one iframe.
  */
-export function createPlusHostTransport({ createTransport, plusBrowser, protocolVersion, message, canSend = () => true,
+export function createPlusHostTransport({ createTransport, onHostChanged, plusBrowser, protocolVersion, message, canSend = () => true,
   fetch: send = globalThis.fetch.bind(globalThis), mountHost = mountBrowserHost, wait = pause, hostMemory = createHostMemory() }) {
   const statusListeners = new Set();
   const hostListeners = new Set();
@@ -167,7 +167,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
   /** 接続ごとの「ready の知らせ」と command の口。土台は 1 つ、ほかのホストの接続（openConnection）は 1 本ずつ持つ */
   const baseLink = { ready: null, transport: null };
   const transport = baseLink.transport = createTransport({
-    message,
+    message, onHostChanged,
     canSend: (command, args) => baseLink.ready !== null && canSend(command, args),
     fetchBulk: path => readBulk(active.bus, path, active.socket.signal),
   });
@@ -315,7 +315,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
    * ホストの一覧を読み、持つ側（土台の接続）の hosts・updatesRequired に写す。PC には、このブラウザーを許可済みかの印を付ける。
    * 窓の接続が呼んだときは、窓が見ている PC のものだけでなく、一覧全体を更新する（脇の PC の一覧が、同じ一覧を見る）
    */
-  async function listHosts(connection) {
+  async function listHosts(connection, { notify = true } = {}) {
     const listed = await api(connection, '/session/hosts?' + new URLSearchParams({ tenantId: connection.tenant.id }));
     const approved = new Set(hostMemory.read(...remembered(connection)).approved);
     const target = sharedOf(connection);
@@ -327,7 +327,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
       }
       target.hosts = hosts;
       target.updatesRequired = listed.updatesRequired ?? [];
-      notifyHosts(target);
+      if (notify) notifyHosts(target);
     }
     return listed;
   }
@@ -338,8 +338,8 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
    * 起動できないアカウントで、一覧にも無ければ undefined（利用できない理由を案内する）
    * ほかの人のもの（`mine === false`）のクラウドのホストは、土台に選ばない（共有の一覧に載っていても、自分のクラウドではない）
    */
-  async function catalog(connection) {
-    const listed = await listHosts(connection);
+  async function catalog(connection, options) {
+    const listed = await listHosts(connection, options);
     const cloud = listed.hosts.filter(host => host.mine !== false).find(host => host.kind === 'cloud');
     if (cloud) return cloud;
     if (!connection.cloudEnabled) return undefined;
@@ -752,6 +752,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     get generation() { return transport.generation; },
     get connected() { return baseLink.ready !== null; },
     get ready() { return baseLink.ready; },
+    get helloHostId() { return transport.helloHostId; },
     get chatVoiceSignal() { return chatVoiceSignal(); },
     get callVoiceSignal() { return callVoiceSignal(); },
     openChatVoiceSocket,
@@ -802,8 +803,10 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
         const path = cloudPath(connection);
         const cloud = await awaitCloud(connection, await api(connection, path + '/wake', { post: true, cloud: true }), true);
         const inspected = cloud.state === 'running' && !cloud.reason ? await inspectCloud(connection) : cloud;
-        if (inspected.relayHostId) connection.host = await catalog(connection);
+        // 初回起動で新しい一覧だけを先に知らせると、自分のクラウドに別ホストとして接続してしまう。
+        if (inspected.relayHostId) connection.host = await catalog(connection, { notify: false });
         mountCloud(connection, inspected);
+        if (inspected.relayHostId) notifyHosts(connection);
         // 起こしても動かなかった（止まったまま・使えない）なら、ready を待っても来ないので false
         return !['cloud-stopped', 'cloud-unavailable'].includes(status.state);
       } catch (error) { failure(connection, error); return false; }

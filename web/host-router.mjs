@@ -5,6 +5,7 @@ import { stoppedUnavailableKey, wakesStopped } from './stopped-op-policy.mjs';
 import { failureOf, HOST_READY } from './host-connection.mjs';
 import { t } from './i18n.mjs';
 import { hostStatusText, keepsSourceSession } from './workspace-hosts.mjs';
+import { hostIdOf, noHost } from './host-ref.mjs';
 
 function makeResponse(reply) {
   const headerMap = new Map();
@@ -38,9 +39,9 @@ const STARTING_STATES = new Set(['connecting', 'cloud-stopped']);
 const SENDING = new Set(['newSession', 'sendMessage', 'attachStart', 'uploadStart', 'attachImport']);
 // connecting の間に待つのはクラウドの口だけ（PC の口は今までどおり、待たずに失敗させる）
 const CONNECTING_WAIT = new Set(['connecting']);
-// ホストのものを書く操作のうち、引数に会話（sessionId）を持たないことがあるもの。ほかのホストを開いているのに宛先（hostId・sessionId）が
-// 無いと、最後の手元への落ちで「今触っている PC」のものを書き換えてしまう（worktree を捨てる・子の取り消し・既読・添付の置き場など）。
-// 手元のものも書く操作（設定の画面の saveHooks・settings.set など）は、宛先が無いのが正しいことがあるので入れない
+// ホストのものを書く操作のうち、引数に会話（sessionId）を持たないことがあるもの。宛先（hostId・sessionId）が無ければ、
+// どのホストのものかを推測せず NO_HOST で失敗する（worktree を捨てる・子の取り消し・既読・添付の置き場など）。
+// 画面を配ったホスト自身の操作（設定の画面の saveHooks・settings.set など）は、宛先が無いのが正しいので入れない
 const HOST_SCOPED_COMMANDS = new Set([
   'worktreeKeep', 'worktreeArchive', 'worktreeDiscard', 'worktreeRestore', 'worktreeSplit',
   'cancelAgentTask', 'retryAgentTask', 'markRead', 'attachStart', 'uploadStart', 'attachImport',
@@ -144,22 +145,21 @@ function unknownId(kind) {
 
 /**
  * @param {object} o
- * @param {() => string} [o.localHostId]
+ * @param {() => string} [o.localHostId] 自分のホストの ID（hello の hostId）。分からない間は空
  * @param {(command: string, args: object, options?: object) => Promise<any>} o.localRequestHost
  * @param {ReturnType<typeof import('./host-connection.mjs').createHostConnections>} o.hostConnections
  * @param {() => number} [o.localGeneration]
+ * @param {(sessionId: string) => boolean} [o.ownHasSession] 自分のホストの会話の一覧（state.sessions）にその id があるか。自分の会話は登録せずここで持ち主が分かる
  * @param {typeof fetch} [o.fetch]
  * @param {(state: string) => string} [o.statusMessage]
  * @param {number} [o.wakeReadyLimitMs]
  * @param {typeof setTimeout} [o.setTimer]
  * @param {typeof clearTimeout} [o.clearTimer]
  * @param {() => number} [o.now] 起動待ちの上限の数え始めに使う時計（試験で差し替える）
- * @param {((info: { command: string, op: string|null, currentHostId: string }) => void)|null} [o.onUnrouted]
- *   ほかのホストを開いているのに、ホストのものを書く操作に宛先が無いとき（host.unrouted）。本番は記録だけして今までどおり手元へ送る。
- *   渡さなければ（試験）失敗にする
  */
 export function createHostRouter({
   localHostId = () => '',
+  ownHasSession = () => false,
   localRequestHost,
   hostConnections,
   localGeneration = () => 0,
@@ -169,9 +169,9 @@ export function createHostRouter({
   setTimer = setTimeout,
   clearTimer = clearTimeout,
   now = Date.now,
-  onUnrouted = null,
 }) {
-  let currentHostId = 'local';
+  /** @type {string | null} 今開いている会話のホスト。開くまでは自分のホスト */
+  let openHostId = null;
   let currentSessionId = null;
   const sessionHosts = createHolders();      // sessionId -> (hostId)
   const approvalHosts = createHolders();      // approval/permission id -> (hostId)
@@ -183,40 +183,47 @@ export function createHostRouter({
 
   // localHostId は関数でも文字列でも受ける（host-connection.mjs と同じ形）
   const localIdNow = () => (typeof localHostId === 'function' ? localHostId() : localHostId) || '';
-  const normalizeHost = (hostId) => {
-    if (!hostId || hostId === 'local') return 'local';
-    const localId = localIdNow();
-    return localId && hostId === localId ? 'local' : hostId;
-  };
+  /** 今開いているホスト。何も開いていなければ自分のホスト。どちらも分からなければ null */
+  const currentNow = () => openHostId ?? (localIdNow() || null);
+  const isOwn = (hostId) => hostId !== null && hostId === localIdNow();
 
   function noteSessionHost(sessionId, hostId) {
     if (typeof sessionId !== 'string' || !sessionId) return;
-    sessionHosts.add(sessionId, normalizeHost(hostId));
+    sessionHosts.add(sessionId, hostIdOf(hostId, 'noteSessionHost'));
   }
 
   function setCurrent(hostId, sessionId = null) {
-    currentHostId = normalizeHost(hostId);
+    openHostId = hostIdOf(hostId, 'setCurrent');
     currentSessionId = sessionId || null;
-    if (currentSessionId) sessionHosts.add(currentSessionId, currentHostId);
+    if (currentSessionId) sessionHosts.add(currentSessionId, openHostId);
   }
 
+  /** その会話を持つホスト。登録されたものに、自分のホストの一覧にあるものを足す */
+  function holdersOfSession(sessionId) {
+    const holders = sessionId ? [...sessionHosts.of(sessionId)] : [];
+    const own = localIdNow();
+    if (sessionId && own && !holders.includes(own) && ownHasSession(sessionId)) holders.push(own);
+    return holders;
+  }
+
+  /** 会話のホスト。ホストが覚えていない会話は推測せず NO_HOST で失敗する（宛先は呼んだ側が持つ） */
   function hostOfSession(sessionId) {
-    if (sessionId && sessionId === currentSessionId) return currentHostId;
-    const holders = sessionId ? sessionHosts.of(sessionId) : [];
-    if (holders.length === 0) return 'local';
+    if (sessionId && sessionId === currentSessionId) return hostIdOf(currentNow(), 'session');
+    const holders = holdersOfSession(sessionId);
+    if (holders.length === 0) throw noHost('session');
     if (holders.length === 1) return holders[0];
     throw ambiguousId('session', holders);
   }
 
-  /** 会話のホスト。ルーターがまだ知らない・複数のホストが持つ会話は null（hostOfSession は知らない会話を 'local' とみなす） */
+  /** 会話のホスト。ルーターがまだ知らない・複数のホストが持つ会話は null */
   function knownHostOfSession(sessionId) {
-    if (sessionId && sessionId === currentSessionId) return currentHostId;
-    const holders = sessionId ? sessionHosts.of(sessionId) : [];
+    if (sessionId && sessionId === currentSessionId) return currentNow();
+    const holders = holdersOfSession(sessionId);
     return holders.length === 1 ? holders[0] : null;
   }
 
   /**
-   * id の持ち主のホスト。記録の無い id は、手元を開いているときは手元へ送り、ほかのホストを開いているときは送らず失敗にする
+   * id の持ち主のホスト。記録の無い id は、自分のホストを開いているときは自分のホストへ送り、ほかのホストを開いているときは送らず失敗にする
    * （allowUnknownRemote が真の shell 停止だけ今のホスト）。複数のホストが同じ id を持つときは、どちらかへ黙って送らない
    * （承認・秘密の回答を別のホストへ渡さない）。明示の hostId があっても、持ち主ではないホストへは渡さない。
    * shell の止めだけは、今のホストが持っていればそれを選ぶ
@@ -224,17 +231,18 @@ export function createHostRouter({
   function hostOfId(table, id, kind, { preferCurrent = false, explicitHost = null, allowUnknownRemote = false } = {}) {
     const holders = id ? table.of(id) : [];
     if (holders.length === 0) {
-      if (!allowUnknownRemote && currentHostId !== 'local') throw unknownId(kind);
-      return currentHostId;
+      const current = hostIdOf(currentNow(), kind);
+      if (!allowUnknownRemote && !isOwn(current)) throw unknownId(kind);
+      return current;
     }
     if (holders.length === 1) return holders[0];
     if (explicitHost && holders.includes(explicitHost)) return explicitHost;
-    if (preferCurrent && holders.includes(currentHostId)) return currentHostId;
+    if (preferCurrent && holders.includes(currentNow())) return currentNow();
     throw ambiguousId(kind, holders);
   }
 
   function hostForRequest(command, args = {}) {
-    const explicitHost = typeof args?.hostId === 'string' && args.hostId ? normalizeHost(args.hostId) : null;
+    const explicitHost = args?.hostId ? hostIdOf(args.hostId, command) : null;
     // 承認・秘密の回答・シェルの止めは、明示の hostId があっても持ち主のホストにだけ送る（ほかのホストへ渡さない）
     if (command === 'resolvePermission') return hostOfId(approvalHosts, args?.id, 'approval', { explicitHost });
     if (command === 'invoke' && args?.op === 'secrets.answerRequest') {
@@ -250,18 +258,11 @@ export function createHostRouter({
     const inner = command === 'invoke' ? args?.args : null;
     const sid = args?.sessionId ?? inner?.sessionId;
     if (typeof sid === 'string' && sid) return hostOfSession(sid);
-    checkRouted(command, args);
-    return 'local';
-  }
-
-  /** 宛先の無い、ホストのものを書く操作を、ほかのホストを開いている間に見つけたら知らせる（host.unrouted） */
-  function checkRouted(command, args) {
-    if (currentHostId === 'local') return;
+    // ホストのものを書く操作は、宛先が無ければ失敗にする（今開いているホストへ倒さない）
     const op = command === 'invoke' && typeof args?.op === 'string' ? args.op : null;
-    if (!(op ? HOST_SCOPED_OPS.has(op) : HOST_SCOPED_COMMANDS.has(command))) return;
-    const info = { command, op, currentHostId };
-    if (onUnrouted) { onUnrouted(info); return; }
-    throw Object.assign(new Error(`host.unrouted: ${op ?? command}`), { code: 'host-unrouted', ...info });
+    if (op ? HOST_SCOPED_OPS.has(op) : HOST_SCOPED_COMMANDS.has(command)) throw noHost(op ?? command);
+    // 宛先の無い残りは、この画面を配ったホスト自身の操作（設定・一覧・稼働など）。hello が届く前は NO_HOST
+    return hostIdOf(localIdNow(), command);
   }
 
   /**
@@ -322,27 +323,27 @@ export function createHostRouter({
       }
       return send(command, prepared, options);
     }
-    if (targetHost === 'local') {
+    if (isOwn(targetHost)) {
       if (sending) {
         // ブラウザーの土台が止まったクラウドでも、送るなら起こして待ってから届ける
-        const local = hostConnections.hostConnection(localIdNow() || 'local');
+        const local = hostConnections.hostConnection(targetHost);
         const waiting = settleForSend(local, { wakeReadyLimitMs, setTimer, clearTimer, now });
         if (waiting) {
           await waiting;
           if (local.cloud && local.state !== HOST_READY) {
             const { state } = local;
-            throw failureOf('local', state, { message: statusMessage(state) });
+            throw failureOf(targetHost, state, { message: statusMessage(state) });
           }
         }
         return sendPrepared(local, localRequestHost, Boolean(waiting));
       }
       if (command === 'listSessions' || command === 'loadSession' || (command === 'invoke' && canReadStoppedOp(payload?.op))) {
-        const local = hostConnections.hostConnection('local');
+        const local = hostConnections.hostConnection(targetHost);
         if (local.canReadStopped) return local.command(command, payload, options);
       }
       if (unavailableKey) {
-        const local = hostConnections.hostConnection('local');
-        if (local.state === 'cloud-stopped') throw stoppedUnavailable('local', unavailableKey);
+        const local = hostConnections.hostConnection(targetHost);
+        if (local.state === 'cloud-stopped') throw stoppedUnavailable(targetHost, unavailableKey);
       }
       return localRequestHost(command, payload, options);
     }
@@ -374,7 +375,7 @@ export function createHostRouter({
   /** ホストから届いたイベントの帰属を、届いた口の hostId だけで記録する（本文のホスト ID は使わない） */
   function recordEvent(hostId, event) {
     if (!event || typeof event !== 'object') return;
-    const source = normalizeHost(hostId);
+    const source = hostIdOf(hostId, 'recordEvent');
     if (event.type === 'waitingCards' && Array.isArray(event.cards)) {
       for (const card of event.cards) {
         if (card?.id) approvalHosts.add(card.id, source);
@@ -396,7 +397,7 @@ export function createHostRouter({
   /** イベントが、今開いている会話 (currentHostId, currentSessionId) のものか */
   function matchesCurrent(hostId, sessionId) {
     if (!sessionId || sessionId !== currentSessionId) return false;
-    return normalizeHost(hostId) === currentHostId;
+    return hostId === currentNow();
   }
 
   /** 会話のホストの口から HTTP を取得する（ファイルプレビュー・ページ・可視化等） */
@@ -406,8 +407,8 @@ export function createHostRouter({
 
   /** ホストの口から HTTP を取得する（会話を持たない面: ほかのホストのチャンネルの投稿の添付など） */
   async function fetchForHost(hostId, path, init = {}, { wake = false } = {}) {
-    const targetHost = normalizeHost(hostId);
-    if (targetHost === 'local') {
+    const targetHost = hostIdOf(hostId, 'fetch');
+    if (isOwn(targetHost)) {
       return send(path, { credentials: 'same-origin', ...init });
     }
     const connection = hostConnections.hostConnection(targetHost);
@@ -426,14 +427,13 @@ export function createHostRouter({
     return makeResponse(reply);
   }
 
-  function generationFor(hostId = currentHostId) {
-    const normalized = normalizeHost(hostId);
-    if (normalized === 'local') return localGeneration();
-    return hostConnections.hostConnection(normalized).generation;
+  function generationFor(hostId = currentNow()) {
+    const target = hostIdOf(hostId, 'generation');
+    if (isOwn(target)) return localGeneration();
+    return hostConnections.hostConnection(target).generation;
   }
 
   return {
-    normalizeHost,
     noteSessionHost,
     setCurrent,
     hostOfSession,
@@ -445,7 +445,7 @@ export function createHostRouter({
     fetchForSession,
     fetchForHost,
     generationFor,
-    get currentHostId() { return currentHostId; },
+    get currentHostId() { return currentNow(); },
     get currentSessionId() { return currentSessionId; },
   };
 }

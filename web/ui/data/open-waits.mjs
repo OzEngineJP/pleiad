@@ -1,4 +1,5 @@
 import * as z from 'zod/mini';
+import { isOwnHost } from '../../host-ref.mjs';
 // 開いたあなた待ちの写し（入力欄の上の「あなた待ち」・脇の ◆・ToDo の ◆ の 1 つの元）。
 // サーバーの notifications.waits（core/ops/notifications.mjs）を、つながったとき・notificationsChanged を受けたときに読み直す。
 // 続けて届いた知らせは 1 回の読み直しにまとめ、読んでいる間に届いた分は読み終えてからもう 1 回だけ読む。
@@ -59,7 +60,7 @@ export function createOpenWaits({ store, invoke, onChange = () => {}, invokeOn =
   let timer;
 
   /** 読む先（null = 手元）。手元が先 */
-  const sources = () => [null, ...(invokeOn ? [...new Set(hosts())].filter(id => id && id !== 'local') : [])];
+  const sources = () => [null, ...(invokeOn ? [...new Set(hosts())].filter(id => id && !isOwnHost(id)) : [])];
   async function readAll() {
     const rows = read().items;
     const settled = await Promise.allSettled(sources().map(hostId => {

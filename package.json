@@ -25,6 +25,7 @@
     "lint:i18n": "node tests/lint-i18n.mjs",
     "lint:ops": "node tests/lint-ops.mjs",
     "lint:update-blockers": "node tests/lint-update-blockers.mjs",
+    "lint:host": "node scripts/lint-host-ref.mjs",
     "lint:decisions": "node scripts/lint-decisions.mjs",
     "lint:doc-refs": "node scripts/lint-doc-refs.mjs",
     "lint:workspace-key": "node scripts/lint-workspace-key.mjs",

@@ -130,6 +130,7 @@ test('a draft edit made before history arrives survives restoration and saves on
       return saved.promise;
     } },
     randomId: () => String(++revision),
+    hostOf: () => 'ownhostownhostownhoqgp5zic',
     history: { paint() {} },
   });
   const opening = operations.openConversation('a');

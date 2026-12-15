@@ -27,9 +27,6 @@ const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const modifiedOf = (row) => (Number.isFinite(row?.lastModified) ? row.lastModified : 0);
 const scoreOf = (row) => (Number.isFinite(row?.score) ? row.score : 0);
 
-/** 行の同一は (hostId, sessionId)。画面が「出した行」を覚えるときの鍵にも使う */
-export const rowKey = (hostId, sessionId) => `${hostId}\u0000${sessionId}`;
-
 const settle = (page) => ({ ...page, done: page.nextCursor === null && page.rows.length === 0 });
 
 /** まだ何も取っていないホストの状態 */

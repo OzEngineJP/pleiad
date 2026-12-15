@@ -85,7 +85,7 @@ function remoteHostEntries(remoteHosts) {
   }]));
 }
 
-/** 画面のオリジン。通常の HTTP は手元へ、/ws は token で手元・ほかのホストへ分ける */
+/** 画面のオリジン。通常の HTTP は手元へ、/ws は token で手元・ほかのホストへ分ける。 */
 export async function startMultiHostProxy({ local, remoteHosts }) {
   const hosts = Object.fromEntries(remoteHosts.map(host => [host.hostId, host]));
   const byToken = new Map([[local.token, ['local', local]], ...remoteHosts.map(host => [host.token, [host.hostId, host]])]);
@@ -226,9 +226,8 @@ export async function startMultiHostScreenFixture({ root = os.tmpdir(), remoteCo
     await client.cmd('authLogin', { backend });
     await client.cmd('completeSetup', { backend });
     await client.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
-    // 画面が行へ付ける hostId は、サーバーが名乗る値ではなく、デスクトップの main が返すホスト一覧の id。
-    // この fixture はその一覧の役も持つので、ほかのホストの id を明示して bridge と running 注入の両方に同じ値を使う。
-    const hostId = name === 'local' ? 'local' : `fixture-host-${name}`;
+    // ホスト一覧と各サーバーが接続時に名乗る ID を一致させる。
+    const hostId = client.ready.hostId;
     return { name, dir, dataDir, cwd, server, client, sharedId, hostId, cloud: cloud && { ...cloud, state: cloud.startAs ?? 'ready' } };
   };
   const local = localHost = await make('local', 0, localOptions);

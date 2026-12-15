@@ -1,4 +1,5 @@
 import { notify } from '../file-actions.mjs';
+import { hostOrOwn } from '../host-ref.mjs';
 import { createDesktopWindow } from './desktop-window.mjs';
 
 export function createChannelCall(host, ui, createConversationCalls, sidebar) {
@@ -149,7 +150,7 @@ export function createChannelCall(host, ui, createConversationCalls, sidebar) {
     ...calls, dispose: teardown,
     onEvent(ev) {
       calls.onEvent(ev);
-      if (ev.type === 'channelPost') controller.refreshChat(ev.hostId ?? 'local', ev.channelId);
+      if (ev.type === 'channelPost') controller.refreshChat(hostOrOwn(ev.hostId), ev.channelId);
     },
   };
 }

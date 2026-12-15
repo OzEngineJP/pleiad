@@ -99,7 +99,7 @@ export function createPasteImages(h) {
       const sessionId = h.bucketOf(u) ?? null;
       // 宛先のホスト: ほかのホストのチャンネルはそのホスト（u.hostId）、新しい会話の下書きは会話を作るホスト（会話は会話のホストへ送るので null）
       const hostId = u.hostId ?? (sessionId ? null : h.hostOf?.(u) ?? null);
-      r = await operations.importImage({ url: u.import.url, sessionId, name: u.name, importId: u.id, ...(hostId && hostId !== 'local' ? { hostId } : {}) });
+      r = await operations.importImage({ url: u.import.url, sessionId, name: u.name, importId: u.id, ...(hostId ? { hostId } : {}) });
     } catch { /* 取れなかった。理由は出さない */ }
     if (u.cancelled || u.gone) return settle(batch, false);
     if (!r?.path) { await vanish(u); return settle(batch, false); }

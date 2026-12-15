@@ -32,7 +32,7 @@ export default async function (t) {
 
 const team = { id: 'team', name: 'Team', kind: 'organization', role: 'member' };
 const personal = { id: 'personal', name: 'Personal', kind: 'personal', own: true, role: 'owner' };
-const pc = { id: 'pc-host', name: 'PC', kind: 'pc', status: 'ready', publicKey: 'host-key', origin: 'https://pc.example.test' };
+const pc = { id: 'pchostzzzzzzzzzzzzz5ho3tqr', name: 'PC', kind: 'pc', status: 'ready', publicKey: 'host-key', origin: 'https://pc.example.test' };
 const cloud = { ...pc, id: 'cloud-host', name: 'Cloud', kind: 'cloud', origin: 'https://cloud.example.test' };
 const cloudRunning = { state: 'running', relayHostId: cloud.id, relayHostKey: cloud.publicKey,
   generation: 2, origin: cloud.origin, relayUrl: 'wss://relay.example.test/v1/device' };
@@ -787,9 +787,13 @@ scenario('a never-started cloud is offered as stopped, without asking Plus for i
   await transport.refreshHosts();
   assert.deepEqual(transport.hosts.map(host => host.id), [freshCloud], 'refreshHosts keeps the never-started cloud in the workspace list');
   assert.deepEqual(transport.hosts[0].workspaces, [{ tenantId: 'team', shared: false }]);
+  const announced = [];
+  const stop = transport.subscribeHosts(hosts => announced.push([transport.status.host.id, hosts.map(h => h.id)]));
   const waking = transport.wakeCloud();
   assert.equal(transport.status.host.id, freshCloud);
   await waking;
+  stop();
+  assert.deepEqual(announced, [[cloud.id, [cloud.id]]], 'host list and connection change together');
   assert.equal(transport.status.host.id, cloud.id, 'waking creates the cloud and connects to the real host');
   assert.deepEqual(transport.hosts.map(host => host.id), [cloud.id], 'real cloud replaces cloud:new without duplicating');
 });
