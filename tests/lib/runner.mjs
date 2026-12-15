@@ -537,6 +537,17 @@ async function runMain({ suites: files, baseDir, unitDir = null, argv, root, wei
     alsoAdded = pick(entries, args.names).filter((e) => e.traits.includes(args.also) && !have.has(e.name));
     if (alsoAdded.length) selected = [...selected, ...alsoAdded].sort((x, y) => x.order - y.order);
   }
+  // 分割の前に除くと PR で選ぶほかの試験まで入れ替わる。別の手順で走る名前だけを完全一致で外す。
+  if (args.coveredBy) {
+    const covered = new Set(["react-ui-lint", "react-stage1-sync"]);
+    if (args.coveredBy === "pr") covered.add("wait-text-lint").add("data-writes");
+    selected = selected.filter((e) => !covered.has(e.name));
+    if (!selected.length) {
+      console.error("--covered-by で実行対象がなくなりました");
+      return 2;
+    }
+    shardSumMs = selected.reduce((sum, e) => sum + weightOf(weights, e.name), 0);
+  }
   let timeoutEnv;
   try { timeoutEnv = readTimeoutEnv(); } catch (e) {
     if (!(e instanceof ArgError)) throw e;

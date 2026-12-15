@@ -637,6 +637,14 @@ export default async function (t) {
       && linux.includes('parallel_shards ${{ matrix.shard }} ${{ matrix.shards }} 2')
       && linux.includes('--retry-failed 1 --shard "$1/$2"')
       && linux.includes(`'\${{ matrix.node }}' == 24 && "$1" == 2 ]]; then export TZ=Asia/Tokyo`));
+    const web = JSON.parse(await fs.readFile(path.join(ROOT, 'package.json'), 'utf8')).scripts['test:web'];
+    t.ok('PR と Linux の Node.js 22 だけが、比較元を渡した画面検査に 2 本を任せる',
+      web.includes('node tests/run.mjs react-ui-lint react-stage1-sync')
+      && ui.steps.some(s => s.run === 'npm run test:web' && s.env?.PLEIAD_TEST_UI_LINT_BASE)
+      && linux.includes(" --shard \"$1/$2\" ${{ matrix.node == '22.16' && '--covered-by ui' || '' }}")
+      && !testSteps.some(r => r.startsWith('node tests/run.mjs') && r.includes('--covered-by'))
+      && prSteps.some(r => r.includes('--shard 1/6') && r.includes('--covered-by pr'))
+      && ['wait-text-lint', 'data-writes'].every(n => prSteps.includes('node tests/run.mjs --jobs 1 ' + n)));
     const storage = testYml.jobs['safe-storage'];
     const withoutKeyring = storage.steps.findIndex(s => s.name === 'Smoke (no keyring)');
     const withKeyring = storage.steps.findIndex(s => s.name === 'Smoke (gnome-keyring)');
