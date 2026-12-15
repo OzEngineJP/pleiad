@@ -66,7 +66,7 @@ function fakeWs() {
   ws.hello = (target) => ws.emit('message', Buffer.from(JSON.stringify({ t: 'hello', target })), false);
   ws.msg = (o) => ws.emit('message', Buffer.from(JSON.stringify(o)), false);
   ws.frames = (voiced, n) => { for (let i = 0; i < n; i++) ws.emit('message', toneFrame(voiced), true); };
-  /** 1 つの発話（声 8 枚 → 無音）。ノートテイカーと同じ切り方（NOTES_CUT）で 1 つの確定になる長さ */
+  /** 1 つの発話（声 8 枚 → 無音 16 枚）。余裕を持って確定させる */
   ws.speak = () => { ws.frames(false, 3); ws.frames(true, 8); ws.frames(false, 16); };
   return ws;
 }
@@ -123,11 +123,11 @@ async function testTranscript(t) {
   t.ok('途中は配信のみ', await waitFor(() => live().rows.length === 1) && !calls('appendFinal').length);
   const partial = live().rows[0];
   results.push({ text: 'second' });
-  b.speak();
+  b.frames(false, 3); b.frames(true, 8); b.frames(false, 7);
   a.msg({ t: 'mute', on: true });
   await clock.flush();
   const [first, second] = live().rows;
-  t.ok('同時発話。名簿・開始時刻・行番号は保ち、確定だけを各1回渡す',
+  t.ok('同時発話。無音 500ms の区切りで確定し、名簿・開始時刻・行番号は保ち、確定だけを各1回渡す',
     first.phase === 'final' && first.id === partial.id && first.rev > partial.rev && first.at === 300
     && first.speaker.id === 'owner' && first.speaker.name === 'A' && first.speaker.avatarVersion === 3
     && second?.phase === 'final' && second.speaker.id === other.uid && first.id !== second.id
