@@ -379,6 +379,18 @@ export default async function (t) {
         return result?.quit === false && app.state.names.join() === 'Pleiad' && result.action === 'moved' && path.basename(result.userData) === 'Pleiad' && fs.readFileSync(path.join(appData, 'Pleiad', 'Local State'), 'utf8') === 'OLD' && !fs.existsSync(path.join(appData, OLD_NAME));
       })());
       t.ok('データ置き場（~/.pleiad）は動かさない（userData だけ）', !mig.DATA_SECRET_FILES.some(name => name.includes('Pleiad/')));
+      for (const parent of ['custom', OLD_NAME, 'Pleiad']) {
+        app = fakeApp(); appData = caseDir();
+        const explicitData = path.join(appData, parent, 'data');
+        fs.mkdirSync(explicitData, { recursive: true });
+        const marker = path.join(explicitData, 'marker');
+        fs.writeFileSync(marker, 'keep');
+        const result = mig.applyMacIdentity({ ...base, app, appData, explicitData, fs: idFs(NEW_ID) });
+        t.ok(`保存先を指定しても名前と旧設定を引き継ぎ、指定先を動かさない（${parent}）`,
+          result?.quit === false && app.state.names.join() === 'Pleiad' && exists(marker)
+          && fs.readFileSync(path.join(result.userData, 'Local State'), 'utf8') === 'OLD'
+          && (parent !== 'custom' || result.action === 'moved'));
+      }
       app = fakeApp(); appData = caseDir();
       const noop = overrides => mig.applyMacIdentity({ ...base, app, appData: () => appData, fs: idFs(NEW_ID), ...overrides });
       t.ok('mac 以外は何もしない', noop({ platform: 'win32' }) === null && app.state.names.length === 0);

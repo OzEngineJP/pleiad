@@ -12,7 +12,8 @@ const explicitData = paths.dataDirFromEnv(process.env);
 const settled = paths.settleDataDir({ env: process.env, dev: !app.isPackaged, platform: process.platform });
 paths.publishDataDir(path.resolve(settled), process.env);
 require('./dev-identity.cjs').applyDevIdentity({ app, env: process.env });
-const macIdentity = !explicitData && require('./mac-migration.cjs').applyMacIdentity({ app, pkg: require('../package.json') });
+// データ置き場を指定した人にも、Mac の名前・設定と秘密の引き継ぎが必要。
+const macIdentity = require('./mac-migration.cjs').applyMacIdentity({ app, pkg: require('../package.json'), explicitData });
 const windowsIdentity = process.platform === 'win32' && !explicitData && app.isPackaged
   && require('./identity-move.cjs').applyWindowsIdentity({ app, dataDir: settled });
 const processStartedAt = Date.now();

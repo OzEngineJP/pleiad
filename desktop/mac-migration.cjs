@@ -23,7 +23,7 @@ const nodeOs = require('node:os');
 const nodeCrypto = require('node:crypto');
 const { parse: parseYaml } = require('yaml');
 const { run: runProcess } = require('./process.cjs');
-const { moveUserData } = require('./identity-move.cjs');
+const { moveUserData, OLD_NAME, NEW_NAME, isComplete } = require('./identity-move.cjs');
 const { FLAG: LEGACY_SECRETS_FLAG } = require('./legacy-secrets.cjs');
 const { LEGACY_DIR, LEGACY_APP_NAME, isNewIdApp, legacyExecutable, bridgeConfig, removeBridgeStage } = require('./mac-bridge.cjs');
 
@@ -56,13 +56,24 @@ const PERMISSION_PANES = [
 
 // ---- 1. 名前と userData ------------------------------------------------------------------------------------------
 
+function containsData(fs, dir, data) {
+  const inside = (parent, child) => {
+    const relative = nodePath.relative(parent, child);
+    return !nodePath.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + nodePath.sep);
+  };
+  if (inside(dir, data)) return true;
+  if (!fs.existsSync(dir) || !fs.existsSync(data)) return false;
+  try { return inside(fs.realpathSync(dir), fs.realpathSync(data)); }
+  catch { return true; } // 実体を確認できないときも改名しない
+}
+
 /**
  * 新しい id のアプリ（配布版の mac）だけ、名前を Pleiad にして userData を移す。ほかは null（今までどおり）。
  * app.getPath('userData')・safeStorage・requestSingleInstanceLock より前に呼ぶ。
  * 旧い版（agent-host の userData）がまだ動いていれば quit: true（呼び出し側は終わる。旧い版に second-instance が届く）
  * @returns {null | { quit: boolean, action: string, userData: string }}
  */
-function applyMacIdentity({ app, pkg, argv = process.argv, execPath = process.execPath, platform = process.platform, appData = () => app.getPath('appData'), fs = nodeFs, now = Date.now, version = '', probes = [] }) {
+function applyMacIdentity({ app, pkg, explicitData, argv = process.argv, execPath = process.execPath, platform = process.platform, appData = () => app.getPath('appData'), fs = nodeFs, now = Date.now, version = '', probes = [] }) {
   if (platform !== 'darwin' || !app.isPackaged) return null;
   // 橋の通し試験（scripts/mac-migtest）の署名つきビルドは、試験用の id でも agent-host の userData を持つ。本物のデータへ触れないよう動かさない
   if (pkg?.migtest === true) return null;
@@ -70,7 +81,19 @@ function applyMacIdentity({ app, pkg, argv = process.argv, execPath = process.ex
   if (Array.isArray(argv) && argv.includes(LEGACY_SECRETS_FLAG)) return null;
   if (!isNewIdApp({ pkg, execPath, platform, fs })) return null;
   app.setName(NEW_APP_NAME);
-  const moved = moveUserData({ app, appData: typeof appData === 'function' ? appData() : appData, fs, now, version: version || app.getVersion?.() || '', probes });
+  const root = typeof appData === 'function' ? appData() : appData;
+  if (explicitData) {
+    const old = nodePath.join(root, OLD_NAME);
+    const current = nodePath.join(root, NEW_NAME);
+    // 旧設定の移動も、新しい場所の一時退避も、指定先を巻き込むときは行わない。
+    // 設定をその場で使い、単一起動の確認は main でこの場所に対して行う。
+    if (containsData(fs, old, explicitData) || containsData(fs, current, explicitData)) {
+      const userData = isComplete(fs, current) || !fs.existsSync(old) ? current : old;
+      app.setPath('userData', userData);
+      return { quit: false, action: 'keep', userData };
+    }
+  }
+  const moved = moveUserData({ app, appData: root, fs, now, version: version || app.getVersion?.() || '', probes });
   return { quit: moved.action === 'old-alive', action: moved.action, userData: moved.userData, ...(moved.code ? { code: moved.code } : {}) };
 }
 
