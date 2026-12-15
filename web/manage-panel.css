@@ -359,7 +359,7 @@ button.rm-row:hover { background:var(--surface-hover); }
 .mem-bot:hover{background:var(--surface-3)}
 .mem-bot .bot-face-icon{flex:none}
 
-/* ---- Claude のアカウント: その場で開くカード（docs/design-system.md）。動きの値はトークンだけ */
+/* ---- Claude のアカウント: その場で開くカード。動きの値はトークンだけ */
 .mp-fold{display:grid;grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows var(--dur) var(--ease-out),opacity var(--dur) var(--ease-out),visibility 0s var(--dur)}
 .mp-fold.open{grid-template-rows:1fr;opacity:1;visibility:inherit;transition:grid-template-rows var(--dur) var(--ease-out),opacity var(--dur) var(--ease-out),visibility 0s}
 .mp-fold>.mp-fold-in{overflow:hidden;min-height:0;min-width:0;padding:4px;margin:-4px}

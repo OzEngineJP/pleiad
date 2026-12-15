@@ -27,7 +27,7 @@ export function continuationMessageId(cardId) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
-/** 依頼の文からカードの題に使う分: 最初の空でない 1 行の 80 字まで。切ったら「…」（改行ごと全文は入れない。docs/design-system.md） */
+/** 依頼の文からカードの題に使う分: 最初の空でない 1 行の 80 字まで。切ったら「…」（改行ごと全文は入れない） */
 export const handoffTitleLine = message => {
   const first = String(message ?? '').split(/\r?\n/).map(s => s.trim()).find(Boolean) ?? '';
   const chars = Array.from(first);

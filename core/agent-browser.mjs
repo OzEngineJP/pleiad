@@ -27,36 +27,48 @@ function browserSocketPaths(dir, platform) {
 function ownDirectory(dir, required = false) {
   const stat = lstatSync(dir, { throwIfNoEntry: false });
   if (!stat) return false;
-  if (stat.isDirectory() && (!process.getuid || stat.uid === process.getuid())) return true;
+  if (owned(stat)) return true;
   if (required) throw new Error('Unsafe agent-browser socket directory');
   return false;
 }
+
+const owned = stat => stat.isDirectory() && (!process.getuid || stat.uid === process.getuid());
 
 function socketExists(socketDir, platform, required) {
   if (platform !== 'win32' && !ownDirectory(path.dirname(socketDir), required)) return false;
   return ownDirectory(socketDir, required);
 }
 
-// 再開は新名に記録があれば旧名を読まない。削除前は両方を確認する。
-function selectSocket(dir, platform, cleanup) {
-  const { current, legacy } = browserSocketPaths(dir, platform);
-  const prefix = sessionName(dir) + '.';
-  const used = (socketDir, required) => socketExists(socketDir, platform, required)
-    && readdirSync(socketDir).some(name => name.startsWith(prefix));
-  const currentUsed = used(current, true);
-  if (currentUsed && !cleanup) return { socketDir: current, used: true };
-  const legacyUsed = used(legacy, false);
-  if (!currentUsed && legacyUsed) return { socketDir: legacy, used: true };
-  return { socketDir: current, used: currentUsed };
-}
-
 export function browserSocketDirectory(dir, platform = process.platform) {
-  return selectSocket(dir, platform, false).socketDir;
+  const { current, legacy } = browserSocketPaths(dir, platform);
+  const currentExists = socketExists(current, platform, true);
+  // 旧名がなければ比較不要。両方あるときも新名に記録があれば旧名の一覧は読まない。
+  const prefix = sessionName(dir) + '.';
+  const used = socketDir => readdirSync(socketDir).some(name => name.startsWith(prefix));
+  try {
+    if (!socketExists(legacy, platform, false)) return current;
+  } catch (error) {
+    // 旧名の親に入れなくても、新名のタブは再開できる。
+    if (currentExists && used(current)) return current;
+    throw error;
+  }
+  if (currentExists && used(current)) return current;
+  return used(legacy) ? legacy : current;
 }
 
-function cleanupSocket(dir) {
-  // 読み取れない置き場を空とみなさず、この会話だけ次の掃除に回す。
-  try { return selectSocket(dir, process.platform, true); } catch { return null; }
+// 掃除は順番待ちの中で新旧を一度ずつ確認する。読めない場合は空とみなさない。
+async function cleanupSocket(dir) {
+  const { current, legacy } = browserSocketPaths(dir, process.platform);
+  const prefix = sessionName(dir) + '.';
+  async function used(socketDir) {
+    if (process.platform !== 'win32' && !owned(await fs.lstat(path.dirname(socketDir)))) return null;
+    if (!owned(await fs.lstat(socketDir))) return null;
+    return fs.readdir(socketDir).then(names => names.some(name => name.startsWith(prefix)), () => null);
+  }
+  const inspect = socketDir => used(socketDir).catch(error => error.code === 'ENOENT' ? false : null);
+  const [hasCurrent, hasLegacy] = await Promise.all([inspect(current), inspect(legacy)]);
+  if (hasCurrent === null || hasLegacy === null) return null;
+  return { socketDir: !hasCurrent && hasLegacy ? legacy : current, used: hasCurrent || hasLegacy };
 }
 
 const configHash = configSessionId => crypto.createHash('sha256').update(configSessionId).digest('hex');
@@ -340,15 +352,38 @@ export async function stopBrowserDaemon(dir, { processes = listProcesses, kill =
  * 設定の置き場 dir のデーモンを止めてから、ソケットの置き場と設定の置き場を消す。pid の記録を消す前に止める（消すと、残ったデーモンを誰も止められない）。
  * 止めたと確かめられなければ何も消さない（次の掃除でやり直す）。busy は消す直前の見直し（その間に始まったターンの設定を消さない）
  */
-function discard(dir, { busy = () => false, ...options } = {}, idleDir = null, onUnreadable) {
+function discard(dir, { busy = () => false, ...options }, { onlyUnused = false, unusedBefore, known } = {}) {
   return inOrder(dir, async () => {
-    if (busy()) return null;
-    const socketDir = cleanupSocket(dir)?.socketDir;
-    if (!socketDir) { onUnreadable?.(); return null; }
-    if (idleDir && (idleDir !== socketDir || !await prestartedIdle(dir, socketDir))) return null;
-    const state = await stopBrowserDaemon(dir, options, socketDir);
-    if (state === 'unknown' || state === 'alive' || busy()) return null;
-    await fs.rm(socketDir, RM);
+    const keep = socketDir => {
+      if (socketDir) known?.add(socketDir);
+      else if (known) {
+        const paths = browserSocketPaths(dir, process.platform);
+        known.add(paths.current);
+        known.add(paths.legacy);
+      }
+      return null;
+    };
+    if (busy()) return keep();
+    const socket = await cleanupSocket(dir);
+    if (!socket || busy()) return keep();
+    const { socketDir, used } = socket;
+    let state = 'none';
+    if (onlyUnused && !used) {
+      if (unusedBefore !== undefined) {
+        const stat = await fs.stat(path.join(dir, 'agent-browser.json')).catch(() => fs.stat(dir)).catch(() => null);
+        if (!stat || stat.mtimeMs >= unusedBefore) return keep(socketDir);
+      }
+      // 走査後に記録が増えたら消さない。空のままかは削除と同時に確かめる。
+      if (busy()) return keep();
+      const empty = await fs.rmdir(socketDir).then(() => true, error => error.code === 'ENOENT');
+      if (!empty || busy()) return keep();
+    } else {
+      if (onlyUnused && !await prestartedIdle(dir, socketDir)) return keep(socketDir);
+      if (busy()) return keep();
+      state = await stopBrowserDaemon(dir, options, socketDir);
+      if (state === 'unknown' || state === 'alive' || busy()) return keep();
+      await fs.rm(socketDir, RM);
+    }
     await fs.rm(dir, RM);
     return state;
   });
@@ -386,20 +421,7 @@ export async function forgetBrowserEnvironment({ bridge, dataDir, sessionId, ...
 export async function settleBrowserEnvironment({ bridge, dataDir, sessionId, busy = () => false, ...options }) {
   if (!sessionId) return false;
   const dir = path.dirname(browserConfigFile(dataDir, bridge?.configSessionId?.(sessionId) ?? sessionId));
-  return inOrder(dir, async () => {
-    if (busy(sessionId)) return false;
-    const socket = cleanupSocket(dir);
-    if (!socket) return false;
-    const { socketDir, used } = socket;
-    if (used) {
-      if (!(await prestartedIdle(dir, socketDir))) return false;
-      const state = await stopBrowserDaemon(dir, options, socketDir);
-      if (state === 'unknown' || state === 'alive' || busy(sessionId)) return false;
-    }
-    await fs.rm(socketDir, RM);
-    await fs.rm(dir, RM);
-    return true;
-  });
+  return Boolean(await discard(dir, { busy: () => busy(sessionId), ...options }, { onlyUnused: true }));
 }
 
 /**
@@ -424,42 +446,14 @@ export async function sweepBrowserEnvironments({ bridge, dataDir, sessions, fini
     if (!/^[a-f0-9]{64}$/.test(name)) continue;
     const dir = path.join(root, name);
     const id = owners.get(name);
-    const protectBoth = () => {
-      const paths = browserSocketPaths(dir, process.platform);
-      known.add(paths.current);
-      known.add(paths.legacy);
-    };
-    if (id !== undefined && busy(id)) {
-      protectBoth();
-      result.kept++;
-      continue;
+    const onlyUnused = id !== undefined && !finished(id);
+    const state = await discard(dir, { processes: once, busy: () => id !== undefined && busy(id), ...options },
+      { onlyUnused, unusedBefore: now - unusedMs, known });
+    if (!state) result.kept++;
+    else {
+      if (onlyUnused) result.unused++; else result.removed++;
+      if (state === 'stopped') result.stopped++;
     }
-    if (id === undefined || finished(id)) {
-      const state = await discard(dir, { processes: once, busy: () => id !== undefined && busy(id), ...options });
-      if (state) { result.removed++; if (state === 'stopped') result.stopped++; }
-      else { protectBoth(); result.kept++; }
-      continue;
-    }
-    const socket = cleanupSocket(dir);
-    if (!socket) { protectBoth(); result.kept++; continue; }
-    const { socketDir, used } = socket;
-    known.add(socketDir);
-    if (used) {
-      // 先に起こしたまま使われなかったデーモン（ターンの終わりの片付けが届かなかった）は止める
-      const state = await discard(dir, { processes: once, busy: () => busy(id), ...options }, socketDir, protectBoth);
-      if (state) { result.unused++; if (state === 'stopped') result.stopped++; } else result.kept++;
-      continue;
-    }
-    const removed = await inOrder(dir, async () => {
-      const stat = await fs.stat(path.join(dir, 'agent-browser.json')).catch(() => fs.stat(dir)).catch(() => null);
-      if (!stat || now - stat.mtimeMs <= unusedMs || busy(id)) return false;
-      const latest = cleanupSocket(dir);
-      if (!latest) { protectBoth(); return false; }
-      if (latest.socketDir !== socketDir || latest.used) return false;
-      await fs.rm(socketDir, RM); await fs.rm(dir, RM);
-      return true;
-    });
-    if (removed) result.unused++; else result.kept++;
   }
   // ソケットの置き場は Windows は %TEMP%\pleiad-ab-<hash>、Unix は /tmp/pleiad-ab-<uid>/<hash>。旧名も自分の置き場だけ見る
   const probe = browserSocketPaths(path.join(root, 'x'), process.platform);
@@ -469,14 +463,14 @@ export async function sweepBrowserEnvironments({ bridge, dataDir, sessions, fini
   const pattern = process.platform === 'win32' ? /^(?:pleiad|ply)-ab-[a-f0-9]{24}$/ : /^[a-f0-9]{24}$/; // legacy-name-ok
   for (const tmp of tmpRoots) {
     if (process.platform !== 'win32') {
-      try { if (!ownDirectory(tmp)) continue; } catch { continue; }
+      if (!await fs.lstat(tmp).then(owned, () => false)) continue;
     }
     for (const name of await fs.readdir(tmp).catch(() => [])) {
       if (!pattern.test(name)) continue;
       const socketDir = path.join(tmp, name);
       if (known.has(socketDir)) continue;
       const stat = await fs.lstat(socketDir).catch(() => null);
-      if (!stat?.isDirectory() || (process.getuid && stat.uid !== process.getuid()) || now - stat.mtimeMs <= emptyMs) continue;
+      if (!stat || !owned(stat) || now - stat.mtimeMs <= emptyMs) continue;
       // 中身があれば rmdir が断る（他の Pleiad の会話の縛りの記録やデーモンを消さない）
       if (await fs.rmdir(socketDir).then(() => true, () => false)) result.empty++;
     }

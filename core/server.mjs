@@ -626,7 +626,7 @@ const SERVER_STARTED_AT = Date.now();
 let lastUserActiveAt = null;
 const WEB = process.env.PLEIAD_WEB_DIR
   ? path.resolve(process.env.PLEIAD_WEB_DIR) : path.join(HERE, "..", "web");
-// 画面の言語（設定値と解決後）。起動時と設定を変えたときに決め直す。ready と prefs イベントで配る（docs/design.md）。
+// 画面の言語（設定値と解決後）。起動時と設定を変えたときに決め直す。ready と prefs イベントで配る。
 // main が渡した OS の言語（PLEIAD_SYSTEM_LOCALE）は process.env から外したので、写しを重ねて見る
 const localeEnv = () => ({ ...process.env, ...BOOT_ENV });
 let locale = localeInfo(await store.getPrefs(), localeEnv());
@@ -3240,7 +3240,7 @@ function localOrigin() {
 }
 
 /**
- * 会話の言語（エージェントに渡す文の言語。docs/design.md）。記録（agentLocale）にあればそれを使い、
+ * 会話の言語（エージェントに渡す文の言語）。記録（agentLocale）にあればそれを使い、
  * 無ければ今の画面の言語で決めて保存する。途中で画面の言語を変えても、決めた会話の言語は変えない
  * （応答の一貫性とプロンプトのキャッシュのため）。この値を持たない既存の会話は、次にエージェントを動かすときに決まる
  */
@@ -4340,7 +4340,7 @@ server.on("upgrade", (req, socket, head) => {
 
 const toMs = (v) => (Number.isFinite(v) ? v : (v ? Date.parse(v) || null : null));
 
-// ---- 中断と再開（docs/design.md） ----------------------------
+// ---- 中断と再開 ----------------------------
 // 中断の理由。user = 中断ボタン、update = 更新のため、quit = 終了のため、hostAway = ホスト不在の猶予切れ、
 // restart = Pleiad が落ちた・強制終了で終わりが記録されていないターン（起動時に store.recoverInterruptedTurns が付ける）、
 // timeout = ルーティンの承認待ちが期限（approvalTimeoutMin）を過ぎて止めた、
@@ -4400,9 +4400,9 @@ function sessionRow(b, s, extra = {}, compactionAt = null) {
     compactionAt,
     compacted: Boolean(extra.compacted),
     autoCompactionOff: Boolean(extra.autoCompactionOff),
-    // 中断したまま次のターンが始まっていない印 { at, reason }。無ければ null（docs/design.md）
+    // 中断したまま次のターンが始まっていない印 { at, reason }。無ければ null
     interrupted: interruptedOf(extra.interrupted),
-    // 確認済みの完了時刻。ホストに 1 つで、どの端末から見ても同じ（store.markRead・docs/design.md）
+    // 確認済みの完了時刻。ホストに 1 つで、どの端末から見ても同じ（store.markRead）
     readAt: Number.isFinite(extra.readAt) ? extra.readAt : null,
     parent: extra.parent ?? s?.parent ?? null,
     // 人が外した／解除したグループ。まとまり自体は親子と状態から決まる（web/family.mjs）
@@ -4562,7 +4562,7 @@ async function sessionList({ limit = 100, track = true, includeInternal = false,
 }
 
 /**
- * セッション検索（会話の本文まで。docs/design.md）。本文はデータ置き場の search-index.db に持ち、search(input) に答える。
+ * セッション検索（会話の本文まで）。本文はデータ置き場の search-index.db に持ち、search(input) に答える。
  * ここから呼ぶ（画面・MCP・CLI への口は core/ops/ が持つ）。起動後に裏で索引を作り、ターンの終わり・loadSession で更新する。
  * 一覧は workspaceRoots に足さない（検索が読むだけで、ファイルの許可を広げない）。
  */
@@ -5566,7 +5566,7 @@ chromeRelay?.view.onChange((sessionId, kind, from) => sendChromeWindow(kind === 
 chromeScreencast?.onPin(sessionId => sendChromeWindow([sessionId]));
 
 /**
- * グループ（fork でつながった会話のまとまり、docs/design-system.md）を一覧の行から数える。
+ * グループ（fork でつながった会話のまとまり）を一覧の行から数える。
  * まとまりは持ち物ではなく、**親子でつながり・状態が同じ・人が外していない**ことで決まる。
  * 脇の描画は web/family.mjs が同じ規則で組む。ここはサーバ側で「根を動かすと中も動く」を守るためだけに使う。
  */
@@ -5628,7 +5628,7 @@ async function applyStatus(backend, sessionId, status, why, actor) {
   emitGlobal({ type: "status", sessionId, status, by: who.by, ...reason });
 }
 
-// ---- 保存される変更理由（docs/design.md） ------------------------
+// ---- 保存される変更理由 ------------------------
 // 変更履歴（会話の記録の history）とイベントの reason は、従来どおり日本語の文を持つ（過去の記録・古い画面と互換）。
 // 新しい記録には reasonKey（ui:saved.reason.<key>）と reasonParams を足し、画面が今の言語で出す（web/saved-text.mjs）。
 // 過去の記録は reason の文のまま出る。reasonParams の配列（names）は、ja は「・」、画面は言語の区切りでつなぐ。
@@ -6538,7 +6538,7 @@ async function awaitTurnStopped(sessionId, turn, failure) {
   } finally { clearTimeout(timer); }
 }
 
-// ---- 作業中の設定の変更（docs/design-system.md） ------------------
+// ---- 作業中の設定の変更 ------------------
 // 作業中に面で選んだ値は予約（nextSettings）に入り、入力欄の上の帯「以下の設定に変更予定」に並ぶ。
 // ［今すぐ変える］か、作業中に送ったとき（message-queue の applyReserved）に、今のターンへ効かせる。
 // 全部がその場で効くなら止めずに切り替える。1 つでも効かないものがあれば、今のターンを止め、次のターンの prepareTurn が予約を適用する。
@@ -7800,8 +7800,7 @@ async function changeModel(sessionId, model, { actor, reason, backend: given } =
     || (reserved.endpoint !== undefined && reserved.endpoint !== (meta.compatEndpoint ?? ''))
   ));
   // 走っている最中でも切り替える（できるエージェントだけ。能力の印 liveModel。次ターンの先が替わっていれば予約を保つ）。
-  // 人の面からの変更は、その場で効くものも予約に入れ、帯の［今すぐ変える］か次の送信で効かせる（applyReservedNow。
-  // docs/design-system.md）。AI の sessions.setModel は今までどおりその場で切り替える
+  // 人の面からの変更は、その場で効くものも予約に入れ、帯の［今すぐ変える］か次の送信で効かせる（applyReservedNow）。AI の sessions.setModel は今までどおりその場で切り替える
   let live = false;
   if (who.by !== 'human' && !nextSwitched && model && liveTurn?.control.handle && backend.setModelLive) {
     live = await backend.setModelLive(liveTurn.control.handle, model)
@@ -11565,7 +11564,7 @@ agentTasks = await createAgentTasks({
       const childLimit = auto ? contextLimitFor({ settings: routedSettings, tier: routedTier ?? effortTierFor({ settings: routedSettings, candidate: routedCandidate }), candidate: routedCandidate }) : null;
       if (childLimit) await store.setSessionData(sessionId, 'contextLimit', childLimit, { durable: true });
       // 端末の AI から任された子は、出どころ（どの端末の・どの会話の AI か。画面の「⇄ <端末> の AI から」）と、依頼元の承認モードを残す
-      await store.setSessionData(sessionId, 'delegation', { taskId, parentSessionId: owner, manager: 'ply',
+      await store.setSessionData(sessionId, 'delegation', { taskId, parentSessionId: owner, manager: 'pleiad',
         ...(remoteReq ? { remote: { deviceId: remoteReq.deviceId, deviceName: remoteReq.deviceName, sessionId: remoteReq.sessionId, title: remoteReq.title, mode: remoteReq.mode,
           ...(Array.isArray(remoteReq.childHosts) ? { childHosts: remoteReq.childHosts } : {}) } } : {}) }, { durable: true });
       await store.setSessionData(sessionId, 'agentLocale', lng);
@@ -11698,7 +11697,7 @@ agentTasks = await createAgentTasks({
       // 次の候補の線（無ければ null。失敗した子の線は持ち越さない）
       await store.setSessionData(sessionId, 'contextLimit', nextLimit, { durable: true });
       const previous = await store.get(oldSessionId).catch(() => null);
-      await store.setSessionData(sessionId, 'delegation', { taskId: task.taskId, parentSessionId: owner, manager: 'ply',
+      await store.setSessionData(sessionId, 'delegation', { taskId: task.taskId, parentSessionId: owner, manager: 'pleiad',
         ...(previous?.delegation?.remote ? { remote: previous.delegation.remote } : {}) }, { durable: true });
       await store.setSessionData(sessionId, 'agentLocale', lng);
       if (account) await store.setSessionData(sessionId, 'claudeAccount', account);
@@ -11942,7 +11941,7 @@ sessionCommands = createSessionCommands({
   settle: (sessionId, command) => { void inboxSources.commandSettled({ sessionId, id: `${command.source}:${command.id}` }); },
 });
 // 前の起動で走っていて、再起動で止まった委譲タスクを、依頼元の会話の「止めたもの」に残す（次のターンで伝える）。
-// 裏の作業と承認待ちは保存していないので分からない（docs/design.md）
+// 裏の作業と承認待ちは保存していないので分からない
 syncTodoTasks();
 await recordTaskStops(agentTasks.restored, 'restart', { restart: true });
 bootStage('tasks');
@@ -12467,7 +12466,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
   catch (e) { throw new Error(t('hooksUnify.prepareFailed', { error: String(e?.message ?? e) })); }
   if (hooksTurn) contextRecord.hooks = hooksTurn.record;
   if (appliedSettings) {
-    await store.recordChange(sessionId, { by: 'ply', field: 'context', from: previousContext.pin ?? null, to: contextRecord.pin,
+    await store.recordChange(sessionId, { by: 'pleiad', field: 'context', from: previousContext.pin ?? null, to: contextRecord.pin,
       ...savedReason('contextSettingsApplied'), backend });
     emitGlobal({ type: 'contextRefreshed', sessionId, settings: true, kinds: settingsChanged, names: [], count: 0 });
   } else if (refreshedContext) {
@@ -12477,7 +12476,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
     const reason = !names.length ? savedReason('contextReloaded')
       : changed.length > names.length ? savedReason('contextChangedMore', { names, count: changed.length - names.length })
       : savedReason('contextChanged', { names });
-    await store.recordChange(sessionId, { by: 'ply', field: 'context', from: previousContext.pin, to: resolvedContext.pin, ...reason, backend });
+    await store.recordChange(sessionId, { by: 'pleiad', field: 'context', from: previousContext.pin, to: resolvedContext.pin, ...reason, backend });
     emitGlobal({ type: 'contextRefreshed', sessionId, names, count: changed.length });
   }
   const turn = {
@@ -12629,7 +12628,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
     backendInvoked: false,
     runtimeContext: null,
     initialDelivered: false,
-    // 中断で止めたもの（stops）を伝える文。このターンの発言の前に 1 回だけ添え、渡ったら会話から消す（docs/design.md）
+    // 中断で止めたもの（stops）を伝える文。このターンの発言の前に 1 回だけ添え、渡ったら会話から消す
     interruption: null,
     interruptionTaken: false,
     shellHandoff,
@@ -12797,7 +12796,7 @@ async function beginTurn(ctx) {
       if (text || Object.keys(previous?.todos ?? {}).length) ctx.sessionNotes = { todos: versions };
     }
   }
-  // 委譲の子と bot の Claude は、CLI の自動圧縮の閾値を「固定の部分 + 空き」に下げる（親は CLI の既定のまま。docs/design.md）
+  // 委譲の子と bot の Claude は、CLI の自動圧縮の閾値を「固定の部分 + 空き」に下げる（親は CLI の既定のまま）
   const compactLimit = await delegatedCompaction(ctx);
   // 委譲の子は、可視化（出力は依頼元が受け取る）と pleiad_control の指示を渡さず、Claude は使わない組み込みの道具も外す
   const sessionMeta = sessionId ? await store.get(sessionId).catch(() => null) : null;
@@ -13801,7 +13800,7 @@ async function endTurn(turn, emit, { record = true } = {}) {
   const stopped = !requeued && (limited || turn.outcome === "aborted" || (turn.ac.signal.aborted && turn.outcome !== "ok"));
   // 上限で止まった会話は自動では再開しない。解除時刻がもう過ぎている（取得元が古い）なら、分からないものとして残す
   // 作業中の設定の変更のために止めた（settings）ターンは中断として残さない。すぐ新しい設定で続きのターンが始まり、
-  // 利用者には「変えました」の跡の行だけを見せる（docs/design-system.md）
+  // 利用者には「変えました」の跡の行だけを見せる
   const settingsStop = stopped && !limited && turn.abortReason === 'settings';
   // ログインが切れて（401・トークンの失効）止まったターン（Issue #232）。会話を開き直しても「ログイン切れ（どのアカウント）」と
   // ログインし直す入口が出るように、中断（reason: auth）として残す。止めたもの（承認待ち・裏の作業）も記録する
@@ -14200,7 +14199,7 @@ function watchChildBackground(turn) {
 
 /**
  * 会話に紐づく、ターンの外で裏に残っている作業。バックエンドが全量で渡し、空で消える。
- * running の background に載り、web は一覧の行と稼働表示を衛星にする（design-system.md）。
+ * running の background に載り、web は一覧の行と稼働表示を衛星にする。
  */
 function setBackground(backend, sessionId, tasks, { account = null } = {}) {
   if (!sessionId) return;
@@ -15412,7 +15411,7 @@ wss.on("connection", (ws, req) => {
           const { sessionId, text = "", attached = [], version, revision } = msg.args ?? {};
           if (!sessionId || !(await resolveBackendForSession(sessionId))) throw new Error(t('session.notFound'));
           if (typeof text !== "string" || text.length > 2_000_000 || !Array.isArray(attached)) throw new Error(t('session.draftTooLarge'));
-          // 件数の上限は無い（添付の上限は 1 件 100MB だけ。docs/design-system.md）。from は札の出どころの印（ホスト / この端末）
+          // 件数の上限は無い（添付の上限は 1 件 100MB だけ）。from は札の出どころの印（ホスト / この端末）
           const files = attached.map(a => ({ name: String(a.name ?? ""), path: String(a.path ?? ""), kind: String(a.kind ?? "file"), mime: String(a.mime ?? ""),
             ...(a?.from === "host" || a?.from === "device" ? { from: a.from } : {}),
             // size: 一覧の面に出す大きさ（分かるときだけ）
@@ -15487,7 +15486,7 @@ wss.on("connection", (ws, req) => {
           return await viaOp('sessions.abort', { sessionId: args?.sessionId, kind: ['user', 'update', 'quit'].includes(args?.reason) ? args.reason : undefined,
             ...(typeof args?.turn === 'string' && args.turn.trim() ? { turn: args.turn } : {}) });
 
-        // 中断した会話を続ける（docs/design.md）。{ sessionId } -> { sent: "outbox"|"text", count }
+        // 中断した会話を続ける。{ sessionId } -> { sent: "outbox"|"text", count }
         case "resume":
           return await viaOp('sessions.resume', args);
 
@@ -16013,7 +16012,7 @@ wss.on("connection", (ws, req) => {
           const liveTurn = runtime.turns.get(sessionId);
           const live = false;
           // 作業中の変更は、その場で効くものも含めて予約（nextSettings）に入れる。入力欄の上の帯「以下の設定に変更予定」の
-          // ［今すぐ変える］か、次の送信で適用する（applyReservedNow。docs/design-system.md）。
+          // ［今すぐ変える］か、次の送信で適用する（applyReservedNow）。
           // 返答の間でも予約があれば予約を書き直す: 次のターンは予約を使うので（prepareTurn の reserved.mode）、
           // store.setMode だけでは選び直しが予約に負ける
           if (liveTurn || meta.nextSettings) {

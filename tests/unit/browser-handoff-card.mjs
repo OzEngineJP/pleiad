@@ -78,7 +78,7 @@ export default async function (t_) {
   bare.update({ state: 'operating', by: 'pc' });
   t_.ok('本文が無い依頼は、操作中に空の行を足さない', !message(bare) && texts(bare).join('|') === 'あなたが操作中|終わったら「AI に戻す」を押してください', JSON.stringify(texts(bare)));
 
-  // 頼んだ状態: 見出しと同じ太字の行は本文に出さず、依頼の文だけを出す。長い文も欠けず、会話の返答と同じ Markdown で描く（docs/design-system.md）
+  // 頼んだ状態: 見出しと同じ太字の行は本文に出さず、依頼の文だけを出す。長い文も欠けず、会話の返答と同じ Markdown で描く
   const steps = ['ログインの手順は次のとおりです。', '', '1. example.com を開く', '2. **ユーザー名**を入れる', '3. 「ログイン」を押す', '', '- 終わったら戻す', '', '結びの段落。'].join('\n');
   const long = `${'あ'.repeat(600)}\n\n${steps}`;
   const rich = browserHandoffView({ id: 'r', sessionId: 's', browserHandoff: { reason: 'login', state: 'asked', message: long } }, { el, t, request: async () => {} });

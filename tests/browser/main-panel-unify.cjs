@@ -1,5 +1,5 @@
 // playwright-cli -s=main-panel-unify run-code --filename=tests/browser/main-panel-unify.cjs
-// fake を有効にした、実データと分離したサーバー（別ポート・使い捨ての置き場。PLEIAD_BACKENDS=fake）を開いてから実行する。// メインの頭を全部の面で 1 つの部品にした（docs/design-system.md。承認済み 2026-11-26）ことを、
+// fake を有効にした、実データと分離したサーバー（別ポート・使い捨ての置き場。PLEIAD_BACKENDS=fake）を開いてから実行する。// メインの頭を全部の面で 1 つの部品にした（承認済み 2026-11-26）ことを、
 // Chats・チャンネル・スレッド・DM・bot のページの 5 面で、1280・360・ダークの幅と配色ごとに測る:
 //   - 頭の行（見えている .top）の高さ: 広い画面 48px、狭い画面はチャットとスレッド 64px、ほかは 58px と表示切り替えの段
 //   - ≡（.side-opener）: 360 では面ごとにちょうど 1 つ見え、44px 四方・絵 20px・画面の左端から 8px・上端から 8px または 10px・aria-expanded を持つ。1280 では出ない（P の印が開閉を持つ）

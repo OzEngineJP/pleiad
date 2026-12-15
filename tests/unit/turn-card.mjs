@@ -1,4 +1,4 @@
-// ターンの札（無停止の更新 2b-2。docs/specs/host.md、design.md）。
+// ターンの札（無停止の更新 2b-2。docs/specs/host.md）。
 // 純関数 cardOf(ctx) と restoreFields(card) の検証:
 //   - ctx → 札 → 戻した値が一致する（往復）
 //   - 秘密（account.token・endpoint.key 等）が札の本体に入らず、secrets に隔離される

@@ -18,7 +18,7 @@ export const DEFAULT_COMPACTION_SETTINGS = Object.freeze({
 });
 
 // Claude Code の自動圧縮の閾値は min(floor(有効窓 × pct/100), 有効窓 − 13000)、有効窓 = 窓 − min(最大出力, 20000)。
-// 環境変数 CLAUDE_CODE_AUTO_COMPACT_WINDOW（10 万〜100 万）を窓に使うと、閾値は W − 33000 になる（実測。docs/design.md）
+// 環境変数 CLAUDE_CODE_AUTO_COMPACT_WINDOW（10 万〜100 万）を窓に使うと、閾値は W − 33000 になる（実測）
 export const AUTO_COMPACT_WINDOW_ENV = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW';
 export const AUTO_COMPACT_WINDOW_MARGIN = 33_000;
 export const AUTO_COMPACT_WINDOW_MIN = 100_000;

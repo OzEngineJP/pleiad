@@ -58,6 +58,42 @@ export default async function (t) {
     t.ok('待ち本体: queue から外れていれば理由を返してすぐ終わる', result.result === 'removed' && result.removal.reason === 'checks-timed-out' && c.now() === 0, JSON.stringify(result));
   }
 
+  {
+    const open = { ...PR, id: 'pr', baseRefName: 'main', mergeable: 'MERGEABLE', isDraft: false };
+    const waiting = { ...open, mergeQueueEntry: entry };
+    const dropped = (reason, id) => ({ ...open, timelineItems: { nodes: [removal(reason, id)] } });
+    const invalid = dropped('invalid_merge_commit');
+    const done = { ...open, state: 'MERGED', merged: true };
+    const run = async (states, enabled = true) => {
+      const calls = [];
+      const result = await waitForPr({
+        read: async () => repoOf(states.shift() ?? done),
+        retryInvalid: enabled ? async (id, head) => calls.push([id, head]) : undefined,
+        ...clock(), timeoutMs: 10_000, intervalMs: 1_000,
+      });
+      return { calls, result };
+    };
+    const recovered = await run([waiting, { ...invalid, mergeable: 'UNKNOWN' }, invalid, waiting, done]);
+    t.ok('同じ先端の無効化だけを再登録し、取り込みまで待つ', recovered.result.result === 'merged'
+      && recovered.result.retried && recovered.calls.length === 1
+      && recovered.calls[0][0] === open.id && recovered.calls[0][1] === open.headRefOid);
+    const again = dropped('invalid_merge_commit', 'r2');
+    const twice = await run([waiting, invalid, invalid, waiting, again, again]);
+    t.ok('同じ監視で再登録は一度だけ', twice.calls.length === 1 && twice.result.removal.id === 'r2' && twice.result.result === 'removed');
+    t.ok('指定しないと読み取りだけ', (await run([waiting, invalid, invalid], false)).calls.length === 0);
+    t.ok('監視開始前の除外を戻さない', (await run([invalid, invalid])).calls.length === 0);
+    t.ok('再登録済みなら競合しない', (await run([waiting, invalid, waiting, done])).calls.length === 0);
+    t.ok('自動マージの再予約中は古い除外で終了しない', !classifyPr({ ...invalid, autoMergeRequest: {} }).done);
+    for (const [label, next] of Object.entries({
+      manual: dropped('manual', 'r2'), failed: dropped('failed_checks', 'r2'),
+      conflict: { ...invalid, mergeable: 'CONFLICTING' }, unknown: { ...invalid, mergeable: 'UNKNOWN' },
+      changed: { ...invalid, headRefOid: 'e'.repeat(40) }, draft: { ...invalid, isDraft: true },
+      base: { ...invalid, baseRefName: 'other' }, closed: { ...invalid, state: 'CLOSED' },
+    })) {
+      t.ok(`再確認で ${label} なら戻さない`, (await run([waiting, invalid, next])).calls.length === 0);
+    }
+  }
+  t.ok('再登録は明示指定したときだけ', parseArgs(['123', '--retry-invalid'])['retry-invalid'] && !parseArgs(['123'])['retry-invalid']);
   const args = parseArgs(['123', '--repo', 'OzEngineJP/pleiad', '--timeout-minutes', '3', '--interval-seconds', '5', '--json']);
   t.ok('引数: 番号とオプションを読む', args.positional.join() === '123' && args.repo === 'OzEngineJP/pleiad' && args['timeout-minutes'] === '3' && args['interval-seconds'] === '5' && args.json === true, JSON.stringify(args));
   t.ok('既定値は queue の 180 分の上限に合わせ、30 秒ごとに読む', DEFAULT_TIMEOUT_MINUTES === 180 && DEFAULT_INTERVAL_SECONDS === 30);

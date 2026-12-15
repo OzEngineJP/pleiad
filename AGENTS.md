@@ -4,7 +4,7 @@
 
 ## 足す前に
 
-- 機能・コード・試験・文書・決定台帳・この文書のどれでも、足す前に「減らす・既存へ寄せる・共通化する」案を先に考える。機能の採否は `docs/design.md`（3 つに寄与しないものは入れない）。
+- 機能・コード・試験・文書・決定台帳・この文書のどれでも、足す前に「減らす・既存へ寄せる・共通化する」案を先に考える。機能の採否は `docs/decisions/stay-in-conversation.md` に従う。
 - 遅さ・不安定さは、先に測ってボトルネックを特定してから直す（`docs/dev-verification.md`）。
 - lint・試験で止められる決まりはここに書かず、機械で止める。止まったら失敗の文言に従う。
 
@@ -13,12 +13,12 @@
 - 始める前に `git status --short --branch` と `git worktree list` を見る。既存の未コミット変更・他のブランチと worktree には触れない（stash・破棄・上書きしない）。
 - 最新の `main` から作業ごとにブランチと worktree を作る: `git worktree add -b fix/<作業名> <メインの作業ディレクトリ>/temporary/worktrees/<作業名> main`。実装・試験・コミットは worktree の中で行い、依頼に要る変更だけを、対象を明示してステージする。
 - `node_modules` は worktree の中で `npm ci` する。ジャンクション・シンボリックリンクで本体や別の worktree の `node_modules` に張らない（リンクが 1 本でも残ったまま worktree を消すと、Windows の Git はリンク先の本体の中身まで消す）。electron-builder でパッケージを作るときも同じ。
-- 検証が通ったらコミットする。手元の `main` は **origin/main に追いつかせるだけ**で、`main` へ直接 commit・merge・reset しない（`.githooks/reference-transaction` が断る）。取り込みは worktree のブランチを push して PR を出し、PR の速い検査が通ったら merge queue に入れる。入った後の完了確認は `node scripts/pr-wait.mjs <番号>`（main に入るか、queue から外れた理由が分かるまで待つ）で行い、そのあと `main` で `git pull --ff-only`。直接 `HEAD:main` へは push せず、PR を使う。直前に `origin/main` が進んでいれば worktree に取り込んで検証し直す。意図の分からない競合はユーザーに聞く。push はユーザーに頼まれたときだけ。リリースは `node scripts/release-bump.mjs <版> [--from <ブランチ>]`（`docs/desktop-releases.md`）。断られたら、決まりを回避する `PLEIAD_MAIN_UPDATE=1` を付けず、この手順に直す。
+- 検証が通ったらコミットする。手元の `main` は **origin/main に追いつかせるだけ**で、`main` へ直接 commit・merge・reset しない（`.githooks/reference-transaction` が断る）。取り込みは worktree のブランチを push して PR を出し、PR の速い検査が通ったら merge queue に入れる。入った後の完了確認は `node scripts/pr-wait.mjs <番号> --retry-invalid`（監視中に取り込み用コミットが無効になり、先端が同じで競合がなければ 1 回だけ再登録する。読み取りだけならオプションを外す）で行い、そのあと `main` で `git pull --ff-only`。直接 `HEAD:main` へは push せず、PR を使う。直前に `origin/main` が進んでいれば worktree に取り込んで検証し直す。意図の分からない競合はユーザーに聞く。push はユーザーに頼まれたときだけ。リリースは `node scripts/release-bump.mjs <版> [--from <ブランチ>]`（`docs/desktop-releases.md`）。断られたら、決まりを回避する `PLEIAD_MAIN_UPDATE=1` を付けず、この手順に直す。
 - Pleiad が作った worktree は「台帳の外」も含め、元の作業場所の Git パネルで「片付ける」（`worktrees.discard`）を使う。未取り込みのコミットなどで残った作業場所とブランチは消さない。手動で作った worktree に限り `node scripts/worktree-remove.mjs <worktree> [--force]`（リンクが残れば停止）と `git branch -d` を使う。素の `git worktree remove`・`Remove-Item -Recurse`・`rm -rf` で worktree を消さない。報告は、変更・検証結果・コミット・main への反映・サーバーの状態と、残った手順とその理由。
 
 ## 構成
 
-core/（サーバー。backends/ はエージェント 1 種類 1 ファイル、ops/ は画面・MCP・CLI へ出す操作の正本）・web/（画面。既存のモジュールと、Vite でビルドする `web/ui/`）・desktop/（Electron）・mobile/・relay/・bin/（CLI）・tests/・scripts/・docs/（`design.md`・`design-system.md`・`decisions/`・`specs/`）。Node.js 22.16 以上。画面の開発・検証手順は [開発中の確かめ方](docs/dev-verification.md)。
+core/（サーバー。backends/ はエージェント 1 種類 1 ファイル、ops/ は画面・MCP・CLI へ出す操作の正本）・web/（画面。既存のモジュールと、Vite でビルドする `web/ui/`）・desktop/（Electron）・mobile/・relay/・bin/（CLI）・tests/・scripts/・docs/（`decisions/`・`specs/`）。Node.js 22.16 以上。画面の開発・検証手順は [開発中の確かめ方](docs/dev-verification.md)。
 
 環境変数: `PLEIAD_PORT`（既定 7420。使用中なら空きへ移る）・`PLEIAD_DATA`（既定 `~/.pleiad`）・`PLEIAD_BACKENDS`・各 CLI の実行ファイル（`PLEIAD_CLAUDE_BIN`・`PLEIAD_CODEX_BIN`・`PLEIAD_AGY_BIN`・`PLEIAD_OPENCODE_BIN`・`PLEIAD_DEVIN_BIN`・`PLEIAD_GROK_BIN`・`PLEIAD_AGENT_BIN`）。ほかの `PLEIAD_*` は使う所のコードにある（`git grep <名前>`）。
 
@@ -29,9 +29,6 @@ core/（サーバー。backends/ はエージェント 1 種類 1 ファイル�
 - `npm run test:e2e` は本物の LLM を呼ぶので、実サービスとの接続を確かめる変更でだけ流す。文書だけの変更は内容と `git diff --check` の確認でよい。
 - 試験・画面の確かめでつまずいたら、先に `docs/dev-verification.md`。
 
-- 画面の切り替え（出る・消える・開く・閉じる）は `web/motion.mjs` の口を通し、動きの値はトークンから読む。口の外の書き方と直書きを増やさない（`tests/lint-motion.mjs`。直し方は失敗の文言と `docs/design-system.md`）。
-- 待ちは出来事（終わり・応答・状態の変化）で待つ。裸の `setTimeout` の数・`Date.now() + 数`・`sleep(数)`・再試行の数を増やさない（`tests/lint-magic-numbers.mjs`。残す期限・上限は名前を付けるか行末に `// wait: <何を守るか>`。止まったら失敗の文言に従う）。
-
 ## 画面の確かめ
 
 - `agent-browser`（会話に専用の Chrome があればそれ）、無ければ `playwright-cli`。LLM を呼ばずに見るなら fake を別ポート・一時のデータ置き場で立てる（`docs/dev-verification.md`）。
@@ -40,22 +37,18 @@ core/（サーバー。backends/ はエージェント 1 種類 1 ファイル�
 
 ## 設計の決まり
 
-- 設計は `docs/design.md`、画面は `docs/design-system.md`、訳語は `docs/i18n-glossary.json`、英語の書き方は `docs/i18n-glossary.md`。
+- 画面で強調する主操作は一つに絞る。入力には選べる候補を添え、料金など判断に必要な条件は操作の前に、失敗の理由はその場で伝える。
+- 画面の言語を変えても、エージェントへの指示には会話を始めたときの言語を使う。
+- 画面の配色は `packages/design-tokens/tokens.css` と `tests/lint-design.mjs`、訳語は `docs/i18n-glossary.json`、英語の書き方は `docs/i18n-glossary.md`。
 - サーバーはいつ落ちてもよい作りにする: 続きに要る状態は DB か保持役の記録に置き、通常の起動で復元する。
 - データ置き場の保存は決定台帳に従う。DB の形を変えるときは形式番号を上げ、`core/schema-migration.mjs` の形で移行を足す（`docs/desktop-releases.md`）。
-- リリースは `docs/desktop-releases.md`。
-- 出荷物（アプリに入るコード。`docs/desktop-releases.md`の範囲）を変える PR には、`releases/unreleased/<その PR だけの名前>.json` を足す。利用者に見える変更は `{ "section": "<短い見出し>", "items": ["<利用者向けの 1 行>"] }`（items は 1〜2 行）、見えない変更は `{ "visible": false }` だけ。1 PR 1 ファイルにして、並行する PR と競合させない。公開のときに機械が `releases/<version>.json` へまとめて断片を消す。
+- アプリに入るコードを変えるときは、利用者に見える変更かを判断し、プルリクエストごとに `releases/unreleased/` にリリースノートを1件置く。
 
-## 使い捨てのもの
+## リポジトリに残すもの
 
 - モック・メモ・スクリーンショット・一回きりのスクリプトは、メインの作業ディレクトリの `temporary/` に絶対パスで書く（worktree の中のものは worktree と一緒に消える）。コミットしない。
 - コミットするのはコード・試験・今の動きを書いた仕様と決定台帳だけ。承認された形は、モックへのリンクでなく形と日付を文書の本文に書く。
-
-## 決定台帳と分野の仕様
-
-- 人の判断が要る決定だけを `docs/decisions/` に 1 ファイル 1 件で書き、前置きの `enforced_by.reason` に機械で守れない理由を示す。機械で守れる決まりは試験や lint に置く。覆った決定は削除する。
-- 現在の仕様は分野ごとに `docs/specs/` の 1 本に書く。分野は `docs/decision-areas.json` を参照する。仕様には今の動作だけを書き、足す前に古い記述・重複・今の動作でなくなった記述を消す。
-- `npm run lint:decisions` で文書を検査する。コミットの末尾には検査が示す `Decision` を変更ごとに書き、`Why: <理由>` を添える。仕様・決定を変えるコミットでは、フックが意図と分野ごとの大きさの増減を表示する。Git フックはステージ済みの文書を先に、コミットメッセージをその後に検査する（`npm ci` / `npm install` が `core.hooksPath` を `.githooks` に設定する）。廃止した旧記録（番号付きの参照・旧置き場への追加・その呼び名）は、どのファイルに入っても同じ検査が落とす。取り込みは個々のコミットを残し、squash は使わない。
+- 仕様と決定の書き方は [リポジトリの仕様](docs/specs/repository.md) に従う。覆った決定は削除する。取り込み時は個々のコミットを残す。
 
 ## サーバーの起動と確認
 

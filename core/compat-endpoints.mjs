@@ -1,6 +1,6 @@
 // 互換の接続先（Claude Code の Anthropic 互換 / Codex の OpenAI Responses 互換）の保存・確認・解決。
 //
-// 設計は docs/design.md。要点:
+// 要点:
 //   - 接続先はエージェントごと（claude: anthropic-messages、codex: openai-responses）。会話ごとに選ぶ（sidecar の endpoint）。
 //   - 置き場: <data>/compat-endpoints.json（一覧・役割のモデル・確認の結果・使うキーの参照 keyRef。秘密は入れない）。
 //             API キーは設定 › API キー（core/api-keys.mjs。api-key-secrets.json）に 1 回だけ登録し、接続先は keyRef で選ぶ。
@@ -773,8 +773,7 @@ const CLAUDE_STRIP = /^(ANTHROPIC_|CLAUDE_CODE_USE_|CLAUDE_CODE_SKIP_[A-Z_]+_AUT
 
 /**
  * Claude Code に渡す変数（互換の接続先の会話）。
- * vars は options.env に足し、同じものを「フラグ設定」の env にも書く（ユーザーの settings.json の env に勝たせるため。
- * docs/design.mdのスパイク b）。
+ * vars は options.env に足し、同じものを「フラグ設定」の env にも書く（ユーザーの settings.json の env に勝たせるため）。
  */
 export function claudeCompatVars(endpoint) {
   const r = endpoint.roles ?? {};

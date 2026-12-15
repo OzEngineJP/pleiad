@@ -93,7 +93,7 @@ export const CAPABILITIES = {
   mcpApproval: { valid: oneOf('agent', 'host'), hint: "'agent' or 'host'" },
   login: { valid: yes, absent: false, hint: 'true', requires: (v) => (v === true ? ['auth'] : []) },
   // Pleiad の画面（設定 › エージェント設定の「CLI のログイン」のカード）の［ログアウト］で、本当に接続先を外せる（auth.logout()）。
-  // 外せないエージェントはカードに［ログアウト］を出さず、端末で打つコマンド（auth.logoutCommand）を案内する（docs/design-system.md）
+  // 外せないエージェントはカードに［ログアウト］を出さず、端末で打つコマンド（auth.logoutCommand）を案内する
   logout: { valid: yes, absent: false, hint: 'true', requires: (v) => (v === true ? ['auth'] : []) },
   // 会話ごとにアカウントを選べる。token: Pleiad が台帳を持ち、server は account を渡す（Claude。値の名前は歴史的。専用フォルダのログイン）。
   // agent: アカウントごとの置き場でエージェント自身がログインし、server は account（core/agent-accounts.mjs の resolve）を渡す

@@ -157,21 +157,38 @@ export default async function (t) {
     await fs.writeFile(target, 'tab');
     const unreadable = new Set([legacy(current), legacy(blocked)]);
     const read = fsSync.readdirSync;
+    const stat = fsSync.lstatSync;
     const list = fs.readdir;
     let attempts = 0;
+    const syncReads = [], asyncReads = [];
+    const checkRead = (dir, reads) => {
+      if (fixtures.includes(dir)) reads.push(dir);
+      if (!unreadable.has(dir)) return;
+      attempts++;
+      throw Object.assign(new Error('denied'), { code: 'EACCES' });
+    };
     try {
       // 一時領域の一覧にはこの試験が作った名前だけを返す。
-      fs.readdir = async (dir, ...args) => roots.includes(dir)
-        ? fixtures.filter(file => path.dirname(file) === dir).map(file => path.basename(file))
-        : list(dir, ...args);
+      fs.readdir = async (dir, ...args) => {
+        if (roots.includes(dir)) return fixtures.filter(file => path.dirname(file) === dir).map(file => path.basename(file));
+        checkRead(dir, asyncReads);
+        return list(dir, ...args);
+      };
       fsSync.readdirSync = (dir, ...args) => {
-        if (!unreadable.has(dir)) return read(dir, ...args);
-        attempts++;
-        throw Object.assign(new Error('denied'), { code: 'EACCES' });
+        checkRead(dir, syncReads);
+        return read(dir, ...args);
       };
       syncBuiltinESMExports();
       const resumed = browserSocketDirectory(config('resume'));
       t.ok('新名にタブがあれば旧名を読まずに再開する', resumed === current && attempts === 0);
+      fsSync.lstatSync = (dir, ...args) => {
+        if (dir === legacy(current)) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+        return stat(dir, ...args);
+      };
+      syncBuiltinESMExports();
+      t.ok('旧名の存在確認が拒否されても新名のタブを再開する', browserSocketDirectory(config('resume')) === current);
+      fsSync.lstatSync = stat;
+      syncBuiltinESMExports();
       t.ok('旧名を確認できない間は明示的な片付けでも新名のタブを消さない',
         await discardBrowserEnvironment({ dataDir: isolated, sessionId: 'resume', ...fakes }) === false && await exists(target));
       t.ok('旧名が読めないときターン終了時に空の新名と設定を消さない',
@@ -183,12 +200,32 @@ export default async function (t) {
         && await exists(config('blocked')) && await exists(blocked) && await exists(legacy(blocked))
         && await exists(target) && await exists(legacy(current)), JSON.stringify(sweep));
       unreadable.clear();
+      // 最初の掃除で空の旧名は消えている。新旧が両方ある状態に戻して数える。
+      t.ok('読み取れない会話があっても他の空の旧名は消す', !(await exists(legacy(unused))));
+      await fs.mkdir(legacy(unused));
+      await fs.utimes(legacy(unused), old, old);
+      syncReads.length = asyncReads.length = 0;
       const retry = await sweepBrowserEnvironments(sweepOptions);
+      t.ok('定期掃除は使用中と未使用の会話の新旧を非同期で各1回だけ調べる',
+        syncReads.length === 0 && fixtures.every(dir => asyncReads.filter(file => file === dir).length === 1));
       t.ok('読み取りが戻れば次の掃除で保留した会話を片付ける', retry.removed === 1 && !(await exists(config('blocked'))));
       t.ok('新名を保護しても同じハッシュの空の旧名は掃除する',
         await exists(unused) && !(await exists(legacy(unused))) && await exists(target) && !(await exists(legacy(current))));
+      t.ok('旧名がなければ再開時に一覧を読まない', browserSocketDirectory(config('resume')) === current && syncReads.length === 0);
+
+      // 一覧を取った直後にタブの記録が増えても、未使用と決めつけて消さない。
+      const lateTarget = path.join(unused, sessionName(config('unused')) + '.target');
+      const scan = fs.readdir;
+      fs.readdir = async (dir, ...args) => {
+        const names = await scan(dir, ...args);
+        if (dir === unused) await fs.writeFile(lateTarget, 'tab');
+        return names;
+      };
+      await sweepBrowserEnvironments({ ...sweepOptions, now: Date.now() + 2 * 60 * 60_000 });
+      t.ok('掃除直前に増えたタブの記録と設定を残す', await exists(lateTarget) && await exists(config('unused')));
     } finally {
       fs.readdir = list;
+      fsSync.lstatSync = stat;
       fsSync.readdirSync = read;
       syncBuiltinESMExports();
     }

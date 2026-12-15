@@ -1,7 +1,8 @@
 // PR が merge queue を通って main に入るか、queue から外されるかを待つ。
 // gh pr checks --watch では、queue の仮の merge commit で落ちた検査や、PR が queue から外れたことが分からない。
 //
-//   node scripts/pr-wait.mjs <番号> [--repo owner/repo] [--timeout-minutes 180] [--interval-seconds 30] [--json]
+//   node scripts/pr-wait.mjs <番号> [--retry-invalid] [--repo owner/repo] [--timeout-minutes 180] [--interval-seconds 30] [--json]
+// --retry-invalid のときだけ、監視中の invalid_merge_commit を 1 回だけ列の末尾へ戻す。
 //
 // 終了コード: 0 = merged、2 = merged 以外（removed / closed / timeout / API の失敗）、1 = 引数の誤り。
 import { execFile } from 'node:child_process';
@@ -21,6 +22,10 @@ export const QUERY = `query($owner: String!, $name: String!, $number: Int!) {
       target { oid }
     }
     pullRequest(number: $number) {
+      id
+      baseRefName
+      isDraft
+      mergeable
       number
       state
       merged
@@ -57,9 +62,9 @@ export function parseArgs(argv) {
   const out = { json: false, positional: [] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--json') {
-      if (out.json) throw new Error('Duplicate argument: --json');
-      out.json = true;
+    if (arg === '--json' || arg === '--retry-invalid') {
+      if (out[arg.slice(2)]) throw new Error(`Duplicate argument: ${arg}`);
+      out[arg.slice(2)] = true;
       continue;
     }
     if (!arg?.startsWith('--')) {
@@ -98,9 +103,9 @@ export function classifyPr(pr) {
   }
   if (pr.state === 'CLOSED') return { done: true, result: 'closed', removal };
   if (pr.mergeQueueEntry) return { done: false, status: pr.mergeQueueEntry.state, entry: pr.mergeQueueEntry, removal };
-  if (removal && removal.reason !== 'merged') return { done: true, result: 'removed', removal };
   if (removal?.reason === 'merged') return { done: false, status: 'merging', removal, entry: pr.mergeQueueEntry };
   if (pr.autoMergeRequest) return { done: false, status: 'auto-merge-waiting', removal };
+  if (removal) return { done: true, result: 'removed', removal };
   return { done: false, status: 'not-queued', removal };
 }
 
@@ -116,6 +121,22 @@ export async function readPr({ repo, number, gh = 'gh' }) {
   const body = JSON.parse(stdout);
   if (body.errors?.length) throw new Error(body.errors.map(err => err.message).join('; '));
   return body.data?.repository ?? {};
+}
+
+// GitHub 側でも先端を照合する。自動マージの再予約や列の先頭への割り込みはしない。
+async function enqueuePr(id, head) {
+  const mutation = `mutation($id: ID!, $head: GitObjectID!) {
+    enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) {
+      mergeQueueEntry { id }
+    }
+  }`;
+  const { stdout } = await execFileAsync('gh', [
+    'api', 'graphql', '-f', `query=${mutation}`, '-f', `id=${id}`, '-f', `head=${head}`,
+  ], { encoding: 'utf8', windowsHide: true });
+  const response = JSON.parse(stdout);
+  if (response.errors?.length || !response.data?.enqueuePullRequest?.mergeQueueEntry?.id) {
+    throw new Error('Could not confirm requeue');
+  }
 }
 
 export async function resolveRepo({ gh = 'gh', cwd = process.cwd() } = {}) {
@@ -140,18 +161,43 @@ function statusLine({ number, repo, status, pr, entry, removal, elapsedSeconds }
 }
 
 /** read() が repository（defaultBranchRef と pullRequest）を返す待ち本体。時計と sleep は試験で差し替える。 */
-export async function waitForPr({ read, repo, number, timeoutMs, intervalMs, now = Date.now, sleep: sleepImpl = sleep, onStatus = () => {} }) {
+export async function waitForPr({ read, retryInvalid, repo, number, timeoutMs, intervalMs, now = Date.now, sleep: sleepImpl = sleep, onStatus = () => {} }) {
   if (typeof read !== 'function') throw new TypeError('read is required');
   const start = now();
   const deadline = start + timeoutMs;
   let lastKey = '';
+  let queued;
+  let pendingRemoval;
+  let retried = false;
   for (;;) {
     const repoState = await read();
     const pr = repoState?.pullRequest;
     const state = classifyPr(pr);
+    if (state.entry && !queued) queued = pr;
+    // 以前の除外履歴、別の変更、手動解除には触れない。GitHub の必須検査は再登録後も同じ。
+    const candidate = retryInvalid && !retried && queued && state.result === 'removed'
+      && state.removal.reason === 'invalid_merge_commit' && state.removal.id
+      && state.removal.id !== latestRemoval(queued)?.id
+      && pr.id && pr.id === queued.id && pr.headRefOid && pr.headRefOid === queued.headRefOid
+      && queued.baseRefName === 'main' && pr.baseRefName === 'main'
+      && pr.state === 'OPEN' && pr.isDraft === false && now() + intervalMs <= deadline;
+    // 除外直後は競合の計算中のことがある。次の確認でも同じ除外が続き、競合がないときだけ戻す。
+    if (candidate && !pendingRemoval) {
+      pendingRemoval = state.removal.id;
+      await sleepImpl(intervalMs);
+      continue;
+    }
+    if (candidate && pendingRemoval === state.removal.id && pr.mergeable === 'MERGEABLE') {
+      await retryInvalid(pr.id, pr.headRefOid);
+      retried = true;
+      onStatus({ status: 'requeued', pr, removal: state.removal, elapsedSeconds: Math.floor((now() - start) / 1000) });
+      await sleepImpl(intervalMs);
+      continue;
+    }
     const elapsedSeconds = Math.max(0, Math.floor((now() - start) / 1000));
     const result = {
       ...state,
+      ...(retried ? { retried } : {}),
       pr: pr ? {
         number: pr.number,
         url: pr.url,
@@ -187,7 +233,7 @@ function printFinal(result, json) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  if (args.positional.length !== 1 || !/^\d+$/.test(args.positional[0])) throw new Error('Usage: node scripts/pr-wait.mjs <番号> [--repo owner/repo] [--timeout-minutes 180] [--interval-seconds 30] [--json]');
+  if (args.positional.length !== 1 || !/^\d+$/.test(args.positional[0])) throw new Error('Usage: node scripts/pr-wait.mjs <番号> [--retry-invalid] [--repo owner/repo] [--timeout-minutes 180] [--interval-seconds 30] [--json]');
   const number = Number(args.positional[0]);
   const repo = args.repo ?? await resolveRepo();
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error('Pass --repo owner/repo');
@@ -195,6 +241,7 @@ async function main() {
   const intervalMs = parsePositiveNumber('interval-seconds', args['interval-seconds'], DEFAULT_INTERVAL_SECONDS) * 1000;
   const result = await waitForPr({
     read: () => readPr({ repo, number }),
+    retryInvalid: args['retry-invalid'] ? enqueuePr : undefined,
     repo, number, timeoutMs, intervalMs,
     onStatus: state => {
       if (!args.json) console.log(statusLine({ number, repo, ...state }));

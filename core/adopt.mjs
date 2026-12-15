@@ -1,4 +1,4 @@
-// 走っているターンの付け直し（無停止の更新 2b-4。docs/specs/host.md、design.md）。
+// 走っているターンの付け直し（無停止の更新 2b-4。docs/specs/host.md）。
 // サーバーの adoptTurn とバックエンドの adoptTurn が使う、付け直す元（source）の形と、記録の再生の道。
 // サーバーは起動のたびに、保持役の子の一覧から自分の分（札とターンの印を持つ子）を拾う。
 //
@@ -183,7 +183,7 @@ function eventKey(event) {
 /**
  * 記録を印から流す（バックエンドの adoptTurn が呼ぶ）。normalize(line) は記録の 1 行を今の正規化の出来事の配列にする。
  * - 印から ack までは emit(event, { replay: true })（画面へ出さず、実行中のスナップショットとメモリの状態だけを作る。server の makeEmit）
- * - ack より後ろは普通に emit し、出来事を流し終えた行で ack する（design.md の 3）
+ * - ack より後ろは普通に emit し、出来事を流し終えた行で ack する
  * - uuid・ツールの id で冪等（重なって届いた発言の終わり・ツールの始まりと結果は 1 回だけ。終わった発言の text.delta も捨てる）
  * 戻り値は { exit, replayed, live, acked }。exit は子の終わり（記録に exit が無いまま列が尽きたら null）
  */

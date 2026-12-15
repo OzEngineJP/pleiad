@@ -1,5 +1,5 @@
 // playwright-cli run-code --filename=tests/browser/thread-subagents.cjs
-// スレッドのサブエージェント（bot が委譲した子。docs/design-system.md）:
+// スレッドのサブエージェント（bot が委譲した子）:
 // 入力欄の上のチップ（子がいなければ出さない）・押すと bot ごとに子を並べる一覧・子の会話を開ける・作業ログの委譲カードが Chats と同じ形。
 // Open an isolated PLEIAD_BACKENDS=fake server first (port 7438, token thread-subagents-test):
 //   PLEIAD_BACKENDS=fake PLEIAD_FAKE_USAGE=1 PLEIAD_WORKTREES=off PLEIAD_LOCALE=ja PLEIAD_TOKEN=thread-subagents-test PLEIAD_PORT=7438 AGENT_HOST_DATA=<一時の置き場> node core/server.mjs

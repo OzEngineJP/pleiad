@@ -232,7 +232,7 @@ export default async function (t) {
         emit({ t: 'relay', relay: { id: 'rtool', taskId: ID(4), requesterSessionId: 'conv', receipt: 'rc4', kind: 'tool', toolName: 'Bash', input: {} } });
         const ccw = opened.find(c => c.relayId === 'rcw'), ctool = opened.find(c => c.relayId === 'rtool');
         t.ok('取り込み: Chrome の操作待ちの印（chromeWait）はカードへ引き継ぎ、ふつうの承認には付かない', ccw?.chromeWait?.reason === 'connect' && ctool && ctool.chromeWait === undefined, JSON.stringify([ccw?.chromeWait, ctool?.chromeWait]));
-        // 長い依頼の文（400 字超・改行つき）は、端末のカードまで欠けずに届く（上限を置かない。docs/design-system.md）
+        // 長い依頼の文（400 字超・改行つき）は、端末のカードまで欠けずに届く（上限を置かない）
         const longAsk = `${'あ'.repeat(700)}\n\n1. 開く\n2. 押す`;
         emit({ t: 'relay', relay: { id: 'rlong', taskId: ID(4), requesterSessionId: 'conv', receipt: 'rc9', kind: 'tool', toolName: 'pleiad_browser', input: {}, chromeWait: { reason: 'login', state: 'asked', message: longAsk } } });
         t.ok('取り込み: 400 字を超える依頼の文も、改行ごと欠けずにカードへ載る', opened.find(c => c.relayId === 'rlong')?.chromeWait?.message === longAsk);
@@ -332,6 +332,9 @@ export default async function (t) {
             const remote = normalizeRequester(wire);
             if (side === '旧ホスト') return { task: { taskId: ID(50), status: 'running' } };
             issued = await manager.call('remote:d:conv', 'pleiad_delegate', { ...args, remote });
+            const stored = JSON.parse(new Map(hooked.taskStorage.loadRows()).get(issued.taskId));
+            t.ok(side + ' の依頼でも委譲元と子会話を新しい管理元名で保存する',
+              stored.manager === 'pleiad' && stored.parentSessionId === 'remote:d:conv' && stored.sessionId === manager.get(issued.taskId).sessionId);
             return { task: issued };
           };
           const result = await rd.delegate({ owner: 'conv', args: { host: 'desk2', backend: 'fake', kind: 'mechanical', task: 'hello' }, lng: 'ja' });

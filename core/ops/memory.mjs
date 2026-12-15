@@ -1,6 +1,6 @@
 import { isId } from '../channels/types.mjs';
 import { threadTitle } from '../channels/threads.mjs';
-// bot の記憶（S3）の操作（`memory.*`）。操作の一覧の正本（docs/design.md）。id・危険度・口・引数と返りの形の契約は docs/specs/host.md。
+// bot の記憶（S3）の操作（`memory.*`）。操作の一覧の正本。id・危険度・口・引数と返りの形の契約は docs/specs/host.md。
 // handler は `ctx.memory`（core/memory/service.mjs。core/bots-host.mjs の BotHost.opsDeps）を呼ぶ。直のツール（mcp: 'direct'）は足さない（tests/unit/ops-surface.mjs の T4）。
 //
 // 誰がしたか: 人は { kind: 'human' }、bot の会話に束縛された AI は { kind: 'bot', botId }、それ以外の会話の AI は { kind: 'agent', sessionId }。

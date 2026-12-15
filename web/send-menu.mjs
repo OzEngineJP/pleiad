@@ -1,4 +1,4 @@
-// 送信の日時の面（docs/design-system.md）。
+// 送信の日時の面。
 //
 // 入口は 3 つ。送信の円の右の ▾、送信の円の右クリック・長押し（contextmenu。長押しは web/long-press.mjs が起こす）、
 // 入力欄の Ctrl+Shift+Enter。広い幅は入力欄の上に浮く面（.cpop。web/composer-controls.mjs の panel）、

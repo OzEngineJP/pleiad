@@ -1,4 +1,4 @@
-// Plus のブラウザーの最初の画面（docs/design-system.md）。
+// Plus のブラウザーの最初の画面。
 // 既定は、クラウドのホスト（Pleiad Agent の環境）の会話の画面（chats）。前回 Pages を開いたまま閉じた人には Pages。
 // URL が ?page= で Pages を指しているときは、いつもそれが先。設定は覚えない（設定は「戻る」先の画面があり、最初の画面にはしない）。
 const KEY = 'pleiad.plusFirstScreen.v1';

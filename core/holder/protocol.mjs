@@ -22,7 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-/** この版の保持役が話す規約の版（世代）。規約を変えた版だけ上げる（design.md） */
+/** この版の保持役が話す規約の版（世代）。規約を変えた版だけ上げる */
 export const HOLDER_PROTOCOL = 1;
 export const HOLDER_RANGE = [HOLDER_PROTOCOL, HOLDER_PROTOCOL];
 export const HOLDER_FILE_VERSION = 1;
@@ -54,7 +54,7 @@ export const DEFAULT_SPOOL_SEGMENT_BYTES = 16 * 1024 * 1024;
 export const REPLAY_PAGE_BYTES = 8 * 1024 * 1024;
 /** 親へ流す途中の、書いたまま溜まっている量の上限。超えたら drain まで記録から送らない（親が読まなくても保持役のメモリは増えない） */
 export const DEFAULT_HIGH_WATER_BYTES = 4 * 1024 * 1024;
-/** 子が 1 つも生きておらず、親が 10 分つながっていなければ終わる（design.md） */
+/** 子が 1 つも生きておらず、親が 10 分つながっていなければ終わる */
 export const DEFAULT_IDLE_MS = 10 * 60 * 1000;
 export const STDERR_TAIL_BYTES = 16 * 1024;
 export const LABEL_MAX_BYTES = 256 * 1024;

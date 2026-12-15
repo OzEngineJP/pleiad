@@ -93,7 +93,7 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
           continue;
         }
       }
-      // 作業中に送ったら、面で選んでおいた予約（nextSettings）を今のターンへ効かせてから渡す（docs/design-system.md）。
+      // 作業中に送ったら、面で選んでおいた予約（nextSettings）を今のターンへ効かせてから渡す。
       // applyReserved（server の applyReservedNow）: 'live' = 止めずに切り替えた（そのまま途中送信へ）／'stop' = 止め始めた
       // （止まったら列が新しい設定のターンでこの発言を始める）／'wait' = 止められない（次のターンへ回す）。
       // main が返答を終えて裏だけを待っている間（phase: waiting）は止めない。予約と帯を残し、途中送信だけ渡す

@@ -1,4 +1,4 @@
-// 入力欄の設定: モデルの一覧の「ほかのモデル」の分け方（web/composer-labels.mjs の splitModelRows。docs/design-system.md）。
+// 入力欄の設定: モデルの一覧の「ほかのモデル」の分け方（web/composer-labels.mjs の splitModelRows）。
 //
 //   - Claude: 系統（Fable・Opus・Sonnet・Haiku）ごとに一番新しい版だけを上に。古い版と知らない系統（Mythos）は下。版の無い名前は上
 //   - ほかのエージェント: 補足が previous generation / legacy のものを下。Antigravity は分けない

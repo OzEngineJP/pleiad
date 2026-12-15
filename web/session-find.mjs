@@ -1,4 +1,4 @@
-// 脇の会話検索の、DOM に触らない部分（docs/design-system.md）。
+// 脇の会話検索の、DOM に触らない部分。
 // 照合の規則は core/session-search.mjs と同じ（空白区切りは AND・"…" は 1 語で畳まない・ほかは NFKC と小文字の部分一致・場所はフォルダー名）。
 // 題・状態・場所の一致は、サーバーの結果が届く前にここで即座に出し、本文まで探した結果が届いたら置き換える。
 import { isComposingKey } from "./keyboard.mjs";

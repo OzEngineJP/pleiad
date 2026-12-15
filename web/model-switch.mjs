@@ -1,4 +1,4 @@
-// 安全装置によるモデルの切り替えの行（承認済み 2026-11-13。docs/design-system.md）。
+// 安全装置によるモデルの切り替えの行（承認済み 2026-11-13）。
 // 会話の中の出来事の行（.m.sys）で、会話の本文のどこにも置かれない切り替えの通知を、切り替わった所に弱い字の 1 行で出す。
 // 開くと Claude Code の通知の原文が読める。ライブ（conversation-view.mjs）と履歴（client.mjs の systemHistoryNode）が同じ形を使う。
 import { el } from "./dom.mjs";

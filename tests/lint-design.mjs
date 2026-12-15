@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 /* ==================== CSS デザイン lint ====================
    「薄い背景色 + 同系の濃い文字色」の札を機械的に落とす。依存なし・Node 20+。
-   規則の一覧と閾値の理由は docs/design-system.md。
 
      node tests/lint-design.mjs <file...> [--strict] [--json] [--selftest]
 

@@ -167,7 +167,7 @@ export function createMainLink({ dataDir, appVersion = '', ipc = IPC_RANGE, secr
     });
 
     function handshake(hello) {
-      // 秘密が合うまでは何も返さない（パイプの既定の権限は同じ利用者以外にも開いているかもしれない。design.md）
+      // 秘密が合うまでは何も返さない（パイプの既定の権限は同じ利用者以外にも開いているかもしれない）
       if (hello?.t !== 'hello' || typeof hello.secret !== 'string' || !sameSecret(hello.secret, secret)) return void socket.destroy();
       const base = { range: ipc, appVersion, pid: process.pid };
       if (!validRange(hello.ipc) || hello.ipc[1] < ipc[0] || hello.ipc[0] > ipc[1]) {
