@@ -3,7 +3,7 @@
 // 拾えない。提出からやり直す再試行を長い間隔で重ねる（同一バイナリの重複提出は Apple が
 // 普通に受け付ける。資格情報の間違い・公証の拒否のような戻らない失敗も同じ回数待つが、
 // その場合の間隔は待ちの損失だけで、結果は変わらない）。
-// 回数と間隔は PLY_NOTARIZE_ATTEMPTS / PLY_NOTARIZE_DELAY_MS で変えられる。
+// 回数と間隔は PLEIAD_NOTARIZE_ATTEMPTS / PLEIAD_NOTARIZE_DELAY_MS で変えられる。
 const fs = require('node:fs');
 const path = require('node:path');
 const { notarize } = require('@electron/notarize');
@@ -28,8 +28,8 @@ async function notarizeApp(context, { env = process.env, run = notarize, attempt
   if (context.electronPlatformName !== 'darwin') return;
   const app = fs.readdirSync(context.appOutDir).find(name => name.endsWith('.app'));
   if (!app) throw new Error(`No .app in ${context.appOutDir}`);
-  const tries = attempts ?? (Number(env.PLY_NOTARIZE_ATTEMPTS) || 5);
-  const gap = delayMs ?? (Number(env.PLY_NOTARIZE_DELAY_MS) || 90_000);
+  const tries = attempts ?? (Number(env.PLEIAD_NOTARIZE_ATTEMPTS ?? env.PLY_NOTARIZE_ATTEMPTS) || 5);
+  const gap = delayMs ?? (Number(env.PLEIAD_NOTARIZE_DELAY_MS ?? env.PLY_NOTARIZE_DELAY_MS) || 90_000);
   const opts = { appPath: path.join(context.appOutDir, app), ...credentials(env) };
   let last;
   for (let i = 1; i <= tries; i++) {

@@ -21,7 +21,7 @@ import { compareTags, releasesToCheck, unsignedBlockers } from '../../scripts/re
 const require = createRequire(import.meta.url);
 const sig = require('../../desktop/update-signature.cjs');
 const { releaseSigning, SIGNING_ENV } = require('../../scripts/release-signing.cjs');
-const { credentials: notarizeCredentials } = require('../../scripts/notarize-mac.cjs');
+const { credentials: notarizeCredentials, notarizeApp } = require('../../scripts/notarize-mac.cjs');
 const { validateNotaryToolAuthorizationArgs } = require('@electron/notarize/lib/validate-args.js');
 
 export const name = 'desktop-update-signature';
@@ -314,9 +314,46 @@ export default async function (t) {
     const notaryOk = env => { try { validateNotaryToolAuthorizationArgs(notarizeCredentials(env)); return true; } catch (err) { return String(err?.message ?? err); } };
     t.ok('ビルド: 公証の資格情報（API キー）は @electron/notarize の検査を通る', notaryOk({ APPLE_API_KEY: '/k.p8', APPLE_API_KEY_ID: 'id', APPLE_API_ISSUER: 'iss' }) === true, String(notaryOk({ APPLE_API_KEY: '/k.p8', APPLE_API_KEY_ID: 'id', APPLE_API_ISSUER: 'iss' })));
     t.ok('ビルド: 公証の資格情報（Apple ID）は @electron/notarize の検査を通る', notaryOk({ APPLE_ID: 'a', APPLE_APP_SPECIFIC_PASSWORD: 'b', APPLE_TEAM_ID: 'c' }) === true);
-    const release = spawnSync(process.execPath, [require.resolve('../lib/release-fixtures/windows-config.cjs')], {
-      env: { PLY_WINDOWS_SIGNING: 'none' }, encoding: 'utf8', timeout: 15000,
+    const appOutDir = fs.mkdtempSync(path.join(os.tmpdir(), 'notary-'));
+    try {
+      fs.mkdirSync(path.join(appOutDir, 'Example.app'));
+      const legacy = { PLY_NOTARIZE_ATTEMPTS: '2', PLY_NOTARIZE_DELAY_MS: '10' };
+      const both = { ...legacy, PLEIAD_NOTARIZE_ATTEMPTS: '3', PLEIAD_NOTARIZE_DELAY_MS: '20' };
+      const checkRetry = async (label, env, count, gap, overrides = {}) => {
+        const waits = [];
+        let calls = 0;
+        const failure = new Error('mock');
+        try {
+          await notarizeApp({ electronPlatformName: 'darwin', appOutDir }, {
+            env: { APPLE_ID: 'a', APPLE_APP_SPECIFIC_PASSWORD: 'b', APPLE_TEAM_ID: 'c', ...env },
+            run: async () => { calls++; throw failure; },
+            wait: ms => waits.push(ms), ...overrides,
+          });
+        } catch (err) { if (err !== failure) throw err; }
+        t.ok('公証の再試行: ' + label, calls === count && waits.length === count - 1 && waits.every(ms => ms === gap));
+      };
+      await checkRetry('既定', {}, 5, 90000);
+      await checkRetry('旧名のみ', legacy, 2, 10);
+      await checkRetry('新名優先', both, 3, 20);
+      await checkRetry('空と不正値', { ...legacy, PLEIAD_NOTARIZE_ATTEMPTS: '', PLEIAD_NOTARIZE_DELAY_MS: 'bad' }, 5, 90000);
+      await checkRetry('引数優先', both, 2, 0, { attempts: 2, delayMs: 0 });
+    } finally { fs.rmSync(appOutDir, { recursive: true, force: true }); }
+
+    const config = env => spawnSync(process.execPath, [require.resolve('../lib/release-fixtures/windows-config.cjs')], {
+      env: { PLY_WINDOWS_SIGNING: 'none', ...env }, encoding: 'utf8', timeout: 15000,
     });
+    const oldFeed = { PLY_RELEASE_REPOSITORY: 'old/feed' };
+    const feed = result => {
+      const [{ owner, repo }] = JSON.parse(result.stdout).publish;
+      return owner + '/' + repo;
+    };
+    const release = config({});
+    t.ok('更新先の既定値', feed(release) === 'OzEngineJP/pleiad');
+    t.ok('旧名のみの更新先', feed(config(oldFeed)) === 'old/feed');
+    t.ok('更新先は新名優先', feed(config({ ...oldFeed, PLEIAD_RELEASE_REPOSITORY: 'new/repo' })) === 'new/repo');
+    t.ok('空の新名は既定値', feed(config({ ...oldFeed, PLEIAD_RELEASE_REPOSITORY: '' })) === 'OzEngineJP/pleiad');
+    const invalid = config({ ...oldFeed, PLEIAD_RELEASE_REPOSITORY: 'bad' });
+    t.ok('不正な新名は拒否', invalid.status === 1 && invalid.stderr.includes('must be owner/repo'));
     const built = release.status === 0 && JSON.parse(release.stdout);
     t.ok('ビルド: Windows の署名設定だけを上書きし、全体の署名必須と配布先形式を保つ',
       built.forceCodeSigning === true && built.win.forceCodeSigning === false && built.win.signExecutable === false
