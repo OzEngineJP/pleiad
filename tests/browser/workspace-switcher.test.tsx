@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
+import { mountPcAppHandoff } from '../../web/pc-app-handoff.mjs';
 import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs';
 import { WorkspaceRail } from '../../web/ui/frame/WorkspaceRail';
 import { createWorkspaceClient } from '../../web/ui/workspace-pages/workspace-client';
@@ -846,6 +847,11 @@ test('the Plus browser reader switches by loading the page again with ?workspace
   expect(url.searchParams.get('workspace')).toBe('t-acme');
   expect([...url.searchParams.keys()].sort()).toEqual(['keep', 'workspace']);
   expect(url.hash).toBe('#pleiad/pages');
+  const launch = vi.fn();
+  mountPcAppHandoff({
+    location: Object.assign(url, { assign: launch }), document, storage: sessionStorage, show: () => () => {},
+  })?.dispose();
+  expect(launch).not.toHaveBeenCalled();
   await expect(plus.requestWorkspace('selectWorkspace', { id: 'stranger' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   expect(location.assign).toHaveBeenCalledTimes(1);
 });

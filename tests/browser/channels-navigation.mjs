@@ -107,6 +107,23 @@ async function checkNavigation(rig) {
   await result.and(page.locator('.flash')).waitFor();
   assert.equal(await page.evaluate(() => history.length), before + 1);
 
+  // The local host has no Plus entrance. Exercise its startup hook with the reloaded thread's address.
+  const handoffs = await page.evaluate(async () => {
+    const { mountPcAppHandoff } = await import('/pc-app-handoff.mjs');
+    const calls = [];
+    const handle = mountPcAppHandoff({
+      location: { search: '?workspace=fixture', hash: location.hash, href: location.href, assign: url => calls.push(url) },
+      document, show: () => () => {},
+    });
+    handle?.dispose();
+    return calls;
+  });
+  assert.deepEqual(handoffs, [], 'reloading a thread must not ask the browser to launch the desktop app');
+  await page.locator('.th-close').click();
+  await page.waitForURL(url => url.hash === feedHash, { timeout: 3000 });
+  await page.locator('#chFeed .thread-summary').first().click();
+  await page.waitForURL(url => url.hash === threadHash);
+
   await page.locator('#faceChats').click();
   await page.evaluate(() => window.delayBotSettings());
   await page.locator('#faceChannels').click();
