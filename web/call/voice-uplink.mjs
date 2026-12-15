@@ -106,8 +106,10 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
         if (voiced >= BARGE_MS && !hearing) {
           hearing = true;
           link?.send({ t: 'speech' });
-          pause();
-          echoUntil = 0;
+          if (player?.busy?.() || playing) {
+            pause();
+            echoUntil = 0;
+          }
         }
         // 割り込みの判定に使った最後のフレームも含め、頭から一度だけ送る。
         for (const f of playing ? bargeRing : [frame]) {

@@ -541,7 +541,9 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
 
   return {
     pause(callId) {
-      playbackControl(voices.get(callId), 'pause');
+      const v = voices.get(callId);
+      if (!v) return;
+      playbackControl(v, 'pause');
     },
     resume(callId) {
       const v = voices.get(callId);

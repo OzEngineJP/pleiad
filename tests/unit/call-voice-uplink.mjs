@@ -95,6 +95,20 @@ export default async function (t) {
     const r = rig();
     await r.connected;
     r.state.link.o.onJson({ t: 'ready' });
+    for (let i = 0; i < 13; i++) r.state.capture.o.onFrame(loud());
+    // ホストが発話開始を受け付けず、再開の通知も来ないまま挨拶が届く。
+    r.state.link.o.onJson({ t: 'seg', id: 1, text: 'こんにちは' });
+    r.state.link.o.onAudio(1, new Uint8Array(4));
+    r.state.link.o.onJson({ t: 'seg.end', id: 1 });
+    r.state.player.o.onEvent({ type: 'segstart', id: 1 });
+    t.ok('鳴らすものがないときの発言では手元を止めず、次の挨拶を再生する',
+      r.sent.some(m => m.t === 'speech') && r.playerCalls.map(a => a[0]).join() === 'seg,chunk,end' && r.up.speaking);
+    r.up.stop();
+  }
+  {
+    const r = rig();
+    await r.connected;
+    r.state.link.o.onJson({ t: 'ready' });
     r.state.busy = true;
     const { onFrame } = r.state.capture.o;
     const voice = () => ({ ...quiet(), rms: VAD_THRESHOLD * 2 });
